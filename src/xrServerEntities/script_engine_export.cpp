@@ -10,6 +10,7 @@
 #include "pch_script.h"
 
 #include "script_engine_export.h"
+#include "../xrGame/xrRazom/xrr_net_manager.h"
 
 #include "PHSimpleCalls.h"
 #include "eatable_item.h"
@@ -284,4 +285,5 @@ void export_classes	(lua_State *L)
 #endif
 
 #endif
+	XrrNetManager::script_register(L);
 }
