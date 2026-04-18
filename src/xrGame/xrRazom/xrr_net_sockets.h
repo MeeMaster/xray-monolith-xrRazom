@@ -1,0 +1,50 @@
+#pragma once
+#include <steam/isteamnetworkingsockets.h>
+
+// Wraps the GNS listen socket on the host side.
+// Exposed to Lua as SteamServer().
+class XrrServer
+{
+public:
+    XrrServer()  = default;
+    ~XrrServer() { close_listen_socket(); }
+
+    bool open_listen_socket(u16 virtual_port = 0,
+                            PFN_SteamNetConnectionStatusChanged callback = nullptr);
+    bool open_listen_socket_ip(u16 port,
+                               PFN_SteamNetConnectionStatusChanged callback = nullptr);
+
+    // Lua API
+    bool is_socket_open()    const;
+    void close_listen_socket();
+
+    void assign_socket(HSteamListenSocket s) { m_socket = s; }
+
+private:
+    HSteamListenSocket m_socket{ k_HSteamListenSocket_Invalid };
+};
+
+
+// Wraps the GNS outbound connection on the client side.
+// Exposed to Lua as SteamClient().
+class XrrClient
+{
+public:
+    XrrClient()  = default;
+    ~XrrClient() { disconnect(); }
+
+    bool connect(const SteamNetworkingIdentity& host_identity, u16 virtual_port = 0,
+                 PFN_SteamNetConnectionStatusChanged callback = nullptr);
+    bool connect_ip(pcstr addr_port,
+                    PFN_SteamNetConnectionStatusChanged callback = nullptr);
+
+    // Lua API
+    bool is_connected() const;
+    void disconnect();
+
+    HSteamNetConnection connection() const { return m_connection; }
+    void assign_connection(HSteamNetConnection c) { m_connection = c; }
+
+private:
+    HSteamNetConnection m_connection{ k_HSteamNetConnection_Invalid };
+};
