@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "pch_script.h"
 #include "xrr_net_manager.h"
 #include "xrr_buf.h"
 #include <steam/isteamuser.h>

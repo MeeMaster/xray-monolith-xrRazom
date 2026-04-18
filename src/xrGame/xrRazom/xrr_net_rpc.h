@@ -4,6 +4,8 @@
 #include <vector>
 #include <steam/isteamnetworkingsockets.h>
 
+struct lua_State;
+
 enum class XrrMsgType : u8
 {
     HELLO              = 0x00,

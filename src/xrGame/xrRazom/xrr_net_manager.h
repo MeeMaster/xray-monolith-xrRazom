@@ -3,6 +3,8 @@
 #include "xrr_net_sockets.h"
 #include "xrr_net_rpc.h"
 
+struct lua_State;
+
 // Facade exposed to Lua as SteamGameManager().
 // Owns all networking subsystems. Lifetime matches the engine session.
 // XrrPlayerManager pointer returned by get_player_manager() is valid for
