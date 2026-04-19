@@ -80,6 +80,7 @@ void XrrNetManager::update(lua_State* L)
 
 void XrrNetManager::send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload)
 {
+    if (m_players.peers().empty()) return;
     xr_vector<HSteamNetConnection> conns;
     conns.reserve(m_players.peers().size());
     for (const auto& p : m_players.peers())
