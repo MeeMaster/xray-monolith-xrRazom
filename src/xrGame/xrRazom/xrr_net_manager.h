@@ -2,6 +2,8 @@
 #include "xrr_player_manager.h"
 #include "xrr_net_sockets.h"
 #include "xrr_net_rpc.h"
+#include <atomic>
+#include <mutex>
 
 struct lua_State;
 
@@ -80,6 +82,11 @@ private:
     XrrRpcDispatcher    m_rpc;
 
     xr_vector<xr_string> m_blocked_info_portions;
+
+    // Pending main-thread Lua notifications (set from GNS callback thread).
+    std::atomic<bool>  m_pending_client_connected{ false };
+    std::mutex         m_pending_disc_mutex;
+    xr_vector<u64>     m_pending_disconnects;
 
     void send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload);
     void send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload);

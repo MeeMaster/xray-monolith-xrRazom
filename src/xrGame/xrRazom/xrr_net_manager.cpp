@@ -73,6 +73,40 @@ u16 XrrNetManager::get_server_id_by_local_id(u16 local_id) const
 
 void XrrNetManager::update(lua_State* L)
 {
+    // Drain peer disconnects queued from the GNS callback thread.
+    xr_vector<u64> discs;
+    {
+        std::lock_guard<std::mutex> lk(m_pending_disc_mutex);
+        std::swap(discs, m_pending_disconnects);
+    }
+    for (u64 netid : discs)
+    {
+        m_players.remove_peer(netid);
+        if (L)
+        {
+            lua_getglobal(L, "OnPlayerDisconnected");
+            if (lua_isfunction(L, -1))
+            {
+                lua_pushnumber(L, static_cast<lua_Number>(netid));
+                lua_pushstring(L, "");
+                lua_pcall(L, 2, 0, 0);
+            }
+            else lua_pop(L, 1);
+        }
+    }
+
+    // Notify Lua when client connection is established.
+    if (m_pending_client_connected.exchange(false) && L)
+    {
+        lua_getglobal(L, "OnConnected");
+        if (lua_isfunction(L, -1))
+        {
+            lua_pushboolean(L, false);
+            lua_pcall(L, 1, 0, 0);
+        }
+        else lua_pop(L, 1);
+    }
+
     m_rpc.dispatch_pending(L);
 }
 
@@ -178,12 +212,14 @@ void XrrNetManager::on_connection_changed(SteamNetConnectionStatusChangedCallbac
         else if (newState == k_ESteamNetworkingConnectionState_ClosedByPeer ||
                  newState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
         {
+            // Find peer netid and queue removal + Lua notification for main thread.
             for (const auto& p : m_players.peers())
             {
                 if (p.conn == conn)
                 {
                     Msg("[xrRazom] Peer disconnected: netid=%llu", p.netid);
-                    m_players.remove_peer(p.netid);
+                    std::lock_guard<std::mutex> lk(m_pending_disc_mutex);
+                    m_pending_disconnects.push_back(p.netid);
                     break;
                 }
             }
@@ -198,6 +234,7 @@ void XrrNetManager::on_connection_changed(SteamNetConnectionStatusChangedCallbac
         {
             send_hello(conn);
             Msg("[xrRazom] Connected to host, HELLO sent");
+            m_pending_client_connected = true;
         }
         else if (newState == k_ESteamNetworkingConnectionState_ClosedByPeer ||
                  newState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
