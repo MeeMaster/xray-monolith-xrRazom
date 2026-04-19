@@ -31,12 +31,6 @@ public:
 	{
 		return (RImplementation.o.dx10_msaa_alphatest == CRender::MSAA_ATEST_DX10_0_ATOC);
 	}
-
-	LPCSTR _get_level()
-	{
-		const shared_str level_name = g_pGameLevel->name();
-		return level_name.c_str();
-	}
 };
 
 // wrapper
@@ -52,27 +46,24 @@ public:
 
 	adopt_dx10sampler(const adopt_dx10sampler& _C) : m_pC(_C.m_pC), m_SI(_C.m_SI) { if (u32(-1) == m_SI) m_pC = 0; }
 
-	// TODO: why are these commented out?
-	//	adopt_sampler&			_texture		(LPCSTR texture)		{ if (C) C->i_Texture	(stage,texture);											return *this;	}
-	//	adopt_sampler&			_projective		(bool _b)				{ if (C) C->i_Projective(stage,_b);													return *this;	}
-		adopt_dx10sampler&	    _clamp			()						{ if (m_pC) m_pC->i_dx10Address	(m_SI,D3DTADDRESS_CLAMP);							return *this;	}
-	//	adopt_sampler&			_wrap			()						{ if (C) C->i_Address	(stage,D3DTADDRESS_WRAP);									return *this;	}
-	//	adopt_sampler&			_mirror			()						{ if (C) C->i_Address	(stage,D3DTADDRESS_MIRROR);									return *this;	}
-	//	adopt_sampler&			_f_anisotropic	()						{ if (C) C->i_Filter	(stage,D3DTEXF_ANISOTROPIC,D3DTEXF_LINEAR,D3DTEXF_ANISOTROPIC);	return *this;	}
-	//	adopt_sampler&			_f_trilinear	()						{ if (C) C->i_Filter	(stage,D3DTEXF_LINEAR,D3DTEXF_LINEAR,D3DTEXF_LINEAR);		return *this;	}
-	//	adopt_sampler&			_f_bilinear		()						{ if (C) C->i_Filter	(stage,D3DTEXF_LINEAR,D3DTEXF_POINT, D3DTEXF_LINEAR);		return *this;	}
-	//	adopt_sampler&			_f_linear		()						{ if (C) C->i_Filter	(stage,D3DTEXF_LINEAR,D3DTEXF_NONE,  D3DTEXF_LINEAR);		return *this;	}
-	//	adopt_sampler&			_f_none			()						{ if (C) C->i_Filter	(stage,D3DTEXF_POINT, D3DTEXF_NONE,  D3DTEXF_POINT);		return *this;	}
-	//	adopt_sampler&			_fmin_none		()						{ if (C) C->i_Filter_Min(stage,D3DTEXF_NONE);										return *this;	}
-	//	adopt_sampler&			_fmin_point		()						{ if (C) C->i_Filter_Min(stage,D3DTEXF_POINT);										return *this;	}
-	//	adopt_sampler&			_fmin_linear	()						{ if (C) C->i_Filter_Min(stage,D3DTEXF_LINEAR);										return *this;	}
-	//	adopt_sampler&			_fmin_aniso		()						{ if (C) C->i_Filter_Min(stage,D3DTEXF_ANISOTROPIC);								return *this;	}
-	//	adopt_sampler&			_fmip_none		()						{ if (C) C->i_Filter_Mip(stage,D3DTEXF_NONE);										return *this;	}
-	//	adopt_sampler&			_fmip_point		()						{ if (C) C->i_Filter_Mip(stage,D3DTEXF_POINT);										return *this;	}
-	//	adopt_sampler&			_fmip_linear	()						{ if (C) C->i_Filter_Mip(stage,D3DTEXF_LINEAR);										return *this;	}
-	//	adopt_sampler&			_fmag_none		()						{ if (C) C->i_Filter_Mag(stage,D3DTEXF_NONE);										return *this;	}
-	//	adopt_sampler&			_fmag_point		()						{ if (C) C->i_Filter_Mag(stage,D3DTEXF_POINT);										return *this;	}
-	//	adopt_sampler&			_fmag_linear	()						{ if (C) C->i_Filter_Mag(stage,D3DTEXF_LINEAR);										return *this;	}
+	adopt_dx10sampler& _clamp()         { if (m_pC) m_pC->i_dx10Address(m_SI, D3DTADDRESS_CLAMP);                                          return *this; }
+	adopt_dx10sampler& _wrap()          { if (m_pC) m_pC->i_dx10Address(m_SI, D3DTADDRESS_WRAP);                                           return *this; }
+	adopt_dx10sampler& _mirror()        { if (m_pC) m_pC->i_dx10Address(m_SI, D3DTADDRESS_MIRROR);                                         return *this; }
+	adopt_dx10sampler& _f_anisotropic() { if (m_pC) m_pC->i_dx10Filter(m_SI, D3DTEXF_ANISOTROPIC, D3DTEXF_LINEAR, D3DTEXF_ANISOTROPIC);   return *this; }
+	adopt_dx10sampler& _f_trilinear()   { if (m_pC) m_pC->i_dx10Filter(m_SI, D3DTEXF_LINEAR,      D3DTEXF_LINEAR, D3DTEXF_LINEAR);         return *this; }
+	adopt_dx10sampler& _f_bilinear()    { if (m_pC) m_pC->i_dx10Filter(m_SI, D3DTEXF_LINEAR,      D3DTEXF_POINT,  D3DTEXF_LINEAR);         return *this; }
+	adopt_dx10sampler& _f_linear()      { if (m_pC) m_pC->i_dx10Filter(m_SI, D3DTEXF_LINEAR,      D3DTEXF_NONE,   D3DTEXF_LINEAR);         return *this; }
+	adopt_dx10sampler& _f_none()        { if (m_pC) m_pC->i_dx10Filter(m_SI, D3DTEXF_POINT,       D3DTEXF_NONE,   D3DTEXF_POINT);          return *this; }
+	adopt_dx10sampler& _fmin_none()     { if (m_pC) m_pC->i_dx10Filter_Min(m_SI, D3DTEXF_NONE);                                            return *this; }
+	adopt_dx10sampler& _fmin_point()    { if (m_pC) m_pC->i_dx10Filter_Min(m_SI, D3DTEXF_POINT);                                           return *this; }
+	adopt_dx10sampler& _fmin_linear()   { if (m_pC) m_pC->i_dx10Filter_Min(m_SI, D3DTEXF_LINEAR);                                          return *this; }
+	adopt_dx10sampler& _fmin_aniso()    { if (m_pC) m_pC->i_dx10Filter_Min(m_SI, D3DTEXF_ANISOTROPIC);                                     return *this; }
+	adopt_dx10sampler& _fmip_none()     { if (m_pC) m_pC->i_dx10Filter_Mip(m_SI, D3DTEXF_NONE);                                            return *this; }
+	adopt_dx10sampler& _fmip_point()    { if (m_pC) m_pC->i_dx10Filter_Mip(m_SI, D3DTEXF_POINT);                                           return *this; }
+	adopt_dx10sampler& _fmip_linear()   { if (m_pC) m_pC->i_dx10Filter_Mip(m_SI, D3DTEXF_LINEAR);                                          return *this; }
+	adopt_dx10sampler& _fmag_none()     { if (m_pC) m_pC->i_dx10Filter_Mag(m_SI, D3DTEXF_NONE);                                            return *this; }
+	adopt_dx10sampler& _fmag_point()    { if (m_pC) m_pC->i_dx10Filter_Mag(m_SI, D3DTEXF_POINT);                                           return *this; }
+	adopt_dx10sampler& _fmag_linear()   { if (m_pC) m_pC->i_dx10Filter_Mag(m_SI, D3DTEXF_LINEAR);                                          return *this; }
 };
 
 /*
@@ -116,13 +107,6 @@ public:
 	adopt_compiler& _o_emissive(bool E)
 	{
 		C->SH->flags.bEmissive = E;
-		return *this;
-	}
-
-	//  Redotix99: for 3D Shader Based Scopes
-	adopt_compiler& _o_scopelense(u32 lenseType)
-	{
-		C->SH->flags.iScopeLense = lenseType;
 		return *this;
 	}
 
@@ -204,12 +188,6 @@ public:
 	adopt_compiler& _dx10StencilRef(u32 Ref)
 	{
 		C->r_StencilRef(Ref);
-		return *this;
-	}
-
-	adopt_compiler& _dx10CullMode(u32 Ref)
-	{
-		C->r_CullMode((D3DCULL)Ref);
 		return *this;
 	}
 
@@ -327,7 +305,7 @@ static void *lua_alloc		(void *ud, void *ptr, size_t osize, size_t nsize) {
 #endif // USE_DL_ALLOCATOR
 
 // export
-extern int luaopen_lua_extensions(lua_State* L, bool IsDebug = false);
+extern int luaopen_lua_extensions(lua_State* L);
 
 void CResourceManager::LS_Load()
 {
@@ -352,10 +330,10 @@ void CResourceManager::LS_Load()
 
 	luaopen_lua_extensions(LSVM);
 
-	::luabind::open(LSVM);
+	luabind::open(LSVM);
 #if !XRAY_EXCEPTIONS
-	if (0 == ::luabind::get_error_callback())
-		::luabind::set_error_callback(LuaError);
+	if (0 == luabind::get_error_callback())
+		luabind::set_error_callback(LuaError);
 #endif
 
 	function(LSVM, "log", LuaLog3);
@@ -364,62 +342,54 @@ void CResourceManager::LS_Load()
 	[
 		class_<adopt_dx10options>("_dx10options")
 		.def("dx10_msaa_alphatest_atoc", &adopt_dx10options::_dx10_msaa_alphatest_atoc)
-		.def("getLevel", &adopt_dx10options::_get_level)
 		//.def("",					&adopt_dx10options::_dx10Options		),	// returns options-object
 		,
 
 
 		class_<adopt_dx10sampler>("_dx10sampler")
-		// TODO: why are these commented out?
-		//.def("texture",						&adopt_sampler::_texture		,return_reference_to<1>())
-		//.def("project",						&adopt_sampler::_projective		,return_reference_to<1>())
-		.def("clamp",						&adopt_dx10sampler::_clamp			,return_reference_to<1>())
-		//.def("wrap",						&adopt_sampler::_wrap			,return_reference_to<1>())
-		//.def("mirror",						&adopt_sampler::_mirror			,return_reference_to<1>())
-		//.def("f_anisotropic",				&adopt_sampler::_f_anisotropic	,return_reference_to<1>())
-		//.def("f_trilinear",					&adopt_sampler::_f_trilinear	,return_reference_to<1>())
-		//.def("f_bilinear",					&adopt_sampler::_f_bilinear		,return_reference_to<1>())
-		//.def("f_linear",					&adopt_sampler::_f_linear		,return_reference_to<1>())
-		//.def("f_none",						&adopt_sampler::_f_none			,return_reference_to<1>())
-		//.def("fmin_none",					&adopt_sampler::_fmin_none		,return_reference_to<1>())
-		//.def("fmin_point",					&adopt_sampler::_fmin_point		,return_reference_to<1>())
-		//.def("fmin_linear",					&adopt_sampler::_fmin_linear	,return_reference_to<1>())
-		//.def("fmin_aniso",					&adopt_sampler::_fmin_aniso		,return_reference_to<1>())
-		//.def("fmip_none",					&adopt_sampler::_fmip_none		,return_reference_to<1>())
-		//.def("fmip_point",					&adopt_sampler::_fmip_point		,return_reference_to<1>())
-		//.def("fmip_linear",					&adopt_sampler::_fmip_linear	,return_reference_to<1>())
-		//.def("fmag_none",					&adopt_sampler::_fmag_none		,return_reference_to<1>())
-		//.def("fmag_point",					&adopt_sampler::_fmag_point		,return_reference_to<1>())
-		//.def("fmag_linear",					&adopt_sampler::_fmag_linear	,return_reference_to<1>())
+		.def("clamp",        &adopt_dx10sampler::_clamp,        return_reference_to(_1))
+		.def("wrap",         &adopt_dx10sampler::_wrap,         return_reference_to(_1))
+		.def("mirror",       &adopt_dx10sampler::_mirror,       return_reference_to(_1))
+		.def("f_anisotropic",&adopt_dx10sampler::_f_anisotropic,return_reference_to(_1))
+		.def("f_trilinear",  &adopt_dx10sampler::_f_trilinear,  return_reference_to(_1))
+		.def("f_bilinear",   &adopt_dx10sampler::_f_bilinear,   return_reference_to(_1))
+		.def("f_linear",     &adopt_dx10sampler::_f_linear,     return_reference_to(_1))
+		.def("f_none",       &adopt_dx10sampler::_f_none,       return_reference_to(_1))
+		.def("fmin_none",    &adopt_dx10sampler::_fmin_none,    return_reference_to(_1))
+		.def("fmin_point",   &adopt_dx10sampler::_fmin_point,   return_reference_to(_1))
+		.def("fmin_linear",  &adopt_dx10sampler::_fmin_linear,  return_reference_to(_1))
+		.def("fmin_aniso",   &adopt_dx10sampler::_fmin_aniso,   return_reference_to(_1))
+		.def("fmip_none",    &adopt_dx10sampler::_fmip_none,    return_reference_to(_1))
+		.def("fmip_point",   &adopt_dx10sampler::_fmip_point,   return_reference_to(_1))
+		.def("fmip_linear",  &adopt_dx10sampler::_fmip_linear,  return_reference_to(_1))
+		.def("fmag_none",    &adopt_dx10sampler::_fmag_none,    return_reference_to(_1))
+		.def("fmag_point",   &adopt_dx10sampler::_fmag_point,   return_reference_to(_1))
+		.def("fmag_linear",  &adopt_dx10sampler::_fmag_linear,  return_reference_to(_1))
 		,
 
 		class_<adopt_compiler>("_compiler")
 		.def(constructor<const adopt_compiler&>())
-		.def("begin", &adopt_compiler::_pass, return_reference_to<1>())
-		.def("begin", &adopt_compiler::_passgs, return_reference_to<1>())
-		.def("sorting", &adopt_compiler::_options, return_reference_to<1>())
-		.def("emissive", &adopt_compiler::_o_emissive, return_reference_to<1>())
-		.def("distort", &adopt_compiler::_o_distort, return_reference_to<1>())
-		.def("wmark", &adopt_compiler::_o_wmark, return_reference_to<1>())
-		.def("fog", &adopt_compiler::_fog, return_reference_to<1>())
-		.def("zb", &adopt_compiler::_ZB, return_reference_to<1>())
-		.def("blend", &adopt_compiler::_blend, return_reference_to<1>())
-		.def("aref", &adopt_compiler::_aref, return_reference_to<1>())
-
-		.def("scopelense", &adopt_compiler::_o_scopelense, return_reference_to<1>()) //  Redotix99: for 3D Shader Based Scopes
-
+		.def("begin", &adopt_compiler::_pass, return_reference_to(_1))
+		.def("begin", &adopt_compiler::_passgs, return_reference_to(_1))
+		.def("sorting", &adopt_compiler::_options, return_reference_to(_1))
+		.def("emissive", &adopt_compiler::_o_emissive, return_reference_to(_1))
+		.def("distort", &adopt_compiler::_o_distort, return_reference_to(_1))
+		.def("wmark", &adopt_compiler::_o_wmark, return_reference_to(_1))
+		.def("fog", &adopt_compiler::_fog, return_reference_to(_1))
+		.def("zb", &adopt_compiler::_ZB, return_reference_to(_1))
+		.def("blend", &adopt_compiler::_blend, return_reference_to(_1))
+		.def("aref", &adopt_compiler::_aref, return_reference_to(_1))
 		//	For compatibility only
-		.def("dx10color_write_enable", &adopt_compiler::_dx10color_write_enable, return_reference_to<1>())
-		.def("color_write_enable", &adopt_compiler::_dx10color_write_enable, return_reference_to<1>())
-		.def("dx10texture", &adopt_compiler::_dx10texture, return_reference_to<1>())
-		.def("dx10stencil", &adopt_compiler::_dx10Stencil, return_reference_to<1>())
-		.def("dx10stencil_ref", &adopt_compiler::_dx10StencilRef, return_reference_to<1>())
-		.def("dx10cullmode", &adopt_compiler::_dx10CullMode, return_reference_to<1>())
-		.def("dx10atoc", &adopt_compiler::_dx10ATOC, return_reference_to<1>())
-		.def("dx10zfunc", &adopt_compiler::_dx10ZFunc, return_reference_to<1>())
+		.def("dx10color_write_enable", &adopt_compiler::_dx10color_write_enable, return_reference_to(_1))
+		.def("color_write_enable", &adopt_compiler::_dx10color_write_enable, return_reference_to(_1))
+		.def("dx10texture", &adopt_compiler::_dx10texture, return_reference_to(_1))
+		.def("dx10stencil", &adopt_compiler::_dx10Stencil, return_reference_to(_1))
+		.def("dx10stencil_ref", &adopt_compiler::_dx10StencilRef, return_reference_to(_1))
+		.def("dx10atoc", &adopt_compiler::_dx10ATOC, return_reference_to(_1))
+		.def("dx10zfunc", &adopt_compiler::_dx10ZFunc, return_reference_to(_1))
 
 		.def("dx10sampler", &adopt_compiler::_dx10sampler) // returns sampler-object
-		.def("dx10Options", &adopt_compiler::_dx10Options), // returns options-object	
+		.def("dx10Options", &adopt_compiler::_dx10Options), // returns options-object			
 
 
 		class_<adopt_blend>("blend")
@@ -498,7 +468,6 @@ void CResourceManager::LS_Unload()
 
 BOOL CResourceManager::_lua_HasShader(LPCSTR s_shader)
 {
-	xrCriticalSectionGuard guard(creationGuard);
 	string256 undercorated;
 	for (int i = 0, l = xr_strlen(s_shader) + 1; i < l; i++)
 		undercorated[i] = ('\\' == s_shader[i]) ? '_' : s_shader[i];
@@ -513,7 +482,6 @@ BOOL CResourceManager::_lua_HasShader(LPCSTR s_shader)
 
 Shader* CResourceManager::_lua_Create(LPCSTR d_shader, LPCSTR s_textures)
 {
-	xrCriticalSectionGuard guard(creationGuard);
 	CBlender_Compile C;
 	Shader S;
 
@@ -556,16 +524,6 @@ Shader* CResourceManager::_lua_Create(LPCSTR d_shader, LPCSTR s_textures)
 			C.bDetail = dxRenderDeviceRender::Instance().Resources->m_textures_description.GetDetailTexture(
 				C.L_textures[0], C.detail_texture, C.detail_scaler);
 			S.E[0] = C._lua_Compile(s_shader, "normal");
-
-/// SSS fix water for DX10
-#if RENDER == R_R4
-			// Water Flag
-			if (S.E[0]->flags.bDistort)
-			{
-				if (strstr(s_shader, "effects_water"))
-					S.E[0]->flags.isWater = TRUE;
-			}
-#endif
 		}
 	}
 
