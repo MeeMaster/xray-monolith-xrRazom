@@ -111,7 +111,7 @@ std::string trimCopy(std::string s, const char* t) {
 
 void toLowerCase(std::string& s) {
 	std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
-		return std::tolower(c);
+		return ::tolower(c);
 	});
 }
 std::string toLowerCaseCopy(std::string s) {
