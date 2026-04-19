@@ -13,22 +13,16 @@
 .PARAMETER SkipBuild
     Skip MSBuild and only run the deploy step (useful after IDE builds).
 
-.PARAMETER PackGamedata
-    Pack the modded-exes gamedata folder into db/mods/00_modded_exes.db0 using converter.exe.
-
 .EXAMPLE
     .\build.ps1
     .\build.ps1 -Config DX11
     .\build.ps1 -All
     .\build.ps1 -SkipBuild
-    .\build.ps1 -PackGamedata
-    .\build.ps1 -SkipBuild -PackGamedata
 #>
 param(
     [string] $Config    = "DX11-AVX",
     [switch] $All,
-    [switch] $SkipBuild,
-    [switch] $PackGamedata
+    [switch] $SkipBuild
 )
 
 Set-StrictMode -Version Latest
@@ -112,19 +106,57 @@ if ($All) {
     Deploy-Exe $Config
 }
 
-# gns.dll (GNS runtime — import lib links against this name)
-Write-Host "  Deploying gns.dll ..." -ForegroundColor Gray
+# GNS runtime + its dependencies (protobuf, crypto, ICU bundled alongside GNS)
+Write-Host "  Deploying GNS runtime ..." -ForegroundColor Gray
+$GnsBin = Split-Path $GnsSrc
 Copy-Item $GnsSrc (Join-Path $GameBin "gns.dll") -Force
+foreach ($dll in @("libprotobuf.dll", "libcrypto-3-x64.dll", "icudt65.dll", "icuuc65.dll")) {
+    $src = Join-Path $GnsBin $dll
+    if (Test-Path $src) { Copy-Item $src $GameBin -Force }
+}
 
-# Engine gamedata (modded-exes scripts, shaders, configs) — deployed first so MCM/xrRazom can override.
-Write-Host "  Deploying engine gamedata ..." -ForegroundColor Gray
-Copy-Item (Join-Path $EngineGamedata "*") $GameData -Recurse -Force
+# ── Pack engine gamedata ──────────────────────────────────────────────────────
+
+$Compressor   = Join-Path $Root "compressor"
+$CompStaging  = Join-Path $Compressor "gamedata"
+$CompressedDb = Join-Path $Compressor "gamedata.db0"
+$DbOut        = "D:\Games\Anomaly xrRazom\db\mods\00_modded_exes_gamedata.db0"
+
+if (-not (Test-Path $EngineGamedata)) { throw "Engine gamedata not found: $EngineGamedata" }
+
+Write-Host "  Packing engine gamedata ..." -ForegroundColor Gray
+
+if (Test-Path $CompStaging) { Remove-Item $CompStaging -Recurse -Force }
+New-Item -Path $CompStaging -ItemType Directory -Force | Out-Null
+Copy-Item (Join-Path $EngineGamedata "*") $CompStaging -Recurse -Force
+
+Push-Location $Compressor
+try {
+    & .\xrCompress.exe gamedata -ltx build_patch.ltx -pack -strong -1024 -db
+    if ($LASTEXITCODE -ne 0) { throw "xrCompress.exe failed (exit $LASTEXITCODE)" }
+} finally {
+    Pop-Location
+}
+
+Move-Item $CompressedDb $DbOut -Force
+Remove-Item $CompStaging -Recurse -Force
+
+Write-Host "  -> $DbOut" -ForegroundColor Gray
+
+# ── Deploy MCM + xrRazom scripts ─────────────────────────────────────────────
 
 # MCM — mirror entire gamedata tree (configs, textures, scripts) before our scripts.
 Write-Host "  Deploying MCM ..." -ForegroundColor Gray
 Copy-Item (Join-Path $McmGamedata "*") $GameData -Recurse -Force
 $mcmScripts = Get-ChildItem (Join-Path $McmGamedata "scripts\*.script") -ErrorAction SilentlyContinue
 Write-Host "  MCM deployed ($($mcmScripts.Count) scripts + configs + textures)." -ForegroundColor Gray
+
+# xrRazom configs (XML, localization) — mirror non-script gamedata subtree.
+$SrcConfigs = Join-Path $Prison "xrRazom\gamedata\configs"
+if (Test-Path $SrcConfigs) {
+    Write-Host "  Deploying xrRazom configs ..." -ForegroundColor Gray
+    Copy-Item (Join-Path $SrcConfigs "*") (Join-Path $GameData "configs") -Recurse -Force
+}
 
 Write-Host "  Deploying xrRazom scripts ..." -ForegroundColor Gray
 $scripts = Get-ChildItem (Join-Path $SrcScripts "*.script")
@@ -149,26 +181,5 @@ foreach ($f in $scripts) {
 }
 
 Write-Host "  $($scripts.Count) xrRazom scripts deployed ($pruned pruned)." -ForegroundColor Gray
-
-# ── Pack modded-exes gamedata ────────────────────────────────────────────────
-
-if ($PackGamedata) {
-    $ModdedExesGamedata = Join-Path $Root "gamedata"
-    $Converter          = "D:\Games\Anomaly xrRazom\tools\converter.exe"
-    $DbOut              = "D:\Games\Anomaly xrRazom\db\mods\00_modded_exes.db0"
-
-    if (-not (Test-Path $ModdedExesGamedata)) { throw "Modded-exes gamedata not found: $ModdedExesGamedata" }
-    if (-not (Test-Path $Converter))          { throw "converter.exe not found: $Converter" }
-
-    Write-Host "`nPacking modded-exes gamedata ..." -ForegroundColor Cyan
-    Push-Location (Split-Path $Converter)
-    try {
-        & $Converter -pack -xdb -out $DbOut $ModdedExesGamedata
-        if ($LASTEXITCODE -ne 0) { throw "converter.exe failed (exit $LASTEXITCODE)" }
-    } finally {
-        Pop-Location
-    }
-    Write-Host "  -> $DbOut" -ForegroundColor Gray
-}
 
 Write-Host "`nDone." -ForegroundColor Green

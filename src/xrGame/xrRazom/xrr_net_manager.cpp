@@ -11,6 +11,26 @@
 
 XrrNetManager* XrrNetManager::s_instance = nullptr;
 
+// Forward declaration — defined after update()
+static void dispatch_hello_from_peer(lua_State* L, HSteamNetConnection conn,
+                                     const xr_vector<u8>& raw,
+                                     XrrPlayerManager& players);
+
+// Standalone GNS requires one-time init after SteamAPI_Init().
+// Called lazily from start_host/start_host_lan, not at engine startup.
+extern "C" bool GameNetworkingSockets_Init(const SteamNetworkingIdentity*, SteamNetworkingErrMsg*);
+static void ensure_gns_initialized()
+{
+    static bool s_done = false;
+    if (s_done) return;
+    SteamNetworkingErrMsg errMsg;
+    if (GameNetworkingSockets_Init(nullptr, &errMsg))
+        Msg("[xrRazom] GameNetworkingSockets_Init OK");
+    else
+        Msg("[xrRazom] GameNetworkingSockets_Init FAILED: %s", errMsg);
+    s_done = true;
+}
+
 // ── Singleton ─────────────────────────────────────────────────────────────────
 
 XrrNetManager* XrrNetManager::instance()
@@ -105,6 +125,46 @@ void XrrNetManager::update(lua_State* L)
             lua_pcall(L, 1, 0, 0);
         }
         else lua_pop(L, 1);
+    }
+
+    // Pull inbound GNS messages — server side (all clients via poll group).
+    if (m_poll_group != k_HSteamNetPollGroup_Invalid)
+    {
+        SteamNetworkingMessage_t* msgs[64];
+        int n = SteamNetworkingSockets()->ReceiveMessagesOnPollGroup(m_poll_group, msgs, 64);
+        for (int i = 0; i < n; ++i)
+        {
+            auto* msg = msgs[i];
+            if (msg->m_cbSize > 0)
+            {
+                const u8 type_byte = *static_cast<const u8*>(msg->m_pData);
+                if (static_cast<XrrMsgType>(type_byte) == XrrMsgType::HELLO)
+                {
+                    const auto* p = static_cast<const u8*>(msg->m_pData);
+                    xr_vector<u8> raw;
+                    raw.assign(p, p + msg->m_cbSize);
+                    dispatch_hello_from_peer(L, msg->m_conn, raw, m_players);
+                }
+                else
+                    m_rpc.enqueue(msg->m_conn, msg->m_pData, static_cast<u32>(msg->m_cbSize));
+            }
+            msg->Release();
+        }
+    }
+
+    // Pull inbound GNS messages — client side (from host).
+    if (m_client.is_connected())
+    {
+        SteamNetworkingMessage_t* msgs[64];
+        int n = SteamNetworkingSockets()->ReceiveMessagesOnConnection(
+            m_client.connection(), msgs, 64);
+        for (int i = 0; i < n; ++i)
+        {
+            m_rpc.enqueue(msgs[i]->m_conn,
+                          msgs[i]->m_pData,
+                          static_cast<u32>(msgs[i]->m_cbSize));
+            msgs[i]->Release();
+        }
     }
 
     m_rpc.dispatch_pending(L);
@@ -208,6 +268,8 @@ void XrrNetManager::on_connection_changed(SteamNetConnectionStatusChangedCallbac
         if (newState == k_ESteamNetworkingConnectionState_Connecting)
         {
             SteamNetworkingSockets()->AcceptConnection(conn);
+            if (m_poll_group != k_HSteamNetPollGroup_Invalid)
+                SteamNetworkingSockets()->SetConnectionPollGroup(conn, m_poll_group);
         }
         else if (newState == k_ESteamNetworkingConnectionState_ClosedByPeer ||
                  newState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
@@ -249,7 +311,9 @@ void XrrNetManager::on_connection_changed(SteamNetConnectionStatusChangedCallbac
 
 void XrrNetManager::start_host(u16 virtual_port)
 {
+    ensure_gns_initialized();
     m_is_host = true;
+    m_poll_group = SteamNetworkingSockets()->CreatePollGroup();
     // Warm up SDR here — SteamAPI is live by the time Lua calls StartHost().
     SteamNetworkingUtils()->InitRelayNetworkAccess();
     m_server.open_listen_socket(virtual_port, &XrrNetManager::s_on_connection_changed);
@@ -258,6 +322,7 @@ void XrrNetManager::start_host(u16 virtual_port)
 
 void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
 {
+    ensure_gns_initialized();
     m_is_host = false;
     SteamNetworkingIdentity id;
     id.SetSteamID64(host_steam64);
@@ -267,13 +332,16 @@ void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
 
 void XrrNetManager::start_host_lan(u16 port)
 {
+    ensure_gns_initialized();
     m_is_host = true;
+    m_poll_group = SteamNetworkingSockets()->CreatePollGroup();
     m_server.open_listen_socket_ip(port, &XrrNetManager::s_on_connection_changed);
     Msg("[xrRazom] LAN listen socket opened on port %u", port);
 }
 
 void XrrNetManager::join_host_lan(pcstr addr_port)
 {
+    ensure_gns_initialized();
     m_is_host = false;
     m_client.connect_ip(addr_port, &XrrNetManager::s_on_connection_changed);
     Msg("[xrRazom] Connecting to LAN host at %s", addr_port);

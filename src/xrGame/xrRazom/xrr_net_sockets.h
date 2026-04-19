@@ -19,6 +19,7 @@ public:
     void close_listen_socket();
 
     void assign_socket(HSteamListenSocket s) { m_socket = s; }
+    HSteamListenSocket socket() const { return m_socket; }
 
 private:
     HSteamListenSocket m_socket{ k_HSteamListenSocket_Invalid };

@@ -2,6 +2,7 @@
 #include "xrr_player_manager.h"
 #include "xrr_net_sockets.h"
 #include "xrr_net_rpc.h"
+#include <steam/isteamnetworkingsockets.h>
 #include <atomic>
 #include <mutex>
 
@@ -80,6 +81,7 @@ private:
     XrrServer           m_server;
     XrrClient           m_client;
     XrrRpcDispatcher    m_rpc;
+    HSteamNetPollGroup  m_poll_group{ k_HSteamNetPollGroup_Invalid };
 
     xr_vector<xr_string> m_blocked_info_portions;
 
