@@ -44,7 +44,7 @@ $GameBin     = "D:\Games\Anomaly xrRazom\bin"
 $GameData    = "D:\Games\Anomaly xrRazom\gamedata"
 $GameScripts = Join-Path $GameData "scripts"
 $SrcScripts  = Join-Path $Prison "xrRazom\gamedata\scripts"
-$EngineGamedata = Join-Path $Root "gamedata\gamedata"
+$EngineGamedata = Join-Path $Root "gamedata"
 $McmGamedata = Join-Path $Prison "MCM\gamedata"
 $GnsSrc      = Join-Path $Prison "xrRazom\bin\GameNetworkingSockets.dll"
 
