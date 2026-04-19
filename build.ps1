@@ -148,7 +148,7 @@ Write-Host "  $($scripts.Count) xrRazom scripts deployed ($pruned pruned)." -For
 # ── Pack modded-exes gamedata ────────────────────────────────────────────────
 
 if ($PackGamedata) {
-    $ModdedExesGamedata = "C:\Users\riabk\Desktop\prison\STALKER-Anomaly-modded-exes_2024.9.23\gamedata"
+    $ModdedExesGamedata = Join-Path $Root "gamedata"
     $Converter          = "D:\Games\Anomaly xrRazom\tools\converter.exe"
     $DbOut              = "D:\Games\Anomaly xrRazom\db\mods\00_modded_exes.db0"
 
