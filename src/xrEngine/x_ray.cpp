@@ -8,7 +8,7 @@
 #include "stdafx.h"
 #include "igame_level.h"
 #include "igame_persistent.h"
-#include "xrRazom/xrr_net_init.h"
+//#include "xrRazom/xrr_net_init.h"
 
 #include "dedicated_server_only.h"
 #include "no_single.h"
@@ -173,7 +173,7 @@ void InitEngine()
 	Engine.Initialize();
 	while (!g_bIntroFinished) Sleep(100);
 	Device.Initialize();
-	xrr_net_global_init();
+	//xrr_net_global_init();
 }
 
 struct path_excluder_predicate
