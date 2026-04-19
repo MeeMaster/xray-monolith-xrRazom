@@ -44,6 +44,7 @@ $GameBin     = "D:\Games\Anomaly xrRazom\bin"
 $GameData    = "D:\Games\Anomaly xrRazom\gamedata"
 $GameScripts = Join-Path $GameData "scripts"
 $SrcScripts  = Join-Path $Prison "xrRazom\gamedata\scripts"
+$EngineGamedata = Join-Path $Root "gamedata\gamedata"
 $McmGamedata = Join-Path $Prison "MCM\gamedata"
 $GnsSrc      = Join-Path $Prison "xrRazom\bin\GameNetworkingSockets.dll"
 
@@ -114,6 +115,10 @@ if ($All) {
 # gns.dll (GNS runtime — import lib links against this name)
 Write-Host "  Deploying gns.dll ..." -ForegroundColor Gray
 Copy-Item $GnsSrc (Join-Path $GameBin "gns.dll") -Force
+
+# Engine gamedata (modded-exes scripts, shaders, configs) — deployed first so MCM/xrRazom can override.
+Write-Host "  Deploying engine gamedata ..." -ForegroundColor Gray
+Copy-Item (Join-Path $EngineGamedata "*") $GameData -Recurse -Force
 
 # MCM — mirror entire gamedata tree (configs, textures, scripts) before our scripts.
 Write-Host "  Deploying MCM ..." -ForegroundColor Gray
