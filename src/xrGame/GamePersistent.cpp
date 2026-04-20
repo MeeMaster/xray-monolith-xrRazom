@@ -18,6 +18,7 @@
 #include "ActorEffector.h"
 #include "actor.h"
 #include "spectator.h"
+#include "xrRazom/xrr_net_manager.h"
 
 #include "UI/UItextureMaster.h"
 
@@ -852,17 +853,20 @@ static BOOL bEntryFlag = TRUE;
 
 void CGamePersistent::OnAppActivate()
 {
+	auto* xrr = XrrNetManager::get();
+	if (xrr && xrr->is_session_active())
+	{
+		bEntryFlag = TRUE;
+		return;
+	}
+
 	bool bIsMP = (g_pGameLevel && Level().game && GameID() != eGameIDSingle);
 	bIsMP &= !Device.Paused();
 
 	if (!bIsMP)
-	{
 		Device.Pause(FALSE, !bRestorePause, TRUE, "CGP::OnAppActivate");
-	}
 	else
-	{
 		Device.Pause(FALSE, TRUE, TRUE, "CGP::OnAppActivate MP");
-	}
 
 	bEntryFlag = TRUE;
 }
@@ -870,6 +874,13 @@ void CGamePersistent::OnAppActivate()
 void CGamePersistent::OnAppDeactivate()
 {
 	if (!bEntryFlag) return;
+
+	auto* xrr = XrrNetManager::get();
+	if (xrr && xrr->is_session_active())
+	{
+		bEntryFlag = FALSE;
+		return;
+	}
 
 	bool bIsMP = (g_pGameLevel && Level().game && GameID() != eGameIDSingle);
 
@@ -950,6 +961,8 @@ void CGamePersistent::LoadTitle(bool change_tip, shared_str map_name)
 
 bool CGamePersistent::CanBePaused()
 {
+	auto* xrr = XrrNetManager::get();
+	if (xrr && xrr->has_active_peers()) return false;
 	return IsGameTypeSingle() || (g_pGameLevel && Level().IsDemoPlay());
 }
 

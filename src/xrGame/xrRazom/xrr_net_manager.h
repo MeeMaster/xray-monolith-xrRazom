@@ -5,6 +5,7 @@
 #include <steam/isteamnetworkingsockets.h>
 #include <atomic>
 #include <mutex>
+#include <thread>
 
 struct lua_State;
 
@@ -17,9 +18,12 @@ class XrrNetManager
 public:
     static XrrNetManager* instance();
     static void           destroy();
+    static void           init_gns();   // idempotent — safe to call at engine start
 
     // Lua API — GameManager
     bool                is_host()            const { return m_is_host; }
+    bool                is_session_active()  const { return m_is_host || m_client.is_connected(); }
+    bool                has_active_peers()   const { return m_client.is_connected() || !m_players.peers().empty(); }
     pcstr               get_nickname()       const;
     u64                 get_my_snetid()      const;
     XrrPlayerManager*   get_player_manager()       { return &m_players; }
@@ -69,14 +73,17 @@ public:
     // Called every game tick from xrEngine update — drains RPC queue, dispatches to Lua
     void update(lua_State* L);
 
-    ~XrrNetManager() = default; // public: luabind_delete.h requires accessible dtor
+    ~XrrNetManager(); // public: luabind_delete.h requires accessible dtor
 
 private:
     XrrNetManager();
 
     bool                m_is_host{ false };
+    bool                m_is_lan{ false };
     int                 m_max_players{ 4 };
     bool                m_game_loaded{ false };
+    u64                 m_lan_id{ 0 };   // random per-instance ID — unique per process, used as peer identity
+    xr_string           m_nickname;      // cached at construction — safe to read from poll thread
     XrrPlayerManager    m_players;
     XrrServer           m_server;
     XrrClient           m_client;
@@ -89,6 +96,14 @@ private:
     std::atomic<bool>  m_pending_client_connected{ false };
     std::mutex         m_pending_disc_mutex;
     xr_vector<u64>     m_pending_disconnects;
+    bool               m_had_peers{ false };
+
+    // Background poll thread — calls RunCallbacks() so GNS delivers state changes
+    // even when no game level is running (e.g. peer at main menu).
+    std::thread              m_gns_poll_thread;
+    std::atomic<bool>        m_gns_poll_running{ false };
+    std::atomic<u32>         m_pending_hello_conn{ k_HSteamNetConnection_Invalid };
+    void                     poll_loop();
 
     void send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload);
     void send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload);

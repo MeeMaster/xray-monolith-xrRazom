@@ -42,6 +42,11 @@ $EngineGamedata = Join-Path $Root "gamedata"
 $McmGamedata = Join-Path $Prison "MCM\gamedata"
 $GnsSrc      = Join-Path $Prison "xrRazom\bin\GameNetworkingSockets.dll"
 
+$PeerBin     = "D:\Games\Anomaly xrRazom Peer\bin"
+$PeerData    = "D:\Games\Anomaly xrRazom Peer\gamedata"
+$PeerScripts = Join-Path $PeerData "scripts"
+$PeerDbOut   = "D:\Games\Anomaly xrRazom Peer\db\mods\00_modded_exes_gamedata.db0"
+
 $MSBuild = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe"
 if (-not (Test-Path $MSBuild)) {
     # VS full install path
@@ -89,30 +94,35 @@ if (-not $SkipBuild) {
 
 # ── Deploy ───────────────────────────────────────────────────────────────────
 
-function Deploy-Exe([string]$cfg) {
+function Deploy-Exe([string]$cfg, [string]$binPath) {
     $exeName = $ExeMap[$cfg]
     $src  = Join-Path $BuildOut $exeName
-    $dest = Join-Path $GameBin  $exeName
-    Write-Host "  Deploying $exeName ..." -ForegroundColor Gray
+    $dest = Join-Path $binPath  $exeName
+    $label = Split-Path $binPath -Parent | Split-Path -Leaf
+    Write-Host "  [$label] Deploying $exeName ..." -ForegroundColor Gray
     Copy-Item $src $dest -Force
 }
 
 Write-Host "`nDeploying to test environment ..." -ForegroundColor Cyan
 
 # Exes
-if ($All) {
-    foreach ($cfg in $AllConfigs) { Deploy-Exe $cfg }
-} else {
-    Deploy-Exe $Config
+foreach ($binPath in @($GameBin, $PeerBin)) {
+    if ($All) {
+        foreach ($cfg in $AllConfigs) { Deploy-Exe $cfg $binPath }
+    } else {
+        Deploy-Exe $Config $binPath
+    }
 }
 
 # GNS runtime + its dependencies (protobuf, crypto, ICU bundled alongside GNS)
 Write-Host "  Deploying GNS runtime ..." -ForegroundColor Gray
 $GnsBin = Split-Path $GnsSrc
-Copy-Item $GnsSrc (Join-Path $GameBin "gns.dll") -Force
-foreach ($dll in @("libprotobuf.dll", "libcrypto-3-x64.dll", "icudt65.dll", "icuuc65.dll")) {
-    $src = Join-Path $GnsBin $dll
-    if (Test-Path $src) { Copy-Item $src $GameBin -Force }
+foreach ($binPath in @($GameBin, $PeerBin)) {
+    Copy-Item $GnsSrc (Join-Path $binPath "gns.dll") -Force
+    foreach ($dll in @("libprotobuf.dll", "libcrypto-3-x64.dll", "icudt65.dll", "icuuc65.dll")) {
+        $src = Join-Path $GnsBin $dll
+        if (Test-Path $src) { Copy-Item $src $binPath -Force }
+    }
 }
 
 # ── Pack engine gamedata ──────────────────────────────────────────────────────
@@ -139,47 +149,52 @@ try {
 }
 
 Move-Item $CompressedDb $DbOut -Force
+Copy-Item $DbOut $PeerDbOut -Force
 Remove-Item $CompStaging -Recurse -Force
 
 Write-Host "  -> $DbOut" -ForegroundColor Gray
 
 # ── Deploy MCM + xrRazom scripts ─────────────────────────────────────────────
 
-# MCM — mirror entire gamedata tree (configs, textures, scripts) before our scripts.
-Write-Host "  Deploying MCM ..." -ForegroundColor Gray
-Copy-Item (Join-Path $McmGamedata "*") $GameData -Recurse -Force
-$mcmScripts = Get-ChildItem (Join-Path $McmGamedata "scripts\*.script") -ErrorAction SilentlyContinue
-Write-Host "  MCM deployed ($($mcmScripts.Count) scripts + configs + textures)." -ForegroundColor Gray
+function Deploy-Gamedata-To([string]$gameData, [string]$scriptsDir) {
+    $label = Split-Path $gameData -Parent | Split-Path -Leaf
 
-# xrRazom configs (XML, localization) — mirror non-script gamedata subtree.
-$SrcConfigs = Join-Path $Prison "xrRazom\gamedata\configs"
-if (Test-Path $SrcConfigs) {
-    Write-Host "  Deploying xrRazom configs ..." -ForegroundColor Gray
-    Copy-Item (Join-Path $SrcConfigs "*") (Join-Path $GameData "configs") -Recurse -Force
-}
+    Write-Host "  [$label] Deploying MCM ..." -ForegroundColor Gray
+    Copy-Item (Join-Path $McmGamedata "*") $gameData -Recurse -Force
+    $mcmScripts = Get-ChildItem (Join-Path $McmGamedata "scripts\*.script") -ErrorAction SilentlyContinue
+    Write-Host "  [$label] MCM deployed ($($mcmScripts.Count) scripts + configs + textures)." -ForegroundColor Gray
 
-Write-Host "  Deploying xrRazom scripts ..." -ForegroundColor Gray
-$scripts = Get-ChildItem (Join-Path $SrcScripts "*.script")
-if ($scripts.Count -eq 0) { throw "No .script files found in $SrcScripts" }
-
-# Prune: delete any .script owned by neither MCM nor xrRazom (stale from renames/deletes).
-$keep = @{}
-foreach ($f in $mcmScripts) { $keep[$f.Name] = $true }
-foreach ($f in $scripts)    { $keep[$f.Name] = $true }
-$pruned = 0
-foreach ($existing in Get-ChildItem (Join-Path $GameScripts "*.script") -ErrorAction SilentlyContinue) {
-    if (-not $keep.ContainsKey($existing.Name)) {
-        Remove-Item $existing.FullName -Force
-        Write-Host "    - pruned $($existing.Name)" -ForegroundColor DarkYellow
-        $pruned++
+    $SrcConfigs = Join-Path $Prison "xrRazom\gamedata\configs"
+    if (Test-Path $SrcConfigs) {
+        Write-Host "  [$label] Deploying xrRazom configs ..." -ForegroundColor Gray
+        Copy-Item (Join-Path $SrcConfigs "*") (Join-Path $gameData "configs") -Recurse -Force
     }
+
+    Write-Host "  [$label] Deploying xrRazom scripts ..." -ForegroundColor Gray
+    $xrrScripts = Get-ChildItem (Join-Path $SrcScripts "*.script")
+    if ($xrrScripts.Count -eq 0) { throw "No .script files found in $SrcScripts" }
+
+    $keep = @{}
+    foreach ($f in $mcmScripts) { $keep[$f.Name] = $true }
+    foreach ($f in $xrrScripts) { $keep[$f.Name] = $true }
+    $pruned = 0
+    foreach ($existing in Get-ChildItem (Join-Path $scriptsDir "*.script") -ErrorAction SilentlyContinue) {
+        if (-not $keep.ContainsKey($existing.Name)) {
+            Remove-Item $existing.FullName -Force
+            Write-Host "    - pruned $($existing.Name)" -ForegroundColor DarkYellow
+            $pruned++
+        }
+    }
+
+    foreach ($f in $xrrScripts) {
+        Copy-Item $f.FullName (Join-Path $scriptsDir $f.Name) -Force
+        Write-Host "    $($f.Name)" -ForegroundColor DarkGray
+    }
+
+    Write-Host "  [$label] $($xrrScripts.Count) xrRazom scripts deployed ($pruned pruned)." -ForegroundColor Gray
 }
 
-foreach ($f in $scripts) {
-    Copy-Item $f.FullName (Join-Path $GameScripts $f.Name) -Force
-    Write-Host "    $($f.Name)" -ForegroundColor DarkGray
-}
-
-Write-Host "  $($scripts.Count) xrRazom scripts deployed ($pruned pruned)." -ForegroundColor Gray
+Deploy-Gamedata-To $GameData $GameScripts
+Deploy-Gamedata-To $PeerData $PeerScripts
 
 Write-Host "`nDone." -ForegroundColor Green

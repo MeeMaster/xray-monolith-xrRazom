@@ -8,6 +8,8 @@
 #include <steam/isteamnetworkingutils.h>
 #include <steam/steamnetworkingtypes.h>
 #include <algorithm>
+#include <random>
+#include <chrono>
 
 XrrNetManager* XrrNetManager::s_instance = nullptr;
 
@@ -15,6 +17,9 @@ XrrNetManager* XrrNetManager::s_instance = nullptr;
 static void dispatch_hello_from_peer(lua_State* L, HSteamNetConnection conn,
                                      const xr_vector<u8>& raw,
                                      XrrPlayerManager& players);
+
+// Defined in MainMenu.cpp — restores seqFrame/pause if menu was open before first peer.
+extern void xrr_net_unpause_for_multiplayer();
 
 // Standalone GNS requires one-time init after SteamAPI_Init().
 // Called lazily from start_host/start_host_lan, not at engine startup.
@@ -33,6 +38,16 @@ static void ensure_gns_initialized()
 
 // ── Singleton ─────────────────────────────────────────────────────────────────
 
+void XrrNetManager::init_gns()
+{
+    ensure_gns_initialized();
+    // Registered here (member context) so we can access private s_on_connection_changed.
+    // Delivered via RunCallbacks() — poll_loop() covers the main-menu case.
+    SteamNetworkingUtils()->SetGlobalConfigValuePtr(
+        k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged,
+        reinterpret_cast<void*>(&XrrNetManager::s_on_connection_changed));
+}
+
 XrrNetManager* XrrNetManager::instance()
 {
     if (!s_instance) s_instance = new XrrNetManager();
@@ -45,18 +60,92 @@ void XrrNetManager::destroy()
     s_instance = nullptr;
 }
 
-XrrNetManager::XrrNetManager() = default;
+static u64 load_or_create_lan_id()
+{
+    string_path path;
+    xr_strcpy(path, FS.get_path("$app_data_root$")->m_Path);
+    xr_strcat(path, "xrrazom_lan_id.bin");
+
+    FILE* f = fopen(path, "rb");
+    if (f)
+    {
+        u64 id = 0;
+        fread(&id, sizeof(id), 1, f);
+        fclose(f);
+        if (id != 0) return id;
+    }
+
+    std::random_device rd;
+    std::mt19937_64    gen(rd());
+    u64 id = gen();
+
+    f = fopen(path, "wb");
+    if (f)
+    {
+        fwrite(&id, sizeof(id), 1, f);
+        fclose(f);
+    }
+    return id;
+}
+
+XrrNetManager::XrrNetManager()
+{
+    m_lan_id = load_or_create_lan_id();
+    Msg("[xrRazom] LAN peer ID: %llu", m_lan_id);
+
+    auto* f    = SteamFriends();
+    m_nickname = f ? f->GetPersonaName() : "Player";
+
+    m_gns_poll_running = true;
+    m_gns_poll_thread  = std::thread(&XrrNetManager::poll_loop, this);
+}
+
+XrrNetManager::~XrrNetManager()
+{
+    m_gns_poll_running = false;
+    if (m_gns_poll_thread.joinable())
+        m_gns_poll_thread.join();
+}
+
+void XrrNetManager::poll_loop()
+{
+    while (m_gns_poll_running.load(std::memory_order_relaxed))
+    {
+        if (auto* sockets = SteamNetworkingSockets())
+            sockets->RunCallbacks();
+
+        // Drain hello — set by on_connection_changed, sent here outside the callback.
+        u32 conn = m_pending_hello_conn.exchange(k_HSteamNetConnection_Invalid);
+        if (conn != k_HSteamNetConnection_Invalid)
+        {
+            send_hello(static_cast<HSteamNetConnection>(conn));
+            Msg("[xrRazom] Connected to host, HELLO sent");
+            m_pending_client_connected = true;
+        }
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+}
 
 // ── Steam accessors ───────────────────────────────────────────────────────────
 
 u64 XrrNetManager::get_my_snetid() const
 {
-    return SteamUser()->GetSteamID().ConvertToUint64();
+    if (!m_is_lan)
+    {
+        auto* u = SteamUser();
+        if (u)
+        {
+            u64 id = u->GetSteamID().ConvertToUint64();
+            if (id != 0) return id;
+        }
+    }
+    return m_lan_id;
 }
 
 pcstr XrrNetManager::get_nickname() const
 {
-    return SteamFriends()->GetPersonaName();
+    return m_nickname.c_str();
 }
 
 // ── Settings (plain setters — no GNS side effects per RE findings) ────────────
@@ -93,6 +182,7 @@ u16 XrrNetManager::get_server_id_by_local_id(u16 local_id) const
 
 void XrrNetManager::update(lua_State* L)
 {
+    // RunCallbacks() is owned by poll_loop() — calling it here concurrently is unsafe.
     // Drain peer disconnects queued from the GNS callback thread.
     xr_vector<u64> discs;
     {
@@ -168,6 +258,12 @@ void XrrNetManager::update(lua_State* L)
     }
 
     m_rpc.dispatch_pending(L);
+
+    // Unpause game if menu was already open when the first peer connected.
+    bool has_peers = !m_players.peers().empty();
+    if (m_is_host && !m_had_peers && has_peers)
+        xrr_net_unpause_for_multiplayer();
+    m_had_peers = has_peers;
 }
 
 // ── Internal send helpers ─────────────────────────────────────────────────────
@@ -202,7 +298,7 @@ void XrrNetManager::send_hello(HSteamNetConnection conn)
     w.w_u8(1);                  // protocol_version
     w.w_str("0.1.0");           // mod_version
     w.w_u32(0);                 // capabilities (reserved)
-    w.w_u64(get_my_snetid());   // steam64
+    w.w_u64(get_my_snetid());   // peer_id
     w.w_str(get_nickname());    // nickname
     m_rpc.send_reliable(conn, XrrMsgType::HELLO, w.buf);
 }
@@ -217,7 +313,7 @@ static void dispatch_hello_from_peer(lua_State* L, HSteamNetConnection conn,
     u8         proto_ver = rd.r_u8();
     XrrStrView mod_ver   = rd.r_str();
     u32        caps      = rd.r_u32();
-    u64        steam64   = rd.r_u64();
+    u64        peer_id   = rd.r_u64();
     XrrStrView nickname  = rd.r_str();
     (void)mod_ver; (void)caps;
 
@@ -234,19 +330,23 @@ static void dispatch_hello_from_peer(lua_State* L, HSteamNetConnection conn,
         return;
     }
 
-    players.add_peer(steam64, conn);
+    players.add_peer(peer_id, conn);
+    Msg("[xrRazom] HELLO accepted: peer_id=%llu nick=%.*s", peer_id, (int)nickname.len, nickname.ptr);
 
     if (L)
     {
         lua_getglobal(L, "OnPlayerConnected");
         if (lua_isfunction(L, -1))
         {
-            lua_pushnumber(L, static_cast<lua_Number>(steam64));
+            lua_pushnumber(L, static_cast<lua_Number>(peer_id));
             lua_pushlstring(L, nickname.ptr, nickname.len);
-            lua_pcall(L, 2, 0, 0);
+            if (lua_pcall(L, 2, 0, 0) != 0)
+            {
+                Msg("[xrRazom] OnPlayerConnected error: %s", lua_tostring(L, -1));
+                lua_pop(L, 1);
+            }
         }
-        else
-            lua_pop(L, 1);
+        else lua_pop(L, 1);
     }
 }
 
@@ -262,6 +362,8 @@ void XrrNetManager::on_connection_changed(SteamNetConnectionStatusChangedCallbac
     const auto newState = info->m_info.m_eState;
     const auto oldState = info->m_eOldState;
     const HSteamNetConnection conn = info->m_hConn;
+    Msg("[xrRazom] on_connection_changed: %d->%d conn=%u is_host=%d",
+        (int)oldState, (int)newState, conn, (int)m_is_host);
 
     if (m_is_host)
     {
@@ -294,9 +396,8 @@ void XrrNetManager::on_connection_changed(SteamNetConnectionStatusChangedCallbac
             (oldState == k_ESteamNetworkingConnectionState_FindingRoute ||
              oldState == k_ESteamNetworkingConnectionState_Connecting))
         {
-            send_hello(conn);
-            Msg("[xrRazom] Connected to host, HELLO sent");
-            m_pending_client_connected = true;
+            // Queue HELLO — sent from poll_loop() outside the GNS callback context.
+            m_pending_hello_conn = static_cast<u32>(conn);
         }
         else if (newState == k_ESteamNetworkingConnectionState_ClosedByPeer ||
                  newState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
@@ -334,28 +435,39 @@ void XrrNetManager::start_host_lan(u16 port)
 {
     ensure_gns_initialized();
     m_is_host = true;
+    m_is_lan  = true;
     m_poll_group = SteamNetworkingSockets()->CreatePollGroup();
-    m_server.open_listen_socket_ip(port, &XrrNetManager::s_on_connection_changed);
-    Msg("[xrRazom] LAN listen socket opened on port %u", port);
+    bool ok = m_server.open_listen_socket_ip(port, &XrrNetManager::s_on_connection_changed);
+    Msg("[xrRazom] LAN listen socket on port %u: %s (handle=%u)",
+        port, ok ? "OK" : "FAILED", m_server.socket());
 }
 
 void XrrNetManager::join_host_lan(pcstr addr_port)
 {
     ensure_gns_initialized();
+    m_client.disconnect();
     m_is_host = false;
-    m_client.connect_ip(addr_port, &XrrNetManager::s_on_connection_changed);
-    Msg("[xrRazom] Connecting to LAN host at %s", addr_port);
+    m_is_lan  = true;
+    bool ok = m_client.connect_ip(addr_port, &XrrNetManager::s_on_connection_changed);
+    Msg("[xrRazom] Connecting to LAN host at %s: %s (handle=%u)",
+        addr_port, ok ? "OK" : "FAILED", m_client.connection());
 }
 
 void XrrNetManager::connect(pcstr input)
 {
     if (strchr(input, '.'))
     {
+        // CUIMessageBox::GetHost() reformats "IP:PORT" as "IP/port=PORT".
+        // Normalize back to "IP:PORT" before parsing.
         char buf[64];
-        if (strchr(input, ':'))
-            xr_strcpy(buf, sizeof(buf), input);
-        else
-            xr_sprintf(buf, "%s:27015", input);
+        xr_strcpy(buf, sizeof(buf), input);
+        if (char* slash = strstr(buf, "/port="))
+        {
+            *slash = ':';
+            memmove(slash + 1, slash + 6, strlen(slash + 6) + 1);
+        }
+        if (!strchr(buf, ':'))
+            xr_strcat(buf, sizeof(buf), ":27015");
         join_host_lan(buf);
     }
     else

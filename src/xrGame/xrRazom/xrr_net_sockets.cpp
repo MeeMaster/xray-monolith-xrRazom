@@ -31,19 +31,16 @@ void XrrServer::close_listen_socket()
 }
 
 bool XrrServer::open_listen_socket_ip(u16 port,
-                                       PFN_SteamNetConnectionStatusChanged callback)
+                                       PFN_SteamNetConnectionStatusChanged /*callback*/)
 {
     SteamNetworkingIPAddr localAddr;
     localAddr.Clear();
     localAddr.m_port = port;
 
-    SteamNetworkingConfigValue_t opts[2];
-    opts[0].SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged,
-                   reinterpret_cast<void*>(callback));
-    opts[1].SetInt32(k_ESteamNetworkingConfig_IP_AllowWithoutAuth, 2);
+    SteamNetworkingConfigValue_t opt;
+    opt.SetInt32(k_ESteamNetworkingConfig_IP_AllowWithoutAuth, 2);
 
-    m_socket = SteamNetworkingSockets()->CreateListenSocketIP(
-        localAddr, callback ? 2 : 1, callback ? opts : &opts[1]);
+    m_socket = SteamNetworkingSockets()->CreateListenSocketIP(localAddr, 1, &opt);
     return m_socket != k_HSteamListenSocket_Invalid;
 }
 
@@ -87,19 +84,16 @@ bool XrrClient::connect(const SteamNetworkingIdentity& host_identity, u16 virtua
 }
 
 bool XrrClient::connect_ip(pcstr addr_port,
-                            PFN_SteamNetConnectionStatusChanged callback)
+                            PFN_SteamNetConnectionStatusChanged /*callback*/)
 {
     SteamNetworkingIPAddr addr;
     if (!parse_ip_addr(addr_port, addr))
         return false;
 
-    SteamNetworkingConfigValue_t opts[2];
-    opts[0].SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged,
-                   reinterpret_cast<void*>(callback));
-    opts[1].SetInt32(k_ESteamNetworkingConfig_IP_AllowWithoutAuth, 2);
+    SteamNetworkingConfigValue_t opt;
+    opt.SetInt32(k_ESteamNetworkingConfig_IP_AllowWithoutAuth, 2);
 
-    m_connection = SteamNetworkingSockets()->ConnectByIPAddress(
-        addr, callback ? 2 : 1, callback ? opts : &opts[1]);
+    m_connection = SteamNetworkingSockets()->ConnectByIPAddress(addr, 1, &opt);
     return m_connection != k_HSteamNetConnection_Invalid;
 }
 

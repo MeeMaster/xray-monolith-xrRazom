@@ -4,9 +4,11 @@
 
 void xrr_net_global_init()
 {
-    // SDR warm-up is deferred to start_host() so it fires after SteamAPI_Init(),
-    // which happens inside xrGame well after this engine-startup call.
-    Msg("[xrRazom] net global init — SDR warm-up deferred to host start");
+    // GNS (open-source, no SteamAPI_Init dependency) — initialize now so the
+    // global callback and service thread are live before any connect attempt.
+    // SDR warm-up stays deferred to start_host() (needs SteamAPI alive).
+    XrrNetManager::init_gns();
+    Msg("[xrRazom] net global init");
 }
 
 void xrr_net_global_shutdown()

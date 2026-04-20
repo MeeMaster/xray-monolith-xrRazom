@@ -25,6 +25,7 @@
 #pragma comment(lib, "shell32.lib")
 
 #include "object_broker.h"
+#include "xrRazom/xrr_net_manager.h"
 
 #include "account_manager.h"
 #include "login_manager.h"
@@ -58,6 +59,16 @@ string128 ErrMsgBoxTemplate [] = {
 extern bool b_shniaganeed_pp;
 
 CMainMenu* MainMenu() { return (CMainMenu*)g_pGamePersistent->m_pMainMenu; };
+
+// seqFrame must be re-added because Activate() removes it for single-player menus;
+// without this the game freezes while the host stays in the menu after first peer joins.
+void xrr_net_unpause_for_multiplayer()
+{
+    auto* mm = static_cast<CMainMenu*>(g_pGamePersistent->m_pMainMenu);
+    if (!mm || !mm->IsActive() || !g_pGameLevel) return;
+    Device.seqFrame.Add(g_pGameLevel);
+    Device.Pause(FALSE, TRUE, FALSE, "xrr_peer_connected");
+}
 //----------------------------------------------------------------------------------
 #define INIT_MSGBOX(_box, _template)	{ _box = xr_new<CUIMessageBoxEx>(); _box->InitMessageBox(_template);}
 //----------------------------------------------------------------------------------
@@ -182,7 +193,9 @@ void CMainMenu::Activate(bool bActivate)
 		(m_screenshotFrame == Device.dwFrame + 1))
 		return;
 
-	bool b_is_single = IsGameTypeSingle();
+	auto* xrr = XrrNetManager::get();
+	bool b_is_single = IsGameTypeSingle() && !(xrr && xrr->has_active_peers());
+	bool xrr_active  = xrr && xrr->is_session_active();
 
 	if (g_dedicated_server && bActivate) return;
 
@@ -196,7 +209,8 @@ void CMainMenu::Activate(bool bActivate)
 	if (bActivate)
 	{
 		b_shniaganeed_pp = true;
-		Device.Pause(TRUE, FALSE, TRUE, "mm_activate1");
+		if (!xrr_active)
+			Device.Pause(TRUE, FALSE, TRUE, "mm_activate1");
 		m_Flags.set(flActive | flNeedChangeCapture,TRUE);
 
 		m_Flags.set(flRestoreCursor, GetUICursor().IsVisible());
@@ -220,7 +234,7 @@ void CMainMenu::Activate(bool bActivate)
 
 		if (g_pGameLevel)
 		{
-			if (b_is_single)
+			if (b_is_single && !xrr_active)
 			{
 				Device.seqFrame.Remove(g_pGameLevel);
 			}
@@ -257,7 +271,7 @@ void CMainMenu::Activate(bool bActivate)
 		CleanInternals();
 		if (g_pGameLevel)
 		{
-			if (b_is_single)
+			if (b_is_single && !xrr_active)
 			{
 				Device.seqFrame.Add(g_pGameLevel);
 			}

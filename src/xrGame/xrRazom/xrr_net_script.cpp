@@ -10,13 +10,41 @@ static XrrNetManager* lua_SteamGameManager() { return XrrNetManager::instance();
 static XrrServer*     lua_SteamServer()      { return XrrNetManager::instance()->get_server(); }
 static XrrClient*     lua_SteamClient()      { return XrrNetManager::instance()->get_client(); }
 
+// u64 has no default luabind converter — all u64 crossing the Lua boundary use double.
+// Matches how C++ pushes peer_id via lua_pushnumber; Steam IDs fit in double (53-bit mantissa).
+static double lua_GetMySNETID(XrrNetManager* m) { return static_cast<double>(m->get_my_snetid()); }
+
+// XrrPlayerManager — netid params are u64; wrap to double.
+static void lua_sync_task_with(XrrPlayerManager* pm, double netid, pcstr task, u32 giver, u16 stage)
+    { pm->sync_task_with(static_cast<u64>(netid), task, giver, stage); }
+static void lua_sync_emission_psy(XrrPlayerManager* pm, double netid, bool is_psy, bool active)
+    { pm->sync_emission_psy(static_cast<u64>(netid), is_psy, active); }
+
+// rpc_script_action — last arg is optional netid (u64); register both arities.
+static void lua_rpc_script_action(XrrNetManager* m, pcstr mod, pcstr fn, pcstr args, bool self)
+    { m->rpc_script_action(mod, fn, args, self); }
+static void lua_rpc_script_action_to(XrrNetManager* m, pcstr mod, pcstr fn, pcstr args, bool self, double netid)
+    { m->rpc_script_action(mod, fn, args, self, static_cast<u64>(netid)); }
+
+// rpc_entity_spawned — optional netid; register both arities.
+static void lua_rpc_entity_spawned(XrrNetManager* m, u16 se_id)
+    { m->rpc_entity_spawned(se_id); }
+static void lua_rpc_entity_spawned_to(XrrNetManager* m, u16 se_id, double netid)
+    { m->rpc_entity_spawned(se_id, static_cast<u64>(netid)); }
+
+// join_host — steam64 is u64; virtual_port defaults to 0.
+static void lua_join_host(XrrNetManager* m, double steam64)
+    { m->join_host(static_cast<u64>(steam64)); }
+static void lua_join_host_port(XrrNetManager* m, double steam64, u16 port)
+    { m->join_host(static_cast<u64>(steam64), port); }
+
 void XrrNetManager::script_register(lua_State* L)
 {
     module(L)
     [
         class_<XrrPlayerManager>("PlayerManager")
-            .def("SyncTaskWith",    &XrrPlayerManager::sync_task_with)
-            .def("SyncEmissionPsy", &XrrPlayerManager::sync_emission_psy)
+            .def("SyncTaskWith",    &lua_sync_task_with)
+            .def("SyncEmissionPsy", &lua_sync_emission_psy)
             .def("HasItem",         &XrrPlayerManager::has_item),
 
         class_<XrrServer>("SteamServerType")
@@ -30,7 +58,7 @@ void XrrNetManager::script_register(lua_State* L)
         class_<XrrNetManager>("SteamGameManagerType")
             .def("GetFlag",                  &XrrNetManager::is_host)
             .def("GetNickName",              &XrrNetManager::get_nickname)
-            .def("GetMySNETID",              &XrrNetManager::get_my_snetid)
+            .def("GetMySNETID",              &lua_GetMySNETID)
             .def("GetPlayerManager",         &XrrNetManager::get_player_manager)
             .def("SetGameLoaded",            &XrrNetManager::set_game_loaded)
             .def("SetMaxPlayers",            &XrrNetManager::set_max_players)
@@ -40,14 +68,16 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SetDrawNetworkStats",      &XrrNetManager::set_draw_network_stats)
             .def("SetDrawPlayerMarks",       &XrrNetManager::set_draw_player_marks)
             .def("OnRequest",                &XrrNetManager::on_request)
-            .def("OnICustomScriptAction",    &XrrNetManager::rpc_script_action)
+            .def("OnICustomScriptAction",    &lua_rpc_script_action)
+            .def("OnICustomScriptAction",    &lua_rpc_script_action_to)
             .def("OnICustomAnimation",       &XrrNetManager::rpc_animation)
             .def("OnIInteract",              &XrrNetManager::rpc_interact)
             .def("OnIDrop",                  &XrrNetManager::rpc_drop)
             .def("OnIGetTask",               &XrrNetManager::rpc_get_task)
             .def("OnForcedTaskState",        &XrrNetManager::rpc_forced_task_state)
             .def("OnQuestSpawner",           &XrrNetManager::rpc_quest_spawner)
-            .def("OnEntitySpawned",          &XrrNetManager::rpc_entity_spawned)
+            .def("OnEntitySpawned",          &lua_rpc_entity_spawned)
+            .def("OnEntitySpawned",          &lua_rpc_entity_spawned_to)
             .def("OnEmissionPsy",            &XrrNetManager::rpc_emission_psy)
             .def("OnCustomSound",            &XrrNetManager::rpc_custom_sound)
             .def("OnTimeChanged",            &XrrNetManager::rpc_time_changed)
@@ -57,7 +87,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("GetLocalIDByServerID",     &XrrNetManager::get_local_id_by_server_id)
             .def("GetServerIDByLocalID",     &XrrNetManager::get_server_id_by_local_id)
             .def("StartHost",                &XrrNetManager::start_host)
-            .def("JoinHost",                 &XrrNetManager::join_host)
+            .def("JoinHost",                 &lua_join_host)
+            .def("JoinHost",                 &lua_join_host_port)
             .def("StartHostLAN",             &XrrNetManager::start_host_lan)
             .def("JoinHostLAN",              &XrrNetManager::join_host_lan)
             .def("Connect",                  &XrrNetManager::connect),

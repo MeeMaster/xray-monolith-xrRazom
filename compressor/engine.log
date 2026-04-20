@@ -1,10 +1,10 @@
-* Detected CPU: 13th Gen Intel(R) Core(TM) i9-13980HX [GenuineIntel], F6/M7/S1, 2418.00 mhz, 19-clk 'rdtsc'
+* Detected CPU: 13th Gen Intel(R) Core(TM) i9-13980HX [GenuineIntel], F6/M7/S1, 2419.00 mhz, 17-clk 'rdtsc'
 * CPU features: RDTSC, MMX, SSE, SSE2, SSE3, SSSE3, SSE4.1, SSE4.2, HTT
 * CPU cores/threads: 24/32
 
 Initializing File System...
 FS: 183 files cached 0 archives, 112Kb memory used.
-Init FileSystem 0.004695 sec
+Init FileSystem 0.006328 sec
 Processing folder: ''
 +F: configs\
 +F: configs\scripts\
@@ -194,7 +194,7 @@ Pack saved.
  
 Files total/skipped/No compression/aliased: 147/0/70/1
 Overal: 519K/1603K, 32.4%
-Elapsed time: 0:1
+Elapsed time: 0:0
 Compression speed: 1.$ Mb/s
  
 
