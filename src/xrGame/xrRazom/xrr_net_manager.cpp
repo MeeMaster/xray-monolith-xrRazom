@@ -148,6 +148,11 @@ pcstr XrrNetManager::get_nickname() const
     return m_nickname.c_str();
 }
 
+void XrrNetManager::set_nickname(pcstr name)
+{
+    m_nickname = (name && *name) ? name : "Player";
+}
+
 // ── Settings (plain setters — no GNS side effects per RE findings) ────────────
 
 void XrrNetManager::set_game_loaded(bool loaded)      { m_game_loaded = loaded; }
@@ -482,6 +487,21 @@ void XrrNetManager::connect(pcstr input)
 void XrrNetManager::block_info_portion(pcstr name)
 {
     m_blocked_info_portions.emplace_back(name);
+}
+
+void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
+                                    u32 lvid, u32 gvid,
+                                    float x, float y, float z)
+{
+    XrrWriter w;
+    w.w_str(level_name);
+    w.w_u32(lvid);
+    w.w_u32(gvid);
+    w.w_f32(x);
+    w.w_f32(y);
+    w.w_f32(z);
+    send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, w.buf);
+    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s", peer_netid, level_name);
 }
 
 // ── RPC outbound ──────────────────────────────────────────────────────────────

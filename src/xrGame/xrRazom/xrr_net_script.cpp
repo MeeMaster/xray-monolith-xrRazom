@@ -38,6 +38,11 @@ static void lua_join_host(XrrNetManager* m, double steam64)
 static void lua_join_host_port(XrrNetManager* m, double steam64, u16 port)
     { m->join_host(static_cast<u64>(steam64), port); }
 
+// send_load_level — peer_netid is u64.
+static void lua_send_load_level(XrrNetManager* m, double netid, pcstr level,
+                                u32 lvid, u32 gvid, float x, float y, float z)
+    { m->send_load_level(static_cast<u64>(netid), level, lvid, gvid, x, y, z); }
+
 void XrrNetManager::script_register(lua_State* L)
 {
     module(L)
@@ -91,7 +96,9 @@ void XrrNetManager::script_register(lua_State* L)
             .def("JoinHost",                 &lua_join_host_port)
             .def("StartHostLAN",             &XrrNetManager::start_host_lan)
             .def("JoinHostLAN",              &XrrNetManager::join_host_lan)
-            .def("Connect",                  &XrrNetManager::connect),
+            .def("Connect",                  &XrrNetManager::connect)
+            .def("SendLoadLevel",            &lua_send_load_level)
+            .def("SetNickName",              &XrrNetManager::set_nickname),
 
         def("SteamGameManager", &lua_SteamGameManager),
         def("SteamServer",      &lua_SteamServer),

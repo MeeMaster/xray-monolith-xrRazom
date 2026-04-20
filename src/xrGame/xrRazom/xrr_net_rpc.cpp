@@ -251,6 +251,23 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         lua_call_safe(L, "OnEmissionPsyTarget", 3);
         break;
     }
+    case XrrMsgType::LOAD_LEVEL:
+    {
+        XrrStrView level_name = rd.r_str();
+        u32        lvid       = rd.r_u32();
+        u32        gvid       = rd.r_u32();
+        float      x         = rd.r_f32();
+        float      y         = rd.r_f32();
+        float      z         = rd.r_f32();
+        lua_pushlstring(L, level_name.ptr, level_name.len);
+        lua_pushnumber(L, lvid);
+        lua_pushnumber(L, gvid);
+        lua_pushnumber(L, x);
+        lua_pushnumber(L, y);
+        lua_pushnumber(L, z);
+        lua_call_safe(L, "OnLoadLevel", 6);
+        break;
+    }
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

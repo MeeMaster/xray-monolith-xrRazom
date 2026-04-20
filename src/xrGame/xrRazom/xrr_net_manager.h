@@ -25,6 +25,7 @@ public:
     bool                is_session_active()  const { return m_is_host || m_client.is_connected(); }
     bool                has_active_peers()   const { return m_client.is_connected() || !m_players.peers().empty(); }
     pcstr               get_nickname()       const;
+    void                set_nickname(pcstr name);
     u64                 get_my_snetid()      const;
     XrrPlayerManager*   get_player_manager()       { return &m_players; }
     XrrServer*          get_server()               { return &m_server; }
@@ -65,6 +66,8 @@ public:
     void rpc_weather_changed(bool changed);
     void request_entity_despawn(u16 se_id);
     void block_info_portion(pcstr name);
+    void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
+                         float x, float y, float z);
 
     // ID translation — delegates to XrrPlayerManager
     u16 get_local_id_by_server_id(u16 server_id) const;

@@ -27,6 +27,7 @@ enum class XrrMsgType : u8
     JOIN_TASK_BULK     = 0x10,
     JOIN_MAP_SPOTS     = 0x11,
     JOIN_ECONOMY       = 0x12,
+    LOAD_LEVEL         = 0x13,
 };
 
 struct XrrRawMessage
