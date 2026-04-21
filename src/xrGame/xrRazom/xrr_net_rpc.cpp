@@ -1,10 +1,12 @@
 #include "stdafx.h"
 #include "pch_script.h"
+#include "xrr_lua_call.h"
 #include "xrr_net_rpc.h"
+#include "xrr_net_manager.h"
 #include "xrr_buf.h"
 #include <steam/isteamnetworkingsockets.h>
 
-// ── Wire helpers ──────────────────────────────────────────────────────────────
+// ── Wire helpers ─────────────────────────────────────────────────────────────
 
 static xr_vector<u8> make_packet(XrrMsgType type, const xr_vector<u8>& payload)
 {
@@ -48,27 +50,6 @@ void XrrRpcDispatcher::broadcast_reliable(const xr_vector<HSteamNetConnection>& 
         send_reliable(conn, type, payload);
 }
 
-// ── Lua dispatch helpers ──────────────────────────────────────────────────────
-
-static bool lua_call_safe(lua_State* L, const char* fn, int nargs)
-{
-    lua_getglobal(L, fn);
-    if (!lua_isfunction(L, -1))
-    {
-        lua_pop(L, 1);
-        lua_pop(L, nargs);
-        return false;
-    }
-    lua_insert(L, -(nargs + 1));
-    if (lua_pcall(L, nargs, 0, 0) != 0)
-    {
-        Msg("[xrRazom][RPC] Lua error in %s: %s", fn, lua_tostring(L, -1));
-        lua_pop(L, 1);
-        return false;
-    }
-    return true;
-}
-
 // ── Inbound typed dispatch (main-thread only) ─────────────────────────────────
 
 static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
@@ -88,14 +69,14 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
             lua_pushnumber(L, 0);
             lua_pushnumber(L, obj_id);
             lua_pushboolean(L, state);
-            lua_call_safe(L, "OnPlayerOpenDoor", 3);
+            xrr_lua_call_safe(L, "OnPlayerOpenDoor", 3);
         }
         else if (t == 2)
         {
             lua_pushnumber(L, 0);
             lua_pushnumber(L, obj_id);
             lua_pushboolean(L, state);
-            lua_call_safe(L, "OnPlayerSwitchButton", 3);
+            xrr_lua_call_safe(L, "OnPlayerSwitchButton", 3);
         }
         else
         {
@@ -103,7 +84,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
             lua_pushnumber(L, t);
             lua_pushnumber(L, obj_id);
             lua_pushboolean(L, state);
-            lua_call_safe(L, "OnPlayerInteracted", 4);
+            xrr_lua_call_safe(L, "OnPlayerInteracted", 4);
         }
         break;
     }
@@ -111,7 +92,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
     {
         u32 server_id = rd.r_u32();
         lua_pushnumber(L, server_id);
-        lua_call_safe(L, "OnEntitySpawned", 1);
+        xrr_lua_call_safe(L, "OnEntitySpawned", 1);
         break;
     }
     case XrrMsgType::TASK_UPDATE:
@@ -127,7 +108,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         lua_pushnumber(L, 0);   // task_mid (STogether artifact, unused)
         lua_pushnumber(L, state);
         lua_pushnumber(L, stage);
-        lua_call_safe(L, "OnPlayerTask", 6);
+        xrr_lua_call_safe(L, "OnPlayerTask", 6);
         break;
     }
     case XrrMsgType::FORCED_TASK:
@@ -138,7 +119,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         lua_pushnumber(L, static_cast<lua_Number>(netid));
         lua_pushlstring(L, task_id.ptr, task_id.len);
         lua_pushnumber(L, state);
-        lua_call_safe(L, "OnForcedTaskState", 3);
+        xrr_lua_call_safe(L, "OnForcedTaskState", 3);
         break;
     }
     case XrrMsgType::SOUND:
@@ -154,7 +135,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         lua_pushnumber(L, y); lua_setfield(L, -2, "y");
         lua_pushnumber(L, z); lua_setfield(L, -2, "z");
         lua_pushnumber(L, se_id);
-        lua_call_safe(L, "OnPlaySound", 3);
+        xrr_lua_call_safe(L, "OnPlaySound", 3);
         break;
     }
     case XrrMsgType::ANIMATION:
@@ -169,7 +150,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         lua_pushboolean(L, exec_self);
         lua_pushnumber(L, duration);
         lua_pushlstring(L, sound.ptr, sound.len);
-        lua_call_safe(L, "OnPlayerAnimation", 5);
+        xrr_lua_call_safe(L, "OnPlayerAnimation", 5);
         break;
     }
     case XrrMsgType::EMISSION:
@@ -178,7 +159,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         bool active = rd.r_bool();
         lua_pushboolean(L, is_psy);
         lua_pushboolean(L, active);
-        lua_call_safe(L, "OnEmissionPsy", 2);
+        xrr_lua_call_safe(L, "OnEmissionPsy", 2);
         break;
     }
     case XrrMsgType::DROP_ITEM:
@@ -187,7 +168,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         u32 target_id = rd.r_u32();
         lua_pushnumber(L, obj_id);
         lua_pushnumber(L, target_id);
-        lua_call_safe(L, "OnPlayerDrop", 2);
+        xrr_lua_call_safe(L, "OnPlayerDrop", 2);
         break;
     }
     case XrrMsgType::CHAT:
@@ -198,33 +179,33 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         lua_pushnumber(L, static_cast<lua_Number>(netid));
         lua_pushlstring(L, nickname.ptr, nickname.len);
         lua_pushlstring(L, msg.ptr, msg.len);
-        lua_call_safe(L, "OnPlayerChatted", 3);
+        xrr_lua_call_safe(L, "OnPlayerChatted", 3);
         break;
     }
     case XrrMsgType::QUEST_SPAWN:
     {
         u32 se_id = rd.r_u32();
         lua_pushnumber(L, se_id);
-        lua_call_safe(L, "OnQuestSpawner", 1);
+        xrr_lua_call_safe(L, "OnQuestSpawner", 1);
         break;
     }
     case XrrMsgType::DESPAWN_REQUEST:
     {
         u32 server_id = rd.r_u32();
         lua_pushnumber(L, server_id);
-        lua_call_safe(L, "OnEntityDespawnRequest", 1);
+        xrr_lua_call_safe(L, "OnEntityDespawnRequest", 1);
         break;
     }
     case XrrMsgType::TIME_SYNC:
     {
-        lua_call_safe(L, "OnTimeChanged", 0);
+        xrr_lua_call_safe(L, "OnTimeChanged", 0);
         break;
     }
     case XrrMsgType::WEATHER_SYNC:
     {
         bool changed = rd.r_bool();
         lua_pushboolean(L, changed);
-        lua_call_safe(L, "OnWeatherChanged", 1);
+        xrr_lua_call_safe(L, "OnWeatherChanged", 1);
         break;
     }
     case XrrMsgType::TASK_SYNC_WITH:
@@ -237,7 +218,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         lua_pushlstring(L, task_id.ptr, task_id.len);
         lua_pushnumber(L, giver_id);
         lua_pushnumber(L, stage);
-        lua_call_safe(L, "OnPlayerTask", 4);
+        xrr_lua_call_safe(L, "OnPlayerTask", 4);
         break;
     }
     case XrrMsgType::EMISSION_SYNC_WITH:
@@ -248,7 +229,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         lua_pushnumber(L, static_cast<lua_Number>(netid));
         lua_pushboolean(L, is_psy);
         lua_pushboolean(L, active);
-        lua_call_safe(L, "OnEmissionPsyTarget", 3);
+        xrr_lua_call_safe(L, "OnEmissionPsyTarget", 3);
         break;
     }
     case XrrMsgType::LOAD_LEVEL:
@@ -259,13 +240,65 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         float      x         = rd.r_f32();
         float      y         = rd.r_f32();
         float      z         = rd.r_f32();
+        Msg("[xrRazom] LOAD_LEVEL | target=%.*s lvid=%u gvid=%u",
+            (int)level_name.len, level_name.ptr, lvid, gvid);
+
+        // Persist in C++ — survives Lua VM restart for pre-game (reconnect) path.
+        xr_string level_str(level_name.ptr, level_name.len);
+        if (auto* mgr = XrrNetManager::get())
+            mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
+
+        // In-game: xrr_net_client is loaded, OnLoadLevel calls ChangeLevel directly.
+        // Pre-game (reconnect): C++ pending join read by actor_on_first_update.
         lua_pushlstring(L, level_name.ptr, level_name.len);
-        lua_pushnumber(L, lvid);
-        lua_pushnumber(L, gvid);
+        lua_pushnumber(L, static_cast<lua_Number>(lvid));
+        lua_pushnumber(L, static_cast<lua_Number>(gvid));
         lua_pushnumber(L, x);
         lua_pushnumber(L, y);
         lua_pushnumber(L, z);
-        lua_call_safe(L, "OnLoadLevel", 6);
+        xrr_lua_call_safe(L, "OnLoadLevel", 6);
+        break;
+    }
+    case XrrMsgType::SHOW_START:
+    {
+        XrrStrView level_name = rd.r_str();
+        u32        lvid       = rd.r_u32();
+        u32        gvid       = rd.r_u32();
+        float      x         = rd.r_f32();
+        float      y         = rd.r_f32();
+        float      z         = rd.r_f32();
+        Msg("[xrRazom] SHOW_START | target=%.*s lvid=%u gvid=%u",
+            (int)level_name.len, level_name.ptr, lvid, gvid);
+
+        // Persist in C++ — survives the Lua VM restart that happens when StartGame() fires.
+        xr_string level_str(level_name.ptr, level_name.len);
+        if (auto* mgr = XrrNetManager::get())
+            mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
+
+        // Trigger faction UI directly — C++ navigates the OO hierarchy via lua_getglobal/getfield
+        // rather than calling a named _G function, because xrr_net_client.script may not be
+        // loaded yet when SHOW_START arrives at the main menu.
+        lua_getglobal(L, "ui_main_menu");
+        if (lua_istable(L, -1))
+        {
+            lua_getfield(L, -1, "INSTANCE");
+            if (!lua_isnil(L, -1))
+            {
+                lua_getfield(L, -1, "ShowFactionUI");
+                if (lua_isfunction(L, -1))
+                {
+                    lua_pushvalue(L, -2); // self
+                    if (lua_pcall(L, 1, 0, 0) != 0)
+                    {
+                        Msg("[xrRazom] ShowFactionUI error: %s", lua_tostring(L, -1));
+                        lua_pop(L, 1);
+                    }
+                }
+                else lua_pop(L, 1); // ShowFactionUI not a function
+            }
+            lua_pop(L, 1); // INSTANCE or nil
+        }
+        lua_pop(L, 1); // ui_main_menu
         break;
     }
     case XrrMsgType::JOIN_TASK_BULK:
@@ -279,7 +312,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
             lua_pushlstring(L, task_id.ptr, task_id.len);
             lua_pushnumber(L, giver_id);
             lua_pushnumber(L, stage);
-            lua_call_safe(L, "OnJoinTask", 3);
+            xrr_lua_call_safe(L, "OnJoinTask", 3);
         }
         break;
     }
@@ -292,7 +325,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
             u32        server_id = rd.r_u32();
             lua_pushlstring(L, spot_type.ptr, spot_type.len);
             lua_pushnumber(L, server_id);
-            lua_call_safe(L, "OnJoinMapSpot", 2);
+            xrr_lua_call_safe(L, "OnJoinMapSpot", 2);
         }
         break;
     }
@@ -302,7 +335,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         float diff_eco  = rd.r_f32();
         lua_pushnumber(L, diff_game);
         lua_pushnumber(L, diff_eco);
-        lua_call_safe(L, "OnJoinEconomy", 2);
+        xrr_lua_call_safe(L, "OnJoinEconomy", 2);
         break;
     }
     case XrrMsgType::CLIENT_READY:
@@ -319,7 +352,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         lua_pushnumber(L, x);
         lua_pushnumber(L, y);
         lua_pushnumber(L, z);
-        lua_call_safe(L, "OnClientReady", 6);
+        xrr_lua_call_safe(L, "OnClientReady", 6);
         break;
     }
     default:

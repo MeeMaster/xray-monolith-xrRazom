@@ -68,7 +68,14 @@ public:
     void block_info_portion(pcstr name);
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z);
+    void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
+                         float x, float y, float z);
     void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z);
+
+    // Pending join target — survives Lua VM restart (set on SHOW_START/LOAD_LEVEL receive).
+    // Consumed by update() which calls _G.xrr_do_pending_join once game_loaded is true.
+    void   set_pending_join(pcstr level, u32 lvid, u32 gvid, float x, float y, float z);
+    void   clear_pending_join();
 
     // ID translation — delegates to XrrPlayerManager
     u16 get_local_id_by_server_id(u16 server_id) const;
@@ -85,6 +92,14 @@ private:
 
     lua_State*          m_L{ nullptr };      // cached from first update() call — used by tick()
     bool                m_is_host{ false };
+
+    // Pending join target — persists across Lua VM restarts.
+    xr_string           m_pending_join_level;
+    u32                 m_pending_join_lvid{ 0 };
+    u32                 m_pending_join_gvid{ 0 };
+    float               m_pending_join_x{ 0.f };
+    float               m_pending_join_y{ 0.f };
+    float               m_pending_join_z{ 0.f };
     bool                m_is_lan{ false };
     int                 m_max_players{ 4 };
     bool                m_game_loaded{ false };
@@ -113,7 +128,6 @@ private:
 
     void send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload);
     void send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload);
-    void send_hello(HSteamNetConnection conn);
 
     static void s_on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info);
     void        on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info);

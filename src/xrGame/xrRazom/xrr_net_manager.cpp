@@ -1,6 +1,9 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_net_manager.h"
+#include "xrr_net_handshake.h"
+#include "xrr_net_rpc.h"
+#include "xrr_lua_call.h"
 #include "ai_space.h"
 #include "script_engine.h"
 #include "xrr_buf.h"
@@ -14,12 +17,6 @@
 #include <chrono>
 
 XrrNetManager* XrrNetManager::s_instance = nullptr;
-
-// Forward declaration — defined after update()
-static void dispatch_hello_from_peer(lua_State* L, HSteamNetConnection conn,
-                                     const xr_vector<u8>& raw,
-                                     XrrPlayerManager& players,
-                                     pcstr host_nickname);
 
 // Defined in MainMenu.cpp — restores seqFrame/pause if menu was open before first peer.
 extern void xrr_net_unpause_for_multiplayer();
@@ -80,7 +77,6 @@ static u64 load_or_create_lan_id()
         fread(&id, sizeof(id), 1, f);
         fclose(f);
         if (id != 0 && id <= k_id_mask) return id;
-        // Stored id is out of 48-bit range — fall through to regenerate.
     }
 
     std::random_device rd;
@@ -126,7 +122,8 @@ void XrrNetManager::poll_loop()
         u32 conn = m_pending_hello_conn.exchange(k_HSteamNetConnection_Invalid);
         if (conn != k_HSteamNetConnection_Invalid)
         {
-            send_hello(static_cast<HSteamNetConnection>(conn));
+            xrr_send_hello(static_cast<HSteamNetConnection>(conn),
+                           get_my_snetid(), m_nickname.c_str());
             Msg("[xrRazom] Connected to host, HELLO sent");
             m_pending_client_connected = true;
         }
@@ -163,7 +160,11 @@ void XrrNetManager::set_nickname(pcstr name)
 
 // ── Settings (plain setters — no GNS side effects per RE findings) ────────────
 
-void XrrNetManager::set_game_loaded(bool loaded)      { m_game_loaded = loaded; }
+void XrrNetManager::set_game_loaded(bool loaded)
+{
+    m_game_loaded = loaded;
+    if (!loaded) clear_pending_join();
+}
 void XrrNetManager::set_max_players(int n)            { m_max_players = n; }
 void XrrNetManager::set_friendly_fire(bool)           {}
 void XrrNetManager::set_section_mismatch_check(bool)  {}
@@ -176,7 +177,7 @@ void XrrNetManager::set_draw_player_marks(bool, bool) {}
 void XrrNetManager::on_request()
 {
     if (!m_is_host && m_client.is_connected())
-        send_hello(m_client.connection());
+        xrr_send_hello(m_client.connection(), get_my_snetid(), m_nickname.c_str());
 }
 
 // ── ID translation ────────────────────────────────────────────────────────────
@@ -206,32 +207,21 @@ void XrrNetManager::update(lua_State* L)
     }
     for (u64 netid : discs)
     {
-        // Look up nickname before removing the peer from the roster.
         xr_string nick = m_players.peer_nickname(netid);
         m_players.remove_peer(netid);
         if (L)
         {
-            lua_getglobal(L, "OnPlayerDisconnected");
-            if (lua_isfunction(L, -1))
-            {
-                lua_pushnumber(L, static_cast<lua_Number>(netid));
-                lua_pushstring(L, nick.c_str());
-                lua_pcall(L, 2, 0, 0);
-            }
-            else lua_pop(L, 1);
+            lua_pushnumber(L, static_cast<lua_Number>(netid));
+            lua_pushstring(L, nick.c_str());
+            xrr_lua_call_safe(L, "OnPlayerDisconnected", 2);
         }
     }
 
     // Notify Lua when client connection is established.
     if (m_pending_client_connected.exchange(false) && L)
     {
-        lua_getglobal(L, "OnConnected");
-        if (lua_isfunction(L, -1))
-        {
-            lua_pushboolean(L, false);
-            lua_pcall(L, 1, 0, 0);
-        }
-        else lua_pop(L, 1);
+        lua_pushboolean(L, false);
+        xrr_lua_call_safe(L, "OnConnected", 1);
     }
 
     // Pull inbound GNS messages — server side (all clients via poll group).
@@ -250,7 +240,7 @@ void XrrNetManager::update(lua_State* L)
                     const auto* p = static_cast<const u8*>(msg->m_pData);
                     xr_vector<u8> raw;
                     raw.assign(p, p + msg->m_cbSize);
-                    dispatch_hello_from_peer(L, msg->m_conn, raw, m_players, m_nickname.c_str());
+                    xrr_on_hello_received(L, msg->m_conn, raw, m_players, m_nickname.c_str());
                 }
                 else
                     m_rpc.enqueue(msg->m_conn, msg->m_pData, static_cast<u32>(msg->m_cbSize));
@@ -276,6 +266,19 @@ void XrrNetManager::update(lua_State* L)
 
     m_rpc.dispatch_pending(L);
 
+    // Pending join: once game_loaded is set (actor alive on a real level, not fake_start),
+    // redirect client to the host's level. Pending data survives Lua VM restart; Lua does not.
+    if (m_game_loaded && !m_is_host && !m_pending_join_level.empty() && L)
+    {
+        lua_pushnumber(L, m_pending_join_x);
+        lua_pushnumber(L, m_pending_join_y);
+        lua_pushnumber(L, m_pending_join_z);
+        lua_pushnumber(L, static_cast<lua_Number>(m_pending_join_lvid));
+        lua_pushnumber(L, static_cast<lua_Number>(m_pending_join_gvid));
+        if (xrr_lua_call_safe(L, "xrr_do_pending_join", 5))
+            clear_pending_join();
+    }
+
     // Unpause game if menu was already open when the first peer connected.
     bool has_peers = !m_players.peers().empty();
     if (m_is_host && !m_had_peers && has_peers)
@@ -289,179 +292,31 @@ void XrrNetManager::tick()
     if (L) update(L);
 }
 
-void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
-                                      float x, float y, float z)
+// ── block_info_portion (host-only guard, no wire message) ─────────────────────
+
+void XrrNetManager::block_info_portion(pcstr name)
 {
-    if (!m_client.is_connected()) return;
-    XrrWriter w;
-    w.w_u64(get_my_snetid());
-    w.w_str(visual  ? visual  : "");
-    w.w_str(faction ? faction : "");
-    w.w_f32(x); w.w_f32(y); w.w_f32(z);
-    m_rpc.send_reliable(m_client.connection(), XrrMsgType::CLIENT_READY, w.buf);
-    Msg("[xrRazom] ClientReady sent: visual=%s faction=%s pos=(%.1f,%.1f,%.1f)",
-        visual, faction, x, y, z);
+    m_blocked_info_portions.emplace_back(name);
 }
 
-// ── Internal send helpers ─────────────────────────────────────────────────────
+// ── Pending join ──────────────────────────────────────────────────────────────
 
-void XrrNetManager::send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload)
+void XrrNetManager::set_pending_join(pcstr level, u32 lvid, u32 gvid, float x, float y, float z)
 {
-    if (m_players.peers().empty()) return;
-    xr_vector<HSteamNetConnection> conns;
-    conns.reserve(m_players.peers().size());
-    for (const auto& p : m_players.peers())
-        conns.push_back(p.conn);
-    m_rpc.broadcast_reliable(conns, type, payload);
+    m_pending_join_level = level ? level : "";
+    m_pending_join_lvid  = lvid;
+    m_pending_join_gvid  = gvid;
+    m_pending_join_x     = x;
+    m_pending_join_y     = y;
+    m_pending_join_z     = z;
 }
 
-void XrrNetManager::send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload)
+void XrrNetManager::clear_pending_join()
 {
-    for (const auto& p : m_players.peers())
-    {
-        if (p.netid == netid)
-        {
-            m_rpc.send_reliable(p.conn, type, payload);
-            return;
-        }
-    }
-}
-
-// ── HELLO handshake ───────────────────────────────────────────────────────────
-
-void XrrNetManager::send_hello(HSteamNetConnection conn)
-{
-    XrrWriter w;
-    w.w_u8(1);                  // protocol_version
-    w.w_str("0.1.0");           // mod_version
-    w.w_u32(0);                 // capabilities (reserved)
-    w.w_u64(get_my_snetid());   // peer_id
-    w.w_str(get_nickname());    // nickname
-    m_rpc.send_reliable(conn, XrrMsgType::HELLO, w.buf);
-}
-
-static void dispatch_hello_from_peer(lua_State* L, HSteamNetConnection conn,
-                                     const xr_vector<u8>& raw,
-                                     XrrPlayerManager& players,
-                                     pcstr host_nickname)
-{
-    if (raw.size() <= 1) return;
-    XrrReader rd(raw.data() + 1, raw.size() - 1);
-
-    u8         proto_ver = rd.r_u8();
-    XrrStrView mod_ver   = rd.r_str();
-    u32        caps      = rd.r_u32();
-    u64        peer_id   = rd.r_u64();
-    XrrStrView nickname  = rd.r_str();
-    (void)mod_ver; (void)caps;
-
-    if (!rd.good())
-    {
-        Msg("[xrRazom] Malformed HELLO from peer");
-        SteamNetworkingSockets()->CloseConnection(conn, 0, "bad hello", false);
-        return;
-    }
-    if (proto_ver != 1)
-    {
-        Msg("[xrRazom] HELLO rejected: protocol version mismatch (got %u, want 1)", proto_ver);
-        SteamNetworkingSockets()->CloseConnection(conn, 0, "version mismatch", false);
-        return;
-    }
-
-    // Reject duplicate nickname — check existing peers and host's own name.
-    xr_string nick_str(nickname.ptr, nickname.len);
-    for (const auto& p : players.peers())
-    {
-        if (_stricmp(p.nickname.c_str(), nick_str.c_str()) == 0)
-        {
-            Msg("[xrRazom] HELLO rejected: nickname '%s' already taken", nick_str.c_str());
-            SteamNetworkingSockets()->CloseConnection(conn, 0, "nickname taken", false);
-            return;
-        }
-    }
-    if (host_nickname && _stricmp(host_nickname, nick_str.c_str()) == 0)
-    {
-        Msg("[xrRazom] HELLO rejected: nickname '%s' matches host", nick_str.c_str());
-        SteamNetworkingSockets()->CloseConnection(conn, 0, "nickname taken", false);
-        return;
-    }
-
-    players.add_peer(peer_id, conn, nick_str.c_str());
-    Msg("[xrRazom] HELLO accepted: peer_id=%llu nick=%s", peer_id, nick_str.c_str());
-
-    if (L)
-    {
-        lua_getglobal(L, "OnPlayerConnected");
-        if (lua_isfunction(L, -1))
-        {
-            lua_pushnumber(L, static_cast<lua_Number>(peer_id));
-            lua_pushlstring(L, nickname.ptr, nickname.len);
-            if (lua_pcall(L, 2, 0, 0) != 0)
-            {
-                Msg("[xrRazom] OnPlayerConnected error: %s", lua_tostring(L, -1));
-                lua_pop(L, 1);
-            }
-        }
-        else lua_pop(L, 1);
-    }
-}
-
-// ── GNS connection state callback ─────────────────────────────────────────────
-
-void XrrNetManager::s_on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info)
-{
-    if (s_instance) s_instance->on_connection_changed(info);
-}
-
-void XrrNetManager::on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info)
-{
-    const auto newState = info->m_info.m_eState;
-    const auto oldState = info->m_eOldState;
-    const HSteamNetConnection conn = info->m_hConn;
-    Msg("[xrRazom] on_connection_changed: %d->%d conn=%u is_host=%d",
-        (int)oldState, (int)newState, conn, (int)m_is_host);
-
-    if (m_is_host)
-    {
-        if (newState == k_ESteamNetworkingConnectionState_Connecting)
-        {
-            SteamNetworkingSockets()->AcceptConnection(conn);
-            if (m_poll_group != k_HSteamNetPollGroup_Invalid)
-                SteamNetworkingSockets()->SetConnectionPollGroup(conn, m_poll_group);
-        }
-        else if (newState == k_ESteamNetworkingConnectionState_ClosedByPeer ||
-                 newState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
-        {
-            // Find peer netid and queue removal + Lua notification for main thread.
-            for (const auto& p : m_players.peers())
-            {
-                if (p.conn == conn)
-                {
-                    Msg("[xrRazom] Peer disconnected: netid=%llu", p.netid);
-                    std::lock_guard<std::mutex> lk(m_pending_disc_mutex);
-                    m_pending_disconnects.push_back(p.netid);
-                    break;
-                }
-            }
-            SteamNetworkingSockets()->CloseConnection(conn, 0, nullptr, false);
-        }
-    }
-    else
-    {
-        if (newState == k_ESteamNetworkingConnectionState_Connected &&
-            (oldState == k_ESteamNetworkingConnectionState_FindingRoute ||
-             oldState == k_ESteamNetworkingConnectionState_Connecting))
-        {
-            // Queue HELLO — sent from poll_loop() outside the GNS callback context.
-            m_pending_hello_conn = static_cast<u32>(conn);
-        }
-        else if (newState == k_ESteamNetworkingConnectionState_ClosedByPeer ||
-                 newState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
-        {
-            Msg("[xrRazom] Disconnected from host");
-            m_client.assign_connection(k_HSteamNetConnection_Invalid);
-        }
-    }
+    m_pending_join_level.clear();
+    m_pending_join_lvid = 0;
+    m_pending_join_gvid = 0;
+    m_pending_join_x = m_pending_join_y = m_pending_join_z = 0.f;
 }
 
 // ── Hosting / joining ─────────────────────────────────────────────────────────
@@ -533,139 +388,59 @@ void XrrNetManager::connect(pcstr input)
     }
 }
 
-// ── block_info_portion (host-only guard, no wire message) ─────────────────────
+// ── GNS connection state callback ─────────────────────────────────────────────
 
-void XrrNetManager::block_info_portion(pcstr name)
+void XrrNetManager::s_on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info)
 {
-    m_blocked_info_portions.emplace_back(name);
+    if (s_instance) s_instance->on_connection_changed(info);
 }
 
-void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
-                                    u32 lvid, u32 gvid,
-                                    float x, float y, float z)
+void XrrNetManager::on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info)
 {
-    XrrWriter w;
-    w.w_str(level_name);
-    w.w_u32(lvid);
-    w.w_u32(gvid);
-    w.w_f32(x);
-    w.w_f32(y);
-    w.w_f32(z);
-    send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, w.buf);
-    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s", peer_netid, level_name);
-}
+    const auto newState = info->m_info.m_eState;
+    const auto oldState = info->m_eOldState;
+    const HSteamNetConnection conn = info->m_hConn;
+    Msg("[xrRazom] on_connection_changed: %d->%d conn=%u is_host=%d",
+        (int)oldState, (int)newState, conn, (int)m_is_host);
 
-// ── RPC outbound ──────────────────────────────────────────────────────────────
-
-void XrrNetManager::rpc_script_action(pcstr /*mod*/, pcstr /*fn*/, pcstr /*args*/,
-                                      bool /*exec_on_self*/, u64 /*netid*/)
-{
-    Msg("[xrRazom][WARN] rpc_script_action called — string-eval RPC is a no-op in Phase 2");
-}
-
-void XrrNetManager::rpc_animation(pcstr anim, pcstr section,
-                                  bool exec_on_self, float duration, pcstr sound)
-{
-    XrrWriter w;
-    w.w_str(anim);
-    w.w_str(section);
-    w.w_bool(exec_on_self);
-    w.w_f32(duration);
-    w.w_str(sound ? sound : "");
-    send_rpc_all(XrrMsgType::ANIMATION, w.buf);
-}
-
-void XrrNetManager::rpc_interact(u16 obj_id, u8 type, bool state)
-{
-    XrrWriter w;
-    w.w_u32(obj_id);
-    w.w_u8(type);
-    w.w_bool(state);
-    send_rpc_all(XrrMsgType::INTERACT, w.buf);
-}
-
-void XrrNetManager::rpc_drop(u16 obj_id, u16 target_id)
-{
-    XrrWriter w;
-    w.w_u32(obj_id);
-    w.w_u32(target_id);
-    send_rpc_all(XrrMsgType::DROP_ITEM, w.buf);
-}
-
-void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage)
-{
-    XrrWriter w;
-    w.w_u64(get_my_snetid());
-    w.w_str(task);
-    w.w_u32(giver_id);
-    w.w_u16(stage);
-    w.w_u8(0);  // state=0 means "in progress / newly acquired"
-    send_rpc_all(XrrMsgType::TASK_UPDATE, w.buf);
-}
-
-void XrrNetManager::rpc_forced_task_state(pcstr task_id, u8 state)
-{
-    XrrWriter w;
-    w.w_u64(get_my_snetid());
-    w.w_str(task_id);
-    w.w_u8(state);
-    send_rpc_all(XrrMsgType::FORCED_TASK, w.buf);
-}
-
-void XrrNetManager::rpc_quest_spawner(u16 se_id)
-{
-    XrrWriter w;
-    w.w_u32(se_id);
-    if (!m_is_host && m_client.is_connected())
-        m_rpc.send_reliable(m_client.connection(), XrrMsgType::QUEST_SPAWN, w.buf);
-}
-
-void XrrNetManager::rpc_entity_spawned(u16 se_id, u64 netid)
-{
-    XrrWriter w;
-    w.w_u32(se_id);
-    if (netid != 0)
-        send_rpc_to(netid, XrrMsgType::ENTITY_SPAWNED, w.buf);
+    if (m_is_host)
+    {
+        if (newState == k_ESteamNetworkingConnectionState_Connecting)
+        {
+            SteamNetworkingSockets()->AcceptConnection(conn);
+            if (m_poll_group != k_HSteamNetPollGroup_Invalid)
+                SteamNetworkingSockets()->SetConnectionPollGroup(conn, m_poll_group);
+        }
+        else if (newState == k_ESteamNetworkingConnectionState_ClosedByPeer ||
+                 newState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
+        {
+            for (const auto& p : m_players.peers())
+            {
+                if (p.conn == conn)
+                {
+                    Msg("[xrRazom] Peer disconnected: netid=%llu", p.netid);
+                    std::lock_guard<std::mutex> lk(m_pending_disc_mutex);
+                    m_pending_disconnects.push_back(p.netid);
+                    break;
+                }
+            }
+            SteamNetworkingSockets()->CloseConnection(conn, 0, nullptr, false);
+        }
+    }
     else
-        send_rpc_all(XrrMsgType::ENTITY_SPAWNED, w.buf);
-}
-
-void XrrNetManager::rpc_emission_psy(bool is_psy, bool active)
-{
-    XrrWriter w;
-    w.w_bool(is_psy);
-    w.w_bool(active);
-    send_rpc_all(XrrMsgType::EMISSION, w.buf);
-}
-
-void XrrNetManager::rpc_custom_sound(pcstr name, const Fvector& pos, u16 se_id)
-{
-    XrrWriter w;
-    w.w_str(name);
-    w.w_f32(pos.x);
-    w.w_f32(pos.y);
-    w.w_f32(pos.z);
-    w.w_u32(se_id);
-    send_rpc_all(XrrMsgType::SOUND, w.buf);
-}
-
-void XrrNetManager::rpc_time_changed()
-{
-    static const xr_vector<u8> empty;
-    send_rpc_all(XrrMsgType::TIME_SYNC, empty);
-}
-
-void XrrNetManager::rpc_weather_changed(bool changed)
-{
-    XrrWriter w;
-    w.w_bool(changed);
-    send_rpc_all(XrrMsgType::WEATHER_SYNC, w.buf);
-}
-
-void XrrNetManager::request_entity_despawn(u16 se_id)
-{
-    XrrWriter w;
-    w.w_u32(se_id);
-    if (!m_is_host && m_client.is_connected())
-        m_rpc.send_reliable(m_client.connection(), XrrMsgType::DESPAWN_REQUEST, w.buf);
+    {
+        if (newState == k_ESteamNetworkingConnectionState_Connected &&
+            (oldState == k_ESteamNetworkingConnectionState_FindingRoute ||
+             oldState == k_ESteamNetworkingConnectionState_Connecting))
+        {
+            // Queue HELLO — sent from poll_loop() outside the GNS callback context.
+            m_pending_hello_conn = static_cast<u32>(conn);
+        }
+        else if (newState == k_ESteamNetworkingConnectionState_ClosedByPeer ||
+                 newState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
+        {
+            Msg("[xrRazom] Disconnected from host");
+            m_client.assign_connection(k_HSteamNetConnection_Invalid);
+        }
+    }
 }

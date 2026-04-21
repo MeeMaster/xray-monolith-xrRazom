@@ -4345,7 +4345,13 @@
     <ClCompile Include="xrRazom\xrr_net_init.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="xrRazom\xrr_net_handshake.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="xrRazom\xrr_net_manager.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="xrRazom\xrr_net_manager_send.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="xrRazom\xrr_net_rpc.cpp">

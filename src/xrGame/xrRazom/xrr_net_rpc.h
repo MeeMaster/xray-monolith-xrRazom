@@ -27,8 +27,9 @@ enum class XrrMsgType : u8
     JOIN_TASK_BULK     = 0x10,
     JOIN_MAP_SPOTS     = 0x11,
     JOIN_ECONOMY       = 0x12,
-    LOAD_LEVEL         = 0x13,
+    LOAD_LEVEL         = 0x13,  // level transition (no UI): reconnect or in-game zone change
     CLIENT_READY       = 0x14,
+    SHOW_START         = 0x15,  // initial join only: set target level + show faction UI
 };
 
 struct XrrRawMessage

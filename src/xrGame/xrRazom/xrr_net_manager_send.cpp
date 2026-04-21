@@ -1,0 +1,190 @@
+#include "stdafx.h"
+#include "pch_script.h"
+#include "xrr_net_manager.h"
+#include "xrr_buf.h"
+#include <steam/isteamnetworkingsockets.h>
+
+// ── Internal send helpers ─────────────────────────────────────────────────────
+
+void XrrNetManager::send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload)
+{
+    if (m_players.peers().empty()) return;
+    xr_vector<HSteamNetConnection> conns;
+    conns.reserve(m_players.peers().size());
+    for (const auto& p : m_players.peers())
+        conns.push_back(p.conn);
+    m_rpc.broadcast_reliable(conns, type, payload);
+}
+
+void XrrNetManager::send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload)
+{
+    for (const auto& p : m_players.peers())
+    {
+        if (p.netid == netid)
+        {
+            m_rpc.send_reliable(p.conn, type, payload);
+            return;
+        }
+    }
+}
+
+// ── Outbound: level transitions ───────────────────────────────────────────────
+
+void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
+                                    u32 lvid, u32 gvid,
+                                    float x, float y, float z)
+{
+    XrrWriter w;
+    w.w_str(level_name);
+    w.w_u32(lvid);
+    w.w_u32(gvid);
+    w.w_f32(x);
+    w.w_f32(y);
+    w.w_f32(z);
+    send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, w.buf);
+    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s", peer_netid, level_name);
+}
+
+void XrrNetManager::send_show_start(u64 peer_netid, pcstr level_name,
+                                    u32 lvid, u32 gvid,
+                                    float x, float y, float z)
+{
+    XrrWriter w;
+    w.w_str(level_name);
+    w.w_u32(lvid);
+    w.w_u32(gvid);
+    w.w_f32(x);
+    w.w_f32(y);
+    w.w_f32(z);
+    send_rpc_to(peer_netid, XrrMsgType::SHOW_START, w.buf);
+    Msg("[xrRazom] Sent SHOW_START to peer %llu: level=%s", peer_netid, level_name);
+}
+
+void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
+                                      float x, float y, float z)
+{
+    if (!m_client.is_connected()) return;
+    XrrWriter w;
+    w.w_u64(get_my_snetid());
+    w.w_str(visual  ? visual  : "");
+    w.w_str(faction ? faction : "");
+    w.w_f32(x); w.w_f32(y); w.w_f32(z);
+    m_rpc.send_reliable(m_client.connection(), XrrMsgType::CLIENT_READY, w.buf);
+    Msg("[xrRazom] ClientReady sent: visual=%s faction=%s pos=(%.1f,%.1f,%.1f)",
+        visual, faction, x, y, z);
+}
+
+// ── Outbound: game events ─────────────────────────────────────────────────────
+
+void XrrNetManager::rpc_script_action(pcstr /*mod*/, pcstr /*fn*/, pcstr /*args*/,
+                                      bool /*exec_on_self*/, u64 /*netid*/)
+{
+    Msg("[xrRazom][WARN] rpc_script_action called — string-eval RPC is a no-op in Phase 2");
+}
+
+void XrrNetManager::rpc_animation(pcstr anim, pcstr section,
+                                  bool exec_on_self, float duration, pcstr sound)
+{
+    XrrWriter w;
+    w.w_str(anim);
+    w.w_str(section);
+    w.w_bool(exec_on_self);
+    w.w_f32(duration);
+    w.w_str(sound ? sound : "");
+    send_rpc_all(XrrMsgType::ANIMATION, w.buf);
+}
+
+void XrrNetManager::rpc_interact(u16 obj_id, u8 type, bool state)
+{
+    XrrWriter w;
+    w.w_u32(obj_id);
+    w.w_u8(type);
+    w.w_bool(state);
+    send_rpc_all(XrrMsgType::INTERACT, w.buf);
+}
+
+void XrrNetManager::rpc_drop(u16 obj_id, u16 target_id)
+{
+    XrrWriter w;
+    w.w_u32(obj_id);
+    w.w_u32(target_id);
+    send_rpc_all(XrrMsgType::DROP_ITEM, w.buf);
+}
+
+void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage)
+{
+    XrrWriter w;
+    w.w_u64(get_my_snetid());
+    w.w_str(task);
+    w.w_u32(giver_id);
+    w.w_u16(stage);
+    w.w_u8(0);  // state=0 means "in progress / newly acquired"
+    send_rpc_all(XrrMsgType::TASK_UPDATE, w.buf);
+}
+
+void XrrNetManager::rpc_forced_task_state(pcstr task_id, u8 state)
+{
+    XrrWriter w;
+    w.w_u64(get_my_snetid());
+    w.w_str(task_id);
+    w.w_u8(state);
+    send_rpc_all(XrrMsgType::FORCED_TASK, w.buf);
+}
+
+void XrrNetManager::rpc_quest_spawner(u16 se_id)
+{
+    XrrWriter w;
+    w.w_u32(se_id);
+    if (!m_is_host && m_client.is_connected())
+        m_rpc.send_reliable(m_client.connection(), XrrMsgType::QUEST_SPAWN, w.buf);
+}
+
+void XrrNetManager::rpc_entity_spawned(u16 se_id, u64 netid)
+{
+    XrrWriter w;
+    w.w_u32(se_id);
+    if (netid != 0)
+        send_rpc_to(netid, XrrMsgType::ENTITY_SPAWNED, w.buf);
+    else
+        send_rpc_all(XrrMsgType::ENTITY_SPAWNED, w.buf);
+}
+
+void XrrNetManager::rpc_emission_psy(bool is_psy, bool active)
+{
+    XrrWriter w;
+    w.w_bool(is_psy);
+    w.w_bool(active);
+    send_rpc_all(XrrMsgType::EMISSION, w.buf);
+}
+
+void XrrNetManager::rpc_custom_sound(pcstr name, const Fvector& pos, u16 se_id)
+{
+    XrrWriter w;
+    w.w_str(name);
+    w.w_f32(pos.x);
+    w.w_f32(pos.y);
+    w.w_f32(pos.z);
+    w.w_u32(se_id);
+    send_rpc_all(XrrMsgType::SOUND, w.buf);
+}
+
+void XrrNetManager::rpc_time_changed()
+{
+    static const xr_vector<u8> empty;
+    send_rpc_all(XrrMsgType::TIME_SYNC, empty);
+}
+
+void XrrNetManager::rpc_weather_changed(bool changed)
+{
+    XrrWriter w;
+    w.w_bool(changed);
+    send_rpc_all(XrrMsgType::WEATHER_SYNC, w.buf);
+}
+
+void XrrNetManager::request_entity_despawn(u16 se_id)
+{
+    XrrWriter w;
+    w.w_u32(se_id);
+    if (!m_is_host && m_client.is_connected())
+        m_rpc.send_reliable(m_client.connection(), XrrMsgType::DESPAWN_REQUEST, w.buf);
+}
