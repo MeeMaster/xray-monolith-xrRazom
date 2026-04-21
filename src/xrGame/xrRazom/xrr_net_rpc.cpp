@@ -268,6 +268,60 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         lua_call_safe(L, "OnLoadLevel", 6);
         break;
     }
+    case XrrMsgType::JOIN_TASK_BULK:
+    {
+        u16 count = rd.r_u16();
+        for (u16 i = 0; i < count; ++i)
+        {
+            XrrStrView task_id  = rd.r_str();
+            u32        giver_id = rd.r_u32();
+            u16        stage    = rd.r_u16();
+            lua_pushlstring(L, task_id.ptr, task_id.len);
+            lua_pushnumber(L, giver_id);
+            lua_pushnumber(L, stage);
+            lua_call_safe(L, "OnJoinTask", 3);
+        }
+        break;
+    }
+    case XrrMsgType::JOIN_MAP_SPOTS:
+    {
+        u16 count = rd.r_u16();
+        for (u16 i = 0; i < count; ++i)
+        {
+            XrrStrView spot_type = rd.r_str();
+            u32        server_id = rd.r_u32();
+            lua_pushlstring(L, spot_type.ptr, spot_type.len);
+            lua_pushnumber(L, server_id);
+            lua_call_safe(L, "OnJoinMapSpot", 2);
+        }
+        break;
+    }
+    case XrrMsgType::JOIN_ECONOMY:
+    {
+        float diff_game = rd.r_f32();
+        float diff_eco  = rd.r_f32();
+        lua_pushnumber(L, diff_game);
+        lua_pushnumber(L, diff_eco);
+        lua_call_safe(L, "OnJoinEconomy", 2);
+        break;
+    }
+    case XrrMsgType::CLIENT_READY:
+    {
+        u64        snetid  = rd.r_u64();
+        XrrStrView visual  = rd.r_str();
+        XrrStrView faction = rd.r_str();
+        float      x       = rd.r_f32();
+        float      y       = rd.r_f32();
+        float      z       = rd.r_f32();
+        lua_pushnumber(L, static_cast<lua_Number>(snetid));
+        lua_pushlstring(L, visual.ptr, visual.len);
+        lua_pushlstring(L, faction.ptr, faction.len);
+        lua_pushnumber(L, x);
+        lua_pushnumber(L, y);
+        lua_pushnumber(L, z);
+        lua_call_safe(L, "OnClientReady", 6);
+        break;
+    }
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

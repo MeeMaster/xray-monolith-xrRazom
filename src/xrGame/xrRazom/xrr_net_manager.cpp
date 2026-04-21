@@ -1,6 +1,8 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_net_manager.h"
+#include "ai_space.h"
+#include "script_engine.h"
 #include "xrr_buf.h"
 #include <steam/isteamuser.h>
 #include <steam/isteamfriends.h>
@@ -16,7 +18,8 @@ XrrNetManager* XrrNetManager::s_instance = nullptr;
 // Forward declaration — defined after update()
 static void dispatch_hello_from_peer(lua_State* L, HSteamNetConnection conn,
                                      const xr_vector<u8>& raw,
-                                     XrrPlayerManager& players);
+                                     XrrPlayerManager& players,
+                                     pcstr host_nickname);
 
 // Defined in MainMenu.cpp — restores seqFrame/pause if menu was open before first peer.
 extern void xrr_net_unpause_for_multiplayer();
@@ -66,18 +69,23 @@ static u64 load_or_create_lan_id()
     xr_strcpy(path, FS.get_path("$app_data_root$")->m_Path);
     xr_strcat(path, "xrrazom_lan_id.bin");
 
+    // IDs must fit in a 53-bit double mantissa so they round-trip through Lua unchanged.
+    // Mask to 48 bits (max 281474976710656, well within 2^53 = 9007199254740992).
+    static const u64 k_id_mask = 0x0000FFFFFFFFFFFFull;
+
     FILE* f = fopen(path, "rb");
     if (f)
     {
         u64 id = 0;
         fread(&id, sizeof(id), 1, f);
         fclose(f);
-        if (id != 0) return id;
+        if (id != 0 && id <= k_id_mask) return id;
+        // Stored id is out of 48-bit range — fall through to regenerate.
     }
 
     std::random_device rd;
     std::mt19937_64    gen(rd());
-    u64 id = gen();
+    u64 id = (gen() & k_id_mask) | 1ull; // |1 ensures nonzero
 
     f = fopen(path, "wb");
     if (f)
@@ -187,6 +195,8 @@ u16 XrrNetManager::get_server_id_by_local_id(u16 local_id) const
 
 void XrrNetManager::update(lua_State* L)
 {
+    if (!m_L && L) m_L = L;
+
     // RunCallbacks() is owned by poll_loop() — calling it here concurrently is unsafe.
     // Drain peer disconnects queued from the GNS callback thread.
     xr_vector<u64> discs;
@@ -196,6 +206,8 @@ void XrrNetManager::update(lua_State* L)
     }
     for (u64 netid : discs)
     {
+        // Look up nickname before removing the peer from the roster.
+        xr_string nick = m_players.peer_nickname(netid);
         m_players.remove_peer(netid);
         if (L)
         {
@@ -203,7 +215,7 @@ void XrrNetManager::update(lua_State* L)
             if (lua_isfunction(L, -1))
             {
                 lua_pushnumber(L, static_cast<lua_Number>(netid));
-                lua_pushstring(L, "");
+                lua_pushstring(L, nick.c_str());
                 lua_pcall(L, 2, 0, 0);
             }
             else lua_pop(L, 1);
@@ -238,7 +250,7 @@ void XrrNetManager::update(lua_State* L)
                     const auto* p = static_cast<const u8*>(msg->m_pData);
                     xr_vector<u8> raw;
                     raw.assign(p, p + msg->m_cbSize);
-                    dispatch_hello_from_peer(L, msg->m_conn, raw, m_players);
+                    dispatch_hello_from_peer(L, msg->m_conn, raw, m_players, m_nickname.c_str());
                 }
                 else
                     m_rpc.enqueue(msg->m_conn, msg->m_pData, static_cast<u32>(msg->m_cbSize));
@@ -269,6 +281,26 @@ void XrrNetManager::update(lua_State* L)
     if (m_is_host && !m_had_peers && has_peers)
         xrr_net_unpause_for_multiplayer();
     m_had_peers = has_peers;
+}
+
+void XrrNetManager::tick()
+{
+    lua_State* L = ai().script_engine().lua();
+    if (L) update(L);
+}
+
+void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
+                                      float x, float y, float z)
+{
+    if (!m_client.is_connected()) return;
+    XrrWriter w;
+    w.w_u64(get_my_snetid());
+    w.w_str(visual  ? visual  : "");
+    w.w_str(faction ? faction : "");
+    w.w_f32(x); w.w_f32(y); w.w_f32(z);
+    m_rpc.send_reliable(m_client.connection(), XrrMsgType::CLIENT_READY, w.buf);
+    Msg("[xrRazom] ClientReady sent: visual=%s faction=%s pos=(%.1f,%.1f,%.1f)",
+        visual, faction, x, y, z);
 }
 
 // ── Internal send helpers ─────────────────────────────────────────────────────
@@ -310,7 +342,8 @@ void XrrNetManager::send_hello(HSteamNetConnection conn)
 
 static void dispatch_hello_from_peer(lua_State* L, HSteamNetConnection conn,
                                      const xr_vector<u8>& raw,
-                                     XrrPlayerManager& players)
+                                     XrrPlayerManager& players,
+                                     pcstr host_nickname)
 {
     if (raw.size() <= 1) return;
     XrrReader rd(raw.data() + 1, raw.size() - 1);
@@ -335,8 +368,26 @@ static void dispatch_hello_from_peer(lua_State* L, HSteamNetConnection conn,
         return;
     }
 
-    players.add_peer(peer_id, conn);
-    Msg("[xrRazom] HELLO accepted: peer_id=%llu nick=%.*s", peer_id, (int)nickname.len, nickname.ptr);
+    // Reject duplicate nickname — check existing peers and host's own name.
+    xr_string nick_str(nickname.ptr, nickname.len);
+    for (const auto& p : players.peers())
+    {
+        if (_stricmp(p.nickname.c_str(), nick_str.c_str()) == 0)
+        {
+            Msg("[xrRazom] HELLO rejected: nickname '%s' already taken", nick_str.c_str());
+            SteamNetworkingSockets()->CloseConnection(conn, 0, "nickname taken", false);
+            return;
+        }
+    }
+    if (host_nickname && _stricmp(host_nickname, nick_str.c_str()) == 0)
+    {
+        Msg("[xrRazom] HELLO rejected: nickname '%s' matches host", nick_str.c_str());
+        SteamNetworkingSockets()->CloseConnection(conn, 0, "nickname taken", false);
+        return;
+    }
+
+    players.add_peer(peer_id, conn, nick_str.c_str());
+    Msg("[xrRazom] HELLO accepted: peer_id=%llu nick=%s", peer_id, nick_str.c_str());
 
     if (L)
     {

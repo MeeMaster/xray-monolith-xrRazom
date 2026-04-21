@@ -6,9 +6,9 @@
 
 // ── Peer registry ─────────────────────────────────────────────────────────────
 
-void XrrPlayerManager::add_peer(u64 netid, HSteamNetConnection conn)
+void XrrPlayerManager::add_peer(u64 netid, HSteamNetConnection conn, pcstr nickname)
 {
-    m_peers.push_back({ netid, conn });
+    m_peers.push_back({ netid, conn, nickname ? nickname : "" });
 }
 
 void XrrPlayerManager::remove_peer(u64 netid)
@@ -17,6 +17,13 @@ void XrrPlayerManager::remove_peer(u64 netid)
                            [netid](const PeerInfo& p) { return p.netid == netid; });
     if (it != m_peers.end())
         m_peers.erase(it);
+}
+
+xr_string XrrPlayerManager::peer_nickname(u64 netid) const
+{
+    for (const auto& p : m_peers)
+        if (p.netid == netid) return p.nickname;
+    return {};
 }
 
 // ── ID translation ────────────────────────────────────────────────────────────
@@ -84,4 +91,41 @@ bool XrrPlayerManager::has_item(pcstr /*section*/) const
 {
     // Phase 3: requires inventory snapshot sync via HELLO payload extension.
     return false;
+}
+
+// ── Bulk task builder ─────────────────────────────────────────────────────────
+
+void XrrPlayerManager::begin_bulk_task(u64 netid)
+{
+    m_bulk_task_netid = netid;
+    m_bulk_task_entries.clear();
+}
+
+void XrrPlayerManager::add_bulk_task(pcstr task_id, u32 giver_id, u16 stage)
+{
+    if (task_id)
+        m_bulk_task_entries.push_back({ task_id, giver_id, stage });
+}
+
+void XrrPlayerManager::flush_bulk_task()
+{
+    if (m_bulk_task_entries.empty()) return;
+    HSteamNetConnection conn = find_conn(m_peers, m_bulk_task_netid);
+    if (conn == k_HSteamNetConnection_Invalid)
+    {
+        m_bulk_task_entries.clear();
+        return;
+    }
+    XrrWriter w;
+    w.w_u16(static_cast<u16>(m_bulk_task_entries.size()));
+    for (const auto& e : m_bulk_task_entries)
+    {
+        w.w_str(e.task_id.c_str());
+        w.w_u32(e.giver);
+        w.w_u16(e.stage);
+    }
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_TASK_BULK, w.buf);
+    Msg("[xrRazom] FlushBulkTask: %u tasks → peer %llu",
+        static_cast<unsigned>(m_bulk_task_entries.size()), m_bulk_task_netid);
+    m_bulk_task_entries.clear();
 }

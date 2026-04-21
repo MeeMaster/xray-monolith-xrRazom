@@ -1,4 +1,5 @@
 #pragma once
+#include "xrr_buf.h"
 #include <steam/steamnetworkingtypes.h>
 
 // Per-player state and targeted sync operations.
@@ -12,8 +13,14 @@ public:
     bool has_item(pcstr section) const;  // true if any connected player carries the section
 
     // Internal — called by XrrNetManager on connect/disconnect
-    void add_peer(u64 netid, HSteamNetConnection conn);
-    void remove_peer(u64 netid);
+    void      add_peer(u64 netid, HSteamNetConnection conn, pcstr nickname);
+    void      remove_peer(u64 netid);
+    xr_string peer_nickname(u64 netid) const;  // returns "" if not found
+
+    // Bulk task sync builder (Sprint A)
+    void begin_bulk_task(u64 netid);
+    void add_bulk_task(pcstr task_id, u32 giver_id, u16 stage);
+    void flush_bulk_task();
 
     // Server-ID ↔ local-ID translation table (host-side authoritative)
     void    register_id(u16 server_id, u16 local_id);
@@ -25,6 +32,7 @@ public:
     {
         u64                 netid;
         HSteamNetConnection conn;
+        xr_string           nickname;
     };
     const xr_vector<PeerInfo>& peers() const { return m_peers; }
 
@@ -33,4 +41,9 @@ private:
 
     struct IdPair { u16 server_id; u16 local_id; };
     xr_vector<IdPair>       m_id_table;
+
+    // Bulk task builder state
+    struct BulkTaskEntry { xr_string task_id; u32 giver; u16 stage; };
+    u64                         m_bulk_task_netid{ 0 };
+    xr_vector<BulkTaskEntry>    m_bulk_task_entries;
 };

@@ -68,6 +68,7 @@ public:
     void block_info_portion(pcstr name);
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z);
+    void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z);
 
     // ID translation — delegates to XrrPlayerManager
     u16 get_local_id_by_server_id(u16 server_id) const;
@@ -75,12 +76,14 @@ public:
 
     // Called every game tick from xrEngine update — drains RPC queue, dispatches to Lua
     void update(lua_State* L);
+    void tick();  // Lua-callable: uses m_L cached from last update() call
 
     ~XrrNetManager(); // public: luabind_delete.h requires accessible dtor
 
 private:
     XrrNetManager();
 
+    lua_State*          m_L{ nullptr };      // cached from first update() call — used by tick()
     bool                m_is_host{ false };
     bool                m_is_lan{ false };
     int                 m_max_players{ 4 };
