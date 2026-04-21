@@ -1,0 +1,41 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Task broadcast patch — host → peers.
+  Patches give_task and check_task to send TASK_UPDATE whenever the host
+  acquires or advances a task while peers are connected.
+
+  Superseded by xrr_patch_quests.script when the full quest patch is promoted.
+  At that point, remove this file and uncomment xrr_patch_quests.on_game_start()
+  in xrr_callbacks.script.
+]]
+
+local _orig_give_task  = task_manager.CRandomTask.give_task
+local _orig_check_task = task_objects.CGeneralTask.check_task
+
+local function broadcast_task(task_id)
+    local tm  = task_manager.get_task_manager()
+    local tma = tm and tm.task_info[task_id]
+    if not tma then return end
+    GameManager:OnIGetTask(task_id, tma.task_giver_id or 65535, tma.stage or 0)
+end
+
+function apply()
+    -- Broadcast initial task grant to connected peers.
+    function task_manager.CRandomTask:give_task(task_id, task_giver_id)
+        if self.task_info[task_id] then return end
+        _orig_give_task(self, task_id, task_giver_id)
+        if IIsHosted() then broadcast_task(task_id) end
+    end
+
+    -- Broadcast stage and target changes to connected peers.
+    function task_objects.CGeneralTask:check_task(task_id)
+        local prev_stage  = self.stage
+        local prev_target = self.current_target
+        _orig_check_task(self, task_id)
+        if IIsHosted() and (self.stage ~= prev_stage or self.current_target ~= prev_target) then
+            broadcast_task(self.id)
+        end
+    end
+end

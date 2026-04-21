@@ -69,7 +69,6 @@ function OnEntitySpawned(se_obj)
 end
 
 function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, task_stage)
-    log("[xrRazom] OnPlayerTask: id=" .. tostring(task_id) .. " giver=" .. tostring(task_giver))
     local tm  = task_manager.get_task_manager()
     local tsk = tm and tm.task_info[task_id]
     if tsk then
@@ -85,14 +84,16 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
             tsk.t:change_map_location(tsk.spot, task_mid)
         end
     elseif tm then
-        tm:give_task_client(task_id, task_giver < 65535 and task_giver or nil, player_netid)
+        -- give_task_client is defined by xrr_patch_quests (not yet promoted).
+        -- Give directly; xrr_patch_tasks patches give_task with a duplicate guard,
+        -- and IIsHosted() is false on the peer so no re-broadcast fires.
+        tm:give_task(task_id, task_giver < 65535 and task_giver or nil)
     end
 end
 
 -- Join-time task sync — host sends task_id/giver/stage without state or target.
 -- Distinct from OnPlayerTask (in-session broadcast) which carries full state.
 function OnTaskSyncWith(netid, task_id, giver_id, stage)
-    log("[xrRazom] OnTaskSyncWith: id=" .. tostring(task_id) .. " giver=" .. tostring(giver_id))
     local tm = task_manager.get_task_manager()
     if not tm then return end
     local tsk = tm.task_info[task_id]
@@ -100,7 +101,7 @@ function OnTaskSyncWith(netid, task_id, giver_id, stage)
         tsk.stage         = stage
         tsk.task_giver_id = giver_id
     else
-        tm:give_task_client(task_id, giver_id < 65535 and giver_id or nil, netid)
+        tm:give_task(task_id, giver_id < 65535 and giver_id or nil)
     end
 end
 
