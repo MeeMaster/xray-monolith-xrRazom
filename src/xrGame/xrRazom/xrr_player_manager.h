@@ -2,6 +2,8 @@
 #include "xrr_buf.h"
 #include <steam/steamnetworkingtypes.h>
 
+struct lua_State;
+
 // Per-player state and targeted sync operations.
 // Exposed to Lua via GameManager:GetPlayerManager().
 class XrrPlayerManager
@@ -17,10 +19,14 @@ public:
     void      remove_peer(u64 netid);
     xr_string peer_nickname(u64 netid) const;  // returns "" if not found
 
-    // Bulk task sync builder (Sprint A)
-    void begin_bulk_task(u64 netid);
-    void add_bulk_task(pcstr task_id, u32 giver_id, u16 stage);
-    void flush_bulk_task();
+    // Join-time sync (reads Lua tables via C API, sends one packet each).
+    // Called directly from dispatch_typed CLIENT_READY — no Lua round-trip.
+    // Returns false and skips all sync if this peer already received its join bundle
+    // (guards against duplicate CLIENT_READY from fake_start → real-level transition).
+    bool sync_join_all(u64 netid, lua_State* L);
+
+    // Called on disconnect to allow the peer to re-sync on reconnect.
+    void clear_ready(u64 netid);
 
     // Server-ID ↔ local-ID translation table (host-side authoritative)
     void    register_id(u16 server_id, u16 local_id);
@@ -37,13 +43,16 @@ public:
     const xr_vector<PeerInfo>& peers() const { return m_peers; }
 
 private:
+    void sync_join_info_portions(u64 netid);               // pure C++ — no Lua state needed
+    void sync_join_actor_pstor  (u64 netid, lua_State* L);
+    void sync_join_tasks        (u64 netid, lua_State* L);
+    void sync_join_economy      (u64 netid, lua_State* L);
+    void sync_join_entities     (u64 netid, lua_State* L);
+    void sync_join_emission     (u64 netid, lua_State* L);
+
     xr_vector<PeerInfo>     m_peers;
+    xr_vector<u64>          m_ready_peers;  // netids that already received join bundle
 
     struct IdPair { u16 server_id; u16 local_id; };
     xr_vector<IdPair>       m_id_table;
-
-    // Bulk task builder state
-    struct BulkTaskEntry { xr_string task_id; u32 giver; u16 stage; };
-    u64                         m_bulk_task_netid{ 0 };
-    xr_vector<BulkTaskEntry>    m_bulk_task_entries;
 };

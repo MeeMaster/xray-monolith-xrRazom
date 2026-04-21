@@ -221,7 +221,9 @@ end
 -- Stubs for JOIN_* callbacks (Sprint C implements these; stubs prevent log noise).
 function OnJoinTask(task_id, giver_id, stage)
     local tm = task_manager.get_task_manager()
-    if tm then tm:give_task_client(task_id, giver_id < 65535 and giver_id or nil, 0) end
+    if not tm then return end
+    if tm.task_info[task_id] then return end  -- already tracked
+    tm:give_task(task_id, giver_id < 65535 and giver_id or nil)
 end
 
 function OnJoinMapSpot(spot_type, server_id)
@@ -229,7 +231,23 @@ function OnJoinMapSpot(spot_type, server_id)
 end
 
 function OnJoinEconomy(diff_game, diff_eco)
-    -- Sprint C: apply difficulty factors
+    if game_difficulties and game_difficulties.sync_array_diffs then
+        game_difficulties.sync_array_diffs({ diff_game, diff_eco })
+    end
+end
+
+-- Loot-state table populated by OnJoinEntity at join time.
+-- Phase 5.3 (xrr_patch_items) will consult this when the peer opens a container or
+-- corpse, to avoid re-spawning loot the host already generated.
+-- Key: server_id → "loot_dropped" | "death_dropped".
+xrr_sync_state = xrr_sync_state or {}
+xrr_sync_state.looted = xrr_sync_state.looted or {}
+
+-- kind:  0 = inv_box         1 = stalker corpse
+-- flags: bit 0 = looted      (remaining bits reserved)
+function OnJoinEntity(server_id, kind, flags)
+    if flags == 0 then return end
+    xrr_sync_state.looted[server_id] = (kind == 1) and "death_dropped" or "loot_dropped"
 end
 
 -- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
@@ -253,3 +271,4 @@ _G.OnPlaySound              = OnPlaySound
 _G.OnJoinTask               = OnJoinTask
 _G.OnJoinMapSpot            = OnJoinMapSpot
 _G.OnJoinEconomy            = OnJoinEconomy
+_G.OnJoinEntity             = OnJoinEntity

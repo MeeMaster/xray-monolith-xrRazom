@@ -61,31 +61,8 @@ function OnClientReady(player_netid, visual, faction, x, y, z)
         news_manager.send_tip(db.actor, nick .. " joined the session", nil, "nano", 6000)
     end
 
-    local pm = GameManager:GetPlayerManager()
-
-    -- Bulk task sync.
-    log("[xrRazom][Server] Syncing tasks to " .. tostring(player_netid))
-    local tm = task_manager.get_task_manager()
-    pm:BeginBulkTask(player_netid)
-    for id, tma in pairs(tm.task_info) do
-        if tma.t then
-            pm:AddBulkTask(id, tma.task_giver_id or 65535, tma.stage or 0)
-        end
-    end
-    pm:FlushBulkTask()
-
-    -- Ongoing tasks (axr_task_manager).
-    RPC(
-        "dialogs", "remote_sync_ongoing_tasks",
-        serialize_table_simple(axr_task_manager.ongoing_tasks or {}),
-        false, player_netid)
-
-    -- Surge/psi-storm state.
-    log("[xrRazom][Server] Syncing emission to " .. tostring(player_netid))
-    local s  = surge_manager     and surge_manager.get_surge_manager()
-    local ps = psi_storm_manager and psi_storm_manager.get_psi_storm_manager()
-    pm:SyncEmissionPsy(player_netid, false, s  and s.started  or false)
-    pm:SyncEmissionPsy(player_netid, true,  ps and ps.started or false)
+    -- [DEFERRED Phase 5.6] Ongoing tasks (axr_task_manager.ongoing_tasks) —
+    -- replace with typed ONGOING_TASK_SYNC message once C++ writer is added.
 
     -- Map spots — deferred one frame; unique key per peer avoids timer collision.
     local spots_key = "Sync_Spots_" .. tostring(player_netid)
@@ -98,26 +75,10 @@ function OnClientReady(player_netid, visual, faction, x, y, z)
         return true
     end)
 
-    -- Economy difficulty factors.
-    log("[xrRazom][Server] Syncing game difficulties to " .. tostring(player_netid))
-    local mdata = alife_storage_manager.get_state()
-    if mdata then
-        RPC(
-            "game_difficulties", "sync_array_diffs",
-            serialize_table_simple({ mdata.diff_game, mdata.diff_eco }),
-            false, player_netid)
-    end
-
-    -- Stash/backpack — deferred; unique key per peer.
-    local stash_key = "Sync_Stashes_" .. tostring(player_netid)
-    CreateTimeEvent(0, stash_key, 1, function()
-        if treasure_manager.sync_all_stashes then
-            log("[xrRazom][Server] Syncing stashes to " .. tostring(player_netid))
-            treasure_manager.sync_all_stashes(player_netid)
-            item_backpack.sync_all_stashes(player_netid)
-        end
-        return true
-    end)
+    -- [DEFERRED Phase 5.3] Stash/backpack sync — re-enable after xrr_patch_items is promoted.
+    -- treasure_manager.sync_all_stashes is defined by xrr_patch_items.script; until then
+    -- this block is a no-op. Internal RPC() calls inside that function will be replaced
+    -- by a typed STASH_BULK message in Phase 5.6.
 end
 
 function OnPlayerDisconnected(player_netid, nickname)

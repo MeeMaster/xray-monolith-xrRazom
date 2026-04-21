@@ -319,6 +319,11 @@ void XrrNetManager::clear_pending_join()
     m_pending_join_x = m_pending_join_y = m_pending_join_z = 0.f;
 }
 
+bool XrrNetManager::has_pending_join() const
+{
+    return !m_pending_join_level.empty();
+}
+
 // ── Hosting / joining ─────────────────────────────────────────────────────────
 
 void XrrNetManager::start_host(u16 virtual_port)

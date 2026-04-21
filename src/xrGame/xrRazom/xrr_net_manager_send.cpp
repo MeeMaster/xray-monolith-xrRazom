@@ -79,7 +79,8 @@ void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
 void XrrNetManager::rpc_script_action(pcstr /*mod*/, pcstr /*fn*/, pcstr /*args*/,
                                       bool /*exec_on_self*/, u64 /*netid*/)
 {
-    Msg("[xrRazom][WARN] rpc_script_action called — string-eval RPC is a no-op in Phase 2");
+    // String-eval RPC is a no-op. Remaining callers (map spots, companion dialogs)
+    // are deferred until Phase 5.6 typed-message replacements land.
 }
 
 void XrrNetManager::rpc_animation(pcstr anim, pcstr section,

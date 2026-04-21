@@ -27,7 +27,17 @@ local function actor_on_first_update()
     RestoreSettings()
 
     -- Client on real level: notify host that actor is alive and ready to receive sync.
+    -- Guard: if JoinTargetLevel is still set, the C++ pending join hasn't fired yet —
+    -- xrr_do_pending_join will ChangeLevel to the actual destination shortly.
+    -- Wait for that level to load before sending CLIENT_READY, so the host syncs once
+    -- the peer is actually on the right level and the scripts survive the transition.
     if IIsClient() then
+        -- Defer CLIENT_READY while a pending join is waiting to fire.
+        -- Uses C++ HasPendingJoin() — survives Lua module reloads on level transitions.
+        if GameManager:HasPendingJoin() then
+            log("[xrRazom] actor_on_first_update: pending join active, deferring CLIENT_READY")
+            return
+        end
         local vis = db.actor:get_visual_name()
         local pos = db.actor:position()
         local fac = db.actor:character_community() or "stalker"

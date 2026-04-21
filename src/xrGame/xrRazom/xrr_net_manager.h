@@ -76,6 +76,7 @@ public:
     // Consumed by update() which calls _G.xrr_do_pending_join once game_loaded is true.
     void   set_pending_join(pcstr level, u32 lvid, u32 gvid, float x, float y, float z);
     void   clear_pending_join();
+    bool   has_pending_join() const;
 
     // ID translation — delegates to XrrPlayerManager
     u16 get_local_id_by_server_id(u16 server_id) const;

@@ -46,10 +46,6 @@ static void lua_send_show_start(XrrNetManager* m, double netid, pcstr level,
                                 u32 lvid, u32 gvid, float x, float y, float z)
     { m->send_show_start(static_cast<u64>(netid), level, lvid, gvid, x, y, z); }
 
-// XrrPlayerManager — bulk task builder; netid is u64.
-static void lua_begin_bulk_task(XrrPlayerManager* pm, double netid)
-    { pm->begin_bulk_task(static_cast<u64>(netid)); }
-
 void XrrNetManager::script_register(lua_State* L)
 {
     module(L)
@@ -57,10 +53,7 @@ void XrrNetManager::script_register(lua_State* L)
         class_<XrrPlayerManager>("PlayerManager")
             .def("SyncTaskWith",    &lua_sync_task_with)
             .def("SyncEmissionPsy", &lua_sync_emission_psy)
-            .def("HasItem",         &XrrPlayerManager::has_item)
-            .def("BeginBulkTask",   &lua_begin_bulk_task)
-            .def("AddBulkTask",     &XrrPlayerManager::add_bulk_task)
-            .def("FlushBulkTask",   &XrrPlayerManager::flush_bulk_task),
+            .def("HasItem",         &XrrPlayerManager::has_item),
 
         class_<XrrServer>("SteamServerType")
             .def("IsSteamSocketOpen",  &XrrServer::is_socket_open)
@@ -111,7 +104,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendShowStart",            &lua_send_show_start)
             .def("SetNickName",              &XrrNetManager::set_nickname)
             .def("Update",                   &XrrNetManager::tick)
-            .def("SendClientReady",          &XrrNetManager::send_client_ready),
+            .def("SendClientReady",          &XrrNetManager::send_client_ready)
+            .def("HasPendingJoin",           &XrrNetManager::has_pending_join),
 
         def("SteamGameManager", &lua_SteamGameManager),
         def("SteamServer",      &lua_SteamServer),

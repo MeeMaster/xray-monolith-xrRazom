@@ -30,6 +30,9 @@ enum class XrrMsgType : u8
     LOAD_LEVEL         = 0x13,  // level transition (no UI): reconnect or in-game zone change
     CLIENT_READY       = 0x14,
     SHOW_START         = 0x15,  // initial join only: set target level + show faction UI
+    JOIN_ENTITIES_BULK = 0x16,  // join-time loot state: inv boxes / corpses the host already looted
+    JOIN_ACTOR_PSTOR   = 0x17,  // join-time actor pstor sync (full, strip list applied)
+    JOIN_INFO_PORTIONS = 0x18,  // join-time info-portion list from host's ALife registry
 };
 
 struct XrrRawMessage

@@ -504,8 +504,16 @@ end
 -- Level-change helper called by XrrNetManager::update() once game_loaded is set.
 -- C++ passes coords and vertex IDs directly; Lua constructs the vector and calls ChangeLevel.
 _G.xrr_do_pending_join = function(x, y, z, lvid, gvid)
-    printf("[xrRazom] xrr_do_pending_join | lvid=%g gvid=%g pos=(%.1f,%.1f,%.1f)", lvid, gvid, x, y, z)
+    log(string.format("[xrRazom] xrr_do_pending_join | lvid=%d gvid=%d pos=(%.1f,%.1f,%.1f)", lvid, gvid, x, y, z))
     ChangeLevel(vector():set(x, y, z), lvid, gvid, VEC_ZERO)
+end
+
+-- Returns db.storage[db.actor:id()].pstor (the actor's persistent script storage).
+-- Called by C++ sync_join_actor_pstor to avoid complex db.actor:id() call-chain in C API.
+_G.xrr_get_actor_pstor = function()
+    if not db.actor then return nil end
+    local st = db.storage and db.storage[db.actor:id()]
+    return st and st.pstor
 end
 
 -- ============================================================

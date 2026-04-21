@@ -101,13 +101,33 @@ skip this detour. Accepted for now; can be eliminated in Sprint E with a save-pr
 
 ---
 
+## Phase 5 — A-Life Sync & Game Patching (planned 2026-04-21)
+
+**Goal:** Close A-Life sync foundation and promote `_stash` game patches so shared world state is consistent between host and peer. Frozen-world model (no NPC position sync, no squad replication); `tasks_*.script` deferred.
+
+Full plan: [phase5_alife_and_patching.md](phase5_alife_and_patching.md).
+
+| Phase | Item | Status |
+|---|---|---|
+| 5.1 | Join-time state sync: `JOIN_INFO_PORTIONS (0x18)`, `JOIN_ACTOR_PSTOR (0x17)`, `JOIN_TASK_BULK`, `JOIN_ECONOMY (0x12)`, `JOIN_ENTITIES_BULK (0x16)`, `EMISSION_SYNC_WITH` — all dispatched from `CLIENT_READY` in C++, zero Lua round-trips. `HasPendingJoin()` guard defers `CLIENT_READY` until peer lands on real level. Task PDA sync + DRX SL task persistence verified. | ✅ 2026-04-21 |
+| 5.2 | Promote `xrr_patch_world.script` (death/resurrection, campfire, doors, buttons) | 🔲 |
+| 5.3 | Promote `xrr_patch_items.script` (stash UI, treasure, workshop) | 🔲 |
+| 5.4 | Promote `xrr_patch_game.script` (surge/psi-storm orchestration → typed `EMISSION (0x06)`) | 🔲 |
+| 5.5 | Promote `xrr_patch_pda.script` (NPC contacts / faction tabs) | 🔲 |
+| 5.6 | Migrate legacy `RPC()` → typed: `ONGOING_TASK_SYNC`, `STASH_BULK`, `JOIN_MAP_SPOTS` writer, `CHAT` writer (0x19–0x1C) | 🔲 |
+| 5.7 | Stability — `INVALID_ID (65535)` guard sweep, `m_game_loaded` reset on client disconnect, `has_peer_file` read side | 🔲 |
+
+Phase 5 subsumes parts of Sprint C (sync correctness) and Sprint D (INVALID_ID, m_game_loaded, has_peer_file). Sprint E (peer-file writing) and Sprint F (player visibility) remain separate tracks.
+
+---
+
 ## Deferred / Long-term
 
 | Item | Notes |
 |---|---|
 | Host migration | Requires ALife state transfer — very hard without engine changes |
 | Dedicated headless host | Engine rendering stripped; clients connect to it |
-| Chat (`xrr_chat.script`) | Module written; key bind registration commented out — promote when chat key is decided |
-| Quest patch (`xrr_patch_quests.script`) | NPC dialog lock hooks commented out — re-enable in Sprint C/D |
-| `INVALID_ID` guard sweep | Audit all `GetLocalIDByServerID` call sites for missing `~= 65535` checks |
-| String-eval RPC elimination | Ongoing: replace remaining `OnICustomScriptAction` calls with typed messages |
+| Chat (`xrr_chat.script`) | Module written; key bind registration commented out — promote alongside `CHAT` writer in Phase 5.6 |
+| Quest patch (`xrr_patch_quests.script`) | NPC dialog lock hooks commented out — deferred with `tasks_*.script` |
+| `tasks_*.script` (18 files in `_stash`) | Quest definitions — deferred until A-Life foundation + patches are stable |
+| `xrr_patch_items.script` event-driven RPCs | Workshop craft, mine plant, stash create — keep on RPC until Phase 5.6 successor pass |
