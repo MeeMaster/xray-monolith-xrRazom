@@ -1,0 +1,142 @@
+# Wire Protocol Specification
+
+## Overview
+
+Typed binary protocol over GNS reliable messages. Replaces STogether's string-eval RPC
+(`OnICustomScriptAction`). All messages are dispatched by `xrr_net_rpc.cpp`.
+
+---
+
+## Message framing
+
+GNS reliable messages (`k_nSteamNetworkingSend_Reliable`) are **message-oriented**, not
+stream-oriented. Each `SendMessage` call arrives as a discrete unit on the receiver.
+**No length prefix is needed.** Do not implement a length-prefixed read loop.
+
+Format:
+
+```
+[1 byte: message_type][payload bytes...]
+```
+
+Payload fields are packed in field order, **little-endian**, using the types below.
+Serialization is handled by `XrrWriter` / `XrrReader` in `src/xrGame/xrRazom/xrr_buf.h`
+(no external serialization library).
+
+| Wire type | Size | Encoding |
+| --- | --- | --- |
+| `u8` | 1 byte | unsigned |
+| `u16` | 2 bytes | LE unsigned |
+| `u32` | 4 bytes | LE unsigned |
+| `u64` | 8 bytes | LE unsigned |
+| `f32` | 4 bytes | IEEE 754 LE |
+| `bool` | 1 byte | `0x00` = false, `0x01` = true |
+| `str` | 2 + N bytes | `u16` byte-length prefix, then UTF-8 bytes (no null terminator) |
+
+---
+
+## ID convention
+
+**All object IDs in wire messages are server IDs** — host-assigned, stable for the
+session lifetime. Local ID translation (`GetLocalIDByServerID` / `GetServerIDByLocalID`)
+is a client-only concern done when handing values back to Lua callbacks.
+
+This rule is enforced at the C++ boundary: `XrrRpcDispatcher` never passes a local ID
+onto the wire.
+
+---
+
+## Connection handshake
+
+Every connection begins with a `HELLO` exchange before any game traffic is sent.
+If `protocol_version` does not match, close the connection immediately and log a
+human-readable error.
+
+| Field | Type | Notes |
+|---|---|---|
+| `message_type` | u8 | Always `0x00` |
+| `protocol_version` | u8 | Increment on any breaking change. Current: `1` |
+| `mod_version` | str | xrRazom release string (e.g. `"0.1.0"`) |
+| `capabilities` | u32 | Bitmask for optional features (reserved, send `0` for now) |
+| `steam64` | u64 | Sender's SteamID64 |
+| `nickname` | str | Steam persona name of sender |
+
+---
+
+## Message type table
+
+| Value | Name | Direction | Fields |
+|---|---|---|---|
+| `0x00` | `HELLO` | both | See handshake above |
+| `0x01` | `INTERACT` | host → clients | `obj_id(u32)`, `type(u8)`, `state(bool)` |
+| `0x02` | `ENTITY_SPAWNED` | host → client | `server_id(u32)` |
+| `0x03` | `TASK_UPDATE` | host → clients | `netid(u64)`, `task_id(str)`, `giver_id(u32)`, `stage(u16)`, `state(u8)` |
+| `0x04` | `SOUND` | host → clients | `name(str)`, `x(f32)`, `y(f32)`, `z(f32)`, `se_id(u32)` |
+| `0x05` | `ANIMATION` | host → clients | `anim(str)`, `section(str)`, `exec_self(bool)`, `duration(f32)`, `sound(str)` |
+| `0x06` | `EMISSION` | host → clients | `is_psy(bool)`, `active(bool)` |
+| `0x07` | `DROP_ITEM` | client → host | `obj_id(u32)`, `target_id(u32)` |
+| `0x08` | `CHAT` | any → all | `netid(u64)`, `nickname(str)`, `msg(str)` |
+| `0x09` | `QUEST_SPAWN` | client → host | `se_id(u32)` |
+| `0x0A` | `DESPAWN_REQUEST` | client → host | `server_id(u32)` |
+| `0x0B` | `TIME_SYNC` | host → clients | _(no payload — triggers client time resync)_ |
+| `0x0C` | `WEATHER_SYNC` | host → clients | `changed(bool)` |
+| `0x0D` | `TASK_SYNC_WITH` | host → targeted client | `netid(u64)`, `task_id(str)`, `giver_id(u32)`, `stage(u16)` |
+| `0x0E` | `EMISSION_SYNC_WITH` | host → targeted client | `netid(u64)`, `is_psy(bool)`, `active(bool)` |
+| `0x0F` | `FORCED_TASK` | host → clients | `netid(u64)`, `task_id(str)`, `state(u8)` |
+| `0x10` | `JOIN_TASK_BULK` | host → joining client | array of `[task_id(str), giver_id(u32), stage(u16), state(u8)]` |
+| `0x11` | `JOIN_MAP_SPOTS` | host → joining client | array of map spot records _(format TBD)_ |
+| `0x12` | `JOIN_ECONOMY` | host → joining client | economy/stash state snapshot _(format TBD)_ |
+
+**Note:** `SCRIPT_ACTION` (open string-eval dispatch) is intentionally absent from this
+protocol. It will not be added. See Migration note below.
+
+---
+
+## INTERACT type values (0x01)
+
+| `type` | Meaning |
+|---|---|
+| `0` | campfire |
+| `1` | door |
+| `2` | button |
+
+Confirmed complete. RE session 2026-04-17 grepped STogether's Lua scripts — only
+`{0, 1, 2}` appear as call-site literals. Details in
+[re_findings.md](re_findings.md#oniinteract-type-values--is-the-table-complete).
+
+---
+
+## Join-time bulk sync (0x10–0x12)
+
+When a client completes the handshake (`OnRequest()`), the host sends bulk-sync messages
+before acknowledging the client as ready (`SetGameLoaded(true)` for that peer).
+
+Minimum required:
+
+- `JOIN_TASK_BULK` — all active tasks
+- `JOIN_MAP_SPOTS` — all custom map markers
+- `JOIN_ECONOMY` — stash contents, key item flags
+
+These replace the current string-eval RPC burst that STogether fires at join time.
+Detail formats for `0x11` and `0x12` are TBD — define once the Lua-side join sync
+code in `xrr_core.script` is fully audited.
+
+---
+
+## Migration escape hatch
+
+During Phase 2.5 (compatibility shim), some Lua modules may not yet have typed
+replacements for all their RPC calls. Do **not** add `SCRIPT_ACTION` to the protocol.
+
+Instead, implement a static allowlist in `xrr_net_rpc.cpp`:
+
+```cpp
+static const std::unordered_map<uint64_t, RpcHandler> k_AllowedActions = {
+    { fnv1a("xrr_economy", "sync_stash"),   &dispatch_stash_sync   },
+    { fnv1a("xrr_tasks",   "force_state"),  &dispatch_force_state  },
+    // ...
+};
+```
+
+Keys are compile-time hashes of `(module, func)` pairs. The set is finite and auditable.
+No arbitrary code execution. Remove entries as typed messages are implemented.

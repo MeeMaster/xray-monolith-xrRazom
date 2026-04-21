@@ -1,0 +1,162 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Based on reverse-engineered architecture of STogether (Werasik2aa / Monokit).
+  Rewritten under Ukrainian authorship.
+
+  This is the single entry point. on_game_start() applies all patches once and
+  registers all Anomaly callbacks. Nothing is patched at module load time.
+]]
+
+local function on_game_load()
+    if not db.actor then return end
+    GlobalLastPosition = db.actor:position()
+end
+
+local function actor_on_first_update()
+    GameLoaded = true
+    GameManager:SetGameLoaded(true)
+
+    -- Joining client on fake_start: redirect to the host's level.
+    -- Interceptor in xrr_core is a safety net if faction-select fires ChangeLevel first.
+    if JoinTargetLevel then
+        local p, l, g = JoinTargetPos, JoinTargetLvid, JoinTargetGvid
+        JoinTargetLevel = nil
+        JoinTargetLvid  = nil
+        JoinTargetGvid  = nil
+        JoinTargetPos   = nil
+        ChangeLevel(p, l, g, VEC_ZERO)
+        return
+    end
+
+    GameManager:OnRequest()
+    RestoreSettings()
+
+    -- Client on real level: notify host that actor is alive and ready to receive sync.
+    if IIsClient() then
+        local vis = db.actor:get_visual_name()
+        local pos = db.actor:position()
+        local fac = db.actor:character_community() or "stalker"
+        GameManager:SendClientReady(vis, fac, pos.x, pos.y, pos.z)
+    end
+
+    -- Deferred: set_character_name triggers ALife serialization which re-enters Lua.
+    CreateTimeEvent(0, "xrr_set_charname", 0, function()
+        local se_actor = alife():actor()
+        if se_actor then
+            se_actor:set_character_name(GameManager:GetNickName())
+        end
+        return true
+    end)
+
+    -- Auto-start host session when configured in MCM and no session is active.
+    -- Skip fake_start: that level immediately transitions and kills the GNS socket.
+    if HostEnabled and not IIsHosted() and not IIsConnected()
+        and level and level.present() and level.name() ~= "fake_start" then
+        local port = HostPort or 27015
+        if HostSteam then
+            pcall(function() GameManager:StartHost(port) end)
+        else
+            pcall(function() GameManager:StartHostLAN(port) end)
+        end
+
+        -- Defer tip: fires during intro animation so PDA suppresses it immediately.
+        CreateTimeEvent("xrr", "xrr_host_notify", 5, function()
+            if not (db.actor and db.actor:alive()) then return true end
+            if IIsHosted() then
+                local msg = HostSteam
+                    and ("xrRazom: server started\nSteam ID: " .. tostring(GameManager:GetMySNETID()))
+                    or  ("xrRazom: LAN server started on port " .. tostring(port))
+                news_manager.send_tip(db.actor, msg, nil, nil, 10000)
+            else
+                news_manager.send_tip(db.actor, "xrRazom: failed to start server", nil, nil, 10000)
+            end
+            return true
+        end)
+
+        xrr_net_client.OnConnected(true)
+    end
+end
+
+-- [HOOK chat] on_key_press — restore when xrr_chat is promoted.
+-- local function on_key_press(key)
+--     if not db.actor then return end
+--     if key == ChatKeyBind then xrr_chat.open_close() end
+-- end
+
+-- Broadcast item-pickup animation to other players.
+-- Perf note: fires per item on new-game init; guard avoids DLL call overhead in solo.
+local function actor_on_item_take(item)
+    if not (IIsHosted() or IIsConnected()) then return end
+    GameManager:OnICustomAnimation("werasik2aa_pickup", item:section(), true, 1)
+end
+
+-- Broadcast sleep animation.
+local function actor_on_sleep(hour)
+    if not (IIsHosted() or IIsConnected()) then return end
+    GameManager:OnICustomAnimation("sleep_idle_0", "", true, 1.6)
+end
+
+-- Broadcast item-use animation based on item kind.
+local function actor_on_item_use(item)
+    if not item then return end
+    if not (IIsHosted() or IIsConnected()) then return end
+    if IsTablets(item) then
+        GameManager:OnICustomAnimation("werasik2aa_tablets", item:section(), true, 2)
+    elseif IsDrink(item) then
+        GameManager:OnICustomAnimation("werasik2aa_drink",   item:section(), true, 2)
+    elseif IsFood(item) then
+        GameManager:OnICustomAnimation("werasik2aa_eat",     item:section(), true, 2)
+    elseif IsCigar(item) then
+        GameManager:OnICustomAnimation("werasik2aa_kurit",   "sigaret_for_nps", true, 3)
+    elseif IsDrugs(item) then
+        GameManager:OnICustomAnimation("werasik2aa_drug",    item:section(), true, 3.5)
+    elseif IsBandages(item) then
+        GameManager:OnICustomAnimation("werasik2aa_bandage", item:section(), true, 4)
+    elseif IsMedKit(item) then
+        GameManager:OnICustomAnimation("werasik2aa_medkit",  item:section(), true, 5)
+    elseif IsMedical(item) then
+        GameManager:OnICustomAnimation("werasik2aa_tablets", item:section(), true, 3.5)
+    end
+end
+
+local function actor_on_interaction(temp, _, section)
+    if not (IIsHosted() or IIsConnected()) then return end
+    if temp == "mutants" then
+        GameManager:OnICustomAnimation("dinamit_0", "", true, 2)
+    end
+end
+
+function on_game_start()
+    -- [HOOK 1] Client simulation patches (Sprint A — xrr_patch_client promoted).
+    if IIsClient() then
+        xrr_patch_client.apply()
+    end
+    -- [HOOK 1b] Full game patches — re-enable when xrr_patch_game.script is promoted (Sprint B).
+    -- xrr_patch_game.apply()
+
+    -- [HOOK 2] MP event names — fired by the DLL when players connect/chat/etc.
+    AddScriptCallback("onmp_player_connected")
+    AddScriptCallback("onmp_player_changed_level")
+    AddScriptCallback("onmp_player_chatted_message")
+    AddScriptCallback("onmp_player_changed_visual")
+    AddScriptCallback("onmp_player_info_portion")
+    AddScriptCallback("onmp_player_interact")
+    AddScriptCallback("onmp_entity_spawned")
+
+    -- [HOOK 3] Per-module on_game_start registrations.
+    -- xrr_patch_quests.on_game_start()
+    xrr_pda_sync.on_game_start()
+
+    -- [HOOK 4] Core Anomaly callbacks.
+    RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+    RegisterScriptCallback("on_game_load",          on_game_load)
+    RegisterScriptCallback("actor_on_item_take",    actor_on_item_take)
+    RegisterScriptCallback("actor_on_item_use",     actor_on_item_use)
+    RegisterScriptCallback("actor_on_interaction",  actor_on_interaction)
+    RegisterScriptCallback("actor_on_sleep",        actor_on_sleep)
+    -- [HOOK chat] on_key_press — re-enable when xrr_chat is promoted.
+    -- RegisterScriptCallback("on_key_press",          on_key_press)
+    RegisterScriptCallback("on_option_change",      RestoreSettings)
+end

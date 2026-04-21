@@ -1,0 +1,163 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Based on reverse-engineered architecture of STogether (Werasik2aa / Monokit).
+  Rewritten under Ukrainian authorship.
+]]
+
+-- Nickname cache: populated on HELLO, used in OnClientReady, cleared on disconnect.
+local player_nicknames = {}
+-- Ready set: peer is in-game on the real level (CLIENT_READY received).
+-- Tips and map ops are only safe after this point.
+local player_ready = {}
+
+-- Called by DLL on the host when a new client's HELLO is accepted.
+-- Stripped to tip + SendLoadLevel only — heavy sync deferred to OnClientReady.
+function OnPlayerConnected(player_netid, nickname)
+    log("[xrRazom][Server] Player connected: " .. tostring(nickname) .. " id=" .. tostring(player_netid))
+    if player_netid == GameManager:GetMySNETID() then return end
+
+    player_nicknames[player_netid] = nickname
+
+    -- No send_tip here: peer is pre-game (not yet on any level).
+    -- give_game_news called during UpdateCL → MapManager::Update iteration can
+    -- invalidate the locations vector → double-update assert crash.
+    -- The "joined" tip fires in OnClientReady once the peer is actually in-game.
+
+    if level.present() and level.name() ~= "fake_start" and db.actor then
+        local pos = db.actor:position()
+        GameManager:SendLoadLevel(player_netid, level.name(),
+            db.actor:level_vertex_id(), db.actor:game_vertex_id(),
+            pos.x, pos.y, pos.z)
+    end
+end
+
+-- Called by DLL when the client's actor is alive on the real level (CLIENT_READY 0x14).
+-- This is the correct moment for all heavy sync.
+function OnClientReady(player_netid, visual, faction, x, y, z)
+    log("[xrRazom][Server] Client ready: id=" .. tostring(player_netid)
+        .. " visual=" .. tostring(visual) .. " faction=" .. tostring(faction)
+        .. " pos=(" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z) .. ")")
+
+    local nick = player_nicknames[player_netid] or ("peer " .. tostring(player_netid))
+    player_ready[player_netid] = true
+    if db.actor then
+        news_manager.send_tip(db.actor, nick .. " joined the session", nil, "nano", 6000)
+    end
+
+    local pm = GameManager:GetPlayerManager()
+
+    -- Bulk task sync.
+    log("[xrRazom][Server] Syncing tasks to " .. tostring(player_netid))
+    local tm = task_manager.get_task_manager()
+    pm:BeginBulkTask(player_netid)
+    for id, tma in pairs(tm.task_info) do
+        if tma.t then
+            pm:AddBulkTask(id, tma.task_giver_id or 65535, tma.stage or 0)
+        end
+    end
+    pm:FlushBulkTask()
+
+    -- Ongoing tasks (axr_task_manager).
+    RPC(
+        "dialogs", "remote_sync_ongoing_tasks",
+        serialize_table_simple(axr_task_manager.ongoing_tasks or {}),
+        false, player_netid)
+
+    -- Surge/psi-storm state.
+    log("[xrRazom][Server] Syncing emission to " .. tostring(player_netid))
+    local s  = surge_manager     and surge_manager.get_surge_manager()
+    local ps = psi_storm_manager and psi_storm_manager.get_psi_storm_manager()
+    pm:SyncEmissionPsy(player_netid, false, s  and s.started  or false)
+    pm:SyncEmissionPsy(player_netid, true,  ps and ps.started or false)
+
+    -- Map spots — deferred one frame; unique key per peer avoids timer collision.
+    local spots_key = "Sync_Spots_" .. tostring(player_netid)
+    CreateTimeEvent(0, spots_key, 1, function()
+        if xrr_pda_sync then
+            log("[xrRazom][Server] Syncing map spots to " .. tostring(player_netid))
+            xrr_pda_sync.sync_map_spots(player_netid)
+            xrr_pda_sync.sync_story_npc_markers(player_netid)
+        end
+        return true
+    end)
+
+    -- Economy difficulty factors.
+    log("[xrRazom][Server] Syncing game difficulties to " .. tostring(player_netid))
+    local mdata = alife_storage_manager.get_state()
+    if mdata then
+        RPC(
+            "game_difficulties", "sync_array_diffs",
+            serialize_table_simple({ mdata.diff_game, mdata.diff_eco }),
+            false, player_netid)
+    end
+
+    -- Stash/backpack — deferred; unique key per peer.
+    local stash_key = "Sync_Stashes_" .. tostring(player_netid)
+    CreateTimeEvent(0, stash_key, 1, function()
+        if treasure_manager.sync_all_stashes then
+            log("[xrRazom][Server] Syncing stashes to " .. tostring(player_netid))
+            treasure_manager.sync_all_stashes(player_netid)
+            item_backpack.sync_all_stashes(player_netid)
+        end
+        return true
+    end)
+end
+
+function OnPlayerDisconnected(player_netid, nickname)
+    log("[xrRazom][Server] Player disconnected: " .. tostring(nickname) .. " id=" .. tostring(player_netid))
+    local was_ready = player_ready[player_netid]
+    player_nicknames[player_netid] = nil
+    player_ready[player_netid] = nil
+    -- Only show tip if peer made it in-game; pre-game disconnects are silent.
+    if was_ready and db.actor then
+        local name = (nickname and nickname ~= "") and nickname or ("peer " .. tostring(player_netid))
+        news_manager.send_tip(db.actor, name .. " left the session", nil, "nano", 10000)
+    end
+    -- [HOOK 5] Release NPC dialog lock — re-enable with quest patch.
+    -- local busied = xrr_patch_quests.get_busied_npcs()
+    -- for id, entry in pairs(busied) do
+    --     if entry.netid == player_netid then
+    --         busied[id] = nil
+    --         local npc = level.object_by_id(entry.id)
+    --         if npc then
+    --             npc:set_nonscript_usable(true)
+    --             npc:enable_talk()
+    --         end
+    --     end
+    -- end
+end
+
+function OnPlayerChatted(player_netid, nickname, msg)
+    -- Reserved for future server-side chat commands.
+end
+
+-- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
+_G.OnPlayerConnected    = OnPlayerConnected
+_G.OnPlayerDisconnected = OnPlayerDisconnected
+_G.OnClientReady        = OnClientReady
+_G.IsUsedStorage        = IsUsedStorage
+
+-- Called by the DLL when a client tries to loot a corpse or box.
+-- Returns true if there is something to loot (triggers loot generation if needed).
+function IsUsedStorage(npc)
+    if not npc then return false end
+    if IsStalker(npc) then
+        if npc:alive() then
+            trade_manager.update(npc, false)
+            return false
+        end
+        log("[xrRazom][Server] Processing corpse inventory for " .. tostring(npc:name()))
+        death_manager.create_release_item(npc)
+        return not se_load_var(npc:id(), npc:name(), "death_dropped")
+    elseif IsInvbox(npc) then
+        if not se_load_var(npc:id(), npc:name(), "loot_dropped") then
+            log("[xrRazom][Server] Processing box inventory for " .. tostring(npc:name()))
+            treasure_manager.try_spawn_treasure(npc)
+            se_save_var(npc:id(), npc:name(), "loot_dropped", true)
+            return treasure_manager.caches[npc:id()]
+        end
+    end
+    return false
+end

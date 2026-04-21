@@ -31,16 +31,15 @@ $ErrorActionPreference = "Stop"
 # ── Paths ────────────────────────────────────────────────────────────────────
 
 $Root      = $PSScriptRoot                             # xray-monolith-xrRazom/
-$Prison    = Split-Path $Root -Parent                  # prison/
 $Sln       = Join-Path $Root "src\engine.sln"
 $BuildOut  = Join-Path $Root "_build\_game\bin_dbg"
 $GameBin     = "D:\Games\Anomaly xrRazom\bin"
 $GameData    = "D:\Games\Anomaly xrRazom\gamedata"
 $GameScripts = Join-Path $GameData "scripts"
-$SrcScripts  = Join-Path $Prison "xrRazom\gamedata\scripts"
+$SrcScripts  = Join-Path $Root "xrRazom\gamedata\scripts"
 $EngineGamedata = Join-Path $Root "gamedata"
-$McmGamedata = Join-Path $Prison "MCM\gamedata"
-$GnsSrc      = Join-Path $Prison "xrRazom\bin\GameNetworkingSockets.dll"
+$McmGamedata = Join-Path $Root "MCM\gamedata"
+$GnsSrc      = Join-Path $Root "xrRazom\bin\GameNetworkingSockets.dll"
 
 $PeerBin     = "D:\Games\Anomaly xrRazom Peer\bin"
 $PeerData    = "D:\Games\Anomaly xrRazom Peer\gamedata"
@@ -164,7 +163,7 @@ function Deploy-Gamedata-To([string]$gameData, [string]$scriptsDir) {
     $mcmScripts = Get-ChildItem (Join-Path $McmGamedata "scripts\*.script") -ErrorAction SilentlyContinue
     Write-Host "  [$label] MCM deployed ($($mcmScripts.Count) scripts + configs + textures)." -ForegroundColor Gray
 
-    $SrcConfigs = Join-Path $Prison "xrRazom\gamedata\configs"
+    $SrcConfigs = Join-Path $Root "xrRazom\gamedata\configs"
     if (Test-Path $SrcConfigs) {
         Write-Host "  [$label] Deploying xrRazom configs ..." -ForegroundColor Gray
         Copy-Item (Join-Path $SrcConfigs "*") (Join-Path $gameData "configs") -Recurse -Force

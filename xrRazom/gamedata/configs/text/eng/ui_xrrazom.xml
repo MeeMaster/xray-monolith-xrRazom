@@ -1,0 +1,8 @@
+<string_table>
+	<string id="ui_xrr_connect">
+		<text>Connect to Session</text>
+	</string>
+	<string id="ui_xrr_server_ip">
+		<text>Server IP:Port</text>
+	</string>
+</string_table>

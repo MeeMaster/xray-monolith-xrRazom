@@ -1,0 +1,522 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Based on reverse-engineered architecture of STogether (Werasik2aa / Monokit).
+  Rewritten under Ukrainian authorship.
+
+  Module: Core — globals, DLL handles, alife wrappers, type helpers, settings.
+]]
+
+-- ============================================================
+-- CONSTANTS
+-- ============================================================
+local INVALID_ID = 65535
+local MCM_PATH   = "xrrazom"
+
+-- ============================================================
+-- DLL HANDLES
+-- SteamGameManager() — singleton host/client controller
+-- SteamServer()      — server socket
+-- SteamClient()      — client socket
+-- ============================================================
+_G.GameManager   = SteamGameManager()
+_G.ServerSocket  = SteamServer()
+_G.ClientSocket  = SteamClient()
+printf("[xrRazom] xrr_core: GameManager=%s ServerSocket=%s ClientSocket=%s",
+    tostring(GameManager), tostring(ServerSocket), tostring(ClientSocket))
+
+-- Apply nickname immediately so HELLO carries the right name even before any game loads.
+-- RestoreSettings() will re-apply it later if the user changes it in MCM.
+-- _mcm is defined below, but MCM_PATH is already in scope — inline the call here.
+do
+    local pname = (ui_mcm and ui_mcm.get(MCM_PATH .. "/player_name")) or ""
+    if pname ~= "" then GameManager:SetNickName(pname) end
+end
+
+-- ============================================================
+-- STATE
+-- ============================================================
+_G.GameLoaded     = false
+_G.IDead          = false   -- debounce for death events
+_G.AwaitThing     = nil     -- last entity received via OnEntitySpawned (client spawn callback)
+
+-- Set by OnLoadLevel (client joining); cleared after ChangeLevel fires.
+_G.JoinTargetLevel = nil
+_G.JoinTargetLvid  = nil
+_G.JoinTargetGvid  = nil
+_G.JoinTargetPos   = nil
+
+-- ============================================================
+-- SETTINGS (read from MCM, defaults used when MCM absent)
+-- ============================================================
+local function _mcm(key, default)
+    if not ui_mcm then return default end
+    local v = ui_mcm.get(MCM_PATH .. "/" .. key)
+    if v == nil then return default end
+    return v
+end
+
+-- Read at module load time (forces MCM init_opt_base early, safe to call here).
+-- Matches STogether pattern: never trigger init_opt_base inside a game callback.
+_G.ShowMarks        = _mcm("show_marks",        false)
+_G.ShowNames        = _mcm("show_name",         false)
+_G.ClearInvOnDeath  = _mcm("clear_inv",         false)
+_G.DropInvOnDeath   = _mcm("drop_inv",          false)
+_G.MaxPlayers       = _mcm("max_players",       3)
+_G.FriendlyFire     = _mcm("friendly_fire",     false)
+_G.AllowResurrect   = _mcm("resurrect_allow",   false)
+_G.ResurrectTimeout = _mcm("resurrect_timeout", 1)
+_G.HostEnabled      = _mcm("host_session",      false)
+_G.HostSteam        = _mcm("host_steam",        true)
+_G.HostPort         = _mcm("host_lan_port",     27015)
+
+-- Re-reads MCM globals only. DLL setters are called separately by actor_on_first_update
+-- so they only run after the game is fully loaded. Registered as on_option_change handler.
+function _G.RestoreSettings()
+    ShowMarks        = _mcm("show_marks",        false)
+    ShowNames        = _mcm("show_name",         false)
+    ClearInvOnDeath  = _mcm("clear_inv",         false)
+    DropInvOnDeath   = _mcm("drop_inv",          false)
+    MaxPlayers       = _mcm("max_players",       3)
+    FriendlyFire     = _mcm("friendly_fire",     false)
+    AllowResurrect   = _mcm("resurrect_allow",   false)
+    ResurrectTimeout = _mcm("resurrect_timeout", 1)
+    HostEnabled      = _mcm("host_session",      false)
+    HostSteam        = _mcm("host_steam",        true)
+    HostPort         = _mcm("host_lan_port",     27015)
+    local pname = _mcm("player_name", "")
+    if pname ~= "" then GameManager:SetNickName(pname) end
+    if not GameLoaded then return end
+    GameManager:SetMaxPlayers(MaxPlayers)
+    GameManager:SetFriendFire(FriendlyFire)
+    GameManager:SetDrawPlayerMarks(ShowMarks, ShowNames)
+end
+
+-- ============================================================
+-- HOST / CLIENT PREDICATES
+-- GameManager:GetFlag()          — true when this instance is host
+-- ClientSocket:IsConnected()     — true when connected to a server
+-- ServerSocket:IsSteamSocketOpen() — true when server socket is open
+-- ============================================================
+_G.IIsConnected = function() return ClientSocket:IsConnected() end
+_G.IIsHosted    = function() return ServerSocket:IsSteamSocketOpen() end
+-- No active session (solo / pre-host) = treat this instance as host. Without this,
+-- patched client branches fire RPCs into a dead socket and abort actor_on_net_spawn,
+-- producing empty inventory and a "stuck" spawn.
+_G.IIsHost      = function()
+    if not (IIsHosted() or IIsConnected()) then return true end
+    return GameManager:GetFlag()
+end
+_G.IIsClient    = function() return not IIsHost() end
+
+_G.connect = function(input)
+    GameManager:Connect(tostring(input):match("^%s*(.-)%s*$"))
+end
+
+-- Session-gated RPC. OnICustomScriptAction throws inside the DLL when dispatched
+-- with no active session (solo / main menu / pre-host). Every xrr_* RPC site uses
+-- this helper instead of calling OnICustomScriptAction directly.
+_G.RPC = function(...)
+    if not (IIsHosted() or IIsConnected()) then return end
+    return GameManager:OnICustomScriptAction(...)
+end
+
+xr_conditions.IIsConnected = IIsConnected
+xr_conditions.IIsClient    = IIsClient
+xr_conditions.IIsHost      = IIsHost
+
+-- ============================================================
+-- TYPE HELPERS
+-- ============================================================
+_G.IsActor = function(o, c)
+    c = c or (o and o:clsid())
+    return c == clsid.actor or c == clsid.script_actor
+end
+
+_G.IsSquad = function(o, c)
+    c = c or (o and o:clsid())
+    return c == clsid.online_offline_group or c == clsid.online_offline_group_s
+end
+
+local function _section_of(o)
+    return type(o) ~= "string"
+        and (o.section_name and o:section_name() or o.section and o:section())
+        or o
+end
+
+_G.IsFood = function(o)
+    local s = _section_of(o)
+    local k = ini_sys:r_string(s, "kind")
+    return (k == "i_food" or k == "i_mutant_cooked") and not string.find(s, "cigar") or false
+end
+
+_G.IsMedical = function(o)
+    return ini_sys:r_string(_section_of(o), "kind") == "i_medical"
+end
+
+_G.IsMedKit = function(o)
+    local s = _section_of(o)
+    return ini_sys:r_string(s, "kind") == "i_medical" and string.match(s, "medkit") ~= nil
+end
+
+_G.IsTablets = function(o)
+    local s = _section_of(o)
+    if ini_sys:r_string(s, "kind") ~= "i_medical" then return false end
+    return string.match(s, "drug_") or s == "antirad_kalium" or s == "yadylin" or s == "akvatab"
+end
+
+_G.IsBandages = function(o)
+    local s = _section_of(o)
+    if ini_sys:r_string(s, "kind") ~= "i_medical" then return false end
+    return string.find(s, "bandage") or string.find(s, "jgut")
+end
+
+_G.IsDrugs = function(o)
+    local s = _section_of(o)
+    if ini_sys:r_string(s, "kind") ~= "i_medical" then return false end
+    local drugs = { "glucose", "morphine", "analgetic", "rebirth", "adrenaline", "stimpack", "salicidic" }
+    for _, t in ipairs(drugs) do
+        if string.match(s, t) then return true end
+    end
+    return false
+end
+
+_G.IsBowl = function(o)
+    return ini_sys:r_string(_section_of(o), "kind") == "i_mutant_cooked"
+end
+
+_G.IsDrink = function(o)
+    return ini_sys:r_string(_section_of(o), "kind") == "i_drink"
+end
+
+_G.IsCigar = function(o)
+    local s = _section_of(o)
+    local k = ini_sys:r_string(s, "kind")
+    return (k == "i_food" or k == "i_drink") and string.find(s, "cigar")
+end
+
+-- ============================================================
+-- ALIFE HELPERS
+-- ============================================================
+_G.alife_register = function(se) alife():register(se) end
+
+_G.alife_object = function(id)
+    if not id or id >= INVALID_ID then return end
+    return alife():object(id)
+end
+
+_G.alife_record = function(se, tbl)
+    -- stub — used by full Anomaly builds
+end
+
+-- Extract position data from either a vector + lid/gid, or an object reference.
+-- Returns pos, lid, gid on success; nil on failure.
+local function _extract_pos(pos_or_obj, lid, gid)
+    if type(pos_or_obj) == "userdata" and not pos_or_obj.x then
+        local obj = pos_or_obj
+        if type(obj.id) == "function" then
+            return obj:position(), obj:level_vertex_id(), obj:game_vertex_id()
+        elseif obj.id then
+            return obj.position, obj.m_level_vertex_id, obj.m_game_vertex_id
+        else
+            callstack()
+            printe("!ERROR: alife_create | invalid userdata type")
+            return nil
+        end
+    end
+    return pos_or_obj, lid, gid
+end
+
+local function _validate_create(sec, pos, lid, gid)
+    if not (sec and ini_sys:section_exist(sec)) then
+        callstack()
+        printe("!ERROR: alife_create | section [%s] is invalid!", sec)
+        return false
+    end
+    if not (pos and lid and gid) then
+        callstack()
+        printe("!ERROR: alife_create | invalid position parameters for [%s]", sec)
+        return false
+    end
+    return true
+end
+
+local function _do_create(sec, pos, lid, gid, id, state)
+    if state ~= nil then
+        return alife():create(sec, pos, lid, gid, id, state)
+    elseif id then
+        return alife():create(sec, pos, lid, gid, id)
+    else
+        return alife():create(sec, pos, lid, gid)
+    end
+end
+
+-- Host-side standard create (records in alife tracker).
+_G.alife_create = function(sec, pos, lid, gid, id, state)
+    pos, lid, gid = _extract_pos(pos, lid, gid)
+    if not _validate_create(sec, pos, lid, gid) then return end
+    local se_obj = _do_create(sec, pos, lid, gid, id, state)
+    if not se_obj then
+        printe("!ERROR: alife_create | failed to create [%s]", sec)
+        return
+    end
+    alife_record(se_obj, true)
+    return se_obj
+end
+
+-- Client: forward spawn request to host; host falls through to alife_create.
+-- GameManager:OnQuestSpawner(se_obj) — signals host to take ownership
+_G.alife_create_client = function(sec, pos, lid, gid, id, state)
+    if IIsHost() then return alife_create(sec, pos, lid, gid, id, state) end
+    pos, lid, gid = _extract_pos(pos, lid, gid)
+    if not _validate_create(sec, pos, lid, gid) then return end
+    local se_obj = _do_create(sec, pos, lid, gid, id, state)
+    if not se_obj then
+        printe("!ERROR: alife_create_client | failed to create [%s]", sec)
+        return
+    end
+    if GameLoaded then
+        GameManager:OnQuestSpawner(se_obj)
+        if IsStalker(se_obj) or IsMonster(se_obj) then
+            alife():release(se_obj)
+        end
+    end
+end
+
+-- Client: spawn then call funca(se_obj) when the entity arrives on this machine.
+-- GameManager:OnQuestSpawner(se_obj) — forward spawn to host
+_G.alife_create_awaite = function(funca, sec, pos, lid, gid, id, state)
+    if IIsHost() then
+        local se_obj = alife_create(sec, pos, lid, gid, id, state)
+        funca(se_obj)
+        return se_obj
+    end
+    pos, lid, gid = _extract_pos(pos, lid, gid)
+    if not _validate_create(sec, pos, lid, gid) then return end
+    local se_obj = _do_create(sec, pos, lid, gid, id, state)
+    if not se_obj then
+        printe("!ERROR: alife_create_awaite | failed to create [%s]", sec)
+        return
+    end
+    GameManager:OnQuestSpawner(se_obj)
+    alife():release(se_obj)
+    local deadline = time_global() + 5000
+    CreateTimeEvent(0, "TIME_EVENT_AWAIT", 0.1, function()
+        if time_global() > deadline then
+            printe("![ERROR] alife_create_awaite: timeout waiting for [%s]", sec)
+            return true
+        end
+        if not funca then
+            printe("![ERROR] alife_create_awaite: no callback provided")
+            return true
+        end
+        if AwaitThing and AwaitThing:section_name() == sec then
+            funca(AwaitThing)
+            return true
+        end
+        return false
+    end, deadline)
+end
+
+-- Like alife_create_awaite but runs special(se_obj) on the SE object before releasing to host.
+_G.alife_create_special_awaite = function(funca, special, sec, pos, lid, gid, id, state)
+    if IIsHost() then
+        local se_obj = alife_create(sec, pos, lid, gid, id, state)
+        funca(se_obj)
+        return se_obj
+    end
+    pos, lid, gid = _extract_pos(pos, lid, gid)
+    if not _validate_create(sec, pos, lid, gid) then return end
+    local se_obj = _do_create(sec, pos, lid, gid, id, state)
+    if not se_obj then
+        printe("!ERROR: alife_create_special_awaite | failed to create [%s]", sec)
+        return
+    end
+    special(se_obj)
+    GameManager:OnQuestSpawner(se_obj)
+    alife():release(se_obj)
+    local deadline = time_global() + 5000
+    CreateTimeEvent(0, "TIME_EVENT_AWAIT", 0.1, function()
+        if time_global() > deadline then
+            printe("![ERROR] alife_create_special_awaite: timeout waiting for [%s]", sec)
+            return true
+        end
+        if not funca then return true end
+        if AwaitThing and AwaitThing:section_name() == sec then
+            funca(AwaitThing)
+            return true
+        end
+        return false
+    end, deadline)
+end
+
+-- Create locally (bypasses cross-machine sync — host sees object, clients don't).
+_G.alife_create_local = function(sec, pos, lid, gid, id, state)
+    if IIsHost() then return alife_create(sec, pos, lid, gid, id, state) end
+    pos, lid, gid = _extract_pos(pos, lid, gid)
+    if not _validate_create(sec, pos, lid, gid) then return end
+    local se_obj
+    if state ~= nil then
+        se_obj = alife():create_local(sec, pos, lid, gid, id, state)
+    elseif id then
+        se_obj = alife():create_local(sec, pos, lid, gid, id)
+    else
+        se_obj = alife():create_local(sec, pos, lid, gid)
+    end
+    if not se_obj then
+        printe("!ERROR: alife_create_local | failed to create [%s]", sec)
+        return
+    end
+    alife_record(se_obj, true)
+    return se_obj
+end
+
+-- Release bypassing squad checks (force remove).
+_G.alife_release_full = function(se_obj, msg)
+    if not se_obj then
+        callstack()
+        printe("!ERROR: alife_release_full | no server object!")
+        return
+    end
+    if type(se_obj.id) == "function" then
+        se_obj = alife_object(se_obj:id())
+    end
+    if msg then
+        printf("~ alife_release_full [%s] (%s) | %s", se_obj:section_name(), se_obj.id, msg)
+    end
+    alife_record(se_obj, false)
+    alife():release_local(se_obj, true)
+    return true
+end
+
+-- Standard release that handles squads and non-squad objects.
+-- Fixes original bug: cls was undefined — now derived from se_obj.
+_G.alife_release = function(se_obj, msg)
+    if se_obj and type(se_obj.id) == "function" then
+        se_obj = alife_object(se_obj:id())
+    end
+    if not se_obj then
+        callstack()
+        printe("!ERROR: alife_release | no server object!")
+        return
+    end
+    if msg then
+        printf("~ alife_release [%s] (%s) | %s", se_obj:section_name(), se_obj.id, msg)
+    end
+    local cls = se_obj:clsid()
+    if IsStalker(nil, cls) or IsMonster(nil, cls) then
+        local squad = se_obj.group_id and se_obj.group_id ~= INVALID_ID and alife_object(se_obj.group_id)
+        if squad then
+            squad:remove_npc(se_obj.id, true)
+            return true
+        end
+    elseif cls == clsid.online_offline_group_s or cls == clsid.online_offline_group then
+        se_obj:remove_squad()
+        return true
+    else
+        alife_record(se_obj, false)
+        alife():release(se_obj, true)
+        return true
+    end
+    return false
+end
+
+-- Client: request host to despawn entity.
+-- GameManager:RequestEntityDespawn(se_obj) — RPC despawn
+_G.alife_release_client = function(se_obj, msg)
+    if IIsHost() then return alife_release(se_obj, msg) end
+    if not se_obj then
+        callstack()
+        printe("!ERROR: alife_release_client | no server object!")
+        return
+    end
+    if type(se_obj.id) == "function" then
+        se_obj = alife_object(se_obj:id())
+    end
+    GameManager:RequestEntityDespawn(se_obj)
+end
+
+_G.alife_release_id          = function(id, msg) return alife_release(alife_object(id), msg) end
+_G.alife_release_full_id     = function(id, msg) return alife_release_full(alife_object(id), msg) end
+_G.alife_release_client_id   = function(id, msg) return alife_release_client(alife_object(id), msg) end
+
+-- ============================================================
+-- SURGE / PSI-STORM BRIDGES
+-- ============================================================
+if surge_manager then
+    function mp_set_state_surge(active)
+        if active then surge_manager.start_surge(true)
+        else           surge_manager.stop_surge(true) end
+    end
+end
+
+if psi_storm_manager then
+    function mp_set_state_storm(active)
+        if active then psi_storm_manager.start_psi_storm(true)
+        else           psi_storm_manager.stop_psi_storm(true) end
+    end
+end
+
+-- ============================================================
+-- MISC HELPERS
+-- ============================================================
+xr_conditions.is_mp_actor = function(enemy) return enemy and IsActor(enemy) end
+
+function MPAttackCondition(entity, player)
+    if not IIsHost() then return false end
+    return true
+end
+
+_G.serialize_table_simple = function(tbl)
+    local parts = {}
+    for key, value in pairs(tbl) do
+        local k
+        if type(key) == "string" then
+            k = key .. " = "
+        else
+            k = "[" .. tostring(key) .. "] = "
+        end
+        local v
+        if type(value) == "string" then
+            v = string.format("%q", value)
+        elseif type(value) == "number" or type(value) == "boolean" then
+            v = tostring(value)
+        elseif type(value) == "table" then
+            v = serialize_table_simple(value)
+        elseif type(value) == "userdata" and value.x and value.y and value.z then
+            v = serialize_table_simple({ value.x, value.y, value.z, value.w or nil })
+        else
+            v = "nil"
+        end
+        parts[#parts + 1] = k .. v
+    end
+    return "{" .. table.concat(parts, ", ") .. "}"
+end
+
+-- ============================================================
+-- CHANGELEVEL INTERCEPTOR
+-- Catches faction-select's ChangeLevel call when the client is joining.
+-- Substitutes host coords stored in JoinTarget* globals.
+-- ============================================================
+local _orig_ChangeLevel = ChangeLevel
+function _G.ChangeLevel(pos, lvid, gvid, angle)
+    if JoinTargetLevel then
+        local p, l, g = JoinTargetPos, JoinTargetLvid, JoinTargetGvid
+        JoinTargetLevel = nil
+        JoinTargetLvid  = nil
+        JoinTargetGvid  = nil
+        JoinTargetPos   = nil
+        _orig_ChangeLevel(p, l, g, angle)
+        return
+    end
+    _orig_ChangeLevel(pos, lvid, gvid, angle)
+end
+
+-- ============================================================
+-- BOOT
+-- ============================================================
+db.actors = {}
+
+-- xrr_patch_game, xrr_patch_client/server are applied by xrr_callbacks.on_game_start.
+-- Nothing side-effectful here at module load time.
