@@ -64,7 +64,7 @@ void XrrNetManager::send_show_start(u64 peer_netid, pcstr level_name,
 }
 
 void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
-                                      float x, float y, float z)
+                                      float x, float y, float z, u32 lvid, u16 gvid)
 {
     if (!m_client.is_connected()) return;
     XrrWriter w;
@@ -72,9 +72,11 @@ void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
     w.w_str(visual  ? visual  : "");
     w.w_str(faction ? faction : "");
     w.w_f32(x); w.w_f32(y); w.w_f32(z);
+    w.w_u32(lvid);
+    w.w_u16(gvid);
     m_rpc.send_reliable(m_client.connection(), XrrMsgType::CLIENT_READY, w.buf);
-    Msg("[xrRazom] ClientReady sent: visual=%s faction=%s pos=(%.1f,%.1f,%.1f)",
-        visual, faction, x, y, z);
+    Msg("[xrRazom] ClientReady sent: visual=%s faction=%s pos=(%.1f,%.1f,%.1f) lvid=%u gvid=%u",
+        visual, faction, x, y, z, lvid, gvid);
 }
 
 // ── Outbound: game events ─────────────────────────────────────────────────────

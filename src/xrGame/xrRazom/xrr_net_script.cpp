@@ -47,6 +47,11 @@ static void lua_join_host(XrrNetManager* m, double steam64)
 static void lua_join_host_port(XrrNetManager* m, double steam64, u16 port)
     { m->join_host(static_cast<u64>(steam64), port); }
 
+// send_client_ready — lvid is u32, gvid is u16; wrap to avoid luabind u16 issues.
+static void lua_send_client_ready(XrrNetManager* m, pcstr visual, pcstr faction,
+                                   float x, float y, float z, u32 lvid, int gvid)
+    { m->send_client_ready(visual, faction, x, y, z, lvid, static_cast<u16>(gvid)); }
+
 // send_load_level / send_level_change — peer_netid is u64.
 static void lua_send_load_level(XrrNetManager* m, double netid, pcstr level,
                                 u32 lvid, u32 gvid, float x, float y, float z)
@@ -118,7 +123,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendShowStart",            &lua_send_show_start)
             .def("SetNickName",              &XrrNetManager::set_nickname)
             .def("Update",                   &XrrNetManager::tick)
-            .def("SendClientReady",          &XrrNetManager::send_client_ready)
+            .def("SendClientReady",          &lua_send_client_ready)
             .def("HasPendingJoin",           &XrrNetManager::has_pending_join),
 
         def("SteamGameManager", &lua_SteamGameManager),

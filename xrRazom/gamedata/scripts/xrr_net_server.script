@@ -11,6 +11,36 @@ local player_nicknames = {}
 -- Ready set: peer is in-game on the real level (CLIENT_READY received).
 -- Tips and map ops are only safe after this point.
 local player_ready = {}
+-- Proxy NPC tracking: peer netid → host-side alife se.id of the proxy stalker.
+-- The proxy is what makes the peer visible to the host and to future additional peers.
+local peer_proxies = {}
+-- Spawn position per proxy id. actor_on_update snaps the proxy back here each tick,
+-- preventing smart_terrain / stalker brain from wandering it. Superseded by real
+-- position sync in a later phase.
+local proxy_spawn_pos = {}
+
+-- Maps a player faction string to a valid NPC section for the proxy stalker.
+-- character_community() returns "actor_<faction>" for the player and plain faction names
+-- for NPCs; normalize to the faction key and use sim_default_<faction>_0 (verified via
+-- live A-Life bulk output — every NPC spawn uses this pattern).
+local function get_proxy_section(faction)
+    local community = string.gsub(tostring(faction or ""), "^actor_", "")
+    local map = {
+        stalker  = "sim_default_stalker_0",
+        bandit   = "sim_default_bandit_0",
+        csky     = "sim_default_csky_0",
+        dolg     = "sim_default_dolg_0",
+        ecolog   = "sim_default_ecolog_0",
+        freedom  = "sim_default_freedom_0",
+        killer   = "sim_default_killer_0",    -- Monolith is "killer" in vanilla configs
+        monolith = "sim_default_killer_0",
+        military = "sim_default_military_0",
+        army     = "sim_default_military_0",
+        zombied  = "sim_default_zombied_0",
+        isg      = "sim_default_isg_0",
+    }
+    return map[community] or "sim_default_stalker_0"
+end
 
 -- Returns true when the peer has a saved character on disk (Sprint B: peer file persistence).
 -- Until peer files are implemented this always returns false → all peers go through faction select.
@@ -19,15 +49,20 @@ local function has_peer_file(peer_netid)
 end
 
 -- Sends ALIFE_ONLINE_BULK to the joining peer: all stalkers/monsters currently online
--- on the host's level, including dead ones (corpses).
+-- on the host's level, plus a proxy entry for the host actor so the peer can see the host.
 local function emit_online_entities_to_peer(netid)
     if not db.storage then return end
     local gm = SteamGameManager()
     gm:BeginOnlineBulk(netid)
     local count = 0
+    -- Skip peer proxies: they were spawned by OnClientReady for other already-connected
+    -- peers and must not appear in this peer's entity mirror map.
+    local proxy_ids = {}
+    for _, proxy_id in pairs(peer_proxies) do proxy_ids[proxy_id] = true end
     for _, st in pairs(db.storage) do
         local obj = st and st.object
-        if obj and not IsActor(obj) and (IsStalker(obj) or IsMonster(obj)) then
+        if obj and not IsActor(obj) and (IsStalker(obj) or IsMonster(obj))
+                and not proxy_ids[obj:id()] then
             local pos = obj:position()
             gm:AddOnlineEntity(netid, obj:id(), obj:section(),
                 pos.x, pos.y, pos.z,
@@ -36,8 +71,18 @@ local function emit_online_entities_to_peer(netid)
             count = count + 1
         end
     end
+    -- Include the host actor as a proxy entry so the peer can see the host character.
+    if db.actor and db.actor:alive() then
+        local a    = db.actor
+        local pos  = a:position()
+        local sec  = get_proxy_section(a:character_community() or "stalker")
+        gm:AddOnlineEntity(netid, a:id(), sec,
+            pos.x, pos.y, pos.z,
+            a:game_vertex_id(), a:level_vertex_id(), 1)
+        count = count + 1
+    end
     gm:FlushOnlineBulk(netid)
-    log("[xrRazom][Server] AlifeOnlineBulk: " .. count .. " entities → peer " .. tostring(netid))
+    log("[xrRazom][Server] AlifeOnlineBulk: " .. count .. " entities (incl. host actor proxy) → peer " .. tostring(netid))
 end
 
 -- Called by DLL on the host when a new client's HELLO is accepted.
@@ -71,11 +116,13 @@ end
 
 -- Called by DLL when the client's actor is alive on the real level (CLIENT_READY 0x14).
 -- This is the correct moment for all heavy sync.
-function OnClientReady(player_netid, visual, faction, x, y, z)
+-- lvid/gvid are the peer's navigation vertex IDs, needed to correctly place the proxy NPC.
+function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid)
     if player_ready[player_netid] then return end  -- skip duplicate from fake_start→real-level transition
     log("[xrRazom][Server] Client ready: id=" .. tostring(player_netid)
         .. " visual=" .. tostring(visual) .. " faction=" .. tostring(faction)
-        .. " pos=(" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z) .. ")")
+        .. " pos=(" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z) .. ")"
+        .. " lvid=" .. tostring(lvid) .. " gvid=" .. tostring(gvid))
 
     local nick = player_nicknames[player_netid] or ("peer " .. tostring(player_netid))
     player_ready[player_netid] = true
@@ -84,6 +131,26 @@ function OnClientReady(player_netid, visual, faction, x, y, z)
     end
 
     emit_online_entities_to_peer(player_netid)
+
+    -- Spawn a proxy NPC on the host that represents the peer actor.
+    -- on_entity_net_spawn suppresses broadcasting this back to the peer (no self-mirror).
+    if lvid and gvid then
+        local sec   = get_proxy_section(faction or "stalker")
+        local pos   = vector():set(x, y, z)
+        local proxy = alife_create(sec, pos, lvid, gvid)
+        if proxy then
+            peer_proxies[player_netid] = proxy.id
+            proxy_spawn_pos[proxy.id]  = pos
+            if nick and nick ~= "" and proxy.set_character_name then
+                proxy:set_character_name(nick)
+            end
+            log("[xrRazom][Server] Spawned peer proxy " .. sec
+                .. " id=" .. proxy.id .. " name=" .. tostring(nick)
+                .. " for peer " .. tostring(player_netid))
+        else
+            log("[xrRazom][Server] WARNING: failed to spawn peer proxy for " .. tostring(player_netid))
+        end
+    end
 
     -- [DEFERRED Phase 5.6] Ongoing tasks (axr_task_manager.ongoing_tasks) —
     -- replace with typed ONGOING_TASK_SYNC message once C++ writer is added.
@@ -110,6 +177,18 @@ function OnPlayerDisconnected(player_netid, nickname)
     local was_ready = player_ready[player_netid]
     player_nicknames[player_netid] = nil
     player_ready[player_netid] = nil
+    -- Release and broadcast the proxy NPC so the host and any remaining peers stop seeing
+    -- the disconnected player's stand-in.
+    local proxy_id = peer_proxies[player_netid]
+    if proxy_id then
+        peer_proxies[player_netid] = nil
+        proxy_spawn_pos[proxy_id]  = nil
+        local se = alife_object(proxy_id)
+        if se then alife_release(se) end
+        SteamGameManager():SendEntityReleased(proxy_id)
+        log("[xrRazom][Server] Released peer proxy id=" .. proxy_id
+            .. " for disconnected peer " .. tostring(player_netid))
+    end
     -- Only show tip if peer made it in-game; pre-game disconnects are silent.
     if was_ready and db.actor then
         local name = (nickname and nickname ~= "") and nickname or ("peer " .. tostring(player_netid))
@@ -139,6 +218,12 @@ local function on_entity_net_spawn(obj)
     if not IIsHost() then return end
     if IsActor(obj) then return end
     if not (IsStalker(obj) or IsMonster(obj)) then return end
+    -- Suppress peer proxy NPCs: they represent connected peers and must not be mirrored
+    -- back to the peer they represent (would cause a ghost copy of the peer on their screen).
+    -- When 3+ players are added, targeted sends to other peers will replace this guard.
+    for _, proxy_id in pairs(peer_proxies) do
+        if proxy_id == obj:id() then return end
+    end
     local pos = obj:position()
     SteamGameManager():SendAlifeEntityOnline(
         obj:id(), obj:section(),
@@ -161,9 +246,25 @@ function OnPeerNpcKilled(host_id)
     end
 end
 
+-- Snaps every peer proxy back to its spawn position each tick, neutralizing
+-- smart_terrain / stalker-brain wandering. Drift threshold avoids constant setter calls
+-- when the NPC is already stationary. Superseded by real position sync in a later phase.
+local function freeze_peer_proxies()
+    if not level then return end
+    for _, proxy_id in pairs(peer_proxies) do
+        local sp  = proxy_spawn_pos[proxy_id]
+        local obj = sp and level.object_by_id(proxy_id)
+        if obj and obj:alive() and obj.set_npc_position
+                and obj:position():distance_to(sp) > 0.5 then
+            obj:set_npc_position(sp)
+        end
+    end
+end
+
 function on_game_start()
     RegisterScriptCallback("game_object_on_net_spawn", on_entity_net_spawn)
     RegisterScriptCallback("npc_on_death_callback",    on_npc_death)
+    RegisterScriptCallback("actor_on_update",          freeze_peer_proxies)
 end
 
 -- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)

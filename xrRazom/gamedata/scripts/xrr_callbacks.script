@@ -38,10 +38,12 @@ local function actor_on_first_update()
             log("[xrRazom] actor_on_first_update: pending join active, deferring CLIENT_READY")
             return
         end
-        local vis = db.actor:get_visual_name()
-        local pos = db.actor:position()
-        local fac = db.actor:character_community() or "stalker"
-        GameManager:SendClientReady(vis, fac, pos.x, pos.y, pos.z)
+        local vis  = db.actor:get_visual_name()
+        local pos  = db.actor:position()
+        local fac  = db.actor:character_community() or "stalker"
+        local lvid = db.actor:level_vertex_id()
+        local gvid = db.actor:game_vertex_id()
+        GameManager:SendClientReady(vis, fac, pos.x, pos.y, pos.z, lvid, gvid)
     end
 
     -- Deferred: set_character_name triggers ALife serialization which re-enters Lua.

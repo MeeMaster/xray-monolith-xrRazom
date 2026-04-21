@@ -81,7 +81,7 @@ public:
                          float x, float y, float z);
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z);
-    void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z);
+    void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z, u32 lvid, u16 gvid);
 
     // Pending join target — survives Lua VM restart (set on SHOW_START/LOAD_LEVEL receive).
     // Consumed by update() which calls _G.xrr_do_pending_join once game_loaded is true.
