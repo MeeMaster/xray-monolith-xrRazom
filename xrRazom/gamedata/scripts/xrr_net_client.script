@@ -89,6 +89,21 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
     end
 end
 
+-- Join-time task sync — host sends task_id/giver/stage without state or target.
+-- Distinct from OnPlayerTask (in-session broadcast) which carries full state.
+function OnTaskSyncWith(netid, task_id, giver_id, stage)
+    log("[xrRazom] OnTaskSyncWith: id=" .. tostring(task_id) .. " giver=" .. tostring(giver_id))
+    local tm = task_manager.get_task_manager()
+    if not tm then return end
+    local tsk = tm.task_info[task_id]
+    if tsk then
+        tsk.stage         = stage
+        tsk.task_giver_id = giver_id
+    else
+        tm:give_task_client(task_id, giver_id < 65535 and giver_id or nil, netid)
+    end
+end
+
 -- Quest effect functions that must NOT run on clients when a task completes.
 local _blocked_effects = {
     ["fetch_reward_and_remove"]       = true,
@@ -265,6 +280,7 @@ _G.OnPlayerChangedVisual    = OnPlayerChangedVisual
 _G.OnPlayerInfoPortion      = OnPlayerInfoPortion
 _G.OnEntitySpawned          = OnEntitySpawned
 _G.OnPlayerTask             = OnPlayerTask
+_G.OnTaskSyncWith           = OnTaskSyncWith
 _G.OnForcedTaskState        = OnForcedTaskState
 _G.OnPlayerInteracted       = OnPlayerInteracted
 _G.OnPlaySound              = OnPlaySound

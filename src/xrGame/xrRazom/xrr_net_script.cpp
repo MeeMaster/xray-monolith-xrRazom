@@ -52,8 +52,7 @@ void XrrNetManager::script_register(lua_State* L)
     [
         class_<XrrPlayerManager>("PlayerManager")
             .def("SyncTaskWith",    &lua_sync_task_with)
-            .def("SyncEmissionPsy", &lua_sync_emission_psy)
-            .def("HasItem",         &XrrPlayerManager::has_item),
+            .def("SyncEmissionPsy", &lua_sync_emission_psy),
 
         class_<XrrServer>("SteamServerType")
             .def("IsSteamSocketOpen",  &XrrServer::is_socket_open)

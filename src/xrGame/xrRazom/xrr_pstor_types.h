@@ -1,7 +1,7 @@
 #pragma once
 
 // Typed-value tags for JOIN_ACTOR_PSTOR (0x17) wire format.
-// Must match between xrr_player_manager.cpp (writer) and xrr_net_rpc.cpp (reader).
+// Writer and reader both live in xrr_pstor_serialize.cpp.
 // u8 is provided by stdafx.h in every including TU.
 enum : u8
 {
