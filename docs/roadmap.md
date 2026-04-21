@@ -1,0 +1,113 @@
+# xrRazom — Development Roadmap
+
+Sprints are ordered by dependency, not calendar time.
+Each sprint has a single testable goal and a clear done condition.
+
+---
+
+## Sprint A — Join Flow Foundation ✅ (2026-04-20)
+
+**Goal:** Peer can connect to host, host sends target level, peer's C++ layer accepts it.
+
+| Item | Status |
+|---|---|
+| `LOAD_LEVEL (0x13)` message type + writer | ✅ |
+| `CLIENT_READY (0x14)` message type + writer | ✅ |
+| `SHOW_START (0x15)` message type + writer | ✅ |
+| `XrrNetManager::set_pending_join` / `clear_pending_join` | ✅ |
+| `GameManager:SendLoadLevel` / `SendShowStart` / `SendClientReady` Lua API | ✅ |
+| 48-bit LAN IDs (fit in 53-bit double mantissa — safe Lua round-trip) | ✅ |
+| `GameManager:SetNickName` / `GetNickName` Lua API | ✅ |
+| Nickname collision detection in `dispatch_hello_from_peer` | ✅ |
+| `JOIN_TASK_BULK (0x10)` builder (`BeginBulkTask` / `AddBulkTask` / `FlushBulkTask`) | ✅ |
+
+---
+
+## Sprint B — Peer Lands on Host Level ✅ (2026-04-21)
+
+**Goal:** Peer physically loads and spawns on the host's current level at host's position.
+
+**Done condition:** Peer log clean, peer appears at host's coords, no crash on either side.
+
+| Item | Status |
+|---|---|
+| `actor_on_first_update` guards `SetGameLoaded` / `SendClientReady` against `fake_start` | ✅ |
+| Pending join fires `ChangeLevel` only after real-level `m_game_loaded` | ✅ |
+| Remove broken autosave wipe (`FS.file_delete`) from `xrr_net_manager.cpp` | ✅ |
+| `player_ready` guard in `OnClientReady` — prevents double sync on fake_start→real transition | ✅ |
+| Timer key collision fix — `"Sync_Spots_<netid>"` / `"Sync_Stashes_<netid>"` | ✅ |
+| **Verified:** peer on host map, both logs clean | ✅ |
+
+**Known limitation:** First-time peer (no existing save) briefly loads the vanilla faction-start
+level before the pending join redirects them to the host's level. Returning peers with a save
+skip this detour. Accepted for now; can be eliminated in Sprint E with a save-presence handshake.
+
+---
+
+## Sprint C — Sync Correctness on Join (next)
+
+**Goal:** Peer joining a running session sees correct task/map/economy state immediately.
+
+| Item | Status |
+|---|---|
+| Verify task sync arrives and `OnJoinTask` applies correctly on peer | 🔲 |
+| Verify map spot sync arrives and PDA spots are visible on peer | 🔲 |
+| Verify economy difficulty factors apply on peer | 🔲 |
+| Stash sync via RPC arrives and stash map spots appear | 🔲 |
+| Surge/psi-storm active state syncs correctly at join time | 🔲 |
+| `CLIENT_READY` sync arrives while peer is on intermediate level — confirm benign | 🔲 |
+
+---
+
+## Sprint D — Disconnect / Reconnect Stability
+
+**Goal:** Peer can disconnect and reconnect cleanly without requiring host restart.
+
+| Item | Status |
+|---|---|
+| `player_ready` / `player_nicknames` tables cleared correctly on disconnect | 🔲 |
+| `m_game_loaded` reset on client disconnect so pending join can re-fire on reconnect | 🔲 |
+| Host session survives peer disconnect without state corruption | 🔲 |
+| Reconnect identity — peer re-registers with same LAN ID, host treats as returning peer | 🔲 |
+| `has_peer_file` returns true when peer's autosave exists → host sends `LOAD_LEVEL` instead of `SHOW_START` | 🔲 |
+
+---
+
+## Sprint E — Peer Persistence (save-presence handshake)
+
+**Goal:** Peer with an existing save skips faction-start detour and lands directly on host's level.
+
+| Item | Status |
+|---|---|
+| Include `has_save(bool)` flag in `CLIENT_READY` or a new handshake message | 🔲 |
+| Host sends `LOAD_LEVEL` (no faction UI) when `has_save=true` | 🔲 |
+| Peer file on disk: write `"peer - <netid>.scop"` after first successful join | 🔲 |
+| Host reads peer file on reconnect for spawn position (vs defaulting to host position) | 🔲 |
+
+---
+
+## Sprint F — Entity / Player Visibility
+
+**Goal:** Players can see each other as visible actors in the world.
+
+| Item | Status |
+|---|---|
+| `xrr_binder_player.script` wired to DLL spawn events | 🔲 |
+| Remote actor spawns with correct visual / faction model | 🔲 |
+| Remote actor position updates broadcast | 🔲 |
+| Remote actor death / respawn propagated | 🔲 |
+| Player name tags on HUD (`ShowNames` MCM flag) | 🔲 |
+| Player map markers (`ShowMarks` MCM flag) | 🔲 |
+
+---
+
+## Deferred / Long-term
+
+| Item | Notes |
+|---|---|
+| Host migration | Requires ALife state transfer — very hard without engine changes |
+| Dedicated headless host | Engine rendering stripped; clients connect to it |
+| Chat (`xrr_chat.script`) | Module written; key bind registration commented out — promote when chat key is decided |
+| Quest patch (`xrr_patch_quests.script`) | NPC dialog lock hooks commented out — re-enable in Sprint C/D |
+| `INVALID_ID` guard sweep | Audit all `GetLocalIDByServerID` call sites for missing `~= 65535` checks |
+| String-eval RPC elimination | Ongoing: replace remaining `OnICustomScriptAction` calls with typed messages |

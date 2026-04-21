@@ -83,9 +83,12 @@ human-readable error.
 | `0x0D` | `TASK_SYNC_WITH` | host → targeted client | `netid(u64)`, `task_id(str)`, `giver_id(u32)`, `stage(u16)` |
 | `0x0E` | `EMISSION_SYNC_WITH` | host → targeted client | `netid(u64)`, `is_psy(bool)`, `active(bool)` |
 | `0x0F` | `FORCED_TASK` | host → clients | `netid(u64)`, `task_id(str)`, `state(u8)` |
-| `0x10` | `JOIN_TASK_BULK` | host → joining client | array of `[task_id(str), giver_id(u32), stage(u16), state(u8)]` |
-| `0x11` | `JOIN_MAP_SPOTS` | host → joining client | array of map spot records _(format TBD)_ |
-| `0x12` | `JOIN_ECONOMY` | host → joining client | economy/stash state snapshot _(format TBD)_ |
+| `0x10` | `JOIN_TASK_BULK` | host → joining client | `count(u16)`, then `count` × `[task_id(str), giver_id(u32), stage(u16)]` |
+| `0x11` | `JOIN_MAP_SPOTS` | host → joining client | `count(u16)`, then `count` × `[spot_type(str), server_id(u32)]` |
+| `0x12` | `JOIN_ECONOMY` | host → joining client | `diff_game(f32)`, `diff_eco(f32)` |
+| `0x13` | `LOAD_LEVEL` | host → client | `level_name(str)`, `lvid(u32)`, `gvid(u32)`, `x(f32)`, `y(f32)`, `z(f32)` |
+| `0x14` | `CLIENT_READY` | client → host | `snetid(u64)`, `visual(str)`, `faction(str)`, `x(f32)`, `y(f32)`, `z(f32)` |
+| `0x15` | `SHOW_START` | host → client | `level_name(str)`, `lvid(u32)`, `gvid(u32)`, `x(f32)`, `y(f32)`, `z(f32)` |
 
 **Note:** `SCRIPT_ACTION` (open string-eval dispatch) is intentionally absent from this
 protocol. It will not be added. See Migration note below.
@@ -108,18 +111,35 @@ Confirmed complete. RE session 2026-04-17 grepped STogether's Lua scripts — on
 
 ## Join-time bulk sync (0x10–0x12)
 
-When a client completes the handshake (`OnRequest()`), the host sends bulk-sync messages
-before acknowledging the client as ready (`SetGameLoaded(true)` for that peer).
+Sent from `OnClientReady` on the host — triggered when the client sends `CLIENT_READY (0x14)`,
+which only fires from `actor_on_first_update` on a real level (fake_start is suppressed).
 
-Minimum required:
+- `JOIN_TASK_BULK (0x10)` — all active tasks. One Lua `OnJoinTask` call per entry.
+- `JOIN_MAP_SPOTS (0x11)` — all custom map markers. One Lua `OnJoinMapSpot` call per entry.
+- `JOIN_ECONOMY (0x12)` — current difficulty factors (`diff_game`, `diff_eco`).
 
-- `JOIN_TASK_BULK` — all active tasks
-- `JOIN_MAP_SPOTS` — all custom map markers
-- `JOIN_ECONOMY` — stash contents, key item flags
+Stash and ongoing-task sync use the string-eval RPC path pending typed replacements.
 
-These replace the current string-eval RPC burst that STogether fires at join time.
-Detail formats for `0x11` and `0x12` are TBD — define once the Lua-side join sync
-code in `xrr_core.script` is fully audited.
+## Level join flow (0x13–0x15)
+
+```text
+Host receives HELLO from peer
+  → [peer has no save] host sends SHOW_START (0x15) — carries target level + spawn coords
+  → [peer has existing save] host sends LOAD_LEVEL (0x13) — same payload, no faction UI
+
+Client receives SHOW_START / LOAD_LEVEL
+  → C++ stores pending join (level, lvid, gvid, x/y/z)
+  → SHOW_START also invokes ShowFactionUI; peer picks faction + loadout
+  → Vanilla fake_start fires (actor_on_first_update suppressed for fake_start)
+  → Vanilla faction-start level loads; actor_on_first_update fires on REAL level
+  → SetGameLoaded(true) → pending join fires → ChangeLevel to host's level
+  → actor_on_first_update on host's level → SendClientReady (0x14)
+
+Host receives CLIENT_READY (0x14)
+  → OnClientReady fires → full sync (tasks, map spots, economy, stashes, emission)
+```
+
+`LOAD_LEVEL` and `SHOW_START` carry identical payloads; the difference is UI behaviour only.
 
 ---
 

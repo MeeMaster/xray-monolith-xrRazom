@@ -29,7 +29,8 @@ The name **xrRazom** combines:
 | O(n=65534) scan replaced in `sync_story_npc_markers` | Complete |
 | Original files preserved as reference | Complete |
 | Originals deleted after validation | Pending |
-| C++ engine layer (GNS + LuaBind replacement for STogether DLL) | Written; hooks disabled for clean-baseline testing (see [docs/hookup_checklist.md](hookup_checklist.md)) |
+| C++ engine layer (GNS + LuaBind replacement for STogether DLL) | Complete — `XrrNetManager` live; LAN host+peer verified |
+| Client level load — peer joins host's level | Complete (Sprint B, 2026-04-21) — peer spawns at host position, both logs clean |
 
 ## What Was Not Changed
 
