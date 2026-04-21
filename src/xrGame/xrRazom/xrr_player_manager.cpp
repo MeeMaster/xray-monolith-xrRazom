@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_player_manager.h"
+#include "xrr_lua_call.h"
 #include "xrr_net_rpc.h"
 #include "xrr_buf.h"
 #include "xrr_pstor_types.h"
@@ -161,10 +162,9 @@ void XrrPlayerManager::sync_join_tasks(u64 netid, lua_State* L)
         Msg("[xrRazom] SyncJoinTasks: get_task_manager field is type %d (not function)", lua_type(L, -1));
         lua_pop(L, 2); return;
     }
-    if (lua_pcall(L, 0, 1, 0) != 0)
+    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinTasks: get_task_manager()"))  // 0 args → 1 result
     {
-        Msg("[xrRazom] SyncJoinTasks: get_task_manager() failed: %s", lua_tostring(L, -1));
-        lua_pop(L, 2); return;
+        lua_pop(L, 1); return;  // module
     }
     // stack: module, tm
     if (lua_isnil(L, -1)) { Msg("[xrRazom] SyncJoinTasks: get_task_manager() returned nil"); lua_pop(L, 2); return; }
@@ -234,7 +234,7 @@ static bool lua_read_manager_started(lua_State* L, const char* module, const cha
         lua_getfield(L, -1, getter);
         if (lua_isfunction(L, -1))
         {
-            if (lua_pcall(L, 0, 1, 0) == 0)
+            if (xrr_lua_pcall(L, 0, 1, nullptr))  // 0 args → 1 result (manager object)
             {
                 if (!lua_isnil(L, -1))
                 {
@@ -243,10 +243,6 @@ static bool lua_read_manager_started(lua_State* L, const char* module, const cha
                     lua_pop(L, 1);
                 }
                 lua_pop(L, 1);  // result or nil
-            }
-            else
-            {
-                lua_pop(L, 1);  // error string
             }
         }
         else
@@ -267,7 +263,7 @@ void XrrPlayerManager::sync_join_economy(u64 netid, lua_State* L)
     if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
     lua_getfield(L, -1, "get_state");
     if (!lua_isfunction(L, -1)) { lua_pop(L, 2); return; }
-    if (lua_pcall(L, 0, 1, 0) != 0) { lua_pop(L, 2); return; }
+    if (!xrr_lua_pcall(L, 0, 1, nullptr)) { lua_pop(L, 1); return; }  // 0 args → 1 result (state)
     if (lua_isnil(L, -1)) { lua_pop(L, 2); return; }
 
     lua_getfield(L, -1, "diff_game");
@@ -307,11 +303,9 @@ void XrrPlayerManager::sync_join_entities(u64 netid, lua_State* L)
 
     lua_getfield(L, -1, "get_state");
     if (!lua_isfunction(L, -1)) { lua_pop(L, 2); return; }
-    if (lua_pcall(L, 0, 1, 0) != 0)
+    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinEntities: get_state()"))  // 0 args → 1 result (state)
     {
-        Msg("[xrRazom] SyncJoinEntities: get_state failed: %s", lua_tostring(L, -1));
-        lua_pop(L, 2);
-        return;
+        lua_pop(L, 1); return;  // module
     }
     if (lua_isnil(L, -1)) { lua_pop(L, 2); return; }
 
@@ -496,11 +490,8 @@ void XrrPlayerManager::sync_join_actor_pstor(u64 netid, lua_State* L)
     // Call _G.xrr_get_actor_pstor() — returns db.storage[db.actor:id()].pstor or nil.
     lua_getglobal(L, "xrr_get_actor_pstor");
     if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
-    if (lua_pcall(L, 0, 1, 0) != 0)
-    {
-        Msg("[xrRazom] SyncJoinActorPstor: xrr_get_actor_pstor failed: %s", lua_tostring(L, -1));
-        lua_pop(L, 1); return;
-    }
+    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinActorPstor: xrr_get_actor_pstor()"))  // 0 args → 1 result (pstor table)
+        return;
     if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
     // stack: pstor_table
 

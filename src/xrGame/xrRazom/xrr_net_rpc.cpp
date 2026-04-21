@@ -383,11 +383,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
                 if (lua_isfunction(L, -1))
                 {
                     lua_pushvalue(L, -2); // self
-                    if (lua_pcall(L, 1, 0, 0) != 0)
-                    {
-                        Msg("[xrRazom] ShowFactionUI error: %s", lua_tostring(L, -1));
-                        lua_pop(L, 1);
-                    }
+                    xrr_lua_pcall(L, 1, 0, "ShowFactionUI");  // 1 arg (self) → 0 results
                 }
                 else lua_pop(L, 1); // ShowFactionUI not a function
             }
@@ -474,10 +470,8 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
                 lua_pushvalue(L, -1);                        // method copy
                 lua_pushvalue(L, -3);                        // self (actor)
                 lua_pushlstring(L, name.ptr, name.len);
-                if (lua_pcall(L, 2, 0, 0) == 0)
+                if (xrr_lua_pcall(L, 2, 0, nullptr))        // 2 args (self, name) → 0 results
                     ++applied;
-                else
-                    lua_pop(L, 1);                           // error string
             }
         }
         if (has_method) lua_pop(L, 1);                       // method
@@ -512,9 +506,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
                 lua_pushvalue(L, -3);           // db.actor
                 lua_pushlstring(L, key.ptr, key.len);
                 lua_pushvalue(L, -4);           // value copy
-                if (lua_pcall(L, 3, 0, 0) != 0)
-                    lua_pop(L, 1);              // drop error string
-                else
+                if (xrr_lua_pcall(L, 3, 0, nullptr))  // 3 args (actor, key, value) → 0 results
                     ++applied;
             }
             lua_pop(L, 1);  // pop value
