@@ -3,6 +3,7 @@
 #include "xrr_net_manager.h"
 #include "xrr_engine_bridge.h"
 #include "xrr_buf.h"
+#include "xrr_pstor_serialize.h"
 #include <steam/isteamnetworkingsockets.h>
 #include <algorithm>
 
@@ -208,4 +209,63 @@ void XrrNetManager::request_entity_despawn(u16 se_id)
     w.w_u32(se_id);
     if (!m_is_host && m_client.is_connected())
         m_rpc.send_reliable(m_client.connection(), XrrMsgType::DESPAWN_REQUEST, w.buf);
+}
+
+// ── A-Life entity mirroring ────────────────────────────────────────────────
+
+void XrrNetManager::begin_online_bulk(u64 netid)
+{
+    m_online_bulk_writer = XrrWriter{};
+    m_online_bulk_writer.w_u16(0);  // count placeholder — patched in flush
+    m_online_bulk_netid  = netid;
+    m_online_bulk_count  = 0;
+}
+
+void XrrNetManager::add_online_entity(u64 netid, u32 host_id, pcstr section,
+                                       float x, float y, float z, u16 gvid, u32 lvid, u8 alive)
+{
+    m_online_bulk_writer.w_u32(host_id);
+    m_online_bulk_writer.w_str(section);
+    m_online_bulk_writer.w_f32(x);
+    m_online_bulk_writer.w_f32(y);
+    m_online_bulk_writer.w_f32(z);
+    m_online_bulk_writer.w_u16(gvid);
+    m_online_bulk_writer.w_u32(lvid);
+    m_online_bulk_writer.w_u8(alive);
+    ++m_online_bulk_count;
+}
+
+void XrrNetManager::flush_online_bulk(u64 netid)
+{
+    pstor_patch_u16(m_online_bulk_writer.buf, 0, m_online_bulk_count);
+    send_rpc_to(m_online_bulk_netid, XrrMsgType::ALIFE_ONLINE_BULK, m_online_bulk_writer.buf);
+    Msg("[xrRazom] AlifeOnlineBulk: %u entities → peer %llu", m_online_bulk_count, m_online_bulk_netid);
+}
+
+void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
+                                             float x, float y, float z, u16 gvid, u32 lvid, u8 alive)
+{
+    XrrWriter w;
+    w.w_u32(host_id);
+    w.w_str(section);
+    w.w_f32(x); w.w_f32(y); w.w_f32(z);
+    w.w_u16(gvid);
+    w.w_u32(lvid);
+    w.w_u8(alive);
+    send_rpc_all(XrrMsgType::ALIFE_ENTITY_ONLINE, w.buf);
+}
+
+void XrrNetManager::rpc_entity_released(u32 host_id)
+{
+    XrrWriter w;
+    w.w_u32(host_id);
+    send_rpc_all(XrrMsgType::ENTITY_RELEASED, w.buf);
+}
+
+void XrrNetManager::rpc_peer_npc_killed(u32 host_id)
+{
+    XrrWriter w;
+    w.w_u32(host_id);
+    if (!m_is_host && m_client.is_connected())
+        m_rpc.send_reliable(m_client.connection(), XrrMsgType::PEER_NPC_KILLED, w.buf);
 }

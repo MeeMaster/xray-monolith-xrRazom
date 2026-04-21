@@ -266,6 +266,60 @@ function OnJoinEntity(server_id, kind, flags)
     xrr_sync_state.looted[server_id] = (kind == 1) and "death_dropped" or "loot_dropped"
 end
 
+-- ── A-Life entity mirroring ───────────────────────────────────────────────────
+-- Bidirectional map: host_id ↔ client_id.
+-- Populated when host-sourced entities are created; cleared on release.
+local entity_map         = {}  -- host_id  → client_id
+local entity_map_reverse = {}  -- client_id → host_id
+
+-- Called once per entry in ALIFE_ONLINE_BULK, and for ALIFE_ENTITY_ONLINE.
+-- Creates the entity in client A-Life via the whitelisted backdoor.
+function OnAlifeOnlineBulk(host_id, section, x, y, z, gvid, lvid, alive)
+    if entity_map[host_id] then return end  -- already mirrored
+    local pos = vector():set(x, y, z)
+    local se  = alife_create_from_host and alife_create_from_host(section, pos, lvid, gvid)
+    if not se then
+        log("[xrRazom][Client] AlifeOnlineBulk: alife_create_from_host returned nil for " .. tostring(section))
+        return
+    end
+    entity_map[host_id]        = se.id
+    entity_map_reverse[se.id]  = host_id
+    log("[xrRazom][Client] AlifeOnlineBulk: host=" .. tostring(host_id)
+        .. " → client=" .. tostring(se.id) .. " sec=" .. tostring(section))
+end
+
+-- Runtime: entity went online on host level → create mirror if not yet known.
+function OnAlifeEntityOnline(host_id, section, x, y, z, gvid, lvid, alive)
+    OnAlifeOnlineBulk(host_id, section, x, y, z, gvid, lvid, alive)
+end
+
+-- Runtime: host entity died or was released → release client mirror.
+function OnEntityReleased(host_id)
+    local client_id = entity_map[host_id]
+    if not client_id then return end
+    entity_map[host_id]           = nil
+    entity_map_reverse[client_id] = nil
+    local se = alife_object(client_id)
+    if se then alife_release(se) end
+    log("[xrRazom][Client] EntityReleased: host=" .. tostring(host_id)
+        .. " client=" .. tostring(client_id))
+end
+
+-- Client-side NPC death: if it was a mirrored entity, notify host so it kills its copy.
+-- Registered as a callback in xrr_callbacks.on_game_start (IIsClient path).
+function on_mirrored_npc_death(victim, killer)
+    if not IIsConnected() then return end
+    local client_id = victim:id()
+    local host_id   = entity_map_reverse[client_id]
+    if not host_id then return end
+    -- Remove from map immediately so OnEntityReleased (coming back from host) is a no-op.
+    entity_map[host_id]           = nil
+    entity_map_reverse[client_id] = nil
+    SteamGameManager():SendPeerNpcKilled(host_id)
+    log("[xrRazom][Client] PeerNpcKilled: client=" .. tostring(client_id)
+        .. " → host=" .. tostring(host_id))
+end
+
 -- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
 -- OnPlayerConnected is intentionally NOT exported here: xrr_net_server exports it and
 -- is loaded after this file (alphabetically later), so the server version wins in _G.
@@ -289,3 +343,7 @@ _G.OnJoinTask               = OnJoinTask
 _G.OnJoinMapSpot            = OnJoinMapSpot
 _G.OnJoinEconomy            = OnJoinEconomy
 _G.OnJoinEntity             = OnJoinEntity
+_G.OnAlifeOnlineBulk         = OnAlifeOnlineBulk
+_G.OnAlifeEntityOnline       = OnAlifeEntityOnline
+_G.OnEntityReleased          = OnEntityReleased
+_G.xrr_on_mirrored_npc_death = on_mirrored_npc_death

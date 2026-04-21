@@ -32,7 +32,11 @@ enum class XrrMsgType : u8
     SHOW_START         = 0x15,  // initial join only: set target level + show faction UI
     JOIN_ENTITIES_BULK = 0x16,  // join-time loot state: inv boxes / corpses the host already looted
     JOIN_ACTOR_PSTOR   = 0x17,  // join-time actor pstor sync (full, strip list applied)
-    JOIN_INFO_PORTIONS = 0x18,  // join-time info-portion list from host's ALife registry
+    JOIN_INFO_PORTIONS   = 0x18,  // join-time info-portion list from host's ALife registry
+    ALIFE_ONLINE_BULK    = 0x19,  // join-time snapshot of online stalkers/monsters on host level
+    ALIFE_ENTITY_ONLINE  = 0x1A,  // runtime: entity went online on host level → create mirror on client
+    ENTITY_RELEASED      = 0x1B,  // runtime: entity died/released on host → release mirror on client
+    PEER_NPC_KILLED      = 0x1C,  // peer → host: peer killed an NPC (host_id), host triggers death
 };
 
 struct XrrRawMessage

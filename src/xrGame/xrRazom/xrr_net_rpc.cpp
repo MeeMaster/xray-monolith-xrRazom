@@ -437,6 +437,66 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
     case XrrMsgType::JOIN_ACTOR_PSTOR:
         handle_join_actor_pstor(rd, L);
         break;
+    case XrrMsgType::ALIFE_ONLINE_BULK:
+    {
+        u16 count = rd.r_u16();
+        for (u16 i = 0; i < count; ++i)
+        {
+            u32        host_id = rd.r_u32();
+            XrrStrView sec     = rd.r_str();
+            float      x       = rd.r_f32();
+            float      y       = rd.r_f32();
+            float      z       = rd.r_f32();
+            u16        gvid    = rd.r_u16();
+            u32        lvid    = rd.r_u32();
+            u8         alive   = rd.r_u8();
+            lua_pushnumber (L, host_id);
+            lua_pushlstring(L, sec.ptr, sec.len);
+            lua_pushnumber (L, x);
+            lua_pushnumber (L, y);
+            lua_pushnumber (L, z);
+            lua_pushnumber (L, gvid);
+            lua_pushnumber (L, lvid);
+            lua_pushnumber (L, alive);
+            xrr_lua_call_safe(L, "OnAlifeOnlineBulk", 8);
+        }
+        break;
+    }
+    case XrrMsgType::ALIFE_ENTITY_ONLINE:
+    {
+        u32        host_id = rd.r_u32();
+        XrrStrView sec     = rd.r_str();
+        float      x       = rd.r_f32();
+        float      y       = rd.r_f32();
+        float      z       = rd.r_f32();
+        u16        gvid    = rd.r_u16();
+        u32        lvid    = rd.r_u32();
+        u8         alive   = rd.r_u8();
+        lua_pushnumber (L, host_id);
+        lua_pushlstring(L, sec.ptr, sec.len);
+        lua_pushnumber (L, x);
+        lua_pushnumber (L, y);
+        lua_pushnumber (L, z);
+        lua_pushnumber (L, gvid);
+        lua_pushnumber (L, lvid);
+        lua_pushnumber (L, alive);
+        xrr_lua_call_safe(L, "OnAlifeEntityOnline", 8);
+        break;
+    }
+    case XrrMsgType::ENTITY_RELEASED:
+    {
+        u32 host_id = rd.r_u32();
+        lua_pushnumber(L, host_id);
+        xrr_lua_call_safe(L, "OnEntityReleased", 1);
+        break;
+    }
+    case XrrMsgType::PEER_NPC_KILLED:
+    {
+        u32 host_id = rd.r_u32();
+        lua_pushnumber(L, host_id);
+        xrr_lua_call_safe(L, "OnPeerNpcKilled", 1);
+        break;
+    }
     case XrrMsgType::CLIENT_READY:
     {
         u64        snetid  = rd.r_u64();

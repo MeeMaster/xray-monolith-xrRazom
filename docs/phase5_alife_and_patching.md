@@ -59,9 +59,9 @@ Scope excludes `tasks_*.script` (18 files, deferred) and Phase 6 remote-player v
 
 ## Plan
 
-### Phase 5.1 — `JOIN_ENTITIES_BULK (0x16)` — lead A-Life deliverable
+### Phase 5.1 — Join-time State Sync — **SHIPPED 2026-04-21**
 
-STogether's STAGE 1 level-entity sync, done correctly with typed payload instead of `serialize_table_simple` (O(n²), flagged in [weak_points.md](weak_points.md) as the join-time freeze spike).
+Shipped as a bundle of six typed messages; see the "What actually landed" section above. The original plan below targeted `JOIN_ENTITIES_BULK` as the lead deliverable — STogether's STAGE 1 level-entity sync, done correctly with typed payload instead of `serialize_table_simple` (O(n²), flagged in [weak_points.md](weak_points.md) as the join-time freeze spike). The remaining messages were pulled in during the same sprint.
 
 **Files:**
 

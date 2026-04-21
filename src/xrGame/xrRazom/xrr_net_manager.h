@@ -67,6 +67,16 @@ public:
     void rpc_info_portion(pcstr name);  // broadcast single new info portion to all peers
     void request_entity_despawn(u16 se_id);
     void block_info_portion(pcstr name);
+
+    // A-Life entity mirroring — join-time bulk and runtime delta
+    void begin_online_bulk(u64 netid);
+    void add_online_entity(u64 netid, u32 host_id, pcstr section,
+                           float x, float y, float z, u16 gvid, u32 lvid, u8 alive);
+    void flush_online_bulk(u64 netid);
+    void rpc_alife_entity_online(u32 host_id, pcstr section,
+                                 float x, float y, float z, u16 gvid, u32 lvid, u8 alive);
+    void rpc_entity_released(u32 host_id);
+    void rpc_peer_npc_killed(u32 host_id);
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z);
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
@@ -114,6 +124,11 @@ private:
     HSteamNetPollGroup  m_poll_group{ k_HSteamNetPollGroup_Invalid };
 
     xr_vector<xr_string> m_blocked_info_portions;
+
+    // Online-bulk accumulator — used by begin/add/flush_online_bulk
+    XrrWriter            m_online_bulk_writer;
+    u64                  m_online_bulk_netid{ 0 };
+    u16                  m_online_bulk_count{ 0 };
 
     // Pending main-thread Lua notifications (set from GNS callback thread).
     std::atomic<bool>  m_pending_client_connected{ false };
