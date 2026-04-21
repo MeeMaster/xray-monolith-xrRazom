@@ -1,8 +1,10 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_net_manager.h"
+#include "xrr_engine_bridge.h"
 #include "xrr_buf.h"
 #include <steam/isteamnetworkingsockets.h>
+#include <algorithm>
 
 // ── Internal send helpers ─────────────────────────────────────────────────────
 
@@ -180,6 +182,24 @@ void XrrNetManager::rpc_weather_changed(bool changed)
     XrrWriter w;
     w.w_bool(changed);
     send_rpc_all(XrrMsgType::WEATHER_SYNC, w.buf);
+}
+
+void XrrNetManager::rpc_info_portion(pcstr name)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    if (!name || !*name) return;
+    for (const auto& b : m_blocked_info_portions)
+        if (b == name) return;
+    XrrWriter w;
+    w.w_u16(1);
+    w.w_str(name);
+    send_rpc_all(XrrMsgType::JOIN_INFO_PORTIONS, w.buf);
+}
+
+void xrr_on_actor_info_portion(const char* info_id)
+{
+    if (auto* mgr = XrrNetManager::get())
+        mgr->rpc_info_portion(info_id);
 }
 
 void XrrNetManager::request_entity_despawn(u16 se_id)

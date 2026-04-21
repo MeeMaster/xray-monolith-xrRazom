@@ -5,6 +5,8 @@
 
 #include "pch_script.h"
 #include "InventoryOwner.h"
+#include "Actor.h"
+#include "xrRazom/xrr_engine_bridge.h"
 #include "GameObject.h"
 #include "xrMessages.h"
 #include "ai_space.h"
@@ -49,7 +51,12 @@ bool CInventoryOwner::OnReceiveInfo(shared_str info_id) const
 	KNOWN_INFO_VECTOR& known_info = m_known_info_registry->registry().objects();
 	KNOWN_INFO_VECTOR_IT it = std::find_if(known_info.begin(), known_info.end(), CFindByIDPred(info_id));
 	if (known_info.end() == it)
+	{
 		known_info.push_back(/*INFO_DATA(*/info_id/*, Level().GetGameTime())*/);
+		// Broadcast to connected peers when the actor (not an NPC) gains a new portion.
+		if (smart_cast<const CActor*>(this))
+			xrr_on_actor_info_portion(info_id.c_str());
+	}
 	else
 		return false;
 

@@ -115,6 +115,7 @@ Full plan: [phase5_alife_and_patching.md](phase5_alife_and_patching.md).
 | 5.4 | Promote `xrr_patch_game.script` (surge/psi-storm orchestration → typed `EMISSION (0x06)`) | 🔲 |
 | 5.5 | Promote `xrr_patch_pda.script` (NPC contacts / faction tabs) | 🔲 |
 | 5.6 | Migrate legacy `RPC()` → typed: `ONGOING_TASK_SYNC`, `STASH_BULK`, `JOIN_MAP_SPOTS` writer, `CHAT` writer (0x19–0x1C) | 🔲 |
+| 5.6b | Real-time map spot sync — broadcast individual `ADD_MAP_SPOT (0x1D)` / `REMOVE_MAP_SPOT (0x1E)` when host's map changes mid-session; re-enable the commented-out `rsm()` hook in `xrr_pda_sync.script` | 🔲 |
 | 5.7 | Stability — `INVALID_ID (65535)` guard sweep, `m_game_loaded` reset on client disconnect, `has_peer_file` read side | 🔲 |
 
 Phase 5 subsumes parts of Sprint C (sync correctness) and Sprint D (INVALID_ID, m_game_loaded, has_peer_file). Sprint E (peer-file writing) and Sprint F (player visibility) remain separate tracks.

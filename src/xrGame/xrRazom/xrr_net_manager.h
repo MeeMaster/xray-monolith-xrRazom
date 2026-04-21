@@ -64,6 +64,7 @@ public:
     void rpc_custom_sound(pcstr name, const Fvector& pos, u16 se_id);
     void rpc_time_changed();
     void rpc_weather_changed(bool changed);
+    void rpc_info_portion(pcstr name);  // broadcast single new info portion to all peers
     void request_entity_despawn(u16 se_id);
     void block_info_portion(pcstr name);
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
