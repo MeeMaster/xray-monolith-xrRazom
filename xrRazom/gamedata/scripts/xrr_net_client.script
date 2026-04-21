@@ -184,18 +184,37 @@ function OnPlaySound(sound_name, position, np_id)
     snd:play_no_feedback(obj or db.actor, 0, 0, position, 1.0, 1.0)
 end
 
--- Called by DLL dispatch when host sends LOAD_LEVEL message to this client.
+-- Called by DLL on LOAD_LEVEL (0x13): reconnect or in-game zone transition.
+-- No faction UI — peer already has a character.
+-- For initial join, DLL sends SHOW_START (0x15) which calls ShowFactionUI directly.
 function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z)
-    if level.present() and level.name() ~= "fake_start" then
-        log("[xrRazom] OnLoadLevel | already on level, ignored"); return
-    end
+    log("[xrRazom] OnLoadLevel | target=%s", level_name)
     JoinTargetLevel = level_name
     JoinTargetLvid  = lvid
     JoinTargetGvid  = gvid
-    JoinTargetPos   = vector():set(pos_x, pos_y, pos_z)
-    log("[xrRazom] OnLoadLevel | target=%s", level_name)
-    if ui_main_menu.INSTANCE then
-        ui_main_menu.INSTANCE:ShowFactionUI()
+    JoinTargetX     = pos_x
+    JoinTargetY     = pos_y
+    JoinTargetZ     = pos_z
+    -- If already on a real level, trigger the transition immediately.
+    -- If pre-game (reconnect) or on fake_start: globals stay set; actor_on_first_update picks them up.
+    if level.present() and level.name() ~= "fake_start" then
+        -- Clear the C++ pending join before calling ChangeLevel so update() doesn't
+        -- fire xrr_do_pending_join a second time once the actor spawns on the new level.
+        GameManager:SetGameLoaded(false)
+        local p = vector():set(JoinTargetX or 0, JoinTargetY or 0, JoinTargetZ or 0)
+        local l, g = JoinTargetLvid, JoinTargetGvid
+        JoinTargetLevel = nil; JoinTargetLvid = nil; JoinTargetGvid = nil
+        JoinTargetX = nil; JoinTargetY = nil; JoinTargetZ = nil
+        ChangeLevel(p, l, g, VEC_ZERO)
+    end
+end
+
+-- Called by DLL on SHOW_START (0x15): show faction selection UI.
+-- Exported to _G so C++ can call it by name without navigating the OO hierarchy directly.
+function xrr_show_faction_ui()
+    local mm = ui_main_menu and ui_main_menu.INSTANCE
+    if mm and mm.ShowFactionUI then
+        mm:ShowFactionUI()
     end
 end
 
@@ -220,6 +239,7 @@ end
 -- doesn't error if it fires before xrr_net_server has exported its version.
 _G.OnConnected              = OnConnected
 _G.OnLoadLevel              = OnLoadLevel
+_G.xrr_show_faction_ui     = xrr_show_faction_ui
 _G.OnClientReady            = function() end
 _G.OnPlayerChangedLevel     = OnPlayerChangedLevel
 _G.OnPlayerChatted          = OnPlayerChatted

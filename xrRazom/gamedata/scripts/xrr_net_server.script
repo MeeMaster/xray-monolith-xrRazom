@@ -12,8 +12,14 @@ local player_nicknames = {}
 -- Tips and map ops are only safe after this point.
 local player_ready = {}
 
+-- Returns true when the peer has a saved character on disk (Sprint B: peer file persistence).
+-- Until peer files are implemented this always returns false → all peers go through faction select.
+local function has_peer_file(peer_netid)
+    return false
+end
+
 -- Called by DLL on the host when a new client's HELLO is accepted.
--- Stripped to tip + SendLoadLevel only — heavy sync deferred to OnClientReady.
+-- Stripped to tip + level message only — heavy sync deferred to OnClientReady.
 function OnPlayerConnected(player_netid, nickname)
     log("[xrRazom][Server] Player connected: " .. tostring(nickname) .. " id=" .. tostring(player_netid))
     if player_netid == GameManager:GetMySNETID() then return end
@@ -27,15 +33,24 @@ function OnPlayerConnected(player_netid, nickname)
 
     if level.present() and level.name() ~= "fake_start" and db.actor then
         local pos = db.actor:position()
-        GameManager:SendLoadLevel(player_netid, level.name(),
-            db.actor:level_vertex_id(), db.actor:game_vertex_id(),
-            pos.x, pos.y, pos.z)
+        if has_peer_file(player_netid) then
+            -- Returning peer: has a character — skip faction UI, transition directly.
+            GameManager:SendLoadLevel(player_netid, level.name(),
+                db.actor:level_vertex_id(), db.actor:game_vertex_id(),
+                pos.x, pos.y, pos.z)
+        else
+            -- New peer: no character — show faction/loadout selection screen.
+            GameManager:SendShowStart(player_netid, level.name(),
+                db.actor:level_vertex_id(), db.actor:game_vertex_id(),
+                pos.x, pos.y, pos.z)
+        end
     end
 end
 
 -- Called by DLL when the client's actor is alive on the real level (CLIENT_READY 0x14).
 -- This is the correct moment for all heavy sync.
 function OnClientReady(player_netid, visual, faction, x, y, z)
+    if player_ready[player_netid] then return end  -- skip duplicate from fake_start→real-level transition
     log("[xrRazom][Server] Client ready: id=" .. tostring(player_netid)
         .. " visual=" .. tostring(visual) .. " faction=" .. tostring(faction)
         .. " pos=(" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z) .. ")")

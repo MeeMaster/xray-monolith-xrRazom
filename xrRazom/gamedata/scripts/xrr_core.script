@@ -41,11 +41,13 @@ _G.GameLoaded     = false
 _G.IDead          = false   -- debounce for death events
 _G.AwaitThing     = nil     -- last entity received via OnEntitySpawned (client spawn callback)
 
--- Set by OnLoadLevel (client joining); cleared after ChangeLevel fires.
+-- Set by DLL when LOAD_LEVEL is received (client joining); cleared after ChangeLevel fires.
 _G.JoinTargetLevel = nil
 _G.JoinTargetLvid  = nil
 _G.JoinTargetGvid  = nil
-_G.JoinTargetPos   = nil
+_G.JoinTargetX     = nil
+_G.JoinTargetY     = nil
+_G.JoinTargetZ     = nil
 
 -- ============================================================
 -- SETTINGS (read from MCM, defaults used when MCM absent)
@@ -499,18 +501,11 @@ end
 -- Catches faction-select's ChangeLevel call when the client is joining.
 -- Substitutes host coords stored in JoinTarget* globals.
 -- ============================================================
-local _orig_ChangeLevel = ChangeLevel
-function _G.ChangeLevel(pos, lvid, gvid, angle)
-    if JoinTargetLevel then
-        local p, l, g = JoinTargetPos, JoinTargetLvid, JoinTargetGvid
-        JoinTargetLevel = nil
-        JoinTargetLvid  = nil
-        JoinTargetGvid  = nil
-        JoinTargetPos   = nil
-        _orig_ChangeLevel(p, l, g, angle)
-        return
-    end
-    _orig_ChangeLevel(pos, lvid, gvid, angle)
+-- Level-change helper called by XrrNetManager::update() once game_loaded is set.
+-- C++ passes coords and vertex IDs directly; Lua constructs the vector and calls ChangeLevel.
+_G.xrr_do_pending_join = function(x, y, z, lvid, gvid)
+    printf("[xrRazom] xrr_do_pending_join | lvid=%g gvid=%g pos=(%.1f,%.1f,%.1f)", lvid, gvid, x, y, z)
+    ChangeLevel(vector():set(x, y, z), lvid, gvid, VEC_ZERO)
 end
 
 -- ============================================================
