@@ -126,7 +126,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendClientReady",          &lua_send_client_ready)
             .def("HasPendingJoin",           &XrrNetManager::has_pending_join)
             .def("RegisterMirror",           &XrrNetManager::register_mirror)
-            .def("UnregisterMirror",         &XrrNetManager::unregister_mirror),
+            .def("UnregisterMirror",         &XrrNetManager::unregister_mirror)
+            .def("EndSession",               &XrrNetManager::end_session),
 
         def("SteamGameManager", &lua_SteamGameManager),
         def("SteamServer",      &lua_SteamServer),

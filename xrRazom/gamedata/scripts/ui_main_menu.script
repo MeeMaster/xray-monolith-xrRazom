@@ -233,12 +233,12 @@ end
 function main_menu:OnMsgYes()
     if self.mbox_mode == 4 then
         local input = self.message_box:GetHost()
-        if input and input ~= "" then
-            local gm = SteamGameManager()
-            local pname = ui_mcm and ui_mcm.get("xrrazom/player_name") or ""
-            if pname ~= "" then gm:SetNickName(pname) end
-            gm:Connect(input:match("^%s*(.-)%s*$"))
-        end
+        input = (input and input:match("^%s*(.-)%s*$")) or ""
+        if input == "" then input = "127.0.0.1" end  -- default to localhost
+        local gm = SteamGameManager()
+        local pname = ui_mcm and ui_mcm.get("xrrazom/player_name") or ""
+        if pname ~= "" then gm:SetNickName(pname) end
+        gm:Connect(input)
         self.message_box:Show(false)
         return
     end
@@ -249,11 +249,24 @@ function main_menu:OnMsgNo()
     self.mbox_mode = 0
 end
 
+-- Graceful net teardown before engine disconnect/quit.
+-- On peer: sends GNS close to host so the host cleans up immediately (vs TCP timeout).
+-- On host: closes listen socket so new peers can't connect during the tear-down window.
+-- Idempotent — safe to call when no session is active.
+local function xrr_end_session_safe()
+    local gm = SteamGameManager and SteamGameManager()
+    if gm and gm.EndSession then
+        pcall(function() gm:EndSession() end)
+    end
+end
+
 function main_menu:OnMessageQuitGame()
+    xrr_end_session_safe()
     exec_console_cmd("disconnect")
 end
 
 function main_menu:OnMessageQuitWin()
+    xrr_end_session_safe()
     exec_console_cmd("quit")
 end
 

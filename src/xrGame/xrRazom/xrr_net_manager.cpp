@@ -378,6 +378,55 @@ void XrrNetManager::join_host_lan(pcstr addr_port)
         addr_port, ok ? "OK" : "FAILED", m_client.connection());
 }
 
+void XrrNetManager::end_session()
+{
+    Msg("[xrRazom] end_session: is_host=%d is_lan=%d client_connected=%d",
+        m_is_host, m_is_lan, m_client.is_connected());
+
+    if (m_is_host)
+    {
+        // Stop accepting new peers. Already-connected peers will be closed below
+        // when their XrrServer dtor runs on next session start; for the quit path
+        // we just need the listen socket dead so they don't reconnect.
+        m_server.close_listen_socket();
+    }
+    else
+    {
+        // Peer: close our single connection to the host gracefully.
+        // Host receives the GNS close immediately (vs TCP timeout) so its
+        // on_connection_changed callback fires and peer-side records are cleaned up.
+        m_client.disconnect();
+    }
+
+    // Destroy poll group — created on start_host/start_host_lan, never torn down elsewhere.
+    if (m_poll_group != k_HSteamNetPollGroup_Invalid)
+    {
+        SteamNetworkingSockets()->DestroyPollGroup(m_poll_group);
+        m_poll_group = k_HSteamNetPollGroup_Invalid;
+    }
+
+    // Clear session-scoped state so a subsequent StartHost/JoinHost begins fresh.
+    // We deliberately keep: m_lan_id (persisted identity), m_nickname (user config),
+    // m_blocked_info_portions (may be reloaded from user config anyway).
+    clear_mirror_map();
+    clear_pending_join();
+    m_is_host     = false;
+    m_is_lan      = false;
+    m_game_loaded = false;
+    m_had_peers   = false;
+
+    {
+        std::lock_guard<std::mutex> lk(m_pending_disc_mutex);
+        m_pending_disconnects.clear();
+    }
+    m_pending_client_connected.store(false);
+
+    // Reset accumulator for bulk writer so a stray Flush doesn't re-emit stale entries.
+    m_online_bulk_writer.buf.clear();
+    m_online_bulk_netid = 0;
+    m_online_bulk_count = 0;
+}
+
 void XrrNetManager::connect(pcstr input)
 {
     if (strchr(input, '.'))

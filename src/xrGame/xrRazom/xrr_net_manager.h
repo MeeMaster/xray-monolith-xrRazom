@@ -52,6 +52,14 @@ public:
     void join_host_lan(pcstr addr_port);
     void connect(pcstr input);
 
+    // Graceful teardown of the current session.
+    // Peer: closes connection to host (GNS signals close immediately vs TCP timeout).
+    // Host: closes listen socket so no new peers connect.
+    // Both: destroys poll group, clears session-scoped state (mirrors, pending join,
+    //       flags).  Preserves user-scoped state (LAN id, nickname).
+    // Idempotent: safe to call when not connected / not hosting.
+    void end_session();
+
     // Lua API — RPC outbound
     void rpc_script_action(pcstr mod, pcstr fn, pcstr args,
                            bool exec_on_self, u64 netid = 0);  // routed through allowlist
