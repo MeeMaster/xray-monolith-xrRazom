@@ -248,7 +248,7 @@ Build order — each phase shippable and testable before moving on.
 ## 9. Known Gotchas
 
 1. **Lua↔C++ map duplication.** `entity_map` must be kept consistent between Lua and C++. Release paths (`ENTITY_RELEASED`, client death via `on_mirrored_npc_death`) both need to clear both sides.
-2. **Remote() is load-bearing.** Mirrors MUST be created with `Remote()==true` or the peer's engine will run full AI on them and fight the sync stream. `alife_create_from_host` already does this — verify no drift.
+2. **Mirrors are `Local()==true`, gated by `xrr_is_mirror_npc(id)`.** We deliberately did *not* flip to `Remote()` (that path wakes dormant vanilla-MP code — `net_Export R_ASSERT`, `net_Relevant`, `MakeUpdatePackets` — which we don't want firing in Anomaly). Every engine site that writes `if (Local()) { do AI/physics/XFORM thing }` must therefore be audited for a `!xrr_is_mirror_npc(ID())` guard, or it will run AI on the mirror and fight the sync. Known guarded sites: `CustomMonster.cpp:514`, `CustomMonster.cpp:537`, `ai_stalker.cpp:1018,1067,1092,1147,1234`. See [feedback_local_remote_danger](../../../.claude/projects/.../memory/feedback_local_remote_danger.md).
 3. **Level transitions.** Peer level load drops all mirrors; host must re-emit `ALIFE_ONLINE_BULK` on the peer's new level before resuming the state stream, else peer sees ghost NPCs (entries for host_ids that no longer have mirrors). Hook into the existing `LOAD_LEVEL` flow.
 4. **Unreliable = packet loss tolerant.** The heartbeat (§5.2) every ~2 s covers any state drift from dropped packets. Do not convert the stream to reliable — it's a per-frame bandwidth trap.
 5. **NET deque may be empty mid-spawn.** Guard: only broadcast entities with `!NET.empty()`. Matches the `R_ASSERT(!NET.empty())` guard in `CAI_Stalker::net_Export` at [ai_stalker.cpp:864](../src/xrGame/ai/stalker/ai_stalker.cpp#L864).
@@ -275,3 +275,104 @@ Build order — each phase shippable and testable before moving on.
 
 ### Companion docs
 - [stogether_sync_reference.md](stogether_sync_reference.md) — what STogether does and doesn't sync; this design differentiates from §4 (no NPCs) and §8 (design implications).
+
+---
+
+## 11. Implementation Status (2026-04-22)
+
+### Working
+- ALIFE_NPC_STATE_BULK wire format + host broadcast + peer ingestion (`xrr_ai_broadcast.cpp`, `xrr_net_rpc.cpp:524-620`).
+- Mirror NPCs spawn on peer via existing `PEER_SPAWN_NPC` / `ALIFE_ONLINE_BULK` path. Position & walking locomotion visible.
+- Mental-state / body-state flag sync: 2-bit mental field (Free / Danger / Panic) + crouch bit + velocity tier.
+- Engine NET deque reused: peer RPC pushes `net_update` into `mon->NET` so `CCustomMonster::UpdateCL` interpolation fires exactly as it does for vanilla remote actors.
+- Animation v1 derivation: `body_state_flags + active_slot + velocity_tier` → Lua `state_mgr` (`xrr_net_client.script::OnMirrorStateChange`).
+
+### Not working / partial
+- **Body XFORM rotation for stalker mirrors** — tracked as pitfall §11.1 below. Fix in progress; see `ai_stalker.cpp:1067-1097`.
+- **Weapon / item visuals on mirrors** — mirrors spawn with empty inventory. No weapon model in hand. Out of scope for direction fix; will be a follow-up session.
+- **Script animations on mirrors** — host NPCs using `bfScriptAnimation()` (e.g. "hands up when threatened") don't replay on peers. Would need separate `WEAPON_FIRED` / `SCRIPT_ANIM` messages. Not in v1 scope.
+- **Torso roll** (`o_torso.roll`) — not synced; visual impact negligible. Vanilla `net_Export` includes it.
+
+### Deferred / known limitations
+- No `DAMAGE_EVENT` / `WEAPON_FIRED` typed events yet (Phase F in §8 roadmap).
+- Monster mirrors not yet audited for the same `m_update_rotation_on_frame` pitfall (see §11.1). Monsters may keep the CCustomMonster default of `true`, in which case no fix is needed — verify before moving on.
+
+---
+
+### 11.1 Pitfall: XFORM rotation write path differs per creature type
+
+When a peer mirror is `Local()==true` + `xrr_is_mirror_npc==true`, the engine's remote-interpolation code at `CustomMonster.cpp:550-559` writes `XFORM().rotateY(NET_Last.o_model)` — **but only if `m_update_rotation_on_frame` is true**.
+
+- **`CCustomMonster` default**: `m_update_rotation_on_frame = true` (set in constructor at `CustomMonster.cpp:235`). Monster mirrors inherit this → rotation applied correctly.
+- **`CAI_Stalker::reinit()` at `ai_stalker.cpp:209`**: unconditionally sets it to `false`, because local stalker rotation comes from `sight().Exec_Look()` → `CSightManager::Exec_Look()` at `sight_manager.cpp:220-228` (which builds the rotation matrix directly from `m_body.current.yaw`).
+
+For stalker mirrors, *both* paths are suppressed:
+- `sight().update()` / `Exec_Look()` is inside the `!xrr_is_mirror_npc` block at `ai_stalker.cpp:1147` (correct — suppresses AI).
+- `CustomMonster::UpdateCL` line 551 is gated by `m_update_rotation_on_frame == false` (side-effect of the `reinit()` override).
+
+**Result:** XFORM rotation never updates → stalker mirror perpetually faces its spawn direction. Monster mirrors don't show this bug because monsters don't override the flag.
+
+**Fix**: in the pre-inherited block of `CAI_Stalker::UpdateCL`, flip `m_update_rotation_on_frame = true` each frame for mirrors. Re-enables the engine's own sync-interpolation path (the same one vanilla MP used for remote actors). Also seed `m_body.current.yaw` from `NET.back().o_model` so the in-flight `SelectAnimation` call at `CustomMonster.cpp:522` reads the correct body facing (used by `legs_move_animation()` for strafe/forward selection). See `ai_stalker.cpp:1062-1097`.
+
+**Vanilla MP precedent:** `CActorMP::net_Import` at `actor_mp_client_import.cpp:11-106` + `CAI_Stalker::net_Import` at `ai_stalker.cpp:907-952` both push a `net_update` to `NET` and let the engine do the rest — identical to what we do in `xrr_net_rpc.cpp:575-581`. The entire data model is reused; only the transport changed.
+
+---
+
+## 12. Network Tuning — Recommendations & Risks
+
+### 12.1 GameNetworkingSockets (GNS) 1.4.1 limits we ride against
+
+| Limit | Value | Notes |
+|---|---|---|
+| Max single `SendMessageToConnection` | **512 KiB** | Safe for join-sync bulk messages. |
+| Unreliable effective MTU before fragmentation | **~1200 bytes** | **Risk:** GNS *will* fragment larger unreliable messages, but any fragment loss drops the whole message silently. |
+| Default per-connection send rate (auto-tuned) | ~256 KB/s – 2 MB/s | Exceeding queues inside GNS → growing latency that manifests as "NPCs teleport when caught up." |
+| Reliable ordering | Ordered within lane | We use the default single-lane — fine for current traffic. |
+
+### 12.2 Current budget (host → 1 peer, ≤300 load units)
+
+```
+Base period:     33 ms  (30 Hz)   — xrr_ai_broadcast.cpp:242
+Mid tier:        50 ms  (20 Hz)   — 300 < load ≤ 600
+Heavy:           66 ms  (15 Hz)   — load > 600  (load = npc × peers)
+NET_Latency:     50 ms             — xrServer.h:25 (peer interpolation lag)
+NET deque max:   6 entries         — xrr_net_rpc.cpp:16
+```
+
+30 Hz base matches `psNET_ServerUpdate = 30` from vanilla 2003 MP (`NET_Server.cpp:24`). Not a current-network constraint.
+
+### 12.3 Proposed bump (do after direction fix lands & is stable)
+
+| | Current | Proposed |
+|---|---|---|
+| Base period (load ≤ 300) | 33 ms / 30 Hz | **16 ms / 60 Hz** |
+| Mid tier (300–600) | 50 ms / 20 Hz | **25 ms / 40 Hz** |
+| Heavy (600+) | 66 ms / 15 Hz | **33 ms / 30 Hz** |
+| `NET_DEQUE_MAX` | 6 | **8** (keep ≥ 2× `NET_Latency` of history) |
+| `NET_Latency` | 50 ms | **keep** (try 33 ms on LAN only) |
+
+**Wins:** smoother mirror interpolation (60 Hz = 7.5 cm steps at sprint speed vs 15 cm at 30 Hz); faster mental-state propagation (16 ms vs 33 ms); heartbeat staleness halved.
+
+**Cost:** none on modern links. Per-tick packet size actually shrinks slightly (fewer NPCs cross POS/YAW thresholds in 16 ms than in 33 ms).
+
+### 12.4 Open risks (orthogonal to the tick rate decision)
+
+1. **Unreliable fragmentation trap (Priority: high).**
+   `ALIFE_NPC_STATE_BULK` is unreliable (`xrr_ai_broadcast.cpp:319`). Per-NPC worst case with all masks set is ~45 B. At ~25 NPCs in view, we cross GNS's 1200 B unreliable MTU and the packet fragments. Any fragment loss drops the full tick for *all* NPCs in it, not just one.
+   **Fix (future):** split the bulk at ~25 entries per packet. Send multiple smaller unreliable packets per tick rather than one big one. Cheap change in the broadcast loop — just close the writer every N entries and emit.
+
+2. **`server_tick` ordering not checked on peer (Priority: medium).**
+   Bulk packet includes `server_tick` header (`xrr_ai_broadcast.cpp:283`) but the RPC handler at `xrr_net_rpc.cpp:524-620` reads it as `[[maybe_unused]]` and never compares. Two unreliable packets can arrive out of order; a stale tick N arriving after N+1 currently *overwrites* newer state with older.
+   **Fix (future):** on peer, track last seen `server_tick` per host; drop packets whose tick is older. Small per-receive check; doesn't affect wire format.
+
+3. **Rate-limit blind spots (Priority: low).**
+   GNS connection-state callback `k_ESteamNetworkingConnectionState_ProblemDetectedLocally` isn't currently logged. If we saturate outbound, the only symptom is "laggy feel" with no diagnostic. Add a one-line log in the status callback.
+
+4. **Per-peer scaling (Priority: medium, becomes high at 4+ peers).**
+   Bulk broadcast is `send_rpc_all_unreliable` — O(peers) serialize + send. At 4 peers × 40 NPCs × 60 Hz = ~440 KB/s aggregate uplink per level. Not problematic on fiber, but close to GNS's default `SendRateMin` per connection if peer is on slow upstream. Consider per-peer relevance culling (only stream NPCs within X meters of each peer's actor) before scaling beyond 2 peers.
+
+### 12.5 Cross-reference
+
+- Vanilla tunables: `console_commands_mp.cpp:2168` (`net_cl_update_rate` 20–100 default 30), `console_commands_mp.cpp:2171` (`net_sv_update_rate` 1–100 default 30).
+- Defaults: `NET_Client.cpp:272` (`psNET_ClientUpdate = 30`), `NET_Server.cpp:24` (`psNET_ServerUpdate = 30`).
+- GNS version pin: `xrr_gns_version.h` (`XRR_GNS_VERSION "1.4.1"`).

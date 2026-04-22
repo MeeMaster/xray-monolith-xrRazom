@@ -432,7 +432,7 @@
 	        <text font="letterica16" vert_align="c">mm_mp_password</text>
 	    </cap_password>
 	    <edit_host x="282" y="30" width="136" height="25" max_symb_count="40">
-	        <text x="3" font="letterica16" vert_align="c">192.168.1.1:27015</text>
+	        <text x="3" font="letterica16" vert_align="c">127.0.0.1</text>
 	        <texture>ui_inGame2_edit_box_1</texture>
 	    </edit_host>
 	    <edit_password x="282" y="65" width="136" height="0" password="1" max_symb_count="24">
