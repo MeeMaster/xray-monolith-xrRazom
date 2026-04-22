@@ -72,6 +72,18 @@ IC void stalker_movement_manager_base::set_mental_state(EMentalState mental_stat
 	//.	m_path_actuality			= m_path_actuality && (m_target.m_mental_state == m_current.m_mental_state);
 }
 
+IC void stalker_movement_manager_base::force_sync_anim_state()
+{
+	m_current.m_movement_type = m_target.m_movement_type;
+	m_current.m_body_state    = m_target.m_body_state;
+	// Write m_current directly to bypass set_mental_state() assertions.
+	// Guard the Free+Crouch invariant: coerce to Danger if crouch+free would be set.
+	m_current.m_mental_state =
+		(m_target.m_mental_state == eMentalStateFree && m_target.m_body_state == eBodyStateCrouch)
+		? eMentalStateDanger   // Panic / Danger are both fine with Crouch
+		: m_target.m_mental_state;
+}
+
 IC void stalker_movement_manager_base::set_path_type(EPathType path_type)
 {
 	m_target.m_path_type = path_type;

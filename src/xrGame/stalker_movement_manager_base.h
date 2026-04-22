@@ -74,6 +74,9 @@ public:
 #endif
 	IC void set_movement_type(EMovementType movement_type);
 	IC void set_mental_state(EMentalState mental_state);
+	// Mirrors only: flush movement_type / body_state / mental_state from m_target to m_current
+	// without triggering path-planning (which movement().on_frame() would do).
+	IC void force_sync_anim_state();
 	IC void set_path_type(EPathType path_type);
 	IC void set_detail_path_type(EDetailPathType detail_path_type);
 	void set_nearest_accessible_position();

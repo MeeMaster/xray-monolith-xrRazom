@@ -61,6 +61,7 @@
 #include "smart_cover_animation_planner.h"
 #include "smart_cover_planner_target_selector.h"
 #include "../../../xrEngine/CameraBase.h"
+#include "../../xrRazom/xrr_engine_bridge.h"
 
 #ifdef DEBUG
 #	include "../../alife_simulator.h"
@@ -772,7 +773,7 @@ BOOL CAI_Stalker::net_Spawn(CSE_Abstract* DC)
 
 #ifdef _DEBUG
 	if (ai().get_alife() && !Level().MapManager().HasMapLocation("debug_stalker",ID())) {
-		CMapLocation				*map_location = 
+		CMapLocation				*map_location =
 			Level().MapManager().AddMapLocation(
 				"debug_stalker",
 				ID()
@@ -1014,7 +1015,7 @@ void CAI_Stalker::UpdateCL()
 		START_PROFILE("stalker/client_update")
 			VERIFY2(PPhysicsShell()||getEnabled(), *cName());
 
-			if (g_Alive())
+			if (g_Alive() && !xrr_is_mirror_npc(ID()))
 			{
 				if (g_mt_config.test(mtObjectHandler) && CObjectHandler::planner().initialized())
 				{
@@ -1058,6 +1059,49 @@ void CAI_Stalker::UpdateCL()
 				}
 			}
 
+			// Mirror sync: seed animation state before inherited::UpdateCL() runs.
+			//  - m_update_rotation_on_frame=true re-enables the engine's XFORM rotation
+			//    write at CustomMonster.cpp:550-559 (CAI_Stalker::reinit sets it false
+			//    because local stalkers get rotation from sight().Exec_Look(), which
+			//    we skip for mirrors).
+			//  - m_body/m_head seeded from NET.back() so SelectAnimation (line 522 of
+			//    CustomMonster.cpp) reads a live body yaw for strafe/forward direction.
+			//  - movement_type derived locally from NET position delta — finer than the
+			//    coarse vtier tiers the host ships, and robust if a flag packet is late.
+			//  - force_sync_anim_state() flushes m_target→m_current for mental/body/move
+			//    so animation().update() sees the current state (mirrors don't run the
+			//    AI path that normally does this flush).
+			if (xrr_is_mirror_npc(ID()) && g_Alive())
+			{
+				m_update_rotation_on_frame = true;
+
+				if (!NET.empty())
+				{
+					const net_update& latest = NET.back();
+					movement().m_body.current.yaw   = latest.o_model;
+					movement().m_body.target.yaw    = latest.o_model;
+					movement().m_head.current.yaw   = latest.o_torso.yaw;
+					movement().m_head.target.yaw    = latest.o_torso.yaw;
+					movement().m_head.current.pitch = latest.o_torso.pitch;
+					movement().m_head.target.pitch  = latest.o_torso.pitch;
+				}
+				if (NET.size() >= 2)
+				{
+					const net_update& cur  = NET.back();
+					const net_update& prev = NET[NET.size() - 2];
+					u32 dt_ms = cur.dwTimeStamp > prev.dwTimeStamp
+					            ? cur.dwTimeStamp - prev.dwTimeStamp : 0;
+					float speed = dt_ms > 0
+					              ? cur.p_pos.distance_to(prev.p_pos) / float(dt_ms) * 1000.f
+					              : 0.f;
+					auto mt = speed < 0.5f ? MonsterSpace::eMovementTypeStand :
+					          speed < 4.5f ? MonsterSpace::eMovementTypeWalk  :
+					                         MonsterSpace::eMovementTypeRun;
+					movement().set_movement_type(mt);
+				}
+				movement().force_sync_anim_state();
+			}
+
 			START_PROFILE("stalker/client_update/inherited")
 				inherited::UpdateCL();
 			STOP_PROFILE
@@ -1066,22 +1110,33 @@ void CAI_Stalker::UpdateCL()
 				m_pPhysics_support->in_UpdateCL();
 			STOP_PROFILE
 
+			// Snap mirror position back to NET_Last — physics in_UpdateCL can shift it
+			// (gravity, collision resolution) and we want the mirror rendered exactly
+			// where the host reports.  Rotation was already written by the engine's
+			// XFORM().rotateY(NET_Last.o_model) at CustomMonster.cpp:551; character
+			// physics doesn't rotate around Y, so that write survives.
+			if (xrr_is_mirror_npc(ID()) && g_Alive() && !animation_movement_controlled())
+				XFORM().translate_over(NET_Last.p_pos);
+
 			if (g_Alive())
 			{
-				START_PROFILE("stalker/client_update/sight_manager")
-					VERIFY(!m_pPhysicsShell);
-					try
-					{
-						sight().update();
-					}
-					catch (...)
-					{
-						sight().setup(CSightAction(SightManager::eSightTypeCurrentDirection));
-						sight().update();
-					}
+				if (!xrr_is_mirror_npc(ID()))
+				{
+					START_PROFILE("stalker/client_update/sight_manager")
+						VERIFY(!m_pPhysicsShell);
+						try
+						{
+							sight().update();
+						}
+						catch (...)
+						{
+							sight().setup(CSightAction(SightManager::eSightTypeCurrentDirection));
+							sight().update();
+						}
 
-					Exec_Look(client_update_fdelta());
-				STOP_PROFILE
+						Exec_Look(client_update_fdelta());
+					STOP_PROFILE
+				}
 
 				START_PROFILE("stalker/client_update/step_manager")
 					CStepManager::update(false);
@@ -1186,12 +1241,12 @@ void CAI_Stalker::shedule_Update(u32 DT)
 				inherited::inherited::shedule_Update(DT);
 			STOP_PROFILE
 
-			if (Remote())
+			if (xrr_is_mirror_npc(ID()))
+				return;  // peer mirror: NET deque trimmed in inherited path, AI skipped
+
 			{
-			}
-			else
-			{
-				// here is monster AI call
+				// AI call (was else-branch of vanilla if (Remote()))
+				// Remote() is always false in SP; early return above handles mirror case.
 				VERIFY(_valid(Position()));
 				m_fTimeUpdateDelta = dt;
 				Device.Statistic->AI_Think.Begin();

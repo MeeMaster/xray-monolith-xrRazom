@@ -14,6 +14,7 @@
 #include "stalker_movement_manager_smart_cover.h"
 
 #include "CharacterPhysicsSupport.h"
+#include "xrRazom/xrr_engine_bridge.h"
 
 // TODO:
 // stalker animation manager consists of 5 independent managers,
@@ -133,6 +134,10 @@ bool CStalkerAnimationManager::standing() const
 {
 	CAI_Stalker& obj = object();
 	stalker_movement_manager_smart_cover& movement = obj.movement();
+
+	// Mirror NPCs never have physics velocity; use movement_type() directly.
+	if (xrr_is_mirror_npc(obj.ID()))
+		return eMovementTypeStand == movement.movement_type();
 
 	if (movement.speed(obj.character_physics_support()->movement()) < EPS_L)
 		return (true);

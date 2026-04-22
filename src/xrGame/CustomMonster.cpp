@@ -46,6 +46,7 @@
 #include "client_spawn_manager.h"
 #include "moving_object.h"
 #include "level_path_manager.h"
+#include "xrRazom/xrr_engine_bridge.h"
 
 // Lain: added
 #include "../xrEngine/IGame_Level.h"
@@ -357,12 +358,11 @@ void CCustomMonster::shedule_Update(u32 DT)
 	m_dwCurrentTime = Device.dwTimeGlobal;
 
 	VERIFY(_valid(Position()));
-	if (Remote())
+	if (xrr_is_mirror_npc(ID()))
+		return;  // peer mirror: NET deque trimmed above, AI skipped
+
 	{
-	}
-	else
-	{
-		// here is monster AI call
+		// monster AI call
 		m_fTimeUpdateDelta = dt;
 		Device.Statistic->AI_Think.Begin();
 		Device.Statistic->TEST1.Begin();
@@ -511,8 +511,9 @@ void CCustomMonster::UpdateCL()
 					float factor = d2 ? (float(d1) / float(d2)) : 1.f;
 					Fvector l_tOldPosition = Position();
 					NET_Last.lerp(A, B, factor);
-					if (Local())
+					if (Local() && !xrr_is_mirror_npc(ID()))
 					{
+						// Local non-mirror: preserve live position so NET doesn't override AI path.
 						NET_Last.p_pos = l_tOldPosition;
 					}
 					else
@@ -533,10 +534,13 @@ void CCustomMonster::UpdateCL()
 				animation_movement()->DBG_verify_position_not_chaged();
 #endif
 
-		if (Local() && g_Alive())
+		if (Local() && !xrr_is_mirror_npc(ID()) && g_Alive())
 		{
 #pragma todo("Dima to All : this is FAKE, network is not supported here!")
 
+			// Mirrors skip this: movement().on_frame() can activate the animation
+			// movement controller, which overrides XFORM position with root-bone
+			// motion and fights the NET deque translate_over below.
 			UpdatePositionAnimation();
 		}
 
