@@ -4,6 +4,7 @@
 #include "xrr_engine_bridge.h"
 #include "xrr_buf.h"
 #include "xrr_pstor_serialize.h"
+#include "xrr_lua_call.h"
 #include <steam/isteamnetworkingsockets.h>
 #include <algorithm>
 
@@ -17,6 +18,16 @@ void XrrNetManager::send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload)
     for (const auto& p : m_players.peers())
         conns.push_back(p.conn);
     m_rpc.broadcast_reliable(conns, type, payload);
+}
+
+void XrrNetManager::send_rpc_all_unreliable(XrrMsgType type, const xr_vector<u8>& payload)
+{
+    if (m_players.peers().empty()) return;
+    xr_vector<HSteamNetConnection> conns;
+    conns.reserve(m_players.peers().size());
+    for (const auto& p : m_players.peers())
+        conns.push_back(p.conn);
+    m_rpc.broadcast_unreliable(conns, type, payload);
 }
 
 void XrrNetManager::send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload)
@@ -271,3 +282,62 @@ void XrrNetManager::rpc_peer_npc_killed(u32 host_id)
     if (!m_is_host && m_client.is_connected())
         m_rpc.send_reliable(m_client.connection(), XrrMsgType::PEER_NPC_KILLED, w.buf);
 }
+
+// ── Mirror registry ──────────────────────────────────────────────────────────
+// xrr_is_mirror_npc() is the canonical check used in engine hooks (shedule_Update,
+// UpdateCL) to suppress AI and enable the sync path for peer mirror entities.
+// We deliberately do NOT use Local()/Remote() flags — those gate dormant vanilla
+// MP paths (net_Export R_ASSERT, net_Relevant, MakeUpdatePackets) that must not
+// activate in Anomaly's single-player context.
+
+bool XrrNetManager::is_mirror_client(u16 client_id) const
+{
+    return m_mirror_client_ids.count(client_id) != 0;
+}
+
+void XrrNetManager::register_mirror(u32 host_id, u16 client_id)
+{
+    m_mirror_client_ids.insert(client_id);
+    m_mirror_map[host_id] = client_id;
+}
+
+void XrrNetManager::unregister_mirror(u32 host_id)
+{
+    auto it = m_mirror_map.find(host_id);
+    if (it != m_mirror_map.end())
+    {
+        m_mirror_client_ids.erase(it->second);
+        m_mirror_map.erase(it);
+    }
+}
+
+void XrrNetManager::clear_mirror_map()
+{
+    m_mirror_client_ids.clear();
+    m_mirror_map.clear();
+}
+
+// Bridge function — called from vanilla engine files (CustomMonster.cpp, ai_stalker.cpp).
+// Kept out of xrr_net_manager.h so engine files include only xrr_engine_bridge.h.
+bool xrr_is_mirror_npc(u16 id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    return mgr && mgr->is_mirror_client(id);
+}
+
+u16 XrrNetManager::mirror_client_id(u32 host_id) const
+{
+    auto it = m_mirror_map.find(host_id);
+    return (it != m_mirror_map.end()) ? it->second : u16(-1);
+}
+
+void XrrNetManager::fire_mirror_state_change(u16 client_id, u8 flags, u8 slot, u8 velocity_tier)
+{
+    if (!m_L) return;
+    lua_pushnumber(m_L, client_id);
+    lua_pushnumber(m_L, flags);
+    lua_pushnumber(m_L, slot);
+    lua_pushnumber(m_L, velocity_tier);
+    xrr_lua_call_safe(m_L, "OnMirrorStateChange", 4);
+}
+

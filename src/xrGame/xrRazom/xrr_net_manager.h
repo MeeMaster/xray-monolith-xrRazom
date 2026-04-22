@@ -2,10 +2,13 @@
 #include "xrr_player_manager.h"
 #include "xrr_net_sockets.h"
 #include "xrr_net_rpc.h"
+#include "xrr_ai_broadcast.h"
 #include <steam/isteamnetworkingsockets.h>
 #include <atomic>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 
 struct lua_State;
 
@@ -77,6 +80,20 @@ public:
                                  float x, float y, float z, u16 gvid, u32 lvid, u8 alive);
     void rpc_entity_released(u32 host_id);
     void rpc_peer_npc_killed(u32 host_id);
+
+    // Mirror registry — peer-side.
+    // register_mirror: called from Lua immediately after alife_create_from_host returns.
+    //   Populates m_mirror_client_ids so xrr_is_mirror_npc() returns true for the entity,
+    //   suppressing AI and enabling the sync path in UpdateCL / shedule_Update.
+    //   Do NOT use Local()/Remote() for this — those gate dormant vanilla MP logic.
+    bool                        is_mirror_client(u16 client_id) const;
+    void                        register_mirror(u32 host_id, u16 client_id);
+    void                        unregister_mirror(u32 host_id);
+    void                        clear_mirror_map();
+    // host_id → client_id lookup for the AI state-stream handler (S4).
+    u16                         mirror_client_id(u32 host_id) const;
+    // Lua callback trampoline: fires OnMirrorStateChange(client_id, flags, slot, vtier)
+    void                        fire_mirror_state_change(u16 client_id, u8 flags, u8 slot, u8 velocity_tier);
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z);
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
@@ -96,6 +113,9 @@ public:
     // Called every game tick from xrEngine update — drains RPC queue, dispatches to Lua
     void update(lua_State* L);
     void tick();  // Lua-callable: uses m_L cached from last update() call
+
+    // Called by XrrAiBroadcast to fan out the state-stream packet unreliably.
+    void send_rpc_all_unreliable(XrrMsgType type, const xr_vector<u8>& payload);
 
     ~XrrNetManager(); // public: luabind_delete.h requires accessible dtor
 
@@ -121,6 +141,7 @@ private:
     XrrServer           m_server;
     XrrClient           m_client;
     XrrRpcDispatcher    m_rpc;
+    XrrAiBroadcast      m_ai_broadcast;
     HSteamNetPollGroup  m_poll_group{ k_HSteamNetPollGroup_Invalid };
 
     xr_vector<xr_string> m_blocked_info_portions;
@@ -129,6 +150,12 @@ private:
     XrrWriter            m_online_bulk_writer;
     u64                  m_online_bulk_netid{ 0 };
     u16                  m_online_bulk_count{ 0 };
+
+    // Peer-side mirror registry.
+    // m_mirror_client_ids: queried by xrr_is_mirror_npc() from engine hooks.
+    // m_mirror_map: host_id → client_id, for the AI state-stream handler.
+    std::unordered_set<u16>       m_mirror_client_ids;
+    std::unordered_map<u32, u16>  m_mirror_map;
 
     // Pending main-thread Lua notifications (set from GNS callback thread).
     std::atomic<bool>  m_pending_client_connected{ false };

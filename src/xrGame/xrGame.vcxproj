@@ -4351,6 +4351,9 @@
     <ClCompile Include="xrRazom\xrr_net_manager.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="xrRazom\xrr_ai_broadcast.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="xrRazom\xrr_net_manager_send.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

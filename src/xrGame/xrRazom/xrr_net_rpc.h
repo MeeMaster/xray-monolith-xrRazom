@@ -37,6 +37,20 @@ enum class XrrMsgType : u8
     ALIFE_ENTITY_ONLINE  = 0x1A,  // runtime: entity went online on host level → create mirror on client
     ENTITY_RELEASED      = 0x1B,  // runtime: entity died/released on host → release mirror on client
     PEER_NPC_KILLED      = 0x1C,  // peer → host: peer killed an NPC (host_id), host triggers death
+    ALIFE_NPC_STATE_BULK = 0x1D,  // host → all peers: per-tick delta state for online stalkers/monsters
+};
+
+// Delta-mask bits for ALIFE_NPC_STATE_BULK entries.
+// Only fields whose bit is set are present in the wire payload after (host_id, mask).
+enum AiStateMask : u16
+{
+    AI_POS    = 0x0001,  // position changed > threshold
+    AI_YAW    = 0x0002,  // body (model) yaw changed
+    AI_AIM    = 0x0004,  // torso yaw or pitch changed
+    AI_HEALTH = 0x0008,  // health changed
+    AI_FLAGS  = 0x0010,  // body_state_flags / active_slot / velocity_tier changed
+    AI_DEAD   = 0x0020,  // alive→dead transition this tick (hint before ENTITY_RELEASED)
+    AI_ANIM   = 0x0040,  // v2: stalker global+legs MotionID changed — u32 global_val, u32 legs_val
 };
 
 struct XrrRawMessage
@@ -62,6 +76,8 @@ public:
                               const xr_vector<u8>& payload);
     static void broadcast_reliable(const xr_vector<HSteamNetConnection>& peers,
                                    XrrMsgType type, const xr_vector<u8>& payload);
+    static void broadcast_unreliable(const xr_vector<HSteamNetConnection>& peers,
+                                     XrrMsgType type, const xr_vector<u8>& payload);
 
 private:
     std::mutex                  m_mutex;

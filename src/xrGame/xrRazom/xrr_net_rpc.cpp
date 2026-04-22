@@ -7,7 +7,13 @@
 #include "xrr_pstor_serialize.h"
 #include "ai_space.h"
 #include "script_engine.h"
+#include "CustomMonster.h"
+#include "Level.h"
+#include "../Include/xrRender/KinematicsAnimated.h"
+#include "../Include/xrRender/animation_motion.h"
 #include <steam/isteamnetworkingsockets.h>
+
+static const u32 NET_DEQUE_MAX = 6; // max entries kept in peer mirror's NET deque
 
 // ── Wire helpers ──────────────────────────────────────────────────────────────
 
@@ -51,6 +57,21 @@ void XrrRpcDispatcher::broadcast_reliable(const xr_vector<HSteamNetConnection>& 
 {
     for (auto conn : peers)
         send_reliable(conn, type, payload);
+}
+
+void XrrRpcDispatcher::broadcast_unreliable(const xr_vector<HSteamNetConnection>& peers,
+                                             XrrMsgType type,
+                                             const xr_vector<u8>& payload)
+{
+    if (peers.empty()) return;
+    auto pkt = make_packet(type, payload);
+    for (auto conn : peers)
+    {
+        if (conn != k_HSteamNetConnection_Invalid)
+            SteamNetworkingSockets()->SendMessageToConnection(
+                conn, pkt.data(), static_cast<u32>(pkt.size()),
+                k_nSteamNetworkingSend_Unreliable, nullptr);
+    }
 }
 
 // ── Inbound message handlers ──────────────────────────────────────────────────
@@ -348,7 +369,10 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         // Persist in C++ — survives Lua VM restart for pre-game (reconnect) path.
         xr_string level_str(level_name.ptr, level_name.len);
         if (auto* mgr = XrrNetManager::get())
+        {
             mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
+            mgr->clear_mirror_map();  // mirrors from old level are gone after the transition
+        }
 
         // In-game: xrr_net_client is loaded, OnLoadLevel calls ChangeLevel directly.
         // Pre-game (reconnect): C++ pending join read by actor_on_first_update.
@@ -495,6 +519,84 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         u32 host_id = rd.r_u32();
         lua_pushnumber(L, host_id);
         xrr_lua_call_safe(L, "OnPeerNpcKilled", 1);
+        break;
+    }
+    case XrrMsgType::ALIFE_NPC_STATE_BULK:
+    {
+        XrrNetManager* mgr = XrrNetManager::get();
+        if (!mgr || !g_pGameLevel) break;  // level gone (main-menu path) — discard
+
+        /* server_tick — for lag-comp reference */
+        [[maybe_unused]] u32 server_tick = rd.r_u32();
+        u16 count = rd.r_u16();
+
+        for (u16 i = 0; i < count; ++i)
+        {
+            u32 host_id = rd.r_u32();
+            u16 mask    = rd.r_u16();
+
+            // Read all present fields (must happen even if we can't apply them,
+            // so the reader position advances correctly).
+            Fvector pos       { 0.f, 0.f, 0.f };
+            float   body_yaw  { 0.f };
+            float   torso_yaw { 0.f }, torso_pitch { 0.f };
+            float   health    { 0.f };
+            u8      flags     { 0 }, slot { 0xFF }, vtier { 0 };
+            u32     legs_anim { u32(-1) }, torso_anim { u32(-1) };
+
+            if (mask & AI_POS)   { pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32(); }
+            if (mask & AI_YAW)   { body_yaw = rd.r_f32(); }
+            if (mask & AI_AIM)   { torso_yaw = rd.r_f32(); torso_pitch = rd.r_f32(); }
+            if (mask & AI_HEALTH){ health = rd.r_f32(); }
+            if (mask & AI_FLAGS) { flags = rd.r_u8(); slot = rd.r_u8(); vtier = rd.r_u8(); }
+            if (mask & AI_ANIM)  { legs_anim = rd.r_u32(); torso_anim = rd.r_u32(); }
+
+            u16 client_id = mgr->mirror_client_id(host_id);
+            if (client_id == u16(-1)) continue;
+
+            CObject* obj = Level().Objects.net_Find(client_id);
+            if (!obj) continue;
+
+            CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);
+            if (!mon) continue;
+
+            // Push a fresh net_update into the deque.
+            // The engine's CCustomMonster::UpdateCL interpolation path picks it up.
+            if (mask & (AI_POS | AI_YAW | AI_AIM))
+            {
+                CCustomMonster::net_update N;
+                N.dwTimeStamp  = Level().timeServer();
+                N.p_pos        = (mask & AI_POS)  ? pos       : mon->NET.back().p_pos;
+                N.o_model      = (mask & AI_YAW)  ? body_yaw  : mon->NET.back().o_model;
+                N.o_torso.yaw  = (mask & AI_AIM)  ? torso_yaw : mon->NET.back().o_torso.yaw;
+                N.o_torso.pitch= (mask & AI_AIM)  ? torso_pitch : mon->NET.back().o_torso.pitch;
+                N.fHealth      = (mask & AI_HEALTH) ? health : mon->NET.back().fHealth;
+
+                if (!mon->NET.empty())
+                {
+                    if (static_cast<u32>(mon->NET.size()) >= NET_DEQUE_MAX)
+                        mon->NET.pop_front();
+                }
+                mon->NET.push_back(N);
+            }
+            else if ((mask & AI_HEALTH) && !mon->NET.empty())
+            {
+                mon->NET.back().fHealth = health;
+            }
+
+            // Health: also set directly (for HUD indicators once we add them)
+            if (mask & AI_HEALTH)
+                mon->SetfHealth(health);
+
+            // FLAGS: fire Lua callback for state_mgr re-derivation (rare, on change only)
+            if (mask & AI_FLAGS)
+                mgr->fire_mirror_state_change(client_id, flags, slot, vtier);
+
+            // AI_ANIM (legs_anim / torso_anim) fields are decoded above for delta tracking
+            // but NOT applied via PlayCycle: MotionID.val is an engine-instance-local index
+            // and crashes with _Xrange when played on the peer's separately-loaded skeleton.
+            // Animation state is driven through movement_type in ai_stalker.cpp instead.
+        }
         break;
     }
     case XrrMsgType::CLIENT_READY:

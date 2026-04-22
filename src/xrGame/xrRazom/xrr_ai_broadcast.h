@@ -1,0 +1,51 @@
+#pragma once
+#include "xrr_buf.h"
+
+// Per-entity snapshot of the last state we transmitted to peers.
+// Used to compute the delta mask; only changed fields are put on the wire.
+struct AiSentState
+{
+    Fvector pos;
+    float   body_yaw    { 0.f };
+    float   torso_yaw   { 0.f };
+    float   torso_pitch { 0.f };
+    float   health      { 0.f };
+    u8      flags       { 0 };   // body_state_flags byte
+    u8      slot        { 0xFF };
+    u8      velocity_tier{ 0 };
+    u8      alive       { 1 };
+    u32     last_sent_tick { 0 };
+    // v2 animation — legs drives locomotion, torso drives weapon/combat/aim pose
+    u32     legs_anim   { u32(-1) };  // MotionID.val for legs channel
+    u32     torso_anim  { u32(-1) };  // MotionID.val for torso channel
+};
+
+// Host-side broadcast loop: once per tick (30 Hz default), iterates all online
+// stalkers and monsters, computes per-entity delta masks, and sends a batched
+// ALIFE_NPC_STATE_BULK packet to all connected peers via XrrNetManager.
+//
+// Called from XrrNetManager::update() — host side only.
+class XrrAiBroadcast
+{
+public:
+    XrrAiBroadcast() = default;
+
+    // Advance by dt_ms milliseconds.  Emits a bulk packet when the period elapses.
+    void on_host_tick(u32 dt_ms, class XrrNetManager* mgr);
+
+    // Forget all cached state (e.g. on level transition).
+    void reset() { m_sent.clear(); m_tick = 0; m_accum = 0; }
+
+private:
+    // Returns the current tick period in ms (30/20/15 Hz based on load).
+    u32 target_period_ms(u32 npc_count, u32 peer_count) const;
+
+    // Serialize one entity entry into w, update m_sent.
+    // Returns the mask that was written (0 if skipped / heartbeat ok).
+    u16 write_entity(XrrWriter& w, u32 host_id, class CCustomMonster* mon,
+                     bool is_stalker);
+
+    xr_hash_map<u32, AiSentState>  m_sent;         // host_id → last-sent
+    u32                            m_tick  { 0 };  // monotonic tick counter
+    u32                            m_accum { 0 };  // accumulated ms since last emit
+};

@@ -163,7 +163,11 @@ void XrrNetManager::set_nickname(pcstr name)
 void XrrNetManager::set_game_loaded(bool loaded)
 {
     m_game_loaded = loaded;
-    if (!loaded) clear_pending_join();
+    if (!loaded)
+    {
+        clear_pending_join();
+        m_ai_broadcast.reset(); // drop cached state so first tick after load does a full send
+    }
 }
 void XrrNetManager::set_max_players(int n)            { m_max_players = n; }
 void XrrNetManager::set_friendly_fire(bool)           {}
@@ -278,6 +282,11 @@ void XrrNetManager::update(lua_State* L)
         if (xrr_lua_call_safe(L, "xrr_do_pending_join", 5))
             clear_pending_join();
     }
+
+    // Host-side AI state broadcast — run after RPC dispatch so any new mirror registrations
+    // from ALIFE_ENTITY_ONLINE are processed before the next harvest iteration.
+    if (m_is_host && m_game_loaded && !m_players.peers().empty())
+        m_ai_broadcast.on_host_tick(Device.dwTimeDelta, this);
 
     // Unpause game if menu was already open when the first peer connected.
     bool has_peers = !m_players.peers().empty();
