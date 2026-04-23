@@ -285,23 +285,23 @@ Build order — each phase shippable and testable before moving on.
 ## 11. Implementation Status (2026-04-23)
 
 ### Working
-- ALIFE_NPC_STATE_BULK wire format + host broadcast + peer ingestion (`xrr_ai_broadcast.cpp`, `xrr_net_rpc.cpp:524-620`).
+- ALIFE_NPC_STATE_BULK wire format + host broadcast + peer ingestion (`xrr_ai_broadcast.cpp`, `xrr_net_rpc.cpp:524-645`).
 - Mirror NPCs spawn on peer via existing `PEER_SPAWN_NPC` / `ALIFE_ONLINE_BULK` path. Position & walking locomotion visible.
 - Mental-state / body-state flag sync: 2-bit mental field (Free / Danger / Panic) + crouch bit + velocity tier + strapped bit.
 - Engine NET deque reused: peer RPC pushes `net_update` into `mon->NET` so `CCustomMonster::UpdateCL` interpolation fires exactly as it does for vanilla remote actors.
 - Animation Layer 1 (base pose): `body_state_flags + active_slot + velocity_tier` → `derive_state_from_flags` in `xrr_net_client.script`. Writes `m_target`, flushed each frame by `force_sync_anim_state()` in the mirror block.
 - Idle animation tick on mirrors: `animation().update()` called every frame in the mirror block (§11.2 fix).
 - `strapped_mode` respected on mirrors: `weapon_bones()` trusts RPC-set value (§11.3 fix).
+- **Animation Layer 2 (planner-driven torso animations)** — draw, holster, aim, fire, queue-wait animations now replicate. New `AI_PLANNER_STATE = 0x0080` mask bit; host broadcasts `current_action_state_id()` as `u8` on every transition; peer stores in `CStalkerAnimationManager::m_mirror_planner_state`; `unknown_object_animation()` reads via `mirror_planner_state()` accessor. Verified live: draw animation plays on peer mirror within ~33 ms of host planner entering `eWorldOperatorUnstrapping`. Commits: `d4961a5c`, `21c03721`.
 
 ### Not working / partial
-- **Layer 2 (planner-driven torso animations)** — unstrap/strap/aim-ready/queue-wait/fire don't play on mirrors. Weapon appears in hand without draw animation. See §13.2.
-- **Layer 3 (idle-misc script animations)** — scratch head, check watch, stretch, campfire, scripted gestures don't replay on mirrors. Idle NPCs look static. See §13.3.
-- **Weapon / item visuals on mirrors** — mirrors spawn with a dummy weapon via `ensure_mirror_weapon`; model is correct but animations tied to Layer 2 are missing.
+- **Layer 3 (idle-misc script animations)** — scratch head, check watch, stretch, campfire, scripted gestures don't replay on mirrors. Idle NPCs look static between planner state transitions. See §13.3 and §13.5 Step 3.
 - **Torso roll** (`o_torso.roll`) — not synced; visual impact negligible. Vanilla `net_Export` includes it.
 
 ### Deferred / known limitations
 - No `DAMAGE_EVENT` / `WEAPON_FIRED` typed events yet (Phase F in §8 roadmap).
 - Monster mirrors not yet audited for the same `m_update_rotation_on_frame` pitfall (see §11.1). Monsters may keep the CCustomMonster default of `true`, in which case no fix is needed — verify before moving on.
+- `AI_ANIM` (0x0040, MotionID replication) removed. MotionID is engine-instance-local; semantic-key approach (stable tuple indices) used instead for Layer 2. Layer 3 will use Lua `play_cycle` name interning — see §13.5.
 
 ---
 
