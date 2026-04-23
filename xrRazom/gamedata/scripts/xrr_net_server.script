@@ -48,6 +48,51 @@ local function has_peer_file(peer_netid)
     return false
 end
 
+-- Serialize NPC inventory for mirror sync.
+-- Returns a string in format: "section1:count1:cond1,section2:count2:cond2,..."
+-- Only includes weapons, outfits, helmets, and equipped items (not consumables to save bandwidth)
+local function serialize_inventory(obj)
+    local items = {}
+    if not obj or not obj.iterate_inventory then return "" end
+    
+    obj:iterate_inventory(function(npc, item)
+        local sec = item:section()
+        if not sec then return end
+        
+        -- Include weapons, outfits, helmets, detectors, artifacts
+        local is_weapon = sec:match("^wpn_") or sec:match("^grenade_")
+        local is_outfit = sec:match("^outfit_")
+        local is_helm = sec:match("^helm_")
+        local is_detector = sec:match("^detector_")
+        local is_artifact = sec:match("^af_")
+        local is_ammo = sec:match("^ammo_")
+        
+        if is_weapon or is_outfit or is_helm or is_detector or is_artifact or is_ammo then
+            local count = 1
+            local cond = 1.0
+            
+            -- Get condition (for weapons/outfits)
+            if item.condition then
+                cond = item:condition() or 1.0
+            end
+            
+            -- Get count (for ammo/consumables)
+            if item.count then
+                count = item:count() or 1
+            end
+            
+            -- Format: section:count:cond (omit cond if 1.0)
+            local entry = sec .. ":" .. tostring(count)
+            if cond < 0.99 then
+                entry = entry .. ":" .. string.format("%.3f", cond)
+            end
+            table.insert(items, entry)
+        end
+    end, obj)
+    
+    return table.concat(items, ",")
+end
+
 -- Sends ALIFE_ONLINE_BULK to the joining peer: all stalkers/monsters currently online
 -- on the host's level, plus a proxy entry for the host actor so the peer can see the host.
 local function emit_online_entities_to_peer(netid)
@@ -67,16 +112,25 @@ local function emit_online_entities_to_peer(netid)
             -- active_item/active_slot only exist for CInventoryOwner (stalkers), not monsters
             local weapon_sec = ""
             local weapon_slot = 0
+            local visual_name = ""
+            local char_name = ""
             if IsStalker(obj) then
                 local item = obj:active_item()
                 weapon_sec = item and item:section() or ""
                 weapon_slot = obj:active_slot() or 0
+                visual_name = obj:get_visual_name() or ""
+                -- Get character name from server entity
+                local se = alife_object(obj:id())
+                if se and se.character_name then
+                    char_name = se:character_name() or ""
+                end
             end
             gm:AddOnlineEntity(netid, obj:id(), obj:section(),
                 pos.x, pos.y, pos.z,
                 obj:game_vertex_id(), obj:level_vertex_id(),
                 obj:alive() and 1 or 0,
-                weapon_sec, weapon_slot)
+                weapon_sec, weapon_slot,
+                visual_name, char_name)
             count = count + 1
         end
     end
@@ -85,15 +139,47 @@ local function emit_online_entities_to_peer(netid)
         local a    = db.actor
         local pos  = a:position()
         local sec  = get_proxy_section(a:character_community() or "stalker")
+        local visual = a:get_visual_name() or ""
+        local se_actor = alife_object(a:id())
+        local char_name = se_actor and se_actor:character_name() or ""
         gm:AddOnlineEntity(netid, a:id(), sec,
             pos.x, pos.y, pos.z,
             a:game_vertex_id(), a:level_vertex_id(), 1,
             (a:active_item() and a:active_item():section() or ""),
-            a:active_slot())
+            a:active_slot(),
+            visual, char_name)
         count = count + 1
     end
     gm:FlushOnlineBulk(netid)
     log("[xrRazom][Server] AlifeOnlineBulk: " .. count .. " entities (incl. host actor proxy) → peer " .. tostring(netid))
+end
+
+-- Send full inventory for all mirrored NPCs to a specific peer.
+-- Called after emit_online_entities_to_peer so mirrors are already created.
+local function send_inventories_to_peer(netid)
+    if not db.storage then return end
+    local gm = SteamGameManager()
+    local count = 0
+    
+    -- Skip peer proxies (same logic as emit_online_entities_to_peer)
+    local proxy_ids = {}
+    for _, proxy_id in pairs(peer_proxies) do proxy_ids[proxy_id] = true end
+    
+    for _, st in pairs(db.storage) do
+        local obj = st and st.object
+        if obj and not IsActor(obj) and IsStalker(obj) and not proxy_ids[obj:id()] then
+            local items_data = serialize_inventory(obj)
+            if items_data and items_data ~= "" then
+                -- Need to get the client_id that the peer assigned to this host_id
+                -- But we don't know it yet - the peer creates it.
+                -- Instead, send host_id and let peer look up the mapping.
+                gm:SendNpcInventory(netid, obj:id(), 0, items_data)
+                count = count + 1
+            end
+        end
+    end
+    
+    log("[xrRazom][Server] Sent inventory for " .. count .. " NPCs to peer " .. tostring(netid))
 end
 
 -- Called by DLL on the host when a new client's HELLO is accepted.
@@ -142,6 +228,13 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid)
     end
 
     emit_online_entities_to_peer(player_netid)
+
+    -- Send full inventory for all mirrored NPCs after entities are spawned
+    local inv_key = "Sync_Inventory_" .. tostring(player_netid)
+    CreateTimeEvent(0, inv_key, 0.5, function()
+        send_inventories_to_peer(player_netid)
+        return true
+    end)
 
     -- Spawn a proxy NPC on the host that represents the peer actor.
     -- on_entity_net_spawn suppresses broadcasting this back to the peer (no self-mirror).
@@ -239,16 +332,24 @@ local function on_entity_net_spawn(obj)
     -- active_item/active_slot only exist for CInventoryOwner (stalkers), not monsters
     local weapon_sec = ""
     local weapon_slot = 0
+    local visual_name = ""
+    local char_name = ""
     if IsStalker(obj) then
         local item = obj:active_item()
         weapon_sec = item and item:section() or ""
         weapon_slot = obj:active_slot() or 0
+        visual_name = obj:get_visual_name() or ""
+        local se = alife_object(obj:id())
+        if se and se.character_name then
+            char_name = se:character_name() or ""
+        end
     end
     SteamGameManager():SendAlifeEntityOnline(
         obj:id(), obj:section(),
         pos.x, pos.y, pos.z,
         obj:game_vertex_id(), obj:level_vertex_id(), 1,
-        weapon_sec, weapon_slot)
+        weapon_sec, weapon_slot,
+        visual_name, char_name)
 end
 
 -- npc_on_death_callback: NPC died on host → notify peers so they release their mirror.

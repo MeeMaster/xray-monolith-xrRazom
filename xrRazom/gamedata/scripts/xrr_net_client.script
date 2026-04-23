@@ -284,7 +284,7 @@ local ensure_mirror_weapon
 -- Also registers the host_id → client_id mapping in the C++ mirror registry so
 -- the AI state-stream handler (ALIFE_NPC_STATE_BULK) can resolve ids without a
 -- Lua round-trip, and so net_Spawn can flip the CObject's Remote() flag.
-function OnAlifeOnlineBulk(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot)
+function OnAlifeOnlineBulk(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot, visual_name, character_name)
     if entity_map[host_id] then return end  -- already mirrored
     local pos = vector():set(x, y, z)
     local se  = alife_create_from_host and alife_create_from_host(section, pos, lvid, gvid)
@@ -298,6 +298,14 @@ function OnAlifeOnlineBulk(host_id, section, x, y, z, gvid, lvid, alive, weapon_
     log("[xrRazom][Client] AlifeOnlineBulk: host=" .. tostring(host_id)
         .. " → client=" .. tostring(se.id) .. " sec=" .. tostring(section))
 
+    -- Apply visual and name from host (stalkers only)
+    if visual_name and visual_name ~= "" and se.set_visual_name then
+        se:set_visual_name(visual_name)
+    end
+    if character_name and character_name ~= "" and se.set_character_name then
+        se:set_character_name(character_name)
+    end
+
     -- Attach mirror weapon after entity is registered.
     -- The CObject spawns lazily; use a deferred check similar to activate_slot retry.
     local client_id = se.id
@@ -306,7 +314,27 @@ function OnAlifeOnlineBulk(host_id, section, x, y, z, gvid, lvid, alive, weapon_
     CreateTimeEvent(0, event_key, 0.05, function()
         local obj = level.object_by_id(client_id)
         if obj then
+            -- Clear randomly-generated inventory before adding correct weapon
+            -- (spawn_supplies ran during alife_create_from_host)
+            if IsStalker(obj) then
+                local to_release = {}
+                obj:iterate_inventory(function(npc, item)
+                    -- Skip outfit and helmet (not weapons, but important for appearance)
+                    local sec = item:section()
+                    if not sec:match("^outfit_") and not sec:match("^helm_") then
+                        table.insert(to_release, item:id())
+                    end
+                end, obj)
+                for _, item_id in ipairs(to_release) do
+                    local item_se = alife_object(item_id)
+                    if item_se then pcall(function() alife():release(item_se) end) end
+                end
+            end
             ensure_mirror_weapon(obj, active_slot, weapon_section)
+            -- Also apply visual to the CObject (server entity change may not propagate immediately)
+            if visual_name and visual_name ~= "" then
+                pcall(function() obj:set_visual_name(visual_name) end)
+            end
             return true  -- done
         end
         if time_global() > deadline then
@@ -318,8 +346,8 @@ function OnAlifeOnlineBulk(host_id, section, x, y, z, gvid, lvid, alive, weapon_
 end
 
 -- Runtime: entity went online on host level → create mirror if not yet known.
-function OnAlifeEntityOnline(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot)
-    OnAlifeOnlineBulk(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot)
+function OnAlifeEntityOnline(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot, visual_name, character_name)
+    OnAlifeOnlineBulk(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot, visual_name, character_name)
 end
 
 -- ── Dummy weapon attach (Path B) ──────────────────────────────────────────────
@@ -467,6 +495,106 @@ function OnNpcWeaponChange(host_id, section, active_slot)
     ensure_mirror_weapon(obj, active_slot, section)
 end
 
+-- ── Full inventory sync ──────────────────────────────────────────────────────
+-- Called when host sends ALIFE_NPC_INVENTORY with the full item list.
+-- items_data format: "section1:count1:cond1,section2:count2:cond2,..."
+-- count = 1 for non-stackables, actual count for ammo/consumables
+-- cond = condition (0.0-1.0), omitted if 1.0
+local function apply_mirror_inventory(obj, items_data)
+    if not items_data or items_data == "" then return end
+    local client_id = obj:id()
+    
+    -- First, clear existing inventory (spawn_supplies may have added random items)
+    local to_release = {}
+    obj:iterate_inventory(function(npc, item)
+        local sec = item:section()
+        -- Keep outfit and helmet (they affect visual appearance)
+        if not sec:match("^outfit_") and not sec:match("^helm_") then
+            table.insert(to_release, item:id())
+        end
+    end, obj)
+    -- Release items one frame later to avoid "incorrect destroy sequence" errors
+    if #to_release > 0 then
+        CreateTimeEvent(0, "xrr_clear_inv_" .. tostring(client_id), 0.05, function()
+            for _, item_id in ipairs(to_release) do
+                local item_se = alife_object(item_id)
+                if item_se then
+                    pcall(function() alife():release(item_se) end)
+                end
+            end
+            return true
+        end)
+    end
+    
+    -- Parse the items_data string and spawn new items
+    for item_str in string.gmatch(items_data, "[^,]+") do
+        local parts = {}
+        for part in string.gmatch(item_str, "[^:]+") do
+            table.insert(parts, part)
+        end
+        if #parts >= 1 then
+            local section = parts[1]
+            local count = (parts[2] and tonumber(parts[2])) or 1
+            local cond = (parts[3] and tonumber(parts[3])) or 1.0
+            
+            -- Spawn item in mirror's inventory
+            local ok, se = pcall(function()
+                return alife():create(section,
+                    obj:position(), obj:level_vertex_id(), obj:game_vertex_id(),
+                    client_id)  -- parent = mirror NPC
+            end)
+            if ok and se then
+                -- Set condition if different from 1.0
+                if cond < 1.0 then
+                    local item_obj = level.object_by_id(se.id)
+                    if item_obj and item_obj.set_condition then
+                        item_obj:set_condition(cond)
+                    end
+                end
+                log("[xrRazom][Client] inventory sync: added " .. section
+                    .. " x" .. tostring(count) .. " cond=" .. tostring(cond)
+                    .. " to mirror " .. tostring(client_id))
+            else
+                log("![xrRazom][Client] inventory sync: failed to spawn " .. tostring(section))
+            end
+        end
+    end
+end
+
+-- Called by DLL when host sends ALIFE_NPC_INVENTORY message
+function OnNpcInventory(host_id, client_id, items_data)
+    -- Look up the actual client_id from our entity_map (host doesn't know peer's client_ids)
+    local actual_client_id = entity_map[host_id]
+    if not actual_client_id then
+        log("![xrRazom][Client] OnNpcInventory: no mapping for host_id=" .. tostring(host_id))
+        return
+    end
+    
+    log("[xrRazom][Client] OnNpcInventory: host=" .. tostring(host_id)
+        .. " client=" .. tostring(actual_client_id) .. " items_len=" .. tostring(items_data and #items_data or 0))
+    
+    local obj = level.object_by_id(actual_client_id)
+    if not obj then
+        -- CObject not spawned yet; defer
+        local deadline = time_global() + 3000
+        local event_key = "xrr_inventory_" .. tostring(actual_client_id)
+        CreateTimeEvent(0, event_key, 0.1, function()
+            local o = level.object_by_id(actual_client_id)
+            if o then
+                apply_mirror_inventory(o, items_data)
+                return true
+            end
+            if time_global() > deadline then
+                log("![xrRazom][Client] OnNpcInventory: timeout waiting for CObject id=" .. tostring(actual_client_id))
+                return true
+            end
+            return false
+        end)
+    else
+        apply_mirror_inventory(obj, items_data)
+    end
+end
+
 -- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
 -- OnPlayerConnected is intentionally NOT exported here: xrr_net_server exports it and
 -- is loaded after this file (alphabetically later), so the server version wins in _G.
@@ -494,6 +622,7 @@ _G.OnAlifeOnlineBulk         = OnAlifeOnlineBulk
 _G.OnAlifeEntityOnline       = OnAlifeEntityOnline
 _G.OnEntityReleased          = OnEntityReleased
 _G.OnNpcWeaponChange         = OnNpcWeaponChange
+_G.OnNpcInventory            = OnNpcInventory
 _G.xrr_on_mirrored_npc_death = on_mirrored_npc_death
 
 -- ── AI state stream helpers (S5) ──────────────────────────────────────────────

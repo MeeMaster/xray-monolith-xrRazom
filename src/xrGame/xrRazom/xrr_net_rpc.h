@@ -40,6 +40,7 @@ enum class XrrMsgType : u8
     ALIFE_NPC_STATE_BULK  = 0x1D,  // host → all peers: per-tick delta state for online stalkers/monsters
     ALIFE_NPC_SCRIPT_ANIM = 0x1E,  // host → all peers: NPC play_cycle / add_animation event
     ALIFE_NPC_WEAPON_CHANGE = 0x1F,  // host → all peers: NPC active weapon section changed
+    ALIFE_NPC_INVENTORY    = 0x20,  // host → peer: full inventory sync for a mirrored NPC
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

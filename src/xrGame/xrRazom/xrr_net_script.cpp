@@ -36,13 +36,17 @@ static void lua_rpc_entity_spawned_to(XrrNetManager* m, u16 se_id, double netid)
 static void lua_begin_online_bulk(XrrNetManager* m, double netid)
     { m->begin_online_bulk(static_cast<u64>(netid)); }
 static void lua_add_online_entity(XrrNetManager* m, double netid, u32 host_id, pcstr section,
-    float x, float y, float z, u16 gvid, u32 lvid, u8 alive, pcstr weapon_section, u8 active_slot)
-    { m->add_online_entity(static_cast<u64>(netid), host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot); }
+    float x, float y, float z, u16 gvid, u32 lvid, u8 alive, pcstr weapon_section, u8 active_slot,
+    pcstr visual_name, pcstr character_name)
+    { m->add_online_entity(static_cast<u64>(netid), host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot, visual_name, character_name); }
 static void lua_flush_online_bulk(XrrNetManager* m, double netid)
     { m->flush_online_bulk(static_cast<u64>(netid)); }
 static void lua_rpc_alife_entity_online(XrrNetManager* m, u32 host_id, pcstr section,
-    float x, float y, float z, u16 gvid, u32 lvid, u8 alive, pcstr weapon_section, u8 active_slot)
-    { m->rpc_alife_entity_online(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot); }
+    float x, float y, float z, u16 gvid, u32 lvid, u8 alive, pcstr weapon_section, u8 active_slot,
+    pcstr visual_name, pcstr character_name)
+    { m->rpc_alife_entity_online(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot, visual_name, character_name); }
+static void lua_send_npc_inventory(XrrNetManager* m, double netid, u32 host_id, u16 client_id, pcstr items_data)
+    { m->send_npc_inventory(static_cast<u64>(netid), host_id, client_id, items_data); }
 
 // join_host — steam64 is u64; virtual_port defaults to 0.
 static void lua_join_host(XrrNetManager* m, double steam64)
@@ -115,6 +119,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendEntityReleased",       &XrrNetManager::rpc_entity_released)
             .def("SendPeerNpcKilled",        &XrrNetManager::rpc_peer_npc_killed)
             .def("SendNpcWeaponChange",      &XrrNetManager::send_npc_weapon_change)
+            .def("SendNpcInventory",         &lua_send_npc_inventory)
             .def("GetLocalIDByServerID",     &XrrNetManager::get_local_id_by_server_id)
             .def("GetServerIDByLocalID",     &XrrNetManager::get_server_id_by_local_id)
             .def("StartHost",                &XrrNetManager::start_host)

@@ -236,7 +236,8 @@ void XrrNetManager::begin_online_bulk(u64 netid)
 
 void XrrNetManager::add_online_entity(u64 netid, u32 host_id, pcstr section,
                                        float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
-                                       pcstr weapon_section, u8 active_slot)
+                                       pcstr weapon_section, u8 active_slot,
+                                       pcstr visual_name, pcstr character_name)
 {
     m_online_bulk_writer.w_u32(host_id);
     m_online_bulk_writer.w_str(section);
@@ -248,6 +249,8 @@ void XrrNetManager::add_online_entity(u64 netid, u32 host_id, pcstr section,
     m_online_bulk_writer.w_u8(alive);
     m_online_bulk_writer.w_str(weapon_section);
     m_online_bulk_writer.w_u8(active_slot);
+    m_online_bulk_writer.w_str(visual_name);
+    m_online_bulk_writer.w_str(character_name);
     ++m_online_bulk_count;
 }
 
@@ -260,7 +263,8 @@ void XrrNetManager::flush_online_bulk(u64 netid)
 
 void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
                                              float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
-                                             pcstr weapon_section, u8 active_slot)
+                                             pcstr weapon_section, u8 active_slot,
+                                             pcstr visual_name, pcstr character_name)
 {
     XrrWriter w;
     w.w_u32(host_id);
@@ -271,6 +275,8 @@ void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
     w.w_u8(alive);
     w.w_str(weapon_section);
     w.w_u8(active_slot);
+    w.w_str(visual_name);
+    w.w_str(character_name);
     send_rpc_all(XrrMsgType::ALIFE_ENTITY_ONLINE, w.buf);
 }
 
@@ -296,6 +302,15 @@ void XrrNetManager::send_npc_weapon_change(u32 host_id, pcstr section, u8 slot)
     w.w_str(section);
     w.w_u8(slot);
     send_rpc_all(XrrMsgType::ALIFE_NPC_WEAPON_CHANGE, w.buf);
+}
+
+void XrrNetManager::send_npc_inventory(u64 peer_netid, u32 host_id, u16 client_id, const char* items_data)
+{
+    XrrWriter w;
+    w.w_u32(host_id);
+    w.w_u16(client_id);
+    w.w_str(items_data);  // JSON-like string: "section1:count1:cond1,section2:count2:cond2,..."
+    send_rpc_to(peer_netid, XrrMsgType::ALIFE_NPC_INVENTORY, w.buf);
 }
 
 // ── Mirror registry ──────────────────────────────────────────────────────────

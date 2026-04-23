@@ -141,6 +141,7 @@ void CSE_Visual::script_register(lua_State* L)
 		("cse_visual")
 		//			.def(		constructor<>())
 		//			.def(		constructor<LPCSTR>())
+		.def("set_visual_name", &CSE_Visual::set_visual)
 	];
 }
 
