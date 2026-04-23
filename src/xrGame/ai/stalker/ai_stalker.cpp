@@ -1060,6 +1060,9 @@ void CAI_Stalker::UpdateCL()
 			}
 
 			// Mirror sync: seed animation state before inherited::UpdateCL() runs.
+			// Only closes Animation Layer 1 (base pose loop). Layers 2 (planner-driven
+			// torso branches: unstrap/aim/fire) and 3 (Lua script-queue: scratch/idle-misc)
+			// are NOT synced — they require command replication. See docs/ai_sync_design.md §13.
 			//  - m_update_rotation_on_frame=true re-enables the engine's XFORM rotation
 			//    write at CustomMonster.cpp:550-559 (CAI_Stalker::reinit sets it false
 			//    because local stalkers get rotation from sight().Exec_Look(), which
@@ -1100,6 +1103,17 @@ void CAI_Stalker::UpdateCL()
 					movement().set_movement_type(mt);
 				}
 				movement().force_sync_anim_state();
+
+				// Drive animation every frame for mirrors.
+				// CCustomMonster::UpdateCL only calls SelectAnimation() from the NET
+				// interpolation block; idle NPCs push entries once every ~2 s (heartbeat),
+				// so dwTime > NET.back().dwTimeStamp almost always — putting them in the
+				// extrapolation branch where SelectAnimation() is never called.
+				// Result: idle mirrors freeze at whatever animation was last assigned.
+				// Call animation().update() here (same thing SelectAnimation() does for
+				// stalkers) so the torso/legs always reflect the current movement state.
+				if (!Device.Paused())
+					animation().update();
 			}
 
 			START_PROFILE("stalker/client_update/inherited")
@@ -1242,7 +1256,19 @@ void CAI_Stalker::shedule_Update(u32 DT)
 			STOP_PROFILE
 
 			if (xrr_is_mirror_npc(ID()))
-				return;  // peer mirror: NET deque trimmed in inherited path, AI skipped
+			{
+				// Peer mirror: AI/Think() skipped, but still run UpdateInventoryOwner so
+				// CInventory::Update() transitions m_iActiveSlot = m_iNextActiveSlot.
+				// Without this tick, activate_slot() calls from Lua only set "next" and
+				// the item never shows in the mirror's hand.
+				if (g_Alive())
+				{
+					START_PROFILE("stalker/schedule_update/mirror_inventory_owner")
+						UpdateInventoryOwner(DT);
+					STOP_PROFILE
+				}
+				return;  // NET deque trimmed in inherited path, AI skipped
+			}
 
 			{
 				// AI call (was else-branch of vanilla if (Remote()))

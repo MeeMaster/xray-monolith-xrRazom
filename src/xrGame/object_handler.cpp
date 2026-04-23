@@ -21,6 +21,7 @@
 #include "../Include/xrRender/Kinematics.h"
 #include "memory_manager.h"
 #include "enemy_manager.h"
+#include "xrRazom/xrr_engine_bridge.h"
 #include "ai_object_location.h"
 #include "profiler.h"
 #include "stalker_animation_manager.h"
@@ -165,9 +166,16 @@ bool CObjectHandler::goal_reached()
 void CObjectHandler::weapon_bones(int& b0, int& b1, int& b2) const
 {
 	CWeapon* weapon = smart_cast<CWeapon*>(inventory().ActiveItem());
-	if (!weapon || !planner().m_storage.property(ObjectHandlerSpace::eWorldPropertyStrapped))
+	// Peer mirrors: the planner never runs, so eWorldPropertyStrapped stays at
+	// default (false) and would unconditionally clobber weapon->strapped_mode().
+	// Trust the RPC-set value (see xrr_net_rpc.cpp ALIFE_NPC_STATE_BULK handler).
+	const bool is_mirror = xrr_is_mirror_npc(planner().m_object->ID());
+	const bool is_strapped = is_mirror
+		? (weapon && weapon->strapped_mode())
+		: (weapon && planner().m_storage.property(ObjectHandlerSpace::eWorldPropertyStrapped));
+	if (!weapon || !is_strapped)
 	{
-		if (weapon)
+		if (weapon && !is_mirror)
 			weapon->strapped_mode(false);
 		b0 = m_r_hand;
 		b1 = m_r_finger2;
@@ -185,7 +193,8 @@ void CObjectHandler::weapon_bones(int& b0, int& b1, int& b2) const
 		m_strap_object_id = weapon->ID();
 	}
 
-	weapon->strapped_mode(true);
+	if (!is_mirror)
+		weapon->strapped_mode(true);
 	b0 = m_strap_bone0;
 	b1 = m_strap_bone1;
 	b2 = b1;
