@@ -57,6 +57,7 @@ enum AiStateMask : u16
     //                    Crashes with _Xrange when played on separately-loaded skeleton.
     //                    Semantic-key approach used instead (AI_PLANNER_STATE).
     AI_PLANNER_STATE = 0x0080, // v2 Layer 2: ObjectHandler planner action state — u8 state_id
+    AI_WEAPON_STATE  = 0x0100, // weapon state machine (eReload, eFire, etc.) + reload substate
 };
 
 struct XrrRawMessage

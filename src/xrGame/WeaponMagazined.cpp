@@ -473,6 +473,27 @@ void CWeaponMagazined::UnloadMagazine(bool spawn_ammo)
 	}
 }
 
+// xrRazom: Refill magazine for mirror NPC sync - visual only, no ammo consumption
+void CWeaponMagazined::RefillMagazineForMirror()
+{
+	// Clear old state
+	UnloadMagazine(false);
+
+	// Refill to full magazine
+	iAmmoElapsed = iMagazineSize;
+
+	// Create a valid cartridge from weapon's ammo types
+	CCartridge default_cart;
+	if (m_ammoTypes.size() > 0)
+		default_cart.Load(m_ammoTypes[0].c_str(), 0, m_APk);
+	else
+		default_cart.Load("ammo_5.45x39_fmj", 0, m_APk);  // fallback
+
+	m_magazine.assign(iMagazineSize, default_cart);
+
+	VERIFY((u32)iAmmoElapsed == m_magazine.size());
+}
+
 void CWeaponMagazined::ReloadMagazine()
 {
 	m_needReload = false;

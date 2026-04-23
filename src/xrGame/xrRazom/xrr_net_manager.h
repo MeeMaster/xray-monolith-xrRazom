@@ -109,6 +109,8 @@ public:
     u16                         mirror_client_id(u32 host_id) const;
     // Lua callback trampoline: fires OnMirrorStateChange(client_id, flags, slot, vtier)
     void                        fire_mirror_state_change(u16 client_id, u8 flags, u8 slot, u8 velocity_tier);
+    // Refill mirror weapon magazine when depleted (peer-side fire sync helper)
+    void                        refill_mirror_weapon(class CAI_Stalker* st);
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z);
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
@@ -175,6 +177,11 @@ private:
     // m_mirror_map: host_id → client_id, for the AI state-stream handler.
     std::unordered_set<u16>       m_mirror_client_ids;
     std::unordered_map<u32, u16>  m_mirror_map;
+    // Per-mirror last flags for fire edge detection (peer-side).
+    // Public for direct access from xrr_net_rpc.cpp fire edge detection.
+public:
+    std::unordered_map<u16, u8>   m_mirror_last_flags;
+private:
 
     // Pending main-thread Lua notifications (set from GNS callback thread).
     std::atomic<bool>  m_pending_client_connected{ false };

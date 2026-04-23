@@ -229,6 +229,10 @@ public:
 	{
 		return (EWeaponSubStates)m_sub_state;
 	}
+	void SetReloadState(u8 substate)
+	{
+		m_sub_state = substate;
+	}
 
 protected:
 	bool m_bTriStateReload;

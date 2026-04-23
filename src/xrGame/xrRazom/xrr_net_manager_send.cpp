@@ -5,6 +5,10 @@
 #include "xrr_buf.h"
 #include "xrr_pstor_serialize.h"
 #include "xrr_lua_call.h"
+#include "ai/stalker/ai_stalker.h"
+#include "Inventory.h"
+#include "Weapon.h"
+#include "WeaponMagazined.h"
 #include <steam/isteamnetworkingsockets.h>
 #include <algorithm>
 
@@ -336,8 +340,10 @@ void XrrNetManager::unregister_mirror(u32 host_id)
     auto it = m_mirror_map.find(host_id);
     if (it != m_mirror_map.end())
     {
-        m_mirror_client_ids.erase(it->second);
+        u16 client_id = it->second;
+        m_mirror_client_ids.erase(client_id);
         m_mirror_map.erase(it);
+        m_mirror_last_flags.erase(client_id);  // clear cached flags for fire edge detection
     }
 }
 
@@ -345,6 +351,7 @@ void XrrNetManager::clear_mirror_map()
 {
     m_mirror_client_ids.clear();
     m_mirror_map.clear();
+    m_mirror_last_flags.clear();  // clear all cached flags
 }
 
 // Bridge function — called from vanilla engine files (CustomMonster.cpp, ai_stalker.cpp).
@@ -369,6 +376,26 @@ void XrrNetManager::fire_mirror_state_change(u16 client_id, u8 flags, u8 slot, u
     lua_pushnumber(m_L, slot);
     lua_pushnumber(m_L, velocity_tier);
     xrr_lua_call_safe(m_L, "OnMirrorStateChange", 4);
+}
+
+// ── Mirror weapon magazine refill (peer-side fire sync) ───────────────────────
+
+void XrrNetManager::refill_mirror_weapon(CAI_Stalker* st)
+{
+    if (!st) return;
+
+    CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st->inventory().ActiveItem());
+    if (!w) return;
+
+    // If magazine has enough ammo, no refill needed
+    if (w->GetAmmoElapsed() >= 5) return;
+
+    // Refill magazine to full — prevents VERIFY(m_magazine.size()) failure in FireTrace
+    // This is a visual-only sync: mirror bullets don't deal damage (SendHitAllowed guard)
+    w->RefillMagazineForMirror();
+
+    Msg("[xrRazom][fire] MAGAZINE REFILL mirror=%s ammo=%d/%d",
+        st->Name(), w->GetAmmoElapsed(), w->GetAmmoMagSize());
 }
 
 // ── Layer 3: NPC script animation replication ────────────────────────────────

@@ -28,6 +28,7 @@
 #include "../../entitycondition.h"
 #include "../../sound_player.h"
 #include "../../cover_point.h"
+#include "../../xrRazom/xrr_engine_bridge.h"
 #include "../../agent_member_manager.h"
 #include "../../agent_location_manager.h"
 #include "../../danger_cover_location.h"
@@ -423,6 +424,12 @@ void CAI_Stalker::HitSignal(float amount, Fvector& vLocalDir, CObject* who, s16 
 
 void CAI_Stalker::OnItemTake(CInventoryItem* inventory_item)
 {
+	// Mirror NPCs have their planner suppressed - skip callbacks that touch it
+	if (xrr_is_mirror_npc(ID()))
+	{
+		CInventoryOwner::OnItemTake(inventory_item);
+		return;
+	}
 	CObjectHandler::OnItemTake(inventory_item);
 	m_item_actuality = false;
 	m_sell_info_actuality = false;
@@ -430,6 +437,12 @@ void CAI_Stalker::OnItemTake(CInventoryItem* inventory_item)
 
 void CAI_Stalker::OnItemDrop(CInventoryItem* inventory_item, bool just_before_destroy)
 {
+	// Mirror NPCs have their planner suppressed - skip callbacks that touch it
+	if (xrr_is_mirror_npc(ID()))
+	{
+		CInventoryOwner::OnItemDrop(inventory_item, just_before_destroy);
+		return;
+	}
 	CObjectHandler::OnItemDrop(inventory_item, just_before_destroy);
 
 	m_item_actuality = false;

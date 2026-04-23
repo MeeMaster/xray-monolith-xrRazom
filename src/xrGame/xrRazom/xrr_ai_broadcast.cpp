@@ -61,7 +61,9 @@ enum AiFlagBit : u8
     // causing SelectAnimation to pick no_object_animation (idle gestures + weapon-on-back)
     // instead of weapon_animation (weapon-in-hand pose).
     FLAG_STRAPPED      = 0x20,
-    // 0x40, 0x80 reserved
+    // Host NPC is currently firing (active weapon IsWorking() == true)
+    FLAG_FIRING        = 0x40,
+    // 0x80 reserved
 };
 
 static u8 derive_velocity_tier(float v)
@@ -80,14 +82,20 @@ static u8 derive_flags_stalker(CAI_Stalker* s)
     // Peer needs this even for scripted NPCs so the torso animation selector picks
     // no_object_animation (weapon on back + idle gestures) vs weapon_animation.
     if (auto* w = smart_cast<CWeapon*>(s->inventory().ActiveItem()))
+    {
         if (w->strapped_mode())
             flags |= FLAG_STRAPPED;
+        // Firing bit: check IsWorking() on the active weapon.
+        // This runs even for scripted NPCs — a scripted NPC can still fire.
+        if (w->IsWorking())
+            flags |= FLAG_FIRING;
+    }
 
     // Script-driven poses (campfire sit, rest, scripted gestures) run as an animation
     // that overrides body_state() visually but leaves the underlying flag at whatever
     // the pose expects, often Crouch.  Peers can't replay the script anim, so shipping
     // the raw flags would make the mirror render a bare crouch-idle (= "squat").
-    // Return just the strapped bit → peer shows plain stand-idle, visually acceptable.
+    // Return just the strapped+firing bits → peer shows plain stand-idle, visually acceptable.
     if (s->bfScriptAnimation() || s->animation_movement_controlled())
         return flags;
 
@@ -147,6 +155,8 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
     u8    slot        = 0xFF;
     u8    vtier            = 0;
     u8    planner_state_cur = u8(-1);
+    u8    weapon_state_cur  = 0;   // CWeapon::EWeaponStates
+    u8    weapon_substate_cur = 0; // CWeapon::EWeaponSubStates (reload phases)
     pcstr cur_section      = "";  // weapon section for delta detection (stalkers only)
     if (is_stalker)
     {
@@ -157,6 +167,14 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
         // Derive current weapon section for weapon-change delta detection.
         PIItem aw = s->inventory().ActiveItem();
         cur_section = aw ? aw->object().cNameSect().c_str() : "";
+        // Weapon state — drives reload/show/hide animations (not planner-driven).
+        // Reload is a weapon state machine, not an ObjectHandler planner action.
+        CWeapon* w = smart_cast<CWeapon*>(aw);
+        if (w)
+        {
+            weapon_state_cur = static_cast<u8>(w->GetState() & 0xFF);
+            weapon_substate_cur = static_cast<u8>(w->GetReloadState() & 0xFF);
+        }
         // Planner action state — drives Layer 2 torso animations (draw, holster, aim, fire).
         // current_action_state_id() returns (current_action_id & 0xffff); eWorldOperatorDummy
         // (u32(-1) = 0xffffffff → & 0xffff = 0xffff → & 0xff = 0xff = u8(-1)) is treated as
@@ -301,11 +319,17 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
         mask |= AI_DEAD;
     if (is_stalker && (is_new || planner_state_cur != prev.planner_state))
         mask |= AI_PLANNER_STATE;
+    // Weapon state sync (reload, show, hide animations)
+    if (is_stalker && (is_new || weapon_state_cur != prev.weapon_state
+                     || weapon_substate_cur != prev.weapon_substate))
+        mask |= AI_WEAPON_STATE;
 
     // Full-state heartbeat (not just POS): recovers from (a) dropped initial
     // broadcasts — mirror might be unregistered when our first packet arrives,
     // RPC handler drops those at xrr_net_rpc.cpp:554-555; and (b) single-field
     // loss on idle NPCs that never trip per-field deltas.  ~35 B / idle NPC / 2 s.
+    // NOTE: AI_WEAPON_STATE is excluded from heartbeat - it has its own delta
+    // detection and resending it would cause reload animations to loop.
     if (mask == 0)
     {
         if (m_tick - prev.last_sent_tick < HEARTBEAT_TICKS)
@@ -340,6 +364,11 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
     }
     if (mask & AI_PLANNER_STATE)
         w.w_u8(planner_state_cur);
+    if (mask & AI_WEAPON_STATE)
+    {
+        w.w_u8(weapon_state_cur);
+        w.w_u8(weapon_substate_cur);
+    }
 
     // Update cache
     prev.pos          = live_pos;
@@ -353,6 +382,8 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
     prev.alive        = alive ? 1u : 0u;
     prev.last_sent_tick = m_tick;
     prev.planner_state = planner_state_cur;
+    prev.weapon_state = weapon_state_cur;
+    prev.weapon_substate = weapon_substate_cur;
 
     return mask;
 }

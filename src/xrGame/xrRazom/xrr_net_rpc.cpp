@@ -13,6 +13,8 @@
 #include "Inventory.h"
 #include "InventoryOwner.h"
 #include "Weapon.h"
+#include "xr_level_controller.h"
+#include "../xrServerEntities/inventory_space.h"
 #include "Level.h"
 #include <cstring>
 #include "../Include/xrRender/KinematicsAnimated.h"
@@ -587,6 +589,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
             float   health    { 0.f };
             u8      flags     { 0 }, slot { 0xFF }, vtier { 0 };
             u8      planner_state { u8(-1) };
+            u8      weapon_state { 0 }, weapon_substate { 0 };
 
             if (mask & AI_POS)   { pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32(); }
             if (mask & AI_YAW)   { body_yaw = rd.r_f32(); }
@@ -594,6 +597,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
             if (mask & AI_HEALTH){ health = rd.r_f32(); }
             if (mask & AI_FLAGS)         { flags = rd.r_u8(); slot = rd.r_u8(); vtier = rd.r_u8(); }
             if (mask & AI_PLANNER_STATE) { planner_state = rd.r_u8(); }
+            if (mask & AI_WEAPON_STATE)  { weapon_state = rd.r_u8(); weapon_substate = rd.r_u8(); }
 
             u16 client_id = mgr->mirror_client_id(host_id);
             if (client_id == u16(-1)) continue;
@@ -665,6 +669,31 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
                             w ? "yes" : "NULL", (int)can_strap,
                             (int)before, (int)after, (unsigned)slot);
                     }
+
+                    // FLAG_FIRING (0x40) edge detection — fire sync for mirror NPCs.
+                    // Rising edge: refill magazine and start firing.
+                    // Falling edge: stop firing.
+                    const u8 FLAG_FIRING = 0x40;
+                    u8 prev_flags = mgr->m_mirror_last_flags.count(client_id)
+                                    ? mgr->m_mirror_last_flags[client_id] : 0;
+                    bool was_firing = (prev_flags & FLAG_FIRING) != 0;
+                    bool now_firing = (flags & FLAG_FIRING) != 0;
+
+                    if (!was_firing && now_firing)
+                    {
+                        // Rising edge: start firing
+                        Msg("[xrRazom][fire] FIRE START mirror=%u host=%u", client_id, host_id);
+                        mgr->refill_mirror_weapon(st);
+                        st->inventory().Action(kWPN_FIRE, CMD_START);
+                    }
+                    else if (was_firing && !now_firing)
+                    {
+                        // Falling edge: stop firing
+                        Msg("[xrRazom][fire] FIRE STOP mirror=%u host=%u", client_id, host_id);
+                        st->inventory().Action(kWPN_FIRE, CMD_STOP);
+                    }
+
+                    mgr->m_mirror_last_flags[client_id] = flags;
                 }
             }
 
@@ -676,6 +705,29 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
             {
                 if (auto* st = smart_cast<CAI_Stalker*>(mon))
                     st->animation().set_mirror_planner_state(static_cast<u32>(planner_state));
+            }
+
+            // AI_WEAPON_STATE: drive weapon state machine (reload animations).
+            // The weapon's internal state machine drives reload/show/hide animations,
+            // which are NOT handled by the planner state. We call SwitchState()
+            // so the weapon's switch2_* handlers run and play sounds.
+            if ((mask & AI_WEAPON_STATE) && weapon_state != 0)
+            {
+                if (auto* st = smart_cast<CAI_Stalker*>(mon))
+                {
+                    CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem());
+                    if (w)
+                    {
+                        // Only sync non-idle states (reload, fire, etc.)
+                        // Idle is the default and doesn't need explicit sync
+                        if (weapon_state != CWeapon::eIdle)
+                        {
+                            // SwitchState() triggers OnStateSwitch() which plays sounds
+                            w->SwitchState(weapon_state);
+                            w->SetReloadState(weapon_substate);
+                        }
+                    }
+                }
             }
         }
         break;

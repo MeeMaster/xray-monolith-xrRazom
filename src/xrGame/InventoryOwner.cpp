@@ -27,6 +27,7 @@
 #include "CustomOutfit.h"
 #include "Bolt.h"
 #include "string_table.h"
+#include "xrRazom/xrr_engine_bridge.h"
 
 CInventoryOwner::CInventoryOwner()
 {
@@ -335,7 +336,12 @@ void CInventoryOwner::OnItemTake(CInventoryItem* inventory_item)
 {
 	CGameObject* object = smart_cast<CGameObject*>(this);
 	VERIFY(object);
-	object->callback(GameObject::eOnItemTake)(inventory_item->object().lua_game_object());
+
+	// Mirror NPCs should not fire Lua callbacks - they have no Lua state mgr
+	if (!xrr_is_mirror_npc(object->ID()))
+	{
+		object->callback(GameObject::eOnItemTake)(inventory_item->object().lua_game_object());
+	}
 
 	attach(inventory_item);
 
@@ -499,7 +505,12 @@ void CInventoryOwner::OnItemDrop(CInventoryItem* inventory_item, bool just_befor
 {
 	CGameObject* object = smart_cast<CGameObject*>(this);
 	VERIFY(object);
-	object->callback(GameObject::eOnItemDrop)(inventory_item->object().lua_game_object());
+
+	// Mirror NPCs should not fire Lua callbacks - they have no Lua state mgr
+	if (!xrr_is_mirror_npc(object->ID()))
+	{
+		object->callback(GameObject::eOnItemDrop)(inventory_item->object().lua_game_object());
+	}
 
 	detach(inventory_item);
 }
@@ -514,7 +525,11 @@ void CInventoryOwner::OnItemBelt(CInventoryItem* inventory_item, const SInvItemP
 #ifdef EXTENDED_ITEM_CALLBACKS
 	CGameObject* object = smart_cast<CGameObject*>(this);
 	VERIFY(object);
-	object->callback(GameObject::eItemToBelt)(inventory_item->object().lua_game_object());
+	// Mirror NPCs should not fire Lua callbacks - they have no Lua state mgr
+	if (!xrr_is_mirror_npc(object->ID()))
+	{
+		object->callback(GameObject::eItemToBelt)(inventory_item->object().lua_game_object());
+	}
 #endif
 	/* avo: end */
 }
@@ -525,7 +540,11 @@ void CInventoryOwner::OnItemRuck(CInventoryItem* inventory_item, const SInvItemP
 #ifdef EXTENDED_ITEM_CALLBACKS
 	CGameObject* object = smart_cast<CGameObject*>(this);
 	VERIFY(object);
-	object->callback(GameObject::eItemToRuck)(inventory_item->object().lua_game_object());
+	// Mirror NPCs should not fire Lua callbacks - they have no Lua state mgr
+	if (!xrr_is_mirror_npc(object->ID()))
+	{
+		object->callback(GameObject::eItemToRuck)(inventory_item->object().lua_game_object());
+	}
 #endif
 	/* avo: end */
 
@@ -538,7 +557,11 @@ void CInventoryOwner::OnItemSlot(CInventoryItem* inventory_item, const SInvItemP
 #ifdef EXTENDED_ITEM_CALLBACKS
 	CGameObject* object = smart_cast<CGameObject*>(this);
 	VERIFY(object);
-	object->callback(GameObject::eItemToSlot)(inventory_item->object().lua_game_object());
+	// Mirror NPCs should not fire Lua callbacks - they have no Lua state mgr
+	if (!xrr_is_mirror_npc(object->ID()))
+	{
+		object->callback(GameObject::eItemToSlot)(inventory_item->object().lua_game_object());
+	}
 #endif
 	/* avo: end */
 

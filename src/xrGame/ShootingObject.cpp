@@ -16,6 +16,7 @@
 #include "level.h"
 #include "level_bullet_manager.h"
 #include "game_cl_single.h"
+#include "xrRazom/xrr_engine_bridge.h"
 
 #define HIT_POWER_EPSILON 0.05f
 #define WALLMARK_SIZE 0.04f
@@ -438,6 +439,11 @@ void CShootingObject::RenderLight()
 
 bool CShootingObject::SendHitAllowed(CObject* pUser)
 {
+	// Mirror NPC bullets must not deal damage — only visual effects.
+	// This prevents double-damage when host NPC fires at an enemy.
+	if (pUser && xrr_is_mirror_npc(pUser->ID()))
+		return false;
+
 	if (Game().IsServerControlHits())
 		return OnServer();
 

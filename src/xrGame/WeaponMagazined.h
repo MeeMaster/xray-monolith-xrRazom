@@ -123,6 +123,9 @@ public:
 	bool IsAmmoAvailable();
 	virtual void UnloadMagazine(bool spawn_ammo = true);
 
+	// Refill magazine for mirror NPC sync (xrRazom) - visual only, no ammo consumption
+	void RefillMagazineForMirror();
+
 	virtual bool GetBriefInfo(II_BriefInfo& info);
 
 public:

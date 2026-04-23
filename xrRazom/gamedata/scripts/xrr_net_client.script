@@ -358,22 +358,7 @@ end
 -- weapon_animation path instead.  These are visual-only — the mirror has no
 -- AI, so the weapon is never fired.
 --
--- Slot enum (src/xrServerEntities/inventory_space.h):
---   0 = NO_ACTIVE_SLOT   (nothing equipped)
---   1 = KNIFE_SLOT
---   2 = INV_SLOT_2       (pistol)
---   3 = INV_SLOT_3       (primary rifle)
---   4 = GRENADE_SLOT
---   5 = BINOCULAR_SLOT   (+ outfit, pda, torch, …, none held in hand)
-local DUMMY_WEAPON_BY_SLOT = {
-    [1] = "wpn_knife",       -- KNIFE_SLOT
-    [2] = "wpn_pm",          -- INV_SLOT_2  (pistol)
-    [3] = "wpn_ak74u",       -- INV_SLOT_3  (primary rifle)
-    [4] = "grenade_f1",      -- GRENADE_SLOT
-    [5] = "wpn_binoc",       -- BINOCULAR_SLOT
-}
-
--- Per-mirror weapon-attach state: client_id → { slot, item_id }
+-- Per-mirror weapon-attach state: client_id → { slot, item_id, section }
 local mirror_weapons = {}
 
 local function _release_mirror_weapon(client_id)
@@ -388,25 +373,27 @@ ensure_mirror_weapon = function(obj, slot, section)
     local client_id = obj:id()
     local cur = mirror_weapons[client_id]
 
-    -- slot 0 = NO_ACTIVE_SLOT, or an unmapped/unholdable slot → drop the dummy
-    if not slot or slot == 0 or not DUMMY_WEAPON_BY_SLOT[slot] then
-        _release_mirror_weapon(client_id)
+    -- slot 0 = NO_ACTIVE_SLOT → keep the dummy cached but deactivate the slot.
+    -- This prevents the delete-then-spawn cycle that can corrupt inventory
+    -- when the host NPC unequips and re-equips rapidly.
+    if not slot or slot == 0 then
+        -- Deactivate the slot so the weapon is not in hand
+        pcall(function() obj:activate_slot(0) end)
         return
     end
 
-    -- If section is nil/empty, fall back to DUMMY_WEAPON_BY_SLOT
-    local use_section = section
-    if not use_section or use_section == "" then
-        use_section = DUMMY_WEAPON_BY_SLOT[slot]
+    -- No weapon section provided → nothing to spawn
+    if not section or section == "" then
+        return
     end
 
     -- Same slot AND same section → nothing to do
-    if cur and cur.slot == slot and cur.section == use_section then return end
+    if cur and cur.slot == slot and cur.section == section then return end
 
     -- Slot or section changed → release old dummy, spawn new one
     _release_mirror_weapon(client_id)
 
-    local spawn_section = use_section
+    local spawn_section = section
     local ok, se = pcall(function()
         return alife():create(spawn_section,
             obj:position(), obj:level_vertex_id(), obj:game_vertex_id(),

@@ -293,15 +293,14 @@ Build order — each phase shippable and testable before moving on.
 - Idle animation tick on mirrors: `animation().update()` called every frame in the mirror block (§11.2 fix).
 - `strapped_mode` respected on mirrors: `weapon_bones()` trusts RPC-set value (§11.3 fix).
 - **Animation Layer 2 (planner-driven torso animations)** — draw, holster, aim, fire, queue-wait animations now replicate. New `AI_PLANNER_STATE = 0x0080` mask bit; host broadcasts `current_action_state_id()` as `u8` on every transition; peer stores in `CStalkerAnimationManager::m_mirror_planner_state`; `unknown_object_animation()` reads via `mirror_planner_state()` accessor. Verified live: draw animation plays on peer mirror within ~33 ms of host planner entering `eWorldOperatorUnstrapping`. Commits: `d4961a5c`, `21c03721`.
+- **Animation Layer 3 (idle-misc script animations)** — scratch head, check watch, stretch, campfire gestures now replicate. Uses existing `ALIFE_NPC_SCRIPT_ANIM = 0x1E` message with `flags = 0xFF` sentinel for clear. Host intercepts `CScriptGameObject::clear_animations()` and broadcasts clear events. Peer RPC handler applies `clear_script_animations()` on mirror NPCs. Verified live: Fanatic idle gestures sync correctly; clear event stops looping animation on peer when host NPC enters DANGER state. Commits: Layer 3 implementation (2026-04-23).
 
 ### Not working / partial
-- **Layer 3 (idle-misc script animations)** — scratch head, check watch, stretch, campfire, scripted gestures don't replay on mirrors. Idle NPCs look static between planner state transitions. See §13.3 and §13.5 Step 3.
 - **Torso roll** (`o_torso.roll`) — not synced; visual impact negligible. Vanilla `net_Export` includes it.
 
 ### Deferred / known limitations
 - No `DAMAGE_EVENT` / `WEAPON_FIRED` typed events yet (Phase F in §8 roadmap).
 - Monster mirrors not yet audited for the same `m_update_rotation_on_frame` pitfall (see §11.1). Monsters may keep the CCustomMonster default of `true`, in which case no fix is needed — verify before moving on.
-- `AI_ANIM` (0x0040, MotionID replication) removed. MotionID is engine-instance-local; semantic-key approach (stable tuple indices) used instead for Layer 2. Layer 3 will use Lua `play_cycle` name interning — see §13.5.
 
 ---
 
@@ -336,6 +335,35 @@ Location: [ai_stalker.cpp:1102-1113](../src/xrGame/ai/stalker/ai_stalker.cpp#L11
 **Fix.** Short-circuit the write for mirrors: read `weapon->strapped_mode()` directly (trust the RPC-set value) and skip both `strapped_mode(false)` and `strapped_mode(true)` writes when `xrr_is_mirror_npc(planner().m_object->ID())` is true. See [object_handler.cpp:166-201](../src/xrGame/object_handler.cpp#L166-L201).
 
 **Generalization.** This is one instance of a broader class of bugs: engine subsystems that key off planner state or other host-only state machines and "correct" the mirror's visible state every frame. Every such site needs a `!xrr_is_mirror_npc(...)` guard. See feedback memory `feedback_local_remote_danger` — same shape of bug, different trigger.
+
+---
+
+### 11.4 Layer 3 Implementation — Script Animation Sync (SHIPPED 2026-04-23)
+
+**Symptom.** When host NPC (e.g. Fanatic) enters DANGER state, Lua scheme `xr_idle` deactivates and calls `npc:clear_animations()` on the host. This clears the looping idle gesture. On the peer mirror, the last-sent `play_cycle` animation keeps looping because the "clear" event was never broadcast. Result: peer sees weapon appear in hand (Layer 2 works) but body keeps playing idle scratch/stretch until the next animation event arrives.
+
+**Root cause.** The call chain `npc:clear_animations()` → `CScriptGameObject::clear_animations()` → `stalker->animation().clear_script_animations()` was not intercepted anywhere. No broadcast to peers.
+
+**Fix.** Extended existing `ALIFE_NPC_SCRIPT_ANIM = 0x1E` message with `flags = 0xFF` sentinel meaning "clear all script animations". Wire format:
+```
+u32 host_id
+u8  flags       // 0x00 = play_cycle, 0x01 = add_anim, 0xFF = clear_all
+u8  name_len    // 0 when flags=0xFF
+// char name[name_len] omitted when name_len=0
+```
+
+**Implementation:**
+1. `xrr_net_manager.h` — added `send_npc_script_anim_clear(u32 host_id)` declaration.
+2. `xrr_net_manager_send.cpp` — added implementation that sends `flags=0xFF`, `name_len=0`.
+3. `script_game_object3.cpp` — intercepted `CScriptGameObject::clear_animations()`; after clearing, broadcasts to peers via `send_npc_script_anim_clear()` for host-owned non-mirror NPCs.
+4. `xrr_net_rpc.cpp` — extended `ALIFE_NPC_SCRIPT_ANIM` handler to check for `flags==0xFF` sentinel and call `clear_script_animations()` on the mirror.
+
+**Interception guard safety:**
+- `stalker` is non-null (existing check returns early if not a stalker)
+- `nm->is_host()` — only emit on the host
+- `!xrr_is_mirror_npc(stalker->ID())` — never re-emit for a mirror receiving our own events
+
+Mirrors do not call Lua schemes, so `clear_animations()` is never called for them on the host. The guard is purely defensive.
 
 ---
 
@@ -491,23 +519,20 @@ For Layer 3 (script animations), the trigger is already a string name on the Lua
 | Strapped (weapon on back) | Continuous (bool sticks until next transition) | State snapshot + do-not-clobber guard in `weapon_bones` | Shipped |
 | Health | Continuous | State snapshot | Shipped |
 | Alive / dead | Edge (one shot, irreversible) | Explicit `AI_DEAD` / `ENTITY_RELEASED` | Shipped |
-| **Planner action state** (unstrap, aim, fire) | Edge, triggers Layer 2 torso anim | **Command replication** — new signal | **v2 target** |
-| **Script `play_cycle` calls** | Edge, triggers Layer 3 anim | **Command replication** — new signal | **v2 target** |
+| **Planner action state** (unstrap, aim, fire) | Edge, triggers Layer 2 torso anim | **Command replication** — new signal | **Shipped** |
+| **Script `play_cycle` calls** | Edge, triggers Layer 3 anim | **Command replication** — `ALIFE_NPC_SCRIPT_ANIM` message | **Shipped** |
+| **Script `clear_animations` call** | Edge, clears Layer 3 queue | **Command replication** — `flags=0xFF` sentinel | **Shipped** |
 | Per-shot muzzle/tracer | Edge, one-shot visual | Command replication (`WEAPON_FIRED` event) | Phase F |
 
-### 13.5 Concrete v2 Plan
+### 13.5 Implementation Status — All Three Layers Shipped
 
-**Precondition.** Confirm Layer-2 hypothesis with a one-line trace before cutting code: add `planner().current_action_state_id()` to the existing Fanatic trace in `xrr_ai_broadcast.cpp::derive_flags_stalker()`. If it flips to `eWorldOperatorUnstrapping` when the host draws the weapon, the theory is proven.
+**Layer 1 (base pose)** — Shipped. State-snapshot sync via `body_state_flags + active_slot + velocity_tier` → `derive_state_from_flags` in `xrr_net_client.script`.
 
-**Step 1 — Expose a `force_torso_motion(body_state, slot, category, variant)` override on `CStalkerAnimationManager`.** Called from the mirror update path, it bypasses `assign_torso_animation` and plays the named motion directly. Clears itself when the animation ends or a fresh override is issued. Host-side code continues to use the normal selector.
+**Layer 2 (planner-driven torso animations)** — Shipped (2026-04-23). Implemented via `AI_PLANNER_STATE = 0x0080` mask bit broadcasting `current_action_state_id()`. Peer stores in `m_mirror_planner_state` and `unknown_object_animation()` reads via accessor. Verified: draw/holster/aim/fire animations replicate correctly.
 
-**Step 2 — Sync Layer 2 (planner-driven).** Broadcast `planner().current_action_state_id()` as a new `u8` field under a new mask bit (`AI_PLANNER_STATE`) — piggybacked on the existing bulk packet, edge-triggered. Peer maps the state id through a small switch (same cases as `assign_torso_animation`, ~8 entries) to `(body_state, slot, category, variant)` indices and calls `force_torso_motion(...)`. No engine patch beyond the new getter.
+**Layer 3 (script-queue animations)** — Shipped (2026-04-23). Implemented via existing `ALIFE_NPC_SCRIPT_ANIM = 0x1E` message with `flags` field extended to support `0xFF` sentinel for "clear all". Host intercepts `play_cycle` / `add_animation` Lua bindings and `clear_animations()` C++ call. Peer replays commands on mirror NPCs. Verified: idle gestures (scratch, check watch, stretch) sync correctly; clear event stops looping animation when host NPC state changes.
 
-**Step 3 — Sync Layer 3 (script-queue).** Intercept the Lua binding for `play_cycle` / `add_animation` on `game_object` — in the binding trampoline, check if the NPC is host-owned; if yes, emit `AI_SCRIPT_ANIM` with the dictionary-interned animation name and the cycle/one-shot flag. Peer receives, resolves the name against its local dictionary, and calls the same API on the mirror. The host's scheme runs normally on the host; the peer just replays the resulting commands.
-
-**Step 4 — Validate and tune.** Live-test in scenarios that exercise each layer: Cordon rookie fire (Layer 2 unstrap/strap + aim/fire), campfire idle (Layer 3), sleeping NPC (Layer 3 scripted), patrol route (Layer 1+2 in motion).
-
-**Explicit non-goal for v2.** Do NOT replicate MotionID directly, do NOT run the action planner on peers, do NOT wake `Remote()` mirrors. All three have been tried or analysed and rejected.
+**Explicit non-goal.** Do NOT replicate MotionID directly, do NOT run the action planner on peers, do NOT wake `Remote()` mirrors. All three have been tried or analysed and rejected.
 
 ### 13.6 Why the Host-Side Animation Catches Up "After a Delay"
 
