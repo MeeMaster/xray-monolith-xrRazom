@@ -40,6 +40,8 @@
 #include "Inventory.h"
 #include "InventoryOwner.h"
 #include "CharacterPhysicsSupport.h"
+#include "xrRazom/xrr_net_manager.h"
+#include "xrRazom/xrr_engine_bridge.h"
 
 #ifdef PROJECTOR_NEW
 #include "searchlight.h"
@@ -152,7 +154,16 @@ void CScriptGameObject::play_cycle(LPCSTR anim, bool mix_in)
 	if (sa)
 	{
 		MotionID m = sa->ID_Cycle(anim);
-		if (m) sa->PlayCycle(m, (BOOL)mix_in);
+		if (m)
+		{
+			sa->PlayCycle(m, (BOOL)mix_in);
+			// Layer 3: replicate to peer mirrors for host-owned stalkers.
+			if (XrrNetManager* nm = XrrNetManager::get())
+				if (nm->is_host())
+					if (CAI_Stalker* st = smart_cast<CAI_Stalker*>(&object()))
+						if (!xrr_is_mirror_npc(st->ID()))
+							nm->send_npc_script_anim(st->ID(), anim, mix_in ? 0x02u : 0x00u);
+		}
 		else
 		{
 			ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError, "CGameObject : has not cycle %s",

@@ -13,6 +13,8 @@
 #include "game_object_space.h"
 #include "script_callback_ex.h"
 #include "ai_space.h"
+#include "xrRazom/xrr_net_manager.h"
+#include "xrRazom/xrr_engine_bridge.h"
 
 void CStalkerAnimationManager::script_play_callback(CBlend* blend)
 {
@@ -71,6 +73,11 @@ void CStalkerAnimationManager::add_script_animation(LPCSTR animation, bool hand_
 	transform.setXYZ(rotation);
 	transform.c = position;
 	m_script_animations.push_back(CStalkerAnimationScript(motion, hand_usage, true, &transform, local_animation));
+	// Transform not sent — peer mirrors lack world-position context; plain add_anim suffices.
+	if (XrrNetManager* nm = XrrNetManager::get())
+		if (nm->is_host())
+			if (!xrr_is_mirror_npc(object().ID()))
+				nm->send_npc_script_anim(object().ID(), animation, 0x01u | (hand_usage ? 0x02u : 0u));
 }
 
 void CStalkerAnimationManager::add_script_animation(LPCSTR animation, bool hand_usage, bool use_movement_controller)
@@ -84,6 +91,15 @@ void CStalkerAnimationManager::add_script_animation(LPCSTR animation, bool hand_
 	}
 
 	m_script_animations.push_back(CStalkerAnimationScript(motion, hand_usage, use_movement_controller));
+	if (XrrNetManager* nm = XrrNetManager::get())
+		if (nm->is_host())
+			if (!xrr_is_mirror_npc(object().ID()))
+			{
+				const u8 flags = 0x01u
+				               | (hand_usage              ? 0x02u : 0u)
+				               | (use_movement_controller ? 0x04u : 0u);
+				nm->send_npc_script_anim(object().ID(), animation, flags);
+			}
 }
 
 const CStalkerAnimationScript& CStalkerAnimationManager::assign_script_animation()

@@ -20,6 +20,10 @@ struct XrrWriter
         const auto* b = reinterpret_cast<const u8*>(s);
         buf.insert(buf.end(), b, b + len);
     }
+    void w_raw (const void* data, u8 len) {
+        const auto* b = reinterpret_cast<const u8*>(data);
+        buf.insert(buf.end(), b, b + len);
+    }
 };
 
 struct XrrStrView { const char* ptr; u16 len; };
@@ -44,6 +48,11 @@ struct XrrReader
         XrrStrView sv{ reinterpret_cast<const char*>(p), len };
         p += len;
         return sv;
+    }
+    void r_raw(void* dst, u8 len) {
+        if (!ok || p + len > end) { ok = false; return; }
+        memcpy(dst, p, len);
+        p += len;
     }
     bool good() const { return ok && p <= end; }
 };

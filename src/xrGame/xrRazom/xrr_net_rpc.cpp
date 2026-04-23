@@ -642,6 +642,68 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         }
         break;
     }
+    case XrrMsgType::ALIFE_NPC_SCRIPT_ANIM:
+    {
+        XrrNetManager* mgr = XrrNetManager::get();
+        if (!mgr || !g_pGameLevel) break;
+
+        u32 host_id  = rd.r_u32();
+        u8  flags    = rd.r_u8();
+        u8  name_len = rd.r_u8();
+
+        char anim_name[256] = {};
+        if (name_len > 0) rd.r_raw(anim_name, name_len);
+
+        u16 client_id = mgr->mirror_client_id(host_id);
+        if (client_id == u16(-1)) break;
+
+        CObject* obj = Level().Objects.net_Find(client_id);
+        if (!obj) break;
+
+        CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
+        if (!st || !st->g_Alive()) break;
+
+        auto* io = smart_cast<CInventoryOwner*>(st);
+        const char* npc_name = io ? io->Name() : "";
+        const bool trace = npc_name && std::strstr(npc_name, "Fanatic");
+
+        // Handle clear sentinel (flags = 0xFF)
+        if (flags == 0xFFu)
+        {
+            st->animation().clear_script_animations();
+            if (trace)
+                Msg("[xrRazom][AI-trace][PEER SCRIPT_ANIM clear %s id=%u]", npc_name, client_id);
+            break;
+        }
+
+        const bool is_add_anim       = (flags & 0x01) != 0;
+        const bool mix_in_or_hand    = (flags & 0x02) != 0;
+        const bool use_movement_ctrl = (flags & 0x04) != 0;
+
+        if (is_add_anim)
+        {
+            st->animation().add_script_animation(anim_name, mix_in_or_hand, use_movement_ctrl);
+            if (trace)
+                Msg("[xrRazom][AI-trace][PEER SCRIPT_ANIM add %s id=%u] anim=%s hand=%d move_ctrl=%d",
+                    npc_name, client_id, anim_name, (int)mix_in_or_hand, (int)use_movement_ctrl);
+        }
+        else
+        {
+            IKinematicsAnimated* sa = smart_cast<IKinematicsAnimated*>(st->Visual());
+            if (sa)
+            {
+                MotionID m = sa->ID_Cycle_Safe(anim_name);
+                if (m)
+                {
+                    sa->PlayCycle(m, (BOOL)mix_in_or_hand);
+                    if (trace)
+                        Msg("[xrRazom][AI-trace][PEER SCRIPT_ANIM play_cycle %s id=%u] anim=%s mix=%d",
+                            npc_name, client_id, anim_name, (int)mix_in_or_hand);
+                }
+            }
+        }
+        break;
+    }
     case XrrMsgType::CLIENT_READY:
     {
         u64        snetid  = rd.r_u64();

@@ -55,6 +55,8 @@
 
 #include "Torch.h"
 #include "Flashlight.h"
+#include "xrRazom/xrr_net_manager.h"
+#include "xrRazom/xrr_engine_bridge.h"
 
 namespace MemorySpace
 {
@@ -461,6 +463,12 @@ void CScriptGameObject::clear_animations()
 		return;
 	}
 	stalker->animation().clear_script_animations();
+
+	// Layer 3: broadcast clear to peer mirrors for host-owned stalkers.
+	if (XrrNetManager* nm = XrrNetManager::get())
+		if (nm->is_host())
+			if (!xrr_is_mirror_npc(stalker->ID()))
+				nm->send_npc_script_anim_clear(stalker->ID());
 }
 
 int CScriptGameObject::animation_count() const

@@ -122,6 +122,10 @@ public:
     void update(lua_State* L);
     void tick();  // Lua-callable: uses m_L cached from last update() call
 
+    // Layer 3: replicate NPC play_cycle / add_animation to peer mirrors.
+    void send_npc_script_anim(u32 host_id, LPCSTR anim, u8 flags);
+    void send_npc_script_anim_clear(u32 host_id);
+
     // Called by XrrAiBroadcast to fan out the state-stream packet unreliably.
     void send_rpc_all_unreliable(XrrMsgType type, const xr_vector<u8>& payload);
 
