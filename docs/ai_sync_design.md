@@ -2,13 +2,17 @@
 
 > **Purpose.** Design spec for propagating host-owned NPC state (stalkers + monsters) to peers at per-frame rates, so peers actually see hostile and neutral NPCs move/aim/shoot — not just PDA dots. Companion to [docs/stogether_sync_reference.md](stogether_sync_reference.md). That doc describes what STogether does and doesn't do. This doc is what we do differently.
 >
-> **TL;DR.**
+> **TL;DR. (Updated 2026-04-24 — all NPC sync shipped)**
 >
 > - NPCs stay host-authoritative (single owner, no dual-sim). Peers get a replicated mirror.
 > - Reuse the engine's existing `CAI_Stalker::net_Export` / `CBaseMonster::net_Export` field set and `net_update` deque — they already pack exactly what we need.
-> - Stream via a new `XrrMsgType::ALIFE_NPC_STATE_BULK`: one unreliable packet per level per tick, delta-masked entries for every alive online NPC on the host's level.
-> - Target **30 Hz**, batched, with client-side interpolation smoothing to render rate. Degrade to 20 Hz if NPC count × peer count exceeds the budget.
-> - Animation v1: derive from body_state_flags + active weapon slot + velocity (same shape as vanilla `actor_mp_state`). Animation v2 (exact MotionID replication) is deferred — only revisit if v1 is visibly desynced.
+> - Stream via `XrrMsgType::ALIFE_NPC_STATE_BULK (0x1D)`: one unreliable packet per level per tick, delta-masked entries for every alive online NPC on the host's level.
+> - **30 Hz** base, degrades to 20/15 Hz under load. Heartbeat every ~2 s for packet-loss recovery.
+> - **Animation v1** ✅ shipped — base pose from `body_state_flags + slot + velocity_tier`.
+> - **Animation v2** ✅ shipped — Layer 2: `AI_PLANNER_STATE (0x0080)` replicates planner action state; Layer 3: `ALIFE_NPC_SCRIPT_ANIM (0x1E)` replicates `play_cycle`/`add_animation` commands. MotionID replication was considered and rejected (engine-instance-local, not portable).
+> - **Weapon fire/reload** ✅ shipped — `FLAG_FIRING (0x40)` in flags byte + `AI_WEAPON_STATE (0x0100)`.
+> - **Inventory + visual sync** ✅ shipped — `ALIFE_NPC_INVENTORY (0x20)`, `ALIFE_NPC_WEAPON_CHANGE (0x1F)`.
+> - **Next:** grenade throw sync + monster attack sync (`docs/impl_grenade_mutant_sync.md`), then player actor sync (`docs/player_sync_plan.md`).
 
 ---
 

@@ -7,78 +7,51 @@ categorised by severity, and proposes concrete improvement options for each.
 
 ---
 
-## 0. AI Sync — Animation Layer 3 Not Replicated (Medium, 2026-04-23)
+## 0. NPC AI Sync — All Layers Shipped ✅ (2026-04-24)
 
-**Three-layer animation architecture** — the host drives NPC torso animations from three independent layers. Layers 1 and 2 are now shipped; Layer 3 remains.
+**Three-layer animation architecture** — all layers shipped.
 
-- **Layer 1** ✅ — base pose loop (stand/walk/run/crouch) selected from `body_state`, `mental_state`, `movement_type`, `slot`, `strapped`. Shipped via `AI_FLAGS` + `force_sync_anim_state()` + `animation().update()`.
-- **Layer 2** ✅ — planner-driven torso animations (draw, holster, aim, fire). Shipped 2026-04-23 via `AI_PLANNER_STATE = 0x0080` mask bit. `CStalkerAnimationManager::mirror_planner_state()` feeds the network-received state into `unknown_object_animation()` instead of the real planner. Verified: draw animation plays on peer within ~33 ms of host transition. Commits: `d4961a5c`, `21c03721`.
-- **Layer 3** ❌ — script-queue animations (scratch head, check watch, stretch, campfire sit, scripted gestures). Pushed into `m_script_animations` by Lua schemes (`xr_idle`, `xr_meet`, smart_terrain) calling `npc:play_cycle(...)`. Schemes don't run on mirror NPCs → deque stays empty → **idle mirrors look static between planner state transitions**.
+- **Layer 1** ✅ — base pose loop via `AI_FLAGS` + `force_sync_anim_state()` + `animation().update()`. Commits: `f47e6f3e`, `d4961a5c`.
+- **Layer 2** ✅ — planner-driven animations (draw, holster, aim) via `AI_PLANNER_STATE = 0x0080`. `mirror_planner_state()` feeds received state into `unknown_object_animation()`. Commits: `d4961a5c`, `21c03721`.
+- **Layer 3** ✅ — script-queue animations (`play_cycle`, `add_animation`, `clear_animations`) via `ALIFE_NPC_SCRIPT_ANIM (0x1E)`. Hooks on host side in `script_game_object2/3.cpp` and `stalker_animation_script.cpp`; dispatched to mirror's `add_script_animation()` / `clear_script_animations()`. Commit: `6dc0ad27`.
+- **Weapon fire** ✅ — `FLAG_FIRING = 0x40` in flags byte; edge-detected on peer to call `inventory().Action(kWPN_FIRE, CMD_START/STOP)` directly. Damage gated: mirror bullets visual-only. `RefillMagazineForMirror()` prevents ammo depletion. Commit: `c4bc33ff`.
+- **Reload animations** ✅ — `AI_WEAPON_STATE = 0x0100` carries `EWeaponStates` + `EWeaponSubStates`. Excluded from heartbeat to prevent re-triggering. Commit: `c4bc33ff`.
+- **Inventory + visual sync** ✅ — `ALIFE_NPC_INVENTORY (0x20)` full inventory on join; `visual_name`/`character_name` in bulk; `ALIFE_NPC_WEAPON_CHANGE (0x1F)` for runtime weapon switches. Commits: `efdc42e6`, `2c5de77f`.
 
-**Why state-snapshot sync cannot fix Layer 3:**
-Layer 3 is edge-triggered by Lua schemes intentionally disabled on mirrors. The trigger (scheme deciding to push an animation) is the information we need — sampling after the fact loses it. Solution is **command replication**: intercept `play_cycle` calls on the host for host-owned NPCs and broadcast the animation name.
-
-**MotionID is not portable** — `MotionID.val` is an index into a specific `IKinematicsAnimated` instance's runtime table; applying a host's MotionID to the peer's separately-loaded skeleton crashes with `_Xrange`. Layer 3 uses animation name strings (interned to `u16` index) instead.
-
-**Remaining fix (Layer 3):**
-See [`ai_sync_design.md §13.5 Step 3`](ai_sync_design.md): hook the Lua binding for `play_cycle` / `add_animation` on host-owned NPCs; broadcast dictionary-interned animation name via new `AI_SCRIPT_ANIM` mask bit; peer calls the same API on the mirror.
-
-**Shipped mitigations (2026-04-23):**
-
-- Idle animation freeze: `animation().update()` now called every frame in the mirror block after `force_sync_anim_state()` ([ai_stalker.cpp](../src/xrGame/ai/stalker/ai_stalker.cpp)). Commit `d4961a5c`.
-- `weapon_bones()` strapped_mode overwrite: short-circuited for mirrors via `xrr_is_mirror_npc`; trusts RPC-set value ([object_handler.cpp](../src/xrGame/object_handler.cpp)). Commit `d4961a5c`.
+**Remaining NPC sync work:** Grenade throw sync + monster attack sync — see `docs/impl_grenade_mutant_sync.md`.
 
 ---
 
-## 1. String-Eval RPC (Critical / Architectural)
+## 1. Legacy String-Eval RPC Calls (Medium / Ongoing Migration)
 
 **What it is:**
-All cross-machine function calls use `GameManager:OnICustomScriptAction(module, func, args_string, ...)`.
-The DLL constructs `module.func(loadstring("return " .. args_string)())` and executes it on the
-remote machine. Arguments are serialised to a Lua source string by `serialize_table_simple`.
+The old STogether DLL provided `GameManager:OnICustomScriptAction(module, func, args_string, ...)` which executes `module.func(loadstring("return " .. args_string)())` on the remote machine. xrRazom replaced this DLL with the open-source `XrrNetManager` (typed binary protocol over GNS), but some Lua scripts may still have legacy calls that were not yet migrated to typed messages.
 
-**Problems:**
-- Any string value in `args_string` that contains Lua syntax can execute arbitrary code on the
-  receiving machine. There is no input validation layer.
-- Debugging is extremely difficult: stack traces reference dynamically compiled strings, not
-  source lines.
-- The serialisation round-trip is fragile: `serialize_table_simple` produces table constructors
-  that must be valid Lua literals. Non-string keys, nested userdata, and cyclical references
-  all silently produce broken payloads.
-- Module and function names are plain strings with no validation — a typo silently does nothing.
+**Current status:** Most paths now use typed `XrrMsgType` messages (0x00–0x20). Remaining `OnICustomScriptAction` calls (if any) are in Lua-side script patches not yet promoted from `_patches/`.
 
-**Current mitigation:** None. The design is inherited from STogether and cannot be changed
-without a new DLL.
+**Risks of remaining calls:**
 
-**Future fix options:**
-- Replace the DLL with one that accepts structured binary messages (e.g. MessagePack or a custom
-  TLV format). The Lua side would build a typed message table; the DLL would deserialise and
-  dispatch to a registered handler table — no `loadstring`.
-- Short term: add a wrapper that validates module and function names against a whitelist before
-  calling `OnICustomScriptAction`, to at least fail loudly on bad calls.
+- No input validation — any Lua syntax in `args_string` can execute arbitrary code on receiver.
+- `serialize_table_simple` silently produces broken payloads for non-string keys / nested userdata.
+
+**Fix:** Continue migrating remaining Lua RPC calls to typed messages during the Phase 5.6 pass.
 
 ---
 
-## 2. DLL is a Black Box (Critical / Long-term Risk)
+## 2. Reconnect Identity (High)
 
 **What it is:**
-The networking layer is a compiled, closed-source C++ DLL. xrRazom depends on it entirely for
-host/client detection, Steam P2P transport, ID translation, entity spawn routing, and more.
+`m_lan_id` is persisted to `$app_data_root$/xrrazom_lan_id.bin` so peer identity survives process restart. However, reconnecting within the same host session re-runs full sync from scratch — no reconnect detection.
 
 **Problems:**
-- No source → no bug fixes, no feature additions, no port to non-Steam platforms.
-- Steam dependency: the mod cannot run on GOG or standalone builds.
-- The DLL's internal ID-translation tables can desync if the host and client have different
-  mod configurations (missing sections → crash/hang with no useful error).
-- If Valve changes GameNetworkingSockets' API the DLL silently breaks.
-- Binary is Windows x86 only — no Linux/Proton path without a compatibility shim.
 
-**Future fix options:**
-- Write a replacement DLL (C++ or Rust with FFI) that implements the same Lua API surface
-  (documented in `architecture.md`). The DLL API contract is now fully documented from the
-  reverse-engineering effort.
-- Use a pure-Lua networking layer for non-critical channels (e.g. LuaSocket for a local relay)
-  for development/testing without Steam.
+- Host has no way to distinguish a returning peer from a brand-new peer with the same LAN ID.
+- All join-time sync (tasks, map spots, entity mirrors) fires again on reconnect.
+- NPC mirrors from the first join are not cleaned up before re-creation.
+
+**Current mitigation:** Deferred — STogether has the same problem (workaround: `disconnect_save.scop` requiring server restart). Acceptable until level-load flow is fully stable.
+
+**Fix:** On `dispatch_hello_from_peer`, check `m_players` for existing entry with same `m_lan_id`. If found, treat as reconnect: skip `SHOW_START`, send `LOAD_LEVEL` directly to the peer's last known level, skip full re-sync if a peer save file exists.
 
 ---
 

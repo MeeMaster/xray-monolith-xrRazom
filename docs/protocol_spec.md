@@ -89,6 +89,17 @@ human-readable error.
 | `0x13` | `LOAD_LEVEL` | host → client | `level_name(str)`, `lvid(u32)`, `gvid(u32)`, `x(f32)`, `y(f32)`, `z(f32)` |
 | `0x14` | `CLIENT_READY` | client → host | `snetid(u64)`, `visual(str)`, `faction(str)`, `x(f32)`, `y(f32)`, `z(f32)` |
 | `0x15` | `SHOW_START` | host → client | `level_name(str)`, `lvid(u32)`, `gvid(u32)`, `x(f32)`, `y(f32)`, `z(f32)` |
+| `0x16` | `JOIN_ENTITIES_BULK` | host → joining client | `count(u16)`, then `count` × `[server_id(u32), items_data(str)]` — loot state of inv-boxes / corpses host already opened |
+| `0x17` | `JOIN_ACTOR_PSTOR` | host → joining client | Full actor pstor: typed key-value pairs (bool/number/string/table, depth 3, strip list applied) |
+| `0x18` | `JOIN_INFO_PORTIONS` | host → joining client | `count(u16)`, then `count` × `info_id(str)` — host's ALife info-portion registry |
+| `0x19` | `ALIFE_ONLINE_BULK` | host → joining client | Per-entity: `host_id(u32)`, `section(str)`, `x/y/z(f32)`, `gvid(u16)`, `lvid(u32)`, `alive(u8)`, `weapon_section(str)`, `active_slot(u8)`, `visual_name(str)`, `character_name(str)`. Sentinel `host_id=0xFFFFFFFF` terminates. |
+| `0x1A` | `ALIFE_ENTITY_ONLINE` | host → all peers | Same fields as `0x19` entry — single entity went online at runtime |
+| `0x1B` | `ENTITY_RELEASED` | host → all peers | `host_id(u32)` |
+| `0x1C` | `PEER_NPC_KILLED` | peer → host | `host_id(u32)` |
+| `0x1D` | `ALIFE_NPC_STATE_BULK` | host → all peers (unreliable) | `server_tick(u32)`, `count(u16)`, then per-entry: `host_id(u32)`, `mask(u16)`, masked fields. See `ai_sync_design.md §5` for full encoding. |
+| `0x1E` | `ALIFE_NPC_SCRIPT_ANIM` | host → all peers | `host_id(u32)`, `flags(u8)`. If `flags != 0xFF`: `anim_name(str)`. Flags: bit0=add_animation, bit1=hand, bit2=use_movement_ctrl. `0xFF` = clear all. |
+| `0x1F` | `ALIFE_NPC_WEAPON_CHANGE` | host → all peers | `host_id(u32)`, `section(str)`, `slot(u8)` |
+| `0x20` | `ALIFE_NPC_INVENTORY` | host → targeted peer | `host_id(u32)`, `client_id(u16)`, `items_data(str)` (`"section:count:cond,..."`) |
 
 **Note:** `SCRIPT_ACTION` (open string-eval dispatch) is intentionally absent from this
 protocol. It will not be added. See Migration note below.
@@ -103,9 +114,7 @@ protocol. It will not be added. See Migration note below.
 | `1` | door |
 | `2` | button |
 
-Confirmed complete. RE session 2026-04-17 grepped STogether's Lua scripts — only
-`{0, 1, 2}` appear as call-site literals. Details in
-[re_findings.md](re_findings.md#oniinteract-type-values--is-the-table-complete).
+Confirmed complete. RE session 2026-04-17 grepped STogether's Lua scripts — only `{0, 1, 2}` appear as call-site literals.
 
 ---
 

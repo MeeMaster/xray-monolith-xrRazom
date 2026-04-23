@@ -44,18 +44,20 @@ skip this detour. Accepted for now; can be eliminated in Sprint E with a save-pr
 
 ---
 
-## Sprint C — Sync Correctness on Join (next)
+## Sprint C — Sync Correctness on Join ✅ (2026-04-21)
 
 **Goal:** Peer joining a running session sees correct task/map/economy state immediately.
 
 | Item | Status |
 |---|---|
-| Verify task sync arrives and `OnJoinTask` applies correctly on peer | 🔲 |
-| Verify map spot sync arrives and PDA spots are visible on peer | 🔲 |
-| Verify economy difficulty factors apply on peer | 🔲 |
-| Stash sync via RPC arrives and stash map spots appear | 🔲 |
-| Surge/psi-storm active state syncs correctly at join time | 🔲 |
-| `CLIENT_READY` sync arrives while peer is on intermediate level — confirm benign | 🔲 |
+| Verify task sync arrives and `OnJoinTask` applies correctly on peer | ✅ |
+| Verify map spot sync arrives and PDA spots are visible on peer | ✅ |
+| Verify economy difficulty factors apply on peer | ✅ |
+| Stash sync via RPC arrives and stash map spots appear | ✅ |
+| Surge/psi-storm active state syncs correctly at join time | ✅ |
+| `CLIENT_READY` sync arrives while peer is on intermediate level — confirm benign | ✅ |
+
+All six join-time sync messages now dispatched in C++ from `OnClientReady` with zero Lua round-trips. See `docs/phase5_alife_and_patching.md §5.1`.
 
 ---
 
@@ -86,18 +88,50 @@ skip this detour. Accepted for now; can be eliminated in Sprint E with a save-pr
 
 ---
 
-## Sprint F — Entity / Player Visibility
+## Sprint F — NPC AI Sync ✅ (2026-04-24)
 
-**Goal:** Players can see each other as visible actors in the world.
+**Goal:** Peers see host-owned NPCs move, aim, fire, and die in real time with correct animation and inventory.
 
 | Item | Status |
 |---|---|
-| `xrr_binder_player.script` wired to DLL spawn events | 🔲 |
-| Remote actor spawns with correct visual / faction model | 🔲 |
-| Remote actor position updates broadcast | 🔲 |
-| Remote actor death / respawn propagated | 🔲 |
+| `ALIFE_NPC_STATE_BULK (0x1D)` 30 Hz unreliable delta stream: pos + yaw + aim + health + flags | ✅ |
+| Mirror NPC spawn/release (`ALIFE_ONLINE_BULK 0x19`, `ALIFE_ENTITY_ONLINE 0x1A`, `ENTITY_RELEASED 0x1B`) | ✅ |
+| Animation Layer 1 — base pose via `AI_FLAGS + force_sync_anim_state()` | ✅ |
+| Animation Layer 2 — planner-driven (draw/holster/aim) via `AI_PLANNER_STATE (0x0080)` | ✅ |
+| Animation Layer 3 — script-queue (idle gestures) via `ALIFE_NPC_SCRIPT_ANIM (0x1E)` | ✅ |
+| Weapon fire sync — `FLAG_FIRING (0x40)`; edge-detected; damage gated; magazine refill | ✅ |
+| Reload animations — `AI_WEAPON_STATE (0x0100)`; excluded from heartbeat | ✅ |
+| NPC inventory + visual sync — `ALIFE_NPC_INVENTORY (0x20)`, `visual_name`, `character_name` | ✅ |
+| Runtime weapon switch — `ALIFE_NPC_WEAPON_CHANGE (0x1F)` reliable | ✅ |
+| Heartbeat recovery (~2 s) for packet-loss / late-join | ✅ |
+| Peer-killed RPC — `PEER_NPC_KILLED (0x1C)` | ✅ |
+
+Key bugs fixed: idle-animation freeze, `weapon_bones()` strapped_mode overwrite, stalker mirror XFORM rotation.
+
+**Remaining:** grenade throw + monster melee attack sync — see `docs/impl_grenade_mutant_sync.md`.
+
+---
+
+## Sprint G — Player Actor Sync
+
+**Goal:** Players can see each other as visible actors that move, aim, and fight.
+
+Full design: `docs/player_sync_plan.md`. Summary:
+
+| Item | Status |
+|---|---|
+| `xrr_actor_state.{h,cpp}` — `XrrActorState` struct + delta-mask serializer (port of `actor_mp_state`) | 🔲 |
+| `xrr_player_sync.{h,cpp}` — `fill_from_actor`, `apply_to_proxy`, `tick_send` at ~20 Hz | 🔲 |
+| `PLAYER_STATE (0x21)` unreliable broadcast — position, rotation, camera yaw/pitch, body flags, weapon slot, health | 🔲 |
+| `WEAPON_FIRED (0x22)` reliable — muzzle pos, dir, weapon section, ammo section | 🔲 |
+| `DAMAGE_EVENT (0x23)` reliable — client→host intent; host validates + re-broadcasts | 🔲 |
+| `send_unreliable` / `broadcast_unreliable` on `XrrRpcDispatcher` | 🔲 |
+| `xrr_damage_sync.{h,cpp}` — hooks `CActor::Hit`, serializes `SHit`, sends `DAMAGE_EVENT` | 🔲 |
+| Peer-actor proxy class or binding to existing alife-spawn | 🔲 |
 | Player name tags on HUD (`ShowNames` MCM flag) | 🔲 |
 | Player map markers (`ShowMarks` MCM flag) | 🔲 |
+
+**Pre-req:** verify peer-actor proxy object exists from alife-broadcast work before writing `apply_to_proxy`.
 
 ---
 
