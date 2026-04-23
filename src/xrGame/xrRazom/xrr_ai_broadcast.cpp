@@ -46,7 +46,7 @@ static const float VEL_SPRINT = 4.5f;
 
 namespace {
 
-// body_state_flags layout (must match OnMirrorStateChange/derive_state_from_flags in Lua)
+// body_state_flags layout (must match xrr_apply_npc_state_bulk in xrr_mirror_apply.cpp)
 enum AiFlagBit : u8
 {
     FLAG_CROUCH        = 0x01,

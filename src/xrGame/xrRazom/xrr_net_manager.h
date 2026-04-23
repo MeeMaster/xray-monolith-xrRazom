@@ -107,8 +107,8 @@ public:
     void                        clear_mirror_map();
     // host_id → client_id lookup for the AI state-stream handler (S4).
     u16                         mirror_client_id(u32 host_id) const;
-    // Lua callback trampoline: fires OnMirrorStateChange(client_id, flags, slot, vtier)
-    void                        fire_mirror_state_change(u16 client_id, u8 flags, u8 slot, u8 velocity_tier);
+    // client_id → host_id reverse lookup (returns 0 if not found).
+    u32                         mirror_host_id(u16 client_id) const;
     // Refill mirror weapon magazine when depleted (peer-side fire sync helper)
     void                        refill_mirror_weapon(class CAI_Stalker* st);
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,

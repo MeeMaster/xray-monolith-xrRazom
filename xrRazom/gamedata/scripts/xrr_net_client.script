@@ -204,9 +204,7 @@ end
 -- No faction UI — peer already has a character.
 -- For initial join, DLL sends SHOW_START (0x15) which calls ShowFactionUI directly.
 function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z)
-    log("[xrRazom] OnLoadLevel | target=%s | clearing %d mirror entries", level_name, table_size(entity_map))
-    entity_map         = {}
-    entity_map_reverse = {}
+    log("[xrRazom] OnLoadLevel | target=%s", level_name)
     -- C++ mirror_map cleared in the LOAD_LEVEL RPC handler (xrr_net_rpc.cpp)
     JoinTargetLevel = level_name
     JoinTargetLvid  = lvid
@@ -225,15 +223,6 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z)
         JoinTargetLevel = nil; JoinTargetLvid = nil; JoinTargetGvid = nil
         JoinTargetX = nil; JoinTargetY = nil; JoinTargetZ = nil
         ChangeLevel(p, l, g, VEC_ZERO)
-    end
-end
-
--- Called by DLL on SHOW_START (0x15): show faction selection UI.
--- Exported to _G so C++ can call it by name without navigating the OO hierarchy directly.
-function xrr_show_faction_ui()
-    local mm = ui_main_menu and ui_main_menu.INSTANCE
-    if mm and mm.ShowFactionUI then
-        mm:ShowFactionUI()
     end
 end
 
@@ -270,10 +259,8 @@ function OnJoinEntity(server_id, kind, flags)
 end
 
 -- ── A-Life entity mirroring ───────────────────────────────────────────────────
--- Bidirectional map: host_id ↔ client_id.
--- Populated when host-sourced entities are created; cleared on release.
-local entity_map         = {}  -- host_id  → client_id
-local entity_map_reverse = {}  -- client_id → host_id
+-- Mirror registry now lives in C++ (m_mirror_map in XrrNetManager).
+-- Lua uses MirrorClientId(host_id) and MirrorHostId(client_id) to query it.
 
 -- Forward declaration for ensure_mirror_weapon (defined later in this file)
 -- Required because OnAlifeOnlineBulk references it in a CreateTimeEvent callback.
@@ -285,15 +272,13 @@ local ensure_mirror_weapon
 -- the AI state-stream handler (ALIFE_NPC_STATE_BULK) can resolve ids without a
 -- Lua round-trip, and so net_Spawn can flip the CObject's Remote() flag.
 function OnAlifeOnlineBulk(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot, visual_name, character_name)
-    if entity_map[host_id] then return end  -- already mirrored
+    if SteamGameManager():MirrorClientId(host_id) ~= 65535 then return end  -- already mirrored
     local pos = vector():set(x, y, z)
     local se  = alife_create_from_host and alife_create_from_host(section, pos, lvid, gvid)
     if not se then
         log("[xrRazom][Client] AlifeOnlineBulk: alife_create_from_host returned nil for " .. tostring(section))
         return
     end
-    entity_map[host_id]        = se.id
-    entity_map_reverse[se.id]  = host_id
     SteamGameManager():RegisterMirror(host_id, se.id)
     log("[xrRazom][Client] AlifeOnlineBulk: host=" .. tostring(host_id)
         .. " → client=" .. tostring(se.id) .. " sec=" .. tostring(section))
@@ -444,10 +429,8 @@ end
 
 -- Runtime: host entity died or was released → release client mirror.
 function OnEntityReleased(host_id)
-    local client_id = entity_map[host_id]
-    if not client_id then return end
-    entity_map[host_id]           = nil
-    entity_map_reverse[client_id] = nil
+    local client_id = SteamGameManager():MirrorClientId(host_id)
+    if client_id == 65535 then return end
     SteamGameManager():UnregisterMirror(host_id)
     _release_mirror_weapon(client_id)  -- drop the dummy weapon we attached
     local se = alife_object(client_id)
@@ -461,11 +444,8 @@ end
 function on_mirrored_npc_death(victim, killer)
     if not IIsConnected() then return end
     local client_id = victim:id()
-    local host_id   = entity_map_reverse[client_id]
-    if not host_id then return end
-    -- Remove from map immediately so OnEntityReleased (coming back from host) is a no-op.
-    entity_map[host_id]           = nil
-    entity_map_reverse[client_id] = nil
+    local host_id   = SteamGameManager():MirrorHostId(client_id)
+    if host_id == 0 then return end
     SteamGameManager():UnregisterMirror(host_id)
     _release_mirror_weapon(client_id)  -- drop the dummy weapon we attached
     SteamGameManager():SendPeerNpcKilled(host_id)
@@ -475,8 +455,8 @@ end
 
 -- Runtime: host NPC changed active weapon → update mirror's dummy weapon.
 function OnNpcWeaponChange(host_id, section, active_slot)
-    local client_id = entity_map[host_id]
-    if not client_id then return end
+    local client_id = SteamGameManager():MirrorClientId(host_id)
+    if client_id == 65535 then return end
     local obj = level.object_by_id(client_id)
     if not obj or not obj:alive() then return end
     ensure_mirror_weapon(obj, active_slot, section)
@@ -550,9 +530,9 @@ end
 
 -- Called by DLL when host sends ALIFE_NPC_INVENTORY message
 function OnNpcInventory(host_id, client_id, items_data)
-    -- Look up the actual client_id from our entity_map (host doesn't know peer's client_ids)
-    local actual_client_id = entity_map[host_id]
-    if not actual_client_id then
+    -- Look up the actual client_id from C++ mirror registry (host doesn't know peer's client_ids)
+    local actual_client_id = SteamGameManager():MirrorClientId(host_id)
+    if actual_client_id == 65535 then
         log("![xrRazom][Client] OnNpcInventory: no mapping for host_id=" .. tostring(host_id))
         return
     end
@@ -589,7 +569,6 @@ end
 -- doesn't error if it fires before xrr_net_server has exported its version.
 _G.OnConnected              = OnConnected
 _G.OnLoadLevel              = OnLoadLevel
-_G.xrr_show_faction_ui     = xrr_show_faction_ui
 _G.OnClientReady            = function() end
 _G.OnPlayerChangedLevel     = OnPlayerChangedLevel
 _G.OnPlayerChatted          = OnPlayerChatted
@@ -611,120 +590,3 @@ _G.OnEntityReleased          = OnEntityReleased
 _G.OnNpcWeaponChange         = OnNpcWeaponChange
 _G.OnNpcInventory            = OnNpcInventory
 _G.xrr_on_mirrored_npc_death = on_mirrored_npc_death
-
--- ── AI state stream helpers (S5) ──────────────────────────────────────────────
-
--- FLAGS byte bit layout (matches AiFlagBit enum in xrr_ai_broadcast.cpp)
-local FLAG_CROUCH      = 0x01
-local FLAG_RUN         = 0x02
-local FLAG_SPRINT      = 0x04
--- bits 0x08+0x10 encode mental_state as a 2-bit field: 00=Free, 01=Danger, 10=Panic
-local FLAG_MENTAL_LO   = 0x08
-local FLAG_MENTAL_HI   = 0x10
-
--- Maps (flags, slot, velocity_tier) from the host to direct CObject movement calls.
--- state_mgr evaluators are NOP'd on peer, so we bypass the planner and call
--- the primitive setters directly.
--- NOTE: These calls only set m_target.  force_sync_anim_state() in ai_stalker.cpp
--- Fix B flushes m_target→m_current every frame so animation().update() sees them.
--- Engine enum values exposed to Lua via luabind classes `move` and `anim`.
--- MonsterSpace.* does NOT expose these — only head_anim and sounds.
--- (See script_movement_action_script.cpp / script_animation_action_script.cpp.)
-local BODY_CROUCH = move.crouch     -- 0 = MonsterSpace::eBodyStateCrouch
-local BODY_STAND  = move.standing   -- 1 = MonsterSpace::eBodyStateStand
-local MOVE_WALK   = move.walk       -- 0 = MonsterSpace::eMovementTypeWalk
-local MOVE_RUN    = move.run        -- 1 = MonsterSpace::eMovementTypeRun
-local MOVE_STAND  = move.stand      -- 2 = MonsterSpace::eMovementTypeStand
-local MENTAL_DANGER = anim.danger   -- 0
-local MENTAL_FREE   = anim.free     -- 1
-local MENTAL_PANIC  = anim.panic    -- 2
-
-local function derive_state_from_flags(obj, flags, vtier)
-    local body = bit.band(flags, FLAG_CROUCH) ~= 0 and BODY_CROUCH or BODY_STAND
-
-    local mtype
-    if vtier == 0 then
-        mtype = MOVE_STAND
-    elseif vtier == 1 then
-        mtype = MOVE_WALK
-    else
-        mtype = MOVE_RUN
-    end
-
-    -- Mental state: 2-bit field (bits 0x08+0x10): 00=Free, 01=Danger, 10=Panic
-    local mental_bits = bit.band(flags, FLAG_MENTAL_LO + FLAG_MENTAL_HI)
-    local mental
-    if mental_bits == FLAG_MENTAL_LO then
-        mental = MENTAL_DANGER
-    elseif mental_bits == FLAG_MENTAL_HI then
-        mental = MENTAL_PANIC
-    else
-        mental = MENTAL_FREE
-    end
-
-    pcall(function()
-        obj:set_body_state(body)
-        obj:set_movement_type(mtype)
-        -- Free+Crouch is an invalid engine combination; force_sync_anim_state handles
-        -- the coercion in C++, but avoid the debug assertion on set_mental_state here.
-        if mental ~= MENTAL_FREE or body ~= BODY_CROUCH then
-            obj:set_mental_state(mental)
-        end
-    end)
-end
-
--- Focused AI-sync trace: set non-nil to log peer-side state for a named NPC
--- every time OnMirrorStateChange fires.  Matches by substring on character_name().
--- Host-side counterpart lives in xrr_ai_broadcast.cpp XRR_TRACE_NPC_NAME.
-local XRR_TRACE_NPC_NAME = "Fanatic"
-
--- Called from C++ fire_mirror_state_change() when the FLAGS byte changes.
-function OnMirrorStateChange(client_id, flags, slot, vtier)
-    local obj = level.object_by_id(client_id)
-    if not obj or not obj:alive() then return end
-
-    -- Stalker-specific state sync (body/movement/mental state + weapon)
-    if IsStalker(obj) then
-        local trace = false
-        if XRR_TRACE_NPC_NAME then
-            local cname = obj:character_name() or ""
-            trace = cname:find(XRR_TRACE_NPC_NAME, 1, true) ~= nil
-        end
-
-        -- Before: reads m_current (engine's "live" state) + m_target (what we last wrote)
-        local b_body, b_mental, b_move, b_tbody, b_tmental, b_tmove
-        if trace then
-            b_body   = obj:body_state()
-            b_mental = obj:mental_state()
-            b_move   = obj:movement_type()
-            b_tbody   = obj:target_body_state()
-            b_tmental = obj:target_mental_state()
-            b_tmove   = obj:target_movement_type()
-        end
-
-        derive_state_from_flags(obj, flags, vtier)
-        ensure_mirror_weapon(obj, slot, nil)  -- nil section = use cached or fallback
-
-        if trace then
-            -- After: body_state() still reads m_current (unchanged until force_sync_anim_state
-            -- runs in UpdateCL).  target_*() reads m_target — should reflect our writes.
-            local a_body   = obj:body_state()
-            local a_mental = obj:mental_state()
-            local a_move   = obj:movement_type()
-            local a_tbody   = obj:target_body_state()
-            local a_tmental = obj:target_mental_state()
-            local a_tmove   = obj:target_movement_type()
-            local act = obj:active_slot()
-            log(string.format(
-                "[xrRazom][AI-trace][PEER id=%d] wire flags=0x%02x slot=%d vtier=%d"
-                .. " | before cur=(%d,%d,%d) tgt=(%d,%d,%d)"
-                .. " | after cur=(%d,%d,%d) tgt=(%d,%d,%d) act_slot=%d",
-                client_id, flags, slot, vtier,
-                b_body, b_mental, b_move, b_tbody, b_tmental, b_tmove,
-                a_body, a_mental, a_move, a_tbody, a_tmental, a_tmove, act))
-        end
-    end
-    -- Monsters: no body/movement/mental state sync; they have their own animation system
-end
-
-_G.OnMirrorStateChange = OnMirrorStateChange

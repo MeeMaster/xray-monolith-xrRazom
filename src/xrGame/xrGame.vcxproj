@@ -4360,6 +4360,9 @@
     <ClCompile Include="xrRazom\xrr_join_sync.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="xrRazom\xrr_mirror_apply.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="xrRazom\xrr_net_rpc.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>

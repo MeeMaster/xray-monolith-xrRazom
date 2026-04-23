@@ -368,14 +368,14 @@ u16 XrrNetManager::mirror_client_id(u32 host_id) const
     return (it != m_mirror_map.end()) ? it->second : u16(-1);
 }
 
-void XrrNetManager::fire_mirror_state_change(u16 client_id, u8 flags, u8 slot, u8 velocity_tier)
+u32 XrrNetManager::mirror_host_id(u16 client_id) const
 {
-    if (!m_L) return;
-    lua_pushnumber(m_L, client_id);
-    lua_pushnumber(m_L, flags);
-    lua_pushnumber(m_L, slot);
-    lua_pushnumber(m_L, velocity_tier);
-    xrr_lua_call_safe(m_L, "OnMirrorStateChange", 4);
+    for (const auto& kv : m_mirror_map)
+    {
+        if (kv.second == client_id)
+            return kv.first;
+    }
+    return u32(0);  // not found — entity IDs start from 1
 }
 
 // ── Mirror weapon magazine refill (peer-side fire sync) ───────────────────────
