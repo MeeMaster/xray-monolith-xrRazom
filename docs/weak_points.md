@@ -7,6 +7,35 @@ categorised by severity, and proposes concrete improvement options for each.
 
 ---
 
+## 0. AI Sync — Animation Layers 2 & 3 Not Replicated (High, 2026-04-23)
+
+**What it is:**
+Live testing of NPC sync revealed that the host drives NPC animations through **three independent layers**, and only Layer 1 is synchronised to peers.
+
+- **Layer 1** — base pose loop (stand/walk/run/crouch idle animations) selected from `body_state`, `mental_state`, `movement_type`, `slot`, `strapped`. Shipped; works on mirrors via `AI_FLAGS` + `force_sync_anim_state()` + `animation().update()`.
+- **Layer 2** — planner-driven torso animations (unstrap, strap, aim, fire, queue-wait). Selected by `stalker.CObjectHandler::planner().current_action_state_id()` in `assign_torso_animation` ([stalker_animation_torso.cpp:150-157](../src/xrGame/stalker_animation_torso.cpp#L150-L157)). The planner never runs on mirrors → unreachable branch → **weapon teleports into hand without a draw animation**.
+- **Layer 3** — script-queue animations (scratch head, check watch, stretch, campfire sit, scripted gestures). Pushed into `m_script_animations` by Lua schemes (`xr_idle`, `xr_meet`, smart_terrain) calling `npc:play_cycle(...)`. Lua schemes don't run on mirror NPCs → deque stays empty → **idle mirrors look static**.
+
+**Why state-snapshot sync cannot fix this:**
+Layers 2 and 3 are edge-triggered by subsystems (action planner, Lua schemes) that are intentionally disabled on mirrors. By the time we can sample the post-decision state, the animation has already been selected; re-deriving it on the peer requires running the disabled subsystem. Solution is **command replication**, not richer state bits.
+
+**MotionID is not portable** — see comment at [xrr_net_rpc.cpp:633-636](../src/xrGame/xrRazom/xrr_net_rpc.cpp#L633-L636). `MotionID.val` is an index into a specific `IKinematicsAnimated` instance's runtime table; applying a host's MotionID to the peer's separately-loaded skeleton crashes with `_Xrange`. The stable addressing scheme is the tuple `(body_state, slot, category, variant)` — five `u8` indices into `m_part_animations.A[...].m_torso.A[...].A[...].A[...]`, identical on every peer that loaded the same `animation_list.ltx`.
+
+**Planned fix:**
+v2 animation sync, detailed in [`ai_sync_design.md §13`](ai_sync_design.md). Steps:
+
+1. Expose `force_torso_motion(body_state, slot, category, variant)` override on `CStalkerAnimationManager` (used only on mirror path).
+2. Broadcast `planner().current_action_state_id()` as a new `u8` under mask bit `AI_PLANNER_STATE`; peer maps to `(body_state, slot, category, variant)` and calls the override. Closes Layer 2.
+3. Hook the Lua binding for `play_cycle` / `add_animation` on host-owned NPCs; broadcast dictionary-interned animation name via `AI_SCRIPT_ANIM`; peer calls the same Lua API on the mirror. Closes Layer 3.
+4. Validate against: Cordon rookie fire (L2), campfire idle (L3), sleeping NPC (L3 scripted), patrol routes (L1+L2 in motion).
+
+**Current mitigations (shipped 2026-04-23):**
+
+- `CCustomMonster::UpdateCL` only calls `SelectAnimation()` in the NET-interpolation branch; idle mirrors only get NET entries on ~2 s heartbeats so they sat in the extrapolation branch and never ticked `animation().update()`. Fix: call `animation().update()` explicitly in the mirror block after `force_sync_anim_state()` ([ai_stalker.cpp:1102-1113](../src/xrGame/ai/stalker/ai_stalker.cpp#L1102-L1113)). Drives Layer 1 every frame on mirrors.
+- `CObjectHandler::weapon_bones()` unconditionally wrote `weapon->strapped_mode(false)` every frame when `planner().m_storage.property(eWorldPropertyStrapped)` was false — which it always is on mirrors (no planner). Fix: short-circuit the write with `xrr_is_mirror_npc(planner().m_object->ID())`; trust the RPC-set value ([object_handler.cpp:166-201](../src/xrGame/object_handler.cpp#L166-L201)). Same shape of bug as the `Local()/Remote()` class — engine subsystem keys off host-only state and "corrects" the mirror. Audit other sites.
+
+---
+
 ## 1. String-Eval RPC (Critical / Architectural)
 
 **What it is:**

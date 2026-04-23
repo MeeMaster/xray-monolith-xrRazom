@@ -15,9 +15,7 @@ struct AiSentState
     u8      velocity_tier{ 0 };
     u8      alive       { 1 };
     u32     last_sent_tick { 0 };
-    // v2 animation — legs drives locomotion, torso drives weapon/combat/aim pose
-    u32     legs_anim   { u32(-1) };  // MotionID.val for legs channel
-    u32     torso_anim  { u32(-1) };  // MotionID.val for torso channel
+    u8      planner_state { u8(-1) };  // eWorldOperator* low-byte; u8(-1) = initial/unknown
 };
 
 // Host-side broadcast loop: once per tick (30 Hz default), iterates all online

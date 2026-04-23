@@ -10,6 +10,7 @@
 #include "stalker_animation_manager.h"
 #include "ai/stalker/ai_stalker.h"
 #include "inventory.h"
+#include "InventoryOwner.h"
 #include "weapon.h"
 #include "missile.h"
 #include "object_handler_space.h"
@@ -18,6 +19,8 @@
 #include "entitycondition.h"
 #include "stalker_animation_data.h"
 #include "stalker_animation_manager_impl.h"
+#include "xrRazom/xrr_engine_bridge.h"
+#include <cstring>
 
 const u32 need_look_back_time_interval = 2000;
 
@@ -113,7 +116,10 @@ MotionID CStalkerAnimationManager::unknown_object_animation(u32 slot, const EBod
 	// stalker shortcuts
 	const CAI_Stalker& stalker = object();
 	const stalker_movement_manager_smart_cover& movement = stalker.movement();
-	u32 id = stalker.CObjectHandler::planner().current_action_state_id();
+	// mirror_planner_state() returns the real planner state for host-owned NPCs and the
+	// network-synced override (AI_PLANNER_STATE) for mirrors. Sentinel u32(-1) matches no
+	// switch case, falling through to the Layer 1 mental-state-based base-pose path.
+	u32 id = mirror_planner_state();
 
 	switch (id)
 	{
@@ -381,7 +387,31 @@ MotionID CStalkerAnimationManager::assign_torso_animation()
 
 	if (m_weapon)
 	{
-		if (!strapped())
+		const bool is_strapped = strapped();
+
+		// Named-NPC trace: logs which torso branch runs for Fanatic on the peer.
+		// Throttled — once per ~60 frames.  Prints strapped() result, raw
+		// strapped_mode, and whether we're a mirror.
+		if (xrr_is_mirror_npc(object().ID()))
+		{
+			auto* io = smart_cast<CInventoryOwner*>(&object());
+			const char* nm = io ? io->Name() : "";
+			if (nm && std::strstr(nm, "Fanatic"))
+			{
+				static u32 s_last = 0;
+				if (Device.dwFrame - s_last > 60)
+				{
+					s_last = Device.dwFrame;
+					Msg("[xrRazom][AI-trace][TORSO %s id=%u] mirror=1 strapped()=%d "
+					    "raw_mode=%d -> %s",
+					    nm, object().ID(), (int)is_strapped,
+					    (int)m_weapon->strapped_mode(),
+					    is_strapped ? "no_object_animation" : "weapon_animation");
+				}
+			}
+		}
+
+		if (!is_strapped)
 			return (weapon_animation(object_slot(), body_state));
 
 		return (no_object_animation(body_state));

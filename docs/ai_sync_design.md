@@ -210,15 +210,19 @@ end
 
 ---
 
-## 7. Animation: v1 Now, v2 Later
+## 7. Animation: v1 Shipped, v2 Deferred
 
-**v1 (this spec):** derive animation state on peer from transmitted flags + slot + velocity tier. Peer's Lua `state_mgr` selects a matching state. Low bandwidth (1 byte trio, only on change). Risk: NPC pose can drift from host's actual pose — e.g. host is in a scripted anim, peer shows generic combat stance.
+**v1 (shipped):** derive base pose on peer from transmitted flags + slot + velocity tier. Peer's movement manager flushes `m_target → m_current`, `animation().update()` drives torso/legs loops. Low bandwidth (1 byte trio, only on change). Covers: stand, walk, run, crouch, free/danger/panic stance, weapon-on-back vs in-hand rough pose.
 
-**v2 (deferred — do not implement preemptively):** add a public getter on `CStalkerAnimationManager` returning the currently-active `MotionID`, broadcast as an extra mask bit (`bit 6 ANIM`). Peer applies via `SetBlendForBone` / equivalent. Engine patch required because the blend state is currently private ([stalker_animation_manager.h:40-44](../src/xrGame/stalker_animation_manager.h#L40-L44)).
+**What v1 does NOT cover** — discovered live-test 2026-04-23. See §13 for the full three-layer analysis. TL;DR: mirrors are missing (a) planner-driven torso animations (unstrap/strap, aim-ready, queue-wait) and (b) Lua-pushed idle-misc animations (scratch, check watch, sit). These are NOT fixable by adding more state bits to the snapshot — they are triggered by subsystems (action planner, xr_idle Lua scheme) that are intentionally disabled on mirrors, so the transitions that play the animations happen on the host and leave no trace in any state we can sample.
 
-**Trigger to revisit v2:** v1 ships, and in live testing peers consistently see NPCs in wrong poses (T-pose, stuck anim, scripted cutscene misalignment). Until then, v1 is the budget-correct choice.
+**v2 (planned — see §13):** address animations by *stable semantic key* (`body_state / slot / category / variant`, five u8 indices) rather than MotionID. Replicate two new signals:
+1. Host's `CObjectHandler::planner().current_action_state_id()` → drives Layer 2 (unstrap/strap/aim/fire animations).
+2. Lua `play_cycle` calls on host-owned NPCs → drives Layer 3 (idle-misc variety).
 
-See memory `project_ai_sync_v2_anim.md`.
+**Trigger to prioritize v2:** live testing 2026-04-23 confirmed both gaps. v2 is now the next animation-sync work, not deferred.
+
+See memory `project_ai_sync_v2_anim.md` and §13 below.
 
 ---
 
@@ -278,24 +282,60 @@ Build order — each phase shippable and testable before moving on.
 
 ---
 
-## 11. Implementation Status (2026-04-22)
+## 11. Implementation Status (2026-04-23)
 
 ### Working
 - ALIFE_NPC_STATE_BULK wire format + host broadcast + peer ingestion (`xrr_ai_broadcast.cpp`, `xrr_net_rpc.cpp:524-620`).
 - Mirror NPCs spawn on peer via existing `PEER_SPAWN_NPC` / `ALIFE_ONLINE_BULK` path. Position & walking locomotion visible.
-- Mental-state / body-state flag sync: 2-bit mental field (Free / Danger / Panic) + crouch bit + velocity tier.
+- Mental-state / body-state flag sync: 2-bit mental field (Free / Danger / Panic) + crouch bit + velocity tier + strapped bit.
 - Engine NET deque reused: peer RPC pushes `net_update` into `mon->NET` so `CCustomMonster::UpdateCL` interpolation fires exactly as it does for vanilla remote actors.
-- Animation v1 derivation: `body_state_flags + active_slot + velocity_tier` → Lua `state_mgr` (`xrr_net_client.script::OnMirrorStateChange`).
+- Animation Layer 1 (base pose): `body_state_flags + active_slot + velocity_tier` → `derive_state_from_flags` in `xrr_net_client.script`. Writes `m_target`, flushed each frame by `force_sync_anim_state()` in the mirror block.
+- Idle animation tick on mirrors: `animation().update()` called every frame in the mirror block (§11.2 fix).
+- `strapped_mode` respected on mirrors: `weapon_bones()` trusts RPC-set value (§11.3 fix).
 
 ### Not working / partial
-- **Body XFORM rotation for stalker mirrors** — tracked as pitfall §11.1 below. Fix in progress; see `ai_stalker.cpp:1067-1097`.
-- **Weapon / item visuals on mirrors** — mirrors spawn with empty inventory. No weapon model in hand. Out of scope for direction fix; will be a follow-up session.
-- **Script animations on mirrors** — host NPCs using `bfScriptAnimation()` (e.g. "hands up when threatened") don't replay on peers. Would need separate `WEAPON_FIRED` / `SCRIPT_ANIM` messages. Not in v1 scope.
+- **Layer 2 (planner-driven torso animations)** — unstrap/strap/aim-ready/queue-wait/fire don't play on mirrors. Weapon appears in hand without draw animation. See §13.2.
+- **Layer 3 (idle-misc script animations)** — scratch head, check watch, stretch, campfire, scripted gestures don't replay on mirrors. Idle NPCs look static. See §13.3.
+- **Weapon / item visuals on mirrors** — mirrors spawn with a dummy weapon via `ensure_mirror_weapon`; model is correct but animations tied to Layer 2 are missing.
 - **Torso roll** (`o_torso.roll`) — not synced; visual impact negligible. Vanilla `net_Export` includes it.
 
 ### Deferred / known limitations
 - No `DAMAGE_EVENT` / `WEAPON_FIRED` typed events yet (Phase F in §8 roadmap).
 - Monster mirrors not yet audited for the same `m_update_rotation_on_frame` pitfall (see §11.1). Monsters may keep the CCustomMonster default of `true`, in which case no fix is needed — verify before moving on.
+
+---
+
+### 11.2 Pitfall: idle animation freeze on mirror NPCs (FIXED 2026-04-23)
+
+**Symptom.** Mirror NPCs that were idle (no position change) stayed frozen in whatever pose they were first assigned. The base `animation[9].A[1]` idle loop never ticked.
+
+**Root cause.** `CCustomMonster::UpdateCL` ([CustomMonster.cpp:488-523](../src/xrGame/CustomMonster.cpp#L488-L523)) only calls `SelectAnimation()` from the **NET interpolation branch** (`select >= 0`, meaning `dwTime` falls between two NET entries). For idle NPCs the host pushes a NET entry only on heartbeats (every `HEARTBEAT_TICKS` ≈ 2 s), so `dwTime = Level().timeServer() - NET_Latency(50ms)` is nearly always *newer* than `NET.back().dwTimeStamp` → the handler takes the **extrapolation branch** instead, which never calls `SelectAnimation()` → `animation().update()` never fires → torso/legs animations do not tick.
+
+For `CAI_Stalker`, `SelectAnimation()` is just `animation().update()` guarded by `!Device.Paused()` ([ai_stalker.cpp:1412](../src/xrGame/ai/stalker/ai_stalker.cpp#L1412)) — its view/move/speed parameters are ignored.
+
+**Fix.** In the mirror block of `CAI_Stalker::UpdateCL` (after `force_sync_anim_state()` flushes `m_target → m_current`), call `animation().update()` directly every frame:
+
+```cpp
+movement().force_sync_anim_state();
+if (!Device.Paused())
+    animation().update();
+```
+
+Location: [ai_stalker.cpp:1102-1113](../src/xrGame/ai/stalker/ai_stalker.cpp#L1102). This drives Layer 1 (base pose) ticks regardless of NET interpolation/extrapolation branch.
+
+**Scope.** Fixes Layer 1 only — idle NPCs now animate the base stand/walk/run loop. Layer 2 (planner-driven) and Layer 3 (script-queue) gaps persist (§13).
+
+---
+
+### 11.3 Pitfall: `weapon_bones()` clobbers RPC-set `strapped_mode` (FIXED 2026-04-23)
+
+**Symptom.** On peer, the strapped flag received via `AI_FLAGS` was being cleared on the next frame, so mirrors whose host showed "weapon on back" rendered with the weapon in hand anyway.
+
+**Root cause.** `CObjectHandler::weapon_bones()` ([object_handler.cpp:166-201](../src/xrGame/object_handler.cpp#L166-L201)) reads `planner().m_storage.property(ObjectHandlerSpace::eWorldPropertyStrapped)` and writes `weapon->strapped_mode(false)` unconditionally every frame when the planner does not think the weapon is strapped. The planner never runs on mirror NPCs, so the property stays at its default `false` — the unconditional write clobbered whatever the RPC handler had just set.
+
+**Fix.** Short-circuit the write for mirrors: read `weapon->strapped_mode()` directly (trust the RPC-set value) and skip both `strapped_mode(false)` and `strapped_mode(true)` writes when `xrr_is_mirror_npc(planner().m_object->ID())` is true. See [object_handler.cpp:166-201](../src/xrGame/object_handler.cpp#L166-L201).
+
+**Generalization.** This is one instance of a broader class of bugs: engine subsystems that key off planner state or other host-only state machines and "correct" the mirror's visible state every frame. Every such site needs a `!xrr_is_mirror_npc(...)` guard. See feedback memory `feedback_local_remote_danger` — same shape of bug, different trigger.
 
 ---
 
@@ -376,3 +416,111 @@ NET deque max:   6 entries         — xrr_net_rpc.cpp:16
 - Vanilla tunables: `console_commands_mp.cpp:2168` (`net_cl_update_rate` 20–100 default 30), `console_commands_mp.cpp:2171` (`net_sv_update_rate` 1–100 default 30).
 - Defaults: `NET_Client.cpp:272` (`psNET_ClientUpdate = 30`), `NET_Server.cpp:24` (`psNET_ServerUpdate = 30`).
 - GNS version pin: `xrr_gns_version.h` (`XRR_GNS_VERSION "1.4.1"`).
+
+---
+
+## 13. Animation Layers — the Deeper Architecture (2026-04-23)
+
+Live testing revealed two animation-sync failure modes that cannot be patched by adding more bits to the state snapshot: weapons teleport into NPC hands without a draw animation, and idle NPCs never play the characteristic "scratch head / check watch / stretch" variety that host-side stalkers exhibit. This section documents why, and how v2 should fix it.
+
+### 13.1 Three Layers the Host Uses to Drive NPC Animation
+
+The stalker animation manager (`CStalkerAnimationManager::update_impl()` at [stalker_animation_manager_update.cpp:220-243](../src/xrGame/stalker_animation_manager_update.cpp#L220-L243)) drives four animation tracks (`global`, `head`, `torso`, `legs`, `script`) from three independent layers:
+
+**Layer 1 — Base pose loop** (`play_torso`, `play_legs`, `play_head`)
+Selects which idle/walk/run loop to play from (`body_state`, `mental_state`, `movement_type`, `slot`, `strapped`). Implemented in `assign_torso_animation` / `assign_legs_animation`. Output: continuous looping pose animation.
+
+**Layer 2 — Planner-driven torso branches** (inside `assign_torso_animation` at [stalker_animation_torso.cpp:150-157](../src/xrGame/stalker_animation_torso.cpp#L150-L157)):
+
+```cpp
+case ObjectHandlerSpace::eWorldOperatorStrapping:
+    return (animation_stand[11].A[0]);
+case ObjectHandlerSpace::eWorldOperatorUnstrapping:
+    return (animation_stand[12].A[0]);
+case ObjectHandlerSpace::eWorldOperatorStrapping2Idle:
+    return (animation_stand[11].A[1]);
+case ObjectHandlerSpace::eWorldOperatorUnstrapping2Idle:
+    return (animation_stand[12].A[1]);
+// + eWorldOperatorFire1/2, eWorldOperatorAim1/2, eWorldOperatorAimingReady1/2,
+//   eWorldOperatorQueueWait1/2 — all key off planner().current_action_state_id()
+```
+
+The selector reads `stalker.CObjectHandler::planner().current_action_state_id()` — the *ObjectHandler action planner's* current operator. On mirrors the planner never ticks, so this state never leaves its default; every Layer-2 case is unreachable; the selector falls through to the Layer-1 base pose. **This is why the weapon appears in the hand with no draw animation — the unstrap torso motion is not selected.**
+
+**Layer 3 — Script animation queue** (`play_script` via `m_script_animations` deque at [stalker_animation_manager.h:37](../src/xrGame/stalker_animation_manager.h#L37))
+Populated from Lua — `xr_idle` / `xr_meet` / `xr_wounded` / `smart_terrain` schemes call `npc:play_cycle("...")`, `npc:add_animation()` etc., pushing `CStalkerAnimationScript` entries. `play_script()` pops and plays them. These carry the "scratch head, check watch, stretch, sit by fire, wave hi" variety.
+
+Mirror NPCs have all of these schemes disabled (they're scheduled per-NPC and we explicitly skip that scheduling path). The deque stays empty; `play_script()` short-circuits; the mirror looks static. **This is why idle mirrors never do the misc gestures.**
+
+### 13.2 Why State-Snapshot Sync Cannot Close Layers 2 and 3
+
+State-snapshot sync works for Layer 1 because (`body_state`, `mental_state`, `movement_type`, `slot`, `strapped`) are level-triggered, blended continuously, and survive sampling — whatever the host has is what we want the peer to have.
+
+Layers 2 and 3 are **edge-triggered**:
+
+- Layer 2: `eWorldOperatorUnstrapping` is transient — the planner enters it for the duration of the unstrap animation, then leaves. At 30 Hz sampling we may catch it (the unstrap motion is ~500 ms) but at heavier loads we can step over it entirely. Worse: the planner state is *the command itself*, not a consequence. Re-deriving it on the peer requires running the planner — which is the whole thing we're trying to avoid.
+- Layer 3: the script-queue push is a one-shot event. "Scratch head for 1.2 s" happens because a Lua scheme decided to push it. Sampling the deque won't tell us what to push — by the time we see it, the animation has already started.
+
+Both layers need **command replication**: propagate the *event that causes the animation* instead of the post-decision state.
+
+### 13.3 MotionID Is Not Portable
+
+An obvious-looking alternative — "just broadcast the MotionID the host is currently playing" — was tried and rejected. From [xrr_net_rpc.cpp:633-636](../src/xrGame/xrRazom/xrr_net_rpc.cpp#L633-L636):
+
+> `AI_ANIM (legs_anim / torso_anim) fields are decoded above for delta tracking but NOT applied via PlayCycle: MotionID.val is an engine-instance-local index and crashes with _Xrange when played on the peer's separately-loaded skeleton.`
+
+MotionID is an index into the runtime motion table of a specific `IKinematicsAnimated` instance. Host and peer each load the same OMF, but nothing guarantees identical numeric indices — and peer-side `PlayCycle(47)` against a table whose entry 47 is different data (or doesn't exist) throws `_Xrange`.
+
+**Stable alternative addressing scheme.** The engine already addresses every torso/legs animation by a tuple of small integers:
+
+```
+m_part_animations.A[ body_state ].m_torso.A[ slot ].A[ category ].A[ variant ]
+                    ^ u8 (5)              ^ u8   ^ u8            ^ u8
+```
+
+Five `u8` indices uniquely name any base-or-Layer-2 animation, independent of MotionID. Both peers load the same animation_list.ltx → both index the same animation. **5 bytes per animation command**, portable.
+
+For Layer 3 (script animations), the trigger is already a string name on the Lua side (`"idle_strapped_1"`). Intern each unique name in a host-managed dictionary; broadcast a `u16` dictionary-index on each new `play_cycle`. Peer keeps an equal dictionary via a rare "dictionary-add" reliable message.
+
+### 13.4 Command-Replication vs State-Replication — Where Each Fits
+
+| Signal | Kind | Strategy | Sync status |
+|---|---|---|---|
+| Position, yaw, aim | Continuous, lerpable | State snapshot, 30 Hz unreliable | Shipped |
+| `body_state`, `mental_state`, `movement_type` | Continuous, engine blends | State snapshot (1 byte bitmask) | Shipped |
+| Strapped (weapon on back) | Continuous (bool sticks until next transition) | State snapshot + do-not-clobber guard in `weapon_bones` | Shipped |
+| Health | Continuous | State snapshot | Shipped |
+| Alive / dead | Edge (one shot, irreversible) | Explicit `AI_DEAD` / `ENTITY_RELEASED` | Shipped |
+| **Planner action state** (unstrap, aim, fire) | Edge, triggers Layer 2 torso anim | **Command replication** — new signal | **v2 target** |
+| **Script `play_cycle` calls** | Edge, triggers Layer 3 anim | **Command replication** — new signal | **v2 target** |
+| Per-shot muzzle/tracer | Edge, one-shot visual | Command replication (`WEAPON_FIRED` event) | Phase F |
+
+### 13.5 Concrete v2 Plan
+
+**Precondition.** Confirm Layer-2 hypothesis with a one-line trace before cutting code: add `planner().current_action_state_id()` to the existing Fanatic trace in `xrr_ai_broadcast.cpp::derive_flags_stalker()`. If it flips to `eWorldOperatorUnstrapping` when the host draws the weapon, the theory is proven.
+
+**Step 1 — Expose a `force_torso_motion(body_state, slot, category, variant)` override on `CStalkerAnimationManager`.** Called from the mirror update path, it bypasses `assign_torso_animation` and plays the named motion directly. Clears itself when the animation ends or a fresh override is issued. Host-side code continues to use the normal selector.
+
+**Step 2 — Sync Layer 2 (planner-driven).** Broadcast `planner().current_action_state_id()` as a new `u8` field under a new mask bit (`AI_PLANNER_STATE`) — piggybacked on the existing bulk packet, edge-triggered. Peer maps the state id through a small switch (same cases as `assign_torso_animation`, ~8 entries) to `(body_state, slot, category, variant)` indices and calls `force_torso_motion(...)`. No engine patch beyond the new getter.
+
+**Step 3 — Sync Layer 3 (script-queue).** Intercept the Lua binding for `play_cycle` / `add_animation` on `game_object` — in the binding trampoline, check if the NPC is host-owned; if yes, emit `AI_SCRIPT_ANIM` with the dictionary-interned animation name and the cycle/one-shot flag. Peer receives, resolves the name against its local dictionary, and calls the same API on the mirror. The host's scheme runs normally on the host; the peer just replays the resulting commands.
+
+**Step 4 — Validate and tune.** Live-test in scenarios that exercise each layer: Cordon rookie fire (Layer 2 unstrap/strap + aim/fire), campfire idle (Layer 3), sleeping NPC (Layer 3 scripted), patrol route (Layer 1+2 in motion).
+
+**Explicit non-goal for v2.** Do NOT replicate MotionID directly, do NOT run the action planner on peers, do NOT wake `Remote()` mirrors. All three have been tried or analysed and rejected.
+
+### 13.6 Why the Host-Side Animation Catches Up "After a Delay"
+
+A separate effect, noted during the same test: after a state flip (FREE → DANGER), the peer shows the weapon appear in the hand *immediately*, then the stalker's torso animation transitions to the combat stance ~300 ms later.
+
+The 300 ms is **not a network delay**. It is the engine's own animation blend time, running on the peer. The engine always blends from the previous motion to the next over a short interval; the host shows the same 300 ms blend. The reason it looks wrong on the peer is that the weapon-in-hand state transitioned instantly (`strapped_mode` is a render flag, not a blended animation) while the torso is blending away from its previous pose normally.
+
+Fixing this is automatic once v2 Layer 2 ships: the unstrap torso motion will play during the same window, so the body is reaching for the weapon while the weapon transitions from back to hand — matching host-side visuals.
+
+### 13.7 Cross-reference
+
+- Layer 1 / base pose: [stalker_animation_torso.cpp:78-106](../src/xrGame/stalker_animation_torso.cpp#L78-L106) (`no_object_animation`)
+- Layer 2 / planner branches: [stalker_animation_torso.cpp:108-158](../src/xrGame/stalker_animation_torso.cpp#L108-L158) (`unknown_object_animation` and `weapon_animation` call-sites reference `planner().current_action_state_id()`)
+- Layer 3 / script queue: [stalker_animation_manager.h:37](../src/xrGame/stalker_animation_manager.h#L37), [stalker_animation_manager_update.cpp:67-108](../src/xrGame/stalker_animation_manager_update.cpp#L67-L108)
+- MotionID portability comment: [xrr_net_rpc.cpp:633-636](../src/xrGame/xrRazom/xrr_net_rpc.cpp#L633-L636)
+- Mirror block where v2 overrides will be applied: [ai_stalker.cpp:1074-1114](../src/xrGame/ai/stalker/ai_stalker.cpp#L1074-L1114)

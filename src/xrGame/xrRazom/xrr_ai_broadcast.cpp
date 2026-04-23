@@ -17,8 +17,18 @@
 #include "CharacterPhysicsSupport.h"
 #include "PHMovementControl.h"
 #include "Inventory.h"
+#include "InventoryOwner.h"
+#include "Weapon.h"
 #include "xrServer.h"
 #include "Level.h"
+#include "object_handler_space.h"
+#include "object_handler_planner.h"
+#include <cstring>
+
+// Focused AI-sync trace: log host-side derivation for ONE named NPC.
+// Empty → disabled.  Set to the substring to match CInventoryOwner::Name().
+// Throttled to one line per heartbeat (60 ticks ≈ 2 s) via AiSentState::last_sent_tick.
+static const char* XRR_TRACE_NPC_NAME = "Fanatic";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -46,7 +56,12 @@ enum AiFlagBit : u8
     //   00 = Free, 01 = Danger, 10 = Panic  (11 unused)
     FLAG_MENTAL_LO     = 0x08,
     FLAG_MENTAL_HI     = 0x10,
-    // 0x20, 0x40, 0x80 reserved
+    // Weapon visually slung on back (CWeapon::strapped_mode).
+    // Independent of active slot: a calm stalker keeps slot=3 but flips strapped=true,
+    // causing SelectAnimation to pick no_object_animation (idle gestures + weapon-on-back)
+    // instead of weapon_animation (weapon-in-hand pose).
+    FLAG_STRAPPED      = 0x20,
+    // 0x40, 0x80 reserved
 };
 
 static u8 derive_velocity_tier(float v)
@@ -59,15 +74,23 @@ static u8 derive_velocity_tier(float v)
 
 static u8 derive_flags_stalker(CAI_Stalker* s)
 {
+    u8 flags = 0;
+
+    // Strapped bit: computed first and preserved across the scripted short-circuit.
+    // Peer needs this even for scripted NPCs so the torso animation selector picks
+    // no_object_animation (weapon on back + idle gestures) vs weapon_animation.
+    if (auto* w = smart_cast<CWeapon*>(s->inventory().ActiveItem()))
+        if (w->strapped_mode())
+            flags |= FLAG_STRAPPED;
+
     // Script-driven poses (campfire sit, rest, scripted gestures) run as an animation
     // that overrides body_state() visually but leaves the underlying flag at whatever
     // the pose expects, often Crouch.  Peers can't replay the script anim, so shipping
     // the raw flags would make the mirror render a bare crouch-idle (= "squat").
-    // Neutral flags → peer shows plain stand-idle, visually acceptable.
+    // Return just the strapped bit → peer shows plain stand-idle, visually acceptable.
     if (s->bfScriptAnimation() || s->animation_movement_controlled())
-        return 0;
+        return flags;
 
-    u8 flags = 0;
     if (s->movement().body_state() == MonsterSpace::eBodyStateCrouch)
         flags |= FLAG_CROUCH;
     switch (s->movement().mental_state()) {
@@ -122,16 +145,24 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
     float velocity    = 0.f;
     u8    flags       = 0;
     u8    slot        = 0xFF;
-    u8    vtier       = 0;
-    u32   legs_anim   = u32(-1);
-    u32   torso_anim  = u32(-1);
-
+    u8    vtier            = 0;
+    u8    planner_state_cur = u8(-1);
     if (is_stalker)
     {
         CAI_Stalker* s = static_cast<CAI_Stalker*>(mon);
         const bool scripted = s->bfScriptAnimation() || s->animation_movement_controlled();
         flags  = derive_flags_stalker(s);
         slot   = derive_slot_stalker(s);
+        // Planner action state — drives Layer 2 torso animations (draw, holster, aim, fire).
+        // current_action_state_id() returns (current_action_id & 0xffff); eWorldOperatorDummy
+        // (u32(-1) = 0xffffffff → & 0xffff = 0xffff → & 0xff = 0xff = u8(-1)) is treated as
+        // "no active action" on the peer and falls through to the Layer 1 base-pose path.
+        // Suppressed for scripted NPCs: the planner keeps running during scripted poses but
+        // the peer can't replay the script anim anyway, so mixing Layer 2 state with it
+        // would produce conflicting poses (e.g. scripted campfire sit + draw animation).
+        if (!scripted)
+            planner_state_cur = static_cast<u8>(
+                s->CObjectHandler::planner().current_action_state_id() & 0xFF);
         // Scripted NPCs: leave velocity=0 so vtier=0 (idle), matching the
         // neutral flags from derive_flags_stalker() — peer renders plain stand-idle.
         if (!scripted)
@@ -143,10 +174,60 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
         body_yaw    = s->movement().m_body.current.yaw;
         torso_yaw   = s->movement().m_body.current.yaw;
         torso_pitch = s->movement().m_body.current.pitch;
-        // v2: legs drives locomotion (walk/run/idle), torso drives combat pose/weapon aim.
-        // global is only set for rare full-body overrides (death, hit reactions) — skip it.
-        legs_anim  = s->animation().legs().animation().val;
-        torso_anim = s->animation().torso().animation().val;
+
+        // Focused AI-sync trace: named-NPC end-to-end diagnostic.
+        // Logs each state CHANGE (plus periodic heartbeat) so the delay between
+        // host mental-state flips and peer reception is visible on the timeline.
+        // planner= is the ObjectHandler action state — the key Layer-2 signal:
+        //   4 = eWorldOperatorStrapping    (playing holster-weapon animation on host)
+        //   5 = eWorldOperatorStrapping2Idle
+        //   6 = eWorldOperatorUnstrapping  (playing draw-weapon animation on host)
+        //   7 = eWorldOperatorUnstrapping2Idle
+        //   8 = eWorldOperatorStrapped     (idle, weapon on back)
+        //   9 = eWorldOperatorIdle         (weapon in hand, nothing special)
+        //  10 = eWorldOperatorAim1
+        // See object_handler_space.h and docs/ai_sync_design.md §13.
+        if (XRR_TRACE_NPC_NAME && XRR_TRACE_NPC_NAME[0])
+        {
+            const char* cname = static_cast<CInventoryOwner*>(s)->Name();
+            if (cname && std::strstr(cname, XRR_TRACE_NPC_NAME))
+            {
+                CWeapon* w = smart_cast<CWeapon*>(s->inventory().ActiveItem());
+                const bool strapped_host = w ? w->strapped_mode() : false;
+                const bool can_strap     = w ? w->can_be_strapped() : false;
+                const u32  planner_state = s->CObjectHandler::planner().current_action_state_id();
+                static u32 s_last_trace_tick  = 0;
+                static u8  s_last_flags       = 0xFF;
+                static int s_last_mental      = -1;
+                static u32 s_last_planner     = u32(-1);
+                const int  cur_mental = (int)s->movement().mental_state();
+                const bool changed = (flags != s_last_flags)
+                                  || (cur_mental != s_last_mental)
+                                  || (planner_state != s_last_planner);
+                if (changed || (m_tick - s_last_trace_tick >= HEARTBEAT_TICKS))
+                {
+                    s_last_trace_tick  = m_tick;
+                    s_last_flags       = flags;
+                    s_last_mental      = cur_mental;
+                    s_last_planner     = planner_state;
+                    Msg("[xrRazom][AI-trace][HOST %s id=%u t=%u] scripted=%d anim_ctrl=%d "
+                        "body=%d mental=%d move=%d slot=%u vel=%.2f vtier=%u strap=%d "
+                        "can_strap=%d planner=%u -> flags=0x%02x%s",
+                        cname, host_id, m_tick,
+                        (int)s->bfScriptAnimation(),
+                        (int)s->animation_movement_controlled(),
+                        (int)s->movement().body_state(),
+                        cur_mental,
+                        (int)s->movement().movement_type(),
+                        (unsigned)slot, velocity,
+                        (unsigned)derive_velocity_tier(velocity),
+                        (int)strapped_host, (int)can_strap,
+                        (unsigned)planner_state,
+                        (unsigned)flags,
+                        changed ? " CHG" : "");
+                }
+            }
+        }
     }
     else
     {
@@ -197,8 +278,8 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
         mask |= AI_FLAGS;
     if (!alive && prev.alive)
         mask |= AI_DEAD;
-    if (is_new || legs_anim != prev.legs_anim || torso_anim != prev.torso_anim)
-        mask |= AI_ANIM;
+    if (is_stalker && (is_new || planner_state_cur != prev.planner_state))
+        mask |= AI_PLANNER_STATE;
 
     // Full-state heartbeat (not just POS): recovers from (a) dropped initial
     // broadcasts — mirror might be unregistered when our first packet arrives,
@@ -208,7 +289,8 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
     {
         if (m_tick - prev.last_sent_tick < HEARTBEAT_TICKS)
             return 0; // nothing to send
-        mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | AI_ANIM;
+        mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS;
+        if (is_stalker) mask |= AI_PLANNER_STATE;
     }
 
     // Write wire entry
@@ -235,11 +317,8 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
         w.w_u8(slot);
         w.w_u8(vtier);
     }
-    if (mask & AI_ANIM)
-    {
-        w.w_u32(legs_anim);
-        w.w_u32(torso_anim);
-    }
+    if (mask & AI_PLANNER_STATE)
+        w.w_u8(planner_state_cur);
 
     // Update cache
     prev.pos          = live_pos;
@@ -252,8 +331,7 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
     prev.velocity_tier = vtier;
     prev.alive        = alive ? 1u : 0u;
     prev.last_sent_tick = m_tick;
-    prev.legs_anim    = legs_anim;
-    prev.torso_anim   = torso_anim;
+    prev.planner_state = planner_state_cur;
 
     return mask;
 }

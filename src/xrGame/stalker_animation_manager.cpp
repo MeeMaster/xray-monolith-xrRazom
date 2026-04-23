@@ -69,6 +69,12 @@ void CStalkerAnimationManager::reinit()
 	m_last_non_zero_speed = m_target_speed;
 
 	m_special_danger_move = false;
+	m_mirror_planner_state  = u32(-1);
+}
+
+void CStalkerAnimationManager::set_mirror_planner_state(u32 state)
+{
+	m_mirror_planner_state = state;
 }
 
 void CStalkerAnimationManager::reload()

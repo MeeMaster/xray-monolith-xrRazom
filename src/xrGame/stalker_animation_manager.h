@@ -83,6 +83,9 @@ private:
 	float m_last_non_zero_speed;
 	bool m_special_danger_move;
 
+private:
+	u32     m_mirror_planner_state;  // AI_PLANNER_STATE network override for mirrors; u32(-1) = none
+
 public:
 	typedef fastdelegate::FastDelegate<MotionID (bool&)> AnimationSelector;
 	typedef fastdelegate::FastDelegate<void ()> AnimationCallback;
@@ -221,6 +224,10 @@ private:
 public:
 			void					add_animation_stats		();
 #endif // DEBUG
+
+public:
+	IC u32  mirror_planner_state() const;
+	void    set_mirror_planner_state(u32 state);
 
 public:
 	IC AnimationSelector const& global_selector() const;

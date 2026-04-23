@@ -8,7 +8,13 @@
 #include "ai_space.h"
 #include "script_engine.h"
 #include "CustomMonster.h"
+#include "ai/stalker/ai_stalker.h"
+#include "stalker_animation_manager.h"
+#include "Inventory.h"
+#include "InventoryOwner.h"
+#include "Weapon.h"
 #include "Level.h"
+#include <cstring>
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "../Include/xrRender/animation_motion.h"
 #include <steam/isteamnetworkingsockets.h>
@@ -542,14 +548,14 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
             float   torso_yaw { 0.f }, torso_pitch { 0.f };
             float   health    { 0.f };
             u8      flags     { 0 }, slot { 0xFF }, vtier { 0 };
-            u32     legs_anim { u32(-1) }, torso_anim { u32(-1) };
+            u8      planner_state { u8(-1) };
 
             if (mask & AI_POS)   { pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32(); }
             if (mask & AI_YAW)   { body_yaw = rd.r_f32(); }
             if (mask & AI_AIM)   { torso_yaw = rd.r_f32(); torso_pitch = rd.r_f32(); }
             if (mask & AI_HEALTH){ health = rd.r_f32(); }
-            if (mask & AI_FLAGS) { flags = rd.r_u8(); slot = rd.r_u8(); vtier = rd.r_u8(); }
-            if (mask & AI_ANIM)  { legs_anim = rd.r_u32(); torso_anim = rd.r_u32(); }
+            if (mask & AI_FLAGS)         { flags = rd.r_u8(); slot = rd.r_u8(); vtier = rd.r_u8(); }
+            if (mask & AI_PLANNER_STATE) { planner_state = rd.r_u8(); }
 
             u16 client_id = mgr->mirror_client_id(host_id);
             if (client_id == u16(-1)) continue;
@@ -562,21 +568,20 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
 
             // Push a fresh net_update into the deque.
             // The engine's CCustomMonster::UpdateCL interpolation path picks it up.
-            if (mask & (AI_POS | AI_YAW | AI_AIM))
+            // Partial masks (e.g. AI_YAW without AI_POS) fall back to NET.back() for
+            // missing fields — guard against empty deque before any back() access.
+            if ((mask & (AI_POS | AI_YAW | AI_AIM)) && (mask & AI_POS || !mon->NET.empty()))
             {
                 CCustomMonster::net_update N;
                 N.dwTimeStamp  = Level().timeServer();
-                N.p_pos        = (mask & AI_POS)  ? pos       : mon->NET.back().p_pos;
-                N.o_model      = (mask & AI_YAW)  ? body_yaw  : mon->NET.back().o_model;
-                N.o_torso.yaw  = (mask & AI_AIM)  ? torso_yaw : mon->NET.back().o_torso.yaw;
-                N.o_torso.pitch= (mask & AI_AIM)  ? torso_pitch : mon->NET.back().o_torso.pitch;
-                N.fHealth      = (mask & AI_HEALTH) ? health : mon->NET.back().fHealth;
+                N.p_pos        = (mask & AI_POS)  ? pos          : mon->NET.back().p_pos;
+                N.o_model      = (mask & AI_YAW)  ? body_yaw     : mon->NET.back().o_model;
+                N.o_torso.yaw  = (mask & AI_AIM)  ? torso_yaw    : mon->NET.back().o_torso.yaw;
+                N.o_torso.pitch= (mask & AI_AIM)  ? torso_pitch  : mon->NET.back().o_torso.pitch;
+                N.fHealth      = (mask & AI_HEALTH)? health       : mon->NET.back().fHealth;
 
-                if (!mon->NET.empty())
-                {
-                    if (static_cast<u32>(mon->NET.size()) >= NET_DEQUE_MAX)
-                        mon->NET.pop_front();
-                }
+                if (!mon->NET.empty() && static_cast<u32>(mon->NET.size()) >= NET_DEQUE_MAX)
+                    mon->NET.pop_front();
                 mon->NET.push_back(N);
             }
             else if ((mask & AI_HEALTH) && !mon->NET.empty())
@@ -590,12 +595,50 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
 
             // FLAGS: fire Lua callback for state_mgr re-derivation (rare, on change only)
             if (mask & AI_FLAGS)
+            {
                 mgr->fire_mirror_state_change(client_id, flags, slot, vtier);
 
-            // AI_ANIM (legs_anim / torso_anim) fields are decoded above for delta tracking
-            // but NOT applied via PlayCycle: MotionID.val is an engine-instance-local index
-            // and crashes with _Xrange when played on the peer's separately-loaded skeleton.
-            // Animation state is driven through movement_type in ai_stalker.cpp instead.
+                // FLAG_STRAPPED (0x20) bit controls CWeapon::strapped_mode — the
+                // "weapon on back vs in hand" distinction that assign_torso_animation
+                // reads to pick no_object_animation (idle gestures) vs weapon_animation
+                // (stiff ready pose).  Apply directly in C++ — no Lua binding needed.
+                if (auto* st = smart_cast<CAI_Stalker*>(mon))
+                {
+                    CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem());
+                    const bool want_strap = (flags & 0x20) != 0;
+                    bool before = false, after = false, can_strap = false;
+                    if (w)
+                    {
+                        before = w->strapped_mode();
+                        can_strap = w->can_be_strapped();
+                        w->strapped_mode(want_strap);
+                        after = w->strapped_mode();
+                    }
+
+                    // Named-NPC strapped-path trace — prints only when flags change.
+                    auto* io = smart_cast<CInventoryOwner*>(st);
+                    const char* nm = io ? io->Name() : "";
+                    if (nm && std::strstr(nm, "Fanatic"))
+                    {
+                        Msg("[xrRazom][AI-trace][PEER STRAP %s id=%u] "
+                            "wire flags=0x%02x want=%d active=%s can_strap=%d "
+                            "strapped_before=%d strapped_after=%d slot=%u",
+                            nm, client_id, (unsigned)flags, (int)want_strap,
+                            w ? "yes" : "NULL", (int)can_strap,
+                            (int)before, (int)after, (unsigned)slot);
+                    }
+                }
+            }
+
+            // AI_PLANNER_STATE: drive Layer 2 (planner-driven torso animations).
+            // Stores the received ObjectHandler planner state in CStalkerAnimationManager
+            // so assign_torso_animation() selects the correct draw/holster/aim/fire torso
+            // motion instead of falling through to the Layer 1 base-pose path.
+            if ((mask & AI_PLANNER_STATE) && planner_state != u8(-1))
+            {
+                if (auto* st = smart_cast<CAI_Stalker*>(mon))
+                    st->animation().set_mirror_planner_state(static_cast<u32>(planner_state));
+            }
         }
         break;
     }
