@@ -64,10 +64,19 @@ local function emit_online_entities_to_peer(netid)
         if obj and not IsActor(obj) and (IsStalker(obj) or IsMonster(obj))
                 and not proxy_ids[obj:id()] then
             local pos = obj:position()
+            -- active_item/active_slot only exist for CInventoryOwner (stalkers), not monsters
+            local weapon_sec = ""
+            local weapon_slot = 0
+            if IsStalker(obj) then
+                local item = obj:active_item()
+                weapon_sec = item and item:section() or ""
+                weapon_slot = obj:active_slot() or 0
+            end
             gm:AddOnlineEntity(netid, obj:id(), obj:section(),
                 pos.x, pos.y, pos.z,
                 obj:game_vertex_id(), obj:level_vertex_id(),
-                obj:alive() and 1 or 0)
+                obj:alive() and 1 or 0,
+                weapon_sec, weapon_slot)
             count = count + 1
         end
     end
@@ -78,7 +87,9 @@ local function emit_online_entities_to_peer(netid)
         local sec  = get_proxy_section(a:character_community() or "stalker")
         gm:AddOnlineEntity(netid, a:id(), sec,
             pos.x, pos.y, pos.z,
-            a:game_vertex_id(), a:level_vertex_id(), 1)
+            a:game_vertex_id(), a:level_vertex_id(), 1,
+            (a:active_item() and a:active_item():section() or ""),
+            a:active_slot())
         count = count + 1
     end
     gm:FlushOnlineBulk(netid)
@@ -225,10 +236,19 @@ local function on_entity_net_spawn(obj)
         if proxy_id == obj:id() then return end
     end
     local pos = obj:position()
+    -- active_item/active_slot only exist for CInventoryOwner (stalkers), not monsters
+    local weapon_sec = ""
+    local weapon_slot = 0
+    if IsStalker(obj) then
+        local item = obj:active_item()
+        weapon_sec = item and item:section() or ""
+        weapon_slot = obj:active_slot() or 0
+    end
     SteamGameManager():SendAlifeEntityOnline(
         obj:id(), obj:section(),
         pos.x, pos.y, pos.z,
-        obj:game_vertex_id(), obj:level_vertex_id(), 1)
+        obj:game_vertex_id(), obj:level_vertex_id(), 1,
+        weapon_sec, weapon_slot)
 end
 
 -- npc_on_death_callback: NPC died on host → notify peers so they release their mirror.

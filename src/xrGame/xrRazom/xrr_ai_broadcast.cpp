@@ -147,12 +147,16 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
     u8    slot        = 0xFF;
     u8    vtier            = 0;
     u8    planner_state_cur = u8(-1);
+    pcstr cur_section      = "";  // weapon section for delta detection (stalkers only)
     if (is_stalker)
     {
         CAI_Stalker* s = static_cast<CAI_Stalker*>(mon);
         const bool scripted = s->bfScriptAnimation() || s->animation_movement_controlled();
         flags  = derive_flags_stalker(s);
         slot   = derive_slot_stalker(s);
+        // Derive current weapon section for weapon-change delta detection.
+        PIItem aw = s->inventory().ActiveItem();
+        cur_section = aw ? aw->object().cNameSect().c_str() : "";
         // Planner action state — drives Layer 2 torso animations (draw, holster, aim, fire).
         // current_action_state_id() returns (current_action_id & 0xffff); eWorldOperatorDummy
         // (u32(-1) = 0xffffffff → & 0xffff = 0xffff → & 0xff = 0xff = u8(-1)) is treated as
@@ -255,6 +259,23 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
     if (is_new)
         it = m_sent.emplace(host_id, AiSentState{}).first;
     AiSentState& prev = it->second;
+
+    // Weapon section change detection (stalkers only) — send separate WEAPON_CHANGE message.
+    // For new entities, we just cache the section; the spawn-time ALIFE_ONLINE_BULK message
+    // already carries weapon_section/active_slot, so no separate WEAPON_CHANGE is needed.
+    if (is_stalker)
+    {
+        if (is_new)
+        {
+            prev.last_weapon_section = cur_section;
+        }
+        else if (xr_strcmp(cur_section, prev.last_weapon_section.c_str()) != 0)
+        {
+            // Weapon section changed since last tick → notify peers
+            XrrNetManager::get()->send_npc_weapon_change(host_id, cur_section, slot);
+            prev.last_weapon_section = cur_section;
+        }
+    }
 
     // Compute delta mask
     u16 mask = 0;

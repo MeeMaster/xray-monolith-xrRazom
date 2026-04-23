@@ -275,12 +275,16 @@ end
 local entity_map         = {}  -- host_id  → client_id
 local entity_map_reverse = {}  -- client_id → host_id
 
+-- Forward declaration for ensure_mirror_weapon (defined later in this file)
+-- Required because OnAlifeOnlineBulk references it in a CreateTimeEvent callback.
+local ensure_mirror_weapon
+
 -- Called once per entry in ALIFE_ONLINE_BULK, and for ALIFE_ENTITY_ONLINE.
 -- Creates the entity in client A-Life via the whitelisted backdoor.
 -- Also registers the host_id → client_id mapping in the C++ mirror registry so
 -- the AI state-stream handler (ALIFE_NPC_STATE_BULK) can resolve ids without a
 -- Lua round-trip, and so net_Spawn can flip the CObject's Remote() flag.
-function OnAlifeOnlineBulk(host_id, section, x, y, z, gvid, lvid, alive)
+function OnAlifeOnlineBulk(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot)
     if entity_map[host_id] then return end  -- already mirrored
     local pos = vector():set(x, y, z)
     local se  = alife_create_from_host and alife_create_from_host(section, pos, lvid, gvid)
@@ -293,11 +297,29 @@ function OnAlifeOnlineBulk(host_id, section, x, y, z, gvid, lvid, alive)
     SteamGameManager():RegisterMirror(host_id, se.id)
     log("[xrRazom][Client] AlifeOnlineBulk: host=" .. tostring(host_id)
         .. " → client=" .. tostring(se.id) .. " sec=" .. tostring(section))
+
+    -- Attach mirror weapon after entity is registered.
+    -- The CObject spawns lazily; use a deferred check similar to activate_slot retry.
+    local client_id = se.id
+    local deadline = time_global() + 3000
+    local event_key = "xrr_attach_weapon_" .. tostring(client_id)
+    CreateTimeEvent(0, event_key, 0.05, function()
+        local obj = level.object_by_id(client_id)
+        if obj then
+            ensure_mirror_weapon(obj, active_slot, weapon_section)
+            return true  -- done
+        end
+        if time_global() > deadline then
+            log("![xrRazom][Client] OnAlifeOnlineBulk: timeout waiting for CObject id=" .. tostring(client_id))
+            return true
+        end
+        return false  -- keep retrying
+    end)
 end
 
 -- Runtime: entity went online on host level → create mirror if not yet known.
-function OnAlifeEntityOnline(host_id, section, x, y, z, gvid, lvid, alive)
-    OnAlifeOnlineBulk(host_id, section, x, y, z, gvid, lvid, alive)
+function OnAlifeEntityOnline(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot)
+    OnAlifeOnlineBulk(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot)
 end
 
 -- ── Dummy weapon attach (Path B) ──────────────────────────────────────────────
@@ -334,7 +356,7 @@ local function _release_mirror_weapon(client_id)
     mirror_weapons[client_id] = nil
 end
 
-local function ensure_mirror_weapon(obj, slot)
+ensure_mirror_weapon = function(obj, slot, section)
     local client_id = obj:id()
     local cur = mirror_weapons[client_id]
 
@@ -344,26 +366,32 @@ local function ensure_mirror_weapon(obj, slot)
         return
     end
 
-    -- Same slot as the currently attached dummy → nothing to do
-    if cur and cur.slot == slot then return end
+    -- If section is nil/empty, fall back to DUMMY_WEAPON_BY_SLOT
+    local use_section = section
+    if not use_section or use_section == "" then
+        use_section = DUMMY_WEAPON_BY_SLOT[slot]
+    end
 
-    -- Slot changed → release old dummy, spawn new one
+    -- Same slot AND same section → nothing to do
+    if cur and cur.slot == slot and cur.section == use_section then return end
+
+    -- Slot or section changed → release old dummy, spawn new one
     _release_mirror_weapon(client_id)
 
-    local section = DUMMY_WEAPON_BY_SLOT[slot]
+    local spawn_section = use_section
     local ok, se = pcall(function()
-        return alife():create(section,
+        return alife():create(spawn_section,
             obj:position(), obj:level_vertex_id(), obj:game_vertex_id(),
             client_id)  -- parent = stalker server-entity → item lands in inventory
     end)
     if not ok or not se then
-        log("![xrRazom][Client] ensure_mirror_weapon: alife:create(" .. tostring(section)
+        log("![xrRazom][Client] ensure_mirror_weapon: alife:create(" .. tostring(spawn_section)
             .. ") failed for client_id=" .. tostring(client_id))
         return
     end
 
-    mirror_weapons[client_id] = { slot = slot, item_id = se.id }
-    log("[xrRazom][Client] attached dummy " .. section
+    mirror_weapons[client_id] = { slot = slot, item_id = se.id, section = spawn_section }
+    log("[xrRazom][Client] attached dummy " .. spawn_section
         .. " (item_id=" .. tostring(se.id) .. ") to mirror client_id=" .. tostring(client_id)
         .. " slot=" .. tostring(slot))
 
@@ -430,6 +458,15 @@ function on_mirrored_npc_death(victim, killer)
         .. " → host=" .. tostring(host_id))
 end
 
+-- Runtime: host NPC changed active weapon → update mirror's dummy weapon.
+function OnNpcWeaponChange(host_id, section, active_slot)
+    local client_id = entity_map[host_id]
+    if not client_id then return end
+    local obj = level.object_by_id(client_id)
+    if not obj or not obj:alive() then return end
+    ensure_mirror_weapon(obj, active_slot, section)
+end
+
 -- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
 -- OnPlayerConnected is intentionally NOT exported here: xrr_net_server exports it and
 -- is loaded after this file (alphabetically later), so the server version wins in _G.
@@ -456,6 +493,7 @@ _G.OnJoinEntity             = OnJoinEntity
 _G.OnAlifeOnlineBulk         = OnAlifeOnlineBulk
 _G.OnAlifeEntityOnline       = OnAlifeEntityOnline
 _G.OnEntityReleased          = OnEntityReleased
+_G.OnNpcWeaponChange         = OnNpcWeaponChange
 _G.xrr_on_mirrored_npc_death = on_mirrored_npc_death
 
 -- ── AI state stream helpers (S5) ──────────────────────────────────────────────
@@ -529,44 +567,48 @@ function OnMirrorStateChange(client_id, flags, slot, vtier)
     local obj = level.object_by_id(client_id)
     if not obj or not obj:alive() then return end
 
-    local trace = false
-    if XRR_TRACE_NPC_NAME then
-        local cname = obj:character_name() or ""
-        trace = cname:find(XRR_TRACE_NPC_NAME, 1, true) ~= nil
-    end
+    -- Stalker-specific state sync (body/movement/mental state + weapon)
+    if IsStalker(obj) then
+        local trace = false
+        if XRR_TRACE_NPC_NAME then
+            local cname = obj:character_name() or ""
+            trace = cname:find(XRR_TRACE_NPC_NAME, 1, true) ~= nil
+        end
 
-    -- Before: reads m_current (engine's "live" state) + m_target (what we last wrote)
-    local b_body, b_mental, b_move, b_tbody, b_tmental, b_tmove
-    if trace then
-        b_body   = obj:body_state()
-        b_mental = obj:mental_state()
-        b_move   = obj:movement_type()
-        b_tbody   = obj:target_body_state()
-        b_tmental = obj:target_mental_state()
-        b_tmove   = obj:target_movement_type()
-    end
+        -- Before: reads m_current (engine's "live" state) + m_target (what we last wrote)
+        local b_body, b_mental, b_move, b_tbody, b_tmental, b_tmove
+        if trace then
+            b_body   = obj:body_state()
+            b_mental = obj:mental_state()
+            b_move   = obj:movement_type()
+            b_tbody   = obj:target_body_state()
+            b_tmental = obj:target_mental_state()
+            b_tmove   = obj:target_movement_type()
+        end
 
-    derive_state_from_flags(obj, flags, vtier)
-    ensure_mirror_weapon(obj, slot)
+        derive_state_from_flags(obj, flags, vtier)
+        ensure_mirror_weapon(obj, slot, nil)  -- nil section = use cached or fallback
 
-    if trace then
-        -- After: body_state() still reads m_current (unchanged until force_sync_anim_state
-        -- runs in UpdateCL).  target_*() reads m_target — should reflect our writes.
-        local a_body   = obj:body_state()
-        local a_mental = obj:mental_state()
-        local a_move   = obj:movement_type()
-        local a_tbody   = obj:target_body_state()
-        local a_tmental = obj:target_mental_state()
-        local a_tmove   = obj:target_movement_type()
-        local act = obj:active_slot()
-        log(string.format(
-            "[xrRazom][AI-trace][PEER id=%d] wire flags=0x%02x slot=%d vtier=%d"
-            .. " | before cur=(%d,%d,%d) tgt=(%d,%d,%d)"
-            .. " | after cur=(%d,%d,%d) tgt=(%d,%d,%d) act_slot=%d",
-            client_id, flags, slot, vtier,
-            b_body, b_mental, b_move, b_tbody, b_tmental, b_tmove,
-            a_body, a_mental, a_move, a_tbody, a_tmental, a_tmove, act))
+        if trace then
+            -- After: body_state() still reads m_current (unchanged until force_sync_anim_state
+            -- runs in UpdateCL).  target_*() reads m_target — should reflect our writes.
+            local a_body   = obj:body_state()
+            local a_mental = obj:mental_state()
+            local a_move   = obj:movement_type()
+            local a_tbody   = obj:target_body_state()
+            local a_tmental = obj:target_mental_state()
+            local a_tmove   = obj:target_movement_type()
+            local act = obj:active_slot()
+            log(string.format(
+                "[xrRazom][AI-trace][PEER id=%d] wire flags=0x%02x slot=%d vtier=%d"
+                .. " | before cur=(%d,%d,%d) tgt=(%d,%d,%d)"
+                .. " | after cur=(%d,%d,%d) tgt=(%d,%d,%d) act_slot=%d",
+                client_id, flags, slot, vtier,
+                b_body, b_mental, b_move, b_tbody, b_tmental, b_tmove,
+                a_body, a_mental, a_move, a_tbody, a_tmental, a_tmove, act))
+        end
     end
+    -- Monsters: no body/movement/mental state sync; they have their own animation system
 end
 
 _G.OnMirrorStateChange = OnMirrorStateChange

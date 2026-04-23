@@ -235,7 +235,8 @@ void XrrNetManager::begin_online_bulk(u64 netid)
 }
 
 void XrrNetManager::add_online_entity(u64 netid, u32 host_id, pcstr section,
-                                       float x, float y, float z, u16 gvid, u32 lvid, u8 alive)
+                                       float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
+                                       pcstr weapon_section, u8 active_slot)
 {
     m_online_bulk_writer.w_u32(host_id);
     m_online_bulk_writer.w_str(section);
@@ -245,6 +246,8 @@ void XrrNetManager::add_online_entity(u64 netid, u32 host_id, pcstr section,
     m_online_bulk_writer.w_u16(gvid);
     m_online_bulk_writer.w_u32(lvid);
     m_online_bulk_writer.w_u8(alive);
+    m_online_bulk_writer.w_str(weapon_section);
+    m_online_bulk_writer.w_u8(active_slot);
     ++m_online_bulk_count;
 }
 
@@ -256,7 +259,8 @@ void XrrNetManager::flush_online_bulk(u64 netid)
 }
 
 void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
-                                             float x, float y, float z, u16 gvid, u32 lvid, u8 alive)
+                                             float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
+                                             pcstr weapon_section, u8 active_slot)
 {
     XrrWriter w;
     w.w_u32(host_id);
@@ -265,6 +269,8 @@ void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
     w.w_u16(gvid);
     w.w_u32(lvid);
     w.w_u8(alive);
+    w.w_str(weapon_section);
+    w.w_u8(active_slot);
     send_rpc_all(XrrMsgType::ALIFE_ENTITY_ONLINE, w.buf);
 }
 
@@ -281,6 +287,15 @@ void XrrNetManager::rpc_peer_npc_killed(u32 host_id)
     w.w_u32(host_id);
     if (!m_is_host && m_client.is_connected())
         m_rpc.send_reliable(m_client.connection(), XrrMsgType::PEER_NPC_KILLED, w.buf);
+}
+
+void XrrNetManager::send_npc_weapon_change(u32 host_id, pcstr section, u8 slot)
+{
+    XrrWriter w;
+    w.w_u32(host_id);
+    w.w_str(section);
+    w.w_u8(slot);
+    send_rpc_all(XrrMsgType::ALIFE_NPC_WEAPON_CHANGE, w.buf);
 }
 
 // ── Mirror registry ──────────────────────────────────────────────────────────

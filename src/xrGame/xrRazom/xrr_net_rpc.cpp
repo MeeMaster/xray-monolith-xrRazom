@@ -480,6 +480,8 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
             u16        gvid    = rd.r_u16();
             u32        lvid    = rd.r_u32();
             u8         alive   = rd.r_u8();
+            XrrStrView weap_sec = rd.r_str();
+            u8         weap_slot = rd.r_u8();
             lua_pushnumber (L, host_id);
             lua_pushlstring(L, sec.ptr, sec.len);
             lua_pushnumber (L, x);
@@ -488,7 +490,9 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
             lua_pushnumber (L, gvid);
             lua_pushnumber (L, lvid);
             lua_pushnumber (L, alive);
-            xrr_lua_call_safe(L, "OnAlifeOnlineBulk", 8);
+            lua_pushlstring(L, weap_sec.ptr, weap_sec.len);
+            lua_pushnumber (L, weap_slot);
+            xrr_lua_call_safe(L, "OnAlifeOnlineBulk", 10);
         }
         break;
     }
@@ -502,6 +506,8 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         u16        gvid    = rd.r_u16();
         u32        lvid    = rd.r_u32();
         u8         alive   = rd.r_u8();
+        XrrStrView weap_sec = rd.r_str();
+        u8         weap_slot = rd.r_u8();
         lua_pushnumber (L, host_id);
         lua_pushlstring(L, sec.ptr, sec.len);
         lua_pushnumber (L, x);
@@ -510,7 +516,9 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         lua_pushnumber (L, gvid);
         lua_pushnumber (L, lvid);
         lua_pushnumber (L, alive);
-        xrr_lua_call_safe(L, "OnAlifeEntityOnline", 8);
+        lua_pushlstring(L, weap_sec.ptr, weap_sec.len);
+        lua_pushnumber (L, weap_slot);
+        xrr_lua_call_safe(L, "OnAlifeEntityOnline", 10);
         break;
     }
     case XrrMsgType::ENTITY_RELEASED:
@@ -518,6 +526,17 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         u32 host_id = rd.r_u32();
         lua_pushnumber(L, host_id);
         xrr_lua_call_safe(L, "OnEntityReleased", 1);
+        break;
+    }
+    case XrrMsgType::ALIFE_NPC_WEAPON_CHANGE:
+    {
+        u32        host_id = rd.r_u32();
+        XrrStrView sec     = rd.r_str();
+        u8         slot    = rd.r_u8();
+        lua_pushnumber(L, host_id);
+        lua_pushlstring(L, sec.ptr, sec.len);
+        lua_pushnumber(L, slot);
+        xrr_lua_call_safe(L, "OnNpcWeaponChange", 3);
         break;
     }
     case XrrMsgType::PEER_NPC_KILLED:

@@ -39,6 +39,7 @@ enum class XrrMsgType : u8
     PEER_NPC_KILLED      = 0x1C,  // peer → host: peer killed an NPC (host_id), host triggers death
     ALIFE_NPC_STATE_BULK  = 0x1D,  // host → all peers: per-tick delta state for online stalkers/monsters
     ALIFE_NPC_SCRIPT_ANIM = 0x1E,  // host → all peers: NPC play_cycle / add_animation event
+    ALIFE_NPC_WEAPON_CHANGE = 0x1F,  // host → all peers: NPC active weapon section changed
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

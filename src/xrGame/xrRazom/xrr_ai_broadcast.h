@@ -16,6 +16,7 @@ struct AiSentState
     u8      alive       { 1 };
     u32     last_sent_tick { 0 };
     u8      planner_state { u8(-1) };  // eWorldOperator* low-byte; u8(-1) = initial/unknown
+    xr_string last_weapon_section;     // last transmitted weapon section for delta detection
 };
 
 // Host-side broadcast loop: once per tick (30 Hz default), iterates all online
