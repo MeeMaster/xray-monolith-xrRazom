@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_ai_broadcast.h"
+#include "xrr_ai_flags.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
@@ -45,26 +46,6 @@ static const float VEL_SPRINT = 4.5f;
 // ── FLAGS byte derivation ─────────────────────────────────────────────────────
 
 namespace {
-
-// body_state_flags layout (must match xrr_apply_npc_state_bulk in xrr_mirror_apply.cpp)
-enum AiFlagBit : u8
-{
-    FLAG_CROUCH        = 0x01,
-    FLAG_RUN           = 0x02,
-    FLAG_SPRINT        = 0x04,
-    // bits 0x08+0x10 encode mental_state as a 2-bit field:
-    //   00 = Free, 01 = Danger, 10 = Panic  (11 unused)
-    FLAG_MENTAL_LO     = 0x08,
-    FLAG_MENTAL_HI     = 0x10,
-    // Weapon visually slung on back (CWeapon::strapped_mode).
-    // Independent of active slot: a calm stalker keeps slot=3 but flips strapped=true,
-    // causing SelectAnimation to pick no_object_animation (idle gestures + weapon-on-back)
-    // instead of weapon_animation (weapon-in-hand pose).
-    FLAG_STRAPPED      = 0x20,
-    // Host NPC is currently firing (active weapon IsWorking() == true)
-    FLAG_FIRING        = 0x40,
-    // 0x80 reserved
-};
 
 static u8 derive_velocity_tier(float v)
 {

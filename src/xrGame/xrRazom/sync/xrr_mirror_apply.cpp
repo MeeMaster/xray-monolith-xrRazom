@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_mirror_apply.h"
+#include "xrr_ai_flags.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
@@ -24,15 +25,6 @@
 using namespace MonsterSpace;
 
 static const u32 NET_DEQUE_MAX = 6; // max entries kept in peer mirror's NET deque
-
-// AI_FLAGS bit layout (matches xrr_ai_broadcast.cpp)
-static const u8 FLAG_CROUCH    = 0x01;
-static const u8 FLAG_RUN       = 0x02;
-static const u8 FLAG_SPRINT    = 0x04;
-static const u8 FLAG_MENTAL_LO = 0x08;
-static const u8 FLAG_MENTAL_HI = 0x10;
-static const u8 FLAG_STRAPPED  = 0x20;
-static const u8 FLAG_FIRING    = 0x40;
 
 void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
 {
