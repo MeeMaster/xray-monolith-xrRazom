@@ -274,10 +274,23 @@ void XrrNetManager::add_online_entity(u64 netid, u32 host_id, pcstr section,
     m_online_bulk_writer.w_u8(flags);
     m_online_bulk_writer.w_u8(planner_state);
     ++m_online_bulk_count;
+
+    // Mid-accumulation flush when chunk threshold reached
+    if (m_online_bulk_count >= XRR_ONLINE_BULK_CHUNK_ENTITIES) {
+        pstor_patch_u16(m_online_bulk_writer.buf, 0, m_online_bulk_count);
+        send_rpc_to(m_online_bulk_netid, XrrMsgType::ALIFE_ONLINE_BULK, m_online_bulk_writer.buf);
+        Msg("[xrRazom] AlifeOnlineBulk mid-flush: %u entities → peer %llu", m_online_bulk_count, m_online_bulk_netid);
+        m_online_bulk_writer = XrrWriter{};
+        m_online_bulk_writer.w_u16(0);  // count placeholder for next chunk
+        m_online_bulk_count = 0;
+    }
 }
 
 void XrrNetManager::flush_online_bulk(u64 netid)
 {
+    // Guard: mid-accumulation flush may have already drained the last chunk
+    if (m_online_bulk_count == 0) return;
+
     pstor_patch_u16(m_online_bulk_writer.buf, 0, m_online_bulk_count);
     send_rpc_to(m_online_bulk_netid, XrrMsgType::ALIFE_ONLINE_BULK, m_online_bulk_writer.buf);
     Msg("[xrRazom] AlifeOnlineBulk: %u entities → peer %llu", m_online_bulk_count, m_online_bulk_netid);

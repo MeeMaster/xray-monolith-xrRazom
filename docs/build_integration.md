@@ -58,15 +58,27 @@ from the initial setup session (2026-04-17):
 
 ## 3. vcxproj changes
 
-`xrGame` is a **static library** — the final link happens in `xrEngine` (the Application
-project that produces `AnomalyDX*.exe`). Changes go in two separate projects:
-
-**`src/xrGame/xrGame.vcxproj`** — include path so `xrr_net_*.cpp` can see GNS headers
-(already applied to all 5 configurations):
+**Project structure (as of 2026-04-24):** xrRazom is a separate static library project.
 
 ```
-AdditionalIncludeDirectories: ..\..\3rd party\gns\include
+src/xrGame/xrRazom/xrRazom.vcxproj   ← owns all xrRazom .cpp / .h files
+src/xrGame/xrGame.vcxproj            ← ProjectReference → xrRazom.vcxproj (no xrRazom sources here)
+src/xrEngine/xrEngine.vcxproj        ← final link (exe)
 ```
+
+### Adding a new xrRazom C++ file
+
+Register it in **`src/xrGame/xrRazom/xrRazom.vcxproj`** only — not in `xrGame.vcxproj`:
+
+```xml
+<ClCompile Include="xrr_my_new_file.cpp" />   <!-- in the <ItemGroup> with other ClCompile -->
+<ClInclude Include="xrr_my_new_file.h" />     <!-- in the <ItemGroup> with other ClInclude -->
+```
+
+All include paths (GNS headers, xrCore, luabind, etc.) are already configured in
+`xrRazom.vcxproj` for all 5 build configurations. No changes needed in `xrGame.vcxproj`.
+
+### One-time GNS link wiring (already applied)
 
 **`src/xrEngine/xrEngine.vcxproj`** — lib path and import lib for the final link:
 
@@ -75,7 +87,7 @@ AdditionalLibraryDirectories: ..\..\3rd party\gns\lib\x64
 AdditionalDependencies:       GameNetworkingSockets.lib
 ```
 
-Apply both sets of changes to `Debug|x64` and `Release|x64` configurations.
+Apply to `Debug|x64` and `Release|x64` configurations.
 
 ---
 

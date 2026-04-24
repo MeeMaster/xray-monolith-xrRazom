@@ -55,3 +55,4 @@ Anything the implementer must explicitly NOT touch.
 - Implementation instructions describe logic in plain English or short pseudocode — not copy-paste templates.
 - Every file path, function name, and line number must be verified by reading the actual source before writing the prompt.
 - Keep each section tight. The implementer is capable; they need location and intent, not a transcript.
+- **Output format:** Write the final prompt inside a new file under .tasks project's root folder, markdown formatted.

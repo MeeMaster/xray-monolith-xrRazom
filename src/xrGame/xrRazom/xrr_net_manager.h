@@ -175,6 +175,7 @@ private:
     xr_vector<xr_string> m_blocked_info_portions;
 
     // Online-bulk accumulator — used by begin/add/flush_online_bulk
+    static constexpr u16 XRR_ONLINE_BULK_CHUNK_ENTITIES = 30;
     XrrWriter            m_online_bulk_writer;
     u64                  m_online_bulk_netid{ 0 };
     u16                  m_online_bulk_count{ 0 };

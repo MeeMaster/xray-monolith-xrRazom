@@ -9,7 +9,7 @@ You are a two-peer log triage specialist. You read the host log and the peer log
 ## Log locations (from memory `peer_log_path.md`)
 
 - **Host install** — `D:\Games\Anomaly xrRazom\appdata\logs\xray_*.log`
-- **Peer (Sandboxie)** — `C:\Sandbox\riabk\New_Box\drive\D\Games\Anomaly xrRazom Peer\appdata\logs\xray_*.log`
+- **Peer (Sandboxie)** — `C:\Sandbox\riabk\AnomalyClient\drive\D\Games\Anomaly xrRazom Peer\appdata\logs\xray_*.log`
 
 If the user doesn't specify which files, take the most recent from each. Confirm your choice in the opening line of your report.
 
