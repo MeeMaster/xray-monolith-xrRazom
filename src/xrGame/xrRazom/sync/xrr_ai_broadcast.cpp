@@ -115,256 +115,287 @@ static u8 derive_slot_stalker(CAI_Stalker* s)
     return static_cast<u8>(s->inventory().GetActiveSlot() & 0xFF);
 }
 
+// -----------------------------------------------------------------------------
+// Helper: Trace NPC state changes for debugging
+// -----------------------------------------------------------------------------
+static void trace_npc_state(CAI_Stalker* s, u32 host_id, u32 tick, u8 flags,
+                             u8 slot, float velocity, u32 planner_state)
+{
+    if (!XRR_TRACE_NPC_NAME || !XRR_TRACE_NPC_NAME[0]) return;
+
+    const char* cname = static_cast<CInventoryOwner*>(s)->Name();
+    if (!cname || !std::strstr(cname, XRR_TRACE_NPC_NAME)) return;
+
+    CWeapon* w = smart_cast<CWeapon*>(s->inventory().ActiveItem());
+    const bool strapped_host = w ? w->strapped_mode() : false;
+    const bool can_strap     = w ? w->can_be_strapped() : false;
+    const u32  planner_st    = s->CObjectHandler::planner().current_action_state_id();
+
+    static u32 s_last_trace_tick  = 0;
+    static u8  s_last_flags       = 0xFF;
+    static int s_last_mental      = -1;
+    static u32 s_last_planner     = u32(-1);
+
+    const int  cur_mental = (int)s->movement().mental_state();
+    const bool changed = (flags != s_last_flags)
+                      || (cur_mental != s_last_mental)
+                      || (planner_st != s_last_planner);
+
+    if (changed || (tick - s_last_trace_tick >= HEARTBEAT_TICKS))
+    {
+        s_last_trace_tick  = tick;
+        s_last_flags       = flags;
+        s_last_mental      = cur_mental;
+        s_last_planner     = planner_st;
+        Msg("[xrRazom][AI-trace][HOST %s id=%u t=%u] scripted=%d anim_ctrl=%d "
+            "body=%d mental=%d move=%d slot=%u vel=%.2f vtier=%u strap=%d "
+            "can_strap=%d planner=%u -> flags=0x%02x%s",
+            cname, host_id, tick,
+            (int)s->bfScriptAnimation(),
+            (int)s->animation_movement_controlled(),
+            (int)s->movement().body_state(),
+            cur_mental,
+            (int)s->movement().movement_type(),
+            (unsigned)slot, velocity,
+            (unsigned)derive_velocity_tier(velocity),
+            (int)strapped_host, (int)can_strap,
+            (unsigned)planner_st,
+            (unsigned)flags,
+            changed ? " CHG" : "");
+    }
+}
+
 } // namespace
 
-// ── Delta-mask computation ────────────────────────────────────────────────────
+// ── State extraction ──────────────────────────────────────────────────────────
+
+struct AiEntityState
+{
+    Fvector pos          { 0.f, 0.f, 0.f };
+    float   body_yaw     { 0.f };
+    float   torso_yaw    { 0.f };
+    float   torso_pitch  { 0.f };
+    float   health       { 0.f };
+    float   velocity     { 0.f };
+    u8      flags        { 0 };
+    u8      slot         { 0xFF };
+    u8      vtier        { 0 };
+    u8      planner_state{ u8(-1) };
+    u8      weapon_state { 0 };
+    u8      weapon_substate{ 0 };
+    pcstr   weapon_section{ "" };
+    bool    alive        { false };
+    bool    scripted     { false };
+};
+
+static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_id, u32 tick)
+{
+    out.scripted = s->bfScriptAnimation() || s->animation_movement_controlled();
+    out.flags    = derive_flags_stalker(s);
+    out.slot     = derive_slot_stalker(s);
+
+    // Weapon section for delta detection
+    PIItem aw = s->inventory().ActiveItem();
+    out.weapon_section = aw ? aw->object().cNameSect().c_str() : "";
+
+    // Weapon state machine
+    if (CWeapon* w = smart_cast<CWeapon*>(aw))
+    {
+        out.weapon_state    = static_cast<u8>(w->GetState() & 0xFF);
+        out.weapon_substate = static_cast<u8>(w->GetReloadState() & 0xFF);
+    }
+
+    // Planner state (suppressed for scripted NPCs)
+    if (!out.scripted)
+        out.planner_state = static_cast<u8>(
+            s->CObjectHandler::planner().current_action_state_id() & 0xFF);
+
+    // Velocity (suppressed for scripted NPCs)
+    if (!out.scripted)
+    {
+        if (auto* phys = s->character_physics_support())
+            if (auto* mc = phys->movement())
+                out.velocity = mc->GetVelocityActual();
+    }
+
+    out.body_yaw    = s->movement().m_body.current.yaw;
+    out.torso_yaw   = s->movement().m_body.current.yaw;
+    out.torso_pitch = s->movement().m_body.current.pitch;
+    out.vtier       = derive_velocity_tier(out.velocity);
+
+    // Debug trace
+    trace_npc_state(s, host_id, tick, out.flags, out.slot, out.velocity,
+                    s->CObjectHandler::planner().current_action_state_id());
+}
+
+static void extract_monster_state(CBaseMonster* m, AiEntityState& out)
+{
+    out.flags = derive_flags_monster(m);
+    if (auto* phys = m->character_physics_support())
+        if (auto* mc = phys->movement())
+            out.velocity = mc->GetVelocityActual();
+    out.vtier = derive_velocity_tier(out.velocity);
+}
+
+// ── Delta mask computation ────────────────────────────────────────────────────
+
+static u16 compute_delta_mask(const AiEntityState& cur, const AiSentState& prev,
+                                bool is_new, bool is_stalker, bool alive)
+{
+    u16 mask = 0;
+
+    if (is_new || cur.pos.distance_to(prev.pos) > POS_THRESH)
+        mask |= AI_POS;
+
+    // Pair AI_YAW/AI_AIM with AI_POS
+    if (mask & AI_POS)
+        mask |= AI_YAW | AI_AIM;
+
+    if (is_new || std::fabsf(cur.body_yaw - prev.body_yaw) > YAW_THRESH)
+        mask |= AI_YAW;
+    if (is_new || std::fabsf(cur.torso_yaw - prev.torso_yaw) > YAW_THRESH
+              || std::fabsf(cur.torso_pitch - prev.torso_pitch) > YAW_THRESH)
+        mask |= AI_AIM;
+    if (is_new || std::fabsf(cur.health - prev.health) > HEALTH_THRESH)
+        mask |= AI_HEALTH;
+    if (is_new || cur.flags != prev.flags || cur.slot != prev.slot || cur.vtier != prev.velocity_tier)
+        mask |= AI_FLAGS;
+    if (!alive && prev.alive)
+        mask |= AI_DEAD;
+    if (is_stalker && (is_new || cur.planner_state != prev.planner_state))
+        mask |= AI_PLANNER_STATE;
+    if (is_stalker && (is_new || cur.weapon_state != prev.weapon_state
+                     || cur.weapon_substate != prev.weapon_substate))
+        mask |= AI_WEAPON_STATE;
+
+    return mask;
+}
+
+// ── Wire serialization ─────────────────────────────────────────────────────────
+
+static void write_state_wire(XrrWriter& w, u32 host_id, u16 mask, const AiEntityState& cur)
+{
+    w.w_u32(host_id);
+    w.w_u16(mask);
+
+    if (mask & AI_POS)
+    {
+        w.w_f32(cur.pos.x);
+        w.w_f32(cur.pos.y);
+        w.w_f32(cur.pos.z);
+    }
+    if (mask & AI_YAW)
+        w.w_f32(cur.body_yaw);
+    if (mask & AI_AIM)
+    {
+        w.w_f32(cur.torso_yaw);
+        w.w_f32(cur.torso_pitch);
+    }
+    if (mask & AI_HEALTH)
+        w.w_f32(cur.health);
+    if (mask & AI_FLAGS)
+    {
+        w.w_u8(cur.flags);
+        w.w_u8(cur.slot);
+        w.w_u8(cur.vtier);
+    }
+    if (mask & AI_PLANNER_STATE)
+        w.w_u8(cur.planner_state);
+    if (mask & AI_WEAPON_STATE)
+    {
+        w.w_u8(cur.weapon_state);
+        w.w_u8(cur.weapon_substate);
+    }
+}
+
+// ── Cache update ──────────────────────────────────────────────────────────────
+
+static void update_cache(AiSentState& prev, const AiEntityState& cur, u32 tick)
+{
+    prev.pos            = cur.pos;
+    prev.body_yaw       = cur.body_yaw;
+    prev.torso_yaw      = cur.torso_yaw;
+    prev.torso_pitch    = cur.torso_pitch;
+    prev.health         = cur.health;
+    prev.flags          = cur.flags;
+    prev.slot           = cur.slot;
+    prev.velocity_tier  = cur.vtier;
+    prev.alive          = cur.alive ? 1u : 0u;
+    prev.last_sent_tick = tick;
+    prev.planner_state  = cur.planner_state;
+    prev.weapon_state   = cur.weapon_state;
+    prev.weapon_substate = cur.weapon_substate;
+}
+
+// ── Main entity write ─────────────────────────────────────────────────────────
 
 u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
                                  CCustomMonster* mon, bool is_stalker)
 {
-    // Position is always read live; orientation from movement manager for stalkers
-    // so we never broadcast the stale values that shedule_Update pushes every 100-250 ms.
-    const float   health    = mon->GetfHealth();
-    const bool    alive     = mon->g_Alive() != 0;
-    const Fvector live_pos  = mon->Position();
+    // Extract current state
+    AiEntityState cur;
+    cur.health   = mon->GetfHealth();
+    cur.alive    = mon->g_Alive() != 0;
+    cur.pos      = mon->Position();
 
-    float body_yaw    = 0.f;
-    float torso_yaw   = 0.f;
-    float torso_pitch = 0.f;
-    float velocity    = 0.f;
-    u8    flags       = 0;
-    u8    slot        = 0xFF;
-    u8    vtier            = 0;
-    u8    planner_state_cur = u8(-1);
-    u8    weapon_state_cur  = 0;   // CWeapon::EWeaponStates
-    u8    weapon_substate_cur = 0; // CWeapon::EWeaponSubStates (reload phases)
-    pcstr cur_section      = "";  // weapon section for delta detection (stalkers only)
     if (is_stalker)
     {
         CAI_Stalker* s = static_cast<CAI_Stalker*>(mon);
-        const bool scripted = s->bfScriptAnimation() || s->animation_movement_controlled();
-        flags  = derive_flags_stalker(s);
-        slot   = derive_slot_stalker(s);
-        // Derive current weapon section for weapon-change delta detection.
-        PIItem aw = s->inventory().ActiveItem();
-        cur_section = aw ? aw->object().cNameSect().c_str() : "";
-        // Weapon state — drives reload/show/hide animations (not planner-driven).
-        // Reload is a weapon state machine, not an ObjectHandler planner action.
-        CWeapon* w = smart_cast<CWeapon*>(aw);
-        if (w)
-        {
-            weapon_state_cur = static_cast<u8>(w->GetState() & 0xFF);
-            weapon_substate_cur = static_cast<u8>(w->GetReloadState() & 0xFF);
-        }
-        // Planner action state — drives Layer 2 torso animations (draw, holster, aim, fire).
-        // current_action_state_id() returns (current_action_id & 0xffff); eWorldOperatorDummy
-        // (u32(-1) = 0xffffffff → & 0xffff = 0xffff → & 0xff = 0xff = u8(-1)) is treated as
-        // "no active action" on the peer and falls through to the Layer 1 base-pose path.
-        // Suppressed for scripted NPCs: the planner keeps running during scripted poses but
-        // the peer can't replay the script anim anyway, so mixing Layer 2 state with it
-        // would produce conflicting poses (e.g. scripted campfire sit + draw animation).
-        if (!scripted)
-            planner_state_cur = static_cast<u8>(
-                s->CObjectHandler::planner().current_action_state_id() & 0xFF);
-        // Scripted NPCs: leave velocity=0 so vtier=0 (idle), matching the
-        // neutral flags from derive_flags_stalker() — peer renders plain stand-idle.
-        if (!scripted)
-        {
-            if (auto* phys = s->character_physics_support())
-                if (auto* mc = phys->movement())
-                    velocity = mc->GetVelocityActual();
-        }
-        body_yaw    = s->movement().m_body.current.yaw;
-        torso_yaw   = s->movement().m_body.current.yaw;
-        torso_pitch = s->movement().m_body.current.pitch;
-
-        // Focused AI-sync trace: named-NPC end-to-end diagnostic.
-        // Logs each state CHANGE (plus periodic heartbeat) so the delay between
-        // host mental-state flips and peer reception is visible on the timeline.
-        // planner= is the ObjectHandler action state — the key Layer-2 signal:
-        //   4 = eWorldOperatorStrapping    (playing holster-weapon animation on host)
-        //   5 = eWorldOperatorStrapping2Idle
-        //   6 = eWorldOperatorUnstrapping  (playing draw-weapon animation on host)
-        //   7 = eWorldOperatorUnstrapping2Idle
-        //   8 = eWorldOperatorStrapped     (idle, weapon on back)
-        //   9 = eWorldOperatorIdle         (weapon in hand, nothing special)
-        //  10 = eWorldOperatorAim1
-        // See object_handler_space.h and docs/ai_sync_design.md §13.
-        if (XRR_TRACE_NPC_NAME && XRR_TRACE_NPC_NAME[0])
-        {
-            const char* cname = static_cast<CInventoryOwner*>(s)->Name();
-            if (cname && std::strstr(cname, XRR_TRACE_NPC_NAME))
-            {
-                CWeapon* w = smart_cast<CWeapon*>(s->inventory().ActiveItem());
-                const bool strapped_host = w ? w->strapped_mode() : false;
-                const bool can_strap     = w ? w->can_be_strapped() : false;
-                const u32  planner_state = s->CObjectHandler::planner().current_action_state_id();
-                static u32 s_last_trace_tick  = 0;
-                static u8  s_last_flags       = 0xFF;
-                static int s_last_mental      = -1;
-                static u32 s_last_planner     = u32(-1);
-                const int  cur_mental = (int)s->movement().mental_state();
-                const bool changed = (flags != s_last_flags)
-                                  || (cur_mental != s_last_mental)
-                                  || (planner_state != s_last_planner);
-                if (changed || (m_tick - s_last_trace_tick >= HEARTBEAT_TICKS))
-                {
-                    s_last_trace_tick  = m_tick;
-                    s_last_flags       = flags;
-                    s_last_mental      = cur_mental;
-                    s_last_planner     = planner_state;
-                    Msg("[xrRazom][AI-trace][HOST %s id=%u t=%u] scripted=%d anim_ctrl=%d "
-                        "body=%d mental=%d move=%d slot=%u vel=%.2f vtier=%u strap=%d "
-                        "can_strap=%d planner=%u -> flags=0x%02x%s",
-                        cname, host_id, m_tick,
-                        (int)s->bfScriptAnimation(),
-                        (int)s->animation_movement_controlled(),
-                        (int)s->movement().body_state(),
-                        cur_mental,
-                        (int)s->movement().movement_type(),
-                        (unsigned)slot, velocity,
-                        (unsigned)derive_velocity_tier(velocity),
-                        (int)strapped_host, (int)can_strap,
-                        (unsigned)planner_state,
-                        (unsigned)flags,
-                        changed ? " CHG" : "");
-                }
-            }
-        }
+        extract_stalker_state(s, cur, host_id, m_tick);
     }
     else
     {
         CBaseMonster* bm = smart_cast<CBaseMonster*>(mon);
         if (bm)
-        {
-            flags = derive_flags_monster(bm);
-            if (auto* phys = bm->character_physics_support())
-                if (auto* mc = phys->movement())
-                    velocity = mc->GetVelocityActual();
-        }
-        // Monsters: no m_body equivalent — fall back to last NET entry for orientation.
+            extract_monster_state(bm, cur);
+
+        // Monsters: fall back to NET deque for orientation
         if (!mon->NET.empty())
         {
-            body_yaw    = mon->NET.back().o_model;
-            torso_yaw   = mon->NET.back().o_torso.yaw;
-            torso_pitch = mon->NET.back().o_torso.pitch;
+            cur.body_yaw    = mon->NET.back().o_model;
+            cur.torso_yaw   = mon->NET.back().o_torso.yaw;
+            cur.torso_pitch = mon->NET.back().o_torso.pitch;
         }
     }
-    vtier = derive_velocity_tier(velocity);
 
-    // Find / create cache entry
+    // Find or create cache entry
     auto it = m_sent.find(host_id);
     const bool is_new = (it == m_sent.end());
     if (is_new)
         it = m_sent.emplace(host_id, AiSentState{}).first;
     AiSentState& prev = it->second;
 
-    // Weapon section change detection (stalkers only) — send separate WEAPON_CHANGE message.
-    // For new entities, we just cache the section; the spawn-time ALIFE_ONLINE_BULK message
-    // already carries weapon_section/active_slot, so no separate WEAPON_CHANGE is needed.
+    // Weapon section change detection (stalkers only)
     if (is_stalker)
     {
         if (is_new)
         {
-            prev.last_weapon_section = cur_section;
+            prev.last_weapon_section = cur.weapon_section;
         }
-        else if (xr_strcmp(cur_section, prev.last_weapon_section.c_str()) != 0)
+        else if (xr_strcmp(cur.weapon_section, prev.last_weapon_section.c_str()) != 0)
         {
-            // Weapon section changed since last tick → notify peers
-            XrrNetManager::get()->send_npc_weapon_change(host_id, cur_section, slot);
-            prev.last_weapon_section = cur_section;
+            XrrNetManager::get()->send_npc_weapon_change(host_id, cur.weapon_section, cur.slot);
+            prev.last_weapon_section = cur.weapon_section;
         }
     }
 
     // Compute delta mask
-    u16 mask = 0;
-    if (is_new || live_pos.distance_to(prev.pos) > POS_THRESH)
-        mask |= AI_POS;
+    u16 mask = compute_delta_mask(cur, prev, is_new, is_stalker, cur.alive);
 
-    // Pair AI_YAW/AI_AIM with AI_POS: a moving NPC whose yaw drift stays below
-    // YAW_THRESH every tick (gentle patrol curves) would otherwise never re-emit
-    // yaw — peer would render the NPC sliding at a stale angle.  +8 B/tick.
-    if (mask & AI_POS)
-        mask |= AI_YAW | AI_AIM;
-
-    if (is_new || std::fabsf(body_yaw - prev.body_yaw) > YAW_THRESH)
-        mask |= AI_YAW;
-    if (is_new || std::fabsf(torso_yaw - prev.torso_yaw) > YAW_THRESH
-              || std::fabsf(torso_pitch - prev.torso_pitch) > YAW_THRESH)
-        mask |= AI_AIM;
-    if (is_new || std::fabsf(health - prev.health) > HEALTH_THRESH)
-        mask |= AI_HEALTH;
-    if (is_new || flags != prev.flags || slot != prev.slot || vtier != prev.velocity_tier)
-        mask |= AI_FLAGS;
-    if (!alive && prev.alive)
-        mask |= AI_DEAD;
-    if (is_stalker && (is_new || planner_state_cur != prev.planner_state))
-        mask |= AI_PLANNER_STATE;
-    // Weapon state sync (reload, show, hide animations)
-    if (is_stalker && (is_new || weapon_state_cur != prev.weapon_state
-                     || weapon_substate_cur != prev.weapon_substate))
-        mask |= AI_WEAPON_STATE;
-
-    // Full-state heartbeat (not just POS): recovers from (a) dropped initial
-    // broadcasts — mirror might be unregistered when our first packet arrives,
-    // RPC handler drops those at xrr_net_rpc.cpp:554-555; and (b) single-field
-    // loss on idle NPCs that never trip per-field deltas.  ~35 B / idle NPC / 2 s.
-    // NOTE: AI_WEAPON_STATE is excluded from heartbeat - it has its own delta
-    // detection and resending it would cause reload animations to loop.
+    // Heartbeat for idle NPCs
     if (mask == 0)
     {
         if (m_tick - prev.last_sent_tick < HEARTBEAT_TICKS)
-            return 0; // nothing to send
+            return 0;
         mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS;
         if (is_stalker) mask |= AI_PLANNER_STATE;
     }
 
-    // Write wire entry
-    w.w_u32(host_id);
-    w.w_u16(mask);
-    if (mask & AI_POS)
-    {
-        w.w_f32(live_pos.x);
-        w.w_f32(live_pos.y);
-        w.w_f32(live_pos.z);
-    }
-    if (mask & AI_YAW)
-        w.w_f32(body_yaw);
-    if (mask & AI_AIM)
-    {
-        w.w_f32(torso_yaw);
-        w.w_f32(torso_pitch);
-    }
-    if (mask & AI_HEALTH)
-        w.w_f32(health);
-    if (mask & AI_FLAGS)
-    {
-        w.w_u8(flags);
-        w.w_u8(slot);
-        w.w_u8(vtier);
-    }
-    if (mask & AI_PLANNER_STATE)
-        w.w_u8(planner_state_cur);
-    if (mask & AI_WEAPON_STATE)
-    {
-        w.w_u8(weapon_state_cur);
-        w.w_u8(weapon_substate_cur);
-    }
+    // Write to wire
+    write_state_wire(w, host_id, mask, cur);
 
     // Update cache
-    prev.pos          = live_pos;
-    prev.body_yaw     = body_yaw;
-    prev.torso_yaw    = torso_yaw;
-    prev.torso_pitch  = torso_pitch;
-    prev.health       = health;
-    prev.flags        = flags;
-    prev.slot         = slot;
-    prev.velocity_tier = vtier;
-    prev.alive        = alive ? 1u : 0u;
-    prev.last_sent_tick = m_tick;
-    prev.planner_state = planner_state_cur;
-    prev.weapon_state = weapon_state_cur;
-    prev.weapon_substate = weapon_substate_cur;
+    update_cache(prev, cur, m_tick);
 
     return mask;
 }

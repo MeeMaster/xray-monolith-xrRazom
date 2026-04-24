@@ -68,6 +68,191 @@ void XrrRpcDispatcher::broadcast_unreliable(const xr_vector<HSteamNetConnection>
     }
 }
 
+// ── Message handlers ──────────────────────────────────────────────────────────
+
+static void handle_interact(lua_State* L, XrrReader& rd)
+{
+    u32  obj_id = rd.r_u32();
+    u8   t      = rd.r_u8();
+    bool state  = rd.r_bool();
+
+    if (t == 1)
+    {
+        lua_pushnumber(L, 0);
+        lua_pushnumber(L, obj_id);
+        lua_pushboolean(L, state);
+        xrr_lua_call_safe(L, "OnPlayerOpenDoor", 3);
+    }
+    else if (t == 2)
+    {
+        lua_pushnumber(L, 0);
+        lua_pushnumber(L, obj_id);
+        lua_pushboolean(L, state);
+        xrr_lua_call_safe(L, "OnPlayerSwitchButton", 3);
+    }
+    else
+    {
+        lua_pushnumber(L, 0);
+        lua_pushnumber(L, t);
+        lua_pushnumber(L, obj_id);
+        lua_pushboolean(L, state);
+        xrr_lua_call_safe(L, "OnPlayerInteracted", 4);
+    }
+}
+
+static void handle_entity_spawned(lua_State* L, XrrReader& rd)
+{
+    u32 server_id = rd.r_u32();
+    lua_pushnumber(L, server_id);
+    xrr_lua_call_safe(L, "OnEntitySpawned", 1);
+}
+
+static void handle_task_update(lua_State* L, XrrReader& rd)
+{
+    u64        netid    = rd.r_u64();
+    XrrStrView task_id  = rd.r_str();
+    u32        giver_id = rd.r_u32();
+    u16        stage    = rd.r_u16();
+    u8         state    = rd.r_u8();
+
+    lua_pushnumber(L, static_cast<lua_Number>(netid));
+    lua_pushlstring(L, task_id.ptr, task_id.len);
+    lua_pushnumber(L, giver_id);
+    lua_pushnumber(L, 0);   // task_mid (STogether artifact, unused)
+    lua_pushnumber(L, state);
+    lua_pushnumber(L, stage);
+    xrr_lua_call_safe(L, "OnPlayerTask", 6);
+}
+
+static void handle_forced_task(lua_State* L, XrrReader& rd)
+{
+    u64        netid   = rd.r_u64();
+    XrrStrView task_id = rd.r_str();
+    u8         state   = rd.r_u8();
+
+    lua_pushnumber(L, static_cast<lua_Number>(netid));
+    lua_pushlstring(L, task_id.ptr, task_id.len);
+    lua_pushnumber(L, state);
+    xrr_lua_call_safe(L, "OnForcedTaskState", 3);
+}
+
+static void handle_sound(lua_State* L, XrrReader& rd)
+{
+    XrrStrView name  = rd.r_str();
+    float      x     = rd.r_f32();
+    float      y     = rd.r_f32();
+    float      z     = rd.r_f32();
+    u32        se_id = rd.r_u32();
+
+    lua_pushlstring(L, name.ptr, name.len);
+    lua_createtable(L, 0, 3);
+    lua_pushnumber(L, x); lua_setfield(L, -2, "x");
+    lua_pushnumber(L, y); lua_setfield(L, -2, "y");
+    lua_pushnumber(L, z); lua_setfield(L, -2, "z");
+    lua_pushnumber(L, se_id);
+    xrr_lua_call_safe(L, "OnPlaySound", 3);
+}
+
+static void handle_animation(lua_State* L, XrrReader& rd)
+{
+    XrrStrView anim      = rd.r_str();
+    XrrStrView section   = rd.r_str();
+    bool       exec_self = rd.r_bool();
+    float      duration  = rd.r_f32();
+    XrrStrView sound     = rd.r_str();
+
+    lua_pushlstring(L, anim.ptr, anim.len);
+    lua_pushlstring(L, section.ptr, section.len);
+    lua_pushboolean(L, exec_self);
+    lua_pushnumber(L, duration);
+    lua_pushlstring(L, sound.ptr, sound.len);
+    xrr_lua_call_safe(L, "OnPlayerAnimation", 5);
+}
+
+static void handle_emission(lua_State* L, XrrReader& rd)
+{
+    bool is_psy = rd.r_bool();
+    bool active = rd.r_bool();
+
+    lua_pushboolean(L, is_psy);
+    lua_pushboolean(L, active);
+    xrr_lua_call_safe(L, "OnEmissionPsy", 2);
+}
+
+static void handle_drop_item(lua_State* L, XrrReader& rd)
+{
+    u32 obj_id    = rd.r_u32();
+    u32 target_id = rd.r_u32();
+
+    lua_pushnumber(L, obj_id);
+    lua_pushnumber(L, target_id);
+    xrr_lua_call_safe(L, "OnPlayerDrop", 2);
+}
+
+static void handle_chat(lua_State* L, XrrReader& rd)
+{
+    u64        netid    = rd.r_u64();
+    XrrStrView nickname = rd.r_str();
+    XrrStrView msg      = rd.r_str();
+
+    lua_pushnumber(L, static_cast<lua_Number>(netid));
+    lua_pushlstring(L, nickname.ptr, nickname.len);
+    lua_pushlstring(L, msg.ptr, msg.len);
+    xrr_lua_call_safe(L, "OnPlayerChatted", 3);
+}
+
+static void handle_quest_spawn(lua_State* L, XrrReader& rd)
+{
+    u32 se_id = rd.r_u32();
+    lua_pushnumber(L, se_id);
+    xrr_lua_call_safe(L, "OnQuestSpawner", 1);
+}
+
+static void handle_despawn_request(lua_State* L, XrrReader& rd)
+{
+    u32 server_id = rd.r_u32();
+    lua_pushnumber(L, server_id);
+    xrr_lua_call_safe(L, "OnEntityDespawnRequest", 1);
+}
+
+static void handle_time_sync(lua_State* L, XrrReader& rd)
+{
+    xrr_lua_call_safe(L, "OnTimeChanged", 0);
+}
+
+static void handle_weather_sync(lua_State* L, XrrReader& rd)
+{
+    bool changed = rd.r_bool();
+    lua_pushboolean(L, changed);
+    xrr_lua_call_safe(L, "OnWeatherChanged", 1);
+}
+
+static void handle_task_sync_with(lua_State* L, XrrReader& rd)
+{
+    u64        netid    = rd.r_u64();
+    XrrStrView task_id  = rd.r_str();
+    u32        giver_id = rd.r_u32();
+    u16        stage    = rd.r_u16();
+
+    lua_pushnumber(L, static_cast<lua_Number>(netid));
+    lua_pushlstring(L, task_id.ptr, task_id.len);
+    lua_pushnumber(L, giver_id);
+    lua_pushnumber(L, stage);
+    xrr_lua_call_safe(L, "OnTaskSyncWith", 4);
+}
+
+static void handle_emission_sync_with(lua_State* L, XrrReader& rd)
+{
+    u64  netid   = rd.r_u64();
+    bool is_psy  = rd.r_bool();
+    bool active  = rd.r_bool();
+
+    lua_pushnumber(L, static_cast<lua_Number>(netid));
+    lua_pushboolean(L, is_psy);
+    lua_pushboolean(L, active);
+    xrr_lua_call_safe(L, "OnEmissionPsyTarget", 3);
+}
+
 // ── Inbound typed dispatch (main-thread only) ─────────────────────────────────
 
 static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
@@ -78,179 +263,21 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
 
     switch (type)
     {
-    case XrrMsgType::INTERACT:
-    {
-        u32  obj_id = rd.r_u32();
-        u8   t      = rd.r_u8();
-        bool state  = rd.r_bool();
-        if (t == 1)
-        {
-            lua_pushnumber(L, 0);
-            lua_pushnumber(L, obj_id);
-            lua_pushboolean(L, state);
-            xrr_lua_call_safe(L, "OnPlayerOpenDoor", 3);
-        }
-        else if (t == 2)
-        {
-            lua_pushnumber(L, 0);
-            lua_pushnumber(L, obj_id);
-            lua_pushboolean(L, state);
-            xrr_lua_call_safe(L, "OnPlayerSwitchButton", 3);
-        }
-        else
-        {
-            lua_pushnumber(L, 0);
-            lua_pushnumber(L, t);
-            lua_pushnumber(L, obj_id);
-            lua_pushboolean(L, state);
-            xrr_lua_call_safe(L, "OnPlayerInteracted", 4);
-        }
-        break;
-    }
-    case XrrMsgType::ENTITY_SPAWNED:
-    {
-        u32 server_id = rd.r_u32();
-        lua_pushnumber(L, server_id);
-        xrr_lua_call_safe(L, "OnEntitySpawned", 1);
-        break;
-    }
-    case XrrMsgType::TASK_UPDATE:
-    {
-        u64        netid    = rd.r_u64();
-        XrrStrView task_id  = rd.r_str();
-        u32        giver_id = rd.r_u32();
-        u16        stage    = rd.r_u16();
-        u8         state    = rd.r_u8();
-        lua_pushnumber(L, static_cast<lua_Number>(netid));
-        lua_pushlstring(L, task_id.ptr, task_id.len);
-        lua_pushnumber(L, giver_id);
-        lua_pushnumber(L, 0);   // task_mid (STogether artifact, unused)
-        lua_pushnumber(L, state);
-        lua_pushnumber(L, stage);
-        xrr_lua_call_safe(L, "OnPlayerTask", 6);
-        break;
-    }
-    case XrrMsgType::FORCED_TASK:
-    {
-        u64        netid   = rd.r_u64();
-        XrrStrView task_id = rd.r_str();
-        u8         state   = rd.r_u8();
-        lua_pushnumber(L, static_cast<lua_Number>(netid));
-        lua_pushlstring(L, task_id.ptr, task_id.len);
-        lua_pushnumber(L, state);
-        xrr_lua_call_safe(L, "OnForcedTaskState", 3);
-        break;
-    }
-    case XrrMsgType::SOUND:
-    {
-        XrrStrView name  = rd.r_str();
-        float      x     = rd.r_f32();
-        float      y     = rd.r_f32();
-        float      z     = rd.r_f32();
-        u32        se_id = rd.r_u32();
-        lua_pushlstring(L, name.ptr, name.len);
-        lua_createtable(L, 0, 3);
-        lua_pushnumber(L, x); lua_setfield(L, -2, "x");
-        lua_pushnumber(L, y); lua_setfield(L, -2, "y");
-        lua_pushnumber(L, z); lua_setfield(L, -2, "z");
-        lua_pushnumber(L, se_id);
-        xrr_lua_call_safe(L, "OnPlaySound", 3);
-        break;
-    }
-    case XrrMsgType::ANIMATION:
-    {
-        XrrStrView anim      = rd.r_str();
-        XrrStrView section   = rd.r_str();
-        bool       exec_self = rd.r_bool();
-        float      duration  = rd.r_f32();
-        XrrStrView sound     = rd.r_str();
-        lua_pushlstring(L, anim.ptr, anim.len);
-        lua_pushlstring(L, section.ptr, section.len);
-        lua_pushboolean(L, exec_self);
-        lua_pushnumber(L, duration);
-        lua_pushlstring(L, sound.ptr, sound.len);
-        xrr_lua_call_safe(L, "OnPlayerAnimation", 5);
-        break;
-    }
-    case XrrMsgType::EMISSION:
-    {
-        bool is_psy = rd.r_bool();
-        bool active = rd.r_bool();
-        lua_pushboolean(L, is_psy);
-        lua_pushboolean(L, active);
-        xrr_lua_call_safe(L, "OnEmissionPsy", 2);
-        break;
-    }
-    case XrrMsgType::DROP_ITEM:
-    {
-        u32 obj_id    = rd.r_u32();
-        u32 target_id = rd.r_u32();
-        lua_pushnumber(L, obj_id);
-        lua_pushnumber(L, target_id);
-        xrr_lua_call_safe(L, "OnPlayerDrop", 2);
-        break;
-    }
-    case XrrMsgType::CHAT:
-    {
-        u64        netid    = rd.r_u64();
-        XrrStrView nickname = rd.r_str();
-        XrrStrView msg      = rd.r_str();
-        lua_pushnumber(L, static_cast<lua_Number>(netid));
-        lua_pushlstring(L, nickname.ptr, nickname.len);
-        lua_pushlstring(L, msg.ptr, msg.len);
-        xrr_lua_call_safe(L, "OnPlayerChatted", 3);
-        break;
-    }
-    case XrrMsgType::QUEST_SPAWN:
-    {
-        u32 se_id = rd.r_u32();
-        lua_pushnumber(L, se_id);
-        xrr_lua_call_safe(L, "OnQuestSpawner", 1);
-        break;
-    }
-    case XrrMsgType::DESPAWN_REQUEST:
-    {
-        u32 server_id = rd.r_u32();
-        lua_pushnumber(L, server_id);
-        xrr_lua_call_safe(L, "OnEntityDespawnRequest", 1);
-        break;
-    }
-    case XrrMsgType::TIME_SYNC:
-    {
-        xrr_lua_call_safe(L, "OnTimeChanged", 0);
-        break;
-    }
-    case XrrMsgType::WEATHER_SYNC:
-    {
-        bool changed = rd.r_bool();
-        lua_pushboolean(L, changed);
-        xrr_lua_call_safe(L, "OnWeatherChanged", 1);
-        break;
-    }
-    case XrrMsgType::TASK_SYNC_WITH:
-    {
-        u64        netid    = rd.r_u64();
-        XrrStrView task_id  = rd.r_str();
-        u32        giver_id = rd.r_u32();
-        u16        stage    = rd.r_u16();
-        lua_pushnumber(L, static_cast<lua_Number>(netid));
-        lua_pushlstring(L, task_id.ptr, task_id.len);
-        lua_pushnumber(L, giver_id);
-        lua_pushnumber(L, stage);
-        xrr_lua_call_safe(L, "OnTaskSyncWith", 4);
-        break;
-    }
-    case XrrMsgType::EMISSION_SYNC_WITH:
-    {
-        u64  netid  = rd.r_u64();
-        bool is_psy = rd.r_bool();
-        bool active = rd.r_bool();
-        lua_pushnumber(L, static_cast<lua_Number>(netid));
-        lua_pushboolean(L, is_psy);
-        lua_pushboolean(L, active);
-        xrr_lua_call_safe(L, "OnEmissionPsyTarget", 3);
-        break;
-    }
+    case XrrMsgType::INTERACT:        handle_interact(L, rd); break;
+    case XrrMsgType::ENTITY_SPAWNED: handle_entity_spawned(L, rd); break;
+    case XrrMsgType::TASK_UPDATE:    handle_task_update(L, rd); break;
+    case XrrMsgType::FORCED_TASK:    handle_forced_task(L, rd); break;
+    case XrrMsgType::SOUND:          handle_sound(L, rd); break;
+    case XrrMsgType::ANIMATION:      handle_animation(L, rd); break;
+    case XrrMsgType::EMISSION:       handle_emission(L, rd); break;
+    case XrrMsgType::DROP_ITEM:      handle_drop_item(L, rd); break;
+    case XrrMsgType::CHAT:           handle_chat(L, rd); break;
+    case XrrMsgType::QUEST_SPAWN:    handle_quest_spawn(L, rd); break;
+    case XrrMsgType::DESPAWN_REQUEST: handle_despawn_request(L, rd); break;
+    case XrrMsgType::TIME_SYNC:      handle_time_sync(L, rd); break;
+    case XrrMsgType::WEATHER_SYNC:   handle_weather_sync(L, rd); break;
+    case XrrMsgType::TASK_SYNC_WITH: handle_task_sync_with(L, rd); break;
+    case XrrMsgType::EMISSION_SYNC_WITH: handle_emission_sync_with(L, rd); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

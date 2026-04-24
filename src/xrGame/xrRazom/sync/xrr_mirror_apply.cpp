@@ -26,12 +26,181 @@ using namespace MonsterSpace;
 
 static const u32 NET_DEQUE_MAX = 6; // max entries kept in peer mirror's NET deque
 
+// -----------------------------------------------------------------------------
+// Helper: Decode body state from flags
+// -----------------------------------------------------------------------------
+static EBodyState decode_body_state(u8 flags)
+{
+    return (flags & FLAG_CROUCH) ? eBodyStateCrouch : eBodyStateStand;
+}
+
+// -----------------------------------------------------------------------------
+// Helper: Decode movement type from velocity tier
+// -----------------------------------------------------------------------------
+static EMovementType decode_movement_type(u8 vtier)
+{
+    if (vtier == 0) return eMovementTypeStand;
+    if (vtier == 1) return eMovementTypeWalk;
+    return eMovementTypeRun;
+}
+
+// -----------------------------------------------------------------------------
+// Helper: Decode mental state from flags bits
+// -----------------------------------------------------------------------------
+static EMentalState decode_mental_state(u8 flags)
+{
+    u8 mental_bits = flags & (FLAG_MENTAL_LO | FLAG_MENTAL_HI);
+    if (mental_bits == FLAG_MENTAL_LO) return eMentalStateDanger;
+    if (mental_bits == FLAG_MENTAL_HI) return eMentalStatePanic;
+    return eMentalStateFree;
+}
+
+// -----------------------------------------------------------------------------
+// Helper: Apply NET deque update for interpolation
+// -----------------------------------------------------------------------------
+static void apply_net_update(CCustomMonster* mon, u16 mask,
+    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float health)
+{
+    if ((mask & (AI_POS | AI_YAW | AI_AIM)) && (mask & AI_POS || !mon->NET.empty()))
+    {
+        CCustomMonster::net_update N;
+        N.dwTimeStamp   = Level().timeServer();
+        N.p_pos         = (mask & AI_POS)    ? pos          : mon->NET.back().p_pos;
+        N.o_model       = (mask & AI_YAW)    ? body_yaw     : mon->NET.back().o_model;
+        N.o_torso.yaw   = (mask & AI_AIM)    ? torso_yaw    : mon->NET.back().o_torso.yaw;
+        N.o_torso.pitch = (mask & AI_AIM)    ? torso_pitch  : mon->NET.back().o_torso.pitch;
+        N.fHealth       = (mask & AI_HEALTH) ? health       : mon->NET.back().fHealth;
+
+        if (!mon->NET.empty() && static_cast<u32>(mon->NET.size()) >= NET_DEQUE_MAX)
+            mon->NET.pop_front();
+        mon->NET.push_back(N);
+    }
+    else if ((mask & AI_HEALTH) && !mon->NET.empty())
+    {
+        mon->NET.back().fHealth = health;
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Helper: Apply strapped mode to weapon
+// -----------------------------------------------------------------------------
+static void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 slot, u16 client_id)
+{
+    CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem());
+    const bool want_strap = (flags & FLAG_STRAPPED) != 0;
+    bool before = false, after = false, can_strap = false;
+
+    if (w)
+    {
+        before = w->strapped_mode();
+        can_strap = w->can_be_strapped();
+        w->strapped_mode(want_strap);
+        after = w->strapped_mode();
+    }
+
+    // Named-NPC strapped-path trace — prints only for "Fanatic"
+    auto* io = smart_cast<CInventoryOwner*>(st);
+    const char* nm = io ? io->Name() : "";
+    if (nm && std::strstr(nm, "Fanatic"))
+    {
+        Msg("[xrRazom][AI-trace][PEER STRAP %s id=%u] "
+            "wire flags=0x%02x want=%d active=%s can_strap=%d "
+            "strapped_before=%d strapped_after=%d slot=%u",
+            nm, client_id, (unsigned)flags, (int)want_strap,
+            w ? "yes" : "NULL", (int)can_strap,
+            (int)before, (int)after, (unsigned)slot);
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Helper: Apply firing state with edge detection
+// -----------------------------------------------------------------------------
+static void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id, u32 host_id)
+{
+    u8 prev_flags = mgr->m_mirror_last_flags.count(client_id)
+                    ? mgr->m_mirror_last_flags[client_id] : 0;
+    bool was_firing = (prev_flags & FLAG_FIRING) != 0;
+    bool now_firing = (flags & FLAG_FIRING) != 0;
+
+    if (!was_firing && now_firing)
+    {
+        // Rising edge: start firing
+        Msg("[xrRazom][fire] FIRE START mirror=%u host=%u", client_id, host_id);
+        mgr->refill_mirror_weapon(st);
+        st->inventory().Action(kWPN_FIRE, CMD_START);
+    }
+    else if (was_firing && !now_firing)
+    {
+        // Falling edge: stop firing
+        Msg("[xrRazom][fire] FIRE STOP mirror=%u host=%u", client_id, host_id);
+        st->inventory().Action(kWPN_FIRE, CMD_STOP);
+    }
+
+    mgr->m_mirror_last_flags[client_id] = flags;
+}
+
+// -----------------------------------------------------------------------------
+// Helper: Apply stalker flags (body/movement/mental state, strap, firing)
+// -----------------------------------------------------------------------------
+static void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id, u32 host_id)
+{
+    // Decode and apply body/movement/mental state
+    EBodyState body = decode_body_state(flags);
+    EMovementType mtype = decode_movement_type(vtier);
+    EMentalState mental = decode_mental_state(flags);
+
+    st->movement().set_body_state(body);
+    st->movement().set_movement_type(mtype);
+
+    // Guard Free+Crouch (invalid combination)
+    if (!(mental == eMentalStateFree && body == eBodyStateCrouch))
+        st->movement().set_mental_state(mental);
+
+    // Apply strapped mode
+    apply_strapped_mode(st, flags, slot, client_id);
+
+    // Apply firing state with edge detection
+    apply_firing_state(mgr, st, flags, client_id, host_id);
+}
+
+// -----------------------------------------------------------------------------
+// Helper: Apply planner state for Layer 2 torso animations
+// -----------------------------------------------------------------------------
+static void apply_planner_state(CCustomMonster* mon, u8 planner_state)
+{
+    if (planner_state == u8(-1)) return;
+
+    if (auto* st = smart_cast<CAI_Stalker*>(mon))
+        st->animation().set_mirror_planner_state(static_cast<u32>(planner_state));
+}
+
+// -----------------------------------------------------------------------------
+// Helper: Apply weapon state machine sync (reload animations)
+// -----------------------------------------------------------------------------
+static void apply_weapon_state_sync(CCustomMonster* mon, u8 weapon_state, u8 weapon_substate)
+{
+    if (weapon_state == 0) return;
+
+    if (auto* st = smart_cast<CAI_Stalker*>(mon))
+    {
+        CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem());
+        if (w && weapon_state != CWeapon::eIdle)
+        {
+            // SwitchState() triggers OnStateSwitch() which plays sounds
+            w->SwitchState(weapon_state);
+            w->SetReloadState(weapon_substate);
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Main: Apply bulk NPC state updates from host
+// -----------------------------------------------------------------------------
 void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return;  // level gone (main-menu path) — discard
 
-    /* server_tick — for lag-comp reference */
     [[maybe_unused]] u32 server_tick = rd.r_u32();
     u16 count = rd.r_u16();
 
@@ -58,6 +227,7 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         if (mask & AI_PLANNER_STATE) { planner_state = rd.r_u8(); }
         if (mask & AI_WEAPON_STATE)  { weapon_state = rd.r_u8(); weapon_substate = rd.r_u8(); }
 
+        // Resolve host_id → client_id
         u16 client_id = mgr->mirror_client_id(host_id);
         if (client_id == u16(-1)) continue;
 
@@ -67,157 +237,33 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);
         if (!mon) continue;
 
-        // Push a fresh net_update into the deque.
-        // The engine's CCustomMonster::UpdateCL interpolation path picks it up.
-        // Partial masks (e.g. AI_YAW without AI_POS) fall back to NET.back() for
-        // missing fields — guard against empty deque before any back() access.
-        if ((mask & (AI_POS | AI_YAW | AI_AIM)) && (mask & AI_POS || !mon->NET.empty()))
-        {
-            CCustomMonster::net_update N;
-            N.dwTimeStamp  = Level().timeServer();
-            N.p_pos        = (mask & AI_POS)  ? pos          : mon->NET.back().p_pos;
-            N.o_model      = (mask & AI_YAW)  ? body_yaw     : mon->NET.back().o_model;
-            N.o_torso.yaw  = (mask & AI_AIM)  ? torso_yaw    : mon->NET.back().o_torso.yaw;
-            N.o_torso.pitch= (mask & AI_AIM)  ? torso_pitch  : mon->NET.back().o_torso.pitch;
-            N.fHealth      = (mask & AI_HEALTH)? health       : mon->NET.back().fHealth;
+        // Apply NET deque update for interpolation
+        apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, health);
 
-            if (!mon->NET.empty() && static_cast<u32>(mon->NET.size()) >= NET_DEQUE_MAX)
-                mon->NET.pop_front();
-            mon->NET.push_back(N);
-        }
-        else if ((mask & AI_HEALTH) && !mon->NET.empty())
-        {
-            mon->NET.back().fHealth = health;
-        }
-
-        // Health: also set directly (for HUD indicators once we add them)
+        // Apply health directly (for HUD indicators)
         if (mask & AI_HEALTH)
             mon->SetfHealth(health);
 
-        // FLAGS: apply body/movement/mental state directly to stalker
+        // Apply stalker-specific flags
         if (mask & AI_FLAGS)
         {
             if (auto* st = smart_cast<CAI_Stalker*>(mon))
-            {
-                // Decode body state from flags
-                EBodyState body = (flags & FLAG_CROUCH) ? eBodyStateCrouch : eBodyStateStand;
-
-                // Decode movement type from velocity tier
-                EMovementType mtype;
-                if (vtier == 0)
-                    mtype = eMovementTypeStand;
-                else if (vtier == 1)
-                    mtype = eMovementTypeWalk;
-                else
-                    mtype = eMovementTypeRun;
-
-                // Decode mental state from flags bits 0x08+0x10
-                u8 mental_bits = flags & (FLAG_MENTAL_LO | FLAG_MENTAL_HI);
-                EMentalState mental;
-                if (mental_bits == FLAG_MENTAL_LO)
-                    mental = eMentalStateDanger;
-                else if (mental_bits == FLAG_MENTAL_HI)
-                    mental = eMentalStatePanic;
-                else
-                    mental = eMentalStateFree;
-
-                // Apply body and movement state
-                st->movement().set_body_state(body);
-                st->movement().set_movement_type(mtype);
-
-                // Apply mental state — guard Free+Crouch (invalid combination)
-                if (!(mental == eMentalStateFree && body == eBodyStateCrouch))
-                    st->movement().set_mental_state(mental);
-
-                // FLAG_STRAPPED (0x20) bit controls CWeapon::strapped_mode — the
-                // "weapon on back vs in hand" distinction that assign_torso_animation
-                // reads to pick no_object_animation (idle gestures) vs weapon_animation
-                // (stiff ready pose).  Apply directly in C++ — no Lua binding needed.
-                CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem());
-                const bool want_strap = (flags & FLAG_STRAPPED) != 0;
-                bool before = false, after = false, can_strap = false;
-                if (w)
-                {
-                    before = w->strapped_mode();
-                    can_strap = w->can_be_strapped();
-                    w->strapped_mode(want_strap);
-                    after = w->strapped_mode();
-                }
-
-                // Named-NPC strapped-path trace — prints only when flags change.
-                auto* io = smart_cast<CInventoryOwner*>(st);
-                const char* nm = io ? io->Name() : "";
-                if (nm && std::strstr(nm, "Fanatic"))
-                {
-                    Msg("[xrRazom][AI-trace][PEER STRAP %s id=%u] "
-                        "wire flags=0x%02x want=%d active=%s can_strap=%d "
-                        "strapped_before=%d strapped_after=%d slot=%u",
-                        nm, client_id, (unsigned)flags, (int)want_strap,
-                        w ? "yes" : "NULL", (int)can_strap,
-                        (int)before, (int)after, (unsigned)slot);
-                }
-
-                // FLAG_FIRING (0x40) edge detection — fire sync for mirror NPCs.
-                // Rising edge: refill magazine and start firing.
-                // Falling edge: stop firing.
-                u8 prev_flags = mgr->m_mirror_last_flags.count(client_id)
-                                ? mgr->m_mirror_last_flags[client_id] : 0;
-                bool was_firing = (prev_flags & FLAG_FIRING) != 0;
-                bool now_firing = (flags & FLAG_FIRING) != 0;
-
-                if (!was_firing && now_firing)
-                {
-                    // Rising edge: start firing
-                    Msg("[xrRazom][fire] FIRE START mirror=%u host=%u", client_id, host_id);
-                    mgr->refill_mirror_weapon(st);
-                    st->inventory().Action(kWPN_FIRE, CMD_START);
-                }
-                else if (was_firing && !now_firing)
-                {
-                    // Falling edge: stop firing
-                    Msg("[xrRazom][fire] FIRE STOP mirror=%u host=%u", client_id, host_id);
-                    st->inventory().Action(kWPN_FIRE, CMD_STOP);
-                }
-
-                mgr->m_mirror_last_flags[client_id] = flags;
-            }
+                apply_stalker_flags(mgr, st, flags, slot, vtier, client_id, host_id);
         }
 
-        // AI_PLANNER_STATE: drive Layer 2 (planner-driven torso animations).
-        // Stores the received ObjectHandler planner state in CStalkerAnimationManager
-        // so assign_torso_animation() selects the correct draw/holster/aim/fire torso
-        // motion instead of falling through to the Layer 1 base-pose path.
-        if ((mask & AI_PLANNER_STATE) && planner_state != u8(-1))
-        {
-            if (auto* st = smart_cast<CAI_Stalker*>(mon))
-                st->animation().set_mirror_planner_state(static_cast<u32>(planner_state));
-        }
+        // Apply planner state
+        if (mask & AI_PLANNER_STATE)
+            apply_planner_state(mon, planner_state);
 
-        // AI_WEAPON_STATE: drive weapon state machine (reload animations).
-        // The weapon's internal state machine drives reload/show/hide animations,
-        // which are NOT handled by the planner state. We call SwitchState()
-        // so the weapon's switch2_* handlers run and play sounds.
-        if ((mask & AI_WEAPON_STATE) && weapon_state != 0)
-        {
-            if (auto* st = smart_cast<CAI_Stalker*>(mon))
-            {
-                CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem());
-                if (w)
-                {
-                    // Only sync non-idle states (reload, fire, etc.)
-                    // Idle is the default and doesn't need explicit sync
-                    if (weapon_state != CWeapon::eIdle)
-                    {
-                        // SwitchState() triggers OnStateSwitch() which plays sounds
-                        w->SwitchState(weapon_state);
-                        w->SetReloadState(weapon_substate);
-                    }
-                }
-            }
-        }
+        // Apply weapon state machine sync
+        if (mask & AI_WEAPON_STATE)
+            apply_weapon_state_sync(mon, weapon_state, weapon_substate);
     }
 }
 
+// -----------------------------------------------------------------------------
+// Apply script animation to mirror NPC
+// -----------------------------------------------------------------------------
 void xrr_apply_npc_script_anim(XrrReader& rd)
 {
     XrrNetManager* mgr = XrrNetManager::get();

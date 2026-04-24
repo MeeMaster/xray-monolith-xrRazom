@@ -105,144 +105,179 @@ static void try_show_faction_ui(lua_State* L)
     lua_pop(L, 1);  // ui_main_menu
 }
 
+// ── Join message handlers ────────────────────────────────────────────────────
+
+static void handle_load_level(lua_State* L, XrrReader& rd)
+{
+    XrrStrView level_name = rd.r_str();
+    u32        lvid       = rd.r_u32();
+    u32        gvid       = rd.r_u32();
+    float      x          = rd.r_f32();
+    float      y          = rd.r_f32();
+    float      z          = rd.r_f32();
+
+    Msg("[xrRazom] LOAD_LEVEL | target=%.*s lvid=%u gvid=%u",
+        (int)level_name.len, level_name.ptr, lvid, gvid);
+
+    // Persist in C++ — survives Lua VM restart for pre-game (reconnect) path.
+    xr_string level_str(level_name.ptr, level_name.len);
+    if (auto* mgr = XrrNetManager::get())
+    {
+        mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
+        mgr->clear_mirror_map();
+    }
+
+    lua_pushlstring(L, level_name.ptr, level_name.len);
+    lua_pushnumber(L, static_cast<lua_Number>(lvid));
+    lua_pushnumber(L, static_cast<lua_Number>(gvid));
+    lua_pushnumber(L, x);
+    lua_pushnumber(L, y);
+    lua_pushnumber(L, z);
+    xrr_lua_call_safe(L, "OnLoadLevel", 6);
+}
+
+static void handle_show_start(lua_State* L, XrrReader& rd)
+{
+    XrrStrView level_name = rd.r_str();
+    u32        lvid       = rd.r_u32();
+    u32        gvid       = rd.r_u32();
+    float      x          = rd.r_f32();
+    float      y          = rd.r_f32();
+    float      z          = rd.r_f32();
+
+    Msg("[xrRazom] SHOW_START | target=%.*s lvid=%u gvid=%u",
+        (int)level_name.len, level_name.ptr, lvid, gvid);
+
+    xr_string level_str(level_name.ptr, level_name.len);
+    if (auto* mgr = XrrNetManager::get())
+        mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
+
+    try_show_faction_ui(L);
+}
+
+static void handle_join_task_bulk(lua_State* L, XrrReader& rd)
+{
+    u16 count = rd.r_u16();
+    for (u16 i = 0; i < count; ++i)
+    {
+        XrrStrView task_id  = rd.r_str();
+        u32        giver_id = rd.r_u32();
+        u16        stage    = rd.r_u16();
+        lua_pushlstring(L, task_id.ptr, task_id.len);
+        lua_pushnumber(L, giver_id);
+        lua_pushnumber(L, stage);
+        xrr_lua_call_safe(L, "OnJoinTask", 3);
+    }
+}
+
+static void handle_join_map_spots(lua_State* L, XrrReader& rd)
+{
+    u16 count = rd.r_u16();
+    for (u16 i = 0; i < count; ++i)
+    {
+        XrrStrView spot_type = rd.r_str();
+        u32        server_id = rd.r_u32();
+        lua_pushlstring(L, spot_type.ptr, spot_type.len);
+        lua_pushnumber(L, server_id);
+        xrr_lua_call_safe(L, "OnJoinMapSpot", 2);
+    }
+}
+
+static void handle_join_economy(lua_State* L, XrrReader& rd)
+{
+    float diff_game = rd.r_f32();
+    float diff_eco  = rd.r_f32();
+    lua_pushnumber(L, diff_game);
+    lua_pushnumber(L, diff_eco);
+    xrr_lua_call_safe(L, "OnJoinEconomy", 2);
+}
+
+static void handle_join_entities_bulk(lua_State* L, XrrReader& rd)
+{
+    u16 count = rd.r_u16();
+    for (u16 i = 0; i < count; ++i)
+    {
+        u32 server_id = rd.r_u32();
+        u8  kind      = rd.r_u8();
+        u8  flags     = rd.r_u8();
+        lua_pushnumber(L, server_id);
+        lua_pushnumber(L, kind);
+        lua_pushnumber(L, flags);
+        xrr_lua_call_safe(L, "OnJoinEntity", 3);
+    }
+}
+
+static void handle_client_ready(lua_State* L, XrrReader& rd)
+{
+    u64        snetid  = rd.r_u64();
+    XrrStrView visual  = rd.r_str();
+    XrrStrView faction = rd.r_str();
+    float      x       = rd.r_f32();
+    float      y       = rd.r_f32();
+    float      z       = rd.r_f32();
+    u32        lvid    = rd.r_u32();
+    u16        gvid    = rd.r_u16();
+
+    // Idempotent per peer: duplicate CLIENT_READY (fake_start → real-level
+    // transition) is silently dropped by sync_join_all.
+    if (auto* mgr = XrrNetManager::get())
+        mgr->get_player_manager()->sync_join_all(snetid, L);
+
+    // Notify Lua for spawn handling
+    lua_pushnumber(L, static_cast<lua_Number>(snetid));
+    lua_pushlstring(L, visual.ptr, visual.len);
+    lua_pushlstring(L, faction.ptr, faction.len);
+    lua_pushnumber(L, x);
+    lua_pushnumber(L, y);
+    lua_pushnumber(L, z);
+    lua_pushnumber(L, static_cast<lua_Number>(lvid));
+    lua_pushnumber(L, static_cast<lua_Number>(gvid));
+    xrr_lua_call_safe(L, "OnClientReady", 8);
+}
+
+// ── Join message dispatcher ──────────────────────────────────────────────────
+
 bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
 {
     switch (type)
     {
     case XrrMsgType::LOAD_LEVEL:
-    {
-        XrrStrView level_name = rd.r_str();
-        u32        lvid       = rd.r_u32();
-        u32        gvid       = rd.r_u32();
-        float      x         = rd.r_f32();
-        float      y         = rd.r_f32();
-        float      z         = rd.r_f32();
-        Msg("[xrRazom] LOAD_LEVEL | target=%.*s lvid=%u gvid=%u",
-            (int)level_name.len, level_name.ptr, lvid, gvid);
-
-        // Persist in C++ — survives Lua VM restart for pre-game (reconnect) path.
-        xr_string level_str(level_name.ptr, level_name.len);
-        if (auto* mgr = XrrNetManager::get())
-        {
-            mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
-            mgr->clear_mirror_map();  // mirrors from old level are gone after the transition
-        }
-
-        // In-game: xrr_net_client is loaded, OnLoadLevel calls ChangeLevel directly.
-        // Pre-game (reconnect): C++ pending join read by actor_on_first_update.
-        lua_pushlstring(L, level_name.ptr, level_name.len);
-        lua_pushnumber(L, static_cast<lua_Number>(lvid));
-        lua_pushnumber(L, static_cast<lua_Number>(gvid));
-        lua_pushnumber(L, x);
-        lua_pushnumber(L, y);
-        lua_pushnumber(L, z);
-        xrr_lua_call_safe(L, "OnLoadLevel", 6);
+        handle_load_level(L, rd);
         return true;
-    }
+
     case XrrMsgType::SHOW_START:
-    {
-        XrrStrView level_name = rd.r_str();
-        u32        lvid       = rd.r_u32();
-        u32        gvid       = rd.r_u32();
-        float      x         = rd.r_f32();
-        float      y         = rd.r_f32();
-        float      z         = rd.r_f32();
-        Msg("[xrRazom] SHOW_START | target=%.*s lvid=%u gvid=%u",
-            (int)level_name.len, level_name.ptr, lvid, gvid);
-
-        xr_string level_str(level_name.ptr, level_name.len);
-        if (auto* mgr = XrrNetManager::get())
-            mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
-
-        try_show_faction_ui(L);
+        handle_show_start(L, rd);
         return true;
-    }
+
     case XrrMsgType::JOIN_TASK_BULK:
-    {
-        u16 count = rd.r_u16();
-        for (u16 i = 0; i < count; ++i)
-        {
-            XrrStrView task_id  = rd.r_str();
-            u32        giver_id = rd.r_u32();
-            u16        stage    = rd.r_u16();
-            lua_pushlstring(L, task_id.ptr, task_id.len);
-            lua_pushnumber(L, giver_id);
-            lua_pushnumber(L, stage);
-            xrr_lua_call_safe(L, "OnJoinTask", 3);
-        }
+        handle_join_task_bulk(L, rd);
         return true;
-    }
+
     case XrrMsgType::JOIN_MAP_SPOTS:
-    {
-        u16 count = rd.r_u16();
-        for (u16 i = 0; i < count; ++i)
-        {
-            XrrStrView spot_type = rd.r_str();
-            u32        server_id = rd.r_u32();
-            lua_pushlstring(L, spot_type.ptr, spot_type.len);
-            lua_pushnumber(L, server_id);
-            xrr_lua_call_safe(L, "OnJoinMapSpot", 2);
-        }
+        handle_join_map_spots(L, rd);
         return true;
-    }
+
     case XrrMsgType::JOIN_ECONOMY:
-    {
-        float diff_game = rd.r_f32();
-        float diff_eco  = rd.r_f32();
-        lua_pushnumber(L, diff_game);
-        lua_pushnumber(L, diff_eco);
-        xrr_lua_call_safe(L, "OnJoinEconomy", 2);
+        handle_join_economy(L, rd);
         return true;
-    }
+
     case XrrMsgType::JOIN_ENTITIES_BULK:
-    {
-        u16 count = rd.r_u16();
-        for (u16 i = 0; i < count; ++i)
-        {
-            u32 server_id = rd.r_u32();
-            u8  kind      = rd.r_u8();
-            u8  flags     = rd.r_u8();
-            lua_pushnumber(L, server_id);
-            lua_pushnumber(L, kind);
-            lua_pushnumber(L, flags);
-            xrr_lua_call_safe(L, "OnJoinEntity", 3);
-        }
+        handle_join_entities_bulk(L, rd);
         return true;
-    }
+
     case XrrMsgType::JOIN_INFO_PORTIONS:
         handle_join_info_portions(rd, L);
         return true;
+
     case XrrMsgType::JOIN_ACTOR_PSTOR:
         handle_join_actor_pstor(rd, L);
         return true;
+
     case XrrMsgType::CLIENT_READY:
-    {
-        u64        snetid  = rd.r_u64();
-        XrrStrView visual  = rd.r_str();
-        XrrStrView faction = rd.r_str();
-        float      x       = rd.r_f32();
-        float      y       = rd.r_f32();
-        float      z       = rd.r_f32();
-        u32        lvid    = rd.r_u32();
-        u16        gvid    = rd.r_u16();
-
-        // Idempotent per peer: duplicate CLIENT_READY (fake_start → real-level
-        // transition) is silently dropped by sync_join_all.
-        if (auto* mgr = XrrNetManager::get())
-            mgr->get_player_manager()->sync_join_all(snetid, L);
-
-        lua_pushnumber(L, static_cast<lua_Number>(snetid));
-        lua_pushlstring(L, visual.ptr, visual.len);
-        lua_pushlstring(L, faction.ptr, faction.len);
-        lua_pushnumber(L, x);
-        lua_pushnumber(L, y);
-        lua_pushnumber(L, z);
-        lua_pushnumber(L, static_cast<lua_Number>(lvid));
-        lua_pushnumber(L, static_cast<lua_Number>(gvid));
-        xrr_lua_call_safe(L, "OnClientReady", 8);
+        handle_client_ready(L, rd);
         return true;
-    }
+
     default:
-        return false;
+        return false;  // not a join message
     }
 }
