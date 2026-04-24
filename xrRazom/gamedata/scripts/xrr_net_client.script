@@ -261,10 +261,7 @@ end
 -- ── A-Life entity mirroring ───────────────────────────────────────────────────
 -- Mirror registry now lives in C++ (m_mirror_map in XrrNetManager).
 -- Lua uses MirrorClientId(host_id) and MirrorHostId(client_id) to query it.
-
--- Forward declaration for ensure_mirror_weapon (defined later in this file)
--- Required because OnAlifeOnlineBulk references it in a CreateTimeEvent callback.
-local ensure_mirror_weapon
+-- Mirror weapon state also lives in C++ (m_mirror_weapons).
 
 -- Called once per entry in ALIFE_ONLINE_BULK, and for ALIFE_ENTITY_ONLINE.
 -- Creates the entity in client A-Life via the whitelisted backdoor.
@@ -315,7 +312,8 @@ function OnAlifeOnlineBulk(host_id, section, x, y, z, gvid, lvid, alive, weapon_
                     if item_se then pcall(function() alife():release(item_se) end) end
                 end
             end
-            ensure_mirror_weapon(obj, active_slot, weapon_section)
+            -- Call C++ ensure_mirror_weapon (now handles weapon spawn + slot activation)
+            SteamGameManager():EnsureMirrorWeapon(client_id, active_slot or 0, weapon_section or "")
             -- Also apply visual to the CObject (server entity change may not propagate immediately)
             if visual_name and visual_name ~= "" then
                 pcall(function() obj:set_visual_name(visual_name) end)
@@ -335,104 +333,11 @@ function OnAlifeEntityOnline(host_id, section, x, y, z, gvid, lvid, alive, weapo
     OnAlifeOnlineBulk(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot, visual_name, character_name)
 end
 
--- ── Dummy weapon attach (Path B) ──────────────────────────────────────────────
--- Mirror NPCs arrive with empty inventory, so the engine's torso animation
--- picks no_object_animation (stalker_animation_torso.cpp:377) — the slot-0
--- empty-hand "aim pistol" pose, which reads as "sitting" in crouch.  Giving
--- the mirror ANY item in the matching slot makes the engine take the
--- weapon_animation path instead.  These are visual-only — the mirror has no
--- AI, so the weapon is never fired.
---
--- Per-mirror weapon-attach state: client_id → { slot, item_id, section }
-local mirror_weapons = {}
-
-local function _release_mirror_weapon(client_id)
-    local cur = mirror_weapons[client_id]
-    if not cur or not cur.item_id then return end
-    local se = alife_object(cur.item_id)
-    if se then pcall(function() alife():release(se) end) end
-    mirror_weapons[client_id] = nil
-end
-
-ensure_mirror_weapon = function(obj, slot, section)
-    local client_id = obj:id()
-    local cur = mirror_weapons[client_id]
-
-    -- slot 0 = NO_ACTIVE_SLOT → keep the dummy cached but deactivate the slot.
-    -- This prevents the delete-then-spawn cycle that can corrupt inventory
-    -- when the host NPC unequips and re-equips rapidly.
-    if not slot or slot == 0 then
-        -- Deactivate the slot so the weapon is not in hand
-        pcall(function() obj:activate_slot(0) end)
-        return
-    end
-
-    -- No weapon section provided → nothing to spawn
-    if not section or section == "" then
-        return
-    end
-
-    -- Same slot AND same section → nothing to do
-    if cur and cur.slot == slot and cur.section == section then return end
-
-    -- Slot or section changed → release old dummy, spawn new one
-    _release_mirror_weapon(client_id)
-
-    local spawn_section = section
-    local ok, se = pcall(function()
-        return alife():create(spawn_section,
-            obj:position(), obj:level_vertex_id(), obj:game_vertex_id(),
-            client_id)  -- parent = stalker server-entity → item lands in inventory
-    end)
-    if not ok or not se then
-        log("![xrRazom][Client] ensure_mirror_weapon: alife:create(" .. tostring(spawn_section)
-            .. ") failed for client_id=" .. tostring(client_id))
-        return
-    end
-
-    mirror_weapons[client_id] = { slot = slot, item_id = se.id, section = spawn_section }
-    log("[xrRazom][Client] attached dummy " .. spawn_section
-        .. " (item_id=" .. tostring(se.id) .. ") to mirror client_id=" .. tostring(client_id)
-        .. " slot=" .. tostring(slot))
-
-    -- Defer activate_slot: alife:create just made the server entity; the item's
-    -- CObject (which the inventory actually holds) spawns lazily over the next
-    -- few ticks as the alife simulator brings it online.  Retry every 100 ms
-    -- until either the active slot matches (== success) or 3 s have passed.
-    local deadline = time_global() + 3000
-    local event_key = "xrr_activate_slot_" .. tostring(client_id)
-    CreateTimeEvent(0, event_key, 0.1, function()
-        local m = level.object_by_id(client_id)
-        if not m or not m:alive() then return true end  -- mirror gone: stop retry
-        pcall(function() m:activate_slot(slot) end)
-        local active_now = m:active_slot()
-        if active_now == slot then
-            log("[xrRazom][Client] activated slot " .. tostring(slot)
-                .. " on mirror client_id=" .. tostring(client_id))
-            return true  -- done
-        end
-        if time_global() > deadline then
-            -- Diagnose: is the item in inventory at all?
-            local has_by_name  = pcall(function() return m:object(section) end) and (m:object(section) ~= nil)
-            local has_in_slot  = pcall(function() return m:item_in_slot(slot) end) and (m:item_in_slot(slot) ~= nil)
-            local best_wpn     = pcall(function() return m:best_weapon() end) and m:best_weapon() or nil
-            log("![xrRazom][Client] activate_slot timeout: client_id=" .. tostring(client_id)
-                .. " target_slot=" .. tostring(slot) .. " active_slot=" .. tostring(active_now)
-                .. " has_by_name=" .. tostring(has_by_name)
-                .. " has_in_slot=" .. tostring(has_in_slot)
-                .. " best_wpn=" .. (best_wpn and best_wpn:name() or "nil"))
-            return true
-        end
-        return false  -- keep retrying
-    end)
-end
-
 -- Runtime: host entity died or was released → release client mirror.
 function OnEntityReleased(host_id)
     local client_id = SteamGameManager():MirrorClientId(host_id)
     if client_id == 65535 then return end
     SteamGameManager():UnregisterMirror(host_id)
-    _release_mirror_weapon(client_id)  -- drop the dummy weapon we attached
     local se = alife_object(client_id)
     if se then alife_release(se) end
     log("[xrRazom][Client] EntityReleased: host=" .. tostring(host_id)
@@ -447,19 +352,9 @@ function on_mirrored_npc_death(victim, killer)
     local host_id   = SteamGameManager():MirrorHostId(client_id)
     if host_id == 0 then return end
     SteamGameManager():UnregisterMirror(host_id)
-    _release_mirror_weapon(client_id)  -- drop the dummy weapon we attached
     SteamGameManager():SendPeerNpcKilled(host_id)
     log("[xrRazom][Client] PeerNpcKilled: client=" .. tostring(client_id)
         .. " → host=" .. tostring(host_id))
-end
-
--- Runtime: host NPC changed active weapon → update mirror's dummy weapon.
-function OnNpcWeaponChange(host_id, section, active_slot)
-    local client_id = SteamGameManager():MirrorClientId(host_id)
-    if client_id == 65535 then return end
-    local obj = level.object_by_id(client_id)
-    if not obj or not obj:alive() then return end
-    ensure_mirror_weapon(obj, active_slot, section)
 end
 
 -- ── Full inventory sync ──────────────────────────────────────────────────────
@@ -587,6 +482,5 @@ _G.OnJoinEntity             = OnJoinEntity
 _G.OnAlifeOnlineBulk         = OnAlifeOnlineBulk
 _G.OnAlifeEntityOnline       = OnAlifeEntityOnline
 _G.OnEntityReleased          = OnEntityReleased
-_G.OnNpcWeaponChange         = OnNpcWeaponChange
 _G.OnNpcInventory            = OnNpcInventory
 _G.xrr_on_mirrored_npc_death = on_mirrored_npc_death

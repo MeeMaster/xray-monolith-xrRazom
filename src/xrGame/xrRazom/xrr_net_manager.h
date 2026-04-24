@@ -111,6 +111,9 @@ public:
     u32                         mirror_host_id(u16 client_id) const;
     // Refill mirror weapon magazine when depleted (peer-side fire sync helper)
     void                        refill_mirror_weapon(class CAI_Stalker* st);
+    // Mirror weapon state management (peer-side)
+    void                        ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section);
+    void                        release_mirror_weapon(u16 client_id);
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z);
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
@@ -182,6 +185,23 @@ private:
 public:
     std::unordered_map<u16, u8>   m_mirror_last_flags;
 private:
+
+    // Mirror weapon state (peer-side) — tracks dummy weapons attached to mirror NPCs.
+    struct MirrorWeapon {
+        xr_string section;
+        u16       item_id{ 0 };
+        u8        slot{ 0 };
+    };
+    std::unordered_map<u16, MirrorWeapon> m_mirror_weapons;
+
+    // Deferred slot activation retry queue.
+    struct PendingSlotActivate {
+        u16 client_id{ 0 };
+        u8  slot{ 0 };
+        u32 deadline_ms{ 0 };
+    };
+    xr_vector<PendingSlotActivate> m_pending_activations;
+    void drain_pending_slot_activations();
 
     // Pending main-thread Lua notifications (set from GNS callback thread).
     std::atomic<bool>  m_pending_client_connected{ false };

@@ -9,6 +9,16 @@
 #include "Inventory.h"
 #include "Weapon.h"
 #include "WeaponMagazined.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_registry_container.h"
+#include "alife_object_registry.h"
+#include "CustomMonster.h"
+#include "InventoryOwner.h"
+#include "ai_object_location.h"
+#include "Level.h"
+#include "xrServer.h"
+#include "xrMessages.h"
 #include <steam/isteamnetworkingsockets.h>
 #include <algorithm>
 
@@ -341,6 +351,7 @@ void XrrNetManager::unregister_mirror(u32 host_id)
     if (it != m_mirror_map.end())
     {
         u16 client_id = it->second;
+        release_mirror_weapon(client_id);  // release dummy weapon before erasing
         m_mirror_client_ids.erase(client_id);
         m_mirror_map.erase(it);
         m_mirror_last_flags.erase(client_id);  // clear cached flags for fire edge detection
@@ -352,6 +363,8 @@ void XrrNetManager::clear_mirror_map()
     m_mirror_client_ids.clear();
     m_mirror_map.clear();
     m_mirror_last_flags.clear();  // clear all cached flags
+    m_mirror_weapons.clear();     // clear dummy weapon registry
+    m_pending_activations.clear(); // clear deferred slot activations
 }
 
 // Bridge function — called from vanilla engine files (CustomMonster.cpp, ai_stalker.cpp).
@@ -396,6 +409,148 @@ void XrrNetManager::refill_mirror_weapon(CAI_Stalker* st)
 
     Msg("[xrRazom][fire] MAGAZINE REFILL mirror=%s ammo=%d/%d",
         st->Name(), w->GetAmmoElapsed(), w->GetAmmoMagSize());
+}
+
+// ── Mirror weapon state management (peer-side) ─────────────────────────────────
+
+void XrrNetManager::release_mirror_weapon(u16 client_id)
+{
+    auto it = m_mirror_weapons.find(client_id);
+    if (it == m_mirror_weapons.end()) return;
+
+    u16 item_id = it->second.item_id;
+    CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
+    if (!a) return;
+
+    // Level().Server exists even in singleplayer (local server for A-Life)
+    // but we guard for safety during level transitions
+    if (!Level().Server) return;
+
+    CSE_Abstract* se = Level().Server->ID_to_entity(item_id);
+    if (se)
+    {
+        a->release(se, true);
+        Msg("[xrRazom][Client] release_mirror_weapon: client_id=%u item_id=%u", client_id, item_id);
+    }
+    m_mirror_weapons.erase(it);
+}
+
+void XrrNetManager::ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section)
+{
+    if (!g_pGameLevel) return;
+
+    CObject* obj = Level().Objects.net_Find(client_id);
+    if (!obj) return;
+
+    CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
+    if (!io) return;
+
+    // slot 0 = NO_ACTIVE_SLOT → deactivate
+    if (slot == 0)
+    {
+        io->inventory().Activate(0);
+        return;
+    }
+
+    // No weapon section → nothing to spawn
+    if (!section || !section[0]) return;
+
+    // Same slot and section → no-op
+    auto it = m_mirror_weapons.find(client_id);
+    if (it != m_mirror_weapons.end()
+        && it->second.slot == slot
+        && it->second.section == section)
+    {
+        return;
+    }
+
+    // Release old dummy if present
+    release_mirror_weapon(client_id);
+
+    CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
+    if (!a) return;
+
+    CCustomMonster* monster = smart_cast<CCustomMonster*>(obj);
+    if (!monster) return;
+
+    const Fvector& pos = monster->Position();
+    u32 lvid = monster->ai_location().level_vertex_id();
+    u16 gvid = monster->ai_location().game_vertex_id();
+
+    // Mirror NPCs are always online, so we must use server().Process_spawn()
+    // to properly register the item with the server entity registry.
+    // This matches the Lua alife():create() path for online parents.
+    NET_Packet packet;
+    packet.w_begin(M_SPAWN);
+    packet.w_stringZ(section);
+
+    // Create the entity with temporary ID
+    CSE_Abstract* item = a->spawn_item(section, pos, lvid, gvid, client_id, false);
+    if (!item)
+    {
+        Msg("![xrRazom][Client] ensure_mirror_weapon: spawn_item(%s) failed for client_id=%u",
+            section, client_id);
+        return;
+    }
+
+    // Write spawn packet and process through server
+    item->Spawn_Write(packet, FALSE);
+    a->server().FreeID(item->ID, 0);
+    F_entity_Destroy(item);
+
+    ClientID clientID;
+    clientID.set(0xffff);
+
+    u16 dummy;
+    packet.r_begin(dummy);
+    VERIFY(dummy == M_SPAWN);
+    CSE_Abstract* se = a->server().Process_spawn(packet, clientID);
+
+    if (!se)
+    {
+        Msg("![xrRazom][Client] ensure_mirror_weapon: Process_spawn failed for client_id=%u", client_id);
+        return;
+    }
+
+    m_mirror_weapons[client_id] = { section, se->ID, slot };
+    m_pending_activations.push_back({ client_id, slot, Device.dwTimeGlobal + 3000u });
+
+    Msg("[xrRazom][Client] ensure_mirror_weapon: client_id=%u section=%s slot=%u item_id=%u",
+        client_id, section, slot, se->ID);
+}
+
+void XrrNetManager::drain_pending_slot_activations()
+{
+    if (!g_pGameLevel || m_pending_activations.empty()) return;
+
+    auto it = std::remove_if(m_pending_activations.begin(), m_pending_activations.end(),
+        [](PendingSlotActivate& entry)
+        {
+            CObject* obj = Level().Objects.net_Find(entry.client_id);
+            if (!obj) return true;  // mirror gone
+
+            CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
+            if (!io) return true;   // not an inventory owner
+
+            io->inventory().Activate(entry.slot);
+
+            if (io->inventory().GetActiveSlot() == entry.slot)
+            {
+                Msg("[xrRazom][Client] slot %u activated on mirror %u", entry.slot, entry.client_id);
+                return true;  // done
+            }
+
+            if (Device.dwTimeGlobal > entry.deadline_ms)
+            {
+                Msg("![xrRazom][Client] activate_slot timeout: client_id=%u target_slot=%u active_slot=%d",
+                    entry.client_id, entry.slot, io->inventory().GetActiveSlot());
+                return true;  // timeout
+            }
+
+            return false;  // keep retrying
+        });
+
+    m_pending_activations.erase(it, m_pending_activations.end());
 }
 
 // ── Layer 3: NPC script animation replication ────────────────────────────────

@@ -532,10 +532,12 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         u32        host_id = rd.r_u32();
         XrrStrView sec     = rd.r_str();
         u8         slot    = rd.r_u8();
-        lua_pushnumber(L, host_id);
-        lua_pushlstring(L, sec.ptr, sec.len);
-        lua_pushnumber(L, slot);
-        xrr_lua_call_safe(L, "OnNpcWeaponChange", 3);
+        if (auto* mgr = XrrNetManager::get())
+        {
+            u16 client_id = mgr->mirror_client_id(host_id);
+            if (client_id != u16(-1))
+                mgr->ensure_mirror_weapon(client_id, slot, xr_string(sec.ptr, sec.len).c_str());
+        }
         break;
     }
     case XrrMsgType::ALIFE_NPC_INVENTORY:

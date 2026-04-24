@@ -269,6 +269,7 @@ void XrrNetManager::update(lua_State* L)
     }
 
     m_rpc.dispatch_pending(L);
+    drain_pending_slot_activations();  // retry deferred slot activations for mirror weapons
 
     // Pending join: once game_loaded is set (actor alive on a real level, not fake_start),
     // redirect client to the host's level. Pending data survives Lua VM restart; Lua does not.
