@@ -518,7 +518,9 @@ void CMainMenu::OnFrame()
 		m_Flags.set(flGameSaveScreenshot,FALSE);
 		::Render->Screenshot(IRender_interface::SM_FOR_GAMESAVE, m_screenshot_name);
 
-		if (g_pGameLevel && m_Flags.test(flActive))
+		auto* xrr_of = XrrNetManager::get();
+		bool xrr_active_of = xrr_of && xrr_of->is_session_active();
+		if (g_pGameLevel && m_Flags.test(flActive) && !xrr_active_of)
 		{
 			Device.seqFrame.Remove(g_pGameLevel);
 			Device.seqRender.Remove(g_pGameLevel);
@@ -567,7 +569,13 @@ void CMainMenu::Screenshot(IRender_interface::ScreenshotMode mode, LPCSTR name)
 	{
 		m_Flags.set(flGameSaveScreenshot, TRUE);
 		xr_strcpy(m_screenshot_name, name);
-		if (g_pGameLevel && m_Flags.test(flActive))
+		// In vanilla, Level was removed from seqFrame by Activate(); re-add it here so
+		// the engine can render one frame for the save thumbnail, then remove it again in
+		// OnFrame(). In xrRazom, Level is never removed (game must keep running for peers),
+		// so skip the Add — otherwise Level ends up in seqFrame twice.
+		auto* xrr_ss = XrrNetManager::get();
+		bool xrr_active_ss = xrr_ss && xrr_ss->is_session_active();
+		if (g_pGameLevel && m_Flags.test(flActive) && !xrr_active_ss)
 		{
 			Device.seqFrame.Add(g_pGameLevel);
 			Device.seqRender.Add(g_pGameLevel);

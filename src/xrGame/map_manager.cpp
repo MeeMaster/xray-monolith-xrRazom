@@ -272,6 +272,13 @@ void CMapManager::GetMapLocations(u16 id, xr_vector<CMapLocation*>& res)
 
 void CMapManager::Update()
 {
+	// The save dialog can cause Level::OnFrame to run twice before mt_Thread drains
+	// seqParallel, pushing this delegate twice. CMapLocation::Update asserts it is
+	// called at most once per frame, so guard here instead of letting it crash.
+	if (m_updatedFrame == Device.dwFrame)
+		return;
+	m_updatedFrame = Device.dwFrame;
+
 	delete_data(m_deffered_destroy_queue); //from prev frame
 
 	Locations_it it = Locations().begin();
