@@ -9,7 +9,7 @@
 #pragma once
 
 #include "CharacterPhysicsSupport.h"
-#include "xrRazom/xrr_engine_bridge.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 #include "object_handler_planner.h"
 
 IC CStalkerAnimationManager::EBodyState CStalkerAnimationManager::body_state() const

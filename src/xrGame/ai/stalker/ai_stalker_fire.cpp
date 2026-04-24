@@ -28,7 +28,7 @@
 #include "../../entitycondition.h"
 #include "../../sound_player.h"
 #include "../../cover_point.h"
-#include "../../xrRazom/xrr_engine_bridge.h"
+#include "../../xrRazom/core/xrr_engine_bridge.h"
 #include "../../agent_member_manager.h"
 #include "../../agent_location_manager.h"
 #include "../../danger_cover_location.h"

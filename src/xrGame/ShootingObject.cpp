@@ -16,7 +16,7 @@
 #include "level.h"
 #include "level_bullet_manager.h"
 #include "game_cl_single.h"
-#include "xrRazom/xrr_engine_bridge.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 #define HIT_POWER_EPSILON 0.05f
 #define WALLMARK_SIZE 0.04f

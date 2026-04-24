@@ -3,10 +3,10 @@
 #include "xrr_net_manager.h"
 #include "xrr_net_handshake.h"
 #include "xrr_net_rpc.h"
-#include "xrr_lua_call.h"
+#include "../core/xrr_lua_call.h"
 #include "ai_space.h"
 #include "script_engine.h"
-#include "xrr_buf.h"
+#include "../core/xrr_buf.h"
 #include <steam/isteamuser.h>
 #include <steam/isteamfriends.h>
 #include <steam/isteamnetworkingsockets.h>
@@ -269,6 +269,8 @@ void XrrNetManager::update(lua_State* L)
     }
 
     m_rpc.dispatch_pending(L);
+    drain_pending_mirror_spawns();     // C++ mirror entity spawn (replaces Lua OnAlifeOnlineBulk)
+    drain_pending_mirror_setups();     // C++ mirror CObject setup (inventory, weapon, AI state)
     drain_pending_slot_activations();  // retry deferred slot activations for mirror weapons
 
     // Pending join: once game_loaded is set (actor alive on a real level, not fake_start),

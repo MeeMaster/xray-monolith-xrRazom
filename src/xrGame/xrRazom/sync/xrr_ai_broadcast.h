@@ -1,5 +1,5 @@
 #pragma once
-#include "xrr_buf.h"
+#include "../core/xrr_buf.h"
 
 // Maximum payload size for unreliable bulk messages.
 // GNS silently drops unreliable packets over ~1200 bytes on relay connections.

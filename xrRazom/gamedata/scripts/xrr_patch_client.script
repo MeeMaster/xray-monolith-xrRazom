@@ -22,23 +22,9 @@ function apply()
         end
     end
 
-    -- Whitelisted backdoor: creates a host-sourced entity in client A-Life.
-    -- Called by OnAlifeOnlineBulk / OnAlifeEntityOnline to mirror host entities.
-    local _orig_alife_create = nil
-    local _from_host         = false
-    _G.alife_create_from_host = function(section, pos, lvid, gvid)
-        if not _orig_alife_create then return nil end
-        _from_host = true
-        local se   = alife():create(section, pos, lvid, gvid)
-        _from_host = false
-        return se
-    end
-
     if alife() then
-        _orig_alife_create = alife().create  -- save BEFORE patching
         alife().register = function() callstack() log("!XRR: alife():register blocked on client") end
         alife().create   = function(self, ...)
-            if _from_host then return _orig_alife_create(self, ...) end
             callstack()
             log("!XRR: alife():create blocked on client")
         end

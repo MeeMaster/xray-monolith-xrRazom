@@ -55,8 +55,8 @@
 
 #include "Torch.h"
 #include "Flashlight.h"
-#include "xrRazom/xrr_net_manager.h"
-#include "xrRazom/xrr_engine_bridge.h"
+#include "xrRazom/net/xrr_net_manager.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 namespace MemorySpace
 {

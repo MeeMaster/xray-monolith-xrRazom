@@ -1,5 +1,5 @@
 #pragma once
-#include "xrr_buf.h"
+#include "../core/xrr_buf.h"
 #include <steam/steamnetworkingtypes.h>
 
 struct lua_State;

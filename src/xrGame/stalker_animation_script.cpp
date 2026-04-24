@@ -13,8 +13,8 @@
 #include "game_object_space.h"
 #include "script_callback_ex.h"
 #include "ai_space.h"
-#include "xrRazom/xrr_net_manager.h"
-#include "xrRazom/xrr_engine_bridge.h"
+#include "xrRazom/net/xrr_net_manager.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 void CStalkerAnimationManager::script_play_callback(CBlend* blend)
 {
@@ -62,7 +62,7 @@ void CStalkerAnimationManager::add_script_animation(LPCSTR animation, bool hand_
 	}
 
 	//	Msg("add_script_animation %f,%f,%f %f,%f,%f local=%s [%s]",
-	//		position.x,position.y,position.z, 
+	//		position.x,position.y,position.z,
 	//		rotation.x,rotation.y,rotation.z,
 	//		local_animation ? "true" : "false",
 	//		m_object->animation_movement() ? "true" : "false"

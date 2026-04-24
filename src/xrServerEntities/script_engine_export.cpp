@@ -10,7 +10,7 @@
 #include "pch_script.h"
 
 #include "script_engine_export.h"
-#include "../xrGame/xrRazom/xrr_net_manager.h"
+#include "../xrGame/xrRazom/net/xrr_net_manager.h"
 
 #include "PHSimpleCalls.h"
 #include "eatable_item.h"
@@ -41,7 +41,7 @@ void export_classes	(lua_State *L)
 	CScriptRTokenList::script_register(L);
 	CScriptSoundType::script_register(L);
 	CScriptTokenList::script_register(L);
-	
+
 	gamespy_gp_account_manager::script_register(L);
 	gamespy_gp_suggest_nicks_cb::script_register(L);
 	gamespy_gp_account_operation_cb::script_register(L);

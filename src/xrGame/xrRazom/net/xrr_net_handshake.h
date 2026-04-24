@@ -1,5 +1,5 @@
 #pragma once
-#include "xrr_player_manager.h"
+#include "../player/xrr_player_manager.h"
 #include <steam/isteamnetworkingsockets.h>
 
 struct lua_State;

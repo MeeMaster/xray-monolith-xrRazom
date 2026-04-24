@@ -1,11 +1,13 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_net_manager.h"
-#include "xrr_engine_bridge.h"
-#include "xrr_buf.h"
-#include "xrr_pstor_serialize.h"
-#include "xrr_lua_call.h"
+#include "../core/xrr_engine_bridge.h"
+#include "../core/xrr_buf.h"
+#include "../sync/xrr_pstor_serialize.h"
+#include "../core/xrr_lua_call.h"
 #include "ai/stalker/ai_stalker.h"
+#include "stalker_movement_manager_smart_cover.h"
+#include "stalker_animation_manager.h"
 #include "Inventory.h"
 #include "Weapon.h"
 #include "WeaponMagazined.h"
@@ -19,8 +21,12 @@
 #include "Level.h"
 #include "xrServer.h"
 #include "xrMessages.h"
+#include "xrServer_Objects_Abstract.h"
+#include "xrServer_Objects_ALife_Monsters.h"
+#include "ai_monster_space.h"
 #include <steam/isteamnetworkingsockets.h>
 #include <algorithm>
+#include <cstring>
 
 // ── Internal send helpers ─────────────────────────────────────────────────────
 
@@ -580,6 +586,171 @@ void XrrNetManager::drain_pending_slot_activations()
         });
 
     m_pending_activations.erase(it, m_pending_activations.end());
+}
+
+// ── Mirror spawn/setup (replaces Lua OnAlifeOnlineBulk path) ─────────────────
+
+// AI_FLAGS bit layout (matches xrr_mirror_apply.cpp)
+static const u8 FLAG_CROUCH    = 0x01;
+static const u8 FLAG_RUN       = 0x02;
+static const u8 FLAG_SPRINT    = 0x04;
+static const u8 FLAG_MENTAL_LO = 0x08;
+static const u8 FLAG_MENTAL_HI = 0x10;
+
+void XrrNetManager::drain_pending_mirror_spawns()
+{
+    if (!g_pGameLevel || m_pending_mirror_spawns.empty()) return;
+
+    CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
+    if (!a) return;
+
+    auto it = std::remove_if(m_pending_mirror_spawns.begin(), m_pending_mirror_spawns.end(),
+        [this, a](PendingMirrorSpawn& entry)
+        {
+            // Already mirrored?
+            if (mirror_client_id(entry.host_id) != u16(-1))
+                return true;
+
+            Fvector pos{ entry.x, entry.y, entry.z };
+            CSE_Abstract* se = a->spawn_item(entry.section.c_str(), pos, entry.lvid, entry.gvid, u16(-1), true);
+            if (!se)
+            {
+                Msg("![xrRazom][Client] MirrorSpawn failed: host=%u sec=%s", entry.host_id, entry.section.c_str());
+                return true;
+            }
+
+            // Set visual if provided
+            if (!entry.visual.empty())
+            {
+                if (auto* visual = smart_cast<CSE_Visual*>(se))
+                    visual->set_visual(entry.visual.c_str());
+            }
+
+            // Set character name if provided
+            if (!entry.char_name.empty())
+            {
+                if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
+                    trader->m_character_name = entry.char_name;
+            }
+
+            u16 client_id = static_cast<u16>(se->ID);
+            register_mirror(entry.host_id, client_id);
+
+            // Push setup entry for deferred CObject work
+            PendingMirrorSetup setup;
+            setup.client_id     = client_id;
+            setup.weap_slot     = entry.weap_slot;
+            setup.weap_sec      = entry.weap_sec;
+            setup.visual        = entry.visual;
+            setup.body_state    = entry.body_state;
+            setup.mental_state  = entry.mental_state;
+            setup.movement_type = entry.movement_type;
+            setup.flags         = entry.flags;
+            setup.planner_state = entry.planner_state;
+            setup.deadline_ms   = Device.dwTimeGlobal + 3000u;
+            m_pending_mirror_setups.push_back(std::move(setup));
+
+            Msg("[xrRazom][Client] MirrorSpawn: host=%u → client=%u sec=%s",
+                entry.host_id, client_id, entry.section.c_str());
+            return true;
+        });
+
+    m_pending_mirror_spawns.erase(it, m_pending_mirror_spawns.end());
+}
+
+void XrrNetManager::drain_pending_mirror_setups()
+{
+    if (!g_pGameLevel || m_pending_mirror_setups.empty()) return;
+
+    CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
+    if (!a) return;
+
+    auto it = std::remove_if(m_pending_mirror_setups.begin(), m_pending_mirror_setups.end(),
+        [this, a](PendingMirrorSetup& entry)
+        {
+            CObject* obj = Level().Objects.net_Find(entry.client_id);
+            if (!obj)
+            {
+                if (Device.dwTimeGlobal > entry.deadline_ms)
+                {
+                    Msg("![xrRazom][Client] MirrorSetup timeout: client=%u", entry.client_id);
+                    return true;
+                }
+                return false;  // keep waiting
+            }
+
+            // Inventory cleanup: release non-outfit/non-helmet items
+            CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
+            if (io)
+            {
+                xr_vector<u16> to_release;
+                for (auto it_item = io->inventory().m_all.begin();
+                     it_item != io->inventory().m_all.end(); ++it_item)
+                {
+                    CInventoryItem* item = *it_item;
+                    pcstr sec = item->object().cNameSect().c_str();
+                    // Keep outfit and helmet
+                    if (std::strncmp(sec, "outfit_", 7) != 0 && std::strncmp(sec, "helm_", 5) != 0)
+                        to_release.push_back(item->object().ID());
+                }
+                for (u16 item_id : to_release)
+                {
+                    // objects() is protected for non-const; use const version via const_cast
+                    const CALifeSimulator* ca = ai().get_alife();
+                    CSE_Abstract* item_se = ca->objects().object(item_id, true);
+                    if (item_se) a->release(item_se, true);
+                }
+            }
+
+            // Attach mirror weapon
+            ensure_mirror_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str());
+
+            // Apply initial AI state for stalkers
+            CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
+            if (st)
+            {
+                using namespace MonsterSpace;
+
+                // Decode body state from flags
+                EBodyState body = (entry.flags & FLAG_CROUCH) ? eBodyStateCrouch : eBodyStateStand;
+
+                // Decode movement type (vtier is encoded in movement_type field directly)
+                EMovementType mtype;
+                if (entry.movement_type == 0)
+                    mtype = eMovementTypeStand;
+                else if (entry.movement_type == 1)
+                    mtype = eMovementTypeWalk;
+                else
+                    mtype = eMovementTypeRun;
+
+                // Decode mental state from flags bits
+                u8 mental_bits = entry.flags & (FLAG_MENTAL_LO | FLAG_MENTAL_HI);
+                EMentalState mental;
+                if (mental_bits == FLAG_MENTAL_LO)
+                    mental = eMentalStateDanger;
+                else if (mental_bits == FLAG_MENTAL_HI)
+                    mental = eMentalStatePanic;
+                else
+                    mental = eMentalStateFree;
+
+                // Apply body and movement state
+                st->movement().set_body_state(body);
+                st->movement().set_movement_type(mtype);
+
+                // Apply mental state — guard Free+Crouch (invalid combination)
+                if (!(mental == eMentalStateFree && body == eBodyStateCrouch))
+                    st->movement().set_mental_state(mental);
+
+                // Apply planner state for Layer 2 animations
+                if (entry.planner_state != u8(-1))
+                    st->animation().set_mirror_planner_state(static_cast<u32>(entry.planner_state));
+            }
+
+            Msg("[xrRazom][Client] MirrorSetup done: client=%u", entry.client_id);
+            return true;
+        });
+
+    m_pending_mirror_setups.erase(it, m_pending_mirror_setups.end());
 }
 
 // ── Layer 3: NPC script animation replication ────────────────────────────────

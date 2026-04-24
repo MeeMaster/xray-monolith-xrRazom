@@ -1,9 +1,9 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_player_manager.h"
-#include "xrr_join_sync.h"
-#include "xrr_net_rpc.h"
-#include "xrr_buf.h"
+#include "../sync/xrr_join_sync.h"
+#include "../net/xrr_net_rpc.h"
+#include "../core/xrr_buf.h"
 #include <algorithm>
 
 // ── Peer registry ─────────────────────────────────────────────────────────────

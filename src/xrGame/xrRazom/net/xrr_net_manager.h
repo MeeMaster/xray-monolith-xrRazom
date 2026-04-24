@@ -1,8 +1,8 @@
 #pragma once
-#include "xrr_player_manager.h"
+#include "../player/xrr_player_manager.h"
 #include "xrr_net_sockets.h"
 #include "xrr_net_rpc.h"
-#include "xrr_ai_broadcast.h"
+#include "../sync/xrr_ai_broadcast.h"
 #include <steam/isteamnetworkingsockets.h>
 #include <atomic>
 #include <mutex>
@@ -207,6 +207,45 @@ private:
     };
     xr_vector<PendingSlotActivate> m_pending_activations;
     void drain_pending_slot_activations();
+
+    // Deferred mirror spawn/setup queues (replaces Lua OnAlifeOnlineBulk path).
+    // Public for direct access from xrr_net_rpc.cpp.
+public:
+    struct PendingMirrorSpawn {
+        u32       host_id{ 0 };
+        xr_string  section;
+        float     x{ 0.f }, y{ 0.f }, z{ 0.f };
+        u16       gvid{ 0 };
+        u32       lvid{ 0 };
+        u8        alive{ 0 };
+        xr_string  weap_sec;
+        u8        weap_slot{ 0 };
+        xr_string  visual;
+        xr_string  char_name;
+        u8        body_state{ 0 };
+        u8        mental_state{ 0 };
+        u8        movement_type{ 0 };
+        u8        flags{ 0 };
+        u8        planner_state{ 0 };
+    };
+    struct PendingMirrorSetup {
+        u16       client_id{ 0 };
+        u8        weap_slot{ 0 };
+        xr_string  weap_sec;
+        xr_string  visual;
+        u8        body_state{ 0 };
+        u8        mental_state{ 0 };
+        u8        movement_type{ 0 };
+        u8        flags{ 0 };
+        u8        planner_state{ 0 };
+        u32       deadline_ms{ 0 };
+    };
+    xr_vector<PendingMirrorSpawn> m_pending_mirror_spawns;
+    xr_vector<PendingMirrorSetup> m_pending_mirror_setups;
+
+private:
+    void drain_pending_mirror_spawns();
+    void drain_pending_mirror_setups();
 
     // Pending main-thread Lua notifications (set from GNS callback thread).
     std::atomic<bool>  m_pending_client_connected{ false };

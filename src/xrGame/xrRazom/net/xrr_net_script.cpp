@@ -2,7 +2,7 @@
 #include "pch_script.h"
 #include "xrr_net_manager.h"
 #include "xrr_net_sockets.h"
-#include "xrr_player_manager.h"
+#include "../player/xrr_player_manager.h"
 
 using namespace luabind;
 

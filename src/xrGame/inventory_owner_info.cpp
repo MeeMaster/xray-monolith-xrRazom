@@ -6,7 +6,7 @@
 #include "pch_script.h"
 #include "InventoryOwner.h"
 #include "Actor.h"
-#include "xrRazom/xrr_engine_bridge.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 #include "GameObject.h"
 #include "xrMessages.h"
 #include "ai_space.h"
@@ -72,13 +72,13 @@ void CInventoryOwner::DumpInfo() const
 {
 	KNOWN_INFO_VECTOR& known_info = m_known_info_registry->registry().objects();
 
-	Msg("------------------------------------------");	
-	Msg("Start KnownInfo dump for [%s]",Name());	
+	Msg("------------------------------------------");
+	Msg("Start KnownInfo dump for [%s]",Name());
 	KNOWN_INFO_VECTOR_IT it = known_info.begin();
 	for(int i=0;it!=known_info.end();++it,++i){
-		Msg("known info[%d]:%s",i,(*it).c_str());	
+		Msg("known info[%d]:%s",i,(*it).c_str());
 	}
-	Msg("------------------------------------------");	
+	Msg("------------------------------------------");
 
 }
 #endif

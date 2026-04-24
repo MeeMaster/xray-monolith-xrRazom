@@ -8,7 +8,7 @@
 #include "stdafx.h"
 #include "igame_level.h"
 #include "igame_persistent.h"
-#include "xrRazom/xrr_net_init.h"
+#include "xrRazom/net/xrr_net_init.h"
 
 #include "dedicated_server_only.h"
 #include "no_single.h"
@@ -412,13 +412,13 @@ void updateDiscordPresence()
 		discordPresence.GetAssets().SetLargeText("");
 		discordPresence.GetAssets().SetSmallImage("");
 		discordPresence.GetAssets().SetSmallText("");
-			
+
 		// Pause Menu
 		if (discord_gameinfo.ingame)
 			snprintf(state_buffer, 128, discord_strings.paused);
 		else
 			discordPresence.SetDetails("");
-	}	
+	}
 
 	// Loading
 	else if (discord_gameinfo.loadscreen)
@@ -555,7 +555,7 @@ void updateDiscordPresence()
 void Init_Discord()
 {
 	auto result = discord::Core::Create(477910171964801060, DiscordCreateFlags_NoRequireDiscord, &discord_core);
-	
+
 	if (result != discord::Result::Ok)
 	{
 		Msg("[Discord RPC] Failed to create Discord RPC");
@@ -974,7 +974,7 @@ int APIENTRY WinMain_impl(HINSTANCE hInstance,
 	// Create hash
 	u32 pathHash = path_crc32(exePath, xr_strlen(exePath));
 
-	// Create unique mutex name  
+	// Create unique mutex name
 	string256 mutexName = {};
 	xr_sprintf(mutexName, sizeof(mutexName), STALKER_PRESENCE_MUTEX"_%08x", pathHash);
 
@@ -1208,7 +1208,7 @@ int APIENTRY WinMain(HINSTANCE hInstance,
   // Initialize LuaJIT low-memory pool FIRST, before any DLLs load and fragment
 	// the lower 2GB address space.
 	XR_EARLY_INIT();
-  
+
 	// Enable per-monitor DPI awareness so GetMonitorInfo returns real pixel sizes.
 	// Without this, monitors with different DPI scaling report wrong resolutions
 	// (e.g. a 1920x1080 secondary monitor reports 2400x1290 when primary is at 125%).
@@ -1237,7 +1237,7 @@ int APIENTRY WinMain(HINSTANCE hInstance,
 			}
 		}
 	}
-  
+
 	//DllMainOpenAL32(NULL, DLL_PROCESS_ATTACH, NULL);
 	DllMainXrCore(NULL, DLL_PROCESS_ATTACH, NULL);
 	DllMainXrPhysics(NULL, DLL_PROCESS_ATTACH, NULL);

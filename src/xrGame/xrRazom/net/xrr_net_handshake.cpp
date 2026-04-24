@@ -2,8 +2,8 @@
 #include "pch_script.h"
 #include "xrr_net_handshake.h"
 #include "xrr_net_rpc.h"
-#include "xrr_lua_call.h"
-#include "xrr_buf.h"
+#include "../core/xrr_lua_call.h"
+#include "../core/xrr_buf.h"
 #include <steam/isteamnetworkingsockets.h>
 
 void xrr_send_hello(HSteamNetConnection conn, u64 snetid, pcstr nickname)

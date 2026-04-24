@@ -1,98 +1,104 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
-    <Filter Include="Source Files">
-      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
-      <Extensions>cpp;c;cc;cxx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
+    <Filter Include="core">
+      <UniqueIdentifier>{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}</UniqueIdentifier>
     </Filter>
-    <Filter Include="Header Files">
-      <UniqueIdentifier>{93995380-89BD-4b04-88EB-625FBE52EBFB}</UniqueIdentifier>
-      <Extensions>h;hh;hpp;hxx;hm;inl;inc;ipp;xsd</Extensions>
+    <Filter Include="net">
+      <UniqueIdentifier>{B2C3D4E5-F6A7-8901-BCDE-F12345678901}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="player">
+      <UniqueIdentifier>{C3D4E5F6-A7B8-9012-CDEF-123456789012}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="sync">
+      <UniqueIdentifier>{D4E5F6A7-B8C9-0123-DEF0-234567890123}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="xrr_ai_broadcast.cpp">
-      <Filter>Source Files</Filter>
+    <!-- core/ -->
+    <ClInclude Include="core\xrr_buf.h">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClInclude Include="core\xrr_engine_bridge.h">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClInclude Include="core\xrr_gns_version.h">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClInclude Include="core\xrr_lua_call.h">
+      <Filter>core</Filter>
+    </ClInclude>
+    <!-- net/ -->
+    <ClCompile Include="net\xrr_net_handshake.cpp">
+      <Filter>net</Filter>
     </ClCompile>
-    <ClCompile Include="xrr_join_sync.cpp">
-      <Filter>Source Files</Filter>
+    <ClCompile Include="net\xrr_net_init.cpp">
+      <Filter>net</Filter>
     </ClCompile>
-    <ClCompile Include="xrr_mirror_apply.cpp">
-      <Filter>Source Files</Filter>
+    <ClCompile Include="net\xrr_net_manager.cpp">
+      <Filter>net</Filter>
     </ClCompile>
-    <ClCompile Include="xrr_net_handshake.cpp">
-      <Filter>Source Files</Filter>
+    <ClCompile Include="net\xrr_net_manager_send.cpp">
+      <Filter>net</Filter>
     </ClCompile>
-    <ClCompile Include="xrr_net_init.cpp">
-      <Filter>Source Files</Filter>
+    <ClCompile Include="net\xrr_net_rpc.cpp">
+      <Filter>net</Filter>
     </ClCompile>
-    <ClCompile Include="xrr_net_manager.cpp">
-      <Filter>Source Files</Filter>
+    <ClCompile Include="net\xrr_net_script.cpp">
+      <Filter>net</Filter>
     </ClCompile>
-    <ClCompile Include="xrr_net_manager_send.cpp">
-      <Filter>Source Files</Filter>
+    <ClCompile Include="net\xrr_net_sockets.cpp">
+      <Filter>net</Filter>
     </ClCompile>
-    <ClCompile Include="xrr_net_rpc.cpp">
-      <Filter>Source Files</Filter>
+    <ClInclude Include="net\xrr_net_handshake.h">
+      <Filter>net</Filter>
+    </ClInclude>
+    <ClInclude Include="net\xrr_net_init.h">
+      <Filter>net</Filter>
+    </ClInclude>
+    <ClInclude Include="net\xrr_net_manager.h">
+      <Filter>net</Filter>
+    </ClInclude>
+    <ClInclude Include="net\xrr_net_rpc.h">
+      <Filter>net</Filter>
+    </ClInclude>
+    <ClInclude Include="net\xrr_net_sockets.h">
+      <Filter>net</Filter>
+    </ClInclude>
+    <!-- player/ -->
+    <ClCompile Include="player\xrr_player_manager.cpp">
+      <Filter>player</Filter>
     </ClCompile>
-    <ClCompile Include="xrr_net_script.cpp">
-      <Filter>Source Files</Filter>
+    <ClInclude Include="player\xrr_player_manager.h">
+      <Filter>player</Filter>
+    </ClInclude>
+    <!-- sync/ -->
+    <ClCompile Include="sync\xrr_ai_broadcast.cpp">
+      <Filter>sync</Filter>
     </ClCompile>
-    <ClCompile Include="xrr_net_sockets.cpp">
-      <Filter>Source Files</Filter>
+    <ClCompile Include="sync\xrr_join_sync.cpp">
+      <Filter>sync</Filter>
     </ClCompile>
-    <ClCompile Include="xrr_player_manager.cpp">
-      <Filter>Source Files</Filter>
+    <ClCompile Include="sync\xrr_mirror_apply.cpp">
+      <Filter>sync</Filter>
     </ClCompile>
-    <ClCompile Include="xrr_pstor_serialize.cpp">
-      <Filter>Source Files</Filter>
+    <ClCompile Include="sync\xrr_pstor_serialize.cpp">
+      <Filter>sync</Filter>
     </ClCompile>
-  </ItemGroup>
-  <ItemGroup>
-    <ClInclude Include="xrr_ai_broadcast.h">
-      <Filter>Header Files</Filter>
+    <ClInclude Include="sync\xrr_ai_broadcast.h">
+      <Filter>sync</Filter>
     </ClInclude>
-    <ClInclude Include="xrr_buf.h">
-      <Filter>Header Files</Filter>
+    <ClInclude Include="sync\xrr_join_sync.h">
+      <Filter>sync</Filter>
     </ClInclude>
-    <ClInclude Include="xrr_engine_bridge.h">
-      <Filter>Header Files</Filter>
+    <ClInclude Include="sync\xrr_mirror_apply.h">
+      <Filter>sync</Filter>
     </ClInclude>
-    <ClInclude Include="xrr_gns_version.h">
-      <Filter>Header Files</Filter>
+    <ClInclude Include="sync\xrr_pstor_serialize.h">
+      <Filter>sync</Filter>
     </ClInclude>
-    <ClInclude Include="xrr_join_sync.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="xrr_lua_call.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="xrr_mirror_apply.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="xrr_net_handshake.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="xrr_net_init.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="xrr_net_manager.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="xrr_net_rpc.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="xrr_net_sockets.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="xrr_player_manager.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="xrr_pstor_serialize.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="xrr_pstor_types.h">
-      <Filter>Header Files</Filter>
+    <ClInclude Include="sync\xrr_pstor_types.h">
+      <Filter>sync</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

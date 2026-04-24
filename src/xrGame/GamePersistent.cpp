@@ -18,7 +18,7 @@
 #include "ActorEffector.h"
 #include "actor.h"
 #include "spectator.h"
-#include "xrRazom/xrr_net_manager.h"
+#include "xrRazom/net/xrr_net_manager.h"
 
 #include "UI/UItextureMaster.h"
 
@@ -78,12 +78,12 @@ CGamePersistent::CGamePersistent(void)
     m_frame_counter = 0;
     m_last_stats_frame = u32(-2);
 #endif
-	// 
+	//
 	//dSetAllocHandler			(ode_alloc		);
 	//dSetReallocHandler			(ode_realloc	);
 	//dSetFreeHandler				(ode_free		);
 
-	// 
+	//
 	BOOL bDemoMode = (0 != strstr(Core.Params, "-demomode "));
 	if (bDemoMode)
 	{

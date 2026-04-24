@@ -282,35 +282,37 @@
     </ResourceCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="xrr_ai_broadcast.cpp" />
-    <ClCompile Include="xrr_join_sync.cpp" />
-    <ClCompile Include="xrr_mirror_apply.cpp" />
-    <ClCompile Include="xrr_net_handshake.cpp" />
-    <ClCompile Include="xrr_net_init.cpp" />
-    <ClCompile Include="xrr_net_manager.cpp" />
-    <ClCompile Include="xrr_net_manager_send.cpp" />
-    <ClCompile Include="xrr_net_rpc.cpp" />
-    <ClCompile Include="xrr_net_script.cpp" />
-    <ClCompile Include="xrr_net_sockets.cpp" />
-    <ClCompile Include="xrr_player_manager.cpp" />
-    <ClCompile Include="xrr_pstor_serialize.cpp" />
-  </ItemGroup>
-  <ItemGroup>
-    <ClInclude Include="xrr_ai_broadcast.h" />
-    <ClInclude Include="xrr_buf.h" />
-    <ClInclude Include="xrr_engine_bridge.h" />
-    <ClInclude Include="xrr_gns_version.h" />
-    <ClInclude Include="xrr_join_sync.h" />
-    <ClInclude Include="xrr_lua_call.h" />
-    <ClInclude Include="xrr_mirror_apply.h" />
-    <ClInclude Include="xrr_net_handshake.h" />
-    <ClInclude Include="xrr_net_init.h" />
-    <ClInclude Include="xrr_net_manager.h" />
-    <ClInclude Include="xrr_net_rpc.h" />
-    <ClInclude Include="xrr_net_sockets.h" />
-    <ClInclude Include="xrr_player_manager.h" />
-    <ClInclude Include="xrr_pstor_serialize.h" />
-    <ClInclude Include="xrr_pstor_types.h" />
+    <!-- core/ -->
+    <ClInclude Include="core\xrr_buf.h" />
+    <ClInclude Include="core\xrr_engine_bridge.h" />
+    <ClInclude Include="core\xrr_gns_version.h" />
+    <ClInclude Include="core\xrr_lua_call.h" />
+    <!-- net/ -->
+    <ClCompile Include="net\xrr_net_handshake.cpp" />
+    <ClCompile Include="net\xrr_net_init.cpp" />
+    <ClCompile Include="net\xrr_net_manager.cpp" />
+    <ClCompile Include="net\xrr_net_manager_send.cpp" />
+    <ClCompile Include="net\xrr_net_rpc.cpp" />
+    <ClCompile Include="net\xrr_net_script.cpp" />
+    <ClCompile Include="net\xrr_net_sockets.cpp" />
+    <ClInclude Include="net\xrr_net_handshake.h" />
+    <ClInclude Include="net\xrr_net_init.h" />
+    <ClInclude Include="net\xrr_net_manager.h" />
+    <ClInclude Include="net\xrr_net_rpc.h" />
+    <ClInclude Include="net\xrr_net_sockets.h" />
+    <!-- player/ -->
+    <ClCompile Include="player\xrr_player_manager.cpp" />
+    <ClInclude Include="player\xrr_player_manager.h" />
+    <!-- sync/ -->
+    <ClCompile Include="sync\xrr_ai_broadcast.cpp" />
+    <ClCompile Include="sync\xrr_join_sync.cpp" />
+    <ClCompile Include="sync\xrr_mirror_apply.cpp" />
+    <ClCompile Include="sync\xrr_pstor_serialize.cpp" />
+    <ClInclude Include="sync\xrr_ai_broadcast.h" />
+    <ClInclude Include="sync\xrr_join_sync.h" />
+    <ClInclude Include="sync\xrr_mirror_apply.h" />
+    <ClInclude Include="sync\xrr_pstor_serialize.h" />
+    <ClInclude Include="sync\xrr_pstor_types.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)xrNetServer\xrNetServer.vcxproj">

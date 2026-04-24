@@ -2,7 +2,7 @@
 #include "pch_script.h"
 #include "xrr_pstor_serialize.h"
 #include "xrr_pstor_types.h"
-#include "xrr_player_manager.h"
+#include "../player/xrr_player_manager.h"
 #include <cstring>
 
 // ── Writer-side utilities ─────────────────────────────────────────────────────

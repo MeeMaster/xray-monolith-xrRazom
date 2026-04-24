@@ -1,11 +1,11 @@
 #include "stdafx.h"
 #include "pch_script.h"
-#include "xrr_lua_call.h"
+#include "../core/xrr_lua_call.h"
 #include "xrr_net_rpc.h"
 #include "xrr_net_manager.h"
-#include "xrr_buf.h"
-#include "xrr_pstor_serialize.h"
-#include "xrr_mirror_apply.h"
+#include "../core/xrr_buf.h"
+#include "../sync/xrr_pstor_serialize.h"
+#include "../sync/xrr_mirror_apply.h"
 #include "ai_space.h"
 #include "script_engine.h"
 #include "Level.h"
@@ -461,85 +461,88 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
     case XrrMsgType::ALIFE_ONLINE_BULK:
     {
         u16 count = rd.r_u16();
-        for (u16 i = 0; i < count; ++i)
+        if (auto* mgr = XrrNetManager::get())
         {
-            u32        host_id = rd.r_u32();
-            XrrStrView sec     = rd.r_str();
-            float      x       = rd.r_f32();
-            float      y       = rd.r_f32();
-            float      z       = rd.r_f32();
-            u16        gvid    = rd.r_u16();
-            u32        lvid    = rd.r_u32();
-            u8         alive   = rd.r_u8();
-            XrrStrView weap_sec = rd.r_str();
-            u8         weap_slot = rd.r_u8();
-            XrrStrView visual_name = rd.r_str();
-            XrrStrView char_name = rd.r_str();
-            // Initial AI state
-            u8 body_state = rd.r_u8();
-            u8 mental_state = rd.r_u8();
-            u8 movement_type = rd.r_u8();
-            u8 flags = rd.r_u8();
-            u8 planner_state = rd.r_u8();
-            lua_pushnumber (L, host_id);
-            lua_pushlstring(L, sec.ptr, sec.len);
-            lua_pushnumber (L, x);
-            lua_pushnumber (L, y);
-            lua_pushnumber (L, z);
-            lua_pushnumber (L, gvid);
-            lua_pushnumber (L, lvid);
-            lua_pushnumber (L, alive);
-            lua_pushlstring(L, weap_sec.ptr, weap_sec.len);
-            lua_pushnumber (L, weap_slot);
-            lua_pushlstring(L, visual_name.ptr, visual_name.len);
-            lua_pushlstring(L, char_name.ptr, char_name.len);
-            lua_pushnumber (L, body_state);
-            lua_pushnumber (L, mental_state);
-            lua_pushnumber (L, movement_type);
-            lua_pushnumber (L, flags);
-            lua_pushnumber (L, planner_state);
-            xrr_lua_call_safe(L, "OnAlifeOnlineBulk", 17);
+            for (u16 i = 0; i < count; ++i)
+            {
+                XrrNetManager::PendingMirrorSpawn entry;
+                entry.host_id = rd.r_u32();
+                XrrStrView sec = rd.r_str();
+                entry.section.assign(sec.ptr, sec.len);
+                entry.x = rd.r_f32();
+                entry.y = rd.r_f32();
+                entry.z = rd.r_f32();
+                entry.gvid = rd.r_u16();
+                entry.lvid = rd.r_u32();
+                entry.alive = rd.r_u8();
+                XrrStrView weap_sec = rd.r_str();
+                entry.weap_sec.assign(weap_sec.ptr, weap_sec.len);
+                entry.weap_slot = rd.r_u8();
+                XrrStrView visual_name = rd.r_str();
+                entry.visual.assign(visual_name.ptr, visual_name.len);
+                XrrStrView char_name = rd.r_str();
+                entry.char_name.assign(char_name.ptr, char_name.len);
+                entry.body_state = rd.r_u8();
+                entry.mental_state = rd.r_u8();
+                entry.movement_type = rd.r_u8();
+                entry.flags = rd.r_u8();
+                entry.planner_state = rd.r_u8();
+                mgr->m_pending_mirror_spawns.push_back(std::move(entry));
+            }
+        }
+        else
+        {
+            // No manager — still need to consume the data
+            for (u16 i = 0; i < count; ++i)
+            {
+                rd.r_u32(); rd.r_str();
+                rd.r_f32(); rd.r_f32(); rd.r_f32();
+                rd.r_u16(); rd.r_u32(); rd.r_u8();
+                rd.r_str(); rd.r_u8();
+                rd.r_str(); rd.r_str();
+                rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8();
+            }
         }
         break;
     }
     case XrrMsgType::ALIFE_ENTITY_ONLINE:
     {
-        u32        host_id = rd.r_u32();
-        XrrStrView sec     = rd.r_str();
-        float      x       = rd.r_f32();
-        float      y       = rd.r_f32();
-        float      z       = rd.r_f32();
-        u16        gvid    = rd.r_u16();
-        u32        lvid    = rd.r_u32();
-        u8         alive   = rd.r_u8();
-        XrrStrView weap_sec = rd.r_str();
-        u8         weap_slot = rd.r_u8();
-        XrrStrView visual_name = rd.r_str();
-        XrrStrView char_name = rd.r_str();
-        // Initial AI state
-        u8 body_state = rd.r_u8();
-        u8 mental_state = rd.r_u8();
-        u8 movement_type = rd.r_u8();
-        u8 flags = rd.r_u8();
-        u8 planner_state = rd.r_u8();
-        lua_pushnumber (L, host_id);
-        lua_pushlstring(L, sec.ptr, sec.len);
-        lua_pushnumber (L, x);
-        lua_pushnumber (L, y);
-        lua_pushnumber (L, z);
-        lua_pushnumber (L, gvid);
-        lua_pushnumber (L, lvid);
-        lua_pushnumber (L, alive);
-        lua_pushlstring(L, weap_sec.ptr, weap_sec.len);
-        lua_pushnumber (L, weap_slot);
-        lua_pushlstring(L, visual_name.ptr, visual_name.len);
-        lua_pushlstring(L, char_name.ptr, char_name.len);
-        lua_pushnumber (L, body_state);
-        lua_pushnumber (L, mental_state);
-        lua_pushnumber (L, movement_type);
-        lua_pushnumber (L, flags);
-        lua_pushnumber (L, planner_state);
-        xrr_lua_call_safe(L, "OnAlifeEntityOnline", 17);
+        if (auto* mgr = XrrNetManager::get())
+        {
+            XrrNetManager::PendingMirrorSpawn entry;
+            entry.host_id = rd.r_u32();
+            XrrStrView sec = rd.r_str();
+            entry.section.assign(sec.ptr, sec.len);
+            entry.x = rd.r_f32();
+            entry.y = rd.r_f32();
+            entry.z = rd.r_f32();
+            entry.gvid = rd.r_u16();
+            entry.lvid = rd.r_u32();
+            entry.alive = rd.r_u8();
+            XrrStrView weap_sec = rd.r_str();
+            entry.weap_sec.assign(weap_sec.ptr, weap_sec.len);
+            entry.weap_slot = rd.r_u8();
+            XrrStrView visual_name = rd.r_str();
+            entry.visual.assign(visual_name.ptr, visual_name.len);
+            XrrStrView char_name = rd.r_str();
+            entry.char_name.assign(char_name.ptr, char_name.len);
+            entry.body_state = rd.r_u8();
+            entry.mental_state = rd.r_u8();
+            entry.movement_type = rd.r_u8();
+            entry.flags = rd.r_u8();
+            entry.planner_state = rd.r_u8();
+            mgr->m_pending_mirror_spawns.push_back(std::move(entry));
+        }
+        else
+        {
+            // No manager — still need to consume the data
+            rd.r_u32(); rd.r_str();
+            rd.r_f32(); rd.r_f32(); rd.r_f32();
+            rd.r_u16(); rd.r_u32(); rd.r_u8();
+            rd.r_str(); rd.r_u8();
+            rd.r_str(); rd.r_str();
+            rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8();
+        }
         break;
     }
     case XrrMsgType::ENTITY_RELEASED:
