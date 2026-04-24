@@ -1,6 +1,11 @@
 #pragma once
 #include "xrr_buf.h"
 
+// Maximum payload size for unreliable bulk messages.
+// GNS silently drops unreliable packets over ~1200 bytes on relay connections.
+// We use 1100 to leave headroom for headers and future field expansion.
+constexpr u32 XRR_BULK_CHUNK_BYTES = 1100;
+
 // Per-entity snapshot of the last state we transmitted to peers.
 // Used to compute the delta mask; only changed fields are put on the wire.
 struct AiSentState

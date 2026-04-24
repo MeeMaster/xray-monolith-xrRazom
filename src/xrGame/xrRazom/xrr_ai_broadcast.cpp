@@ -432,10 +432,18 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     m_accum -= period;
     ++m_tick;
 
-    // Build the ALIFE_NPC_STATE_BULK packet
+    // Build ALIFE_NPC_STATE_BULK packet(s), chunked to stay under GNS MTU.
+    // Each chunk is a complete message with its own tick+count header.
+    auto flush_chunk = [&](XrrWriter& w, u16 cnt) {
+        if (cnt == 0) return;
+        pstor_patch_u16(w.buf, 4, cnt);
+        Msg("[xrRazom][AI-bulk] chunk sent count=%u size=%u", cnt, (u32)w.buf.size());
+        mgr->send_rpc_all_unreliable(XrrMsgType::ALIFE_NPC_STATE_BULK, w.buf);
+    };
+
     XrrWriter w;
     w.w_u32(m_tick);       // server_tick
-    w.w_u16(0);            // count placeholder — patched below
+    w.w_u16(0);            // count placeholder — patched on flush
     u16 count = 0;
 
     for (u32 idx = 0; idx < ent_count; ++idx)
@@ -463,12 +471,22 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         if (!mon->g_Alive()) continue;
         if (mon->NET.empty()) continue;
 
+        // Check if adding this entity would exceed chunk limit.
+        // Maximum entry size is ~100 bytes; we check against threshold before writing.
+        if (w.buf.size() >= XRR_BULK_CHUNK_BYTES && count > 0)
+        {
+            flush_chunk(w, count);
+            // Start new chunk
+            w = XrrWriter{};
+            w.w_u32(m_tick);
+            w.w_u16(0);
+            count = 0;
+        }
+
         u16 mask = write_entity(w, static_cast<u32>(se->ID), mon, is_stalker);
         if (mask != 0) ++count;
     }
 
-    if (count == 0) return; // nothing changed — skip send
-
-    pstor_patch_u16(w.buf, 4, count); // patch count at offset 4 (after u32 tick)
-    mgr->send_rpc_all_unreliable(XrrMsgType::ALIFE_NPC_STATE_BULK, w.buf);
+    // Flush final chunk
+    flush_chunk(w, count);
 }

@@ -37,14 +37,16 @@ static void lua_begin_online_bulk(XrrNetManager* m, double netid)
     { m->begin_online_bulk(static_cast<u64>(netid)); }
 static void lua_add_online_entity(XrrNetManager* m, double netid, u32 host_id, pcstr section,
     float x, float y, float z, u16 gvid, u32 lvid, u8 alive, pcstr weapon_section, u8 active_slot,
-    pcstr visual_name, pcstr character_name)
-    { m->add_online_entity(static_cast<u64>(netid), host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot, visual_name, character_name); }
+    pcstr visual_name, pcstr character_name,
+    u8 body_state, u8 mental_state, u8 movement_type, u8 flags, u8 planner_state)
+    { m->add_online_entity(static_cast<u64>(netid), host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot, visual_name, character_name, body_state, mental_state, movement_type, flags, planner_state); }
 static void lua_flush_online_bulk(XrrNetManager* m, double netid)
     { m->flush_online_bulk(static_cast<u64>(netid)); }
 static void lua_rpc_alife_entity_online(XrrNetManager* m, u32 host_id, pcstr section,
     float x, float y, float z, u16 gvid, u32 lvid, u8 alive, pcstr weapon_section, u8 active_slot,
-    pcstr visual_name, pcstr character_name)
-    { m->rpc_alife_entity_online(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot, visual_name, character_name); }
+    pcstr visual_name, pcstr character_name,
+    u8 body_state, u8 mental_state, u8 movement_type, u8 flags, u8 planner_state)
+    { m->rpc_alife_entity_online(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot, visual_name, character_name, body_state, mental_state, movement_type, flags, planner_state); }
 static void lua_send_npc_inventory(XrrNetManager* m, double netid, u32 host_id, u16 client_id, pcstr items_data)
     { m->send_npc_inventory(static_cast<u64>(netid), host_id, client_id, items_data); }
 

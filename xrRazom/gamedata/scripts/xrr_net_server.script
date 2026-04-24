@@ -104,6 +104,23 @@ local function emit_online_entities_to_peer(netid)
     -- peers and must not appear in this peer's entity mirror map.
     local proxy_ids = {}
     for _, proxy_id in pairs(peer_proxies) do proxy_ids[proxy_id] = true end
+    
+    local function get_ai_state(obj)
+        if not IsStalker(obj) then
+            return 0, 0, 0, 0, 255
+        end
+        local body_state    = obj:body_state()    or 1
+        local mental_state  = obj:mental_state()  or 1
+        local movement_type = obj:movement_type() or 2
+        local flags = 0
+        local item = obj:active_item()
+        if item and _G.IsWeapon(item) then
+            if item.strapped_mode and item:strapped_mode() then flags = flags + 32 end  -- FLAG_STRAPPED
+            if item.is_working    and item:is_working()    then flags = flags + 64 end  -- FLAG_FIRING
+        end
+        return body_state, mental_state, movement_type, flags, 255
+    end
+    
     for _, st in pairs(db.storage) do
         local obj = st and st.object
         if obj and not IsActor(obj) and (IsStalker(obj) or IsMonster(obj))
@@ -125,12 +142,14 @@ local function emit_online_entities_to_peer(netid)
                     char_name = se:character_name() or ""
                 end
             end
+            local body_state, mental_state, movement_type, ai_flags, planner_state = get_ai_state(obj)
             gm:AddOnlineEntity(netid, obj:id(), obj:section(),
                 pos.x, pos.y, pos.z,
                 obj:game_vertex_id(), obj:level_vertex_id(),
                 obj:alive() and 1 or 0,
                 weapon_sec, weapon_slot,
-                visual_name, char_name)
+                visual_name, char_name,
+                body_state, mental_state, movement_type, ai_flags, planner_state)
             count = count + 1
         end
     end
@@ -147,7 +166,8 @@ local function emit_online_entities_to_peer(netid)
             a:game_vertex_id(), a:level_vertex_id(), 1,
             (a:active_item() and a:active_item():section() or ""),
             a:active_slot(),
-            visual, char_name)
+            visual, char_name,
+            1, 1, 2, 0, 255)
         count = count + 1
     end
     gm:FlushOnlineBulk(netid)

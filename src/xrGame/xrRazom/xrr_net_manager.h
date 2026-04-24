@@ -84,12 +84,16 @@ public:
     void add_online_entity(u64 netid, u32 host_id, pcstr section,
                            float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
                            pcstr weapon_section, u8 active_slot,
-                           pcstr visual_name, pcstr character_name);
+                           pcstr visual_name, pcstr character_name,
+                           u8 body_state, u8 mental_state, u8 movement_type,
+                           u8 flags, u8 planner_state);
     void flush_online_bulk(u64 netid);
     void rpc_alife_entity_online(u32 host_id, pcstr section,
                                  float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
                                  pcstr weapon_section, u8 active_slot,
-                                 pcstr visual_name, pcstr character_name);
+                                 pcstr visual_name, pcstr character_name,
+                                 u8 body_state, u8 mental_state, u8 movement_type,
+                                 u8 flags, u8 planner_state);
     void rpc_entity_released(u32 host_id);
     void rpc_peer_npc_killed(u32 host_id);
     void send_npc_weapon_change(u32 host_id, pcstr section, u8 slot);

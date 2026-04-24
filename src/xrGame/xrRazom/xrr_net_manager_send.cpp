@@ -251,7 +251,9 @@ void XrrNetManager::begin_online_bulk(u64 netid)
 void XrrNetManager::add_online_entity(u64 netid, u32 host_id, pcstr section,
                                        float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
                                        pcstr weapon_section, u8 active_slot,
-                                       pcstr visual_name, pcstr character_name)
+                                       pcstr visual_name, pcstr character_name,
+                                       u8 body_state, u8 mental_state, u8 movement_type,
+                                       u8 flags, u8 planner_state)
 {
     m_online_bulk_writer.w_u32(host_id);
     m_online_bulk_writer.w_str(section);
@@ -265,6 +267,12 @@ void XrrNetManager::add_online_entity(u64 netid, u32 host_id, pcstr section,
     m_online_bulk_writer.w_u8(active_slot);
     m_online_bulk_writer.w_str(visual_name);
     m_online_bulk_writer.w_str(character_name);
+    // Initial AI state for spawn-time animation sync
+    m_online_bulk_writer.w_u8(body_state);
+    m_online_bulk_writer.w_u8(mental_state);
+    m_online_bulk_writer.w_u8(movement_type);
+    m_online_bulk_writer.w_u8(flags);
+    m_online_bulk_writer.w_u8(planner_state);
     ++m_online_bulk_count;
 }
 
@@ -278,7 +286,9 @@ void XrrNetManager::flush_online_bulk(u64 netid)
 void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
                                              float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
                                              pcstr weapon_section, u8 active_slot,
-                                             pcstr visual_name, pcstr character_name)
+                                             pcstr visual_name, pcstr character_name,
+                                             u8 body_state, u8 mental_state, u8 movement_type,
+                                             u8 flags, u8 planner_state)
 {
     XrrWriter w;
     w.w_u32(host_id);
@@ -291,6 +301,12 @@ void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
     w.w_u8(active_slot);
     w.w_str(visual_name);
     w.w_str(character_name);
+    // Initial AI state
+    w.w_u8(body_state);
+    w.w_u8(mental_state);
+    w.w_u8(movement_type);
+    w.w_u8(flags);
+    w.w_u8(planner_state);
     send_rpc_all(XrrMsgType::ALIFE_ENTITY_ONLINE, w.buf);
 }
 

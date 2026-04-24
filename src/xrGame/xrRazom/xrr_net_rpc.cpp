@@ -475,6 +475,12 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
             u8         weap_slot = rd.r_u8();
             XrrStrView visual_name = rd.r_str();
             XrrStrView char_name = rd.r_str();
+            // Initial AI state
+            u8 body_state = rd.r_u8();
+            u8 mental_state = rd.r_u8();
+            u8 movement_type = rd.r_u8();
+            u8 flags = rd.r_u8();
+            u8 planner_state = rd.r_u8();
             lua_pushnumber (L, host_id);
             lua_pushlstring(L, sec.ptr, sec.len);
             lua_pushnumber (L, x);
@@ -487,7 +493,12 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
             lua_pushnumber (L, weap_slot);
             lua_pushlstring(L, visual_name.ptr, visual_name.len);
             lua_pushlstring(L, char_name.ptr, char_name.len);
-            xrr_lua_call_safe(L, "OnAlifeOnlineBulk", 12);
+            lua_pushnumber (L, body_state);
+            lua_pushnumber (L, mental_state);
+            lua_pushnumber (L, movement_type);
+            lua_pushnumber (L, flags);
+            lua_pushnumber (L, planner_state);
+            xrr_lua_call_safe(L, "OnAlifeOnlineBulk", 17);
         }
         break;
     }
@@ -505,6 +516,12 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         u8         weap_slot = rd.r_u8();
         XrrStrView visual_name = rd.r_str();
         XrrStrView char_name = rd.r_str();
+        // Initial AI state
+        u8 body_state = rd.r_u8();
+        u8 mental_state = rd.r_u8();
+        u8 movement_type = rd.r_u8();
+        u8 flags = rd.r_u8();
+        u8 planner_state = rd.r_u8();
         lua_pushnumber (L, host_id);
         lua_pushlstring(L, sec.ptr, sec.len);
         lua_pushnumber (L, x);
@@ -517,7 +534,12 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
         lua_pushnumber (L, weap_slot);
         lua_pushlstring(L, visual_name.ptr, visual_name.len);
         lua_pushlstring(L, char_name.ptr, char_name.len);
-        xrr_lua_call_safe(L, "OnAlifeEntityOnline", 12);
+        lua_pushnumber (L, body_state);
+        lua_pushnumber (L, mental_state);
+        lua_pushnumber (L, movement_type);
+        lua_pushnumber (L, flags);
+        lua_pushnumber (L, planner_state);
+        xrr_lua_call_safe(L, "OnAlifeEntityOnline", 17);
         break;
     }
     case XrrMsgType::ENTITY_RELEASED:
