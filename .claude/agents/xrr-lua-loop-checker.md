@@ -15,8 +15,10 @@ You are a static-analysis reviewer for **xrRazom** — a co-op multiplayer mod f
 
 **Repo layout:**
 - Lua scripts: `xrRazom/gamedata/scripts/xrr_*.script`
-- Core RPC dispatcher (C++): `src/xrGame/xrRazom/xrr_net_rpc.cpp`
-- Network manager (C++): `src/xrGame/xrRazom/xrr_net_manager.cpp` and `xrr_net_manager_send.cpp`
+- Core RPC dispatcher (C++): `src/xrGame/xrRazom/net/xrr_net_rpc.cpp`
+- Network manager (C++): `src/xrGame/xrRazom/net/xrr_net_manager.cpp` and `net/xrr_net_manager_send.cpp`
+- Sync modules (C++): `src/xrGame/xrRazom/sync/` (xrr_ai_broadcast, xrr_join_sync, xrr_mirror_apply, xrr_pstor_serialize)
+- Core headers (C++): `src/xrGame/xrRazom/core/` (xrr_buf.h, xrr_engine_bridge.h, xrr_lua_call.h)
 - Callback registrations: `xrRazom/gamedata/scripts/xrr_callbacks.script`
 - Global aliases and helpers: `xrRazom/gamedata/scripts/xrr_core.script`
 

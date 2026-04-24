@@ -20,7 +20,7 @@ Format:
 ```
 
 Payload fields are packed in field order, **little-endian**, using the types below.
-Serialization is handled by `XrrWriter` / `XrrReader` in `src/xrGame/xrRazom/xrr_buf.h`
+Serialization is handled by `XrrWriter` / `XrrReader` in `src/xrGame/xrRazom/core/xrr_buf.h`
 (no external serialization library).
 
 | Wire type | Size | Encoding |

@@ -10,9 +10,9 @@ You are a protocol reviewer for the **xrRazom** multiplayer layer of xray-monoli
 
 For every `XrrMsgType::X`:
 
-1. **Enum declaration** — `src/xrGame/xrRazom/xrr_msg_type.h` (or wherever `enum class XrrMsgType : u8` is defined). Each name must be unique; values are stable wire bytes — do not reorder.
-2. **Sender (writer)** — `src/xrGame/xrRazom/xrr_net_manager.cpp`. Builds a `XrrWriter`, calls `w_str/w_u32/w_f32/w_u64/...` in a specific order, passes to `send_reliable` or `broadcast_reliable`.
-3. **Receiver (reader)** — `src/xrGame/xrRazom/xrr_net_rpc.cpp`, inside `dispatch_typed`'s switch. Reads from `XrrReader& rd` in the **same order**, forwards to Lua via `lua_call_safe`.
+1. **Enum declaration** — `src/xrGame/xrRazom/net/xrr_net_rpc.h` (`enum class XrrMsgType : u8`). Each name must be unique; values are stable wire bytes — do not reorder.
+2. **Sender (writer)** — `src/xrGame/xrRazom/net/xrr_net_manager.cpp` (connection management) and `src/xrGame/xrRazom/net/xrr_net_manager_send.cpp` (bulk senders). Build a `XrrWriter`, call `w_str/w_u32/w_f32/w_u64/...` in a specific order, pass to `send_reliable` or `broadcast_reliable`.
+3. **Receiver (reader)** — `src/xrGame/xrRazom/net/xrr_net_rpc.cpp`, inside `dispatch_typed`'s switch. Reads from `XrrReader& rd` in the **same order**, forwards to Lua via `lua_call_safe`.
 4. **Lua handler** — `xrRazom/gamedata/scripts/xrr_net_client.script` (or xrr_net_host.script for host-only messages). Global function matching the name the C++ side calls (e.g. `on_load_level`).
 
 ## What to check (in this order)

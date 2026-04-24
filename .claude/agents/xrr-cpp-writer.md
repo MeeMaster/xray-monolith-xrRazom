@@ -60,6 +60,20 @@ STL is allowed (`std::mutex`, `std::lock_guard`, `std::move`) — the project us
 - **Global exposure:** Lua handler functions must be `_G.on_foo = function(...)` or declared without `local`, or C++ cannot find them.
 - **Two-phase connect:** HELLO → peer loads level → peer sends CLIENT_READY (0x14) → host begins STAGE 0–4 sync. Do not wire post-ready messages to fire pre-ready.
 
+## xrRazom subdirectory layout
+
+```
+src/xrGame/xrRazom/
+  core/    — xrr_buf.h, xrr_engine_bridge.h, xrr_gns_version.h, xrr_lua_call.h
+  net/     — xrr_net_manager.cpp/.h, xrr_net_manager_send.cpp, xrr_net_rpc.cpp/.h,
+              xrr_net_init, xrr_net_handshake, xrr_net_sockets, xrr_net_script
+  player/  — xrr_player_manager.cpp/.h
+  sync/    — xrr_ai_broadcast, xrr_join_sync, xrr_mirror_apply,
+              xrr_pstor_serialize, xrr_pstor_types
+```
+
+XrrMsgType enum lives in `net/xrr_net_rpc.h`. New sync messages go in `net/`; standalone sync modules go in `sync/`.
+
 ## File decomposition — xrRazom files only
 
 Old engine files (`xrGame/*.cpp` outside `xrRazom/`) are off-limits for restructuring — leave them as they are. But for **our** files under `src/xrGame/xrRazom/`, apply normal cohesion hygiene:

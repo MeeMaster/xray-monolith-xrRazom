@@ -34,9 +34,9 @@ Committed skeleton:
 
 | Message | Direction | Payload | Wiring |
 |---|---|---|---|
-| `ALIFE_ONLINE_BULK` (0x19) | host → joining peer | `count + [host_id, section, pos, gvid, lvid, alive]*N` | [xrr_net_manager_send.cpp:226-245](../src/xrGame/xrRazom/xrr_net_manager_send.cpp#L226-L245) |
-| `ALIFE_ENTITY_ONLINE` (0x1A) | host → all peers | single-entity spawn event | [xrr_net_manager_send.cpp:247-258](../src/xrGame/xrRazom/xrr_net_manager_send.cpp#L247-L258) |
-| `ENTITY_RELEASED` (0x1B) | host → all peers | `host_id` | [xrr_net_manager_send.cpp:260-265](../src/xrGame/xrRazom/xrr_net_manager_send.cpp#L260-L265) |
+| `ALIFE_ONLINE_BULK` (0x19) | host → joining peer | `count + [host_id, section, pos, gvid, lvid, alive]*N` | [xrr_net_manager_send.cpp:226-245](../src/xrGame/xrRazom/net/xrr_net_manager_send.cpp#L226-L245) |
+| `ALIFE_ENTITY_ONLINE` (0x1A) | host → all peers | single-entity spawn event | [xrr_net_manager_send.cpp:247-258](../src/xrGame/xrRazom/net/xrr_net_manager_send.cpp#L247-L258) |
+| `ENTITY_RELEASED` (0x1B) | host → all peers | `host_id` | [xrr_net_manager_send.cpp:260-265](../src/xrGame/xrRazom/net/xrr_net_manager_send.cpp#L260-L265) |
 | `PEER_NPC_KILLED` (0x1C) | peer → host | `host_id` | peer kill passthrough |
 
 Peer-side mirror creation uses `alife_create_from_host` via a whitelisted Lua backdoor, maintaining `entity_map[host_id] ↔ client_id` tables ([xrr_net_client.script:272-306](../xrRazom/gamedata/scripts/xrr_net_client.script#L272-L306)).
@@ -109,7 +109,7 @@ bits 6-15                 reserved (animation, reload, radiation, ...)
 
 ## 5. Harvest Loop (Host Side)
 
-New file `src/xrGame/xrRazom/xrr_ai_broadcast.{h,cpp}`. Called from the host's per-level update (we'll hook [`CLevel::OnRender` or the existing `XrrNetManager::update` tick site](../src/xrGame/xrRazom/xrr_net_manager.h#L97)).
+New file `src/xrGame/xrRazom/sync/xrr_ai_broadcast.{h,cpp}`. Called from the host's per-level update (we'll hook [`CLevel::OnRender` or the existing `XrrNetManager::update` tick site](../src/xrGame/xrRazom/net/xrr_net_manager.h#L97)).
 
 ### 5.1 Iteration
 
@@ -175,7 +175,7 @@ Rationale:
 
 ### 6.1 Handler
 
-New case in [xrr_net_rpc.cpp `dispatch_one`](../src/xrGame/xrRazom/xrr_net_rpc.cpp) for `ALIFE_NPC_STATE_BULK`:
+New case in [xrr_net_rpc.cpp `dispatch_one`](../src/xrGame/xrRazom/net/xrr_net_rpc.cpp) for `ALIFE_NPC_STATE_BULK`:
 
 1. Read `server_tick`, `count`.
 2. For each entry, translate `host_id → client_id` via the existing Lua-owned `entity_map` ([xrr_net_client.script:272](../xrRazom/gamedata/scripts/xrr_net_client.script#L272)). Prefer: mirror this map into C++ to avoid Lua round-trips — the map is small and already maintained bi-directionally.
@@ -273,10 +273,11 @@ Build order — each phase shippable and testable before moving on.
 - [src/xrGame/stalker_animation_manager.h:40-44](../src/xrGame/stalker_animation_manager.h#L40-L44) — private blend state (v2 target)
 
 ### xrRazom — where to plug in
-- [src/xrGame/xrRazom/xrr_net_rpc.h:9-40](../src/xrGame/xrRazom/xrr_net_rpc.h#L9-L40) — add `ALIFE_NPC_STATE_BULK = 0x1D`
-- [src/xrGame/xrRazom/xrr_net_manager_send.cpp:226-265](../src/xrGame/xrRazom/xrr_net_manager_send.cpp#L226-L265) — existing alife skeleton (pattern to follow)
-- [src/xrGame/xrRazom/xrr_net_rpc.cpp:440-499](../src/xrGame/xrRazom/xrr_net_rpc.cpp#L440-L499) — existing handlers (pattern to follow)
-- [src/xrGame/xrRazom/xrr_net_manager.h:97](../src/xrGame/xrRazom/xrr_net_manager.h#L97) — `update(lua_State*)` — host tick site for the harvest loop
+
+- [src/xrGame/xrRazom/xrr_net_rpc.h:9-40](../src/xrGame/xrRazom/net/xrr_net_rpc.h#L9-L40) — add `ALIFE_NPC_STATE_BULK = 0x1D`
+- [src/xrGame/xrRazom/xrr_net_manager_send.cpp:226-265](../src/xrGame/xrRazom/net/xrr_net_manager_send.cpp#L226-L265) — existing alife skeleton (pattern to follow)
+- [src/xrGame/xrRazom/xrr_net_rpc.cpp:440-499](../src/xrGame/xrRazom/net/xrr_net_rpc.cpp#L440-L499) — existing handlers (pattern to follow)
+- [src/xrGame/xrRazom/xrr_net_manager.h:97](../src/xrGame/xrRazom/net/xrr_net_manager.h#L97) — `update(lua_State*)` — host tick site for the harvest loop
 - [src/xrGame/xrServer.cpp:297-298](../src/xrGame/xrServer.cpp#L297-L298) — entity iteration site
 - [xrRazom/gamedata/scripts/xrr_net_client.script:272-306](../xrRazom/gamedata/scripts/xrr_net_client.script#L272-L306) — peer-side `entity_map` (mirror into C++)
 - [xrRazom/gamedata/scripts/xrr_net_server.script:51-86](../xrRazom/gamedata/scripts/xrr_net_server.script#L51-L86) — `emit_online_entities_to_peer` (bulk spawn; state stream kicks in after)
@@ -497,7 +498,7 @@ Both layers need **command replication**: propagate the *event that causes the a
 
 ### 13.3 MotionID Is Not Portable
 
-An obvious-looking alternative — "just broadcast the MotionID the host is currently playing" — was tried and rejected. From [xrr_net_rpc.cpp:633-636](../src/xrGame/xrRazom/xrr_net_rpc.cpp#L633-L636):
+An obvious-looking alternative — "just broadcast the MotionID the host is currently playing" — was tried and rejected. From [xrr_net_rpc.cpp:633-636](../src/xrGame/xrRazom/net/xrr_net_rpc.cpp#L633-L636):
 
 > `AI_ANIM (legs_anim / torso_anim) fields are decoded above for delta tracking but NOT applied via PlayCycle: MotionID.val is an engine-instance-local index and crashes with _Xrange when played on the peer's separately-loaded skeleton.`
 
@@ -551,5 +552,5 @@ Fixing this is automatic once v2 Layer 2 ships: the unstrap torso motion will pl
 - Layer 1 / base pose: [stalker_animation_torso.cpp:78-106](../src/xrGame/stalker_animation_torso.cpp#L78-L106) (`no_object_animation`)
 - Layer 2 / planner branches: [stalker_animation_torso.cpp:108-158](../src/xrGame/stalker_animation_torso.cpp#L108-L158) (`unknown_object_animation` and `weapon_animation` call-sites reference `planner().current_action_state_id()`)
 - Layer 3 / script queue: [stalker_animation_manager.h:37](../src/xrGame/stalker_animation_manager.h#L37), [stalker_animation_manager_update.cpp:67-108](../src/xrGame/stalker_animation_manager_update.cpp#L67-L108)
-- MotionID portability comment: [xrr_net_rpc.cpp:633-636](../src/xrGame/xrRazom/xrr_net_rpc.cpp#L633-L636)
+- MotionID portability comment: [xrr_net_rpc.cpp:633-636](../src/xrGame/xrRazom/net/xrr_net_rpc.cpp#L633-L636)
 - Mirror block where v2 overrides will be applied: [ai_stalker.cpp:1074-1114](../src/xrGame/ai/stalker/ai_stalker.cpp#L1074-L1114)

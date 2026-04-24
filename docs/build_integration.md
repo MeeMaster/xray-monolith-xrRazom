@@ -7,7 +7,7 @@ How to integrate GameNetworkingSockets into `xray-monolith-xrRazom` (VS2022).
 ## 1. Version pinning
 
 GNS does not guarantee ABI stability across releases. The pinned version is recorded in
-`src/xrGame/xrRazom/xrr_gns_version.h`:
+`src/xrGame/xrRazom/core/xrr_gns_version.h`:
 
 ```cpp
 #define XRR_GNS_VERSION "1.4.1"
