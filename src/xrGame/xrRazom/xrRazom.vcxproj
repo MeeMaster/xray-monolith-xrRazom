@@ -293,6 +293,8 @@
     <ClCompile Include="net\xrr_net_manager.cpp" />
     <ClCompile Include="net\xrr_net_manager_send.cpp" />
     <ClCompile Include="net\xrr_net_rpc.cpp" />
+    <ClCompile Include="net\xrr_rpc_alife.cpp" />
+    <ClCompile Include="net\xrr_rpc_join.cpp" />
     <ClCompile Include="net\xrr_net_script.cpp" />
     <ClCompile Include="net\xrr_net_sockets.cpp" />
     <ClInclude Include="net\xrr_net_handshake.h" />
