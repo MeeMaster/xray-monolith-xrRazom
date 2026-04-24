@@ -304,7 +304,7 @@ _G.alife_create_awaite = function(funca, sec, pos, lid, gid, id, state)
     GameManager:OnQuestSpawner(se_obj)
     alife():release(se_obj)
     local deadline = time_global() + 5000
-    CreateTimeEvent(0, "TIME_EVENT_AWAIT", 0.1, function()
+    CreateTimeEvent(0, "TIME_EVENT_AWAIT_" .. tostring(se_obj.id), 0.1, function()
         if time_global() > deadline then
             printe("![ERROR] alife_create_awaite: timeout waiting for [%s]", sec)
             return true
@@ -339,7 +339,7 @@ _G.alife_create_special_awaite = function(funca, special, sec, pos, lid, gid, id
     GameManager:OnQuestSpawner(se_obj)
     alife():release(se_obj)
     local deadline = time_global() + 5000
-    CreateTimeEvent(0, "TIME_EVENT_AWAIT", 0.1, function()
+    CreateTimeEvent(0, "TIME_EVENT_AWAIT_" .. tostring(se_obj.id), 0.1, function()
         if time_global() > deadline then
             printe("![ERROR] alife_create_special_awaite: timeout waiting for [%s]", sec)
             return true

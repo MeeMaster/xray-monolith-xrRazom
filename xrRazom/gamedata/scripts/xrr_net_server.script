@@ -290,10 +290,18 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid)
         return true
     end)
 
-    -- [DEFERRED Phase 5.3] Stash/backpack sync — re-enable after xrr_patch_items is promoted.
-    -- treasure_manager.sync_all_stashes is defined by xrr_patch_items.script; until then
-    -- this block is a no-op. Internal RPC() calls inside that function will be replaced
-    -- by a typed STASH_BULK message in Phase 5.6.
+    -- Stash/backpack sync — active but a no-op until xrr_patch_items is loaded.
+    -- treasure_manager.sync_all_stashes is injected by xrr_patch_items.script; the guard
+    -- below keeps this safe when it is absent. [Phase 5.6] replace internal RPC() calls
+    -- inside sync_all_stashes with a typed STASH_BULK message.
+    local stash_key = "Sync_Stashes_" .. tostring(player_netid)
+    CreateTimeEvent(0, stash_key, 1, function()
+        if treasure_manager and treasure_manager.sync_all_stashes then
+            log("[xrRazom][Server] Syncing stashes to " .. tostring(player_netid))
+            treasure_manager.sync_all_stashes(player_netid)
+        end
+        return true
+    end)
 end
 
 function OnPlayerDisconnected(player_netid, nickname)
