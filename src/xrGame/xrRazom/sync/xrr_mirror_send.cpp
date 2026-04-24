@@ -125,6 +125,31 @@ void XrrNetManager::send_npc_inventory(u64 peer_netid, u32 host_id, u16 client_i
     send_rpc_to(peer_netid, XrrMsgType::ALIFE_NPC_INVENTORY, w.buf);
 }
 
+void XrrNetManager::send_grenade_throw(u32 thrower_id, pcstr section, Fvector pos, Fvector vel)
+{
+    XrrWriter w;
+    w.w_u32(thrower_id);
+    w.w_str(section);
+    w.w_f32(pos.x);
+    w.w_f32(pos.y);
+    w.w_f32(pos.z);
+    w.w_f32(vel.x);
+    w.w_f32(vel.y);
+    w.w_f32(vel.z);
+    send_rpc_all(XrrMsgType::GRENADE_THROW, w.buf);
+    Msg("[xrRazom] send_grenade_throw host=%u section=%s pos=(%.2f,%.2f,%.2f) vel=(%.2f,%.2f,%.2f)",
+        thrower_id, section, pos.x, pos.y, pos.z, vel.x, vel.y, vel.z);
+}
+
+// Engine-bridge free function — called from Missile.cpp via xrr_engine_bridge.h
+void xrr_send_grenade_throw(u32 thrower_id, pcstr section, Fvector pos, Fvector vel)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+    if (mgr->is_mirror_client(u16(thrower_id))) return;  // skip mirrors
+    mgr->send_grenade_throw(thrower_id, section, pos, vel);
+}
+
 // ── Layer 3: NPC script animation replication ────────────────────────────────
 
 void XrrNetManager::send_npc_script_anim(u32 host_id, LPCSTR anim, u8 flags)

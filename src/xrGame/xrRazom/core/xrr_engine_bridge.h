@@ -13,3 +13,7 @@ void xrr_on_actor_info_portion(const char* info_id);
 // and must not be repurposed for xrRazom mirror detection.
 bool xrr_is_mirror_npc(u16 id);
 
+// Called from CMissile::activate_physic_shell when an NPC throws a grenade.
+// No-op when there are no peers or when the thrower is a mirror NPC.
+void xrr_send_grenade_throw(u32 thrower_id, pcstr section, Fvector pos, Fvector vel);
+

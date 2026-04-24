@@ -99,6 +99,8 @@ public:
     void send_npc_weapon_change(u32 host_id, pcstr section, u8 slot);
     // Send full inventory for a mirrored NPC (items: section, count, condition)
     void send_npc_inventory(u64 peer_netid, u32 host_id, u16 client_id, const char* items_data);
+    // Send grenade throw event to all peers (host → all peers)
+    void send_grenade_throw(u32 thrower_id, pcstr section, Fvector pos, Fvector vel);
 
     // Mirror registry — peer-side.
     // register_mirror: called from Lua immediately after alife_create_from_host returns.

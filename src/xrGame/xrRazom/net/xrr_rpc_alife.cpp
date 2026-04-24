@@ -105,6 +105,17 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         xrr_lua_call_safe(L, "OnNpcInventory", 3);
         return true;
     }
+    case XrrMsgType::GRENADE_THROW:
+    {
+        u32        host_id = rd.r_u32();
+        XrrStrView section = rd.r_str();
+        float      px = rd.r_f32(), py = rd.r_f32(), pz = rd.r_f32();
+        float      vx = rd.r_f32(), vy = rd.r_f32(), vz = rd.r_f32();
+        Msg("[xrRazom] GRENADE_THROW received: host_id=%u section=%.*s pos=(%.2f,%.2f,%.2f) vel=(%.2f,%.2f,%.2f)",
+            host_id, (int)section.len, section.ptr, px, py, pz, vx, vy, vz);
+        // TODO: Spawn grenade with physics shell in C++ (not via Lua/alife:create)
+        return true;
+    }
     case XrrMsgType::PEER_NPC_KILLED:
     {
         u32 host_id = rd.r_u32();

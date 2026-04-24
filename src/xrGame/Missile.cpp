@@ -21,6 +21,7 @@
 #	include "phdebug.h"
 #endif
 
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 #define PLAYING_ANIM_TIME 10000
 
@@ -202,7 +203,7 @@ void CMissile::OnH_A_Chield()
 {
 	inherited::OnH_A_Chield();
 
-	//	if(!m_fake_missile && !smart_cast<CMissile*>(H_Parent())) 
+	//	if(!m_fake_missile && !smart_cast<CMissile*>(H_Parent()))
 	//		spawn_fake_missile	();
 }
 
@@ -689,7 +690,7 @@ void CMissile::UpdateFireDependencies_internal()
 						CKinematics* V			= smart_cast<CKinematics*>(GetHUD()->Visual());
 						VERIFY					(V);
 						V->CalculateBones		();
-			
+
 						// fire point&direction
 						Fmatrix& parent			= GetHUD()->Transform	();
 						m_throw_direction.set	(parent.k);
@@ -747,6 +748,10 @@ void CMissile::activate_physic_shell()
 		l_vel.add(parent_vel);
 	}
 
+	// xrRazom: notify peers when an NPC (non-actor) throws a grenade
+	if (!smart_cast<CActor*>(H_Parent()))
+		xrr_send_grenade_throw(H_Parent()->ID(), cNameSect().c_str(), XFORM().c, l_vel);
+
 	R_ASSERT(!m_pPhysicsShell);
 	create_physic_shell();
 	m_pPhysicsShell->Activate(m_throw_matrix, l_vel, a_vel);
@@ -787,7 +792,7 @@ void CMissile::setup_physic_shell()
 {
 	R_ASSERT(!m_pPhysicsShell);
 	create_physic_shell();
-	m_pPhysicsShell->Activate(XFORM(), 0, XFORM()); //,true 
+	m_pPhysicsShell->Activate(XFORM(), 0, XFORM()); //,true
 	IKinematics* kinematics = smart_cast<IKinematics*>(Visual());
 	R_ASSERT(kinematics);
 	kinematics->CalculateBones_Invalidate();
