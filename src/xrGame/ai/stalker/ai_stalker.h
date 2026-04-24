@@ -748,6 +748,9 @@ public:
 	void throw_target(const Fvector& position, u32 const vertex_id, CObject* throw_ignore_object);
 	IC const Fvector& throw_target() const;
 	void update_throw_params();
+	// xrRazom: accessors for peer grenade throw reconstruction
+	IC const Fvector& throw_velocity() const { return m_throw_velocity; }
+	IC const Fvector& computed_throw_position() const { return m_throw_position; }
 	void on_throw_completed();
 	IC const u32& last_throw_time() const;
 

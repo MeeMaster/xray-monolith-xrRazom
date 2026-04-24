@@ -100,7 +100,8 @@ public:
     // Send full inventory for a mirrored NPC (items: section, count, condition)
     void send_npc_inventory(u64 peer_netid, u32 host_id, u16 client_id, const char* items_data);
     // Send grenade throw event to all peers (host → all peers)
-    void send_grenade_throw(u32 thrower_id, pcstr section, Fvector pos, Fvector vel);
+    // target_pos: the intended destination, not the physics result
+    void send_grenade_throw(u32 thrower_id, pcstr section, Fvector origin, Fvector vel);
 
     // Mirror registry — peer-side.
     // register_mirror: called from Lua immediately after alife_create_from_host returns.
@@ -209,6 +210,7 @@ private:
     };
     xr_vector<PendingSlotActivate> m_pending_activations;
     void drain_pending_slot_activations();
+    void drain_pending_grenades();
 
     // Deferred mirror spawn/setup queues (replaces Lua OnAlifeOnlineBulk path).
     // Public for direct access from xrr_net_rpc.cpp.
@@ -244,6 +246,18 @@ public:
     };
     xr_vector<PendingMirrorSpawn> m_pending_mirror_spawns;
     xr_vector<PendingMirrorSetup> m_pending_mirror_setups;
+
+    // Pending peer grenades — spawned after receiving GRENADE_THROW from host
+    struct PendingPeerGrenade {
+        xr_string section;
+        Fvector   pos;      // computed throw origin from mirror stalker
+        Fvector   vel;      // computed throw velocity from update_throw_params()
+        u32       lvid;
+        u16       gvid;
+        u16       entity_id{ 0 };   // 0 = not spawned yet
+        u32       deadline_ms{ 0 };
+    };
+    xr_vector<PendingPeerGrenade> m_pending_peer_grenades;
 
 private:
     void drain_pending_mirror_spawns();

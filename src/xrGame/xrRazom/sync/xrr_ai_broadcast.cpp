@@ -449,7 +449,8 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     auto flush_chunk = [&](XrrWriter& w, u16 cnt) {
         if (cnt == 0) return;
         pstor_patch_u16(w.buf, 4, cnt);
-        Msg("[xrRazom][AI-bulk] chunk sent count=%u size=%u", cnt, (u32)w.buf.size());
+        // Perhaps would be usefull later
+        //Msg("[xrRazom][AI-bulk] chunk sent count=%u size=%u", cnt, (u32)w.buf.size());
         mgr->send_rpc_all_unreliable(XrrMsgType::ALIFE_NPC_STATE_BULK, w.buf);
     };
 

@@ -561,6 +561,12 @@ void CMissile::Throw()
 	//.	m_fake_missile->m_throw				= true;
 	//.	Msg("fm %d",m_fake_missile->ID());
 
+	// xrRazom: hook NPC grenade throws here — H_Parent() is the stalker at this point
+	// (after setup_throw_params so throw_target() and update_throw_params() are computed).
+	// Must NOT use activate_physic_shell(): by then H_Parent is null (GE_OWNERSHIP_REJECT).
+	if (!smart_cast<CActor*>(H_Parent()))
+		xrr_send_grenade_throw(H_Parent()->ID(), cNameSect().c_str());
+
 	CInventoryOwner* inventory_owner = smart_cast<CInventoryOwner*>(H_Parent());
 	VERIFY(inventory_owner);
 	if (inventory_owner->use_default_throw_force())
@@ -748,9 +754,6 @@ void CMissile::activate_physic_shell()
 		l_vel.add(parent_vel);
 	}
 
-	// xrRazom: notify peers when an NPC (non-actor) throws a grenade
-	if (!smart_cast<CActor*>(H_Parent()))
-		xrr_send_grenade_throw(H_Parent()->ID(), cNameSect().c_str(), XFORM().c, l_vel);
 
 	R_ASSERT(!m_pPhysicsShell);
 	create_physic_shell();
@@ -767,6 +770,46 @@ void CMissile::activate_physic_shell()
 	VERIFY(kinematics);
 	kinematics->CalculateBones_Invalidate();
 	kinematics->CalculateBones(TRUE);
+}
+
+// xrRazom: peer-side grenade activation — bypasses animation state machine
+// Called from XrrNetManager::drain_pending_grenades after spawn completes.
+void CMissile::peer_activate_throw(const Fvector& pos, const Fvector& vel)
+{
+	// CPhysicItem::net_Spawn calls setup_physic_shell() for world items (ID_Parent=0xffff),
+	// which creates a zero-velocity shell before we can activate with throw velocity.
+	// Destroy it so we can create the throw shell below.
+	if (m_pPhysicsShell)
+		deactivate_physics_shell();
+
+	Fmatrix xform;
+	xform.identity();
+	xform.c = pos;
+	if (vel.magnitude() > EPS)
+	{
+		xform.k = vel;
+		xform.k.normalize();
+		Fvector::generate_orthonormal_basis(xform.k, xform.j, xform.i);
+	}
+	XFORM().set(xform);
+	setVisible(TRUE);
+	create_physic_shell();
+	m_pPhysicsShell->Activate(xform, vel, Fvector{0,0,0});
+	m_pPhysicsShell->SetAllGeomTraced();
+	m_pPhysicsShell->add_ObjectContactCallback(ExitContactCallback);
+	m_pPhysicsShell->set_CallbackData(nullptr);
+	m_pPhysicsShell->SetAirResistance(0.f, 0.f);
+	m_pPhysicsShell->set_DynamicScales(1.f, 1.f);
+
+	IKinematics* kinematics = smart_cast<IKinematics*>(Visual());
+	VERIFY(kinematics);
+	kinematics->CalculateBones_Invalidate();
+	kinematics->CalculateBones(TRUE);
+
+	// Start fuse timer and schedule updates — mirrors CGrenade::Throw() lines 196+201.
+	// Without these the physics shell runs but shedule_Update never fires and the grenade never detonates.
+	set_destroy_time(m_dwDestroyTimeMax);
+	processing_activate();
 }
 
 void CMissile::net_Relcase(CObject* O)

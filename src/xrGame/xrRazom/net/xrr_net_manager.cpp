@@ -272,6 +272,7 @@ void XrrNetManager::update(lua_State* L)
     drain_pending_mirror_spawns();     // C++ mirror entity spawn (replaces Lua OnAlifeOnlineBulk)
     drain_pending_mirror_setups();     // C++ mirror CObject setup (inventory, weapon, AI state)
     drain_pending_slot_activations();  // retry deferred slot activations for mirror weapons
+    drain_pending_grenades();          // peer grenade spawn + physics activation
 
     // Pending join: once game_loaded is set (actor alive on a real level, not fake_start),
     // redirect client to the host's level. Pending data survives Lua VM restart; Lua does not.

@@ -8,101 +8,55 @@
 
 ---
 
-## Part 1 — Grenade Throw Sync
+## Part 1 — Grenade Throw Sync ✅ SHIPPED
 
-### Bug / Task
+### What was built
 
-When a host NPC stalker throws a grenade, the peer client sees nothing. The grenade entity is
-spawned on the host's ALife simulation and is never replicated to the peer. The peer sees no arc,
-no explosion particle, and no blast damage from the throw. Additionally, if a mirror NPC's
-`m_can_throw_grenades` flag is ever true on the peer, the mirror's ObjectHandler planner
-(suppressed but potentially callable via script) could attempt to throw a grenade that does not
-exist in its inventory.
+`XrrMsgType::GRENADE_THROW = 0x21` reliable message, host → all peers. Grenade arcs and detonates
+correctly on the peer. Fully C++-side — no Lua involved.
 
-### Root cause
-
-Grenade throws are driven by the stalker ObjectHandler planner action `eWorldOperatorThrowGrenade`
-(`StalkerDecisionSpace` — `ai_stalker_script.cpp:110`). The planner calls into
-`CStalkerActionThrowGrenade` which eventually calls `CInventoryOwner::ThrowItem()` or equivalent
-to spawn a `CF1` / `CRGD5` grenade entity into the physics simulation. The spawned grenade is a
-distinct ALife entity with its own `net_Spawn`. On the host it is a fully simulated rigid body.
-
-The existing `ALIFE_ENTITY_ONLINE` / `ALIFE_ONLINE_BULK` machinery only handles NPCs
-(`CAI_Stalker` / `CBaseMonster`). There is no path that detects the grenade spawn event, captures
-the throw vector and initial velocity, and sends a replication message to peers. The peer's
-`xrr_net_rpc.cpp` dispatch has no arm for a grenade throw event.
-
-Grenade sync is **not** achievable by adding a flag to the existing `ALIFE_NPC_STATE_BULK` stream:
-a grenade is an independent physics object, not a state field of the throwing NPC.
-
-### Fix approach
-
-Add a new `XrrMsgType::GRENADE_THROW = 0x21` reliable message. On the host, hook the moment just
-before the grenade entity is added to the simulation — the cleanest hook point is in
-`CStalkerActionThrowGrenade::execute()` (find in `stalker_combat_actions.cpp`) or in the
-`CGrenade::net_Spawn` path. Capture the thrower's `host_id`, the grenade section name (`"hand_grenade_f1"`
-etc.), the spawn position (Fvector), and the initial velocity vector (Fvector, from the throw
-computation). Send this as `GRENADE_THROW`.
-
-On the peer, the reader creates a visual-only grenade proxy: spawn a `CGrenade` entity at the
-given position with the given velocity via `alife_create` (or a direct `Level().spawn_item`
-equivalent), mark it as a mirror entity so it deals no damage (`SendHitAllowed` guard already
-covers this if the grenade's parent is set to the mirror NPC). Let the engine simulate it
-normally — physics, explosion particles, and sound all fire for free through the normal grenade
-lifecycle.
-
-### Wire format change
-
-New message `GRENADE_THROW = 0x21` (reliable, host → all peers).
+### Wire format (as shipped)
 
 | Field | Type | Notes |
 |-------|------|-------|
 | thrower_host_id | u32 | server ID of the throwing stalker |
-| grenade_section | str | e.g. `"hand_grenade_f1"`, `"hand_grenade_rgd5"` |
-| pos_x, pos_y, pos_z | f32 × 3 | world spawn position at release |
-| vel_x, vel_y, vel_z | f32 × 3 | initial velocity at release |
+| grenade_section | str | e.g. `"grenade_f1"` |
+| ox, oy, oz | f32 × 3 | throw origin (`computed_throw_position()` on the host stalker) |
+| vx, vy, vz | f32 × 3 | throw velocity (`throw_velocity()` on the host stalker) |
 
-### Files to change
+### Files changed
 
-**`src/xrGame/xrRazom/xrr_net_rpc.h`**
-- Add `GRENADE_THROW = 0x21` to the `XrrMsgType` enum after `ALIFE_NPC_INVENTORY = 0x20`
+- `src/xrGame/xrRazom/net/xrr_net_rpc.h` — `GRENADE_THROW = 0x21` in `XrrMsgType` enum
+- `src/xrGame/xrRazom/net/xrr_net_manager.h` — `send_grenade_throw()` declaration; `PendingPeerGrenade` struct; `m_pending_peer_grenades` queue
+- `src/xrGame/xrRazom/sync/xrr_mirror_send.cpp` — `send_grenade_throw()` writer + free function `xrr_send_grenade_throw()` called from Missile.cpp
+- `src/xrGame/xrRazom/net/xrr_rpc_alife.cpp` — `GRENADE_THROW` dispatch: reads packet, looks up mirror, queues `PendingPeerGrenade`
+- `src/xrGame/xrRazom/sync/xrr_mirror_registry.cpp` — `drain_pending_grenades()`: Phase 1 spawns via `alife()->spawn_item(sec, pos, lvid, gvid, u16(-1), true)`, Phase 2 finds CObject and calls `peer_activate_throw()`
+- `src/xrGame/xrRazom/core/xrr_engine_bridge.h` — `xrr_send_grenade_throw()` declaration
+- `src/xrGame/Missile.cpp` — hook in `CMissile::Throw()` (fires when NPC, not actor, throws); new `CMissile::peer_activate_throw()` function
+- `src/xrGame/Missile.h` — `peer_activate_throw()` declaration; `computed_throw_position()` / `throw_velocity()` accessors on `CAI_Stalker`
 
-**`src/xrGame/xrRazom/xrr_net_manager_send.cpp`**
-- Add `send_grenade_throw(u32 thrower_host_id, pcstr section, Fvector pos, Fvector vel)`
-- Pattern to follow: `send_npc_weapon_change()` at lines 298–305
+### Key non-obvious findings
 
-**`src/xrGame/xrRazom/xrr_net_rpc.cpp`**
-- Add dispatch arm for `GRENADE_THROW` — read fields, call Lua callback
-  `OnGrenadeThrow(thrower_host_id, section, px, py, pz, vx, vy, vz)`
-- Pattern to follow: `ALIFE_NPC_WEAPON_CHANGE` handler at lines 539–549
+**Hook point**: `CMissile::Throw()` in `Missile.cpp`, not `stalker_combat_actions.cpp`. The
+stalker's throw system sets up `computed_throw_position()` and `throw_velocity()` on the `CAI_Stalker`
+before calling `Throw()`. At the hook point `H_Parent()` is still the stalker, so both accessors
+are valid. Guard: `!smart_cast<CActor*>(H_Parent())` skips player throws.
 
-**`src/xrGame/stalker_combat_actions.cpp`** (or wherever throw execute lives)
-- Hook point: find `CStalkerActionThrowGrenade::execute()` — read to locate where the grenade
-  entity is created and the throw velocity is known. Add a single call-out to
-  `XrrNetManager::get()->send_grenade_throw(...)` guarded by `XrrNetManager::get()->has_peers()`.
-  Zero logic in the engine file — just the call-out.
-- Pattern to follow: the `has_peers()` / `get()` guard pattern used in other engine hooks
-  (see `ai_stalker.cpp:1077` for reference)
+**Origin + velocity sent by host, not target position**: The peer does not recompute trajectory
+from the mirror stalker. The host sends `st->computed_throw_position()` and `st->throw_velocity()`
+directly. The peer uses them verbatim.
 
-**`xrRazom/gamedata/scripts/xrr_net_client.script`**
-- Add `OnGrenadeThrow(thrower_host_id, section, px, py, pz, vx, vy, vz)` callback
-- Spawn a grenade object at `(px, py, pz)` via `alife():create(section, pos, lvid, gvid)` using
-  the nearest level/game vertex. Apply initial velocity via `get_object_by_id(id):set_velocity(v)`
-  if such a binding exists, or accept that the grenade spawns at rest (explosion still visible).
-- Pattern to follow: `OnNpcWeaponChange()` callback in the same file (lines 278–280) for the
-  callback registration pattern
+**`CPhysicItem::net_Spawn` creates a zero-velocity shell for world items**: When `spawn_item` is
+called with `u16(-1)` (no parent), `ID_Parent = 0xffff`, and `CPhysicItem::net_Spawn` calls
+`setup_physic_shell()` — creating a dormant physics shell before `peer_activate_throw` can run.
+The old early-return `if (m_pPhysicsShell) return;` silently skipped the throw activation.
+Fix: replace the early return with `deactivate_physics_shell()` to destroy the zero-velocity
+shell first. See `Missile.cpp:peer_activate_throw`.
 
-### Open questions to resolve before implementing
-
-1. Where exactly in `stalker_combat_actions.cpp` does the throw velocity become known? The
-   thrower's ObjectHandler planner must compute a trajectory before calling `SpawnGrenade` or
-   equivalent. Read the file before assuming the hook point.
-2. Can `alife():create()` be called from a Lua network callback safely? Check for thread/tick
-   constraints. If not, enqueue the spawn for the next `ActorUpdate` tick.
-3. Does the spawned grenade need its parent set to the mirror NPC? If yes, there is a binding to
-   set an entity's parent — find it in `script_game_object*.cpp`.
-4. Is velocity settable on a freshly spawned grenade from Lua? If not, the peer grenade may
-   land in the wrong place. Acceptable as a first pass.
+**`processing_activate()` + `set_destroy_time()` required**: Without `processing_activate()`,
+`shedule_Update` is never called and the fuse never checks. Without `set_destroy_time()`,
+`m_dwDestroyTime` stays at `0xffffffff` (never expires). Both mirror `CGrenade::Throw()` lines
+196+201.
 
 ---
 

@@ -23,6 +23,7 @@
 #include "xrServer_Objects_Abstract.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "ai_monster_space.h"
+#include "Missile.h"
 #include <algorithm>
 #include <cstring>
 
@@ -408,4 +409,55 @@ void XrrNetManager::drain_pending_mirror_setups()
         });
 
     m_pending_mirror_setups.erase(it, m_pending_mirror_setups.end());
+}
+
+// ── Peer grenade throw handling ───────────────────────────────────────────────
+// Host sends GRENADE_THROW with target position. Peer reconstructs trajectory
+// from mirror stalker's position, spawns grenade, activates physics shell.
+
+void XrrNetManager::drain_pending_grenades()
+{
+    if (!g_pGameLevel || m_pending_peer_grenades.empty()) return;
+
+    CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
+    if (!a) return;
+
+    auto it = std::remove_if(m_pending_peer_grenades.begin(), m_pending_peer_grenades.end(),
+        [this, a](PendingPeerGrenade& e)
+        {
+            // Phase 1: spawn the grenade entity
+            if (e.entity_id == 0)
+            {
+                CSE_Abstract* se = a->spawn_item(e.section.c_str(), e.pos, e.lvid, e.gvid, u16(-1), true);
+                if (!se)
+                {
+                    Msg("![xrRazom] PeerGrenade spawn failed: sec=%s", e.section.c_str());
+                    return true;
+                }
+                e.entity_id = se->ID;
+                e.deadline_ms = Device.dwTimeGlobal + 500u;
+                return false;  // keep waiting for CObject
+            }
+
+            // Phase 2: activate physics shell once CObject is available
+            CObject* obj = Level().Objects.net_Find(e.entity_id);
+            if (!obj)
+            {
+                if (Device.dwTimeGlobal > e.deadline_ms)
+                {
+                    Msg("![xrRazom] PeerGrenade timeout: entity=%u sec=%s", e.entity_id, e.section.c_str());
+                    return true;
+                }
+                return false;  // keep waiting
+            }
+
+            CMissile* missile = smart_cast<CMissile*>(obj);
+            if (missile)
+            {
+                missile->peer_activate_throw(e.pos, e.vel);
+            }
+            return true;  // done
+        });
+
+    m_pending_peer_grenades.erase(it, m_pending_peer_grenades.end());
 }

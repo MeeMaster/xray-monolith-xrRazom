@@ -545,6 +545,7 @@ _G.xrr_debug_give_grenades = function(radius, count)
                 if cls == clsid.stalker or cls == clsid.stalker_s then
                     local dist = se_obj.position:distance_to(actor_pos)
                     if dist <= radius then
+                        -- Create grenades in NPC's inventory via alife (parent_id = se_obj.id)
                         for _ = 1, count do
                             sim:create("grenade_f1", se_obj.position, se_obj.m_level_vertex_id, se_obj.m_game_vertex_id, se_obj.id)
                         end

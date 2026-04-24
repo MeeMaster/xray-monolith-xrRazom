@@ -14,6 +14,7 @@ void xrr_on_actor_info_portion(const char* info_id);
 bool xrr_is_mirror_npc(u16 id);
 
 // Called from CMissile::activate_physic_shell when an NPC throws a grenade.
+// Reads throw_target() from the CAI_Stalker to send intended throw destination, not physics result.
 // No-op when there are no peers or when the thrower is a mirror NPC.
-void xrr_send_grenade_throw(u32 thrower_id, pcstr section, Fvector pos, Fvector vel);
+void xrr_send_grenade_throw(u32 thrower_id, pcstr section);
 

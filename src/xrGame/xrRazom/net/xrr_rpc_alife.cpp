@@ -5,6 +5,9 @@
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_mirror_apply.h"
+#include "Level.h"
+#include "ai/stalker/ai_stalker.h"
+#include "ai_object_location.h"
 
 // ── ALife / NPC mirror handlers ───────────────────────────────────────────────
 
@@ -109,11 +112,42 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     {
         u32        host_id = rd.r_u32();
         XrrStrView section = rd.r_str();
-        float      px = rd.r_f32(), py = rd.r_f32(), pz = rd.r_f32();
-        float      vx = rd.r_f32(), vy = rd.r_f32(), vz = rd.r_f32();
-        Msg("[xrRazom] GRENADE_THROW received: host_id=%u section=%.*s pos=(%.2f,%.2f,%.2f) vel=(%.2f,%.2f,%.2f)",
-            host_id, (int)section.len, section.ptr, px, py, pz, vx, vy, vz);
-        // TODO: Spawn grenade with physics shell in C++ (not via Lua/alife:create)
+        float ox = rd.r_f32(), oy = rd.r_f32(), oz = rd.r_f32();
+        float vx = rd.r_f32(), vy = rd.r_f32(), vz = rd.r_f32();
+
+        auto* mgr = XrrNetManager::get();
+        if (!mgr) return true;
+
+        u16 client_id = mgr->mirror_client_id(host_id);
+        if (client_id == u16(-1))
+        {
+            Msg("![xrRazom] GRENADE_THROW: no mirror for host=%u", host_id);
+            return true;
+        }
+
+        CObject* obj = Level().Objects.net_Find(client_id);
+        CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
+        if (!st)
+        {
+            Msg("![xrRazom] GRENADE_THROW: mirror client=%u not a stalker", client_id);
+            return true;
+        }
+
+        char sec_buf[128];
+        size_t sec_len = std::min(static_cast<size_t>(section.len), size_t(127));
+        std::memcpy(sec_buf, section.ptr, sec_len);
+        sec_buf[sec_len] = '\0';
+
+        // Use origin + velocity sent by host — no need to recompute on peer.
+        XrrNetManager::PendingPeerGrenade e;
+        e.section    = sec_buf;
+        e.pos        = Fvector{ox, oy, oz};
+        e.vel        = Fvector{vx, vy, vz};
+        e.lvid       = st->ai_location().level_vertex_id();
+        e.gvid       = st->ai_location().game_vertex_id();
+        e.entity_id  = 0;
+        e.deadline_ms = 0;
+        mgr->m_pending_peer_grenades.push_back(std::move(e));
         return true;
     }
     case XrrMsgType::PEER_NPC_KILLED:
