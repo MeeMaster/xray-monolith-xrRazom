@@ -11,16 +11,6 @@ local player_nicknames = {}
 -- Ready set: peer is in-game on the real level (CLIENT_READY received).
 -- Tips and map ops are only safe after this point.
 local player_ready = {}
--- Proxy NPC tracking: peer netid → host-side alife se.id of the proxy stalker.
--- The proxy is what makes the peer visible to the host and to future additional peers.
-local peer_proxies = {}
--- Initial weapon for proxy NPCs lives on the C++ side now (see
--- XrrNetManager::register_proxy_spawn_weapon, consumed by xrr_on_object_net_spawn).
-
--- Section used by C++ for proxy spawn (mirrored in xrr_mirror_send.cpp PROXY_SECTION).
-local function get_proxy_section()
-    return "sim_default_stalker_0"
-end
 
 -- Returns true when the peer has a saved character on disk (Sprint B: peer file persistence).
 -- Until peer files are implemented this always returns false → all peers go through faction select.
@@ -28,9 +18,12 @@ local function has_peer_file(peer_netid)
     return false
 end
 
--- Join-time bulk (online entities + per-stalker inventories) is emitted from C++:
--- see XrrNetManager::emit_join_sync_to. Inventory packets are queued on the peer
--- side (drain_pending_inventories) until each mirror is online.
+-- Join-time bulk + per-peer proxy stalker lifecycle live entirely on the C++ side:
+--   XrrNetManager::emit_join_sync_to     — entity bulk + inventory packets
+--   XrrNetManager::spawn_peer_proxy      — alife create + nickname/visual/weapon + sync full
+--   XrrNetManager::release_peer_proxy    — alife release + entity-released broadcast
+-- Inventory packets are queued on the peer side (drain_pending_inventories) until
+-- each mirror is online.
 
 -- Called by DLL on the host when a new client's HELLO is accepted.
 -- Stripped to tip + level message only — heavy sync deferred to OnClientReady.
@@ -81,37 +74,11 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
 
     SteamGameManager():EmitJoinSyncTo(player_netid)
 
-    -- Spawn a proxy NPC on the host that represents the peer actor.
-    -- xrr_on_object_net_spawn (C++) suppresses broadcasting this back to the peer
-    -- and consumes any queued initial weapon when the proxy comes online.
     if lvid and gvid then
-        local sec   = get_proxy_section()
-        local pos   = vector():set(x, y, z)
-        local proxy = alife_create(sec, pos, lvid, gvid)
-        if proxy then
-            peer_proxies[player_netid] = proxy.id
-            if nick and nick ~= "" and proxy.set_character_name then
-                proxy:set_character_name(nick)
-            end
-            SteamGameManager():RegisterPlayerDummy(player_netid, proxy.id, proxy.id)
-
-            if visual and visual ~= "" and proxy.set_visual_name then
-                proxy:set_visual_name(visual)
-            end
-
-            local weapon_slot = active_slot or 0
-            if weapon_section and weapon_section ~= "" and weapon_slot > 0 then
-                SteamGameManager():RegisterProxySpawnWeapon(proxy.id, weapon_slot, weapon_section)
-            end
-
-            -- Send host's current state immediately so peer doesn't wait up to 2s for heartbeat
-            SteamGameManager():SendPlayerSyncFull(player_netid)
-            log("[xrRazom][Server] Spawned peer proxy " .. sec
-                .. " id=" .. proxy.id .. " name=" .. tostring(nick)
-                .. " for peer " .. tostring(player_netid))
-        else
-            log("[xrRazom][Server] WARNING: failed to spawn peer proxy for " .. tostring(player_netid))
-        end
+        SteamGameManager():SpawnPeerProxy(
+            player_netid, nick, visual or "",
+            weapon_section or "", active_slot or 0,
+            x, y, z, lvid, gvid)
     end
 
     -- [DEFERRED Phase 5.6] Ongoing tasks (axr_task_manager.ongoing_tasks) —
@@ -147,18 +114,7 @@ function OnPlayerDisconnected(player_netid, nickname)
     local was_ready = player_ready[player_netid]
     player_nicknames[player_netid] = nil
     player_ready[player_netid] = nil
-    -- Release and broadcast the proxy NPC so the host and any remaining peers stop seeing
-    -- the disconnected player's stand-in.
-    local proxy_id = peer_proxies[player_netid]
-    if proxy_id then
-        peer_proxies[player_netid] = nil
-        SteamGameManager():ReleasePlayerDummy(player_netid)
-        local se = alife_object(proxy_id)
-        if se then alife_release(se) end
-        SteamGameManager():SendEntityReleased(proxy_id)
-        log("[xrRazom][Server] Released peer proxy id=" .. proxy_id
-            .. " for disconnected peer " .. tostring(player_netid))
-    end
+    SteamGameManager():ReleasePeerProxy(player_netid)
     -- Only show tip if peer made it in-game; pre-game disconnects are silent.
     if was_ready and db.actor then
         local name = (nickname and nickname ~= "") and nickname or ("peer " .. tostring(player_netid))

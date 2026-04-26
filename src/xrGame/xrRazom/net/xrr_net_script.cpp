@@ -81,6 +81,13 @@ static void lua_send_player_equipped(XrrNetManager* m, pcstr visual, pcstr armor
     { xrr_player_sync_send_equipped(m, visual, armor, weapon, slot); }
 static void lua_emit_join_sync_to(XrrNetManager* m, double peer_netid)
     { m->emit_join_sync_to(static_cast<u64>(peer_netid)); }
+static void lua_spawn_peer_proxy(XrrNetManager* m, double peer_netid, pcstr nickname,
+                                  pcstr visual, pcstr weapon_section, u8 active_slot,
+                                  float x, float y, float z, u32 lvid, u32 gvid)
+    { m->spawn_peer_proxy(static_cast<u64>(peer_netid), nickname, visual,
+                          weapon_section, active_slot, x, y, z, lvid, gvid); }
+static void lua_release_peer_proxy(XrrNetManager* m, double peer_netid)
+    { m->release_peer_proxy(static_cast<u64>(peer_netid)); }
 
 void XrrNetManager::script_register(lua_State* L)
 {
@@ -158,6 +165,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("ReleasePlayerDummy",       &lua_release_player_dummy)
             .def("RegisterProxySpawnWeapon", &XrrNetManager::register_proxy_spawn_weapon)
             .def("EmitJoinSyncTo",           &lua_emit_join_sync_to)
+            .def("SpawnPeerProxy",           &lua_spawn_peer_proxy)
+            .def("ReleasePeerProxy",         &lua_release_peer_proxy)
             .def("SendPlayerSyncFull",       &lua_send_player_sync_full)
             .def("SendPlayerEquipped",       &lua_send_player_equipped)
             .def("EndSession",               &XrrNetManager::end_session),

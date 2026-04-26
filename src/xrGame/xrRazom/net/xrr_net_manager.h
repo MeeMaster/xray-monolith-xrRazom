@@ -169,6 +169,15 @@ public:
     // and send_inventories_to_peer. Called from Lua OnClientReady.
     void    emit_join_sync_to(u64 peer_netid);
 
+    // Spawn / release the peer's host-side avatar (proxy stalker). Replaces the
+    // alife_create + RegisterPlayerDummy + RegisterProxySpawnWeapon + SendPlayerSyncFull
+    // sequence formerly in Lua OnClientReady, and the alife_release + SendEntityReleased
+    // + ReleasePlayerDummy sequence in OnPlayerDisconnected.
+    void    spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visual,
+                             pcstr weapon_section, u8 active_slot,
+                             float x, float y, float z, u32 lvid, u32 gvid);
+    void    release_peer_proxy(u64 peer_netid);
+
     // Generic send helpers — also used by grenade and player-sync send paths.
     void    send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_unreliable(XrrMsgType type, const xr_vector<u8>& payload);

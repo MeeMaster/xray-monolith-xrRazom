@@ -21,6 +21,13 @@
 #include "ai_monster_space.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "xrr_ai_flags.h"
+#include "InventoryOwner.h"          // TranslateName for proxy character name
+#include "alife_simulator.h"
+#include "xrServer.h"
+#include "xrserver_objects_alife.h"
+#include "xrServer_Objects_Abstract.h"  // CSE_Visual::set_visual
+#include "xrr_player_sync.h"          // xrr_player_sync_send_full for proxy spawn
+#include "xrMessages.h"               // GE_DESTROY, M_EVENT for online entity destroy
 #include <algorithm>
 #include <cstring>
 
@@ -547,4 +554,108 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
         ++inv_count;
     }
     Msg("[xrRazom][Server] EmitJoinSync: inventory for %u stalkers → peer %llu", inv_count, peer_netid);
+}
+
+// ── Peer proxy lifecycle (host side) ──────────────────────────────────────────
+// Spawn: creates the server entity, sets nickname/visual on the CSE before it
+// goes online, registers it as a player dummy, queues the initial weapon, and
+// fires a full PLAYER_STATE so the peer doesn't wait up to ~2s for the heartbeat.
+// Release: tears all of the above down on disconnect.
+
+void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visual,
+                                     pcstr weapon_section, u8 active_slot,
+                                     float x, float y, float z, u32 lvid, u32 gvid)
+{
+    if (!is_host() || !is_session_active() || !g_pGameLevel) return;
+
+    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+    if (!alife) return;
+
+    Fvector pos; pos.set(x, y, z);
+    CSE_Abstract* se = alife->spawn_item(PROXY_SECTION, pos, lvid, gvid, ALife::_OBJECT_ID(-1));
+    if (!se)
+    {
+        Msg("![xrRazom][Server] spawn_peer_proxy: alife create failed for peer %llu", peer_netid);
+        return;
+    }
+
+    const u16 proxy_id = se->ID;
+
+    // Set character name on the trader CSE so the host UI shows the peer's nickname.
+    if (nickname && nickname[0])
+    {
+        if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
+        {
+            trader->m_character_name_str = nickname;
+            trader->m_character_name     = TranslateName(nickname);
+        }
+    }
+
+    // Set visual on the CSE before net_Spawn so the proxy comes online wearing
+    // the peer's selected outfit instead of the section default.
+    if (visual && visual[0])
+    {
+        if (auto* sev = smart_cast<CSE_Visual*>(se))
+            sev->set_visual(visual, false);
+    }
+
+    register_player_dummy(peer_netid, proxy_id, proxy_id);
+
+    if (weapon_section && weapon_section[0] && active_slot > 0)
+        register_proxy_spawn_weapon(proxy_id, active_slot, weapon_section);
+
+    // Push host's current actor state immediately — peer renders the host avatar
+    // at the correct pose without waiting for the ~2s heartbeat.
+    xrr_player_sync_send_full(this, peer_netid);
+
+    Msg("[xrRazom][Server] Spawned peer proxy id=%u nick=%s for peer %llu",
+        proxy_id, nickname ? nickname : "?", peer_netid);
+}
+
+void XrrNetManager::release_peer_proxy(u64 peer_netid)
+{
+    if (!is_host()) return;
+
+    const u32 host_id = player_dummy_host_id(peer_netid);
+    if (host_id == 0)
+    {
+        // No proxy was registered (peer disconnected before reaching CLIENT_READY).
+        release_player_dummy(peer_netid);  // idempotent — clears any partial state
+        return;
+    }
+
+    // Release the alife server entity. For online entities, alife->release(...)
+    // is a no-op for our needs — the script-side alife:release() actually sends
+    // a GE_DESTROY event (see CALifeSimulator__release in alife_simulator_script.cpp).
+    // We replicate that hack here so the proxy actually leaves the world.
+    if (const CALifeSimulator* ca = ai().get_alife())
+    {
+        if (CSE_Abstract* se = ca->objects().object(static_cast<u16>(host_id), true))
+        {
+            CSE_ALifeObject* alo = smart_cast<CSE_ALifeObject*>(se);
+            if (alo && !alo->m_bOnline)
+            {
+                CALifeSimulator* a = const_cast<CALifeSimulator*>(ca);
+                a->release(se, true);
+            }
+            else
+            {
+                NET_Packet packet;
+                packet.w_begin(M_EVENT);
+                packet.w_u32(Level().timeServer());
+                packet.w_u16(GE_DESTROY);
+                packet.w_u16(static_cast<u16>(host_id));
+                Level().Send(packet, net_flags(TRUE, TRUE));
+            }
+        }
+    }
+
+    // Notify peers so their mirror copies of this proxy go away too.
+    rpc_entity_released(host_id);
+
+    // Drop the player-dummy registration and any queued initial weapon.
+    release_player_dummy(peer_netid);
+    m_proxy_spawn_weapons.erase(static_cast<u16>(host_id));
+
+    Msg("[xrRazom][Server] Released peer proxy id=%u for peer %llu", host_id, peer_netid);
 }
