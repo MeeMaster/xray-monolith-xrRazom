@@ -37,10 +37,6 @@ static const float YAW_THRESH     = 0.035f; // ~2 deg in radians
 static const float HEALTH_THRESH  = 1.0f;
 static const float RADIATION_THRESH = 0.05f;
 
-// VEL_WALK is also used as the body-yaw selection threshold (below this
-// the actor is treated as stationary and body_yaw falls back to facing).
-static const float VEL_WALK = 0.5f;
-
 // State baseline lives on XrrNetManager::m_player_sync so end_session / level reload
 // reset it cleanly. See xrr_player_sync.h for the struct definition.
 
@@ -69,20 +65,13 @@ static u8 derive_player_vtier_from_intent(CActor* actor)
     return 1;      // Walk (modifier active or aiming)
 }
 
-// ── Helper: derive body yaw from movement vector when moving, facing otherwise ─
-// Using actor->Direction() (where the camera looks) for body_yaw makes a
-// strafing actor's mirror face forward while sliding sideways. Take the yaw
-// from the horizontal velocity vector when the actor is actually moving so
-// the proxy stalker's locomotion animation aligns with travel direction.
+// ── Helper: derive body yaw from camera-facing direction ──────────────────────
+// Vanilla STALKER actors keep their body aligned with the camera — strafing is
+// a sideways step, not a body rotation. Using velocity direction would make
+// the proxy spin in a circle when the player taps W→D→S→A in sequence while
+// the camera stays put.
 static float derive_body_yaw(CActor* actor)
 {
-    if (actor->character_physics_support() && actor->character_physics_support()->movement())
-    {
-        const Fvector& vel = actor->character_physics_support()->movement()->GetVelocity();
-        const float vh = std::sqrtf(vel.x * vel.x + vel.z * vel.z);
-        if (vh > VEL_WALK)
-            return atan2f(vel.x, vel.z);
-    }
     const Fvector dir = actor->Direction();
     return atan2f(dir.x, dir.z);
 }
