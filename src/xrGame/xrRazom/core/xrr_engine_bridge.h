@@ -36,8 +36,8 @@ class CGameObject;
 void xrr_on_object_net_spawn(CGameObject* obj);
 
 // Called from CEntityAlive::Die for any dying entity.
-// On the host, broadcasts ENTITY_RELEASED so peers release their mirror.
-// Filters out the actor (handled by its own flow).
-// No-op on non-host or outside an active session.
+// On the host, broadcasts NPC_DIED so peers play death animation + ragdoll
+// on the mirror via CEntityAlive::Die. Filters out the actor (handled by its
+// own flow). No-op on non-host or outside an active session.
 void xrr_on_entity_die(CGameObject* victim);
 

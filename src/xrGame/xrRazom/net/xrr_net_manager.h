@@ -96,6 +96,11 @@ public:
                                  u8 body_state, u8 mental_state, u8 movement_type,
                                  u8 flags, u8 planner_state);
     void rpc_entity_released(u32 host_id);
+    // Host → all peers: NPC died — peer plays death animation + ragdoll on mirror.
+    // Distinct from ENTITY_RELEASED, which silently despawns (used for player-proxy
+    // disconnects). NPC death must visually ragdoll, so peer calls CEntityAlive::Die
+    // on the mirror instead of releasing the server entity.
+    void rpc_npc_died(u32 host_id);
     void rpc_peer_npc_killed(u32 host_id);
     void send_npc_weapon_change(u32 host_id, pcstr section, u8 slot);
     // Send full inventory for a mirrored NPC (items: section, count, condition)

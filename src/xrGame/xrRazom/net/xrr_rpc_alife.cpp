@@ -8,6 +8,7 @@
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
+#include "entity_alive.h"
 
 // ── ALife / NPC mirror handlers ───────────────────────────────────────────────
 
@@ -84,6 +85,34 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         u32 host_id = rd.r_u32();
         lua_pushnumber(L, host_id);
         xrr_lua_call_safe(L, "OnEntityReleased", 1);
+        return true;
+    }
+    case XrrMsgType::NPC_DIED:
+    {
+        u32 host_id = rd.r_u32();
+        auto* mgr = XrrNetManager::get();
+        if (!mgr || !g_pGameLevel) return true;
+
+        u16 client_id = mgr->mirror_client_id(host_id);
+        if (client_id == u16(-1)) return true;
+
+        // Unregister BEFORE calling Die so the engine death callback doesn't
+        // route back through on_mirrored_npc_death → SendPeerNpcKilled (which
+        // would notify the host that the peer killed an NPC the host already
+        // killed). After this, mirror state updates also stop being applied.
+        mgr->unregister_mirror(host_id);
+
+        CObject* obj = Level().Objects.net_Find(client_id);
+        CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
+        if (ea && ea->g_Alive())
+        {
+            // Self-killer: CEntityAlive::Die emits GE_ASSIGN_KILLER which
+            // dereferences who->ID(); passing the entity itself avoids a null
+            // deref and registers a benign self-kill on the peer side. The
+            // important effects are the death callback, character_physics
+            // ::in_Die() ragdoll trigger, and the stalker/monster Die overrides.
+            ea->Die(ea);
+        }
         return true;
     }
     case XrrMsgType::ALIFE_NPC_WEAPON_CHANGE:

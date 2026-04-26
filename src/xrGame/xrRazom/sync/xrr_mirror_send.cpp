@@ -127,6 +127,13 @@ void XrrNetManager::rpc_entity_released(u32 host_id)
     send_rpc_all(XrrMsgType::ENTITY_RELEASED, w.buf);
 }
 
+void XrrNetManager::rpc_npc_died(u32 host_id)
+{
+    XrrWriter w;
+    w.w_u32(host_id);
+    send_rpc_all(XrrMsgType::NPC_DIED, w.buf);
+}
+
 void XrrNetManager::rpc_peer_npc_killed(u32 host_id)
 {
     XrrWriter w;
@@ -379,7 +386,7 @@ void xrr_on_entity_die(CGameObject* victim)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
 
-    mgr->rpc_entity_released(victim->ID());
+    mgr->rpc_npc_died(victim->ID());
 }
 
 // ── Join-time bulk: online entities + inventories → single peer ───────────────
