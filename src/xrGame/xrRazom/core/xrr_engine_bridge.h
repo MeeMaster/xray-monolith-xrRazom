@@ -19,6 +19,13 @@ bool xrr_is_mirror_npc(u16 id);
 // No-op when there are no peers or when the thrower is a mirror NPC.
 void xrr_send_grenade_throw(u32 thrower_id, pcstr section);
 
+// Called from CMissile::Throw when the local actor (player) throws a grenade.
+// Receiver spawns a mirror grenade attached to the sender's player dummy.
+// No-op when no host session is active.
+void xrr_send_player_grenade_throw(pcstr section,
+                                   float ox, float oy, float oz,
+                                   float vx, float vy, float vz);
+
 class CGameObject;
 
 // Called from CGameObject::net_Spawn after the engine brings the object online.

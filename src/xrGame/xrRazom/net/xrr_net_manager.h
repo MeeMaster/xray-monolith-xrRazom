@@ -103,6 +103,9 @@ public:
     // Send grenade throw event to all peers (host → all peers)
     // target_pos: the intended destination, not the physics result
     void send_grenade_throw(u32 thrower_id, pcstr section, Fvector origin, Fvector vel);
+    // Send player grenade throw event. Sender is the local actor; receiver
+    // resolves the player dummy via sender_netid (same scheme as PLAYER_STATE).
+    void send_player_grenade_throw(pcstr section, Fvector origin, Fvector vel);
 
     // Mirror registry — peer-side.
     // register_mirror: called from Lua immediately after alife_create_from_host returns.

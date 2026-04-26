@@ -44,6 +44,7 @@ enum class XrrMsgType : u8
     GRENADE_THROW          = 0x21,  // host → all peers: NPC grenade throw event
     PLAYER_STATE           = 0x22,  // peer → host → all peers: player position/state delta stream
     PLAYER_EQUIPPED        = 0x23,  // peer → host → all peers: player armor/weapon change event
+    PLAYER_GRENADE_THROW   = 0x24,  // peer → host → all peers: player grenade throw event
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

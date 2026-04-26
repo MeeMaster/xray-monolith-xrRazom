@@ -564,7 +564,8 @@ void CMissile::Throw()
 	// xrRazom: hook NPC grenade throws here — H_Parent() is the stalker at this point
 	// (after setup_throw_params so throw_target() and update_throw_params() are computed).
 	// Must NOT use activate_physic_shell(): by then H_Parent is null (GE_OWNERSHIP_REJECT).
-	if (!smart_cast<CActor*>(H_Parent()))
+	const bool parent_is_actor = smart_cast<CActor*>(H_Parent()) != nullptr;
+	if (!parent_is_actor)
 		xrr_send_grenade_throw(H_Parent()->ID(), cNameSect().c_str());
 
 	CInventoryOwner* inventory_owner = smart_cast<CInventoryOwner*>(H_Parent());
@@ -573,6 +574,30 @@ void CMissile::Throw()
 		m_fake_missile->m_fThrowForce = m_constpower ? m_fConstForce : m_fThrowForce;
 	else
 		m_fake_missile->m_fThrowForce = inventory_owner->missile_throw_force();
+
+	// xrRazom: actor (player) throw — broadcast origin + velocity matching the
+	// math activate_physic_shell uses on m_fake_missile so the mirror grenade
+	// follows the same arc as the local one.
+	if (parent_is_actor)
+	{
+		Fvector vel;
+		vel.set(m_throw_direction);
+		vel.normalize_safe();
+		vel.mul(m_fake_missile->m_fThrowForce);
+		if (CEntityAlive* ea = smart_cast<CEntityAlive*>(H_Root()))
+		{
+			if (ea->character_physics_support())
+			{
+				Fvector parent_vel;
+				ea->character_physics_support()->movement()->GetCharacterVelocity(parent_vel);
+				vel.add(parent_vel);
+			}
+		}
+		const Fvector& origin = m_throw_matrix.c;
+		xrr_send_player_grenade_throw(cNameSect().c_str(),
+			origin.x, origin.y, origin.z,
+			vel.x, vel.y, vel.z);
+	}
 
 	m_fThrowForce = m_fMinForce;
 

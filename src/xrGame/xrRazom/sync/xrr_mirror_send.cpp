@@ -213,6 +213,31 @@ void XrrNetManager::send_grenade_throw(u32 thrower_id, pcstr section, Fvector or
     send_rpc_all(XrrMsgType::GRENADE_THROW, w.buf);
 }
 
+void XrrNetManager::send_player_grenade_throw(pcstr section, Fvector origin, Fvector vel)
+{
+    XrrWriter w;
+    w.w_u64(get_my_snetid());
+    w.w_str(section);
+    w.w_f32(origin.x); w.w_f32(origin.y); w.w_f32(origin.z);
+    w.w_f32(vel.x);    w.w_f32(vel.y);    w.w_f32(vel.z);
+    if (is_host())
+        send_rpc_all(XrrMsgType::PLAYER_GRENADE_THROW, w.buf);
+    else
+        send_to_host_reliable(XrrMsgType::PLAYER_GRENADE_THROW, w.buf);
+}
+
+void xrr_send_player_grenade_throw(pcstr section,
+                                   float ox, float oy, float oz,
+                                   float vx, float vy, float vz)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+    if (!section || !section[0]) return;
+    mgr->send_player_grenade_throw(section,
+                                   Fvector{ox, oy, oz},
+                                   Fvector{vx, vy, vz});
+}
+
 // Engine-bridge free function — called from Missile.cpp via xrr_engine_bridge.h
 void xrr_send_grenade_throw(u32 thrower_id, pcstr section)
 {

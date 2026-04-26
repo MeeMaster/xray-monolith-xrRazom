@@ -9,6 +9,7 @@
 #include "../sync/xrr_player_lean.h"  // xrr_install_player_lean
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
+#include "ai_object_location.h"
 #include "script_game_object.h"
 #include <steam/isteamnetworkingsockets.h>
 
@@ -190,6 +191,77 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         }
 
         // Host relays the original packet to other peers — addon_state byte rides along.
+        if (mgr->is_host())
+        {
+            for (const auto& peer : mgr->get_player_manager()->peers())
+            {
+                if (peer.conn == sender) continue;
+                SteamNetworkingSockets()->SendMessageToConnection(
+                    peer.conn,
+                    raw.data(), raw.size(),
+                    k_nSteamNetworkingSend_Reliable,
+                    nullptr);
+            }
+        }
+        return true;
+    }
+    case XrrMsgType::PLAYER_GRENADE_THROW:
+    {
+        u64        sender_netid = rd.r_u64();
+        XrrStrView section      = rd.r_str();
+        float ox = rd.r_f32(), oy = rd.r_f32(), oz = rd.r_f32();
+        float vx = rd.r_f32(), vy = rd.r_f32(), vz = rd.r_f32();
+
+        auto* mgr = XrrNetManager::get();
+        if (!mgr) return true;
+
+        // Resolve dummy client_id (where the proxy stalker lives on this side).
+        u16 client_id;
+        if (mgr->is_host())
+        {
+            u32 host_id = mgr->player_dummy_host_id(sender_netid);
+            if (host_id == 0)
+            {
+                Msg("![xrRazom][player-sync] PLAYER_GRENADE_THROW: no dummy for peer=%llu", sender_netid);
+                return true;
+            }
+            client_id = mgr->get_local_id_by_server_id(u16(host_id));
+        }
+        else
+        {
+            client_id = mgr->player_dummy_client_id(sender_netid);
+        }
+
+        if (client_id == u16(-1))
+        {
+            Msg("![xrRazom][player-sync] PLAYER_GRENADE_THROW: no mirror client for peer=%llu", sender_netid);
+            return true;
+        }
+
+        CObject* obj = Level().Objects.net_Find(client_id);
+        CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
+        if (!st)
+        {
+            Msg("![xrRazom][player-sync] PLAYER_GRENADE_THROW: dummy client=%u not a stalker", client_id);
+            return true;
+        }
+
+        char sec_buf[128];
+        size_t sec_len = std::min(static_cast<size_t>(section.len), size_t(127));
+        std::memcpy(sec_buf, section.ptr, sec_len);
+        sec_buf[sec_len] = '\0';
+
+        XrrNetManager::PendingPeerGrenade e;
+        e.section     = sec_buf;
+        e.pos         = Fvector{ox, oy, oz};
+        e.vel         = Fvector{vx, vy, vz};
+        e.lvid        = st->ai_location().level_vertex_id();
+        e.gvid        = st->ai_location().game_vertex_id();
+        e.entity_id   = 0;
+        e.deadline_ms = 0;
+        mgr->m_pending_peer_grenades.push_back(std::move(e));
+
+        // Host relays to other peers. Reliable — throw events are infrequent.
         if (mgr->is_host())
         {
             for (const auto& peer : mgr->get_player_manager()->peers())
