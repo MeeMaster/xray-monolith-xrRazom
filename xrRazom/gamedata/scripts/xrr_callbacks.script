@@ -159,7 +159,6 @@ function on_game_start()
     -- xrr_patch_quests.on_game_start()
     xrr_pda_sync.on_game_start()
     xrr_net_server.on_game_start()
-    xrr_player_sync.on_game_load()
 
     -- [HOOK 4] Core Anomaly callbacks.
     RegisterScriptCallback("actor_on_first_update", actor_on_first_update)

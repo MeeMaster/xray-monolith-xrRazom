@@ -102,12 +102,18 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     case XrrMsgType::ALIFE_NPC_INVENTORY:
     {
         u32        host_id    = rd.r_u32();
-        u16        client_id  = rd.r_u16();
+        u16        client_id  = rd.r_u16();          // host-side hint (0); peer resolves itself
+        (void)client_id;
         XrrStrView items_data = rd.r_str();
-        lua_pushnumber(L, host_id);
-        lua_pushnumber(L, client_id);
-        lua_pushlstring(L, items_data.ptr, items_data.len);
-        xrr_lua_call_safe(L, "OnNpcInventory", 3);
+
+        auto* mgr = XrrNetManager::get();
+        if (!mgr) return true;
+
+        // Queue unconditionally — mirror may not be online for several ticks after
+        // ALIFE_ONLINE_BULK arrives. drain_pending_inventories dispatches to Lua
+        // OnNpcInventory once Level().Objects.net_Find resolves.
+        xr_string items(items_data.ptr, items_data.len);
+        mgr->queue_npc_inventory(host_id, items.c_str());
         return true;
     }
     case XrrMsgType::GRENADE_THROW:

@@ -14,18 +14,10 @@ local player_ready = {}
 -- Proxy NPC tracking: peer netid → host-side alife se.id of the proxy stalker.
 -- The proxy is what makes the peer visible to the host and to future additional peers.
 local peer_proxies = {}
--- Spawn position per proxy id. actor_on_update snaps the proxy back here each tick,
--- preventing smart_terrain / stalker brain from wandering it. Superseded by real
--- position sync in a later phase.
-local proxy_spawn_pos = {}
--- Initial weapon for proxy NPCs: proxy.id → {section, slot}
--- Used by on_entity_net_spawn to equip the correct weapon when proxy comes online.
-local proxy_spawn_weapons = {}
+-- Initial weapon for proxy NPCs lives on the C++ side now (see
+-- XrrNetManager::register_proxy_spawn_weapon, consumed by xrr_on_object_net_spawn).
 
--- Maps a player faction string to a valid NPC section for the proxy stalker.
--- character_community() returns "actor_<faction>" for the player and plain faction names
--- for NPCs; normalize to the faction key and use sim_default_<faction>_0 (verified via
--- live A-Life bulk output — every NPC spawn uses this pattern).
+-- Section used by C++ for proxy spawn (mirrored in xrr_mirror_send.cpp PROXY_SECTION).
 local function get_proxy_section()
     return "sim_default_stalker_0"
 end
@@ -36,162 +28,9 @@ local function has_peer_file(peer_netid)
     return false
 end
 
--- Serialize NPC inventory for mirror sync.
--- Returns a string in format: "section1:count1:cond1,section2:count2:cond2,..."
--- Only includes weapons, outfits, helmets, and equipped items (not consumables to save bandwidth)
-local function serialize_inventory(obj)
-    local items = {}
-    if not obj or not obj.iterate_inventory then return "" end
-    
-    obj:iterate_inventory(function(npc, item)
-        local sec = item:section()
-        if not sec then return end
-        
-        -- Include weapons, outfits, helmets, detectors, artifacts
-        local is_weapon = sec:match("^wpn_") or sec:match("^grenade_")
-        local is_outfit = sec:match("^outfit_")
-        local is_helm = sec:match("^helm_")
-        local is_detector = sec:match("^detector_")
-        local is_artifact = sec:match("^af_")
-        local is_ammo = sec:match("^ammo_")
-        
-        if is_weapon or is_outfit or is_helm or is_detector or is_artifact or is_ammo then
-            local count = 1
-            local cond = 1.0
-            
-            -- Get condition (for weapons/outfits)
-            if item.condition then
-                cond = item:condition() or 1.0
-            end
-            
-            -- Get count (for ammo/consumables)
-            if item.count then
-                count = item:count() or 1
-            end
-            
-            -- Format: section:count:cond (omit cond if 1.0)
-            local entry = sec .. ":" .. tostring(count)
-            if cond < 0.99 then
-                entry = entry .. ":" .. string.format("%.3f", cond)
-            end
-            table.insert(items, entry)
-        end
-    end, obj)
-    
-    return table.concat(items, ",")
-end
-
--- Sends ALIFE_ONLINE_BULK to the joining peer: all stalkers/monsters currently online
--- on the host's level, plus a proxy entry for the host actor so the peer can see the host.
-local function emit_online_entities_to_peer(netid)
-    if not db.storage then return end
-    local gm = SteamGameManager()
-    gm:BeginOnlineBulk(netid)
-    local count = 0
-    -- Skip peer proxies: they were spawned by OnClientReady for other already-connected
-    -- peers and must not appear in this peer's entity mirror map.
-    local proxy_ids = {}
-    for _, proxy_id in pairs(peer_proxies) do proxy_ids[proxy_id] = true end
-    
-    local function get_ai_state(obj)
-        if not IsStalker(obj) then
-            return 0, 0, 0, 0, 255
-        end
-        local body_state    = obj:body_state()    or 1
-        local mental_state  = obj:mental_state()  or 1
-        local movement_type = obj:movement_type() or 2
-        local flags = 0
-        local item = obj:active_item()
-        if item and _G.IsWeapon(item) then
-            if item.strapped_mode and item:strapped_mode() then flags = flags + 32 end  -- FLAG_STRAPPED
-            if item.is_working    and item:is_working()    then flags = flags + 64 end  -- FLAG_FIRING
-        end
-        return body_state, mental_state, movement_type, flags, 255
-    end
-    
-    for _, st in pairs(db.storage) do
-        local obj = st and st.object
-        if obj and not IsActor(obj) and (IsStalker(obj) or IsMonster(obj))
-                and not proxy_ids[obj:id()] then
-            local pos = obj:position()
-            -- active_item/active_slot only exist for CInventoryOwner (stalkers), not monsters
-            local weapon_sec = ""
-            local weapon_slot = 0
-            local visual_name = ""
-            local char_name = ""
-            if IsStalker(obj) then
-                local item = obj:active_item()
-                weapon_sec = item and item:section() or ""
-                weapon_slot = obj:active_slot() or 0
-                visual_name = obj:get_visual_name() or ""
-                -- Get character name from server entity
-                local se = alife_object(obj:id())
-                if se and se.character_name then
-                    char_name = se:character_name() or ""
-                end
-            end
-            local body_state, mental_state, movement_type, ai_flags, planner_state = get_ai_state(obj)
-            gm:AddOnlineEntity(netid, obj:id(), obj:section(),
-                pos.x, pos.y, pos.z,
-                obj:game_vertex_id(), obj:level_vertex_id(),
-                obj:alive() and 1 or 0,
-                weapon_sec, weapon_slot,
-                visual_name, char_name,
-                body_state, mental_state, movement_type, ai_flags, planner_state)
-            count = count + 1
-        end
-    end
-    -- Include the host actor as a proxy entry so the peer can see the host character.
-    -- planner_state = 254 marks this as a player dummy (not a regular NPC mirror).
-    if db.actor and db.actor:alive() then
-        local a    = db.actor
-        local pos  = a:position()
-        local sec  = get_proxy_section()
-        local visual = a:get_visual_name() or ""
-        local se_actor = alife_object(a:id())
-        local char_name = se_actor and se_actor:character_name() or ""
-        local weapon_item = a:active_item()
-        local weapon_sec = weapon_item and weapon_item:section() or ""
-        local weapon_slot = a:active_slot() or 0
-        gm:AddOnlineEntity(netid, a:id(), sec,
-            pos.x, pos.y, pos.z,
-            a:game_vertex_id(), a:level_vertex_id(), 1,
-            weapon_sec, weapon_slot,
-            visual, char_name,
-            1, 1, 2, 0, 254)  -- planner_state=254 = player dummy marker
-        count = count + 1
-    end
-    gm:FlushOnlineBulk(netid)
-    log("[xrRazom][Server] AlifeOnlineBulk: " .. count .. " entities (incl. host actor proxy) → peer " .. tostring(netid))
-end
-
--- Send full inventory for all mirrored NPCs to a specific peer.
--- Called after emit_online_entities_to_peer so mirrors are already created.
-local function send_inventories_to_peer(netid)
-    if not db.storage then return end
-    local gm = SteamGameManager()
-    local count = 0
-    
-    -- Skip peer proxies (same logic as emit_online_entities_to_peer)
-    local proxy_ids = {}
-    for _, proxy_id in pairs(peer_proxies) do proxy_ids[proxy_id] = true end
-    
-    for _, st in pairs(db.storage) do
-        local obj = st and st.object
-        if obj and not IsActor(obj) and IsStalker(obj) and not proxy_ids[obj:id()] then
-            local items_data = serialize_inventory(obj)
-            if items_data and items_data ~= "" then
-                -- Need to get the client_id that the peer assigned to this host_id
-                -- But we don't know it yet - the peer creates it.
-                -- Instead, send host_id and let peer look up the mapping.
-                gm:SendNpcInventory(netid, obj:id(), 0, items_data)
-                count = count + 1
-            end
-        end
-    end
-    
-    log("[xrRazom][Server] Sent inventory for " .. count .. " NPCs to peer " .. tostring(netid))
-end
+-- Join-time bulk (online entities + per-stalker inventories) is emitted from C++:
+-- see XrrNetManager::emit_join_sync_to. Inventory packets are queued on the peer
+-- side (drain_pending_inventories) until each mirror is online.
 
 -- Called by DLL on the host when a new client's HELLO is accepted.
 -- Stripped to tip + level message only — heavy sync deferred to OnClientReady.
@@ -240,45 +79,31 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
         news_manager.send_tip(db.actor, nick .. " joined the session", nil, "nano", 6000)
     end
 
-    emit_online_entities_to_peer(player_netid)
-
-    -- Send full inventory for all mirrored NPCs after entities are spawned
-    local inv_key = "Sync_Inventory_" .. tostring(player_netid)
-    CreateTimeEvent(0, inv_key, 0.5, function()
-        send_inventories_to_peer(player_netid)
-        return true
-    end)
+    SteamGameManager():EmitJoinSyncTo(player_netid)
 
     -- Spawn a proxy NPC on the host that represents the peer actor.
-    -- on_entity_net_spawn suppresses broadcasting this back to the peer (no self-mirror).
-    -- Register with C++ for PLAYER_STATE sync and A-Life suppression.
+    -- xrr_on_object_net_spawn (C++) suppresses broadcasting this back to the peer
+    -- and consumes any queued initial weapon when the proxy comes online.
     if lvid and gvid then
         local sec   = get_proxy_section()
         local pos   = vector():set(x, y, z)
         local proxy = alife_create(sec, pos, lvid, gvid)
         if proxy then
             peer_proxies[player_netid] = proxy.id
-            proxy_spawn_pos[proxy.id]  = pos
             if nick and nick ~= "" and proxy.set_character_name then
                 proxy:set_character_name(nick)
             end
-            -- Register as player dummy for PLAYER_STATE sync
             SteamGameManager():RegisterPlayerDummy(player_netid, proxy.id, proxy.id)
-            
-            -- Set visual if provided
+
             if visual and visual ~= "" and proxy.set_visual_name then
                 proxy:set_visual_name(visual)
             end
-            
-            -- Spawn with correct weapon if provided
-            local weapon_sec = weapon_section and weapon_section ~= "" and weapon_section
+
             local weapon_slot = active_slot or 0
-            
-            -- Register weapon for ensure_mirror_weapon to spawn after NPC is online
-            if weapon_sec and weapon_slot > 0 then
-                proxy_spawn_weapons[proxy.id] = {section = weapon_sec, slot = weapon_slot}
+            if weapon_section and weapon_section ~= "" and weapon_slot > 0 then
+                SteamGameManager():RegisterProxySpawnWeapon(proxy.id, weapon_slot, weapon_section)
             end
-            
+
             -- Send host's current state immediately so peer doesn't wait up to 2s for heartbeat
             SteamGameManager():SendPlayerSyncFull(player_netid)
             log("[xrRazom][Server] Spawned peer proxy " .. sec
@@ -327,8 +152,6 @@ function OnPlayerDisconnected(player_netid, nickname)
     local proxy_id = peer_proxies[player_netid]
     if proxy_id then
         peer_proxies[player_netid] = nil
-        proxy_spawn_pos[proxy_id]  = nil
-        -- Unregister player dummy from C++
         SteamGameManager():ReleasePlayerDummy(player_netid)
         local se = alife_object(proxy_id)
         if se then alife_release(se) end
@@ -359,67 +182,6 @@ function OnPlayerChatted(player_netid, nickname, msg)
     -- Reserved for future server-side chat commands.
 end
 
--- Runtime A-Life delta callbacks — registered in on_game_start (host only via guard inside).
--- game_object_on_net_spawn: entity went online on host level → broadcast to peers.
-local function on_entity_net_spawn(obj)
-    if not IIsHost() then return end
-    if IsActor(obj) then return end
-    if not (IsStalker(obj) or IsMonster(obj)) then return end
-    
-    -- Check if this is a peer proxy NPC with queued weapon
-    local proxy_id = obj:id()
-    local queued_weapon = proxy_spawn_weapons[proxy_id]
-    if queued_weapon then
-        -- This is a peer proxy with initial weapon to equip
-        proxy_spawn_weapons[proxy_id] = nil  -- clear the queue
-        
-        -- Equip the weapon via ensure_mirror_weapon (C++ will spawn it)
-        local mgr = SteamGameManager()
-        if mgr then
-            mgr:EnsureMirrorWeapon(proxy_id, queued_weapon.slot, queued_weapon.section)
-        end
-        
-        -- Don't broadcast peer proxies to other peers yet
-        return
-    end
-    
-    -- Suppress peer proxy NPCs: they represent connected peers and must not be mirrored
-    -- back to the peer they represent (would cause a ghost copy of the peer on their screen).
-    -- When 3+ players are added, targeted sends to other peers will replace this guard.
-    for _, pid in pairs(peer_proxies) do
-        if pid == proxy_id then return end
-    end
-    
-    local pos = obj:position()
-    -- active_item/active_slot only exist for CInventoryOwner (stalkers), not monsters
-    local weapon_sec = ""
-    local weapon_slot = 0
-    local visual_name = ""
-    local char_name = ""
-    if IsStalker(obj) then
-        local item = obj:active_item()
-        weapon_sec = item and item:section() or ""
-        weapon_slot = obj:active_slot() or 0
-        visual_name = obj:get_visual_name() or ""
-        local se = alife_object(obj:id())
-        if se and se.character_name then
-            char_name = se:character_name() or ""
-        end
-    end
-    SteamGameManager():SendAlifeEntityOnline(
-        obj:id(), obj:section(),
-        pos.x, pos.y, pos.z,
-        obj:game_vertex_id(), obj:level_vertex_id(), 1,
-        weapon_sec, weapon_slot,
-        visual_name, char_name)
-end
-
--- npc_on_death_callback: NPC died on host → notify peers so they release their mirror.
-local function on_npc_death(victim, killer)
-    if not IIsHost() then return end
-    SteamGameManager():SendEntityReleased(victim:id())
-end
-
 -- Host side: peer killed a mirrored NPC → kill the host copy to trigger normal death process.
 -- Defined here (not in xrr_net_client) because it operates on host-side server entities.
 function OnPeerNpcKilled(host_id)
@@ -429,13 +191,10 @@ function OnPeerNpcKilled(host_id)
     end
 end
 
--- freeze_peer_proxies removed: PLAYER_STATE sync now drives proxy position.
--- The C++ is_player_dummy() guard suppresses A-Life broadcast for player dummies.
-
+-- Runtime A-Life delta callbacks moved to C++:
+--   game_object_on_net_spawn → xrr_on_object_net_spawn (CGameObject::net_Spawn hook)
+--   npc_on_death_callback    → xrr_on_entity_die       (CEntityAlive::Die hook)
 function on_game_start()
-    RegisterScriptCallback("game_object_on_net_spawn", on_entity_net_spawn)
-    RegisterScriptCallback("npc_on_death_callback",    on_npc_death)
-    -- freeze_peer_proxies removed - PLAYER_STATE sync handles position
 end
 
 -- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)

@@ -23,19 +23,25 @@ struct XrrPlayerSyncState
     u32     tick_count  { 0 };
     bool    baseline_valid{ false };  // first send forces full snapshot
 
-    // Addon-poll baseline (PLAYER_EQUIPPED — fired only on scope/silencer/GL change
-    // while the same weapon stays active; section/slot transitions are caught by the
-    // Lua poller).
+    // Equipment-poll baseline (PLAYER_EQUIPPED). Single C++ poller covers all
+    // transitions — outfit swap, weapon section/slot change, and same-weapon addon
+    // attach/detach (scope/silencer/GL).
     u8        last_addon_state { 0 };
     xr_string last_weapon_sec;
-    u8        last_slot { 0 };
+    xr_string last_outfit_sec;
+    xr_string last_visual;
+    u8        last_slot { 0xFF };  // 0xFF = uninitialized; first valid poll forces a send
+    bool      equipped_baseline_valid { false };
 };
 
 // Per-tick send: read local actor state, send PLAYER_STATE delta if changed.
 void xrr_player_sync_tick(XrrNetManager* mgr);
 
-// Per-tick poll: detect addon attach/detach on the active weapon, send PLAYER_EQUIPPED.
-void xrr_player_sync_poll_addon(XrrNetManager* mgr);
+// Per-tick poll: detect any equipment change on the local actor (outfit swap,
+// weapon section/slot change, same-weapon addon attach/detach) and send
+// PLAYER_EQUIPPED. Replaces the former Lua actor_on_item_take/drop/to_slot/update
+// hooks in xrr_player_sync.script.
+void xrr_player_sync_poll_equipped(XrrNetManager* mgr);
 
 // Force-send full PLAYER_STATE snapshot to a specific peer (join-time).
 void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid);

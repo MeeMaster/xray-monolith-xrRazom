@@ -58,24 +58,27 @@ static u8 derive_player_flags(CActor* actor)
     if (actor->MovingState() & mcCrouch)
         flags |= FLAG_CROUCH;
 
-    // Weapon state
-    CWeapon* w = smart_cast<CWeapon*>(actor->inventory().ActiveItem());
-    if (w)
+    // Mental state encoding for the proxy stalker's pose selector. Actors don't
+    // have a real mental state — Free vs Danger here only switches between relaxed
+    // and weapon-ready torso animations on the mirror. Panic is unused.
+    PIItem active = actor->inventory().ActiveItem();
+    if (CWeapon* w = smart_cast<CWeapon*>(active))
     {
         if (w->IsWorking())
             flags |= FLAG_FIRING;
         if (w->GetState() == CWeapon::eReload)
             flags |= FLAG_RELOAD;
-        // Mental state encoding for the proxy stalker's pose selector. Actors don't
-        // have a real mental state — Free vs Danger here only switches between
-        // relaxed and weapon-ready torso animations on the mirror. Panic is unused
-        // because the actor never emits it.
         if (w->strapped_mode())
             flags |= FLAG_STRAPPED;          // weapon on back → Free (relaxed)
         else
             flags |= FLAG_MENTAL_LO;         // weapon in hand → Danger (ready pose)
     }
-    // else: no weapon → Free mental state (default, bits stay 00)
+    else if (active)
+    {
+        // Non-weapon item in hand (grenade, knife, etc.) — ready pose, no fire/reload.
+        flags |= FLAG_MENTAL_LO;
+    }
+    // else: nothing in hand → Free mental state (default, bits stay 00)
 
     return flags;
 }
@@ -312,11 +315,12 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
         mgr->send_to_host_reliable(XrrMsgType::PLAYER_EQUIPPED, w.buf);
 }
 
-// ── Per-tick addon-state poll ──────────────────────────────────────────────────
-// The Lua poller catches weapon section/slot changes; this catches scope/silencer/GL
-// attach/detach on the same weapon (which keeps the section unchanged).
+// ── Per-tick equipment poll ───────────────────────────────────────────────────
+// Single C++ poller for everything PLAYER_EQUIPPED carries: visual, outfit
+// section, weapon section, active slot, and addon-state bitfield. Replaces the
+// former Lua actor_on_item_take/drop/to_slot/update hooks.
 
-void xrr_player_sync_poll_addon(XrrNetManager* mgr)
+void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
 {
     if (!mgr || !mgr->is_session_active()) return;
     if (!g_pGameLevel) return;  // session may be active before/after a level
@@ -326,33 +330,82 @@ void xrr_player_sync_poll_addon(XrrNetManager* mgr)
 
     auto& st = mgr->m_player_sync;
 
-    CWeapon* wpn = smart_cast<CWeapon*>(actor->inventory().ActiveItem());
-    if (!wpn)
+    // Read current state.
+    pcstr visual_pc = actor->cNameVisual().c_str();
+    xr_string visual = visual_pc ? visual_pc : "";
+
+    xr_string outfit_sec;
+    if (PIItem outfit = actor->inventory().ItemFromSlot(OUTFIT_SLOT))
+        outfit_sec = outfit->object().cNameSect().c_str();
+
+    // ActiveItem() is a CInventoryItem — covers weapons (CWeapon), grenades (CMissile),
+    // detectors, etc. CWeapon-specific data (addon state) is read separately below.
+    PIItem active = actor->inventory().ActiveItem();
+    u8     slot   = static_cast<u8>(actor->inventory().GetActiveSlot());
+
+    xr_string weapon_sec;
+    u8        addon_state = 0;
+    if (active)
     {
-        st.last_addon_state = 0;
-        st.last_weapon_sec.clear();
-        st.last_slot = 0;
+        weapon_sec = active->object().cNameSect().c_str();
+
+        // Slot/active-item race guard: holster/equip is async, so GetActiveSlot()
+        // can update before ActiveItem() catches up (or vice versa). Sending now
+        // produces (weapon, slot) pairs the peer can't satisfy. Wait for the next
+        // tick when they're consistent.
+        if (slot > 0)
+        {
+            PIItem slot_item = actor->inventory().ItemFromSlot(slot);
+            if (!slot_item || slot_item->object_id() != active->object_id())
+                return;
+        }
+
+        // Addon state only applies to weapons; grenades and other items have none.
+        if (CWeapon* wpn = smart_cast<CWeapon*>(active))
+            addon_state = wpn->GetAddonsState();
+    }
+
+    // First valid poll seeds the baseline without sending — actor spawn already
+    // pushes initial state through xrr_player_sync_send_full.
+    if (!st.equipped_baseline_valid)
+    {
+        st.last_visual           = visual;
+        st.last_outfit_sec       = outfit_sec;
+        st.last_weapon_sec       = weapon_sec;
+        st.last_slot             = slot;
+        st.last_addon_state      = addon_state;
+        st.equipped_baseline_valid = true;
         return;
     }
 
-    pcstr sec   = wpn->cNameSect().c_str();
-    u8    slot  = static_cast<u8>(actor->inventory().GetActiveSlot());
-    u8    state = wpn->GetAddonsState();
+    bool visual_changed  = (st.last_visual      != visual);
+    bool outfit_changed  = (st.last_outfit_sec  != outfit_sec);
+    bool weapon_changed  = (st.last_weapon_sec  != weapon_sec);
+    bool slot_changed    = (st.last_slot        != slot);
+    bool addon_changed   = (st.last_addon_state != addon_state);
 
-    // Fire only on addon-state change while the same weapon stays active. The Lua
-    // poller already covers section/slot transitions; firing here on those would
-    // duplicate the send.
-    bool same_weapon = (st.last_weapon_sec == sec) && (st.last_slot == slot);
-    if (same_weapon && state == st.last_addon_state) return;
+    if (!visual_changed && !outfit_changed && !weapon_changed && !slot_changed && !addon_changed)
+        return;
 
-    if (same_weapon && state != st.last_addon_state)
+    // Addon-only change while the same weapon stays active: send empty
+    // visual/armor so the peer's apply path doesn't redundantly re-skin the
+    // proxy (xrr_rpc_player_sync skips visual swap when string is empty).
+    if (!visual_changed && !outfit_changed && !weapon_changed && !slot_changed && addon_changed)
     {
-        // Visual/armor empty — peer's xrr_on_player_equipped applies visual only when
-        // non-empty, so this won't accidentally clobber it.
-        xrr_player_sync_send_equipped(mgr, "", "", sec, slot);
+        xrr_player_sync_send_equipped(mgr, "", "", weapon_sec.c_str(), slot);
+    }
+    else
+    {
+        xrr_player_sync_send_equipped(mgr,
+                                      visual.c_str(),
+                                      outfit_sec.c_str(),
+                                      weapon_sec.c_str(),
+                                      slot);
     }
 
-    st.last_addon_state = state;
-    st.last_weapon_sec  = sec;
+    st.last_visual      = visual;
+    st.last_outfit_sec  = outfit_sec;
+    st.last_weapon_sec  = weapon_sec;
     st.last_slot        = slot;
+    st.last_addon_state = addon_state;
 }

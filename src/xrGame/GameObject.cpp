@@ -23,6 +23,7 @@
 #include "../xrEngine/igame_level.h"
 #include "level.h"
 #include "script_callback_ex.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 #include "../xrphysics/MathUtils.h"
 #include "game_cl_base_weapon_usage_statistic.h"
 #include "game_cl_mp.h"
@@ -463,6 +464,7 @@ BOOL CGameObject::net_Spawn(CSE_Abstract* DC)
 	}
 	BOOL ret =CScriptBinder::net_Spawn(DC);
 #else
+	xrr_on_object_net_spawn(this);
 	::luabind::functor<void> funct;
 	if (ai().script_engine().functor("_G.CGameObject_NetSpawn", funct))
 	{

@@ -275,7 +275,8 @@ void XrrNetManager::update(lua_State* L)
     drain_pending_mirror_setups();     // C++ mirror CObject setup (inventory, weapon, AI state)
     drain_pending_slot_activations();  // retry deferred slot activations for mirror weapons
     drain_pending_grenades();          // peer grenade spawn + physics activation
-    xrr_player_sync_poll_addon(this);  // detect scope/silencer/GL attach without weapon change
+    drain_pending_inventories(L);      // peer inventory apply once mirror is online
+    xrr_player_sync_poll_equipped(this);  // detect outfit / weapon / slot / addon-state changes
 
     // Pending join: once game_loaded is set (actor alive on a real level, not fake_start),
     // redirect client to the host's level. Pending data survives Lua VM restart; Lua does not.

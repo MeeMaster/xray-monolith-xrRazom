@@ -18,3 +18,18 @@ bool xrr_is_mirror_npc(u16 id);
 // No-op when there are no peers or when the thrower is a mirror NPC.
 void xrr_send_grenade_throw(u32 thrower_id, pcstr section);
 
+class CGameObject;
+
+// Called from CGameObject::net_Spawn after the engine brings the object online.
+// On the host, broadcasts ALIFE_ENTITY_ONLINE for stalkers/monsters so peers can
+// mirror them. Filters out the actor, peer-proxy stalkers, and proxies with a
+// queued initial weapon (those are handled separately).
+// No-op on non-host or outside an active session.
+void xrr_on_object_net_spawn(CGameObject* obj);
+
+// Called from CEntityAlive::Die for any dying entity.
+// On the host, broadcasts ENTITY_RELEASED so peers release their mirror.
+// Filters out the actor (handled by its own flow).
+// No-op on non-host or outside an active session.
+void xrr_on_entity_die(CGameObject* victim);
+

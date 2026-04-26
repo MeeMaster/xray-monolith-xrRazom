@@ -1,6 +1,5 @@
 #include "stdafx.h"
 #include "pch_script.h"
-#include "../core/xrr_lua_call.h"
 #include "xrr_net_rpc.h"
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
@@ -8,6 +7,7 @@
 #include "../sync/xrr_mirror_helpers.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
+#include "script_game_object.h"
 #include <steam/isteamnetworkingsockets.h>
 
 // ── Player-sync RPC handlers (PLAYER_STATE, PLAYER_EQUIPPED) ──────────────────
@@ -134,17 +134,25 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
             return true;
         }
 
-        if (!weapon.empty())
-            mgr->ensure_mirror_weapon(client_id, active_slot, weapon.c_str(), addon_state);
-        else
-            Msg("[xrRazom][player-sync] PLAYER_EQUIPPED: empty weapon for peer=%llu client=%u slot=%u — skip",
-                sender_netid, client_id, active_slot);
+        // Always call ensure_mirror_weapon — it handles slot=0 (deactivate),
+        // empty section (no-op), grenade swaps, and addon-state changes uniformly.
+        mgr->ensure_mirror_weapon(client_id, active_slot, weapon.c_str(), addon_state);
 
-        // Lua callback drives the proxy visual swap (armor change).
-        lua_pushlstring(L, visual.c_str(), visual.length());
-        lua_pushlstring(L, armor.c_str(),  armor.length());
-        lua_pushnumber (L, client_id);
-        xrr_lua_call_safe(L, "xrr_on_player_equipped", 3);
+        // Apply visual swap directly to the mirror proxy. Empty visual means
+        // "addon-only update" — keep the current skin. Compare before swapping so
+        // we don't trigger CChangeVisual when the visual is unchanged.
+        if (!visual.empty())
+        {
+            if (CGameObject* proxy = smart_cast<CGameObject*>(Level().Objects.net_Find(client_id)))
+            {
+                if (proxy->cNameVisual().c_str() == nullptr ||
+                    visual != proxy->cNameVisual().c_str())
+                {
+                    if (CScriptGameObject* sgo = proxy->lua_game_object())
+                        sgo->set_visual_name(visual.c_str(), false);
+                }
+            }
+        }
 
         // Host relays the original packet to other peers — addon_state byte rides along.
         if (mgr->is_host())

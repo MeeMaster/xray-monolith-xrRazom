@@ -79,6 +79,8 @@ static void lua_send_player_sync_full(XrrNetManager* m, double peer_netid)
     { xrr_player_sync_send_full(m, static_cast<u64>(peer_netid)); }
 static void lua_send_player_equipped(XrrNetManager* m, pcstr visual, pcstr armor, pcstr weapon, u8 slot)
     { xrr_player_sync_send_equipped(m, visual, armor, weapon, slot); }
+static void lua_emit_join_sync_to(XrrNetManager* m, double peer_netid)
+    { m->emit_join_sync_to(static_cast<u64>(peer_netid)); }
 
 void XrrNetManager::script_register(lua_State* L)
 {
@@ -154,6 +156,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("EnsureMirrorWeapon",       &XrrNetManager::ensure_mirror_weapon)
             .def("RegisterPlayerDummy",      &lua_register_player_dummy)
             .def("ReleasePlayerDummy",       &lua_release_player_dummy)
+            .def("RegisterProxySpawnWeapon", &XrrNetManager::register_proxy_spawn_weapon)
+            .def("EmitJoinSyncTo",           &lua_emit_join_sync_to)
             .def("SendPlayerSyncFull",       &lua_send_player_sync_full)
             .def("SendPlayerEquipped",       &lua_send_player_equipped)
             .def("EndSession",               &XrrNetManager::end_session),

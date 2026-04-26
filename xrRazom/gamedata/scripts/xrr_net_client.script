@@ -352,38 +352,18 @@ local function apply_mirror_inventory(obj, items_data)
     end
 end
 
--- Called by DLL when host sends ALIFE_NPC_INVENTORY message
+-- Called by DLL when host sends ALIFE_NPC_INVENTORY (and after the C++ queue has
+-- confirmed the mirror is online). client_id is already resolved on the C++ side.
 function OnNpcInventory(host_id, client_id, items_data)
-    -- Look up the actual client_id from C++ mirror registry (host doesn't know peer's client_ids)
-    local actual_client_id = SteamGameManager():MirrorClientId(host_id)
-    if actual_client_id == 65535 then
-        log("![xrRazom][Client] OnNpcInventory: no mapping for host_id=" .. tostring(host_id))
+    log("[xrRazom][Client] OnNpcInventory: host=" .. tostring(host_id)
+        .. " client=" .. tostring(client_id) .. " items_len=" .. tostring(items_data and #items_data or 0))
+
+    local obj = level.object_by_id(client_id)
+    if not obj then
+        log("![xrRazom][Client] OnNpcInventory: drained but object lookup failed id=" .. tostring(client_id))
         return
     end
-    
-    log("[xrRazom][Client] OnNpcInventory: host=" .. tostring(host_id)
-        .. " client=" .. tostring(actual_client_id) .. " items_len=" .. tostring(items_data and #items_data or 0))
-    
-    local obj = level.object_by_id(actual_client_id)
-    if not obj then
-        -- CObject not spawned yet; defer
-        local deadline = time_global() + 3000
-        local event_key = "xrr_inventory_" .. tostring(actual_client_id)
-        CreateTimeEvent(0, event_key, 0.1, function()
-            local o = level.object_by_id(actual_client_id)
-            if o then
-                apply_mirror_inventory(o, items_data)
-                return true
-            end
-            if time_global() > deadline then
-                log("![xrRazom][Client] OnNpcInventory: timeout waiting for CObject id=" .. tostring(actual_client_id))
-                return true
-            end
-            return false
-        end)
-    else
-        apply_mirror_inventory(obj, items_data)
-    end
+    apply_mirror_inventory(obj, items_data)
 end
 
 -- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)

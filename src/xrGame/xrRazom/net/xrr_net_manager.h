@@ -158,6 +158,17 @@ public:
     u16     player_dummy_client_id(u64 peer_netid) const;
     u32     player_dummy_host_id(u64 peer_netid) const;
 
+    // Queue an initial weapon for a peer-proxy stalker that's still pending online.
+    // Consumed by xrr_on_object_net_spawn when the proxy comes online.
+    void    register_proxy_spawn_weapon(u16 proxy_id, u8 slot, pcstr section);
+    // Pop and return queued weapon for proxy_id (returns true if one existed).
+    bool    consume_proxy_spawn_weapon(u16 proxy_id, u8& out_slot, xr_string& out_section);
+
+    // Join-time bulk: walks Level().Objects, sends ALIFE_ONLINE_BULK + per-stalker
+    // ALIFE_NPC_INVENTORY to a single peer. Replaces Lua emit_online_entities_to_peer
+    // and send_inventories_to_peer. Called from Lua OnClientReady.
+    void    emit_join_sync_to(u64 peer_netid);
+
     // Generic send helpers — also used by grenade and player-sync send paths.
     void    send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_unreliable(XrrMsgType type, const xr_vector<u8>& payload);
@@ -235,6 +246,25 @@ private:
     std::unordered_set<u32>               m_player_dummy_host_ids;
     std::unordered_map<u64, u32>          m_netid_to_dummy_host_id;
     std::unordered_map<u64, u16>          m_netid_to_dummy_client_id;
+
+    // Initial-weapon queue: proxy_id → (slot, section). Set by Lua OnClientReady,
+    // consumed when the proxy stalker comes online via xrr_on_object_net_spawn.
+    struct ProxySpawnWeapon { u8 slot{ 0 }; xr_string section; };
+    std::unordered_map<u16, ProxySpawnWeapon> m_proxy_spawn_weapons;
+
+    // Pending inventory packets — queued on receive when the mirror is not yet
+    // online. Drained per-tick; entries past deadline_ms are dropped with a warn.
+    struct PendingInventory {
+        u32       host_id{ 0 };
+        xr_string items_data;
+        u32       deadline_ms{ 0 };
+    };
+    xr_vector<PendingInventory> m_pending_inventories;
+    void                        drain_pending_inventories(lua_State* L);
+public:
+    // Called from xrr_rpc_alife.cpp on ALIFE_NPC_INVENTORY receive.
+    void                        queue_npc_inventory(u32 host_id, pcstr items_data);
+private:
 
     // Deferred slot activation retry queue.
     struct PendingSlotActivate {

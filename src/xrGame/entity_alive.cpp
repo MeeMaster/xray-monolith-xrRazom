@@ -20,6 +20,7 @@
 #include "game_object_space.h"
 #include "material_manager.h"
 #include "game_base_space.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 #define SMALL_ENTITY_RADIUS		0.6f
 #define BLOOD_MARKS_SECT		"bloody_marks"
@@ -326,6 +327,9 @@ void CEntityAlive::Die(CObject* who)
 
 	const CGameObject* who_object = smart_cast<const CGameObject*>(who);
 	callback(GameObject::eDeath)(lua_game_object(), who_object ? who_object->lua_game_object() : 0);
+
+	// xrRazom: replicate ENTITY_RELEASED to peers when an NPC dies on the host.
+	xrr_on_entity_die(this);
 
 	if (!getDestroy() && (GameID() == eGameIDSingle))
 	{
