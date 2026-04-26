@@ -46,9 +46,11 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     {
     case XrrMsgType::ALIFE_ONLINE_BULK:
     {
-        u16 count = rd.r_u16();
+        u16 count           = rd.r_u16();
+        u64 bulk_sender     = rd.r_u64();  // host snetid — needed to key player dummy registration
         if (auto* mgr = XrrNetManager::get())
         {
+            mgr->m_inbound_bulk_source_netid = bulk_sender;
             for (u16 i = 0; i < count; ++i)
             {
                 XrrNetManager::PendingMirrorSpawn entry;

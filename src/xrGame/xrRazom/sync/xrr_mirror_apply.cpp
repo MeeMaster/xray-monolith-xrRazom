@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_mirror_apply.h"
+#include "xrr_mirror_helpers.h"
 #include "xrr_ai_flags.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
@@ -58,7 +59,7 @@ static EMentalState decode_mental_state(u8 flags)
 // -----------------------------------------------------------------------------
 // Helper: Apply NET deque update for interpolation
 // -----------------------------------------------------------------------------
-static void apply_net_update(CCustomMonster* mon, u16 mask,
+void apply_net_update(CCustomMonster* mon, u16 mask,
     const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float health)
 {
     if ((mask & (AI_POS | AI_YAW | AI_AIM)) && (mask & AI_POS || !mon->NET.empty()))
@@ -84,7 +85,7 @@ static void apply_net_update(CCustomMonster* mon, u16 mask,
 // -----------------------------------------------------------------------------
 // Helper: Apply strapped mode to weapon
 // -----------------------------------------------------------------------------
-static void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 slot, u16 client_id)
+void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 slot, u16 client_id)
 {
     CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem());
     const bool want_strap = (flags & FLAG_STRAPPED) != 0;
@@ -115,7 +116,7 @@ static void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 slot, u16 client_i
 // -----------------------------------------------------------------------------
 // Helper: Apply firing state with edge detection
 // -----------------------------------------------------------------------------
-static void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id, u32 host_id)
+void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id, u32 host_id)
 {
     u8 prev_flags = mgr->m_mirror_last_flags.count(client_id)
                     ? mgr->m_mirror_last_flags[client_id] : 0;
@@ -125,15 +126,30 @@ static void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u1
     if (!was_firing && now_firing)
     {
         // Rising edge: start firing
-        Msg("[xrRazom][fire] FIRE START mirror=%u host=%u", client_id, host_id);
         mgr->refill_mirror_weapon(st);
         st->inventory().Action(kWPN_FIRE, CMD_START);
     }
     else if (was_firing && !now_firing)
     {
         // Falling edge: stop firing
-        Msg("[xrRazom][fire] FIRE STOP mirror=%u host=%u", client_id, host_id);
         st->inventory().Action(kWPN_FIRE, CMD_STOP);
+    }
+
+    // Reload edge: rising edge plays the reload animation; the engine normally
+    // exits eReload by itself when the animation finishes. CMD_STOP on the falling
+    // edge is a defensive belt-and-suspenders — if the host's FLAG_RELOAD ever
+    // sticks (interrupted reload, dropped state packet) the proxy won't be left
+    // in a reload pose forever.
+    bool was_reloading = (prev_flags & FLAG_RELOAD) != 0;
+    bool now_reloading = (flags & FLAG_RELOAD) != 0;
+    if (!was_reloading && now_reloading)
+    {
+        mgr->refill_mirror_weapon(st);
+        st->inventory().Action(kWPN_RELOAD, CMD_START);
+    }
+    else if (was_reloading && !now_reloading)
+    {
+        st->inventory().Action(kWPN_RELOAD, CMD_STOP);
     }
 
     mgr->m_mirror_last_flags[client_id] = flags;
@@ -142,7 +158,7 @@ static void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u1
 // -----------------------------------------------------------------------------
 // Helper: Apply stalker flags (body/movement/mental state, strap, firing)
 // -----------------------------------------------------------------------------
-static void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id, u32 host_id)
+void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id, u32 host_id)
 {
     // Decode and apply body/movement/mental state
     EBodyState body = decode_body_state(flags);

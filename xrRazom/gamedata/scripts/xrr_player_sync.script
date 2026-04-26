@@ -1,0 +1,257 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Player sync: dummy NPC spawn, visual updates, equipment hooks.
+
+  The peer's avatar is a CAI_Stalker dummy NPC (same mirror infrastructure as NPC sync).
+  Host creates the dummy when peer sends CLIENT_READY, registers it via C++,
+  and the C++ PLAYER_STATE handler applies position/animation updates.
+]]
+
+local player_dummies = {}  -- peer_netid → {host_id, client_id, visual, faction}
+
+-- Spawn a dummy NPC for a peer's avatar.
+-- Called from xrr_net_server.script after CLIENT_READY is received.
+-- NOTE: Host-side proxy spawning is now handled in xrr_net_server.script directly.
+-- This function is kept for potential future use (e.g., admin-spawned player dummies).
+function spawn_player_dummy(peer_netid, visual, faction, x, y, z, lvid, gvid)
+    if not visual or visual == "" then
+        visual = "actors\\stalker_hero_coc\\sviter_3"
+    end
+
+    local section = "sim_default_stalker_0"
+
+    -- Spawn the dummy NPC
+    local se_obj = alife_create(section, vector():set(x, y, z), lvid, gvid)
+    if not se_obj then
+        printf("[xrRazom][player-sync] FAILED to spawn dummy for peer=%s", tostring(peer_netid))
+        return nil
+    end
+
+    -- Set visual
+    se_obj:set_visual_name(visual)
+
+    -- Register with C++ for state sync
+    local host_id = se_obj.id
+    local client_id = se_obj.id  -- For player dummies, client_id = host_id on host side
+
+    local mgr = SteamGameManager()
+    if mgr then
+        mgr:RegisterPlayerDummy(peer_netid, host_id, client_id)
+    end
+
+    -- Track in Lua
+    player_dummies[peer_netid] = {
+        host_id = host_id,
+        client_id = client_id,
+        visual = visual,
+        faction = faction
+    }
+
+    printf("[xrRazom][player-sync] spawned dummy peer=%s host=%u client=%u visual=%s",
+        tostring(peer_netid), host_id, client_id, visual)
+
+    return se_obj
+end
+
+-- Release a player dummy (on peer disconnect).
+function release_player_dummy(peer_netid)
+    local dummy = player_dummies[peer_netid]
+    if not dummy then return end
+
+    local mgr = SteamGameManager()
+    if mgr then
+        mgr:ReleasePlayerDummy(peer_netid)
+    end
+
+    -- Release the NPC
+    local se_obj = alife_object(dummy.host_id)
+    if se_obj then
+        alife_release(se_obj)
+    end
+
+    player_dummies[peer_netid] = nil
+    printf("[xrRazom][player-sync] released dummy peer=%s", tostring(peer_netid))
+end
+
+-- Called from C++ after PLAYER_EQUIPPED decoded.
+-- Updates the visual of the mirror NPC when the player swaps armor.
+function xrr_on_player_equipped(visual_name, armor_section, client_id)
+    if not client_id or client_id == 65535 then return end
+
+    local obj = level.object_by_id(client_id)
+    if not obj then
+        printf("[xrRazom][player-sync] EQUIPPED: no object for client=%s", tostring(client_id))
+        return
+    end
+
+    if visual_name and visual_name ~= "" and obj.set_visual_name then
+        local current = obj:get_visual_name() or ""
+        if current ~= visual_name then
+            obj:set_visual_name(visual_name)
+        end
+    end
+end
+
+-- Get player dummy info for UI display.
+function get_player_dummy_info(peer_netid)
+    return player_dummies[peer_netid]
+end
+
+-- Equipment change detection: hook actor item take/drop.
+local function on_actor_item_take(item)
+    -- Check if in a multiplayer session
+    if not (IIsHosted() or IIsConnected()) then return end
+
+    -- Only care about armor/helmet changes for visual update
+    local sec = item:section()
+    if not sec then return end
+
+    local is_outfit = sec:match("^outfit_") or sec:match("^stalker_")
+    local is_helm = sec:match("^helm_")
+    if not is_outfit and not is_helm then return end
+
+    -- Get current equipped visual
+    local actor = db.actor
+    if not actor then return end
+
+    local visual = actor:get_visual_name() or ""
+    local armor_section = ""
+
+    -- Get equipped outfit
+    local outfit = actor:item_in_slot(7)  -- OUTFIT_SLOT
+    if outfit then
+        armor_section = outfit:section() or ""
+    end
+
+    -- Get active weapon
+    local weapon = actor:active_item()
+    local weapon_section = ""
+    local slot = actor:active_slot() or 0
+    if weapon then
+        weapon_section = weapon:section() or ""
+    end
+
+    SteamGameManager():SendPlayerEquipped(visual, armor_section, weapon_section, slot)
+end
+
+local function on_actor_item_drop(item)
+    -- Check if in a multiplayer session
+    if not (IIsHosted() or IIsConnected()) then return end
+
+    local sec = item:section()
+    if not sec then return end
+
+    local is_outfit = sec:match("^outfit_") or sec:match("^stalker_")
+    local is_helm = sec:match("^helm_")
+    if not is_outfit and not is_helm then return end
+
+    -- Get current equipped visual after drop
+    local actor = db.actor
+    if not actor then return end
+
+    local visual = actor:get_visual_name() or ""
+    local armor_section = ""
+
+    local outfit = actor:item_in_slot(7)
+    if outfit then
+        armor_section = outfit:section() or ""
+    end
+
+    local weapon = actor:active_item()
+    local weapon_section = ""
+    local slot = actor:active_slot() or 0
+    if weapon then
+        weapon_section = weapon:section() or ""
+    end
+
+    SteamGameManager():SendPlayerEquipped(visual, armor_section, weapon_section, slot)
+end
+
+-- Track last slot to detect weapon changes
+local last_active_slot = nil
+local last_weapon_section = ""
+local weapon_check_counter = 0
+
+-- Check for weapon slot changes (called periodically from actor_on_update)
+local function check_weapon_change()
+    local actor = db.actor
+    if not actor then return end
+
+    local current_slot = actor:active_slot() or 0
+    local weapon = actor:active_item()
+    local weapon_section = weapon and weapon:section() or ""
+
+    -- Skip transition races: holster/equip is async, so active_slot can update before
+    -- active_item catches up (or vice versa). When they disagree, sending produces
+    -- (weapon, slot) pairs the peer can't satisfy (e.g. wpn_pm slot=3). Wait for the
+    -- next tick when they're consistent.
+    if weapon and current_slot > 0 then
+        local slot_item = actor:item_in_slot(current_slot)
+        if not slot_item or slot_item:id() ~= weapon:id() then
+            return
+        end
+    end
+
+    -- Check if slot or weapon changed
+    if last_active_slot ~= current_slot or last_weapon_section ~= weapon_section then
+        last_active_slot = current_slot
+        last_weapon_section = weapon_section
+        
+        -- Send update
+        local visual = actor:get_visual_name() or ""
+        local armor_section = ""
+        local outfit = actor:item_in_slot(7)
+        if outfit then
+            armor_section = outfit:section() or ""
+        end
+
+        SteamGameManager():SendPlayerEquipped(visual, armor_section, weapon_section, current_slot)
+    end
+end
+
+-- Hook slot changes to detect weapon switches
+local function on_actor_item_to_slot(item)
+    -- Check if in a multiplayer session
+    if not (IIsHosted() or IIsConnected()) then return end
+
+    -- Trigger weapon change check (host sends to all, peer sends to host)
+    check_weapon_change()
+end
+
+-- Periodic check for weapon changes (handles hotkey slot switches)
+-- Throttled to every 10 frames to avoid overhead
+local function on_actor_update(binder)
+    -- Check if in a multiplayer session
+    if not (IIsHosted() or IIsConnected()) then return end
+
+    -- Throttle: check every 10 frames
+    weapon_check_counter = weapon_check_counter + 1
+    if weapon_check_counter < 10 then return end
+    weapon_check_counter = 0
+
+    -- Check for weapon changes (host sends to all, peer sends to host)
+    check_weapon_change()
+end
+
+-- Register callbacks
+function on_game_load()
+    RegisterScriptCallback("actor_on_item_take", on_actor_item_take)
+    RegisterScriptCallback("actor_on_item_drop", on_actor_item_drop)
+    RegisterScriptCallback("actor_item_to_slot", on_actor_item_to_slot)
+    RegisterScriptCallback("actor_on_update", on_actor_update)
+    
+    -- Initialize last slot tracking
+    if db.actor then
+        last_active_slot = db.actor:active_slot() or 0
+        local weapon = db.actor:active_item()
+        last_weapon_section = weapon and weapon:section() or ""
+    end
+end
+
+-- Export for C++ callbacks
+_G.xrr_on_player_equipped = xrr_on_player_equipped
+
+-- Export for other scripts
+_G.spawn_player_dummy = spawn_player_dummy
+_G.release_player_dummy = release_player_dummy
+_G.get_player_dummy_info = get_player_dummy_info

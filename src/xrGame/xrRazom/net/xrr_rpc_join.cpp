@@ -216,7 +216,9 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     float      y       = rd.r_f32();
     float      z       = rd.r_f32();
     u32        lvid    = rd.r_u32();
-    u16        gvid    = rd.r_u16();
+    u32        gvid    = rd.r_u32();
+    XrrStrView weapon  = rd.r_str();
+    u8         slot    = rd.r_u8();
 
     // Idempotent per peer: duplicate CLIENT_READY (fake_start → real-level
     // transition) is silently dropped by sync_join_all.
@@ -232,12 +234,14 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     lua_pushnumber(L, z);
     lua_pushnumber(L, static_cast<lua_Number>(lvid));
     lua_pushnumber(L, static_cast<lua_Number>(gvid));
-    xrr_lua_call_safe(L, "OnClientReady", 8);
+    lua_pushlstring(L, weapon.ptr, weapon.len);
+    lua_pushnumber(L, slot);
+    xrr_lua_call_safe(L, "OnClientReady", 10);
 }
 
 // ── Join message dispatcher ──────────────────────────────────────────────────
 
-bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
+bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection /*sender*/)
 {
     switch (type)
     {

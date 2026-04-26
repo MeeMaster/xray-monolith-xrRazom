@@ -70,6 +70,8 @@ static u8 derive_flags_stalker(CAI_Stalker* s)
         // This runs even for scripted NPCs — a scripted NPC can still fire.
         if (w->IsWorking())
             flags |= FLAG_FIRING;
+        if (w->GetState() == CWeapon::eReload)
+            flags |= FLAG_RELOAD;
     }
 
     // Script-driven poses (campfire sit, rest, scripted gestures) run as an animation
@@ -332,6 +334,10 @@ static void update_cache(AiSentState& prev, const AiEntityState& cur, u32 tick)
 u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
                                  CCustomMonster* mon, bool is_stalker)
 {
+    // Skip player dummy NPCs — they have their own sync path (PLAYER_STATE messages)
+    if (XrrNetManager::get() && XrrNetManager::get()->is_player_dummy(host_id))
+        return 0;
+
     // Extract current state
     AiEntityState cur;
     cur.health   = mon->GetfHealth();

@@ -8,6 +8,7 @@
 #include "stalker_movement_manager_smart_cover.h"
 #include "stalker_animation_manager.h"
 #include "Inventory.h"
+#include "inventory_item.h"
 #include "Weapon.h"
 #include "WeaponMagazined.h"
 #include "ai_space.h"
@@ -33,6 +34,11 @@
 // We deliberately do NOT use Local()/Remote() flags — those gate dormant vanilla
 // MP paths (net_Export R_ASSERT, net_Relevant, MakeUpdatePackets) that must not
 // activate in Anomaly's single-player context.
+
+// Slot-activation deadline. Each tick may strip late-arriving default supplies AND
+// retry the placement until our_item appears in m_all and lands as ActiveItem(),
+// which can take several ticks during a fresh proxy spawn on a slow load.
+static constexpr u32 ACTIVATE_TIMEOUT_MS = 6000u;
 
 bool XrrNetManager::is_mirror_client(u16 client_id) const
 {
@@ -126,7 +132,12 @@ void XrrNetManager::release_mirror_weapon(u16 client_id)
     // but we guard for safety during level transitions
     if (!Level().Server) return;
 
-    CSE_Abstract* se = Level().Server->ID_to_entity(item_id);
+    // Validate the alife object registry, not just Level().Server. The mirror weapon
+    // may have been released elsewhere (e.g. NPC AI dropping a bolt that's irrelevant
+    // to its loadout) — Server->ID_to_entity can return a dangling pointer in that
+    // case, and CALifeSimulatorBase::release will deref a null objects().object(...)
+    // because VERIFY is a no-op in release builds.
+    CSE_Abstract* se = ai().get_alife()->objects().object(item_id, true);
     if (se)
     {
         a->release(se, true);
@@ -135,7 +146,7 @@ void XrrNetManager::release_mirror_weapon(u16 client_id)
     m_mirror_weapons.erase(it);
 }
 
-void XrrNetManager::ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section)
+void XrrNetManager::ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state)
 {
     if (!g_pGameLevel) return;
 
@@ -155,12 +166,28 @@ void XrrNetManager::ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section)
     // No weapon section → nothing to spawn
     if (!section || !section[0]) return;
 
-    // Same slot and section → no-op
+    // Same slot+section: either a true no-op or an addon-only change (e.g. user
+    // attached a scope without switching weapons). Update in place — no re-spawn.
     auto it = m_mirror_weapons.find(client_id);
     if (it != m_mirror_weapons.end()
         && it->second.slot == slot
         && it->second.section == section)
     {
+        if (it->second.addon_state == addon_state)
+            return;  // true no-op
+        it->second.addon_state = addon_state;
+        if (CObject* item_obj = Level().Objects.net_Find(it->second.item_id))
+        {
+            if (CWeapon* wpn = smart_cast<CWeapon*>(item_obj))
+            {
+                wpn->SetAddonsState(addon_state);
+                wpn->UpdateAddonsVisibility();  // refresh world-model bones (silencer/scope/GL)
+                return;
+            }
+        }
+        // Item not online yet — re-queue activation so the lambda applies addon state
+        // on a later tick.
+        m_pending_activations.push_back({ client_id, slot, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
         return;
     }
 
@@ -169,6 +196,28 @@ void XrrNetManager::ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section)
 
     CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!a) return;
+
+    // Strip any other items in the target slot. The mirror NPC's section may
+    // spawn default supplies asynchronously (after MirrorSetup's one-shot cleanup
+    // ran), leaving a default weapon (e.g. ppsh, pm) sitting in the slot we want
+    // to occupy. If we don't remove it, Activate(slot) picks the default rather
+    // than our newly-spawned mirror weapon.
+    {
+        xr_vector<u16> to_release;
+        for (auto it_item = io->inventory().m_all.begin();
+             it_item != io->inventory().m_all.end(); ++it_item)
+        {
+            CInventoryItem* item = *it_item;
+            if (item->BaseSlot() == slot)
+                to_release.push_back(item->object().ID());
+        }
+        const CALifeSimulator* ca = ai().get_alife();
+        for (u16 item_id : to_release)
+        {
+            CSE_Abstract* item_se = ca->objects().object(item_id, true);
+            if (item_se) a->release(item_se, true);
+        }
+    }
 
     CCustomMonster* monster = smart_cast<CCustomMonster*>(obj);
     if (!monster) return;
@@ -212,11 +261,8 @@ void XrrNetManager::ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section)
         return;
     }
 
-    m_mirror_weapons[client_id] = { section, se->ID, slot };
-    m_pending_activations.push_back({ client_id, slot, Device.dwTimeGlobal + 3000u });
-
-    Msg("[xrRazom][Client] ensure_mirror_weapon: client_id=%u section=%s slot=%u item_id=%u",
-        client_id, section, slot, se->ID);
+    m_mirror_weapons[client_id] = { section, se->ID, slot, addon_state };
+    m_pending_activations.push_back({ client_id, slot, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
 }
 
 void XrrNetManager::drain_pending_slot_activations()
@@ -224,20 +270,93 @@ void XrrNetManager::drain_pending_slot_activations()
     if (!g_pGameLevel || m_pending_activations.empty()) return;
 
     auto it = std::remove_if(m_pending_activations.begin(), m_pending_activations.end(),
-        [](PendingSlotActivate& entry)
+        [this](PendingSlotActivate& entry)
         {
             CObject* obj = Level().Objects.net_Find(entry.client_id);
             if (!obj) return true;  // mirror gone
 
             CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
-            if (!io) return true;   // not an inventory owner
+            if (!io)
+            {
+                Msg("![xrRazom][Client] activate_slot: client_id=%u not an InventoryOwner — discarding slot=%u",
+                    entry.client_id, entry.slot);
+                return true;
+            }
+
+            // Force our tracked mirror weapon into the slot before activation. Asynchronous
+            // alife release of late-arriving default supplies doesn't update m_all in the
+            // same tick, so Activate(slot) would otherwise pick a stale default. Slot() with
+            // strict_placement=true bypasses CanPutInSlot and writes m_slots[slot].m_pIItem
+            // directly, guaranteeing Activate sees our item.
+            u16 keep_id = u16(-1);
+            auto wit = m_mirror_weapons.find(entry.client_id);
+            if (wit != m_mirror_weapons.end() && wit->second.slot == entry.slot)
+                keep_id = wit->second.item_id;
+
+            CInventoryItem* our_item = nullptr;
+            xr_vector<u16> to_release;
+            for (auto it_item = io->inventory().m_all.begin();
+                 it_item != io->inventory().m_all.end(); ++it_item)
+            {
+                CInventoryItem* item = *it_item;
+                u16 id = item->object().ID();
+                // Find our weapon by ID alone — the host may have placed it in a slot
+                // different from its config BaseSlot (e.g. a primary weapon dragged into
+                // the pistol slot). Filtering by BaseSlot would miss it.
+                if (id == keep_id)
+                {
+                    our_item = item;
+                    continue;
+                }
+                if (item->BaseSlot() == entry.slot)
+                    to_release.push_back(id);
+            }
+            if (!to_release.empty())
+            {
+                CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
+                if (a)
+                {
+                    const CALifeSimulator* ca = ai().get_alife();
+                    for (u16 item_id : to_release)
+                    {
+                        CSE_Abstract* item_se = ca->objects().object(item_id, true);
+                        if (item_se) a->release(item_se, true);
+                    }
+                }
+            }
+
+            if (our_item)
+            {
+                // bNotActivate=true: Slot() with default false would auto-call
+                // Activate(slot_id) when the slot is already active or no slot is
+                // active — combined with our explicit Activate() below that fires
+                // the holster/draw animation twice.
+                io->inventory().Slot(entry.slot, our_item, true, true);
+
+                // Apply tracked addon state (scope/silencer/GL bitfield) to the mirror
+                // weapon. UpdateAddonsVisibility() refreshes the world-model bones —
+                // SetAddonsState alone is a raw write that doesn't toggle silencer/GL
+                // visibility (only scope happens to refresh via other engine paths).
+                if (wit != m_mirror_weapons.end())
+                {
+                    if (CWeapon* wpn = smart_cast<CWeapon*>(our_item))
+                    {
+                        wpn->SetAddonsState(wit->second.addon_state);
+                        wpn->UpdateAddonsVisibility();
+                    }
+                }
+            }
 
             io->inventory().Activate(entry.slot);
 
             if (io->inventory().GetActiveSlot() == entry.slot)
             {
-                Msg("[xrRazom][Client] slot %u activated on mirror %u", entry.slot, entry.client_id);
-                return true;  // done
+                // Only consider it done when our specific item is the active one. Otherwise
+                // a stale default may be active even though the slot index matches — keep
+                // retrying so the next tick (after async release of defaults) lands ours.
+                CInventoryItem* active = io->inventory().ActiveItem();
+                if (keep_id == u16(-1) || (active && active->object().ID() == keep_id))
+                    return true;
             }
 
             if (Device.dwTimeGlobal > entry.deadline_ms)
@@ -292,7 +411,20 @@ void XrrNetManager::drain_pending_mirror_spawns()
             }
 
             u16 client_id = static_cast<u16>(se->ID);
-            register_mirror(entry.host_id, client_id);
+
+            // planner_state == 254 marks this as a player dummy (host's actor representation)
+            if (entry.planner_state == 254)
+            {
+                // Source netid is captured from the bulk header by the receive handler.
+                u64 host_netid = m_inbound_bulk_source_netid;
+                register_player_dummy(host_netid, entry.host_id, client_id);
+                Msg("[xrRazom][Client] PlayerDummySpawn: host_netid=%llu host=%u → client=%u sec=%s",
+                    host_netid, entry.host_id, client_id, entry.section.c_str());
+            }
+            else
+            {
+                register_mirror(entry.host_id, client_id);
+            }
 
             // Push setup entry for deferred CObject work
             PendingMirrorSetup setup;
@@ -337,6 +469,13 @@ void XrrNetManager::drain_pending_mirror_setups()
                 return false;  // keep waiting
             }
 
+            // Discard any weapon spawned by an earlier ensure_mirror_weapon call (e.g. from
+            // a PLAYER_EQUIPPED that arrived while the CObject was just coming online).
+            // If we skip this, the inventory cleanup below releases that item while
+            // m_mirror_weapons still holds a stale {sec, slot} entry, causing ensure_mirror_weapon
+            // to hit the "same slot+section → no-op" guard and never re-spawn the weapon.
+            release_mirror_weapon(entry.client_id);
+
             // Inventory cleanup: release non-outfit/non-helmet items
             CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
             if (io)
@@ -361,7 +500,8 @@ void XrrNetManager::drain_pending_mirror_setups()
             }
 
             // Attach mirror weapon
-            ensure_mirror_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str());
+            if (!entry.weap_sec.empty() && entry.weap_slot > 0)
+                ensure_mirror_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str());
 
             // Apply initial AI state for stalkers
             CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
@@ -399,8 +539,9 @@ void XrrNetManager::drain_pending_mirror_setups()
                 if (!(mental == eMentalStateFree && body == eBodyStateCrouch))
                     st->movement().set_mental_state(mental);
 
-                // Apply planner state for Layer 2 animations
-                if (entry.planner_state != u8(-1))
+                // Apply planner state for Layer 2 animations.
+                // 254 is the player-dummy sentinel; skip it (not a valid anim state).
+                if (entry.planner_state != u8(-1) && entry.planner_state != 254)
                     st->animation().set_mirror_planner_state(static_cast<u32>(entry.planner_state));
             }
 

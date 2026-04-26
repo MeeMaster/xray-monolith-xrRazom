@@ -16,5 +16,6 @@ enum AiFlagBit : u8
     FLAG_STRAPPED  = 0x20,
     // Host NPC is currently firing (active weapon IsWorking() == true)
     FLAG_FIRING    = 0x40,
-    // 0x80 reserved
+    // Active weapon is in eReload state (player and NPC).
+    FLAG_RELOAD    = 0x80,
 };

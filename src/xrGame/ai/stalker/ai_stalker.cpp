@@ -1151,6 +1151,15 @@ void CAI_Stalker::UpdateCL()
 						Exec_Look(client_update_fdelta());
 					STOP_PROFILE
 				}
+				else
+				{
+					// Mirror NPC: skip sight().update() (AI logic), but still run Exec_Look
+					// to apply torso pitch to head bone instead of rotating entire model.
+					// The NET deque already has m_head.current set from apply_net_update().
+					START_PROFILE("stalker/client_update/sight_manager")
+						Exec_Look(client_update_fdelta());
+					STOP_PROFILE
+				}
 
 				START_PROFILE("stalker/client_update/step_manager")
 					CStepManager::update(false);

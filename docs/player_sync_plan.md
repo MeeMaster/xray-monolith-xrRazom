@@ -1,5 +1,7 @@
 # Player-Sync Layer — Design Plan
 
+**Historical.** Player sync shipped 2026-04-26. Canonical reference: [`player_sync.md`](player_sync.md). This file is preserved as the original design rationale.
+
 > Companion to `docs/stogether_sync_reference.md`. That document reverse-engineered what STogether does; this document records our own design decisions and integration approach.
 
 ## Context

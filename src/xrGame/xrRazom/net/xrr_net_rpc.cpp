@@ -5,9 +5,11 @@
 #include "../core/xrr_buf.h"
 #include <steam/isteamnetworkingsockets.h>
 
-// Domain handlers (defined in xrr_rpc_join.cpp / xrr_rpc_alife.cpp)
-bool xrr_dispatch_join_msg (lua_State* L, XrrMsgType type, XrrReader& rd);
-bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd);
+// Domain handlers (defined in xrr_rpc_join.cpp / xrr_rpc_alife.cpp / xrr_rpc_player_sync.cpp)
+bool xrr_dispatch_join_msg       (lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender);
+bool xrr_dispatch_alife_msg      (lua_State* L, XrrMsgType type, XrrReader& rd);
+bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
+                                  HSteamNetConnection sender, const xr_vector<u8>& raw);
 
 // ── Wire helpers ──────────────────────────────────────────────────────────────
 
@@ -255,11 +257,12 @@ static void handle_emission_sync_with(lua_State* L, XrrReader& rd)
 
 // ── Inbound typed dispatch (main-thread only) ─────────────────────────────────
 
-static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd)
+static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender, const xr_vector<u8>& raw)
 {
     if (type == XrrMsgType::HELLO) return;
-    if (xrr_dispatch_join_msg (L, type, rd)) return;
+    if (xrr_dispatch_join_msg(L, type, rd, sender)) return;
     if (xrr_dispatch_alife_msg(L, type, rd)) return;
+    if (xrr_dispatch_player_sync_msg(L, type, rd, sender, raw)) return;
 
     switch (type)
     {
@@ -302,13 +305,13 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     }
 }
 
-void XrrRpcDispatcher::dispatch_one(lua_State* L, HSteamNetConnection /*sender*/,
+void XrrRpcDispatcher::dispatch_one(lua_State* L, HSteamNetConnection sender,
                                     const xr_vector<u8>& raw)
 {
     if (raw.empty()) return;
     const u8 type_byte = raw[0];
     XrrReader rd(raw.data() + 1, raw.size() - 1);
-    dispatch_typed(L, static_cast<XrrMsgType>(type_byte), rd);
+    dispatch_typed(L, static_cast<XrrMsgType>(type_byte), rd, sender, raw);
     if (!rd.good())
         Msg("[xrRazom][RPC] Malformed message type=0x%02X (truncated payload)", type_byte);
 }

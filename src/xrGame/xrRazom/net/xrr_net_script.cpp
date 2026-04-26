@@ -3,6 +3,7 @@
 #include "xrr_net_manager.h"
 #include "xrr_net_sockets.h"
 #include "../player/xrr_player_manager.h"
+#include "../sync/xrr_player_sync.h"
 
 using namespace luabind;
 
@@ -56,10 +57,10 @@ static void lua_join_host(XrrNetManager* m, double steam64)
 static void lua_join_host_port(XrrNetManager* m, double steam64, u16 port)
     { m->join_host(static_cast<u64>(steam64), port); }
 
-// send_client_ready — lvid is u32, gvid is u16; wrap to avoid luabind u16 issues.
+// send_client_ready — lvid and gvid are u32; luabind maps them from Lua numbers directly.
 static void lua_send_client_ready(XrrNetManager* m, pcstr visual, pcstr faction,
-                                   float x, float y, float z, u32 lvid, int gvid)
-    { m->send_client_ready(visual, faction, x, y, z, lvid, static_cast<u16>(gvid)); }
+                                   float x, float y, float z, u32 lvid, u32 gvid)
+    { m->send_client_ready(visual, faction, x, y, z, lvid, gvid); }
 
 // send_load_level / send_level_change — peer_netid is u64.
 static void lua_send_load_level(XrrNetManager* m, double netid, pcstr level,
@@ -68,6 +69,16 @@ static void lua_send_load_level(XrrNetManager* m, double netid, pcstr level,
 static void lua_send_show_start(XrrNetManager* m, double netid, pcstr level,
                                 u32 lvid, u32 gvid, float x, float y, float z)
     { m->send_show_start(static_cast<u64>(netid), level, lvid, gvid, x, y, z); }
+
+// Player dummy management — peer_netid is u64.
+static void lua_register_player_dummy(XrrNetManager* m, double peer_netid, u32 host_id, u16 client_id)
+    { m->register_player_dummy(static_cast<u64>(peer_netid), host_id, client_id); }
+static void lua_release_player_dummy(XrrNetManager* m, double peer_netid)
+    { m->release_player_dummy(static_cast<u64>(peer_netid)); }
+static void lua_send_player_sync_full(XrrNetManager* m, double peer_netid)
+    { xrr_player_sync_send_full(m, static_cast<u64>(peer_netid)); }
+static void lua_send_player_equipped(XrrNetManager* m, pcstr visual, pcstr armor, pcstr weapon, u8 slot)
+    { xrr_player_sync_send_equipped(m, visual, armor, weapon, slot); }
 
 void XrrNetManager::script_register(lua_State* L)
 {
@@ -141,6 +152,10 @@ void XrrNetManager::script_register(lua_State* L)
             .def("MirrorClientId",           &XrrNetManager::mirror_client_id)
             .def("MirrorHostId",             &XrrNetManager::mirror_host_id)
             .def("EnsureMirrorWeapon",       &XrrNetManager::ensure_mirror_weapon)
+            .def("RegisterPlayerDummy",      &lua_register_player_dummy)
+            .def("ReleasePlayerDummy",       &lua_release_player_dummy)
+            .def("SendPlayerSyncFull",       &lua_send_player_sync_full)
+            .def("SendPlayerEquipped",       &lua_send_player_equipped)
             .def("EndSession",               &XrrNetManager::end_session),
 
         def("SteamGameManager", &lua_SteamGameManager),

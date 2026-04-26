@@ -114,24 +114,26 @@ Key bugs fixed: idle-animation freeze, `weapon_bones()` strapped_mode overwrite,
 
 ## Sprint G — Player Actor Sync
 
-**Goal:** Players can see each other as visible actors that move, aim, and fight.
+**Status:** shipped 2026-04-26. See [`player_sync.md`](player_sync.md) for the canonical reference.
 
-Full design: `docs/player_sync_plan.md`. Summary:
+**Approach taken:** CAI_Stalker dummy proxy (re-uses NPC mirror infrastructure) rather than a custom actor class. Visual fidelity via `set_visual_name()` on the proxy, weapon mirroring via `ensure_mirror_weapon` + addon state sync.
 
 | Item | Status |
 |---|---|
-| `xrr_actor_state.{h,cpp}` — `XrrActorState` struct + delta-mask serializer (port of `actor_mp_state`) | 🔲 |
-| `xrr_player_sync.{h,cpp}` — `fill_from_actor`, `apply_to_proxy`, `tick_send` at ~20 Hz | 🔲 |
-| `PLAYER_STATE (0x21)` unreliable broadcast — position, rotation, camera yaw/pitch, body flags, weapon slot, health | 🔲 |
-| `WEAPON_FIRED (0x22)` reliable — muzzle pos, dir, weapon section, ammo section | 🔲 |
-| `DAMAGE_EVENT (0x23)` reliable — client→host intent; host validates + re-broadcasts | 🔲 |
-| `send_unreliable` / `broadcast_unreliable` on `XrrRpcDispatcher` | 🔲 |
-| `xrr_damage_sync.{h,cpp}` — hooks `CActor::Hit`, serializes `SHit`, sends `DAMAGE_EVENT` | 🔲 |
-| Peer-actor proxy class or binding to existing alife-spawn | 🔲 |
+| `xrr_player_sync.{h,cpp}` — sender + struct (`XrrPlayerSyncState`) | ✅ |
+| `xrr_rpc_player_sync.cpp` — peer-side handlers (host apply + relay; peer apply) | ✅ |
+| `PLAYER_STATE (0x22)` unreliable — pos/yaw/aim/health/flags/radiation, ~30 Hz | ✅ |
+| `PLAYER_EQUIPPED (0x23)` reliable — visual/armor/weapon/slot/addon state | ✅ |
+| `FLAG_RELOAD = 0x80` — reload edge mirror | ✅ |
+| Addon state (scope/silencer/GL) sync — in-place via `SetAddonsState` + `UpdateAddonsVisibility` | ✅ |
+| Visual swap on armor change | ✅ |
+| Player dummy registry on `XrrNetManager` | ✅ |
+| `WEAPON_FIRED` standalone message | dropped — `FLAG_FIRING` edge in PLAYER_STATE flags suffices |
+| `DAMAGE_EVENT` reliable | 🔲 (next) |
 | Player name tags on HUD (`ShowNames` MCM flag) | 🔲 |
 | Player map markers (`ShowMarks` MCM flag) | 🔲 |
 
-**Pre-req:** verify peer-actor proxy object exists from alife-broadcast work before writing `apply_to_proxy`.
+**Deferred follow-ups:** see [`.tasks/player_sync_followups.md`](../.tasks/player_sync_followups.md) — custom no-supplies NPC section, Lua/C++ poller consolidation.
 
 ---
 

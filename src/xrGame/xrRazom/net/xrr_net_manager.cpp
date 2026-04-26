@@ -4,6 +4,7 @@
 #include "xrr_net_handshake.h"
 #include "xrr_net_rpc.h"
 #include "../core/xrr_lua_call.h"
+#include "../sync/xrr_player_sync.h"
 #include "ai_space.h"
 #include "script_engine.h"
 #include "../core/xrr_buf.h"
@@ -166,7 +167,8 @@ void XrrNetManager::set_game_loaded(bool loaded)
     if (!loaded)
     {
         clear_pending_join();
-        m_ai_broadcast.reset(); // drop cached state so first tick after load does a full send
+        m_ai_broadcast.reset();   // drop cached state so first tick after load does a full send
+        xrr_player_sync_reset();  // reset baseline so next tick sends a full heartbeat, not a delta
     }
 }
 void XrrNetManager::set_max_players(int n)            { m_max_players = n; }
@@ -273,6 +275,7 @@ void XrrNetManager::update(lua_State* L)
     drain_pending_mirror_setups();     // C++ mirror CObject setup (inventory, weapon, AI state)
     drain_pending_slot_activations();  // retry deferred slot activations for mirror weapons
     drain_pending_grenades();          // peer grenade spawn + physics activation
+    xrr_player_sync_poll_addon(this);  // detect scope/silencer/GL attach without weapon change
 
     // Pending join: once game_loaded is set (actor alive on a real level, not fake_start),
     // redirect client to the host's level. Pending data survives Lua VM restart; Lua does not.
@@ -291,6 +294,10 @@ void XrrNetManager::update(lua_State* L)
     // from ALIFE_ENTITY_ONLINE are processed before the next harvest iteration.
     if (m_is_host && m_game_loaded && !m_players.peers().empty())
         m_ai_broadcast.on_host_tick(Device.dwTimeDelta, this);
+
+    // Player state sync — both host and peers send their own state.
+    if (m_game_loaded && (m_is_host || m_client.is_connected()))
+        xrr_player_sync_tick(this);
 
     // Unpause game if menu was already open when the first peer connected.
     bool has_peers = !m_players.peers().empty();
@@ -335,6 +342,104 @@ void XrrNetManager::clear_pending_join()
 bool XrrNetManager::has_pending_join() const
 {
     return !m_pending_join_level.empty();
+}
+
+// ── Player dummy NPC management ───────────────────────────────────────────────
+
+void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 client_id)
+{
+    m_player_dummy_host_ids.insert(host_id);
+    m_netid_to_dummy_host_id[peer_netid]   = host_id;
+    m_netid_to_dummy_client_id[peer_netid] = client_id;
+    // Mirror infrastructure reuse: makes xrr_is_mirror_npc() return true so AI brain is suppressed,
+    // and populates the ID translation table so get_local_id_by_server_id() works on both sides.
+    register_mirror(host_id, client_id);
+    m_players.register_id(static_cast<u16>(host_id), client_id);
+    Msg("[xrRazom][player-sync] register dummy peer=%llu host=%u client=%u", peer_netid, host_id, client_id);
+}
+
+void XrrNetManager::release_player_dummy(u64 peer_netid)
+{
+    auto it_host = m_netid_to_dummy_host_id.find(peer_netid);
+    if (it_host != m_netid_to_dummy_host_id.end())
+    {
+        u32 host_id = it_host->second;
+        m_player_dummy_host_ids.erase(host_id);
+        unregister_mirror(host_id);
+        m_players.unregister_server_id(static_cast<u16>(host_id));
+        m_netid_to_dummy_host_id.erase(it_host);
+    }
+    auto it_client = m_netid_to_dummy_client_id.find(peer_netid);
+    if (it_client != m_netid_to_dummy_client_id.end())
+    {
+        u16 client_id = it_client->second;
+        // Clean up edge-detection cache and any tracked mirror weapon so a
+        // peer rejoining with the same client_id doesn't inherit stale state.
+        m_mirror_last_flags.erase(client_id);
+        m_mirror_weapons.erase(client_id);
+    }
+    m_netid_to_dummy_client_id.erase(peer_netid);
+    Msg("[xrRazom][player-sync] release dummy peer=%llu", peer_netid);
+}
+
+bool XrrNetManager::is_player_dummy(u32 host_id) const
+{
+    return m_player_dummy_host_ids.count(host_id) > 0;
+}
+
+u16 XrrNetManager::player_dummy_client_id(u64 peer_netid) const
+{
+    auto it = m_netid_to_dummy_client_id.find(peer_netid);
+    return (it != m_netid_to_dummy_client_id.end()) ? it->second : u16(-1);
+}
+
+u32 XrrNetManager::player_dummy_host_id(u64 peer_netid) const
+{
+    auto it = m_netid_to_dummy_host_id.find(peer_netid);
+    return (it != m_netid_to_dummy_host_id.end()) ? it->second : 0;
+}
+
+void XrrNetManager::send_to_host_unreliable(XrrMsgType type, const xr_vector<u8>& payload)
+{
+    if (!m_client.is_connected()) return;
+
+    xr_vector<u8> pkt;
+    pkt.push_back(static_cast<u8>(type));
+    pkt.insert(pkt.end(), payload.begin(), payload.end());
+
+    SteamNetworkingSockets()->SendMessageToConnection(
+        m_client.connection(),
+        pkt.data(), pkt.size(),
+        k_nSteamNetworkingSend_Unreliable,
+        nullptr);
+}
+
+void XrrNetManager::send_to_host_reliable(XrrMsgType type, const xr_vector<u8>& payload)
+{
+    if (!m_client.is_connected()) return;
+
+    xr_vector<u8> pkt;
+    pkt.push_back(static_cast<u8>(type));
+    pkt.insert(pkt.end(), payload.begin(), payload.end());
+
+    SteamNetworkingSockets()->SendMessageToConnection(
+        m_client.connection(),
+        pkt.data(), pkt.size(),
+        k_nSteamNetworkingSend_Reliable,
+        nullptr);
+}
+
+void XrrNetManager::relay_player_state_to_all_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet)
+{
+    for (const auto& peer : m_players.peers())
+    {
+        if (peer.conn == exclude) continue;
+        SteamNetworkingSockets()->SendMessageToConnection(
+            peer.conn,
+            full_raw_packet.data(), full_raw_packet.size(),
+            k_nSteamNetworkingSend_Unreliable,
+            nullptr);
+    }
 }
 
 // ── Hosting / joining ─────────────────────────────────────────────────────────
@@ -429,6 +534,10 @@ void XrrNetManager::end_session()
     m_online_bulk_writer.buf.clear();
     m_online_bulk_netid = 0;
     m_online_bulk_count = 0;
+    m_inbound_bulk_source_netid = 0;
+
+    // Reset player-sync baseline so the next session starts with a fresh full send.
+    xrr_player_sync_reset();
 }
 
 void XrrNetManager::connect(pcstr input)

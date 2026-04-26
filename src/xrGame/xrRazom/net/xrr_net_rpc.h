@@ -42,6 +42,8 @@ enum class XrrMsgType : u8
     ALIFE_NPC_WEAPON_CHANGE = 0x1F,  // host → all peers: NPC active weapon section changed
     ALIFE_NPC_INVENTORY    = 0x20,  // host → peer: full inventory sync for a mirrored NPC
     GRENADE_THROW          = 0x21,  // host → all peers: NPC grenade throw event
+    PLAYER_STATE           = 0x22,  // peer → host → all peers: player position/state delta stream
+    PLAYER_EQUIPPED        = 0x23,  // peer → host → all peers: player armor/weapon change event
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.
@@ -59,6 +61,7 @@ enum AiStateMask : u16
     //                    Semantic-key approach used instead (AI_PLANNER_STATE).
     AI_PLANNER_STATE = 0x0080, // v2 Layer 2: ObjectHandler planner action state — u8 state_id
     AI_WEAPON_STATE  = 0x0100, // weapon state machine (eReload, eFire, etc.) + reload substate
+    PLAYER_RADIATION = 0x0200, // player-specific: radiation level (f32)
 };
 
 struct XrrRawMessage

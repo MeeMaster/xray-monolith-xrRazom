@@ -1,0 +1,25 @@
+#pragma once
+
+// Shared helper functions for mirror NPC and player dummy state application.
+// Extracted from xrr_mirror_apply.cpp for reuse by xrr_player_sync.cpp.
+
+class XrrNetManager;
+class CCustomMonster;
+class CAI_Stalker;
+
+#include "../net/xrr_net_rpc.h"  // for AiStateMask
+#include "xrCore/_vector3d.h"    // for Fvector
+
+// Apply NET deque update for interpolation.
+// Called from both NPC mirror sync and player dummy sync.
+void apply_net_update(CCustomMonster* mon, u16 mask,
+    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float health);
+
+// Apply strapped mode to weapon.
+void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 slot, u16 client_id);
+
+// Apply firing state with edge detection.
+void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id, u32 host_id);
+
+// Apply stalker flags (body/movement/mental state, strap, firing).
+void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id, u32 host_id);

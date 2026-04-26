@@ -2,6 +2,11 @@
 #include "pch_script.h"
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
+#include "Actor.h"
+#include "Inventory.h"
+#include "inventory_item.h"
+#include "Weapon.h"
+#include "Level.h"
 #include <steam/isteamnetworkingsockets.h>
 
 // ── Level transition RPCs ─────────────────────────────────────────────────────
@@ -39,17 +44,33 @@ void XrrNetManager::send_show_start(u64 peer_netid, pcstr level_name,
 }
 
 void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
-                                      float x, float y, float z, u32 lvid, u16 gvid)
+                                      float x, float y, float z, u32 lvid, u32 gvid)
 {
     if (!m_client.is_connected()) return;
+
+    // Get current weapon info for initial sync
+    CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
+    xr_string weapon_section;
+    u8 active_slot = 0;
+
+    if (actor)
+    {
+        active_slot = static_cast<u8>(actor->inventory().GetActiveSlot());
+        CInventoryItem* active_item = actor->inventory().ActiveItem();
+        if (active_item)
+            weapon_section = active_item->object().cNameSect().c_str();
+    }
+
     XrrWriter w;
     w.w_u64(get_my_snetid());
     w.w_str(visual  ? visual  : "");
     w.w_str(faction ? faction : "");
     w.w_f32(x); w.w_f32(y); w.w_f32(z);
     w.w_u32(lvid);
-    w.w_u16(gvid);
+    w.w_u32(gvid);
+    w.w_str(weapon_section.c_str());
+    w.w_u8(active_slot);
     m_rpc.send_reliable(m_client.connection(), XrrMsgType::CLIENT_READY, w.buf);
-    Msg("[xrRazom] ClientReady sent: visual=%s faction=%s pos=(%.1f,%.1f,%.1f) lvid=%u gvid=%u",
-        visual, faction, x, y, z, lvid, gvid);
+    Msg("[xrRazom] ClientReady sent: visual=%s faction=%s pos=(%.1f,%.1f,%.1f) lvid=%u gvid=%u weapon=%s slot=%u",
+        visual, faction, x, y, z, lvid, gvid, weapon_section.c_str(), active_slot);
 }

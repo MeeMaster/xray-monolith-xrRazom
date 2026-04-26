@@ -14,7 +14,8 @@
 void XrrNetManager::begin_online_bulk(u64 netid)
 {
     m_online_bulk_writer = XrrWriter{};
-    m_online_bulk_writer.w_u16(0);  // count placeholder — patched in flush
+    m_online_bulk_writer.w_u16(0);              // count placeholder — patched in flush
+    m_online_bulk_writer.w_u64(get_my_snetid()); // host identity — read by peer to key player dummy
     m_online_bulk_netid  = netid;
     m_online_bulk_count  = 0;
 }
@@ -52,7 +53,8 @@ void XrrNetManager::add_online_entity(u64 netid, u32 host_id, pcstr section,
         send_rpc_to(m_online_bulk_netid, XrrMsgType::ALIFE_ONLINE_BULK, m_online_bulk_writer.buf);
         Msg("[xrRazom] AlifeOnlineBulk mid-flush: %u entities → peer %llu", m_online_bulk_count, m_online_bulk_netid);
         m_online_bulk_writer = XrrWriter{};
-        m_online_bulk_writer.w_u16(0);  // count placeholder for next chunk
+        m_online_bulk_writer.w_u16(0);              // count placeholder for next chunk
+        m_online_bulk_writer.w_u64(get_my_snetid()); // host identity repeated for each chunk
         m_online_bulk_count = 0;
     }
 }
