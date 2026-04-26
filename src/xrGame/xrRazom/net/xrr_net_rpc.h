@@ -62,6 +62,7 @@ enum AiStateMask : u16
     AI_PLANNER_STATE = 0x0080, // v2 Layer 2: ObjectHandler planner action state — u8 state_id
     AI_WEAPON_STATE  = 0x0100, // weapon state machine (eReload, eFire, etc.) + reload substate
     PLAYER_RADIATION = 0x0200, // player-specific: radiation level (f32)
+    PLAYER_LEAN      = 0x0400, // player-specific: torso roll (Q/E peek lean) — f32 radians
 };
 
 struct XrrRawMessage

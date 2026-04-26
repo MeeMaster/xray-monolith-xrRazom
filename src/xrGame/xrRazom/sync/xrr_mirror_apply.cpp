@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_mirror_apply.h"
 #include "xrr_mirror_helpers.h"
+#include "xrr_player_lean.h"
 #include "xrr_ai_flags.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
@@ -54,10 +55,10 @@ static EMentalState decode_mental_state(u8 flags)
 // Helper: Apply NET deque update for interpolation
 // -----------------------------------------------------------------------------
 void apply_net_update(CCustomMonster* mon, u16 mask,
-    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float health,
+    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float torso_roll, float health,
     u32 timestamp_ms)
 {
-    if ((mask & (AI_POS | AI_YAW | AI_AIM)) && (mask & AI_POS || !mon->NET.empty()))
+    if ((mask & (AI_POS | AI_YAW | AI_AIM | PLAYER_LEAN)) && (mask & AI_POS || !mon->NET.empty()))
     {
         // Build the new sample. Fields not in mask fall back to NET.back()
         // when available, otherwise to the monster's current live state — the
@@ -71,6 +72,7 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
         N.o_model       = (mask & AI_YAW)    ? body_yaw     : (has_prev ? mon->NET.back().o_model        : 0.f);
         N.o_torso.yaw   = (mask & AI_AIM)    ? torso_yaw    : (has_prev ? mon->NET.back().o_torso.yaw    : 0.f);
         N.o_torso.pitch = (mask & AI_AIM)    ? torso_pitch  : (has_prev ? mon->NET.back().o_torso.pitch  : 0.f);
+        N.o_torso.roll  = (mask & PLAYER_LEAN) ? torso_roll : (has_prev ? mon->NET.back().o_torso.roll   : 0.f);
         N.fHealth       = (mask & AI_HEALTH) ? health       : (has_prev ? mon->NET.back().fHealth        : mon->GetfHealth());
 
         // Discontinuity handling — three triggers:
@@ -325,8 +327,16 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         // Apply NET deque update for interpolation. AI broadcast is already 20 Hz
         // throttled at the sender, so receive-time stamping is acceptable here;
         // PLAYER_STATE uses an explicit translated send-time instead.
-        apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, health,
+        // NPCs don't lean — pass roll=0; PLAYER_LEAN is never set in AI broadcast.
+        apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, 0.f, health,
                          Level().timeServer());
+
+        // Install upper-body bone callbacks so the mirror tilts its spine when
+        // aiming in danger state instead of only rotating its head. Idempotent
+        // and self-heals once kinematics is loaded; same callbacks used for
+        // player dummies (lean is always 0 here, only the danger-state pitch
+        // contribution is used).
+        xrr_install_player_lean(obj);
 
         // Apply health directly (for HUD indicators)
         if (mask & AI_HEALTH)

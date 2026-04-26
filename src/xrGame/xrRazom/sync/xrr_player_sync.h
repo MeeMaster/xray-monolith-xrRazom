@@ -18,6 +18,7 @@ struct XrrPlayerSyncState
     float   body_yaw    { 0 };
     float   torso_yaw   { 0 };
     float   torso_pitch { 0 };
+    float   torso_roll  { 0 };
     float   health      { 0 };
     float   radiation   { 0 };
     u8      flags       { 0 };

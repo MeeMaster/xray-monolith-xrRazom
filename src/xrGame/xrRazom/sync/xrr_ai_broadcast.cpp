@@ -221,8 +221,13 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
     }
 
     out.body_yaw    = s->movement().m_body.current.yaw;
-    out.torso_yaw   = s->movement().m_body.current.yaw;
-    out.torso_pitch = s->movement().m_body.current.pitch;
+    // Aim direction lives on m_head — sight().Exec_Look smooths it toward the
+    // target. Reading from m_body would always give body-aligned yaw and ~0
+    // pitch, so mirrors looked dead-ahead even when the local NPC was aiming
+    // up/down at an elevated target. Receiver applies these to m_head as well
+    // (ai_stalker.cpp:1087-1090).
+    out.torso_yaw   = s->movement().m_head.current.yaw;
+    out.torso_pitch = s->movement().m_head.current.pitch;
     out.vtier       = derive_velocity_tier(out.velocity);
 
     // Debug trace

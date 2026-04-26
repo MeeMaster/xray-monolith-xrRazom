@@ -6,6 +6,7 @@
 #include "../sync/xrr_mirror_apply.h"
 #include "../sync/xrr_mirror_helpers.h"
 #include "../sync/xrr_player_sync.h"  // xrr_player_sync_send_full
+#include "../sync/xrr_player_lean.h"  // xrr_install_player_lean
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "script_game_object.h"
@@ -29,7 +30,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
 
         // Read masked fields
         Fvector pos{ 0, 0, 0 };
-        float body_yaw = 0, torso_yaw = 0, torso_pitch = 0;
+        float body_yaw = 0, torso_yaw = 0, torso_pitch = 0, torso_roll = 0;
         float health = 0, radiation = 0;
         u8 flags = 0, slot = 0, vtier = 0;
 
@@ -56,6 +57,8 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         }
         if (mask & PLAYER_RADIATION)
             radiation = rd.r_f32();
+        if (mask & PLAYER_LEAN)
+            torso_roll = rd.r_f32();
         (void)radiation;  // not yet applied to proxy — sync wire-format only
 
         auto* mgr = XrrNetManager::get();
@@ -108,7 +111,12 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         if (!mon->NET.empty() && local_ts <= mon->NET.back().dwTimeStamp)
             local_ts = mon->NET.back().dwTimeStamp + 1;
 
-        apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, health, local_ts);
+        apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, torso_roll, health, local_ts);
+
+        // Retry lean callback install — host's spawn_peer_proxy registers the
+        // dummy before its visual loads, so the register-time install no-ops.
+        // Idempotent + early-return when already installed (one pointer compare).
+        xrr_install_player_lean(obj);
 
         if (mask & AI_FLAGS)
         {
@@ -172,7 +180,11 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                     visual != proxy->cNameVisual().c_str())
                 {
                     if (CScriptGameObject* sgo = proxy->lua_game_object())
+                    {
                         sgo->set_visual_name(visual.c_str(), false);
+                        // Visual swap rebuilds IKinematics — re-install lean callbacks.
+                        xrr_install_player_lean(proxy);
+                    }
                 }
             }
         }

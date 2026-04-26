@@ -313,6 +313,7 @@
     <ClCompile Include="sync\xrr_mirror_apply.cpp" />
     <ClCompile Include="sync\xrr_mirror_registry.cpp" />
     <ClCompile Include="sync\xrr_mirror_send.cpp" />
+    <ClCompile Include="sync\xrr_player_lean.cpp" />
     <ClCompile Include="sync\xrr_player_sync.cpp" />
     <ClCompile Include="sync\xrr_pstor_serialize.cpp" />
     <ClInclude Include="sync\xrr_ai_flags.h" />
@@ -320,6 +321,7 @@
     <ClInclude Include="sync\xrr_join_sync.h" />
     <ClInclude Include="sync\xrr_mirror_apply.h" />
     <ClInclude Include="sync\xrr_mirror_helpers.h" />
+    <ClInclude Include="sync\xrr_player_lean.h" />
     <ClInclude Include="sync\xrr_player_sync.h" />
     <ClInclude Include="sync\xrr_pstor_serialize.h" />
     <ClInclude Include="sync\xrr_pstor_types.h" />

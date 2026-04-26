@@ -5,6 +5,8 @@
 #include "xrr_net_rpc.h"
 #include "../core/xrr_lua_call.h"
 #include "../sync/xrr_player_sync.h"
+#include "../sync/xrr_player_lean.h"
+#include "Level.h"
 #include "ai_space.h"
 #include "script_engine.h"
 #include "../core/xrr_buf.h"
@@ -356,6 +358,13 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
     // and populates the ID translation table so get_local_id_by_server_id() works on both sides.
     register_mirror(host_id, client_id);
     m_players.register_id(static_cast<u16>(host_id), client_id);
+
+    // Install spine-bone callbacks on the proxy so torso roll (Q/E lean) from
+    // PLAYER_LEAN reaches the rendered skeleton — stalker NPCs have no native
+    // lean. Idempotent; re-installed after every visual swap in PLAYER_EQUIPPED.
+    if (g_pGameLevel)
+        xrr_install_player_lean(Level().Objects.net_Find(client_id));
+
     Msg("[xrRazom][player-sync] register dummy peer=%llu host=%u client=%u", peer_netid, host_id, client_id);
 }
 

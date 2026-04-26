@@ -160,19 +160,37 @@ void XrrNetManager::ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section, 
     CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
     if (!io) return;
 
-    // slot 0 = NO_ACTIVE_SLOT → deactivate
+    // slot 0 = NO_ACTIVE_SLOT → deactivate. Mark the cached entry as inactive
+    // so a subsequent equip with the same {section, slot} doesn't hit the
+    // same-slot+section "true no-op" early return below and skip re-activation.
     if (slot == 0)
     {
         io->inventory().Activate(0);
+        if (auto it = m_mirror_weapons.find(client_id); it != m_mirror_weapons.end())
+            it->second.slot = 0;
         return;
     }
 
     // No weapon section → nothing to spawn
     if (!section || !section[0]) return;
 
+    // Re-activation after deactivate (slot 0): cached entry's slot was zeroed
+    // by the slot==0 branch above. Same section, weapon entity still alive in
+    // the proxy inventory — just queue an activation and restore the slot. No
+    // release/respawn churn.
+    auto it = m_mirror_weapons.find(client_id);
+    if (it != m_mirror_weapons.end()
+        && it->second.slot == 0
+        && it->second.section == section)
+    {
+        it->second.slot = slot;
+        it->second.addon_state = addon_state;
+        m_pending_activations.push_back({ client_id, slot, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
+        return;
+    }
+
     // Same slot+section: either a true no-op or an addon-only change (e.g. user
     // attached a scope without switching weapons). Update in place — no re-spawn.
-    auto it = m_mirror_weapons.find(client_id);
     if (it != m_mirror_weapons.end()
         && it->second.slot == slot
         && it->second.section == section)

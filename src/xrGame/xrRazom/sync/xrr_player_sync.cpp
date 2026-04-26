@@ -155,6 +155,9 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     CCameraBase* cam = actor->cam_Active();
     float torso_yaw = cam ? cam->yaw : body_yaw;
     float torso_pitch = cam ? cam->pitch : 0.f;
+    // Lean (Q/E peek) — actor's r_torso.roll is the live lean state, applied
+    // by the engine's torso bones (see ActorAnimation.cpp r_torso.roll usage).
+    float torso_roll = actor->Orientation().roll;
 
     float health = actor->GetfHealth();
     float radiation = actor->g_Radiation();
@@ -174,7 +177,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     if (is_heartbeat || !st.baseline_valid)
     {
         // First send or heartbeat: force all bits
-        mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION;
+        mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN;
     }
     else
     {
@@ -202,6 +205,8 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
             mask |= AI_FLAGS;
         if (std::fabsf(radiation - st.radiation) > RADIATION_THRESH)
             mask |= PLAYER_RADIATION;
+        if (std::fabsf(torso_roll - st.torso_roll) > YAW_THRESH)
+            mask |= PLAYER_LEAN;
     }
 
     if (mask == 0) return; // Nothing changed
@@ -234,6 +239,8 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     }
     if (mask & PLAYER_RADIATION)
         w.w_f32(radiation);
+    if (mask & PLAYER_LEAN)
+        w.w_f32(torso_roll);
 
     // Send
     if (mgr->is_host())
@@ -250,6 +257,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     st.body_yaw = body_yaw;
     st.torso_yaw = torso_yaw;
     st.torso_pitch = torso_pitch;
+    st.torso_roll = torso_roll;
     st.health = health;
     st.radiation = radiation;
     st.flags = flags;
@@ -276,6 +284,7 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     CCameraBase* cam = actor->cam_Active();
     float torso_yaw = cam ? cam->yaw : body_yaw;
     float torso_pitch = cam ? cam->pitch : 0.f;
+    float torso_roll = actor->Orientation().roll;
 
     float health = actor->GetfHealth();
     float radiation = actor->g_Radiation();
@@ -285,7 +294,7 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     // vtier verbatim (typically 0 = Stand for a just-joined peer).
     u8 vtier = mgr->m_player_sync.vtier;
 
-    u16 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION;
+    u16 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN;
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());
@@ -302,6 +311,7 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     w.w_u8(slot);
     w.w_u8(vtier);
     w.w_f32(radiation);
+    w.w_f32(torso_roll);
 
     if (mgr->is_host())
     {

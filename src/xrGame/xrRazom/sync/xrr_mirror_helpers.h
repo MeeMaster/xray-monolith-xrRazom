@@ -17,7 +17,7 @@ class CAI_Stalker;
 // the engine's interpolator render smoothly.
 // Called from both NPC mirror sync and player dummy sync.
 void apply_net_update(CCustomMonster* mon, u16 mask,
-    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float health,
+    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float torso_roll, float health,
     u32 timestamp_ms);
 
 // Apply strapped mode to weapon.
