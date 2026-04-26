@@ -1,0 +1,13 @@
+; Player-proxy creature section for xrRazom peer mirroring.
+;
+; Inherits sim_default_stalker_0 and overrides only the character profile so the
+; spawned NPC ships with no default supplies. The "default" character profile
+; resolves through gameplay\npc_profile.xml to the vanilla "stalker_general_default"
+; specific_character, which has <supplies></supplies>. This avoids the strip-churn
+; that sim_default_stalker_0's loadout incurs in the first ~1s after spawn.
+;
+; All other LTX-side properties (community, spec_rank, fire dispersion, etc.) are
+; inherited from sim_default_stalker_0 unchanged.
+
+[stalker_xrr_proxy]:sim_default_stalker_0
+character_profile = default

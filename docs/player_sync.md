@@ -15,7 +15,7 @@ Differences from NPC sync:
 | Visual/weapon set at spawn, runtime changes via `ALIFE_NPC_WEAPON_CHANGE` (0x1F) | Runtime changes via `PLAYER_EQUIPPED` (0x23, reliable, on-change) |
 | Position from `ALIFE_NPC_STATE_BULK` | Position from `PLAYER_STATE` (0x22, 50 Hz unreliable) |
 
-Section used for the dummy spawn: `sim_default_stalker_0`. The default supplies it ships with are stripped at activation time (see [Late-arriving-default-supplies handling](#late-arriving-default-supplies)).
+Section used for the dummy spawn: `stalker_xrr_proxy`, defined via DLTX overlay in [`xrRazom/gamedata/configs/mod_system_xrr_proxy.ltx`](../xrRazom/gamedata/configs/mod_system_xrr_proxy.ltx). It inherits `sim_default_stalker_0` and overrides only `character_profile = default`, which resolves to the vanilla `stalker_general_default` specific_character (empty `<supplies>`). The proxy therefore spawns with no inventory, and the late-supplies handling in [`Late-arriving-default-supplies handling`](#late-arriving-default-supplies) becomes a no-op for player proxies (still relevant for NPC mirrors).
 
 ## Wire protocol
 
@@ -128,7 +128,9 @@ These bit us during development. Documented for the next time something similar 
 
 ### Late-arriving default supplies
 
-`sim_default_stalker_0`'s character profile spawns its supplies *asynchronously over multiple ticks* after the NPC comes online. A one-shot strip at `MirrorSetup` time misses items that arrive later, so when we spawn the player's actual weapon and call `Activate(slot)`, the engine picks the late-arriving default instead.
+Stalker character profiles that ship a loadout (e.g. `sim_default_stalker_0`) spawn their supplies *asynchronously over multiple ticks* after the NPC comes online. A one-shot strip at `MirrorSetup` time misses items that arrive later, so when we spawn the player's actual weapon and call `Activate(slot)`, the engine picks the late-arriving default instead.
+
+Player proxies now spawn from `stalker_xrr_proxy` (empty supplies), so this only matters for NPC mirrors. The handling below is kept in place because NPC mirrors legitimately inherit their host's loadout.
 
 **Fix**: strip at activation time too, on every retry tick. In [`drain_pending_slot_activations`](../src/xrGame/xrRazom/sync/xrr_mirror_registry.cpp), find any item with `BaseSlot() == entry.slot` whose ID isn't our tracked `keep_id` and release it via `a->release(item_se, true)`. Because `release()` is async (the item is still in `m_all` for at least one more tick), we *also* force our item into the slot via `inventory().Slot(entry.slot, our_item, /*bNotActivate=*/true, /*strict_placement=*/true)` and only declare success when `ActiveItem()->ID() == keep_id`.
 

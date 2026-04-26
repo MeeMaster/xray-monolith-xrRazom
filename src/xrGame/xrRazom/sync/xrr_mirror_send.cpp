@@ -369,8 +369,11 @@ namespace {
 constexpr u8 PLANNER_PLAYER_DUMMY = 254;  // marker so peer treats this as player avatar
 constexpr u8 PLANNER_NPC          = 255;  // generic NPC (real planner state filled by AI broadcast)
 
-// Mirror Lua get_proxy_section()
-constexpr pcstr PROXY_SECTION = "sim_default_stalker_0";
+// Custom no-supplies stalker section, defined in
+// xrRazom/gamedata/configs/mod_system_xrr_proxy.ltx (DLTX overlay).
+// Inherits sim_default_stalker_0 with character_profile=default so the proxy
+// spawns with empty inventory — no strip-churn for default supplies.
+constexpr pcstr PROXY_SECTION = "stalker_xrr_proxy";
 
 // Inventory section filter: weapon, grenade, outfit, helmet, detector, artifact, ammo.
 // Matches Lua's serialize_inventory regex set.
@@ -640,6 +643,23 @@ void XrrNetManager::release_peer_proxy(u64 peer_netid)
             }
             else
             {
+                // Destroy inventory children first. Forced GE_DESTROY on an online
+                // stalker bypasses the death-and-drop path, so any items still parented
+                // to the proxy (mirror weapons, knife, addons) would trigger
+                // "incorrect destroy sequence" in setDestroy. Send GE_DESTROY for each
+                // child up front. Iterate a copy because the children vector mutates
+                // as releases are processed.
+                const xr_vector<u16> children_copy = se->children;
+                for (u16 child_id : children_copy)
+                {
+                    NET_Packet child_pk;
+                    child_pk.w_begin(M_EVENT);
+                    child_pk.w_u32(Level().timeServer());
+                    child_pk.w_u16(GE_DESTROY);
+                    child_pk.w_u16(child_id);
+                    Level().Send(child_pk, net_flags(TRUE, TRUE));
+                }
+
                 NET_Packet packet;
                 packet.w_begin(M_EVENT);
                 packet.w_u32(Level().timeServer());
