@@ -62,7 +62,6 @@ void XrrNetManager::unregister_mirror(u32 host_id)
         m_mirror_map.erase(it);
         m_mirror_last_flags.erase(client_id);  // clear cached flags for fire edge detection
         m_mirror_last_body_state.erase(client_id);
-        m_mirror_last_movement_type.erase(client_id);
         m_mirror_last_mental_state.erase(client_id);
     }
 }
@@ -73,7 +72,6 @@ void XrrNetManager::clear_mirror_map()
     m_mirror_map.clear();
     m_mirror_last_flags.clear();  // clear all cached flags
     m_mirror_last_body_state.clear();
-    m_mirror_last_movement_type.clear();
     m_mirror_last_mental_state.clear();
     m_mirror_weapons.clear();     // clear dummy weapon registry
     m_pending_activations.clear(); // clear deferred slot activations
@@ -85,14 +83,6 @@ bool xrr_is_mirror_npc(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     return mgr && mgr->is_mirror_client(id);
-}
-
-u8 xrr_mirror_last_movement_type(u16 client_id)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr) return 0xFF;
-    auto it = mgr->m_mirror_last_movement_type.find(client_id);
-    return (it != mgr->m_mirror_last_movement_type.end()) ? it->second : 0xFF;
 }
 
 u16 XrrNetManager::mirror_client_id(u32 host_id) const
@@ -547,15 +537,16 @@ void XrrNetManager::drain_pending_mirror_setups()
                 else
                     mental = eMentalStateFree;
 
-                // Apply body and movement state, seeding the dedup caches in
-                // XrrNetManager. The runtime AI_FLAGS path (apply_stalker_flags) reads
-                // these caches; without seeding them at spawn, the gated speed-derive
-                // fallback in CAI_Stalker::UpdateCL doesn't know whether to run until
-                // the first AI_FLAGS heartbeat arrives.
+                // Apply initial body/movement/mental state. Body and mental
+                // are deduped via caches on XrrNetManager so the runtime
+                // AI_FLAGS path (apply_stalker_flags) doesn't re-issue them.
+                // movement_type is set once here for the initial pose; the
+                // receiver-side speed-derive in CAI_Stalker::UpdateCL takes
+                // over from the next frame onward, classifying tier from the
+                // NET-deque velocity window.
                 st->movement().set_body_state(body);
                 m_mirror_last_body_state[entry.client_id] = static_cast<u8>(body);
                 st->movement().set_movement_type(mtype);
-                m_mirror_last_movement_type[entry.client_id] = static_cast<u8>(mtype);
 
                 // Apply mental state — guard Free+Crouch (invalid combination)
                 if (!(mental == eMentalStateFree && body == eBodyStateCrouch))

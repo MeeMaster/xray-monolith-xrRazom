@@ -13,7 +13,7 @@ Differences from NPC sync:
 |---|---|
 | Host A-Life drives the NPC; host broadcasts `ALIFE_NPC_STATE_BULK` (0x1D) | Host A-Life is suppressed via `xrr_is_mirror_npc()`; the peer is the source of truth |
 | Visual/weapon set at spawn, runtime changes via `ALIFE_NPC_WEAPON_CHANGE` (0x1F) | Runtime changes via `PLAYER_EQUIPPED` (0x23, reliable, on-change) |
-| Position from `ALIFE_NPC_STATE_BULK` | Position from `PLAYER_STATE` (0x22, ~30 Hz unreliable) |
+| Position from `ALIFE_NPC_STATE_BULK` | Position from `PLAYER_STATE` (0x22, 50 Hz unreliable) |
 
 Section used for the dummy spawn: `sim_default_stalker_0`. The default supplies it ships with are stripped at activation time (see [Late-arriving-default-supplies handling](#late-arriving-default-supplies)).
 
@@ -34,7 +34,7 @@ u16 mask
 [PLAYER_RADIATION] float radiation
 ```
 
-`mask` may be the full set on the heartbeat tick (every 60 ticks, ~2 s); otherwise only fields whose value crossed a delta threshold are included. Heartbeat guarantees the baseline drifts back to truth even after dropped unreliable packets.
+`mask` is the full set on heartbeat (every 25 ticks ≈ 500 ms) and on the very first send; otherwise only fields whose value crossed a delta threshold are included. While the actor is in motion (`vtier > 0`) `AI_POS` is sent every tick regardless of the position threshold so the receiver's NET deque always has a fresh sample. Heartbeat keeps the host's view of an idle peer no more than 500 ms stale, so the catch-up slide when the peer transitions from idle → moving is over a small distance.
 
 `PLAYER_RADIATION = 0x0200` is player-only — NPCs don't carry it.
 
@@ -170,11 +170,37 @@ Earlier work used `stalker_xrr_mirror` as the player-proxy section. The host's `
 
 The actor's ALife ID is 0. When the host added itself to the bulk for a new peer, `host_id=0` was sent as the proxy's identifier — and the receiver's player-dummy registration keyed on host_netid (the bulk header's source field) instead of host_id. Solved by extending the `ALIFE_ONLINE_BULK` header to carry the source host snetid; player dummies key on that, NPC mirrors continue to key on host_id.
 
+## Smoothness machinery
+
+`PLAYER_STATE` arrives at variable cadence (sender frame-rate variance, network jitter), so the receiver has to keep the proxy moving smoothly even when packets aren't perfectly periodic. Three pieces:
+
+**Receive-time NET timestamping** (`xrr_rpc_player_sync.cpp`). Each sample's `dwTimeStamp` is `Level().timeServer()` at the moment of receive (with a strict-monotonic guard). This makes NET sample spacing match real-time spacing — the engine's bracket interp speed = peer's actual ground speed, regardless of how irregular packet arrivals are. An earlier "logical clock" that advanced timestamps by a fixed 20 ms per arrival was wrong: when arrivals jittered to 100 ms but logical timestamps still said 20 ms, the engine lerped 5× the position over the bracket window → visible TP during what should be normal motion.
+
+**Discontinuity handling in `apply_net_update`** (`xrr_mirror_apply.cpp`). Three triggers:
+
+- **fresh_proxy**: deque has only the two engine-spawn-seeded entries (peer just connected).
+- **spatial_jump** (>1 m vs newest sample): scripted teleport, vehicle exit, level transition. Action: overwrite all NET positions to the new sample → engine snaps without sliding meters.
+- **temporal_jump** (>200 ms gap): peer was idle long enough that the next packet shouldn't slide across the gap. Action: compress stale entry timestamps into a 110 ms window before the new sample → engine lerps smoothly from the previously-rendered position to the new one over ~50 ms wall-clock.
+
+NET is never emptied — `CAI_Stalker::net_Export` runs on the autosave thread and asserts `!empty()`, so any transient empty window is a crash race.
+
+**Receiver-owned movement_type** (`CAI_Stalker::UpdateCL`). Animation cadence (Walk/Run cycles) is classified from a 5-sample (~100 ms) NET-deque velocity window with hysteresis, NOT from sender-shipped `vtier`. Reasons:
+
+1. The same data the engine renders position from drives animation cadence → guaranteed match (no more "running in place" when intent says Run but body moves at walk speed because of terrain/encumbrance).
+2. Sender's `GetVelocityActual()` swings 0–9 m/s per tick from physics sub-stepping → unreliable as a classification source.
+3. The 150 ms freshness guard treats peer as Stand when no fresh `AI_POS` has arrived (so animation doesn't keep cycling on stale post-stop NET data).
+
+`apply_stalker_flags` no longer calls `set_movement_type`; the wire `vtier` byte is informational only for player proxies (kept on the wire for AI broadcast compatibility and HUD use).
+
+**Mirror position is unconditional**. `XFORM().translate_over(NET_Last.p_pos)` runs every frame for mirror NPCs without checking `animation_movement_controlled()`. The Run animation engages an animation movement controller meant to drive translation toward an AI planner's destination; mirror NPCs have AI suppressed so the controller stops translating the body while legs cycle in place. Forcing the translate every frame ensures position is strictly NET-driven.
+
+**Reliable peer↔host send_full handshake on join**. Host's `spawn_peer_proxy` calls `xrr_player_sync_send_full(peer)` reliably right after `register_player_dummy`. When peer receives that first `PLAYER_STATE` from host, it fires its own `xrr_player_sync_send_full(host)` reliably back (one-shot via `m_player_sync.sent_initial_full_to_host`). This guarantees both sides have each other's full state immediately after their respective mirrors are registered, eliminating the early-session TP that previously persisted until the first heartbeat arrived.
+
 ## Performance
 
 Outbound on each peer:
 
-- `PLAYER_STATE`: 1 send / tick when something changed, plus a heartbeat send every 60 ticks (~2 s). Unreliable. Mask-driven payload, typically 20–35 bytes.
+- `PLAYER_STATE`: per-tick send capped at 50 Hz (XRR_PLAYER_SYNC_PERIOD_MS = 20). Heartbeat every 25 ticks (~500 ms). Unreliable. Mask-driven payload, typically 20–35 bytes. ~1.5 KB/s during motion.
 - `PLAYER_EQUIPPED`: only fires on weapon/slot/visual/armor/addon-state change. Reliable. Payload typically 60–120 bytes.
 
 Receiver overhead per `PLAYER_STATE` is one `apply_net_update` + optional `apply_stalker_flags` — same as a single NPC mirror tick.

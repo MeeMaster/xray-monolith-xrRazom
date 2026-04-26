@@ -1070,8 +1070,8 @@ void CAI_Stalker::UpdateCL()
 			//    we skip for mirrors).
 			//  - m_body/m_head seeded from NET.back() so SelectAnimation (line 522 of
 			//    CustomMonster.cpp) reads a live body yaw for strafe/forward direction.
-			//  - movement_type derived locally from NET position delta — finer than the
-			//    coarse vtier tiers the host ships, and robust if a flag packet is late.
+			//  - movement_type derived locally from a NET-deque velocity window
+			//    so animation cadence tracks body ground speed (see block below).
 			//  - force_sync_anim_state() flushes m_target→m_current for mental/body/move
 			//    so animation().update() sees the current state (mirrors don't run the
 			//    AI path that normally does this flush).
@@ -1089,35 +1089,64 @@ void CAI_Stalker::UpdateCL()
 					movement().m_head.current.pitch = latest.o_torso.pitch;
 					movement().m_head.target.pitch  = latest.o_torso.pitch;
 				}
-				// movement_type ownership: AI_FLAGS sync (apply_stalker_flags, deduped
-				// in XrrNetManager::m_mirror_last_movement_type) drives normal NPCs.
-				// A position-delta fallback runs ONLY when AI_FLAGS sync has reported
-				// Stand — that covers scripted NPCs (campfire idle, scripted walk-and-
-				// talk) where xrr_ai_broadcast suppresses host-side velocity, so
-				// AI_FLAGS always ships Stand even while the scripted animation moves
-				// the body. Without the fallback, those NPCs played Stand-pose while
-				// translating across the ground.
-				// Gating on the cached AI_FLAGS value (not engine m_target) keeps the
-				// fallback inert for non-scripted NPCs and avoids the previous
-				// every-frame override that flickered Walk over AI_FLAGS-applied Run.
+				// movement_type ownership: speed-derived from NET deque on the
+				// receiver, NOT from sender-shipped AI_FLAGS vtier. The receiver
+				// already has a smoothed velocity signal — NET deque holds 5-12
+				// recent position samples; velocity over a 5-sample (~100 ms)
+				// window matches what the engine actually renders, so animation
+				// cadence (Walk/Run cycles) tracks body ground speed exactly,
+				// regardless of what the sender's intent or noisy per-tick
+				// velocity readings claim. Eliminates "running in place" (intent
+				// says Run, body moves at walk speed) and Walk/Run flicker.
+				//
+				// Freshness guard: when no fresh AI_POS has arrived in >150 ms
+				// (peer stationary, packets threshold-gated), NET window shows
+				// residual stale motion. Treat as Stand.
 				if (NET.size() >= 2)
 				{
-					const u8 cached = xrr_mirror_last_movement_type(static_cast<u16>(ID()));
-					if (cached == static_cast<u8>(MonsterSpace::eMovementTypeStand))
+					const net_update& cur = NET.back();
+					const u32 server_now = Level().timeServer();
+					const MonsterSpace::EMovementType prior = movement().target_movement_type();
+					MonsterSpace::EMovementType mt = MonsterSpace::eMovementTypeStand;
+					if (server_now <= cur.dwTimeStamp + 150u)
 					{
-						const net_update& cur  = NET.back();
-						const net_update& prev = NET[NET.size() - 2];
-						u32 dt_ms = cur.dwTimeStamp > prev.dwTimeStamp
-						            ? cur.dwTimeStamp - prev.dwTimeStamp : 0;
-						float speed = dt_ms > 0
-						              ? cur.p_pos.distance_to(prev.p_pos) / float(dt_ms) * 1000.f
-						              : 0.f;
-						auto mt = speed < 0.5f ? MonsterSpace::eMovementTypeStand :
-						          speed < 2.5f ? MonsterSpace::eMovementTypeWalk  :
-						                         MonsterSpace::eMovementTypeRun;
-						if (mt != MonsterSpace::eMovementTypeStand)
-							movement().set_movement_type(mt);
+						// Window of up to 5 samples (~100 ms at 50 Hz). Less if
+						// deque is shorter — fall back gracefully on fresh proxies.
+						const size_t deque_back = NET.size() - 1;
+						const size_t window_n = (deque_back < 5) ? deque_back : 5;
+						const net_update& past = NET[NET.size() - 1 - window_n];
+						const u32 dt_ms = (cur.dwTimeStamp > past.dwTimeStamp)
+						                  ? cur.dwTimeStamp - past.dwTimeStamp : 0;
+						const float speed = (dt_ms > 0)
+						                    ? cur.p_pos.distance_to(past.p_pos) * 1000.f / float(dt_ms)
+						                    : 0.f;
+						// Hysteresis around tier boundaries — prevents flicker
+						// when speed wobbles across 0.5 or 2.5 m/s thresholds.
+						// Asymmetric: easier to upgrade than to downgrade keeps
+						// the proxy in the higher-energy state during brief dips.
+						const float UP_WALK   = 0.5f;
+						const float DN_WALK   = 0.3f;
+						const float UP_RUN    = 2.5f;
+						const float DN_RUN    = 2.0f;
+						if (prior == MonsterSpace::eMovementTypeStand)
+							mt = speed >= UP_WALK
+							     ? (speed >= UP_RUN ? MonsterSpace::eMovementTypeRun
+							                        : MonsterSpace::eMovementTypeWalk)
+							     : MonsterSpace::eMovementTypeStand;
+						else if (prior == MonsterSpace::eMovementTypeWalk)
+							mt = speed < DN_WALK ? MonsterSpace::eMovementTypeStand :
+							     speed >= UP_RUN ? MonsterSpace::eMovementTypeRun  :
+							                       MonsterSpace::eMovementTypeWalk;
+						else // Run
+							mt = speed < DN_WALK ? MonsterSpace::eMovementTypeStand :
+							     speed < DN_RUN  ? MonsterSpace::eMovementTypeWalk :
+							                       MonsterSpace::eMovementTypeRun;
 					}
+					// Dedup the engine call — repeated set_movement_type with the
+					// same value can re-trigger the animation selector and
+					// produce subtle visual hitches.
+					if (mt != prior)
+						movement().set_movement_type(mt);
 				}
 				movement().force_sync_anim_state();
 
@@ -1146,7 +1175,17 @@ void CAI_Stalker::UpdateCL()
 			// where the host reports.  Rotation was already written by the engine's
 			// XFORM().rotateY(NET_Last.o_model) at CustomMonster.cpp:551; character
 			// physics doesn't rotate around Y, so that write survives.
-			if (xrr_is_mirror_npc(ID()) && g_Alive() && !animation_movement_controlled())
+			//
+			// We INTENTIONALLY ignore animation_movement_controlled() here. The Run
+			// animation cycle triggers an animation movement controller that takes
+			// over body translation — for a local NPC the AI planner targets a
+			// destination and the controller drives toward it, but mirror NPCs have
+			// no destination (AI is suppressed), so the body stops translating while
+			// legs cycle in place. Symptom: peer holds run key → mirror runs in place
+			// or stops moving forward; releasing the key drops the controller, body
+			// snaps to NET_Last. Forcing NET_Last every frame keeps mirrors strictly
+			// position-replicated regardless of engine animation state.
+			if (xrr_is_mirror_npc(ID()) && g_Alive())
 				XFORM().translate_over(NET_Last.p_pos);
 
 			if (g_Alive())

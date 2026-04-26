@@ -114,9 +114,18 @@ Key bugs fixed: idle-animation freeze, `weapon_bones()` strapped_mode overwrite,
 
 ## Sprint G — Player Actor Sync
 
-**Status:** shipped 2026-04-26. See [`player_sync.md`](player_sync.md) for the canonical reference.
+**Status:** shipped 2026-04-26. Smoothness pass landed 2026-04-26 (later same day). See [`player_sync.md`](player_sync.md) for the canonical reference.
 
 **Approach taken:** CAI_Stalker dummy proxy (re-uses NPC mirror infrastructure) rather than a custom actor class. Visual fidelity via `set_visual_name()` on the proxy, weapon mirroring via `ensure_mirror_weapon` + addon state sync.
+
+**Smoothness pass — fixes shipped:**
+
+- Send rate 50 Hz with 500 ms heartbeat; AI_POS forced every tick during motion so receiver NET deque always has fresh samples
+- Receive-time NET timestamping (no logical clock; sample spacing matches actual arrival spacing → engine interp speed = peer's real ground speed)
+- Discontinuity handling in `apply_net_update` (fresh-proxy / spatial-jump / temporal-jump) with timestamp compression for slides + position overwrite for true teleports; NET never emptied (autosave thread asserts `!NET.empty()`)
+- Receiver-owned `movement_type` via 5-sample NET-deque velocity window with hysteresis in `CAI_Stalker::UpdateCL` — eliminates "running in place" and Walk/Run flicker; sender vtier is informational only
+- Unconditional `XFORM().translate_over(NET_Last.p_pos)` for mirrors regardless of `animation_movement_controlled()` — fixes mirror getting stuck during run animation
+- Reliable peer↔host send_full handshake on join — both sides have each other's full state immediately after their respective mirrors are registered
 
 | Item | Status |
 |---|---|

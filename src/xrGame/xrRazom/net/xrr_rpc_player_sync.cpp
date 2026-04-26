@@ -5,6 +5,7 @@
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_mirror_apply.h"
 #include "../sync/xrr_mirror_helpers.h"
+#include "../sync/xrr_player_sync.h"  // xrr_player_sync_send_full
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "script_game_object.h"
@@ -97,43 +98,15 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
             return true;
         }
 
-        // Per-mirror logical sample clock with a forward jitter buffer.
-        //
-        // The engine's NET interpolator renders at (Level().timeServer() -
-        // NET_Latency, NET_Latency = 50 ms) and brackets the render pointer
-        // between two samples. Stamping each sample at receive-time means
-        // arrival jitter directly becomes interpolation jitter — visibly
-        // stuttery motion. Instead, advance each new sample's timestamp by
-        // exactly the sender's send period (XRR_PLAYER_SYNC_PERIOD_MS) from
-        // the previous sample, anchored slightly in the future relative to
-        // current receive-time. This:
-        //   1. Spaces samples evenly so linear interp produces constant-velocity
-        //      motion between updates.
-        //   2. Keeps a JITTER_BUFFER_MS-sized window of samples ahead of the
-        //      render pointer so brief network hiccups don't starve the
-        //      interpolator into extrapolation.
-        // Snap-to-target on large drift handles pause/resume and packet bursts.
-        static const u32 JITTER_BUFFER_MS = 60;   // future anchor; ≥ NET_Latency works
-        static const u32 RESYNC_THRESH_MS = 200;  // re-anchor if drift exceeds this
-
-        const u32 local_now = Level().timeServer();
-        const u32 target    = local_now + JITTER_BUFFER_MS;
-
-        u32 local_ts;
-        if (mon->NET.empty())
-        {
-            local_ts = target;
-        }
-        else
-        {
-            const u32 prev = mon->NET.back().dwTimeStamp;
-            local_ts = prev + XRR_PLAYER_SYNC_PERIOD_MS;
-            // Re-anchor if the logical clock has drifted out of the window
-            // around target (paused, dropped run of packets, sender burst).
-            if (local_ts + RESYNC_THRESH_MS < target ||
-                local_ts > target + RESYNC_THRESH_MS)
-                local_ts = target;
-        }
+        // Receive-time NET timestamping. Sample spacing matches actual
+        // arrival spacing, so engine interp speed matches peer's real ground
+        // speed regardless of sender frame-rate variance or network jitter.
+        // Discontinuities (peer-join, post-idle, scripted teleports) get
+        // caught by the temporal/spatial/fresh_proxy logic in apply_net_update.
+        u32 local_ts = Level().timeServer();
+        // Strict-monotonic guard for same-frame packet collisions.
+        if (!mon->NET.empty() && local_ts <= mon->NET.back().dwTimeStamp)
+            local_ts = mon->NET.back().dwTimeStamp + 1;
 
         apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, health, local_ts);
 
@@ -146,6 +119,18 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         // Host relays to other peers (peer-only path doesn't relay).
         if (mgr->is_host())
             mgr->relay_player_state_to_all_except(sender, raw);
+
+        // Peer-side: on first PLAYER_STATE received from host, send our own
+        // full state back reliably. The fact that we received this packet
+        // proves host's mirror for us is registered (host's reliable
+        // send_full fires right after register_player_dummy in spawn_peer_proxy),
+        // so our reply will land on a ready dispatcher. Eliminates the
+        // peer→host TP that was visible until the 2 s heartbeat.
+        if (!mgr->is_host() && !mgr->m_player_sync.sent_initial_full_to_host)
+        {
+            mgr->m_player_sync.sent_initial_full_to_host = true;
+            xrr_player_sync_send_full(mgr, /*to_netid (unused on peer)*/ 0);
+        }
 
         return true;
     }

@@ -5,9 +5,7 @@
 
 class XrrNetManager;
 
-// Sender's PLAYER_STATE cadence. Shared with the receiver so it can advance
-// per-mirror sample timestamps at the same rate the sender produces them —
-// converting jittery arrivals into regularly-spaced interpolation samples.
+// Sender's PLAYER_STATE send-rate cap.
 static const u32 XRR_PLAYER_SYNC_PERIOD_MS = 20;  // 50 Hz
 
 // Local actor's last-broadcast snapshot. Owned by XrrNetManager::m_player_sync so it's
@@ -26,7 +24,7 @@ struct XrrPlayerSyncState
     u8      slot        { 0xFF };
     u8      vtier       { 0 };
     u32     tick_count  { 0 };
-    u32     send_accum_ms { 0 };      // 20 Hz send-rate accumulator (Device.dwTimeDelta sum)
+    u32     send_accum_ms { 0 };      // 50 Hz send-rate accumulator (Device.dwTimeDelta sum)
     bool    baseline_valid{ false };  // first send forces full snapshot
 
     // Equipment-poll baseline (PLAYER_EQUIPPED). Single C++ poller covers all
@@ -38,6 +36,11 @@ struct XrrPlayerSyncState
     xr_string last_visual;
     u8        last_slot { 0xFF };  // 0xFF = uninitialized; first valid poll forces a send
     bool      equipped_baseline_valid { false };
+    // One-shot: peer fires send_full to host once after receiving host's first
+    // PLAYER_STATE. The host's reliable send_full arrives only after host's
+    // mirror for the peer is registered, so this guarantees host's dispatcher
+    // is ready when peer's full state lands. Eliminates peer→host TP at start.
+    bool      sent_initial_full_to_host { false };
 };
 
 // Per-tick send: read local actor state, send PLAYER_STATE delta if changed.

@@ -25,10 +25,10 @@
 
 using namespace MonsterSpace;
 
-// Max entries kept in peer mirror's NET deque. Sized for player sync at 50 Hz
-// with a ~60 ms forward jitter buffer: ~11 samples can accumulate between
-// CCustomMonster::shedule_Update ticks (which prune old entries past the
-// render pointer). 12 leaves headroom without burning memory.
+// Max entries kept in peer mirror's NET deque. Sized for player sync at
+// 50 Hz with the receiver-side speed-derive in CAI_Stalker::UpdateCL using
+// up to 5 samples for its velocity window — 12 leaves headroom for bursts
+// between CCustomMonster::shedule_Update prune ticks.
 static const u32 NET_DEQUE_MAX = 12;
 
 // -----------------------------------------------------------------------------
@@ -37,16 +37,6 @@ static const u32 NET_DEQUE_MAX = 12;
 static EBodyState decode_body_state(u8 flags)
 {
     return (flags & FLAG_CROUCH) ? eBodyStateCrouch : eBodyStateStand;
-}
-
-// -----------------------------------------------------------------------------
-// Helper: Decode movement type from velocity tier
-// -----------------------------------------------------------------------------
-static EMovementType decode_movement_type(u8 vtier)
-{
-    if (vtier == 0) return eMovementTypeStand;
-    if (vtier == 1) return eMovementTypeWalk;
-    return eMovementTypeRun;
 }
 
 // -----------------------------------------------------------------------------
@@ -69,13 +59,72 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
 {
     if ((mask & (AI_POS | AI_YAW | AI_AIM)) && (mask & AI_POS || !mon->NET.empty()))
     {
+        // Build the new sample. Fields not in mask fall back to NET.back()
+        // when available, otherwise to the monster's current live state — the
+        // empty-deque guard matters because some upstream sites historically
+        // cleared NET, and CAI_Stalker::net_Export asserts !NET.empty() so we
+        // can't afford even a transient empty window.
+        const bool has_prev = !mon->NET.empty();
         CCustomMonster::net_update N;
         N.dwTimeStamp   = timestamp_ms;
-        N.p_pos         = (mask & AI_POS)    ? pos          : mon->NET.back().p_pos;
-        N.o_model       = (mask & AI_YAW)    ? body_yaw     : mon->NET.back().o_model;
-        N.o_torso.yaw   = (mask & AI_AIM)    ? torso_yaw    : mon->NET.back().o_torso.yaw;
-        N.o_torso.pitch = (mask & AI_AIM)    ? torso_pitch  : mon->NET.back().o_torso.pitch;
-        N.fHealth       = (mask & AI_HEALTH) ? health       : mon->NET.back().fHealth;
+        N.p_pos         = (mask & AI_POS)    ? pos          : (has_prev ? mon->NET.back().p_pos          : mon->Position());
+        N.o_model       = (mask & AI_YAW)    ? body_yaw     : (has_prev ? mon->NET.back().o_model        : 0.f);
+        N.o_torso.yaw   = (mask & AI_AIM)    ? torso_yaw    : (has_prev ? mon->NET.back().o_torso.yaw    : 0.f);
+        N.o_torso.pitch = (mask & AI_AIM)    ? torso_pitch  : (has_prev ? mon->NET.back().o_torso.pitch  : 0.f);
+        N.fHealth       = (mask & AI_HEALTH) ? health       : (has_prev ? mon->NET.back().fHealth        : mon->GetfHealth());
+
+        // Discontinuity handling — three triggers:
+        //   • fresh-proxy: deque holds only the two engine-seeded entries
+        //     (CCustomMonster::net_Spawn pushes 2 same-position samples).
+        //   • spatial jump: position delta > 1 m vs newest deque sample
+        //     (scripted teleport, vehicle exit, level transition).
+        //   • temporal jump: timestamp gap > 200 ms (peer was idle, no
+        //     packets, then started moving).
+        //
+        // Spatial jumps SNAP (overwrite positions) so the proxy doesn't
+        // visibly slide across meters. fresh-proxy and temporal jumps
+        // COMPRESS timestamps so the engine bracket lerps smoothly from
+        // the previously-rendered position to the new one over the compress
+        // window. Crucially: never empty NET — CAI_Stalker::net_Export runs
+        // on the autosave thread and asserts !empty(), so any transient
+        // empty window is a crash race.
+        static const float TELEPORT_THRESH_M    = 1.f;
+        static const u32   TIME_GAP_THRESH_MS   = 200;
+        // Match the engine's render-side lag = NET_Latency (50 ms) so the
+        // oldest compressed entry sits at the current render pointer; bracket
+        // selection succeeds at packet receipt and slide starts immediately.
+        static const u32   COMPRESS_WINDOW_MS   = 110;
+        const bool fresh_proxy = mon->NET.size() == 2
+            && mon->NET[0].p_pos.distance_to(mon->NET[1].p_pos) < 0.001f;
+        const bool spatial_jump = has_prev && (mask & AI_POS)
+            && pos.distance_to(mon->NET.back().p_pos) > TELEPORT_THRESH_M;
+        const bool temporal_jump = has_prev
+            && timestamp_ms > mon->NET.back().dwTimeStamp + TIME_GAP_THRESH_MS;
+        if (spatial_jump)
+        {
+            // Genuine teleport (scripted, vehicle, large position jump).
+            // Overwrite all positions to N's so lerp endpoints are equal
+            // and the proxy snaps immediately — sliding several meters
+            // across the compress window would look unnatural.
+            for (auto& entry : mon->NET)
+            {
+                const u32 ts_keep = entry.dwTimeStamp;
+                entry = N;
+                entry.dwTimeStamp = ts_keep;
+            }
+        }
+        else if (fresh_proxy || temporal_jump)
+        {
+            // Compress timestamps into a short window before the new sample
+            // so the engine lerps from previously-rendered position to the
+            // new packet's position smoothly. Positions are kept; only ts
+            // is rewritten (1-ms apart, monotonic).
+            const u32 base_ts = (timestamp_ms > COMPRESS_WINDOW_MS)
+                ? timestamp_ms - COMPRESS_WINDOW_MS : 0;
+            const size_t n = mon->NET.size();
+            for (size_t i = 0; i < n; ++i)
+                mon->NET[i].dwTimeStamp = base_ts + static_cast<u32>(i);
+        }
 
         if (!mon->NET.empty() && static_cast<u32>(mon->NET.size()) >= NET_DEQUE_MAX)
             mon->NET.pop_front();
@@ -165,26 +214,21 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
 // -----------------------------------------------------------------------------
 void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id, u32 host_id)
 {
-    // Decode and apply body/movement/mental state. Skip set_* when the value
-    // hasn't actually changed since the last applied packet — re-issuing the
-    // same posture/movement command can cause the stalker animation selector
-    // to re-pick and restart the cycle, breaking transitions visually.
+    // Decode body/mental from flags; skip set_* when unchanged so we don't
+    // re-trigger the animation selector. movement_type is NOT applied here —
+    // it's owned by the receiver-side speed-derive in CAI_Stalker::UpdateCL
+    // which classifies from a NET-deque velocity window so animation cadence
+    // tracks body ground speed exactly. The vtier byte stays on the wire for
+    // AI broadcast compatibility but is ignored for player proxies.
     EBodyState body = decode_body_state(flags);
-    EMovementType mtype = decode_movement_type(vtier);
     EMentalState mental = decode_mental_state(flags);
+    (void)vtier;
 
     auto body_it = mgr->m_mirror_last_body_state.find(client_id);
     if (body_it == mgr->m_mirror_last_body_state.end() || body_it->second != static_cast<u8>(body))
     {
         st->movement().set_body_state(body);
         mgr->m_mirror_last_body_state[client_id] = static_cast<u8>(body);
-    }
-
-    auto mt_it = mgr->m_mirror_last_movement_type.find(client_id);
-    if (mt_it == mgr->m_mirror_last_movement_type.end() || mt_it->second != static_cast<u8>(mtype))
-    {
-        st->movement().set_movement_type(mtype);
-        mgr->m_mirror_last_movement_type[client_id] = static_cast<u8>(mtype);
     }
 
     // Guard Free+Crouch (invalid combination)

@@ -8,6 +8,7 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 #include "Actor.h"
+#include "actor_defs.h"
 #include "CharacterPhysicsSupport.h"
 #include "PHMovementControl.h"
 #include "Inventory.h"
@@ -25,48 +26,46 @@
 // window — denser sample spacing makes the linear interpolation between
 // adjacent samples visibly smoother.
 static const u32  SEND_PERIOD_MS  = XRR_PLAYER_SYNC_PERIOD_MS;
-static const u32  HEARTBEAT_TICKS = 100;   // ~2 s at 50 Hz
+// Heartbeat interval: every 25 ticks (~500 ms at 50 Hz). Bandwidth is trivial
+// (full state ≈ 60 B × 2 Hz ≈ 120 B/s) and bounds host's worst-case stale view
+// of an idle peer to 500 ms — when peer first moves, host has had a recent
+// position to lerp from instead of one up to 2 s old.
+static const u32  HEARTBEAT_TICKS = 25;
 static const float POS_THRESH     = 0.05f; // 5 cm
 static const float YAW_THRESH     = 0.035f; // ~2 deg in radians
 static const float HEALTH_THRESH  = 1.0f;
 static const float RADIATION_THRESH = 0.05f;
 
-// velocity tier thresholds (m/s) — same as NPC sync
-static const float VEL_WALK   = 0.5f;
-static const float VEL_RUN    = 2.5f;
-static const float VEL_SPRINT = 4.5f;
-// Hysteresis deadband around tier boundaries: a player oscillating around
-// e.g. 2.5 m/s stays in their current tier instead of flapping between walk
-// and run, which would otherwise produce a fresh AI_FLAGS packet (and a
-// movement-type re-set on the receiver) every few frames.
-static const float VEL_HYSTERESIS = 0.2f;
+// VEL_WALK is also used as the body-yaw selection threshold (below this
+// the actor is treated as stationary and body_yaw falls back to facing).
+static const float VEL_WALK = 0.5f;
 
 // State baseline lives on XrrNetManager::m_player_sync so end_session / level reload
 // reset it cleanly. See xrr_player_sync.h for the struct definition.
 
-// ── Helper: derive velocity tier from actor movement (with hysteresis) ────────
+// ── Helper: derive vtier from actor input intent ────────────────────────────
+// vtier on the wire is informational for player proxies — receivers derive
+// movement_type locally from a NET-deque velocity window in CAI_Stalker::
+// UpdateCL so animation cadence tracks body ground speed exactly. Sender
+// still ships intent so AI broadcast / wire format stays consistent and
+// future receivers (HUD indicators, etc.) have access to player intent.
+//
+// Anomaly's mstate semantics: mcAccel toggled by AF_WALK_TOGGLE — vanilla
+// has it CLEAR for run, SET for walk. isActorAccelerated() resolves the
+// inversion + handles aim/lookout overrides.
 
-static u8 derive_player_vtier(CActor* actor, u8 prior)
+extern bool isActorAccelerated(u32 mstate, bool ZoomMode);
+
+static u8 derive_player_vtier_from_intent(CActor* actor)
 {
-    if (!actor->character_physics_support() || !actor->character_physics_support()->movement())
-        return 0;
-
-    float v = actor->character_physics_support()->movement()->GetVelocityActual();
-
-    // Walk up/down from `prior` only when the velocity has actually crossed the
-    // boundary by more than the deadband. Loop allows multi-tier jumps when v
-    // moves far enough in one tick (e.g. sudden spawn/teleport).
-    static const float UP[3]   = { VEL_WALK   + VEL_HYSTERESIS,
-                                   VEL_RUN    + VEL_HYSTERESIS,
-                                   VEL_SPRINT + VEL_HYSTERESIS };
-    static const float DOWN[3] = { VEL_WALK   - VEL_HYSTERESIS,
-                                   VEL_RUN    - VEL_HYSTERESIS,
-                                   VEL_SPRINT - VEL_HYSTERESIS };
-
-    u8 t = (prior > 3) ? 0 : prior;
-    while (t < 3 && v >= UP[t])   ++t;
-    while (t > 0 && v <  DOWN[t - 1]) --t;
-    return t;
+    const u32 mstate = actor->MovingState();
+    if (!(mstate & mcAnyMove))
+        return 0;  // no key held → Stand
+    if (mstate & mcSprint)
+        return 3;  // Sprint
+    if (isActorAccelerated(mstate, actor->IsZoomAimingMode()))
+        return 2;  // Run (no walk modifier, no aim)
+    return 1;      // Walk (modifier active or aiming)
 }
 
 // ── Helper: derive body yaw from movement vector when moving, facing otherwise ─
@@ -129,14 +128,15 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     if (!mgr) return;
     if (!mgr->is_session_active()) return;
     if (!mgr->is_host() && !mgr->get_client()->is_connected()) return;
+    // Tick may fire from main_menu:Update after the level is torn down but
+    // before is_session_active() flips on quit/disconnect. Level() would
+    // dereference a null g_pGameLevel.
+    if (!g_pGameLevel) return;
 
     auto& st = mgr->m_player_sync;
 
-    // 20 Hz send-rate cap. Frame-rate driven calls would otherwise feed the
-    // receiver's NET interpolator at variable cadence; even spacing matters
-    // more than minimum latency for visible smoothness. First send (baseline
-    // not yet valid) bypasses the cap so a fresh-spawned actor pushes its
-    // initial snapshot immediately.
+    // 50 Hz send-rate cap (SEND_PERIOD_MS). First send bypasses the cap so a
+    // fresh-spawned actor pushes its initial snapshot immediately.
     st.send_accum_ms += Device.dwTimeDelta;
     if (st.baseline_valid && st.send_accum_ms < SEND_PERIOD_MS) return;
     if (st.send_accum_ms >= SEND_PERIOD_MS)
@@ -160,7 +160,11 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     float radiation = actor->g_Radiation();
     u8 flags = derive_player_flags(actor);
     u8 slot = static_cast<u8>(actor->inventory().GetActiveSlot());
-    u8 vtier = derive_player_vtier(actor, st.vtier);
+    // Receiver derives movement_type from NET deque velocity (see
+    // CAI_Stalker::UpdateCL speed-derive). Sender ships intent-based vtier
+    // for AI-broadcast wire compatibility and diagnostics; receiver ignores
+    // it for player proxies.
+    u8 vtier = derive_player_vtier_from_intent(actor);
 
     // Compute delta mask
     st.tick_count++;
@@ -174,7 +178,14 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     }
     else
     {
-        if (pos.distance_to(st.pos) > POS_THRESH)
+        // While the actor is in motion (vtier > 0), ship AI_POS every tick
+        // regardless of delta. The 5 cm POS_THRESH alone gates packets to
+        // ~20 Hz at walking speed (1 m/s × 20 ms = 20 mm < 50 mm), so the
+        // receiver's NET deque only refills every 2-3 ticks and the linear
+        // interpolation between widely-spaced samples shows as visible
+        // stutter. Idle still uses the threshold so a stationary actor
+        // doesn't burn bandwidth on micro-jitter.
+        if (vtier > 0 || pos.distance_to(st.pos) > POS_THRESH)
             mask |= AI_POS;
         // Pair AI_YAW/AI_AIM with AI_POS for interpolation
         if (mask & AI_POS)
@@ -270,7 +281,9 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     float radiation = actor->g_Radiation();
     u8 flags = derive_player_flags(actor);
     u8 slot = static_cast<u8>(actor->inventory().GetActiveSlot());
-    u8 vtier = derive_player_vtier(actor, mgr->m_player_sync.vtier);
+    // send_full ships at session-join; no time history yet, so use last known
+    // vtier verbatim (typically 0 = Stand for a just-joined peer).
+    u8 vtier = mgr->m_player_sync.vtier;
 
     u16 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION;
 
@@ -290,30 +303,39 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     w.w_u8(vtier);
     w.w_f32(radiation);
 
-    // Find peer connection
-    HSteamNetConnection conn = k_HSteamNetConnection_Invalid;
-    for (const auto& peer : mgr->get_player_manager()->peers())
+    if (mgr->is_host())
     {
-        if (peer.netid == to_netid)
+        // Host → specific peer.
+        HSteamNetConnection conn = k_HSteamNetConnection_Invalid;
+        for (const auto& peer : mgr->get_player_manager()->peers())
         {
-            conn = peer.conn;
-            break;
+            if (peer.netid == to_netid)
+            {
+                conn = peer.conn;
+                break;
+            }
+        }
+
+        if (conn != k_HSteamNetConnection_Invalid)
+        {
+            xr_vector<u8> pkt;
+            pkt.push_back(static_cast<u8>(XrrMsgType::PLAYER_STATE));
+            pkt.insert(pkt.end(), w.buf.begin(), w.buf.end());
+
+            SteamNetworkingSockets()->SendMessageToConnection(
+                conn,
+                pkt.data(), pkt.size(),
+                k_nSteamNetworkingSend_Reliable,
+                nullptr);
+
+            Msg("[xrRazom][player-sync] send_full to peer=%llu", to_netid);
         }
     }
-
-    if (conn != k_HSteamNetConnection_Invalid)
+    else
     {
-        xr_vector<u8> pkt;
-        pkt.push_back(static_cast<u8>(XrrMsgType::PLAYER_STATE));
-        pkt.insert(pkt.end(), w.buf.begin(), w.buf.end());
-
-        SteamNetworkingSockets()->SendMessageToConnection(
-            conn,
-            pkt.data(), pkt.size(),
-            k_nSteamNetworkingSend_Reliable,
-            nullptr);
-
-        Msg("[xrRazom][player-sync] send_full to peer=%llu", to_netid);
+        // Peer → host. to_netid is unused; we always send to the one host.
+        mgr->send_to_host_reliable(XrrMsgType::PLAYER_STATE, w.buf);
+        Msg("[xrRazom][player-sync] send_full to host (reliable)");
     }
 }
 
