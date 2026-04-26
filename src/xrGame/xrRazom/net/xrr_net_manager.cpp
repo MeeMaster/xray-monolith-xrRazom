@@ -7,6 +7,7 @@
 #include "../sync/xrr_player_sync.h"
 #include "../sync/xrr_player_lean.h"
 #include "Level.h"
+#include "CustomMonster.h"  // smart_cast + invulnerable() for set_friendly_fire apply
 #include "ai_space.h"
 #include "script_engine.h"
 #include "../core/xrr_buf.h"
@@ -174,7 +175,28 @@ void XrrNetManager::set_game_loaded(bool loaded)
     }
 }
 void XrrNetManager::set_max_players(int n)            { m_max_players = n; }
-void XrrNetManager::set_friendly_fire(bool)           {}
+void XrrNetManager::set_friendly_fire(bool enabled)
+{
+    if (m_friendly_fire == enabled) return;
+    m_friendly_fire = enabled;
+    Msg("[xrRazom] friendly_fire = %s", enabled ? "on" : "off");
+
+    // Apply to currently-spawned player dummies. invulnerable() is the only knob;
+    // FF on makes dummies vulnerable, FF off restores invulnerability. Setter's
+    // own guard already ignores false-writes when FF is off, so we set explicitly
+    // to override regardless of cached state.
+    if (!g_pGameLevel) return;
+    CObjectList& list = Level().Objects;
+    const u32    n    = list.o_count();
+    for (u32 i = 0; i < n; ++i)
+    {
+        CObject* o = list.o_get_by_iterator(i);
+        if (!o) continue;
+        if (!is_player_dummy_local(o->ID())) continue;
+        if (auto* mon = smart_cast<CCustomMonster*>(o))
+            mon->invulnerable(!enabled);
+    }
+}
 void XrrNetManager::set_section_mismatch_check(bool)  {}
 void XrrNetManager::set_transfer_to_another_lvl(bool) {}
 void XrrNetManager::set_draw_network_stats(bool)      {}
@@ -352,6 +374,7 @@ bool XrrNetManager::has_pending_join() const
 void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 client_id)
 {
     m_player_dummy_host_ids.insert(host_id);
+    m_player_dummy_client_ids.insert(client_id);
     m_netid_to_dummy_host_id[peer_netid]   = host_id;
     m_netid_to_dummy_client_id[peer_netid] = client_id;
     // Mirror infrastructure reuse: makes xrr_is_mirror_npc() return true so AI brain is suppressed,
@@ -383,6 +406,7 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
     if (it_client != m_netid_to_dummy_client_id.end())
     {
         u16 client_id = it_client->second;
+        m_player_dummy_client_ids.erase(client_id);
         // Clean up edge-detection cache and any tracked mirror weapon so a
         // peer rejoining with the same client_id doesn't inherit stale state.
         m_mirror_last_flags.erase(client_id);
@@ -397,6 +421,11 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
 bool XrrNetManager::is_player_dummy(u32 host_id) const
 {
     return m_player_dummy_host_ids.count(host_id) > 0;
+}
+
+bool XrrNetManager::is_player_dummy_local(u16 local_id) const
+{
+    return m_player_dummy_client_ids.count(local_id) > 0;
 }
 
 u16 XrrNetManager::player_dummy_client_id(u64 peer_netid) const

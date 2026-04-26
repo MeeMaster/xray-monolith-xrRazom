@@ -840,6 +840,15 @@ BOOL CCustomMonster::net_Spawn(CSE_Abstract* DC)
 
 	m_moving_object = xr_new<moving_object>(this);
 
+	// xrRazom: player-dummy proxies are driven by PLAYER_STATE health and stay
+	// invulnerable to peer-local damage. Friendly-fire MCM toggle bypasses this
+	// — when FF is on, dummies are vulnerable to local bullets/anomalies/etc.
+	// (real PvP damage propagation to host is TBD). NPC mirrors are not marked
+	// invulnerable here; they get flinch/bleed visually and the AI broadcast
+	// re-asserts authoritative health every ~50 ms.
+	if (xrr_is_player_dummy(ID()) && !xrr_friendly_fire())
+		invulnerable(true);
+
 	return TRUE;
 }
 

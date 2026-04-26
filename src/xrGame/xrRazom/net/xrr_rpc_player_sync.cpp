@@ -106,6 +106,12 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
             return true;
         }
 
+        // Reassert invulnerable for player dummies so the spawn race window
+        // doesn't leak (net_Spawn already does this; redundant retry covers the
+        // PLAYER_STATE-arrives-before-net_Spawn ordering). Skipped when FF is on.
+        if (!mgr->friendly_fire())
+            mon->invulnerable(true);
+
         // Receive-time NET timestamping. Sample spacing matches actual
         // arrival spacing, so engine interp speed matches peer's real ground
         // speed regardless of sender frame-rate variance or network jitter.

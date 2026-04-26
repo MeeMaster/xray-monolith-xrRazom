@@ -13,6 +13,17 @@ void xrr_on_actor_info_portion(const char* info_id);
 // and must not be repurposed for xrRazom mirror detection.
 bool xrr_is_mirror_npc(u16 id);
 
+// Returns true when the given local entity id is a player-dummy proxy (the
+// remote player's avatar). Subset of xrr_is_mirror_npc — use this when behavior
+// must apply only to remote-player avatars, not generic NPC mirrors.
+bool xrr_is_player_dummy(u16 id);
+
+// Returns true when the friendly-fire / PvP MCM toggle is on. When true, player
+// dummies are NOT marked invulnerable to peer-local damage — peer's bullets and
+// other local hit sources land on the proxy normally. Real damage propagation
+// to the remote actor is TBD.
+bool xrr_friendly_fire();
+
 
 // Called from CMissile::activate_physic_shell when an NPC throws a grenade.
 // Reads throw_target() from the CAI_Stalker to send intended throw destination, not physics result.

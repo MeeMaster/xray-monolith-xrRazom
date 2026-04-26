@@ -85,6 +85,18 @@ bool xrr_is_mirror_npc(u16 id)
     return mgr && mgr->is_mirror_client(id);
 }
 
+bool xrr_is_player_dummy(u16 id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    return mgr && mgr->is_player_dummy_local(id);
+}
+
+bool xrr_friendly_fire()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    return mgr && mgr->friendly_fire();
+}
+
 u16 XrrNetManager::mirror_client_id(u32 host_id) const
 {
     auto it = m_mirror_map.find(host_id);
@@ -425,11 +437,19 @@ void XrrNetManager::drain_pending_mirror_spawns()
                     visual->set_visual(entry.visual.c_str());
             }
 
-            // Set character name if provided
+            // Set character name if provided. Both fields must be written:
+            // CInventoryOwner::load (called during net_Spawn) reassigns
+            // m_game_name = TranslateName(m_character_name_str.c_str()), which
+            // clobbers a m_character_name-only assignment with TranslateName("").
+            // Match spawn_peer_proxy's pattern: raw key in *_str, translated in
+            // the display field.
             if (!entry.char_name.empty())
             {
                 if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
-                    trader->m_character_name = entry.char_name;
+                {
+                    trader->m_character_name_str = entry.char_name;
+                    trader->m_character_name     = TranslateName(entry.char_name.c_str());
+                }
             }
 
             u16 client_id = static_cast<u16>(se->ID);
@@ -577,6 +597,14 @@ void XrrNetManager::drain_pending_mirror_setups()
                 // 254 is the player-dummy sentinel; skip it (not a valid anim state).
                 if (entry.planner_state != u8(-1) && entry.planner_state != 254)
                     st->animation().set_mirror_planner_state(static_cast<u32>(entry.planner_state));
+
+                // Player dummies are driven by PLAYER_STATE health from the sender;
+                // they must not take peer-local damage (host godmode wouldn't apply
+                // here, NPCs/anomalies could otherwise kill the proxy). Set early so
+                // the proxy is shielded before the first PLAYER_STATE arrives.
+                // The PLAYER_STATE handler also re-asserts this idempotently.
+                if (entry.planner_state == 254 && !xrr_friendly_fire())
+                    st->invulnerable(true);
             }
 
             Msg("[xrRazom][Client] MirrorSetup done: client=%u", entry.client_id);

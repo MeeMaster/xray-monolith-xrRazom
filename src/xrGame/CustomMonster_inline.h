@@ -1,5 +1,7 @@
 #pragma once
 
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrr_is_mirror_npc
+
 IC bool CCustomMonster::angle_lerp_bounds(float& a, float b, float c, float d)
 {
 	if (c * d >= angle_difference(a, b))
@@ -96,6 +98,16 @@ IC void CCustomMonster::critical_wounded_state_stop()
 
 IC void CCustomMonster::invulnerable(const bool& invulnerable)
 {
+	// xrRazom: player-dummy proxies stay invulnerable while friendly-fire is
+	// off. stalker_generic.update_invulnerability runs from the smart-terrain
+	// logic loop and resets invulnerable=false every tick because the proxy's
+	// logic INI has no "invulnerable" key — ignore those false-writes so the
+	// flag stays sticky. With FF on, dummies are intentionally vulnerable to
+	// peer-local damage (real PvP damage propagation to host is TBD).
+	// NPC mirrors are not guarded here — peer-local hits drop their health for
+	// visual feedback, and AI broadcast re-asserts host's authoritative health.
+	if (!invulnerable && xrr_is_player_dummy(ID()) && !xrr_friendly_fire())
+		return;
 	m_invulnerable = invulnerable;
 }
 

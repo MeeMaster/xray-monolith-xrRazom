@@ -213,6 +213,15 @@ void CEntityAlive::shedule_Update(u32 dt)
 {
 	inherited::shedule_Update(dt);
 
+	// Mirrors (NPC mirrors + player dummies) are wire-driven. Running condition
+	// decay locally drains health independently of the authoritative source —
+	// radiation/bleeding/hunger/anomaly status push health to 0, then the
+	// KillEntity branch below fires even though the host actor is full-HP. The
+	// invulnerable() guard in CCustomMonster::Hit only blocks Hit-driven damage;
+	// it does not stop UpdateCondition.
+	if (xrr_is_mirror_npc(ID()))
+		return;
+
 	//condition update with the game time pass
 	conditions().UpdateConditionTime();
 	conditions().UpdateCondition();

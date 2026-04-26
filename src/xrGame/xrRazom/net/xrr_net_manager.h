@@ -41,6 +41,7 @@ public:
     void set_game_loaded(bool loaded);
     void set_max_players(int n);
     void set_friendly_fire(bool enabled);
+    bool friendly_fire() const { return m_friendly_fire; }
     void set_section_mismatch_check(bool enabled);
     void set_transfer_to_another_lvl(bool enabled);
     void set_draw_network_stats(bool enabled);
@@ -163,6 +164,10 @@ public:
     void    register_player_dummy(u64 peer_netid, u32 host_id, u16 client_id);
     void    release_player_dummy(u64 peer_netid);
     bool    is_player_dummy(u32 host_id) const;
+    // Local-id variant: true when the LOCAL CObject id refers to a player-dummy
+    // mirror. Symmetric across host (client_id == host_id) and peer (client_id
+    // assigned locally, distinct from host_id).
+    bool    is_player_dummy_local(u16 local_id) const;
     u16     player_dummy_client_id(u64 peer_netid) const;
     u32     player_dummy_host_id(u64 peer_netid) const;
 
@@ -210,6 +215,7 @@ private:
     bool                m_is_lan{ false };
     int                 m_max_players{ 4 };
     bool                m_game_loaded{ false };
+    bool                m_friendly_fire{ false };  // PvP toggle, MCM-driven
     u64                 m_lan_id{ 0 };   // random per-instance ID — unique per process, used as peer identity
     xr_string           m_nickname;      // cached at construction — safe to read from poll thread
     XrrPlayerManager    m_players;
@@ -267,6 +273,9 @@ private:
 
     // Player dummy tracking (host side: host_id set; peer side: client_id map)
     std::unordered_set<u32>               m_player_dummy_host_ids;
+    // Mirrors host_ids by their local client_id so is_player_dummy_local can
+    // resolve "is this CObject a player dummy" symmetrically on both sides.
+    std::unordered_set<u16>               m_player_dummy_client_ids;
     std::unordered_map<u64, u32>          m_netid_to_dummy_host_id;
     std::unordered_map<u64, u16>          m_netid_to_dummy_client_id;
 

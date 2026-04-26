@@ -542,13 +542,10 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
             if (PIItem item = a->inventory().ActiveItem())
                 weapon_sec = item->object().cNameSect().c_str();
 
-            pcstr char_name = "";
-            if (const CALifeSimulator* alife = ai().get_alife())
-            {
-                CSE_Abstract* se = alife->objects().object(a->ID(), true);
-                if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
-                    char_name = trader->m_character_name.c_str();
-            }
+            // Use the host's own nickname rather than the actor CSE's
+            // m_character_name — the latter is the actor section's default
+            // ("Marked One" etc.), not the player's chosen handle.
+            pcstr char_name = get_nickname();
 
             add_online_entity(peer_netid, a->ID(), PROXY_SECTION,
                               pos.x, pos.y, pos.z, gvid, lvid, /*alive=*/1,
