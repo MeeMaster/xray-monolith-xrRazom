@@ -13,6 +13,7 @@
 #include "PHMovementControl.h"
 #include "Inventory.h"
 #include "Weapon.h"
+#include "Missile.h"
 #include "Level.h"
 #include "xr_level_controller.h"
 #include "../xrEngine/CameraBase.h"
@@ -111,9 +112,20 @@ static u8 derive_player_flags(CActor* actor)
         else
             flags |= FLAG_MENTAL_LO;         // weapon in hand → Danger (ready pose)
     }
+    else if (CMissile* m = smart_cast<CMissile*>(active))
+    {
+        // Grenade in hand. Repurpose FLAG_RELOAD as "charging" (eReady) —
+        // the proxy's apply_firing_state mirrors it through OnStateSwitch.
+        // Plain CWeapon::eReload doesn't apply to missiles, so this bit is
+        // otherwise unused here. Only flag the held charge state; instant-
+        // throw transitions are too brief and would race PLAYER_GRENADE_THROW.
+        if (m->GetState() == CMissile::eReady)
+            flags |= FLAG_RELOAD;
+        flags |= FLAG_MENTAL_LO;
+    }
     else if (active)
     {
-        // Non-weapon item in hand (grenade, knife, etc.) — ready pose, no fire/reload.
+        // Other non-weapon item in hand (knife, detector, etc.) — ready pose.
         flags |= FLAG_MENTAL_LO;
     }
     // else: nothing in hand → Free mental state (default, bits stay 00)

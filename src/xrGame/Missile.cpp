@@ -178,6 +178,17 @@ void CMissile::spawn_fake_missile()
 {
 	if (OnClient()) return;
 
+	// xrRazom: peer player proxies are mirror NPCs. The proxy's slot-3 grenade
+	// goes through the missile state machine purely to drive the stalker torso
+	// throw animation — we already spawned the world grenade from
+	// PLAYER_GRENADE_THROW. Without this guard, OnAnimationEnd(eThrowStart)
+	// (only fired when the windup completes — i.e. long RMB charge holds)
+	// would create a fake missile child of the held grenade, and the alife
+	// cleanup at the end of the throw cycle would pull the proxy's slot-3
+	// entry along with it, breaking subsequent throws.
+	if (H_Parent() && xrr_is_mirror_npc(H_Parent()->ID()))
+		return;
+
 	if (!getDestroy())
 	{
 		CSE_Abstract* object = Level().spawn_item(
@@ -550,6 +561,14 @@ void CMissile::OnMotionMark(u32 state, const motion_marks& M)
 
 void CMissile::Throw()
 {
+	// xrRazom: peer player proxies are mirror NPCs. They run through eThrow only
+	// to drive the stalker torso throw animation — the actual grenade was already
+	// spawned by the receiver via PLAYER_GRENADE_THROW. Skip launch entirely so
+	// no fake missile is spawned, no GE_OWNERSHIP_REJECT fires, no second grenade
+	// flies. The animation pipeline still advances through OnAnimationEnd.
+	if (H_Parent() && xrr_is_mirror_npc(H_Parent()->ID()))
+		return;
+
 #ifndef MASTER_GOLD
 	Msg("throw [%d]", Device.dwFrame);
 #endif // #ifndef MASTER_GOLD

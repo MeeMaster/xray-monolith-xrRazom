@@ -12,8 +12,13 @@
 
 ### What was built
 
-`XrrMsgType::GRENADE_THROW = 0x21` reliable message, host → all peers. Grenade arcs and detonates
-correctly on the peer. Fully C++-side — no Lua involved.
+`XrrMsgType::GRENADE_THROW = 0x21` reliable message, host → all peers — for **NPC** throws.
+Grenade arcs and detonates correctly on the peer. Fully C++-side — no Lua involved.
+
+A second message `XrrMsgType::PLAYER_GRENADE_THROW = 0x24` (peer → host → all peers, reliable)
+covers **actor (player)** throws end-to-end: arc + detonation on remote sides, and proxy stalker
+plays the throw torso animation. Charged-throw windup syncs through the existing PLAYER_STATE
+flags byte (FLAG_RELOAD repurposed for `CMissile::eReady`). See "Part 1b" below.
 
 ### Wire format (as shipped)
 
@@ -57,6 +62,98 @@ shell first. See `Missile.cpp:peer_activate_throw`.
 `shedule_Update` is never called and the fuse never checks. Without `set_destroy_time()`,
 `m_dwDestroyTime` stays at `0xffffffff` (never expires). Both mirror `CGrenade::Throw()` lines
 196+201.
+
+---
+
+## Part 1b — Player (actor) grenade throw sync ✅ SHIPPED 2026-04-26
+
+Mirrors actor grenade throws to the player dummy on every other side (peer → host → all peers).
+Grenade arc, detonation, and proxy stalker throw torso animation (instant + charged) all work.
+
+### Wire format — `PLAYER_GRENADE_THROW = 0x24`
+
+| Field | Type | Notes |
+|-------|------|-------|
+| sender_netid | u64 | identifies the player dummy via `player_dummy_host_id` / `player_dummy_client_id` (same scheme as PLAYER_STATE) |
+| grenade_section | str | e.g. `"grenade_f1"` |
+| ox, oy, oz | f32 × 3 | throw origin = `m_throw_matrix.c` |
+| vx, vy, vz | f32 × 3 | throw velocity = `m_throw_direction.normalized() × m_fake_missile->m_fThrowForce + parent_character_velocity` (matches `activate_physic_shell` exactly) |
+
+Reliability: **reliable** on both legs. Hook point is `CMissile::Throw()` actor branch — same
+function as the NPC hook, but switching on `smart_cast<CActor*>(H_Parent())`.
+
+### Charged-throw windup sync — repurposed flag bit
+
+Player avatars don't have a missile-state byte on the wire. Instead, when the local actor's
+active item is a CMissile in `eReady` state (charge held), `derive_player_flags` sets
+`FLAG_RELOAD` (otherwise unused for missiles since `CWeapon::eReload` doesn't apply). Receiver's
+`apply_firing_state` branches on active-item type:
+
+- Rising edge + missile active → `OnStateSwitch(eThrowStart)` → proxy plays windup, settles in `eReady`
+- Falling edge → `OnStateSwitch(eIdle)` → return to idle (canceled charge)
+
+Only `eReady` is flagged; instant-throw transitions (`eIdle → eThrowStart → eThrow`) flicker too
+briefly to bother and would race the `PLAYER_GRENADE_THROW` `eThrow` override.
+
+### Why we bypass `SwitchState` and force `make_inactual`
+
+Three engine quirks make naive state transitions unreliable on a stalker-held missile:
+
+1. **`SwitchState` is async + gated.** `CHudItem::SwitchState` queues a `GE_WPN_STATE_CHANGE`
+   event and only fires it when `Local() && !getDestroy()`. Both intermittently leave the proxy
+   missile stuck mid-animation across sequential throws. We call `OnStateSwitch(newState, oldState)`
+   directly for an immediate, unconditional state change.
+
+2. **`OnAnimationEnd` doesn't fire on the proxy** because `player_hud::motion_length` returns 0
+   when the missile has no HUD model attached. `m_bStopAtEndAnimIsRunning` stays false in
+   `CHudItem::UpdateCL`, so the state machine never advances `eThrow → eThrowEnd → eShowing →
+   eIdle`. We pre-step through `OnStateSwitch(eIdle, current)` before the next state to guarantee
+   a real state delta.
+
+3. **Stalker grenade torso animations carry `esmStopAtEnd`.** The blend stays at the final frame
+   and the play callback never fires — `CStalkerAnimationPair::on_animation_end` doesn't run, so
+   `m_actual` stays `true`. Subsequent `play_torso → animation(motion)` for the same MotionID
+   short-circuits in `play()` with `if (actual()) return;` — no replay. We force
+   `st->animation().torso().make_inactual()` after every state transition so the next
+   `play_torso` actually issues the `PlayCycle`.
+
+### `spawn_fake_missile` mirror guard — the long-RMB-charge bug
+
+`CMissile::spawn_fake_missile` is called from `OnAnimationEnd(eThrowStart)` — *only* when the
+windup animation actually completes (long RMB hold scenario). On host-side throws, this is the
+correct hand-off: a fake CMissile is spawned with `parent = held_missile_id`, and at the moment
+of release `Throw()` sends `GE_OWNERSHIP_REJECT` to detach it as the flying grenade.
+
+On the proxy this is wrong twice over:
+
+- We already spawned the visible flying grenade ourselves via `PLAYER_GRENADE_THROW`
+- The fake-missile alife child + the cleanup at the end of the throw cycle pulled the proxy's
+  slot-3 entry along with it, breaking subsequent throws (slot 3 emptied, `ActiveItem()` null)
+
+Fix: early-return in `spawn_fake_missile` when `H_Parent()` is a mirror NPC. Same guard pattern
+already used in `CMissile::Throw()`.
+
+### Files changed (player throw sync)
+
+- `src/xrGame/xrRazom/net/xrr_net_rpc.h` — `PLAYER_GRENADE_THROW = 0x24`
+- `src/xrGame/xrRazom/net/xrr_net_manager.h` — `send_player_grenade_throw()` declaration
+- `src/xrGame/xrRazom/core/xrr_engine_bridge.h` — `xrr_send_player_grenade_throw()` declaration (primitive params, no Fvector forward-decl)
+- `src/xrGame/xrRazom/sync/xrr_mirror_send.cpp` — writer + bridge function
+- `src/xrGame/xrRazom/net/xrr_rpc_player_sync.cpp` — handler: queue PendingPeerGrenade, drive proxy CMissile through `eIdle → eThrow`, `make_inactual`
+- `src/xrGame/xrRazom/sync/xrr_player_sync.cpp` — `derive_player_flags` CMissile branch (FLAG_RELOAD on eReady)
+- `src/xrGame/xrRazom/sync/xrr_mirror_apply.cpp` — `apply_firing_state` CMissile branch for FLAG_RELOAD edges
+- `src/xrGame/Missile.cpp` — actor branch in `Throw()`; mirror guards in `Throw()` and `spawn_fake_missile`
+
+### Diagnostic gotchas (kept for future reference)
+
+- `inventory().ActiveItem()` returning null after a few throws was the symptom of the
+  `spawn_fake_missile` issue — the alife cleanup was destroying the proxy's slot-3 grenade. Once
+  the guard was added, no recovery code is needed.
+- The stalker animation manager calls `fill_object_info()` to populate `m_missile` from
+  `inventory().ActiveItem()`. If `ActiveItem()` isn't a CMissile, `m_missile` is null and
+  `assign_torso_animation` falls through to `weapon_animation` or `unknown_object_animation`. The
+  proxy needs a real CMissile in slot 3 (provided by the existing `ensure_mirror_weapon` path
+  triggered by PLAYER_EQUIPPED) for any of this to work.
 
 ---
 

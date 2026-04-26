@@ -10,6 +10,10 @@
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
+#include "stalker_animation_manager.h"
+#include "stalker_animation_pair.h"
+#include "Missile.h"
+#include "Inventory.h"
 #include "script_game_object.h"
 #include <steam/isteamnetworkingsockets.h>
 
@@ -260,6 +264,59 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         e.entity_id   = 0;
         e.deadline_ms = 0;
         mgr->m_pending_peer_grenades.push_back(std::move(e));
+
+        // Drive the proxy's grenade through eThrow so the stalker torso animation
+        // pipeline plays the throw motion. The proxy already has the grenade as
+        // its active item via PLAYER_EQUIPPED (slot 3). Skip if the active item
+        // is not a CMissile of the thrown section (e.g. quickthrow without
+        // selecting the grenade slot).
+        //
+        // Drive the proxy's grenade through eThrow so the stalker torso animation
+        // pipeline plays the throw motion. The proxy already has the grenade as
+        // its active item via PLAYER_EQUIPPED (slot 3). Skip if the active item
+        // is not a CMissile of the thrown section.
+        //
+        // Bypass SwitchState (network-event roundtrip via GE_WPN_STATE_CHANGE)
+        // and call OnStateSwitch directly so the state change is immediate and
+        // unconditional. SwitchState gates on Local() && !getDestroy() and the
+        // event is processed asynchronously, both of which intermittently leave
+        // the proxy missile stuck mid-animation across sequential throws.
+        // OnStateSwitch synchronously sets state and runs the State() switch
+        // (PlayHUDMotion, sounds, etc.). The torso animation selector picks up
+        // the new MotionID on the next stalker animation update.
+        //
+        // Pre-step through eIdle to guarantee a state delta even when the
+        // previous throw left us in eThrow (the proxy missile's HUD timer never
+        // fires — player_hud::motion_length returns 0 with no HUD model — so
+        // OnAnimationEnd never advances eThrow → eThrowEnd → eShowing → eIdle).
+        // Drive the proxy's grenade through eThrow so the stalker torso animation
+        // pipeline plays the throw motion. The proxy already has the grenade as
+        // its active item via PLAYER_EQUIPPED (slot 3). Skip if the active item
+        // is not a CMissile of the thrown section.
+        //
+        // Bypass SwitchState (network-event roundtrip via GE_WPN_STATE_CHANGE)
+        // and call OnStateSwitch directly so the state change is immediate and
+        // unconditional. SwitchState gates on Local() && !getDestroy() and the
+        // event is processed asynchronously, both of which intermittently leave
+        // the proxy missile stuck mid-animation across sequential throws.
+        //
+        // Pre-step through eIdle to guarantee a state delta and force the torso
+        // animation pair inactual — stalker grenade torso animations have
+        // esmStopAtEnd, so the blend stays at the end frame and the play
+        // callback never fires on its own (the pair never marks itself
+        // inactual). Without this, repeat throws skip the replay.
+        if (CMissile* proxy_missile = smart_cast<CMissile*>(st->inventory().ActiveItem()))
+        {
+            pcstr proxy_sec = proxy_missile->cNameSect().c_str();
+            if (proxy_sec && std::strcmp(proxy_sec, sec_buf) == 0)
+            {
+                u32 cur = proxy_missile->GetState();
+                if (cur != CMissile::eIdle)
+                    proxy_missile->OnStateSwitch(CMissile::eIdle, cur);
+                proxy_missile->OnStateSwitch(CMissile::eThrow, CMissile::eIdle);
+                st->animation().torso().make_inactual();
+            }
+        }
 
         // Host relays to other peers. Reliable — throw events are infrequent.
         if (mgr->is_host())

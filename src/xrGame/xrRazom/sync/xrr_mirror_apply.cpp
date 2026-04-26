@@ -13,9 +13,11 @@
 #include "ai/stalker/ai_stalker_impl.h"
 #include "stalker_movement_manager_smart_cover.h"
 #include "stalker_animation_manager.h"
+#include "stalker_animation_pair.h"
 #include "Inventory.h"
 #include "InventoryOwner.h"
 #include "Weapon.h"
+#include "Missile.h"
 #include "xr_level_controller.h"
 #include "../xrServerEntities/inventory_space.h"
 #include "Level.h"
@@ -191,21 +193,49 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
         st->inventory().Action(kWPN_FIRE, CMD_STOP);
     }
 
-    // Reload edge: rising edge plays the reload animation; the engine normally
-    // exits eReload by itself when the animation finishes. CMD_STOP on the falling
-    // edge is a defensive belt-and-suspenders — if the host's FLAG_RELOAD ever
-    // sticks (interrupted reload, dropped state packet) the proxy won't be left
-    // in a reload pose forever.
+    // Reload / grenade-charging edge. FLAG_RELOAD is repurposed when the active
+    // item is a CMissile (player charging RMB hold) — drives the proxy missile
+    // into eThrowStart so the stalker plays the windup torso animation, which
+    // settles into eReady (held charge pose). Falling edge returns to eIdle.
     bool was_reloading = (prev_flags & FLAG_RELOAD) != 0;
     bool now_reloading = (flags & FLAG_RELOAD) != 0;
     if (!was_reloading && now_reloading)
     {
-        mgr->refill_mirror_weapon(st);
-        st->inventory().Action(kWPN_RELOAD, CMD_START);
+        if (CMissile* m = smart_cast<CMissile*>(st->inventory().ActiveItem()))
+        {
+            // Synchronous state transition via OnStateSwitch — see
+            // PLAYER_GRENADE_THROW handler for why we bypass SwitchState
+            // and force the torso pair inactual.
+            u32 cur = m->GetState();
+            if (cur != CMissile::eIdle)
+                m->OnStateSwitch(CMissile::eIdle, cur);
+            m->OnStateSwitch(CMissile::eThrowStart, CMissile::eIdle);
+            st->animation().torso().make_inactual();
+        }
+        else
+        {
+            mgr->refill_mirror_weapon(st);
+            st->inventory().Action(kWPN_RELOAD, CMD_START);
+        }
     }
     else if (was_reloading && !now_reloading)
     {
-        st->inventory().Action(kWPN_RELOAD, CMD_STOP);
+        if (CMissile* m = smart_cast<CMissile*>(st->inventory().ActiveItem()))
+        {
+            // Charge released without throw (player canceled). Return to idle.
+            // If a throw fires immediately after, PLAYER_GRENADE_THROW will
+            // override with eThrow.
+            u32 ms = m->GetState();
+            if (ms == CMissile::eReady || ms == CMissile::eThrowStart)
+            {
+                m->OnStateSwitch(CMissile::eIdle, ms);
+                st->animation().torso().make_inactual();
+            }
+        }
+        else
+        {
+            st->inventory().Action(kWPN_RELOAD, CMD_STOP);
+        }
     }
 
     mgr->m_mirror_last_flags[client_id] = flags;
