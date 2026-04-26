@@ -61,6 +61,9 @@ void XrrNetManager::unregister_mirror(u32 host_id)
         m_mirror_client_ids.erase(client_id);
         m_mirror_map.erase(it);
         m_mirror_last_flags.erase(client_id);  // clear cached flags for fire edge detection
+        m_mirror_last_body_state.erase(client_id);
+        m_mirror_last_movement_type.erase(client_id);
+        m_mirror_last_mental_state.erase(client_id);
     }
 }
 
@@ -69,6 +72,9 @@ void XrrNetManager::clear_mirror_map()
     m_mirror_client_ids.clear();
     m_mirror_map.clear();
     m_mirror_last_flags.clear();  // clear all cached flags
+    m_mirror_last_body_state.clear();
+    m_mirror_last_movement_type.clear();
+    m_mirror_last_mental_state.clear();
     m_mirror_weapons.clear();     // clear dummy weapon registry
     m_pending_activations.clear(); // clear deferred slot activations
 }
@@ -79,6 +85,14 @@ bool xrr_is_mirror_npc(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     return mgr && mgr->is_mirror_client(id);
+}
+
+u8 xrr_mirror_last_movement_type(u16 client_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return 0xFF;
+    auto it = mgr->m_mirror_last_movement_type.find(client_id);
+    return (it != mgr->m_mirror_last_movement_type.end()) ? it->second : 0xFF;
 }
 
 u16 XrrNetManager::mirror_client_id(u32 host_id) const
@@ -512,14 +526,16 @@ void XrrNetManager::drain_pending_mirror_setups()
                 // Decode body state from flags
                 EBodyState body = (entry.flags & FLAG_CROUCH) ? eBodyStateCrouch : eBodyStateStand;
 
-                // Decode movement type (vtier is encoded in movement_type field directly)
-                EMovementType mtype;
-                if (entry.movement_type == 0)
+                // entry.movement_type is the raw EMovementType enum value the host
+                // wrote in derive_stalker_initial_state (xrr_mirror_send.cpp): Walk=0,
+                // Run=1, Stand=2. The previous "vtier" decoding here mismapped every
+                // case (Walk→Stand, Run→Walk, Stand→Run) and was only invisible
+                // because CAI_Stalker::UpdateCL used to override movement_type every
+                // frame from NET position deltas.
+                EMovementType mtype = static_cast<EMovementType>(entry.movement_type);
+                if (mtype != eMovementTypeWalk && mtype != eMovementTypeRun
+                    && mtype != eMovementTypeStand)
                     mtype = eMovementTypeStand;
-                else if (entry.movement_type == 1)
-                    mtype = eMovementTypeWalk;
-                else
-                    mtype = eMovementTypeRun;
 
                 // Decode mental state from flags bits
                 u8 mental_bits = entry.flags & (FLAG_MENTAL_LO | FLAG_MENTAL_HI);
@@ -531,13 +547,22 @@ void XrrNetManager::drain_pending_mirror_setups()
                 else
                     mental = eMentalStateFree;
 
-                // Apply body and movement state
+                // Apply body and movement state, seeding the dedup caches in
+                // XrrNetManager. The runtime AI_FLAGS path (apply_stalker_flags) reads
+                // these caches; without seeding them at spawn, the gated speed-derive
+                // fallback in CAI_Stalker::UpdateCL doesn't know whether to run until
+                // the first AI_FLAGS heartbeat arrives.
                 st->movement().set_body_state(body);
+                m_mirror_last_body_state[entry.client_id] = static_cast<u8>(body);
                 st->movement().set_movement_type(mtype);
+                m_mirror_last_movement_type[entry.client_id] = static_cast<u8>(mtype);
 
                 // Apply mental state — guard Free+Crouch (invalid combination)
                 if (!(mental == eMentalStateFree && body == eBodyStateCrouch))
+                {
                     st->movement().set_mental_state(mental);
+                    m_mirror_last_mental_state[entry.client_id] = static_cast<u8>(mental);
+                }
 
                 // Apply planner state for Layer 2 animations.
                 // 254 is the player-dummy sentinel; skip it (not a valid anim state).

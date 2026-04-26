@@ -25,7 +25,11 @@
 
 using namespace MonsterSpace;
 
-static const u32 NET_DEQUE_MAX = 6; // max entries kept in peer mirror's NET deque
+// Max entries kept in peer mirror's NET deque. Sized for player sync at 50 Hz
+// with a ~60 ms forward jitter buffer: ~11 samples can accumulate between
+// CCustomMonster::shedule_Update ticks (which prune old entries past the
+// render pointer). 12 leaves headroom without burning memory.
+static const u32 NET_DEQUE_MAX = 12;
 
 // -----------------------------------------------------------------------------
 // Helper: Decode body state from flags
@@ -60,12 +64,13 @@ static EMentalState decode_mental_state(u8 flags)
 // Helper: Apply NET deque update for interpolation
 // -----------------------------------------------------------------------------
 void apply_net_update(CCustomMonster* mon, u16 mask,
-    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float health)
+    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float health,
+    u32 timestamp_ms)
 {
     if ((mask & (AI_POS | AI_YAW | AI_AIM)) && (mask & AI_POS || !mon->NET.empty()))
     {
         CCustomMonster::net_update N;
-        N.dwTimeStamp   = Level().timeServer();
+        N.dwTimeStamp   = timestamp_ms;
         N.p_pos         = (mask & AI_POS)    ? pos          : mon->NET.back().p_pos;
         N.o_model       = (mask & AI_YAW)    ? body_yaw     : mon->NET.back().o_model;
         N.o_torso.yaw   = (mask & AI_AIM)    ? torso_yaw    : mon->NET.back().o_torso.yaw;
@@ -160,17 +165,37 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
 // -----------------------------------------------------------------------------
 void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id, u32 host_id)
 {
-    // Decode and apply body/movement/mental state
+    // Decode and apply body/movement/mental state. Skip set_* when the value
+    // hasn't actually changed since the last applied packet — re-issuing the
+    // same posture/movement command can cause the stalker animation selector
+    // to re-pick and restart the cycle, breaking transitions visually.
     EBodyState body = decode_body_state(flags);
     EMovementType mtype = decode_movement_type(vtier);
     EMentalState mental = decode_mental_state(flags);
 
-    st->movement().set_body_state(body);
-    st->movement().set_movement_type(mtype);
+    auto body_it = mgr->m_mirror_last_body_state.find(client_id);
+    if (body_it == mgr->m_mirror_last_body_state.end() || body_it->second != static_cast<u8>(body))
+    {
+        st->movement().set_body_state(body);
+        mgr->m_mirror_last_body_state[client_id] = static_cast<u8>(body);
+    }
+
+    auto mt_it = mgr->m_mirror_last_movement_type.find(client_id);
+    if (mt_it == mgr->m_mirror_last_movement_type.end() || mt_it->second != static_cast<u8>(mtype))
+    {
+        st->movement().set_movement_type(mtype);
+        mgr->m_mirror_last_movement_type[client_id] = static_cast<u8>(mtype);
+    }
 
     // Guard Free+Crouch (invalid combination)
-    if (!(mental == eMentalStateFree && body == eBodyStateCrouch))
+    const bool ms_valid = !(mental == eMentalStateFree && body == eBodyStateCrouch);
+    auto ms_it = mgr->m_mirror_last_mental_state.find(client_id);
+    if (ms_valid && (ms_it == mgr->m_mirror_last_mental_state.end()
+                     || ms_it->second != static_cast<u8>(mental)))
+    {
         st->movement().set_mental_state(mental);
+        mgr->m_mirror_last_mental_state[client_id] = static_cast<u8>(mental);
+    }
 
     // Apply strapped mode
     apply_strapped_mode(st, flags, slot, client_id);
@@ -253,8 +278,11 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);
         if (!mon) continue;
 
-        // Apply NET deque update for interpolation
-        apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, health);
+        // Apply NET deque update for interpolation. AI broadcast is already 20 Hz
+        // throttled at the sender, so receive-time stamping is acceptable here;
+        // PLAYER_STATE uses an explicit translated send-time instead.
+        apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, health,
+                         Level().timeServer());
 
         // Apply health directly (for HUD indicators)
         if (mask & AI_HEALTH)

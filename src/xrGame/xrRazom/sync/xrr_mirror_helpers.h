@@ -10,10 +10,15 @@ class CAI_Stalker;
 #include "../net/xrr_net_rpc.h"  // for AiStateMask
 #include "xrCore/_vector3d.h"    // for Fvector
 
-// Apply NET deque update for interpolation.
+// Apply NET deque update for interpolation. timestamp_ms is the wall-clock
+// instant the snapshot represents in the receiver's clock space (already
+// translated from the sender's clock by the caller). Used as
+// CCustomMonster::net_update::dwTimeStamp; regular spacing here is what lets
+// the engine's interpolator render smoothly.
 // Called from both NPC mirror sync and player dummy sync.
 void apply_net_update(CCustomMonster* mon, u16 mask,
-    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float health);
+    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float health,
+    u32 timestamp_ms);
 
 // Apply strapped mode to weapon.
 void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 slot, u16 client_id);

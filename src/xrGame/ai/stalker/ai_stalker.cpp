@@ -1060,9 +1060,10 @@ void CAI_Stalker::UpdateCL()
 			}
 
 			// Mirror sync: seed animation state before inherited::UpdateCL() runs.
-			// Only closes Animation Layer 1 (base pose loop). Layers 2 (planner-driven
-			// torso branches: unstrap/aim/fire) and 3 (Lua script-queue: scratch/idle-misc)
-			// are NOT synced — they require command replication. See docs/ai_sync_design.md §13.
+			// Layer 1 (base pose), 2 (planner-driven torso via AI_PLANNER_STATE),
+			// and 3 (Lua script queue) are all synced for AI mirror stalkers. Player
+			// proxies share this path; their AI_FLAGS arrive via PLAYER_STATE, while
+			// AI_PLANNER_STATE for player proxies is handled separately in xrRazom code.
 			//  - m_update_rotation_on_frame=true re-enables the engine's XFORM rotation
 			//    write at CustomMonster.cpp:550-559 (CAI_Stalker::reinit sets it false
 			//    because local stalkers get rotation from sight().Exec_Look(), which
@@ -1088,19 +1089,35 @@ void CAI_Stalker::UpdateCL()
 					movement().m_head.current.pitch = latest.o_torso.pitch;
 					movement().m_head.target.pitch  = latest.o_torso.pitch;
 				}
+				// movement_type ownership: AI_FLAGS sync (apply_stalker_flags, deduped
+				// in XrrNetManager::m_mirror_last_movement_type) drives normal NPCs.
+				// A position-delta fallback runs ONLY when AI_FLAGS sync has reported
+				// Stand — that covers scripted NPCs (campfire idle, scripted walk-and-
+				// talk) where xrr_ai_broadcast suppresses host-side velocity, so
+				// AI_FLAGS always ships Stand even while the scripted animation moves
+				// the body. Without the fallback, those NPCs played Stand-pose while
+				// translating across the ground.
+				// Gating on the cached AI_FLAGS value (not engine m_target) keeps the
+				// fallback inert for non-scripted NPCs and avoids the previous
+				// every-frame override that flickered Walk over AI_FLAGS-applied Run.
 				if (NET.size() >= 2)
 				{
-					const net_update& cur  = NET.back();
-					const net_update& prev = NET[NET.size() - 2];
-					u32 dt_ms = cur.dwTimeStamp > prev.dwTimeStamp
-					            ? cur.dwTimeStamp - prev.dwTimeStamp : 0;
-					float speed = dt_ms > 0
-					              ? cur.p_pos.distance_to(prev.p_pos) / float(dt_ms) * 1000.f
-					              : 0.f;
-					auto mt = speed < 0.5f ? MonsterSpace::eMovementTypeStand :
-					          speed < 4.5f ? MonsterSpace::eMovementTypeWalk  :
-					                         MonsterSpace::eMovementTypeRun;
-					movement().set_movement_type(mt);
+					const u8 cached = xrr_mirror_last_movement_type(static_cast<u16>(ID()));
+					if (cached == static_cast<u8>(MonsterSpace::eMovementTypeStand))
+					{
+						const net_update& cur  = NET.back();
+						const net_update& prev = NET[NET.size() - 2];
+						u32 dt_ms = cur.dwTimeStamp > prev.dwTimeStamp
+						            ? cur.dwTimeStamp - prev.dwTimeStamp : 0;
+						float speed = dt_ms > 0
+						              ? cur.p_pos.distance_to(prev.p_pos) / float(dt_ms) * 1000.f
+						              : 0.f;
+						auto mt = speed < 0.5f ? MonsterSpace::eMovementTypeStand :
+						          speed < 2.5f ? MonsterSpace::eMovementTypeWalk  :
+						                         MonsterSpace::eMovementTypeRun;
+						if (mt != MonsterSpace::eMovementTypeStand)
+							movement().set_movement_type(mt);
+					}
 				}
 				movement().force_sync_anim_state();
 

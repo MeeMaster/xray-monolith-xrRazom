@@ -229,6 +229,12 @@ public:
     // Per-mirror last flags for fire/reload edge detection. Direct access from
     // xrr_mirror_apply.cpp, cleared on player-dummy release.
     std::unordered_map<u16, u8>   m_mirror_last_flags;
+    // Per-mirror last applied movement/posture so apply_stalker_flags can skip
+    // redundant set_body_state / set_movement_type / set_mental_state calls that
+    // restart the locomotion animation cycle. Sentinel 0xFF = uncached.
+    std::unordered_map<u16, u8>   m_mirror_last_body_state;
+    std::unordered_map<u16, u8>   m_mirror_last_movement_type;
+    std::unordered_map<u16, u8>   m_mirror_last_mental_state;
     // Send path: target peer for the in-progress online bulk.
     u64                           m_online_bulk_netid{ 0 };
     // Receive path: host snetid from the most recently received bulk header. Read by

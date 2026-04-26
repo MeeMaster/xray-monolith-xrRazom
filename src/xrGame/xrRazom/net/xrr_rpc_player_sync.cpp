@@ -97,7 +97,45 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
             return true;
         }
 
-        apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, health);
+        // Per-mirror logical sample clock with a forward jitter buffer.
+        //
+        // The engine's NET interpolator renders at (Level().timeServer() -
+        // NET_Latency, NET_Latency = 50 ms) and brackets the render pointer
+        // between two samples. Stamping each sample at receive-time means
+        // arrival jitter directly becomes interpolation jitter — visibly
+        // stuttery motion. Instead, advance each new sample's timestamp by
+        // exactly the sender's send period (XRR_PLAYER_SYNC_PERIOD_MS) from
+        // the previous sample, anchored slightly in the future relative to
+        // current receive-time. This:
+        //   1. Spaces samples evenly so linear interp produces constant-velocity
+        //      motion between updates.
+        //   2. Keeps a JITTER_BUFFER_MS-sized window of samples ahead of the
+        //      render pointer so brief network hiccups don't starve the
+        //      interpolator into extrapolation.
+        // Snap-to-target on large drift handles pause/resume and packet bursts.
+        static const u32 JITTER_BUFFER_MS = 60;   // future anchor; ≥ NET_Latency works
+        static const u32 RESYNC_THRESH_MS = 200;  // re-anchor if drift exceeds this
+
+        const u32 local_now = Level().timeServer();
+        const u32 target    = local_now + JITTER_BUFFER_MS;
+
+        u32 local_ts;
+        if (mon->NET.empty())
+        {
+            local_ts = target;
+        }
+        else
+        {
+            const u32 prev = mon->NET.back().dwTimeStamp;
+            local_ts = prev + XRR_PLAYER_SYNC_PERIOD_MS;
+            // Re-anchor if the logical clock has drifted out of the window
+            // around target (paused, dropped run of packets, sender burst).
+            if (local_ts + RESYNC_THRESH_MS < target ||
+                local_ts > target + RESYNC_THRESH_MS)
+                local_ts = target;
+        }
+
+        apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, health, local_ts);
 
         if (mask & AI_FLAGS)
         {

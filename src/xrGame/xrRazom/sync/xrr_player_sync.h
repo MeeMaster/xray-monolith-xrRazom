@@ -5,6 +5,11 @@
 
 class XrrNetManager;
 
+// Sender's PLAYER_STATE cadence. Shared with the receiver so it can advance
+// per-mirror sample timestamps at the same rate the sender produces them —
+// converting jittery arrivals into regularly-spaced interpolation samples.
+static const u32 XRR_PLAYER_SYNC_PERIOD_MS = 20;  // 50 Hz
+
 // Local actor's last-broadcast snapshot. Owned by XrrNetManager::m_player_sync so it's
 // reset cleanly on end_session and persists for the session's lifetime; mutated only
 // from xrr_player_sync.cpp.
@@ -21,6 +26,7 @@ struct XrrPlayerSyncState
     u8      slot        { 0xFF };
     u8      vtier       { 0 };
     u32     tick_count  { 0 };
+    u32     send_accum_ms { 0 };      // 20 Hz send-rate accumulator (Device.dwTimeDelta sum)
     bool    baseline_valid{ false };  // first send forces full snapshot
 
     // Equipment-poll baseline (PLAYER_EQUIPPED). Single C++ poller covers all

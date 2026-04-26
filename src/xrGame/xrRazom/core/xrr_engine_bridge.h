@@ -13,6 +13,13 @@ void xrr_on_actor_info_portion(const char* info_id);
 // and must not be repurposed for xrRazom mirror detection.
 bool xrr_is_mirror_npc(u16 id);
 
+// Returns the EMovementType the last AI_FLAGS sync applied to the mirror with
+// this client_id, cast to u8. Returns 0xFF when no AI_FLAGS has been received
+// yet for this mirror (caller treats as "unknown"). Used by CAI_Stalker::UpdateCL
+// to decide whether to run the position-derived movement_type fallback for
+// scripted NPCs whose host-side velocity is suppressed.
+u8 xrr_mirror_last_movement_type(u16 client_id);
+
 // Called from CMissile::activate_physic_shell when an NPC throws a grenade.
 // Reads throw_target() from the CAI_Stalker to send intended throw destination, not physics result.
 // No-op when there are no peers or when the thrower is a mirror NPC.

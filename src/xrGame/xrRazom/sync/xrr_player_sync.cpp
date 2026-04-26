@@ -19,7 +19,13 @@
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-static const u32  HEARTBEAT_TICKS = 60;    // force full re-send every ~2 s at 30 Hz
+// Send-rate cap: 50 Hz (20 ms period, see XRR_PLAYER_SYNC_PERIOD_MS).
+// Player sync is cheap (~30 B per peer, small player counts) so we run hot
+// enough to fit ~2.5 samples in the engine's NET_Latency = 50 ms render-delay
+// window — denser sample spacing makes the linear interpolation between
+// adjacent samples visibly smoother.
+static const u32  SEND_PERIOD_MS  = XRR_PLAYER_SYNC_PERIOD_MS;
+static const u32  HEARTBEAT_TICKS = 100;   // ~2 s at 50 Hz
 static const float POS_THRESH     = 0.05f; // 5 cm
 static const float YAW_THRESH     = 0.035f; // ~2 deg in radians
 static const float HEALTH_THRESH  = 1.0f;
@@ -29,23 +35,56 @@ static const float RADIATION_THRESH = 0.05f;
 static const float VEL_WALK   = 0.5f;
 static const float VEL_RUN    = 2.5f;
 static const float VEL_SPRINT = 4.5f;
+// Hysteresis deadband around tier boundaries: a player oscillating around
+// e.g. 2.5 m/s stays in their current tier instead of flapping between walk
+// and run, which would otherwise produce a fresh AI_FLAGS packet (and a
+// movement-type re-set on the receiver) every few frames.
+static const float VEL_HYSTERESIS = 0.2f;
 
 // State baseline lives on XrrNetManager::m_player_sync so end_session / level reload
 // reset it cleanly. See xrr_player_sync.h for the struct definition.
 
-// ── Helper: derive velocity tier from actor movement ───────────────────────────
+// ── Helper: derive velocity tier from actor movement (with hysteresis) ────────
 
-static u8 derive_player_vtier(CActor* actor)
+static u8 derive_player_vtier(CActor* actor, u8 prior)
 {
     if (!actor->character_physics_support() || !actor->character_physics_support()->movement())
         return 0;
 
     float v = actor->character_physics_support()->movement()->GetVelocityActual();
 
-    if (v < VEL_WALK)   return 0; // idle / stand
-    if (v < VEL_RUN)    return 1; // walk
-    if (v < VEL_SPRINT) return 2; // run
-    return 3;                      // sprint
+    // Walk up/down from `prior` only when the velocity has actually crossed the
+    // boundary by more than the deadband. Loop allows multi-tier jumps when v
+    // moves far enough in one tick (e.g. sudden spawn/teleport).
+    static const float UP[3]   = { VEL_WALK   + VEL_HYSTERESIS,
+                                   VEL_RUN    + VEL_HYSTERESIS,
+                                   VEL_SPRINT + VEL_HYSTERESIS };
+    static const float DOWN[3] = { VEL_WALK   - VEL_HYSTERESIS,
+                                   VEL_RUN    - VEL_HYSTERESIS,
+                                   VEL_SPRINT - VEL_HYSTERESIS };
+
+    u8 t = (prior > 3) ? 0 : prior;
+    while (t < 3 && v >= UP[t])   ++t;
+    while (t > 0 && v <  DOWN[t - 1]) --t;
+    return t;
+}
+
+// ── Helper: derive body yaw from movement vector when moving, facing otherwise ─
+// Using actor->Direction() (where the camera looks) for body_yaw makes a
+// strafing actor's mirror face forward while sliding sideways. Take the yaw
+// from the horizontal velocity vector when the actor is actually moving so
+// the proxy stalker's locomotion animation aligns with travel direction.
+static float derive_body_yaw(CActor* actor)
+{
+    if (actor->character_physics_support() && actor->character_physics_support()->movement())
+    {
+        const Fvector& vel = actor->character_physics_support()->movement()->GetVelocity();
+        const float vh = std::sqrtf(vel.x * vel.x + vel.z * vel.z);
+        if (vh > VEL_WALK)
+            return atan2f(vel.x, vel.z);
+    }
+    const Fvector dir = actor->Direction();
+    return atan2f(dir.x, dir.z);
 }
 
 // ── Helper: derive flags from actor state ──────────────────────────────────────
@@ -91,6 +130,18 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     if (!mgr->is_session_active()) return;
     if (!mgr->is_host() && !mgr->get_client()->is_connected()) return;
 
+    auto& st = mgr->m_player_sync;
+
+    // 20 Hz send-rate cap. Frame-rate driven calls would otherwise feed the
+    // receiver's NET interpolator at variable cadence; even spacing matters
+    // more than minimum latency for visible smoothness. First send (baseline
+    // not yet valid) bypasses the cap so a fresh-spawned actor pushes its
+    // initial snapshot immediately.
+    st.send_accum_ms += Device.dwTimeDelta;
+    if (st.baseline_valid && st.send_accum_ms < SEND_PERIOD_MS) return;
+    if (st.send_accum_ms >= SEND_PERIOD_MS)
+        st.send_accum_ms -= SEND_PERIOD_MS;
+
     // Get local actor
     CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
     if (!actor || !actor->g_Alive()) return;
@@ -98,9 +149,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     // Read current state
     Fvector pos = actor->Position();
 
-    // Get orientation from Direction() vector (public method)
-    Fvector dir = actor->Direction();
-    float body_yaw = atan2f(dir.x, dir.z);  // yaw from direction vector
+    float body_yaw = derive_body_yaw(actor);
 
     // Get torso orientation from active camera
     CCameraBase* cam = actor->cam_Active();
@@ -111,9 +160,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     float radiation = actor->g_Radiation();
     u8 flags = derive_player_flags(actor);
     u8 slot = static_cast<u8>(actor->inventory().GetActiveSlot());
-    u8 vtier = derive_player_vtier(actor);
-
-    auto& st = mgr->m_player_sync;
+    u8 vtier = derive_player_vtier(actor, st.vtier);
 
     // Compute delta mask
     st.tick_count++;
@@ -148,7 +195,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
 
     if (mask == 0) return; // Nothing changed
 
-    // Serialize
+    // Serialize.
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());
     w.w_u16(mask);
@@ -212,9 +259,7 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
 
     Fvector pos = actor->Position();
 
-    // Get orientation from Direction() vector (public method)
-    Fvector dir = actor->Direction();
-    float body_yaw = atan2f(dir.x, dir.z);  // yaw from direction vector
+    float body_yaw = derive_body_yaw(actor);
 
     // Get torso orientation from active camera
     CCameraBase* cam = actor->cam_Active();
@@ -225,7 +270,7 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     float radiation = actor->g_Radiation();
     u8 flags = derive_player_flags(actor);
     u8 slot = static_cast<u8>(actor->inventory().GetActiveSlot());
-    u8 vtier = derive_player_vtier(actor);
+    u8 vtier = derive_player_vtier(actor, mgr->m_player_sync.vtier);
 
     u16 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION;
 

@@ -377,6 +377,9 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
         // Clean up edge-detection cache and any tracked mirror weapon so a
         // peer rejoining with the same client_id doesn't inherit stale state.
         m_mirror_last_flags.erase(client_id);
+        m_mirror_last_body_state.erase(client_id);
+        m_mirror_last_movement_type.erase(client_id);
+        m_mirror_last_mental_state.erase(client_id);
         m_mirror_weapons.erase(client_id);
     }
     m_netid_to_dummy_client_id.erase(peer_netid);
