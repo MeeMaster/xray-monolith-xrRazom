@@ -17,6 +17,7 @@
 #include "Inventory.h"
 #include "InventoryOwner.h"
 #include "Weapon.h"
+#include "WeaponKnife.h"
 #include "Missile.h"
 #include "xr_level_controller.h"
 #include "../xrServerEntities/inventory_space.h"
@@ -183,14 +184,25 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
 
     if (!was_firing && now_firing)
     {
-        // Rising edge: start firing
+        // Rising edge: start firing.
         mgr->refill_mirror_weapon(st);
         st->inventory().Action(kWPN_FIRE, CMD_START);
     }
     else if (was_firing && !now_firing)
     {
-        // Falling edge: stop firing
-        st->inventory().Action(kWPN_FIRE, CMD_STOP);
+        // Falling edge: stop firing.
+        // Knife ignores CMD_STOP entirely. If the attack animation ended normally
+        // the weapon is already in eIdle; if something stalled it, force a reset.
+        if (CWeaponKnife* knife = smart_cast<CWeaponKnife*>(st->inventory().ActiveItem()))
+        {
+            u32 s = knife->GetState();
+            if (s == CWeapon::eFire || s == CWeapon::eFire2)
+                knife->SwitchState(CWeapon::eIdle);
+        }
+        else
+        {
+            st->inventory().Action(kWPN_FIRE, CMD_STOP);
+        }
     }
 
     // Reload / grenade-charging edge. FLAG_RELOAD is repurposed when the active

@@ -93,7 +93,10 @@ static u8 derive_player_flags(CActor* actor)
     PIItem active = actor->inventory().ActiveItem();
     if (CWeapon* w = smart_cast<CWeapon*>(active))
     {
-        if (w->IsWorking())
+        // CWeaponKnife::FireStart() never calls CShootingObject::FireStart(), so
+        // bWorking stays false during melee attacks. Cover both ranged (bWorking)
+        // and melee (eFire/eFire2 state) in a single check.
+        if (w->IsWorking() || w->GetState() == CWeapon::eFire || w->GetState() == CWeapon::eFire2)
             flags |= FLAG_FIRING;
         if (w->GetState() == CWeapon::eReload)
             flags |= FLAG_RELOAD;
