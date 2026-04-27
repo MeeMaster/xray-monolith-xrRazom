@@ -82,9 +82,10 @@ static void lua_send_player_equipped(XrrNetManager* m, pcstr visual, pcstr armor
 static void lua_emit_join_sync_to(XrrNetManager* m, double peer_netid)
     { m->emit_join_sync_to(static_cast<u64>(peer_netid)); }
 static void lua_spawn_peer_proxy(XrrNetManager* m, double peer_netid, pcstr nickname,
-                                  pcstr visual, pcstr weapon_section, u8 active_slot,
+                                  pcstr visual, pcstr faction,
+                                  pcstr weapon_section, u8 active_slot,
                                   float x, float y, float z, u32 lvid, u32 gvid)
-    { m->spawn_peer_proxy(static_cast<u64>(peer_netid), nickname, visual,
+    { m->spawn_peer_proxy(static_cast<u64>(peer_netid), nickname, visual, faction,
                           weapon_section, active_slot, x, y, z, lvid, gvid); }
 static void lua_release_peer_proxy(XrrNetManager* m, double peer_netid)
     { m->release_peer_proxy(static_cast<u64>(peer_netid)); }

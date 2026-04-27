@@ -76,7 +76,7 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
 
     if lvid and gvid then
         SteamGameManager():SpawnPeerProxy(
-            player_netid, nick, visual or "",
+            player_netid, nick, visual or "", faction or "",
             weapon_section or "", active_slot or 0,
             x, y, z, lvid, gvid)
     end
@@ -140,11 +140,18 @@ end
 
 -- Host side: peer killed a mirrored NPC → kill the host copy to trigger normal death process.
 -- Defined here (not in xrr_net_client) because it operates on host-side server entities.
-function OnPeerNpcKilled(host_id)
+-- killer_id is the peer's host-side proxy id (from XrrNetManager::player_dummy_host_id).
+-- Attributing the kill to the proxy makes faction goodwill cascade onto the peer's
+-- community, not the host's. Falls back to db.actor only if the proxy is unknown
+-- (peer disconnected mid-flight, RPC arrived before CLIENT_READY, etc).
+function OnPeerNpcKilled(host_id, killer_id)
     local obj = level.object_by_id(host_id)
-    if obj and obj:alive() then
-        obj:kill(db.actor, true)
+    if not (obj and obj:alive()) then return end
+    local killer = nil
+    if killer_id and killer_id ~= 0 then
+        killer = level.object_by_id(killer_id)
     end
+    obj:kill(killer or db.actor, true)
 end
 
 -- Runtime A-Life delta callbacks moved to C++:

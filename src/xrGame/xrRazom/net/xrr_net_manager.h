@@ -187,7 +187,7 @@ public:
     // sequence formerly in Lua OnClientReady, and the alife_release + SendEntityReleased
     // + ReleasePlayerDummy sequence in OnPlayerDisconnected.
     void    spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visual,
-                             pcstr weapon_section, u8 active_slot,
+                             pcstr faction, pcstr weapon_section, u8 active_slot,
                              float x, float y, float z, u32 lvid, u32 gvid);
     void    release_peer_proxy(u64 peer_netid);
 

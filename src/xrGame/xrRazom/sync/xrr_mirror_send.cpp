@@ -137,6 +137,7 @@ void XrrNetManager::rpc_npc_died(u32 host_id)
 void XrrNetManager::rpc_peer_npc_killed(u32 host_id)
 {
     XrrWriter w;
+    w.w_u64(get_my_snetid());  // sender netid → host resolves peer's proxy for kill attribution
     w.w_u32(host_id);
     if (!m_is_host && m_client.is_connected())
         m_rpc.send_reliable(m_client.connection(), XrrMsgType::PEER_NPC_KILLED, w.buf);
@@ -401,11 +402,39 @@ namespace {
 constexpr u8 PLANNER_PLAYER_DUMMY = 254;  // marker so peer treats this as player avatar
 constexpr u8 PLANNER_NPC          = 255;  // generic NPC (real planner state filled by AI broadcast)
 
-// Custom no-supplies stalker section, defined in
+// Per-faction proxy sections, defined in
 // xrRazom/gamedata/configs/mod_system_xrr_proxy.ltx (DLTX overlay).
-// Inherits sim_default_stalker_0 with character_profile=default so the proxy
-// spawns with empty inventory — no strip-churn for default supplies.
-constexpr pcstr PROXY_SECTION = "stalker_xrr_proxy";
+// Each variant inherits sim_default_stalker_0 with character_profile = actor_<faction>
+// so the proxy spawns with the peer's truthful community (`actor_<faction>`) and
+// empty <supplies>. The unsuffixed fallback uses character_profile=default
+// (community = stalker) for peers whose faction is unknown / pre-select.
+constexpr pcstr PROXY_SECTION_FALLBACK = "stalker_xrr_proxy";
+
+// Whitelist mirrors xrr_proxy LTX variants. Returns a pcstr backed by a thread-unsafe
+// static buffer — fine because all callers run on the host's main game thread. Faction
+// names match ui_mm_faction_select.script's table_faction keys (without "actor_" prefix).
+pcstr proxy_section_for_faction(pcstr faction)
+{
+    if (!faction || !faction[0]) return PROXY_SECTION_FALLBACK;
+
+    // Accept db.actor:character_community() ("actor_stalker") and the bare key ("stalker").
+    if (std::strncmp(faction, "actor_", 6) == 0) faction += 6;
+
+    static const char* const k_known[] = {
+        "stalker", "bandit", "dolg", "freedom", "csky", "ecolog",
+        "army", "monolith", "renegade", "killer", "greh", "isg", "zombied"
+    };
+    for (const char* k : k_known)
+    {
+        if (std::strcmp(faction, k) == 0)
+        {
+            static char s_buf[64];
+            std::snprintf(s_buf, sizeof(s_buf), "stalker_xrr_proxy_%s", k);
+            return s_buf;
+        }
+    }
+    return PROXY_SECTION_FALLBACK;
+}
 
 // Inventory section filter: weapon, grenade, outfit, helmet, detector, artifact, ammo.
 // Matches Lua's serialize_inventory regex set.
@@ -547,7 +576,14 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
             // ("Marked One" etc.), not the player's chosen handle.
             pcstr char_name = get_nickname();
 
-            add_online_entity(peer_netid, a->ID(), PROXY_SECTION,
+            // Host actor's community is "actor_<faction>" (set by faction-select).
+            // Pick the matching proxy section so peer mirror's community lines up
+            // with what host-side NPCs already see.
+            pcstr host_faction = "";
+            if (auto* iown = smart_cast<CInventoryOwner*>(a))
+                host_faction = *iown->CharacterInfo().Community().id();
+
+            add_online_entity(peer_netid, a->ID(), proxy_section_for_faction(host_faction),
                               pos.x, pos.y, pos.z, gvid, lvid, /*alive=*/1,
                               weapon_sec, active_slot,
                               visual_name, char_name,
@@ -595,7 +631,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
 // Release: tears all of the above down on disconnect.
 
 void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visual,
-                                     pcstr weapon_section, u8 active_slot,
+                                     pcstr faction, pcstr weapon_section, u8 active_slot,
                                      float x, float y, float z, u32 lvid, u32 gvid)
 {
     if (!is_host() || !is_session_active() || !g_pGameLevel) return;
@@ -603,8 +639,10 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return;
 
+    pcstr proxy_section = proxy_section_for_faction(faction);
+
     Fvector pos; pos.set(x, y, z);
-    CSE_Abstract* se = alife->spawn_item(PROXY_SECTION, pos, lvid, gvid, ALife::_OBJECT_ID(-1));
+    CSE_Abstract* se = alife->spawn_item(proxy_section, pos, lvid, gvid, ALife::_OBJECT_ID(-1));
     if (!se)
     {
         Msg("![xrRazom][Server] spawn_peer_proxy: alife create failed for peer %llu", peer_netid);
@@ -640,8 +678,8 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     // at the correct pose without waiting for the ~2s heartbeat.
     xrr_player_sync_send_full(this, peer_netid);
 
-    Msg("[xrRazom][Server] Spawned peer proxy id=%u nick=%s for peer %llu",
-        proxy_id, nickname ? nickname : "?", peer_netid);
+    Msg("[xrRazom][Server] Spawned peer proxy id=%u nick=%s section=%s for peer %llu",
+        proxy_id, nickname ? nickname : "?", proxy_section, peer_netid);
 }
 
 void XrrNetManager::release_peer_proxy(u64 peer_netid)

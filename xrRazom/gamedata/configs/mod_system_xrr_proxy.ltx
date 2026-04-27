@@ -1,13 +1,62 @@
-; Player-proxy creature section for xrRazom peer mirroring.
+; Player-proxy creature sections for xrRazom peer mirroring.
 ;
-; Inherits sim_default_stalker_0 and overrides only the character profile so the
-; spawned NPC ships with no default supplies. The "default" character profile
-; resolves through gameplay\npc_profile.xml to the vanilla "stalker_general_default"
-; specific_character, which has <supplies></supplies>. This avoids the strip-churn
-; that sim_default_stalker_0's loadout incurs in the first ~1s after spawn.
+; Each variant inherits sim_default_stalker_0 and overrides character_profile so the
+; spawned NPC takes its <community> from the corresponding faction profile and ships
+; with empty <supplies> (no strip-churn for default supplies in the first ~1s).
 ;
-; All other LTX-side properties (community, spec_rank, fire dispersion, etc.) are
-; inherited from sim_default_stalker_0 unchanged.
+; Profile resolution (vanilla npc_profile.xml + character_desc_general_actor.xml):
+;   default         → stalker_general_default     → community = stalker
+;   actor_stalker   → actor_stalker               → community = actor_stalker
+;   actor_bandit    → actor_bandit                → community = actor_bandit
+;   ...
+;
+; The host-side proxy gets community = actor_<peer_faction>, mirroring the host actor's
+; own community (set by faction-select via db.actor:set_character_community("actor_"..faction)).
+; This makes engine community-relations treat the peer mirror like a second player of
+; that faction — friendly factions back the mirror, hostile factions engage it.
+;
+; All other LTX-side properties (spec_rank, fire dispersion, etc.) are inherited
+; from sim_default_stalker_0 unchanged.
 
+; Fallback for unknown / pre-faction-select peers — community = stalker.
 [stalker_xrr_proxy]:sim_default_stalker_0
 character_profile = default
+
+[stalker_xrr_proxy_stalker]:sim_default_stalker_0
+character_profile = actor_stalker
+
+[stalker_xrr_proxy_bandit]:sim_default_stalker_0
+character_profile = actor_bandit
+
+[stalker_xrr_proxy_dolg]:sim_default_stalker_0
+character_profile = actor_dolg
+
+[stalker_xrr_proxy_freedom]:sim_default_stalker_0
+character_profile = actor_freedom
+
+[stalker_xrr_proxy_csky]:sim_default_stalker_0
+character_profile = actor_csky
+
+[stalker_xrr_proxy_ecolog]:sim_default_stalker_0
+character_profile = actor_ecolog
+
+[stalker_xrr_proxy_army]:sim_default_stalker_0
+character_profile = actor_army
+
+[stalker_xrr_proxy_monolith]:sim_default_stalker_0
+character_profile = actor_monolith
+
+[stalker_xrr_proxy_renegade]:sim_default_stalker_0
+character_profile = actor_renegade
+
+[stalker_xrr_proxy_killer]:sim_default_stalker_0
+character_profile = actor_killer
+
+[stalker_xrr_proxy_greh]:sim_default_stalker_0
+character_profile = actor_greh
+
+[stalker_xrr_proxy_isg]:sim_default_stalker_0
+character_profile = actor_isg
+
+[stalker_xrr_proxy_zombied]:sim_default_stalker_0
+character_profile = actor_zombied

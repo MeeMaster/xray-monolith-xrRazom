@@ -189,9 +189,14 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     }
     case XrrMsgType::PEER_NPC_KILLED:
     {
-        u32 host_id = rd.r_u32();
+        u64 sender_netid = rd.r_u64();
+        u32 host_id      = rd.r_u32();
+        u32 killer_id    = 0;
+        if (auto* mgr = XrrNetManager::get())
+            killer_id = mgr->player_dummy_host_id(sender_netid);
         lua_pushnumber(L, host_id);
-        xrr_lua_call_safe(L, "OnPeerNpcKilled", 1);
+        lua_pushnumber(L, killer_id);
+        xrr_lua_call_safe(L, "OnPeerNpcKilled", 2);
         return true;
     }
     case XrrMsgType::ALIFE_NPC_STATE_BULK:
