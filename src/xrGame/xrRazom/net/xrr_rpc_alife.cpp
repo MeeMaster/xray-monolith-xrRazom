@@ -9,6 +9,7 @@
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
 #include "entity_alive.h"
+#include "CustomMonster.h"
 
 void xrr_handle_peer_npc_hit(XrrReader& rd);
 
@@ -193,7 +194,16 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     {
         u64 sender_netid = rd.r_u64();
         u32 host_id      = rd.r_u32();
-        u32 killer_id    = 0;
+
+        // Respect host-side invulnerability — quest NPCs, scripted-immune targets, etc.
+        if (g_pGameLevel)
+        {
+            CCustomMonster* npc = smart_cast<CCustomMonster*>(
+                Level().Objects.net_Find(static_cast<u16>(host_id)));
+            if (npc && npc->invulnerable()) return true;
+        }
+
+        u32 killer_id = 0;
         if (auto* mgr = XrrNetManager::get())
             killer_id = mgr->player_dummy_host_id(sender_netid);
         lua_pushnumber(L, host_id);

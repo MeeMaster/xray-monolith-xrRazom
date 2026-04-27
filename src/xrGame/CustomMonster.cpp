@@ -865,8 +865,20 @@ void CCustomMonster::Exec_Action(float /**dt/**/)
 //void CCustomMonster::Hit(float P, Fvector &dir,CObject* who, s16 element,Fvector position_in_object_space, float impulse, ALife::EHitType hit_type)
 void CCustomMonster::Hit(SHit* pHDS)
 {
-	if (!invulnerable())
+	// xrRazom: relay NPC hits on the peer's player-proxy before the invulnerability gate
+	// so the peer's actor receives damage even though the proxy itself is immune.
+	xrr_relay_npc_hit_to_peer(ID(), *pHDS);
+
+	if (invulnerable())
+	{
+		// Allow visual effects (blood splats, wound particles, sounds, impulse)
+		// but restore health afterwards so the entity doesn't die or lose health.
+		float hp = GetfHealth();
 		inherited::Hit(pHDS);
+		SetfHealth(hp);
+		return;
+	}
+	inherited::Hit(pHDS);
 }
 
 void CCustomMonster::OnEvent(NET_Packet& P, u16 type)
