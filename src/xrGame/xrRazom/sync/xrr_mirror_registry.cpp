@@ -70,13 +70,28 @@ void XrrNetManager::unregister_mirror(u32 host_id)
 
 void XrrNetManager::clear_mirror_map()
 {
+    // Release all mirror weapon alife entities before clearing the registry.
+    // A bare clear() discards IDs without releasing, leaving weapon items live and
+    // parented to their stalker when level teardown fires setDestroy — that causes
+    // "incorrect destroy sequence" errors and a crash during level unload.
+    // This teardown path always runs while the level is still up (disconnect fires
+    // before level destruction), so release_mirror_weapon's alife guards succeed.
+    {
+        xr_vector<u16> clients;
+        clients.reserve(m_mirror_weapons.size());
+        for (const auto& kv : m_mirror_weapons)
+            clients.push_back(kv.first);
+        for (u16 cid : clients)
+            release_mirror_weapon(cid);
+    }
+
     m_mirror_client_ids.clear();
     m_mirror_map.clear();
-    m_mirror_last_flags.clear();  // clear all cached flags
+    m_mirror_last_flags.clear();
     m_mirror_last_body_state.clear();
     m_mirror_last_mental_state.clear();
-    m_mirror_weapons.clear();     // clear dummy weapon registry
-    m_pending_activations.clear(); // clear deferred slot activations
+    m_mirror_weapons.clear();
+    m_pending_activations.clear();
 }
 
 // Bridge function — called from vanilla engine files (CustomMonster.cpp, ai_stalker.cpp).
@@ -481,6 +496,7 @@ void XrrNetManager::drain_pending_mirror_spawns()
             setup.movement_type = entry.movement_type;
             setup.flags         = entry.flags;
             setup.planner_state = entry.planner_state;
+            setup.invulnerable  = entry.invulnerable;
             setup.deadline_ms   = Device.dwTimeGlobal + 3000u;
             m_pending_mirror_setups.push_back(std::move(setup));
 
@@ -606,6 +622,11 @@ void XrrNetManager::drain_pending_mirror_setups()
                 // the proxy is shielded before the first PLAYER_STATE arrives.
                 // The PLAYER_STATE handler also re-asserts this idempotently.
                 if (entry.planner_state == 254 && !xrr_friendly_fire())
+                    st->invulnerable(true);
+
+                // Apply invulnerability for regular NPC mirrors (quest NPCs, etc.).
+                // Player dummies already handled above; this path covers planner != 254.
+                if (entry.planner_state != 254 && entry.invulnerable)
                     st->invulnerable(true);
             }
 

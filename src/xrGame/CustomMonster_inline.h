@@ -98,22 +98,29 @@ IC void CCustomMonster::critical_wounded_state_stop()
 
 IC void CCustomMonster::invulnerable(const bool& invulnerable)
 {
-	// xrRazom: player-dummy proxies stay invulnerable while friendly-fire is
-	// off. stalker_generic.update_invulnerability runs from the smart-terrain
-	// logic loop and resets invulnerable=false every tick because the proxy's
-	// logic INI has no "invulnerable" key — ignore those false-writes so the
-	// flag stays sticky. With FF on, dummies are intentionally vulnerable to
-	// peer-local damage (real PvP damage propagation to host is TBD).
-	// NPC mirrors are not guarded here — peer-local hits drop their health for
-	// visual feedback, and AI broadcast re-asserts host's authoritative health.
-	if (!invulnerable && xrr_is_player_dummy(ID()) && !xrr_friendly_fire())
-		return;
+	// xrRazom: block false-writes from local scripts on both player-dummy proxies
+	// and NPC mirrors. stalker_generic.update_invulnerability reads the NPC's logic
+	// INI every tick and calls invulnerable(false/true) — for mirrors this would
+	// override the host-authoritative value synced by the AI broadcast. Only the
+	// network apply path may change the flag on mirrors; it uses set_invulnerable_direct.
+	if (!invulnerable)
+	{
+		if (xrr_is_player_dummy(ID()) && !xrr_friendly_fire())
+			return;
+		if (xrr_is_mirror_npc(ID()))
+			return;
+	}
 	m_invulnerable = invulnerable;
 }
 
 IC bool CCustomMonster::invulnerable() const
 {
 	return (m_invulnerable);
+}
+
+IC void CCustomMonster::set_invulnerable_direct(bool v)
+{
+	m_invulnerable = v;
 }
 
 IC moving_object* CCustomMonster::get_moving_object() const

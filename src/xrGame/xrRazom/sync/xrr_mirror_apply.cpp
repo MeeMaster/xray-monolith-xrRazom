@@ -335,6 +335,7 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         u8      flags     { 0 }, slot { 0xFF }, vtier { 0 };
         u8      planner_state { u8(-1) };
         u8      weapon_state { 0 }, weapon_substate { 0 };
+        u8      invulnerable { 0 };
 
         if (mask & AI_POS)   { pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32(); }
         if (mask & AI_YAW)   { body_yaw = rd.r_f32(); }
@@ -343,6 +344,7 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         if (mask & AI_FLAGS)         { flags = rd.r_u8(); slot = rd.r_u8(); vtier = rd.r_u8(); }
         if (mask & AI_PLANNER_STATE) { planner_state = rd.r_u8(); }
         if (mask & AI_WEAPON_STATE)  { weapon_state = rd.r_u8(); weapon_substate = rd.r_u8(); }
+        if (mask & AI_INVULN)        { invulnerable = rd.r_u8(); }
 
         // Resolve host_id → client_id
         u16 client_id = mgr->mirror_client_id(host_id);
@@ -386,6 +388,14 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         // Apply weapon state machine sync
         if (mask & AI_WEAPON_STATE)
             apply_weapon_state_sync(mon, weapon_state, weapon_substate);
+
+        // Apply invulnerability — propagates host script flags so peer can't kill
+        // quest NPCs or scripted-immune targets by shooting their local mirrors.
+        // Must use set_invulnerable_direct: the regular setter now blocks false-writes
+        // on mirror NPCs to prevent stalker_generic.update_invulnerability from
+        // resetting this every tick via the NPC's logic INI.
+        if (mask & AI_INVULN)
+            mon->set_invulnerable_direct(invulnerable != 0);
     }
 }
 

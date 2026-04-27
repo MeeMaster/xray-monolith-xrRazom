@@ -49,7 +49,7 @@ void XrrNetManager::add_online_entity(u64 netid, u32 host_id, pcstr section,
                                        pcstr weapon_section, u8 active_slot,
                                        pcstr visual_name, pcstr character_name,
                                        u8 body_state, u8 mental_state, u8 movement_type,
-                                       u8 flags, u8 planner_state)
+                                       u8 flags, u8 planner_state, u8 invulnerable)
 {
     m_online_bulk_writer.w_u32(host_id);
     m_online_bulk_writer.w_str(section);
@@ -69,6 +69,7 @@ void XrrNetManager::add_online_entity(u64 netid, u32 host_id, pcstr section,
     m_online_bulk_writer.w_u8(movement_type);
     m_online_bulk_writer.w_u8(flags);
     m_online_bulk_writer.w_u8(planner_state);
+    m_online_bulk_writer.w_u8(invulnerable);
     ++m_online_bulk_count;
 
     // Mid-accumulation flush when chunk threshold reached
@@ -98,7 +99,7 @@ void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
                                              pcstr weapon_section, u8 active_slot,
                                              pcstr visual_name, pcstr character_name,
                                              u8 body_state, u8 mental_state, u8 movement_type,
-                                             u8 flags, u8 planner_state)
+                                             u8 flags, u8 planner_state, u8 invulnerable)
 {
     XrrWriter w;
     w.w_u32(host_id);
@@ -117,6 +118,7 @@ void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
     w.w_u8(movement_type);
     w.w_u8(flags);
     w.w_u8(planner_state);
+    w.w_u8(invulnerable);
     send_rpc_all(XrrMsgType::ALIFE_ENTITY_ONLINE, w.buf);
 }
 
@@ -533,7 +535,8 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
         pcstr visual_name = "";
         pcstr char_name   = "";
         u8    body_state = 0, mental_state = 0, movement_type = 0, flags = 0;
-        u8    planner_state = PLANNER_NPC;
+        u8    planner_state  = PLANNER_NPC;
+        u8    invulnerable   = mon->invulnerable() ? 1 : 0;
 
         if (CAI_Stalker* st = smart_cast<CAI_Stalker*>(o))
         {
@@ -556,7 +559,8 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
                           pos.x, pos.y, pos.z, gvid, lvid, alive,
                           weapon_sec, active_slot,
                           visual_name, char_name,
-                          body_state, mental_state, movement_type, flags, planner_state);
+                          body_state, mental_state, movement_type, flags, planner_state,
+                          invulnerable);
         ++bulk_count;
     }
 

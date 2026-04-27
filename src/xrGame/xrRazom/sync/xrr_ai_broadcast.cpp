@@ -188,6 +188,7 @@ struct AiEntityState
     pcstr   weapon_section{ "" };
     bool    alive        { false };
     bool    scripted     { false };
+    bool    invulnerable { false };
 };
 
 static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_id, u32 tick)
@@ -269,6 +270,9 @@ static u16 compute_delta_mask(const AiEntityState& cur, const AiSentState& prev,
         mask |= AI_FLAGS;
     if (!alive && prev.alive)
         mask |= AI_DEAD;
+    u8 cur_invuln = cur.invulnerable ? 1u : 0u;
+    if (is_new || cur_invuln != prev.invulnerable)
+        mask |= AI_INVULN;
     if (is_stalker && (is_new || cur.planner_state != prev.planner_state))
         mask |= AI_PLANNER_STATE;
     if (is_stalker && (is_new || cur.weapon_state != prev.weapon_state
@@ -313,6 +317,8 @@ static void write_state_wire(XrrWriter& w, u32 host_id, u16 mask, const AiEntity
         w.w_u8(cur.weapon_state);
         w.w_u8(cur.weapon_substate);
     }
+    if (mask & AI_INVULN)
+        w.w_u8(cur.invulnerable ? 1u : 0u);
 }
 
 // ── Cache update ──────────────────────────────────────────────────────────────
@@ -332,6 +338,7 @@ static void update_cache(AiSentState& prev, const AiEntityState& cur, u32 tick)
     prev.planner_state  = cur.planner_state;
     prev.weapon_state   = cur.weapon_state;
     prev.weapon_substate = cur.weapon_substate;
+    prev.invulnerable   = cur.invulnerable ? 1u : 0u;
 }
 
 // ── Main entity write ─────────────────────────────────────────────────────────
@@ -345,9 +352,10 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
 
     // Extract current state
     AiEntityState cur;
-    cur.health   = mon->GetfHealth();
-    cur.alive    = mon->g_Alive() != 0;
-    cur.pos      = mon->Position();
+    cur.health       = mon->GetfHealth();
+    cur.alive        = mon->g_Alive() != 0;
+    cur.invulnerable = mon->invulnerable() != 0;
+    cur.pos          = mon->Position();
 
     if (is_stalker)
     {

@@ -329,6 +329,7 @@ private:
 public:
 	IC void invulnerable(const bool& invulnerable);
 	IC bool invulnerable() const;
+	IC void set_invulnerable_direct(bool v);  // xrRazom: network-authoritative write, bypasses local guards
 
 private:
 	moving_object* m_moving_object;

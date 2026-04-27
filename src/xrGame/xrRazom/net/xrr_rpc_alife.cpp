@@ -32,6 +32,7 @@ static void read_mirror_spawn_entry(XrrReader& rd, XrrNetManager::PendingMirrorS
     e.movement_type = rd.r_u8();
     e.flags         = rd.r_u8();
     e.planner_state = rd.r_u8();
+    e.invulnerable  = rd.r_u8();
 }
 
 static void skip_mirror_spawn_entry(XrrReader& rd)
@@ -41,7 +42,7 @@ static void skip_mirror_spawn_entry(XrrReader& rd)
     rd.r_u16(); rd.r_u32(); rd.r_u8();
     rd.r_str(); rd.r_u8();
     rd.r_str(); rd.r_str();
-    rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8();
+    rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8();
 }
 
 bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)

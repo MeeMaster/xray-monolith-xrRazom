@@ -88,14 +88,14 @@ public:
                            pcstr weapon_section, u8 active_slot,
                            pcstr visual_name, pcstr character_name,
                            u8 body_state, u8 mental_state, u8 movement_type,
-                           u8 flags, u8 planner_state);
+                           u8 flags, u8 planner_state, u8 invulnerable = 0);
     void flush_online_bulk(u64 netid);
     void rpc_alife_entity_online(u32 host_id, pcstr section,
                                  float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
                                  pcstr weapon_section, u8 active_slot,
                                  pcstr visual_name, pcstr character_name,
                                  u8 body_state, u8 mental_state, u8 movement_type,
-                                 u8 flags, u8 planner_state);
+                                 u8 flags, u8 planner_state, u8 invulnerable = 0);
     void rpc_entity_released(u32 host_id);
     // Host → all peers: NPC died — peer plays death animation + ragdoll on mirror.
     // Distinct from ENTITY_RELEASED, which silently despawns (used for player-proxy
@@ -336,6 +336,7 @@ public:
         u8        movement_type{ 0 };
         u8        flags{ 0 };
         u8        planner_state{ 0 };
+        u8        invulnerable{ 0 };
     };
     struct PendingMirrorSetup {
         u16       client_id{ 0 };
@@ -347,6 +348,7 @@ public:
         u8        movement_type{ 0 };
         u8        flags{ 0 };
         u8        planner_state{ 0 };
+        u8        invulnerable{ 0 };
         u32       deadline_ms{ 0 };
     };
     xr_vector<PendingMirrorSpawn> m_pending_mirror_spawns;

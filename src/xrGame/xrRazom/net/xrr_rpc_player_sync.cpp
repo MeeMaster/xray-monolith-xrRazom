@@ -374,7 +374,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);
         if (mon && mon->g_Alive())
         {
-            mon->invulnerable(false);  // allow Die() to go through
+            mon->set_invulnerable_direct(false);  // bypass dummy setter guard so Die() goes through
             mon->Die(mon);
         }
 

@@ -23,6 +23,7 @@ struct AiSentState
     u8      planner_state { u8(-1) };  // eWorldOperator* low-byte; u8(-1) = initial/unknown
     u8      weapon_state  { 0 };       // CWeapon::EWeaponStates (eIdle, eReload, eFire, etc.)
     u8      weapon_substate { 0 };     // CWeapon::EWeaponSubStates (reload begin/process/end)
+    u8      invulnerable  { 0 };       // last transmitted invulnerable() state
     xr_string last_weapon_section;     // last transmitted weapon section for delta detection
 };
 
