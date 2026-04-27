@@ -296,6 +296,7 @@
     <ClCompile Include="net\xrr_net_send_level.cpp" />
     <ClCompile Include="net\xrr_rpc_alife.cpp" />
     <ClCompile Include="net\xrr_rpc_join.cpp" />
+    <ClCompile Include="net\xrr_rpc_npc_hit.cpp" />
     <ClCompile Include="net\xrr_rpc_player_sync.cpp" />
     <ClCompile Include="net\xrr_net_script.cpp" />
     <ClCompile Include="net\xrr_net_sockets.cpp" />

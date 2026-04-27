@@ -5,11 +5,12 @@
 #include "../core/xrr_buf.h"
 #include <steam/isteamnetworkingsockets.h>
 
-// Domain handlers (defined in xrr_rpc_join.cpp / xrr_rpc_alife.cpp / xrr_rpc_player_sync.cpp)
+// Domain handlers (defined in xrr_rpc_join.cpp / xrr_rpc_alife.cpp / xrr_rpc_player_sync.cpp / xrr_rpc_npc_hit.cpp)
 bool xrr_dispatch_join_msg       (lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender);
 bool xrr_dispatch_alife_msg      (lua_State* L, XrrMsgType type, XrrReader& rd);
 bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                                   HSteamNetConnection sender, const xr_vector<u8>& raw);
+void xrr_handle_npc_hit_peer     (lua_State* L, XrrReader& rd);  // peer-side: NPC hit on local actor
 
 // ── Wire helpers ──────────────────────────────────────────────────────────────
 
@@ -281,6 +282,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::WEATHER_SYNC:   handle_weather_sync(L, rd); break;
     case XrrMsgType::TASK_SYNC_WITH: handle_task_sync_with(L, rd); break;
     case XrrMsgType::EMISSION_SYNC_WITH: handle_emission_sync_with(L, rd); break;
+    case XrrMsgType::NPC_HIT_PEER:      xrr_handle_npc_hit_peer(L, rd); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

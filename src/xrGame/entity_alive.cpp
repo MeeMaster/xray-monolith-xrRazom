@@ -321,6 +321,14 @@ void CEntityAlive::Hit(SHit* pHDS)
 			RELATION_REGISTRY().Action(EA, this, RELATION_REGISTRY::ATTACK);
 		}
 	}
+
+	// xrRazom: when the peer's local actor hits a mirror NPC, relay the hit to the host
+	// so the host applies authoritative damage + faction goodwill cascade.
+	// Local blood/flinch already rendered above — do not return early.
+	xrr_send_peer_npc_hit(ID(), HDS);
+	// xrRazom: when a host NPC hits the peer's player-dummy proxy, relay to the peer actor.
+	// Use *pHDS (original power) so proxy invulnerability doesn't zero the relayed value.
+	xrr_relay_npc_hit_to_peer(ID(), *pHDS);
 }
 
 void CEntityAlive::OnEvent(NET_Packet& P, u16 type)

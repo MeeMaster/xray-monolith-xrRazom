@@ -30,6 +30,18 @@ bool xrr_friendly_fire();
 // No-op when there are no peers or when the thrower is a mirror NPC.
 void xrr_send_grenade_throw(u32 thrower_id, pcstr section);
 
+struct SHit;
+// Called from CEntityAlive::Hit when the local actor damages a mirrored NPC on peer side.
+// Sends PEER_NPC_HIT (reliable, peer→host) so the host can apply the damage to the
+// authoritative NPC and trigger faction goodwill cascade with the peer's proxy as attacker.
+// No-op on host, outside an active session, for player-dummy targets, or non-actor attackers.
+void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit);
+
+// Called from CEntityAlive::Hit when an NPC hits a player-dummy proxy on the host.
+// Sends NPC_HIT_PEER (reliable, host→peer) so the peer applies the damage to their local actor.
+// No-op on peer, outside an active session, or when target is not a player dummy.
+void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit);
+
 // Called from CMissile::Throw when the local actor (player) throws a grenade.
 // Receiver spawns a mirror grenade attached to the sender's player dummy.
 // No-op when no host session is active.

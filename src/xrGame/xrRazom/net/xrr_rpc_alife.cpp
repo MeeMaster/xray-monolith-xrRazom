@@ -10,6 +10,8 @@
 #include "ai_object_location.h"
 #include "entity_alive.h"
 
+void xrr_handle_peer_npc_hit(XrrReader& rd);
+
 // ── ALife / NPC mirror handlers ───────────────────────────────────────────────
 
 static void read_mirror_spawn_entry(XrrReader& rd, XrrNetManager::PendingMirrorSpawn& e)
@@ -199,6 +201,9 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         xrr_lua_call_safe(L, "OnPeerNpcKilled", 2);
         return true;
     }
+    case XrrMsgType::PEER_NPC_HIT:
+        xrr_handle_peer_npc_hit(rd);
+        return true;
     case XrrMsgType::ALIFE_NPC_STATE_BULK:
         xrr_apply_npc_state_bulk(L, rd);
         return true;

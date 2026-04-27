@@ -191,6 +191,15 @@ public:
                              float x, float y, float z, u32 lvid, u32 gvid);
     void    release_peer_proxy(u64 peer_netid);
 
+    // Host → peer: relay a hit on a player-dummy proxy to the owning peer's actor.
+    // Takes unpacked hit params so callers don't need to include Hit.h.
+    // No-op if proxy_host_id is not a registered dummy.
+    void    relay_npc_hit_to_peer(u32 attacker_host_id, u32 proxy_host_id,
+                                  float power, Fvector dir,
+                                  u16 bone_id, u8 hit_type, float impulse);
+    // Reverse lookup: player dummy host_id → owning peer's netid (0 if not found).
+    u64     player_dummy_peer_netid(u32 host_id) const;
+
     // Generic send helpers — also used by grenade and player-sync send paths.
     void    send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_unreliable(XrrMsgType type, const xr_vector<u8>& payload);
