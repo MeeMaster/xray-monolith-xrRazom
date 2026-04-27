@@ -424,7 +424,7 @@ void CAI_Stalker::HitSignal(float amount, Fvector& vLocalDir, CObject* who, s16 
 
 void CAI_Stalker::OnItemTake(CInventoryItem* inventory_item)
 {
-	// Mirror NPCs have their planner suppressed - skip callbacks that touch it
+	// NPC mirror only — player proxies (CProxyStalker) override OnItemTake directly.
 	if (xrr_is_mirror_npc(ID()))
 	{
 		CInventoryOwner::OnItemTake(inventory_item);
@@ -437,7 +437,7 @@ void CAI_Stalker::OnItemTake(CInventoryItem* inventory_item)
 
 void CAI_Stalker::OnItemDrop(CInventoryItem* inventory_item, bool just_before_destroy)
 {
-	// Mirror NPCs have their planner suppressed - skip callbacks that touch it
+	// NPC mirror only — player proxies (CProxyStalker) override OnItemDrop directly.
 	if (xrr_is_mirror_npc(ID()))
 	{
 		CInventoryOwner::OnItemDrop(inventory_item, just_before_destroy);

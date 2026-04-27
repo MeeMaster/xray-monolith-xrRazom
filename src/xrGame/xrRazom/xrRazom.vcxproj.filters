@@ -69,7 +69,13 @@
     <ClCompile Include="player\xrr_player_manager.cpp">
       <Filter>player</Filter>
     </ClCompile>
+    <ClCompile Include="player\xrr_proxy_stalker.cpp">
+      <Filter>player</Filter>
+    </ClCompile>
     <ClInclude Include="player\xrr_player_manager.h">
+      <Filter>player</Filter>
+    </ClInclude>
+    <ClInclude Include="player\xrr_proxy_stalker.h">
       <Filter>player</Filter>
     </ClInclude>
     <!-- sync/ -->

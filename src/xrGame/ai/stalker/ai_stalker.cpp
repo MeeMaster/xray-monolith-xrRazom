@@ -1322,17 +1322,15 @@ void CAI_Stalker::shedule_Update(u32 DT)
 
 			if (xrr_is_mirror_npc(ID()))
 			{
-				// Peer mirror: AI/Think() skipped, but still run UpdateInventoryOwner so
-				// CInventory::Update() transitions m_iActiveSlot = m_iNextActiveSlot.
-				// Without this tick, activate_slot() calls from Lua only set "next" and
-				// the item never shows in the mirror's hand.
+				// NPC mirror only — player proxies (CProxyStalker) override shedule_Update
+				// and never reach this path.
 				if (g_Alive())
 				{
 					START_PROFILE("stalker/schedule_update/mirror_inventory_owner")
 						UpdateInventoryOwner(DT);
 					STOP_PROFILE
 				}
-				return;  // NET deque trimmed in inherited path, AI skipped
+				return;
 			}
 
 			{

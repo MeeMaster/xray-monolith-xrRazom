@@ -307,7 +307,9 @@
     <ClInclude Include="net\xrr_net_sockets.h" />
     <!-- player/ -->
     <ClCompile Include="player\xrr_player_manager.cpp" />
+    <ClCompile Include="player\xrr_proxy_stalker.cpp" />
     <ClInclude Include="player\xrr_player_manager.h" />
+    <ClInclude Include="player\xrr_proxy_stalker.h" />
     <!-- sync/ -->
     <ClCompile Include="sync\xrr_ai_broadcast.cpp" />
     <ClCompile Include="sync\xrr_join_sync.cpp" />
