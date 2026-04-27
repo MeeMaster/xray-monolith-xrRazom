@@ -703,8 +703,8 @@ void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit)
 }
 
 // ── NPC_HIT_PEER send (host side) ─────────────────────────────────────────────
-// Called from CEntityAlive::Hit for every hit that lands on any entity. Guards
-// ensure we only fire on the host when an NPC hit lands on a player-dummy proxy.
+// Called from CCustomMonster::Hit before the invulnerability gate. Guards ensure
+// we only fire on the host when an NPC hit lands on a player-dummy proxy.
 
 void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit)
 {

@@ -869,16 +869,8 @@ void CCustomMonster::Hit(SHit* pHDS)
 	// so the peer's actor receives damage even though the proxy itself is immune.
 	xrr_relay_npc_hit_to_peer(ID(), *pHDS);
 
-	if (invulnerable())
-	{
-		// Allow visual effects (blood splats, wound particles, sounds, impulse)
-		// but restore health afterwards so the entity doesn't die or lose health.
-		float hp = GetfHealth();
+	if (!invulnerable())
 		inherited::Hit(pHDS);
-		SetfHealth(hp);
-		return;
-	}
-	inherited::Hit(pHDS);
 }
 
 void CCustomMonster::OnEvent(NET_Packet& P, u16 type)

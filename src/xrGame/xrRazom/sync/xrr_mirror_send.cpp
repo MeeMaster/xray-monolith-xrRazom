@@ -387,6 +387,10 @@ void xrr_on_entity_die(CGameObject* victim)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
 
+    // Player dummy death is driven by PLAYER_DIED, not NPC_DIED — skip to avoid
+    // double-Die() on peers when the proxy is killed via the PLAYER_DIED handler.
+    if (mgr->is_player_dummy_local(victim->ID())) return;
+
     mgr->rpc_npc_died(victim->ID());
 }
 

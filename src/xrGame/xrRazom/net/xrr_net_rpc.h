@@ -48,6 +48,7 @@ enum class XrrMsgType : u8
     NPC_DIED               = 0x25,  // host → all peers: NPC died — peer ragdolls mirror via Die()
     PEER_NPC_HIT           = 0x26,  // peer → host: peer's actor hit a mirrored NPC (reliable)
     NPC_HIT_PEER           = 0x27,  // host → peer: mirrored NPC hit the peer's player proxy (reliable)
+    PLAYER_DIED            = 0x28,  // peer/host → all: local actor died — call Die() on proxy
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

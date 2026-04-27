@@ -145,7 +145,25 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
 
     // Get local actor
     CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
-    if (!actor || !actor->g_Alive()) return;
+    bool is_alive = actor && actor->g_Alive();
+
+    if (!is_alive)
+    {
+        // Detect alive→dead transition: send PLAYER_DIED once so remote clients
+        // call Die() on the proxy and play the ragdoll animation.
+        if (st.last_alive)
+        {
+            st.last_alive = false;
+            XrrWriter w;
+            w.w_u64(mgr->get_my_snetid());
+            if (mgr->is_host())
+                mgr->send_rpc_all(XrrMsgType::PLAYER_DIED, w.buf);
+            else
+                mgr->send_to_host_reliable(XrrMsgType::PLAYER_DIED, w.buf);
+        }
+        return;
+    }
+    st.last_alive = true;
 
     // Read current state
     Fvector pos = actor->Position();

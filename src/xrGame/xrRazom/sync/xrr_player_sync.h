@@ -42,6 +42,9 @@ struct XrrPlayerSyncState
     // mirror for the peer is registered, so this guarantees host's dispatcher
     // is ready when peer's full state lands. Eliminates peer→host TP at start.
     bool      sent_initial_full_to_host { false };
+
+    // false init: first tick sets it true without firing PLAYER_DIED spuriously.
+    bool      last_alive { false };
 };
 
 // Per-tick send: read local actor state, send PLAYER_STATE delta if changed.

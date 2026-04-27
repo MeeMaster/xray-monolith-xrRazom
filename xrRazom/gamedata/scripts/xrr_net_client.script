@@ -280,6 +280,8 @@ function on_mirrored_npc_death(victim, killer)
     local client_id = victim:id()
     local host_id   = SteamGameManager():MirrorHostId(client_id)
     if host_id == 0 then return end
+    -- Player dummy death is driven by PLAYER_DIED, not peer NPC kill.
+    if SteamGameManager():IsPlayerDummy(host_id) then return end
     SteamGameManager():UnregisterMirror(host_id)
     SteamGameManager():SendPeerNpcKilled(host_id)
     log("[xrRazom][Client] PeerNpcKilled: client=" .. tostring(client_id)

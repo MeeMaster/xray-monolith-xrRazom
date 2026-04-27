@@ -37,8 +37,9 @@ struct SHit;
 // No-op on host, outside an active session, for player-dummy targets, or non-actor attackers.
 void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit);
 
-// Called from CEntityAlive::Hit when an NPC hits a player-dummy proxy on the host.
-// Sends NPC_HIT_PEER (reliable, host→peer) so the peer applies the damage to their local actor.
+// Called from CCustomMonster::Hit before the invulnerability gate when an NPC hits a
+// player-dummy proxy on the host. Sends NPC_HIT_PEER (reliable, host→peer) so the peer
+// applies the damage to their local actor even though the proxy itself is immune.
 // No-op on peer, outside an active session, or when target is not a player dummy.
 void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit);
 

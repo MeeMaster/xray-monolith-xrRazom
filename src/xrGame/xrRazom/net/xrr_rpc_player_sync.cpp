@@ -105,6 +105,8 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
             Msg("![xrRazom][player-sync] PLAYER_STATE: mirror client=%u not a monster", client_id);
             return true;
         }
+        // Drop stale PLAYER_STATE packets that arrive after PLAYER_DIED.
+        if (!mon->g_Alive()) return true;
 
         // Reassert invulnerable for player dummies so the spawn race window
         // doesn't leak (net_Spawn already does this; redundant retry covers the
@@ -337,6 +339,49 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                     nullptr);
             }
         }
+        return true;
+    }
+    case XrrMsgType::PLAYER_DIED:
+    {
+        u64 sender_netid = rd.r_u64();
+
+        auto* mgr = XrrNetManager::get();
+        if (!mgr || !g_pGameLevel) return true;
+
+        u16 client_id;
+        if (mgr->is_host())
+        {
+            u32 host_id = mgr->player_dummy_host_id(sender_netid);
+            if (host_id == 0)
+            {
+                Msg("![xrRazom][player-sync] PLAYER_DIED: no dummy for peer=%llu", sender_netid);
+                return true;
+            }
+            client_id = mgr->get_local_id_by_server_id(u16(host_id));
+        }
+        else
+        {
+            client_id = mgr->player_dummy_client_id(sender_netid);
+        }
+
+        if (client_id == u16(-1))
+        {
+            Msg("![xrRazom][player-sync] PLAYER_DIED: no mirror for peer=%llu", sender_netid);
+            return true;
+        }
+
+        CObject* obj = Level().Objects.net_Find(client_id);
+        CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);
+        if (mon && mon->g_Alive())
+        {
+            mon->invulnerable(false);  // allow Die() to go through
+            mon->Die(mon);
+        }
+
+        // Host relays to other peers so all clients see the ragdoll.
+        if (mgr->is_host())
+            mgr->relay_player_state_to_all_except(sender, raw);
+
         return true;
     }
     default:
