@@ -1,17 +1,29 @@
 #pragma once
 
-// Stalker-mirror upper-body bone callbacks.
+// Proxy-bone override callbacks.
 //
-// Two contributions, both applied to bip01_spine / spine1 / spine2:
-//   • roll  — torso lean (Q/E peek). Player dummies only — AI broadcast never
-//             sets PLAYER_LEAN, so NET_Last.o_torso.roll stays 0 for AI mirrors.
-//   • pitch — danger-state aim pitch. Any CAI_Stalker mirror in eMentalStateDanger
-//             tilts the upper body to aim, instead of only rotating the head.
+// xrr_install_player_lean  — upper-body roll/pitch driven from NET torso data.
+//   Applied to bip01_spine / spine1 / spine2. Retried on every PLAYER_STATE
+//   and ALIFE_NPC_STATE_BULK because set_visual_name rebuilds IKinematics and
+//   clears all bone callbacks. Idempotent via spine0 callback pointer check.
 //
-// Visual swaps via set_visual_name rebuild the IKinematics — call sites retry
-// after every PLAYER_STATE / ALIFE_NPC_STATE_BULK so the install self-heals.
-// Idempotent: early-return when our callback is already on spine0.
+// xrr_install_detector_arm — left-arm raise for "detector active" state.
+// xrr_uninstall_detector_arm — restores left-arm bones to animation control.
+//   Applied to bip01_l_upperarm + bip01_l_forearm. Called from
+//   ensure_mirror_detector on every PLAYER_EQUIPPED (section-change OR visual-
+//   swap) so the arm pose self-heals after outfit swaps.  Idempotent via
+//   upperarm callback pointer check.
+//
+// ADDING A NEW BONE OVERRIDE (e.g. "PDA held", "drinking"):
+//   1. Write static callback(s) in xrr_player_lean.cpp with tunable constants.
+//   2. Write install/uninstall following the detector-arm pattern below.
+//   3. Declare here.
+//   4. Call install from the relevant ensure_mirror_* function; call uninstall
+//      when the state ends.
 
 class CObject;
 
 void xrr_install_player_lean(CObject* proxy);
+
+void xrr_install_detector_arm(CObject* proxy);
+void xrr_uninstall_detector_arm(CObject* proxy);

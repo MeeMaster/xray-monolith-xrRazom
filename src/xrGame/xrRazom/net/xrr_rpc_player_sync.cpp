@@ -163,10 +163,12 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         XrrStrView weapon_sv    = rd.r_str();
         u8         active_slot  = rd.r_u8();
         u8         addon_state  = rd.r_u8();
+        XrrStrView detector_sv  = rd.r_str();
 
-        xr_string visual(visual_sv.ptr, visual_sv.len);
-        xr_string armor (armor_sv.ptr,  armor_sv.len);
-        xr_string weapon(weapon_sv.ptr, weapon_sv.len);
+        xr_string visual  (visual_sv.ptr,   visual_sv.len);
+        xr_string armor   (armor_sv.ptr,    armor_sv.len);
+        xr_string weapon  (weapon_sv.ptr,   weapon_sv.len);
+        xr_string detector(detector_sv.ptr, detector_sv.len);
 
         auto* mgr = XrrNetManager::get();
         if (!mgr) return true;
@@ -181,6 +183,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         // Always call ensure_mirror_weapon — it handles slot=0 (deactivate),
         // empty section (no-op), grenade swaps, and addon-state changes uniformly.
         mgr->ensure_mirror_weapon(client_id, active_slot, weapon.c_str(), addon_state);
+        mgr->ensure_mirror_detector(client_id, detector.c_str());
 
         // Apply visual swap directly to the mirror proxy. Empty visual means
         // "addon-only update" — keep the current skin. Compare before swapping so

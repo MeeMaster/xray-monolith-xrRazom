@@ -35,6 +35,7 @@ struct XrrPlayerSyncState
     xr_string last_weapon_sec;
     xr_string last_outfit_sec;
     xr_string last_visual;
+    xr_string last_detector_sec;  // "" = no detector showing
     u8        last_slot { 0xFF };  // 0xFF = uninitialized; first valid poll forces a send
     bool      equipped_baseline_valid { false };
     // One-shot: peer fires send_full to host once after receiving host's first

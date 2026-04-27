@@ -77,3 +77,96 @@ void xrr_install_player_lean(CObject* proxy)
     K->LL_GetBoneInstance(spine1  ).set_callback(bctCustom, Spin1Cb,    M);
     K->LL_GetBoneInstance(shoulder).set_callback(bctCustom, ShoulderCb, M);
 }
+
+// ── Detector arm pose ─────────────────────────────────────────────────────────
+// Overrides bip01_l_upperarm and bip01_l_forearm with a fixed rotation so the
+// left arm appears to hold a detector instead of hanging in the combat idle.
+//
+// TUNING WORKFLOW
+//   1. Change a constant below.
+//   2. Rebuild (xrRazom DLL only — build.ps1, ~30 s).
+//   3. Rejoin session → next PLAYER_EQUIPPED triggers ensure_mirror_detector
+//      → xrr_install_detector_arm reinstalls callbacks with the new values.
+//   4. Repeat until satisfied.
+//
+// COORDINATE SYSTEM  (bone-local, applied via mulA_43 = pre-multiply)
+//   setXYZ(x, y, z): additive Euler in bone-local frame applied BEFORE the
+//   animation's own transform.  Preserving .c keeps the bone pivot in place.
+//
+//   bip01_l_upperarm axes (stalker T-pose, arm pointing left):
+//     +x pitches the arm forward  (arm swings toward the player's front)
+//     -x pitches the arm backward
+//     +y yaws  the arm upward     (arm rises toward ceiling)
+//     +z rolls  the arm (twists around its length, tilts elbow in/out)
+//
+//   bip01_l_forearm axes (follows upperarm in T-pose):
+//     +x bends  the elbow (palm approaches shoulder)
+//     +y rotates forearm around its length: supinate (palm up) / pronate (palm down)
+//     +z twists  sideways
+//
+// FIRST-PASS STARTING VALUES
+//   Bump DET_ARM_X by ±0.3 until the arm reaches roughly forward.
+//   Then DET_ARM_Y to raise/lower height.
+//   Then DET_FORE_Y to rotate the palm so the detector screen faces the camera.
+
+// bip01_l_upperarm — primary arm forward-raise.
+// Tune these two first to get the arm into the right spatial position.
+static const float DET_ARM_X  =  0.6f;  // forward pitch:  0.0=idle, ~1.0=reach forward
+static const float DET_ARM_Y  =  0.3f;  // height:        positive=raise, negative=lower
+
+// bip01_l_forearm — palm / detector orientation.
+// Once the arm position looks right, adjust DET_FORE_Y to rotate the face of
+// the detector toward the camera.
+static const float DET_FORE_Y = -0.8f;  // forearm twist: positive=palm up, negative=palm down
+static const float DET_FORE_X =  0.0f;  // elbow bend:    usually 0, positive=more bent
+
+static void _BCL DetectorUpperarmCb(CBoneInstance* B)
+{
+    Fmatrix spin;
+    spin.setXYZ(DET_ARM_X, DET_ARM_Y, 0.f);
+    Fvector c = B->mTransform.c;
+    B->mTransform.mulA_43(spin);
+    B->mTransform.c = c;
+}
+
+static void _BCL DetectorForearmCb(CBoneInstance* B)
+{
+    Fmatrix spin;
+    spin.setXYZ(DET_FORE_X, DET_FORE_Y, 0.f);
+    Fvector c = B->mTransform.c;
+    B->mTransform.mulA_43(spin);
+    B->mTransform.c = c;
+}
+
+void xrr_install_detector_arm(CObject* proxy)
+{
+    if (!proxy) return;
+    IKinematics* K = smart_cast<IKinematics*>(proxy->Visual());
+    if (!K) return;
+
+    const u16 upperarm = K->LL_BoneID("bip01_l_upperarm");
+    const u16 forearm  = K->LL_BoneID("bip01_l_forearm");
+    if (upperarm == BI_NONE || forearm == BI_NONE) return;
+
+    // Idempotent: if our callback is already on upperarm, the whole set is live.
+    // This makes retry-after-visual-swap a cheap pointer compare in the common case.
+    if (K->LL_GetBoneInstance(upperarm).callback() == DetectorUpperarmCb) return;
+
+    K->LL_GetBoneInstance(upperarm).set_callback(bctCustom, DetectorUpperarmCb, nullptr);
+    K->LL_GetBoneInstance(forearm ).set_callback(bctCustom, DetectorForearmCb,  nullptr);
+}
+
+void xrr_uninstall_detector_arm(CObject* proxy)
+{
+    if (!proxy) return;
+    IKinematics* K = smart_cast<IKinematics*>(proxy->Visual());
+    if (!K) return;
+
+    const u16 upperarm = K->LL_BoneID("bip01_l_upperarm");
+    const u16 forearm  = K->LL_BoneID("bip01_l_forearm");
+
+    // reset_callback() sets fn=null, param=null, type=bctDummy — returns bone to
+    // pure animation control. Guard on BI_NONE so we never index out of range.
+    if (upperarm != BI_NONE) K->LL_GetBoneInstance(upperarm).reset_callback();
+    if (forearm  != BI_NONE) K->LL_GetBoneInstance(forearm ).reset_callback();
+}

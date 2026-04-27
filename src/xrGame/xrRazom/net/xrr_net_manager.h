@@ -131,6 +131,8 @@ public:
     // Mirror weapon state management (peer-side)
     void                        ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state = 0);
     void                        release_mirror_weapon(u16 client_id);
+    void                        ensure_mirror_detector(u16 client_id, pcstr section);
+    void                        release_mirror_detector(u16 client_id);
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z);
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
@@ -273,6 +275,9 @@ private:
         u8        addon_state{ 0 };  // m_flagsAddOnState bitfield (scope/silencer/GL)
     };
     std::unordered_map<u16, MirrorWeapon> m_mirror_weapons;
+
+    // Mirror detector attachment state (client_id → active detector section, "" = none).
+    std::unordered_map<u16, xr_string>    m_mirror_detector_sections;
 
 public:
     // Player-sync state — outbound delta baseline + addon-poll baseline. Defined in
