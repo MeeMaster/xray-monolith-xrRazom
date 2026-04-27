@@ -13,6 +13,7 @@
 #include "PHMovementControl.h"
 #include "Inventory.h"
 #include "Weapon.h"
+#include "WeaponKnife.h"
 #include "Missile.h"
 #include "CustomDevice.h"
 #include "Level.h"
@@ -93,10 +94,14 @@ static u8 derive_player_flags(CActor* actor)
     PIItem active = actor->inventory().ActiveItem();
     if (CWeapon* w = smart_cast<CWeapon*>(active))
     {
-        // CWeaponKnife::FireStart() never calls CShootingObject::FireStart(), so
-        // bWorking stays false during melee attacks. Cover both ranged (bWorking)
-        // and melee (eFire/eFire2 state) in a single check.
-        if (w->IsWorking() || w->GetState() == CWeapon::eFire || w->GetState() == CWeapon::eFire2)
+        // CWeaponKnife::FireStart() never calls CShootingObject::FireStart() so
+        // bWorking stays false during melee attacks — use GetState() for knives.
+        // Ranged weapons must NOT use GetState()==eFire: the eFire state persists
+        // for the full fire-animation duration after the trigger is released
+        // (~100 ms for MP5 @ 600 RPM), which causes FLAG_FIRING to stay set too
+        // long and turns a single tap on the peer into a short burst on the proxy.
+        bool is_knife = smart_cast<CWeaponKnife*>(w) != nullptr;
+        if (w->IsWorking() || (is_knife && (w->GetState() == CWeapon::eFire || w->GetState() == CWeapon::eFire2)))
             flags |= FLAG_FIRING;
         if (w->GetState() == CWeapon::eReload)
             flags |= FLAG_RELOAD;

@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_mirror_apply.h"
 #include "xrr_mirror_helpers.h"
+#include "../core/xrr_engine_bridge.h"
 #include "xrr_player_lean.h"
 #include "xrr_ai_flags.h"
 #include "../net/xrr_net_manager.h"
@@ -17,6 +18,7 @@
 #include "Inventory.h"
 #include "InventoryOwner.h"
 #include "Weapon.h"
+#include "WeaponMagazined.h"
 #include "WeaponKnife.h"
 #include "Missile.h"
 #include "xr_level_controller.h"
@@ -186,6 +188,20 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
     {
         // Rising edge: start firing.
         mgr->refill_mirror_weapon(st);
+        // For player-proxy dummies: issue CMD_STOP before CMD_START so that a
+        // previous shot's bWorking=true (still true for ~fOneShotTime after the
+        // queue fires) is cleared.  Without this, consecutive rapid shots from
+        // the peer hit FireStart's !IsWorking() guard and are silently dropped.
+        // Regular NPC mirrors are planner-driven and don't share this hazard.
+        if (xrr_is_player_dummy(client_id))
+            st->inventory().Action(kWPN_FIRE, CMD_STOP);
+        // The NPC planner normally calls SetQueueSize(GetCurrentFireMode()) before
+        // each fire action. The proxy bypasses the planner, so m_iQueueSize stays
+        // at WEAPON_ININITE_QUEUE (-1) and the weapon fires unlimited bursts until
+        // CMD_STOP. Sync it here: single-fire weapons (PM → 1) fire exactly once
+        // per trigger pull; full-auto weapons (-1) fire until the falling edge.
+        if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st->inventory().ActiveItem()))
+            w->SetQueueSize(w->GetCurrentFireMode());
         st->inventory().Action(kWPN_FIRE, CMD_START);
     }
     else if (was_firing && !now_firing)
