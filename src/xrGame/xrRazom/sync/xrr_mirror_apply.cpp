@@ -242,8 +242,13 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
         }
         else
         {
-            mgr->refill_mirror_weapon(st);
-            st->inventory().Action(kWPN_RELOAD, CMD_START);
+            // Do NOT call refill_mirror_weapon here: it would top up the magazine
+            // to full, causing Action(kWPN_RELOAD)'s guard (iAmmoElapsed < iMagazineSize)
+            // to bail and never call Reload(). Bypass Action entirely — SwitchState
+            // drives switch2_Reload() directly (plays animation + sound). At animation
+            // end, ReloadMagazine() safely no-ops (no ammo items in proxy inventory).
+            if (CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem()))
+                w->SwitchState(CWeapon::eReload);
         }
     }
     else if (was_reloading && !now_reloading)
