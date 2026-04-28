@@ -15,7 +15,11 @@ local function on_game_load()
 end
 
 local function actor_on_first_update()
-    GameLoaded = true
+    -- _G prefix is required: bare `GameLoaded` would write to xrr_callbacks's
+    -- module env, leaving xrr_core's _G.GameLoaded at false. RestoreSettings
+    -- (defined in xrr_core) then reads false and short-circuits before
+    -- pushing settings to the DLL.
+    _G.GameLoaded = true
 
     -- fake_start immediately transitions to the faction-start level.
     -- Setting m_game_loaded here would race the vanilla level-change and lose;
