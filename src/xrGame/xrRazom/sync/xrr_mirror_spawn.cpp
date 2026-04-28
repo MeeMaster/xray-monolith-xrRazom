@@ -17,6 +17,7 @@
 #include "ai_monster_space.h"
 #include "Missile.h"
 #include "Explosive.h"
+#include "entity_alive.h"
 #include "xrServer_Objects_Abstract.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include <algorithm>
@@ -99,6 +100,7 @@ void XrrNetManager::drain_pending_mirror_spawns()
             setup.flags         = entry.flags;
             setup.planner_state = entry.planner_state;
             setup.invulnerable  = entry.invulnerable;
+            setup.alive         = entry.alive;
             setup.deadline_ms   = Device.dwTimeGlobal + 3000u;
             m_pending_mirror_setups.push_back(std::move(setup));
 
@@ -235,6 +237,31 @@ void XrrNetManager::drain_pending_mirror_setups()
                 // Player dummies already handled above; this path covers planner != 254.
                 if (entry.planner_state != 254 && entry.invulnerable)
                     st->invulnerable(true);
+            }
+
+            // Corpse-on-join: host included this NPC in the bulk with alive=0
+            // (already dead at the moment the peer connected). The runtime
+            // NPC_DIED RPC won't fire — the engine Die() already happened on
+            // the host before the peer connected — so we ragdoll the mirror
+            // here. Skip player dummies (they use PLAYER_DIED, not the alive
+            // byte) and only act when the mirror actually came online alive.
+            if (entry.alive == 0 && entry.planner_state != 254)
+            {
+                if (CEntityAlive* ea = smart_cast<CEntityAlive*>(obj))
+                {
+                    if (ea->g_Alive())
+                    {
+                        // Unregister BEFORE Die so the death callback path
+                        // (on_mirrored_npc_death → SendPeerNpcKilled) doesn't
+                        // tell the host "the peer killed an NPC the host
+                        // already killed". Mirrors NPC_DIED handler order.
+                        const u32 host_id = mirror_host_id(entry.client_id);
+                        if (host_id != 0) unregister_mirror(host_id);
+                        ea->Die(ea);
+                        Msg("[xrRazom][Client] MirrorSetup corpse: client=%u host=%u",
+                            entry.client_id, host_id);
+                    }
+                }
             }
 
             Msg("[xrRazom][Client] MirrorSetup done: client=%u", entry.client_id);

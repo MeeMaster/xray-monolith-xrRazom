@@ -386,6 +386,7 @@ public:
         u8        flags{ 0 };
         u8        planner_state{ 0 };
         u8        invulnerable{ 0 };
+        u8        alive{ 1 };          // 0 = corpse-on-join: ragdoll the mirror after setup
         u32       deadline_ms{ 0 };
     };
     xr_vector<PendingMirrorSpawn> m_pending_mirror_spawns;
