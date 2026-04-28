@@ -326,7 +326,9 @@ void CEntityAlive::Hit(SHit* pHDS)
 	// so the host applies authoritative damage + faction goodwill cascade.
 	// Local blood/flinch already rendered above — do not return early.
 	xrr_send_peer_npc_hit(ID(), HDS);
-	// xrr_relay_npc_hit_to_peer lives in CCustomMonster::Hit before the invulnerable gate.
+	// PvP relays (host→peer + peer→host) live in CProxyStalker::Hit before the
+	// invulnerability gate. CEntityAlive::Hit isn't reached for invulnerable
+	// player_dummies, which is why those relays must sit higher up the chain.
 }
 
 void CEntityAlive::OnEvent(NET_Packet& P, u16 type)

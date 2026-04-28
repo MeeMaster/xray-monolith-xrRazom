@@ -19,9 +19,15 @@ BOOL CProxyStalker::net_Spawn(CSE_Abstract* DC)
 
 void CProxyStalker::Hit(SHit* pHDS)
 {
-    // Relay to peer before the invulnerability gate so the remote
-    // actor receives damage even though this proxy is immune.
+    // Relay to remote actor before the invulnerability gate. CCustomMonster::Hit
+    // short-circuits when invulnerable() is true, which would skip the relay.
+    // Both directions gate themselves: xrr_relay_npc_hit_to_peer is host→peer,
+    // xrr_send_peer_actor_hit is peer→host. Each is no-op on the wrong side.
+    // Pass *pHDS (raw, pre-modification) so the receiver runs the full Hit()
+    // chain — armor, outfit upgrades, artifacts, bone scale — once on its
+    // authoritative actor (Option A: host-side calc).
     xrr_relay_npc_hit_to_peer(ID(), *pHDS);
+    xrr_send_peer_actor_hit(ID(), *pHDS);
     inherited::Hit(pHDS);
 }
 

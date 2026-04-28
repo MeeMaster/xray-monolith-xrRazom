@@ -12,6 +12,7 @@
 #include "CustomMonster.h"
 
 void xrr_handle_peer_npc_hit(XrrReader& rd);
+void xrr_handle_peer_actor_hit(XrrReader& rd);
 
 // ── ALife / NPC mirror handlers ───────────────────────────────────────────────
 
@@ -181,13 +182,14 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
 
         // Use origin + velocity sent by host — no need to recompute on peer.
         XrrNetManager::PendingPeerGrenade e;
-        e.section    = sec_buf;
-        e.pos        = Fvector{ox, oy, oz};
-        e.vel        = Fvector{vx, vy, vz};
-        e.lvid       = st->ai_location().level_vertex_id();
-        e.gvid       = st->ai_location().game_vertex_id();
-        e.entity_id  = 0;
-        e.deadline_ms = 0;
+        e.section      = sec_buf;
+        e.pos          = Fvector{ox, oy, oz};
+        e.vel          = Fvector{vx, vy, vz};
+        e.lvid         = st->ai_location().level_vertex_id();
+        e.gvid         = st->ai_location().game_vertex_id();
+        e.entity_id    = 0;
+        e.initiator_id = st->ID();   // mirror stalker — xrr_is_mirror_npc gate in CExplosive::Explode
+        e.deadline_ms  = 0;
         mgr->m_pending_peer_grenades.push_back(std::move(e));
         return true;
     }
@@ -214,6 +216,9 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     }
     case XrrMsgType::PEER_NPC_HIT:
         xrr_handle_peer_npc_hit(rd);
+        return true;
+    case XrrMsgType::PEER_ACTOR_HIT:
+        xrr_handle_peer_actor_hit(rd);
         return true;
     case XrrMsgType::ALIFE_NPC_STATE_BULK:
         xrr_apply_npc_state_bulk(L, rd);

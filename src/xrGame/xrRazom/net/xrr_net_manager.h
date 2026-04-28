@@ -370,6 +370,7 @@ public:
         u32       lvid;
         u16       gvid;
         u16       entity_id{ 0 };   // 0 = not spawned yet
+        u16       initiator_id{ u16(-1) };  // mirror stalker (proxy/NPC) — gates explosion damage
         u32       deadline_ms{ 0 };
     };
     xr_vector<PendingPeerGrenade> m_pending_peer_grenades;

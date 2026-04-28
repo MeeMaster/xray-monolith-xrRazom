@@ -25,6 +25,7 @@
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "ai_monster_space.h"
 #include "Missile.h"
+#include "Explosive.h"
 #include "Hit.h"
 #include "Actor.h"
 #include "script_attachment_manager.h"
@@ -794,6 +795,13 @@ void XrrNetManager::drain_pending_grenades()
             if (missile)
             {
                 missile->peer_activate_throw(e.pos, e.vel);
+                // Attribute the explosion to the mirror stalker so
+                // CExplosive::Explode's xrr_is_mirror_npc(Initiator()) gate
+                // suppresses frag bullets + blast-wave hits. Without an
+                // initiator, Initiator() falls back to the grenade's own ID
+                // and the gate misses.
+                if (CExplosive* explosive = smart_cast<CExplosive*>(obj))
+                    explosive->SetInitiator(e.initiator_id);
             }
             return true;  // done
         });
@@ -836,6 +844,39 @@ void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit)
     mgr->send_to_host_reliable(XrrMsgType::PEER_NPC_HIT, w.buf);
 }
 
+// ── PEER_ACTOR_HIT send (peer side, PvP) ──────────────────────────────────────
+// Called from CEntityAlive::Hit alongside xrr_send_peer_npc_hit. Mirror function
+// for player-dummy targets: when the peer's local actor lands a hit on the host's
+// player-dummy on the peer's machine AND FF is on, relays the hit to the host so
+// the host applies authoritative damage to its own actor.
+
+void xrr_send_peer_actor_hit(u16 target_client_id, const SHit& hit)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host() || !mgr->is_session_active()) return;
+
+    // FF/PvP gate — when off, peer projectiles never propagate to host actor.
+    if (!xrr_friendly_fire()) return;
+
+    // Target must be a player dummy on this peer (host's avatar, in our case).
+    if (!mgr->is_player_dummy_local(target_client_id)) return;
+
+    // Attacker must be the local actor (not another NPC, not a hit relay).
+    if (!g_pGameLevel) return;
+    CObject* local_actor = Level().CurrentEntity();
+    if (!local_actor || hit.who != local_actor) return;
+
+    XrrWriter w;
+    w.w_u64(mgr->get_my_snetid());          // sender netid → host identifies which peer hit it
+    w.w_f32(hit.power);
+    w.w_f32(hit.dir.x); w.w_f32(hit.dir.y); w.w_f32(hit.dir.z);
+    w.w_u16(hit.boneID);
+    w.w_u8(static_cast<u8>(hit.hit_type));
+    w.w_f32(hit.impulse);
+
+    mgr->send_to_host_reliable(XrrMsgType::PEER_ACTOR_HIT, w.buf);
+}
+
 // ── NPC_HIT_PEER send (host side) ─────────────────────────────────────────────
 // Called from CCustomMonster::Hit before the invulnerability gate. Guards ensure
 // we only fire on the host when an NPC hit lands on a player-dummy proxy.
@@ -848,10 +889,12 @@ void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit)
     // Target must be a player dummy (the peer's proxy stalker on the host).
     if (!mgr->is_player_dummy_local(target_local_id)) return;
 
-    // Skip hits from the local actor (PvP, propagation TBD).
+    // PvP: actor→proxy hits relay only when FF is on. Otherwise drop them so
+    // the host's actor can't damage another player. (NPC→proxy hits always
+    // relay so vanilla NPCs still threaten remote players.)
     if (!g_pGameLevel) return;
     CObject* local_actor = Level().CurrentEntity();
-    if (hit.who == local_actor) return;
+    if (hit.who == local_actor && !xrr_friendly_fire()) return;
 
     // On the host, local_id == host_id for spawned objects.
     const u32 proxy_host_id    = static_cast<u32>(target_local_id);

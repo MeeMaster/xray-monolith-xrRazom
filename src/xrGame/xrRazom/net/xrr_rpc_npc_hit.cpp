@@ -3,6 +3,7 @@
 #include "xrr_net_manager.h"
 #include "xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_engine_bridge.h"   // xrr_friendly_fire — PvP gate on PEER_ACTOR_HIT receive
 #include "Level.h"
 #include "entity_alive.h"
 #include "Hit.h"
@@ -81,6 +82,48 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
 //   u16  bone_id            — hit bone (BI_NONE = 0xFFFF if unknown)
 //   u8   hit_type           — ALife::EHitType ordinal
 //   f32  impulse            — physics impulse
+
+// ── PEER_ACTOR_HIT host-side handler (PvP) ────────────────────────────────────
+// Receives the peer's actor → host's player_dummy hit (relayed from the peer's
+// machine). Applies authoritative damage to the host's local actor. No goodwill
+// cascade between players (per design — PvP is intentional friendly fire).
+//
+// Wire layout (peer → host, reliable):
+//   u64  sender_netid   — peer's Steam netid (informational; host already trusts the relay)
+//   f32  power
+//   f32  dir.x/y/z
+//   u16  bone_id
+//   u8   hit_type
+//   f32  impulse
+
+void xrr_handle_peer_actor_hit(XrrReader& rd)
+{
+    if (!g_pGameLevel) return;
+
+    /* sender_netid */ (void)rd.r_u64();
+    const float power      = rd.r_f32();
+    Fvector dir;
+    dir.x = rd.r_f32(); dir.y = rd.r_f32(); dir.z = rd.r_f32();
+    const u16 bone_id      = rd.r_u16();
+    const u8  hit_type_raw = rd.r_u8();
+    const float impulse    = rd.r_f32();
+
+    // FF gate also on the receive side: paranoid double-check in case the
+    // toggle flipped between send and arrival.
+    if (!xrr_friendly_fire()) return;
+
+    CObject* actor = Level().CurrentEntity();
+    CEntityAlive* ea = smart_cast<CEntityAlive*>(actor);
+    if (!ea || !ea->g_Alive()) return;
+
+    // Self-attack semantics: pass the local actor as attacker. Skips faction
+    // goodwill cascade (Hit short-circuits goodwill when whoID == ID()).
+    Fvector bone_pos; bone_pos.set(0.f, 0.f, 0.f);
+    SHit hit(power, dir, ea, bone_id, bone_pos,
+             impulse, static_cast<ALife::EHitType>(hit_type_raw),
+             /*armor_piercing=*/0.f, /*aim_bullet=*/false);
+    ea->Hit(&hit);
+}
 
 void xrr_handle_npc_hit_peer(lua_State* /*L*/, XrrReader& rd)
 {

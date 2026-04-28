@@ -306,13 +306,14 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         sec_buf[sec_len] = '\0';
 
         XrrNetManager::PendingPeerGrenade e;
-        e.section     = sec_buf;
-        e.pos         = Fvector{ox, oy, oz};
-        e.vel         = Fvector{vx, vy, vz};
-        e.lvid        = st->ai_location().level_vertex_id();
-        e.gvid        = st->ai_location().game_vertex_id();
-        e.entity_id   = 0;
-        e.deadline_ms = 0;
+        e.section      = sec_buf;
+        e.pos          = Fvector{ox, oy, oz};
+        e.vel          = Fvector{vx, vy, vz};
+        e.lvid         = st->ai_location().level_vertex_id();
+        e.gvid         = st->ai_location().game_vertex_id();
+        e.entity_id    = 0;
+        e.initiator_id = st->ID();   // proxy stalker — xrr_is_mirror_npc gate in CExplosive::Explode
+        e.deadline_ms  = 0;
         mgr->m_pending_peer_grenades.push_back(std::move(e));
 
         // Drive the proxy's grenade through eThrow so the stalker torso animation
