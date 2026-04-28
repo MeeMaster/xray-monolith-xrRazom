@@ -412,6 +412,7 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
         m_mirror_last_flags.erase(client_id);
         m_mirror_last_body_state.erase(client_id);
         m_mirror_last_mental_state.erase(client_id);
+        m_rising_credit.erase(client_id);
         m_mirror_weapons.erase(client_id);
         release_mirror_detector(client_id);
     }

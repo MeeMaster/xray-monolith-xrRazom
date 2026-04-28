@@ -37,7 +37,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         Fvector pos{ 0, 0, 0 };
         float body_yaw = 0, torso_yaw = 0, torso_pitch = 0, torso_roll = 0;
         float health = 0, radiation = 0;
-        u8 flags = 0, slot = 0, vtier = 0;
+        u8 flags = 0, slot = 0, vtier = 0, shot_delta = 0;
 
         if (mask & AI_POS)
         {
@@ -64,6 +64,8 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
             radiation = rd.r_f32();
         if (mask & PLAYER_LEAN)
             torso_roll = rd.r_f32();
+        if (mask & PLAYER_SHOTS)
+            shot_delta = rd.r_u8();
         (void)radiation;  // not yet applied to proxy — sync wire-format only
 
         auto* mgr = XrrNetManager::get();
@@ -131,10 +133,23 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         // Idempotent + early-return when already installed (one pointer compare).
         xrr_install_player_lean(obj);
 
-        if (mask & AI_FLAGS)
+        if (mask & (AI_FLAGS | PLAYER_SHOTS))
         {
             if (CAI_Stalker* st = smart_cast<CAI_Stalker*>(mon))
-                apply_stalker_flags(mgr, st, flags, slot, vtier, client_id, host_id_for_apply);
+            {
+                // When only PLAYER_SHOTS is set (flags unchanged this tick, so AI_FLAGS
+                // was suppressed by delta compression), flags=0 was never read from the
+                // wire. Pass the last-known flags so edge detection in apply_firing_state
+                // stays coherent — otherwise every shot tick with no AI_FLAGS looks like
+                // a FLAG_FIRING falling edge, triggering CMD_STOP per shot (the twitching).
+                u8 eff_flags = (mask & AI_FLAGS)
+                    ? flags
+                    : (mgr->m_mirror_last_flags.count(client_id)
+                        ? mgr->m_mirror_last_flags.at(client_id) : u8(0));
+                Msg("[xrRazom][fire-recv] mask=0x%04x wire_flags=0x%02x eff=0x%02x delta=%u id=%u",
+                    (unsigned)mask, (unsigned)flags, (unsigned)eff_flags, (unsigned)shot_delta, client_id);
+                apply_stalker_flags(mgr, st, eff_flags, slot, vtier, client_id, host_id_for_apply, shot_delta);
+            }
         }
 
         // Host relays to other peers (peer-only path doesn't relay).

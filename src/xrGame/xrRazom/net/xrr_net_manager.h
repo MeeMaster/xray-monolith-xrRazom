@@ -254,6 +254,9 @@ public:
     // Per-mirror last flags for fire/reload edge detection. Direct access from
     // xrr_mirror_apply.cpp, cleared on player-dummy release.
     std::unordered_map<u16, u8>   m_mirror_last_flags;
+    // Shots fired by a RISING edge not yet confirmed by MIDBURST. Used to
+    // suppress FALLBACK duplicates when the ammo decrement arrives after FALLING.
+    std::unordered_map<u16, u8>   m_rising_credit;
     // Per-mirror last applied body/mental state so apply_stalker_flags can
     // skip redundant set_* calls that would restart the animation cycle.
     // movement_type isn't cached — it's receiver-derived per-frame from NET

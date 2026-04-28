@@ -64,9 +64,10 @@ void XrrNetManager::unregister_mirror(u32 host_id)
         release_mirror_weapon(client_id);  // release dummy weapon before erasing
         m_mirror_client_ids.erase(client_id);
         m_mirror_map.erase(it);
-        m_mirror_last_flags.erase(client_id);  // clear cached flags for fire edge detection
+        m_mirror_last_flags.erase(client_id);
         m_mirror_last_body_state.erase(client_id);
         m_mirror_last_mental_state.erase(client_id);
+        m_rising_credit.erase(client_id);
     }
 }
 
@@ -92,6 +93,7 @@ void XrrNetManager::clear_mirror_map()
     m_mirror_last_flags.clear();
     m_mirror_last_body_state.clear();
     m_mirror_last_mental_state.clear();
+    m_rising_credit.clear();
     m_mirror_weapons.clear();
     m_mirror_detector_sections.clear();
     m_pending_activations.clear();

@@ -175,49 +175,97 @@ void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 slot, u16 client_id)
 }
 
 // -----------------------------------------------------------------------------
-// Helper: Apply firing state with edge detection
+// Helper: Apply firing state
 // -----------------------------------------------------------------------------
-void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id, u32 host_id)
+void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id, u32 host_id, u8 shot_delta)
 {
     u8 prev_flags = mgr->m_mirror_last_flags.count(client_id)
                     ? mgr->m_mirror_last_flags[client_id] : 0;
     bool was_firing = (prev_flags & FLAG_FIRING) != 0;
     bool now_firing = (flags & FLAG_FIRING) != 0;
 
-    if (!was_firing && now_firing)
+    bool is_player = xrr_is_player_dummy(client_id);
+    bool active_is_knife = smart_cast<CWeaponKnife*>(st->inventory().ActiveItem()) != nullptr;
+
+    if (is_player && !active_is_knife)
     {
-        // Rising edge: start firing.
-        mgr->refill_mirror_weapon(st);
-        // For player-proxy dummies: issue CMD_STOP before CMD_START so that a
-        // previous shot's bWorking=true (still true for ~fOneShotTime after the
-        // queue fires) is cleared.  Without this, consecutive rapid shots from
-        // the peer hit FireStart's !IsWorking() guard and are silently dropped.
-        // Regular NPC mirrors are planner-driven and don't share this hazard.
-        if (xrr_is_player_dummy(client_id))
-            st->inventory().Action(kWPN_FIRE, CMD_STOP);
-        // The NPC planner normally calls SetQueueSize(GetCurrentFireMode()) before
-        // each fire action. The proxy bypasses the planner, so m_iQueueSize stays
-        // at WEAPON_ININITE_QUEUE (-1) and the weapon fires unlimited bursts until
-        // CMD_STOP. Sync it here: single-fire weapons (PM → 1) fire exactly once
-        // per trigger pull; full-auto weapons (-1) fire until the falling edge.
-        if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st->inventory().ActiveItem()))
-            w->SetQueueSize(w->GetCurrentFireMode());
-        st->inventory().Action(kWPN_FIRE, CMD_START);
-    }
-    else if (was_firing && !now_firing)
-    {
-        // Falling edge: stop firing.
-        // Knife ignores CMD_STOP entirely. If the attack animation ended normally
-        // the weapon is already in eIdle; if something stalled it, force a reset.
-        if (CWeaponKnife* knife = smart_cast<CWeaponKnife*>(st->inventory().ActiveItem()))
+        CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st->inventory().ActiveItem());
+        const char* wpn_sec = w ? w->cNameSect().c_str() : "none";
+
+        if (!was_firing && now_firing)
         {
-            u32 s = knife->GetState();
-            if (s == CWeapon::eFire || s == CWeapon::eFire2)
-                knife->SwitchState(CWeapon::eIdle);
+            mgr->refill_mirror_weapon(st);
+            st->inventory().Action(kWPN_FIRE, CMD_STOP);
+            int q = w ? w->GetCurrentFireMode() : 1;
+            if (w) { w->ForceReadyToFire(); w->SetQueueSize(q); }
+            st->inventory().Action(kWPN_FIRE, CMD_START);
+            // Debit q shots so a late ammo-delta packet (PLAYER_SHOTS after FALLING)
+            // doesn't trigger a duplicate FALLBACK fire.
+            mgr->m_rising_credit[client_id] = (q > 0) ? static_cast<u8>(std::min(q, 255)) : u8(0);
+            Msg("[xrRazom][fire] RISING  id=%u wpn=%s flags=0x%02x prev=0x%02x delta=%u queue=%d",
+                client_id, wpn_sec, (unsigned)flags, (unsigned)prev_flags, (unsigned)shot_delta, q);
         }
-        else
+        else if (was_firing && !now_firing)
         {
             st->inventory().Action(kWPN_FIRE, CMD_STOP);
+            Msg("[xrRazom][fire] FALLING id=%u wpn=%s flags=0x%02x prev=0x%02x delta=%u",
+                client_id, wpn_sec, (unsigned)flags, (unsigned)prev_flags, (unsigned)shot_delta);
+        }
+        else if (now_firing && shot_delta > 0)
+        {
+            mgr->refill_mirror_weapon(st);
+            u8& cr = mgr->m_rising_credit[client_id];
+            cr = (shot_delta >= cr) ? u8(0) : u8(cr - shot_delta);
+            Msg("[xrRazom][fire] MIDBURST id=%u wpn=%s flags=0x%02x delta=%u",
+                client_id, wpn_sec, (unsigned)flags, (unsigned)shot_delta);
+        }
+        else if (!now_firing && shot_delta > 0)
+        {
+            // Subtract RISING credit — ammo delta may belong to a shot already fired
+            // by the rising edge (bWorking cleared before the ammo counter ticked).
+            u8& cr = mgr->m_rising_credit[client_id];
+            u8 effective = (shot_delta > cr) ? (shot_delta - cr) : u8(0);
+            cr = 0;
+            if (effective > 0)
+            {
+                mgr->refill_mirror_weapon(st);
+                st->inventory().Action(kWPN_FIRE, CMD_STOP);
+                if (w) { w->ForceReadyToFire(); w->SetQueueSize(static_cast<int>(effective)); }
+                st->inventory().Action(kWPN_FIRE, CMD_START);
+            }
+            Msg("[xrRazom][fire] FALLBACK id=%u wpn=%s flags=0x%02x prev=0x%02x delta=%u effective=%u",
+                client_id, wpn_sec, (unsigned)flags, (unsigned)prev_flags, (unsigned)shot_delta, (unsigned)effective);
+        }
+    }
+    else
+    {
+        // NPC mirrors + player proxy knife. Knife: FireStart doesn't set bWorking,
+        // so GetState()==eFire is the only reliable indicator (matches derive_player_flags).
+        if (!was_firing && now_firing)
+        {
+            // Rising edge: start firing.
+            mgr->refill_mirror_weapon(st);
+            // Planner normally calls SetQueueSize before each fire action.
+            // NPC mirrors bypass the planner; sync queue size here so single-fire
+            // weapons (PM → 1) fire once per edge and auto weapons fire until CMD_STOP.
+            if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st->inventory().ActiveItem()))
+                w->SetQueueSize(w->GetCurrentFireMode());
+            st->inventory().Action(kWPN_FIRE, CMD_START);
+        }
+        else if (was_firing && !now_firing)
+        {
+            // Falling edge: stop firing.
+            // Knife ignores CMD_STOP. If the attack animation stalled, force reset.
+            if (CWeaponKnife* knife = smart_cast<CWeaponKnife*>(st->inventory().ActiveItem()))
+            {
+                u32 s = knife->GetState();
+                if (s == CWeapon::eFire || s == CWeapon::eFire2)
+                    knife->SwitchState(CWeapon::eIdle);
+            }
+            else
+            {
+                st->inventory().Action(kWPN_FIRE, CMD_STOP);
+            }
         }
     }
 
@@ -277,7 +325,7 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
 // -----------------------------------------------------------------------------
 // Helper: Apply stalker flags (body/movement/mental state, strap, firing)
 // -----------------------------------------------------------------------------
-void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id, u32 host_id)
+void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id, u32 host_id, u8 shot_delta)
 {
     // Decode body/mental from flags; skip set_* when unchanged so we don't
     // re-trigger the animation selector. movement_type is NOT applied here —
@@ -309,8 +357,8 @@ void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot,
     // Apply strapped mode
     apply_strapped_mode(st, flags, slot, client_id);
 
-    // Apply firing state with edge detection
-    apply_firing_state(mgr, st, flags, client_id, host_id);
+    // Apply firing state
+    apply_firing_state(mgr, st, flags, client_id, host_id, shot_delta);
 }
 
 // -----------------------------------------------------------------------------

@@ -23,8 +23,9 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
 // Apply strapped mode to weapon.
 void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 slot, u16 client_id);
 
-// Apply firing state with edge detection.
-void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id, u32 host_id);
+// Apply firing state. For player-proxy ranged weapons uses shot_delta (ammo-elapsed
+// decrement) for exact shot count; for NPC mirrors and knife uses FLAG_FIRING edges.
+void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id, u32 host_id, u8 shot_delta = 0);
 
 // Apply stalker flags (body/movement/mental state, strap, firing).
-void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id, u32 host_id);
+void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id, u32 host_id, u8 shot_delta = 0);

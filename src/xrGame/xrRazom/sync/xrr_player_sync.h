@@ -46,6 +46,11 @@ struct XrrPlayerSyncState
 
     // false init: first tick sets it true without firing PLAYER_DIED spuriously.
     bool      last_alive { false };
+
+    // Shot-delta tracking: ammo-elapsed snapshot from the previous tick.
+    // 0xFF = uninitialized (no magazined weapon last tick or first tick after equip).
+    // shot_delta = prev_ammo_elapsed - curr_ammo_elapsed when curr < prev and not reloading.
+    u8        prev_ammo_elapsed { 0xFF };
 };
 
 // Per-tick send: read local actor state, send PLAYER_STATE delta if changed.

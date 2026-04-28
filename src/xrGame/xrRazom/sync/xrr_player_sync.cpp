@@ -13,6 +13,7 @@
 #include "PHMovementControl.h"
 #include "Inventory.h"
 #include "Weapon.h"
+#include "WeaponMagazined.h"
 #include "WeaponKnife.h"
 #include "Missile.h"
 #include "CustomDevice.h"
@@ -197,6 +198,24 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     // it for player proxies.
     u8 vtier = derive_player_vtier_from_intent(actor);
 
+    u8 shot_delta = 0;
+    if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(actor->inventory().ActiveItem()))
+    {
+        u8 curr_ammo = static_cast<u8>(w->GetAmmoElapsed());
+        if (st.prev_ammo_elapsed != 0xFF        // initialized
+            && !(flags & FLAG_RELOAD)            // not mid-reload (ammo may change as mag empties)
+            && curr_ammo < st.prev_ammo_elapsed) // ammo went down → shots fired
+        {
+            u8 delta = st.prev_ammo_elapsed - curr_ammo;
+            shot_delta = (delta > 15) ? u8(15) : delta;  // cap to 4-bit range (never > 1 in practice)
+        }
+        st.prev_ammo_elapsed = curr_ammo;
+    }
+    else
+    {
+        st.prev_ammo_elapsed = 0xFF;  // reset when no magazined weapon equipped
+    }
+
     // Compute delta mask
     st.tick_count++;
     bool is_heartbeat = (st.tick_count % HEARTBEAT_TICKS == 0);
@@ -237,7 +256,18 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
             mask |= PLAYER_LEAN;
     }
 
+    // shot_delta is always fresh (not delta-compressed); include regardless of heartbeat.
+    if (shot_delta > 0) mask |= PLAYER_SHOTS;
+
     if (mask == 0) return; // Nothing changed
+
+    if (mask & (AI_FLAGS | PLAYER_SHOTS))
+    {
+        PIItem active = actor->inventory().ActiveItem();
+        const char* wpn = active ? active->object().cNameSect().c_str() : "none";
+        Msg("[xrRazom][fire-send] mask=0x%04x flags=0x%02x delta=%u wpn=%s",
+            (unsigned)mask, (unsigned)flags, (unsigned)shot_delta, wpn);
+    }
 
     // Serialize.
     XrrWriter w;
@@ -269,6 +299,8 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
         w.w_f32(radiation);
     if (mask & PLAYER_LEAN)
         w.w_f32(torso_roll);
+    if (mask & PLAYER_SHOTS)
+        w.w_u8(shot_delta);
 
     // Send
     if (mgr->is_host())
