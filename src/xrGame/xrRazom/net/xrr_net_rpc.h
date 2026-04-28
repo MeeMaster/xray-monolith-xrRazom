@@ -61,7 +61,8 @@ enum AiStateMask : u16
     AI_AIM          = 0x0004,  // torso yaw or pitch changed
     AI_HEALTH       = 0x0008,  // health changed
     AI_FLAGS        = 0x0010,  // body_state_flags / active_slot / velocity_tier changed
-    AI_DEAD         = 0x0020,  // alive→dead transition this tick (hint before ENTITY_RELEASED)
+    // AI_DEAD = 0x0020 — REMOVED: was a "alive→dead transition" hint, but the receiver
+    //                    never read it (death is handled via ENTITY_RELEASED / NPC_DIED).
     // AI_ANIM = 0x0040 — REMOVED: MotionID is engine-instance-local, not portable to peer.
     //                    Crashes with _Xrange when played on separately-loaded skeleton.
     //                    Semantic-key approach used instead (AI_PLANNER_STATE).

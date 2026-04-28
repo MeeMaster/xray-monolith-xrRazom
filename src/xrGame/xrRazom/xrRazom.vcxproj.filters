@@ -97,6 +97,12 @@
     <ClCompile Include="sync\xrr_ai_broadcast.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_alife_send.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_grenade_send.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_join_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -109,9 +115,6 @@
     <ClCompile Include="sync\xrr_mirror_registry.cpp">
       <Filter>sync</Filter>
     </ClCompile>
-    <ClCompile Include="sync\xrr_mirror_send.cpp">
-      <Filter>sync</Filter>
-    </ClCompile>
     <ClCompile Include="sync\xrr_mirror_spawn.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -119,6 +122,12 @@
       <Filter>sync</Filter>
     </ClCompile>
     <ClCompile Include="sync\xrr_mirror_weapon.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_npc_inventory.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_peer_proxy.cpp">
       <Filter>sync</Filter>
     </ClCompile>
     <ClCompile Include="sync\xrr_player_lean.cpp">

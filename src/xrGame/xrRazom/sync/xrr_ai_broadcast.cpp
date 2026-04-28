@@ -186,7 +186,6 @@ struct AiEntityState
     u8      weapon_state { 0 };
     u8      weapon_substate{ 0 };
     pcstr   weapon_section{ "" };
-    bool    alive        { false };
     bool    scripted     { false };
     bool    invulnerable { false };
 };
@@ -248,7 +247,7 @@ static void extract_monster_state(CBaseMonster* m, AiEntityState& out)
 // ── Delta mask computation ────────────────────────────────────────────────────
 
 static u16 compute_delta_mask(const AiEntityState& cur, const AiSentState& prev,
-                                bool is_new, bool is_stalker, bool alive)
+                                bool is_new, bool is_stalker)
 {
     u16 mask = 0;
 
@@ -268,8 +267,6 @@ static u16 compute_delta_mask(const AiEntityState& cur, const AiSentState& prev,
         mask |= AI_HEALTH;
     if (is_new || cur.flags != prev.flags || cur.slot != prev.slot || cur.vtier != prev.velocity_tier)
         mask |= AI_FLAGS;
-    if (!alive && prev.alive)
-        mask |= AI_DEAD;
     u8 cur_invuln = cur.invulnerable ? 1u : 0u;
     if (is_new || cur_invuln != prev.invulnerable)
         mask |= AI_INVULN;
@@ -333,7 +330,6 @@ static void update_cache(AiSentState& prev, const AiEntityState& cur, u32 tick)
     prev.flags          = cur.flags;
     prev.slot           = cur.slot;
     prev.velocity_tier  = cur.vtier;
-    prev.alive          = cur.alive ? 1u : 0u;
     prev.last_sent_tick = tick;
     prev.planner_state  = cur.planner_state;
     prev.weapon_state   = cur.weapon_state;
@@ -353,7 +349,6 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
     // Extract current state
     AiEntityState cur;
     cur.health       = mon->GetfHealth();
-    cur.alive        = mon->g_Alive() != 0;
     cur.invulnerable = mon->invulnerable() != 0;
     cur.pos          = mon->Position();
 
@@ -399,7 +394,7 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
     }
 
     // Compute delta mask
-    u16 mask = compute_delta_mask(cur, prev, is_new, is_stalker, cur.alive);
+    u16 mask = compute_delta_mask(cur, prev, is_new, is_stalker);
 
     // Heartbeat for idle NPCs
     if (mask == 0)
