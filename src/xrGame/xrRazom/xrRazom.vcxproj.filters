@@ -127,6 +127,9 @@
     <ClCompile Include="sync\xrr_npc_inventory.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_online_bulk.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_peer_proxy.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -152,6 +155,9 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_mirror_helpers.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_online_bulk.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_player_lean.h">

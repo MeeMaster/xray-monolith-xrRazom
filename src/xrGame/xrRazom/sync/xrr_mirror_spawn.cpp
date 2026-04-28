@@ -78,7 +78,7 @@ void XrrNetManager::drain_pending_mirror_spawns()
             if (entry.planner_state == 254)
             {
                 // Source netid is captured from the bulk header by the receive handler.
-                u64 host_netid = m_inbound_bulk_source_netid;
+                u64 host_netid = m_online_bulk.inbound_source_netid();
                 register_player_dummy(host_netid, entry.host_id, client_id);
                 Msg("[xrRazom][Client] PlayerDummySpawn: host_netid=%llu host=%u → client=%u sec=%s",
                     host_netid, entry.host_id, client_id, entry.section.c_str());

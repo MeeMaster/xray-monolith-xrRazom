@@ -165,7 +165,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
     const u32    n    = list.o_count();
 
     // ── Phase 1: ALIFE_ONLINE_BULK ───────────────────────────────────────────
-    begin_online_bulk(peer_netid);
+    m_online_bulk.begin(peer_netid);
     u32 bulk_count = 0;
 
     for (u32 i = 0; i < n; ++i)
@@ -211,12 +211,12 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
             derive_stalker_initial_state(st, body_state, mental_state, movement_type, flags);
         }
 
-        add_online_entity(peer_netid, host_id, section,
-                          pos.x, pos.y, pos.z, gvid, lvid, alive,
-                          weapon_sec, active_slot,
-                          visual_name, char_name,
-                          body_state, mental_state, movement_type, flags, planner_state,
-                          invulnerable);
+        m_online_bulk.add_entity(host_id, section,
+                                 pos.x, pos.y, pos.z, gvid, lvid, alive,
+                                 weapon_sec, active_slot,
+                                 visual_name, char_name,
+                                 body_state, mental_state, movement_type, flags, planner_state,
+                                 invulnerable);
         ++bulk_count;
     }
 
@@ -247,17 +247,17 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
             if (auto* iown = smart_cast<CInventoryOwner*>(a))
                 host_faction = *iown->CharacterInfo().Community().id();
 
-            add_online_entity(peer_netid, a->ID(), proxy_section_for_faction(host_faction),
-                              pos.x, pos.y, pos.z, gvid, lvid, /*alive=*/1,
-                              weapon_sec, active_slot,
-                              visual_name, char_name,
-                              /*body*/1, /*mental*/1, /*movement*/2,
-                              /*flags*/0, PLANNER_PLAYER_DUMMY);
+            m_online_bulk.add_entity(a->ID(), proxy_section_for_faction(host_faction),
+                                     pos.x, pos.y, pos.z, gvid, lvid, /*alive=*/1,
+                                     weapon_sec, active_slot,
+                                     visual_name, char_name,
+                                     /*body*/1, /*mental*/1, /*movement*/2,
+                                     /*flags*/0, PLANNER_PLAYER_DUMMY);
             ++bulk_count;
         }
     }
 
-    flush_online_bulk(peer_netid);
+    m_online_bulk.flush();
     Msg("[xrRazom][Server] EmitJoinSync: %u entities → peer %llu", bulk_count, peer_netid);
 
     // ── Phase 2: per-stalker inventory ───────────────────────────────────────

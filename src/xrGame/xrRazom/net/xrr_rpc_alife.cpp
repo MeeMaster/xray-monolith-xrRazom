@@ -56,7 +56,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         u64 bulk_sender     = rd.r_u64();  // host snetid — needed to key player dummy registration
         if (auto* mgr = XrrNetManager::get())
         {
-            mgr->m_inbound_bulk_source_netid = bulk_sender;
+            mgr->online_bulk().set_inbound_source_netid(bulk_sender);
             for (u16 i = 0; i < count; ++i)
             {
                 XrrNetManager::PendingMirrorSpawn entry;

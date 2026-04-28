@@ -3,6 +3,7 @@
 #include "xrr_net_sockets.h"
 #include "xrr_net_rpc.h"
 #include "../sync/xrr_ai_broadcast.h"
+#include "../sync/xrr_online_bulk.h"
 #include "../sync/xrr_player_sync.h"  // XrrPlayerSyncState (m_player_sync)
 #include <steam/isteamnetworkingsockets.h>
 #include <atomic>
@@ -81,15 +82,12 @@ public:
     void request_entity_despawn(u16 se_id);
     void block_info_portion(pcstr name);
 
-    // A-Life entity mirroring — join-time bulk and runtime delta
-    void begin_online_bulk(u64 netid);
-    void add_online_entity(u64 netid, u32 host_id, pcstr section,
-                           float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
-                           pcstr weapon_section, u8 active_slot,
-                           pcstr visual_name, pcstr character_name,
-                           u8 body_state, u8 mental_state, u8 movement_type,
-                           u8 flags, u8 planner_state, u8 invulnerable = 0);
-    void flush_online_bulk(u64 netid);
+    // ALIFE_ONLINE_BULK accumulator — join-time bulk send (host) +
+    // inbound source netid (peer). See xrr_online_bulk.h.
+    OnlineBulkAccumulator&       online_bulk()       { return m_online_bulk; }
+    const OnlineBulkAccumulator& online_bulk() const { return m_online_bulk; }
+
+    // A-Life entity mirroring — runtime delta
     void rpc_alife_entity_online(u32 host_id, pcstr section,
                                  float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
                                  pcstr weapon_section, u8 active_slot,
@@ -212,6 +210,7 @@ public:
 
     // Generic send helpers — also used by grenade and player-sync send paths.
     void    send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload);
+    void    send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_unreliable(XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_reliable(XrrMsgType type, const xr_vector<u8>& payload);
     void    relay_player_state_to_all_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet);
@@ -246,12 +245,9 @@ private:
 
     xr_vector<xr_string> m_blocked_info_portions;
 
-    // Online-bulk accumulator (host-side, send path) — used by begin/add/flush_online_bulk.
-    // m_online_bulk_netid is the *target* peer being filled; written into each chunk's header
-    // so a chunked send doesn't lose track of who it's for.
-    static constexpr u16 XRR_ONLINE_BULK_CHUNK_ENTITIES = 30;
-    XrrWriter            m_online_bulk_writer;
-    u16                  m_online_bulk_count{ 0 };
+    // ALIFE_ONLINE_BULK accumulator. State + send-path methods live in
+    // xrr_online_bulk.h; the manager just owns the instance.
+    OnlineBulkAccumulator         m_online_bulk{ *this };
 
     // Peer-side mirror registry.
     // m_mirror_client_ids: queried by xrr_is_mirror_npc() from engine hooks.
@@ -271,11 +267,6 @@ public:
     // deque velocity in CAI_Stalker::UpdateCL.
     std::unordered_map<u16, u8>   m_mirror_last_body_state;
     std::unordered_map<u16, u8>   m_mirror_last_mental_state;
-    // Send path: target peer for the in-progress online bulk.
-    u64                           m_online_bulk_netid{ 0 };
-    // Receive path: host snetid from the most recently received bulk header. Read by
-    // drain_pending_mirror_spawns / xrr_rpc_alife.cpp to key player-dummy registration.
-    u64                           m_inbound_bulk_source_netid{ 0 };
 private:
 
     // Mirror weapon state (peer-side) — tracks dummy weapons attached to mirror NPCs.
@@ -421,8 +412,6 @@ private:
     std::atomic<bool>        m_gns_poll_running{ false };
     std::atomic<u32>         m_pending_hello_conn{ k_HSteamNetConnection_Invalid };
     void                     poll_loop();
-
-    void send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload);
 
     static void s_on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info);
     void        on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info);

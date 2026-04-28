@@ -576,10 +576,7 @@ void XrrNetManager::end_session()
     m_pending_client_connected.store(false);
 
     // Reset accumulator for bulk writer so a stray Flush doesn't re-emit stale entries.
-    m_online_bulk_writer.buf.clear();
-    m_online_bulk_netid = 0;
-    m_online_bulk_count = 0;
-    m_inbound_bulk_source_netid = 0;
+    m_online_bulk.reset();
 
     // Reset player-sync baseline so the next session starts with a fresh full send.
     xrr_player_sync_reset();

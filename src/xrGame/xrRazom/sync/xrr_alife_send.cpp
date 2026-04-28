@@ -3,7 +3,6 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
-#include "xrr_pstor_serialize.h"  // pstor_patch_u16
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -20,68 +19,10 @@
 #include <cstring>
 
 // ── A-Life entity mirroring: host → peer broadcasts ───────────────────────────
-// Bulk sync of online entities, runtime deltas (entity online/released, NPC
-// died, weapon change), Layer-3 script anim replication, and engine-side
-// bridges (net_Spawn / Die) that gate when these fire.
-
-void XrrNetManager::begin_online_bulk(u64 netid)
-{
-    m_online_bulk_writer = XrrWriter{};
-    m_online_bulk_writer.w_u16(0);              // count placeholder — patched in flush
-    m_online_bulk_writer.w_u64(get_my_snetid()); // host identity — read by peer to key player dummy
-    m_online_bulk_netid  = netid;
-    m_online_bulk_count  = 0;
-}
-
-void XrrNetManager::add_online_entity(u64 netid, u32 host_id, pcstr section,
-                                       float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
-                                       pcstr weapon_section, u8 active_slot,
-                                       pcstr visual_name, pcstr character_name,
-                                       u8 body_state, u8 mental_state, u8 movement_type,
-                                       u8 flags, u8 planner_state, u8 invulnerable)
-{
-    m_online_bulk_writer.w_u32(host_id);
-    m_online_bulk_writer.w_str(section);
-    m_online_bulk_writer.w_f32(x);
-    m_online_bulk_writer.w_f32(y);
-    m_online_bulk_writer.w_f32(z);
-    m_online_bulk_writer.w_u16(gvid);
-    m_online_bulk_writer.w_u32(lvid);
-    m_online_bulk_writer.w_u8(alive);
-    m_online_bulk_writer.w_str(weapon_section);
-    m_online_bulk_writer.w_u8(active_slot);
-    m_online_bulk_writer.w_str(visual_name);
-    m_online_bulk_writer.w_str(character_name);
-    // Initial AI state for spawn-time animation sync
-    m_online_bulk_writer.w_u8(body_state);
-    m_online_bulk_writer.w_u8(mental_state);
-    m_online_bulk_writer.w_u8(movement_type);
-    m_online_bulk_writer.w_u8(flags);
-    m_online_bulk_writer.w_u8(planner_state);
-    m_online_bulk_writer.w_u8(invulnerable);
-    ++m_online_bulk_count;
-
-    // Mid-accumulation flush when chunk threshold reached
-    if (m_online_bulk_count >= XRR_ONLINE_BULK_CHUNK_ENTITIES) {
-        pstor_patch_u16(m_online_bulk_writer.buf, 0, m_online_bulk_count);
-        send_rpc_to(m_online_bulk_netid, XrrMsgType::ALIFE_ONLINE_BULK, m_online_bulk_writer.buf);
-        Msg("[xrRazom] AlifeOnlineBulk mid-flush: %u entities → peer %llu", m_online_bulk_count, m_online_bulk_netid);
-        m_online_bulk_writer = XrrWriter{};
-        m_online_bulk_writer.w_u16(0);              // count placeholder for next chunk
-        m_online_bulk_writer.w_u64(get_my_snetid()); // host identity repeated for each chunk
-        m_online_bulk_count = 0;
-    }
-}
-
-void XrrNetManager::flush_online_bulk(u64 netid)
-{
-    // Guard: mid-accumulation flush may have already drained the last chunk
-    if (m_online_bulk_count == 0) return;
-
-    pstor_patch_u16(m_online_bulk_writer.buf, 0, m_online_bulk_count);
-    send_rpc_to(m_online_bulk_netid, XrrMsgType::ALIFE_ONLINE_BULK, m_online_bulk_writer.buf);
-    Msg("[xrRazom] AlifeOnlineBulk: %u entities → peer %llu", m_online_bulk_count, m_online_bulk_netid);
-}
+// Runtime deltas (entity online/released, NPC died, weapon change), Layer-3
+// script anim replication, and engine-side bridges (net_Spawn / Die) that
+// gate when these fire. Bulk-accumulator state and methods live in
+// sync/xrr_online_bulk.{h,cpp}.
 
 void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
                                              float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
