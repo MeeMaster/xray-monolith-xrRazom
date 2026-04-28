@@ -24,6 +24,12 @@ bool xrr_is_player_dummy(u16 id);
 // to the remote actor is TBD.
 bool xrr_friendly_fire();
 
+// Returns true when the given entity id is a CTorch we spawned on a player
+// proxy via XrrNetManager::ensure_mirror_torch. Used by Lua-binding guards
+// (alife release / enable_attachable_item) to protect network-owned torches
+// from sr_light's per-tick strip routine.
+bool xrr_is_mirror_torch_item(u16 id);
+
 
 // Called from CMissile::activate_physic_shell when an NPC throws a grenade.
 // Reads throw_target() from the CAI_Stalker to send intended throw destination, not physics result.

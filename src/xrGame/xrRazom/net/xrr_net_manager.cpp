@@ -298,6 +298,7 @@ void XrrNetManager::update(lua_State* L)
     drain_pending_mirror_spawns();     // C++ mirror entity spawn (replaces Lua OnAlifeOnlineBulk)
     drain_pending_mirror_setups();     // C++ mirror CObject setup (inventory, weapon, AI state)
     drain_pending_slot_activations();  // retry deferred slot activations for mirror weapons
+    drain_pending_torch_switches();    // retry deferred CTorch::Switch once the alife item is online
     drain_pending_grenades();          // peer grenade spawn + physics activation
     drain_pending_inventories(L);      // peer inventory apply once mirror is online
     xrr_player_sync_poll_equipped(this);  // detect outfit / weapon / slot / addon-state changes
@@ -415,6 +416,7 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
         m_rising_credit.erase(client_id);
         m_mirror_weapons.erase(client_id);
         release_mirror_detector(client_id);
+        release_mirror_torch(client_id);
     }
     m_netid_to_dummy_client_id.erase(peer_netid);
     Msg("[xrRazom][player-sync] release dummy peer=%llu", peer_netid);

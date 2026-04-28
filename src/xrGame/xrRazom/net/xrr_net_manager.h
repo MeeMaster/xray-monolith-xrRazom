@@ -133,6 +133,14 @@ public:
     void                        release_mirror_weapon(u16 client_id);
     void                        ensure_mirror_detector(u16 client_id, pcstr section);
     void                        release_mirror_detector(u16 client_id);
+    // Mirror flashlight (slot-10 device_torch on a CAI_Stalker proxy). Spawns
+    // the item on first enable; toggles via CTorch::Switch thereafter.
+    void                        ensure_mirror_torch(u16 client_id, pcstr section, bool on);
+    void                        release_mirror_torch(u16 client_id);
+    // True when a CObject id matches one of the spawned mirror torches. Used
+    // by Lua-binding guards (alife release / enable_attachable_item) to
+    // protect network-owned torches from sr_light's per-tick strip routine.
+    bool                        is_mirror_torch_item(u16 id) const;
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z);
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
@@ -282,6 +290,16 @@ private:
     // Mirror detector attachment state (client_id → active detector section, "" = none).
     std::unordered_map<u16, xr_string>    m_mirror_detector_sections;
 
+    // Mirror flashlight state (peer-side) — tracks torch item spawned on the
+    // proxy stalker so toggles are O(1) (Switch on existing item) and section
+    // changes (rare — flashlight upgrade) trigger a release+respawn.
+    struct MirrorTorch {
+        xr_string section;
+        u16       item_id{ u16(-1) };
+        bool      on{ false };
+    };
+    std::unordered_map<u16, MirrorTorch>  m_mirror_torches;
+
 public:
     // Player-sync state — outbound delta baseline + addon-poll baseline. Defined in
     // xrr_player_sync.h. Owned here so reset is tied to session lifecycle (end_session).
@@ -324,6 +342,17 @@ private:
     xr_vector<PendingSlotActivate> m_pending_activations;
     void drain_pending_slot_activations();
     void drain_pending_grenades();
+
+    // Deferred torch Switch retry — the alife item spawned by ensure_mirror_torch
+    // takes a few frames to come online; we must reapply Switch(on) once the
+    // CTorch CObject exists.
+    struct PendingTorchSwitch {
+        u16  client_id{ 0 };
+        bool on{ false };
+        u32  deadline_ms{ 0 };
+    };
+    xr_vector<PendingTorchSwitch> m_pending_torch_switches;
+    void drain_pending_torch_switches();
 
     // Deferred mirror spawn/setup queues (replaces Lua OnAlifeOnlineBulk path).
     // Public for direct access from xrr_net_rpc.cpp.

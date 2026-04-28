@@ -18,6 +18,8 @@
 #include "WeaponKnife.h"
 #include "Missile.h"
 #include "CustomDevice.h"
+#include "Torch.h"
+#include "Flashlight.h"
 #include "Level.h"
 #include "xr_level_controller.h"
 #include "../xrEngine/CameraBase.h"
@@ -56,6 +58,28 @@ static const float RADIATION_THRESH = 0.05f;
 // inversion + handles aim/lookout overrides.
 
 extern bool isActorAccelerated(u32 mstate, bool ZoomMode);
+
+// Anomaly has two distinct flashlight classes:
+//   • Head torch — CTorch (TORCH_SLOT). NVG also lives in TORCH_SLOT but isn't
+//     a CTorch, so smart_cast filters NVG-only out.
+//   • Hand torch — CFlashlight, CCustomDevice-derived (DETECTOR_SLOT, shared
+//     with detectors which aren't CFlashlight either).
+// Either or both can be active; mirror torch state is on if either is on.
+static bool xrr_actor_torch_on(CActor* actor)
+{
+    if (!actor) return false;
+    auto slot_active = [actor](u8 slot) -> bool {
+        if (PIItem item = actor->inventory().ItemFromSlot(slot))
+        {
+            if (CTorch* t = smart_cast<CTorch*>(item))
+                return t->torch_active();
+            if (CFlashlight* fl = smart_cast<CFlashlight*>(item))
+                return fl->torch_active();
+        }
+        return false;
+    };
+    return slot_active(TORCH_SLOT) || slot_active(DETECTOR_SLOT);
+}
 
 static u8 derive_player_vtier_from_intent(CActor* actor)
 {
@@ -422,6 +446,31 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
         mgr->send_to_host_reliable(XrrMsgType::PLAYER_STATE, w.buf);
         Msg("[xrRazom][player-sync] send_full to host (reliable)");
     }
+
+    // Join-time equipped sync — fire a full PLAYER_EQUIPPED so the receiver
+    // gets visual/outfit/weapon/slot AND the bitfield-style state (addon_state,
+    // fire_mode_index, gl_mode, detector_sec, torch_on/torch_sec) that
+    // poll_equipped only emits on change. Without this, a peer joining with
+    // any of those already non-default would never broadcast the initial state.
+    {
+        pcstr     visual_pc = actor->cNameVisual().c_str();
+        xr_string visual    = visual_pc ? visual_pc : "";
+
+        xr_string outfit_sec;
+        if (PIItem outfit = actor->inventory().ItemFromSlot(OUTFIT_SLOT))
+            outfit_sec = outfit->object().cNameSect().c_str();
+
+        xr_string weapon_sec;
+        if (PIItem active = actor->inventory().ActiveItem())
+            weapon_sec = active->object().cNameSect().c_str();
+        u8 active_slot = static_cast<u8>(actor->inventory().GetActiveSlot());
+
+        xrr_player_sync_send_equipped(mgr,
+                                      visual.c_str(),
+                                      outfit_sec.c_str(),
+                                      weapon_sec.c_str(),
+                                      active_slot);
+    }
 }
 
 // ── Reset baseline ─────────────────────────────────────────────────────────────
@@ -444,7 +493,13 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     u8 addon_state = 0;
     u8 fire_mode_index = 0;
     u8 gl_mode = 0;
+    u8 torch_on = 0;
     xr_string detector_sec;
+    // Proxy spawns a single canonical CTorch regardless of which actor light
+    // is on — head torch (TORCH_SLOT) and/or hand torch (DETECTOR_SLOT) both
+    // resolve to the same proxy bone-mounted light. Constant section avoids
+    // respawn churn when the actor toggles between the two.
+    xr_string torch_sec = "device_torch";
     if (g_pGameLevel)
     {
         if (CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity()))
@@ -456,12 +511,16 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
                 if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
                     gl_mode = gl->GetGrenadeLauncherMode() ? 1 : 0;
             }
+            // Detector slot may hold either a detector OR a hand torch; only treat as
+            // a "detector" when CCustomDevice and visible. Hand torch is read below.
             if (PIItem det = actor->inventory().ItemFromSlot(DETECTOR_SLOT))
             {
                 CCustomDevice* dev = smart_cast<CCustomDevice*>(det);
                 if (dev && dev->GetState() != CHUDState::eHidden)
                     detector_sec = det->object().cNameSect().c_str();
             }
+            if (xrr_actor_torch_on(actor))
+                torch_on = 1;
         }
     }
 
@@ -475,6 +534,8 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     w.w_str(detector_sec.c_str());
     w.w_u8(fire_mode_index);
     w.w_u8(gl_mode);
+    w.w_u8(torch_on);
+    w.w_str(torch_sec.c_str());
 
     if (mgr->is_host())
         mgr->send_rpc_all(XrrMsgType::PLAYER_EQUIPPED, w.buf);
@@ -550,6 +611,12 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
             detector_sec = det->object().cNameSect().c_str();
     }
 
+    // Section sent is constant — proxy spawns one canonical device_torch
+    // regardless of which actor light is the source (head torch / hand torch /
+    // both), avoiding respawn churn when the actor toggles between them.
+    bool      torch_on  = xrr_actor_torch_on(actor);
+    xr_string torch_sec = "device_torch";
+
     // First valid poll seeds the baseline without sending — actor spawn already
     // pushes initial state through xrr_player_sync_send_full.
     if (!st.equipped_baseline_valid)
@@ -562,6 +629,8 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         st.last_detector_sec     = detector_sec;
         st.last_fire_mode_index  = fire_mode_index;
         st.last_gl_mode          = gl_mode;
+        st.last_torch_on         = torch_on;
+        st.last_torch_sec        = torch_sec;
         st.equipped_baseline_valid = true;
         return;
     }
@@ -574,14 +643,22 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     bool detector_changed   = (st.last_detector_sec     != detector_sec);
     bool fire_mode_changed  = (st.last_fire_mode_index  != fire_mode_index);
     bool gl_mode_changed    = (st.last_gl_mode          != gl_mode);
+    bool torch_changed      = (st.last_torch_on         != torch_on)
+                           || (st.last_torch_sec        != torch_sec);
 
-    if (!visual_changed && !outfit_changed && !weapon_changed && !slot_changed && !addon_changed && !detector_changed && !fire_mode_changed && !gl_mode_changed)
+    if (!visual_changed && !outfit_changed && !weapon_changed && !slot_changed
+        && !addon_changed && !detector_changed && !fire_mode_changed
+        && !gl_mode_changed && !torch_changed)
         return;
 
-    // Addon-only change while the same weapon stays active: send empty
-    // visual/armor so the peer's apply path doesn't redundantly re-skin the
-    // proxy (xrr_rpc_player_sync skips visual swap when string is empty).
-    if (!visual_changed && !outfit_changed && !weapon_changed && !slot_changed && addon_changed && !detector_changed)
+    // Light-change-only path (addon flip OR torch flip while same weapon/outfit
+    // stays active): send empty visual/armor so the peer's apply path doesn't
+    // redundantly re-skin the proxy (xrr_rpc_player_sync skips visual swap on
+    // empty string).
+    bool only_light_change = !visual_changed && !outfit_changed
+                          && !weapon_changed && !slot_changed && !detector_changed
+                          && (addon_changed || torch_changed || fire_mode_changed || gl_mode_changed);
+    if (only_light_change)
     {
         xrr_player_sync_send_equipped(mgr, "", "", weapon_sec.c_str(), slot);
     }
@@ -602,4 +679,6 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     st.last_detector_sec     = detector_sec;
     st.last_fire_mode_index  = fire_mode_index;
     st.last_gl_mode          = gl_mode;
+    st.last_torch_on         = torch_on;
+    st.last_torch_sec        = torch_sec;
 }

@@ -183,11 +183,14 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         XrrStrView detector_sv     = rd.r_str();
         u8         fire_mode_index = rd.r_u8();
         u8         gl_mode         = rd.r_u8();
+        u8         torch_on        = rd.r_u8();
+        XrrStrView torch_sv        = rd.r_str();
 
-        xr_string visual  (visual_sv.ptr,   visual_sv.len);
-        xr_string armor   (armor_sv.ptr,    armor_sv.len);
-        xr_string weapon  (weapon_sv.ptr,   weapon_sv.len);
-        xr_string detector(detector_sv.ptr, detector_sv.len);
+        xr_string visual  (visual_sv.ptr,    visual_sv.len);
+        xr_string armor   (armor_sv.ptr,     armor_sv.len);
+        xr_string weapon  (weapon_sv.ptr,    weapon_sv.len);
+        xr_string detector(detector_sv.ptr,  detector_sv.len);
+        xr_string torch_sec(torch_sv.ptr,    torch_sv.len);
 
         auto* mgr = XrrNetManager::get();
         if (!mgr) return true;
@@ -203,6 +206,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         // empty section (no-op), grenade swaps, and addon-state changes uniformly.
         mgr->ensure_mirror_weapon(client_id, active_slot, weapon.c_str(), addon_state);
         mgr->ensure_mirror_detector(client_id, detector.c_str());
+        mgr->ensure_mirror_torch(client_id, torch_sec.c_str(), torch_on != 0);
 
         // Sync fire mode so the proxy fires with the same queue size as the peer.
         // Without this, GetCurrentFireMode() on the proxy always returns the weapon's

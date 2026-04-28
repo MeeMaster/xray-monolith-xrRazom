@@ -67,6 +67,12 @@ struct XrrPlayerSyncState
     // attached, mag swap) and the proxy's fire path emits the GL effects
     // instead of a regular bullet shot.
     bool      last_gl_mode { false };
+
+    // Slot-10 torch (device_torch and variants). Sent in PLAYER_EQUIPPED so the
+    // proxy stalker spawns/toggles a matching CTorch — gives the peer-side view
+    // the same flashlight beam the local actor sees.
+    bool      last_torch_on { false };
+    xr_string last_torch_sec;
 };
 
 // Per-tick send: read local actor state, send PLAYER_STATE delta if changed.

@@ -5,6 +5,7 @@
 #include "pch_script.h"
 #include "script_game_object.h"
 #include "script_game_object_impl.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 #include "InventoryOwner.h"
 #include "Pda.h"
 #include "xrMessages.h"
@@ -1309,6 +1310,11 @@ void CScriptGameObject::enable_attachable_item(bool value)
 		                                "CAttachableItem : cannot access class member enable_attachable_item!");
 		return;
 	}
+	// xrRazom: detaching is the first thing sr_light does before alife_release
+	// on a stalker's torch. Block it for our network-owned mirror torches —
+	// without this guard the head torch pops off the proxy's bone every ~2 s
+	// even though the alife release itself is blocked downstream.
+	if (!value && xrr_is_mirror_torch_item(static_cast<u16>(object().ID()))) return;
 	attachable_item->enable(value);
 }
 
