@@ -50,12 +50,23 @@ struct XrrPlayerSyncState
     // Shot-delta tracking: ammo-elapsed snapshot from the previous tick.
     // 0xFF = uninitialized (no magazined weapon last tick or first tick after equip).
     // shot_delta = prev_ammo_elapsed - curr_ammo_elapsed when curr < prev and not reloading.
+    // prev_active_item_id + prev_gl_mode form the delta-baseline identity: any
+    // change (weapon swap, or GL-mode toggle which flips GetAmmoElapsed between
+    // the primary and GL magazines) treats the next tick as a fresh baseline.
     u8        prev_ammo_elapsed { 0xFF };
+    u16       prev_active_item_id { u16(-1) };
+    bool      prev_gl_mode { false };
 
     // Fire mode index for the active magazined weapon. Sent in PLAYER_EQUIPPED so
     // the proxy weapon gets SetFireMode() to match the peer's current mode.
     // -1 = uninitialized; forces a send on the first valid poll.
     s8        last_fire_mode_index { -1 };
+
+    // Underbarrel-GL mode for the active CWeaponMagazinedWGrenade. Sent in
+    // PLAYER_EQUIPPED so the proxy weapon enters GL mode (visual grenade
+    // attached, mag swap) and the proxy's fire path emits the GL effects
+    // instead of a regular bullet shot.
+    bool      last_gl_mode { false };
 };
 
 // Per-tick send: read local actor state, send PLAYER_STATE delta if changed.

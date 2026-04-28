@@ -14,6 +14,7 @@
 #include "Inventory.h"
 #include "Weapon.h"
 #include "WeaponMagazined.h"
+#include "WeaponMagazinedWGrenade.h"
 #include "WeaponKnife.h"
 #include "Missile.h"
 #include "CustomDevice.h"
@@ -201,19 +202,33 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     u8 shot_delta = 0;
     if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(actor->inventory().ActiveItem()))
     {
-        u8 curr_ammo = static_cast<u8>(w->GetAmmoElapsed());
-        if (st.prev_ammo_elapsed != 0xFF        // initialized
-            && !(flags & FLAG_RELOAD)            // not mid-reload (ammo may change as mag empties)
-            && curr_ammo < st.prev_ammo_elapsed) // ammo went down → shots fired
+        u8  curr_ammo    = static_cast<u8>(w->GetAmmoElapsed());
+        u16 curr_item_id = w->object_id();
+        bool curr_gl_mode = false;
+        if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(w))
+            curr_gl_mode = gl->GetGrenadeLauncherMode();
+        // Identity: same item id AND same GL mode. GL mode swap flips
+        // GetAmmoElapsed() between primary and GL magazines — treat as a
+        // fresh delta-baseline to avoid a phantom shot_delta from the swap.
+        bool same_weapon = (st.prev_active_item_id == curr_item_id)
+                        && (st.prev_gl_mode == curr_gl_mode);
+        if (same_weapon
+            && st.prev_ammo_elapsed != 0xFF        // initialized
+            && !(flags & FLAG_RELOAD)              // not mid-reload (ammo may change as mag empties)
+            && curr_ammo < st.prev_ammo_elapsed)   // ammo went down → shots fired
         {
             u8 delta = st.prev_ammo_elapsed - curr_ammo;
             shot_delta = (delta > 15) ? u8(15) : delta;  // cap to 4-bit range (never > 1 in practice)
         }
-        st.prev_ammo_elapsed = curr_ammo;
+        st.prev_ammo_elapsed   = curr_ammo;
+        st.prev_active_item_id = curr_item_id;
+        st.prev_gl_mode        = curr_gl_mode;
     }
     else
     {
-        st.prev_ammo_elapsed = 0xFF;  // reset when no magazined weapon equipped
+        st.prev_ammo_elapsed   = 0xFF;  // reset when no magazined weapon equipped
+        st.prev_active_item_id = u16(-1);
+        st.prev_gl_mode        = false;
     }
 
     // Compute delta mask
@@ -428,6 +443,7 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
 
     u8 addon_state = 0;
     u8 fire_mode_index = 0;
+    u8 gl_mode = 0;
     xr_string detector_sec;
     if (g_pGameLevel)
     {
@@ -437,6 +453,8 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
             {
                 addon_state     = wpn->GetAddonsState();
                 fire_mode_index = static_cast<u8>(wpn->GetFireModeIndex());
+                if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
+                    gl_mode = gl->GetGrenadeLauncherMode() ? 1 : 0;
             }
             if (PIItem det = actor->inventory().ItemFromSlot(DETECTOR_SLOT))
             {
@@ -456,6 +474,7 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     w.w_u8(addon_state);
     w.w_str(detector_sec.c_str());
     w.w_u8(fire_mode_index);
+    w.w_u8(gl_mode);
 
     if (mgr->is_host())
         mgr->send_rpc_all(XrrMsgType::PLAYER_EQUIPPED, w.buf);
@@ -494,6 +513,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     xr_string weapon_sec;
     u8        addon_state = 0;
     s8        fire_mode_index = 0;
+    bool      gl_mode = false;
     if (active)
     {
         weapon_sec = active->object().cNameSect().c_str();
@@ -513,6 +533,8 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         {
             addon_state = wpn->GetAddonsState();
             fire_mode_index = static_cast<s8>(wpn->GetFireModeIndex());
+            if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
+                gl_mode = gl->GetGrenadeLauncherMode();
         }
         else if (CWeapon* wpn = smart_cast<CWeapon*>(active))
         {
@@ -539,6 +561,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         st.last_addon_state      = addon_state;
         st.last_detector_sec     = detector_sec;
         st.last_fire_mode_index  = fire_mode_index;
+        st.last_gl_mode          = gl_mode;
         st.equipped_baseline_valid = true;
         return;
     }
@@ -550,8 +573,9 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     bool addon_changed      = (st.last_addon_state      != addon_state);
     bool detector_changed   = (st.last_detector_sec     != detector_sec);
     bool fire_mode_changed  = (st.last_fire_mode_index  != fire_mode_index);
+    bool gl_mode_changed    = (st.last_gl_mode          != gl_mode);
 
-    if (!visual_changed && !outfit_changed && !weapon_changed && !slot_changed && !addon_changed && !detector_changed && !fire_mode_changed)
+    if (!visual_changed && !outfit_changed && !weapon_changed && !slot_changed && !addon_changed && !detector_changed && !fire_mode_changed && !gl_mode_changed)
         return;
 
     // Addon-only change while the same weapon stays active: send empty
@@ -577,4 +601,5 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     st.last_addon_state      = addon_state;
     st.last_detector_sec     = detector_sec;
     st.last_fire_mode_index  = fire_mode_index;
+    st.last_gl_mode          = gl_mode;
 }

@@ -8,6 +8,7 @@
 
 #include "../xrphysics/PhysicsShell.h"
 #include "entity.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrr_is_mirror_npc — gate damage from mirror-NPC explosions
 //#include "PSObject.h"
 #include "ParticlesObject.h"
 
@@ -410,6 +411,14 @@ void CExplosive::Explode()
 	if (OnServer()) SendHits = true;
 	else SendHits = false;
 
+	// xrRazom: explosions initiated by mirror NPCs (peer player proxies on the
+	// host, NPC mirrors on either side) are visual-only — the authoritative
+	// explosion lives on the initiator's machine. Skip frag-bullet hits + the
+	// blast-wave GE_HIT below to keep the same SendHitAllowed=false discipline
+	// used by mirror-fired regular bullets.
+	const bool mirror_explosion = xrr_is_mirror_npc(Initiator());
+	if (mirror_explosion) SendHits = false;
+
 
 	for (int i = 0; i < m_iFragsNum; ++i)
 	{
@@ -752,7 +761,9 @@ void CExplosive::ExplodeWaveProcessObject(collide::rq_results& storage, CPhysics
 	float l_impuls = m_fBlastHitImpulse * l_effect;
 	float l_hit = m_fBlastHit * l_effect;
 
-	if (l_impuls > .001f || l_hit > 0.001)
+	// xrRazom: skip blast-wave damage for mirror-NPC initiators (matches the
+	// frag-bullet gate above — keep the visual, drop the damage).
+	if ((l_impuls > .001f || l_hit > 0.001) && !xrr_is_mirror_npc(Initiator()))
 	{
 		Fvector l_dir;
 		l_dir.sub(l_goPos, m_vExplodePos);

@@ -15,6 +15,7 @@
 #include "Missile.h"
 #include "Inventory.h"
 #include "WeaponMagazined.h"
+#include "WeaponMagazinedWGrenade.h"
 #include "script_game_object.h"
 #include <steam/isteamnetworkingsockets.h>
 
@@ -181,6 +182,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         u8         addon_state     = rd.r_u8();
         XrrStrView detector_sv     = rd.r_str();
         u8         fire_mode_index = rd.r_u8();
+        u8         gl_mode         = rd.r_u8();
 
         xr_string visual  (visual_sv.ptr,   visual_sv.len);
         xr_string armor   (armor_sv.ptr,    armor_sv.len);
@@ -206,12 +208,19 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         // Without this, GetCurrentFireMode() on the proxy always returns the weapon's
         // default mode (full-auto for MP5), causing extra shots on the mirror when the
         // peer is in semi-auto.
+        // Sync GL mode so the proxy weapon enters underbarrel mode (mag swap, fake
+        // grenade attached). With it set, the proxy's natural fire path emits a
+        // grenade instead of a regular bullet.
         if (CObject* obj = Level().Objects.net_Find(client_id))
         {
             if (CAI_Stalker* st_proxy = smart_cast<CAI_Stalker*>(obj))
             {
                 if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st_proxy->inventory().ActiveItem()))
+                {
                     w->SetFireMode(static_cast<int>(fire_mode_index));
+                    if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(w))
+                        gl->SetGrenadeLauncherMode(gl_mode != 0);
+                }
             }
         }
 

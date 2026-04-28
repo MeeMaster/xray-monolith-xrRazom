@@ -13,6 +13,8 @@
 #include "../xrphysics/MathUtils.h"
 #include "player_hud.h"
 #include "../build_config_defines.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrr_is_mirror_npc — bone-based GL launch dir for proxies
+#include "CustomMonster.h"                    // eye_matrix accessor for mirror-NPC GL launch dir
 
 #ifdef DEBUG
 #	include "phdebug.h"
@@ -405,7 +407,9 @@ void CWeaponMagazinedWGrenade::LaunchGrenade()
 		d.set(get_LastFD());
 		CEntity* E = smart_cast<CEntity*>(H_Parent());
 
-		if (E)
+		const bool firer_is_mirror = (E && xrr_is_mirror_npc(E->ID()));
+
+		if (E && !firer_is_mirror)
 		{
 			CInventoryOwner* io = smart_cast<CInventoryOwner*>(H_Parent());
 			if (NULL == io->inventory().ActiveItem())
@@ -416,6 +420,26 @@ void CWeaponMagazinedWGrenade::LaunchGrenade()
 				Log("H_Parent", H_Parent()->cNameSect().c_str());
 			}
 			E->g_fireParams(this, p1, d);
+		}
+		else if (firer_is_mirror)
+		{
+			// Bypass g_fireParams for mirror NPCs: our sync layer pushes script
+			// animations onto the proxy, so g_fireParams takes the
+			// script_animations branch which returns weapon->get_LastFD() —
+			// zero on proxies whose bone hierarchy doesn't drive the weapon's
+			// XFORM rotation. Use the stalker's eye_matrix forward (head pose)
+			// with a body-forward fallback so the grenade flies where the
+			// proxy is looking.
+			if (CCustomMonster* m = smart_cast<CCustomMonster*>(E))
+			{
+				d = m->eye_matrix.k;
+				if (fis_zero(d.square_magnitude()))
+					d = E->XFORM().k;
+			}
+			else
+			{
+				d = E->XFORM().k;
+			}
 		}
 		if (IsGameTypeSingle())
 			p1.set(get_LastFP2());
@@ -525,6 +549,20 @@ void CWeaponMagazinedWGrenade::ReloadMagazine()
 	{
 		shared_str fake_grenade_name = pSettings->r_string(m_ammoTypes[m_ammoType].c_str(), "fake_grenade_name");
 
+		CRocketLauncher::SpawnRocket(*fake_grenade_name, this);
+	}
+}
+
+// xrRazom: mirror NPCs don't run the GL reload state machine, so re-attach the
+// underbarrel rocket here whenever the GL magazine is replenished. Mirrors mirror
+// of ReloadMagazine's tail rocket-respawn but called from the xrRazom refill path.
+void CWeaponMagazinedWGrenade::RefillMagazineForMirror()
+{
+	inherited::RefillMagazineForMirror();
+
+	if (iAmmoElapsed && !getRocketCount() && m_bGrenadeMode)
+	{
+		shared_str fake_grenade_name = pSettings->r_string(m_ammoTypes[m_ammoType].c_str(), "fake_grenade_name");
 		CRocketLauncher::SpawnRocket(*fake_grenade_name, this);
 	}
 }

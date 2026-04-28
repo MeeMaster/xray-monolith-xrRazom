@@ -237,6 +237,7 @@ void XrrNetManager::ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section, 
             if (CWeapon* wpn = smart_cast<CWeapon*>(item_obj))
             {
                 wpn->SetAddonsState(addon_state);
+                wpn->InitAddons();              // re-load addon-derived params (e.g. m_fLaunchSpeed from GL's grenade_vel)
                 wpn->UpdateAddonsVisibility();  // refresh world-model bones (silencer/scope/GL)
                 return;
             }
@@ -504,6 +505,7 @@ void XrrNetManager::drain_pending_slot_activations()
                     if (CWeapon* wpn = smart_cast<CWeapon*>(our_item))
                     {
                         wpn->SetAddonsState(wit->second.addon_state);
+                        wpn->InitAddons();              // re-load addon-derived params (e.g. m_fLaunchSpeed from GL's grenade_vel)
                         wpn->UpdateAddonsVisibility();
                     }
                 }
