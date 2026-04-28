@@ -51,6 +51,11 @@ struct XrrPlayerSyncState
     // 0xFF = uninitialized (no magazined weapon last tick or first tick after equip).
     // shot_delta = prev_ammo_elapsed - curr_ammo_elapsed when curr < prev and not reloading.
     u8        prev_ammo_elapsed { 0xFF };
+
+    // Fire mode index for the active magazined weapon. Sent in PLAYER_EQUIPPED so
+    // the proxy weapon gets SetFireMode() to match the peer's current mode.
+    // -1 = uninitialized; forces a send on the first valid poll.
+    s8        last_fire_mode_index { -1 };
 };
 
 // Per-tick send: read local actor state, send PLAYER_STATE delta if changed.

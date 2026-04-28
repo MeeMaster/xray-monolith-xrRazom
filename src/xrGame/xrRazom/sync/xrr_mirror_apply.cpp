@@ -190,7 +190,6 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
     if (is_player && !active_is_knife)
     {
         CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st->inventory().ActiveItem());
-        const char* wpn_sec = w ? w->cNameSect().c_str() : "none";
 
         if (!was_firing && now_firing)
         {
@@ -199,25 +198,29 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
             int q = w ? w->GetCurrentFireMode() : 1;
             if (w) { w->ForceReadyToFire(); w->SetQueueSize(q); }
             st->inventory().Action(kWPN_FIRE, CMD_START);
-            // Debit q shots so a late ammo-delta packet (PLAYER_SHOTS after FALLING)
-            // doesn't trigger a duplicate FALLBACK fire.
-            mgr->m_rising_credit[client_id] = (q > 0) ? static_cast<u8>(std::min(q, 255)) : u8(0);
-            Msg("[xrRazom][fire] RISING  id=%u wpn=%s flags=0x%02x prev=0x%02x delta=%u queue=%d",
-                client_id, wpn_sec, (unsigned)flags, (unsigned)prev_flags, (unsigned)shot_delta, q);
+            // Accumulate (not overwrite) so rapid taps don't lose each other's credit.
+            // Reset to 0 for full-auto (q<0) — FALLING sets the last-shot guard there.
+            u8& cr = mgr->m_rising_credit[client_id];
+            if (q > 0) cr = u8(cr + std::min(q, int(255 - cr)));
+            else        cr = 0;
         }
         else if (was_firing && !now_firing)
         {
             st->inventory().Action(kWPN_FIRE, CMD_STOP);
-            Msg("[xrRazom][fire] FALLING id=%u wpn=%s flags=0x%02x prev=0x%02x delta=%u",
-                client_id, wpn_sec, (unsigned)flags, (unsigned)prev_flags, (unsigned)shot_delta);
+            // Consume any ammo-delta co-delivered with the falling edge.
+            u8& cr = mgr->m_rising_credit[client_id];
+            if (shot_delta > 0 && cr > 0)
+                cr = (shot_delta >= cr) ? u8(0) : u8(cr - shot_delta);
+            // Full-auto: proxy fired naturally during RISING→FALLING; last shot's
+            // ammo decrement may still arrive as a standalone PLAYER_SHOTS packet.
+            if (w && w->GetCurrentFireMode() < 0 && cr == 0)
+                cr = 1;
         }
         else if (now_firing && shot_delta > 0)
         {
             mgr->refill_mirror_weapon(st);
             u8& cr = mgr->m_rising_credit[client_id];
             cr = (shot_delta >= cr) ? u8(0) : u8(cr - shot_delta);
-            Msg("[xrRazom][fire] MIDBURST id=%u wpn=%s flags=0x%02x delta=%u",
-                client_id, wpn_sec, (unsigned)flags, (unsigned)shot_delta);
         }
         else if (!now_firing && shot_delta > 0)
         {
@@ -233,8 +236,6 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
                 if (w) { w->ForceReadyToFire(); w->SetQueueSize(static_cast<int>(effective)); }
                 st->inventory().Action(kWPN_FIRE, CMD_START);
             }
-            Msg("[xrRazom][fire] FALLBACK id=%u wpn=%s flags=0x%02x prev=0x%02x delta=%u effective=%u",
-                client_id, wpn_sec, (unsigned)flags, (unsigned)prev_flags, (unsigned)shot_delta, (unsigned)effective);
         }
     }
     else

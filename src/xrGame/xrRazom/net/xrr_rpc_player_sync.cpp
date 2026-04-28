@@ -14,6 +14,7 @@
 #include "stalker_animation_pair.h"
 #include "Missile.h"
 #include "Inventory.h"
+#include "WeaponMagazined.h"
 #include "script_game_object.h"
 #include <steam/isteamnetworkingsockets.h>
 
@@ -172,13 +173,14 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     }
     case XrrMsgType::PLAYER_EQUIPPED:
     {
-        u64        sender_netid = rd.r_u64();
-        XrrStrView visual_sv    = rd.r_str();
-        XrrStrView armor_sv     = rd.r_str();
-        XrrStrView weapon_sv    = rd.r_str();
-        u8         active_slot  = rd.r_u8();
-        u8         addon_state  = rd.r_u8();
-        XrrStrView detector_sv  = rd.r_str();
+        u64        sender_netid    = rd.r_u64();
+        XrrStrView visual_sv       = rd.r_str();
+        XrrStrView armor_sv        = rd.r_str();
+        XrrStrView weapon_sv       = rd.r_str();
+        u8         active_slot     = rd.r_u8();
+        u8         addon_state     = rd.r_u8();
+        XrrStrView detector_sv     = rd.r_str();
+        u8         fire_mode_index = rd.r_u8();
 
         xr_string visual  (visual_sv.ptr,   visual_sv.len);
         xr_string armor   (armor_sv.ptr,    armor_sv.len);
@@ -199,6 +201,19 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         // empty section (no-op), grenade swaps, and addon-state changes uniformly.
         mgr->ensure_mirror_weapon(client_id, active_slot, weapon.c_str(), addon_state);
         mgr->ensure_mirror_detector(client_id, detector.c_str());
+
+        // Sync fire mode so the proxy fires with the same queue size as the peer.
+        // Without this, GetCurrentFireMode() on the proxy always returns the weapon's
+        // default mode (full-auto for MP5), causing extra shots on the mirror when the
+        // peer is in semi-auto.
+        if (CObject* obj = Level().Objects.net_Find(client_id))
+        {
+            if (CAI_Stalker* st_proxy = smart_cast<CAI_Stalker*>(obj))
+            {
+                if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st_proxy->inventory().ActiveItem()))
+                    w->SetFireMode(static_cast<int>(fire_mode_index));
+            }
+        }
 
         // Apply visual swap directly to the mirror proxy. Empty visual means
         // "addon-only update" — keep the current skin. Compare before swapping so

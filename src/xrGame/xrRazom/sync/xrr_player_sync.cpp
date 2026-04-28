@@ -426,16 +426,18 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
 {
     if (!mgr || !mgr->is_session_active()) return;
 
-    // Read addon state (scope/silencer/GL bitfield) from the local actor's active
-    // weapon. Done here in C++ to avoid plumbing a new Lua binding for GetAddonsState.
     u8 addon_state = 0;
+    u8 fire_mode_index = 0;
     xr_string detector_sec;
     if (g_pGameLevel)
     {
         if (CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity()))
         {
-            if (CWeapon* wpn = smart_cast<CWeapon*>(actor->inventory().ActiveItem()))
-                addon_state = wpn->GetAddonsState();
+            if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(actor->inventory().ActiveItem()))
+            {
+                addon_state     = wpn->GetAddonsState();
+                fire_mode_index = static_cast<u8>(wpn->GetFireModeIndex());
+            }
             if (PIItem det = actor->inventory().ItemFromSlot(DETECTOR_SLOT))
             {
                 CCustomDevice* dev = smart_cast<CCustomDevice*>(det);
@@ -453,6 +455,7 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     w.w_u8(slot);
     w.w_u8(addon_state);
     w.w_str(detector_sec.c_str());
+    w.w_u8(fire_mode_index);
 
     if (mgr->is_host())
         mgr->send_rpc_all(XrrMsgType::PLAYER_EQUIPPED, w.buf);
@@ -490,6 +493,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
 
     xr_string weapon_sec;
     u8        addon_state = 0;
+    s8        fire_mode_index = 0;
     if (active)
     {
         weapon_sec = active->object().cNameSect().c_str();
@@ -505,9 +509,15 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
                 return;
         }
 
-        // Addon state only applies to weapons; grenades and other items have none.
-        if (CWeapon* wpn = smart_cast<CWeapon*>(active))
+        if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(active))
+        {
             addon_state = wpn->GetAddonsState();
+            fire_mode_index = static_cast<s8>(wpn->GetFireModeIndex());
+        }
+        else if (CWeapon* wpn = smart_cast<CWeapon*>(active))
+        {
+            addon_state = wpn->GetAddonsState();
+        }
     }
 
     xr_string detector_sec;
@@ -528,18 +538,20 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         st.last_slot             = slot;
         st.last_addon_state      = addon_state;
         st.last_detector_sec     = detector_sec;
+        st.last_fire_mode_index  = fire_mode_index;
         st.equipped_baseline_valid = true;
         return;
     }
 
-    bool visual_changed    = (st.last_visual        != visual);
-    bool outfit_changed    = (st.last_outfit_sec    != outfit_sec);
-    bool weapon_changed    = (st.last_weapon_sec    != weapon_sec);
-    bool slot_changed      = (st.last_slot          != slot);
-    bool addon_changed     = (st.last_addon_state   != addon_state);
-    bool detector_changed  = (st.last_detector_sec  != detector_sec);
+    bool visual_changed     = (st.last_visual           != visual);
+    bool outfit_changed     = (st.last_outfit_sec       != outfit_sec);
+    bool weapon_changed     = (st.last_weapon_sec       != weapon_sec);
+    bool slot_changed       = (st.last_slot             != slot);
+    bool addon_changed      = (st.last_addon_state      != addon_state);
+    bool detector_changed   = (st.last_detector_sec     != detector_sec);
+    bool fire_mode_changed  = (st.last_fire_mode_index  != fire_mode_index);
 
-    if (!visual_changed && !outfit_changed && !weapon_changed && !slot_changed && !addon_changed && !detector_changed)
+    if (!visual_changed && !outfit_changed && !weapon_changed && !slot_changed && !addon_changed && !detector_changed && !fire_mode_changed)
         return;
 
     // Addon-only change while the same weapon stays active: send empty
@@ -558,10 +570,11 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
                                       slot);
     }
 
-    st.last_visual        = visual;
-    st.last_outfit_sec    = outfit_sec;
-    st.last_weapon_sec    = weapon_sec;
-    st.last_slot          = slot;
-    st.last_addon_state   = addon_state;
-    st.last_detector_sec  = detector_sec;
+    st.last_visual           = visual;
+    st.last_outfit_sec       = outfit_sec;
+    st.last_weapon_sec       = weapon_sec;
+    st.last_slot             = slot;
+    st.last_addon_state      = addon_state;
+    st.last_detector_sec     = detector_sec;
+    st.last_fire_mode_index  = fire_mode_index;
 }
