@@ -1,0 +1,23 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Module: Common Patch — vanilla-script tweaks that apply on both host and client.
+  Applied once by xrr_callbacks.on_game_start, regardless of role.
+]]
+
+-- Guard death_manager from crashing on player-dummy proxies.
+-- When a proxy dies, decide_items_to_keep → set_weapon_drop_condition looks up
+-- weapon_drop_condition[rank] where rank is nil for the proxy profile → crash.
+-- Skip processing entirely: proxy weapons are runtime-only and must not be looted.
+local function patch_death_manager_proxy_guard()
+    local orig = death_manager.decide_items_to_keep
+    death_manager.decide_items_to_keep = function(npc, npc_id, npc_name)
+        if SteamGameManager():IsPlayerDummy(npc:id()) then return end
+        return orig(npc, npc_id, npc_name)
+    end
+end
+
+function apply()
+    patch_death_manager_proxy_guard()
+end

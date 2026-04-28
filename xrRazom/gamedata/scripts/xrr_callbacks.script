@@ -134,7 +134,10 @@ local function actor_on_interaction(temp, _, section)
 end
 
 function on_game_start()
-    -- [HOOK 1] Client simulation patches (Sprint A — xrr_patch_client promoted).
+    -- [HOOK 1] Common patches — vanilla-script tweaks shared by host and client.
+    xrr_patch_common.apply()
+
+    -- [HOOK 1a] Client simulation patches (Sprint A — xrr_patch_client promoted).
     if IIsClient() then
         xrr_patch_client.apply()
         RegisterScriptCallback("npc_on_death_callback", xrr_on_mirrored_npc_death)
