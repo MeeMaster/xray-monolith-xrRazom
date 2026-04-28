@@ -314,8 +314,12 @@
     <ClCompile Include="sync\xrr_ai_broadcast.cpp" />
     <ClCompile Include="sync\xrr_join_sync.cpp" />
     <ClCompile Include="sync\xrr_mirror_apply.cpp" />
+    <ClCompile Include="sync\xrr_mirror_detector.cpp" />
     <ClCompile Include="sync\xrr_mirror_registry.cpp" />
     <ClCompile Include="sync\xrr_mirror_send.cpp" />
+    <ClCompile Include="sync\xrr_mirror_spawn.cpp" />
+    <ClCompile Include="sync\xrr_mirror_torch.cpp" />
+    <ClCompile Include="sync\xrr_mirror_weapon.cpp" />
     <ClCompile Include="sync\xrr_player_lean.cpp" />
     <ClCompile Include="sync\xrr_player_sync.cpp" />
     <ClCompile Include="sync\xrr_pstor_serialize.cpp" />

@@ -157,3 +157,100 @@ void xrr_handle_npc_hit_peer(lua_State* /*L*/, XrrReader& rd)
              impulse, static_cast<ALife::EHitType>(hit_type_raw), 0.f, false);
     ea->Hit(&hit);
 }
+
+// ── PEER_NPC_HIT send (peer side) ─────────────────────────────────────────────
+// Called from CEntityAlive::Hit for every hit that lands on any entity. Guards
+// ensure we only fire when running as a peer (non-host) that just hit a mirror NPC
+// with the local actor as the attacker.
+
+void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host() || !mgr->is_session_active()) return;
+
+    // Must be a mirror NPC — not a player dummy (those are peer avatars, not NPCs).
+    if (!mgr->is_mirror_client(target_client_id)) return;
+    if (mgr->is_player_dummy_local(target_client_id)) return;
+
+    // Attacker must be the local actor (not another NPC or an explosion).
+    if (!g_pGameLevel) return;
+    CObject* local_actor = Level().CurrentEntity();
+    if (!local_actor || hit.who != local_actor) return;
+
+    // Resolve the host's authoritative NPC id.
+    const u32 target_host_id = mgr->mirror_host_id(target_client_id);
+    if (target_host_id == 0) return;
+
+    XrrWriter w;
+    w.w_u64(mgr->get_my_snetid());          // sender netid → host resolves peer proxy
+    w.w_u16(static_cast<u16>(target_host_id));
+    w.w_f32(hit.power);
+    w.w_f32(hit.dir.x); w.w_f32(hit.dir.y); w.w_f32(hit.dir.z);
+    w.w_u16(hit.boneID);
+    w.w_u8(static_cast<u8>(hit.hit_type));
+    w.w_f32(hit.impulse);
+
+    mgr->send_to_host_reliable(XrrMsgType::PEER_NPC_HIT, w.buf);
+}
+
+// ── PEER_ACTOR_HIT send (peer side, PvP) ──────────────────────────────────────
+// Called from CEntityAlive::Hit alongside xrr_send_peer_npc_hit. Mirror function
+// for player-dummy targets: when the peer's local actor lands a hit on the host's
+// player-dummy on the peer's machine AND FF is on, relays the hit to the host so
+// the host applies authoritative damage to its own actor.
+
+void xrr_send_peer_actor_hit(u16 target_client_id, const SHit& hit)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host() || !mgr->is_session_active()) return;
+
+    // FF/PvP gate — when off, peer projectiles never propagate to host actor.
+    if (!xrr_friendly_fire()) return;
+
+    // Target must be a player dummy on this peer (host's avatar, in our case).
+    if (!mgr->is_player_dummy_local(target_client_id)) return;
+
+    // Attacker must be the local actor (not another NPC, not a hit relay).
+    if (!g_pGameLevel) return;
+    CObject* local_actor = Level().CurrentEntity();
+    if (!local_actor || hit.who != local_actor) return;
+
+    XrrWriter w;
+    w.w_u64(mgr->get_my_snetid());          // sender netid → host identifies which peer hit it
+    w.w_f32(hit.power);
+    w.w_f32(hit.dir.x); w.w_f32(hit.dir.y); w.w_f32(hit.dir.z);
+    w.w_u16(hit.boneID);
+    w.w_u8(static_cast<u8>(hit.hit_type));
+    w.w_f32(hit.impulse);
+
+    mgr->send_to_host_reliable(XrrMsgType::PEER_ACTOR_HIT, w.buf);
+}
+
+// ── NPC_HIT_PEER send (host side) ─────────────────────────────────────────────
+// Called from CCustomMonster::Hit before the invulnerability gate. Guards ensure
+// we only fire on the host when an NPC hit lands on a player-dummy proxy.
+
+void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
+
+    // Target must be a player dummy (the peer's proxy stalker on the host).
+    if (!mgr->is_player_dummy_local(target_local_id)) return;
+
+    // PvP: actor→proxy hits relay only when FF is on. Otherwise drop them so
+    // the host's actor can't damage another player. (NPC→proxy hits always
+    // relay so vanilla NPCs still threaten remote players.)
+    if (!g_pGameLevel) return;
+    CObject* local_actor = Level().CurrentEntity();
+    if (hit.who == local_actor && !xrr_friendly_fire()) return;
+
+    // On the host, local_id == host_id for spawned objects.
+    const u32 proxy_host_id    = static_cast<u32>(target_local_id);
+    const u32 attacker_host_id = hit.who ? static_cast<u32>(hit.who->ID()) : 0u;
+
+    mgr->relay_npc_hit_to_peer(attacker_host_id, proxy_host_id,
+                                hit.power, hit.dir,
+                                hit.boneID, static_cast<u8>(hit.hit_type),
+                                hit.impulse);
+}

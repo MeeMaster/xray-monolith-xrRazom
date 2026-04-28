@@ -323,30 +323,6 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         // Drive the proxy's grenade through eThrow so the stalker torso animation
         // pipeline plays the throw motion. The proxy already has the grenade as
         // its active item via PLAYER_EQUIPPED (slot 3). Skip if the active item
-        // is not a CMissile of the thrown section (e.g. quickthrow without
-        // selecting the grenade slot).
-        //
-        // Drive the proxy's grenade through eThrow so the stalker torso animation
-        // pipeline plays the throw motion. The proxy already has the grenade as
-        // its active item via PLAYER_EQUIPPED (slot 3). Skip if the active item
-        // is not a CMissile of the thrown section.
-        //
-        // Bypass SwitchState (network-event roundtrip via GE_WPN_STATE_CHANGE)
-        // and call OnStateSwitch directly so the state change is immediate and
-        // unconditional. SwitchState gates on Local() && !getDestroy() and the
-        // event is processed asynchronously, both of which intermittently leave
-        // the proxy missile stuck mid-animation across sequential throws.
-        // OnStateSwitch synchronously sets state and runs the State() switch
-        // (PlayHUDMotion, sounds, etc.). The torso animation selector picks up
-        // the new MotionID on the next stalker animation update.
-        //
-        // Pre-step through eIdle to guarantee a state delta even when the
-        // previous throw left us in eThrow (the proxy missile's HUD timer never
-        // fires — player_hud::motion_length returns 0 with no HUD model — so
-        // OnAnimationEnd never advances eThrow → eThrowEnd → eShowing → eIdle).
-        // Drive the proxy's grenade through eThrow so the stalker torso animation
-        // pipeline plays the throw motion. The proxy already has the grenade as
-        // its active item via PLAYER_EQUIPPED (slot 3). Skip if the active item
         // is not a CMissile of the thrown section.
         //
         // Bypass SwitchState (network-event roundtrip via GE_WPN_STATE_CHANGE)

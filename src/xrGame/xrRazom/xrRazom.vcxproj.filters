@@ -44,6 +44,21 @@
     <ClCompile Include="net\xrr_net_rpc.cpp">
       <Filter>net</Filter>
     </ClCompile>
+    <ClCompile Include="net\xrr_net_send_level.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
+    <ClCompile Include="net\xrr_rpc_alife.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
+    <ClCompile Include="net\xrr_rpc_join.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
+    <ClCompile Include="net\xrr_rpc_npc_hit.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
+    <ClCompile Include="net\xrr_rpc_player_sync.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
     <ClCompile Include="net\xrr_net_script.cpp">
       <Filter>net</Filter>
     </ClCompile>
@@ -88,9 +103,36 @@
     <ClCompile Include="sync\xrr_mirror_apply.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_mirror_detector.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_mirror_registry.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_mirror_send.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_mirror_spawn.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_mirror_torch.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_mirror_weapon.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_player_lean.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_player_sync.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_pstor_serialize.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClInclude Include="sync\xrr_ai_flags.h">
+      <Filter>sync</Filter>
+    </ClInclude>
     <ClInclude Include="sync\xrr_ai_broadcast.h">
       <Filter>sync</Filter>
     </ClInclude>
@@ -98,6 +140,15 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_mirror_apply.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_mirror_helpers.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_player_lean.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_player_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_pstor_serialize.h">
