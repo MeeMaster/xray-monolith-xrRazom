@@ -9,7 +9,12 @@
 #include "Level.h"
 #include "CustomMonster.h"  // smart_cast + invulnerable() for set_friendly_fire apply
 #include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
+#include "map_manager.h"
+#include "map_location.h"
 #include "script_engine.h"
+#include "xrServer_Objects_ALife_Monsters.h"
 #include "../core/xrr_buf.h"
 #include <steam/isteamuser.h>
 #include <steam/isteamfriends.h>
@@ -389,6 +394,23 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
     if (g_pGameLevel)
         xrr_install_player_lean(Level().Objects.net_Find(client_id));
 
+    // PDA / minimap marker so the peer's proxy is visible on the map.
+    if (g_pGameLevel)
+    {
+        CMapLocation* ml = Level().MapManager().AddMapLocation("green_location", client_id);
+        if (ml)
+        {
+            if (const CALifeSimulator* ca = ai().get_alife())
+            {
+                if (CSE_Abstract* se = ca->objects().object(client_id, true))
+                {
+                    if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
+                        ml->SetHint(trader->m_character_name.c_str());
+                }
+            }
+        }
+    }
+
     Msg("[xrRazom][player-sync] register dummy peer=%llu host=%u client=%u", peer_netid, host_id, client_id);
 }
 
@@ -407,6 +429,8 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
     if (it_client != m_netid_to_dummy_client_id.end())
     {
         u16 client_id = it_client->second;
+        if (g_pGameLevel)
+            Level().MapManager().RemoveMapLocation("green_location", client_id);
         m_player_dummy_client_ids.erase(client_id);
         // Edge-detection caches and mirror weapon/torch are already purged by
         // m_mirrors.remove() above (when it_host was found, which it always is
