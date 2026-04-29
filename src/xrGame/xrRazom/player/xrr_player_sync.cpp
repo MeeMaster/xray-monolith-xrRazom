@@ -217,6 +217,9 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     float radiation = actor->g_Radiation();
     u8 flags = derive_player_flags(actor);
     u8 slot = static_cast<u8>(actor->inventory().GetActiveSlot());
+    // TODO: mirror PDA-in-hand pose once we have a proper animation for it
+    if (slot == PDA_SLOT)
+        slot = NO_ACTIVE_SLOT;
     // Receiver derives movement_type from NET deque velocity (see
     // CAI_Stalker::UpdateCL speed-derive). Sender ships intent-based vtier
     // for AI-broadcast wire compatibility and diagnostics; receiver ignores
@@ -461,9 +464,11 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
             outfit_sec = outfit->object().cNameSect().c_str();
 
         xr_string weapon_sec;
-        if (PIItem active = actor->inventory().ActiveItem())
-            weapon_sec = active->object().cNameSect().c_str();
         u8 active_slot = static_cast<u8>(actor->inventory().GetActiveSlot());
+        if (active_slot == PDA_SLOT)
+            active_slot = NO_ACTIVE_SLOT;
+        else if (PIItem active = actor->inventory().ActiveItem())
+            weapon_sec = active->object().cNameSect().c_str();
 
         xrr_player_sync_send_equipped(mgr,
                                       visual.c_str(),
@@ -570,6 +575,17 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     // detectors, etc. CWeapon-specific data (addon state) is read separately below.
     PIItem active = actor->inventory().ActiveItem();
     u8     slot   = static_cast<u8>(actor->inventory().GetActiveSlot());
+
+    // TODO: mirror PDA-in-hand pose once we have a proper animation for it.
+    // 3D PDA: when the player opens the PDA, PDA_SLOT becomes active. Stalkers
+    // can't hold a PDA (CanPutInSlot returns false), so sending this as a weapon
+    // would spawn a stuck PDA item on the proxy. Treat PDA as "no weapon" — the
+    // proxy just holsters its current weapon while the player browses the PDA.
+    if (slot == PDA_SLOT)
+    {
+        active = nullptr;
+        slot   = NO_ACTIVE_SLOT;
+    }
 
     xr_string weapon_sec;
     u8        addon_state = 0;
