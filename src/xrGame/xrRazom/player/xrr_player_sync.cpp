@@ -133,6 +133,8 @@ static u8 derive_player_flags(CActor* actor)
             flags |= FLAG_RELOAD;
         if (w->strapped_mode())
             flags |= FLAG_STRAPPED;          // weapon on back → Free (relaxed)
+        else if (Actor()->is_safemode())
+            ;                                // lowered weapon (B key) → Free (relaxed)
         else
             flags |= FLAG_MENTAL_LO;         // weapon in hand → Danger (ready pose)
     }
