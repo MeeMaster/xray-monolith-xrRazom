@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "pch_script.h"
+#include "xrr_mirror_registry.h"
 #include "../net/xrr_net_manager.h"
 #include "xrr_ai_flags.h"
 #include "ai/stalker/ai_stalker.h"
@@ -24,22 +25,23 @@
 #include <cstring>
 
 // ── Pending mirror spawn / setup drain (peer-side) ───────────────────────────
-// ALIFE_ONLINE_BULK and ALIFE_ENTITY_ONLINE handlers push entries here so the
-// per-tick drain can do CObject-online work (inventory cleanup, weapon attach,
-// initial AI state) once Level().Objects.net_Find resolves.
+// ALIFE_ONLINE_BULK and ALIFE_ENTITY_ONLINE handlers push entries through
+// MirrorRegistry::enqueue_spawn so the per-tick drain can do CObject-online
+// work (inventory cleanup, weapon attach, initial AI state) once
+// Level().Objects.net_Find resolves.
 
-void XrrNetManager::drain_pending_mirror_spawns()
+void MirrorRegistry::drain_pending_mirror_spawns()
 {
-    if (!g_pGameLevel || m_pending_mirror_spawns.empty()) return;
+    if (!g_pGameLevel || m_pending_spawns.empty()) return;
 
     CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!a) return;
 
-    auto it = std::remove_if(m_pending_mirror_spawns.begin(), m_pending_mirror_spawns.end(),
+    auto it = std::remove_if(m_pending_spawns.begin(), m_pending_spawns.end(),
         [this, a](PendingMirrorSpawn& entry)
         {
             // Already mirrored?
-            if (mirror_client_id(entry.host_id) != u16(-1))
+            if (client_id(entry.host_id) != u16(-1))
                 return true;
 
             Fvector pos{ entry.x, entry.y, entry.z };
@@ -72,25 +74,25 @@ void XrrNetManager::drain_pending_mirror_spawns()
                 }
             }
 
-            u16 client_id = static_cast<u16>(se->ID);
+            u16 cid = static_cast<u16>(se->ID);
 
             // planner_state == 254 marks this as a player dummy (host's actor representation)
             if (entry.planner_state == 254)
             {
                 // Source netid is captured from the bulk header by the receive handler.
-                u64 host_netid = m_online_bulk.inbound_source_netid();
-                register_player_dummy(host_netid, entry.host_id, client_id);
+                u64 host_netid = m_mgr.online_bulk().inbound_source_netid();
+                m_mgr.register_player_dummy(host_netid, entry.host_id, cid);
                 Msg("[xrRazom][Client] PlayerDummySpawn: host_netid=%llu host=%u → client=%u sec=%s",
-                    host_netid, entry.host_id, client_id, entry.section.c_str());
+                    host_netid, entry.host_id, cid, entry.section.c_str());
             }
             else
             {
-                register_mirror(entry.host_id, client_id);
+                add(entry.host_id, cid);
             }
 
             // Push setup entry for deferred CObject work
             PendingMirrorSetup setup;
-            setup.client_id     = client_id;
+            setup.client_id     = cid;
             setup.weap_slot     = entry.weap_slot;
             setup.weap_sec      = entry.weap_sec;
             setup.visual        = entry.visual;
@@ -102,24 +104,24 @@ void XrrNetManager::drain_pending_mirror_spawns()
             setup.invulnerable  = entry.invulnerable;
             setup.alive         = entry.alive;
             setup.deadline_ms   = Device.dwTimeGlobal + 3000u;
-            m_pending_mirror_setups.push_back(std::move(setup));
+            m_pending_setups.push_back(std::move(setup));
 
             Msg("[xrRazom][Client] MirrorSpawn: host=%u → client=%u sec=%s",
-                entry.host_id, client_id, entry.section.c_str());
+                entry.host_id, cid, entry.section.c_str());
             return true;
         });
 
-    m_pending_mirror_spawns.erase(it, m_pending_mirror_spawns.end());
+    m_pending_spawns.erase(it, m_pending_spawns.end());
 }
 
-void XrrNetManager::drain_pending_mirror_setups()
+void MirrorRegistry::drain_pending_mirror_setups()
 {
-    if (!g_pGameLevel || m_pending_mirror_setups.empty()) return;
+    if (!g_pGameLevel || m_pending_setups.empty()) return;
 
     CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!a) return;
 
-    auto it = std::remove_if(m_pending_mirror_setups.begin(), m_pending_mirror_setups.end(),
+    auto it = std::remove_if(m_pending_setups.begin(), m_pending_setups.end(),
         [this, a](PendingMirrorSetup& entry)
         {
             CObject* obj = Level().Objects.net_Find(entry.client_id);
@@ -133,17 +135,17 @@ void XrrNetManager::drain_pending_mirror_setups()
                 return false;  // keep waiting
             }
 
-            // Discard any weapon spawned by an earlier ensure_mirror_weapon call (e.g. from
+            // Discard any weapon spawned by an earlier ensure_weapon call (e.g. from
             // a PLAYER_EQUIPPED that arrived while the CObject was just coming online).
             // If we skip this, the inventory cleanup below releases that item while
-            // m_mirror_weapons still holds a stale {sec, slot} entry, causing ensure_mirror_weapon
+            // m_weapons still holds a stale {sec, slot} entry, causing ensure_weapon
             // to hit the "same slot+section → no-op" guard and never re-spawn the weapon.
-            release_mirror_weapon(entry.client_id);
+            release_weapon(entry.client_id);
             // Same reasoning for any torch spawned by an early PLAYER_EQUIPPED:
             // the inventory cleanup below would release the alife item while
-            // m_mirror_torches still tracks it, causing the next ensure call to
+            // m_torches still tracks it, causing the next ensure call to
             // believe the torch is alive and skip the respawn.
-            release_mirror_torch(entry.client_id);
+            release_torch(entry.client_id);
 
             // Inventory cleanup: release non-outfit/non-helmet items
             CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
@@ -170,7 +172,7 @@ void XrrNetManager::drain_pending_mirror_setups()
 
             // Attach mirror weapon
             if (!entry.weap_sec.empty() && entry.weap_slot > 0)
-                ensure_mirror_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str());
+                ensure_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str());
 
             // Apply initial AI state for stalkers
             CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
@@ -182,7 +184,7 @@ void XrrNetManager::drain_pending_mirror_setups()
                 EBodyState body = (entry.flags & FLAG_CROUCH) ? eBodyStateCrouch : eBodyStateStand;
 
                 // entry.movement_type is the raw EMovementType enum value the host
-                // wrote in derive_stalker_initial_state (xrr_mirror_send.cpp): Walk=0,
+                // wrote in derive_stalker_initial_state (xrr_peer_proxy.cpp): Walk=0,
                 // Run=1, Stand=2. The previous "vtier" decoding here mismapped every
                 // case (Walk→Stand, Run→Walk, Stand→Run) and was only invisible
                 // because CAI_Stalker::UpdateCL used to override movement_type every
@@ -203,21 +205,21 @@ void XrrNetManager::drain_pending_mirror_setups()
                     mental = eMentalStateFree;
 
                 // Apply initial body/movement/mental state. Body and mental
-                // are deduped via caches on XrrNetManager so the runtime
+                // are deduped via caches on MirrorRegistry so the runtime
                 // AI_FLAGS path (apply_stalker_flags) doesn't re-issue them.
                 // movement_type is set once here for the initial pose; the
                 // receiver-side speed-derive in CAI_Stalker::UpdateCL takes
                 // over from the next frame onward, classifying tier from the
                 // NET-deque velocity window.
                 st->movement().set_body_state(body);
-                m_mirror_last_body_state[entry.client_id] = static_cast<u8>(body);
+                m_last_body_state[entry.client_id] = static_cast<u8>(body);
                 st->movement().set_movement_type(mtype);
 
                 // Apply mental state — guard Free+Crouch (invalid combination)
                 if (!(mental == eMentalStateFree && body == eBodyStateCrouch))
                 {
                     st->movement().set_mental_state(mental);
-                    m_mirror_last_mental_state[entry.client_id] = static_cast<u8>(mental);
+                    m_last_mental_state[entry.client_id] = static_cast<u8>(mental);
                 }
 
                 // Apply planner state for Layer 2 animations.
@@ -230,7 +232,7 @@ void XrrNetManager::drain_pending_mirror_setups()
                 // here, NPCs/anomalies could otherwise kill the proxy). Set early so
                 // the proxy is shielded before the first PLAYER_STATE arrives.
                 // The PLAYER_STATE handler also re-asserts this idempotently.
-                if (entry.planner_state == 254 && !friendly_fire())
+                if (entry.planner_state == 254 && !m_mgr.friendly_fire())
                     st->invulnerable(true);
 
                 // Apply invulnerability for regular NPC mirrors (quest NPCs, etc.).
@@ -255,11 +257,11 @@ void XrrNetManager::drain_pending_mirror_setups()
                         // (on_mirrored_npc_death → SendPeerNpcKilled) doesn't
                         // tell the host "the peer killed an NPC the host
                         // already killed". Mirrors NPC_DIED handler order.
-                        const u32 host_id = mirror_host_id(entry.client_id);
-                        if (host_id != 0) unregister_mirror(host_id);
+                        const u32 hid = host_id(entry.client_id);
+                        if (hid != 0) remove(hid);
                         ea->Die(ea);
                         Msg("[xrRazom][Client] MirrorSetup corpse: client=%u host=%u",
-                            entry.client_id, host_id);
+                            entry.client_id, hid);
                     }
                 }
             }
@@ -268,21 +270,21 @@ void XrrNetManager::drain_pending_mirror_setups()
             return true;
         });
 
-    m_pending_mirror_setups.erase(it, m_pending_mirror_setups.end());
+    m_pending_setups.erase(it, m_pending_setups.end());
 }
 
 // ── Peer grenade throw handling ───────────────────────────────────────────────
 // Host sends GRENADE_THROW with target position. Peer reconstructs trajectory
 // from mirror stalker's position, spawns grenade, activates physics shell.
 
-void XrrNetManager::drain_pending_grenades()
+void MirrorRegistry::drain_pending_grenades()
 {
-    if (!g_pGameLevel || m_pending_peer_grenades.empty()) return;
+    if (!g_pGameLevel || m_pending_grenades.empty()) return;
 
     CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!a) return;
 
-    auto it = std::remove_if(m_pending_peer_grenades.begin(), m_pending_peer_grenades.end(),
+    auto it = std::remove_if(m_pending_grenades.begin(), m_pending_grenades.end(),
         [this, a](PendingPeerGrenade& e)
         {
             // Phase 1: spawn the grenade entity
@@ -326,5 +328,5 @@ void XrrNetManager::drain_pending_grenades()
             return true;  // done
         });
 
-    m_pending_peer_grenades.erase(it, m_pending_peer_grenades.end());
+    m_pending_grenades.erase(it, m_pending_grenades.end());
 }

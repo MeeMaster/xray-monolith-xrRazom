@@ -39,7 +39,7 @@ void XrrNetManager::drain_pending_inventories(lua_State* L)
     auto it = m_pending_inventories.begin();
     while (it != m_pending_inventories.end())
     {
-        const u16 client_id = mirror_client_id(it->host_id);
+        const u16 client_id = m_mirrors.client_id(it->host_id);
         const bool mirror_online =
             (client_id != u16(-1)) && (Level().Objects.net_Find(client_id) != nullptr);
 

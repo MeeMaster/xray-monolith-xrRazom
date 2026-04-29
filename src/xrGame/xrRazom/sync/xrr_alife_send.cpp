@@ -133,7 +133,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
         xr_string qsec;
         if (mgr->consume_proxy_spawn_weapon(host_id, qslot, qsec))
         {
-            mgr->ensure_mirror_weapon(host_id, qslot, qsec.c_str());
+            mgr->mirrors().ensure_weapon(host_id, qslot, qsec.c_str());
             return;
         }
     }

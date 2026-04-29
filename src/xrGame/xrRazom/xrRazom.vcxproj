@@ -332,6 +332,7 @@
     <ClInclude Include="sync\xrr_join_sync.h" />
     <ClInclude Include="sync\xrr_mirror_apply.h" />
     <ClInclude Include="sync\xrr_mirror_helpers.h" />
+    <ClInclude Include="sync\xrr_mirror_registry.h" />
     <ClInclude Include="sync\xrr_online_bulk.h" />
     <ClInclude Include="sync\xrr_player_lean.h" />
     <ClInclude Include="sync\xrr_player_sync.h" />

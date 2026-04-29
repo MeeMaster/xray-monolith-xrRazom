@@ -157,6 +157,9 @@
     <ClInclude Include="sync\xrr_mirror_helpers.h">
       <Filter>sync</Filter>
     </ClInclude>
+    <ClInclude Include="sync\xrr_mirror_registry.h">
+      <Filter>sync</Filter>
+    </ClInclude>
     <ClInclude Include="sync\xrr_online_bulk.h">
       <Filter>sync</Filter>
     </ClInclude>

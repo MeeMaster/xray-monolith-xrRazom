@@ -124,7 +124,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     if (auto* mgr = XrrNetManager::get())
     {
         mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
-        mgr->clear_mirror_map();
+        mgr->mirrors().clear();
     }
 
     lua_pushlstring(L, level_name.ptr, level_name.len);

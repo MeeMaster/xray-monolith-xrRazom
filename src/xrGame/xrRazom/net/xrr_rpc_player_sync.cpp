@@ -5,6 +5,7 @@
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_mirror_apply.h"
 #include "../sync/xrr_mirror_helpers.h"
+#include "../sync/xrr_mirror_registry.h"
 #include "../sync/xrr_player_sync.h"  // xrr_player_sync_send_full
 #include "../sync/xrr_player_lean.h"  // xrr_install_player_lean
 #include "Level.h"
@@ -146,8 +147,8 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                 // a FLAG_FIRING falling edge, triggering CMD_STOP per shot (the twitching).
                 u8 eff_flags = (mask & AI_FLAGS)
                     ? flags
-                    : (mgr->m_mirror_last_flags.count(client_id)
-                        ? mgr->m_mirror_last_flags.at(client_id) : u8(0));
+                    : (mgr->mirrors().last_flags().count(client_id)
+                        ? mgr->mirrors().last_flags().at(client_id) : u8(0));
                 Msg("[xrRazom][fire-recv] mask=0x%04x wire_flags=0x%02x eff=0x%02x delta=%u id=%u",
                     (unsigned)mask, (unsigned)flags, (unsigned)eff_flags, (unsigned)shot_delta, client_id);
                 apply_stalker_flags(mgr, st, eff_flags, slot, vtier, client_id, host_id_for_apply, shot_delta);
@@ -204,9 +205,9 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
 
         // Always call ensure_mirror_weapon — it handles slot=0 (deactivate),
         // empty section (no-op), grenade swaps, and addon-state changes uniformly.
-        mgr->ensure_mirror_weapon(client_id, active_slot, weapon.c_str(), addon_state);
-        mgr->ensure_mirror_detector(client_id, detector.c_str());
-        mgr->ensure_mirror_torch(client_id, torch_sec.c_str(), torch_on != 0);
+        mgr->mirrors().ensure_weapon(client_id, active_slot, weapon.c_str(), addon_state);
+        mgr->mirrors().ensure_detector(client_id, detector.c_str());
+        mgr->mirrors().ensure_torch(client_id, torch_sec.c_str(), torch_on != 0);
 
         // Sync fire mode so the proxy fires with the same queue size as the peer.
         // Without this, GetCurrentFireMode() on the proxy always returns the weapon's
@@ -309,7 +310,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         std::memcpy(sec_buf, section.ptr, sec_len);
         sec_buf[sec_len] = '\0';
 
-        XrrNetManager::PendingPeerGrenade e;
+        PendingPeerGrenade e;
         e.section      = sec_buf;
         e.pos          = Fvector{ox, oy, oz};
         e.vel          = Fvector{vx, vy, vz};
@@ -318,7 +319,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         e.entity_id    = 0;
         e.initiator_id = st->ID();   // proxy stalker — xrr_is_mirror_npc gate in CExplosive::Explode
         e.deadline_ms  = 0;
-        mgr->m_pending_peer_grenades.push_back(std::move(e));
+        mgr->mirrors().enqueue_grenade(std::move(e));
 
         // Drive the proxy's grenade through eThrow so the stalker torso animation
         // pipeline plays the throw motion. The proxy already has the grenade as

@@ -3,6 +3,7 @@
 #include "xrr_net_sockets.h"
 #include "xrr_net_rpc.h"
 #include "../sync/xrr_ai_broadcast.h"
+#include "../sync/xrr_mirror_registry.h"
 #include "../sync/xrr_online_bulk.h"
 #include "../sync/xrr_player_sync.h"  // XrrPlayerSyncState (m_player_sync)
 #include <steam/isteamnetworkingsockets.h>
@@ -111,34 +112,13 @@ public:
     // resolves the player dummy via sender_netid (same scheme as PLAYER_STATE).
     void send_player_grenade_throw(pcstr section, Fvector origin, Fvector vel);
 
-    // Mirror registry — peer-side.
-    // register_mirror: called from Lua immediately after alife_create_from_host returns.
-    //   Populates m_mirror_client_ids so xrr_is_mirror_npc() returns true for the entity,
-    //   suppressing AI and enabling the sync path in UpdateCL / shedule_Update.
-    //   Do NOT use Local()/Remote() for this — those gate dormant vanilla MP logic.
-    bool                        is_mirror_client(u16 client_id) const;
-    void                        register_mirror(u32 host_id, u16 client_id);
-    void                        unregister_mirror(u32 host_id);
-    void                        clear_mirror_map();
-    // host_id → client_id lookup for the AI state-stream handler (S4).
-    u16                         mirror_client_id(u32 host_id) const;
-    // client_id → host_id reverse lookup (returns 0 if not found).
-    u32                         mirror_host_id(u16 client_id) const;
-    // Refill mirror weapon magazine when depleted (peer-side fire sync helper)
-    void                        refill_mirror_weapon(class CAI_Stalker* st);
-    // Mirror weapon state management (peer-side)
-    void                        ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state = 0);
-    void                        release_mirror_weapon(u16 client_id);
-    void                        ensure_mirror_detector(u16 client_id, pcstr section);
-    void                        release_mirror_detector(u16 client_id);
-    // Mirror flashlight (slot-10 device_torch on a CAI_Stalker proxy). Spawns
-    // the item on first enable; toggles via CTorch::Switch thereafter.
-    void                        ensure_mirror_torch(u16 client_id, pcstr section, bool on);
-    void                        release_mirror_torch(u16 client_id);
-    // True when a CObject id matches one of the spawned mirror torches. Used
-    // by Lua-binding guards (alife release / enable_attachable_item) to
-    // protect network-owned torches from sr_light's per-tick strip routine.
-    bool                        is_mirror_torch_item(u16 id) const;
+    // Peer-side mirror registry. State, weapon/torch/detector helpers, and
+    // per-tick drain queues live in sync/xrr_mirror_registry.h. Engine bridges
+    // (xrr_is_mirror_npc, xrr_friendly_fire, xrr_is_mirror_torch_item) call
+    // through this accessor.
+    MirrorRegistry&       mirrors()       { return m_mirrors; }
+    const MirrorRegistry& mirrors() const { return m_mirrors; }
+
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z);
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
@@ -249,47 +229,8 @@ private:
     // xrr_online_bulk.h; the manager just owns the instance.
     OnlineBulkAccumulator         m_online_bulk{ *this };
 
-    // Peer-side mirror registry.
-    // m_mirror_client_ids: queried by xrr_is_mirror_npc() from engine hooks.
-    // m_mirror_map: host_id → client_id, for the AI state-stream handler.
-    std::unordered_set<u16>       m_mirror_client_ids;
-    std::unordered_map<u32, u16>  m_mirror_map;
-public:
-    // Per-mirror last flags for fire/reload edge detection. Direct access from
-    // xrr_mirror_apply.cpp, cleared on player-dummy release.
-    std::unordered_map<u16, u8>   m_mirror_last_flags;
-    // Shots fired by a RISING edge not yet confirmed by MIDBURST. Used to
-    // suppress FALLBACK duplicates when the ammo decrement arrives after FALLING.
-    std::unordered_map<u16, u8>   m_rising_credit;
-    // Per-mirror last applied body/mental state so apply_stalker_flags can
-    // skip redundant set_* calls that would restart the animation cycle.
-    // movement_type isn't cached — it's receiver-derived per-frame from NET
-    // deque velocity in CAI_Stalker::UpdateCL.
-    std::unordered_map<u16, u8>   m_mirror_last_body_state;
-    std::unordered_map<u16, u8>   m_mirror_last_mental_state;
-private:
-
-    // Mirror weapon state (peer-side) — tracks dummy weapons attached to mirror NPCs.
-    struct MirrorWeapon {
-        xr_string section;
-        u16       item_id{ 0 };
-        u8        slot{ 0 };
-        u8        addon_state{ 0 };  // m_flagsAddOnState bitfield (scope/silencer/GL)
-    };
-    std::unordered_map<u16, MirrorWeapon> m_mirror_weapons;
-
-    // Mirror detector attachment state (client_id → active detector section, "" = none).
-    std::unordered_map<u16, xr_string>    m_mirror_detector_sections;
-
-    // Mirror flashlight state (peer-side) — tracks torch item spawned on the
-    // proxy stalker so toggles are O(1) (Switch on existing item) and section
-    // changes (rare — flashlight upgrade) trigger a release+respawn.
-    struct MirrorTorch {
-        xr_string section;
-        u16       item_id{ u16(-1) };
-        bool      on{ false };
-    };
-    std::unordered_map<u16, MirrorTorch>  m_mirror_torches;
+    // Peer-side mirror registry. State + helpers live in xrr_mirror_registry.h.
+    MirrorRegistry                m_mirrors{ *this };
 
 public:
     // Player-sync state — outbound delta baseline + addon-poll baseline. Defined in
@@ -323,82 +264,6 @@ public:
     // Called from xrr_rpc_alife.cpp on ALIFE_NPC_INVENTORY receive.
     void                        queue_npc_inventory(u32 host_id, pcstr items_data);
 private:
-
-    // Deferred slot activation retry queue.
-    struct PendingSlotActivate {
-        u16 client_id{ 0 };
-        u8  slot{ 0 };
-        u32 deadline_ms{ 0 };
-    };
-    xr_vector<PendingSlotActivate> m_pending_activations;
-    void drain_pending_slot_activations();
-    void drain_pending_grenades();
-
-    // Deferred torch Switch retry — the alife item spawned by ensure_mirror_torch
-    // takes a few frames to come online; we must reapply Switch(on) once the
-    // CTorch CObject exists.
-    struct PendingTorchSwitch {
-        u16  client_id{ 0 };
-        bool on{ false };
-        u32  deadline_ms{ 0 };
-    };
-    xr_vector<PendingTorchSwitch> m_pending_torch_switches;
-    void drain_pending_torch_switches();
-
-    // Deferred mirror spawn/setup queues (replaces Lua OnAlifeOnlineBulk path).
-    // Public for direct access from xrr_net_rpc.cpp.
-public:
-    struct PendingMirrorSpawn {
-        u32       host_id{ 0 };
-        xr_string  section;
-        float     x{ 0.f }, y{ 0.f }, z{ 0.f };
-        u16       gvid{ 0 };
-        u32       lvid{ 0 };
-        u8        alive{ 0 };
-        xr_string  weap_sec;
-        u8        weap_slot{ 0 };
-        xr_string  visual;
-        xr_string  char_name;
-        u8        body_state{ 0 };
-        u8        mental_state{ 0 };
-        u8        movement_type{ 0 };
-        u8        flags{ 0 };
-        u8        planner_state{ 0 };
-        u8        invulnerable{ 0 };
-    };
-    struct PendingMirrorSetup {
-        u16       client_id{ 0 };
-        u8        weap_slot{ 0 };
-        xr_string  weap_sec;
-        xr_string  visual;
-        u8        body_state{ 0 };
-        u8        mental_state{ 0 };
-        u8        movement_type{ 0 };
-        u8        flags{ 0 };
-        u8        planner_state{ 0 };
-        u8        invulnerable{ 0 };
-        u8        alive{ 1 };          // 0 = corpse-on-join: ragdoll the mirror after setup
-        u32       deadline_ms{ 0 };
-    };
-    xr_vector<PendingMirrorSpawn> m_pending_mirror_spawns;
-    xr_vector<PendingMirrorSetup> m_pending_mirror_setups;
-
-    // Pending peer grenades — spawned after receiving GRENADE_THROW from host
-    struct PendingPeerGrenade {
-        xr_string section;
-        Fvector   pos;      // computed throw origin from mirror stalker
-        Fvector   vel;      // computed throw velocity from update_throw_params()
-        u32       lvid;
-        u16       gvid;
-        u16       entity_id{ 0 };   // 0 = not spawned yet
-        u16       initiator_id{ u16(-1) };  // mirror stalker (proxy/NPC) — gates explosion damage
-        u32       deadline_ms{ 0 };
-    };
-    xr_vector<PendingPeerGrenade> m_pending_peer_grenades;
-
-private:
-    void drain_pending_mirror_spawns();
-    void drain_pending_mirror_setups();
 
     // Pending main-thread Lua notifications (set from GNS callback thread).
     std::atomic<bool>  m_pending_client_connected{ false };

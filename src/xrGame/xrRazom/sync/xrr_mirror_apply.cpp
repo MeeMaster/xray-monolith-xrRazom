@@ -179,8 +179,10 @@ void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 slot, u16 client_id)
 // -----------------------------------------------------------------------------
 void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id, u32 host_id, u8 shot_delta)
 {
-    u8 prev_flags = mgr->m_mirror_last_flags.count(client_id)
-                    ? mgr->m_mirror_last_flags[client_id] : 0;
+    auto& last_flags    = mgr->mirrors().last_flags();
+    auto& rising_credit = mgr->mirrors().rising_credit();
+
+    u8 prev_flags = last_flags.count(client_id) ? last_flags[client_id] : 0;
     bool was_firing = (prev_flags & FLAG_FIRING) != 0;
     bool now_firing = (flags & FLAG_FIRING) != 0;
 
@@ -193,14 +195,14 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
 
         if (!was_firing && now_firing)
         {
-            mgr->refill_mirror_weapon(st);
+            mgr->mirrors().refill_weapon(st);
             st->inventory().Action(kWPN_FIRE, CMD_STOP);
             int q = w ? w->GetCurrentFireMode() : 1;
             if (w) { w->ForceReadyToFire(); w->SetQueueSize(q); }
             st->inventory().Action(kWPN_FIRE, CMD_START);
             // Accumulate (not overwrite) so rapid taps don't lose each other's credit.
             // Reset to 0 for full-auto (q<0) — FALLING sets the last-shot guard there.
-            u8& cr = mgr->m_rising_credit[client_id];
+            u8& cr = rising_credit[client_id];
             if (q > 0) cr = u8(cr + std::min(q, int(255 - cr)));
             else        cr = 0;
         }
@@ -208,7 +210,7 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
         {
             st->inventory().Action(kWPN_FIRE, CMD_STOP);
             // Consume any ammo-delta co-delivered with the falling edge.
-            u8& cr = mgr->m_rising_credit[client_id];
+            u8& cr = rising_credit[client_id];
             if (shot_delta > 0 && cr > 0)
                 cr = (shot_delta >= cr) ? u8(0) : u8(cr - shot_delta);
             // Full-auto: proxy fired naturally during RISING→FALLING; last shot's
@@ -218,20 +220,20 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
         }
         else if (now_firing && shot_delta > 0)
         {
-            mgr->refill_mirror_weapon(st);
-            u8& cr = mgr->m_rising_credit[client_id];
+            mgr->mirrors().refill_weapon(st);
+            u8& cr = rising_credit[client_id];
             cr = (shot_delta >= cr) ? u8(0) : u8(cr - shot_delta);
         }
         else if (!now_firing && shot_delta > 0)
         {
             // Subtract RISING credit — ammo delta may belong to a shot already fired
             // by the rising edge (bWorking cleared before the ammo counter ticked).
-            u8& cr = mgr->m_rising_credit[client_id];
+            u8& cr = rising_credit[client_id];
             u8 effective = (shot_delta > cr) ? (shot_delta - cr) : u8(0);
             cr = 0;
             if (effective > 0)
             {
-                mgr->refill_mirror_weapon(st);
+                mgr->mirrors().refill_weapon(st);
                 st->inventory().Action(kWPN_FIRE, CMD_STOP);
                 if (w) { w->ForceReadyToFire(); w->SetQueueSize(static_cast<int>(effective)); }
                 st->inventory().Action(kWPN_FIRE, CMD_START);
@@ -245,7 +247,7 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
         if (!was_firing && now_firing)
         {
             // Rising edge: start firing.
-            mgr->refill_mirror_weapon(st);
+            mgr->mirrors().refill_weapon(st);
             // Planner normally calls SetQueueSize before each fire action.
             // NPC mirrors bypass the planner; sync queue size here so single-fire
             // weapons (PM → 1) fire once per edge and auto weapons fire until CMD_STOP.
@@ -320,7 +322,7 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
         }
     }
 
-    mgr->m_mirror_last_flags[client_id] = flags;
+    last_flags[client_id] = flags;
 }
 
 // -----------------------------------------------------------------------------
@@ -338,21 +340,24 @@ void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot,
     EMentalState mental = decode_mental_state(flags);
     (void)vtier;
 
-    auto body_it = mgr->m_mirror_last_body_state.find(client_id);
-    if (body_it == mgr->m_mirror_last_body_state.end() || body_it->second != static_cast<u8>(body))
+    auto& last_body   = mgr->mirrors().last_body_state();
+    auto& last_mental = mgr->mirrors().last_mental_state();
+
+    auto body_it = last_body.find(client_id);
+    if (body_it == last_body.end() || body_it->second != static_cast<u8>(body))
     {
         st->movement().set_body_state(body);
-        mgr->m_mirror_last_body_state[client_id] = static_cast<u8>(body);
+        last_body[client_id] = static_cast<u8>(body);
     }
 
     // Guard Free+Crouch (invalid combination)
     const bool ms_valid = !(mental == eMentalStateFree && body == eBodyStateCrouch);
-    auto ms_it = mgr->m_mirror_last_mental_state.find(client_id);
-    if (ms_valid && (ms_it == mgr->m_mirror_last_mental_state.end()
+    auto ms_it = last_mental.find(client_id);
+    if (ms_valid && (ms_it == last_mental.end()
                      || ms_it->second != static_cast<u8>(mental)))
     {
         st->movement().set_mental_state(mental);
-        mgr->m_mirror_last_mental_state[client_id] = static_cast<u8>(mental);
+        last_mental[client_id] = static_cast<u8>(mental);
     }
 
     // Apply strapped mode
@@ -429,7 +434,7 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         if (mask & AI_INVULN)        { invulnerable = rd.r_u8(); }
 
         // Resolve host_id → client_id
-        u16 client_id = mgr->mirror_client_id(host_id);
+        u16 client_id = mgr->mirrors().client_id(host_id);
         if (client_id == u16(-1)) continue;
 
         CObject* obj = Level().Objects.net_Find(client_id);
@@ -496,7 +501,7 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
     char anim_name[256] = {};
     if (name_len > 0) rd.r_raw(anim_name, name_len);
 
-    u16 client_id = mgr->mirror_client_id(host_id);
+    u16 client_id = mgr->mirrors().client_id(host_id);
     if (client_id == u16(-1)) return;
 
     CObject* obj = Level().Objects.net_Find(client_id);

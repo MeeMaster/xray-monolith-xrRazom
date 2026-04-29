@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "pch_script.h"
+#include "xrr_mirror_registry.h"
 #include "../net/xrr_net_manager.h"
 #include "Torch.h"
 #include "attachable_item.h"
@@ -43,9 +44,9 @@ static constexpr u32 ACTIVATE_TIMEOUT_MS = 6000u;
 // Section change (rare — flashlight upgrade) triggers release+respawn so the
 // new section's light params are loaded.
 
-bool XrrNetManager::is_mirror_torch_item(u16 id) const
+bool MirrorRegistry::is_torch_item(u16 id) const
 {
-    for (const auto& kv : m_mirror_torches)
+    for (const auto& kv : m_torches)
         if (kv.second.item_id == id) return true;
     return false;
 }
@@ -53,7 +54,7 @@ bool XrrNetManager::is_mirror_torch_item(u16 id) const
 bool xrr_is_mirror_torch_item(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    return mgr && mgr->is_mirror_torch_item(id);
+    return mgr && mgr->mirrors().is_torch_item(id);
 }
 
 // Apply Slot placement + attach + Switch to a tracked mirror torch. Returns
@@ -92,7 +93,7 @@ static bool xrr_apply_mirror_torch(CObject* parent_obj, u16 item_id, bool on)
     return true;
 }
 
-void XrrNetManager::ensure_mirror_torch(u16 client_id, pcstr section, bool on)
+void MirrorRegistry::ensure_torch(u16 client_id, pcstr section, bool on)
 {
     if (!g_pGameLevel) return;
 
@@ -102,17 +103,17 @@ void XrrNetManager::ensure_mirror_torch(u16 client_id, pcstr section, bool on)
 
     xr_string new_sec = section ? section : "";
 
-    auto it = m_mirror_torches.find(client_id);
-    bool have_entry = (it != m_mirror_torches.end());
+    auto it = m_torches.find(client_id);
+    bool have_entry = (it != m_torches.end());
 
     // Self-heal: if the tracked CObject went offline for any reason, drop the
     // stale entry so the on-toggle path falls through to a fresh respawn
     // instead of forever deferring against a dead id.
     if (have_entry && !Level().Objects.net_Find(it->second.item_id))
     {
-        release_mirror_torch(client_id);
+        release_torch(client_id);
         have_entry = false;
-        it = m_mirror_torches.end();
+        it = m_torches.end();
     }
 
     // Off + nothing tracked → noop.
@@ -131,9 +132,9 @@ void XrrNetManager::ensure_mirror_torch(u16 client_id, pcstr section, bool on)
     // Section change (rare — flashlight upgrade) → respawn with new params.
     if (have_entry && it->second.section != new_sec)
     {
-        release_mirror_torch(client_id);
+        release_torch(client_id);
         have_entry = false;
-        it = m_mirror_torches.end();
+        it = m_torches.end();
     }
 
     // Same section, already tracked → just flip the switch.
@@ -159,7 +160,7 @@ void XrrNetManager::ensure_mirror_torch(u16 client_id, pcstr section, bool on)
     u32 lvid = monster->ai_location().level_vertex_id();
     u16 gvid = monster->ai_location().game_vertex_id();
 
-    // Mirror the ensure_mirror_weapon spawn pattern: alife->spawn_item, then
+    // Mirror the ensure_weapon spawn pattern: alife->spawn_item, then
     // Process_spawn so the server entity registry picks it up.
     NET_Packet packet;
     packet.w_begin(M_SPAWN);
@@ -168,7 +169,7 @@ void XrrNetManager::ensure_mirror_torch(u16 client_id, pcstr section, bool on)
     CSE_Abstract* item = a->spawn_item(new_sec.c_str(), pos, lvid, gvid, client_id, false);
     if (!item)
     {
-        Msg("![xrRazom][Client] ensure_mirror_torch: spawn_item(%s) failed for client_id=%u",
+        Msg("![xrRazom][Client] ensure_torch: spawn_item(%s) failed for client_id=%u",
             new_sec.c_str(), client_id);
         return;
     }
@@ -185,7 +186,7 @@ void XrrNetManager::ensure_mirror_torch(u16 client_id, pcstr section, bool on)
     CSE_Abstract* se = a->server().Process_spawn(packet, clientID);
     if (!se)
     {
-        Msg("![xrRazom][Client] ensure_mirror_torch: Process_spawn failed for client_id=%u", client_id);
+        Msg("![xrRazom][Client] ensure_torch: Process_spawn failed for client_id=%u", client_id);
         return;
     }
 
@@ -193,7 +194,7 @@ void XrrNetManager::ensure_mirror_torch(u16 client_id, pcstr section, bool on)
     entry.section = new_sec;
     entry.item_id = se->ID;
     entry.on      = true;
-    m_mirror_torches[client_id] = entry;
+    m_torches[client_id] = entry;
 
     // CObject usually isn't online the same tick Process_spawn returned;
     // defer the apply to drain_pending_torch_switches.
@@ -201,15 +202,15 @@ void XrrNetManager::ensure_mirror_torch(u16 client_id, pcstr section, bool on)
         m_pending_torch_switches.push_back({ client_id, true, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
 }
 
-void XrrNetManager::drain_pending_torch_switches()
+void MirrorRegistry::drain_pending_torch_switches()
 {
     if (!g_pGameLevel || m_pending_torch_switches.empty()) return;
 
     auto it = std::remove_if(m_pending_torch_switches.begin(), m_pending_torch_switches.end(),
         [this](PendingTorchSwitch& entry)
         {
-            auto mit = m_mirror_torches.find(entry.client_id);
-            if (mit == m_mirror_torches.end())
+            auto mit = m_torches.find(entry.client_id);
+            if (mit == m_torches.end())
                 return true;  // mirror torch released — drop the request
 
             CObject* parent_obj = Level().Objects.net_Find(entry.client_id);
@@ -231,16 +232,16 @@ void XrrNetManager::drain_pending_torch_switches()
     m_pending_torch_switches.erase(it, m_pending_torch_switches.end());
 }
 
-void XrrNetManager::release_mirror_torch(u16 client_id)
+void MirrorRegistry::release_torch(u16 client_id)
 {
-    auto it = m_mirror_torches.find(client_id);
-    if (it == m_mirror_torches.end()) return;
+    auto it = m_torches.find(client_id);
+    if (it == m_torches.end()) return;
 
     u16 item_id = it->second.item_id;
     if (g_pGameLevel && Level().Server)
     {
         // objects() is protected on the non-const overload; resolve through the
-        // const accessor (matches release_mirror_weapon's pattern), then drop
+        // const accessor (matches release_weapon's pattern), then drop
         // const for release().
         const CALifeSimulator* ca = ai().get_alife();
         if (ca)
@@ -253,5 +254,5 @@ void XrrNetManager::release_mirror_torch(u16 client_id)
             }
         }
     }
-    m_mirror_torches.erase(it);
+    m_torches.erase(it);
 }

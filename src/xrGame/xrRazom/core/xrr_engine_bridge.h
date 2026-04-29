@@ -25,7 +25,7 @@ bool xrr_is_player_dummy(u16 id);
 bool xrr_friendly_fire();
 
 // Returns true when the given entity id is a CTorch we spawned on a player
-// proxy via XrrNetManager::ensure_mirror_torch. Used by Lua-binding guards
+// proxy via MirrorRegistry::ensure_torch. Used by Lua-binding guards
 // (alife release / enable_attachable_item) to protect network-owned torches
 // from sr_light's per-tick strip routine.
 bool xrr_is_mirror_torch_item(u16 id);

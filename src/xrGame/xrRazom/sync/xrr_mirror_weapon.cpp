@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "pch_script.h"
+#include "xrr_mirror_registry.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "ai/stalker/ai_stalker.h"
@@ -29,7 +30,7 @@ static constexpr u32 ACTIVATE_TIMEOUT_MS = 6000u;
 
 // ── Mirror weapon magazine refill (peer-side fire sync) ───────────────────────
 
-void XrrNetManager::refill_mirror_weapon(CAI_Stalker* st)
+void MirrorRegistry::refill_weapon(CAI_Stalker* st)
 {
     if (!st) return;
 
@@ -49,10 +50,10 @@ void XrrNetManager::refill_mirror_weapon(CAI_Stalker* st)
 
 // ── Mirror weapon state management (peer-side) ─────────────────────────────────
 
-void XrrNetManager::release_mirror_weapon(u16 client_id)
+void MirrorRegistry::release_weapon(u16 client_id)
 {
-    auto it = m_mirror_weapons.find(client_id);
-    if (it == m_mirror_weapons.end()) return;
+    auto it = m_weapons.find(client_id);
+    if (it == m_weapons.end()) return;
 
     u16 item_id = it->second.item_id;
     CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
@@ -71,12 +72,12 @@ void XrrNetManager::release_mirror_weapon(u16 client_id)
     if (se)
     {
         a->release(se, true);
-        Msg("[xrRazom][Client] release_mirror_weapon: client_id=%u item_id=%u", client_id, item_id);
+        Msg("[xrRazom][Client] release_weapon: client_id=%u item_id=%u", client_id, item_id);
     }
-    m_mirror_weapons.erase(it);
+    m_weapons.erase(it);
 }
 
-void XrrNetManager::ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state)
+void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state)
 {
     if (!g_pGameLevel) return;
 
@@ -92,7 +93,7 @@ void XrrNetManager::ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section, 
     if (slot == 0)
     {
         io->inventory().Activate(0);
-        if (auto it = m_mirror_weapons.find(client_id); it != m_mirror_weapons.end())
+        if (auto it = m_weapons.find(client_id); it != m_weapons.end())
             it->second.slot = 0;
         return;
     }
@@ -104,20 +105,20 @@ void XrrNetManager::ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section, 
     // by the slot==0 branch above. Same section, weapon entity still alive in
     // the proxy inventory — just queue an activation and restore the slot. No
     // release/respawn churn.
-    auto it = m_mirror_weapons.find(client_id);
-    if (it != m_mirror_weapons.end()
+    auto it = m_weapons.find(client_id);
+    if (it != m_weapons.end()
         && it->second.slot == 0
         && it->second.section == section)
     {
         it->second.slot = slot;
         it->second.addon_state = addon_state;
-        m_pending_activations.push_back({ client_id, slot, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
+        m_pending_slot_activations.push_back({ client_id, slot, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
         return;
     }
 
     // Same slot+section: either a true no-op or an addon-only change (e.g. user
     // attached a scope without switching weapons). Update in place — no re-spawn.
-    if (it != m_mirror_weapons.end()
+    if (it != m_weapons.end()
         && it->second.slot == slot
         && it->second.section == section)
     {
@@ -136,12 +137,12 @@ void XrrNetManager::ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section, 
         }
         // Item not online yet — re-queue activation so the lambda applies addon state
         // on a later tick.
-        m_pending_activations.push_back({ client_id, slot, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
+        m_pending_slot_activations.push_back({ client_id, slot, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
         return;
     }
 
     // Release old dummy if present
-    release_mirror_weapon(client_id);
+    release_weapon(client_id);
 
     CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!a) return;
@@ -186,7 +187,7 @@ void XrrNetManager::ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section, 
     CSE_Abstract* item = a->spawn_item(section, pos, lvid, gvid, client_id, false);
     if (!item)
     {
-        Msg("![xrRazom][Client] ensure_mirror_weapon: spawn_item(%s) failed for client_id=%u",
+        Msg("![xrRazom][Client] ensure_weapon: spawn_item(%s) failed for client_id=%u",
             section, client_id);
         return;
     }
@@ -206,19 +207,19 @@ void XrrNetManager::ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section, 
 
     if (!se)
     {
-        Msg("![xrRazom][Client] ensure_mirror_weapon: Process_spawn failed for client_id=%u", client_id);
+        Msg("![xrRazom][Client] ensure_weapon: Process_spawn failed for client_id=%u", client_id);
         return;
     }
 
-    m_mirror_weapons[client_id] = { section, se->ID, slot, addon_state };
-    m_pending_activations.push_back({ client_id, slot, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
+    m_weapons[client_id] = { section, se->ID, slot, addon_state };
+    m_pending_slot_activations.push_back({ client_id, slot, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
 }
 
-void XrrNetManager::drain_pending_slot_activations()
+void MirrorRegistry::drain_pending_slot_activations()
 {
-    if (!g_pGameLevel || m_pending_activations.empty()) return;
+    if (!g_pGameLevel || m_pending_slot_activations.empty()) return;
 
-    auto it = std::remove_if(m_pending_activations.begin(), m_pending_activations.end(),
+    auto it = std::remove_if(m_pending_slot_activations.begin(), m_pending_slot_activations.end(),
         [this](PendingSlotActivate& entry)
         {
             CObject* obj = Level().Objects.net_Find(entry.client_id);
@@ -238,8 +239,8 @@ void XrrNetManager::drain_pending_slot_activations()
             // strict_placement=true bypasses CanPutInSlot and writes m_slots[slot].m_pIItem
             // directly, guaranteeing Activate sees our item.
             u16 keep_id = u16(-1);
-            auto wit = m_mirror_weapons.find(entry.client_id);
-            if (wit != m_mirror_weapons.end() && wit->second.slot == entry.slot)
+            auto wit = m_weapons.find(entry.client_id);
+            if (wit != m_weapons.end() && wit->second.slot == entry.slot)
                 keep_id = wit->second.item_id;
 
             CInventoryItem* our_item = nullptr;
@@ -286,7 +287,7 @@ void XrrNetManager::drain_pending_slot_activations()
                 // weapon. UpdateAddonsVisibility() refreshes the world-model bones —
                 // SetAddonsState alone is a raw write that doesn't toggle silencer/GL
                 // visibility (only scope happens to refresh via other engine paths).
-                if (wit != m_mirror_weapons.end())
+                if (wit != m_weapons.end())
                 {
                     if (CWeapon* wpn = smart_cast<CWeapon*>(our_item))
                     {
@@ -319,5 +320,5 @@ void XrrNetManager::drain_pending_slot_activations()
             return false;  // keep retrying
         });
 
-    m_pending_activations.erase(it, m_pending_activations.end());
+    m_pending_slot_activations.erase(it, m_pending_slot_activations.end());
 }

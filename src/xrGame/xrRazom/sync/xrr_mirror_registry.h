@@ -1,0 +1,164 @@
+#pragma once
+#include "xrCore/_vector3d.h"          // Fvector
+#include "xrCore/_stl_extensions.h"     // xr_string, xr_vector
+#include <unordered_map>
+#include <unordered_set>
+
+class XrrNetManager;
+class CAI_Stalker;
+
+// ── Pending-action queue entries ─────────────────────────────────────────────
+// All previously private nested types of XrrNetManager. Lifted to namespace
+// scope here so external TUs (xrr_rpc_alife.cpp, xrr_rpc_player_sync.cpp)
+// that push entries can name them without `XrrNetManager::` qualification.
+
+struct MirrorWeapon {
+    xr_string section;
+    u16       item_id{ 0 };
+    u8        slot{ 0 };
+    u8        addon_state{ 0 };  // m_flagsAddOnState bitfield (scope/silencer/GL)
+};
+
+struct MirrorTorch {
+    xr_string section;
+    u16       item_id{ u16(-1) };
+    bool      on{ false };
+};
+
+struct PendingSlotActivate {
+    u16 client_id{ 0 };
+    u8  slot{ 0 };
+    u32 deadline_ms{ 0 };
+};
+
+struct PendingTorchSwitch {
+    u16  client_id{ 0 };
+    bool on{ false };
+    u32  deadline_ms{ 0 };
+};
+
+struct PendingMirrorSpawn {
+    u32       host_id{ 0 };
+    xr_string section;
+    float     x{ 0.f }, y{ 0.f }, z{ 0.f };
+    u16       gvid{ 0 };
+    u32       lvid{ 0 };
+    u8        alive{ 0 };
+    xr_string weap_sec;
+    u8        weap_slot{ 0 };
+    xr_string visual;
+    xr_string char_name;
+    u8        body_state{ 0 };
+    u8        mental_state{ 0 };
+    u8        movement_type{ 0 };
+    u8        flags{ 0 };
+    u8        planner_state{ 0 };
+    u8        invulnerable{ 0 };
+};
+
+struct PendingMirrorSetup {
+    u16       client_id{ 0 };
+    u8        weap_slot{ 0 };
+    xr_string weap_sec;
+    xr_string visual;
+    u8        body_state{ 0 };
+    u8        mental_state{ 0 };
+    u8        movement_type{ 0 };
+    u8        flags{ 0 };
+    u8        planner_state{ 0 };
+    u8        invulnerable{ 0 };
+    u8        alive{ 1 };           // 0 = corpse-on-join: ragdoll the mirror after setup
+    u32       deadline_ms{ 0 };
+};
+
+struct PendingPeerGrenade {
+    xr_string section;
+    Fvector   pos;                  // computed throw origin from mirror stalker
+    Fvector   vel;                  // computed throw velocity
+    u32       lvid;
+    u16       gvid;
+    u16       entity_id{ 0 };       // 0 = not spawned yet
+    u16       initiator_id{ u16(-1) };  // mirror stalker (proxy/NPC) — gates explosion damage
+    u32       deadline_ms{ 0 };
+};
+
+// ── MirrorRegistry ──────────────────────────────────────────────────────────
+// Peer-side state for mirror NPCs: registration, lookup, weapon/torch/detector
+// sub-state, edge-detection caches, and per-tick deferred-action queues.
+//
+// xrr_is_mirror_npc() (engine bridge) queries is_mirror() to gate AI / sync
+// paths in shedule_Update / UpdateCL. Do NOT use Local()/Remote() — those
+// gate dormant vanilla MP code that must not run in Anomaly.
+//
+// Cross-coupling: drain_pending_mirror_spawns calls into PlayerDummyRegistry
+// when a bulk entry is marked planner_state == 254 (player-dummy sentinel),
+// and drain_pending_mirror_setups consults friendly_fire(). Both go through
+// the manager reference held at construction.
+class MirrorRegistry
+{
+public:
+    explicit MirrorRegistry(XrrNetManager& mgr) : m_mgr(mgr) {}
+
+    // ── Registration / lookup ────────────────────────────────────────────────
+    bool is_mirror(u16 client_id) const;
+    void add(u32 host_id, u16 client_id);
+    void remove(u32 host_id);
+    void clear();
+    u16  client_id(u32 host_id) const;
+    u32  host_id(u16 client_id) const;
+
+    // ── Mirror weapon (peer-side; xrr_mirror_weapon.cpp) ────────────────────
+    void refill_weapon(CAI_Stalker* st);
+    void ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state = 0);
+    void release_weapon(u16 client_id);
+
+    // ── Mirror detector (peer-side; xrr_mirror_detector.cpp) ─────────────────
+    void ensure_detector(u16 client_id, pcstr section);
+    void release_detector(u16 client_id);
+
+    // ── Mirror torch (peer-side; xrr_mirror_torch.cpp) ───────────────────────
+    void ensure_torch(u16 client_id, pcstr section, bool on);
+    void release_torch(u16 client_id);
+    bool is_torch_item(u16 id) const;
+
+    // ── Per-tick drains (called from XrrNetManager::update) ──────────────────
+    void drain_pending_slot_activations();
+    void drain_pending_torch_switches();
+    void drain_pending_grenades();
+    void drain_pending_mirror_spawns();
+    void drain_pending_mirror_setups();
+
+    // ── Edge-detection caches (mutated in-place by xrr_mirror_apply.cpp) ─────
+    std::unordered_map<u16, u8>& last_flags()        { return m_last_flags; }
+    std::unordered_map<u16, u8>& rising_credit()     { return m_rising_credit; }
+    std::unordered_map<u16, u8>& last_body_state()   { return m_last_body_state; }
+    std::unordered_map<u16, u8>& last_mental_state() { return m_last_mental_state; }
+
+    // ── External enqueue (RPC handlers push here on receive) ─────────────────
+    void enqueue_spawn  (PendingMirrorSpawn  e) { m_pending_spawns.push_back(std::move(e)); }
+    void enqueue_grenade(PendingPeerGrenade  e) { m_pending_grenades.push_back(std::move(e)); }
+
+private:
+    XrrNetManager& m_mgr;
+
+    std::unordered_set<u16>              m_client_ids;
+    std::unordered_map<u32, u16>         m_host_to_client;
+
+    // Edge-detection caches (live mutation from xrr_mirror_apply.cpp via accessors)
+    std::unordered_map<u16, u8>          m_last_flags;
+    std::unordered_map<u16, u8>          m_rising_credit;
+    std::unordered_map<u16, u8>          m_last_body_state;
+    std::unordered_map<u16, u8>          m_last_mental_state;
+
+    // Per-mirror sub-state
+    std::unordered_map<u16, MirrorWeapon> m_weapons;
+    std::unordered_map<u16, xr_string>    m_detector_sections;
+    std::unordered_map<u16, MirrorTorch>  m_torches;
+
+    // Deferred-action queues
+    xr_vector<PendingSlotActivate>  m_pending_slot_activations;
+    xr_vector<PendingTorchSwitch>   m_pending_torch_switches;
+    xr_vector<PendingMirrorSpawn>   m_pending_spawns;
+    xr_vector<PendingMirrorSetup>   m_pending_setups;
+    xr_vector<PendingPeerGrenade>   m_pending_grenades;
+};

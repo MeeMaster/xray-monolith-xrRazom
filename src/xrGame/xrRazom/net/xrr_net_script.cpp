@@ -33,6 +33,14 @@ static void lua_rpc_entity_spawned(XrrNetManager* m, u16 se_id)
 static void lua_rpc_entity_spawned_to(XrrNetManager* m, u16 se_id, double netid)
     { m->rpc_entity_spawned(se_id, static_cast<u64>(netid)); }
 
+// MirrorRegistry — accessor wrappers (methods migrated to MirrorRegistry).
+static void lua_unregister_mirror(XrrNetManager* m, u32 host_id)
+    { m->mirrors().remove(host_id); }
+static u16  lua_mirror_client_id(XrrNetManager* m, u32 host_id)
+    { return m->mirrors().client_id(host_id); }
+static u32  lua_mirror_host_id(XrrNetManager* m, u16 client_id)
+    { return m->mirrors().host_id(client_id); }
+
 // A-Life entity mirroring — u64 netid params wrapped to double.
 // The bulk-target netid that Lua passes is unused by OnlineBulkAccumulator on
 // the add/flush calls (it's captured in begin()); the wrappers preserve the
@@ -160,9 +168,9 @@ void XrrNetManager::script_register(lua_State* L)
             .def("Update",                   &XrrNetManager::tick)
             .def("SendClientReady",          &lua_send_client_ready)
             .def("HasPendingJoin",           &XrrNetManager::has_pending_join)
-            .def("UnregisterMirror",         &XrrNetManager::unregister_mirror)
-            .def("MirrorClientId",           &XrrNetManager::mirror_client_id)
-            .def("MirrorHostId",             &XrrNetManager::mirror_host_id)
+            .def("UnregisterMirror",         &lua_unregister_mirror)
+            .def("MirrorClientId",           &lua_mirror_client_id)
+            .def("MirrorHostId",             &lua_mirror_host_id)
             .def("RegisterPlayerDummy",      &lua_register_player_dummy)
             .def("ReleasePlayerDummy",       &lua_release_player_dummy)
             .def("IsPlayerDummy",            &XrrNetManager::is_player_dummy)

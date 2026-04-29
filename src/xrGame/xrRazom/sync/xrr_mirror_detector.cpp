@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "pch_script.h"
+#include "xrr_mirror_registry.h"
 #include "../net/xrr_net_manager.h"
 #include "xrr_player_lean.h"
 #include "Level.h"
@@ -23,24 +24,24 @@
 //   Set XRR_DETECTOR_RENDER = true to re-enable once pose work is ready.
 //   The RPC wire (PLAYER_EQUIPPED detector_sec field) and change-detection in
 //   xrr_player_sync_poll_equipped remain active regardless — the section is
-//   tracked in m_mirror_detector_sections even when rendering is off, so
+//   tracked in m_detector_sections even when rendering is off, so
 //   enabling the flag later requires no structural changes.
 static constexpr bool XRR_DETECTOR_RENDER = false;
 
-void XrrNetManager::ensure_mirror_detector(u16 client_id, pcstr section)
+void MirrorRegistry::ensure_detector(u16 client_id, pcstr section)
 {
     if (!g_pGameLevel) return;
 
     xr_string new_sec = section ? section : "";
 
-    auto it = m_mirror_detector_sections.find(client_id);
-    xr_string cur_sec = (it != m_mirror_detector_sections.end()) ? it->second : "";
+    auto it = m_detector_sections.find(client_id);
+    xr_string cur_sec = (it != m_detector_sections.end()) ? it->second : "";
 
     // Always track section state — the RPC and change-detection stay hot even
     // while rendering is disabled so enabling XRR_DETECTOR_RENDER later needs
     // no structural change.
     if (new_sec != cur_sec)
-        m_mirror_detector_sections[client_id] = new_sec;
+        m_detector_sections[client_id] = new_sec;
 
     if (!XRR_DETECTOR_RENDER) return;
 
@@ -57,7 +58,7 @@ void XrrNetManager::ensure_mirror_detector(u16 client_id, pcstr section)
         {
             if (!pSettings->line_exist(new_sec.c_str(), "visual"))
             {
-                Msg("![xrRazom][Client] ensure_mirror_detector: no 'visual' key for section '%s'", new_sec.c_str());
+                Msg("![xrRazom][Client] ensure_detector: no 'visual' key for section '%s'", new_sec.c_str());
             }
             else
             {
@@ -94,10 +95,10 @@ void XrrNetManager::ensure_mirror_detector(u16 client_id, pcstr section)
         xrr_uninstall_detector_arm(obj);
 }
 
-void XrrNetManager::release_mirror_detector(u16 client_id)
+void MirrorRegistry::release_detector(u16 client_id)
 {
-    auto it = m_mirror_detector_sections.find(client_id);
-    if (it == m_mirror_detector_sections.end())
+    auto it = m_detector_sections.find(client_id);
+    if (it == m_detector_sections.end())
         return;
 
     if (!it->second.empty() && g_pGameLevel)
@@ -110,5 +111,5 @@ void XrrNetManager::release_mirror_detector(u16 client_id)
         }
     }
 
-    m_mirror_detector_sections.erase(it);
+    m_detector_sections.erase(it);
 }

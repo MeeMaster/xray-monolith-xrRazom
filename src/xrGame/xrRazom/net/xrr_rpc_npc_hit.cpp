@@ -146,7 +146,7 @@ void xrr_handle_npc_hit_peer(lua_State* /*L*/, XrrReader& rd)
     XrrNetManager* mgr = XrrNetManager::get();
     if (mgr && attacker_host_id != 0)
     {
-        u16 mirror_id = mgr->mirror_client_id(attacker_host_id);
+        u16 mirror_id = mgr->mirrors().client_id(attacker_host_id);
         if (mirror_id != u16(-1))
             attacker = Level().Objects.net_Find(mirror_id);
     }
@@ -169,7 +169,7 @@ void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit)
     if (!mgr || mgr->is_host() || !mgr->is_session_active()) return;
 
     // Must be a mirror NPC — not a player dummy (those are peer avatars, not NPCs).
-    if (!mgr->is_mirror_client(target_client_id)) return;
+    if (!mgr->mirrors().is_mirror(target_client_id)) return;
     if (mgr->is_player_dummy_local(target_client_id)) return;
 
     // Attacker must be the local actor (not another NPC or an explosion).
@@ -178,7 +178,7 @@ void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit)
     if (!local_actor || hit.who != local_actor) return;
 
     // Resolve the host's authoritative NPC id.
-    const u32 target_host_id = mgr->mirror_host_id(target_client_id);
+    const u32 target_host_id = mgr->mirrors().host_id(target_client_id);
     if (target_host_id == 0) return;
 
     XrrWriter w;

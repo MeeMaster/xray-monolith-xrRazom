@@ -5,6 +5,7 @@
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_mirror_apply.h"
+#include "../sync/xrr_mirror_registry.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -16,7 +17,7 @@ void xrr_handle_peer_actor_hit(XrrReader& rd);
 
 // ── ALife / NPC mirror handlers ───────────────────────────────────────────────
 
-static void read_mirror_spawn_entry(XrrReader& rd, XrrNetManager::PendingMirrorSpawn& e)
+static void read_mirror_spawn_entry(XrrReader& rd, PendingMirrorSpawn& e)
 {
     e.host_id = rd.r_u32();
     XrrStrView sec = rd.r_str();  e.section.assign(sec.ptr, sec.len);
@@ -59,9 +60,9 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
             mgr->online_bulk().set_inbound_source_netid(bulk_sender);
             for (u16 i = 0; i < count; ++i)
             {
-                XrrNetManager::PendingMirrorSpawn entry;
+                PendingMirrorSpawn entry;
                 read_mirror_spawn_entry(rd, entry);
-                mgr->m_pending_mirror_spawns.push_back(std::move(entry));
+                mgr->mirrors().enqueue_spawn(std::move(entry));
             }
         }
         else
@@ -75,9 +76,9 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     {
         if (auto* mgr = XrrNetManager::get())
         {
-            XrrNetManager::PendingMirrorSpawn entry;
+            PendingMirrorSpawn entry;
             read_mirror_spawn_entry(rd, entry);
-            mgr->m_pending_mirror_spawns.push_back(std::move(entry));
+            mgr->mirrors().enqueue_spawn(std::move(entry));
         }
         else
         {
@@ -98,14 +99,14 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         auto* mgr = XrrNetManager::get();
         if (!mgr || !g_pGameLevel) return true;
 
-        u16 client_id = mgr->mirror_client_id(host_id);
+        u16 client_id = mgr->mirrors().client_id(host_id);
         if (client_id == u16(-1)) return true;
 
         // Unregister BEFORE calling Die so the engine death callback doesn't
         // route back through on_mirrored_npc_death → SendPeerNpcKilled (which
         // would notify the host that the peer killed an NPC the host already
         // killed). After this, mirror state updates also stop being applied.
-        mgr->unregister_mirror(host_id);
+        mgr->mirrors().remove(host_id);
 
         CObject* obj = Level().Objects.net_Find(client_id);
         CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
@@ -127,9 +128,9 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         u8         slot    = rd.r_u8();
         if (auto* mgr = XrrNetManager::get())
         {
-            u16 client_id = mgr->mirror_client_id(host_id);
+            u16 client_id = mgr->mirrors().client_id(host_id);
             if (client_id != u16(-1))
-                mgr->ensure_mirror_weapon(client_id, slot, xr_string(sec.ptr, sec.len).c_str());
+                mgr->mirrors().ensure_weapon(client_id, slot, xr_string(sec.ptr, sec.len).c_str());
         }
         return true;
     }
@@ -160,7 +161,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         auto* mgr = XrrNetManager::get();
         if (!mgr) return true;
 
-        u16 client_id = mgr->mirror_client_id(host_id);
+        u16 client_id = mgr->mirrors().client_id(host_id);
         if (client_id == u16(-1))
         {
             Msg("![xrRazom] GRENADE_THROW: no mirror for host=%u", host_id);
@@ -181,7 +182,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         sec_buf[sec_len] = '\0';
 
         // Use origin + velocity sent by host — no need to recompute on peer.
-        XrrNetManager::PendingPeerGrenade e;
+        PendingPeerGrenade e;
         e.section      = sec_buf;
         e.pos          = Fvector{ox, oy, oz};
         e.vel          = Fvector{vx, vy, vz};
@@ -190,7 +191,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         e.entity_id    = 0;
         e.initiator_id = st->ID();   // mirror stalker — xrr_is_mirror_npc gate in CExplosive::Explode
         e.deadline_ms  = 0;
-        mgr->m_pending_peer_grenades.push_back(std::move(e));
+        mgr->mirrors().enqueue_grenade(std::move(e));
         return true;
     }
     case XrrMsgType::PEER_NPC_KILLED:

@@ -295,11 +295,11 @@ void XrrNetManager::update(lua_State* L)
     }
 
     m_rpc.dispatch_pending(L);
-    drain_pending_mirror_spawns();     // C++ mirror entity spawn (replaces Lua OnAlifeOnlineBulk)
-    drain_pending_mirror_setups();     // C++ mirror CObject setup (inventory, weapon, AI state)
-    drain_pending_slot_activations();  // retry deferred slot activations for mirror weapons
-    drain_pending_torch_switches();    // retry deferred CTorch::Switch once the alife item is online
-    drain_pending_grenades();          // peer grenade spawn + physics activation
+    m_mirrors.drain_pending_mirror_spawns();     // C++ mirror entity spawn (replaces Lua OnAlifeOnlineBulk)
+    m_mirrors.drain_pending_mirror_setups();     // C++ mirror CObject setup (inventory, weapon, AI state)
+    m_mirrors.drain_pending_slot_activations();  // retry deferred slot activations for mirror weapons
+    m_mirrors.drain_pending_torch_switches();    // retry deferred CTorch::Switch once the alife item is online
+    m_mirrors.drain_pending_grenades();          // peer grenade spawn + physics activation
     drain_pending_inventories(L);      // peer inventory apply once mirror is online
     xrr_player_sync_poll_equipped(this);  // detect outfit / weapon / slot / addon-state changes
 
@@ -380,7 +380,7 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
     m_netid_to_dummy_client_id[peer_netid] = client_id;
     // Mirror infrastructure reuse: makes xrr_is_mirror_npc() return true so AI brain is suppressed,
     // and populates the ID translation table so get_local_id_by_server_id() works on both sides.
-    register_mirror(host_id, client_id);
+    m_mirrors.add(host_id, client_id);
     m_players.register_id(static_cast<u16>(host_id), client_id);
 
     // Install spine-bone callbacks on the proxy so torso roll (Q/E lean) from
@@ -399,7 +399,7 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
     {
         u32 host_id = it_host->second;
         m_player_dummy_host_ids.erase(host_id);
-        unregister_mirror(host_id);
+        m_mirrors.remove(host_id);
         m_players.unregister_server_id(static_cast<u16>(host_id));
         m_netid_to_dummy_host_id.erase(it_host);
     }
@@ -408,15 +408,11 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
     {
         u16 client_id = it_client->second;
         m_player_dummy_client_ids.erase(client_id);
-        // Clean up edge-detection cache and any tracked mirror weapon so a
-        // peer rejoining with the same client_id doesn't inherit stale state.
-        m_mirror_last_flags.erase(client_id);
-        m_mirror_last_body_state.erase(client_id);
-        m_mirror_last_mental_state.erase(client_id);
-        m_rising_credit.erase(client_id);
-        m_mirror_weapons.erase(client_id);
-        release_mirror_detector(client_id);
-        release_mirror_torch(client_id);
+        // Edge-detection caches and mirror weapon/torch are already purged by
+        // m_mirrors.remove() above (when it_host was found, which it always is
+        // — host/client pairs are populated atomically). Detector cleanup is
+        // dummy-specific (m_mirrors.remove handles weapon+torch only).
+        m_mirrors.release_detector(client_id);
     }
     m_netid_to_dummy_client_id.erase(peer_netid);
     Msg("[xrRazom][player-sync] release dummy peer=%llu", peer_netid);
@@ -562,7 +558,7 @@ void XrrNetManager::end_session()
     // Clear session-scoped state so a subsequent StartHost/JoinHost begins fresh.
     // We deliberately keep: m_lan_id (persisted identity), m_nickname (user config),
     // m_blocked_info_portions (may be reloaded from user config anyway).
-    clear_mirror_map();
+    m_mirrors.clear();
     clear_pending_join();
     m_is_host     = false;
     m_is_lan      = false;
