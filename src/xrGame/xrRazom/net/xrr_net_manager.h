@@ -2,10 +2,10 @@
 #include "../player/xrr_player_manager.h"
 #include "xrr_net_sockets.h"
 #include "xrr_net_rpc.h"
-#include "../sync/xrr_ai_broadcast.h"
-#include "../sync/xrr_mirror_registry.h"
+#include "../ai/xrr_ai_broadcast.h"
+#include "../mirror/xrr_mirror_registry.h"
 #include "../sync/xrr_online_bulk.h"
-#include "../sync/xrr_player_sync.h"  // XrrPlayerSyncState (m_player_sync)
+#include "../player/xrr_player_sync.h"  // XrrPlayerSyncState (m_player_sync)
 #include <steam/isteamnetworkingsockets.h>
 #include <atomic>
 #include <mutex>

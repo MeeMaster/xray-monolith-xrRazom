@@ -3,8 +3,8 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
-#include "xrr_ai_flags.h"
-#include "xrr_player_sync.h"  // xrr_player_sync_send_full
+#include "../ai/xrr_ai_flags.h"
+#include "../player/xrr_player_sync.h"  // xrr_player_sync_send_full
 #include "Level.h"
 #include "Actor.h"
 #include "ai/stalker/ai_stalker.h"

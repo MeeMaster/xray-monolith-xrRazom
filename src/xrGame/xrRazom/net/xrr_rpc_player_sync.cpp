@@ -3,11 +3,11 @@
 #include "xrr_net_rpc.h"
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
-#include "../sync/xrr_mirror_apply.h"
-#include "../sync/xrr_mirror_helpers.h"
-#include "../sync/xrr_mirror_registry.h"
-#include "../sync/xrr_player_sync.h"  // xrr_player_sync_send_full
-#include "../sync/xrr_player_lean.h"  // xrr_install_player_lean
+#include "../mirror/xrr_mirror_apply.h"
+#include "../mirror/xrr_mirror_helpers.h"
+#include "../mirror/xrr_mirror_registry.h"
+#include "../player/xrr_player_sync.h"  // xrr_player_sync_send_full
+#include "../player/xrr_player_lean.h"  // xrr_install_player_lean
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"

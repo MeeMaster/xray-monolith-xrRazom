@@ -310,32 +310,35 @@
     <ClCompile Include="player\xrr_proxy_stalker.cpp" />
     <ClInclude Include="player\xrr_player_manager.h" />
     <ClInclude Include="player\xrr_proxy_stalker.h" />
+    <!-- ai/ -->
+    <ClCompile Include="ai\xrr_ai_broadcast.cpp" />
+    <ClInclude Include="ai\xrr_ai_broadcast.h" />
+    <ClInclude Include="ai\xrr_ai_flags.h" />
+    <!-- mirror/ -->
+    <ClCompile Include="mirror\xrr_mirror_apply.cpp" />
+    <ClCompile Include="mirror\xrr_mirror_detector.cpp" />
+    <ClCompile Include="mirror\xrr_mirror_registry.cpp" />
+    <ClCompile Include="mirror\xrr_mirror_spawn.cpp" />
+    <ClCompile Include="mirror\xrr_mirror_torch.cpp" />
+    <ClCompile Include="mirror\xrr_mirror_weapon.cpp" />
+    <ClCompile Include="mirror\xrr_npc_inventory.cpp" />
+    <ClCompile Include="player\xrr_peer_proxy.cpp" />
+    <ClInclude Include="mirror\xrr_mirror_apply.h" />
+    <ClInclude Include="mirror\xrr_mirror_helpers.h" />
+    <ClInclude Include="mirror\xrr_mirror_registry.h" />
+    <!-- player/ (sync) -->
+    <ClCompile Include="player\xrr_player_lean.cpp" />
+    <ClCompile Include="player\xrr_player_sync.cpp" />
+    <ClInclude Include="player\xrr_player_lean.h" />
+    <ClInclude Include="player\xrr_player_sync.h" />
     <!-- sync/ -->
-    <ClCompile Include="sync\xrr_ai_broadcast.cpp" />
     <ClCompile Include="sync\xrr_alife_send.cpp" />
     <ClCompile Include="sync\xrr_grenade_send.cpp" />
     <ClCompile Include="sync\xrr_join_sync.cpp" />
-    <ClCompile Include="sync\xrr_mirror_apply.cpp" />
-    <ClCompile Include="sync\xrr_mirror_detector.cpp" />
-    <ClCompile Include="sync\xrr_mirror_registry.cpp" />
-    <ClCompile Include="sync\xrr_mirror_spawn.cpp" />
-    <ClCompile Include="sync\xrr_mirror_torch.cpp" />
-    <ClCompile Include="sync\xrr_mirror_weapon.cpp" />
-    <ClCompile Include="sync\xrr_npc_inventory.cpp" />
     <ClCompile Include="sync\xrr_online_bulk.cpp" />
-    <ClCompile Include="sync\xrr_peer_proxy.cpp" />
-    <ClCompile Include="sync\xrr_player_lean.cpp" />
-    <ClCompile Include="sync\xrr_player_sync.cpp" />
     <ClCompile Include="sync\xrr_pstor_serialize.cpp" />
-    <ClInclude Include="sync\xrr_ai_flags.h" />
-    <ClInclude Include="sync\xrr_ai_broadcast.h" />
     <ClInclude Include="sync\xrr_join_sync.h" />
-    <ClInclude Include="sync\xrr_mirror_apply.h" />
-    <ClInclude Include="sync\xrr_mirror_helpers.h" />
-    <ClInclude Include="sync\xrr_mirror_registry.h" />
     <ClInclude Include="sync\xrr_online_bulk.h" />
-    <ClInclude Include="sync\xrr_player_lean.h" />
-    <ClInclude Include="sync\xrr_player_sync.h" />
     <ClInclude Include="sync\xrr_pstor_serialize.h" />
     <ClInclude Include="sync\xrr_pstor_types.h" />
   </ItemGroup>

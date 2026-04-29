@@ -2,7 +2,7 @@
 #include "pch_script.h"
 #include "xrr_mirror_registry.h"
 #include "../net/xrr_net_manager.h"
-#include "xrr_player_lean.h"
+#include "../player/xrr_player_lean.h"
 #include "Level.h"
 #include "GameObject.h"
 #include "script_attachment_manager.h"

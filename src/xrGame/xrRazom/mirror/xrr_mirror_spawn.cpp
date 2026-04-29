@@ -2,7 +2,7 @@
 #include "pch_script.h"
 #include "xrr_mirror_registry.h"
 #include "../net/xrr_net_manager.h"
-#include "xrr_ai_flags.h"
+#include "../ai/xrr_ai_flags.h"
 #include "ai/stalker/ai_stalker.h"
 #include "stalker_movement_manager_smart_cover.h"
 #include "stalker_animation_manager.h"

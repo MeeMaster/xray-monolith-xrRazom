@@ -4,8 +4,8 @@
 #include "xrr_net_handshake.h"
 #include "xrr_net_rpc.h"
 #include "../core/xrr_lua_call.h"
-#include "../sync/xrr_player_sync.h"
-#include "../sync/xrr_player_lean.h"
+#include "../player/xrr_player_sync.h"
+#include "../player/xrr_player_lean.h"
 #include "Level.h"
 #include "CustomMonster.h"  // smart_cast + invulnerable() for set_friendly_fire apply
 #include "ai_space.h"

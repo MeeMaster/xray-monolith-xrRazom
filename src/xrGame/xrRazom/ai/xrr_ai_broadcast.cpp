@@ -5,7 +5,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
-#include "xrr_pstor_serialize.h"  // pstor_patch_u16
+#include "../sync/xrr_pstor_serialize.h"  // pstor_patch_u16
 
 #include "CustomMonster.h"
 #include "ai/stalker/ai_stalker.h"

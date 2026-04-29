@@ -3,7 +3,7 @@
 #include "xrr_net_manager.h"
 #include "xrr_net_sockets.h"
 #include "../player/xrr_player_manager.h"
-#include "../sync/xrr_player_sync.h"
+#include "../player/xrr_player_sync.h"
 
 using namespace luabind;
 
