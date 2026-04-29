@@ -14,6 +14,8 @@ BOOL CProxyStalker::net_Spawn(CSE_Abstract* DC)
     // keep them invulnerable to peer-local damage unless FF is on.
     if (!xrr_friendly_fire())
         invulnerable(true);
+    DisableTalk();
+    DisableTrade();
     return TRUE;
 }
 
