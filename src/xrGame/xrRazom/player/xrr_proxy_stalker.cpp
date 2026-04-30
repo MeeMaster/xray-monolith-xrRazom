@@ -2,9 +2,30 @@
 #include "pch_script.h"
 #include "xrr_proxy_stalker.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../net/xrr_net_manager.h"
+#include "../mirror/xrr_mirror_registry.h"
+#include "../mirror/xrr_mirror_helpers.h"
+#include "../ai/xrr_ai_flags.h"
+#include "xrr_player_lean.h"
 #include "inventory_item.h"
 #include "object_handler_planner.h"
 #include "stalker_animation_manager.h"
+#include "stalker_animation_pair.h"
+#include "stalker_movement_manager_smart_cover.h"
+#include "Inventory.h"
+#include "Weapon.h"
+#include "WeaponMagazined.h"
+#include "WeaponMagazinedWGrenade.h"
+#include "WeaponKnife.h"
+#include "Missile.h"
+#include "script_game_object.h"
+#include "ai_object_location.h"
+#include "xr_level_controller.h"
+#include "ai_monster_space.h"
+
+using namespace MonsterSpace;
+
+// ── Lifecycle overrides ──────────────────────────────────────────────────────
 
 BOOL CProxyStalker::net_Spawn(CSE_Abstract* DC)
 {
@@ -23,11 +44,6 @@ void CProxyStalker::Hit(SHit* pHDS)
 {
     // Relay to remote actor before the invulnerability gate. CCustomMonster::Hit
     // short-circuits when invulnerable() is true, which would skip the relay.
-    // Both directions gate themselves: xrr_relay_npc_hit_to_peer is host→peer,
-    // xrr_send_peer_actor_hit is peer→host. Each is no-op on the wrong side.
-    // Pass *pHDS (raw, pre-modification) so the receiver runs the full Hit()
-    // chain — armor, outfit upgrades, artifacts, bone scale — once on its
-    // authoritative actor (Option A: host-side calc).
     xrr_relay_npc_hit_to_peer(ID(), *pHDS);
     xrr_send_peer_actor_hit(ID(), *pHDS);
     inherited::Hit(pHDS);
@@ -37,22 +53,14 @@ void CProxyStalker::shedule_Update(u32 DT)
 {
     VERIFY2(getEnabled() || PPhysicsShell(), *cName());
 
-    // Ensure the object handler planner is initialised so inventory
-    // transitions (activate_slot calls from sync code) can proceed.
     if (!CObjectHandler::planner().initialized())
         update_object_handler();
 
-    // Process any pending delayed animation callbacks (e.g. from script queues).
     if (g_Alive())
         animation().play_delayed_callbacks();
 
-    // CCustomMonster trims the NET deque, ticks CEntityAlive, and sets
-    // m_dwCurrentTime.  Its xrr_is_mirror_npc guard returns early before any
-    // AI or Think() logic — no need to call CAI_Stalker::shedule_Update at all.
     CCustomMonster::shedule_Update(DT);
 
-    // Inventory tick: transitions m_iActiveSlot → m_iNextActiveSlot so weapon
-    // slot activations from the sync layer actually show in the proxy's hand.
     if (g_Alive())
     {
         START_PROFILE("stalker/schedule_update/proxy_inventory_owner")
@@ -63,12 +71,240 @@ void CProxyStalker::shedule_Update(u32 DT)
 
 void CProxyStalker::OnItemTake(CInventoryItem* item)
 {
-    // Proxy planner is suppressed — skip CObjectHandler callbacks that touch it.
     CInventoryOwner::OnItemTake(item);
 }
 
 void CProxyStalker::OnItemDrop(CInventoryItem* item, bool just_before_destroy)
 {
-    // Proxy planner is suppressed — skip CObjectHandler callbacks that touch it.
     CInventoryOwner::OnItemDrop(item, just_before_destroy);
+}
+
+// ── apply_flags ──────────────────────────────────────────────────────────────
+// Replaces apply_stalker_flags + apply_firing_state for player proxies.
+// Body/mental/strap/airborne + the player-specific fire state machine.
+
+void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier, u8 shot_delta)
+{
+    EBodyState body = (flags & FLAG_CROUCH) ? eBodyStateCrouch : eBodyStateStand;
+
+    u8 mental_bits = flags & (FLAG_MENTAL_LO | FLAG_MENTAL_HI);
+    EMentalState mental;
+    if (mental_bits == FLAG_MENTAL_LO)       mental = eMentalStateDanger;
+    else if (mental_bits == FLAG_MENTAL_HI)   mental = eMentalStatePanic;
+    else                                      mental = eMentalStateFree;
+
+    u8 airborne = (vtier >> 2) & 0x03;
+    animation().set_mirror_airborne(airborne);
+
+    if (m_last_body != static_cast<u8>(body))
+    {
+        movement().set_body_state(body);
+        m_last_body = static_cast<u8>(body);
+    }
+
+    const bool ms_valid = !(mental == eMentalStateFree && body == eBodyStateCrouch);
+    if (ms_valid && m_last_mental != static_cast<u8>(mental))
+    {
+        movement().set_mental_state(mental);
+        m_last_mental = static_cast<u8>(mental);
+    }
+
+    apply_strapped_mode(this, flags, slot, ID());
+
+    apply_fire(flags, shot_delta);
+}
+
+// ── apply_fire ───────────────────────────────────────────────────────────────
+// Player-specific fire state machine with rising-credit ammo accounting.
+// Owns m_last_fire_flags and m_rising_credit — no shared registry map.
+
+void CProxyStalker::apply_fire(u8 flags, u8 shot_delta)
+{
+    auto* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    bool was_firing = (m_last_fire_flags & FLAG_FIRING) != 0;
+    bool now_firing = (flags & FLAG_FIRING) != 0;
+    bool active_is_knife = smart_cast<CWeaponKnife*>(inventory().ActiveItem()) != nullptr;
+
+    if (!active_is_knife)
+    {
+        CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(inventory().ActiveItem());
+
+        if (!was_firing && now_firing)
+        {
+            mgr->mirrors().refill_weapon(this);
+            inventory().Action(kWPN_FIRE, CMD_STOP);
+            int q = w ? w->GetCurrentFireMode() : 1;
+            if (w) { w->ForceReadyToFire(); w->SetQueueSize(q); }
+            inventory().Action(kWPN_FIRE, CMD_START);
+            if (q > 0) m_rising_credit = u8(m_rising_credit + std::min(q, int(255 - m_rising_credit)));
+            else        m_rising_credit = 0;
+        }
+        else if (was_firing && !now_firing)
+        {
+            inventory().Action(kWPN_FIRE, CMD_STOP);
+            if (shot_delta > 0 && m_rising_credit > 0)
+                m_rising_credit = (shot_delta >= m_rising_credit) ? u8(0) : u8(m_rising_credit - shot_delta);
+            if (w && w->GetCurrentFireMode() < 0 && m_rising_credit == 0)
+                m_rising_credit = 1;
+        }
+        else if (now_firing && shot_delta > 0)
+        {
+            mgr->mirrors().refill_weapon(this);
+            m_rising_credit = (shot_delta >= m_rising_credit) ? u8(0) : u8(m_rising_credit - shot_delta);
+        }
+        else if (!now_firing && shot_delta > 0)
+        {
+            u8 effective = (shot_delta > m_rising_credit) ? (shot_delta - m_rising_credit) : u8(0);
+            m_rising_credit = 0;
+            if (effective > 0)
+            {
+                mgr->mirrors().refill_weapon(this);
+                inventory().Action(kWPN_FIRE, CMD_STOP);
+                if (w) { w->ForceReadyToFire(); w->SetQueueSize(static_cast<int>(effective)); }
+                inventory().Action(kWPN_FIRE, CMD_START);
+            }
+        }
+    }
+    else
+    {
+        // Knife: same edge-based logic as NPC mirrors.
+        if (!was_firing && now_firing)
+        {
+            mgr->mirrors().refill_weapon(this);
+            if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(inventory().ActiveItem()))
+                w->SetQueueSize(w->GetCurrentFireMode());
+            inventory().Action(kWPN_FIRE, CMD_START);
+        }
+        else if (was_firing && !now_firing)
+        {
+            if (CWeaponKnife* knife = smart_cast<CWeaponKnife*>(inventory().ActiveItem()))
+            {
+                u32 s = knife->GetState();
+                if (s == CWeapon::eFire || s == CWeapon::eFire2)
+                    knife->SwitchState(CWeapon::eIdle);
+            }
+            else
+            {
+                inventory().Action(kWPN_FIRE, CMD_STOP);
+            }
+        }
+    }
+
+    // Reload / grenade-charging edge.
+    bool was_reloading = (m_last_fire_flags & FLAG_RELOAD) != 0;
+    bool now_reloading = (flags & FLAG_RELOAD) != 0;
+    if (!was_reloading && now_reloading)
+    {
+        if (CMissile* m = smart_cast<CMissile*>(inventory().ActiveItem()))
+        {
+            u32 cur = m->GetState();
+            if (cur != CMissile::eIdle)
+                m->OnStateSwitch(CMissile::eIdle, cur);
+            m->OnStateSwitch(CMissile::eThrowStart, CMissile::eIdle);
+            animation().torso().make_inactual();
+        }
+        else
+        {
+            if (CWeapon* w = smart_cast<CWeapon*>(inventory().ActiveItem()))
+                w->SwitchState(CWeapon::eReload);
+        }
+    }
+    else if (was_reloading && !now_reloading)
+    {
+        if (CMissile* m = smart_cast<CMissile*>(inventory().ActiveItem()))
+        {
+            u32 ms = m->GetState();
+            if (ms == CMissile::eReady || ms == CMissile::eThrowStart)
+            {
+                m->OnStateSwitch(CMissile::eIdle, ms);
+                animation().torso().make_inactual();
+            }
+        }
+        else
+        {
+            inventory().Action(kWPN_RELOAD, CMD_STOP);
+        }
+    }
+
+    m_last_fire_flags = flags;
+}
+
+// ── apply_equipped ───────────────────────────────────────────────────────────
+// Weapon/detector/torch sync + fire-mode + GL-mode + visual swap.
+
+void CProxyStalker::apply_equipped(pcstr visual, pcstr weapon, u8 slot,
+                                    u8 addon_state, u8 fire_mode, u8 gl_mode,
+                                    pcstr detector, pcstr torch_sec, u8 torch_on)
+{
+    auto* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    u16 cid = ID();
+    mgr->mirrors().ensure_weapon(cid, slot, weapon, addon_state);
+    mgr->mirrors().ensure_detector(cid, detector);
+    mgr->mirrors().ensure_torch(cid, torch_sec, torch_on != 0);
+
+    if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(inventory().ActiveItem()))
+    {
+        w->SetFireMode(static_cast<int>(fire_mode));
+        if (CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(w))
+            glw->SetGrenadeLauncherMode(gl_mode != 0);
+    }
+
+    if (visual && visual[0])
+    {
+        pcstr cur = cNameVisual().c_str();
+        if (!cur || std::strcmp(visual, cur) != 0)
+        {
+            if (CScriptGameObject* sgo = lua_game_object())
+            {
+                sgo->set_visual_name(visual, false);
+                xrr_install_player_lean(this);
+            }
+        }
+    }
+}
+
+// ── apply_grenade_throw ──────────────────────────────────────────────────────
+// Enqueue grenade spawn + drive proxy missile through throw animation.
+
+void CProxyStalker::apply_grenade_throw(pcstr section, const Fvector& origin, const Fvector& velocity)
+{
+    auto* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    PendingPeerGrenade e;
+    e.section      = section;
+    e.pos          = origin;
+    e.vel          = velocity;
+    e.lvid         = ai_location().level_vertex_id();
+    e.gvid         = ai_location().game_vertex_id();
+    e.entity_id    = 0;
+    e.initiator_id = ID();
+    e.deadline_ms  = 0;
+    mgr->mirrors().enqueue_grenade(std::move(e));
+
+    if (CMissile* proxy_missile = smart_cast<CMissile*>(inventory().ActiveItem()))
+    {
+        pcstr proxy_sec = proxy_missile->cNameSect().c_str();
+        if (proxy_sec && std::strcmp(proxy_sec, section) == 0)
+        {
+            u32 cur = proxy_missile->GetState();
+            if (cur != CMissile::eIdle)
+                proxy_missile->OnStateSwitch(CMissile::eIdle, cur);
+            proxy_missile->OnStateSwitch(CMissile::eThrow, CMissile::eIdle);
+            animation().torso().make_inactual();
+        }
+    }
+}
+
+// ── apply_death ──────────────────────────────────────────────────────────────
+
+void CProxyStalker::apply_death()
+{
+    if (!g_Alive()) return;
+    set_invulnerable_direct(false);
+    Die(this);
 }

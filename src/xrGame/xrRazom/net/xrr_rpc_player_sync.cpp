@@ -3,21 +3,14 @@
 #include "xrr_net_rpc.h"
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
-#include "../mirror/xrr_mirror_apply.h"
 #include "../mirror/xrr_mirror_helpers.h"
 #include "../mirror/xrr_mirror_registry.h"
+#include "../player/xrr_proxy_stalker.h"
 #include "../player/xrr_player_sync.h"  // xrr_player_sync_send_full
 #include "../player/xrr_player_lean.h"  // xrr_install_player_lean
 #include "Level.h"
-#include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
-#include "stalker_animation_manager.h"
-#include "stalker_animation_pair.h"
-#include "Missile.h"
 #include "Inventory.h"
-#include "WeaponMagazined.h"
-#include "WeaponMagazinedWGrenade.h"
-#include "script_game_object.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -80,7 +73,6 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
 
         // Resolve client_id (where the proxy stalker lives) on this side.
         u16 client_id;
-        u32 host_id_for_apply = 0;
         if (mgr->is_host())
         {
             u32 host_id = mgr->player_dummy_host_id(sender_netid);
@@ -95,7 +87,6 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                 Msg("![xrRazom][player-sync] PLAYER_STATE: no client_id for host=%u", host_id);
                 return true;
             }
-            host_id_for_apply = host_id;
         }
         else
         {
@@ -108,55 +99,34 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         }
 
         CObject* obj = Level().Objects.net_Find(client_id);
-        CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);
-        if (!mon)
+        CProxyStalker* proxy = smart_cast<CProxyStalker*>(obj);
+        if (!proxy)
         {
-            Msg("![xrRazom][player-sync] PLAYER_STATE: mirror client=%u not a monster", client_id);
+            Msg("![xrRazom][player-sync] PLAYER_STATE: mirror client=%u not a CProxyStalker", client_id);
             return true;
         }
-        // Drop stale PLAYER_STATE packets that arrive after PLAYER_DIED.
-        if (!mon->g_Alive()) return true;
+        if (!proxy->g_Alive()) return true;
 
-        // Reassert invulnerable for player dummies so the spawn race window
-        // doesn't leak (net_Spawn already does this; redundant retry covers the
-        // PLAYER_STATE-arrives-before-net_Spawn ordering). Skipped when FF is on.
         if (!mgr->friendly_fire())
-            mon->invulnerable(true);
+            proxy->invulnerable(true);
 
-        // Receive-time NET timestamping. Sample spacing matches actual
-        // arrival spacing, so engine interp speed matches peer's real ground
-        // speed regardless of sender frame-rate variance or network jitter.
-        // Discontinuities (peer-join, post-idle, scripted teleports) get
-        // caught by the temporal/spatial/fresh_proxy logic in apply_net_update.
         u32 local_ts = Level().timeServer();
-        // Strict-monotonic guard for same-frame packet collisions.
-        if (!mon->NET.empty() && local_ts <= mon->NET.back().dwTimeStamp)
-            local_ts = mon->NET.back().dwTimeStamp + 1;
+        if (!proxy->NET.empty() && local_ts <= proxy->NET.back().dwTimeStamp)
+            local_ts = proxy->NET.back().dwTimeStamp + 1;
 
-        apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, torso_roll, health, local_ts);
+        apply_net_update(proxy, mask, pos, body_yaw, torso_yaw, torso_pitch, torso_roll, health, local_ts);
 
-        // Retry lean callback install — host's spawn_peer_proxy registers the
-        // dummy before its visual loads, so the register-time install no-ops.
-        // Idempotent + early-return when already installed (one pointer compare).
         xrr_install_player_lean(obj);
 
         if (mask & (AI_FLAGS | PLAYER_SHOTS))
         {
-            if (CAI_Stalker* st = smart_cast<CAI_Stalker*>(mon))
-            {
-                // When only PLAYER_SHOTS is set (flags unchanged this tick, so AI_FLAGS
-                // was suppressed by delta compression), flags=0 was never read from the
-                // wire. Pass the last-known flags so edge detection in apply_firing_state
-                // stays coherent — otherwise every shot tick with no AI_FLAGS looks like
-                // a FLAG_FIRING falling edge, triggering CMD_STOP per shot (the twitching).
-                u8 eff_flags = (mask & AI_FLAGS)
-                    ? flags
-                    : (mgr->mirrors().last_flags().count(client_id)
-                        ? mgr->mirrors().last_flags().at(client_id) : u8(0));
-                Msg("[xrRazom][fire-recv] mask=0x%04x wire_flags=0x%02x eff=0x%02x delta=%u id=%u",
-                    (unsigned)mask, (unsigned)flags, (unsigned)eff_flags, (unsigned)shot_delta, client_id);
-                apply_stalker_flags(mgr, st, eff_flags, slot, vtier, client_id, host_id_for_apply, shot_delta);
-            }
+            // When only PLAYER_SHOTS is set (flags unchanged, AI_FLAGS suppressed by
+            // delta compression), flags=0 was never read from the wire. Use the proxy's
+            // last-known flags so edge detection stays coherent.
+            u8 eff_flags = (mask & AI_FLAGS) ? flags : proxy->last_fire_flags();
+            Msg("[xrRazom][fire-recv] mask=0x%04x wire_flags=0x%02x eff=0x%02x delta=%u id=%u",
+                (unsigned)mask, (unsigned)flags, (unsigned)eff_flags, (unsigned)shot_delta, client_id);
+            proxy->apply_flags(eff_flags, slot, vtier, shot_delta);
         }
 
         // Host relays to other peers (peer-only path doesn't relay).
@@ -207,50 +177,12 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
             return true;
         }
 
-        // Always call ensure_mirror_weapon — it handles slot=0 (deactivate),
-        // empty section (no-op), grenade swaps, and addon-state changes uniformly.
-        mgr->mirrors().ensure_weapon(client_id, active_slot, weapon.c_str(), addon_state);
-        mgr->mirrors().ensure_detector(client_id, detector.c_str());
-        mgr->mirrors().ensure_torch(client_id, torch_sec.c_str(), torch_on != 0);
-
-        // Sync fire mode so the proxy fires with the same queue size as the peer.
-        // Without this, GetCurrentFireMode() on the proxy always returns the weapon's
-        // default mode (full-auto for MP5), causing extra shots on the mirror when the
-        // peer is in semi-auto.
-        // Sync GL mode so the proxy weapon enters underbarrel mode (mag swap, fake
-        // grenade attached). With it set, the proxy's natural fire path emits a
-        // grenade instead of a regular bullet.
         if (CObject* obj = Level().Objects.net_Find(client_id))
         {
-            if (CAI_Stalker* st_proxy = smart_cast<CAI_Stalker*>(obj))
-            {
-                if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st_proxy->inventory().ActiveItem()))
-                {
-                    w->SetFireMode(static_cast<int>(fire_mode_index));
-                    if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(w))
-                        gl->SetGrenadeLauncherMode(gl_mode != 0);
-                }
-            }
-        }
-
-        // Apply visual swap directly to the mirror proxy. Empty visual means
-        // "addon-only update" — keep the current skin. Compare before swapping so
-        // we don't trigger CChangeVisual when the visual is unchanged.
-        if (!visual.empty())
-        {
-            if (CGameObject* proxy = smart_cast<CGameObject*>(Level().Objects.net_Find(client_id)))
-            {
-                if (proxy->cNameVisual().c_str() == nullptr ||
-                    visual != proxy->cNameVisual().c_str())
-                {
-                    if (CScriptGameObject* sgo = proxy->lua_game_object())
-                    {
-                        sgo->set_visual_name(visual.c_str(), false);
-                        // Visual swap rebuilds IKinematics — re-install lean callbacks.
-                        xrr_install_player_lean(proxy);
-                    }
-                }
-            }
+            if (CProxyStalker* proxy = smart_cast<CProxyStalker*>(obj))
+                proxy->apply_equipped(visual.c_str(), weapon.c_str(), active_slot,
+                                      addon_state, fire_mode_index, gl_mode,
+                                      detector.c_str(), torch_sec.c_str(), torch_on);
         }
 
         // Host relays the original packet to other peers — addon_state byte rides along.
@@ -302,10 +234,10 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         }
 
         CObject* obj = Level().Objects.net_Find(client_id);
-        CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
-        if (!st)
+        CProxyStalker* proxy = smart_cast<CProxyStalker*>(obj);
+        if (!proxy)
         {
-            Msg("![xrRazom][player-sync] PLAYER_GRENADE_THROW: dummy client=%u not a stalker", client_id);
+            Msg("![xrRazom][player-sync] PLAYER_GRENADE_THROW: dummy client=%u not a CProxyStalker", client_id);
             return true;
         }
 
@@ -314,45 +246,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         std::memcpy(sec_buf, section.ptr, sec_len);
         sec_buf[sec_len] = '\0';
 
-        PendingPeerGrenade e;
-        e.section      = sec_buf;
-        e.pos          = Fvector{ox, oy, oz};
-        e.vel          = Fvector{vx, vy, vz};
-        e.lvid         = st->ai_location().level_vertex_id();
-        e.gvid         = st->ai_location().game_vertex_id();
-        e.entity_id    = 0;
-        e.initiator_id = st->ID();   // proxy stalker — xrr_is_mirror_npc gate in CExplosive::Explode
-        e.deadline_ms  = 0;
-        mgr->mirrors().enqueue_grenade(std::move(e));
-
-        // Drive the proxy's grenade through eThrow so the stalker torso animation
-        // pipeline plays the throw motion. The proxy already has the grenade as
-        // its active item via PLAYER_EQUIPPED (slot 3). Skip if the active item
-        // is not a CMissile of the thrown section.
-        //
-        // Bypass SwitchState (network-event roundtrip via GE_WPN_STATE_CHANGE)
-        // and call OnStateSwitch directly so the state change is immediate and
-        // unconditional. SwitchState gates on Local() && !getDestroy() and the
-        // event is processed asynchronously, both of which intermittently leave
-        // the proxy missile stuck mid-animation across sequential throws.
-        //
-        // Pre-step through eIdle to guarantee a state delta and force the torso
-        // animation pair inactual — stalker grenade torso animations have
-        // esmStopAtEnd, so the blend stays at the end frame and the play
-        // callback never fires on its own (the pair never marks itself
-        // inactual). Without this, repeat throws skip the replay.
-        if (CMissile* proxy_missile = smart_cast<CMissile*>(st->inventory().ActiveItem()))
-        {
-            pcstr proxy_sec = proxy_missile->cNameSect().c_str();
-            if (proxy_sec && std::strcmp(proxy_sec, sec_buf) == 0)
-            {
-                u32 cur = proxy_missile->GetState();
-                if (cur != CMissile::eIdle)
-                    proxy_missile->OnStateSwitch(CMissile::eIdle, cur);
-                proxy_missile->OnStateSwitch(CMissile::eThrow, CMissile::eIdle);
-                st->animation().torso().make_inactual();
-            }
-        }
+        proxy->apply_grenade_throw(sec_buf, Fvector{ox, oy, oz}, Fvector{vx, vy, vz});
 
         // Host relays to other peers. Reliable — throw events are infrequent.
         if (mgr->is_host())
@@ -399,12 +293,8 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         }
 
         CObject* obj = Level().Objects.net_Find(client_id);
-        CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);
-        if (mon && mon->g_Alive())
-        {
-            mon->set_invulnerable_direct(false);  // bypass dummy setter guard so Die() goes through
-            mon->Die(mon);
-        }
+        if (CProxyStalker* proxy = smart_cast<CProxyStalker*>(obj))
+            proxy->apply_death();
 
         // Host relays to other peers so all clients see the ragdoll.
         if (mgr->is_host())

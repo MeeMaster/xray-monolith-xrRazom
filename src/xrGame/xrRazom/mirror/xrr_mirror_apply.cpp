@@ -2,7 +2,6 @@
 #include "pch_script.h"
 #include "xrr_mirror_apply.h"
 #include "xrr_mirror_helpers.h"
-#include "../core/xrr_engine_bridge.h"
 #include "../player/xrr_player_lean.h"
 #include "../ai/xrr_ai_flags.h"
 #include "../net/xrr_net_manager.h"
@@ -175,116 +174,44 @@ void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 slot, u16 client_id)
 }
 
 // -----------------------------------------------------------------------------
-// Helper: Apply firing state
+// Helper: Apply firing state (NPC mirrors only — player proxies use
+// CProxyStalker::apply_fire which owns its own edge-detection state).
 // -----------------------------------------------------------------------------
 void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id, u32 host_id, u8 shot_delta)
 {
-    auto& last_flags    = mgr->mirrors().last_flags();
-    auto& rising_credit = mgr->mirrors().rising_credit();
+    auto& last_flags = mgr->mirrors().last_flags();
 
     u8 prev_flags = last_flags.count(client_id) ? last_flags[client_id] : 0;
     bool was_firing = (prev_flags & FLAG_FIRING) != 0;
     bool now_firing = (flags & FLAG_FIRING) != 0;
 
-    bool is_player = xrr_is_player_dummy(client_id);
-    bool active_is_knife = smart_cast<CWeaponKnife*>(st->inventory().ActiveItem()) != nullptr;
-
-    if (is_player && !active_is_knife)
+    if (!was_firing && now_firing)
     {
-        CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st->inventory().ActiveItem());
-
-        if (!was_firing && now_firing)
-        {
-            mgr->mirrors().refill_weapon(st);
-            st->inventory().Action(kWPN_FIRE, CMD_STOP);
-            int q = w ? w->GetCurrentFireMode() : 1;
-            if (w) { w->ForceReadyToFire(); w->SetQueueSize(q); }
-            st->inventory().Action(kWPN_FIRE, CMD_START);
-            // Accumulate (not overwrite) so rapid taps don't lose each other's credit.
-            // Reset to 0 for full-auto (q<0) — FALLING sets the last-shot guard there.
-            u8& cr = rising_credit[client_id];
-            if (q > 0) cr = u8(cr + std::min(q, int(255 - cr)));
-            else        cr = 0;
-        }
-        else if (was_firing && !now_firing)
-        {
-            st->inventory().Action(kWPN_FIRE, CMD_STOP);
-            // Consume any ammo-delta co-delivered with the falling edge.
-            u8& cr = rising_credit[client_id];
-            if (shot_delta > 0 && cr > 0)
-                cr = (shot_delta >= cr) ? u8(0) : u8(cr - shot_delta);
-            // Full-auto: proxy fired naturally during RISING→FALLING; last shot's
-            // ammo decrement may still arrive as a standalone PLAYER_SHOTS packet.
-            if (w && w->GetCurrentFireMode() < 0 && cr == 0)
-                cr = 1;
-        }
-        else if (now_firing && shot_delta > 0)
-        {
-            mgr->mirrors().refill_weapon(st);
-            u8& cr = rising_credit[client_id];
-            cr = (shot_delta >= cr) ? u8(0) : u8(cr - shot_delta);
-        }
-        else if (!now_firing && shot_delta > 0)
-        {
-            // Subtract RISING credit — ammo delta may belong to a shot already fired
-            // by the rising edge (bWorking cleared before the ammo counter ticked).
-            u8& cr = rising_credit[client_id];
-            u8 effective = (shot_delta > cr) ? (shot_delta - cr) : u8(0);
-            cr = 0;
-            if (effective > 0)
-            {
-                mgr->mirrors().refill_weapon(st);
-                st->inventory().Action(kWPN_FIRE, CMD_STOP);
-                if (w) { w->ForceReadyToFire(); w->SetQueueSize(static_cast<int>(effective)); }
-                st->inventory().Action(kWPN_FIRE, CMD_START);
-            }
-        }
+        mgr->mirrors().refill_weapon(st);
+        if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st->inventory().ActiveItem()))
+            w->SetQueueSize(w->GetCurrentFireMode());
+        st->inventory().Action(kWPN_FIRE, CMD_START);
     }
-    else
+    else if (was_firing && !now_firing)
     {
-        // NPC mirrors + player proxy knife. Knife: FireStart doesn't set bWorking,
-        // so GetState()==eFire is the only reliable indicator (matches derive_player_flags).
-        if (!was_firing && now_firing)
+        if (CWeaponKnife* knife = smart_cast<CWeaponKnife*>(st->inventory().ActiveItem()))
         {
-            // Rising edge: start firing.
-            mgr->mirrors().refill_weapon(st);
-            // Planner normally calls SetQueueSize before each fire action.
-            // NPC mirrors bypass the planner; sync queue size here so single-fire
-            // weapons (PM → 1) fire once per edge and auto weapons fire until CMD_STOP.
-            if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st->inventory().ActiveItem()))
-                w->SetQueueSize(w->GetCurrentFireMode());
-            st->inventory().Action(kWPN_FIRE, CMD_START);
+            u32 s = knife->GetState();
+            if (s == CWeapon::eFire || s == CWeapon::eFire2)
+                knife->SwitchState(CWeapon::eIdle);
         }
-        else if (was_firing && !now_firing)
+        else
         {
-            // Falling edge: stop firing.
-            // Knife ignores CMD_STOP. If the attack animation stalled, force reset.
-            if (CWeaponKnife* knife = smart_cast<CWeaponKnife*>(st->inventory().ActiveItem()))
-            {
-                u32 s = knife->GetState();
-                if (s == CWeapon::eFire || s == CWeapon::eFire2)
-                    knife->SwitchState(CWeapon::eIdle);
-            }
-            else
-            {
-                st->inventory().Action(kWPN_FIRE, CMD_STOP);
-            }
+            st->inventory().Action(kWPN_FIRE, CMD_STOP);
         }
     }
 
-    // Reload / grenade-charging edge. FLAG_RELOAD is repurposed when the active
-    // item is a CMissile (player charging RMB hold) — drives the proxy missile
-    // into eThrowStart so the stalker plays the windup torso animation, which
-    // settles into eReady (held charge pose). Falling edge returns to eIdle.
     bool was_reloading = (prev_flags & FLAG_RELOAD) != 0;
     bool now_reloading = (flags & FLAG_RELOAD) != 0;
     if (!was_reloading && now_reloading)
     {
         if (CMissile* m = smart_cast<CMissile*>(st->inventory().ActiveItem()))
         {
-            // Synchronous state transition via OnStateSwitch — see
-            // PLAYER_GRENADE_THROW handler for why we bypass SwitchState
-            // and force the torso pair inactual.
             u32 cur = m->GetState();
             if (cur != CMissile::eIdle)
                 m->OnStateSwitch(CMissile::eIdle, cur);
@@ -293,11 +220,6 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
         }
         else
         {
-            // Do NOT call refill_mirror_weapon here: it would top up the magazine
-            // to full, causing Action(kWPN_RELOAD)'s guard (iAmmoElapsed < iMagazineSize)
-            // to bail and never call Reload(). Bypass Action entirely — SwitchState
-            // drives switch2_Reload() directly (plays animation + sound). At animation
-            // end, ReloadMagazine() safely no-ops (no ammo items in proxy inventory).
             if (CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem()))
                 w->SwitchState(CWeapon::eReload);
         }
@@ -306,9 +228,6 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
     {
         if (CMissile* m = smart_cast<CMissile*>(st->inventory().ActiveItem()))
         {
-            // Charge released without throw (player canceled). Return to idle.
-            // If a throw fires immediately after, PLAYER_GRENADE_THROW will
-            // override with eThrow.
             u32 ms = m->GetState();
             if (ms == CMissile::eReady || ms == CMissile::eThrowStart)
             {
