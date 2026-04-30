@@ -34,13 +34,26 @@ STogether tracks `db.actor.power` per-player and resets it to 1 on respawn (`MPM
 
 xrRazom: PLAYER_STATE does not carry a stamina/power field. Edge case: a sprinting peer whose proxy can't transition to sprint because local power is zero on the receiver side. The receiver-owned velocity classification in `UpdateCL` partially papers over this.
 
-## 5. body_state_flags Completeness
+## 5. body_state_flags Completeness — AUDITED
 
-**Priority:** Audit needed | **Effort:** Depends on findings
+**Audit date:** 2026-04-30
 
-Vanilla `actor_mp_state.h:99` packs `body_state_flags : 15` which includes crouch, run, sprint, jump, lean, prone. Our `AiStateMask` in `xrr_player_sync.h` may only cover the movement tier subset.
+Vanilla MP used `CActorMP` (a `CActor` subclass) for remote players — same skeleton, `ActorAnimation.cpp` driven by raw `mstate_real` via `body_state_flags : 15`. xrRazom uses `CAI_Stalker` proxies with `CStalkerAnimationManager`, which has a different animation selector.
 
-**Action:** audit `xrr_player_sync.h` AiStateMask bits against the full `body_state_flags` layout in `actor_mp_state.h:96-101`. If crouch/jump/prone bits are unmapped, those animations won't replicate correctly.
+| bit | vanilla flag | xrRazom status |
+|---|---|---|
+| 0-3 | mcFwd/Back/LStrafe/RStrafe | Covered implicitly via receiver velocity-derive |
+| 4 | mcCrouch | `FLAG_CROUCH` in `AiFlagBit` |
+| 5 | mcAccel | Folded into vtier via `isActorAccelerated` |
+| 6 | mcTurn | Not needed — body_yaw covers rotation |
+| 7 | mcJump | **Shipped** — vtier bits 2-3, `in_place->A[6]` (norm_jump_begin) |
+| 8 | mcFall | **Shipped** — vtier bits 2-3, `in_place->A[7]` (norm_jump_idle) |
+| 9-10 | mcLanding/Landing2 | **Shipped** — vtier bits 2-3, `in_place->A[8]` (norm_jump_end) |
+| 11 | mcClimb | **No stalker animation** — `cl_*` prefix is actor-only; stalker omfs have no climb anims |
+| 12 | mcSprint | Covered via vtier=3 |
+| 13-14 | mcLLookout/RLookout | Covered via `PLAYER_LEAN` bone callbacks |
+
+Jump/fall/landing: packed into vtier upper bits, `CStalkerAnimationManager::assign_legs_animation` overridden to select `in_place->A[6..9]` when airborne. Confirmed `stalker_animation.omf` contains `norm_jump_begin/idle/end/end_1` and `cr_jump_begin/idle/end/end_1` for all standard stalker models.
 
 ## 6. World Interaction Sync (Campfire / Door / Button)
 

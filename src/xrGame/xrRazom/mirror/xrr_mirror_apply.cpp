@@ -330,15 +330,12 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
 // -----------------------------------------------------------------------------
 void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id, u32 host_id, u8 shot_delta)
 {
-    // Decode body/mental from flags; skip set_* when unchanged so we don't
-    // re-trigger the animation selector. movement_type is NOT applied here —
-    // it's owned by the receiver-side speed-derive in CAI_Stalker::UpdateCL
-    // which classifies from a NET-deque velocity window so animation cadence
-    // tracks body ground speed exactly. The vtier byte stays on the wire for
-    // AI broadcast compatibility but is ignored for player proxies.
     EBodyState body = decode_body_state(flags);
     EMentalState mental = decode_mental_state(flags);
-    (void)vtier;
+
+    // Unpack airborne state from vtier upper bits (bits 2-3).
+    u8 airborne = (vtier >> 2) & 0x03;
+    st->animation().set_mirror_airborne(airborne);
 
     auto& last_body   = mgr->mirrors().last_body_state();
     auto& last_mental = mgr->mirrors().last_mental_state();

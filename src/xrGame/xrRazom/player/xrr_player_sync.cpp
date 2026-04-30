@@ -81,16 +81,36 @@ static bool xrr_actor_torch_on(CActor* actor)
     return slot_active(TORCH_SLOT) || slot_active(DETECTOR_SLOT);
 }
 
+// vtier byte layout:
+//   bits 0-1: movement tier (0=Stand, 1=Walk, 2=Run, 3=Sprint)
+//   bits 2-3: airborne state (0=ground, 1=jump_begin, 2=falling, 3=landing)
+static const u8 VTIER_MOVE_MASK     = 0x03;
+static const u8 VTIER_AIRBORNE_SHIFT = 2;
+
 static u8 derive_player_vtier_from_intent(CActor* actor)
 {
     const u32 mstate = actor->MovingState();
-    if (!(mstate & mcAnyMove))
-        return 0;  // no key held → Stand
-    if (mstate & mcSprint)
-        return 3;  // Sprint
-    if (isActorAccelerated(mstate, actor->IsZoomAimingMode()))
-        return 2;  // Run (no walk modifier, no aim)
-    return 1;      // Walk (modifier active or aiming)
+
+    u8 move = 0;
+    if (mstate & mcAnyMove)
+    {
+        if (mstate & mcSprint)
+            move = 3;
+        else if (isActorAccelerated(mstate, actor->IsZoomAimingMode()))
+            move = 2;
+        else
+            move = 1;
+    }
+
+    u8 airborne = 0;
+    if (mstate & mcJump)
+        airborne = 1;
+    else if (mstate & mcFall)
+        airborne = 2;
+    else if (mstate & (mcLanding | mcLanding2))
+        airborne = 3;
+
+    return move | (airborne << VTIER_AIRBORNE_SHIFT);
 }
 
 // ── Helper: derive body yaw from camera-facing direction ──────────────────────
