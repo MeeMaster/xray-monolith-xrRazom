@@ -3,6 +3,10 @@
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+#include "Level.h"
+#include "inventory_item.h"
+#include "PhysicsShellHolder.h"
+#include "ai_object_location.h"
 #include <steam/isteamnetworkingsockets.h>
 
 // ── Internal send helpers ─────────────────────────────────────────────────────
@@ -191,11 +195,78 @@ void xrr_on_actor_info_portion(const char* info_id)
         mgr->rpc_info_portion(info_id);
 }
 
+void XrrNetManager::rpc_player_item_drop(pcstr section, float x, float y, float z,
+                                          u32 lvid, u16 gvid, float condition)
+{
+    XrrWriter w;
+    w.w_str(section);
+    w.w_f32(x); w.w_f32(y); w.w_f32(z);
+    w.w_u32(lvid);
+    w.w_u16(gvid);
+    w.w_f32(condition);
+    if (m_is_host)
+        send_rpc_all(XrrMsgType::PLAYER_ITEM_DROP, w.buf);
+    else
+        send_to_host_reliable(XrrMsgType::PLAYER_ITEM_DROP, w.buf);
+}
+
+void XrrNetManager::rpc_player_item_pickup(pcstr section, float x, float y, float z)
+{
+    XrrWriter w;
+    w.w_str(section);
+    w.w_f32(x); w.w_f32(y); w.w_f32(z);
+    if (m_is_host)
+        send_rpc_all(XrrMsgType::PLAYER_ITEM_PICKUP, w.buf);
+    else
+        send_to_host_reliable(XrrMsgType::PLAYER_ITEM_PICKUP, w.buf);
+}
+
 void XrrNetManager::request_entity_despawn(u16 se_id)
 {
     XrrWriter w;
     w.w_u32(se_id);
     if (!m_is_host && m_client.is_connected())
         m_rpc.send_reliable(m_client.connection(), XrrMsgType::DESPAWN_REQUEST, w.buf);
+}
+
+// ── Engine-bridge: item drop/pickup ──────────────────────────────────────────
+
+void xrr_on_actor_item_drop(CInventoryItem* item)
+{
+    // No peers().empty() guard: that field is the host's connected-client list,
+    // which is always empty on the peer side. is_session_active() correctly
+    // covers both host (in session) and peer (connected), and downstream
+    // rpc_player_item_drop routes via send_to_host_reliable on peer side.
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+
+    CObject* actor = Level().CurrentEntity();
+    if (!actor) return;
+
+    pcstr section = item->object().cNameSect().c_str();
+    if (!section || !section[0]) return;
+
+    const Fvector& pos = actor->Position();
+    CGameObject* go = smart_cast<CGameObject*>(actor);
+    u32 lvid = go ? go->ai_location().level_vertex_id() : 0;
+    u16 gvid = go ? go->ai_location().game_vertex_id() : 0;
+    float condition = item->GetCondition();
+
+    mgr->rpc_player_item_drop(section, pos.x, pos.y, pos.z, lvid, gvid, condition);
+}
+
+void xrr_on_actor_item_take(CInventoryItem* item)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+
+    CObject* actor = Level().CurrentEntity();
+    if (!actor) return;
+
+    pcstr section = item->object().cNameSect().c_str();
+    if (!section || !section[0]) return;
+
+    const Fvector& pos = item->object().Position();
+    mgr->rpc_player_item_pickup(section, pos.x, pos.y, pos.z);
 }
 

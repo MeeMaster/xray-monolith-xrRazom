@@ -18,6 +18,10 @@
 #include "WeaponMagazined.h"
 #include "WeaponMagazinedWGrenade.h"
 #include "script_game_object.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
+#include "xrServer_Objects_ALife_Items.h"
 #include <steam/isteamnetworkingsockets.h>
 
 // ── Player-sync RPC handlers (PLAYER_STATE, PLAYER_EQUIPPED) ──────────────────
@@ -406,6 +410,127 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         if (mgr->is_host())
             mgr->relay_player_state_to_all_except(sender, raw);
 
+        return true;
+    }
+    case XrrMsgType::PLAYER_ITEM_DROP:
+    {
+        XrrStrView section_sv = rd.r_str();
+        float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
+        u32   lvid      = rd.r_u32();
+        u16   gvid      = rd.r_u16();
+        float condition  = rd.r_f32();
+
+        char sec_buf[128];
+        size_t sec_len = std::min(static_cast<size_t>(section_sv.len), size_t(127));
+        std::memcpy(sec_buf, section_sv.ptr, sec_len);
+        sec_buf[sec_len] = '\0';
+
+        CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+        if (alife)
+        {
+            // Offset Y so the item drops onto the ground via physics rather than
+            // spawning embedded in the floor when the actor pos sample is at feet
+            // level (or when the floor mesh sits a few cm above the AI vertex).
+            Fvector pos{x, y + 0.5f, z};
+            CSE_Abstract* se = alife->spawn_item(sec_buf, pos, lvid, gvid, u16(-1));
+            if (se)
+            {
+                CSE_ALifeInventoryItem* inv = smart_cast<CSE_ALifeInventoryItem*>(se);
+                if (inv)
+                    inv->m_fCondition = condition;
+            }
+        }
+
+        auto* mgr = XrrNetManager::get();
+        if (mgr && mgr->is_host())
+        {
+            for (const auto& peer : mgr->get_player_manager()->peers())
+            {
+                if (peer.conn == sender) continue;
+                SteamNetworkingSockets()->SendMessageToConnection(
+                    peer.conn, raw.data(), raw.size(),
+                    k_nSteamNetworkingSend_Reliable, nullptr);
+            }
+        }
+        return true;
+    }
+    case XrrMsgType::PLAYER_ITEM_PICKUP:
+    {
+        XrrStrView section_sv = rd.r_str();
+        float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
+
+        CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+        if (alife)
+        {
+            char sec_buf[128];
+            size_t sec_len = std::min(static_cast<size_t>(section_sv.len), size_t(127));
+            std::memcpy(sec_buf, section_sv.ptr, sec_len);
+            sec_buf[sec_len] = '\0';
+            shared_str target_section(sec_buf);
+            Fvector pickup_pos{x, y, z};
+            const float MATCH_DIST_SQ = 4.f * 4.f;
+
+            CSE_ALifeDynamicObject* best = nullptr;
+            float best_dist_sq = MATCH_DIST_SQ;
+
+            // Online items don't update o_Position; query the engine object's
+            // current world position when available, fall back to o_Position
+            // for offline entities.
+            const auto& objects = ai().alife().objects().objects();
+            for (const auto& kv : objects)
+            {
+                CSE_ALifeDynamicObject* obj = kv.second;
+                if (!obj || obj->s_name != target_section) continue;
+                if (obj->ID_Parent != u16(-1)) continue;
+
+                Fvector obj_pos = obj->o_Position;
+                if (obj->m_bOnline)
+                {
+                    if (CObject* eng = Level().Objects.net_Find(obj->ID))
+                        obj_pos = eng->Position();
+                }
+
+                float d2 = pickup_pos.distance_to_sqr(obj_pos);
+                if (d2 < best_dist_sq)
+                {
+                    best_dist_sq = d2;
+                    best = obj;
+                }
+            }
+
+            if (best)
+            {
+                // Despawn: GE_DESTROY for online entities (engine destroys the
+                // CObject and ALife unregisters), release() for offline ones.
+                // Calling release() on an online entity leaves the engine
+                // CObject dangling and corrupts ALife state on shutdown.
+                if (best->m_bOnline)
+                {
+                    NET_Packet packet;
+                    packet.w_begin(M_EVENT);
+                    packet.w_u32(Level().timeServer());
+                    packet.w_u16(GE_DESTROY);
+                    packet.w_u16(best->ID);
+                    Level().Send(packet, net_flags(TRUE, TRUE));
+                }
+                else
+                {
+                    alife->release(best, true);
+                }
+            }
+        }
+
+        auto* mgr = XrrNetManager::get();
+        if (mgr && mgr->is_host())
+        {
+            for (const auto& peer : mgr->get_player_manager()->peers())
+            {
+                if (peer.conn == sender) continue;
+                SteamNetworkingSockets()->SendMessageToConnection(
+                    peer.conn, raw.data(), raw.size(),
+                    k_nSteamNetworkingSend_Reliable, nullptr);
+            }
+        }
         return true;
     }
     default:

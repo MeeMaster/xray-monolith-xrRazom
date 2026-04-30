@@ -80,6 +80,8 @@ public:
     void rpc_time_changed();
     void rpc_weather_changed(bool changed);
     void rpc_info_portion(pcstr name);  // broadcast single new info portion to all peers
+    void rpc_player_item_drop(pcstr section, float x, float y, float z, u32 lvid, u16 gvid, float condition);
+    void rpc_player_item_pickup(pcstr section, float x, float y, float z);
     void request_entity_despawn(u16 se_id);
     void block_info_portion(pcstr name);
 

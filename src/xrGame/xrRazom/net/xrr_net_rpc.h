@@ -50,6 +50,8 @@ enum class XrrMsgType : u8
     NPC_HIT_PEER           = 0x27,  // host → peer: mirrored NPC hit the peer's player proxy (reliable)
     PLAYER_DIED            = 0x28,  // peer/host → all: local actor died — call Die() on proxy
     PEER_ACTOR_HIT         = 0x29,  // peer → host: peer's actor hit host's player-dummy on peer side (PvP, FF on, reliable)
+    PLAYER_ITEM_DROP       = 0x2A,  // peer → host → all peers: player dropped an item on the ground
+    PLAYER_ITEM_PICKUP     = 0x2B,  // peer → host → all peers: player picked up an item
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

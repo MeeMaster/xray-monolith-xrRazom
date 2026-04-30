@@ -64,6 +64,19 @@ void xrr_send_player_grenade_throw(pcstr section,
                                    float ox, float oy, float oz,
                                    float vx, float vy, float vz);
 
+class CInventoryItem;
+
+// Called from CActor::OnItemTake when the player picks up any item.
+// Sends PLAYER_ITEM_PICKUP to peers so they can release the matching ground object.
+// No-op when there are no active peers.
+void xrr_on_actor_item_take(CInventoryItem* item);
+
+// Called from CActor::OnItemDrop when the player physically drops an item.
+// Not called for pre-destroy removals (consumed items, quest removals).
+// Sends PLAYER_ITEM_DROP to peers so they can spawn the item on their ground.
+// No-op when there are no active peers.
+void xrr_on_actor_item_drop(CInventoryItem* item);
+
 class CGameObject;
 
 // Called from CGameObject::net_Spawn after the engine brings the object online.
