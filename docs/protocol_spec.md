@@ -100,6 +100,9 @@ human-readable error.
 | `0x1E` | `ALIFE_NPC_SCRIPT_ANIM` | host → all peers | `host_id(u32)`, `flags(u8)`. If `flags != 0xFF`: `anim_name(str)`. Flags: bit0=add_animation, bit1=hand, bit2=use_movement_ctrl. `0xFF` = clear all. |
 | `0x1F` | `ALIFE_NPC_WEAPON_CHANGE` | host → all peers | `host_id(u32)`, `section(str)`, `slot(u8)` |
 | `0x20` | `ALIFE_NPC_INVENTORY` | host → targeted peer | `host_id(u32)`, `client_id(u16)`, `items_data(str)` (`"section:count:cond,..."`) |
+| `0x2E` | `JOIN_PRE_COMPLETE` | host → joining client | _(empty payload)_ — sentinel ending Phase A of `sync_join_all`; opens the peer's first-update gate |
+
+> **Gap:** `0x21`–`0x2D` are in use (player sync, NPC death/hit, item drop/pickup, map-spot delta, faction spots) but not yet documented in this table. Source of truth: `src/xrGame/xrRazom/net/xrr_net_rpc.h`.
 
 **Note:** `SCRIPT_ACTION` (open string-eval dispatch) is intentionally absent from this
 protocol. It will not be added. See Migration note below.
@@ -118,16 +121,40 @@ Confirmed complete. RE session 2026-04-17 grepped STogether's Lua scripts — on
 
 ---
 
-## Join-time bulk sync (0x10–0x12)
+## Join-time bulk sync (two-phase + gate)
 
-Sent from `OnClientReady` on the host — triggered when the client sends `CLIENT_READY (0x14)`,
-which only fires from `actor_on_first_update` on a real level (fake_start is suppressed).
+Triggered when the client sends `CLIENT_READY (0x14)` from `actor_on_first_update`
+on a real level (fake_start is suppressed). `XrrPlayerManager::sync_join_all`
+emits the bulks in two phases separated by an empty `JOIN_PRE_COMPLETE (0x2E)`
+sentinel:
 
-- `JOIN_TASK_BULK (0x10)` — all active tasks. One Lua `OnJoinTask` call per entry.
-- `JOIN_MAP_SPOTS (0x11)` — all custom map markers. One Lua `OnJoinMapSpot` call per entry.
-- `JOIN_ECONOMY (0x12)` — current difficulty factors (`diff_game`, `diff_eco`).
+**Phase A — peer needs this before its first-update body runs.** Feeds
+`pda.fill_primary_objects` (`has_alife_info` + `level.map_has_object_spot`) and
+the task manager.
 
-Stash and ongoing-task sync use the string-eval RPC path pending typed replacements.
+- `JOIN_INFO_PORTIONS (0x18)` — info-portion list from host's ALife registry.
+- `JOIN_TASK_BULK (0x10)` — active tasks. One `OnJoinTask` per entry.
+- `JOIN_MAP_SPOTS (0x11)` — role markers + direct-id spots (`primary_object`, warfare circles).
+- `JOIN_FACTION_SPOTS (0x2D)` — friendly squad spots.
+- `JOIN_PRE_COMPLETE (0x2E)` — sentinel, no payload. Opens the peer's gate.
+
+**Phase B — streams into a running world after the gate opens.** Touches global
+tables and alife objects but is not consulted during first-update.
+
+- `JOIN_ACTOR_PSTOR (0x17)` — full actor pstor.
+- `JOIN_ECONOMY (0x12)` — difficulty factors.
+- `JOIN_ENTITIES_BULK (0x16)` — loot state of inv-boxes / corpses host already opened.
+- `EMISSION_SYNC_WITH (0x0E)` — current surge / psi-storm state.
+
+The peer-side gate is implemented by wrapping `actor_binder.update` in
+`xrr_callbacks.on_game_start`. Pass 1 (gate closed) fires
+`bind_stalker_ext.actor_on_first_update` so `xrr_callbacks` sends
+`CLIENT_READY`, then suppresses the inline first-update body for that tick by
+toggling `bCheckStart`. Pass 2 (gate open) lets the original update run
+normally, so `pda.fill_primary_objects` reads fully-populated info portions.
+Solo / host bypass the gate. A 5 s timeout forces the gate open if the
+sentinel never arrives; on late arrival, `OnJoinPreComplete` re-runs
+`fill_primary_objects` (idempotent via `level.map_has_object_spot`).
 
 ## Level join flow (0x13–0x15)
 
@@ -143,9 +170,17 @@ Client receives SHOW_START / LOAD_LEVEL
   → Vanilla faction-start level loads; actor_on_first_update fires on REAL level
   → SetGameLoaded(true) → pending join fires → ChangeLevel to host's level
   → actor_on_first_update on host's level → SendClientReady (0x14)
+    (peer-side gate is now closed: bCheckStart suppressed for this tick)
 
 Host receives CLIENT_READY (0x14)
-  → OnClientReady fires → full sync (tasks, map spots, economy, stashes, emission)
+  → sync_join_all Phase A: info_portions, tasks, role+faction spots
+  → JOIN_PRE_COMPLETE (0x2E)  ──── opens peer's first-update gate ────
+  → sync_join_all Phase B: actor_pstor, economy, entities, emission
+
+Peer receives JOIN_PRE_COMPLETE → _G.XrrJoinSyncReady = true
+  → next bind_stalker:update tick: pass 2 runs the original first-update
+    body against fully-populated info portions; fill_primary_objects
+    sees host's story landmarks immediately.
 ```
 
 `LOAD_LEVEL` and `SHOW_START` carry identical payloads; the difference is UI behaviour only.
