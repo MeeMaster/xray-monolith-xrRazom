@@ -46,11 +46,15 @@ for fac, spot in pairs(faction_spots) do warfare_spot_to_fac[spot] = fac end
 -- Direct-id spot family: spot lives on a static, level-config-loaded alife
 -- entity (smart terrain, story object) whose alife slot is deterministic
 -- between host and peer. Peer applies with the host's server id directly,
--- bypassing MirrorClientId. Two sub-families today:
+-- bypassing MirrorClientId. Sub-families:
 --   * warfare ownership circles (smart_terrain_warfare.pda_icons) — dormant
 --     in story mode, active in faction-war mode.
 --   * primary_object — story landmarks placed by pda.fill_primary_objects on
 --     story objects resolved via get_story_object_id.
+--   * fast_travel — placed by game_fast_travel.script when the actor visits
+--     a fast-travel-enabled smart terrain. Anchor is the smart terrain's
+--     alife slot (deterministic via level config). Synced so peer's PDA
+--     reflects host's fast-travel discoveries (host owns world progression).
 -- See docs/impl_smart_terrain_sync.md for the full-mirror alternative.
 local sterrain_spots = {
     ["circle_stalker"]  = true, ["circle_bandit"]   = true,
@@ -62,6 +66,7 @@ local sterrain_spots = {
     ["circle_zombied"]  = true, ["circle_empty"]    = true,
     ["circle_target"]   = true,
     ["primary_object"]  = true,
+    ["fast_travel"]     = true,
 }
 
 local important_spots_list = {
