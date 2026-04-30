@@ -100,9 +100,20 @@ human-readable error.
 | `0x1E` | `ALIFE_NPC_SCRIPT_ANIM` | host → all peers | `host_id(u32)`, `flags(u8)`. If `flags != 0xFF`: `anim_name(str)`. Flags: bit0=add_animation, bit1=hand, bit2=use_movement_ctrl. `0xFF` = clear all. |
 | `0x1F` | `ALIFE_NPC_WEAPON_CHANGE` | host → all peers | `host_id(u32)`, `section(str)`, `slot(u8)` |
 | `0x20` | `ALIFE_NPC_INVENTORY` | host → targeted peer | `host_id(u32)`, `client_id(u16)`, `items_data(str)` (`"section:count:cond,..."`) |
+| `0x21` | `GRENADE_THROW` | host → all peers | `thrower_id(u32)`, `section(str)`, `origin(3×f32)`, `velocity(3×f32)` — NPC grenade throw, peer attaches mirror grenade to mirror stalker |
+| `0x22` | `PLAYER_STATE` | peer → host → all peers (unreliable, ~50 Hz) | `sender_netid(u64)`, `mask(u16)`, then masked fields. Mask uses the same `AI_*` / `PLAYER_*` bits as `ALIFE_NPC_STATE_BULK` (`AI_POS`, `AI_YAW`, `AI_AIM`, `AI_HEALTH`, `AI_FLAGS`, `PLAYER_RADIATION`, `PLAYER_LEAN`, `PLAYER_SHOTS`). One entry per packet (no count/server-tick header). See `ai_sync_design.md §5` for field encoding. |
+| `0x23` | `PLAYER_EQUIPPED` | peer → host → all peers, reliable on-change | `sender_netid(u64)`, `visual(str)`, `armor_section(str)`, `weapon_section(str)`, `active_slot(u8)`, `addon_state(u8)`, `detector_section(str)`, `fire_mode_index(u8)`, `gl_mode(u8)`, `torch_on(u8)`, `torch_section(str)` |
+| `0x24` | `PLAYER_GRENADE_THROW` | peer → host → all peers (host echoes) | `sender_netid(u64)`, `section(str)`, `origin(3×f32)`, `velocity(3×f32)` |
+| `0x25` | `NPC_DIED` | host → all peers | `host_id(u32)` — peer ragdolls mirror via `Die()` |
+| `0x26` | `PEER_NPC_HIT` | peer → host | `sender_netid(u64)`, `target_host_id(u16)`, `power(f32)`, `dir(3×f32)`, `bone_id(u16)`, `hit_type(u8)`, `impulse(f32)` — peer's actor landed a hit on a mirrored NPC; host applies authoritative damage |
+| `0x27` | `NPC_HIT_PEER` | host → targeted peer | `attacker_host_id(u32)`, `power(f32)`, `dir(3×f32)`, `bone_id(u16)`, `hit_type(u8)`, `impulse(f32)` — host's NPC hit a player-dummy proxy; targeted peer plays the hit on its actor |
+| `0x28` | `PLAYER_DIED` | peer → host → all peers (host echoes) | `sender_netid(u64)` — local actor died; remote clients call `Die()` on the proxy and play ragdoll |
+| `0x29` | `PEER_ACTOR_HIT` | peer → host (FF-gated) | `sender_netid(u64)`, `power(f32)`, `dir(3×f32)`, `bone_id(u16)`, `hit_type(u8)`, `impulse(f32)` — peer's actor landed a hit on the host's player-dummy; target is implicit (host's own actor). Sent only when MCM `FriendlyFire` is on |
+| `0x2A` | `PLAYER_ITEM_DROP` | peer → host → all peers (host echoes) | `section(str)`, `x/y/z(f32)`, `lvid(u32)`, `gvid(u16)`, `condition(f32)` |
+| `0x2B` | `PLAYER_ITEM_PICKUP` | peer → host → all peers (host echoes) | `section(str)`, `x/y/z(f32)` |
+| `0x2C` | `MAP_SPOT_DELTA` | host → all peers | `action(u8)`, then variant payload — see _MAP_SPOT_DELTA actions_ below |
+| `0x2D` | `JOIN_FACTION_SPOTS` | host → joining client | `count(u16)`, then `count` × `[squad_srv(u32), commander_srv(u32), faction_id(u8)]` — friendly-squad faction-spot bulk (Phase A of `sync_join_all`) |
 | `0x2E` | `JOIN_PRE_COMPLETE` | host → joining client | _(empty payload)_ — sentinel ending Phase A of `sync_join_all`; opens the peer's first-update gate |
-
-> **Gap:** `0x21`–`0x2D` are in use (player sync, NPC death/hit, item drop/pickup, map-spot delta, faction spots) but not yet documented in this table. Source of truth: `src/xrGame/xrRazom/net/xrr_net_rpc.h`.
 
 **Note:** `SCRIPT_ACTION` (open string-eval dispatch) is intentionally absent from this
 protocol. It will not be added. See Migration note below.
@@ -118,6 +129,24 @@ protocol. It will not be added. See Migration note below.
 | `2` | button |
 
 Confirmed complete. RE session 2026-04-17 grepped STogether's Lua scripts — only `{0, 1, 2}` appear as call-site literals.
+
+---
+
+## MAP_SPOT_DELTA actions (0x2C)
+
+Each `MAP_SPOT_DELTA` packet starts with an action byte followed by an
+action-specific payload. Action codes are mirrored on both sides — keep
+`xrr_net_manager_send.cpp` and `handle_map_spot_delta` in `xrr_net_rpc.cpp` in
+sync.
+
+| `action` | Name | Payload |
+| --- | --- | --- |
+| `0x01` | `ROLE_ADD` | `srv_id(u32)`, `spot_type(str)` — NPC role marker on a stalker (trader/medic/quest-giver icons). Peer translates `srv_id` via `MirrorClientId`. |
+| `0x02` | `ROLE_REMOVE` | `srv_id(u32)`, `spot_type(str)` |
+| `0x03` | `FACTION_ADD` | `squad_srv(u32)`, `commander_srv(u32)`, `faction_id(u8)` — friendly-squad badge. `commander_srv` is the squad commander's alife id; `faction_id` indexes the warfare community list. |
+| `0x04` | `FACTION_REMOVE` | `squad_srv(u32)` |
+| `0x05` | `STERRAIN_ADD` | `srv_id(u32)`, `spot_type(str)` — direct-id spot on a static level entity (smart terrain warfare circles, `primary_object` story landmarks). Peer applies `srv_id` directly without `MirrorClientId`. |
+| `0x06` | `STERRAIN_REMOVE` | `srv_id(u32)`, `spot_type(str)` |
 
 ---
 
