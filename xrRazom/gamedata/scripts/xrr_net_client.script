@@ -205,6 +205,9 @@ end
 -- For initial join, DLL sends SHOW_START (0x15) which calls ShowFactionUI directly.
 function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z)
     log("[xrRazom] OnLoadLevel | target=%s", level_name)
+    -- Re-close the first-update gate so the new level's actor_binder waits for
+    -- the host's Phase A bulk before running fill_primary_objects.
+    _G.XrrJoinSyncReady = false
     -- C++ mirror_map cleared in the LOAD_LEVEL RPC handler (xrr_net_rpc.cpp)
     JoinTargetLevel = level_name
     JoinTargetLvid  = lvid
@@ -255,6 +258,19 @@ end
 function OnJoinFactionSpot(squad_srv, comm_srv, fac_id)
     if xrr_pda_sync then
         xrr_pda_sync.apply_faction_add(squad_srv, comm_srv, fac_id)
+    end
+end
+
+-- End of Phase A bulk. Opens the peer's first-update gate so
+-- actor_binder:update can run pass 2 against fully-populated info portions
+-- and map state. If the gate was already forced open by the 5s timeout,
+-- re-run pda.fill_primary_objects so late info portions get their landmarks
+-- (idempotent: level.map_has_object_spot guards duplicate adds).
+function OnJoinPreComplete()
+    local late = (db.actor and db.actor.afterFirstUpdate) and true or false
+    _G.XrrJoinSyncReady = true
+    if late and pda and pda.fill_primary_objects then
+        pda.fill_primary_objects()
     end
 end
 
@@ -436,6 +452,7 @@ _G.OnJoinTask               = OnJoinTask
 _G.OnJoinMapSpot            = OnJoinMapSpot
 _G.OnJoinFactionSpotsBegin  = OnJoinFactionSpotsBegin
 _G.OnJoinFactionSpot        = OnJoinFactionSpot
+_G.OnJoinPreComplete        = OnJoinPreComplete
 _G.OnMapSpotRoleAdd         = OnMapSpotRoleAdd
 _G.OnMapSpotRoleRemove      = OnMapSpotRoleRemove
 _G.OnMapSpotFactionAdd      = OnMapSpotFactionAdd

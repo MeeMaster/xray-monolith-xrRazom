@@ -67,6 +67,9 @@ enum class XrrMsgType : u8
     // --- map / PDA spots ---
     MAP_SPOT_DELTA        = 0x2C,  // host → peers: real-time role/faction spot add/remove
     JOIN_FACTION_SPOTS    = 0x2D,  // host → joining peer: bulk friendly-squad faction-spot list
+
+    // --- join-time gate sentinel ---
+    JOIN_PRE_COMPLETE     = 0x2E,  // empty: end of Phase A bulk; opens peer's first-update gate
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

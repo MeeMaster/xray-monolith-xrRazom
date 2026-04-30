@@ -257,6 +257,13 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnClientReady", 10);
 }
 
+// Empty payload. Sentinel that ends Phase A of the join sync — peer's
+// first-update gate opens once this fires.
+static void handle_join_pre_complete(lua_State* L, XrrReader& /*rd*/)
+{
+    xrr_lua_call_safe(L, "OnJoinPreComplete", 0);
+}
+
 // ── Join message dispatcher ──────────────────────────────────────────────────
 
 bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection /*sender*/)
@@ -301,6 +308,10 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     case XrrMsgType::CLIENT_READY:
         handle_client_ready(L, rd);
+        return true;
+
+    case XrrMsgType::JOIN_PRE_COMPLETE:
+        handle_join_pre_complete(L, rd);
         return true;
 
     default:

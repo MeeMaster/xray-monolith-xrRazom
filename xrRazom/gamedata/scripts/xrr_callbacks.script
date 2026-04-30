@@ -137,6 +137,52 @@ local function actor_on_interaction(temp, _, section)
     end
 end
 
+-- Wraps actor_binder:update with a two-pass first-update gate. Pass 1 sends
+-- CLIENT_READY (via bind_stalker_ext.actor_on_first_update) without letting the
+-- inline first-update body run; pass 2 lets the original update run when
+-- _G.XrrJoinSyncReady is true. Solo/host bypass; 5s timeout fallback.
+local _orig_actor_binder_update = nil
+
+local function xrr_patched_actor_update(self, delta)
+    -- Solo / host: open gate immediately so vanilla flow runs in this tick.
+    if not _G.XrrJoinSyncReady then
+        if (not (IIsHosted() or IIsConnected())) or IIsHost() then
+            _G.XrrJoinSyncReady = true
+        end
+    end
+
+    if self.bCheckStart and not _G.XrrJoinSyncReady then
+        -- Pass 1: fire xrr_callbacks (sends CLIENT_READY) once, start deadline.
+        if not self._xrr_pass1_done then
+            bind_stalker_ext.actor_on_first_update(self, delta)
+            self._xrr_pass1_done    = true
+            self._xrr_gate_deadline = time_global() + 5000
+        end
+
+        -- Timeout fallback: late JOIN_PRE_COMPLETE will re-run fill_primary_objects.
+        if time_global() > (self._xrr_gate_deadline or 0) then
+            log("[xrRazom] join sync gate timed out — forcing open")
+            _G.XrrJoinSyncReady = true
+        end
+
+        if not _G.XrrJoinSyncReady then
+            -- Suppress _orig's bCheckStart block this tick. Per-tick managers
+            -- (task/weather/sound/items) below it still run — they're
+            -- sync-independent and tick safely on a fresh peer.
+            self.bCheckStart = nil
+            _orig_actor_binder_update(self, delta)
+            self.bCheckStart = true
+            return
+        end
+    end
+
+    -- Gate open: if bCheckStart is still true, pass 2 fires inline inside _orig
+    -- (fill_primary_objects sees full info portions). bind_stalker_ext fires a
+    -- second time here — idempotent (GameLoaded set twice, CLIENT_READY drops
+    -- via host's m_ready_peers guard, RestoreSettings is a settings push).
+    _orig_actor_binder_update(self, delta)
+end
+
 function on_game_start()
     -- [HOOK 1] Common patches — vanilla-script tweaks shared by host and client.
     xrr_patch_common.apply()
@@ -166,6 +212,14 @@ function on_game_start()
     -- xrr_patch_quests.on_game_start()
     xrr_pda_sync.on_game_start()
     xrr_net_server.on_game_start()
+
+    -- [HOOK 3a] First-update gate: defer fill_primary_objects + give_info_portion
+    -- until the host's Phase A bulk lands (info portions, tasks, map spots,
+    -- faction spots), signalled by JOIN_PRE_COMPLETE → _G.XrrJoinSyncReady.
+    if actor_binder and actor_binder.update then
+        _orig_actor_binder_update = actor_binder.update
+        actor_binder.update       = xrr_patched_actor_update
+    end
 
     -- [HOOK 4] Core Anomaly callbacks.
     RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
