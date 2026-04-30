@@ -140,25 +140,24 @@ function collect_role_markers()
             end
         end
     end
-    -- Direct-id family scan. Quest logic (xr_effects.add_map_spot) and
-    -- save-load both place these spots without going through our wrapper,
-    -- so we have to discover them by sweep. Brute-scan all alife slots with
-    -- early-skip on nil — bounded by actual entity count (~5–10k typical).
+    -- Direct-id family. host_sterrain_known is populated by host_wrap_add as
+    -- each primary_object / circle_* placement goes through the level.map_*
+    -- monkey-patches. Both vanilla call sites (pda.fill_primary_objects,
+    -- smart_terrain_warfare:update) fire AFTER on_game_start, so the wrapper
+    -- intercepts every Lua-driven placement; xr_effects uses late-binding
+    -- table lookups so it also routes through us. Save-load re-runs the
+    -- placing scripts rather than restoring spots directly. Inherited from
+    -- STogether's SpotsSync.script:75, the previous 0..65534 brute-scan was
+    -- defensive overhead duplicating what the wrapper already captures.
+    -- XRR-TODO(pda-bruteforce-fallback): if a path is ever found that places
+    -- a sterrain-family spot before on_game_start (or via a captured-local
+    -- reference to level.map_add_object_spot), restore the brute-scan as a
+    -- discovery sweep here.
     local n_direct = 0
-    local sim = alife()
-    if sim then
-        for id = 0, 65534 do
-            local se = sim:object(id)
-            if se then
-                for spot, _ in pairs(sterrain_spots) do
-                    if level.map_has_object_spot(id, spot) ~= 0 then
-                        out[#out + 1] = { spot, id }
-                        host_sterrain_known[id] = host_sterrain_known[id] or {}
-                        host_sterrain_known[id][spot] = true
-                        n_direct = n_direct + 1
-                    end
-                end
-            end
+    for id, spots in pairs(host_sterrain_known) do
+        for spot, _ in pairs(spots) do
+            out[#out + 1] = { spot, id }
+            n_direct = n_direct + 1
         end
     end
     log("[xrRazom][PDA] collect_role_markers: db.storage=" .. tostring(n_storage)
