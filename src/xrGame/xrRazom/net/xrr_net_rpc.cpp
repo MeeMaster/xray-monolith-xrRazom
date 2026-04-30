@@ -256,6 +256,92 @@ static void handle_emission_sync_with(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnEmissionPsyTarget", 3);
 }
 
+// MAP_SPOT_DELTA action codes — kept in sync with xrr_pda_sync.script.
+enum MapSpotDeltaAction : u8
+{
+    MAP_SPOT_ROLE_ADD        = 0x01,
+    MAP_SPOT_ROLE_REMOVE     = 0x02,
+    MAP_SPOT_FACTION_ADD     = 0x03,
+    MAP_SPOT_FACTION_REMOVE  = 0x04,
+    // Smart-terrain warfare circles. Peer applies with the host's server id
+    // directly — assumes alife slots are deterministic for static level
+    // entities (smart terrains spawned from level config). See
+    // docs/impl_smart_terrain_sync.md for the full-mirror alternative.
+    MAP_SPOT_STERRAIN_ADD    = 0x05,
+    MAP_SPOT_STERRAIN_REMOVE = 0x06,
+};
+
+static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
+{
+    u8 action = rd.r_u8();
+    switch (action)
+    {
+    case MAP_SPOT_ROLE_ADD:
+    {
+        u32        srv_id = rd.r_u32();
+        XrrStrView spot   = rd.r_str();
+        Msg("[xrRazom][PDA] MAP_SPOT_DELTA ROLE_ADD srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
+        lua_pushnumber(L, srv_id);
+        lua_pushlstring(L, spot.ptr, spot.len);
+        xrr_lua_call_safe(L, "OnMapSpotRoleAdd", 2);
+        break;
+    }
+    case MAP_SPOT_ROLE_REMOVE:
+    {
+        u32        srv_id = rd.r_u32();
+        XrrStrView spot   = rd.r_str();
+        Msg("[xrRazom][PDA] MAP_SPOT_DELTA ROLE_REMOVE srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
+        lua_pushnumber(L, srv_id);
+        lua_pushlstring(L, spot.ptr, spot.len);
+        xrr_lua_call_safe(L, "OnMapSpotRoleRemove", 2);
+        break;
+    }
+    case MAP_SPOT_FACTION_ADD:
+    {
+        u32 squad_srv = rd.r_u32();
+        u32 comm_srv  = rd.r_u32();
+        u8  fac_id    = rd.r_u8();
+        Msg("[xrRazom][PDA] MAP_SPOT_DELTA FACTION_ADD squad=%u comm=%u fac=%u", squad_srv, comm_srv, fac_id);
+        lua_pushnumber(L, squad_srv);
+        lua_pushnumber(L, comm_srv);
+        lua_pushnumber(L, fac_id);
+        xrr_lua_call_safe(L, "OnMapSpotFactionAdd", 3);
+        break;
+    }
+    case MAP_SPOT_FACTION_REMOVE:
+    {
+        u32 squad_srv = rd.r_u32();
+        Msg("[xrRazom][PDA] MAP_SPOT_DELTA FACTION_REMOVE squad=%u", squad_srv);
+        lua_pushnumber(L, squad_srv);
+        xrr_lua_call_safe(L, "OnMapSpotFactionRemove", 1);
+        break;
+    }
+    case MAP_SPOT_STERRAIN_ADD:
+    {
+        u32        srv_id = rd.r_u32();
+        XrrStrView spot   = rd.r_str();
+        Msg("[xrRazom][PDA] MAP_SPOT_DELTA STERRAIN_ADD srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
+        lua_pushnumber(L, srv_id);
+        lua_pushlstring(L, spot.ptr, spot.len);
+        xrr_lua_call_safe(L, "OnMapSpotSterrainAdd", 2);
+        break;
+    }
+    case MAP_SPOT_STERRAIN_REMOVE:
+    {
+        u32        srv_id = rd.r_u32();
+        XrrStrView spot   = rd.r_str();
+        Msg("[xrRazom][PDA] MAP_SPOT_DELTA STERRAIN_REMOVE srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
+        lua_pushnumber(L, srv_id);
+        lua_pushlstring(L, spot.ptr, spot.len);
+        xrr_lua_call_safe(L, "OnMapSpotSterrainRemove", 2);
+        break;
+    }
+    default:
+        Msg("[xrRazom][PDA] MAP_SPOT_DELTA unknown action=0x%02X", action);
+        break;
+    }
+}
+
 // ── Inbound typed dispatch (main-thread only) ─────────────────────────────────
 
 static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender, const xr_vector<u8>& raw)
@@ -282,6 +368,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::WEATHER_SYNC:   handle_weather_sync(L, rd); break;
     case XrrMsgType::TASK_SYNC_WITH: handle_task_sync_with(L, rd); break;
     case XrrMsgType::EMISSION_SYNC_WITH: handle_emission_sync_with(L, rd); break;
+    case XrrMsgType::MAP_SPOT_DELTA:    handle_map_spot_delta(L, rd); break;
     case XrrMsgType::NPC_HIT_PEER:      xrr_handle_npc_hit_peer(L, rd); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));

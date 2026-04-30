@@ -63,6 +63,10 @@ enum class XrrMsgType : u8
     PEER_ACTOR_HIT        = 0x29,  // peer → host: peer hit host's player-dummy (PvP/FF)
     PLAYER_ITEM_DROP      = 0x2A,  // player dropped an item on the ground
     PLAYER_ITEM_PICKUP    = 0x2B,  // player picked up an item
+
+    // --- map / PDA spots ---
+    MAP_SPOT_DELTA        = 0x2C,  // host → peers: real-time role/faction spot add/remove
+    JOIN_FACTION_SPOTS    = 0x2D,  // host → joining peer: bulk friendly-squad faction-spot list
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

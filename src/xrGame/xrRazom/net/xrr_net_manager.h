@@ -197,6 +197,15 @@ public:
     void    send_to_host_reliable(XrrMsgType type, const xr_vector<u8>& payload);
     void    relay_player_state_to_all_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet);
 
+    // PDA / map-spot real-time deltas. Host-only; broadcast reliable to all peers.
+    // Lua-bound — called by xrr_pda_sync host wrappers.
+    void    send_map_spot_role_add   (u32 server_id, pcstr spot_type);
+    void    send_map_spot_role_remove(u32 server_id, pcstr spot_type);
+    void    send_map_spot_faction_add   (u32 squad_srv, u32 commander_srv, u8 faction_id);
+    void    send_map_spot_faction_remove(u32 squad_srv);
+    void    send_map_spot_sterrain_add   (u32 server_id, pcstr spot_type);
+    void    send_map_spot_sterrain_remove(u32 server_id, pcstr spot_type);
+
     ~XrrNetManager(); // public: luabind_delete.h requires accessible dtor
 
 private:

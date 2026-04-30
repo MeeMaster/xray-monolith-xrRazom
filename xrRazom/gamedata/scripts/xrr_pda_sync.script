@@ -6,7 +6,9 @@
   Rewritten under Ukrainian authorship.
 ]]
 
-local client_tracked_spots = {}
+-- ============================================================
+-- CONSTANTS
+-- ============================================================
 
 local faction_spots = {
     ["stalker"]  = "warfare_stalker_spot",
@@ -35,7 +37,34 @@ local id_to_fac = {
 local fac_to_id = {}
 for k, v in pairs(id_to_fac) do fac_to_id[v] = k end
 
-local important_spots = {
+-- Reverse map: warfare spot string → faction name. Used by the host wrapper to
+-- discriminate faction-squad spots from role-marker spots inside the same
+-- monkey-patched level.map_add_object_spot call.
+local warfare_spot_to_fac = {}
+for fac, spot in pairs(faction_spots) do warfare_spot_to_fac[spot] = fac end
+
+-- Direct-id spot family: spot lives on a static, level-config-loaded alife
+-- entity (smart terrain, story object) whose alife slot is deterministic
+-- between host and peer. Peer applies with the host's server id directly,
+-- bypassing MirrorClientId. Two sub-families today:
+--   * warfare ownership circles (smart_terrain_warfare.pda_icons) — dormant
+--     in story mode, active in faction-war mode.
+--   * primary_object — story landmarks placed by pda.fill_primary_objects on
+--     story objects resolved via get_story_object_id.
+-- See docs/impl_smart_terrain_sync.md for the full-mirror alternative.
+local sterrain_spots = {
+    ["circle_stalker"]  = true, ["circle_bandit"]   = true,
+    ["circle_csky"]     = true, ["circle_army"]     = true,
+    ["circle_freedom"]  = true, ["circle_dolg"]     = true,
+    ["circle_ecolog"]   = true, ["circle_killer"]   = true,
+    ["circle_monolith"] = true, ["circle_renegade"] = true,
+    ["circle_greh"]     = true, ["circle_isg"]      = true,
+    ["circle_zombied"]  = true, ["circle_empty"]    = true,
+    ["circle_target"]   = true,
+    ["primary_object"]  = true,
+}
+
+local important_spots_list = {
     "ui_pda2_trader_location",
     "ui_pda2_mechanic_location",
     "ui_pda2_medic_location",
@@ -44,42 +73,117 @@ local important_spots = {
     "ui_pda2_special_location",
     "ui_pda2_scout_location",
 }
-local idx_to_spot = {}
-for i, v in ipairs(important_spots) do idx_to_spot[i] = v end
+local important_spots = {}
+for _, v in ipairs(important_spots_list) do important_spots[v] = true end
 
--- ---- HOST → CLIENT SYNC ----
+local PENDING_TTL_MS = 30000  -- give up resolving an unresolved srv_id after 30 s
 
--- Sends NPC role markers (trader/mechanic/etc.) to a joining client.
--- Iterates db.storage (online objects only) instead of all 65534 alife slots —
--- map spots only exist for objects loaded on the current level.
-function sync_story_npc_markers(netid)
-    if not IIsHost() then return end
-    local marker_list = {}
-    for id in pairs(db.storage) do
+-- ============================================================
+-- PEER STATE  (client only)
+-- ============================================================
+
+local role_tracked     = {}  -- [srv_id] = { [spot_type] = true }
+local faction_tracked  = {}  -- [squad_srv_id] = { fac, comm_srv, spot, last_loc_id }
+local comm_to_squad    = {}  -- [commander_srv_id] = squad_srv_id  (for death lookup)
+local pending_role     = {}  -- list of {srv_id, spot_type, deadline_ms}
+local pending_faction  = {}  -- list of {squad_srv, comm_srv, fac_id, deadline_ms}
+local retry_active     = false
+
+-- ============================================================
+-- HOST STATE  (host only)
+-- ============================================================
+
+local _patched          = false
+local orig_map_add      = nil
+local orig_map_add_ser  = nil
+local orig_map_remove   = nil
+local host_role_known     = {}  -- [srv_id][spot_type] = true (already broadcast)
+local host_fac_known      = {}  -- [squad_srv_id] = true (faction spot already broadcast)
+local host_sterrain_known = {}  -- [srv_id][spot_type] = true (smart-terrain circle already broadcast)
+local host_pending        = {}  -- [key="id:spot"] = "add"|"remove" (per-frame collapse, role + sterrain)
+local host_flush_scheduled = false
+
+-- ============================================================
+-- HOST: COLLECTORS  (called from C++ XrrJoinSync writers)
+-- ============================================================
+
+-- Iterates online stalkers in db.storage. Role markers exist only on online
+-- NPCs (placed by stalker_generic.reset_show_spot), so this is the complete set.
+-- True if the spot string belongs to the direct-id family (peer applies with
+-- the host's server id directly, no MirrorClientId translation). Used by
+-- xrr_net_client.OnJoinMapSpot to route entries from the join bulk.
+function is_direct_id_spot(spot_type)
+    return sterrain_spots[spot_type] == true
+end
+
+-- Returns join-time bulk for both role markers and direct-id spots. Peer
+-- dispatches on spot string via xrr_pda_sync.is_direct_id_spot.
+function collect_role_markers()
+    if not IIsHost() then
+        log("[xrRazom][PDA] collect_role_markers: not host, returning empty")
+        return {}
+    end
+    local out = {}
+    local n_storage = 0
+    local n_stalker = 0
+    for id, _ in pairs(db.storage) do
+        n_storage = n_storage + 1
         local se_obj = alife_object(id)
         if se_obj and IsStalker(se_obj) then
-            for _, spot in ipairs(important_spots) do
+            n_stalker = n_stalker + 1
+            for _, spot in ipairs(important_spots_list) do
                 if level.map_has_object_spot(id, spot) ~= 0 then
-                    marker_list[#marker_list + 1] = { id, spot }
+                    out[#out + 1] = { spot, id }
+                    host_role_known[id] = host_role_known[id] or {}
+                    host_role_known[id][spot] = true
                 end
             end
         end
     end
-    RPC(
-        "xrr_pda_sync", "rcm",
-        serialize_table_simple(marker_list), true, netid)
+    -- Direct-id family scan. Quest logic (xr_effects.add_map_spot) and
+    -- save-load both place these spots without going through our wrapper,
+    -- so we have to discover them by sweep. Brute-scan all alife slots with
+    -- early-skip on nil — bounded by actual entity count (~5–10k typical).
+    local n_direct = 0
+    local sim = alife()
+    if sim then
+        for id = 0, 65534 do
+            local se = sim:object(id)
+            if se then
+                for spot, _ in pairs(sterrain_spots) do
+                    if level.map_has_object_spot(id, spot) ~= 0 then
+                        out[#out + 1] = { spot, id }
+                        host_sterrain_known[id] = host_sterrain_known[id] or {}
+                        host_sterrain_known[id][spot] = true
+                        n_direct = n_direct + 1
+                    end
+                end
+            end
+        end
+    end
+    log("[xrRazom][PDA] collect_role_markers: db.storage=" .. tostring(n_storage)
+        .. " stalkers=" .. tostring(n_stalker)
+        .. " role_markers=" .. tostring(#out - n_direct)
+        .. " direct_id_spots=" .. tostring(n_direct))
+    return out
 end
 
--- Sends friendly squad faction spots to a joining client.
-function sync_map_spots(netid)
-    if not IIsHost() then return end
-    local squads_data  = {}
-    local gg           = game_graph()
-    local host_lvl_id  = gg:vertex(db.actor:game_vertex_id()):level_id()
-    local actor_comm   = get_actor_true_community()
-    local sim          = alife()
+-- Iterates SIMBOARD.squads on host's level, friendly or neutral, non-monster.
+function collect_faction_spots()
+    if not IIsHost() or not db.actor then
+        log("[xrRazom][PDA] collect_faction_spots: not host or no actor, returning empty")
+        return {}
+    end
+    local out         = {}
+    local gg          = game_graph()
+    local host_lvl_id = gg:vertex(db.actor:game_vertex_id()):level_id()
+    local actor_comm  = get_actor_true_community()
+    local sim         = alife()
+    local n_total = 0
+    local n_passed = 0
 
-    for id in pairs(SIMBOARD.squads) do
+    for id, _ in pairs(SIMBOARD.squads) do
+        n_total = n_total + 1
         local squad = sim:object(id)
         if squad and IsSquad(squad) and squad:npc_count() > 0 then
             local pid = squad.player_id
@@ -87,92 +191,333 @@ function sync_map_spots(netid)
                 local squad_lvl_id = gg:vertex(squad.m_game_vertex_id):level_id()
                 if squad_lvl_id == host_lvl_id
                     and not game_relations.is_factions_enemies(actor_comm, pid) then
-                    squads_data[#squads_data + 1] = {
-                        id,
-                        fac_to_id[pid] or 1,
-                        squad:commander_id() or 0,
-                    }
+                    local comm_id = squad:commander_id() or 0
+                    out[#out + 1] = { id, comm_id, fac_to_id[pid] or 1 }
+                    host_fac_known[id] = true
+                    n_passed = n_passed + 1
                 end
             end
         end
     end
-
-    if #squads_data == 0 then return end
-    RPC(
-        "xrr_pda_sync", "remote_map_spots",
-        serialize_table_simple(squads_data), true, netid)
+    log("[xrRazom][PDA] collect_faction_spots: SIMBOARD.squads=" .. tostring(n_total)
+        .. " passed_filter=" .. tostring(n_passed)
+        .. " (host_level_id=" .. tostring(host_lvl_id) .. " actor_comm=" .. tostring(actor_comm) .. ")")
+    return out
 end
 
--- ---- CLIENT RECEIVERS ----
+-- ============================================================
+-- HOST: REAL-TIME DELTA EMISSION
+-- ============================================================
 
--- Receives faction squad entries and stores them for render_pda_spots.
-function remote_map_spots(t)
-    if IIsHost() then return end
-    printf("[xrRazom][PDA] Received map spots: %s entries", #t)
-    for _, entry in ipairs(t) do
-        local srv_id     = entry[1]
-        local fac_id     = entry[2]
-        local srv_comm_id = entry[3]
-        if srv_id and fac_id then
-            local loc_id = GameManager:GetLocalIDByServerID(srv_comm_id or srv_id)
-            if loc_id and loc_id ~= 65535 then
-                client_tracked_spots[loc_id] = {
-                    fac       = id_to_fac[fac_id] or "stalker",
-                    spot      = "none",
-                    last_seen = time_global(),
-                }
+local function host_flush_pending()
+    if not IIsHost() then
+        host_pending = {}; host_flush_scheduled = false; return true
+    end
+    local mgr = SteamGameManager()
+    for key, action in pairs(host_pending) do
+        local sep = key:find(":", 1, true)
+        if sep then
+            local id   = tonumber(key:sub(1, sep - 1))
+            local spot = key:sub(sep + 1)
+            if id and spot ~= "" then
+                if sterrain_spots[spot] then
+                    local known = host_sterrain_known[id] and host_sterrain_known[id][spot]
+                    if action == "add" and not known then
+                        mgr:SendMapSpotSterrainAdd(id, spot)
+                        host_sterrain_known[id] = host_sterrain_known[id] or {}
+                        host_sterrain_known[id][spot] = true
+                    elseif action == "remove" and known then
+                        mgr:SendMapSpotSterrainRemove(id, spot)
+                        host_sterrain_known[id][spot] = nil
+                        if next(host_sterrain_known[id]) == nil then host_sterrain_known[id] = nil end
+                    end
+                else
+                    local known = host_role_known[id] and host_role_known[id][spot]
+                    if action == "add" and not known then
+                        mgr:SendMapSpotRoleAdd(id, spot)
+                        host_role_known[id] = host_role_known[id] or {}
+                        host_role_known[id][spot] = true
+                    elseif action == "remove" and known then
+                        mgr:SendMapSpotRoleRemove(id, spot)
+                        host_role_known[id][spot] = nil
+                        if next(host_role_known[id]) == nil then host_role_known[id] = nil end
+                    end
+                end
             end
         end
     end
+    host_pending = {}
+    host_flush_scheduled = false
+    return true
 end
 
--- Receives and applies NPC role marker list from host.
-function rcm(payload)
-    if IIsHost() then return end
-    for _, marker_data in ipairs(payload) do
-        local srv_id    = marker_data[1]
-        local spot_type = marker_data[2]
-        if srv_id and spot_type then
-            local loc_id = GameManager:GetLocalIDByServerID(srv_id)
-            if loc_id ~= 65535 and level.map_has_object_spot(loc_id, spot_type) == 0 then
-                local se_obj = alife_object(loc_id)
-                level.map_add_object_spot(loc_id, spot_type, se_obj and se_obj:character_name() or "")
-            end
-        end
+-- Used for both role-marker and smart-terrain spots — the flush dispatches by
+-- spot-string family. Smart-terrain calls have the same remove-then-add churn
+-- as stalker_generic.reset_show_spot, so the 1-frame collapse helps both.
+local function host_queue_spot_delta(id, spot_type, action)
+    local key = tostring(id) .. ":" .. spot_type
+    local prev = host_pending[key]
+    if (prev == "remove" and action == "add")
+        or (prev == "add" and action == "remove") then
+        host_pending[key] = nil
+    else
+        host_pending[key] = action
+    end
+    if not host_flush_scheduled then
+        host_flush_scheduled = true
+        CreateTimeEvent(0, "xrr_pda_flush", 0, host_flush_pending)
     end
 end
 
--- Receives a single spot add event (incremental update).
-function rsm(srv_id, spot_idx)
-    if IIsHost() then return end
-    if not (srv_id and spot_idx) then return end
-    local loc_id    = GameManager:GetLocalIDByServerID(srv_id)
-    local spot_type = idx_to_spot[spot_idx]
-    if loc_id and loc_id ~= 65535 and spot_type then
-        if level.map_has_object_spot(loc_id, spot_type) == 0 then
-            local se_obj = alife_object(loc_id)
-            level.map_add_object_spot(loc_id, spot_type, se_obj and se_obj:character_name() or "")
-        end
+local function host_emit_faction_add(squad_id, comm_id, fac_id)
+    if host_fac_known[squad_id] then return end
+    host_fac_known[squad_id] = true
+    SteamGameManager():SendMapSpotFactionAdd(squad_id, comm_id or 0, fac_id or 1)
+end
+
+local function host_emit_faction_remove(squad_id)
+    if not host_fac_known[squad_id] then return end
+    host_fac_known[squad_id] = nil
+    SteamGameManager():SendMapSpotFactionRemove(squad_id)
+end
+
+-- Resolves squad metadata for a host-side `id` so the faction wrapper can ship
+-- the commander_id and faction_id along with the FACTION_ADD.
+local function squad_meta(id)
+    local sim = alife()
+    local se = sim and sim:object(id)
+    if se and IsSquad(se) and se:npc_count() > 0 then
+        local pid = se.player_id
+        return se:commander_id() or 0, fac_to_id[pid] or 1
+    end
+    return nil
+end
+
+-- ============================================================
+-- HOST: MONKEY-PATCH INSTALLATION
+-- ============================================================
+
+-- DIAG: catalog every spot string the host places so we can decide what
+-- families to sync. Strip after PDA-sync surface stabilises.
+local seen_spot_strings = {}
+local function diag_log_unhandled(spot_type, id)
+    if seen_spot_strings[spot_type] then return end
+    seen_spot_strings[spot_type] = true
+    log("[xrRazom][PDA][DIAG] unhandled spot family seen: "
+        .. tostring(spot_type) .. " (first id=" .. tostring(id) .. ")")
+end
+
+local function host_wrap_add(id, spot_type, hint)
+    local r = orig_map_add(id, spot_type, hint)
+    if not IIsHost() then return r end
+    if important_spots[spot_type] or sterrain_spots[spot_type] then
+        host_queue_spot_delta(id, spot_type, "add")
+    elseif warfare_spot_to_fac[spot_type] then
+        local comm, fac = squad_meta(id)
+        if comm then host_emit_faction_add(id, comm, fac) end
+    else
+        diag_log_unhandled(spot_type, id)
+    end
+    return r
+end
+
+local function host_wrap_add_ser(id, spot_type, hint)
+    local r = orig_map_add_ser(id, spot_type, hint)
+    if not IIsHost() then return r end
+    -- _ser is only used by bind_awr.script:89 (mechanic post-death workshop spot)
+    -- and a few _stash quest helpers. Treat exactly like the non-ser variant.
+    if important_spots[spot_type] or sterrain_spots[spot_type] then
+        host_queue_spot_delta(id, spot_type, "add")
+    elseif warfare_spot_to_fac[spot_type] then
+        local comm, fac = squad_meta(id)
+        if comm then host_emit_faction_add(id, comm, fac) end
+    else
+        diag_log_unhandled(spot_type, id)
+    end
+    return r
+end
+
+local function host_wrap_remove(id, spot_type)
+    local r = orig_map_remove(id, spot_type)
+    if not IIsHost() then return r end
+    if important_spots[spot_type] or sterrain_spots[spot_type] then
+        host_queue_spot_delta(id, spot_type, "remove")
+    elseif warfare_spot_to_fac[spot_type] then
+        host_emit_faction_remove(id)
+    end
+    return r
+end
+
+function host_install()
+    if _patched or not IIsHost() then return end
+    _patched          = true
+    orig_map_add      = level.map_add_object_spot
+    orig_map_add_ser  = level.map_add_object_spot_ser
+    orig_map_remove   = level.map_remove_object_spot
+    level.map_add_object_spot     = host_wrap_add
+    level.map_add_object_spot_ser = host_wrap_add_ser
+    level.map_remove_object_spot  = host_wrap_remove
+    log("[xrRazom][PDA] host monkey-patches installed")
+end
+
+-- Host death hook: when the last NPC of a squad dies, broadcast FACTION_REMOVE.
+-- Squad spot-removal in sim_squad_scripted normally fires on squad despawn but
+-- not always before the NPCs are released, so this is the reliable path.
+local function host_on_npc_death(victim)
+    if not IIsHost() or not victim then return end
+    local id = victim:id()
+    local se = alife_object(id)
+    if not (se and se.group_id and se.group_id ~= 65535) then return end
+    local squad = alife_object(se.group_id)
+    if squad and IsSquad(squad) and squad:npc_count() <= 1 then
+        host_emit_faction_remove(se.group_id)
     end
 end
 
--- ---- CLIENT-SIDE SPOT MANAGEMENT ----
+-- ============================================================
+-- PEER: APPLY  (called from C++-bridged Lua handlers)
+-- ============================================================
 
-function force_clear_dynamic_spots()
+local function ensure_retry_active()
+    if retry_active then return end
+    retry_active = true
+    CreateTimeEvent(0, "xrr_pda_retry", 1.0, _G.xrr_pda_retry_tick)
+end
+
+local function defer_role(srv_id, spot_type)
+    pending_role[#pending_role + 1] = { srv_id, spot_type, time_global() + PENDING_TTL_MS }
+    ensure_retry_active()
+end
+
+local function defer_faction(squad_srv, comm_srv, fac_id)
+    pending_faction[#pending_faction + 1] = {
+        squad_srv, comm_srv, fac_id, time_global() + PENDING_TTL_MS,
+    }
+    ensure_retry_active()
+end
+
+-- Place a role marker directly. Role markers are NOT PDA-tier-gated — they
+-- appear on the peer's map exactly as on the host's.
+function apply_role_add(srv_id, spot_type)
     if IIsHost() then return end
-    for srv_id, info in pairs(client_tracked_spots) do
-        local loc_id     = GameManager:GetLocalIDByServerID(srv_id)
-        local remove_id  = (loc_id and loc_id ~= 65535) and loc_id or info.last_loc_id
-        if remove_id then
-            for _, spot_type in pairs(faction_spots) do
-                level.map_remove_object_spot(remove_id, spot_type)
-            end
-        end
-        info.spot = "none"
+    if not (srv_id and spot_type) then return end
+    if role_tracked[srv_id] and role_tracked[srv_id][spot_type] then
+        log("[xrRazom][PDA] apply_role_add: already tracked srv=" .. tostring(srv_id) .. " spot=" .. tostring(spot_type))
+        return
+    end
+    local loc_id = SteamGameManager():MirrorClientId(srv_id)
+    if not loc_id or loc_id == 65535 then
+        log("[xrRazom][PDA] apply_role_add: defer (no mirror) srv=" .. tostring(srv_id) .. " spot=" .. tostring(spot_type))
+        defer_role(srv_id, spot_type); return
+    end
+    if level.map_has_object_spot(loc_id, spot_type) == 0 then
+        local se = alife_object(loc_id)
+        level.map_add_object_spot(loc_id, spot_type, se and se:character_name() or "")
+        log("[xrRazom][PDA] apply_role_add: placed srv=" .. tostring(srv_id) .. " loc=" .. tostring(loc_id) .. " spot=" .. tostring(spot_type))
+    else
+        log("[xrRazom][PDA] apply_role_add: already on map srv=" .. tostring(srv_id) .. " loc=" .. tostring(loc_id) .. " spot=" .. tostring(spot_type))
+    end
+    role_tracked[srv_id] = role_tracked[srv_id] or {}
+    role_tracked[srv_id][spot_type] = true
+end
+
+function apply_role_remove(srv_id, spot_type)
+    if IIsHost() then return end
+    if not (srv_id and spot_type) then return end
+    local entry = role_tracked[srv_id]
+    if not (entry and entry[spot_type]) then return end
+    local loc_id = SteamGameManager():MirrorClientId(srv_id)
+    if loc_id and loc_id ~= 65535 and level.map_has_object_spot(loc_id, spot_type) ~= 0 then
+        level.map_remove_object_spot(loc_id, spot_type)
+    end
+    entry[spot_type] = nil
+    if next(entry) == nil then role_tracked[srv_id] = nil end
+end
+
+-- Smart-terrain warfare circles. Peer applies the spot using the host's
+-- server id directly — assumes alife slots are deterministic for static level
+-- entities (smart terrains spawn from level config before any dynamics). The
+-- alife_object():name() log lets us verify this assumption empirically.
+function apply_sterrain_add(srv_id, spot_type)
+    if IIsHost() then return end
+    if not (srv_id and spot_type) then return end
+    local se = alife_object(srv_id)
+    if not se then
+        log("[xrRazom][PDA] apply_sterrain_add: srv=" .. tostring(srv_id)
+            .. " spot=" .. tostring(spot_type) .. " — NO local alife entry (id mismatch?)")
+        return
+    end
+    if level.map_has_object_spot(srv_id, spot_type) == 0 then
+        level.map_add_object_spot(srv_id, spot_type, "")
+        log("[xrRazom][PDA] apply_sterrain_add: placed srv=" .. tostring(srv_id)
+            .. " spot=" .. tostring(spot_type) .. " name=" .. tostring(se:name()))
     end
 end
 
--- Called every frame (or on timer) to update faction spots based on PDA tier.
+function apply_sterrain_remove(srv_id, spot_type)
+    if IIsHost() then return end
+    if not (srv_id and spot_type) then return end
+    if level.map_has_object_spot(srv_id, spot_type) ~= 0 then
+        level.map_remove_object_spot(srv_id, spot_type)
+        log("[xrRazom][PDA] apply_sterrain_remove: removed srv=" .. tostring(srv_id)
+            .. " spot=" .. tostring(spot_type))
+    end
+end
+
+function apply_faction_add(squad_srv, comm_srv, fac_id)
+    if IIsHost() then return end
+    if not squad_srv then return end
+    if faction_tracked[squad_srv] then
+        log("[xrRazom][PDA] apply_faction_add: already tracked squad=" .. tostring(squad_srv))
+        return
+    end
+    -- Faction entries are stored even before the commander mirror exists; the
+    -- render tick resolves loc_id lazily.
+    faction_tracked[squad_srv] = {
+        fac      = id_to_fac[fac_id] or "stalker",
+        comm_srv = comm_srv or squad_srv,
+        spot     = "none",
+    }
+    if comm_srv then comm_to_squad[comm_srv] = squad_srv end
+    local loc_id = SteamGameManager():MirrorClientId(comm_srv or squad_srv)
+    if not loc_id or loc_id == 65535 then
+        log("[xrRazom][PDA] apply_faction_add: defer (no mirror) squad=" .. tostring(squad_srv) .. " comm=" .. tostring(comm_srv) .. " fac=" .. tostring(id_to_fac[fac_id]))
+        defer_faction(squad_srv, comm_srv, fac_id)
+    else
+        log("[xrRazom][PDA] apply_faction_add: ready squad=" .. tostring(squad_srv) .. " comm=" .. tostring(comm_srv) .. " loc=" .. tostring(loc_id) .. " fac=" .. tostring(id_to_fac[fac_id]))
+    end
+    _G.xrr_pda_render_request()
+end
+
+function apply_faction_remove(squad_srv)
+    if IIsHost() then return end
+    local info = faction_tracked[squad_srv]
+    if not info then return end
+    if info.comm_srv then comm_to_squad[info.comm_srv] = nil end
+    if info.last_loc_id and info.spot ~= "none" then
+        level.map_remove_object_spot(info.last_loc_id, info.spot)
+    end
+    faction_tracked[squad_srv] = nil
+end
+
+-- Called once at the start of JOIN_FACTION_SPOTS bulk to drop any leftover
+-- entries from a previous level. Role markers are kept (they're tied to NPC
+-- ids that follow the alife across levels).
+function reset_faction_state()
+    for _, info in pairs(faction_tracked) do
+        if info.last_loc_id and info.spot ~= "none" then
+            level.map_remove_object_spot(info.last_loc_id, info.spot)
+        end
+    end
+    faction_tracked = {}
+    comm_to_squad   = {}
+    pending_faction = {}
+end
+
+-- ============================================================
+-- PEER: RENDER
+-- ============================================================
+
 function render_pda_spots()
     if IIsHost() or not db.actor then return end
 
@@ -183,25 +528,26 @@ function render_pda_spots()
     local my_comm      = get_actor_true_community()
     local can_friends  = pda_sec == "device_pda_2" or pda_sec == "device_pda_3"
     local can_neutrals = pda_sec == "device_pda_3"
+    local mgr          = SteamGameManager()
 
-    for srv_id, info in pairs(client_tracked_spots) do
+    for squad_srv, info in pairs(faction_tracked) do
         local target_spot = "none"
-        local loc_id      = GameManager:GetLocalIDByServerID(srv_id)
+        local loc_id = mgr:MirrorClientId(info.comm_srv or squad_srv)
 
         if has_pda and loc_id and loc_id ~= 65535 then
-            local se_obj = alife_object(loc_id)
-            if se_obj and alife():level_name(game_graph():vertex(se_obj.m_game_vertex_id):level_id()) == my_level then
-                local has_role_spot = false
-                for _, spot_name in ipairs(important_spots) do
-                    if level.map_has_object_spot(loc_id, spot_name) ~= 0 then
-                        has_role_spot = true
+            local se = alife_object(loc_id)
+            if se and alife():level_name(game_graph():vertex(se.m_game_vertex_id):level_id()) == my_level then
+                local has_role = false
+                for spot, _ in pairs(important_spots) do
+                    if level.map_has_object_spot(loc_id, spot) ~= 0 then
+                        has_role = true
                         break
                     end
                 end
-                if not has_role_spot then
+                if not has_role then
                     local is_friend = my_comm == info.fac
                         or game_relations.is_factions_friends(my_comm, info.fac)
-                    local is_enemy  = game_relations.is_factions_enemies(my_comm, info.fac)
+                    local is_enemy = game_relations.is_factions_enemies(my_comm, info.fac)
                     if (is_friend and can_friends)
                         or (not is_friend and not is_enemy and can_neutrals) then
                         target_spot = faction_spots[info.fac] or "warfare_stalker_spot"
@@ -218,34 +564,87 @@ function render_pda_spots()
             if target_spot ~= "none" and loc_id then
                 level.map_add_object_spot(loc_id, target_spot, game.translate_string(info.fac))
                 info.last_loc_id = loc_id
+                log("[xrRazom][PDA] render: placed squad=" .. tostring(squad_srv) .. " loc=" .. tostring(loc_id) .. " spot=" .. tostring(target_spot))
+            elseif info.spot ~= "none" then
+                log("[xrRazom][PDA] render: removed squad=" .. tostring(squad_srv) .. " spot=" .. tostring(info.spot))
             end
             info.spot = target_spot
         end
     end
 end
 
-function on_client_object_death(obj)
-    if IIsHost() or not obj then return end
-    local id   = obj:id()
-    local info = client_tracked_spots[id]
-    if info and info.spot ~= "none" then
-        level.map_remove_object_spot(id, info.spot)
-        client_tracked_spots[id] = nil
-    end
+-- Coalesces multiple render requests within one frame to a single 0-delay event.
+local _render_pending = false
+function _G.xrr_pda_render_request()
+    if IIsHost() or _render_pending then return end
+    _render_pending = true
+    CreateTimeEvent(0, "xrr_pda_render", 0, function()
+        _render_pending = false
+        render_pda_spots()
+        return true
+    end)
 end
 
-function cleanup_stale_spots()
-    if IIsHost() then return end
-    local tg        = time_global()
-    local TTL_LIMIT = 60000
-    for srv_id, info in pairs(client_tracked_spots) do
-        if info.last_seen and (tg - info.last_seen) > TTL_LIMIT then
-            if info.last_loc_id and info.spot ~= "none" then
-                level.map_remove_object_spot(info.last_loc_id, info.spot)
-            end
-            client_tracked_spots[srv_id] = nil
-            printf("[xrRazom][PDA] Expired ghost squad srv_id=%s", srv_id)
+-- Periodic retry tick: drains pending_role / pending_faction and re-renders.
+function _G.xrr_pda_retry_tick()
+    if IIsHost() then retry_active = false; return true end
+    local now = time_global()
+    local mgr = SteamGameManager()
+
+    local i = 1
+    while i <= #pending_role do
+        local e = pending_role[i]
+        local loc_id = mgr:MirrorClientId(e[1])
+        if loc_id and loc_id ~= 65535 then
+            apply_role_add(e[1], e[2])
+            table.remove(pending_role, i)
+        elseif now > e[3] then
+            log("[xrRazom][PDA] gave up on role " .. tostring(e[1]) .. ":" .. e[2])
+            table.remove(pending_role, i)
+        else
+            i = i + 1
         end
+    end
+
+    i = 1
+    while i <= #pending_faction do
+        local e = pending_faction[i]
+        local loc_id = mgr:MirrorClientId(e[2] or e[1])
+        if loc_id and loc_id ~= 65535 then
+            -- Faction entry was already stored on first apply; just clear the
+            -- pending marker so subsequent renders won't refuse the resolve.
+            table.remove(pending_faction, i)
+        elseif now > e[3] then
+            log("[xrRazom][PDA] gave up on faction squad_srv=" .. tostring(e[1]))
+            table.remove(pending_faction, i)
+        else
+            i = i + 1
+        end
+    end
+
+    _G.xrr_pda_render_request()
+
+    if next(pending_role) or next(pending_faction) then
+        CreateTimeEvent(0, "xrr_pda_retry", 1.0, _G.xrr_pda_retry_tick)
+    else
+        retry_active = false
+    end
+    return true
+end
+
+-- ============================================================
+-- PEER: PDA EQUIP / UNEQUIP
+-- ============================================================
+
+function force_clear_dynamic_spots()
+    if IIsHost() then return end
+    for _, info in pairs(faction_tracked) do
+        if info.last_loc_id and info.spot ~= "none" then
+            for _, fs in pairs(faction_spots) do
+                level.map_remove_object_spot(info.last_loc_id, fs)
+            end
+        end
+        info.spot = "none"
     end
 end
 
@@ -260,18 +659,54 @@ function on_item_to_slot(obj)
     if IIsHost() or not (obj and db.actor) then return end
     if string.find(obj:section(), "device_pda") then
         force_clear_dynamic_spots()
-        CreateTimeEvent(0, "pda_refresh_delay", 0.1, function()
+        CreateTimeEvent(0, "xrr_pda_refresh", 0.1, function()
             render_pda_spots()
             return true
         end)
     end
 end
 
--- ---- CALLBACKS ----
+-- ============================================================
+-- PEER: NPC DEATH
+-- ============================================================
+
+-- Translates the local mirror id back to the host server id, then sweeps both
+-- role markers and faction entries that reference it. Death of a squad
+-- commander also triggers a render pass so the leftover spot vanishes
+-- immediately rather than waiting for FACTION_REMOVE round-trip.
+function on_client_object_death(victim)
+    if IIsHost() or not victim then return end
+    local client_id = victim:id()
+    local host_id = SteamGameManager():MirrorHostId(client_id)
+    if not host_id or host_id == 0 then return end
+
+    local entry = role_tracked[host_id]
+    if entry then
+        for spot in pairs(entry) do
+            if level.map_has_object_spot(client_id, spot) ~= 0 then
+                level.map_remove_object_spot(client_id, spot)
+            end
+        end
+        role_tracked[host_id] = nil
+    end
+
+    local squad_srv = comm_to_squad[host_id]
+    if squad_srv then
+        apply_faction_remove(squad_srv)
+    end
+end
+
+-- ============================================================
+-- LIFECYCLE
+-- ============================================================
 
 function on_game_start()
-    -- [HOOK 3] Uncomment with xrr_pda_sync re-enable.
-    -- RegisterScriptCallback("npc_on_death_callback", on_client_object_death)
-    -- RegisterScriptCallback("actor_item_to_slot",    on_item_to_slot)
-    -- RegisterScriptCallback("actor_item_to_ruck",    on_item_to_ruck)
+    if IIsHost() then
+        host_install()
+        RegisterScriptCallback("npc_on_death_callback", host_on_npc_death)
+    elseif IIsClient() then
+        RegisterScriptCallback("npc_on_death_callback", on_client_object_death)
+        RegisterScriptCallback("actor_item_to_slot",    on_item_to_slot)
+        RegisterScriptCallback("actor_item_to_ruck",    on_item_to_ruck)
+    end
 end

@@ -229,6 +229,84 @@ void XrrNetManager::request_entity_despawn(u16 se_id)
         m_rpc.send_reliable(m_client.connection(), XrrMsgType::DESPAWN_REQUEST, w.buf);
 }
 
+// ── MAP_SPOT_DELTA (host → peers) ────────────────────────────────────────────
+
+// Action codes — kept in sync with handle_map_spot_delta in xrr_net_rpc.cpp.
+namespace {
+    constexpr u8 ACT_ROLE_ADD       = 0x01;
+    constexpr u8 ACT_ROLE_REMOVE    = 0x02;
+    constexpr u8 ACT_FACTION_ADD     = 0x03;
+    constexpr u8 ACT_FACTION_REMOVE  = 0x04;
+    constexpr u8 ACT_STERRAIN_ADD    = 0x05;
+    constexpr u8 ACT_STERRAIN_REMOVE = 0x06;
+}
+
+void XrrNetManager::send_map_spot_role_add(u32 server_id, pcstr spot_type)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    Msg("[xrRazom][PDA] send ROLE_ADD srv=%u spot=%s", server_id, spot_type ? spot_type : "");
+    XrrWriter w;
+    w.w_u8(ACT_ROLE_ADD);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void XrrNetManager::send_map_spot_role_remove(u32 server_id, pcstr spot_type)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    Msg("[xrRazom][PDA] send ROLE_REMOVE srv=%u spot=%s", server_id, spot_type ? spot_type : "");
+    XrrWriter w;
+    w.w_u8(ACT_ROLE_REMOVE);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void XrrNetManager::send_map_spot_faction_add(u32 squad_srv, u32 commander_srv, u8 faction_id)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    Msg("[xrRazom][PDA] send FACTION_ADD squad=%u comm=%u fac=%u", squad_srv, commander_srv, faction_id);
+    XrrWriter w;
+    w.w_u8(ACT_FACTION_ADD);
+    w.w_u32(squad_srv);
+    w.w_u32(commander_srv);
+    w.w_u8(faction_id);
+    send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void XrrNetManager::send_map_spot_faction_remove(u32 squad_srv)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    Msg("[xrRazom][PDA] send FACTION_REMOVE squad=%u", squad_srv);
+    XrrWriter w;
+    w.w_u8(ACT_FACTION_REMOVE);
+    w.w_u32(squad_srv);
+    send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void XrrNetManager::send_map_spot_sterrain_add(u32 server_id, pcstr spot_type)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    Msg("[xrRazom][PDA] send STERRAIN_ADD srv=%u spot=%s", server_id, spot_type ? spot_type : "");
+    XrrWriter w;
+    w.w_u8(ACT_STERRAIN_ADD);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void XrrNetManager::send_map_spot_sterrain_remove(u32 server_id, pcstr spot_type)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    Msg("[xrRazom][PDA] send STERRAIN_REMOVE srv=%u spot=%s", server_id, spot_type ? spot_type : "");
+    XrrWriter w;
+    w.w_u8(ACT_STERRAIN_REMOVE);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
 // ── Engine-bridge: item drop/pickup ──────────────────────────────────────────
 
 void xrr_on_actor_item_drop(CInventoryItem* item)

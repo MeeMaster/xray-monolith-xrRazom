@@ -180,6 +180,12 @@ void XrrNetManager::script_register(lua_State* L)
             .def("ReleasePeerProxy",         &lua_release_peer_proxy)
             .def("SendPlayerSyncFull",       &lua_send_player_sync_full)
             .def("SendPlayerEquipped",       &lua_send_player_equipped)
+            .def("SendMapSpotRoleAdd",       &XrrNetManager::send_map_spot_role_add)
+            .def("SendMapSpotRoleRemove",    &XrrNetManager::send_map_spot_role_remove)
+            .def("SendMapSpotFactionAdd",    &XrrNetManager::send_map_spot_faction_add)
+            .def("SendMapSpotFactionRemove", &XrrNetManager::send_map_spot_faction_remove)
+            .def("SendMapSpotSterrainAdd",   &XrrNetManager::send_map_spot_sterrain_add)
+            .def("SendMapSpotSterrainRemove",&XrrNetManager::send_map_spot_sterrain_remove)
             .def("EndSession",               &XrrNetManager::end_session),
 
         def("SteamGameManager", &lua_SteamGameManager),

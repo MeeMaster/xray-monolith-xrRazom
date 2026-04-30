@@ -235,7 +235,53 @@ function OnJoinTask(task_id, giver_id, stage)
 end
 
 function OnJoinMapSpot(spot_type, server_id)
-    -- Sprint C: xrr_pda_sync.apply_spot(spot_type, server_id)
+    if not xrr_pda_sync then return end
+    -- Dispatch by spot family: direct-id spots (warfare circles, primary_object,
+    -- any other story-object spots) use the host's server id directly; role
+    -- markers translate via MirrorClientId. Membership owned by xrr_pda_sync.
+    if xrr_pda_sync.is_direct_id_spot(spot_type) then
+        xrr_pda_sync.apply_sterrain_add(server_id, spot_type)
+    else
+        xrr_pda_sync.apply_role_add(server_id, spot_type)
+    end
+end
+
+-- Fired once at the start of a JOIN_FACTION_SPOTS bulk so the peer can drop
+-- any leftover faction state from a previous level before re-applying.
+function OnJoinFactionSpotsBegin()
+    if xrr_pda_sync then xrr_pda_sync.reset_faction_state() end
+end
+
+function OnJoinFactionSpot(squad_srv, comm_srv, fac_id)
+    if xrr_pda_sync then
+        xrr_pda_sync.apply_faction_add(squad_srv, comm_srv, fac_id)
+    end
+end
+
+function OnMapSpotRoleAdd(server_id, spot_type)
+    if xrr_pda_sync then xrr_pda_sync.apply_role_add(server_id, spot_type) end
+end
+
+function OnMapSpotRoleRemove(server_id, spot_type)
+    if xrr_pda_sync then xrr_pda_sync.apply_role_remove(server_id, spot_type) end
+end
+
+function OnMapSpotFactionAdd(squad_srv, comm_srv, fac_id)
+    if xrr_pda_sync then
+        xrr_pda_sync.apply_faction_add(squad_srv, comm_srv, fac_id)
+    end
+end
+
+function OnMapSpotFactionRemove(squad_srv)
+    if xrr_pda_sync then xrr_pda_sync.apply_faction_remove(squad_srv) end
+end
+
+function OnMapSpotSterrainAdd(server_id, spot_type)
+    if xrr_pda_sync then xrr_pda_sync.apply_sterrain_add(server_id, spot_type) end
+end
+
+function OnMapSpotSterrainRemove(server_id, spot_type)
+    if xrr_pda_sync then xrr_pda_sync.apply_sterrain_remove(server_id, spot_type) end
 end
 
 function OnJoinEconomy(diff_game, diff_eco)
@@ -388,6 +434,14 @@ _G.OnPlayerInteracted       = OnPlayerInteracted
 _G.OnPlaySound              = OnPlaySound
 _G.OnJoinTask               = OnJoinTask
 _G.OnJoinMapSpot            = OnJoinMapSpot
+_G.OnJoinFactionSpotsBegin  = OnJoinFactionSpotsBegin
+_G.OnJoinFactionSpot        = OnJoinFactionSpot
+_G.OnMapSpotRoleAdd         = OnMapSpotRoleAdd
+_G.OnMapSpotRoleRemove      = OnMapSpotRoleRemove
+_G.OnMapSpotFactionAdd      = OnMapSpotFactionAdd
+_G.OnMapSpotFactionRemove   = OnMapSpotFactionRemove
+_G.OnMapSpotSterrainAdd     = OnMapSpotSterrainAdd
+_G.OnMapSpotSterrainRemove  = OnMapSpotSterrainRemove
 _G.OnJoinEconomy            = OnJoinEconomy
 _G.OnJoinEntity             = OnJoinEntity
 _G.OnAlifeOnlineBulk         = OnAlifeOnlineBulk

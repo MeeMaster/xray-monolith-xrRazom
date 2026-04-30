@@ -84,16 +84,9 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
     -- [DEFERRED Phase 5.6] Ongoing tasks (axr_task_manager.ongoing_tasks) —
     -- replace with typed ONGOING_TASK_SYNC message once C++ writer is added.
 
-    -- Map spots — deferred one frame; unique key per peer avoids timer collision.
-    local spots_key = "Sync_Spots_" .. tostring(player_netid)
-    CreateTimeEvent(0, spots_key, 1, function()
-        if xrr_pda_sync then
-            log("[xrRazom][Server] Syncing map spots to " .. tostring(player_netid))
-            xrr_pda_sync.sync_map_spots(player_netid)
-            xrr_pda_sync.sync_story_npc_markers(player_netid)
-        end
-        return true
-    end)
+    -- Map spots are now shipped by the C++ XrrJoinSync::role_markers /
+    -- faction_spots writers from sync_join_all; mid-session deltas go through
+    -- MAP_SPOT_DELTA. No Lua-level join trigger is needed.
 
     -- Stash/backpack sync — active but a no-op until xrr_patch_items is loaded.
     -- treasure_manager.sync_all_stashes is injected by xrr_patch_items.script; the guard
