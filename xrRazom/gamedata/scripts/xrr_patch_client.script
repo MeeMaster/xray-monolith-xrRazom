@@ -23,6 +23,12 @@ function apply()
     end
 
     if alife() then
+        -- Save the original luabind-bound create before override so
+        -- xrr_create_shadow_npc can bypass the block for sync'd story NPCs
+        -- that need a peer-side anchor (off-level respawn-driven NPCs that
+        -- can never spawn naturally on peer because smart-terrain respawns
+        -- are NOPed below).
+        _G.xrr_alife_create_orig = alife().create
         alife().register = function() callstack() log("!XRR: alife():register blocked on client") end
         alife().create   = function(self, ...)
             callstack()

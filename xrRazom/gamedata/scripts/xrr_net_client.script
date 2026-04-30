@@ -68,11 +68,29 @@ function OnEntitySpawned(se_obj)
     SendScriptCallback("onmp_entity_spawned", se_obj)
 end
 
-function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, task_stage)
-    local tm  = task_manager.get_task_manager()
+function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, task_stage,
+                     shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
+    local tm = task_manager.get_task_manager()
+    -- task_mid carries host's current_target. Resolve to a valid local anchor
+    -- the same way OnJoinTask does — prefer host's id if peer has it, else
+    -- shadow-spawn from the section/position the host shipped along.
+    local anchor_id = nil
+    if task_mid and task_mid > 0 then
+        if alife_object(task_mid) then
+            anchor_id = task_mid
+        elseif shadow_section and shadow_section ~= "" then
+            anchor_id = xrr_create_shadow_npc(shadow_section, shadow_x, shadow_y, shadow_z,
+                                              shadow_lvid, shadow_gvid)
+        end
+    end
+    if anchor_id then
+        _G.xrr_synced_task_targets = _G.xrr_synced_task_targets or {}
+        _G.xrr_synced_task_targets[task_id] = anchor_id
+    end
+
     local tsk = tm and tm.task_info[task_id]
     if tsk then
-        tsk.current_target  = task_mid
+        tsk.current_target  = anchor_id or task_mid
         tsk.stage           = task_stage
         tsk.task_giver_id   = task_giver
         if task_state == task.completed then
@@ -80,8 +98,8 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
         elseif task_state == task.fail then
             tsk.forced_status = "fail"
         end
-        if tsk.t then
-            tsk.t:change_map_location(tsk.spot, task_mid)
+        if tsk.t and anchor_id then
+            tsk.t:change_map_location(tsk.spot, anchor_id)
         end
     elseif tm then
         -- give_task_client is defined by xrr_patch_quests (not yet promoted).
@@ -207,7 +225,45 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z)
     log("[xrRazom] OnLoadLevel | target=%s", level_name)
     -- Re-close the first-update gate so the new level's actor_binder waits for
     -- the host's Phase A bulk before running fill_primary_objects.
+    -- XRR-TODO(level-transition-sync): host does not re-run sync_join_all on
+    -- LOAD_LEVEL, so no JOIN_PRE_COMPLETE follows. The gate sits closed for the
+    -- full 5 s timeout before opening, and fill_primary_objects then runs against
+    -- whatever info-portion state happens to exist. When tackling level
+    -- transitions, either trigger a Phase-A re-run on the host after the peer's
+    -- post-transition CLIENT_READY, or reset the timeout window to a shorter
+    -- value for transitions vs initial join. Search: XRR-TODO(level-transition-sync)
     _G.XrrJoinSyncReady = false
+    -- Release shadow NPCs on the level we're entering — host's mirror system
+    -- will deliver the real entity. Leaving the shadow would auto-online next
+    -- to the mirror and we'd have two visible NPCs at the same position. The
+    -- xrr_synced_task_targets entry is dropped too so the wrap falls through
+    -- to the orig functor, which (after the mirror lands and registers its
+    -- story_id) will resolve to the mirror's local id on the next check_task tick.
+    if _G.xrr_shadow_dedup then
+        local sim = alife()
+        local gg  = game_graph()
+        for key, shadow_id in pairs(_G.xrr_shadow_dedup) do
+            local se = alife_object(shadow_id)
+            if se then
+                local lvl = sim:level_name(gg:vertex(se.m_game_vertex_id):level_id())
+                if lvl == level_name then
+                    alife_release_client_id(shadow_id, "xrr_shadow_on_level_enter")
+                    _G.xrr_shadow_dedup[key] = nil
+                    log("[xrRazom][shadow] released id=" .. tostring(shadow_id)
+                        .. " on level=" .. tostring(level_name))
+                end
+            else
+                _G.xrr_shadow_dedup[key] = nil  -- stale entry
+            end
+        end
+        if _G.xrr_synced_task_targets then
+            for tid, anchor in pairs(_G.xrr_synced_task_targets) do
+                if not alife_object(anchor) then
+                    _G.xrr_synced_task_targets[tid] = nil
+                end
+            end
+        end
+    end
     -- C++ mirror_map cleared in the LOAD_LEVEL RPC handler (xrr_net_rpc.cpp)
     JoinTargetLevel = level_name
     JoinTargetLvid  = lvid
@@ -230,11 +286,82 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z)
 end
 
 -- Stubs for JOIN_* callbacks (Sprint C implements these; stubs prevent log noise).
-function OnJoinTask(task_id, giver_id, stage)
+-- Creates a peer-local "shadow" alife object so a synced task target can
+-- anchor a map spot. Used when the target NPC isn't (and never will be) in
+-- peer's alife — typically a respawn-driven story NPC like Mangun whose
+-- bar_visitors smart terrain stays inert on peer (xrr_patch_client NOPs
+-- smart-terrain respawn). Bypasses the alife():create Lua block via the
+-- original method saved in xrr_patch_client.apply.
+-- Keyed by section+pos to dedupe rejoins so we don't accumulate shadows.
+function xrr_create_shadow_npc(section, x, y, z, lvid, gvid)
+    if not section or section == "" then return nil end
+    if not _G.xrr_alife_create_orig then
+        log("[xrRazom][shadow] no _orig_alife_create — patch_client not applied?")
+        return nil
+    end
+    _G.xrr_shadow_dedup = _G.xrr_shadow_dedup or {}
+    local key = section .. "@" .. tostring(math.floor(x or 0)) .. ","
+                .. tostring(math.floor(y or 0)) .. "," .. tostring(math.floor(z or 0))
+    local existing = _G.xrr_shadow_dedup[key]
+    if existing and alife_object(existing) then
+        return existing
+    end
+    local pos = vector():set(x or 0, y or 0, z or 0)
+    local ok, se = pcall(_G.xrr_alife_create_orig, alife(), section, pos, lvid or 0, gvid or 0)
+    if not ok or not se then
+        log("[xrRazom][shadow] create failed section=" .. tostring(section)
+            .. " err=" .. tostring(se))
+        return nil
+    end
+    _G.xrr_shadow_dedup[key] = se.id
+    log("[xrRazom][shadow] created section=" .. tostring(section)
+        .. " id=" .. tostring(se.id) .. " lvid=" .. tostring(lvid)
+        .. " gvid=" .. tostring(gvid)
+        .. " pos=" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z))
+    return se.id
+end
+
+function OnJoinTask(task_id, giver_id, stage, target_id,
+                   shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
     local tm = task_manager.get_task_manager()
     if not tm then return end
+
+    -- Resolve the marker anchor id. Prefer host's target if peer's alife has
+    -- something there; otherwise create a shadow from the section/position
+    -- the host shipped along with the task.
+    local anchor_id = nil
+    if target_id and target_id > 0 then
+        if alife_object(target_id) then
+            anchor_id = target_id
+        elseif shadow_section and shadow_section ~= "" then
+            anchor_id = xrr_create_shadow_npc(shadow_section, shadow_x, shadow_y, shadow_z,
+                                              shadow_lvid, shadow_gvid)
+        end
+    end
+
+    if anchor_id then
+        _G.xrr_synced_task_targets = _G.xrr_synced_task_targets or {}
+        _G.xrr_synced_task_targets[task_id] = anchor_id
+    end
+
+    if _G.XrrDebugTasks then
+        log("[xrRazom][task] OnJoinTask task=" .. tostring(task_id)
+            .. " giver=" .. tostring(giver_id) .. " stage=" .. tostring(stage)
+            .. " host_target=" .. tostring(target_id)
+            .. " anchor=" .. tostring(anchor_id)
+            .. " section=" .. tostring(shadow_section))
+    end
+
     if tm.task_info[task_id] then return end  -- already tracked
     tm:give_task(task_id, giver_id < 65535 and giver_id or nil)
+    if _G.XrrDebugTasks then
+        local tsk = tm.task_info[task_id]
+        if tsk then
+            log("[xrRazom][task] OnJoinTask post-give task=" .. tostring(task_id)
+                .. " current_target=" .. tostring(tsk.current_target)
+                .. " spot=" .. tostring(tsk.spot))
+        end
+    end
 end
 
 function OnJoinMapSpot(spot_type, server_id)

@@ -71,7 +71,7 @@ public:
                        bool exec_on_self, float duration, pcstr sound = nullptr);
     void rpc_interact(u16 obj_id, u8 type, bool state);
     void rpc_drop(u16 obj_id, u16 target_id);
-    void rpc_get_task(pcstr task, u32 giver_id, u16 stage);
+    void rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id);
     void rpc_forced_task_state(pcstr task_id, u8 state);
     void rpc_quest_spawner(u16 se_id);
     void rpc_entity_spawned(u16 se_id, u64 netid = 0);

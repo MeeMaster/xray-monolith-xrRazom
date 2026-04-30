@@ -3,6 +3,7 @@
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+#include "../sync/xrr_join_sync.h"
 #include "Level.h"
 #include "inventory_item.h"
 #include "PhysicsShellHolder.h"
@@ -107,7 +108,7 @@ void XrrNetManager::rpc_drop(u16 obj_id, u16 target_id)
     send_rpc_all(XrrMsgType::DROP_ITEM, w.buf);
 }
 
-void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage)
+void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id)
 {
     XrrWriter w;
     w.w_u64(get_my_snetid());
@@ -115,6 +116,8 @@ void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage)
     w.w_u32(giver_id);
     w.w_u16(stage);
     w.w_u8(0);  // state=0 means "in progress / newly acquired"
+    w.w_u32(target_id);  // host's current_target; 0 = no target
+    XrrJoinSync::write_task_shadow_meta(w, target_id);
     send_rpc_all(XrrMsgType::TASK_UPDATE, w.buf);
 }
 

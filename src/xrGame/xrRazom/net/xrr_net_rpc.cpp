@@ -112,19 +112,32 @@ static void handle_entity_spawned(lua_State* L, XrrReader& rd)
 
 static void handle_task_update(lua_State* L, XrrReader& rd)
 {
-    u64        netid    = rd.r_u64();
-    XrrStrView task_id  = rd.r_str();
-    u32        giver_id = rd.r_u32();
-    u16        stage    = rd.r_u16();
-    u8         state    = rd.r_u8();
+    u64        netid       = rd.r_u64();
+    XrrStrView task_id     = rd.r_str();
+    u32        giver_id    = rd.r_u32();
+    u16        stage       = rd.r_u16();
+    u8         state       = rd.r_u8();
+    u32        target_id   = rd.r_u32();  // host's current_target; 0 = no target
+    XrrStrView shadow_sec  = rd.r_str();   // shadow-spawn metadata (see rpc_get_task)
+    float      shadow_x    = rd.r_f32();
+    float      shadow_y    = rd.r_f32();
+    float      shadow_z    = rd.r_f32();
+    u32        shadow_lvid = rd.r_u32();
+    u16        shadow_gvid = rd.r_u16();
 
     lua_pushnumber(L, static_cast<lua_Number>(netid));
     lua_pushlstring(L, task_id.ptr, task_id.len);
     lua_pushnumber(L, giver_id);
-    lua_pushnumber(L, 0);   // task_mid (STogether artifact, unused)
+    lua_pushnumber(L, target_id);  // formerly task_mid (STogether artifact, hard-zeroed)
     lua_pushnumber(L, state);
     lua_pushnumber(L, stage);
-    xrr_lua_call_safe(L, "OnPlayerTask", 6);
+    lua_pushlstring(L, shadow_sec.ptr, shadow_sec.len);
+    lua_pushnumber(L, shadow_x);
+    lua_pushnumber(L, shadow_y);
+    lua_pushnumber(L, shadow_z);
+    lua_pushnumber(L, shadow_lvid);
+    lua_pushnumber(L, shadow_gvid);
+    xrr_lua_call_safe(L, "OnPlayerTask", 12);
 }
 
 static void handle_forced_task(lua_State* L, XrrReader& rd)
