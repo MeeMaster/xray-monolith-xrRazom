@@ -327,18 +327,14 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         u32 comm_srv  = rd.r_u32();
         u8  fac_id    = rd.r_u8();
         Msg("[xrRazom][PDA] MAP_SPOT_DELTA FACTION_ADD squad=%u comm=%u fac=%u", squad_srv, comm_srv, fac_id);
-        lua_pushnumber(L, squad_srv);
-        lua_pushnumber(L, comm_srv);
-        lua_pushnumber(L, fac_id);
-        xrr_lua_call_safe(L, "OnMapSpotFactionAdd", 3);
+        XrrPdaSync::recv_delta_faction_add(squad_srv, comm_srv, fac_id);
         break;
     }
     case MAP_SPOT_FACTION_REMOVE:
     {
         u32 squad_srv = rd.r_u32();
         Msg("[xrRazom][PDA] MAP_SPOT_DELTA FACTION_REMOVE squad=%u", squad_srv);
-        lua_pushnumber(L, squad_srv);
-        xrr_lua_call_safe(L, "OnMapSpotFactionRemove", 1);
+        XrrPdaSync::recv_delta_faction_remove(squad_srv);
         break;
     }
     case MAP_SPOT_STERRAIN_ADD:

@@ -361,62 +361,11 @@ void role_markers(HSteamNetConnection conn, u64 netid, lua_State* L)
 
 // ── Faction-squad spots (warfare friendly squads on host's level) ────────────
 
-// Pulls from Lua xrr_pda_sync.collect_faction_spots() → array of
-// {squad_srv_id, commander_srv_id, faction_id}.
-void faction_spots(HSteamNetConnection conn, u64 netid, lua_State* L)
+// Delegates to C++ XrrPdaSync — collector + dedup state moved to
+// src/xrGame/xrRazom/sync/xrr_pda_sync.cpp emit_faction_join_bulk.
+void faction_spots(HSteamNetConnection conn, u64 netid, lua_State* /*L*/)
 {
-    Msg("[xrRazom][PDA] SyncJoinFactionSpots: enter peer=%llu", netid);
-    lua_getglobal(L, "xrr_pda_sync");
-    if (!lua_istable(L, -1))
-    { Msg("[xrRazom][PDA] SyncJoinFactionSpots: xrr_pda_sync global not a table"); lua_pop(L, 1); return; }
-
-    lua_getfield(L, -1, "collect_faction_spots");
-    if (!lua_isfunction(L, -1))
-    { Msg("[xrRazom][PDA] SyncJoinFactionSpots: collect_faction_spots not a function"); lua_pop(L, 2); return; }
-    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinFactionSpots: collect_faction_spots()"))
-    { Msg("[xrRazom][PDA] SyncJoinFactionSpots: pcall failed"); lua_pop(L, 1); return; }
-    if (!lua_istable(L, -1))
-    { Msg("[xrRazom][PDA] SyncJoinFactionSpots: collector returned non-table"); lua_pop(L, 2); return; }
-    // stack: module, list
-
-    XrrWriter w;
-    const size_t count_offset = w.buf.size();
-    w.w_u16(0);
-
-    u16 count = 0;
-    const int n = static_cast<int>(lua_objlen(L, -1));
-    for (int i = 1; i <= n; ++i)
-    {
-        lua_rawgeti(L, -1, i);
-        if (lua_istable(L, -1))
-        {
-            lua_rawgeti(L, -1, 1);
-            const u32 squad_srv = lua_isnumber(L, -1) ? static_cast<u32>(lua_tointeger(L, -1)) : 0u;
-            lua_rawgeti(L, -2, 2);
-            const u32 comm_srv  = lua_isnumber(L, -1) ? static_cast<u32>(lua_tointeger(L, -1)) : 0u;
-            lua_rawgeti(L, -3, 3);
-            const u8  fac_id    = lua_isnumber(L, -1) ? static_cast<u8>(lua_tointeger(L, -1))  : u8(1);
-            lua_pop(L, 3);
-
-            if (squad_srv != 0)
-            {
-                w.w_u32(squad_srv);
-                w.w_u32(comm_srv);
-                w.w_u8(fac_id);
-                ++count;
-            }
-        }
-        lua_pop(L, 1);
-    }
-
-    lua_pop(L, 2);  // list, module
-
-    if (count == 0)
-    { Msg("[xrRazom][PDA] SyncJoinFactionSpots: 0 squads (no friendlies on host level) → peer %llu", netid); return; }
-
-    pstor_patch_u16(w.buf, count_offset, count);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_FACTION_SPOTS, w.buf);
-    Msg("[xrRazom][PDA] SyncJoinFactionSpots: %u squads → peer %llu", count, netid);
+    XrrPdaSync::emit_faction_join_bulk(conn, netid);
 }
 
 // ── Stash spots ──────────────────────────────────────────────────────────────

@@ -9,17 +9,25 @@
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
-#include "xrServer_Objects_ALife_Monsters.h"  // CSE_ALifeHumanStalker / CSE_ALifeTraderAbstract
+#include "alife_graph_registry.h"             // game_graph
+#include "ai_object_location.h"               // CGameObject::ai_location()
+#include "xrServer_Objects_ALife_Monsters.h"  // CSE_ALifeHumanStalker / CSE_ALifeTraderAbstract / CSE_ALifeOnlineOfflineGroup
+#include "Actor.h"
+#include "Inventory.h"
+#include "inventory_item.h"
+#include "character_info.h"
+#include "specific_character.h"               // CHARACTER_COMMUNITY
+#include "relation_registry.h"                // RELATION_REGISTRY
+#include "xrr_pstor_serialize.h"              // pstor_patch_u16
+#include "../net/xrr_net_rpc.h"               // XrrRpcDispatcher
 #include <cstring>
 #include <unordered_map>
 #include <unordered_set>
 #include <string>
 
-// Per-family port lands incrementally on top of the skeleton:
-//   * sterrain (circle_* / primary_object / fast_travel) — this commit.
-//   * role markers, faction spots, render decision, stash family — follow-up
-//     commits. Until then the live behaviour for those families still runs
-//     through xrRazom/gamedata/scripts/xrr_pda_sync.script.
+// Sterrain, role markers, and faction spots are fully ported to C++.
+// Stash family remains in xrRazom/gamedata/scripts/xrr_pda_sync.script
+// (depends on xrr_resolve_task_anchor shadow-spawn chain).
 
 namespace XrrPdaSync
 {
@@ -63,17 +71,6 @@ namespace
     // the Lua-seam wrappers ourselves. The hooks short-circuit so we don't
     // re-broadcast the placement back to the wire.
     thread_local bool tl_in_remote_apply = false;
-
-    // Cap diagnostic logs so the Lua module's existing broadcasts (which still
-    // own the live behaviour) don't drown the log while we observe the seam.
-    int s_diag_logs_remaining = 20;
-
-    bool diag_take()
-    {
-        if (s_diag_logs_remaining <= 0) return false;
-        --s_diag_logs_remaining;
-        return true;
-    }
 
     // ── Role marker family (mirror-translated NPCs) ─────────────────────────
     constexpr const char* IMPORTANT_SPOTS[] = {
@@ -121,15 +118,112 @@ namespace
         return erased;
     }
 
+    // ── Faction spot family (warfare_<faction>_spot, squad-anchored) ────────
+    //
+    // Index → faction-string AND faction-string → index. Wire format encodes
+    // the faction as a u8 id; render decisions need the string form for
+    // RELATION_REGISTRY lookups.
+    constexpr const char* FACTION_NAMES[] = {
+        "stalker",  // 1
+        "bandit",   // 2
+        "csky",     // 3
+        "army",     // 4
+        "freedom",  // 5
+        "dolg",     // 6
+        "ecolog",   // 7
+        "killer",   // 8
+        "monolith", // 9
+        "greh",     // 10
+        "renegade", // 11
+        "isg",      // 12
+        "zombied",  // 13
+        "monster",  // 14
+    };
+
+    pcstr faction_id_to_name(u8 fac_id)
+    {
+        if (fac_id < 1 || fac_id > sizeof(FACTION_NAMES) / sizeof(FACTION_NAMES[0])) return "stalker";
+        return FACTION_NAMES[fac_id - 1];
+    }
+
+    u8 faction_name_to_id(pcstr name)
+    {
+        if (!name) return 1;
+        for (u8 i = 0; i < sizeof(FACTION_NAMES) / sizeof(FACTION_NAMES[0]); ++i)
+            if (std::strcmp(name, FACTION_NAMES[i]) == 0) return static_cast<u8>(i + 1);
+        return 1;  // default to stalker
+    }
+
+    struct WarfareSpotEntry { const char* spot; const char* fac; };
+    // 13 entries — faction_id 14 (monster) deliberately has no warfare spot.
+    constexpr WarfareSpotEntry WARFARE_SPOTS[] = {
+        { "warfare_stalker_spot",  "stalker"  },
+        { "warfare_bandit_spot",   "bandit"   },
+        { "warfare_csky_spot",     "csky"     },
+        { "warfare_army_spot",     "army"     },
+        { "warfare_freedom_spot",  "freedom"  },
+        { "warfare_duty_spot",     "dolg"     },
+        { "warfare_ecolog_spot",   "ecolog"   },
+        { "warfare_killer_spot",   "killer"   },
+        { "warfare_monolith_spot", "monolith" },
+        { "warfare_renegade_spot", "renegade" },
+        { "warfare_greh_spot",     "greh"     },
+        { "warfare_isg_spot",      "isg"      },
+        { "warfare_zombied_spot",  "zombied"  },
+    };
+
+    pcstr faction_for_spot(pcstr spot)
+    {
+        if (!spot) return nullptr;
+        for (const auto& e : WARFARE_SPOTS)
+            if (std::strcmp(e.spot, spot) == 0) return e.fac;
+        return nullptr;
+    }
+
+    pcstr spot_for_faction(pcstr fac)
+    {
+        if (!fac) return "warfare_stalker_spot";
+        for (const auto& e : WARFARE_SPOTS)
+            if (std::strcmp(e.fac, fac) == 0) return e.spot;
+        return "warfare_stalker_spot";
+    }
+
+    // Host: which squads we've broadcast a faction-add for (idempotent guard).
+    std::unordered_set<u32> s_host_fac_known;
+
+    // Peer: per-squad render state. info.spot holds the currently-placed
+    // warfare spot string (or empty if no spot active). info.last_loc_id
+    // is the local CObject id where the spot was last placed (for clean
+    // remove if the mirror id changes, e.g. cross-level transitions).
+    struct FactionEntry
+    {
+        std::string fac;        // faction string (resolved from fac_id at apply time)
+        u32         comm_srv;   // host's commander srv_id
+        std::string spot;       // current warfare_*_spot, "" = none
+        u16         last_loc_id;  // last local id where spot was placed, u16(-1) if never
+    };
+    std::unordered_map<u32, FactionEntry> s_faction_tracked;
+
+    // Peer: commander srv_id → squad srv_id (death lookup).
+    std::unordered_map<u32, u32> s_comm_to_squad;
+
+    // Peer: throttle render — Lua coalesced via CreateTimeEvent(0); C++ runs
+    // the render at most every RENDER_INTERVAL_MS in update() to avoid
+    // recomputing every faction's relation/level on every game tick.
+    constexpr u32 RENDER_INTERVAL_MS = 500;
+    u32 s_last_render_ms = 0;
+
     // Forward decls — defined further down next to their state.
     void drain_pending_role();
+    void render_faction_spots();
+    void faction_remove_local(u32 squad_srv);
+    bool actor_pda_tier(bool& out_can_friends, bool& out_can_neutrals);
 }
 
 void on_session_start(bool as_host)
 {
     s_session_active        = true;
     s_as_host               = as_host;
-    s_diag_logs_remaining   = 20;
     Msg("[xrRazom][PDA] session start as_host=%d", as_host ? 1 : 0);
 }
 
@@ -143,7 +237,16 @@ void on_session_end()
     s_role_tracked.clear();
     s_pending_role.clear();
     s_last_retry_tick_ms = 0;
+    s_host_fac_known.clear();
+    s_faction_tracked.clear();
+    s_comm_to_squad.clear();
+    s_last_render_ms = 0;
     Msg("[xrRazom][PDA] session end");
+}
+
+bool is_faction_spot(pcstr spot_type)
+{
+    return faction_for_spot(spot_type) != nullptr;
 }
 
 bool is_sterrain_spot(pcstr spot_type)
@@ -162,28 +265,51 @@ bool is_role_spot(pcstr spot_type)
     return false;
 }
 
-// Per-tick update — drains the role-marker retry queue at a fixed cadence so
-// peer entries deferred by a missing mirror keep retrying until the mirror
-// comes online or PENDING_ROLE_TTL_MS elapses. Faction render / faction
-// retry land here in commit 2c.
+namespace
+{
+    // Matches stalker_generic.reset_show_spot hint strings so peer markers
+    // display the same category label as the host ("Trader", not "Loris").
+    pcstr role_spot_hint(pcstr spot_type)
+    {
+        if (!spot_type) return "";
+        if (std::strcmp(spot_type, "ui_pda2_trader_location")    == 0) return "st_ui_pda_legend_trader";
+        if (std::strcmp(spot_type, "ui_pda2_mechanic_location")  == 0) return "st_ui_pda_legend_mechanic";
+        if (std::strcmp(spot_type, "ui_pda2_medic_location")     == 0) return "st_ui_pda_legend_medic";
+        if (std::strcmp(spot_type, "ui_pda2_barman_location")    == 0) return "st_ui_pda_legend_barman";
+        if (std::strcmp(spot_type, "ui_pda2_quest_npc_location") == 0) return "st_ui_pda_legend_vip";
+        if (std::strcmp(spot_type, "ui_pda2_special_location")   == 0) return "st_ui_pda_legend_special";
+        if (std::strcmp(spot_type, "ui_pda2_scout_location")     == 0) return "st_ui_pda_legend_scout";
+        return "";
+    }
+}
+
+// Per-tick update — peer-side: drains the role-marker retry queue at a fixed
+// cadence and runs the faction render (PDA-tier-gated, throttled). Host-side:
+// no-op.
 void update()
 {
     if (s_as_host)         return;
     if (!s_session_active) return;
-    if (s_pending_role.empty()) return;
 
     const u32 now = Device.dwTimeGlobal;
-    if (now - s_last_retry_tick_ms < RETRY_TICK_INTERVAL_MS) return;
-    s_last_retry_tick_ms = now;
-    drain_pending_role();
+
+    if (!s_pending_role.empty() && now - s_last_retry_tick_ms >= RETRY_TICK_INTERVAL_MS)
+    {
+        s_last_retry_tick_ms = now;
+        drain_pending_role();
+    }
+
+    if (!s_faction_tracked.empty() && now - s_last_render_ms >= RENDER_INTERVAL_MS)
+    {
+        s_last_render_ms = now;
+        render_faction_spots();
+    }
 }
 
 void on_lua_spot_added(u16 id, pcstr spot_type, pcstr hint, bool serializable)
 {
     if (tl_in_remote_apply) return;
     if (!s_session_active)  return;
-    (void)hint;
-    (void)serializable;
 
     if (s_as_host && is_sterrain_spot(spot_type))
     {
@@ -205,9 +331,28 @@ void on_lua_spot_added(u16 id, pcstr spot_type, pcstr hint, bool serializable)
         return;
     }
 
-    if (diag_take())
-        Msg("[xrRazom][PDA][seam] add%s id=%u spot=%s",
-            serializable ? "_ser" : "", id, spot_type ? spot_type : "");
+    if (s_as_host)
+    {
+        if (pcstr fac = faction_for_spot(spot_type))
+        {
+            // First broadcast for this squad — resolve commander via the
+            // alife squad and ship FACTION_ADD with squad/commander/fac_id.
+            if (s_host_fac_known.insert(static_cast<u32>(id)).second)
+            {
+                u32 comm_srv = 0;
+                if (ai().get_alife())
+                {
+                    if (CSE_Abstract* se = ai().alife().objects().object(id, true))
+                        if (auto* squad = smart_cast<CSE_ALifeOnlineOfflineGroup*>(se))
+                            if (squad->npc_count() > 0)
+                                comm_srv = static_cast<u32>(squad->commander_id());
+                }
+                if (XrrNetManager* mgr = XrrNetManager::get())
+                    mgr->send_map_spot_faction_add(static_cast<u32>(id), comm_srv, faction_name_to_id(fac));
+            }
+            return;
+        }
+    }
 }
 
 void on_lua_spot_removed(u16 id, pcstr spot_type)
@@ -235,16 +380,21 @@ void on_lua_spot_removed(u16 id, pcstr spot_type)
         return;
     }
 
-    if (diag_take())
-        Msg("[xrRazom][PDA][seam] remove id=%u spot=%s", id, spot_type ? spot_type : "");
+    if (s_as_host && faction_for_spot(spot_type))
+    {
+        if (s_host_fac_known.erase(static_cast<u32>(id)) > 0)
+        {
+            if (XrrNetManager* mgr = XrrNetManager::get())
+                mgr->send_map_spot_faction_remove(static_cast<u32>(id));
+        }
+        return;
+    }
 }
 
 void on_lua_spot_removed_all(u16 id)
 {
     if (tl_in_remote_apply) return;
     if (!s_session_active)  return;
-    if (diag_take())
-        Msg("[xrRazom][PDA][seam] remove_all id=%u", id);
 }
 
 RemoteApplyScope::RemoteApplyScope()  { tl_in_remote_apply = true;  }
@@ -258,6 +408,18 @@ namespace
     void apply_sterrain_add_local(u16 id, pcstr spot_type)
     {
         if (!spot_type || !*spot_type) return;
+        // primary_object placements are owned by peer's pda.fill_primary_objects
+        // (called from xrr_callbacks.OnJoinPreComplete and bind_stalker's first
+        // update). That path resolves story_object_id locally and supplies a
+        // localized hint string. Pre-placing here would make fill_primary_objects
+        // skip its level.map_add_object_spot call (it gates on
+        // level.map_has_object_spot == 0), leaving an unhinted marker.
+        if (std::strcmp(spot_type, "primary_object") == 0) return;
+        // Other sterrain families (circle_* warfare ownership, fast_travel)
+        // bail when peer has no local alife entry for this id — matches
+        // xrr_pda_sync.script:apply_sterrain_add's safety check.
+        if (!ai().get_alife()) return;
+        if (!ai().alife().objects().object(id, true)) return;
         const shared_str spot_ss(spot_type);
         if (Level().MapManager().HasMapLocation(spot_ss, id)) return;
         RemoteApplyScope scope;  // suppress echo via the level_script.cpp seam hooks
@@ -313,33 +475,39 @@ void append_sterrain_to_join_bulk(XrrWriter& w, u16& count)
 
 namespace
 {
-    void apply_role_add_local(u32 srv_id, pcstr spot_type)
+    void apply_role_add_local(u32 srv_id, pcstr spot_type, bool from_drain = false)
     {
         if (!spot_type || !*spot_type) return;
         XrrNetManager* mgr = XrrNetManager::get();
         if (!mgr) return;
 
-        // Already tracked → no-op (re-application is harmless but spammy in logs).
         auto tracked = s_role_tracked.find(srv_id);
-        if (tracked != s_role_tracked.end() && tracked->second.count(spot_type)) return;
+        if (tracked != s_role_tracked.end() && tracked->second.count(spot_type))
+            return;
 
-        const u16 loc_id = mgr->get_local_id_by_server_id(static_cast<u16>(srv_id));
+        const u16 loc_id = mgr->mirrors().client_id(srv_id);
         if (loc_id == u16(-1))
         {
-            // Mirror not yet online — defer for retry tick to drain.
-            s_pending_role.push_back({ srv_id, spot_type, Device.dwTimeGlobal + PENDING_ROLE_TTL_MS });
+            if (!from_drain)
+                s_pending_role.push_back({ srv_id, spot_type, Device.dwTimeGlobal + PENDING_ROLE_TTL_MS });
+            return;
+        }
+
+        // Wait until the CObject is online. stalker_generic.reset_show_spot
+        // runs during net_Spawn scheme setup and calls remove_level_spot which
+        // would erase a marker placed before that point. By deferring until
+        // the CObject exists we place AFTER the scheme-driven removal.
+        if (!Level().Objects.net_Find(loc_id))
+        {
+            if (!from_drain)
+                s_pending_role.push_back({ srv_id, spot_type, Device.dwTimeGlobal + PENDING_ROLE_TTL_MS });
             return;
         }
 
         const shared_str spot_ss(spot_type);
         if (!Level().MapManager().HasMapLocation(spot_ss, loc_id))
         {
-            // Resolve hint from the local alife entry's character_name —
-            // mirrored peer NPCs carry the host's name through the spawn bulk.
-            pcstr hint = "";
-            if (CSE_Abstract* se = ai().alife().objects().object(loc_id, true))
-                if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
-                    hint = trader->m_character_name.c_str();
+            pcstr hint = role_spot_hint(spot_type);
 
             RemoteApplyScope scope;
             CMapLocation* ml = Level().MapManager().AddMapLocation(spot_ss, loc_id);
@@ -358,7 +526,7 @@ namespace
         auto tracked = s_role_tracked.find(srv_id);
         if (tracked == s_role_tracked.end() || !tracked->second.count(spot_type)) return;
 
-        const u16 loc_id = mgr->get_local_id_by_server_id(static_cast<u16>(srv_id));
+        const u16 loc_id = mgr->mirrors().client_id(srv_id);
         if (loc_id != u16(-1))
         {
             const shared_str spot_ss(spot_type);
@@ -384,23 +552,24 @@ namespace
         const u32 now = Device.dwTimeGlobal;
         for (auto it = s_pending_role.begin(); it != s_pending_role.end(); )
         {
-            const u16 loc_id = mgr->get_local_id_by_server_id(static_cast<u16>(it->srv_id));
-            if (loc_id != u16(-1))
-            {
-                const u32 srv_copy = it->srv_id;
-                const std::string spot_copy = it->spot;
-                it = s_pending_role.erase(it);
-                apply_role_add_local(srv_copy, spot_copy.c_str());
-            }
-            else if (now > it->deadline_ms)
+            if (now > it->deadline_ms)
             {
                 Msg("[xrRazom][PDA] gave up on role srv=%u spot=%s", it->srv_id, it->spot.c_str());
                 it = s_pending_role.erase(it);
+                continue;
             }
-            else
+
+            const u16 loc_id = mgr->mirrors().client_id(it->srv_id);
+            if (loc_id == u16(-1) || !Level().Objects.net_Find(loc_id))
             {
                 ++it;
+                continue;
             }
+
+            const u32 srv_copy = it->srv_id;
+            const std::string spot_copy = it->spot;
+            it = s_pending_role.erase(it);
+            apply_role_add_local(srv_copy, spot_copy.c_str(), true);
         }
     }
 }
@@ -423,32 +592,62 @@ void recv_join_role_marker(pcstr spot_type, u32 srv_id)
     apply_role_add_local(srv_id, spot_type);
 }
 
-// Death hook: peer drops role_tracked entries for the dying NPC and removes
-// any leftover map markers from the local PDA (engine cleans up on despawn,
-// but explicit removal avoids stale markers if despawn is delayed).
+// Death hook — runs for both host and peer. Peer drops role_tracked entries
+// and faction-tracked entries for the dying NPC's squad commander; host
+// detects "last-of-squad died" and broadcasts FACTION_REMOVE.
 void on_entity_died(u16 local_id)
 {
-    if (s_as_host)         return;  // host has no role_tracked state
     if (!s_session_active) return;
 
+    if (s_as_host)
+    {
+        // Host: when the last member of a squad dies, broadcast FACTION_REMOVE
+        // so peers can drop the squad's spot. Mirrors xrr_pda_sync.script's
+        // host_on_npc_death which was the npc_on_death_callback hook.
+        if (!ai().get_alife()) return;
+        CSE_Abstract* victim_se = ai().alife().objects().object(local_id, true);
+        auto* monster = smart_cast<CSE_ALifeMonsterAbstract*>(victim_se);
+        if (!monster) return;
+        const u16 group = monster->m_group_id;
+        if (group == u16(-1)) return;
+        CSE_Abstract* group_se = ai().alife().objects().object(group, true);
+        auto* squad = smart_cast<CSE_ALifeOnlineOfflineGroup*>(group_se);
+        if (!squad) return;
+        if (squad->npc_count() <= 1)
+        {
+            if (s_host_fac_known.erase(static_cast<u32>(group)) > 0)
+                if (XrrNetManager* mgr = XrrNetManager::get())
+                    mgr->send_map_spot_faction_remove(static_cast<u32>(group));
+        }
+        return;
+    }
+
+    // Peer: clean role_tracked for the NPC's host srv_id, plus drop any
+    // faction entry whose commander we just killed locally.
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
-    const u16 host_srv = mgr->get_server_id_by_local_id(local_id);
-    if (host_srv == u16(-1)) return;
+    const u32 host_srv = mgr->mirrors().host_id(local_id);
+    if (host_srv == 0) return;
 
-    auto it = s_role_tracked.find(static_cast<u32>(host_srv));
-    if (it == s_role_tracked.end()) return;
-
+    auto rt = s_role_tracked.find(host_srv);
+    if (rt != s_role_tracked.end())
     {
         RemoteApplyScope scope;
-        for (const auto& spot : it->second)
+        for (const auto& spot : rt->second)
         {
             const shared_str spot_ss(spot.c_str());
             if (Level().MapManager().HasMapLocation(spot_ss, local_id))
                 Level().MapManager().RemoveMapLocation(spot_ss, local_id);
         }
+        s_role_tracked.erase(rt);
     }
-    s_role_tracked.erase(it);
+
+    auto cs = s_comm_to_squad.find(host_srv);
+    if (cs != s_comm_to_squad.end())
+    {
+        const u32 squad_srv = cs->second;
+        faction_remove_local(squad_srv);
+    }
 }
 
 // ── Role join-bulk writer (host-side) ────────────────────────────────────────
@@ -502,6 +701,307 @@ void append_role_to_join_bulk(XrrWriter& w, u16& count)
             ++count;
         }
     }
+}
+
+// ── Faction receive + render (peer-side) ─────────────────────────────────────
+
+namespace
+{
+    void faction_remove_local(u32 squad_srv)
+    {
+        auto it = s_faction_tracked.find(squad_srv);
+        if (it == s_faction_tracked.end()) return;
+
+        FactionEntry& info = it->second;
+        if (!info.spot.empty() && info.last_loc_id != u16(-1))
+        {
+            const shared_str spot_ss(info.spot.c_str());
+            if (Level().MapManager().HasMapLocation(spot_ss, info.last_loc_id))
+            {
+                RemoteApplyScope scope;
+                Level().MapManager().RemoveMapLocation(spot_ss, info.last_loc_id);
+            }
+        }
+        if (info.comm_srv != 0)
+            s_comm_to_squad.erase(info.comm_srv);
+        s_faction_tracked.erase(it);
+    }
+
+    // Resolve actor's PDA tier. Returns true if the actor has a PDA equipped;
+    // out_can_friends / out_can_neutrals indicate which warfare-spot subsets
+    // the tier shows (tier 2 = friends only, tier 3 = friends + neutrals).
+    bool actor_pda_tier(bool& out_can_friends, bool& out_can_neutrals)
+    {
+        out_can_friends  = false;
+        out_can_neutrals = false;
+        CActor* actor = Actor();
+        if (!actor) return false;
+        CInventoryItem* pda = actor->inventory().ItemFromSlot(PDA_SLOT);
+        if (!pda) return false;
+        pcstr sec = pda->object().cNameSect().c_str();
+        if (!sec) return false;
+        if (std::strcmp(sec, "device_pda_2") == 0) { out_can_friends = true; }
+        else if (std::strcmp(sec, "device_pda_3") == 0) { out_can_friends = true; out_can_neutrals = true; }
+        return true;
+    }
+
+    // Mirrors game_relations.is_factions_friends/enemies. Thresholds match
+    // the Lua FRIENDS=1000, ENEMIES=-1000 constants in
+    // gamedata/scripts/game_relations.script.
+    constexpr int FACTION_FRIENDS_THRESHOLD = 1000;
+    constexpr int FACTION_ENEMIES_THRESHOLD = -1000;
+
+    // Lua's get_actor_true_community() strips the "actor_" prefix from
+    // db.actor:character_community() to get the faction string used by
+    // squad/relation lookups. Match that here so faction-add filters and
+    // render friend/enemy checks compare apples to apples.
+    pcstr strip_actor_prefix(pcstr comm)
+    {
+        if (!comm) return "stalker";
+        constexpr const char* PREFIX = "actor_";
+        constexpr size_t PLEN = 6;
+        if (std::strncmp(comm, PREFIX, PLEN) == 0 && comm[PLEN] != '\0') return comm + PLEN;
+        return comm;
+    }
+
+    bool factions_friend_of(pcstr a, pcstr b)
+    {
+        if (!a || !b || std::strcmp(a, "none") == 0 || std::strcmp(b, "none") == 0) return false;
+        if (std::strcmp(a, b) == 0) return true;  // same faction always friend
+        CHARACTER_COMMUNITY ca; ca.set(a);
+        CHARACTER_COMMUNITY cb; cb.set(b);
+        return RELATION_REGISTRY().GetCommunityRelation(ca.index(), cb.index()) >= FACTION_FRIENDS_THRESHOLD;
+    }
+
+    bool factions_enemy_of(pcstr a, pcstr b)
+    {
+        if (!a || !b || std::strcmp(a, "none") == 0 || std::strcmp(b, "none") == 0) return false;
+        CHARACTER_COMMUNITY ca; ca.set(a);
+        CHARACTER_COMMUNITY cb; cb.set(b);
+        return RELATION_REGISTRY().GetCommunityRelation(ca.index(), cb.index()) <= FACTION_ENEMIES_THRESHOLD;
+    }
+
+    // True if any role marker (ui_pda2_*_location) is currently placed on
+    // `id` — used by the render to suppress the faction warfare spot when
+    // a role marker already occupies the same squad commander.
+    bool any_role_marker_on(u16 id)
+    {
+        for (const char* spot : IMPORTANT_SPOTS)
+        {
+            const shared_str spot_ss(spot);
+            if (Level().MapManager().HasMapLocation(spot_ss, id)) return true;
+        }
+        return false;
+    }
+
+    void render_faction_spots()
+    {
+        if (s_as_host) return;
+        CActor* actor = Actor();
+        if (!actor) return;
+
+        bool can_friends = false, can_neutrals = false;
+        const bool has_pda = actor_pda_tier(can_friends, can_neutrals);
+        if (!has_pda) return;
+
+        const shared_str my_level   = Level().name();
+        const shared_str my_comm_ss = actor->CharacterInfo().Community().id();
+        pcstr my_comm = strip_actor_prefix(my_comm_ss.size() ? *my_comm_ss : "stalker");
+
+        XrrNetManager* mgr = XrrNetManager::get();
+        if (!mgr || !ai().get_alife()) return;
+
+        for (auto& kv : s_faction_tracked)
+        {
+            const u32 squad_srv = kv.first;
+            FactionEntry& info  = kv.second;
+
+            std::string target_spot;
+            const u32 anchor_srv = info.comm_srv != 0 ? info.comm_srv : squad_srv;
+            const u16 loc_id     = mgr->mirrors().client_id(anchor_srv);
+
+            if (loc_id != u16(-1))
+            {
+                if (CSE_Abstract* se_abs = ai().alife().objects().object(loc_id, true))
+                if (auto* se = smart_cast<CSE_ALifeDynamicObject*>(se_abs))
+                {
+                    const auto level_id = ai().game_graph().vertex(se->m_tGraphID)->level_id();
+                    const shared_str se_level = ai().game_graph().header().level(level_id).name();
+                    if (se_level == my_level && !any_role_marker_on(loc_id))
+                    {
+                        const bool is_friend = factions_friend_of(my_comm, info.fac.c_str());
+                        const bool is_enemy  = factions_enemy_of(my_comm, info.fac.c_str());
+                        if ((is_friend && can_friends) || (!is_friend && !is_enemy && can_neutrals))
+                            target_spot = spot_for_faction(info.fac.c_str());
+                    }
+                }
+            }
+
+            if (target_spot != info.spot)
+            {
+                // Remove old spot from wherever it last lived.
+                const u16 remove_id = (loc_id != u16(-1)) ? loc_id : info.last_loc_id;
+                if (remove_id != u16(-1) && !info.spot.empty())
+                {
+                    const shared_str old_ss(info.spot.c_str());
+                    if (Level().MapManager().HasMapLocation(old_ss, remove_id))
+                    {
+                        RemoteApplyScope scope;
+                        Level().MapManager().RemoveMapLocation(old_ss, remove_id);
+                    }
+                }
+                // Add the new spot if any.
+                if (!target_spot.empty() && loc_id != u16(-1))
+                {
+                    RemoteApplyScope scope;
+                    const shared_str new_ss(target_spot.c_str());
+                    CMapLocation* ml = Level().MapManager().AddMapLocation(new_ss, loc_id);
+                    if (ml)
+                    {
+                        // Hint = raw faction name. The Lua prototype passed
+                        // game.translate_string(fac) here for a localized form;
+                        // CStringTable is available but its include path adds
+                        // build risk for marginal UX gain — defer to a polish
+                        // pass if user-visible localization is desired.
+                        ml->SetHint(info.fac.c_str());
+                    }
+                    info.last_loc_id = loc_id;
+                }
+                info.spot = target_spot;
+            }
+        }
+    }
+
+    void apply_faction_add_local(u32 squad_srv, u32 comm_srv, u8 fac_id)
+    {
+        if (s_faction_tracked.count(squad_srv)) return;  // already tracked
+        FactionEntry e;
+        e.fac         = faction_id_to_name(fac_id);
+        e.comm_srv    = comm_srv;
+        e.spot        = "";
+        e.last_loc_id = u16(-1);
+        s_faction_tracked.emplace(squad_srv, std::move(e));
+        if (comm_srv != 0) s_comm_to_squad[comm_srv] = squad_srv;
+        // Trigger a render on next tick (don't bypass the throttle — the
+        // render is cheap and a 500 ms wait is invisible to the user).
+        s_last_render_ms = 0;
+    }
+}
+
+void recv_delta_faction_add(u32 squad_srv, u32 comm_srv, u8 fac_id)
+{
+    if (s_as_host) return;
+    apply_faction_add_local(squad_srv, comm_srv, fac_id);
+}
+
+void recv_delta_faction_remove(u32 squad_srv)
+{
+    if (s_as_host) return;
+    faction_remove_local(squad_srv);
+}
+
+void recv_join_faction_begin()
+{
+    if (s_as_host) return;
+    // Drop any leftover entries from a previous session/level — host's bulk
+    // is the new authoritative snapshot.
+    RemoteApplyScope scope;
+    for (auto& kv : s_faction_tracked)
+    {
+        FactionEntry& info = kv.second;
+        if (!info.spot.empty() && info.last_loc_id != u16(-1))
+        {
+            const shared_str spot_ss(info.spot.c_str());
+            if (Level().MapManager().HasMapLocation(spot_ss, info.last_loc_id))
+                Level().MapManager().RemoveMapLocation(spot_ss, info.last_loc_id);
+        }
+    }
+    s_faction_tracked.clear();
+    s_comm_to_squad.clear();
+}
+
+void recv_join_faction_spot(u32 squad_srv, u32 comm_srv, u8 fac_id)
+{
+    if (s_as_host) return;
+    apply_faction_add_local(squad_srv, comm_srv, fac_id);
+}
+
+// ── Faction join-bulk writer (host-side) ─────────────────────────────────────
+//
+// Mirrors the Lua collect_faction_spots: walks online squads on the host's
+// level, filters non-monster + not-enemy-of-actor + has members. Wire format
+// matches the existing JOIN_FACTION_SPOTS reader at xrr_rpc_join.cpp.
+void emit_faction_join_bulk(HSteamNetConnection conn, u64 netid)
+{
+    if (!s_as_host) return;
+    if (!ai().get_alife()) return;
+
+    CActor* actor = Actor();
+    if (!actor) return;
+
+    // Resolve host's current level via actor's game vertex.
+    const auto host_lvl_id = ai().game_graph().vertex(actor->ai_location().game_vertex_id())->level_id();
+    const shared_str actor_comm_ss = actor->CharacterInfo().Community().id();
+    pcstr actor_comm = strip_actor_prefix(actor_comm_ss.size() ? *actor_comm_ss : "stalker");
+
+    XrrWriter w;
+    const size_t count_offset = w.buf.size();
+    w.w_u16(0);
+    u16 count = 0;
+
+    const auto& objects = ai().alife().objects().objects();
+    for (const auto& kv : objects)
+    {
+        CSE_ALifeDynamicObject* se = kv.second;
+        if (!se) continue;
+        auto* squad = smart_cast<CSE_ALifeOnlineOfflineGroup*>(se);
+        if (!squad) continue;
+        if (squad->npc_count() == 0) continue;
+
+        // Determine faction by walking the squad's members — pick the first
+        // member's community. (Lua uses the squad's player_id which is set
+        // by simulation_objects after creation; member community is the
+        // C++-visible equivalent.)
+        pcstr fac_name = nullptr;
+        for (const auto& mkv : squad->squad_members())
+        {
+            if (auto* member = smart_cast<CSE_ALifeTraderAbstract*>(mkv.second->base()))
+            {
+                pcstr c = member->CommunityName();
+                if (c && *c) { fac_name = c; break; }
+            }
+        }
+        if (!fac_name) continue;
+
+        // Skip monsters / zombied — the warfare spot family doesn't include them.
+        if (std::strcmp(fac_name, "monster") == 0 || std::strcmp(fac_name, "zombied") == 0) continue;
+
+        // Skip squads on a different level than the host.
+        const auto squad_lvl_id = ai().game_graph().vertex(squad->m_tGraphID)->level_id();
+        if (squad_lvl_id != host_lvl_id) continue;
+
+        // Skip enemies of the host actor.
+        if (factions_enemy_of(actor_comm, fac_name)) continue;
+
+        const u32 comm_srv = static_cast<u32>(squad->commander_id());
+        const u8  fac_id   = faction_name_to_id(fac_name);
+        w.w_u32(static_cast<u32>(squad->ID));
+        w.w_u32(comm_srv);
+        w.w_u8(fac_id);
+        ++count;
+        s_host_fac_known.insert(static_cast<u32>(squad->ID));
+    }
+
+    if (count == 0)
+    {
+        Msg("[xrRazom][PDA] SyncJoinFactionSpots: 0 squads → peer %llu", netid);
+        return;
+    }
+
+    pstor_patch_u16(w.buf, count_offset, count);
+
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_FACTION_SPOTS, w.buf);
+    Msg("[xrRazom][PDA] SyncJoinFactionSpots: %u squads → peer %llu", count, netid);
 }
 
 }  // namespace XrrPdaSync

@@ -210,20 +210,17 @@ static void handle_join_map_spots(lua_State* L, XrrReader& rd)
     }
 }
 
-static void handle_join_faction_spots(lua_State* L, XrrReader& rd)
+static void handle_join_faction_spots(lua_State* /*L*/, XrrReader& rd)
 {
     u16 count = rd.r_u16();
     Msg("[xrRazom][PDA] JOIN_FACTION_SPOTS recv: count=%u", count);
-    xrr_lua_call_safe(L, "OnJoinFactionSpotsBegin", 0);
+    XrrPdaSync::recv_join_faction_begin();
     for (u16 i = 0; i < count; ++i)
     {
         u32 squad_srv = rd.r_u32();
         u32 comm_srv  = rd.r_u32();
         u8  fac_id    = rd.r_u8();
-        lua_pushnumber(L, squad_srv);
-        lua_pushnumber(L, comm_srv);
-        lua_pushnumber(L, fac_id);
-        xrr_lua_call_safe(L, "OnJoinFactionSpot", 3);
+        XrrPdaSync::recv_join_faction_spot(squad_srv, comm_srv, fac_id);
     }
 }
 

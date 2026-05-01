@@ -4,49 +4,18 @@
 
   Based on reverse-engineered architecture of STogether (Werasik2aa / Monokit).
   Rewritten under Ukrainian authorship.
+
+  Stash family is the only PDA spot family still owned by Lua. Role markers
+  (commit 2b), sterrain (commit 2a), and faction warfare spots (commit 2c)
+  have all moved to C++ XrrPdaSync — see src/xrGame/xrRazom/sync/xrr_pda_sync.cpp.
+  Stash needs the xrr_resolve_task_anchor mirror→direct→shadow chain in
+  xrr_net_client.script; once that machinery moves to C++ this whole module
+  retires.
 ]]
 
 -- ============================================================
 -- CONSTANTS
 -- ============================================================
-
-local faction_spots = {
-    ["stalker"]  = "warfare_stalker_spot",
-    ["bandit"]   = "warfare_bandit_spot",
-    ["csky"]     = "warfare_csky_spot",
-    ["army"]     = "warfare_army_spot",
-    ["freedom"]  = "warfare_freedom_spot",
-    ["dolg"]     = "warfare_duty_spot",
-    ["ecolog"]   = "warfare_ecolog_spot",
-    ["killer"]   = "warfare_killer_spot",
-    ["monolith"] = "warfare_monolith_spot",
-    ["renegade"] = "warfare_renegade_spot",
-    ["greh"]     = "warfare_greh_spot",
-    ["isg"]      = "warfare_isg_spot",
-    ["zombied"]  = "warfare_zombied_spot",
-}
-
-local id_to_fac = {
-    [1]  = "stalker",  [2]  = "bandit",   [3]  = "csky",
-    [4]  = "army",     [5]  = "freedom",  [6]  = "dolg",
-    [7]  = "ecolog",   [8]  = "killer",   [9]  = "monolith",
-    [10] = "greh",     [11] = "renegade", [12] = "isg",
-    [13] = "zombied",  [14] = "monster",
-}
-
-local fac_to_id = {}
-for k, v in pairs(id_to_fac) do fac_to_id[v] = k end
-
--- Reverse map: warfare spot string → faction name. Used by the host wrapper to
--- discriminate faction-squad spots from role-marker spots inside the same
--- monkey-patched level.map_add_object_spot call.
-local warfare_spot_to_fac = {}
-for fac, spot in pairs(faction_spots) do warfare_spot_to_fac[spot] = fac end
-
--- Sterrain (direct-id) family is owned by C++ XrrPdaSync now — see
--- src/xrGame/xrRazom/sync/xrr_pda_sync.cpp's STERRAIN_SPOTS table for the
--- canonical list. The previous Lua sterrain_spots table + is_direct_id_spot
--- predicate were retired with that port.
 
 -- Stash family (treasure spots): full mirror→direct→shadow chain. Anchor is
 -- a dynamic alife inventory_box (online when actor near, offline cross-level).
@@ -66,93 +35,26 @@ local treasure_spots = {
     ["ui_pda2_actor_sleep_location"] = true,
 }
 
--- Role marker family is owned by C++ XrrPdaSync now — see IMPORTANT_SPOTS
--- in src/xrGame/xrRazom/sync/xrr_pda_sync.cpp. The Lua list below mirrors
--- it so the faction render below can ask the engine whether a role marker
--- is currently placed on a given NPC (faction warfare spots are suppressed
--- when a role marker already occupies the same id).
-local important_spots = {
-    ["ui_pda2_trader_location"]    = true,
-    ["ui_pda2_mechanic_location"]  = true,
-    ["ui_pda2_medic_location"]     = true,
-    ["ui_pda2_barman_location"]    = true,
-    ["ui_pda2_quest_npc_location"] = true,
-    ["ui_pda2_special_location"]   = true,
-    ["ui_pda2_scout_location"]     = true,
-}
-
-local PENDING_TTL_MS = 30000  -- give up resolving an unresolved srv_id after 30 s
-
 -- ============================================================
 -- PEER STATE  (client only)
 -- ============================================================
 
--- role_tracked / pending_role retired with the role-marker port — C++
--- XrrPdaSync owns peer-side apply, retry, and death cleanup.
-local faction_tracked  = {}  -- [squad_srv_id] = { fac, comm_srv, spot, last_loc_id }
-local comm_to_squad    = {}  -- [commander_srv_id] = squad_srv_id  (for death lookup)
-local pending_faction  = {}  -- list of {squad_srv, comm_srv, fac_id, deadline_ms}
-local stash_tracked    = {}  -- [host_id][spot_type] = anchor_id (peer-side marker anchor)
-local retry_active     = false
+local stash_tracked = {}  -- [host_id][spot_type] = anchor_id (peer-side marker anchor)
 
 -- ============================================================
 -- HOST STATE  (host only)
 -- ============================================================
 
-local _patched          = false
-local orig_map_add      = nil
-local orig_map_add_ser  = nil
-local orig_map_remove   = nil
-local host_fac_known      = {}  -- [squad_srv_id] = true (faction spot already broadcast)
--- Role + sterrain dedup live in C++ XrrPdaSync now. host_pending /
--- host_flush_scheduled were the per-frame collapse machinery for role
--- markers; both retired with the role port.
-local host_stash_known    = {}  -- [host_id][spot_type] = {section, x, y, z, lvid, gvid}
-local host_stash_scanned  = false  -- one-time discovery sweep for save-loaded _ser stashes
+local _patched           = false
+local orig_map_add       = nil
+local orig_map_add_ser   = nil
+local orig_map_remove    = nil
+local host_stash_known   = {}     -- [host_id][spot_type] = {section, x, y, z, lvid, gvid}
+local host_stash_scanned = false  -- one-time discovery sweep for save-loaded _ser stashes
 
 -- ============================================================
--- HOST: COLLECTORS  (called from C++ XrrJoinSync writers)
+-- HOST: COLLECTOR  (called from C++ XrrJoinSync writer)
 -- ============================================================
-
--- Role-marker join collection moved to C++ XrrPdaSync::append_role_to_join_bulk
--- with its own discovery sweep (see src/xrGame/xrRazom/sync/xrr_pda_sync.cpp).
-
--- Iterates SIMBOARD.squads on host's level, friendly or neutral, non-monster.
-function collect_faction_spots()
-    if not IIsHost() or not db.actor then
-        log("[xrRazom][PDA] collect_faction_spots: not host or no actor, returning empty")
-        return {}
-    end
-    local out         = {}
-    local gg          = game_graph()
-    local host_lvl_id = gg:vertex(db.actor:game_vertex_id()):level_id()
-    local actor_comm  = get_actor_true_community()
-    local sim         = alife()
-    local n_total = 0
-    local n_passed = 0
-
-    for id, _ in pairs(SIMBOARD.squads) do
-        n_total = n_total + 1
-        local squad = sim:object(id)
-        if squad and IsSquad(squad) and squad:npc_count() > 0 then
-            local pid = squad.player_id
-            if pid ~= "monster" and pid ~= "zombied" and not is_squad_monster[pid] then
-                local squad_lvl_id = gg:vertex(squad.m_game_vertex_id):level_id()
-                if squad_lvl_id == host_lvl_id
-                    and not game_relations.is_factions_enemies(actor_comm, pid) then
-                    local comm_id = squad:commander_id() or 0
-                    out[#out + 1] = { id, comm_id, fac_to_id[pid] or 1 }
-                    host_fac_known[id] = true
-                    n_passed = n_passed + 1
-                end
-            end
-        end
-    end
-    log("[xrRazom][PDA] collect_faction_spots: SIMBOARD.squads=" .. tostring(n_total)
-        .. " passed_filter=" .. tostring(n_passed)
-        .. " (host_level_id=" .. tostring(host_lvl_id) .. " actor_comm=" .. tostring(actor_comm) .. ")")
-    return out
-end
 
 -- Stashes are placed via level.map_add_object_spot_ser, which persists in
 -- save state — the engine restores them on save-load WITHOUT going through
@@ -205,22 +107,6 @@ end
 -- HOST: REAL-TIME DELTA EMISSION
 -- ============================================================
 
--- Role-marker + sterrain emission live in C++ XrrPdaSync now (host_pending /
--- host_flush / host_queue_spot_delta retired). Faction + stash branches in
--- host_wrap_* below still own their families.
-
-local function host_emit_faction_add(squad_id, comm_id, fac_id)
-    if host_fac_known[squad_id] then return end
-    host_fac_known[squad_id] = true
-    SteamGameManager():SendMapSpotFactionAdd(squad_id, comm_id or 0, fac_id or 1)
-end
-
-local function host_emit_faction_remove(squad_id)
-    if not host_fac_known[squad_id] then return end
-    host_fac_known[squad_id] = nil
-    SteamGameManager():SendMapSpotFactionRemove(squad_id)
-end
-
 -- Stash spots: emit immediately (low frequency, no thrash protection needed).
 -- Captures section + position + vertices + label hint at placement time so
 -- peer can shadow-spawn an offline anchor and render the user-facing label
@@ -252,58 +138,34 @@ local function host_emit_stash_remove(id, spot_type)
     if next(entry) == nil then host_stash_known[id] = nil end
 end
 
--- Resolves squad metadata for a host-side `id` so the faction wrapper can ship
--- the commander_id and faction_id along with the FACTION_ADD.
-local function squad_meta(id)
-    local sim = alife()
-    local se = sim and sim:object(id)
-    if se and IsSquad(se) and se:npc_count() > 0 then
-        local pid = se.player_id
-        return se:commander_id() or 0, fac_to_id[pid] or 1
-    end
-    return nil
-end
-
 -- ============================================================
 -- HOST: MONKEY-PATCH INSTALLATION
 -- ============================================================
 
--- The role + sterrain branches are gone — C++ XrrPdaSync handles them via
--- the level_script.cpp Lua-seam hook. These wrappers now exist only for the
--- two families still owned by Lua: stash (treasure_spots) and faction
--- (warfare_spot_to_fac).
+-- Only stash placements need Lua wrapping now — every other family is caught
+-- by the level_script.cpp Lua-seam hook on the C++ side. We could in principle
+-- drop the monkey-patches entirely once the stash family is also ported.
 
 local function host_wrap_add(id, spot_type, hint)
     local r = orig_map_add(id, spot_type, hint)
-    if not IIsHost() then return r end
-    if treasure_spots[spot_type] then
+    if IIsHost() and treasure_spots[spot_type] then
         host_emit_stash_add(id, spot_type, hint)
-    elseif warfare_spot_to_fac[spot_type] then
-        local comm, fac = squad_meta(id)
-        if comm then host_emit_faction_add(id, comm, fac) end
     end
     return r
 end
 
 local function host_wrap_add_ser(id, spot_type, hint)
     local r = orig_map_add_ser(id, spot_type, hint)
-    if not IIsHost() then return r end
-    if treasure_spots[spot_type] then
+    if IIsHost() and treasure_spots[spot_type] then
         host_emit_stash_add(id, spot_type, hint)
-    elseif warfare_spot_to_fac[spot_type] then
-        local comm, fac = squad_meta(id)
-        if comm then host_emit_faction_add(id, comm, fac) end
     end
     return r
 end
 
 local function host_wrap_remove(id, spot_type)
     local r = orig_map_remove(id, spot_type)
-    if not IIsHost() then return r end
-    if treasure_spots[spot_type] then
+    if IIsHost() and treasure_spots[spot_type] then
         host_emit_stash_remove(id, spot_type)
-    elseif warfare_spot_to_fac[spot_type] then
-        host_emit_faction_remove(id)
     end
     return r
 end
@@ -317,44 +179,12 @@ function host_install()
     level.map_add_object_spot     = host_wrap_add
     level.map_add_object_spot_ser = host_wrap_add_ser
     level.map_remove_object_spot  = host_wrap_remove
-    log("[xrRazom][PDA] host monkey-patches installed")
-end
-
--- Host death hook: when the last NPC of a squad dies, broadcast FACTION_REMOVE.
--- Squad spot-removal in sim_squad_scripted normally fires on squad despawn but
--- not always before the NPCs are released, so this is the reliable path.
-local function host_on_npc_death(victim)
-    if not IIsHost() or not victim then return end
-    local id = victim:id()
-    local se = alife_object(id)
-    if not (se and se.group_id and se.group_id ~= 65535) then return end
-    local squad = alife_object(se.group_id)
-    if squad and IsSquad(squad) and squad:npc_count() <= 1 then
-        host_emit_faction_remove(se.group_id)
-    end
+    log("[xrRazom][PDA] host monkey-patches installed (stash only)")
 end
 
 -- ============================================================
 -- PEER: APPLY  (called from C++-bridged Lua handlers)
 -- ============================================================
-
-local function ensure_retry_active()
-    if retry_active then return end
-    retry_active = true
-    CreateTimeEvent(0, "xrr_pda_retry", 1.0, _G.xrr_pda_retry_tick)
-end
-
-local function defer_faction(squad_srv, comm_srv, fac_id)
-    pending_faction[#pending_faction + 1] = {
-        squad_srv, comm_srv, fac_id, time_global() + PENDING_TTL_MS,
-    }
-    ensure_retry_active()
-end
-
--- Role markers (apply_role_add / apply_role_remove + retry / dedup) and
--- sterrain spots are owned by C++ XrrPdaSync — see
--- src/xrGame/xrRazom/sync/xrr_pda_sync.cpp recv_delta_role_* /
--- recv_join_role_marker / on_entity_died.
 
 -- Stash spots: full mirror→direct→shadow chain via xrr_resolve_task_anchor
 -- (defined in xrr_net_client.script; the helper is generic despite the name).
@@ -422,214 +252,6 @@ function invalidate_stale_stash_anchors()
     end
 end
 
-function apply_faction_add(squad_srv, comm_srv, fac_id)
-    if IIsHost() then return end
-    if not squad_srv then return end
-    if faction_tracked[squad_srv] then
-        log("[xrRazom][PDA] apply_faction_add: already tracked squad=" .. tostring(squad_srv))
-        return
-    end
-    -- Faction entries are stored even before the commander mirror exists; the
-    -- render tick resolves loc_id lazily.
-    faction_tracked[squad_srv] = {
-        fac      = id_to_fac[fac_id] or "stalker",
-        comm_srv = comm_srv or squad_srv,
-        spot     = "none",
-    }
-    if comm_srv then comm_to_squad[comm_srv] = squad_srv end
-    local loc_id = SteamGameManager():MirrorClientId(comm_srv or squad_srv)
-    if not loc_id or loc_id == 65535 then
-        log("[xrRazom][PDA] apply_faction_add: defer (no mirror) squad=" .. tostring(squad_srv) .. " comm=" .. tostring(comm_srv) .. " fac=" .. tostring(id_to_fac[fac_id]))
-        defer_faction(squad_srv, comm_srv, fac_id)
-    else
-        log("[xrRazom][PDA] apply_faction_add: ready squad=" .. tostring(squad_srv) .. " comm=" .. tostring(comm_srv) .. " loc=" .. tostring(loc_id) .. " fac=" .. tostring(id_to_fac[fac_id]))
-    end
-    _G.xrr_pda_render_request()
-end
-
-function apply_faction_remove(squad_srv)
-    if IIsHost() then return end
-    local info = faction_tracked[squad_srv]
-    if not info then return end
-    if info.comm_srv then comm_to_squad[info.comm_srv] = nil end
-    if info.last_loc_id and info.spot ~= "none" then
-        level.map_remove_object_spot(info.last_loc_id, info.spot)
-    end
-    faction_tracked[squad_srv] = nil
-end
-
--- Called once at the start of JOIN_FACTION_SPOTS bulk to drop any leftover
--- entries from a previous level. Role markers are kept (they're tied to NPC
--- ids that follow the alife across levels).
-function reset_faction_state()
-    for _, info in pairs(faction_tracked) do
-        if info.last_loc_id and info.spot ~= "none" then
-            level.map_remove_object_spot(info.last_loc_id, info.spot)
-        end
-    end
-    faction_tracked = {}
-    comm_to_squad   = {}
-    pending_faction = {}
-end
-
--- ============================================================
--- PEER: RENDER
--- ============================================================
-
-function render_pda_spots()
-    if IIsHost() or not db.actor then return end
-
-    local pda_obj      = db.actor:item_in_slot(8)
-    local has_pda      = pda_obj ~= nil
-    local pda_sec      = has_pda and pda_obj:section() or "none"
-    local my_level     = level.name()
-    local my_comm      = get_actor_true_community()
-    local can_friends  = pda_sec == "device_pda_2" or pda_sec == "device_pda_3"
-    local can_neutrals = pda_sec == "device_pda_3"
-    local mgr          = SteamGameManager()
-
-    for squad_srv, info in pairs(faction_tracked) do
-        local target_spot = "none"
-        local loc_id = mgr:MirrorClientId(info.comm_srv or squad_srv)
-
-        if has_pda and loc_id and loc_id ~= 65535 then
-            local se = alife_object(loc_id)
-            if se and alife():level_name(game_graph():vertex(se.m_game_vertex_id):level_id()) == my_level then
-                local has_role = false
-                for spot, _ in pairs(important_spots) do
-                    if level.map_has_object_spot(loc_id, spot) ~= 0 then
-                        has_role = true
-                        break
-                    end
-                end
-                if not has_role then
-                    local is_friend = my_comm == info.fac
-                        or game_relations.is_factions_friends(my_comm, info.fac)
-                    local is_enemy = game_relations.is_factions_enemies(my_comm, info.fac)
-                    if (is_friend and can_friends)
-                        or (not is_friend and not is_enemy and can_neutrals) then
-                        target_spot = faction_spots[info.fac] or "warfare_stalker_spot"
-                    end
-                end
-            end
-        end
-
-        if target_spot ~= info.spot then
-            local remove_id = (loc_id and loc_id ~= 65535) and loc_id or info.last_loc_id
-            if remove_id and info.spot ~= "none" then
-                level.map_remove_object_spot(remove_id, info.spot)
-            end
-            if target_spot ~= "none" and loc_id then
-                level.map_add_object_spot(loc_id, target_spot, game.translate_string(info.fac))
-                info.last_loc_id = loc_id
-                log("[xrRazom][PDA] render: placed squad=" .. tostring(squad_srv) .. " loc=" .. tostring(loc_id) .. " spot=" .. tostring(target_spot))
-            elseif info.spot ~= "none" then
-                log("[xrRazom][PDA] render: removed squad=" .. tostring(squad_srv) .. " spot=" .. tostring(info.spot))
-            end
-            info.spot = target_spot
-        end
-    end
-end
-
--- Coalesces multiple render requests within one frame to a single 0-delay event.
-local _render_pending = false
-function _G.xrr_pda_render_request()
-    if IIsHost() or _render_pending then return end
-    _render_pending = true
-    CreateTimeEvent(0, "xrr_pda_render", 0, function()
-        _render_pending = false
-        render_pda_spots()
-        return true
-    end)
-end
-
--- Periodic retry tick: drains pending_faction and re-renders. Role-marker
--- retry moved to C++ XrrPdaSync::update / drain_pending_role.
-function _G.xrr_pda_retry_tick()
-    if IIsHost() then retry_active = false; return true end
-    local now = time_global()
-    local mgr = SteamGameManager()
-
-    local i = 1
-    while i <= #pending_faction do
-        local e = pending_faction[i]
-        local loc_id = mgr:MirrorClientId(e[2] or e[1])
-        if loc_id and loc_id ~= 65535 then
-            -- Faction entry was already stored on first apply; just clear the
-            -- pending marker so subsequent renders won't refuse the resolve.
-            table.remove(pending_faction, i)
-        elseif now > e[3] then
-            log("[xrRazom][PDA] gave up on faction squad_srv=" .. tostring(e[1]))
-            table.remove(pending_faction, i)
-        else
-            i = i + 1
-        end
-    end
-
-    _G.xrr_pda_render_request()
-
-    if next(pending_faction) then
-        CreateTimeEvent(0, "xrr_pda_retry", 1.0, _G.xrr_pda_retry_tick)
-    else
-        retry_active = false
-    end
-    return true
-end
-
--- ============================================================
--- PEER: PDA EQUIP / UNEQUIP
--- ============================================================
-
-function force_clear_dynamic_spots()
-    if IIsHost() then return end
-    for _, info in pairs(faction_tracked) do
-        if info.last_loc_id and info.spot ~= "none" then
-            for _, fs in pairs(faction_spots) do
-                level.map_remove_object_spot(info.last_loc_id, fs)
-            end
-        end
-        info.spot = "none"
-    end
-end
-
-function on_item_to_ruck(obj)
-    if IIsHost() or not (obj and db.actor) then return end
-    if string.find(obj:section(), "device_pda") then
-        force_clear_dynamic_spots()
-    end
-end
-
-function on_item_to_slot(obj)
-    if IIsHost() or not (obj and db.actor) then return end
-    if string.find(obj:section(), "device_pda") then
-        force_clear_dynamic_spots()
-        CreateTimeEvent(0, "xrr_pda_refresh", 0.1, function()
-            render_pda_spots()
-            return true
-        end)
-    end
-end
-
--- ============================================================
--- PEER: NPC DEATH
--- ============================================================
-
--- Faction-cleanup death hook. Role-marker cleanup moved to C++
--- XrrPdaSync::on_entity_died (wired from xrr_alife_send.cpp xrr_on_entity_die).
--- Death of a squad commander triggers a faction-remove + render pass so the
--- leftover spot vanishes immediately rather than waiting for FACTION_REMOVE.
-function on_client_object_death(victim)
-    if IIsHost() or not victim then return end
-    local client_id = victim:id()
-    local host_id = SteamGameManager():MirrorHostId(client_id)
-    if not host_id or host_id == 0 then return end
-
-    local squad_srv = comm_to_squad[host_id]
-    if squad_srv then
-        apply_faction_remove(squad_srv)
-    end
-end
-
 -- ============================================================
 -- LIFECYCLE
 -- ============================================================
@@ -637,10 +259,5 @@ end
 function on_game_start()
     if IIsHost() then
         host_install()
-        RegisterScriptCallback("npc_on_death_callback", host_on_npc_death)
-    elseif IIsClient() then
-        RegisterScriptCallback("npc_on_death_callback", on_client_object_death)
-        RegisterScriptCallback("actor_item_to_slot",    on_item_to_slot)
-        RegisterScriptCallback("actor_item_to_ruck",    on_item_to_ruck)
     end
 end

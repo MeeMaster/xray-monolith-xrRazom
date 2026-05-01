@@ -1,4 +1,5 @@
 #pragma once
+#include <steam/steamnetworkingtypes.h>
 
 struct XrrWriter;
 
@@ -80,4 +81,18 @@ namespace XrrPdaSync
     // host and peer. Cleans peer-side role_tracked entries and removes the
     // markers from the local PDA. No-op on host (engine cleans itself up).
     void on_entity_died(u16 local_id);
+
+    // ── Faction spot family (squad-anchored, PDA-tier-gated render) ──────────
+    // warfare_<faction>_spot — placed by smart_terrain_warfare.script on the
+    // squad's CSE_ALifeOnlineOfflineGroup id. Peer-side rendering filters
+    // by PDA tier (tier 2 = friends, tier 3 = friends + neutrals) and
+    // faction relations, and suppresses the spot if a role marker already
+    // occupies the squad commander.
+
+    bool is_faction_spot(pcstr spot_type);
+    void recv_delta_faction_add   (u32 squad_srv, u32 comm_srv, u8 fac_id);
+    void recv_delta_faction_remove(u32 squad_srv);
+    void recv_join_faction_begin();
+    void recv_join_faction_spot   (u32 squad_srv, u32 comm_srv, u8 fac_id);
+    void emit_faction_join_bulk   (HSteamNetConnection conn, u64 netid);
 }

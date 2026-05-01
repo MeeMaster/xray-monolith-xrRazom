@@ -396,17 +396,9 @@ end
 -- (commit 2b) are dispatched directly in xrr_rpc_join.cpp::handle_join_map_spots
 -- to XrrPdaSync::recv_join_sterrain / recv_join_role_marker.
 
--- Fired once at the start of a JOIN_FACTION_SPOTS bulk so the peer can drop
--- any leftover faction state from a previous level before re-applying.
-function OnJoinFactionSpotsBegin()
-    if xrr_pda_sync then xrr_pda_sync.reset_faction_state() end
-end
-
-function OnJoinFactionSpot(squad_srv, comm_srv, fac_id)
-    if xrr_pda_sync then
-        xrr_pda_sync.apply_faction_add(squad_srv, comm_srv, fac_id)
-    end
-end
+-- OnJoinFactionSpotsBegin / OnJoinFactionSpot forwarders are gone —
+-- xrr_rpc_join.cpp handle_join_faction_spots now routes directly to
+-- XrrPdaSync::recv_join_faction_begin / recv_join_faction_spot.
 
 -- End of Phase A bulk. Opens the peer's first-update gate so
 -- actor_binder:update can run pass 2 against fully-populated info portions
@@ -425,15 +417,9 @@ end
 -- xrr_net_rpc.cpp handle_map_spot_delta routes ACT_ROLE_* directly to
 -- XrrPdaSync::recv_delta_role_*.
 
-function OnMapSpotFactionAdd(squad_srv, comm_srv, fac_id)
-    if xrr_pda_sync then
-        xrr_pda_sync.apply_faction_add(squad_srv, comm_srv, fac_id)
-    end
-end
-
-function OnMapSpotFactionRemove(squad_srv)
-    if xrr_pda_sync then xrr_pda_sync.apply_faction_remove(squad_srv) end
-end
+-- OnMapSpotFactionAdd / OnMapSpotFactionRemove forwarders are gone —
+-- xrr_net_rpc.cpp handle_map_spot_delta routes ACT_FACTION_* directly to
+-- XrrPdaSync::recv_delta_faction_*.
 
 -- OnMapSpotSterrainAdd / OnMapSpotSterrainRemove forwarders are gone —
 -- xrr_net_rpc.cpp handle_map_spot_delta now routes ACT_STERRAIN_* directly
@@ -604,11 +590,7 @@ _G.OnForcedTaskState        = OnForcedTaskState
 _G.OnPlayerInteracted       = OnPlayerInteracted
 _G.OnPlaySound              = OnPlaySound
 _G.OnJoinTask               = OnJoinTask
-_G.OnJoinFactionSpotsBegin  = OnJoinFactionSpotsBegin
-_G.OnJoinFactionSpot        = OnJoinFactionSpot
 _G.OnJoinPreComplete        = OnJoinPreComplete
-_G.OnMapSpotFactionAdd      = OnMapSpotFactionAdd
-_G.OnMapSpotFactionRemove   = OnMapSpotFactionRemove
 _G.OnJoinStashSpot          = OnJoinStashSpot
 _G.OnMapSpotStashAdd        = OnMapSpotStashAdd
 _G.OnMapSpotStashRemove     = OnMapSpotStashRemove
