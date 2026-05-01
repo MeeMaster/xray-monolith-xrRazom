@@ -303,6 +303,8 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
 // first-update gate opens once this fires.
 static void handle_join_pre_complete(lua_State* L, XrrReader& /*rd*/)
 {
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        mgr->mark_join_complete();
     xrr_lua_call_safe(L, "OnJoinPreComplete", 0);
 }
 

@@ -30,6 +30,12 @@ public:
     bool                is_host()            const { return m_is_host; }
     bool                is_session_active()  const { return m_is_host || m_client.is_connected(); }
     bool                has_active_peers()   const { return m_client.is_connected() || !m_players.peers().empty(); }
+    // True when peer-side join sync has fully landed (Phase A bulk applied;
+    // JOIN_PRE_COMPLETE received). Returns true unconditionally for solo
+    // (no session) and host (no bulk to wait for) — peers gate on the actual
+    // flag. Used by C++ subsystems (XrrPdaSync etc.) that should defer work
+    // until the host's snapshot is in place.
+    bool                is_join_complete()   const noexcept;
     pcstr               get_nickname()       const;
     void                set_nickname(pcstr name);
     u64                 get_my_snetid()      const;
@@ -204,6 +210,10 @@ public:
     void    send_to_host_unreliable(XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_reliable(XrrMsgType type, const xr_vector<u8>& payload);
     void    relay_player_state_to_all_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet);
+    // Reliable broadcast to all peers except `exclude` (typically the originator).
+    // Generalisation of relay_player_state_to_all_except used by host-fanout
+    // RPCs that re-broadcast peer-originated deltas (e.g. PDA spot deltas).
+    void    send_rpc_all_except(HSteamNetConnection exclude, XrrMsgType type, const xr_vector<u8>& payload);
 
     // PDA / map-spot real-time deltas. Host-only; broadcast reliable to all peers.
     // Lua-bound — called by xrr_pda_sync host wrappers.
@@ -243,6 +253,13 @@ private:
     bool                m_is_lan{ false };
     int                 m_max_players{ 4 };
     bool                m_game_loaded{ false };
+    // Peer-side: flips true when JOIN_PRE_COMPLETE arrives. Read via
+    // is_join_complete() (which short-circuits to true for solo / host).
+    // Reset to false in end_session.
+    bool                m_join_complete{ false };
+public:
+    void                mark_join_complete() noexcept { m_join_complete = true; }
+private:
     bool                m_friendly_fire{ false };  // PvP toggle, MCM-driven
     u64                 m_lan_id{ 0 };   // random per-instance ID — unique per process, used as peer identity
     xr_string           m_nickname;      // cached at construction — safe to read from poll thread

@@ -336,9 +336,11 @@
     <ClCompile Include="sync\xrr_grenade_send.cpp" />
     <ClCompile Include="sync\xrr_join_sync.cpp" />
     <ClCompile Include="sync\xrr_online_bulk.cpp" />
+    <ClCompile Include="sync\xrr_pda_sync.cpp" />
     <ClCompile Include="sync\xrr_pstor_serialize.cpp" />
     <ClInclude Include="sync\xrr_join_sync.h" />
     <ClInclude Include="sync\xrr_online_bulk.h" />
+    <ClInclude Include="sync\xrr_pda_sync.h" />
     <ClInclude Include="sync\xrr_pstor_serialize.h" />
     <ClInclude Include="sync\xrr_pstor_types.h" />
   </ItemGroup>

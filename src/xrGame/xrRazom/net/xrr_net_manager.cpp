@@ -6,6 +6,7 @@
 #include "../core/xrr_lua_call.h"
 #include "../player/xrr_player_sync.h"
 #include "../player/xrr_player_lean.h"
+#include "../sync/xrr_pda_sync.h"
 #include "Level.h"
 #include "CustomMonster.h"  // smart_cast + invulnerable() for set_friendly_fire apply
 #include "ai_space.h"
@@ -330,6 +331,10 @@ void XrrNetManager::update(lua_State* L)
     if (m_game_loaded && (m_is_host || m_client.is_connected()))
         xrr_player_sync_tick(this);
 
+    // PDA / map-spot sync per-tick (faction render, retry queues, host flush).
+    // Skeleton today; commit 2 fills in the bodies.
+    XrrPdaSync::update();
+
     // Unpause game if menu was already open when the first peer connected.
     bool has_peers = !m_players.peers().empty();
     if (m_is_host && !m_had_peers && has_peers)
@@ -507,6 +512,24 @@ void XrrNetManager::relay_player_state_to_all_except(HSteamNetConnection exclude
     }
 }
 
+void XrrNetManager::send_rpc_all_except(HSteamNetConnection exclude, XrrMsgType type, const xr_vector<u8>& payload)
+{
+    if (m_players.peers().empty()) return;
+    xr_vector<HSteamNetConnection> conns;
+    conns.reserve(m_players.peers().size());
+    for (const auto& p : m_players.peers())
+        if (p.conn != exclude) conns.push_back(p.conn);
+    if (conns.empty()) return;
+    m_rpc.broadcast_reliable(conns, type, payload);
+}
+
+bool XrrNetManager::is_join_complete() const noexcept
+{
+    if (!is_session_active()) return true;  // solo: no gate
+    if (m_is_host)            return true;  // host: no bulk to wait for
+    return m_join_complete;
+}
+
 // ── Hosting / joining ─────────────────────────────────────────────────────────
 
 void XrrNetManager::start_host(u16 virtual_port)
@@ -518,6 +541,7 @@ void XrrNetManager::start_host(u16 virtual_port)
     SteamNetworkingUtils()->InitRelayNetworkAccess();
     m_server.open_listen_socket(virtual_port, &XrrNetManager::s_on_connection_changed);
     Msg("[xrRazom] Listen socket opened on virtual port %u", virtual_port);
+    XrrPdaSync::on_session_start(true);
 }
 
 void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
@@ -528,6 +552,7 @@ void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
     id.SetSteamID64(host_steam64);
     m_client.connect(id, virtual_port, &XrrNetManager::s_on_connection_changed);
     Msg("[xrRazom] Connecting to host steam64=%llu port=%u", host_steam64, virtual_port);
+    XrrPdaSync::on_session_start(false);
 }
 
 void XrrNetManager::start_host_lan(u16 port)
@@ -539,6 +564,7 @@ void XrrNetManager::start_host_lan(u16 port)
     bool ok = m_server.open_listen_socket_ip(port, &XrrNetManager::s_on_connection_changed);
     Msg("[xrRazom] LAN listen socket on port %u: %s (handle=%u)",
         port, ok ? "OK" : "FAILED", m_server.socket());
+    XrrPdaSync::on_session_start(true);
 }
 
 void XrrNetManager::join_host_lan(pcstr addr_port)
@@ -550,6 +576,7 @@ void XrrNetManager::join_host_lan(pcstr addr_port)
     bool ok = m_client.connect_ip(addr_port, &XrrNetManager::s_on_connection_changed);
     Msg("[xrRazom] Connecting to LAN host at %s: %s (handle=%u)",
         addr_port, ok ? "OK" : "FAILED", m_client.connection());
+    XrrPdaSync::on_session_start(false);
 }
 
 void XrrNetManager::end_session()
@@ -584,10 +611,12 @@ void XrrNetManager::end_session()
     // m_blocked_info_portions (may be reloaded from user config anyway).
     m_mirrors.clear();
     clear_pending_join();
-    m_is_host     = false;
-    m_is_lan      = false;
-    m_game_loaded = false;
-    m_had_peers   = false;
+    m_is_host       = false;
+    m_is_lan        = false;
+    m_game_loaded   = false;
+    m_join_complete = false;
+    m_had_peers     = false;
+    XrrPdaSync::on_session_end();
 
     {
         std::lock_guard<std::mutex> lk(m_pending_disc_mutex);

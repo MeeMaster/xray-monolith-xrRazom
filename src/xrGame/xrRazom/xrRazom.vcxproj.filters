@@ -169,6 +169,9 @@
     <ClCompile Include="sync\xrr_online_bulk.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_pda_sync.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_pstor_serialize.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -176,6 +179,9 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_online_bulk.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_pda_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_pstor_serialize.h">
