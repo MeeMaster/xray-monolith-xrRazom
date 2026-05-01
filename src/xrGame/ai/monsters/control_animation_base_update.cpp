@@ -112,7 +112,7 @@ void CControlAnimationBase::update_frame()
 
 void CControlAnimationBase::update()
 {
-	if (m_state_attack) return;
+	if (m_state_attack && m_override_animation == eAnimUndefined) return;
 
 	// Установка Yaw
 	if (m_object->control().path_builder().is_moving_on_path() && m_object->path().enabled())

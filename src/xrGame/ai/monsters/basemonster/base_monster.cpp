@@ -454,6 +454,9 @@ void CBaseMonster::Die(CObject* who)
 
 void CBaseMonster::Hit(SHit* pHDS)
 {
+	if (xrr_is_mirror_npc(ID()))
+		return;
+
 	if (ignore_collision_hit && (pHDS->hit_type == ALife::eHitTypeStrike))
 		return;
 

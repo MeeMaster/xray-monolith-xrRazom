@@ -286,12 +286,27 @@ void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot,
 }
 
 // -----------------------------------------------------------------------------
-// Helper: Apply monster flags (locomotion animation from velocity tier)
+// Helper: Apply monster flags (locomotion + attack animation from velocity tier
+// and attack flag bits)
 // -----------------------------------------------------------------------------
-static void apply_monster_flags(CBaseMonster* bm, u8 vtier, u16 client_id)
+static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
+                                 u8 vtier, u16 client_id)
 {
-    u8 tier = vtier & 0x03;
+    auto& lf = mgr->mirrors().last_flags();
+    u8 prev = lf.count(client_id) ? lf[client_id] : 0;
+    lf[client_id] = flags;
 
+    const bool was_melee = (prev  & FLAG_MONSTER_MELEE) != 0;
+    const bool now_melee = (flags & FLAG_MONSTER_MELEE) != 0;
+
+    if (now_melee)
+    {
+        if (!was_melee)
+            bm->anim().set_override_animation(eAnimAttack);
+        return;
+    }
+
+    u8 tier = vtier & 0x03;
     if (tier == 0)
         bm->anim().set_override_animation(eAnimStandIdle);
     else if (tier == 1)
@@ -400,7 +415,7 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
             if (auto* st = smart_cast<CAI_Stalker*>(mon))
                 apply_stalker_flags(mgr, st, flags, slot, vtier, client_id, host_id);
             else if (auto* bm = smart_cast<CBaseMonster*>(mon))
-                apply_monster_flags(bm, vtier, client_id);
+                apply_monster_flags(mgr, bm, flags, vtier, client_id);
         }
 
         // Apply planner state

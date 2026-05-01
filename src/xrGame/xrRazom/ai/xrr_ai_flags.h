@@ -19,3 +19,8 @@ enum AiFlagBit : u8
     // Active weapon is in eReload state (player and NPC).
     FLAG_RELOAD    = 0x80,
 };
+
+// Monster-only attack flag — set only by derive_flags_monster(),
+// read only in the !is_stalker branch of apply path.
+// Reuses stalker-only FLAG_CROUCH bit (safe: encode/decode paths are type-branched).
+static const u8 FLAG_MONSTER_MELEE = 0x01;  // melee strike (m_state_attack)

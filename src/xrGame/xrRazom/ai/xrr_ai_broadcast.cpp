@@ -13,6 +13,7 @@
 #include "stalker_animation_pair.h"
 #include "stalker_movement_manager_smart_cover.h"
 #include "ai/monsters/basemonster/base_monster.h"
+#include "ai/monsters/control_animation_base.h"
 #include "ai_monster_space.h"
 #include "stalker_movement_manager_base.h"
 #include "CharacterPhysicsSupport.h"
@@ -112,6 +113,10 @@ static u8 derive_flags_monster(CBaseMonster* m)
     u8 tier = derive_velocity_tier(v);
     if (tier == 2) flags |= FLAG_RUN;
     if (tier == 3) flags |= FLAG_SPRINT;
+
+    if (m->anim().is_attacking())
+        flags |= FLAG_MONSTER_MELEE;
+
     return flags;
 }
 

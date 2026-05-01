@@ -83,6 +83,8 @@ public:
 	float m_prev_character_velocity;
 
 public:
+	bool is_attacking() const { return m_state_attack; }
+
 	CControlAnimationBase();
 	virtual ~CControlAnimationBase();
 
