@@ -76,7 +76,7 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
 
     if lvid and gvid then
         SteamGameManager():SpawnPeerProxy(
-            player_netid, nick, visual or "",
+            player_netid, nick, visual or "", faction or "",
             weapon_section or "", active_slot or 0,
             x, y, z, lvid, gvid)
     end
@@ -84,16 +84,9 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
     -- [DEFERRED Phase 5.6] Ongoing tasks (axr_task_manager.ongoing_tasks) —
     -- replace with typed ONGOING_TASK_SYNC message once C++ writer is added.
 
-    -- Map spots — deferred one frame; unique key per peer avoids timer collision.
-    local spots_key = "Sync_Spots_" .. tostring(player_netid)
-    CreateTimeEvent(0, spots_key, 1, function()
-        if xrr_pda_sync then
-            log("[xrRazom][Server] Syncing map spots to " .. tostring(player_netid))
-            xrr_pda_sync.sync_map_spots(player_netid)
-            xrr_pda_sync.sync_story_npc_markers(player_netid)
-        end
-        return true
-    end)
+    -- Map spots are now shipped by the C++ XrrJoinSync::role_markers /
+    -- faction_spots writers from sync_join_all; mid-session deltas go through
+    -- MAP_SPOT_DELTA. No Lua-level join trigger is needed.
 
     -- Stash/backpack sync — active but a no-op until xrr_patch_items is loaded.
     -- treasure_manager.sync_all_stashes is injected by xrr_patch_items.script; the guard
@@ -140,11 +133,63 @@ end
 
 -- Host side: peer killed a mirrored NPC → kill the host copy to trigger normal death process.
 -- Defined here (not in xrr_net_client) because it operates on host-side server entities.
-function OnPeerNpcKilled(host_id)
+-- killer_id is the peer's host-side proxy id (from XrrNetManager::player_dummy_host_id).
+-- Attributing the kill to the proxy makes faction goodwill cascade onto the peer's
+-- community, not the host's. Falls back to db.actor only if the proxy is unknown
+-- (peer disconnected mid-flight, RPC arrived before CLIENT_READY, etc).
+function OnPeerNpcKilled(host_id, killer_id)
     local obj = level.object_by_id(host_id)
-    if obj and obj:alive() then
-        obj:kill(db.actor, true)
+    if not (obj and obj:alive()) then return end
+    local killer = nil
+    if killer_id and killer_id ~= 0 then
+        killer = level.object_by_id(killer_id)
     end
+    obj:kill(killer or db.actor, true)
+end
+
+-- Peer requests host to deploy a placeable on its behalf. Fired by peer's
+-- xrr_patch_client when the actor deploys an itm_actor_backpack (stash) or
+-- an itm_tent — peer's local alife():create is blocked. Host creates the
+-- alife item, places the requested map spot, and the C++ XrrPdaSync Lua-seam
+-- hook broadcasts STASH_ADD to all peers (including the requester).
+function OnPeerStashDeploy(section, x, y, z, lvid, gvid, hint, spot_type)
+    if not IIsHost() then return end
+    if not (section and section ~= "") then
+        log("[xrRazom] OnPeerStashDeploy: empty section, ignoring")
+        return
+    end
+    spot_type = (spot_type and spot_type ~= "") and spot_type or "treasure"
+    local pos = vector():set(x or 0, y or 0, z or 0)
+    local se_obj = alife():create(section, pos, lvid or 0, gvid or 0)
+    if not se_obj then
+        log("[xrRazom] OnPeerStashDeploy: alife():create failed section=" .. tostring(section))
+        return
+    end
+    local txt = (hint and hint ~= "") and hint
+        or strformat(game.translate_string("st_itm_stash_of_character"),
+                     db.actor and db.actor:character_name() or "")
+    level.map_add_object_spot_ser(se_obj.id, spot_type, txt)
+
+    -- Per-spot bookkeeping that vanilla scripts maintain so save-load + UI
+    -- flows still work after a peer-driven deploy.
+    if spot_type == "treasure" then
+        -- item_backpack stash: persists in save as a player-created stash.
+        local m_data = alife_storage_manager.get_state()
+        m_data.player_created_stashes = m_data.player_created_stashes or {}
+        m_data.player_created_stashes[se_obj.id] = section
+    elseif spot_type == "ui_pda2_actor_sleep_location" then
+        -- item_tent: spawned_tents / spawned_sleepbags drive compression-bag
+        -- pack-up logic. Module-level tables exposed via getters.
+        if section == "ph_tent" and item_tent and item_tent.get_spawned_tents then
+            item_tent.get_spawned_tents()[se_obj.id] = true
+        elseif section == "ph_sleepbag" and item_tent and item_tent.get_spawned_sleepbags then
+            item_tent.get_spawned_sleepbags()[se_obj.id] = true
+        end
+    end
+
+    log("[xrRazom] OnPeerStashDeploy: created srv=" .. tostring(se_obj.id)
+        .. " section=" .. tostring(section) .. " spot=" .. tostring(spot_type)
+        .. " pos=(" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z) .. ")")
 end
 
 -- Runtime A-Life delta callbacks moved to C++:
@@ -159,6 +204,7 @@ _G.OnPlayerDisconnected = OnPlayerDisconnected
 _G.OnClientReady        = OnClientReady
 _G.IsUsedStorage        = IsUsedStorage
 _G.OnPeerNpcKilled      = OnPeerNpcKilled
+_G.OnPeerStashDeploy    = OnPeerStashDeploy
 
 -- Called by the DLL when a client tries to loot a corpse or box.
 -- Returns true if there is something to loot (triggers loot generation if needed).

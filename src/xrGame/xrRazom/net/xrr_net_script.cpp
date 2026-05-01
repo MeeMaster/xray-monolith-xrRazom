@@ -3,7 +3,7 @@
 #include "xrr_net_manager.h"
 #include "xrr_net_sockets.h"
 #include "../player/xrr_player_manager.h"
-#include "../sync/xrr_player_sync.h"
+#include "../player/xrr_player_sync.h"
 
 using namespace luabind;
 
@@ -33,16 +33,27 @@ static void lua_rpc_entity_spawned(XrrNetManager* m, u16 se_id)
 static void lua_rpc_entity_spawned_to(XrrNetManager* m, u16 se_id, double netid)
     { m->rpc_entity_spawned(se_id, static_cast<u64>(netid)); }
 
+// MirrorRegistry — accessor wrappers (methods migrated to MirrorRegistry).
+static void lua_unregister_mirror(XrrNetManager* m, u32 host_id)
+    { m->mirrors().remove(host_id); }
+static u16  lua_mirror_client_id(XrrNetManager* m, u32 host_id)
+    { return m->mirrors().client_id(host_id); }
+static u32  lua_mirror_host_id(XrrNetManager* m, u16 client_id)
+    { return m->mirrors().host_id(client_id); }
+
 // A-Life entity mirroring — u64 netid params wrapped to double.
+// The bulk-target netid that Lua passes is unused by OnlineBulkAccumulator on
+// the add/flush calls (it's captured in begin()); the wrappers preserve the
+// Lua API arity but ignore those args.
 static void lua_begin_online_bulk(XrrNetManager* m, double netid)
-    { m->begin_online_bulk(static_cast<u64>(netid)); }
-static void lua_add_online_entity(XrrNetManager* m, double netid, u32 host_id, pcstr section,
+    { m->online_bulk().begin(static_cast<u64>(netid)); }
+static void lua_add_online_entity(XrrNetManager* m, double /*netid*/, u32 host_id, pcstr section,
     float x, float y, float z, u16 gvid, u32 lvid, u8 alive, pcstr weapon_section, u8 active_slot,
     pcstr visual_name, pcstr character_name,
     u8 body_state, u8 mental_state, u8 movement_type, u8 flags, u8 planner_state)
-    { m->add_online_entity(static_cast<u64>(netid), host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot, visual_name, character_name, body_state, mental_state, movement_type, flags, planner_state); }
-static void lua_flush_online_bulk(XrrNetManager* m, double netid)
-    { m->flush_online_bulk(static_cast<u64>(netid)); }
+    { m->online_bulk().add_entity(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot, visual_name, character_name, body_state, mental_state, movement_type, flags, planner_state); }
+static void lua_flush_online_bulk(XrrNetManager* m, double /*netid*/)
+    { m->online_bulk().flush(); }
 static void lua_rpc_alife_entity_online(XrrNetManager* m, u32 host_id, pcstr section,
     float x, float y, float z, u16 gvid, u32 lvid, u8 alive, pcstr weapon_section, u8 active_slot,
     pcstr visual_name, pcstr character_name,
@@ -82,9 +93,10 @@ static void lua_send_player_equipped(XrrNetManager* m, pcstr visual, pcstr armor
 static void lua_emit_join_sync_to(XrrNetManager* m, double peer_netid)
     { m->emit_join_sync_to(static_cast<u64>(peer_netid)); }
 static void lua_spawn_peer_proxy(XrrNetManager* m, double peer_netid, pcstr nickname,
-                                  pcstr visual, pcstr weapon_section, u8 active_slot,
+                                  pcstr visual, pcstr faction,
+                                  pcstr weapon_section, u8 active_slot,
                                   float x, float y, float z, u32 lvid, u32 gvid)
-    { m->spawn_peer_proxy(static_cast<u64>(peer_netid), nickname, visual,
+    { m->spawn_peer_proxy(static_cast<u64>(peer_netid), nickname, visual, faction,
                           weapon_section, active_slot, x, y, z, lvid, gvid); }
 static void lua_release_peer_proxy(XrrNetManager* m, double peer_netid)
     { m->release_peer_proxy(static_cast<u64>(peer_netid)); }
@@ -156,19 +168,28 @@ void XrrNetManager::script_register(lua_State* L)
             .def("Update",                   &XrrNetManager::tick)
             .def("SendClientReady",          &lua_send_client_ready)
             .def("HasPendingJoin",           &XrrNetManager::has_pending_join)
-            .def("RegisterMirror",           &XrrNetManager::register_mirror)
-            .def("UnregisterMirror",         &XrrNetManager::unregister_mirror)
-            .def("MirrorClientId",           &XrrNetManager::mirror_client_id)
-            .def("MirrorHostId",             &XrrNetManager::mirror_host_id)
-            .def("EnsureMirrorWeapon",       &XrrNetManager::ensure_mirror_weapon)
+            .def("UnregisterMirror",         &lua_unregister_mirror)
+            .def("MirrorClientId",           &lua_mirror_client_id)
+            .def("MirrorHostId",             &lua_mirror_host_id)
             .def("RegisterPlayerDummy",      &lua_register_player_dummy)
             .def("ReleasePlayerDummy",       &lua_release_player_dummy)
+            .def("IsPlayerDummy",            &XrrNetManager::is_player_dummy)
             .def("RegisterProxySpawnWeapon", &XrrNetManager::register_proxy_spawn_weapon)
             .def("EmitJoinSyncTo",           &lua_emit_join_sync_to)
             .def("SpawnPeerProxy",           &lua_spawn_peer_proxy)
             .def("ReleasePeerProxy",         &lua_release_peer_proxy)
             .def("SendPlayerSyncFull",       &lua_send_player_sync_full)
             .def("SendPlayerEquipped",       &lua_send_player_equipped)
+            .def("SendMapSpotRoleAdd",       &XrrNetManager::send_map_spot_role_add)
+            .def("SendMapSpotRoleRemove",    &XrrNetManager::send_map_spot_role_remove)
+            .def("SendMapSpotFactionAdd",    &XrrNetManager::send_map_spot_faction_add)
+            .def("SendMapSpotFactionRemove", &XrrNetManager::send_map_spot_faction_remove)
+            .def("SendMapSpotSterrainAdd",   &XrrNetManager::send_map_spot_sterrain_add)
+            .def("SendMapSpotSterrainRemove",&XrrNetManager::send_map_spot_sterrain_remove)
+            .def("SendMapSpotStashAdd",      &XrrNetManager::send_map_spot_stash_add)
+            .def("SendMapSpotStashRemove",   &XrrNetManager::send_map_spot_stash_remove)
+            .def("SendPeerStashDeploy",      &XrrNetManager::send_peer_stash_deploy)
+            .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)
             .def("EndSession",               &XrrNetManager::end_session),
 
         def("SteamGameManager", &lua_SteamGameManager),

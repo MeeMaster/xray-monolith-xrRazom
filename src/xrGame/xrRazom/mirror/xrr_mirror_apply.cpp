@@ -2,7 +2,8 @@
 #include "pch_script.h"
 #include "xrr_mirror_apply.h"
 #include "xrr_mirror_helpers.h"
-#include "xrr_ai_flags.h"
+#include "../player/xrr_player_lean.h"
+#include "../ai/xrr_ai_flags.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
@@ -12,9 +13,13 @@
 #include "ai/stalker/ai_stalker_impl.h"
 #include "stalker_movement_manager_smart_cover.h"
 #include "stalker_animation_manager.h"
+#include "stalker_animation_pair.h"
 #include "Inventory.h"
 #include "InventoryOwner.h"
 #include "Weapon.h"
+#include "WeaponMagazined.h"
+#include "WeaponKnife.h"
+#include "Missile.h"
 #include "xr_level_controller.h"
 #include "../xrServerEntities/inventory_space.h"
 #include "Level.h"
@@ -54,10 +59,10 @@ static EMentalState decode_mental_state(u8 flags)
 // Helper: Apply NET deque update for interpolation
 // -----------------------------------------------------------------------------
 void apply_net_update(CCustomMonster* mon, u16 mask,
-    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float health,
+    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float torso_roll, float health,
     u32 timestamp_ms)
 {
-    if ((mask & (AI_POS | AI_YAW | AI_AIM)) && (mask & AI_POS || !mon->NET.empty()))
+    if ((mask & (AI_POS | AI_YAW | AI_AIM | PLAYER_LEAN)) && (mask & AI_POS || !mon->NET.empty()))
     {
         // Build the new sample. Fields not in mask fall back to NET.back()
         // when available, otherwise to the monster's current live state — the
@@ -71,6 +76,7 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
         N.o_model       = (mask & AI_YAW)    ? body_yaw     : (has_prev ? mon->NET.back().o_model        : 0.f);
         N.o_torso.yaw   = (mask & AI_AIM)    ? torso_yaw    : (has_prev ? mon->NET.back().o_torso.yaw    : 0.f);
         N.o_torso.pitch = (mask & AI_AIM)    ? torso_pitch  : (has_prev ? mon->NET.back().o_torso.pitch  : 0.f);
+        N.o_torso.roll  = (mask & PLAYER_LEAN) ? torso_roll : (has_prev ? mon->NET.back().o_torso.roll   : 0.f);
         N.fHealth       = (mask & AI_HEALTH) ? health       : (has_prev ? mon->NET.back().fHealth        : mon->GetfHealth());
 
         // Discontinuity handling — three triggers:
@@ -168,84 +174,113 @@ void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 slot, u16 client_id)
 }
 
 // -----------------------------------------------------------------------------
-// Helper: Apply firing state with edge detection
+// Helper: Apply firing state (NPC mirrors only — player proxies use
+// CProxyStalker::apply_fire which owns its own edge-detection state).
 // -----------------------------------------------------------------------------
-void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id, u32 host_id)
+void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id, u32 host_id, u8 shot_delta)
 {
-    u8 prev_flags = mgr->m_mirror_last_flags.count(client_id)
-                    ? mgr->m_mirror_last_flags[client_id] : 0;
+    auto& last_flags = mgr->mirrors().last_flags();
+
+    u8 prev_flags = last_flags.count(client_id) ? last_flags[client_id] : 0;
     bool was_firing = (prev_flags & FLAG_FIRING) != 0;
     bool now_firing = (flags & FLAG_FIRING) != 0;
 
     if (!was_firing && now_firing)
     {
-        // Rising edge: start firing
-        mgr->refill_mirror_weapon(st);
+        mgr->mirrors().refill_weapon(st);
+        if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st->inventory().ActiveItem()))
+            w->SetQueueSize(w->GetCurrentFireMode());
         st->inventory().Action(kWPN_FIRE, CMD_START);
     }
     else if (was_firing && !now_firing)
     {
-        // Falling edge: stop firing
-        st->inventory().Action(kWPN_FIRE, CMD_STOP);
+        if (CWeaponKnife* knife = smart_cast<CWeaponKnife*>(st->inventory().ActiveItem()))
+        {
+            u32 s = knife->GetState();
+            if (s == CWeapon::eFire || s == CWeapon::eFire2)
+                knife->SwitchState(CWeapon::eIdle);
+        }
+        else
+        {
+            st->inventory().Action(kWPN_FIRE, CMD_STOP);
+        }
     }
 
-    // Reload edge: rising edge plays the reload animation; the engine normally
-    // exits eReload by itself when the animation finishes. CMD_STOP on the falling
-    // edge is a defensive belt-and-suspenders — if the host's FLAG_RELOAD ever
-    // sticks (interrupted reload, dropped state packet) the proxy won't be left
-    // in a reload pose forever.
     bool was_reloading = (prev_flags & FLAG_RELOAD) != 0;
     bool now_reloading = (flags & FLAG_RELOAD) != 0;
     if (!was_reloading && now_reloading)
     {
-        mgr->refill_mirror_weapon(st);
-        st->inventory().Action(kWPN_RELOAD, CMD_START);
+        if (CMissile* m = smart_cast<CMissile*>(st->inventory().ActiveItem()))
+        {
+            u32 cur = m->GetState();
+            if (cur != CMissile::eIdle)
+                m->OnStateSwitch(CMissile::eIdle, cur);
+            m->OnStateSwitch(CMissile::eThrowStart, CMissile::eIdle);
+            st->animation().torso().make_inactual();
+        }
+        else
+        {
+            if (CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem()))
+                w->SwitchState(CWeapon::eReload);
+        }
     }
     else if (was_reloading && !now_reloading)
     {
-        st->inventory().Action(kWPN_RELOAD, CMD_STOP);
+        if (CMissile* m = smart_cast<CMissile*>(st->inventory().ActiveItem()))
+        {
+            u32 ms = m->GetState();
+            if (ms == CMissile::eReady || ms == CMissile::eThrowStart)
+            {
+                m->OnStateSwitch(CMissile::eIdle, ms);
+                st->animation().torso().make_inactual();
+            }
+        }
+        else
+        {
+            st->inventory().Action(kWPN_RELOAD, CMD_STOP);
+        }
     }
 
-    mgr->m_mirror_last_flags[client_id] = flags;
+    last_flags[client_id] = flags;
 }
 
 // -----------------------------------------------------------------------------
 // Helper: Apply stalker flags (body/movement/mental state, strap, firing)
 // -----------------------------------------------------------------------------
-void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id, u32 host_id)
+void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id, u32 host_id, u8 shot_delta)
 {
-    // Decode body/mental from flags; skip set_* when unchanged so we don't
-    // re-trigger the animation selector. movement_type is NOT applied here —
-    // it's owned by the receiver-side speed-derive in CAI_Stalker::UpdateCL
-    // which classifies from a NET-deque velocity window so animation cadence
-    // tracks body ground speed exactly. The vtier byte stays on the wire for
-    // AI broadcast compatibility but is ignored for player proxies.
     EBodyState body = decode_body_state(flags);
     EMentalState mental = decode_mental_state(flags);
-    (void)vtier;
 
-    auto body_it = mgr->m_mirror_last_body_state.find(client_id);
-    if (body_it == mgr->m_mirror_last_body_state.end() || body_it->second != static_cast<u8>(body))
+    // Unpack airborne state from vtier upper bits (bits 2-3).
+    u8 airborne = (vtier >> 2) & 0x03;
+    st->animation().set_mirror_airborne(airborne);
+
+    auto& last_body   = mgr->mirrors().last_body_state();
+    auto& last_mental = mgr->mirrors().last_mental_state();
+
+    auto body_it = last_body.find(client_id);
+    if (body_it == last_body.end() || body_it->second != static_cast<u8>(body))
     {
         st->movement().set_body_state(body);
-        mgr->m_mirror_last_body_state[client_id] = static_cast<u8>(body);
+        last_body[client_id] = static_cast<u8>(body);
     }
 
     // Guard Free+Crouch (invalid combination)
     const bool ms_valid = !(mental == eMentalStateFree && body == eBodyStateCrouch);
-    auto ms_it = mgr->m_mirror_last_mental_state.find(client_id);
-    if (ms_valid && (ms_it == mgr->m_mirror_last_mental_state.end()
+    auto ms_it = last_mental.find(client_id);
+    if (ms_valid && (ms_it == last_mental.end()
                      || ms_it->second != static_cast<u8>(mental)))
     {
         st->movement().set_mental_state(mental);
-        mgr->m_mirror_last_mental_state[client_id] = static_cast<u8>(mental);
+        last_mental[client_id] = static_cast<u8>(mental);
     }
 
     // Apply strapped mode
     apply_strapped_mode(st, flags, slot, client_id);
 
-    // Apply firing state with edge detection
-    apply_firing_state(mgr, st, flags, client_id, host_id);
+    // Apply firing state
+    apply_firing_state(mgr, st, flags, client_id, host_id, shot_delta);
 }
 
 // -----------------------------------------------------------------------------
@@ -303,6 +338,7 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         u8      flags     { 0 }, slot { 0xFF }, vtier { 0 };
         u8      planner_state { u8(-1) };
         u8      weapon_state { 0 }, weapon_substate { 0 };
+        u8      invulnerable { 0 };
 
         if (mask & AI_POS)   { pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32(); }
         if (mask & AI_YAW)   { body_yaw = rd.r_f32(); }
@@ -311,9 +347,10 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         if (mask & AI_FLAGS)         { flags = rd.r_u8(); slot = rd.r_u8(); vtier = rd.r_u8(); }
         if (mask & AI_PLANNER_STATE) { planner_state = rd.r_u8(); }
         if (mask & AI_WEAPON_STATE)  { weapon_state = rd.r_u8(); weapon_substate = rd.r_u8(); }
+        if (mask & AI_INVULN)        { invulnerable = rd.r_u8(); }
 
         // Resolve host_id → client_id
-        u16 client_id = mgr->mirror_client_id(host_id);
+        u16 client_id = mgr->mirrors().client_id(host_id);
         if (client_id == u16(-1)) continue;
 
         CObject* obj = Level().Objects.net_Find(client_id);
@@ -325,8 +362,16 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         // Apply NET deque update for interpolation. AI broadcast is already 20 Hz
         // throttled at the sender, so receive-time stamping is acceptable here;
         // PLAYER_STATE uses an explicit translated send-time instead.
-        apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, health,
+        // NPCs don't lean — pass roll=0; PLAYER_LEAN is never set in AI broadcast.
+        apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, 0.f, health,
                          Level().timeServer());
+
+        // Install upper-body bone callbacks so the mirror tilts its spine when
+        // aiming in danger state instead of only rotating its head. Idempotent
+        // and self-heals once kinematics is loaded; same callbacks used for
+        // player dummies (lean is always 0 here, only the danger-state pitch
+        // contribution is used).
+        xrr_install_player_lean(obj);
 
         // Apply health directly (for HUD indicators)
         if (mask & AI_HEALTH)
@@ -346,6 +391,14 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         // Apply weapon state machine sync
         if (mask & AI_WEAPON_STATE)
             apply_weapon_state_sync(mon, weapon_state, weapon_substate);
+
+        // Apply invulnerability — propagates host script flags so peer can't kill
+        // quest NPCs or scripted-immune targets by shooting their local mirrors.
+        // Must use set_invulnerable_direct: the regular setter now blocks false-writes
+        // on mirror NPCs to prevent stalker_generic.update_invulnerability from
+        // resetting this every tick via the NPC's logic INI.
+        if (mask & AI_INVULN)
+            mon->set_invulnerable_direct(invulnerable != 0);
     }
 }
 
@@ -364,7 +417,7 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
     char anim_name[256] = {};
     if (name_len > 0) rd.r_raw(anim_name, name_len);
 
-    u16 client_id = mgr->mirror_client_id(host_id);
+    u16 client_id = mgr->mirrors().client_id(host_id);
     if (client_id == u16(-1)) return;
 
     CObject* obj = Level().Objects.net_Find(client_id);

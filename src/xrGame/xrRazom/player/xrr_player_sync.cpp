@@ -1,8 +1,8 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_player_sync.h"
-#include "xrr_mirror_helpers.h"
-#include "xrr_ai_flags.h"
+#include "../mirror/xrr_mirror_helpers.h"
+#include "../ai/xrr_ai_flags.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
@@ -13,6 +13,13 @@
 #include "PHMovementControl.h"
 #include "Inventory.h"
 #include "Weapon.h"
+#include "WeaponMagazined.h"
+#include "WeaponMagazinedWGrenade.h"
+#include "WeaponKnife.h"
+#include "Missile.h"
+#include "CustomDevice.h"
+#include "Torch.h"
+#include "Flashlight.h"
 #include "Level.h"
 #include "xr_level_controller.h"
 #include "../xrEngine/CameraBase.h"
@@ -36,10 +43,6 @@ static const float YAW_THRESH     = 0.035f; // ~2 deg in radians
 static const float HEALTH_THRESH  = 1.0f;
 static const float RADIATION_THRESH = 0.05f;
 
-// VEL_WALK is also used as the body-yaw selection threshold (below this
-// the actor is treated as stationary and body_yaw falls back to facing).
-static const float VEL_WALK = 0.5f;
-
 // State baseline lives on XrrNetManager::m_player_sync so end_session / level reload
 // reset it cleanly. See xrr_player_sync.h for the struct definition.
 
@@ -56,32 +59,67 @@ static const float VEL_WALK = 0.5f;
 
 extern bool isActorAccelerated(u32 mstate, bool ZoomMode);
 
+// Anomaly has two distinct flashlight classes:
+//   • Head torch — CTorch (TORCH_SLOT). NVG also lives in TORCH_SLOT but isn't
+//     a CTorch, so smart_cast filters NVG-only out.
+//   • Hand torch — CFlashlight, CCustomDevice-derived (DETECTOR_SLOT, shared
+//     with detectors which aren't CFlashlight either).
+// Either or both can be active; mirror torch state is on if either is on.
+static bool xrr_actor_torch_on(CActor* actor)
+{
+    if (!actor) return false;
+    auto slot_active = [actor](u8 slot) -> bool {
+        if (PIItem item = actor->inventory().ItemFromSlot(slot))
+        {
+            if (CTorch* t = smart_cast<CTorch*>(item))
+                return t->torch_active();
+            if (CFlashlight* fl = smart_cast<CFlashlight*>(item))
+                return fl->torch_active();
+        }
+        return false;
+    };
+    return slot_active(TORCH_SLOT) || slot_active(DETECTOR_SLOT);
+}
+
+// vtier byte layout:
+//   bits 0-1: movement tier (0=Stand, 1=Walk, 2=Run, 3=Sprint)
+//   bits 2-3: airborne state (0=ground, 1=jump_begin, 2=falling, 3=landing)
+static const u8 VTIER_MOVE_MASK     = 0x03;
+static const u8 VTIER_AIRBORNE_SHIFT = 2;
+
 static u8 derive_player_vtier_from_intent(CActor* actor)
 {
     const u32 mstate = actor->MovingState();
-    if (!(mstate & mcAnyMove))
-        return 0;  // no key held → Stand
-    if (mstate & mcSprint)
-        return 3;  // Sprint
-    if (isActorAccelerated(mstate, actor->IsZoomAimingMode()))
-        return 2;  // Run (no walk modifier, no aim)
-    return 1;      // Walk (modifier active or aiming)
+
+    u8 move = 0;
+    if (mstate & mcAnyMove)
+    {
+        if (mstate & mcSprint)
+            move = 3;
+        else if (isActorAccelerated(mstate, actor->IsZoomAimingMode()))
+            move = 2;
+        else
+            move = 1;
+    }
+
+    u8 airborne = 0;
+    if (mstate & mcJump)
+        airborne = 1;
+    else if (mstate & mcFall)
+        airborne = 2;
+    else if (mstate & (mcLanding | mcLanding2))
+        airborne = 3;
+
+    return move | (airborne << VTIER_AIRBORNE_SHIFT);
 }
 
-// ── Helper: derive body yaw from movement vector when moving, facing otherwise ─
-// Using actor->Direction() (where the camera looks) for body_yaw makes a
-// strafing actor's mirror face forward while sliding sideways. Take the yaw
-// from the horizontal velocity vector when the actor is actually moving so
-// the proxy stalker's locomotion animation aligns with travel direction.
+// ── Helper: derive body yaw from camera-facing direction ──────────────────────
+// Vanilla STALKER actors keep their body aligned with the camera — strafing is
+// a sideways step, not a body rotation. Using velocity direction would make
+// the proxy spin in a circle when the player taps W→D→S→A in sequence while
+// the camera stays put.
 static float derive_body_yaw(CActor* actor)
 {
-    if (actor->character_physics_support() && actor->character_physics_support()->movement())
-    {
-        const Fvector& vel = actor->character_physics_support()->movement()->GetVelocity();
-        const float vh = std::sqrtf(vel.x * vel.x + vel.z * vel.z);
-        if (vh > VEL_WALK)
-            return atan2f(vel.x, vel.z);
-    }
     const Fvector dir = actor->Direction();
     return atan2f(dir.x, dir.z);
 }
@@ -102,18 +140,38 @@ static u8 derive_player_flags(CActor* actor)
     PIItem active = actor->inventory().ActiveItem();
     if (CWeapon* w = smart_cast<CWeapon*>(active))
     {
-        if (w->IsWorking())
+        // CWeaponKnife::FireStart() never calls CShootingObject::FireStart() so
+        // bWorking stays false during melee attacks — use GetState() for knives.
+        // Ranged weapons must NOT use GetState()==eFire: the eFire state persists
+        // for the full fire-animation duration after the trigger is released
+        // (~100 ms for MP5 @ 600 RPM), which causes FLAG_FIRING to stay set too
+        // long and turns a single tap on the peer into a short burst on the proxy.
+        bool is_knife = smart_cast<CWeaponKnife*>(w) != nullptr;
+        if (w->IsWorking() || (is_knife && (w->GetState() == CWeapon::eFire || w->GetState() == CWeapon::eFire2)))
             flags |= FLAG_FIRING;
         if (w->GetState() == CWeapon::eReload)
             flags |= FLAG_RELOAD;
         if (w->strapped_mode())
             flags |= FLAG_STRAPPED;          // weapon on back → Free (relaxed)
+        else if (Actor()->is_safemode())
+            ;                                // lowered weapon (B key) → Free (relaxed)
         else
             flags |= FLAG_MENTAL_LO;         // weapon in hand → Danger (ready pose)
     }
+    else if (CMissile* m = smart_cast<CMissile*>(active))
+    {
+        // Grenade in hand. Repurpose FLAG_RELOAD as "charging" (eReady) —
+        // the proxy's apply_firing_state mirrors it through OnStateSwitch.
+        // Plain CWeapon::eReload doesn't apply to missiles, so this bit is
+        // otherwise unused here. Only flag the held charge state; instant-
+        // throw transitions are too brief and would race PLAYER_GRENADE_THROW.
+        if (m->GetState() == CMissile::eReady)
+            flags |= FLAG_RELOAD;
+        flags |= FLAG_MENTAL_LO;
+    }
     else if (active)
     {
-        // Non-weapon item in hand (grenade, knife, etc.) — ready pose, no fire/reload.
+        // Other non-weapon item in hand (knife, detector, etc.) — ready pose.
         flags |= FLAG_MENTAL_LO;
     }
     // else: nothing in hand → Free mental state (default, bits stay 00)
@@ -144,7 +202,25 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
 
     // Get local actor
     CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
-    if (!actor || !actor->g_Alive()) return;
+    bool is_alive = actor && actor->g_Alive();
+
+    if (!is_alive)
+    {
+        // Detect alive→dead transition: send PLAYER_DIED once so remote clients
+        // call Die() on the proxy and play the ragdoll animation.
+        if (st.last_alive)
+        {
+            st.last_alive = false;
+            XrrWriter w;
+            w.w_u64(mgr->get_my_snetid());
+            if (mgr->is_host())
+                mgr->send_rpc_all(XrrMsgType::PLAYER_DIED, w.buf);
+            else
+                mgr->send_to_host_reliable(XrrMsgType::PLAYER_DIED, w.buf);
+        }
+        return;
+    }
+    st.last_alive = true;
 
     // Read current state
     Fvector pos = actor->Position();
@@ -155,16 +231,54 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     CCameraBase* cam = actor->cam_Active();
     float torso_yaw = cam ? cam->yaw : body_yaw;
     float torso_pitch = cam ? cam->pitch : 0.f;
+    // Lean (Q/E peek) — actor's r_torso.roll is the live lean state, applied
+    // by the engine's torso bones (see ActorAnimation.cpp r_torso.roll usage).
+    float torso_roll = actor->Orientation().roll;
 
     float health = actor->GetfHealth();
     float radiation = actor->g_Radiation();
     u8 flags = derive_player_flags(actor);
     u8 slot = static_cast<u8>(actor->inventory().GetActiveSlot());
+    // TODO: mirror PDA-in-hand pose once we have a proper animation for it
+    if (slot == PDA_SLOT)
+        slot = NO_ACTIVE_SLOT;
     // Receiver derives movement_type from NET deque velocity (see
     // CAI_Stalker::UpdateCL speed-derive). Sender ships intent-based vtier
     // for AI-broadcast wire compatibility and diagnostics; receiver ignores
     // it for player proxies.
     u8 vtier = derive_player_vtier_from_intent(actor);
+
+    u8 shot_delta = 0;
+    if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(actor->inventory().ActiveItem()))
+    {
+        u8  curr_ammo    = static_cast<u8>(w->GetAmmoElapsed());
+        u16 curr_item_id = w->object_id();
+        bool curr_gl_mode = false;
+        if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(w))
+            curr_gl_mode = gl->GetGrenadeLauncherMode();
+        // Identity: same item id AND same GL mode. GL mode swap flips
+        // GetAmmoElapsed() between primary and GL magazines — treat as a
+        // fresh delta-baseline to avoid a phantom shot_delta from the swap.
+        bool same_weapon = (st.prev_active_item_id == curr_item_id)
+                        && (st.prev_gl_mode == curr_gl_mode);
+        if (same_weapon
+            && st.prev_ammo_elapsed != 0xFF        // initialized
+            && !(flags & FLAG_RELOAD)              // not mid-reload (ammo may change as mag empties)
+            && curr_ammo < st.prev_ammo_elapsed)   // ammo went down → shots fired
+        {
+            u8 delta = st.prev_ammo_elapsed - curr_ammo;
+            shot_delta = (delta > 15) ? u8(15) : delta;  // cap to 4-bit range (never > 1 in practice)
+        }
+        st.prev_ammo_elapsed   = curr_ammo;
+        st.prev_active_item_id = curr_item_id;
+        st.prev_gl_mode        = curr_gl_mode;
+    }
+    else
+    {
+        st.prev_ammo_elapsed   = 0xFF;  // reset when no magazined weapon equipped
+        st.prev_active_item_id = u16(-1);
+        st.prev_gl_mode        = false;
+    }
 
     // Compute delta mask
     st.tick_count++;
@@ -174,7 +288,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     if (is_heartbeat || !st.baseline_valid)
     {
         // First send or heartbeat: force all bits
-        mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION;
+        mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN;
     }
     else
     {
@@ -202,9 +316,22 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
             mask |= AI_FLAGS;
         if (std::fabsf(radiation - st.radiation) > RADIATION_THRESH)
             mask |= PLAYER_RADIATION;
+        if (std::fabsf(torso_roll - st.torso_roll) > YAW_THRESH)
+            mask |= PLAYER_LEAN;
     }
 
+    // shot_delta is always fresh (not delta-compressed); include regardless of heartbeat.
+    if (shot_delta > 0) mask |= PLAYER_SHOTS;
+
     if (mask == 0) return; // Nothing changed
+
+    if (mask & (AI_FLAGS | PLAYER_SHOTS))
+    {
+        PIItem active = actor->inventory().ActiveItem();
+        const char* wpn = active ? active->object().cNameSect().c_str() : "none";
+        Msg("[xrRazom][fire-send] mask=0x%04x flags=0x%02x delta=%u wpn=%s",
+            (unsigned)mask, (unsigned)flags, (unsigned)shot_delta, wpn);
+    }
 
     // Serialize.
     XrrWriter w;
@@ -234,6 +361,10 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     }
     if (mask & PLAYER_RADIATION)
         w.w_f32(radiation);
+    if (mask & PLAYER_LEAN)
+        w.w_f32(torso_roll);
+    if (mask & PLAYER_SHOTS)
+        w.w_u8(shot_delta);
 
     // Send
     if (mgr->is_host())
@@ -250,6 +381,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     st.body_yaw = body_yaw;
     st.torso_yaw = torso_yaw;
     st.torso_pitch = torso_pitch;
+    st.torso_roll = torso_roll;
     st.health = health;
     st.radiation = radiation;
     st.flags = flags;
@@ -276,6 +408,7 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     CCameraBase* cam = actor->cam_Active();
     float torso_yaw = cam ? cam->yaw : body_yaw;
     float torso_pitch = cam ? cam->pitch : 0.f;
+    float torso_roll = actor->Orientation().roll;
 
     float health = actor->GetfHealth();
     float radiation = actor->g_Radiation();
@@ -285,7 +418,7 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     // vtier verbatim (typically 0 = Stand for a just-joined peer).
     u8 vtier = mgr->m_player_sync.vtier;
 
-    u16 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION;
+    u16 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN;
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());
@@ -302,6 +435,7 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     w.w_u8(slot);
     w.w_u8(vtier);
     w.w_f32(radiation);
+    w.w_f32(torso_roll);
 
     if (mgr->is_host())
     {
@@ -337,6 +471,33 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
         mgr->send_to_host_reliable(XrrMsgType::PLAYER_STATE, w.buf);
         Msg("[xrRazom][player-sync] send_full to host (reliable)");
     }
+
+    // Join-time equipped sync — fire a full PLAYER_EQUIPPED so the receiver
+    // gets visual/outfit/weapon/slot AND the bitfield-style state (addon_state,
+    // fire_mode_index, gl_mode, detector_sec, torch_on/torch_sec) that
+    // poll_equipped only emits on change. Without this, a peer joining with
+    // any of those already non-default would never broadcast the initial state.
+    {
+        pcstr     visual_pc = actor->cNameVisual().c_str();
+        xr_string visual    = visual_pc ? visual_pc : "";
+
+        xr_string outfit_sec;
+        if (PIItem outfit = actor->inventory().ItemFromSlot(OUTFIT_SLOT))
+            outfit_sec = outfit->object().cNameSect().c_str();
+
+        xr_string weapon_sec;
+        u8 active_slot = static_cast<u8>(actor->inventory().GetActiveSlot());
+        if (active_slot == PDA_SLOT)
+            active_slot = NO_ACTIVE_SLOT;
+        else if (PIItem active = actor->inventory().ActiveItem())
+            weapon_sec = active->object().cNameSect().c_str();
+
+        xrr_player_sync_send_equipped(mgr,
+                                      visual.c_str(),
+                                      outfit_sec.c_str(),
+                                      weapon_sec.c_str(),
+                                      active_slot);
+    }
 }
 
 // ── Reset baseline ─────────────────────────────────────────────────────────────
@@ -356,15 +517,37 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
 {
     if (!mgr || !mgr->is_session_active()) return;
 
-    // Read addon state (scope/silencer/GL bitfield) from the local actor's active
-    // weapon. Done here in C++ to avoid plumbing a new Lua binding for GetAddonsState.
     u8 addon_state = 0;
+    u8 fire_mode_index = 0;
+    u8 gl_mode = 0;
+    u8 torch_on = 0;
+    xr_string detector_sec;
+    // Proxy spawns a single canonical CTorch regardless of which actor light
+    // is on — head torch (TORCH_SLOT) and/or hand torch (DETECTOR_SLOT) both
+    // resolve to the same proxy bone-mounted light. Constant section avoids
+    // respawn churn when the actor toggles between the two.
+    xr_string torch_sec = "device_torch";
     if (g_pGameLevel)
     {
         if (CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity()))
         {
-            if (CWeapon* wpn = smart_cast<CWeapon*>(actor->inventory().ActiveItem()))
-                addon_state = wpn->GetAddonsState();
+            if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(actor->inventory().ActiveItem()))
+            {
+                addon_state     = wpn->GetAddonsState();
+                fire_mode_index = static_cast<u8>(wpn->GetFireModeIndex());
+                if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
+                    gl_mode = gl->GetGrenadeLauncherMode() ? 1 : 0;
+            }
+            // Detector slot may hold either a detector OR a hand torch; only treat as
+            // a "detector" when CCustomDevice and visible. Hand torch is read below.
+            if (PIItem det = actor->inventory().ItemFromSlot(DETECTOR_SLOT))
+            {
+                CCustomDevice* dev = smart_cast<CCustomDevice*>(det);
+                if (dev && dev->GetState() != CHUDState::eHidden)
+                    detector_sec = det->object().cNameSect().c_str();
+            }
+            if (xrr_actor_torch_on(actor))
+                torch_on = 1;
         }
     }
 
@@ -375,6 +558,11 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     w.w_str(weapon_section ? weapon_section : "");
     w.w_u8(slot);
     w.w_u8(addon_state);
+    w.w_str(detector_sec.c_str());
+    w.w_u8(fire_mode_index);
+    w.w_u8(gl_mode);
+    w.w_u8(torch_on);
+    w.w_str(torch_sec.c_str());
 
     if (mgr->is_host())
         mgr->send_rpc_all(XrrMsgType::PLAYER_EQUIPPED, w.buf);
@@ -410,8 +598,21 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     PIItem active = actor->inventory().ActiveItem();
     u8     slot   = static_cast<u8>(actor->inventory().GetActiveSlot());
 
+    // TODO: mirror PDA-in-hand pose once we have a proper animation for it.
+    // 3D PDA: when the player opens the PDA, PDA_SLOT becomes active. Stalkers
+    // can't hold a PDA (CanPutInSlot returns false), so sending this as a weapon
+    // would spawn a stuck PDA item on the proxy. Treat PDA as "no weapon" — the
+    // proxy just holsters its current weapon while the player browses the PDA.
+    if (slot == PDA_SLOT)
+    {
+        active = nullptr;
+        slot   = NO_ACTIVE_SLOT;
+    }
+
     xr_string weapon_sec;
     u8        addon_state = 0;
+    s8        fire_mode_index = 0;
+    bool      gl_mode = false;
     if (active)
     {
         weapon_sec = active->object().cNameSect().c_str();
@@ -427,10 +628,32 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
                 return;
         }
 
-        // Addon state only applies to weapons; grenades and other items have none.
-        if (CWeapon* wpn = smart_cast<CWeapon*>(active))
+        if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(active))
+        {
             addon_state = wpn->GetAddonsState();
+            fire_mode_index = static_cast<s8>(wpn->GetFireModeIndex());
+            if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
+                gl_mode = gl->GetGrenadeLauncherMode();
+        }
+        else if (CWeapon* wpn = smart_cast<CWeapon*>(active))
+        {
+            addon_state = wpn->GetAddonsState();
+        }
     }
+
+    xr_string detector_sec;
+    if (PIItem det = actor->inventory().ItemFromSlot(DETECTOR_SLOT))
+    {
+        CCustomDevice* dev = smart_cast<CCustomDevice*>(det);
+        if (dev && dev->GetState() != CHUDState::eHidden)
+            detector_sec = det->object().cNameSect().c_str();
+    }
+
+    // Section sent is constant — proxy spawns one canonical device_torch
+    // regardless of which actor light is the source (head torch / hand torch /
+    // both), avoiding respawn churn when the actor toggles between them.
+    bool      torch_on  = xrr_actor_torch_on(actor);
+    xr_string torch_sec = "device_torch";
 
     // First valid poll seeds the baseline without sending — actor spawn already
     // pushes initial state through xrr_player_sync_send_full.
@@ -441,23 +664,39 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         st.last_weapon_sec       = weapon_sec;
         st.last_slot             = slot;
         st.last_addon_state      = addon_state;
+        st.last_detector_sec     = detector_sec;
+        st.last_fire_mode_index  = fire_mode_index;
+        st.last_gl_mode          = gl_mode;
+        st.last_torch_on         = torch_on;
+        st.last_torch_sec        = torch_sec;
         st.equipped_baseline_valid = true;
         return;
     }
 
-    bool visual_changed  = (st.last_visual      != visual);
-    bool outfit_changed  = (st.last_outfit_sec  != outfit_sec);
-    bool weapon_changed  = (st.last_weapon_sec  != weapon_sec);
-    bool slot_changed    = (st.last_slot        != slot);
-    bool addon_changed   = (st.last_addon_state != addon_state);
+    bool visual_changed     = (st.last_visual           != visual);
+    bool outfit_changed     = (st.last_outfit_sec       != outfit_sec);
+    bool weapon_changed     = (st.last_weapon_sec       != weapon_sec);
+    bool slot_changed       = (st.last_slot             != slot);
+    bool addon_changed      = (st.last_addon_state      != addon_state);
+    bool detector_changed   = (st.last_detector_sec     != detector_sec);
+    bool fire_mode_changed  = (st.last_fire_mode_index  != fire_mode_index);
+    bool gl_mode_changed    = (st.last_gl_mode          != gl_mode);
+    bool torch_changed      = (st.last_torch_on         != torch_on)
+                           || (st.last_torch_sec        != torch_sec);
 
-    if (!visual_changed && !outfit_changed && !weapon_changed && !slot_changed && !addon_changed)
+    if (!visual_changed && !outfit_changed && !weapon_changed && !slot_changed
+        && !addon_changed && !detector_changed && !fire_mode_changed
+        && !gl_mode_changed && !torch_changed)
         return;
 
-    // Addon-only change while the same weapon stays active: send empty
-    // visual/armor so the peer's apply path doesn't redundantly re-skin the
-    // proxy (xrr_rpc_player_sync skips visual swap when string is empty).
-    if (!visual_changed && !outfit_changed && !weapon_changed && !slot_changed && addon_changed)
+    // Light-change-only path (addon flip OR torch flip while same weapon/outfit
+    // stays active): send empty visual/armor so the peer's apply path doesn't
+    // redundantly re-skin the proxy (xrr_rpc_player_sync skips visual swap on
+    // empty string).
+    bool only_light_change = !visual_changed && !outfit_changed
+                          && !weapon_changed && !slot_changed && !detector_changed
+                          && (addon_changed || torch_changed || fire_mode_changed || gl_mode_changed);
+    if (only_light_change)
     {
         xrr_player_sync_send_equipped(mgr, "", "", weapon_sec.c_str(), slot);
     }
@@ -470,9 +709,14 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
                                       slot);
     }
 
-    st.last_visual      = visual;
-    st.last_outfit_sec  = outfit_sec;
-    st.last_weapon_sec  = weapon_sec;
-    st.last_slot        = slot;
-    st.last_addon_state = addon_state;
+    st.last_visual           = visual;
+    st.last_outfit_sec       = outfit_sec;
+    st.last_weapon_sec       = weapon_sec;
+    st.last_slot             = slot;
+    st.last_addon_state      = addon_state;
+    st.last_detector_sec     = detector_sec;
+    st.last_fire_mode_index  = fire_mode_index;
+    st.last_gl_mode          = gl_mode;
+    st.last_torch_on         = torch_on;
+    st.last_torch_sec        = torch_sec;
 }

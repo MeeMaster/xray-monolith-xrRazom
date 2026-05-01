@@ -1,5 +1,7 @@
 #pragma once
 
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrr_is_mirror_npc
+
 IC bool CCustomMonster::angle_lerp_bounds(float& a, float b, float c, float d)
 {
 	if (c * d >= angle_difference(a, b))
@@ -96,12 +98,29 @@ IC void CCustomMonster::critical_wounded_state_stop()
 
 IC void CCustomMonster::invulnerable(const bool& invulnerable)
 {
+	// xrRazom: block false-writes from local scripts on both player-dummy proxies
+	// and NPC mirrors. stalker_generic.update_invulnerability reads the NPC's logic
+	// INI every tick and calls invulnerable(false/true) — for mirrors this would
+	// override the host-authoritative value synced by the AI broadcast. Only the
+	// network apply path may change the flag on mirrors; it uses set_invulnerable_direct.
+	if (!invulnerable)
+	{
+		if (xrr_is_player_dummy(ID()) && !xrr_friendly_fire())
+			return;
+		if (xrr_is_mirror_npc(ID()))
+			return;
+	}
 	m_invulnerable = invulnerable;
 }
 
 IC bool CCustomMonster::invulnerable() const
 {
 	return (m_invulnerable);
+}
+
+IC void CCustomMonster::set_invulnerable_direct(bool v)
+{
+	m_invulnerable = v;
 }
 
 IC moving_object* CCustomMonster::get_moving_object() const

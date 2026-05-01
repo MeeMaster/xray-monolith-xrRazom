@@ -5,10 +5,12 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 #include "xrr_pstor_serialize.h"
+#include "xrr_pda_sync.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_graph_registry.h"
 #include "alife_registry_container.h"
+#include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include <cstring>
 
@@ -151,9 +153,21 @@ void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
                                               : static_cast<u16>(lua_tointeger(L, -1));
                 lua_pop(L, 1);
 
+                // Host-authoritative target. Peer locks against target_functor
+                // re-resolution; see xrr_patch_tasks.script for the wrap and
+                // xrr_net_client.script OnJoinTask for the shadow-spawn fallback.
+                lua_getfield(L, -1, "current_target");
+                u32 target_id = lua_isnil(L, -1) ? 0u
+                                                  : static_cast<u32>(lua_tointeger(L, -1));
+                lua_pop(L, 1);
+
                 pstor_write_lua_str(w, task_id, id_len);
                 w.w_u32(giver_id);
                 w.w_u16(stage);
+                w.w_u32(target_id);
+                write_task_shadow_meta(w, target_id);
+                Msg("[xrRazom] SyncJoinTasks: task=%.*s giver=%u stage=%u target=%u",
+                    static_cast<int>(id_len), task_id, giver_id, stage, target_id);
                 ++count;
             }
         }
@@ -313,6 +327,89 @@ void emission(HSteamNetConnection conn, u64 netid, lua_State* L)
     };
     send(false, surge_active);
     send(true,  psi_active);
+}
+
+// ── Role markers + sterrain spots (PDA location spots) ───────────────────────
+
+// Both families ride the JOIN_MAP_SPOTS message. Receiver
+// (xrr_rpc_join.cpp handle_join_map_spots) dispatches per entry by spot
+// family — both go to XrrPdaSync now (the role + sterrain ports landed in
+// commits 2a and 2b).
+void role_markers(HSteamNetConnection conn, u64 netid, lua_State* L)
+{
+    (void)L;
+    Msg("[xrRazom][PDA] SyncJoinRoleMarkers: enter peer=%llu", netid);
+
+    XrrWriter w;
+    const size_t count_offset = w.buf.size();
+    w.w_u16(0);
+    u16 count = 0;
+
+    XrrPdaSync::append_role_to_join_bulk(w, count);
+    const u16 role_count = count;
+    XrrPdaSync::append_sterrain_to_join_bulk(w, count);
+    const u16 sterrain_count = static_cast<u16>(count - role_count);
+
+    if (count == 0)
+    { Msg("[xrRazom][PDA] SyncJoinRoleMarkers: 0 markers / 0 sterrain → peer %llu", netid); return; }
+
+    pstor_patch_u16(w.buf, count_offset, count);
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_MAP_SPOTS, w.buf);
+    Msg("[xrRazom][PDA] SyncJoinRoleMarkers: roles=%u sterrain=%u → peer %llu",
+        role_count, sterrain_count, netid);
+}
+
+// ── Faction-squad spots (warfare friendly squads on host's level) ────────────
+
+// Delegates to C++ XrrPdaSync — collector + dedup state moved to
+// src/xrGame/xrRazom/sync/xrr_pda_sync.cpp emit_faction_join_bulk.
+void faction_spots(HSteamNetConnection conn, u64 netid, lua_State* /*L*/)
+{
+    XrrPdaSync::emit_faction_join_bulk(conn, netid);
+}
+
+// ── Stash spots ──────────────────────────────────────────────────────────────
+
+// Delegates to C++ XrrPdaSync — collector + discovery state moved there.
+void stash_spots(HSteamNetConnection conn, u64 netid, lua_State* /*L*/)
+{
+    XrrPdaSync::emit_stash_join_bulk(conn, netid);
+}
+
+// ── Task shadow-spawn metadata (shared by JOIN_TASK_BULK + TASK_UPDATE) ──────
+
+void write_task_shadow_meta(XrrWriter& w, u32 target_id)
+{
+    pcstr   section     = "";
+    size_t  section_len = 0;
+    Fvector pos         = {0.f, 0.f, 0.f};
+    u32     lvid        = 0;
+    u16     gvid        = 0;
+
+    if (target_id != 0)
+    {
+        const CALifeSimulator* alife_sim = ai().get_alife();
+        if (alife_sim)
+        {
+            const CSE_ALifeDynamicObject* se = alife_sim->objects().object(
+                static_cast<u16>(target_id), true);
+            if (se)
+            {
+                section     = se->s_name.c_str();
+                section_len = section ? std::strlen(section) : 0;
+                pos         = se->o_Position;
+                lvid        = se->m_tNodeID;
+                gvid        = se->m_tGraphID;
+            }
+        }
+    }
+
+    pstor_write_lua_str(w, section, section_len);
+    w.w_f32(pos.x);
+    w.w_f32(pos.y);
+    w.w_f32(pos.z);
+    w.w_u32(lvid);
+    w.w_u16(gvid);
 }
 
 }  // namespace XrrJoinSync

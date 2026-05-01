@@ -100,6 +100,20 @@ human-readable error.
 | `0x1E` | `ALIFE_NPC_SCRIPT_ANIM` | host → all peers | `host_id(u32)`, `flags(u8)`. If `flags != 0xFF`: `anim_name(str)`. Flags: bit0=add_animation, bit1=hand, bit2=use_movement_ctrl. `0xFF` = clear all. |
 | `0x1F` | `ALIFE_NPC_WEAPON_CHANGE` | host → all peers | `host_id(u32)`, `section(str)`, `slot(u8)` |
 | `0x20` | `ALIFE_NPC_INVENTORY` | host → targeted peer | `host_id(u32)`, `client_id(u16)`, `items_data(str)` (`"section:count:cond,..."`) |
+| `0x21` | `GRENADE_THROW` | host → all peers | `thrower_id(u32)`, `section(str)`, `origin(3×f32)`, `velocity(3×f32)` — NPC grenade throw, peer attaches mirror grenade to mirror stalker |
+| `0x22` | `PLAYER_STATE` | peer → host → all peers (unreliable, ~50 Hz) | `sender_netid(u64)`, `mask(u16)`, then masked fields. Mask uses the same `AI_*` / `PLAYER_*` bits as `ALIFE_NPC_STATE_BULK` (`AI_POS`, `AI_YAW`, `AI_AIM`, `AI_HEALTH`, `AI_FLAGS`, `PLAYER_RADIATION`, `PLAYER_LEAN`, `PLAYER_SHOTS`). One entry per packet (no count/server-tick header). See `ai_sync_design.md §5` for field encoding. |
+| `0x23` | `PLAYER_EQUIPPED` | peer → host → all peers, reliable on-change | `sender_netid(u64)`, `visual(str)`, `armor_section(str)`, `weapon_section(str)`, `active_slot(u8)`, `addon_state(u8)`, `detector_section(str)`, `fire_mode_index(u8)`, `gl_mode(u8)`, `torch_on(u8)`, `torch_section(str)` |
+| `0x24` | `PLAYER_GRENADE_THROW` | peer → host → all peers (host echoes) | `sender_netid(u64)`, `section(str)`, `origin(3×f32)`, `velocity(3×f32)` |
+| `0x25` | `NPC_DIED` | host → all peers | `host_id(u32)` — peer ragdolls mirror via `Die()` |
+| `0x26` | `PEER_NPC_HIT` | peer → host | `sender_netid(u64)`, `target_host_id(u16)`, `power(f32)`, `dir(3×f32)`, `bone_id(u16)`, `hit_type(u8)`, `impulse(f32)` — peer's actor landed a hit on a mirrored NPC; host applies authoritative damage |
+| `0x27` | `NPC_HIT_PEER` | host → targeted peer | `attacker_host_id(u32)`, `power(f32)`, `dir(3×f32)`, `bone_id(u16)`, `hit_type(u8)`, `impulse(f32)` — host's NPC hit a player-dummy proxy; targeted peer plays the hit on its actor |
+| `0x28` | `PLAYER_DIED` | peer → host → all peers (host echoes) | `sender_netid(u64)` — local actor died; remote clients call `Die()` on the proxy and play ragdoll |
+| `0x29` | `PEER_ACTOR_HIT` | peer → host (FF-gated) | `sender_netid(u64)`, `power(f32)`, `dir(3×f32)`, `bone_id(u16)`, `hit_type(u8)`, `impulse(f32)` — peer's actor landed a hit on the host's player-dummy; target is implicit (host's own actor). Sent only when MCM `FriendlyFire` is on |
+| `0x2A` | `PLAYER_ITEM_DROP` | peer → host → all peers (host echoes) | `section(str)`, `x/y/z(f32)`, `lvid(u32)`, `gvid(u16)`, `condition(f32)` |
+| `0x2B` | `PLAYER_ITEM_PICKUP` | peer → host → all peers (host echoes) | `section(str)`, `x/y/z(f32)` |
+| `0x2C` | `MAP_SPOT_DELTA` | host → all peers | `action(u8)`, then variant payload — see _MAP_SPOT_DELTA actions_ below |
+| `0x2D` | `JOIN_FACTION_SPOTS` | host → joining client | `count(u16)`, then `count` × `[squad_srv(u32), commander_srv(u32), faction_id(u8)]` — friendly-squad faction-spot bulk (Phase A of `sync_join_all`) |
+| `0x2E` | `JOIN_PRE_COMPLETE` | host → joining client | _(empty payload)_ — sentinel ending Phase A of `sync_join_all`; opens the peer's first-update gate |
 
 **Note:** `SCRIPT_ACTION` (open string-eval dispatch) is intentionally absent from this
 protocol. It will not be added. See Migration note below.
@@ -118,16 +132,58 @@ Confirmed complete. RE session 2026-04-17 grepped STogether's Lua scripts — on
 
 ---
 
-## Join-time bulk sync (0x10–0x12)
+## MAP_SPOT_DELTA actions (0x2C)
 
-Sent from `OnClientReady` on the host — triggered when the client sends `CLIENT_READY (0x14)`,
-which only fires from `actor_on_first_update` on a real level (fake_start is suppressed).
+Each `MAP_SPOT_DELTA` packet starts with an action byte followed by an
+action-specific payload. Action codes are mirrored on both sides — keep
+`xrr_net_manager_send.cpp` and `handle_map_spot_delta` in `xrr_net_rpc.cpp` in
+sync.
 
-- `JOIN_TASK_BULK (0x10)` — all active tasks. One Lua `OnJoinTask` call per entry.
-- `JOIN_MAP_SPOTS (0x11)` — all custom map markers. One Lua `OnJoinMapSpot` call per entry.
-- `JOIN_ECONOMY (0x12)` — current difficulty factors (`diff_game`, `diff_eco`).
+| `action` | Name | Payload |
+| --- | --- | --- |
+| `0x01` | `ROLE_ADD` | `srv_id(u32)`, `spot_type(str)` — NPC role marker on a stalker (trader/medic/quest-giver icons). Peer translates `srv_id` via `MirrorClientId`. |
+| `0x02` | `ROLE_REMOVE` | `srv_id(u32)`, `spot_type(str)` |
+| `0x03` | `FACTION_ADD` | `squad_srv(u32)`, `commander_srv(u32)`, `faction_id(u8)` — friendly-squad badge. `commander_srv` is the squad commander's alife id; `faction_id` indexes the warfare community list. |
+| `0x04` | `FACTION_REMOVE` | `squad_srv(u32)` |
+| `0x05` | `STERRAIN_ADD` | `srv_id(u32)`, `spot_type(str)` — direct-id spot on a static level entity (smart terrain warfare circles, `primary_object` story landmarks). Peer applies `srv_id` directly without `MirrorClientId`. |
+| `0x06` | `STERRAIN_REMOVE` | `srv_id(u32)`, `spot_type(str)` |
 
-Stash and ongoing-task sync use the string-eval RPC path pending typed replacements.
+---
+
+## Join-time bulk sync (two-phase + gate)
+
+Triggered when the client sends `CLIENT_READY (0x14)` from `actor_on_first_update`
+on a real level (fake_start is suppressed). `XrrPlayerManager::sync_join_all`
+emits the bulks in two phases separated by an empty `JOIN_PRE_COMPLETE (0x2E)`
+sentinel:
+
+**Phase A — peer needs this before its first-update body runs.** Feeds
+`pda.fill_primary_objects` (`has_alife_info` + `level.map_has_object_spot`) and
+the task manager.
+
+- `JOIN_INFO_PORTIONS (0x18)` — info-portion list from host's ALife registry.
+- `JOIN_TASK_BULK (0x10)` — active tasks. One `OnJoinTask` per entry.
+- `JOIN_MAP_SPOTS (0x11)` — role markers + direct-id spots (`primary_object`, warfare circles).
+- `JOIN_FACTION_SPOTS (0x2D)` — friendly squad spots.
+- `JOIN_PRE_COMPLETE (0x2E)` — sentinel, no payload. Opens the peer's gate.
+
+**Phase B — streams into a running world after the gate opens.** Touches global
+tables and alife objects but is not consulted during first-update.
+
+- `JOIN_ACTOR_PSTOR (0x17)` — full actor pstor.
+- `JOIN_ECONOMY (0x12)` — difficulty factors.
+- `JOIN_ENTITIES_BULK (0x16)` — loot state of inv-boxes / corpses host already opened.
+- `EMISSION_SYNC_WITH (0x0E)` — current surge / psi-storm state.
+
+The peer-side gate is implemented by wrapping `actor_binder.update` in
+`xrr_callbacks.on_game_start`. Pass 1 (gate closed) fires
+`bind_stalker_ext.actor_on_first_update` so `xrr_callbacks` sends
+`CLIENT_READY`, then suppresses the inline first-update body for that tick by
+toggling `bCheckStart`. Pass 2 (gate open) lets the original update run
+normally, so `pda.fill_primary_objects` reads fully-populated info portions.
+Solo / host bypass the gate. A 5 s timeout forces the gate open if the
+sentinel never arrives; on late arrival, `OnJoinPreComplete` re-runs
+`fill_primary_objects` (idempotent via `level.map_has_object_spot`).
 
 ## Level join flow (0x13–0x15)
 
@@ -143,9 +199,17 @@ Client receives SHOW_START / LOAD_LEVEL
   → Vanilla faction-start level loads; actor_on_first_update fires on REAL level
   → SetGameLoaded(true) → pending join fires → ChangeLevel to host's level
   → actor_on_first_update on host's level → SendClientReady (0x14)
+    (peer-side gate is now closed: bCheckStart suppressed for this tick)
 
 Host receives CLIENT_READY (0x14)
-  → OnClientReady fires → full sync (tasks, map spots, economy, stashes, emission)
+  → sync_join_all Phase A: info_portions, tasks, role+faction spots
+  → JOIN_PRE_COMPLETE (0x2E)  ──── opens peer's first-update gate ────
+  → sync_join_all Phase B: actor_pstor, economy, entities, emission
+
+Peer receives JOIN_PRE_COMPLETE → _G.XrrJoinSyncReady = true
+  → next bind_stalker:update tick: pass 2 runs the original first-update
+    body against fully-populated info portions; fill_primary_objects
+    sees host's story landmarks immediately.
 ```
 
 `LOAD_LEVEL` and `SHOW_START` carry identical payloads; the difference is UI behaviour only.

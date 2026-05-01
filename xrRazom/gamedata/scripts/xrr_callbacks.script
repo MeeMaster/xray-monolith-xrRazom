@@ -15,7 +15,11 @@ local function on_game_load()
 end
 
 local function actor_on_first_update()
-    GameLoaded = true
+    -- _G prefix is required: bare `GameLoaded` would write to xrr_callbacks's
+    -- module env, leaving xrr_core's _G.GameLoaded at false. RestoreSettings
+    -- (defined in xrr_core) then reads false and short-circuits before
+    -- pushing settings to the DLL.
+    _G.GameLoaded = true
 
     -- fake_start immediately transitions to the faction-start level.
     -- Setting m_game_loaded here would race the vanilla level-change and lose;
@@ -26,25 +30,10 @@ local function actor_on_first_update()
     GameManager:SetGameLoaded(true)
     RestoreSettings()
 
-    -- Client on real level: notify host that actor is alive and ready to receive sync.
-    -- Guard: if JoinTargetLevel is still set, the C++ pending join hasn't fired yet —
-    -- xrr_do_pending_join will ChangeLevel to the actual destination shortly.
-    -- Wait for that level to load before sending CLIENT_READY, so the host syncs once
-    -- the peer is actually on the right level and the scripts survive the transition.
-    if IIsClient() then
-        -- Defer CLIENT_READY while a pending join is waiting to fire.
-        -- Uses C++ HasPendingJoin() — survives Lua module reloads on level transitions.
-        if GameManager:HasPendingJoin() then
-            log("[xrRazom] actor_on_first_update: pending join active, deferring CLIENT_READY")
-            return
-        end
-        local vis  = db.actor:get_visual_name()
-        local pos  = db.actor:position()
-        local fac  = db.actor:character_community() or "stalker"
-        local lvid = db.actor:level_vertex_id()
-        local gvid = db.actor:game_vertex_id()
-        GameManager:SendClientReady(vis, fac, pos.x, pos.y, pos.z, lvid, gvid)
-    end
+    -- CLIENT_READY moved to engine CActor::net_Spawn (XrrNetManager::on_local_actor_net_spawned).
+    -- Firing at level-load completion gives host's bulk a much wider RTT window to arrive
+    -- before this Lua tick — covers the press-any-key pause and any long-load slack. The
+    -- fake_start and HasPendingJoin guards now live alongside the send in C++.
 
     -- Deferred: set_character_name triggers ALife serialization which re-enters Lua.
     CreateTimeEvent(0, "xrr_set_charname", 0, function()
@@ -133,8 +122,57 @@ local function actor_on_interaction(temp, _, section)
     end
 end
 
+-- Wraps actor_binder:update with a two-pass first-update gate. Pass 1 sends
+-- CLIENT_READY (via bind_stalker_ext.actor_on_first_update) without letting the
+-- inline first-update body run; pass 2 lets the original update run when
+-- _G.XrrJoinSyncReady is true. Solo/host bypass; 5s timeout fallback.
+local _orig_actor_binder_update = nil
+
+local function xrr_patched_actor_update(self, delta)
+    -- Solo / host: open gate immediately so vanilla flow runs in this tick.
+    if not _G.XrrJoinSyncReady then
+        if (not (IIsHosted() or IIsConnected())) or IIsHost() then
+            _G.XrrJoinSyncReady = true
+        end
+    end
+
+    if self.bCheckStart and not _G.XrrJoinSyncReady then
+        -- Pass 1: fire xrr_callbacks (sends CLIENT_READY) once, start deadline.
+        if not self._xrr_pass1_done then
+            bind_stalker_ext.actor_on_first_update(self, delta)
+            self._xrr_pass1_done    = true
+            self._xrr_gate_deadline = time_global() + 5000
+        end
+
+        -- Timeout fallback: late JOIN_PRE_COMPLETE will re-run fill_primary_objects.
+        if time_global() > (self._xrr_gate_deadline or 0) then
+            log("[xrRazom] join sync gate timed out — forcing open")
+            _G.XrrJoinSyncReady = true
+        end
+
+        if not _G.XrrJoinSyncReady then
+            -- Suppress _orig's bCheckStart block this tick. Per-tick managers
+            -- (task/weather/sound/items) below it still run — they're
+            -- sync-independent and tick safely on a fresh peer.
+            self.bCheckStart = nil
+            _orig_actor_binder_update(self, delta)
+            self.bCheckStart = true
+            return
+        end
+    end
+
+    -- Gate open: if bCheckStart is still true, pass 2 fires inline inside _orig
+    -- (fill_primary_objects sees full info portions). bind_stalker_ext fires a
+    -- second time here — idempotent (GameLoaded set twice, CLIENT_READY drops
+    -- via host's m_ready_peers guard, RestoreSettings is a settings push).
+    _orig_actor_binder_update(self, delta)
+end
+
 function on_game_start()
-    -- [HOOK 1] Client simulation patches (Sprint A — xrr_patch_client promoted).
+    -- [HOOK 1] Common patches — vanilla-script tweaks shared by host and client.
+    xrr_patch_common.apply()
+
+    -- [HOOK 1a] Client simulation patches (Sprint A — xrr_patch_client promoted).
     if IIsClient() then
         xrr_patch_client.apply()
         RegisterScriptCallback("npc_on_death_callback", xrr_on_mirrored_npc_death)
@@ -157,8 +195,15 @@ function on_game_start()
 
     -- [HOOK 3] Per-module on_game_start registrations.
     -- xrr_patch_quests.on_game_start()
-    xrr_pda_sync.on_game_start()
     xrr_net_server.on_game_start()
+
+    -- [HOOK 3a] First-update gate: defer fill_primary_objects + give_info_portion
+    -- until the host's Phase A bulk lands (info portions, tasks, map spots,
+    -- faction spots), signalled by JOIN_PRE_COMPLETE → _G.XrrJoinSyncReady.
+    if actor_binder and actor_binder.update then
+        _orig_actor_binder_update = actor_binder.update
+        actor_binder.update       = xrr_patched_actor_update
+    end
 
     -- [HOOK 4] Core Anomaly callbacks.
     RegisterScriptCallback("actor_on_first_update", actor_on_first_update)

@@ -124,10 +124,6 @@ _G.RPC = function(...)
     return GameManager:OnICustomScriptAction(...)
 end
 
-xr_conditions.IIsConnected = IIsConnected
-xr_conditions.IIsClient    = IIsClient
-xr_conditions.IIsHost      = IIsHost
-
 -- ============================================================
 -- TYPE HELPERS
 -- ============================================================
@@ -184,10 +180,6 @@ _G.IsDrugs = function(o)
     return false
 end
 
-_G.IsBowl = function(o)
-    return ini_sys:r_string(_section_of(o), "kind") == "i_mutant_cooked"
-end
-
 _G.IsDrink = function(o)
     return ini_sys:r_string(_section_of(o), "kind") == "i_drink"
 end
@@ -201,15 +193,9 @@ end
 -- ============================================================
 -- ALIFE HELPERS
 -- ============================================================
-_G.alife_register = function(se) alife():register(se) end
-
 _G.alife_object = function(id)
     if not id or id >= INVALID_ID then return end
     return alife():object(id)
-end
-
-_G.alife_record = function(se, tbl)
-    -- stub — used by full Anomaly builds
 end
 
 -- Extract position data from either a vector + lid/gid, or an object reference.
@@ -444,32 +430,8 @@ _G.alife_release_full_id     = function(id, msg) return alife_release_full(alife
 _G.alife_release_client_id   = function(id, msg) return alife_release_client(alife_object(id), msg) end
 
 -- ============================================================
--- SURGE / PSI-STORM BRIDGES
--- ============================================================
-if surge_manager then
-    function mp_set_state_surge(active)
-        if active then surge_manager.start_surge(true)
-        else           surge_manager.stop_surge(true) end
-    end
-end
-
-if psi_storm_manager then
-    function mp_set_state_storm(active)
-        if active then psi_storm_manager.start_psi_storm(true)
-        else           psi_storm_manager.stop_psi_storm(true) end
-    end
-end
-
--- ============================================================
 -- MISC HELPERS
 -- ============================================================
-xr_conditions.is_mp_actor = function(enemy) return enemy and IsActor(enemy) end
-
-function MPAttackCondition(entity, player)
-    if not IIsHost() then return false end
-    return true
-end
-
 _G.serialize_table_simple = function(tbl)
     local parts = {}
     for key, value in pairs(tbl) do

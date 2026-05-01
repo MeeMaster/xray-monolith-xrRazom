@@ -70,6 +70,7 @@ void CStalkerAnimationManager::reinit()
 
 	m_special_danger_move = false;
 	m_mirror_planner_state  = u32(-1);
+	m_mirror_airborne       = 0;
 }
 
 void CStalkerAnimationManager::set_mirror_planner_state(u32 state)

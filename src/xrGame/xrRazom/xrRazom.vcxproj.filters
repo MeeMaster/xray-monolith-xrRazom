@@ -13,6 +13,12 @@
     <Filter Include="sync">
       <UniqueIdentifier>{D4E5F6A7-B8C9-0123-DEF0-234567890123}</UniqueIdentifier>
     </Filter>
+    <Filter Include="ai">
+      <UniqueIdentifier>{E5F6A7B8-C9D0-1234-EF01-345678901234}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="mirror">
+      <UniqueIdentifier>{F6A7B8C9-D0E1-2345-F012-456789012345}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <!-- core/ -->
@@ -44,6 +50,21 @@
     <ClCompile Include="net\xrr_net_rpc.cpp">
       <Filter>net</Filter>
     </ClCompile>
+    <ClCompile Include="net\xrr_net_send_level.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
+    <ClCompile Include="net\xrr_rpc_alife.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
+    <ClCompile Include="net\xrr_rpc_join.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
+    <ClCompile Include="net\xrr_rpc_npc_hit.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
+    <ClCompile Include="net\xrr_rpc_player_sync.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
     <ClCompile Include="net\xrr_net_script.cpp">
       <Filter>net</Filter>
     </ClCompile>
@@ -69,29 +90,98 @@
     <ClCompile Include="player\xrr_player_manager.cpp">
       <Filter>player</Filter>
     </ClCompile>
+    <ClCompile Include="player\xrr_proxy_stalker.cpp">
+      <Filter>player</Filter>
+    </ClCompile>
     <ClInclude Include="player\xrr_player_manager.h">
       <Filter>player</Filter>
     </ClInclude>
+    <ClInclude Include="player\xrr_proxy_stalker.h">
+      <Filter>player</Filter>
+    </ClInclude>
+    <!-- ai/ -->
+    <ClCompile Include="ai\xrr_ai_broadcast.cpp">
+      <Filter>ai</Filter>
+    </ClCompile>
+    <ClInclude Include="ai\xrr_ai_broadcast.h">
+      <Filter>ai</Filter>
+    </ClInclude>
+    <ClInclude Include="ai\xrr_ai_flags.h">
+      <Filter>ai</Filter>
+    </ClInclude>
+    <!-- mirror/ -->
+    <ClCompile Include="mirror\xrr_mirror_apply.cpp">
+      <Filter>mirror</Filter>
+    </ClCompile>
+    <ClCompile Include="mirror\xrr_mirror_detector.cpp">
+      <Filter>mirror</Filter>
+    </ClCompile>
+    <ClCompile Include="mirror\xrr_mirror_registry.cpp">
+      <Filter>mirror</Filter>
+    </ClCompile>
+    <ClCompile Include="mirror\xrr_mirror_spawn.cpp">
+      <Filter>mirror</Filter>
+    </ClCompile>
+    <ClCompile Include="mirror\xrr_mirror_torch.cpp">
+      <Filter>mirror</Filter>
+    </ClCompile>
+    <ClCompile Include="mirror\xrr_mirror_weapon.cpp">
+      <Filter>mirror</Filter>
+    </ClCompile>
+    <ClCompile Include="mirror\xrr_npc_inventory.cpp">
+      <Filter>mirror</Filter>
+    </ClCompile>
+    <ClCompile Include="player\xrr_peer_proxy.cpp">
+      <Filter>player</Filter>
+    </ClCompile>
+    <ClInclude Include="mirror\xrr_mirror_apply.h">
+      <Filter>mirror</Filter>
+    </ClInclude>
+    <ClInclude Include="mirror\xrr_mirror_helpers.h">
+      <Filter>mirror</Filter>
+    </ClInclude>
+    <ClInclude Include="mirror\xrr_mirror_registry.h">
+      <Filter>mirror</Filter>
+    </ClInclude>
+    <!-- player/ (sync) -->
+    <ClCompile Include="player\xrr_player_lean.cpp">
+      <Filter>player</Filter>
+    </ClCompile>
+    <ClCompile Include="player\xrr_player_sync.cpp">
+      <Filter>player</Filter>
+    </ClCompile>
+    <ClInclude Include="player\xrr_player_lean.h">
+      <Filter>player</Filter>
+    </ClInclude>
+    <ClInclude Include="player\xrr_player_sync.h">
+      <Filter>player</Filter>
+    </ClInclude>
     <!-- sync/ -->
-    <ClCompile Include="sync\xrr_ai_broadcast.cpp">
+    <ClCompile Include="sync\xrr_alife_send.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_grenade_send.cpp">
       <Filter>sync</Filter>
     </ClCompile>
     <ClCompile Include="sync\xrr_join_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
-    <ClCompile Include="sync\xrr_mirror_apply.cpp">
+    <ClCompile Include="sync\xrr_online_bulk.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_pda_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
     <ClCompile Include="sync\xrr_pstor_serialize.cpp">
       <Filter>sync</Filter>
     </ClCompile>
-    <ClInclude Include="sync\xrr_ai_broadcast.h">
-      <Filter>sync</Filter>
-    </ClInclude>
     <ClInclude Include="sync\xrr_join_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
-    <ClInclude Include="sync\xrr_mirror_apply.h">
+    <ClInclude Include="sync\xrr_online_bulk.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_pda_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_pstor_serialize.h">

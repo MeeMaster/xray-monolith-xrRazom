@@ -123,8 +123,11 @@ public:
 	bool IsAmmoAvailable();
 	virtual void UnloadMagazine(bool spawn_ammo = true);
 
-	// Refill magazine for mirror NPC sync (xrRazom) - visual only, no ammo consumption
-	void RefillMagazineForMirror();
+	// Refill magazine for mirror NPC sync (xrRazom) - visual only, no ammo consumption.
+	// Virtual so CWeaponMagazinedWGrenade can also re-attach the underbarrel rocket.
+	virtual void RefillMagazineForMirror();
+	void ForceReadyToFire()    { fShotTimeCounter = -0.001f; }
+	int  GetFireModeIndex()  const { return m_iCurFireMode; }
 
 	virtual bool GetBriefInfo(II_BriefInfo& info);
 

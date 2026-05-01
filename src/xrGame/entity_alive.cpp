@@ -213,6 +213,15 @@ void CEntityAlive::shedule_Update(u32 dt)
 {
 	inherited::shedule_Update(dt);
 
+	// Mirrors (NPC mirrors + player dummies) are wire-driven. Running condition
+	// decay locally drains health independently of the authoritative source —
+	// radiation/bleeding/hunger/anomaly status push health to 0, then the
+	// KillEntity branch below fires even though the host actor is full-HP. The
+	// invulnerable() guard in CCustomMonster::Hit only blocks Hit-driven damage;
+	// it does not stop UpdateCondition.
+	if (xrr_is_mirror_npc(ID()))
+		return;
+
 	//condition update with the game time pass
 	conditions().UpdateConditionTime();
 	conditions().UpdateCondition();
@@ -312,6 +321,14 @@ void CEntityAlive::Hit(SHit* pHDS)
 			RELATION_REGISTRY().Action(EA, this, RELATION_REGISTRY::ATTACK);
 		}
 	}
+
+	// xrRazom: when the peer's local actor hits a mirror NPC, relay the hit to the host
+	// so the host applies authoritative damage + faction goodwill cascade.
+	// Local blood/flinch already rendered above — do not return early.
+	xrr_send_peer_npc_hit(ID(), HDS);
+	// PvP relays (host→peer + peer→host) live in CProxyStalker::Hit before the
+	// invulnerability gate. CEntityAlive::Hit isn't reached for invulnerable
+	// player_dummies, which is why those relays must sit higher up the chain.
 }
 
 void CEntityAlive::OnEvent(NET_Packet& P, u16 type)

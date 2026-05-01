@@ -13,11 +13,69 @@ void xrr_on_actor_info_portion(const char* info_id);
 // and must not be repurposed for xrRazom mirror detection.
 bool xrr_is_mirror_npc(u16 id);
 
+// Returns true when the given local entity id is a player-dummy proxy (the
+// remote player's avatar). Subset of xrr_is_mirror_npc — use this when behavior
+// must apply only to remote-player avatars, not generic NPC mirrors.
+bool xrr_is_player_dummy(u16 id);
+
+// Returns true when the friendly-fire / PvP MCM toggle is on. When true, player
+// dummies are NOT marked invulnerable to peer-local damage — peer's bullets and
+// other local hit sources land on the proxy normally. Real damage propagation
+// to the remote actor is TBD.
+bool xrr_friendly_fire();
+
+// Returns true when the given entity id is a CTorch we spawned on a player
+// proxy via MirrorRegistry::ensure_torch. Used by Lua-binding guards
+// (alife release / enable_attachable_item) to protect network-owned torches
+// from sr_light's per-tick strip routine.
+bool xrr_is_mirror_torch_item(u16 id);
+
 
 // Called from CMissile::activate_physic_shell when an NPC throws a grenade.
 // Reads throw_target() from the CAI_Stalker to send intended throw destination, not physics result.
 // No-op when there are no peers or when the thrower is a mirror NPC.
 void xrr_send_grenade_throw(u32 thrower_id, pcstr section);
+
+struct SHit;
+// Called from CEntityAlive::Hit when the local actor damages a mirrored NPC on peer side.
+// Sends PEER_NPC_HIT (reliable, peer→host) so the host can apply the damage to the
+// authoritative NPC and trigger faction goodwill cascade with the peer's proxy as attacker.
+// No-op on host, outside an active session, for player-dummy targets, or non-actor attackers.
+void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit);
+
+// Called from CCustomMonster::Hit before the invulnerability gate when an NPC hits a
+// player-dummy proxy on the host. Sends NPC_HIT_PEER (reliable, host→peer) so the peer
+// applies the damage to their local actor even though the proxy itself is immune.
+// No-op on peer, outside an active session, or when target is not a player dummy.
+void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit);
+
+// PvP companion to xrr_send_peer_npc_hit: when the local (peer-side) actor lands a
+// hit on a player-dummy (host as seen from peer), relays PEER_ACTOR_HIT to the host
+// so it applies authoritative damage to its own actor. No-op on host, outside an
+// active session, when target is not a player dummy, when attacker is not the local
+// actor, or when xrr_friendly_fire() is off. No goodwill cascade — PvP doesn't
+// touch faction relations.
+void xrr_send_peer_actor_hit(u16 target_client_id, const SHit& hit);
+
+// Called from CMissile::Throw when the local actor (player) throws a grenade.
+// Receiver spawns a mirror grenade attached to the sender's player dummy.
+// No-op when no host session is active.
+void xrr_send_player_grenade_throw(pcstr section,
+                                   float ox, float oy, float oz,
+                                   float vx, float vy, float vz);
+
+class CInventoryItem;
+
+// Called from CActor::OnItemTake when the player picks up any item.
+// Sends PLAYER_ITEM_PICKUP to peers so they can release the matching ground object.
+// No-op when there are no active peers.
+void xrr_on_actor_item_take(CInventoryItem* item);
+
+// Called from CActor::OnItemDrop when the player physically drops an item.
+// Not called for pre-destroy removals (consumed items, quest removals).
+// Sends PLAYER_ITEM_DROP to peers so they can spawn the item on their ground.
+// No-op when there are no active peers.
+void xrr_on_actor_item_drop(CInventoryItem* item);
 
 class CGameObject;
 
@@ -29,8 +87,8 @@ class CGameObject;
 void xrr_on_object_net_spawn(CGameObject* obj);
 
 // Called from CEntityAlive::Die for any dying entity.
-// On the host, broadcasts ENTITY_RELEASED so peers release their mirror.
-// Filters out the actor (handled by its own flow).
-// No-op on non-host or outside an active session.
+// On the host, broadcasts NPC_DIED so peers play death animation + ragdoll
+// on the mirror via CEntityAlive::Die. Filters out the actor (handled by its
+// own flow). No-op on non-host or outside an active session.
 void xrr_on_entity_die(CGameObject* victim);
 

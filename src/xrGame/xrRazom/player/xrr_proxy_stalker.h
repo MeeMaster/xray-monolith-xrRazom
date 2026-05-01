@@ -1,0 +1,40 @@
+#pragma once
+#include "ai/stalker/ai_stalker.h"
+
+struct SHit;
+class CInventoryItem;
+
+// CProxyStalker — client entity for peer player-proxy NPCs.
+// Inherits all CAI_Stalker plumbing; overrides the hot-path virtual methods to
+// implement proxy behaviour directly, removing the need for xrr_is_mirror_npc()
+// guards inside CAI_Stalker for player proxies.  NPC mirror guards in CAI_Stalker
+// remain and are now NPC-mirror-only.
+class CProxyStalker : public CAI_Stalker
+{
+    typedef CAI_Stalker inherited;
+public:
+    BOOL net_Spawn(CSE_Abstract* DC) override;
+    void Hit(SHit* pHDS) override;
+
+    void shedule_Update(u32 DT) override;
+    void OnItemTake(CInventoryItem* item) override;
+    void OnItemDrop(CInventoryItem* item, bool just_before_destroy) override;
+
+    // ── Player-proxy state application (called from RPC handlers) ────────────
+    void apply_flags(u8 flags, u8 slot, u8 vtier, u8 shot_delta);
+    void apply_equipped(pcstr visual, pcstr weapon, u8 slot, u8 addon_state,
+                        u8 fire_mode, u8 gl_mode, pcstr detector,
+                        pcstr torch_sec, u8 torch_on);
+    void apply_grenade_throw(pcstr section, const Fvector& origin, const Fvector& velocity);
+    void apply_death();
+
+    u8   last_fire_flags() const { return m_last_fire_flags; }
+
+private:
+    void apply_fire(u8 flags, u8 shot_delta);
+
+    u8 m_last_fire_flags  = 0;
+    u8 m_rising_credit    = 0;
+    u8 m_last_body        = u8(-1);
+    u8 m_last_mental      = u8(-1);
+};

@@ -32,6 +32,7 @@
 //
 #include "Actor.h"
 #include "xrRazom/net/xrr_net_manager.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 #include "ActorAnimation.h"
 #include "actor_anim_defs.h"
 #include "HudItem.h"
@@ -2506,12 +2507,16 @@ ALife::_TIME_ID CActor::TimePassedAfterDeath() const
 void CActor::OnItemTake(CInventoryItem* inventory_item)
 {
 	CInventoryOwner::OnItemTake(inventory_item);
+	xrr_on_actor_item_take(inventory_item);
 	if (OnClient()) return;
 }
 
 void CActor::OnItemDrop(CInventoryItem* inventory_item, bool just_before_destroy)
 {
 	CInventoryOwner::OnItemDrop(inventory_item, just_before_destroy);
+
+	if (!just_before_destroy)
+		xrr_on_actor_item_drop(inventory_item);
 
 	CCustomOutfit* outfit = smart_cast<CCustomOutfit*>(inventory_item);
 	if (outfit && inventory_item->m_ItemCurrPlace.type == eItemPlaceSlot)

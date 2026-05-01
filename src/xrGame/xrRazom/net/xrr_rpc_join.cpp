@@ -5,6 +5,7 @@
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_pstor_serialize.h"
+#include "../sync/xrr_pda_sync.h"
 
 // ── Join-sync message handlers ────────────────────────────────────────────────
 
@@ -124,8 +125,9 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     if (auto* mgr = XrrNetManager::get())
     {
         mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
-        mgr->clear_mirror_map();
+        mgr->mirrors().clear();
     }
+    XrrPdaSync::invalidate_stale_stash_anchors();
 
     lua_pushlstring(L, level_name.ptr, level_name.len);
     lua_pushnumber(L, static_cast<lua_Number>(lvid));
@@ -160,26 +162,93 @@ static void handle_join_task_bulk(lua_State* L, XrrReader& rd)
     u16 count = rd.r_u16();
     for (u16 i = 0; i < count; ++i)
     {
-        XrrStrView task_id  = rd.r_str();
-        u32        giver_id = rd.r_u32();
-        u16        stage    = rd.r_u16();
+        XrrStrView task_id     = rd.r_str();
+        u32        giver_id    = rd.r_u32();
+        u16        stage       = rd.r_u16();
+        u32        target_id   = rd.r_u32();  // host's current_target; 0 = no target
+        XrrStrView shadow_sec  = rd.r_str();   // section for shadow spawn; "" = none
+        float      shadow_x    = rd.r_f32();
+        float      shadow_y    = rd.r_f32();
+        float      shadow_z    = rd.r_f32();
+        u32        shadow_lvid = rd.r_u32();
+        u16        shadow_gvid = rd.r_u16();
         lua_pushlstring(L, task_id.ptr, task_id.len);
         lua_pushnumber(L, giver_id);
         lua_pushnumber(L, stage);
-        xrr_lua_call_safe(L, "OnJoinTask", 3);
+        lua_pushnumber(L, target_id);
+        lua_pushlstring(L, shadow_sec.ptr, shadow_sec.len);
+        lua_pushnumber(L, shadow_x);
+        lua_pushnumber(L, shadow_y);
+        lua_pushnumber(L, shadow_z);
+        lua_pushnumber(L, shadow_lvid);
+        lua_pushnumber(L, shadow_gvid);
+        xrr_lua_call_safe(L, "OnJoinTask", 10);
     }
 }
 
 static void handle_join_map_spots(lua_State* L, XrrReader& rd)
 {
     u16 count = rd.r_u16();
+    Msg("[xrRazom][PDA] JOIN_MAP_SPOTS recv: count=%u", count);
+    // The bulk mixes role markers (mirror-translated) and sterrain spots
+    // (direct-id) — receiver dispatches per entry. Both families now land
+    // in C++ XrrPdaSync; the Lua OnJoinMapSpot forwarder is dead.
+    (void)L;
+    char spot_buf[128];
     for (u16 i = 0; i < count; ++i)
     {
         XrrStrView spot_type = rd.r_str();
         u32        server_id = rd.r_u32();
-        lua_pushlstring(L, spot_type.ptr, spot_type.len);
-        lua_pushnumber(L, server_id);
-        xrr_lua_call_safe(L, "OnJoinMapSpot", 2);
+        const size_t copy_len = (spot_type.len < sizeof(spot_buf) - 1) ? spot_type.len : sizeof(spot_buf) - 1;
+        std::memcpy(spot_buf, spot_type.ptr, copy_len);
+        spot_buf[copy_len] = '\0';
+        if (XrrPdaSync::is_sterrain_spot(spot_buf))
+            XrrPdaSync::recv_join_sterrain(spot_buf, server_id);
+        else if (XrrPdaSync::is_role_spot(spot_buf))
+            XrrPdaSync::recv_join_role_marker(spot_buf, server_id);
+        else
+            Msg("[xrRazom][PDA] JOIN_MAP_SPOTS unknown family spot=%s id=%u", spot_buf, server_id);
+    }
+}
+
+static void handle_join_faction_spots(lua_State* /*L*/, XrrReader& rd)
+{
+    u16 count = rd.r_u16();
+    Msg("[xrRazom][PDA] JOIN_FACTION_SPOTS recv: count=%u", count);
+    XrrPdaSync::recv_join_faction_begin();
+    for (u16 i = 0; i < count; ++i)
+    {
+        u32 squad_srv = rd.r_u32();
+        u32 comm_srv  = rd.r_u32();
+        u8  fac_id    = rd.r_u8();
+        XrrPdaSync::recv_join_faction_spot(squad_srv, comm_srv, fac_id);
+    }
+}
+
+static void handle_join_stash_spots(lua_State* /*L*/, XrrReader& rd)
+{
+    u16 count = rd.r_u16();
+    Msg("[xrRazom][PDA] JOIN_STASH_SPOTS recv: count=%u", count);
+    char spot_buf[128], sec_buf[128], hint_buf[256];
+    for (u16 i = 0; i < count; ++i)
+    {
+        u32        host_id = rd.r_u32();
+        XrrStrView spot    = rd.r_str();
+        XrrStrView section = rd.r_str();
+        float      x       = rd.r_f32();
+        float      y       = rd.r_f32();
+        float      z       = rd.r_f32();
+        u32        lvid    = rd.r_u32();
+        u16        gvid    = rd.r_u16();
+        XrrStrView hint    = rd.r_str();
+        auto copy_sv = [](char* dst, size_t cap, XrrStrView sv) {
+            const size_t n = (sv.len < cap - 1) ? sv.len : cap - 1;
+            std::memcpy(dst, sv.ptr, n); dst[n] = '\0';
+        };
+        copy_sv(spot_buf, sizeof(spot_buf), spot);
+        copy_sv(sec_buf,  sizeof(sec_buf),  section);
+        copy_sv(hint_buf, sizeof(hint_buf), hint);
+        XrrPdaSync::recv_join_stash_spot(host_id, spot_buf, sec_buf, x, y, z, lvid, gvid, hint_buf);
     }
 }
 
@@ -239,6 +308,15 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnClientReady", 10);
 }
 
+// Empty payload. Sentinel that ends Phase A of the join sync — peer's
+// first-update gate opens once this fires.
+static void handle_join_pre_complete(lua_State* L, XrrReader& /*rd*/)
+{
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        mgr->mark_join_complete();
+    xrr_lua_call_safe(L, "OnJoinPreComplete", 0);
+}
+
 // ── Join message dispatcher ──────────────────────────────────────────────────
 
 bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection /*sender*/)
@@ -261,6 +339,14 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         handle_join_map_spots(L, rd);
         return true;
 
+    case XrrMsgType::JOIN_FACTION_SPOTS:
+        handle_join_faction_spots(L, rd);
+        return true;
+
+    case XrrMsgType::JOIN_STASH_SPOTS:
+        handle_join_stash_spots(L, rd);
+        return true;
+
     case XrrMsgType::JOIN_ECONOMY:
         handle_join_economy(L, rd);
         return true;
@@ -279,6 +365,10 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     case XrrMsgType::CLIENT_READY:
         handle_client_ready(L, rd);
+        return true;
+
+    case XrrMsgType::JOIN_PRE_COMPLETE:
+        handle_join_pre_complete(L, rd);
         return true;
 
     default:

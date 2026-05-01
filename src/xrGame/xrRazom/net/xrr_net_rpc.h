@@ -8,42 +8,75 @@ struct lua_State;
 
 enum class XrrMsgType : u8
 {
+    // --- session ---
     HELLO              = 0x00,
+    CHAT               = 0x08,
+    LOAD_LEVEL         = 0x13,  // level transition (no UI): reconnect or in-game zone change
+    CLIENT_READY       = 0x14,
+    SHOW_START         = 0x15,  // initial join only: set target level + show faction UI
+
+    // --- world events ---
     INTERACT           = 0x01,
     ENTITY_SPAWNED     = 0x02,
-    TASK_UPDATE        = 0x03,
     SOUND              = 0x04,
     ANIMATION          = 0x05,
     EMISSION           = 0x06,
     DROP_ITEM          = 0x07,
-    CHAT               = 0x08,
     QUEST_SPAWN        = 0x09,
     DESPAWN_REQUEST    = 0x0A,
     TIME_SYNC          = 0x0B,
     WEATHER_SYNC       = 0x0C,
+
+    // --- tasks ---
+    TASK_UPDATE        = 0x03,
     TASK_SYNC_WITH     = 0x0D,
     EMISSION_SYNC_WITH = 0x0E,
     FORCED_TASK        = 0x0F,
+
+    // --- join-time bulk ---
     JOIN_TASK_BULK     = 0x10,
     JOIN_MAP_SPOTS     = 0x11,
     JOIN_ECONOMY       = 0x12,
-    LOAD_LEVEL         = 0x13,  // level transition (no UI): reconnect or in-game zone change
-    CLIENT_READY       = 0x14,
-    SHOW_START         = 0x15,  // initial join only: set target level + show faction UI
-    JOIN_ENTITIES_BULK = 0x16,  // join-time loot state: inv boxes / corpses the host already looted
-    JOIN_ACTOR_PSTOR   = 0x17,  // join-time actor pstor sync (full, strip list applied)
-    JOIN_INFO_PORTIONS   = 0x18,  // join-time info-portion list from host's ALife registry
-    ALIFE_ONLINE_BULK    = 0x19,  // join-time snapshot of online stalkers/monsters on host level
-    ALIFE_ENTITY_ONLINE  = 0x1A,  // runtime: entity went online on host level → create mirror on client
-    ENTITY_RELEASED      = 0x1B,  // runtime: entity died/released on host → release mirror on client
-    PEER_NPC_KILLED      = 0x1C,  // peer → host: peer killed an NPC (host_id), host triggers death
-    ALIFE_NPC_STATE_BULK  = 0x1D,  // host → all peers: per-tick delta state for online stalkers/monsters
-    ALIFE_NPC_SCRIPT_ANIM = 0x1E,  // host → all peers: NPC play_cycle / add_animation event
-    ALIFE_NPC_WEAPON_CHANGE = 0x1F,  // host → all peers: NPC active weapon section changed
-    ALIFE_NPC_INVENTORY    = 0x20,  // host → peer: full inventory sync for a mirrored NPC
-    GRENADE_THROW          = 0x21,  // host → all peers: NPC grenade throw event
-    PLAYER_STATE           = 0x22,  // peer → host → all peers: player position/state delta stream
-    PLAYER_EQUIPPED        = 0x23,  // peer → host → all peers: player armor/weapon change event
+    JOIN_ENTITIES_BULK = 0x16,  // inv boxes / corpses the host already looted
+    JOIN_ACTOR_PSTOR   = 0x17,  // actor pstor sync (full, strip list applied)
+    JOIN_INFO_PORTIONS = 0x18,  // info-portion list from host's ALife registry
+    ALIFE_ONLINE_BULK  = 0x19,  // snapshot of online stalkers/monsters on host level
+
+    // --- NPC sync ---
+    ALIFE_ENTITY_ONLINE     = 0x1A,  // entity went online on host level → create mirror on client
+    ENTITY_RELEASED         = 0x1B,  // entity died/released on host → release mirror on client
+    PEER_NPC_KILLED         = 0x1C,  // peer → host: peer killed an NPC (host_id), host triggers death
+    ALIFE_NPC_STATE_BULK    = 0x1D,  // per-tick delta state for online stalkers/monsters
+    ALIFE_NPC_SCRIPT_ANIM   = 0x1E,  // NPC play_cycle / add_animation event
+    ALIFE_NPC_WEAPON_CHANGE = 0x1F,  // NPC active weapon section changed
+    ALIFE_NPC_INVENTORY     = 0x20,  // full inventory sync for a mirrored NPC
+    GRENADE_THROW           = 0x21,  // NPC grenade throw event
+    NPC_DIED                = 0x25,  // NPC died — peer ragdolls mirror via Die()
+    PEER_NPC_HIT            = 0x26,  // peer → host: peer's actor hit a mirrored NPC
+    NPC_HIT_PEER            = 0x27,  // host → peer: mirrored NPC hit the peer's player proxy
+
+    // --- player sync ---
+    PLAYER_STATE          = 0x22,  // player position/state delta stream
+    PLAYER_EQUIPPED       = 0x23,  // player armor/weapon change event
+    PLAYER_GRENADE_THROW  = 0x24,  // player grenade throw event
+    PLAYER_DIED           = 0x28,  // local actor died — call Die() on proxy
+    PEER_ACTOR_HIT        = 0x29,  // peer → host: peer hit host's player-dummy (PvP/FF)
+    PLAYER_ITEM_DROP      = 0x2A,  // player dropped an item on the ground
+    PLAYER_ITEM_PICKUP    = 0x2B,  // player picked up an item
+
+    // --- map / PDA spots ---
+    MAP_SPOT_DELTA        = 0x2C,  // host → peers: real-time role/faction spot add/remove
+    JOIN_FACTION_SPOTS    = 0x2D,  // host → joining peer: bulk friendly-squad faction-spot list
+
+    // --- join-time gate sentinel ---
+    JOIN_PRE_COMPLETE     = 0x2E,  // empty: end of Phase A bulk; opens peer's first-update gate
+
+    // --- stash / treasure spots (full mirror→direct→shadow chain) ---
+    JOIN_STASH_SPOTS      = 0x2F,  // host → joining peer: bulk treasure spots with shadow meta
+    PEER_STASH_DEPLOY     = 0x30,  // peer → host: forward deploy request (backpack, tent, sleepbag); host creates alife item + places spot, host wrapper broadcasts STASH_ADD
+
+    // --- notifications ---
+    GAME_NEWS             = 0x31,  // host → peers: PDA notification (caption, text, texture, delay, showtime, type)
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.
@@ -55,13 +88,17 @@ enum AiStateMask : u16
     AI_AIM          = 0x0004,  // torso yaw or pitch changed
     AI_HEALTH       = 0x0008,  // health changed
     AI_FLAGS        = 0x0010,  // body_state_flags / active_slot / velocity_tier changed
-    AI_DEAD         = 0x0020,  // alive→dead transition this tick (hint before ENTITY_RELEASED)
+    // AI_DEAD = 0x0020 — REMOVED: was a "alive→dead transition" hint, but the receiver
+    //                    never read it (death is handled via ENTITY_RELEASED / NPC_DIED).
     // AI_ANIM = 0x0040 — REMOVED: MotionID is engine-instance-local, not portable to peer.
     //                    Crashes with _Xrange when played on separately-loaded skeleton.
     //                    Semantic-key approach used instead (AI_PLANNER_STATE).
     AI_PLANNER_STATE = 0x0080, // v2 Layer 2: ObjectHandler planner action state — u8 state_id
     AI_WEAPON_STATE  = 0x0100, // weapon state machine (eReload, eFire, etc.) + reload substate
     PLAYER_RADIATION = 0x0200, // player-specific: radiation level (f32)
+    PLAYER_LEAN      = 0x0400, // player-specific: torso roll (Q/E peek lean) — f32 radians
+    AI_INVULN        = 0x0800, // NPC invulnerability flag (u8 0/1) — mirrors engine invulnerable()
+    PLAYER_SHOTS     = 0x1000, // player-specific: u8 shots-fired delta (ammo-elapsed decrement)
 };
 
 struct XrrRawMessage

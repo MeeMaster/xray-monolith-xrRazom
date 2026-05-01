@@ -352,6 +352,14 @@ This is the architectural liability: every feature adds another eval, string nam
 7. **Closed-source C++ sync layer.** Unfixable gameplay issues (hitreg under packet loss, teleport hiccups, interpolation glitches) require decompiling the STogether `xrGame.dll` to investigate. No source released.
 8. **Engine's own MP pipeline stays dormant.** A theoretical "just flip `GameID()`" shortcut exists but would bring in dead code (`game_sv_mp`, CTF scaffolding) and break every solo-only Anomaly script.
 
+### 7.1 Suspected intentional bugs (donation-gated fixes)
+
+Working theory, not proven: some bugs in the public STogether release appear to be **left in deliberately as a donation lever**. Pattern observed in the mod's community channels — users hitting a known issue are told the workaround/patch is shared in private DMs after a donation, rather than published or merged.
+
+**Implication for our reference work:** when we look at STogether scripts and notice an obvious-looking bug, do not assume it's accidental and do not assume the public script is what the active community is actually running. The "real" version may differ in undocumented ways.
+
+**Implication for xrRazom:** treat STogether scripts as *one* reference data point, not as ground truth for "how the protocol must work." Verify behaviors against live logs (`host_stogether.log` / `client_stogether.log`) where possible, and prefer our own clean reimplementation over copying STogether's exact logic — both for licensing/originality reasons (already established in the engine strategy memo) and because the public copy may be a deliberately broken subset.
+
 ---
 
 ## 8. What this implies for xrRazom design

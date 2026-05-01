@@ -17,14 +17,16 @@ class CAI_Stalker;
 // the engine's interpolator render smoothly.
 // Called from both NPC mirror sync and player dummy sync.
 void apply_net_update(CCustomMonster* mon, u16 mask,
-    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float health,
+    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float torso_roll, float health,
     u32 timestamp_ms);
 
 // Apply strapped mode to weapon.
 void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 slot, u16 client_id);
 
-// Apply firing state with edge detection.
-void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id, u32 host_id);
+// Apply firing state for NPC mirrors (edge-based FLAG_FIRING / FLAG_RELOAD).
+// Player proxies use CProxyStalker::apply_fire() instead.
+void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id, u32 host_id, u8 shot_delta = 0);
 
-// Apply stalker flags (body/movement/mental state, strap, firing).
-void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id, u32 host_id);
+// Apply stalker flags for NPC mirrors (body/movement/mental state, strap, firing).
+// Player proxies use CProxyStalker::apply_flags() instead.
+void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id, u32 host_id, u8 shot_delta = 0);

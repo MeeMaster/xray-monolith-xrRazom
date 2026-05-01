@@ -3,6 +3,11 @@
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+#include "../sync/xrr_join_sync.h"
+#include "Level.h"
+#include "inventory_item.h"
+#include "PhysicsShellHolder.h"
+#include "ai_object_location.h"
 #include <steam/isteamnetworkingsockets.h>
 
 // ── Internal send helpers ─────────────────────────────────────────────────────
@@ -37,6 +42,32 @@ void XrrNetManager::send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>&
             return;
         }
     }
+}
+
+// ── NPC_HIT_PEER: host relays NPC hit on player proxy → owning peer ──────────
+
+u64 XrrNetManager::player_dummy_peer_netid(u32 host_id) const
+{
+    for (const auto& kv : m_netid_to_dummy_host_id)
+        if (kv.second == host_id) return kv.first;
+    return 0;
+}
+
+void XrrNetManager::relay_npc_hit_to_peer(u32 attacker_host_id, u32 proxy_host_id,
+                                           float power, Fvector dir,
+                                           u16 bone_id, u8 hit_type, float impulse)
+{
+    u64 peer_netid = player_dummy_peer_netid(proxy_host_id);
+    if (peer_netid == 0) return;
+
+    XrrWriter w;
+    w.w_u32(attacker_host_id);
+    w.w_f32(power);
+    w.w_f32(dir.x); w.w_f32(dir.y); w.w_f32(dir.z);
+    w.w_u16(bone_id);
+    w.w_u8(hit_type);
+    w.w_f32(impulse);
+    send_rpc_to(peer_netid, XrrMsgType::NPC_HIT_PEER, w.buf);
 }
 
 // ── Outbound: game events ─────────────────────────────────────────────────────
@@ -77,7 +108,7 @@ void XrrNetManager::rpc_drop(u16 obj_id, u16 target_id)
     send_rpc_all(XrrMsgType::DROP_ITEM, w.buf);
 }
 
-void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage)
+void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id)
 {
     XrrWriter w;
     w.w_u64(get_my_snetid());
@@ -85,6 +116,8 @@ void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage)
     w.w_u32(giver_id);
     w.w_u16(stage);
     w.w_u8(0);  // state=0 means "in progress / newly acquired"
+    w.w_u32(target_id);  // host's current_target; 0 = no target
+    XrrJoinSync::write_task_shadow_meta(w, target_id);
     send_rpc_all(XrrMsgType::TASK_UPDATE, w.buf);
 }
 
@@ -165,11 +198,233 @@ void xrr_on_actor_info_portion(const char* info_id)
         mgr->rpc_info_portion(info_id);
 }
 
+void XrrNetManager::rpc_player_item_drop(pcstr section, float x, float y, float z,
+                                          u32 lvid, u16 gvid, float condition)
+{
+    XrrWriter w;
+    w.w_str(section);
+    w.w_f32(x); w.w_f32(y); w.w_f32(z);
+    w.w_u32(lvid);
+    w.w_u16(gvid);
+    w.w_f32(condition);
+    if (m_is_host)
+        send_rpc_all(XrrMsgType::PLAYER_ITEM_DROP, w.buf);
+    else
+        send_to_host_reliable(XrrMsgType::PLAYER_ITEM_DROP, w.buf);
+}
+
+void XrrNetManager::rpc_player_item_pickup(pcstr section, float x, float y, float z)
+{
+    XrrWriter w;
+    w.w_str(section);
+    w.w_f32(x); w.w_f32(y); w.w_f32(z);
+    if (m_is_host)
+        send_rpc_all(XrrMsgType::PLAYER_ITEM_PICKUP, w.buf);
+    else
+        send_to_host_reliable(XrrMsgType::PLAYER_ITEM_PICKUP, w.buf);
+}
+
 void XrrNetManager::request_entity_despawn(u16 se_id)
 {
     XrrWriter w;
     w.w_u32(se_id);
     if (!m_is_host && m_client.is_connected())
         m_rpc.send_reliable(m_client.connection(), XrrMsgType::DESPAWN_REQUEST, w.buf);
+}
+
+// ── MAP_SPOT_DELTA (host → peers) ────────────────────────────────────────────
+
+// Action codes — kept in sync with handle_map_spot_delta in xrr_net_rpc.cpp.
+namespace {
+    constexpr u8 ACT_ROLE_ADD       = 0x01;
+    constexpr u8 ACT_ROLE_REMOVE    = 0x02;
+    constexpr u8 ACT_FACTION_ADD     = 0x03;
+    constexpr u8 ACT_FACTION_REMOVE  = 0x04;
+    constexpr u8 ACT_STERRAIN_ADD    = 0x05;
+    constexpr u8 ACT_STERRAIN_REMOVE = 0x06;
+    constexpr u8 ACT_STASH_ADD       = 0x07;
+    constexpr u8 ACT_STASH_REMOVE    = 0x08;
+}
+
+void XrrNetManager::send_map_spot_role_add(u32 server_id, pcstr spot_type)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    Msg("[xrRazom][PDA] send ROLE_ADD srv=%u spot=%s", server_id, spot_type ? spot_type : "");
+    XrrWriter w;
+    w.w_u8(ACT_ROLE_ADD);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void XrrNetManager::send_map_spot_role_remove(u32 server_id, pcstr spot_type)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    Msg("[xrRazom][PDA] send ROLE_REMOVE srv=%u spot=%s", server_id, spot_type ? spot_type : "");
+    XrrWriter w;
+    w.w_u8(ACT_ROLE_REMOVE);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void XrrNetManager::send_map_spot_faction_add(u32 squad_srv, u32 commander_srv, u8 faction_id)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    Msg("[xrRazom][PDA] send FACTION_ADD squad=%u comm=%u fac=%u", squad_srv, commander_srv, faction_id);
+    XrrWriter w;
+    w.w_u8(ACT_FACTION_ADD);
+    w.w_u32(squad_srv);
+    w.w_u32(commander_srv);
+    w.w_u8(faction_id);
+    send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void XrrNetManager::send_map_spot_faction_remove(u32 squad_srv)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    Msg("[xrRazom][PDA] send FACTION_REMOVE squad=%u", squad_srv);
+    XrrWriter w;
+    w.w_u8(ACT_FACTION_REMOVE);
+    w.w_u32(squad_srv);
+    send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void XrrNetManager::send_map_spot_sterrain_add(u32 server_id, pcstr spot_type)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    Msg("[xrRazom][PDA] send STERRAIN_ADD srv=%u spot=%s", server_id, spot_type ? spot_type : "");
+    XrrWriter w;
+    w.w_u8(ACT_STERRAIN_ADD);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void XrrNetManager::send_map_spot_sterrain_remove(u32 server_id, pcstr spot_type)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    Msg("[xrRazom][PDA] send STERRAIN_REMOVE srv=%u spot=%s", server_id, spot_type ? spot_type : "");
+    XrrWriter w;
+    w.w_u8(ACT_STERRAIN_REMOVE);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+// Stash spots — full mirror→direct→shadow chain. ADD carries section + pos
+// so peer can spawn an offline shadow when neither mirror nor direct lookup
+// resolves on its independent alife (e.g. cross-level stashes).
+void XrrNetManager::send_map_spot_stash_add(u32 server_id, pcstr spot_type, pcstr section,
+                                            float x, float y, float z, u32 lvid, u16 gvid,
+                                            pcstr hint)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    Msg("[xrRazom][PDA] send STASH_ADD srv=%u spot=%s section=%s hint=%s",
+        server_id, spot_type ? spot_type : "", section ? section : "", hint ? hint : "");
+    XrrWriter w;
+    w.w_u8(ACT_STASH_ADD);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    w.w_str(section ? section : "");
+    w.w_f32(x);
+    w.w_f32(y);
+    w.w_f32(z);
+    w.w_u32(lvid);
+    w.w_u16(gvid);
+    w.w_str(hint ? hint : "");
+    send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void XrrNetManager::send_map_spot_stash_remove(u32 server_id, pcstr spot_type)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    Msg("[xrRazom][PDA] send STASH_REMOVE srv=%u spot=%s", server_id, spot_type ? spot_type : "");
+    XrrWriter w;
+    w.w_u8(ACT_STASH_REMOVE);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+// Peer-only: forward a deploy request to the host. The vanilla deploy flow
+// on peer can't create the alife item (alife():create is blocked), so we
+// redirect. Host's OnPeerStashDeploy creates the alife item + places
+// `spot_type` on it; host wrapper broadcasts STASH_ADD back to all peers.
+// Used for backpack stashes ("treasure"), tents/sleepbags
+// ("ui_pda2_actor_sleep_location"), and any future placeable.
+void XrrNetManager::send_peer_stash_deploy(pcstr section, float x, float y, float z,
+                                           u32 lvid, u16 gvid, pcstr hint,
+                                           pcstr spot_type)
+{
+    if (m_is_host) return;  // host has no need to forward to itself
+    Msg("[xrRazom][PDA] send PEER_STASH_DEPLOY section=%s spot=%s pos=(%.1f,%.1f,%.1f) lvid=%u",
+        section ? section : "", spot_type ? spot_type : "", x, y, z, lvid);
+    XrrWriter w;
+    w.w_str(section ? section : "");
+    w.w_f32(x);
+    w.w_f32(y);
+    w.w_f32(z);
+    w.w_u32(lvid);
+    w.w_u16(gvid);
+    w.w_str(hint ? hint : "");
+    w.w_str(spot_type ? spot_type : "treasure");  // default for back-compat
+    send_to_host_reliable(XrrMsgType::PEER_STASH_DEPLOY, w.buf);
+}
+
+// ── Engine-bridge: item drop/pickup ──────────────────────────────────────────
+
+void xrr_on_actor_item_drop(CInventoryItem* item)
+{
+    // No peers().empty() guard: that field is the host's connected-client list,
+    // which is always empty on the peer side. is_session_active() correctly
+    // covers both host (in session) and peer (connected), and downstream
+    // rpc_player_item_drop routes via send_to_host_reliable on peer side.
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+
+    CObject* actor = Level().CurrentEntity();
+    if (!actor) return;
+
+    pcstr section = item->object().cNameSect().c_str();
+    if (!section || !section[0]) return;
+
+    const Fvector& pos = actor->Position();
+    CGameObject* go = smart_cast<CGameObject*>(actor);
+    u32 lvid = go ? go->ai_location().level_vertex_id() : 0;
+    u16 gvid = go ? go->ai_location().game_vertex_id() : 0;
+    float condition = item->GetCondition();
+
+    mgr->rpc_player_item_drop(section, pos.x, pos.y, pos.z, lvid, gvid, condition);
+}
+
+void xrr_on_actor_item_take(CInventoryItem* item)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+
+    CObject* actor = Level().CurrentEntity();
+    if (!actor) return;
+
+    pcstr section = item->object().cNameSect().c_str();
+    if (!section || !section[0]) return;
+
+    const Fvector& pos = item->object().Position();
+    mgr->rpc_player_item_pickup(section, pos.x, pos.y, pos.z);
+}
+
+// ── PDA notification broadcast ───────────────────────────────────────────────
+
+void XrrNetManager::rpc_game_news(pcstr caption, pcstr text, pcstr texture,
+                                  u32 delay, u32 show_time, u8 type)
+{
+    XrrWriter w;
+    w.w_str(caption);
+    w.w_str(text);
+    w.w_str(texture);
+    w.w_u32(delay);
+    w.w_u32(show_time);
+    w.w_u8(type);
+    send_rpc_all(XrrMsgType::GAME_NEWS, w.buf);
 }
 

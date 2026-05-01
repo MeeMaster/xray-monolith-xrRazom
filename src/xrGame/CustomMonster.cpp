@@ -424,6 +424,10 @@ void CCustomMonster::net_update::lerp(CCustomMonster::net_update& A, CCustomMons
 	o_model = angle_lerp(A.o_model, B.o_model, f);
 	o_torso.yaw = angle_lerp(A.o_torso.yaw, B.o_torso.yaw, f);
 	o_torso.pitch = angle_lerp(A.o_torso.pitch, B.o_torso.pitch, f);
+	// xrRazom: lerp torso roll so player-dummy lean (Q/E peek) reaches NET_Last
+	// for the spine-bone callbacks. Vanilla left this 0 because stalker AI never
+	// rolls, but the player-sync wire format carries roll via PLAYER_LEAN.
+	o_torso.roll = angle_lerp(A.o_torso.roll, B.o_torso.roll, f);
 	p_pos.lerp(A.p_pos, B.p_pos, f);
 	fHealth = A.fHealth * (1.f - f) + B.fHealth * f;
 }

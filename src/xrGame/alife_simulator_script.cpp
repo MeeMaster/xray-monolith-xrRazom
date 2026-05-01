@@ -8,6 +8,7 @@
 
 #include "pch_script.h"
 #include "alife_simulator.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 #include "ai_space.h"
 #include "alife_object_registry.h"
 #include "alife_story_registry.h"
@@ -295,6 +296,10 @@ void CALifeSimulator__release(CALifeSimulator* self, CSE_Abstract* object, bool)
 	CSE_ALifeObject* alife_object = smart_cast<CSE_ALifeObject*>(object);
 	THROW(alife_object);
 	if (!alife_object) return;
+	// xrRazom: protect network-owned mirror torches from sr_light's per-tick
+	// strip (it iterates all stalkers and alife_releases their device_torch
+	// when not "needed"). Our proxy torches are driven by PLAYER_EQUIPPED.
+	if (xrr_is_mirror_torch_item(static_cast<u16>(object->ID))) return;
 	if (!alife_object->m_bOnline)
 	{
 		self->release(object, true);

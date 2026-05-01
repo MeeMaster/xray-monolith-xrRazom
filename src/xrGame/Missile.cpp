@@ -178,6 +178,17 @@ void CMissile::spawn_fake_missile()
 {
 	if (OnClient()) return;
 
+	// xrRazom: peer player proxies are mirror NPCs. The proxy's slot-3 grenade
+	// goes through the missile state machine purely to drive the stalker torso
+	// throw animation — we already spawned the world grenade from
+	// PLAYER_GRENADE_THROW. Without this guard, OnAnimationEnd(eThrowStart)
+	// (only fired when the windup completes — i.e. long RMB charge holds)
+	// would create a fake missile child of the held grenade, and the alife
+	// cleanup at the end of the throw cycle would pull the proxy's slot-3
+	// entry along with it, breaking subsequent throws.
+	if (H_Parent() && xrr_is_mirror_npc(H_Parent()->ID()))
+		return;
+
 	if (!getDestroy())
 	{
 		CSE_Abstract* object = Level().spawn_item(
@@ -550,6 +561,14 @@ void CMissile::OnMotionMark(u32 state, const motion_marks& M)
 
 void CMissile::Throw()
 {
+	// xrRazom: peer player proxies are mirror NPCs. They run through eThrow only
+	// to drive the stalker torso throw animation — the actual grenade was already
+	// spawned by the receiver via PLAYER_GRENADE_THROW. Skip launch entirely so
+	// no fake missile is spawned, no GE_OWNERSHIP_REJECT fires, no second grenade
+	// flies. The animation pipeline still advances through OnAnimationEnd.
+	if (H_Parent() && xrr_is_mirror_npc(H_Parent()->ID()))
+		return;
+
 #ifndef MASTER_GOLD
 	Msg("throw [%d]", Device.dwFrame);
 #endif // #ifndef MASTER_GOLD
@@ -564,7 +583,8 @@ void CMissile::Throw()
 	// xrRazom: hook NPC grenade throws here — H_Parent() is the stalker at this point
 	// (after setup_throw_params so throw_target() and update_throw_params() are computed).
 	// Must NOT use activate_physic_shell(): by then H_Parent is null (GE_OWNERSHIP_REJECT).
-	if (!smart_cast<CActor*>(H_Parent()))
+	const bool parent_is_actor = smart_cast<CActor*>(H_Parent()) != nullptr;
+	if (!parent_is_actor)
 		xrr_send_grenade_throw(H_Parent()->ID(), cNameSect().c_str());
 
 	CInventoryOwner* inventory_owner = smart_cast<CInventoryOwner*>(H_Parent());
@@ -573,6 +593,30 @@ void CMissile::Throw()
 		m_fake_missile->m_fThrowForce = m_constpower ? m_fConstForce : m_fThrowForce;
 	else
 		m_fake_missile->m_fThrowForce = inventory_owner->missile_throw_force();
+
+	// xrRazom: actor (player) throw — broadcast origin + velocity matching the
+	// math activate_physic_shell uses on m_fake_missile so the mirror grenade
+	// follows the same arc as the local one.
+	if (parent_is_actor)
+	{
+		Fvector vel;
+		vel.set(m_throw_direction);
+		vel.normalize_safe();
+		vel.mul(m_fake_missile->m_fThrowForce);
+		if (CEntityAlive* ea = smart_cast<CEntityAlive*>(H_Root()))
+		{
+			if (ea->character_physics_support())
+			{
+				Fvector parent_vel;
+				ea->character_physics_support()->movement()->GetCharacterVelocity(parent_vel);
+				vel.add(parent_vel);
+			}
+		}
+		const Fvector& origin = m_throw_matrix.c;
+		xrr_send_player_grenade_throw(cNameSect().c_str(),
+			origin.x, origin.y, origin.z,
+			vel.x, vel.y, vel.z);
+	}
 
 	m_fThrowForce = m_fMinForce;
 

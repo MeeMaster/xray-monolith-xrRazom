@@ -4,9 +4,18 @@
 #include "xrr_net_handshake.h"
 #include "xrr_net_rpc.h"
 #include "../core/xrr_lua_call.h"
-#include "../sync/xrr_player_sync.h"
+#include "../player/xrr_player_sync.h"
+#include "../player/xrr_player_lean.h"
+#include "../sync/xrr_pda_sync.h"
+#include "Level.h"
+#include "CustomMonster.h"  // smart_cast + invulnerable() for set_friendly_fire apply
 #include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
+#include "map_manager.h"
+#include "map_location.h"
 #include "script_engine.h"
+#include "xrServer_Objects_ALife_Monsters.h"
 #include "../core/xrr_buf.h"
 #include <steam/isteamuser.h>
 #include <steam/isteamfriends.h>
@@ -172,7 +181,28 @@ void XrrNetManager::set_game_loaded(bool loaded)
     }
 }
 void XrrNetManager::set_max_players(int n)            { m_max_players = n; }
-void XrrNetManager::set_friendly_fire(bool)           {}
+void XrrNetManager::set_friendly_fire(bool enabled)
+{
+    if (m_friendly_fire == enabled) return;
+    m_friendly_fire = enabled;
+    Msg("[xrRazom] friendly_fire = %s", enabled ? "on" : "off");
+
+    // Apply to currently-spawned player dummies. invulnerable() is the only knob;
+    // FF on makes dummies vulnerable, FF off restores invulnerability. Setter's
+    // own guard already ignores false-writes when FF is off, so we set explicitly
+    // to override regardless of cached state.
+    if (!g_pGameLevel) return;
+    CObjectList& list = Level().Objects;
+    const u32    n    = list.o_count();
+    for (u32 i = 0; i < n; ++i)
+    {
+        CObject* o = list.o_get_by_iterator(i);
+        if (!o) continue;
+        if (!is_player_dummy_local(o->ID())) continue;
+        if (auto* mon = smart_cast<CCustomMonster*>(o))
+            mon->invulnerable(!enabled);
+    }
+}
 void XrrNetManager::set_section_mismatch_check(bool)  {}
 void XrrNetManager::set_transfer_to_another_lvl(bool) {}
 void XrrNetManager::set_draw_network_stats(bool)      {}
@@ -271,10 +301,11 @@ void XrrNetManager::update(lua_State* L)
     }
 
     m_rpc.dispatch_pending(L);
-    drain_pending_mirror_spawns();     // C++ mirror entity spawn (replaces Lua OnAlifeOnlineBulk)
-    drain_pending_mirror_setups();     // C++ mirror CObject setup (inventory, weapon, AI state)
-    drain_pending_slot_activations();  // retry deferred slot activations for mirror weapons
-    drain_pending_grenades();          // peer grenade spawn + physics activation
+    m_mirrors.drain_pending_mirror_spawns();     // C++ mirror entity spawn (replaces Lua OnAlifeOnlineBulk)
+    m_mirrors.drain_pending_mirror_setups();     // C++ mirror CObject setup (inventory, weapon, AI state)
+    m_mirrors.drain_pending_slot_activations();  // retry deferred slot activations for mirror weapons
+    m_mirrors.drain_pending_torch_switches();    // retry deferred CTorch::Switch once the alife item is online
+    m_mirrors.drain_pending_grenades();          // peer grenade spawn + physics activation
     drain_pending_inventories(L);      // peer inventory apply once mirror is online
     xrr_player_sync_poll_equipped(this);  // detect outfit / weapon / slot / addon-state changes
 
@@ -299,6 +330,10 @@ void XrrNetManager::update(lua_State* L)
     // Player state sync — both host and peers send their own state.
     if (m_game_loaded && (m_is_host || m_client.is_connected()))
         xrr_player_sync_tick(this);
+
+    // PDA / map-spot sync per-tick (faction render, retry queues, host flush).
+    // Skeleton today; commit 2 fills in the bodies.
+    XrrPdaSync::update();
 
     // Unpause game if menu was already open when the first peer connected.
     bool has_peers = !m_players.peers().empty();
@@ -350,12 +385,37 @@ bool XrrNetManager::has_pending_join() const
 void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 client_id)
 {
     m_player_dummy_host_ids.insert(host_id);
+    m_player_dummy_client_ids.insert(client_id);
     m_netid_to_dummy_host_id[peer_netid]   = host_id;
     m_netid_to_dummy_client_id[peer_netid] = client_id;
     // Mirror infrastructure reuse: makes xrr_is_mirror_npc() return true so AI brain is suppressed,
     // and populates the ID translation table so get_local_id_by_server_id() works on both sides.
-    register_mirror(host_id, client_id);
+    m_mirrors.add(host_id, client_id);
     m_players.register_id(static_cast<u16>(host_id), client_id);
+
+    // Install spine-bone callbacks on the proxy so torso roll (Q/E lean) from
+    // PLAYER_LEAN reaches the rendered skeleton — stalker NPCs have no native
+    // lean. Idempotent; re-installed after every visual swap in PLAYER_EQUIPPED.
+    if (g_pGameLevel)
+        xrr_install_player_lean(Level().Objects.net_Find(client_id));
+
+    // PDA / minimap marker so the peer's proxy is visible on the map.
+    if (g_pGameLevel)
+    {
+        CMapLocation* ml = Level().MapManager().AddMapLocation("green_location", client_id);
+        if (ml)
+        {
+            if (const CALifeSimulator* ca = ai().get_alife())
+            {
+                if (CSE_Abstract* se = ca->objects().object(client_id, true))
+                {
+                    if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
+                        ml->SetHint(trader->m_character_name.c_str());
+                }
+            }
+        }
+    }
+
     Msg("[xrRazom][player-sync] register dummy peer=%llu host=%u client=%u", peer_netid, host_id, client_id);
 }
 
@@ -366,7 +426,7 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
     {
         u32 host_id = it_host->second;
         m_player_dummy_host_ids.erase(host_id);
-        unregister_mirror(host_id);
+        m_mirrors.remove(host_id);
         m_players.unregister_server_id(static_cast<u16>(host_id));
         m_netid_to_dummy_host_id.erase(it_host);
     }
@@ -374,12 +434,14 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
     if (it_client != m_netid_to_dummy_client_id.end())
     {
         u16 client_id = it_client->second;
-        // Clean up edge-detection cache and any tracked mirror weapon so a
-        // peer rejoining with the same client_id doesn't inherit stale state.
-        m_mirror_last_flags.erase(client_id);
-        m_mirror_last_body_state.erase(client_id);
-        m_mirror_last_mental_state.erase(client_id);
-        m_mirror_weapons.erase(client_id);
+        if (g_pGameLevel)
+            Level().MapManager().RemoveMapLocation("green_location", client_id);
+        m_player_dummy_client_ids.erase(client_id);
+        // Edge-detection caches and mirror weapon/torch are already purged by
+        // m_mirrors.remove() above (when it_host was found, which it always is
+        // — host/client pairs are populated atomically). Detector cleanup is
+        // dummy-specific (m_mirrors.remove handles weapon+torch only).
+        m_mirrors.release_detector(client_id);
     }
     m_netid_to_dummy_client_id.erase(peer_netid);
     Msg("[xrRazom][player-sync] release dummy peer=%llu", peer_netid);
@@ -388,6 +450,11 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
 bool XrrNetManager::is_player_dummy(u32 host_id) const
 {
     return m_player_dummy_host_ids.count(host_id) > 0;
+}
+
+bool XrrNetManager::is_player_dummy_local(u16 local_id) const
+{
+    return m_player_dummy_client_ids.count(local_id) > 0;
 }
 
 u16 XrrNetManager::player_dummy_client_id(u64 peer_netid) const
@@ -445,6 +512,24 @@ void XrrNetManager::relay_player_state_to_all_except(HSteamNetConnection exclude
     }
 }
 
+void XrrNetManager::send_rpc_all_except(HSteamNetConnection exclude, XrrMsgType type, const xr_vector<u8>& payload)
+{
+    if (m_players.peers().empty()) return;
+    xr_vector<HSteamNetConnection> conns;
+    conns.reserve(m_players.peers().size());
+    for (const auto& p : m_players.peers())
+        if (p.conn != exclude) conns.push_back(p.conn);
+    if (conns.empty()) return;
+    m_rpc.broadcast_reliable(conns, type, payload);
+}
+
+bool XrrNetManager::is_join_complete() const noexcept
+{
+    if (!is_session_active()) return true;  // solo: no gate
+    if (m_is_host)            return true;  // host: no bulk to wait for
+    return m_join_complete;
+}
+
 // ── Hosting / joining ─────────────────────────────────────────────────────────
 
 void XrrNetManager::start_host(u16 virtual_port)
@@ -456,6 +541,7 @@ void XrrNetManager::start_host(u16 virtual_port)
     SteamNetworkingUtils()->InitRelayNetworkAccess();
     m_server.open_listen_socket(virtual_port, &XrrNetManager::s_on_connection_changed);
     Msg("[xrRazom] Listen socket opened on virtual port %u", virtual_port);
+    XrrPdaSync::on_session_start(true);
 }
 
 void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
@@ -466,6 +552,7 @@ void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
     id.SetSteamID64(host_steam64);
     m_client.connect(id, virtual_port, &XrrNetManager::s_on_connection_changed);
     Msg("[xrRazom] Connecting to host steam64=%llu port=%u", host_steam64, virtual_port);
+    XrrPdaSync::on_session_start(false);
 }
 
 void XrrNetManager::start_host_lan(u16 port)
@@ -477,6 +564,7 @@ void XrrNetManager::start_host_lan(u16 port)
     bool ok = m_server.open_listen_socket_ip(port, &XrrNetManager::s_on_connection_changed);
     Msg("[xrRazom] LAN listen socket on port %u: %s (handle=%u)",
         port, ok ? "OK" : "FAILED", m_server.socket());
+    XrrPdaSync::on_session_start(true);
 }
 
 void XrrNetManager::join_host_lan(pcstr addr_port)
@@ -488,6 +576,7 @@ void XrrNetManager::join_host_lan(pcstr addr_port)
     bool ok = m_client.connect_ip(addr_port, &XrrNetManager::s_on_connection_changed);
     Msg("[xrRazom] Connecting to LAN host at %s: %s (handle=%u)",
         addr_port, ok ? "OK" : "FAILED", m_client.connection());
+    XrrPdaSync::on_session_start(false);
 }
 
 void XrrNetManager::end_session()
@@ -520,12 +609,14 @@ void XrrNetManager::end_session()
     // Clear session-scoped state so a subsequent StartHost/JoinHost begins fresh.
     // We deliberately keep: m_lan_id (persisted identity), m_nickname (user config),
     // m_blocked_info_portions (may be reloaded from user config anyway).
-    clear_mirror_map();
+    m_mirrors.clear();
     clear_pending_join();
-    m_is_host     = false;
-    m_is_lan      = false;
-    m_game_loaded = false;
-    m_had_peers   = false;
+    m_is_host       = false;
+    m_is_lan        = false;
+    m_game_loaded   = false;
+    m_join_complete = false;
+    m_had_peers     = false;
+    XrrPdaSync::on_session_end();
 
     {
         std::lock_guard<std::mutex> lk(m_pending_disc_mutex);
@@ -534,10 +625,7 @@ void XrrNetManager::end_session()
     m_pending_client_connected.store(false);
 
     // Reset accumulator for bulk writer so a stray Flush doesn't re-emit stale entries.
-    m_online_bulk_writer.buf.clear();
-    m_online_bulk_netid = 0;
-    m_online_bulk_count = 0;
-    m_inbound_bulk_source_netid = 0;
+    m_online_bulk.reset();
 
     // Reset player-sync baseline so the next session starts with a fresh full send.
     xrr_player_sync_reset();

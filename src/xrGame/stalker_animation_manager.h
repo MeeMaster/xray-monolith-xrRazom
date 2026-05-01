@@ -85,6 +85,7 @@ private:
 
 private:
 	u32     m_mirror_planner_state;  // AI_PLANNER_STATE network override for mirrors; u32(-1) = none
+	u8      m_mirror_airborne;       // 0=ground, 1=jump_begin, 2=falling, 3=landing; set by mirror apply
 
 public:
 	typedef fastdelegate::FastDelegate<MotionID (bool&)> AnimationSelector;
@@ -228,6 +229,8 @@ public:
 public:
 	IC u32  mirror_planner_state() const;
 	void    set_mirror_planner_state(u32 state);
+	IC u8   mirror_airborne() const { return m_mirror_airborne; }
+	void    set_mirror_airborne(u8 state) { m_mirror_airborne = state; }
 
 public:
 	IC AnimationSelector const& global_selector() const;

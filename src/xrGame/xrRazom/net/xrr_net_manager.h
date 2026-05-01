@@ -2,8 +2,10 @@
 #include "../player/xrr_player_manager.h"
 #include "xrr_net_sockets.h"
 #include "xrr_net_rpc.h"
-#include "../sync/xrr_ai_broadcast.h"
-#include "../sync/xrr_player_sync.h"  // XrrPlayerSyncState (m_player_sync)
+#include "../ai/xrr_ai_broadcast.h"
+#include "../mirror/xrr_mirror_registry.h"
+#include "../sync/xrr_online_bulk.h"
+#include "../player/xrr_player_sync.h"  // XrrPlayerSyncState (m_player_sync)
 #include <steam/isteamnetworkingsockets.h>
 #include <atomic>
 #include <mutex>
@@ -28,6 +30,12 @@ public:
     bool                is_host()            const { return m_is_host; }
     bool                is_session_active()  const { return m_is_host || m_client.is_connected(); }
     bool                has_active_peers()   const { return m_client.is_connected() || !m_players.peers().empty(); }
+    // True when peer-side join sync has fully landed (Phase A bulk applied;
+    // JOIN_PRE_COMPLETE received). Returns true unconditionally for solo
+    // (no session) and host (no bulk to wait for) — peers gate on the actual
+    // flag. Used by C++ subsystems (XrrPdaSync etc.) that should defer work
+    // until the host's snapshot is in place.
+    bool                is_join_complete()   const noexcept;
     pcstr               get_nickname()       const;
     void                set_nickname(pcstr name);
     u64                 get_my_snetid()      const;
@@ -41,6 +49,7 @@ public:
     void set_game_loaded(bool loaded);
     void set_max_players(int n);
     void set_friendly_fire(bool enabled);
+    bool friendly_fire() const { return m_friendly_fire; }
     void set_section_mismatch_check(bool enabled);
     void set_transfer_to_another_lvl(bool enabled);
     void set_draw_network_stats(bool enabled);
@@ -68,7 +77,7 @@ public:
                        bool exec_on_self, float duration, pcstr sound = nullptr);
     void rpc_interact(u16 obj_id, u8 type, bool state);
     void rpc_drop(u16 obj_id, u16 target_id);
-    void rpc_get_task(pcstr task, u32 giver_id, u16 stage);
+    void rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id);
     void rpc_forced_task_state(pcstr task_id, u8 state);
     void rpc_quest_spawner(u16 se_id);
     void rpc_entity_spawned(u16 se_id, u64 netid = 0);
@@ -77,25 +86,29 @@ public:
     void rpc_time_changed();
     void rpc_weather_changed(bool changed);
     void rpc_info_portion(pcstr name);  // broadcast single new info portion to all peers
+    void rpc_player_item_drop(pcstr section, float x, float y, float z, u32 lvid, u16 gvid, float condition);
+    void rpc_player_item_pickup(pcstr section, float x, float y, float z);
     void request_entity_despawn(u16 se_id);
     void block_info_portion(pcstr name);
 
-    // A-Life entity mirroring — join-time bulk and runtime delta
-    void begin_online_bulk(u64 netid);
-    void add_online_entity(u64 netid, u32 host_id, pcstr section,
-                           float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
-                           pcstr weapon_section, u8 active_slot,
-                           pcstr visual_name, pcstr character_name,
-                           u8 body_state, u8 mental_state, u8 movement_type,
-                           u8 flags, u8 planner_state);
-    void flush_online_bulk(u64 netid);
+    // ALIFE_ONLINE_BULK accumulator — join-time bulk send (host) +
+    // inbound source netid (peer). See xrr_online_bulk.h.
+    OnlineBulkAccumulator&       online_bulk()       { return m_online_bulk; }
+    const OnlineBulkAccumulator& online_bulk() const { return m_online_bulk; }
+
+    // A-Life entity mirroring — runtime delta
     void rpc_alife_entity_online(u32 host_id, pcstr section,
                                  float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
                                  pcstr weapon_section, u8 active_slot,
                                  pcstr visual_name, pcstr character_name,
                                  u8 body_state, u8 mental_state, u8 movement_type,
-                                 u8 flags, u8 planner_state);
+                                 u8 flags, u8 planner_state, u8 invulnerable = 0);
     void rpc_entity_released(u32 host_id);
+    // Host → all peers: NPC died — peer plays death animation + ragdoll on mirror.
+    // Distinct from ENTITY_RELEASED, which silently despawns (used for player-proxy
+    // disconnects). NPC death must visually ragdoll, so peer calls CEntityAlive::Die
+    // on the mirror instead of releasing the server entity.
+    void rpc_npc_died(u32 host_id);
     void rpc_peer_npc_killed(u32 host_id);
     void send_npc_weapon_change(u32 host_id, pcstr section, u8 slot);
     // Send full inventory for a mirrored NPC (items: section, count, condition)
@@ -103,30 +116,30 @@ public:
     // Send grenade throw event to all peers (host → all peers)
     // target_pos: the intended destination, not the physics result
     void send_grenade_throw(u32 thrower_id, pcstr section, Fvector origin, Fvector vel);
+    // Send player grenade throw event. Sender is the local actor; receiver
+    // resolves the player dummy via sender_netid (same scheme as PLAYER_STATE).
+    void send_player_grenade_throw(pcstr section, Fvector origin, Fvector vel);
 
-    // Mirror registry — peer-side.
-    // register_mirror: called from Lua immediately after alife_create_from_host returns.
-    //   Populates m_mirror_client_ids so xrr_is_mirror_npc() returns true for the entity,
-    //   suppressing AI and enabling the sync path in UpdateCL / shedule_Update.
-    //   Do NOT use Local()/Remote() for this — those gate dormant vanilla MP logic.
-    bool                        is_mirror_client(u16 client_id) const;
-    void                        register_mirror(u32 host_id, u16 client_id);
-    void                        unregister_mirror(u32 host_id);
-    void                        clear_mirror_map();
-    // host_id → client_id lookup for the AI state-stream handler (S4).
-    u16                         mirror_client_id(u32 host_id) const;
-    // client_id → host_id reverse lookup (returns 0 if not found).
-    u32                         mirror_host_id(u16 client_id) const;
-    // Refill mirror weapon magazine when depleted (peer-side fire sync helper)
-    void                        refill_mirror_weapon(class CAI_Stalker* st);
-    // Mirror weapon state management (peer-side)
-    void                        ensure_mirror_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state = 0);
-    void                        release_mirror_weapon(u16 client_id);
+    // Peer-side mirror registry. State, weapon/torch/detector helpers, and
+    // per-tick drain queues live in sync/xrr_mirror_registry.h. Engine bridges
+    // (xrr_is_mirror_npc, xrr_friendly_fire, xrr_is_mirror_torch_item) call
+    // through this accessor.
+    MirrorRegistry&       mirrors()       { return m_mirrors; }
+    const MirrorRegistry& mirrors() const { return m_mirrors; }
+
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z);
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z);
     void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z, u32 lvid, u32 gvid);
+
+    // Engine hook called from CActor::net_Spawn (local actor only). Sends
+    // CLIENT_READY if peer + level not fake_start + no pending join. No-op
+    // for solo, host, or when the gates fail. Replaces the Lua block in
+    // xrr_callbacks.script's actor_on_first_update — fires at level-load
+    // completion so host's bulk has the full RTT window to arrive before
+    // the actor's first update tick runs.
+    void on_local_actor_net_spawned();
 
     // Pending join target — survives Lua VM restart (set on SHOW_START/LOAD_LEVEL receive).
     // Consumed by update() which calls _G.xrr_do_pending_join once game_loaded is true.
@@ -155,6 +168,10 @@ public:
     void    register_player_dummy(u64 peer_netid, u32 host_id, u16 client_id);
     void    release_player_dummy(u64 peer_netid);
     bool    is_player_dummy(u32 host_id) const;
+    // Local-id variant: true when the LOCAL CObject id refers to a player-dummy
+    // mirror. Symmetric across host (client_id == host_id) and peer (client_id
+    // assigned locally, distinct from host_id).
+    bool    is_player_dummy_local(u16 local_id) const;
     u16     player_dummy_client_id(u64 peer_netid) const;
     u32     player_dummy_host_id(u64 peer_netid) const;
 
@@ -174,15 +191,57 @@ public:
     // sequence formerly in Lua OnClientReady, and the alife_release + SendEntityReleased
     // + ReleasePlayerDummy sequence in OnPlayerDisconnected.
     void    spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visual,
-                             pcstr weapon_section, u8 active_slot,
+                             pcstr faction, pcstr weapon_section, u8 active_slot,
                              float x, float y, float z, u32 lvid, u32 gvid);
     void    release_peer_proxy(u64 peer_netid);
 
+    // Host → peer: relay a hit on a player-dummy proxy to the owning peer's actor.
+    // Takes unpacked hit params so callers don't need to include Hit.h.
+    // No-op if proxy_host_id is not a registered dummy.
+    void    relay_npc_hit_to_peer(u32 attacker_host_id, u32 proxy_host_id,
+                                  float power, Fvector dir,
+                                  u16 bone_id, u8 hit_type, float impulse);
+    // Reverse lookup: player dummy host_id → owning peer's netid (0 if not found).
+    u64     player_dummy_peer_netid(u32 host_id) const;
+
     // Generic send helpers — also used by grenade and player-sync send paths.
     void    send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload);
+    void    send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_unreliable(XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_reliable(XrrMsgType type, const xr_vector<u8>& payload);
     void    relay_player_state_to_all_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet);
+    // Reliable broadcast to all peers except `exclude` (typically the originator).
+    // Generalisation of relay_player_state_to_all_except used by host-fanout
+    // RPCs that re-broadcast peer-originated deltas (e.g. PDA spot deltas).
+    void    send_rpc_all_except(HSteamNetConnection exclude, XrrMsgType type, const xr_vector<u8>& payload);
+
+    // PDA / map-spot real-time deltas. Host-only; broadcast reliable to all peers.
+    // Lua-bound — called by xrr_pda_sync host wrappers.
+    void    send_map_spot_role_add   (u32 server_id, pcstr spot_type);
+    void    send_map_spot_role_remove(u32 server_id, pcstr spot_type);
+    void    send_map_spot_faction_add   (u32 squad_srv, u32 commander_srv, u8 faction_id);
+    void    send_map_spot_faction_remove(u32 squad_srv);
+    void    send_map_spot_sterrain_add   (u32 server_id, pcstr spot_type);
+    void    send_map_spot_sterrain_remove(u32 server_id, pcstr spot_type);
+    void    send_map_spot_stash_add      (u32 server_id, pcstr spot_type, pcstr section,
+                                          float x, float y, float z, u32 lvid, u16 gvid,
+                                          pcstr hint);
+    void    send_map_spot_stash_remove   (u32 server_id, pcstr spot_type);
+    // Peer → host: forward a deploy request (backpack, tent, sleepbag, etc.).
+    // Host handler creates the alife item at the supplied coords and places
+    // `spot_type` on it; the existing host wrapper then broadcasts STASH_ADD
+    // to all peers.
+    void    send_peer_stash_deploy       (pcstr section, float x, float y, float z,
+                                          u32 lvid, u16 gvid, pcstr hint,
+                                          pcstr spot_type);
+
+    // PDA notification broadcast — host → all peers.
+    void    rpc_game_news(pcstr caption, pcstr text, pcstr texture,
+                          u32 delay, u32 show_time, u8 type);
+
+    // Lua toggle: suppress auto-broadcast from _give_news for the next call.
+    void    set_news_broadcast(bool enabled) { m_news_broadcast = enabled; }
+    bool    news_broadcast() const           { return m_news_broadcast; }
 
     ~XrrNetManager(); // public: luabind_delete.h requires accessible dtor
 
@@ -202,6 +261,15 @@ private:
     bool                m_is_lan{ false };
     int                 m_max_players{ 4 };
     bool                m_game_loaded{ false };
+    // Peer-side: flips true when JOIN_PRE_COMPLETE arrives. Read via
+    // is_join_complete() (which short-circuits to true for solo / host).
+    // Reset to false in end_session.
+    bool                m_join_complete{ false };
+public:
+    void                mark_join_complete() noexcept { m_join_complete = true; }
+private:
+    bool                m_friendly_fire{ false };  // PvP toggle, MCM-driven
+    bool                m_news_broadcast{ true };  // Lua-toggled: auto-broadcast give_game_news
     u64                 m_lan_id{ 0 };   // random per-instance ID — unique per process, used as peer identity
     xr_string           m_nickname;      // cached at construction — safe to read from poll thread
     XrrPlayerManager    m_players;
@@ -213,43 +281,12 @@ private:
 
     xr_vector<xr_string> m_blocked_info_portions;
 
-    // Online-bulk accumulator (host-side, send path) — used by begin/add/flush_online_bulk.
-    // m_online_bulk_netid is the *target* peer being filled; written into each chunk's header
-    // so a chunked send doesn't lose track of who it's for.
-    static constexpr u16 XRR_ONLINE_BULK_CHUNK_ENTITIES = 30;
-    XrrWriter            m_online_bulk_writer;
-    u16                  m_online_bulk_count{ 0 };
+    // ALIFE_ONLINE_BULK accumulator. State + send-path methods live in
+    // xrr_online_bulk.h; the manager just owns the instance.
+    OnlineBulkAccumulator         m_online_bulk{ *this };
 
-    // Peer-side mirror registry.
-    // m_mirror_client_ids: queried by xrr_is_mirror_npc() from engine hooks.
-    // m_mirror_map: host_id → client_id, for the AI state-stream handler.
-    std::unordered_set<u16>       m_mirror_client_ids;
-    std::unordered_map<u32, u16>  m_mirror_map;
-public:
-    // Per-mirror last flags for fire/reload edge detection. Direct access from
-    // xrr_mirror_apply.cpp, cleared on player-dummy release.
-    std::unordered_map<u16, u8>   m_mirror_last_flags;
-    // Per-mirror last applied body/mental state so apply_stalker_flags can
-    // skip redundant set_* calls that would restart the animation cycle.
-    // movement_type isn't cached — it's receiver-derived per-frame from NET
-    // deque velocity in CAI_Stalker::UpdateCL.
-    std::unordered_map<u16, u8>   m_mirror_last_body_state;
-    std::unordered_map<u16, u8>   m_mirror_last_mental_state;
-    // Send path: target peer for the in-progress online bulk.
-    u64                           m_online_bulk_netid{ 0 };
-    // Receive path: host snetid from the most recently received bulk header. Read by
-    // drain_pending_mirror_spawns / xrr_rpc_alife.cpp to key player-dummy registration.
-    u64                           m_inbound_bulk_source_netid{ 0 };
-private:
-
-    // Mirror weapon state (peer-side) — tracks dummy weapons attached to mirror NPCs.
-    struct MirrorWeapon {
-        xr_string section;
-        u16       item_id{ 0 };
-        u8        slot{ 0 };
-        u8        addon_state{ 0 };  // m_flagsAddOnState bitfield (scope/silencer/GL)
-    };
-    std::unordered_map<u16, MirrorWeapon> m_mirror_weapons;
+    // Peer-side mirror registry. State + helpers live in xrr_mirror_registry.h.
+    MirrorRegistry                m_mirrors{ *this };
 
 public:
     // Player-sync state — outbound delta baseline + addon-poll baseline. Defined in
@@ -259,6 +296,9 @@ private:
 
     // Player dummy tracking (host side: host_id set; peer side: client_id map)
     std::unordered_set<u32>               m_player_dummy_host_ids;
+    // Mirrors host_ids by their local client_id so is_player_dummy_local can
+    // resolve "is this CObject a player dummy" symmetrically on both sides.
+    std::unordered_set<u16>               m_player_dummy_client_ids;
     std::unordered_map<u64, u32>          m_netid_to_dummy_host_id;
     std::unordered_map<u64, u16>          m_netid_to_dummy_client_id;
 
@@ -281,67 +321,6 @@ public:
     void                        queue_npc_inventory(u32 host_id, pcstr items_data);
 private:
 
-    // Deferred slot activation retry queue.
-    struct PendingSlotActivate {
-        u16 client_id{ 0 };
-        u8  slot{ 0 };
-        u32 deadline_ms{ 0 };
-    };
-    xr_vector<PendingSlotActivate> m_pending_activations;
-    void drain_pending_slot_activations();
-    void drain_pending_grenades();
-
-    // Deferred mirror spawn/setup queues (replaces Lua OnAlifeOnlineBulk path).
-    // Public for direct access from xrr_net_rpc.cpp.
-public:
-    struct PendingMirrorSpawn {
-        u32       host_id{ 0 };
-        xr_string  section;
-        float     x{ 0.f }, y{ 0.f }, z{ 0.f };
-        u16       gvid{ 0 };
-        u32       lvid{ 0 };
-        u8        alive{ 0 };
-        xr_string  weap_sec;
-        u8        weap_slot{ 0 };
-        xr_string  visual;
-        xr_string  char_name;
-        u8        body_state{ 0 };
-        u8        mental_state{ 0 };
-        u8        movement_type{ 0 };
-        u8        flags{ 0 };
-        u8        planner_state{ 0 };
-    };
-    struct PendingMirrorSetup {
-        u16       client_id{ 0 };
-        u8        weap_slot{ 0 };
-        xr_string  weap_sec;
-        xr_string  visual;
-        u8        body_state{ 0 };
-        u8        mental_state{ 0 };
-        u8        movement_type{ 0 };
-        u8        flags{ 0 };
-        u8        planner_state{ 0 };
-        u32       deadline_ms{ 0 };
-    };
-    xr_vector<PendingMirrorSpawn> m_pending_mirror_spawns;
-    xr_vector<PendingMirrorSetup> m_pending_mirror_setups;
-
-    // Pending peer grenades — spawned after receiving GRENADE_THROW from host
-    struct PendingPeerGrenade {
-        xr_string section;
-        Fvector   pos;      // computed throw origin from mirror stalker
-        Fvector   vel;      // computed throw velocity from update_throw_params()
-        u32       lvid;
-        u16       gvid;
-        u16       entity_id{ 0 };   // 0 = not spawned yet
-        u32       deadline_ms{ 0 };
-    };
-    xr_vector<PendingPeerGrenade> m_pending_peer_grenades;
-
-private:
-    void drain_pending_mirror_spawns();
-    void drain_pending_mirror_setups();
-
     // Pending main-thread Lua notifications (set from GNS callback thread).
     std::atomic<bool>  m_pending_client_connected{ false };
     std::mutex         m_pending_disc_mutex;
@@ -354,8 +333,6 @@ private:
     std::atomic<bool>        m_gns_poll_running{ false };
     std::atomic<u32>         m_pending_hello_conn{ k_HSteamNetConnection_Invalid };
     void                     poll_loop();
-
-    void send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload);
 
     static void s_on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info);
     void        on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info);
