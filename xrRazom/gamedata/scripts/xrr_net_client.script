@@ -392,14 +392,9 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
     end
 end
 
-function OnJoinMapSpot(spot_type, server_id)
-    -- Sterrain entries are dispatched in C++ (xrr_rpc_join.cpp
-    -- handle_join_map_spots → XrrPdaSync::recv_join_sterrain) and never
-    -- reach this Lua hook. Only role markers come through; pass them on.
-    if xrr_pda_sync then
-        xrr_pda_sync.apply_role_add(server_id, spot_type)
-    end
-end
+-- OnJoinMapSpot is gone — both sterrain (commit 2a) and role markers
+-- (commit 2b) are dispatched directly in xrr_rpc_join.cpp::handle_join_map_spots
+-- to XrrPdaSync::recv_join_sterrain / recv_join_role_marker.
 
 -- Fired once at the start of a JOIN_FACTION_SPOTS bulk so the peer can drop
 -- any leftover faction state from a previous level before re-applying.
@@ -426,13 +421,9 @@ function OnJoinPreComplete()
     end
 end
 
-function OnMapSpotRoleAdd(server_id, spot_type)
-    if xrr_pda_sync then xrr_pda_sync.apply_role_add(server_id, spot_type) end
-end
-
-function OnMapSpotRoleRemove(server_id, spot_type)
-    if xrr_pda_sync then xrr_pda_sync.apply_role_remove(server_id, spot_type) end
-end
+-- OnMapSpotRoleAdd / OnMapSpotRoleRemove forwarders are gone —
+-- xrr_net_rpc.cpp handle_map_spot_delta routes ACT_ROLE_* directly to
+-- XrrPdaSync::recv_delta_role_*.
 
 function OnMapSpotFactionAdd(squad_srv, comm_srv, fac_id)
     if xrr_pda_sync then
@@ -613,12 +604,9 @@ _G.OnForcedTaskState        = OnForcedTaskState
 _G.OnPlayerInteracted       = OnPlayerInteracted
 _G.OnPlaySound              = OnPlaySound
 _G.OnJoinTask               = OnJoinTask
-_G.OnJoinMapSpot            = OnJoinMapSpot
 _G.OnJoinFactionSpotsBegin  = OnJoinFactionSpotsBegin
 _G.OnJoinFactionSpot        = OnJoinFactionSpot
 _G.OnJoinPreComplete        = OnJoinPreComplete
-_G.OnMapSpotRoleAdd         = OnMapSpotRoleAdd
-_G.OnMapSpotRoleRemove      = OnMapSpotRoleRemove
 _G.OnMapSpotFactionAdd      = OnMapSpotFactionAdd
 _G.OnMapSpotFactionRemove   = OnMapSpotFactionRemove
 _G.OnJoinStashSpot          = OnJoinStashSpot

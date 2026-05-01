@@ -63,4 +63,21 @@ namespace XrrPdaSync
     // role_markers() — sterrain entries ride the same wire message as role
     // markers; receiver dispatches per-entry by spot family.
     void append_sterrain_to_join_bulk(XrrWriter& w, u16& count);
+
+    // ── Role marker family (mirror-translated story-NPC location spots) ──────
+    // ui_pda2_trader_location, ui_pda2_mechanic_location, etc — placed by
+    // stalker_generic.reset_show_spot on online stalkers. Peer applies via
+    // MirrorClientId translation; deferred until the mirror is online (with
+    // a 30 s deadline before giving up).
+
+    bool is_role_spot(pcstr spot_type);
+    void recv_delta_role_add   (u32 srv_id, pcstr spot_type);
+    void recv_delta_role_remove(u32 srv_id, pcstr spot_type);
+    void recv_join_role_marker (pcstr spot_type, u32 srv_id);
+    void append_role_to_join_bulk(XrrWriter& w, u16& count);
+
+    // Death hook — called from xrr_alife_send.cpp xrr_on_entity_die for both
+    // host and peer. Cleans peer-side role_tracked entries and removes the
+    // markers from the local PDA. No-op on host (engine cleans itself up).
+    void on_entity_died(u16 local_id);
 }

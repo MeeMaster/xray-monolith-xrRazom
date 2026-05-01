@@ -329,60 +329,23 @@ void emission(HSteamNetConnection conn, u64 netid, lua_State* L)
     send(true,  psi_active);
 }
 
-// ── Role markers (PDA story-NPC location spots) ──────────────────────────────
+// ── Role markers + sterrain spots (PDA location spots) ───────────────────────
 
-// Pulls from Lua xrr_pda_sync.collect_role_markers() → array of {spot_type, srv_id}.
-// Wire payload matches the existing JOIN_MAP_SPOTS reader at xrr_rpc_join.cpp.
+// Both families ride the JOIN_MAP_SPOTS message. Receiver
+// (xrr_rpc_join.cpp handle_join_map_spots) dispatches per entry by spot
+// family — both go to XrrPdaSync now (the role + sterrain ports landed in
+// commits 2a and 2b).
 void role_markers(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
+    (void)L;
     Msg("[xrRazom][PDA] SyncJoinRoleMarkers: enter peer=%llu", netid);
-    lua_getglobal(L, "xrr_pda_sync");
-    if (!lua_istable(L, -1))
-    { Msg("[xrRazom][PDA] SyncJoinRoleMarkers: xrr_pda_sync global not a table"); lua_pop(L, 1); return; }
-
-    lua_getfield(L, -1, "collect_role_markers");
-    if (!lua_isfunction(L, -1))
-    { Msg("[xrRazom][PDA] SyncJoinRoleMarkers: collect_role_markers not a function"); lua_pop(L, 2); return; }
-    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinRoleMarkers: collect_role_markers()"))
-    { Msg("[xrRazom][PDA] SyncJoinRoleMarkers: pcall failed"); lua_pop(L, 1); return; }
-    if (!lua_istable(L, -1))
-    { Msg("[xrRazom][PDA] SyncJoinRoleMarkers: collector returned non-table"); lua_pop(L, 2); return; }
-    // stack: module, list
 
     XrrWriter w;
     const size_t count_offset = w.buf.size();
     w.w_u16(0);
-
     u16 count = 0;
-    const int n = static_cast<int>(lua_objlen(L, -1));
-    for (int i = 1; i <= n; ++i)
-    {
-        lua_rawgeti(L, -1, i);
-        if (lua_istable(L, -1))
-        {
-            lua_rawgeti(L, -1, 1);
-            size_t slen = 0;
-            const char* spot = lua_isstring(L, -1) ? lua_tolstring(L, -1, &slen) : nullptr;
-            lua_rawgeti(L, -2, 2);
-            const u32 srv_id = lua_isnumber(L, -1) ? static_cast<u32>(lua_tointeger(L, -1)) : 0u;
-            lua_pop(L, 2);
 
-            if (spot && slen > 0 && srv_id != 0)
-            {
-                pstor_write_lua_str(w, spot, slen);
-                w.w_u32(srv_id);
-                ++count;
-            }
-        }
-        lua_pop(L, 1);
-    }
-
-    lua_pop(L, 2);  // list, module
-
-    // Sterrain spots ride the same JOIN_MAP_SPOTS bulk — the receiver
-    // (xrr_rpc_join.cpp handle_join_map_spots) dispatches per entry by
-    // spot family. Append from the C++ host tracker so we can ship a
-    // single message regardless of who owns each family.
+    XrrPdaSync::append_role_to_join_bulk(w, count);
     const u16 role_count = count;
     XrrPdaSync::append_sterrain_to_join_bulk(w, count);
     const u16 sterrain_count = static_cast<u16>(count - role_count);

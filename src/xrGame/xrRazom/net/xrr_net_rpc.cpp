@@ -302,9 +302,11 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         u32        srv_id = rd.r_u32();
         XrrStrView spot   = rd.r_str();
         Msg("[xrRazom][PDA] MAP_SPOT_DELTA ROLE_ADD srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
-        lua_pushnumber(L, srv_id);
-        lua_pushlstring(L, spot.ptr, spot.len);
-        xrr_lua_call_safe(L, "OnMapSpotRoleAdd", 2);
+        char spot_buf[128];
+        const size_t copy_len = (spot.len < sizeof(spot_buf) - 1) ? spot.len : sizeof(spot_buf) - 1;
+        std::memcpy(spot_buf, spot.ptr, copy_len);
+        spot_buf[copy_len] = '\0';
+        XrrPdaSync::recv_delta_role_add(srv_id, spot_buf);
         break;
     }
     case MAP_SPOT_ROLE_REMOVE:
@@ -312,9 +314,11 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         u32        srv_id = rd.r_u32();
         XrrStrView spot   = rd.r_str();
         Msg("[xrRazom][PDA] MAP_SPOT_DELTA ROLE_REMOVE srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
-        lua_pushnumber(L, srv_id);
-        lua_pushlstring(L, spot.ptr, spot.len);
-        xrr_lua_call_safe(L, "OnMapSpotRoleRemove", 2);
+        char spot_buf[128];
+        const size_t copy_len = (spot.len < sizeof(spot_buf) - 1) ? spot.len : sizeof(spot_buf) - 1;
+        std::memcpy(spot_buf, spot.ptr, copy_len);
+        spot_buf[copy_len] = '\0';
+        XrrPdaSync::recv_delta_role_remove(srv_id, spot_buf);
         break;
     }
     case MAP_SPOT_FACTION_ADD:

@@ -3,6 +3,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
+#include "xrr_pda_sync.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -188,7 +189,14 @@ void xrr_on_entity_die(CGameObject* victim)
     if (smart_cast<CActor*>(victim)) return;
 
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+    if (!mgr || !mgr->is_session_active()) return;
+
+    // PDA cleanup runs on both sides. Peer-side drops role_tracked entries
+    // for the dying NPC and removes leftover map markers; host-side is a
+    // no-op (engine cleans its own map locations on despawn).
+    XrrPdaSync::on_entity_died(victim->ID());
+
+    if (!mgr->is_host()) return;
 
     // Player dummy death is driven by PLAYER_DIED, not NPC_DIED — skip to avoid
     // double-Die() on peers when the proxy is killed via the PLAYER_DIED handler.
