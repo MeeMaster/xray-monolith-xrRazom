@@ -31,6 +31,9 @@
 // Throttled to one line per heartbeat (60 ticks ≈ 2 s) via AiSentState::last_sent_tick.
 static const char* XRR_TRACE_NPC_NAME = "Fanatic";
 
+// Monster locomotion trace — set true to log monster broadcast/apply data.
+static const bool XRR_TRACE_MONSTER_LOCO = false;
+
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 static const u32  HEARTBEAT_TICKS = 60;   // force full re-send every ~2 s at 30 Hz
@@ -105,7 +108,7 @@ static u8 derive_flags_monster(CBaseMonster* m)
     float v = 0.f;
     if (auto* phys = m->character_physics_support())
         if (auto* mc = phys->movement())
-            v = mc->GetVelocityActual();
+            v = mc->GetXZVelocityActual();
     u8 tier = derive_velocity_tier(v);
     if (tier == 2) flags |= FLAG_RUN;
     if (tier == 3) flags |= FLAG_SPRINT;
@@ -235,13 +238,44 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
                     s->CObjectHandler::planner().current_action_state_id());
 }
 
+// Downward tier hysteresis for monsters: steps down one tier at a time after a
+// hold period, so walk is visible during deceleration.  Brief dips (<267ms) during
+// turns are filtered.  Upward transitions are instant.
+static const u32 MONSTER_TIER_DOWN_HOLD = 8; // ticks at 30 Hz ≈ 267 ms per step
+
+struct MonsterTierState { u8 sent_tier; u32 hold; };
+static xr_hash_map<u16, MonsterTierState> s_monster_tier;
+
 static void extract_monster_state(CBaseMonster* m, AiEntityState& out)
 {
     out.flags = derive_flags_monster(m);
     if (auto* phys = m->character_physics_support())
         if (auto* mc = phys->movement())
-            out.velocity = mc->GetVelocityActual();
-    out.vtier = derive_velocity_tier(out.velocity);
+            out.velocity = mc->GetXZVelocityActual();
+
+    u8 raw_tier = derive_velocity_tier(out.velocity);
+    auto& ts = s_monster_tier[m->ID()];
+
+    if (raw_tier >= ts.sent_tier)
+    {
+        ts.sent_tier = raw_tier;
+        ts.hold      = 0;
+    }
+    else if (++ts.hold >= MONSTER_TIER_DOWN_HOLD)
+    {
+        ts.sent_tier--;
+        ts.hold = 0;
+    }
+
+    out.vtier = ts.sent_tier;
+}
+
+void XrrAiBroadcast::reset()
+{
+    m_sent.clear();
+    m_tick  = 0;
+    m_accum = 0;
+    s_monster_tier.clear();
 }
 
 // ── Delta mask computation ────────────────────────────────────────────────────
@@ -363,12 +397,27 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
         if (bm)
             extract_monster_state(bm, cur);
 
-        // Monsters: fall back to NET deque for orientation
-        if (!mon->NET.empty())
+        // Read heading from XFORM directly (safe — no sub-system dependency).
+        // getHPB returns h = -yaw; negate to get the value rotateY() expects.
         {
-            cur.body_yaw    = mon->NET.back().o_model;
-            cur.torso_yaw   = mon->NET.back().o_torso.yaw;
-            cur.torso_pitch = mon->NET.back().o_torso.pitch;
+            float h, p, b;
+            mon->XFORM().getHPB(h, p, b);
+            cur.body_yaw    = -h;
+            cur.torso_yaw   = cur.body_yaw;
+            cur.torso_pitch = 0.f;
+        }
+
+        if (XRR_TRACE_MONSTER_LOCO && bm)
+        {
+            static u32 s_mon_trace_tick = 0;
+            static u32 s_mon_trace_id   = 0;
+            if (m_tick - s_mon_trace_tick >= 30 || host_id != s_mon_trace_id)
+            {
+                s_mon_trace_tick = m_tick;
+                s_mon_trace_id   = host_id;
+                Msg("[xrRazom][monster-bcast] id=%u vel=%.2f vtier=%u yaw=%.3f flags=0x%02x",
+                    host_id, cur.velocity, (unsigned)cur.vtier, cur.body_yaw, (unsigned)cur.flags);
+            }
         }
     }
 

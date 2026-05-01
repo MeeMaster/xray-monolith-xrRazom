@@ -331,6 +331,9 @@ void CCustomMonster::shedule_Update(u32 DT)
 	VERIFY(!NET.empty());
 	while ((NET.size() > 2) && (NET[1].dwTimeStamp < dwTimeCL)) NET.pop_front();
 
+	if (xrr_is_mirror_npc(ID()))
+		return;  // peer mirror / proxy: NET deque trimmed above, skip AI + script callbacks
+
 	float dt = float(DT) / 1000.f;
 	// *** general stuff
 	if (g_Alive())
@@ -358,8 +361,6 @@ void CCustomMonster::shedule_Update(u32 DT)
 	m_dwCurrentTime = Device.dwTimeGlobal;
 
 	VERIFY(_valid(Position()));
-	if (xrr_is_mirror_npc(ID()))
-		return;  // peer mirror: NET deque trimmed above, AI skipped
 
 	{
 		// monster AI call

@@ -121,7 +121,8 @@ void CControlAnimationBase::update()
 	}
 
 	SelectAnimation();
-	SelectVelocities();
+	if (m_override_animation == eAnimUndefined)
+		SelectVelocities();
 
 	// применить
 	if (prev_motion != cur_anim_info().get_motion())

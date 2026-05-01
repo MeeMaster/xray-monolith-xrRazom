@@ -24,6 +24,8 @@
 #include "../xrServerEntities/inventory_space.h"
 #include "Level.h"
 #include "ai_monster_space.h"
+#include "ai/monsters/basemonster/base_monster.h"
+#include "ai/monsters/control_animation_base.h"
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "../Include/xrRender/animation_motion.h"
 #include <cstring>
@@ -284,6 +286,21 @@ void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot,
 }
 
 // -----------------------------------------------------------------------------
+// Helper: Apply monster flags (locomotion animation from velocity tier)
+// -----------------------------------------------------------------------------
+static void apply_monster_flags(CBaseMonster* bm, u8 vtier, u16 client_id)
+{
+    u8 tier = vtier & 0x03;
+
+    if (tier == 0)
+        bm->anim().set_override_animation(eAnimStandIdle);
+    else if (tier == 1)
+        bm->anim().set_override_animation(eAnimWalkFwd);
+    else
+        bm->anim().set_override_animation(eAnimRun);
+}
+
+// -----------------------------------------------------------------------------
 // Helper: Apply planner state for Layer 2 torso animations
 // -----------------------------------------------------------------------------
 static void apply_planner_state(CCustomMonster* mon, u8 planner_state)
@@ -377,11 +394,13 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         if (mask & AI_HEALTH)
             mon->SetfHealth(health);
 
-        // Apply stalker-specific flags
+        // Apply entity-specific flags
         if (mask & AI_FLAGS)
         {
             if (auto* st = smart_cast<CAI_Stalker*>(mon))
                 apply_stalker_flags(mgr, st, flags, slot, vtier, client_id, host_id);
+            else if (auto* bm = smart_cast<CBaseMonster*>(mon))
+                apply_monster_flags(bm, vtier, client_id);
         }
 
         // Apply planner state

@@ -40,7 +40,7 @@ public:
     void on_host_tick(u32 dt_ms, class XrrNetManager* mgr);
 
     // Forget all cached state (e.g. on level transition).
-    void reset() { m_sent.clear(); m_tick = 0; m_accum = 0; }
+    void reset();
 
 private:
     // Returns the current tick period in ms (30/20/15 Hz based on load).

@@ -42,6 +42,7 @@
 #include "../../../../xrServerEntities/script_engine.h"
 
 #include "../anti_aim_ability.h"
+#include "../../xrRazom/core/xrr_engine_bridge.h"
 
 #include "script_hit.h"
 #include "../../xrServerEntities/script_engine.h"
@@ -350,10 +351,27 @@ void CBaseMonster::UpdateCL()
 		update_enemy_accessible_and_at_home_info();
 		CStepManager::update(false);
 
-		update_pos_by_grouping_behaviour();
+		if (!xrr_is_mirror_npc(ID()))
+			update_pos_by_grouping_behaviour();
 	}
 
 	control().update_frame();
+
+	// CControlDirection::update_frame() overwrites XFORM with its own heading
+	// (stale on mirrors since AI is suppressed). Re-snap from NET_Last so the
+	// mirror faces the direction received from the host.
+	if (xrr_is_mirror_npc(ID()) && g_Alive() && !NET.empty())
+	{
+		Fvector saved_pos = Position();
+		if (!animation_movement_controlled() && m_update_rotation_on_frame)
+		{
+			XFORM().rotateY(NET_Last.o_model);
+			Fmatrix M;
+			M.setHPB(0.f, -NET_Last.o_torso.pitch, 0.f);
+			XFORM().mulB_43(M);
+		}
+		XFORM().translate_over(saved_pos);
+	}
 
 	m_pPhysics_support->in_UpdateCL();
 }
