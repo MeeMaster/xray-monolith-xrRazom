@@ -127,6 +127,14 @@ public:
                          float x, float y, float z);
     void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z, u32 lvid, u32 gvid);
 
+    // Engine hook called from CActor::net_Spawn (local actor only). Sends
+    // CLIENT_READY if peer + level not fake_start + no pending join. No-op
+    // for solo, host, or when the gates fail. Replaces the Lua block in
+    // xrr_callbacks.script's actor_on_first_update — fires at level-load
+    // completion so host's bulk has the full RTT window to arrive before
+    // the actor's first update tick runs.
+    void on_local_actor_net_spawned();
+
     // Pending join target — survives Lua VM restart (set on SHOW_START/LOAD_LEVEL receive).
     // Consumed by update() which calls _G.xrr_do_pending_join once game_loaded is true.
     void   set_pending_join(pcstr level, u32 lvid, u32 gvid, float x, float y, float z);

@@ -7,6 +7,8 @@
 #include "inventory_item.h"
 #include "Weapon.h"
 #include "Level.h"
+#include "character_info.h"
+#include "ai_object_location.h"
 #include <steam/isteamnetworkingsockets.h>
 
 // ── Level transition RPCs ─────────────────────────────────────────────────────
@@ -73,4 +75,24 @@ void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
     m_rpc.send_reliable(m_client.connection(), XrrMsgType::CLIENT_READY, w.buf);
     Msg("[xrRazom] ClientReady sent: visual=%s faction=%s pos=(%.1f,%.1f,%.1f) lvid=%u gvid=%u weapon=%s slot=%u",
         visual, faction, x, y, z, lvid, gvid, weapon_section.c_str(), active_slot);
+}
+
+void XrrNetManager::on_local_actor_net_spawned()
+{
+    if (!m_client.is_connected())  return;  // solo or host — nothing to send
+    if (has_pending_join())        return;  // pending level change; defer until that level fires net_Spawn
+    if (Level().name() == shared_str("fake_start")) return;  // faction-select transient
+
+    CActor* actor = Actor();
+    if (!actor) return;
+
+    pcstr      visual_pc  = actor->cNameVisual().c_str();
+    shared_str fac_id     = actor->CharacterInfo().Community().id();
+    pcstr      faction_pc = (fac_id.size() > 0) ? *fac_id : "stalker";
+    const Fvector& pos    = actor->Position();
+    u32 lvid              = actor->ai_location().level_vertex_id();
+    u32 gvid              = static_cast<u32>(actor->ai_location().game_vertex_id());
+
+    send_client_ready(visual_pc ? visual_pc : "", faction_pc,
+                      pos.x, pos.y, pos.z, lvid, gvid);
 }
