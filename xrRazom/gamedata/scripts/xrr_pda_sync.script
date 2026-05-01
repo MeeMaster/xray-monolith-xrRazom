@@ -69,6 +69,19 @@ local sterrain_spots = {
     ["fast_travel"]     = true,
 }
 
+-- Stash family (treasure spots): full mirror→direct→shadow chain. Anchor is
+-- a dynamic alife inventory_box (online when actor near, offline cross-level).
+-- Slot id is NOT deterministic between host/peer — peer may need to spawn an
+-- offline shadow at host's snapshot position so the marker has somewhere to
+-- anchor. See xrr_create_shadow_npc in xrr_net_client.script.
+local treasure_spots = {
+    ["treasure"]            = true,
+    ["treasure_unique"]     = true,
+    ["treasure_searched"]   = true,
+    ["treasure_all"]        = true,
+    ["treasure_all_opened"] = true,
+}
+
 local important_spots_list = {
     "ui_pda2_trader_location",
     "ui_pda2_mechanic_location",
@@ -92,6 +105,7 @@ local faction_tracked  = {}  -- [squad_srv_id] = { fac, comm_srv, spot, last_loc
 local comm_to_squad    = {}  -- [commander_srv_id] = squad_srv_id  (for death lookup)
 local pending_role     = {}  -- list of {srv_id, spot_type, deadline_ms}
 local pending_faction  = {}  -- list of {squad_srv, comm_srv, fac_id, deadline_ms}
+local stash_tracked    = {}  -- [host_id][spot_type] = anchor_id (peer-side marker anchor)
 local retry_active     = false
 
 -- ============================================================
@@ -105,6 +119,8 @@ local orig_map_remove   = nil
 local host_role_known     = {}  -- [srv_id][spot_type] = true (already broadcast)
 local host_fac_known      = {}  -- [squad_srv_id] = true (faction spot already broadcast)
 local host_sterrain_known = {}  -- [srv_id][spot_type] = true (smart-terrain circle already broadcast)
+local host_stash_known    = {}  -- [host_id][spot_type] = {section, x, y, z, lvid, gvid}
+local host_stash_scanned  = false  -- one-time discovery sweep for save-loaded _ser stashes
 local host_pending        = {}  -- [key="id:spot"] = "add"|"remove" (per-frame collapse, role + sterrain)
 local host_flush_scheduled = false
 
@@ -209,6 +225,49 @@ function collect_faction_spots()
     return out
 end
 
+-- Stashes are placed via level.map_add_object_spot_ser, which persists in
+-- save state — the engine restores them on save-load WITHOUT going through
+-- Lua, so the host wrapper never sees them and host_stash_known stays empty
+-- for save-loaded stashes. First call brute-scans the alife to discover
+-- existing _ser placements; subsequent calls just walk host_stash_known
+-- (which the wrapper now keeps current for runtime placements).
+function collect_stash_spots()
+    if not IIsHost() then return {} end
+    if not host_stash_scanned then
+        local sim = alife()
+        local n_found = 0
+        if sim then
+            for id = 0, 65534 do
+                local se = sim:object(id)
+                if se then
+                    for spot, _ in pairs(treasure_spots) do
+                        if level.map_has_object_spot(id, spot) ~= 0 then
+                            local sec = se:section_name() or ""
+                            local pos = se.position
+                            host_stash_known[id] = host_stash_known[id] or {}
+                            host_stash_known[id][spot] = {
+                                section = sec, x = pos.x, y = pos.y, z = pos.z,
+                                lvid = se.m_level_vertex_id or 0,
+                                gvid = se.m_game_vertex_id or 0,
+                            }
+                            n_found = n_found + 1
+                        end
+                    end
+                end
+            end
+        end
+        host_stash_scanned = true
+        log("[xrRazom][PDA] collect_stash_spots: discovery sweep found " .. tostring(n_found))
+    end
+    local out = {}
+    for id, spots in pairs(host_stash_known) do
+        for spot, meta in pairs(spots) do
+            out[#out + 1] = { id, spot, meta.section or "", meta.x, meta.y, meta.z, meta.lvid, meta.gvid }
+        end
+    end
+    return out
+end
+
 -- ============================================================
 -- HOST: REAL-TIME DELTA EMISSION
 -- ============================================================
@@ -285,6 +344,34 @@ local function host_emit_faction_remove(squad_id)
     SteamGameManager():SendMapSpotFactionRemove(squad_id)
 end
 
+-- Stash spots: emit immediately (low frequency, no thrash protection needed).
+-- Captures section + position + vertices at placement time so peer can
+-- shadow-spawn an offline anchor for cross-level visibility.
+local function host_emit_stash_add(id, spot_type)
+    local entry = host_stash_known[id]
+    if entry and entry[spot_type] then return end
+    local se = alife_object(id)
+    if not se then return end
+    local sec  = se:section_name()
+    local pos  = se.position
+    local lvid = se.m_level_vertex_id or 0
+    local gvid = se.m_game_vertex_id or 0
+    SteamGameManager():SendMapSpotStashAdd(id, spot_type, sec or "",
+                                           pos.x, pos.y, pos.z, lvid, gvid)
+    host_stash_known[id] = host_stash_known[id] or {}
+    host_stash_known[id][spot_type] = {
+        section = sec, x = pos.x, y = pos.y, z = pos.z, lvid = lvid, gvid = gvid,
+    }
+end
+
+local function host_emit_stash_remove(id, spot_type)
+    local entry = host_stash_known[id]
+    if not (entry and entry[spot_type]) then return end
+    SteamGameManager():SendMapSpotStashRemove(id, spot_type)
+    entry[spot_type] = nil
+    if next(entry) == nil then host_stash_known[id] = nil end
+end
+
 -- Resolves squad metadata for a host-side `id` so the faction wrapper can ship
 -- the commander_id and faction_id along with the FACTION_ADD.
 local function squad_meta(id)
@@ -316,6 +403,8 @@ local function host_wrap_add(id, spot_type, hint)
     if not IIsHost() then return r end
     if important_spots[spot_type] or sterrain_spots[spot_type] then
         host_queue_spot_delta(id, spot_type, "add")
+    elseif treasure_spots[spot_type] then
+        host_emit_stash_add(id, spot_type)
     elseif warfare_spot_to_fac[spot_type] then
         local comm, fac = squad_meta(id)
         if comm then host_emit_faction_add(id, comm, fac) end
@@ -328,10 +417,12 @@ end
 local function host_wrap_add_ser(id, spot_type, hint)
     local r = orig_map_add_ser(id, spot_type, hint)
     if not IIsHost() then return r end
-    -- _ser is only used by bind_awr.script:89 (mechanic post-death workshop spot)
-    -- and a few _stash quest helpers. Treat exactly like the non-ser variant.
+    -- _ser is used by stash placements (item_backpack, item_radio) and a few
+    -- quest helpers. Same dispatch as the non-ser variant.
     if important_spots[spot_type] or sterrain_spots[spot_type] then
         host_queue_spot_delta(id, spot_type, "add")
+    elseif treasure_spots[spot_type] then
+        host_emit_stash_add(id, spot_type)
     elseif warfare_spot_to_fac[spot_type] then
         local comm, fac = squad_meta(id)
         if comm then host_emit_faction_add(id, comm, fac) end
@@ -346,6 +437,8 @@ local function host_wrap_remove(id, spot_type)
     if not IIsHost() then return r end
     if important_spots[spot_type] or sterrain_spots[spot_type] then
         host_queue_spot_delta(id, spot_type, "remove")
+    elseif treasure_spots[spot_type] then
+        host_emit_stash_remove(id, spot_type)
     elseif warfare_spot_to_fac[spot_type] then
         host_emit_faction_remove(id)
     end
@@ -465,6 +558,66 @@ function apply_sterrain_remove(srv_id, spot_type)
         level.map_remove_object_spot(srv_id, spot_type)
         log("[xrRazom][PDA] apply_sterrain_remove: removed srv=" .. tostring(srv_id)
             .. " spot=" .. tostring(spot_type))
+    end
+end
+
+-- Stash spots: full mirror→direct→shadow chain via xrr_resolve_task_anchor
+-- (defined in xrr_net_client.script; the helper is generic despite the name).
+-- Applied with _ser persistence to match host's placement variant.
+function apply_stash_add(host_id, spot_type, section, x, y, z, lvid, gvid)
+    if IIsHost() then return end
+    if not (host_id and spot_type) then return end
+    local existing = stash_tracked[host_id] and stash_tracked[host_id][spot_type]
+    if existing and alife_object(existing) then
+        log("[xrRazom][PDA] apply_stash_add: already anchored host=" .. tostring(host_id)
+            .. " anchor=" .. tostring(existing) .. " spot=" .. tostring(spot_type))
+        return
+    end
+    local anchor_id = xrr_net_client and xrr_net_client.xrr_resolve_task_anchor
+        and xrr_net_client.xrr_resolve_task_anchor(host_id, section, x, y, z, lvid, gvid)
+    if not anchor_id then
+        log("[xrRazom][PDA] apply_stash_add: unresolved host=" .. tostring(host_id)
+            .. " section=" .. tostring(section))
+        return
+    end
+    if level.map_has_object_spot(anchor_id, spot_type) == 0 then
+        local se = alife_object(anchor_id)
+        local hint = se and se:section_name() or ""
+        level.map_add_object_spot_ser(anchor_id, spot_type, hint)
+        log("[xrRazom][PDA] apply_stash_add: placed host=" .. tostring(host_id)
+            .. " anchor=" .. tostring(anchor_id) .. " spot=" .. tostring(spot_type))
+    end
+    stash_tracked[host_id] = stash_tracked[host_id] or {}
+    stash_tracked[host_id][spot_type] = anchor_id
+end
+
+function apply_stash_remove(host_id, spot_type)
+    if IIsHost() then return end
+    if not (host_id and spot_type) then return end
+    local entry = stash_tracked[host_id]
+    if not (entry and entry[spot_type]) then return end
+    local anchor_id = entry[spot_type]
+    if alife_object(anchor_id) and level.map_has_object_spot(anchor_id, spot_type) ~= 0 then
+        level.map_remove_object_spot(anchor_id, spot_type)
+        log("[xrRazom][PDA] apply_stash_remove: removed host=" .. tostring(host_id)
+            .. " anchor=" .. tostring(anchor_id) .. " spot=" .. tostring(spot_type))
+    end
+    entry[spot_type] = nil
+    if next(entry) == nil then stash_tracked[host_id] = nil end
+end
+
+-- Called by xrr_net_client.OnLoadLevel after releasing shadows on the entering
+-- level. Drops anchors whose alife slot is gone (released shadow) so a fresh
+-- STASH_ADD on the next bulk re-resolves to the mirror.
+function invalidate_stale_stash_anchors()
+    if IIsHost() then return end
+    for host_id, spots in pairs(stash_tracked) do
+        for spot, anchor in pairs(spots) do
+            if not alife_object(anchor) then
+                spots[spot] = nil
+            end
+        end
+        if next(spots) == nil then stash_tracked[host_id] = nil end
     end
 end
 

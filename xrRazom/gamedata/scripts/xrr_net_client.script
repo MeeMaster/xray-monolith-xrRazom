@@ -71,18 +71,11 @@ end
 function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, task_stage,
                      shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
     local tm = task_manager.get_task_manager()
-    -- task_mid carries host's current_target. Resolve to a valid local anchor
-    -- the same way OnJoinTask does — prefer host's id if peer has it, else
-    -- shadow-spawn from the section/position the host shipped along.
-    local anchor_id = nil
-    if task_mid and task_mid > 0 then
-        if alife_object(task_mid) then
-            anchor_id = task_mid
-        elseif shadow_section and shadow_section ~= "" then
-            anchor_id = xrr_create_shadow_npc(shadow_section, shadow_x, shadow_y, shadow_z,
-                                              shadow_lvid, shadow_gvid)
-        end
-    end
+    -- task_mid carries host's current_target. Resolve via the standard chain
+    -- so dynamic-task targets (kill-stalker-X etc., online host NPCs that
+    -- have a peer mirror) anchor to the live mirror, not a static shadow.
+    local anchor_id = xrr_resolve_task_anchor(task_mid,
+        shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
     if anchor_id then
         _G.xrr_synced_task_targets = _G.xrr_synced_task_targets or {}
         _G.xrr_synced_task_targets[task_id] = anchor_id
@@ -263,6 +256,14 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z)
                 end
             end
         end
+        -- Stash-spot anchors whose shadow we just released: clear xrr_pda_sync's
+        -- stash_tracked so a follow-up STASH_ADD (e.g. on rejoin) re-resolves.
+        -- The map spot itself is auto-removed by the engine when the alife
+        -- anchor is released. Marker re-anchors to host's mirror once the
+        -- mirror system delivers the real stash on the new level.
+        if xrr_pda_sync and xrr_pda_sync.invalidate_stale_stash_anchors then
+            xrr_pda_sync.invalidate_stale_stash_anchors()
+        end
     end
     -- C++ mirror_map cleared in the LOAD_LEVEL RPC handler (xrr_net_rpc.cpp)
     JoinTargetLevel = level_name
@@ -285,7 +286,44 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z)
     end
 end
 
--- Stubs for JOIN_* callbacks (Sprint C implements these; stubs prevent log noise).
+-- Resolves a host-srv task target to a peer-side alife slot for marker anchor.
+-- Three-step chain — try cheaper before more expensive:
+--   1. MirrorClientId — online host entity that's mirrored to peer (dynamic
+--      NPCs targeted by secondary tasks). Marker tracks the mirror's live
+--      position via the existing AI broadcast pipeline.
+--   2. Direct lookup — peer's alife slot at the same id holds a real entity.
+--      Deterministic for static smart-terrain / story objects spawned at
+--      game start (slot order matches host's because both sides loaded the
+--      same level config).
+--   3. Shadow spawn — off-level respawn-driven NPCs that never enter peer's
+--      alife (smart-terrain respawn NOPed by xrr_patch_client). Creates an
+--      offline placeholder at host's snapshot position via the saved
+--      alife():create. See xrr_create_shadow_npc below.
+function xrr_resolve_task_anchor(host_target_id,
+                                 shadow_section, shadow_x, shadow_y, shadow_z,
+                                 shadow_lvid, shadow_gvid)
+    if not host_target_id or host_target_id <= 0 then return nil end
+
+    local mgr = SteamGameManager()
+    if mgr then
+        local mirror_id = mgr:MirrorClientId(host_target_id)
+        if mirror_id and mirror_id ~= 65535 and alife_object(mirror_id) then
+            return mirror_id
+        end
+    end
+
+    if alife_object(host_target_id) then
+        return host_target_id
+    end
+
+    if shadow_section and shadow_section ~= "" then
+        return xrr_create_shadow_npc(shadow_section, shadow_x, shadow_y, shadow_z,
+                                     shadow_lvid, shadow_gvid)
+    end
+
+    return nil
+end
+
 -- Creates a peer-local "shadow" alife object so a synced task target can
 -- anchor a map spot. Used when the target NPC isn't (and never will be) in
 -- peer's alife — typically a respawn-driven story NPC like Mangun whose
@@ -326,18 +364,8 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
     local tm = task_manager.get_task_manager()
     if not tm then return end
 
-    -- Resolve the marker anchor id. Prefer host's target if peer's alife has
-    -- something there; otherwise create a shadow from the section/position
-    -- the host shipped along with the task.
-    local anchor_id = nil
-    if target_id and target_id > 0 then
-        if alife_object(target_id) then
-            anchor_id = target_id
-        elseif shadow_section and shadow_section ~= "" then
-            anchor_id = xrr_create_shadow_npc(shadow_section, shadow_x, shadow_y, shadow_z,
-                                              shadow_lvid, shadow_gvid)
-        end
-    end
+    local anchor_id = xrr_resolve_task_anchor(target_id,
+        shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
 
     if anchor_id then
         _G.xrr_synced_task_targets = _G.xrr_synced_task_targets or {}
@@ -425,6 +453,22 @@ end
 
 function OnMapSpotSterrainRemove(server_id, spot_type)
     if xrr_pda_sync then xrr_pda_sync.apply_sterrain_remove(server_id, spot_type) end
+end
+
+function OnJoinStashSpot(host_id, spot, section, x, y, z, lvid, gvid)
+    if xrr_pda_sync then
+        xrr_pda_sync.apply_stash_add(host_id, spot, section, x, y, z, lvid, gvid)
+    end
+end
+
+function OnMapSpotStashAdd(host_id, spot, section, x, y, z, lvid, gvid)
+    if xrr_pda_sync then
+        xrr_pda_sync.apply_stash_add(host_id, spot, section, x, y, z, lvid, gvid)
+    end
+end
+
+function OnMapSpotStashRemove(host_id, spot)
+    if xrr_pda_sync then xrr_pda_sync.apply_stash_remove(host_id, spot) end
 end
 
 function OnJoinEconomy(diff_game, diff_eco)
@@ -586,6 +630,9 @@ _G.OnMapSpotFactionAdd      = OnMapSpotFactionAdd
 _G.OnMapSpotFactionRemove   = OnMapSpotFactionRemove
 _G.OnMapSpotSterrainAdd     = OnMapSpotSterrainAdd
 _G.OnMapSpotSterrainRemove  = OnMapSpotSterrainRemove
+_G.OnJoinStashSpot          = OnJoinStashSpot
+_G.OnMapSpotStashAdd        = OnMapSpotStashAdd
+_G.OnMapSpotStashRemove     = OnMapSpotStashRemove
 _G.OnJoinEconomy            = OnJoinEconomy
 _G.OnJoinEntity             = OnJoinEntity
 _G.OnAlifeOnlineBulk         = OnAlifeOnlineBulk

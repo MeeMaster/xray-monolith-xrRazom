@@ -70,6 +70,10 @@ enum class XrrMsgType : u8
 
     // --- join-time gate sentinel ---
     JOIN_PRE_COMPLETE     = 0x2E,  // empty: end of Phase A bulk; opens peer's first-update gate
+
+    // --- stash / treasure spots (full mirror→direct→shadow chain) ---
+    JOIN_STASH_SPOTS      = 0x2F,  // host → joining peer: bulk treasure spots with shadow meta
+    PEER_STASH_DEPLOY     = 0x30,  // peer → host: forward backpack-deploy request; host creates + broadcasts
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

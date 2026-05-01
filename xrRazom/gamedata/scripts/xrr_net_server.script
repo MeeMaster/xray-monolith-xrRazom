@@ -147,6 +147,40 @@ function OnPeerNpcKilled(host_id, killer_id)
     obj:kill(killer or db.actor, true)
 end
 
+-- Peer requests host to deploy a stash on its behalf. Fired by peer's
+-- xrr_patch_client when the actor uses itm_actor_backpack — peer's local
+-- alife():create is blocked, so the deploy is forwarded here. Host creates
+-- the alife inv_backpack and places the treasure spot via the standard
+-- vanilla flow; the host wrapper in xrr_pda_sync catches the spot placement
+-- and broadcasts STASH_ADD to all peers (including the original requester).
+function OnPeerStashDeploy(section, x, y, z, lvid, gvid, hint)
+    if not IIsHost() then return end
+    if not (section and section ~= "") then
+        log("[xrRazom] OnPeerStashDeploy: empty section, ignoring")
+        return
+    end
+    local pos = vector():set(x or 0, y or 0, z or 0)
+    local se_obj = alife():create(section, pos, lvid or 0, gvid or 0)
+    if not se_obj then
+        log("[xrRazom] OnPeerStashDeploy: alife():create failed section=" .. tostring(section))
+        return
+    end
+    local txt = (hint and hint ~= "") and hint
+        or strformat(game.translate_string("st_itm_stash_of_character"),
+                     db.actor and db.actor:character_name() or "")
+    level.map_add_object_spot_ser(se_obj.id, "treasure", txt)
+    -- Mirror vanilla item_backpack bookkeeping so the stash persists in save
+    -- as a player-created stash (otherwise treasure_manager won't restore it).
+    local m_data = alife_storage_manager.get_state()
+    if not m_data.player_created_stashes then
+        m_data.player_created_stashes = {}
+    end
+    m_data.player_created_stashes[se_obj.id] = section
+    log("[xrRazom] OnPeerStashDeploy: created srv=" .. tostring(se_obj.id)
+        .. " section=" .. tostring(section)
+        .. " pos=(" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z) .. ")")
+end
+
 -- Runtime A-Life delta callbacks moved to C++:
 --   game_object_on_net_spawn → xrr_on_object_net_spawn (CGameObject::net_Spawn hook)
 --   npc_on_death_callback    → xrr_on_entity_die       (CEntityAlive::Die hook)
@@ -159,6 +193,7 @@ _G.OnPlayerDisconnected = OnPlayerDisconnected
 _G.OnClientReady        = OnClientReady
 _G.IsUsedStorage        = IsUsedStorage
 _G.OnPeerNpcKilled      = OnPeerNpcKilled
+_G.OnPeerStashDeploy    = OnPeerStashDeploy
 
 -- Called by the DLL when a client tries to loot a corpse or box.
 -- Returns true if there is something to loot (triggers loot generation if needed).

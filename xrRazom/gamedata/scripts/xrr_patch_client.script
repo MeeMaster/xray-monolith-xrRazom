@@ -272,4 +272,35 @@ function apply()
 
     -- Combat ignore: client never evaluates enemy status.
     xr_combat_ignore.is_enemy = RETURN_FALSE
+
+    -- Backpack-deploy forwarding. The actual deploy path used by vanilla is
+    -- the UICreateStash dialog (right-click → Create stash → enter name → OK):
+    -- UICreateStash:OnAccept calls alife_create("inv_backpack", ...) which
+    -- returns nil under the alife_create block above, so the dialog silently
+    -- closes without spawning anything. We override OnAccept to:
+    --   1. forward the deploy request to host (host creates + broadcasts spot),
+    --   2. consume the backpack from peer's inventory,
+    --   3. show the "stash created" message locally for snappy UX.
+    -- The marker arrives back via the standard MAP_SPOT_DELTA STASH_ADD path.
+    if item_backpack and item_backpack.UICreateStash then
+        function item_backpack.UICreateStash:OnAccept()
+            local actor = db.actor
+            if not actor then return end
+            local pos = actor:position()
+            local txt = self.input and self.input:GetText() or ""
+            local hint = (txt and txt ~= "") and txt
+                or strformat(game.translate_string("st_itm_stash_of_character"),
+                             actor:character_name())
+            SteamGameManager():SendPeerStashDeploy("inv_backpack",
+                pos.x, pos.y, pos.z,
+                actor:level_vertex_id(),
+                actor:game_vertex_id(),
+                hint)
+            actor_menu.set_msg(1, game.translate_string("st_stash_created"), 4)
+            -- Consume the backpack item that triggered the dialog.
+            -- self.id was set in UICreateStash:Reset(obj) at dialog open.
+            if self.id then alife_release_id(self.id) end
+            self:Close()
+        end
+    end
 end

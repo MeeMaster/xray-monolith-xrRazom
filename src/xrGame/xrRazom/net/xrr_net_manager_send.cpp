@@ -242,6 +242,8 @@ namespace {
     constexpr u8 ACT_FACTION_REMOVE  = 0x04;
     constexpr u8 ACT_STERRAIN_ADD    = 0x05;
     constexpr u8 ACT_STERRAIN_REMOVE = 0x06;
+    constexpr u8 ACT_STASH_ADD       = 0x07;
+    constexpr u8 ACT_STASH_REMOVE    = 0x08;
 }
 
 void XrrNetManager::send_map_spot_role_add(u32 server_id, pcstr spot_type)
@@ -308,6 +310,61 @@ void XrrNetManager::send_map_spot_sterrain_remove(u32 server_id, pcstr spot_type
     w.w_u32(server_id);
     w.w_str(spot_type ? spot_type : "");
     send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+// Stash spots — full mirror→direct→shadow chain. ADD carries section + pos
+// so peer can spawn an offline shadow when neither mirror nor direct lookup
+// resolves on its independent alife (e.g. cross-level stashes).
+void XrrNetManager::send_map_spot_stash_add(u32 server_id, pcstr spot_type, pcstr section,
+                                            float x, float y, float z, u32 lvid, u16 gvid)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    Msg("[xrRazom][PDA] send STASH_ADD srv=%u spot=%s section=%s",
+        server_id, spot_type ? spot_type : "", section ? section : "");
+    XrrWriter w;
+    w.w_u8(ACT_STASH_ADD);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    w.w_str(section ? section : "");
+    w.w_f32(x);
+    w.w_f32(y);
+    w.w_f32(z);
+    w.w_u32(lvid);
+    w.w_u16(gvid);
+    send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void XrrNetManager::send_map_spot_stash_remove(u32 server_id, pcstr spot_type)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    Msg("[xrRazom][PDA] send STASH_REMOVE srv=%u spot=%s", server_id, spot_type ? spot_type : "");
+    XrrWriter w;
+    w.w_u8(ACT_STASH_REMOVE);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+// Peer-only: forward a backpack-deploy request to the host. The vanilla
+// item_backpack flow on peer can't actually create the alife item (peer's
+// alife():create is blocked), so we redirect to host. Host's Lua handler
+// (OnPeerStashDeploy) does the create + map_add_object_spot_ser, which goes
+// through the host wrapper and broadcasts STASH_ADD back to all peers.
+void XrrNetManager::send_peer_stash_deploy(pcstr section, float x, float y, float z,
+                                           u32 lvid, u16 gvid, pcstr hint)
+{
+    if (m_is_host) return;  // host has no need to forward to itself
+    Msg("[xrRazom][PDA] send PEER_STASH_DEPLOY section=%s pos=(%.1f,%.1f,%.1f) lvid=%u",
+        section ? section : "", x, y, z, lvid);
+    XrrWriter w;
+    w.w_str(section ? section : "");
+    w.w_f32(x);
+    w.w_f32(y);
+    w.w_f32(z);
+    w.w_u32(lvid);
+    w.w_u16(gvid);
+    w.w_str(hint ? hint : "");
+    send_to_host_reliable(XrrMsgType::PEER_STASH_DEPLOY, w.buf);
 }
 
 // ── Engine-bridge: item drop/pickup ──────────────────────────────────────────

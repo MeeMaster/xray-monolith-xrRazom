@@ -205,6 +205,14 @@ public:
     void    send_map_spot_faction_remove(u32 squad_srv);
     void    send_map_spot_sterrain_add   (u32 server_id, pcstr spot_type);
     void    send_map_spot_sterrain_remove(u32 server_id, pcstr spot_type);
+    void    send_map_spot_stash_add      (u32 server_id, pcstr spot_type, pcstr section,
+                                          float x, float y, float z, u32 lvid, u16 gvid);
+    void    send_map_spot_stash_remove   (u32 server_id, pcstr spot_type);
+    // Peer → host: forward a backpack-deploy request. Host handler creates the
+    // alife inv_backpack at the supplied coords and places the treasure spot;
+    // the existing host wrapper then broadcasts STASH_ADD to all peers.
+    void    send_peer_stash_deploy       (pcstr section, float x, float y, float z,
+                                          u32 lvid, u16 gvid, pcstr hint);
 
     ~XrrNetManager(); // public: luabind_delete.h requires accessible dtor
 

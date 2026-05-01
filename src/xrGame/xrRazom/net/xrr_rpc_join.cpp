@@ -215,6 +215,32 @@ static void handle_join_faction_spots(lua_State* L, XrrReader& rd)
     }
 }
 
+static void handle_join_stash_spots(lua_State* L, XrrReader& rd)
+{
+    u16 count = rd.r_u16();
+    Msg("[xrRazom][PDA] JOIN_STASH_SPOTS recv: count=%u", count);
+    for (u16 i = 0; i < count; ++i)
+    {
+        u32        host_id = rd.r_u32();
+        XrrStrView spot    = rd.r_str();
+        XrrStrView section = rd.r_str();
+        float      x       = rd.r_f32();
+        float      y       = rd.r_f32();
+        float      z       = rd.r_f32();
+        u32        lvid    = rd.r_u32();
+        u16        gvid    = rd.r_u16();
+        lua_pushnumber(L, host_id);
+        lua_pushlstring(L, spot.ptr, spot.len);
+        lua_pushlstring(L, section.ptr, section.len);
+        lua_pushnumber(L, x);
+        lua_pushnumber(L, y);
+        lua_pushnumber(L, z);
+        lua_pushnumber(L, lvid);
+        lua_pushnumber(L, gvid);
+        xrr_lua_call_safe(L, "OnJoinStashSpot", 8);
+    }
+}
+
 static void handle_join_economy(lua_State* L, XrrReader& rd)
 {
     float diff_game = rd.r_f32();
@@ -302,6 +328,10 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     case XrrMsgType::JOIN_FACTION_SPOTS:
         handle_join_faction_spots(L, rd);
+        return true;
+
+    case XrrMsgType::JOIN_STASH_SPOTS:
+        handle_join_stash_spots(L, rd);
         return true;
 
     case XrrMsgType::JOIN_ECONOMY:

@@ -124,6 +124,7 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::economy      (conn, netid, L);
     XrrJoinSync::entities     (conn, netid, L);
     XrrJoinSync::emission     (conn, netid, L);
+    XrrJoinSync::stash_spots  (conn, netid, L);
     return true;
 }
 

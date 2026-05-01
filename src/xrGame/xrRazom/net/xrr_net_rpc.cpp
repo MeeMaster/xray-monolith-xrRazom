@@ -282,6 +282,13 @@ enum MapSpotDeltaAction : u8
     // docs/impl_smart_terrain_sync.md for the full-mirror alternative.
     MAP_SPOT_STERRAIN_ADD    = 0x05,
     MAP_SPOT_STERRAIN_REMOVE = 0x06,
+    // Stash / treasure spots. Anchor is a dynamic alife item (online when
+    // actor near, offline cross-level). Peer resolves via mirror →
+    // direct → shadow chain so the marker works even on a level the host
+    // isn't on. ADD carries section + position so peer can shadow-spawn an
+    // offline placeholder if needed.
+    MAP_SPOT_STASH_ADD       = 0x07,
+    MAP_SPOT_STASH_REMOVE    = 0x08,
 };
 
 static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
@@ -349,10 +356,68 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         xrr_lua_call_safe(L, "OnMapSpotSterrainRemove", 2);
         break;
     }
+    case MAP_SPOT_STASH_ADD:
+    {
+        u32        srv_id  = rd.r_u32();
+        XrrStrView spot    = rd.r_str();
+        XrrStrView section = rd.r_str();
+        float      x       = rd.r_f32();
+        float      y       = rd.r_f32();
+        float      z       = rd.r_f32();
+        u32        lvid    = rd.r_u32();
+        u16        gvid    = rd.r_u16();
+        Msg("[xrRazom][PDA] MAP_SPOT_DELTA STASH_ADD srv=%u spot=%.*s section=%.*s",
+            srv_id, (int)spot.len, spot.ptr, (int)section.len, section.ptr);
+        lua_pushnumber(L, srv_id);
+        lua_pushlstring(L, spot.ptr, spot.len);
+        lua_pushlstring(L, section.ptr, section.len);
+        lua_pushnumber(L, x);
+        lua_pushnumber(L, y);
+        lua_pushnumber(L, z);
+        lua_pushnumber(L, lvid);
+        lua_pushnumber(L, gvid);
+        xrr_lua_call_safe(L, "OnMapSpotStashAdd", 8);
+        break;
+    }
+    case MAP_SPOT_STASH_REMOVE:
+    {
+        u32        srv_id = rd.r_u32();
+        XrrStrView spot   = rd.r_str();
+        Msg("[xrRazom][PDA] MAP_SPOT_DELTA STASH_REMOVE srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
+        lua_pushnumber(L, srv_id);
+        lua_pushlstring(L, spot.ptr, spot.len);
+        xrr_lua_call_safe(L, "OnMapSpotStashRemove", 2);
+        break;
+    }
     default:
         Msg("[xrRazom][PDA] MAP_SPOT_DELTA unknown action=0x%02X", action);
         break;
     }
+}
+
+// Peer → host: forward backpack-deploy. Host's Lua handler creates the alife
+// inv_backpack at the requested coords + places the treasure spot, which goes
+// through the host wrapper and rebroadcasts STASH_ADD to all peers.
+static void handle_peer_stash_deploy(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+{
+    XrrStrView section = rd.r_str();
+    float      x       = rd.r_f32();
+    float      y       = rd.r_f32();
+    float      z       = rd.r_f32();
+    u32        lvid    = rd.r_u32();
+    u16        gvid    = rd.r_u16();
+    XrrStrView hint    = rd.r_str();
+    Msg("[xrRazom][PDA] PEER_STASH_DEPLOY recv: section=%.*s pos=(%.1f,%.1f,%.1f) lvid=%u",
+        (int)section.len, section.ptr, x, y, z, lvid);
+    lua_pushlstring(L, section.ptr, section.len);
+    lua_pushnumber(L, x);
+    lua_pushnumber(L, y);
+    lua_pushnumber(L, z);
+    lua_pushnumber(L, lvid);
+    lua_pushnumber(L, gvid);
+    lua_pushlstring(L, hint.ptr, hint.len);
+    xrr_lua_call_safe(L, "OnPeerStashDeploy", 7);
+    (void)sender;
 }
 
 // ── Inbound typed dispatch (main-thread only) ─────────────────────────────────
@@ -382,6 +447,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::TASK_SYNC_WITH: handle_task_sync_with(L, rd); break;
     case XrrMsgType::EMISSION_SYNC_WITH: handle_emission_sync_with(L, rd); break;
     case XrrMsgType::MAP_SPOT_DELTA:    handle_map_spot_delta(L, rd); break;
+    case XrrMsgType::PEER_STASH_DEPLOY: handle_peer_stash_deploy(L, rd, sender); break;
     case XrrMsgType::NPC_HIT_PEER:      xrr_handle_npc_hit_peer(L, rd); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));

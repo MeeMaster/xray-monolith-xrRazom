@@ -186,6 +186,9 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendMapSpotFactionRemove", &XrrNetManager::send_map_spot_faction_remove)
             .def("SendMapSpotSterrainAdd",   &XrrNetManager::send_map_spot_sterrain_add)
             .def("SendMapSpotSterrainRemove",&XrrNetManager::send_map_spot_sterrain_remove)
+            .def("SendMapSpotStashAdd",      &XrrNetManager::send_map_spot_stash_add)
+            .def("SendMapSpotStashRemove",   &XrrNetManager::send_map_spot_stash_remove)
+            .def("SendPeerStashDeploy",      &XrrNetManager::send_peer_stash_deploy)
             .def("EndSession",               &XrrNetManager::end_session),
 
         def("SteamGameManager", &lua_SteamGameManager),
