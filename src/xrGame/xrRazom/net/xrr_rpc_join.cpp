@@ -229,6 +229,7 @@ static void handle_join_stash_spots(lua_State* L, XrrReader& rd)
         float      z       = rd.r_f32();
         u32        lvid    = rd.r_u32();
         u16        gvid    = rd.r_u16();
+        XrrStrView hint    = rd.r_str();
         lua_pushnumber(L, host_id);
         lua_pushlstring(L, spot.ptr, spot.len);
         lua_pushlstring(L, section.ptr, section.len);
@@ -237,7 +238,8 @@ static void handle_join_stash_spots(lua_State* L, XrrReader& rd)
         lua_pushnumber(L, z);
         lua_pushnumber(L, lvid);
         lua_pushnumber(L, gvid);
-        xrr_lua_call_safe(L, "OnJoinStashSpot", 8);
+        lua_pushlstring(L, hint.ptr, hint.len);
+        xrr_lua_call_safe(L, "OnJoinStashSpot", 9);
     }
 }
 

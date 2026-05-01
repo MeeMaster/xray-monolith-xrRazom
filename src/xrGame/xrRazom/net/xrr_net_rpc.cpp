@@ -366,8 +366,10 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         float      z       = rd.r_f32();
         u32        lvid    = rd.r_u32();
         u16        gvid    = rd.r_u16();
-        Msg("[xrRazom][PDA] MAP_SPOT_DELTA STASH_ADD srv=%u spot=%.*s section=%.*s",
-            srv_id, (int)spot.len, spot.ptr, (int)section.len, section.ptr);
+        XrrStrView hint    = rd.r_str();
+        Msg("[xrRazom][PDA] MAP_SPOT_DELTA STASH_ADD srv=%u spot=%.*s section=%.*s hint=%.*s",
+            srv_id, (int)spot.len, spot.ptr, (int)section.len, section.ptr,
+            (int)hint.len, hint.ptr);
         lua_pushnumber(L, srv_id);
         lua_pushlstring(L, spot.ptr, spot.len);
         lua_pushlstring(L, section.ptr, section.len);
@@ -376,7 +378,8 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         lua_pushnumber(L, z);
         lua_pushnumber(L, lvid);
         lua_pushnumber(L, gvid);
-        xrr_lua_call_safe(L, "OnMapSpotStashAdd", 8);
+        lua_pushlstring(L, hint.ptr, hint.len);
+        xrr_lua_call_safe(L, "OnMapSpotStashAdd", 9);
         break;
     }
     case MAP_SPOT_STASH_REMOVE:
@@ -395,20 +398,21 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
     }
 }
 
-// Peer → host: forward backpack-deploy. Host's Lua handler creates the alife
-// inv_backpack at the requested coords + places the treasure spot, which goes
+// Peer → host: forward deploy request. Host's Lua handler creates the alife
+// item at the requested coords + places the requested map spot, which goes
 // through the host wrapper and rebroadcasts STASH_ADD to all peers.
 static void handle_peer_stash_deploy(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
-    XrrStrView section = rd.r_str();
-    float      x       = rd.r_f32();
-    float      y       = rd.r_f32();
-    float      z       = rd.r_f32();
-    u32        lvid    = rd.r_u32();
-    u16        gvid    = rd.r_u16();
-    XrrStrView hint    = rd.r_str();
-    Msg("[xrRazom][PDA] PEER_STASH_DEPLOY recv: section=%.*s pos=(%.1f,%.1f,%.1f) lvid=%u",
-        (int)section.len, section.ptr, x, y, z, lvid);
+    XrrStrView section   = rd.r_str();
+    float      x         = rd.r_f32();
+    float      y         = rd.r_f32();
+    float      z         = rd.r_f32();
+    u32        lvid      = rd.r_u32();
+    u16        gvid      = rd.r_u16();
+    XrrStrView hint      = rd.r_str();
+    XrrStrView spot_type = rd.r_str();
+    Msg("[xrRazom][PDA] PEER_STASH_DEPLOY recv: section=%.*s spot=%.*s pos=(%.1f,%.1f,%.1f) lvid=%u",
+        (int)section.len, section.ptr, (int)spot_type.len, spot_type.ptr, x, y, z, lvid);
     lua_pushlstring(L, section.ptr, section.len);
     lua_pushnumber(L, x);
     lua_pushnumber(L, y);
@@ -416,7 +420,8 @@ static void handle_peer_stash_deploy(lua_State* L, XrrReader& rd, HSteamNetConne
     lua_pushnumber(L, lvid);
     lua_pushnumber(L, gvid);
     lua_pushlstring(L, hint.ptr, hint.len);
-    xrr_lua_call_safe(L, "OnPeerStashDeploy", 7);
+    lua_pushlstring(L, spot_type.ptr, spot_type.len);
+    xrr_lua_call_safe(L, "OnPeerStashDeploy", 8);
     (void)sender;
 }
 

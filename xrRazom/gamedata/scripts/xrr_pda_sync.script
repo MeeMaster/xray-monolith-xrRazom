@@ -80,6 +80,11 @@ local treasure_spots = {
     ["treasure_searched"]   = true,
     ["treasure_all"]        = true,
     ["treasure_all_opened"] = true,
+    -- Player-deployed tents and sleepbags (item_tent.itm_tent_func / sleepbag
+    -- branch in actor_on_item_use). Anchored on a dynamic ph_tent / ph_sleepbag
+    -- alife item — same shape as treasure (online when actor near, offline
+    -- cross-level), so it shares the full mirror→direct→shadow chain.
+    ["ui_pda2_actor_sleep_location"] = true,
 }
 
 local important_spots_list = {
@@ -262,7 +267,11 @@ function collect_stash_spots()
     local out = {}
     for id, spots in pairs(host_stash_known) do
         for spot, meta in pairs(spots) do
-            out[#out + 1] = { id, spot, meta.section or "", meta.x, meta.y, meta.z, meta.lvid, meta.gvid }
+            out[#out + 1] = {
+                id, spot, meta.section or "",
+                meta.x, meta.y, meta.z, meta.lvid, meta.gvid,
+                meta.hint or "",
+            }
         end
     end
     return out
@@ -345,9 +354,10 @@ local function host_emit_faction_remove(squad_id)
 end
 
 -- Stash spots: emit immediately (low frequency, no thrash protection needed).
--- Captures section + position + vertices at placement time so peer can
--- shadow-spawn an offline anchor for cross-level visibility.
-local function host_emit_stash_add(id, spot_type)
+-- Captures section + position + vertices + label hint at placement time so
+-- peer can shadow-spawn an offline anchor and render the user-facing label
+-- (e.g. "Stash of <character>") rather than the engineering section.
+local function host_emit_stash_add(id, spot_type, hint)
     local entry = host_stash_known[id]
     if entry and entry[spot_type] then return end
     local se = alife_object(id)
@@ -356,11 +366,13 @@ local function host_emit_stash_add(id, spot_type)
     local pos  = se.position
     local lvid = se.m_level_vertex_id or 0
     local gvid = se.m_game_vertex_id or 0
+    local label = hint or ""
     SteamGameManager():SendMapSpotStashAdd(id, spot_type, sec or "",
-                                           pos.x, pos.y, pos.z, lvid, gvid)
+                                           pos.x, pos.y, pos.z, lvid, gvid, label)
     host_stash_known[id] = host_stash_known[id] or {}
     host_stash_known[id][spot_type] = {
         section = sec, x = pos.x, y = pos.y, z = pos.z, lvid = lvid, gvid = gvid,
+        hint = label,
     }
 end
 
@@ -404,7 +416,7 @@ local function host_wrap_add(id, spot_type, hint)
     if important_spots[spot_type] or sterrain_spots[spot_type] then
         host_queue_spot_delta(id, spot_type, "add")
     elseif treasure_spots[spot_type] then
-        host_emit_stash_add(id, spot_type)
+        host_emit_stash_add(id, spot_type, hint)
     elseif warfare_spot_to_fac[spot_type] then
         local comm, fac = squad_meta(id)
         if comm then host_emit_faction_add(id, comm, fac) end
@@ -422,7 +434,7 @@ local function host_wrap_add_ser(id, spot_type, hint)
     if important_spots[spot_type] or sterrain_spots[spot_type] then
         host_queue_spot_delta(id, spot_type, "add")
     elseif treasure_spots[spot_type] then
-        host_emit_stash_add(id, spot_type)
+        host_emit_stash_add(id, spot_type, hint)
     elseif warfare_spot_to_fac[spot_type] then
         local comm, fac = squad_meta(id)
         if comm then host_emit_faction_add(id, comm, fac) end
@@ -564,7 +576,7 @@ end
 -- Stash spots: full mirror→direct→shadow chain via xrr_resolve_task_anchor
 -- (defined in xrr_net_client.script; the helper is generic despite the name).
 -- Applied with _ser persistence to match host's placement variant.
-function apply_stash_add(host_id, spot_type, section, x, y, z, lvid, gvid)
+function apply_stash_add(host_id, spot_type, section, x, y, z, lvid, gvid, hint)
     if IIsHost() then return end
     if not (host_id and spot_type) then return end
     local existing = stash_tracked[host_id] and stash_tracked[host_id][spot_type]
@@ -581,11 +593,17 @@ function apply_stash_add(host_id, spot_type, section, x, y, z, lvid, gvid)
         return
     end
     if level.map_has_object_spot(anchor_id, spot_type) == 0 then
-        local se = alife_object(anchor_id)
-        local hint = se and se:section_name() or ""
-        level.map_add_object_spot_ser(anchor_id, spot_type, hint)
+        -- Prefer the host-shipped label (user's stash name / vanilla "Stash of X")
+        -- over the alife section name. Fall back to section_name only if no label.
+        local label = (hint and hint ~= "") and hint or ""
+        if label == "" then
+            local se = alife_object(anchor_id)
+            label = se and se:section_name() or ""
+        end
+        level.map_add_object_spot_ser(anchor_id, spot_type, label)
         log("[xrRazom][PDA] apply_stash_add: placed host=" .. tostring(host_id)
-            .. " anchor=" .. tostring(anchor_id) .. " spot=" .. tostring(spot_type))
+            .. " anchor=" .. tostring(anchor_id) .. " spot=" .. tostring(spot_type)
+            .. " label=" .. tostring(label))
     end
     stash_tracked[host_id] = stash_tracked[host_id] or {}
     stash_tracked[host_id][spot_type] = anchor_id

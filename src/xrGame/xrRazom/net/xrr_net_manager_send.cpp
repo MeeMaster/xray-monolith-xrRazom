@@ -316,11 +316,12 @@ void XrrNetManager::send_map_spot_sterrain_remove(u32 server_id, pcstr spot_type
 // so peer can spawn an offline shadow when neither mirror nor direct lookup
 // resolves on its independent alife (e.g. cross-level stashes).
 void XrrNetManager::send_map_spot_stash_add(u32 server_id, pcstr spot_type, pcstr section,
-                                            float x, float y, float z, u32 lvid, u16 gvid)
+                                            float x, float y, float z, u32 lvid, u16 gvid,
+                                            pcstr hint)
 {
     if (!m_is_host || m_players.peers().empty()) return;
-    Msg("[xrRazom][PDA] send STASH_ADD srv=%u spot=%s section=%s",
-        server_id, spot_type ? spot_type : "", section ? section : "");
+    Msg("[xrRazom][PDA] send STASH_ADD srv=%u spot=%s section=%s hint=%s",
+        server_id, spot_type ? spot_type : "", section ? section : "", hint ? hint : "");
     XrrWriter w;
     w.w_u8(ACT_STASH_ADD);
     w.w_u32(server_id);
@@ -331,6 +332,7 @@ void XrrNetManager::send_map_spot_stash_add(u32 server_id, pcstr spot_type, pcst
     w.w_f32(z);
     w.w_u32(lvid);
     w.w_u16(gvid);
+    w.w_str(hint ? hint : "");
     send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
 }
 
@@ -345,17 +347,19 @@ void XrrNetManager::send_map_spot_stash_remove(u32 server_id, pcstr spot_type)
     send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
 }
 
-// Peer-only: forward a backpack-deploy request to the host. The vanilla
-// item_backpack flow on peer can't actually create the alife item (peer's
-// alife():create is blocked), so we redirect to host. Host's Lua handler
-// (OnPeerStashDeploy) does the create + map_add_object_spot_ser, which goes
-// through the host wrapper and broadcasts STASH_ADD back to all peers.
+// Peer-only: forward a deploy request to the host. The vanilla deploy flow
+// on peer can't create the alife item (alife():create is blocked), so we
+// redirect. Host's OnPeerStashDeploy creates the alife item + places
+// `spot_type` on it; host wrapper broadcasts STASH_ADD back to all peers.
+// Used for backpack stashes ("treasure"), tents/sleepbags
+// ("ui_pda2_actor_sleep_location"), and any future placeable.
 void XrrNetManager::send_peer_stash_deploy(pcstr section, float x, float y, float z,
-                                           u32 lvid, u16 gvid, pcstr hint)
+                                           u32 lvid, u16 gvid, pcstr hint,
+                                           pcstr spot_type)
 {
     if (m_is_host) return;  // host has no need to forward to itself
-    Msg("[xrRazom][PDA] send PEER_STASH_DEPLOY section=%s pos=(%.1f,%.1f,%.1f) lvid=%u",
-        section ? section : "", x, y, z, lvid);
+    Msg("[xrRazom][PDA] send PEER_STASH_DEPLOY section=%s spot=%s pos=(%.1f,%.1f,%.1f) lvid=%u",
+        section ? section : "", spot_type ? spot_type : "", x, y, z, lvid);
     XrrWriter w;
     w.w_str(section ? section : "");
     w.w_f32(x);
@@ -364,6 +368,7 @@ void XrrNetManager::send_peer_stash_deploy(pcstr section, float x, float y, floa
     w.w_u32(lvid);
     w.w_u16(gvid);
     w.w_str(hint ? hint : "");
+    w.w_str(spot_type ? spot_type : "treasure");  // default for back-compat
     send_to_host_reliable(XrrMsgType::PEER_STASH_DEPLOY, w.buf);
 }
 

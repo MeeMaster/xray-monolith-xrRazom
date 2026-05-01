@@ -295,12 +295,41 @@ function apply()
                 pos.x, pos.y, pos.z,
                 actor:level_vertex_id(),
                 actor:game_vertex_id(),
-                hint)
+                hint, "treasure")
             actor_menu.set_msg(1, game.translate_string("st_stash_created"), 4)
             -- Consume the backpack item that triggered the dialog.
             -- self.id was set in UICreateStash:Reset(obj) at dialog open.
             if self.id then alife_release_id(self.id) end
             self:Close()
+        end
+    end
+
+    -- Tent-deploy forwarding. Vanilla item_tent.start_timer schedules
+    -- itm_tent_func via level.add_call, which captures the function ref AT
+    -- USE TIME (not at script load), so replacing item_tent.itm_tent_func now
+    -- is safe — the next deploy will pick up our redirect. Replicates the
+    -- vanilla offset (3 m forward from actor) so the tent lands where the
+    -- player intended.
+    --
+    -- Limitation: vanilla also calls alife_create_item("itm_tent_bag", actor)
+    -- so the player can pack the tent up later. On peer that path goes through
+    -- alife():create which is blocked, so the bag isn't delivered. Peer-side
+    -- pack-up is therefore not supported in this MVP — host can pack up via
+    -- their own compression bag, or the tent stays deployed.
+    if item_tent then
+        function item_tent.itm_tent_func()
+            local actor = db.actor
+            if not actor then return end
+            local sec = "itm_tent"
+            local placeable = ini_sys:r_string_ex(sec, "placeable_section") or "ph_tent"
+            local dir = actor:direction()
+            local pos = actor:position():add(dir:mul(3))
+            SteamGameManager():SendPeerStashDeploy(placeable,
+                pos.x, pos.y, pos.z,
+                level.vertex_id(pos),
+                actor:game_vertex_id(),
+                ui_item.get_sec_name(sec),
+                "ui_pda2_actor_sleep_location")
         end
     end
 end

@@ -497,7 +497,10 @@ void stash_spots(HSteamNetConnection conn, u64 netid, lua_State* L)
             const u32 lvid = lua_isnumber(L, -1) ? static_cast<u32>(lua_tointeger(L, -1)) : 0u;
             lua_rawgeti(L, -8, 8);
             const u16 gvid = lua_isnumber(L, -1) ? static_cast<u16>(lua_tointeger(L, -1)) : u16(0);
-            lua_pop(L, 8);
+            lua_rawgeti(L, -9, 9);
+            size_t hint_len = 0;
+            const char* hint = lua_isstring(L, -1) ? lua_tolstring(L, -1, &hint_len) : nullptr;
+            lua_pop(L, 9);
 
             if (host_id != 0 && spot && spot_len > 0)
             {
@@ -509,6 +512,7 @@ void stash_spots(HSteamNetConnection conn, u64 netid, lua_State* L)
                 w.w_f32(z);
                 w.w_u32(lvid);
                 w.w_u16(gvid);
+                pstor_write_lua_str(w, hint ? hint : "", hint_len);
                 ++count;
             }
         }

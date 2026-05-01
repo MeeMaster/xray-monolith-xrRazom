@@ -73,7 +73,7 @@ enum class XrrMsgType : u8
 
     // --- stash / treasure spots (full mirror→direct→shadow chain) ---
     JOIN_STASH_SPOTS      = 0x2F,  // host → joining peer: bulk treasure spots with shadow meta
-    PEER_STASH_DEPLOY     = 0x30,  // peer → host: forward backpack-deploy request; host creates + broadcasts
+    PEER_STASH_DEPLOY     = 0x30,  // peer → host: forward deploy request (backpack, tent, sleepbag); host creates alife item + places spot, host wrapper broadcasts STASH_ADD
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

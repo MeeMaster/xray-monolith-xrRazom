@@ -455,15 +455,15 @@ function OnMapSpotSterrainRemove(server_id, spot_type)
     if xrr_pda_sync then xrr_pda_sync.apply_sterrain_remove(server_id, spot_type) end
 end
 
-function OnJoinStashSpot(host_id, spot, section, x, y, z, lvid, gvid)
+function OnJoinStashSpot(host_id, spot, section, x, y, z, lvid, gvid, hint)
     if xrr_pda_sync then
-        xrr_pda_sync.apply_stash_add(host_id, spot, section, x, y, z, lvid, gvid)
+        xrr_pda_sync.apply_stash_add(host_id, spot, section, x, y, z, lvid, gvid, hint)
     end
 end
 
-function OnMapSpotStashAdd(host_id, spot, section, x, y, z, lvid, gvid)
+function OnMapSpotStashAdd(host_id, spot, section, x, y, z, lvid, gvid, hint)
     if xrr_pda_sync then
-        xrr_pda_sync.apply_stash_add(host_id, spot, section, x, y, z, lvid, gvid)
+        xrr_pda_sync.apply_stash_add(host_id, spot, section, x, y, z, lvid, gvid, hint)
     end
 end
 
