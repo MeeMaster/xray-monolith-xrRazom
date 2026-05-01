@@ -393,13 +393,10 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
 end
 
 function OnJoinMapSpot(spot_type, server_id)
-    if not xrr_pda_sync then return end
-    -- Dispatch by spot family: direct-id spots (warfare circles, primary_object,
-    -- any other story-object spots) use the host's server id directly; role
-    -- markers translate via MirrorClientId. Membership owned by xrr_pda_sync.
-    if xrr_pda_sync.is_direct_id_spot(spot_type) then
-        xrr_pda_sync.apply_sterrain_add(server_id, spot_type)
-    else
+    -- Sterrain entries are dispatched in C++ (xrr_rpc_join.cpp
+    -- handle_join_map_spots → XrrPdaSync::recv_join_sterrain) and never
+    -- reach this Lua hook. Only role markers come through; pass them on.
+    if xrr_pda_sync then
         xrr_pda_sync.apply_role_add(server_id, spot_type)
     end
 end
@@ -447,13 +444,9 @@ function OnMapSpotFactionRemove(squad_srv)
     if xrr_pda_sync then xrr_pda_sync.apply_faction_remove(squad_srv) end
 end
 
-function OnMapSpotSterrainAdd(server_id, spot_type)
-    if xrr_pda_sync then xrr_pda_sync.apply_sterrain_add(server_id, spot_type) end
-end
-
-function OnMapSpotSterrainRemove(server_id, spot_type)
-    if xrr_pda_sync then xrr_pda_sync.apply_sterrain_remove(server_id, spot_type) end
-end
+-- OnMapSpotSterrainAdd / OnMapSpotSterrainRemove forwarders are gone —
+-- xrr_net_rpc.cpp handle_map_spot_delta now routes ACT_STERRAIN_* directly
+-- to XrrPdaSync::recv_delta_sterrain_*.
 
 function OnJoinStashSpot(host_id, spot, section, x, y, z, lvid, gvid, hint)
     if xrr_pda_sync then
@@ -628,8 +621,6 @@ _G.OnMapSpotRoleAdd         = OnMapSpotRoleAdd
 _G.OnMapSpotRoleRemove      = OnMapSpotRoleRemove
 _G.OnMapSpotFactionAdd      = OnMapSpotFactionAdd
 _G.OnMapSpotFactionRemove   = OnMapSpotFactionRemove
-_G.OnMapSpotSterrainAdd     = OnMapSpotSterrainAdd
-_G.OnMapSpotSterrainRemove  = OnMapSpotSterrainRemove
 _G.OnJoinStashSpot          = OnJoinStashSpot
 _G.OnMapSpotStashAdd        = OnMapSpotStashAdd
 _G.OnMapSpotStashRemove     = OnMapSpotStashRemove

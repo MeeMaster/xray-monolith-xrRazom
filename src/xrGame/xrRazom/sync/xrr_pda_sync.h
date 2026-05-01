@@ -1,5 +1,7 @@
 #pragma once
 
+struct XrrWriter;
+
 // PDA marker / map-spot sync (host ↔ peers).
 //
 // Skeleton phase: lifecycle plumbing + Lua-seam observation only. The live
@@ -35,4 +37,30 @@ namespace XrrPdaSync
         RemoteApplyScope& operator=(const RemoteApplyScope&) = delete;
     };
     bool in_remote_apply();
+
+    // ── Sterrain spot family (direct-id) ─────────────────────────────────────
+    // circle_*, primary_object, fast_travel — anchored on alife slots whose
+    // ids are deterministic between host and peer (smart terrains, story
+    // objects spawned from level config). Peer applies with the host's
+    // server id directly, no MirrorClientId translation required.
+
+    // True when the spot string belongs to the sterrain family — used by
+    // wire-receive dispatchers to route this family into C++ instead of Lua.
+    bool is_sterrain_spot(pcstr spot_type);
+
+    // Receive: peer applies a host-originated delta. Re-entrant under
+    // RemoteApplyScope so the level_script.cpp wrappers' seam hooks short-
+    // circuit and don't echo the placement back to the wire.
+    void recv_delta_sterrain_add   (u32 srv_id, pcstr spot_type);
+    void recv_delta_sterrain_remove(u32 srv_id, pcstr spot_type);
+
+    // Receive: per-entry dispatcher for join bulk JOIN_MAP_SPOTS — same
+    // shape as recv_delta_sterrain_add but called from xrr_rpc_join.cpp.
+    void recv_join_sterrain        (pcstr spot_type, u32 srv_id);
+
+    // Host: append the host's currently-tracked sterrain spots to the
+    // shared JOIN_MAP_SPOTS writer. Caller is the writer in xrr_join_sync.cpp
+    // role_markers() — sterrain entries ride the same wire message as role
+    // markers; receiver dispatches per-entry by spot family.
+    void append_sterrain_to_join_bulk(XrrWriter& w, u16& count);
 }

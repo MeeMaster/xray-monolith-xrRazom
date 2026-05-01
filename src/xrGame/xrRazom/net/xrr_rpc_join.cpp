@@ -5,6 +5,7 @@
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_pstor_serialize.h"
+#include "../sync/xrr_pda_sync.h"
 
 // ── Join-sync message handlers ────────────────────────────────────────────────
 
@@ -188,10 +189,22 @@ static void handle_join_map_spots(lua_State* L, XrrReader& rd)
 {
     u16 count = rd.r_u16();
     Msg("[xrRazom][PDA] JOIN_MAP_SPOTS recv: count=%u", count);
+    // The bulk mixes role markers (mirror-translated) and sterrain spots
+    // (direct-id) — receiver dispatches per entry. Sterrain handled in C++;
+    // role markers still go through Lua until 2b lands.
+    char spot_buf[128];
     for (u16 i = 0; i < count; ++i)
     {
         XrrStrView spot_type = rd.r_str();
         u32        server_id = rd.r_u32();
+        const size_t copy_len = (spot_type.len < sizeof(spot_buf) - 1) ? spot_type.len : sizeof(spot_buf) - 1;
+        std::memcpy(spot_buf, spot_type.ptr, copy_len);
+        spot_buf[copy_len] = '\0';
+        if (XrrPdaSync::is_sterrain_spot(spot_buf))
+        {
+            XrrPdaSync::recv_join_sterrain(spot_buf, server_id);
+            continue;
+        }
         lua_pushlstring(L, spot_type.ptr, spot_type.len);
         lua_pushnumber(L, server_id);
         xrr_lua_call_safe(L, "OnJoinMapSpot", 2);

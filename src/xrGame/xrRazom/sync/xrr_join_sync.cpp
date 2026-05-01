@@ -5,6 +5,7 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 #include "xrr_pstor_serialize.h"
+#include "xrr_pda_sync.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_graph_registry.h"
@@ -378,12 +379,21 @@ void role_markers(HSteamNetConnection conn, u64 netid, lua_State* L)
 
     lua_pop(L, 2);  // list, module
 
+    // Sterrain spots ride the same JOIN_MAP_SPOTS bulk — the receiver
+    // (xrr_rpc_join.cpp handle_join_map_spots) dispatches per entry by
+    // spot family. Append from the C++ host tracker so we can ship a
+    // single message regardless of who owns each family.
+    const u16 role_count = count;
+    XrrPdaSync::append_sterrain_to_join_bulk(w, count);
+    const u16 sterrain_count = static_cast<u16>(count - role_count);
+
     if (count == 0)
-    { Msg("[xrRazom][PDA] SyncJoinRoleMarkers: 0 markers (host db.storage empty / no role spots) → peer %llu", netid); return; }
+    { Msg("[xrRazom][PDA] SyncJoinRoleMarkers: 0 markers / 0 sterrain → peer %llu", netid); return; }
 
     pstor_patch_u16(w.buf, count_offset, count);
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_MAP_SPOTS, w.buf);
-    Msg("[xrRazom][PDA] SyncJoinRoleMarkers: %u markers → peer %llu", count, netid);
+    Msg("[xrRazom][PDA] SyncJoinRoleMarkers: roles=%u sterrain=%u → peer %llu",
+        role_count, sterrain_count, netid);
 }
 
 // ── Faction-squad spots (warfare friendly squads on host's level) ────────────

@@ -3,6 +3,7 @@
 #include "../core/xrr_lua_call.h"
 #include "xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
+#include "../sync/xrr_pda_sync.h"
 #include <steam/isteamnetworkingsockets.h>
 
 // Domain handlers (defined in xrr_rpc_join.cpp / xrr_rpc_alife.cpp / xrr_rpc_player_sync.cpp / xrr_rpc_npc_hit.cpp)
@@ -341,9 +342,11 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         u32        srv_id = rd.r_u32();
         XrrStrView spot   = rd.r_str();
         Msg("[xrRazom][PDA] MAP_SPOT_DELTA STERRAIN_ADD srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
-        lua_pushnumber(L, srv_id);
-        lua_pushlstring(L, spot.ptr, spot.len);
-        xrr_lua_call_safe(L, "OnMapSpotSterrainAdd", 2);
+        char spot_buf[128];
+        const size_t copy_len = (spot.len < sizeof(spot_buf) - 1) ? spot.len : sizeof(spot_buf) - 1;
+        std::memcpy(spot_buf, spot.ptr, copy_len);
+        spot_buf[copy_len] = '\0';
+        XrrPdaSync::recv_delta_sterrain_add(srv_id, spot_buf);
         break;
     }
     case MAP_SPOT_STERRAIN_REMOVE:
@@ -351,9 +354,11 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         u32        srv_id = rd.r_u32();
         XrrStrView spot   = rd.r_str();
         Msg("[xrRazom][PDA] MAP_SPOT_DELTA STERRAIN_REMOVE srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
-        lua_pushnumber(L, srv_id);
-        lua_pushlstring(L, spot.ptr, spot.len);
-        xrr_lua_call_safe(L, "OnMapSpotSterrainRemove", 2);
+        char spot_buf[128];
+        const size_t copy_len = (spot.len < sizeof(spot_buf) - 1) ? spot.len : sizeof(spot_buf) - 1;
+        std::memcpy(spot_buf, spot.ptr, copy_len);
+        spot_buf[copy_len] = '\0';
+        XrrPdaSync::recv_delta_sterrain_remove(srv_id, spot_buf);
         break;
     }
     case MAP_SPOT_STASH_ADD:

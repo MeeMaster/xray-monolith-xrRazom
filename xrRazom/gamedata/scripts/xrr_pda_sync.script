@@ -43,31 +43,10 @@ for k, v in pairs(id_to_fac) do fac_to_id[v] = k end
 local warfare_spot_to_fac = {}
 for fac, spot in pairs(faction_spots) do warfare_spot_to_fac[spot] = fac end
 
--- Direct-id spot family: spot lives on a static, level-config-loaded alife
--- entity (smart terrain, story object) whose alife slot is deterministic
--- between host and peer. Peer applies with the host's server id directly,
--- bypassing MirrorClientId. Sub-families:
---   * warfare ownership circles (smart_terrain_warfare.pda_icons) — dormant
---     in story mode, active in faction-war mode.
---   * primary_object — story landmarks placed by pda.fill_primary_objects on
---     story objects resolved via get_story_object_id.
---   * fast_travel — placed by game_fast_travel.script when the actor visits
---     a fast-travel-enabled smart terrain. Anchor is the smart terrain's
---     alife slot (deterministic via level config). Synced so peer's PDA
---     reflects host's fast-travel discoveries (host owns world progression).
--- See docs/impl_smart_terrain_sync.md for the full-mirror alternative.
-local sterrain_spots = {
-    ["circle_stalker"]  = true, ["circle_bandit"]   = true,
-    ["circle_csky"]     = true, ["circle_army"]     = true,
-    ["circle_freedom"]  = true, ["circle_dolg"]     = true,
-    ["circle_ecolog"]   = true, ["circle_killer"]   = true,
-    ["circle_monolith"] = true, ["circle_renegade"] = true,
-    ["circle_greh"]     = true, ["circle_isg"]      = true,
-    ["circle_zombied"]  = true, ["circle_empty"]    = true,
-    ["circle_target"]   = true,
-    ["primary_object"]  = true,
-    ["fast_travel"]     = true,
-}
+-- Sterrain (direct-id) family is owned by C++ XrrPdaSync now — see
+-- src/xrGame/xrRazom/sync/xrr_pda_sync.cpp's STERRAIN_SPOTS table for the
+-- canonical list. The previous Lua sterrain_spots table + is_direct_id_spot
+-- predicate were retired with that port.
 
 -- Stash family (treasure spots): full mirror→direct→shadow chain. Anchor is
 -- a dynamic alife inventory_box (online when actor near, offline cross-level).
@@ -123,27 +102,22 @@ local orig_map_add_ser  = nil
 local orig_map_remove   = nil
 local host_role_known     = {}  -- [srv_id][spot_type] = true (already broadcast)
 local host_fac_known      = {}  -- [squad_srv_id] = true (faction spot already broadcast)
-local host_sterrain_known = {}  -- [srv_id][spot_type] = true (smart-terrain circle already broadcast)
+-- host_sterrain_known: gone — sterrain family is owned by C++ XrrPdaSync now
+-- (see src/xrGame/xrRazom/sync/xrr_pda_sync.cpp). Lua's host_wrap_add no
+-- longer dispatches sterrain placements; the level_script.cpp Lua-seam hook
+-- routes them to s_host_sterrain_known directly.
 local host_stash_known    = {}  -- [host_id][spot_type] = {section, x, y, z, lvid, gvid}
 local host_stash_scanned  = false  -- one-time discovery sweep for save-loaded _ser stashes
-local host_pending        = {}  -- [key="id:spot"] = "add"|"remove" (per-frame collapse, role + sterrain)
+local host_pending        = {}  -- [key="id:spot"] = "add"|"remove" (per-frame collapse, role markers only)
 local host_flush_scheduled = false
 
 -- ============================================================
 -- HOST: COLLECTORS  (called from C++ XrrJoinSync writers)
 -- ============================================================
 
--- Iterates online stalkers in db.storage. Role markers exist only on online
--- NPCs (placed by stalker_generic.reset_show_spot), so this is the complete set.
--- True if the spot string belongs to the direct-id family (peer applies with
--- the host's server id directly, no MirrorClientId translation). Used by
--- xrr_net_client.OnJoinMapSpot to route entries from the join bulk.
-function is_direct_id_spot(spot_type)
-    return sterrain_spots[spot_type] == true
-end
-
--- Returns join-time bulk for both role markers and direct-id spots. Peer
--- dispatches on spot string via xrr_pda_sync.is_direct_id_spot.
+-- Returns join-time bulk for role markers (mirror-translated NPCs). Sterrain
+-- (direct-id) entries are appended to the same JOIN_MAP_SPOTS message by
+-- C++ XrrPdaSync::append_sterrain_to_join_bulk.
 function collect_role_markers()
     if not IIsHost() then
         log("[xrRazom][PDA] collect_role_markers: not host, returning empty")
@@ -166,30 +140,13 @@ function collect_role_markers()
             end
         end
     end
-    -- Direct-id family. host_sterrain_known is populated by host_wrap_add as
-    -- each primary_object / circle_* placement goes through the level.map_*
-    -- monkey-patches. Both vanilla call sites (pda.fill_primary_objects,
-    -- smart_terrain_warfare:update) fire AFTER on_game_start, so the wrapper
-    -- intercepts every Lua-driven placement; xr_effects uses late-binding
-    -- table lookups so it also routes through us. Save-load re-runs the
-    -- placing scripts rather than restoring spots directly. Inherited from
-    -- STogether's SpotsSync.script:75, the previous 0..65534 brute-scan was
-    -- defensive overhead duplicating what the wrapper already captures.
-    -- XRR-TODO(pda-bruteforce-fallback): if a path is ever found that places
-    -- a sterrain-family spot before on_game_start (or via a captured-local
-    -- reference to level.map_add_object_spot), restore the brute-scan as a
-    -- discovery sweep here.
-    local n_direct = 0
-    for id, spots in pairs(host_sterrain_known) do
-        for spot, _ in pairs(spots) do
-            out[#out + 1] = { spot, id }
-            n_direct = n_direct + 1
-        end
-    end
+    -- Sterrain (direct-id) entries are appended to the same JOIN_MAP_SPOTS
+    -- bulk by C++ XrrPdaSync::append_sterrain_to_join_bulk — the host
+    -- tracker for that family lives in src/xrGame/xrRazom/sync/xrr_pda_sync.cpp
+    -- now, populated by the level_script.cpp Lua-seam hook.
     log("[xrRazom][PDA] collect_role_markers: db.storage=" .. tostring(n_storage)
         .. " stalkers=" .. tostring(n_stalker)
-        .. " role_markers=" .. tostring(#out - n_direct)
-        .. " direct_id_spots=" .. tostring(n_direct))
+        .. " role_markers=" .. tostring(#out))
     return out
 end
 
@@ -292,28 +249,19 @@ local function host_flush_pending()
             local id   = tonumber(key:sub(1, sep - 1))
             local spot = key:sub(sep + 1)
             if id and spot ~= "" then
-                if sterrain_spots[spot] then
-                    local known = host_sterrain_known[id] and host_sterrain_known[id][spot]
-                    if action == "add" and not known then
-                        mgr:SendMapSpotSterrainAdd(id, spot)
-                        host_sterrain_known[id] = host_sterrain_known[id] or {}
-                        host_sterrain_known[id][spot] = true
-                    elseif action == "remove" and known then
-                        mgr:SendMapSpotSterrainRemove(id, spot)
-                        host_sterrain_known[id][spot] = nil
-                        if next(host_sterrain_known[id]) == nil then host_sterrain_known[id] = nil end
-                    end
-                else
-                    local known = host_role_known[id] and host_role_known[id][spot]
-                    if action == "add" and not known then
-                        mgr:SendMapSpotRoleAdd(id, spot)
-                        host_role_known[id] = host_role_known[id] or {}
-                        host_role_known[id][spot] = true
-                    elseif action == "remove" and known then
-                        mgr:SendMapSpotRoleRemove(id, spot)
-                        host_role_known[id][spot] = nil
-                        if next(host_role_known[id]) == nil then host_role_known[id] = nil end
-                    end
+                -- Sterrain family is owned by C++ XrrPdaSync; only role
+                -- markers reach this flush after the 2a port. The earlier
+                -- sterrain branch was removed; host_pending only carries
+                -- important_spots entries now.
+                local known = host_role_known[id] and host_role_known[id][spot]
+                if action == "add" and not known then
+                    mgr:SendMapSpotRoleAdd(id, spot)
+                    host_role_known[id] = host_role_known[id] or {}
+                    host_role_known[id][spot] = true
+                elseif action == "remove" and known then
+                    mgr:SendMapSpotRoleRemove(id, spot)
+                    host_role_known[id][spot] = nil
+                    if next(host_role_known[id]) == nil then host_role_known[id] = nil end
                 end
             end
         end
@@ -413,7 +361,7 @@ end
 local function host_wrap_add(id, spot_type, hint)
     local r = orig_map_add(id, spot_type, hint)
     if not IIsHost() then return r end
-    if important_spots[spot_type] or sterrain_spots[spot_type] then
+    if important_spots[spot_type] then
         host_queue_spot_delta(id, spot_type, "add")
     elseif treasure_spots[spot_type] then
         host_emit_stash_add(id, spot_type, hint)
@@ -431,7 +379,7 @@ local function host_wrap_add_ser(id, spot_type, hint)
     if not IIsHost() then return r end
     -- _ser is used by stash placements (item_backpack, item_radio) and a few
     -- quest helpers. Same dispatch as the non-ser variant.
-    if important_spots[spot_type] or sterrain_spots[spot_type] then
+    if important_spots[spot_type] then
         host_queue_spot_delta(id, spot_type, "add")
     elseif treasure_spots[spot_type] then
         host_emit_stash_add(id, spot_type, hint)
@@ -447,7 +395,7 @@ end
 local function host_wrap_remove(id, spot_type)
     local r = orig_map_remove(id, spot_type)
     if not IIsHost() then return r end
-    if important_spots[spot_type] or sterrain_spots[spot_type] then
+    if important_spots[spot_type] then
         host_queue_spot_delta(id, spot_type, "remove")
     elseif treasure_spots[spot_type] then
         host_emit_stash_remove(id, spot_type)
@@ -543,35 +491,9 @@ function apply_role_remove(srv_id, spot_type)
     if next(entry) == nil then role_tracked[srv_id] = nil end
 end
 
--- Smart-terrain warfare circles. Peer applies the spot using the host's
--- server id directly — assumes alife slots are deterministic for static level
--- entities (smart terrains spawn from level config before any dynamics). The
--- alife_object():name() log lets us verify this assumption empirically.
-function apply_sterrain_add(srv_id, spot_type)
-    if IIsHost() then return end
-    if not (srv_id and spot_type) then return end
-    local se = alife_object(srv_id)
-    if not se then
-        log("[xrRazom][PDA] apply_sterrain_add: srv=" .. tostring(srv_id)
-            .. " spot=" .. tostring(spot_type) .. " — NO local alife entry (id mismatch?)")
-        return
-    end
-    if level.map_has_object_spot(srv_id, spot_type) == 0 then
-        level.map_add_object_spot(srv_id, spot_type, "")
-        log("[xrRazom][PDA] apply_sterrain_add: placed srv=" .. tostring(srv_id)
-            .. " spot=" .. tostring(spot_type) .. " name=" .. tostring(se:name()))
-    end
-end
-
-function apply_sterrain_remove(srv_id, spot_type)
-    if IIsHost() then return end
-    if not (srv_id and spot_type) then return end
-    if level.map_has_object_spot(srv_id, spot_type) ~= 0 then
-        level.map_remove_object_spot(srv_id, spot_type)
-        log("[xrRazom][PDA] apply_sterrain_remove: removed srv=" .. tostring(srv_id)
-            .. " spot=" .. tostring(spot_type))
-    end
-end
+-- Sterrain (smart-terrain warfare circles, primary_object, fast_travel)
+-- moved to C++ XrrPdaSync — see src/xrGame/xrRazom/sync/xrr_pda_sync.cpp
+-- recv_delta_sterrain_* / recv_join_sterrain.
 
 -- Stash spots: full mirror→direct→shadow chain via xrr_resolve_task_anchor
 -- (defined in xrr_net_client.script; the helper is generic despite the name).
