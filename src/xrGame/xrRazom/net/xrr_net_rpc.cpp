@@ -12,6 +12,8 @@ bool xrr_dispatch_alife_msg      (lua_State* L, XrrMsgType type, XrrReader& rd);
 bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                                   HSteamNetConnection sender, const xr_vector<u8>& raw);
 void xrr_handle_npc_hit_peer     (lua_State* L, XrrReader& rd);  // peer-side: NPC hit on local actor
+void xrr_receive_game_news       (LPCSTR caption, LPCSTR text, LPCSTR texture_name,
+                                  int delay, int show_time, int type);
 
 // ── Wire helpers ──────────────────────────────────────────────────────────────
 
@@ -431,6 +433,24 @@ static void handle_peer_stash_deploy(lua_State* L, XrrReader& rd, HSteamNetConne
     (void)sender;
 }
 
+static void handle_game_news(XrrReader& rd)
+{
+    XrrStrView caption   = rd.r_str();
+    XrrStrView text      = rd.r_str();
+    XrrStrView texture   = rd.r_str();
+    u32        delay     = rd.r_u32();
+    u32        show_time = rd.r_u32();
+    u8         type      = rd.r_u8();
+
+    xr_string s_caption(caption.ptr, caption.len);
+    xr_string s_text   (text.ptr,    text.len);
+    xr_string s_texture(texture.ptr, texture.len);
+
+    xrr_receive_game_news(s_caption.c_str(), s_text.c_str(), s_texture.c_str(),
+                          static_cast<int>(delay), static_cast<int>(show_time),
+                          static_cast<int>(type));
+}
+
 // ── Inbound typed dispatch (main-thread only) ─────────────────────────────────
 
 static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender, const xr_vector<u8>& raw)
@@ -460,6 +480,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::MAP_SPOT_DELTA:    handle_map_spot_delta(L, rd); break;
     case XrrMsgType::PEER_STASH_DEPLOY: handle_peer_stash_deploy(L, rd, sender); break;
     case XrrMsgType::NPC_HIT_PEER:      xrr_handle_npc_hit_peer(L, rd); break;
+    case XrrMsgType::GAME_NEWS:         handle_game_news(rd); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

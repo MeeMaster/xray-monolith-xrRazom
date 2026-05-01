@@ -235,6 +235,14 @@ public:
                                           u32 lvid, u16 gvid, pcstr hint,
                                           pcstr spot_type);
 
+    // PDA notification broadcast — host → all peers.
+    void    rpc_game_news(pcstr caption, pcstr text, pcstr texture,
+                          u32 delay, u32 show_time, u8 type);
+
+    // Lua toggle: suppress auto-broadcast from _give_news for the next call.
+    void    set_news_broadcast(bool enabled) { m_news_broadcast = enabled; }
+    bool    news_broadcast() const           { return m_news_broadcast; }
+
     ~XrrNetManager(); // public: luabind_delete.h requires accessible dtor
 
 private:
@@ -261,6 +269,7 @@ public:
     void                mark_join_complete() noexcept { m_join_complete = true; }
 private:
     bool                m_friendly_fire{ false };  // PvP toggle, MCM-driven
+    bool                m_news_broadcast{ true };  // Lua-toggled: auto-broadcast give_game_news
     u64                 m_lan_id{ 0 };   // random per-instance ID — unique per process, used as peer identity
     xr_string           m_nickname;      // cached at construction — safe to read from poll thread
     XrrPlayerManager    m_players;

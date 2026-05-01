@@ -66,6 +66,8 @@
 
 #include "Flashlight.h"
 #include "CharacterPhysicsSupport.h"
+#include "game_news.h"
+#include "xrRazom/net/xrr_net_manager.h"
 
 bool CScriptGameObject::GiveInfoPortion(LPCSTR info_id)
 {
@@ -132,6 +134,33 @@ void _give_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name, int delay, int
 		Actor()->AddGameNews(news_data);
 	else
 		Actor()->AddGameNews_deffered(news_data, delay);
+
+	XrrNetManager* mgr = XrrNetManager::get();
+	if (mgr && mgr->is_host() && mgr->is_session_active() && mgr->news_broadcast())
+		mgr->rpc_game_news(caption, text, texture_name,
+		                    static_cast<u32>(delay), static_cast<u32>(show_time),
+		                    static_cast<u8>(type));
+}
+
+void xrr_receive_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,
+                           int delay, int show_time, int type)
+{
+	CActor* act = Actor();
+	if (!act) return;
+	if (!texture_name || !*texture_name) return;
+
+	GAME_NEWS_DATA nd;
+	nd.m_type       = static_cast<GAME_NEWS_DATA::eNewsType>(type);
+	nd.news_caption = caption;
+	nd.news_text    = text;
+	nd.texture_name = texture_name;
+	if (show_time != 0)
+		nd.show_time = show_time;
+
+	if (delay == 0)
+		act->AddGameNews(nd);
+	else
+		act->AddGameNews_deffered(nd, delay);
 }
 
 bool CScriptGameObject::HasInfo(LPCSTR info_id)
