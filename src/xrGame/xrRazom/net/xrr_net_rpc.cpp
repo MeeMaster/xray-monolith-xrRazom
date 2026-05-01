@@ -375,16 +375,15 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         Msg("[xrRazom][PDA] MAP_SPOT_DELTA STASH_ADD srv=%u spot=%.*s section=%.*s hint=%.*s",
             srv_id, (int)spot.len, spot.ptr, (int)section.len, section.ptr,
             (int)hint.len, hint.ptr);
-        lua_pushnumber(L, srv_id);
-        lua_pushlstring(L, spot.ptr, spot.len);
-        lua_pushlstring(L, section.ptr, section.len);
-        lua_pushnumber(L, x);
-        lua_pushnumber(L, y);
-        lua_pushnumber(L, z);
-        lua_pushnumber(L, lvid);
-        lua_pushnumber(L, gvid);
-        lua_pushlstring(L, hint.ptr, hint.len);
-        xrr_lua_call_safe(L, "OnMapSpotStashAdd", 9);
+        char spot_buf[128], sec_buf[128], hint_buf[256];
+        auto copy_sv = [](char* dst, size_t cap, XrrStrView sv) {
+            const size_t n = (sv.len < cap - 1) ? sv.len : cap - 1;
+            std::memcpy(dst, sv.ptr, n); dst[n] = '\0';
+        };
+        copy_sv(spot_buf, sizeof(spot_buf), spot);
+        copy_sv(sec_buf,  sizeof(sec_buf),  section);
+        copy_sv(hint_buf, sizeof(hint_buf), hint);
+        XrrPdaSync::recv_delta_stash_add(srv_id, spot_buf, sec_buf, x, y, z, lvid, gvid, hint_buf);
         break;
     }
     case MAP_SPOT_STASH_REMOVE:
@@ -392,9 +391,11 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         u32        srv_id = rd.r_u32();
         XrrStrView spot   = rd.r_str();
         Msg("[xrRazom][PDA] MAP_SPOT_DELTA STASH_REMOVE srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
-        lua_pushnumber(L, srv_id);
-        lua_pushlstring(L, spot.ptr, spot.len);
-        xrr_lua_call_safe(L, "OnMapSpotStashRemove", 2);
+        char spot_buf[128];
+        const size_t copy_len = (spot.len < sizeof(spot_buf) - 1) ? spot.len : sizeof(spot_buf) - 1;
+        std::memcpy(spot_buf, spot.ptr, copy_len);
+        spot_buf[copy_len] = '\0';
+        XrrPdaSync::recv_delta_stash_remove(srv_id, spot_buf);
         break;
     }
     default:

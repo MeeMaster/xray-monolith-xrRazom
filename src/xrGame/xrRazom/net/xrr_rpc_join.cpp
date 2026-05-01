@@ -127,6 +127,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
         mgr->mirrors().clear();
     }
+    XrrPdaSync::invalidate_stale_stash_anchors();
 
     lua_pushlstring(L, level_name.ptr, level_name.len);
     lua_pushnumber(L, static_cast<lua_Number>(lvid));
@@ -224,10 +225,11 @@ static void handle_join_faction_spots(lua_State* /*L*/, XrrReader& rd)
     }
 }
 
-static void handle_join_stash_spots(lua_State* L, XrrReader& rd)
+static void handle_join_stash_spots(lua_State* /*L*/, XrrReader& rd)
 {
     u16 count = rd.r_u16();
     Msg("[xrRazom][PDA] JOIN_STASH_SPOTS recv: count=%u", count);
+    char spot_buf[128], sec_buf[128], hint_buf[256];
     for (u16 i = 0; i < count; ++i)
     {
         u32        host_id = rd.r_u32();
@@ -239,16 +241,14 @@ static void handle_join_stash_spots(lua_State* L, XrrReader& rd)
         u32        lvid    = rd.r_u32();
         u16        gvid    = rd.r_u16();
         XrrStrView hint    = rd.r_str();
-        lua_pushnumber(L, host_id);
-        lua_pushlstring(L, spot.ptr, spot.len);
-        lua_pushlstring(L, section.ptr, section.len);
-        lua_pushnumber(L, x);
-        lua_pushnumber(L, y);
-        lua_pushnumber(L, z);
-        lua_pushnumber(L, lvid);
-        lua_pushnumber(L, gvid);
-        lua_pushlstring(L, hint.ptr, hint.len);
-        xrr_lua_call_safe(L, "OnJoinStashSpot", 9);
+        auto copy_sv = [](char* dst, size_t cap, XrrStrView sv) {
+            const size_t n = (sv.len < cap - 1) ? sv.len : cap - 1;
+            std::memcpy(dst, sv.ptr, n); dst[n] = '\0';
+        };
+        copy_sv(spot_buf, sizeof(spot_buf), spot);
+        copy_sv(sec_buf,  sizeof(sec_buf),  section);
+        copy_sv(hint_buf, sizeof(hint_buf), hint);
+        XrrPdaSync::recv_join_stash_spot(host_id, spot_buf, sec_buf, x, y, z, lvid, gvid, hint_buf);
     }
 }
 

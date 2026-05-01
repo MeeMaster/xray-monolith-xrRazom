@@ -150,8 +150,8 @@ end
 -- Peer requests host to deploy a placeable on its behalf. Fired by peer's
 -- xrr_patch_client when the actor deploys an itm_actor_backpack (stash) or
 -- an itm_tent — peer's local alife():create is blocked. Host creates the
--- alife item, places the requested map spot, and the host wrapper in
--- xrr_pda_sync broadcasts STASH_ADD to all peers (including the requester).
+-- alife item, places the requested map spot, and the C++ XrrPdaSync Lua-seam
+-- hook broadcasts STASH_ADD to all peers (including the requester).
 function OnPeerStashDeploy(section, x, y, z, lvid, gvid, hint, spot_type)
     if not IIsHost() then return end
     if not (section and section ~= "") then

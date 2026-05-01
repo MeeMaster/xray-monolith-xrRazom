@@ -256,14 +256,8 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z)
                 end
             end
         end
-        -- Stash-spot anchors whose shadow we just released: clear xrr_pda_sync's
-        -- stash_tracked so a follow-up STASH_ADD (e.g. on rejoin) re-resolves.
-        -- The map spot itself is auto-removed by the engine when the alife
-        -- anchor is released. Marker re-anchors to host's mirror once the
-        -- mirror system delivers the real stash on the new level.
-        if xrr_pda_sync and xrr_pda_sync.invalidate_stale_stash_anchors then
-            xrr_pda_sync.invalidate_stale_stash_anchors()
-        end
+        -- Stash anchor invalidation now runs in C++ XrrPdaSync::invalidate_stale_stash_anchors()
+        -- called from handle_load_level in xrr_rpc_join.cpp.
     end
     -- C++ mirror_map cleared in the LOAD_LEVEL RPC handler (xrr_net_rpc.cpp)
     JoinTargetLevel = level_name
@@ -425,20 +419,14 @@ end
 -- xrr_net_rpc.cpp handle_map_spot_delta now routes ACT_STERRAIN_* directly
 -- to XrrPdaSync::recv_delta_sterrain_*.
 
-function OnJoinStashSpot(host_id, spot, section, x, y, z, lvid, gvid, hint)
-    if xrr_pda_sync then
-        xrr_pda_sync.apply_stash_add(host_id, spot, section, x, y, z, lvid, gvid, hint)
-    end
-end
+-- OnJoinStashSpot / OnMapSpotStashAdd / OnMapSpotStashRemove forwarders are
+-- gone — xrr_rpc_join.cpp and xrr_net_rpc.cpp route stash messages directly
+-- to XrrPdaSync::recv_*. The Lua trampoline below is the only stash bridge.
 
-function OnMapSpotStashAdd(host_id, spot, section, x, y, z, lvid, gvid, hint)
-    if xrr_pda_sync then
-        xrr_pda_sync.apply_stash_add(host_id, spot, section, x, y, z, lvid, gvid, hint)
-    end
-end
-
-function OnMapSpotStashRemove(host_id, spot)
-    if xrr_pda_sync then xrr_pda_sync.apply_stash_remove(host_id, spot) end
+-- Thin trampoline called from C++ XrrPdaSync::lua_resolve_stash_anchor.
+-- Wraps xrr_resolve_task_anchor (mirror→direct→shadow chain).
+function xrr_resolve_anchor_for_pda(host_id, section, x, y, z, lvid, gvid)
+    return xrr_resolve_task_anchor(host_id, section, x, y, z, lvid, gvid)
 end
 
 function OnJoinEconomy(diff_game, diff_eco)
@@ -591,9 +579,7 @@ _G.OnPlayerInteracted       = OnPlayerInteracted
 _G.OnPlaySound              = OnPlaySound
 _G.OnJoinTask               = OnJoinTask
 _G.OnJoinPreComplete        = OnJoinPreComplete
-_G.OnJoinStashSpot          = OnJoinStashSpot
-_G.OnMapSpotStashAdd        = OnMapSpotStashAdd
-_G.OnMapSpotStashRemove     = OnMapSpotStashRemove
+_G.xrr_resolve_anchor_for_pda = xrr_resolve_anchor_for_pda
 _G.OnJoinEconomy            = OnJoinEconomy
 _G.OnJoinEntity             = OnJoinEntity
 _G.OnAlifeOnlineBulk         = OnAlifeOnlineBulk

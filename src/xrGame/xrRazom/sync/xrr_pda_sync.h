@@ -5,10 +5,9 @@ struct XrrWriter;
 
 // PDA marker / map-spot sync (host ↔ peers).
 //
-// Skeleton phase: lifecycle plumbing + Lua-seam observation only. The live
-// behaviour today still routes through xrRazom/gamedata/scripts/xrr_pda_sync.script;
-// subsequent commits replace the Lua module piece by piece (role / faction /
-// sterrain → stash → cleanup) by filling in the bodies declared here.
+// All four spot families (sterrain, role markers, faction warfare, stash) are
+// fully ported to C++. The only Lua dependency remaining is the
+// xrr_resolve_task_anchor trampoline for stash shadow-spawn resolution.
 namespace XrrPdaSync
 {
     // Lifecycle — wired from XrrNetManager start_host / connect / end_session.
@@ -81,6 +80,29 @@ namespace XrrPdaSync
     // host and peer. Cleans peer-side role_tracked entries and removes the
     // markers from the local PDA. No-op on host (engine cleans itself up).
     void on_entity_died(u16 local_id);
+
+    // ── Stash spot family (treasure / tent / sleepbag — shadow-anchored) ────
+    // Full mirror→direct→shadow chain on peer side. Anchor resolution stays
+    // in Lua (xrr_resolve_task_anchor) via a thin trampoline; everything
+    // else (host collect, seam dispatch, wire format, apply) is C++.
+
+    bool is_stash_spot(pcstr spot_type);
+
+    void recv_delta_stash_add   (u32 host_id, pcstr spot, pcstr section,
+                                 float x, float y, float z, u32 lvid, u16 gvid,
+                                 pcstr hint);
+    void recv_delta_stash_remove(u32 host_id, pcstr spot);
+
+    void recv_join_stash_spot   (u32 host_id, pcstr spot, pcstr section,
+                                 float x, float y, float z, u32 lvid, u16 gvid,
+                                 pcstr hint);
+
+    // Host: write all known stash spots into a JOIN_STASH_SPOTS message.
+    void emit_stash_join_bulk(HSteamNetConnection conn, u64 netid);
+
+    // Peer: drops anchors whose alife slot was released (shadow released on
+    // level transition). Next join bulk re-resolves to a fresh anchor.
+    void invalidate_stale_stash_anchors();
 
     // ── Faction spot family (squad-anchored, PDA-tier-gated render) ──────────
     // warfare_<faction>_spot — placed by smart_terrain_warfare.script on the
