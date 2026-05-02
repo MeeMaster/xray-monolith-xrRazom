@@ -92,3 +92,9 @@ void xrr_on_object_net_spawn(CGameObject* obj);
 // own flow). No-op on non-host or outside an active session.
 void xrr_on_entity_die(CGameObject* victim);
 
+// Called from CSoundPlayer::play() after the sound name is resolved and the
+// 3D bone position is computed. Broadcasts the NPC sound to all peers so
+// mirror entities produce audible voice lines and monster sounds.
+// No-op on peer, outside an active session, or when there are no peers.
+void xrr_on_npc_sound_play(pcstr sound_name, float x, float y, float z, u16 object_id);
+

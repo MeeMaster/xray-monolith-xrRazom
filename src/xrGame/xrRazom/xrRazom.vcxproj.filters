@@ -175,6 +175,9 @@
     <ClCompile Include="sync\xrr_pstor_serialize.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_sound_send.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClInclude Include="sync\xrr_join_sync.h">
       <Filter>sync</Filter>
     </ClInclude>

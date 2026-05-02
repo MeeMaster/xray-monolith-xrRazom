@@ -20,6 +20,7 @@
 #include "profiler.h"
 #include "sound_collection_storage.h"
 #include "object_broker.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 
 CSoundPlayer::CSoundPlayer(CObject* object)
@@ -243,6 +244,10 @@ void CSoundPlayer::play(u32 internal_type, u32 max_start_time, u32 min_start_tim
 	string256 name;
 	xr_sprintf(name, "%s%s%i", *sound.m_sound_player_prefix, *sound.m_sound_prefix, (random_id + 1));
 	//Msg("Sound name \"%s\"", name);
+	{
+		Fvector snd_pos = compute_sound_point(m_playing_sounds.back());
+		xrr_on_npc_sound_play(name, snd_pos.x, snd_pos.y, snd_pos.z, m_object->ID());
+	}
 	::luabind::functor<void> funct;
 	if (ai().script_engine().functor("_G.CAI_Stalker_OnPhraseCallback", funct))
 	{
