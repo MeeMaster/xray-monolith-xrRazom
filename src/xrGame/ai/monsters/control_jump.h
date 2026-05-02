@@ -109,6 +109,7 @@ public:
 	bool in_auto_aim();
 	float get_auto_aim_factor() const { return m_auto_aim_factor; }
 	Fvector get_jump_start_pos() const { return m_jump_start_pos; }
+	bool is_in_ground_state() const { return m_anim_state_prev == eStateGround; }
 	// process jump
 	virtual void update_frame();
 

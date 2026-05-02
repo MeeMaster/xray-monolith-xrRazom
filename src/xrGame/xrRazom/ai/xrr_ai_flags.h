@@ -29,3 +29,5 @@ static const u8 FLAG_MONSTER_TURN_RIGHT  = 0x04;  // turning right (from current
 // 2-bit bloodsucker visibility field (partial / no_visibility / full):
 static const u8 FLAG_MONSTER_VIS_PARTIAL = 0x08;  // partial_visibility (shimmer)
 static const u8 FLAG_MONSTER_VIS_NONE    = 0x10;  // no_visibility (fully cloaked)
+static const u8 FLAG_MONSTER_JUMP        = 0x20;  // CControlJump active (airborne jump attack)
+static const u8 FLAG_MONSTER_JUMP_GROUND = 0x40;  // CControlJump in ground/landing phase

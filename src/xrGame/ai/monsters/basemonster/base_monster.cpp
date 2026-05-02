@@ -601,6 +601,7 @@ void CBaseMonster::ChangeTeam(int team, int squad, int group)
 void CBaseMonster::SetTurnAnimation(bool turn_left)
 {
 	(turn_left) ? anim().SetCurAnim(eAnimStandTurnLeft) : anim().SetCurAnim(eAnimStandTurnRight);
+	xrr_turn = turn_left ? 1 : 2;
 }
 
 void CBaseMonster::set_state_sound(u32 type, bool once)

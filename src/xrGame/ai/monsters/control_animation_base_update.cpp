@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "control_animation_base.h"
+#include "control_animation.h"
 #include "control_direction_base.h"
 #include "control_movement_base.h"
 #include "BaseMonster/base_monster.h"
@@ -112,6 +113,105 @@ void CControlAnimationBase::update_frame()
 
 void CControlAnimationBase::update()
 {
+	// --- Peer-driven jump animation state machine ---
+	// Replays the host's CControlJump sequence (prepare/glide/ground) locally
+	// using species-specific MotionIDs from load_jump_data().
+	// Phase transitions: animation-end or timeout for prepare/ground,
+	// host FLAG_MONSTER_JUMP_GROUND bit (latched) for glide→ground.
+	if (m_object->xrr_mirror_jump)
+	{
+		auto* jc = m_object->com_man().get_jump_control();
+		if (!jc) { m_object->xrr_mirror_jump = 0; }
+		else
+		{
+			auto* ctrl_data = (SControlAnimationData*)m_man->data(this, ControlCom::eControlAnimation);
+			switch (m_object->xrr_mirror_jump)
+			{
+			case 1:
+			{
+				MotionID mot = jc->setup_data().state_prepare.motion;
+				if (!mot.valid())
+					mot = jc->setup_data().state_prepare_in_move.motion;
+				if (mot.valid() && ctrl_data)
+				{
+					ctrl_data->global.set_motion(mot);
+					ctrl_data->global.actual = false;
+					m_object->xrr_mirror_jump = 2;
+					m_object->xrr_mirror_jump_t = Device.dwTimeGlobal;
+				}
+				else
+					m_object->xrr_mirror_jump = 3;
+				break;
+			}
+			case 2:
+			{
+				bool done = false;
+				if (ctrl_data && ctrl_data->global.blend)
+				{
+					if (!ctrl_data->global.blend->playing)
+						done = true;
+					else if (ctrl_data->global.blend->timeCurrent >= ctrl_data->global.blend->timeTotal * 0.9f)
+						done = true;
+				}
+				if (!done && Device.dwTimeGlobal - m_object->xrr_mirror_jump_t > 600)
+					done = true;
+				if (done)
+					m_object->xrr_mirror_jump = 3;
+				break;
+			}
+			case 3:
+			{
+				MotionID mot = jc->setup_data().state_glide.motion;
+				if (mot.valid() && ctrl_data)
+				{
+					ctrl_data->global.set_motion(mot);
+					ctrl_data->global.actual = false;
+				}
+				m_object->xrr_mirror_jump = 4;
+				m_object->xrr_mirror_jump_t = Device.dwTimeGlobal;
+				break;
+			}
+			case 4:
+			{
+				u32 glide_elapsed = Device.dwTimeGlobal - m_object->xrr_mirror_jump_t;
+				if (m_object->xrr_mirror_jump_ground_seen && glide_elapsed > 300)
+					m_object->xrr_mirror_jump = 5;
+				else if (glide_elapsed > 8000)
+					m_object->xrr_mirror_jump = 5;
+				break;
+			}
+			case 5:
+			{
+				MotionID mot = jc->setup_data().state_ground.motion;
+				if (mot.valid() && ctrl_data)
+				{
+					ctrl_data->global.set_motion(mot);
+					ctrl_data->global.actual = false;
+				}
+				m_object->xrr_mirror_jump = 6;
+				m_object->xrr_mirror_jump_t = Device.dwTimeGlobal;
+				break;
+			}
+			case 6:
+			{
+				bool done = false;
+				if (ctrl_data && ctrl_data->global.blend)
+					done = !ctrl_data->global.blend->playing;
+				if (!done && Device.dwTimeGlobal - m_object->xrr_mirror_jump_t > 4000)
+					done = true;
+				if (done)
+					m_object->xrr_mirror_jump = 0;
+				break;
+			}
+			}
+			if (m_object->xrr_mirror_jump)
+			{
+				prev_motion = eAnimUndefined;
+				return;
+			}
+		}
+	}
+
 	if (m_state_attack && m_override_animation == eAnimUndefined) return;
 
 	// Установка Yaw
@@ -223,6 +323,7 @@ void CControlAnimationBase::SelectAnimation()
 		if (CheckTransition(prev_motion, cur_anim_info().get_motion())) return;
 
 	CheckReplacedAnim();
+	m_object->xrr_turn = 0;
 	SetTurnAnimation();
 }
 
@@ -255,7 +356,7 @@ void CControlAnimationBase::SetTurnAnimation()
 //////////////////////////////////////////////////////////////////////////
 // SelectVelocities
 // In:	path, target_yaw, анимация
-// Out:	установить linear и angular velocities, 
+// Out:	установить linear и angular velocities,
 //		по скорости движения выбрать финальную анимацию из Velocity_Chain
 //		установить скорость анимации в соответствие с физ скоростью
 void CControlAnimationBase::SelectVelocities()
@@ -304,7 +405,7 @@ void CControlAnimationBase::SelectVelocities()
 	//	R_ASSERT(fsimilar(path_vel.linear,	anim_vel.linear));
 	//	R_ASSERT(fsimilar(path_vel.angular,	anim_vel.angular));
 
-	// установка линейной скорости	
+	// установка линейной скорости
 	if (m_object->state_invisible)
 	{
 		// если невидимый, то установить скорость из пути
@@ -382,7 +483,7 @@ void CControlAnimationBase::CheckVelocityBounce()
 	float prev_speed = m_prev_character_velocity;
 	float cur_speed = temp_vec.magnitude();
 
-	// prepare 
+	// prepare
 	if (fis_zero(prev_speed)) prev_speed = 0.01f;
 	if (fis_zero(cur_speed)) cur_speed = 0.01f;
 

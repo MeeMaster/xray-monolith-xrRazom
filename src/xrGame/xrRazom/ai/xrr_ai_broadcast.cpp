@@ -70,6 +70,8 @@ static u8 derive_vtier_from_anim(EMotionAnim anim)
     case eAnimRunTurnLeft:
     case eAnimRunTurnRight:
     case eAnimRunDamaged:
+    case eAnimAttackOnRunLeft:
+    case eAnimAttackOnRunRight:
         return 2;
     case eAnimWalkFwd:
     case eAnimWalkBkwd:
@@ -140,23 +142,36 @@ static u8 derive_flags_monster(CBaseMonster* m)
     if (tier == 2) flags |= FLAG_RUN;
     if (tier == 3) flags |= FLAG_SPRINT;
 
-    EMotionAnim cur = m->anim().GetCurAnim();
-    if (m->anim().is_attacking()
-        || cur == eAnimAttackRun
-        || cur == eAnimAttackFromBack)
+    // --- Action state (hooked from CControl_Manager::activate/deactivate) ---
+    const u8 act = m->xrr_action;
+    if (act == ControlCom::eControlJump)
+    {
+        flags |= FLAG_MONSTER_JUMP;
+        auto* jc = m->com_man().get_jump_control();
+        if (jc && jc->is_in_ground_state())
+            flags |= FLAG_MONSTER_JUMP_GROUND;
+    }
+    else if (act == ControlCom::eControlRunAttack
+          || act == ControlCom::eControlMeleeJump
+          || act == ControlCom::eControlRotationJump)
         flags |= FLAG_MONSTER_MELEE;
 
-    switch (cur) {
-    case eAnimStandTurnLeft:
-    case eAnimWalkTurnLeft:
-    case eAnimRunTurnLeft:
-        flags |= FLAG_MONSTER_TURN_LEFT;  break;
-    case eAnimStandTurnRight:
-    case eAnimWalkTurnRight:
-    case eAnimRunTurnRight:
-        flags |= FLAG_MONSTER_TURN_RIGHT; break;
-    default: break;
+    // Regular melee (ACT_ATTACK, not a 3rd-level control) — keep old detection
+    if (!(flags & (FLAG_MONSTER_JUMP | FLAG_MONSTER_MELEE)))
+    {
+        EMotionAnim cur = m->anim().GetCurAnim();
+        if (m->anim().is_attacking()
+            || cur == eAnimAttack
+            || cur == eAnimAttackRun
+            || cur == eAnimAttackFromBack
+            || cur == eAnimAttackOnRunLeft
+            || cur == eAnimAttackOnRunRight)
+            flags |= FLAG_MONSTER_MELEE;
     }
+
+    // --- Turns (hooked from CBaseMonster::SetTurnAnimation) ---
+    if (m->xrr_turn == 1)      flags |= FLAG_MONSTER_TURN_LEFT;
+    else if (m->xrr_turn == 2) flags |= FLAG_MONSTER_TURN_RIGHT;
 
     if (auto* bs = smart_cast<CAI_Bloodsucker*>(m))
     {
@@ -466,17 +481,20 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
 
         if (XRR_TRACE_MONSTER_LOCO && bm)
         {
-            const bool has_atk = (cur.flags & FLAG_MONSTER_MELEE) != 0;
+            const bool has_atk  = (cur.flags & FLAG_MONSTER_MELEE) != 0;
+            const bool has_jump = (cur.flags & FLAG_MONSTER_JUMP)  != 0;
+            const u8   act      = bm->xrr_action;
+            const u8   trn      = bm->xrr_turn;
             static u32 s_mon_trace_tick = 0;
             static u32 s_mon_trace_id   = 0;
-            // Always log when attack flag is set (brief events); throttle idle traces.
-            if (has_atk || m_tick - s_mon_trace_tick >= 30 || host_id != s_mon_trace_id)
+            if (has_atk || has_jump || act != 0
+                || m_tick - s_mon_trace_tick >= 30 || host_id != s_mon_trace_id)
             {
                 s_mon_trace_tick = m_tick;
                 s_mon_trace_id   = host_id;
-                Msg("[xrRazom][monster-bcast] id=%u vel=%.2f vtier=%u yaw=%.3f flags=0x%02x anim=%d attack=%d",
-                    host_id, cur.velocity, (unsigned)cur.vtier, cur.body_yaw, (unsigned)cur.flags,
-                    (int)bm->anim().GetCurAnim(), (int)bm->anim().is_attacking());
+                Msg("[xrRazom][monster-bcast] id=%u vel=%.2f vtier=%u flags=0x%02x act=%u trn=%u anim=%d",
+                    host_id, cur.velocity, (unsigned)cur.vtier, (unsigned)cur.flags,
+                    (unsigned)act, (unsigned)trn, (int)bm->anim().GetCurAnim());
             }
         }
     }

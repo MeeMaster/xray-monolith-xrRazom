@@ -314,19 +314,48 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
         }
     }
 
-    // --- Attack animations ---
-    const bool was_melee = (prev  & FLAG_MONSTER_MELEE) != 0;
+    // --- Jump attack (highest priority — airborne lunge) ---
+    const bool was_jump = (prev  & FLAG_MONSTER_JUMP) != 0;
+    const bool now_jump = (flags & FLAG_MONSTER_JUMP) != 0;
+
+    if (now_jump)
+    {
+        if (bm->xrr_mirror_jump == 0)
+        {
+            bm->xrr_mirror_jump = 1;
+            bm->xrr_mirror_jump_t = Device.dwTimeGlobal;
+            bm->xrr_mirror_jump_ground_seen = false;
+        }
+        if (flags & FLAG_MONSTER_JUMP_GROUND)
+        {
+            if (bm->xrr_mirror_jump == 4)
+                bm->xrr_mirror_jump = 5;
+            else if (bm->xrr_mirror_jump >= 1 && bm->xrr_mirror_jump <= 3)
+                bm->xrr_mirror_jump_ground_seen = true;
+        }
+        return;
+    }
+    // Host jump finished — latch ground so peer completes the sequence locally
+    if (was_jump && bm->xrr_mirror_jump)
+        bm->xrr_mirror_jump_ground_seen = true;
+
+    // --- Melee attack ---
     const bool now_melee = (flags & FLAG_MONSTER_MELEE) != 0;
     u8 tier = vtier & 0x03;
 
     if (now_melee)
     {
-        if (!was_melee)
+        if (tier >= 2)
         {
-            bm->anim().set_override_animation(eAnimAttack);
-            if (tier >= 2)
+            bm->anim().set_override_animation(eAnimAttackOnRunLeft);
+            if (bm->anim().get_override_animation() != eAnimAttackOnRunLeft)
                 bm->anim().set_override_animation(eAnimAttackRun);
+            if (bm->anim().get_override_animation() != eAnimAttackRun
+                && bm->anim().get_override_animation() != eAnimAttackOnRunLeft)
+                bm->anim().set_override_animation(eAnimAttack);
         }
+        else
+            bm->anim().set_override_animation(eAnimAttack);
         return;
     }
 
