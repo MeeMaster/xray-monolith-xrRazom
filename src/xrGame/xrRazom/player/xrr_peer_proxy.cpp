@@ -17,6 +17,9 @@
 #include "Weapon.h"
 #include "InventoryOwner.h"
 #include "CustomMonster.h"
+#include "ai/monsters/basemonster/base_monster.h"
+#include "ai/monsters/control_animation_base.h"
+#include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "xrServer.h"
 #include "xrServer_Objects_Abstract.h"
 #include "xrServer_Objects_ALife_Monsters.h"
@@ -111,6 +114,22 @@ void derive_stalker_initial_state(CAI_Stalker* s, u8& body, u8& mental, u8& move
     {
         if (w->strapped_mode()) flags |= FLAG_STRAPPED;
         if (w->IsWorking())     flags |= FLAG_FIRING;
+    }
+}
+
+static void derive_monster_initial_flags(CBaseMonster* m, u8& flags)
+{
+    flags = 0;
+    if (m->anim().is_attacking())
+        flags |= FLAG_MONSTER_MELEE;
+
+    if (auto* bs = smart_cast<CAI_Bloodsucker*>(m))
+    {
+        auto vis = bs->get_visibility_state();
+        if (vis == CAI_Bloodsucker::partial_visibility)
+            flags |= FLAG_MONSTER_VIS_PARTIAL;
+        else if (vis == CAI_Bloodsucker::no_visibility)
+            flags |= FLAG_MONSTER_VIS_NONE;
     }
 }
 
@@ -209,6 +228,10 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
             }
 
             derive_stalker_initial_state(st, body_state, mental_state, movement_type, flags);
+        }
+        else if (auto* bm = smart_cast<CBaseMonster*>(o))
+        {
+            derive_monster_initial_flags(bm, flags);
         }
 
         m_online_bulk.add_entity(host_id, section,

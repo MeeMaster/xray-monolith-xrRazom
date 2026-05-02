@@ -14,6 +14,7 @@
 #include "stalker_movement_manager_smart_cover.h"
 #include "ai/monsters/basemonster/base_monster.h"
 #include "ai/monsters/control_animation_base.h"
+#include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "ai_monster_space.h"
 #include "stalker_movement_manager_base.h"
 #include "CharacterPhysicsSupport.h"
@@ -57,6 +58,29 @@ static u8 derive_velocity_tier(float v)
     if (v < VEL_RUN)    return 1; // walk
     if (v < VEL_SPRINT) return 2; // run
     return 3;                      // sprint
+}
+
+// Animation-based tier for monsters: invisible bloodsuckers (state_invisible)
+// bypass standard physics so GetXZVelocityActual() returns 0 even while running.
+// The current animation enum IS the visual ground truth.
+static u8 derive_vtier_from_anim(EMotionAnim anim)
+{
+    switch (anim) {
+    case eAnimRun:
+    case eAnimRunTurnLeft:
+    case eAnimRunTurnRight:
+    case eAnimRunDamaged:
+        return 2;
+    case eAnimWalkFwd:
+    case eAnimWalkBkwd:
+    case eAnimWalkTurnLeft:
+    case eAnimWalkTurnRight:
+    case eAnimWalkDamaged:
+    case eAnimSteal:
+        return 1;
+    default:
+        return 0;
+    }
 }
 
 static u8 derive_flags_stalker(CAI_Stalker* s)
@@ -110,12 +134,26 @@ static u8 derive_flags_monster(CBaseMonster* m)
     if (auto* phys = m->character_physics_support())
         if (auto* mc = phys->movement())
             v = mc->GetXZVelocityActual();
-    u8 tier = derive_velocity_tier(v);
+    u8 phys_tier = derive_velocity_tier(v);
+    u8 anim_tier = derive_vtier_from_anim(m->anim().GetCurAnim());
+    u8 tier = (anim_tier > phys_tier) ? anim_tier : phys_tier;
     if (tier == 2) flags |= FLAG_RUN;
     if (tier == 3) flags |= FLAG_SPRINT;
 
-    if (m->anim().is_attacking())
+    EMotionAnim cur = m->anim().GetCurAnim();
+    if (m->anim().is_attacking()
+        || cur == eAnimAttackRun
+        || cur == eAnimAttackFromBack)
         flags |= FLAG_MONSTER_MELEE;
+
+    if (auto* bs = smart_cast<CAI_Bloodsucker*>(m))
+    {
+        auto vis = bs->get_visibility_state();
+        if (vis == CAI_Bloodsucker::partial_visibility)
+            flags |= FLAG_MONSTER_VIS_PARTIAL;
+        else if (vis == CAI_Bloodsucker::no_visibility)
+            flags |= FLAG_MONSTER_VIS_NONE;
+    }
 
     return flags;
 }
@@ -258,7 +296,9 @@ static void extract_monster_state(CBaseMonster* m, AiEntityState& out)
         if (auto* mc = phys->movement())
             out.velocity = mc->GetXZVelocityActual();
 
-    u8 raw_tier = derive_velocity_tier(out.velocity);
+    u8 phys_tier = derive_velocity_tier(out.velocity);
+    u8 anim_tier = derive_vtier_from_anim(m->anim().GetCurAnim());
+    u8 raw_tier  = (anim_tier > phys_tier) ? anim_tier : phys_tier;
     auto& ts = s_monster_tier[m->ID()];
 
     if (raw_tier >= ts.sent_tier)
@@ -414,14 +454,17 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
 
         if (XRR_TRACE_MONSTER_LOCO && bm)
         {
+            const bool has_atk = (cur.flags & FLAG_MONSTER_MELEE) != 0;
             static u32 s_mon_trace_tick = 0;
             static u32 s_mon_trace_id   = 0;
-            if (m_tick - s_mon_trace_tick >= 30 || host_id != s_mon_trace_id)
+            // Always log when attack flag is set (brief events); throttle idle traces.
+            if (has_atk || m_tick - s_mon_trace_tick >= 30 || host_id != s_mon_trace_id)
             {
                 s_mon_trace_tick = m_tick;
                 s_mon_trace_id   = host_id;
-                Msg("[xrRazom][monster-bcast] id=%u vel=%.2f vtier=%u yaw=%.3f flags=0x%02x",
-                    host_id, cur.velocity, (unsigned)cur.vtier, cur.body_yaw, (unsigned)cur.flags);
+                Msg("[xrRazom][monster-bcast] id=%u vel=%.2f vtier=%u yaw=%.3f flags=0x%02x anim=%d attack=%d",
+                    host_id, cur.velocity, (unsigned)cur.vtier, cur.body_yaw, (unsigned)cur.flags,
+                    (int)bm->anim().GetCurAnim(), (int)bm->anim().is_attacking());
             }
         }
     }

@@ -26,6 +26,7 @@
 #include "ai_monster_space.h"
 #include "ai/monsters/basemonster/base_monster.h"
 #include "ai/monsters/control_animation_base.h"
+#include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "../Include/xrRender/animation_motion.h"
 #include <cstring>
@@ -296,17 +297,39 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
     u8 prev = lf.count(client_id) ? lf[client_id] : 0;
     lf[client_id] = flags;
 
+    // --- Visibility (bloodsucker) ---
+    static const u8 VIS_MASK = FLAG_MONSTER_VIS_PARTIAL | FLAG_MONSTER_VIS_NONE;
+    u8 prev_vis = prev  & VIS_MASK;
+    u8 now_vis  = flags & VIS_MASK;
+    if (prev_vis != now_vis)
+    {
+        if (auto* bs = smart_cast<CAI_Bloodsucker*>(bm))
+        {
+            if (now_vis & FLAG_MONSTER_VIS_NONE)
+                bs->force_visibility_state(CAI_Bloodsucker::no_visibility);
+            else if (now_vis & FLAG_MONSTER_VIS_PARTIAL)
+                bs->force_visibility_state(CAI_Bloodsucker::partial_visibility);
+            else
+                bs->force_visibility_state(CAI_Bloodsucker::full_visibility);
+        }
+    }
+
+    // --- Attack animations ---
     const bool was_melee = (prev  & FLAG_MONSTER_MELEE) != 0;
     const bool now_melee = (flags & FLAG_MONSTER_MELEE) != 0;
+    u8 tier = vtier & 0x03;
 
     if (now_melee)
     {
         if (!was_melee)
+        {
             bm->anim().set_override_animation(eAnimAttack);
+            if (tier >= 2)
+                bm->anim().set_override_animation(eAnimAttackRun);
+        }
         return;
     }
 
-    u8 tier = vtier & 0x03;
     if (tier == 0)
         bm->anim().set_override_animation(eAnimStandIdle);
     else if (tier == 1)

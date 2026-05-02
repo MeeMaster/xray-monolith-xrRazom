@@ -16,6 +16,9 @@
 #include "ai_object_location.h"
 #include "Level.h"
 #include "ai_monster_space.h"
+#include "ai/monsters/basemonster/base_monster.h"
+#include "ai/monsters/control_animation_base.h"
+#include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "Missile.h"
 #include "Explosive.h"
 #include "entity_alive.h"
@@ -239,6 +242,26 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 // Player dummies already handled above; this path covers planner != 254.
                 if (entry.planner_state != 254 && entry.invulnerable)
                     st->invulnerable(true);
+            }
+
+            // Initial state for mirror monsters: set idle override so the
+            // local AI doesn't drive animations before the first state-bulk
+            // packet arrives with the correct velocity tier and flags.
+            if (auto* bm = smart_cast<CBaseMonster*>(obj))
+            {
+                bm->anim().set_override_animation(eAnimStandIdle);
+
+                u8 vis_bits = entry.flags & (FLAG_MONSTER_VIS_PARTIAL | FLAG_MONSTER_VIS_NONE);
+                if (vis_bits)
+                {
+                    if (auto* bs = smart_cast<CAI_Bloodsucker*>(bm))
+                    {
+                        if (vis_bits & FLAG_MONSTER_VIS_NONE)
+                            bs->force_visibility_state(CAI_Bloodsucker::no_visibility);
+                        else if (vis_bits & FLAG_MONSTER_VIS_PARTIAL)
+                            bs->force_visibility_state(CAI_Bloodsucker::partial_visibility);
+                    }
+                }
             }
 
             // Corpse-on-join: host included this NPC in the bulk with alive=0

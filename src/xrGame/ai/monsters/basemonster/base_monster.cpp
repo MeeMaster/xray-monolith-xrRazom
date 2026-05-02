@@ -355,7 +355,13 @@ void CBaseMonster::UpdateCL()
 			update_pos_by_grouping_behaviour();
 	}
 
-	control().update_frame();
+	if (!xrr_is_mirror_npc(ID()))
+		control().update_frame();
+	else
+	{
+		anim().update_frame();
+		control().animation().update_frame();
+	}
 
 	// CControlDirection::update_frame() overwrites XFORM with its own heading
 	// (stale on mirrors since AI is suppressed). Re-snap from NET_Last so the
@@ -387,6 +393,12 @@ void CBaseMonster::shedule_Update(u32 dt)
 #endif
 
 	inherited::shedule_Update(dt);
+
+	if (xrr_is_mirror_npc(ID()))
+	{
+		m_pPhysics_support->in_shedule_Update(dt);
+		return;
+	}
 
 	update_eyes_visibility();
 

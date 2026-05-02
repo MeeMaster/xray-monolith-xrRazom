@@ -20,7 +20,10 @@ enum AiFlagBit : u8
     FLAG_RELOAD    = 0x80,
 };
 
-// Monster-only attack flag — set only by derive_flags_monster(),
+// Monster-only flags — set only by derive_flags_monster(),
 // read only in the !is_stalker branch of apply path.
-// Reuses stalker-only FLAG_CROUCH bit (safe: encode/decode paths are type-branched).
-static const u8 FLAG_MONSTER_MELEE = 0x01;  // melee strike (m_state_attack)
+// Reuse stalker-only bits (safe: encode/decode paths are type-branched).
+static const u8 FLAG_MONSTER_MELEE       = 0x01;  // any melee attack animation
+// 2-bit bloodsucker visibility field (partial / no_visibility / full):
+static const u8 FLAG_MONSTER_VIS_PARTIAL = 0x08;  // partial_visibility (shimmer)
+static const u8 FLAG_MONSTER_VIS_NONE    = 0x10;  // no_visibility (fully cloaked)
