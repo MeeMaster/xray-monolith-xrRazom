@@ -146,6 +146,18 @@ static u8 derive_flags_monster(CBaseMonster* m)
         || cur == eAnimAttackFromBack)
         flags |= FLAG_MONSTER_MELEE;
 
+    switch (cur) {
+    case eAnimStandTurnLeft:
+    case eAnimWalkTurnLeft:
+    case eAnimRunTurnLeft:
+        flags |= FLAG_MONSTER_TURN_LEFT;  break;
+    case eAnimStandTurnRight:
+    case eAnimWalkTurnRight:
+    case eAnimRunTurnRight:
+        flags |= FLAG_MONSTER_TURN_RIGHT; break;
+    default: break;
+    }
+
     if (auto* bs = smart_cast<CAI_Bloodsucker*>(m))
     {
         auto vis = bs->get_visibility_state();

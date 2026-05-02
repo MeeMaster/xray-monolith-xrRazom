@@ -330,12 +330,27 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
         return;
     }
 
+    const bool turn_left  = (flags & FLAG_MONSTER_TURN_LEFT)  != 0;
+    const bool turn_right = (flags & FLAG_MONSTER_TURN_RIGHT) != 0;
+
     if (tier == 0)
-        bm->anim().set_override_animation(eAnimStandIdle);
+    {
+        if (turn_left)       bm->anim().set_override_animation(eAnimStandTurnLeft);
+        else if (turn_right) bm->anim().set_override_animation(eAnimStandTurnRight);
+        else                 bm->anim().set_override_animation(eAnimStandIdle);
+    }
     else if (tier == 1)
-        bm->anim().set_override_animation(eAnimWalkFwd);
+    {
+        if (turn_left)       bm->anim().set_override_animation(eAnimWalkTurnLeft);
+        else if (turn_right) bm->anim().set_override_animation(eAnimWalkTurnRight);
+        else                 bm->anim().set_override_animation(eAnimWalkFwd);
+    }
     else
-        bm->anim().set_override_animation(eAnimRun);
+    {
+        if (turn_left)       bm->anim().set_override_animation(eAnimRunTurnLeft);
+        else if (turn_right) bm->anim().set_override_animation(eAnimRunTurnRight);
+        else                 bm->anim().set_override_animation(eAnimRun);
+    }
 }
 
 // -----------------------------------------------------------------------------

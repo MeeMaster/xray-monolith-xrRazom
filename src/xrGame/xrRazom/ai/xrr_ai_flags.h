@@ -24,6 +24,8 @@ enum AiFlagBit : u8
 // read only in the !is_stalker branch of apply path.
 // Reuse stalker-only bits (safe: encode/decode paths are type-branched).
 static const u8 FLAG_MONSTER_MELEE       = 0x01;  // any melee attack animation
+static const u8 FLAG_MONSTER_TURN_LEFT   = 0x02;  // turning left (from current animation)
+static const u8 FLAG_MONSTER_TURN_RIGHT  = 0x04;  // turning right (from current animation)
 // 2-bit bloodsucker visibility field (partial / no_visibility / full):
 static const u8 FLAG_MONSTER_VIS_PARTIAL = 0x08;  // partial_visibility (shimmer)
 static const u8 FLAG_MONSTER_VIS_NONE    = 0x10;  // no_visibility (fully cloaked)
