@@ -8,6 +8,11 @@
 #include "entity_alive.h"
 #include "Hit.h"
 #include "relation_registry.h"
+#include "Actor.h"
+#include "ActorEffector.h"
+#include "CameraEffector.h"
+#include "UIGameCustom.h"
+#include "../xrEngine/CameraBase.h"
 
 // ── PEER_NPC_HIT host-side handler ───────────────────────────────────────────
 // Called from xrr_dispatch_alife_msg when the host receives a PEER_NPC_HIT from
@@ -125,6 +130,68 @@ void xrr_handle_peer_actor_hit(XrrReader& rd)
     ea->Hit(&hit);
 }
 
+// Replicates the visual effects from CBaseMonster::HitEntity that only run on
+// the monster's machine: claw overlay, camera shake, and movement lock.
+static void xrr_apply_monster_hit_fx(CActor* actor, float power, const Fvector& hit_dir)
+{
+    // 1. monster_claws — directional blood/scratch overlay
+    if (CurrentGameUI())
+    {
+        StaticDrawableWrapper* s = CurrentGameUI()->AddCustomStatic("monster_claws", false);
+        if (s)
+        {
+            float h1, p1;
+            Device.vCameraDirection.getHP(h1, p1);
+            Fvector hd = hit_dir;
+            hd.mul(-1);
+            float d = -h1 + hd.getH();
+            s->wnd()->SetHeading(d);
+            Fvector2 wnd_pos = s->wnd()->GetWndPos();
+            wnd_pos.y += 400.0f * _cos(d);
+            wnd_pos.x += 500.0f * _sin(d);
+            s->wnd()->SetWndPos(wnd_pos);
+        }
+    }
+
+    // 2. effBigMonsterHit — directional camera shake + bloody.ppe postprocess
+    CEffectorCam* ce = actor->Cameras().GetCamEffector((ECamEffectorType)effBigMonsterHit);
+    if (!ce)
+    {
+        Fvector cam_pos, cam_dir, cam_norm;
+        actor->cam_Active()->Get(cam_pos, cam_dir, cam_norm);
+        cam_dir.normalize_safe();
+
+        Fvector ndir = hit_dir;
+        ndir.normalize_safe();
+
+        float ang_diff = angle_difference(cam_dir.getH(), ndir.getH());
+        Fvector cp;
+        cp.crossproduct(cam_dir, ndir);
+        bool bUp = (cp.y > 0.0f);
+
+        int id = -1;
+        float _s1 = PI_DIV_8;
+        float _s2 = _s1 + PI_DIV_4;
+        float _s3 = _s2 + PI_DIV_4;
+        float _s4 = _s3 + PI_DIV_4;
+
+        if (ang_diff <= _s1)                          id = 2;
+        else if (ang_diff > _s1 && ang_diff <= _s2)   id = bUp ? 5 : 7;
+        else if (ang_diff > _s2 && ang_diff <= _s3)   id = bUp ? 3 : 1;
+        else if (ang_diff > _s3 && ang_diff <= _s4)   id = bUp ? 4 : 6;
+        else                                          id = 0;
+
+        string64 sect_name;
+        xr_sprintf(sect_name, "effector_monster_hit_%d", id);
+        AddEffector(actor, effBigMonsterHit, sect_name, power);
+    }
+
+    // 3. Movement lock proportional to damage (max 2 s).
+    float time_to_lock = power * 2.f;
+    clamp(time_to_lock, 0.f, 2.f);
+    actor->lock_accel_for(u32(time_to_lock * 1000.f));
+}
+
 void xrr_handle_npc_hit_peer(lua_State* /*L*/, XrrReader& rd)
 {
     const u32   attacker_host_id = rd.r_u32();
@@ -156,6 +223,14 @@ void xrr_handle_npc_hit_peer(lua_State* /*L*/, XrrReader& rd)
     SHit hit(power, dir, attacker, bone_id, bone_pos,
              impulse, static_cast<ALife::EHitType>(hit_type_raw), 0.f, false);
     ea->Hit(&hit);
+
+    // Monster melee uses eHitTypeWound; skip the FX for bullet/explosion/radiation hits.
+    const ALife::EHitType ht = static_cast<ALife::EHitType>(hit_type_raw);
+    if (ht == ALife::eHitTypeWound || ht == ALife::eHitTypeStrike)
+    {
+        CActor* a = smart_cast<CActor*>(ea);
+        if (a) xrr_apply_monster_hit_fx(a, power, dir);
+    }
 }
 
 // ── PEER_NPC_HIT send (peer side) ─────────────────────────────────────────────
