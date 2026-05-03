@@ -128,3 +128,33 @@ bool xrr_friendly_fire()
     XrrNetManager* mgr = XrrNetManager::get();
     return mgr && mgr->friendly_fire();
 }
+
+#include "Level.h"
+#include "entity_alive.h"
+
+CEntityAlive* xrr_find_nearest_proxy(const Fvector& pos, float max_dist)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return nullptr;
+
+    const auto& ids = mgr->player_dummy_host_ids();
+    if (ids.empty()) return nullptr;
+
+    CEntityAlive* best = nullptr;
+    float best_dist_sq = max_dist * max_dist;
+
+    for (u32 host_id : ids)
+    {
+        CObject* obj = Level().Objects.net_Find(u16(host_id));
+        if (!obj) continue;
+        CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
+        if (!ea || !ea->g_Alive()) continue;
+        float d_sq = pos.distance_to_sqr(ea->Position());
+        if (d_sq < best_dist_sq)
+        {
+            best_dist_sq = d_sq;
+            best = ea;
+        }
+    }
+    return best;
+}

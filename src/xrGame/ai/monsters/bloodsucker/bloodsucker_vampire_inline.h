@@ -4,6 +4,7 @@
 #include "../states/state_hide_from_point.h"
 #include "bloodsucker_vampire_approach.h"
 #include "bloodsucker_vampire_hide.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"
 
 #define TEMPLATE_SPECIALIZATION template <\
 	typename _Object\
@@ -104,15 +105,21 @@ bool CStateBloodsuckerVampireAbstract::check_start_conditions()
 	if (!object->WantVampire()) return false;
 	if (object->berserk_always) return false;
 
-	// является ли враг актером
 	const CEntityAlive* enemy = object->EnemyMan.get_enemy();
-	if (!smart_cast<CActor const*>(enemy)) return false;
+	if (!enemy) return false;
+
+	bool is_actor = !!smart_cast<CActor const*>(enemy);
+	bool is_proxy = !is_actor && xrr_is_player_dummy(enemy->ID());
+
+	if (!is_actor && !is_proxy) return false;
 	if (!object->EnemyMan.see_enemy_now()) return false;
 	if (object->CControlledActor::is_controlling()) return false;
 
-	const CActor* actor = smart_cast<const CActor *>(enemy);
-	VERIFY(actor);
-	if (actor->input_external_handler_installed()) return false;
+	if (is_actor)
+	{
+		const CActor* actor = smart_cast<const CActor *>(enemy);
+		if (actor->input_external_handler_installed()) return false;
+	}
 
 	if (CAI_Bloodsucker::m_time_last_vampire + object->m_vampire_min_delay > Device.dwTimeGlobal) return false;
 

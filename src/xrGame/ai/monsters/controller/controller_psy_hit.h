@@ -2,6 +2,7 @@
 #include "../control_combase.h"
 #include "../../../../Include/xrRender/KinematicsAnimated.h"
 
+class CEntityAlive;
 class CPsyHitEffectorCam;
 class CPsyHitEffectorPP;
 
@@ -32,6 +33,10 @@ class CControllerPsyHit : public CControl_ComCustom<>
 
 	u32 m_time_last_tube;
 
+	// xrRazom: generalized targeting — Actor or peer proxy
+	CEntityAlive* m_target;
+	bool          m_target_is_proxy;
+
 public:
 	virtual void load(LPCSTR section);
 	virtual void reinit();
@@ -44,6 +49,7 @@ public:
 
 	void on_death();
 	bool tube_ready() const;
+	void on_target_relcase(CObject* O);
 
 private:
 

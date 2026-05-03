@@ -27,9 +27,11 @@
 #include "ai/monsters/basemonster/base_monster.h"
 #include "ai/monsters/control_animation_base.h"
 #include "ai/monsters/bloodsucker/bloodsucker.h"
+#include "ai/monsters/burer/burer.h"
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "../Include/xrRender/animation_motion.h"
 #include <cstring>
+#include <unordered_map>
 
 using namespace MonsterSpace;
 
@@ -291,7 +293,7 @@ void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot,
 // and attack flag bits)
 // -----------------------------------------------------------------------------
 static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
-                                 u8 vtier, u16 client_id)
+                                 u8 ability, u8 vtier, u16 client_id)
 {
     auto& lf = mgr->mirrors().last_flags();
     u8 prev = lf.count(client_id) ? lf[client_id] : 0;
@@ -338,6 +340,89 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
     // Host jump finished — latch ground so peer completes the sequence locally
     if (was_jump && bm->xrr_mirror_jump)
         bm->xrr_mirror_jump_ground_seen = true;
+
+    // --- Special ability animations (shield, gravi, psy hit, etc.) ---
+    static std::unordered_map<u16, u8> s_last_ability;
+    static std::unordered_map<u16, u32> s_shield_particle_time;
+    u8 prev_ability = s_last_ability.count(client_id) ? s_last_ability[client_id] : MA_NONE;
+    s_last_ability[client_id] = ability;
+
+    // --- Shield particle end edge ---
+    if (prev_ability == MA_BURER_SHIELD && ability != MA_BURER_SHIELD)
+    {
+        if (auto* burer = smart_cast<CBurer*>(bm))
+        {
+            if (burer->m_shield_keep_particle)
+                burer->CParticlesPlayer::StopParticles(
+                    burer->m_shield_keep_particle, BI_NONE, true);
+        }
+        s_shield_particle_time.erase(client_id);
+    }
+
+    if (ability != MA_NONE)
+    {
+        switch (ability)
+        {
+        case MA_BURER_SHIELD:
+        {
+            bm->anim().set_override_animation(eAnimShieldContinue);
+            if (auto* burer = smart_cast<CBurer*>(bm))
+            {
+                if (burer->m_shield_keep_particle)
+                {
+                    u32 now = Device.dwTimeGlobal;
+                    u32& last = s_shield_particle_time[client_id];
+                    if (prev_ability != MA_BURER_SHIELD || now >= last + burer->m_shield_keep_particle_period)
+                    {
+                        burer->CParticlesPlayer::StartParticles(
+                            burer->m_shield_keep_particle,
+                            Fvector().set(0.f, 1.f, 0.f),
+                            burer->ID(), -1, true);
+                        last = now;
+                    }
+                }
+            }
+            break;
+        }
+        case MA_BURER_GRAVI_PREP:
+            bm->anim().set_override_animation(eAnimGraviPrepare);
+            break;
+        case MA_BURER_GRAVI_FIRE:
+            bm->anim().set_override_animation(eAnimGraviFire);
+            break;
+        case MA_BURER_ANTIAIM:
+            bm->anim().set_override_animation(eAnimAntiAimAbility);
+            break;
+        case MA_CHIMERA_THREATEN:
+            bm->anim().set_override_animation(eAnimThreaten);
+            break;
+        case MA_BLOODSUCKER_VAMPIRE:
+            bm->anim().set_override_animation(eAnimCapturePrepare, 1);
+            break;
+        case MA_CONTROLLER_PSY_0:
+        case MA_CONTROLLER_PSY_1:
+        case MA_CONTROLLER_PSY_2:
+        case MA_CONTROLLER_PSY_3:
+        {
+            u8 stage = ability - MA_CONTROLLER_PSY_0;
+            if (ability != prev_ability)
+            {
+                char motion_name[32];
+                xr_sprintf(motion_name, sizeof(motion_name), "psy_attack_%u", (unsigned)stage);
+                if (IKinematicsAnimated* sa = smart_cast<IKinematicsAnimated*>(bm->Visual()))
+                {
+                    MotionID m = sa->ID_Cycle_Safe(motion_name);
+                    if (m)
+                        sa->PlayCycle(m, TRUE);
+                }
+            }
+            break;
+        }
+        default:
+            break;
+        }
+        return;
+    }
 
     // --- Melee attack ---
     const bool now_melee = (flags & FLAG_MONSTER_MELEE) != 0;
@@ -482,7 +567,7 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
             if (auto* st = smart_cast<CAI_Stalker*>(mon))
                 apply_stalker_flags(mgr, st, flags, slot, vtier, client_id, host_id);
             else if (auto* bm = smart_cast<CBaseMonster*>(mon))
-                apply_monster_flags(mgr, bm, flags, vtier, client_id);
+                apply_monster_flags(mgr, bm, flags, slot, vtier, client_id);
         }
 
         // Apply planner state

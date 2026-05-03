@@ -15,6 +15,8 @@
 #include "ai/monsters/basemonster/base_monster.h"
 #include "ai/monsters/control_animation_base.h"
 #include "ai/monsters/bloodsucker/bloodsucker.h"
+#include "ai/monsters/burer/burer.h"
+#include "ai/monsters/anti_aim_ability.h"
 #include "ai_monster_space.h"
 #include "stalker_movement_manager_base.h"
 #include "CharacterPhysicsSupport.h"
@@ -185,6 +187,29 @@ static u8 derive_flags_monster(CBaseMonster* m)
     return flags;
 }
 
+static u8 derive_monster_ability(CBaseMonster* m)
+{
+    // Hook-set abilities (gravi, psy hit, vampire) take priority.
+    if (m->xrr_ability != MA_NONE)
+        return m->xrr_ability;
+
+    // Inspectable abilities detected by polling.
+    if (auto* burer = smart_cast<CBurer*>(m))
+    {
+        if (burer->m_shield_active)
+            return MA_BURER_SHIELD;
+    }
+    if (auto* aa = m->get_anti_aim())
+    {
+        if (aa->is_active())
+            return MA_BURER_ANTIAIM;
+    }
+    if (m->anim().GetCurAnim() == eAnimThreaten)
+        return MA_CHIMERA_THREATEN;
+
+    return MA_NONE;
+}
+
 static u8 derive_slot_stalker(CAI_Stalker* s)
 {
     return static_cast<u8>(s->inventory().GetActiveSlot() & 0xFF);
@@ -319,6 +344,7 @@ static xr_hash_map<u16, MonsterTierState> s_monster_tier;
 static void extract_monster_state(CBaseMonster* m, AiEntityState& out)
 {
     out.flags = derive_flags_monster(m);
+    out.slot  = derive_monster_ability(m);
     if (auto* phys = m->character_physics_support())
         if (auto* mc = phys->movement())
             out.velocity = mc->GetXZVelocityActual();

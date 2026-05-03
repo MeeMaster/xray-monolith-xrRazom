@@ -7,6 +7,7 @@
 #include "../player/xrr_player_sync.h"
 #include "../player/xrr_player_lean.h"
 #include "../sync/xrr_pda_sync.h"
+#include "xrr_rpc_monster_ability.h"
 #include "Level.h"
 #include "CustomMonster.h"  // smart_cast + invulnerable() for set_friendly_fire apply
 #include "ai_space.h"
@@ -308,6 +309,7 @@ void XrrNetManager::update(lua_State* L)
     m_mirrors.drain_pending_grenades();          // peer grenade spawn + physics activation
     drain_pending_inventories(L);      // peer inventory apply once mirror is online
     xrr_player_sync_poll_equipped(this);  // detect outfit / weapon / slot / addon-state changes
+    xrr_tick_gravi_waves();               // advance in-flight gravi wave particle projectiles
 
     // Pending join: once game_loaded is set (actor alive on a real level, not fake_start),
     // redirect client to the host's level. Pending data survives Lua VM restart; Lua does not.

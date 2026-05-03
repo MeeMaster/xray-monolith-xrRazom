@@ -11,6 +11,9 @@
 #include "ai_object_location.h"
 #include "entity_alive.h"
 #include "CustomMonster.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
 
 void xrr_handle_peer_npc_hit(XrrReader& rd);
 void xrr_handle_peer_actor_hit(XrrReader& rd);
@@ -89,6 +92,33 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     case XrrMsgType::ENTITY_RELEASED:
     {
         u32 host_id = rd.r_u32();
+
+        auto* mgr = XrrNetManager::get();
+        if (mgr && g_pGameLevel)
+        {
+            u16 cid = mgr->mirrors().client_id(host_id);
+            if (cid != u16(-1))
+            {
+                mgr->mirrors().remove(host_id);
+                CObject* obj = Level().Objects.net_Find(cid);
+                if (obj)
+                {
+                    NET_Packet P;
+                    P.w_begin(M_EVENT);
+                    P.w_u32(Level().timeServer());
+                    P.w_u16(GE_DESTROY);
+                    P.w_u16(cid);
+                    Level().Send(P, net_flags(TRUE, TRUE));
+                }
+                else if (ai().get_alife())
+                {
+                    CSE_Abstract* se = ai().alife().objects().object(cid, true);
+                    if (se)
+                        const_cast<CALifeSimulator*>(ai().get_alife())->release(se, true);
+                }
+            }
+        }
+
         lua_pushnumber(L, host_id);
         xrr_lua_call_safe(L, "OnEntityReleased", 1);
         return true;

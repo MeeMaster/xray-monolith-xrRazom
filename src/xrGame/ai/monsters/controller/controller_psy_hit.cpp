@@ -13,6 +13,11 @@
 #include "../../../level_debug.h"
 #include "../../../ActorCondition.h"
 #include "../../../HudManager.h"
+#include "../../../xrRazom/ai/xrr_ai_flags.h"
+#include "../../../xrRazom/net/xrr_rpc_monster_ability.h"
+#include "../../../xrRazom/net/xrr_net_manager.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../../xrRazom/player/xrr_player_manager.h"
 
 void CControllerPsyHit::load(LPCSTR section)
 {
@@ -36,6 +41,9 @@ void CControllerPsyHit::reinit()
 
 	m_time_last_tube = 0;
 	m_sound_state = eNone;
+
+	m_target          = nullptr;
+	m_target_is_proxy = false;
 }
 
 
@@ -56,19 +64,42 @@ bool CControllerPsyHit::check_start_conditions()
 	if (m_man->is_captured_pure())
 		return false;
 
-	if (Actor()->Cameras().GetCamEffector(eCEControllerPsyHit))
-		return false;
-
-	if (!see_enemy())
-		return false;
-
 	if (!tube_ready())
 		return false;
 
-	if (m_object->Position().distance_to(Actor()->Position()) < m_min_tube_dist)
-		return false;
+	if (Actor() && Actor()->g_Alive()
+	    && !Actor()->Cameras().GetCamEffector(eCEControllerPsyHit)
+	    && m_object->EnemyMan.see_enemy_now(Actor())
+	    && m_object->Position().distance_to(Actor()->Position()) >= m_min_tube_dist)
+	{
+		m_target          = Actor();
+		m_target_is_proxy = false;
+		return true;
+	}
 
-	return true;
+	XrrNetManager* mgr = XrrNetManager::get();
+	if (mgr && mgr->is_host())
+	{
+		const auto& peers = mgr->get_player_manager()->peers();
+		for (const auto& p : peers)
+		{
+			u32 hid = mgr->player_dummy_host_id(p.netid);
+			if (hid == 0) continue;
+			CObject* obj = Level().Objects.net_Find(u16(hid));
+			if (!obj) continue;
+			CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
+			if (!ea || !ea->g_Alive()) continue;
+			float dist = m_object->Position().distance_to(ea->Position());
+			if (dist < m_min_tube_dist) continue;
+			if (!m_object->EnemyMan.see_enemy_now(ea)) continue;
+
+			m_target          = ea;
+			m_target_is_proxy = true;
+			return true;
+		}
+	}
+
+	return false;
 }
 
 void CControllerPsyHit::activate()
@@ -84,13 +115,15 @@ void CControllerPsyHit::activate()
 	SControlDirectionData* ctrl_dir = (SControlDirectionData*)m_man->data(this, ControlCom::eControlDir);
 	VERIFY(ctrl_dir);
 	ctrl_dir->heading.target_speed = 3.f;
-	ctrl_dir->heading.target_angle = m_man->direction().angle_to_target(Actor()->Position());
+	ctrl_dir->heading.target_angle = m_man->direction().angle_to_target(m_target->Position());
 
 	//////////////////////////////////////////////////////////////////////////
 	m_current_index = 0;
 	play_anim();
 
 	m_blocked = false;
+
+	m_object->xrr_ability = MA_CONTROLLER_PSY_0;
 
 	set_sound_state(ePrepare);
 }
@@ -102,13 +135,25 @@ void CControllerPsyHit::deactivate()
 
 	if (m_blocked)
 	{
-		NET_Packet P;
-
-		Actor()->u_EventGen(P, GEG_PLAYER_WEAPON_HIDE_STATE, Actor()->ID());
-		P.w_u16(INV_STATE_BLOCK_ALL);
-		P.w_u8(u8(false));
-		Actor()->u_EventSend(P);
+		if (m_target_is_proxy)
+		{
+			xrr_send_monster_ability_effect(
+				m_target ? m_target->ID() : 0, m_object->ID(),
+				ME_PSY_END, 0, 0.f, 0.f, 0.f, 0.f);
+		}
+		else
+		{
+			NET_Packet P;
+			Actor()->u_EventGen(P, GEG_PLAYER_WEAPON_HIDE_STATE, Actor()->ID());
+			P.w_u16(INV_STATE_BLOCK_ALL);
+			P.w_u8(u8(false));
+			Actor()->u_EventSend(P);
+		}
 	}
+
+	m_object->xrr_ability = MA_NONE;
+	m_target              = nullptr;
+	m_target_is_proxy     = false;
 
 	set_sound_state(eNone);
 }
@@ -121,6 +166,8 @@ void CControllerPsyHit::on_event(ControlCom::EEventType type, ControlCom::IEvent
 		{
 			m_current_index++;
 			play_anim();
+
+			m_object->xrr_ability = u8(MA_CONTROLLER_PSY_0 + m_current_index);
 
 			switch (m_current_index)
 			{
@@ -179,7 +226,8 @@ extern CActor* g_actor;
 
 bool CControllerPsyHit::see_enemy()
 {
-	return m_object->EnemyMan.see_enemy_now(Actor());
+	if (!m_target) return false;
+	return m_object->EnemyMan.see_enemy_now(m_target);
 	// 	using namespace detail;
 	// 	Fvector const self_head = get_head_position(m_object);
 	// 	Fvector actor_center;
@@ -203,19 +251,13 @@ bool CControllerPsyHit::check_conditions_final()
 	if (!m_object->g_Alive())
 		return false;
 
-	if (!g_actor)
+	if (!m_target || !m_target->g_Alive())
 		return false;
 
-	// 	if (m_object->EnemyMan.get_enemy() != Actor())	
-	// 		return false;
-
-	if (!m_object->EnemyMan.is_enemy(Actor()))
+	if (!m_object->EnemyMan.is_enemy(m_target))
 		return false;
 
-	if (!Actor()->g_Alive())
-		return false;
-
-	if (m_object->Position().distance_to_xz(Actor()->Position()) < m_min_tube_dist - 2)
+	if (m_object->Position().distance_to_xz(m_target->Position()) < m_min_tube_dist - 2)
 		return false;
 
 	return see_enemy();
@@ -229,69 +271,77 @@ void CControllerPsyHit::death_glide_start()
 		return;
 	}
 
-	HUD().SetRenderable(false);
-
-	if (CController* controller = smart_cast<CController*>(m_object))
-	{
-		controller->CControlledActor::install();
-		controller->CControlledActor::dont_need_turn();
-	}
-
-	// Start effector
-	CEffectorCam* ce = Actor()->Cameras().GetCamEffector(eCEControllerPsyHit);
-	VERIFY(!ce);
-
-	Fvector src_pos = Actor()->cam_Active()->vPosition;
-	Fvector target_pos = m_object->Position();
-	target_pos.y += 1.2f;
-
-	Fvector dir;
-	dir.sub(target_pos, src_pos);
-
-	float dist = dir.magnitude();
-	dir.normalize();
-
-
-	float const actor_psy_immunity = Actor()->conditions().GetHitImmunity(ALife::eHitTypeTelepatic);
-
-	target_pos.mad(src_pos, dir, 0.01f + actor_psy_immunity * (dist - 4.8f));
-
-
-	float const base_fov = g_fov;
-	float const dest_fov = g_fov - (g_fov - 10.f) * actor_psy_immunity;
-
-	Actor()->Cameras().AddCamEffector(xr_new<CControllerPsyHitCamEffector>(eCEControllerPsyHit, src_pos, target_pos,
-	                                                                       m_man->animation().motion_time(
-		                                                                       m_stage[1], m_object->Visual()),
-	                                                                       base_fov, dest_fov));
-
 	smart_cast<CController *>(m_object)->draw_fire_particles();
 
-	dir.sub(src_pos, target_pos);
-	dir.normalize();
-	float h, p;
-	dir.getHP(h, p);
-	dir.setHP(h, p + PI_DIV_3);
-	Actor()->character_physics_support()->movement()->ApplyImpulse(dir, Actor()->GetMass() * 530.f);
+	if (m_target_is_proxy)
+	{
+		Fvector ctrl_pos = m_object->Position();
+		ctrl_pos.y += 1.2f;
 
-	set_sound_state(eStart);
+		float duration = m_man->animation().motion_time(m_stage[1], m_object->Visual());
 
-	NET_Packet P;
-	Actor()->u_EventGen(P, GEG_PLAYER_WEAPON_HIDE_STATE, Actor()->ID());
-	P.w_u16(INV_STATE_BLOCK_ALL);
-	P.w_u8(u8(true));
-	Actor()->u_EventSend(P);
+		xrr_send_monster_ability_effect(
+			m_target->ID(), m_object->ID(),
+			ME_PSY_START, 0, duration,
+			ctrl_pos.x, ctrl_pos.y, ctrl_pos.z);
+	}
+	else
+	{
+		HUD().SetRenderable(false);
+
+		if (CController* controller = smart_cast<CController*>(m_object))
+		{
+			controller->CControlledActor::install();
+			controller->CControlledActor::dont_need_turn();
+		}
+
+		CEffectorCam* ce = Actor()->Cameras().GetCamEffector(eCEControllerPsyHit);
+		VERIFY(!ce);
+
+		Fvector src_pos = Actor()->cam_Active()->vPosition;
+		Fvector target_pos = m_object->Position();
+		target_pos.y += 1.2f;
+
+		Fvector dir;
+		dir.sub(target_pos, src_pos);
+
+		float dist = dir.magnitude();
+		dir.normalize();
+
+		float const actor_psy_immunity = Actor()->conditions().GetHitImmunity(ALife::eHitTypeTelepatic);
+
+		target_pos.mad(src_pos, dir, 0.01f + actor_psy_immunity * (dist - 4.8f));
+
+		float const base_fov = g_fov;
+		float const dest_fov = g_fov - (g_fov - 10.f) * actor_psy_immunity;
+
+		Actor()->Cameras().AddCamEffector(xr_new<CControllerPsyHitCamEffector>(eCEControllerPsyHit, src_pos, target_pos,
+		                                                                       m_man->animation().motion_time(
+			                                                                       m_stage[1], m_object->Visual()),
+		                                                                       base_fov, dest_fov));
+
+		dir.sub(src_pos, target_pos);
+		dir.normalize();
+		float h, p;
+		dir.getHP(h, p);
+		dir.setHP(h, p + PI_DIV_3);
+		Actor()->character_physics_support()->movement()->ApplyImpulse(dir, Actor()->GetMass() * 530.f);
+
+		NET_Packet P;
+		Actor()->u_EventGen(P, GEG_PLAYER_WEAPON_HIDE_STATE, Actor()->ID());
+		P.w_u16(INV_STATE_BLOCK_ALL);
+		P.w_u8(u8(true));
+		Actor()->u_EventSend(P);
+	}
 
 	m_blocked = true;
 
-	//////////////////////////////////////////////////////////////////////////
-	// set direction
+	set_sound_state(eStart);
+
 	SControlDirectionData* ctrl_dir = (SControlDirectionData*)m_man->data(this, ControlCom::eControlDir);
 	VERIFY(ctrl_dir);
 	ctrl_dir->heading.target_speed = 3.f;
-	ctrl_dir->heading.target_angle = m_man->direction().angle_to_target(Actor()->Position());
-
-	//////////////////////////////////////////////////////////////////////////
+	ctrl_dir->heading.target_angle = m_man->direction().angle_to_target(m_target->Position());
 }
 
 void CControllerPsyHit::death_glide_end()
@@ -299,10 +349,23 @@ void CControllerPsyHit::death_glide_end()
 	CController* monster = smart_cast<CController *>(m_object);
 	monster->draw_fire_particles();
 
-	monster->m_sound_tube_hit_left.play_at_pos(Actor(), Fvector().set(-1.f, 0.f, 1.f), sm_2D);
-	monster->m_sound_tube_hit_right.play_at_pos(Actor(), Fvector().set(1.f, 0.f, 1.f), sm_2D);
+	if (m_target_is_proxy)
+	{
+		m_object->Hit_Psy(m_target, monster->m_tube_damage);
 
-	m_object->Hit_Psy(Actor(), monster->m_tube_damage);
+		xrr_send_monster_ability_effect(
+			m_target->ID(), m_object->ID(),
+			ME_PSY_END, 0, 0.f, 0.f, 0.f, 0.f);
+
+		m_blocked = false;
+	}
+	else
+	{
+		monster->m_sound_tube_hit_left.play_at_pos(Actor(), Fvector().set(-1.f, 0.f, 1.f), sm_2D);
+		monster->m_sound_tube_hit_right.play_at_pos(Actor(), Fvector().set(1.f, 0.f, 1.f), sm_2D);
+
+		m_object->Hit_Psy(Actor(), monster->m_tube_damage);
+	}
 
 	m_time_last_tube = Device.dwTimeGlobal;
 	stop();
@@ -322,6 +385,19 @@ void CControllerPsyHit::update_frame()
 void CControllerPsyHit::set_sound_state(ESoundState state)
 {
 	CController* monster = smart_cast<CController *>(m_object);
+
+	if (m_target_is_proxy)
+	{
+		if (state == eNone || state == eHit || state == eStart)
+		{
+			if (monster->m_sound_tube_start._feedback())   monster->m_sound_tube_start.stop();
+			if (monster->m_sound_tube_pull._feedback())    monster->m_sound_tube_pull.stop();
+			if (monster->m_sound_tube_prepare._feedback()) monster->m_sound_tube_prepare.stop();
+		}
+		m_sound_state = state;
+		return;
+	}
+
 	if (state == ePrepare)
 	{
 		monster->m_sound_tube_prepare.play_at_pos(Actor(), Fvector().set(0.f, 0.f, 0.f), sm_2D);
@@ -337,9 +413,6 @@ void CControllerPsyHit::set_sound_state(ESoundState state)
 	{
 		if (monster->m_sound_tube_start._feedback()) monster->m_sound_tube_start.stop();
 		if (monster->m_sound_tube_pull._feedback()) monster->m_sound_tube_pull.stop();
-
-		//monster->m_sound_tube_hit_left.play_at_pos(Actor(), Fvector().set(-1.f, 0.f, 1.f), sm_2D);
-		//monster->m_sound_tube_hit_right.play_at_pos(Actor(), Fvector().set(1.f, 0.f, 1.f), sm_2D);
 	}
 	else if (state == eNone)
 	{
@@ -361,16 +434,18 @@ void CControllerPsyHit::hit()
 
 void CControllerPsyHit::stop()
 {
-	HUD().SetRenderable(true);
+	if (!m_target_is_proxy)
+	{
+		HUD().SetRenderable(true);
 
-	if (CController* controller = smart_cast<CController*>(m_object))
-		if (controller->CControlledActor::is_controlling())
-			controller->CControlledActor::release();
+		if (CController* controller = smart_cast<CController*>(m_object))
+			if (controller->CControlledActor::is_controlling())
+				controller->CControlledActor::release();
 
-	// Stop camera effector
-	CEffectorCam* ce = Actor()->Cameras().GetCamEffector(eCEControllerPsyHit);
-	if (ce)
-		Actor()->Cameras().RemoveCamEffector(eCEControllerPsyHit);
+		CEffectorCam* ce = Actor()->Cameras().GetCamEffector(eCEControllerPsyHit);
+		if (ce)
+			Actor()->Cameras().RemoveCamEffector(eCEControllerPsyHit);
+	}
 }
 
 void CControllerPsyHit::on_death()
@@ -378,7 +453,27 @@ void CControllerPsyHit::on_death()
 	if (!is_active())
 		return;
 
+	if (m_target_is_proxy && m_blocked && m_target)
+	{
+		xrr_send_monster_ability_effect(
+			m_target->ID(), m_object->ID(),
+			ME_PSY_END, 0, 0.f, 0.f, 0.f, 0.f);
+	}
+
 	stop();
 
 	m_man->deactivate(this);
+}
+
+void CControllerPsyHit::on_target_relcase(CObject* O)
+{
+	if (!is_active()) return;
+	if (!m_target) return;
+
+	CEntityAlive* ea = smart_cast<CEntityAlive*>(O);
+	if (ea && ea == m_target)
+	{
+		m_target = nullptr;
+		m_man->deactivate(this);
+	}
 }

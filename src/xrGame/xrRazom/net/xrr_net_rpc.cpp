@@ -12,6 +12,7 @@ bool xrr_dispatch_alife_msg      (lua_State* L, XrrMsgType type, XrrReader& rd);
 bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                                   HSteamNetConnection sender, const xr_vector<u8>& raw);
 void xrr_handle_npc_hit_peer     (lua_State* L, XrrReader& rd);  // peer-side: NPC hit on local actor
+void xrr_apply_monster_ability_effect(XrrReader& rd);            // peer-side: monster ability effect
 void xrr_receive_game_news       (LPCSTR caption, LPCSTR text, LPCSTR texture_name,
                                   int delay, int show_time, int type);
 
@@ -481,6 +482,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_STASH_DEPLOY: handle_peer_stash_deploy(L, rd, sender); break;
     case XrrMsgType::NPC_HIT_PEER:      xrr_handle_npc_hit_peer(L, rd); break;
     case XrrMsgType::GAME_NEWS:         handle_game_news(rd); break;
+    case XrrMsgType::MONSTER_ABILITY_EFFECT: xrr_apply_monster_ability_effect(rd); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

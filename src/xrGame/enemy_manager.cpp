@@ -26,6 +26,7 @@
 #include "movement_manager.h"
 #include "agent_manager.h"
 #include "agent_enemy_manager.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 static const u32 ENEMY_INERTIA_TIME_TO_SOMEBODY = 3000;
 static const u32 ENEMY_INERTIA_TIME_TO_ACTOR = 0;
@@ -111,6 +112,7 @@ float CEnemyManager::evaluate(const CEntityAlive* object) const
 	//	Msg						("[%6d] enemy manager %s evaluates %s",Device.dwTimeGlobal,*m_object->cName(),*object->cName());
 
 	const CActor* actor = smart_cast<const CActor*>(object);
+	bool is_player = actor || xrr_is_player_dummy(object->ID());
 	if (actor)
 		m_ready_to_save = false;
 
@@ -130,7 +132,7 @@ float CEnemyManager::evaluate(const CEntityAlive* object) const
 	// if we are hit
 	if (object->ID() == m_object->memory().hit().last_hit_object_id())
 	{
-		if (actor)
+		if (is_player)
 			penalty -= 1500.f;
 		else
 			penalty -= 500.f;
@@ -140,13 +142,16 @@ float CEnemyManager::evaluate(const CEntityAlive* object) const
 	if (m_object->memory().visual().visible_now(object))
 		penalty -= 1000.f;
 
-	// if object is actor and he/she sees us
+	// if object is actor/proxy and he/she sees us
 	if (actor) {
 		if (actor->memory().visual().visible_now(m_object))
 			penalty -= 900.f;
 	}
+	else if (is_player) {
+		if (m_object->memory().visual().visible_now(object))
+			penalty -= 900.f;
+	}
 	else {
-		// if object is npc and it sees us
 		const CCustomMonster	*monster = smart_cast<const CCustomMonster*>(object);
 		if (monster && monster->memory().visual().visible_now(m_object))
 			penalty -= 300.f;
@@ -275,10 +280,15 @@ bool CEnemyManager::change_from_wounded(const CEntityAlive* current, const CEnti
 
 IC bool CEnemyManager::enemy_inertia(const CEntityAlive* previous_enemy) const
 {
-	if (smart_cast<CActor const*>(m_selected))
+	bool selected_is_player = smart_cast<CActor const*>(m_selected) ||
+	                          (m_selected && xrr_is_player_dummy(m_selected->ID()));
+	if (selected_is_player)
 		return (Device.dwTimeGlobal <= (m_last_enemy_change + ENEMY_INERTIA_TIME_TO_ACTOR));
 
-	if (previous_enemy && smart_cast<CActor const*>(previous_enemy))
+	bool prev_is_player = previous_enemy &&
+	                      (smart_cast<CActor const*>(previous_enemy) ||
+	                       xrr_is_player_dummy(previous_enemy->ID()));
+	if (prev_is_player)
 		return (Device.dwTimeGlobal <= (m_last_enemy_change + ENEMY_INERTIA_TIME_FROM_ACTOR));
 
 	return (Device.dwTimeGlobal <= (m_last_enemy_change + ENEMY_INERTIA_TIME_TO_SOMEBODY));

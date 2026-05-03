@@ -7,6 +7,7 @@
 #include "../../visual_memory_manager.h"
 #include "../../actor.h"
 #include "../../actor_memory.h"
+#include "../../xrRazom/core/xrr_engine_bridge.h"
 
 CMonsterEnemyManager::CMonsterEnemyManager()
 {
@@ -246,13 +247,16 @@ bool CMonsterEnemyManager::enemy_see_me_now()
 	{
 		return (Actor()->memory().visual().visible_right_now(monster));
 	}
-	else
+
+	if (xrr_is_player_dummy(enemy->ID()))
 	{
-		CCustomMonster* cm = const_cast<CEntityAlive*>(enemy)->cast_custom_monster();
-		if (cm)
-		{
-			return cm->memory().visual().visible_right_now(monster);
-		}
+		return see_enemy_now();
+	}
+
+	CCustomMonster* cm = const_cast<CEntityAlive*>(enemy)->cast_custom_monster();
+	if (cm)
+	{
+		return cm->memory().visual().visible_right_now(monster);
 	}
 
 	return false;

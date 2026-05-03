@@ -31,3 +31,21 @@ static const u8 FLAG_MONSTER_VIS_PARTIAL = 0x08;  // partial_visibility (shimmer
 static const u8 FLAG_MONSTER_VIS_NONE    = 0x10;  // no_visibility (fully cloaked)
 static const u8 FLAG_MONSTER_JUMP        = 0x20;  // CControlJump active (airborne jump attack)
 static const u8 FLAG_MONSTER_JUMP_GROUND = 0x40;  // CControlJump in ground/landing phase
+
+// Monster ability enum — occupies the `slot` byte for monsters in the AI_FLAGS field.
+// Monsters don't use inventory slots (always 0xFF), so we repurpose that byte.
+// Mutually exclusive: a monster runs one special ability at a time.
+enum MonsterAbility : u8
+{
+    MA_NONE               = 0x00,
+    MA_BURER_SHIELD       = 0x01,
+    MA_BURER_GRAVI_PREP   = 0x02,
+    MA_BURER_GRAVI_FIRE   = 0x03,
+    MA_CONTROLLER_PSY_0   = 0x04,  // prepare
+    MA_CONTROLLER_PSY_1   = 0x05,  // start (death_glide_start)
+    MA_CONTROLLER_PSY_2   = 0x06,  // pull (hit)
+    MA_CONTROLLER_PSY_3   = 0x07,  // end (death_glide_end)
+    MA_CHIMERA_THREATEN   = 0x08,
+    MA_BLOODSUCKER_VAMPIRE = 0x09,
+    MA_BURER_ANTIAIM      = 0x0A,
+};

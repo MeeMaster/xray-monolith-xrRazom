@@ -11,6 +11,9 @@
 #include "ai_monster_squad_manager.h"
 #include "../../Actor.h"
 #include "../../actor_memory.h"
+#include "../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../Level.h"
+#include "../../xrRazom/net/xrr_net_manager.h"
 
 CMonsterEnemyMemory::CMonsterEnemyMemory()
 {
@@ -116,6 +119,28 @@ void CMonsterEnemyMemory::update()
 			g_actor->memory().visual().visible_now(monster))
 		{
 			add_enemy(g_actor);
+		}
+	}
+
+	XrrNetManager* xrr_mgr = XrrNetManager::get();
+	if (xrr_mgr)
+	{
+		for (u32 host_id : xrr_mgr->player_dummy_host_ids())
+		{
+			CObject* obj = Level().Objects.net_Find(u16(host_id));
+			if (!obj) continue;
+			CEntityAlive* proxy = smart_cast<CEntityAlive*>(obj);
+			if (!proxy || !proxy->g_Alive()) continue;
+
+			float const xz_dist = monster->Position().distance_to_xz(proxy->Position());
+			float const y_dist = _abs(monster->Position().y - proxy->Position().y);
+
+			if (xz_dist < feel_enemy_max_distance &&
+				y_dist < 10 &&
+				monster->memory().enemy().is_useful(proxy))
+			{
+				add_enemy(proxy);
+			}
 		}
 	}
 

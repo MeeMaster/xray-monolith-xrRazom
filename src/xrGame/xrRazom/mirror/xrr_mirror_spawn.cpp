@@ -19,6 +19,7 @@
 #include "ai/monsters/basemonster/base_monster.h"
 #include "ai/monsters/control_animation_base.h"
 #include "ai/monsters/bloodsucker/bloodsucker.h"
+#include "ai/monsters/pseudodog/psy_dog.h"
 #include "Missile.h"
 #include "Explosive.h"
 #include "entity_alive.h"
@@ -261,6 +262,13 @@ void MirrorRegistry::drain_pending_mirror_setups()
                         else if (vis_bits & FLAG_MONSTER_VIS_PARTIAL)
                             bs->force_visibility_state(CAI_Bloodsucker::partial_visibility);
                     }
+                }
+
+                if (smart_cast<CPsyDogPhantom*>(bm))
+                {
+                    obj->setVisible(TRUE);
+                    obj->setEnabled(TRUE);
+                    obj->spatial_move();
                 }
             }
 
