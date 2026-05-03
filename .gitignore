@@ -4,6 +4,7 @@
 !.gitattributes
 !.claude
 .claude/settings.local.json
+.claude/settings.json
 .claude/worktrees
 
 # exclude binaries and temporary files
