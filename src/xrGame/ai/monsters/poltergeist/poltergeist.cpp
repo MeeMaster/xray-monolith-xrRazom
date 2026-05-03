@@ -18,6 +18,7 @@
 #include "../../../actor_memory.h"
 #include "../../../visual_memory_manager.h"
 #include "ActorEffector.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"
 #include "../../../ActorCondition.h"
 
 void SetActorVisibility(u16 who, float value);
@@ -359,7 +360,8 @@ void CPoltergeist::shedule_Update(u32 dt)
 
 	UpdateHeight();
 
-	ability()->update_schedule();
+	if (!xrr_is_mirror_npc(ID()))
+		ability()->update_schedule();
 }
 
 

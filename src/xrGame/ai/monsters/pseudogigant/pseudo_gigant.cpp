@@ -20,6 +20,9 @@
 #include "script_hit.h"
 #include "pch_script.h"
 #include "../../script_game_object.h"
+#include "../../../xrRazom/net/xrr_rpc_monster_ability.h"
+#include "../../../xrRazom/net/xrr_net_manager.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"
 
 // demonized: Flag for damaging NPCs and other objects by the stomp attack
 BOOL pseudogiantCanDamageObjects = 1;
@@ -369,6 +372,21 @@ void CPseudoGigant::on_threaten_execute()
 
 	// играть партиклы
 	PlayParticles(m_kick_particles, pos, Direction());
+
+	// xrRazom: send stomp screen effects to remote peers whose proxies are in range
+	for (u32 j = 0; j < m_nearest.size(); ++j)
+	{
+		CObject* o = m_nearest[j];
+		if (!o || !xrr_is_player_dummy(o->ID())) continue;
+		float d = o->Position().distance_to(Position());
+		if (d >= m_threaten_dist_max) continue;
+		float hv = m_kick_damage - m_kick_damage * d / m_threaten_dist_max;
+		clamp(hv, 0.f, 1.f);
+		xrr_send_monster_ability_effect(
+			u32(o->ID()), u32(ID()),
+			ME_STOMP_HIT, static_cast<u8>(hv * 255.f),
+			hv, 0.f, 0.f, 0.f);
+	}
 
 	CActor* pA = const_cast<CActor *>(smart_cast<const CActor *>(EnemyMan.get_enemy()));
 	if (!pA) return;

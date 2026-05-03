@@ -302,6 +302,13 @@ void CBaseMonster::reinit()
 	if (m_controlled) m_controlled->on_reinit();
 
 	ignore_collision_hit = false;
+	xrr_action  = 0;
+	xrr_turn    = 0;
+	xrr_ability = 0;
+	xrr_rotation_right = 0;
+	xrr_mirror_jump = 0;
+	xrr_mirror_jump_t = 0;
+	xrr_mirror_jump_ground_seen = false;
 
 	control().reinit();
 

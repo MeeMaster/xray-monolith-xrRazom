@@ -148,6 +148,7 @@ void CAI_Bloodsucker::Load(LPCSTR section)
 
 		anim().AddAnim(eAnimThreaten, "stand_threaten_", -1, &velocity_none, PS_STAND);
 		anim().AddAnim(eAnimMiscAction_00, "stand_to_aggressive_", -1, &velocity_none, PS_STAND);
+		anim().AddAnim(eAnimCapturePrepare, "vampire_", -1, &velocity_none, PS_STAND);
 	}
 	else
 	{
@@ -211,6 +212,7 @@ void CAI_Bloodsucker::Load(LPCSTR section)
 		               "fx_stand_l", "fx_stand_r");
 		anim().AddAnim(eAnimMiscAction_00, "stand_to_aggressive_", -1, &velocity_none, PS_STAND, "fx_run_f",
 		               "fx_stand_b", "fx_stand_l", "fx_stand_r");
+		anim().AddAnim(eAnimCapturePrepare, "vampire_", -1, &velocity_none, PS_STAND);
 	}
 
 	// define transitions
@@ -292,6 +294,7 @@ void CAI_Bloodsucker::reinit()
 	inherited::reinit();
 	CControlledActor::reinit();
 	m_visual_default = cNameVisual();
+	xrr_vampire_proxy = false;
 
 	if (CCustomMonster::use_simplified_visual()) return;
 

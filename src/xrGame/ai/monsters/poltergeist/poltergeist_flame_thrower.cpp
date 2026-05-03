@@ -9,6 +9,8 @@
 #include "../../../actor.h"
 #include "../../../actorEffector.h"
 #include "../ai_monster_effector.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../../xrRazom/net/xrr_rpc_monster_ability.h"
 
 CPolterFlame::CPolterFlame(CPoltergeist* polter) : inherited(polter)
 {
@@ -106,6 +108,11 @@ void CPolterFlame::create_flame(const CObject* target_object)
 	select_state(element, ePrepare);
 
 	m_time_flame_started = time();
+
+	xrr_broadcast_monster_ability_effect(
+		u32(m_object->ID()),
+		ME_POLTER_FLAME, 0,
+		position.x, position.y, position.z, 0.f);
 }
 
 void CPolterFlame::select_state(SFlameElement* elem, EFlameState state)
@@ -237,6 +244,18 @@ void CPolterFlame::update_schedule()
 				create_flame(enemy);
 			}
 		}
+	}
+
+	// xrRazom: also target player proxies within aura radius
+	if (m_object->g_Alive() &&
+		!m_object->get_actor_ignore() &&
+		detected &&
+		m_flames.size() < m_count &&
+		m_time_flame_started + m_delay < time())
+	{
+		CEntityAlive* proxy = xrr_find_nearest_proxy(m_object->Position(), m_pmt_aura_radius);
+		if (proxy)
+			create_flame(proxy);
 	}
 }
 

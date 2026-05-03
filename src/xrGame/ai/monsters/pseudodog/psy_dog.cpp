@@ -17,6 +17,8 @@
 #include "psy_dog_state_manager.h"
 #include "../../../alife_object_registry.h"
 #include "../../../../xrServerEntities/xrserver_objects_alife_monsters.h"
+#include "../../../xrRazom/net/xrr_net_manager.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"
 
 CPsyDog::CPsyDog()
 {
@@ -205,12 +207,24 @@ BOOL CPsyDogPhantom::net_Spawn(CSE_Abstract* dc)
 	CSE_ALifeMonsterBase* se_monster = smart_cast<CSE_ALifeMonsterBase*>(dc);
 	m_parent_id = se_monster->m_spec_object_id;
 	m_parent = 0;
-	VERIFY(m_parent_id != 0xffff);
+
+	if (xrr_is_mirror_npc(ID()))
+	{
+		// Mirror phantoms: m_spec_object_id is unset (0xffff) because
+		// only the host's CPsyDog::spawn_phantom writes it.  Keep
+		// m_parent_id != 0xffff so is_wait_to_destroy_object() returns
+		// false and Hit() processes bullet damage normally.
+		if (m_parent_id == 0xffff)
+			m_parent_id = 0;
+	}
+	else
+	{
+		VERIFY(m_parent_id != 0xffff);
+		setVisible(FALSE);
+		setEnabled(FALSE);
+	}
 
 	try_to_register_to_parent();
-
-	setVisible(FALSE);
-	setEnabled(FALSE);
 
 	// load effector
 	// Load psi postprocess --------------------------------------------------------
@@ -298,7 +312,29 @@ void CPsyDogPhantom::Think()
 void CPsyDogPhantom::Hit(SHit* pHDS)
 {
 	if (is_wait_to_destroy_object()) return;
-	if ((pHDS->who == EnemyMan.get_enemy()) && (pHDS->who != 0)) destroy_me();
+
+	if (xrr_is_mirror_npc(ID()))
+	{
+		// Relay to host for authoritative destruction
+		inherited::Hit(pHDS);
+		// Peer-local immediate destruction: phantoms are one-hit-kill
+		// visual fakes — waiting for the host round-trip leaves them
+		// standing after the peer shoots them. Clean up the mirror
+		// registry so late ENTITY_RELEASED is a harmless no-op.
+		XrrNetManager* mgr = XrrNetManager::get();
+		if (mgr)
+		{
+			u32 hid = mgr->mirrors().host_id(ID());
+			if (hid != 0) mgr->mirrors().remove(hid);
+		}
+		destroy_me();
+		return;
+	}
+
+	if ((pHDS->who == EnemyMan.get_enemy()) && (pHDS->who != 0))
+		destroy_me();
+	else if (pHDS->who && xrr_is_player_dummy(pHDS->who->ID()))
+		destroy_me();
 }
 
 void CPsyDogPhantom::net_Destroy()
@@ -349,6 +385,13 @@ void CPsyDogPhantom::destroy_me()
 {
 	VERIFY(!is_wait_to_destroy_object());
 
+	if (g_Alive())
+	{
+		XrrNetManager* mgr = XrrNetManager::get();
+		if (mgr && mgr->is_session_active() && mgr->is_host())
+			mgr->rpc_entity_released(ID());
+	}
+
 	if (m_parent)
 	{
 		m_parent->unregister_phantom(this);
@@ -363,6 +406,10 @@ void CPsyDogPhantom::destroy_me()
 
 void CPsyDogPhantom::destroy_from_parent()
 {
+	XrrNetManager* mgr = XrrNetManager::get();
+	if (mgr && mgr->is_session_active() && mgr->is_host())
+		mgr->rpc_entity_released(ID());
+
 	m_parent_id = 0xffff;
 
 	NET_Packet P;

@@ -297,6 +297,7 @@
     <ClCompile Include="net\xrr_rpc_alife.cpp" />
     <ClCompile Include="net\xrr_rpc_join.cpp" />
     <ClCompile Include="net\xrr_rpc_npc_hit.cpp" />
+    <ClCompile Include="net\xrr_rpc_monster_ability.cpp" />
     <ClCompile Include="net\xrr_rpc_player_sync.cpp" />
     <ClCompile Include="net\xrr_net_script.cpp" />
     <ClCompile Include="net\xrr_net_sockets.cpp" />
@@ -304,6 +305,7 @@
     <ClInclude Include="net\xrr_net_init.h" />
     <ClInclude Include="net\xrr_net_manager.h" />
     <ClInclude Include="net\xrr_net_rpc.h" />
+    <ClInclude Include="net\xrr_rpc_monster_ability.h" />
     <ClInclude Include="net\xrr_net_sockets.h" />
     <!-- player/ -->
     <ClCompile Include="player\xrr_player_manager.cpp" />
@@ -338,6 +340,7 @@
     <ClCompile Include="sync\xrr_online_bulk.cpp" />
     <ClCompile Include="sync\xrr_pda_sync.cpp" />
     <ClCompile Include="sync\xrr_pstor_serialize.cpp" />
+    <ClCompile Include="sync\xrr_sound_send.cpp" />
     <ClInclude Include="sync\xrr_join_sync.h" />
     <ClInclude Include="sync\xrr_online_bulk.h" />
     <ClInclude Include="sync\xrr_pda_sync.h" />

@@ -24,9 +24,14 @@
 #include "../xrServerEntities/inventory_space.h"
 #include "Level.h"
 #include "ai_monster_space.h"
+#include "ai/monsters/basemonster/base_monster.h"
+#include "ai/monsters/control_animation_base.h"
+#include "ai/monsters/bloodsucker/bloodsucker.h"
+#include "ai/monsters/burer/burer.h"
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "../Include/xrRender/animation_motion.h"
 #include <cstring>
+#include <unordered_map>
 
 using namespace MonsterSpace;
 
@@ -284,6 +289,247 @@ void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot,
 }
 
 // -----------------------------------------------------------------------------
+// Helper: Apply monster flags (locomotion + attack animation from velocity tier
+// and attack flag bits)
+// -----------------------------------------------------------------------------
+static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
+                                 u8 ability, u8 vtier, u16 client_id)
+{
+    auto& lf = mgr->mirrors().last_flags();
+    u8 prev = lf.count(client_id) ? lf[client_id] : 0;
+    lf[client_id] = flags;
+
+    // --- Visibility (bloodsucker) ---
+    static const u8 VIS_MASK = FLAG_MONSTER_VIS_PARTIAL | FLAG_MONSTER_VIS_NONE;
+    u8 prev_vis = prev  & VIS_MASK;
+    u8 now_vis  = flags & VIS_MASK;
+    if (prev_vis != now_vis)
+    {
+        if (auto* bs = smart_cast<CAI_Bloodsucker*>(bm))
+        {
+            if (now_vis & FLAG_MONSTER_VIS_NONE)
+                bs->force_visibility_state(CAI_Bloodsucker::no_visibility);
+            else if (now_vis & FLAG_MONSTER_VIS_PARTIAL)
+                bs->force_visibility_state(CAI_Bloodsucker::partial_visibility);
+            else
+                bs->force_visibility_state(CAI_Bloodsucker::full_visibility);
+        }
+    }
+
+    // --- Jump attack (highest priority — airborne lunge) ---
+    const bool was_jump = (prev  & FLAG_MONSTER_JUMP) != 0;
+    const bool now_jump = (flags & FLAG_MONSTER_JUMP) != 0;
+
+    if (now_jump)
+    {
+        if (bm->xrr_mirror_jump == 0)
+        {
+            bm->xrr_mirror_jump = 1;
+            bm->xrr_mirror_jump_t = Device.dwTimeGlobal;
+            bm->xrr_mirror_jump_ground_seen = false;
+        }
+        if (flags & FLAG_MONSTER_JUMP_GROUND)
+        {
+            if (bm->xrr_mirror_jump == 4)
+                bm->xrr_mirror_jump = 5;
+            else if (bm->xrr_mirror_jump >= 1 && bm->xrr_mirror_jump <= 3)
+                bm->xrr_mirror_jump_ground_seen = true;
+        }
+        return;
+    }
+    // Host jump finished — latch ground so peer completes the sequence locally
+    if (was_jump && bm->xrr_mirror_jump)
+        bm->xrr_mirror_jump_ground_seen = true;
+
+    // --- Special ability animations (shield, gravi, psy hit, etc.) ---
+    static std::unordered_map<u16, u8> s_last_ability;
+    static std::unordered_map<u16, u32> s_shield_particle_time;
+    u8 prev_ability = s_last_ability.count(client_id) ? s_last_ability[client_id] : MA_NONE;
+    s_last_ability[client_id] = ability;
+
+    // --- Shield particle end edge ---
+    if (prev_ability == MA_BURER_SHIELD && ability != MA_BURER_SHIELD)
+    {
+        if (auto* burer = smart_cast<CBurer*>(bm))
+        {
+            if (burer->m_shield_keep_particle)
+                burer->CParticlesPlayer::StopParticles(
+                    burer->m_shield_keep_particle, BI_NONE, true);
+        }
+        s_shield_particle_time.erase(client_id);
+    }
+
+    if (ability != MA_NONE)
+    {
+        switch (ability)
+        {
+        case MA_BURER_SHIELD:
+        {
+            bm->anim().set_override_animation(eAnimShieldContinue);
+            if (auto* burer = smart_cast<CBurer*>(bm))
+            {
+                if (burer->m_shield_keep_particle)
+                {
+                    u32 now = Device.dwTimeGlobal;
+                    u32& last = s_shield_particle_time[client_id];
+                    if (prev_ability != MA_BURER_SHIELD || now >= last + burer->m_shield_keep_particle_period)
+                    {
+                        burer->CParticlesPlayer::StartParticles(
+                            burer->m_shield_keep_particle,
+                            Fvector().set(0.f, 1.f, 0.f),
+                            burer->ID(), -1, true);
+                        last = now;
+                    }
+                }
+            }
+            break;
+        }
+        case MA_BURER_GRAVI_PREP:
+            bm->anim().set_override_animation(eAnimGraviPrepare);
+            break;
+        case MA_BURER_GRAVI_FIRE:
+            bm->anim().set_override_animation(eAnimGraviFire);
+            break;
+        case MA_BURER_ANTIAIM:
+            bm->anim().set_override_animation(eAnimAntiAimAbility);
+            break;
+        case MA_CHIMERA_THREATEN:
+            bm->anim().set_override_animation(eAnimThreaten);
+            break;
+        case MA_BLOODSUCKER_VAMPIRE:
+            bm->anim().set_override_animation(eAnimCapturePrepare, 1);
+            break;
+        case MA_CONTROLLER_PSY_0:
+        case MA_CONTROLLER_PSY_1:
+        case MA_CONTROLLER_PSY_2:
+        case MA_CONTROLLER_PSY_3:
+        {
+            u8 stage = ability - MA_CONTROLLER_PSY_0;
+            if (ability != prev_ability)
+            {
+                char motion_name[32];
+                xr_sprintf(motion_name, sizeof(motion_name), "psy_attack_%u", (unsigned)stage);
+                if (IKinematicsAnimated* sa = smart_cast<IKinematicsAnimated*>(bm->Visual()))
+                {
+                    MotionID m = sa->ID_Cycle_Safe(motion_name);
+                    if (m)
+                        sa->PlayCycle(m, TRUE);
+                }
+            }
+            break;
+        }
+        case MA_RUN_ATTACK:
+        {
+            if (IKinematicsAnimated* sa = smart_cast<IKinematicsAnimated*>(bm->Visual()))
+            {
+                MotionID m = sa->ID_Cycle_Safe("stand_attack_run_0");
+                if (m && ability != prev_ability)
+                    sa->PlayCycle(m, TRUE);
+            }
+            break;
+        }
+        case MA_ROTATION_JUMP_L:
+        case MA_ROTATION_JUMP_R:
+        {
+            if (ability != prev_ability)
+            {
+                if (IKinematicsAnimated* sa = smart_cast<IKinematicsAnimated*>(bm->Visual()))
+                {
+                    const bool right = (ability == MA_ROTATION_JUMP_R);
+                    MotionID m = sa->ID_Cycle_Safe(right ? "stand_jump_right_0" : "stand_jump_left_0");
+                    if (!m) m = sa->ID_Cycle_Safe(right ? "run_turn_r_0" : "run_turn_l_0");
+                    if (!m) m = sa->ID_Cycle_Safe(right ? "3" : "1");
+                    if (m) sa->PlayCycle(m, TRUE);
+                }
+            }
+            break;
+        }
+        case MA_GIGANT_STOMP:
+        {
+            if (ability != prev_ability)
+            {
+                if (IKinematicsAnimated* sa = smart_cast<IKinematicsAnimated*>(bm->Visual()))
+                {
+                    MotionID m = sa->ID_Cycle_Safe("stand_kick_0");
+                    if (m) sa->PlayCycle(m, TRUE);
+                }
+                LPCSTR sect = bm->cNameSect().c_str();
+                if (pSettings->line_exist(sect, "sound_threaten_start"))
+                {
+                    static ref_sound s_stomp_start;
+                    s_stomp_start.create(pSettings->r_string(sect, "sound_threaten_start"), st_Effect, sg_SourceType);
+                    s_stomp_start.play_at_pos(bm, bm->Position());
+                }
+            }
+            break;
+        }
+        case MA_POLTER_FLAME:
+            break;
+        default:
+            break;
+        }
+        return;
+    }
+
+    // --- Melee attack ---
+    const bool now_melee = (flags & FLAG_MONSTER_MELEE) != 0;
+    u8 tier = vtier & 0x03;
+
+    if (now_melee)
+    {
+        if (tier >= 2)
+        {
+            bm->anim().set_override_animation(eAnimAttackOnRunLeft);
+            if (bm->anim().get_override_animation() != eAnimAttackOnRunLeft)
+                bm->anim().set_override_animation(eAnimAttackRun);
+            if (bm->anim().get_override_animation() != eAnimAttackRun
+                && bm->anim().get_override_animation() != eAnimAttackOnRunLeft)
+                bm->anim().set_override_animation(eAnimAttack);
+        }
+        else
+            bm->anim().set_override_animation(eAnimAttack);
+        return;
+    }
+
+    const bool turn_left  = (flags & FLAG_MONSTER_TURN_LEFT)  != 0;
+    const bool turn_right = (flags & FLAG_MONSTER_TURN_RIGHT) != 0;
+
+    if (tier == 0)
+    {
+        if (turn_left)       bm->anim().set_override_animation(eAnimStandTurnLeft);
+        else if (turn_right) bm->anim().set_override_animation(eAnimStandTurnRight);
+        else
+        {
+            u8 idle_action = (vtier >> VTIER_MONSTER_IDLE_SHIFT) & VTIER_MONSTER_IDLE_MASK;
+            switch (idle_action) {
+            case MIA_EAT:            bm->anim().set_override_animation(eAnimEat); break;
+            case MIA_SLEEP:          bm->anim().set_override_animation(eAnimSleep); break;
+            case MIA_SLEEP_STANDING: bm->anim().set_override_animation(eAnimSleepStanding); break;
+            case MIA_LIE_IDLE:       bm->anim().set_override_animation(eAnimLieIdle); break;
+            case MIA_SIT_IDLE:       bm->anim().set_override_animation(eAnimSitIdle); break;
+            case MIA_CHECK_CORPSE:   bm->anim().set_override_animation(eAnimCheckCorpse); break;
+            case MIA_LOOK_AROUND:    bm->anim().set_override_animation(eAnimLookAround); break;
+            case MIA_SCARED:         bm->anim().set_override_animation(eAnimScared); break;
+            case MIA_DRAG_CORPSE:    bm->anim().set_override_animation(eAnimDragCorpse); break;
+            default:                 bm->anim().set_override_animation(eAnimStandIdle); break;
+            }
+        }
+    }
+    else if (tier == 1)
+    {
+        if (turn_left)       bm->anim().set_override_animation(eAnimWalkTurnLeft);
+        else if (turn_right) bm->anim().set_override_animation(eAnimWalkTurnRight);
+        else                 bm->anim().set_override_animation(eAnimWalkFwd);
+    }
+    else
+    {
+        if (turn_left)       bm->anim().set_override_animation(eAnimRunTurnLeft);
+        else if (turn_right) bm->anim().set_override_animation(eAnimRunTurnRight);
+        else                 bm->anim().set_override_animation(eAnimRun);
+    }
+}
+
+// -----------------------------------------------------------------------------
 // Helper: Apply planner state for Layer 2 torso animations
 // -----------------------------------------------------------------------------
 static void apply_planner_state(CCustomMonster* mon, u8 planner_state)
@@ -377,11 +623,13 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         if (mask & AI_HEALTH)
             mon->SetfHealth(health);
 
-        // Apply stalker-specific flags
+        // Apply entity-specific flags
         if (mask & AI_FLAGS)
         {
             if (auto* st = smart_cast<CAI_Stalker*>(mon))
                 apply_stalker_flags(mgr, st, flags, slot, vtier, client_id, host_id);
+            else if (auto* bm = smart_cast<CBaseMonster*>(mon))
+                apply_monster_flags(mgr, bm, flags, slot, vtier, client_id);
         }
 
         // Apply planner state

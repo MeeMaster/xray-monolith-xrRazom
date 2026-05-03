@@ -203,6 +203,7 @@ public:
                                   u16 bone_id, u8 hit_type, float impulse);
     // Reverse lookup: player dummy host_id → owning peer's netid (0 if not found).
     u64     player_dummy_peer_netid(u32 host_id) const;
+    const std::unordered_set<u32>& player_dummy_host_ids() const { return m_player_dummy_host_ids; }
 
     // Generic send helpers — also used by grenade and player-sync send paths.
     void    send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload);

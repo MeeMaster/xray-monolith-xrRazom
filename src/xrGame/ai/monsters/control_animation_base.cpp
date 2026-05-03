@@ -205,7 +205,7 @@ void CControlAnimationBase::select_animation(bool anim_end)
 	SControlAnimationData* ctrl_data = (SControlAnimationData*)m_man->data(this, ControlCom::eControlAnimation);
 	if (!ctrl_data) return;
 
-	if (m_state_attack && !anim_end) return;
+	if (m_state_attack && !anim_end && m_override_animation == eAnimUndefined) return;
 
 	if (cur_anim_info().get_motion() == eAnimAttack) m_state_attack = true;
 	else m_state_attack = false;

@@ -16,6 +16,10 @@
 #include "CustomMonster.h"
 #include "InventoryOwner.h"
 #include "GameObject.h"
+#include "ai/monsters/basemonster/base_monster.h"
+#include "ai/monsters/control_animation_base.h"
+#include "ai/monsters/bloodsucker/bloodsucker.h"
+#include "../ai/xrr_ai_flags.h"
 #include <algorithm>
 #include <cstring>
 
@@ -154,6 +158,8 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     pcstr   visual_name = "";
     pcstr   char_name   = "";
 
+    u8 flags = 0;
+
     if (CAI_Stalker* stalker = smart_cast<CAI_Stalker*>(obj))
     {
         if (PIItem item = stalker->inventory().ActiveItem())
@@ -168,6 +174,19 @@ void xrr_on_object_net_spawn(CGameObject* obj)
                 char_name = trader->m_character_name.c_str();
         }
     }
+    else if (auto* bm = smart_cast<CBaseMonster*>(obj))
+    {
+        if (bm->anim().is_attacking())
+            flags |= FLAG_MONSTER_MELEE;
+        if (auto* bs = smart_cast<CAI_Bloodsucker*>(bm))
+        {
+            auto vis = bs->get_visibility_state();
+            if (vis == CAI_Bloodsucker::partial_visibility)
+                flags |= FLAG_MONSTER_VIS_PARTIAL;
+            else if (vis == CAI_Bloodsucker::no_visibility)
+                flags |= FLAG_MONSTER_VIS_NONE;
+        }
+    }
 
     mgr->rpc_alife_entity_online(host_id, section_name,
                                  pos.x, pos.y, pos.z,
@@ -175,7 +194,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
                                  weapon_sec, active_slot,
                                  visual_name, char_name,
                                  /*body_state*/0, /*mental_state*/0, /*movement_type*/0,
-                                 /*flags*/0, /*planner_state*/0);
+                                 flags, /*planner_state*/0);
 }
 
 // ── Engine bridge: entity died ────────────────────────────────────────────────

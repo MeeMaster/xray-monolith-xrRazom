@@ -527,6 +527,9 @@ void CController::net_Destroy()
 void CController::net_Relcase(CObject* O)
 {
 	inherited::net_Relcase(O);
+
+	if (m_psy_hit)
+		m_psy_hit->on_target_relcase(O);
 }
 
 void CController::FreeFromControl()

@@ -42,6 +42,7 @@
 #include "../../../../xrServerEntities/script_engine.h"
 
 #include "../anti_aim_ability.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"
 
 #include "script_hit.h"
 #include "../../xrServerEntities/script_engine.h"
@@ -350,10 +351,33 @@ void CBaseMonster::UpdateCL()
 		update_enemy_accessible_and_at_home_info();
 		CStepManager::update(false);
 
-		update_pos_by_grouping_behaviour();
+		if (!xrr_is_mirror_npc(ID()))
+			update_pos_by_grouping_behaviour();
 	}
 
-	control().update_frame();
+	if (!xrr_is_mirror_npc(ID()))
+		control().update_frame();
+	else
+	{
+		anim().update_frame();
+		control().animation().update_frame();
+	}
+
+	// CControlDirection::update_frame() overwrites XFORM with its own heading
+	// (stale on mirrors since AI is suppressed). Re-snap from NET_Last so the
+	// mirror faces the direction received from the host.
+	if (xrr_is_mirror_npc(ID()) && g_Alive() && !NET.empty())
+	{
+		Fvector saved_pos = Position();
+		if (!animation_movement_controlled() && m_update_rotation_on_frame)
+		{
+			XFORM().rotateY(NET_Last.o_model);
+			Fmatrix M;
+			M.setHPB(0.f, -NET_Last.o_torso.pitch, 0.f);
+			XFORM().mulB_43(M);
+		}
+		XFORM().translate_over(saved_pos);
+	}
 
 	m_pPhysics_support->in_UpdateCL();
 }
@@ -369,6 +393,16 @@ void CBaseMonster::shedule_Update(u32 dt)
 #endif
 
 	inherited::shedule_Update(dt);
+
+	if (xrr_is_mirror_npc(ID()))
+	{
+		m_psy_aura.update_schedule();
+		m_fire_aura.update_schedule();
+		m_base_aura.update_schedule();
+		m_radiation_aura.update_schedule();
+		m_pPhysics_support->in_shedule_Update(dt);
+		return;
+	}
 
 	update_eyes_visibility();
 
@@ -436,6 +470,12 @@ void CBaseMonster::Die(CObject* who)
 
 void CBaseMonster::Hit(SHit* pHDS)
 {
+	if (xrr_is_mirror_npc(ID()))
+	{
+		xrr_send_peer_npc_hit(ID(), *pHDS);
+		return;
+	}
+
 	if (ignore_collision_hit && (pHDS->hit_type == ALife::eHitTypeStrike))
 		return;
 
@@ -565,6 +605,7 @@ void CBaseMonster::ChangeTeam(int team, int squad, int group)
 void CBaseMonster::SetTurnAnimation(bool turn_left)
 {
 	(turn_left) ? anim().SetCurAnim(eAnimStandTurnLeft) : anim().SetCurAnim(eAnimStandTurnRight);
+	xrr_turn = turn_left ? 1 : 2;
 }
 
 void CBaseMonster::set_state_sound(u32 type, bool once)

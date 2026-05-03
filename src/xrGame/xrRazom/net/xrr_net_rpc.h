@@ -77,6 +77,9 @@ enum class XrrMsgType : u8
 
     // --- notifications ---
     GAME_NEWS             = 0x31,  // host → peers: PDA notification (caption, text, texture, delay, showtime, type)
+
+    // --- monster ability effects ---
+    MONSTER_ABILITY_EFFECT = 0x32, // host → peer: monster special attack effect on peer's actor
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

@@ -430,6 +430,7 @@ private:
 
 public:
 	IC void set_ignore_collision_hit(bool value) { ignore_collision_hit = value; }
+	IC bool get_ignore_collision_hit() const { return ignore_collision_hit; }
 	// -----------------------------------------------------------------------------
 	//////////////////////////////////////////////////////////////////////////
 
@@ -449,6 +450,21 @@ public:
 	virtual void on_activate_control(ControlCom::EControlType)
 	{
 	}
+
+	// xrRazom: authoritative action state for multiplayer sync.
+	// Written by CControl_Manager activate/deactivate + SetTurnAnimation.
+	// Read by xrr_ai_broadcast to derive the flags byte.
+	u8  xrr_action;   // active 3rd-level ControlCom::EControlType, or 0
+	u8  xrr_turn;     // 0 = none, 1 = left, 2 = right
+	u8  xrr_ability;  // current MonsterAbility enum, set by ability state machines
+	u8  xrr_rotation_right; // rotation jump side: 0=left, 1=right
+	// peer-driven jump sequence:
+	// 0=none, 1=prepare pending, 2=prepare active,
+	// 3=glide pending, 4=glide active,
+	// 5=ground pending, 6=ground active
+	u8   xrr_mirror_jump;
+	u32  xrr_mirror_jump_t;
+	bool xrr_mirror_jump_ground_seen;
 
 protected:
 	CControl_Manager* m_control_manager;

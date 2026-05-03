@@ -62,6 +62,9 @@
     <ClCompile Include="net\xrr_rpc_npc_hit.cpp">
       <Filter>net</Filter>
     </ClCompile>
+    <ClCompile Include="net\xrr_rpc_monster_ability.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
     <ClCompile Include="net\xrr_rpc_player_sync.cpp">
       <Filter>net</Filter>
     </ClCompile>
@@ -81,6 +84,9 @@
       <Filter>net</Filter>
     </ClInclude>
     <ClInclude Include="net\xrr_net_rpc.h">
+      <Filter>net</Filter>
+    </ClInclude>
+    <ClInclude Include="net\xrr_rpc_monster_ability.h">
       <Filter>net</Filter>
     </ClInclude>
     <ClInclude Include="net\xrr_net_sockets.h">
@@ -173,6 +179,9 @@
       <Filter>sync</Filter>
     </ClCompile>
     <ClCompile Include="sync\xrr_pstor_serialize.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_sound_send.cpp">
       <Filter>sync</Filter>
     </ClCompile>
     <ClInclude Include="sync\xrr_join_sync.h">

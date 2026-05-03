@@ -64,6 +64,17 @@ void xrr_send_player_grenade_throw(pcstr section,
                                    float ox, float oy, float oz,
                                    float vx, float vy, float vz);
 
+// Called from bloodsucker vampire execute when targeting a peer proxy.
+// Sends MONSTER_ABILITY_EFFECT ME_VAMPIRE_START/END to the peer.
+void xrr_on_vampire_start(u16 target_id, u16 source_id);
+void xrr_on_vampire_end(u16 target_id, u16 source_id);
+
+class CEntityAlive;
+// Find the nearest alive player-dummy proxy within max_dist of the given position.
+// Returns nullptr if no session or no proxy in range. Used by monster AI to
+// redirect ability targeting from Actor to the proxy that's actually nearby.
+CEntityAlive* xrr_find_nearest_proxy(const Fvector& pos, float max_dist);
+
 class CInventoryItem;
 
 // Called from CActor::OnItemTake when the player picks up any item.
@@ -91,4 +102,10 @@ void xrr_on_object_net_spawn(CGameObject* obj);
 // on the mirror via CEntityAlive::Die. Filters out the actor (handled by its
 // own flow). No-op on non-host or outside an active session.
 void xrr_on_entity_die(CGameObject* victim);
+
+// Called from CSoundPlayer::play() after the sound name is resolved and the
+// 3D bone position is computed. Broadcasts the NPC sound to all peers so
+// mirror entities produce audible voice lines and monster sounds.
+// No-op on peer, outside an active session, or when there are no peers.
+void xrr_on_npc_sound_play(pcstr sound_name, float x, float y, float z, u16 object_id);
 

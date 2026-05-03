@@ -208,15 +208,14 @@ end
 function OnPlaySound(sound_name, position, np_id)
     local obj = np_id ~= 65535 and level.object_by_id(np_id)
     if not getFS():exist("$game_sounds$", sound_name .. ".ogg") then
-        xr_sound.set_sound_play_client(obj and np_id or 0, sound_name, "stalker", sound_object.s2d)
         return
     end
     local snd = sound_object(sound_name)
     if not snd then
-        log("[xrRazom] OnPlaySound: failed to load " .. tostring(sound_name))
         return
     end
-    snd:play_no_feedback(obj or db.actor, 0, 0, position, 1.0, 1.0)
+    local pos = vector():set(position.x, position.y, position.z)
+    snd:play_no_feedback(obj or db.actor, 0, 0, pos, 1.0, 1.0)
 end
 
 -- Called by DLL on LOAD_LEVEL (0x13): reconnect or in-game zone transition.

@@ -13,6 +13,10 @@
 #include "stalker_animation_pair.h"
 #include "stalker_movement_manager_smart_cover.h"
 #include "ai/monsters/basemonster/base_monster.h"
+#include "ai/monsters/control_animation_base.h"
+#include "ai/monsters/bloodsucker/bloodsucker.h"
+#include "ai/monsters/burer/burer.h"
+#include "ai/monsters/anti_aim_ability.h"
 #include "ai_monster_space.h"
 #include "stalker_movement_manager_base.h"
 #include "CharacterPhysicsSupport.h"
@@ -30,6 +34,9 @@
 // Empty → disabled.  Set to the substring to match CInventoryOwner::Name().
 // Throttled to one line per heartbeat (60 ticks ≈ 2 s) via AiSentState::last_sent_tick.
 static const char* XRR_TRACE_NPC_NAME = "Fanatic";
+
+// Monster locomotion trace — set true to log monster broadcast/apply data.
+static const bool XRR_TRACE_MONSTER_LOCO = false;
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -53,6 +60,48 @@ static u8 derive_velocity_tier(float v)
     if (v < VEL_RUN)    return 1; // walk
     if (v < VEL_SPRINT) return 2; // run
     return 3;                      // sprint
+}
+
+// Map current monster animation to an idle action code (packed into vtier upper bits).
+static u8 derive_monster_idle_action(EMotionAnim anim)
+{
+    switch (anim) {
+    case eAnimEat:             return MIA_EAT;
+    case eAnimSleep:           return MIA_SLEEP;
+    case eAnimSleepStanding:   return MIA_SLEEP_STANDING;
+    case eAnimLieIdle:         return MIA_LIE_IDLE;
+    case eAnimSitIdle:         return MIA_SIT_IDLE;
+    case eAnimCheckCorpse:     return MIA_CHECK_CORPSE;
+    case eAnimLookAround:      return MIA_LOOK_AROUND;
+    case eAnimScared:          return MIA_SCARED;
+    case eAnimDragCorpse:      return MIA_DRAG_CORPSE;
+    default:                   return MIA_STAND_IDLE;
+    }
+}
+
+// Animation-based tier for monsters.  The current animation enum is the visual
+// ground truth on the host — used as the primary tier source for ALL monsters,
+// with physics velocity as fallback for sliding-while-idle only.
+static u8 derive_vtier_from_anim(EMotionAnim anim)
+{
+    switch (anim) {
+    case eAnimRun:
+    case eAnimRunTurnLeft:
+    case eAnimRunTurnRight:
+    case eAnimRunDamaged:
+    case eAnimAttackOnRunLeft:
+    case eAnimAttackOnRunRight:
+        return 2;
+    case eAnimWalkFwd:
+    case eAnimWalkBkwd:
+    case eAnimWalkTurnLeft:
+    case eAnimWalkTurnRight:
+    case eAnimWalkDamaged:
+    case eAnimSteal:
+        return 1;
+    default:
+        return 0;
+    }
 }
 
 static u8 derive_flags_stalker(CAI_Stalker* s)
@@ -105,11 +154,84 @@ static u8 derive_flags_monster(CBaseMonster* m)
     float v = 0.f;
     if (auto* phys = m->character_physics_support())
         if (auto* mc = phys->movement())
-            v = mc->GetVelocityActual();
-    u8 tier = derive_velocity_tier(v);
+            v = mc->GetXZVelocityActual();
+    u8 phys_tier = derive_velocity_tier(v);
+    u8 anim_tier = derive_vtier_from_anim(m->anim().GetCurAnim());
+    u8 tier = (anim_tier > phys_tier) ? anim_tier : phys_tier;
     if (tier == 2) flags |= FLAG_RUN;
     if (tier == 3) flags |= FLAG_SPRINT;
+
+    // --- Action state (hooked from CControl_Manager::activate/deactivate) ---
+    const u8 act = m->xrr_action;
+    if (act == ControlCom::eControlJump)
+    {
+        flags |= FLAG_MONSTER_JUMP;
+        auto* jc = m->com_man().get_jump_control();
+        if (jc && jc->is_in_ground_state())
+            flags |= FLAG_MONSTER_JUMP_GROUND;
+    }
+    else if (act == ControlCom::eControlMeleeJump)
+        flags |= FLAG_MONSTER_MELEE;
+
+    // Regular melee (ACT_ATTACK, not a 3rd-level control) — keep old detection
+    if (!(flags & (FLAG_MONSTER_JUMP | FLAG_MONSTER_MELEE)))
+    {
+        EMotionAnim cur = m->anim().GetCurAnim();
+        if (m->anim().is_attacking()
+            || cur == eAnimAttack
+            || cur == eAnimAttackRun
+            || cur == eAnimAttackFromBack
+            || cur == eAnimAttackOnRunLeft
+            || cur == eAnimAttackOnRunRight)
+            flags |= FLAG_MONSTER_MELEE;
+    }
+
+    // --- Turns (hooked from CBaseMonster::SetTurnAnimation) ---
+    if (m->xrr_turn == 1)      flags |= FLAG_MONSTER_TURN_LEFT;
+    else if (m->xrr_turn == 2) flags |= FLAG_MONSTER_TURN_RIGHT;
+
+    if (auto* bs = smart_cast<CAI_Bloodsucker*>(m))
+    {
+        auto vis = bs->get_visibility_state();
+        if (vis == CAI_Bloodsucker::partial_visibility)
+            flags |= FLAG_MONSTER_VIS_PARTIAL;
+        else if (vis == CAI_Bloodsucker::no_visibility)
+            flags |= FLAG_MONSTER_VIS_NONE;
+    }
+
     return flags;
+}
+
+static u8 derive_monster_ability(CBaseMonster* m)
+{
+    // Hook-set abilities (gravi, psy hit, vampire) take priority.
+    if (m->xrr_ability != MA_NONE)
+        return m->xrr_ability;
+
+    // Active 3rd-level controls that need distinct animations on peer.
+    const u8 act = m->xrr_action;
+    if (act == ControlCom::eControlRunAttack)
+        return MA_RUN_ATTACK;
+    if (act == ControlCom::eControlRotationJump)
+        return m->xrr_rotation_right ? MA_ROTATION_JUMP_R : MA_ROTATION_JUMP_L;
+    if (act == ControlCom::eControlThreaten)
+        return MA_GIGANT_STOMP;
+
+    // Inspectable abilities detected by polling.
+    if (auto* burer = smart_cast<CBurer*>(m))
+    {
+        if (burer->m_shield_active)
+            return MA_BURER_SHIELD;
+    }
+    if (auto* aa = m->get_anti_aim())
+    {
+        if (aa->is_active())
+            return MA_BURER_ANTIAIM;
+    }
+    if (m->anim().GetCurAnim() == eAnimThreaten)
+        return MA_CHIMERA_THREATEN;
+
+    return MA_NONE;
 }
 
 static u8 derive_slot_stalker(CAI_Stalker* s)
@@ -235,13 +357,60 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
                     s->CObjectHandler::planner().current_action_state_id());
 }
 
+// Downward tier hysteresis for monsters: steps down one tier at a time after a
+// hold period, so walk is visible during deceleration.  Brief dips (<267ms) during
+// turns are filtered.  Upward transitions are instant.
+static const u32 MONSTER_TIER_DOWN_HOLD = 8; // ticks at 30 Hz ≈ 267 ms per step
+
+struct MonsterTierState { u8 sent_tier; u32 hold; };
+static xr_hash_map<u16, MonsterTierState> s_monster_tier;
+
 static void extract_monster_state(CBaseMonster* m, AiEntityState& out)
 {
     out.flags = derive_flags_monster(m);
+    out.slot  = derive_monster_ability(m);
     if (auto* phys = m->character_physics_support())
         if (auto* mc = phys->movement())
-            out.velocity = mc->GetVelocityActual();
-    out.vtier = derive_velocity_tier(out.velocity);
+            out.velocity = mc->GetXZVelocityActual();
+
+    u8 phys_tier = derive_velocity_tier(out.velocity);
+    u8 anim_tier = derive_vtier_from_anim(m->anim().GetCurAnim());
+    // Animation-first: the current animation is the visual ground truth on the
+    // host, so let it drive the tier whenever it reports locomotion.  Physics
+    // serves as fallback for sliding-while-idle (tier 0) only.  This matches
+    // the behaviour invisible bloodsuckers get accidentally (physics = 0) and
+    // eliminates run→walk tier drops caused by physics decelerating faster
+    // than the animation transitions.
+    u8 raw_tier  = (anim_tier > 0) ? anim_tier : phys_tier;
+    auto& ts = s_monster_tier[m->ID()];
+
+    if (raw_tier >= ts.sent_tier)
+    {
+        ts.sent_tier = raw_tier;
+        ts.hold      = 0;
+    }
+    else if (++ts.hold >= MONSTER_TIER_DOWN_HOLD)
+    {
+        ts.sent_tier--;
+        ts.hold = 0;
+    }
+
+    out.vtier = ts.sent_tier;
+
+    // Pack idle action into bits 2-5 when monster is stationary.
+    if (ts.sent_tier == 0)
+    {
+        u8 idle = derive_monster_idle_action(m->anim().GetCurAnim());
+        out.vtier |= (idle & VTIER_MONSTER_IDLE_MASK) << VTIER_MONSTER_IDLE_SHIFT;
+    }
+}
+
+void XrrAiBroadcast::reset()
+{
+    m_sent.clear();
+    m_tick  = 0;
+    m_accum = 0;
+    s_monster_tier.clear();
 }
 
 // ── Delta mask computation ────────────────────────────────────────────────────
@@ -363,12 +532,33 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
         if (bm)
             extract_monster_state(bm, cur);
 
-        // Monsters: fall back to NET deque for orientation
-        if (!mon->NET.empty())
+        // Read heading from XFORM directly (safe — no sub-system dependency).
+        // getHPB returns h = -yaw; negate to get the value rotateY() expects.
         {
-            cur.body_yaw    = mon->NET.back().o_model;
-            cur.torso_yaw   = mon->NET.back().o_torso.yaw;
-            cur.torso_pitch = mon->NET.back().o_torso.pitch;
+            float h, p, b;
+            mon->XFORM().getHPB(h, p, b);
+            cur.body_yaw    = -h;
+            cur.torso_yaw   = cur.body_yaw;
+            cur.torso_pitch = 0.f;
+        }
+
+        if (XRR_TRACE_MONSTER_LOCO && bm)
+        {
+            const bool has_atk  = (cur.flags & FLAG_MONSTER_MELEE) != 0;
+            const bool has_jump = (cur.flags & FLAG_MONSTER_JUMP)  != 0;
+            const u8   act      = bm->xrr_action;
+            const u8   trn      = bm->xrr_turn;
+            static u32 s_mon_trace_tick = 0;
+            static u32 s_mon_trace_id   = 0;
+            if (has_atk || has_jump || act != 0
+                || m_tick - s_mon_trace_tick >= 30 || host_id != s_mon_trace_id)
+            {
+                s_mon_trace_tick = m_tick;
+                s_mon_trace_id   = host_id;
+                Msg("[xrRazom][monster-bcast] id=%u vel=%.2f vtier=%u flags=0x%02x act=%u trn=%u anim=%d",
+                    host_id, cur.velocity, (unsigned)cur.vtier, (unsigned)cur.flags,
+                    (unsigned)act, (unsigned)trn, (int)bm->anim().GetCurAnim());
+            }
         }
     }
 

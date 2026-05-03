@@ -15,7 +15,10 @@
 #include "../control_movement_base.h"
 #include "burer_fast_gravi.h"
 #include "../anti_aim_ability.h"
-#include "../anti_aim_ability.h"
+#include "../../../xrRazom/ai/xrr_ai_flags.h"
+#include "../../../xrRazom/net/xrr_rpc_monster_ability.h"
+#include "../../../xrRazom/net/xrr_net_manager.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"
 
 #include "../../../Inventory.h"
 #include "../../../ActorCondition.h"
@@ -293,6 +296,7 @@ void CBurer::UpdateGraviObject()
 	if (!m_gravi_object.enemy || (m_gravi_object.enemy && m_gravi_object.enemy->getDestroy()))
 	{
 		m_gravi_object.deactivate();
+		xrr_ability = MA_NONE;
 		return;
 	}
 
@@ -301,6 +305,7 @@ void CBurer::UpdateGraviObject()
 		m_gravi_object.from_pos.distance_to(m_gravi_object.target_pos))
 	{
 		m_gravi_object.deactivate();
+		xrr_ability = MA_NONE;
 		return;
 	}
 
@@ -354,7 +359,21 @@ void CBurer::UpdateGraviObject()
 
 				HitEntity(m_gravi_object.enemy, m_gravi.hit_power, m_gravi.impulse_to_enemy, impulse_dir,
 				          ALife::eHitTypeStrike, false);
+
+				if (auto* mgr = XrrNetManager::get())
+				{
+					const CObject* eo = smart_cast<const CObject*>(m_gravi_object.enemy);
+					if (eo && mgr->is_player_dummy(eo->ID()))
+					{
+						xrr_send_monster_ability_effect(
+							eo->ID(), ID(), ME_GRAVI_HIT, 255,
+							m_gravi.impulse_to_enemy,
+							impulse_dir.x, impulse_dir.y, impulse_dir.z);
+					}
+				}
+
 				m_gravi_object.deactivate();
+				xrr_ability = MA_NONE;
 				return;
 			}
 		}
@@ -418,22 +437,43 @@ void CBurer::UpdateCL()
 
 void CBurer::StartGraviPrepare()
 {
+	xrr_ability = MA_BURER_GRAVI_PREP;
+
 	const CEntityAlive* enemy = EnemyMan.get_enemy();
 	if (!enemy) return;
 
 	CActor* pA = const_cast<CActor *>(smart_cast<const CActor*>(enemy));
-	if (!pA) return;
-
-	pA->CParticlesPlayer::StartParticles(particle_gravi_prepare,
-	                                     Fvector().set(0.0f, 0.1f, 0.0f),
-	                                     pA->ID());
+	if (pA)
+	{
+		pA->CParticlesPlayer::StartParticles(particle_gravi_prepare,
+		                                     Fvector().set(0.0f, 0.1f, 0.0f),
+		                                     pA->ID());
+	}
+	else if (xrr_is_player_dummy(enemy->ID()))
+	{
+		xrr_send_monster_ability_effect(
+			enemy->ID(), ID(), ME_GRAVI_PREPARE, 0, 0.f, 0.f, 0.f, 0.f);
+	}
 }
 
 void CBurer::StopGraviPrepare()
 {
+	if (m_gravi_object.active)
+		xrr_ability = MA_BURER_GRAVI_FIRE;
+	else
+		xrr_ability = MA_NONE;
+
+	const CEntityAlive* enemy = EnemyMan.get_enemy();
+
 	CActor* pA = Actor();
-	if (!pA) return;
-	pA->CParticlesPlayer::StopParticles(particle_gravi_prepare, BI_NONE, true);
+	if (pA)
+		pA->CParticlesPlayer::StopParticles(particle_gravi_prepare, BI_NONE, true);
+
+	if (enemy && xrr_is_player_dummy(enemy->ID()))
+	{
+		xrr_send_monster_ability_effect(
+			enemy->ID(), ID(), ME_GRAVI_PREPARE_END, 0, 0.f, 0.f, 0.f, 0.f);
+	}
 }
 
 void CBurer::StartTeleObjectParticle(CGameObject* pO)

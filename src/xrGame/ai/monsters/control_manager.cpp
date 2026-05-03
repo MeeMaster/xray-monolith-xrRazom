@@ -361,12 +361,25 @@ void CControl_Manager::activate(ControlCom::EControlType type)
 	m_control_elems[type]->set_active();
 	check_active_com(m_control_elems[type], eAdd);
 	m_object->on_activate_control(type);
+
+	if (type >= ControlCom::eControlJump && type <= ControlCom::eControlMeleeJump)
+	{
+		m_object->xrr_action = static_cast<u8>(type);
+		Msg("[xrRazom][ctrl-mgr] id=%u ACTIVATE type=%u xrr_action=%u",
+			m_object->ID(), (unsigned)type, (unsigned)m_object->xrr_action);
+	}
 }
 
 void CControl_Manager::deactivate(ControlCom::EControlType type)
 {
 	m_control_elems[type]->set_active(false);
 	check_active_com(m_control_elems[type], eRemove);
+
+	if (m_object->xrr_action == static_cast<u8>(type))
+	{
+		Msg("[xrRazom][ctrl-mgr] id=%u DEACTIVATE type=%u", m_object->ID(), (unsigned)type);
+		m_object->xrr_action = 0;
+	}
 }
 
 void CControl_Manager::deactivate(CControl_Com* com)

@@ -3,10 +3,9 @@
 #include "../../../../Include/xrRender/KinematicsAnimated.h"
 #include "../../../actor.h"
 #include "../../../../xrEngine/CameraBase.h"
-
-// #include "../../../../xrEngine/CameraBase.h"
-//#include "../../../ActorCondition.h"
 #include "../../../HudManager.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../../xrRazom/ai/xrr_ai_flags.h"
 
 #define TEMPLATE_SPECIALIZATION template <\
 	typename _Object\
@@ -24,26 +23,35 @@ void CStateBloodsuckerVampireExecuteAbstract::initialize()
 {
 	inherited::initialize();
 
-	object->CControlledActor::install();
-
-	look_head();
-
 	m_action = eActionPrepare;
 	time_vampire_started = 0;
 
 	object->set_visibility_state(CAI_Bloodsucker::full_visibility);
+	object->xrr_ability = MA_BLOODSUCKER_VAMPIRE;
 
 	object->m_hits_before_vampire = 0;
 	object->m_sufficient_hits_before_vampire_random = -1 + (rand() % 3);
 
-	HUD().SetRenderable(false);
-	NET_Packet P;
-	Actor()->u_EventGen(P, GEG_PLAYER_WEAPON_HIDE_STATE, Actor()->ID());
-	P.w_u16(INV_STATE_BLOCK_ALL);
-	P.w_u8(u8(true));
-	Actor()->u_EventSend(P);
+	if (object->xrr_vampire_proxy)
+	{
+		const CEntityAlive* enemy = object->EnemyMan.get_enemy();
+		if (enemy)
+			xrr_on_vampire_start(enemy->ID(), object->ID());
+	}
+	else
+	{
+		object->CControlledActor::install();
+		look_head();
 
-	Actor()->set_inventory_disabled(true);
+		HUD().SetRenderable(false);
+		NET_Packet P;
+		Actor()->u_EventGen(P, GEG_PLAYER_WEAPON_HIDE_STATE, Actor()->ID());
+		P.w_u16(INV_STATE_BLOCK_ALL);
+		P.w_u8(u8(true));
+		Actor()->u_EventSend(P);
+
+		Actor()->set_inventory_disabled(true);
+	}
 
 	m_effector_activated = false;
 }
@@ -51,13 +59,16 @@ void CStateBloodsuckerVampireExecuteAbstract::initialize()
 TEMPLATE_SPECIALIZATION
 void CStateBloodsuckerVampireExecuteAbstract::execute()
 {
-	if (!object->CControlledActor::is_turning() && !m_effector_activated)
+	if (!object->xrr_vampire_proxy)
 	{
-		object->ActivateVampireEffector();
-		m_effector_activated = true;
-	}
+		if (!object->CControlledActor::is_turning() && !m_effector_activated)
+		{
+			object->ActivateVampireEffector();
+			m_effector_activated = true;
+		}
 
-	look_head();
+		look_head();
+	}
 
 	switch (m_action)
 	{
@@ -127,15 +138,28 @@ void CStateBloodsuckerVampireExecuteAbstract::show_hud()
 TEMPLATE_SPECIALIZATION
 void CStateBloodsuckerVampireExecuteAbstract::cleanup()
 {
-	Actor()->set_inventory_disabled(false);
-
 	if (object->com_man().ta_is_active())
 		object->com_man().ta_deactivate();
 
-	if (object->CControlledActor::is_controlling())
-		object->CControlledActor::release();
+	if (object->xrr_vampire_proxy)
+	{
+		const CEntityAlive* enemy = object->EnemyMan.get_enemy();
+		if (enemy)
+			xrr_on_vampire_end(enemy->ID(), object->ID());
+		object->EnemyMan.unforce_enemy();
+	}
+	else
+	{
+		Actor()->set_inventory_disabled(false);
 
-	show_hud();
+		if (object->CControlledActor::is_controlling())
+			object->CControlledActor::release();
+
+		show_hud();
+	}
+
+	object->xrr_ability = MA_NONE;
+	object->xrr_vampire_proxy = false;
 }
 
 TEMPLATE_SPECIALIZATION
@@ -157,11 +181,32 @@ bool CStateBloodsuckerVampireExecuteAbstract::check_start_conditions()
 {
 	const CEntityAlive* enemy = object->EnemyMan.get_enemy();
 
-	// проверить дистанцию
-	// 	float dist		= object->MeleeChecker.distance_to_enemy	(enemy);
-	// 	if ((dist > VAMPIRE_MAX_DIST) || (dist < VAMPIRE_MIN_DIST))	return false;
-
 	if (!object->done_enough_hits_before_vampire())
+		return false;
+
+	if (!object->WantVampire())
+		return false;
+
+	if (object->CControlledActor::is_controlling())
+		return false;
+
+	bool is_actor = !!smart_cast<CActor const*>(enemy);
+	bool is_proxy = !is_actor && xrr_is_player_dummy(enemy->ID());
+
+	if (is_actor)
+	{
+		float actor_dist = object->Position().distance_to(enemy->Position());
+		CEntityAlive* proxy = xrr_find_nearest_proxy(object->Position(), actor_dist);
+		if (proxy)
+		{
+			object->EnemyMan.force_enemy(proxy);
+			enemy = proxy;
+			is_actor = false;
+			is_proxy = true;
+		}
+	}
+
+	if (!is_actor && !is_proxy)
 		return false;
 
 	u32 const vertex_id = ai().level_graph().check_position_in_direction(object->ai_location().level_vertex_id(),
@@ -173,26 +218,17 @@ bool CStateBloodsuckerVampireExecuteAbstract::check_start_conditions()
 	if (!object->MeleeChecker.can_start_melee(enemy))
 		return false;
 
-	// проверить направление на врага
 	if (!object->control().direction().is_face_target(enemy, PI_DIV_2))
 		return false;
 
-	if (!object->WantVampire())
-		return false;
+	if (is_actor)
+	{
+		const CActor* actor = smart_cast<const CActor*>(enemy);
+		if (actor->input_external_handler_installed())
+			return false;
+	}
 
-	// является ли враг актером
-	if (!smart_cast<CActor const*>(enemy))
-		return false;
-
-	if (object->CControlledActor::is_controlling())
-		return false;
-
-	const CActor* actor = smart_cast<const CActor *>(enemy);
-
-	VERIFY(actor);
-
-	if (actor->input_external_handler_installed())
-		return false;
+	object->xrr_vampire_proxy = is_proxy;
 
 	return true;
 }
