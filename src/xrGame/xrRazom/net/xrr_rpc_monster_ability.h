@@ -13,6 +13,8 @@ enum MonsterEffectType : u8
     ME_PSYDOG_AURA_OFF  = 0x07,
     ME_GRAVI_PREPARE     = 0x08,
     ME_GRAVI_PREPARE_END = 0x09,
+    ME_STOMP_HIT         = 0x0A,  // pseudogigant stomp: camera shake + PPE on peer
+    ME_POLTER_FLAME      = 0x0B,  // poltergeist flame: create flame particles at position
 };
 
 // Host → specific peer: send a monster ability effect to the peer owning the
@@ -25,6 +27,13 @@ void xrr_send_monster_ability_effect(u32 proxy_host_id,
                                      u8  intensity,
                                      float param1,
                                      float dir_x, float dir_y, float dir_z);
+
+// Broadcast a monster ability effect to ALL peers (visual-only, no proxy routing).
+void xrr_broadcast_monster_ability_effect(u32 source_host_id,
+                                          u8  effect_type,
+                                          u8  intensity,
+                                          float param1,
+                                          float dir_x, float dir_y, float dir_z);
 
 // Advance in-flight gravi waves — call once per frame from XrrNetManager::update().
 void xrr_tick_gravi_waves();

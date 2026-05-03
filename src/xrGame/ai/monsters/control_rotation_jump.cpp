@@ -32,6 +32,7 @@ void CControlRotationJump::activate()
 
 	float yaw = Fvector().sub(m_object->EnemyMan.get_enemy()->Position(), m_object->Position()).getH();
 	m_right_side = m_man->direction().is_from_right(angle_normalize(-yaw));
+	m_object->xrr_rotation_right = m_right_side ? 1 : 0;
 
 	//////////////////////////////////////////////////////////////////////////
 	if (m_data.flags.is(SControlRotationJumpData::eStopAtOnce))

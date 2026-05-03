@@ -457,6 +457,7 @@ public:
 	u8  xrr_action;   // active 3rd-level ControlCom::EControlType, or 0
 	u8  xrr_turn;     // 0 = none, 1 = left, 2 = right
 	u8  xrr_ability;  // current MonsterAbility enum, set by ability state machines
+	u8  xrr_rotation_right; // rotation jump side: 0=left, 1=right
 	// peer-driven jump sequence:
 	// 0=none, 1=prepare pending, 2=prepare active,
 	// 3=glide pending, 4=glide active,

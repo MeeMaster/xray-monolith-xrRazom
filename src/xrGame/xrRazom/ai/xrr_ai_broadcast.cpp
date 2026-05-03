@@ -153,9 +153,7 @@ static u8 derive_flags_monster(CBaseMonster* m)
         if (jc && jc->is_in_ground_state())
             flags |= FLAG_MONSTER_JUMP_GROUND;
     }
-    else if (act == ControlCom::eControlRunAttack
-          || act == ControlCom::eControlMeleeJump
-          || act == ControlCom::eControlRotationJump)
+    else if (act == ControlCom::eControlMeleeJump)
         flags |= FLAG_MONSTER_MELEE;
 
     // Regular melee (ACT_ATTACK, not a 3rd-level control) — keep old detection
@@ -192,6 +190,15 @@ static u8 derive_monster_ability(CBaseMonster* m)
     // Hook-set abilities (gravi, psy hit, vampire) take priority.
     if (m->xrr_ability != MA_NONE)
         return m->xrr_ability;
+
+    // Active 3rd-level controls that need distinct animations on peer.
+    const u8 act = m->xrr_action;
+    if (act == ControlCom::eControlRunAttack)
+        return MA_RUN_ATTACK;
+    if (act == ControlCom::eControlRotationJump)
+        return m->xrr_rotation_right ? MA_ROTATION_JUMP_R : MA_ROTATION_JUMP_L;
+    if (act == ControlCom::eControlThreaten)
+        return MA_GIGANT_STOMP;
 
     // Inspectable abilities detected by polling.
     if (auto* burer = smart_cast<CBurer*>(m))

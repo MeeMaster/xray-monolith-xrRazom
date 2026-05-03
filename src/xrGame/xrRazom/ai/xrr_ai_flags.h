@@ -48,4 +48,9 @@ enum MonsterAbility : u8
     MA_CHIMERA_THREATEN   = 0x08,
     MA_BLOODSUCKER_VAMPIRE = 0x09,
     MA_BURER_ANTIAIM      = 0x0A,
+    MA_RUN_ATTACK         = 0x0B,  // eControlRunAttack lunge (bloodsucker, boar, pseudogigant)
+    MA_ROTATION_JUMP_L    = 0x0C,  // eControlRotationJump dodge left
+    MA_ROTATION_JUMP_R    = 0x0D,  // eControlRotationJump dodge right
+    MA_GIGANT_STOMP       = 0x0E,  // eControlThreaten ground stomp (pseudogigant)
+    MA_POLTER_FLAME       = 0x0F,  // poltergeist flame thrower active
 };

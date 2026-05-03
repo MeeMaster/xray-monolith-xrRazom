@@ -18,9 +18,11 @@
 #include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "ai/monsters/bloodsucker/bloodsucker_vampire_effector.h"
 #include "ai/monsters/ai_monster_utils.h"
+#include "ai/monsters/ai_monster_effector.h"
 #include "ParticlesPlayer.h"
 #include "ParticlesObject.h"
 #include "../mirror/xrr_mirror_registry.h"
+#include "xr_level_controller.h"
 
 // ── Host-side: send ability effect to a specific peer ───────────────────────
 
@@ -49,6 +51,27 @@ void xrr_send_monster_ability_effect(u32 proxy_host_id,
     mgr->send_rpc_to(peer_netid, XrrMsgType::MONSTER_ABILITY_EFFECT, w.buf);
 }
 
+void xrr_broadcast_monster_ability_effect(u32 source_host_id,
+                                          u8  effect_type,
+                                          u8  intensity,
+                                          float param1,
+                                          float dir_x, float dir_y, float dir_z)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    XrrWriter w;
+    w.w_u32(source_host_id);
+    w.w_u8(effect_type);
+    w.w_u8(intensity);
+    w.w_f32(param1);
+    w.w_f32(dir_x);
+    w.w_f32(dir_y);
+    w.w_f32(dir_z);
+
+    mgr->send_rpc_all(XrrMsgType::MONSTER_ABILITY_EFFECT, w.buf);
+}
+
 // ── Peer-side state ─────────────────────────────────────────────────────────
 
 static bool s_psy_hit_active  = false;
@@ -70,6 +93,16 @@ struct GraviWaveState
 };
 
 static xr_vector<GraviWaveState> s_active_waves;
+
+// ── Timed looped-particle cleanup ──────────────────────────────────────────
+
+struct TimedParticle
+{
+    CParticlesObject* ps;
+    u32               destroy_time;
+};
+
+static xr_vector<TimedParticle> s_timed_particles;
 
 static ref_sound s_tube_start;
 static ref_sound s_tube_pull;
@@ -328,9 +361,118 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         break;
     }
 
+    case ME_STOMP_HIT:
+    {
+        float hv = param1;
+        clamp(hv, 0.f, 1.f);
+        if (hv < 0.01f) break;
+
+        Actor()->Cameras().AddCamEffector(
+            xr_new<CMonsterEffectorHit>(0.5f, 1.5f * hv, 3.0f, 1.0f * hv));
+
+        SPPInfo ppi;
+        ppi.duality.h     = 0.02f;
+        ppi.duality.v     = 0.02f;
+        ppi.gray           = 0.5f;
+        ppi.blur           = 0.5f;
+        ppi.noise.intensity = 0.5f;
+        ppi.noise.grain     = 1.0f;
+        ppi.noise.fps       = 30.f;
+        ppi.color_base.set(0.7f, 0.7f, 0.7f);
+        ppi.color_gray.set(0.5f, 0.5f, 0.5f);
+        ppi.color_add.set(0.0f, 0.0f, 0.0f);
+        Actor()->Cameras().AddPPEffector(
+            xr_new<CMonsterEffector>(ppi, 1.0f, 0.3f, 0.5f, hv));
+
+        if (Actor()->cam_Active())
+        {
+            Actor()->cam_Active()->Move(Random.randI(2) ? kRIGHT : kLEFT, Random.randF(0.3f * hv));
+            Actor()->cam_Active()->Move(Random.randI(2) ? kUP : kDOWN,    Random.randF(0.3f * hv));
+        }
+
+        Actor()->lock_accel_for(2000);
+
+        // Impact sound at the monster's position
+        {
+            XrrNetManager* mgr = XrrNetManager::get();
+            if (mgr)
+            {
+                u16 mirror_id = mgr->mirrors().client_id(source_host_id);
+                CObject* src = (mirror_id != u16(-1)) ? Level().Objects.net_Find(mirror_id) : nullptr;
+                if (src)
+                {
+                    LPCSTR sect = src->cNameSect().c_str();
+                    if (pSettings->line_exist(sect, "sound_threaten_hit"))
+                    {
+                        static ref_sound s_stomp_hit;
+                        s_stomp_hit.create(pSettings->r_string(sect, "sound_threaten_hit"), st_Effect, sg_SourceType);
+                        s_stomp_hit.play_at_pos(src, src->Position());
+                    }
+                }
+            }
+        }
+        break;
+    }
+
+    case ME_POLTER_FLAME:
+    {
+        Fvector flame_pos = { param1, dir_x, dir_y };
+        Fvector flame_dir;
+        flame_dir.sub(Actor()->Position(), flame_pos);
+        float flame_mag = flame_dir.magnitude();
+        if (flame_mag > 0.01f)
+            flame_dir.div(flame_mag);
+        else
+            flame_dir.set(0.f, 1.f, 0.f);
+
+        LPCSTR fire_particle = nullptr;
+        LPCSTR prep_particle = nullptr;
+        u32 fire_duration = 6000;
+        XrrNetManager* mgr = XrrNetManager::get();
+        if (mgr)
+        {
+            u16 mirror_id = mgr->mirrors().client_id(source_host_id);
+            CObject* src = (mirror_id != u16(-1)) ? Level().Objects.net_Find(mirror_id) : nullptr;
+            if (src)
+            {
+                LPCSTR sect = src->cNameSect().c_str();
+                if (pSettings->line_exist(sect, "flame_particles_fire"))
+                    fire_particle = pSettings->r_string(sect, "flame_particles_fire");
+                if (pSettings->line_exist(sect, "flame_particles_prepare"))
+                    prep_particle = pSettings->r_string(sect, "flame_particles_prepare");
+                if (pSettings->line_exist(sect, "flame_fire_time_delay"))
+                    fire_duration = pSettings->r_u32(sect, "flame_fire_time_delay") +
+                                    pSettings->r_u32(sect, "flame_fire_time_play");
+            }
+        }
+
+        Fmatrix xf;
+        xf.identity();
+        xf.k.set(flame_dir);
+        Fvector::generate_orthonormal_basis_normalized(xf.k, xf.j, xf.i);
+        xf.translate_over(flame_pos);
+
+        if (prep_particle)
+        {
+            CParticlesObject* ps = CParticlesObject::Create(prep_particle, TRUE);
+            ps->UpdateParent(xf, zero_vel);
+            ps->Play(false);
+        }
+        if (fire_particle)
+        {
+            CParticlesObject* ps = CParticlesObject::Create(fire_particle, FALSE);
+            ps->UpdateParent(xf, zero_vel);
+            ps->Play(false);
+            TimedParticle tp;
+            tp.ps = ps;
+            tp.destroy_time = Device.dwTimeGlobal + fire_duration;
+            s_timed_particles.push_back(tp);
+        }
+        break;
+    }
+
     case ME_PSYDOG_AURA_ON:
     case ME_PSYDOG_AURA_OFF:
-        // Phase 5: psy dog aura PPE
         break;
 
     default:
@@ -341,8 +483,6 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
 
 void xrr_tick_gravi_waves()
 {
-    if (s_active_waves.empty()) return;
-
     u32 now = Device.dwTimeGlobal;
 
     for (int i = static_cast<int>(s_active_waves.size()) - 1; i >= 0; --i)
@@ -375,6 +515,15 @@ void xrr_tick_gravi_waves()
             s_active_waves.erase(s_active_waves.begin() + i);
         }
     }
+
+    for (int j = static_cast<int>(s_timed_particles.size()) - 1; j >= 0; --j)
+    {
+        if (now >= s_timed_particles[j].destroy_time)
+        {
+            CParticlesObject::Destroy(s_timed_particles[j].ps);
+            s_timed_particles.erase(s_timed_particles.begin() + j);
+        }
+    }
 }
 
 void xrr_cleanup_monster_ability_effects()
@@ -382,6 +531,9 @@ void xrr_cleanup_monster_ability_effects()
     cleanup_psy_hit();
     cleanup_vampire();
     s_active_waves.clear();
+    for (auto& tp : s_timed_particles)
+        CParticlesObject::Destroy(tp.ps);
+    s_timed_particles.clear();
 }
 
 // ── Bridge functions for bloodsucker vampire (called from template code) ────

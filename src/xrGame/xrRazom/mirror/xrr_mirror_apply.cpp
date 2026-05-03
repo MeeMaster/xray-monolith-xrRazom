@@ -418,6 +418,53 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
             }
             break;
         }
+        case MA_RUN_ATTACK:
+        {
+            if (IKinematicsAnimated* sa = smart_cast<IKinematicsAnimated*>(bm->Visual()))
+            {
+                MotionID m = sa->ID_Cycle_Safe("stand_attack_run_0");
+                if (m && ability != prev_ability)
+                    sa->PlayCycle(m, TRUE);
+            }
+            break;
+        }
+        case MA_ROTATION_JUMP_L:
+        case MA_ROTATION_JUMP_R:
+        {
+            if (ability != prev_ability)
+            {
+                if (IKinematicsAnimated* sa = smart_cast<IKinematicsAnimated*>(bm->Visual()))
+                {
+                    const bool right = (ability == MA_ROTATION_JUMP_R);
+                    MotionID m = sa->ID_Cycle_Safe(right ? "stand_jump_right_0" : "stand_jump_left_0");
+                    if (!m) m = sa->ID_Cycle_Safe(right ? "run_turn_r_0" : "run_turn_l_0");
+                    if (!m) m = sa->ID_Cycle_Safe(right ? "3" : "1");
+                    if (m) sa->PlayCycle(m, TRUE);
+                }
+            }
+            break;
+        }
+        case MA_GIGANT_STOMP:
+        {
+            if (ability != prev_ability)
+            {
+                if (IKinematicsAnimated* sa = smart_cast<IKinematicsAnimated*>(bm->Visual()))
+                {
+                    MotionID m = sa->ID_Cycle_Safe("stand_kick_0");
+                    if (m) sa->PlayCycle(m, TRUE);
+                }
+                LPCSTR sect = bm->cNameSect().c_str();
+                if (pSettings->line_exist(sect, "sound_threaten_start"))
+                {
+                    static ref_sound s_stomp_start;
+                    s_stomp_start.create(pSettings->r_string(sect, "sound_threaten_start"), st_Effect, sg_SourceType);
+                    s_stomp_start.play_at_pos(bm, bm->Position());
+                }
+            }
+            break;
+        }
+        case MA_POLTER_FLAME:
+            break;
         default:
             break;
         }
