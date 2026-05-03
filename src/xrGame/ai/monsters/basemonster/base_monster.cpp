@@ -396,6 +396,10 @@ void CBaseMonster::shedule_Update(u32 dt)
 
 	if (xrr_is_mirror_npc(ID()))
 	{
+		m_psy_aura.update_schedule();
+		m_fire_aura.update_schedule();
+		m_base_aura.update_schedule();
+		m_radiation_aura.update_schedule();
 		m_pPhysics_support->in_shedule_Update(dt);
 		return;
 	}
