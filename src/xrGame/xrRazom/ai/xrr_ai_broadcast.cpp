@@ -62,9 +62,9 @@ static u8 derive_velocity_tier(float v)
     return 3;                      // sprint
 }
 
-// Animation-based tier for monsters: invisible bloodsuckers (state_invisible)
-// bypass standard physics so GetXZVelocityActual() returns 0 even while running.
-// The current animation enum IS the visual ground truth.
+// Animation-based tier for monsters.  The current animation enum is the visual
+// ground truth on the host — used as the primary tier source for ALL monsters,
+// with physics velocity as fallback for sliding-while-idle only.
 static u8 derive_vtier_from_anim(EMotionAnim anim)
 {
     switch (anim) {
@@ -351,7 +351,13 @@ static void extract_monster_state(CBaseMonster* m, AiEntityState& out)
 
     u8 phys_tier = derive_velocity_tier(out.velocity);
     u8 anim_tier = derive_vtier_from_anim(m->anim().GetCurAnim());
-    u8 raw_tier  = (anim_tier > phys_tier) ? anim_tier : phys_tier;
+    // Animation-first: the current animation is the visual ground truth on the
+    // host, so let it drive the tier whenever it reports locomotion.  Physics
+    // serves as fallback for sliding-while-idle (tier 0) only.  This matches
+    // the behaviour invisible bloodsuckers get accidentally (physics = 0) and
+    // eliminates run→walk tier drops caused by physics decelerating faster
+    // than the animation transitions.
+    u8 raw_tier  = (anim_tier > 0) ? anim_tier : phys_tier;
     auto& ts = s_monster_tier[m->ID()];
 
     if (raw_tier >= ts.sent_tier)
