@@ -62,6 +62,23 @@ static u8 derive_velocity_tier(float v)
     return 3;                      // sprint
 }
 
+// Map current monster animation to an idle action code (packed into vtier upper bits).
+static u8 derive_monster_idle_action(EMotionAnim anim)
+{
+    switch (anim) {
+    case eAnimEat:             return MIA_EAT;
+    case eAnimSleep:           return MIA_SLEEP;
+    case eAnimSleepStanding:   return MIA_SLEEP_STANDING;
+    case eAnimLieIdle:         return MIA_LIE_IDLE;
+    case eAnimSitIdle:         return MIA_SIT_IDLE;
+    case eAnimCheckCorpse:     return MIA_CHECK_CORPSE;
+    case eAnimLookAround:      return MIA_LOOK_AROUND;
+    case eAnimScared:          return MIA_SCARED;
+    case eAnimDragCorpse:      return MIA_DRAG_CORPSE;
+    default:                   return MIA_STAND_IDLE;
+    }
+}
+
 // Animation-based tier for monsters.  The current animation enum is the visual
 // ground truth on the host — used as the primary tier source for ALL monsters,
 // with physics velocity as fallback for sliding-while-idle only.
@@ -379,6 +396,13 @@ static void extract_monster_state(CBaseMonster* m, AiEntityState& out)
     }
 
     out.vtier = ts.sent_tier;
+
+    // Pack idle action into bits 2-5 when monster is stationary.
+    if (ts.sent_tier == 0)
+    {
+        u8 idle = derive_monster_idle_action(m->anim().GetCurAnim());
+        out.vtier |= (idle & VTIER_MONSTER_IDLE_MASK) << VTIER_MONSTER_IDLE_SHIFT;
+    }
 }
 
 void XrrAiBroadcast::reset()

@@ -498,7 +498,22 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
     {
         if (turn_left)       bm->anim().set_override_animation(eAnimStandTurnLeft);
         else if (turn_right) bm->anim().set_override_animation(eAnimStandTurnRight);
-        else                 bm->anim().set_override_animation(eAnimStandIdle);
+        else
+        {
+            u8 idle_action = (vtier >> VTIER_MONSTER_IDLE_SHIFT) & VTIER_MONSTER_IDLE_MASK;
+            switch (idle_action) {
+            case MIA_EAT:            bm->anim().set_override_animation(eAnimEat); break;
+            case MIA_SLEEP:          bm->anim().set_override_animation(eAnimSleep); break;
+            case MIA_SLEEP_STANDING: bm->anim().set_override_animation(eAnimSleepStanding); break;
+            case MIA_LIE_IDLE:       bm->anim().set_override_animation(eAnimLieIdle); break;
+            case MIA_SIT_IDLE:       bm->anim().set_override_animation(eAnimSitIdle); break;
+            case MIA_CHECK_CORPSE:   bm->anim().set_override_animation(eAnimCheckCorpse); break;
+            case MIA_LOOK_AROUND:    bm->anim().set_override_animation(eAnimLookAround); break;
+            case MIA_SCARED:         bm->anim().set_override_animation(eAnimScared); break;
+            case MIA_DRAG_CORPSE:    bm->anim().set_override_animation(eAnimDragCorpse); break;
+            default:                 bm->anim().set_override_animation(eAnimStandIdle); break;
+            }
+        }
     }
     else if (tier == 1)
     {
