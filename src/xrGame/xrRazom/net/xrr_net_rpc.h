@@ -80,6 +80,9 @@ enum class XrrMsgType : u8
 
     // --- monster ability effects ---
     MONSTER_ABILITY_EFFECT = 0x32, // host → peer: monster special attack effect on peer's actor
+
+    // --- world state join sync ---
+    JOIN_INTERACTABLES    = 0x33, // host → joining peer: bulk campfire/door state
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

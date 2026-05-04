@@ -100,7 +100,10 @@ void XrrNetManager::rpc_interact(u16 obj_id, u8 type, bool state)
     w.w_u32(obj_id);
     w.w_u8(type);
     w.w_bool(state);
-    send_rpc_all(XrrMsgType::INTERACT, w.buf);
+    if (m_is_host)
+        send_rpc_all(XrrMsgType::INTERACT, w.buf);
+    else
+        send_to_host_reliable(XrrMsgType::INTERACT, w.buf);
 }
 
 void XrrNetManager::rpc_drop(u16 obj_id, u16 target_id)

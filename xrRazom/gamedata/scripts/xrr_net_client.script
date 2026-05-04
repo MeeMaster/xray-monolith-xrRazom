@@ -442,6 +442,26 @@ function OnJoinEconomy(diff_game, diff_eco)
     end
 end
 
+-- Join-time interactable sync — applies campfire/door state with delta check
+-- so already-correct objects don't replay their animation.
+function OnJoinInteractable(obj_id, typea, state)
+    local obj = level.object_by_id(obj_id)
+    if not obj then return end
+    if typea == 0 then
+        local cf = obj.get_campfire and obj:get_campfire()
+        if cf then
+            if state and not cf:is_on() then cf:turn_on()
+            elseif not state and cf:is_on() then cf:turn_off() end
+        end
+    elseif typea == 1 then
+        local to = db.storage[obj_id]
+        local door = to and to.ph_door and to.ph_door.door_action
+        if door and door.st and door.st.closed ~= state then
+            if state then door:close_door(false) else door:open_door(false) end
+        end
+    end
+end
+
 -- Loot-state table populated by OnJoinEntity at join time.
 -- Phase 5.3 (xrr_patch_items) will consult this when the peer opens a container or
 -- corpse, to avoid re-spawning loot the host already generated.
@@ -583,11 +603,14 @@ _G.OnPlayerTask             = OnPlayerTask
 _G.OnTaskSyncWith           = OnTaskSyncWith
 _G.OnForcedTaskState        = OnForcedTaskState
 _G.OnPlayerInteracted       = OnPlayerInteracted
+_G.OnPlayerOpenDoor         = OnPlayerOpenDoor
+_G.OnPlayerSwitchButton     = OnPlayerSwitchButton
 _G.OnPlaySound              = OnPlaySound
 _G.OnJoinTask               = OnJoinTask
 _G.OnJoinPreComplete        = OnJoinPreComplete
 _G.xrr_resolve_anchor_for_pda = xrr_resolve_anchor_for_pda
 _G.OnJoinEconomy            = OnJoinEconomy
+_G.OnJoinInteractable       = OnJoinInteractable
 _G.OnJoinEntity             = OnJoinEntity
 _G.OnAlifeOnlineBulk         = OnAlifeOnlineBulk
 _G.OnAlifeEntityOnline       = OnAlifeEntityOnline

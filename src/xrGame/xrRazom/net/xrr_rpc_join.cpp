@@ -276,6 +276,22 @@ static void handle_join_entities_bulk(lua_State* L, XrrReader& rd)
     }
 }
 
+static void handle_join_interactables(lua_State* L, XrrReader& rd)
+{
+    u16 count = rd.r_u16();
+    for (u16 i = 0; i < count; ++i)
+    {
+        u16  obj_id = rd.r_u16();
+        u8   t      = rd.r_u8();
+        bool state  = rd.r_bool();
+
+        lua_pushnumber(L, obj_id);
+        lua_pushnumber(L, t);
+        lua_pushboolean(L, state);
+        xrr_lua_call_safe(L, "OnJoinInteractable", 3);
+    }
+}
+
 static void handle_client_ready(lua_State* L, XrrReader& rd)
 {
     u64        snetid  = rd.r_u64();
@@ -353,6 +369,10 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     case XrrMsgType::JOIN_ENTITIES_BULK:
         handle_join_entities_bulk(L, rd);
+        return true;
+
+    case XrrMsgType::JOIN_INTERACTABLES:
+        handle_join_interactables(L, rd);
         return true;
 
     case XrrMsgType::JOIN_INFO_PORTIONS:

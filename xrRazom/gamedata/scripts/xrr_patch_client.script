@@ -15,6 +15,27 @@ local RETURN_FALSE = function() return false end
 local _old_item_parts_evaluate = item_parts.evaluate_parts
 
 function apply()
+    -- Force fresh custom-data init for physics objects and restrictors.
+    -- The peer's new-game flow loads the same level twice (faction start →
+    -- host redirect). The second load's save/load cycle leaves self.loaded=true
+    -- with empty saved state, so xr_logic.initialize_obj skips custom data and
+    -- all schemes stay nil. Clearing self.loaded forces the fresh-data path.
+    local _orig_phys_update = bind_physic_object.generic_physics_binder.update
+    bind_physic_object.generic_physics_binder.update = function(self, delta)
+        if not self.initialized and db.actor then
+            self.loaded = false
+        end
+        _orig_phys_update(self, delta)
+    end
+
+    local _orig_restr_update = bind_restrictor.restrictor_binder.update
+    bind_restrictor.restrictor_binder.update = function(self, delta)
+        if not self.initialized and db.actor then
+            self.loaded = false
+        end
+        _orig_restr_update(self, delta)
+    end
+
     -- Block all alife spawning on the client side.
     _G.alife_create = function(sec, pos, lid, gid, id, state)
         if id or (sec and string.match(sec, "level_changer")) then

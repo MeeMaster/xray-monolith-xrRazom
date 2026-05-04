@@ -4,6 +4,7 @@
 #include "xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_pda_sync.h"
+#include "xrr_net_manager.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_time_manager.h"
@@ -489,7 +490,22 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     switch (type)
     {
-    case XrrMsgType::INTERACT:        handle_interact(L, rd); break;
+    case XrrMsgType::INTERACT:
+        handle_interact(L, rd);
+        {
+            auto* mgr = XrrNetManager::get();
+            if (mgr && mgr->is_host())
+            {
+                for (const auto& peer : mgr->get_player_manager()->peers())
+                {
+                    if (peer.conn == sender) continue;
+                    SteamNetworkingSockets()->SendMessageToConnection(
+                        peer.conn, raw.data(), static_cast<u32>(raw.size()),
+                        k_nSteamNetworkingSend_Reliable, nullptr);
+                }
+            }
+        }
+        break;
     case XrrMsgType::ENTITY_SPAWNED: handle_entity_spawned(L, rd); break;
     case XrrMsgType::TASK_UPDATE:    handle_task_update(L, rd); break;
     case XrrMsgType::FORCED_TASK:    handle_forced_task(L, rd); break;

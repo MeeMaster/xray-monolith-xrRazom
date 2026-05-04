@@ -445,4 +445,46 @@ void write_task_shadow_meta(XrrWriter& w, u32 target_id)
     w.w_u16(gvid);
 }
 
+// ── Interactables (campfires, doors) ─────────────────────────────────────────
+
+void interactables(HSteamNetConnection conn, u64 netid, lua_State* L)
+{
+    lua_getglobal(L, "xrr_collect_interactable_states");
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
+    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinInteractables: xrr_collect_interactable_states()"))
+        return;
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
+
+    const int len = static_cast<int>(lua_objlen(L, -1));
+    const int count = len / 3;
+    if (count == 0) { lua_pop(L, 1); return; }
+
+    XrrWriter w;
+    w.w_u16(static_cast<u16>(count));
+
+    for (int i = 1; i <= len; i += 3)
+    {
+        lua_rawgeti(L, -1, i);
+        const u16 obj_id = static_cast<u16>(lua_tointeger(L, -1));
+        lua_pop(L, 1);
+
+        lua_rawgeti(L, -1, i + 1);
+        const u8 type = static_cast<u8>(lua_tointeger(L, -1));
+        lua_pop(L, 1);
+
+        lua_rawgeti(L, -1, i + 2);
+        const bool state = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+
+        w.w_u16(obj_id);
+        w.w_u8(type);
+        w.w_bool(state);
+    }
+
+    lua_pop(L, 1);  // result table
+
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_INTERACTABLES, w.buf);
+    Msg("[xrRazom] SyncJoinInteractables: %d entries -> peer %llu", count, netid);
+}
+
 }  // namespace XrrJoinSync

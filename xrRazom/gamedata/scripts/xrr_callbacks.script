@@ -172,13 +172,18 @@ function on_game_start()
     -- [HOOK 1] Common patches — vanilla-script tweaks shared by host and client.
     xrr_patch_common.apply()
 
+    -- [HOOK 1b] Full game patches — re-enable when xrr_patch_game.script is promoted (Sprint B).
+    -- xrr_patch_game.apply()
+
+    -- [HOOK 1b-world] Activatable objects — campfire, door, button, instruments sync.
+    xrr_patch_activatables.apply()
+
     -- [HOOK 1a] Client simulation patches (Sprint A — xrr_patch_client promoted).
+    -- Runs after xrr_patch_world so its NOPs (door/campfire AI) take precedence on peer.
     if IIsClient() then
         xrr_patch_client.apply()
         RegisterScriptCallback("npc_on_death_callback", xrr_on_mirrored_npc_death)
     end
-    -- [HOOK 1b] Full game patches — re-enable when xrr_patch_game.script is promoted (Sprint B).
-    -- xrr_patch_game.apply()
 
     -- [HOOK 1b-weather] Weather / time / emission sync (host broadcasts, peer suppresses autonomous).
     xrr_patch_weather.apply()
