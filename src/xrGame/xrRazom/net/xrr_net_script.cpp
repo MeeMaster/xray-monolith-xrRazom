@@ -21,12 +21,6 @@ static void lua_sync_task_with(XrrPlayerManager* pm, double netid, pcstr task, u
 static void lua_sync_emission_psy(XrrPlayerManager* pm, double netid, bool is_psy, bool active)
     { pm->sync_emission_psy(static_cast<u64>(netid), is_psy, active); }
 
-// rpc_script_action — last arg is optional netid (u64); register both arities.
-static void lua_rpc_script_action(XrrNetManager* m, pcstr mod, pcstr fn, pcstr args, bool self)
-    { m->rpc_script_action(mod, fn, args, self); }
-static void lua_rpc_script_action_to(XrrNetManager* m, pcstr mod, pcstr fn, pcstr args, bool self, double netid)
-    { m->rpc_script_action(mod, fn, args, self, static_cast<u64>(netid)); }
-
 // rpc_entity_spawned — optional netid; register both arities.
 static void lua_rpc_entity_spawned(XrrNetManager* m, u16 se_id)
     { m->rpc_entity_spawned(se_id); }
@@ -117,25 +111,24 @@ void XrrNetManager::script_register(lua_State* L)
             .def("IsConnected",  &XrrClient::is_connected)
             .def("Disconnect",   &XrrClient::disconnect),
 
+        // TODO: removed STogether dead binds (OnICustomScriptAction, OnIDrop,
+        // OnRequest, SetSectionMissmatchCheck, SetTransferToAnotherLVL,
+        // SetDrawNetworkStats). Investigate whether any deserve typed replacements:
+        //   - item drop sync (was OnIDrop — need inventory sync design)
+        //   - section mismatch checking (mod compat validation)
+        //   - network stats overlay (debug HUD)
         class_<XrrNetManager>("SteamGameManagerType")
-            .def("GetFlag",                  &XrrNetManager::is_host)
+            .def("IsHost",                   &XrrNetManager::is_host)
             .def("GetNickName",              &XrrNetManager::get_nickname)
             .def("GetMySNETID",              &lua_GetMySNETID)
             .def("GetPlayerManager",         &XrrNetManager::get_player_manager)
             .def("SetGameLoaded",            &XrrNetManager::set_game_loaded)
             .def("SetMaxPlayers",            &XrrNetManager::set_max_players)
             .def("SetFriendFire",            &XrrNetManager::set_friendly_fire)
-            .def("SetSectionMissmatchCheck", &XrrNetManager::set_section_mismatch_check)
-            .def("SetTransferToAnotherLVL",  &XrrNetManager::set_transfer_to_another_lvl)
-            .def("SetDrawNetworkStats",      &XrrNetManager::set_draw_network_stats)
             .def("SetDrawPlayerMarks",       &XrrNetManager::set_draw_player_marks)
-            .def("OnRequest",                &XrrNetManager::on_request)
-            .def("OnICustomScriptAction",    &lua_rpc_script_action)
-            .def("OnICustomScriptAction",    &lua_rpc_script_action_to)
-            .def("OnICustomAnimation",       &XrrNetManager::rpc_animation)
-            .def("OnIInteract",              &XrrNetManager::rpc_interact)
-            .def("OnIDrop",                  &XrrNetManager::rpc_drop)
-            .def("OnIGetTask",               &XrrNetManager::rpc_get_task)
+            .def("OnProxyAnimation",         &XrrNetManager::rpc_animation)
+            .def("OnInteract",               &XrrNetManager::rpc_interact)
+            .def("OnGetTask",                &XrrNetManager::rpc_get_task)
             .def("OnForcedTaskState",        &XrrNetManager::rpc_forced_task_state)
             .def("OnQuestSpawner",           &XrrNetManager::rpc_quest_spawner)
             .def("OnEntitySpawned",          &lua_rpc_entity_spawned)

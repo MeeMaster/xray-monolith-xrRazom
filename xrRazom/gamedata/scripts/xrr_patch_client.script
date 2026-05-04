@@ -98,6 +98,7 @@ function apply()
     ph_door.try_to_open_door        = NOP
     ph_door.try_to_close_door       = NOP
 
+
     -- Task functors that reference host-only data.
     task_functor.smart_control_task_target_functor = NOP
     tasks_clear_map.mutants_in_map                 = NOP

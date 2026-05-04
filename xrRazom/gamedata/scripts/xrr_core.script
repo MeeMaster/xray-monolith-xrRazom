@@ -97,31 +97,17 @@ end
 
 -- ============================================================
 -- HOST / CLIENT PREDICATES
--- GameManager:GetFlag()          — true when this instance is host
--- ClientSocket:IsConnected()     — true when connected to a server
--- ServerSocket:IsSteamSocketOpen() — true when server socket is open
 -- ============================================================
 _G.IIsConnected = function() return ClientSocket:IsConnected() end
 _G.IIsHosted    = function() return ServerSocket:IsSteamSocketOpen() end
--- No active session (solo / pre-host) = treat this instance as host. Without this,
--- patched client branches fire RPCs into a dead socket and abort actor_on_net_spawn,
--- producing empty inventory and a "stuck" spawn.
 _G.IIsHost      = function()
     if not (IIsHosted() or IIsConnected()) then return true end
-    return GameManager:GetFlag()
+    return GameManager:IsHost()
 end
 _G.IIsClient    = function() return not IIsHost() end
 
 _G.connect = function(input)
     GameManager:Connect(tostring(input):match("^%s*(.-)%s*$"))
-end
-
--- Session-gated RPC. OnICustomScriptAction throws inside the DLL when dispatched
--- with no active session (solo / main menu / pre-host). Every xrr_* RPC site uses
--- this helper instead of calling OnICustomScriptAction directly.
-_G.RPC = function(...)
-    if not (IIsHosted() or IIsConnected()) then return end
-    return GameManager:OnICustomScriptAction(...)
 end
 
 -- ============================================================

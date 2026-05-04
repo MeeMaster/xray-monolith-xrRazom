@@ -204,18 +204,7 @@ void XrrNetManager::set_friendly_fire(bool enabled)
             mon->invulnerable(!enabled);
     }
 }
-void XrrNetManager::set_section_mismatch_check(bool)  {}
-void XrrNetManager::set_transfer_to_another_lvl(bool) {}
-void XrrNetManager::set_draw_network_stats(bool)      {}
 void XrrNetManager::set_draw_player_marks(bool, bool) {}
-
-// ── on_request — client signals host it is ready ──────────────────────────────
-
-void XrrNetManager::on_request()
-{
-    if (!m_is_host && m_client.is_connected())
-        xrr_send_hello(m_client.connection(), get_my_snetid(), m_nickname.c_str());
-}
 
 // ── ID translation ────────────────────────────────────────────────────────────
 

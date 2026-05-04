@@ -50,12 +50,8 @@ public:
     void set_max_players(int n);
     void set_friendly_fire(bool enabled);
     bool friendly_fire() const { return m_friendly_fire; }
-    void set_section_mismatch_check(bool enabled);
-    void set_transfer_to_another_lvl(bool enabled);
-    void set_draw_network_stats(bool enabled);
     void set_draw_player_marks(bool marks, bool names);
 
-    void on_request();      // client signals host it is ready
     void start_host(u16 virtual_port = 0);
     void join_host(u64 host_steam64, u16 virtual_port = 0);
     void start_host_lan(u16 port = 27015);
@@ -71,12 +67,9 @@ public:
     void end_session();
 
     // Lua API — RPC outbound
-    void rpc_script_action(pcstr mod, pcstr fn, pcstr args,
-                           bool exec_on_self, u64 netid = 0);  // routed through allowlist
     void rpc_animation(pcstr anim, pcstr section,
                        bool exec_on_self, float duration, pcstr sound = nullptr);
     void rpc_interact(u16 obj_id, u8 type, bool state);
-    void rpc_drop(u16 obj_id, u16 target_id);
     void rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id);
     void rpc_forced_task_state(pcstr task_id, u8 state);
     void rpc_quest_spawner(u16 se_id);

@@ -75,13 +75,6 @@ void XrrNetManager::relay_npc_hit_to_peer(u32 attacker_host_id, u32 proxy_host_i
 
 // ── Outbound: game events ─────────────────────────────────────────────────────
 
-void XrrNetManager::rpc_script_action(pcstr /*mod*/, pcstr /*fn*/, pcstr /*args*/,
-                                      bool /*exec_on_self*/, u64 /*netid*/)
-{
-    // String-eval RPC is a no-op. Remaining callers (map spots, companion dialogs)
-    // are deferred until Phase 5.6 typed-message replacements land.
-}
-
 void XrrNetManager::rpc_animation(pcstr anim, pcstr section,
                                   bool exec_on_self, float duration, pcstr sound)
 {
@@ -104,14 +97,6 @@ void XrrNetManager::rpc_interact(u16 obj_id, u8 type, bool state)
         send_rpc_all(XrrMsgType::INTERACT, w.buf);
     else
         send_to_host_reliable(XrrMsgType::INTERACT, w.buf);
-}
-
-void XrrNetManager::rpc_drop(u16 obj_id, u16 target_id)
-{
-    XrrWriter w;
-    w.w_u32(obj_id);
-    w.w_u32(target_id);
-    send_rpc_all(XrrMsgType::DROP_ITEM, w.buf);
 }
 
 void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id)

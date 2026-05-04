@@ -79,46 +79,43 @@ end
 --     if key == ChatKeyBind then xrr_chat.open_close() end
 -- end
 
--- Broadcast item-pickup animation to other players.
--- Perf note: fires per item on new-game init; guard avoids DLL call overhead in solo.
+-- TODO: proxy animations below need real motion aliases + OnPlayerAnimation handler
 local function actor_on_item_take(item)
     if not (IIsHosted() or IIsConnected()) then return end
-    GameManager:OnICustomAnimation("werasik2aa_pickup", item:section(), true, 1)
+    GameManager:OnProxyAnimation("TODO", item:section(), true, 1)
 end
 
--- Broadcast sleep animation.
 local function actor_on_sleep(hour)
     if not (IIsHosted() or IIsConnected()) then return end
-    GameManager:OnICustomAnimation("sleep_idle_0", "", true, 1.6)
+    GameManager:OnProxyAnimation("TODO", "", true, 1.6)
 end
 
--- Broadcast item-use animation based on item kind.
 local function actor_on_item_use(item)
     if not item then return end
     if not (IIsHosted() or IIsConnected()) then return end
     if IsTablets(item) then
-        GameManager:OnICustomAnimation("werasik2aa_tablets", item:section(), true, 2)
+        GameManager:OnProxyAnimation("TODO", item:section(), true, 2)
     elseif IsDrink(item) then
-        GameManager:OnICustomAnimation("werasik2aa_drink",   item:section(), true, 2)
+        GameManager:OnProxyAnimation("TODO", item:section(), true, 2)
     elseif IsFood(item) then
-        GameManager:OnICustomAnimation("werasik2aa_eat",     item:section(), true, 2)
+        GameManager:OnProxyAnimation("TODO", item:section(), true, 2)
     elseif IsCigar(item) then
-        GameManager:OnICustomAnimation("werasik2aa_kurit",   "sigaret_for_nps", true, 3)
+        GameManager:OnProxyAnimation("TODO", "sigaret_for_nps", true, 3)
     elseif IsDrugs(item) then
-        GameManager:OnICustomAnimation("werasik2aa_drug",    item:section(), true, 3.5)
+        GameManager:OnProxyAnimation("TODO", item:section(), true, 3.5)
     elseif IsBandages(item) then
-        GameManager:OnICustomAnimation("werasik2aa_bandage", item:section(), true, 4)
+        GameManager:OnProxyAnimation("TODO", item:section(), true, 4)
     elseif IsMedKit(item) then
-        GameManager:OnICustomAnimation("werasik2aa_medkit",  item:section(), true, 5)
+        GameManager:OnProxyAnimation("TODO", item:section(), true, 5)
     elseif IsMedical(item) then
-        GameManager:OnICustomAnimation("werasik2aa_tablets", item:section(), true, 3.5)
+        GameManager:OnProxyAnimation("TODO", item:section(), true, 3.5)
     end
 end
 
 local function actor_on_interaction(temp, _, section)
     if not (IIsHosted() or IIsConnected()) then return end
     if temp == "mutants" then
-        GameManager:OnICustomAnimation("dinamit_0", "", true, 2)
+        GameManager:OnProxyAnimation("TODO", "", true, 2)
     end
 end
 
