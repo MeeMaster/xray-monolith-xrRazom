@@ -11,11 +11,15 @@ local GameManager = SteamGameManager()
 function apply()
 
     -- ---- CAMPFIRE SYNC ----
+    -- Suppression set: player-initiated changes send immediately and skip the poller.
+    local cf_suppress = {}
+
     bind_campfire.campfire_go_off = function(cf, obj)
         cf = cf or get_nearby_campfire(2, true)
         if cf and cf:is_on() then
             actor_effects.play_item_fx("matches_script")
             cf:turn_off()
+            cf_suppress[obj:id()] = true
             GameManager:OnInteract(obj:id(), 0, false)
         end
     end
@@ -27,6 +31,7 @@ function apply()
             actor_effects.play_item_fx("matches_script")
             xr_sound.set_sound_play(AC_ID, "inv_matches")
             cf:turn_on()
+            cf_suppress[obj:id()] = true
             GameManager:OnInteract(obj:id(), 0, true)
         else
             actor_effects.play_item_fx("matches_script")
@@ -56,6 +61,34 @@ function apply()
             end
         end
     end
+
+    -- ---- CAMPFIRE STATE POLLER (host-only, catches NPC / smart-terrain / any path) ----
+    -- campfire_binder:update() isn't reliably called by the engine for zone objects,
+    -- so we poll from actor_on_update with a 1-second throttle.
+    local cf_prev_state = {}
+    local cf_next_check = 0
+    local function campfire_poll()
+        if not IIsHost() then return end
+        local tg = time_global()
+        if tg < cf_next_check then return end
+        cf_next_check = tg + 1000
+        for id, binder in pairs(bind_campfire.campfires_all) do
+            if binder and binder.campfire then
+                local on = binder.campfire:is_on()
+                if cf_suppress[id] then
+                    cf_suppress[id] = nil
+                    cf_prev_state[id] = on
+                else
+                    local prev = cf_prev_state[id]
+                    if prev ~= nil and prev ~= on then
+                        GameManager:OnInteract(id, 0, on)
+                    end
+                    cf_prev_state[id] = on
+                end
+            end
+        end
+    end
+    RegisterScriptCallback("actor_on_update", campfire_poll)
 
     -- ---- INSTRUMENTS ----
     itms_manager.use_guitar = function(obj)

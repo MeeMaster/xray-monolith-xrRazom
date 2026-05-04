@@ -106,11 +106,31 @@ The peer's new-game flow for Loner faction loads the same level twice (faction s
 
 Fix in `xrr_patch_client.apply()`: monkey-patches `generic_physics_binder.update` and `restrictor_binder.update` to force `self.loaded = false` before the first init tick (when `not self.initialized and db.actor`). This ensures all objects always initialize from fresh custom data on the peer.
 
+### NPC / smart-terrain campfire sync (2026-05-05)
+
+The original campfire sync only covered player-initiated lighting (`campfire_go_on`/`campfire_go_off`). Two other paths mutate campfire state without sending INTERACT:
+
+1. **NPC lighting** (`axr_turn_on_campfire.light_campfire`) — NPC walks to campfire, plays `light_campfire` animation, calls `CFZone:turn_on()` directly after a 10-second timer.
+2. **Smart-terrain extinguish** (`bind_campfire.turn_off_campfires_by_smart_name`) — called from `smart_terrain:shedule_Update` every 12000 game-seconds, randomly turns off campfires.
+
+**Approach chosen: host-side state poller** via `actor_on_update` with a 1-second throttle. Iterates `bind_campfire.campfires_all`, compares each campfire's `is_on()` against the previous snapshot, and broadcasts `OnInteract(id, 0, state)` on change.
+
+**Why polling instead of wrapping the call sites:**
+
+| Attempt | Result | Problem |
+|---------|--------|---------|
+| Wrap `axr_turn_on_campfire.light_campfire` | Not called | Module-level `light_campfire(npc)` inside `execute()` resolves through Lua's environment table, not through `axr_turn_on_campfire.light_campfire` — X-Ray's `vfSetNamespace` moves new symbols from `_G` into the namespace, but closures resolve globals via the environment they were compiled with |
+| Override `act_turn_on_campfire:execute()` | Override fires, but `is_on()` never transitions | The action calls `execute()` every frame during NPC approach; `light_campfire()` only triggers after a 10s timer in animation state — test sessions confirmed the override works but is fragile to timing |
+| Override `campfire_binder:update()` | Never called | Engine doesn't reliably call `update()` on zone-type binders (`CZoneCampfire` → `CMosquitoBald` → `CCustomZone`) — they use `shedule_Update` with no Lua dispatch |
+
+The poller is negligible overhead (~10-30 campfires per level, one `is_on()` bool read each, once per second). Player-initiated changes still send immediately via the existing `campfire_go_on`/`go_off` overrides; a suppression set (`cf_suppress`) prevents the poller from sending a duplicate for those.
+
 ### Known limitations
 
 - **Button state not tracked at join time** — buttons are fire-and-forget (no persistent open/closed state), so JOIN_INTERACTABLES only covers campfires and doors.
 - **Instrument animations are fire-and-forget** — peer joining mid-song won't see/hear it. Accepted: very short duration.
 - **Crows don't fly on peer** — `CAI_Crow : CEntity` (not `CBaseMonster`), can't join NPC bulk sync. Crow objects exist on peer (confirmed in logs) but flight AI doesn't tick. Needs C++ investigation into `shedule_Update` / `UpdateWorkload` scheduling for peer-side crows. Parked for now.
+- **Campfire poller latency** — NPC/smart-terrain campfire changes are detected within 1 second (poll interval). Player-initiated changes are immediate.
 
 ---
 
