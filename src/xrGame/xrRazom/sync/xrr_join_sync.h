@@ -15,6 +15,8 @@ namespace XrrJoinSync
     void economy      (HSteamNetConnection conn, u64 netid, lua_State* L);
     void entities     (HSteamNetConnection conn, u64 netid, lua_State* L);
     void emission     (HSteamNetConnection conn, u64 netid, lua_State* L);
+    void time_sync    (HSteamNetConnection conn, u64 netid);
+    void weather_sync (HSteamNetConnection conn, u64 netid);
     void role_markers (HSteamNetConnection conn, u64 netid, lua_State* L);
     void faction_spots(HSteamNetConnection conn, u64 netid, lua_State* L);
     void stash_spots  (HSteamNetConnection conn, u64 netid, lua_State* L);

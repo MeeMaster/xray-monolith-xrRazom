@@ -4,6 +4,9 @@
 #include "xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_pda_sync.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_time_manager.h"
 #include <steam/isteamnetworkingsockets.h>
 
 // Domain handlers (defined in xrr_rpc_join.cpp / xrr_rpc_alife.cpp / xrr_rpc_player_sync.cpp / xrr_rpc_npc_hit.cpp)
@@ -237,14 +240,37 @@ static void handle_despawn_request(lua_State* L, XrrReader& rd)
 
 static void handle_time_sync(lua_State* L, XrrReader& rd)
 {
-    xrr_lua_call_safe(L, "OnTimeChanged", 0);
+    if (rd.end - rd.p >= 12)
+    {
+        u64   host_time_ms  = rd.r_u64();
+        float host_tf       = rd.r_f32();
+        u64   local_time_ms = ai().get_alife()
+            ? ai().alife().time_manager().game_time() : 0;
+        s64 delta_sec = static_cast<s64>(host_time_ms - local_time_ms) / 1000;
+        lua_pushnumber(L, static_cast<lua_Number>(delta_sec));
+        lua_pushnumber(L, host_tf);
+        xrr_lua_call_safe(L, "OnTimeChanged", 2);
+    }
+    else
+    {
+        xrr_lua_call_safe(L, "OnTimeChanged", 0);
+    }
 }
 
 static void handle_weather_sync(lua_State* L, XrrReader& rd)
 {
     bool changed = rd.r_bool();
     lua_pushboolean(L, changed);
-    xrr_lua_call_safe(L, "OnWeatherChanged", 1);
+    if (rd.end - rd.p >= 2)
+    {
+        XrrStrView name = rd.r_str();
+        lua_pushlstring(L, name.ptr, name.len);
+        xrr_lua_call_safe(L, "OnWeatherChanged", 2);
+    }
+    else
+    {
+        xrr_lua_call_safe(L, "OnWeatherChanged", 1);
+    }
 }
 
 static void handle_task_sync_with(lua_State* L, XrrReader& rd)

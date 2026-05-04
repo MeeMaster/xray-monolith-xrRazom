@@ -1,0 +1,197 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Module: Weather / Time / Emission Sync
+  Host-side: wraps surge/psi-storm start/stop to broadcast state changes.
+  Host-side: wraps sleep callback to broadcast time + weather after sleeping.
+  Peer-side: suppresses autonomous weather selection (host is authoritative).
+]]
+
+local GameManager = SteamGameManager()
+
+local _orig_surge_start = surge_manager.CSurgeManager.start
+local _orig_surge_stop  = surge_manager.CSurgeManager.end_surge
+local _orig_dream2      = ui_sleep_dialog.dream_callback2
+local _orig_sleep_btn   = ui_sleep_dialog.UISleep.OnButtonSleep
+
+local _orig_psi_start, _orig_psi_stop
+local PSI_CLASS
+if psi_storm_manager then
+    PSI_CLASS = psi_storm_manager.CPsiStormManager or psi_storm_manager.PsiStormManager
+    if PSI_CLASS then
+        _orig_psi_start = PSI_CLASS.start
+        _orig_psi_stop  = PSI_CLASS.finish
+    end
+end
+
+-- ============================================================
+-- HOST PATCHES
+-- ============================================================
+local function apply_host()
+    function surge_manager.CSurgeManager:start(manual, force)
+        _orig_surge_start(self, manual, force)
+        GameManager:OnEmissionPsy(false, true)
+        return true
+    end
+
+    function surge_manager.CSurgeManager:end_surge(manual, force)
+        _orig_surge_stop(self, manual, force)
+        GameManager:OnEmissionPsy(false, false)
+        return true
+    end
+
+    if PSI_CLASS and _orig_psi_start then
+        function PSI_CLASS:start(manual, force)
+            _orig_psi_start(self, manual, force)
+            GameManager:OnEmissionPsy(true, true)
+            return true
+        end
+
+        function PSI_CLASS:finish(manual, force)
+            _orig_psi_stop(self, manual, force)
+            GameManager:OnEmissionPsy(true, false)
+            return true
+        end
+    end
+
+    ui_sleep_dialog.dream_callback2 = function()
+        _orig_dream2()
+        GameManager:OnTimeChanged()
+        GameManager:OnWeatherChanged(true)
+        return true
+    end
+
+    -- Broadcast weather to peers whenever select_weather runs (hourly transitions,
+    -- forced post-emission change, sleep, etc.). This is the single source of truth.
+    local WM = level_weathers.WeatherManager
+    if WM then
+        local _orig_select = WM.select_weather
+        WM.select_weather = function(self, now)
+            _orig_select(self, now)
+            if self.weather_file then
+                GameManager:OnWeatherChanged(now and true or false)
+            end
+        end
+    end
+end
+
+-- ============================================================
+-- PEER PATCHES
+-- ============================================================
+local function apply_peer()
+    -- Block autonomous surge/psi-storm START on peer — host initiates via EMISSION.
+    -- END is NOT blocked: the peer's own timer drives the full lifecycle (weather FX,
+    -- waves, afterglow). Host's EMISSION(false) acts as a safety-net correction.
+    function surge_manager.CSurgeManager:start(manual, force)
+        if not force then return true end
+        _orig_surge_start(self, manual, force)
+        return true
+    end
+
+    if PSI_CLASS and _orig_psi_start then
+        function PSI_CLASS:start(manual, force)
+            if not force then return true end
+            _orig_psi_start(self, manual, force)
+            return true
+        end
+    end
+
+    -- Suppress autonomous weather cycle on peer.
+    -- Host sends WEATHER_SYNC which triggers forced re-selection.
+    -- Cannot call get_weather_manager() here — ALife isn't alive yet during on_game_start.
+    -- Patch the class method directly; the instance inherits it when created later.
+    -- Allow the first call through (initializes levelWeather etc.), block after that.
+    local WM = level_weathers.WeatherManager
+    if WM then
+        local _orig_select = WM.select_weather
+        local initialized = false
+        WM.select_weather = function(self, now)
+            if not initialized then
+                initialized = true
+                _orig_select(self, now)
+                return
+            end
+            if _G.xrr_weather_forced then
+                _G.xrr_weather_forced = false
+                _orig_select(self, now)
+            end
+        end
+    end
+end
+
+-- ============================================================
+-- RECEIVE HANDLERS (peer-side, called by C++ dispatch)
+-- ============================================================
+
+function OnTimeChanged(delta_sec, host_tf)
+    if not level.present() then return end
+    if delta_sec and delta_sec > 0 then
+        local days  = math.floor(delta_sec / 86400)
+        local rem   = delta_sec - days * 86400
+        local hours = math.floor(rem / 3600)
+        local mins  = math.floor((rem - hours * 3600) / 60)
+        level.change_game_time(days, hours, mins)
+    end
+    if host_tf then
+        level.set_time_factor(host_tf)
+    end
+end
+
+function OnWeatherChanged(forced, weather_name)
+    if not level.present() then return end
+    if not IIsHost() then
+        if surge_manager.is_started() then return end
+        if psi_storm_manager and psi_storm_manager.is_started() then return end
+    end
+    if weather_name and weather_name ~= "" then
+        level.set_weather(weather_name, true)
+    else
+        _G.xrr_weather_forced = true
+        local wm = level_weathers.get_weather_manager()
+        if wm then
+            wm:select_weather(forced)
+        end
+    end
+end
+
+function OnEmissionPsy(is_psy, active)
+    if IIsHost() then return end
+    if is_psy then
+        local ps = psi_storm_manager and psi_storm_manager.get_psi_storm_manager()
+        if not ps then return end
+        if active then
+            ps:start(true, true)
+        end
+        -- Stop is NOT forced: peer's own timer drives end_surge/finish naturally,
+        -- preserving the afterglow weather_fx. Host's EMISSION(false) is a no-op.
+    else
+        local s = surge_manager.get_surge_manager()
+        if not s then return end
+        if active then
+            s:start(true, true)
+        end
+    end
+end
+
+-- Join-time variant: same logic, ignores netid (it's "for us" by definition).
+function OnEmissionPsyTarget(netid, is_psy, active)
+    OnEmissionPsy(is_psy, active)
+end
+
+-- ============================================================
+-- ENTRY POINT
+-- ============================================================
+function apply()
+    if IIsHost() then
+        apply_host()
+    elseif IIsClient() then
+        apply_peer()
+    end
+end
+
+-- Export to _G so C++ dispatch can find them.
+_G.OnTimeChanged       = OnTimeChanged
+_G.OnWeatherChanged    = OnWeatherChanged
+_G.OnEmissionPsy       = OnEmissionPsy
+_G.OnEmissionPsyTarget = OnEmissionPsyTarget

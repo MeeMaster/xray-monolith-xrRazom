@@ -180,6 +180,9 @@ function on_game_start()
     -- [HOOK 1b] Full game patches — re-enable when xrr_patch_game.script is promoted (Sprint B).
     -- xrr_patch_game.apply()
 
+    -- [HOOK 1b-weather] Weather / time / emission sync (host broadcasts, peer suppresses autonomous).
+    xrr_patch_weather.apply()
+
     -- [HOOK 1c] Task broadcast — give_task and check_task forward to peers when hosting.
     -- Remove when xrr_patch_quests.script is promoted (it provides the same hooks plus more).
     xrr_patch_tasks.apply()

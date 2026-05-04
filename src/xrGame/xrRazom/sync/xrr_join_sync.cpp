@@ -8,10 +8,12 @@
 #include "xrr_pda_sync.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
+#include "alife_time_manager.h"
 #include "alife_graph_registry.h"
 #include "alife_registry_container.h"
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Monsters.h"
+#include "GamePersistent.h"
 #include <cstring>
 
 namespace XrrJoinSync
@@ -327,6 +329,37 @@ void emission(HSteamNetConnection conn, u64 netid, lua_State* L)
     };
     send(false, surge_active);
     send(true,  psi_active);
+}
+
+// ── Time sync ─────────────────────────────────────────────────────────────────
+
+void time_sync(HSteamNetConnection conn, u64 netid)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    const u64   game_time_ms = alife->time_manager().game_time();
+    const float time_factor  = alife->time_manager().time_factor();
+
+    XrrWriter w;
+    w.w_u64(game_time_ms);
+    w.w_f32(time_factor);
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::TIME_SYNC, w.buf);
+    Msg("[xrRazom][JoinSync] time_sync: game_time=%llu tf=%.1f -> peer=%llu",
+        game_time_ms, time_factor, netid);
+}
+
+// ── Weather sync ──────────────────────────────────────────────────────────────
+
+void weather_sync(HSteamNetConnection conn, u64 netid)
+{
+    LPCSTR weather_name = *g_pGamePersistent->Environment().GetWeather();
+    XrrWriter w;
+    w.w_bool(true);
+    w.w_str(weather_name ? weather_name : "");
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::WEATHER_SYNC, w.buf);
+    Msg("[xrRazom][JoinSync] weather_sync: weather=%s -> peer=%llu",
+        weather_name ? weather_name : "(null)", netid);
 }
 
 // ── Role markers + sterrain spots (PDA location spots) ───────────────────────

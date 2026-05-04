@@ -5,6 +5,9 @@
 #include "../core/xrr_lua_call.h"
 #include "../sync/xrr_join_sync.h"
 #include "Level.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_time_manager.h"
 #include "inventory_item.h"
 #include "PhysicsShellHolder.h"
 #include "ai_object_location.h"
@@ -169,14 +172,21 @@ void XrrNetManager::rpc_custom_sound(pcstr name, const Fvector& pos, u16 se_id)
 
 void XrrNetManager::rpc_time_changed()
 {
-    static const xr_vector<u8> empty;
-    send_rpc_all(XrrMsgType::TIME_SYNC, empty);
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    XrrWriter w;
+    w.w_u64(alife->time_manager().game_time());
+    w.w_f32(alife->time_manager().time_factor());
+    send_rpc_all(XrrMsgType::TIME_SYNC, w.buf);
 }
 
 void XrrNetManager::rpc_weather_changed(bool changed)
 {
+    LPCSTR weather_name = *g_pGamePersistent->Environment().GetWeather();
     XrrWriter w;
     w.w_bool(changed);
+    w.w_str(weather_name ? weather_name : "");
     send_rpc_all(XrrMsgType::WEATHER_SYNC, w.buf);
 }
 
