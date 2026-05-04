@@ -75,6 +75,7 @@ public:
     void rpc_quest_spawner(u16 se_id);
     void rpc_entity_spawned(u16 se_id, u64 netid = 0);
     void rpc_emission_psy(bool is_psy, bool active);
+    void rpc_anomaly_zones_sync();
     void rpc_custom_sound(pcstr name, const Fvector& pos, u16 se_id);
     void rpc_time_changed();
     void rpc_weather_changed(bool changed);

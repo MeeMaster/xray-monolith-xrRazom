@@ -487,4 +487,71 @@ void interactables(HSteamNetConnection conn, u64 netid, lua_State* L)
     Msg("[xrRazom] SyncJoinInteractables: %d entries -> peer %llu", count, netid);
 }
 
+// ── Anomaly zones (zone layers + dynamic anomalies) ─────────────────────────
+
+void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
+{
+    lua_getglobal(L, "xrr_collect_anomaly_zone_states");
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
+    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinAnomalyZones: xrr_collect_anomaly_zone_states()"))
+        return;
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
+
+    // Flat table layout:
+    // [1]  = zone_layer_count
+    // then per zone:  id (number), layer_num (number)
+    // then: dyn_count
+    // then per dyn:   name (string), section (string),
+    //                 x, y, z (number), lvid (number), gvid (number), enabled (number)
+    int idx = 1;
+
+    lua_rawgeti(L, -1, idx++);
+    const u16 zone_count = static_cast<u16>(lua_tointeger(L, -1));
+    lua_pop(L, 1);
+
+    XrrWriter w;
+    w.w_u16(zone_count);
+
+    for (u16 i = 0; i < zone_count; ++i)
+    {
+        lua_rawgeti(L, -1, idx++);
+        const u16 zone_id = static_cast<u16>(lua_tointeger(L, -1));
+        lua_pop(L, 1);
+
+        lua_rawgeti(L, -1, idx++);
+        const u8 layer = static_cast<u8>(lua_tointeger(L, -1));
+        lua_pop(L, 1);
+
+        w.w_u16(zone_id);
+        w.w_u8(layer);
+    }
+
+    lua_rawgeti(L, -1, idx++);
+    const u16 dyn_count = static_cast<u16>(lua_tointeger(L, -1));
+    lua_pop(L, 1);
+
+    w.w_u16(dyn_count);
+
+    for (u16 i = 0; i < dyn_count; ++i)
+    {
+        lua_rawgeti(L, -1, idx++);
+        const char* section = lua_tostring(L, -1);
+        w.w_str(section ? section : "");
+        lua_pop(L, 1);
+
+        lua_rawgeti(L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(L, -1))); lua_pop(L, 1);
+        lua_rawgeti(L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(L, -1))); lua_pop(L, 1);
+        lua_rawgeti(L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(L, -1))); lua_pop(L, 1);
+        lua_rawgeti(L, -1, idx++); w.w_u32(static_cast<u32>(lua_tointeger(L, -1))); lua_pop(L, 1);
+        lua_rawgeti(L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(L, -1))); lua_pop(L, 1);
+        lua_rawgeti(L, -1, idx++); w.w_u8(static_cast<u8>(lua_tointeger(L, -1)));   lua_pop(L, 1);
+    }
+
+    lua_pop(L, 1);  // result table
+
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
+    Msg("[xrRazom] SyncJoinAnomalyZones: %d zones, %d dyn -> peer %llu",
+        zone_count, dyn_count, netid);
+}
+
 }  // namespace XrrJoinSync

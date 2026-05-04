@@ -39,7 +39,6 @@ end
 -- ============================================================
 _G.GameLoaded     = false
 _G.IDead          = false   -- debounce for death events
-_G.AwaitThing     = nil     -- last entity received via OnEntitySpawned (client spawn callback)
 
 -- Set by DLL when LOAD_LEVEL is received (client joining); cleared after ChangeLevel fires.
 _G.JoinTargetLevel = nil
@@ -239,113 +238,6 @@ _G.alife_create = function(sec, pos, lid, gid, id, state)
     return se_obj
 end
 
--- Client: forward spawn request to host; host falls through to alife_create.
--- GameManager:OnQuestSpawner(se_obj) — signals host to take ownership
-_G.alife_create_client = function(sec, pos, lid, gid, id, state)
-    if IIsHost() then return alife_create(sec, pos, lid, gid, id, state) end
-    pos, lid, gid = _extract_pos(pos, lid, gid)
-    if not _validate_create(sec, pos, lid, gid) then return end
-    local se_obj = _do_create(sec, pos, lid, gid, id, state)
-    if not se_obj then
-        printe("!ERROR: alife_create_client | failed to create [%s]", sec)
-        return
-    end
-    if GameLoaded then
-        GameManager:OnQuestSpawner(se_obj)
-        if IsStalker(se_obj) or IsMonster(se_obj) then
-            alife():release(se_obj)
-        end
-    end
-end
-
--- Client: spawn then call funca(se_obj) when the entity arrives on this machine.
--- GameManager:OnQuestSpawner(se_obj) — forward spawn to host
-_G.alife_create_awaite = function(funca, sec, pos, lid, gid, id, state)
-    if IIsHost() then
-        local se_obj = alife_create(sec, pos, lid, gid, id, state)
-        funca(se_obj)
-        return se_obj
-    end
-    pos, lid, gid = _extract_pos(pos, lid, gid)
-    if not _validate_create(sec, pos, lid, gid) then return end
-    local se_obj = _do_create(sec, pos, lid, gid, id, state)
-    if not se_obj then
-        printe("!ERROR: alife_create_awaite | failed to create [%s]", sec)
-        return
-    end
-    GameManager:OnQuestSpawner(se_obj)
-    alife():release(se_obj)
-    local deadline = time_global() + 5000
-    CreateTimeEvent(0, "TIME_EVENT_AWAIT_" .. tostring(se_obj.id), 0.1, function()
-        if time_global() > deadline then
-            printe("![ERROR] alife_create_awaite: timeout waiting for [%s]", sec)
-            return true
-        end
-        if not funca then
-            printe("![ERROR] alife_create_awaite: no callback provided")
-            return true
-        end
-        if AwaitThing and AwaitThing:section_name() == sec then
-            funca(AwaitThing)
-            return true
-        end
-        return false
-    end, deadline)
-end
-
--- Like alife_create_awaite but runs special(se_obj) on the SE object before releasing to host.
-_G.alife_create_special_awaite = function(funca, special, sec, pos, lid, gid, id, state)
-    if IIsHost() then
-        local se_obj = alife_create(sec, pos, lid, gid, id, state)
-        funca(se_obj)
-        return se_obj
-    end
-    pos, lid, gid = _extract_pos(pos, lid, gid)
-    if not _validate_create(sec, pos, lid, gid) then return end
-    local se_obj = _do_create(sec, pos, lid, gid, id, state)
-    if not se_obj then
-        printe("!ERROR: alife_create_special_awaite | failed to create [%s]", sec)
-        return
-    end
-    special(se_obj)
-    GameManager:OnQuestSpawner(se_obj)
-    alife():release(se_obj)
-    local deadline = time_global() + 5000
-    CreateTimeEvent(0, "TIME_EVENT_AWAIT_" .. tostring(se_obj.id), 0.1, function()
-        if time_global() > deadline then
-            printe("![ERROR] alife_create_special_awaite: timeout waiting for [%s]", sec)
-            return true
-        end
-        if not funca then return true end
-        if AwaitThing and AwaitThing:section_name() == sec then
-            funca(AwaitThing)
-            return true
-        end
-        return false
-    end, deadline)
-end
-
--- Create locally (bypasses cross-machine sync — host sees object, clients don't).
-_G.alife_create_local = function(sec, pos, lid, gid, id, state)
-    if IIsHost() then return alife_create(sec, pos, lid, gid, id, state) end
-    pos, lid, gid = _extract_pos(pos, lid, gid)
-    if not _validate_create(sec, pos, lid, gid) then return end
-    local se_obj
-    if state ~= nil then
-        se_obj = alife():create_local(sec, pos, lid, gid, id, state)
-    elseif id then
-        se_obj = alife():create_local(sec, pos, lid, gid, id)
-    else
-        se_obj = alife():create_local(sec, pos, lid, gid)
-    end
-    if not se_obj then
-        printe("!ERROR: alife_create_local | failed to create [%s]", sec)
-        return
-    end
-    alife_record(se_obj, true)
-    return se_obj
-end
-
 -- Release bypassing squad checks (force remove).
 _G.alife_release_full = function(se_obj, msg)
     if not se_obj then
@@ -414,35 +306,6 @@ end
 _G.alife_release_id          = function(id, msg) return alife_release(alife_object(id), msg) end
 _G.alife_release_full_id     = function(id, msg) return alife_release_full(alife_object(id), msg) end
 _G.alife_release_client_id   = function(id, msg) return alife_release_client(alife_object(id), msg) end
-
--- ============================================================
--- MISC HELPERS
--- ============================================================
-_G.serialize_table_simple = function(tbl)
-    local parts = {}
-    for key, value in pairs(tbl) do
-        local k
-        if type(key) == "string" then
-            k = key .. " = "
-        else
-            k = "[" .. tostring(key) .. "] = "
-        end
-        local v
-        if type(value) == "string" then
-            v = string.format("%q", value)
-        elseif type(value) == "number" or type(value) == "boolean" then
-            v = tostring(value)
-        elseif type(value) == "table" then
-            v = serialize_table_simple(value)
-        elseif type(value) == "userdata" and value.x and value.y and value.z then
-            v = serialize_table_simple({ value.x, value.y, value.z, value.w or nil })
-        else
-            v = "nil"
-        end
-        parts[#parts + 1] = k .. v
-    end
-    return "{" .. table.concat(parts, ", ") .. "}"
-end
 
 -- ============================================================
 -- CHANGELEVEL INTERCEPTOR

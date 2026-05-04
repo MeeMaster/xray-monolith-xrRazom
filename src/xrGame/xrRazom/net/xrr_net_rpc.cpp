@@ -479,6 +479,43 @@ static void handle_game_news(XrrReader& rd)
                           static_cast<int>(type));
 }
 
+static void handle_anomaly_zones_sync(lua_State* L, XrrReader& rd)
+{
+    const u16 zone_count = rd.r_u16();
+    for (u16 i = 0; i < zone_count; ++i)
+    {
+        const u16 zone_id  = rd.r_u16();
+        const u8  layer    = rd.r_u8();
+        if (!rd.good()) break;
+
+        lua_pushnumber(L, zone_id);
+        lua_pushnumber(L, layer);
+        xrr_lua_call_safe(L, "OnAnomalyZoneLayer", 2);
+    }
+
+    const u16 dyn_count = rd.r_u16();
+    for (u16 i = 0; i < dyn_count; ++i)
+    {
+        XrrStrView section = rd.r_str();
+        float x   = rd.r_f32();
+        float y   = rd.r_f32();
+        float z   = rd.r_f32();
+        u32   lvid = rd.r_u32();
+        u16   gvid = rd.r_u16();
+        u8    enabled = rd.r_u8();
+        if (!rd.good()) break;
+
+        lua_pushlstring(L, section.ptr, section.len);
+        lua_pushnumber(L, x);
+        lua_pushnumber(L, y);
+        lua_pushnumber(L, z);
+        lua_pushnumber(L, lvid);
+        lua_pushnumber(L, gvid);
+        lua_pushnumber(L, enabled);
+        xrr_lua_call_safe(L, "OnDynAnomaly", 7);
+    }
+}
+
 // ── Inbound typed dispatch (main-thread only) ─────────────────────────────────
 
 static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender, const xr_vector<u8>& raw)
@@ -525,6 +562,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::NPC_HIT_PEER:      xrr_handle_npc_hit_peer(L, rd); break;
     case XrrMsgType::GAME_NEWS:         handle_game_news(rd); break;
     case XrrMsgType::MONSTER_ABILITY_EFFECT: xrr_apply_monster_ability_effect(rd); break;
+    case XrrMsgType::ANOMALY_ZONES_SYNC:    handle_anomaly_zones_sync(L, rd); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

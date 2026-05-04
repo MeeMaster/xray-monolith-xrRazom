@@ -39,7 +39,7 @@ function apply()
     -- Block all alife spawning on the client side.
     _G.alife_create = function(sec, pos, lid, gid, id, state)
         if id or (sec and string.match(sec, "level_changer")) then
-            return alife_create_local(sec, pos, lid, gid, id, state)
+            return xrr_alife_create_orig(alife(), sec, pos, lid, gid, id, state)
         end
     end
 

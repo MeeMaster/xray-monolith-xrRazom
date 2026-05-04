@@ -83,6 +83,7 @@ enum class XrrMsgType : u8
 
     // --- world state join sync ---
     JOIN_INTERACTABLES    = 0x33, // host → joining peer: bulk campfire/door state
+    ANOMALY_ZONES_SYNC    = 0x34, // host → peer(s): anomaly zone layers + dynamic anomaly states
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

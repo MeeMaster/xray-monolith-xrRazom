@@ -111,3 +111,66 @@ Fix in `xrr_patch_client.apply()`: monkey-patches `generic_physics_binder.update
 - **Button state not tracked at join time** — buttons are fire-and-forget (no persistent open/closed state), so JOIN_INTERACTABLES only covers campfires and doors.
 - **Instrument animations are fire-and-forget** — peer joining mid-song won't see/hear it. Accepted: very short duration.
 - **Crows don't fly on peer** — `CAI_Crow : CEntity` (not `CBaseMonster`), can't join NPC bulk sync. Crow objects exist on peer (confirmed in logs) but flight AI doesn't tick. Needs C++ investigation into `shedule_Update` / `UpdateWorkload` scheduling for peer-side crows. Parked for now.
+
+---
+
+## 11. Anomaly Zones (Zone Layers + Dynamic Anomalies)
+
+**Status: Shipped (2026-05-05)**
+
+### What was built
+
+New file: `xrRazom/gamedata/scripts/xrr_patch_anomalies.script` — loaded via
+`xrr_callbacks.script` between activatables and weather patches.
+
+**Two sync concerns addressed:**
+
+1. **Zone layers**: multi-layer anomaly zones (`bind_anomaly_zone`) randomly pick `cur_layer` via `math.random(1, layers_count)` at `__init()`. Host sends `{zone_id, layer_num}` for each multi-layer zone — peer overrides its random choice, updates binder fields (`respawn_tries`, `max_artefacts`, forces), and calls `disable_anomaly_fields()` to activate the correct layer.
+
+2. **Dynamic anomalies**: spawned by `bind_anomaly_field` on host only (peer NOPs all spawn/shuffle/update/refresh). Host sends `{section, x, y, z, lvid, gvid, enabled}` per anomaly. Peer creates via `xrr_alife_create_orig` (bypassing the `alife_create` block) + deferred `enable_anomaly()`/`disable_anomaly()`. Position string (`"%.1f,%.1f,%.1f"`) serves as shared key (deterministic from anomaly field configs).
+
+**Host-side:**
+- `collect_anomaly_zone_states()` — builds flat table: iterates `db.anomaly_by_name` for multi-layer zones + `bind_anomaly_field.dyn_anomalies[level]` for dynamic anomalies
+- `on_emission_end_sync()` — `actor_on_interaction` callback catches `emission_end`/`psi_storm_end`, schedules 3s delayed broadcast via `GameManager:OnAnomalyZonesSync()` (lets shuffle complete before collecting)
+
+**Peer-side:**
+- `OnAnomalyZoneLayer(zone_id, layer_num)` — finds zone by ID in `db.anomaly_by_name`, overrides `cur_layer` + all layer-dependent fields
+- `OnDynAnomaly(section, x, y, z, lvid, gvid, enabled)` — position-keyed: first call spawns via `xrr_alife_create_orig` + shape setup + deferred enable/disable; subsequent calls (post-emission) update enable/disable state only
+
+**C++ changes:**
+
+| File | Change |
+|------|--------|
+| `xrr_net_rpc.h` | Added `ANOMALY_ZONES_SYNC = 0x34` to `XrrMsgType` |
+| `xrr_net_manager.h` | Declaration for `rpc_anomaly_zones_sync()` |
+| `xrr_net_manager_send.cpp` | `rpc_anomaly_zones_sync()` — calls Lua collector, writes zone layers as `{u16 id, u8 layer}` + dynamic anomalies as `{str section, f32 x/y/z, u32 lvid, u16 gvid, u8 enabled}`, broadcasts to all peers |
+| `xrr_net_rpc.cpp` | `handle_anomaly_zones_sync()` — reads packet, dispatches to `OnAnomalyZoneLayer` (2 args) and `OnDynAnomaly` (7 args) per entry |
+| `xrr_net_script.cpp` | Added luabind `.def("OnAnomalyZonesSync", ...)` |
+| `xrr_join_sync.cpp` | `anomaly_zones()` — same collector/writer for join-time bulk |
+| `xrr_join_sync.h` | Declaration for `anomaly_zones()` |
+| `xrr_player_manager.cpp` | `sync_join_all()` Phase B: added `anomaly_zones()` call |
+
+### Bugs found and fixed during testing
+
+| Bug | Root cause | Fix |
+|-----|-----------|-----|
+| All 44 dynamic anomaly spawns fail on peer | Peer's `alife_create` override in `xrr_patch_client` blocks all non-whitelisted sections | Use `xrr_alife_create_orig(alife(), ...)` to bypass the block |
+| `alife_create_local` crashes (`create_local` is nil) | STogether leftover — `alife():create_local()` was never bound in our engine | Removed dead function from `xrr_core.script` |
+| `printf` shows `%d` literally in logs | Anomaly's `printf` only substitutes `%s` (custom gsub), not `string.format` specifiers | Changed all `%d` to `%s` |
+
+### STogether dead code cleanup (xrr_core.script)
+
+Removed 5 functions that only had callers in `_stash/` files — all leftovers from the string-eval RPC era:
+- `alife_create_local` — called non-existent `alife():create_local()` engine binding
+- `alife_create_client` — quest-spawn forward via `OnQuestSpawner`
+- `alife_create_awaite` / `alife_create_special_awaite` — async spawn-and-wait with `AwaitThing` polling
+- `serialize_table_simple` — old string-eval RPC serializer
+- `AwaitThing` global — semaphore for the dead awaite functions
+
+Updated `xrr_patch_client.script` alife whitelist to route through `xrr_alife_create_orig` directly instead of the removed `alife_create_local`.
+
+### Known limitations
+
+- **Zone layers = 0 on Jupiter Underground**: host collected 0 multi-layer zones, suggesting all zones on that level are single-layer. The zone layer sync mechanism is correct but has nothing to sync there.
+- **Dynamic anomaly shapes**: peer-spawned anomalies get a hardcoded radius=3 sphere shape via `utils_stpk`. This matches `bind_anomaly_field`'s approach but may not be perfect for all anomaly types.
+- **Post-emission 3s delay**: assumes `dyn_anomalies_suffle` completes within 3 seconds. If shuffle takes longer (very unlikely), the broadcast would capture pre-shuffle state.

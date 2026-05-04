@@ -182,6 +182,9 @@ function on_game_start()
         RegisterScriptCallback("npc_on_death_callback", xrr_on_mirrored_npc_death)
     end
 
+    -- [HOOK 1b-anomaly] Anomaly zone layer + dynamic anomaly sync (host → peer).
+    xrr_patch_anomalies.apply()
+
     -- [HOOK 1b-weather] Weather / time / emission sync (host broadcasts, peer suppresses autonomous).
     xrr_patch_weather.apply()
 

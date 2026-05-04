@@ -69,10 +69,8 @@ function OnPlayerInfoPortion(player_netid, info_id, state)
 end
 
 -- DLL calls this when the host spawns an entity for this client.
--- AwaitThing is a global semaphore checked by alife_create_awaite callbacks.
 function OnEntitySpawned(se_obj)
     if not se_obj then return end
-    AwaitThing = se_obj
     SendScriptCallback("onmp_entity_spawned", se_obj)
 end
 

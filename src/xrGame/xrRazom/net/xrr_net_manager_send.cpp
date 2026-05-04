@@ -147,6 +147,62 @@ void XrrNetManager::rpc_emission_psy(bool is_psy, bool active)
     send_rpc_all(XrrMsgType::EMISSION, w.buf);
 }
 
+void XrrNetManager::rpc_anomaly_zones_sync()
+{
+    if (!m_is_host || !m_L || m_players.peers().empty()) return;
+
+    lua_getglobal(m_L, "xrr_collect_anomaly_zone_states");
+    if (!lua_isfunction(m_L, -1)) { lua_pop(m_L, 1); return; }
+    if (!xrr_lua_pcall(m_L, 0, 1, "rpc_anomaly_zones_sync: xrr_collect_anomaly_zone_states()"))
+        return;
+    if (!lua_istable(m_L, -1)) { lua_pop(m_L, 1); return; }
+
+    int idx = 1;
+
+    lua_rawgeti(m_L, -1, idx++);
+    const u16 zone_count = static_cast<u16>(lua_tointeger(m_L, -1));
+    lua_pop(m_L, 1);
+
+    XrrWriter w;
+    w.w_u16(zone_count);
+
+    for (u16 i = 0; i < zone_count; ++i)
+    {
+        lua_rawgeti(m_L, -1, idx++);
+        w.w_u16(static_cast<u16>(lua_tointeger(m_L, -1)));
+        lua_pop(m_L, 1);
+
+        lua_rawgeti(m_L, -1, idx++);
+        w.w_u8(static_cast<u8>(lua_tointeger(m_L, -1)));
+        lua_pop(m_L, 1);
+    }
+
+    lua_rawgeti(m_L, -1, idx++);
+    const u16 dyn_count = static_cast<u16>(lua_tointeger(m_L, -1));
+    lua_pop(m_L, 1);
+
+    w.w_u16(dyn_count);
+
+    for (u16 i = 0; i < dyn_count; ++i)
+    {
+        lua_rawgeti(m_L, -1, idx++);
+        w.w_str(lua_tostring(m_L, -1));
+        lua_pop(m_L, 1);
+
+        lua_rawgeti(m_L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(m_L, -1))); lua_pop(m_L, 1);
+        lua_rawgeti(m_L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(m_L, -1))); lua_pop(m_L, 1);
+        lua_rawgeti(m_L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(m_L, -1))); lua_pop(m_L, 1);
+        lua_rawgeti(m_L, -1, idx++); w.w_u32(static_cast<u32>(lua_tointeger(m_L, -1))); lua_pop(m_L, 1);
+        lua_rawgeti(m_L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(m_L, -1))); lua_pop(m_L, 1);
+        lua_rawgeti(m_L, -1, idx++); w.w_u8(static_cast<u8>(lua_tointeger(m_L, -1)));   lua_pop(m_L, 1);
+    }
+
+    lua_pop(m_L, 1);  // result table
+
+    send_rpc_all(XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
+    Msg("[xrRazom] AnomalyZonesSync broadcast: %d zones, %d dyn", zone_count, dyn_count);
+}
+
 void XrrNetManager::rpc_custom_sound(pcstr name, const Fvector& pos, u16 se_id)
 {
     XrrWriter w;
