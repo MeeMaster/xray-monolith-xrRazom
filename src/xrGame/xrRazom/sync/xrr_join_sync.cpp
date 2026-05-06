@@ -14,6 +14,10 @@
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "GamePersistent.h"
+#include "Level.h"
+#include "InventoryBox.h"
+#include "../../xrEngine/xr_object_list.h"
+#include "../net/xrr_net_manager.h"
 #include <cstring>
 
 namespace XrrJoinSync
@@ -552,6 +556,29 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
     Msg("[xrRazom] SyncJoinAnomalyZones: %d zones, %d dyn -> peer %llu",
         zone_count, dyn_count, netid);
+}
+
+// ── Containers ───────────────────────────────────────────────────────────────
+
+void containers(HSteamNetConnection conn, u64 netid)
+{
+    if (!g_pGameLevel) return;
+    auto* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    u16 count = 0;
+    for (u32 i = 0; i < Level().Objects.o_count(); ++i)
+    {
+        CObject* obj = Level().Objects.o_get_by_iterator(i);
+        if (!obj) continue;
+        CInventoryBox* box = smart_cast<CInventoryBox*>(obj);
+        if (!box || box->m_items.empty()) continue;
+
+        mgr->send_container_contents(conn, box->ID());
+        ++count;
+    }
+    if (count > 0)
+        Msg("[xrRazom] SyncJoinContainers: %u boxes -> peer %llu", count, netid);
 }
 
 }  // namespace XrrJoinSync

@@ -96,7 +96,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         auto* mgr = XrrNetManager::get();
         if (mgr && g_pGameLevel)
         {
-            u16 cid = mgr->mirrors().client_id(host_id);
+            u16 cid = mgr->mirrors().client_id_including_dead(host_id);
             if (cid != u16(-1))
             {
                 mgr->mirrors().remove(host_id);
@@ -132,11 +132,12 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         u16 client_id = mgr->mirrors().client_id(host_id);
         if (client_id == u16(-1)) return true;
 
-        // Unregister BEFORE calling Die so the engine death callback doesn't
-        // route back through on_mirrored_npc_death → SendPeerNpcKilled (which
-        // would notify the host that the peer killed an NPC the host already
-        // killed). After this, mirror state updates also stop being applied.
-        mgr->mirrors().remove(host_id);
+        // Move to dead-mirror table BEFORE calling Die so the engine death
+        // callback doesn't route back through on_mirrored_npc_death →
+        // SendPeerNpcKilled (which would notify the host that the peer killed
+        // an NPC the host already killed). The ID mapping is preserved in the
+        // dead table so corpse container sync can still translate IDs.
+        mgr->mirrors().move_to_dead(host_id);
 
         CObject* obj = Level().Objects.net_Find(client_id);
         CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);

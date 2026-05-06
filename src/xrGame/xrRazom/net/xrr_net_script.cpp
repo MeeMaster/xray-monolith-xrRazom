@@ -4,6 +4,7 @@
 #include "xrr_net_sockets.h"
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_player_sync.h"
+#include "../sync/xrr_container_sync.h"
 
 using namespace luabind;
 
@@ -34,6 +35,10 @@ static u16  lua_mirror_client_id(XrrNetManager* m, u32 host_id)
     { return m->mirrors().client_id(host_id); }
 static u32  lua_mirror_host_id(XrrNetManager* m, u16 client_id)
     { return m->mirrors().host_id(client_id); }
+static u16  lua_mirror_client_id_dead(XrrNetManager* m, u32 host_id)
+    { return m->mirrors().client_id_including_dead(host_id); }
+static u32  lua_mirror_host_id_dead(XrrNetManager* m, u16 client_id)
+    { return m->mirrors().host_id_including_dead(client_id); }
 
 // A-Life entity mirroring — u64 netid params wrapped to double.
 // The bulk-target netid that Lua passes is unused by OnlineBulkAccumulator on
@@ -165,6 +170,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("UnregisterMirror",         &lua_unregister_mirror)
             .def("MirrorClientId",           &lua_mirror_client_id)
             .def("MirrorHostId",             &lua_mirror_host_id)
+            .def("MirrorClientIdDead",       &lua_mirror_client_id_dead)
+            .def("MirrorHostIdDead",         &lua_mirror_host_id_dead)
             .def("RegisterPlayerDummy",      &lua_register_player_dummy)
             .def("ReleasePlayerDummy",       &lua_release_player_dummy)
             .def("IsPlayerDummy",            &XrrNetManager::is_player_dummy)
@@ -184,10 +191,12 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendMapSpotStashRemove",   &XrrNetManager::send_map_spot_stash_remove)
             .def("SendPeerStashDeploy",      &XrrNetManager::send_peer_stash_deploy)
             .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)
+            .def("BroadcastContainerContents", &XrrNetManager::broadcast_container_contents)
             .def("EndSession",               &XrrNetManager::end_session),
 
-        def("SteamGameManager", &lua_SteamGameManager),
-        def("SteamServer",      &lua_SteamServer),
-        def("SteamClient",      &lua_SteamClient)
+        def("SteamGameManager",       &lua_SteamGameManager),
+        def("SteamServer",            &lua_SteamServer),
+        def("SteamClient",            &lua_SteamClient),
+        def("xrr_force_destroy_object", &xrr_force_destroy_object)
     ];
 }

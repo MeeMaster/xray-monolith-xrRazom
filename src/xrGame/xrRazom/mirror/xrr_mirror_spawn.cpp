@@ -284,12 +284,12 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 {
                     if (ea->g_Alive())
                     {
-                        // Unregister BEFORE Die so the death callback path
-                        // (on_mirrored_npc_death → SendPeerNpcKilled) doesn't
-                        // tell the host "the peer killed an NPC the host
-                        // already killed". Mirrors NPC_DIED handler order.
+                        // Move to dead-mirror table BEFORE Die so the death
+                        // callback path (on_mirrored_npc_death →
+                        // SendPeerNpcKilled) doesn't echo back. The dead table
+                        // preserves the ID mapping for corpse container sync.
                         const u32 hid = host_id(entry.client_id);
-                        if (hid != 0) remove(hid);
+                        if (hid != 0) move_to_dead(hid);
                         ea->Die(ea);
                         Msg("[xrRazom][Client] MirrorSetup corpse: client=%u host=%u",
                             entry.client_id, hid);

@@ -4,11 +4,13 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 #include "../sync/xrr_join_sync.h"
+#include "../sync/xrr_container_sync.h"
 #include "Level.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_time_manager.h"
 #include "inventory_item.h"
+#include "WeaponAmmo.h"
 #include "PhysicsShellHolder.h"
 #include "ai_object_location.h"
 #include <steam/isteamnetworkingsockets.h>
@@ -430,12 +432,11 @@ void XrrNetManager::send_peer_stash_deploy(pcstr section, float x, float y, floa
 
 void xrr_on_actor_item_drop(CInventoryItem* item)
 {
-    // No peers().empty() guard: that field is the host's connected-client list,
-    // which is always empty on the peer side. is_session_active() correctly
-    // covers both host (in session) and peer (connected), and downstream
-    // rpc_player_item_drop routes via send_to_host_reliable on peer side.
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
+
+    if (xrr_is_container_transfer(item->object().ID()))
+        return;
 
     CObject* actor = Level().CurrentEntity();
     if (!actor) return;
@@ -456,6 +457,9 @@ void xrr_on_actor_item_take(CInventoryItem* item)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
+
+    if (xrr_is_container_transfer(item->object().ID()))
+        return;
 
     CObject* actor = Level().CurrentEntity();
     if (!actor) return;
@@ -480,5 +484,115 @@ void XrrNetManager::rpc_game_news(pcstr caption, pcstr text, pcstr texture,
     w.w_u32(show_time);
     w.w_u8(type);
     send_rpc_all(XrrMsgType::GAME_NEWS, w.buf);
+}
+
+// ── Container sync ──────────────────────────────────────────────────────────
+
+#include "InventoryBox.h"
+#include "InventoryOwner.h"
+#include "Inventory.h"
+#include "eatable_item.h"
+#include "../../xrEngine/xr_object_list.h"
+
+void XrrNetManager::request_container_contents(u16 id, u8 kind)
+{
+    u16 wire_id = id;
+
+    if (kind == 1 && !m_is_host)
+    {
+        const u32 hid = m_mirrors.host_id_including_dead(id);
+        if (hid != 0)
+            wire_id = static_cast<u16>(hid);
+    }
+
+    if (m_synced_containers.count(wire_id))
+        return;
+
+    XrrWriter w;
+    w.w_u16(wire_id);
+    w.w_u8(kind);
+    send_to_host_reliable(XrrMsgType::CONTAINER_REQUEST, w.buf);
+}
+
+void XrrNetManager::send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind)
+{
+    if (!g_pGameLevel) return;
+
+    CObject* obj = Level().Objects.net_Find(id);
+    if (!obj)
+    {
+        Msg("![xrRazom] send_container_contents: object not found id=%u kind=%u", id, kind);
+        return;
+    }
+
+    XrrWriter w;
+    w.w_u16(id);
+    w.w_u8(kind);
+
+    if (kind == 0)
+    {
+        CInventoryBox* box = smart_cast<CInventoryBox*>(obj);
+        if (!box)
+        {
+            Msg("![xrRazom] send_container_contents: not a box id=%u", id);
+            return;
+        }
+        w.w_u16(static_cast<u16>(box->m_items.size()));
+        for (u16 item_id : box->m_items)
+        {
+            CObject* itm_obj = Level().Objects.net_Find(item_id);
+            CInventoryItem* itm = itm_obj ? smart_cast<CInventoryItem*>(itm_obj) : nullptr;
+            if (itm)
+            {
+                w.w_str(itm->object().cNameSect().c_str());
+                w.w_f32(itm->GetCondition());
+                CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(itm_obj);
+                w.w_u16(ammo ? ammo->m_boxCurr : u16(0));
+                CEatableItem* eat = itm->cast_eatable_item();
+                w.w_u8(eat ? eat->GetRemainingUses() : u8(0));
+            }
+            else
+            {
+                w.w_str("_invalid_");
+                w.w_f32(1.0f);
+                w.w_u16(0);
+                w.w_u8(0);
+            }
+        }
+    }
+    else
+    {
+        CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj);
+        if (!owner)
+        {
+            Msg("![xrRazom] send_container_contents: not an inventory owner id=%u", id);
+            return;
+        }
+        u16 count = 0;
+        for (PIItem item : owner->inventory().m_all)
+            if (item) ++count;
+
+        w.w_u16(count);
+        for (PIItem item : owner->inventory().m_all)
+        {
+            if (!item) continue;
+            w.w_str(item->object().cNameSect().c_str());
+            w.w_f32(item->GetCondition());
+            CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&item->object());
+            w.w_u16(ammo ? ammo->m_boxCurr : u16(0));
+            CEatableItem* eat = item->cast_eatable_item();
+            w.w_u8(eat ? eat->GetRemainingUses() : u8(0));
+        }
+        w.w_u32(static_cast<u32>(owner->get_money()));
+    }
+
+    XrrRpcDispatcher::send_reliable(peer_conn, XrrMsgType::CONTAINER_CONTENTS, w.buf);
+}
+
+void XrrNetManager::broadcast_container_contents(u16 id, u8 kind)
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    for (const auto& p : m_players.peers())
+        send_container_contents(p.conn, id, kind);
 }
 

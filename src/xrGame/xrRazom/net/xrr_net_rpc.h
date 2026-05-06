@@ -84,6 +84,11 @@ enum class XrrMsgType : u8
     // --- world state join sync ---
     JOIN_INTERACTABLES    = 0x33, // host → joining peer: bulk campfire/door state
     ANOMALY_ZONES_SYNC    = 0x34, // host → peer(s): anomaly zone layers + dynamic anomaly states
+
+    // --- container sync ---
+    CONTAINER_REQUEST     = 0x35, // peer → host: request full box contents on open
+    CONTAINER_CONTENTS    = 0x36, // host → peer: full inventory box item list
+    CONTAINER_DELTA       = 0x37, // any → host → all: item taken/put from box or corpse
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

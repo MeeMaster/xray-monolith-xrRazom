@@ -85,6 +85,13 @@ public:
     void request_entity_despawn(u16 se_id);
     void block_info_portion(pcstr name);
 
+    // Container sync (kind: 0 = inventory box, 1 = corpse)
+    void request_container_contents(u16 id, u8 kind = 0);
+    void send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind = 0);
+    void broadcast_container_contents(u16 id, u8 kind = 0);
+    void mark_container_synced(u16 box_id)    { m_synced_containers.insert(box_id); }
+    bool is_container_synced(u16 box_id) const { return m_synced_containers.count(box_id) > 0; }
+
     // ALIFE_ONLINE_BULK accumulator — join-time bulk send (host) +
     // inbound source netid (peer). See xrr_online_bulk.h.
     OnlineBulkAccumulator&       online_bulk()       { return m_online_bulk; }
@@ -275,6 +282,10 @@ private:
     HSteamNetPollGroup  m_poll_group{ k_HSteamNetPollGroup_Invalid };
 
     xr_vector<xr_string> m_blocked_info_portions;
+
+    // Peer-side: boxes whose full contents have been received (join-time or on-open).
+    // Deltas keep them current, so CONTAINER_REQUEST is skipped for cached boxes.
+    xr_set<u16>         m_synced_containers;
 
     // ALIFE_ONLINE_BULK accumulator. State + send-path methods live in
     // xrr_online_bulk.h; the manager just owns the instance.

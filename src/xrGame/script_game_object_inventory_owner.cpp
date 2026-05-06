@@ -6,6 +6,7 @@
 #include "script_game_object.h"
 #include "script_game_object_impl.h"
 #include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/sync/xrr_container_sync.h"
 #include "InventoryOwner.h"
 #include "Pda.h"
 #include "xrMessages.h"
@@ -644,16 +645,24 @@ void CScriptGameObject::TransferItem(CScriptGameObject* pItem, CScriptGameObject
 		return;
 	}
 
+	u16 from_id = object().ID();
+	u16 to_id   = pForWho->object().ID();
+	u16 item_id = pIItem->object().ID();
+
+	xrr_suppress_if_container(from_id, to_id, item_id);
+
 	// выбросить у себя
 	NET_Packet P;
-	CGameObject::u_EventGen(P, GE_TRADE_SELL, object().ID());
-	P.w_u16(pIItem->object().ID());
+	CGameObject::u_EventGen(P, GE_TRADE_SELL, from_id);
+	P.w_u16(item_id);
 	CGameObject::u_EventSend(P);
 
 	// отдать партнеру
-	CGameObject::u_EventGen(P, GE_TRADE_BUY, pForWho->object().ID());
-	P.w_u16(pIItem->object().ID());
+	CGameObject::u_EventGen(P, GE_TRADE_BUY, to_id);
+	P.w_u16(item_id);
 	CGameObject::u_EventSend(P);
+
+	xrr_notify_container_move(from_id, to_id, item_id);
 }
 
 void CScriptGameObject::TakeItem(CScriptGameObject* pItem)

@@ -516,6 +516,133 @@ static void handle_anomaly_zones_sync(lua_State* L, XrrReader& rd)
     }
 }
 
+// ── Container sync handlers ──────────────────────────────────────────────────
+
+#include "../sync/xrr_container_sync.h"
+
+static void handle_container_request(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+{
+    const u16 id   = rd.r_u16();
+    const u8  kind = rd.r_u8();
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+
+    if (kind == 1)
+    {
+        lua_pushnumber(L, id);
+        xrr_lua_call_safe(L, "xrr_ensure_corpse_loot", 1);
+    }
+
+    mgr->send_container_contents(sender, id, kind);
+}
+
+// Peer receives full container contents from host.
+// kind==1 (corpse): handled entirely in C++ via xrr_reconcile_corpse.
+// kind==0 (box): delegates to Lua OnContainerContents(id, kind, items_table, money).
+static void handle_container_contents(lua_State* L, XrrReader& rd)
+{
+    if (!g_pGameLevel) return;
+
+    const u16 id         = rd.r_u16();
+    const u8  kind       = rd.r_u8();
+    const u16 item_count = rd.r_u16();
+
+    if (kind == 1)
+    {
+        xrr_reconcile_corpse(id, item_count, rd, 0);
+        auto* mgr = XrrNetManager::get();
+        if (mgr) mgr->mark_container_synced(id);
+        return;
+    }
+
+    // kind == 0: inventory box — build Lua tables, delegate to Lua
+    lua_pushnumber(L, id);
+    lua_pushnumber(L, kind);
+
+    lua_createtable(L, item_count, 0);
+    int n = 0;
+
+    for (u16 i = 0; i < item_count; ++i)
+    {
+        XrrStrView sec = rd.r_str();
+        float      cnd = rd.r_f32();
+        u16        ammo_count = rd.r_u16();
+        u8         remaining_uses = rd.r_u8();
+        if (!rd.good()) break;
+        if (sec.len > 0 && !(sec.len == 9 && memcmp(sec.ptr, "_invalid_", 9) == 0))
+        {
+            ++n;
+            lua_createtable(L, 0, 4);
+            lua_pushlstring(L, sec.ptr, sec.len);
+            lua_setfield(L, -2, "section");
+            lua_pushnumber(L, cnd);
+            lua_setfield(L, -2, "condition");
+            lua_pushnumber(L, ammo_count);
+            lua_setfield(L, -2, "ammo_count");
+            lua_pushnumber(L, remaining_uses);
+            lua_setfield(L, -2, "remaining_uses");
+            lua_rawseti(L, -2, n);
+        }
+    }
+
+    lua_pushnumber(L, 0);
+    xrr_lua_call_safe(L, "OnContainerContents", 4);
+
+    xrr_schedule_container_refresh(id);
+
+    auto* mgr = XrrNetManager::get();
+    if (mgr) mgr->mark_container_synced(id);
+}
+
+static void handle_container_delta(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+{
+    const u8  action     = rd.r_u8();
+    const u8  kind       = rd.r_u8();
+    const u32 cont_id    = rd.r_u32();
+    XrrStrView section   = rd.r_str();
+    const float condition = rd.r_f32();
+    const u16 ammo_count = rd.r_u16();
+    const u8  remaining_uses = rd.r_u8();
+    if (!rd.good()) return;
+
+    // Host: re-broadcast to all other peers
+    auto* mgr = XrrNetManager::get();
+    if (mgr && mgr->is_host())
+    {
+        XrrWriter w;
+        w.w_u8(action);
+        w.w_u8(kind);
+        w.w_u32(cont_id);
+        w.w_str(xr_string(section.ptr, section.len).c_str());
+        w.w_f32(condition);
+        w.w_u16(ammo_count);
+        w.w_u8(remaining_uses);
+        mgr->send_rpc_all_except(sender, XrrMsgType::CONTAINER_DELTA, w.buf);
+    }
+
+    // All container types (box + corpse) handled in Lua
+    lua_pushnumber(L, action);
+    lua_pushnumber(L, kind);
+    lua_pushnumber(L, cont_id);
+    lua_pushlstring(L, section.ptr, section.len);
+    lua_pushnumber(L, condition);
+    lua_pushnumber(L, ammo_count);
+    lua_pushnumber(L, remaining_uses);
+    xrr_lua_call_safe(L, "OnContainerDelta", 7);
+
+    u16 refresh_id = static_cast<u16>(cont_id);
+    if (kind == 1)
+    {
+        auto* mgr_r = XrrNetManager::get();
+        if (mgr_r && !mgr_r->is_host())
+        {
+            u16 cid = mgr_r->mirrors().client_id_including_dead(cont_id);
+            if (cid != u16(-1)) refresh_id = cid;
+        }
+    }
+    xrr_schedule_container_refresh(refresh_id);
+}
+
 // ── Inbound typed dispatch (main-thread only) ─────────────────────────────────
 
 static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender, const xr_vector<u8>& raw)
@@ -563,6 +690,9 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::GAME_NEWS:         handle_game_news(rd); break;
     case XrrMsgType::MONSTER_ABILITY_EFFECT: xrr_apply_monster_ability_effect(rd); break;
     case XrrMsgType::ANOMALY_ZONES_SYNC:    handle_anomaly_zones_sync(L, rd); break;
+    case XrrMsgType::CONTAINER_REQUEST:     handle_container_request(L, rd, sender); break;
+    case XrrMsgType::CONTAINER_CONTENTS:    handle_container_contents(L, rd); break;
+    case XrrMsgType::CONTAINER_DELTA:       handle_container_delta(L, rd, sender); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

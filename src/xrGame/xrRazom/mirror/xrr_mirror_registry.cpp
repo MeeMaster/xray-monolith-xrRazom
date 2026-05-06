@@ -38,8 +38,8 @@ void MirrorRegistry::remove(u32 host_id)
     if (it != m_host_to_client.end())
     {
         u16 client_id = it->second;
-        release_weapon(client_id);  // release dummy weapon before erasing
-        release_torch(client_id);   // release dummy torch (player-dummy proxies)
+        release_weapon(client_id);
+        release_torch(client_id);
         m_client_ids.erase(client_id);
         m_host_to_client.erase(it);
         m_last_flags.erase(client_id);
@@ -47,6 +47,16 @@ void MirrorRegistry::remove(u32 host_id)
         m_last_mental_state.erase(client_id);
         m_rising_credit.erase(client_id);
     }
+    m_dead_host_to_client.erase(host_id);
+}
+
+void MirrorRegistry::move_to_dead(u32 host_id)
+{
+    auto it = m_host_to_client.find(host_id);
+    u16 cid = (it != m_host_to_client.end()) ? it->second : u16(-1);
+    remove(host_id);
+    if (cid != u16(-1))
+        m_dead_host_to_client[host_id] = cid;
 }
 
 void MirrorRegistry::clear()
@@ -79,6 +89,7 @@ void MirrorRegistry::clear()
 
     m_client_ids.clear();
     m_host_to_client.clear();
+    m_dead_host_to_client.clear();
     m_last_flags.clear();
     m_last_body_state.clear();
     m_last_mental_state.clear();
@@ -107,6 +118,28 @@ u32 MirrorRegistry::host_id(u16 client_id) const
             return kv.first;
     }
     return u32(0);  // not found — entity IDs start from 1
+}
+
+u16 MirrorRegistry::client_id_including_dead(u32 host_id) const
+{
+    u16 cid = client_id(host_id);
+    if (cid != u16(-1))
+        return cid;
+    auto it = m_dead_host_to_client.find(host_id);
+    return (it != m_dead_host_to_client.end()) ? it->second : u16(-1);
+}
+
+u32 MirrorRegistry::host_id_including_dead(u16 client_id) const
+{
+    u32 hid = host_id(client_id);
+    if (hid != u32(0))
+        return hid;
+    for (const auto& kv : m_dead_host_to_client)
+    {
+        if (kv.second == client_id)
+            return kv.first;
+    }
+    return u32(0);
 }
 
 // Bridge function — called from vanilla engine files (CustomMonster.cpp, ai_stalker.cpp).

@@ -1,0 +1,555 @@
+#include "stdafx.h"
+#include "pch_script.h"
+#include "xrr_container_sync.h"
+#include "../net/xrr_net_manager.h"
+#include "../core/xrr_buf.h"
+#include "Level.h"
+#include "../../xrEngine/xr_object_list.h"
+#include "InventoryBox.h"
+#include "Inventory_item.h"
+#include "entity_alive.h"
+#include "GameObject.h"
+#include "ai_space.h"
+#include "script_engine.h"
+#include "InventoryOwner.h"
+#include "Inventory.h"
+#include "WeaponAmmo.h"
+#include "eatable_item.h"
+#include "ai_object_location.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
+
+// ── Suppression map ─────────────────────────────────────────────────────────
+// Items currently in a container transfer. Prevents the engine's OnItemDrop /
+// OnItemTake callbacks from broadcasting PLAYER_ITEM_DROP / PLAYER_ITEM_PICKUP.
+// Time-based: an item stays suppressed for 2s after registration so that
+// both the take AND any subsequent auto-destruction (e.g. item_money converting
+// rubles to money balance) are caught.
+
+static xr_map<u16, u32> s_suppressed_items;  // item_id → timestamp
+
+static bool is_container_side(CObject* obj)
+{
+    if (smart_cast<CInventoryBox*>(obj))
+        return true;
+    CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
+    return ea && !ea->g_Alive();
+}
+
+void xrr_suppress_if_container(u16 from_id, u16 to_id, u16 item_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active())
+        return;
+
+    CObject* from_obj = Level().Objects.net_Find(from_id);
+    CObject* to_obj   = Level().Objects.net_Find(to_id);
+    if (!from_obj || !to_obj)
+        return;
+
+    if (is_container_side(from_obj) || is_container_side(to_obj))
+        s_suppressed_items[item_id] = Device.dwTimeGlobal;
+}
+
+bool xrr_is_container_transfer(u16 item_id)
+{
+    auto it = s_suppressed_items.find(item_id);
+    if (it != s_suppressed_items.end())
+    {
+        if (Device.dwTimeGlobal - it->second < 2000)
+            return true;
+        s_suppressed_items.erase(it);
+    }
+    return false;
+}
+
+// ── Container delta broadcast ────────────────────────────────────────────────
+
+void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active())
+        return;
+
+    CObject* from_obj = Level().Objects.net_Find(from_id);
+    CObject* to_obj   = Level().Objects.net_Find(to_id);
+    if (!from_obj || !to_obj)
+        return;
+
+    // Classify sides — one must be a container, the other the actor.
+    u8  kind          = 0xFF;
+    u32 container_id  = 0;
+    u8  action        = 0;   // 0 = TAKE, 1 = PUT
+
+    CInventoryBox* from_box = smart_cast<CInventoryBox*>(from_obj);
+    CInventoryBox* to_box   = smart_cast<CInventoryBox*>(to_obj);
+
+    if (from_box)
+    {
+        kind         = 0;   // inv_box
+        container_id = from_id;
+        action       = 0;   // TAKE from box
+    }
+    else if (to_box)
+    {
+        kind         = 0;
+        container_id = to_id;
+        action       = 1;   // PUT into box
+    }
+    else
+    {
+        // Check for dead NPC (corpse)
+        CEntityAlive* from_ea = smart_cast<CEntityAlive*>(from_obj);
+        CEntityAlive* to_ea   = smart_cast<CEntityAlive*>(to_obj);
+
+        if (from_ea && !from_ea->g_Alive())
+        {
+            kind         = 1;   // corpse
+            container_id = from_id;
+            action       = 0;   // TAKE from corpse
+        }
+        else if (to_ea && !to_ea->g_Alive())
+        {
+            kind         = 1;
+            container_id = to_id;
+            action       = 1;   // PUT into corpse
+        }
+    }
+
+    if (kind == 0xFF)
+        return;
+
+    // Resolve the host-side ID for the container.
+    u32 host_id = container_id;
+
+    if (kind == 1 && !mgr->is_host())
+    {
+        // Corpse on peer: translate mirror client_id → host_id
+        const u32 hid = mgr->mirrors().host_id_including_dead(static_cast<u16>(container_id));
+        if (hid != 0)
+            host_id = hid;
+    }
+
+    // Read item section + condition.
+    CObject* item_obj = Level().Objects.net_Find(item_id);
+    if (!item_obj) return;
+
+    CInventoryItem* itm = smart_cast<CInventoryItem*>(item_obj);
+    if (!itm) return;
+
+    const char* section   = itm->object().cNameSect().c_str();
+    const float condition = itm->GetCondition();
+    CWeaponAmmo* ammo     = smart_cast<CWeaponAmmo*>(item_obj);
+    const u16 ammo_count  = ammo ? ammo->m_boxCurr : u16(0);
+    CEatableItem* eat     = itm->cast_eatable_item();
+    const u8 remaining_uses = eat ? eat->GetRemainingUses() : u8(0);
+
+    // Serialise CONTAINER_DELTA.
+    XrrWriter w;
+    w.w_u8(action);
+    w.w_u8(kind);
+    w.w_u32(host_id);
+    w.w_str(section);
+    w.w_f32(condition);
+    w.w_u16(ammo_count);
+    w.w_u8(remaining_uses);
+
+    if (mgr->is_host())
+        mgr->send_rpc_all(XrrMsgType::CONTAINER_DELTA, w.buf);
+    else
+        mgr->send_to_host_reliable(XrrMsgType::CONTAINER_DELTA, w.buf);
+}
+
+// ── Deferred UI refresh ─────────────────────────────────────────────────────
+// Spawned/released items go through the server pipeline asynchronously.
+// We wait for the engine to fully process alife_release/create events before
+// refreshing the UI. Time-based (ms) so it's framerate-independent.
+static constexpr u32 CONTAINER_REFRESH_DELAY_MS = 400;
+
+static u16 s_pending_refresh    = u16(-1);
+static u32 s_pending_deadline   = 0;
+
+void xrr_schedule_container_refresh(u16 box_id)
+{
+    s_pending_refresh  = box_id;
+    s_pending_deadline = Device.dwTimeGlobal + CONTAINER_REFRESH_DELAY_MS;
+}
+
+void xrr_tick_container_refresh()
+{
+    // Drain expired suppression entries
+    if (!s_suppressed_items.empty())
+    {
+        const u32 now = Device.dwTimeGlobal;
+        for (auto it = s_suppressed_items.begin(); it != s_suppressed_items.end(); )
+        {
+            if (now - it->second >= 2000)
+                it = s_suppressed_items.erase(it);
+            else
+                ++it;
+        }
+    }
+
+    if (s_pending_refresh == u16(-1)) return;
+    if (Device.dwTimeGlobal < s_pending_deadline) return;
+
+    u16 box_id = s_pending_refresh;
+    s_pending_refresh = u16(-1);
+
+    if (!g_pGameLevel) return;
+
+    luabind::functor<void> fn;
+    if (ai().script_engine().functor("xrr_net_client.on_container_ui_refresh", fn))
+        fn(box_id);
+}
+
+void xrr_force_destroy_object(u16 id)
+{
+    if (!g_pGameLevel) return;
+    CObject* obj = Level().Objects.net_Find(id);
+    if (!obj) return;
+
+    // If a server entity exists, the normal event pipeline works.
+    CSE_Abstract* se = (ai().get_alife())
+        ? ai().alife().objects().object(id, true)
+        : nullptr;
+
+    if (se)
+    {
+        CObject* parent = obj->H_Parent();
+        if (parent)
+        {
+            NET_Packet R;
+            R.w_begin(M_EVENT);
+            R.w_u32(Level().timeServer());
+            R.w_u16(GE_OWNERSHIP_REJECT);
+            R.w_u16(parent->ID());
+            R.w_u16(id);
+            Level().Send(R, net_flags(TRUE, TRUE));
+        }
+        NET_Packet P;
+        P.w_begin(M_EVENT);
+        P.w_u32(Level().timeServer());
+        P.w_u16(GE_DESTROY);
+        P.w_u16(id);
+        Level().Send(P, net_flags(TRUE, TRUE));
+        return;
+    }
+
+    // Orphan: game_object exists but has no server entity.
+    // The event pipeline can't process it — detach directly.
+    Msg("[xrRazom] force_destroy_object: orphan path id=%u", id);
+
+    CObject* parent = obj->H_Parent();
+    if (parent)
+    {
+        CInventoryOwner* inv_owner = smart_cast<CInventoryOwner*>(parent);
+        CGameObject*     game_obj  = smart_cast<CGameObject*>(obj);
+        CInventoryItem*  inv_item  = smart_cast<CInventoryItem*>(obj);
+
+        if (inv_owner && game_obj && inv_item
+            && inv_item->m_pInventory
+            && inv_item->CurrPlace() != eItemPlaceUndefined)
+        {
+            obj->SetTmpPreDestroy(TRUE);
+            inv_owner->inventory().DropItem(game_obj, true, true);
+        }
+        else
+        {
+            obj->H_SetParent(NULL, true);
+        }
+    }
+
+    obj->setDestroy(TRUE);
+}
+
+// ── Deferred item property queue ────────────────────────────────────────────
+// Spawned items go through the server pipeline asynchronously — the game_object
+// doesn't exist yet when alife().create() returns. This queue retries until the
+// object comes online, then applies condition/ammo/remaining_uses.
+
+struct PendingItemProps
+{
+    u16   item_id;
+    float condition;
+    u16   ammo_count;
+    u8    remaining_uses;
+    u32   deadline;
+};
+
+static xr_vector<PendingItemProps> s_pending_props;
+
+void xrr_defer_item_props(u16 item_id, float condition, u16 ammo_count, u8 remaining_uses)
+{
+    PendingItemProps p;
+    p.item_id        = item_id;
+    p.condition      = condition;
+    p.ammo_count     = ammo_count;
+    p.remaining_uses = remaining_uses;
+    p.deadline       = Device.dwTimeGlobal + 2000;
+    s_pending_props.push_back(p);
+}
+
+void xrr_tick_pending_item_props()
+{
+    if (s_pending_props.empty()) return;
+    const u32 now = Device.dwTimeGlobal;
+
+    for (int i = static_cast<int>(s_pending_props.size()) - 1; i >= 0; --i)
+    {
+        auto& p = s_pending_props[i];
+        CObject* obj = Level().Objects.net_Find(p.item_id);
+        if (!obj)
+        {
+            if (now > p.deadline)
+                s_pending_props.erase(s_pending_props.begin() + i);
+            continue;
+        }
+
+        CInventoryItem* itm = smart_cast<CInventoryItem*>(obj);
+        if (itm)
+            itm->SetCondition(p.condition);
+        if (p.ammo_count > 0)
+        {
+            CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(obj);
+            if (ammo) ammo->m_boxCurr = p.ammo_count;
+        }
+        if (p.remaining_uses > 0)
+        {
+            CEatableItem* eat = itm ? itm->cast_eatable_item() : nullptr;
+            if (eat) eat->SetRemainingUses(p.remaining_uses);
+        }
+
+        s_pending_props.erase(s_pending_props.begin() + i);
+    }
+}
+
+// Defined in alife_simulator_script.cpp — the same wrapper Lua's alife():create() calls.
+// Handles the online-parent case via Process_spawn instead of raw spawn_item.
+extern CSE_Abstract* CALifeSimulator__spawn_item2(
+    CALifeSimulator* self, LPCSTR section, const Fvector& position,
+    u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id,
+    ALife::_OBJECT_ID id_parent);
+
+// ── Container item release ──────────────────────────────────────────────────
+// Matches CALifeSimulator__release (the Lua alife():release() binding):
+//   online  → GE_DESTROY event through Level().Send() pipeline
+//   offline → alife()->release(se, true) direct call
+//   orphan  → xrr_force_destroy_object fallback
+
+static void container_release_item(u16 item_id)
+{
+    if (ai().get_alife())
+    {
+        CSE_Abstract* se = ai().alife().objects().object(item_id, true);
+        if (se)
+        {
+            CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
+            if (ao && ao->m_bOnline)
+            {
+                NET_Packet P;
+                P.w_begin(M_EVENT);
+                P.w_u32(Level().timeServer());
+                P.w_u16(GE_DESTROY);
+                P.w_u16(item_id);
+                Level().Send(P, net_flags(TRUE, TRUE));
+                return;
+            }
+            const_cast<CALifeSimulator*>(ai().get_alife())->release(se, true);
+            return;
+        }
+    }
+    xrr_force_destroy_object(item_id);
+}
+
+// ── Corpse reconciliation (C++ fast-path) ───────────────────────────────────
+// Called directly from handle_container_contents when kind==1.
+// Parses host items from the wire reader, builds peer inventory map from
+// CInventoryOwner::inventory(), reconciles by section, applies properties.
+
+void xrr_reconcile_corpse(u16 host_id, u16 item_count, XrrReader& rd, u32 money)
+{
+    // --- Parse host items from wire ---
+    struct HostItem
+    {
+        xr_string section;
+        float     condition;
+        u16       ammo_count;
+        u8        remaining_uses;
+    };
+
+    xr_vector<HostItem> host_items;
+    host_items.reserve(item_count);
+
+    for (u16 i = 0; i < item_count; ++i)
+    {
+        XrrStrView sec = rd.r_str();
+        float cnd      = rd.r_f32();
+        u16   ammo     = rd.r_u16();
+        u8    ruses    = rd.r_u8();
+        if (!rd.good()) break;
+        if (sec.len == 0 || (sec.len == 9 && memcmp(sec.ptr, "_invalid_", 9) == 0))
+            continue;
+
+        HostItem hi;
+        hi.section        = xr_string(sec.ptr, sec.len);
+        hi.condition      = cnd;
+        hi.ammo_count     = ammo;
+        hi.remaining_uses = ruses;
+        host_items.push_back(hi);
+    }
+
+    if (rd.good() && (rd.end - rd.p) >= 4)
+        money = rd.r_u32();
+
+    // --- Translate mirror ID ---
+    XrrNetManager* mgr = XrrNetManager::get();
+    u16 local_id = host_id;
+    if (mgr && !mgr->is_host())
+    {
+        u16 cid = mgr->mirrors().client_id_including_dead(host_id);
+        if (cid != u16(-1))
+            local_id = cid;
+    }
+
+    CObject* cont_obj = Level().Objects.net_Find(local_id);
+    if (!cont_obj)
+    {
+        Msg("![xrRazom] reconcile_corpse: not found id=%u (host=%u)", local_id, host_id);
+        return;
+    }
+
+    CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj);
+    if (!owner)
+    {
+        Msg("![xrRazom] reconcile_corpse: not CInventoryOwner id=%u", local_id);
+        return;
+    }
+
+    // --- Build peer inventory map ---
+    struct PeerItem { u16 id; float condition; u16 ammo_count; u8 remaining_uses; };
+    typedef xr_vector<PeerItem> PeerItemVec;
+    xr_map<xr_string, PeerItemVec> peer_map;
+
+    for (TIItemContainer::iterator it = owner->inventory().m_all.begin();
+         it != owner->inventory().m_all.end(); ++it)
+    {
+        PIItem item = *it;
+        if (!item) continue;
+        PeerItem pi;
+        pi.id             = item->object().ID();
+        pi.condition      = item->GetCondition();
+        CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&item->object());
+        pi.ammo_count     = ammo ? ammo->m_boxCurr : u16(0);
+        CEatableItem* eat = item->cast_eatable_item();
+        pi.remaining_uses = eat ? eat->GetRemainingUses() : u8(0);
+        peer_map[item->object().cNameSect().c_str()].push_back(pi);
+    }
+
+    // --- Build host map (section → pointers into host_items) ---
+    xr_map<xr_string, xr_vector<HostItem*>> host_map;
+    for (size_t i = 0; i < host_items.size(); ++i)
+        host_map[host_items[i].section].push_back(&host_items[i]);
+
+    // --- Reconcile ---
+    CGameObject* go = smart_cast<CGameObject*>(cont_obj);
+    Fvector pos  = cont_obj->Position();
+    u32     lvid = go ? go->ai_location().level_vertex_id() : 0;
+    u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
+
+    u32 kept = 0, updated = 0, spawned = 0, released = 0;
+
+    for (xr_map<xr_string, xr_vector<HostItem*>>::iterator hm_it = host_map.begin();
+         hm_it != host_map.end(); ++hm_it)
+    {
+        const xr_string& section = hm_it->first;
+        xr_vector<HostItem*>& host_entries = hm_it->second;
+
+        xr_map<xr_string, PeerItemVec>::iterator peer_it = peer_map.find(section);
+        PeerItemVec* peer_items = (peer_it != peer_map.end()) ? &peer_it->second : nullptr;
+        u32 peer_count = peer_items ? static_cast<u32>(peer_items->size()) : 0;
+        u32 keep_count = std::min(static_cast<u32>(host_entries.size()), peer_count);
+
+        for (u32 i = 0; i < keep_count; ++i)
+        {
+            ++kept;
+            PeerItem& pe  = (*peer_items)[i];
+            HostItem* he  = host_entries[i];
+
+            CObject* obj = Level().Objects.net_Find(pe.id);
+            if (!obj) continue;
+
+            CInventoryItem* itm = smart_cast<CInventoryItem*>(obj);
+            if (itm && pe.condition != he->condition)
+            {
+                itm->SetCondition(he->condition);
+                ++updated;
+            }
+            if (he->ammo_count > 0 && pe.ammo_count != he->ammo_count)
+            {
+                CWeaponAmmo* a = smart_cast<CWeaponAmmo*>(obj);
+                if (a) { a->m_boxCurr = he->ammo_count; ++updated; }
+            }
+            if (he->remaining_uses > 0 && pe.remaining_uses != he->remaining_uses)
+            {
+                CEatableItem* eat = itm ? itm->cast_eatable_item() : nullptr;
+                if (eat) { eat->SetRemainingUses(he->remaining_uses); ++updated; }
+            }
+        }
+
+        for (u32 i = keep_count; i < static_cast<u32>(host_entries.size()); ++i)
+        {
+            HostItem* he = host_entries[i];
+            CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+            CSE_Abstract* se = alife
+                ? CALifeSimulator__spawn_item2(alife, he->section.c_str(), pos, lvid, gvid, local_id)
+                : nullptr;
+            if (se)
+            {
+                ++spawned;
+                xrr_defer_item_props(se->ID, he->condition, he->ammo_count, he->remaining_uses);
+            }
+        }
+
+        if (peer_items)
+        {
+            for (u32 i = keep_count; i < peer_count; ++i)
+            {
+                container_release_item((*peer_items)[i].id);
+                ++released;
+            }
+        }
+
+        if (peer_it != peer_map.end())
+            peer_map.erase(peer_it);
+    }
+
+    for (xr_map<xr_string, PeerItemVec>::iterator rm_it = peer_map.begin();
+         rm_it != peer_map.end(); ++rm_it)
+    {
+        for (size_t i = 0; i < rm_it->second.size(); ++i)
+        {
+            container_release_item(rm_it->second[i].id);
+            ++released;
+        }
+    }
+
+    // --- Money sync ---
+    u32 cur_money = owner->get_money();
+    if (cur_money != money)
+        owner->set_money(money, false);
+
+    // --- Set death_dropped flag via Lua ---
+    if (go)
+    {
+        luabind::functor<void> fn;
+        if (ai().script_engine().functor("se_save_var", fn))
+            fn(local_id, go->cName().c_str(), "death_dropped", true);
+    }
+
+    // --- Schedule UI refresh ---
+    xrr_schedule_container_refresh(local_id);
+
+    Msg("[xrRazom] reconcile_corpse: kept=%u updated=%u spawned=%u released=%u money=%u",
+        kept, updated, spawned, released, money);
+}

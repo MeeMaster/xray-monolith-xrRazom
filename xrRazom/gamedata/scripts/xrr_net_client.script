@@ -498,7 +498,6 @@ function on_mirrored_npc_death(victim, killer)
     if host_id == 0 then return end
     -- Player dummy death is driven by PLAYER_DIED, not peer NPC kill.
     if SteamGameManager():IsPlayerDummy(host_id) then return end
-    SteamGameManager():UnregisterMirror(host_id)
     SteamGameManager():SendPeerNpcKilled(host_id)
     log("[xrRazom][Client] PeerNpcKilled: client=" .. tostring(client_id)
         .. " → host=" .. tostring(host_id))
@@ -584,6 +583,225 @@ function OnNpcInventory(host_id, client_id, items_data)
     apply_mirror_inventory(obj, items_data)
 end
 
+-- ── Container sync ──────────────────────────────────────────────────────────
+
+-- Returns the Anomaly Lua UI instance if it's currently showing the given box.
+local function get_active_box_ui(box_id)
+    local gui = ui_inventory and ui_inventory.GUI
+    if not gui or not gui.IsShown or not gui:IsShown() then return nil end
+    if gui.mode ~= "loot" then return nil end
+    local partner = gui.GetPartner and gui:GetPartner()
+    if not partner or partner:id() ~= box_id then return nil end
+    return gui
+end
+
+-- Helper: alife():create() that bypasses xrRazom's peer-side interception
+local function container_create(section, pos, lvid, gvid, parent_id)
+    local create_fn = IIsClient() and _G.xrr_alife_create_orig or alife().create
+    if not create_fn then return nil end
+    local ok, se = pcall(create_fn, alife(), section, pos, lvid, gvid, parent_id)
+    if ok and se then return se end
+    return nil
+end
+
+-- Helper: release an item by id, swallowing errors.
+-- Falls back to GE_OWNERSHIP_REJECT + GE_DESTROY for orphaned game_objects.
+local function container_release(item_id)
+    local se = alife_object(item_id)
+    if se then
+        local ok = pcall(function() alife():release(se) end)
+        if not ok then
+            xrr_force_destroy_object(item_id)
+        end
+        return true
+    end
+    xrr_force_destroy_object(item_id)
+    return true
+end
+
+-- CONTAINER_CONTENTS: peer receives full container item list from host.
+-- kind==1 (corpse) is handled entirely in C++ (xrr_reconcile_corpse).
+-- This Lua handler only processes kind==0 (inventory box — full replace).
+function OnContainerContents(container_id, kind, items)
+    if kind == 1 then return end
+
+    local local_id = container_id
+
+    local container = level.object_by_id(local_id)
+    if not container then
+        log("![xrRazom] OnContainerContents: container not found id=" .. tostring(local_id))
+        return
+    end
+
+    -- kind == 0: inventory box — full replace
+    local gui = get_active_box_ui(local_id)
+    if gui then gui.CC["npc_bag"]:Reset() end
+
+    local to_release = {}
+    container:iterate_inventory_box(function(_, item)
+        to_release[#to_release + 1] = item:id()
+    end, container)
+
+    for _, item_id in ipairs(to_release) do
+        container_release(item_id)
+    end
+
+    local pos  = container:position()
+    local lvid = container:level_vertex_id()
+    local gvid = container:game_vertex_id()
+
+    local spawned = 0
+    for _, entry in ipairs(items) do
+        local se = container_create(entry.section, pos, lvid, gvid, local_id)
+        if se then
+            spawned = spawned + 1
+            local acnt = entry.ammo_count or 0
+            local ruses = entry.remaining_uses or 0
+            local sid = se.id
+            local cond = entry.condition
+            local retries = 0
+            CreateTimeEvent(0, "xrr_cnt_cnd_" .. tostring(sid), 0.1, function()
+                local obj = level.object_by_id(sid)
+                if not obj then
+                    retries = retries + 1
+                    return retries > 10
+                end
+                if obj.set_condition then obj:set_condition(cond) end
+                if acnt > 0 and obj.ammo_set_count then obj:ammo_set_count(acnt) end
+                if ruses > 0 and obj.set_remaining_uses then obj:set_remaining_uses(ruses) end
+                return true
+            end)
+        end
+    end
+end
+
+-- CONTAINER_DELTA: item taken/put from a container (box or corpse).
+-- action: 0 = TAKE (removed), 1 = PUT (added)
+-- kind: 0 = inventory box, 1 = corpse
+-- container_host_id: host-side alife ID
+function OnContainerDelta(action, kind, container_host_id, section, condition, ammo_count, remaining_uses)
+
+    local local_id = container_host_id
+
+    -- For corpses on peer, translate mirror host_id → client_id
+    if kind == 1 and IIsClient() then
+        local mgr = SteamGameManager()
+        if mgr then
+            local cid = mgr:MirrorClientIdDead(container_host_id)
+            if cid and cid ~= 65535 then
+                local_id = cid
+            end
+        end
+    end
+
+    local container = level.object_by_id(local_id)
+    if not container then
+        log("[xrRazom] OnContainerDelta: container not found local_id=" .. tostring(local_id))
+        return
+    end
+
+    if action == 0 then -- TAKE
+        local found_id = nil
+
+        if kind == 0 then
+            -- Box: use iterate_inventory_box
+            container:iterate_inventory_box(function(_, item)
+                if not found_id and item:section() == section then
+                    if math.abs(item:condition() - condition) < 0.02 then
+                        found_id = item:id()
+                    end
+                end
+            end, container)
+        else
+            -- Corpse: use iterate_inventory
+            container:iterate_inventory(function(_, item)
+                if not found_id and item:section() == section then
+                    if math.abs(item:condition() - condition) < 0.02 then
+                        found_id = item:id()
+                    end
+                end
+            end, container)
+        end
+
+        if found_id then
+            local gui = get_active_box_ui(local_id)
+            if gui then gui.CC["npc_bag"]:RemoveItem_byID(found_id) end
+            container_release(found_id)
+        end
+
+    elseif action == 1 then -- PUT
+        local pos  = container:position()
+        local lvid = container:level_vertex_id()
+        local gvid = container:game_vertex_id()
+
+        local se = container_create(section, pos, lvid, gvid, local_id)
+        if se then
+            local sid = se.id
+            local cond = condition
+            local acnt = ammo_count or 0
+            local ruses = remaining_uses or 0
+            local retries = 0
+            CreateTimeEvent(0, "xrr_cnt_put_" .. tostring(sid), 0.1, function()
+                local obj = level.object_by_id(sid)
+                if not obj then
+                    retries = retries + 1
+                    return retries > 10
+                end
+                if obj.set_condition then obj:set_condition(cond) end
+                if acnt > 0 and obj.ammo_set_count then obj:ammo_set_count(acnt) end
+                if ruses > 0 and obj.set_remaining_uses then obj:set_remaining_uses(ruses) end
+                return true
+            end)
+        end
+    end
+
+end
+
+-- Called from C++ xrr_tick_container_refresh after a 5-frame delay.
+-- Triggers Anomaly's Lua UI incremental refresh (add new / remove gone cells)
+-- instead of the engine's CUIActorMenu which Anomaly doesn't use.
+function on_container_ui_refresh(box_id)
+    local gui = get_active_box_ui(box_id)
+    if not gui then return end
+    gui:LMode_RefreshInventories()
+end
+
+-- Host-side: generate corpse loot immediately on NPC death so inventory
+-- is populated before any peer sends CONTAINER_REQUEST.
+-- Registered as npc_on_death_callback in xrr_callbacks (host path only).
+function xrr_on_host_npc_death(victim, killer)
+    if not IIsHosted() then return end
+    if not victim then return end
+    if death_manager and death_manager.create_release_item then
+        death_manager.create_release_item(victim)
+    end
+    if item_money and item_money.actor_on_loot_money then
+        item_money.actor_on_loot_money(victim)
+    end
+    -- Proactive push: broadcast corpse inventory to all peers after
+    -- ItemProcessor finishes applying conditions/uses/ammo. The processor
+    -- runs per-frame via actor_on_update, so 0.2s gives it several cycles.
+    local mgr = SteamGameManager()
+    if mgr then
+        local npc_id = victim:id()
+        CreateTimeEvent(0, "xrr_corpse_push_" .. tostring(npc_id), 0.2, function()
+            local m = SteamGameManager()
+            if m then m:BroadcastContainerContents(npc_id, 1) end
+            return true
+        end)
+    end
+end
+
+-- Fallback for pre-existing corpses from save loads where the death callback
+-- didn't fire. Called from C++ handle_container_request when kind==1.
+function xrr_ensure_corpse_loot(npc_id)
+    local npc = level.object_by_id(npc_id)
+    if not npc then return end
+    if death_manager and death_manager.create_release_item then
+        death_manager.create_release_item(npc)
+    end
+end
+
 -- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
 -- OnPlayerConnected is intentionally NOT exported here: xrr_net_server exports it and
 -- is loaded after this file (alphabetically later), so the server version wins in _G.
@@ -615,3 +833,8 @@ _G.OnAlifeEntityOnline       = OnAlifeEntityOnline
 _G.OnEntityReleased          = OnEntityReleased
 _G.OnNpcInventory            = OnNpcInventory
 _G.xrr_on_mirrored_npc_death = on_mirrored_npc_death
+_G.OnContainerContents       = OnContainerContents
+_G.OnContainerDelta          = OnContainerDelta
+_G.on_container_ui_refresh   = on_container_ui_refresh
+_G.xrr_ensure_corpse_loot    = xrr_ensure_corpse_loot
+_G.xrr_on_host_npc_death     = xrr_on_host_npc_death

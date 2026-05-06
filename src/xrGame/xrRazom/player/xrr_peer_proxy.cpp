@@ -133,7 +133,7 @@ static void derive_monster_initial_flags(CBaseMonster* m, u8& flags)
     }
 }
 
-void serialize_inventory_to_string(CInventoryOwner* owner, xr_string& out)
+void serialize_inventory_to_string(CInventoryOwner* owner, xr_string& out, bool filter)
 {
     out.clear();
     if (!owner) return;
@@ -141,7 +141,7 @@ void serialize_inventory_to_string(CInventoryOwner* owner, xr_string& out)
     {
         if (!item) continue;
         pcstr sec = item->object().cNameSect().c_str();
-        if (!is_synced_inventory_item(sec)) continue;
+        if (filter && !is_synced_inventory_item(sec)) continue;
         append_inventory_entry(out, sec, item->GetCondition());
     }
 }
@@ -300,7 +300,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
         if (is_player_dummy(host_id)) continue;
 
         xr_string items;
-        serialize_inventory_to_string(static_cast<CInventoryOwner*>(st), items);
+        serialize_inventory_to_string(static_cast<CInventoryOwner*>(st), items, false);
         if (items.empty()) continue;
 
         // client_id is unknown to the host (peer assigns it on receive); send 0

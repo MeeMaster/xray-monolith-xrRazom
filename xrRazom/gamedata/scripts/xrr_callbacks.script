@@ -180,6 +180,8 @@ function on_game_start()
     if IIsClient() then
         xrr_patch_client.apply()
         RegisterScriptCallback("npc_on_death_callback", xrr_on_mirrored_npc_death)
+    else
+        RegisterScriptCallback("npc_on_death_callback", xrr_on_host_npc_death)
     end
 
     -- [HOOK 1b-anomaly] Anomaly zone layer + dynamic anomaly sync (host → peer).

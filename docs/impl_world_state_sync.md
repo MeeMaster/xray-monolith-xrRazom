@@ -194,3 +194,105 @@ Updated `xrr_patch_client.script` alife whitelist to route through `xrr_alife_cr
 - **Zone layers = 0 on Jupiter Underground**: host collected 0 multi-layer zones, suggesting all zones on that level are single-layer. The zone layer sync mechanism is correct but has nothing to sync there.
 - **Dynamic anomaly shapes**: peer-spawned anomalies get a hardcoded radius=3 sphere shape via `utils_stpk`. This matches `bind_anomaly_field`'s approach but may not be perfect for all anomaly types.
 - **Post-emission 3s delay**: assumes `dyn_anomalies_suffle` completes within 3 seconds. If shuffle takes longer (very unlikely), the broadcast would capture pre-shuffle state.
+
+---
+
+## 12. Container Sync (Inventory Boxes + Corpses)
+
+**Status: Shipped (2026-05-06)**
+
+### What was built
+
+New files:
+
+- `src/xrGame/xrRazom/sync/xrr_container_sync.h` — declarations
+- `src/xrGame/xrRazom/sync/xrr_container_sync.cpp` — suppression, delta broadcast, deferred UI refresh, deferred item properties, force-destroy, corpse reconciliation
+
+Three new message types: `CONTAINER_REQUEST (0x35)`, `CONTAINER_CONTENTS (0x36)`, `CONTAINER_DELTA (0x37)`.
+
+**Container transfer suppression:**
+
+- `xrr_suppress_if_container` / `xrr_is_container_transfer` — called from `move_item_from_to` (UIActorMenuDeadBodySearch) and `TransferItem` (script_game_object_inventory_owner). Prevents container-internal moves from broadcasting `PLAYER_ITEM_DROP` / `PLAYER_ITEM_PICKUP` messages.
+- Time-based (2s window) rather than consume-on-first-check — handles the case where `item_money` auto-destroys ruble items after pickup, firing a second `OnItemDrop` that must also be suppressed.
+- Expired entries drained in `xrr_tick_container_refresh()`.
+
+**Full contents sync (request → response):**
+
+- Peer opens a container (box or corpse) → `UIGameSP::StartCarBody` calls `request_container_contents(id, kind)`.
+- Host receives `CONTAINER_REQUEST` → ensures corpse loot is generated (calls Lua `xrr_ensure_corpse_loot` for kind==1) → serializes inventory → sends `CONTAINER_CONTENTS`.
+- Wire format per item: `{str section, f32 condition, u16 ammo_count, u8 remaining_uses}`. Kind==1 appends trailing `u32 money`.
+- **Kind==0 (inv_box)**: peer-side handled in Lua `OnContainerContents` — full replace (release all existing items, spawn new ones with deferred property set via `CreateTimeEvent`).
+- **Kind==1 (corpse)**: peer-side handled entirely in C++ `xrr_reconcile_corpse` — reconciles by section (keep/update/spawn/release), syncs money, sets `death_dropped` flag via `se_save_var`, schedules UI refresh.
+
+**Delta sync (real-time item moves):**
+
+- `xrr_notify_container_move` — called from `move_item_from_to` AFTER engine events. Classifies sides (box/corpse/actor), resolves host-side container ID (mirror translation for corpses on peer), serializes `CONTAINER_DELTA`.
+- Peer→host or host→all-peers routing. Host re-broadcasts to other peers in `handle_container_delta`.
+- Lua `OnContainerDelta` handles both box and corpse deltas: finds matching item by section+condition, releases (TAKE) or spawns (PUT).
+
+**Corpse reconciliation (C++):**
+
+- `xrr_reconcile_corpse(host_id, item_count, rd, money)` — parses host items directly from XrrReader, builds peer inventory map from `CInventoryOwner::inventory().m_all`, reconciles by section:
+  - **Keep**: existing peer items matching host section — update condition/ammo/remaining_uses if changed.
+  - **Spawn**: host items with no peer match — `CALifeSimulator__spawn_item2` with deferred property set.
+  - **Release**: peer items not on host — `container_release_item` (GE_DESTROY for online, `alife()->release` for offline, `xrr_force_destroy_object` for orphans).
+- Money synced via `CInventoryOwner::set_money`.
+- `death_dropped` flag set via luabind functor calling `se_save_var` — prevents `xr_motivator` from re-running `death_manager` + `item_money` when peer opens the corpse.
+
+**Deferred item property queue:**
+
+- `xrr_defer_item_props` / `xrr_tick_pending_item_props` — replaces Lua `CreateTimeEvent` timers for C++ reconciliation path. Newly spawned items don't have game_objects immediately; the queue retries each tick until the object comes online (2s timeout), then applies condition/ammo/remaining_uses.
+
+**Dead mirror table:**
+
+- `MirrorRegistry::move_to_dead(host_id)` — preserves host→client ID mapping after NPC death in `m_dead_host_to_client`.
+- `client_id_including_dead` / `host_id_including_dead` — lookup across both live and dead tables.
+- Used by corpse container sync (ID translation), `ENTITY_RELEASED` (cleanup), `CONTAINER_DELTA` (corpse moves on peer).
+
+**Join-time sync:**
+
+- `XrrJoinSync::containers()` — iterates online `CInventoryBox` objects with items, serializes as kind==0 `CONTAINER_CONTENTS` per box.
+- Added to `sync_join_all()` in `xrr_player_manager.cpp`.
+- Corpse inventory is pushed proactively by `xrr_on_host_npc_death` (death callback) via `BroadcastContainerContents(npc_id, 1)` after a 0.2s delay (lets ItemProcessor finish applying conditions).
+
+**C++ changes:**
+
+| File | Change |
+|------|--------|
+| `xrr_container_sync.h/cpp` | New: suppression, delta, UI refresh, deferred props, reconciliation |
+| `xrr_net_rpc.h` | 3 new `XrrMsgType` entries (0x35–0x37) |
+| `xrr_net_rpc.cpp` | `handle_container_request/contents/delta` handlers |
+| `xrr_net_manager.h` | Container sync API: request/send/broadcast/mark/is_synced, `m_synced_containers` |
+| `xrr_net_manager.cpp` | Tick calls for container refresh + pending item props; session-end clears synced set |
+| `xrr_net_manager_send.cpp` | `request_container_contents`, `send_container_contents`, `broadcast_container_contents` |
+| `xrr_net_script.cpp` | Lua bindings: `MirrorClientIdDead`, `MirrorHostIdDead`, `BroadcastContainerContents`, `xrr_force_destroy_object` |
+| `xrr_mirror_registry.h/cpp` | Dead mirror table: `move_to_dead()`, `*_including_dead()` lookups |
+| `xrr_mirror_spawn.cpp` | `move_to_dead` instead of `remove` for dead-on-arrival mirror entries |
+| `xrr_rpc_alife.cpp` | `NPC_DIED` uses `move_to_dead`; `ENTITY_RELEASED` uses `client_id_including_dead` |
+| `xrr_join_sync.h/cpp` | `containers()` function for join-time box sync |
+| `xrr_player_manager.cpp` | `containers()` added to `sync_join_all` |
+| `UIGameSP.cpp` | `request_container_contents` hooks in both `StartCarBody` overloads |
+| `UIActorMenuDeadBodySearch.cpp` | `xrr_suppress_if_container` + `xrr_notify_container_move` in `move_item_from_to` |
+| `UIActorMenu.h` | `RefreshContainerUI` declaration |
+| `script_game_object_inventory_owner.cpp` | Suppress/notify in `TransferItem` |
+| `xrr_peer_proxy.cpp` | `serialize_inventory_to_string` gets `filter` bool param |
+
+**Lua changes:**
+
+| File | Change |
+|------|--------|
+| `xrr_net_client.script` | Container sync Lua handlers and helpers |
+| `xrr_callbacks.script` | `RegisterScriptCallback` for `xrr_on_host_npc_death` on host |
+
+### Bugs found and fixed
+
+| Bug | Root cause | Fix |
+|-----|-----------|-----|
+| Extra PDA + 11 grenades on peer corpse | Online entities need GE_DESTROY, not `release(se, true)` | Send GE_DESTROY event for online entities |
+| Ruble spawning on host ground | One-shot suppression consumed before auto-destroy callback | Time-based 2s suppression window |
+
+### Known limitations
+
+- **Backpack stash entities** (`inv_box_*` from player-placed stashes) only exist on host. Peer gets PDA map spot via `STASH_ADD` but no entity to interact with. Fix requires broadcasting entity creation + join-time sync. Not yet implemented.
+- **Concurrent multi-peer access**: if two peers open the same corpse simultaneously, both request `CONTAINER_CONTENTS` and both reconcile independently. The reconciliation is idempotent (same host state → same result), but interleaved `CONTAINER_DELTA` during reconciliation could cause brief visual glitches. Acceptable for 2-player sessions.
+- **Container sync cache**: `m_synced_containers` prevents re-requesting the same container within a session. If host modifies a box's contents without the peer having it open (no delta sent), the peer's cached state becomes stale. The cache is cleared on session end.
