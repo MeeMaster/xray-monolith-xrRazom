@@ -322,7 +322,7 @@ private:
         u32       deadline_ms{ 0 };
     };
     xr_vector<PendingInventory> m_pending_inventories;
-    void                        drain_pending_inventories(lua_State* L);
+    void                        drain_pending_inventories();
 public:
     // Called from xrr_rpc_alife.cpp on ALIFE_NPC_INVENTORY receive.
     void                        queue_npc_inventory(u32 host_id, pcstr items_data);

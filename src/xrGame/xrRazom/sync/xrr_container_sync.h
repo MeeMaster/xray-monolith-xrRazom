@@ -31,5 +31,17 @@ void xrr_defer_item_props(u16 item_id, float condition, u16 ammo_count, u8 remai
 // inventory, syncs money, sets death_dropped flag.
 void xrr_reconcile_corpse(u16 host_id, u16 item_count, XrrReader& rd, u32 money);
 
+// Inventory-box reconciliation — called from handle_container_contents when kind==0.
+// Same algorithm as corpse but iterates CInventoryBox::m_items instead of
+// CInventoryOwner::inventory(), and has no money sync / death_dropped flag.
+void xrr_reconcile_box(u16 host_id, u16 item_count, XrrReader& rd);
+
+// Single-item container delta — called from handle_container_delta.
+// action: 0=TAKE (find + release matching item), 1=PUT (spawn item in container).
+// kind: 0=inventory box, 1=corpse.
+void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
+                               const char* section, u16 sec_len,
+                               float condition, u16 ammo_count, u8 remaining_uses);
+
 // Force-destroy a game_object via GE_DESTROY when its alife entity is gone.
 void xrr_force_destroy_object(u16 id);

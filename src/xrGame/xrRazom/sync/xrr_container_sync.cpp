@@ -562,3 +562,265 @@ void xrr_reconcile_corpse(u16 host_id, u16 item_count, XrrReader& rd, u32 money)
     Msg("[xrRazom] reconcile_corpse: kept=%u updated=%u spawned=%u released=%u money=%u",
         kept, updated, spawned, released, money);
 }
+
+// ── Inventory-box reconciliation (C++ fast-path) ────────────────────────────
+// Mirrors xrr_reconcile_corpse but iterates CInventoryBox::m_items.
+// No money sync, no death_dropped flag.
+
+void xrr_reconcile_box(u16 host_id, u16 item_count, XrrReader& rd)
+{
+    // --- Parse host items from wire ---
+    struct HostItem
+    {
+        xr_string section;
+        float     condition;
+        u16       ammo_count;
+        u8        remaining_uses;
+    };
+
+    xr_vector<HostItem> host_items;
+    host_items.reserve(item_count);
+
+    for (u16 i = 0; i < item_count; ++i)
+    {
+        XrrStrView sec = rd.r_str();
+        float cnd      = rd.r_f32();
+        u16   ammo     = rd.r_u16();
+        u8    ruses    = rd.r_u8();
+        if (!rd.good()) break;
+        if (sec.len == 0 || (sec.len == 9 && memcmp(sec.ptr, "_invalid_", 9) == 0))
+            continue;
+
+        HostItem hi;
+        hi.section        = xr_string(sec.ptr, sec.len);
+        hi.condition      = cnd;
+        hi.ammo_count     = ammo;
+        hi.remaining_uses = ruses;
+        host_items.push_back(hi);
+    }
+
+    // --- Translate host ID → local ID (peer stash map) ---
+    XrrNetManager* mgr = XrrNetManager::get();
+    u16 local_id = host_id;
+    if (mgr && !mgr->is_host())
+    {
+        u16 sid = XrrPdaSync::stash_local_id(host_id);
+        if (sid != u16(-1))
+            local_id = sid;
+    }
+
+    CObject* cont_obj = Level().Objects.net_Find(local_id);
+    if (!cont_obj)
+    {
+        Msg("![xrRazom] reconcile_box: not found id=%u (host=%u)", local_id, host_id);
+        return;
+    }
+
+    CInventoryBox* box = smart_cast<CInventoryBox*>(cont_obj);
+    if (!box)
+    {
+        Msg("![xrRazom] reconcile_box: not CInventoryBox id=%u", local_id);
+        return;
+    }
+
+    // --- Build peer inventory map from box->m_items ---
+    struct PeerItem { u16 id; float condition; u16 ammo_count; u8 remaining_uses; };
+    typedef xr_vector<PeerItem> PeerItemVec;
+    xr_map<xr_string, PeerItemVec> peer_map;
+
+    for (xr_vector<u16>::iterator it = box->m_items.begin(); it != box->m_items.end(); ++it)
+    {
+        CObject* item_obj = Level().Objects.net_Find(*it);
+        if (!item_obj) continue;
+        CInventoryItem* itm = smart_cast<CInventoryItem*>(item_obj);
+        if (!itm) continue;
+
+        PeerItem pi;
+        pi.id             = *it;
+        pi.condition      = itm->GetCondition();
+        CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(item_obj);
+        pi.ammo_count     = ammo ? ammo->m_boxCurr : u16(0);
+        CEatableItem* eat = itm->cast_eatable_item();
+        pi.remaining_uses = eat ? eat->GetRemainingUses() : u8(0);
+        peer_map[itm->object().cNameSect().c_str()].push_back(pi);
+    }
+
+    // --- Build host map (section → pointers into host_items) ---
+    xr_map<xr_string, xr_vector<HostItem*>> host_map;
+    for (size_t i = 0; i < host_items.size(); ++i)
+        host_map[host_items[i].section].push_back(&host_items[i]);
+
+    // --- Reconcile ---
+    CGameObject* go = smart_cast<CGameObject*>(cont_obj);
+    Fvector pos  = cont_obj->Position();
+    u32     lvid = go ? go->ai_location().level_vertex_id() : 0;
+    u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
+
+    u32 kept = 0, updated = 0, spawned = 0, released = 0;
+
+    for (xr_map<xr_string, xr_vector<HostItem*>>::iterator hm_it = host_map.begin();
+         hm_it != host_map.end(); ++hm_it)
+    {
+        const xr_string& section = hm_it->first;
+        xr_vector<HostItem*>& host_entries = hm_it->second;
+
+        xr_map<xr_string, PeerItemVec>::iterator peer_it = peer_map.find(section);
+        PeerItemVec* peer_items = (peer_it != peer_map.end()) ? &peer_it->second : nullptr;
+        u32 peer_count = peer_items ? static_cast<u32>(peer_items->size()) : 0;
+        u32 keep_count = std::min(static_cast<u32>(host_entries.size()), peer_count);
+
+        for (u32 i = 0; i < keep_count; ++i)
+        {
+            ++kept;
+            PeerItem& pe  = (*peer_items)[i];
+            HostItem* he  = host_entries[i];
+
+            CObject* obj = Level().Objects.net_Find(pe.id);
+            if (!obj) continue;
+
+            CInventoryItem* itm = smart_cast<CInventoryItem*>(obj);
+            if (itm && pe.condition != he->condition)
+            {
+                itm->SetCondition(he->condition);
+                ++updated;
+            }
+            if (he->ammo_count > 0 && pe.ammo_count != he->ammo_count)
+            {
+                CWeaponAmmo* a = smart_cast<CWeaponAmmo*>(obj);
+                if (a) { a->m_boxCurr = he->ammo_count; ++updated; }
+            }
+            if (he->remaining_uses > 0 && pe.remaining_uses != he->remaining_uses)
+            {
+                CEatableItem* eat = itm ? itm->cast_eatable_item() : nullptr;
+                if (eat) { eat->SetRemainingUses(he->remaining_uses); ++updated; }
+            }
+        }
+
+        for (u32 i = keep_count; i < static_cast<u32>(host_entries.size()); ++i)
+        {
+            HostItem* he = host_entries[i];
+            CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+            CSE_Abstract* se = alife
+                ? CALifeSimulator__spawn_item2(alife, he->section.c_str(), pos, lvid, gvid, local_id)
+                : nullptr;
+            if (se)
+            {
+                ++spawned;
+                xrr_defer_item_props(se->ID, he->condition, he->ammo_count, he->remaining_uses);
+            }
+        }
+
+        if (peer_items)
+        {
+            for (u32 i = keep_count; i < peer_count; ++i)
+            {
+                container_release_item((*peer_items)[i].id);
+                ++released;
+            }
+        }
+
+        if (peer_it != peer_map.end())
+            peer_map.erase(peer_it);
+    }
+
+    for (xr_map<xr_string, PeerItemVec>::iterator rm_it = peer_map.begin();
+         rm_it != peer_map.end(); ++rm_it)
+    {
+        for (size_t i = 0; i < rm_it->second.size(); ++i)
+        {
+            container_release_item(rm_it->second[i].id);
+            ++released;
+        }
+    }
+
+    // --- Schedule UI refresh ---
+    xrr_schedule_container_refresh(local_id);
+
+    Msg("[xrRazom] reconcile_box: kept=%u updated=%u spawned=%u released=%u",
+        kept, updated, spawned, released);
+}
+
+// ── Single-item container delta (C++ fast-path) ────────────────────────────
+// TAKE: find first item matching section + condition, release it.
+// PUT:  spawn item in container, defer property application.
+
+void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
+                               const char* section, u16 sec_len,
+                               float condition, u16 ammo_count, u8 remaining_uses)
+{
+    CObject* cont_obj = Level().Objects.net_Find(local_cont_id);
+    if (!cont_obj)
+    {
+        Msg("[xrRazom] apply_container_delta: container not found id=%u", local_cont_id);
+        return;
+    }
+
+    xr_string sec_str(section, sec_len);
+
+    if (action == 0) // TAKE
+    {
+        u16 found_id = u16(-1);
+
+        if (kind == 0) // inventory box
+        {
+            CInventoryBox* box = smart_cast<CInventoryBox*>(cont_obj);
+            if (!box) return;
+
+            for (xr_vector<u16>::iterator it = box->m_items.begin();
+                 it != box->m_items.end(); ++it)
+            {
+                CObject* item_obj = Level().Objects.net_Find(*it);
+                if (!item_obj) continue;
+                CInventoryItem* itm = smart_cast<CInventoryItem*>(item_obj);
+                if (!itm) continue;
+                if (xr_strcmp(itm->object().cNameSect().c_str(), sec_str.c_str()) != 0)
+                    continue;
+                float diff = itm->GetCondition() - condition;
+                if (diff < 0) diff = -diff;
+                if (diff < 0.02f)
+                {
+                    found_id = *it;
+                    break;
+                }
+            }
+        }
+        else // corpse
+        {
+            CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj);
+            if (!owner) return;
+
+            for (TIItemContainer::iterator it = owner->inventory().m_all.begin();
+                 it != owner->inventory().m_all.end(); ++it)
+            {
+                PIItem item = *it;
+                if (!item) continue;
+                if (xr_strcmp(item->object().cNameSect().c_str(), sec_str.c_str()) != 0)
+                    continue;
+                float diff = item->GetCondition() - condition;
+                if (diff < 0) diff = -diff;
+                if (diff < 0.02f)
+                {
+                    found_id = item->object().ID();
+                    break;
+                }
+            }
+        }
+
+        if (found_id != u16(-1))
+            container_release_item(found_id);
+    }
+    else if (action == 1) // PUT
+    {
+        CGameObject* go = smart_cast<CGameObject*>(cont_obj);
+        Fvector pos  = cont_obj->Position();
+        u32     lvid = go ? go->ai_location().level_vertex_id() : 0;
+        u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
+
+        CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+        CSE_Abstract* se = alife
+            ? CALifeSimulator__spawn_item2(alife, sec_str.c_str(), pos, lvid, gvid, local_cont_id)
+            : nullptr;
+        if (se)
+            xrr_defer_item_props(se->ID, condition, ammo_count, remaining_uses);
+    }
+}

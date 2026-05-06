@@ -297,7 +297,7 @@ void XrrNetManager::update(lua_State* L)
     m_mirrors.drain_pending_slot_activations();  // retry deferred slot activations for mirror weapons
     m_mirrors.drain_pending_torch_switches();    // retry deferred CTorch::Switch once the alife item is online
     m_mirrors.drain_pending_grenades();          // peer grenade spawn + physics activation
-    drain_pending_inventories(L);      // peer inventory apply once mirror is online
+    drain_pending_inventories();       // peer inventory apply once mirror is online
     xrr_player_sync_poll_equipped(this);  // detect outfit / weapon / slot / addon-state changes
     xrr_tick_gravi_waves();               // advance in-flight gravi wave particle projectiles
     xrr_tick_container_refresh();         // deferred box UI refresh after spawn/release events

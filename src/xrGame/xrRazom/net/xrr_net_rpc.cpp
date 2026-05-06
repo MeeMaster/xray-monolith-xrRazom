@@ -546,9 +546,8 @@ static void handle_container_request(lua_State* L, XrrReader& rd, HSteamNetConne
 }
 
 // Peer receives full container contents from host.
-// kind==1 (corpse): handled entirely in C++ via xrr_reconcile_corpse.
-// kind==0 (box): delegates to Lua OnContainerContents(id, kind, items_table, money).
-static void handle_container_contents(lua_State* L, XrrReader& rd)
+// Both kind==0 (box) and kind==1 (corpse) are handled entirely in C++.
+static void handle_container_contents(lua_State* /*L*/, XrrReader& rd)
 {
     if (!g_pGameLevel) return;
 
@@ -557,63 +556,15 @@ static void handle_container_contents(lua_State* L, XrrReader& rd)
     const u16 item_count = rd.r_u16();
 
     if (kind == 1)
-    {
         xrr_reconcile_corpse(id, item_count, rd, 0);
-        auto* mgr = XrrNetManager::get();
-        if (mgr) mgr->mark_container_synced(id);
-        return;
-    }
-
-    // kind == 0: inventory box — build Lua tables, delegate to Lua
-    u16 local_id = id;
-    {
-        auto* mgr_t = XrrNetManager::get();
-        if (mgr_t && !mgr_t->is_host())
-        {
-            u16 sid = XrrPdaSync::stash_local_id(id);
-            if (sid != u16(-1)) local_id = sid;
-        }
-    }
-
-    lua_pushnumber(L, local_id);
-    lua_pushnumber(L, kind);
-
-    lua_createtable(L, item_count, 0);
-    int n = 0;
-
-    for (u16 i = 0; i < item_count; ++i)
-    {
-        XrrStrView sec = rd.r_str();
-        float      cnd = rd.r_f32();
-        u16        ammo_count = rd.r_u16();
-        u8         remaining_uses = rd.r_u8();
-        if (!rd.good()) break;
-        if (sec.len > 0 && !(sec.len == 9 && memcmp(sec.ptr, "_invalid_", 9) == 0))
-        {
-            ++n;
-            lua_createtable(L, 0, 4);
-            lua_pushlstring(L, sec.ptr, sec.len);
-            lua_setfield(L, -2, "section");
-            lua_pushnumber(L, cnd);
-            lua_setfield(L, -2, "condition");
-            lua_pushnumber(L, ammo_count);
-            lua_setfield(L, -2, "ammo_count");
-            lua_pushnumber(L, remaining_uses);
-            lua_setfield(L, -2, "remaining_uses");
-            lua_rawseti(L, -2, n);
-        }
-    }
-
-    lua_pushnumber(L, 0);
-    xrr_lua_call_safe(L, "OnContainerContents", 4);
-
-    xrr_schedule_container_refresh(local_id);
+    else
+        xrr_reconcile_box(id, item_count, rd);
 
     auto* mgr = XrrNetManager::get();
-    if (mgr) mgr->mark_container_synced(local_id);
+    if (mgr) mgr->mark_container_synced(id);
 }
 
-static void handle_container_delta(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+static void handle_container_delta(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
 {
     const u8  action     = rd.r_u8();
     const u8  kind       = rd.r_u8();
@@ -658,14 +609,9 @@ static void handle_container_delta(lua_State* L, XrrReader& rd, HSteamNetConnect
         }
     }
 
-    lua_pushnumber(L, action);
-    lua_pushnumber(L, kind);
-    lua_pushnumber(L, local_cont);
-    lua_pushlstring(L, section.ptr, section.len);
-    lua_pushnumber(L, condition);
-    lua_pushnumber(L, ammo_count);
-    lua_pushnumber(L, remaining_uses);
-    xrr_lua_call_safe(L, "OnContainerDelta", 7);
+    xrr_apply_container_delta(action, kind, static_cast<u16>(local_cont),
+                              section.ptr, section.len,
+                              condition, ammo_count, remaining_uses);
 
     xrr_schedule_container_refresh(static_cast<u16>(local_cont));
 }
