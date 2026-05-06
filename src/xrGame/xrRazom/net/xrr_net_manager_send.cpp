@@ -392,15 +392,29 @@ void XrrNetManager::send_map_spot_stash_add(u32 server_id, pcstr spot_type, pcst
     send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
 }
 
-void XrrNetManager::send_map_spot_stash_remove(u32 server_id, pcstr spot_type)
+void XrrNetManager::send_map_spot_stash_remove(u32 server_id, pcstr spot_type, pcstr item_section)
 {
     if (!m_is_host || m_players.peers().empty()) return;
-    Msg("[xrRazom][PDA] send STASH_REMOVE srv=%u spot=%s", server_id, spot_type ? spot_type : "");
+    Msg("[xrRazom][PDA] send STASH_REMOVE srv=%u spot=%s item=%s",
+        server_id, spot_type ? spot_type : "", item_section ? item_section : "");
     XrrWriter w;
     w.w_u8(ACT_STASH_REMOVE);
     w.w_u32(server_id);
     w.w_str(spot_type ? spot_type : "");
+    w.w_str(item_section ? item_section : "");
     send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void XrrNetManager::send_peer_stash_remove(u32 host_id, pcstr spot_type)
+{
+    if (m_is_host) return;
+    Msg("[xrRazom][PDA] send PEER_STASH_REMOVE host_id=%u spot=%s", host_id, spot_type ? spot_type : "");
+    XrrWriter w;
+    w.w_u8(ACT_STASH_REMOVE);
+    w.w_u32(host_id);
+    w.w_str(spot_type ? spot_type : "");
+    w.w_str("");
+    send_to_host_reliable(XrrMsgType::MAP_SPOT_DELTA, w.buf);
 }
 
 // Peer-only: forward a deploy request to the host. The vanilla deploy flow
@@ -411,11 +425,12 @@ void XrrNetManager::send_map_spot_stash_remove(u32 server_id, pcstr spot_type)
 // ("ui_pda2_actor_sleep_location"), and any future placeable.
 void XrrNetManager::send_peer_stash_deploy(pcstr section, float x, float y, float z,
                                            u32 lvid, u16 gvid, pcstr hint,
-                                           pcstr spot_type)
+                                           pcstr spot_type, pcstr item_section)
 {
-    if (m_is_host) return;  // host has no need to forward to itself
-    Msg("[xrRazom][PDA] send PEER_STASH_DEPLOY section=%s spot=%s pos=(%.1f,%.1f,%.1f) lvid=%u",
-        section ? section : "", spot_type ? spot_type : "", x, y, z, lvid);
+    if (m_is_host) return;
+    Msg("[xrRazom][PDA] send PEER_STASH_DEPLOY section=%s spot=%s item=%s pos=(%.1f,%.1f,%.1f) lvid=%u",
+        section ? section : "", spot_type ? spot_type : "",
+        item_section ? item_section : "", x, y, z, lvid);
     XrrWriter w;
     w.w_str(section ? section : "");
     w.w_f32(x);
@@ -424,7 +439,8 @@ void XrrNetManager::send_peer_stash_deploy(pcstr section, float x, float y, floa
     w.w_u32(lvid);
     w.w_u16(gvid);
     w.w_str(hint ? hint : "");
-    w.w_str(spot_type ? spot_type : "treasure");  // default for back-compat
+    w.w_str(spot_type ? spot_type : "treasure");
+    w.w_str(item_section ? item_section : "");
     send_to_host_reliable(XrrMsgType::PEER_STASH_DEPLOY, w.buf);
 }
 
@@ -493,6 +509,7 @@ void XrrNetManager::rpc_game_news(pcstr caption, pcstr text, pcstr texture,
 #include "Inventory.h"
 #include "eatable_item.h"
 #include "../../xrEngine/xr_object_list.h"
+#include "../sync/xrr_pda_sync.h"
 
 void XrrNetManager::request_container_contents(u16 id, u8 kind)
 {
@@ -501,6 +518,13 @@ void XrrNetManager::request_container_contents(u16 id, u8 kind)
     if (kind == 1 && !m_is_host)
     {
         const u32 hid = m_mirrors.host_id_including_dead(id);
+        if (hid != 0)
+            wire_id = static_cast<u16>(hid);
+    }
+
+    if (kind == 0 && !m_is_host)
+    {
+        const u32 hid = XrrPdaSync::stash_host_id(id);
         if (hid != 0)
             wire_id = static_cast<u16>(hid);
     }

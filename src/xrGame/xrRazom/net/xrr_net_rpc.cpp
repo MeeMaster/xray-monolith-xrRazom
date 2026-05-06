@@ -418,14 +418,20 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
     }
     case MAP_SPOT_STASH_REMOVE:
     {
-        u32        srv_id = rd.r_u32();
-        XrrStrView spot   = rd.r_str();
-        Msg("[xrRazom][PDA] MAP_SPOT_DELTA STASH_REMOVE srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
+        u32        srv_id       = rd.r_u32();
+        XrrStrView spot         = rd.r_str();
+        XrrStrView item_section = rd.r_str();
+        Msg("[xrRazom][PDA] MAP_SPOT_DELTA STASH_REMOVE srv=%u spot=%.*s item=%.*s",
+            srv_id, (int)spot.len, spot.ptr, (int)item_section.len, item_section.ptr);
         char spot_buf[128];
-        const size_t copy_len = (spot.len < sizeof(spot_buf) - 1) ? spot.len : sizeof(spot_buf) - 1;
+        size_t copy_len = (spot.len < sizeof(spot_buf) - 1) ? spot.len : sizeof(spot_buf) - 1;
         std::memcpy(spot_buf, spot.ptr, copy_len);
         spot_buf[copy_len] = '\0';
-        XrrPdaSync::recv_delta_stash_remove(srv_id, spot_buf);
+        char item_buf[128];
+        copy_len = (item_section.len < sizeof(item_buf) - 1) ? item_section.len : sizeof(item_buf) - 1;
+        std::memcpy(item_buf, item_section.ptr, copy_len);
+        item_buf[copy_len] = '\0';
+        XrrPdaSync::recv_delta_stash_remove(srv_id, spot_buf, item_buf);
         break;
     }
     default:
@@ -439,16 +445,18 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
 // through the host wrapper and rebroadcasts STASH_ADD to all peers.
 static void handle_peer_stash_deploy(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
-    XrrStrView section   = rd.r_str();
-    float      x         = rd.r_f32();
-    float      y         = rd.r_f32();
-    float      z         = rd.r_f32();
-    u32        lvid      = rd.r_u32();
-    u16        gvid      = rd.r_u16();
-    XrrStrView hint      = rd.r_str();
-    XrrStrView spot_type = rd.r_str();
-    Msg("[xrRazom][PDA] PEER_STASH_DEPLOY recv: section=%.*s spot=%.*s pos=(%.1f,%.1f,%.1f) lvid=%u",
-        (int)section.len, section.ptr, (int)spot_type.len, spot_type.ptr, x, y, z, lvid);
+    XrrStrView section      = rd.r_str();
+    float      x            = rd.r_f32();
+    float      y            = rd.r_f32();
+    float      z            = rd.r_f32();
+    u32        lvid         = rd.r_u32();
+    u16        gvid         = rd.r_u16();
+    XrrStrView hint         = rd.r_str();
+    XrrStrView spot_type    = rd.r_str();
+    XrrStrView item_section = rd.r_str();
+    Msg("[xrRazom][PDA] PEER_STASH_DEPLOY recv: section=%.*s spot=%.*s item=%.*s pos=(%.1f,%.1f,%.1f)",
+        (int)section.len, section.ptr, (int)spot_type.len, spot_type.ptr,
+        (int)item_section.len, item_section.ptr, x, y, z);
     lua_pushlstring(L, section.ptr, section.len);
     lua_pushnumber(L, x);
     lua_pushnumber(L, y);
@@ -457,7 +465,8 @@ static void handle_peer_stash_deploy(lua_State* L, XrrReader& rd, HSteamNetConne
     lua_pushnumber(L, gvid);
     lua_pushlstring(L, hint.ptr, hint.len);
     lua_pushlstring(L, spot_type.ptr, spot_type.len);
-    xrr_lua_call_safe(L, "OnPeerStashDeploy", 8);
+    lua_pushlstring(L, item_section.ptr, item_section.len);
+    xrr_lua_call_safe(L, "OnPeerStashDeploy", 9);
     (void)sender;
 }
 
@@ -556,7 +565,17 @@ static void handle_container_contents(lua_State* L, XrrReader& rd)
     }
 
     // kind == 0: inventory box — build Lua tables, delegate to Lua
-    lua_pushnumber(L, id);
+    u16 local_id = id;
+    {
+        auto* mgr_t = XrrNetManager::get();
+        if (mgr_t && !mgr_t->is_host())
+        {
+            u16 sid = XrrPdaSync::stash_local_id(id);
+            if (sid != u16(-1)) local_id = sid;
+        }
+    }
+
+    lua_pushnumber(L, local_id);
     lua_pushnumber(L, kind);
 
     lua_createtable(L, item_count, 0);
@@ -588,10 +607,10 @@ static void handle_container_contents(lua_State* L, XrrReader& rd)
     lua_pushnumber(L, 0);
     xrr_lua_call_safe(L, "OnContainerContents", 4);
 
-    xrr_schedule_container_refresh(id);
+    xrr_schedule_container_refresh(local_id);
 
     auto* mgr = XrrNetManager::get();
-    if (mgr) mgr->mark_container_synced(id);
+    if (mgr) mgr->mark_container_synced(local_id);
 }
 
 static void handle_container_delta(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
@@ -620,27 +639,35 @@ static void handle_container_delta(lua_State* L, XrrReader& rd, HSteamNetConnect
         mgr->send_rpc_all_except(sender, XrrMsgType::CONTAINER_DELTA, w.buf);
     }
 
-    // All container types (box + corpse) handled in Lua
+    // Translate host-side container ID to local ID on peer
+    u32 local_cont = cont_id;
+    {
+        auto* mgr_t = XrrNetManager::get();
+        if (mgr_t && !mgr_t->is_host())
+        {
+            if (kind == 1)
+            {
+                u16 cid = mgr_t->mirrors().client_id_including_dead(cont_id);
+                if (cid != u16(-1)) local_cont = cid;
+            }
+            else if (kind == 0)
+            {
+                u16 sid = XrrPdaSync::stash_local_id(cont_id);
+                if (sid != u16(-1)) local_cont = sid;
+            }
+        }
+    }
+
     lua_pushnumber(L, action);
     lua_pushnumber(L, kind);
-    lua_pushnumber(L, cont_id);
+    lua_pushnumber(L, local_cont);
     lua_pushlstring(L, section.ptr, section.len);
     lua_pushnumber(L, condition);
     lua_pushnumber(L, ammo_count);
     lua_pushnumber(L, remaining_uses);
     xrr_lua_call_safe(L, "OnContainerDelta", 7);
 
-    u16 refresh_id = static_cast<u16>(cont_id);
-    if (kind == 1)
-    {
-        auto* mgr_r = XrrNetManager::get();
-        if (mgr_r && !mgr_r->is_host())
-        {
-            u16 cid = mgr_r->mirrors().client_id_including_dead(cont_id);
-            if (cid != u16(-1)) refresh_id = cid;
-        }
-    }
-    xrr_schedule_container_refresh(refresh_id);
+    xrr_schedule_container_refresh(static_cast<u16>(local_cont));
 }
 
 // ── Inbound typed dispatch (main-thread only) ─────────────────────────────────

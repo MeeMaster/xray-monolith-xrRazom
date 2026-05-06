@@ -679,24 +679,11 @@ end
 -- action: 0 = TAKE (removed), 1 = PUT (added)
 -- kind: 0 = inventory box, 1 = corpse
 -- container_host_id: host-side alife ID
-function OnContainerDelta(action, kind, container_host_id, section, condition, ammo_count, remaining_uses)
+function OnContainerDelta(action, kind, container_id, section, condition, ammo_count, remaining_uses)
 
-    local local_id = container_host_id
-
-    -- For corpses on peer, translate mirror host_id → client_id
-    if kind == 1 and IIsClient() then
-        local mgr = SteamGameManager()
-        if mgr then
-            local cid = mgr:MirrorClientIdDead(container_host_id)
-            if cid and cid ~= 65535 then
-                local_id = cid
-            end
-        end
-    end
-
-    local container = level.object_by_id(local_id)
+    local container = level.object_by_id(container_id)
     if not container then
-        log("[xrRazom] OnContainerDelta: container not found local_id=" .. tostring(local_id))
+        log("[xrRazom] OnContainerDelta: container not found id=" .. tostring(container_id))
         return
     end
 
@@ -724,7 +711,7 @@ function OnContainerDelta(action, kind, container_host_id, section, condition, a
         end
 
         if found_id then
-            local gui = get_active_box_ui(local_id)
+            local gui = get_active_box_ui(container_id)
             if gui then gui.CC["npc_bag"]:RemoveItem_byID(found_id) end
             container_release(found_id)
         end
@@ -734,7 +721,7 @@ function OnContainerDelta(action, kind, container_host_id, section, condition, a
         local lvid = container:level_vertex_id()
         local gvid = container:game_vertex_id()
 
-        local se = container_create(section, pos, lvid, gvid, local_id)
+        local se = container_create(section, pos, lvid, gvid, container_id)
         if se then
             local sid = se.id
             local cond = condition
@@ -838,3 +825,8 @@ _G.OnContainerDelta          = OnContainerDelta
 _G.on_container_ui_refresh   = on_container_ui_refresh
 _G.xrr_ensure_corpse_loot    = xrr_ensure_corpse_loot
 _G.xrr_on_host_npc_death     = xrr_on_host_npc_death
+_G.xrr_give_actor_item       = function(section)
+    if db.actor and section and section ~= "" then
+        alife_create_item(section, db.actor)
+    end
+end

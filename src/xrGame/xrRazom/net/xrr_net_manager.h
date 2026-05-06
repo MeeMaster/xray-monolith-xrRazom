@@ -228,14 +228,15 @@ public:
     void    send_map_spot_stash_add      (u32 server_id, pcstr spot_type, pcstr section,
                                           float x, float y, float z, u32 lvid, u16 gvid,
                                           pcstr hint);
-    void    send_map_spot_stash_remove   (u32 server_id, pcstr spot_type);
+    void    send_map_spot_stash_remove   (u32 server_id, pcstr spot_type, pcstr item_section = nullptr);
+    void    send_peer_stash_remove       (u32 host_id, pcstr spot_type);
     // Peer → host: forward a deploy request (backpack, tent, sleepbag, etc.).
     // Host handler creates the alife item at the supplied coords and places
     // `spot_type` on it; the existing host wrapper then broadcasts STASH_ADD
     // to all peers.
     void    send_peer_stash_deploy       (pcstr section, float x, float y, float z,
                                           u32 lvid, u16 gvid, pcstr hint,
-                                          pcstr spot_type);
+                                          pcstr spot_type, pcstr item_section);
 
     // PDA notification broadcast — host → all peers.
     void    rpc_game_news(pcstr caption, pcstr text, pcstr texture,

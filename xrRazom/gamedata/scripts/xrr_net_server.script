@@ -152,7 +152,7 @@ end
 -- an itm_tent — peer's local alife():create is blocked. Host creates the
 -- alife item, places the requested map spot, and the C++ XrrPdaSync Lua-seam
 -- hook broadcasts STASH_ADD to all peers (including the requester).
-function OnPeerStashDeploy(section, x, y, z, lvid, gvid, hint, spot_type)
+function OnPeerStashDeploy(section, x, y, z, lvid, gvid, hint, spot_type, item_section)
     if not IIsHost() then return end
     if not (section and section ~= "") then
         log("[xrRazom] OnPeerStashDeploy: empty section, ignoring")
@@ -170,13 +170,12 @@ function OnPeerStashDeploy(section, x, y, z, lvid, gvid, hint, spot_type)
                      db.actor and db.actor:character_name() or "")
     level.map_add_object_spot_ser(se_obj.id, spot_type, txt)
 
-    -- Per-spot bookkeeping that vanilla scripts maintain so save-load + UI
-    -- flows still work after a peer-driven deploy.
     if spot_type == "treasure" then
-        -- item_backpack stash: persists in save as a player-created stash.
         local m_data = alife_storage_manager.get_state()
         m_data.player_created_stashes = m_data.player_created_stashes or {}
-        m_data.player_created_stashes[se_obj.id] = section
+        if item_section and item_section ~= "" then
+            m_data.player_created_stashes[se_obj.id] = item_section
+        end
     elseif spot_type == "ui_pda2_actor_sleep_location" then
         -- item_tent: spawned_tents / spawned_sleepbags drive compression-bag
         -- pack-up logic. Module-level tables exposed via getters.
@@ -198,6 +197,23 @@ end
 function on_game_start()
 end
 
+function xrr_on_stash_cleaned(host_id)
+    local m_data = alife_storage_manager.get_state()
+    local section = ""
+    if m_data.player_created_stashes then
+        local s = m_data.player_created_stashes[host_id]
+        if type(s) == "string" and s ~= "" then section = s end
+        m_data.player_created_stashes[host_id] = nil
+    end
+    if item_tent then
+        local tents = item_tent.get_spawned_tents and item_tent.get_spawned_tents()
+        if tents then tents[host_id] = nil end
+        local bags = item_tent.get_spawned_sleepbags and item_tent.get_spawned_sleepbags()
+        if bags then bags[host_id] = nil end
+    end
+    return section
+end
+
 -- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
 _G.OnPlayerConnected    = OnPlayerConnected
 _G.OnPlayerDisconnected = OnPlayerDisconnected
@@ -205,6 +221,7 @@ _G.OnClientReady        = OnClientReady
 _G.IsUsedStorage        = IsUsedStorage
 _G.OnPeerNpcKilled      = OnPeerNpcKilled
 _G.OnPeerStashDeploy    = OnPeerStashDeploy
+_G.xrr_on_stash_cleaned = xrr_on_stash_cleaned
 
 -- Called by the DLL when a client tries to loot a corpse or box.
 -- Returns true if there is something to loot (triggers loot generation if needed).

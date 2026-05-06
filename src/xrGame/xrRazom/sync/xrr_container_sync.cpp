@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_container_sync.h"
+#include "xrr_pda_sync.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "Level.h"
@@ -122,12 +123,20 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     // Resolve the host-side ID for the container.
     u32 host_id = container_id;
 
-    if (kind == 1 && !mgr->is_host())
+    if (!mgr->is_host())
     {
-        // Corpse on peer: translate mirror client_id → host_id
-        const u32 hid = mgr->mirrors().host_id_including_dead(static_cast<u16>(container_id));
-        if (hid != 0)
-            host_id = hid;
+        if (kind == 1)
+        {
+            const u32 hid = mgr->mirrors().host_id_including_dead(static_cast<u16>(container_id));
+            if (hid != 0)
+                host_id = hid;
+        }
+        else if (kind == 0)
+        {
+            const u32 hid = XrrPdaSync::stash_host_id(static_cast<u16>(container_id));
+            if (hid != 0)
+                host_id = hid;
+        }
     }
 
     // Read item section + condition.
