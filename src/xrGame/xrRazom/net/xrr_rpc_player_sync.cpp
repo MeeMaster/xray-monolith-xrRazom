@@ -8,12 +8,14 @@
 #include "../player/xrr_proxy_stalker.h"
 #include "../player/xrr_player_sync.h"  // xrr_player_sync_send_full
 #include "../player/xrr_player_lean.h"  // xrr_install_player_lean
+#include "../sync/xrr_world_items.h"
 #include "Level.h"
 #include "ai_object_location.h"
 #include "Inventory.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
+#include "level_graph.h"
 #include "xrServer_Objects_ALife_Items.h"
 #include <steam/isteamnetworkingsockets.h>
 
@@ -318,28 +320,19 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
         if (alife)
         {
-            // Offset Y so the item drops onto the ground via physics rather than
-            // spawning embedded in the floor when the actor pos sample is at feet
-            // level (or when the floor mesh sits a few cm above the AI vertex).
-            Fvector pos{x, y + 0.5f, z};
+            Fvector pos{x, y, z};
+
             CSE_Abstract* se = alife->spawn_item(sec_buf, pos, lvid, gvid, u16(-1));
             if (se)
             {
                 CSE_ALifeInventoryItem* inv = smart_cast<CSE_ALifeInventoryItem*>(se);
                 if (inv)
                     inv->m_fCondition = condition;
-            }
-        }
 
-        auto* mgr = XrrNetManager::get();
-        if (mgr && mgr->is_host())
-        {
-            for (const auto& peer : mgr->get_player_manager()->peers())
-            {
-                if (peer.conn == sender) continue;
-                SteamNetworkingSockets()->SendMessageToConnection(
-                    peer.conn, raw.data(), raw.size(),
-                    k_nSteamNetworkingSend_Reliable, nullptr);
+                // Suppress WORLD_ITEM_SPAWN echo to the dropping peer — they
+                // already have the item locally. The world-item online hook will
+                // broadcast SPAWN to all OTHER peers automatically.
+                xrr_suppress_world_item(se->ID, static_cast<u32>(sender));
             }
         }
         return true;
@@ -390,10 +383,11 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
 
             if (best)
             {
-                // Despawn: GE_DESTROY for online entities (engine destroys the
-                // CObject and ALife unregisters), release() for offline ones.
-                // Calling release() on an online entity leaves the engine
-                // CObject dangling and corrupts ALife state on shutdown.
+                // Suppress WORLD_ITEM_REMOVE echo to the picking-up peer.
+                // The destroy/ownership hook will broadcast REMOVE to all
+                // OTHER peers automatically.
+                xrr_suppress_world_item(best->ID, static_cast<u32>(sender));
+
                 if (best->m_bOnline)
                 {
                     NET_Packet packet;
@@ -407,18 +401,6 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                 {
                     alife->release(best, true);
                 }
-            }
-        }
-
-        auto* mgr = XrrNetManager::get();
-        if (mgr && mgr->is_host())
-        {
-            for (const auto& peer : mgr->get_player_manager()->peers())
-            {
-                if (peer.conn == sender) continue;
-                SteamNetworkingSockets()->SendMessageToConnection(
-                    peer.conn, raw.data(), raw.size(),
-                    k_nSteamNetworkingSend_Reliable, nullptr);
             }
         }
         return true;

@@ -8,6 +8,7 @@
 #include "../player/xrr_player_lean.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_world_items.h"
 #include "xrr_rpc_monster_ability.h"
 #include "Level.h"
 #include "CustomMonster.h"  // smart_cast + invulnerable() for set_friendly_fire apply
@@ -302,6 +303,7 @@ void XrrNetManager::update(lua_State* L)
     xrr_tick_gravi_waves();               // advance in-flight gravi wave particle projectiles
     xrr_tick_container_refresh();         // deferred box UI refresh after spawn/release events
     xrr_tick_pending_item_props();        // apply condition/ammo/uses to newly spawned container items
+    xrr_world_items_update();             // deferred position fixup for synced ground items
 
     // Pending join: once game_loaded is set (actor alive on a real level, not fake_start),
     // redirect client to the host's level. Pending data survives Lua VM restart; Lua does not.
@@ -611,6 +613,7 @@ void XrrNetManager::end_session()
     m_join_complete = false;
     m_had_peers     = false;
     m_synced_containers.clear();
+    xrr_world_items_clear();
     XrrPdaSync::on_session_end();
 
     {

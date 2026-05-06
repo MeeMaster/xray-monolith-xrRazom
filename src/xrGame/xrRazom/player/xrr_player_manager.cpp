@@ -129,6 +129,7 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::interactables  (conn, netid, L);
     XrrJoinSync::anomaly_zones  (conn, netid, L);
     XrrJoinSync::containers     (conn, netid);
+    XrrJoinSync::world_items    (conn, netid);
     return true;
 }
 

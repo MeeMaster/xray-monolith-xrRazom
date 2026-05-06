@@ -6,6 +6,7 @@
 #include "../core/xrr_buf.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "../mirror/xrr_mirror_registry.h"
+#include "../sync/xrr_world_items.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -257,6 +258,15 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         return true;
     case XrrMsgType::ALIFE_NPC_SCRIPT_ANIM:
         xrr_apply_npc_script_anim(rd);
+        return true;
+    case XrrMsgType::WORLD_ITEM_SPAWN:
+        xrr_handle_world_item_spawn(rd);
+        return true;
+    case XrrMsgType::WORLD_ITEM_REMOVE:
+        xrr_handle_world_item_remove(rd);
+        return true;
+    case XrrMsgType::JOIN_WORLD_ITEMS:
+        xrr_handle_join_world_items(rd);
         return true;
     default:
         return false;

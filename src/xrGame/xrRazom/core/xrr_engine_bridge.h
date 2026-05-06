@@ -109,3 +109,10 @@ void xrr_on_entity_die(CGameObject* victim);
 // No-op on peer, outside an active session, or when there are no peers.
 void xrr_on_npc_sound_play(pcstr sound_name, float x, float y, float z, u16 object_id);
 
+// World item sync hooks — called from server event processing to detect ground
+// item state changes. Each hook is a no-op on peer or outside an active session.
+void xrr_on_world_item_reject (u16 item_id, u16 parent_id);
+void xrr_on_world_item_taken  (u16 item_id);
+void xrr_on_world_item_offline(u16 item_id);
+void xrr_on_world_item_destroy(u16 item_id);
+

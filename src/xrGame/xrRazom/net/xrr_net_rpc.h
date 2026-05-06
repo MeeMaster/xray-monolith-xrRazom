@@ -89,6 +89,11 @@ enum class XrrMsgType : u8
     CONTAINER_REQUEST     = 0x35, // peer → host: request full box contents on open
     CONTAINER_CONTENTS    = 0x36, // host → peer: full inventory box item list
     CONTAINER_DELTA       = 0x37, // any → host → all: item taken/put from box or corpse
+
+    // --- world item sync ---
+    WORLD_ITEM_SPAWN      = 0x38, // host → peers: ground item appeared (drop, spawn, online)
+    WORLD_ITEM_REMOVE     = 0x39, // host → peers: ground item disappeared (pickup, destroy, offline)
+    JOIN_WORLD_ITEMS      = 0x3A, // host → joining peer: bulk of all online ground items
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

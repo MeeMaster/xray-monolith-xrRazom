@@ -451,6 +451,9 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
 
+    // Host: world item hooks (Process_event_reject) handle broadcast.
+    if (mgr->is_host()) return;
+
     if (xrr_is_container_transfer(item->object().ID()))
         return;
 
@@ -473,6 +476,9 @@ void xrr_on_actor_item_take(CInventoryItem* item)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
+
+    // Host: world item hooks (Process_event_ownership) handle broadcast.
+    if (mgr->is_host()) return;
 
     if (xrr_is_container_transfer(item->object().ID()))
         return;

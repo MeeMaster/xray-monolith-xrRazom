@@ -1,0 +1,557 @@
+#include "stdafx.h"
+#include "pch_script.h"
+#include "xrr_world_items.h"
+#include "../net/xrr_net_manager.h"
+#include "../core/xrr_buf.h"
+#include "../mirror/xrr_mirror_registry.h"
+#include "Level.h"
+#include "Inventory_item.h"
+#include "Weapon.h"
+#include "WeaponAmmo.h"
+#include "entity_alive.h"
+#include "GameObject.h"
+#include "PhysicsShellHolder.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
+#include "level_graph.h"
+#include "xrServer_Objects_ALife_Items.h"
+#include "xrServer_Objects_ALife_Monsters.h"
+
+// ── Suppression map ─────────────────────────────────────────────────────────
+// Prevents duplicate WORLD_ITEM_SPAWN when reject + net_Spawn fire for the
+// same item, and prevents echo-back to the peer who sent PLAYER_ITEM_DROP/PICKUP.
+
+struct WorldItemSuppress
+{
+    u16  item_id;
+    u32  sender_conn;   // 0 = any; non-zero = skip only this peer
+    u32  expire_tick;
+};
+
+static xr_vector<WorldItemSuppress> s_suppress;
+static constexpr u32 SUPPRESS_TTL_MS = 2000;
+
+void xrr_suppress_world_item(u16 item_id, u32 sender_conn_or_zero)
+{
+    s_suppress.push_back({ item_id, sender_conn_or_zero, Device.dwTimeGlobal + SUPPRESS_TTL_MS });
+}
+
+bool xrr_is_world_item_suppressed(u16 item_id, u32 conn)
+{
+    u32 now = Device.dwTimeGlobal;
+    for (auto it = s_suppress.begin(); it != s_suppress.end(); )
+    {
+        if (now > it->expire_tick) { it = s_suppress.erase(it); continue; }
+        if (it->item_id == item_id && (it->sender_conn == 0 || it->sender_conn == conn))
+            return true;
+        ++it;
+    }
+    return false;
+}
+
+static u32 pop_world_item_exclude(u16 item_id)
+{
+    u32 now = Device.dwTimeGlobal;
+    u32 result = 0;
+    for (auto it = s_suppress.begin(); it != s_suppress.end(); )
+    {
+        if (now > it->expire_tick) { it = s_suppress.erase(it); continue; }
+        if (it->item_id == item_id && it->sender_conn != 0)
+        {
+            result = it->sender_conn;
+            it = s_suppress.erase(it);
+            break;
+        }
+        ++it;
+    }
+    return result;
+}
+
+// ── Peer-side tracking map ──────────────────────────────────────────────────
+
+static xr_map<u32, u16> s_host_to_local;  // host_item_id → peer-local alife id
+
+// ── Deferred position fixup ────────────────────────────────────────────────
+// CGameObject is created asynchronously (queued spawn packet), so we can't
+// override position immediately after add_online(). Store pending fixups and
+// apply them next frame when the CGameObject exists.
+
+struct PendingFixup
+{
+    u16     local_id;
+    Fvector pos;        // host position + small offset
+    u32     frame;      // Device.dwFrame when queued
+};
+static xr_vector<PendingFixup> s_pending_fixups;
+
+static bool is_ground_item_se(CSE_Abstract* se);
+static void broadcast_world_item_spawn(CSE_Abstract* se, u32 source_npc_id);
+
+// ── Deferred reject broadcast (host) ──────────────────────────────────────
+// NPC death ejects ALL items (ID_Parent=0xffff), then re-parents non-weapon
+// items back to the corpse in the same or next frame.  Broadcasting SPAWN
+// immediately from the reject hook sends ghosts for transient items.
+// Instead, queue and check next frame: only broadcast if still independent.
+
+struct PendingReject
+{
+    u16 item_id;
+    u32 source_npc_id;
+    u32 frame;
+};
+static xr_vector<PendingReject> s_pending_rejects;
+
+// ── Deferred peer reject cleanup ──────────────────────────────────────────
+// On the peer, NPC death also rejects items from the peer's local alife.
+// These are duplicates — the host will send WORLD_ITEM_SPAWN for anything
+// that should be on the ground.  Queue them for release on the next frame.
+static xr_vector<PendingFixup> s_pending_peer_destroys;  // reuse struct (only local_id + frame used)
+
+void xrr_world_items_update()
+{
+    u32 now = Device.dwFrame;
+
+    // ── Peer: deferred position fixups for synced ground items ──
+    for (auto it = s_pending_fixups.begin(); it != s_pending_fixups.end(); )
+    {
+        if (now <= it->frame) { ++it; continue; }
+
+        CObject* obj = Level().Objects.net_Find(it->local_id);
+        CPhysicsShellHolder* psh = obj ? smart_cast<CPhysicsShellHolder*>(obj) : nullptr;
+        if (psh && psh->PPhysicsShell())
+        {
+            Fmatrix xf;
+            xf.identity();
+            xf.c = it->pos;
+            psh->XFORM().set(xf);
+            psh->PPhysicsShell()->SetGlTransformDynamic(xf);
+            it = s_pending_fixups.erase(it);
+            continue;
+        }
+
+        if (now - it->frame > 60)
+        {
+            it = s_pending_fixups.erase(it);
+            continue;
+        }
+        ++it;
+    }
+
+    // ── Host: deferred reject broadcast ──
+    if (!s_pending_rejects.empty())
+    {
+        const CALifeSimulator* alife = ai().get_alife();
+        for (auto it = s_pending_rejects.begin(); it != s_pending_rejects.end(); )
+        {
+            if (now <= it->frame) { ++it; continue; }
+
+            CSE_Abstract* se = alife ? alife->objects().object(it->item_id, true) : nullptr;
+            if (se && is_ground_item_se(se))
+                broadcast_world_item_spawn(se, it->source_npc_id);
+            it = s_pending_rejects.erase(it);
+        }
+    }
+
+    // ── Peer: destroy NPC-rejected items that the host is authoritative over ──
+    if (!s_pending_peer_destroys.empty())
+    {
+        CALifeSimulator* alife = ai().get_alife()
+                                     ? const_cast<CALifeSimulator*>(ai().get_alife())
+                                     : nullptr;
+        for (auto it = s_pending_peer_destroys.begin(); it != s_pending_peer_destroys.end(); )
+        {
+            if (now <= it->frame) { ++it; continue; }
+
+            if (alife)
+            {
+                CSE_Abstract* se = ai().get_alife()->objects().object(it->local_id, true);
+                if (se && se->ID_Parent == u16(-1))
+                    alife->release(se, true);
+            }
+            it = s_pending_peer_destroys.erase(it);
+        }
+    }
+}
+
+void xrr_world_items_clear()
+{
+    // Release all tracked world-item alife entities before clearing the map.
+    // A bare clear() orphans CGameObjects; during level teardown the engine
+    // queues them in destroy_queue which never drains → assertion crash.
+    // Same pattern as MirrorRegistry::clear() for mirror weapons/torches.
+    const CALifeSimulator* alife_c = ai().get_alife();
+    if (alife_c)
+    {
+        CALifeSimulator* alife = const_cast<CALifeSimulator*>(alife_c);
+        for (const auto& kv : s_host_to_local)
+        {
+            CSE_Abstract* se = alife_c->objects().object(kv.second, true);
+            if (se)
+                alife->release(se, true);
+        }
+    }
+
+    s_host_to_local.clear();
+    s_suppress.clear();
+    s_pending_fixups.clear();
+    s_pending_rejects.clear();
+    s_pending_peer_destroys.clear();
+}
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+
+static bool is_ground_item_se(CSE_Abstract* se)
+{
+    if (!se || se->ID_Parent != u16(-1)) return false;
+    return !!smart_cast<CSE_ALifeItem*>(se);
+}
+
+static void write_item_fields(XrrWriter& w, CSE_Abstract* se, u32 source_npc_id)
+{
+    CSE_ALifeItem* se_item = smart_cast<CSE_ALifeItem*>(se);
+    CSE_ALifeDynamicObject* se_dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
+
+    w.w_u32(static_cast<u32>(se->ID));
+    w.w_str(se->s_name.c_str());
+    const Fvector& pos = se_dyn ? se_dyn->o_Position : Fvector{0,0,0};
+    w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
+    w.w_u32(se_dyn ? se_dyn->m_tNodeID : 0);
+    w.w_u16(se_dyn ? se_dyn->m_tGraphID : 0);
+    w.w_f32(se_item ? se_item->m_fCondition : 1.f);
+
+    u16 ammo = 0;
+    u8  addon = 0;
+    if (CSE_ALifeItemWeapon* wpn = smart_cast<CSE_ALifeItemWeapon*>(se))
+    {
+        ammo  = wpn->a_elapsed;
+        addon = static_cast<u8>(wpn->m_addon_flags.get());
+    }
+    else if (CSE_ALifeItemAmmo* am = smart_cast<CSE_ALifeItemAmmo*>(se))
+    {
+        ammo = am->a_elapsed;
+    }
+
+    w.w_u16(ammo);
+    w.w_u8(addon);
+    w.w_u32(source_npc_id);
+}
+
+static void broadcast_world_item_spawn(CSE_Abstract* se, u32 source_npc_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+
+    u32 exclude = pop_world_item_exclude(se->ID);
+
+    XrrWriter w;
+    write_item_fields(w, se, source_npc_id);
+
+    if (exclude)
+        mgr->send_rpc_all_except(static_cast<HSteamNetConnection>(exclude),
+                                 XrrMsgType::WORLD_ITEM_SPAWN, w.buf);
+    else
+        mgr->send_rpc_all(XrrMsgType::WORLD_ITEM_SPAWN, w.buf);
+}
+
+static void broadcast_world_item_remove(u16 item_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+
+    u32 exclude = pop_world_item_exclude(item_id);
+
+    XrrWriter w;
+    w.w_u32(static_cast<u32>(item_id));
+
+    if (exclude)
+        mgr->send_rpc_all_except(static_cast<HSteamNetConnection>(exclude),
+                                 XrrMsgType::WORLD_ITEM_REMOVE, w.buf);
+    else
+        mgr->send_rpc_all(XrrMsgType::WORLD_ITEM_REMOVE, w.buf);
+}
+
+// ── Host-side hooks ─────────────────────────────────────────────────────────
+
+void xrr_on_world_item_reject(u16 item_id, u16 parent_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active())
+        return;
+
+    // Peer side: queue NPC-rejected items for destruction.  The host is
+    // authoritative for ground items; the peer's local NPC death drops are
+    // duplicates that would stack on top of the host's WORLD_ITEM_SPAWN.
+    // Only suppress non-actor rejects — the peer player's own drops must stay.
+    if (!mgr->is_host())
+    {
+        if (parent_id != 0 && g_pGameLevel)
+        {
+            CObject* actor = Level().CurrentEntity();
+            if (!actor || actor->ID() != parent_id)
+                s_pending_peer_destroys.push_back({ item_id, {0,0,0}, Device.dwFrame });
+        }
+        return;
+    }
+
+    // Host side: defer broadcast by one frame.  NPC death ejects ALL items
+    // (ID_Parent=0xffff), then the engine re-parents non-weapon items back
+    // to the corpse.  Checking next frame avoids broadcasting transient items.
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    CSE_Abstract* se = alife->objects().object(item_id, true);
+    if (!is_ground_item_se(se))
+        return;
+
+    u32 source_npc_id = 0;
+    CSE_Abstract* se_parent = alife->objects().object(parent_id, true);
+    if (se_parent)
+    {
+        CSE_ALifeCreatureAbstract* creature = smart_cast<CSE_ALifeCreatureAbstract*>(se_parent);
+        if (creature && !creature->g_Alive())
+            source_npc_id = static_cast<u32>(parent_id);
+    }
+
+    s_pending_rejects.push_back({ item_id, source_npc_id, Device.dwFrame });
+}
+
+void xrr_on_world_item_online(u16 item_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+
+    if (xrr_is_world_item_suppressed(item_id))
+        return;
+
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    CSE_Abstract* se = alife->objects().object(item_id, true);
+    if (!is_ground_item_se(se)) return;
+
+    broadcast_world_item_spawn(se, 0);
+}
+
+void xrr_on_world_item_taken(u16 item_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    CSE_Abstract* se = alife->objects().object(item_id, true);
+    if (!se || se->ID_Parent != u16(-1)) return;
+    if (!smart_cast<CSE_ALifeItem*>(se)) return;
+
+    broadcast_world_item_remove(item_id);
+}
+
+void xrr_on_world_item_offline(u16 item_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    CSE_Abstract* se = alife->objects().object(item_id, true);
+    if (!is_ground_item_se(se)) return;
+
+    broadcast_world_item_remove(item_id);
+}
+
+void xrr_on_world_item_destroy(u16 item_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    CSE_Abstract* se = alife->objects().object(item_id, true);
+    if (!is_ground_item_se(se)) return;
+
+    broadcast_world_item_remove(item_id);
+}
+
+// ── Join bulk ───────────────────────────────────────────────────────────────
+
+void xrr_send_join_world_items(u32 conn_as_u32, u64 netid)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    XrrWriter w;
+    u16 count = 0;
+    XrrWriter items_buf;
+
+    const auto& objects = alife->objects().objects();
+    for (const auto& kv : objects)
+    {
+        CSE_ALifeDynamicObject* obj = kv.second;
+        if (!obj || !obj->m_bOnline) continue;
+        if (obj->ID_Parent != u16(-1)) continue;
+        if (!smart_cast<CSE_ALifeItem*>(obj)) continue;
+        write_item_fields(items_buf, obj, 0);
+        ++count;
+    }
+
+    w.w_u16(count);
+    if (count > 0)
+        w.buf.insert(w.buf.end(), items_buf.buf.begin(), items_buf.buf.end());
+
+    HSteamNetConnection conn = static_cast<HSteamNetConnection>(conn_as_u32);
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_WORLD_ITEMS, w.buf);
+    Msg("[xrRazom] JoinWorldItems: %u items -> peer %llu", count, netid);
+}
+
+// ── Peer-side handlers ──────────────────────────────────────────────────────
+
+// Defined in alife_simulator_script.cpp
+extern CSE_Abstract* CALifeSimulator__spawn_item2(
+    CALifeSimulator* self, LPCSTR section, const Fvector& position,
+    u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id,
+    ALife::_OBJECT_ID id_parent);
+
+static void spawn_ground_item(u32 host_item_id, const char* section,
+                              float x, float y, float z, u32 lvid, u16 gvid,
+                              float condition, u16 ammo_elapsed, u8 addon_state,
+                              u32 source_npc_id)
+{
+    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+    if (!alife) return;
+
+    Fvector pos{x, y, z};
+    CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1));
+    if (!se) return;
+
+    if (CSE_ALifeInventoryItem* inv = smart_cast<CSE_ALifeInventoryItem*>(se))
+        inv->m_fCondition = condition;
+
+    if (CSE_ALifeItemWeapon* wpn = smart_cast<CSE_ALifeItemWeapon*>(se))
+    {
+        wpn->set_ammo_elapsed(ammo_elapsed);
+        wpn->m_addon_flags.assign(addon_state);
+    }
+    else if (CSE_ALifeItemAmmo* am = smart_cast<CSE_ALifeItemAmmo*>(se))
+    {
+        am->a_elapsed = ammo_elapsed;
+    }
+
+    s_host_to_local[host_item_id] = se->ID;
+
+    CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
+    if (dyn && !dyn->m_bOnline)
+    {
+        alife->add_online(dyn, true);
+        s_pending_fixups.push_back({ se->ID, {x, y + 0.15f, z}, Device.dwFrame });
+    }
+
+    if (source_npc_id != 0)
+    {
+        XrrNetManager* mgr = XrrNetManager::get();
+        if (mgr)
+        {
+            u16 client_id = mgr->mirrors().client_id_including_dead(source_npc_id);
+            if (client_id != u16(-1))
+                mgr->mirrors().release_weapon(client_id);
+        }
+    }
+}
+
+static void release_ground_item(u16 local_id)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    CSE_Abstract* se = alife->objects().object(local_id, true);
+    if (!se) return;
+
+    CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
+    if (ao && ao->m_bOnline)
+    {
+        NET_Packet P;
+        P.w_begin(M_EVENT);
+        P.w_u32(Level().timeServer());
+        P.w_u16(GE_DESTROY);
+        P.w_u16(local_id);
+        Level().Send(P, net_flags(TRUE, TRUE));
+    }
+    else
+    {
+        const_cast<CALifeSimulator*>(alife)->release(se, true);
+    }
+}
+
+void xrr_handle_world_item_spawn(XrrReader& rd)
+{
+    u32 host_item_id   = rd.r_u32();
+    XrrStrView section = rd.r_str();
+    float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
+    u32   lvid         = rd.r_u32();
+    u16   gvid         = rd.r_u16();
+    float condition    = rd.r_f32();
+    u16   ammo_elapsed = rd.r_u16();
+    u8    addon_state  = rd.r_u8();
+    u32   source_npc   = rd.r_u32();
+
+    char sec_buf[128];
+    size_t sec_len = std::min(static_cast<size_t>(section.len), size_t(127));
+    std::memcpy(sec_buf, section.ptr, sec_len);
+    sec_buf[sec_len] = '\0';
+
+    if (s_host_to_local.count(host_item_id))
+        return;
+
+    spawn_ground_item(host_item_id, sec_buf, x, y, z, lvid, gvid,
+                      condition, ammo_elapsed, addon_state, source_npc);
+}
+
+void xrr_handle_world_item_remove(XrrReader& rd)
+{
+    u32 host_item_id = rd.r_u32();
+
+    auto it = s_host_to_local.find(host_item_id);
+    if (it == s_host_to_local.end())
+        return;
+
+    u16 local_id = it->second;
+    s_host_to_local.erase(it);
+    release_ground_item(local_id);
+}
+
+void xrr_handle_join_world_items(XrrReader& rd)
+{
+    u16 count = rd.r_u16();
+
+    for (u16 i = 0; i < count; ++i)
+    {
+        u32 host_item_id   = rd.r_u32();
+        XrrStrView section = rd.r_str();
+        float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
+        u32   lvid         = rd.r_u32();
+        u16   gvid         = rd.r_u16();
+        float condition    = rd.r_f32();
+        u16   ammo_elapsed = rd.r_u16();
+        u8    addon_state  = rd.r_u8();
+        u32   source_npc   = rd.r_u32();
+
+        char sec_buf[128];
+        size_t sec_len = std::min(static_cast<size_t>(section.len), size_t(127));
+        std::memcpy(sec_buf, section.ptr, sec_len);
+        sec_buf[sec_len] = '\0';
+
+        if (s_host_to_local.count(host_item_id))
+            continue;
+
+        spawn_ground_item(host_item_id, sec_buf, x, y, z, lvid, gvid,
+                          condition, ammo_elapsed, addon_state, source_npc);
+    }
+
+    Msg("[xrRazom] JoinWorldItems: received %u items", count);
+}

@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_join_sync.h"
+#include "xrr_world_items.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
@@ -579,6 +580,13 @@ void containers(HSteamNetConnection conn, u64 netid)
     }
     if (count > 0)
         Msg("[xrRazom] SyncJoinContainers: %u boxes -> peer %llu", count, netid);
+}
+
+// ── World Items ─────────────────────────────────────────────────────────────
+
+void world_items(HSteamNetConnection conn, u64 netid)
+{
+    xrr_send_join_world_items(static_cast<u32>(conn), netid);
 }
 
 }  // namespace XrrJoinSync
