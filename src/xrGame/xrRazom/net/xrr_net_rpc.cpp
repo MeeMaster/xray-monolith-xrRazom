@@ -8,6 +8,9 @@
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_time_manager.h"
+#include "Actor.h"
+#include "Level.h"
+#include "InventoryOwner.h"
 #include <steam/isteamnetworkingsockets.h>
 
 // Domain handlers (defined in xrr_rpc_join.cpp / xrr_rpc_alife.cpp / xrr_rpc_player_sync.cpp / xrr_rpc_npc_hit.cpp)
@@ -616,6 +619,215 @@ static void handle_container_delta(lua_State* /*L*/, XrrReader& rd, HSteamNetCon
     xrr_schedule_container_refresh(static_cast<u16>(local_cont));
 }
 
+// ── NPC lock + trader sync handlers ─────────────────────────────────────────
+
+#include "../sync/xrr_npc_lock.h"
+#include "../sync/xrr_trade_sync.h"
+
+static void handle_npc_lock(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
+{
+    u32 npc_host_id = rd.r_u32();
+    auto* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    // Host path: process the lock request.
+    if (mgr->is_host())
+    {
+        bool granted = xrr_npc_lock_try(npc_host_id, sender);
+
+        Msg("[xrRazom] handle_npc_lock HOST: npc_host_id=%u granted=%s", npc_host_id, granted ? "yes" : "no");
+
+        XrrWriter wr;
+        wr.w_u32(npc_host_id);
+        wr.w_u8(granted ? 1 : 0);
+        mgr->send_rpc_to_conn(sender, XrrMsgType::NPC_LOCK_RESULT, wr.buf);
+
+        if (granted)
+        {
+            // Mark busy locally (host).
+            xrr_npc_busy_add(static_cast<u16>(npc_host_id));
+
+            // Disable talk on host's NPC.
+            CObject* obj = Level().Objects.net_Find(static_cast<u16>(npc_host_id));
+            if (obj)
+            {
+                CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj);
+                if (owner)
+                {
+                    owner->DisableTalk();
+                    owner->DisableTrade();
+                }
+            }
+
+            // Broadcast to OTHER peers so they disable talk on their local copy.
+            XrrWriter bcast;
+            bcast.w_u32(npc_host_id);
+            mgr->send_rpc_all_except(sender, XrrMsgType::NPC_LOCK, bcast.buf);
+        }
+        return;
+    }
+
+    // Peer path: received broadcast from host — another peer/host locked this NPC.
+    // Translate host_id to local_id and mark busy.
+    u16 local_id = static_cast<u16>(npc_host_id);
+    u16 cid = mgr->mirrors().client_id(npc_host_id);
+    if (cid != u16(-1))
+        local_id = cid;
+
+    xrr_npc_busy_add(local_id);
+
+    CObject* obj = Level().Objects.net_Find(local_id);
+    if (obj)
+    {
+        CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj);
+        if (owner)
+        {
+            owner->DisableTalk();
+            owner->DisableTrade();
+            Msg("[xrRazom] handle_npc_lock PEER: disabled talk on local_id=%u (host_id=%u)", local_id, npc_host_id);
+        }
+    }
+}
+
+static void handle_npc_lock_result(lua_State* L, XrrReader& rd)
+{
+    u32 npc_host_id = rd.r_u32();
+    u8  result      = rd.r_u8();
+    auto* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    Msg("[xrRazom] handle_npc_lock_result PEER: npc_host_id=%u result=%s",
+        npc_host_id, (result == 1) ? "GRANTED" : "DENIED");
+
+    if (result == 1)
+    {
+        // Lock granted — resume the pending dialog.
+        if (g_pGameLevel)
+        {
+            CActor* actor = smart_cast<CActor*>(Level().CurrentEntity());
+            if (actor)
+                actor->ResumeTalkDialog();
+        }
+    }
+    else
+    {
+        mgr->clear_pending_npc_lock();
+        // Show "NPC is busy" via Lua tip.
+        xrr_lua_call_safe(L, "xrr_on_npc_lock_denied", 0);
+    }
+}
+
+static void xrr_enable_npc_talk(u32 npc_host_id, XrrNetManager* mgr)
+{
+    u16 local_id = static_cast<u16>(npc_host_id);
+    if (!mgr->is_host())
+    {
+        u16 cid = mgr->mirrors().client_id(npc_host_id);
+        if (cid != u16(-1))
+            local_id = cid;
+    }
+
+    xrr_npc_busy_remove(local_id);
+
+    CObject* obj = Level().Objects.net_Find(local_id);
+    if (obj)
+    {
+        CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj);
+        if (owner)
+        {
+            owner->EnableTalk();
+            owner->EnableTrade();
+            Msg("[xrRazom] NPC_UNLOCK: re-enabled talk on local_id=%u (host_id=%u)", local_id, npc_host_id);
+        }
+    }
+}
+
+static void handle_npc_unlock(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
+{
+    u32 npc_host_id = rd.r_u32();
+    auto* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    if (mgr->is_host())
+    {
+        xrr_npc_lock_release(npc_host_id);
+        xrr_enable_npc_talk(npc_host_id, mgr);
+
+        XrrWriter w;
+        w.w_u32(npc_host_id);
+        mgr->send_rpc_all_except(sender, XrrMsgType::NPC_UNLOCK, w.buf);
+    }
+    else
+    {
+        // Peer received broadcast — re-enable talk on local copy.
+        xrr_enable_npc_talk(npc_host_id, mgr);
+    }
+}
+
+static void handle_trader_stock(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
+{
+    u32 npc_host_id = rd.r_u32();
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+
+    if (!xrr_npc_lock_is_held_by(npc_host_id, sender))
+    {
+        Msg("![xrRazom] handle_trader_stock: peer does not hold lock for npc=%u", npc_host_id);
+        return;
+    }
+
+    xrr_send_trader_stock(sender, npc_host_id);
+}
+
+static void handle_trader_stock_resp(lua_State* /*L*/, XrrReader& rd)
+{
+    bool open_ui = xrr_trade_is_stock_pending();
+    if (open_ui)
+        xrr_trade_set_stock_pending(false);
+    xrr_receive_trader_stock(rd, open_ui);
+}
+
+static void handle_trader_buy(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
+{
+    u32 npc_host_id      = rd.r_u32();
+    XrrStrView section   = rd.r_str();
+    float condition      = rd.r_f32();
+    u16 ammo_count       = rd.r_u16();
+    u8 remaining_uses    = rd.r_u8();
+    if (!rd.good()) return;
+
+    xr_string sec_str(section.ptr, section.len);
+    xrr_host_process_buy(npc_host_id, sec_str.c_str(), condition, ammo_count, remaining_uses, sender);
+}
+
+static void handle_trader_sell(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
+{
+    u32 npc_host_id      = rd.r_u32();
+    XrrStrView section   = rd.r_str();
+    float condition      = rd.r_f32();
+    u16 ammo_count       = rd.r_u16();
+    u8 remaining_uses    = rd.r_u8();
+    if (!rd.good()) return;
+
+    xr_string sec_str(section.ptr, section.len);
+    xrr_host_process_sell(npc_host_id, sec_str.c_str(), condition, ammo_count, remaining_uses, sender);
+}
+
+static void handle_trader_delta(lua_State* /*L*/, XrrReader& rd)
+{
+    u32 npc_host_id     = rd.r_u32();
+    u8  action          = rd.r_u8();
+    XrrStrView section  = rd.r_str();
+    float condition     = rd.r_f32();
+    u16 ammo_count      = rd.r_u16();
+    u8 remaining_uses   = rd.r_u8();
+    u32 new_money       = rd.r_u32();
+    if (!rd.good()) return;
+
+    xrr_apply_trader_delta(npc_host_id, action, section, condition,
+                           ammo_count, remaining_uses, new_money);
+}
+
 // ── Inbound typed dispatch (main-thread only) ─────────────────────────────────
 
 static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender, const xr_vector<u8>& raw)
@@ -666,6 +878,14 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::CONTAINER_REQUEST:     handle_container_request(L, rd, sender); break;
     case XrrMsgType::CONTAINER_CONTENTS:    handle_container_contents(L, rd); break;
     case XrrMsgType::CONTAINER_DELTA:       handle_container_delta(L, rd, sender); break;
+    case XrrMsgType::NPC_LOCK:              handle_npc_lock(L, rd, sender); break;
+    case XrrMsgType::NPC_LOCK_RESULT:       handle_npc_lock_result(L, rd); break;
+    case XrrMsgType::NPC_UNLOCK:            handle_npc_unlock(L, rd, sender); break;
+    case XrrMsgType::TRADER_STOCK:          handle_trader_stock(L, rd, sender); break;
+    case XrrMsgType::TRADER_STOCK_RESP:     handle_trader_stock_resp(L, rd); break;
+    case XrrMsgType::TRADER_BUY:            handle_trader_buy(L, rd, sender); break;
+    case XrrMsgType::TRADER_SELL:           handle_trader_sell(L, rd, sender); break;
+    case XrrMsgType::TRADER_DELTA:          handle_trader_delta(L, rd); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

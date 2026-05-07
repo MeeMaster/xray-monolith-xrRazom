@@ -602,3 +602,9 @@ _G.xrr_give_actor_item       = function(section)
         alife_create_item(section, db.actor)
     end
 end
+
+_G.xrr_on_npc_lock_denied = function()
+    if db.actor then
+        news_manager.send_tip(db.actor, "NPC is busy talking to another player", nil, "nano", 4000)
+    end
+end

@@ -7,6 +7,7 @@
 #include "script_game_object_impl.h"
 #include "xrRazom/core/xrr_engine_bridge.h"
 #include "xrRazom/sync/xrr_container_sync.h"
+#include "xrRazom/sync/xrr_trade_sync.h"
 #include "InventoryOwner.h"
 #include "Pda.h"
 #include "xrMessages.h"
@@ -650,6 +651,7 @@ void CScriptGameObject::TransferItem(CScriptGameObject* pItem, CScriptGameObject
 	u16 item_id = pIItem->object().ID();
 
 	xrr_suppress_if_container(from_id, to_id, item_id);
+	xrr_notify_trade_transfer(from_id, to_id, item_id);
 
 	// выбросить у себя
 	NET_Packet P;

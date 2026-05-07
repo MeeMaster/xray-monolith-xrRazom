@@ -19,6 +19,8 @@
 #include "../../xrEngine/cameraBase.h"
 #include "UIXmlInit.h"
 #include "UI3tButton.h"
+#include "../xrRazom/net/xrr_net_manager.h"
+#include "../xrRazom/sync/xrr_npc_lock.h"
 
 CUITalkWnd::CUITalkWnd()
 {
@@ -250,6 +252,30 @@ void CUITalkWnd::Show(bool status)
 	{
 		StopSnd();
 		UITalkDialogWnd->Hide();
+
+		// xrRazom: release NPC lock when dialog closes.
+		if (m_pOthersInvOwner)
+		{
+			auto* mgr = XrrNetManager::get();
+			if (mgr && mgr->is_session_active())
+			{
+				CGameObject* GO = smart_cast<CGameObject*>(m_pOthersInvOwner);
+				if (GO)
+				{
+					if (mgr->is_host())
+					{
+						xrr_npc_lock_release(GO->ID());
+						xrr_npc_busy_remove(GO->ID());
+						mgr->send_npc_unlock(static_cast<u32>(GO->ID()));
+					}
+					else if (mgr->pending_npc_lock_host_id() != 0)
+					{
+						mgr->send_npc_unlock(mgr->pending_npc_lock_host_id());
+						mgr->clear_pending_npc_lock();
+					}
+				}
+			}
+		}
 
 		if (m_pActor)
 		{

@@ -3,6 +3,9 @@
 #include "xrr_mirror_registry.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_engine_bridge.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
 
 // ── Mirror registry ──────────────────────────────────────────────────────────
 // Authoritative registration / lookup for peer-side mirror NPCs and player
@@ -40,6 +43,24 @@ void MirrorRegistry::remove(u32 host_id)
         u16 client_id = it->second;
         release_weapon(client_id);
         release_torch(client_id);
+
+        const CALifeSimulator* ca = ai().get_alife();
+        if (ca)
+        {
+            CALifeSimulator* a = const_cast<CALifeSimulator*>(ca);
+            CSE_Abstract* se = ca->objects().object(client_id, true);
+            if (se)
+            {
+                const xr_vector<u16> children_copy = se->children;
+                for (u16 child_id : children_copy)
+                {
+                    CSE_Abstract* child_se = ca->objects().object(child_id, true);
+                    if (child_se)
+                        a->release(child_se, true);
+                }
+            }
+        }
+
         m_client_ids.erase(client_id);
         m_host_to_client.erase(it);
         m_last_flags.erase(client_id);
@@ -85,6 +106,31 @@ void MirrorRegistry::clear()
             clients.push_back(kv.first);
         for (u16 cid : clients)
             release_torch(cid);
+    }
+
+    // Release ALL remaining inventory children of every mirror NPC.
+    // Weapons and torches above only cover tracked items — outfits, ammo,
+    // grenades, and trader stock items are also children. If left alive,
+    // level teardown fires setDestroy on the NPC before its children,
+    // producing "incorrect destroy sequence" errors.
+    {
+        const CALifeSimulator* ca = ai().get_alife();
+        if (ca)
+        {
+            CALifeSimulator* a = const_cast<CALifeSimulator*>(ca);
+            for (u16 cid : m_client_ids)
+            {
+                CSE_Abstract* se = ca->objects().object(cid, true);
+                if (!se) continue;
+                const xr_vector<u16> children_copy = se->children;
+                for (u16 child_id : children_copy)
+                {
+                    CSE_Abstract* child_se = ca->objects().object(child_id, true);
+                    if (child_se)
+                        a->release(child_se, true);
+                }
+            }
+        }
     }
 
     m_client_ids.clear();

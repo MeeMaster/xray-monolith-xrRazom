@@ -94,6 +94,18 @@ enum class XrrMsgType : u8
     WORLD_ITEM_SPAWN      = 0x38, // host → peers: ground item appeared (drop, spawn, online)
     WORLD_ITEM_REMOVE     = 0x39, // host → peers: ground item disappeared (pickup, destroy, offline)
     JOIN_WORLD_ITEMS      = 0x3A, // host → joining peer: bulk of all online ground items
+
+    // --- NPC interaction lock ---
+    NPC_LOCK              = 0x3B, // peer → host: request exclusive dialog with NPC
+    NPC_LOCK_RESULT       = 0x3C, // host → peer: grant/deny
+    NPC_UNLOCK            = 0x3D, // peer → host → all: release NPC dialog lock
+
+    // --- trader sync ---
+    TRADER_STOCK          = 0x3E, // peer → host: request trader inventory
+    TRADER_STOCK_RESP     = 0x3F, // host → peer: full NPC inventory snapshot
+    TRADER_BUY            = 0x40, // peer → host: peer bought item from NPC
+    TRADER_SELL           = 0x41, // peer → host: peer sold item to NPC
+    TRADER_DELTA          = 0x42, // host → all: item added/removed from trader
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

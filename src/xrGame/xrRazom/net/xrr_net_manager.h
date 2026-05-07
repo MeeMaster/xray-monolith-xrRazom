@@ -92,6 +92,18 @@ public:
     void mark_container_synced(u16 box_id)    { m_synced_containers.insert(box_id); }
     bool is_container_synced(u16 box_id) const { return m_synced_containers.count(box_id) > 0; }
 
+    // NPC interaction lock
+    void request_npc_lock(u16 local_npc_id);
+    void send_npc_unlock(u32 npc_host_id);
+    u32  pending_npc_lock_host_id() const  { return m_pending_npc_lock_host_id; }
+    u16  pending_npc_lock_local_id() const { return m_pending_npc_lock_local_id; }
+    void clear_pending_npc_lock()          { m_pending_npc_lock_host_id = 0; m_pending_npc_lock_local_id = u16(-1); }
+
+    // Trader sync
+    void request_trader_stock(u16 local_npc_id);
+    void send_trader_buy(u32 npc_host_id, pcstr section, float condition, u16 ammo_count, u8 remaining_uses);
+    void send_trader_sell(u32 npc_host_id, pcstr section, float condition, u16 ammo_count, u8 remaining_uses);
+
     // ALIFE_ONLINE_BULK accumulator — join-time bulk send (host) +
     // inbound source netid (peer). See xrr_online_bulk.h.
     OnlineBulkAccumulator&       online_bulk()       { return m_online_bulk; }
@@ -209,6 +221,7 @@ public:
     // Generic send helpers — also used by grenade and player-sync send paths.
     void    send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload);
     void    send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload);
+    void    send_rpc_to_conn(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_unreliable(XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_reliable(XrrMsgType type, const xr_vector<u8>& payload);
     void    relay_player_state_to_all_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet);
@@ -287,6 +300,10 @@ private:
     // Peer-side: boxes whose full contents have been received (join-time or on-open).
     // Deltas keep them current, so CONTAINER_REQUEST is skipped for cached boxes.
     xr_set<u16>         m_synced_containers;
+
+    // Peer-side: pending NPC lock state for dialog intercept.
+    u32                 m_pending_npc_lock_host_id{ 0 };
+    u16                 m_pending_npc_lock_local_id{ u16(-1) };
 
     // ALIFE_ONLINE_BULK accumulator. State + send-path methods live in
     // xrr_online_bulk.h; the manager just owns the instance.

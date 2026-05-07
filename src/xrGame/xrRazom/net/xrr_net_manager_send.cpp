@@ -49,6 +49,11 @@ void XrrNetManager::send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>&
     }
 }
 
+void XrrNetManager::send_rpc_to_conn(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload)
+{
+    m_rpc.send_reliable(conn, type, payload);
+}
+
 // ── NPC_HIT_PEER: host relays NPC hit on player proxy → owning peer ──────────
 
 u64 XrrNetManager::player_dummy_peer_netid(u32 host_id) const
@@ -624,5 +629,87 @@ void XrrNetManager::broadcast_container_contents(u16 id, u8 kind)
     if (!m_is_host || m_players.peers().empty()) return;
     for (const auto& p : m_players.peers())
         send_container_contents(p.conn, id, kind);
+}
+
+// ── NPC lock ────────────────────────────────────────────────────────────────
+
+void XrrNetManager::request_npc_lock(u16 local_npc_id)
+{
+    if (m_is_host) return;
+
+    u32 host_id = static_cast<u32>(local_npc_id);
+
+    // Try mirror translation first (for mirrored stalker NPCs)
+    u32 hid = m_mirrors.host_id(local_npc_id);
+    if (hid != 0)
+        host_id = hid;
+
+    Msg("[xrRazom] request_npc_lock: local_id=%u host_id=%u (mirror_translated=%s)",
+        local_npc_id, host_id, (hid != 0) ? "yes" : "no");
+
+    m_pending_npc_lock_host_id  = host_id;
+    m_pending_npc_lock_local_id = local_npc_id;
+
+    XrrWriter w;
+    w.w_u32(host_id);
+    send_to_host_reliable(XrrMsgType::NPC_LOCK, w.buf);
+}
+
+void XrrNetManager::send_npc_unlock(u32 npc_host_id)
+{
+    XrrWriter w;
+    w.w_u32(npc_host_id);
+
+    if (m_is_host)
+        send_rpc_all(XrrMsgType::NPC_UNLOCK, w.buf);
+    else
+        send_to_host_reliable(XrrMsgType::NPC_UNLOCK, w.buf);
+}
+
+// ── Trader sync ─────────────────────────────────────────────────────────────
+
+void XrrNetManager::request_trader_stock(u16 local_npc_id)
+{
+    if (m_is_host) return;
+
+    // Use the same host_id that was used for the NPC lock — ensures lock check passes on host.
+    u32 host_id = m_pending_npc_lock_host_id;
+    if (host_id == 0)
+    {
+        // Fallback: translate ourselves (shouldn't happen if lock was acquired first).
+        host_id = static_cast<u32>(local_npc_id);
+        u32 hid = m_mirrors.host_id(local_npc_id);
+        if (hid != 0)
+            host_id = hid;
+    }
+
+    Msg("[xrRazom] request_trader_stock: local_id=%u host_id=%u pending_lock_host_id=%u",
+        local_npc_id, host_id, m_pending_npc_lock_host_id);
+
+    XrrWriter w;
+    w.w_u32(host_id);
+    send_to_host_reliable(XrrMsgType::TRADER_STOCK, w.buf);
+}
+
+void XrrNetManager::send_trader_buy(u32 npc_host_id, pcstr section, float condition, u16 ammo_count, u8 remaining_uses)
+{
+    XrrWriter w;
+    w.w_u32(npc_host_id);
+    w.w_str(section);
+    w.w_f32(condition);
+    w.w_u16(ammo_count);
+    w.w_u8(remaining_uses);
+    send_to_host_reliable(XrrMsgType::TRADER_BUY, w.buf);
+}
+
+void XrrNetManager::send_trader_sell(u32 npc_host_id, pcstr section, float condition, u16 ammo_count, u8 remaining_uses)
+{
+    XrrWriter w;
+    w.w_u32(npc_host_id);
+    w.w_str(section);
+    w.w_f32(condition);
+    w.w_u16(ammo_count);
+    w.w_u8(remaining_uses);
+    send_to_host_reliable(XrrMsgType::TRADER_SELL, w.buf);
 }
 

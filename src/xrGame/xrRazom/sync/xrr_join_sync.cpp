@@ -19,6 +19,10 @@
 #include "InventoryBox.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "../net/xrr_net_manager.h"
+#include "xrr_trade_sync.h"
+#include "ai/trader/ai_trader.h"
+#include "InventoryOwner.h"
+#include "Inventory.h"
 #include <cstring>
 
 namespace XrrJoinSync
@@ -580,6 +584,36 @@ void containers(HSteamNetConnection conn, u64 netid)
     }
     if (count > 0)
         Msg("[xrRazom] SyncJoinContainers: %u boxes -> peer %llu", count, netid);
+}
+
+// ── Traders ─────────────────────────────────────────────────────────────────
+
+void traders(HSteamNetConnection conn, u64 netid)
+{
+    if (!g_pGameLevel) return;
+
+    u16 count = 0;
+    for (u32 i = 0; i < Level().Objects.o_count(); ++i)
+    {
+        CObject* obj = Level().Objects.o_get_by_iterator(i);
+        if (!obj) continue;
+
+        // Static traders only (CAI_Trader — e.g. Sidorovich).
+        // Stalker-type traders (technician, barman, etc.) are mirror-spawned
+        // and their equipment races with pending stock — sync on first trade open instead.
+        CAI_Trader* trader = smart_cast<CAI_Trader*>(obj);
+        if (trader)
+        {
+            CInventoryOwner* owner = smart_cast<CInventoryOwner*>(trader);
+            if (owner && !owner->inventory().m_all.empty())
+            {
+                xrr_send_trader_stock(conn, trader->ID());
+                ++count;
+            }
+        }
+    }
+    if (count > 0)
+        Msg("[xrRazom] SyncJoinTraders: %u traders -> peer %llu", count, netid);
 }
 
 // ── World Items ─────────────────────────────────────────────────────────────

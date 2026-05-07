@@ -296,3 +296,179 @@ Three new message types: `CONTAINER_REQUEST (0x35)`, `CONTAINER_CONTENTS (0x36)`
 - **Backpack stash entities** (`inv_box_*` from player-placed stashes) only exist on host. Peer gets PDA map spot via `STASH_ADD` but no entity to interact with. Fix requires broadcasting entity creation + join-time sync. Not yet implemented.
 - **Concurrent multi-peer access**: if two peers open the same corpse simultaneously, both request `CONTAINER_CONTENTS` and both reconcile independently. The reconciliation is idempotent (same host state → same result), but interleaved `CONTAINER_DELTA` during reconciliation could cause brief visual glitches. Acceptable for 2-player sessions.
 - **Container sync cache**: `m_synced_containers` prevents re-requesting the same container within a session. If host modifies a box's contents without the peer having it open (no delta sent), the peer's cached state becomes stale. The cache is cleared on session end.
+
+---
+
+## 13. NPC Interaction Lock
+
+**Status: Shipped (2026-05-07)**
+
+### What was built
+
+New files:
+
+- `src/xrGame/xrRazom/sync/xrr_npc_lock.h` — declarations
+- `src/xrGame/xrRazom/sync/xrr_npc_lock.cpp` — host-side lock table + local "busy NPC" set
+
+Three new message types: `NPC_LOCK (0x3B)`, `NPC_LOCK_RESULT (0x3C)`, `NPC_UNLOCK (0x3D)`.
+
+**Host-side lock table:**
+
+- `xrr_npc_lock_try(npc_host_id, holder)` — grants exclusive access to one connection at a time.
+- `xrr_npc_lock_release(npc_host_id)` — released when dialog/trade ends.
+- `xrr_npc_lock_release_all(holder)` — called on peer disconnect to prevent leaked locks.
+- `xrr_npc_lock_tick()` — 5-minute safety timeout per lock (handles crashed peers).
+- Host self-locks on its own dialog via `RunTalkDialog` → broadcasts NPC_LOCK to all peers.
+
+**Peer request flow:**
+
+1. Peer talks to NPC → `actor_communication.cpp::RunTalkDialog` sends NPC_LOCK request (defers dialog open).
+2. Host grants → sends NPC_LOCK_RESULT(granted) → broadcasts NPC_LOCK to other peers.
+3. Peer receives grant → opens the deferred dialog (`m_pending_talk_partner`).
+4. If denied: Lua `xrr_on_npc_lock_denied()` shows a news tip ("NPC is busy").
+5. On dialog close → `UITalkWnd::HideDialog` sends NPC_UNLOCK → host releases + broadcasts unlock.
+
+**Local "busy NPC" set:**
+
+- `xrr_npc_busy_add/remove/is_busy(local_id)` — prevents Anomaly scripts from re-enabling `enable_talk()` on locked NPCs.
+- `Actor.cpp::CanTalkToNPC()` returns false for busy NPCs + shows "NPC is busy" HUD hint.
+- NPC_LOCK/UNLOCK handlers on peer side call `disable_talk()` / `enable_talk()` on the local NPC object.
+
+**C++ changes:**
+
+| File | Change |
+|------|--------|
+| `xrr_npc_lock.h/cpp` | New: lock table, busy set, tick, clear |
+| `xrr_net_rpc.h` | 3 new `XrrMsgType` entries (0x3B–0x3D) |
+| `xrr_net_rpc.cpp` | `handle_npc_lock`, `handle_npc_lock_result`, `handle_npc_unlock` |
+| `xrr_net_manager.h` | `request_npc_lock`, `send_npc_unlock`, pending lock host/local ID fields |
+| `xrr_net_manager.cpp` | Lock tick in update loop, clear on session end |
+| `xrr_net_manager_send.cpp` | `request_npc_lock`, `send_npc_unlock` senders |
+| `actor_communication.cpp` | `RunTalkDialog` — peer defers dialog until lock granted; host self-locks |
+| `Actor.h/cpp` | `CanTalkToNPC` — reject busy NPCs with HUD hint |
+| `UITalkWnd.cpp` | `HideDialog` → sends NPC_UNLOCK on close |
+
+**Lua changes:**
+
+| File | Change |
+|------|--------|
+| `xrr_net_client.script` | `_G.xrr_on_npc_lock_denied` — shows "NPC is busy" game news |
+
+### Known limitations
+
+- **5-minute timeout**: if a peer opens dialog and goes AFK for 5+ minutes, the lock auto-releases. Other player can then talk to the same NPC (no conflict in practice, but lock is lost).
+- **Host self-lock is fire-and-forget**: host doesn't wait for anything — it locks locally and broadcasts. If broadcast fails, peer might also try to talk (extremely unlikely timing).
+
+---
+
+## 14. Trader Stock Sync (NPC Trade Inventories)
+
+**Status: Shipped (2026-05-07)**
+
+### What was built
+
+New files:
+
+- `src/xrGame/xrRazom/sync/xrr_trade_sync.h` — declarations
+- `src/xrGame/xrRazom/sync/xrr_trade_sync.cpp` — reconciliation, delta, pending stock, trade transfer notification, host buy/sell processing
+
+Five message types: `TRADER_STOCK (0x3E)`, `TRADER_STOCK_RESP (0x3F)`, `TRADER_BUY (0x40)`, `TRADER_SELL (0x41)`, `TRADER_DELTA (0x42)`.
+
+**Architecture — host-authoritative:**
+
+- Peer-side `buy_supplies` suppressed via `trade_manager.update` override in `xrr_patch_client.script`.
+- NPC trade inventories are fully managed by the host.
+- On first trade open, peer requests full stock from host; subsequent opens are instant (deltas keep it current).
+
+**On-demand stock sync (first trade per NPC):**
+
+1. Peer clicks "trade" in dialog → `UIGameSP::StartTrade` checks `s_synced_traders` set.
+2. If NPC not synced: sends `TRADER_STOCK` request → returns (no trade UI yet).
+3. Host receives request → verifies NPC lock held → calls `xrr_send_trader_stock(conn, npc_host_id)`.
+4. `xrr_send_trader_stock` serializes full `CInventory::m_all` → sends `TRADER_STOCK_RESP`.
+5. Peer receives → `reconcile_trader_inventory`: destroy-all + spawn-all → marks NPC as synced → schedules deferred trade UI open (500ms).
+6. If NPC not yet spawned (mirror pending): queues to `s_pending_stocks`, applied once mirror appears via `xrr_tick_pending_trader_stock`.
+
+**Join-time sync (CAI_Trader only):**
+
+- `XrrJoinSync::traders()` sends `TRADER_STOCK_RESP` for all `CAI_Trader` entities (e.g. Sidorovich).
+- Stalker-type traders (technician, barman, etc.) are NOT synced at join — their mirror spawn races with pending stock application. They get synced on first trade open instead.
+
+**Real-time delta sync (TRADER_DELTA):**
+
+- `xrr_notify_trade_transfer` hooked in `CScriptGameObject::TransferItem` — detects actor↔live-NPC transfers.
+- `OnBtnPerformTradeBuy/Sell` in `UIActorMenuTrade.cpp` — captures items before `TransferItems` clears the list, sends `send_trader_buy`/`send_trader_sell` (peer) or `xrr_host_broadcast_trade_delta` (host).
+- Host receives `TRADER_BUY` → `xrr_host_process_buy` → removes item via `xrr_force_destroy_object` → broadcasts delta (excluding buyer).
+- Host receives `TRADER_SELL` → `xrr_host_process_sell` → spawns item in NPC → broadcasts delta (excluding seller).
+- Peer receives `TRADER_DELTA` → `xrr_apply_trader_delta` → destroys/spawns item in local NPC inventory. Also updates pending stock queue if NPC not yet spawned.
+
+**Synced-trader tracking:**
+
+- `s_synced_traders` (`xr_set<u32>` by host_id) — prevents re-requesting stock for NPCs already reconciled.
+- Set after reconciliation (both direct and pending-stock paths).
+- `xrr_trade_is_synced(host_id)` checked in `StartTrade` — if synced, trade UI opens immediately.
+
+**Peer restock suppression (`xrr_patch_client.script`):**
+
+```lua
+trade_manager.update = function(npc, force_refresh)
+    -- Pre-set resupply_time to block buy_supplies on next call
+    _orig_trade_update(npc, false)
+end
+```
+
+Allows `setup_buy_sell_conditions` (needed for pricing) but pre-sets `resupply_time` to prevent `buy_supplies` from running. Note: first call for each NPC still runs `buy_supplies` — but since `alife():create` is blocked on peer, no items actually spawn.
+
+**C++ changes:**
+
+| File | Change |
+|------|--------|
+| `xrr_trade_sync.h/cpp` | New: full trade sync implementation |
+| `xrr_net_rpc.h` | 5 new `XrrMsgType` entries (0x3E–0x42) |
+| `xrr_net_rpc.cpp` | `handle_trader_stock/stock_resp/buy/sell/delta` handlers |
+| `xrr_net_manager.h` | `request_trader_stock`, `send_trader_buy/sell`, `pending_npc_lock_host_id()` |
+| `xrr_net_manager.cpp` | Tick calls for trade open + pending trader stock |
+| `xrr_net_manager_send.cpp` | `request_trader_stock`, `send_trader_buy`, `send_trader_sell` |
+| `xrr_join_sync.h/cpp` | `traders()` — CAI_Trader join-time sync |
+| `xrr_player_manager.cpp` | `traders()` added to Phase B |
+| `UIGameSP.cpp` | `StartTrade` — on-demand stock request with synced-trader bypass |
+| `UIActorMenuTrade.cpp` | Delta hooks in `OnBtnPerformTradeBuy/Sell` |
+| `script_game_object_inventory_owner.cpp` | `xrr_notify_trade_transfer` hook in `TransferItem` |
+
+**Lua changes:**
+
+| File | Change |
+|------|--------|
+| `xrr_patch_client.script` | `trade_manager.update` smart override |
+| `xrr_net_client.script` | `_G.xrr_on_npc_lock_denied` handler |
+
+### Deviations from plan
+
+| Plan said | What we did | Why |
+|-----------|-------------|-----|
+| Join-time sync for all traders (CAI_Trader + stalker-type) | CAI_Trader only | Mirror NPC spawn races with pending stock; equipment arrives after reconciliation → doubled stock. On-demand sync after full spawn is reliable. |
+| Distinguish join-time vs on-demand via `is_join_complete()` | Use `s_stock_pending` flag | `is_join_complete()` was already true during Phase B (spurious trade UI open) |
+| `handle_trader_stock_resp` always `open_trade_ui=true` for on-demand | Flag-gated: `xrr_trade_is_stock_pending()` clears after first response | Clean separation between join-time (no UI) and on-demand (open UI) |
+| Smart reconciliation (keep matching items) | Destroy-all + spawn-all | Different random starting weapons with same section caused keep-logic to retain wrong items. Full replace is simpler and correct. |
+| `GE_TRADE_SELL` event for host buy processing | `xrr_force_destroy_object` | Malformed packet (item_id in owner_id slot) silently failed; force_destroy is proven. |
+
+### Bugs found and fixed
+
+| Bug | Root cause | Fix |
+|-----|-----------|-----|
+| Only Sidorovich synced at join | `is_trader_npc()` filter missed some sections + `<15` threshold too strict | Removed stalker-type join sync entirely; rely on on-demand |
+| Different starting weapon on peer | Reconciliation kept items by section match; random initial weapon differed | Switched to destroy-all + spawn-all |
+| Delta not propagating (both directions) | Anomaly Lua trade UI bypasses engine C++ trade; hook in `TransferItem` added | Added `xrr_notify_trade_transfer` + hooks in `UIActorMenuTrade.cpp` |
+| Peer→host delta silent | `xrr_host_process_buy` used malformed GE_TRADE_SELL packet | Replaced with `xrr_force_destroy_object` |
+| Stock doubled + stalker gear on tech | Pending stock applied before mirror NPC's equipment fully spawned | Removed join-time sync for stalker-type traders |
+| Loud item drop sounds on every trade open | Full reconciliation on every `StartTrade` call | Added `s_synced_traders` — only reconcile first time |
+| `broadcast_trade_delta_impl` undeclared | Static function defined after callers | Reordered: definition moved above callers |
+| Sell broadcasts delta on spawn failure | `broadcast_trade_delta_impl` called unconditionally | Guarded with early return on `se == nullptr` |
+
+### Known limitations
+
+- **First trade open has ~200ms latency**: stock request round-trip before trade UI appears. Acceptable for a once-per-NPC cost.
+- **Item matching uses section + condition (±0.01) + ammo_count**: two non-ammo items of identical section and condition are indistinguishable. First match wins. In practice, trade items are sufficiently differentiated.
+- **Peer restock suppression first-call race**: the first `trade_manager.update` call for each NPC lets `buy_supplies` run — but `alife():create` is blocked on peer so no items actually spawn.
+- **Host NPC must be restocked before peer trade**: if neither player has visited a trader, both see only personal equipment. Host visiting first (triggering `buy_supplies`) populates the stock for both.
+- **Money sync timing**: `get_money()` is read at serialize time; Lua `give_money` calls that run in the same frame but after our serialize may not be captured. Acceptable — money is re-synced on next full stock request.
