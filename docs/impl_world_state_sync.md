@@ -472,3 +472,91 @@ Allows `setup_buy_sell_conditions` (needed for pricing) but pre-sets `resupply_t
 - **Peer restock suppression first-call race**: the first `trade_manager.update` call for each NPC lets `buy_supplies` run — but `alife():create` is blocked on peer so no items actually spawn.
 - **Host NPC must be restocked before peer trade**: if neither player has visited a trader, both see only personal equipment. Host visiting first (triggering `buy_supplies`) populates the stock for both.
 - **Money sync timing**: `get_money()` is read at serialize time; Lua `give_money` calls that run in the same frame but after our serialize may not be captured. Acceptable — money is re-synced on next full stock request.
+
+---
+
+## 15. Destroyable Objects Sync
+
+**Status: Shipped (2026-05-07)**
+
+### What was built
+
+New files:
+
+- `src/xrGame/xrRazom/sync/xrr_destroyable_sync.h` — declarations
+- `src/xrGame/xrRazom/sync/xrr_destroyable_sync.cpp` — destroyed-ID tracking, peer explosion flag, bridge implementations, runtime + join-time handlers
+
+Four new message types: `PEER_DESTROYABLE_HIT (0x43)`, `DESTROYABLE_DESTROY (0x44)`, `EXPLOSIVE_EXPLODE (0x45)`, `JOIN_DESTROYED_OBJECTS (0x46)`.
+
+**Three object types synced:**
+
+| Object type | Class | Peer intercept | Host broadcast | Peer receive |
+|---|---|---|---|---|
+| Breakable crates | `CDestroyablePhysicsObject` | `Hit()` after `inherited::Hit` (keeps physics impulse), before `m_fHealth -= power` | `Destroy()` after `CPHDestroyable::Destroy()` | `ForceDestroy(hit_dir)` — sets health=0, fake SHit, calls `Destroy()` |
+| Explosive barrels | `CExplosiveItem` | `Hit()` before `inherited::Hit` (condition stays at 1.0, fuse never triggers) | `OnEvent(GE_GRENADE_EXPLODE)` after `Explode()` | `xrr_force_explode_object` — `SetInitiator` + `ExplodeParams` + `Explode()` |
+| Glass/windows | `CBreakableObject` | `Hit()` before `CheckHitBreak` | `Break()` before `SheduleRegister` | `ForceBreak()` — idempotent wrapper around `Break()` |
+
+**Peer explosion flag (`s_peer_explosion_in_progress`):**
+
+When the peer receives `EXPLOSIVE_EXPLODE`, it calls `CExplosive::Explode()` with the flag set. `Explosive.cpp` checks `xrr_is_peer_explosion()` at two gates:
+1. Fragment loop — `SendHits = false` (suppresses frag damage)
+2. Blast wave section — `return` (skips blast damage)
+
+This ensures the peer gets full VFX (sound, particles, light, debris) without double-applying damage. Chain reactions work because the host broadcasts each explosion independently.
+
+**Bridge function pattern:**
+
+`xrr_destroyable_sync.cpp` lives in the xrRazom subproject and cannot include engine-side headers (`DestroyablePhysicsObject.h`, `BreakableObject.h`, etc.) due to deep include chains. Type-dependent operations go through bridge functions declared in `xrr_engine_bridge.h` and implemented in the engine-side `.cpp` files:
+
+| Bridge function | Implemented in | Purpose |
+|---|---|---|
+| `xrr_force_destroy_object` | `DestroyablePhysicsObject.cpp` | `smart_cast<CDestroyablePhysicsObject*>` → `ForceDestroy()` |
+| `xrr_force_break_object` | `BreakableObject.cpp` | `smart_cast<CBreakableObject*>` → `ForceBreak()` |
+| `xrr_force_explode_object` | `ExplosiveItem.cpp` | `smart_cast<CExplosive*>` → `SetInitiator` + `ExplodeParams` + `Explode()` |
+| `xrr_hide_explosive_object` | `ExplosiveItem.cpp` | `smart_cast<CExplosiveItem*>` → `setVisible(FALSE)` + `setEnabled(FALSE)` |
+| `xrr_is_explosive_item` | `ExplosiveItem.cpp` | Filters `EXPLOSIVE_EXPLODE` broadcast to exclude grenades |
+
+**Join-time sync:**
+
+Static `xr_set<u16> s_destroyed_ids` tracks all destroyed object IDs on the host. `JOIN_DESTROYED_OBJECTS` sends the bulk list to joining peers. Peer-side handler type-checks each ID: `CDestroyablePhysicsObject` → `ForceDestroy(up)`, `CBreakableObject` → `ForceBreak()`, `CExplosiveItem` → hide (no explosion effects for past events).
+
+**CExplosive::Explode() visibility:**
+
+Changed from `private` to `public` in `Explosive.h` — needed for `xrr_force_explode_object` to call it externally. `Explode()` already sets `m_fExplodeDuration = m_fExplodeDurationMax` internally, so no external access to protected members is needed.
+
+**C++ changes:**
+
+| File | Change |
+|------|--------|
+| `xrr_destroyable_sync.h/cpp` | New: tracking, explosion flag, handlers, join-time bulk |
+| `xrr_engine_bridge.h` | 8 new bridge declarations (3 outbound + 5 inbound) |
+| `xrr_net_rpc.h` | 4 new `XrrMsgType` entries (0x43–0x46) |
+| `xrr_net_rpc.cpp` | 3 runtime dispatch cases + include |
+| `xrr_rpc_join.cpp` | `JOIN_DESTROYED_OBJECTS` dispatch + include |
+| `xrr_net_manager.cpp` | `xrr_destroyed_clear()` in `end_session()` |
+| `xrr_join_sync.h/cpp` | `destroyed_objects()` function |
+| `xrr_player_manager.cpp` | `destroyed_objects()` added to Phase B after `world_items` |
+| `DestroyablePhysicsObject.h/cpp` | `ForceDestroy()`, peer intercept in `Hit()`, broadcast in `Destroy()`, bridge impl |
+| `ExplosiveItem.cpp` | Peer intercept in `Hit()`, 3 bridge impls |
+| `Explosive.h` | `Explode()` moved to `public` |
+| `Explosive.cpp` | Frag gate + blast wave gate + broadcast in `OnEvent` |
+| `BreakableObject.h/cpp` | `ForceBreak()`, peer intercept in `Hit()`, broadcast in `Break()`, bridge impl |
+| `xrRazom.vcxproj` | New files registered |
+| `xrRazom.vcxproj.filters` | New files in sync/ filter |
+
+### Bugs found and fixed
+
+| Bug | Root cause | Fix |
+|-----|-----------|-----|
+| Build error: base class undefined | `xrr_destroyable_sync.cpp` included `DestroyablePhysicsObject.h` — deep include chains not available in xrRazom subproject | Bridge function pattern: type-dependent calls in engine-side .cpp files |
+| Build error: `HSteamNetConnection` undeclared | `xrr_destroyable_sync.h` used `HSteamNetConnection` without include | Added `#include <steam/steamnetworkingtypes.h>` |
+| Build error: `Hit` not member of `CObject` | `Hit()` is on `CGameObject`, not `CObject`; `net_Find` returns `CObject*` | Added `GameObject.h` include, `smart_cast<CGameObject*>` |
+| Build error: `m_fExplodeDuration` protected | External access to `CExplosive` protected member | Removed redundant line — `Explode()` already sets it internally |
+| Peer physics crash (use-after-free in `play_object`) | Pre-existing bug in container sync orphan path: `DropItem` activates physics shell, `setDestroy` queues teardown, ODE thread collides with stale geom | Simplified orphan path: `H_SetParent(NULL)` + `setVisible(FALSE)` + `setEnabled(FALSE)` + `setDestroy(TRUE)` — no `DropItem` |
+
+### Known limitations
+
+- **Collision-triggered breaks**: a physics object flying into glass on peer only — collision damage is suppressed on peer (peer intercept catches `Hit()`), NOT forwarded to host (self-hit attacker != local actor). The break is lost on that peer. Acceptable: rare, cosmetic.
+- **Object offline**: if target went offline before host processes forwarded hit, hit is silently dropped.
+- **Debris physics**: skeleton replacement objects (`GenSpawnReplace`) spawn independently on each side with their own physics. Cosmetic — no position sync needed.
+- **Explosive barrels not yet found in testing**: destroyable crates and glass confirmed working; explosive barrel test pending (need to locate one on a shared level).

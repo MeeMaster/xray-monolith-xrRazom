@@ -4,6 +4,7 @@
 #include "xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_pda_sync.h"
+#include "../sync/xrr_destroyable_sync.h"
 #include "xrr_net_manager.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
@@ -886,6 +887,9 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::TRADER_BUY:            handle_trader_buy(L, rd, sender); break;
     case XrrMsgType::TRADER_SELL:           handle_trader_sell(L, rd, sender); break;
     case XrrMsgType::TRADER_DELTA:          handle_trader_delta(L, rd); break;
+    case XrrMsgType::PEER_DESTROYABLE_HIT: xrr_handle_peer_destroyable_hit(rd); break;
+    case XrrMsgType::DESTROYABLE_DESTROY:  xrr_handle_destroyable_destroy(rd); break;
+    case XrrMsgType::EXPLOSIVE_EXPLODE:    xrr_handle_explosive_explode(rd); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

@@ -22,9 +22,10 @@ namespace XrrJoinSync
     void stash_spots  (HSteamNetConnection conn, u64 netid, lua_State* L);
     void interactables(HSteamNetConnection conn, u64 netid, lua_State* L);
     void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L);
-    void containers   (HSteamNetConnection conn, u64 netid);
-    void traders      (HSteamNetConnection conn, u64 netid);
-    void world_items  (HSteamNetConnection conn, u64 netid);
+    void containers         (HSteamNetConnection conn, u64 netid);
+    void traders            (HSteamNetConnection conn, u64 netid);
+    void world_items        (HSteamNetConnection conn, u64 netid);
+    void destroyed_objects  (HSteamNetConnection conn, u64 netid);
 
     // Writes shadow-spawn metadata for a task target into the provided writer:
     //   str section, f32 x, f32 y, f32 z, u32 lvid, u16 gvid

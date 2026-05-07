@@ -10,6 +10,8 @@
 #include "stdafx.h"
 #include "../../script_game_object.h"
 #include "ExplosiveItem.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/net/xrr_net_manager.h"
 
 
 CExplosiveItem::CExplosiveItem(void)
@@ -46,6 +48,18 @@ void CExplosiveItem::Hit(SHit* pHDS)
 {
 	//	inherited::Hit(P,dir,who,element,position_in_object_space,impulse,hit_type);
 	if (CDelayedActionFuse::isActive())pHDS->power = 0.f;
+
+	// xrRazom: peer suppresses condition damage, forwards hit to host.
+	// Condition stays at 1.0 so CDelayedActionFuse never triggers on peer.
+	{
+		XrrNetManager* mgr = XrrNetManager::get();
+		if (mgr && mgr->is_session_active() && !mgr->is_host())
+		{
+			xrr_send_peer_destroyable_hit(ID(), *pHDS);
+			return;
+		}
+	}
+
 	inherited::Hit(pHDS);
 	VERIFY(pHDS->who);
 	if (!CDelayedActionFuse::isActive() &&
@@ -118,4 +132,29 @@ void CExplosiveItem::ActivateExplosionBox(const Fvector& size, Fvector& in_out_p
 void CExplosiveItem::GetRayExplosionSourcePos(Fvector& pos)
 {
 	random_point_in_object_box(pos, this);
+}
+
+bool xrr_is_explosive_item(CObject* obj)
+{
+	return smart_cast<CExplosiveItem*>(obj) != nullptr;
+}
+
+bool xrr_force_explode_object(CObject* obj, u16 initiator_id,
+                              const Fvector& pos, const Fvector& normal)
+{
+	CExplosive* explosive = smart_cast<CExplosive*>(obj);
+	if (!explosive) return false;
+	explosive->SetInitiator(initiator_id);
+	explosive->ExplodeParams(pos, normal);
+	explosive->Explode();
+	return true;
+}
+
+bool xrr_hide_explosive_object(CObject* obj)
+{
+	CExplosiveItem* ei = smart_cast<CExplosiveItem*>(obj);
+	if (!ei) return false;
+	ei->setVisible(FALSE);
+	ei->setEnabled(FALSE);
+	return true;
 }

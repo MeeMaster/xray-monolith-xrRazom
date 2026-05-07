@@ -34,9 +34,8 @@ public:
 	virtual void net_Relcase(CObject* O);
 	virtual void UpdateCL();
 
-private:
-	virtual void Explode();
 public:
+	virtual void Explode();
 	virtual void ExplodeParams(const Fvector& pos, const Fvector& dir);
 
 	static float ExplosionEffect(collide::rq_results& storage, CExplosive* exp_obj, CPhysicsShellHolder* blasted_obj,

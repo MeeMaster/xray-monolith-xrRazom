@@ -106,6 +106,12 @@ enum class XrrMsgType : u8
     TRADER_BUY            = 0x40, // peer → host: peer bought item from NPC
     TRADER_SELL           = 0x41, // peer → host: peer sold item to NPC
     TRADER_DELTA          = 0x42, // host → all: item added/removed from trader
+
+    // --- destroyable / explosive object sync ---
+    PEER_DESTROYABLE_HIT  = 0x43, // peer → host: peer hit a destroyable/explosive/breakable object
+    DESTROYABLE_DESTROY   = 0x44, // host → all: CDestroyablePhysicsObject or CBreakableObject destroyed
+    EXPLOSIVE_EXPLODE     = 0x45, // host → all: CExplosiveItem exploded
+    JOIN_DESTROYED_OBJECTS = 0x46, // host → joining peer: bulk of already-destroyed object IDs
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

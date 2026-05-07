@@ -246,29 +246,18 @@ void xrr_force_destroy_object(u16 id)
     }
 
     // Orphan: game_object exists but has no server entity.
-    // The event pipeline can't process it — detach directly.
+    // The event pipeline can't process GE_DESTROY without one, so detach
+    // from parent and queue for deferred destruction.  Do NOT call DropItem —
+    // it activates a physics shell for the drop animation, and ODE's physics
+    // thread can collide with the new geom before the destroy-queue tears it
+    // down, causing a use-after-free in play_object().
     Msg("[xrRazom] force_destroy_object: orphan path id=%u", id);
 
-    CObject* parent = obj->H_Parent();
-    if (parent)
-    {
-        CInventoryOwner* inv_owner = smart_cast<CInventoryOwner*>(parent);
-        CGameObject*     game_obj  = smart_cast<CGameObject*>(obj);
-        CInventoryItem*  inv_item  = smart_cast<CInventoryItem*>(obj);
+    if (obj->H_Parent())
+        obj->H_SetParent(NULL, true);
 
-        if (inv_owner && game_obj && inv_item
-            && inv_item->m_pInventory
-            && inv_item->CurrPlace() != eItemPlaceUndefined)
-        {
-            obj->SetTmpPreDestroy(TRUE);
-            inv_owner->inventory().DropItem(game_obj, true, true);
-        }
-        else
-        {
-            obj->H_SetParent(NULL, true);
-        }
-    }
-
+    obj->setVisible(FALSE);
+    obj->setEnabled(FALSE);
     obj->setDestroy(TRUE);
 }
 

@@ -9,6 +9,7 @@
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_world_items.h"
+#include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_trade_sync.h"
 #include "xrr_rpc_monster_ability.h"
@@ -635,6 +636,7 @@ void XrrNetManager::end_session()
     xrr_world_items_clear();
     xrr_npc_lock_clear();
     xrr_trade_sync_clear();
+    xrr_destroyed_clear();
     XrrPdaSync::on_session_end();
 
     {

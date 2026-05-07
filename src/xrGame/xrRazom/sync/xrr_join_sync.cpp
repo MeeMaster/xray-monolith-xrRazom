@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_join_sync.h"
 #include "xrr_world_items.h"
+#include "xrr_destroyable_sync.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
@@ -621,6 +622,13 @@ void traders(HSteamNetConnection conn, u64 netid)
 void world_items(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_world_items(static_cast<u32>(conn), netid);
+}
+
+// ── Destroyed objects ───────────────────────────────────────────────────────
+
+void destroyed_objects(HSteamNetConnection conn, u64 netid)
+{
+    xrr_send_join_destroyed_objects(conn, netid);
 }
 
 }  // namespace XrrJoinSync
