@@ -57,6 +57,7 @@
 #include "Flashlight.h"
 #include "xrRazom/net/xrr_net_manager.h"
 #include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/sync/xrr_trade_sync.h"
 
 namespace MemorySpace
 {
@@ -1338,10 +1339,14 @@ void CScriptGameObject::buy_supplies(CScriptIniFile* ini_file, LPCSTR section)
 		return;
 	}
 
+	xrr_host_restock_snapshot(object().ID());
+
 	inventory_owner->buy_supplies(
 		*ini_file,
 		section
 	);
+
+	xrr_host_restock_schedule(object().ID());
 }
 
 void CScriptGameObject::buy_item_condition_factor(float factor)

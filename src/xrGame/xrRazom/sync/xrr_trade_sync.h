@@ -62,5 +62,17 @@ bool xrr_trade_is_synced(u32 host_id);
 // Called every frame — applies pending stock once mirror NPCs appear.
 void xrr_tick_pending_trader_stock();
 
+// ── Host: restock detection (buy_supplies hook) ────────────────────────────
+
+// Called before buy_supplies — snapshots current inventory item IDs.
+void xrr_host_restock_snapshot(u16 npc_id);
+
+// Called after buy_supplies — schedules a deferred diff against the snapshot.
+void xrr_host_restock_schedule(u16 npc_id);
+
+// Called every frame from XrrNetManager::update — processes deferred diffs
+// and broadcasts TRADER_DELTA for any new items.
+void xrr_tick_restock_diffs();
+
 // ── Cleanup ──────────────────────────────────────────────────────────────────
 void xrr_trade_sync_clear();

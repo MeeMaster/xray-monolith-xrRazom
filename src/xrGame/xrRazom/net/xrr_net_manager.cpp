@@ -320,6 +320,7 @@ void XrrNetManager::update(lua_State* L)
     xrr_npc_lock_tick();                  // auto-release stale NPC dialog locks
     xrr_tick_trade_open();                // deferred trade UI open after stock reconciliation
     xrr_tick_pending_trader_stock();      // apply queued trader stock once mirror NPCs spawn
+    xrr_tick_restock_diffs();             // host: broadcast deltas after buy_supplies restocks
 
     // Pending join: once game_loaded is set (actor alive on a real level, not fake_start),
     // redirect client to the host's level. Pending data survives Lua VM restart; Lua does not.

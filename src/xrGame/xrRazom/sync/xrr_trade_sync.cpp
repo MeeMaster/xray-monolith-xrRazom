@@ -608,6 +608,136 @@ void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id)
     }
 }
 
+// ── Host: restock detection (buy_supplies hook) ────────────────────────────
+
+struct RestockSnapshot
+{
+    xr_vector<u16> item_ids;
+    size_t         se_children_count;
+};
+
+static std::unordered_map<u16, RestockSnapshot> s_restock_snapshots;
+
+struct PendingRestockDiff
+{
+    u16 npc_id;
+    u32 deadline;
+};
+
+static xr_vector<PendingRestockDiff> s_pending_restocks;
+static constexpr u32 RESTOCK_DIFF_DELAY_MS = 800;
+
+void xrr_host_restock_snapshot(u16 npc_id)
+{
+    if (!g_pGameLevel) return;
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
+
+    CObject* obj = Level().Objects.net_Find(npc_id);
+    if (!obj) return;
+    CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj);
+    if (!owner) return;
+
+    RestockSnapshot& snap = s_restock_snapshots[npc_id];
+    snap.item_ids.clear();
+    for (TIItemContainer::iterator it = owner->inventory().m_all.begin();
+         it != owner->inventory().m_all.end(); ++it)
+    {
+        PIItem item = *it;
+        if (item) snap.item_ids.push_back(item->object().ID());
+    }
+
+    const CALifeSimulator* ca = ai().get_alife();
+    CSE_Abstract* se = ca ? ca->objects().object(npc_id, true) : nullptr;
+    snap.se_children_count = se ? se->children.size() : 0;
+}
+
+void xrr_host_restock_schedule(u16 npc_id)
+{
+    if (!g_pGameLevel) return;
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
+
+    auto snap_it = s_restock_snapshots.find(npc_id);
+    if (snap_it == s_restock_snapshots.end()) return;
+
+    // Fast check: if se->children count hasn't grown, buy_supplies didn't spawn.
+    // se->children updates synchronously from alife():create, unlike CInventory
+    // which lags by a frame.
+    const CALifeSimulator* ca = ai().get_alife();
+    if (ca)
+    {
+        CSE_Abstract* se = ca->objects().object(npc_id, true);
+        if (se && se->children.size() <= snap_it->second.se_children_count)
+        {
+            s_restock_snapshots.erase(snap_it);
+            return;
+        }
+    }
+
+    for (size_t i = 0; i < s_pending_restocks.size(); ++i)
+        if (s_pending_restocks[i].npc_id == npc_id) return;
+
+    PendingRestockDiff prd;
+    prd.npc_id  = npc_id;
+    prd.deadline = Device.dwTimeGlobal + RESTOCK_DIFF_DELAY_MS;
+    s_pending_restocks.push_back(prd);
+}
+
+void xrr_tick_restock_diffs()
+{
+    if (s_pending_restocks.empty()) return;
+    if (!g_pGameLevel) return;
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+
+    u32 now = Device.dwTimeGlobal;
+
+    for (size_t i = 0; i < s_pending_restocks.size(); )
+    {
+        if (now < s_pending_restocks[i].deadline) { ++i; continue; }
+
+        u16 npc_id = s_pending_restocks[i].npc_id;
+        s_pending_restocks.erase(s_pending_restocks.begin() + i);
+
+        auto snap_it = s_restock_snapshots.find(npc_id);
+        if (snap_it == s_restock_snapshots.end()) continue;
+
+        CObject* obj = Level().Objects.net_Find(npc_id);
+        if (!obj) { s_restock_snapshots.erase(snap_it); continue; }
+        CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj);
+        if (!owner) { s_restock_snapshots.erase(snap_it); continue; }
+
+        xr_set<u16> old_ids(snap_it->second.item_ids.begin(),
+                            snap_it->second.item_ids.end());
+
+        u32 deltas = 0;
+        for (TIItemContainer::iterator it = owner->inventory().m_all.begin();
+             it != owner->inventory().m_all.end(); ++it)
+        {
+            PIItem item = *it;
+            if (!item) continue;
+            if (old_ids.count(item->object().ID())) continue;
+
+            const char* section = item->object().cNameSect().c_str();
+            float cnd           = item->GetCondition();
+            CWeaponAmmo* ammo   = smart_cast<CWeaponAmmo*>(&item->object());
+            u16 ammo_count      = ammo ? ammo->m_boxCurr : u16(0);
+            CEatableItem* eat   = item->cast_eatable_item();
+            u8 remaining_uses   = eat ? eat->GetRemainingUses() : u8(0);
+
+            broadcast_trade_delta_impl(npc_id, false, section, cnd,
+                                       ammo_count, remaining_uses,
+                                       k_HSteamNetConnection_Invalid);
+            ++deltas;
+        }
+
+        s_restock_snapshots.erase(snap_it);
+        if (deltas)
+            Msg("[xrRazom] restock_diff: npc=%u new_items=%u", npc_id, deltas);
+    }
+}
+
 // ── Cleanup ─────────────────────────────────────────────────────────────────
 
 void xrr_trade_sync_clear()
@@ -618,4 +748,6 @@ void xrr_trade_sync_clear()
     s_stock_pending      = false;
     s_pending_stocks.clear();
     s_synced_traders.clear();
+    s_restock_snapshots.clear();
+    s_pending_restocks.clear();
 }
