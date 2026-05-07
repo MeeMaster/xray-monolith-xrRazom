@@ -708,8 +708,9 @@ void xrr_tick_restock_diffs()
         CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj);
         if (!owner) { s_restock_snapshots.erase(snap_it); continue; }
 
-        xr_set<u16> old_ids(snap_it->second.item_ids.begin(),
-                            snap_it->second.item_ids.end());
+        xr_set<u16> old_ids;
+        for (size_t j = 0; j < snap_it->second.item_ids.size(); ++j)
+            old_ids.insert(snap_it->second.item_ids[j]);
 
         u32 deltas = 0;
         for (TIItemContainer::iterator it = owner->inventory().m_all.begin();
