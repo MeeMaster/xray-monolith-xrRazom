@@ -49,10 +49,10 @@ void xrr_host_broadcast_trade_delta(u32 npc_host_id, bool removed,
 // Detects trade context (live NPC ↔ actor) and broadcasts delta.
 void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id);
 
-// ── Bypass flag for StartTrade re-entry ─────────────────────────────────────
+// ── Open-pending flag for StartTrade re-entry ───────────────────────────────
 
-void xrr_trade_set_bypass(bool v);
-bool xrr_trade_is_bypass();
+void xrr_trade_set_open_pending(bool v);
+bool xrr_trade_is_open_pending();
 void xrr_trade_set_stock_pending(bool v);
 bool xrr_trade_is_stock_pending();
 bool xrr_trade_is_synced(u32 host_id);

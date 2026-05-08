@@ -146,6 +146,7 @@ private:
 
     std::unordered_set<u16>              m_client_ids;
     std::unordered_map<u32, u16>         m_host_to_client;
+    std::unordered_map<u16, u32>         m_client_to_host;
 
     std::unordered_map<u32, u16>         m_dead_host_to_client;
 

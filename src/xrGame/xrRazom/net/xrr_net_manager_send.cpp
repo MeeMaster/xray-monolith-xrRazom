@@ -14,6 +14,12 @@
 #include "PhysicsShellHolder.h"
 #include "ai_object_location.h"
 #include <steam/isteamnetworkingsockets.h>
+#include "InventoryBox.h"
+#include "InventoryOwner.h"
+#include "Inventory.h"
+#include "eatable_item.h"
+#include "../../xrEngine/xr_object_list.h"
+#include "../sync/xrr_pda_sync.h"
 
 // ── Internal send helpers ─────────────────────────────────────────────────────
 
@@ -193,7 +199,8 @@ void XrrNetManager::rpc_anomaly_zones_sync()
     for (u16 i = 0; i < dyn_count; ++i)
     {
         lua_rawgeti(m_L, -1, idx++);
-        w.w_str(lua_tostring(m_L, -1));
+        const char* sec = lua_tostring(m_L, -1);
+        w.w_str(sec ? sec : "");
         lua_pop(m_L, 1);
 
         lua_rawgeti(m_L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(m_L, -1))); lua_pop(m_L, 1);
@@ -562,13 +569,6 @@ void XrrNetManager::rpc_game_news(pcstr caption, pcstr text, pcstr texture,
 }
 
 // ── Container sync ──────────────────────────────────────────────────────────
-
-#include "InventoryBox.h"
-#include "InventoryOwner.h"
-#include "Inventory.h"
-#include "eatable_item.h"
-#include "../../xrEngine/xr_object_list.h"
-#include "../sync/xrr_pda_sync.h"
 
 void XrrNetManager::request_container_contents(u16 id, u8 kind)
 {

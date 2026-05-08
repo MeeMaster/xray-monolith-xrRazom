@@ -31,6 +31,10 @@
 
 // -------------------------------------------------
 
+namespace {
+	struct TradeEntry { xr_string sec; float cnd; u16 ammo; u8 uses; };
+}
+
 void CUIActorMenu::InitTradeMode()
 {
 	m_pInventoryBagList->Show(false);
@@ -567,7 +571,6 @@ void CUIActorMenu::OnBtnPerformTradeBuy(CUIWindow* w, void* d)
 		// xrRazom: capture items before TransferItems clears the list.
 		auto* mgr = XrrNetManager::get();
 		bool do_sync = mgr && mgr->is_session_active();
-		struct TradeEntry { xr_string sec; float cnd; u16 ammo; u8 uses; };
 		xr_vector<TradeEntry> sync_items;
 		if (do_sync)
 		{
@@ -595,14 +598,17 @@ void CUIActorMenu::OnBtnPerformTradeBuy(CUIWindow* w, void* d)
 		// xrRazom: notify host about purchased items.
 		if (do_sync && !sync_items.empty())
 		{
-			u32 npc_host_id = mgr->pending_npc_lock_host_id();
+			u32 npc_host_id;
 			if (mgr->is_host())
 			{
+				CGameObject* partner_go = smart_cast<CGameObject*>(m_pPartnerInvOwner);
+				npc_host_id = partner_go ? partner_go->ID() : 0;
 				for (const auto& e : sync_items)
 					xrr_host_broadcast_trade_delta(npc_host_id, true, e.sec.c_str(), e.cnd, e.ammo, e.uses);
 			}
 			else
 			{
+				npc_host_id = mgr->pending_npc_lock_host_id();
 				for (const auto& e : sync_items)
 					mgr->send_trader_buy(npc_host_id, e.sec.c_str(), e.cnd, e.ammo, e.uses);
 			}
@@ -668,7 +674,6 @@ void CUIActorMenu::OnBtnPerformTradeSell(CUIWindow* w, void* d)
 		// xrRazom: capture items before TransferItems clears the list.
 		auto* mgr = XrrNetManager::get();
 		bool do_sync = mgr && mgr->is_session_active();
-		struct TradeEntry { xr_string sec; float cnd; u16 ammo; u8 uses; };
 		xr_vector<TradeEntry> sync_items;
 		if (do_sync)
 		{
@@ -696,14 +701,17 @@ void CUIActorMenu::OnBtnPerformTradeSell(CUIWindow* w, void* d)
 		// xrRazom: notify host about sold items.
 		if (do_sync && !sync_items.empty())
 		{
-			u32 npc_host_id = mgr->pending_npc_lock_host_id();
+			u32 npc_host_id;
 			if (mgr->is_host())
 			{
+				CGameObject* partner_go = smart_cast<CGameObject*>(m_pPartnerInvOwner);
+				npc_host_id = partner_go ? partner_go->ID() : 0;
 				for (const auto& e : sync_items)
 					xrr_host_broadcast_trade_delta(npc_host_id, false, e.sec.c_str(), e.cnd, e.ammo, e.uses);
 			}
 			else
 			{
+				npc_host_id = mgr->pending_npc_lock_host_id();
 				for (const auto& e : sync_items)
 					mgr->send_trader_sell(npc_host_id, e.sec.c_str(), e.cnd, e.ammo, e.uses);
 			}

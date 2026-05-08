@@ -28,13 +28,13 @@ extern CSE_Abstract* CALifeSimulator__spawn_item2(
     u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id,
     ALife::_OBJECT_ID id_parent);
 
-// ── Bypass flag ─────────────────────────────────────────────────────────────
-static bool s_trade_bypass       = false;
+// ── Open-pending flag ───────────────────────────────────────────────────────
+static bool s_trade_open_pending = false;
 static bool s_stock_pending      = false;
 static xr_set<u32> s_synced_traders;
 
-void xrr_trade_set_bypass(bool v)        { s_trade_bypass = v; }
-bool xrr_trade_is_bypass()               { return s_trade_bypass; }
+void xrr_trade_set_open_pending(bool v)  { s_trade_open_pending = v; }
+bool xrr_trade_is_open_pending()         { return s_trade_open_pending; }
 void xrr_trade_set_stock_pending(bool v) { s_stock_pending = v; }
 bool xrr_trade_is_stock_pending()        { return s_stock_pending; }
 bool xrr_trade_is_synced(u32 host_id)    { return s_synced_traders.count(host_id) > 0; }
@@ -95,9 +95,9 @@ void xrr_tick_trade_open()
     if (!game_sp) return;
 
     Msg("[xrRazom] xrr_tick_trade_open: opening trade UI for npc=%u", npc_id);
-    s_trade_bypass = true;
+    s_trade_open_pending = true;
     game_sp->StartTrade(actor_owner, npc_owner);
-    s_trade_bypass = false;
+    s_trade_open_pending = false;
 }
 
 // ── Host: send trader stock ─────────────────────────────────────────────────
@@ -164,7 +164,12 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
                                        u32 trader_money, u16 local_id)
 {
     // Trader stock is fully host-authoritative: destroy all peer items, spawn host's.
-    u32 destroyed = 0;
+    //
+    // Detach items from inventory and parent BEFORE queueing destruction events.
+    // xrr_force_destroy_object sends GE_OWNERSHIP_REJECT per item, whose handler
+    // calls DropItem → CalcTotalWeight (O(n) scan of m_all). With 400+ items
+    // processed in a single frame the event cascade crashes. Clearing m_all first
+    // and detaching H_Parent makes xrr_force_destroy_object send only GE_DESTROY.
     xr_vector<u16> to_destroy;
     for (TIItemContainer::iterator it = owner->inventory().m_all.begin();
          it != owner->inventory().m_all.end(); ++it)
@@ -172,6 +177,23 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
         PIItem item = *it;
         if (item) to_destroy.push_back(item->object().ID());
     }
+
+    owner->inventory().m_all.clear();
+    owner->inventory().m_ruck.clear();
+    owner->inventory().m_belt.clear();
+
+    for (size_t i = 0; i < to_destroy.size(); ++i)
+    {
+        CObject* obj = Level().Objects.net_Find(to_destroy[i]);
+        if (!obj) continue;
+        CInventoryItem* inv_item = smart_cast<CInventoryItem*>(obj);
+        if (inv_item)
+            inv_item->m_pInventory = NULL;
+        if (obj->H_Parent())
+            obj->H_SetParent(NULL, true);
+    }
+
+    u32 destroyed = 0;
     for (size_t i = 0; i < to_destroy.size(); ++i)
     {
         xrr_force_destroy_object(to_destroy[i]);
@@ -745,7 +767,7 @@ void xrr_trade_sync_clear()
 {
     s_pending_trade_npc  = u16(-1);
     s_pending_trade_time = 0;
-    s_trade_bypass       = false;
+    s_trade_open_pending       = false;
     s_stock_pending      = false;
     s_pending_stocks.clear();
     s_synced_traders.clear();

@@ -115,24 +115,17 @@ void CParticlesPlayer::net_DestroyParticles()
 {
 	if (!m_self_object) return;
 
-	__try
+	for (BoneInfoVecIt b_it = m_Bones.begin(); b_it != m_Bones.end(); b_it++)
 	{
-		for (BoneInfoVecIt b_it = m_Bones.begin(); b_it != m_Bones.end(); b_it++)
-		{
-			SBoneInfo& b_info = *b_it;
+		SBoneInfo& b_info = *b_it;
 
-			for (ParticlesInfoListIt p_it = b_info.particles.begin(); p_it != b_info.particles.end(); p_it++)
-			{
-				SParticlesInfo& p_info = *p_it;
-				if (p_info.ps)
-					CParticlesObject::Destroy(p_info.ps);
-			}
-			b_info.particles.clear();
+		for (ParticlesInfoListIt p_it = b_info.particles.begin(); p_it != b_info.particles.end(); p_it++)
+		{
+			SParticlesInfo& p_info = *p_it;
+			if (p_info.ps)
+				CParticlesObject::Destroy(p_info.ps);
 		}
-	}
-	__except (EXCEPTION_EXECUTE_HANDLER)
-	{
-		Msg("! [xrRazom] net_DestroyParticles: exception during particle cleanup, bones=%u", m_Bones.size());
+		b_info.particles.clear();
 	}
 
 	m_self_object = 0;

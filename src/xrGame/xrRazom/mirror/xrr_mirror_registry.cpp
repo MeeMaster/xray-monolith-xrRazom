@@ -33,6 +33,7 @@ void MirrorRegistry::add(u32 host_id, u16 client_id)
 {
     m_client_ids.insert(client_id);
     m_host_to_client[host_id] = client_id;
+    m_client_to_host[client_id] = host_id;
 }
 
 void MirrorRegistry::remove(u32 host_id)
@@ -51,6 +52,7 @@ void MirrorRegistry::remove(u32 host_id)
             CSE_Abstract* se = ca->objects().object(client_id, true);
             if (se)
             {
+                // Copy: alife->release() modifies se->children in-place.
                 const xr_vector<u16> children_copy = se->children;
                 for (u16 child_id : children_copy)
                 {
@@ -62,6 +64,7 @@ void MirrorRegistry::remove(u32 host_id)
         }
 
         m_client_ids.erase(client_id);
+        m_client_to_host.erase(client_id);
         m_host_to_client.erase(it);
         m_last_flags.erase(client_id);
         m_last_body_state.erase(client_id);
@@ -122,6 +125,7 @@ void MirrorRegistry::clear()
             {
                 CSE_Abstract* se = ca->objects().object(cid, true);
                 if (!se) continue;
+                // Copy: alife->release() modifies se->children in-place.
                 const xr_vector<u16> children_copy = se->children;
                 for (u16 child_id : children_copy)
                 {
@@ -135,6 +139,7 @@ void MirrorRegistry::clear()
 
     m_client_ids.clear();
     m_host_to_client.clear();
+    m_client_to_host.clear();
     m_dead_host_to_client.clear();
     m_last_flags.clear();
     m_last_body_state.clear();
@@ -158,12 +163,8 @@ u16 MirrorRegistry::client_id(u32 host_id) const
 
 u32 MirrorRegistry::host_id(u16 client_id) const
 {
-    for (const auto& kv : m_host_to_client)
-    {
-        if (kv.second == client_id)
-            return kv.first;
-    }
-    return u32(0);  // not found — entity IDs start from 1
+    auto it = m_client_to_host.find(client_id);
+    return (it != m_client_to_host.end()) ? it->second : u32(0);
 }
 
 u16 MirrorRegistry::client_id_including_dead(u32 host_id) const
@@ -180,6 +181,7 @@ u32 MirrorRegistry::host_id_including_dead(u16 client_id) const
     u32 hid = host_id(client_id);
     if (hid != u32(0))
         return hid;
+    // O(n) scan over dead table — bounded by kills per session (typically < 50).
     for (const auto& kv : m_dead_host_to_client)
     {
         if (kv.second == client_id)

@@ -172,7 +172,7 @@ void CUIGameSP::StartTrade(CInventoryOwner* pActorInv, CInventoryOwner* pOtherOw
 
 	// xrRazom: first trade with this NPC — request stock from host, open UI on response.
 	// Subsequent opens skip (deltas keep inventory current).
-	if (!xrr_trade_is_bypass())
+	if (!xrr_trade_is_open_pending())
 	{
 		auto* mgr = XrrNetManager::get();
 		if (mgr && mgr->is_session_active() && !mgr->is_host())
