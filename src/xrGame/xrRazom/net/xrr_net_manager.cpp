@@ -302,7 +302,7 @@ void XrrNetManager::update(lua_State* L)
                     const auto* p = static_cast<const u8*>(msg->m_pData);
                     xr_vector<u8> raw;
                     raw.assign(p, p + msg->m_cbSize);
-                    xrr_on_hello_received(L, msg->m_conn, raw, m_players, m_nickname.c_str());
+                    xrr_on_hello_received(L, msg->m_conn, raw, *this);
                 }
                 else
                     m_rpc.enqueue(msg->m_conn, msg->m_pData, static_cast<u32>(msg->m_cbSize));

@@ -193,7 +193,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendPeerStashDeploy",      &XrrNetManager::send_peer_stash_deploy)
             .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)
             .def("BroadcastContainerContents", &XrrNetManager::broadcast_container_contents)
-            .def("EndSession",               &XrrNetManager::end_session),
+            .def("EndSession",               &XrrNetManager::end_session)
+            .def("HasPeerData",              &XrrNetManager::has_peer_data_lua),
 
         def("SteamGameManager",       &lua_SteamGameManager),
         def("SteamServer",            &lua_SteamServer),

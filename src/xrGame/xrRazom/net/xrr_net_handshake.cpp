@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_net_handshake.h"
+#include "xrr_net_manager.h"
 #include "xrr_net_rpc.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_buf.h"
@@ -19,7 +20,7 @@ void xrr_send_hello(HSteamNetConnection conn, u64 snetid, pcstr nickname)
 
 void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
                             const xr_vector<u8>& raw,
-                            XrrPlayerManager& players, pcstr host_nickname)
+                            XrrNetManager& mgr)
 {
     if (raw.size() <= 1)
     {
@@ -49,8 +50,10 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         return;
     }
 
-    // Ignore duplicate HELLO from already-registered peer (e.g. second call from actor_on_first_update).
+    XrrPlayerManager& players = *mgr.get_player_manager();
     xr_string nick_str(nickname.ptr, nickname.len);
+
+    // Ignore duplicate HELLO from already-registered peer.
     for (const auto& p : players.peers())
     {
         if (p.netid == peer_id)
@@ -60,6 +63,7 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         }
     }
 
+    // Reject if nickname is in use by an active peer.
     for (const auto& p : players.peers())
     {
         if (_stricmp(p.nickname.c_str(), nick_str.c_str()) == 0)
@@ -69,7 +73,7 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
             return;
         }
     }
-    if (host_nickname && _stricmp(host_nickname, nick_str.c_str()) == 0)
+    if (_stricmp(mgr.get_nickname(), nick_str.c_str()) == 0)
     {
         Msg("[xrRazom] HELLO rejected: nickname '%s' matches host", nick_str.c_str());
         SteamNetworkingSockets()->CloseConnection(conn, 0, "nickname taken", false);
@@ -77,6 +81,7 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
     }
 
     players.add_peer(peer_id, conn, nick_str.c_str());
+    mgr.peer_db().ensure(nick_str.c_str(), peer_id);
     Msg("[xrRazom] HELLO accepted: peer_id=%llu nick=%s", peer_id, nick_str.c_str());
 
     if (L)

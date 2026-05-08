@@ -12,10 +12,12 @@ local player_nicknames = {}
 -- Tips and map ops are only safe after this point.
 local player_ready = {}
 
--- Returns true when the peer has a saved character on disk (Sprint B: peer file persistence).
--- Until peer files are implemented this always returns false → all peers go through faction select.
+-- Returns true when the host has saved state for this peer (in-memory persistence).
+-- Returning peers skip faction select and go straight to LOAD_LEVEL.
 local function has_peer_file(peer_netid)
-    return false
+    local nick = player_nicknames[peer_netid]
+    if not nick then return false end
+    return GameManager:HasPeerData(nick)
 end
 
 -- Join-time bulk + per-peer proxy stalker lifecycle live entirely on the C++ side:
@@ -58,13 +60,14 @@ end
 -- This is the correct moment for all heavy sync.
 -- lvid/gvid are the peer's navigation vertex IDs, needed to correctly place the proxy NPC.
 -- weapon_section and active_slot are the peer's current weapon for initial sync.
-function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapon_section, active_slot)
+function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapon_section, active_slot, is_returning)
     if player_ready[player_netid] then return end  -- skip duplicate from fake_start→real-level transition
     log("[xrRazom][Server] Client ready: id=" .. tostring(player_netid)
         .. " visual=" .. tostring(visual) .. " faction=" .. tostring(faction)
         .. " pos=(" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z) .. ")"
         .. " lvid=" .. tostring(lvid) .. " gvid=" .. tostring(gvid)
-        .. " weapon=" .. tostring(weapon_section) .. " slot=" .. tostring(active_slot))
+        .. " weapon=" .. tostring(weapon_section) .. " slot=" .. tostring(active_slot)
+        .. " returning=" .. tostring(is_returning))
 
     local nick = player_nicknames[player_netid] or ("peer " .. tostring(player_netid))
     player_ready[player_netid] = true

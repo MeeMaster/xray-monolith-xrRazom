@@ -8,6 +8,7 @@
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_physics_sync.h"
+#include "Level.h"
 
 // ── Join-sync message handlers ────────────────────────────────────────────────
 
@@ -307,12 +308,39 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     XrrStrView weapon  = rd.r_str();
     u8         slot    = rd.r_u8();
 
+    auto* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
     // Idempotent per peer: duplicate CLIENT_READY (fake_start → real-level
     // transition) is silently dropped by sync_join_all.
-    if (auto* mgr = XrrNetManager::get())
-        mgr->get_player_manager()->sync_join_all(snetid, L);
+    mgr->get_player_manager()->sync_join_all(snetid, L);
 
-    // Notify Lua for spawn handling
+    bool is_returning = false;
+    xr_string nick = mgr->get_player_manager()->peer_nickname(snetid);
+    PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
+
+    if (pd && pd->has_character)
+    {
+        is_returning = true;
+        if (g_pGameLevel && pd->last_level == Level().name())
+        {
+            x = pd->last_pos.x;
+            y = pd->last_pos.y;
+            z = pd->last_pos.z;
+        }
+    }
+
+    if (pd)
+    {
+        pd->has_character = true;
+        pd->faction       = xr_string(faction.ptr, faction.len);
+        pd->visual        = xr_string(visual.ptr, visual.len);
+        pd->weapon_section = xr_string(weapon.ptr, weapon.len);
+        pd->active_slot   = slot;
+        if (g_pGameLevel)
+            pd->last_level = Level().name();
+    }
+
     lua_pushnumber(L, static_cast<lua_Number>(snetid));
     lua_pushlstring(L, visual.ptr, visual.len);
     lua_pushlstring(L, faction.ptr, faction.len);
@@ -323,7 +351,8 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     lua_pushnumber(L, static_cast<lua_Number>(gvid));
     lua_pushlstring(L, weapon.ptr, weapon.len);
     lua_pushnumber(L, slot);
-    xrr_lua_call_safe(L, "OnClientReady", 10);
+    lua_pushboolean(L, is_returning);
+    xrr_lua_call_safe(L, "OnClientReady", 11);
 }
 
 // Empty payload. Sentinel that ends Phase A of the join sync — peer's
