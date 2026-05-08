@@ -20,8 +20,7 @@ public:
     xr_string peer_nickname(u64 netid) const;  // returns "" if not found
 
     // Join-time sync — called from dispatch on CLIENT_READY.
-    // Returns false and skips sync if this peer already received its join bundle
-    // (guards against duplicate CLIENT_READY from fake_start → real-level transition).
+    // Returns false and skips sync if this peer already received its join bundle.
     bool sync_join_all(u64 netid, lua_State* L);
 
     // Allows re-sync on reconnect without removing the peer from the registry.

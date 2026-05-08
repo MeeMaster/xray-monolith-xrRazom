@@ -52,6 +52,7 @@ public:
     static XrrNetManager* get() noexcept           { return s_instance; }
 
     void set_game_loaded(bool loaded);
+    bool is_game_loaded() const { return m_game_loaded; }
     void set_max_players(int n);
     void set_friendly_fire(bool enabled);
     bool friendly_fire() const { return m_friendly_fire; }
@@ -153,7 +154,7 @@ public:
     void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z, u32 lvid, u32 gvid);
 
     // Engine hook called from CActor::net_Spawn (local actor only). Sends
-    // CLIENT_READY if peer + level not fake_start + no pending join. No-op
+    // CLIENT_READY if peer + no pending join. No-op
     // for solo, host, or when the gates fail. Replaces the Lua block in
     // xrr_callbacks.script's actor_on_first_update — fires at level-load
     // completion so host's bulk has the full RTT window to arrive before
@@ -161,10 +162,15 @@ public:
     void on_local_actor_net_spawned();
 
     // Pending join target — survives Lua VM restart (set on SHOW_START/LOAD_LEVEL receive).
-    // Consumed by update() which calls _G.xrr_do_pending_join once game_loaded is true.
+    // Consumed by xrr_override_actor_level() in Level_start.cpp (net_start2 hook).
     void   set_pending_join(pcstr level, u32 lvid, u32 gvid, float x, float y, float z);
     void   clear_pending_join();
     bool   has_pending_join() const;
+    u32    pending_join_gvid() const { return m_pending_join_gvid; }
+    u32    pending_join_lvid() const { return m_pending_join_lvid; }
+    float  pending_join_x()    const { return m_pending_join_x; }
+    float  pending_join_y()    const { return m_pending_join_y; }
+    float  pending_join_z()    const { return m_pending_join_z; }
 
     // ID translation — delegates to XrrPlayerManager
     u16 get_local_id_by_server_id(u16 server_id) const;

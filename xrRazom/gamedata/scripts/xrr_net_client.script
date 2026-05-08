@@ -272,10 +272,9 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z)
     JoinTargetY     = pos_y
     JoinTargetZ     = pos_z
     -- If already on a real level, trigger the transition immediately.
-    -- If pre-game (reconnect) or on fake_start: globals stay set; actor_on_first_update picks them up.
-    if level.present() and level.name() ~= "fake_start" then
-        -- Clear the C++ pending join before calling ChangeLevel so update() doesn't
-        -- fire xrr_do_pending_join a second time once the actor spawns on the new level.
+    -- If pre-game: C++ try_start_game triggers engine boot with direct level load.
+    if level.present() then
+        -- Clear game_loaded so the new level's actor_on_first_update re-fires SetGameLoaded.
         GameManager:SetGameLoaded(false)
         local p = vector():set(JoinTargetX or 0, JoinTargetY or 0, JoinTargetZ or 0)
         local l, g = JoinTargetLvid, JoinTargetGvid

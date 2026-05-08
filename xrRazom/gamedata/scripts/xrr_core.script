@@ -339,18 +339,6 @@ _G.alife_release_id          = function(id, msg) return alife_release(alife_obje
 _G.alife_release_full_id     = function(id, msg) return alife_release_full(alife_object(id), msg) end
 _G.alife_release_client_id   = function(id, msg) return alife_release_client(alife_object(id), msg) end
 
--- ============================================================
--- CHANGELEVEL INTERCEPTOR
--- Catches faction-select's ChangeLevel call when the client is joining.
--- Substitutes host coords stored in JoinTarget* globals.
--- ============================================================
--- Level-change helper called by XrrNetManager::update() once game_loaded is set.
--- C++ passes coords and vertex IDs directly; Lua constructs the vector and calls ChangeLevel.
-_G.xrr_do_pending_join = function(x, y, z, lvid, gvid)
-    log(string.format("[xrRazom] xrr_do_pending_join | lvid=%d gvid=%d pos=(%.1f,%.1f,%.1f)", lvid, gvid, x, y, z))
-    ChangeLevel(vector():set(x, y, z), lvid, gvid, VEC_ZERO)
-end
-
 -- Returns db.storage[db.actor:id()].pstor (the actor's persistent script storage).
 -- Called by C++ sync_join_actor_pstor to avoid complex db.actor:id() call-chain in C API.
 _G.xrr_get_actor_pstor = function()

@@ -81,7 +81,6 @@ void XrrNetManager::on_local_actor_net_spawned()
 {
     if (!m_client.is_connected())  return;  // solo or host — nothing to send
     if (has_pending_join())        return;  // pending level change; defer until that level fires net_Spawn
-    if (Level().name() == shared_str("fake_start")) return;  // faction-select transient
 
     CActor* actor = Actor();
     if (!actor) return;

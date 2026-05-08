@@ -109,6 +109,25 @@ static void try_show_faction_ui(lua_State* L)
     lua_pop(L, 1);  // ui_main_menu
 }
 
+// Calls ui_main_menu.INSTANCE:StartGame() to trigger engine boot.
+// For returning peers who skip faction select — fires the same console command
+// chain that the faction UI callback normally triggers.
+static void try_start_game(lua_State* L)
+{
+    lua_getglobal(L, "ui_main_menu");
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
+    lua_getfield(L, -1, "INSTANCE");
+    if (lua_isnil(L, -1))    { lua_pop(L, 2); return; }
+    lua_getfield(L, -1, "StartGame");
+    if (lua_isfunction(L, -1))
+    {
+        lua_pushvalue(L, -2);   // self
+        xrr_lua_pcall(L, 1, 0, "StartGame");
+    }
+    else lua_pop(L, 1);
+    lua_pop(L, 2);  // INSTANCE + ui_main_menu
+}
+
 // ── Join message handlers ────────────────────────────────────────────────────
 
 static void handle_load_level(lua_State* L, XrrReader& rd)
@@ -139,6 +158,12 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     lua_pushnumber(L, y);
     lua_pushnumber(L, z);
     xrr_lua_call_safe(L, "OnLoadLevel", 6);
+
+    if (auto* mgr = XrrNetManager::get())
+    {
+        if (!mgr->is_game_loaded())
+            try_start_game(L);
+    }
 }
 
 static void handle_show_start(lua_State* L, XrrReader& rd)
@@ -311,8 +336,8 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     auto* mgr = XrrNetManager::get();
     if (!mgr) return;
 
-    // Idempotent per peer: duplicate CLIENT_READY (fake_start → real-level
-    // transition) is silently dropped by sync_join_all.
+    // Idempotent per peer: duplicate CLIENT_READY is silently dropped
+    // by sync_join_all's m_ready_peers guard.
     mgr->get_player_manager()->sync_join_all(snetid, L);
 
     bool is_returning = false;
@@ -322,7 +347,7 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     if (pd && pd->has_character)
     {
         is_returning = true;
-        if (g_pGameLevel && pd->last_level == Level().name())
+        if (g_pGameLevel && pd->last_level == Level().name().c_str())
         {
             x = pd->last_pos.x;
             y = pd->last_pos.y;
@@ -338,7 +363,7 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
         pd->weapon_section = xr_string(weapon.ptr, weapon.len);
         pd->active_slot   = slot;
         if (g_pGameLevel)
-            pd->last_level = Level().name();
+            pd->last_level = Level().name().c_str();
     }
 
     lua_pushnumber(L, static_cast<lua_Number>(snetid));

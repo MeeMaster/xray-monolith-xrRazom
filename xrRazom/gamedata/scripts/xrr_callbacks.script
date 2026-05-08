@@ -21,12 +21,6 @@ local function actor_on_first_update()
     -- pushing settings to the DLL.
     _G.GameLoaded = true
 
-    -- fake_start immediately transitions to the faction-start level.
-    -- Setting m_game_loaded here would race the vanilla level-change and lose;
-    -- SendClientReady on fake_start would trigger host sync before peer is on the
-    -- real level. Skip all online setup until the real level fires this callback.
-    if level.present() and level.name() == "fake_start" then return end
-
     GameManager:SetGameLoaded(true)
     RestoreSettings()
 

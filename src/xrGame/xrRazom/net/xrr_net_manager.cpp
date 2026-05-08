@@ -177,7 +177,8 @@ void XrrNetManager::set_nickname(pcstr name)
 
 bool XrrNetManager::has_peer_data_lua(pcstr nickname) const
 {
-    return m_peer_db.has(nickname);
+    const PeerPlayerData* pd = m_peer_db.find(nickname);
+    return pd && pd->has_character;
 }
 
 // ── Settings (plain setters — no GNS side effects per RE findings) ────────────
@@ -351,19 +352,6 @@ void XrrNetManager::update(lua_State* L)
         xrr_tick_trade_open();
         xrr_tick_pending_trader_stock();
         xrr_tick_restock_diffs();
-    }
-
-    // Pending join: once game_loaded is set (actor alive on a real level, not fake_start),
-    // redirect client to the host's level. Pending data survives Lua VM restart; Lua does not.
-    if (m_game_loaded && !m_is_host && !m_pending_join_level.empty() && L)
-    {
-        lua_pushnumber(L, m_pending_join_x);
-        lua_pushnumber(L, m_pending_join_y);
-        lua_pushnumber(L, m_pending_join_z);
-        lua_pushnumber(L, static_cast<lua_Number>(m_pending_join_lvid));
-        lua_pushnumber(L, static_cast<lua_Number>(m_pending_join_gvid));
-        if (xrr_lua_call_safe(L, "xrr_do_pending_join", 5))
-            clear_pending_join();
     }
 
     // Host-side AI state broadcast — run after RPC dispatch so any new mirror registrations
