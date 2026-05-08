@@ -143,3 +143,17 @@ void xrr_on_world_item_taken  (u16 item_id);
 void xrr_on_world_item_offline(u16 item_id);
 void xrr_on_world_item_destroy(u16 item_id);
 
+// Returns true when this machine is the session host (or no session is active).
+// False when this machine is a connected peer.
+bool xrr_is_host();
+
+// Physics sync hooks — replicate impulse events bidirectionally and mark
+// explosion blast areas for physics tracking. No-op outside an active session.
+void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,
+                         const Fvector& dir, float impulse, u16 bone_id);
+void xrr_mark_phys_explosion(const Fvector& center, float radius);
+
+// Returns true when the given item has been frozen (made immovable) by xrRazom
+// physics sync. Frozen items must not receive physics impulses.
+bool xrr_is_item_frozen(u16 id);
+

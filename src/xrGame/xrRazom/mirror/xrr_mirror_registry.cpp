@@ -208,6 +208,12 @@ bool xrr_friendly_fire()
     return mgr && mgr->friendly_fire();
 }
 
+bool xrr_is_host()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    return !mgr || mgr->is_host();
+}
+
 #include "Level.h"
 #include "entity_alive.h"
 

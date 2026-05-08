@@ -6,6 +6,7 @@
 #include "../mirror/xrr_mirror_registry.h"
 #include "../sync/xrr_online_bulk.h"
 #include "../player/xrr_player_sync.h"  // XrrPlayerSyncState (m_player_sync)
+#include "../sync/xrr_physics_sync.h"  // XrrPhysBroadcast (m_phys_broadcast)
 #include <steam/isteamnetworkingsockets.h>
 #include <atomic>
 #include <mutex>
@@ -293,6 +294,7 @@ private:
     XrrClient           m_client;
     XrrRpcDispatcher    m_rpc;
     XrrAiBroadcast      m_ai_broadcast;
+    XrrPhysBroadcast    m_phys_broadcast;
     HSteamNetPollGroup  m_poll_group{ k_HSteamNetPollGroup_Invalid };
 
     xr_vector<xr_string> m_blocked_info_portions;
@@ -316,6 +318,11 @@ public:
     // Player-sync state — outbound delta baseline + addon-poll baseline. Defined in
     // xrr_player_sync.h. Owned here so reset is tied to session lifecycle (end_session).
     XrrPlayerSyncState m_player_sync;
+
+    // Physics object sync — host-side broadcast loop. Tracked objects are synced at
+    // 10 Hz; peer impulses and explosion blasts register objects into the tracked set.
+    XrrPhysBroadcast&       phys_broadcast()       { return m_phys_broadcast; }
+    const XrrPhysBroadcast& phys_broadcast() const { return m_phys_broadcast; }
 private:
 
     // Player dummy tracking (host side: host_id set; peer side: client_id map)

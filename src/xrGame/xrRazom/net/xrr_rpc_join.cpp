@@ -7,6 +7,7 @@
 #include "../sync/xrr_pstor_serialize.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_destroyable_sync.h"
+#include "../sync/xrr_physics_sync.h"
 
 // ── Join-sync message handlers ────────────────────────────────────────────────
 
@@ -394,6 +395,10 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     case XrrMsgType::JOIN_DESTROYED_OBJECTS:
         xrr_handle_join_destroyed_objects(rd);
+        return true;
+
+    case XrrMsgType::JOIN_PHYS_OBJECTS:
+        xrr_handle_join_phys_objects(rd);
         return true;
 
     default:

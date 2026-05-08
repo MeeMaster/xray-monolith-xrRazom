@@ -112,6 +112,11 @@ enum class XrrMsgType : u8
     DESTROYABLE_DESTROY   = 0x44, // host → all: CDestroyablePhysicsObject or CBreakableObject destroyed
     EXPLOSIVE_EXPLODE     = 0x45, // host → all: CExplosiveItem exploded
     JOIN_DESTROYED_OBJECTS = 0x46, // host → joining peer: bulk of already-destroyed object IDs
+
+    // --- physics object sync ---
+    PHYS_STATE_BULK       = 0x47, // host → peer: batched physics correction (unreliable, 10 Hz)
+    PHYS_IMPULSE          = 0x48, // bidirectional: physics impulse event (reliable)
+    JOIN_PHYS_OBJECTS     = 0x49, // host → joining peer: displaced physics objects bulk (reliable)
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

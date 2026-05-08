@@ -71,6 +71,7 @@ static u32 pop_world_item_exclude(u16 item_id)
 // ── Peer-side tracking map ──────────────────────────────────────────────────
 
 static xr_map<u32, u16> s_host_to_local;  // host_item_id → peer-local alife id
+static xr_map<u16, u32> s_local_to_host;  // peer-local alife id → host_item_id
 
 // ── Deferred position fixup ────────────────────────────────────────────────
 // CGameObject is created asynchronously (queued spawn packet), so we can't
@@ -193,6 +194,7 @@ void xrr_world_items_clear()
     }
 
     s_host_to_local.clear();
+    s_local_to_host.clear();
     s_suppress.clear();
     s_pending_fixups.clear();
     s_pending_rejects.clear();
@@ -444,6 +446,7 @@ static void spawn_ground_item(u32 host_item_id, const char* section,
     }
 
     s_host_to_local[host_item_id] = se->ID;
+    s_local_to_host[se->ID] = host_item_id;
 
     CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
     if (dyn && !dyn->m_bOnline)
@@ -522,6 +525,7 @@ void xrr_handle_world_item_remove(XrrReader& rd)
 
     u16 local_id = it->second;
     s_host_to_local.erase(it);
+    s_local_to_host.erase(local_id);
     release_ground_item(local_id);
 }
 
@@ -554,4 +558,18 @@ void xrr_handle_join_world_items(XrrReader& rd)
     }
 
     Msg("[xrRazom] JoinWorldItems: received %u items", count);
+}
+
+// ── Public ID translation (for physics sync) ──────────────────────────────
+
+u16 xrr_host_to_local_item_id(u32 host_id)
+{
+    auto it = s_host_to_local.find(host_id);
+    return (it != s_host_to_local.end()) ? it->second : u16(-1);
+}
+
+u32 xrr_local_to_host_item_id(u16 local_id)
+{
+    auto it = s_local_to_host.find(local_id);
+    return (it != s_local_to_host.end()) ? it->second : 0;
 }

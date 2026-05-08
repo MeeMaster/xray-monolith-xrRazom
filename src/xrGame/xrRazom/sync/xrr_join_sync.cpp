@@ -3,6 +3,7 @@
 #include "xrr_join_sync.h"
 #include "xrr_world_items.h"
 #include "xrr_destroyable_sync.h"
+#include "xrr_physics_sync.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
@@ -629,6 +630,11 @@ void world_items(HSteamNetConnection conn, u64 netid)
 void destroyed_objects(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_destroyed_objects(conn, netid);
+}
+
+void physics_objects(HSteamNetConnection conn, u64 netid)
+{
+    xrr_send_join_physics_objects(conn, netid);
 }
 
 }  // namespace XrrJoinSync

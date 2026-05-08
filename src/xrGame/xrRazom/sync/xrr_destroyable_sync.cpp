@@ -9,6 +9,7 @@
 #include "../../xrEngine/xr_object_list.h"
 #include "Hit.h"
 #include "GameObject.h"
+#include "xrr_physics_sync.h"
 
 // ── Destroyed-object tracking ───────────────────────────────────────────────
 
@@ -74,6 +75,8 @@ void xrr_on_explosive_exploded(u16 object_id, u16 initiator_id,
     if (!obj || !xrr_is_explosive_item(obj)) return;
 
     xrr_destroyed_add(object_id);
+
+    xrr_mark_phys_explosion(pos, 10.f);
 
     XrrWriter w;
     w.w_u16(object_id);

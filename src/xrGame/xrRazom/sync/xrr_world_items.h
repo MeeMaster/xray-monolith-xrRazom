@@ -44,3 +44,8 @@ void xrr_world_items_update();
 
 // Peer-side: clear tracking map (call on level transition / disconnect).
 void xrr_world_items_clear();
+
+// Peer-side ID translation for physics sync.
+// Translates dynamically-spawned item IDs between host and peer address spaces.
+u16 xrr_host_to_local_item_id(u32 host_id);  // returns 0xFFFF if not found
+u32 xrr_local_to_host_item_id(u16 local_id);  // returns 0 if not found

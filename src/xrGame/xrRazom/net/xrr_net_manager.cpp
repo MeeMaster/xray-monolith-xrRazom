@@ -183,6 +183,7 @@ void XrrNetManager::set_game_loaded(bool loaded)
     {
         clear_pending_join();
         m_ai_broadcast.reset();   // drop cached state so first tick after load does a full send
+        m_phys_broadcast.reset(); // drop tracked physics objects
         xrr_player_sync_reset();  // reset baseline so next tick sends a full heartbeat, not a delta
     }
 }
@@ -339,7 +340,14 @@ void XrrNetManager::update(lua_State* L)
     // Host-side AI state broadcast — run after RPC dispatch so any new mirror registrations
     // from ALIFE_ENTITY_ONLINE are processed before the next harvest iteration.
     if (m_is_host && m_game_loaded && !m_players.peers().empty())
+    {
         m_ai_broadcast.on_host_tick(Device.dwTimeDelta, this);
+        m_phys_broadcast.on_host_tick(Device.dwTimeDelta, this);
+    }
+
+    // Peer-side physics scan — detect objects the peer pushed so host can replicate.
+    if (!m_is_host && m_game_loaded && m_client.is_connected())
+        m_phys_broadcast.on_peer_tick(Device.dwTimeDelta, this);
 
     // Player state sync — both host and peers send their own state.
     if (m_game_loaded && (m_is_host || m_client.is_connected()))

@@ -560,3 +560,170 @@ Changed from `private` to `public` in `Explosive.h` — needed for `xrr_force_ex
 - **Object offline**: if target went offline before host processes forwarded hit, hit is silently dropped.
 - **Debris physics**: skeleton replacement objects (`GenSpawnReplace`) spawn independently on each side with their own physics. Cosmetic — no position sync needed.
 - **Explosive barrels not yet found in testing**: destroyable crates and glass confirmed working; explosive barrel test pending (need to locate one on a shared level).
+
+---
+
+## 16. Physics Object Sync
+
+**Status: Shipped (2026-05-08)**
+
+### What was built
+
+New files:
+
+- `src/xrGame/xrRazom/sync/xrr_physics_sync.h` — `XrrPhysBroadcast` class, `PhysSyncEntry`, bridge declarations
+- `src/xrGame/xrRazom/sync/xrr_physics_sync.cpp` — host/peer tick loops, impulse bridge, handlers, item freeze, join-time bulk
+
+Three message types: `PHYS_STATE_BULK (0x47)`, `PHYS_IMPULSE (0x48)`, `JOIN_PHYS_OBJECTS (0x49)`.
+
+### Architecture — three layers
+
+**Layer 1 — Bidirectional impulse replication** (reliable, event-driven):
+
+When any player kicks/shoots a physics prop, `PHHit` calls `xrr_on_phys_impulse()` which sends the actual impulse parameters (hit_pos, dir, magnitude, bone_id) via `PHYS_IMPULSE`. The remote machine applies the same impulse via `shell->applyHit()`. ODE handles the resulting trajectory naturally on both sides.
+
+- Host → all peers (broadcast)
+- Peer → host only (host decides truth)
+- CEntity and CInventoryItem objects are excluded (entities have their own sync; items are frozen)
+
+**Layer 2 — Host-authoritative velocity correction** (unreliable, 10 Hz):
+
+Host scans for displaced physics objects within 50m of either player at 1 Hz, then sends `PHYS_STATE_BULK` at 10 Hz with position + quaternion + velocity for tracked objects. Peer applies velocity correction instead of position snapping:
+
+- `error < 5cm` → ignore (within tolerance)
+- `5cm–50cm` → velocity nudge: `linear_vel += error * VEL_CORRECTION_K(5.0)` + quat slerp(0.08). Object drifts naturally toward host position.
+- `error > 50cm` → hard snap via `set_State()` (something went very wrong)
+
+Objects stop being tracked after 3s with no movement (settled). Re-tracked if they move >30cm from settled position.
+
+**Layer 3 — Contact push state reports** (reliable, 10 Hz when pushing):
+
+Proxy stalker dummies don't physically push objects (their character controller doesn't generate `TTestDepthCallback` contacts on the remote machine). `detect_contact_push()` on the peer detects when the local player is walking into a physics prop (proximity + movement direction heuristic) and sends the crate's actual position + velocity to the host via `PHYS_IMPULSE` with `bone_id = 0xFFFF` sentinel.
+
+Host detects the sentinel and applies the same velocity-correction mechanism (position-proportional nudge + 30% velocity blend toward peer's reported velocity). This is host-authoritative and N-player safe — each peer's state reports are processed independently as velocity nudges, host physics runs the solver, and the result is broadcast to all peers.
+
+**Item freeze** (both host and peer):
+
+`CInventoryItem` objects on the ground are made fully static after ODE disables them (settled). A 1 Hz scan checks `get_State().enabled == false`, then:
+1. Sets `frozen_item_contact_cb` on all elements (rejects all contacts)
+2. Disables gravity on all elements
+3. Calls `shell->Disable()` to remove from physics simulation
+
+Frozen items are immune to all forces including explosions — `PHHit` returns early for frozen IDs. Pickup still works because it uses `ISpatial` (not physics collision).
+
+**Item ID translation**:
+
+Ground items have mismatched IDs between host and peer (each machine assigns its own alife IDs). Two public functions in `xrr_world_items.cpp`:
+- `xrr_host_to_local_item_id(u32 host_id)` — peer receiving from host
+- `xrr_local_to_host_item_id(u16 local_id)` — peer sending to host
+
+Used in `resolve_object()` (bulk/impulse handlers) and `detect_contact_push()` / `xrr_on_phys_impulse()` (outbound peer messages).
+
+**Proxy physics box overrides** (`mod_system_xrr_proxy.ltx`):
+
+Stalker capsule (radius 0.20) is 33% narrower than the actor capsule (radius 0.30). Proxy sections now inherit from a shared `stalker_xrr_proxy_base` that overrides `ph_box0/1_size` and `ph_mass` to match actor dimensions. This ensures the proxy pushes objects with the same footprint as the real player on the host.
+
+**Mirror NPC physics capsule position** (`ai_stalker.cpp`):
+
+Added `SetPosition(NET_Last.p_pos)` alongside the existing `XFORM().translate_over()` for mirror NPCs. Without this, the physics capsule stayed at the spawn position while the visual was teleported — the proxy couldn't push objects because its collision body wasn't where it appeared to be.
+
+**Join-time bulk** (`JOIN_PHYS_OBJECTS`):
+
+Host sends all displaced physics objects (>10cm from alife spawn position) to joining peers. Uses `set_State()` snap — acceptable at join time when objects haven't been interacted with yet.
+
+**Proxy free-space spawn** (`xrr_peer_proxy.cpp`):
+
+`find_free_spawn_pos()` adjusts proxy spawn position away from the host actor when they'd overlap (<1.5m). Tries 8 directions at 2m offset, picks the one farthest from the actor. Prevents capsule overlap which would cause both players to be pushed apart on spawn.
+
+### Wire formats
+
+**PHYS_IMPULSE** (32 bytes, reliable):
+```
+u16  target_id     (2)
+f32  pos.x/y/z     (12)  bone_space_position (or crate position for state reports)
+f32  dir.x/y/z     (12)  impulse direction (or crate velocity for state reports)
+f32  impulse        (4)   magnitude (0 for state reports)
+u16  bone_id        (2)   target bone (0xFFFF = contact push state report)
+```
+
+**PHYS_STATE_BULK** (variable, unreliable):
+```
+Header: u32 server_tick (4) + u16 count (2)
+Per entry:
+  u16  object_id       (2)
+  u8   flags           (1)  bit0=enabled, bit1=has_linear_vel, bit2=has_angular_vel
+  f32  pos.x/y/z       (12)
+  u8   quat.x/y/z/w    (4)  Q8 [-1,1]
+  [if bit1] u16 vel.x/y/z  (6) Q16 [-32,32] m/s
+  [if bit2] u16 avel.x/y/z (6) Q16 [-32,32] rad/s
+```
+
+Bandwidth: 20 objects × 25 bytes × 10 Hz ≈ 5 KB/s = 40 kbps.
+
+### C++ changes
+
+| File | Change |
+|------|--------|
+| `xrr_physics_sync.h/cpp` | New: full physics sync implementation |
+| `xrr_engine_bridge.h` | 4 new bridge declarations: `xrr_is_host`, `xrr_on_phys_impulse`, `xrr_mark_phys_explosion`, `xrr_is_item_frozen` |
+| `xrr_mirror_registry.cpp` | `xrr_is_host()` bridge implementation |
+| `xrr_net_rpc.h` | 3 new `XrrMsgType` entries (0x47–0x49) |
+| `xrr_net_rpc.cpp` | 2 runtime dispatch cases + include |
+| `xrr_rpc_join.cpp` | `JOIN_PHYS_OBJECTS` dispatch + include |
+| `xrr_net_manager.h` | `XrrPhysBroadcast` member + `phys_broadcast()` accessor + include |
+| `xrr_net_manager.cpp` | Host/peer tick calls, reset on level transition |
+| `xrr_join_sync.h/cpp` | `physics_objects()` function |
+| `xrr_player_manager.cpp` | `physics_objects()` added to Phase B after `destroyed_objects` |
+| `xrr_world_items.h/cpp` | `s_local_to_host` reverse map, `xrr_host_to_local_item_id()`, `xrr_local_to_host_item_id()` |
+| `xrr_destroyable_sync.cpp` | `xrr_mark_phys_explosion(pos, 10.f)` in `xrr_on_explosive_exploded` |
+| `xrr_buf.h` | Q8/Q16 quantized float read/write + `w_i16`/`r_i16` helpers |
+| `PhysicsShellHolder.cpp` | `PHHit` — frozen item guard + impulse bridge call (excludes CEntity/CInventoryItem) |
+| `ai_stalker.cpp` | Mirror NPC `SetPosition` for physics capsule sync |
+| `xrr_peer_proxy.cpp` | `find_free_spawn_pos()` — proxy anti-overlap placement |
+| `xrRazom.vcxproj` | New files registered |
+| `xrRazom.vcxproj.filters` | New files in sync/ filter |
+| `mod_system_xrr_proxy.ltx` | Proxy physics box overrides: actor-matching capsule + mass |
+
+### Evolution from plan to final implementation
+
+| Plan said | What we did | Why |
+|-----------|-------------|-----|
+| 5 Hz correction via `applyForce()` spring | 10 Hz correction via velocity nudge (`error * K` added to `linear_vel`) | `applyForce` + `set_State` combination was too aggressive. Velocity nudge lets ODE drift the object naturally — no visible stutter. |
+| Peer authority window (1.5s grace after peer impulse) | No peer authority — host is always authoritative | Doesn't scale to N players. Peer authority blocked ALL corrections while contact push was active, creating permanent desync. |
+| Position lerp (25% blend via `set_State`) | Velocity correction | Position lerp at any blend rate caused visible teleport every tick. Velocity correction is visually smooth. |
+| Synthetic impulse for contact push (applyHit with estimated force) | Actual crate state reports (position + velocity with bone_id=0xFFFF sentinel) | TTestDepthCallback applies ~98N via `dBodyAddForce` at 50Hz — very different from impulse-style `applyHit` which divides by `fixed_step`. Magnitude matching was impractical. Sending actual state and letting host apply velocity nudge works reliably. |
+| CInventoryItem participates in physics sync | CInventoryItem frozen (excluded from sync) | Items were being kicked around by explosions, flying off the ground, and fighting correction. Freezing them after settling is simpler and more robust. |
+
+### Tunable constants
+
+| Constant | Value | Purpose |
+|----------|-------|---------|
+| `TICK_PERIOD_MS` | 100 | Correction frequency (10 Hz) |
+| `SCAN_EVERY_N_TICKS` | 10 | Proximity scan rate (1 Hz) |
+| `SCAN_RANGE` | 50m | Radius around each player to scan for displaced objects |
+| `CULL_RANGE_SQ` | 100² | Stop tracking objects beyond this range (3s grace) |
+| `VEL_CORRECTION_K` | 5.0 | Velocity nudge strength (closes gap in ~0.2s) |
+| `QUAT_SLERP_FACTOR` | 0.08 | Rotation correction blend per tick |
+| `CORRECTION_MIN_SQ` | 0.05² | Below this: ignore drift |
+| `CORRECTION_SNAP_SQ` | 0.50² | Above this: hard snap |
+| `PUSH_RANGE_SQ` | 1.2² | Player-to-object range for push detection |
+| `PUSH_DEBOUNCE_MS` | 100 | Min ms between push reports per object |
+| `PUSH_VEL_BLEND` | 0.3 | How much to blend toward peer velocity in state reports |
+| `FREEZE_SCAN_MS` | 1000 | Item freeze scan interval |
+| `SETTLE_MS` | 3000 | How long an object must be still before settling |
+
+### What is NOT synced
+
+- Ragdolls (cosmetic, many bones, bandwidth heavy)
+- Multi-bone objects (only root element 0)
+- Objects that never moved from spawn position
+- Sleeping objects that were never touched
+- Explosion impulse details (randomized per machine — correction handles drift)
+- CInventoryItem objects (frozen after settling)
+
+### Known limitations
+
+- **Initial position/rotation desync**: if host and peer have slightly different starting positions for objects (floating point, load order), the initial correction can cause a visible shift. Corrects quickly via velocity nudge.
+- **Explosion scatter**: ODE randomizes fragment scatter. Both machines see different trajectories but the 10 Hz correction brings them back in line within 1-2 seconds.
+- **No angular velocity correction in velocity-nudge path**: quaternion is gently slerped but angular velocity isn't explicitly corrected. Objects spinning in place may take slightly longer to converge.
+- **Contact push detection uses proximity heuristic**: if the player is near but not touching an object (e.g., standing beside it while crouching), no push report is sent. Only direction-of-movement towards-object checks fire.
