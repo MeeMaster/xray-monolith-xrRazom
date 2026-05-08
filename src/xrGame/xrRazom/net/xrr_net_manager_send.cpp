@@ -210,6 +210,54 @@ void XrrNetManager::rpc_anomaly_zones_sync()
     Msg("[xrRazom] AnomalyZonesSync broadcast: %d zones, %d dyn", zone_count, dyn_count);
 }
 
+void XrrNetManager::rpc_artifact_paths_sync()
+{
+    if (!m_is_host || !m_L || m_players.peers().empty()) return;
+
+    lua_getglobal(m_L, "xrr_collect_artifact_paths");
+    if (!lua_isfunction(m_L, -1)) { lua_pop(m_L, 1); return; }
+    if (!xrr_lua_pcall(m_L, 0, 1, "rpc_artifact_paths_sync: xrr_collect_artifact_paths()"))
+        return;
+    if (!lua_istable(m_L, -1)) { lua_pop(m_L, 1); return; }
+
+    int idx = 1;
+
+    lua_rawgeti(m_L, -1, idx++);
+    const u16 count = static_cast<u16>(lua_tointeger(m_L, -1));
+    lua_pop(m_L, 1);
+
+    XrrWriter w;
+    w.w_u16(count);
+
+    for (u16 i = 0; i < count; ++i)
+    {
+        lua_rawgeti(m_L, -1, idx++);
+        w.w_u32(static_cast<u32>(lua_tointeger(m_L, -1)));
+        lua_pop(m_L, 1);
+
+        lua_rawgeti(m_L, -1, idx++);
+        const char* path = lua_tostring(m_L, -1);
+        w.w_str(path ? path : "");
+        lua_pop(m_L, 1);
+
+        lua_rawgeti(m_L, -1, idx++);
+        w.w_u16(static_cast<u16>(lua_tointeger(m_L, -1)));
+        lua_pop(m_L, 1);
+
+        lua_rawgeti(m_L, -1, idx++);
+        w.w_f32(static_cast<float>(lua_tonumber(m_L, -1)));
+        lua_pop(m_L, 1);
+
+        lua_rawgeti(m_L, -1, idx++);
+        w.w_f32(static_cast<float>(lua_tonumber(m_L, -1)));
+        lua_pop(m_L, 1);
+    }
+
+    lua_pop(m_L, 1);  // result table
+
+    send_rpc_all(XrrMsgType::JOIN_ARTIFACT_PATHS, w.buf);
+}
+
 void XrrNetManager::rpc_custom_sound(pcstr name, const Fvector& pos, u16 se_id)
 {
     XrrWriter w;

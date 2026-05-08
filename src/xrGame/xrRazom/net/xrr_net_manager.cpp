@@ -12,6 +12,7 @@
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_trade_sync.h"
+#include "../sync/xrr_artifact_sync.h"
 #include "xrr_rpc_monster_ability.h"
 #include "Level.h"
 #include "CustomMonster.h"  // smart_cast + invulnerable() for set_friendly_fire apply
@@ -343,6 +344,7 @@ void XrrNetManager::update(lua_State* L)
     {
         m_ai_broadcast.on_host_tick(Device.dwTimeDelta, this);
         m_phys_broadcast.on_host_tick(Device.dwTimeDelta, this);
+        xrr_artifact_pos_host_tick(Device.dwTimeDelta, this);
     }
 
     // Peer-side physics scan — detect objects the peer pushed so host can replicate.
@@ -642,6 +644,7 @@ void XrrNetManager::end_session()
     m_pending_npc_lock_host_id  = 0;
     m_pending_npc_lock_local_id = u16(-1);
     xrr_world_items_clear();
+    xrr_artifact_sync_clear();
     xrr_npc_lock_clear();
     xrr_trade_sync_clear();
     xrr_destroyed_clear();

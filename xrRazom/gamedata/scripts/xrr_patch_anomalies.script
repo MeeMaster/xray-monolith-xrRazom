@@ -193,9 +193,115 @@ local function on_dyn_anomaly(section, x, y, z, lvid, gvid, enabled)
 end
 
 -- ============================================================
+-- HOST: collector — artifact patrol path data for C++ writer
+-- ============================================================
+local function collect_artifact_paths()
+    local result = {}
+    local n = 0
+    local count = 0
+
+    n = n + 1; result[n] = 0  -- placeholder for count
+
+    local ways = bind_anomaly_zone.artefact_ways_by_id
+    local points = bind_anomaly_zone.artefact_points_by_id
+    local zones = bind_anomaly_zone.parent_zones_by_artefact_id
+
+    if ways then
+        for id, path_name in pairs(ways) do
+            local obj = level.object_by_id(id)
+            local zone = zones and zones[id]
+            if obj and zone then
+                count = count + 1
+                n = n + 1; result[n] = id
+                n = n + 1; result[n] = path_name
+                n = n + 1; result[n] = points[id] or 0
+                n = n + 1; result[n] = zone.applying_force_xz or 0
+                n = n + 1; result[n] = zone.applying_force_y or 0
+            end
+        end
+    end
+
+    result[1] = count
+    printf("[xrRazom][ArtifactSync] collect: %s artifact paths", count)
+    return result
+end
+
+-- ============================================================
+-- PEER: handler — called per-entry from C++ RPC reader
+-- ============================================================
+local af_path_pending = {}
+
+local function make_zone_stub(force_xz, force_y)
+    local stub = {
+        applying_force_xz = force_xz,
+        applying_force_y  = force_y,
+    }
+    function stub:on_artefact_take(obj)
+        local id = (type(obj.id) == "number") and obj.id or obj:id()
+        bind_anomaly_zone.parent_zones_by_artefact_id[id] = nil
+        bind_anomaly_zone.artefact_ways_by_id[id] = nil
+        bind_anomaly_zone.artefact_points_by_id[id] = nil
+    end
+    return stub
+end
+
+local function apply_af_path_pending()
+    local remaining = {}
+    local count = 0
+    for _, entry in ipairs(af_path_pending) do
+        local obj = level.object_by_id(entry.id)
+        if obj then
+            local artefact = obj:get_artefact()
+            if artefact then
+                local fxz = entry.fxz or 0
+                local fy  = entry.fy  or 0
+                local fv = vector():set(fxz, fy, fxz)
+                artefact:FollowByPath(entry.path, entry.wp, fv)
+                bind_anomaly_zone.artefact_ways_by_id[entry.id] = entry.path
+                bind_anomaly_zone.artefact_points_by_id[entry.id] = entry.wp
+                bind_anomaly_zone.parent_zones_by_artefact_id[entry.id] = make_zone_stub(fxz, fy)
+            end
+        else
+            count = count + 1
+            remaining[count] = entry
+        end
+    end
+    af_path_pending = remaining
+    if count > 0 then
+        printf("[xrRazom][ArtifactSync] PEER path pending: %s waiting for online", count)
+        return false
+    end
+    return true
+end
+
+local function on_artifact_path(local_id, path_name, waypoint_idx, force_xz, force_y)
+    if IIsHost() then return end
+
+    local obj = level.object_by_id(local_id)
+    if obj then
+        local artefact = obj:get_artefact()
+        if artefact then
+            artefact:FollowByPath(path_name, waypoint_idx,
+                vector():set(force_xz, force_y, force_xz))
+            bind_anomaly_zone.artefact_ways_by_id[local_id] = path_name
+            bind_anomaly_zone.artefact_points_by_id[local_id] = waypoint_idx
+            bind_anomaly_zone.parent_zones_by_artefact_id[local_id] = make_zone_stub(force_xz, force_y)
+            return
+        end
+    end
+
+    af_path_pending[#af_path_pending + 1] = {
+        id = local_id, path = path_name, wp = waypoint_idx,
+        fxz = force_xz, fy = force_y
+    }
+    ResetTimeEvent(0, "xrr_af_path_apply", 2)
+    CreateTimeEvent(0, "xrr_af_path_apply", 2, apply_af_path_pending)
+end
+
+-- ============================================================
 -- HOST: emission hook — broadcast updated state after shuffle
 -- ============================================================
-local function on_emission_end_sync(typ, obj, name)
+local function on_emission_end_sync(typ, _, name)
     if not IIsHost() then return end
     if typ ~= "anomalies" then return end
     if name ~= "emission_end" and name ~= "psi_storm_end" then return end
@@ -210,6 +316,45 @@ local function on_emission_end_sync(typ, obj, name)
         end
         return true
     end)
+
+    CreateTimeEvent(0, "xrr_artifact_paths_post_emission", 5, function()
+        if GameManager then
+            printf("[xrRazom][ArtifactSync] HOST broadcasting artifact paths post-emission")
+            GameManager:OnArtifactPathsSync()
+        end
+        return true
+    end)
+end
+
+-- ============================================================
+-- FIX: retroactive path assignment after load
+-- ============================================================
+-- Artifact (low ID) spawns before anomaly zone (high ID).
+-- By the time zone:load() populates artefact_ways_by_id,
+-- item_artefact:net_spawn() already ran and found nil.
+-- Patch zone net_spawn to assign paths to already-online artifacts.
+
+local orig_az_net_spawn = bind_anomaly_zone.anomaly_zone_binder.net_spawn
+
+local function patched_az_net_spawn(self, se_abstract)
+    local ok = orig_az_net_spawn(self, se_abstract)
+    if not ok then return false end
+
+    for id, path_name in pairs(self.artefact_ways_by_id) do
+        local obj = level.object_by_id(id)
+        if obj then
+            local artefact = obj:get_artefact()
+            if artefact then
+                local wp = bind_anomaly_zone.artefact_points_by_id[id] or 0
+                local fxz = self.applying_force_xz or 200
+                local fy  = self.applying_force_y  or 400
+                artefact:FollowByPath(path_name, wp, vector():set(fxz, fy, fxz))
+                printf("[xrRazom][AnomalyFix] retroactive FollowByPath id=%s path=%s", id, path_name)
+            end
+        end
+    end
+
+    return true
 end
 
 -- ============================================================
@@ -219,6 +364,11 @@ function apply()
     _G.xrr_collect_anomaly_zone_states = collect_anomaly_zone_states
     _G.OnAnomalyZoneLayer = on_anomaly_zone_layer
     _G.OnDynAnomaly       = on_dyn_anomaly
+
+    _G.xrr_collect_artifact_paths = collect_artifact_paths
+    _G.OnArtifactPath             = on_artifact_path
+
+    bind_anomaly_zone.anomaly_zone_binder.net_spawn = patched_az_net_spawn
 
     RegisterScriptCallback("actor_on_interaction", on_emission_end_sync)
     printf("[xrRazom][AnomalySync] patch applied")

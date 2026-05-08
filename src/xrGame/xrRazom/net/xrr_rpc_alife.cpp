@@ -7,6 +7,7 @@
 #include "../mirror/xrr_mirror_apply.h"
 #include "../mirror/xrr_mirror_registry.h"
 #include "../sync/xrr_world_items.h"
+#include "../sync/xrr_artifact_sync.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -267,6 +268,49 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         return true;
     case XrrMsgType::JOIN_WORLD_ITEMS:
         xrr_handle_join_world_items(rd);
+        return true;
+    case XrrMsgType::JOIN_ARTIFACT_PATHS:
+    {
+        const u16 count = rd.r_u16();
+        for (u16 i = 0; i < count; ++i)
+        {
+            const u32  host_id = rd.r_u32();
+            XrrStrView path    = rd.r_str();
+            const u16  wp_idx  = rd.r_u16();
+            const float fxz    = rd.r_f32();
+            const float fy     = rd.r_f32();
+
+            const u16 local_id = xrr_host_to_local_item_id(host_id);
+            if (local_id == u16(-1)) continue;
+
+            char path_buf[256];
+            size_t plen = std::min(static_cast<size_t>(path.len), size_t(255));
+            std::memcpy(path_buf, path.ptr, plen);
+            path_buf[plen] = '\0';
+
+            lua_getglobal(L, "OnArtifactPath");
+            if (lua_isfunction(L, -1))
+            {
+                lua_pushnumber(L, local_id);
+                lua_pushstring(L, path_buf);
+                lua_pushnumber(L, wp_idx);
+                lua_pushnumber(L, fxz);
+                lua_pushnumber(L, fy);
+                xrr_lua_pcall(L, 5, 0, "OnArtifactPath");
+            }
+            else
+                lua_pop(L, 1);
+        }
+        return true;
+    }
+    case XrrMsgType::ARTIFACT_POS:
+        xrr_handle_artifact_pos(rd);
+        return true;
+    case XrrMsgType::ARTIFACT_REVEAL:
+        xrr_handle_artifact_reveal(rd);
+        return true;
+    case XrrMsgType::DETECTOR_BEEP:
+        xrr_handle_detector_beep(rd);
         return true;
     default:
         return false;

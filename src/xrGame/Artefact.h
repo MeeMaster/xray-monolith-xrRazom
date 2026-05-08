@@ -77,6 +77,8 @@ public:
 	IC bool CanBeActivated() { return m_bCanSpawnZone; };
 	void ActivateArtefact();
 	void FollowByPath(LPCSTR path_name, int start_idx, Fvector magic_force);
+	u16  GetPatrolVertexId() const;
+	void SyncPatrolVertex(u16 vertex_id);
 	bool CanBeInvisible();
 	void SwitchVisibility(bool);
 

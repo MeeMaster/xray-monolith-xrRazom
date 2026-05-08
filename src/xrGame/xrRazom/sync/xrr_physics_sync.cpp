@@ -11,6 +11,7 @@
 #include "Entity.h"
 #include "GameObject.h"
 #include "inventory_item.h"
+#include "Artefact.h"
 #include "../../xrServerEntities/PHSynchronize.h"
 #include "../../xrphysics/PhysicsShell.h"
 #include "alife_simulator.h"
@@ -267,6 +268,7 @@ void XrrPhysBroadcast::freeze_settled_items()
         if (!obj) continue;
         if (m_frozen_items.count(obj->ID())) continue;
         if (!smart_cast<CInventoryItem*>(obj)) continue;
+        if (smart_cast<CArtefact*>(obj)) continue;
 
         CGameObject* go = smart_cast<CGameObject*>(obj);
         if (!go) continue;

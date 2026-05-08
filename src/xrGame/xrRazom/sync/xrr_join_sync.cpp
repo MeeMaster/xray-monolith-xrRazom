@@ -637,4 +637,52 @@ void physics_objects(HSteamNetConnection conn, u64 netid)
     xrr_send_join_physics_objects(conn, netid);
 }
 
+// ── Artifact paths (FollowByPath data for wild artifacts) ──────────────────
+
+void artifact_paths(HSteamNetConnection conn, u64 netid, lua_State* L)
+{
+    lua_getglobal(L, "xrr_collect_artifact_paths");
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
+    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinArtifactPaths: xrr_collect_artifact_paths()"))
+        return;
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
+
+    int idx = 1;
+
+    lua_rawgeti(L, -1, idx++);
+    const u16 count = static_cast<u16>(lua_tointeger(L, -1));
+    lua_pop(L, 1);
+
+    XrrWriter w;
+    w.w_u16(count);
+
+    for (u16 i = 0; i < count; ++i)
+    {
+        lua_rawgeti(L, -1, idx++);
+        w.w_u32(static_cast<u32>(lua_tointeger(L, -1)));   // host_id
+        lua_pop(L, 1);
+
+        lua_rawgeti(L, -1, idx++);
+        const char* path = lua_tostring(L, -1);
+        w.w_str(path ? path : "");                          // path_name
+        lua_pop(L, 1);
+
+        lua_rawgeti(L, -1, idx++);
+        w.w_u16(static_cast<u16>(lua_tointeger(L, -1)));   // waypoint_idx
+        lua_pop(L, 1);
+
+        lua_rawgeti(L, -1, idx++);
+        w.w_f32(static_cast<float>(lua_tonumber(L, -1)));  // force_xz
+        lua_pop(L, 1);
+
+        lua_rawgeti(L, -1, idx++);
+        w.w_f32(static_cast<float>(lua_tonumber(L, -1)));  // force_y
+        lua_pop(L, 1);
+    }
+
+    lua_pop(L, 1);  // result table
+
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_ARTIFACT_PATHS, w.buf);
+}
+
 }  // namespace XrrJoinSync

@@ -117,6 +117,12 @@ enum class XrrMsgType : u8
     PHYS_STATE_BULK       = 0x47, // host → peer: batched physics correction (unreliable, 10 Hz)
     PHYS_IMPULSE          = 0x48, // bidirectional: physics impulse event (reliable)
     JOIN_PHYS_OBJECTS     = 0x49, // host → joining peer: displaced physics objects bulk (reliable)
+
+    // --- artifact sync ---
+    JOIN_ARTIFACT_PATHS   = 0x4A, // host → joining peer: bulk path/force data for wild artifacts
+    ARTIFACT_POS          = 0x4B, // host → peer: periodic wild artifact position correction (unreliable, 5 Hz)
+    ARTIFACT_REVEAL       = 0x4C, // bidirectional: detector revealed an artifact
+    DETECTOR_BEEP         = 0x4D, // bidirectional: detector beeped (unreliable)
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

@@ -1,0 +1,349 @@
+#include "stdafx.h"
+#include "pch_script.h"
+#include "xrr_artifact_sync.h"
+#include "xrr_world_items.h"
+#include "../net/xrr_net_manager.h"
+#include "../net/xrr_net_rpc.h"
+#include "../core/xrr_buf.h"
+#include "Level.h"
+#include "../../xrEngine/xr_object_list.h"
+#include "Artefact.h"
+#include "PhysicsShellHolder.h"
+#include "../../xrphysics/PhysicsShell.h"
+#include "../../xrSound/Sound.h"
+
+// ── Position correction constants ────────────────────────────────────────────
+
+static constexpr u32   POS_TICK_MS        = 200;   // 5 Hz
+static constexpr float CORRECT_THRESHOLD  = 0.1f;  // ignore sub-decimetre jitter
+static constexpr float SNAP_THRESHOLD     = 0.5f;  // teleport if drift exceeds half a metre
+static constexpr float IMPULSE_STRENGTH   = 20.f;  // correction impulse scalar (0.1–0.5 m window)
+
+static u32 s_pos_accum = 0;
+
+// ── Reveal echo suppression ─────────────────────────────────────────────────
+
+struct RevealEntry { u16 id; u32 expire; };
+static xr_vector<RevealEntry> s_remote_reveals;
+
+bool xrr_is_remote_reveal(u16 local_id)
+{
+    const u32 now = Device.dwTimeGlobal;
+    for (auto it = s_remote_reveals.begin(); it != s_remote_reveals.end(); )
+    {
+        if (now > it->expire) { it = s_remote_reveals.erase(it); continue; }
+        if (it->id == local_id) return true;
+        ++it;
+    }
+    return false;
+}
+
+static void mark_remote_reveal(u16 local_id)
+{
+    for (auto& e : s_remote_reveals)
+    {
+        if (e.id == local_id) { e.expire = Device.dwTimeGlobal + 6000; return; }
+    }
+    s_remote_reveals.push_back({ local_id, Device.dwTimeGlobal + 6000 });
+}
+
+// ── Beep rate limiter ────────────────────────────────────────────────────────
+
+static u32 s_last_beep_send = 0;
+static constexpr u32 BEEP_MIN_INTERVAL_MS = 100;
+
+// ── Beep sound ───────────────────────────────────────────────────────────────
+
+static ref_sound s_beep_snd;
+static bool      s_beep_loaded = false;
+
+static void ensure_beep_sound()
+{
+    if (s_beep_loaded) return;
+    s_beep_snd.create("detectors\\da-2_beep", st_Effect, sg_SourceType);
+    s_beep_loaded = true;
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Phase C: host-side position broadcast
+// ══════════════════════════════════════════════════════════════════════════════
+
+void xrr_artifact_pos_host_tick(u32 dt_ms, XrrNetManager* mgr)
+{
+    s_pos_accum += dt_ms;
+    if (s_pos_accum < POS_TICK_MS) return;
+    s_pos_accum -= POS_TICK_MS;
+
+    if (!mgr || !mgr->is_host() || !g_pGameLevel) return;
+
+    CObjectList& list = Level().Objects;
+    const u32 n = list.o_count();
+
+    XrrWriter w;
+    u8 count = 0;
+    XrrWriter body;
+
+    for (u32 i = 0; i < n; ++i)
+    {
+        CObject* obj = list.o_get_by_iterator(i);
+        if (!obj) continue;
+
+        CArtefact* af = smart_cast<CArtefact*>(obj);
+        if (!af) continue;
+        if (af->H_Parent()) continue;
+        if (!af->CanBeInvisible()) continue;
+
+        const Fvector& p = af->Position();
+        body.w_u16(obj->ID());
+        body.w_f32(p.x);
+        body.w_f32(p.y);
+        body.w_f32(p.z);
+
+        body.w_u16(af->GetPatrolVertexId());
+
+        ++count;
+        if (count == 255) break;
+    }
+
+    if (count == 0) return;
+
+    w.w_u8(count);
+    w.buf.insert(w.buf.end(), body.buf.begin(), body.buf.end());
+    mgr->send_rpc_all_unreliable(XrrMsgType::ARTIFACT_POS, w.buf);
+}
+
+// ── ID resolution: world-items map, then static-level fallback ───────────────
+
+static u16 resolve_artifact_id(u32 host_id)
+{
+    u16 local_id = xrr_host_to_local_item_id(host_id);
+    if (local_id != u16(-1)) return local_id;
+
+    if (host_id <= 0xFFFF)
+    {
+        CObject* obj = Level().Objects.net_Find(static_cast<u16>(host_id));
+        if (obj && smart_cast<CArtefact*>(obj))
+            return static_cast<u16>(host_id);
+    }
+    return u16(-1);
+}
+
+// ── Peer-side: receive position corrections ──────────────────────────────────
+
+void xrr_handle_artifact_pos(XrrReader& rd)
+{
+    const u8 count = rd.r_u8();
+
+    for (u8 i = 0; i < count; ++i)
+    {
+        const u16 host_id       = rd.r_u16();
+        const float tx          = rd.r_f32();
+        const float ty          = rd.r_f32();
+        const float tz          = rd.r_f32();
+        const u16 host_vertex   = rd.r_u16();
+
+        const u16 local_id = resolve_artifact_id(static_cast<u32>(host_id));
+        if (local_id == u16(-1)) continue;
+
+        CObject* obj = Level().Objects.net_Find(local_id);
+        if (!obj) continue;
+
+        CArtefact* af = smart_cast<CArtefact*>(obj);
+        if (!af) continue;
+        if (af->H_Parent()) continue;
+
+        // ── Waypoint sync: redirect to the same patrol vertex as host ─────────
+        const bool vertex_changed =
+            host_vertex != u16(-1) && af->GetPatrolVertexId() != host_vertex;
+        if (vertex_changed)
+            af->SyncPatrolVertex(host_vertex);
+
+        // ── Position correction ───────────────────────────────────────────────
+        const Fvector& cur = af->Position();
+        const float dx = tx - cur.x;
+        const float dy = ty - cur.y;
+        const float dz = tz - cur.z;
+        const float dist_sq = dx * dx + dy * dy + dz * dz;
+
+        if (dist_sq < CORRECT_THRESHOLD * CORRECT_THRESHOLD && !vertex_changed)
+            continue;
+
+        if (vertex_changed || dist_sq > SNAP_THRESHOLD * SNAP_THRESHOLD)
+        {
+            Fmatrix m;
+            m.identity();
+            m.translate_over(Fvector().set(tx, ty, tz));
+            af->ForceTransform(m);
+            continue;
+        }
+
+        CPhysicsShellHolder* psh = af->cast_physics_shell_holder();
+        if (!psh) continue;
+        CPhysicsShell* shell = psh->PPhysicsShell();
+        if (!shell || !shell->isActive()) continue;
+
+        const float inv_dist = 1.f / _sqrt(dist_sq);
+        Fvector dir;
+        dir.set(dx * inv_dist, dy * inv_dist, dz * inv_dist);
+        dir.mul(IMPULSE_STRENGTH);
+        shell->applyGravityAccel(dir);
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Phase D: artifact reveal sync
+// ══════════════════════════════════════════════════════════════════════════════
+
+void xrr_on_artifact_revealed(u16 local_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+
+    if (xrr_is_remote_reveal(local_id)) return;
+
+    u32 host_id;
+    if (mgr->is_host())
+        host_id = local_id;
+    else
+    {
+        host_id = xrr_local_to_host_item_id(local_id);
+        if (host_id == 0) return;
+    }
+
+    XrrWriter w;
+    w.w_u32(host_id);
+
+    if (mgr->is_host())
+        mgr->send_rpc_all(XrrMsgType::ARTIFACT_REVEAL, w.buf);
+    else
+        mgr->send_to_host_reliable(XrrMsgType::ARTIFACT_REVEAL, w.buf);
+}
+
+void xrr_handle_artifact_reveal(XrrReader& rd)
+{
+    const u32 host_id = rd.r_u32();
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    u16 local_id;
+    if (mgr->is_host())
+        local_id = static_cast<u16>(host_id);
+    else
+    {
+        local_id = resolve_artifact_id(host_id);
+        if (local_id == u16(-1)) return;
+    }
+
+    mark_remote_reveal(local_id);
+
+    CObject* obj = Level().Objects.net_Find(local_id);
+    if (!obj) return;
+
+    CArtefact* af = smart_cast<CArtefact*>(obj);
+    if (!af) return;
+
+    af->SwitchVisibility(true);
+}
+
+// ── Periodic reveal keepalive (called from UpdateOnFrame while visible) ──────
+
+static u32 s_last_reveal_ping = 0;
+static constexpr u32 REVEAL_PING_MS = 500;
+
+void xrr_reveal_keepalive(u16 local_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+
+    const u32 now = Device.dwTimeGlobal;
+    if (now - s_last_reveal_ping < REVEAL_PING_MS) return;
+    s_last_reveal_ping = now;
+
+    u32 host_id;
+    if (mgr->is_host())
+        host_id = local_id;
+    else
+    {
+        host_id = xrr_local_to_host_item_id(local_id);
+        if (host_id == 0) return;
+    }
+
+    XrrWriter w;
+    w.w_u32(host_id);
+
+    if (mgr->is_host())
+        mgr->send_rpc_all_unreliable(XrrMsgType::ARTIFACT_REVEAL, w.buf);
+    else
+        mgr->send_to_host_unreliable(XrrMsgType::ARTIFACT_REVEAL, w.buf);
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Phase E: detector beep sync
+// ══════════════════════════════════════════════════════════════════════════════
+
+void xrr_on_detector_beep()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+
+    const u32 now = Device.dwTimeGlobal;
+    if (now - s_last_beep_send < BEEP_MIN_INTERVAL_MS) return;
+    s_last_beep_send = now;
+
+    XrrWriter w;  // empty payload — sender identity from connection
+
+    if (mgr->is_host())
+        mgr->send_rpc_all_unreliable(XrrMsgType::DETECTOR_BEEP, w.buf);
+    else
+        mgr->send_to_host_unreliable(XrrMsgType::DETECTOR_BEEP, w.buf);
+}
+
+void xrr_handle_detector_beep(XrrReader& /*rd*/)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    Fvector proxy_pos;
+    bool found = false;
+
+    for (u32 hid : mgr->player_dummy_host_ids())
+    {
+        CObject* dummy = Level().Objects.net_Find(static_cast<u16>(hid));
+        if (dummy)
+        {
+            proxy_pos = dummy->Position();
+            found = true;
+            break;
+        }
+    }
+    if (!found) return;
+
+    CObject* actor = Level().CurrentEntity();
+    if (!actor) return;
+
+    const float dist_sq = actor->Position().distance_to_sqr(proxy_pos);
+    if (dist_sq > 30.f * 30.f) return;
+
+    ensure_beep_sound();
+    if (s_beep_snd._handle())
+        s_beep_snd.play_at_pos(nullptr, proxy_pos, 0);
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Lifecycle
+// ══════════════════════════════════════════════════════════════════════════════
+
+void xrr_artifact_sync_clear()
+{
+    s_pos_accum = 0;
+    s_remote_reveals.clear();
+    s_last_beep_send = 0;
+    s_last_reveal_ping = 0;
+
+    if (s_beep_loaded)
+    {
+        s_beep_snd.destroy();
+        s_beep_loaded = false;
+    }
+}

@@ -727,3 +727,100 @@ Bandwidth: 20 objects × 25 bytes × 10 Hz ≈ 5 KB/s = 40 kbps.
 - **Explosion scatter**: ODE randomizes fragment scatter. Both machines see different trajectories but the 10 Hz correction brings them back in line within 1-2 seconds.
 - **No angular velocity correction in velocity-nudge path**: quaternion is gently slerped but angular velocity isn't explicitly corrected. Objects spinning in place may take slightly longer to converge.
 - **Contact push detection uses proximity heuristic**: if the player is near but not touching an object (e.g., standing beside it while crouching), no push report is sent. Only direction-of-movement towards-object checks fire.
+
+---
+
+## 17. Artifact Sync
+
+**Status: Shipped (2026-05-08)**
+
+### What was built
+
+New files:
+
+- `src/xrGame/xrRazom/sync/xrr_artifact_sync.h` — declarations
+- `src/xrGame/xrRazom/sync/xrr_artifact_sync.cpp` — position broadcast, reveal sync, beep sync, lifecycle
+
+Four new message types: `JOIN_ARTIFACT_PATHS (0x4A)`, `ARTIFACT_POS (0x4B)`, `ARTIFACT_REVEAL (0x4C)`, `DETECTOR_BEEP (0x4D)`.
+
+### Architecture — five phases
+
+**Phase A — Unfreeze artifacts** (`xrr_physics_sync.cpp`):
+
+`XrrPhysBroadcast::freeze_settled_items()` was freezing all `CInventoryItem` objects including artifacts. Added `if (smart_cast<CArtefact*>(obj)) continue;` to exclude artifacts from the freeze scan — keeps their physics shell active so anomaly forces can drive `FollowByPath` movement.
+
+**Phase B — Patrol path replication** (join-time + post-emission):
+
+Artifacts in anomaly zones follow random patrol paths driven by `SArtefactDetectorsSupport::UpdateOnFrame()` — each machine picks random waypoints independently via `Random.randI()`. Fix: replicate path name, waypoint index, and anomaly forces so both sides call `FollowByPath` with identical parameters.
+
+- `xrr_collect_artifact_paths()` in `xrr_patch_anomalies.script` — iterates `bind_anomaly_zone.artefact_ways_by_id`, returns flat table: `{count, id, path, wp, fxz, fy, ...}`
+- `XrrJoinSync::artifact_paths()` in `xrr_join_sync.cpp` — calls collector, serializes as `{u16 count, u32 host_id, str path, u16 wp, f32 fxz, f32 fy, ...}`, sends `JOIN_ARTIFACT_PATHS` reliable at join time
+- `XrrNetManager::rpc_artifact_paths_sync()` in `xrr_net_manager_send.cpp` — same collector/writer for post-emission broadcast
+- JOIN_ARTIFACT_PATHS dispatch in `xrr_rpc_alife.cpp` — translates `host_id → local_id` via world-items map, calls Lua `OnArtifactPath(local_id, path, wp, fxz, fy)`
+- `on_artifact_path()` in `xrr_patch_anomalies.script` — calls `artefact:FollowByPath()`, populates `artefact_ways_by_id` / `artefact_points_by_id` / `parent_zones_by_artefact_id` for cleanup on pickup. Defers via `apply_af_path_pending()` + `CreateTimeEvent` if object not yet online.
+- Post-emission: `on_emission_end_sync()` schedules zones sync at +3s and paths sync at +5s (gives new artifact objects time to come online).
+
+**Phase C — Position correction** (5 Hz, host → peer, unreliable):
+
+`xrr_artifact_pos_host_tick()` iterates online `CArtefact` objects with no parent and `CanBeInvisible()`, sends batched `ARTIFACT_POS`: `{u8 count, [u16 id, f32 x/y/z, u16 patrol_vertex_id] × count}`.
+
+Peer handler `xrr_handle_artifact_pos()`:
+
+- `vertex_changed` → `SyncPatrolVertex(host_vertex)` + unconditional `ForceTransform` (stops wrong-direction travel immediately)
+- `dist > 0.5m` → `ForceTransform` snap
+- `0.1m–0.5m` → `applyGravityAccel` impulse (gentle nudge)
+- `dist < 0.1m` → skip
+
+`SyncPatrolVertex()` / `GetPatrolVertexId()` added as public methods on `CArtefact` (accessing protected `m_detectorObj` from sync code directly was not possible).
+
+**Phase D — Reveal sync** (bidirectional, reliable + keepalive unreliable):
+
+`SArtefactDetectorsSupport::SetVisible(true)` hooks `xrr_on_artifact_revealed()`. Echo suppression via `s_remote_reveals` (6s expiry) prevents re-broadcast when the local player sees a remotely-triggered reveal.
+
+- `xrr_on_artifact_revealed()` — sends `{u32 host_id}` reliable to host (peer) or broadcast (host)
+- `xrr_handle_artifact_reveal()` — translates id, calls `SwitchVisibility(true)`
+- `xrr_reveal_keepalive()` — called from `UpdateAf()` in all three detector classes (Simple, Advanced, Elite) at 500ms intervals while artifact is visible, sends unreliable keepalive to sustain visibility on the remote side
+
+**Phase E — Detector beep sync** (bidirectional, unreliable, 100ms rate limit):
+
+`xrr_on_detector_beep()` hooked in `UpdateAf()` of all detector classes at the `HUD_SOUND_ITEM::PlaySound` call site. `xrr_handle_detector_beep()` finds the sender's proxy dummy position and plays `detectors\da-2_beep` at that position if the local actor is within 30m.
+
+### C++ changes
+
+| File | Change |
+|------|--------|
+| `xrr_artifact_sync.h/cpp` | New: all artifact sync implementation |
+| `xrr_net_rpc.h` | 4 new `XrrMsgType` entries (0x4A–0x4D) |
+| `xrr_rpc_alife.cpp` | JOIN_ARTIFACT_PATHS, ARTIFACT_POS, ARTIFACT_REVEAL, DETECTOR_BEEP dispatch |
+| `xrr_net_manager.h` | Include + `xrr_artifact_sync_clear()` in `end_session()` |
+| `xrr_net_manager.cpp` | `xrr_artifact_pos_host_tick()` in update loop; `xrr_artifact_sync_clear()` in `end_session()` |
+| `xrr_net_manager_send.cpp` | `rpc_artifact_paths_sync()` for post-emission broadcast |
+| `xrr_net_script.cpp` | `OnArtifactPathsSync` luabind |
+| `xrr_join_sync.h/cpp` | `artifact_paths()` join function |
+| `xrr_player_manager.cpp` | `artifact_paths()` added to Phase B join sequence |
+| `xrr_physics_sync.cpp` | `CArtefact` excluded from `freeze_settled_items()` |
+| `Artefact.h/cpp` | `GetPatrolVertexId()` and `SyncPatrolVertex(u16)` public methods |
+| `SimpleDetector.cpp` | `xrr_reveal_keepalive` + `xrr_on_detector_beep` hooks in `UpdateAf()` |
+| `AdvancedDetector.cpp` | Same hooks |
+| `EliteDetector.cpp` | Same hooks in `CEliteDetector::UpdateAf()` and `CScientificDetector::UpdateWork()` |
+
+### Lua changes
+
+| File | Change |
+|------|--------|
+| `xrr_patch_anomalies.script` | `collect_artifact_paths()`, `on_artifact_path()`, `apply_af_path_pending()`, `make_zone_stub()`, post-emission paths broadcast in `on_emission_end_sync()` |
+
+### Bugs found and fixed
+
+| Bug | Root cause | Fix |
+|-----|-----------|-----|
+| Peer crash on artifact pickup | Host still sends `ARTIFACT_POS` for artifact; peer calls `ForceTransform` → `VERIFY(PPhysicsShell())` fires with null shell | Added `if (af->H_Parent()) continue;` guard in `xrr_handle_artifact_pos` |
+| Keepalive never reached host | Elite detector (`EliteDetector.cpp`) was missing the `xrr_reveal_keepalive` hook entirely | Added hook to both `CEliteDetector::UpdateAf` and `CScientificDetector::UpdateWork` |
+| `m_detectorObj` inaccessible | `SArtefactDetectorsSupport* m_detectorObj` is protected on `CArtefact`; sync code can't access it directly | Added `GetPatrolVertexId()` and `SyncPatrolVertex()` as public methods |
+| Artifacts frozen immediately on peer | `freeze_settled_items()` matched `CInventoryItem` (base class of `CArtefact`) | Added `CArtefact` exclusion before `CInventoryItem` check |
+
+### Known limitations
+
+- **Waypoint timing drift**: both sides independently check `distance_to(m_destPoint) < 2.0f` to pick the next waypoint. If the vertex sync packet arrives slightly late, the peer may pick a different next vertex for one cycle before correction arrives. The 5 Hz tick + unconditional snap on vertex change suppresses this to near-invisible.
+- **Artifact reveal range**: the keepalive only fires when the artifact is within `m_fAfVisRadius` of the detector holder. If the peer moves away, the reveal fades and must be re-triggered on approach. This is intentional — the artifact is genuinely invisible out of detector range.
+- **Beep sound is always `da-2_beep`**: regardless of which detector type the remote player holds. Acceptable — the 3D positional audio is the key signal; the exact sound variant is cosmetic.

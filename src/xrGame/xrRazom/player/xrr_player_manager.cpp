@@ -131,6 +131,7 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::containers     (conn, netid);
     XrrJoinSync::traders        (conn, netid);
     XrrJoinSync::world_items       (conn, netid);
+    XrrJoinSync::artifact_paths    (conn, netid, L);
     XrrJoinSync::destroyed_objects (conn, netid);
     XrrJoinSync::physics_objects   (conn, netid);
     return true;
