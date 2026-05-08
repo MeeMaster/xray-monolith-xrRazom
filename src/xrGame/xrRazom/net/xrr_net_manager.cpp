@@ -320,22 +320,30 @@ void XrrNetManager::update(lua_State* L)
         }
     }
 
-    m_rpc.dispatch_pending(L);
-    m_mirrors.drain_pending_mirror_spawns();     // C++ mirror entity spawn (replaces Lua OnAlifeOnlineBulk)
-    m_mirrors.drain_pending_mirror_setups();     // C++ mirror CObject setup (inventory, weapon, AI state)
-    m_mirrors.drain_pending_slot_activations();  // retry deferred slot activations for mirror weapons
-    m_mirrors.drain_pending_torch_switches();    // retry deferred CTorch::Switch once the alife item is online
-    m_mirrors.drain_pending_grenades();          // peer grenade spawn + physics activation
-    drain_pending_inventories();       // peer inventory apply once mirror is online
-    xrr_player_sync_poll_equipped(this);  // detect outfit / weapon / slot / addon-state changes
-    xrr_tick_gravi_waves();               // advance in-flight gravi wave particle projectiles
-    xrr_tick_container_refresh();         // deferred box UI refresh after spawn/release events
-    xrr_tick_pending_item_props();        // apply condition/ammo/uses to newly spawned container items
-    xrr_world_items_update();             // deferred position fixup for synced ground items
-    xrr_npc_lock_tick();                  // auto-release stale NPC dialog locks
-    xrr_tick_trade_open();                // deferred trade UI open after stock reconciliation
-    xrr_tick_pending_trader_stock();      // apply queued trader stock once mirror NPCs spawn
-    xrr_tick_restock_diffs();             // host: broadcast deltas after buy_supplies restocks
+    // Gate: hold all inbound messages while the level is loading. Messages
+    // keep accumulating in the RPC queue (enqueue is ungated) and drain in
+    // one burst once set_game_loaded(true) fires. This prevents dispatching
+    // into a Lua VM / game world that doesn't exist yet — the main scenario
+    // is the peer finishing a level load before the host.
+    if (m_game_loaded)
+    {
+        m_rpc.dispatch_pending(L);
+        m_mirrors.drain_pending_mirror_spawns();
+        m_mirrors.drain_pending_mirror_setups();
+        m_mirrors.drain_pending_slot_activations();
+        m_mirrors.drain_pending_torch_switches();
+        m_mirrors.drain_pending_grenades();
+        drain_pending_inventories();
+        xrr_player_sync_poll_equipped(this);
+        xrr_tick_gravi_waves();
+        xrr_tick_container_refresh();
+        xrr_tick_pending_item_props();
+        xrr_world_items_update();
+        xrr_npc_lock_tick();
+        xrr_tick_trade_open();
+        xrr_tick_pending_trader_stock();
+        xrr_tick_restock_diffs();
+    }
 
     // Pending join: once game_loaded is set (actor alive on a real level, not fake_start),
     // redirect client to the host's level. Pending data survives Lua VM restart; Lua does not.
