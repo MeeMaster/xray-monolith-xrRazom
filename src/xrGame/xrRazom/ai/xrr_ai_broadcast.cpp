@@ -24,8 +24,8 @@
 #include "Inventory.h"
 #include "InventoryOwner.h"
 #include "Weapon.h"
-#include "xrServer.h"
 #include "Level.h"
+#include "../../xrEngine/xr_object_list.h"
 #include "object_handler_space.h"
 #include "object_handler_planner.h"
 #include <cstring>
@@ -33,7 +33,7 @@
 // Focused AI-sync trace: log host-side derivation for ONE named NPC.
 // Empty → disabled.  Set to the substring to match CInventoryOwner::Name().
 // Throttled to one line per heartbeat (60 ticks ≈ 2 s) via AiSentState::last_sent_tick.
-static const char* XRR_TRACE_NPC_NAME = "Fanatic";
+static const char* XRR_TRACE_NPC_NAME = "";
 
 // Monster locomotion trace — set true to log monster broadcast/apply data.
 static const bool XRR_TRACE_MONSTER_LOCO = false;
@@ -410,6 +410,7 @@ void XrrAiBroadcast::reset()
     m_sent.clear();
     m_tick  = 0;
     m_accum = 0;
+    m_npc_count = 0;
     s_monster_tier.clear();
 }
 
@@ -618,58 +619,40 @@ u32 XrrAiBroadcast::target_period_ms(u32 npc_count, u32 peer_count) const
 
 void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 {
-    if (!g_pGameLevel) return;  // main-menu path: level already torn down
+    if (!g_pGameLevel) return;
     if (!mgr->has_active_peers()) return;
 
     const u32 peer_count = static_cast<u32>(mgr->get_player_manager()->peers().size());
     if (peer_count == 0) return;
 
-    // Iterate server entities to count live NPCs for period selection.
-    xrServer* srv = Level().Server;
-    if (!srv) return;
-
-    // Count living online NPCs for degradation check (cheap, just size lookup)
-    u32 npc_count = 0;
-    const u32 ent_count = srv->GetEntitiesNum();
-    for (u32 idx = 0; idx < ent_count; ++idx)
-    {
-        CSE_Abstract* se = srv->GetEntity(idx);
-        if (!se) continue;
-        CObject* obj = Level().Objects.net_Find(se->ID);
-        if (!obj) continue;
-        if (!obj->Local()) continue;
-        if (smart_cast<CAI_Stalker*>(obj) || smart_cast<CBaseMonster*>(obj))
-            ++npc_count;
-    }
-
+    // Period gate first — uses previous tick's NPC count (one-tick-stale is fine
+    // for degradation thresholds, saves an O(N) counting pass on non-tick frames).
     m_accum += dt_ms;
-    const u32 period = target_period_ms(npc_count, peer_count);
+    const u32 period = target_period_ms(m_npc_count, peer_count);
     if (m_accum < period) return;
     m_accum -= period;
     ++m_tick;
 
-    // Build ALIFE_NPC_STATE_BULK packet(s), chunked to stay under GNS MTU.
-    // Each chunk is a complete message with its own tick+count header.
     auto flush_chunk = [&](XrrWriter& w, u16 cnt) {
         if (cnt == 0) return;
         pstor_patch_u16(w.buf, 4, cnt);
-        // Perhaps would be usefull later
-        //Msg("[xrRazom][AI-bulk] chunk sent count=%u size=%u", cnt, (u32)w.buf.size());
         mgr->send_rpc_all_unreliable(XrrMsgType::ALIFE_NPC_STATE_BULK, w.buf);
     };
 
     XrrWriter w;
-    w.w_u32(m_tick);       // server_tick
-    w.w_u16(0);            // count placeholder — patched on flush
+    w.w_u32(m_tick);
+    w.w_u16(0);
     u16 count = 0;
+    u32 npc_count = 0;
 
-    for (u32 idx = 0; idx < ent_count; ++idx)
+    CObjectList& list = Level().Objects;
+    const u32 n = list.o_count();
+
+    for (u32 i = 0; i < n; ++i)
     {
-        CSE_Abstract* se = srv->GetEntity(idx);
-        if (!se) continue;
-
-        CObject* obj = Level().Objects.net_Find(se->ID);
-        if (!obj || !obj->Local()) continue;
+        CObject* obj = list.o_get_by_iterator(i);
+        if (!obj) continue;
+        if (!obj->Local()) continue;
 
         CCustomMonster* mon = nullptr;
         bool is_stalker     = false;
@@ -688,22 +671,21 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         if (!mon->g_Alive()) continue;
         if (mon->NET.empty()) continue;
 
-        // Check if adding this entity would exceed chunk limit.
-        // Maximum entry size is ~100 bytes; we check against threshold before writing.
+        ++npc_count;
+
         if (w.buf.size() >= XRR_BULK_CHUNK_BYTES && count > 0)
         {
             flush_chunk(w, count);
-            // Start new chunk
             w = XrrWriter{};
             w.w_u32(m_tick);
             w.w_u16(0);
             count = 0;
         }
 
-        u16 mask = write_entity(w, static_cast<u32>(se->ID), mon, is_stalker);
+        u16 mask = write_entity(w, static_cast<u32>(obj->ID()), mon, is_stalker);
         if (mask != 0) ++count;
     }
 
-    // Flush final chunk
     flush_chunk(w, count);
+    m_npc_count = npc_count;
 }

@@ -54,4 +54,5 @@ private:
     xr_hash_map<u32, AiSentState>  m_sent;         // host_id → last-sent
     u32                            m_tick  { 0 };  // monotonic tick counter
     u32                            m_accum { 0 };  // accumulated ms since last emit
+    u32                            m_npc_count { 0 }; // previous tick's NPC count for period selection
 };

@@ -191,6 +191,22 @@ absent, so the user knows they are running on defaults.
 
 ---
 
+## 8. Entity Iteration Performance — xrServer::GetEntity() is O(N²) ✅ (2026-05-08)
+
+**What it was:**
+`xrServer::GetEntity(u32 Num)` iterates a `xr_hash_map` from `begin()` to find the Nth element — O(N) per call. Any indexed loop over server entities (`for idx = 0..N: GetEntity(idx)`) becomes O(N²). With ~3000 server entities this caused ~540M wasted iterator increments/s and a visible, continuous FPS drop on the host whenever a peer was connected.
+
+**Where it hit:**
+`XrrAiBroadcast::on_host_tick()` used two `GetEntity()` loops (NPC counting + broadcast) running at 30 Hz. The NPC counting loop also ran every frame, even on ticks where no broadcast occurred.
+
+**Fix applied:**
+Replaced both loops with `Level().Objects.o_get_by_iterator(i)` which is O(1) array access. Merged NPC counting into the broadcast loop. Moved the period gate before iteration so non-tick frames do zero work.
+
+**Rule for future code:**
+Never use `xrServer::GetEntity(idx)` in a loop — it is O(N) per call, making any loop O(N²). Always iterate `Level().Objects` via `o_get_by_iterator(i)` for online objects (O(1) access), or use a direct iterator over `srv->entities` if server-entity fields are truly needed.
+
+---
+
 ## Prioritised Improvement Roadmap
 
 | Priority | Item | Effort | Impact |
