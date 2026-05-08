@@ -563,6 +563,11 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     w.w_u8(gl_mode);
     w.w_u8(torch_on);
     w.w_str(torch_sec.c_str());
+    u32 money = 0;
+    if (g_pGameLevel)
+        if (CActor* a = smart_cast<CActor*>(Level().CurrentViewEntity()))
+            money = a->get_money();
+    w.w_u32(money);
 
     if (mgr->is_host())
         mgr->send_rpc_all(XrrMsgType::PLAYER_EQUIPPED, w.buf);

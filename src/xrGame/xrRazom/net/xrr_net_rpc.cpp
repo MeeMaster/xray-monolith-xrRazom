@@ -916,6 +916,47 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
 // ── Queue drain (main-thread only) ────────────────────────────────────────────
 
+static bool is_join_flow_msg(u8 type_byte)
+{
+    switch (static_cast<XrrMsgType>(type_byte))
+    {
+    case XrrMsgType::SHOW_START:
+    case XrrMsgType::LOAD_LEVEL:
+    case XrrMsgType::SESSION_RESET:
+        return true;
+    default:
+        return false;
+    }
+}
+
+void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
+{
+    std::queue<XrrRawMessage> local;
+    {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        std::swap(m_queue, local);
+    }
+    std::queue<XrrRawMessage> keep;
+    while (!local.empty())
+    {
+        auto& msg = local.front();
+        if (!msg.data.empty() && is_join_flow_msg(msg.data[0]))
+            dispatch_one(L, msg.sender, msg.data);
+        else
+            keep.push(std::move(msg));
+        local.pop();
+    }
+    if (!keep.empty())
+    {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        while (!keep.empty())
+        {
+            m_queue.push(std::move(keep.front()));
+            keep.pop();
+        }
+    }
+}
+
 void XrrRpcDispatcher::dispatch_pending(lua_State* L)
 {
     std::queue<XrrRawMessage> local;

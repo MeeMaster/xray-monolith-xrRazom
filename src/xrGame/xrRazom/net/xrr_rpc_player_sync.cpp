@@ -133,7 +133,13 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
 
         // Host relays to other peers (peer-only path doesn't relay).
         if (mgr->is_host())
+        {
             mgr->relay_player_state_to_all_except(sender, raw);
+
+            xr_string nick = mgr->get_player_manager()->peer_nickname(sender_netid);
+            mgr->peer_db().capture_player_state(nick.c_str(), mask,
+                pos, body_yaw, torso_yaw, health, radiation);
+        }
 
         // Peer-side: on first PLAYER_STATE received from host, send our own
         // full state back reliably. The fact that we received this packet
@@ -162,6 +168,10 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         u8         gl_mode         = rd.r_u8();
         u8         torch_on        = rd.r_u8();
         XrrStrView torch_sv        = rd.r_str();
+
+        u32 peer_money = 0;
+        if (rd.end - rd.p >= 4)
+            peer_money = rd.r_u32();
 
         xr_string visual  (visual_sv.ptr,    visual_sv.len);
         xr_string armor   (armor_sv.ptr,     armor_sv.len);
@@ -199,6 +209,12 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                     k_nSteamNetworkingSend_Reliable,
                     nullptr);
             }
+
+            xr_string nick = mgr->get_player_manager()->peer_nickname(sender_netid);
+            mgr->peer_db().capture_player_equipped(nick.c_str(),
+                visual.c_str(), armor.c_str(), weapon.c_str(),
+                active_slot, addon_state, static_cast<s8>(fire_mode_index),
+                gl_mode, peer_money);
         }
         return true;
     }

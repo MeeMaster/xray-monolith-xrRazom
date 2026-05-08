@@ -175,6 +175,11 @@ void XrrNetManager::set_nickname(pcstr name)
     m_nickname = (name && *name) ? name : "Player";
 }
 
+bool XrrNetManager::has_peer_data_lua(pcstr nickname) const
+{
+    return m_peer_db.has(nickname);
+}
+
 // ── Settings (plain setters — no GNS side effects per RE findings) ────────────
 
 void XrrNetManager::set_game_loaded(bool loaded)
@@ -252,6 +257,7 @@ void XrrNetManager::update(lua_State* L)
             }
         }
 
+        m_peer_db.mark_disconnected(nick.c_str());
         m_players.remove_peer(netid);
         if (L)
         {
@@ -320,11 +326,13 @@ void XrrNetManager::update(lua_State* L)
         }
     }
 
-    // Gate: hold all inbound messages while the level is loading. Messages
-    // keep accumulating in the RPC queue (enqueue is ungated) and drain in
-    // one burst once set_game_loaded(true) fires. This prevents dispatching
-    // into a Lua VM / game world that doesn't exist yet — the main scenario
-    // is the peer finishing a level load before the host.
+    // Join-flow messages (SHOW_START, LOAD_LEVEL, SESSION_RESET) must be
+    // processable from the main menu where m_game_loaded is false.
+    // Drain them before the game-loaded gate so the peer can receive
+    // the host's level info and show faction UI.
+    m_rpc.dispatch_pending_join(L);
+
+    // Gate: hold gameplay messages while the level is loading.
     if (m_game_loaded)
     {
         m_rpc.dispatch_pending(L);
@@ -687,6 +695,9 @@ void XrrNetManager::end_session()
 
     // Player manager — clears peers, ready-peers, and ID translation table.
     m_players.reset();
+
+    // Peer persistence DB — wipe all saved peer state for this session.
+    m_peer_db.clear();
 
     // Player dummy tracking — wipe host↔client ID maps.
     m_player_dummy_host_ids.clear();

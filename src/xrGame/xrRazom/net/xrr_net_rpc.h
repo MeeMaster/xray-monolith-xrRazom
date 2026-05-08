@@ -164,6 +164,10 @@ class XrrRpcDispatcher
 public:
     void enqueue(HSteamNetConnection sender, const void* data, u32 size);
     void dispatch_pending(lua_State* L);
+    // Drain only join-flow messages (SHOW_START, LOAD_LEVEL, SESSION_RESET)
+    // from the queue, re-queuing everything else.  Called before the
+    // game-loaded gate so the peer can join from the main menu.
+    void dispatch_pending_join(lua_State* L);
     void flush();
 
     // Called from dispatch_pending — exposed for XrrNetManager to call directly for HELLO

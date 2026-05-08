@@ -140,6 +140,15 @@
     <ClCompile Include="player\xrr_peer_proxy.cpp">
       <Filter>player</Filter>
     </ClCompile>
+    <ClCompile Include="player\xrr_peer_db.cpp">
+      <Filter>player</Filter>
+    </ClCompile>
+    <ClInclude Include="player\xrr_peer_data.h">
+      <Filter>player</Filter>
+    </ClInclude>
+    <ClInclude Include="player\xrr_peer_db.h">
+      <Filter>player</Filter>
+    </ClInclude>
     <ClInclude Include="mirror\xrr_mirror_apply.h">
       <Filter>mirror</Filter>
     </ClInclude>

@@ -1,5 +1,6 @@
 #pragma once
 #include "../player/xrr_player_manager.h"
+#include "../player/xrr_peer_db.h"
 #include "xrr_net_sockets.h"
 #include "xrr_net_rpc.h"
 #include "../ai/xrr_ai_broadcast.h"
@@ -43,6 +44,9 @@ public:
     XrrPlayerManager*   get_player_manager()       { return &m_players; }
     XrrServer*          get_server()               { return &m_server; }
     XrrClient*          get_client()               { return &m_client; }
+    XrrPeerDb&          peer_db()                  { return m_peer_db; }
+    const XrrPeerDb&    peer_db() const            { return m_peer_db; }
+    bool                has_peer_data_lua(pcstr nickname) const;
 
     static void         script_register(lua_State* L);
     static XrrNetManager* get() noexcept           { return s_instance; }
@@ -291,6 +295,7 @@ private:
     u64                 m_lan_id{ 0 };   // random per-instance ID — unique per process, used as peer identity
     xr_string           m_nickname;      // cached at construction — safe to read from poll thread
     XrrPlayerManager    m_players;
+    XrrPeerDb           m_peer_db;
     XrrServer           m_server;
     XrrClient           m_client;
     XrrRpcDispatcher    m_rpc;
