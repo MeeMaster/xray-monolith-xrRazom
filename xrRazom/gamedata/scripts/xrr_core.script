@@ -49,6 +49,38 @@ _G.JoinTargetY     = nil
 _G.JoinTargetZ     = nil
 
 -- ============================================================
+-- SESSION CLEANUP REGISTRY
+-- ============================================================
+local cleanup_hooks = {}
+
+_G.xrr_register_cleanup = function(fn)
+    cleanup_hooks[#cleanup_hooks + 1] = fn
+end
+
+_G.xrr_session_cleanup = function()
+    log("[xrRazom] xrr_session_cleanup")
+    _G.GameLoaded     = false
+    _G.IDead          = false
+    _G.XrrJoinSyncReady = false
+    _G.xrr_synced_task_targets = nil
+    _G.xrr_shadow_dedup = nil
+    _G.xrr_weather_forced = nil
+    _G.JoinTargetLevel = nil
+    _G.JoinTargetLvid  = nil
+    _G.JoinTargetGvid  = nil
+    _G.JoinTargetX     = nil
+    _G.JoinTargetY     = nil
+    _G.JoinTargetZ     = nil
+    db.actors = {}
+    for _, fn in ipairs(cleanup_hooks) do
+        local ok, err = pcall(fn)
+        if not ok then
+            printe("![xrRazom] cleanup hook error: %s", tostring(err))
+        end
+    end
+end
+
+-- ============================================================
 -- SETTINGS (read from MCM, defaults used when MCM absent)
 -- ============================================================
 local function _mcm(key, default)

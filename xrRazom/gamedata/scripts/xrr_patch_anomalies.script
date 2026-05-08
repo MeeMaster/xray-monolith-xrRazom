@@ -371,5 +371,12 @@ function apply()
     bind_anomaly_zone.anomaly_zone_binder.net_spawn = patched_az_net_spawn
 
     RegisterScriptCallback("actor_on_interaction", on_emission_end_sync)
+
+    xrr_register_cleanup(function()
+        dyn_pos_to_id = {}
+        dyn_ano_pending = {}
+        af_path_pending = {}
+    end)
+
     printf("[xrRazom][AnomalySync] patch applied")
 end

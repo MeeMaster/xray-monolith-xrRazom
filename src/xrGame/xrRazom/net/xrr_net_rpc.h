@@ -123,6 +123,9 @@ enum class XrrMsgType : u8
     ARTIFACT_POS          = 0x4B, // host → peer: periodic wild artifact position correction (unreliable, 5 Hz)
     ARTIFACT_REVEAL       = 0x4C, // bidirectional: detector revealed an artifact
     DETECTOR_BEEP         = 0x4D, // bidirectional: detector beeped (unreliable)
+
+    // --- session lifecycle ---
+    SESSION_RESET         = 0x4E, // host → peers: session ending, clean up and disconnect
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.
@@ -161,6 +164,7 @@ class XrrRpcDispatcher
 public:
     void enqueue(HSteamNetConnection sender, const void* data, u32 size);
     void dispatch_pending(lua_State* L);
+    void flush();
 
     // Called from dispatch_pending — exposed for XrrNetManager to call directly for HELLO
     void dispatch_one(lua_State* L, HSteamNetConnection sender, const xr_vector<u8>& raw);

@@ -27,6 +27,9 @@ public:
     // Allows re-sync on reconnect without removing the peer from the registry.
     void clear_ready(u64 netid);
 
+    // Full reset — called from end_session.
+    void reset();
+
     // Server-ID ↔ local-ID translation table (host-side authoritative)
     void register_id         (u16 server_id, u16 local_id);
     void unregister_server_id(u16 server_id);

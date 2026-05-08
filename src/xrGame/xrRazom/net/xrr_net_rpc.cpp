@@ -49,6 +49,13 @@ void XrrRpcDispatcher::enqueue(HSteamNetConnection sender, const void* data, u32
     m_queue.push(std::move(msg));
 }
 
+void XrrRpcDispatcher::flush()
+{
+    std::lock_guard<std::mutex> lk(m_mutex);
+    std::queue<XrrRawMessage> empty;
+    std::swap(m_queue, empty);
+}
+
 // ── Outbound ──────────────────────────────────────────────────────────────────
 
 void XrrRpcDispatcher::send_reliable(HSteamNetConnection conn,
@@ -897,6 +904,10 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::ARTIFACT_POS:         xrr_handle_artifact_pos(rd); break;
     case XrrMsgType::ARTIFACT_REVEAL:      xrr_handle_artifact_reveal(rd); break;
     case XrrMsgType::DETECTOR_BEEP:        xrr_handle_detector_beep(rd); break;
+    case XrrMsgType::SESSION_RESET:
+        Msg("[xrRazom] SESSION_RESET received — host ended the session");
+        if (L) xrr_lua_call_safe(L, "OnSessionReset", 0);
+        break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

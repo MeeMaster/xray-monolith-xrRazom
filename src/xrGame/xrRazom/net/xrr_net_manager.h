@@ -355,6 +355,7 @@ private:
 
     // Pending main-thread Lua notifications (set from GNS callback thread).
     std::atomic<bool>  m_pending_client_connected{ false };
+    std::atomic<bool>  m_pending_session_lost{ false };  // peer: host closed connection
     std::mutex         m_pending_disc_mutex;
     xr_vector<u64>     m_pending_disconnects;
     bool               m_had_peers{ false };

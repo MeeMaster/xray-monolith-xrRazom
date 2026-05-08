@@ -90,6 +90,12 @@ function apply()
     end
     RegisterScriptCallback("actor_on_update", campfire_poll)
 
+    xrr_register_cleanup(function()
+        cf_suppress = {}
+        cf_prev_state = {}
+        cf_next_check = 0
+    end)
+
     -- ---- INSTRUMENTS ----
     itms_manager.use_guitar = function(obj)
         local n   = math.random(28)

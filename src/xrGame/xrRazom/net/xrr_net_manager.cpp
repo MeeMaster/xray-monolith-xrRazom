@@ -268,6 +268,18 @@ void XrrNetManager::update(lua_State* L)
         xrr_lua_call_safe(L, "OnConnected", 1);
     }
 
+    // Peer: host closed connection — run full session cleanup on main thread.
+    // SESSION_RESET may have already run Lua cleanup, but the C++ state still
+    // needs resetting. end_session() is idempotent for already-closed connections.
+    if (m_pending_session_lost.exchange(false))
+    {
+        Msg("[xrRazom] session lost — running end_session on main thread");
+        end_session();
+        if (m_L)
+            xrr_lua_call_safe(m_L, "OnSessionLost", 0);
+        return;
+    }
+
     // Pull inbound GNS messages — server side (all clients via poll group).
     if (m_poll_group != k_HSteamNetPollGroup_Invalid)
     {
@@ -608,18 +620,33 @@ void XrrNetManager::end_session()
     Msg("[xrRazom] end_session: is_host=%d is_lan=%d client_connected=%d",
         m_is_host, m_is_lan, m_client.is_connected());
 
+    // Notify connected peers that the session is ending before closing sockets.
+    if (m_is_host && !m_players.peers().empty())
+    {
+        xr_vector<HSteamNetConnection> conns;
+        for (const auto& p : m_players.peers())
+            conns.push_back(p.conn);
+        XrrRpcDispatcher::broadcast_reliable(conns, XrrMsgType::SESSION_RESET, xr_vector<u8>{});
+        Msg("[xrRazom] SESSION_RESET sent to %u peers", (u32)conns.size());
+    }
+
+    // Notify Lua before tearing down state — lets scripts run cleanup while
+    // alife / level objects are still valid.
+    if (m_L)
+        xrr_lua_call_safe(m_L, "OnSessionEnd", 0);
+
     if (m_is_host)
     {
-        // Stop accepting new peers. Already-connected peers will be closed below
-        // when their XrrServer dtor runs on next session start; for the quit path
-        // we just need the listen socket dead so they don't reconnect.
+        for (const auto& p : m_players.peers())
+            SteamNetworkingSockets()->CloseConnection(p.conn, 0, "session_end", true);
+        // poll_loop() calls RunCallbacks() every 50 ms — give it time to flush
+        // the close frames over the listen socket's UDP transport before we tear
+        // that transport down.
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
         m_server.close_listen_socket();
     }
     else
     {
-        // Peer: close our single connection to the host gracefully.
-        // Host receives the GNS close immediately (vs TCP timeout) so its
-        // on_connection_changed callback fires and peer-side records are cleaned up.
         m_client.disconnect();
     }
 
@@ -650,14 +677,29 @@ void XrrNetManager::end_session()
     xrr_destroyed_clear();
     XrrPdaSync::on_session_end();
 
+    // Player manager — clears peers, ready-peers, and ID translation table.
+    m_players.reset();
+
+    // Player dummy tracking — wipe host↔client ID maps.
+    m_player_dummy_host_ids.clear();
+    m_player_dummy_client_ids.clear();
+    m_netid_to_dummy_host_id.clear();
+    m_netid_to_dummy_client_id.clear();
+    m_proxy_spawn_weapons.clear();
+    m_pending_inventories.clear();
+
     {
         std::lock_guard<std::mutex> lk(m_pending_disc_mutex);
         m_pending_disconnects.clear();
     }
     m_pending_client_connected.store(false);
+    m_pending_session_lost.store(false);
 
     // Reset accumulator for bulk writer so a stray Flush doesn't re-emit stale entries.
     m_online_bulk.reset();
+
+    // Discard any stale messages still in the inbound queue.
+    m_rpc.flush();
 
     // Reset player-sync baseline so the next session starts with a fresh full send.
     xrr_player_sync_reset();
@@ -740,6 +782,7 @@ void XrrNetManager::on_connection_changed(SteamNetConnectionStatusChangedCallbac
         {
             Msg("[xrRazom] Disconnected from host");
             m_client.assign_connection(k_HSteamNetConnection_Invalid);
+            m_pending_session_lost.store(true);
         }
     }
 }

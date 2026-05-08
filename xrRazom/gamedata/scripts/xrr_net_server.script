@@ -195,6 +195,10 @@ end
 --   game_object_on_net_spawn → xrr_on_object_net_spawn (CGameObject::net_Spawn hook)
 --   npc_on_death_callback    → xrr_on_entity_die       (CEntityAlive::Die hook)
 function on_game_start()
+    xrr_register_cleanup(function()
+        player_nicknames = {}
+        player_ready = {}
+    end)
 end
 
 function xrr_on_stash_cleaned(host_id)

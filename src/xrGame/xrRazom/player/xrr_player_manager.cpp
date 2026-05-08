@@ -143,3 +143,10 @@ void XrrPlayerManager::clear_ready(u64 netid)
     if (it != m_ready_peers.end())
         m_ready_peers.erase(it);
 }
+
+void XrrPlayerManager::reset()
+{
+    m_peers.clear();
+    m_ready_peers.clear();
+    m_id_table.clear();
+}

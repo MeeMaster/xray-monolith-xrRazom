@@ -566,6 +566,37 @@ function xrr_ensure_corpse_loot(npc_id)
     end
 end
 
+-- ============================================================
+-- SESSION LIFECYCLE
+-- ============================================================
+
+local function OnSessionEnd()
+    log("[xrRazom] OnSessionEnd — local cleanup")
+    xrr_session_cleanup()
+end
+
+local function OnSessionReset()
+    log("[xrRazom] OnSessionReset — host ended session")
+    xrr_session_cleanup()
+    if db.actor then
+        news_manager.send_tip(db.actor, "Host ended the session", nil, "nano", 10000)
+    end
+    -- Defer disconnect to next frame — calling it during RPC dispatch would
+    -- destroy the Lua VM while the C++ dispatch loop is still running.
+    CreateTimeEvent(0, "xrr_session_reset_kick", 0, function()
+        exec_console_cmd("disconnect")
+        return true
+    end)
+end
+
+local function OnSessionLost()
+    log("[xrRazom] OnSessionLost — connection to host dropped")
+    CreateTimeEvent(0, "xrr_session_lost_kick", 0, function()
+        exec_console_cmd("disconnect")
+        return true
+    end)
+end
+
 -- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
 -- OnPlayerConnected is intentionally NOT exported here: xrr_net_server exports it and
 -- is loaded after this file (alphabetically later), so the server version wins in _G.
@@ -593,6 +624,9 @@ _G.OnJoinEconomy            = OnJoinEconomy
 _G.OnJoinInteractable       = OnJoinInteractable
 _G.OnJoinEntity             = OnJoinEntity
 _G.OnEntityReleased          = OnEntityReleased
+_G.OnSessionEnd              = OnSessionEnd
+_G.OnSessionReset            = OnSessionReset
+_G.OnSessionLost             = OnSessionLost
 _G.xrr_on_mirrored_npc_death = on_mirrored_npc_death
 _G.on_container_ui_refresh   = on_container_ui_refresh
 _G.xrr_ensure_corpse_loot    = xrr_ensure_corpse_loot
