@@ -7,6 +7,12 @@
 #include "../player/xrr_player_sync.h"
 #include "../player/xrr_player_lean.h"
 #include "../sync/xrr_pda_sync.h"
+#include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_world_items.h"
+#include "../sync/xrr_destroyable_sync.h"
+#include "../sync/xrr_npc_lock.h"
+#include "../sync/xrr_trade_sync.h"
+#include "../sync/xrr_artifact_sync.h"
 #include "xrr_rpc_monster_ability.h"
 #include "Level.h"
 #include "CustomMonster.h"  // smart_cast + invulnerable() for set_friendly_fire apply
@@ -178,6 +184,7 @@ void XrrNetManager::set_game_loaded(bool loaded)
     {
         clear_pending_join();
         m_ai_broadcast.reset();   // drop cached state so first tick after load does a full send
+        m_phys_broadcast.reset(); // drop tracked physics objects
         xrr_player_sync_reset();  // reset baseline so next tick sends a full heartbeat, not a delta
     }
 }
@@ -204,18 +211,7 @@ void XrrNetManager::set_friendly_fire(bool enabled)
             mon->invulnerable(!enabled);
     }
 }
-void XrrNetManager::set_section_mismatch_check(bool)  {}
-void XrrNetManager::set_transfer_to_another_lvl(bool) {}
-void XrrNetManager::set_draw_network_stats(bool)      {}
 void XrrNetManager::set_draw_player_marks(bool, bool) {}
-
-// ── on_request — client signals host it is ready ──────────────────────────────
-
-void XrrNetManager::on_request()
-{
-    if (!m_is_host && m_client.is_connected())
-        xrr_send_hello(m_client.connection(), get_my_snetid(), m_nickname.c_str());
-}
 
 // ── ID translation ────────────────────────────────────────────────────────────
 
@@ -245,6 +241,17 @@ void XrrNetManager::update(lua_State* L)
     for (u64 netid : discs)
     {
         xr_string nick = m_players.peer_nickname(netid);
+
+        // Release any NPC locks held by this peer.
+        for (const auto& p : m_players.peers())
+        {
+            if (p.netid == netid)
+            {
+                xrr_npc_lock_release_all(p.conn);
+                break;
+            }
+        }
+
         m_players.remove_peer(netid);
         if (L)
         {
@@ -307,9 +314,16 @@ void XrrNetManager::update(lua_State* L)
     m_mirrors.drain_pending_slot_activations();  // retry deferred slot activations for mirror weapons
     m_mirrors.drain_pending_torch_switches();    // retry deferred CTorch::Switch once the alife item is online
     m_mirrors.drain_pending_grenades();          // peer grenade spawn + physics activation
-    drain_pending_inventories(L);      // peer inventory apply once mirror is online
+    drain_pending_inventories();       // peer inventory apply once mirror is online
     xrr_player_sync_poll_equipped(this);  // detect outfit / weapon / slot / addon-state changes
     xrr_tick_gravi_waves();               // advance in-flight gravi wave particle projectiles
+    xrr_tick_container_refresh();         // deferred box UI refresh after spawn/release events
+    xrr_tick_pending_item_props();        // apply condition/ammo/uses to newly spawned container items
+    xrr_world_items_update();             // deferred position fixup for synced ground items
+    xrr_npc_lock_tick();                  // auto-release stale NPC dialog locks
+    xrr_tick_trade_open();                // deferred trade UI open after stock reconciliation
+    xrr_tick_pending_trader_stock();      // apply queued trader stock once mirror NPCs spawn
+    xrr_tick_restock_diffs();             // host: broadcast deltas after buy_supplies restocks
 
     // Pending join: once game_loaded is set (actor alive on a real level, not fake_start),
     // redirect client to the host's level. Pending data survives Lua VM restart; Lua does not.
@@ -327,7 +341,15 @@ void XrrNetManager::update(lua_State* L)
     // Host-side AI state broadcast — run after RPC dispatch so any new mirror registrations
     // from ALIFE_ENTITY_ONLINE are processed before the next harvest iteration.
     if (m_is_host && m_game_loaded && !m_players.peers().empty())
+    {
         m_ai_broadcast.on_host_tick(Device.dwTimeDelta, this);
+        m_phys_broadcast.on_host_tick(Device.dwTimeDelta, this);
+        xrr_artifact_pos_host_tick(Device.dwTimeDelta, this);
+    }
+
+    // Peer-side physics scan — detect objects the peer pushed so host can replicate.
+    if (!m_is_host && m_game_loaded && m_client.is_connected())
+        m_phys_broadcast.on_peer_tick(Device.dwTimeDelta, this);
 
     // Player state sync — both host and peers send their own state.
     if (m_game_loaded && (m_is_host || m_client.is_connected()))
@@ -618,6 +640,14 @@ void XrrNetManager::end_session()
     m_game_loaded   = false;
     m_join_complete = false;
     m_had_peers     = false;
+    m_synced_containers.clear();
+    m_pending_npc_lock_host_id  = 0;
+    m_pending_npc_lock_local_id = u16(-1);
+    xrr_world_items_clear();
+    xrr_artifact_sync_clear();
+    xrr_npc_lock_clear();
+    xrr_trade_sync_clear();
+    xrr_destroyed_clear();
     XrrPdaSync::on_session_end();
 
     {

@@ -4,6 +4,7 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "xrr_pda_sync.h"
+#include "xrr_world_items.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -127,8 +128,14 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
 
     if (smart_cast<CActor*>(obj)) return;
+
+    // Ground items: broadcast WORLD_ITEM_SPAWN for independent items coming online.
+    if (!smart_cast<CCustomMonster*>(obj))
+    {
+        xrr_on_world_item_online(obj->ID());
+        return;
+    }
     CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);
-    if (!mon) return;
 
     const u16 host_id = obj->ID();
 

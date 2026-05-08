@@ -80,6 +80,49 @@ enum class XrrMsgType : u8
 
     // --- monster ability effects ---
     MONSTER_ABILITY_EFFECT = 0x32, // host → peer: monster special attack effect on peer's actor
+
+    // --- world state join sync ---
+    JOIN_INTERACTABLES    = 0x33, // host → joining peer: bulk campfire/door state
+    ANOMALY_ZONES_SYNC    = 0x34, // host → peer(s): anomaly zone layers + dynamic anomaly states
+
+    // --- container sync ---
+    CONTAINER_REQUEST     = 0x35, // peer → host: request full box contents on open
+    CONTAINER_CONTENTS    = 0x36, // host → peer: full inventory box item list
+    CONTAINER_DELTA       = 0x37, // any → host → all: item taken/put from box or corpse
+
+    // --- world item sync ---
+    WORLD_ITEM_SPAWN      = 0x38, // host → peers: ground item appeared (drop, spawn, online)
+    WORLD_ITEM_REMOVE     = 0x39, // host → peers: ground item disappeared (pickup, destroy, offline)
+    JOIN_WORLD_ITEMS      = 0x3A, // host → joining peer: bulk of all online ground items
+
+    // --- NPC interaction lock ---
+    NPC_LOCK              = 0x3B, // peer → host: request exclusive dialog with NPC
+    NPC_LOCK_RESULT       = 0x3C, // host → peer: grant/deny
+    NPC_UNLOCK            = 0x3D, // peer → host → all: release NPC dialog lock
+
+    // --- trader sync ---
+    TRADER_STOCK          = 0x3E, // peer → host: request trader inventory
+    TRADER_STOCK_RESP     = 0x3F, // host → peer: full NPC inventory snapshot
+    TRADER_BUY            = 0x40, // peer → host: peer bought item from NPC
+    TRADER_SELL           = 0x41, // peer → host: peer sold item to NPC
+    TRADER_DELTA          = 0x42, // host → all: item added/removed from trader
+
+    // --- destroyable / explosive object sync ---
+    PEER_DESTROYABLE_HIT  = 0x43, // peer → host: peer hit a destroyable/explosive/breakable object
+    DESTROYABLE_DESTROY   = 0x44, // host → all: CDestroyablePhysicsObject or CBreakableObject destroyed
+    EXPLOSIVE_EXPLODE     = 0x45, // host → all: CExplosiveItem exploded
+    JOIN_DESTROYED_OBJECTS = 0x46, // host → joining peer: bulk of already-destroyed object IDs
+
+    // --- physics object sync ---
+    PHYS_STATE_BULK       = 0x47, // host → peer: batched physics correction (unreliable, 10 Hz)
+    PHYS_IMPULSE          = 0x48, // bidirectional: physics impulse event (reliable)
+    JOIN_PHYS_OBJECTS     = 0x49, // host → joining peer: displaced physics objects bulk (reliable)
+
+    // --- artifact sync ---
+    JOIN_ARTIFACT_PATHS   = 0x4A, // host → joining peer: bulk path/force data for wild artifacts
+    ARTIFACT_POS          = 0x4B, // host → peer: periodic wild artifact position correction (unreliable, 5 Hz)
+    ARTIFACT_REVEAL       = 0x4C, // bidirectional: detector revealed an artifact
+    DETECTOR_BEEP         = 0x4D, // bidirectional: detector beeped (unreliable)
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

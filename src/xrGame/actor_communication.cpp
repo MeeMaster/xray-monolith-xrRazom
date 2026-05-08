@@ -30,6 +30,10 @@
 #include "ai/monsters/basemonster/base_monster.h"
 #include "ai/trader/ai_trader.h"
 #include "Flashlight.h"
+#include "xrRazom/net/xrr_net_manager.h"
+#include "xrRazom/net/xrr_net_rpc.h"
+#include "xrRazom/core/xrr_buf.h"
+#include "xrRazom/sync/xrr_npc_lock.h"
 
 void CActor::AddGameNews(GAME_NEWS_DATA& news_data)
 {
@@ -114,17 +118,73 @@ void CActor::UpdateAvailableDialogs(CPhraseDialogManager* partner)
 
 void CActor::TryToTalk()
 {
-	if (!IsTalking())
+	if (!IsTalking() && m_pPersonWeLookingAt)
 	{
+		CGameObject* GO = smart_cast<CGameObject*>(m_pPersonWeLookingAt);
+		if (GO && xrr_npc_is_busy(GO->ID()))
+			return;
 		RunTalkDialog(m_pPersonWeLookingAt, false);
 	}
 }
 
 void CActor::RunTalkDialog(CInventoryOwner* talk_partner, bool disable_break)
 {
+	auto* mgr = XrrNetManager::get();
+
+	// xrRazom: peer must request NPC lock from host before opening dialog.
+	if (mgr && mgr->is_session_active() && !mgr->is_host())
+	{
+		CGameObject* GO = smart_cast<CGameObject*>(talk_partner);
+		if (GO)
+		{
+			u16 lid = mgr->pending_npc_lock_local_id();
+			if (lid == u16(-1) || lid != GO->ID())
+			{
+				// New request (or switching to different NPC — cancel old).
+				if (lid != u16(-1) && lid != GO->ID())
+				{
+					mgr->send_npc_unlock(mgr->pending_npc_lock_host_id());
+					mgr->clear_pending_npc_lock();
+				}
+				Msg("[xrRazom] RunTalkDialog PEER: requesting NPC lock for local_id=%u", GO->ID());
+				mgr->request_npc_lock(GO->ID());
+				m_pending_talk_partner       = talk_partner;
+				m_pending_talk_disable_break = disable_break;
+			}
+			return; // Always block — either just sent request or still waiting.
+		}
+	}
+
+	// xrRazom: host checks if NPC is already locked by a peer.
+	if (mgr && mgr->is_session_active() && mgr->is_host())
+	{
+		CGameObject* GO = smart_cast<CGameObject*>(talk_partner);
+		if (GO && xrr_npc_lock_is_held(GO->ID()))
+		{
+			Msg("[xrRazom] RunTalkDialog HOST: NPC %u is locked, blocking dialog", GO->ID());
+			return;
+		}
+	}
+
 	//предложить поговорить с нами
 	if (talk_partner->OfferTalk(this))
 	{
+		// xrRazom: host self-lock — prevents peers from locking the same NPC.
+		if (mgr && mgr->is_session_active() && mgr->is_host())
+		{
+			CGameObject* GO = smart_cast<CGameObject*>(talk_partner);
+			if (GO)
+			{
+				xrr_npc_lock_try(GO->ID(), k_HSteamNetConnection_Invalid);
+				xrr_npc_busy_add(GO->ID());
+				// Broadcast to all peers so they disable talk on their copy.
+				XrrWriter bcast;
+				bcast.w_u32(static_cast<u32>(GO->ID()));
+				mgr->send_rpc_all(XrrMsgType::NPC_LOCK, bcast.buf);
+				Msg("[xrRazom] RunTalkDialog HOST: self-locked NPC %u, broadcast to peers", GO->ID());
+			}
+		}
+
 		StartTalk(talk_partner);
 
 		if (CurrentGameUI()->TopInputReceiver())
@@ -133,6 +193,39 @@ void CActor::RunTalkDialog(CInventoryOwner* talk_partner, bool disable_break)
 		//		smart_cast<CUIGameSP*>(CurrentGameUI())->StartTalk(disable_break);
 		smart_cast<CUIGameSP*>(CurrentGameUI())->StartTalk(talk_partner->bDisableBreakDialog);
 	}
+}
+
+void CActor::ResumeTalkDialog()
+{
+	if (!m_pending_talk_partner) return;
+
+	CInventoryOwner* partner = m_pending_talk_partner;
+	m_pending_talk_partner = nullptr;
+
+	// The host already granted the lock — skip OfferTalk() checks (IsTalkEnabled, distance, etc.)
+	// and force the dialog open. Use StartTalk directly.
+	CEntityAlive* ea = smart_cast<CEntityAlive*>(partner);
+	if (!ea || !ea->g_Alive())
+	{
+		// NPC died between request and grant — release lock.
+		auto* mgr = XrrNetManager::get();
+		if (mgr && mgr->pending_npc_lock_host_id() != 0)
+		{
+			mgr->send_npc_unlock(mgr->pending_npc_lock_host_id());
+			mgr->clear_pending_npc_lock();
+		}
+		Msg("[xrRazom] ResumeTalkDialog: NPC dead, released lock");
+		return;
+	}
+
+	partner->StartTalk(this);
+	StartTalk(partner);
+
+	if (CurrentGameUI()->TopInputReceiver())
+		CurrentGameUI()->TopInputReceiver()->HideDialog();
+
+	smart_cast<CUIGameSP*>(CurrentGameUI())->StartTalk(partner->bDisableBreakDialog);
+	Msg("[xrRazom] ResumeTalkDialog: dialog opened successfully");
 }
 
 void CActor::StartTalk(CInventoryOwner* talk_partner)

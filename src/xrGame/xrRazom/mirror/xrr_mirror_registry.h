@@ -103,9 +103,12 @@ public:
     bool is_mirror(u16 client_id) const;
     void add(u32 host_id, u16 client_id);
     void remove(u32 host_id);
+    void move_to_dead(u32 host_id);
     void clear();
     u16  client_id(u32 host_id) const;
     u32  host_id(u16 client_id) const;
+    u16  client_id_including_dead(u32 host_id) const;
+    u32  host_id_including_dead(u16 client_id) const;
 
     // ── Mirror weapon (peer-side; xrr_mirror_weapon.cpp) ────────────────────
     void refill_weapon(CAI_Stalker* st);
@@ -143,6 +146,9 @@ private:
 
     std::unordered_set<u16>              m_client_ids;
     std::unordered_map<u32, u16>         m_host_to_client;
+    std::unordered_map<u16, u32>         m_client_to_host;
+
+    std::unordered_map<u32, u16>         m_dead_host_to_client;
 
     // Edge-detection caches (live mutation from xrr_mirror_apply.cpp via accessors)
     std::unordered_map<u16, u8>          m_last_flags;

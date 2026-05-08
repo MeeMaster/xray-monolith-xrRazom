@@ -6,6 +6,8 @@
 #include "../core/xrr_buf.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "../mirror/xrr_mirror_registry.h"
+#include "../sync/xrr_world_items.h"
+#include "../sync/xrr_artifact_sync.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -96,7 +98,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         auto* mgr = XrrNetManager::get();
         if (mgr && g_pGameLevel)
         {
-            u16 cid = mgr->mirrors().client_id(host_id);
+            u16 cid = mgr->mirrors().client_id_including_dead(host_id);
             if (cid != u16(-1))
             {
                 mgr->mirrors().remove(host_id);
@@ -132,11 +134,12 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         u16 client_id = mgr->mirrors().client_id(host_id);
         if (client_id == u16(-1)) return true;
 
-        // Unregister BEFORE calling Die so the engine death callback doesn't
-        // route back through on_mirrored_npc_death → SendPeerNpcKilled (which
-        // would notify the host that the peer killed an NPC the host already
-        // killed). After this, mirror state updates also stop being applied.
-        mgr->mirrors().remove(host_id);
+        // Move to dead-mirror table BEFORE calling Die so the engine death
+        // callback doesn't route back through on_mirrored_npc_death →
+        // SendPeerNpcKilled (which would notify the host that the peer killed
+        // an NPC the host already killed). The ID mapping is preserved in the
+        // dead table so corpse container sync can still translate IDs.
+        mgr->mirrors().move_to_dead(host_id);
 
         CObject* obj = Level().Objects.net_Find(client_id);
         CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
@@ -256,6 +259,58 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         return true;
     case XrrMsgType::ALIFE_NPC_SCRIPT_ANIM:
         xrr_apply_npc_script_anim(rd);
+        return true;
+    case XrrMsgType::WORLD_ITEM_SPAWN:
+        xrr_handle_world_item_spawn(rd);
+        return true;
+    case XrrMsgType::WORLD_ITEM_REMOVE:
+        xrr_handle_world_item_remove(rd);
+        return true;
+    case XrrMsgType::JOIN_WORLD_ITEMS:
+        xrr_handle_join_world_items(rd);
+        return true;
+    case XrrMsgType::JOIN_ARTIFACT_PATHS:
+    {
+        const u16 count = rd.r_u16();
+        for (u16 i = 0; i < count; ++i)
+        {
+            const u32  host_id = rd.r_u32();
+            XrrStrView path    = rd.r_str();
+            const u16  wp_idx  = rd.r_u16();
+            const float fxz    = rd.r_f32();
+            const float fy     = rd.r_f32();
+
+            const u16 local_id = xrr_host_to_local_item_id(host_id);
+            if (local_id == u16(-1)) continue;
+
+            char path_buf[256];
+            size_t plen = std::min(static_cast<size_t>(path.len), size_t(255));
+            std::memcpy(path_buf, path.ptr, plen);
+            path_buf[plen] = '\0';
+
+            lua_getglobal(L, "OnArtifactPath");
+            if (lua_isfunction(L, -1))
+            {
+                lua_pushnumber(L, local_id);
+                lua_pushstring(L, path_buf);
+                lua_pushnumber(L, wp_idx);
+                lua_pushnumber(L, fxz);
+                lua_pushnumber(L, fy);
+                xrr_lua_pcall(L, 5, 0, "OnArtifactPath");
+            }
+            else
+                lua_pop(L, 1);
+        }
+        return true;
+    }
+    case XrrMsgType::ARTIFACT_POS:
+        xrr_handle_artifact_pos(rd);
+        return true;
+    case XrrMsgType::ARTIFACT_REVEAL:
+        xrr_handle_artifact_reveal(rd);
+        return true;
+    case XrrMsgType::DETECTOR_BEEP:
+        xrr_handle_detector_beep(rd);
         return true;
     default:
         return false;

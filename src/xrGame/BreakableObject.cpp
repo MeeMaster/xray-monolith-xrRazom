@@ -1,6 +1,8 @@
 #include "stdafx.h"
 #include "BreakableObject.h"
 #include "xrserver_objects_alife.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/net/xrr_net_manager.h"
 #include "../xrphysics/IPHStaticGeomShell.h"
 #include "../xrphysics/PhysicsShell.h"
 //#include "../xrphysics/extendedgeom.h"
@@ -82,6 +84,16 @@ void CBreakableObject::enable_notificate()
 //					   Fvector p_in_object_space, float impulse, ALife::EHitType hit_type)
 void CBreakableObject::Hit(SHit* pHDS)
 {
+	// xrRazom: peer suppresses break check, forwards hit to host
+	{
+		XrrNetManager* mgr = XrrNetManager::get();
+		if (mgr && mgr->is_session_active() && !mgr->is_host())
+		{
+			xrr_send_peer_destroyable_hit(ID(), *pHDS);
+			return;
+		}
+	}
+
 	CheckHitBreak(pHDS->damage(), pHDS->hit_type);
 	if (m_pPhysicsShell)
 	{
@@ -234,6 +246,7 @@ void CBreakableObject::Break()
 		m_pPhysicsShell->get_ElementByStoreOrder(i)->applyImpulseTrace(pos, dir, Random.randF(0.5f, 3.f), 0);
 	}
 	m_break_time = Device.dwTimeGlobal;
+	xrr_on_destroyable_destroyed(ID(), Fvector().set(0.f, 1.f, 0.f));
 	SheduleRegister();
 }
 
@@ -331,4 +344,18 @@ void CBreakableObject::Init()
 	b_resived_damage = false;
 	//m_damage_threshold		=5.f;
 	//m_health_threshhold		=0.f
+}
+
+void CBreakableObject::ForceBreak()
+{
+	if (m_pPhysicsShell) return;
+	Break();
+}
+
+bool xrr_force_break_object(CObject* obj)
+{
+	CBreakableObject* bo = smart_cast<CBreakableObject*>(obj);
+	if (!bo) return false;
+	bo->ForceBreak();
+	return true;
 }

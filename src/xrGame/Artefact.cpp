@@ -16,6 +16,7 @@
 #include "../xrEngine/IGame_Persistent.h"
 
 #include "artefact_activation.h"
+#include "xrRazom/sync/xrr_artifact_sync.h"
 
 #include "ai_space.h"
 #include "patrol_path.h"
@@ -548,6 +549,9 @@ void SArtefactDetectorsSupport::SetVisible(bool b)
 	if (b == !!m_parent->getVisible()) return;
 
 	if (b)
+		xrr_on_artifact_revealed(m_parent->ID());
+
+	if (b)
 		m_parent->StartLights();
 	else
 		m_parent->StopLights();
@@ -614,12 +618,17 @@ void SArtefactDetectorsSupport::UpdateOnFrame()
 			Fvector power = dir;
 			power.y += 1.0f;
 			power.mul(m_path_moving_force);
+			if (m_parent->m_pPhysicsShell && !m_parent->m_pPhysicsShell->isActive())
+				m_parent->m_pPhysicsShell->Activate(false, true);
 			m_parent->m_pPhysicsShell->applyGravityAccel(power);
 		}
 	}
 
 	if (m_parent->getVisible() && m_parent->GetAfRank() != 0 && m_switchVisTime + 5000 < Device.dwTimeGlobal)
-		SetVisible(false);
+	{
+		if (!xrr_is_remote_reveal(m_parent->ID()))
+			SetVisible(false);
+	}
 
 	u32 dwDt = 2 * 3600 * 1000 / 10; //2 hour of game time
 	if (!m_parent->getVisible() && m_switchVisTime + dwDt < Device.dwTimeGlobal)
@@ -639,6 +648,22 @@ void SArtefactDetectorsSupport::FollowByPath(LPCSTR path_name, int start_idx, Fv
 		m_destPoint = m_currPatrolVertex->data().position();
 		m_path_moving_force = force;
 	}
+}
+
+u16 CArtefact::GetPatrolVertexId() const
+{
+	if (!m_detectorObj || !m_detectorObj->m_currPatrolPath || !m_detectorObj->m_currPatrolVertex)
+		return u16(-1);
+	return static_cast<u16>(m_detectorObj->m_currPatrolVertex->vertex_id());
+}
+
+void CArtefact::SyncPatrolVertex(u16 vertex_id)
+{
+	if (!m_detectorObj || !m_detectorObj->m_currPatrolPath) return;
+	const CPatrolPath::CVertex* nv = m_detectorObj->m_currPatrolPath->vertex(static_cast<u32>(vertex_id));
+	if (!nv) return;
+	m_detectorObj->m_currPatrolVertex = nv;
+	m_detectorObj->m_destPoint        = nv->data().position();
 }
 
 void CArtefact::OnActiveItem()

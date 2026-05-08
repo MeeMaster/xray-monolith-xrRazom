@@ -113,7 +113,7 @@ void CParticlesPlayer::LoadParticles(IKinematics* K)
 //уничтожение партиклов на net_Destroy
 void CParticlesPlayer::net_DestroyParticles()
 {
-	VERIFY(m_self_object);
+	if (!m_self_object) return;
 
 	for (BoneInfoVecIt b_it = m_Bones.begin(); b_it != m_Bones.end(); b_it++)
 	{
@@ -122,7 +122,8 @@ void CParticlesPlayer::net_DestroyParticles()
 		for (ParticlesInfoListIt p_it = b_info.particles.begin(); p_it != b_info.particles.end(); p_it++)
 		{
 			SParticlesInfo& p_info = *p_it;
-			CParticlesObject::Destroy(p_info.ps);
+			if (p_info.ps)
+				CParticlesObject::Destroy(p_info.ps);
 		}
 		b_info.particles.clear();
 	}

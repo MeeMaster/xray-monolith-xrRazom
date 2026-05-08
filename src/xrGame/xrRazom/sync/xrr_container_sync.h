@@ -1,0 +1,47 @@
+#pragma once
+
+struct XrrReader;
+
+// Called from move_item_from_to BEFORE engine events are sent.
+// If from/to is a container, marks item_id so that the OnItemDrop / OnItemTake
+// engine callbacks suppress PLAYER_ITEM_DROP / PLAYER_ITEM_PICKUP broadcasts.
+void xrr_suppress_if_container(u16 from_id, u16 to_id, u16 item_id);
+
+// Returns true if item_id was recently marked by the above (2s window).
+bool xrr_is_container_transfer(u16 item_id);
+
+// Called from move_item_from_to AFTER engine events are sent.
+// Sends CONTAINER_DELTA to peers if either side is a container.
+void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id);
+
+// Deferred UI refresh — schedule a RefreshContainerUI call for box_id
+// after a few frames (gives the engine time to process spawn/destroy events).
+void xrr_schedule_container_refresh(u16 box_id);
+
+// Called every frame from XrrNetManager::update.
+void xrr_tick_container_refresh();
+
+// Deferred item property queue — applies condition/ammo/remaining_uses
+// to newly spawned items once their game objects come online.
+void xrr_tick_pending_item_props();
+void xrr_defer_item_props(u16 item_id, float condition, u16 ammo_count, u8 remaining_uses);
+
+// Corpse reconciliation — called from handle_container_contents when kind==1.
+// Parses items directly from the reader, reconciles against peer's local mirror
+// inventory, syncs money, sets death_dropped flag.
+void xrr_reconcile_corpse(u16 host_id, u16 item_count, XrrReader& rd, u32 money);
+
+// Inventory-box reconciliation — called from handle_container_contents when kind==0.
+// Same algorithm as corpse but iterates CInventoryBox::m_items instead of
+// CInventoryOwner::inventory(), and has no money sync / death_dropped flag.
+void xrr_reconcile_box(u16 host_id, u16 item_count, XrrReader& rd);
+
+// Single-item container delta — called from handle_container_delta.
+// action: 0=TAKE (find + release matching item), 1=PUT (spawn item in container).
+// kind: 0=inventory box, 1=corpse.
+void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
+                               const char* section, u16 sec_len,
+                               float condition, u16 ammo_count, u8 remaining_uses);
+
+// Force-destroy a game_object via GE_DESTROY when its alife entity is gone.
+void xrr_force_destroy_object(u16 id);

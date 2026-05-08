@@ -15,10 +15,31 @@ local RETURN_FALSE = function() return false end
 local _old_item_parts_evaluate = item_parts.evaluate_parts
 
 function apply()
+    -- Force fresh custom-data init for physics objects and restrictors.
+    -- The peer's new-game flow loads the same level twice (faction start →
+    -- host redirect). The second load's save/load cycle leaves self.loaded=true
+    -- with empty saved state, so xr_logic.initialize_obj skips custom data and
+    -- all schemes stay nil. Clearing self.loaded forces the fresh-data path.
+    local _orig_phys_update = bind_physic_object.generic_physics_binder.update
+    bind_physic_object.generic_physics_binder.update = function(self, delta)
+        if not self.initialized and db.actor then
+            self.loaded = false
+        end
+        _orig_phys_update(self, delta)
+    end
+
+    local _orig_restr_update = bind_restrictor.restrictor_binder.update
+    bind_restrictor.restrictor_binder.update = function(self, delta)
+        if not self.initialized and db.actor then
+            self.loaded = false
+        end
+        _orig_restr_update(self, delta)
+    end
+
     -- Block all alife spawning on the client side.
     _G.alife_create = function(sec, pos, lid, gid, id, state)
         if id or (sec and string.match(sec, "level_changer")) then
-            return alife_create_local(sec, pos, lid, gid, id, state)
+            return xrr_alife_create_orig(alife(), sec, pos, lid, gid, id, state)
         end
     end
 
@@ -60,6 +81,20 @@ function apply()
     xr_logic.create_items                = NOP
     xr_logic.spawn_items                 = NOP
 
+    -- Trader restock: host-authoritative, pre-synced at join.
+    -- Allow trade profile setup (needed for pricing UI) but block buy_supplies.
+    local _orig_trade_update = trade_manager.update
+    trade_manager.update = function(npc, force_refresh)
+        if not npc then return end
+        local id = npc:id()
+        local tm_entry = trade_manager.get_trade_profile(id)
+        if tm_entry and not tm_entry.resupply_time then
+            local Y, M, D, h, m, s, ms = game.get_game_time():get(0,0,0,0,0,0,0)
+            tm_entry.resupply_time = { Y=Y, M=M, D=D, h=h, m=m, s=s, ms=ms }
+        end
+        _orig_trade_update(npc, false)
+    end
+
     -- Debug launcher: use client-aware despawn.
     ui_debug_launcher.release_obj = function()
         local obj = level.get_target_obj()
@@ -76,6 +111,7 @@ function apply()
     game_setup.try_spawn_world_item = NOP
     ph_door.try_to_open_door        = NOP
     ph_door.try_to_close_door       = NOP
+
 
     -- Task functors that reference host-only data.
     task_functor.smart_control_task_target_functor = NOP
@@ -295,7 +331,7 @@ function apply()
                 pos.x, pos.y, pos.z,
                 actor:level_vertex_id(),
                 actor:game_vertex_id(),
-                hint, "treasure")
+                hint, "treasure", self.section or "")
             actor_menu.set_msg(1, game.translate_string("st_stash_created"), 4)
             -- Consume the backpack item that triggered the dialog.
             -- self.id was set in UICreateStash:Reset(obj) at dialog open.
@@ -329,7 +365,7 @@ function apply()
                 level.vertex_id(pos),
                 actor:game_vertex_id(),
                 ui_item.get_sec_name(sec),
-                "ui_pda2_actor_sleep_location")
+                "ui_pda2_actor_sleep_location", "")
         end
     end
 end

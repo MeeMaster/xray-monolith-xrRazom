@@ -91,7 +91,7 @@ namespace XrrPdaSync
     void recv_delta_stash_add   (u32 host_id, pcstr spot, pcstr section,
                                  float x, float y, float z, u32 lvid, u16 gvid,
                                  pcstr hint);
-    void recv_delta_stash_remove(u32 host_id, pcstr spot);
+    void recv_delta_stash_remove(u32 host_id, pcstr spot, pcstr item_section);
 
     void recv_join_stash_spot   (u32 host_id, pcstr spot, pcstr section,
                                  float x, float y, float z, u32 lvid, u16 gvid,
@@ -103,6 +103,11 @@ namespace XrrPdaSync
     // Peer: drops anchors whose alife slot was released (shadow released on
     // level transition). Next join bulk re-resolves to a fresh anchor.
     void invalidate_stale_stash_anchors();
+
+    // Stash ID translation for container sync — maps between host entity ID
+    // and peer-local shadow anchor ID. Returns 0 / u16(-1) if not found.
+    u32  stash_host_id (u16 local_id);
+    u16  stash_local_id(u32 host_id);
 
     // ── Faction spot family (squad-anchored, PDA-tier-gated render) ──────────
     // warfare_<faction>_spot — placed by smart_terrain_warfare.script on the

@@ -22,7 +22,8 @@
 param(
     [string] $Config    = "DX11-AVX",
     [switch] $All,
-    [switch] $SkipBuild
+    [switch] $SkipBuild,
+    [switch] $Force
 )
 
 Set-StrictMode -Version Latest
@@ -73,6 +74,17 @@ $AllConfigs = @("DX8","DX8-AVX","DX9","DX9-AVX","DX10","DX10-AVX","DX11","DX11-A
 # ── Build ────────────────────────────────────────────────────────────────────
 
 function Build-Config([string]$cfg) {
+    if ($Force) {
+        Write-Host "`nForce: deleting intermediate .obj files for $cfg ..." -ForegroundColor Yellow
+        $intDir = Join-Path $Root "_build\intermediate\Release-AVX"
+        foreach ($proj in @("xrGame", "xrRazom")) {
+            $dir = Join-Path $intDir $proj
+            if (Test-Path $dir) {
+                Get-ChildItem $dir -Filter "*.obj" | Remove-Item -Force
+                Write-Host "  cleaned $proj .obj files" -ForegroundColor DarkYellow
+            }
+        }
+    }
     Write-Host "`nBuilding $cfg ..." -ForegroundColor Cyan
     & $MSBuild $Sln /p:Configuration=$cfg /p:WindowsTargetPlatformVersion=10.0.22621.0 /p:PlatformToolset=v143 /m /v:m
     if ($LASTEXITCODE -ne 0) { throw "MSBuild failed for $cfg (exit $LASTEXITCODE)" }

@@ -24,6 +24,17 @@ struct XrrWriter
         const auto* b = reinterpret_cast<const u8*>(data);
         buf.insert(buf.end(), b, b + len);
     }
+    void w_i16 (s16   v) { w_u16(static_cast<u16>(v)); }
+    void w_float_q8(float a, float mn, float mx) {
+        float q = (a - mn) / (mx - mn);
+        if (q < 0.f) q = 0.f; if (q > 1.f) q = 1.f;
+        w_u8(static_cast<u8>(iFloor(q * 255.f + 0.5f)));
+    }
+    void w_float_q16(float a, float mn, float mx) {
+        float q = (a - mn) / (mx - mn);
+        if (q < 0.f) q = 0.f; if (q > 1.f) q = 1.f;
+        w_u16(static_cast<u16>(iFloor(q * 65535.f + 0.5f)));
+    }
 };
 
 struct XrrStrView { const char* ptr; u16 len; };
@@ -53,6 +64,13 @@ struct XrrReader
         if (!ok || p + len > end) { ok = false; return; }
         memcpy(dst, p, len);
         p += len;
+    }
+    s16 r_i16() { return static_cast<s16>(r_u16()); }
+    float r_float_q8(float mn, float mx) {
+        return mn + (r_u8() / 255.f) * (mx - mn);
+    }
+    float r_float_q16(float mn, float mx) {
+        return mn + (r_u16() / 65535.f) * (mx - mn);
     }
     bool good() const { return ok && p <= end; }
 };

@@ -8,7 +8,8 @@
 
 #include "../xrphysics/PhysicsShell.h"
 #include "entity.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrr_is_mirror_npc — gate damage from mirror-NPC explosions
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrr_is_mirror_npc, xrr_on_explosive_exploded
+#include "xrRazom/sync/xrr_destroyable_sync.h"  // xrr_is_peer_explosion
 //#include "PSObject.h"
 #include "ParticlesObject.h"
 
@@ -420,6 +421,8 @@ void CExplosive::Explode()
 	const bool mirror_explosion = xrr_is_mirror_npc(Initiator());
 	if (mirror_explosion) SendHits = false;
 
+	// xrRazom: peer-side host-broadcast explosion — suppress frag hits
+	if (xrr_is_peer_explosion()) SendHits = false;
 
 	for (int i = 0; i < m_iFragsNum; ++i)
 	{
@@ -448,6 +451,9 @@ void CExplosive::Explode()
 	}
 
 	if (cast_game_object()->Remote()) return;
+
+	// xrRazom: peer-side host-broadcast explosion — skip blast wave
+	if (xrr_is_peer_explosion()) return;
 
 	/////////////////////////////////
 	//взрывная волна
@@ -644,6 +650,7 @@ void CExplosive::OnEvent(NET_Packet& P, u16 type)
 			ExplodeParams(pos, normal);
 			Explode();
 			m_fExplodeDuration = m_fExplodeDurationMax;
+			xrr_on_explosive_exploded(cast_game_object()->ID(), parent_id, pos, normal);
 			break;
 		}
 	}

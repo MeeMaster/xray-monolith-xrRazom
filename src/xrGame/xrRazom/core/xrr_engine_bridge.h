@@ -75,6 +75,33 @@ class CEntityAlive;
 // redirect ability targeting from Actor to the proxy that's actually nearby.
 CEntityAlive* xrr_find_nearest_proxy(const Fvector& pos, float max_dist);
 
+// Called from CDestroyablePhysicsObject::Hit / CExplosiveItem::Hit /
+// CBreakableObject::Hit when a peer's actor damages a destroyable world object.
+// Sends PEER_DESTROYABLE_HIT to host. No-op on host or outside a session.
+void xrr_send_peer_destroyable_hit(u16 target_id, const SHit& hit);
+
+// Called from CDestroyablePhysicsObject::Destroy / CBreakableObject::Break on the host.
+// Broadcasts DESTROYABLE_DESTROY to all peers and tracks the destroyed ID.
+// No-op on peer or outside a session.
+void xrr_on_destroyable_destroyed(u16 object_id, const Fvector& hit_dir);
+
+// Called from CExplosive::OnEvent (GE_GRENADE_EXPLODE) on the host for CExplosiveItem.
+// Broadcasts EXPLOSIVE_EXPLODE to all peers and tracks the destroyed ID.
+// No-op on peer, outside a session, or for non-CExplosiveItem objects (grenades).
+void xrr_on_explosive_exploded(u16 object_id, u16 initiator_id,
+                               const Fvector& pos, const Fvector& normal);
+
+// Peer-side bridge: force-destroy/break/explode a world object given its CObject*.
+// Implemented in the engine-side .cpp files that have full type definitions.
+// Returns true if the object was of the expected type and the action was taken.
+class CObject;
+bool xrr_is_explosive_item(CObject* obj);
+bool xrr_force_destroy_object(CObject* obj, const Fvector& hit_dir);
+bool xrr_force_break_object(CObject* obj);
+bool xrr_force_explode_object(CObject* obj, u16 initiator_id,
+                              const Fvector& pos, const Fvector& normal);
+bool xrr_hide_explosive_object(CObject* obj);
+
 class CInventoryItem;
 
 // Called from CActor::OnItemTake when the player picks up any item.
@@ -108,4 +135,25 @@ void xrr_on_entity_die(CGameObject* victim);
 // mirror entities produce audible voice lines and monster sounds.
 // No-op on peer, outside an active session, or when there are no peers.
 void xrr_on_npc_sound_play(pcstr sound_name, float x, float y, float z, u16 object_id);
+
+// World item sync hooks — called from server event processing to detect ground
+// item state changes. Each hook is a no-op on peer or outside an active session.
+void xrr_on_world_item_reject (u16 item_id, u16 parent_id);
+void xrr_on_world_item_taken  (u16 item_id);
+void xrr_on_world_item_offline(u16 item_id);
+void xrr_on_world_item_destroy(u16 item_id);
+
+// Returns true when this machine is the session host (or no session is active).
+// False when this machine is a connected peer.
+bool xrr_is_host();
+
+// Physics sync hooks — replicate impulse events bidirectionally and mark
+// explosion blast areas for physics tracking. No-op outside an active session.
+void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,
+                         const Fvector& dir, float impulse, u16 bone_id);
+void xrr_mark_phys_explosion(const Fvector& center, float radius);
+
+// Returns true when the given item has been frozen (made immovable) by xrRazom
+// physics sync. Frozen items must not receive physics impulses.
+bool xrr_is_item_frozen(u16 id);
 

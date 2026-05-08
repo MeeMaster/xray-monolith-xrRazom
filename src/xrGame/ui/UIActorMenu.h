@@ -354,6 +354,7 @@ public:
 	void UpdateActor();
 	void UpdatePartnerBag();
 	void UpdateDeadBodyBag();
+	void RefreshContainerUI();
 
 	void xr_stdcall OnBtnPerformTradeBuy(CUIWindow* w, void* d);
 	void xr_stdcall OnBtnPerformTradeSell(CUIWindow* w, void* d);

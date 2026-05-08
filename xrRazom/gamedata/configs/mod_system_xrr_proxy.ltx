@@ -17,60 +17,58 @@
 ;
 ; All other LTX-side properties (spec_rank, fire dispersion, etc.) are inherited
 ; from sim_default_stalker_0 unchanged.
+;
+; Physics box overrides: stalker capsule (radius 0.20) is 33% narrower than the
+; actor capsule (radius 0.30). Match actor dimensions so the proxy pushes objects
+; with the same footprint as the real player.
+
+[stalker_xrr_proxy_base]:sim_default_stalker_0
+class             = AI_PXSTL
+ph_box0_center    = 0.0, 0.90, 0.0
+ph_box0_size      = 0.30, 0.90, 0.30
+ph_box1_center    = 0.0, 0.67, 0.0
+ph_box1_size      = 0.35, 0.67, 0.30
+ph_mass           = 94
 
 ; Fallback for unknown / pre-faction-select peers — community = stalker.
-[stalker_xrr_proxy]:sim_default_stalker_0
-class             = AI_PXSTL
+[stalker_xrr_proxy]:stalker_xrr_proxy_base
 character_profile = default
 
-[stalker_xrr_proxy_stalker]:sim_default_stalker_0
-class             = AI_PXSTL
+[stalker_xrr_proxy_stalker]:stalker_xrr_proxy_base
 character_profile = actor_stalker
 
-[stalker_xrr_proxy_bandit]:sim_default_stalker_0
-class             = AI_PXSTL
+[stalker_xrr_proxy_bandit]:stalker_xrr_proxy_base
 character_profile = actor_bandit
 
-[stalker_xrr_proxy_dolg]:sim_default_stalker_0
-class             = AI_PXSTL
+[stalker_xrr_proxy_dolg]:stalker_xrr_proxy_base
 character_profile = actor_dolg
 
-[stalker_xrr_proxy_freedom]:sim_default_stalker_0
-class             = AI_PXSTL
+[stalker_xrr_proxy_freedom]:stalker_xrr_proxy_base
 character_profile = actor_freedom
 
-[stalker_xrr_proxy_csky]:sim_default_stalker_0
-class             = AI_PXSTL
+[stalker_xrr_proxy_csky]:stalker_xrr_proxy_base
 character_profile = actor_csky
 
-[stalker_xrr_proxy_ecolog]:sim_default_stalker_0
-class             = AI_PXSTL
+[stalker_xrr_proxy_ecolog]:stalker_xrr_proxy_base
 character_profile = actor_ecolog
 
-[stalker_xrr_proxy_army]:sim_default_stalker_0
-class             = AI_PXSTL
+[stalker_xrr_proxy_army]:stalker_xrr_proxy_base
 character_profile = actor_army
 
-[stalker_xrr_proxy_monolith]:sim_default_stalker_0
-class             = AI_PXSTL
+[stalker_xrr_proxy_monolith]:stalker_xrr_proxy_base
 character_profile = actor_monolith
 
-[stalker_xrr_proxy_renegade]:sim_default_stalker_0
-class             = AI_PXSTL
+[stalker_xrr_proxy_renegade]:stalker_xrr_proxy_base
 character_profile = actor_renegade
 
-[stalker_xrr_proxy_killer]:sim_default_stalker_0
-class             = AI_PXSTL
+[stalker_xrr_proxy_killer]:stalker_xrr_proxy_base
 character_profile = actor_killer
 
-[stalker_xrr_proxy_greh]:sim_default_stalker_0
-class             = AI_PXSTL
+[stalker_xrr_proxy_greh]:stalker_xrr_proxy_base
 character_profile = actor_greh
 
-[stalker_xrr_proxy_isg]:sim_default_stalker_0
-class             = AI_PXSTL
+[stalker_xrr_proxy_isg]:stalker_xrr_proxy_base
 character_profile = actor_isg
 
-[stalker_xrr_proxy_zombied]:sim_default_stalker_0
-class             = AI_PXSTL
+[stalker_xrr_proxy_zombied]:stalker_xrr_proxy_base
 character_profile = actor_zombied

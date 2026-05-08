@@ -168,6 +168,9 @@ protected:
 public:
 	virtual void StartTalk(CInventoryOwner* talk_partner);
 	void RunTalkDialog(CInventoryOwner* talk_partner, bool disable_break);
+	void ResumeTalkDialog();
+	CInventoryOwner* m_pending_talk_partner{ nullptr };
+	bool             m_pending_talk_disable_break{ false };
 	CActorStatisticMgr& StatisticMgr() { return *m_statistic_manager; }
 	CGameNewsRegistryWrapper* game_news_registry;
 	CCharacterPhysicsSupport* m_pPhysics_support;

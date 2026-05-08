@@ -22,6 +22,8 @@
 #include "ui/UIMessageBox.h"
 
 #include "Inventory.h"
+#include "xrRazom/net/xrr_net_manager.h"
+#include "xrRazom/sync/xrr_trade_sync.h"
 
 
 CUIGameSP::CUIGameSP()
@@ -168,6 +170,29 @@ void CUIGameSP::StartTrade(CInventoryOwner* pActorInv, CInventoryOwner* pOtherOw
 {
 	//.	if( MainInputReceiver() )	return;
 
+	// xrRazom: first trade with this NPC — request stock from host, open UI on response.
+	// Subsequent opens skip (deltas keep inventory current).
+	if (!xrr_trade_is_open_pending())
+	{
+		auto* mgr = XrrNetManager::get();
+		if (mgr && mgr->is_session_active() && !mgr->is_host())
+		{
+			CGameObject* GO = smart_cast<CGameObject*>(pOtherOwner);
+			if (GO)
+			{
+				u32 host_id = mgr->mirrors().host_id(GO->ID());
+				if (host_id == 0)
+					host_id = GO->ID();
+				if (!xrr_trade_is_synced(host_id))
+				{
+					xrr_trade_set_stock_pending(true);
+					mgr->request_trader_stock(GO->ID());
+					return;
+				}
+			}
+		}
+	}
+
 	//---- before trade mode ---------------------------
 	::luabind::functor<bool> funct1;
 	if (ai().script_engine().functor("actor_menu_inventory.CUIActorMenu_OnMode_Trade", funct1))
@@ -177,7 +202,7 @@ void CUIGameSP::StartTrade(CInventoryOwner* pActorInv, CInventoryOwner* pOtherOw
 			return;
 	}
 	//---------------------------------------------------------
-	
+
 	ActorMenu->SetActor(pActorInv);
 	ActorMenu->SetPartner(pOtherOwner);
 
@@ -219,7 +244,14 @@ void CUIGameSP::StartTalk(bool disable_break)
 void CUIGameSP::StartCarBody(CInventoryOwner* pActorInv, CInventoryOwner* pOtherOwner) //Deadbody search
 {
 	if (TopInputReceiver()) return;
-	
+
+	if (auto* mgr = XrrNetManager::get(); mgr && mgr->is_session_active() && !mgr->is_host())
+	{
+		CGameObject* GO_other = smart_cast<CGameObject*>(pOtherOwner);
+		if (GO_other)
+			mgr->request_container_contents(GO_other->ID(), 1);
+	}
+
 	//---- before Loot mode ---------------------------
 	::luabind::functor<bool> funct1;
 	if (ai().script_engine().functor("actor_menu_inventory.CUIActorMenu_OnMode_DeadBodySearch", funct1))
@@ -240,7 +272,13 @@ void CUIGameSP::StartCarBody(CInventoryOwner* pActorInv, CInventoryOwner* pOther
 void CUIGameSP::StartCarBody(CInventoryOwner* pActorInv, CInventoryBox* pBox) //Deadbody search
 {
 	if (TopInputReceiver()) return;
-	
+
+	// Request host's box contents BEFORE the Lua callback — Anomaly's ui_inventory.script
+	// intercepts the callback below and returns true (opening its own Lua UI),
+	// so any code after the callback is never reached.
+	if (auto* mgr = XrrNetManager::get(); mgr && mgr->is_session_active() && !mgr->is_host())
+		mgr->request_container_contents(pBox->ID());
+
 	//---- before Loot mode ---------------------------
 	::luabind::functor<bool> funct1;
 	if (ai().script_engine().functor("actor_menu_inventory.CUIActorMenu_OnMode_DeadBodySearch", funct1))
@@ -250,7 +288,7 @@ void CUIGameSP::StartCarBody(CInventoryOwner* pActorInv, CInventoryBox* pBox) //
 			return;
 	}
 	//---------------------------------------------------------
-	
+
 	ActorMenu->SetActor(pActorInv);
 	ActorMenu->SetInvBox(pBox);
 	VERIFY(pBox);

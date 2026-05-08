@@ -1186,7 +1186,11 @@ void CAI_Stalker::UpdateCL()
 			// snaps to NET_Last. Forcing NET_Last every frame keeps mirrors strictly
 			// position-replicated regardless of engine animation state.
 			if (xrr_is_mirror_npc(ID()) && g_Alive())
+			{
 				XFORM().translate_over(NET_Last.p_pos);
+				if (character_physics_support() && character_physics_support()->movement()->CharacterExist())
+					character_physics_support()->movement()->SetPosition(NET_Last.p_pos);
+			}
 
 			if (g_Alive())
 			{

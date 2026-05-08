@@ -26,8 +26,10 @@
 #include "xrserver_objects_alife.h"
 #include "xrMessages.h"
 #include "../../xrEngine/xr_object_list.h"
+#include "level_graph.h"
 #include <cstdio>
 #include <cstring>
+#include <cmath>
 
 // ── Host-side peer proxy lifecycle + join-time bulk emit ──────────────────────
 // Both surfaces depend on proxy_section_for_faction (the per-faction xrr_proxy
@@ -133,7 +135,7 @@ static void derive_monster_initial_flags(CBaseMonster* m, u8& flags)
     }
 }
 
-void serialize_inventory_to_string(CInventoryOwner* owner, xr_string& out)
+void serialize_inventory_to_string(CInventoryOwner* owner, xr_string& out, bool filter)
 {
     out.clear();
     if (!owner) return;
@@ -141,12 +143,58 @@ void serialize_inventory_to_string(CInventoryOwner* owner, xr_string& out)
     {
         if (!item) continue;
         pcstr sec = item->object().cNameSect().c_str();
-        if (!is_synced_inventory_item(sec)) continue;
+        if (filter && !is_synced_inventory_item(sec)) continue;
         append_inventory_entry(out, sec, item->GetCondition());
     }
 }
 
 } // namespace
+
+// ── Free-space spawn placement ──────────────────────────────────────────────
+// Adjusts spawn position away from the host actor to prevent capsule overlap.
+// Tries 8 directions at OFFSET_DIST; falls back to the best candidate.
+
+static constexpr float OVERLAP_DIST  = 1.5f;
+static constexpr float OFFSET_DIST   = 2.0f;
+
+static Fvector find_free_spawn_pos(const Fvector& wanted, u32 lvid)
+{
+    CObject* actor = Level().CurrentEntity();
+    if (!actor) return wanted;
+
+    const Fvector& actor_pos = actor->Position();
+    if (wanted.distance_to_sqr(actor_pos) > OVERLAP_DIST * OVERLAP_DIST)
+        return wanted;
+
+    const CLevelGraph& lg = ai().level_graph();
+
+    Fvector best = wanted;
+    float   best_dist_sq = 0.f;
+
+    for (int i = 0; i < 8; ++i)
+    {
+        float angle = float(i) * (PI_MUL_2 / 8.f);
+        Fvector candidate;
+        candidate.x = wanted.x + OFFSET_DIST * std::cosf(angle);
+        candidate.y = wanted.y;
+        candidate.z = wanted.z + OFFSET_DIST * std::sinf(angle);
+
+        u32 v = lg.vertex_id(candidate);
+        if (!lg.valid_vertex_id(v)) continue;
+
+        float d = candidate.distance_to_sqr(actor_pos);
+        if (d > best_dist_sq)
+        {
+            best = candidate;
+            best.y = lg.vertex_position(v).y;
+            best_dist_sq = d;
+        }
+    }
+
+    Msg("[xrRazom] Proxy spawn adjusted: (%.1f,%.1f,%.1f) -> (%.1f,%.1f,%.1f) dist_to_actor=%.1f",
+        wanted.x, wanted.y, wanted.z, best.x, best.y, best.z, std::sqrtf(best_dist_sq));
+    return best;
+}
 
 // ── Proxy spawn weapon queue ──────────────────────────────────────────────────
 // Lua OnClientReady (via spawn_peer_proxy) registers the peer's initial weapon
@@ -300,7 +348,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
         if (is_player_dummy(host_id)) continue;
 
         xr_string items;
-        serialize_inventory_to_string(static_cast<CInventoryOwner*>(st), items);
+        serialize_inventory_to_string(static_cast<CInventoryOwner*>(st), items, false);
         if (items.empty()) continue;
 
         // client_id is unknown to the host (peer assigns it on receive); send 0
@@ -329,6 +377,8 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     pcstr proxy_section = proxy_section_for_faction(faction);
 
     Fvector pos; pos.set(x, y, z);
+    pos = find_free_spawn_pos(pos, lvid);
+    lvid = ai().level_graph().vertex_id(pos);
     CSE_Abstract* se = alife->spawn_item(proxy_section, pos, lvid, gvid, ALife::_OBJECT_ID(-1));
     if (!se)
     {

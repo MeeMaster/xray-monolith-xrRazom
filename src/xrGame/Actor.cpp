@@ -33,6 +33,7 @@
 #include "Actor.h"
 #include "xrRazom/net/xrr_net_manager.h"
 #include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/sync/xrr_npc_lock.h"
 #include "ActorAnimation.h"
 #include "actor_anim_defs.h"
 #include "HudItem.h"
@@ -2029,11 +2030,14 @@ void CActor::shedule_Update(u32 DT)
 
 		if (GameID() == eGameIDSingle)
 		{
-			if (m_pUsableObject && m_pUsableObject->tip_text())
+			// xrRazom: suppress interaction hint for locked NPCs.
+			bool xrr_busy = game_object && xrr_npc_is_busy(game_object->ID());
+
+			if (!xrr_busy && m_pUsableObject && m_pUsableObject->tip_text())
 			{
 				m_sDefaultObjAction = CStringTable().translate(m_pUsableObject->tip_text());
 			}
-			else
+			else if (!xrr_busy)
 			{
 				if (m_pPersonWeLookingAt && pEntityAlive && pEntityAlive->g_Alive() && m_pPersonWeLookingAt->IsTalkEnabled())
 				{

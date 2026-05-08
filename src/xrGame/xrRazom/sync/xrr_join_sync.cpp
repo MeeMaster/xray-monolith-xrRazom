@@ -1,6 +1,9 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_join_sync.h"
+#include "xrr_world_items.h"
+#include "xrr_destroyable_sync.h"
+#include "xrr_physics_sync.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
@@ -8,10 +11,20 @@
 #include "xrr_pda_sync.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
+#include "alife_time_manager.h"
 #include "alife_graph_registry.h"
 #include "alife_registry_container.h"
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Monsters.h"
+#include "GamePersistent.h"
+#include "Level.h"
+#include "InventoryBox.h"
+#include "../../xrEngine/xr_object_list.h"
+#include "../net/xrr_net_manager.h"
+#include "xrr_trade_sync.h"
+#include "ai/trader/ai_trader.h"
+#include "InventoryOwner.h"
+#include "Inventory.h"
 #include <cstring>
 
 namespace XrrJoinSync
@@ -329,6 +342,37 @@ void emission(HSteamNetConnection conn, u64 netid, lua_State* L)
     send(true,  psi_active);
 }
 
+// ── Time sync ─────────────────────────────────────────────────────────────────
+
+void time_sync(HSteamNetConnection conn, u64 netid)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    const u64   game_time_ms = alife->time_manager().game_time();
+    const float time_factor  = alife->time_manager().time_factor();
+
+    XrrWriter w;
+    w.w_u64(game_time_ms);
+    w.w_f32(time_factor);
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::TIME_SYNC, w.buf);
+    Msg("[xrRazom][JoinSync] time_sync: game_time=%llu tf=%.1f -> peer=%llu",
+        game_time_ms, time_factor, netid);
+}
+
+// ── Weather sync ──────────────────────────────────────────────────────────────
+
+void weather_sync(HSteamNetConnection conn, u64 netid)
+{
+    LPCSTR weather_name = *g_pGamePersistent->Environment().GetWeather();
+    XrrWriter w;
+    w.w_bool(true);
+    w.w_str(weather_name ? weather_name : "");
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::WEATHER_SYNC, w.buf);
+    Msg("[xrRazom][JoinSync] weather_sync: weather=%s -> peer=%llu",
+        weather_name ? weather_name : "(null)", netid);
+}
+
 // ── Role markers + sterrain spots (PDA location spots) ───────────────────────
 
 // Both families ride the JOIN_MAP_SPOTS message. Receiver
@@ -410,6 +454,235 @@ void write_task_shadow_meta(XrrWriter& w, u32 target_id)
     w.w_f32(pos.z);
     w.w_u32(lvid);
     w.w_u16(gvid);
+}
+
+// ── Interactables (campfires, doors) ─────────────────────────────────────────
+
+void interactables(HSteamNetConnection conn, u64 netid, lua_State* L)
+{
+    lua_getglobal(L, "xrr_collect_interactable_states");
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
+    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinInteractables: xrr_collect_interactable_states()"))
+        return;
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
+
+    const int len = static_cast<int>(lua_objlen(L, -1));
+    const int count = len / 3;
+    if (count == 0) { lua_pop(L, 1); return; }
+
+    XrrWriter w;
+    w.w_u16(static_cast<u16>(count));
+
+    for (int i = 1; i <= len; i += 3)
+    {
+        lua_rawgeti(L, -1, i);
+        const u16 obj_id = static_cast<u16>(lua_tointeger(L, -1));
+        lua_pop(L, 1);
+
+        lua_rawgeti(L, -1, i + 1);
+        const u8 type = static_cast<u8>(lua_tointeger(L, -1));
+        lua_pop(L, 1);
+
+        lua_rawgeti(L, -1, i + 2);
+        const bool state = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+
+        w.w_u16(obj_id);
+        w.w_u8(type);
+        w.w_bool(state);
+    }
+
+    lua_pop(L, 1);  // result table
+
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_INTERACTABLES, w.buf);
+    Msg("[xrRazom] SyncJoinInteractables: %d entries -> peer %llu", count, netid);
+}
+
+// ── Anomaly zones (zone layers + dynamic anomalies) ─────────────────────────
+
+void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
+{
+    lua_getglobal(L, "xrr_collect_anomaly_zone_states");
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
+    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinAnomalyZones: xrr_collect_anomaly_zone_states()"))
+        return;
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
+
+    // Flat table layout:
+    // [1]  = zone_layer_count
+    // then per zone:  id (number), layer_num (number)
+    // then: dyn_count
+    // then per dyn:   name (string), section (string),
+    //                 x, y, z (number), lvid (number), gvid (number), enabled (number)
+    int idx = 1;
+
+    lua_rawgeti(L, -1, idx++);
+    const u16 zone_count = static_cast<u16>(lua_tointeger(L, -1));
+    lua_pop(L, 1);
+
+    XrrWriter w;
+    w.w_u16(zone_count);
+
+    for (u16 i = 0; i < zone_count; ++i)
+    {
+        lua_rawgeti(L, -1, idx++);
+        const u16 zone_id = static_cast<u16>(lua_tointeger(L, -1));
+        lua_pop(L, 1);
+
+        lua_rawgeti(L, -1, idx++);
+        const u8 layer = static_cast<u8>(lua_tointeger(L, -1));
+        lua_pop(L, 1);
+
+        w.w_u16(zone_id);
+        w.w_u8(layer);
+    }
+
+    lua_rawgeti(L, -1, idx++);
+    const u16 dyn_count = static_cast<u16>(lua_tointeger(L, -1));
+    lua_pop(L, 1);
+
+    w.w_u16(dyn_count);
+
+    for (u16 i = 0; i < dyn_count; ++i)
+    {
+        lua_rawgeti(L, -1, idx++);
+        const char* section = lua_tostring(L, -1);
+        w.w_str(section ? section : "");
+        lua_pop(L, 1);
+
+        lua_rawgeti(L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(L, -1))); lua_pop(L, 1);
+        lua_rawgeti(L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(L, -1))); lua_pop(L, 1);
+        lua_rawgeti(L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(L, -1))); lua_pop(L, 1);
+        lua_rawgeti(L, -1, idx++); w.w_u32(static_cast<u32>(lua_tointeger(L, -1))); lua_pop(L, 1);
+        lua_rawgeti(L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(L, -1))); lua_pop(L, 1);
+        lua_rawgeti(L, -1, idx++); w.w_u8(static_cast<u8>(lua_tointeger(L, -1)));   lua_pop(L, 1);
+    }
+
+    lua_pop(L, 1);  // result table
+
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
+    Msg("[xrRazom] SyncJoinAnomalyZones: %d zones, %d dyn -> peer %llu",
+        zone_count, dyn_count, netid);
+}
+
+// ── Containers ───────────────────────────────────────────────────────────────
+
+void containers(HSteamNetConnection conn, u64 netid)
+{
+    if (!g_pGameLevel) return;
+    auto* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    u16 count = 0;
+    for (u32 i = 0; i < Level().Objects.o_count(); ++i)
+    {
+        CObject* obj = Level().Objects.o_get_by_iterator(i);
+        if (!obj) continue;
+        CInventoryBox* box = smart_cast<CInventoryBox*>(obj);
+        if (!box || box->m_items.empty()) continue;
+
+        mgr->send_container_contents(conn, box->ID());
+        ++count;
+    }
+    if (count > 0)
+        Msg("[xrRazom] SyncJoinContainers: %u boxes -> peer %llu", count, netid);
+}
+
+// ── Traders ─────────────────────────────────────────────────────────────────
+
+void traders(HSteamNetConnection conn, u64 netid)
+{
+    if (!g_pGameLevel) return;
+
+    u16 count = 0;
+    for (u32 i = 0; i < Level().Objects.o_count(); ++i)
+    {
+        CObject* obj = Level().Objects.o_get_by_iterator(i);
+        if (!obj) continue;
+
+        // Static traders only (CAI_Trader — e.g. Sidorovich).
+        // Stalker-type traders (technician, barman, etc.) are mirror-spawned
+        // and their equipment races with pending stock — sync on first trade open instead.
+        CAI_Trader* trader = smart_cast<CAI_Trader*>(obj);
+        if (trader)
+        {
+            CInventoryOwner* owner = smart_cast<CInventoryOwner*>(trader);
+            if (owner && !owner->inventory().m_all.empty())
+            {
+                xrr_send_trader_stock(conn, trader->ID());
+                ++count;
+            }
+        }
+    }
+    if (count > 0)
+        Msg("[xrRazom] SyncJoinTraders: %u traders -> peer %llu", count, netid);
+}
+
+// ── World Items ─────────────────────────────────────────────────────────────
+
+void world_items(HSteamNetConnection conn, u64 netid)
+{
+    xrr_send_join_world_items(static_cast<u32>(conn), netid);
+}
+
+// ── Destroyed objects ───────────────────────────────────────────────────────
+
+void destroyed_objects(HSteamNetConnection conn, u64 netid)
+{
+    xrr_send_join_destroyed_objects(conn, netid);
+}
+
+void physics_objects(HSteamNetConnection conn, u64 netid)
+{
+    xrr_send_join_physics_objects(conn, netid);
+}
+
+// ── Artifact paths (FollowByPath data for wild artifacts) ──────────────────
+
+void artifact_paths(HSteamNetConnection conn, u64 netid, lua_State* L)
+{
+    lua_getglobal(L, "xrr_collect_artifact_paths");
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
+    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinArtifactPaths: xrr_collect_artifact_paths()"))
+        return;
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
+
+    int idx = 1;
+
+    lua_rawgeti(L, -1, idx++);
+    const u16 count = static_cast<u16>(lua_tointeger(L, -1));
+    lua_pop(L, 1);
+
+    XrrWriter w;
+    w.w_u16(count);
+
+    for (u16 i = 0; i < count; ++i)
+    {
+        lua_rawgeti(L, -1, idx++);
+        w.w_u32(static_cast<u32>(lua_tointeger(L, -1)));   // host_id
+        lua_pop(L, 1);
+
+        lua_rawgeti(L, -1, idx++);
+        const char* path = lua_tostring(L, -1);
+        w.w_str(path ? path : "");                          // path_name
+        lua_pop(L, 1);
+
+        lua_rawgeti(L, -1, idx++);
+        w.w_u16(static_cast<u16>(lua_tointeger(L, -1)));   // waypoint_idx
+        lua_pop(L, 1);
+
+        lua_rawgeti(L, -1, idx++);
+        w.w_f32(static_cast<float>(lua_tonumber(L, -1)));  // force_xz
+        lua_pop(L, 1);
+
+        lua_rawgeti(L, -1, idx++);
+        w.w_f32(static_cast<float>(lua_tonumber(L, -1)));  // force_y
+        lua_pop(L, 1);
+    }
+
+    lua_pop(L, 1);  // result table
+
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_ARTIFACT_PATHS, w.buf);
 }
 
 }  // namespace XrrJoinSync

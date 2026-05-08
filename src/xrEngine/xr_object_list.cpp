@@ -455,6 +455,12 @@ void CObjectList::Unload()
 		O->net_Destroy();
 		Destroy(O);
 	}
+
+	// net_Destroy() above may queue child objects in destroy_queue via
+	// register_object_to_destroy().  Those children are also in objects_active
+	// and were already processed by the loop above.  Just clear the stale
+	// pointers so the destructor assertion (destroy_queue.empty()) passes.
+	destroy_queue.clear();
 }
 
 CObject* CObjectList::Create(LPCSTR name)

@@ -4,6 +4,7 @@
 #include "xrr_net_sockets.h"
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_player_sync.h"
+#include "../sync/xrr_container_sync.h"
 
 using namespace luabind;
 
@@ -21,12 +22,6 @@ static void lua_sync_task_with(XrrPlayerManager* pm, double netid, pcstr task, u
 static void lua_sync_emission_psy(XrrPlayerManager* pm, double netid, bool is_psy, bool active)
     { pm->sync_emission_psy(static_cast<u64>(netid), is_psy, active); }
 
-// rpc_script_action — last arg is optional netid (u64); register both arities.
-static void lua_rpc_script_action(XrrNetManager* m, pcstr mod, pcstr fn, pcstr args, bool self)
-    { m->rpc_script_action(mod, fn, args, self); }
-static void lua_rpc_script_action_to(XrrNetManager* m, pcstr mod, pcstr fn, pcstr args, bool self, double netid)
-    { m->rpc_script_action(mod, fn, args, self, static_cast<u64>(netid)); }
-
 // rpc_entity_spawned — optional netid; register both arities.
 static void lua_rpc_entity_spawned(XrrNetManager* m, u16 se_id)
     { m->rpc_entity_spawned(se_id); }
@@ -40,6 +35,10 @@ static u16  lua_mirror_client_id(XrrNetManager* m, u32 host_id)
     { return m->mirrors().client_id(host_id); }
 static u32  lua_mirror_host_id(XrrNetManager* m, u16 client_id)
     { return m->mirrors().host_id(client_id); }
+static u16  lua_mirror_client_id_dead(XrrNetManager* m, u32 host_id)
+    { return m->mirrors().client_id_including_dead(host_id); }
+static u32  lua_mirror_host_id_dead(XrrNetManager* m, u16 client_id)
+    { return m->mirrors().host_id_including_dead(client_id); }
 
 // A-Life entity mirroring — u64 netid params wrapped to double.
 // The bulk-target netid that Lua passes is unused by OnlineBulkAccumulator on
@@ -117,30 +116,31 @@ void XrrNetManager::script_register(lua_State* L)
             .def("IsConnected",  &XrrClient::is_connected)
             .def("Disconnect",   &XrrClient::disconnect),
 
+        // TODO: removed STogether dead binds (OnICustomScriptAction, OnIDrop,
+        // OnRequest, SetSectionMissmatchCheck, SetTransferToAnotherLVL,
+        // SetDrawNetworkStats). Investigate whether any deserve typed replacements:
+        //   - item drop sync (was OnIDrop — need inventory sync design)
+        //   - section mismatch checking (mod compat validation)
+        //   - network stats overlay (debug HUD)
         class_<XrrNetManager>("SteamGameManagerType")
-            .def("GetFlag",                  &XrrNetManager::is_host)
+            .def("IsHost",                   &XrrNetManager::is_host)
             .def("GetNickName",              &XrrNetManager::get_nickname)
             .def("GetMySNETID",              &lua_GetMySNETID)
             .def("GetPlayerManager",         &XrrNetManager::get_player_manager)
             .def("SetGameLoaded",            &XrrNetManager::set_game_loaded)
             .def("SetMaxPlayers",            &XrrNetManager::set_max_players)
             .def("SetFriendFire",            &XrrNetManager::set_friendly_fire)
-            .def("SetSectionMissmatchCheck", &XrrNetManager::set_section_mismatch_check)
-            .def("SetTransferToAnotherLVL",  &XrrNetManager::set_transfer_to_another_lvl)
-            .def("SetDrawNetworkStats",      &XrrNetManager::set_draw_network_stats)
             .def("SetDrawPlayerMarks",       &XrrNetManager::set_draw_player_marks)
-            .def("OnRequest",                &XrrNetManager::on_request)
-            .def("OnICustomScriptAction",    &lua_rpc_script_action)
-            .def("OnICustomScriptAction",    &lua_rpc_script_action_to)
-            .def("OnICustomAnimation",       &XrrNetManager::rpc_animation)
-            .def("OnIInteract",              &XrrNetManager::rpc_interact)
-            .def("OnIDrop",                  &XrrNetManager::rpc_drop)
-            .def("OnIGetTask",               &XrrNetManager::rpc_get_task)
+            .def("OnProxyAnimation",         &XrrNetManager::rpc_animation)
+            .def("OnInteract",               &XrrNetManager::rpc_interact)
+            .def("OnGetTask",                &XrrNetManager::rpc_get_task)
             .def("OnForcedTaskState",        &XrrNetManager::rpc_forced_task_state)
             .def("OnQuestSpawner",           &XrrNetManager::rpc_quest_spawner)
             .def("OnEntitySpawned",          &lua_rpc_entity_spawned)
             .def("OnEntitySpawned",          &lua_rpc_entity_spawned_to)
             .def("OnEmissionPsy",            &XrrNetManager::rpc_emission_psy)
+            .def("OnAnomalyZonesSync",       &XrrNetManager::rpc_anomaly_zones_sync)
+            .def("OnArtifactPathsSync",      &XrrNetManager::rpc_artifact_paths_sync)
             .def("OnCustomSound",            &XrrNetManager::rpc_custom_sound)
             .def("OnTimeChanged",            &XrrNetManager::rpc_time_changed)
             .def("OnWeatherChanged",         &XrrNetManager::rpc_weather_changed)
@@ -171,6 +171,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("UnregisterMirror",         &lua_unregister_mirror)
             .def("MirrorClientId",           &lua_mirror_client_id)
             .def("MirrorHostId",             &lua_mirror_host_id)
+            .def("MirrorClientIdDead",       &lua_mirror_client_id_dead)
+            .def("MirrorHostIdDead",         &lua_mirror_host_id_dead)
             .def("RegisterPlayerDummy",      &lua_register_player_dummy)
             .def("ReleasePlayerDummy",       &lua_release_player_dummy)
             .def("IsPlayerDummy",            &XrrNetManager::is_player_dummy)
@@ -190,10 +192,12 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendMapSpotStashRemove",   &XrrNetManager::send_map_spot_stash_remove)
             .def("SendPeerStashDeploy",      &XrrNetManager::send_peer_stash_deploy)
             .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)
+            .def("BroadcastContainerContents", &XrrNetManager::broadcast_container_contents)
             .def("EndSession",               &XrrNetManager::end_session),
 
-        def("SteamGameManager", &lua_SteamGameManager),
-        def("SteamServer",      &lua_SteamServer),
-        def("SteamClient",      &lua_SteamClient)
+        def("SteamGameManager",       &lua_SteamGameManager),
+        def("SteamServer",            &lua_SteamServer),
+        def("SteamClient",            &lua_SteamClient),
+        def("xrr_force_destroy_object", &xrr_force_destroy_object)
     ];
 }

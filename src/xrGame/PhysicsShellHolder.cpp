@@ -18,6 +18,9 @@
 #include "characterphysicssupport.h"
 #include "phmovementcontrol.h"
 #include "physics_shell_animated.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
+#include "Entity.h"
+#include "inventory_item.h"
 #include "phcollisiondamagereceiver.h"
 #include "../xrEngine/iphysicsshell.h"
 #ifdef	DEBUG
@@ -148,8 +151,14 @@ BOOL CPhysicsShellHolder::net_Spawn(CSE_Abstract* DC)
 void CPhysicsShellHolder::PHHit(SHit& H)
 {
 	if (H.phys_impulse() > 0)
+	{
+		if (xrr_is_item_frozen(this->ID()))
+			return;
 		if (m_pPhysicsShell) m_pPhysicsShell->applyHit(H.bone_space_position(), H.direction(), H.phys_impulse(),
 		                                               H.bone(), H.type());
+		if (!smart_cast<CEntity*>(this) && !smart_cast<CInventoryItem*>(this))
+			xrr_on_phys_impulse(this->ID(), H.bone_space_position(), H.direction(), H.phys_impulse(), H.bone());
+	}
 }
 
 //void	CPhysicsShellHolder::Hit(float P, Fvector &dir, CObject* who, s16 element,

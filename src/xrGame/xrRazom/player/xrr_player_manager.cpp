@@ -123,8 +123,17 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::actor_pstor  (conn, netid, L);
     XrrJoinSync::economy      (conn, netid, L);
     XrrJoinSync::entities     (conn, netid, L);
-    XrrJoinSync::emission     (conn, netid, L);
-    XrrJoinSync::stash_spots  (conn, netid, L);
+    XrrJoinSync::time_sync    (conn, netid);
+    XrrJoinSync::weather_sync (conn, netid);
+    XrrJoinSync::stash_spots    (conn, netid, L);
+    XrrJoinSync::interactables  (conn, netid, L);
+    XrrJoinSync::anomaly_zones  (conn, netid, L);
+    XrrJoinSync::containers     (conn, netid);
+    XrrJoinSync::traders        (conn, netid);
+    XrrJoinSync::world_items       (conn, netid);
+    XrrJoinSync::artifact_paths    (conn, netid, L);
+    XrrJoinSync::destroyed_objects (conn, netid);
+    XrrJoinSync::physics_objects   (conn, netid);
     return true;
 }
 

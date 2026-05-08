@@ -6,6 +6,7 @@
 #include "../mirror/xrr_mirror_registry.h"
 #include "../sync/xrr_online_bulk.h"
 #include "../player/xrr_player_sync.h"  // XrrPlayerSyncState (m_player_sync)
+#include "../sync/xrr_physics_sync.h"  // XrrPhysBroadcast (m_phys_broadcast)
 #include <steam/isteamnetworkingsockets.h>
 #include <atomic>
 #include <mutex>
@@ -50,12 +51,8 @@ public:
     void set_max_players(int n);
     void set_friendly_fire(bool enabled);
     bool friendly_fire() const { return m_friendly_fire; }
-    void set_section_mismatch_check(bool enabled);
-    void set_transfer_to_another_lvl(bool enabled);
-    void set_draw_network_stats(bool enabled);
     void set_draw_player_marks(bool marks, bool names);
 
-    void on_request();      // client signals host it is ready
     void start_host(u16 virtual_port = 0);
     void join_host(u64 host_steam64, u16 virtual_port = 0);
     void start_host_lan(u16 port = 27015);
@@ -71,17 +68,16 @@ public:
     void end_session();
 
     // Lua API — RPC outbound
-    void rpc_script_action(pcstr mod, pcstr fn, pcstr args,
-                           bool exec_on_self, u64 netid = 0);  // routed through allowlist
     void rpc_animation(pcstr anim, pcstr section,
                        bool exec_on_self, float duration, pcstr sound = nullptr);
     void rpc_interact(u16 obj_id, u8 type, bool state);
-    void rpc_drop(u16 obj_id, u16 target_id);
     void rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id);
     void rpc_forced_task_state(pcstr task_id, u8 state);
     void rpc_quest_spawner(u16 se_id);
     void rpc_entity_spawned(u16 se_id, u64 netid = 0);
     void rpc_emission_psy(bool is_psy, bool active);
+    void rpc_anomaly_zones_sync();
+    void rpc_artifact_paths_sync();
     void rpc_custom_sound(pcstr name, const Fvector& pos, u16 se_id);
     void rpc_time_changed();
     void rpc_weather_changed(bool changed);
@@ -90,6 +86,25 @@ public:
     void rpc_player_item_pickup(pcstr section, float x, float y, float z);
     void request_entity_despawn(u16 se_id);
     void block_info_portion(pcstr name);
+
+    // Container sync (kind: 0 = inventory box, 1 = corpse)
+    void request_container_contents(u16 id, u8 kind = 0);
+    void send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind = 0);
+    void broadcast_container_contents(u16 id, u8 kind = 0);
+    void mark_container_synced(u16 box_id)    { m_synced_containers.insert(box_id); }
+    bool is_container_synced(u16 box_id) const { return m_synced_containers.count(box_id) > 0; }
+
+    // NPC interaction lock
+    void request_npc_lock(u16 local_npc_id);
+    void send_npc_unlock(u32 npc_host_id);
+    u32  pending_npc_lock_host_id() const  { return m_pending_npc_lock_host_id; }
+    u16  pending_npc_lock_local_id() const { return m_pending_npc_lock_local_id; }
+    void clear_pending_npc_lock()          { m_pending_npc_lock_host_id = 0; m_pending_npc_lock_local_id = u16(-1); }
+
+    // Trader sync
+    void request_trader_stock(u16 local_npc_id);
+    void send_trader_buy(u32 npc_host_id, pcstr section, float condition, u16 ammo_count, u8 remaining_uses);
+    void send_trader_sell(u32 npc_host_id, pcstr section, float condition, u16 ammo_count, u8 remaining_uses);
 
     // ALIFE_ONLINE_BULK accumulator — join-time bulk send (host) +
     // inbound source netid (peer). See xrr_online_bulk.h.
@@ -208,6 +223,7 @@ public:
     // Generic send helpers — also used by grenade and player-sync send paths.
     void    send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload);
     void    send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload);
+    void    send_rpc_to_conn(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_unreliable(XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_reliable(XrrMsgType type, const xr_vector<u8>& payload);
     void    relay_player_state_to_all_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet);
@@ -227,14 +243,15 @@ public:
     void    send_map_spot_stash_add      (u32 server_id, pcstr spot_type, pcstr section,
                                           float x, float y, float z, u32 lvid, u16 gvid,
                                           pcstr hint);
-    void    send_map_spot_stash_remove   (u32 server_id, pcstr spot_type);
+    void    send_map_spot_stash_remove   (u32 server_id, pcstr spot_type, pcstr item_section = nullptr);
+    void    send_peer_stash_remove       (u32 host_id, pcstr spot_type);
     // Peer → host: forward a deploy request (backpack, tent, sleepbag, etc.).
     // Host handler creates the alife item at the supplied coords and places
     // `spot_type` on it; the existing host wrapper then broadcasts STASH_ADD
     // to all peers.
     void    send_peer_stash_deploy       (pcstr section, float x, float y, float z,
                                           u32 lvid, u16 gvid, pcstr hint,
-                                          pcstr spot_type);
+                                          pcstr spot_type, pcstr item_section);
 
     // PDA notification broadcast — host → all peers.
     void    rpc_game_news(pcstr caption, pcstr text, pcstr texture,
@@ -278,9 +295,18 @@ private:
     XrrClient           m_client;
     XrrRpcDispatcher    m_rpc;
     XrrAiBroadcast      m_ai_broadcast;
+    XrrPhysBroadcast    m_phys_broadcast;
     HSteamNetPollGroup  m_poll_group{ k_HSteamNetPollGroup_Invalid };
 
     xr_vector<xr_string> m_blocked_info_portions;
+
+    // Peer-side: boxes whose full contents have been received (join-time or on-open).
+    // Deltas keep them current, so CONTAINER_REQUEST is skipped for cached boxes.
+    xr_set<u16>         m_synced_containers;
+
+    // Peer-side: pending NPC lock state for dialog intercept.
+    u32                 m_pending_npc_lock_host_id{ 0 };
+    u16                 m_pending_npc_lock_local_id{ u16(-1) };
 
     // ALIFE_ONLINE_BULK accumulator. State + send-path methods live in
     // xrr_online_bulk.h; the manager just owns the instance.
@@ -293,6 +319,11 @@ public:
     // Player-sync state — outbound delta baseline + addon-poll baseline. Defined in
     // xrr_player_sync.h. Owned here so reset is tied to session lifecycle (end_session).
     XrrPlayerSyncState m_player_sync;
+
+    // Physics object sync — host-side broadcast loop. Tracked objects are synced at
+    // 10 Hz; peer impulses and explosion blasts register objects into the tracked set.
+    XrrPhysBroadcast&       phys_broadcast()       { return m_phys_broadcast; }
+    const XrrPhysBroadcast& phys_broadcast() const { return m_phys_broadcast; }
 private:
 
     // Player dummy tracking (host side: host_id set; peer side: client_id map)
@@ -316,7 +347,7 @@ private:
         u32       deadline_ms{ 0 };
     };
     xr_vector<PendingInventory> m_pending_inventories;
-    void                        drain_pending_inventories(lua_State* L);
+    void                        drain_pending_inventories();
 public:
     // Called from xrr_rpc_alife.cpp on ALIFE_NPC_INVENTORY receive.
     void                        queue_npc_inventory(u32 host_id, pcstr items_data);

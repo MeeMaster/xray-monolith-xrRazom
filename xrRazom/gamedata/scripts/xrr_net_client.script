@@ -69,10 +69,8 @@ function OnPlayerInfoPortion(player_netid, info_id, state)
 end
 
 -- DLL calls this when the host spawns an entity for this client.
--- AwaitThing is a global semaphore checked by alife_create_awaite callbacks.
 function OnEntitySpawned(se_obj)
     if not se_obj then return end
-    AwaitThing = se_obj
     SendScriptCallback("onmp_entity_spawned", se_obj)
 end
 
@@ -442,6 +440,26 @@ function OnJoinEconomy(diff_game, diff_eco)
     end
 end
 
+-- Join-time interactable sync — applies campfire/door state with delta check
+-- so already-correct objects don't replay their animation.
+function OnJoinInteractable(obj_id, typea, state)
+    local obj = level.object_by_id(obj_id)
+    if not obj then return end
+    if typea == 0 then
+        local cf = obj.get_campfire and obj:get_campfire()
+        if cf then
+            if state and not cf:is_on() then cf:turn_on()
+            elseif not state and cf:is_on() then cf:turn_off() end
+        end
+    elseif typea == 1 then
+        local to = db.storage[obj_id]
+        local door = to and to.ph_door and to.ph_door.door_action
+        if door and door.st and door.st.closed ~= state then
+            if state then door:close_door(false) else door:open_door(false) end
+        end
+    end
+end
+
 -- Loot-state table populated by OnJoinEntity at join time.
 -- Phase 5.3 (xrr_patch_items) will consult this when the peer opens a container or
 -- corpse, to avoid re-spawning loot the host already generated.
@@ -480,90 +498,72 @@ function on_mirrored_npc_death(victim, killer)
     if host_id == 0 then return end
     -- Player dummy death is driven by PLAYER_DIED, not peer NPC kill.
     if SteamGameManager():IsPlayerDummy(host_id) then return end
-    SteamGameManager():UnregisterMirror(host_id)
     SteamGameManager():SendPeerNpcKilled(host_id)
     log("[xrRazom][Client] PeerNpcKilled: client=" .. tostring(client_id)
         .. " → host=" .. tostring(host_id))
 end
 
--- ── Full inventory sync ──────────────────────────────────────────────────────
--- Called when host sends ALIFE_NPC_INVENTORY with the full item list.
--- items_data format: "section1:count1:cond1,section2:count2:cond2,..."
--- count = 1 for non-stackables, actual count for ammo/consumables
--- cond = condition (0.0-1.0), omitted if 1.0
-local function apply_mirror_inventory(obj, items_data)
-    if not items_data or items_data == "" then return end
-    local client_id = obj:id()
-    
-    -- First, clear existing inventory (spawn_supplies may have added random items)
-    local to_release = {}
-    obj:iterate_inventory(function(npc, item)
-        local sec = item:section()
-        -- Keep outfit and helmet (they affect visual appearance)
-        if not sec:match("^outfit_") and not sec:match("^helm_") then
-            table.insert(to_release, item:id())
-        end
-    end, obj)
-    -- Release items one frame later to avoid "incorrect destroy sequence" errors
-    if #to_release > 0 then
-        CreateTimeEvent(0, "xrr_clear_inv_" .. tostring(client_id), 0.05, function()
-            for _, item_id in ipairs(to_release) do
-                local item_se = alife_object(item_id)
-                if item_se then
-                    pcall(function() alife():release(item_se) end)
-                end
-            end
+-- ── Container sync ──────────────────────────────────────────────────────────
+-- NPC inventory sync (apply_mirror_inventory / OnNpcInventory) promoted to C++
+-- in xrr_npc_inventory.cpp — drain_pending_inventories now does item
+-- manipulation directly without a Lua round-trip.
+
+-- Returns the Anomaly Lua UI instance if it's currently showing the given box.
+local function get_active_box_ui(box_id)
+    local gui = ui_inventory and ui_inventory.GUI
+    if not gui or not gui.IsShown or not gui:IsShown() then return nil end
+    if gui.mode ~= "loot" then return nil end
+    local partner = gui.GetPartner and gui:GetPartner()
+    if not partner or partner:id() ~= box_id then return nil end
+    return gui
+end
+
+-- OnContainerContents / OnContainerDelta / container_create / container_release
+-- promoted to C++ in xrr_container_sync.cpp (xrr_reconcile_box, xrr_apply_container_delta).
+
+-- Called from C++ xrr_tick_container_refresh after a 5-frame delay.
+-- Triggers Anomaly's Lua UI incremental refresh (add new / remove gone cells)
+-- instead of the engine's CUIActorMenu which Anomaly doesn't use.
+function on_container_ui_refresh(box_id)
+    local gui = get_active_box_ui(box_id)
+    if not gui then return end
+    gui:LMode_RefreshInventories()
+end
+
+-- Host-side: generate corpse loot immediately on NPC death so inventory
+-- is populated before any peer sends CONTAINER_REQUEST.
+-- Registered as npc_on_death_callback in xrr_callbacks (host path only).
+function xrr_on_host_npc_death(victim, killer)
+    if not IIsHosted() then return end
+    if not victim then return end
+    if death_manager and death_manager.create_release_item then
+        death_manager.create_release_item(victim)
+    end
+    if item_money and item_money.actor_on_loot_money then
+        item_money.actor_on_loot_money(victim)
+    end
+    -- Proactive push: broadcast corpse inventory to all peers after
+    -- ItemProcessor finishes applying conditions/uses/ammo. The processor
+    -- runs per-frame via actor_on_update, so 0.2s gives it several cycles.
+    local mgr = SteamGameManager()
+    if mgr then
+        local npc_id = victim:id()
+        CreateTimeEvent(0, "xrr_corpse_push_" .. tostring(npc_id), 0.2, function()
+            local m = SteamGameManager()
+            if m then m:BroadcastContainerContents(npc_id, 1) end
             return true
         end)
     end
-    
-    -- Parse the items_data string and spawn new items
-    for item_str in string.gmatch(items_data, "[^,]+") do
-        local parts = {}
-        for part in string.gmatch(item_str, "[^:]+") do
-            table.insert(parts, part)
-        end
-        if #parts >= 1 then
-            local section = parts[1]
-            local count = (parts[2] and tonumber(parts[2])) or 1
-            local cond = (parts[3] and tonumber(parts[3])) or 1.0
-            
-            -- Spawn item in mirror's inventory
-            local ok, se = pcall(function()
-                return alife():create(section,
-                    obj:position(), obj:level_vertex_id(), obj:game_vertex_id(),
-                    client_id)  -- parent = mirror NPC
-            end)
-            if ok and se then
-                -- Set condition if different from 1.0
-                if cond < 1.0 then
-                    local item_obj = level.object_by_id(se.id)
-                    if item_obj and item_obj.set_condition then
-                        item_obj:set_condition(cond)
-                    end
-                end
-                log("[xrRazom][Client] inventory sync: added " .. section
-                    .. " x" .. tostring(count) .. " cond=" .. tostring(cond)
-                    .. " to mirror " .. tostring(client_id))
-            else
-                log("![xrRazom][Client] inventory sync: failed to spawn " .. tostring(section))
-            end
-        end
-    end
 end
 
--- Called by DLL when host sends ALIFE_NPC_INVENTORY (and after the C++ queue has
--- confirmed the mirror is online). client_id is already resolved on the C++ side.
-function OnNpcInventory(host_id, client_id, items_data)
-    log("[xrRazom][Client] OnNpcInventory: host=" .. tostring(host_id)
-        .. " client=" .. tostring(client_id) .. " items_len=" .. tostring(items_data and #items_data or 0))
-
-    local obj = level.object_by_id(client_id)
-    if not obj then
-        log("![xrRazom][Client] OnNpcInventory: drained but object lookup failed id=" .. tostring(client_id))
-        return
+-- Fallback for pre-existing corpses from save loads where the death callback
+-- didn't fire. Called from C++ handle_container_request when kind==1.
+function xrr_ensure_corpse_loot(npc_id)
+    local npc = level.object_by_id(npc_id)
+    if not npc then return end
+    if death_manager and death_manager.create_release_item then
+        death_manager.create_release_item(npc)
     end
-    apply_mirror_inventory(obj, items_data)
 end
 
 -- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
@@ -583,14 +583,28 @@ _G.OnPlayerTask             = OnPlayerTask
 _G.OnTaskSyncWith           = OnTaskSyncWith
 _G.OnForcedTaskState        = OnForcedTaskState
 _G.OnPlayerInteracted       = OnPlayerInteracted
+_G.OnPlayerOpenDoor         = OnPlayerOpenDoor
+_G.OnPlayerSwitchButton     = OnPlayerSwitchButton
 _G.OnPlaySound              = OnPlaySound
 _G.OnJoinTask               = OnJoinTask
 _G.OnJoinPreComplete        = OnJoinPreComplete
 _G.xrr_resolve_anchor_for_pda = xrr_resolve_anchor_for_pda
 _G.OnJoinEconomy            = OnJoinEconomy
+_G.OnJoinInteractable       = OnJoinInteractable
 _G.OnJoinEntity             = OnJoinEntity
-_G.OnAlifeOnlineBulk         = OnAlifeOnlineBulk
-_G.OnAlifeEntityOnline       = OnAlifeEntityOnline
 _G.OnEntityReleased          = OnEntityReleased
-_G.OnNpcInventory            = OnNpcInventory
 _G.xrr_on_mirrored_npc_death = on_mirrored_npc_death
+_G.on_container_ui_refresh   = on_container_ui_refresh
+_G.xrr_ensure_corpse_loot    = xrr_ensure_corpse_loot
+_G.xrr_on_host_npc_death     = xrr_on_host_npc_death
+_G.xrr_give_actor_item       = function(section)
+    if db.actor and section and section ~= "" then
+        alife_create_item(section, db.actor)
+    end
+end
+
+_G.xrr_on_npc_lock_denied = function()
+    if db.actor then
+        news_manager.send_tip(db.actor, "NPC is busy talking to another player", nil, "nano", 4000)
+    end
+end
