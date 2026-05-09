@@ -74,6 +74,26 @@ void XrrPeerDb::capture_player_state(pcstr nickname, u16 mask,
     if (mask & PLAYER_RADIATION) pd->radiation = radiation;
 }
 
+// Patch inventory item's place/slot to match equipment state.
+// If section is non-empty, mark it as slotted; if empty, mark old occupant as rucked.
+static void patch_inv_place(xr_vector<PeerInventoryItem>& inv,
+                            pcstr section, u8 target_slot,
+                            pcstr old_section)
+{
+    if (old_section && old_section[0] && (!section || !section[0] || xr_strcmp(old_section, section) != 0))
+    {
+        for (auto& it : inv)
+            if (it.section == old_section && it.place == 1 && it.slot == target_slot)
+            { it.place = 3; it.slot = 0xFF; break; }
+    }
+    if (section && section[0])
+    {
+        for (auto& it : inv)
+            if (it.section == section && it.place != 1)
+            { it.place = 1; it.slot = target_slot; break; }
+    }
+}
+
 void XrrPeerDb::capture_player_equipped(pcstr nickname,
                                         pcstr visual, pcstr armor, pcstr helmet,
                                         pcstr weapon,
@@ -84,9 +104,21 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
     if (!pd) return;
 
     if (visual && visual[0])  pd->visual         = visual;
-    if (armor)                pd->armor_section   = armor;
-    if (helmet)               pd->helmet_section  = helmet;
+
+    if (armor)
+    {
+        patch_inv_place(pd->inventory, armor, 7 /*OUTFIT_SLOT*/, pd->armor_section.c_str());
+        pd->armor_section = armor;
+    }
+    if (helmet)
+    {
+        patch_inv_place(pd->inventory, helmet, 12 /*HELMET_SLOT*/, pd->helmet_section.c_str());
+        pd->helmet_section = helmet;
+    }
+    // Weapon place is NOT patched here — active_item toggles on holster/draw
+    // without the weapon leaving its slot. The 30s snapshot captures it correctly.
     if (weapon)               pd->weapon_section  = weapon;
+
     pd->active_slot = slot;
     pd->addon_state = addon;
     pd->fire_mode   = fire_mode;

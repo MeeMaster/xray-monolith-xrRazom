@@ -595,6 +595,9 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     if (!mgr || !mgr->is_session_active()) return;
     if (!g_pGameLevel) return;  // session may be active before/after a level
 
+    // Suppress during inventory restore — sending empty state would wipe host PeerDb.
+    if (mgr->has_pending_restore()) return;
+
     CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
     if (!actor) return;
 
@@ -805,6 +808,14 @@ void xrr_player_inventory_tick(XrrNetManager* mgr)
 {
     if (mgr->is_host()) return;
     if (!mgr->is_game_loaded()) return;
+
+    // Suppress while inventory restore / deferred equip is in progress —
+    // sending an empty snapshot now would wipe the host's PeerDb.
+    if (mgr->has_pending_restore())
+    {
+        mgr->m_player_sync.inv_send_accum_ms = 0;
+        return;
+    }
 
     XrrPlayerSyncState& st = mgr->m_player_sync;
     st.inv_send_accum_ms += Device.dwTimeDelta;

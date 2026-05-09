@@ -363,6 +363,12 @@ public:
     // xrr_player_sync.h. Owned here so reset is tied to session lifecycle (end_session).
     XrrPlayerSyncState m_player_sync;
 
+    bool has_pending_restore() const
+    {
+        return !m_pending_restore_inventory.empty() || m_pending_restore_money > 0
+            || m_pending_equip_frames > 0 || m_pending_holster_frames > 0;
+    }
+
     // Physics object sync — host-side broadcast loop. Tracked objects are synced at
     // 10 Hz; peer impulses and explosion blasts register objects into the tracked set.
     XrrPhysBroadcast&       phys_broadcast()       { return m_phys_broadcast; }

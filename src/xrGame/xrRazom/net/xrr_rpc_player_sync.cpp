@@ -143,15 +143,15 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         }
 
         // Peer-side: on first PLAYER_STATE received from host, send our own
-        // full state back reliably. The fact that we received this packet
-        // proves host's mirror for us is registered (host's reliable
-        // send_full fires right after register_player_dummy in spawn_peer_proxy),
-        // so our reply will land on a ready dispatcher. Eliminates the
-        // peer→host TP that was visible until the 2 s heartbeat.
+        // full state back reliably. Defer while inventory restore is pending —
+        // sending now would report empty equipment and wipe the host's PeerDb.
         if (!mgr->is_host() && !mgr->m_player_sync.sent_initial_full_to_host)
         {
-            mgr->m_player_sync.sent_initial_full_to_host = true;
-            xrr_player_sync_send_full(mgr, /*to_netid (unused on peer)*/ 0);
+            if (!mgr->has_pending_restore())
+            {
+                mgr->m_player_sync.sent_initial_full_to_host = true;
+                xrr_player_sync_send_full(mgr, /*to_netid (unused on peer)*/ 0);
+            }
         }
 
         return true;

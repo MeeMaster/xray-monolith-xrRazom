@@ -5,6 +5,9 @@
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_player_sync.h"
 #include "../sync/xrr_container_sync.h"
+#include "ai_space.h"
+#include "level_graph.h"
+#include "game_level_cross_table.h"
 
 using namespace luabind;
 
@@ -85,6 +88,19 @@ static void lua_send_load_level(XrrNetManager* m, double netid, pcstr level,
         nick.c_str(), pd ? "yes" : "no",
         pd ? (u32)pd->inventory.size() : 0, pd ? pd->money : 0,
         pd ? pd->armor_section.c_str() : "", pd ? pd->weapon_section.c_str() : "");
+
+    if (pd && !pd->last_level.empty() && xr_strcmp(pd->last_level.c_str(), level) == 0
+        && pd->last_pos.square_magnitude() > 0.01f)
+    {
+        x = pd->last_pos.x;
+        y = pd->last_pos.y;
+        z = pd->last_pos.z;
+        lvid = ai().level_graph().vertex_id(pd->last_pos);
+        gvid = ai().cross_table().vertex(lvid).game_vertex_id();
+        Msg("[xrRazom] lua_send_load_level: overriding pos from PeerDb: (%.1f,%.1f,%.1f) lvid=%u gvid=%u",
+            x, y, z, lvid, gvid);
+    }
+
     m->send_load_level(id, level, lvid, gvid, x, y, z, faction, pd);
 }
 

@@ -605,6 +605,9 @@ void XrrNetManager::try_deferred_equip()
         {
             m_pending_slot_assignments.clear();
             m_pending_equip_slot = 0;
+            // Trigger immediate inventory snapshot so host PeerDb gets correct
+            // place/slot values for all items (including backpack, belt artifacts).
+            m_player_sync.inv_send_accum_ms = 30000;
         }
     }
 
