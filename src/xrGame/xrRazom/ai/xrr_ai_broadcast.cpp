@@ -515,6 +515,8 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
     // Skip player dummy NPCs — they have their own sync path (PLAYER_STATE messages)
     if (XrrNetManager::get() && XrrNetManager::get()->is_player_dummy(host_id))
         return 0;
+    if (mon && std::strncmp(mon->cNameSect().c_str(), "stalker_xrr_proxy", 17) == 0)
+        return 0;
 
     // Extract current state
     AiEntityState cur;

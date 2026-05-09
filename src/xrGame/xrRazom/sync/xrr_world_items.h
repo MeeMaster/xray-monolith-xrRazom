@@ -42,8 +42,12 @@ bool xrr_is_world_item_suppressed(u16 item_id, u32 conn = 0);
 // Peer-side: per-frame update — applies deferred position fixups for spawned items.
 void xrr_world_items_update();
 
-// Peer-side: clear tracking map (call on level transition / disconnect).
+// Peer-side: clear tracking map + release entities (session end only).
 void xrr_world_items_clear();
+
+// Peer-side: clear tracking maps without releasing entities (level transition).
+// Entities go offline naturally during level unload — releasing mid-frame crashes.
+void xrr_world_items_reset_maps();
 
 // Peer-side ID translation for physics sync.
 // Translates dynamically-spawned item IDs between host and peer address spaces.

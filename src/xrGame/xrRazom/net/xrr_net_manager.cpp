@@ -200,6 +200,48 @@ void XrrNetManager::set_game_loaded(bool loaded)
         u32 money = actor ? actor->get_money() : 0;
         Msg("[xrRazom] set_game_loaded(true): actor money=%u, pending_restore_money=%u, pending_inv=%u",
             money, m_pending_restore_money, (u32)m_pending_restore_inventory.size());
+
+        // Release stale proxy entities from the previous level. They went offline
+        // when the old level unloaded; alife()->release() removes them so they
+        // don't accumulate across transitions.
+        if (!m_stale_proxy_host_ids.empty())
+        {
+            if (const CALifeSimulator* ca = ai().get_alife())
+            {
+                for (u32 hid : m_stale_proxy_host_ids)
+                {
+                    CSE_Abstract* se = ca->objects().object(static_cast<u16>(hid), true);
+                    if (se)
+                    {
+                        CALifeSimulator* a = const_cast<CALifeSimulator*>(ca);
+                        a->release(se, true);
+                        Msg("[xrRazom] Released stale proxy id=%u", hid);
+                    }
+                }
+            }
+            m_stale_proxy_host_ids.clear();
+        }
+
+        // Release stale mirror NPC entities from the previous level (peer-side).
+        // These were online when mirrors().clear() ran, so alife release was
+        // deferred to here where the old level is unloaded and they're offline.
+        if (!m_stale_mirror_client_ids.empty())
+        {
+            if (const CALifeSimulator* ca = ai().get_alife())
+            {
+                CALifeSimulator* a = const_cast<CALifeSimulator*>(ca);
+                for (u16 cid : m_stale_mirror_client_ids)
+                {
+                    CSE_Abstract* se = ca->objects().object(cid, true);
+                    if (se)
+                    {
+                        a->release(se, true);
+                        Msg("[xrRazom] Released stale mirror id=%u", cid);
+                    }
+                }
+            }
+            m_stale_mirror_client_ids.clear();
+        }
     }
     if (!loaded)
     {
@@ -209,6 +251,14 @@ void XrrNetManager::set_game_loaded(bool loaded)
         xrr_player_sync_reset();  // reset baseline so next tick sends a full heartbeat, not a delta
     }
 }
+void XrrNetManager::collect_stale_mirrors()
+{
+    const auto& ids = m_mirrors.client_ids();
+    m_stale_mirror_client_ids.reserve(m_stale_mirror_client_ids.size() + ids.size());
+    for (u16 id : ids)
+        m_stale_mirror_client_ids.push_back(id);
+}
+
 void XrrNetManager::set_max_players(int n)            { m_max_players = n; }
 void XrrNetManager::set_friendly_fire(bool enabled)
 {
@@ -956,6 +1006,8 @@ void XrrNetManager::end_session()
     m_netid_to_dummy_host_id.clear();
     m_netid_to_dummy_client_id.clear();
     m_proxy_spawn_weapons.clear();
+    m_stale_proxy_host_ids.clear();
+    m_stale_mirror_client_ids.clear();
     m_pending_inventories.clear();
 
     {

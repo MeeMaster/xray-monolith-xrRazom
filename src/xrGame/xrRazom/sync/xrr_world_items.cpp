@@ -201,6 +201,16 @@ void xrr_world_items_clear()
     s_pending_peer_destroys.clear();
 }
 
+void xrr_world_items_reset_maps()
+{
+    s_host_to_local.clear();
+    s_local_to_host.clear();
+    s_suppress.clear();
+    s_pending_fixups.clear();
+    s_pending_rejects.clear();
+    s_pending_peer_destroys.clear();
+}
+
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 static bool is_ground_item_se(CSE_Abstract* se)

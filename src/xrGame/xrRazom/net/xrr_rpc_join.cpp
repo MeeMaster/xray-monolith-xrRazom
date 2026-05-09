@@ -150,7 +150,12 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     if (auto* mgr = XrrNetManager::get())
     {
         mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
+
+        // Collect mirror client IDs for deferred alife release AFTER level
+        // unload. Releasing online CObjects mid-frame causes a hard crash.
+        mgr->collect_stale_mirrors();
         mgr->mirrors().clear();
+        mgr->clear_level_sync_state();
 
         // Parse optional inventory payload (returning peers only).
         mgr->clear_pending_restore();
@@ -396,8 +401,13 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     if (!mgr) return;
 
     // Idempotent per peer: duplicate CLIENT_READY is silently dropped
-    // by sync_join_all's m_ready_peers guard.
-    mgr->get_player_manager()->sync_join_all(snetid, L);
+    // by sync_join_all's m_ready_peers guard.  Only proceed to Lua
+    // (proxy spawn, tips) when this is the first CLIENT_READY for the
+    // peer on this level — prevents double-spawn after transitions
+    // (Lua player_ready survives ChangeLevel but C++ m_ready_peers
+    // is cleared in on_host_level_change).
+    if (!mgr->get_player_manager()->sync_join_all(snetid, L))
+        return;
 
     bool is_returning = false;
     xr_string nick = mgr->get_player_manager()->peer_nickname(snetid);
@@ -445,7 +455,8 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     lua_pushlstring(L, weapon.ptr, weapon.len);
     lua_pushnumber(L, slot);
     lua_pushboolean(L, is_returning);
-    xrr_lua_call_safe(L, "OnClientReady", 11);
+    lua_pushstring(L, nick.c_str());
+    xrr_lua_call_safe(L, "OnClientReady", 12);
 
     // Inventory restore moved to LOAD_LEVEL payload — no separate message needed.
 }

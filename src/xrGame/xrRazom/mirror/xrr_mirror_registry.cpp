@@ -111,31 +111,11 @@ void MirrorRegistry::clear()
             release_torch(cid);
     }
 
-    // Release ALL remaining inventory children of every mirror NPC.
-    // Weapons and torches above only cover tracked items — outfits, ammo,
-    // grenades, and trader stock items are also children. If left alive,
-    // level teardown fires setDestroy on the NPC before its children,
-    // producing "incorrect destroy sequence" errors.
-    {
-        const CALifeSimulator* ca = ai().get_alife();
-        if (ca)
-        {
-            CALifeSimulator* a = const_cast<CALifeSimulator*>(ca);
-            for (u16 cid : m_client_ids)
-            {
-                CSE_Abstract* se = ca->objects().object(cid, true);
-                if (!se) continue;
-                // Copy: alife->release() modifies se->children in-place.
-                const xr_vector<u16> children_copy = se->children;
-                for (u16 child_id : children_copy)
-                {
-                    CSE_Abstract* child_se = ca->objects().object(child_id, true);
-                    if (child_se)
-                        a->release(child_se, true);
-                }
-            }
-        }
-    }
+    // NPC entity + children release is NOT done here — these entities may be
+    // online (active CObjects). Releasing them mid-frame crashes the engine.
+    // Callers collect client_ids() into m_stale_mirror_client_ids BEFORE
+    // calling clear(); deferred release runs in set_game_loaded(true) when
+    // entities are safely offline after level unload.
 
     m_client_ids.clear();
     m_host_to_client.clear();

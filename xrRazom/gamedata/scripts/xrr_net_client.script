@@ -224,8 +224,11 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
     -- Restore faction for reconnect: write to axr_main config so
     -- ui_mm_faction_select.on_game_load sets the actor community correctly
     -- after the Lua VM restart triggered by new_game().
+    -- Config stores the BARE faction name ("stalker"); vanilla on_game_load
+    -- prepends "actor_" itself. The DLL sends the full community ID, so strip.
     if faction and faction ~= "" then
-        axr_main.config:w_value("character_creation", "new_game_faction", faction)
+        local bare = faction:match("^actor_(.+)") or faction
+        axr_main.config:w_value("character_creation", "new_game_faction", bare)
         axr_main.config:save()
     end
     -- Re-close the first-update gate so the new level's actor_binder waits for

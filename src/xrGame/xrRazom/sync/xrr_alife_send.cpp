@@ -152,6 +152,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
 
     // Path 2: peer proxy without queued weapon — never broadcast.
     if (mgr->is_player_dummy(host_id)) return;
+    if (std::strncmp(obj->cNameSect().c_str(), "stalker_xrr_proxy", 17) == 0) return;
 
     // Path 3: regular NPC — collect data and broadcast.
     const Fvector& pos = mon->Position();

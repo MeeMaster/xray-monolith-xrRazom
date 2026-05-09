@@ -62,8 +62,9 @@ end
 -- This is the correct moment for all heavy sync.
 -- lvid/gvid are the peer's navigation vertex IDs, needed to correctly place the proxy NPC.
 -- weapon_section and active_slot are the peer's current weapon for initial sync.
-function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapon_section, active_slot, is_returning)
-    if player_ready[player_netid] then return end  -- skip duplicate from fake_start→real-level transition
+function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapon_section, active_slot, is_returning, nickname)
+    -- Dedup is now handled in C++: handle_client_ready only calls Lua when
+    -- sync_join_all returns true (m_ready_peers cleared per level transition).
     log("[xrRazom][Server] Client ready: id=" .. tostring(player_netid)
         .. " visual=" .. tostring(visual) .. " faction=" .. tostring(faction)
         .. " pos=(" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z) .. ")"
@@ -71,7 +72,11 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
         .. " weapon=" .. tostring(weapon_section) .. " slot=" .. tostring(active_slot)
         .. " returning=" .. tostring(is_returning))
 
-    local nick = player_nicknames[player_netid] or ("peer " .. tostring(player_netid))
+    -- C++ passes nickname (param 12) which survives level transitions;
+    -- player_nicknames is Lua-local and clears on VM restart.
+    local nick = nickname or player_nicknames[player_netid]
+                 or ("peer " .. tostring(player_netid))
+    player_nicknames[player_netid] = nick
     player_ready[player_netid] = true
     if db.actor then
         news_manager.send_tip(db.actor, nick .. " joined the session", nil, "nano", 6000)

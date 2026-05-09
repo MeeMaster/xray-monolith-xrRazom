@@ -22,6 +22,7 @@
 #include "restriction_space.h"
 #include "profiler.h"
 #include "mt_config.h"
+#include "xrRazom/net/xrr_net_manager.h"
 
 using namespace ALife;
 #ifdef	ENGINE_LUA_ALIFE_UPDAGE_MANAGER_CALLBACKS
@@ -166,6 +167,22 @@ bool CALifeUpdateManager::change_level(NET_Packet& net_packet)
 	if (ai().script_engine().functor("_G.CALifeUpdateManager__on_before_change_level", funct))
 		funct(&net_packet);
 #endif
+
+	// xrRazom: broadcast level change to all connected peers before the
+	// engine unloads the current level.
+	{
+		u32 saved_r = net_packet.r_pos;
+		GameGraph::_GRAPH_ID target_gvid;
+		u32 target_lvid;
+		Fvector target_pos;
+		net_packet.r(&target_gvid, sizeof(target_gvid));
+		net_packet.r(&target_lvid, sizeof(target_lvid));
+		net_packet.r_vec3(target_pos);
+		net_packet.r_pos = saved_r;
+
+		if (XrrNetManager* mgr = XrrNetManager::get())
+			mgr->on_host_level_change(target_gvid, target_lvid, target_pos);
+	}
 
 	//	prepare_objects_for_save		();
 	// we couldn't use prepare_objects_for_save since we need 

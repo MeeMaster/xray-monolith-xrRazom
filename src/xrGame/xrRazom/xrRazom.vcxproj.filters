@@ -53,6 +53,9 @@
     <ClCompile Include="net\xrr_net_send_level.cpp">
       <Filter>net</Filter>
     </ClCompile>
+    <ClCompile Include="net\xrr_net_level_change.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
     <ClCompile Include="net\xrr_rpc_alife.cpp">
       <Filter>net</Filter>
     </ClCompile>

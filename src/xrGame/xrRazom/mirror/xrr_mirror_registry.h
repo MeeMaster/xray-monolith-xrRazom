@@ -109,6 +109,7 @@ public:
     u32  host_id(u16 client_id) const;
     u16  client_id_including_dead(u32 host_id) const;
     u32  host_id_including_dead(u16 client_id) const;
+    const std::unordered_set<u16>& client_ids() const { return m_client_ids; }
 
     // ── Mirror weapon (peer-side; xrr_mirror_weapon.cpp) ────────────────────
     void refill_weapon(CAI_Stalker* st);

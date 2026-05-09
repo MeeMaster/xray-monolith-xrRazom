@@ -230,6 +230,20 @@ public:
                              float x, float y, float z, u32 lvid, u32 gvid);
     void    release_peer_proxy(u64 peer_netid);
 
+    // Host-side: called from CALifeUpdateManager::change_level() before the engine
+    // processes the level transition. Broadcasts LOAD_LEVEL to all peers, collects
+    // stale proxy host IDs for post-transition release, resets broadcast state.
+    void    on_host_level_change(u16 target_gvid, u32 target_lvid,
+                                 const Fvector& target_pos);
+
+    // Clear per-level sync caches shared between host and peer.
+    // Called from on_host_level_change (host) and handle_load_level (peer).
+    void    clear_level_sync_state();
+
+    // Save current mirror client IDs for deferred alife release in
+    // set_game_loaded(true). Must be called BEFORE mirrors().clear().
+    void    collect_stale_mirrors();
+
     // Host → peer: relay a hit on a player-dummy proxy to the owning peer's actor.
     // Takes unpacked hit params so callers don't need to include Hit.h.
     // No-op if proxy_host_id is not a registered dummy.
@@ -387,6 +401,16 @@ private:
     // consumed when the proxy stalker comes online via xrr_on_object_net_spawn.
     struct ProxySpawnWeapon { u8 slot{ 0 }; xr_string section; };
     std::unordered_map<u16, ProxySpawnWeapon> m_proxy_spawn_weapons;
+
+    // Stale proxy host IDs from on_host_level_change(). Released in
+    // set_game_loaded(true) after the new level loads — they are offline by then.
+    xr_vector<u32>  m_stale_proxy_host_ids;
+
+    // Stale mirror client IDs — collected before mirrors().clear() so
+    // deferred alife release can run in set_game_loaded(true) when the
+    // entities are safely offline. Releasing online entities mid-frame
+    // triggers CObject destruction during the update loop → hard crash.
+    xr_vector<u16>  m_stale_mirror_client_ids;
 
     // Pending inventory packets — queued on receive when the mirror is not yet
     // online. Drained per-tick; entries past deadline_ms are dropped with a warn.

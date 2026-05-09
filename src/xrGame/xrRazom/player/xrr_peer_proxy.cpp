@@ -241,11 +241,13 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
         const u16 host_id = o->ID();
         if (is_player_dummy(host_id)) continue;  // peer's own proxy — never echo back
 
+        pcstr          section = o->cNameSect().c_str();
+        if (std::strncmp(section, "stalker_xrr_proxy", 17) == 0) continue;
+
         const Fvector& pos     = mon->Position();
         const u32      lvid    = mon->ai_location().level_vertex_id();
         const u16      gvid    = mon->ai_location().game_vertex_id();
         const u8       alive   = mon->g_Alive() ? 1 : 0;
-        pcstr          section = o->cNameSect().c_str();
 
         pcstr weapon_sec  = "";
         u8    active_slot = 0;
@@ -340,6 +342,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
 
         const u16 host_id = o->ID();
         if (is_player_dummy(host_id)) continue;
+        if (std::strncmp(o->cNameSect().c_str(), "stalker_xrr_proxy", 17) == 0) continue;
 
         xr_string items;
         serialize_inventory_to_string(static_cast<CInventoryOwner*>(st), items, false);
@@ -404,6 +407,14 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
 
     if (weapon_section && weapon_section[0] && active_slot > 0)
         register_proxy_spawn_weapon(proxy_id, active_slot, weapon_section);
+
+    // Force online immediately — on revisited levels the alife update loop has
+    // 100+ entities queued for switch_online from the level load burst.  The proxy
+    // would sit behind them for several seconds, dropping every PLAYER_STATE packet
+    // in the meantime. Calling switch_online here triggers Process_spawn in the
+    // same frame, so the CProxyStalker CObject exists before the next RPC dispatch.
+    if (auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
+        alife->switch_online(dyn);
 
     // Push host's current actor state immediately — peer renders the host avatar
     // at the correct pose without waiting for the ~2s heartbeat.
