@@ -808,6 +808,13 @@ static void handle_trader_buy(lua_State* /*L*/, XrrReader& rd, HSteamNetConnecti
 
     xr_string sec_str(section.ptr, section.len);
     xrr_host_process_buy(npc_host_id, sec_str.c_str(), condition, ammo_count, remaining_uses, sender);
+
+    if (auto* mgr = XrrNetManager::get())
+    {
+        xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
+        if (!nick.empty())
+            mgr->peer_db().on_trader_buy(nick.c_str(), sec_str.c_str(), condition);
+    }
 }
 
 static void handle_trader_sell(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
@@ -821,6 +828,13 @@ static void handle_trader_sell(lua_State* /*L*/, XrrReader& rd, HSteamNetConnect
 
     xr_string sec_str(section.ptr, section.len);
     xrr_host_process_sell(npc_host_id, sec_str.c_str(), condition, ammo_count, remaining_uses, sender);
+
+    if (auto* mgr = XrrNetManager::get())
+    {
+        xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
+        if (!nick.empty())
+            mgr->peer_db().on_trader_sell(nick.c_str(), sec_str.c_str());
+    }
 }
 
 static void handle_trader_delta(lua_State* /*L*/, XrrReader& rd)

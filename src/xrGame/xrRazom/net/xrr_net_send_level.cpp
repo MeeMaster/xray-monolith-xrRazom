@@ -17,7 +17,8 @@
 
 void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
                                     u32 lvid, u32 gvid,
-                                    float x, float y, float z, pcstr faction)
+                                    float x, float y, float z, pcstr faction,
+                                    const PeerPlayerData* pd)
 {
     XrrWriter w;
     w.w_str(level_name);
@@ -27,9 +28,27 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
     w.w_f32(y);
     w.w_f32(z);
     w.w_str(faction ? faction : "");
+
+    u32 inv_count = 0;
+    if (pd && !pd->inventory.empty())
+    {
+        w.w_u32(pd->money);
+        w.w_u16(static_cast<u16>(pd->inventory.size()));
+        for (const auto& item : pd->inventory)
+        {
+            w.w_str(item.section.c_str());
+            w.w_u16(item.count);
+            w.w_f32(item.condition);
+            w.w_u16(item.ammo_elapsed);
+            w.w_u8(item.addon_state);
+            w.w_u8(item.slot);
+        }
+        inv_count = static_cast<u32>(pd->inventory.size());
+    }
+
     send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, w.buf);
-    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s faction=%s",
-        peer_netid, level_name, faction ? faction : "");
+    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s faction=%s inv=%u",
+        peer_netid, level_name, faction ? faction : "", inv_count);
 }
 
 void XrrNetManager::send_show_start(u64 peer_netid, pcstr level_name,

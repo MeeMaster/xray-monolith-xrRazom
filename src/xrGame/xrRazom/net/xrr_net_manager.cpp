@@ -15,10 +15,16 @@
 #include "../sync/xrr_artifact_sync.h"
 #include "xrr_rpc_monster_ability.h"
 #include "Level.h"
+#include "Actor.h"
+#include "Inventory.h"
+#include "InventoryOwner.h"
+#include "ai_object_location.h"
 #include "CustomMonster.h"  // smart_cast + invulnerable() for set_friendly_fire apply
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
+#include "xrServer.h"
+#include "xrMessages.h"
 #include "map_manager.h"
 #include "map_location.h"
 #include "script_engine.h"
@@ -336,6 +342,10 @@ void XrrNetManager::update(lua_State* L)
     // Gate: hold gameplay messages while the level is loading.
     if (m_game_loaded)
     {
+        // One-shot: restore inventory received in LOAD_LEVEL for returning peers.
+        if (!m_pending_restore_inventory.empty() || m_pending_restore_money > 0)
+            try_restore_pending_inventory();
+
         m_rpc.dispatch_pending(L);
         m_mirrors.drain_pending_mirror_spawns();
         m_mirrors.drain_pending_mirror_setups();
@@ -370,6 +380,10 @@ void XrrNetManager::update(lua_State* L)
     // Player state sync — both host and peers send their own state.
     if (m_game_loaded && (m_is_host || m_client.is_connected()))
         xrr_player_sync_tick(this);
+
+    // Peer-side inventory snapshot heartbeat (30 s).
+    if (m_game_loaded && !m_is_host && m_client.is_connected())
+        xrr_player_inventory_tick(this);
 
     // PDA / map-spot sync per-tick (faction render, retry queues, host flush).
     // Skeleton today; commit 2 fills in the bodies.
@@ -418,6 +432,74 @@ void XrrNetManager::clear_pending_join()
 bool XrrNetManager::has_pending_join() const
 {
     return !m_pending_join_level.empty();
+}
+
+// ── Pending inventory restore ────────────────────────────────────────────────
+
+void XrrNetManager::set_pending_restore(xr_vector<PeerInventoryItem>&& inv, u32 money)
+{
+    m_pending_restore_inventory = std::move(inv);
+    m_pending_restore_money     = money;
+}
+
+void XrrNetManager::clear_pending_restore()
+{
+    m_pending_restore_inventory.clear();
+    m_pending_restore_money = 0;
+}
+
+void XrrNetManager::try_restore_pending_inventory()
+{
+    if (m_pending_restore_inventory.empty() && m_pending_restore_money == 0)
+        return;
+
+    CActor* actor = Actor();
+    if (!actor || !actor->g_Alive()) return;
+    if (!ai().get_alife()) return;
+
+    CALifeSimulatorBase* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+    const Fvector& pos = actor->Position();
+    u32 lvid = actor->ai_location().level_vertex_id();
+    GameGraph::_GRAPH_ID gvid = actor->ai_location().game_vertex_id();
+    u16 parent_id = actor->ID();
+
+    if (m_pending_restore_money > 0)
+    {
+        actor->set_money(m_pending_restore_money, false);
+        Msg("[xrRazom] Inventory restore: set money to %u", m_pending_restore_money);
+    }
+
+    u32 spawned = 0;
+    for (const auto& item : m_pending_restore_inventory)
+    {
+        // Actor is online — must use Process_spawn path (same as Lua alife():create)
+        NET_Packet packet;
+        packet.w_begin(M_SPAWN);
+        packet.w_stringZ(item.section.c_str());
+
+        CSE_Abstract* tmp = alife->spawn_item(
+            item.section.c_str(), pos, lvid, gvid, parent_id, false);
+        if (!tmp) continue;
+
+        tmp->Spawn_Write(packet, FALSE);
+        alife->server().FreeID(tmp->ID, 0);
+        F_entity_Destroy(tmp);
+
+        ClientID clientID;
+        clientID.set(0xffff);
+
+        u16 dummy;
+        packet.r_begin(dummy);
+        VERIFY(dummy == M_SPAWN);
+
+        CSE_Abstract* se = alife->server().Process_spawn(packet, clientID);
+        if (se) ++spawned;
+    }
+
+    Msg("[xrRazom] Inventory restore: spawned %u items from %u entries",
+        spawned, (u32)m_pending_restore_inventory.size());
+
+    clear_pending_restore();
 }
 
 // ── Player dummy NPC management ───────────────────────────────────────────────
@@ -671,6 +753,7 @@ void XrrNetManager::end_session()
     m_game_loaded   = false;
     m_join_complete = false;
     m_had_peers     = false;
+    clear_pending_restore();
     m_synced_containers.clear();
     m_pending_npc_lock_host_id  = 0;
     m_pending_npc_lock_local_id = u16(-1);

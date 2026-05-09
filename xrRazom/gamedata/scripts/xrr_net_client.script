@@ -648,3 +648,6 @@ _G.xrr_on_npc_lock_denied = function()
         news_manager.send_tip(db.actor, "NPC is busy talking to another player", nil, "nano", 4000)
     end
 end
+
+-- Inventory restore moved to LOAD_LEVEL payload — handled entirely in C++
+-- (XrrNetManager::try_restore_pending_inventory).

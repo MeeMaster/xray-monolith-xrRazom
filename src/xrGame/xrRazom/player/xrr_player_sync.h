@@ -47,6 +47,10 @@ struct XrrPlayerSyncState
     // false init: first tick sets it true without firing PLAYER_DIED spuriously.
     bool      last_alive { false };
 
+    // Inventory snapshot send state (peer side)
+    u32  inv_send_accum_ms{ 0 };
+    bool inv_force_send{ false };
+
     // Shot-delta tracking: ammo-elapsed snapshot from the previous tick.
     // 0xFF = uninitialized (no magazined weapon last tick or first tick after equip).
     // shot_delta = prev_ammo_elapsed - curr_ammo_elapsed when curr < prev and not reloading.
@@ -92,6 +96,12 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid);
 void xrr_player_sync_send_equipped(XrrNetManager* mgr,
                                    pcstr visual, pcstr armor_section,
                                    pcstr weapon_section, u8 slot);
+
+// Peer-side: periodic full inventory snapshot to host (30 s heartbeat).
+void xrr_player_inventory_tick(XrrNetManager* mgr);
+
+// Peer-side: force-send full inventory to host immediately.
+void xrr_player_inventory_send_now(XrrNetManager* mgr);
 
 // Reset baseline (on session end / level transition).
 void xrr_player_sync_reset();

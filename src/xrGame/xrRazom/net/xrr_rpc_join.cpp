@@ -150,6 +150,32 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     {
         mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
         mgr->mirrors().clear();
+
+        // Parse optional inventory payload (returning peers only).
+        mgr->clear_pending_restore();
+        if (rd.good())
+        {
+            u32 money      = rd.r_u32();
+            u16 item_count = rd.r_u16();
+            xr_vector<PeerInventoryItem> inv;
+            inv.reserve(item_count);
+            for (u16 i = 0; i < item_count && rd.good(); ++i)
+            {
+                PeerInventoryItem it;
+                XrrStrView sec = rd.r_str();
+                it.section.assign(sec.ptr, sec.len);
+                it.count        = rd.r_u16();
+                it.condition    = rd.r_f32();
+                it.ammo_elapsed = rd.r_u16();
+                it.addon_state  = rd.r_u8();
+                it.slot         = rd.r_u8();
+                inv.push_back(std::move(it));
+            }
+            if (!inv.empty())
+                Msg("[xrRazom] LOAD_LEVEL carries inventory: %u items, %u money",
+                    item_count, money);
+            mgr->set_pending_restore(std::move(inv), money);
+        }
     }
     XrrPdaSync::invalidate_stale_stash_anchors();
 
@@ -393,6 +419,8 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     lua_pushnumber(L, slot);
     lua_pushboolean(L, is_returning);
     xrr_lua_call_safe(L, "OnClientReady", 11);
+
+    // Inventory restore moved to LOAD_LEVEL payload — no separate message needed.
 }
 
 // Empty payload. Sentinel that ends Phase A of the join sync — peer's

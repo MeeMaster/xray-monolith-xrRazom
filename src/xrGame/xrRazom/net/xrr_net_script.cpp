@@ -73,10 +73,16 @@ static void lua_send_client_ready(XrrNetManager* m, pcstr visual, pcstr faction,
     { m->send_client_ready(visual, faction, x, y, z, lvid, gvid); }
 
 // send_load_level / send_level_change — peer_netid is u64.
+// Auto-resolves PeerDb for returning peers to bundle inventory into LOAD_LEVEL.
 static void lua_send_load_level(XrrNetManager* m, double netid, pcstr level,
                                 u32 lvid, u32 gvid, float x, float y, float z,
                                 pcstr faction)
-    { m->send_load_level(static_cast<u64>(netid), level, lvid, gvid, x, y, z, faction); }
+{
+    u64 id = static_cast<u64>(netid);
+    xr_string nick = m->get_player_manager()->peer_nickname(id);
+    const PeerPlayerData* pd = nick.empty() ? nullptr : m->peer_db().find(nick.c_str());
+    m->send_load_level(id, level, lvid, gvid, x, y, z, faction, pd);
+}
 
 // Lookup peer faction by nickname from the host-side PeerDb.
 static pcstr lua_get_peer_faction(XrrNetManager* m, pcstr nickname)
@@ -203,7 +209,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("BroadcastContainerContents", &XrrNetManager::broadcast_container_contents)
             .def("EndSession",               &XrrNetManager::end_session)
             .def("HasPeerData",              &XrrNetManager::has_peer_data_lua)
-            .def("GetPeerFaction",           &lua_get_peer_faction),
+            .def("GetPeerFaction",           &lua_get_peer_faction)
+            .def("SendRequestInventory",     &XrrNetManager::send_request_inventory_all),
 
         def("SteamGameManager",       &lua_SteamGameManager),
         def("SteamServer",            &lua_SteamServer),

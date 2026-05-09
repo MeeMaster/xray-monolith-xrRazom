@@ -32,6 +32,13 @@ xr_string XrrPlayerManager::peer_nickname(u64 netid) const
     return {};
 }
 
+xr_string XrrPlayerManager::peer_nickname_by_conn(HSteamNetConnection conn) const
+{
+    for (const auto& p : m_peers)
+        if (p.conn == conn) return p.nickname;
+    return {};
+}
+
 // ── ID translation ─────────────────────────────────────────────────────────────
 
 void XrrPlayerManager::register_id(u16 server_id, u16 local_id)

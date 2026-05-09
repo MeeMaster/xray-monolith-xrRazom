@@ -17,6 +17,7 @@
 #include "WeaponMagazinedWGrenade.h"
 #include "WeaponKnife.h"
 #include "Missile.h"
+#include "WeaponAmmo.h"
 #include "CustomDevice.h"
 #include "Torch.h"
 #include "Flashlight.h"
@@ -724,4 +725,84 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     st.last_gl_mode          = gl_mode;
     st.last_torch_on         = torch_on;
     st.last_torch_sec        = torch_sec;
+}
+
+// ── Inventory snapshot (peer → host) ────────────────────────────────────────
+
+static const u32 INV_HEARTBEAT_MS = 30000; // 30 s
+
+static void send_inventory_snapshot(XrrNetManager* mgr)
+{
+    if (!g_pGameLevel) return;
+    CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
+    if (!actor || !actor->g_Alive()) return;
+
+    XrrWriter w;
+    w.w_u32(actor->get_money());
+
+    // Reserve space for item count, fill in after iteration.
+    size_t count_pos = w.buf.size();
+    w.w_u16(0);
+
+    u16 item_count = 0;
+    for (PIItem pi : actor->inventory().m_all)
+    {
+        if (!pi) continue;
+        pcstr sec = pi->object().cNameSect().c_str();
+        if (!sec || !sec[0]) continue;
+
+        w.w_str(sec);
+
+        u16 count        = 1;
+        float condition  = pi->GetCondition();
+        u16 ammo_elapsed = 0;
+        u8  addon_state  = 0;
+        u8  slot         = static_cast<u8>(std::min(pi->CurrSlot(), u16(0xFE)));
+
+        if (CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&pi->object()))
+        {
+            count = ammo->m_boxCurr;
+        }
+        else if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(&pi->object()))
+        {
+            ammo_elapsed = static_cast<u16>(wpn->GetAmmoElapsed());
+            addon_state  = wpn->GetAddonsState();
+        }
+
+        w.w_u16(count);
+        w.w_f32(condition);
+        w.w_u16(ammo_elapsed);
+        w.w_u8(addon_state);
+        w.w_u8(slot);
+        ++item_count;
+    }
+
+    // Patch item count at the reserved position.
+    std::memcpy(&w.buf[count_pos], &item_count, sizeof(u16));
+
+    mgr->send_to_host_reliable(XrrMsgType::PLAYER_INVENTORY, w.buf);
+}
+
+void xrr_player_inventory_tick(XrrNetManager* mgr)
+{
+    if (mgr->is_host()) return;
+    if (!mgr->is_game_loaded()) return;
+
+    XrrPlayerSyncState& st = mgr->m_player_sync;
+    st.inv_send_accum_ms += Device.dwTimeDelta;
+
+    bool should_send = st.inv_force_send
+                    || st.inv_send_accum_ms >= INV_HEARTBEAT_MS;
+    if (!should_send) return;
+
+    send_inventory_snapshot(mgr);
+
+    st.inv_send_accum_ms = 0;
+    st.inv_force_send    = false;
+}
+
+void xrr_player_inventory_send_now(XrrNetManager* mgr)
+{
+    mgr->m_player_sync.inv_force_send = true;
+    xrr_player_inventory_tick(mgr);
 }

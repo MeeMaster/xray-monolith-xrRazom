@@ -6,7 +6,8 @@
 #include "../mirror/xrr_mirror_helpers.h"
 #include "../mirror/xrr_mirror_registry.h"
 #include "../player/xrr_proxy_stalker.h"
-#include "../player/xrr_player_sync.h"  // xrr_player_sync_send_full
+#include "../player/xrr_player_sync.h"  // xrr_player_sync_send_full, xrr_player_inventory_send_now
+#include "../core/xrr_lua_call.h"
 #include "../player/xrr_player_lean.h"  // xrr_install_player_lean
 #include "../sync/xrr_world_items.h"
 #include "Level.h"
@@ -351,6 +352,13 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                 xrr_suppress_world_item(se->ID, static_cast<u32>(sender));
             }
         }
+
+        if (auto* mgr = XrrNetManager::get())
+        {
+            xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
+            if (!nick.empty())
+                mgr->peer_db().on_item_dropped(nick.c_str(), sec_buf);
+        }
         return true;
     }
     case XrrMsgType::PLAYER_ITEM_PICKUP:
@@ -399,6 +407,18 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
 
             if (best)
             {
+                float item_condition = 1.f;
+                CSE_ALifeInventoryItem* inv_item = smart_cast<CSE_ALifeInventoryItem*>(best);
+                if (inv_item)
+                    item_condition = inv_item->m_fCondition;
+
+                if (auto* mgr = XrrNetManager::get())
+                {
+                    xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
+                    if (!nick.empty())
+                        mgr->peer_db().on_item_picked_up(nick.c_str(), sec_buf, item_condition);
+                }
+
                 // Suppress WORLD_ITEM_REMOVE echo to the picking-up peer.
                 // The destroy/ownership hook will broadcast REMOVE to all
                 // OTHER peers automatically.
@@ -419,6 +439,50 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                 }
             }
         }
+        return true;
+    }
+    case XrrMsgType::PLAYER_INVENTORY:
+    {
+        u32 money      = rd.r_u32();
+        u16 item_count = rd.r_u16();
+        xr_vector<PeerInventoryItem> items;
+        items.reserve(item_count);
+        for (u16 i = 0; i < item_count && rd.good(); ++i)
+        {
+            PeerInventoryItem item;
+            XrrStrView sec = rd.r_str();
+            item.section.assign(sec.ptr, sec.len);
+            item.count        = rd.r_u16();
+            item.condition    = rd.r_f32();
+            item.ammo_elapsed = rd.r_u16();
+            item.addon_state  = rd.r_u8();
+            item.slot         = rd.r_u8();
+            items.push_back(std::move(item));
+        }
+        if (auto* mgr = XrrNetManager::get())
+        {
+            if (mgr->is_host())
+            {
+                xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
+                if (!nick.empty())
+                    mgr->peer_db().store_inventory(nick.c_str(), money, items);
+            }
+        }
+        return true;
+    }
+    case XrrMsgType::REQUEST_INVENTORY:
+    {
+        if (auto* mgr = XrrNetManager::get())
+        {
+            if (!mgr->is_host())
+                xrr_player_inventory_send_now(mgr);
+        }
+        return true;
+    }
+    case XrrMsgType::INVENTORY_RESTORE:
+    {
+        // Deprecated: inventory restore now bundled into LOAD_LEVEL payload.
+        Msg("[xrRazom] INVENTORY_RESTORE received (deprecated — ignored)");
         return true;
     }
     default:

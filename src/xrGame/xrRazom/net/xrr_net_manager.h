@@ -148,10 +148,13 @@ public:
     const MirrorRegistry& mirrors() const { return m_mirrors; }
 
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
-                         float x, float y, float z, pcstr faction);
+                         float x, float y, float z, pcstr faction,
+                         const PeerPlayerData* pd = nullptr);
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z);
     void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z, u32 lvid, u32 gvid);
+    void send_request_inventory_all();
+    void send_inventory_restore(u64 peer_netid, const PeerPlayerData& pd);
 
     // Engine hook called from CActor::net_Spawn (local actor only). Sends
     // CLIENT_READY if peer + no pending join. No-op
@@ -160,6 +163,9 @@ public:
     // completion so host's bulk has the full RTT window to arrive before
     // the actor's first update tick runs.
     void on_local_actor_net_spawned();
+    void try_restore_pending_inventory();
+    void set_pending_restore(xr_vector<PeerInventoryItem>&& inv, u32 money);
+    void clear_pending_restore();
 
     // Pending join target — survives Lua VM restart (set on SHOW_START/LOAD_LEVEL receive).
     // Consumed by xrr_override_actor_level() in Level_start.cpp (net_start2 hook).
@@ -286,6 +292,12 @@ private:
     float               m_pending_join_x{ 0.f };
     float               m_pending_join_y{ 0.f };
     float               m_pending_join_z{ 0.f };
+
+    // Pending inventory restore — populated from LOAD_LEVEL for returning peers.
+    // Consumed by try_restore_pending_inventory() on first update after game_loaded.
+    xr_vector<PeerInventoryItem> m_pending_restore_inventory;
+    u32                          m_pending_restore_money{ 0 };
+
     bool                m_is_lan{ false };
     int                 m_max_players{ 4 };
     bool                m_game_loaded{ false };

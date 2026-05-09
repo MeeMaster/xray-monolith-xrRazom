@@ -1,6 +1,17 @@
 #pragma once
 #include "xrCore/_vector3d.h"
 #include "xrCore/_stl_extensions.h"
+#include <cstring>
+
+inline bool xrr_is_synced_inventory_item(pcstr sec)
+{
+    if (!sec || !sec[0]) return false;
+    auto starts = [&](pcstr p) { return std::strncmp(sec, p, std::strlen(p)) == 0; };
+    return starts("wpn_")     || starts("grenade_")
+        || starts("outfit_")  || starts("helm_")
+        || starts("detector_")|| starts("af_")
+        || starts("ammo_");
+}
 
 struct PeerInventoryItem
 {
@@ -9,6 +20,7 @@ struct PeerInventoryItem
     float     condition;      // [0..1]
     u16       ammo_elapsed;   // loaded magazine (weapons only, 0 otherwise)
     u8        addon_state;    // scope/silencer/GL bitfield
+    u8        slot;           // inventory slot (0xFF = ruck/unslotted)
 };
 
 struct PeerPlayerData

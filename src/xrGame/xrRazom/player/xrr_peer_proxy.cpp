@@ -75,16 +75,10 @@ pcstr proxy_section_for_faction(pcstr faction)
     return PROXY_SECTION_FALLBACK;
 }
 
-// Inventory section filter: weapon, grenade, outfit, helmet, detector, artifact, ammo.
-// Matches Lua's serialize_inventory regex set.
+// Inventory section filter: delegates to shared inline in xrr_peer_data.h.
 bool is_synced_inventory_item(pcstr sec)
 {
-    if (!sec || !sec[0]) return false;
-    auto starts = [&](pcstr p) { return std::strncmp(sec, p, std::strlen(p)) == 0; };
-    return starts("wpn_")     || starts("grenade_")
-        || starts("outfit_")  || starts("helm_")
-        || starts("detector_")|| starts("af_")
-        || starts("ammo_");
+    return xrr_is_synced_inventory_item(sec);
 }
 
 // Compose "section:1:cond" or "section:1" depending on condition.

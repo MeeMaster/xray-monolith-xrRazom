@@ -18,6 +18,7 @@ public:
     void      add_peer     (u64 netid, HSteamNetConnection conn, pcstr nickname);
     void      remove_peer  (u64 netid);
     xr_string peer_nickname(u64 netid) const;  // returns "" if not found
+    xr_string peer_nickname_by_conn(HSteamNetConnection conn) const;
 
     // Join-time sync — called from dispatch on CLIENT_READY.
     // Returns false and skips sync if this peer already received its join bundle.

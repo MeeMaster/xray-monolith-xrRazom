@@ -126,6 +126,11 @@ enum class XrrMsgType : u8
 
     // --- session lifecycle ---
     SESSION_RESET         = 0x4E, // host → peers: session ending, clean up and disconnect
+
+    // --- peer inventory persistence ---
+    PLAYER_INVENTORY      = 0x4F, // peer → host: full inventory snapshot (periodic + on-demand)
+    REQUEST_INVENTORY     = 0x50, // host → peers: request immediate PLAYER_INVENTORY
+    INVENTORY_RESTORE     = 0x51, // host → peer: saved inventory for restore on reconnect
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.
