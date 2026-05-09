@@ -170,6 +170,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 it.ammo_elapsed = rd.r_u16();
                 it.addon_state  = rd.r_u8();
                 it.slot         = rd.r_u8();
+                it.place        = rd.r_u8();
                 inv.push_back(std::move(it));
             }
             xr_string armor_sec, weapon_sec, helmet_sec;

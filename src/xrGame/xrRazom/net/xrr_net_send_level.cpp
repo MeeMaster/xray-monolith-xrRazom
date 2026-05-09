@@ -42,6 +42,7 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
             w.w_u16(item.ammo_elapsed);
             w.w_u8(item.addon_state);
             w.w_u8(item.slot);
+            w.w_u8(item.place);
         }
         inv_count = static_cast<u32>(pd->inventory.size());
 

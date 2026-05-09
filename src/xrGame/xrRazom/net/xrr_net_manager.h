@@ -310,6 +310,10 @@ private:
     int       m_pending_equip_frames{ 0 };   // countdown; 0 = inactive
     int       m_pending_holster_frames{ 0 }; // persistent holster window for late Process_spawn arrivals
 
+    // Generic slot/belt assignments from inventory snapshot — restored in try_deferred_equip.
+    struct PendingSlotAssignment { xr_string section; u8 slot; u8 place; };
+    xr_vector<PendingSlotAssignment> m_pending_slot_assignments;
+
     // Deferred quickslots — set AFTER actor spawns so CActor::load doesn't overwrite.
     xr_string m_pending_quickslots[4];
     bool      m_has_pending_quickslots{ false };

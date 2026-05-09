@@ -464,6 +464,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
             item.ammo_elapsed = rd.r_u16();
             item.addon_state  = rd.r_u8();
             item.slot         = rd.r_u8();
+            item.place        = rd.r_u8();
             items.push_back(std::move(item));
         }
         xr_string qslots[4];

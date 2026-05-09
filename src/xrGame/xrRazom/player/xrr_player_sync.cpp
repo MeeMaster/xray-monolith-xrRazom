@@ -781,11 +781,14 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
             addon_state  = wpn->GetAddonsState();
         }
 
+        u8 place = static_cast<u8>(pi->CurrPlace());
+
         w.w_u16(count);
         w.w_f32(condition);
         w.w_u16(ammo_elapsed);
         w.w_u8(addon_state);
         w.w_u8(slot);
+        w.w_u8(place);
         ++item_count;
     }
 

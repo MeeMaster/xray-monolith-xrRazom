@@ -21,6 +21,7 @@ struct PeerInventoryItem
     u16       ammo_elapsed;   // loaded magazine (weapons only, 0 otherwise)
     u8        addon_state;    // scope/silencer/GL bitfield
     u8        slot;           // inventory slot (0xFF = ruck/unslotted)
+    u8        place;          // eItemPlace: 0=undefined, 1=slot, 2=belt, 3=ruck
 };
 
 struct PeerPlayerData
