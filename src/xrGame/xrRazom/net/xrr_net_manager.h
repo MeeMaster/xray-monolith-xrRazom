@@ -148,7 +148,7 @@ public:
     const MirrorRegistry& mirrors() const { return m_mirrors; }
 
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
-                         float x, float y, float z);
+                         float x, float y, float z, pcstr faction);
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z);
     void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z, u32 lvid, u32 gvid);

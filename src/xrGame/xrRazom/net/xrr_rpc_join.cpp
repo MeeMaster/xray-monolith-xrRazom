@@ -138,9 +138,11 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     float      x          = rd.r_f32();
     float      y          = rd.r_f32();
     float      z          = rd.r_f32();
+    XrrStrView faction    = rd.good() ? rd.r_str() : XrrStrView{};
 
-    Msg("[xrRazom] LOAD_LEVEL | target=%.*s lvid=%u gvid=%u",
-        (int)level_name.len, level_name.ptr, lvid, gvid);
+    Msg("[xrRazom] LOAD_LEVEL | target=%.*s lvid=%u gvid=%u faction=%.*s",
+        (int)level_name.len, level_name.ptr, lvid, gvid,
+        (int)faction.len, faction.ptr);
 
     // Persist in C++ — survives Lua VM restart for pre-game (reconnect) path.
     xr_string level_str(level_name.ptr, level_name.len);
@@ -157,7 +159,11 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     lua_pushnumber(L, x);
     lua_pushnumber(L, y);
     lua_pushnumber(L, z);
-    xrr_lua_call_safe(L, "OnLoadLevel", 6);
+    if (faction.ptr && faction.len > 0)
+        lua_pushlstring(L, faction.ptr, faction.len);
+    else
+        lua_pushliteral(L, "");
+    xrr_lua_call_safe(L, "OnLoadLevel", 7);
 
     if (auto* mgr = XrrNetManager::get())
     {
@@ -355,20 +361,29 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
         }
     }
 
+    // For returning peers, on_local_actor_net_spawned fires before
+    // on_game_load sets the community, so CLIENT_READY carries the default
+    // faction instead of the player's actual one.  Preserve PeerDb value.
+    xr_string effective_faction;
+    if (is_returning && pd && !pd->faction.empty())
+        effective_faction = pd->faction;
+    else
+        effective_faction = xr_string(faction.ptr, faction.len);
+
     if (pd)
     {
-        pd->has_character = true;
-        pd->faction       = xr_string(faction.ptr, faction.len);
-        pd->visual        = xr_string(visual.ptr, visual.len);
+        pd->has_character  = true;
+        pd->faction        = effective_faction;
+        pd->visual         = xr_string(visual.ptr, visual.len);
         pd->weapon_section = xr_string(weapon.ptr, weapon.len);
-        pd->active_slot   = slot;
+        pd->active_slot    = slot;
         if (g_pGameLevel)
             pd->last_level = Level().name().c_str();
     }
 
     lua_pushnumber(L, static_cast<lua_Number>(snetid));
     lua_pushlstring(L, visual.ptr, visual.len);
-    lua_pushlstring(L, faction.ptr, faction.len);
+    lua_pushlstring(L, effective_faction.c_str(), effective_faction.size());
     lua_pushnumber(L, x);
     lua_pushnumber(L, y);
     lua_pushnumber(L, z);

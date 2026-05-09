@@ -17,7 +17,7 @@
 
 void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
                                     u32 lvid, u32 gvid,
-                                    float x, float y, float z)
+                                    float x, float y, float z, pcstr faction)
 {
     XrrWriter w;
     w.w_str(level_name);
@@ -26,8 +26,10 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
     w.w_f32(x);
     w.w_f32(y);
     w.w_f32(z);
+    w.w_str(faction ? faction : "");
     send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, w.buf);
-    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s", peer_netid, level_name);
+    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s faction=%s",
+        peer_netid, level_name, faction ? faction : "");
 }
 
 void XrrNetManager::send_show_start(u64 peer_netid, pcstr level_name,

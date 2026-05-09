@@ -74,8 +74,16 @@ static void lua_send_client_ready(XrrNetManager* m, pcstr visual, pcstr faction,
 
 // send_load_level / send_level_change — peer_netid is u64.
 static void lua_send_load_level(XrrNetManager* m, double netid, pcstr level,
-                                u32 lvid, u32 gvid, float x, float y, float z)
-    { m->send_load_level(static_cast<u64>(netid), level, lvid, gvid, x, y, z); }
+                                u32 lvid, u32 gvid, float x, float y, float z,
+                                pcstr faction)
+    { m->send_load_level(static_cast<u64>(netid), level, lvid, gvid, x, y, z, faction); }
+
+// Lookup peer faction by nickname from the host-side PeerDb.
+static pcstr lua_get_peer_faction(XrrNetManager* m, pcstr nickname)
+{
+    const PeerPlayerData* pd = m->peer_db().find(nickname);
+    return (pd && !pd->faction.empty()) ? pd->faction.c_str() : "";
+}
 static void lua_send_show_start(XrrNetManager* m, double netid, pcstr level,
                                 u32 lvid, u32 gvid, float x, float y, float z)
     { m->send_show_start(static_cast<u64>(netid), level, lvid, gvid, x, y, z); }
@@ -194,7 +202,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)
             .def("BroadcastContainerContents", &XrrNetManager::broadcast_container_contents)
             .def("EndSession",               &XrrNetManager::end_session)
-            .def("HasPeerData",              &XrrNetManager::has_peer_data_lua),
+            .def("HasPeerData",              &XrrNetManager::has_peer_data_lua)
+            .def("GetPeerFaction",           &lua_get_peer_faction),
 
         def("SteamGameManager",       &lua_SteamGameManager),
         def("SteamServer",            &lua_SteamServer),

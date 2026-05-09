@@ -75,6 +75,15 @@ function apply()
     death_manager.set_weapon_drop_condition = NOP
     death_manager.keep_item              = RETURN_FALSE
     treasure_manager.try_spawn_treasure  = NOP
+    -- Vanilla bug: reset_all_relations uses factions_table_all which has a
+    -- different column order than game_relations.ltx [communities_relations].
+    -- This cross-assigns c2c values (e.g. stalker→actor_stalker gets -2000
+    -- instead of 0). In vanilla, fake_start masks this: the C++ table is
+    -- corrupted on fake_start but reinitialized during level transition.
+    -- With direct level load (no fake_start) there's no second transition,
+    -- so the corruption persists. The C++ table from init_game_globals is
+    -- already correct — just prevent Lua from overwriting it.
+    game_relations.reset_all_relations   = function() end
     guaranteed_loot.check                = NOP
     guaranteed_loot.npc_on_use           = NOP
     guaranteed_loot.on_game_start        = NOP

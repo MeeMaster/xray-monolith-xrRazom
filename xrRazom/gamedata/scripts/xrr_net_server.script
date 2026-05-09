@@ -44,9 +44,11 @@ function OnPlayerConnected(player_netid, nickname)
         local pos = db.actor:position()
         if has_peer_file(player_netid) then
             -- Returning peer: has a character — skip faction UI, transition directly.
+            local nick = player_nicknames[player_netid] or ""
+            local faction = GameManager:GetPeerFaction(nick)
             GameManager:SendLoadLevel(player_netid, level.name(),
                 db.actor:level_vertex_id(), db.actor:game_vertex_id(),
-                pos.x, pos.y, pos.z)
+                pos.x, pos.y, pos.z, faction)
         else
             -- New peer: no character — show faction/loadout selection screen.
             GameManager:SendShowStart(player_netid, level.name(),
