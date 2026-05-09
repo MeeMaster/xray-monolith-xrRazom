@@ -33,6 +33,7 @@ struct PeerPlayerData
     // Equipment (from PLAYER_EQUIPPED)
     xr_string  visual;
     xr_string  armor_section;
+    xr_string  helmet_section;
     xr_string  weapon_section;
     u8         active_slot{ 0 };
     u8         addon_state{ 0 };
@@ -52,6 +53,9 @@ struct PeerPlayerData
     // Inventory (first-join snapshot + host-side delta tracking)
     xr_vector<PeerInventoryItem> inventory;
     u32        money{ 0 };
+
+    // Consumable quickslots (section names, max 4)
+    xr_string  quick_slots[4];
 
     // Lifecycle
     bool       connected{ false };

@@ -24,9 +24,13 @@ public:
                               float health, float radiation);
 
     void capture_player_equipped(pcstr nickname,
-                                 pcstr visual, pcstr armor, pcstr weapon,
+                                 pcstr visual, pcstr armor, pcstr helmet,
+                                 pcstr weapon,
                                  u8 slot, u8 addon, s8 fire_mode, u8 gl_mode,
                                  u32 money);
+
+    // ── Quickslots ─────────────────────────────────────────────────────────
+    void capture_quickslots(pcstr nickname, const xr_string slots[4]);
 
     // ── Inventory ──────────────────────────────────────────────────────────
     // Full snapshot (first-join or reconciliation).

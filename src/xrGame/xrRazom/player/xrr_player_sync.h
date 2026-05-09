@@ -35,6 +35,7 @@ struct XrrPlayerSyncState
     xr_string last_weapon_sec;
     xr_string last_outfit_sec;
     xr_string last_visual;
+    xr_string last_helmet_sec;
     xr_string last_detector_sec;  // "" = no detector showing
     u8        last_slot { 0xFF };  // 0xFF = uninitialized; first valid poll forces a send
     bool      equipped_baseline_valid { false };
@@ -78,6 +79,10 @@ struct XrrPlayerSyncState
     // the same flashlight beam the local actor sees.
     bool      last_torch_on { false };
     xr_string last_torch_sec;
+
+    // Consumable quickslots (section names, g_quick_use_slots mirror).
+    xr_string last_quick_slots[4];
+    bool      quick_slots_baseline_valid { false };
 };
 
 // Per-tick send: read local actor state, send PLAYER_STATE delta if changed.
@@ -103,6 +108,9 @@ void xrr_player_inventory_tick(XrrNetManager* mgr);
 
 // Peer-side: force-send full inventory to host immediately.
 void xrr_player_inventory_send_now(XrrNetManager* mgr);
+
+// Per-tick poll: detect quickslot changes and send PLAYER_QUICKSLOTS to host.
+void xrr_player_quickslots_poll(XrrNetManager* mgr);
 
 // Reset baseline (on session end / level transition).
 void xrr_player_sync_reset();

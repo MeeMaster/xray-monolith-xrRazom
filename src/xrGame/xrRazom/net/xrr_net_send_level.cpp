@@ -48,11 +48,21 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
         w.w_str(pd->armor_section.c_str());
         w.w_str(pd->weapon_section.c_str());
         w.w_u8(pd->active_slot);
+        w.w_str(pd->helmet_section.c_str());
+
+        for (int i = 0; i < 4; ++i)
+            w.w_str(pd->quick_slots[i].c_str());
     }
 
     send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, w.buf);
     Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s faction=%s inv=%u",
         peer_netid, level_name, faction ? faction : "", inv_count);
+    if (pd)
+        Msg("[xrRazom] LOAD_LEVEL equip: armor=%s weapon=%s helmet=%s slot=%u qs=[%s][%s][%s][%s]",
+            pd->armor_section.c_str(), pd->weapon_section.c_str(), pd->helmet_section.c_str(),
+            pd->active_slot,
+            pd->quick_slots[0].c_str(), pd->quick_slots[1].c_str(),
+            pd->quick_slots[2].c_str(), pd->quick_slots[3].c_str());
 }
 
 void XrrNetManager::send_show_start(u64 peer_netid, pcstr level_name,

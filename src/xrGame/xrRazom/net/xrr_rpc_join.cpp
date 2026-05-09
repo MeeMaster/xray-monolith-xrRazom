@@ -9,6 +9,7 @@
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_physics_sync.h"
 #include "Level.h"
+#include "actor_defs.h"
 
 // ── Join-sync message handlers ────────────────────────────────────────────────
 
@@ -171,7 +172,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 it.slot         = rd.r_u8();
                 inv.push_back(std::move(it));
             }
-            xr_string armor_sec, weapon_sec;
+            xr_string armor_sec, weapon_sec, helmet_sec;
             u8 equip_slot = 0;
             if (rd.good())
             {
@@ -179,12 +180,27 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 XrrStrView w = rd.r_str(); weapon_sec.assign(w.ptr, w.len);
                 equip_slot = rd.r_u8();
             }
+            if (rd.good())
+            {
+                XrrStrView h = rd.r_str(); helmet_sec.assign(h.ptr, h.len);
+            }
 
-            if (!inv.empty())
-                Msg("[xrRazom] LOAD_LEVEL carries inventory: %u items, %u money, armor=%s weapon=%s slot=%u",
-                    item_count, money, armor_sec.c_str(), weapon_sec.c_str(), equip_slot);
+            xr_string pending_qs[4];
+            for (int i = 0; i < 4 && rd.good(); ++i)
+            {
+                XrrStrView sv = rd.r_str();
+                pending_qs[i].assign(sv.ptr, sv.len);
+            }
+
+            Msg("[xrRazom] LOAD_LEVEL carries inventory: %u items, %u money, armor=%s weapon=%s helmet=%s slot=%u",
+                item_count, money, armor_sec.c_str(), weapon_sec.c_str(), helmet_sec.c_str(), equip_slot);
+            Msg("[xrRazom] LOAD_LEVEL quickslots: [%s] [%s] [%s] [%s]",
+                pending_qs[0].c_str(), pending_qs[1].c_str(),
+                pending_qs[2].c_str(), pending_qs[3].c_str());
             mgr->set_pending_restore(std::move(inv), money,
-                                     armor_sec.c_str(), weapon_sec.c_str(), equip_slot);
+                                     armor_sec.c_str(), weapon_sec.c_str(), equip_slot,
+                                     helmet_sec.c_str());
+            mgr->set_pending_quickslots(pending_qs);
         }
     }
     XrrPdaSync::invalidate_stale_stash_anchors();

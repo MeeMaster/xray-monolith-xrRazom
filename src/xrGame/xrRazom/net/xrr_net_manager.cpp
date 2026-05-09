@@ -18,6 +18,8 @@
 #include "Actor.h"
 #include "Inventory.h"
 #include "InventoryOwner.h"
+#include "Weapon.h"
+#include "actor_defs.h"
 #include "ai_object_location.h"
 #include "CustomMonster.h"  // smart_cast + invulnerable() for set_friendly_fire apply
 #include "ai_space.h"
@@ -350,11 +352,12 @@ void XrrNetManager::update(lua_State* L)
     if (m_game_loaded)
     {
         // One-shot: restore inventory received in LOAD_LEVEL for returning peers.
-        if (!m_pending_restore_inventory.empty() || m_pending_restore_money > 0)
+        if (!m_pending_restore_inventory.empty() || m_pending_restore_money > 0
+            || m_has_pending_quickslots)
             try_restore_pending_inventory();
 
         // Deferred equip: items need a frame to arrive via Process_spawn.
-        if (m_pending_equip_frames > 0)
+        if (m_pending_equip_frames > 0 || m_pending_holster_frames > 0)
             try_deferred_equip();
 
         m_rpc.dispatch_pending(L);
@@ -365,6 +368,7 @@ void XrrNetManager::update(lua_State* L)
         m_mirrors.drain_pending_grenades();
         drain_pending_inventories();
         xrr_player_sync_poll_equipped(this);
+        xrr_player_quickslots_poll(this);
         xrr_tick_gravi_waves();
         xrr_tick_container_refresh();
         xrr_tick_pending_item_props();
@@ -448,13 +452,21 @@ bool XrrNetManager::has_pending_join() const
 // ── Pending inventory restore ────────────────────────────────────────────────
 
 void XrrNetManager::set_pending_restore(xr_vector<PeerInventoryItem>&& inv, u32 money,
-                                        pcstr armor, pcstr weapon, u8 slot)
+                                        pcstr armor, pcstr weapon, u8 slot, pcstr helmet)
 {
     m_pending_restore_inventory = std::move(inv);
     m_pending_restore_money     = money;
     m_pending_equip_armor       = armor  ? armor  : "";
     m_pending_equip_weapon      = weapon ? weapon : "";
+    m_pending_equip_helmet      = helmet ? helmet : "";
     m_pending_equip_slot        = slot;
+}
+
+void XrrNetManager::set_pending_quickslots(const xr_string slots[4])
+{
+    for (int i = 0; i < 4; ++i)
+        m_pending_quickslots[i] = slots[i];
+    m_has_pending_quickslots = true;
 }
 
 void XrrNetManager::clear_pending_restore()
@@ -463,8 +475,13 @@ void XrrNetManager::clear_pending_restore()
     m_pending_restore_money = 0;
     m_pending_equip_armor.clear();
     m_pending_equip_weapon.clear();
+    m_pending_equip_helmet.clear();
     m_pending_equip_slot  = 0;
-    m_pending_equip_frames = 0;
+    m_pending_equip_frames  = 0;
+    m_pending_holster_frames = 0;
+    for (int i = 0; i < 4; ++i)
+        m_pending_quickslots[i].clear();
+    m_has_pending_quickslots = false;
 }
 
 void XrrNetManager::try_restore_pending_inventory()
@@ -521,12 +538,58 @@ void XrrNetManager::try_restore_pending_inventory()
     m_pending_restore_inventory.clear();
     m_pending_restore_money = 0;
 
-    if (!m_pending_equip_armor.empty() || !m_pending_equip_weapon.empty())
-        m_pending_equip_frames = 3;
+    // Apply deferred quickslots — must happen AFTER actor spawn so CActor::load
+    // (which reads from save/user.ltx) doesn't overwrite our values.
+    if (m_has_pending_quickslots)
+    {
+        for (int i = 0; i < 4; ++i)
+        {
+            xr_strcpy(ACTOR_DEFS::g_quick_use_slots[i],
+                       sizeof(ACTOR_DEFS::g_quick_use_slots[i]),
+                       m_pending_quickslots[i].c_str());
+            m_pending_quickslots[i].clear();
+        }
+        m_has_pending_quickslots = false;
+        Msg("[xrRazom] Quickslots restored: [%s] [%s] [%s] [%s]",
+            ACTOR_DEFS::g_quick_use_slots[0], ACTOR_DEFS::g_quick_use_slots[1],
+            ACTOR_DEFS::g_quick_use_slots[2], ACTOR_DEFS::g_quick_use_slots[3]);
+    }
+
+    // Always start deferred equip countdown — even with empty weapon/armor/helmet
+    // the un-slot window needs to run to undo Process_spawn auto-equip.
+    m_pending_equip_frames = 3;
 }
 
 void XrrNetManager::try_deferred_equip()
 {
+    // ── Persistent un-slot window ────────────────────────────────────────────
+    // Items arrive via Process_spawn over many frames. Each weapon triggers
+    // CInventory::Slot auto-slot + auto-activate (SelectBestWeapon). When the
+    // peer had no active weapon we must undo this for every late arrival: move
+    // auto-slotted weapons back to ruck and clear the active slot.
+    if (m_pending_holster_frames > 0)
+    {
+        --m_pending_holster_frames;
+        CActor* actor = Actor();
+        if (actor && actor->g_Alive())
+        {
+            CInventory& inv = actor->inventory();
+            for (u16 s = KNIFE_SLOT; s <= inv.LastSlot(); ++s)
+            {
+                if (s == m_pending_equip_slot) continue;
+                PIItem si = inv.ItemFromSlot(s);
+                if (!si) continue;
+                if (smart_cast<CWeapon*>(&si->object()))
+                {
+                    inv.Ruck(si);
+                    Msg("[xrRazom] Holster window: moved %s from slot %u to ruck",
+                        si->object().cNameSect().c_str(), s);
+                }
+            }
+        }
+    }
+
+    // ── One-shot equip pass (fires once at frame countdown == 0) ─────────────
     if (m_pending_equip_frames <= 0) return;
     if (--m_pending_equip_frames > 0) return;
 
@@ -550,6 +613,7 @@ void XrrNetManager::try_deferred_equip()
         }
     }
 
+    // Equip the intended weapon (if any) into its saved slot.
     if (!m_pending_equip_weapon.empty() && m_pending_equip_slot != NO_ACTIVE_SLOT)
     {
         for (PIItem pi : inv.m_all)
@@ -564,11 +628,48 @@ void XrrNetManager::try_deferred_equip()
         }
     }
 
-    Msg("[xrRazom] Deferred equip: %u items equipped (armor=%s weapon=%s slot=%u)",
-        equipped, m_pending_equip_armor.c_str(), m_pending_equip_weapon.c_str(), m_pending_equip_slot);
+    // Un-slot ALL weapons that aren't the intended one — Process_spawn auto-slots
+    // every weapon via CInventory::Take, and we need only the saved weapon slotted.
+    // Also start a persistent window to catch late-arriving items.
+    m_pending_holster_frames = 15;
+    u32 unslotted = 0;
+    for (u16 s = KNIFE_SLOT; s <= inv.LastSlot(); ++s)
+    {
+        if (s == m_pending_equip_slot) continue;
+        PIItem si = inv.ItemFromSlot(s);
+        if (!si) continue;
+        if (smart_cast<CWeapon*>(&si->object()))
+        {
+            inv.Ruck(si);
+            ++unslotted;
+            Msg("[xrRazom] Deferred equip: moved %s from slot %u to ruck",
+                si->object().cNameSect().c_str(), s);
+        }
+    }
+    if (unslotted > 0)
+        Msg("[xrRazom] Deferred equip: un-slotted %u auto-equipped weapons", unslotted);
+
+    if (!m_pending_equip_helmet.empty())
+    {
+        for (PIItem pi : inv.m_all)
+        {
+            if (!pi) continue;
+            if (m_pending_equip_helmet == pi->object().cNameSect().c_str())
+            {
+                if (inv.Slot(HELMET_SLOT, pi, true))
+                    ++equipped;
+                break;
+            }
+        }
+    }
+
+    Msg("[xrRazom] Deferred equip: %u items equipped (armor=%s weapon=%s helmet=%s slot=%u)",
+        equipped, m_pending_equip_armor.c_str(), m_pending_equip_weapon.c_str(),
+        m_pending_equip_helmet.c_str(), m_pending_equip_slot);
 
     m_pending_equip_armor.clear();
     m_pending_equip_weapon.clear();
+    m_pending_equip_helmet.clear();
     m_pending_equip_slot = 0;
 }
 

@@ -174,6 +174,13 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         if (rd.end - rd.p >= 4)
             peer_money = rd.r_u32();
 
+        xr_string helmet;
+        if (rd.good())
+        {
+            XrrStrView helmet_sv = rd.r_str();
+            helmet.assign(helmet_sv.ptr, helmet_sv.len);
+        }
+
         xr_string visual  (visual_sv.ptr,    visual_sv.len);
         xr_string armor   (armor_sv.ptr,     armor_sv.len);
         xr_string weapon  (weapon_sv.ptr,    weapon_sv.len);
@@ -213,7 +220,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
 
             xr_string nick = mgr->get_player_manager()->peer_nickname(sender_netid);
             mgr->peer_db().capture_player_equipped(nick.c_str(),
-                visual.c_str(), armor.c_str(), weapon.c_str(),
+                visual.c_str(), armor.c_str(), helmet.c_str(), weapon.c_str(),
                 active_slot, addon_state, static_cast<s8>(fire_mode_index),
                 gl_mode, peer_money);
         }
@@ -459,13 +466,23 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
             item.slot         = rd.r_u8();
             items.push_back(std::move(item));
         }
+        xr_string qslots[4];
+        for (int i = 0; i < 4 && rd.good(); ++i)
+        {
+            XrrStrView sv = rd.r_str();
+            qslots[i].assign(sv.ptr, sv.len);
+        }
+
         if (auto* mgr = XrrNetManager::get())
         {
             if (mgr->is_host())
             {
                 xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
                 if (!nick.empty())
+                {
                     mgr->peer_db().store_inventory(nick.c_str(), money, items);
+                    mgr->peer_db().capture_quickslots(nick.c_str(), qslots);
+                }
             }
         }
         return true;
@@ -481,8 +498,31 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     }
     case XrrMsgType::INVENTORY_RESTORE:
     {
-        // Deprecated: inventory restore now bundled into LOAD_LEVEL payload.
         Msg("[xrRazom] INVENTORY_RESTORE received (deprecated — ignored)");
+        return true;
+    }
+    case XrrMsgType::PLAYER_QUICKSLOTS:
+    {
+        xr_string slots[4];
+        for (int i = 0; i < 4 && rd.good(); ++i)
+        {
+            XrrStrView sv = rd.r_str();
+            slots[i].assign(sv.ptr, sv.len);
+        }
+        if (auto* mgr = XrrNetManager::get())
+        {
+            if (mgr->is_host())
+            {
+                xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
+                if (!nick.empty())
+                {
+                    mgr->peer_db().capture_quickslots(nick.c_str(), slots);
+                    Msg("[xrRazom] PLAYER_QUICKSLOTS from %s: [%s] [%s] [%s] [%s]",
+                        nick.c_str(), slots[0].c_str(), slots[1].c_str(),
+                        slots[2].c_str(), slots[3].c_str());
+                }
+            }
+        }
         return true;
     }
     default:

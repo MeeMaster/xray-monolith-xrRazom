@@ -166,7 +166,9 @@ public:
     void try_restore_pending_inventory();
     void try_deferred_equip();
     void set_pending_restore(xr_vector<PeerInventoryItem>&& inv, u32 money,
-                             pcstr armor = nullptr, pcstr weapon = nullptr, u8 slot = 0);
+                             pcstr armor = nullptr, pcstr weapon = nullptr, u8 slot = 0,
+                             pcstr helmet = nullptr);
+    void set_pending_quickslots(const xr_string slots[4]);
     void clear_pending_restore();
 
     // Pending join target — survives Lua VM restart (set on SHOW_START/LOAD_LEVEL receive).
@@ -303,8 +305,14 @@ private:
     // Deferred equip — after items arrive via Process_spawn (next frame).
     xr_string m_pending_equip_armor;
     xr_string m_pending_equip_weapon;
+    xr_string m_pending_equip_helmet;
     u8        m_pending_equip_slot{ 0 };
-    int       m_pending_equip_frames{ 0 }; // countdown; 0 = inactive
+    int       m_pending_equip_frames{ 0 };   // countdown; 0 = inactive
+    int       m_pending_holster_frames{ 0 }; // persistent holster window for late Process_spawn arrivals
+
+    // Deferred quickslots — set AFTER actor spawns so CActor::load doesn't overwrite.
+    xr_string m_pending_quickslots[4];
+    bool      m_has_pending_quickslots{ false };
 
     bool                m_is_lan{ false };
     int                 m_max_players{ 4 };

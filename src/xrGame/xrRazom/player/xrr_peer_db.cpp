@@ -75,7 +75,8 @@ void XrrPeerDb::capture_player_state(pcstr nickname, u16 mask,
 }
 
 void XrrPeerDb::capture_player_equipped(pcstr nickname,
-                                        pcstr visual, pcstr armor, pcstr weapon,
+                                        pcstr visual, pcstr armor, pcstr helmet,
+                                        pcstr weapon,
                                         u8 slot, u8 addon, s8 fire_mode, u8 gl_mode,
                                         u32 money)
 {
@@ -84,14 +85,25 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
 
     if (visual && visual[0])  pd->visual         = visual;
     if (armor)                pd->armor_section   = armor;
+    if (helmet)               pd->helmet_section  = helmet;
     if (weapon)               pd->weapon_section  = weapon;
     pd->active_slot = slot;
     pd->addon_state = addon;
     pd->fire_mode   = fire_mode;
     pd->gl_mode     = gl_mode;
     pd->money       = money;
-    Msg("[xrRazom][PeerDb] capture_equipped nick=%s armor=%s weapon=%s slot=%u money=%u",
-        nickname, armor ? armor : "", weapon ? weapon : "", slot, money);
+    Msg("[xrRazom][PeerDb] capture_equipped nick=%s armor=%s helmet=%s weapon=%s slot=%u money=%u",
+        nickname, armor ? armor : "", helmet ? helmet : "", weapon ? weapon : "", slot, money);
+}
+
+// ── Quickslots ───────────────────────────────────────────────────────────────
+
+void XrrPeerDb::capture_quickslots(pcstr nickname, const xr_string slots[4])
+{
+    PeerPlayerData* pd = find(nickname);
+    if (!pd) return;
+    for (int i = 0; i < 4; ++i)
+        pd->quick_slots[i] = slots[i];
 }
 
 // ── Inventory ────────────────────────────────────────────────────────────────
