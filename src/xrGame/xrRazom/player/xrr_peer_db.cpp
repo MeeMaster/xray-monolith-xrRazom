@@ -90,6 +90,8 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
     pd->fire_mode   = fire_mode;
     pd->gl_mode     = gl_mode;
     pd->money       = money;
+    Msg("[xrRazom][PeerDb] capture_equipped nick=%s armor=%s weapon=%s slot=%u money=%u",
+        nickname, armor ? armor : "", weapon ? weapon : "", slot, money);
 }
 
 // ── Inventory ────────────────────────────────────────────────────────────────

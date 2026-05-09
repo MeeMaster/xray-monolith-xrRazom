@@ -552,7 +552,14 @@ BOOL CActor::net_Spawn(CSE_Abstract* DC)
 	if (!inherited::net_Spawn(DC)) return FALSE;
 
 	CSE_ALifeTraderAbstract* pTA = smart_cast<CSE_ALifeTraderAbstract*>(e);
-	set_money(pTA->m_dwMoney, false);
+	// inherited::net_Spawn above nests CScriptBinder::net_Spawn which fires Lua
+	// on_game_load. For new games the callback calls give_money, setting m_money
+	// from the faction profile. Unconditionally writing m_dwMoney here would
+	// overwrite that value with the base "actor" profile's 1 RU.  For save-game
+	// loads, Lua does not touch money, so m_money is still 0 (from reload) and
+	// we must apply the saved m_dwMoney.
+	if (get_money() == 0)
+		set_money(pTA->m_dwMoney, false);
 
 	//.	if(	TRUE == E->s_flags.test(M_SPAWN_OBJECT_LOCAL) && TRUE == E->s_flags.is(M_SPAWN_OBJECT_ASPLAYER))
 	//.		CurrentGameUI()->UIMainIngameWnd->m_artefactPanel->InitIcons(m_ArtefactsOnBelt);

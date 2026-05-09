@@ -192,6 +192,13 @@ bool XrrNetManager::has_peer_data_lua(pcstr nickname) const
 void XrrNetManager::set_game_loaded(bool loaded)
 {
     m_game_loaded = loaded;
+    if (loaded)
+    {
+        CActor* actor = Actor();
+        u32 money = actor ? actor->get_money() : 0;
+        Msg("[xrRazom] set_game_loaded(true): actor money=%u, pending_restore_money=%u, pending_inv=%u",
+            money, m_pending_restore_money, (u32)m_pending_restore_inventory.size());
+    }
     if (!loaded)
     {
         clear_pending_join();
@@ -346,6 +353,10 @@ void XrrNetManager::update(lua_State* L)
         if (!m_pending_restore_inventory.empty() || m_pending_restore_money > 0)
             try_restore_pending_inventory();
 
+        // Deferred equip: items need a frame to arrive via Process_spawn.
+        if (m_pending_equip_frames > 0)
+            try_deferred_equip();
+
         m_rpc.dispatch_pending(L);
         m_mirrors.drain_pending_mirror_spawns();
         m_mirrors.drain_pending_mirror_setups();
@@ -436,16 +447,24 @@ bool XrrNetManager::has_pending_join() const
 
 // ── Pending inventory restore ────────────────────────────────────────────────
 
-void XrrNetManager::set_pending_restore(xr_vector<PeerInventoryItem>&& inv, u32 money)
+void XrrNetManager::set_pending_restore(xr_vector<PeerInventoryItem>&& inv, u32 money,
+                                        pcstr armor, pcstr weapon, u8 slot)
 {
     m_pending_restore_inventory = std::move(inv);
     m_pending_restore_money     = money;
+    m_pending_equip_armor       = armor  ? armor  : "";
+    m_pending_equip_weapon      = weapon ? weapon : "";
+    m_pending_equip_slot        = slot;
 }
 
 void XrrNetManager::clear_pending_restore()
 {
     m_pending_restore_inventory.clear();
     m_pending_restore_money = 0;
+    m_pending_equip_armor.clear();
+    m_pending_equip_weapon.clear();
+    m_pending_equip_slot  = 0;
+    m_pending_equip_frames = 0;
 }
 
 void XrrNetManager::try_restore_pending_inventory()
@@ -499,7 +518,58 @@ void XrrNetManager::try_restore_pending_inventory()
     Msg("[xrRazom] Inventory restore: spawned %u items from %u entries",
         spawned, (u32)m_pending_restore_inventory.size());
 
-    clear_pending_restore();
+    m_pending_restore_inventory.clear();
+    m_pending_restore_money = 0;
+
+    if (!m_pending_equip_armor.empty() || !m_pending_equip_weapon.empty())
+        m_pending_equip_frames = 3;
+}
+
+void XrrNetManager::try_deferred_equip()
+{
+    if (m_pending_equip_frames <= 0) return;
+    if (--m_pending_equip_frames > 0) return;
+
+    CActor* actor = Actor();
+    if (!actor || !actor->g_Alive()) return;
+
+    CInventory& inv = actor->inventory();
+    u32 equipped = 0;
+
+    if (!m_pending_equip_armor.empty())
+    {
+        for (PIItem pi : inv.m_all)
+        {
+            if (!pi) continue;
+            if (m_pending_equip_armor == pi->object().cNameSect().c_str())
+            {
+                if (inv.Slot(OUTFIT_SLOT, pi, true))
+                    ++equipped;
+                break;
+            }
+        }
+    }
+
+    if (!m_pending_equip_weapon.empty() && m_pending_equip_slot != NO_ACTIVE_SLOT)
+    {
+        for (PIItem pi : inv.m_all)
+        {
+            if (!pi) continue;
+            if (m_pending_equip_weapon == pi->object().cNameSect().c_str())
+            {
+                if (inv.Slot(m_pending_equip_slot, pi, false))
+                    ++equipped;
+                break;
+            }
+        }
+    }
+
+    Msg("[xrRazom] Deferred equip: %u items equipped (armor=%s weapon=%s slot=%u)",
+        equipped, m_pending_equip_armor.c_str(), m_pending_equip_weapon.c_str(), m_pending_equip_slot);
+
+    m_pending_equip_armor.clear();
+    m_pending_equip_weapon.clear();
+    m_pending_equip_slot = 0;
 }
 
 // ── Player dummy NPC management ───────────────────────────────────────────────

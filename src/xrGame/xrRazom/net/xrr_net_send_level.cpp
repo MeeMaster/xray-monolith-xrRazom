@@ -44,6 +44,10 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
             w.w_u8(item.slot);
         }
         inv_count = static_cast<u32>(pd->inventory.size());
+
+        w.w_str(pd->armor_section.c_str());
+        w.w_str(pd->weapon_section.c_str());
+        w.w_u8(pd->active_slot);
     }
 
     send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, w.buf);

@@ -164,7 +164,9 @@ public:
     // the actor's first update tick runs.
     void on_local_actor_net_spawned();
     void try_restore_pending_inventory();
-    void set_pending_restore(xr_vector<PeerInventoryItem>&& inv, u32 money);
+    void try_deferred_equip();
+    void set_pending_restore(xr_vector<PeerInventoryItem>&& inv, u32 money,
+                             pcstr armor = nullptr, pcstr weapon = nullptr, u8 slot = 0);
     void clear_pending_restore();
 
     // Pending join target — survives Lua VM restart (set on SHOW_START/LOAD_LEVEL receive).
@@ -297,6 +299,12 @@ private:
     // Consumed by try_restore_pending_inventory() on first update after game_loaded.
     xr_vector<PeerInventoryItem> m_pending_restore_inventory;
     u32                          m_pending_restore_money{ 0 };
+
+    // Deferred equip — after items arrive via Process_spawn (next frame).
+    xr_string m_pending_equip_armor;
+    xr_string m_pending_equip_weapon;
+    u8        m_pending_equip_slot{ 0 };
+    int       m_pending_equip_frames{ 0 }; // countdown; 0 = inactive
 
     bool                m_is_lan{ false };
     int                 m_max_players{ 4 };

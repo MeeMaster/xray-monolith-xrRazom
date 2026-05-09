@@ -171,10 +171,20 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 it.slot         = rd.r_u8();
                 inv.push_back(std::move(it));
             }
+            xr_string armor_sec, weapon_sec;
+            u8 equip_slot = 0;
+            if (rd.good())
+            {
+                XrrStrView a = rd.r_str(); armor_sec.assign(a.ptr, a.len);
+                XrrStrView w = rd.r_str(); weapon_sec.assign(w.ptr, w.len);
+                equip_slot = rd.r_u8();
+            }
+
             if (!inv.empty())
-                Msg("[xrRazom] LOAD_LEVEL carries inventory: %u items, %u money",
-                    item_count, money);
-            mgr->set_pending_restore(std::move(inv), money);
+                Msg("[xrRazom] LOAD_LEVEL carries inventory: %u items, %u money, armor=%s weapon=%s slot=%u",
+                    item_count, money, armor_sec.c_str(), weapon_sec.c_str(), equip_slot);
+            mgr->set_pending_restore(std::move(inv), money,
+                                     armor_sec.c_str(), weapon_sec.c_str(), equip_slot);
         }
     }
     XrrPdaSync::invalidate_stale_stash_anchors();

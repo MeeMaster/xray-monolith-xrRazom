@@ -81,6 +81,10 @@ static void lua_send_load_level(XrrNetManager* m, double netid, pcstr level,
     u64 id = static_cast<u64>(netid);
     xr_string nick = m->get_player_manager()->peer_nickname(id);
     const PeerPlayerData* pd = nick.empty() ? nullptr : m->peer_db().find(nick.c_str());
+    Msg("[xrRazom] lua_send_load_level: nick=%s pd=%s inv=%u money=%u armor=%s weapon=%s",
+        nick.c_str(), pd ? "yes" : "no",
+        pd ? (u32)pd->inventory.size() : 0, pd ? pd->money : 0,
+        pd ? pd->armor_section.c_str() : "", pd ? pd->weapon_section.c_str() : "");
     m->send_load_level(id, level, lvid, gvid, x, y, z, faction, pd);
 }
 

@@ -47,8 +47,9 @@ struct XrrPlayerSyncState
     // false init: first tick sets it true without firing PLAYER_DIED spuriously.
     bool      last_alive { false };
 
-    // Inventory snapshot send state (peer side)
-    u32  inv_send_accum_ms{ 0 };
+    // Inventory snapshot send state (peer side).
+    // Starts at heartbeat threshold so the first tick fires immediately.
+    u32  inv_send_accum_ms{ 30000 };
     bool inv_force_send{ false };
 
     // Shot-delta tracking: ammo-elapsed snapshot from the previous tick.

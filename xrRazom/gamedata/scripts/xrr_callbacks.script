@@ -12,6 +12,17 @@
 local function on_game_load()
     if not db.actor then return end
     GlobalLastPosition = db.actor:position()
+    local comm = character_community(db.actor)
+    local money = db.actor:money()
+    log("[xrRazom] on_game_load(xrr): community=" .. tostring(comm)
+        .. " money=" .. tostring(money))
+    local cfg = axr_main and axr_main.config
+    if cfg then
+        local f = cfg:r_value("character_creation","new_game_faction",3)
+        local m = cfg:r_value("character_creation","new_game_money",3)
+        log("[xrRazom] on_game_load(xrr): config faction=" .. tostring(f)
+            .. " money=" .. tostring(m))
+    end
 end
 
 local function actor_on_first_update()
@@ -160,6 +171,16 @@ local function xrr_patched_actor_update(self, delta)
 end
 
 function on_game_start()
+    local cfg = axr_main and axr_main.config
+    if cfg then
+        local f = cfg:r_value("character_creation","new_game_faction",3)
+        local m = cfg:r_value("character_creation","new_game_money",3)
+        log("[xrRazom] on_game_start: config new_game_faction="
+            .. tostring(f) .. " new_game_money=" .. tostring(m))
+    else
+        log("[xrRazom] on_game_start: axr_main.config is nil!")
+    end
+
     -- [HOOK 1] Common patches — vanilla-script tweaks shared by host and client.
     xrr_patch_common.apply()
 
