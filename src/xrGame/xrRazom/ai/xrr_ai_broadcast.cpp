@@ -40,7 +40,7 @@ static const bool XRR_TRACE_MONSTER_LOCO = false;
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-static const u32  HEARTBEAT_TICKS = 60;   // force full re-send every ~2 s at 30 Hz
+static const u32  HEARTBEAT_TICKS = 150;  // force full re-send every ~2 s at 75 fps host
 static const float POS_THRESH     = 0.05f; // 5 cm
 static const float YAW_THRESH     = 0.035f; // ~2 deg in radians
 static const float HEALTH_THRESH  = 1.0f;
@@ -456,7 +456,7 @@ static u16 compute_delta_mask(const AiEntityState& cur, const AiSentState& prev,
 {
     u16 mask = 0;
 
-    if (is_new || cur.pos.distance_to(prev.pos) > POS_THRESH)
+    if (is_new || cur.vtier > 0 || cur.pos.distance_to(prev.pos) > POS_THRESH)
         mask |= AI_POS;
 
     // Pair AI_YAW/AI_AIM with AI_POS
@@ -636,9 +636,9 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
 u32 XrrAiBroadcast::target_period_ms(u32 npc_count, u32 peer_count) const
 {
     u32 load = npc_count * peer_count;
-    if (load > 600) return 66;  // ~15 Hz
-    if (load > 300) return 50;  // ~20 Hz
-    return 33;                   // ~30 Hz
+    if (load > 600) return 66;  // ~15 Hz — extreme load
+    if (load > 300) return 33;  // ~30 Hz — heavy load
+    return 0;                    // every host frame — NEAR band at host FPS
 }
 
 // ── Main tick ─────────────────────────────────────────────────────────────────

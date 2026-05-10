@@ -521,7 +521,7 @@ void CCustomMonster::UpdateCL()
 						// Local non-mirror: preserve live position so NET doesn't override AI path.
 						NET_Last.p_pos = l_tOldPosition;
 					}
-					else
+					else if (!xrr_is_mirror_npc(ID()))
 					{
 						if (!bfScriptAnimation())
 							SelectAnimation(XFORM().k, movement().detail().direction(), movement().speed());
