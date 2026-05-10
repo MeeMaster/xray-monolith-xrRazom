@@ -184,7 +184,7 @@ static void xrr_override_actor_level()
 	actor->m_tGraphID = new_gvid;
 	actor->m_tNodeID  = lvid;
 	actor->o_Position.set(x, y, z);
-	graph.reinitialize_level();
+	graph.reinitialize_level(ai().alife().objects());
 	graph.add(actor, new_gvid);
 
 	Msg("[xrRazom] Actor start level overridden: gvid=%u lvid=%u pos=(%.1f,%.1f,%.1f)",

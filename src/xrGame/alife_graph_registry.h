@@ -12,6 +12,7 @@
 #include "alife_level_registry.h"
 
 class CSE_ALifeCreatureActor;
+class CALifeObjectRegistry;
 
 class CALifeGraphRegistry
 {
@@ -79,6 +80,7 @@ public:
 	IC CSE_ALifeCreatureActor* actor() const;
 	IC const GRAPH_REGISTRY& objects() const;
 	void reinitialize_level();
+	void reinitialize_level(const CALifeObjectRegistry& registry);
 	template <typename F>
 	IC void iterate_objects(GameGraph::_GRAPH_ID game_vertex_id, const F& f);
 };
