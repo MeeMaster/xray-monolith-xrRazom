@@ -88,16 +88,28 @@ void XrrNetManager::relay_npc_hit_to_peer(u32 attacker_host_id, u32 proxy_host_i
 
 // ── Outbound: game events ─────────────────────────────────────────────────────
 
-void XrrNetManager::rpc_animation(pcstr anim, pcstr section,
-                                  bool exec_on_self, float duration, pcstr sound)
+void XrrNetManager::send_peer_anim(pcstr motion, u8 flags, float duration, pcstr sound)
 {
     XrrWriter w;
-    w.w_str(anim);
-    w.w_str(section);
-    w.w_bool(exec_on_self);
+    w.w_u64(get_my_snetid());
+    w.w_str(motion);
+    w.w_u8(flags);
     w.w_f32(duration);
     w.w_str(sound ? sound : "");
-    send_rpc_all(XrrMsgType::ANIMATION, w.buf);
+    if (m_is_host)
+        send_rpc_all(XrrMsgType::PEER_ANIM, w.buf);
+    else
+        send_to_host_reliable(XrrMsgType::PEER_ANIM, w.buf);
+}
+
+void XrrNetManager::rpc_peer_anim(pcstr motion, float duration, pcstr sound)
+{
+    send_peer_anim(motion, 0x01u | 0x02u, duration, sound);
+}
+
+void XrrNetManager::rpc_peer_anim_loop(pcstr motion, float duration, pcstr sound)
+{
+    send_peer_anim(motion, 0x01u | 0x02u | 0x04u, duration, sound);
 }
 
 void XrrNetManager::rpc_interact(u16 obj_id, u8 type, bool state)

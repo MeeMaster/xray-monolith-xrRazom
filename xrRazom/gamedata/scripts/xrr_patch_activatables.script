@@ -104,8 +104,7 @@ function apply()
         local period = snd:length()
         snd:play_no_feedback(db.actor, 0, 0, db.actor:position(), 1.0, 1.0)
         actor_effects.play_continuous_effect(period)
-        -- TODO: proxy animation for guitar (need real motion alias + OnPlayerAnimation handler)
-        GameManager:OnProxyAnimation("TODO", obj:section(), true, period / 1000, "music\\guitar_" .. n)
+        GameManager:OnPeerAnimLoop("guitar_0", period / 1000, "music\\guitar_" .. n)
     end
 
     itms_manager.use_harmonica = function(obj)
@@ -115,8 +114,7 @@ function apply()
         local period = snd:length()
         snd:play_no_feedback(db.actor, 0, 0, db.actor:position(), 1.0, 1.0)
         actor_effects.play_continuous_effect(period)
-        -- TODO: proxy animation for harmonica (need real motion alias + OnPlayerAnimation handler)
-        GameManager:OnProxyAnimation("TODO", obj:section(), true, period / 1000, "music\\harmonica_" .. n)
+        GameManager:OnPeerAnimLoop("harmonica_0", period / 1000, "music\\harmonica_" .. n)
     end
 
     -- ---- BUTTON ----
@@ -127,8 +125,7 @@ function apply()
     end
     function ph_button.ph_button:use_callback()
         if not self.object then return end
-        -- TODO: proxy animation for button press (need real motion alias + OnPlayerAnimation handler)
-        GameManager:OnProxyAnimation("TODO", "", true, 1.7)
+        GameManager:OnPeerAnim("knopka_0", 1.7, "")
         GameManager:OnInteract(self.object:id(), 2, true)
         self:try_switch()
     end

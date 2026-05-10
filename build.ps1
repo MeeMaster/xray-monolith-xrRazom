@@ -208,4 +208,19 @@ function Deploy-Gamedata-To([string]$gameData, [string]$scriptsDir) {
 Deploy-Gamedata-To $GameData $GameScripts
 Deploy-Gamedata-To $PeerData $PeerScripts
 
+# ── Deploy OMF animations ────────────────────────────────────────────────────
+
+$OmfSrc = Join-Path $Root "xrRazom\gamedata\meshes\actors\modded_stalker_animations"
+if (Test-Path $OmfSrc) {
+    foreach ($gd in @($GameData, $PeerData)) {
+        $OmfDst = Join-Path $gd "meshes\actors\modded_stalker_animations"
+        if (-not (Test-Path $OmfDst)) {
+            New-Item -Path $OmfDst -ItemType Directory -Force | Out-Null
+        }
+        Copy-Item (Join-Path $OmfSrc "*") $OmfDst -Force
+        $label = Split-Path $gd -Parent | Split-Path -Leaf
+        Write-Host "  [$label] OMF animations deployed." -ForegroundColor Gray
+    }
+}
+
 Write-Host "`nDone." -ForegroundColor Green

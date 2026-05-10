@@ -19,7 +19,7 @@ enum class XrrMsgType : u8
     INTERACT           = 0x01,
     ENTITY_SPAWNED     = 0x02,
     SOUND              = 0x04,
-    ANIMATION          = 0x05,
+    PEER_ANIM          = 0x05,
     EMISSION           = 0x06,
     DROP_ITEM          = 0x07,
     QUEST_SPAWN        = 0x09,

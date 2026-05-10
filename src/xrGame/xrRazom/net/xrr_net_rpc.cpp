@@ -50,7 +50,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::INTERACT:              return "INTERACT";
     case XrrMsgType::ENTITY_SPAWNED:        return "ENTITY_SPAWNED";
     case XrrMsgType::SOUND:                 return "SOUND";
-    case XrrMsgType::ANIMATION:             return "ANIMATION";
+    case XrrMsgType::PEER_ANIM:             return "PEER_ANIM";
     case XrrMsgType::EMISSION:              return "EMISSION";
     case XrrMsgType::DROP_ITEM:             return "DROP_ITEM";
     case XrrMsgType::QUEST_SPAWN:           return "QUEST_SPAWN";
@@ -405,22 +405,6 @@ static void handle_sound(lua_State* L, XrrReader& rd)
     lua_pushnumber(L, z); lua_setfield(L, -2, "z");
     lua_pushnumber(L, se_id);
     xrr_lua_call_safe(L, "OnPlaySound", 3);
-}
-
-static void handle_animation(lua_State* L, XrrReader& rd)
-{
-    XrrStrView anim      = rd.r_str();
-    XrrStrView section   = rd.r_str();
-    bool       exec_self = rd.r_bool();
-    float      duration  = rd.r_f32();
-    XrrStrView sound     = rd.r_str();
-
-    lua_pushlstring(L, anim.ptr, anim.len);
-    lua_pushlstring(L, section.ptr, section.len);
-    lua_pushboolean(L, exec_self);
-    lua_pushnumber(L, duration);
-    lua_pushlstring(L, sound.ptr, sound.len);
-    xrr_lua_call_safe(L, "OnPlayerAnimation", 5);
 }
 
 static void handle_emission(lua_State* L, XrrReader& rd)
@@ -1100,7 +1084,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::TASK_UPDATE:    handle_task_update(L, rd); break;
     case XrrMsgType::FORCED_TASK:    handle_forced_task(L, rd); break;
     case XrrMsgType::SOUND:          handle_sound(L, rd); break;
-    case XrrMsgType::ANIMATION:      handle_animation(L, rd); break;
+    // PEER_ANIM (0x05) dispatched via xrr_dispatch_player_sync_msg
     case XrrMsgType::EMISSION:       handle_emission(L, rd); break;
     case XrrMsgType::DROP_ITEM:      handle_drop_item(L, rd); break;
     case XrrMsgType::CHAT:           handle_chat(L, rd); break;

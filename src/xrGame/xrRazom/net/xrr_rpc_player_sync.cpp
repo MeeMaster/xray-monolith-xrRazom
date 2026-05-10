@@ -527,6 +527,76 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         }
         return true;
     }
+    case XrrMsgType::PEER_ANIM:
+    {
+        u64        sender_netid = rd.r_u64();
+        XrrStrView motion      = rd.r_str();
+        u8         flags        = rd.r_u8();
+        float      duration     = rd.r_f32();
+        XrrStrView sound        = rd.r_str();
+
+        auto* mgr = XrrNetManager::get();
+        if (!mgr || !g_pGameLevel) return true;
+
+        u16 client_id;
+        if (mgr->is_host())
+        {
+            u32 host_id = mgr->player_dummy_host_id(sender_netid);
+            if (host_id == 0)
+            {
+                Msg("![xrRazom][player-sync] PEER_ANIM: no dummy for peer=%llu", sender_netid);
+                return true;
+            }
+            client_id = mgr->get_local_id_by_server_id(u16(host_id));
+        }
+        else
+        {
+            client_id = mgr->player_dummy_client_id(sender_netid);
+        }
+
+        if (client_id == u16(-1))
+        {
+            Msg("![xrRazom][player-sync] PEER_ANIM: no mirror client for peer=%llu", sender_netid);
+            return true;
+        }
+
+        CObject* obj = Level().Objects.net_Find(client_id);
+        CProxyStalker* proxy = smart_cast<CProxyStalker*>(obj);
+        if (!proxy || !proxy->g_Alive()) return true;
+
+        char motion_buf[128];
+        size_t motion_len = std::min(static_cast<size_t>(motion.len), size_t(127));
+        std::memcpy(motion_buf, motion.ptr, motion_len);
+        motion_buf[motion_len] = '\0';
+
+        proxy->play_peer_anim(motion_buf, flags, duration);
+
+        if (sound.len > 0)
+        {
+            lua_pushlstring(L, sound.ptr, sound.len);
+            Fvector p = proxy->Position();
+            lua_createtable(L, 0, 3);
+            lua_pushnumber(L, p.x); lua_setfield(L, -2, "x");
+            lua_pushnumber(L, p.y); lua_setfield(L, -2, "y");
+            lua_pushnumber(L, p.z); lua_setfield(L, -2, "z");
+            lua_pushnumber(L, proxy->ID());
+            xrr_lua_call_safe(L, "OnPlaySound", 3);
+        }
+
+        if (mgr->is_host())
+        {
+            for (const auto& peer : mgr->get_player_manager()->peers())
+            {
+                if (peer.conn == sender) continue;
+                SteamNetworkingSockets()->SendMessageToConnection(
+                    peer.conn,
+                    raw.data(), raw.size(),
+                    k_nSteamNetworkingSend_Reliable,
+                    nullptr);
+            }
+        }
+        return true;
+    }
     default:
         return false;
     }
