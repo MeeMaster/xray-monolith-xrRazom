@@ -45,6 +45,7 @@ XrrNetManager* XrrNetManager::s_instance = nullptr;
 
 // Defined in MainMenu.cpp — restores seqFrame/pause if menu was open before first peer.
 extern void xrr_net_unpause_for_multiplayer();
+extern string_path g_last_saved_game;
 
 // Standalone GNS requires one-time init after SteamAPI_Init().
 // Called lazily from start_host/start_host_lan, not at engine startup.
@@ -903,6 +904,9 @@ void XrrNetManager::start_host(u16 virtual_port)
     m_server.open_listen_socket(virtual_port, &XrrNetManager::s_on_connection_changed);
     Msg("[xrRazom] Listen socket opened on virtual port %u", virtual_port);
     XrrPdaSync::on_session_start(true);
+
+    if (m_peer_db.empty() && g_last_saved_game[0])
+        m_peer_db.load(g_last_saved_game);
 }
 
 void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
@@ -926,6 +930,9 @@ void XrrNetManager::start_host_lan(u16 port)
     Msg("[xrRazom] LAN listen socket on port %u: %s (handle=%u)",
         port, ok ? "OK" : "FAILED", m_server.socket());
     XrrPdaSync::on_session_start(true);
+
+    if (m_peer_db.empty() && g_last_saved_game[0])
+        m_peer_db.load(g_last_saved_game);
 }
 
 void XrrNetManager::join_host_lan(pcstr addr_port)

@@ -220,7 +220,8 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
 
             xr_string nick = mgr->get_player_manager()->peer_nickname(sender_netid);
             mgr->peer_db().capture_player_equipped(nick.c_str(),
-                visual.c_str(), armor.c_str(), helmet.c_str(), weapon.c_str(),
+                visual.c_str(), armor.c_str(), helmet.c_str(),
+                detector.c_str(), torch_sec.c_str(), weapon.c_str(),
                 active_slot, addon_state, static_cast<s8>(fire_mode_index),
                 gl_mode, peer_money);
         }

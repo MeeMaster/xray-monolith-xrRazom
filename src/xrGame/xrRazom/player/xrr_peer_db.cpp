@@ -96,7 +96,7 @@ static void patch_inv_place(xr_vector<PeerInventoryItem>& inv,
 
 void XrrPeerDb::capture_player_equipped(pcstr nickname,
                                         pcstr visual, pcstr armor, pcstr helmet,
-                                        pcstr weapon,
+                                        pcstr detector, pcstr torch, pcstr weapon,
                                         u8 slot, u8 addon, s8 fire_mode, u8 gl_mode,
                                         u32 money)
 {
@@ -115,8 +115,16 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
         patch_inv_place(pd->inventory, helmet, 12 /*HELMET_SLOT*/, pd->helmet_section.c_str());
         pd->helmet_section = helmet;
     }
-    // Weapon place is NOT patched here — active_item toggles on holster/draw
-    // without the weapon leaving its slot. The 30s snapshot captures it correctly.
+    if (detector)
+    {
+        patch_inv_place(pd->inventory, detector, 9 /*DETECTOR_SLOT*/, pd->detector_section.c_str());
+        pd->detector_section = detector;
+    }
+    if (torch)
+    {
+        patch_inv_place(pd->inventory, torch, 10 /*TORCH_SLOT*/, pd->torch_section.c_str());
+        pd->torch_section = torch;
+    }
     if (weapon)               pd->weapon_section  = weapon;
 
     pd->active_slot = slot;
@@ -198,4 +206,195 @@ void XrrPeerDb::on_trader_sell(pcstr nickname, pcstr section)
 void XrrPeerDb::clear()
 {
     m_db.clear();
+}
+
+// ── Persistence (Phase 2) ────────────────────────────────────────────────────
+
+static const u32 XRR_PEERS_MAGIC   = 0x52525058;
+static const u32 XRR_PEERS_VERSION = 1;
+static const char XRR_PEERS_EXT[]  = ".xrr_peers";
+
+bool XrrPeerDb::has_any_character() const
+{
+    for (const auto& kv : m_db)
+        if (kv.second.has_character) return true;
+    return false;
+}
+
+void XrrPeerDb::save(pcstr save_name) const
+{
+    if (!save_name || !save_name[0]) return;
+    if (!has_any_character()) return;
+
+    string_path sidecar;
+    strconcat(sizeof(sidecar), sidecar, save_name, XRR_PEERS_EXT);
+
+    string_path full_path;
+    FS.update_path(full_path, "$game_saves$", sidecar);
+
+    IWriter* w = FS.w_open(full_path);
+    if (!w)
+    {
+        Msg("! [xrRazom][PeerDb] Failed to open '%s' for writing", full_path);
+        return;
+    }
+
+    u32 count = 0;
+    for (const auto& kv : m_db)
+        if (kv.second.has_character) ++count;
+
+    w->w_u32(XRR_PEERS_MAGIC);
+    w->w_u32(XRR_PEERS_VERSION);
+    w->w_u32(count);
+
+    for (const auto& kv : m_db)
+    {
+        const PeerPlayerData& pd = kv.second;
+        if (!pd.has_character) continue;
+
+        w->w_stringZ(pd.nickname.c_str());
+        w->w_u64(pd.netid);
+        w->w_stringZ(pd.faction.c_str());
+        w->w_stringZ(pd.visual.c_str());
+        w->w_stringZ(pd.armor_section.c_str());
+        w->w_stringZ(pd.helmet_section.c_str());
+        w->w_stringZ(pd.detector_section.c_str());
+        w->w_stringZ(pd.torch_section.c_str());
+        w->w_stringZ(pd.weapon_section.c_str());
+        w->w_u8(pd.active_slot);
+        w->w_u8(pd.addon_state);
+        w->w_s8(pd.fire_mode);
+        w->w_u8(pd.gl_mode);
+        w->w_stringZ(pd.last_level.c_str());
+        w->w_fvector3(pd.last_pos);
+        w->w_float(pd.last_yaw);
+        w->w_float(pd.last_aim_yaw);
+        w->w_float(pd.health);
+        w->w_float(pd.radiation);
+        w->w_u32(pd.money);
+        for (int i = 0; i < 4; ++i)
+            w->w_stringZ(pd.quick_slots[i].c_str());
+        w->w_u8(1);
+
+        w->w_u16(static_cast<u16>(pd.inventory.size()));
+        for (const auto& item : pd.inventory)
+        {
+            w->w_stringZ(item.section.c_str());
+            w->w_u16(item.count);
+            w->w_float(item.condition);
+            w->w_u16(item.ammo_elapsed);
+            w->w_u8(item.addon_state);
+            w->w_u8(item.slot);
+            w->w_u8(item.place);
+        }
+    }
+
+    FS.w_close(w);
+    Msg("[xrRazom][PeerDb] Saved %u peers to '%s'", count, full_path);
+}
+
+void XrrPeerDb::load(pcstr save_name)
+{
+    if (!save_name || !save_name[0]) return;
+
+    string_path sidecar;
+    strconcat(sizeof(sidecar), sidecar, save_name, XRR_PEERS_EXT);
+
+    string_path full_path;
+    FS.update_path(full_path, "$game_saves$", sidecar);
+
+    if (!FS.exist(full_path))
+        return;
+
+    IReader* r = FS.r_open(full_path);
+    if (!r) return;
+
+    if (r->elapsed() < 12)
+    {
+        Msg("! [xrRazom][PeerDb] '%s' too small (%d bytes), skipping", full_path, r->length());
+        FS.r_close(r);
+        return;
+    }
+
+    u32 magic = r->r_u32();
+    if (magic != XRR_PEERS_MAGIC)
+    {
+        Msg("! [xrRazom][PeerDb] '%s' bad magic 0x%08X, skipping", full_path, magic);
+        FS.r_close(r);
+        return;
+    }
+
+    u32 version = r->r_u32();
+    if (version != XRR_PEERS_VERSION)
+    {
+        Msg("! [xrRazom][PeerDb] '%s' version %u != %u, skipping", full_path, version, XRR_PEERS_VERSION);
+        FS.r_close(r);
+        return;
+    }
+
+    u32 count = r->r_u32();
+    if (count > 256)
+    {
+        Msg("! [xrRazom][PeerDb] '%s' peer_count=%u exceeds limit, skipping", full_path, count);
+        FS.r_close(r);
+        return;
+    }
+
+    for (u32 i = 0; i < count; ++i)
+    {
+        if (r->eof())
+        {
+            Msg("! [xrRazom][PeerDb] '%s' truncated at peer %u/%u", full_path, i, count);
+            break;
+        }
+
+        PeerPlayerData pd;
+
+        r->r_stringZ(pd.nickname);
+        pd.netid = r->r_u64();
+        r->r_stringZ(pd.faction);
+        r->r_stringZ(pd.visual);
+        r->r_stringZ(pd.armor_section);
+        r->r_stringZ(pd.helmet_section);
+        r->r_stringZ(pd.detector_section);
+        r->r_stringZ(pd.torch_section);
+        r->r_stringZ(pd.weapon_section);
+        pd.active_slot = r->r_u8();
+        pd.addon_state = r->r_u8();
+        pd.fire_mode   = r->r_s8();
+        pd.gl_mode     = r->r_u8();
+        r->r_stringZ(pd.last_level);
+        r->r_fvector3(pd.last_pos);
+        pd.last_yaw     = r->r_float();
+        pd.last_aim_yaw = r->r_float();
+        pd.health       = r->r_float();
+        pd.radiation    = r->r_float();
+        pd.money        = r->r_u32();
+        for (int q = 0; q < 4; ++q)
+            r->r_stringZ(pd.quick_slots[q]);
+        pd.has_character = r->r_u8() != 0;
+        pd.connected     = false;
+        pd.proxy_host_id = 0;
+
+        u16 inv_count = r->r_u16();
+        pd.inventory.reserve(inv_count);
+        for (u16 j = 0; j < inv_count; ++j)
+        {
+            PeerInventoryItem item;
+            r->r_stringZ(item.section);
+            item.count        = r->r_u16();
+            item.condition    = r->r_float();
+            item.ammo_elapsed = r->r_u16();
+            item.addon_state  = r->r_u8();
+            item.slot         = r->r_u8();
+            item.place        = r->r_u8();
+            pd.inventory.push_back(std::move(item));
+        }
+
+        xr_string key = to_lower(pd.nickname);
+        m_db[key] = std::move(pd);
+    }
+
+    FS.r_close(r);
+    Msg("[xrRazom][PeerDb] Loaded %u peers from '%s'", static_cast<u32>(m_db.size()), full_path);
 }

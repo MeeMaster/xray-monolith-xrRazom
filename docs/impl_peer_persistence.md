@@ -1,6 +1,6 @@
 # Peer Persistence & Level Transition — Implementation Brief
 
-## Status: Phase 1 Groups A–C implemented (2026-05-09)
+## Status: Phase 1 Groups A–C implemented (2026-05-09), Phase 2 save-file sidecar implemented (2026-05-11)
 
 ## Goal
 
@@ -359,78 +359,85 @@ The capture + send must happen **before** the level-change queue is processed. S
 
 ---
 
-## Phase 2: Save-File Integration (future design sketch)
+## Phase 2: Save-File Integration (implemented 2026-05-11)
 
-### 2.1 Sidecar File Approach
+### 2.1 Sidecar File
 
-Anomaly saves live in `$app_data_root$/savedgames/`. Each save is:
+Anomaly saves live in `$app_data_root$/savedgames/`. Each save produces:
 - `savename.scop` — binary alife + engine state
 - `savename.scoc` — script custom data (actor pstor, etc.)
 
 We add a third file:
-- `savename.xrr_peers` — peer player data (JSON or binary)
+- `savename.xrr_peers` — binary peer player data
 
-**Why sidecar, not embedded:** Touching `.scop`/`.scoc` format risks breaking vanilla save compatibility and interactions with other mods. A separate file is safe — if it's missing, peers just have no saved data (graceful degradation to Phase 1 behavior).
+**Why sidecar:** Touching `.scop`/`.scoc` format risks breaking vanilla save compatibility. A separate file is safe — if missing, peers just have no saved data (graceful degradation to Phase 1).
 
 ### 2.2 Save Hook
 
-Hook into `actor_binder:save()` (already overridden in `xrr_binder_player.script:114`):
+Hooked directly in C++ in `alife_storage_manager.cpp` after the main `.scop` write completes:
 
-```lua
-function actor_binder_mp:save(packet)
-    object_binder.save(self, packet)
-    GlobalLastPosition = db.actor:position()
-    -- Phase 2: serialize m_peer_db to sidecar
-    if GameManager:IsHost() then
-        GameManager:SavePeerData()  -- C++ writes .xrr_peers file
-    end
-end
+```cpp
+// alife_storage_manager.cpp:110-111, after FS.w_close(writer):
+if (auto* mgr = XrrNetManager::get())
+    mgr->peer_db().save(save_name);
 ```
+
+**Skip guard:** `XrrPeerDb::save()` returns early if no peer has `has_character == true`. Solo saves never overwrite an existing sidecar from a prior co-op session.
 
 ### 2.3 Load Hook
 
-Hook into `actor_binder:load()` or early in `on_game_start`:
+Hooked in `XrrNetManager::start_host()` and `start_host_lan()`:
 
-```lua
-function actor_binder_mp:load(reader)
-    object_binder.load(self, reader)
-    -- Phase 2: deserialize sidecar into m_peer_db
-end
+```cpp
+if (m_peer_db.empty() && g_last_saved_game[0])
+    m_peer_db.load(g_last_saved_game);
 ```
 
-### 2.4 Data Format
+**Why here, not in `alife_storage_manager::load()`:** `XrrNetManager` is a lazy singleton — it may not exist when the engine loads a save. By hooking in `start_host[_lan]()`, we guarantee the manager exists. The `m_peer_db.empty()` guard prevents overwriting fresh in-memory data from an active session.
 
-JSON for debuggability (peer data is small — typically 1-4 players):
+### 2.4 Binary Format (v1)
 
-```json
-{
-  "version": 1,
-  "peers": {
-    "playerone": {
-      "nickname": "PlayerOne",
-      "faction": "stalker",
-      "visual": "actors\\stalker_hero\\stalker_hero_1",
-      "last_level": "l01_escape",
-      "last_pos": [150.2, 1.5, 200.8],
-      "health": 0.85,
-      "inventory": [
-        {"section": "wpn_ak74", "count": 1, "condition": 0.72, "ammo": 15, "addons": 3},
-        {"section": "ammo_5.45x39_ap", "count": 60}
-      ],
-      "money": 12500
-    }
-  }
-}
+```
+u32   magic    = 0x52525058  ("XPRR")
+u32   version  = 1
+u32   count    = peers with has_character
+
+Per peer:
+  stringZ      nickname
+  u64          netid
+  stringZ      faction, visual, armor_section, helmet_section,
+               detector_section, torch_section, weapon_section
+  u8           active_slot, addon_state
+  s8           fire_mode
+  u8           gl_mode
+  stringZ      last_level
+  fvector3     last_pos
+  float        last_yaw, last_aim_yaw, health, radiation
+  u32          money
+  stringZ[4]   quick_slots
+  u8           has_character
+  u16          inventory_count
+  Per item:  stringZ section, u16 count, float condition,
+             u16 ammo_elapsed, u8 addon_state, u8 slot, u8 place
 ```
 
-### 2.5 Risks & Mitigations
+### 2.5 Files Changed
+
+| File | Change |
+|------|--------|
+| `xrr_peer_db.h` | `save()`, `load()`, `has_any_character()` declarations |
+| `xrr_peer_db.cpp` | Binary serialization via engine `IWriter`/`IReader` |
+| `alife_storage_manager.cpp` | Include + 2-line save hook after `.scop` write |
+| `xrr_net_manager.cpp` | Extern `g_last_saved_game` + load hook in `start_host`/`start_host_lan` |
+
+### 2.6 Risks & Mitigations
 
 | Risk | Mitigation |
 |------|------------|
 | Save made with peers → loaded without mod | `.xrr_peers` file ignored; main save unaffected |
-| Stale peer data (old save, new session) | Version stamp + timestamp; warn host on load if data is old |
-| Item sections changed between mod updates | Validate sections on load; skip unknown items with log warning |
-| Save file grows large (many peers, big inventories) | Cap at MaxPlayers (MCM); inventory snapshot is compact |
+| Corrupt/truncated sidecar | Magic + version + count validation; per-peer `eof()` check; log + skip |
+| Solo save after co-op | `has_any_character()` guard skips write → preserves old sidecar |
+| Orphaned sidecar on save delete | Harmless (~1-10 KB); no cleanup hook for v1 |
 
 ---
 

@@ -25,7 +25,7 @@ public:
 
     void capture_player_equipped(pcstr nickname,
                                  pcstr visual, pcstr armor, pcstr helmet,
-                                 pcstr weapon,
+                                 pcstr detector, pcstr torch, pcstr weapon,
                                  u8 slot, u8 addon, s8 fire_mode, u8 gl_mode,
                                  u32 money);
 
@@ -54,8 +54,13 @@ public:
     Map::const_iterator end()   const { return m_db.end(); }
     bool                empty() const { return m_db.empty(); }
 
+    // ── Persistence (Phase 2) ──────────────────────────────────────────────
+    void save(pcstr save_name) const;
+    void load(pcstr save_name);
+
     static xr_string to_lower(const xr_string& s);
 
 private:
+    bool has_any_character() const;
     Map m_db;
 };
