@@ -150,6 +150,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     if (auto* mgr = XrrNetManager::get())
     {
         mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
+        mgr->set_host_directed_level_change(true);
 
         // Collect mirror + proxy client IDs for deferred alife release AFTER
         // level unload. Releasing online CObjects mid-frame causes a hard crash.
@@ -537,6 +538,18 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     case XrrMsgType::JOIN_PHYS_OBJECTS:
         xrr_handle_join_phys_objects(rd);
+        return true;
+
+    case XrrMsgType::PEER_LEVEL_REQUEST:
+        {
+            u16     gvid = rd.r_u16();
+            u32     lvid = rd.r_u32();
+            Fvector pos, angles;
+            pos.x    = rd.r_f32(); pos.y    = rd.r_f32(); pos.z    = rd.r_f32();
+            angles.x = rd.r_f32(); angles.y = rd.r_f32(); angles.z = rd.r_f32();
+            if (auto* mgr = XrrNetManager::get())
+                mgr->handle_peer_level_request(gvid, lvid, pos, angles);
+        }
         return true;
 
     default:

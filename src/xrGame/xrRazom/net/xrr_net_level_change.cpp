@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_net_manager.h"
+#include "../core/xrr_buf.h"
 #include "../player/xrr_player_sync.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_npc_lock.h"
@@ -104,4 +105,51 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     xrr_player_sync_reset();
 
     Msg("[xrRazom] Host level change: broadcast done, state reset for %s.", level_name);
+}
+
+// ── Peer-initiated level transition ─────────────────────────────────────────
+// Peer → host: forward level-changer target to the host so it can initiate
+// a group transition via the normal on_host_level_change path.
+
+void XrrNetManager::send_peer_level_request(u16 gvid, u32 lvid,
+                                             const Fvector& pos, const Fvector& angles)
+{
+    XrrWriter w;
+    w.w_u16(gvid);
+    w.w_u32(lvid);
+    w.w_f32(pos.x);
+    w.w_f32(pos.y);
+    w.w_f32(pos.z);
+    w.w_f32(angles.x);
+    w.w_f32(angles.y);
+    w.w_f32(angles.z);
+    send_to_host_reliable(XrrMsgType::PEER_LEVEL_REQUEST, w.buf);
+
+    const CGameGraph::CVertex* gv = ai().game_graph().vertex(gvid);
+    LPCSTR level_name = *ai().game_graph().header().level(gv->level_id()).name();
+    Msg("[xrRazom] Sent PEER_LEVEL_REQUEST to host: level=%s gvid=%u lvid=%u",
+        level_name, (u32)gvid, lvid);
+}
+
+// Host-side: inject M_CHANGE_LEVEL into the local engine pipeline so the
+// existing on_host_level_change hook fires naturally.
+
+void XrrNetManager::handle_peer_level_request(u16 gvid, u32 lvid,
+                                               const Fvector& pos, const Fvector& angles)
+{
+    if (!m_is_host) return;
+
+    const CGameGraph::CVertex* gv = ai().game_graph().vertex(gvid);
+    LPCSTR level_name = *ai().game_graph().header().level(gv->level_id()).name();
+    Msg("[xrRazom] Received PEER_LEVEL_REQUEST: level=%s gvid=%u lvid=%u — injecting M_CHANGE_LEVEL.",
+        level_name, (u32)gvid, lvid);
+
+    GameGraph::_GRAPH_ID gid = static_cast<GameGraph::_GRAPH_ID>(gvid);
+    NET_Packet p;
+    p.w_begin(M_CHANGE_LEVEL);
+    p.w(&gid, sizeof(gid));
+    p.w(&lvid, sizeof(lvid));
+    p.w_vec3(pos);
+    p.w_vec3(angles);
+    Level().Send(p, net_flags(TRUE));
 }

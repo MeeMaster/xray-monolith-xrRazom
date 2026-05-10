@@ -125,6 +125,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::REQUEST_INVENTORY:     return "REQ_INV";
     case XrrMsgType::INVENTORY_RESTORE:     return "INV_RESTOR";
     case XrrMsgType::PLAYER_QUICKSLOTS:     return "PL_QSLOTS";
+    case XrrMsgType::PEER_LEVEL_REQUEST:   return "PEER_LVL_R";
     default:                                return "UNKNOWN";
     }
 }

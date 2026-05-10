@@ -236,6 +236,19 @@ public:
     void    on_host_level_change(u16 target_gvid, u32 target_lvid,
                                  const Fvector& target_pos);
 
+    // Peer-side: send PEER_LEVEL_REQUEST to host when the peer enters a level
+    // changer. Suppresses local transition — host will respond with LOAD_LEVEL.
+    void    send_peer_level_request(u16 gvid, u32 lvid,
+                                     const Fvector& pos, const Fvector& angles);
+
+    // Host-side: handle incoming PEER_LEVEL_REQUEST by injecting M_CHANGE_LEVEL
+    // into the local engine pipeline (triggers on_host_level_change naturally).
+    void    handle_peer_level_request(u16 gvid, u32 lvid,
+                                      const Fvector& pos, const Fvector& angles);
+
+    void    set_host_directed_level_change(bool v) { m_host_directed_level_change = v; }
+    bool    host_directed_level_change()     const { return m_host_directed_level_change; }
+
     // Clear per-level sync caches shared between host and peer.
     // Called from on_host_level_change (host) and handle_load_level (peer).
     void    clear_level_sync_state();
@@ -305,6 +318,11 @@ private:
 
     lua_State*          m_L{ nullptr };      // cached from first update() call — used by tick()
     bool                m_is_host{ false };
+
+    // Set when peer receives LOAD_LEVEL from host. Cleared in change_level()
+    // after the intercept is skipped. Prevents the peer from re-intercepting
+    // the host-directed transition as a new level-changer request.
+    bool                m_host_directed_level_change{ false };
 
     // Pending join target — persists across Lua VM restarts.
     xr_string           m_pending_join_level;

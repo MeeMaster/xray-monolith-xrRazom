@@ -132,6 +132,9 @@ enum class XrrMsgType : u8
     REQUEST_INVENTORY     = 0x50, // host → peers: request immediate PLAYER_INVENTORY
     INVENTORY_RESTORE     = 0x51, // host → peer: saved inventory for restore on reconnect
     PLAYER_QUICKSLOTS     = 0x52, // peer → host: consumable quickslot assignments (on change)
+
+    // --- peer-initiated level transition ---
+    PEER_LEVEL_REQUEST    = 0x53, // peer → host: peer entered a level changer, request group transition
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.
