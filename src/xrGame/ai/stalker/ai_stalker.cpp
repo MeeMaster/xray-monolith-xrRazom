@@ -1015,7 +1015,7 @@ void CAI_Stalker::UpdateCL()
 		START_PROFILE("stalker/client_update")
 			VERIFY2(PPhysicsShell()||getEnabled(), *cName());
 
-			if (g_Alive() && !xrr_is_mirror_npc(ID()))
+			if (g_Alive() && !xrr_is_mirror_npc(ID()) && !xrr_is_player_dummy(ID()))
 			{
 				if (g_mt_config.test(mtObjectHandler) && CObjectHandler::planner().initialized())
 				{
@@ -1075,7 +1075,7 @@ void CAI_Stalker::UpdateCL()
 			//  - force_sync_anim_state() flushes m_target→m_current for mental/body/move
 			//    so animation().update() sees the current state (mirrors don't run the
 			//    AI path that normally does this flush).
-			if (xrr_is_mirror_npc(ID()) && g_Alive())
+			if ((xrr_is_mirror_npc(ID()) || xrr_is_player_dummy(ID())) && g_Alive())
 			{
 				m_update_rotation_on_frame = true;
 
@@ -1185,7 +1185,7 @@ void CAI_Stalker::UpdateCL()
 			// or stops moving forward; releasing the key drops the controller, body
 			// snaps to NET_Last. Forcing NET_Last every frame keeps mirrors strictly
 			// position-replicated regardless of engine animation state.
-			if (xrr_is_mirror_npc(ID()) && g_Alive())
+			if ((xrr_is_mirror_npc(ID()) || xrr_is_player_dummy(ID())) && g_Alive())
 			{
 				XFORM().translate_over(NET_Last.p_pos);
 				if (character_physics_support() && character_physics_support()->movement()->CharacterExist())
@@ -1194,7 +1194,7 @@ void CAI_Stalker::UpdateCL()
 
 			if (g_Alive())
 			{
-				if (!xrr_is_mirror_npc(ID()))
+				if (!xrr_is_mirror_npc(ID()) && !xrr_is_player_dummy(ID()))
 				{
 					START_PROFILE("stalker/client_update/sight_manager")
 						VERIFY(!m_pPhysicsShell);

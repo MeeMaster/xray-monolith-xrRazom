@@ -191,4 +191,6 @@ private:
     std::mutex                  m_mutex;
     std::queue<XrrRawMessage>   m_queue;
 
+    // Messages deferred from previous frame's budget-limited dispatch.
+    xr_vector<XrrRawMessage>    m_deferred;
 };

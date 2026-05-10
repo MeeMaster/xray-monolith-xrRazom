@@ -411,7 +411,42 @@ void XrrAiBroadcast::reset()
     m_tick  = 0;
     m_accum = 0;
     m_npc_count = 0;
+    m_player_positions.clear();
+    m_cursor = 0;
     s_monster_tier.clear();
+}
+
+void XrrAiBroadcast::collect_player_positions(XrrNetManager* mgr)
+{
+    m_player_positions.clear();
+    CObject* actor = Level().CurrentEntity();
+    if (actor)
+        m_player_positions.push_back(actor->Position());
+    for (u32 hid : mgr->player_dummy_host_ids())
+    {
+        CObject* dummy = Level().Objects.net_Find(static_cast<u16>(hid));
+        if (dummy)
+            m_player_positions.push_back(dummy->Position());
+    }
+}
+
+float XrrAiBroadcast::dist_sq_to_nearest_player(const Fvector& pos) const
+{
+    float best = FLT_MAX;
+    for (const Fvector& pp : m_player_positions)
+    {
+        float d = pp.distance_to_sqr(pos);
+        if (d < best) best = d;
+    }
+    return best;
+}
+
+u32 XrrAiBroadcast::skip_interval_for_dist_sq(float dist_sq)
+{
+    if (dist_sq <= XRR_BAND_NEAR_SQ)  return XRR_SKIP_NEAR;
+    if (dist_sq <= XRR_BAND_MID_SQ)   return XRR_SKIP_MID;
+    if (dist_sq <= XRR_BAND_FAR_SQ)   return XRR_SKIP_FAR;
+    return XRR_SKIP_VERY_FAR;
 }
 
 // ── Delta mask computation ────────────────────────────────────────────────────
@@ -572,19 +607,8 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
         it = m_sent.emplace(host_id, AiSentState{}).first;
     AiSentState& prev = it->second;
 
-    // Weapon section change detection (stalkers only)
-    if (is_stalker)
-    {
-        if (is_new)
-        {
-            prev.last_weapon_section = cur.weapon_section;
-        }
-        else if (xr_strcmp(cur.weapon_section, prev.last_weapon_section.c_str()) != 0)
-        {
-            XrrNetManager::get()->send_npc_weapon_change(host_id, cur.weapon_section, cur.slot);
-            prev.last_weapon_section = cur.weapon_section;
-        }
-    }
+    if (is_stalker && is_new)
+        prev.last_weapon_section = cur.weapon_section;
 
     // Compute delta mask
     u16 mask = compute_delta_mask(cur, prev, is_new, is_stalker);
@@ -627,13 +651,80 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     const u32 peer_count = static_cast<u32>(mgr->get_player_manager()->peers().size());
     if (peer_count == 0) return;
 
-    // Period gate first — uses previous tick's NPC count (one-tick-stale is fine
-    // for degradation thresholds, saves an O(N) counting pass on non-tick frames).
     m_accum += dt_ms;
     const u32 period = target_period_ms(m_npc_count, peer_count);
     if (m_accum < period) return;
     m_accum -= period;
     ++m_tick;
+
+    collect_player_positions(mgr);
+
+    // ── Scan: weapon changes + distance filter → eligible list ───────────
+
+    struct NpcEntry { u32 host_id; CCustomMonster* mon; bool is_stalker; };
+    xr_vector<NpcEntry> eligible;
+    eligible.reserve(64);
+
+    CObjectList& list = Level().Objects;
+    const u32 n = list.o_count();
+    u32 npc_count = 0;
+
+    for (u32 i = 0; i < n; ++i)
+    {
+        CObject* obj = list.o_get_by_iterator(i);
+        if (!obj || !obj->Local()) continue;
+        if (mgr->is_player_dummy_local(static_cast<u16>(obj->ID()))) continue;
+
+        CCustomMonster* mon = nullptr;
+        bool is_stalker = false;
+
+        if (CAI_Stalker* s = smart_cast<CAI_Stalker*>(obj))
+        { mon = s; is_stalker = true; }
+        else if (CBaseMonster* bm = smart_cast<CBaseMonster*>(obj))
+        { mon = bm; }
+
+        if (!mon || !mon->g_Alive() || mon->NET.empty()) continue;
+
+        const u32 host_id = static_cast<u32>(obj->ID());
+        ++npc_count;
+
+        // Weapon change detection — runs every tick regardless of distance band.
+        if (is_stalker)
+        {
+            PIItem aw = static_cast<CAI_Stalker*>(mon)->inventory().ActiveItem();
+            pcstr cur_section = aw ? aw->object().cNameSect().c_str() : "";
+            auto it = m_sent.find(host_id);
+            if (it != m_sent.end()
+                && xr_strcmp(cur_section, it->second.last_weapon_section.c_str()) != 0)
+            {
+                u8 slot = derive_slot_stalker(static_cast<CAI_Stalker*>(mon));
+                mgr->send_npc_weapon_change(host_id, cur_section, slot);
+                it->second.last_weapon_section = cur_section;
+            }
+        }
+
+        // Distance-band skip: check if this NPC is due for update.
+        const float dist_sq = dist_sq_to_nearest_player(mon->Position());
+        const u32 skip = skip_interval_for_dist_sq(dist_sq);
+
+        if (skip > 1)
+        {
+            auto sent_it = m_sent.find(host_id);
+            if (sent_it != m_sent.end()
+                && m_tick - sent_it->second.last_sent_tick < skip)
+                continue;
+        }
+
+        eligible.push_back({ host_id, mon, is_stalker });
+    }
+
+    m_npc_count = npc_count;
+    if (eligible.empty()) return;
+
+    // ── Amortized emit with round-robin cursor ───────────────────────────
+
+    if (m_cursor >= eligible.size())
+        m_cursor = 0;
 
     auto flush_chunk = [&](XrrWriter& w, u16 cnt) {
         if (cnt == 0) return;
@@ -645,35 +736,13 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     w.w_u32(m_tick);
     w.w_u16(0);
     u16 count = 0;
-    u32 npc_count = 0;
+    u32 emitted = 0;
 
-    CObjectList& list = Level().Objects;
-    const u32 n = list.o_count();
-
-    for (u32 i = 0; i < n; ++i)
+    const u32 total = static_cast<u32>(eligible.size());
+    for (u32 idx = 0; idx < total && emitted < XRR_AMORT_CAP; ++idx)
     {
-        CObject* obj = list.o_get_by_iterator(i);
-        if (!obj) continue;
-        if (!obj->Local()) continue;
-
-        CCustomMonster* mon = nullptr;
-        bool is_stalker     = false;
-
-        if (CAI_Stalker* s = smart_cast<CAI_Stalker*>(obj))
-        {
-            mon = s;
-            is_stalker = true;
-        }
-        else if (CBaseMonster* bm = smart_cast<CBaseMonster*>(obj))
-        {
-            mon = bm;
-        }
-
-        if (!mon) continue;
-        if (!mon->g_Alive()) continue;
-        if (mon->NET.empty()) continue;
-
-        ++npc_count;
+        const u32 wrapped = (m_cursor + idx) % total;
+        const NpcEntry& e = eligible[wrapped];
 
         if (w.buf.size() >= XRR_BULK_CHUNK_BYTES && count > 0)
         {
@@ -684,10 +753,11 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             count = 0;
         }
 
-        u16 mask = write_entity(w, static_cast<u32>(obj->ID()), mon, is_stalker);
+        u16 mask = write_entity(w, e.host_id, e.mon, e.is_stalker);
         if (mask != 0) ++count;
+        ++emitted;
     }
 
     flush_chunk(w, count);
-    m_npc_count = npc_count;
+    m_cursor = (m_cursor + emitted) % total;
 }

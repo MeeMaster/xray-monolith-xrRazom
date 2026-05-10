@@ -244,6 +244,9 @@ public:
     // set_game_loaded(true). Must be called BEFORE mirrors().clear().
     void    collect_stale_mirrors();
 
+    // Clear all player dummy tracking maps (peer side, on level transition).
+    void    clear_player_dummy_maps();
+
     // Host → peer: relay a hit on a player-dummy proxy to the owning peer's actor.
     // Takes unpacked hit params so callers don't need to include Hit.h.
     // No-op if proxy_host_id is not a registered dummy.

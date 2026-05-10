@@ -111,18 +111,25 @@ local function on_anomaly_zone_layer(zone_id, layer_num)
     printf("[xrRazom][AnomalySync] PEER zone id=%s NOT FOUND in db.anomaly_by_name", zone_id)
 end
 
+local DYN_CHUNK_SIZE = 20
+
 local function apply_dyn_pending()
     local remaining = {}
     local count = 0
+    local applied = 0
     for _, entry in ipairs(dyn_ano_pending) do
-        local obj = level.object_by_id(entry.id)
-        if obj then
-            obj:enable_anomaly()
-            if entry.enabled == 0 then
-                obj:disable_anomaly()
+        if applied < DYN_CHUNK_SIZE then
+            local obj = level.object_by_id(entry.id)
+            if obj then
+                obj:enable_anomaly()
+                if entry.enabled == 0 then
+                    obj:disable_anomaly()
+                end
+                applied = applied + 1
+            else
+                count = count + 1
+                remaining[count] = entry
             end
-            printf("[xrRazom][AnomalySync] PEER dyn id=%s applied enabled=%s",
-                entry.id, entry.enabled)
         else
             count = count + 1
             remaining[count] = entry
@@ -130,8 +137,7 @@ local function apply_dyn_pending()
     end
     dyn_ano_pending = remaining
     if count > 0 then
-        printf("[xrRazom][AnomalySync] PEER dyn pending: %s still waiting for online", count)
-        return false  -- retry
+        return false  -- retry next tick
     end
     return true  -- done
 end

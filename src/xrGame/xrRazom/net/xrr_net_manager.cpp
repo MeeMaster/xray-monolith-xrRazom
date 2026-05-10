@@ -821,6 +821,15 @@ u32 XrrNetManager::player_dummy_host_id(u64 peer_netid) const
     return (it != m_netid_to_dummy_host_id.end()) ? it->second : 0;
 }
 
+void XrrNetManager::clear_player_dummy_maps()
+{
+    m_player_dummy_host_ids.clear();
+    m_player_dummy_client_ids.clear();
+    m_netid_to_dummy_host_id.clear();
+    m_netid_to_dummy_client_id.clear();
+    m_proxy_spawn_weapons.clear();
+}
+
 void XrrNetManager::send_to_host_unreliable(XrrMsgType type, const xr_vector<u8>& payload)
 {
     if (!m_client.is_connected()) return;
@@ -1001,11 +1010,7 @@ void XrrNetManager::end_session()
     m_peer_db.clear();
 
     // Player dummy tracking — wipe host↔client ID maps.
-    m_player_dummy_host_ids.clear();
-    m_player_dummy_client_ids.clear();
-    m_netid_to_dummy_host_id.clear();
-    m_netid_to_dummy_client_id.clear();
-    m_proxy_spawn_weapons.clear();
+    clear_player_dummy_maps();
     m_stale_proxy_host_ids.clear();
     m_stale_mirror_client_ids.clear();
     m_pending_inventories.clear();

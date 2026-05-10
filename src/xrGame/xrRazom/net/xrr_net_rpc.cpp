@@ -15,6 +15,7 @@
 #include "Level.h"
 #include "InventoryOwner.h"
 #include <steam/isteamnetworkingsockets.h>
+#include <unordered_map>
 
 // Domain handlers (defined in xrr_rpc_join.cpp / xrr_rpc_alife.cpp / xrr_rpc_player_sync.cpp / xrr_rpc_npc_hit.cpp)
 bool xrr_dispatch_join_msg       (lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender);
@@ -25,6 +26,209 @@ void xrr_handle_npc_hit_peer     (lua_State* L, XrrReader& rd);  // peer-side: N
 void xrr_apply_monster_ability_effect(XrrReader& rd);            // peer-side: monster ability effect
 void xrr_receive_game_news       (LPCSTR caption, LPCSTR text, LPCSTR texture_name,
                                   int delay, int show_time, int type);
+
+// ── RPC stats logging ─────────────────────────────────────────────────────────
+// Set to 1 to enable periodic 5-second RPC stats dump to log (debug only).
+#define XRR_RPC_STATS 0
+#if XRR_RPC_STATS
+#define XRR_RPC_STATS_ONLY(x) x
+#else
+#define XRR_RPC_STATS_ONLY(x)
+#endif
+
+#if XRR_RPC_STATS
+
+static const char* xrr_msg_type_name(u8 t)
+{
+    switch (static_cast<XrrMsgType>(t))
+    {
+    case XrrMsgType::HELLO:                 return "HELLO";
+    case XrrMsgType::CHAT:                  return "CHAT";
+    case XrrMsgType::LOAD_LEVEL:            return "LOAD_LEVEL";
+    case XrrMsgType::CLIENT_READY:          return "CLIENT_READY";
+    case XrrMsgType::SHOW_START:            return "SHOW_START";
+    case XrrMsgType::INTERACT:              return "INTERACT";
+    case XrrMsgType::ENTITY_SPAWNED:        return "ENTITY_SPAWNED";
+    case XrrMsgType::SOUND:                 return "SOUND";
+    case XrrMsgType::ANIMATION:             return "ANIMATION";
+    case XrrMsgType::EMISSION:              return "EMISSION";
+    case XrrMsgType::DROP_ITEM:             return "DROP_ITEM";
+    case XrrMsgType::QUEST_SPAWN:           return "QUEST_SPAWN";
+    case XrrMsgType::DESPAWN_REQUEST:       return "DESPAWN_REQ";
+    case XrrMsgType::TIME_SYNC:             return "TIME_SYNC";
+    case XrrMsgType::WEATHER_SYNC:          return "WEATHER_SYNC";
+    case XrrMsgType::TASK_UPDATE:           return "TASK_UPDATE";
+    case XrrMsgType::TASK_SYNC_WITH:        return "TASK_SYNC_W";
+    case XrrMsgType::EMISSION_SYNC_WITH:    return "EMISSION_SW";
+    case XrrMsgType::FORCED_TASK:           return "FORCED_TASK";
+    case XrrMsgType::JOIN_TASK_BULK:        return "JOIN_TASK_B";
+    case XrrMsgType::JOIN_MAP_SPOTS:        return "JOIN_MAP_SP";
+    case XrrMsgType::JOIN_ECONOMY:          return "JOIN_ECON";
+    case XrrMsgType::JOIN_ENTITIES_BULK:    return "JOIN_ENT_B";
+    case XrrMsgType::JOIN_ACTOR_PSTOR:      return "JOIN_PSTOR";
+    case XrrMsgType::JOIN_INFO_PORTIONS:    return "JOIN_INFOP";
+    case XrrMsgType::ALIFE_ONLINE_BULK:     return "AL_ONL_BULK";
+    case XrrMsgType::ALIFE_ENTITY_ONLINE:   return "AL_ENT_ONL";
+    case XrrMsgType::ENTITY_RELEASED:       return "ENT_RELEASE";
+    case XrrMsgType::PEER_NPC_KILLED:       return "PEER_NPC_K";
+    case XrrMsgType::ALIFE_NPC_STATE_BULK:  return "AI_STATE_B";
+    case XrrMsgType::ALIFE_NPC_SCRIPT_ANIM: return "AI_ANIM";
+    case XrrMsgType::ALIFE_NPC_WEAPON_CHANGE: return "AI_WEAP_CH";
+    case XrrMsgType::ALIFE_NPC_INVENTORY:   return "AI_NPC_INV";
+    case XrrMsgType::GRENADE_THROW:         return "GRENADE";
+    case XrrMsgType::NPC_DIED:              return "NPC_DIED";
+    case XrrMsgType::PEER_NPC_HIT:          return "PEER_NPC_H";
+    case XrrMsgType::NPC_HIT_PEER:          return "NPC_HIT_P";
+    case XrrMsgType::PLAYER_STATE:          return "PLAYER_ST";
+    case XrrMsgType::PLAYER_EQUIPPED:       return "PLAYER_EQ";
+    case XrrMsgType::PLAYER_GRENADE_THROW:  return "PLAYER_GR";
+    case XrrMsgType::PLAYER_DIED:           return "PLAYER_DIE";
+    case XrrMsgType::PEER_ACTOR_HIT:        return "PEER_ACT_H";
+    case XrrMsgType::PLAYER_ITEM_DROP:      return "PL_ITEM_DR";
+    case XrrMsgType::PLAYER_ITEM_PICKUP:    return "PL_ITEM_PU";
+    case XrrMsgType::MAP_SPOT_DELTA:        return "MAP_SPOT_D";
+    case XrrMsgType::JOIN_FACTION_SPOTS:    return "JOIN_FAC_S";
+    case XrrMsgType::JOIN_PRE_COMPLETE:     return "JOIN_PRE_C";
+    case XrrMsgType::JOIN_STASH_SPOTS:      return "JOIN_STASH";
+    case XrrMsgType::PEER_STASH_DEPLOY:     return "PEER_STASH";
+    case XrrMsgType::GAME_NEWS:             return "GAME_NEWS";
+    case XrrMsgType::MONSTER_ABILITY_EFFECT:return "MONST_ABIL";
+    case XrrMsgType::JOIN_INTERACTABLES:    return "JOIN_INTER";
+    case XrrMsgType::ANOMALY_ZONES_SYNC:    return "ANOM_ZONES";
+    case XrrMsgType::CONTAINER_REQUEST:     return "CONT_REQ";
+    case XrrMsgType::CONTAINER_CONTENTS:    return "CONT_CONT";
+    case XrrMsgType::CONTAINER_DELTA:       return "CONT_DELTA";
+    case XrrMsgType::WORLD_ITEM_SPAWN:      return "W_ITEM_SPW";
+    case XrrMsgType::WORLD_ITEM_REMOVE:     return "W_ITEM_REM";
+    case XrrMsgType::JOIN_WORLD_ITEMS:      return "JOIN_W_ITM";
+    case XrrMsgType::NPC_LOCK:              return "NPC_LOCK";
+    case XrrMsgType::NPC_LOCK_RESULT:       return "NPC_LOCK_R";
+    case XrrMsgType::NPC_UNLOCK:            return "NPC_UNLCK";
+    case XrrMsgType::TRADER_STOCK:          return "TRAD_STOCK";
+    case XrrMsgType::TRADER_STOCK_RESP:     return "TRAD_ST_R";
+    case XrrMsgType::TRADER_BUY:            return "TRAD_BUY";
+    case XrrMsgType::TRADER_SELL:           return "TRAD_SELL";
+    case XrrMsgType::TRADER_DELTA:          return "TRAD_DELTA";
+    case XrrMsgType::PEER_DESTROYABLE_HIT:  return "DESTR_HIT";
+    case XrrMsgType::DESTROYABLE_DESTROY:   return "DESTR_DEST";
+    case XrrMsgType::EXPLOSIVE_EXPLODE:     return "EXPL_EXPL";
+    case XrrMsgType::JOIN_DESTROYED_OBJECTS: return "JOIN_DESTR";
+    case XrrMsgType::PHYS_STATE_BULK:       return "PHYS_BULK";
+    case XrrMsgType::PHYS_IMPULSE:          return "PHYS_IMP";
+    case XrrMsgType::JOIN_PHYS_OBJECTS:     return "JOIN_PHYS";
+    case XrrMsgType::JOIN_ARTIFACT_PATHS:   return "JOIN_ART_P";
+    case XrrMsgType::ARTIFACT_POS:          return "ART_POS";
+    case XrrMsgType::ARTIFACT_REVEAL:       return "ART_REVEAL";
+    case XrrMsgType::DETECTOR_BEEP:         return "DET_BEEP";
+    case XrrMsgType::SESSION_RESET:         return "SESS_RESET";
+    case XrrMsgType::PLAYER_INVENTORY:      return "PL_INV";
+    case XrrMsgType::REQUEST_INVENTORY:     return "REQ_INV";
+    case XrrMsgType::INVENTORY_RESTORE:     return "INV_RESTOR";
+    case XrrMsgType::PLAYER_QUICKSLOTS:     return "PL_QSLOTS";
+    default:                                return "UNKNOWN";
+    }
+}
+
+struct XrrRpcStats
+{
+    struct Entry { u32 count; u32 bytes; u32 coalesced; u32 deferred; };
+    Entry   by_type[256];
+    u32     total_frames;
+    u32     frames_with_deferrals;
+    u32     last_log_time;
+
+    void reset()
+    {
+        memset(by_type, 0, sizeof(by_type));
+        total_frames = 0;
+        frames_with_deferrals = 0;
+        last_log_time = GetTickCount();
+    }
+
+    void log_and_reset()
+    {
+        string4096 buf;
+        int pos = 0;
+        pos += xr_sprintf(buf + pos, sizeof(buf) - pos,
+                          "[xrRazom][RPC-stats] %u frames (%u deferred) | ",
+                          total_frames, frames_with_deferrals);
+
+        for (int t = 0; t < 256; ++t)
+        {
+            const Entry& e = by_type[t];
+            if (e.count == 0) continue;
+            int wrote = xr_sprintf(buf + pos, sizeof(buf) - pos,
+                                   "%s:%u(%uB", xrr_msg_type_name((u8)t), e.count, e.bytes);
+            pos += wrote;
+            if (e.coalesced > 0)
+            {
+                wrote = xr_sprintf(buf + pos, sizeof(buf) - pos, ",-%u", e.coalesced);
+                pos += wrote;
+            }
+            if (e.deferred > 0)
+            {
+                wrote = xr_sprintf(buf + pos, sizeof(buf) - pos, ",d%u", e.deferred);
+                pos += wrote;
+            }
+            wrote = xr_sprintf(buf + pos, sizeof(buf) - pos, ") ");
+            pos += wrote;
+            if (pos >= (int)sizeof(buf) - 64) break;
+        }
+        Msg("%s", buf);
+        reset();
+    }
+};
+
+static XrrRpcStats s_rpc_stats = {};
+
+struct XrrRpcOutStats
+{
+    struct Entry { u32 count; u32 bytes; };
+    Entry by_type[256];
+    u32   last_log_time;
+
+    void reset()
+    {
+        memset(by_type, 0, sizeof(by_type));
+        last_log_time = GetTickCount();
+    }
+
+    void record(XrrMsgType type, u32 payload_bytes, u32 peer_count)
+    {
+        u8 t = static_cast<u8>(type);
+        by_type[t].count += peer_count;
+        by_type[t].bytes += (1 + payload_bytes) * peer_count;
+    }
+
+    void maybe_log()
+    {
+        if (last_log_time == 0) last_log_time = GetTickCount();
+        if (GetTickCount() - last_log_time < 5000) return;
+
+        string4096 buf;
+        int pos = 0;
+        pos += xr_sprintf(buf + pos, sizeof(buf) - pos, "[xrRazom][RPC-out] ");
+
+        bool any = false;
+        for (int t = 0; t < 256; ++t)
+        {
+            const Entry& e = by_type[t];
+            if (e.count == 0) continue;
+            any = true;
+            int wrote = xr_sprintf(buf + pos, sizeof(buf) - pos,
+                                   "%s:%u(%uB) ", xrr_msg_type_name((u8)t), e.count, e.bytes);
+            pos += wrote;
+            if (pos >= (int)sizeof(buf) - 64) break;
+        }
+        if (any)
+            Msg("%s", buf);
+        reset();
+    }
+};
+
+static XrrRpcOutStats s_rpc_out_stats = {};
+
+#endif // XRR_RPC_STATS
 
 // ── Wire helpers ──────────────────────────────────────────────────────────────
 
@@ -63,10 +267,16 @@ void XrrRpcDispatcher::send_reliable(HSteamNetConnection conn,
                                      const xr_vector<u8>& payload)
 {
     if (conn == k_HSteamNetConnection_Invalid) return;
+#if XRR_RPC_STATS
+    s_rpc_out_stats.record(type, (u32)payload.size(), 1);
+#endif
     auto pkt = make_packet(type, payload);
     SteamNetworkingSockets()->SendMessageToConnection(
         conn, pkt.data(), static_cast<u32>(pkt.size()),
         k_nSteamNetworkingSend_Reliable, nullptr);
+#if XRR_RPC_STATS
+    s_rpc_out_stats.maybe_log();
+#endif
 }
 
 void XrrRpcDispatcher::broadcast_reliable(const xr_vector<HSteamNetConnection>& peers,
@@ -82,6 +292,9 @@ void XrrRpcDispatcher::broadcast_unreliable(const xr_vector<HSteamNetConnection>
                                              const xr_vector<u8>& payload)
 {
     if (peers.empty()) return;
+#if XRR_RPC_STATS
+    s_rpc_out_stats.record(type, (u32)payload.size(), (u32)peers.size());
+#endif
     auto pkt = make_packet(type, payload);
     for (auto conn : peers)
     {
@@ -90,6 +303,9 @@ void XrrRpcDispatcher::broadcast_unreliable(const xr_vector<HSteamNetConnection>
                 conn, pkt.data(), static_cast<u32>(pkt.size()),
                 k_nSteamNetworkingSend_Unreliable, nullptr);
     }
+#if XRR_RPC_STATS
+    s_rpc_out_stats.maybe_log();
+#endif
 }
 
 // ── Message handlers ──────────────────────────────────────────────────────────
@@ -971,6 +1187,10 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
     }
 }
 
+// Budget: max ms spent in dispatch_pending per frame. Prevents the feedback
+// loop where slow processing → lower FPS → more messages pile up → even slower.
+static const u32 DISPATCH_BUDGET_MS = 4;
+
 void XrrRpcDispatcher::dispatch_pending(lua_State* L)
 {
     std::queue<XrrRawMessage> local;
@@ -978,13 +1198,123 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         std::lock_guard<std::mutex> lk(m_mutex);
         std::swap(m_queue, local);
     }
+
+    // Merge deferred messages from previous frame (budget overflow) in front.
+    xr_vector<XrrRawMessage> msgs;
+    msgs.reserve(m_deferred.size() + local.size());
+    for (auto& d : m_deferred)
+        msgs.push_back(std::move(d));
+    m_deferred.clear();
     while (!local.empty())
     {
-        auto& msg = local.front();
-        if (!msg.data.empty())
-            dispatch_one(L, msg.sender, msg.data);
+        msgs.push_back(std::move(local.front()));
         local.pop();
     }
+
+    if (msgs.empty()) return;
+
+#if XRR_RPC_STATS
+    for (const auto& m : msgs)
+        if (!m.data.empty())
+        {
+            s_rpc_stats.by_type[m.data[0]].count++;
+            s_rpc_stats.by_type[m.data[0]].bytes += (u32)m.data.size();
+        }
+#endif
+
+    static const u8 PS_TYPE = static_cast<u8>(XrrMsgType::PLAYER_STATE);
+    static const u8 AI_BULK = static_cast<u8>(XrrMsgType::ALIFE_NPC_STATE_BULK);
+
+    // Pass 1: coalesce PLAYER_STATE — keep only last per sender.
+    std::unordered_map<HSteamNetConnection, size_t> last_ps;
+    for (size_t i = 0; i < msgs.size(); ++i)
+        if (!msgs[i].data.empty() && msgs[i].data[0] == PS_TYPE)
+            last_ps[msgs[i].sender] = i;
+
+    // Pass 2: coalesce AI_BULK — keep only last per sender.
+    std::unordered_map<HSteamNetConnection, size_t> last_ai;
+    for (size_t i = 0; i < msgs.size(); ++i)
+        if (!msgs[i].data.empty() && msgs[i].data[0] == AI_BULK)
+            last_ai[msgs[i].sender] = i;
+
+#if XRR_RPC_STATS
+    for (size_t i = 0; i < msgs.size(); ++i)
+    {
+        if (msgs[i].data.empty()) continue;
+        if (msgs[i].data[0] == PS_TYPE)
+        {
+            auto it = last_ps.find(msgs[i].sender);
+            if (it != last_ps.end() && it->second != i)
+                s_rpc_stats.by_type[PS_TYPE].coalesced++;
+        }
+        else if (msgs[i].data[0] == AI_BULK)
+        {
+            auto it = last_ai.find(msgs[i].sender);
+            if (it != last_ai.end() && it->second != i)
+                s_rpc_stats.by_type[AI_BULK].coalesced++;
+        }
+    }
+#endif
+
+    // Pass 3: dispatch — PLAYER_STATE first (always), then everything else
+    // within a time budget.
+
+    // 3a. PLAYER_STATE — always processed, never deferred.
+    for (size_t i = 0; i < msgs.size(); ++i)
+    {
+        auto& msg = msgs[i];
+        if (msg.data.empty()) continue;
+        if (msg.data[0] != PS_TYPE) continue;
+        auto it = last_ps.find(msg.sender);
+        if (it != last_ps.end() && it->second != i) continue;
+        dispatch_one(L, msg.sender, msg.data);
+        msg.data.clear();
+    }
+
+    // 3b. Everything else — time-budgeted.
+    // NOTE: Device.dwTimeGlobal is updated once per frame — useless for
+    // intra-frame budgeting.  GetTickCount() gives real wall-clock ms.
+    XRR_RPC_STATS_ONLY(bool did_defer = false);
+    const DWORD t0 = GetTickCount();
+    for (size_t i = 0; i < msgs.size(); ++i)
+    {
+        auto& msg = msgs[i];
+        if (msg.data.empty()) continue;
+
+        if (msg.data[0] == AI_BULK)
+        {
+            auto it = last_ai.find(msg.sender);
+            if (it != last_ai.end() && it->second != i)
+                continue;
+        }
+
+        if (GetTickCount() - t0 >= DISPATCH_BUDGET_MS)
+        {
+            for (size_t j = i; j < msgs.size(); ++j)
+            {
+                if (!msgs[j].data.empty())
+                {
+#if XRR_RPC_STATS
+                    s_rpc_stats.by_type[msgs[j].data[0]].deferred++;
+#endif
+                    m_deferred.push_back(std::move(msgs[j]));
+                }
+            }
+            XRR_RPC_STATS_ONLY(did_defer = true);
+            break;
+        }
+
+        dispatch_one(L, msg.sender, msg.data);
+    }
+
+#if XRR_RPC_STATS
+    s_rpc_stats.total_frames++;
+    if (did_defer) s_rpc_stats.frames_with_deferrals++;
+    if (s_rpc_stats.last_log_time == 0)
+        s_rpc_stats.last_log_time = GetTickCount();
+    if (GetTickCount() - s_rpc_stats.last_log_time >= 5000)
+        s_rpc_stats.log_and_reset();
+#endif
 }
 
 void XrrRpcDispatcher::dispatch_one(lua_State* L, HSteamNetConnection sender,

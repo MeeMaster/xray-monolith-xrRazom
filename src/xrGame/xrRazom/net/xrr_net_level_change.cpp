@@ -14,8 +14,8 @@
 
 // ── Per-level sync cache clear ───────────────────────────────────────────────
 // Reusable between on_host_level_change (host) and handle_load_level (peer).
-// Does NOT touch mirrors, dummy maps, or broadcast state — those have
-// asymmetric host/peer handling and stay in the caller.
+// Does NOT touch mirrors, dummy maps, or broadcast state — callers handle
+// those separately (clear_player_dummy_maps, collect_stale_mirrors, etc.).
 
 void XrrNetManager::clear_level_sync_state()
 {
@@ -85,11 +85,7 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
 
     // ── 3. Clear level-specific tracking state ────────────────────────────────
 
-    m_player_dummy_host_ids.clear();
-    m_player_dummy_client_ids.clear();
-    m_netid_to_dummy_host_id.clear();
-    m_netid_to_dummy_client_id.clear();
-    m_proxy_spawn_weapons.clear();
+    clear_player_dummy_maps();
     collect_stale_mirrors();
     m_mirrors.clear();
     clear_level_sync_state();
