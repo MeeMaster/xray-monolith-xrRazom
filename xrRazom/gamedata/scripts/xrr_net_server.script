@@ -77,8 +77,9 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
     local nick = nickname or player_nicknames[player_netid]
                  or ("peer " .. tostring(player_netid))
     player_nicknames[player_netid] = nick
+    local is_level_transition = player_ready[player_netid]
     player_ready[player_netid] = true
-    if db.actor then
+    if db.actor and not is_level_transition then
         news_manager.send_tip(db.actor, nick .. " joined the session", nil, "nano", 6000)
     end
 
