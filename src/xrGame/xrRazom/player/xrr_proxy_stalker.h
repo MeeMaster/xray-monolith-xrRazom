@@ -29,7 +29,7 @@ public:
     void apply_death();
 
     // ── Peer animation state machine ────────────────────────────────────────
-    void play_peer_anim(pcstr motion, u8 flags, float duration_sec);
+    void play_peer_anim(pcstr motion, u8 flags, float duration_sec, pcstr item_section = nullptr);
     void cancel_peer_anim();
     bool is_peer_anim_playing() const { return m_anim_deadline_ms > 0; }
 
@@ -46,4 +46,5 @@ private:
     u32  m_anim_deadline_ms = 0;
     u8   m_anim_flags       = 0;
     char m_anim_name[64]    = {};
+    bool m_has_item_prop    = false;
 };

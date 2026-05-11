@@ -104,7 +104,7 @@ function apply()
         local period = snd:length()
         snd:play_no_feedback(db.actor, 0, 0, db.actor:position(), 1.0, 1.0)
         actor_effects.play_continuous_effect(period)
-        GameManager:OnPeerAnimLoop("guitar_0", period / 1000, "music\\guitar_" .. n)
+        GameManager:OnPeerAnimLoopItem("guitar_0", period / 1000, "music\\guitar_" .. n, obj:section())
     end
 
     itms_manager.use_harmonica = function(obj)
@@ -114,7 +114,7 @@ function apply()
         local period = snd:length()
         snd:play_no_feedback(db.actor, 0, 0, db.actor:position(), 1.0, 1.0)
         actor_effects.play_continuous_effect(period)
-        GameManager:OnPeerAnimLoop("harmonica_0", period / 1000, "music\\harmonica_" .. n)
+        GameManager:OnPeerAnimLoopItem("harmonica_0", period / 1000, "music\\harmonica_" .. n, obj:section())
     end
 
     -- ---- BUTTON ----

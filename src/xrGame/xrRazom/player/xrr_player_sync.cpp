@@ -539,13 +539,20 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
                 if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
                     gl_mode = gl->GetGrenadeLauncherMode() ? 1 : 0;
             }
-            // Detector slot may hold either a detector OR a hand torch; only treat as
-            // a "detector" when CCustomDevice and visible. Hand torch is read below.
             if (PIItem det = actor->inventory().ItemFromSlot(DETECTOR_SLOT))
             {
                 CCustomDevice* dev = smart_cast<CCustomDevice*>(det);
                 if (dev && dev->GetState() != CHUDState::eHidden)
                     detector_sec = det->object().cNameSect().c_str();
+            }
+            if (detector_sec.empty())
+            {
+                if (PIItem pda = actor->inventory().ItemFromSlot(PDA_SLOT))
+                {
+                    CHudItemObject* hud = smart_cast<CHudItemObject*>(pda);
+                    if (hud && hud->GetState() != CHUDState::eHidden)
+                        detector_sec = pda->object().cNameSect().c_str();
+                }
             }
             if (xrr_actor_torch_on(actor))
                 torch_on = 1;
@@ -669,6 +676,15 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         CCustomDevice* dev = smart_cast<CCustomDevice*>(det);
         if (dev && dev->GetState() != CHUDState::eHidden)
             detector_sec = det->object().cNameSect().c_str();
+    }
+    if (detector_sec.empty())
+    {
+        if (PIItem pda = actor->inventory().ItemFromSlot(PDA_SLOT))
+        {
+            CHudItemObject* hud = smart_cast<CHudItemObject*>(pda);
+            if (hud && hud->GetState() != CHUDState::eHidden)
+                detector_sec = pda->object().cNameSect().c_str();
+        }
     }
 
     // Section sent is constant — proxy spawns one canonical device_torch

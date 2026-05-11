@@ -73,9 +73,12 @@ public:
     void end_session();
 
     // Lua API — RPC outbound
-    void send_peer_anim(pcstr motion, u8 flags, float duration, pcstr sound);
+    void send_peer_anim(pcstr motion, u8 flags, float duration, pcstr sound, pcstr item_section);
     void rpc_peer_anim(pcstr motion, float duration, pcstr sound);
     void rpc_peer_anim_loop(pcstr motion, float duration, pcstr sound);
+    void rpc_peer_anim_item(pcstr motion, float duration, pcstr sound, pcstr item);
+    void rpc_peer_anim_loop_item(pcstr motion, float duration, pcstr sound, pcstr item);
+    void rpc_peer_anim_cancel();
     void rpc_interact(u16 obj_id, u8 type, bool state);
     void rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id);
     void rpc_forced_task_state(pcstr task_id, u8 state);

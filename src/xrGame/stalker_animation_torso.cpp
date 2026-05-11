@@ -378,6 +378,9 @@ MotionID CStalkerAnimationManager::missile_animation(u32 slot, const EBodyState&
 
 MotionID CStalkerAnimationManager::assign_torso_animation()
 {
+	if (m_torso_override.valid())
+		return m_torso_override;
+
 	EBodyState body_state = this->body_state();
 
 	if (!object().inventory().ActiveItem())

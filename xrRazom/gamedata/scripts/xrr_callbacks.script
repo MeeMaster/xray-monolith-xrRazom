@@ -114,7 +114,7 @@ local function actor_on_item_use(item)
         motion, dur = "xrr_use_drug", 3.5
     end
     if motion then
-        GameManager:OnPeerAnim(motion, dur, "")
+        GameManager:OnPeerAnimItem(motion, dur, "", item:section())
     end
 end
 

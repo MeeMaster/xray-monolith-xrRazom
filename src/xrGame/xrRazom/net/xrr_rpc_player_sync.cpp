@@ -534,6 +534,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         u8         flags        = rd.r_u8();
         float      duration     = rd.r_f32();
         XrrStrView sound        = rd.r_str();
+        XrrStrView item_sv     = rd.r_str();
 
         auto* mgr = XrrNetManager::get();
         if (!mgr || !g_pGameLevel) return true;
@@ -569,7 +570,11 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         std::memcpy(motion_buf, motion.ptr, motion_len);
         motion_buf[motion_len] = '\0';
 
-        proxy->play_peer_anim(motion_buf, flags, duration);
+        char item_buf[128] = {};
+        size_t item_len = std::min(static_cast<size_t>(item_sv.len), size_t(127));
+        std::memcpy(item_buf, item_sv.ptr, item_len);
+
+        proxy->play_peer_anim(motion_buf, flags, duration, item_buf);
 
         if (sound.len > 0)
         {

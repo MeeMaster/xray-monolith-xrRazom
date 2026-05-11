@@ -232,6 +232,13 @@ public:
 	IC u8   mirror_airborne() const { return m_mirror_airborne; }
 	void    set_mirror_airborne(u8 state) { m_mirror_airborne = state; }
 
+	void     set_torso_override(MotionID m) { m_torso_override = m; }
+	void     clear_torso_override()         { m_torso_override = MotionID(); }
+	bool     has_torso_override() const     { return m_torso_override.valid(); }
+
+private:
+	MotionID m_torso_override;
+
 public:
 	IC AnimationSelector const& global_selector() const;
 	IC void global_selector(AnimationSelector const& selector);
