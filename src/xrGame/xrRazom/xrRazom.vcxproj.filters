@@ -122,6 +122,9 @@
       <Filter>ai</Filter>
     </ClInclude>
     <!-- mirror/ -->
+    <ClCompile Include="mirror\xrr_device_torso.cpp">
+      <Filter>mirror</Filter>
+    </ClCompile>
     <ClCompile Include="mirror\xrr_mirror_apply.cpp">
       <Filter>mirror</Filter>
     </ClCompile>
@@ -154,6 +157,9 @@
     </ClInclude>
     <ClInclude Include="player\xrr_peer_db.h">
       <Filter>player</Filter>
+    </ClInclude>
+    <ClInclude Include="mirror\xrr_device_torso.h">
+      <Filter>mirror</Filter>
     </ClInclude>
     <ClInclude Include="mirror\xrr_mirror_apply.h">
       <Filter>mirror</Filter>

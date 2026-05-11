@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_mirror_registry.h"
+#include "xrr_device_torso.h"
 #include "../net/xrr_net_manager.h"
 #include "Level.h"
 #include "GameObject.h"
@@ -66,23 +67,22 @@ void MirrorRegistry::ensure_detector(u16 client_id, pcstr section)
 
     if (stalker)
     {
+        IKinematicsAnimated* KA = smart_cast<IKinematicsAnimated*>(obj->Visual());
         if (!new_sec.empty())
         {
-            IKinematicsAnimated* KA = smart_cast<IKinematicsAnimated*>(obj->Visual());
             if (KA)
             {
                 bool is_pda = (new_sec.find("pda") != xr_string::npos);
-                pcstr motion_name = is_pda
-                    ? "norm_torso_pda_idle_1"
-                    : "norm_torso_0+detector_idle_1";
-                MotionID m = KA->ID_Cycle_Safe(motion_name);
-                if (m.valid())
-                    stalker->animation().set_torso_override(m);
+                XrrDeviceTorso::EType dtype = is_pda ? XrrDeviceTorso::ePDA : XrrDeviceTorso::eDetector;
+                stalker->animation().device_torso().activate(dtype, KA);
             }
         }
         else
         {
-            stalker->animation().clear_torso_override();
+            if (KA)
+                stalker->animation().device_torso().deactivate(KA);
+            else
+                stalker->animation().device_torso().reset();
         }
     }
 }
@@ -100,7 +100,13 @@ void MirrorRegistry::release_detector(u16 client_id)
             if (CGameObject* go = smart_cast<CGameObject*>(obj))
                 go->remove_child("xrr_detector", true);
             if (CAI_Stalker* stalker = smart_cast<CAI_Stalker*>(obj))
-                stalker->animation().clear_torso_override();
+            {
+                IKinematicsAnimated* KA = smart_cast<IKinematicsAnimated*>(obj->Visual());
+                if (KA)
+                    stalker->animation().device_torso().deactivate(KA);
+                else
+                    stalker->animation().device_torso().reset();
+            }
         }
     }
 

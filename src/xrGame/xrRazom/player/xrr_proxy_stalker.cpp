@@ -9,6 +9,7 @@
 #include "xrr_player_lean.h"
 #include "inventory_item.h"
 #include "object_handler_planner.h"
+#include "object_handler_space.h"
 #include "stalker_animation_manager.h"
 #include "stalker_animation_pair.h"
 #include "stalker_movement_manager_smart_cover.h"
@@ -116,6 +117,19 @@ void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier, u8 shot_delta)
     {
         movement().set_mental_state(mental);
         m_last_mental = static_cast<u8>(mental);
+    }
+
+    // Drive proxy torso aim pose via planner-state override.
+    // FLAG_AIM (0x02) repurposes the NPC-only FLAG_RUN slot — safe because
+    // derive_player_flags() never writes FLAG_RUN/FLAG_SPRINT.
+    {
+        using namespace ObjectHandlerSpace;
+        u32 prev = animation().mirror_planner_state();
+        bool is_aiming = (flags & FLAG_AIM) != 0;
+        if (is_aiming && prev == u32(-1))
+            animation().set_mirror_planner_state(eWorldOperatorAim1);
+        else if (!is_aiming && prev == u32(eWorldOperatorAim1))
+            animation().set_mirror_planner_state(u32(-1));
     }
 
     apply_strapped_mode(this, flags, slot, ID());

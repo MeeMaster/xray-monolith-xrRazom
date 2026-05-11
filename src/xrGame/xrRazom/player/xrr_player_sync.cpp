@@ -157,7 +157,11 @@ static u8 derive_player_flags(CActor* actor)
         else if (Actor()->is_safemode())
             ;                                // lowered weapon (B key) → Free (relaxed)
         else
+        {
             flags |= FLAG_MENTAL_LO;         // weapon in hand → Danger (ready pose)
+            if (w->IsZoomed())
+                flags |= FLAG_AIM;           // scoped/RMB-aimed → proxy shows aim_0 pose
+        }
     }
     else if (CMissile* m = smart_cast<CMissile*>(active))
     {
