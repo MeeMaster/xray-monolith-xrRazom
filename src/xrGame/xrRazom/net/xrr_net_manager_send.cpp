@@ -552,6 +552,13 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     if (xrr_is_container_transfer(item->object().ID()))
         return;
 
+    // Consumed eatable (medkit, food, drink) — the engine ejects the empty
+    // husk via SetDropManual, but this is a destruction side-effect, not a
+    // real player drop.  Without this guard the host spawns a lootable ghost.
+    if (CEatableItem* eat = item->cast_eatable_item())
+        if (eat->Empty())
+            return;
+
     CObject* actor = Level().CurrentEntity();
     if (!actor) return;
 
