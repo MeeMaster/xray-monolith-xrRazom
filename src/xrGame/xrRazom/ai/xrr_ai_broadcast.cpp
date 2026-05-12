@@ -128,7 +128,9 @@ static u8 derive_flags_stalker(CAI_Stalker* s)
     // the pose expects, often Crouch.  Peers can't replay the script anim, so shipping
     // the raw flags would make the mirror render a bare crouch-idle (= "squat").
     // Return just the strapped+firing bits → peer shows plain stand-idle, visually acceptable.
-    if (s->bfScriptAnimation() || s->animation_movement_controlled())
+    // NOTE: animation_movement_controlled() is NOT gated here — walking NPCs use the
+    // animation movement controller normally; their body/mental state IS the visual truth.
+    if (s->bfScriptAnimation())
         return flags;
 
     if (s->movement().body_state() == MonsterSpace::eBodyStateCrouch)
@@ -350,7 +352,21 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
     // (ai_stalker.cpp:1087-1090).
     out.torso_yaw   = s->movement().m_head.current.yaw;
     out.torso_pitch = s->movement().m_head.current.pitch;
-    out.vtier       = derive_velocity_tier(out.velocity);
+
+    // vtier derived from movement_type(), NOT from physics velocity.
+    // Walking stalkers activate animation_movement_controlled() which was
+    // suppressing velocity above, causing vtier=0 (Stand) for all walking NPCs.
+    // movement_type() is the authoritative locomotion state on the host.
+    if (!s->bfScriptAnimation())
+    {
+        switch (s->movement().movement_type())
+        {
+        case MonsterSpace::eMovementTypeWalk: out.vtier = 1; break;
+        case MonsterSpace::eMovementTypeRun:  out.vtier = 2; break;
+        default:                              out.vtier = 0; break;
+        }
+    }
+    // else scripted: vtier stays 0 (peer shows idle, can't replay script anim)
 
     // Debug trace
     trace_npc_state(s, host_id, tick, out.flags, out.slot, out.velocity,
@@ -471,6 +487,10 @@ static u16 compute_delta_mask(const AiEntityState& cur, const AiSentState& prev,
     if (is_new || std::fabsf(cur.health - prev.health) > HEALTH_THRESH)
         mask |= AI_HEALTH;
     if (is_new || cur.flags != prev.flags || cur.slot != prev.slot || cur.vtier != prev.velocity_tier)
+        mask |= AI_FLAGS;
+    // Piggyback AI_FLAGS on every position send for moving NPCs so newly-joined
+    // peers receive the current vtier without waiting for a 0→N transition.
+    if ((mask & AI_POS) && cur.vtier > 0)
         mask |= AI_FLAGS;
     u8 cur_invuln = cur.invulnerable ? 1u : 0u;
     if (is_new || cur_invuln != prev.invulnerable)

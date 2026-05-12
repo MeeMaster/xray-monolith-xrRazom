@@ -261,6 +261,15 @@ void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot,
     u8 airborne = (vtier >> 2) & 0x03;
     st->animation().set_mirror_airborne(airborne);
 
+    // Use host-side vtier (bits 0-1) for movement type.
+    {
+        u8 move_tier = vtier & 0x03;
+        EMovementType mt = (move_tier == 0) ? eMovementTypeStand :
+                           (move_tier == 1) ? eMovementTypeWalk  :
+                                              eMovementTypeRun;
+        st->movement().set_movement_type(mt);
+    }
+
     auto& last_body   = mgr->mirrors().last_body_state();
     auto& last_mental = mgr->mirrors().last_mental_state();
 

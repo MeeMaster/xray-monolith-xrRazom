@@ -1059,50 +1059,36 @@ void CAI_Stalker::UpdateCL()
 				}
 			}
 
-			// ── Mirror pre-inherited: flags + velocity-derived movement type ─────
-			// Must run BEFORE inherited::UpdateCL() so the engine's XFORM rotation
-			// write (CustomMonster.cpp:555) is re-enabled, and movement_type is set
-			// for SelectAnimation.
+			// ── Mirror pre-inherited: XFORM rotation + fast stop detection ────
+			// m_update_rotation_on_frame must be set before inherited::UpdateCL()
+			// so CCustomMonster::UpdateCL (line ~555) applies yaw from NET_Last.
+			//
+			// Walk/Run classification comes from vtier via apply_stalker_flags()
+			// (accurate, no turn-arc noise). But vtier=0 packets can lag by an
+			// amort-cap tick or physics-decel frame after the NPC actually stops.
+			// The consecutive-sample check below provides a fast downgrade-only
+			// path: Stand is set immediately when the NPC's position is static.
+			// It never upgrades to Walk/Run (that's apply_stalker_flags's job),
+			// so it cannot introduce the turn-stumble the old 5-sample window had.
 			if ((xrr_is_mirror_npc(ID()) || xrr_is_player_dummy(ID())) && g_Alive())
 			{
 				m_update_rotation_on_frame = true;
 
-				if (NET.size() >= 2)
+				if (NET.size() >= 2
+					&& movement().target_movement_type() != MonsterSpace::eMovementTypeStand)
 				{
-					const net_update& cur = NET.back();
-					const u32 server_now = Level().timeServer();
-					const MonsterSpace::EMovementType prior = movement().target_movement_type();
-					MonsterSpace::EMovementType mt = MonsterSpace::eMovementTypeStand;
-					if (server_now <= cur.dwTimeStamp + 150u)
-					{
-						const size_t deque_back = NET.size() - 1;
-						const size_t window_n = (deque_back < 5) ? deque_back : 5;
-						const net_update& past = NET[NET.size() - 1 - window_n];
-						const u32 dt_ms = (cur.dwTimeStamp > past.dwTimeStamp)
-						                  ? cur.dwTimeStamp - past.dwTimeStamp : 0;
-						const float speed = (dt_ms > 0)
-						                    ? cur.p_pos.distance_to(past.p_pos) * 1000.f / float(dt_ms)
-						                    : 0.f;
-						const float UP_WALK   = 0.5f;
-						const float DN_WALK   = 0.3f;
-						const float UP_RUN    = 2.5f;
-						const float DN_RUN    = 2.0f;
-						if (prior == MonsterSpace::eMovementTypeStand)
-							mt = speed >= UP_WALK
-							     ? (speed >= UP_RUN ? MonsterSpace::eMovementTypeRun
-							                        : MonsterSpace::eMovementTypeWalk)
-							     : MonsterSpace::eMovementTypeStand;
-						else if (prior == MonsterSpace::eMovementTypeWalk)
-							mt = speed < DN_WALK ? MonsterSpace::eMovementTypeStand :
-							     speed >= UP_RUN ? MonsterSpace::eMovementTypeRun  :
-							                       MonsterSpace::eMovementTypeWalk;
-						else
-							mt = speed < DN_WALK ? MonsterSpace::eMovementTypeStand :
-							     speed < DN_RUN  ? MonsterSpace::eMovementTypeWalk :
-							                       MonsterSpace::eMovementTypeRun;
-					}
-					if (mt != prior)
-						movement().set_movement_type(mt);
+					const net_update& cur  = NET.back();
+					const net_update& prev = NET[NET.size() - 2];
+					const u32 dt_ms = (cur.dwTimeStamp > prev.dwTimeStamp)
+					                  ? cur.dwTimeStamp - prev.dwTimeStamp : 0u;
+					// Stale deque (>150ms since last update) or position clearly
+					// static between consecutive samples (speed < 0.2 m/s).
+					const bool stale = Level().timeServer() > cur.dwTimeStamp + 350u;
+					const float speed = (dt_ms > 0)
+					                    ? cur.p_pos.distance_to(prev.p_pos) * 1000.f / float(dt_ms)
+					                    : 0.f;
+					if (stale || speed < 0.2f)
+						movement().set_movement_type(MonsterSpace::eMovementTypeStand);
 				}
 			}
 
@@ -1115,10 +1101,16 @@ void CAI_Stalker::UpdateCL()
 			STOP_PROFILE
 
 			// ── Mirror post-inherited: animation from interpolated NET_Last ─────
-			// inherited::UpdateCL() computed NET_Last via bracket interpolation
-			// and applied it to XFORM (position + rotation). We override the
-			// movement controller so animation selection sees the interpolated
-			// yaw/pitch, and sync the physics capsule to NET_Last.p_pos.
+			// inherited::UpdateCL() computed NET_Last via bracket interpolation.
+			// We seed yaw/pitch from NET_Last so the animation selector sees the
+			// smoothed orientation, then snap XFORM unconditionally to NET_Last.p_pos.
+			//
+			// The unconditional translate_over is intentional: walk/run animation
+			// cycles activate the animation movement controller, which causes
+			// CCustomMonster::UpdateCL to skip its own translate_over guard
+			// (line ~558: "if (!animation_movement_controlled())"). Without the
+			// snap here, mirror XFORM drifts on root-bone motion and the danger-walk
+			// animation loops endlessly while the NPC visually walks off-position.
 			if ((xrr_is_mirror_npc(ID()) || xrr_is_player_dummy(ID())) && g_Alive())
 			{
 				movement().m_body.current.yaw   = NET_Last.o_model;
@@ -1132,6 +1124,8 @@ void CAI_Stalker::UpdateCL()
 
 				if (!Device.Paused())
 					animation().update();
+
+				XFORM().translate_over(NET_Last.p_pos);
 
 				if (character_physics_support() && character_physics_support()->movement()->CharacterExist())
 					character_physics_support()->movement()->SetPosition(NET_Last.p_pos);

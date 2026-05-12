@@ -106,6 +106,14 @@ void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier, u8 shot_delta)
     u8 airborne = (vtier >> 2) & 0x03;
     animation().set_mirror_airborne(airborne);
 
+    {
+        u8 move_tier = vtier & 0x03;
+        EMovementType mt = (move_tier == 0) ? eMovementTypeStand :
+                           (move_tier == 1) ? eMovementTypeWalk  :
+                                              eMovementTypeRun;
+        movement().set_movement_type(mt);
+    }
+
     if (m_last_body != static_cast<u8>(body))
     {
         movement().set_body_state(body);
