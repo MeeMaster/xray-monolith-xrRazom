@@ -164,6 +164,7 @@ local function on_dyn_anomaly(section, x, y, z, lvid, gvid, enabled)
         return
     end
 
+    if not alife() then return end
     local pos = vector():set(x, y, z)
     local se_obj = xrr_alife_create_orig(alife(), section, pos, lvid, gvid)
     if not se_obj then

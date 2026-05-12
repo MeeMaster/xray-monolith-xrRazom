@@ -373,6 +373,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     {
         XrrStrView section_sv = rd.r_str();
         float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
+        u32 host_item_id = rd.r_u32();
 
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
         if (alife)
@@ -381,35 +382,45 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
             size_t sec_len = std::min(static_cast<size_t>(section_sv.len), size_t(127));
             std::memcpy(sec_buf, section_sv.ptr, sec_len);
             sec_buf[sec_len] = '\0';
-            shared_str target_section(sec_buf);
-            Fvector pickup_pos{x, y, z};
-            const float MATCH_DIST_SQ = 4.f * 4.f;
 
             CSE_ALifeDynamicObject* best = nullptr;
-            float best_dist_sq = MATCH_DIST_SQ;
 
-            // Online items don't update o_Position; query the engine object's
-            // current world position when available, fall back to o_Position
-            // for offline entities.
-            const auto& objects = ai().alife().objects().objects();
-            for (const auto& kv : objects)
+            // Fast path: peer sent the host-side alife ID from world-item tracking.
+            if (host_item_id != 0)
             {
-                CSE_ALifeDynamicObject* obj = kv.second;
-                if (!obj || obj->s_name != target_section) continue;
-                if (obj->ID_Parent != u16(-1)) continue;
+                CSE_Abstract* se = ai().alife().objects().object(host_item_id, true);
+                if (se)
+                    best = smart_cast<CSE_ALifeDynamicObject*>(se);
+            }
 
-                Fvector obj_pos = obj->o_Position;
-                if (obj->m_bOnline)
-                {
-                    if (CObject* eng = Level().Objects.net_Find(obj->ID))
-                        obj_pos = eng->Position();
-                }
+            // Fallback: section + position scan (host pickup, or ID not available).
+            if (!best)
+            {
+                shared_str target_section(sec_buf);
+                Fvector pickup_pos{x, y, z};
+                const float MATCH_DIST_SQ = 4.f * 4.f;
+                float best_dist_sq = MATCH_DIST_SQ;
 
-                float d2 = pickup_pos.distance_to_sqr(obj_pos);
-                if (d2 < best_dist_sq)
+                const auto& objects = ai().alife().objects().objects();
+                for (const auto& kv : objects)
                 {
-                    best_dist_sq = d2;
-                    best = obj;
+                    CSE_ALifeDynamicObject* obj = kv.second;
+                    if (!obj || obj->s_name != target_section) continue;
+                    if (obj->ID_Parent != u16(-1)) continue;
+
+                    Fvector obj_pos = obj->o_Position;
+                    if (obj->m_bOnline)
+                    {
+                        if (CObject* eng = Level().Objects.net_Find(obj->ID))
+                            obj_pos = eng->Position();
+                    }
+
+                    float d2 = pickup_pos.distance_to_sqr(obj_pos);
+                    if (d2 < best_dist_sq)
+                    {
+                        best_dist_sq = d2;
+                        best = obj;
+                    }
                 }
             }
 
@@ -427,9 +438,6 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                         mgr->peer_db().on_item_picked_up(nick.c_str(), sec_buf, item_condition);
                 }
 
-                // Suppress WORLD_ITEM_REMOVE echo to the picking-up peer.
-                // The destroy/ownership hook will broadcast REMOVE to all
-                // OTHER peers automatically.
                 xrr_suppress_world_item(best->ID, static_cast<u32>(sender));
 
                 if (best->m_bOnline)

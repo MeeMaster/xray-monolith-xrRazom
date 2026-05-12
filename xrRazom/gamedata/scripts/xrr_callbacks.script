@@ -11,7 +11,7 @@
 
 local function on_game_load()
     if not db.actor then return end
-    GlobalLastPosition = db.actor:position()
+    _G.GlobalLastPosition = db.actor:position()
     local comm = character_community(db.actor)
     local money = db.actor:money()
     log("[xrRazom] on_game_load(xrr): community=" .. tostring(comm)

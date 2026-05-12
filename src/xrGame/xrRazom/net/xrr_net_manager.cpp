@@ -13,6 +13,7 @@
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_artifact_sync.h"
+#include "../mirror/xrr_mirror_apply.h"
 #include "xrr_rpc_monster_ability.h"
 #include "Level.h"
 #include "Actor.h"
@@ -993,6 +994,7 @@ void XrrNetManager::end_session()
     // We deliberately keep: m_lan_id (persisted identity), m_nickname (user config),
     // m_blocked_info_portions (may be reloaded from user config anyway).
     m_mirrors.clear();
+    xrr_clear_monster_ability_state();
     clear_pending_join();
     m_is_host       = false;
     m_is_lan        = false;

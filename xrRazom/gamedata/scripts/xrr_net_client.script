@@ -53,6 +53,7 @@ function OnPlayerChangedLevel(player_netid, se_obj, nickname)
 end
 
 function OnPlayerChatted(player_netid, nickname, msg)
+    if not db.actor then return end
     local text = nickname .. "> " .. tostring(msg)
     send_tip_local(db.actor, text, nil, "freedom2", 20000)
     local chat = xrr_chat and xrr_chat.get_chat_box()
@@ -212,8 +213,10 @@ function OnPlaySound(sound_name, position, np_id)
     if not snd then
         return
     end
+    local anchor = obj or db.actor
+    if not anchor then return end
     local pos = vector():set(position.x, position.y, position.z)
-    snd:play_no_feedback(obj or db.actor, 0, 0, pos, 1.0, 1.0)
+    snd:play_no_feedback(anchor, 0, 0, pos, 1.0, 1.0)
 end
 
 -- Called by DLL on LOAD_LEVEL (0x13): reconnect or in-game zone transition.

@@ -157,3 +157,25 @@ void xrr_mark_phys_explosion(const Fvector& center, float radius);
 // physics sync. Frozen items must not receive physics impulses.
 bool xrr_is_item_frozen(u16 id);
 
+// Returns true when the given NPC (by local id) is interaction-locked by xrRazom
+// (another player is talking/trading with it).
+bool xrr_npc_is_busy(u16 local_id);
+
+// ── NPC talk/trade lock bridge ──────────────────────────────────────────────
+
+enum XrrTalkResult { XRR_TALK_PROCEED, XRR_TALK_BLOCKED, XRR_TALK_REQUEST_SENT };
+
+// Peer: request NPC lock from host. Returns XRR_TALK_REQUEST_SENT if a request
+// was sent (caller should defer the dialog), XRR_TALK_BLOCKED if already waiting,
+// XRR_TALK_PROCEED if not in a peer session.
+XrrTalkResult xrr_talk_peer_request(u16 npc_local_id);
+
+// Host: returns true if the NPC is locked by a peer (caller should block dialog).
+bool xrr_talk_host_is_locked(u16 npc_local_id);
+
+// Host: lock the NPC for the host actor and broadcast NPC_LOCK to all peers.
+void xrr_talk_host_lock(u16 npc_local_id);
+
+// Peer: release the pending NPC lock (e.g. NPC died before dialog opened).
+void xrr_talk_release_pending();
+

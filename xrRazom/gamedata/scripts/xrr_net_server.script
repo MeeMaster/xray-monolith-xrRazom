@@ -229,15 +229,6 @@ function xrr_on_stash_cleaned(host_id)
     return section
 end
 
--- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
-_G.OnPlayerConnected    = OnPlayerConnected
-_G.OnPlayerDisconnected = OnPlayerDisconnected
-_G.OnClientReady        = OnClientReady
-_G.IsUsedStorage        = IsUsedStorage
-_G.OnPeerNpcKilled      = OnPeerNpcKilled
-_G.OnPeerStashDeploy    = OnPeerStashDeploy
-_G.xrr_on_stash_cleaned = xrr_on_stash_cleaned
-
 -- Called by the DLL when a client tries to loot a corpse or box.
 -- Returns true if there is something to loot (triggers loot generation if needed).
 function IsUsedStorage(npc)
@@ -260,3 +251,12 @@ function IsUsedStorage(npc)
     end
     return false
 end
+
+-- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
+_G.OnPlayerConnected    = OnPlayerConnected
+_G.OnPlayerDisconnected = OnPlayerDisconnected
+_G.OnClientReady        = OnClientReady
+_G.IsUsedStorage        = IsUsedStorage
+_G.OnPeerNpcKilled      = OnPeerNpcKilled
+_G.OnPeerStashDeploy    = OnPeerStashDeploy
+_G.xrr_on_stash_cleaned = xrr_on_stash_cleaned

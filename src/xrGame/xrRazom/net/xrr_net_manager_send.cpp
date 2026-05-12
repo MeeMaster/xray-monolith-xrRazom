@@ -5,6 +5,7 @@
 #include "../core/xrr_lua_call.h"
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_world_items.h"
 #include "Level.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
@@ -357,11 +358,13 @@ void XrrNetManager::rpc_player_item_drop(pcstr section, float x, float y, float 
         send_to_host_reliable(XrrMsgType::PLAYER_ITEM_DROP, w.buf);
 }
 
-void XrrNetManager::rpc_player_item_pickup(pcstr section, float x, float y, float z)
+void XrrNetManager::rpc_player_item_pickup(pcstr section, float x, float y, float z,
+                                            u32 host_item_id)
 {
     XrrWriter w;
     w.w_str(section);
     w.w_f32(x); w.w_f32(y); w.w_f32(z);
+    w.w_u32(host_item_id);
     if (m_is_host)
         send_rpc_all(XrrMsgType::PLAYER_ITEM_PICKUP, w.buf);
     else
@@ -578,7 +581,8 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     if (!section || !section[0]) return;
 
     const Fvector& pos = item->object().Position();
-    mgr->rpc_player_item_pickup(section, pos.x, pos.y, pos.z);
+    u32 host_id = xrr_local_to_host_item_id(item->object().ID());
+    mgr->rpc_player_item_pickup(section, pos.x, pos.y, pos.z, host_id);
 }
 
 // ── PDA notification broadcast ───────────────────────────────────────────────
