@@ -28,6 +28,7 @@
 #include "alife_object_registry.h"
 #include "xrServer.h"
 #include "xrMessages.h"
+#include "xrServer_Objects_ALife_Items.h"
 #include "map_manager.h"
 #include "map_location.h"
 #include "script_engine.h"
@@ -569,6 +570,17 @@ void XrrNetManager::try_restore_pending_inventory()
         CSE_Abstract* tmp = alife->spawn_item(
             item.section.c_str(), pos, lvid, gvid, parent_id, false);
         if (!tmp) continue;
+
+        if (CSE_ALifeInventoryItem* ii = tmp->cast_inventory_item())
+            ii->m_fCondition = item.condition;
+
+        if (CSE_ALifeItemAmmo* ammo_se = tmp->cast_item_ammo())
+            ammo_se->a_elapsed = item.count;
+        else if (CSE_ALifeItemWeapon* wpn_se = tmp->cast_item_weapon())
+        {
+            wpn_se->a_elapsed = item.ammo_elapsed;
+            wpn_se->m_addon_flags.assign(item.addon_state);
+        }
 
         tmp->Spawn_Write(packet, FALSE);
         alife->server().FreeID(tmp->ID, 0);
