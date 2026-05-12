@@ -26,6 +26,7 @@ function on_mcm_load()
 
             -- Session rules
             { id = "friendly_fire",     type = "check",  val = 1, def = false },
+            { id = "allow_peer_save_load", type = "check", val = 1, def = true  },
             { id = "max_players",       type = "track",  val = 2, min = 1, max = 4, step = 1, def = 3  },
 
             -- Hosting

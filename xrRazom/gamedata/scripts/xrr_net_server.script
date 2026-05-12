@@ -142,6 +142,28 @@ function OnPlayerChatted(player_netid, nickname, msg)
     -- Reserved for future server-side chat commands.
 end
 
+function OnPeerQuicksaveRequest()
+    if not (db.actor and db.actor:alive()) then return end
+
+    local flist = getFS():file_list_open_ex("$game_saves$",
+        bit_or(FS.FS_ListFiles, FS.FS_RootOnly),
+        "*" .. ui_load_dialog.saved_game_extension)
+    local f_cnt = flist and flist:Size() or 0
+
+    local inc = 0
+    if f_cnt > 0 then
+        flist:Sort(FS.FS_sort_by_modif_down)
+        for it = 0, f_cnt - 1 do
+            local file_name = flist:GetAt(it):NameFull():sub(0, -6):lower()
+            local d = tonumber(string.match(file_name, "quicksave_(%d+)"))
+            if d then inc = d break end
+        end
+    end
+
+    inc = (inc >= ui_options.get("other/quicksave_cnt")) and 1 or inc + 1
+    exec_console_cmd("save " .. (user_name() or "") .. " - quicksave_" .. inc)
+end
+
 -- Host side: peer killed a mirrored NPC → kill the host copy to trigger normal death process.
 -- Defined here (not in xrr_net_client) because it operates on host-side server entities.
 -- killer_id is the peer's host-side proxy id (from XrrNetManager::player_dummy_host_id).
@@ -253,10 +275,11 @@ function IsUsedStorage(npc)
 end
 
 -- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
-_G.OnPlayerConnected    = OnPlayerConnected
-_G.OnPlayerDisconnected = OnPlayerDisconnected
-_G.OnClientReady        = OnClientReady
-_G.IsUsedStorage        = IsUsedStorage
-_G.OnPeerNpcKilled      = OnPeerNpcKilled
-_G.OnPeerStashDeploy    = OnPeerStashDeploy
-_G.xrr_on_stash_cleaned = xrr_on_stash_cleaned
+_G.OnPlayerConnected        = OnPlayerConnected
+_G.OnPlayerDisconnected     = OnPlayerDisconnected
+_G.OnClientReady            = OnClientReady
+_G.IsUsedStorage            = IsUsedStorage
+_G.OnPeerNpcKilled          = OnPeerNpcKilled
+_G.OnPeerStashDeploy        = OnPeerStashDeploy
+_G.OnPeerQuicksaveRequest   = OnPeerQuicksaveRequest
+_G.xrr_on_stash_cleaned     = xrr_on_stash_cleaned

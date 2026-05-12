@@ -235,7 +235,9 @@ void XrrNetManager::script_register(lua_State* L)
             .def("EndSession",               &XrrNetManager::end_session)
             .def("HasPeerData",              &XrrNetManager::has_peer_data_lua)
             .def("GetPeerFaction",           &lua_get_peer_faction)
-            .def("SendRequestInventory",     &XrrNetManager::send_request_inventory_all),
+            .def("SendRequestInventory",     &XrrNetManager::send_request_inventory_all)
+            .def("SendPeerQuicksaveRequest",     &XrrNetManager::send_peer_quicksave_request)
+            .def("SendPeerLoadLastSaveRequest",  &XrrNetManager::send_peer_load_last_save_request),
 
         def("SteamGameManager",       &lua_SteamGameManager),
         def("SteamServer",            &lua_SteamServer),

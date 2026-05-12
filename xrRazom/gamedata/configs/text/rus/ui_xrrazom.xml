@@ -5,4 +5,10 @@
 	<string id="ui_xrr_server_ip">
 		<text>Server IP:Port</text>
 	</string>
+	<string id="ui_mcm_xrrazom_allow_peer_save_load">
+		<text>Дозволити пірам зберігати/завантажувати</text>
+	</string>
+	<string id="ui_mcm_xrrazom_allow_peer_save_load_desc">
+		<text>Дозволити підключеним пірам надсилати запити на швидке збереження та завантаження останнього збереження на хості.</text>
+	</string>
 </string_table>

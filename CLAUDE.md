@@ -119,7 +119,7 @@ Key engine files that call xrRazom: `Level_start.cpp`, `Level_Bullet_Manager.cpp
 ## Message protocol
 
 **`XrrMsgType`** is defined in `src/xrGame/xrRazom/net/xrr_net_rpc.h` (enum class, u8).  
-**Next free slot: `0x54`** (last assigned: `PEER_LEVEL_REQUEST = 0x53`).
+**Next free slot: `0x57`** (last assigned: `HOST_GAME_SAVED = 0x56`).
 
 Adding a message requires four symmetric changes:
 1. `xrr_net_rpc.h` — add enum entry with comment

@@ -1010,6 +1010,8 @@ public:
 		STRCONCAT(save_name, CStringTable().translate("st_game_saved").c_str(), ": ", S);
 		_s->wnd()->TextItemControl()->SetText(save_name);
 
+		xrr_broadcast_game_saved(S);
+
 		xr_strcat(S, ".dds");
 		FS.update_path(S1, "$game_saves$", S);
 
@@ -1133,15 +1135,15 @@ public:
 			return;
 		}
 
-		if (!*g_last_saved_game)
+		if (xrr_is_peer_session())
 		{
-			Msg("! cannot load last saved game since it hasn't been specified");
+			xrr_send_peer_load_last_save_request();
 			return;
 		}
 
-		if (xrr_is_peer_session())
+		if (!*g_last_saved_game)
 		{
-			Msg("[xrRazom] Load blocked: peer cannot load saves during co-op session");
+			Msg("! cannot load last saved game since it hasn't been specified");
 			return;
 		}
 

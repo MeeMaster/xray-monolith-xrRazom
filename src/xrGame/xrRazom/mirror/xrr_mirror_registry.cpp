@@ -208,6 +208,19 @@ void xrr_on_host_save_load(const char* save_name)
     if (mgr) mgr->on_host_save_load(save_name);
 }
 
+void xrr_broadcast_game_saved(const char* save_name)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (mgr && mgr->is_host())
+        mgr->broadcast_game_saved(save_name);
+}
+
+void xrr_send_peer_load_last_save_request()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (mgr) mgr->send_peer_load_last_save_request();
+}
+
 #include "Level.h"
 #include "entity_alive.h"
 

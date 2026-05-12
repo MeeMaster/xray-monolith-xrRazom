@@ -187,3 +187,9 @@ bool xrr_is_peer_session();
 // them via SESSION_RESET if the target save has no data for that peer.
 void xrr_on_host_save_load(const char* save_name);
 
+// Broadcast HOST_GAME_SAVED to all peers (called from CCC_ALifeSave after save).
+void xrr_broadcast_game_saved(const char* save_name);
+
+// Peer-side: send PEER_LOAD_LAST_SAVE_REQUEST to host (called from CCC_LoadLastSave).
+void xrr_send_peer_load_last_save_request();
+

@@ -5,4 +5,10 @@
 	<string id="ui_xrr_server_ip">
 		<text>Server IP:Port</text>
 	</string>
+	<string id="ui_mcm_xrrazom_allow_peer_save_load">
+		<text>Allow peer save/load</text>
+	</string>
+	<string id="ui_mcm_xrrazom_allow_peer_save_load_desc">
+		<text>Allow connected peers to request quicksave and load-last-save on the host.</text>
+	</string>
 </string_table>

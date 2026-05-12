@@ -135,6 +135,11 @@ enum class XrrMsgType : u8
 
     // --- peer-initiated level transition ---
     PEER_LEVEL_REQUEST    = 0x53, // peer → host: peer entered a level changer, request group transition
+
+    // --- peer-delegated save/load ---
+    PEER_QUICKSAVE_REQUEST       = 0x54, // peer → host: request quicksave
+    PEER_LOAD_LAST_SAVE_REQUEST  = 0x55, // peer → host: request load of most recent save
+    HOST_GAME_SAVED              = 0x56, // host → all peers: game saved notification (string name)
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

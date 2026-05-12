@@ -139,8 +139,39 @@ function main_menu:OnButton_load_clicked()
 end
 
 function main_menu:OnButton_last_save()
-    if IIsClient and IIsClient() then return end
-    get_console():execute("reconnect")
+    if IIsClient and IIsClient() then
+        if GameManager then
+            GameManager:SendPeerLoadLastSaveRequest()
+        end
+        return
+    end
+
+    if alife() == nil then
+        local flist = getFS():file_list_open_ex("$game_saves$",
+            bit_or(FS.FS_ListFiles, FS.FS_RootOnly), "*" .. ".scop")
+        flist:Sort(FS.FS_sort_by_modif_down)
+        local file = flist:GetAt(0)
+        if not file then return end
+        local file_name = string.sub(file:NameFull(), 0,
+            string.len(file:NameFull()) - string.len(".scop"))
+        exec_console_cmd("main_menu off")
+        exec_console_cmd("start server(" .. file_name .. "/single/alife/load) client(localhost)")
+        return
+    end
+
+    if db.actor and not db.actor:alive() then
+        self:LoadLastSave()
+        return
+    end
+
+    self.mbox_mode = 1
+    self.message_box:InitMessageBox("message_box_confirm_load_save")
+    self.message_box:ShowDialog(true)
+end
+
+function main_menu:LoadLastSave()
+    exec_console_cmd("main_menu off")
+    exec_console_cmd("load_last_save")
 end
 
 function main_menu:Show(f)
@@ -242,6 +273,11 @@ function main_menu:OnMsgCancel()
 end
 
 function main_menu:OnMsgYes()
+    if self.mbox_mode == 1 then
+        self:LoadLastSave()
+        self.mbox_mode = 0
+        return
+    end
     if self.mbox_mode == 4 then
         local input = self.message_box:GetHost()
         input = (input and input:match("^%s*(.-)%s*$")) or ""

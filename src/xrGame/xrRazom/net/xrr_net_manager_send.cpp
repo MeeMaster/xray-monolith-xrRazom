@@ -825,3 +825,35 @@ void XrrNetManager::send_inventory_restore(u64 peer_netid, const PeerPlayerData&
         peer_netid, (u32)pd.inventory.size(), pd.money);
 }
 
+// ── Peer-delegated save/load ────────────────────────────────────────────────
+
+static constexpr u32 PEER_SAVE_LOAD_COOLDOWN_MS = 3000;
+
+bool XrrNetManager::check_peer_save_load_cooldown()
+{
+    const u32 now = Device.dwTimeGlobal;
+    if (m_peer_save_load_cooldown_ms != 0 &&
+        (now - m_peer_save_load_cooldown_ms) < PEER_SAVE_LOAD_COOLDOWN_MS)
+        return false;
+    m_peer_save_load_cooldown_ms = now;
+    return true;
+}
+
+void XrrNetManager::send_peer_quicksave_request()
+{
+    send_to_host_reliable(XrrMsgType::PEER_QUICKSAVE_REQUEST, xr_vector<u8>{});
+}
+
+void XrrNetManager::send_peer_load_last_save_request()
+{
+    send_to_host_reliable(XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST, xr_vector<u8>{});
+}
+
+void XrrNetManager::broadcast_game_saved(pcstr save_name)
+{
+    if (!m_is_host) return;
+    XrrWriter w;
+    w.w_str(save_name);
+    send_rpc_all(XrrMsgType::HOST_GAME_SAVED, w.buf);
+}
+

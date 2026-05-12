@@ -8,6 +8,9 @@
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_artifact_sync.h"
 #include "xrr_net_manager.h"
+#include "UIGameCustom.h"
+#include "string_table.h"
+#include "../../../xrEngine/xr_ioconsole.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_time_manager.h"
@@ -125,8 +128,11 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::REQUEST_INVENTORY:     return "REQ_INV";
     case XrrMsgType::INVENTORY_RESTORE:     return "INV_RESTOR";
     case XrrMsgType::PLAYER_QUICKSLOTS:     return "PL_QSLOTS";
-    case XrrMsgType::PEER_LEVEL_REQUEST:   return "PEER_LVL_R";
-    default:                                return "UNKNOWN";
+    case XrrMsgType::PEER_LEVEL_REQUEST:          return "PEER_LVL_R";
+    case XrrMsgType::PEER_QUICKSAVE_REQUEST:      return "PEER_QSAVE";
+    case XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST: return "PEER_LOAD";
+    case XrrMsgType::HOST_GAME_SAVED:              return "GAME_SAVED";
+    default:                                       return "UNKNOWN";
     }
 }
 
@@ -1053,6 +1059,63 @@ static void handle_trader_delta(lua_State* /*L*/, XrrReader& rd)
                            ammo_count, remaining_uses, new_money);
 }
 
+// ── Peer-delegated save/load handlers ─────────────────────────────────────────
+
+static bool check_peer_save_load_allowed(lua_State* L, XrrNetManager* mgr, const char* tag)
+{
+    if (!mgr || !mgr->is_host()) return false;
+
+    lua_getglobal(L, "AllowPeerSaveLoad");
+    bool allowed = lua_isnil(L, -1) || lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    if (!allowed) {
+        Msg("[xrRazom] %s denied by MCM", tag);
+        return false;
+    }
+
+    if (!mgr->check_peer_save_load_cooldown()) {
+        Msg("[xrRazom] %s throttled (cooldown)", tag);
+        return false;
+    }
+
+    return true;
+}
+
+static void handle_peer_quicksave_request(lua_State* L)
+{
+    auto* mgr = XrrNetManager::get();
+    if (!check_peer_save_load_allowed(L, mgr, "PEER_QUICKSAVE_REQUEST")) return;
+    if (!xrr_lua_call_safe(L, "OnPeerQuicksaveRequest", 0))
+        Msg("![xrRazom] PEER_QUICKSAVE_REQUEST: Lua call failed (function missing or error)");
+}
+
+static void handle_peer_load_last_save_request(lua_State* L)
+{
+    auto* mgr = XrrNetManager::get();
+    if (!check_peer_save_load_allowed(L, mgr, "PEER_LOAD_LAST_SAVE_REQUEST")) return;
+    Msg("[xrRazom] PEER_LOAD_LAST_SAVE_REQUEST accepted — executing load_last_save");
+    Console->Execute("load_last_save");
+}
+
+static void handle_host_game_saved(XrrReader& rd)
+{
+    XrrStrView name = rd.r_str();
+    xr_string s_name(name.ptr, name.len);
+
+    if (CurrentGameUI())
+    {
+        StaticDrawableWrapper* s = CurrentGameUI()->AddCustomStatic("game_saved", true);
+        if (s && s->wnd())
+        {
+            xr_string text = CStringTable().translate("st_game_saved").c_str();
+            text += ": ";
+            text += s_name;
+            s->wnd()->TextItemControl()->SetText(text.c_str());
+        }
+    }
+    Msg("[xrRazom] HOST_GAME_SAVED: %s", s_name.c_str());
+}
+
 // ── Inbound typed dispatch (main-thread only) ─────────────────────────────────
 
 static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender, const xr_vector<u8>& raw)
@@ -1129,6 +1192,9 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         }
         break;
     }
+    case XrrMsgType::PEER_QUICKSAVE_REQUEST:      handle_peer_quicksave_request(L); break;
+    case XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST: handle_peer_load_last_save_request(L); break;
+    case XrrMsgType::HOST_GAME_SAVED:             handle_host_game_saved(rd); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

@@ -72,9 +72,8 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         (void)radiation;  // not yet applied to proxy — sync wire-format only
 
         auto* mgr = XrrNetManager::get();
-        if (!mgr) return true;
+        if (!mgr || !g_pGameLevel) return true;
 
-        // Resolve client_id (where the proxy stalker lives) on this side.
         u16 client_id;
         if (mgr->is_host())
         {
@@ -188,7 +187,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         xr_string torch_sec(torch_sv.ptr,    torch_sv.len);
 
         auto* mgr = XrrNetManager::get();
-        if (!mgr) return true;
+        if (!mgr || !g_pGameLevel) return true;
 
         u16 client_id = mgr->player_dummy_client_id(sender_netid);
         if (client_id == u16(-1))
@@ -235,9 +234,8 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         float vx = rd.r_f32(), vy = rd.r_f32(), vz = rd.r_f32();
 
         auto* mgr = XrrNetManager::get();
-        if (!mgr) return true;
+        if (!mgr || !g_pGameLevel) return true;
 
-        // Resolve dummy client_id (where the proxy stalker lives on this side).
         u16 client_id;
         if (mgr->is_host())
         {

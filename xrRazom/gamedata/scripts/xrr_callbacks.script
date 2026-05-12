@@ -242,21 +242,22 @@ function on_game_start()
     -- RegisterScriptCallback("on_key_press",          on_key_press)
     RegisterScriptCallback("on_option_change",      RestoreSettings)
 
-    -- [HOOK 5] Block peer save/load — F5/F6/menu-save blocked by on_before_save_input,
-    -- F9/quickload blocked by on_before_load_input. Console commands are blocked in C++.
+    -- [HOOK 5] Peer save/load delegation — F5/F6/menu-save delegated to host via
+    -- on_before_save_input, F9/quickload via on_before_load_input. Death screen
+    -- "load_last_save" delegated in C++ (console_commands.cpp).
     RegisterScriptCallback("on_before_save_input", function(flags, save_type, save_name)
         if IIsClient() then
             flags.ret = true
-            if db.actor then
-                news_manager.send_tip(db.actor, "Saving is disabled during co-op", nil, nil, 3000)
+            if db.actor and GameManager then
+                GameManager:SendPeerQuicksaveRequest()
             end
         end
     end)
     RegisterScriptCallback("on_before_load_input", function(dik, bind, flags)
         if IIsClient() then
             flags.ret = true
-            if db.actor then
-                news_manager.send_tip(db.actor, "Loading is disabled during co-op", nil, nil, 3000)
+            if db.actor and GameManager then
+                GameManager:SendPeerLoadLastSaveRequest()
             end
         end
     end)

@@ -328,6 +328,12 @@ public:
     void    rpc_game_news(pcstr caption, pcstr text, pcstr texture,
                           u32 delay, u32 show_time, u8 type);
 
+    // Peer-delegated save/load.
+    void    send_peer_quicksave_request();
+    void    send_peer_load_last_save_request();
+    void    broadcast_game_saved(pcstr save_name);
+    bool    check_peer_save_load_cooldown();
+
     // Lua toggle: suppress auto-broadcast from _give_news for the next call.
     void    set_news_broadcast(bool enabled) { m_news_broadcast = enabled; }
     bool    news_broadcast() const           { return m_news_broadcast; }
@@ -344,6 +350,7 @@ private:
     // after the intercept is skipped. Prevents the peer from re-intercepting
     // the host-directed transition as a new level-changer request.
     bool                m_host_directed_level_change{ false };
+    u32                 m_peer_save_load_cooldown_ms{ 0 };
 
     // Pending join target — persists across Lua VM restarts.
     xr_string           m_pending_join_level;
