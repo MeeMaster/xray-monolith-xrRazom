@@ -1,0 +1,192 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this repo is
+
+xrRazom is a peer-to-peer co-op networking layer bolted onto STALKER Anomaly (xray-monolith engine). It lives entirely in `src/xrGame/xrRazom/` (C++) and `xrRazom/gamedata/scripts/` (Lua). The rest of the engine is upstream baseline — do not modify it unless injecting an xrRazom call via `xrr_engine_bridge.h`.
+
+---
+
+## Build & deploy
+
+**User always triggers the build manually. Never run `build.ps1` or MSBuild yourself.**
+
+```powershell
+# Default: build DX11-AVX + deploy scripts, exe, GNS dlls to both test installs
+.\build.ps1
+
+# Script-only change (no C++ touched):
+.\build.ps1 -SkipBuild
+
+# Other configs:
+.\build.ps1 -Config DX11
+.\build.ps1 -All          # all DX8..DX11-AVX
+```
+
+Toolchain: MSVC v143, Win10 SDK 10.0.22621.0, `/std:c++17`.  
+Solution: `src/engine-vs2022.sln`, project: `src/xrGame/xrRazom/xrRazom.vcxproj`.
+
+Deploy targets: `D:\Games\Anomaly xrRazom\` (host) and `D:\Games\Anomaly xrRazom Peer\` (Sandboxie peer).
+
+**Script edits:** always edit `xrRazom/gamedata/scripts/` in the repo. Never touch `D:/Games/.../gamedata` directly — `build.ps1 -SkipBuild` copies them.
+
+---
+
+## xrRazom C++ layout
+
+```
+src/xrGame/xrRazom/
+  core/     xrr_engine_bridge.h    ← only header engine files include
+            xrr_buf.h              ← XrrWriter/XrrReader (message serialisation)
+            xrr_lua_call.h         ← safe Lua callback helpers
+            xrr_gns_version.h      ← GNS protocol version constant
+  net/      xrr_net_manager.h/cpp  ← XrrNetManager singleton (Lua: SteamGameManager())
+            xrr_net_manager_send.cpp ← outbound RPC send methods
+            xrr_net_rpc.h          ← XrrMsgType enum + AiStateMask + XrrRpcDispatcher
+            xrr_net_rpc.cpp        ← all inbound message handlers (dispatch_one switch)
+            xrr_net_handshake.h/cpp ← connection handshake + nickname validation
+            xrr_net_init.h/cpp     ← GNS library init/shutdown
+            xrr_net_sockets.h/cpp  ← GNS socket wrappers
+            xrr_net_script.cpp     ← luabind registrations (GameManager / SteamGameManager)
+            xrr_net_level_change.cpp ← level transition orchestration
+            xrr_net_send_level.cpp ← LOAD_LEVEL outbound
+            xrr_rpc_join.cpp       ← join-phase bulk handlers
+            xrr_rpc_alife.cpp      ← NPC online/state handlers
+            xrr_rpc_player_sync.cpp
+            xrr_rpc_npc_hit.cpp
+            xrr_rpc_monster_ability.h/cpp ← monster ability effect handlers
+  player/   xrr_player_manager.h/cpp ← peer registry (netid ↔ proxy mapping)
+            xrr_proxy_stalker.h/cpp ← CProxyStalker: the peer avatar entity
+            xrr_peer_proxy.cpp     ← proxy spawn/release helpers
+            xrr_peer_data.h        ← PeerPlayerData struct
+            xrr_peer_db.h/cpp      ← persistent peer data (inventory, faction, etc.)
+            xrr_peer_anim.cpp      ← PEER_ANIM state machine
+            xrr_player_sync.h/cpp  ← outbound PLAYER_STATE delta baseline
+            xrr_player_lean.h/cpp  ← spine bone callbacks for lean/pitch
+  mirror/   xrr_mirror_registry.h/cpp ← NPC mirror set (peer side)
+            xrr_mirror_apply.h/cpp ← apply incoming NPC state to mirror entity
+            xrr_mirror_helpers.h   ← shared mirror utility functions
+            xrr_mirror_spawn.cpp   ← spawn/release mirror entities
+            xrr_mirror_weapon.cpp  ← mirror weapon ensure/swap
+            xrr_mirror_detector.cpp ← mirror detector ensure/swap
+            xrr_mirror_torch.cpp   ← mirror torch sync
+            xrr_npc_inventory.cpp  ← NPC inventory sync on join
+            xrr_device_torso.h/cpp ← per-frame detector/PDA torso overlay
+  sync/     xrr_join_sync.h/cpp    ← two-phase join orchestration
+            xrr_online_bulk.h/cpp  ← ALIFE_ONLINE_BULK accumulator
+            xrr_physics_sync.h/cpp
+            xrr_artifact_sync.h/cpp
+            xrr_destroyable_sync.h/cpp
+            xrr_container_sync.h/cpp
+            xrr_world_items.h/cpp
+            xrr_pda_sync.h/cpp
+            xrr_npc_lock.h/cpp     ← NPC lock for trader sync
+            xrr_trade_sync.h/cpp   ← trader stock/buy/sell sync
+            xrr_pstor_serialize.h/cpp
+            xrr_pstor_types.h      ← pstor key/type definitions
+            xrr_grenade_send.cpp   ← grenade launch replication
+            xrr_sound_send.cpp     ← NPC sound replication
+            xrr_alife_send.cpp     ← alife entity online/offline send helpers
+  ai/       xrr_ai_broadcast.h/cpp ← per-tick ALIFE_NPC_STATE_BULK delta encoder
+            xrr_ai_flags.h
+```
+
+---
+
+## Engine injection pattern
+
+Engine files `#include "xrRazom/core/xrr_engine_bridge.h"` — that is the **only** xrRazom header they see. All injection points are free functions declared there:
+
+```cpp
+bool xrr_is_host();
+bool xrr_is_mirror_npc(u16 id);
+bool xrr_is_player_dummy(u16 id);
+bool xrr_is_mirror_torch_item(u16 id);
+void xrr_on_object_net_spawn(CGameObject*);
+void xrr_on_entity_die(CGameObject*);
+void xrr_send_peer_npc_hit(u16 target_client_id, const SHit&);
+void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit&);
+// ... (see xrr_engine_bridge.h for full list)
+```
+
+**Never use `Local()` / `Remote()` flags to detect xrRazom mirrors** — those gate dormant vanilla MP paths. Use `xrr_is_mirror_npc(id)` / `xrr_is_player_dummy(id)` instead.
+
+Key engine files that call xrRazom: `Level_start.cpp`, `Level_Bullet_Manager.cpp`, `Actor.cpp`, `Actor_Network.cpp`, `CustomMonster.cpp`, `entity_alive.cpp`, `alife_update_manager.cpp`, `alife_storage_manager.cpp`, `CGameObject::net_Spawn`, `CEntityAlive::Die`, `CSoundPlayer::play()`.
+
+---
+
+## Message protocol
+
+**`XrrMsgType`** is defined in `src/xrGame/xrRazom/net/xrr_net_rpc.h` (enum class, u8).  
+**Next free slot: `0x54`** (last assigned: `PEER_LEVEL_REQUEST = 0x53`).
+
+Adding a message requires four symmetric changes:
+1. `xrr_net_rpc.h` — add enum entry with comment
+2. `xrr_net_manager.h/cpp` (or `xrr_net_manager_send.cpp`) — writer (outbound RPC method)
+3. `xrr_net_rpc.cpp` — reader (`dispatch_one` switch case)
+4. `xrr_net_client.script` or `xrr_net_server.script` — Lua handler (if needed)
+
+**Wire format:** `XrrWriter` / `XrrReader` from `xrr_buf.h`. Messages begin with `XrrMsgType` (1 byte) prepended by `XrrRpcDispatcher::send_reliable` / `send_unreliable`. Don't include the type byte in the payload vector — the dispatcher adds it.
+
+**`u64` in Lua bindings:** luabind cannot bind `u64` directly (loses precision). Wrap as two `u32` (hi/lo) or use the existing `xr_string` netid helpers. Never expose a raw `u64` to Lua.
+
+**`AiStateMask`** (also in `xrr_net_rpc.h`): delta bits for `ALIFE_NPC_STATE_BULK`. Only set bits are serialised. `PLAYER_RADIATION`, `PLAYER_LEAN`, `PLAYER_SHOTS` are player-proxy-specific.
+
+---
+
+## Lua scripts
+
+```
+xrRazom/gamedata/scripts/
+  xrr_core.script              ← init, module registration
+  xrr_callbacks.script         ← lifecycle callbacks (actor_on_first_update, etc.)
+  xrr_net_client.script        ← peer-side RPC handlers (OnXxx callbacks from C++)
+  xrr_net_server.script        ← host-side RPC handlers
+  xrr_binder_player.script     ← CProxyStalker Lua binder
+  xrr_mcm.script               ← MCM options UI
+  xrr_patch_client.script      ← peer-side alife/spawn patches
+  xrr_patch_common.script      ← shared patches (both host + peer)
+  xrr_patch_tasks.script       ← task system patches
+  xrr_patch_weather.script     ← weather sync patches
+  xrr_patch_anomalies.script   ← anomaly zone sync patches
+  xrr_patch_activatables.script ← door/campfire/button sync patches
+  ui_main_menu.script          ← main menu override (host/join UI)
+```
+
+**Cross-script globals:** write `_G.MyName = value`; read as `MyName`. Never use `setfenv` on xrRazom modules.
+
+**DLL → Lua → DLL round-trips are forbidden.** If C++ fires a Lua callback and that callback's only work is to call back into C++ (GameManager / SteamGameManager / engine methods), that is a loop — move the logic to C++.
+
+**Heavy sync logic belongs in C++.** Lua gets only essentials: callbacks, MCM, thin wrappers. Promote Lua prototypes to C++ when they need performance, stability, or closure from Lua's scripting environment.
+
+---
+
+## Runtime topology
+
+- `XrrNetManager::instance()` — singleton; Lua sees it as `SteamGameManager()` (luabind alias `GameManager`).
+- `XrrNetManager::is_host()` — true on the server-side process. `IsGameTypeSingle()` is always true in Anomaly; ignore it entirely.
+- The GNS poll thread calls `enqueue()` on the inbound queue. `dispatch_pending()` drains it on the main game tick (`XrrNetManager::update`).
+- Join is two-phase: Phase A = host sends bulk snapshots; `JOIN_PRE_COMPLETE (0x2E)` closes Phase A and opens the peer's first-update gate. Phase B = real-time delta stream begins.
+- Player proxies: host spawns a `CAI_Stalker`-backed `CProxyStalker` per peer. Peer sees a local mirror of this stalker. `XrrNetManager::register_player_dummy` / `release_player_dummy` track the `netid ↔ host_id ↔ client_id` mapping.
+- Mirror NPCs: peer spawns local `CAI_Stalker` clones of host's online entities. `MirrorRegistry` tracks them. State delivered via `ALIFE_NPC_STATE_BULK` (unreliable, per-tick delta-encoded).
+
+---
+
+## Configs & assets
+
+```
+xrRazom/gamedata/
+  configs/mod_system_xrr_attachments.ltx  ← weapon attachment overrides
+  configs/mod_system_xrr_proxy.ltx        ← proxy stalker profile
+  configs/text/eng|rus/ui_xrrazom.xml     ← UI strings
+  meshes/actors/modded_stalker_animations/ ← OMF animation assets for peer proxy
+```
+
+Unpacked vanilla configs for reference: `C:\tmp\anomaly_unpacked\configs\`.
+
+---
+
+## Commit discipline
+
+**Do not commit before the user has tested the change in-game.** "Implement this" ≠ "commit this". Wait for an explicit commit instruction after in-game verification.
