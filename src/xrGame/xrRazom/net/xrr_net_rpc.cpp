@@ -1120,9 +1120,15 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::ARTIFACT_REVEAL:      xrr_handle_artifact_reveal(rd); break;
     case XrrMsgType::DETECTOR_BEEP:        xrr_handle_detector_beep(rd); break;
     case XrrMsgType::SESSION_RESET:
-        Msg("[xrRazom] SESSION_RESET received — host ended the session");
-        if (L) xrr_lua_call_safe(L, "OnSessionReset", 0);
+    {
+        u8 reason = rd.good() ? rd.r_u8() : 0;
+        Msg("[xrRazom] SESSION_RESET received — reason=%u", reason);
+        if (L) {
+            lua_pushnumber(L, reason);
+            xrr_lua_call_safe(L, "OnSessionReset", 1);
+        }
         break;
+    }
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;
@@ -1138,6 +1144,7 @@ static bool is_join_flow_msg(u8 type_byte)
     case XrrMsgType::SHOW_START:
     case XrrMsgType::LOAD_LEVEL:
     case XrrMsgType::SESSION_RESET:
+    case XrrMsgType::JOIN_PRE_COMPLETE:
         return true;
     default:
         return false;
@@ -1252,6 +1259,18 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         if (msg.data[0] != PS_TYPE) continue;
         auto it = last_ps.find(msg.sender);
         if (it != last_ps.end() && it->second != i) continue;
+        dispatch_one(L, msg.sender, msg.data);
+        msg.data.clear();
+    }
+
+    // 3a½. Critical join sentinels — budget-exempt so they can't be starved
+    //       by a continuous PLAYER_STATE stream.
+    static constexpr u8 JPC_TYPE = static_cast<u8>(XrrMsgType::JOIN_PRE_COMPLETE);
+    for (size_t i = 0; i < msgs.size(); ++i)
+    {
+        auto& msg = msgs[i];
+        if (msg.data.empty()) continue;
+        if (msg.data[0] != JPC_TYPE) continue;
         dispatch_one(L, msg.sender, msg.data);
         msg.data.clear();
     }

@@ -215,6 +215,12 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     }
     XrrPdaSync::invalidate_stale_stash_anchors();
 
+    // Snapshot before Lua call — OnLoadLevel calls SetGameLoaded(false) which
+    // clears the flag, so we can't rely on is_game_loaded() afterwards.
+    const bool was_in_game = XrrNetManager::get() && XrrNetManager::get()->is_game_loaded();
+    const bool same_level  = was_in_game && g_pGameLevel
+                             && level_str == Level().name().c_str();
+
     lua_pushlstring(L, level_name.ptr, level_name.len);
     lua_pushnumber(L, static_cast<lua_Number>(lvid));
     lua_pushnumber(L, static_cast<lua_Number>(gvid));
@@ -229,8 +235,28 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
 
     if (auto* mgr = XrrNetManager::get())
     {
-        if (!mgr->is_game_loaded())
+        if (same_level)
+        {
+            // Same-level reload: Lua deferred a disconnect (no ChangeLevel, no
+            // autosave — the peer's autosave captures stale xrRazom state that
+            // crashes on reload). After engine restart, main_menu:Update sees
+            // ConsumePendingAutoRejoin() and calls StartGame → fresh new game →
+            // xrr_override_actor_level moves actor using pending_join data.
+            mgr->set_game_loaded(false);          // reset baselines
+            mgr->clear_stale_entity_lists();      // stale IDs invalid after fresh start
+            mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);  // re-set
+            mgr->set_host_directed_level_change(true);
+            mgr->set_pending_auto_rejoin(true);
+            Msg("[xrRazom] LOAD_LEVEL | same-level reload — disconnect + fresh rejoin  game_loaded=%d",
+                (int)mgr->is_game_loaded());
+        }
+        else if (!was_in_game && !mgr->is_game_loaded())
+        {
+            // Pre-game only: Lua couldn't call ChangeLevel (no level.present()).
+            // Boot the engine from main menu via StartGame.
+            // In-game cross-level: ChangeLevel → MakeReconnect handles it.
             try_start_game(L);
+        }
     }
 }
 
@@ -469,7 +495,11 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
 // first-update gate opens once this fires.
 static void handle_join_pre_complete(lua_State* L, XrrReader& /*rd*/)
 {
-    if (XrrNetManager* mgr = XrrNetManager::get())
+    auto* mgr = XrrNetManager::get();
+    Msg("[xrRazom] JOIN_PRE_COMPLETE received  game_loaded=%d  level=%s",
+        mgr ? (int)mgr->is_game_loaded() : -1,
+        g_pGameLevel ? Level().name().c_str() : "none");
+    if (mgr)
         mgr->mark_join_complete();
     xrr_lua_call_safe(L, "OnJoinPreComplete", 0);
 }

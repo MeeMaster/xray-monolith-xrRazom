@@ -179,3 +179,11 @@ void xrr_talk_host_lock(u16 npc_local_id);
 // Peer: release the pending NPC lock (e.g. NPC died before dialog opened).
 void xrr_talk_release_pending();
 
+// Returns true when this machine is a connected peer (not host, not solo).
+bool xrr_is_peer_session();
+
+// Called from Level_network_messages.cpp before M_LOAD_GAME / M_RELOAD_GAME
+// processing begins. Notifies connected peers via LOAD_LEVEL or disconnects
+// them via SESSION_RESET if the target save has no data for that peer.
+void xrr_on_host_save_load(const char* save_name);
+

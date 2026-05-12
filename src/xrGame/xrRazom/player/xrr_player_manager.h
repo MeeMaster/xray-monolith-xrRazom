@@ -44,6 +44,8 @@ public:
     };
     const xr_vector<PeerInfo>& peers() const { return m_peers; }
 
+    bool is_ready(u64 netid) const;
+
 private:
     xr_vector<PeerInfo>  m_peers;
     xr_vector<u64>       m_ready_peers;  // netids that already received join bundle

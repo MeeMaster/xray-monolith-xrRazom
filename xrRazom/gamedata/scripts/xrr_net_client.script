@@ -287,13 +287,25 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
     -- If already on a real level, trigger the transition immediately.
     -- If pre-game: C++ try_start_game triggers engine boot with direct level load.
     if level.present() then
-        -- Clear game_loaded so the new level's actor_on_first_update re-fires SetGameLoaded.
-        GameManager:SetGameLoaded(false)
-        local p = vector():set(JoinTargetX or 0, JoinTargetY or 0, JoinTargetZ or 0)
-        local l, g = JoinTargetLvid, JoinTargetGvid
-        JoinTargetLevel = nil; JoinTargetLvid = nil; JoinTargetGvid = nil
-        JoinTargetX = nil; JoinTargetY = nil; JoinTargetZ = nil
-        ChangeLevel(p, l, g, VEC_ZERO)
+        if level.name() == level_name then
+            -- Same-level reload: disconnect + fresh start (no autosave).
+            -- DON'T call SetGameLoaded(false) here — C++ does it after this
+            -- returns, then re-sets pending_join for xrr_override_actor_level.
+            JoinTargetLevel = nil; JoinTargetLvid = nil; JoinTargetGvid = nil
+            JoinTargetX = nil; JoinTargetY = nil; JoinTargetZ = nil
+            log("[xrRazom] OnLoadLevel | same-level reload — disconnect + fresh rejoin")
+            CreateTimeEvent(0, "xrr_samelevel_reload", 0, function()
+                exec_console_cmd("disconnect")
+                return true
+            end)
+        else
+            GameManager:SetGameLoaded(false)
+            local p = vector():set(JoinTargetX or 0, JoinTargetY or 0, JoinTargetZ or 0)
+            local l, g = JoinTargetLvid, JoinTargetGvid
+            JoinTargetLevel = nil; JoinTargetLvid = nil; JoinTargetGvid = nil
+            JoinTargetX = nil; JoinTargetY = nil; JoinTargetZ = nil
+            ChangeLevel(p, l, g, VEC_ZERO)
+        end
     end
 end
 
@@ -587,11 +599,16 @@ local function OnSessionEnd()
     xrr_session_cleanup()
 end
 
-local function OnSessionReset()
-    log("[xrRazom] OnSessionReset — host ended session")
+local function OnSessionReset(reason)
+    reason = reason or 0
+    local msg = "Host ended the session"
+    if reason == 1 then
+        msg = "Host loaded a save without your character data — disconnecting"
+    end
+    log("[xrRazom] OnSessionReset — reason=" .. tostring(reason) .. " msg=" .. msg)
     xrr_session_cleanup()
     if db.actor then
-        news_manager.send_tip(db.actor, "Host ended the session", nil, "nano", 10000)
+        news_manager.send_tip(db.actor, msg, nil, "nano", 10000)
     end
     -- Defer disconnect to next frame — calling it during RPC dispatch would
     -- destroy the Lua VM while the C++ dispatch loop is still running.

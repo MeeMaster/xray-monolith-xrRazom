@@ -11,6 +11,7 @@
 #include "ai_space.h"
 #include "game_graph.h"
 #include "Level.h"
+#include "saved_game_wrapper.h"
 #include <cmath>
 
 // ── Per-level sync cache clear ───────────────────────────────────────────────
@@ -105,6 +106,157 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     xrr_player_sync_reset();
 
     Msg("[xrRazom] Host level change: broadcast done, state reset for %s.", level_name);
+}
+
+// ── Host in-game save load ──────────────────────────────────────────────────
+// Called from Level_network_messages.cpp before M_LOAD_GAME / M_RELOAD_GAME
+// processing. Loads the target save's .xrr_peers sidecar, sends LOAD_LEVEL
+// (with inventory) to peers that exist in the sidecar, sends SESSION_RESET
+// (reason=1) to peers without data, and resets all level-specific state.
+
+void XrrNetManager::on_host_save_load(pcstr save_name)
+{
+    if (!m_is_host || m_players.peers().empty())
+        return;
+
+    if (!save_name || !save_name[0])
+        return;
+
+    // ── 1. Load the target save's sidecar into a temporary PeerDb ────────────
+
+    XrrPeerDb save_db;
+    save_db.load(save_name);
+
+    // ── 2. Resolve the save's target level ───────────────────────────────────
+
+    if (!CSavedGameWrapper::saved_game_exist(save_name))
+    {
+        Msg("[xrRazom] on_host_save_load: save '%s' not found — skipping peer notify", save_name);
+        return;
+    }
+
+    CSavedGameWrapper wrapper(save_name);
+    LPCSTR level_name = wrapper.level_name();
+
+    // Find a game graph vertex on that level for gvid/lvid + fallback spawn pos.
+    const CGameGraph::SLevel& lvl = ai().game_graph().header().level(level_name);
+    GameGraph::_GRAPH_ID best_gvid = GameGraph::_GRAPH_ID(-1);
+    Fvector fallback_pos{ 0, 0, 0 };
+    {
+        GameGraph::_GRAPH_ID n = ai().game_graph().header().vertex_count();
+        for (GameGraph::_GRAPH_ID i = 0; i < n; ++i)
+        {
+            if (ai().game_graph().vertex(i)->level_id() == lvl.id())
+            {
+                best_gvid   = i;
+                fallback_pos = ai().game_graph().vertex(i)->level_point();
+                break;
+            }
+        }
+    }
+    if (best_gvid == GameGraph::_GRAPH_ID(-1))
+    {
+        Msg("! [xrRazom] on_host_save_load: no game vertex found for level '%s'", level_name);
+        return;
+    }
+    u32 best_lvid = ai().game_graph().vertex(best_gvid)->level_vertex_id();
+
+    Msg("[xrRazom] on_host_save_load: save='%s' level='%s' gvid=%u lvid=%u  peers=%u  sidecar_entries=%s",
+        save_name, level_name, (u32)best_gvid, best_lvid,
+        (u32)m_players.peers().size(), save_db.empty() ? "empty" : "present");
+
+    // ── 3. Notify each peer ──────────────────────────────────────────────────
+
+    xr_vector<u64> peers_to_keep;
+    int peer_idx = 0;
+
+    for (const auto& peer : m_players.peers())
+    {
+        xr_string nick = m_players.peer_nickname(peer.netid);
+        PeerPlayerData* pd = save_db.find(nick.c_str());
+
+        if (pd)
+        {
+            pcstr faction = pd->faction.empty() ? "" : pd->faction.c_str();
+
+            // Use the peer's saved position if available, otherwise fallback.
+            Fvector spawn_pos = (pd->last_pos.magnitude() > 0.1f) ? pd->last_pos : fallback_pos;
+
+            // Slight XZ spread for multiple peers.
+            const float angle = peer_idx * 2.09f;
+            spawn_pos.x += std::cos(angle) * 1.5f;
+            spawn_pos.z += std::sin(angle) * 1.5f;
+
+            send_load_level(peer.netid, level_name, best_lvid, best_gvid,
+                            spawn_pos.x, spawn_pos.y, spawn_pos.z,
+                            faction, pd);
+            peers_to_keep.push_back(peer.netid);
+            ++peer_idx;
+
+            Msg("[xrRazom] on_host_save_load: LOAD_LEVEL sent to '%s' (netid=%llu) with %u inv items",
+                nick.c_str(), peer.netid, (u32)pd->inventory.size());
+        }
+        else
+        {
+            // No sidecar data for this peer — disconnect with reason.
+            XrrWriter w;
+            w.w_u8(1);  // reason: no peer data in loaded save
+            send_rpc_to(peer.netid, XrrMsgType::SESSION_RESET, w.buf);
+
+            Msg("[xrRazom] on_host_save_load: SESSION_RESET (no data) sent to '%s' (netid=%llu)",
+                nick.c_str(), peer.netid);
+        }
+    }
+
+    // ── 4. Collect stale proxy host IDs for deferred alife release ────────────
+
+    m_stale_proxy_host_ids.clear();
+    for (const auto& peer : m_players.peers())
+    {
+        u32 hid = player_dummy_host_id(peer.netid);
+        if (hid != 0)
+            m_stale_proxy_host_ids.push_back(hid);
+    }
+
+    // ── 5. Clear level-specific tracking state ───────────────────────────────
+
+    clear_player_dummy_maps();
+    collect_stale_mirrors();
+    m_mirrors.clear();
+    clear_level_sync_state();
+
+    // ── 6. Allow sync_join_all to re-run on CLIENT_READY after reload ────────
+
+    for (const auto& peer : m_players.peers())
+        m_players.clear_ready(peer.netid);
+
+    // ── 7. Reset broadcast state ─────────────────────────────────────────────
+    // Don't set m_game_loaded = false: same-level QuickLoad won't fire
+    // actor_on_first_update, so the flag would stay false forever — gating
+    // dispatch_pending and blocking CLIENT_READY from reconnecting peers.
+    // Cross-level MakeReconnect calls set_game_loaded(true) from
+    // actor_on_first_update; calling it here is idempotent (stale lists
+    // already cleared after the first run).
+
+    m_ai_broadcast.reset();
+    m_phys_broadcast.reset();
+    xrr_player_sync_reset();
+    set_game_loaded(true);   // releases stale proxies + keeps dispatch gate open
+
+    // ── 8. Reload PeerDb from sidecar, preserving live connection state ──────
+
+    m_peer_db.load(save_name);
+    for (u64 netid : peers_to_keep)
+    {
+        xr_string nick = m_players.peer_nickname(netid);
+        if (PeerPlayerData* pd = m_peer_db.find(nick.c_str()))
+        {
+            pd->netid     = netid;
+            pd->connected = true;
+        }
+    }
+
+    Msg("[xrRazom] on_host_save_load: state reset complete for save '%s'.", save_name);
 }
 
 // ── Peer-initiated level transition ─────────────────────────────────────────

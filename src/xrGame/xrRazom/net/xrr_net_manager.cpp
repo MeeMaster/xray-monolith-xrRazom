@@ -196,7 +196,11 @@ bool XrrNetManager::has_peer_data_lua(pcstr nickname) const
 
 void XrrNetManager::set_game_loaded(bool loaded)
 {
+    bool was = m_game_loaded;
     m_game_loaded = loaded;
+    Msg("[xrRazom] set_game_loaded(%s)  was=%s  queue=%u  is_host=%d",
+        loaded ? "true" : "false", was ? "true" : "false",
+        (u32)m_rpc.queue_size(), (int)m_is_host);
     if (loaded)
     {
         CActor* actor = Actor();
@@ -204,19 +208,30 @@ void XrrNetManager::set_game_loaded(bool loaded)
         Msg("[xrRazom] set_game_loaded(true): actor money=%u, pending_restore_money=%u, pending_inv=%u",
             money, m_pending_restore_money, (u32)m_pending_restore_inventory.size());
 
-        // Release stale proxy entities from the previous level. They went offline
-        // when the old level unloaded; alife()->release() removes them so they
-        // don't accumulate across transitions.
+        // Release stale proxy entities. Normally offline after a level transition;
+        // may still be online during same-level save reloads.
         if (!m_stale_proxy_host_ids.empty())
         {
             if (const CALifeSimulator* ca = ai().get_alife())
             {
+                CALifeSimulator* a = const_cast<CALifeSimulator*>(ca);
                 for (u32 hid : m_stale_proxy_host_ids)
                 {
                     CSE_Abstract* se = ca->objects().object(static_cast<u16>(hid), true);
-                    if (se)
+                    if (!se) continue;
+                    CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
+                    if (ao && ao->m_bOnline && g_pGameLevel)
                     {
-                        CALifeSimulator* a = const_cast<CALifeSimulator*>(ca);
+                        NET_Packet P;
+                        P.w_begin(M_EVENT);
+                        P.w_u32(Level().timeServer());
+                        P.w_u16(GE_DESTROY);
+                        P.w_u16(static_cast<u16>(hid));
+                        Level().Send(P, net_flags(TRUE, TRUE));
+                        Msg("[xrRazom] GE_DESTROY stale online proxy id=%u", hid);
+                    }
+                    else
+                    {
                         a->release(se, true);
                         Msg("[xrRazom] Released stale proxy id=%u", hid);
                     }
@@ -225,9 +240,10 @@ void XrrNetManager::set_game_loaded(bool loaded)
             m_stale_proxy_host_ids.clear();
         }
 
-        // Release stale mirror NPC entities from the previous level (peer-side).
-        // These were online when mirrors().clear() ran, so alife release was
-        // deferred to here where the old level is unloaded and they're offline.
+        // Release stale mirror NPC entities + their children (peer-side).
+        // Children = default loadout items the engine spawns from the NPC's
+        // section config. If not released they orphan in the alife DB, get
+        // saved in autosave, and accumulate across transitions → OOM.
         if (!m_stale_mirror_client_ids.empty())
         {
             if (const CALifeSimulator* ca = ai().get_alife())
@@ -236,10 +252,29 @@ void XrrNetManager::set_game_loaded(bool loaded)
                 for (u16 cid : m_stale_mirror_client_ids)
                 {
                     CSE_Abstract* se = ca->objects().object(cid, true);
-                    if (se)
+                    if (!se) continue;
+                    CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
+                    if (ao && ao->m_bOnline && g_pGameLevel)
                     {
+                        NET_Packet P;
+                        P.w_begin(M_EVENT);
+                        P.w_u32(Level().timeServer());
+                        P.w_u16(GE_DESTROY);
+                        P.w_u16(cid);
+                        Level().Send(P, net_flags(TRUE, TRUE));
+                        Msg("[xrRazom] GE_DESTROY stale online mirror id=%u", cid);
+                    }
+                    else
+                    {
+                        const xr_vector<u16> children_copy = se->children;
+                        for (u16 child_id : children_copy)
+                        {
+                            CSE_Abstract* child_se = ca->objects().object(child_id, true);
+                            if (child_se) a->release(child_se, true);
+                        }
                         a->release(se, true);
-                        Msg("[xrRazom] Released stale mirror id=%u", cid);
+                        Msg("[xrRazom] Released stale mirror id=%u children=%u",
+                            cid, (u32)children_copy.size());
                     }
                 }
             }
@@ -381,17 +416,23 @@ void XrrNetManager::update(lua_State* L)
     }
 
     // Pull inbound GNS messages — client side (from host).
+    // Drain fully: loop until the buffer isn't full, so join sentinels
+    // (JOIN_PRE_COMPLETE) aren't stuck behind a backlog.
     if (m_client.is_connected())
     {
-        SteamNetworkingMessage_t* msgs[64];
-        int n = SteamNetworkingSockets()->ReceiveMessagesOnConnection(
-            m_client.connection(), msgs, 64);
-        for (int i = 0; i < n; ++i)
+        for (;;)
         {
-            m_rpc.enqueue(msgs[i]->m_conn,
-                          msgs[i]->m_pData,
-                          static_cast<u32>(msgs[i]->m_cbSize));
-            msgs[i]->Release();
+            SteamNetworkingMessage_t* msgs[64];
+            int n = SteamNetworkingSockets()->ReceiveMessagesOnConnection(
+                m_client.connection(), msgs, 64);
+            for (int i = 0; i < n; ++i)
+            {
+                m_rpc.enqueue(msgs[i]->m_conn,
+                              msgs[i]->m_pData,
+                              static_cast<u32>(msgs[i]->m_cbSize));
+                msgs[i]->Release();
+            }
+            if (n < 64) break;
         }
     }
 
@@ -971,7 +1012,7 @@ void XrrNetManager::end_session()
         xr_vector<HSteamNetConnection> conns;
         for (const auto& p : m_players.peers())
             conns.push_back(p.conn);
-        XrrRpcDispatcher::broadcast_reliable(conns, XrrMsgType::SESSION_RESET, xr_vector<u8>{});
+        XrrRpcDispatcher::broadcast_reliable(conns, XrrMsgType::SESSION_RESET, xr_vector<u8>{ 0 });
         Msg("[xrRazom] SESSION_RESET sent to %u peers", (u32)conns.size());
     }
 

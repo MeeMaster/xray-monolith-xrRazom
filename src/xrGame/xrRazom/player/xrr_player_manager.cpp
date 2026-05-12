@@ -122,6 +122,7 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::faction_spots(conn, netid, L);
 
     // Gate-open sentinel: empty payload, marks end of Phase A.
+    Msg("[xrRazom] HOST: sending JOIN_PRE_COMPLETE to peer %llu", netid);
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_PRE_COMPLETE, xr_vector<u8>{});
 
     // Phase B — streams into a running world after the peer's first-update
@@ -142,6 +143,13 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::destroyed_objects (conn, netid);
     XrrJoinSync::physics_objects   (conn, netid);
     return true;
+}
+
+bool XrrPlayerManager::is_ready(u64 netid) const
+{
+    for (u64 id : m_ready_peers)
+        if (id == netid) return true;
+    return false;
 }
 
 void XrrPlayerManager::clear_ready(u64 netid)

@@ -178,6 +178,7 @@ public:
     // game-loaded gate so the peer can join from the main menu.
     void dispatch_pending_join(lua_State* L);
     void flush();
+    u32  queue_size() const { std::lock_guard<std::mutex> lk(m_mutex); return (u32)m_queue.size() + (u32)m_deferred.size(); }
 
     // Called from dispatch_pending — exposed for XrrNetManager to call directly for HELLO
     void dispatch_one(lua_State* L, HSteamNetConnection sender, const xr_vector<u8>& raw);
@@ -191,7 +192,7 @@ public:
                                      XrrMsgType type, const xr_vector<u8>& payload);
 
 private:
-    std::mutex                  m_mutex;
+    mutable std::mutex          m_mutex;
     std::queue<XrrRawMessage>   m_queue;
 
     // Messages deferred from previous frame's budget-limited dispatch.

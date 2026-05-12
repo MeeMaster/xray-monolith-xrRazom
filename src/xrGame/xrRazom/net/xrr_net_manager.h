@@ -241,6 +241,12 @@ public:
     void    on_host_level_change(u16 target_gvid, u32 target_lvid,
                                  const Fvector& target_pos);
 
+    // Host-side: called from Level_network_messages.cpp before M_LOAD_GAME /
+    // M_RELOAD_GAME processing. Loads the target save's .xrr_peers sidecar,
+    // sends LOAD_LEVEL (with inventory) to peers with data in the sidecar,
+    // sends SESSION_RESET (reason=1) to peers without data, and resets state.
+    void    on_host_save_load(pcstr save_name);
+
     // Peer-side: send PEER_LEVEL_REQUEST to host when the peer enters a level
     // changer. Suppresses local transition — host will respond with LOAD_LEVEL.
     void    send_peer_level_request(u16 gvid, u32 lvid,
@@ -254,6 +260,11 @@ public:
     void    set_host_directed_level_change(bool v) { m_host_directed_level_change = v; }
     bool    host_directed_level_change()     const { return m_host_directed_level_change; }
 
+    // Peer-side: set when same-level reload requires disconnect + fresh start.
+    // Checked by main_menu:Update after engine restart; triggers StartGame.
+    void    set_pending_auto_rejoin(bool v)  { m_pending_auto_rejoin = v; }
+    bool    consume_pending_auto_rejoin()    { bool v = m_pending_auto_rejoin; m_pending_auto_rejoin = false; return v; }
+
     // Clear per-level sync caches shared between host and peer.
     // Called from on_host_level_change (host) and handle_load_level (peer).
     void    clear_level_sync_state();
@@ -261,6 +272,11 @@ public:
     // Save current mirror client IDs for deferred alife release in
     // set_game_loaded(true). Must be called BEFORE mirrors().clear().
     void    collect_stale_mirrors();
+
+    // Discard stale entity lists — used when the peer does a fresh start
+    // instead of reloading from autosave (IDs would collide with new alife).
+    void    clear_stale_entity_lists()
+            { m_stale_proxy_host_ids.clear(); m_stale_mirror_client_ids.clear(); }
 
     // Clear all player dummy tracking maps (peer side, on level transition).
     void    clear_player_dummy_maps();
@@ -361,6 +377,7 @@ private:
     bool                m_is_lan{ false };
     int                 m_max_players{ 4 };
     bool                m_game_loaded{ false };
+    bool                m_pending_auto_rejoin{ false };
     // Peer-side: flips true when JOIN_PRE_COMPLETE arrives. Read via
     // is_join_complete() (which short-circuits to true for solo / host).
     // Reset to false in end_session.

@@ -21,6 +21,8 @@
 #include "Actor.h"
 #include "ActorCondition.h"
 #include "script_engine.h"
+#include <algorithm>
+#include <unordered_map>
 
 // ── Extern: alife spawn helper ──────────────────────────────────────────────
 extern CSE_Abstract* CALifeSimulator__spawn_item2(
@@ -163,52 +165,106 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
                                        const xr_vector<PendingHostItem>& host_items,
                                        u32 trader_money, u16 local_id)
 {
-    // Trader stock is fully host-authoritative: destroy all peer items, spawn host's.
-    //
-    // Detach items from inventory and parent BEFORE queueing destruction events.
-    // xrr_force_destroy_object sends GE_OWNERSHIP_REJECT per item, whose handler
-    // calls DropItem → CalcTotalWeight (O(n) scan of m_all). With 400+ items
-    // processed in a single frame the event cascade crashes. Clearing m_all first
-    // and detaching H_Parent makes xrr_force_destroy_object send only GE_DESTROY.
-    xr_vector<u16> to_destroy;
-    for (TIItemContainer::iterator it = owner->inventory().m_all.begin();
+    // Diff-based: compare existing peer inventory against host's list by section.
+    // Only destroy excess items and spawn shortfall. Keeps matching items
+    // in-place — avoids the massive entity churn on ChangeLevel reconnects
+    // where the peer already has the trader's full stock from a previous sync.
+
+    // 1. Build section → object-IDs from existing inventory.
+    //    Skip the NPC's active (equipped) weapon — its section might collide with
+    //    a trade-stock item, causing the diff to "keep" the peer's default weapon
+    //    instead of replacing it with the host's. We always destroy it and let the
+    //    host's version be spawned fresh.
+    u16 active_item_id = u16(-1);
+    if (PIItem active = owner->inventory().ActiveItem())
+        active_item_id = active->object().ID();
+
+    std::unordered_map<std::string, xr_vector<u16>> local_by_sec;
+    for (auto it = owner->inventory().m_all.begin();
          it != owner->inventory().m_all.end(); ++it)
     {
         PIItem item = *it;
-        if (item) to_destroy.push_back(item->object().ID());
+        if (!item) continue;
+        if (item->object().ID() == active_item_id) continue;
+        local_by_sec[item->object().cNameSect().c_str()].push_back(item->object().ID());
     }
 
-    owner->inventory().m_all.clear();
-    owner->inventory().m_ruck.clear();
-    owner->inventory().m_belt.clear();
-
-    for (size_t i = 0; i < to_destroy.size(); ++i)
+    // 2. Walk the host list and decide keep vs. spawn per section.
+    //    For each section we consume up to local_count existing items (keep),
+    //    then spawn the rest. Track which host items need spawning so we get
+    //    their condition / ammo / uses right.
+    std::unordered_map<std::string, u32> consumed;  // section → how many local kept
+    xr_vector<const PendingHostItem*> to_spawn;
+    for (size_t i = 0; i < host_items.size(); ++i)
     {
-        CObject* obj = Level().Objects.net_Find(to_destroy[i]);
-        if (!obj) continue;
-        CInventoryItem* inv_item = smart_cast<CInventoryItem*>(obj);
-        if (inv_item)
-            inv_item->m_pInventory = NULL;
-        if (obj->H_Parent())
-            obj->H_SetParent(NULL, true);
+        const char* sec = host_items[i].section.c_str();
+        u32& used = consumed[sec];
+        auto lit  = local_by_sec.find(sec);
+        u32 have  = lit != local_by_sec.end() ? static_cast<u32>(lit->second.size()) : 0;
+        if (used < have)
+            ++used;                       // keep an existing local item
+        else
+            to_spawn.push_back(&host_items[i]);  // need a new entity
     }
 
-    u32 destroyed = 0;
-    for (size_t i = 0; i < to_destroy.size(); ++i)
+    // 3. Collect excess local items (section has more than host wants).
+    xr_vector<u16> to_destroy;
+    for (auto& kv : local_by_sec)
     {
-        xrr_force_destroy_object(to_destroy[i]);
-        ++destroyed;
+        u32 keep = 0;
+        auto cit = consumed.find(kv.first);
+        if (cit != consumed.end())
+            keep = cit->second;
+
+        for (u32 i = keep; i < static_cast<u32>(kv.second.size()); ++i)
+            to_destroy.push_back(kv.second[i]);
+    }
+    if (active_item_id != u16(-1))
+        to_destroy.push_back(active_item_id);
+
+    // 4. Destroy excess — detach from inventory containers + parent BEFORE
+    //    queueing GE_DESTROY to avoid the O(n²) DropItem → CalcTotalWeight
+    //    cascade on large inventories.
+    if (!to_destroy.empty())
+    {
+        if (active_item_id != u16(-1))
+            owner->inventory().SetActiveSlot(NO_ACTIVE_SLOT);
+
+        // Build a set for O(1) lookup, then filter each container in one pass.
+        xr_set<u16> kill_set;
+        for (size_t ki = 0; ki < to_destroy.size(); ++ki)
+            kill_set.insert(to_destroy[ki]);
+        auto filter = [&kill_set](TIItemContainer& c) {
+            c.erase(std::remove_if(c.begin(), c.end(), [&kill_set](PIItem it) {
+                return it && kill_set.count(it->object().ID());
+            }), c.end());
+        };
+        filter(owner->inventory().m_all);
+        filter(owner->inventory().m_ruck);
+        filter(owner->inventory().m_belt);
+
+        for (size_t i = 0; i < to_destroy.size(); ++i)
+        {
+            CObject* obj = Level().Objects.net_Find(to_destroy[i]);
+            if (!obj) continue;
+            CInventoryItem* inv = smart_cast<CInventoryItem*>(obj);
+            if (inv)  inv->m_pInventory = NULL;
+            if (obj->H_Parent()) obj->H_SetParent(NULL, true);
+        }
+        for (size_t i = 0; i < to_destroy.size(); ++i)
+            xrr_force_destroy_object(to_destroy[i]);
     }
 
+    // 5. Spawn shortfall items with correct properties.
     CGameObject* go = smart_cast<CGameObject*>(cont_obj);
     Fvector pos  = cont_obj->Position();
     u32     lvid = go ? go->ai_location().level_vertex_id() : 0;
     u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
 
     u32 spawned = 0, spawn_fail = 0;
-    for (size_t i = 0; i < host_items.size(); ++i)
+    for (size_t i = 0; i < to_spawn.size(); ++i)
     {
-        const PendingHostItem& he = host_items[i];
+        const PendingHostItem& he = *to_spawn[i];
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
         CSE_Abstract* se = alife
             ? CALifeSimulator__spawn_item2(alife, he.section.c_str(), pos, lvid, gvid, local_id)
@@ -225,8 +281,9 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
         }
     }
 
-    Msg("[xrRazom] reconcile_trader: npc=%u destroyed=%u spawned=%u spawn_fail=%u",
-        local_id, destroyed, spawned, spawn_fail);
+    u32 kept = static_cast<u32>(host_items.size()) - spawned - spawn_fail;
+    Msg("[xrRazom] reconcile_trader: npc=%u kept=%u destroyed=%u spawned=%u spawn_fail=%u",
+        local_id, kept, (u32)to_destroy.size(), spawned, spawn_fail);
 
     owner->set_money(trader_money, false);
 }

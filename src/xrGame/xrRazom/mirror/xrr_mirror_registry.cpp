@@ -196,6 +196,18 @@ bool xrr_is_host()
     return !mgr || mgr->is_host();
 }
 
+bool xrr_is_peer_session()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    return mgr && mgr->is_session_active() && !mgr->is_host();
+}
+
+void xrr_on_host_save_load(const char* save_name)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (mgr) mgr->on_host_save_load(save_name);
+}
+
 #include "Level.h"
 #include "entity_alive.h"
 
