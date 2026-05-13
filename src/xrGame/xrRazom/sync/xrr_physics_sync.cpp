@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_physics_sync.h"
+#include "xrr_telekinesis_sync.h"
 #include "xrr_world_items.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
@@ -363,6 +364,8 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 
             mark_interesting(obj->ID());
         }
+
+        xrr_tele_mark_grabbed_interesting(mgr);
     }
 
     // Main loop: gather state for tracked objects
@@ -393,9 +396,12 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         SPHNetState st;
         sync->get_State(st);
 
+        // Telekinetically grabbed objects bypass distance cull and settle
+        const bool tele_grabbed = xrr_tele_is_grabbed(id);
+
         // Distance cull
         float d_sq = dist_sq_to_nearest_player(st.position, host_pos, pp);
-        if (d_sq > CULL_RANGE_SQ)
+        if (!tele_grabbed && d_sq > CULL_RANGE_SQ)
         {
             if (entry.grace_expire == 0)
                 entry.grace_expire = now + GRACE_MS;
@@ -417,7 +423,7 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             entry.last_changed_tick = now;
 
         // Settle detection — store XFORM position (matches scan comparison source)
-        if (now - entry.last_changed_tick > SETTLE_MS)
+        if (!tele_grabbed && now - entry.last_changed_tick > SETTLE_MS)
         {
             m_settled[id] = obj->Position();
             to_erase.push_back(id);
@@ -469,6 +475,8 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         memcpy(w.buf.data() + count_offset, &count, 2);
         mgr->send_rpc_all_unreliable(XrrMsgType::PHYS_STATE_BULK, w.buf);
     }
+
+    xrr_tele_host_tick(mgr);
 }
 
 // ── Peer tick: contact push detection + housekeeping ──────────────────────
@@ -779,6 +787,7 @@ void xrr_physics_sync_reset()
     XrrNetManager* mgr = XrrNetManager::get();
     if (mgr)
         mgr->phys_broadcast().reset();
+    xrr_tele_reset();
 }
 
 // ── Join-time bulk ─────────────────────────────────────────────────────────

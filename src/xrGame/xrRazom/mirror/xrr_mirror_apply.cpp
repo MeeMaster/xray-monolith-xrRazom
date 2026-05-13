@@ -483,6 +483,11 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
         }
         case MA_POLTER_FLAME:
             break;
+        case MA_BURER_TELE:
+            bm->anim().set_override_animation(eAnimTelekinesis, 1);
+            break;
+        case MA_POLTER_TELE:
+            break;
         default:
             break;
         }

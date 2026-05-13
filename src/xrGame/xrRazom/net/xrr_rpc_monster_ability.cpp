@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_rpc_monster_ability.h"
+#include "../sync/xrr_telekinesis_sync.h"
 #include "xrr_net_manager.h"
 #include "xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
@@ -443,6 +444,17 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
                 if (pSettings->line_exist(sect, "flame_fire_time_delay"))
                     fire_duration = pSettings->r_u32(sect, "flame_fire_time_delay") +
                                     pSettings->r_u32(sect, "flame_fire_time_play");
+
+                Msg("[xrRazom][polter-flame-recv] host=%u mirror=%u sec=%s prep=%s fire=%s dur=%u pos=(%.1f,%.1f,%.1f)",
+                    source_host_id, mirror_id, sect,
+                    prep_particle ? prep_particle : "null",
+                    fire_particle ? fire_particle : "null",
+                    fire_duration, flame_pos.x, flame_pos.y, flame_pos.z);
+            }
+            else
+            {
+                Msg("[xrRazom][polter-flame-recv] host=%u mirror=%u — source not found, no particles",
+                    source_host_id, mirror_id);
             }
         }
 
@@ -534,6 +546,7 @@ void xrr_cleanup_monster_ability_effects()
     for (auto& tp : s_timed_particles)
         CParticlesObject::Destroy(tp.ps);
     s_timed_particles.clear();
+    xrr_tele_cleanup_peer_effects();
 }
 
 // ── Bridge functions for bloodsucker vampire (called from template code) ────

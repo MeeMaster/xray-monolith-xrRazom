@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../../level.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 #define GOOD_DISTANCE_FOR_TELE	15.f
 #define MAX_TIME_CHECK_FAILURE	6000
@@ -135,6 +136,7 @@ void CStateBurerAttackTele<Object>::deactivate()
 	}
 
 	FireAllToEnemy();
+	xrr_tele_on_deactivate(object->ID());
 	object->CTelekinesis::deactivate();
 	object->set_script_capture(true);
 }
@@ -217,7 +219,7 @@ void CStateBurerAttackTele<Object>::FindFreeObjects(xr_vector<CObject*>& tpObjec
 			(obj == object) ||
 			object->CTelekinesis::is_active_object(obj) ||
 			!obj->m_pPhysicsShell->get_ApplyByGravity() ||
-			(itm && itm->IsQuestItem()))
+			itm)
 			continue;
 
 		tele_objects.push_back(obj);
@@ -288,6 +290,8 @@ void CStateBurerAttackTele<Object>::FireAllToEnemy()
 		float const fire_time = dist_to_enemy / object->m_tele_fly_velocity;
 
 		object->CTelekinesis::fire_t(cur_object, enemy_pos, fire_time);
+		xrr_tele_on_fire_t(object->ID(), cur_object->ID(),
+		                    enemy_pos.x, enemy_pos.y, enemy_pos.z, fire_time);
 
 		u32 const new_num_objects = object->CTelekinesis::get_objects_count();
 		if (new_num_objects < prev_num_objects)
@@ -353,6 +357,8 @@ void CStateBurerAttackTele<Object>::ExecuteTeleFire()
 	float const fire_time = dist_to_enemy / object->m_tele_fly_velocity;
 
 	object->CTelekinesis::fire_t(selected_object, enemy_pos, fire_time);
+	xrr_tele_on_fire_t(object->ID(), selected_object->ID(),
+	                    enemy_pos.x, enemy_pos.y, enemy_pos.z, fire_time);
 
 	object->StopTeleObjectParticle(selected_object);
 	object->sound().play(CBurer::eMonsterSoundTeleAttack);
@@ -461,6 +467,7 @@ void CStateBurerAttackTele<Object>::SelectObjects()
 		tele_obj->set_sound(object->sound_tele_hold, object->sound_tele_throw);
 
 		object->StartTeleObjectParticle(obj);
+		xrr_tele_on_activate(object->ID(), obj->ID(), 0, height);
 
 		// удалить из списка
 		tele_objects[i] = tele_objects[tele_objects.size() - 1];
@@ -512,6 +519,7 @@ void CStateBurerAttackTele<Object>::HandleGrenades()
 		CTelekineticObject* tele_obj = object->CTelekinesis::activate(grenade, 3.f, height, 10000, rotate);
 		tele_obj->set_sound(object->sound_tele_hold, object->sound_tele_throw);
 		object->StartTeleObjectParticle(grenade);
+		xrr_tele_on_activate(object->ID(), grenade->ID(), 0, height);
 
 		if (object->CTelekinesis::get_objects_count() >= object->m_tele_max_handled_objects + 1)
 		{

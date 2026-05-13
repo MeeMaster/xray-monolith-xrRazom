@@ -16,6 +16,8 @@
 #include "ai/monsters/control_animation_base.h"
 #include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "ai/monsters/burer/burer.h"
+#include "ai/monsters/poltergeist/poltergeist.h"
+#include "ai/monsters/telekinesis.h"
 #include "ai/monsters/anti_aim_ability.h"
 #include "ai_monster_space.h"
 #include "stalker_movement_manager_base.h"
@@ -224,6 +226,8 @@ static u8 derive_monster_ability(CBaseMonster* m)
     {
         if (burer->m_shield_active)
             return MA_BURER_SHIELD;
+        if (burer->CTelekinesis::is_active() && burer->CTelekinesis::get_objects_count() > 0)
+            return MA_BURER_TELE;
     }
     if (auto* aa = m->get_anti_aim())
     {
@@ -232,6 +236,11 @@ static u8 derive_monster_ability(CBaseMonster* m)
     }
     if (m->anim().GetCurAnim() == eAnimThreaten)
         return MA_CHIMERA_THREATEN;
+    if (auto* polter = smart_cast<CPoltergeist*>(m))
+    {
+        if (polter->CTelekinesis::is_active() && polter->CTelekinesis::get_objects_count() > 0)
+            return MA_POLTER_TELE;
+    }
 
     return MA_NONE;
 }

@@ -6,6 +6,7 @@
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_physics_sync.h"
+#include "../sync/xrr_telekinesis_sync.h"
 #include "../sync/xrr_artifact_sync.h"
 #include "xrr_net_manager.h"
 #include "UIGameCustom.h"
@@ -132,6 +133,8 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::PEER_QUICKSAVE_REQUEST:      return "PEER_QSAVE";
     case XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST: return "PEER_LOAD";
     case XrrMsgType::HOST_GAME_SAVED:              return "GAME_SAVED";
+    case XrrMsgType::TELE_GRAB:                    return "TELE_GRAB";
+    case XrrMsgType::TELE_RELEASE:                 return "TELE_RLSE";
     default:                                       return "UNKNOWN";
     }
 }
@@ -1196,6 +1199,8 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::EXPLOSIVE_EXPLODE:    xrr_handle_explosive_explode(rd); break;
     case XrrMsgType::PHYS_STATE_BULK:      xrr_handle_phys_state_bulk(rd); break;
     case XrrMsgType::PHYS_IMPULSE:          xrr_handle_phys_impulse(rd); break;
+    case XrrMsgType::TELE_GRAB:            xrr_handle_tele_grab(rd); break;
+    case XrrMsgType::TELE_RELEASE:         xrr_handle_tele_release(rd); break;
     case XrrMsgType::ARTIFACT_POS:         xrr_handle_artifact_pos(rd); break;
     case XrrMsgType::ARTIFACT_REVEAL:      xrr_handle_artifact_reveal(rd); break;
     case XrrMsgType::DETECTOR_BEEP:        xrr_handle_detector_beep(rd); break;

@@ -5,6 +5,7 @@
 #include "../../../actor.h"
 #include "../../../../xrPhysics/icolisiondamageinfo.h"
 #include "inventory_item.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 CPolterTele::CPolterTele(CPoltergeist* polter) : inherited(polter), m_pmt_object_collision_damage(0.5f)
 {
@@ -53,10 +54,14 @@ void CPolterTele::update_schedule()
 	if (!m_object->g_Alive() || m_object->get_actor_ignore())
 		return;
 
-	Fvector const actor_pos = Actor()->Position();
-	float const dist2actor = actor_pos.distance_to(m_object->Position());
+	const CEntityAlive* enemy = m_object->EnemyMan.get_enemy();
+	if (!enemy)
+		return;
 
-	if (dist2actor > m_pmt_distance)
+	Fvector const enemy_pos = enemy->Position();
+	float const dist2enemy = enemy_pos.distance_to(m_object->Position());
+
+	if (dist2enemy > m_pmt_distance)
 		return;
 
 	if (m_object->get_current_detection_level() < m_object->get_detection_success_level())
@@ -184,6 +189,7 @@ bool CPolterTele::trace_object(CObject* obj, const Fvector& target)
 	if (Level().ObjectSpace.RayPick(trace_from, dir, range, collide::rqtBoth, l_rq, obj))
 	{
 		if (l_rq.O == Actor()) return true;
+		if (l_rq.O && xrr_is_player_dummy(l_rq.O->ID())) return true;
 	}
 
 	return false;
@@ -210,43 +216,45 @@ void CPolterTele::tele_find_objects(xr_vector<CObject*>& objects, const Fvector&
 			(obj == m_object) ||
 			m_object->CTelekinesis::is_active_object(obj) ||
 			!obj->m_pPhysicsShell->get_ApplyByGravity() ||
-			(itm && itm->IsQuestItem()))
+			itm)
 			continue;
 
 
-		Fvector center;
-		Actor()->Center(center);
+		const CEntityAlive* enemy = m_object->EnemyMan.get_enemy();
+		if (!enemy) enemy = Actor();
+		if (!enemy) continue;
 
-		if (trace_object(obj, center) || trace_object(obj, get_head_position(Actor())))
+		Fvector center;
+		const_cast<CEntityAlive*>(enemy)->Center(center);
+
+		if (trace_object(obj, center) || trace_object(obj, get_head_position(const_cast<CEntityAlive*>(enemy))))
 			objects.push_back(obj);
 	}
 }
 
 bool CPolterTele::tele_raise_objects()
 {
-	// find objects near actor
+	const CEntityAlive* enemy = m_object->EnemyMan.get_enemy();
+	if (!enemy) return true;
+	Fvector const enemy_pos = enemy->Position();
+
 	xr_vector<CObject*> tele_objects;
 	tele_objects.reserve(20);
 
-	// получить список объектов вокруг врага
-	tele_find_objects(tele_objects, Actor()->Position());
-
-	// получить список объектов вокруг монстра
+	tele_find_objects(tele_objects, enemy_pos);
 	tele_find_objects(tele_objects, m_object->Position());
 
-	// получить список объектов между монстром и врагом
-	float dist = Actor()->Position().distance_to(m_object->Position());
+	float dist = enemy_pos.distance_to(m_object->Position());
 	Fvector dir;
-	dir.sub(Actor()->Position(), m_object->Position());
+	dir.sub(enemy_pos, m_object->Position());
 	dir.normalize();
 
 	Fvector pos;
 	pos.mad(m_object->Position(), dir, dist / 2.f);
 	tele_find_objects(tele_objects, pos);
 
-	// сортировать и оставить только необходимое количество объектов
 	std::sort(tele_objects.begin(), tele_objects.end(),
-	          best_object_predicate2(m_object->Position(), Actor()->Position()));
+	          best_object_predicate2(m_object->Position(), enemy_pos));
 
 	// оставить уникальные объекты
 	tele_objects.erase(
@@ -280,6 +288,7 @@ bool CPolterTele::tele_raise_objects()
 		CTelekineticObject* tele_obj = m_object->CTelekinesis::activate(obj, m_pmt_raise_speed, m_pmt_object_height,
 		                                                                m_pmt_time_object_keep, rotate);
 		tele_obj->set_sound(m_sound_tele_hold, m_sound_tele_throw);
+		xrr_tele_on_activate(m_object->ID(), obj->ID(), 1, m_pmt_object_height);
 
 		return true;
 	}
@@ -319,15 +328,19 @@ void CPolterTele::tele_fire_objects()
 		//if (tele_object.get_state() != TS_Fire) {
 		if ((tele_object.get_state() == TS_Raise) || (tele_object.get_state() == TS_Keep))
 		{
+			const CEntityAlive* enemy = m_object->EnemyMan.get_enemy();
+			if (!enemy) return;
 			Fvector enemy_pos;
-			enemy_pos = get_head_position(Actor());
+			enemy_pos = get_head_position(const_cast<CEntityAlive*>(enemy));
 			CPhysicsShellHolder* hobj = tele_object.get_object();
 
 			VERIFY(hobj);
 			hobj->set_collision_hit_callback(xr_new<SCollisionHitCallback>(hobj, m_pmt_object_collision_damage));
-			m_object->CTelekinesis::fire_t(tele_object.get_object(), enemy_pos,
-			                               tele_object.get_object()->Position().distance_to(enemy_pos) /
-			                               m_pmt_fly_velocity);
+			float const dist  = tele_object.get_object()->Position().distance_to(enemy_pos);
+			float const ftime = dist / m_pmt_fly_velocity;
+			m_object->CTelekinesis::fire_t(tele_object.get_object(), enemy_pos, ftime);
+			xrr_tele_on_fire_t(m_object->ID(), tele_object.get_object()->ID(),
+			                   enemy_pos.x, enemy_pos.y, enemy_pos.z, ftime);
 			return;
 		}
 	}

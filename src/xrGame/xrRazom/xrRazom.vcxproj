@@ -349,6 +349,7 @@
     <ClCompile Include="sync\xrr_world_items.cpp" />
     <ClCompile Include="sync\xrr_destroyable_sync.cpp" />
     <ClCompile Include="sync\xrr_physics_sync.cpp" />
+    <ClCompile Include="sync\xrr_telekinesis_sync.cpp" />
     <ClCompile Include="sync\xrr_artifact_sync.cpp" />
     <ClCompile Include="sync\xrr_pda_sync.cpp" />
     <ClCompile Include="sync\xrr_pstor_serialize.cpp" />
@@ -361,6 +362,7 @@
     <ClInclude Include="sync\xrr_world_items.h" />
     <ClInclude Include="sync\xrr_destroyable_sync.h" />
     <ClInclude Include="sync\xrr_physics_sync.h" />
+    <ClInclude Include="sync\xrr_telekinesis_sync.h" />
     <ClInclude Include="sync\xrr_artifact_sync.h" />
     <ClInclude Include="sync\xrr_pda_sync.h" />
     <ClInclude Include="sync\xrr_pstor_serialize.h" />

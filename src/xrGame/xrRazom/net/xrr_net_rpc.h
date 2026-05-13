@@ -140,6 +140,10 @@ enum class XrrMsgType : u8
     PEER_QUICKSAVE_REQUEST       = 0x54, // peer → host: request quicksave
     PEER_LOAD_LAST_SAVE_REQUEST  = 0x55, // peer → host: request load of most recent save
     HOST_GAME_SAVED              = 0x56, // host → all peers: game saved notification (string name)
+
+    // --- telekinesis sync ---
+    TELE_GRAB                    = 0x57, // host → all: physics object grabbed by telekinesis (reliable)
+    TELE_RELEASE                 = 0x58, // host → all: object released or fired (reliable)
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

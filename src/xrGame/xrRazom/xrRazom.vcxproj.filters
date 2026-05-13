@@ -217,6 +217,9 @@
     <ClCompile Include="sync\xrr_physics_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_telekinesis_sync.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClInclude Include="sync\xrr_npc_lock.h">
       <Filter>sync</Filter>
     </ClInclude>
@@ -227,6 +230,9 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_physics_sync.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_telekinesis_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_join_sync.h">

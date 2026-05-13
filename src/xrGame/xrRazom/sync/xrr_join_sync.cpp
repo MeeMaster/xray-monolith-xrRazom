@@ -4,6 +4,7 @@
 #include "xrr_world_items.h"
 #include "xrr_destroyable_sync.h"
 #include "xrr_physics_sync.h"
+#include "xrr_telekinesis_sync.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
@@ -635,6 +636,11 @@ void destroyed_objects(HSteamNetConnection conn, u64 netid)
 void physics_objects(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_physics_objects(conn, netid);
+}
+
+void telekinesis_objects(HSteamNetConnection conn, u64 netid)
+{
+    xrr_send_join_tele_objects(conn, netid);
 }
 
 // ── Artifact paths (FollowByPath data for wild artifacts) ──────────────────

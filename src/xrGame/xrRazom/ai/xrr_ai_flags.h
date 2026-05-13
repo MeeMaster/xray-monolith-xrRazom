@@ -80,4 +80,6 @@ enum MonsterAbility : u8
     MA_ROTATION_JUMP_R    = 0x0D,  // eControlRotationJump dodge right
     MA_GIGANT_STOMP       = 0x0E,  // eControlThreaten ground stomp (pseudogigant)
     MA_POLTER_FLAME       = 0x0F,  // poltergeist flame thrower active
+    MA_BURER_TELE         = 0x10,  // burer telekinesis active (hold phase)
+    MA_POLTER_TELE        = 0x11,  // poltergeist telekinesis active
 };

@@ -85,6 +85,7 @@ src/xrGame/xrRazom/
             xrr_trade_sync.h/cpp   ← trader stock/buy/sell sync
             xrr_pstor_serialize.h/cpp
             xrr_pstor_types.h      ← pstor key/type definitions
+            xrr_telekinesis_sync.h/cpp ← burer/poltergeist telekinesis grab/release sync
             xrr_grenade_send.cpp   ← grenade launch replication
             xrr_sound_send.cpp     ← NPC sound replication
             xrr_alife_send.cpp     ← alife entity online/offline send helpers
@@ -119,7 +120,7 @@ Key engine files that call xrRazom: `Level_start.cpp`, `Level_Bullet_Manager.cpp
 ## Message protocol
 
 **`XrrMsgType`** is defined in `src/xrGame/xrRazom/net/xrr_net_rpc.h` (enum class, u8).  
-**Next free slot: `0x57`** (last assigned: `HOST_GAME_SAVED = 0x56`).
+**Next free slot: `0x59`** (last assigned: `TELE_RELEASE = 0x58`).
 
 Adding a message requires four symmetric changes:
 1. `xrr_net_rpc.h` — add enum entry with comment

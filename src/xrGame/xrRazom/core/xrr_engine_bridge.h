@@ -193,3 +193,10 @@ void xrr_broadcast_game_saved(const char* save_name);
 // Peer-side: send PEER_LOAD_LAST_SAVE_REQUEST to host (called from CCC_LoadLastSave).
 void xrr_send_peer_load_last_save_request();
 
+// Telekinesis sync hooks — called from burer/poltergeist telekinesis code.
+// No-op when not hosting or no peers connected.
+void xrr_tele_on_activate  (u16 monster_id, u16 object_id, u8 monster_type, float target_height);
+void xrr_tele_on_fire_t    (u16 monster_id, u16 object_id,
+                             float tx, float ty, float tz, float fire_time);
+void xrr_tele_on_deactivate(u16 monster_id);
+
