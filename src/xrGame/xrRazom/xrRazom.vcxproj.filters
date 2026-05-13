@@ -53,6 +53,9 @@
     <ClCompile Include="net\xrr_net_send_level.cpp">
       <Filter>net</Filter>
     </ClCompile>
+    <ClCompile Include="net\xrr_net_level_change.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
     <ClCompile Include="net\xrr_rpc_alife.cpp">
       <Filter>net</Filter>
     </ClCompile>
@@ -99,6 +102,9 @@
     <ClCompile Include="player\xrr_proxy_stalker.cpp">
       <Filter>player</Filter>
     </ClCompile>
+    <ClCompile Include="player\xrr_peer_anim.cpp">
+      <Filter>player</Filter>
+    </ClCompile>
     <ClInclude Include="player\xrr_player_manager.h">
       <Filter>player</Filter>
     </ClInclude>
@@ -116,6 +122,9 @@
       <Filter>ai</Filter>
     </ClInclude>
     <!-- mirror/ -->
+    <ClCompile Include="mirror\xrr_device_torso.cpp">
+      <Filter>mirror</Filter>
+    </ClCompile>
     <ClCompile Include="mirror\xrr_mirror_apply.cpp">
       <Filter>mirror</Filter>
     </ClCompile>
@@ -140,6 +149,18 @@
     <ClCompile Include="player\xrr_peer_proxy.cpp">
       <Filter>player</Filter>
     </ClCompile>
+    <ClCompile Include="player\xrr_peer_db.cpp">
+      <Filter>player</Filter>
+    </ClCompile>
+    <ClInclude Include="player\xrr_peer_data.h">
+      <Filter>player</Filter>
+    </ClInclude>
+    <ClInclude Include="player\xrr_peer_db.h">
+      <Filter>player</Filter>
+    </ClInclude>
+    <ClInclude Include="mirror\xrr_device_torso.h">
+      <Filter>mirror</Filter>
+    </ClInclude>
     <ClInclude Include="mirror\xrr_mirror_apply.h">
       <Filter>mirror</Filter>
     </ClInclude>

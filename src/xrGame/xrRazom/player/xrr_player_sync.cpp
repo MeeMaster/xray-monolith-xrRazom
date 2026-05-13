@@ -17,6 +17,7 @@
 #include "WeaponMagazinedWGrenade.h"
 #include "WeaponKnife.h"
 #include "Missile.h"
+#include "WeaponAmmo.h"
 #include "CustomDevice.h"
 #include "Torch.h"
 #include "Flashlight.h"
@@ -156,7 +157,11 @@ static u8 derive_player_flags(CActor* actor)
         else if (Actor()->is_safemode())
             ;                                // lowered weapon (B key) → Free (relaxed)
         else
+        {
             flags |= FLAG_MENTAL_LO;         // weapon in hand → Danger (ready pose)
+            if (w->IsZoomed())
+                flags |= FLAG_AIM;           // scoped/RMB-aimed → proxy shows aim_0 pose
+        }
     }
     else if (CMissile* m = smart_cast<CMissile*>(active))
     {
@@ -538,17 +543,32 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
                 if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
                     gl_mode = gl->GetGrenadeLauncherMode() ? 1 : 0;
             }
-            // Detector slot may hold either a detector OR a hand torch; only treat as
-            // a "detector" when CCustomDevice and visible. Hand torch is read below.
             if (PIItem det = actor->inventory().ItemFromSlot(DETECTOR_SLOT))
             {
                 CCustomDevice* dev = smart_cast<CCustomDevice*>(det);
                 if (dev && dev->GetState() != CHUDState::eHidden)
                     detector_sec = det->object().cNameSect().c_str();
             }
+            if (detector_sec.empty())
+            {
+                if (PIItem pda = actor->inventory().ItemFromSlot(PDA_SLOT))
+                {
+                    CHudItemObject* hud = smart_cast<CHudItemObject*>(pda);
+                    if (hud && hud->GetState() != CHUDState::eHidden)
+                        detector_sec = pda->object().cNameSect().c_str();
+                }
+            }
             if (xrr_actor_torch_on(actor))
                 torch_on = 1;
         }
+    }
+
+    xr_string helmet_sec;
+    if (g_pGameLevel)
+    {
+        if (CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity()))
+            if (PIItem helm = actor->inventory().ItemFromSlot(HELMET_SLOT))
+                helmet_sec = helm->object().cNameSect().c_str();
     }
 
     XrrWriter w;
@@ -563,6 +583,12 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     w.w_u8(gl_mode);
     w.w_u8(torch_on);
     w.w_str(torch_sec.c_str());
+    u32 money = 0;
+    if (g_pGameLevel)
+        if (CActor* a = smart_cast<CActor*>(Level().CurrentViewEntity()))
+            money = a->get_money();
+    w.w_u32(money);
+    w.w_str(helmet_sec.c_str());
 
     if (mgr->is_host())
         mgr->send_rpc_all(XrrMsgType::PLAYER_EQUIPPED, w.buf);
@@ -580,6 +606,9 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     if (!mgr || !mgr->is_session_active()) return;
     if (!g_pGameLevel) return;  // session may be active before/after a level
 
+    // Suppress during inventory restore — sending empty state would wipe host PeerDb.
+    if (mgr->has_pending_restore()) return;
+
     CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
     if (!actor) return;
 
@@ -592,6 +621,10 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     xr_string outfit_sec;
     if (PIItem outfit = actor->inventory().ItemFromSlot(OUTFIT_SLOT))
         outfit_sec = outfit->object().cNameSect().c_str();
+
+    xr_string helmet_sec;
+    if (PIItem helm = actor->inventory().ItemFromSlot(HELMET_SLOT))
+        helmet_sec = helm->object().cNameSect().c_str();
 
     // ActiveItem() is a CInventoryItem — covers weapons (CWeapon), grenades (CMissile),
     // detectors, etc. CWeapon-specific data (addon state) is read separately below.
@@ -648,6 +681,15 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         if (dev && dev->GetState() != CHUDState::eHidden)
             detector_sec = det->object().cNameSect().c_str();
     }
+    if (detector_sec.empty())
+    {
+        if (PIItem pda = actor->inventory().ItemFromSlot(PDA_SLOT))
+        {
+            CHudItemObject* hud = smart_cast<CHudItemObject*>(pda);
+            if (hud && hud->GetState() != CHUDState::eHidden)
+                detector_sec = pda->object().cNameSect().c_str();
+        }
+    }
 
     // Section sent is constant — proxy spawns one canonical device_torch
     // regardless of which actor light is the source (head torch / hand torch /
@@ -661,6 +703,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     {
         st.last_visual           = visual;
         st.last_outfit_sec       = outfit_sec;
+        st.last_helmet_sec       = helmet_sec;
         st.last_weapon_sec       = weapon_sec;
         st.last_slot             = slot;
         st.last_addon_state      = addon_state;
@@ -675,6 +718,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
 
     bool visual_changed     = (st.last_visual           != visual);
     bool outfit_changed     = (st.last_outfit_sec       != outfit_sec);
+    bool helmet_changed     = (st.last_helmet_sec       != helmet_sec);
     bool weapon_changed     = (st.last_weapon_sec       != weapon_sec);
     bool slot_changed       = (st.last_slot             != slot);
     bool addon_changed      = (st.last_addon_state      != addon_state);
@@ -684,16 +728,12 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     bool torch_changed      = (st.last_torch_on         != torch_on)
                            || (st.last_torch_sec        != torch_sec);
 
-    if (!visual_changed && !outfit_changed && !weapon_changed && !slot_changed
-        && !addon_changed && !detector_changed && !fire_mode_changed
-        && !gl_mode_changed && !torch_changed)
+    if (!visual_changed && !outfit_changed && !helmet_changed && !weapon_changed
+        && !slot_changed && !addon_changed && !detector_changed
+        && !fire_mode_changed && !gl_mode_changed && !torch_changed)
         return;
 
-    // Light-change-only path (addon flip OR torch flip while same weapon/outfit
-    // stays active): send empty visual/armor so the peer's apply path doesn't
-    // redundantly re-skin the proxy (xrr_rpc_player_sync skips visual swap on
-    // empty string).
-    bool only_light_change = !visual_changed && !outfit_changed
+    bool only_light_change = !visual_changed && !outfit_changed && !helmet_changed
                           && !weapon_changed && !slot_changed && !detector_changed
                           && (addon_changed || torch_changed || fire_mode_changed || gl_mode_changed);
     if (only_light_change)
@@ -711,6 +751,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
 
     st.last_visual           = visual;
     st.last_outfit_sec       = outfit_sec;
+    st.last_helmet_sec       = helmet_sec;
     st.last_weapon_sec       = weapon_sec;
     st.last_slot             = slot;
     st.last_addon_state      = addon_state;
@@ -719,4 +760,141 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     st.last_gl_mode          = gl_mode;
     st.last_torch_on         = torch_on;
     st.last_torch_sec        = torch_sec;
+}
+
+// ── Inventory snapshot (peer → host) ────────────────────────────────────────
+
+static const u32 INV_HEARTBEAT_MS = 30000; // 30 s
+
+static void send_inventory_snapshot(XrrNetManager* mgr)
+{
+    if (!g_pGameLevel) return;
+    CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
+    if (!actor || !actor->g_Alive()) return;
+
+    XrrWriter w;
+    w.w_u32(actor->get_money());
+
+    // Reserve space for item count, fill in after iteration.
+    size_t count_pos = w.buf.size();
+    w.w_u16(0);
+
+    u16 item_count = 0;
+    for (PIItem pi : actor->inventory().m_all)
+    {
+        if (!pi) continue;
+        pcstr sec = pi->object().cNameSect().c_str();
+        if (!sec || !sec[0]) continue;
+
+        w.w_str(sec);
+
+        u16 count        = 1;
+        float condition  = pi->GetCondition();
+        u16 ammo_elapsed = 0;
+        u8  addon_state  = 0;
+        u8  slot         = static_cast<u8>(std::min(pi->CurrSlot(), u16(0xFE)));
+
+        if (CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&pi->object()))
+        {
+            count = ammo->m_boxCurr;
+        }
+        else if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(&pi->object()))
+        {
+            ammo_elapsed = static_cast<u16>(wpn->GetAmmoElapsed());
+            addon_state  = wpn->GetAddonsState();
+        }
+
+        u8 place = static_cast<u8>(pi->CurrPlace());
+
+        w.w_u16(count);
+        w.w_f32(condition);
+        w.w_u16(ammo_elapsed);
+        w.w_u8(addon_state);
+        w.w_u8(slot);
+        w.w_u8(place);
+        const CInventoryItem::Upgrades_type& upgs = pi->upgardes();
+        u8 upg_count = upgs.size() < 255 ? static_cast<u8>(upgs.size()) : u8(255);
+        w.w_u8(upg_count);
+        for (u8 ui = 0; ui < upg_count; ++ui)
+            w.w_str(upgs[ui].c_str());
+        ++item_count;
+    }
+
+    // Patch item count at the reserved position.
+    std::memcpy(&w.buf[count_pos], &item_count, sizeof(u16));
+
+    for (int i = 0; i < 4; ++i)
+        w.w_str(ACTOR_DEFS::g_quick_use_slots[i]);
+
+    mgr->send_to_host_reliable(XrrMsgType::PLAYER_INVENTORY, w.buf);
+}
+
+void xrr_player_inventory_tick(XrrNetManager* mgr)
+{
+    if (mgr->is_host()) return;
+    if (!mgr->is_game_loaded()) return;
+
+    // Suppress while inventory restore / deferred equip is in progress —
+    // sending an empty snapshot now would wipe the host's PeerDb.
+    if (mgr->has_pending_restore())
+    {
+        mgr->m_player_sync.inv_send_accum_ms = 0;
+        return;
+    }
+
+    XrrPlayerSyncState& st = mgr->m_player_sync;
+    st.inv_send_accum_ms += Device.dwTimeDelta;
+
+    bool should_send = st.inv_force_send
+                    || st.inv_send_accum_ms >= INV_HEARTBEAT_MS;
+    if (!should_send) return;
+
+    send_inventory_snapshot(mgr);
+
+    st.inv_send_accum_ms = 0;
+    st.inv_force_send    = false;
+}
+
+void xrr_player_inventory_send_now(XrrNetManager* mgr)
+{
+    mgr->m_player_sync.inv_force_send = true;
+    xrr_player_inventory_tick(mgr);
+}
+
+// ── Quickslot sync (peer → host) ────────────────────────────────────────────
+
+void xrr_player_quickslots_poll(XrrNetManager* mgr)
+{
+    if (!mgr || mgr->is_host()) return;
+    if (!mgr->is_session_active() || !mgr->is_game_loaded()) return;
+
+    auto& st = mgr->m_player_sync;
+
+    if (!st.quick_slots_baseline_valid)
+    {
+        for (int i = 0; i < 4; ++i)
+            st.last_quick_slots[i] = ACTOR_DEFS::g_quick_use_slots[i];
+        st.quick_slots_baseline_valid = true;
+        return;
+    }
+
+    bool changed = false;
+    for (int i = 0; i < 4; ++i)
+    {
+        if (st.last_quick_slots[i] != ACTOR_DEFS::g_quick_use_slots[i])
+        {
+            changed = true;
+            break;
+        }
+    }
+    if (!changed) return;
+
+    XrrWriter w;
+    for (int i = 0; i < 4; ++i)
+    {
+        w.w_str(ACTOR_DEFS::g_quick_use_slots[i]);
+        st.last_quick_slots[i] = ACTOR_DEFS::g_quick_use_slots[i];
+    }
+
+    mgr->send_to_host_reliable(XrrMsgType::PLAYER_QUICKSLOTS, w.buf);
 }

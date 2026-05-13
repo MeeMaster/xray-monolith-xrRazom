@@ -8,6 +8,8 @@
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_physics_sync.h"
+#include "Level.h"
+#include "actor_defs.h"
 
 // ── Join-sync message handlers ────────────────────────────────────────────────
 
@@ -108,6 +110,25 @@ static void try_show_faction_ui(lua_State* L)
     lua_pop(L, 1);  // ui_main_menu
 }
 
+// Calls ui_main_menu.INSTANCE:StartGame() to trigger engine boot.
+// For returning peers who skip faction select — fires the same console command
+// chain that the faction UI callback normally triggers.
+static void try_start_game(lua_State* L)
+{
+    lua_getglobal(L, "ui_main_menu");
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
+    lua_getfield(L, -1, "INSTANCE");
+    if (lua_isnil(L, -1))    { lua_pop(L, 2); return; }
+    lua_getfield(L, -1, "StartGame");
+    if (lua_isfunction(L, -1))
+    {
+        lua_pushvalue(L, -2);   // self
+        xrr_lua_pcall(L, 1, 0, "StartGame");
+    }
+    else lua_pop(L, 1);
+    lua_pop(L, 2);  // INSTANCE + ui_main_menu
+}
+
 // ── Join message handlers ────────────────────────────────────────────────────
 
 static void handle_load_level(lua_State* L, XrrReader& rd)
@@ -118,18 +139,93 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     float      x          = rd.r_f32();
     float      y          = rd.r_f32();
     float      z          = rd.r_f32();
+    XrrStrView faction    = rd.good() ? rd.r_str() : XrrStrView{};
 
-    Msg("[xrRazom] LOAD_LEVEL | target=%.*s lvid=%u gvid=%u",
-        (int)level_name.len, level_name.ptr, lvid, gvid);
+    Msg("[xrRazom] LOAD_LEVEL | target=%.*s lvid=%u gvid=%u faction=%.*s",
+        (int)level_name.len, level_name.ptr, lvid, gvid,
+        (int)faction.len, faction.ptr);
 
     // Persist in C++ — survives Lua VM restart for pre-game (reconnect) path.
     xr_string level_str(level_name.ptr, level_name.len);
     if (auto* mgr = XrrNetManager::get())
     {
         mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
+        mgr->set_host_directed_level_change(true);
+
+        // Collect mirror + proxy client IDs for deferred alife release AFTER
+        // level unload. Releasing online CObjects mid-frame causes a hard crash.
+        // Proxy dummies are also in m_mirrors (register_player_dummy adds them),
+        // so collect_stale_mirrors covers both mirrors and proxies.
+        mgr->collect_stale_mirrors();
         mgr->mirrors().clear();
+        mgr->clear_player_dummy_maps();
+        mgr->clear_level_sync_state();
+
+        // Parse optional inventory payload (returning peers only).
+        mgr->clear_pending_restore();
+        if (rd.good())
+        {
+            u32 money      = rd.r_u32();
+            u16 item_count = rd.r_u16();
+            xr_vector<PeerInventoryItem> inv;
+            inv.reserve(item_count);
+            for (u16 i = 0; i < item_count && rd.good(); ++i)
+            {
+                PeerInventoryItem it;
+                XrrStrView sec = rd.r_str();
+                it.section.assign(sec.ptr, sec.len);
+                it.count        = rd.r_u16();
+                it.condition    = rd.r_f32();
+                it.ammo_elapsed = rd.r_u16();
+                it.addon_state  = rd.r_u8();
+                it.slot         = rd.r_u8();
+                it.place        = rd.r_u8();
+                u8 upg_count = rd.good() ? rd.r_u8() : 0;
+                for (u8 ui = 0; ui < upg_count && rd.good(); ++ui)
+                {
+                    XrrStrView sv = rd.r_str();
+                    it.upgrades.emplace_back(sv.ptr, sv.len);
+                }
+                inv.push_back(std::move(it));
+            }
+            xr_string armor_sec, weapon_sec, helmet_sec;
+            u8 equip_slot = 0;
+            if (rd.good())
+            {
+                XrrStrView a = rd.r_str(); armor_sec.assign(a.ptr, a.len);
+                XrrStrView w = rd.r_str(); weapon_sec.assign(w.ptr, w.len);
+                equip_slot = rd.r_u8();
+            }
+            if (rd.good())
+            {
+                XrrStrView h = rd.r_str(); helmet_sec.assign(h.ptr, h.len);
+            }
+
+            xr_string pending_qs[4];
+            for (int i = 0; i < 4 && rd.good(); ++i)
+            {
+                XrrStrView sv = rd.r_str();
+                pending_qs[i].assign(sv.ptr, sv.len);
+            }
+
+            Msg("[xrRazom] LOAD_LEVEL carries inventory: %u items, %u money, armor=%s weapon=%s helmet=%s slot=%u",
+                item_count, money, armor_sec.c_str(), weapon_sec.c_str(), helmet_sec.c_str(), equip_slot);
+            Msg("[xrRazom] LOAD_LEVEL quickslots: [%s] [%s] [%s] [%s]",
+                pending_qs[0].c_str(), pending_qs[1].c_str(),
+                pending_qs[2].c_str(), pending_qs[3].c_str());
+            mgr->set_pending_restore(std::move(inv), money,
+                                     armor_sec.c_str(), weapon_sec.c_str(), equip_slot,
+                                     helmet_sec.c_str());
+            mgr->set_pending_quickslots(pending_qs);
+        }
     }
     XrrPdaSync::invalidate_stale_stash_anchors();
+
+    // Snapshot before Lua call — OnLoadLevel calls SetGameLoaded(false) which
+    // clears the flag, so we can't rely on is_game_loaded() afterwards.
+    const bool was_in_game = XrrNetManager::get() && XrrNetManager::get()->is_game_loaded();
+    const bool same_level  = was_in_game && g_pGameLevel
+                             && level_str == Level().name().c_str();
 
     lua_pushlstring(L, level_name.ptr, level_name.len);
     lua_pushnumber(L, static_cast<lua_Number>(lvid));
@@ -137,7 +233,37 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     lua_pushnumber(L, x);
     lua_pushnumber(L, y);
     lua_pushnumber(L, z);
-    xrr_lua_call_safe(L, "OnLoadLevel", 6);
+    if (faction.ptr && faction.len > 0)
+        lua_pushlstring(L, faction.ptr, faction.len);
+    else
+        lua_pushliteral(L, "");
+    xrr_lua_call_safe(L, "OnLoadLevel", 7);
+
+    if (auto* mgr = XrrNetManager::get())
+    {
+        if (same_level)
+        {
+            // Same-level reload: Lua deferred a disconnect (no ChangeLevel, no
+            // autosave — the peer's autosave captures stale xrRazom state that
+            // crashes on reload). After engine restart, main_menu:Update sees
+            // ConsumePendingAutoRejoin() and calls StartGame → fresh new game →
+            // xrr_override_actor_level moves actor using pending_join data.
+            mgr->set_game_loaded(false);          // reset baselines
+            mgr->clear_stale_entity_lists();      // stale IDs invalid after fresh start
+            mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);  // re-set
+            mgr->set_host_directed_level_change(true);
+            mgr->set_pending_auto_rejoin(true);
+            Msg("[xrRazom] LOAD_LEVEL | same-level reload — disconnect + fresh rejoin  game_loaded=%d",
+                (int)mgr->is_game_loaded());
+        }
+        else if (!was_in_game && !mgr->is_game_loaded())
+        {
+            // Pre-game only: Lua couldn't call ChangeLevel (no level.present()).
+            // Boot the engine from main menu via StartGame.
+            // In-game cross-level: ChangeLevel → MakeReconnect handles it.
+            try_start_game(L);
+        }
+    }
 }
 
 static void handle_show_start(lua_State* L, XrrReader& rd)
@@ -307,15 +433,56 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     XrrStrView weapon  = rd.r_str();
     u8         slot    = rd.r_u8();
 
-    // Idempotent per peer: duplicate CLIENT_READY (fake_start → real-level
-    // transition) is silently dropped by sync_join_all.
-    if (auto* mgr = XrrNetManager::get())
-        mgr->get_player_manager()->sync_join_all(snetid, L);
+    auto* mgr = XrrNetManager::get();
+    if (!mgr) return;
 
-    // Notify Lua for spawn handling
+    // Idempotent per peer: duplicate CLIENT_READY is silently dropped
+    // by sync_join_all's m_ready_peers guard.  Only proceed to Lua
+    // (proxy spawn, tips) when this is the first CLIENT_READY for the
+    // peer on this level — prevents double-spawn after transitions
+    // (Lua player_ready survives ChangeLevel but C++ m_ready_peers
+    // is cleared in on_host_level_change).
+    if (!mgr->get_player_manager()->sync_join_all(snetid, L))
+        return;
+
+    bool is_returning = false;
+    xr_string nick = mgr->get_player_manager()->peer_nickname(snetid);
+    PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
+
+    if (pd && pd->has_character)
+    {
+        is_returning = true;
+        if (g_pGameLevel && pd->last_level == Level().name().c_str())
+        {
+            x = pd->last_pos.x;
+            y = pd->last_pos.y;
+            z = pd->last_pos.z;
+        }
+    }
+
+    // For returning peers, on_local_actor_net_spawned fires before
+    // on_game_load sets the community, so CLIENT_READY carries the default
+    // faction instead of the player's actual one.  Preserve PeerDb value.
+    xr_string effective_faction;
+    if (is_returning && pd && !pd->faction.empty())
+        effective_faction = pd->faction;
+    else
+        effective_faction = xr_string(faction.ptr, faction.len);
+
+    if (pd)
+    {
+        pd->has_character  = true;
+        pd->faction        = effective_faction;
+        pd->visual         = xr_string(visual.ptr, visual.len);
+        pd->weapon_section = xr_string(weapon.ptr, weapon.len);
+        pd->active_slot    = slot;
+        if (g_pGameLevel)
+            pd->last_level = Level().name().c_str();
+    }
+
     lua_pushnumber(L, static_cast<lua_Number>(snetid));
     lua_pushlstring(L, visual.ptr, visual.len);
-    lua_pushlstring(L, faction.ptr, faction.len);
+    lua_pushlstring(L, effective_faction.c_str(), effective_faction.size());
     lua_pushnumber(L, x);
     lua_pushnumber(L, y);
     lua_pushnumber(L, z);
@@ -323,14 +490,22 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     lua_pushnumber(L, static_cast<lua_Number>(gvid));
     lua_pushlstring(L, weapon.ptr, weapon.len);
     lua_pushnumber(L, slot);
-    xrr_lua_call_safe(L, "OnClientReady", 10);
+    lua_pushboolean(L, is_returning);
+    lua_pushstring(L, nick.c_str());
+    xrr_lua_call_safe(L, "OnClientReady", 12);
+
+    // Inventory restore moved to LOAD_LEVEL payload — no separate message needed.
 }
 
 // Empty payload. Sentinel that ends Phase A of the join sync — peer's
 // first-update gate opens once this fires.
 static void handle_join_pre_complete(lua_State* L, XrrReader& /*rd*/)
 {
-    if (XrrNetManager* mgr = XrrNetManager::get())
+    auto* mgr = XrrNetManager::get();
+    Msg("[xrRazom] JOIN_PRE_COMPLETE received  game_loaded=%d  level=%s",
+        mgr ? (int)mgr->is_game_loaded() : -1,
+        g_pGameLevel ? Level().name().c_str() : "none");
+    if (mgr)
         mgr->mark_join_complete();
     xrr_lua_call_safe(L, "OnJoinPreComplete", 0);
 }
@@ -399,6 +574,18 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     case XrrMsgType::JOIN_PHYS_OBJECTS:
         xrr_handle_join_phys_objects(rd);
+        return true;
+
+    case XrrMsgType::PEER_LEVEL_REQUEST:
+        {
+            u16     gvid = rd.r_u16();
+            u32     lvid = rd.r_u32();
+            Fvector pos, angles;
+            pos.x    = rd.r_f32(); pos.y    = rd.r_f32(); pos.z    = rd.r_f32();
+            angles.x = rd.r_f32(); angles.y = rd.r_f32(); angles.z = rd.r_f32();
+            if (auto* mgr = XrrNetManager::get())
+                mgr->handle_peer_level_request(gvid, lvid, pos, angles);
+        }
         return true;
 
     default:

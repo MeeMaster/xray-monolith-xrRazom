@@ -6,6 +6,21 @@
 // We use 1100 to leave headroom for headers and future field expansion.
 constexpr u32 XRR_BULK_CHUNK_BYTES = 1100;
 
+// Distance-based broadcast bands (squared, in meters²).
+constexpr float XRR_BAND_NEAR_SQ  =   50.f *  50.f;   //   0 –  50 m
+constexpr float XRR_BAND_MID_SQ   =  100.f * 100.f;   //  50 – 100 m
+constexpr float XRR_BAND_FAR_SQ   =  200.f * 200.f;   // 100 – 200 m
+
+// Tick-skip intervals per band: how many ticks between sends.
+// Base tick rate = host FPS (period 0 under normal load).
+constexpr u32   XRR_SKIP_NEAR     =  1;   // every frame (host FPS)
+constexpr u32   XRR_SKIP_MID      =  3;   // every 3rd frame (~25 Hz @ 75fps)
+constexpr u32   XRR_SKIP_FAR      =  8;   // every 8th frame (~9 Hz @ 75fps)
+constexpr u32   XRR_SKIP_VERY_FAR = 20;   // every 20th frame (~4 Hz @ 75fps)
+
+// Per-tick amortization cap: max write_entity calls per tick.
+constexpr u32   XRR_AMORT_CAP     = 20;
+
 // Per-entity snapshot of the last state we transmitted to peers.
 // Used to compute the delta mask; only changed fields are put on the wire.
 struct AiSentState
@@ -26,9 +41,9 @@ struct AiSentState
     xr_string last_weapon_section;     // last transmitted weapon section for delta detection
 };
 
-// Host-side broadcast loop: once per tick (30 Hz default), iterates all online
-// stalkers and monsters, computes per-entity delta masks, and sends a batched
-// ALIFE_NPC_STATE_BULK packet to all connected peers via XrrNetManager.
+// Host-side broadcast loop: runs every host frame (distance-band skip intervals
+// throttle per-NPC rate). Iterates all online stalkers and monsters, computes
+// per-entity delta masks, and sends a batched ALIFE_NPC_STATE_BULK packet.
 //
 // Called from XrrNetManager::update() — host side only.
 class XrrAiBroadcast
@@ -43,15 +58,19 @@ public:
     void reset();
 
 private:
-    // Returns the current tick period in ms (30/20/15 Hz based on load).
     u32 target_period_ms(u32 npc_count, u32 peer_count) const;
 
-    // Serialize one entity entry into w, update m_sent.
-    // Returns the mask that was written (0 if skipped / heartbeat ok).
     u16 write_entity(XrrWriter& w, u32 host_id, class CCustomMonster* mon,
                      bool is_stalker);
 
-    xr_hash_map<u32, AiSentState>  m_sent;         // host_id → last-sent
-    u32                            m_tick  { 0 };  // monotonic tick counter
-    u32                            m_accum { 0 };  // accumulated ms since last emit
+    void collect_player_positions(class XrrNetManager* mgr);
+    float dist_sq_to_nearest_player(const Fvector& pos) const;
+    static u32 skip_interval_for_dist_sq(float dist_sq);
+
+    xr_hash_map<u32, AiSentState>  m_sent;
+    u32                            m_tick  { 0 };
+    u32                            m_accum { 0 };
+    u32                            m_npc_count { 0 };
+    xr_vector<Fvector>             m_player_positions;
+    u32                            m_cursor { 0 };
 };

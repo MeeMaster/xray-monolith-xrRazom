@@ -32,6 +32,13 @@ xr_string XrrPlayerManager::peer_nickname(u64 netid) const
     return {};
 }
 
+xr_string XrrPlayerManager::peer_nickname_by_conn(HSteamNetConnection conn) const
+{
+    for (const auto& p : m_peers)
+        if (p.conn == conn) return p.nickname;
+    return {};
+}
+
 // ── ID translation ─────────────────────────────────────────────────────────────
 
 void XrrPlayerManager::register_id(u16 server_id, u16 local_id)
@@ -115,6 +122,7 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::faction_spots(conn, netid, L);
 
     // Gate-open sentinel: empty payload, marks end of Phase A.
+    Msg("[xrRazom] HOST: sending JOIN_PRE_COMPLETE to peer %llu", netid);
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_PRE_COMPLETE, xr_vector<u8>{});
 
     // Phase B — streams into a running world after the peer's first-update
@@ -137,9 +145,23 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     return true;
 }
 
+bool XrrPlayerManager::is_ready(u64 netid) const
+{
+    for (u64 id : m_ready_peers)
+        if (id == netid) return true;
+    return false;
+}
+
 void XrrPlayerManager::clear_ready(u64 netid)
 {
     auto it = std::find(m_ready_peers.begin(), m_ready_peers.end(), netid);
     if (it != m_ready_peers.end())
         m_ready_peers.erase(it);
+}
+
+void XrrPlayerManager::reset()
+{
+    m_peers.clear();
+    m_ready_peers.clear();
+    m_id_table.clear();
 }

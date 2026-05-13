@@ -17,7 +17,8 @@
 
 void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
                                     u32 lvid, u32 gvid,
-                                    float x, float y, float z)
+                                    float x, float y, float z, pcstr faction,
+                                    const PeerPlayerData* pd)
 {
     XrrWriter w;
     w.w_str(level_name);
@@ -26,8 +27,47 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
     w.w_f32(x);
     w.w_f32(y);
     w.w_f32(z);
+    w.w_str(faction ? faction : "");
+
+    u32 inv_count = 0;
+    if (pd && !pd->inventory.empty())
+    {
+        w.w_u32(pd->money);
+        w.w_u16(static_cast<u16>(pd->inventory.size()));
+        for (const auto& item : pd->inventory)
+        {
+            w.w_str(item.section.c_str());
+            w.w_u16(item.count);
+            w.w_f32(item.condition);
+            w.w_u16(item.ammo_elapsed);
+            w.w_u8(item.addon_state);
+            w.w_u8(item.slot);
+            w.w_u8(item.place);
+            u8 upg_count = item.upgrades.size() < 255 ? static_cast<u8>(item.upgrades.size()) : u8(255);
+            w.w_u8(upg_count);
+            for (u8 ui = 0; ui < upg_count; ++ui)
+                w.w_str(item.upgrades[ui].c_str());
+        }
+        inv_count = static_cast<u32>(pd->inventory.size());
+
+        w.w_str(pd->armor_section.c_str());
+        w.w_str(pd->weapon_section.c_str());
+        w.w_u8(pd->active_slot);
+        w.w_str(pd->helmet_section.c_str());
+
+        for (int i = 0; i < 4; ++i)
+            w.w_str(pd->quick_slots[i].c_str());
+    }
+
     send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, w.buf);
-    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s", peer_netid, level_name);
+    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s faction=%s inv=%u",
+        peer_netid, level_name, faction ? faction : "", inv_count);
+    if (pd)
+        Msg("[xrRazom] LOAD_LEVEL equip: armor=%s weapon=%s helmet=%s slot=%u qs=[%s][%s][%s][%s]",
+            pd->armor_section.c_str(), pd->weapon_section.c_str(), pd->helmet_section.c_str(),
+            pd->active_slot,
+            pd->quick_slots[0].c_str(), pd->quick_slots[1].c_str(),
+            pd->quick_slots[2].c_str(), pd->quick_slots[3].c_str());
 }
 
 void XrrNetManager::send_show_start(u64 peer_netid, pcstr level_name,
@@ -81,7 +121,6 @@ void XrrNetManager::on_local_actor_net_spawned()
 {
     if (!m_client.is_connected())  return;  // solo or host — nothing to send
     if (has_pending_join())        return;  // pending level change; defer until that level fires net_Spawn
-    if (Level().name() == shared_str("fake_start")) return;  // faction-select transient
 
     CActor* actor = Actor();
     if (!actor) return;
@@ -95,4 +134,6 @@ void XrrNetManager::on_local_actor_net_spawned()
 
     send_client_ready(visual_pc ? visual_pc : "", faction_pc,
                       pos.x, pos.y, pos.z, lvid, gvid);
+    Msg("[xrRazom] on_local_actor_net_spawned: CLIENT_READY sent  game_loaded=%d  auto_rejoin=%d",
+        (int)m_game_loaded, (int)m_pending_auto_rejoin);
 }

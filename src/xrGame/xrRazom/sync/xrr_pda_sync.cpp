@@ -478,6 +478,7 @@ void on_lua_spot_removed(u16 id, pcstr spot_type)
 
     if (!s_as_host && is_stash_spot(spot_type))
     {
+        if (s_stash_tracked.empty()) return;
         const u32 host_id = stash_host_id(id);
         if (host_id != 0)
         {
@@ -491,10 +492,6 @@ void on_lua_spot_removed(u16 id, pcstr spot_type)
                 if (it->second.empty()) s_stash_tracked.erase(it);
             }
             Msg("[xrRazom][PDA] peer: stash removed local=%u host=%u spot=%s", id, host_id, spot_type);
-        }
-        else
-        {
-            Msg("![xrRazom][PDA] peer: stash_host_id=0 for local=%u spot=%s — not tracked", id, spot_type);
         }
         return;
     }

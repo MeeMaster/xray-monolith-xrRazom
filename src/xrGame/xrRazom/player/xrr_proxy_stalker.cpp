@@ -9,6 +9,7 @@
 #include "xrr_player_lean.h"
 #include "inventory_item.h"
 #include "object_handler_planner.h"
+#include "object_handler_space.h"
 #include "stalker_animation_manager.h"
 #include "stalker_animation_pair.h"
 #include "stalker_movement_manager_smart_cover.h"
@@ -57,7 +58,16 @@ void CProxyStalker::shedule_Update(u32 DT)
         update_object_handler();
 
     if (g_Alive())
+    {
         animation().play_delayed_callbacks();
+        if (m_anim_deadline_ms > 0)
+        {
+            if (Device.dwTimeGlobal >= m_anim_deadline_ms)
+                cancel_peer_anim();
+            else if ((m_anim_flags & 0x04) && m_anim_name[0] && animation().script_animations().empty())
+                animation().add_script_animation(m_anim_name, (m_anim_flags & 0x01) != 0, false);
+        }
+    }
 
     CCustomMonster::shedule_Update(DT);
 
@@ -96,6 +106,14 @@ void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier, u8 shot_delta)
     u8 airborne = (vtier >> 2) & 0x03;
     animation().set_mirror_airborne(airborne);
 
+    {
+        u8 move_tier = vtier & 0x03;
+        EMovementType mt = (move_tier == 0) ? eMovementTypeStand :
+                           (move_tier == 1) ? eMovementTypeWalk  :
+                                              eMovementTypeRun;
+        movement().set_movement_type(mt);
+    }
+
     if (m_last_body != static_cast<u8>(body))
     {
         movement().set_body_state(body);
@@ -109,6 +127,19 @@ void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier, u8 shot_delta)
         m_last_mental = static_cast<u8>(mental);
     }
 
+    // Drive proxy torso aim pose via planner-state override.
+    // FLAG_AIM (0x02) repurposes the NPC-only FLAG_RUN slot — safe because
+    // derive_player_flags() never writes FLAG_RUN/FLAG_SPRINT.
+    {
+        using namespace ObjectHandlerSpace;
+        u32 prev = animation().mirror_planner_state();
+        bool is_aiming = (flags & FLAG_AIM) != 0;
+        if (is_aiming && prev == u32(-1))
+            animation().set_mirror_planner_state(eWorldOperatorAim1);
+        else if (!is_aiming && prev == u32(eWorldOperatorAim1))
+            animation().set_mirror_planner_state(u32(-1));
+    }
+
     apply_strapped_mode(this, flags, slot, ID());
 
     apply_fire(flags, shot_delta);
@@ -120,6 +151,9 @@ void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier, u8 shot_delta)
 
 void CProxyStalker::apply_fire(u8 flags, u8 shot_delta)
 {
+    if (m_anim_deadline_ms > 0 && (m_anim_flags & 0x02))
+        return;
+
     auto* mgr = XrrNetManager::get();
     if (!mgr) return;
 
@@ -258,6 +292,7 @@ void CProxyStalker::apply_equipped(pcstr visual, pcstr weapon, u8 slot,
         pcstr cur = cNameVisual().c_str();
         if (!cur || std::strcmp(visual, cur) != 0)
         {
+            cancel_peer_anim();
             if (CScriptGameObject* sgo = lua_game_object())
             {
                 sgo->set_visual_name(visual, false);
@@ -305,6 +340,7 @@ void CProxyStalker::apply_grenade_throw(pcstr section, const Fvector& origin, co
 void CProxyStalker::apply_death()
 {
     if (!g_Alive()) return;
+    cancel_peer_anim();
     set_invulnerable_direct(false);
     Die(this);
 }

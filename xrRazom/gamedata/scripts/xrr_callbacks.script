@@ -11,7 +11,18 @@
 
 local function on_game_load()
     if not db.actor then return end
-    GlobalLastPosition = db.actor:position()
+    _G.GlobalLastPosition = db.actor:position()
+    local comm = character_community(db.actor)
+    local money = db.actor:money()
+    log("[xrRazom] on_game_load(xrr): community=" .. tostring(comm)
+        .. " money=" .. tostring(money))
+    local cfg = axr_main and axr_main.config
+    if cfg then
+        local f = cfg:r_value("character_creation","new_game_faction",3)
+        local m = cfg:r_value("character_creation","new_game_money",3)
+        log("[xrRazom] on_game_load(xrr): config faction=" .. tostring(f)
+            .. " money=" .. tostring(m))
+    end
 end
 
 local function actor_on_first_update()
@@ -20,12 +31,6 @@ local function actor_on_first_update()
     -- (defined in xrr_core) then reads false and short-circuits before
     -- pushing settings to the DLL.
     _G.GameLoaded = true
-
-    -- fake_start immediately transitions to the faction-start level.
-    -- Setting m_game_loaded here would race the vanilla level-change and lose;
-    -- SendClientReady on fake_start would trigger host sync before peer is on the
-    -- real level. Skip all online setup until the real level fires this callback.
-    if level.present() and level.name() == "fake_start" then return end
 
     GameManager:SetGameLoaded(true)
     RestoreSettings()
@@ -79,43 +84,44 @@ end
 --     if key == ChatKeyBind then xrr_chat.open_close() end
 -- end
 
--- TODO: proxy animations below need real motion aliases + OnPlayerAnimation handler
 local function actor_on_item_take(item)
-    if not (IIsHosted() or IIsConnected()) then return end
-    GameManager:OnProxyAnimation("TODO", item:section(), true, 1)
 end
 
 local function actor_on_sleep(hour)
     if not (IIsHosted() or IIsConnected()) then return end
-    GameManager:OnProxyAnimation("TODO", "", true, 1.6)
+    GameManager:OnPeerAnim("sleep_idle_0", 1.6, "")
 end
 
 local function actor_on_item_use(item)
     if not item then return end
     if not (IIsHosted() or IIsConnected()) then return end
+    local motion, dur
     if IsTablets(item) then
-        GameManager:OnProxyAnimation("TODO", item:section(), true, 2)
+        motion, dur = "xrr_use_tablets", 2.0
     elseif IsDrink(item) then
-        GameManager:OnProxyAnimation("TODO", item:section(), true, 2)
+        motion, dur = "xrr_use_drink", 2.0
     elseif IsFood(item) then
-        GameManager:OnProxyAnimation("TODO", item:section(), true, 2)
+        motion, dur = "xrr_use_eat", 2.0
     elseif IsCigar(item) then
-        GameManager:OnProxyAnimation("TODO", "sigaret_for_nps", true, 3)
+        motion, dur = "xrr_use_smoke", 3.0
     elseif IsDrugs(item) then
-        GameManager:OnProxyAnimation("TODO", item:section(), true, 3.5)
+        motion, dur = "xrr_use_drug", 3.5
     elseif IsBandages(item) then
-        GameManager:OnProxyAnimation("TODO", item:section(), true, 4)
+        motion, dur = "xrr_use_bandage", 4.0
     elseif IsMedKit(item) then
-        GameManager:OnProxyAnimation("TODO", item:section(), true, 5)
+        motion, dur = "xrr_use_medkit", 5.0
     elseif IsMedical(item) then
-        GameManager:OnProxyAnimation("TODO", item:section(), true, 3.5)
+        motion, dur = "xrr_use_drug", 3.5
+    end
+    if motion then
+        GameManager:OnPeerAnimItem(motion, dur, "", item:section())
     end
 end
 
 local function actor_on_interaction(temp, _, section)
     if not (IIsHosted() or IIsConnected()) then return end
     if temp == "mutants" then
-        GameManager:OnProxyAnimation("TODO", "", true, 2)
+        GameManager:OnPeerAnim("dinamit_0", 2.0, "")
     end
 end
 
@@ -166,6 +172,16 @@ local function xrr_patched_actor_update(self, delta)
 end
 
 function on_game_start()
+    local cfg = axr_main and axr_main.config
+    if cfg then
+        local f = cfg:r_value("character_creation","new_game_faction",3)
+        local m = cfg:r_value("character_creation","new_game_money",3)
+        log("[xrRazom] on_game_start: config new_game_faction="
+            .. tostring(f) .. " new_game_money=" .. tostring(m))
+    else
+        log("[xrRazom] on_game_start: axr_main.config is nil!")
+    end
+
     -- [HOOK 1] Common patches — vanilla-script tweaks shared by host and client.
     xrr_patch_common.apply()
 
@@ -225,4 +241,24 @@ function on_game_start()
     -- [HOOK chat] on_key_press — re-enable when xrr_chat is promoted.
     -- RegisterScriptCallback("on_key_press",          on_key_press)
     RegisterScriptCallback("on_option_change",      RestoreSettings)
+
+    -- [HOOK 5] Peer save/load delegation — F5/F6/menu-save delegated to host via
+    -- on_before_save_input, F9/quickload via on_before_load_input. Death screen
+    -- "load_last_save" delegated in C++ (console_commands.cpp).
+    RegisterScriptCallback("on_before_save_input", function(flags, save_type, save_name)
+        if IIsClient() then
+            flags.ret = true
+            if db.actor and GameManager then
+                GameManager:SendPeerQuicksaveRequest()
+            end
+        end
+    end)
+    RegisterScriptCallback("on_before_load_input", function(dik, bind, flags)
+        if IIsClient() then
+            flags.ret = true
+            if db.actor and GameManager then
+                GameManager:SendPeerLoadLastSaveRequest()
+            end
+        end
+    end)
 end

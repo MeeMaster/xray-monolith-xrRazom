@@ -127,6 +127,7 @@ function main_menu:OnButton_multiplayer_clicked()
 end
 
 function main_menu:OnButton_load_clicked()
+    if IIsClient and IIsClient() then return end
     if self.load_dlg == nil then
         self.load_dlg = ui_load_dialog.UILoadDialog()
         self.load_dlg.owner = self
@@ -138,7 +139,39 @@ function main_menu:OnButton_load_clicked()
 end
 
 function main_menu:OnButton_last_save()
-    get_console():execute("reconnect")
+    if IIsClient and IIsClient() then
+        if GameManager then
+            GameManager:SendPeerLoadLastSaveRequest()
+        end
+        return
+    end
+
+    if alife() == nil then
+        local flist = getFS():file_list_open_ex("$game_saves$",
+            bit_or(FS.FS_ListFiles, FS.FS_RootOnly), "*" .. ".scop")
+        flist:Sort(FS.FS_sort_by_modif_down)
+        local file = flist:GetAt(0)
+        if not file then return end
+        local file_name = string.sub(file:NameFull(), 0,
+            string.len(file:NameFull()) - string.len(".scop"))
+        exec_console_cmd("main_menu off")
+        exec_console_cmd("start server(" .. file_name .. "/single/alife/load) client(localhost)")
+        return
+    end
+
+    if db.actor and not db.actor:alive() then
+        self:LoadLastSave()
+        return
+    end
+
+    self.mbox_mode = 1
+    self.message_box:InitMessageBox("message_box_confirm_load_save")
+    self.message_box:ShowDialog(true)
+end
+
+function main_menu:LoadLastSave()
+    exec_console_cmd("main_menu off")
+    exec_console_cmd("load_last_save")
 end
 
 function main_menu:Show(f)
@@ -168,7 +201,15 @@ end
 function main_menu:Update()
     CUIScriptWnd.Update(self)
     local gm = SteamGameManager and SteamGameManager()
-    if gm then gm:Update() end
+    if gm then
+        gm:Update()
+        -- Auto-rejoin after same-level reload disconnect.
+        -- C++ sets the flag before the deferred disconnect; after engine restart
+        -- we land here at the main menu with the GNS connection still alive.
+        if not level.present() and gm:ConsumePendingAutoRejoin() then
+            self:StartGame()
+        end
+    end
     -- Warning messages timer
     if (self.msg_wnd_timer) then
         self.msg_wnd_timer = self.msg_wnd_timer - 1
@@ -180,6 +221,7 @@ function main_menu:Update()
 end
 
 function main_menu:OnButton_save_clicked()
+    if IIsClient and IIsClient() then return end
     -- Saving will be interrupted if flags.ret is set to true by a custom script
     -- that implements "on_before_save_input".
     if level.present() then
@@ -231,6 +273,11 @@ function main_menu:OnMsgCancel()
 end
 
 function main_menu:OnMsgYes()
+    if self.mbox_mode == 1 then
+        self:LoadLastSave()
+        self.mbox_mode = 0
+        return
+    end
     if self.mbox_mode == 4 then
         local input = self.message_box:GetHost()
         input = (input and input:match("^%s*(.-)%s*$")) or ""

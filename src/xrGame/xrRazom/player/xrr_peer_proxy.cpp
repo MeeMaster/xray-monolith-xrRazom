@@ -75,31 +75,30 @@ pcstr proxy_section_for_faction(pcstr faction)
     return PROXY_SECTION_FALLBACK;
 }
 
-// Inventory section filter: weapon, grenade, outfit, helmet, detector, artifact, ammo.
-// Matches Lua's serialize_inventory regex set.
+// Inventory section filter: delegates to shared inline in xrr_peer_data.h.
 bool is_synced_inventory_item(pcstr sec)
 {
-    if (!sec || !sec[0]) return false;
-    auto starts = [&](pcstr p) { return std::strncmp(sec, p, std::strlen(p)) == 0; };
-    return starts("wpn_")     || starts("grenade_")
-        || starts("outfit_")  || starts("helm_")
-        || starts("detector_")|| starts("af_")
-        || starts("ammo_");
+    return xrr_is_synced_inventory_item(sec);
 }
 
-// Compose "section:1:cond" or "section:1" depending on condition.
-// Count is always 1 — Lua never emitted real ammo box counts (binding doesn't exist),
-// and apply_mirror_inventory ignores the field (one create() per entry).
-void append_inventory_entry(xr_string& out, pcstr section, float condition)
+// Compose "section:1:cond[:upg1|upg2]" entry for the NPC inventory wire string.
+void append_inventory_entry(xr_string& out, pcstr section, float condition,
+                            const CInventoryItem::Upgrades_type* upgrades)
 {
     if (!out.empty()) out += ',';
     out += section;
     out += ":1";
-    if (condition < 0.99f)
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), ":%.3f", condition);
+    out += buf;
+    if (upgrades && !upgrades->empty())
     {
-        char buf[16];
-        std::snprintf(buf, sizeof(buf), ":%.3f", condition);
-        out += buf;
+        out += ':';
+        for (size_t ui = 0; ui < upgrades->size(); ++ui)
+        {
+            if (ui > 0) out += '|';
+            out += (*upgrades)[ui].c_str();
+        }
     }
 }
 
@@ -144,7 +143,8 @@ void serialize_inventory_to_string(CInventoryOwner* owner, xr_string& out, bool 
         if (!item) continue;
         pcstr sec = item->object().cNameSect().c_str();
         if (filter && !is_synced_inventory_item(sec)) continue;
-        append_inventory_entry(out, sec, item->GetCondition());
+        const CInventoryItem::Upgrades_type* upgs = &item->upgardes();
+        append_inventory_entry(out, sec, item->GetCondition(), upgs->empty() ? nullptr : upgs);
     }
 }
 
@@ -247,11 +247,13 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
         const u16 host_id = o->ID();
         if (is_player_dummy(host_id)) continue;  // peer's own proxy — never echo back
 
+        pcstr          section = o->cNameSect().c_str();
+        if (std::strncmp(section, "stalker_xrr_proxy", 17) == 0) continue;
+
         const Fvector& pos     = mon->Position();
         const u32      lvid    = mon->ai_location().level_vertex_id();
         const u16      gvid    = mon->ai_location().game_vertex_id();
         const u8       alive   = mon->g_Alive() ? 1 : 0;
-        pcstr          section = o->cNameSect().c_str();
 
         pcstr weapon_sec  = "";
         u8    active_slot = 0;
@@ -346,6 +348,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
 
         const u16 host_id = o->ID();
         if (is_player_dummy(host_id)) continue;
+        if (std::strncmp(o->cNameSect().c_str(), "stalker_xrr_proxy", 17) == 0) continue;
 
         xr_string items;
         serialize_inventory_to_string(static_cast<CInventoryOwner*>(st), items, false);
@@ -410,6 +413,14 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
 
     if (weapon_section && weapon_section[0] && active_slot > 0)
         register_proxy_spawn_weapon(proxy_id, active_slot, weapon_section);
+
+    // Force online immediately — on revisited levels the alife update loop has
+    // 100+ entities queued for switch_online from the level load burst.  The proxy
+    // would sit behind them for several seconds, dropping every PLAYER_STATE packet
+    // in the meantime. Calling switch_online here triggers Process_spawn in the
+    // same frame, so the CProxyStalker CObject exists before the next RPC dispatch.
+    if (auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
+        alife->switch_online(dyn);
 
     // Push host's current actor state immediately — peer renders the host avatar
     // at the correct pose without waiting for the ~2s heartbeat.

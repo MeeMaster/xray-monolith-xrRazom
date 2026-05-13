@@ -19,7 +19,7 @@ enum class XrrMsgType : u8
     INTERACT           = 0x01,
     ENTITY_SPAWNED     = 0x02,
     SOUND              = 0x04,
-    ANIMATION          = 0x05,
+    PEER_ANIM          = 0x05,
     EMISSION           = 0x06,
     DROP_ITEM          = 0x07,
     QUEST_SPAWN        = 0x09,
@@ -123,6 +123,23 @@ enum class XrrMsgType : u8
     ARTIFACT_POS          = 0x4B, // host → peer: periodic wild artifact position correction (unreliable, 5 Hz)
     ARTIFACT_REVEAL       = 0x4C, // bidirectional: detector revealed an artifact
     DETECTOR_BEEP         = 0x4D, // bidirectional: detector beeped (unreliable)
+
+    // --- session lifecycle ---
+    SESSION_RESET         = 0x4E, // host → peers: session ending, clean up and disconnect
+
+    // --- peer inventory persistence ---
+    PLAYER_INVENTORY      = 0x4F, // peer → host: full inventory snapshot (periodic + on-demand)
+    REQUEST_INVENTORY     = 0x50, // host → peers: request immediate PLAYER_INVENTORY
+    INVENTORY_RESTORE     = 0x51, // host → peer: saved inventory for restore on reconnect
+    PLAYER_QUICKSLOTS     = 0x52, // peer → host: consumable quickslot assignments (on change)
+
+    // --- peer-initiated level transition ---
+    PEER_LEVEL_REQUEST    = 0x53, // peer → host: peer entered a level changer, request group transition
+
+    // --- peer-delegated save/load ---
+    PEER_QUICKSAVE_REQUEST       = 0x54, // peer → host: request quicksave
+    PEER_LOAD_LAST_SAVE_REQUEST  = 0x55, // peer → host: request load of most recent save
+    HOST_GAME_SAVED              = 0x56, // host → all peers: game saved notification (string name)
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.
@@ -161,6 +178,12 @@ class XrrRpcDispatcher
 public:
     void enqueue(HSteamNetConnection sender, const void* data, u32 size);
     void dispatch_pending(lua_State* L);
+    // Drain only join-flow messages (SHOW_START, LOAD_LEVEL, SESSION_RESET)
+    // from the queue, re-queuing everything else.  Called before the
+    // game-loaded gate so the peer can join from the main menu.
+    void dispatch_pending_join(lua_State* L);
+    void flush();
+    u32  queue_size() const { std::lock_guard<std::mutex> lk(m_mutex); return (u32)m_queue.size() + (u32)m_deferred.size(); }
 
     // Called from dispatch_pending — exposed for XrrNetManager to call directly for HELLO
     void dispatch_one(lua_State* L, HSteamNetConnection sender, const xr_vector<u8>& raw);
@@ -174,7 +197,9 @@ public:
                                      XrrMsgType type, const xr_vector<u8>& payload);
 
 private:
-    std::mutex                  m_mutex;
+    mutable std::mutex          m_mutex;
     std::queue<XrrRawMessage>   m_queue;
 
+    // Messages deferred from previous frame's budget-limited dispatch.
+    xr_vector<XrrRawMessage>    m_deferred;
 };

@@ -76,7 +76,7 @@ void CStalkerAnimationManager::add_script_animation(LPCSTR animation, bool hand_
 	// Transform not sent — peer mirrors lack world-position context; plain add_anim suffices.
 	if (XrrNetManager* nm = XrrNetManager::get())
 		if (nm->is_host())
-			if (!xrr_is_mirror_npc(object().ID()))
+			if (!xrr_is_mirror_npc(object().ID()) && !xrr_is_player_dummy(object().ID()))
 				nm->send_npc_script_anim(object().ID(), animation, 0x01u | (hand_usage ? 0x02u : 0u));
 }
 
@@ -93,7 +93,7 @@ void CStalkerAnimationManager::add_script_animation(LPCSTR animation, bool hand_
 	m_script_animations.push_back(CStalkerAnimationScript(motion, hand_usage, use_movement_controller));
 	if (XrrNetManager* nm = XrrNetManager::get())
 		if (nm->is_host())
-			if (!xrr_is_mirror_npc(object().ID()))
+			if (!xrr_is_mirror_npc(object().ID()) && !xrr_is_player_dummy(object().ID()))
 			{
 				const u8 flags = 0x01u
 				               | (hand_usage              ? 0x02u : 0u)

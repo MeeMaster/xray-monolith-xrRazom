@@ -49,6 +49,38 @@ _G.JoinTargetY     = nil
 _G.JoinTargetZ     = nil
 
 -- ============================================================
+-- SESSION CLEANUP REGISTRY
+-- ============================================================
+local cleanup_hooks = {}
+
+_G.xrr_register_cleanup = function(fn)
+    cleanup_hooks[#cleanup_hooks + 1] = fn
+end
+
+_G.xrr_session_cleanup = function()
+    log("[xrRazom] xrr_session_cleanup")
+    _G.GameLoaded     = false
+    _G.IDead          = false
+    _G.XrrJoinSyncReady = false
+    _G.xrr_synced_task_targets = nil
+    _G.xrr_shadow_dedup = nil
+    _G.xrr_weather_forced = nil
+    _G.JoinTargetLevel = nil
+    _G.JoinTargetLvid  = nil
+    _G.JoinTargetGvid  = nil
+    _G.JoinTargetX     = nil
+    _G.JoinTargetY     = nil
+    _G.JoinTargetZ     = nil
+    db.actors = {}
+    for _, fn in ipairs(cleanup_hooks) do
+        local ok, err = pcall(fn)
+        if not ok then
+            printe("![xrRazom] cleanup hook error: %s", tostring(err))
+        end
+    end
+end
+
+-- ============================================================
 -- SETTINGS (read from MCM, defaults used when MCM absent)
 -- ============================================================
 local function _mcm(key, default)
@@ -66,6 +98,7 @@ _G.ClearInvOnDeath  = _mcm("clear_inv",         false)
 _G.DropInvOnDeath   = _mcm("drop_inv",          false)
 _G.MaxPlayers       = _mcm("max_players",       3)
 _G.FriendlyFire     = _mcm("friendly_fire",     false)
+_G.AllowPeerSaveLoad = _mcm("allow_peer_save_load", true)
 _G.AllowResurrect   = _mcm("resurrect_allow",   false)
 _G.ResurrectTimeout = _mcm("resurrect_timeout", 1)
 _G.HostEnabled      = _mcm("host_session",      false)
@@ -81,6 +114,7 @@ function _G.RestoreSettings()
     DropInvOnDeath   = _mcm("drop_inv",          false)
     MaxPlayers       = _mcm("max_players",       3)
     FriendlyFire     = _mcm("friendly_fire",     false)
+    AllowPeerSaveLoad = _mcm("allow_peer_save_load", true)
     AllowResurrect   = _mcm("resurrect_allow",   false)
     ResurrectTimeout = _mcm("resurrect_timeout", 1)
     HostEnabled      = _mcm("host_session",      false)
@@ -306,18 +340,6 @@ end
 _G.alife_release_id          = function(id, msg) return alife_release(alife_object(id), msg) end
 _G.alife_release_full_id     = function(id, msg) return alife_release_full(alife_object(id), msg) end
 _G.alife_release_client_id   = function(id, msg) return alife_release_client(alife_object(id), msg) end
-
--- ============================================================
--- CHANGELEVEL INTERCEPTOR
--- Catches faction-select's ChangeLevel call when the client is joining.
--- Substitutes host coords stored in JoinTarget* globals.
--- ============================================================
--- Level-change helper called by XrrNetManager::update() once game_loaded is set.
--- C++ passes coords and vertex IDs directly; Lua constructs the vector and calls ChangeLevel.
-_G.xrr_do_pending_join = function(x, y, z, lvid, gvid)
-    log(string.format("[xrRazom] xrr_do_pending_join | lvid=%d gvid=%d pos=(%.1f,%.1f,%.1f)", lvid, gvid, x, y, z))
-    ChangeLevel(vector():set(x, y, z), lvid, gvid, VEC_ZERO)
-end
 
 -- Returns db.storage[db.actor:id()].pstor (the actor's persistent script storage).
 -- Called by C++ sync_join_actor_pstor to avoid complex db.actor:id() call-chain in C API.

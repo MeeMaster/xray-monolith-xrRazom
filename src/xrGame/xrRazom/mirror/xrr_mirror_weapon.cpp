@@ -71,8 +71,15 @@ void MirrorRegistry::release_weapon(u16 client_id)
     CSE_Abstract* se = ai().get_alife()->objects().object(item_id, true);
     if (se)
     {
+        const CALifeSimulator* ca = ai().get_alife();
+        const xr_vector<u16> children_copy = se->children;
+        for (u16 child_id : children_copy)
+        {
+            CSE_Abstract* child_se = ca->objects().object(child_id, true);
+            if (child_se) a->release(child_se, true);
+        }
         a->release(se, true);
-        Msg("[xrRazom][Client] release_weapon: client_id=%u item_id=%u", client_id, item_id);
+        Msg("[xrRazom][Client] release_weapon: client_id=%u item_id=%u children=%u", client_id, item_id, (u32)children_copy.size());
     }
     m_weapons.erase(it);
 }

@@ -111,31 +111,11 @@ void MirrorRegistry::clear()
             release_torch(cid);
     }
 
-    // Release ALL remaining inventory children of every mirror NPC.
-    // Weapons and torches above only cover tracked items — outfits, ammo,
-    // grenades, and trader stock items are also children. If left alive,
-    // level teardown fires setDestroy on the NPC before its children,
-    // producing "incorrect destroy sequence" errors.
-    {
-        const CALifeSimulator* ca = ai().get_alife();
-        if (ca)
-        {
-            CALifeSimulator* a = const_cast<CALifeSimulator*>(ca);
-            for (u16 cid : m_client_ids)
-            {
-                CSE_Abstract* se = ca->objects().object(cid, true);
-                if (!se) continue;
-                // Copy: alife->release() modifies se->children in-place.
-                const xr_vector<u16> children_copy = se->children;
-                for (u16 child_id : children_copy)
-                {
-                    CSE_Abstract* child_se = ca->objects().object(child_id, true);
-                    if (child_se)
-                        a->release(child_se, true);
-                }
-            }
-        }
-    }
+    // NPC entity + children release is NOT done here — these entities may be
+    // online (active CObjects). Releasing them mid-frame crashes the engine.
+    // Callers collect client_ids() into m_stale_mirror_client_ids BEFORE
+    // calling clear(); deferred release runs in set_game_loaded(true) when
+    // entities are safely offline after level unload.
 
     m_client_ids.clear();
     m_host_to_client.clear();
@@ -214,6 +194,31 @@ bool xrr_is_host()
 {
     XrrNetManager* mgr = XrrNetManager::get();
     return !mgr || mgr->is_host();
+}
+
+bool xrr_is_peer_session()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    return mgr && mgr->is_session_active() && !mgr->is_host();
+}
+
+void xrr_on_host_save_load(const char* save_name)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (mgr) mgr->on_host_save_load(save_name);
+}
+
+void xrr_broadcast_game_saved(const char* save_name)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (mgr && mgr->is_host())
+        mgr->broadcast_game_saved(save_name);
+}
+
+void xrr_send_peer_load_last_save_request()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (mgr) mgr->send_peer_load_last_save_request();
 }
 
 #include "Level.h"

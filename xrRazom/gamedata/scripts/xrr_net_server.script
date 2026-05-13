@@ -12,10 +12,12 @@ local player_nicknames = {}
 -- Tips and map ops are only safe after this point.
 local player_ready = {}
 
--- Returns true when the peer has a saved character on disk (Sprint B: peer file persistence).
--- Until peer files are implemented this always returns false → all peers go through faction select.
+-- Returns true when the host has saved state for this peer (in-memory persistence).
+-- Returning peers skip faction select and go straight to LOAD_LEVEL.
 local function has_peer_file(peer_netid)
-    return false
+    local nick = player_nicknames[peer_netid]
+    if not nick then return false end
+    return GameManager:HasPeerData(nick)
 end
 
 -- Join-time bulk + per-peer proxy stalker lifecycle live entirely on the C++ side:
@@ -42,9 +44,11 @@ function OnPlayerConnected(player_netid, nickname)
         local pos = db.actor:position()
         if has_peer_file(player_netid) then
             -- Returning peer: has a character — skip faction UI, transition directly.
+            local nick = player_nicknames[player_netid] or ""
+            local faction = GameManager:GetPeerFaction(nick)
             GameManager:SendLoadLevel(player_netid, level.name(),
                 db.actor:level_vertex_id(), db.actor:game_vertex_id(),
-                pos.x, pos.y, pos.z)
+                pos.x, pos.y, pos.z, faction)
         else
             -- New peer: no character — show faction/loadout selection screen.
             GameManager:SendShowStart(player_netid, level.name(),
@@ -58,17 +62,24 @@ end
 -- This is the correct moment for all heavy sync.
 -- lvid/gvid are the peer's navigation vertex IDs, needed to correctly place the proxy NPC.
 -- weapon_section and active_slot are the peer's current weapon for initial sync.
-function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapon_section, active_slot)
-    if player_ready[player_netid] then return end  -- skip duplicate from fake_start→real-level transition
+function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapon_section, active_slot, is_returning, nickname)
+    -- Dedup is now handled in C++: handle_client_ready only calls Lua when
+    -- sync_join_all returns true (m_ready_peers cleared per level transition).
     log("[xrRazom][Server] Client ready: id=" .. tostring(player_netid)
         .. " visual=" .. tostring(visual) .. " faction=" .. tostring(faction)
         .. " pos=(" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z) .. ")"
         .. " lvid=" .. tostring(lvid) .. " gvid=" .. tostring(gvid)
-        .. " weapon=" .. tostring(weapon_section) .. " slot=" .. tostring(active_slot))
+        .. " weapon=" .. tostring(weapon_section) .. " slot=" .. tostring(active_slot)
+        .. " returning=" .. tostring(is_returning))
 
-    local nick = player_nicknames[player_netid] or ("peer " .. tostring(player_netid))
+    -- C++ passes nickname (param 12) which survives level transitions;
+    -- player_nicknames is Lua-local and clears on VM restart.
+    local nick = nickname or player_nicknames[player_netid]
+                 or ("peer " .. tostring(player_netid))
+    player_nicknames[player_netid] = nick
+    local is_level_transition = player_ready[player_netid]
     player_ready[player_netid] = true
-    if db.actor then
+    if db.actor and not is_level_transition then
         news_manager.send_tip(db.actor, nick .. " joined the session", nil, "nano", 6000)
     end
 
@@ -129,6 +140,28 @@ end
 
 function OnPlayerChatted(player_netid, nickname, msg)
     -- Reserved for future server-side chat commands.
+end
+
+function OnPeerQuicksaveRequest()
+    if not (db.actor and db.actor:alive()) then return end
+
+    local flist = getFS():file_list_open_ex("$game_saves$",
+        bit_or(FS.FS_ListFiles, FS.FS_RootOnly),
+        "*" .. ui_load_dialog.saved_game_extension)
+    local f_cnt = flist and flist:Size() or 0
+
+    local inc = 0
+    if f_cnt > 0 then
+        flist:Sort(FS.FS_sort_by_modif_down)
+        for it = 0, f_cnt - 1 do
+            local file_name = flist:GetAt(it):NameFull():sub(0, -6):lower()
+            local d = tonumber(string.match(file_name, "quicksave_(%d+)"))
+            if d then inc = d break end
+        end
+    end
+
+    inc = (inc >= ui_options.get("other/quicksave_cnt")) and 1 or inc + 1
+    exec_console_cmd("save " .. (user_name() or "") .. " - quicksave_" .. inc)
 end
 
 -- Host side: peer killed a mirrored NPC → kill the host copy to trigger normal death process.
@@ -195,6 +228,10 @@ end
 --   game_object_on_net_spawn → xrr_on_object_net_spawn (CGameObject::net_Spawn hook)
 --   npc_on_death_callback    → xrr_on_entity_die       (CEntityAlive::Die hook)
 function on_game_start()
+    xrr_register_cleanup(function()
+        player_nicknames = {}
+        player_ready = {}
+    end)
 end
 
 function xrr_on_stash_cleaned(host_id)
@@ -213,15 +250,6 @@ function xrr_on_stash_cleaned(host_id)
     end
     return section
 end
-
--- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
-_G.OnPlayerConnected    = OnPlayerConnected
-_G.OnPlayerDisconnected = OnPlayerDisconnected
-_G.OnClientReady        = OnClientReady
-_G.IsUsedStorage        = IsUsedStorage
-_G.OnPeerNpcKilled      = OnPeerNpcKilled
-_G.OnPeerStashDeploy    = OnPeerStashDeploy
-_G.xrr_on_stash_cleaned = xrr_on_stash_cleaned
 
 -- Called by the DLL when a client tries to loot a corpse or box.
 -- Returns true if there is something to loot (triggers loot generation if needed).
@@ -245,3 +273,13 @@ function IsUsedStorage(npc)
     end
     return false
 end
+
+-- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
+_G.OnPlayerConnected        = OnPlayerConnected
+_G.OnPlayerDisconnected     = OnPlayerDisconnected
+_G.OnClientReady            = OnClientReady
+_G.IsUsedStorage            = IsUsedStorage
+_G.OnPeerNpcKilled          = OnPeerNpcKilled
+_G.OnPeerStashDeploy        = OnPeerStashDeploy
+_G.OnPeerQuicksaveRequest   = OnPeerQuicksaveRequest
+_G.xrr_on_stash_cleaned     = xrr_on_stash_cleaned

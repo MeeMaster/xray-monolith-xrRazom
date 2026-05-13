@@ -1,5 +1,6 @@
 #pragma once
 #include "../player/xrr_player_manager.h"
+#include "../player/xrr_peer_db.h"
 #include "xrr_net_sockets.h"
 #include "xrr_net_rpc.h"
 #include "../ai/xrr_ai_broadcast.h"
@@ -43,11 +44,15 @@ public:
     XrrPlayerManager*   get_player_manager()       { return &m_players; }
     XrrServer*          get_server()               { return &m_server; }
     XrrClient*          get_client()               { return &m_client; }
+    XrrPeerDb&          peer_db()                  { return m_peer_db; }
+    const XrrPeerDb&    peer_db() const            { return m_peer_db; }
+    bool                has_peer_data_lua(pcstr nickname) const;
 
     static void         script_register(lua_State* L);
     static XrrNetManager* get() noexcept           { return s_instance; }
 
     void set_game_loaded(bool loaded);
+    bool is_game_loaded() const { return m_game_loaded; }
     void set_max_players(int n);
     void set_friendly_fire(bool enabled);
     bool friendly_fire() const { return m_friendly_fire; }
@@ -68,8 +73,12 @@ public:
     void end_session();
 
     // Lua API — RPC outbound
-    void rpc_animation(pcstr anim, pcstr section,
-                       bool exec_on_self, float duration, pcstr sound = nullptr);
+    void send_peer_anim(pcstr motion, u8 flags, float duration, pcstr sound, pcstr item_section);
+    void rpc_peer_anim(pcstr motion, float duration, pcstr sound);
+    void rpc_peer_anim_loop(pcstr motion, float duration, pcstr sound);
+    void rpc_peer_anim_item(pcstr motion, float duration, pcstr sound, pcstr item);
+    void rpc_peer_anim_loop_item(pcstr motion, float duration, pcstr sound, pcstr item);
+    void rpc_peer_anim_cancel();
     void rpc_interact(u16 obj_id, u8 type, bool state);
     void rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id);
     void rpc_forced_task_state(pcstr task_id, u8 state);
@@ -83,7 +92,8 @@ public:
     void rpc_weather_changed(bool changed);
     void rpc_info_portion(pcstr name);  // broadcast single new info portion to all peers
     void rpc_player_item_drop(pcstr section, float x, float y, float z, u32 lvid, u16 gvid, float condition);
-    void rpc_player_item_pickup(pcstr section, float x, float y, float z);
+    void rpc_player_item_pickup(pcstr section, float x, float y, float z,
+                                u32 host_item_id = 0);
     void request_entity_despawn(u16 se_id);
     void block_info_portion(pcstr name);
 
@@ -143,24 +153,39 @@ public:
     const MirrorRegistry& mirrors() const { return m_mirrors; }
 
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
-                         float x, float y, float z);
+                         float x, float y, float z, pcstr faction,
+                         const PeerPlayerData* pd = nullptr);
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z);
     void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z, u32 lvid, u32 gvid);
+    void send_request_inventory_all();
+    void send_inventory_restore(u64 peer_netid, const PeerPlayerData& pd);
 
     // Engine hook called from CActor::net_Spawn (local actor only). Sends
-    // CLIENT_READY if peer + level not fake_start + no pending join. No-op
+    // CLIENT_READY if peer + no pending join. No-op
     // for solo, host, or when the gates fail. Replaces the Lua block in
     // xrr_callbacks.script's actor_on_first_update — fires at level-load
     // completion so host's bulk has the full RTT window to arrive before
     // the actor's first update tick runs.
     void on_local_actor_net_spawned();
+    void try_restore_pending_inventory();
+    void try_deferred_equip();
+    void set_pending_restore(xr_vector<PeerInventoryItem>&& inv, u32 money,
+                             pcstr armor = nullptr, pcstr weapon = nullptr, u8 slot = 0,
+                             pcstr helmet = nullptr);
+    void set_pending_quickslots(const xr_string slots[4]);
+    void clear_pending_restore();
 
     // Pending join target — survives Lua VM restart (set on SHOW_START/LOAD_LEVEL receive).
-    // Consumed by update() which calls _G.xrr_do_pending_join once game_loaded is true.
+    // Consumed by xrr_override_actor_level() in Level_start.cpp (net_start2 hook).
     void   set_pending_join(pcstr level, u32 lvid, u32 gvid, float x, float y, float z);
     void   clear_pending_join();
     bool   has_pending_join() const;
+    u32    pending_join_gvid() const { return m_pending_join_gvid; }
+    u32    pending_join_lvid() const { return m_pending_join_lvid; }
+    float  pending_join_x()    const { return m_pending_join_x; }
+    float  pending_join_y()    const { return m_pending_join_y; }
+    float  pending_join_z()    const { return m_pending_join_z; }
 
     // ID translation — delegates to XrrPlayerManager
     u16 get_local_id_by_server_id(u16 server_id) const;
@@ -210,6 +235,52 @@ public:
                              float x, float y, float z, u32 lvid, u32 gvid);
     void    release_peer_proxy(u64 peer_netid);
 
+    // Host-side: called from CALifeUpdateManager::change_level() before the engine
+    // processes the level transition. Broadcasts LOAD_LEVEL to all peers, collects
+    // stale proxy host IDs for post-transition release, resets broadcast state.
+    void    on_host_level_change(u16 target_gvid, u32 target_lvid,
+                                 const Fvector& target_pos);
+
+    // Host-side: called from Level_network_messages.cpp before M_LOAD_GAME /
+    // M_RELOAD_GAME processing. Loads the target save's .xrr_peers sidecar,
+    // sends LOAD_LEVEL (with inventory) to peers with data in the sidecar,
+    // sends SESSION_RESET (reason=1) to peers without data, and resets state.
+    void    on_host_save_load(pcstr save_name);
+
+    // Peer-side: send PEER_LEVEL_REQUEST to host when the peer enters a level
+    // changer. Suppresses local transition — host will respond with LOAD_LEVEL.
+    void    send_peer_level_request(u16 gvid, u32 lvid,
+                                     const Fvector& pos, const Fvector& angles);
+
+    // Host-side: handle incoming PEER_LEVEL_REQUEST by injecting M_CHANGE_LEVEL
+    // into the local engine pipeline (triggers on_host_level_change naturally).
+    void    handle_peer_level_request(u16 gvid, u32 lvid,
+                                      const Fvector& pos, const Fvector& angles);
+
+    void    set_host_directed_level_change(bool v) { m_host_directed_level_change = v; }
+    bool    host_directed_level_change()     const { return m_host_directed_level_change; }
+
+    // Peer-side: set when same-level reload requires disconnect + fresh start.
+    // Checked by main_menu:Update after engine restart; triggers StartGame.
+    void    set_pending_auto_rejoin(bool v)  { m_pending_auto_rejoin = v; }
+    bool    consume_pending_auto_rejoin()    { bool v = m_pending_auto_rejoin; m_pending_auto_rejoin = false; return v; }
+
+    // Clear per-level sync caches shared between host and peer.
+    // Called from on_host_level_change (host) and handle_load_level (peer).
+    void    clear_level_sync_state();
+
+    // Save current mirror client IDs for deferred alife release in
+    // set_game_loaded(true). Must be called BEFORE mirrors().clear().
+    void    collect_stale_mirrors();
+
+    // Discard stale entity lists — used when the peer does a fresh start
+    // instead of reloading from autosave (IDs would collide with new alife).
+    void    clear_stale_entity_lists()
+            { m_stale_proxy_host_ids.clear(); m_stale_mirror_client_ids.clear(); }
+
+    // Clear all player dummy tracking maps (peer side, on level transition).
+    void    clear_player_dummy_maps();
+
     // Host → peer: relay a hit on a player-dummy proxy to the owning peer's actor.
     // Takes unpacked hit params so callers don't need to include Hit.h.
     // No-op if proxy_host_id is not a registered dummy.
@@ -257,6 +328,12 @@ public:
     void    rpc_game_news(pcstr caption, pcstr text, pcstr texture,
                           u32 delay, u32 show_time, u8 type);
 
+    // Peer-delegated save/load.
+    void    send_peer_quicksave_request();
+    void    send_peer_load_last_save_request();
+    void    broadcast_game_saved(pcstr save_name);
+    bool    check_peer_save_load_cooldown();
+
     // Lua toggle: suppress auto-broadcast from _give_news for the next call.
     void    set_news_broadcast(bool enabled) { m_news_broadcast = enabled; }
     bool    news_broadcast() const           { return m_news_broadcast; }
@@ -269,6 +346,12 @@ private:
     lua_State*          m_L{ nullptr };      // cached from first update() call — used by tick()
     bool                m_is_host{ false };
 
+    // Set when peer receives LOAD_LEVEL from host. Cleared in change_level()
+    // after the intercept is skipped. Prevents the peer from re-intercepting
+    // the host-directed transition as a new level-changer request.
+    bool                m_host_directed_level_change{ false };
+    u32                 m_peer_save_load_cooldown_ms{ 0 };
+
     // Pending join target — persists across Lua VM restarts.
     xr_string           m_pending_join_level;
     u32                 m_pending_join_lvid{ 0 };
@@ -276,9 +359,32 @@ private:
     float               m_pending_join_x{ 0.f };
     float               m_pending_join_y{ 0.f };
     float               m_pending_join_z{ 0.f };
+
+    // Pending inventory restore — populated from LOAD_LEVEL for returning peers.
+    // Consumed by try_restore_pending_inventory() on first update after game_loaded.
+    xr_vector<PeerInventoryItem> m_pending_restore_inventory;
+    u32                          m_pending_restore_money{ 0 };
+
+    // Deferred equip — after items arrive via Process_spawn (next frame).
+    xr_string m_pending_equip_armor;
+    xr_string m_pending_equip_weapon;
+    xr_string m_pending_equip_helmet;
+    u8        m_pending_equip_slot{ 0 };
+    int       m_pending_equip_frames{ 0 };   // countdown; 0 = inactive
+    int       m_pending_holster_frames{ 0 }; // persistent holster window for late Process_spawn arrivals
+
+    // Generic slot/belt assignments from inventory snapshot — restored in try_deferred_equip.
+    struct PendingSlotAssignment { xr_string section; u8 slot; u8 place; };
+    xr_vector<PendingSlotAssignment> m_pending_slot_assignments;
+
+    // Deferred quickslots — set AFTER actor spawns so CActor::load doesn't overwrite.
+    xr_string m_pending_quickslots[4];
+    bool      m_has_pending_quickslots{ false };
+
     bool                m_is_lan{ false };
     int                 m_max_players{ 4 };
     bool                m_game_loaded{ false };
+    bool                m_pending_auto_rejoin{ false };
     // Peer-side: flips true when JOIN_PRE_COMPLETE arrives. Read via
     // is_join_complete() (which short-circuits to true for solo / host).
     // Reset to false in end_session.
@@ -291,6 +397,7 @@ private:
     u64                 m_lan_id{ 0 };   // random per-instance ID — unique per process, used as peer identity
     xr_string           m_nickname;      // cached at construction — safe to read from poll thread
     XrrPlayerManager    m_players;
+    XrrPeerDb           m_peer_db;
     XrrServer           m_server;
     XrrClient           m_client;
     XrrRpcDispatcher    m_rpc;
@@ -320,6 +427,12 @@ public:
     // xrr_player_sync.h. Owned here so reset is tied to session lifecycle (end_session).
     XrrPlayerSyncState m_player_sync;
 
+    bool has_pending_restore() const
+    {
+        return !m_pending_restore_inventory.empty() || m_pending_restore_money > 0
+            || m_pending_equip_frames > 0 || m_pending_holster_frames > 0;
+    }
+
     // Physics object sync — host-side broadcast loop. Tracked objects are synced at
     // 10 Hz; peer impulses and explosion blasts register objects into the tracked set.
     XrrPhysBroadcast&       phys_broadcast()       { return m_phys_broadcast; }
@@ -339,6 +452,16 @@ private:
     struct ProxySpawnWeapon { u8 slot{ 0 }; xr_string section; };
     std::unordered_map<u16, ProxySpawnWeapon> m_proxy_spawn_weapons;
 
+    // Stale proxy host IDs from on_host_level_change(). Released in
+    // set_game_loaded(true) after the new level loads — they are offline by then.
+    xr_vector<u32>  m_stale_proxy_host_ids;
+
+    // Stale mirror client IDs — collected before mirrors().clear() so
+    // deferred alife release can run in set_game_loaded(true) when the
+    // entities are safely offline. Releasing online entities mid-frame
+    // triggers CObject destruction during the update loop → hard crash.
+    xr_vector<u16>  m_stale_mirror_client_ids;
+
     // Pending inventory packets — queued on receive when the mirror is not yet
     // online. Drained per-tick; entries past deadline_ms are dropped with a warn.
     struct PendingInventory {
@@ -355,6 +478,7 @@ private:
 
     // Pending main-thread Lua notifications (set from GNS callback thread).
     std::atomic<bool>  m_pending_client_connected{ false };
+    std::atomic<bool>  m_pending_session_lost{ false };  // peer: host closed connection
     std::mutex         m_pending_disc_mutex;
     xr_vector<u64>     m_pending_disconnects;
     bool               m_had_peers{ false };

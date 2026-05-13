@@ -61,6 +61,7 @@
 #include "..\..\xrEngine\x_ray.h"
 
 #include "NewZoomFlag.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 float n_zoom_step_count = 3.0f;
 
 string_path g_last_saved_game;
@@ -962,6 +963,11 @@ public:
 			Msg("cannot make saved game because actor is dead :(");
 			return;
 		}
+		if (xrr_is_peer_session())
+		{
+			Msg("[xrRazom] Save blocked: peer cannot save during co-op session");
+			return;
+		}
 
 		Console->Execute("stat_memory");
 
@@ -1004,6 +1010,8 @@ public:
 		STRCONCAT(save_name, CStringTable().translate("st_game_saved").c_str(), ": ", S);
 		_s->wnd()->TextItemControl()->SetText(save_name);
 
+		xrr_broadcast_game_saved(S);
+
 		xr_strcat(S, ".dds");
 		FS.update_path(S1, "$game_saves$", S);
 
@@ -1036,6 +1044,12 @@ public:
 		if (!ai().get_alife())
 		{
 			Log("! ALife simulator has not been started yet");
+			return;
+		}
+
+		if (xrr_is_peer_session())
+		{
+			Msg("[xrRazom] Load blocked: peer cannot load saves during co-op session");
 			return;
 		}
 
@@ -1118,6 +1132,12 @@ public:
 		if (saved_game && *saved_game)
 		{
 			xr_strcpy(g_last_saved_game, saved_game);
+			return;
+		}
+
+		if (xrr_is_peer_session())
+		{
+			xrr_send_peer_load_last_save_request();
 			return;
 		}
 

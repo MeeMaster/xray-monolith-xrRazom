@@ -12,7 +12,9 @@
 > - **Animation v2** ✅ shipped — Layer 2: `AI_PLANNER_STATE (0x0080)` replicates planner action state; Layer 3: `ALIFE_NPC_SCRIPT_ANIM (0x1E)` replicates `play_cycle`/`add_animation` commands. MotionID replication was considered and rejected (engine-instance-local, not portable).
 > - **Weapon fire/reload** ✅ shipped — `FLAG_FIRING (0x40)` in flags byte + `AI_WEAPON_STATE (0x0100)`.
 > - **Inventory + visual sync** ✅ shipped — `ALIFE_NPC_INVENTORY (0x20)`, `ALIFE_NPC_WEAPON_CHANGE (0x1F)`.
-> - **Next:** grenade throw sync + monster attack sync (`docs/impl_grenade_mutant_sync.md`), then player actor sync (`docs/player_sync_plan.md`).
+> - **Grenade throw** ✅ shipped — NPC + player actor throws, charged-throw windup.
+> - **Monster locomotion + attack sync** ✅ shipped — locomotion via vtier→set_action; melee/jump/psy/burer abilities all replicate. Remaining: telekinesis object physics (see `impl_telekinesis_sync.md`).
+> - **Player actor sync** ✅ shipped — see [`player_sync.md`](player_sync.md).
 
 ---
 
@@ -304,8 +306,7 @@ Build order — each phase shippable and testable before moving on.
 - **Torso roll** (`o_torso.roll`) — not synced; visual impact negligible. Vanilla `net_Export` includes it.
 
 ### Deferred / known limitations
-- No `DAMAGE_EVENT` / `WEAPON_FIRED` typed events yet (Phase F in §8 roadmap).
-- Monster mirrors not yet audited for the same `m_update_rotation_on_frame` pitfall (see §11.1). Monsters may keep the CCustomMonster default of `true`, in which case no fix is needed — verify before moving on.
+- Telekinesis object physics (burer/poltergeist throw objects) not synced — see `impl_telekinesis_sync.md`.
 
 ---
 

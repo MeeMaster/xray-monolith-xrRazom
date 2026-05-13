@@ -16,8 +16,10 @@
 #include "file_transfer.h"
 #include "message_filter.h"
 #include "../xrphysics/iphworld.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 extern LPCSTR map_ver_string;
+extern string_path g_last_saved_game;
 
 LPSTR remove_version_option(LPCSTR opt_str, LPSTR new_opt_str, u32 new_opt_str_size)
 {
@@ -314,17 +316,30 @@ void CLevel::ClientReceive()
                 Device.LuaGC.clear();
                 Device.LuaGCDebug.clear();
 
-				if (m_type == M_LOAD_GAME)
+				if (m_type == M_LOAD_GAME || m_type == M_RELOAD_GAME)
 				{
+					pcstr load_name = nullptr;
 					string256 saved_name;
-					P->r_stringZ_s(saved_name);
-					if (xr_strlen(saved_name) && ai().get_alife())
+
+					if (m_type == M_LOAD_GAME)
+					{
+						P->r_stringZ_s(saved_name);
+						load_name = saved_name;
+					}
+					else
+					{
+						load_name = g_last_saved_game;
+					}
+
+					if (load_name && xr_strlen(load_name))
+						xrr_on_host_save_load(load_name);
+
+					if (m_type == M_LOAD_GAME && xr_strlen(saved_name) && ai().get_alife())
 					{
 						CSavedGameWrapper wrapper(saved_name);
 						if (wrapper.level_id() == ai().level_graph().level_id())
 						{
 							Engine.Event.Defer("Game:QuickLoad", size_t(xr_strdup(saved_name)), 0);
-
 							break;
 						}
 					}

@@ -22,6 +22,7 @@
 #include "string_table.h"
 #include "../xrEngine/igame_persistent.h"
 #include "autosave_manager.h"
+#include "xrRazom/net/xrr_net_manager.h"
 //Alundaio
 #ifdef ENGINE_LUA_ALIFE_STORAGE_MANAGER_CALLBACKS
 #include "pch_script.h"
@@ -105,6 +106,10 @@ void CALifeStorageManager::save(LPCSTR save_name_no_check, bool update_name)
 	writer->w(dest_data, dest_count);
 	xr_free(dest_data);
 	FS.w_close(writer);
+
+	if (auto* mgr = XrrNetManager::get())
+		mgr->peer_db().save(save_name);
+
 #ifdef DEBUG
 	Msg							("* Game %s is successfully saved to file '%s' (%d bytes compressed to %d)",m_save_name,temp,source_count,dest_count + 4);
 #else // DEBUG
@@ -159,6 +164,20 @@ void CALifeStorageManager::load(void* buffer, const u32& buffer_size, LPCSTR fil
 
 	for (I = B; I != E; ++I)
 		(*I).second->on_register();
+
+	// [xrRazom] Purge peer proxy objects baked into the save while peers were online.
+	// All objects are offline at this point — direct release avoids GE_DESTROY.
+	{
+		xr_vector<CSE_Abstract*> stale;
+		for (const auto& kv : objects().objects())
+			if (strncmp(*kv.second->s_name, "stalker_xrr_proxy", 17) == 0)
+				stale.push_back(kv.second);
+		for (CSE_Abstract* se : stale)
+		{
+			Msg("[xrRazom] Purging stale peer proxy id=%u section=%s", se->ID, *se->s_name);
+			release(se, true);
+		}
+	}
 
 	if (!g_pGameLevel)
 		return;

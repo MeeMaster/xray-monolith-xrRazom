@@ -33,7 +33,6 @@
 #include "Actor.h"
 #include "xrRazom/net/xrr_net_manager.h"
 #include "xrRazom/core/xrr_engine_bridge.h"
-#include "xrRazom/sync/xrr_npc_lock.h"
 #include "ActorAnimation.h"
 #include "actor_anim_defs.h"
 #include "HudItem.h"

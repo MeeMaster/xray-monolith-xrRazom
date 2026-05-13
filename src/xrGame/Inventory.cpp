@@ -874,8 +874,12 @@ void CInventory::Update()
 				funct(m_iActiveSlot, obj, prev_slot, prev_obj);
 			}
 		}
-		else if ((GetNextActiveSlot() != NO_ACTIVE_SLOT) && ActiveItem() && ActiveItem()->cast_hud_item()->IsHidden())
-					ActiveItem()->ActivateItem();
+		else if ((GetNextActiveSlot() != NO_ACTIVE_SLOT) && ActiveItem())
+		{
+			CHudItem* hi = ActiveItem()->cast_hud_item();
+			if (hi && hi->IsHidden())
+				ActiveItem()->ActivateItem();
+		}
 	}
 	UpdateDropTasks();
 }

@@ -6,8 +6,13 @@
 enum AiFlagBit : u8
 {
     FLAG_CROUCH    = 0x01,
-    FLAG_RUN       = 0x02,
-    FLAG_SPRINT    = 0x04,
+    FLAG_RUN       = 0x02,  // NPC AI path only — never written by derive_player_flags()
+    FLAG_SPRINT    = 0x04,  // NPC AI path only — never written by derive_player_flags()
+    // Player-proxy path repurposes these two bits (derive_player_flags() never writes FLAG_RUN/FLAG_SPRINT):
+    FLAG_AIM       = 0x02,  // player is zoomed/RMB-aiming (weapon in hand, scoped)
+    FLAG_SAFE      = 0x04,  // reserved — not yet used
+    // Intentional aliases: same value, mutually exclusive encode paths.
+    // If either is renumbered the assert below fires.
     // bits 0x08+0x10 encode mental_state as a 2-bit field:
     //   00 = Free, 01 = Danger, 10 = Panic  (11 unused)
     FLAG_MENTAL_LO = 0x08,
@@ -19,6 +24,9 @@ enum AiFlagBit : u8
     // Active weapon is in eReload state (player and NPC).
     FLAG_RELOAD    = 0x80,
 };
+
+static_assert(u8(FLAG_AIM) == u8(FLAG_RUN),     "FLAG_AIM and FLAG_RUN must share the same bit");
+static_assert(u8(FLAG_SAFE) == u8(FLAG_SPRINT),  "FLAG_SAFE and FLAG_SPRINT must share the same bit");
 
 // Monster-only flags — set only by derive_flags_monster(),
 // read only in the !is_stalker branch of apply path.

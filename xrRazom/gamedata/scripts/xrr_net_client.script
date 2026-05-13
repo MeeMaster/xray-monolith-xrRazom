@@ -53,6 +53,7 @@ function OnPlayerChangedLevel(player_netid, se_obj, nickname)
 end
 
 function OnPlayerChatted(player_netid, nickname, msg)
+    if not db.actor then return end
     local text = nickname .. "> " .. tostring(msg)
     send_tip_local(db.actor, text, nil, "freedom2", 20000)
     local chat = xrr_chat and xrr_chat.get_chat_box()
@@ -212,15 +213,27 @@ function OnPlaySound(sound_name, position, np_id)
     if not snd then
         return
     end
+    local anchor = obj or db.actor
+    if not anchor then return end
     local pos = vector():set(position.x, position.y, position.z)
-    snd:play_no_feedback(obj or db.actor, 0, 0, pos, 1.0, 1.0)
+    snd:play_no_feedback(anchor, 0, 0, pos, 1.0, 1.0)
 end
 
 -- Called by DLL on LOAD_LEVEL (0x13): reconnect or in-game zone transition.
 -- No faction UI — peer already has a character.
 -- For initial join, DLL sends SHOW_START (0x15) which calls ShowFactionUI directly.
-function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z)
-    log("[xrRazom] OnLoadLevel | target=%s", level_name)
+function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
+    log("[xrRazom] OnLoadLevel | target=" .. tostring(level_name) .. " faction=" .. tostring(faction))
+    -- Restore faction for reconnect: write to axr_main config so
+    -- ui_mm_faction_select.on_game_load sets the actor community correctly
+    -- after the Lua VM restart triggered by new_game().
+    -- Config stores the BARE faction name ("stalker"); vanilla on_game_load
+    -- prepends "actor_" itself. The DLL sends the full community ID, so strip.
+    if faction and faction ~= "" then
+        local bare = faction:match("^actor_(.+)") or faction
+        axr_main.config:w_value("character_creation", "new_game_faction", bare)
+        axr_main.config:save()
+    end
     -- Re-close the first-update gate so the new level's actor_binder waits for
     -- the host's Phase A bulk before running fill_primary_objects.
     -- XRR-TODO(level-transition-sync): host does not re-run sync_join_all on
@@ -272,16 +285,27 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z)
     JoinTargetY     = pos_y
     JoinTargetZ     = pos_z
     -- If already on a real level, trigger the transition immediately.
-    -- If pre-game (reconnect) or on fake_start: globals stay set; actor_on_first_update picks them up.
-    if level.present() and level.name() ~= "fake_start" then
-        -- Clear the C++ pending join before calling ChangeLevel so update() doesn't
-        -- fire xrr_do_pending_join a second time once the actor spawns on the new level.
-        GameManager:SetGameLoaded(false)
-        local p = vector():set(JoinTargetX or 0, JoinTargetY or 0, JoinTargetZ or 0)
-        local l, g = JoinTargetLvid, JoinTargetGvid
-        JoinTargetLevel = nil; JoinTargetLvid = nil; JoinTargetGvid = nil
-        JoinTargetX = nil; JoinTargetY = nil; JoinTargetZ = nil
-        ChangeLevel(p, l, g, VEC_ZERO)
+    -- If pre-game: C++ try_start_game triggers engine boot with direct level load.
+    if level.present() then
+        if level.name() == level_name then
+            -- Same-level reload: disconnect + fresh start (no autosave).
+            -- DON'T call SetGameLoaded(false) here — C++ does it after this
+            -- returns, then re-sets pending_join for xrr_override_actor_level.
+            JoinTargetLevel = nil; JoinTargetLvid = nil; JoinTargetGvid = nil
+            JoinTargetX = nil; JoinTargetY = nil; JoinTargetZ = nil
+            log("[xrRazom] OnLoadLevel | same-level reload — disconnect + fresh rejoin")
+            CreateTimeEvent(0, "xrr_samelevel_reload", 0, function()
+                exec_console_cmd("disconnect")
+                return true
+            end)
+        else
+            GameManager:SetGameLoaded(false)
+            local p = vector():set(JoinTargetX or 0, JoinTargetY or 0, JoinTargetZ or 0)
+            local l, g = JoinTargetLvid, JoinTargetGvid
+            JoinTargetLevel = nil; JoinTargetLvid = nil; JoinTargetGvid = nil
+            JoinTargetX = nil; JoinTargetY = nil; JoinTargetZ = nil
+            ChangeLevel(p, l, g, VEC_ZERO)
+        end
     end
 end
 
@@ -566,6 +590,42 @@ function xrr_ensure_corpse_loot(npc_id)
     end
 end
 
+-- ============================================================
+-- SESSION LIFECYCLE
+-- ============================================================
+
+local function OnSessionEnd()
+    log("[xrRazom] OnSessionEnd — local cleanup")
+    xrr_session_cleanup()
+end
+
+local function OnSessionReset(reason)
+    reason = reason or 0
+    local msg = "Host ended the session"
+    if reason == 1 then
+        msg = "Host loaded a save without your character data — disconnecting"
+    end
+    log("[xrRazom] OnSessionReset — reason=" .. tostring(reason) .. " msg=" .. msg)
+    xrr_session_cleanup()
+    if db.actor then
+        news_manager.send_tip(db.actor, msg, nil, "nano", 10000)
+    end
+    -- Defer disconnect to next frame — calling it during RPC dispatch would
+    -- destroy the Lua VM while the C++ dispatch loop is still running.
+    CreateTimeEvent(0, "xrr_session_reset_kick", 0, function()
+        exec_console_cmd("disconnect")
+        return true
+    end)
+end
+
+local function OnSessionLost()
+    log("[xrRazom] OnSessionLost — connection to host dropped")
+    CreateTimeEvent(0, "xrr_session_lost_kick", 0, function()
+        exec_console_cmd("disconnect")
+        return true
+    end)
+end
+
 -- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
 -- OnPlayerConnected is intentionally NOT exported here: xrr_net_server exports it and
 -- is loaded after this file (alphabetically later), so the server version wins in _G.
@@ -593,6 +653,9 @@ _G.OnJoinEconomy            = OnJoinEconomy
 _G.OnJoinInteractable       = OnJoinInteractable
 _G.OnJoinEntity             = OnJoinEntity
 _G.OnEntityReleased          = OnEntityReleased
+_G.OnSessionEnd              = OnSessionEnd
+_G.OnSessionReset            = OnSessionReset
+_G.OnSessionLost             = OnSessionLost
 _G.xrr_on_mirrored_npc_death = on_mirrored_npc_death
 _G.on_container_ui_refresh   = on_container_ui_refresh
 _G.xrr_ensure_corpse_loot    = xrr_ensure_corpse_loot
@@ -608,3 +671,6 @@ _G.xrr_on_npc_lock_denied = function()
         news_manager.send_tip(db.actor, "NPC is busy talking to another player", nil, "nano", 4000)
     end
 end
+
+-- Inventory restore moved to LOAD_LEVEL payload — handled entirely in C++
+-- (XrrNetManager::try_restore_pending_inventory).

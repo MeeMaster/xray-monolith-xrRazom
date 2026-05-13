@@ -25,6 +25,7 @@
 #include "entity_alive.h"
 #include "xrServer_Objects_Abstract.h"
 #include "xrServer_Objects_ALife_Monsters.h"
+#include "../sync/xrr_world_items.h"
 #include <algorithm>
 #include <cstring>
 
@@ -329,6 +330,10 @@ void MirrorRegistry::drain_pending_grenades()
                 }
                 e.entity_id = se->ID;
                 e.deadline_ms = Device.dwTimeGlobal + 500u;
+                // PLAYER_GRENADE_THROW relay handles peer sync — suppress
+                // the automatic WORLD_ITEM_SPAWN that fires when the
+                // grenade comes online, otherwise peers get a lootable duplicate.
+                xrr_suppress_world_item(se->ID);
                 return false;  // keep waiting for CObject
             }
 

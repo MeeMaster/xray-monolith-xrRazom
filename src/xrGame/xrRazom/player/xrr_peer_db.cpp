@@ -1,0 +1,410 @@
+#include "stdafx.h"
+#include "xrr_peer_db.h"
+#include "../net/xrr_net_rpc.h"  // AiStateMask
+#include <algorithm>
+#include <cctype>
+
+xr_string XrrPeerDb::to_lower(const xr_string& s)
+{
+    xr_string out(s);
+    for (auto& c : out)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+PeerPlayerData* XrrPeerDb::find(pcstr nickname)
+{
+    if (!nickname || !nickname[0]) return nullptr;
+    auto it = m_db.find(to_lower(xr_string(nickname)));
+    return it != m_db.end() ? &it->second : nullptr;
+}
+
+const PeerPlayerData* XrrPeerDb::find(pcstr nickname) const
+{
+    if (!nickname || !nickname[0]) return nullptr;
+    auto it = m_db.find(to_lower(xr_string(nickname)));
+    return it != m_db.end() ? &it->second : nullptr;
+}
+
+bool XrrPeerDb::has(pcstr nickname) const
+{
+    if (!nickname || !nickname[0]) return false;
+    return m_db.count(to_lower(xr_string(nickname))) > 0;
+}
+
+PeerPlayerData& XrrPeerDb::ensure(pcstr nickname, u64 netid)
+{
+    xr_string key = to_lower(xr_string(nickname));
+    auto it = m_db.find(key);
+    if (it != m_db.end())
+    {
+        it->second.netid     = netid;
+        it->second.connected = true;
+        return it->second;
+    }
+    PeerPlayerData pd;
+    pd.nickname  = nickname;
+    pd.netid     = netid;
+    pd.connected = true;
+    auto res = m_db.emplace(key, std::move(pd));
+    return res.first->second;
+}
+
+void XrrPeerDb::mark_disconnected(pcstr nickname)
+{
+    PeerPlayerData* pd = find(nickname);
+    if (!pd) return;
+    pd->connected     = false;
+    pd->proxy_host_id = 0;
+}
+
+// ── Write-through ────────────────────────────────────────────────────────────
+
+void XrrPeerDb::capture_player_state(pcstr nickname, u16 mask,
+                                     const Fvector& pos, float yaw, float aim_yaw,
+                                     float health, float radiation)
+{
+    PeerPlayerData* pd = find(nickname);
+    if (!pd) return;
+
+    if (mask & AI_POS)    pd->last_pos   = pos;
+    if (mask & AI_YAW)    pd->last_yaw   = yaw;
+    if (mask & AI_AIM)    pd->last_aim_yaw = aim_yaw;
+    if (mask & AI_HEALTH) pd->health     = health;
+    if (mask & PLAYER_RADIATION) pd->radiation = radiation;
+}
+
+// Patch inventory item's place/slot to match equipment state.
+// If section is non-empty, mark it as slotted; if empty, mark old occupant as rucked.
+static void patch_inv_place(xr_vector<PeerInventoryItem>& inv,
+                            pcstr section, u8 target_slot,
+                            pcstr old_section)
+{
+    if (old_section && old_section[0] && (!section || !section[0] || xr_strcmp(old_section, section) != 0))
+    {
+        for (auto& it : inv)
+            if (it.section == old_section && it.place == 1 && it.slot == target_slot)
+            { it.place = 3; it.slot = 0xFF; break; }
+    }
+    if (section && section[0])
+    {
+        for (auto& it : inv)
+            if (it.section == section && it.place != 1)
+            { it.place = 1; it.slot = target_slot; break; }
+    }
+}
+
+void XrrPeerDb::capture_player_equipped(pcstr nickname,
+                                        pcstr visual, pcstr armor, pcstr helmet,
+                                        pcstr detector, pcstr torch, pcstr weapon,
+                                        u8 slot, u8 addon, s8 fire_mode, u8 gl_mode,
+                                        u32 money)
+{
+    PeerPlayerData* pd = find(nickname);
+    if (!pd) return;
+
+    if (visual && visual[0])  pd->visual         = visual;
+
+    if (armor)
+    {
+        patch_inv_place(pd->inventory, armor, 7 /*OUTFIT_SLOT*/, pd->armor_section.c_str());
+        pd->armor_section = armor;
+    }
+    if (helmet)
+    {
+        patch_inv_place(pd->inventory, helmet, 12 /*HELMET_SLOT*/, pd->helmet_section.c_str());
+        pd->helmet_section = helmet;
+    }
+    if (detector)
+    {
+        patch_inv_place(pd->inventory, detector, 9 /*DETECTOR_SLOT*/, pd->detector_section.c_str());
+        pd->detector_section = detector;
+    }
+    if (torch)
+    {
+        patch_inv_place(pd->inventory, torch, 10 /*TORCH_SLOT*/, pd->torch_section.c_str());
+        pd->torch_section = torch;
+    }
+    if (weapon)               pd->weapon_section  = weapon;
+
+    pd->active_slot = slot;
+    pd->addon_state = addon;
+    pd->fire_mode   = fire_mode;
+    pd->gl_mode     = gl_mode;
+    pd->money       = money;
+    Msg("[xrRazom][PeerDb] capture_equipped nick=%s armor=%s helmet=%s weapon=%s slot=%u money=%u",
+        nickname, armor ? armor : "", helmet ? helmet : "", weapon ? weapon : "", slot, money);
+}
+
+// ── Quickslots ───────────────────────────────────────────────────────────────
+
+void XrrPeerDb::capture_quickslots(pcstr nickname, const xr_string slots[4])
+{
+    PeerPlayerData* pd = find(nickname);
+    if (!pd) return;
+    for (int i = 0; i < 4; ++i)
+        pd->quick_slots[i] = slots[i];
+}
+
+// ── Inventory ────────────────────────────────────────────────────────────────
+
+void XrrPeerDb::store_inventory(pcstr nickname, u32 money,
+                                const xr_vector<PeerInventoryItem>& items)
+{
+    PeerPlayerData* pd = find(nickname);
+    if (!pd) return;
+    pd->inventory = items;
+    pd->money     = money;
+    Msg("[xrRazom][PeerDb] store_inventory nick=%s items=%u money=%u",
+        nickname, (u32)items.size(), money);
+}
+
+void XrrPeerDb::on_item_dropped(pcstr nickname, pcstr section)
+{
+    PeerPlayerData* pd = find(nickname);
+    if (!pd || !section || !section[0]) return;
+
+    for (auto it = pd->inventory.begin(); it != pd->inventory.end(); ++it)
+    {
+        if (it->section == section)
+        {
+            if (it->count > 1)
+                --it->count;
+            else
+                pd->inventory.erase(it);
+            return;
+        }
+    }
+}
+
+void XrrPeerDb::on_item_picked_up(pcstr nickname, pcstr section, float condition)
+{
+    PeerPlayerData* pd = find(nickname);
+    if (!pd || !section || !section[0]) return;
+
+    PeerInventoryItem item;
+    item.section      = section;
+    item.count        = 1;
+    item.condition    = condition;
+    item.ammo_elapsed = 0;
+    item.addon_state  = 0;
+    pd->inventory.push_back(std::move(item));
+}
+
+void XrrPeerDb::on_trader_buy(pcstr nickname, pcstr section, float condition)
+{
+    on_item_picked_up(nickname, section, condition);
+}
+
+void XrrPeerDb::on_trader_sell(pcstr nickname, pcstr section)
+{
+    on_item_dropped(nickname, section);
+}
+
+// ── Lifecycle ────────────────────────────────────────────────────────────────
+
+void XrrPeerDb::clear()
+{
+    m_db.clear();
+}
+
+// ── Persistence (Phase 2) ────────────────────────────────────────────────────
+
+static const u32 XRR_PEERS_MAGIC   = 0x52525058;
+static const u32 XRR_PEERS_VERSION = 2;
+static const char XRR_PEERS_EXT[]  = ".xrr_peers";
+
+bool XrrPeerDb::has_any_character() const
+{
+    for (const auto& kv : m_db)
+        if (kv.second.has_character) return true;
+    return false;
+}
+
+void XrrPeerDb::save(pcstr save_name) const
+{
+    if (!save_name || !save_name[0]) return;
+    if (!has_any_character()) return;
+
+    string_path sidecar;
+    strconcat(sizeof(sidecar), sidecar, save_name, XRR_PEERS_EXT);
+
+    string_path full_path;
+    FS.update_path(full_path, "$game_saves$", sidecar);
+
+    IWriter* w = FS.w_open(full_path);
+    if (!w)
+    {
+        Msg("! [xrRazom][PeerDb] Failed to open '%s' for writing", full_path);
+        return;
+    }
+
+    u32 count = 0;
+    for (const auto& kv : m_db)
+        if (kv.second.has_character) ++count;
+
+    w->w_u32(XRR_PEERS_MAGIC);
+    w->w_u32(XRR_PEERS_VERSION);
+    w->w_u32(count);
+
+    for (const auto& kv : m_db)
+    {
+        const PeerPlayerData& pd = kv.second;
+        if (!pd.has_character) continue;
+
+        w->w_stringZ(pd.nickname.c_str());
+        w->w_u64(pd.netid);
+        w->w_stringZ(pd.faction.c_str());
+        w->w_stringZ(pd.visual.c_str());
+        w->w_stringZ(pd.armor_section.c_str());
+        w->w_stringZ(pd.helmet_section.c_str());
+        w->w_stringZ(pd.detector_section.c_str());
+        w->w_stringZ(pd.torch_section.c_str());
+        w->w_stringZ(pd.weapon_section.c_str());
+        w->w_u8(pd.active_slot);
+        w->w_u8(pd.addon_state);
+        w->w_s8(pd.fire_mode);
+        w->w_u8(pd.gl_mode);
+        w->w_stringZ(pd.last_level.c_str());
+        w->w_fvector3(pd.last_pos);
+        w->w_float(pd.last_yaw);
+        w->w_float(pd.last_aim_yaw);
+        w->w_float(pd.health);
+        w->w_float(pd.radiation);
+        w->w_u32(pd.money);
+        for (int i = 0; i < 4; ++i)
+            w->w_stringZ(pd.quick_slots[i].c_str());
+        w->w_u8(1);
+
+        w->w_u16(static_cast<u16>(pd.inventory.size()));
+        for (const auto& item : pd.inventory)
+        {
+            w->w_stringZ(item.section.c_str());
+            w->w_u16(item.count);
+            w->w_float(item.condition);
+            w->w_u16(item.ammo_elapsed);
+            w->w_u8(item.addon_state);
+            w->w_u8(item.slot);
+            w->w_u8(item.place);
+            w->w_u8(item.upgrades.size() < 255 ? static_cast<u8>(item.upgrades.size()) : u8(255));
+            for (const auto& upg : item.upgrades)
+                w->w_stringZ(upg.c_str());
+        }
+    }
+
+    FS.w_close(w);
+    Msg("[xrRazom][PeerDb] Saved %u peers to '%s'", count, full_path);
+}
+
+void XrrPeerDb::load(pcstr save_name)
+{
+    if (!save_name || !save_name[0]) return;
+
+    string_path sidecar;
+    strconcat(sizeof(sidecar), sidecar, save_name, XRR_PEERS_EXT);
+
+    string_path full_path;
+    FS.update_path(full_path, "$game_saves$", sidecar);
+
+    if (!FS.exist(full_path))
+        return;
+
+    IReader* r = FS.r_open(full_path);
+    if (!r) return;
+
+    if (r->elapsed() < 12)
+    {
+        Msg("! [xrRazom][PeerDb] '%s' too small (%d bytes), skipping", full_path, r->length());
+        FS.r_close(r);
+        return;
+    }
+
+    u32 magic = r->r_u32();
+    if (magic != XRR_PEERS_MAGIC)
+    {
+        Msg("! [xrRazom][PeerDb] '%s' bad magic 0x%08X, skipping", full_path, magic);
+        FS.r_close(r);
+        return;
+    }
+
+    u32 version = r->r_u32();
+    if (version != XRR_PEERS_VERSION)
+    {
+        Msg("! [xrRazom][PeerDb] '%s' version %u != %u, skipping", full_path, version, XRR_PEERS_VERSION);
+        FS.r_close(r);
+        return;
+    }
+
+    u32 count = r->r_u32();
+    if (count > 256)
+    {
+        Msg("! [xrRazom][PeerDb] '%s' peer_count=%u exceeds limit, skipping", full_path, count);
+        FS.r_close(r);
+        return;
+    }
+
+    for (u32 i = 0; i < count; ++i)
+    {
+        if (r->eof())
+        {
+            Msg("! [xrRazom][PeerDb] '%s' truncated at peer %u/%u", full_path, i, count);
+            break;
+        }
+
+        PeerPlayerData pd;
+
+        r->r_stringZ(pd.nickname);
+        pd.netid = r->r_u64();
+        r->r_stringZ(pd.faction);
+        r->r_stringZ(pd.visual);
+        r->r_stringZ(pd.armor_section);
+        r->r_stringZ(pd.helmet_section);
+        r->r_stringZ(pd.detector_section);
+        r->r_stringZ(pd.torch_section);
+        r->r_stringZ(pd.weapon_section);
+        pd.active_slot = r->r_u8();
+        pd.addon_state = r->r_u8();
+        pd.fire_mode   = r->r_s8();
+        pd.gl_mode     = r->r_u8();
+        r->r_stringZ(pd.last_level);
+        r->r_fvector3(pd.last_pos);
+        pd.last_yaw     = r->r_float();
+        pd.last_aim_yaw = r->r_float();
+        pd.health       = r->r_float();
+        pd.radiation    = r->r_float();
+        pd.money        = r->r_u32();
+        for (int q = 0; q < 4; ++q)
+            r->r_stringZ(pd.quick_slots[q]);
+        pd.has_character = r->r_u8() != 0;
+        pd.connected     = false;
+        pd.proxy_host_id = 0;
+
+        u16 inv_count = r->r_u16();
+        pd.inventory.reserve(inv_count);
+        for (u16 j = 0; j < inv_count; ++j)
+        {
+            PeerInventoryItem item;
+            r->r_stringZ(item.section);
+            item.count        = r->r_u16();
+            item.condition    = r->r_float();
+            item.ammo_elapsed = r->r_u16();
+            item.addon_state  = r->r_u8();
+            item.slot         = r->r_u8();
+            item.place        = r->r_u8();
+            u8 upg_count = r->r_u8();
+            for (u8 ui = 0; ui < upg_count; ++ui)
+            {
+                xr_string upg;
+                r->r_stringZ(upg);
+                item.upgrades.push_back(std::move(upg));
+            }
+            pd.inventory.push_back(std::move(item));
+        }
+
+        xr_string key = to_lower(pd.nickname);
+        m_db[key] = std::move(pd);
+    }
+
+    FS.r_close(r);
+    Msg("[xrRazom][PeerDb] Loaded %u peers from '%s'", static_cast<u32>(m_db.size()), full_path);
+}

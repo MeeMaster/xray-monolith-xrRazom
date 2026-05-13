@@ -8,6 +8,17 @@
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+
+namespace {
+    std::unordered_map<u16, u8>  s_last_ability;
+    std::unordered_map<u16, u32> s_shield_particle_time;
+}
+
+void xrr_clear_monster_ability_state()
+{
+    s_last_ability.clear();
+    s_shield_particle_time.clear();
+}
 #include "CustomMonster.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai/stalker/ai_stalker_impl.h"
@@ -261,6 +272,15 @@ void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot,
     u8 airborne = (vtier >> 2) & 0x03;
     st->animation().set_mirror_airborne(airborne);
 
+    // Use host-side vtier (bits 0-1) for movement type.
+    {
+        u8 move_tier = vtier & 0x03;
+        EMovementType mt = (move_tier == 0) ? eMovementTypeStand :
+                           (move_tier == 1) ? eMovementTypeWalk  :
+                                              eMovementTypeRun;
+        st->movement().set_movement_type(mt);
+    }
+
     auto& last_body   = mgr->mirrors().last_body_state();
     auto& last_mental = mgr->mirrors().last_mental_state();
 
@@ -342,8 +362,6 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
         bm->xrr_mirror_jump_ground_seen = true;
 
     // --- Special ability animations (shield, gravi, psy hit, etc.) ---
-    static std::unordered_map<u16, u8> s_last_ability;
-    static std::unordered_map<u16, u32> s_shield_particle_time;
     u8 prev_ability = s_last_ability.count(client_id) ? s_last_ability[client_id] : MA_NONE;
     s_last_ability[client_id] = ability;
 

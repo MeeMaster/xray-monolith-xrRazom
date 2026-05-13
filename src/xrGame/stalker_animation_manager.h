@@ -12,6 +12,7 @@
 #include "stalker_animation_script.h"
 #include "ai_monster_space.h"
 #include "graph_engine_space.h"
+#include "xrRazom/mirror/xrr_device_torso.h"
 
 class CMotionDef;
 class CBlend;
@@ -231,6 +232,16 @@ public:
 	void    set_mirror_planner_state(u32 state);
 	IC u8   mirror_airborne() const { return m_mirror_airborne; }
 	void    set_mirror_airborne(u8 state) { m_mirror_airborne = state; }
+
+	void     set_torso_override(MotionID m) { m_torso_override = m; }
+	void     clear_torso_override()         { m_torso_override = MotionID(); }
+	bool     has_torso_override() const     { return m_torso_override.valid(); }
+
+	XrrDeviceTorso& device_torso() { return m_device_torso; }
+
+private:
+	MotionID       m_torso_override;
+	XrrDeviceTorso m_device_torso;
 
 public:
 	IC AnimationSelector const& global_selector() const;

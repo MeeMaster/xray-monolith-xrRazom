@@ -5,6 +5,9 @@
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_player_sync.h"
 #include "../sync/xrr_container_sync.h"
+#include "ai_space.h"
+#include "level_graph.h"
+#include "game_level_cross_table.h"
 
 using namespace luabind;
 
@@ -73,9 +76,40 @@ static void lua_send_client_ready(XrrNetManager* m, pcstr visual, pcstr faction,
     { m->send_client_ready(visual, faction, x, y, z, lvid, gvid); }
 
 // send_load_level / send_level_change — peer_netid is u64.
+// Auto-resolves PeerDb for returning peers to bundle inventory into LOAD_LEVEL.
 static void lua_send_load_level(XrrNetManager* m, double netid, pcstr level,
-                                u32 lvid, u32 gvid, float x, float y, float z)
-    { m->send_load_level(static_cast<u64>(netid), level, lvid, gvid, x, y, z); }
+                                u32 lvid, u32 gvid, float x, float y, float z,
+                                pcstr faction)
+{
+    u64 id = static_cast<u64>(netid);
+    xr_string nick = m->get_player_manager()->peer_nickname(id);
+    const PeerPlayerData* pd = nick.empty() ? nullptr : m->peer_db().find(nick.c_str());
+    Msg("[xrRazom] lua_send_load_level: nick=%s pd=%s inv=%u money=%u armor=%s weapon=%s",
+        nick.c_str(), pd ? "yes" : "no",
+        pd ? (u32)pd->inventory.size() : 0, pd ? pd->money : 0,
+        pd ? pd->armor_section.c_str() : "", pd ? pd->weapon_section.c_str() : "");
+
+    if (pd && !pd->last_level.empty() && xr_strcmp(pd->last_level.c_str(), level) == 0
+        && pd->last_pos.square_magnitude() > 0.01f)
+    {
+        x = pd->last_pos.x;
+        y = pd->last_pos.y;
+        z = pd->last_pos.z;
+        lvid = ai().level_graph().vertex_id(pd->last_pos);
+        gvid = ai().cross_table().vertex(lvid).game_vertex_id();
+        Msg("[xrRazom] lua_send_load_level: overriding pos from PeerDb: (%.1f,%.1f,%.1f) lvid=%u gvid=%u",
+            x, y, z, lvid, gvid);
+    }
+
+    m->send_load_level(id, level, lvid, gvid, x, y, z, faction, pd);
+}
+
+// Lookup peer faction by nickname from the host-side PeerDb.
+static pcstr lua_get_peer_faction(XrrNetManager* m, pcstr nickname)
+{
+    const PeerPlayerData* pd = m->peer_db().find(nickname);
+    return (pd && !pd->faction.empty()) ? pd->faction.c_str() : "";
+}
 static void lua_send_show_start(XrrNetManager* m, double netid, pcstr level,
                                 u32 lvid, u32 gvid, float x, float y, float z)
     { m->send_show_start(static_cast<u64>(netid), level, lvid, gvid, x, y, z); }
@@ -131,7 +165,11 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SetMaxPlayers",            &XrrNetManager::set_max_players)
             .def("SetFriendFire",            &XrrNetManager::set_friendly_fire)
             .def("SetDrawPlayerMarks",       &XrrNetManager::set_draw_player_marks)
-            .def("OnProxyAnimation",         &XrrNetManager::rpc_animation)
+            .def("OnPeerAnim",               &XrrNetManager::rpc_peer_anim)
+            .def("OnPeerAnimLoop",           &XrrNetManager::rpc_peer_anim_loop)
+            .def("OnPeerAnimItem",           &XrrNetManager::rpc_peer_anim_item)
+            .def("OnPeerAnimLoopItem",       &XrrNetManager::rpc_peer_anim_loop_item)
+            .def("OnPeerAnimCancel",         &XrrNetManager::rpc_peer_anim_cancel)
             .def("OnInteract",               &XrrNetManager::rpc_interact)
             .def("OnGetTask",                &XrrNetManager::rpc_get_task)
             .def("OnForcedTaskState",        &XrrNetManager::rpc_forced_task_state)
@@ -168,6 +206,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("Update",                   &XrrNetManager::tick)
             .def("SendClientReady",          &lua_send_client_ready)
             .def("HasPendingJoin",           &XrrNetManager::has_pending_join)
+            .def("ConsumePendingAutoRejoin", &XrrNetManager::consume_pending_auto_rejoin)
             .def("UnregisterMirror",         &lua_unregister_mirror)
             .def("MirrorClientId",           &lua_mirror_client_id)
             .def("MirrorHostId",             &lua_mirror_host_id)
@@ -193,7 +232,12 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendPeerStashDeploy",      &XrrNetManager::send_peer_stash_deploy)
             .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)
             .def("BroadcastContainerContents", &XrrNetManager::broadcast_container_contents)
-            .def("EndSession",               &XrrNetManager::end_session),
+            .def("EndSession",               &XrrNetManager::end_session)
+            .def("HasPeerData",              &XrrNetManager::has_peer_data_lua)
+            .def("GetPeerFaction",           &lua_get_peer_faction)
+            .def("SendRequestInventory",     &XrrNetManager::send_request_inventory_all)
+            .def("SendPeerQuicksaveRequest",     &XrrNetManager::send_peer_quicksave_request)
+            .def("SendPeerLoadLastSaveRequest",  &XrrNetManager::send_peer_load_last_save_request),
 
         def("SteamGameManager",       &lua_SteamGameManager),
         def("SteamServer",            &lua_SteamServer),

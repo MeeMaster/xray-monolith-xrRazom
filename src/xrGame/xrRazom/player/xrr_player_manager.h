@@ -18,14 +18,17 @@ public:
     void      add_peer     (u64 netid, HSteamNetConnection conn, pcstr nickname);
     void      remove_peer  (u64 netid);
     xr_string peer_nickname(u64 netid) const;  // returns "" if not found
+    xr_string peer_nickname_by_conn(HSteamNetConnection conn) const;
 
     // Join-time sync — called from dispatch on CLIENT_READY.
-    // Returns false and skips sync if this peer already received its join bundle
-    // (guards against duplicate CLIENT_READY from fake_start → real-level transition).
+    // Returns false and skips sync if this peer already received its join bundle.
     bool sync_join_all(u64 netid, lua_State* L);
 
     // Allows re-sync on reconnect without removing the peer from the registry.
     void clear_ready(u64 netid);
+
+    // Full reset — called from end_session.
+    void reset();
 
     // Server-ID ↔ local-ID translation table (host-side authoritative)
     void register_id         (u16 server_id, u16 local_id);
@@ -40,6 +43,8 @@ public:
         xr_string           nickname;
     };
     const xr_vector<PeerInfo>& peers() const { return m_peers; }
+
+    bool is_ready(u64 netid) const;
 
 private:
     xr_vector<PeerInfo>  m_peers;

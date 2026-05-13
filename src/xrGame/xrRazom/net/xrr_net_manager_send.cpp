@@ -5,6 +5,7 @@
 #include "../core/xrr_lua_call.h"
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_world_items.h"
 #include "Level.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
@@ -29,7 +30,9 @@ void XrrNetManager::send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload)
     xr_vector<HSteamNetConnection> conns;
     conns.reserve(m_players.peers().size());
     for (const auto& p : m_players.peers())
-        conns.push_back(p.conn);
+        if (m_players.is_ready(p.netid))
+            conns.push_back(p.conn);
+    if (conns.empty()) return;
     m_rpc.broadcast_reliable(conns, type, payload);
 }
 
@@ -39,7 +42,9 @@ void XrrNetManager::send_rpc_all_unreliable(XrrMsgType type, const xr_vector<u8>
     xr_vector<HSteamNetConnection> conns;
     conns.reserve(m_players.peers().size());
     for (const auto& p : m_players.peers())
-        conns.push_back(p.conn);
+        if (m_players.is_ready(p.netid))
+            conns.push_back(p.conn);
+    if (conns.empty()) return;
     m_rpc.broadcast_unreliable(conns, type, payload);
 }
 
@@ -88,16 +93,44 @@ void XrrNetManager::relay_npc_hit_to_peer(u32 attacker_host_id, u32 proxy_host_i
 
 // ── Outbound: game events ─────────────────────────────────────────────────────
 
-void XrrNetManager::rpc_animation(pcstr anim, pcstr section,
-                                  bool exec_on_self, float duration, pcstr sound)
+void XrrNetManager::send_peer_anim(pcstr motion, u8 flags, float duration, pcstr sound, pcstr item_section)
 {
     XrrWriter w;
-    w.w_str(anim);
-    w.w_str(section);
-    w.w_bool(exec_on_self);
+    w.w_u64(get_my_snetid());
+    w.w_str(motion);
+    w.w_u8(flags);
     w.w_f32(duration);
     w.w_str(sound ? sound : "");
-    send_rpc_all(XrrMsgType::ANIMATION, w.buf);
+    w.w_str(item_section ? item_section : "");
+    if (m_is_host)
+        send_rpc_all(XrrMsgType::PEER_ANIM, w.buf);
+    else
+        send_to_host_reliable(XrrMsgType::PEER_ANIM, w.buf);
+}
+
+void XrrNetManager::rpc_peer_anim(pcstr motion, float duration, pcstr sound)
+{
+    send_peer_anim(motion, 0x01u | 0x02u, duration, sound, "");
+}
+
+void XrrNetManager::rpc_peer_anim_loop(pcstr motion, float duration, pcstr sound)
+{
+    send_peer_anim(motion, 0x01u | 0x02u | 0x04u, duration, sound, "");
+}
+
+void XrrNetManager::rpc_peer_anim_item(pcstr motion, float duration, pcstr sound, pcstr item)
+{
+    send_peer_anim(motion, 0x01u | 0x02u, duration, sound, item);
+}
+
+void XrrNetManager::rpc_peer_anim_loop_item(pcstr motion, float duration, pcstr sound, pcstr item)
+{
+    send_peer_anim(motion, 0x01u | 0x02u | 0x04u, duration, sound, item);
+}
+
+void XrrNetManager::rpc_peer_anim_cancel()
+{
+    send_peer_anim("", 0x08u, 0.f, "", "");
 }
 
 void XrrNetManager::rpc_interact(u16 obj_id, u8 type, bool state)
@@ -329,11 +362,13 @@ void XrrNetManager::rpc_player_item_drop(pcstr section, float x, float y, float 
         send_to_host_reliable(XrrMsgType::PLAYER_ITEM_DROP, w.buf);
 }
 
-void XrrNetManager::rpc_player_item_pickup(pcstr section, float x, float y, float z)
+void XrrNetManager::rpc_player_item_pickup(pcstr section, float x, float y, float z,
+                                            u32 host_item_id)
 {
     XrrWriter w;
     w.w_str(section);
     w.w_f32(x); w.w_f32(y); w.w_f32(z);
+    w.w_u32(host_item_id);
     if (m_is_host)
         send_rpc_all(XrrMsgType::PLAYER_ITEM_PICKUP, w.buf);
     else
@@ -517,6 +552,13 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     if (xrr_is_container_transfer(item->object().ID()))
         return;
 
+    // Consumed eatable (medkit, food, drink) — the engine ejects the empty
+    // husk via SetDropManual, but this is a destruction side-effect, not a
+    // real player drop.  Without this guard the host spawns a lootable ghost.
+    if (CEatableItem* eat = item->cast_eatable_item())
+        if (eat->Empty())
+            return;
+
     CObject* actor = Level().CurrentEntity();
     if (!actor) return;
 
@@ -550,7 +592,8 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     if (!section || !section[0]) return;
 
     const Fvector& pos = item->object().Position();
-    mgr->rpc_player_item_pickup(section, pos.x, pos.y, pos.z);
+    u32 host_id = xrr_local_to_host_item_id(item->object().ID());
+    mgr->rpc_player_item_pickup(section, pos.x, pos.y, pos.z, host_id);
 }
 
 // ── PDA notification broadcast ───────────────────────────────────────────────
@@ -759,5 +802,65 @@ void XrrNetManager::send_trader_sell(u32 npc_host_id, pcstr section, float condi
     w.w_u16(ammo_count);
     w.w_u8(remaining_uses);
     send_to_host_reliable(XrrMsgType::TRADER_SELL, w.buf);
+}
+
+// ── Peer inventory persistence ──────────────────────────────────────────────
+
+void XrrNetManager::send_request_inventory_all()
+{
+    if (!m_is_host || m_players.peers().empty()) return;
+    send_rpc_all(XrrMsgType::REQUEST_INVENTORY, xr_vector<u8>{});
+    Msg("[xrRazom] Sent REQUEST_INVENTORY to %u peers", (u32)m_players.peers().size());
+}
+
+void XrrNetManager::send_inventory_restore(u64 peer_netid, const PeerPlayerData& pd)
+{
+    XrrWriter w;
+    w.w_u32(pd.money);
+    w.w_u16(static_cast<u16>(pd.inventory.size()));
+    for (const auto& item : pd.inventory)
+    {
+        w.w_str(item.section.c_str());
+        w.w_u16(item.count);
+        w.w_f32(item.condition);
+        w.w_u16(item.ammo_elapsed);
+        w.w_u8(item.addon_state);
+        w.w_u8(item.slot);
+    }
+    send_rpc_to(peer_netid, XrrMsgType::INVENTORY_RESTORE, w.buf);
+    Msg("[xrRazom] Sent INVENTORY_RESTORE to peer %llu: %u items, %u money",
+        peer_netid, (u32)pd.inventory.size(), pd.money);
+}
+
+// ── Peer-delegated save/load ────────────────────────────────────────────────
+
+static constexpr u32 PEER_SAVE_LOAD_COOLDOWN_MS = 3000;
+
+bool XrrNetManager::check_peer_save_load_cooldown()
+{
+    const u32 now = Device.dwTimeGlobal;
+    if (m_peer_save_load_cooldown_ms != 0 &&
+        (now - m_peer_save_load_cooldown_ms) < PEER_SAVE_LOAD_COOLDOWN_MS)
+        return false;
+    m_peer_save_load_cooldown_ms = now;
+    return true;
+}
+
+void XrrNetManager::send_peer_quicksave_request()
+{
+    send_to_host_reliable(XrrMsgType::PEER_QUICKSAVE_REQUEST, xr_vector<u8>{});
+}
+
+void XrrNetManager::send_peer_load_last_save_request()
+{
+    send_to_host_reliable(XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST, xr_vector<u8>{});
+}
+
+void XrrNetManager::broadcast_game_saved(pcstr save_name)
+{
+    if (!m_is_host) return;
+    XrrWriter w;
+    w.w_str(save_name);
+    send_rpc_all(XrrMsgType::HOST_GAME_SAVED, w.buf);
 }
 

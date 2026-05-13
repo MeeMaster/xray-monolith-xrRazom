@@ -14,3 +14,6 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd);
 // Apply NPC script animation (play cycle or add script animation).
 // Called from dispatch_typed() on ALIFE_NPC_SCRIPT_ANIM message.
 void xrr_apply_npc_script_anim(XrrReader& rd);
+
+// Clear per-session monster ability edge-detection state.
+void xrr_clear_monster_ability_state();

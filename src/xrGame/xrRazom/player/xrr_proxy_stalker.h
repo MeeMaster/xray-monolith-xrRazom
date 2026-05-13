@@ -28,13 +28,23 @@ public:
     void apply_grenade_throw(pcstr section, const Fvector& origin, const Fvector& velocity);
     void apply_death();
 
+    // ── Peer animation state machine ────────────────────────────────────────
+    void play_peer_anim(pcstr motion, u8 flags, float duration_sec, pcstr item_section = nullptr);
+    void cancel_peer_anim();
+    bool is_peer_anim_playing() const { return m_anim_deadline_ms > 0; }
+
     u8   last_fire_flags() const { return m_last_fire_flags; }
 
 private:
     void apply_fire(u8 flags, u8 shot_delta);
 
-    u8 m_last_fire_flags  = 0;
-    u8 m_rising_credit    = 0;
-    u8 m_last_body        = u8(-1);
-    u8 m_last_mental      = u8(-1);
+    u8  m_last_fire_flags  = 0;
+    u8  m_rising_credit    = 0;
+    u8  m_last_body        = u8(-1);
+    u8  m_last_mental      = u8(-1);
+
+    u32  m_anim_deadline_ms = 0;
+    u8   m_anim_flags       = 0;
+    char m_anim_name[64]    = {};
+    bool m_has_item_prop    = false;
 };

@@ -18,7 +18,7 @@ categorised by severity, and proposes concrete improvement options for each.
 - **Reload animations** ✅ — `AI_WEAPON_STATE = 0x0100` carries `EWeaponStates` + `EWeaponSubStates`. Excluded from heartbeat to prevent re-triggering. Commit: `c4bc33ff`.
 - **Inventory + visual sync** ✅ — `ALIFE_NPC_INVENTORY (0x20)` full inventory on join; `visual_name`/`character_name` in bulk; `ALIFE_NPC_WEAPON_CHANGE (0x1F)` for runtime weapon switches. Commits: `efdc42e6`, `2c5de77f`.
 
-**Remaining NPC sync work:** Grenade throw sync + monster attack sync — see `docs/impl_grenade_mutant_sync.md`.
+**All NPC sync work shipped** including grenade throw, monster locomotion, and monster ability sync (burer/controller/bloodsucker/chimera/phantom/pseudogigant/poltergeist). Remaining: telekinesis object physics (burer/poltergeist throw objects through the air — animation plays, objects don't move on peer).
 
 ---
 
@@ -27,31 +27,20 @@ categorised by severity, and proposes concrete improvement options for each.
 **What it is:**
 The old STogether DLL provided `GameManager:OnICustomScriptAction(module, func, args_string, ...)` which executes `module.func(loadstring("return " .. args_string)())` on the remote machine. xrRazom replaced this DLL with the open-source `XrrNetManager` (typed binary protocol over GNS), but some Lua scripts may still have legacy calls that were not yet migrated to typed messages.
 
-**Current status:** Most paths now use typed `XrrMsgType` messages (0x00–0x20). Remaining `OnICustomScriptAction` calls (if any) are in Lua-side script patches not yet promoted from `_patches/`.
+**Current status:** All join-time and per-tick hot paths use typed `XrrMsgType` messages (0x00–0x53). `OnICustomScriptAction` is retained only as a legacy fallback for rare Lua-side events not yet promoted to typed messages.
 
 **Risks of remaining calls:**
 
 - No input validation — any Lua syntax in `args_string` can execute arbitrary code on receiver.
 - `serialize_table_simple` silently produces broken payloads for non-string keys / nested userdata.
 
-**Fix:** Continue migrating remaining Lua RPC calls to typed messages during the Phase 5.6 pass.
+**Fix:** Audit remaining `OnICustomScriptAction` callers and migrate to typed messages.
 
 ---
 
-## 2. Reconnect Identity (High)
+## 2. Reconnect Identity — Largely Resolved ✅ (2026-05-11)
 
-**What it is:**
-`m_lan_id` is persisted to `$app_data_root$/xrrazom_lan_id.bin` so peer identity survives process restart. However, reconnecting within the same host session re-runs full sync from scratch — no reconnect detection.
-
-**Problems:**
-
-- Host has no way to distinguish a returning peer from a brand-new peer with the same LAN ID.
-- All join-time sync (tasks, map spots, entity mirrors) fires again on reconnect.
-- NPC mirrors from the first join are not cleaned up before re-creation.
-
-**Current mitigation:** Deferred — STogether has the same problem (workaround: `disconnect_save.scop` requiring server restart). Acceptable until level-load flow is fully stable.
-
-**Fix:** On `dispatch_hello_from_peer`, check `m_players` for existing entry with same `m_lan_id`. If found, treat as reconnect: skip `SHOW_START`, send `LOAD_LEVEL` directly to the peer's last known level, skip full re-sync if a peer save file exists.
+Peer persistence shipped: `XrrPeerDb` tracks peer state by player name (case-insensitive), save-file sidecar (`.xrr_peers`) persists across host save/load. Returning peer gets `LOAD_LEVEL` to their last known level, stale mirrors are cleaned via `SESSION_RESET`. Full re-sync still fires on reconnect (acceptable — join bulk is fast in C++).
 
 ---
 
@@ -79,44 +68,15 @@ on the host. Clients are dumb renderers.
 
 ---
 
-## 4. Full-State Sync on Every Join (High)
+## 4. Full-State Sync on Every Join — Resolved ✅ (2026-04-21)
 
-**What it is:**
-When a client connects, `xrr_net_server.OnPlayerConnected` sends every active task, all map
-spots, all stash caches, and the full difficulty table in a burst.
-
-**Problems:**
-- On a long-running session (many tasks, many stashes) this is a large serialised payload sent
-  over the DLL's `OnICustomScriptAction` channel in a single frame.
-- `serialize_table_simple` has O(n²) behaviour on deeply nested tables.
-- If a second player joins while the first join-sync is in flight, `CreateTimeEvent` timers
-  keyed on `"Sync_Spots"` and `"Sync_Stashes"` collide (same key → second timer clobbers first).
-
-**Fix options:**
-- Use player-netid-namespaced timer keys: `"Sync_Spots_" .. player_netid`.
-- Implement delta sync: only send task data that changed since the last sync checkpoint.
-- Chunk large payloads across multiple frames using `CreateTimeEvent` with a delay.
+Join-time sync is now entirely in C++ (`sync_join_all` in `xrr_join_sync.cpp`). No Lua `serialize_table_simple`, no `OnICustomScriptAction`, no timer collisions. Binary bulk messages (JOIN_INFO_PORTIONS, JOIN_ACTOR_PSTOR, JOIN_TASK_BULK, etc.) with per-connection `m_ready_peers` dedup.
 
 ---
 
-## 5. ID Translation on Every Access (Medium)
+## 5. ID Translation on Every Access — Largely Resolved ✅
 
-**What it is:**
-Server-side object IDs differ from client-side local IDs. Every cross-machine reference requires
-`GameManager:GetLocalIDByServerID(id)` or `GetServerIDByLocalID(id)`, which are DLL calls with
-Lua→C++ crossing overhead.
-
-**Problems:**
-- Hot paths (task check, map spot render, PDA sync) call these translation functions in tight
-  loops.
-- If the DLL's internal translation table has not yet received an object (race condition on join)
-  the function returns `65535` (INVALID_ID), which is then silently used as a real ID.
-
-**Fix options:**
-- Cache translations in a Lua-side table `local id_cache = {}` and only call the DLL on miss.
-  Invalidate the cache entry on `OnEntitySpawned` / `alife_release`.
-- Add explicit null-checks on the result of every translation call (currently inconsistent —
-  some call-sites check `~= 65535`, others do not).
+`MirrorRegistry` in C++ mirrors the `host_id ↔ client_id` map. Hot paths (AI broadcast, PDA sync, state apply) all use the C++ map — O(1), no Lua crossing. Lua-side `entity_map` still exists for rare Lua-only paths (e.g. task shadow-spawn anchor resolution). INVALID_ID guards are consistently applied in the C++ dispatch paths.
 
 ---
 
@@ -191,15 +151,31 @@ absent, so the user knows they are running on defaults.
 
 ---
 
-## Prioritised Improvement Roadmap
+## 8. Entity Iteration Performance — xrServer::GetEntity() is O(N²) ✅ (2026-05-08)
+
+**What it was:**
+`xrServer::GetEntity(u32 Num)` iterates a `xr_hash_map` from `begin()` to find the Nth element — O(N) per call. Any indexed loop over server entities (`for idx = 0..N: GetEntity(idx)`) becomes O(N²). With ~3000 server entities this caused ~540M wasted iterator increments/s and a visible, continuous FPS drop on the host whenever a peer was connected.
+
+**Where it hit:**
+`XrrAiBroadcast::on_host_tick()` used two `GetEntity()` loops (NPC counting + broadcast) running at 30 Hz. The NPC counting loop also ran every frame, even on ticks where no broadcast occurred.
+
+**Fix applied:**
+Replaced both loops with `Level().Objects.o_get_by_iterator(i)` which is O(1) array access. Merged NPC counting into the broadcast loop. Moved the period gate before iteration so non-tick frames do zero work.
+
+**Rule for future code:**
+Never use `xrServer::GetEntity(idx)` in a loop — it is O(N) per call, making any loop O(N²). Always iterate `Level().Objects` via `o_get_by_iterator(i)` for online objects (O(1) access), or use a direct iterator over `srv->entities` if server-entity fields are truly needed.
+
+---
+
+## Prioritised Remaining Improvements
 
 | Priority | Item | Effort | Impact |
 |---|---|---|---|
-| 1 | Replace DLL with open-source networking | Very High | Eliminates items 1, 2, 3 |
-| 2 | Fix timer key collision on multi-join | Low | Prevents state corruption |
+| 1 | ~~Replace DLL with open-source networking~~ | ~~Done~~ | ~~XrrNetManager shipped~~ |
+| 2 | ~~Fix timer key collision on multi-join~~ | ~~Done~~ | ~~C++ join sync~~ |
 | 3 | Client NOP runs last (after addons) | Low | Correctness for modded setups |
-| 4 | ID translation cache | Medium | Performance |
+| 4 | ~~ID translation cache~~ | ~~Done~~ | ~~C++ MirrorRegistry~~ |
 | 5 | ChatBox level-unload guard | Low | Crash prevention |
 | 6 | MCM-absent warning | Trivial | User experience |
-| 7 | Delta sync for tasks/stashes | High | Scalability |
-| 8 | Host-disconnect graceful handler | Medium | User experience |
+| 7 | Host-disconnect graceful handler | Medium | User experience |
+| 8 | Telekinesis object physics sync | High | Visual fidelity for burer/poltergeist |

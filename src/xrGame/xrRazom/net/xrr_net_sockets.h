@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <steam/isteamnetworkingsockets.h>
 
 // Wraps the GNS listen socket on the host side.
@@ -43,9 +44,9 @@ public:
     bool is_connected() const;
     void disconnect();
 
-    HSteamNetConnection connection() const { return m_connection; }
-    void assign_connection(HSteamNetConnection c) { m_connection = c; }
+    HSteamNetConnection connection() const { return m_connection.load(std::memory_order_relaxed); }
+    void assign_connection(HSteamNetConnection c) { m_connection.store(c, std::memory_order_relaxed); }
 
 private:
-    HSteamNetConnection m_connection{ k_HSteamNetConnection_Invalid };
+    std::atomic<HSteamNetConnection> m_connection{ k_HSteamNetConnection_Invalid };
 };

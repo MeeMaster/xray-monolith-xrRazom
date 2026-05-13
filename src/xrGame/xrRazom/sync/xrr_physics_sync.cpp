@@ -316,9 +316,9 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 
     if (!g_pGameLevel) return;
 
-    if ((m_tick % 120) == 1)
-        Msg("[xrRazom] PHYS on_host_tick alive, tick=%u tracked=%u",
-            m_tick, static_cast<u32>(m_tracked.size()));
+    // if ((m_tick % 120) == 1)
+    //     Msg("[xrRazom] PHYS on_host_tick alive, tick=%u tracked=%u",
+    //         m_tick, static_cast<u32>(m_tracked.size()));
 
     Fvector host_pos, peer_pos;
     bool have_peer = false;

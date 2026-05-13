@@ -157,3 +157,39 @@ void xrr_mark_phys_explosion(const Fvector& center, float radius);
 // physics sync. Frozen items must not receive physics impulses.
 bool xrr_is_item_frozen(u16 id);
 
+// Returns true when the given NPC (by local id) is interaction-locked by xrRazom
+// (another player is talking/trading with it).
+bool xrr_npc_is_busy(u16 local_id);
+
+// ── NPC talk/trade lock bridge ──────────────────────────────────────────────
+
+enum XrrTalkResult { XRR_TALK_PROCEED, XRR_TALK_BLOCKED, XRR_TALK_REQUEST_SENT };
+
+// Peer: request NPC lock from host. Returns XRR_TALK_REQUEST_SENT if a request
+// was sent (caller should defer the dialog), XRR_TALK_BLOCKED if already waiting,
+// XRR_TALK_PROCEED if not in a peer session.
+XrrTalkResult xrr_talk_peer_request(u16 npc_local_id);
+
+// Host: returns true if the NPC is locked by a peer (caller should block dialog).
+bool xrr_talk_host_is_locked(u16 npc_local_id);
+
+// Host: lock the NPC for the host actor and broadcast NPC_LOCK to all peers.
+void xrr_talk_host_lock(u16 npc_local_id);
+
+// Peer: release the pending NPC lock (e.g. NPC died before dialog opened).
+void xrr_talk_release_pending();
+
+// Returns true when this machine is a connected peer (not host, not solo).
+bool xrr_is_peer_session();
+
+// Called from Level_network_messages.cpp before M_LOAD_GAME / M_RELOAD_GAME
+// processing begins. Notifies connected peers via LOAD_LEVEL or disconnects
+// them via SESSION_RESET if the target save has no data for that peer.
+void xrr_on_host_save_load(const char* save_name);
+
+// Broadcast HOST_GAME_SAVED to all peers (called from CCC_ALifeSave after save).
+void xrr_broadcast_game_saved(const char* save_name);
+
+// Peer-side: send PEER_LOAD_LAST_SAVE_REQUEST to host (called from CCC_LoadLastSave).
+void xrr_send_peer_load_last_save_request();
+
