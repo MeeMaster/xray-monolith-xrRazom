@@ -80,7 +80,7 @@ OnPlayerInteracted, OnPlayerOpenDoor, OnPlayerSwitchButton,
 OnPlaySound, OnEmissionPsy, OnEmissionPsyTarget,
 OnPlayerDrop, OnQuestSpawner, OnEntityDespawnRequest,
 OnTimeChanged, OnWeatherChanged,
-OnJoinTask, OnJoinMapSpot, OnJoinEconomy, OnJoinEntity,
+OnJoinTask, OnJoinMapSpot, OnJoinDifficulty, OnJoinEntity,
 OnAlifeOnlineBulk, OnAlifeEntityOnline,
 OnEntityReleased, OnNpcInventory, OnPeerNpcKilled,
 xrr_do_pending_join

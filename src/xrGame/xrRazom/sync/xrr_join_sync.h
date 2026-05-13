@@ -12,7 +12,7 @@ namespace XrrJoinSync
     void info_portions(HSteamNetConnection conn, u64 netid);
     void actor_pstor  (HSteamNetConnection conn, u64 netid, lua_State* L);
     void tasks        (HSteamNetConnection conn, u64 netid, lua_State* L);
-    void economy      (HSteamNetConnection conn, u64 netid, lua_State* L);
+    void difficulty    (HSteamNetConnection conn, u64 netid, lua_State* L);
     void entities     (HSteamNetConnection conn, u64 netid, lua_State* L);
     void emission     (HSteamNetConnection conn, u64 netid, lua_State* L);
     void time_sync    (HSteamNetConnection conn, u64 netid);

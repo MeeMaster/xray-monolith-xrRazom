@@ -36,7 +36,7 @@ enum class XrrMsgType : u8
     // --- join-time bulk ---
     JOIN_TASK_BULK     = 0x10,
     JOIN_MAP_SPOTS     = 0x11,
-    JOIN_ECONOMY       = 0x12,
+    JOIN_DIFFICULTY     = 0x12,
     JOIN_ENTITIES_BULK = 0x16,  // inv boxes / corpses the host already looted
     JOIN_ACTOR_PSTOR   = 0x17,  // actor pstor sync (full, strip list applied)
     JOIN_INFO_PORTIONS = 0x18,  // info-portion list from host's ALife registry

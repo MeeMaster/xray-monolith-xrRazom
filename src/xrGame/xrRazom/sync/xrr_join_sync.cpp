@@ -197,9 +197,9 @@ void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
     Msg("[xrRazom] SyncJoinTasks: %u tasks → peer %llu", count, netid);
 }
 
-// ── Economy ───────────────────────────────────────────────────────────────────
+// ── Difficulty ────────────────────────────────────────────────────────────────
 
-void economy(HSteamNetConnection conn, u64 netid, lua_State* L)
+void difficulty(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
     lua_getglobal(L, "alife_storage_manager");
     if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
@@ -208,22 +208,20 @@ void economy(HSteamNetConnection conn, u64 netid, lua_State* L)
     if (!xrr_lua_pcall(L, 0, 1, nullptr)) { lua_pop(L, 1); return; }
     if (lua_isnil(L, -1)) { lua_pop(L, 2); return; }
 
+    XrrWriter w;
+
     lua_getfield(L, -1, "diff_game");
-    const float diff_game = lua_isnumber(L, -1) ? static_cast<float>(lua_tonumber(L, -1)) : 1.0f;
+    pstor_write_value(w, L, -1, 1);
     lua_pop(L, 1);
 
     lua_getfield(L, -1, "diff_eco");
-    const float diff_eco = lua_isnumber(L, -1) ? static_cast<float>(lua_tonumber(L, -1)) : 1.0f;
+    pstor_write_value(w, L, -1, 1);
     lua_pop(L, 1);
 
     lua_pop(L, 2);  // state, module
 
-    XrrWriter w;
-    w.w_f32(diff_game);
-    w.w_f32(diff_eco);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_ECONOMY, w.buf);
-    Msg("[xrRazom] SyncJoinEconomy: diff_game=%.2f diff_eco=%.2f → peer %llu",
-        diff_game, diff_eco, netid);
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_DIFFICULTY, w.buf);
+    Msg("[xrRazom] SyncJoinDifficulty → peer %llu", netid);
 }
 
 // ── Entities ──────────────────────────────────────────────────────────────────

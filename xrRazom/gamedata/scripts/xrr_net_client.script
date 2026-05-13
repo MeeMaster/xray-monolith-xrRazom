@@ -458,9 +458,17 @@ function xrr_resolve_anchor_for_pda(host_id, section, x, y, z, lvid, gvid)
     return xrr_resolve_task_anchor(host_id, section, x, y, z, lvid, gvid)
 end
 
-function OnJoinEconomy(diff_game, diff_eco)
-    if game_difficulties and game_difficulties.sync_array_diffs then
-        game_difficulties.sync_array_diffs({ diff_game, diff_eco })
+function OnJoinDifficulty(diff_game_tbl, diff_eco_tbl)
+    if not game_difficulties then return end
+    if type(diff_game_tbl) == "table" then
+        for k, v in pairs(diff_game_tbl) do
+            game_difficulties.set_game_factor(k, v)
+        end
+    end
+    if type(diff_eco_tbl) == "table" then
+        for k, v in pairs(diff_eco_tbl) do
+            game_difficulties.set_eco_factor(k, v)
+        end
     end
 end
 
@@ -649,7 +657,7 @@ _G.OnPlaySound              = OnPlaySound
 _G.OnJoinTask               = OnJoinTask
 _G.OnJoinPreComplete        = OnJoinPreComplete
 _G.xrr_resolve_anchor_for_pda = xrr_resolve_anchor_for_pda
-_G.OnJoinEconomy            = OnJoinEconomy
+_G.OnJoinDifficulty         = OnJoinDifficulty
 _G.OnJoinInteractable       = OnJoinInteractable
 _G.OnJoinEntity             = OnJoinEntity
 _G.OnEntityReleased          = OnEntityReleased

@@ -380,13 +380,11 @@ static void handle_join_stash_spots(lua_State* /*L*/, XrrReader& rd)
     }
 }
 
-static void handle_join_economy(lua_State* L, XrrReader& rd)
+static void handle_join_difficulty(lua_State* L, XrrReader& rd)
 {
-    float diff_game = rd.r_f32();
-    float diff_eco  = rd.r_f32();
-    lua_pushnumber(L, diff_game);
-    lua_pushnumber(L, diff_eco);
-    xrr_lua_call_safe(L, "OnJoinEconomy", 2);
+    pstor_read_value(rd, L);  // diff_game table
+    pstor_read_value(rd, L);  // diff_eco table
+    xrr_lua_call_safe(L, "OnJoinDifficulty", 2);
 }
 
 static void handle_join_entities_bulk(lua_State* L, XrrReader& rd)
@@ -540,8 +538,8 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         handle_join_stash_spots(L, rd);
         return true;
 
-    case XrrMsgType::JOIN_ECONOMY:
-        handle_join_economy(L, rd);
+    case XrrMsgType::JOIN_DIFFICULTY:
+        handle_join_difficulty(L, rd);
         return true;
 
     case XrrMsgType::JOIN_ENTITIES_BULK:

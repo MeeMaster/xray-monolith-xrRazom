@@ -85,7 +85,7 @@ human-readable error.
 | `0x0F` | `FORCED_TASK` | host → clients | `netid(u64)`, `task_id(str)`, `state(u8)` |
 | `0x10` | `JOIN_TASK_BULK` | host → joining client | `count(u16)`, then `count` × `[task_id(str), giver_id(u32), stage(u16)]` |
 | `0x11` | `JOIN_MAP_SPOTS` | host → joining client | `count(u16)`, then `count` × `[spot_type(str), server_id(u32)]` |
-| `0x12` | `JOIN_ECONOMY` | host → joining client | `diff_game(f32)`, `diff_eco(f32)` |
+| `0x12` | `JOIN_DIFFICULTY` | host → joining client | `diff_game(pstor_table)`, `diff_eco(pstor_table)` — full difficulty factor tables |
 | `0x13` | `LOAD_LEVEL` | host → client | `level_name(str)`, `lvid(u32)`, `gvid(u32)`, `x(f32)`, `y(f32)`, `z(f32)` |
 | `0x14` | `CLIENT_READY` | client → host | `snetid(u64)`, `visual(str)`, `faction(str)`, `x(f32)`, `y(f32)`, `z(f32)` |
 | `0x15` | `SHOW_START` | host → client | `level_name(str)`, `lvid(u32)`, `gvid(u32)`, `x(f32)`, `y(f32)`, `z(f32)` |
@@ -171,7 +171,7 @@ the task manager.
 tables and alife objects but is not consulted during first-update.
 
 - `JOIN_ACTOR_PSTOR (0x17)` — full actor pstor.
-- `JOIN_ECONOMY (0x12)` — difficulty factors.
+- `JOIN_DIFFICULTY (0x12)` — full difficulty factor tables (diff_game + diff_eco).
 - `JOIN_ENTITIES_BULK (0x16)` — loot state of inv-boxes / corpses host already opened.
 - `EMISSION_SYNC_WITH (0x0E)` — current surge / psi-storm state.
 
