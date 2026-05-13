@@ -26,6 +26,9 @@
 #include "xrServer_Objects_Abstract.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "../sync/xrr_world_items.h"
+#include "../player/xrr_proxy_stalker.h"
+#include "WeaponMagazined.h"
+#include "WeaponMagazinedWGrenade.h"
 #include <algorithm>
 #include <cstring>
 
@@ -109,6 +112,8 @@ void MirrorRegistry::drain_pending_mirror_spawns()
             setup.invulnerable  = entry.invulnerable;
             setup.alive         = entry.alive;
             setup.deadline_ms   = Device.dwTimeGlobal + 3000u;
+            if (entry.planner_state == 254)
+                setup.netid = m_mgr.online_bulk().inbound_source_netid();
             m_pending_setups.push_back(std::move(setup));
 
             Msg("[xrRazom][Client] MirrorSpawn: host=%u → client=%u sec=%s",
@@ -150,7 +155,11 @@ void MirrorRegistry::drain_pending_mirror_setups()
             // the inventory cleanup below would release the alife item while
             // m_torches still tracks it, causing the next ensure call to
             // believe the torch is alive and skip the respawn.
-            release_torch(entry.client_id);
+            // Player dummies (planner_state 254) get torch from PLAYER_EQUIPPED
+            // only — releasing here would destroy the torch that send_full just
+            // created, and the host's poll_equipped baseline won't re-send it.
+            if (entry.planner_state != 254)
+                release_torch(entry.client_id);
 
             // Inventory cleanup: release non-outfit/non-helmet items
             CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
@@ -298,11 +307,62 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 }
             }
 
+            // Apply deferred PLAYER_EQUIPPED state for player dummies — torch,
+            // detector, addon/fire-mode/GL that arrived before CObject was ready.
+            if (entry.planner_state == 254 && entry.netid != 0)
+            {
+                if (const DeferredPlayerEquipped* d = take_deferred_equipped(entry.netid))
+                {
+                    ensure_torch(entry.client_id, d->torch_sec.c_str(),
+                                 d->torch_on != 0);
+                    ensure_detector(entry.client_id, d->detector_sec.c_str());
+                    ensure_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str(),
+                                  d->addon_state);
+
+                    if (CProxyStalker* proxy = smart_cast<CProxyStalker*>(obj))
+                    {
+                        if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(proxy->inventory().ActiveItem()))
+                        {
+                            w->SetFireMode(static_cast<int>(d->fire_mode));
+                            if (CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(w))
+                                glw->SetGrenadeLauncherMode(d->gl_mode != 0);
+                        }
+                    }
+                    m_deferred_equipped.erase(entry.netid);
+                }
+            }
+
             Msg("[xrRazom][Client] MirrorSetup done: client=%u", entry.client_id);
             return true;
         });
 
     m_pending_setups.erase(it, m_pending_setups.end());
+}
+
+// ── Deferred PLAYER_EQUIPPED for player dummies ─────────────────────────────
+// Keyed by sender netid: the player_dummy mapping (netid→client_id) may not
+// exist yet when PLAYER_EQUIPPED is dispatched (same tick as ALIFE_ONLINE_BULK).
+
+void MirrorRegistry::defer_player_equipped(u64 sender_netid, pcstr torch_sec, u8 torch_on,
+                                           pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode)
+{
+    DeferredPlayerEquipped d;
+    d.torch_sec    = torch_sec ? torch_sec : "";
+    d.torch_on     = torch_on;
+    d.detector_sec = detector ? detector : "";
+    d.addon_state  = addon_state;
+    d.fire_mode    = fire_mode;
+    d.gl_mode      = gl_mode;
+    m_deferred_equipped[sender_netid] = std::move(d);
+    Msg("[xrRazom][Client] defer_player_equipped: netid=%llu torch=%s(%u)",
+        sender_netid, torch_sec ? torch_sec : "", (unsigned)torch_on);
+}
+
+const DeferredPlayerEquipped* MirrorRegistry::take_deferred_equipped(u64 netid)
+{
+    auto it = m_deferred_equipped.find(netid);
+    if (it == m_deferred_equipped.end()) return nullptr;
+    return &it->second;
 }
 
 // ── Peer grenade throw handling ───────────────────────────────────────────────

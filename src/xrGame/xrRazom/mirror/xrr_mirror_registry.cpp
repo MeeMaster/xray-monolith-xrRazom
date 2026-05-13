@@ -133,6 +133,7 @@ void MirrorRegistry::clear()
     m_pending_spawns.clear();
     m_pending_setups.clear();
     m_pending_grenades.clear();
+    m_deferred_equipped.clear();
 }
 
 u16 MirrorRegistry::client_id(u32 host_id) const

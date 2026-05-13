@@ -127,7 +127,7 @@ static float derive_body_yaw(CActor* actor)
 
 // ── Helper: derive flags from actor state ──────────────────────────────────────
 
-static u8 derive_player_flags(CActor* actor)
+u8 derive_player_flags(CActor* actor)
 {
     u8 flags = 0;
 

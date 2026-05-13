@@ -320,12 +320,14 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
             if (auto* iown = smart_cast<CInventoryOwner*>(a))
                 host_faction = *iown->CharacterInfo().Community().id();
 
+            u8 host_flags = derive_player_flags(a);
+
             m_online_bulk.add_entity(a->ID(), proxy_section_for_faction(host_faction),
                                      pos.x, pos.y, pos.z, gvid, lvid, /*alive=*/1,
                                      weapon_sec, active_slot,
                                      visual_name, char_name,
                                      /*body*/1, /*mental*/1, /*movement*/2,
-                                     /*flags*/0, PLANNER_PLAYER_DUMMY);
+                                     host_flags, PLANNER_PLAYER_DUMMY);
             ++bulk_count;
         }
     }

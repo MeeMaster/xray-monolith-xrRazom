@@ -85,6 +85,10 @@ struct XrrPlayerSyncState
     bool      quick_slots_baseline_valid { false };
 };
 
+// Derive flag byte from actor state (crouch, mental, strapped, aim, firing).
+class CActor;
+u8 derive_player_flags(CActor* actor);
+
 // Per-tick send: read local actor state, send PLAYER_STATE delta if changed.
 void xrr_player_sync_tick(XrrNetManager* mgr);
 

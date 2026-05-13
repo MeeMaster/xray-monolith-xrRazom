@@ -190,18 +190,29 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         if (!mgr || !g_pGameLevel) return true;
 
         u16 client_id = mgr->player_dummy_client_id(sender_netid);
-        if (client_id == u16(-1))
+        if (client_id != u16(-1))
         {
-            Msg("![xrRazom][player-sync] PLAYER_EQUIPPED: no mirror for peer=%llu", sender_netid);
-            return true;
+            if (CObject* obj = Level().Objects.net_Find(client_id))
+            {
+                if (CProxyStalker* proxy = smart_cast<CProxyStalker*>(obj))
+                    proxy->apply_equipped(visual.c_str(), weapon.c_str(), active_slot,
+                                          addon_state, fire_mode_index, gl_mode,
+                                          detector.c_str(), torch_sec.c_str(), torch_on);
+            }
+            else
+            {
+                mgr->mirrors().defer_player_equipped(sender_netid,
+                    torch_sec.c_str(), torch_on, detector.c_str(),
+                    addon_state, fire_mode_index, gl_mode);
+            }
         }
-
-        if (CObject* obj = Level().Objects.net_Find(client_id))
+        else if (!mgr->is_host())
         {
-            if (CProxyStalker* proxy = smart_cast<CProxyStalker*>(obj))
-                proxy->apply_equipped(visual.c_str(), weapon.c_str(), active_slot,
-                                      addon_state, fire_mode_index, gl_mode,
-                                      detector.c_str(), torch_sec.c_str(), torch_on);
+            // Player dummy mapping not registered yet (same tick as
+            // ALIFE_ONLINE_BULK). Defer by netid for PendingMirrorSetup.
+            mgr->mirrors().defer_player_equipped(sender_netid,
+                torch_sec.c_str(), torch_on, detector.c_str(),
+                addon_state, fire_mode_index, gl_mode);
         }
 
         // Host relays the original packet to other peers — addon_state byte rides along.

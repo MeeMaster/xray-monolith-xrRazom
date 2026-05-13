@@ -69,6 +69,19 @@ struct PendingMirrorSetup {
     u8        invulnerable{ 0 };
     u8        alive{ 1 };           // 0 = corpse-on-join: ragdoll the mirror after setup
     u32       deadline_ms{ 0 };
+    u64       netid{ 0 };           // player dummy netid (planner_state 254 only)
+};
+
+// Deferred PLAYER_EQUIPPED for a player dummy whose CObject isn't online yet.
+// Keyed by sender netid because the player_dummy mapping (netid→client_id) may
+// not exist when PLAYER_EQUIPPED is dispatched (same-tick as ALIFE_ONLINE_BULK).
+struct DeferredPlayerEquipped {
+    xr_string torch_sec;
+    u8        torch_on{ 0 };
+    xr_string detector_sec;
+    u8        addon_state{ 0 };
+    u8        fire_mode{ 0 };
+    u8        gl_mode{ 0 };
 };
 
 struct PendingPeerGrenade {
@@ -142,6 +155,12 @@ public:
     void enqueue_spawn  (PendingMirrorSpawn  e) { m_pending_spawns.push_back(std::move(e)); }
     void enqueue_grenade(PendingPeerGrenade  e) { m_pending_grenades.push_back(std::move(e)); }
 
+    // Store PLAYER_EQUIPPED state for a player dummy whose CObject/mapping isn't
+    // ready yet. Keyed by sender netid; consumed in drain_pending_mirror_setups.
+    void defer_player_equipped(u64 sender_netid, pcstr torch_sec, u8 torch_on,
+                               pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode);
+    const DeferredPlayerEquipped* take_deferred_equipped(u64 netid);
+
 private:
     XrrNetManager& m_mgr;
 
@@ -168,4 +187,7 @@ private:
     xr_vector<PendingMirrorSpawn>   m_pending_spawns;
     xr_vector<PendingMirrorSetup>   m_pending_setups;
     xr_vector<PendingPeerGrenade>   m_pending_grenades;
+
+    // PLAYER_EQUIPPED that arrived before the player dummy was fully set up.
+    std::unordered_map<u64, DeferredPlayerEquipped> m_deferred_equipped;
 };
