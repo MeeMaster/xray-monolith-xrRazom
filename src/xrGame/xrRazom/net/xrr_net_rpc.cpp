@@ -793,9 +793,22 @@ static void handle_container_delta(lua_State* /*L*/, XrrReader& rd, HSteamNetCon
     const float condition = rd.r_f32();
     const u16 ammo_count = rd.r_u16();
     const u8  remaining_uses = rd.r_u8();
+
+    // Read upgrade list (appended after remaining_uses in new format).
+    xr_vector<xr_string> upgrades;
+    if (rd.good())
+    {
+        const u8 upg_count = rd.r_u8();
+        for (u8 ui = 0; ui < upg_count && rd.good(); ++ui)
+        {
+            XrrStrView sv = rd.r_str();
+            upgrades.emplace_back(sv.ptr, sv.len);
+        }
+    }
+
     if (!rd.good()) return;
 
-    // Host: re-broadcast to all other peers
+    // Host: re-broadcast to all other peers (include upgrade list)
     auto* mgr = XrrNetManager::get();
     if (mgr && mgr->is_host())
     {
@@ -807,6 +820,10 @@ static void handle_container_delta(lua_State* /*L*/, XrrReader& rd, HSteamNetCon
         w.w_f32(condition);
         w.w_u16(ammo_count);
         w.w_u8(remaining_uses);
+        u8 upg_count = upgrades.size() < 255 ? static_cast<u8>(upgrades.size()) : u8(255);
+        w.w_u8(upg_count);
+        for (u8 ui = 0; ui < upg_count; ++ui)
+            w.w_str(upgrades[ui].c_str());
         mgr->send_rpc_all_except(sender, XrrMsgType::CONTAINER_DELTA, w.buf);
     }
 
@@ -831,7 +848,7 @@ static void handle_container_delta(lua_State* /*L*/, XrrReader& rd, HSteamNetCon
 
     xrr_apply_container_delta(action, kind, static_cast<u16>(local_cont),
                               section.ptr, section.len,
-                              condition, ammo_count, remaining_uses);
+                              condition, ammo_count, remaining_uses, upgrades);
 
     xrr_schedule_container_refresh(static_cast<u16>(local_cont));
 }

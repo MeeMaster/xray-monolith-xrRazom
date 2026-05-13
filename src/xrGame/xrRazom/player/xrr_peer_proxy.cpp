@@ -81,19 +81,24 @@ bool is_synced_inventory_item(pcstr sec)
     return xrr_is_synced_inventory_item(sec);
 }
 
-// Compose "section:1:cond" or "section:1" depending on condition.
-// Count is always 1 — Lua never emitted real ammo box counts (binding doesn't exist),
-// and apply_mirror_inventory ignores the field (one create() per entry).
-void append_inventory_entry(xr_string& out, pcstr section, float condition)
+// Compose "section:1:cond[:upg1|upg2]" entry for the NPC inventory wire string.
+void append_inventory_entry(xr_string& out, pcstr section, float condition,
+                            const CInventoryItem::Upgrades_type* upgrades)
 {
     if (!out.empty()) out += ',';
     out += section;
     out += ":1";
-    if (condition < 0.99f)
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), ":%.3f", condition);
+    out += buf;
+    if (upgrades && !upgrades->empty())
     {
-        char buf[16];
-        std::snprintf(buf, sizeof(buf), ":%.3f", condition);
-        out += buf;
+        out += ':';
+        for (size_t ui = 0; ui < upgrades->size(); ++ui)
+        {
+            if (ui > 0) out += '|';
+            out += (*upgrades)[ui].c_str();
+        }
     }
 }
 
@@ -138,7 +143,8 @@ void serialize_inventory_to_string(CInventoryOwner* owner, xr_string& out, bool 
         if (!item) continue;
         pcstr sec = item->object().cNameSect().c_str();
         if (filter && !is_synced_inventory_item(sec)) continue;
-        append_inventory_entry(out, sec, item->GetCondition());
+        const CInventoryItem::Upgrades_type* upgs = &item->upgardes();
+        append_inventory_entry(out, sec, item->GetCondition(), upgs->empty() ? nullptr : upgs);
     }
 }
 

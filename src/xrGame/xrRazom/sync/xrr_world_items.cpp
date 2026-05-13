@@ -247,6 +247,17 @@ static void write_item_fields(XrrWriter& w, CSE_Abstract* se, u32 source_npc_id)
     w.w_u16(ammo);
     w.w_u8(addon);
     w.w_u32(source_npc_id);
+    if (CSE_ALifeInventoryItem* inv_se = smart_cast<CSE_ALifeInventoryItem*>(se))
+    {
+        u8 upg_count = inv_se->m_upgrades.size() < 255 ? static_cast<u8>(inv_se->m_upgrades.size()) : u8(255);
+        w.w_u8(upg_count);
+        for (u8 ui = 0; ui < upg_count; ++ui)
+            w.w_str(inv_se->m_upgrades[ui].c_str());
+    }
+    else
+    {
+        w.w_u8(0);
+    }
 }
 
 static void broadcast_world_item_spawn(CSE_Abstract* se, u32 source_npc_id)
@@ -433,7 +444,7 @@ extern CSE_Abstract* CALifeSimulator__spawn_item2(
 static void spawn_ground_item(u32 host_item_id, const char* section,
                               float x, float y, float z, u32 lvid, u16 gvid,
                               float condition, u16 ammo_elapsed, u8 addon_state,
-                              u32 source_npc_id)
+                              u32 source_npc_id, const xr_vector<xr_string>& upgrades)
 {
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return;
@@ -443,7 +454,11 @@ static void spawn_ground_item(u32 host_item_id, const char* section,
     if (!se) return;
 
     if (CSE_ALifeInventoryItem* inv = smart_cast<CSE_ALifeInventoryItem*>(se))
+    {
         inv->m_fCondition = condition;
+        for (const auto& upg : upgrades)
+            inv->add_upgrade(upg.c_str());
+    }
 
     if (CSE_ALifeItemWeapon* wpn = smart_cast<CSE_ALifeItemWeapon*>(se))
     {
@@ -512,6 +527,16 @@ void xrr_handle_world_item_spawn(XrrReader& rd)
     u16   ammo_elapsed = rd.r_u16();
     u8    addon_state  = rd.r_u8();
     u32   source_npc   = rd.r_u32();
+    xr_vector<xr_string> upgrades;
+    if (rd.good())
+    {
+        u8 upg_count = rd.r_u8();
+        for (u8 ui = 0; ui < upg_count && rd.good(); ++ui)
+        {
+            XrrStrView sv = rd.r_str();
+            upgrades.emplace_back(sv.ptr, sv.len);
+        }
+    }
 
     char sec_buf[128];
     size_t sec_len = std::min(static_cast<size_t>(section.len), size_t(127));
@@ -522,7 +547,7 @@ void xrr_handle_world_item_spawn(XrrReader& rd)
         return;
 
     spawn_ground_item(host_item_id, sec_buf, x, y, z, lvid, gvid,
-                      condition, ammo_elapsed, addon_state, source_npc);
+                      condition, ammo_elapsed, addon_state, source_npc, upgrades);
 }
 
 void xrr_handle_world_item_remove(XrrReader& rd)
@@ -554,9 +579,19 @@ void xrr_handle_join_world_items(XrrReader& rd)
         u16   ammo_elapsed = rd.r_u16();
         u8    addon_state  = rd.r_u8();
         u32   source_npc   = rd.r_u32();
+        xr_vector<xr_string> upgrades;
+        if (rd.good())
+        {
+            u8 upg_count = rd.r_u8();
+            for (u8 ui = 0; ui < upg_count && rd.good(); ++ui)
+            {
+                XrrStrView sv = rd.r_str();
+                upgrades.emplace_back(sv.ptr, sv.len);
+            }
+        }
 
         char sec_buf[128];
-        size_t sec_len = std::min(static_cast<size_t>(section.len), size_t(127));
+        size_t sec_len = section.len < 127 ? section.len : size_t(127);
         std::memcpy(sec_buf, section.ptr, sec_len);
         sec_buf[sec_len] = '\0';
 
@@ -564,7 +599,7 @@ void xrr_handle_join_world_items(XrrReader& rd)
             continue;
 
         spawn_ground_item(host_item_id, sec_buf, x, y, z, lvid, gvid,
-                          condition, ammo_elapsed, addon_state, source_npc);
+                          condition, ammo_elapsed, addon_state, source_npc, upgrades);
     }
 
     Msg("[xrRazom] JoinWorldItems: received %u items", count);

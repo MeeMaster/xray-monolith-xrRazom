@@ -812,6 +812,11 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
         w.w_u8(addon_state);
         w.w_u8(slot);
         w.w_u8(place);
+        const CInventoryItem::Upgrades_type& upgs = pi->upgardes();
+        u8 upg_count = upgs.size() < 255 ? static_cast<u8>(upgs.size()) : u8(255);
+        w.w_u8(upg_count);
+        for (u8 ui = 0; ui < upg_count; ++ui)
+            w.w_str(upgs[ui].c_str());
         ++item_count;
     }
 

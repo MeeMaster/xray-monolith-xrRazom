@@ -22,6 +22,7 @@ struct PeerInventoryItem
     u8        addon_state;    // scope/silencer/GL bitfield
     u8        slot;           // inventory slot (0xFF = ruck/unslotted)
     u8        place;          // eItemPlace: 0=undefined, 1=slot, 2=belt, 3=ruck
+    xr_vector<xr_string> upgrades; // installed upgrade section names
 };
 
 struct PeerPlayerData

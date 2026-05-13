@@ -19,6 +19,7 @@
 #include "ai_object_location.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
+#include "inventory_upgrade_manager.h"
 
 // ── Suppression map ─────────────────────────────────────────────────────────
 // Items currently in a container transfer. Prevents the engine's OnItemDrop /
@@ -153,6 +154,10 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     CEatableItem* eat     = itm->cast_eatable_item();
     const u8 remaining_uses = eat ? eat->GetRemainingUses() : u8(0);
 
+    // Collect upgrades (only meaningful for PUT — TAKE side just needs section+condition).
+    const CInventoryItem::Upgrades_type& upgs = itm->upgardes();
+    const u8 upg_count = upgs.size() < 255 ? static_cast<u8>(upgs.size()) : u8(255);
+
     // Serialise CONTAINER_DELTA.
     XrrWriter w;
     w.w_u8(action);
@@ -162,6 +167,9 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     w.w_f32(condition);
     w.w_u16(ammo_count);
     w.w_u8(remaining_uses);
+    w.w_u8(upg_count);
+    for (u8 ui = 0; ui < upg_count; ++ui)
+        w.w_str(upgs[ui].c_str());
 
     if (mgr->is_host())
         mgr->send_rpc_all(XrrMsgType::CONTAINER_DELTA, w.buf);
@@ -276,16 +284,18 @@ void xrr_force_destroy_object(u16 id)
 
 struct PendingItemProps
 {
-    u16   item_id;
-    float condition;
-    u16   ammo_count;
-    u8    remaining_uses;
-    u32   deadline;
+    u16              item_id;
+    float            condition;
+    u16              ammo_count;
+    u8               remaining_uses;
+    u32              deadline;
+    xr_vector<xr_string> upgrades;
 };
 
 static xr_vector<PendingItemProps> s_pending_props;
 
-void xrr_defer_item_props(u16 item_id, float condition, u16 ammo_count, u8 remaining_uses)
+void xrr_defer_item_props(u16 item_id, float condition, u16 ammo_count, u8 remaining_uses,
+                          const xr_vector<xr_string>& upgrades)
 {
     PendingItemProps p;
     p.item_id        = item_id;
@@ -293,7 +303,8 @@ void xrr_defer_item_props(u16 item_id, float condition, u16 ammo_count, u8 remai
     p.ammo_count     = ammo_count;
     p.remaining_uses = remaining_uses;
     p.deadline       = Device.dwTimeGlobal + 2000;
-    s_pending_props.push_back(p);
+    p.upgrades       = upgrades;
+    s_pending_props.push_back(std::move(p));
 }
 
 void xrr_tick_pending_item_props()
@@ -324,6 +335,16 @@ void xrr_tick_pending_item_props()
         {
             CEatableItem* eat = itm ? itm->cast_eatable_item() : nullptr;
             if (eat) eat->SetRemainingUses(p.remaining_uses);
+        }
+        if (!p.upgrades.empty() && itm && ai().get_alife())
+        {
+            auto& umgr = ai().alife().inventory_upgrade_manager();
+            for (const auto& upg_str : p.upgrades)
+            {
+                shared_str upg(upg_str.c_str());
+                if (!itm->has_upgrade(upg))
+                    umgr.upgrade_install(*itm, upg, true);
+            }
         }
 
         s_pending_props.erase(s_pending_props.begin() + i);
@@ -743,7 +764,8 @@ void xrr_reconcile_box(u16 host_id, u16 item_count, XrrReader& rd)
 
 void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
                                const char* section, u16 sec_len,
-                               float condition, u16 ammo_count, u8 remaining_uses)
+                               float condition, u16 ammo_count, u8 remaining_uses,
+                               const xr_vector<xr_string>& upgrades)
 {
     CObject* cont_obj = Level().Objects.net_Find(local_cont_id);
     if (!cont_obj)
@@ -818,6 +840,6 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
             ? CALifeSimulator__spawn_item2(alife, sec_str.c_str(), pos, lvid, gvid, local_cont_id)
             : nullptr;
         if (se)
-            xrr_defer_item_props(se->ID, condition, ammo_count, remaining_uses);
+            xrr_defer_item_props(se->ID, condition, ammo_count, remaining_uses, upgrades);
     }
 }

@@ -211,7 +211,7 @@ void XrrPeerDb::clear()
 // ── Persistence (Phase 2) ────────────────────────────────────────────────────
 
 static const u32 XRR_PEERS_MAGIC   = 0x52525058;
-static const u32 XRR_PEERS_VERSION = 1;
+static const u32 XRR_PEERS_VERSION = 2;
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
 bool XrrPeerDb::has_any_character() const
@@ -286,6 +286,9 @@ void XrrPeerDb::save(pcstr save_name) const
             w->w_u8(item.addon_state);
             w->w_u8(item.slot);
             w->w_u8(item.place);
+            w->w_u8(item.upgrades.size() < 255 ? static_cast<u8>(item.upgrades.size()) : u8(255));
+            for (const auto& upg : item.upgrades)
+                w->w_stringZ(upg.c_str());
         }
     }
 
@@ -388,6 +391,13 @@ void XrrPeerDb::load(pcstr save_name)
             item.addon_state  = r->r_u8();
             item.slot         = r->r_u8();
             item.place        = r->r_u8();
+            u8 upg_count = r->r_u8();
+            for (u8 ui = 0; ui < upg_count; ++ui)
+            {
+                xr_string upg;
+                r->r_stringZ(upg);
+                item.upgrades.push_back(std::move(upg));
+            }
             pd.inventory.push_back(std::move(item));
         }
 

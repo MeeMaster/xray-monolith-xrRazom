@@ -613,7 +613,11 @@ void XrrNetManager::try_restore_pending_inventory()
         if (!tmp) continue;
 
         if (CSE_ALifeInventoryItem* ii = tmp->cast_inventory_item())
+        {
             ii->m_fCondition = item.condition;
+            for (const auto& upg : item.upgrades)
+                ii->add_upgrade(upg.c_str());
+        }
 
         if (CSE_ALifeItemAmmo* ammo_se = tmp->cast_item_ammo())
             ammo_se->a_elapsed = item.count;

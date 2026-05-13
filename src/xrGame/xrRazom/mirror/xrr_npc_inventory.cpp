@@ -105,9 +105,24 @@ static void apply_inventory_from_string(CObject* obj, u16 client_id, const xr_st
         {
             ++p;
             const char* cond_start = p;
-            while (*p && *p != ',') ++p;
+            while (*p && *p != ',' && *p != ':') ++p;
             if (p > cond_start)
                 cond = static_cast<float>(atof(cond_start));
+        }
+
+        // upgrades (optional 4th field: "upg1|upg2|...")
+        xr_vector<xr_string> upgrades;
+        if (*p == ':')
+        {
+            ++p;
+            while (*p && *p != ',')
+            {
+                const char* upg_start = p;
+                while (*p && *p != '|' && *p != ',') ++p;
+                if (p > upg_start)
+                    upgrades.emplace_back(upg_start, static_cast<size_t>(p - upg_start));
+                if (*p == '|') ++p;
+            }
         }
 
         // advance past comma
@@ -118,7 +133,9 @@ static void apply_inventory_from_string(CObject* obj, u16 client_id, const xr_st
         CSE_Abstract* se = CALifeSimulator__spawn_item2(
             alife, section.c_str(), pos, lvid, gvid, client_id);
         if (se)
-            xrr_defer_item_props(se->ID, cond, 0, 0);
+        {
+            xrr_defer_item_props(se->ID, cond, 0, 0, upgrades);
+        }
     }
 }
 

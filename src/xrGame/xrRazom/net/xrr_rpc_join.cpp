@@ -180,6 +180,12 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 it.addon_state  = rd.r_u8();
                 it.slot         = rd.r_u8();
                 it.place        = rd.r_u8();
+                u8 upg_count = rd.good() ? rd.r_u8() : 0;
+                for (u8 ui = 0; ui < upg_count && rd.good(); ++ui)
+                {
+                    XrrStrView sv = rd.r_str();
+                    it.upgrades.emplace_back(sv.ptr, sv.len);
+                }
                 inv.push_back(std::move(it));
             }
             xr_string armor_sec, weapon_sec, helmet_sec;

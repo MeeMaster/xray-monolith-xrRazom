@@ -43,6 +43,10 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
             w.w_u8(item.addon_state);
             w.w_u8(item.slot);
             w.w_u8(item.place);
+            u8 upg_count = item.upgrades.size() < 255 ? static_cast<u8>(item.upgrades.size()) : u8(255);
+            w.w_u8(upg_count);
+            for (u8 ui = 0; ui < upg_count; ++ui)
+                w.w_str(item.upgrades[ui].c_str());
         }
         inv_count = static_cast<u32>(pd->inventory.size());
 
