@@ -224,13 +224,21 @@ bool XrrPeerDb::has_any_character() const
 void XrrPeerDb::save(pcstr save_name) const
 {
     if (!save_name || !save_name[0]) return;
-    if (!has_any_character()) return;
 
     string_path sidecar;
     strconcat(sizeof(sidecar), sidecar, save_name, XRR_PEERS_EXT);
 
     string_path full_path;
     FS.update_path(full_path, "$game_saves$", sidecar);
+
+    if (!has_any_character())
+    {
+        // No peers with characters — remove stale sidecar so a future
+        // start_host() won't resurrect peer data from a previous session.
+        if (FS.exist(full_path))
+            FS.file_delete(full_path);
+        return;
+    }
 
     IWriter* w = FS.w_open(full_path);
     if (!w)
