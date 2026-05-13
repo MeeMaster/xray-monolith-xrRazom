@@ -349,6 +349,45 @@ function apply()
         end
     end
 
+    -- Psy phantoms on peer: mirror monsters with can_spawn_phantom=true
+    -- spawn local hallucination entities near the peer actor. Mirror NPCs
+    -- skip shedule_Update (CCustomMonster early-return for mirrors), so
+    -- monster_on_update never fires. Use a periodic spatial query instead.
+    local _phantom_sec_cache = {}
+    local function _phantom_section(npc)
+        local id = npc:id()
+        local v = _phantom_sec_cache[id]
+        if v ~= nil then return v end
+        local sec = npc:section()
+        if ini_sys:r_bool_ex(sec, "can_spawn_phantom", false) then
+            v = ini_sys:r_string_ex(sec, "spawn_phantom") or false
+        else
+            v = false
+        end
+        _phantom_sec_cache[id] = v
+        return v
+    end
+
+    CreateTimeEvent("xrr", "xrr_peer_phantoms", 5, function()
+        if not db.actor then return false end
+        level.iterate_nearest(db.actor:position(), 30, function(obj)
+            if not obj:alive() then return false end
+            if GameManager:MirrorHostId(obj:id()) == 0 then return false end
+            local sec = _phantom_section(obj)
+            if sec and phantom_manager.dynamic_phantom_count(sec) <= 2 then
+                local dir = vector_rotate_y(db.actor:direction(),
+                    math.random() * 90 - 45)
+                local r = 15 + math.random() * 15
+                local pos = vector():set(obj:position())
+                pos:add(dir:mul(r))
+                phantom_manager.spawn_dynamic_phantom(sec, pos)
+                return true
+            end
+            return false
+        end)
+        return false
+    end)
+
     -- Tent-deploy forwarding. Vanilla item_tent.start_timer schedules
     -- itm_tent_func via level.add_call, which captures the function ref AT
     -- USE TIME (not at script load), so replacing item_tent.itm_tent_func now
