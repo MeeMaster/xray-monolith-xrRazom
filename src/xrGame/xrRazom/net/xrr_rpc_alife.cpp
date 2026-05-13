@@ -152,6 +152,13 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
             // ::in_Die() ragdoll trigger, and the stalker/monster Die overrides.
             ea->Die(ea);
         }
+        else if (CEntity* ent = smart_cast<CEntity*>(obj))
+        {
+            // Crow path: CAI_Crow inherits CEntity, not CEntityAlive.
+            // CEntity::Die + CAI_Crow::Die handle ragdoll via CreateSkeleton.
+            if (ent->g_Alive())
+                ent->Die(ent);
+        }
         return true;
     }
     case XrrMsgType::ALIFE_NPC_WEAPON_CHANGE:

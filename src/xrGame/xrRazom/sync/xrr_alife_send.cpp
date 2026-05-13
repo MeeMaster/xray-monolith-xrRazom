@@ -20,6 +20,7 @@
 #include "ai/monsters/basemonster/base_monster.h"
 #include "ai/monsters/control_animation_base.h"
 #include "ai/monsters/bloodsucker/bloodsucker.h"
+#include "ai/crow/ai_crow.h"
 #include "../ai/xrr_ai_flags.h"
 #include <algorithm>
 #include <cstring>
@@ -129,6 +130,24 @@ void xrr_on_object_net_spawn(CGameObject* obj)
 
     if (smart_cast<CActor*>(obj)) return;
 
+    // Crows: CEntity, not CCustomMonster — broadcast as entity, not world item.
+    if (smart_cast<CAI_Crow*>(obj))
+    {
+        const Fvector& pos = obj->Position();
+        u32 lvid = 0;
+        u16 gvid = 0;
+        if (CActor* a = smart_cast<CActor*>(Level().CurrentEntity()))
+        {
+            lvid = a->ai_location().level_vertex_id();
+            gvid = a->ai_location().game_vertex_id();
+        }
+        mgr->rpc_alife_entity_online(obj->ID(), obj->cNameSect().c_str(),
+                                     pos.x, pos.y, pos.z,
+                                     gvid, lvid, /*alive=*/1,
+                                     "", 0, "", "", 0, 0, 0, 0, 0);
+        return;
+    }
+
     // Ground items: broadcast WORLD_ITEM_SPAWN for independent items coming online.
     if (!smart_cast<CCustomMonster*>(obj))
     {
@@ -230,4 +249,35 @@ void xrr_on_entity_die(CGameObject* victim)
     if (mgr->is_player_dummy_local(victim->ID())) return;
 
     mgr->rpc_npc_died(victim->ID());
+}
+
+// ── Engine bridge: crow died ─────────────────────────────────────────────────
+// CAI_Crow inherits CEntity (not CEntityAlive), so xrr_on_entity_die never
+// fires for crows. This dedicated bridge handles both sides:
+//   Host: broadcast NPC_DIED so peers ragdoll the mirror crow.
+//   Peer: send PEER_NPC_KILLED if this is a mirror crow we received from host.
+
+void xrr_on_crow_die(CGameObject* crow)
+{
+    if (!crow) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+
+    if (mgr->is_host())
+    {
+        mgr->rpc_npc_died(crow->ID());
+    }
+    else
+    {
+        if (!mgr->mirrors().is_mirror(crow->ID())) return;
+
+        u32 hid = mgr->mirrors().host_id(crow->ID());
+        if (hid == 0) return;
+
+        // Move to dead table first so the NPC_DIED that bounces back
+        // from host doesn't re-fire Die() or echo PEER_NPC_KILLED.
+        mgr->mirrors().move_to_dead(hid);
+        mgr->rpc_peer_npc_killed(hid);
+    }
 }

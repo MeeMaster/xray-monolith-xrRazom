@@ -20,6 +20,7 @@
 #include "ai/monsters/basemonster/base_monster.h"
 #include "ai/monsters/control_animation_base.h"
 #include "ai/monsters/bloodsucker/bloodsucker.h"
+#include "ai/crow/ai_crow.h"
 #include "xrServer.h"
 #include "xrServer_Objects_Abstract.h"
 #include "xrServer_Objects_ALife_Monsters.h"
@@ -240,6 +241,24 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
         CObject* o = list.o_get_by_iterator(i);
         if (!o) continue;
         if (smart_cast<CActor*>(o)) continue;
+
+        if (CAI_Crow* crow = smart_cast<CAI_Crow*>(o))
+        {
+            const Fvector& pos = crow->Position();
+            const u8 alive = crow->g_Alive() ? 1 : 0;
+            u32 lvid = 0;
+            u16 gvid = 0;
+            if (CActor* a = smart_cast<CActor*>(Level().CurrentEntity()))
+            {
+                lvid = a->ai_location().level_vertex_id();
+                gvid = a->ai_location().game_vertex_id();
+            }
+            m_online_bulk.add_entity(o->ID(), o->cNameSect().c_str(),
+                                     pos.x, pos.y, pos.z, gvid, lvid, alive,
+                                     "", 0, "", "", 0, 0, 0, 0, 0);
+            ++bulk_count;
+            continue;
+        }
 
         CCustomMonster* mon = smart_cast<CCustomMonster*>(o);
         if (!mon) continue;

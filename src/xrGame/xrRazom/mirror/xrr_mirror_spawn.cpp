@@ -20,6 +20,7 @@
 #include "ai/monsters/control_animation_base.h"
 #include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "ai/monsters/pseudodog/psy_dog.h"
+#include "ai/crow/ai_crow.h"
 #include "Missile.h"
 #include "Explosive.h"
 #include "entity_alive.h"
@@ -143,6 +144,28 @@ void MirrorRegistry::drain_pending_mirror_setups()
                     return true;
                 }
                 return false;  // keep waiting
+            }
+
+            // Crows: no inventory, weapons, AI state, or invulnerability.
+            // Only handle corpse-on-join, then skip all NPC setup.
+            if (smart_cast<CAI_Crow*>(obj))
+            {
+                if (entry.alive == 0)
+                {
+                    if (CEntity* ent = smart_cast<CEntity*>(obj))
+                    {
+                        if (ent->g_Alive())
+                        {
+                            const u32 hid = host_id(entry.client_id);
+                            if (hid != 0) move_to_dead(hid);
+                            ent->Die(ent);
+                            Msg("[xrRazom][Client] MirrorSetup crow corpse: client=%u host=%u",
+                                entry.client_id, hid);
+                        }
+                    }
+                }
+                Msg("[xrRazom][Client] MirrorSetup crow done: client=%u", entry.client_id);
+                return true;
             }
 
             // Discard any weapon spawned by an earlier ensure_weapon call (e.g. from

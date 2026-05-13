@@ -15,6 +15,7 @@
 #include "../../../Include/xrRender/Kinematics.h"
 #include "../../../Include/xrRender/KinematicsAnimated.h"
 #include "../../actor.h"
+#include "../../xrRazom/core/xrr_engine_bridge.h"
 #include "script_callback_ex.h"
 #include "game_object_space.h"
 #include "script_game_object.h"
@@ -316,6 +317,7 @@ void CAI_Crow::state_DeathFall()
 void CAI_Crow::Die(CObject* who)
 {
 	inherited::Die(who);
+	xrr_on_crow_die(this);
 	processing_activate(); // enable UpdateCL for dead crows - especially for physics support
 	// and do it especially before Creating physics shell or it definitely throws processing enable/disable calls: underflow  
 	CreateSkeleton();

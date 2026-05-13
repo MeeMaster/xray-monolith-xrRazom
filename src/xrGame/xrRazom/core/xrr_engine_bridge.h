@@ -130,6 +130,11 @@ void xrr_on_object_net_spawn(CGameObject* obj);
 // own flow). No-op on non-host or outside an active session.
 void xrr_on_entity_die(CGameObject* victim);
 
+// Called from CAI_Crow::Die for dying crows (CEntity, not CEntityAlive).
+// On host: broadcasts NPC_DIED so peers ragdoll the mirror crow.
+// On peer: sends PEER_NPC_KILLED to host if this is a mirror crow.
+void xrr_on_crow_die(CGameObject* crow);
+
 // Called from CSoundPlayer::play() after the sound name is resolved and the
 // 3D bone position is computed. Broadcasts the NPC sound to all peers so
 // mirror entities produce audible voice lines and monster sounds.
