@@ -445,16 +445,6 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
                     fire_duration = pSettings->r_u32(sect, "flame_fire_time_delay") +
                                     pSettings->r_u32(sect, "flame_fire_time_play");
 
-                Msg("[xrRazom][polter-flame-recv] host=%u mirror=%u sec=%s prep=%s fire=%s dur=%u pos=(%.1f,%.1f,%.1f)",
-                    source_host_id, mirror_id, sect,
-                    prep_particle ? prep_particle : "null",
-                    fire_particle ? fire_particle : "null",
-                    fire_duration, flame_pos.x, flame_pos.y, flame_pos.z);
-            }
-            else
-            {
-                Msg("[xrRazom][polter-flame-recv] host=%u mirror=%u — source not found, no particles",
-                    source_host_id, mirror_id);
             }
         }
 
@@ -467,18 +457,52 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         if (prep_particle)
         {
             CParticlesObject* ps = CParticlesObject::Create(prep_particle, TRUE);
-            ps->UpdateParent(xf, zero_vel);
+            ps->SetXFORM(xf);
             ps->Play(false);
         }
         if (fire_particle)
         {
             CParticlesObject* ps = CParticlesObject::Create(fire_particle, FALSE);
-            ps->UpdateParent(xf, zero_vel);
+            ps->SetXFORM(xf);
             ps->Play(false);
             TimedParticle tp;
             tp.ps = ps;
             tp.destroy_time = Device.dwTimeGlobal + fire_duration;
             s_timed_particles.push_back(tp);
+        }
+        break;
+    }
+
+    case ME_POLTER_DEATH:
+    {
+        LPCSTR death_particle = nullptr;
+        Fvector pos = { param1, dir_x, dir_y };
+        XrrNetManager* mgr = XrrNetManager::get();
+        if (mgr)
+        {
+            u16 mirror_id = mgr->mirrors().client_id(source_host_id);
+            CObject* src = (mirror_id != u16(-1)) ? Level().Objects.net_Find(mirror_id) : nullptr;
+            if (src)
+            {
+                LPCSTR sect = src->cNameSect().c_str();
+                if (pSettings->line_exist(sect, "Particles_Death"))
+                    death_particle = pSettings->r_string(sect, "Particles_Death");
+                pos = src->Position();
+                pos.y += 1.f;
+            }
+        }
+
+        if (death_particle)
+        {
+            Fmatrix xf;
+            xf.identity();
+            xf.k.set(0.f, 1.f, 0.f);
+            Fvector::generate_orthonormal_basis_normalized(xf.k, xf.j, xf.i);
+            xf.translate_over(pos);
+
+            CParticlesObject* ps = CParticlesObject::Create(death_particle, TRUE);
+            ps->SetXFORM(xf);
+            ps->Play(false);
         }
         break;
     }
@@ -517,7 +541,7 @@ void xrr_tick_gravi_waves()
             Fvector::generate_orthonormal_basis_normalized(xf.k, xf.j, xf.i);
             xf.translate_over(p);
             CParticlesObject* ps = CParticlesObject::Create(*ws.particle, TRUE);
-            ps->UpdateParent(xf, zero_vel);
+            ps->SetXFORM(xf);
             ps->Play(false);
             ws.next_particle_dist += ws.step;
         }

@@ -36,6 +36,8 @@ class CPoltergeist : public CBaseMonster,
 
 	TTime m_last_detection_time;
 	Fvector m_last_actor_pos;
+	Fvector m_last_proxy_pos;
+	u16     m_last_threat_id;
 	char const* m_detection_pp_effector_name;
 	u32 m_detection_pp_type_index;
 	float m_detection_near_range_factor;

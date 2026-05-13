@@ -15,6 +15,7 @@ enum MonsterEffectType : u8
     ME_GRAVI_PREPARE_END = 0x09,
     ME_STOMP_HIT         = 0x0A,  // pseudogigant stomp: camera shake + PPE on peer
     ME_POLTER_FLAME      = 0x0B,  // poltergeist flame: create flame particles at position
+    ME_POLTER_DEATH      = 0x0C,  // poltergeist death: play death particles at position
 };
 
 // Host → specific peer: send a monster ability effect to the peer owning the

@@ -92,13 +92,22 @@ static void lua_send_load_level(XrrNetManager* m, double netid, pcstr level,
     if (pd && !pd->last_level.empty() && xr_strcmp(pd->last_level.c_str(), level) == 0
         && pd->last_pos.square_magnitude() > 0.01f)
     {
-        x = pd->last_pos.x;
-        y = pd->last_pos.y;
-        z = pd->last_pos.z;
-        lvid = ai().level_graph().vertex_id(pd->last_pos);
-        gvid = ai().cross_table().vertex(lvid).game_vertex_id();
-        Msg("[xrRazom] lua_send_load_level: overriding pos from PeerDb: (%.1f,%.1f,%.1f) lvid=%u gvid=%u",
-            x, y, z, lvid, gvid);
+        u32 saved_lvid = ai().level_graph().vertex_id(pd->last_pos);
+        if (ai().level_graph().valid_vertex_id(saved_lvid))
+        {
+            x = pd->last_pos.x;
+            y = pd->last_pos.y;
+            z = pd->last_pos.z;
+            lvid = saved_lvid;
+            gvid = ai().cross_table().vertex(lvid).game_vertex_id();
+            Msg("[xrRazom] lua_send_load_level: overriding pos from PeerDb: (%.1f,%.1f,%.1f) lvid=%u gvid=%u",
+                x, y, z, lvid, gvid);
+        }
+        else
+        {
+            Msg("[xrRazom] lua_send_load_level: saved pos (%.1f,%.1f,%.1f) has no valid vertex — using actor pos",
+                pd->last_pos.x, pd->last_pos.y, pd->last_pos.z);
+        }
     }
 
     m->send_load_level(id, level, lvid, gvid, x, y, z, faction, pd);

@@ -155,6 +155,8 @@ void CPoltergeist::Load(LPCSTR section)
 	m_current_detection_level = 0;
 	m_last_detection_time = 0;
 	m_detection_pp_type_index = 0;
+	m_last_threat_id = u16(-1);
+	m_last_proxy_pos.set(0, 0, 0);
 
 	PostLoad(section);
 }
@@ -168,9 +170,9 @@ float CPoltergeist::get_post_process_factor() const
 
 bool CPoltergeist::check_work_condition() const
 {
-	return g_Alive() &&
-		Actor() &&
-		Actor()->g_Alive();
+	if (!g_Alive()) return false;
+	if (Actor() && Actor()->g_Alive()) return true;
+	return xrr_find_nearest_proxy(Position(), m_detection_far_range) != nullptr;
 }
 
 void CPoltergeist::remove_pp_effector()
@@ -193,28 +195,68 @@ void CPoltergeist::update_detection()
 	//-------------------------------------------------------------------
 	// calculate detection level and turn on/off post processing effect
 	//-------------------------------------------------------------------
-	Fvector const actor_pos = Actor()->Position();
-	float const dist2actor = actor_pos.distance_to(Position());
-
 	float const time_passed_sec = float(Device.dwTimeGlobal - m_last_detection_time) / 1000.f;
 	m_last_detection_time = Device.dwTimeGlobal;
 
-	if (!get_actor_ignore() &&
-		time_passed_sec > 0.f &&
-		time_passed_sec < 2.f &&
-		dist2actor < get_detection_far_range())
+	if (!get_actor_ignore() && time_passed_sec > 0.f && time_passed_sec < 2.f)
 	{
-		float const relative_range = dist2actor / get_detection_far_range();
-		float const range_factor = relative_range * get_detection_far_range_factor() +
-			(1.f - relative_range) * get_detection_near_range_factor();
+		float const far_range  = get_detection_far_range();
+		float const near_fac   = get_detection_near_range_factor();
+		float const far_fac    = get_detection_far_range_factor();
+		float const speed_fac  = get_detection_speed_factor();
+		Fvector const self_pos = Position();
 
-		float const speed_factor = get_detection_speed_factor();
-		float const raw_speed = m_last_actor_pos.distance_to(actor_pos) / time_passed_sec;
+		// Actor contribution
+		if (Actor() && Actor()->g_Alive())
+		{
+			Fvector const actor_pos = Actor()->Position();
+			float const dist = actor_pos.distance_to(self_pos);
+			if (dist < far_range)
+			{
+				float const rel   = dist / far_range;
+				float const rfac  = rel * far_fac + (1.f - rel) * near_fac;
+				float const raw_s = m_last_actor_pos.distance_to(actor_pos) / time_passed_sec;
+				float const spd   = powf(1.f + raw_s, speed_fac) - 1.f;
+				float const psy   = Actor()->conditions().GetHitImmunity(ALife::eHitTypeTelepatic);
+				m_current_detection_level += time_passed_sec * 0.03f * psy * rfac * spd;
+			}
+			m_last_actor_pos = actor_pos;
+		}
 
-		float const speed = powf(1.f + raw_speed, speed_factor) - 1.f;
+		// Peer proxy contribution (closest proxy only)
+		CEntityAlive* proxy = xrr_find_nearest_proxy(self_pos, far_range);
+		if (proxy)
+		{
+			u16 pid = proxy->ID();
+			Fvector const proxy_pos = proxy->Position();
+			float const dist = proxy_pos.distance_to(self_pos);
+			if (dist < far_range)
+			{
+				float const rel   = dist / far_range;
+				float const rfac  = rel * far_fac + (1.f - rel) * near_fac;
 
-		float const actor_psy_immunity = Actor()->conditions().GetHitImmunity(ALife::eHitTypeTelepatic);
-		m_current_detection_level += time_passed_sec * 0.03f * actor_psy_immunity * range_factor * speed;
+				Fvector& last = m_last_proxy_pos;
+				if (m_last_threat_id != pid)
+				{
+					last = proxy_pos;
+					m_last_threat_id = pid;
+				}
+				float const raw_s = last.distance_to(proxy_pos) / time_passed_sec;
+				float const spd   = powf(1.f + raw_s, speed_fac) - 1.f;
+				m_current_detection_level += time_passed_sec * 0.03f * rfac * spd;
+				last = proxy_pos;
+			}
+		}
+		else
+		{
+			m_last_threat_id = u16(-1);
+		}
+	}
+	else if (time_passed_sec >= 2.f)
+	{
+		if (Actor() && Actor()->g_Alive())
+			m_last_actor_pos = Actor()->Position();
+		m_last_threat_id = u16(-1);
 	}
 
 	m_current_detection_level -= time_passed_sec * get_detection_loose_speed();
@@ -223,12 +265,10 @@ void CPoltergeist::update_detection()
 	if (m_current_detection_level > m_detection_max_level)
 		m_current_detection_level = m_detection_max_level;
 
-	if (time_passed_sec != 0.f)
-		m_last_actor_pos = actor_pos;
-
 	SetActorVisibility(ID(), get_post_process_factor());
 
-	if (m_current_detection_level > 0.01f && m_detection_pp_effector_name && m_detection_pp_effector_name[0])
+	if (Actor() && Actor()->g_Alive() &&
+		m_current_detection_level > 0.01f && m_detection_pp_effector_name && m_detection_pp_effector_name[0])
 	{
 		if (!m_detection_pp_type_index)
 		{
@@ -331,11 +371,17 @@ void CPoltergeist::UpdateCL()
 
 	ability()->update_frame();
 
-	if (Actor()->memory().visual().visible_now(this) &&
+	bool need_crow = false;
+	if (Actor() && Actor()->g_Alive() &&
+		Actor()->memory().visual().visible_now(this) &&
 		Actor()->Position().distance_to(Position()) < 85.f)
 	{
-		MakeMeCrow();
+		need_crow = true;
 	}
+	if (!need_crow && xrr_find_nearest_proxy(Position(), 85.f))
+		need_crow = true;
+	if (need_crow)
+		MakeMeCrow();
 
 	//	Visual()->getVisData().hom_frame = Device.dwFrame;
 }

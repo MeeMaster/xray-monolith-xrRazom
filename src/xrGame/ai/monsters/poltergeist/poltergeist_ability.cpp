@@ -5,6 +5,8 @@
 #include "../../../material_manager.h"
 #include "../../../level_debug.h"
 #include "inventory_item.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../../xrRazom/net/xrr_rpc_monster_ability.h"
 
 
 CPolterSpecialAbility::CPolterSpecialAbility(CPoltergeist* polter)
@@ -73,6 +75,13 @@ void CPolterSpecialAbility::on_die()
 	particles_position.y += m_object->target_height;
 
 	m_object->PlayParticles(m_particles_death, particles_position, Fvector().set(0.0f, 1.0f, 0.0f), TRUE, FALSE);
+
+	if (xrr_is_host())
+	{
+		xrr_broadcast_monster_ability_effect(
+			u32(m_object->ID()), ME_POLTER_DEATH, 0,
+			particles_position.x, particles_position.y, particles_position.z, 0.f);
+	}
 
 	CParticlesObject::Destroy(m_particles_object_electro);
 	CParticlesObject::Destroy(m_particles_object);
