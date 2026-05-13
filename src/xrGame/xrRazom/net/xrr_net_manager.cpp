@@ -13,6 +13,8 @@
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_artifact_sync.h"
+#include "../sync/xrr_telekinesis_sync.h"
+#include "../sync/xrr_physics_sync.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "xrr_rpc_monster_ability.h"
 #include "Level.h"
@@ -484,7 +486,10 @@ void XrrNetManager::update(lua_State* L)
 
     // Peer-side physics scan — detect objects the peer pushed so host can replicate.
     if (!m_is_host && m_game_loaded && m_client.is_connected())
+    {
         m_phys_broadcast.on_peer_tick(Device.dwTimeDelta, this);
+        xrr_tele_peer_frame_update(Device.fTimeDelta);
+    }
 
     // Player state sync — both host and peers send their own state.
     if (m_game_loaded && (m_is_host || m_client.is_connected()))
@@ -1050,6 +1055,45 @@ void XrrNetManager::end_session()
     // Clear session-scoped state so a subsequent StartHost/JoinHost begins fresh.
     // We deliberately keep: m_lan_id (persisted identity), m_nickname (user config),
     // m_blocked_info_portions (may be reloaded from user config anyway).
+
+    // Destroy mirror NPCs + player proxies while the level is still alive.
+    // Without this, level teardown discovers orphaned parent→child relationships
+    // and logs hundreds of "setDestroy / incorrect destroy sequence" warnings,
+    // making shutdown visibly slow.
+    if (!m_mirrors.client_ids().empty())
+    {
+        const CALifeSimulator* ca = ai().get_alife();
+        CALifeSimulator* a = ca ? const_cast<CALifeSimulator*>(ca) : nullptr;
+        u32 destroyed = 0;
+        for (u16 cid : m_mirrors.client_ids())
+        {
+            CSE_Abstract* se = ca ? ca->objects().object(cid, true) : nullptr;
+            if (!se) continue;
+            CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
+            if (ao && ao->m_bOnline && g_pGameLevel)
+            {
+                NET_Packet P;
+                P.w_begin(M_EVENT);
+                P.w_u32(Level().timeServer());
+                P.w_u16(GE_DESTROY);
+                P.w_u16(cid);
+                Level().Send(P, net_flags(TRUE, TRUE));
+            }
+            else if (a)
+            {
+                const xr_vector<u16> children_copy = se->children;
+                for (u16 child_id : children_copy)
+                {
+                    CSE_Abstract* child_se = ca->objects().object(child_id, true);
+                    if (child_se) a->release(child_se, true);
+                }
+                a->release(se, true);
+            }
+            ++destroyed;
+        }
+        if (destroyed)
+            Msg("[xrRazom] end_session: destroyed %u mirror/proxy entities", destroyed);
+    }
     m_mirrors.clear();
     xrr_clear_monster_ability_state();
     clear_pending_join();
@@ -1067,6 +1111,7 @@ void XrrNetManager::end_session()
     xrr_npc_lock_clear();
     xrr_trade_sync_clear();
     xrr_destroyed_clear();
+    xrr_physics_sync_reset();
     XrrPdaSync::on_session_end();
 
     // Player manager — clears peers, ready-peers, and ID translation table.

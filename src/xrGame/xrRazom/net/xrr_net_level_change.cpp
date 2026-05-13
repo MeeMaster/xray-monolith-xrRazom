@@ -8,6 +8,7 @@
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_artifact_sync.h"
 #include "../sync/xrr_world_items.h"
+#include "../sync/xrr_physics_sync.h"
 #include "ai_space.h"
 #include "game_graph.h"
 #include "Level.h"
@@ -31,6 +32,7 @@ void XrrNetManager::clear_level_sync_state()
     xrr_destroyed_clear();
     xrr_artifact_sync_clear();
     xrr_world_items_reset_maps();
+    xrr_physics_sync_reset();
 }
 
 // ── Host-initiated level transition ──────────────────────────────────────────

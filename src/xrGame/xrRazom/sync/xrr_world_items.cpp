@@ -177,20 +177,36 @@ void xrr_world_items_update()
 
 void xrr_world_items_clear()
 {
-    // Release all tracked world-item alife entities before clearing the map.
-    // A bare clear() orphans CGameObjects; during level teardown the engine
-    // queues them in destroy_queue which never drains → assertion crash.
-    // Same pattern as MirrorRegistry::clear() for mirror weapons/torches.
     const CALifeSimulator* alife_c = ai().get_alife();
-    if (alife_c)
+    if (alife_c && !s_host_to_local.empty())
     {
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(alife_c);
+        u32 destroyed = 0;
         for (const auto& kv : s_host_to_local)
         {
-            CSE_Abstract* se = alife_c->objects().object(kv.second, true);
-            if (se)
+            u16 cid = kv.second;
+            CSE_Abstract* se = alife_c->objects().object(cid, true);
+            if (!se) continue;
+
+            CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
+            if (ao && ao->m_bOnline && g_pGameLevel)
+            {
+                NET_Packet P;
+                P.w_begin(M_EVENT);
+                P.w_u32(Level().timeServer());
+                P.w_u16(GE_DESTROY);
+                P.w_u16(cid);
+                Level().Send(P, net_flags(TRUE, TRUE));
+                ++destroyed;
+            }
+            else
+            {
                 alife->release(se, true);
+                ++destroyed;
+            }
         }
+        if (destroyed)
+            Msg("[xrRazom] world_items_clear: released %u items", destroyed);
     }
 
     s_host_to_local.clear();

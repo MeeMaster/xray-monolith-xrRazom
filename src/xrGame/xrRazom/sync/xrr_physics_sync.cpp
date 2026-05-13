@@ -608,6 +608,18 @@ void xrr_handle_phys_state_bulk(XrrReader& rd)
         CPHSynchronize* sync = psh->PHGetSyncItem(0);
         if (!sync) continue;
 
+        // Telekinesis-grabbed: feed target to per-frame interpolation instead
+        // of touching the physics shell (which is disabled during grab).
+        if (xrr_tele_is_peer_grabbed(obj->ID()))
+        {
+            xrr_tele_peer_set_target(obj->ID(), host_st.position, host_st.quaternion);
+            ++applied;
+            continue;
+        }
+
+        if (xrr_tele_in_throw_grace(obj->ID()))
+            continue;
+
         SPHNetState local_st;
         sync->get_State(local_st);
 

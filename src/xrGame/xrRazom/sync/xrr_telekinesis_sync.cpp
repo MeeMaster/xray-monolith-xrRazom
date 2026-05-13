@@ -10,6 +10,7 @@
 #include "PhysicsShellHolder.h"
 #include "GameObject.h"
 #include "../../xrphysics/PhysicsShell.h"
+#include "../../xrServerEntities/PHSynchronize.h"
 #include "../../xrphysics/MathUtils.h"
 #include "ai/monsters/telekinesis.h"
 #include "ai/monsters/basemonster/base_monster.h"
@@ -23,6 +24,9 @@ static xr_hash_map<u16, TeleGrabEntry>  s_host_grabs;
 // ── Peer-side state ───────────────────────────────────────────────────────
 
 static xr_hash_map<u16, TelePeerEntry>  s_peer_grabs;
+static xr_hash_map<u16, u32>           s_tele_release_tick;
+
+static constexpr u32 TELE_THROW_GRACE_MS = 1500;
 
 // ── Object resolution (same pattern as xrr_physics_sync.cpp) ─────────────
 
@@ -170,6 +174,23 @@ bool xrr_tele_is_grabbed(u16 object_id)
     return s_host_grabs.count(object_id) > 0;
 }
 
+bool xrr_tele_is_peer_grabbed(u16 object_id)
+{
+    return s_peer_grabs.count(object_id) > 0;
+}
+
+bool xrr_tele_in_throw_grace(u16 object_id)
+{
+    auto it = s_tele_release_tick.find(object_id);
+    if (it == s_tele_release_tick.end()) return false;
+    if (Device.dwTimeGlobal - it->second > TELE_THROW_GRACE_MS)
+    {
+        s_tele_release_tick.erase(it);
+        return false;
+    }
+    return true;
+}
+
 void xrr_tele_mark_grabbed_interesting(XrrNetManager* mgr)
 {
     for (const auto& kv : s_host_grabs)
@@ -210,15 +231,26 @@ void xrr_handle_tele_grab(XrrReader& rd)
     CPhysicsShellHolder* psh = resolve_psh(object_id);
     if (!psh) return;
 
-    psh->PPhysicsShell()->set_ApplyByGravity(FALSE);
-    psh->PPhysicsShell()->Enable();
+    CPhysicsShell* shell = psh->PPhysicsShell();
+    shell->set_ApplyByGravity(FALSE);
+    shell->Enable();
+
+    // Zero all velocities so the shell sits still until our frame update moves it.
+    shell->set_LinearVel(Fvector().set(0.f, 0.f, 0.f));
+    shell->set_AngularVel(Fvector().set(0.f, 0.f, 0.f));
 
     XrrNetManager* mgr = XrrNetManager::get();
     u16 monster_mirror = u16(-1);
     if (mgr)
         monster_mirror = mgr->mirrors().client_id(u32(monster_hid));
 
-    TelePeerEntry entry = { monster_mirror, monster_type, false };
+    TelePeerEntry entry = {};
+    entry.monster_mirror_id = monster_mirror;
+    entry.monster_type      = monster_type;
+    entry.effects_active    = false;
+    entry.target_pos        = psh->Position();
+    entry.target_rot.set(0.f, 0.f, 0.f, 1.f);
+    entry.has_target        = false;
 
     if (monster_type == 0 && monster_mirror != u16(-1))
     {
@@ -262,10 +294,14 @@ void xrr_handle_tele_release(XrrReader& rd)
         s_peer_grabs.erase(it);
     }
 
+    if (fire_mode == 1)
+        s_tele_release_tick[object_id] = Device.dwTimeGlobal;
+
     CPhysicsShellHolder* psh = resolve_psh(object_id);
     if (!psh) return;
 
-    psh->PPhysicsShell()->set_ApplyByGravity(TRUE);
+    CPhysicsShell* shell = psh->PPhysicsShell();
+    shell->set_ApplyByGravity(TRUE);
 
     if (fire_mode == 1 && fire_time > 0.001f)
     {
@@ -273,7 +309,50 @@ void xrr_handle_tele_release(XrrReader& rd)
         transference.set(tx, ty, tz);
         transference.sub(psh->Position());
         TransferenceToThrowVel(transference, fire_time, psh->EffectiveGravity());
-        psh->PPhysicsShell()->set_LinearVel(transference);
+        shell->set_LinearVel(transference);
+    }
+}
+
+// ── Per-frame interpolation ───────────────────────────────────────────────
+
+static constexpr float TELE_LERP_SPEED = 12.f;
+
+void xrr_tele_peer_set_target(u16 local_id, const Fvector& pos, const Fquaternion& rot)
+{
+    auto it = s_peer_grabs.find(local_id);
+    if (it == s_peer_grabs.end()) return;
+    it->second.target_pos = pos;
+    it->second.target_rot = rot;
+    it->second.has_target = true;
+}
+
+void xrr_tele_peer_frame_update(float dt)
+{
+    if (s_peer_grabs.empty()) return;
+    if (dt < 0.0001f) return;
+
+    for (auto& kv : s_peer_grabs)
+    {
+        if (!kv.second.has_target) continue;
+
+        CPhysicsShellHolder* psh = resolve_psh(kv.first);
+        if (!psh) continue;
+
+        CPhysicsShell* shell = psh->PPhysicsShell();
+
+        // Wake up the body — ODE auto-disables resting bodies and they ignore
+        // velocity changes while sleeping.
+        shell->Enable();
+        shell->set_ApplyByGravity(FALSE);
+
+        // Steer toward target via velocity — physics moves the body naturally
+        // and respects collisions (no teleporting into geometry).
+        Fvector error;
+        error.sub(kv.second.target_pos, psh->Position());
+        Fvector vel;
+        vel.set(error).mul(TELE_LERP_SPEED);
+        shell->set_LinearVel(vel);
+        shell->set_AngularVel(Fvector().set(0.f, 0.f, 0.f));
     }
 }
 
@@ -283,6 +362,7 @@ void xrr_tele_reset()
 {
     xrr_tele_cleanup_peer_effects();
     s_host_grabs.clear();
+    s_tele_release_tick.clear();
 }
 
 void xrr_tele_cleanup_peer_effects()
@@ -296,6 +376,7 @@ void xrr_tele_cleanup_peer_effects()
             psh->PPhysicsShell()->set_ApplyByGravity(TRUE);
     }
     s_peer_grabs.clear();
+    s_tele_release_tick.clear();
 }
 
 // ── Join-time bulk ────────────────────────────────────────────────────────
