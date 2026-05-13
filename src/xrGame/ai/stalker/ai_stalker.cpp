@@ -1070,6 +1070,12 @@ void CAI_Stalker::UpdateCL()
 			// path: Stand is set immediately when the NPC's position is static.
 			// It never upgrades to Walk/Run (that's apply_stalker_flags's job),
 			// so it cannot introduce the turn-stumble the old 5-sample window had.
+			//
+			// Speed check is skipped for player proxies: their vtier is sent on
+			// every tick at 50 Hz and is authoritative. The first moving packet
+			// after an idle heartbeat (up to 500 ms old) would give near-zero
+			// computed speed and falsely downgrade to Stand for one frame, causing
+			// visible leg-drag at the start of locomotion.
 			if ((xrr_is_mirror_npc(ID()) || xrr_is_player_dummy(ID())) && g_Alive())
 			{
 				m_update_rotation_on_frame = true;
@@ -1081,13 +1087,12 @@ void CAI_Stalker::UpdateCL()
 					const net_update& prev = NET[NET.size() - 2];
 					const u32 dt_ms = (cur.dwTimeStamp > prev.dwTimeStamp)
 					                  ? cur.dwTimeStamp - prev.dwTimeStamp : 0u;
-					// Stale deque (>150ms since last update) or position clearly
-					// static between consecutive samples (speed < 0.2 m/s).
 					const bool stale = Level().timeServer() > cur.dwTimeStamp + 350u;
 					const float speed = (dt_ms > 0)
 					                    ? cur.p_pos.distance_to(prev.p_pos) * 1000.f / float(dt_ms)
 					                    : 0.f;
-					if (stale || speed < 0.2f)
+					const bool speed_stopped = speed < 0.2f && !xrr_is_player_dummy(ID());
+					if (stale || speed_stopped)
 						movement().set_movement_type(MonsterSpace::eMovementTypeStand);
 				}
 			}
