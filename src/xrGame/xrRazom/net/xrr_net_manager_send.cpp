@@ -806,25 +806,6 @@ void XrrNetManager::send_request_inventory_all()
     Msg("[xrRazom] Sent REQUEST_INVENTORY to %u peers", (u32)m_players.peers().size());
 }
 
-void XrrNetManager::send_inventory_restore(u64 peer_netid, const PeerPlayerData& pd)
-{
-    XrrWriter w;
-    w.w_u32(pd.money);
-    w.w_u16(static_cast<u16>(pd.inventory.size()));
-    for (const auto& item : pd.inventory)
-    {
-        w.w_str(item.section.c_str());
-        w.w_u16(item.count);
-        w.w_f32(item.condition);
-        w.w_u16(item.ammo_elapsed);
-        w.w_u8(item.addon_state);
-        w.w_u8(item.slot);
-    }
-    send_rpc_to(peer_netid, XrrMsgType::INVENTORY_RESTORE, w.buf);
-    Msg("[xrRazom] Sent INVENTORY_RESTORE to peer %llu: %u items, %u money",
-        peer_netid, (u32)pd.inventory.size(), pd.money);
-}
-
 // ── Peer-delegated save/load ────────────────────────────────────────────────
 
 static constexpr u32 PEER_SAVE_LOAD_COOLDOWN_MS = 3000;

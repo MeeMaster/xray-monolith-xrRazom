@@ -165,7 +165,6 @@ public:
                          float x, float y, float z);
     void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z, u32 lvid, u32 gvid);
     void send_request_inventory_all();
-    void send_inventory_restore(u64 peer_netid, const PeerPlayerData& pd);
 
     // Engine hook called from CActor::net_Spawn (local actor only). Sends
     // CLIENT_READY if peer + no pending join. No-op

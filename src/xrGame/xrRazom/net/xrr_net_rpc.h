@@ -130,7 +130,7 @@ enum class XrrMsgType : u8
     // --- peer inventory persistence ---
     PLAYER_INVENTORY      = 0x4F, // peer → host: full inventory snapshot (periodic + on-demand)
     REQUEST_INVENTORY     = 0x50, // host → peers: request immediate PLAYER_INVENTORY
-    INVENTORY_RESTORE     = 0x51, // host → peer: saved inventory for restore on reconnect
+    // 0x51 removed (was INVENTORY_RESTORE)
     PLAYER_QUICKSLOTS     = 0x52, // peer → host: consumable quickslot assignments (on change)
 
     // --- peer-initiated level transition ---
