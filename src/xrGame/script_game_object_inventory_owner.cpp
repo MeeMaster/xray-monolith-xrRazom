@@ -119,6 +119,35 @@ void CScriptGameObject::GiveGameNews(LPCSTR caption, LPCSTR news, LPCSTR texture
 	_give_news(caption, news, texture_name, delay, show_time, type);
 }
 
+// ── Deferred GAME_NEWS broadcast ────────────────────────────────────────
+// Vanilla Lua calls set_sound_play and give_game_news in inconsistent order
+// (send_tip: sound first; send_treasure: news first). We queue the broadcast
+// and flush once per tick so the sound is always available regardless of order.
+static xr_string s_pending_news_sound;
+void xrr_set_news_sound(LPCSTR sound) { s_pending_news_sound = sound ? sound : ""; }
+
+struct PendingNewsBroadcast {
+	xr_string caption, text, texture;
+	u32 delay, show_time;
+	u8  type;
+};
+static xr_vector<PendingNewsBroadcast> s_pending_news;
+
+void xrr_tick_pending_news()
+{
+	if (s_pending_news.empty()) { s_pending_news_sound.clear(); return; }
+	XrrNetManager* mgr = XrrNetManager::get();
+	if (!mgr) { s_pending_news.clear(); s_pending_news_sound.clear(); return; }
+
+	for (auto& n : s_pending_news)
+	{
+		mgr->rpc_game_news(n.caption.c_str(), n.text.c_str(), n.texture.c_str(),
+		                   n.delay, n.show_time, n.type, s_pending_news_sound.c_str());
+		s_pending_news_sound.clear();
+	}
+	s_pending_news.clear();
+}
+
 void _give_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name, int delay, int show_time, int type)
 {
 	GAME_NEWS_DATA news_data;
@@ -139,13 +168,20 @@ void _give_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name, int delay, int
 
 	XrrNetManager* mgr = XrrNetManager::get();
 	if (mgr && mgr->is_host() && mgr->is_session_active() && mgr->news_broadcast())
-		mgr->rpc_game_news(caption, text, texture_name,
-		                    static_cast<u32>(delay), static_cast<u32>(show_time),
-		                    static_cast<u8>(type));
+	{
+		PendingNewsBroadcast nb;
+		nb.caption   = caption;
+		nb.text      = text;
+		nb.texture   = texture_name;
+		nb.delay     = static_cast<u32>(delay);
+		nb.show_time = static_cast<u32>(show_time);
+		nb.type      = static_cast<u8>(type);
+		s_pending_news.push_back(nb);
+	}
 }
 
 void xrr_receive_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,
-                           int delay, int show_time, int type)
+                           int delay, int show_time, int type, LPCSTR sound)
 {
 	CActor* act = Actor();
 	if (!act) return;
@@ -163,6 +199,13 @@ void xrr_receive_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,
 		act->AddGameNews(nd);
 	else
 		act->AddGameNews_deffered(nd, delay);
+
+	if (sound && *sound)
+	{
+		luabind::functor<void> fn;
+		if (ai().script_engine().functor("xr_sound.set_sound_play", fn))
+			fn(act->ID(), sound);
+	}
 }
 
 bool CScriptGameObject::HasInfo(LPCSTR info_id)

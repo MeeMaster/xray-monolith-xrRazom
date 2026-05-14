@@ -25,19 +25,48 @@ static void handle_container_request(lua_State* L, XrrReader& rd, HSteamNetConne
     {
         lua_pushnumber(L, id);
         xrr_lua_call_safe(L, "xrr_ensure_corpse_loot", 1);
+        xrr_send_container_contents(sender, id, kind);
+        return;
     }
 
-    xrr_send_container_contents(sender, id, kind);
+    // Box (kind==0): world stashes generate contents lazily via
+    // treasure_manager.try_spawn_treasure. Ask Lua whether fresh items
+    // were spawned — if so, defer the send so alife can materialize them.
+    bool freshly_spawned = false;
+    lua_getglobal(L, "xrr_ensure_box_loot");
+    if (lua_isfunction(L, -1))
+    {
+        lua_pushnumber(L, id);
+        if (lua_pcall(L, 1, 1, 0) == 0)
+        {
+            freshly_spawned = lua_toboolean(L, -1) != 0;
+            lua_pop(L, 1);
+        }
+        else
+        {
+            Msg("[xrRazom] Lua error in xrr_ensure_box_loot: %s", lua_tostring(L, -1));
+            lua_pop(L, 1);
+        }
+    }
+    else
+        lua_pop(L, 1);
+
+    if (freshly_spawned)
+        xrr_schedule_deferred_box_send(sender, id, true);
+    else
+        xrr_send_container_contents(sender, id, 0);
 }
 
 // Peer receives full container contents from host.
 // Both kind==0 (box) and kind==1 (corpse) are handled entirely in C++.
-static void handle_container_contents(lua_State* /*L*/, XrrReader& rd)
+static void handle_container_contents(lua_State* L, XrrReader& rd)
 {
     if (!g_pGameLevel) return;
 
     const u16 id         = rd.r_u16();
-    const u8  kind       = rd.r_u8();
+    const u8  raw_kind   = rd.r_u8();
+    const u8  kind       = raw_kind & 0x01;
+    const bool is_treasure = (raw_kind & 0x02) != 0;
     const u16 item_count = rd.r_u16();
 
     if (kind == 1)
@@ -46,6 +75,12 @@ static void handle_container_contents(lua_State* /*L*/, XrrReader& rd)
         xrr_reconcile_box(id, item_count, rd);
 
     xrr_mark_container_synced(id);
+
+    if (is_treasure && item_count > 0)
+    {
+        lua_pushnumber(L, id);
+        xrr_lua_call_safe(L, "xrr_on_treasure_box_received", 1);
+    }
 }
 
 static void handle_container_delta(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)

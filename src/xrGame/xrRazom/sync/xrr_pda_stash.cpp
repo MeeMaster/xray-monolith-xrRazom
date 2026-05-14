@@ -239,7 +239,10 @@ void recv_delta_stash_remove(u32 host_id, pcstr spot, pcstr item_section)
             RemoteApplyScope scope;
             Level().MapManager().RemoveMapLocation(spot_ss, uid);
         }
-        xrr_force_destroy_object(uid);
+        // Only destroy player-deployed stashes (backpack/tent). World stash
+        // boxes are permanent level objects and must not be destroyed.
+        if (!bp_section.empty())
+            xrr_force_destroy_object(uid);
 
         auto it = s_host_known.find(host_id);
         if (it != s_host_known.end())

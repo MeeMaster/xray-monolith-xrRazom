@@ -57,10 +57,20 @@ void xrr_force_destroy_object(u16 id);
 void xrr_request_container_contents(u16 id, u8 kind = 0);
 
 // Host → peer: serialize container and send to one peer.
-void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind = 0);
+// is_treasure: set when box content was freshly spawned by try_spawn_treasure
+// (peer uses this to fire the "Stash found" notification on first take).
+void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind = 0,
+                                 bool is_treasure = false);
 
 // Host → all peers: broadcast container contents.
 void xrr_broadcast_container_contents(u16 id, u8 kind = 0);
+
+// ── Deferred box send (host-side) ───────────────────────────────────────────
+// After try_spawn_treasure, items need one alife update tick to appear in
+// box->m_items. Schedule a delayed send so the peer gets the real contents.
+void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id,
+                                    bool is_treasure = false);
+void xrr_tick_deferred_box_send();
 
 // ── Synced-container tracking (peer-side) ───────────────────────────────────
 

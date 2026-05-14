@@ -35,7 +35,22 @@ local function patch_change_level_guard()
     end
 end
 
+-- Capture PDA sounds for GAME_NEWS broadcast. Vanilla news functions call
+-- set_sound_play and give_game_news in inconsistent order (send_tip: sound
+-- first; send_treasure: news first). We push the sound to C++ here; the
+-- broadcast is deferred to the next tick so order doesn't matter.
+local function patch_news_sound_broadcast()
+    local _orig_ssp = xr_sound.set_sound_play
+    xr_sound.set_sound_play = function(npc_id, sound, ...)
+        if npc_id == AC_ID and sound then
+            xrr_set_news_sound(sound)
+        end
+        return _orig_ssp(npc_id, sound, ...)
+    end
+end
+
 function apply()
     patch_death_manager_proxy_guard()
     patch_change_level_guard()
+    patch_news_sound_broadcast()
 end

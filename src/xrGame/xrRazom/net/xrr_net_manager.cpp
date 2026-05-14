@@ -45,6 +45,7 @@ XrrNetManager* XrrNetManager::s_instance = nullptr;
 // Defined in MainMenu.cpp — restores seqFrame/pause if menu was open before first peer.
 extern void xrr_net_unpause_for_multiplayer();
 extern string_path g_last_saved_game;
+void xrr_tick_pending_news();
 
 // Standalone GNS requires one-time init after SteamAPI_Init().
 // Called lazily from start_host/start_host_lan, not at engine startup.
@@ -375,6 +376,8 @@ void XrrNetManager::update(lua_State* L)
         xrr_player_quickslots_poll(this);
         xrr_tick_gravi_waves();
         xrr_tick_container_refresh();
+        xrr_tick_deferred_box_send();
+        xrr_tick_pending_news();
         xrr_tick_pending_item_props();
         xrr_world_items_update();
         xrr_npc_lock_tick();

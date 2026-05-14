@@ -400,6 +400,30 @@ function apply()
     -- alife():create which is blocked, so the bag isn't delivered. Peer-side
     -- pack-up is therefore not supported in this MVP — host can pack up via
     -- their own compression bag, or the tent stays deployed.
+    -- Stash-found: host-authoritative. Peer detects the stash via map spots
+    -- (discovered) or xrr_treasure_boxes flag (undiscovered, set by C++ when
+    -- host freshly spawned items via try_spawn_treasure). Notification is NOT
+    -- fired locally — host fires it and GAME_NEWS auto-replicates to all peers.
+    -- Discovered: spot removal propagates to host via PDA stash sync → xrr_on_stash_cleaned.
+    -- Undiscovered: explicit SendPeerStashCleaned notifies host.
+    RegisterScriptCallback("actor_on_item_take_from_box", function(box, itm)
+        if not box then return end
+        local id = box:id()
+        local had_spot = false
+        for _, spot in ipairs({"treasure", "treasure_searched", "treasure_unique"}) do
+            if level.map_has_object_spot(id, spot) ~= 0 then
+                level.map_remove_object_spot(id, spot)
+                had_spot = true
+            end
+        end
+        local had_flag = not had_spot
+            and _G.xrr_treasure_boxes and _G.xrr_treasure_boxes[id]
+        if had_flag then
+            _G.xrr_treasure_boxes[id] = nil
+            XrrWorld():SendPeerStashCleaned(id)
+        end
+    end)
+
     if item_tent then
         function item_tent.itm_tent_func()
             local actor = db.actor

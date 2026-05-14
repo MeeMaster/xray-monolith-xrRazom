@@ -430,7 +430,8 @@ void xrr_on_actor_item_take(CInventoryItem* item)
 // ── PDA notification broadcast ───────────────────────────────────────────────
 
 void XrrNetManager::rpc_game_news(pcstr caption, pcstr text, pcstr texture,
-                                  u32 delay, u32 show_time, u8 type)
+                                  u32 delay, u32 show_time, u8 type,
+                                  pcstr sound)
 {
     XrrWriter w;
     w.w_str(caption);
@@ -439,6 +440,7 @@ void XrrNetManager::rpc_game_news(pcstr caption, pcstr text, pcstr texture,
     w.w_u32(delay);
     w.w_u32(show_time);
     w.w_u8(type);
+    w.w_str(sound ? sound : "");
     send_rpc_all(XrrMsgType::GAME_NEWS, w.buf);
 }
 

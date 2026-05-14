@@ -280,7 +280,8 @@ public:
 
     // PDA notification broadcast — host → all peers.
     void    rpc_game_news(pcstr caption, pcstr text, pcstr texture,
-                          u32 delay, u32 show_time, u8 type);
+                          u32 delay, u32 show_time, u8 type,
+                          pcstr sound = "");
 
     // Peer-delegated save/load.
     void    send_peer_quicksave_request();

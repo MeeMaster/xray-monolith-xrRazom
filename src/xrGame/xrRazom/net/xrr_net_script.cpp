@@ -8,6 +8,8 @@
 #include "level_graph.h"
 #include "game_level_cross_table.h"
 
+void xrr_set_news_sound(LPCSTR sound);
+
 using namespace luabind;
 
 // ─── Shorthand ────────────────────────────────────────────────────────
@@ -166,6 +168,9 @@ static void lua_world_send_peer_stash_deploy(XrrWorldFacade*, pcstr section,
 static void lua_world_broadcast_container(XrrWorldFacade*, u16 id, u8 kind)
 { xrr_broadcast_container_contents(id, kind); }
 
+static void lua_world_send_peer_stash_cleaned(XrrWorldFacade*, u32 host_id)
+{ XrrPdaSync::send_peer_stash_remove(host_id, "treasure"); }
+
 // ═══════════════════════════════════════════════════════════════════════
 void XrrNetManager::script_register(lua_State* L)
 {
@@ -229,6 +234,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendTimeChanged",          &lua_world_send_time_changed)
             .def("SendWeatherChanged",       &lua_world_send_weather_changed)
             .def("SendPeerStashDeploy",      &lua_world_send_peer_stash_deploy)
+            .def("SendPeerStashCleaned",     &lua_world_send_peer_stash_cleaned)
             .def("BroadcastContainerContents", &lua_world_broadcast_container),
 
         // ── Global accessors ─────────────────────────────────────────
@@ -237,6 +243,7 @@ void XrrNetManager::script_register(lua_State* L)
         def("XrrMirrors", &lua_XrrMirrors),
         def("XrrAlife",   &lua_XrrAlife),
         def("XrrWorld",   &lua_XrrWorld),
-        def("xrr_force_destroy_object", &xrr_force_destroy_object)
+        def("xrr_force_destroy_object", &xrr_force_destroy_object),
+        def("xrr_set_news_sound",       &xrr_set_news_sound)
     ];
 }

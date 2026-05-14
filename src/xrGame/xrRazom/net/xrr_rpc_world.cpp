@@ -10,7 +10,7 @@
 #include <steam/isteamnetworkingsockets.h>
 
 void xrr_receive_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,
-                           int delay, int show_time, int type);
+                           int delay, int show_time, int type, LPCSTR sound = "");
 
 // ── World / gameplay message handlers ────────────────────────────────────────
 
@@ -169,14 +169,16 @@ static void handle_game_news(XrrReader& rd)
     u32        delay     = rd.r_u32();
     u32        show_time = rd.r_u32();
     u8         type      = rd.r_u8();
+    XrrStrView sound     = rd.good() ? rd.r_str() : XrrStrView{};
 
     xr_string s_caption(caption.ptr, caption.len);
     xr_string s_text   (text.ptr,    text.len);
     xr_string s_texture(texture.ptr, texture.len);
+    xr_string s_sound  (sound.ptr,   sound.len);
 
     xrr_receive_game_news(s_caption.c_str(), s_text.c_str(), s_texture.c_str(),
                           static_cast<int>(delay), static_cast<int>(show_time),
-                          static_cast<int>(type));
+                          static_cast<int>(type), s_sound.c_str());
 }
 
 static void handle_anomaly_zones_sync(lua_State* L, XrrReader& rd)

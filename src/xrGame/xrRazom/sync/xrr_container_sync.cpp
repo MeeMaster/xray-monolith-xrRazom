@@ -221,6 +221,44 @@ void xrr_tick_container_refresh()
         fn(box_id);
 }
 
+// ── Deferred box send (host-side) ───────────────────────────────────────────
+// try_spawn_treasure creates alife entities that need one server update tick
+// before they appear in CInventoryBox::m_items. 150ms covers a few frames
+// with margin while staying imperceptible to the peer.
+static constexpr u32 BOX_SPAWN_DELAY_MS = 100;
+
+struct DeferredBoxSend
+{
+    HSteamNetConnection conn;
+    u16                 box_id;
+    u32                 deadline;
+    bool                is_treasure;
+};
+
+static xr_vector<DeferredBoxSend> s_deferred_box_sends;
+
+void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id, bool is_treasure)
+{
+    s_deferred_box_sends.push_back({peer_conn, box_id, Device.dwTimeGlobal + BOX_SPAWN_DELAY_MS, is_treasure});
+}
+
+void xrr_tick_deferred_box_send()
+{
+    if (s_deferred_box_sends.empty()) return;
+    const u32 now = Device.dwTimeGlobal;
+
+    for (auto it = s_deferred_box_sends.begin(); it != s_deferred_box_sends.end(); )
+    {
+        if (now >= it->deadline)
+        {
+            xrr_send_container_contents(it->conn, it->box_id, 0, it->is_treasure);
+            it = s_deferred_box_sends.erase(it);
+        }
+        else
+            ++it;
+    }
+}
+
 void xrr_force_destroy_object(u16 id)
 {
     if (!g_pGameLevel) return;
@@ -851,7 +889,7 @@ static xr_set<u16> s_synced_containers;
 
 void xrr_mark_container_synced(u16 box_id)    { s_synced_containers.insert(box_id); }
 bool xrr_is_container_synced(u16 box_id)      { return s_synced_containers.count(box_id) > 0; }
-void xrr_clear_synced_containers()            { s_synced_containers.clear(); }
+void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); }
 
 // ── Outbound sends ──────────────────────────────────────────────────────────
 
@@ -885,7 +923,7 @@ void xrr_request_container_contents(u16 id, u8 kind)
     mgr->send_to_host_reliable(XrrMsgType::CONTAINER_REQUEST, w.buf);
 }
 
-void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind)
+void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind, bool is_treasure)
 {
     if (!g_pGameLevel) return;
 
@@ -896,9 +934,13 @@ void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind)
         return;
     }
 
+    // Bit 1 of the kind byte carries the treasure flag so the peer can fire
+    // the "Stash found" notification on first take.
+    const u8 wire_kind = kind | (is_treasure ? 0x02 : 0x00);
+
     XrrWriter w;
     w.w_u16(id);
-    w.w_u8(kind);
+    w.w_u8(wire_kind);
 
     if (kind == 0)
     {
