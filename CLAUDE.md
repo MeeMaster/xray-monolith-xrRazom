@@ -42,7 +42,7 @@ src/xrGame/xrRazom/
             xrr_lua_call.h         ← safe Lua callback helpers
             xrr_gns_version.h      ← GNS protocol version constant
   net/      xrr_net_manager.h/cpp  ← XrrNetManager singleton (Lua: XrrNet())
-            xrr_net_manager_send.cpp ← outbound RPC send methods
+            xrr_net_manager_send.cpp ← generic outbound RPCs (events, anim, items, news, save)
             xrr_net_rpc.h          ← XrrMsgType enum + AiStateMask + XrrRpcDispatcher
             xrr_net_rpc.cpp        ← all inbound message handlers (dispatch_one switch)
             xrr_net_handshake.h/cpp ← connection handshake + nickname validation
@@ -78,16 +78,16 @@ src/xrGame/xrRazom/
             xrr_physics_sync.h/cpp
             xrr_artifact_sync.h/cpp
             xrr_destroyable_sync.h/cpp
-            xrr_container_sync.h/cpp
+            xrr_container_sync.h/cpp ← box/corpse container sync + sends + synced tracking
             xrr_world_items.h/cpp
-            xrr_pda_sync.h/cpp     ← PDA spot sync coordinator
+            xrr_pda_sync.h/cpp     ← PDA spot sync coordinator + all map-spot sends
             xrr_pda_detail.h       ← internal per-family hooks
             xrr_pda_sterrain.cpp   ← smart-terrain circle/fast_travel spots
             xrr_pda_role.cpp       ← NPC role markers (trader/mechanic/medic)
             xrr_pda_faction.cpp    ← warfare faction spots (PDA-tier-gated)
             xrr_pda_stash.cpp      ← treasure/stash/deployable spots
-            xrr_npc_lock.h/cpp     ← NPC lock for trader sync
-            xrr_trade_sync.h/cpp   ← trader stock/buy/sell sync
+            xrr_npc_lock.h/cpp     ← NPC lock + pending state + lock/unlock sends
+            xrr_trade_sync.h/cpp   ← trader stock/buy/sell sync + sends
             xrr_pstor_serialize.h/cpp
             xrr_pstor_types.h      ← pstor key/type definitions
             xrr_telekinesis_sync.h/cpp ← burer/poltergeist telekinesis grab/release sync
