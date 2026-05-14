@@ -5,6 +5,7 @@
 #include "../player/xrr_player_sync.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_npc_lock.h"
+#include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_artifact_sync.h"
 #include "../sync/xrr_world_items.h"
@@ -22,10 +23,9 @@
 
 void XrrNetManager::clear_level_sync_state()
 {
-    m_synced_containers.clear();
+    xrr_clear_synced_containers();
     m_npc_inv_queue.clear();
-    m_pending_npc_lock_host_id  = 0;
-    m_pending_npc_lock_local_id = u16(-1);
+    xrr_clear_pending_npc_lock();
     m_online_bulk.reset();
     xrr_trade_sync_clear();
     xrr_npc_lock_clear();

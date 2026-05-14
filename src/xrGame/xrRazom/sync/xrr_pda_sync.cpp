@@ -2,6 +2,7 @@
 #include "xrr_pda_sync.h"
 #include "xrr_pda_detail.h"
 #include "../net/xrr_net_manager.h"
+#include "../core/xrr_buf.h"
 
 // Coordinator — lifecycle, Lua-seam dispatch, per-tick routing.
 // The four spot families (sterrain, role, faction, stash) live in their own
@@ -110,6 +111,164 @@ void on_entity_died(u16 local_id)
 
     detail::role_peer_entity_died(local_id);
     detail::faction_peer_entity_died(local_id);
+}
+
+// ── Outbound sends ─────────────────────────────────────────────────────────
+// Wire format: MAP_SPOT_DELTA = action byte + per-action fields.
+// Action codes kept in sync with handle_map_spot_delta in xrr_net_rpc.cpp.
+
+namespace {
+    constexpr u8 ACT_ROLE_ADD        = 0x01;
+    constexpr u8 ACT_ROLE_REMOVE     = 0x02;
+    constexpr u8 ACT_FACTION_ADD     = 0x03;
+    constexpr u8 ACT_FACTION_REMOVE  = 0x04;
+    constexpr u8 ACT_STERRAIN_ADD    = 0x05;
+    constexpr u8 ACT_STERRAIN_REMOVE = 0x06;
+    constexpr u8 ACT_STASH_ADD       = 0x07;
+    constexpr u8 ACT_STASH_REMOVE    = 0x08;
+}
+
+void send_sterrain_add(u32 server_id, pcstr spot_type)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    Msg("[xrRazom][PDA] send STERRAIN_ADD srv=%u spot=%s", server_id, spot_type ? spot_type : "");
+    XrrWriter w;
+    w.w_u8(ACT_STERRAIN_ADD);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    mgr->send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void send_sterrain_remove(u32 server_id, pcstr spot_type)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    Msg("[xrRazom][PDA] send STERRAIN_REMOVE srv=%u spot=%s", server_id, spot_type ? spot_type : "");
+    XrrWriter w;
+    w.w_u8(ACT_STERRAIN_REMOVE);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    mgr->send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void send_role_add(u32 server_id, pcstr spot_type)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    Msg("[xrRazom][PDA] send ROLE_ADD srv=%u spot=%s", server_id, spot_type ? spot_type : "");
+    XrrWriter w;
+    w.w_u8(ACT_ROLE_ADD);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    mgr->send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void send_role_remove(u32 server_id, pcstr spot_type)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    Msg("[xrRazom][PDA] send ROLE_REMOVE srv=%u spot=%s", server_id, spot_type ? spot_type : "");
+    XrrWriter w;
+    w.w_u8(ACT_ROLE_REMOVE);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    mgr->send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void send_faction_add(u32 squad_srv, u32 commander_srv, u8 faction_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    Msg("[xrRazom][PDA] send FACTION_ADD squad=%u comm=%u fac=%u", squad_srv, commander_srv, faction_id);
+    XrrWriter w;
+    w.w_u8(ACT_FACTION_ADD);
+    w.w_u32(squad_srv);
+    w.w_u32(commander_srv);
+    w.w_u8(faction_id);
+    mgr->send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void send_faction_remove(u32 squad_srv)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    Msg("[xrRazom][PDA] send FACTION_REMOVE squad=%u", squad_srv);
+    XrrWriter w;
+    w.w_u8(ACT_FACTION_REMOVE);
+    w.w_u32(squad_srv);
+    mgr->send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void send_stash_add(u32 server_id, pcstr spot_type, pcstr section,
+                    float x, float y, float z, u32 lvid, u16 gvid,
+                    pcstr hint)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    Msg("[xrRazom][PDA] send STASH_ADD srv=%u spot=%s section=%s hint=%s",
+        server_id, spot_type ? spot_type : "", section ? section : "", hint ? hint : "");
+    XrrWriter w;
+    w.w_u8(ACT_STASH_ADD);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    w.w_str(section ? section : "");
+    w.w_f32(x);
+    w.w_f32(y);
+    w.w_f32(z);
+    w.w_u32(lvid);
+    w.w_u16(gvid);
+    w.w_str(hint ? hint : "");
+    mgr->send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void send_stash_remove(u32 server_id, pcstr spot_type, pcstr item_section)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    Msg("[xrRazom][PDA] send STASH_REMOVE srv=%u spot=%s item=%s",
+        server_id, spot_type ? spot_type : "", item_section ? item_section : "");
+    XrrWriter w;
+    w.w_u8(ACT_STASH_REMOVE);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    w.w_str(item_section ? item_section : "");
+    mgr->send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void send_peer_stash_remove(u32 host_id, pcstr spot_type)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+    Msg("[xrRazom][PDA] send PEER_STASH_REMOVE host_id=%u spot=%s", host_id, spot_type ? spot_type : "");
+    XrrWriter w;
+    w.w_u8(ACT_STASH_REMOVE);
+    w.w_u32(host_id);
+    w.w_str(spot_type ? spot_type : "");
+    w.w_str("");
+    mgr->send_to_host_reliable(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
+void send_peer_stash_deploy(pcstr section, float x, float y, float z,
+                            u32 lvid, u16 gvid, pcstr hint,
+                            pcstr spot_type, pcstr item_section)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+    Msg("[xrRazom][PDA] send PEER_STASH_DEPLOY section=%s spot=%s item=%s pos=(%.1f,%.1f,%.1f) lvid=%u",
+        section ? section : "", spot_type ? spot_type : "",
+        item_section ? item_section : "", x, y, z, lvid);
+    XrrWriter w;
+    w.w_str(section ? section : "");
+    w.w_f32(x);
+    w.w_f32(y);
+    w.w_f32(z);
+    w.w_u32(lvid);
+    w.w_u16(gvid);
+    w.w_str(hint ? hint : "");
+    w.w_str(spot_type ? spot_type : "treasure");
+    w.w_str(item_section ? item_section : "");
+    mgr->send_to_host_reliable(XrrMsgType::PEER_STASH_DEPLOY, w.buf);
 }
 
 }  // namespace XrrPdaSync

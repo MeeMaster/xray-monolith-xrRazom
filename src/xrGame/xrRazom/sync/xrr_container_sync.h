@@ -1,6 +1,7 @@
 #pragma once
 
 #include "xrCore/_stl_extensions.h"
+#include <steam/isteamnetworkingsockets.h>
 
 struct XrrReader;
 
@@ -49,3 +50,20 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
 
 // Force-destroy a game_object via GE_DESTROY when its alife entity is gone.
 void xrr_force_destroy_object(u16 id);
+
+// ── Outbound sends ──────────────────────────────────────────────────────────
+
+// Peer → host: request full container contents (kind: 0 = box, 1 = corpse).
+void xrr_request_container_contents(u16 id, u8 kind = 0);
+
+// Host → peer: serialize container and send to one peer.
+void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind = 0);
+
+// Host → all peers: broadcast container contents.
+void xrr_broadcast_container_contents(u16 id, u8 kind = 0);
+
+// ── Synced-container tracking (peer-side) ───────────────────────────────────
+
+void xrr_mark_container_synced(u16 box_id);
+bool xrr_is_container_synced(u16 box_id);
+void xrr_clear_synced_containers();

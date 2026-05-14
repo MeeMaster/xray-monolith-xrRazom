@@ -72,6 +72,11 @@ void xrr_npc_lock_tick()
     }
 }
 
+// ── Peer-side pending lock state (forward-declared for xrr_npc_lock_clear) ──
+
+static u32 s_pending_lock_host_id  = 0;
+static u16 s_pending_lock_local_id = u16(-1);
+
 // ── Local "busy NPC" set ───────────────────────────────────────────────────
 
 static xr_set<u16> s_busy_npcs;
@@ -84,6 +89,49 @@ void xrr_npc_lock_clear()
 {
     s_locks.clear();
     s_busy_npcs.clear();
+    s_pending_lock_host_id  = 0;
+    s_pending_lock_local_id = u16(-1);
+}
+
+// ── Peer-side pending lock — outbound sends ─────────────────────────────────
+
+u32  xrr_pending_npc_lock_host_id()  { return s_pending_lock_host_id; }
+u16  xrr_pending_npc_lock_local_id() { return s_pending_lock_local_id; }
+void xrr_clear_pending_npc_lock()    { s_pending_lock_host_id = 0; s_pending_lock_local_id = u16(-1); }
+
+void xrr_request_npc_lock(u16 local_npc_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+
+    u32 host_id = static_cast<u32>(local_npc_id);
+    u32 hid = mgr->mirrors().host_id(local_npc_id);
+    if (hid != 0)
+        host_id = hid;
+
+    Msg("[xrRazom] request_npc_lock: local_id=%u host_id=%u (mirror_translated=%s)",
+        local_npc_id, host_id, (hid != 0) ? "yes" : "no");
+
+    s_pending_lock_host_id  = host_id;
+    s_pending_lock_local_id = local_npc_id;
+
+    XrrWriter w;
+    w.w_u32(host_id);
+    mgr->send_to_host_reliable(XrrMsgType::NPC_LOCK, w.buf);
+}
+
+void xrr_send_npc_unlock(u32 npc_host_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    XrrWriter w;
+    w.w_u32(npc_host_id);
+
+    if (mgr->is_host())
+        mgr->send_rpc_all(XrrMsgType::NPC_UNLOCK, w.buf);
+    else
+        mgr->send_to_host_reliable(XrrMsgType::NPC_UNLOCK, w.buf);
 }
 
 // ── Bridge functions for actor_communication.cpp ──────────────────────────
@@ -94,17 +142,17 @@ XrrTalkResult xrr_talk_peer_request(u16 npc_local_id)
     if (!mgr || !mgr->is_session_active() || mgr->is_host())
         return XRR_TALK_PROCEED;
 
-    u16 lid = mgr->pending_npc_lock_local_id();
+    u16 lid = s_pending_lock_local_id;
     if (lid != u16(-1) && lid == npc_local_id)
         return XRR_TALK_BLOCKED;
 
     if (lid != u16(-1) && lid != npc_local_id)
     {
-        mgr->send_npc_unlock(mgr->pending_npc_lock_host_id());
-        mgr->clear_pending_npc_lock();
+        xrr_send_npc_unlock(s_pending_lock_host_id);
+        xrr_clear_pending_npc_lock();
     }
     Msg("[xrRazom] xrr_talk_peer_request: requesting NPC lock for local_id=%u", npc_local_id);
-    mgr->request_npc_lock(npc_local_id);
+    xrr_request_npc_lock(npc_local_id);
     return XRR_TALK_REQUEST_SENT;
 }
 
@@ -133,11 +181,9 @@ void xrr_talk_host_lock(u16 npc_local_id)
 
 void xrr_talk_release_pending()
 {
-    auto* mgr = XrrNetManager::get();
-    if (!mgr) return;
-    if (mgr->pending_npc_lock_host_id() != 0)
+    if (s_pending_lock_host_id != 0)
     {
-        mgr->send_npc_unlock(mgr->pending_npc_lock_host_id());
-        mgr->clear_pending_npc_lock();
+        xrr_send_npc_unlock(s_pending_lock_host_id);
+        xrr_clear_pending_npc_lock();
     }
 }

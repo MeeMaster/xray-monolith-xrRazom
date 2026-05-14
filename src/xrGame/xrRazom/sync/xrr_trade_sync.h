@@ -3,6 +3,12 @@
 
 struct XrrReader;
 
+// ── Outbound sends (peer → host) ────────────────────────────────────────────
+
+void xrr_request_trader_stock(u16 local_npc_id);
+void xrr_send_trader_buy(u32 npc_host_id, pcstr section, float condition, u16 ammo_count, u8 remaining_uses);
+void xrr_send_trader_sell(u32 npc_host_id, pcstr section, float condition, u16 ammo_count, u8 remaining_uses);
+
 // ── Trader stock request/response ────────────────────────────────────────────
 
 // Host-side: serialize NPC's CInventory into a TRADER_STOCK_RESP message and

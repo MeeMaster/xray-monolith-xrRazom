@@ -26,6 +26,7 @@
 #include "UITalkWnd.h"
 #include "eatable_item.h"
 #include "../xrRazom/net/xrr_net_manager.h"
+#include "../xrRazom/sync/xrr_npc_lock.h"
 #include "../xrRazom/sync/xrr_trade_sync.h"
 #include "../WeaponAmmo.h"
 
@@ -608,9 +609,9 @@ void CUIActorMenu::OnBtnPerformTradeBuy(CUIWindow* w, void* d)
 			}
 			else
 			{
-				npc_host_id = mgr->pending_npc_lock_host_id();
+				npc_host_id = xrr_pending_npc_lock_host_id();
 				for (const auto& e : sync_items)
-					mgr->send_trader_buy(npc_host_id, e.sec.c_str(), e.cnd, e.ammo, e.uses);
+					xrr_send_trader_buy(npc_host_id, e.sec.c_str(), e.cnd, e.ammo, e.uses);
 			}
 		}
 	}
@@ -711,9 +712,9 @@ void CUIActorMenu::OnBtnPerformTradeSell(CUIWindow* w, void* d)
 			}
 			else
 			{
-				npc_host_id = mgr->pending_npc_lock_host_id();
+				npc_host_id = xrr_pending_npc_lock_host_id();
 				for (const auto& e : sync_items)
-					mgr->send_trader_sell(npc_host_id, e.sec.c_str(), e.cnd, e.ammo, e.uses);
+					xrr_send_trader_sell(npc_host_id, e.sec.c_str(), e.cnd, e.ammo, e.uses);
 			}
 		}
 	}

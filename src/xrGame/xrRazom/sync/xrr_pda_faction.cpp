@@ -399,16 +399,14 @@ namespace detail
                     if (squad->npc_count() > 0)
                         comm_srv = static_cast<u32>(squad->commander_id());
         }
-        if (XrrNetManager* mgr = XrrNetManager::get())
-            mgr->send_map_spot_faction_add(static_cast<u32>(id), comm_srv, faction_name_to_id(fac));
+        send_faction_add(static_cast<u32>(id), comm_srv, faction_name_to_id(fac));
     }
 
     void faction_host_removed(u16 id, pcstr spot_type)
     {
         if (!faction_for_spot(spot_type)) return;
         if (s_host_known.erase(static_cast<u32>(id)) > 0)
-            if (XrrNetManager* mgr = XrrNetManager::get())
-                mgr->send_map_spot_faction_remove(static_cast<u32>(id));
+            send_faction_remove(static_cast<u32>(id));
     }
 
     void faction_tick(u32 now)
@@ -433,8 +431,7 @@ namespace detail
         if (squad->npc_count() <= 1)
         {
             if (s_host_known.erase(static_cast<u32>(group)) > 0)
-                if (XrrNetManager* mgr = XrrNetManager::get())
-                    mgr->send_map_spot_faction_remove(static_cast<u32>(group));
+                send_faction_remove(static_cast<u32>(group));
         }
     }
 

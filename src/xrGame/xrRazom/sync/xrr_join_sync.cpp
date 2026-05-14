@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_join_sync.h"
+#include "xrr_container_sync.h"
 #include "xrr_world_items.h"
 #include "xrr_destroyable_sync.h"
 #include "xrr_physics_sync.h"
@@ -580,7 +581,7 @@ void containers(HSteamNetConnection conn, u64 netid)
         CInventoryBox* box = smart_cast<CInventoryBox*>(obj);
         if (!box || box->m_items.empty()) continue;
 
-        mgr->send_container_contents(conn, box->ID());
+        xrr_send_container_contents(conn, box->ID());
         ++count;
     }
     if (count > 0)

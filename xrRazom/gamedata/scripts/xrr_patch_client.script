@@ -371,6 +371,8 @@ function apply()
     CreateTimeEvent("xrr", "xrr_peer_phantoms", 5, function()
         if not db.actor then return false end
         level.iterate_nearest(db.actor:position(), 30, function(obj)
+            local cls = obj:clsid()
+            if not (IsMonster(nil, cls) or IsStalker(nil, cls)) then return false end
             if not obj:alive() then return false end
             if GameManager:MirrorHostId(obj:id()) == 0 then return false end
             local sec = _phantom_section(obj)

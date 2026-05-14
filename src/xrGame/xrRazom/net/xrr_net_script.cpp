@@ -4,6 +4,7 @@
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_player_sync.h"
 #include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_pda_sync.h"
 #include "ai_space.h"
 #include "level_graph.h"
 #include "game_level_cross_table.h"
@@ -146,6 +147,17 @@ static void lua_spawn_peer_proxy(XrrNetManager* m, double peer_netid, pcstr nick
 static void lua_release_peer_proxy(XrrNetManager* m, double peer_netid)
     { m->release_peer_proxy(static_cast<u64>(peer_netid)); }
 
+static void lua_send_peer_stash_deploy(XrrNetManager*, pcstr section, float x, float y, float z,
+                                       u32 lvid, u16 gvid, pcstr hint, pcstr spot_type, pcstr item_section)
+{
+    XrrPdaSync::send_peer_stash_deploy(section, x, y, z, lvid, gvid, hint, spot_type, item_section);
+}
+
+static void lua_broadcast_container_contents(XrrNetManager*, u16 id, u8 kind)
+{
+    xrr_broadcast_container_contents(id, kind);
+}
+
 void XrrNetManager::script_register(lua_State* L)
 {
     module(L)
@@ -223,9 +235,9 @@ void XrrNetManager::script_register(lua_State* L)
             .def("ReleasePeerProxy",         &lua_release_peer_proxy)
             .def("SendPlayerSyncFull",       &lua_send_player_sync_full)
             .def("SendPlayerEquipped",       &lua_send_player_equipped)
-            .def("SendPeerStashDeploy",      &XrrNetManager::send_peer_stash_deploy)
+            .def("SendPeerStashDeploy",      &lua_send_peer_stash_deploy)
             .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)
-            .def("BroadcastContainerContents", &XrrNetManager::broadcast_container_contents)
+            .def("BroadcastContainerContents", &lua_broadcast_container_contents)
             .def("EndSession",               &XrrNetManager::end_session)
             .def("HasPeerData",              &XrrNetManager::has_peer_data_lua)
             .def("GetPeerFaction",           &lua_get_peer_faction)

@@ -27,7 +27,7 @@ static void handle_container_request(lua_State* L, XrrReader& rd, HSteamNetConne
         xrr_lua_call_safe(L, "xrr_ensure_corpse_loot", 1);
     }
 
-    mgr->send_container_contents(sender, id, kind);
+    xrr_send_container_contents(sender, id, kind);
 }
 
 // Peer receives full container contents from host.
@@ -45,8 +45,7 @@ static void handle_container_contents(lua_State* /*L*/, XrrReader& rd)
     else
         xrr_reconcile_box(id, item_count, rd);
 
-    auto* mgr = XrrNetManager::get();
-    if (mgr) mgr->mark_container_synced(id);
+    xrr_mark_container_synced(id);
 }
 
 static void handle_container_delta(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
@@ -207,7 +206,7 @@ static void handle_npc_lock_result(lua_State* L, XrrReader& rd)
     }
     else
     {
-        mgr->clear_pending_npc_lock();
+        xrr_clear_pending_npc_lock();
         // Show "NPC is busy" via Lua tip.
         xrr_lua_call_safe(L, "xrr_on_npc_lock_denied", 0);
     }

@@ -24,6 +24,7 @@
 #include "Inventory.h"
 #include "xrRazom/net/xrr_net_manager.h"
 #include "xrRazom/sync/xrr_trade_sync.h"
+#include "xrRazom/sync/xrr_container_sync.h"
 
 
 CUIGameSP::CUIGameSP()
@@ -186,7 +187,7 @@ void CUIGameSP::StartTrade(CInventoryOwner* pActorInv, CInventoryOwner* pOtherOw
 				if (!xrr_trade_is_synced(host_id))
 				{
 					xrr_trade_set_stock_pending(true);
-					mgr->request_trader_stock(GO->ID());
+					xrr_request_trader_stock(GO->ID());
 					return;
 				}
 			}
@@ -249,7 +250,7 @@ void CUIGameSP::StartCarBody(CInventoryOwner* pActorInv, CInventoryOwner* pOther
 	{
 		CGameObject* GO_other = smart_cast<CGameObject*>(pOtherOwner);
 		if (GO_other)
-			mgr->request_container_contents(GO_other->ID(), 1);
+			xrr_request_container_contents(GO_other->ID(), 1);
 	}
 
 	//---- before Loot mode ---------------------------
@@ -277,7 +278,7 @@ void CUIGameSP::StartCarBody(CInventoryOwner* pActorInv, CInventoryBox* pBox) //
 	// intercepts the callback below and returns true (opening its own Lua UI),
 	// so any code after the callback is never reached.
 	if (auto* mgr = XrrNetManager::get(); mgr && mgr->is_session_active() && !mgr->is_host())
-		mgr->request_container_contents(pBox->ID());
+		xrr_request_container_contents(pBox->ID());
 
 	//---- before Loot mode ---------------------------
 	::luabind::functor<bool> funct1;

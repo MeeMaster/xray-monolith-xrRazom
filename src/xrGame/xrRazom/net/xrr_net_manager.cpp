@@ -253,14 +253,10 @@ u16 XrrNetManager::get_server_id_by_local_id(u16 local_id) const
     return m_players.server_id(local_id);
 }
 
-// ── Tick ──────────────────────────────────────────────────────────────────────
+// ── Tick helpers ─────────────────────────────────────────────────────────────
 
-void XrrNetManager::update(lua_State* L)
+void XrrNetManager::drain_pending_disconnects(lua_State* L)
 {
-    if (!m_L && L) m_L = L;
-
-    // RunCallbacks() is owned by poll_loop() — calling it here concurrently is unsafe.
-    // Drain peer disconnects queued from the GNS callback thread.
     xr_vector<u64> discs;
     {
         std::lock_guard<std::mutex> lk(m_pending_disc_mutex);
@@ -270,7 +266,6 @@ void XrrNetManager::update(lua_State* L)
     {
         xr_string nick = m_players.peer_nickname(netid);
 
-        // Release any NPC locks held by this peer.
         for (const auto& p : m_players.peers())
         {
             if (p.netid == netid)
@@ -289,27 +284,11 @@ void XrrNetManager::update(lua_State* L)
             xrr_lua_call_safe(L, "OnPlayerDisconnected", 2);
         }
     }
+}
 
-    // Notify Lua when client connection is established.
-    if (m_pending_client_connected.exchange(false) && L)
-    {
-        lua_pushboolean(L, false);
-        xrr_lua_call_safe(L, "OnConnected", 1);
-    }
-
-    // Peer: host closed connection — run full session cleanup on main thread.
-    // SESSION_RESET may have already run Lua cleanup, but the C++ state still
-    // needs resetting. end_session() is idempotent for already-closed connections.
-    if (m_pending_session_lost.exchange(false))
-    {
-        Msg("[xrRazom] session lost — running end_session on main thread");
-        end_session();
-        if (m_L)
-            xrr_lua_call_safe(m_L, "OnSessionLost", 0);
-        return;
-    }
-
-    // Pull inbound GNS messages — server side (all clients via poll group).
+void XrrNetManager::pull_inbound_messages()
+{
+    // Server side — all clients via poll group.
     if (m_poll_group != k_HSteamNetPollGroup_Invalid)
     {
         SteamNetworkingMessage_t* msgs[64];
@@ -325,7 +304,7 @@ void XrrNetManager::update(lua_State* L)
                     const auto* p = static_cast<const u8*>(msg->m_pData);
                     xr_vector<u8> raw;
                     raw.assign(p, p + msg->m_cbSize);
-                    xrr_on_hello_received(L, msg->m_conn, raw, *this);
+                    xrr_on_hello_received(m_L, msg->m_conn, raw, *this);
                 }
                 else
                     m_rpc.enqueue(msg->m_conn, msg->m_pData, static_cast<u32>(msg->m_cbSize));
@@ -334,9 +313,7 @@ void XrrNetManager::update(lua_State* L)
         }
     }
 
-    // Pull inbound GNS messages — client side (from host).
-    // Drain fully: loop until the buffer isn't full, so join sentinels
-    // (JOIN_PRE_COMPLETE) aren't stuck behind a backlog.
+    // Client side — drain fully so join sentinels aren't stuck behind a backlog.
     if (m_client.is_connected())
     {
         for (;;)
@@ -354,19 +331,37 @@ void XrrNetManager::update(lua_State* L)
             if (n < 64) break;
         }
     }
+}
 
-    // Join-flow messages (SHOW_START, LOAD_LEVEL, SESSION_RESET) must be
-    // processable from the main menu where m_game_loaded is false.
-    // Drain them before the game-loaded gate so the peer can receive
-    // the host's level info and show faction UI.
+// ── Tick ──────────────────────────────────────────────────────────────────────
+
+void XrrNetManager::update(lua_State* L)
+{
+    if (!m_L && L) m_L = L;
+
+    drain_pending_disconnects(L);
+
+    if (m_pending_client_connected.exchange(false) && L)
+    {
+        lua_pushboolean(L, false);
+        xrr_lua_call_safe(L, "OnConnected", 1);
+    }
+
+    if (m_pending_session_lost.exchange(false))
+    {
+        Msg("[xrRazom] session lost — running end_session on main thread");
+        end_session();
+        if (m_L)
+            xrr_lua_call_safe(m_L, "OnSessionLost", 0);
+        return;
+    }
+
+    pull_inbound_messages();
     m_rpc.dispatch_pending_join(L);
 
-    // Gate: hold gameplay messages while the level is loading.
     if (m_game_loaded)
     {
-        // Restore inventory + deferred equip for returning peers.
         m_pending_restore.tick(m_player_sync);
-
         m_rpc.dispatch_pending(L);
         m_mirrors.drain_pending_mirror_spawns(
             m_online_bulk.inbound_source_netid(),
@@ -388,8 +383,6 @@ void XrrNetManager::update(lua_State* L)
         xrr_tick_restock_diffs();
     }
 
-    // Host-side AI state broadcast — run after RPC dispatch so any new mirror registrations
-    // from ALIFE_ENTITY_ONLINE are processed before the next harvest iteration.
     if (m_is_host && m_game_loaded && !m_players.peers().empty())
     {
         m_ai_broadcast.on_host_tick(Device.dwTimeDelta, this);
@@ -397,26 +390,20 @@ void XrrNetManager::update(lua_State* L)
         xrr_artifact_pos_host_tick(Device.dwTimeDelta, this);
     }
 
-    // Peer-side physics scan — detect objects the peer pushed so host can replicate.
     if (!m_is_host && m_game_loaded && m_client.is_connected())
     {
         m_phys_broadcast.on_peer_tick(Device.dwTimeDelta, this);
         xrr_tele_peer_frame_update(Device.fTimeDelta);
     }
 
-    // Player state sync — both host and peers send their own state.
     if (m_game_loaded && (m_is_host || m_client.is_connected()))
         xrr_player_sync_tick(this);
 
-    // Peer-side inventory snapshot heartbeat (30 s).
     if (m_game_loaded && !m_is_host && m_client.is_connected())
         xrr_player_inventory_tick(this);
 
-    // PDA / map-spot sync per-tick (faction render, retry queues, host flush).
-    // Skeleton today; commit 2 fills in the bodies.
     XrrPdaSync::update();
 
-    // Unpause game if menu was already open when the first peer connected.
     bool has_peers = !m_players.peers().empty();
     if (m_is_host && !m_had_peers && has_peers)
         xrr_net_unpause_for_multiplayer();
@@ -603,6 +590,45 @@ void XrrNetManager::join_host_lan(pcstr addr_port)
     XrrPdaSync::on_session_start(false);
 }
 
+void XrrNetManager::destroy_session_mirrors()
+{
+    if (!m_mirrors.client_ids().empty())
+    {
+        const CALifeSimulator* ca = ai().get_alife();
+        CALifeSimulator* a = ca ? const_cast<CALifeSimulator*>(ca) : nullptr;
+        u32 destroyed = 0;
+        for (u16 cid : m_mirrors.client_ids())
+        {
+            CSE_Abstract* se = ca ? ca->objects().object(cid, true) : nullptr;
+            if (!se) continue;
+            CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
+            if (ao && ao->m_bOnline && g_pGameLevel)
+            {
+                NET_Packet P;
+                P.w_begin(M_EVENT);
+                P.w_u32(Level().timeServer());
+                P.w_u16(GE_DESTROY);
+                P.w_u16(cid);
+                Level().Send(P, net_flags(TRUE, TRUE));
+            }
+            else if (a)
+            {
+                const xr_vector<u16> children_copy = se->children;
+                for (u16 child_id : children_copy)
+                {
+                    CSE_Abstract* child_se = ca->objects().object(child_id, true);
+                    if (child_se) a->release(child_se, true);
+                }
+                a->release(se, true);
+            }
+            ++destroyed;
+        }
+        if (destroyed)
+            Msg("[xrRazom] end_session: destroyed %u mirror/proxy entities", destroyed);
+    }
+    m_mirrors.clear();
+}
+
 void XrrNetManager::end_session()
 {
     Msg("[xrRazom] end_session: is_host=%d is_lan=%d client_connected=%d",
@@ -645,49 +671,7 @@ void XrrNetManager::end_session()
         m_poll_group = k_HSteamNetPollGroup_Invalid;
     }
 
-    // Clear session-scoped state so a subsequent StartHost/JoinHost begins fresh.
-    // We deliberately keep: m_lan_id (persisted identity), m_nickname (user config),
-    // m_blocked_info_portions (may be reloaded from user config anyway).
-
-    // Destroy mirror NPCs + player proxies while the level is still alive.
-    // Without this, level teardown discovers orphaned parent→child relationships
-    // and logs hundreds of "setDestroy / incorrect destroy sequence" warnings,
-    // making shutdown visibly slow.
-    if (!m_mirrors.client_ids().empty())
-    {
-        const CALifeSimulator* ca = ai().get_alife();
-        CALifeSimulator* a = ca ? const_cast<CALifeSimulator*>(ca) : nullptr;
-        u32 destroyed = 0;
-        for (u16 cid : m_mirrors.client_ids())
-        {
-            CSE_Abstract* se = ca ? ca->objects().object(cid, true) : nullptr;
-            if (!se) continue;
-            CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
-            if (ao && ao->m_bOnline && g_pGameLevel)
-            {
-                NET_Packet P;
-                P.w_begin(M_EVENT);
-                P.w_u32(Level().timeServer());
-                P.w_u16(GE_DESTROY);
-                P.w_u16(cid);
-                Level().Send(P, net_flags(TRUE, TRUE));
-            }
-            else if (a)
-            {
-                const xr_vector<u16> children_copy = se->children;
-                for (u16 child_id : children_copy)
-                {
-                    CSE_Abstract* child_se = ca->objects().object(child_id, true);
-                    if (child_se) a->release(child_se, true);
-                }
-                a->release(se, true);
-            }
-            ++destroyed;
-        }
-        if (destroyed)
-            Msg("[xrRazom] end_session: destroyed %u mirror/proxy entities", destroyed);
-    }
-    m_mirrors.clear();
+    destroy_session_mirrors();
     xrr_clear_monster_ability_state();
     clear_pending_join();
     m_is_host       = false;
@@ -696,9 +680,8 @@ void XrrNetManager::end_session()
     m_join_complete = false;
     m_had_peers     = false;
     clear_pending_restore();
-    m_synced_containers.clear();
-    m_pending_npc_lock_host_id  = 0;
-    m_pending_npc_lock_local_id = u16(-1);
+    xrr_clear_synced_containers();
+    xrr_clear_pending_npc_lock();
     xrr_world_items_clear();
     xrr_artifact_sync_clear();
     xrr_npc_lock_clear();

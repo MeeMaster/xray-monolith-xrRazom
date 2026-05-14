@@ -17,6 +17,16 @@ void xrr_npc_lock_tick();
 // Called from end_session — clears all locks.
 void xrr_npc_lock_clear();
 
+// ── Peer-side pending lock state ────────────────────────────────────────────
+// Set by xrr_request_npc_lock when the peer sends an NPC_LOCK request.
+// Read by trader sync to correlate the lock with the trade request.
+
+void xrr_request_npc_lock(u16 local_npc_id);
+void xrr_send_npc_unlock(u32 npc_host_id);
+u32  xrr_pending_npc_lock_host_id();
+u16  xrr_pending_npc_lock_local_id();
+void xrr_clear_pending_npc_lock();
+
 // ── Local "busy NPC" set (all machines) ─────────────────────────────────────
 // Tracks which NPCs are locked on THIS machine (by local_id).
 // Immune to Anomaly scripts re-enabling talk. Used for hint + use suppression.

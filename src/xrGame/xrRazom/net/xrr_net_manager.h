@@ -103,25 +103,6 @@ public:
     void request_entity_despawn(u16 se_id);
     void block_info_portion(pcstr name);
 
-    // Container sync (kind: 0 = inventory box, 1 = corpse)
-    void request_container_contents(u16 id, u8 kind = 0);
-    void send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind = 0);
-    void broadcast_container_contents(u16 id, u8 kind = 0);
-    void mark_container_synced(u16 box_id)    { m_synced_containers.insert(box_id); }
-    bool is_container_synced(u16 box_id) const { return m_synced_containers.count(box_id) > 0; }
-
-    // NPC interaction lock
-    void request_npc_lock(u16 local_npc_id);
-    void send_npc_unlock(u32 npc_host_id);
-    u32  pending_npc_lock_host_id() const  { return m_pending_npc_lock_host_id; }
-    u16  pending_npc_lock_local_id() const { return m_pending_npc_lock_local_id; }
-    void clear_pending_npc_lock()          { m_pending_npc_lock_host_id = 0; m_pending_npc_lock_local_id = u16(-1); }
-
-    // Trader sync
-    void request_trader_stock(u16 local_npc_id);
-    void send_trader_buy(u32 npc_host_id, pcstr section, float condition, u16 ammo_count, u8 remaining_uses);
-    void send_trader_sell(u32 npc_host_id, pcstr section, float condition, u16 ammo_count, u8 remaining_uses);
-
     // ALIFE_ONLINE_BULK accumulator — join-time bulk send (host) +
     // inbound source netid (peer). See xrr_online_bulk.h.
     OnlineBulkAccumulator&       online_bulk()       { return m_online_bulk; }
@@ -297,27 +278,6 @@ public:
     // RPCs that re-broadcast peer-originated deltas (e.g. PDA spot deltas).
     void    send_rpc_all_except(HSteamNetConnection exclude, XrrMsgType type, const xr_vector<u8>& payload);
 
-    // PDA / map-spot real-time deltas. Host-only; broadcast reliable to all peers.
-    // Lua-bound — called by xrr_pda_sync host wrappers.
-    void    send_map_spot_role_add   (u32 server_id, pcstr spot_type);
-    void    send_map_spot_role_remove(u32 server_id, pcstr spot_type);
-    void    send_map_spot_faction_add   (u32 squad_srv, u32 commander_srv, u8 faction_id);
-    void    send_map_spot_faction_remove(u32 squad_srv);
-    void    send_map_spot_sterrain_add   (u32 server_id, pcstr spot_type);
-    void    send_map_spot_sterrain_remove(u32 server_id, pcstr spot_type);
-    void    send_map_spot_stash_add      (u32 server_id, pcstr spot_type, pcstr section,
-                                          float x, float y, float z, u32 lvid, u16 gvid,
-                                          pcstr hint);
-    void    send_map_spot_stash_remove   (u32 server_id, pcstr spot_type, pcstr item_section = nullptr);
-    void    send_peer_stash_remove       (u32 host_id, pcstr spot_type);
-    // Peer → host: forward a deploy request (backpack, tent, sleepbag, etc.).
-    // Host handler creates the alife item at the supplied coords and places
-    // `spot_type` on it; the existing host wrapper then broadcasts STASH_ADD
-    // to all peers.
-    void    send_peer_stash_deploy       (pcstr section, float x, float y, float z,
-                                          u32 lvid, u16 gvid, pcstr hint,
-                                          pcstr spot_type, pcstr item_section);
-
     // PDA notification broadcast — host → all peers.
     void    rpc_game_news(pcstr caption, pcstr text, pcstr texture,
                           u32 delay, u32 show_time, u8 type);
@@ -375,14 +335,6 @@ private:
 
     xr_vector<xr_string> m_blocked_info_portions;
 
-    // Peer-side: boxes whose full contents have been received (join-time or on-open).
-    // Deltas keep them current, so CONTAINER_REQUEST is skipped for cached boxes.
-    xr_set<u16>         m_synced_containers;
-
-    // Peer-side: pending NPC lock state for dialog intercept.
-    u32                 m_pending_npc_lock_host_id{ 0 };
-    u16                 m_pending_npc_lock_local_id{ u16(-1) };
-
     // ALIFE_ONLINE_BULK accumulator. State + send-path methods live in
     // xrr_online_bulk.h; the manager just owns the instance.
     OnlineBulkAccumulator         m_online_bulk{ *this };
@@ -424,6 +376,10 @@ private:
     std::atomic<bool>        m_gns_poll_running{ false };
     std::atomic<u32>         m_pending_hello_conn{ k_HSteamNetConnection_Invalid };
     void                     poll_loop();
+
+    void drain_pending_disconnects(lua_State* L);
+    void pull_inbound_messages();
+    void destroy_session_mirrors();
 
     static void s_on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info);
     void        on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info);

@@ -251,15 +251,13 @@ namespace detail
     void role_host_added(u16 id, pcstr spot_type)
     {
         if (host_remember(id, spot_type))
-            if (XrrNetManager* mgr = XrrNetManager::get())
-                mgr->send_map_spot_role_add(id, spot_type);
+            send_role_add(id, spot_type);
     }
 
     void role_host_removed(u16 id, pcstr spot_type)
     {
         if (host_forget(id, spot_type))
-            if (XrrNetManager* mgr = XrrNetManager::get())
-                mgr->send_map_spot_role_remove(id, spot_type);
+            send_role_remove(id, spot_type);
     }
 
     void role_tick(u32 now)

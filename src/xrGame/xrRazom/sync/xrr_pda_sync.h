@@ -109,6 +109,24 @@ namespace XrrPdaSync
     u32  stash_host_id (u16 local_id);
     u16  stash_local_id(u32 host_id);
 
+    // ── Outbound sends (host → peers, peer → host) ────────────────────────────
+    // Moved from XrrNetManager — the PDA domain owns the wire format.
+
+    void send_sterrain_add   (u32 server_id, pcstr spot_type);
+    void send_sterrain_remove(u32 server_id, pcstr spot_type);
+    void send_role_add       (u32 server_id, pcstr spot_type);
+    void send_role_remove    (u32 server_id, pcstr spot_type);
+    void send_faction_add    (u32 squad_srv, u32 commander_srv, u8 faction_id);
+    void send_faction_remove (u32 squad_srv);
+    void send_stash_add      (u32 server_id, pcstr spot_type, pcstr section,
+                              float x, float y, float z, u32 lvid, u16 gvid,
+                              pcstr hint);
+    void send_stash_remove   (u32 server_id, pcstr spot_type, pcstr item_section = nullptr);
+    void send_peer_stash_remove(u32 host_id, pcstr spot_type);
+    void send_peer_stash_deploy(pcstr section, float x, float y, float z,
+                                u32 lvid, u16 gvid, pcstr hint,
+                                pcstr spot_type, pcstr item_section);
+
     // ── Faction spot family (squad-anchored, PDA-tier-gated render) ──────────
     // warfare_<faction>_spot — placed by smart_terrain_warfare.script on the
     // squad's CSE_ALifeOnlineOfflineGroup id. Peer-side rendering filters

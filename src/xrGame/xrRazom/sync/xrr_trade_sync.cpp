@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_trade_sync.h"
+#include "xrr_npc_lock.h"
 #include "xrr_container_sync.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
@@ -681,9 +682,9 @@ void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id)
     else
     {
         if (item_removed_from_npc)
-            mgr->send_trader_buy(npc_host_id, section, condition, ammo_count, remaining_uses);
+            xrr_send_trader_buy(npc_host_id, section, condition, ammo_count, remaining_uses);
         else
-            mgr->send_trader_sell(npc_host_id, section, condition, ammo_count, remaining_uses);
+            xrr_send_trader_sell(npc_host_id, section, condition, ammo_count, remaining_uses);
     }
 }
 
@@ -816,6 +817,58 @@ void xrr_tick_restock_diffs()
         if (deltas)
             Msg("[xrRazom] restock_diff: npc=%u new_items=%u", npc_id, deltas);
     }
+}
+
+// ── Outbound sends (peer → host) ────────────────────────────────────────────
+
+void xrr_request_trader_stock(u16 local_npc_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+
+    u32 host_id = xrr_pending_npc_lock_host_id();
+    if (host_id == 0)
+    {
+        host_id = static_cast<u32>(local_npc_id);
+        u32 hid = mgr->mirrors().host_id(local_npc_id);
+        if (hid != 0)
+            host_id = hid;
+    }
+
+    Msg("[xrRazom] request_trader_stock: local_id=%u host_id=%u pending_lock_host_id=%u",
+        local_npc_id, host_id, xrr_pending_npc_lock_host_id());
+
+    XrrWriter w;
+    w.w_u32(host_id);
+    mgr->send_to_host_reliable(XrrMsgType::TRADER_STOCK, w.buf);
+}
+
+void xrr_send_trader_buy(u32 npc_host_id, pcstr section, float condition, u16 ammo_count, u8 remaining_uses)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    XrrWriter w;
+    w.w_u32(npc_host_id);
+    w.w_str(section);
+    w.w_f32(condition);
+    w.w_u16(ammo_count);
+    w.w_u8(remaining_uses);
+    mgr->send_to_host_reliable(XrrMsgType::TRADER_BUY, w.buf);
+}
+
+void xrr_send_trader_sell(u32 npc_host_id, pcstr section, float condition, u16 ammo_count, u8 remaining_uses)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    XrrWriter w;
+    w.w_u32(npc_host_id);
+    w.w_str(section);
+    w.w_f32(condition);
+    w.w_u16(ammo_count);
+    w.w_u8(remaining_uses);
+    mgr->send_to_host_reliable(XrrMsgType::TRADER_SELL, w.buf);
 }
 
 // ── Cleanup ─────────────────────────────────────────────────────────────────

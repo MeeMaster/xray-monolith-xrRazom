@@ -123,15 +123,13 @@ namespace detail
     void sterrain_host_added(u16 id, pcstr spot_type)
     {
         if (host_remember(id, spot_type))
-            if (XrrNetManager* mgr = XrrNetManager::get())
-                mgr->send_map_spot_sterrain_add(id, spot_type);
+            send_sterrain_add(id, spot_type);
     }
 
     void sterrain_host_removed(u16 id, pcstr spot_type)
     {
         if (host_forget(id, spot_type))
-            if (XrrNetManager* mgr = XrrNetManager::get())
-                mgr->send_map_spot_sterrain_remove(id, spot_type);
+            send_sterrain_remove(id, spot_type);
     }
 }
 

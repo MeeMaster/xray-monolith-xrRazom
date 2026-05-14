@@ -248,7 +248,7 @@ void recv_delta_stash_remove(u32 host_id, pcstr spot, pcstr item_section)
             if (it->second.empty()) s_host_known.erase(it);
         }
 
-        mgr->send_map_spot_stash_remove(host_id, spot,
+        send_stash_remove(host_id, spot,
             bp_section.empty() ? nullptr : bp_section.c_str());
 
         Msg("[xrRazom][PDA] host: peer removed stash host_id=%u spot=%s item=%s",
@@ -375,10 +375,9 @@ namespace detail
         }
         meta.hint = hint ? hint : "";
 
-        if (XrrNetManager* mgr = XrrNetManager::get())
-            mgr->send_map_spot_stash_add(uid, spot_type, meta.section.c_str(),
-                                         meta.x, meta.y, meta.z, meta.lvid, meta.gvid,
-                                         meta.hint.c_str());
+        send_stash_add(uid, spot_type, meta.section.c_str(),
+                       meta.x, meta.y, meta.z, meta.lvid, meta.gvid,
+                       meta.hint.c_str());
         slots.emplace(spot_type, std::move(meta));
     }
 
@@ -388,8 +387,7 @@ namespace detail
         auto it = s_host_known.find(uid);
         if (it == s_host_known.end()) return;
         if (it->second.erase(spot_type) > 0)
-            if (XrrNetManager* mgr = XrrNetManager::get())
-                mgr->send_map_spot_stash_remove(uid, spot_type);
+            send_stash_remove(uid, spot_type);
         if (it->second.empty()) s_host_known.erase(it);
     }
 
@@ -400,8 +398,7 @@ namespace detail
         if (host_id == 0) return;
 
         s_pending_removal.insert(host_id);
-        if (XrrNetManager* mgr = XrrNetManager::get())
-            mgr->send_peer_stash_remove(host_id, spot_type);
+        send_peer_stash_remove(host_id, spot_type);
 
         auto it = s_tracked.find(host_id);
         if (it != s_tracked.end())

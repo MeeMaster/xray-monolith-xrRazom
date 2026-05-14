@@ -266,12 +266,12 @@ void CUITalkWnd::Show(bool status)
 					{
 						xrr_npc_lock_release(GO->ID());
 						xrr_npc_busy_remove(GO->ID());
-						mgr->send_npc_unlock(static_cast<u32>(GO->ID()));
+						xrr_send_npc_unlock(static_cast<u32>(GO->ID()));
 					}
-					else if (mgr->pending_npc_lock_host_id() != 0)
+					else if (xrr_pending_npc_lock_host_id() != 0)
 					{
-						mgr->send_npc_unlock(mgr->pending_npc_lock_host_id());
-						mgr->clear_pending_npc_lock();
+						xrr_send_npc_unlock(xrr_pending_npc_lock_host_id());
+						xrr_clear_pending_npc_lock();
 					}
 				}
 			}
