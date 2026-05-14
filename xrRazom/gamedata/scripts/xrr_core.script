@@ -16,7 +16,11 @@ local MCM_PATH   = "xrrazom"
 
 -- ============================================================
 -- DLL HANDLE
--- XrrNet() — singleton networking facade (session, RPCs, mirrors, proxies)
+-- XrrNet()     — session / connection singleton
+-- XrrPlayers() — player proxy, peer data, animation
+-- XrrMirrors() — mirror NPC registry
+-- XrrAlife()   — entity lifecycle, ID mapping, tasks
+-- XrrWorld()   — world state sync (weather, anomalies, interactables)
 -- ============================================================
 _G.GameManager = XrrNet()
 printf("[xrRazom] xrr_core: GameManager=%s", tostring(GameManager))
@@ -318,7 +322,6 @@ _G.alife_release = function(se_obj, msg)
 end
 
 -- Client: request host to despawn entity.
--- GameManager:RequestEntityDespawn(se_obj) — RPC despawn
 _G.alife_release_client = function(se_obj, msg)
     if IIsHost() then return alife_release(se_obj, msg) end
     if not se_obj then
@@ -329,7 +332,7 @@ _G.alife_release_client = function(se_obj, msg)
     if type(se_obj.id) == "function" then
         se_obj = alife_object(se_obj:id())
     end
-    GameManager:RequestEntityDespawn(se_obj)
+    XrrAlife():RequestEntityDespawn(se_obj)
 end
 
 _G.alife_release_id          = function(id, msg) return alife_release(alife_object(id), msg) end

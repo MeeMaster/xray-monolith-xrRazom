@@ -6,8 +6,6 @@
   Applied once by xrr_callbacks.on_game_start when IIsClient().
 ]]
 
-local GameManager = XrrNet()
-
 local NOP         = function() end
 local RETURN_TRUE  = function() return true end
 local RETURN_FALSE = function() return false end
@@ -193,16 +191,16 @@ function apply()
 
     -- Companions: forward to host via RPC.
     -- RPC(mod, fn, args, exec_on_self) — remote call
-    -- GameManager:GetServerIDByLocalID(id) — translate local NPC id to server id
+    -- XrrAlife():GetServerIDByLocalID(id) — translate local NPC id to server id
     dialogs_axr_companion.become_actor_companion = function(actor, npc)
         npc = dialogs.who_is_npc(actor, npc)
-        local srv_id = GameManager:GetServerIDByLocalID(npc:id())
+        local srv_id = XrrAlife():GetServerIDByLocalID(npc:id())
         RPC("dialogs_axr_companion", "become_actor_companion",
             "db.actor, level.object_by_id(" .. tostring(srv_id) .. ")", true)
     end
     dialogs_axr_companion.remove_companions_from_squad = function(actor, npc)
         npc = dialogs.who_is_npc(actor, npc)
-        local srv_id = GameManager:GetServerIDByLocalID(npc:id())
+        local srv_id = XrrAlife():GetServerIDByLocalID(npc:id())
         RPC("dialogs_axr_companion", "remove_companions_from_squad",
             "db.actor, level.object_by_id(" .. tostring(srv_id) .. ")", true)
     end
@@ -336,7 +334,7 @@ function apply()
             local hint = (txt and txt ~= "") and txt
                 or strformat(game.translate_string("st_itm_stash_of_character"),
                              actor:character_name())
-            XrrNet():SendPeerStashDeploy("inv_backpack",
+            XrrWorld():SendPeerStashDeploy("inv_backpack",
                 pos.x, pos.y, pos.z,
                 actor:level_vertex_id(),
                 actor:game_vertex_id(),
@@ -374,7 +372,7 @@ function apply()
             local cls = obj:clsid()
             if not (IsMonster(nil, cls) or IsStalker(nil, cls)) then return false end
             if not obj:alive() then return false end
-            if GameManager:MirrorHostId(obj:id()) == 0 then return false end
+            if XrrMirrors():HostId(obj:id()) == 0 then return false end
             local sec = _phantom_section(obj)
             if sec and phantom_manager.dynamic_phantom_count(sec) <= 2 then
                 local dir = vector_rotate_y(db.actor:direction(),
@@ -410,7 +408,7 @@ function apply()
             local placeable = ini_sys:r_string_ex(sec, "placeable_section") or "ph_tent"
             local dir = actor:direction()
             local pos = actor:position():add(dir:mul(3))
-            XrrNet():SendPeerStashDeploy(placeable,
+            XrrWorld():SendPeerStashDeploy(placeable,
                 pos.x, pos.y, pos.z,
                 level.vertex_id(pos),
                 actor:game_vertex_id(),

@@ -317,17 +317,17 @@ local function on_emission_end_sync(typ, _, name)
     printf("[xrRazom][AnomalySync] HOST emission_end detected, scheduling sync broadcast (3s)")
 
     CreateTimeEvent(0, "xrr_anomaly_sync_post_emission", 3, function()
-        if GameManager then
+        if XrrWorld then
             printf("[xrRazom][AnomalySync] HOST broadcasting anomaly zones sync post-emission")
-            GameManager:SendAnomalyZonesSync()
+            XrrWorld():SendAnomalyZonesSync()
         end
         return true
     end)
 
     CreateTimeEvent(0, "xrr_artifact_paths_post_emission", 5, function()
-        if GameManager then
+        if XrrWorld then
             printf("[xrRazom][ArtifactSync] HOST broadcasting artifact paths post-emission")
-            GameManager:SendArtifactPathsSync()
+            XrrWorld():SendArtifactPathsSync()
         end
         return true
     end)

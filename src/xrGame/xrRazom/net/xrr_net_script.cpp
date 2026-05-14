@@ -2,7 +2,6 @@
 #include "pch_script.h"
 #include "xrr_net_manager.h"
 #include "../player/xrr_player_manager.h"
-#include "../player/xrr_player_sync.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_pda_sync.h"
 #include "ai_space.h"
@@ -11,83 +10,65 @@
 
 using namespace luabind;
 
-static XrrNetManager* lua_XrrNet() { return XrrNetManager::instance(); }
+// ─── Shorthand ────────────────────────────────────────────────────────
+static XrrNetManager* M() { return XrrNetManager::instance(); }
 
-// Server/client socket methods folded into XrrNet — no separate Lua objects.
-static bool lua_IsListening(XrrNetManager* m)  { return m->get_server()->is_socket_open(); }
-static void lua_StopListening(XrrNetManager* m) { m->get_server()->close_listen_socket(); }
-static bool lua_IsConnected(XrrNetManager* m)   { return m->get_client()->is_connected(); }
-static void lua_Disconnect(XrrNetManager* m)    { m->get_client()->disconnect(); }
+// ─── XrrNet() — session / connection singleton ────────────────────────
+static XrrNetManager* lua_XrrNet() { return M(); }
 
-// u64 has no default luabind converter — all u64 crossing the Lua boundary use double.
-// Matches how C++ pushes peer_id via lua_pushnumber; Steam IDs fit in double (53-bit mantissa).
-static double lua_GetMySNETID(XrrNetManager* m) { return static_cast<double>(m->get_my_snetid()); }
+static bool   lua_IsListening(XrrNetManager* m)  { return m->get_server()->is_socket_open(); }
+static bool   lua_IsConnected(XrrNetManager* m)   { return m->get_client()->is_connected(); }
+static double lua_GetMySNETID(XrrNetManager* m)   { return static_cast<double>(m->get_my_snetid()); }
 
-// XrrPlayerManager — netid params are u64; wrap to double.
-static void lua_sync_task_with(XrrPlayerManager* pm, double netid, pcstr task, u32 giver, u16 stage)
-    { pm->sync_task_with(static_cast<u64>(netid), task, giver, stage); }
-static void lua_sync_emission_psy(XrrPlayerManager* pm, double netid, bool is_psy, bool active)
-    { pm->sync_emission_psy(static_cast<u64>(netid), is_psy, active); }
+// ─── Facade tags ──────────────────────────────────────────────────────
+// Stateless — luabind needs a distinct C++ type per Lua class.
+// Methods are free functions whose first param (self) is unused.
+struct XrrPlayersFacade {};
+struct XrrMirrorsFacade {};
+struct XrrAlifeFacade   {};
+struct XrrWorldFacade   {};
 
-// rpc_entity_spawned — optional netid; register both arities.
-static void lua_rpc_entity_spawned(XrrNetManager* m, u16 se_id)
-    { m->rpc_entity_spawned(se_id); }
-static void lua_rpc_entity_spawned_to(XrrNetManager* m, u16 se_id, double netid)
-    { m->rpc_entity_spawned(se_id, static_cast<u64>(netid)); }
+static XrrPlayersFacade s_players;
+static XrrMirrorsFacade s_mirrors;
+static XrrAlifeFacade   s_alife;
+static XrrWorldFacade   s_world;
 
-// MirrorRegistry — accessor wrappers (methods migrated to MirrorRegistry).
-static void lua_unregister_mirror(XrrNetManager* m, u32 host_id)
-    { m->mirrors().remove(host_id); }
-static u16  lua_mirror_client_id(XrrNetManager* m, u32 host_id)
-    { return m->mirrors().client_id(host_id); }
-static u32  lua_mirror_host_id(XrrNetManager* m, u16 client_id)
-    { return m->mirrors().host_id(client_id); }
-static u16  lua_mirror_client_id_dead(XrrNetManager* m, u32 host_id)
-    { return m->mirrors().client_id_including_dead(host_id); }
-static u32  lua_mirror_host_id_dead(XrrNetManager* m, u16 client_id)
-    { return m->mirrors().host_id_including_dead(client_id); }
+static XrrPlayersFacade* lua_XrrPlayers() { return &s_players; }
+static XrrMirrorsFacade* lua_XrrMirrors() { return &s_mirrors; }
+static XrrAlifeFacade*   lua_XrrAlife()   { return &s_alife; }
+static XrrWorldFacade*   lua_XrrWorld()   { return &s_world; }
 
-// A-Life entity mirroring — u64 netid params wrapped to double.
-// The bulk-target netid that Lua passes is unused by OnlineBulkAccumulator on
-// the add/flush calls (it's captured in begin()); the wrappers preserve the
-// Lua API arity but ignore those args.
-static void lua_begin_online_bulk(XrrNetManager* m, double netid)
-    { m->online_bulk().begin(static_cast<u64>(netid)); }
-static void lua_add_online_entity(XrrNetManager* m, double /*netid*/, u32 host_id, pcstr section,
-    float x, float y, float z, u16 gvid, u32 lvid, u8 alive, pcstr weapon_section, u8 active_slot,
-    pcstr visual_name, pcstr character_name,
-    u8 body_state, u8 mental_state, u8 movement_type, u8 flags, u8 planner_state)
-    { m->online_bulk().add_entity(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot, visual_name, character_name, body_state, mental_state, movement_type, flags, planner_state); }
-static void lua_flush_online_bulk(XrrNetManager* m, double /*netid*/)
-    { m->online_bulk().flush(); }
-static void lua_rpc_alife_entity_online(XrrNetManager* m, u32 host_id, pcstr section,
-    float x, float y, float z, u16 gvid, u32 lvid, u8 alive, pcstr weapon_section, u8 active_slot,
-    pcstr visual_name, pcstr character_name,
-    u8 body_state, u8 mental_state, u8 movement_type, u8 flags, u8 planner_state)
-    { m->rpc_alife_entity_online(host_id, section, x, y, z, gvid, lvid, alive, weapon_section, active_slot, visual_name, character_name, body_state, mental_state, movement_type, flags, planner_state); }
-static void lua_send_npc_inventory(XrrNetManager* m, double netid, u32 host_id, u16 client_id, pcstr items_data)
-    { m->send_npc_inventory(static_cast<u64>(netid), host_id, client_id, items_data); }
+// ─── XrrPlayers wrappers ──────────────────────────────────────────────
+static void lua_players_spawn_proxy(XrrPlayersFacade*, double peer_netid, pcstr nickname,
+    pcstr visual, pcstr faction, pcstr weapon_section, u8 active_slot,
+    float x, float y, float z, u32 lvid, u32 gvid)
+{ M()->spawn_peer_proxy(static_cast<u64>(peer_netid), nickname, visual, faction,
+                        weapon_section, active_slot, x, y, z, lvid, gvid); }
 
-// join_host — steam64 is u64; virtual_port defaults to 0.
-static void lua_join_host(XrrNetManager* m, double steam64)
-    { m->join_host(static_cast<u64>(steam64)); }
-static void lua_join_host_port(XrrNetManager* m, double steam64, u16 port)
-    { m->join_host(static_cast<u64>(steam64), port); }
+static void lua_players_release_proxy(XrrPlayersFacade*, double peer_netid)
+{ M()->release_peer_proxy(static_cast<u64>(peer_netid)); }
 
-// send_client_ready — lvid and gvid are u32; luabind maps them from Lua numbers directly.
-static void lua_send_client_ready(XrrNetManager* m, pcstr visual, pcstr faction,
-                                   float x, float y, float z, u32 lvid, u32 gvid)
-    { m->send_client_ready(visual, faction, x, y, z, lvid, gvid); }
+static bool lua_players_is_dummy(XrrPlayersFacade*, u32 host_id)
+{ return M()->is_player_dummy(host_id); }
 
-// send_load_level / send_level_change — peer_netid is u64.
-// Auto-resolves PeerDb for returning peers to bundle inventory into LOAD_LEVEL.
-static void lua_send_load_level(XrrNetManager* m, double netid, pcstr level,
-                                u32 lvid, u32 gvid, float x, float y, float z,
-                                pcstr faction)
+static void lua_players_emit_join_sync(XrrPlayersFacade*, double peer_netid)
+{ M()->emit_join_sync_to(static_cast<u64>(peer_netid)); }
+
+static bool lua_players_has_peer_data(XrrPlayersFacade*, pcstr nickname)
+{ return M()->has_peer_data_lua(nickname); }
+
+static pcstr lua_players_get_peer_faction(XrrPlayersFacade*, pcstr nickname)
+{
+    const PeerPlayerData* pd = M()->peer_db().find(nickname);
+    return (pd && !pd->faction.empty()) ? pd->faction.c_str() : "";
+}
+
+static void lua_players_send_load_level(XrrPlayersFacade*, double netid, pcstr level,
+    u32 lvid, u32 gvid, float x, float y, float z, pcstr faction)
 {
     u64 id = static_cast<u64>(netid);
-    xr_string nick = m->get_player_manager()->peer_nickname(id);
-    const PeerPlayerData* pd = nick.empty() ? nullptr : m->peer_db().find(nick.c_str());
+    xr_string nick = M()->get_player_manager()->peer_nickname(id);
+    const PeerPlayerData* pd = nick.empty() ? nullptr : M()->peer_db().find(nick.c_str());
     Msg("[xrRazom] lua_send_load_level: nick=%s pd=%s inv=%u money=%u armor=%s weapon=%s",
         nick.c_str(), pd ? "yes" : "no",
         pd ? (u32)pd->inventory.size() : 0, pd ? pd->money : 0,
@@ -114,138 +95,148 @@ static void lua_send_load_level(XrrNetManager* m, double netid, pcstr level,
         }
     }
 
-    m->send_load_level(id, level, lvid, gvid, x, y, z, faction, pd);
+    M()->send_load_level(id, level, lvid, gvid, x, y, z, faction, pd);
 }
 
-// Lookup peer faction by nickname from the host-side PeerDb.
-static pcstr lua_get_peer_faction(XrrNetManager* m, pcstr nickname)
-{
-    const PeerPlayerData* pd = m->peer_db().find(nickname);
-    return (pd && !pd->faction.empty()) ? pd->faction.c_str() : "";
-}
-static void lua_send_show_start(XrrNetManager* m, double netid, pcstr level,
-                                u32 lvid, u32 gvid, float x, float y, float z)
-    { m->send_show_start(static_cast<u64>(netid), level, lvid, gvid, x, y, z); }
+static void lua_players_send_show_start(XrrPlayersFacade*, double netid, pcstr level,
+    u32 lvid, u32 gvid, float x, float y, float z)
+{ M()->send_show_start(static_cast<u64>(netid), level, lvid, gvid, x, y, z); }
 
-// Player dummy management — peer_netid is u64.
-static void lua_register_player_dummy(XrrNetManager* m, double peer_netid, u32 host_id, u16 client_id)
-    { m->register_player_dummy(static_cast<u64>(peer_netid), host_id, client_id); }
-static void lua_release_player_dummy(XrrNetManager* m, double peer_netid)
-    { m->release_player_dummy(static_cast<u64>(peer_netid)); }
-static void lua_send_player_sync_full(XrrNetManager* m, double peer_netid)
-    { xrr_player_sync_send_full(m, static_cast<u64>(peer_netid)); }
-static void lua_send_player_equipped(XrrNetManager* m, pcstr visual, pcstr armor, pcstr weapon, u8 slot)
-    { xrr_player_sync_send_equipped(m, visual, armor, weapon, slot); }
-static void lua_emit_join_sync_to(XrrNetManager* m, double peer_netid)
-    { m->emit_join_sync_to(static_cast<u64>(peer_netid)); }
-static void lua_spawn_peer_proxy(XrrNetManager* m, double peer_netid, pcstr nickname,
-                                  pcstr visual, pcstr faction,
-                                  pcstr weapon_section, u8 active_slot,
-                                  float x, float y, float z, u32 lvid, u32 gvid)
-    { m->spawn_peer_proxy(static_cast<u64>(peer_netid), nickname, visual, faction,
-                          weapon_section, active_slot, x, y, z, lvid, gvid); }
-static void lua_release_peer_proxy(XrrNetManager* m, double peer_netid)
-    { m->release_peer_proxy(static_cast<u64>(peer_netid)); }
+static void lua_players_send_peer_anim(XrrPlayersFacade*, pcstr motion, float duration, pcstr sound)
+{ M()->rpc_peer_anim(motion, duration, sound); }
 
-static void lua_send_peer_stash_deploy(XrrNetManager*, pcstr section, float x, float y, float z,
-                                       u32 lvid, u16 gvid, pcstr hint, pcstr spot_type, pcstr item_section)
-{
-    XrrPdaSync::send_peer_stash_deploy(section, x, y, z, lvid, gvid, hint, spot_type, item_section);
-}
+static void lua_players_send_peer_anim_item(XrrPlayersFacade*, pcstr motion, float duration, pcstr sound, pcstr item)
+{ M()->rpc_peer_anim_item(motion, duration, sound, item); }
 
-static void lua_broadcast_container_contents(XrrNetManager*, u16 id, u8 kind)
-{
-    xrr_broadcast_container_contents(id, kind);
-}
+static void lua_players_send_peer_anim_loop_item(XrrPlayersFacade*, pcstr motion, float duration, pcstr sound, pcstr item)
+{ M()->rpc_peer_anim_loop_item(motion, duration, sound, item); }
 
+static void lua_players_send_quicksave_req(XrrPlayersFacade*)
+{ M()->send_peer_quicksave_request(); }
+
+static void lua_players_send_load_last_save_req(XrrPlayersFacade*)
+{ M()->send_peer_load_last_save_request(); }
+
+// ─── XrrMirrors wrappers ──────────────────────────────────────────────
+static void lua_mirrors_remove(XrrMirrorsFacade*, u32 host_id)
+{ M()->mirrors().remove(host_id); }
+
+static u16 lua_mirrors_client_id(XrrMirrorsFacade*, u32 host_id)
+{ return M()->mirrors().client_id(host_id); }
+
+static u32 lua_mirrors_host_id(XrrMirrorsFacade*, u16 client_id)
+{ return M()->mirrors().host_id(client_id); }
+
+// ─── XrrAlife wrappers ───────────────────────────────────────────────
+static void lua_alife_request_despawn(XrrAlifeFacade*, u16 se_id)
+{ M()->request_entity_despawn(se_id); }
+
+static u16 lua_alife_server_to_local(XrrAlifeFacade*, u16 local_id)
+{ return M()->get_server_id_by_local_id(local_id); }
+
+static void lua_alife_peer_npc_killed(XrrAlifeFacade*, u32 host_id)
+{ M()->rpc_peer_npc_killed(host_id); }
+
+static void lua_alife_send_get_task(XrrAlifeFacade*, pcstr task, u32 giver_id, u16 stage, u32 target_id)
+{ M()->rpc_get_task(task, giver_id, stage, target_id); }
+
+// ─── XrrWorld wrappers ───────────────────────────────────────────────
+static void lua_world_send_interact(XrrWorldFacade*, u16 obj_id, u8 type, bool state)
+{ M()->rpc_interact(obj_id, type, state); }
+
+static void lua_world_send_emission_psy(XrrWorldFacade*, bool is_psy, bool active)
+{ M()->rpc_emission_psy(is_psy, active); }
+
+static void lua_world_send_anomaly_zones(XrrWorldFacade*)
+{ M()->rpc_anomaly_zones_sync(); }
+
+static void lua_world_send_artifact_paths(XrrWorldFacade*)
+{ M()->rpc_artifact_paths_sync(); }
+
+static void lua_world_send_time_changed(XrrWorldFacade*)
+{ M()->rpc_time_changed(); }
+
+static void lua_world_send_weather_changed(XrrWorldFacade*, bool changed)
+{ M()->rpc_weather_changed(changed); }
+
+static void lua_world_send_peer_stash_deploy(XrrWorldFacade*, pcstr section,
+    float x, float y, float z, u32 lvid, u16 gvid, pcstr hint, pcstr spot_type, pcstr item_section)
+{ XrrPdaSync::send_peer_stash_deploy(section, x, y, z, lvid, gvid, hint, spot_type, item_section); }
+
+static void lua_world_broadcast_container(XrrWorldFacade*, u16 id, u8 kind)
+{ xrr_broadcast_container_contents(id, kind); }
+
+// ═══════════════════════════════════════════════════════════════════════
 void XrrNetManager::script_register(lua_State* L)
 {
     module(L)
     [
-        class_<XrrPlayerManager>("PlayerManager")
-            .def("SyncTaskWith",    &lua_sync_task_with)
-            .def("SyncEmissionPsy", &lua_sync_emission_psy),
-
+        // ── XrrNet() — session / connection ───────────────────────────
         class_<XrrNetManager>("XrrNetType")
             .def("IsHost",                   &XrrNetManager::is_host)
             .def("IsListening",              &lua_IsListening)
-            .def("StopListening",            &lua_StopListening)
             .def("IsConnected",              &lua_IsConnected)
-            .def("Disconnect",               &lua_Disconnect)
             .def("GetNickName",              &XrrNetManager::get_nickname)
+            .def("SetNickName",              &XrrNetManager::set_nickname)
             .def("GetMySNETID",              &lua_GetMySNETID)
-            .def("GetPlayerManager",         &XrrNetManager::get_player_manager)
+            .def("StartHost",                &XrrNetManager::start_host)
+            .def("StartHostLAN",             &XrrNetManager::start_host_lan)
+            .def("Connect",                  &XrrNetManager::connect)
             .def("SetGameLoaded",            &XrrNetManager::set_game_loaded)
             .def("SetMaxPlayers",            &XrrNetManager::set_max_players)
             .def("SetFriendFire",            &XrrNetManager::set_friendly_fire)
             .def("SetDrawPlayerMarks",       &XrrNetManager::set_draw_player_marks)
-            .def("SendPeerAnim",             &XrrNetManager::rpc_peer_anim)
-            .def("SendPeerAnimLoop",         &XrrNetManager::rpc_peer_anim_loop)
-            .def("SendPeerAnimItem",         &XrrNetManager::rpc_peer_anim_item)
-            .def("SendPeerAnimLoopItem",     &XrrNetManager::rpc_peer_anim_loop_item)
-            .def("SendPeerAnimCancel",       &XrrNetManager::rpc_peer_anim_cancel)
-            .def("SendInteract",             &XrrNetManager::rpc_interact)
-            .def("SendGetTask",              &XrrNetManager::rpc_get_task)
-            .def("SendForcedTaskState",      &XrrNetManager::rpc_forced_task_state)
-            .def("SendQuestSpawner",         &XrrNetManager::rpc_quest_spawner)
-            .def("SendEntitySpawned",        &lua_rpc_entity_spawned)
-            .def("SendEntitySpawned",        &lua_rpc_entity_spawned_to)
-            .def("SendEmissionPsy",          &XrrNetManager::rpc_emission_psy)
-            .def("SendAnomalyZonesSync",     &XrrNetManager::rpc_anomaly_zones_sync)
-            .def("SendArtifactPathsSync",    &XrrNetManager::rpc_artifact_paths_sync)
-            .def("SendCustomSound",          &XrrNetManager::rpc_custom_sound)
-            .def("SendTimeChanged",          &XrrNetManager::rpc_time_changed)
-            .def("SendWeatherChanged",       &XrrNetManager::rpc_weather_changed)
-            .def("RequestEntityDespawn",     &XrrNetManager::request_entity_despawn)
-            .def("BlockInfoPortion",         &XrrNetManager::block_info_portion)
-            .def("BeginOnlineBulk",          &lua_begin_online_bulk)
-            .def("AddOnlineEntity",          &lua_add_online_entity)
-            .def("FlushOnlineBulk",          &lua_flush_online_bulk)
-            .def("SendAlifeEntityOnline",    &lua_rpc_alife_entity_online)
-            .def("SendEntityReleased",       &XrrNetManager::rpc_entity_released)
-            .def("SendPeerNpcKilled",        &XrrNetManager::rpc_peer_npc_killed)
-            .def("SendNpcWeaponChange",      &XrrNetManager::send_npc_weapon_change)
-            .def("SendNpcInventory",         &lua_send_npc_inventory)
-            .def("GetLocalIDByServerID",     &XrrNetManager::get_local_id_by_server_id)
-            .def("GetServerIDByLocalID",     &XrrNetManager::get_server_id_by_local_id)
-            .def("StartHost",                &XrrNetManager::start_host)
-            .def("JoinHost",                 &lua_join_host)
-            .def("JoinHost",                 &lua_join_host_port)
-            .def("StartHostLAN",             &XrrNetManager::start_host_lan)
-            .def("JoinHostLAN",              &XrrNetManager::join_host_lan)
-            .def("Connect",                  &XrrNetManager::connect)
-            .def("SendLoadLevel",            &lua_send_load_level)
-            .def("SendShowStart",            &lua_send_show_start)
-            .def("SetNickName",              &XrrNetManager::set_nickname)
-            .def("Update",                   &XrrNetManager::tick)
-            .def("SendClientReady",          &lua_send_client_ready)
-            .def("HasPendingJoin",           &XrrNetManager::has_pending_join)
-            .def("ConsumePendingAutoRejoin", &XrrNetManager::consume_pending_auto_rejoin)
-            .def("UnregisterMirror",         &lua_unregister_mirror)
-            .def("MirrorClientId",           &lua_mirror_client_id)
-            .def("MirrorHostId",             &lua_mirror_host_id)
-            .def("MirrorClientIdDead",       &lua_mirror_client_id_dead)
-            .def("MirrorHostIdDead",         &lua_mirror_host_id_dead)
-            .def("RegisterPlayerDummy",      &lua_register_player_dummy)
-            .def("ReleasePlayerDummy",       &lua_release_player_dummy)
-            .def("IsPlayerDummy",            &XrrNetManager::is_player_dummy)
-            .def("RegisterProxySpawnWeapon", &XrrNetManager::register_proxy_spawn_weapon)
-            .def("EmitJoinSyncTo",           &lua_emit_join_sync_to)
-            .def("SpawnPeerProxy",           &lua_spawn_peer_proxy)
-            .def("ReleasePeerProxy",         &lua_release_peer_proxy)
-            .def("SendPlayerSyncFull",       &lua_send_player_sync_full)
-            .def("SendPlayerEquipped",       &lua_send_player_equipped)
-            .def("SendPeerStashDeploy",      &lua_send_peer_stash_deploy)
             .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)
-            .def("BroadcastContainerContents", &lua_broadcast_container_contents)
+            .def("Update",                   &XrrNetManager::tick)
             .def("EndSession",               &XrrNetManager::end_session)
-            .def("HasPeerData",              &XrrNetManager::has_peer_data_lua)
-            .def("GetPeerFaction",           &lua_get_peer_faction)
-            .def("SendRequestInventory",     &XrrNetManager::send_request_inventory_all)
-            .def("SendPeerQuicksaveRequest",     &XrrNetManager::send_peer_quicksave_request)
-            .def("SendPeerLoadLastSaveRequest",  &XrrNetManager::send_peer_load_last_save_request),
+            .def("ConsumePendingAutoRejoin", &XrrNetManager::consume_pending_auto_rejoin),
 
-        def("XrrNet",                  &lua_XrrNet),
+        // ── XrrPlayers() — player proxy / peer data / animation ──────
+        class_<XrrPlayersFacade>("XrrPlayersType")
+            .def("SpawnPeerProxy",               &lua_players_spawn_proxy)
+            .def("ReleasePeerProxy",             &lua_players_release_proxy)
+            .def("IsPlayerDummy",                &lua_players_is_dummy)
+            .def("EmitJoinSyncTo",               &lua_players_emit_join_sync)
+            .def("HasPeerData",                  &lua_players_has_peer_data)
+            .def("GetPeerFaction",               &lua_players_get_peer_faction)
+            .def("SendLoadLevel",                &lua_players_send_load_level)
+            .def("SendShowStart",                &lua_players_send_show_start)
+            .def("SendPeerAnim",                 &lua_players_send_peer_anim)
+            .def("SendPeerAnimItem",             &lua_players_send_peer_anim_item)
+            .def("SendPeerAnimLoopItem",         &lua_players_send_peer_anim_loop_item)
+            .def("SendPeerQuicksaveRequest",     &lua_players_send_quicksave_req)
+            .def("SendPeerLoadLastSaveRequest",  &lua_players_send_load_last_save_req),
+
+        // ── XrrMirrors() — mirror NPC registry ───────────────────────
+        class_<XrrMirrorsFacade>("XrrMirrorsType")
+            .def("Remove",    &lua_mirrors_remove)
+            .def("ClientId",  &lua_mirrors_client_id)
+            .def("HostId",    &lua_mirrors_host_id),
+
+        // ── XrrAlife() — entity lifecycle / ID mapping ───────────────
+        class_<XrrAlifeFacade>("XrrAlifeType")
+            .def("RequestEntityDespawn",  &lua_alife_request_despawn)
+            .def("GetServerIDByLocalID",  &lua_alife_server_to_local)
+            .def("SendPeerNpcKilled",     &lua_alife_peer_npc_killed)
+            .def("SendGetTask",           &lua_alife_send_get_task),
+
+        // ── XrrWorld() — world state sync RPCs ───────────────────────
+        class_<XrrWorldFacade>("XrrWorldType")
+            .def("SendInteract",             &lua_world_send_interact)
+            .def("SendEmissionPsy",          &lua_world_send_emission_psy)
+            .def("SendAnomalyZonesSync",     &lua_world_send_anomaly_zones)
+            .def("SendArtifactPathsSync",    &lua_world_send_artifact_paths)
+            .def("SendTimeChanged",          &lua_world_send_time_changed)
+            .def("SendWeatherChanged",       &lua_world_send_weather_changed)
+            .def("SendPeerStashDeploy",      &lua_world_send_peer_stash_deploy)
+            .def("BroadcastContainerContents", &lua_world_broadcast_container),
+
+        // ── Global accessors ─────────────────────────────────────────
+        def("XrrNet",     &lua_XrrNet),
+        def("XrrPlayers", &lua_XrrPlayers),
+        def("XrrMirrors", &lua_XrrMirrors),
+        def("XrrAlife",   &lua_XrrAlife),
+        def("XrrWorld",   &lua_XrrWorld),
         def("xrr_force_destroy_object", &xrr_force_destroy_object)
     ];
 }

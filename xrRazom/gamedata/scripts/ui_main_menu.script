@@ -141,7 +141,7 @@ end
 function main_menu:OnButton_last_save()
     if IIsClient and IIsClient() then
         if GameManager then
-            GameManager:SendPeerLoadLastSaveRequest()
+            XrrPlayers():SendPeerLoadLastSaveRequest()
         end
         return
     end

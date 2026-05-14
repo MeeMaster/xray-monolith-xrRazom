@@ -89,7 +89,7 @@ end
 
 local function actor_on_sleep(hour)
     if not (IIsHosted() or IIsConnected()) then return end
-    GameManager:SendPeerAnim("sleep_idle_0", 1.6, "")
+    XrrPlayers():SendPeerAnim("sleep_idle_0", 1.6, "")
 end
 
 local function actor_on_item_use(item)
@@ -114,14 +114,14 @@ local function actor_on_item_use(item)
         motion, dur = "xrr_use_drug", 3.5
     end
     if motion then
-        GameManager:SendPeerAnimItem(motion, dur, "", item:section())
+        XrrPlayers():SendPeerAnimItem(motion, dur, "", item:section())
     end
 end
 
 local function actor_on_interaction(temp, _, section)
     if not (IIsHosted() or IIsConnected()) then return end
     if temp == "mutants" then
-        GameManager:SendPeerAnim("dinamit_0", 2.0, "")
+        XrrPlayers():SendPeerAnim("dinamit_0", 2.0, "")
     end
 end
 
@@ -240,7 +240,7 @@ function on_game_start()
         if IIsClient() then
             flags.ret = true
             if db.actor and GameManager then
-                GameManager:SendPeerQuicksaveRequest()
+                XrrPlayers():SendPeerQuicksaveRequest()
             end
         end
     end)
@@ -248,7 +248,7 @@ function on_game_start()
         if IIsClient() then
             flags.ret = true
             if db.actor and GameManager then
-                GameManager:SendPeerLoadLastSaveRequest()
+                XrrPlayers():SendPeerLoadLastSaveRequest()
             end
         end
     end)

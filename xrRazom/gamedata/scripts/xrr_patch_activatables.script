@@ -6,8 +6,6 @@
   Called once from xrr_callbacks.on_game_start via apply().
 ]]
 
-local GameManager = XrrNet()
-
 function apply()
 
     -- ---- CAMPFIRE SYNC ----
@@ -20,7 +18,7 @@ function apply()
             actor_effects.play_item_fx("matches_script")
             cf:turn_off()
             cf_suppress[obj:id()] = true
-            GameManager:SendInteract(obj:id(), 0, false)
+            XrrWorld():SendInteract(obj:id(), 0, false)
         end
     end
 
@@ -32,7 +30,7 @@ function apply()
             xr_sound.set_sound_play(AC_ID, "inv_matches")
             cf:turn_on()
             cf_suppress[obj:id()] = true
-            GameManager:SendInteract(obj:id(), 0, true)
+            XrrWorld():SendInteract(obj:id(), 0, true)
         else
             actor_effects.play_item_fx("matches_script")
             actor_menu.set_msg(1, game.translate_string("st_fail"), 3)
@@ -81,7 +79,7 @@ function apply()
                 else
                     local prev = cf_prev_state[id]
                     if prev ~= nil and prev ~= on then
-                        GameManager:SendInteract(id, 0, on)
+                        XrrWorld():SendInteract(id, 0, on)
                     end
                     cf_prev_state[id] = on
                 end
@@ -104,7 +102,7 @@ function apply()
         local period = snd:length()
         snd:play_no_feedback(db.actor, 0, 0, db.actor:position(), 1.0, 1.0)
         actor_effects.play_continuous_effect(period)
-        GameManager:SendPeerAnimLoopItem("guitar_0", period / 1000, "music\\guitar_" .. n, obj:section())
+        XrrPlayers():SendPeerAnimLoopItem("guitar_0", period / 1000, "music\\guitar_" .. n, obj:section())
     end
 
     itms_manager.use_harmonica = function(obj)
@@ -114,7 +112,7 @@ function apply()
         local period = snd:length()
         snd:play_no_feedback(db.actor, 0, 0, db.actor:position(), 1.0, 1.0)
         actor_effects.play_continuous_effect(period)
-        GameManager:SendPeerAnimLoopItem("harmonica_0", period / 1000, "music\\harmonica_" .. n, obj:section())
+        XrrPlayers():SendPeerAnimLoopItem("harmonica_0", period / 1000, "music\\harmonica_" .. n, obj:section())
     end
 
     -- ---- BUTTON ----
@@ -125,8 +123,8 @@ function apply()
     end
     function ph_button.ph_button:use_callback()
         if not self.object then return end
-        GameManager:SendPeerAnim("knopka_0", 1.7, "")
-        GameManager:SendInteract(self.object:id(), 2, true)
+        XrrPlayers():SendPeerAnim("knopka_0", 1.7, "")
+        XrrWorld():SendInteract(self.object:id(), 2, true)
         self:try_switch()
     end
 
@@ -137,7 +135,7 @@ function apply()
             xr_sound.set_sound_play(self.object:id(), self.st.snd_open_start)
         end
         self:try_switch()
-        GameManager:SendInteract(self.object:id(), 1, self.st.closed)
+        XrrWorld():SendInteract(self.object:id(), 1, self.st.closed)
     end
 
     ph_door.try_to_open_door = function(npc, opened_doors)

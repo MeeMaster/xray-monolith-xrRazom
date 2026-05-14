@@ -53,8 +53,8 @@ local function broadcast_task(task_id)
     local tm  = task_manager.get_task_manager()
     local tma = tm and tm.task_info[task_id]
     if not tma then return end
-    GameManager:SendGetTask(task_id, tma.task_giver_id or 65535, tma.stage or 0,
-                           tma.current_target or 0)
+    XrrAlife():SendGetTask(task_id, tma.task_giver_id or 65535, tma.stage or 0,
+                          tma.current_target or 0)
 end
 
 function apply()

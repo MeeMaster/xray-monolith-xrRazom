@@ -8,8 +8,6 @@
   Peer-side: suppresses autonomous weather selection (host is authoritative).
 ]]
 
-local GameManager = XrrNet()
-
 local _orig_surge_start = surge_manager.CSurgeManager.start
 local _orig_surge_stop  = surge_manager.CSurgeManager.end_surge
 local _orig_dream2      = ui_sleep_dialog.dream_callback2
@@ -31,34 +29,34 @@ end
 local function apply_host()
     function surge_manager.CSurgeManager:start(manual, force)
         _orig_surge_start(self, manual, force)
-        GameManager:SendEmissionPsy(false, true)
+        XrrWorld():SendEmissionPsy(false, true)
         return true
     end
 
     function surge_manager.CSurgeManager:end_surge(manual, force)
         _orig_surge_stop(self, manual, force)
-        GameManager:SendEmissionPsy(false, false)
+        XrrWorld():SendEmissionPsy(false, false)
         return true
     end
 
     if PSI_CLASS and _orig_psi_start then
         function PSI_CLASS:start(manual, force)
             _orig_psi_start(self, manual, force)
-            GameManager:SendEmissionPsy(true, true)
+            XrrWorld():SendEmissionPsy(true, true)
             return true
         end
 
         function PSI_CLASS:finish(manual, force)
             _orig_psi_stop(self, manual, force)
-            GameManager:SendEmissionPsy(true, false)
+            XrrWorld():SendEmissionPsy(true, false)
             return true
         end
     end
 
     ui_sleep_dialog.dream_callback2 = function()
         _orig_dream2()
-        GameManager:SendTimeChanged()
-        GameManager:SendWeatherChanged(true)
+        XrrWorld():SendTimeChanged()
+        XrrWorld():SendWeatherChanged(true)
         return true
     end
 
@@ -70,7 +68,7 @@ local function apply_host()
         WM.select_weather = function(self, now)
             _orig_select(self, now)
             if self.weather_file then
-                GameManager:SendWeatherChanged(now and true or false)
+                XrrWorld():SendWeatherChanged(now and true or false)
             end
         end
     end

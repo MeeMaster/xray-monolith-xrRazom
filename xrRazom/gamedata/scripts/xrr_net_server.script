@@ -17,7 +17,7 @@ local player_ready = {}
 local function has_peer_file(peer_netid)
     local nick = player_nicknames[peer_netid]
     if not nick then return false end
-    return GameManager:HasPeerData(nick)
+    return XrrPlayers():HasPeerData(nick)
 end
 
 -- Join-time bulk + per-peer proxy stalker lifecycle live entirely on the C++ side:
@@ -45,13 +45,13 @@ function OnPlayerConnected(player_netid, nickname)
         if has_peer_file(player_netid) then
             -- Returning peer: has a character — skip faction UI, transition directly.
             local nick = player_nicknames[player_netid] or ""
-            local faction = GameManager:GetPeerFaction(nick)
-            GameManager:SendLoadLevel(player_netid, level.name(),
+            local faction = XrrPlayers():GetPeerFaction(nick)
+            XrrPlayers():SendLoadLevel(player_netid, level.name(),
                 db.actor:level_vertex_id(), db.actor:game_vertex_id(),
                 pos.x, pos.y, pos.z, faction)
         else
             -- New peer: no character — show faction/loadout selection screen.
-            GameManager:SendShowStart(player_netid, level.name(),
+            XrrPlayers():SendShowStart(player_netid, level.name(),
                 db.actor:level_vertex_id(), db.actor:game_vertex_id(),
                 pos.x, pos.y, pos.z)
         end
@@ -83,10 +83,10 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
         news_manager.send_tip(db.actor, nick .. " joined the session", nil, "nano", 6000)
     end
 
-    XrrNet():EmitJoinSyncTo(player_netid)
+    XrrPlayers():EmitJoinSyncTo(player_netid)
 
     if lvid and gvid then
-        XrrNet():SpawnPeerProxy(
+        XrrPlayers():SpawnPeerProxy(
             player_netid, nick, visual or "", faction or "",
             weapon_section or "", active_slot or 0,
             x, y, z, lvid, gvid)
@@ -118,7 +118,7 @@ function OnPlayerDisconnected(player_netid, nickname)
     local was_ready = player_ready[player_netid]
     player_nicknames[player_netid] = nil
     player_ready[player_netid] = nil
-    XrrNet():ReleasePeerProxy(player_netid)
+    XrrPlayers():ReleasePeerProxy(player_netid)
     -- Only show tip if peer made it in-game; pre-game disconnects are silent.
     if was_ready and db.actor then
         local name = (nickname and nickname ~= "") and nickname or ("peer " .. tostring(player_netid))
