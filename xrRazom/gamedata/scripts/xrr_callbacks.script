@@ -210,16 +210,7 @@ function on_game_start()
     -- Remove when xrr_patch_quests.script is promoted (it provides the same hooks plus more).
     xrr_patch_tasks.apply()
 
-    -- [HOOK 2] MP event names — fired by the DLL when players connect/chat/etc.
-    AddScriptCallback("onmp_player_connected")
-    AddScriptCallback("onmp_player_changed_level")
-    AddScriptCallback("onmp_player_chatted_message")
-    AddScriptCallback("onmp_player_changed_visual")
-    AddScriptCallback("onmp_player_info_portion")
-    AddScriptCallback("onmp_player_interact")
-    AddScriptCallback("onmp_entity_spawned")
-
-    -- [HOOK 3] Per-module on_game_start registrations.
+    -- [HOOK 2] Per-module on_game_start registrations.
     -- xrr_patch_quests.on_game_start()
     xrr_net_server.on_game_start()
 
