@@ -3,7 +3,7 @@
 #include <steam/isteamnetworkingsockets.h>
 
 // Wraps the GNS listen socket on the host side.
-// Exposed to Lua as SteamServer().
+// Lua: XrrNet():IsListening() / StopListening().
 class XrrServer
 {
 public:
@@ -28,7 +28,7 @@ private:
 
 
 // Wraps the GNS outbound connection on the client side.
-// Exposed to Lua as SteamClient().
+// Lua: XrrNet():IsConnected() / Disconnect().
 class XrrClient
 {
 public:

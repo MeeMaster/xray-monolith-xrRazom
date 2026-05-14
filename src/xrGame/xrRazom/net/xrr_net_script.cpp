@@ -1,7 +1,6 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_net_manager.h"
-#include "xrr_net_sockets.h"
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_player_sync.h"
 #include "../sync/xrr_container_sync.h"
@@ -11,9 +10,13 @@
 
 using namespace luabind;
 
-static XrrNetManager* lua_SteamGameManager() { return XrrNetManager::instance(); }
-static XrrServer*     lua_SteamServer()      { return XrrNetManager::instance()->get_server(); }
-static XrrClient*     lua_SteamClient()      { return XrrNetManager::instance()->get_client(); }
+static XrrNetManager* lua_XrrNet() { return XrrNetManager::instance(); }
+
+// Server/client socket methods folded into XrrNet — no separate Lua objects.
+static bool lua_IsListening(XrrNetManager* m)  { return m->get_server()->is_socket_open(); }
+static void lua_StopListening(XrrNetManager* m) { m->get_server()->close_listen_socket(); }
+static bool lua_IsConnected(XrrNetManager* m)   { return m->get_client()->is_connected(); }
+static void lua_Disconnect(XrrNetManager* m)    { m->get_client()->disconnect(); }
 
 // u64 has no default luabind converter — all u64 crossing the Lua boundary use double.
 // Matches how C++ pushes peer_id via lua_pushnumber; Steam IDs fit in double (53-bit mantissa).
@@ -151,22 +154,12 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SyncTaskWith",    &lua_sync_task_with)
             .def("SyncEmissionPsy", &lua_sync_emission_psy),
 
-        class_<XrrServer>("SteamServerType")
-            .def("IsSteamSocketOpen",  &XrrServer::is_socket_open)
-            .def("CloseListenSocket",  &XrrServer::close_listen_socket),
-
-        class_<XrrClient>("SteamClientType")
-            .def("IsConnected",  &XrrClient::is_connected)
-            .def("Disconnect",   &XrrClient::disconnect),
-
-        // TODO: removed STogether dead binds (OnICustomScriptAction, OnIDrop,
-        // OnRequest, SetSectionMissmatchCheck, SetTransferToAnotherLVL,
-        // SetDrawNetworkStats). Investigate whether any deserve typed replacements:
-        //   - item drop sync (was OnIDrop — need inventory sync design)
-        //   - section mismatch checking (mod compat validation)
-        //   - network stats overlay (debug HUD)
-        class_<XrrNetManager>("SteamGameManagerType")
+        class_<XrrNetManager>("XrrNetType")
             .def("IsHost",                   &XrrNetManager::is_host)
+            .def("IsListening",              &lua_IsListening)
+            .def("StopListening",            &lua_StopListening)
+            .def("IsConnected",              &lua_IsConnected)
+            .def("Disconnect",               &lua_Disconnect)
             .def("GetNickName",              &XrrNetManager::get_nickname)
             .def("GetMySNETID",              &lua_GetMySNETID)
             .def("GetPlayerManager",         &XrrNetManager::get_player_manager)
@@ -248,9 +241,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendPeerQuicksaveRequest",     &XrrNetManager::send_peer_quicksave_request)
             .def("SendPeerLoadLastSaveRequest",  &XrrNetManager::send_peer_load_last_save_request),
 
-        def("SteamGameManager",       &lua_SteamGameManager),
-        def("SteamServer",            &lua_SteamServer),
-        def("SteamClient",            &lua_SteamClient),
+        def("XrrNet",                  &lua_XrrNet),
+        def("SteamGameManager",        &lua_XrrNet),
         def("xrr_force_destroy_object", &xrr_force_destroy_object)
     ];
 }

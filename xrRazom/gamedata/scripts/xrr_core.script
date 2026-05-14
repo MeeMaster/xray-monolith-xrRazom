@@ -15,16 +15,11 @@ local INVALID_ID = 65535
 local MCM_PATH   = "xrrazom"
 
 -- ============================================================
--- DLL HANDLES
--- SteamGameManager() — singleton host/client controller
--- SteamServer()      — server socket
--- SteamClient()      — client socket
+-- DLL HANDLE
+-- XrrNet() — singleton networking facade (session, RPCs, mirrors, proxies)
 -- ============================================================
-_G.GameManager   = SteamGameManager()
-_G.ServerSocket  = SteamServer()
-_G.ClientSocket  = SteamClient()
-printf("[xrRazom] xrr_core: GameManager=%s ServerSocket=%s ClientSocket=%s",
-    tostring(GameManager), tostring(ServerSocket), tostring(ClientSocket))
+_G.GameManager = XrrNet()
+printf("[xrRazom] xrr_core: GameManager=%s", tostring(GameManager))
 
 -- Apply nickname immediately so HELLO carries the right name even before any game loads.
 -- RestoreSettings() will re-apply it later if the user changes it in MCM.
@@ -131,8 +126,8 @@ end
 -- ============================================================
 -- HOST / CLIENT PREDICATES
 -- ============================================================
-_G.IIsConnected = function() return ClientSocket:IsConnected() end
-_G.IIsHosted    = function() return ServerSocket:IsSteamSocketOpen() end
+_G.IIsConnected = function() return GameManager:IsConnected() end
+_G.IIsHosted    = function() return GameManager:IsListening() end
 _G.IIsHost      = function()
     if not (IIsHosted() or IIsConnected()) then return true end
     return GameManager:IsHost()

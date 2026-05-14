@@ -41,14 +41,14 @@ src/xrGame/xrRazom/
             xrr_buf.h              ← XrrWriter/XrrReader (message serialisation)
             xrr_lua_call.h         ← safe Lua callback helpers
             xrr_gns_version.h      ← GNS protocol version constant
-  net/      xrr_net_manager.h/cpp  ← XrrNetManager singleton (Lua: SteamGameManager())
+  net/      xrr_net_manager.h/cpp  ← XrrNetManager singleton (Lua: XrrNet())
             xrr_net_manager_send.cpp ← outbound RPC send methods
             xrr_net_rpc.h          ← XrrMsgType enum + AiStateMask + XrrRpcDispatcher
             xrr_net_rpc.cpp        ← all inbound message handlers (dispatch_one switch)
             xrr_net_handshake.h/cpp ← connection handshake + nickname validation
             xrr_net_init.h/cpp     ← GNS library init/shutdown
             xrr_net_sockets.h/cpp  ← GNS socket wrappers
-            xrr_net_script.cpp     ← luabind registrations (GameManager / SteamGameManager)
+            xrr_net_script.cpp     ← luabind registrations (XrrNet / GameManager)
             xrr_net_level_change.cpp ← level transition orchestration
             xrr_net_send_level.cpp ← LOAD_LEVEL outbound
             xrr_rpc_join.cpp       ← join-phase bulk handlers
@@ -157,7 +157,7 @@ xrRazom/gamedata/scripts/
 
 **Cross-script globals:** write `_G.MyName = value`; read as `MyName`. Never use `setfenv` on xrRazom modules.
 
-**DLL → Lua → DLL round-trips are forbidden.** If C++ fires a Lua callback and that callback's only work is to call back into C++ (GameManager / SteamGameManager / engine methods), that is a loop — move the logic to C++.
+**DLL → Lua → DLL round-trips are forbidden.** If C++ fires a Lua callback and that callback's only work is to call back into C++ (GameManager / XrrNet / engine methods), that is a loop — move the logic to C++.
 
 **Heavy sync logic belongs in C++.** Lua gets only essentials: callbacks, MCM, thin wrappers. Promote Lua prototypes to C++ when they need performance, stability, or closure from Lua's scripting environment.
 
@@ -165,7 +165,7 @@ xrRazom/gamedata/scripts/
 
 ## Runtime topology
 
-- `XrrNetManager::instance()` — singleton; Lua sees it as `SteamGameManager()` (luabind alias `GameManager`).
+- `XrrNetManager::instance()` — singleton; Lua sees it as `XrrNet()` (stored in `_G.GameManager`; legacy alias `SteamGameManager()` kept).
 - `XrrNetManager::is_host()` — true on the server-side process. `IsGameTypeSingle()` is always true in Anomaly; ignore it entirely.
 - The GNS poll thread calls `enqueue()` on the inbound queue. `dispatch_pending()` drains it on the main game tick (`XrrNetManager::update`).
 - Join is two-phase: Phase A = host sends bulk snapshots; `JOIN_PRE_COMPLETE (0x2E)` closes Phase A and opens the peer's first-update gate. Phase B = real-time delta stream begins.
