@@ -197,27 +197,6 @@ static Fvector find_free_spawn_pos(const Fvector& wanted, u32 lvid)
     return best;
 }
 
-// ── Proxy spawn weapon queue ──────────────────────────────────────────────────
-// Lua OnClientReady (via spawn_peer_proxy) registers the peer's initial weapon
-// here while the proxy stalker is still pending online. xrr_on_object_net_spawn
-// consumes it the moment Level().Objects.net_Find can resolve the proxy.
-
-void XrrNetManager::register_proxy_spawn_weapon(u16 proxy_id, u8 slot, pcstr section)
-{
-    if (!section || slot == 0) return;
-    m_proxy_spawn_weapons[proxy_id] = ProxySpawnWeapon{ slot, xr_string(section) };
-}
-
-bool XrrNetManager::consume_proxy_spawn_weapon(u16 proxy_id, u8& out_slot, xr_string& out_section)
-{
-    auto it = m_proxy_spawn_weapons.find(proxy_id);
-    if (it == m_proxy_spawn_weapons.end()) return false;
-    out_slot    = it->second.slot;
-    out_section = it->second.section;
-    m_proxy_spawn_weapons.erase(it);
-    return true;
-}
-
 // ── Join-time bulk: online entities + inventories → single peer ───────────────
 // Replaces the Lua emit_online_entities_to_peer + send_inventories_to_peer pair
 // from xrr_net_server.script. Walks Level().Objects directly so there's no
@@ -511,7 +490,8 @@ void XrrNetManager::release_peer_proxy(u64 peer_netid)
 
     // Drop the player-dummy registration and any queued initial weapon.
     release_player_dummy(peer_netid);
-    m_proxy_spawn_weapons.erase(static_cast<u16>(host_id));
+    u8 dummy_slot; xr_string dummy_sec;
+    consume_proxy_spawn_weapon(static_cast<u16>(host_id), dummy_slot, dummy_sec);
 
     Msg("[xrRazom][Server] Released peer proxy id=%u for peer %llu", host_id, peer_netid);
 }

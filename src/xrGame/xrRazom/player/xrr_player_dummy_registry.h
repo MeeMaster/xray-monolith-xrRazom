@@ -1,0 +1,33 @@
+#pragma once
+#include "xrCore/_stl_extensions.h"  // xr_string
+#include <unordered_map>
+#include <unordered_set>
+
+struct ProxySpawnWeapon { u8 slot{ 0 }; xr_string section; };
+
+struct RemovedDummy { u32 host_id{ 0 }; u16 client_id{ u16(-1) }; };
+
+class XrrPlayerDummyRegistry
+{
+public:
+    void    add(u64 peer_netid, u32 host_id, u16 client_id);
+    RemovedDummy remove(u64 peer_netid);
+    void    clear();
+
+    bool    is_dummy(u32 host_id)    const { return m_host_ids.count(host_id) > 0; }
+    bool    is_dummy_local(u16 id)   const { return m_client_ids.count(id) > 0; }
+    u16     client_id(u64 netid)     const;
+    u32     host_id(u64 netid)       const;
+    u64     peer_netid(u32 host_id)  const;
+    const std::unordered_set<u32>& host_ids() const { return m_host_ids; }
+
+    void    register_proxy_weapon(u16 proxy_id, u8 slot, pcstr section);
+    bool    consume_proxy_weapon(u16 proxy_id, u8& out_slot, xr_string& out_section);
+
+private:
+    std::unordered_set<u32>              m_host_ids;
+    std::unordered_set<u16>              m_client_ids;
+    std::unordered_map<u64, u32>         m_netid_to_host;
+    std::unordered_map<u64, u16>         m_netid_to_client;
+    std::unordered_map<u16, ProxySpawnWeapon> m_proxy_weapons;
+};

@@ -19,10 +19,6 @@
 #include "xrr_rpc_monster_ability.h"
 #include "Level.h"
 #include "Actor.h"
-#include "Inventory.h"
-#include "InventoryOwner.h"
-#include "Weapon.h"
-#include "actor_defs.h"
 #include "ai_object_location.h"
 #include "CustomMonster.h"  // smart_cast + invulnerable() for set_friendly_fire apply
 #include "ai_space.h"
@@ -30,7 +26,6 @@
 #include "alife_object_registry.h"
 #include "xrServer.h"
 #include "xrMessages.h"
-#include "xrServer_Objects_ALife_Items.h"
 #include "map_manager.h"
 #include "map_location.h"
 #include "script_engine.h"
@@ -207,81 +202,10 @@ void XrrNetManager::set_game_loaded(bool loaded)
     {
         CActor* actor = Actor();
         u32 money = actor ? actor->get_money() : 0;
-        Msg("[xrRazom] set_game_loaded(true): actor money=%u, pending_restore_money=%u, pending_inv=%u",
-            money, m_pending_restore_money, (u32)m_pending_restore_inventory.size());
+        Msg("[xrRazom] set_game_loaded(true): actor money=%u, pending_restore=%s",
+            money, m_pending_restore.has_pending() ? "yes" : "no");
 
-        // Release stale proxy entities. Normally offline after a level transition;
-        // may still be online during same-level save reloads.
-        if (!m_stale_proxy_host_ids.empty())
-        {
-            if (const CALifeSimulator* ca = ai().get_alife())
-            {
-                CALifeSimulator* a = const_cast<CALifeSimulator*>(ca);
-                for (u32 hid : m_stale_proxy_host_ids)
-                {
-                    CSE_Abstract* se = ca->objects().object(static_cast<u16>(hid), true);
-                    if (!se) continue;
-                    CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
-                    if (ao && ao->m_bOnline && g_pGameLevel)
-                    {
-                        NET_Packet P;
-                        P.w_begin(M_EVENT);
-                        P.w_u32(Level().timeServer());
-                        P.w_u16(GE_DESTROY);
-                        P.w_u16(static_cast<u16>(hid));
-                        Level().Send(P, net_flags(TRUE, TRUE));
-                        Msg("[xrRazom] GE_DESTROY stale online proxy id=%u", hid);
-                    }
-                    else
-                    {
-                        a->release(se, true);
-                        Msg("[xrRazom] Released stale proxy id=%u", hid);
-                    }
-                }
-            }
-            m_stale_proxy_host_ids.clear();
-        }
-
-        // Release stale mirror NPC entities + their children (peer-side).
-        // Children = default loadout items the engine spawns from the NPC's
-        // section config. If not released they orphan in the alife DB, get
-        // saved in autosave, and accumulate across transitions → OOM.
-        if (!m_stale_mirror_client_ids.empty())
-        {
-            if (const CALifeSimulator* ca = ai().get_alife())
-            {
-                CALifeSimulator* a = const_cast<CALifeSimulator*>(ca);
-                for (u16 cid : m_stale_mirror_client_ids)
-                {
-                    CSE_Abstract* se = ca->objects().object(cid, true);
-                    if (!se) continue;
-                    CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
-                    if (ao && ao->m_bOnline && g_pGameLevel)
-                    {
-                        NET_Packet P;
-                        P.w_begin(M_EVENT);
-                        P.w_u32(Level().timeServer());
-                        P.w_u16(GE_DESTROY);
-                        P.w_u16(cid);
-                        Level().Send(P, net_flags(TRUE, TRUE));
-                        Msg("[xrRazom] GE_DESTROY stale online mirror id=%u", cid);
-                    }
-                    else
-                    {
-                        const xr_vector<u16> children_copy = se->children;
-                        for (u16 child_id : children_copy)
-                        {
-                            CSE_Abstract* child_se = ca->objects().object(child_id, true);
-                            if (child_se) a->release(child_se, true);
-                        }
-                        a->release(se, true);
-                        Msg("[xrRazom] Released stale mirror id=%u children=%u",
-                            cid, (u32)children_copy.size());
-                    }
-                }
-            }
-            m_stale_mirror_client_ids.clear();
-        }
+        m_stale_cleanup.release_all();
     }
     if (!loaded)
     {
@@ -290,13 +214,6 @@ void XrrNetManager::set_game_loaded(bool loaded)
         m_phys_broadcast.reset(); // drop tracked physics objects
         xrr_player_sync_reset();  // reset baseline so next tick sends a full heartbeat, not a delta
     }
-}
-void XrrNetManager::collect_stale_mirrors()
-{
-    const auto& ids = m_mirrors.client_ids();
-    m_stale_mirror_client_ids.reserve(m_stale_mirror_client_ids.size() + ids.size());
-    for (u16 id : ids)
-        m_stale_mirror_client_ids.push_back(id);
 }
 
 void XrrNetManager::set_max_players(int n)            { m_max_players = n; }
@@ -447,22 +364,18 @@ void XrrNetManager::update(lua_State* L)
     // Gate: hold gameplay messages while the level is loading.
     if (m_game_loaded)
     {
-        // One-shot: restore inventory received in LOAD_LEVEL for returning peers.
-        if (!m_pending_restore_inventory.empty() || m_pending_restore_money > 0
-            || m_has_pending_quickslots)
-            try_restore_pending_inventory();
-
-        // Deferred equip: items need a frame to arrive via Process_spawn.
-        if (m_pending_equip_frames > 0 || m_pending_holster_frames > 0)
-            try_deferred_equip();
+        // Restore inventory + deferred equip for returning peers.
+        m_pending_restore.tick(m_player_sync);
 
         m_rpc.dispatch_pending(L);
-        m_mirrors.drain_pending_mirror_spawns();
-        m_mirrors.drain_pending_mirror_setups();
+        m_mirrors.drain_pending_mirror_spawns(
+            m_online_bulk.inbound_source_netid(),
+            [this](u64 n, u32 h, u16 c) { register_player_dummy(n, h, c); });
+        m_mirrors.drain_pending_mirror_setups(m_friendly_fire);
         m_mirrors.drain_pending_slot_activations();
         m_mirrors.drain_pending_torch_switches();
         m_mirrors.drain_pending_grenades();
-        drain_pending_inventories();
+        m_npc_inv_queue.drain(m_mirrors);
         xrr_player_sync_poll_equipped(this);
         xrr_player_quickslots_poll(this);
         xrr_tick_gravi_waves();
@@ -523,299 +436,19 @@ void XrrNetManager::block_info_portion(pcstr name)
     m_blocked_info_portions.emplace_back(name);
 }
 
-// ── Pending join ──────────────────────────────────────────────────────────────
-
-void XrrNetManager::set_pending_join(pcstr level, u32 lvid, u32 gvid, float x, float y, float z)
-{
-    m_pending_join_level = level ? level : "";
-    m_pending_join_lvid  = lvid;
-    m_pending_join_gvid  = gvid;
-    m_pending_join_x     = x;
-    m_pending_join_y     = y;
-    m_pending_join_z     = z;
-}
-
-void XrrNetManager::clear_pending_join()
-{
-    m_pending_join_level.clear();
-    m_pending_join_lvid = 0;
-    m_pending_join_gvid = 0;
-    m_pending_join_x = m_pending_join_y = m_pending_join_z = 0.f;
-}
-
-bool XrrNetManager::has_pending_join() const
-{
-    return !m_pending_join_level.empty();
-}
-
-// ── Pending inventory restore ────────────────────────────────────────────────
-
-void XrrNetManager::set_pending_restore(xr_vector<PeerInventoryItem>&& inv, u32 money,
-                                        pcstr armor, pcstr weapon, u8 slot, pcstr helmet)
-{
-    m_pending_restore_inventory = std::move(inv);
-    m_pending_restore_money     = money;
-    m_pending_equip_armor       = armor  ? armor  : "";
-    m_pending_equip_weapon      = weapon ? weapon : "";
-    m_pending_equip_helmet      = helmet ? helmet : "";
-    m_pending_equip_slot        = slot;
-}
-
-void XrrNetManager::set_pending_quickslots(const xr_string slots[4])
-{
-    for (int i = 0; i < 4; ++i)
-        m_pending_quickslots[i] = slots[i];
-    m_has_pending_quickslots = true;
-}
-
-void XrrNetManager::clear_pending_restore()
-{
-    m_pending_restore_inventory.clear();
-    m_pending_restore_money = 0;
-    m_pending_equip_armor.clear();
-    m_pending_equip_weapon.clear();
-    m_pending_equip_helmet.clear();
-    m_pending_equip_slot  = 0;
-    m_pending_equip_frames  = 0;
-    m_pending_holster_frames = 0;
-    m_pending_slot_assignments.clear();
-    for (int i = 0; i < 4; ++i)
-        m_pending_quickslots[i].clear();
-    m_has_pending_quickslots = false;
-}
-
-void XrrNetManager::try_restore_pending_inventory()
-{
-    if (m_pending_restore_inventory.empty() && m_pending_restore_money == 0)
-        return;
-
-    CActor* actor = Actor();
-    if (!actor || !actor->g_Alive()) return;
-    if (!ai().get_alife()) return;
-
-    CALifeSimulatorBase* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-    const Fvector& pos = actor->Position();
-    u32 lvid = actor->ai_location().level_vertex_id();
-    GameGraph::_GRAPH_ID gvid = actor->ai_location().game_vertex_id();
-    u16 parent_id = actor->ID();
-
-    if (m_pending_restore_money > 0)
-    {
-        actor->set_money(m_pending_restore_money, false);
-        Msg("[xrRazom] Inventory restore: set money to %u", m_pending_restore_money);
-    }
-
-    u32 spawned = 0;
-    for (const auto& item : m_pending_restore_inventory)
-    {
-        // Actor is online — must use Process_spawn path (same as Lua alife():create)
-        NET_Packet packet;
-        packet.w_begin(M_SPAWN);
-        packet.w_stringZ(item.section.c_str());
-
-        CSE_Abstract* tmp = alife->spawn_item(
-            item.section.c_str(), pos, lvid, gvid, parent_id, false);
-        if (!tmp) continue;
-
-        if (CSE_ALifeInventoryItem* ii = tmp->cast_inventory_item())
-        {
-            ii->m_fCondition = item.condition;
-            for (const auto& upg : item.upgrades)
-                ii->add_upgrade(upg.c_str());
-        }
-
-        if (CSE_ALifeItemAmmo* ammo_se = tmp->cast_item_ammo())
-            ammo_se->a_elapsed = item.count;
-        else if (CSE_ALifeItemWeapon* wpn_se = tmp->cast_item_weapon())
-        {
-            wpn_se->a_elapsed = item.ammo_elapsed;
-            wpn_se->m_addon_flags.assign(item.addon_state);
-        }
-
-        tmp->Spawn_Write(packet, FALSE);
-        alife->server().FreeID(tmp->ID, 0);
-        F_entity_Destroy(tmp);
-
-        ClientID clientID;
-        clientID.set(0xffff);
-
-        u16 dummy;
-        packet.r_begin(dummy);
-        VERIFY(dummy == M_SPAWN);
-
-        CSE_Abstract* se = alife->server().Process_spawn(packet, clientID);
-        if (se) ++spawned;
-    }
-
-    Msg("[xrRazom] Inventory restore: spawned %u items from %u entries",
-        spawned, (u32)m_pending_restore_inventory.size());
-
-    m_pending_slot_assignments.clear();
-    for (const auto& item : m_pending_restore_inventory)
-    {
-        if (item.place == 1 || item.place == 2) // eItemPlaceSlot or eItemPlaceBelt
-            m_pending_slot_assignments.push_back({item.section, item.slot, item.place});
-    }
-    if (!m_pending_slot_assignments.empty())
-        Msg("[xrRazom] Saved %u slot/belt assignments for deferred equip",
-            (u32)m_pending_slot_assignments.size());
-
-    m_pending_restore_inventory.clear();
-    m_pending_restore_money = 0;
-
-    // Apply deferred quickslots — must happen AFTER actor spawn so CActor::load
-    // (which reads from save/user.ltx) doesn't overwrite our values.
-    if (m_has_pending_quickslots)
-    {
-        for (int i = 0; i < 4; ++i)
-        {
-            xr_strcpy(ACTOR_DEFS::g_quick_use_slots[i],
-                       sizeof(ACTOR_DEFS::g_quick_use_slots[i]),
-                       m_pending_quickslots[i].c_str());
-            m_pending_quickslots[i].clear();
-        }
-        m_has_pending_quickslots = false;
-        Msg("[xrRazom] Quickslots restored: [%s] [%s] [%s] [%s]",
-            ACTOR_DEFS::g_quick_use_slots[0], ACTOR_DEFS::g_quick_use_slots[1],
-            ACTOR_DEFS::g_quick_use_slots[2], ACTOR_DEFS::g_quick_use_slots[3]);
-    }
-
-    // Always start deferred equip countdown — even with empty weapon/armor/helmet
-    // the un-slot window needs to run to undo Process_spawn auto-equip.
-    m_pending_equip_frames = 3;
-}
-
-void XrrNetManager::try_deferred_equip()
-{
-    // ── Persistent weapon un-slot window ─────────────────────────────────────
-    // Items arrive via Process_spawn over many frames. Each weapon triggers
-    // CInventory::Slot auto-slot + auto-activate (SelectBestWeapon). Un-slot
-    // late-arriving weapons from slots that have no saved assignment.
-    if (m_pending_holster_frames > 0)
-    {
-        --m_pending_holster_frames;
-        CActor* actor = Actor();
-        if (actor && actor->g_Alive())
-        {
-            CInventory& inv = actor->inventory();
-            for (u16 s = KNIFE_SLOT; s <= inv.LastSlot(); ++s)
-            {
-                bool has_assignment = false;
-                for (const auto& a : m_pending_slot_assignments)
-                    if (a.place == 1 && a.slot == s) { has_assignment = true; break; }
-                if (has_assignment) continue;
-
-                PIItem si = inv.ItemFromSlot(s);
-                if (!si) continue;
-                if (smart_cast<CWeapon*>(&si->object()))
-                {
-                    inv.Ruck(si);
-                    Msg("[xrRazom] Holster window: moved %s from slot %u to ruck",
-                        si->object().cNameSect().c_str(), s);
-                }
-            }
-        }
-        if (m_pending_holster_frames == 0)
-        {
-            m_pending_slot_assignments.clear();
-            m_pending_equip_slot = 0;
-            // Trigger immediate inventory snapshot so host PeerDb gets correct
-            // place/slot values for all items (including backpack, belt artifacts).
-            m_player_sync.inv_send_accum_ms = 30000;
-        }
-    }
-
-    // ── One-shot equip pass (fires once at frame countdown == 0) ─────────────
-    if (m_pending_equip_frames <= 0) return;
-    if (--m_pending_equip_frames > 0) return;
-
-    CActor* actor = Actor();
-    if (!actor || !actor->g_Alive()) return;
-
-    CInventory& inv = actor->inventory();
-
-    // Phase 1: Un-slot all items from all slots → ruck (deterministic state).
-    u32 cleared = 0;
-    for (u16 s = KNIFE_SLOT; s <= inv.LastSlot(); ++s)
-    {
-        PIItem si = inv.ItemFromSlot(s);
-        if (si)
-        {
-            inv.Ruck(si);
-            ++cleared;
-        }
-    }
-
-    // Phase 2a: Slot items first — outfit must be equipped before belt (BeltWidth
-    // depends on outfit), so all slot assignments run before any belt assignment.
-    u32 slotted = 0, belted = 0;
-    for (const auto& a : m_pending_slot_assignments)
-    {
-        if (a.place != 1) continue; // eItemPlaceSlot only
-        for (PIItem pi : inv.m_all)
-        {
-            if (!pi) continue;
-            if (a.section != pi->object().cNameSect().c_str()) continue;
-            if (pi->CurrPlace() == eItemPlaceSlot) continue;
-            bool activate = (a.slot == m_pending_equip_slot);
-            if (inv.Slot(a.slot, pi, !activate))
-            {
-                ++slotted;
-                Msg("[xrRazom] Deferred equip: slotted %s → slot %u%s",
-                    a.section.c_str(), a.slot, activate ? " (active)" : "");
-            }
-            break;
-        }
-    }
-
-    // Phase 2b: Belt items — outfit is now equipped so BeltWidth() is valid.
-    for (const auto& a : m_pending_slot_assignments)
-    {
-        if (a.place != 2) continue; // eItemPlaceBelt only
-        for (PIItem pi : inv.m_all)
-        {
-            if (!pi) continue;
-            if (a.section != pi->object().cNameSect().c_str()) continue;
-            if (pi->CurrPlace() == eItemPlaceBelt) continue;
-            if (inv.Belt(pi))
-            {
-                ++belted;
-                Msg("[xrRazom] Deferred equip: belted %s", a.section.c_str());
-            }
-            break;
-        }
-    }
-
-    m_pending_holster_frames = 15;
-
-    Msg("[xrRazom] Deferred equip: cleared %u slots, slotted %u, belted %u (active_slot=%u, assignments=%u)",
-        cleared, slotted, belted, m_pending_equip_slot, (u32)m_pending_slot_assignments.size());
-
-    m_pending_equip_armor.clear();
-    m_pending_equip_weapon.clear();
-    m_pending_equip_helmet.clear();
-}
 
 // ── Player dummy NPC management ───────────────────────────────────────────────
 
 void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 client_id)
 {
-    m_player_dummy_host_ids.insert(host_id);
-    m_player_dummy_client_ids.insert(client_id);
-    m_netid_to_dummy_host_id[peer_netid]   = host_id;
-    m_netid_to_dummy_client_id[peer_netid] = client_id;
-    // Mirror infrastructure reuse: makes xrr_is_mirror_npc() return true so AI brain is suppressed,
-    // and populates the ID translation table so get_local_id_by_server_id() works on both sides.
+    m_dummies.add(peer_netid, host_id, client_id);
+
     m_mirrors.add(host_id, client_id);
     m_players.register_id(static_cast<u16>(host_id), client_id);
 
-    // Install spine-bone callbacks on the proxy so torso roll (Q/E lean) from
-    // PLAYER_LEAN reaches the rendered skeleton — stalker NPCs have no native
-    // lean. Idempotent; re-installed after every visual swap in PLAYER_EQUIPPED.
     if (g_pGameLevel)
         xrr_install_player_lean(Level().Objects.net_Find(client_id));
 
-    // PDA / minimap marker so the peer's proxy is visible on the map.
     if (g_pGameLevel)
     {
         CMapLocation* ml = Level().MapManager().AddMapLocation("green_location", client_id);
@@ -837,61 +470,21 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
 
 void XrrNetManager::release_player_dummy(u64 peer_netid)
 {
-    auto it_host = m_netid_to_dummy_host_id.find(peer_netid);
-    if (it_host != m_netid_to_dummy_host_id.end())
+    RemovedDummy r = m_dummies.remove(peer_netid);
+
+    if (r.host_id != 0)
     {
-        u32 host_id = it_host->second;
-        m_player_dummy_host_ids.erase(host_id);
-        m_mirrors.remove(host_id);
-        m_players.unregister_server_id(static_cast<u16>(host_id));
-        m_netid_to_dummy_host_id.erase(it_host);
+        m_mirrors.remove(r.host_id);
+        m_players.unregister_server_id(static_cast<u16>(r.host_id));
     }
-    auto it_client = m_netid_to_dummy_client_id.find(peer_netid);
-    if (it_client != m_netid_to_dummy_client_id.end())
+    if (r.client_id != u16(-1))
     {
-        u16 client_id = it_client->second;
         if (g_pGameLevel)
-            Level().MapManager().RemoveMapLocation("green_location", client_id);
-        m_player_dummy_client_ids.erase(client_id);
-        // Edge-detection caches and mirror weapon/torch are already purged by
-        // m_mirrors.remove() above (when it_host was found, which it always is
-        // — host/client pairs are populated atomically). Detector cleanup is
-        // dummy-specific (m_mirrors.remove handles weapon+torch only).
-        m_mirrors.release_detector(client_id);
+            Level().MapManager().RemoveMapLocation("green_location", r.client_id);
+        m_mirrors.release_detector(r.client_id);
     }
-    m_netid_to_dummy_client_id.erase(peer_netid);
+
     Msg("[xrRazom][player-sync] release dummy peer=%llu", peer_netid);
-}
-
-bool XrrNetManager::is_player_dummy(u32 host_id) const
-{
-    return m_player_dummy_host_ids.count(host_id) > 0;
-}
-
-bool XrrNetManager::is_player_dummy_local(u16 local_id) const
-{
-    return m_player_dummy_client_ids.count(local_id) > 0;
-}
-
-u16 XrrNetManager::player_dummy_client_id(u64 peer_netid) const
-{
-    auto it = m_netid_to_dummy_client_id.find(peer_netid);
-    return (it != m_netid_to_dummy_client_id.end()) ? it->second : u16(-1);
-}
-
-u32 XrrNetManager::player_dummy_host_id(u64 peer_netid) const
-{
-    auto it = m_netid_to_dummy_host_id.find(peer_netid);
-    return (it != m_netid_to_dummy_host_id.end()) ? it->second : 0;
-}
-
-void XrrNetManager::clear_player_dummy_maps()
-{
-    m_player_dummy_host_ids.clear();
-    m_player_dummy_client_ids.clear();
-    m_netid_to_dummy_host_id.clear();
-    m_netid_to_dummy_client_id.clear();
-    m_proxy_spawn_weapons.clear();
 }
 
 void XrrNetManager::send_to_host_unreliable(XrrMsgType type, const xr_vector<u8>& payload)
@@ -1122,9 +715,8 @@ void XrrNetManager::end_session()
 
     // Player dummy tracking — wipe host↔client ID maps.
     clear_player_dummy_maps();
-    m_stale_proxy_host_ids.clear();
-    m_stale_mirror_client_ids.clear();
-    m_pending_inventories.clear();
+    m_stale_cleanup.clear();
+    m_npc_inv_queue.clear();
 
     {
         std::lock_guard<std::mutex> lk(m_pending_disc_mutex);

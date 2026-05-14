@@ -1,7 +1,7 @@
 #pragma once
 #include "../core/xrr_buf.h"
 
-class XrrNetManager;
+class XrrSendChannel;
 
 // ALIFE_ONLINE_BULK accumulator.
 // Send-side: caller calls begin(target_netid), add_entity(...) per online entity,
@@ -14,7 +14,7 @@ class XrrNetManager;
 class OnlineBulkAccumulator
 {
 public:
-    explicit OnlineBulkAccumulator(XrrNetManager& mgr) : m_mgr(mgr) {}
+    explicit OnlineBulkAccumulator(XrrSendChannel& channel) : m_channel(channel) {}
 
     // Send-side
     void begin(u64 target_netid);
@@ -36,7 +36,7 @@ public:
 private:
     static constexpr u16 CHUNK_ENTITIES = 30;
 
-    XrrNetManager& m_mgr;
+    XrrSendChannel& m_channel;
     XrrWriter      m_writer;
     u16            m_count{ 0 };
     u64            m_target_netid{ 0 };

@@ -1,15 +1,14 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_online_bulk.h"
-#include "../net/xrr_net_manager.h"
-#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_send_channel.h"
 #include "xrr_pstor_serialize.h"  // pstor_patch_u16
 
 void OnlineBulkAccumulator::begin(u64 target_netid)
 {
     m_writer = XrrWriter{};
     m_writer.w_u16(0);                         // count placeholder — patched in flush
-    m_writer.w_u64(m_mgr.get_my_snetid());     // host identity — read by peer to key player dummy
+    m_writer.w_u64(m_channel.get_my_snetid());     // host identity — read by peer to key player dummy
     m_target_netid = target_netid;
     m_count        = 0;
 }
@@ -46,11 +45,11 @@ void OnlineBulkAccumulator::add_entity(u32 host_id, pcstr section,
     if (m_count >= CHUNK_ENTITIES)
     {
         pstor_patch_u16(m_writer.buf, 0, m_count);
-        m_mgr.send_rpc_to(m_target_netid, XrrMsgType::ALIFE_ONLINE_BULK, m_writer.buf);
+        m_channel.send_rpc_to(m_target_netid, XrrMsgType::ALIFE_ONLINE_BULK, m_writer.buf);
         Msg("[xrRazom] AlifeOnlineBulk mid-flush: %u entities → peer %llu", m_count, m_target_netid);
         m_writer = XrrWriter{};
         m_writer.w_u16(0);                         // count placeholder for next chunk
-        m_writer.w_u64(m_mgr.get_my_snetid());     // host identity repeated for each chunk
+        m_writer.w_u64(m_channel.get_my_snetid());     // host identity repeated for each chunk
         m_count = 0;
     }
 }
@@ -61,7 +60,7 @@ void OnlineBulkAccumulator::flush()
     if (m_count == 0) return;
 
     pstor_patch_u16(m_writer.buf, 0, m_count);
-    m_mgr.send_rpc_to(m_target_netid, XrrMsgType::ALIFE_ONLINE_BULK, m_writer.buf);
+    m_channel.send_rpc_to(m_target_netid, XrrMsgType::ALIFE_ONLINE_BULK, m_writer.buf);
     Msg("[xrRazom] AlifeOnlineBulk: %u entities → peer %llu", m_count, m_target_netid);
 }
 

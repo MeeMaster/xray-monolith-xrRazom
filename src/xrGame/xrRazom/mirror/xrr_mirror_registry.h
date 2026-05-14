@@ -1,10 +1,10 @@
 #pragma once
 #include "xrCore/_vector3d.h"          // Fvector
 #include "xrCore/_stl_extensions.h"     // xr_string, xr_vector
+#include <functional>
 #include <unordered_map>
 #include <unordered_set>
 
-class XrrNetManager;
 class CAI_Stalker;
 
 // ── Pending-action queue entries ─────────────────────────────────────────────
@@ -103,14 +103,13 @@ struct PendingPeerGrenade {
 // paths in shedule_Update / UpdateCL. Do NOT use Local()/Remote() — those
 // gate dormant vanilla MP code that must not run in Anomaly.
 //
-// Cross-coupling: drain_pending_mirror_spawns calls into PlayerDummyRegistry
-// when a bulk entry is marked planner_state == 254 (player-dummy sentinel),
-// and drain_pending_mirror_setups consults friendly_fire(). Both go through
-// the manager reference held at construction.
+// Cross-coupling eliminated: drain_pending_mirror_spawns takes an
+// inbound_source_netid + on_player_dummy callback, and
+// drain_pending_mirror_setups takes a friendly_fire bool — no back-pointer.
 class MirrorRegistry
 {
 public:
-    explicit MirrorRegistry(XrrNetManager& mgr) : m_mgr(mgr) {}
+    MirrorRegistry() = default;
 
     // ── Registration / lookup ────────────────────────────────────────────────
     bool is_mirror(u16 client_id) const;
@@ -142,8 +141,9 @@ public:
     void drain_pending_slot_activations();
     void drain_pending_torch_switches();
     void drain_pending_grenades();
-    void drain_pending_mirror_spawns();
-    void drain_pending_mirror_setups();
+    using PlayerDummyCallback = std::function<void(u64 netid, u32 host_id, u16 client_id)>;
+    void drain_pending_mirror_spawns(u64 inbound_source_netid, const PlayerDummyCallback& on_player_dummy);
+    void drain_pending_mirror_setups(bool friendly_fire);
 
     // ── Edge-detection caches (mutated in-place by xrr_mirror_apply.cpp) ─────
     std::unordered_map<u16, u8>& last_flags()        { return m_last_flags; }
@@ -162,8 +162,6 @@ public:
     const DeferredPlayerEquipped* take_deferred_equipped(u64 netid);
 
 private:
-    XrrNetManager& m_mgr;
-
     std::unordered_set<u16>              m_client_ids;
     std::unordered_map<u32, u16>         m_host_to_client;
     std::unordered_map<u16, u32>         m_client_to_host;

@@ -1,11 +1,17 @@
 #pragma once
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_peer_db.h"
+#include "../player/xrr_pending_restore.h"
+#include "../player/xrr_player_dummy_registry.h"
 #include "xrr_net_sockets.h"
 #include "xrr_net_rpc.h"
+#include "xrr_send_channel.h"
+#include "xrr_pending_join.h"
 #include "../ai/xrr_ai_broadcast.h"
 #include "../mirror/xrr_mirror_registry.h"
+#include "../mirror/xrr_npc_inventory_queue.h"
 #include "../sync/xrr_online_bulk.h"
+#include "xrr_stale_entity_cleanup.h"
 #include "../player/xrr_player_sync.h"  // XrrPlayerSyncState (m_player_sync)
 #include "../sync/xrr_physics_sync.h"  // XrrPhysBroadcast (m_phys_broadcast)
 #include <steam/isteamnetworkingsockets.h>
@@ -21,7 +27,7 @@ struct lua_State;
 // Owns all networking subsystems. Lifetime matches the engine session.
 // XrrPlayerManager pointer returned by get_player_manager() is valid for
 // the entire lifetime of this object — never store it past session end.
-class XrrNetManager
+class XrrNetManager : public XrrSendChannel
 {
 public:
     static XrrNetManager* instance();
@@ -40,7 +46,7 @@ public:
     bool                is_join_complete()   const noexcept;
     pcstr               get_nickname()       const;
     void                set_nickname(pcstr name);
-    u64                 get_my_snetid()      const;
+    u64                 get_my_snetid()      const override;
     XrrPlayerManager*   get_player_manager()       { return &m_players; }
     XrrServer*          get_server()               { return &m_server; }
     XrrClient*          get_client()               { return &m_client; }
@@ -168,24 +174,27 @@ public:
     // completion so host's bulk has the full RTT window to arrive before
     // the actor's first update tick runs.
     void on_local_actor_net_spawned();
-    void try_restore_pending_inventory();
-    void try_deferred_equip();
+    XrrPendingRestore&       pending_restore()       { return m_pending_restore; }
+    const XrrPendingRestore& pending_restore() const { return m_pending_restore; }
     void set_pending_restore(xr_vector<PeerInventoryItem>&& inv, u32 money,
                              pcstr armor = nullptr, pcstr weapon = nullptr, u8 slot = 0,
-                             pcstr helmet = nullptr);
-    void set_pending_quickslots(const xr_string slots[4]);
-    void clear_pending_restore();
+                             pcstr helmet = nullptr)
+                             { m_pending_restore.set(std::move(inv), money, armor, weapon, slot, helmet); }
+    void set_pending_quickslots(const xr_string slots[4])
+                             { m_pending_restore.set_quickslots(slots); }
+    void clear_pending_restore() { m_pending_restore.clear(); }
 
     // Pending join target — survives Lua VM restart (set on SHOW_START/LOAD_LEVEL receive).
     // Consumed by xrr_override_actor_level() in Level_start.cpp (net_start2 hook).
-    void   set_pending_join(pcstr level, u32 lvid, u32 gvid, float x, float y, float z);
-    void   clear_pending_join();
-    bool   has_pending_join() const;
-    u32    pending_join_gvid() const { return m_pending_join_gvid; }
-    u32    pending_join_lvid() const { return m_pending_join_lvid; }
-    float  pending_join_x()    const { return m_pending_join_x; }
-    float  pending_join_y()    const { return m_pending_join_y; }
-    float  pending_join_z()    const { return m_pending_join_z; }
+    void   set_pending_join(pcstr level, u32 lvid, u32 gvid, float x, float y, float z)
+                            { m_pending_join.set(level, lvid, gvid, x, y, z); }
+    void   clear_pending_join()    { m_pending_join.clear(); }
+    bool   has_pending_join() const { return m_pending_join.has(); }
+    u32    pending_join_gvid() const { return m_pending_join.gvid(); }
+    u32    pending_join_lvid() const { return m_pending_join.lvid(); }
+    float  pending_join_x()    const { return m_pending_join.x(); }
+    float  pending_join_y()    const { return m_pending_join.y(); }
+    float  pending_join_z()    const { return m_pending_join.z(); }
 
     // ID translation — delegates to XrrPlayerManager
     u16 get_local_id_by_server_id(u16 server_id) const;
@@ -200,26 +209,20 @@ public:
     void send_npc_script_anim_clear(u32 host_id);
 
     // Called by XrrAiBroadcast to fan out the state-stream packet unreliably.
-    void send_rpc_all_unreliable(XrrMsgType type, const xr_vector<u8>& payload);
+    void send_rpc_all_unreliable(XrrMsgType type, const xr_vector<u8>& payload) override;
 
-    // Player dummy NPC management (for remote player avatars). Maps
-    // peer_netid ↔ host_id ↔ client_id so PLAYER_STATE/PLAYER_EQUIPPED can find
-    // the proxy stalker on host and peer sides.
+    // Player dummy NPC management — thin wrappers around XrrPlayerDummyRegistry
+    // with cross-subsystem coordination (mirror, player manager, map markers).
     void    register_player_dummy(u64 peer_netid, u32 host_id, u16 client_id);
     void    release_player_dummy(u64 peer_netid);
-    bool    is_player_dummy(u32 host_id) const;
-    // Local-id variant: true when the LOCAL CObject id refers to a player-dummy
-    // mirror. Symmetric across host (client_id == host_id) and peer (client_id
-    // assigned locally, distinct from host_id).
-    bool    is_player_dummy_local(u16 local_id) const;
-    u16     player_dummy_client_id(u64 peer_netid) const;
-    u32     player_dummy_host_id(u64 peer_netid) const;
-
-    // Queue an initial weapon for a peer-proxy stalker that's still pending online.
-    // Consumed by xrr_on_object_net_spawn when the proxy comes online.
-    void    register_proxy_spawn_weapon(u16 proxy_id, u8 slot, pcstr section);
-    // Pop and return queued weapon for proxy_id (returns true if one existed).
-    bool    consume_proxy_spawn_weapon(u16 proxy_id, u8& out_slot, xr_string& out_section);
+    bool    is_player_dummy(u32 host_id)           const { return m_dummies.is_dummy(host_id); }
+    bool    is_player_dummy_local(u16 local_id)    const { return m_dummies.is_dummy_local(local_id); }
+    u16     player_dummy_client_id(u64 peer_netid) const { return m_dummies.client_id(peer_netid); }
+    u32     player_dummy_host_id(u64 peer_netid)   const { return m_dummies.host_id(peer_netid); }
+    void    register_proxy_spawn_weapon(u16 proxy_id, u8 slot, pcstr section)
+            { m_dummies.register_proxy_weapon(proxy_id, slot, section); }
+    bool    consume_proxy_spawn_weapon(u16 proxy_id, u8& out_slot, xr_string& out_section)
+            { return m_dummies.consume_proxy_weapon(proxy_id, out_slot, out_section); }
 
     // Join-time bulk: walks Level().Objects, sends ALIFE_ONLINE_BULK + per-stalker
     // ALIFE_NPC_INVENTORY to a single peer. Replaces Lua emit_online_entities_to_peer
@@ -269,17 +272,10 @@ public:
     // Called from on_host_level_change (host) and handle_load_level (peer).
     void    clear_level_sync_state();
 
-    // Save current mirror client IDs for deferred alife release in
-    // set_game_loaded(true). Must be called BEFORE mirrors().clear().
-    void    collect_stale_mirrors();
+    void    collect_stale_mirrors() { m_stale_cleanup.collect_mirrors(m_mirrors.client_ids()); }
+    void    clear_stale_entity_lists() { m_stale_cleanup.clear(); }
 
-    // Discard stale entity lists — used when the peer does a fresh start
-    // instead of reloading from autosave (IDs would collide with new alife).
-    void    clear_stale_entity_lists()
-            { m_stale_proxy_host_ids.clear(); m_stale_mirror_client_ids.clear(); }
-
-    // Clear all player dummy tracking maps (peer side, on level transition).
-    void    clear_player_dummy_maps();
+    void    clear_player_dummy_maps() { m_dummies.clear(); }
 
     // Host → peer: relay a hit on a player-dummy proxy to the owning peer's actor.
     // Takes unpacked hit params so callers don't need to include Hit.h.
@@ -287,13 +283,12 @@ public:
     void    relay_npc_hit_to_peer(u32 attacker_host_id, u32 proxy_host_id,
                                   float power, Fvector dir,
                                   u16 bone_id, u8 hit_type, float impulse);
-    // Reverse lookup: player dummy host_id → owning peer's netid (0 if not found).
-    u64     player_dummy_peer_netid(u32 host_id) const;
-    const std::unordered_set<u32>& player_dummy_host_ids() const { return m_player_dummy_host_ids; }
+    u64     player_dummy_peer_netid(u32 host_id) const { return m_dummies.peer_netid(host_id); }
+    const std::unordered_set<u32>& player_dummy_host_ids() const { return m_dummies.host_ids(); }
 
     // Generic send helpers — also used by grenade and player-sync send paths.
-    void    send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload);
-    void    send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload);
+    void    send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload) override;
+    void    send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload) override;
     void    send_rpc_to_conn(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_unreliable(XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_reliable(XrrMsgType type, const xr_vector<u8>& payload);
@@ -352,34 +347,8 @@ private:
     bool                m_host_directed_level_change{ false };
     u32                 m_peer_save_load_cooldown_ms{ 0 };
 
-    // Pending join target — persists across Lua VM restarts.
-    xr_string           m_pending_join_level;
-    u32                 m_pending_join_lvid{ 0 };
-    u32                 m_pending_join_gvid{ 0 };
-    float               m_pending_join_x{ 0.f };
-    float               m_pending_join_y{ 0.f };
-    float               m_pending_join_z{ 0.f };
-
-    // Pending inventory restore — populated from LOAD_LEVEL for returning peers.
-    // Consumed by try_restore_pending_inventory() on first update after game_loaded.
-    xr_vector<PeerInventoryItem> m_pending_restore_inventory;
-    u32                          m_pending_restore_money{ 0 };
-
-    // Deferred equip — after items arrive via Process_spawn (next frame).
-    xr_string m_pending_equip_armor;
-    xr_string m_pending_equip_weapon;
-    xr_string m_pending_equip_helmet;
-    u8        m_pending_equip_slot{ 0 };
-    int       m_pending_equip_frames{ 0 };   // countdown; 0 = inactive
-    int       m_pending_holster_frames{ 0 }; // persistent holster window for late Process_spawn arrivals
-
-    // Generic slot/belt assignments from inventory snapshot — restored in try_deferred_equip.
-    struct PendingSlotAssignment { xr_string section; u8 slot; u8 place; };
-    xr_vector<PendingSlotAssignment> m_pending_slot_assignments;
-
-    // Deferred quickslots — set AFTER actor spawns so CActor::load doesn't overwrite.
-    xr_string m_pending_quickslots[4];
-    bool      m_has_pending_quickslots{ false };
+    XrrPendingJoin      m_pending_join;
+    XrrPendingRestore   m_pending_restore;
 
     bool                m_is_lan{ false };
     int                 m_max_players{ 4 };
@@ -419,19 +388,16 @@ private:
     // xrr_online_bulk.h; the manager just owns the instance.
     OnlineBulkAccumulator         m_online_bulk{ *this };
 
-    // Peer-side mirror registry. State + helpers live in xrr_mirror_registry.h.
-    MirrorRegistry                m_mirrors{ *this };
+    // Peer-side mirror registry. No back-pointer — drain methods take
+    // parameters from the call site (inbound_source_netid, friendly_fire).
+    MirrorRegistry                m_mirrors;
 
 public:
     // Player-sync state — outbound delta baseline + addon-poll baseline. Defined in
     // xrr_player_sync.h. Owned here so reset is tied to session lifecycle (end_session).
     XrrPlayerSyncState m_player_sync;
 
-    bool has_pending_restore() const
-    {
-        return !m_pending_restore_inventory.empty() || m_pending_restore_money > 0
-            || m_pending_equip_frames > 0 || m_pending_holster_frames > 0;
-    }
+    bool has_pending_restore() const { return m_pending_restore.has_pending(); }
 
     // Physics object sync — host-side broadcast loop. Tracked objects are synced at
     // 10 Hz; peer impulses and explosion blasts register objects into the tracked set.
@@ -439,41 +405,11 @@ public:
     const XrrPhysBroadcast& phys_broadcast() const { return m_phys_broadcast; }
 private:
 
-    // Player dummy tracking (host side: host_id set; peer side: client_id map)
-    std::unordered_set<u32>               m_player_dummy_host_ids;
-    // Mirrors host_ids by their local client_id so is_player_dummy_local can
-    // resolve "is this CObject a player dummy" symmetrically on both sides.
-    std::unordered_set<u16>               m_player_dummy_client_ids;
-    std::unordered_map<u64, u32>          m_netid_to_dummy_host_id;
-    std::unordered_map<u64, u16>          m_netid_to_dummy_client_id;
-
-    // Initial-weapon queue: proxy_id → (slot, section). Set by Lua OnClientReady,
-    // consumed when the proxy stalker comes online via xrr_on_object_net_spawn.
-    struct ProxySpawnWeapon { u8 slot{ 0 }; xr_string section; };
-    std::unordered_map<u16, ProxySpawnWeapon> m_proxy_spawn_weapons;
-
-    // Stale proxy host IDs from on_host_level_change(). Released in
-    // set_game_loaded(true) after the new level loads — they are offline by then.
-    xr_vector<u32>  m_stale_proxy_host_ids;
-
-    // Stale mirror client IDs — collected before mirrors().clear() so
-    // deferred alife release can run in set_game_loaded(true) when the
-    // entities are safely offline. Releasing online entities mid-frame
-    // triggers CObject destruction during the update loop → hard crash.
-    xr_vector<u16>  m_stale_mirror_client_ids;
-
-    // Pending inventory packets — queued on receive when the mirror is not yet
-    // online. Drained per-tick; entries past deadline_ms are dropped with a warn.
-    struct PendingInventory {
-        u32       host_id{ 0 };
-        xr_string items_data;
-        u32       deadline_ms{ 0 };
-    };
-    xr_vector<PendingInventory> m_pending_inventories;
-    void                        drain_pending_inventories();
+    XrrPlayerDummyRegistry   m_dummies;
+    XrrStaleEntityCleanup    m_stale_cleanup;
+    XrrNpcInventoryQueue     m_npc_inv_queue;
 public:
-    // Called from xrr_rpc_alife.cpp on ALIFE_NPC_INVENTORY receive.
-    void                        queue_npc_inventory(u32 host_id, pcstr items_data);
+    void queue_npc_inventory(u32 host_id, pcstr items_data) { m_npc_inv_queue.queue(host_id, items_data); }
 private:
 
     // Pending main-thread Lua notifications (set from GNS callback thread).

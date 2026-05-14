@@ -113,9 +113,8 @@ void MirrorRegistry::clear()
 
     // NPC entity + children release is NOT done here — these entities may be
     // online (active CObjects). Releasing them mid-frame crashes the engine.
-    // Callers collect client_ids() into m_stale_mirror_client_ids BEFORE
-    // calling clear(); deferred release runs in set_game_loaded(true) when
-    // entities are safely offline after level unload.
+    // Callers collect client_ids() via XrrStaleEntityCleanup BEFORE
+    // calling clear(); deferred release runs in set_game_loaded(true).
 
     m_client_ids.clear();
     m_host_to_client.clear();

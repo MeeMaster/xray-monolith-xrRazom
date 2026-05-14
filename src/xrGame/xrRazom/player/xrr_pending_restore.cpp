@@ -1,0 +1,264 @@
+#include "stdafx.h"
+#include "pch_script.h"
+#include "xrr_pending_restore.h"
+#include "xrr_player_sync.h"   // XrrPlayerSyncState
+#include "Actor.h"
+#include "Inventory.h"
+#include "Weapon.h"
+#include "ai_object_location.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
+#include "xrServer.h"
+#include "xrMessages.h"
+#include "xrServer_Objects_ALife_Items.h"
+#include "actor_defs.h"
+
+void XrrPendingRestore::set(xr_vector<PeerInventoryItem>&& inv, u32 money,
+                            pcstr armor, pcstr weapon, u8 slot, pcstr helmet)
+{
+    m_inventory     = std::move(inv);
+    m_money         = money;
+    m_equip_armor   = armor   ? armor   : "";
+    m_equip_weapon  = weapon  ? weapon  : "";
+    m_equip_helmet  = helmet  ? helmet  : "";
+    m_equip_slot    = slot;
+}
+
+void XrrPendingRestore::set_quickslots(const xr_string slots[4])
+{
+    for (int i = 0; i < 4; ++i)
+        m_quickslots[i] = slots[i];
+    m_has_quickslots = true;
+}
+
+void XrrPendingRestore::clear()
+{
+    m_inventory.clear();
+    m_money = 0;
+    m_equip_armor.clear();
+    m_equip_weapon.clear();
+    m_equip_helmet.clear();
+    m_equip_slot       = 0;
+    m_equip_frames     = 0;
+    m_holster_frames   = 0;
+    m_slot_assignments.clear();
+    for (int i = 0; i < 4; ++i)
+        m_quickslots[i].clear();
+    m_has_quickslots = false;
+}
+
+bool XrrPendingRestore::has_pending() const
+{
+    return !m_inventory.empty() || m_money > 0
+        || m_equip_frames > 0 || m_holster_frames > 0;
+}
+
+void XrrPendingRestore::tick(XrrPlayerSyncState& sync_state)
+{
+    if (!m_inventory.empty() || m_money > 0 || m_has_quickslots)
+        try_restore();
+    if (m_equip_frames > 0 || m_holster_frames > 0)
+        try_deferred_equip(sync_state);
+}
+
+void XrrPendingRestore::try_restore()
+{
+    if (m_inventory.empty() && m_money == 0)
+        return;
+
+    CActor* actor = Actor();
+    if (!actor || !actor->g_Alive()) return;
+    if (!ai().get_alife()) return;
+
+    CALifeSimulatorBase* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+    const Fvector& pos = actor->Position();
+    u32 lvid = actor->ai_location().level_vertex_id();
+    GameGraph::_GRAPH_ID gvid = actor->ai_location().game_vertex_id();
+    u16 parent_id = actor->ID();
+
+    if (m_money > 0)
+    {
+        actor->set_money(m_money, false);
+        Msg("[xrRazom] Inventory restore: set money to %u", m_money);
+    }
+
+    u32 spawned = 0;
+    for (const auto& item : m_inventory)
+    {
+        NET_Packet packet;
+        packet.w_begin(M_SPAWN);
+        packet.w_stringZ(item.section.c_str());
+
+        CSE_Abstract* tmp = alife->spawn_item(
+            item.section.c_str(), pos, lvid, gvid, parent_id, false);
+        if (!tmp) continue;
+
+        if (CSE_ALifeInventoryItem* ii = tmp->cast_inventory_item())
+        {
+            ii->m_fCondition = item.condition;
+            for (const auto& upg : item.upgrades)
+                ii->add_upgrade(upg.c_str());
+        }
+
+        if (CSE_ALifeItemAmmo* ammo_se = tmp->cast_item_ammo())
+            ammo_se->a_elapsed = item.count;
+        else if (CSE_ALifeItemWeapon* wpn_se = tmp->cast_item_weapon())
+        {
+            wpn_se->a_elapsed = item.ammo_elapsed;
+            wpn_se->m_addon_flags.assign(item.addon_state);
+        }
+
+        tmp->Spawn_Write(packet, FALSE);
+        alife->server().FreeID(tmp->ID, 0);
+        F_entity_Destroy(tmp);
+
+        ClientID clientID;
+        clientID.set(0xffff);
+
+        u16 dummy;
+        packet.r_begin(dummy);
+        VERIFY(dummy == M_SPAWN);
+
+        CSE_Abstract* se = alife->server().Process_spawn(packet, clientID);
+        if (se) ++spawned;
+    }
+
+    Msg("[xrRazom] Inventory restore: spawned %u items from %u entries",
+        spawned, (u32)m_inventory.size());
+
+    m_slot_assignments.clear();
+    for (const auto& item : m_inventory)
+    {
+        if (item.place == 1 || item.place == 2) // eItemPlaceSlot or eItemPlaceBelt
+            m_slot_assignments.push_back({item.section, item.slot, item.place});
+    }
+    if (!m_slot_assignments.empty())
+        Msg("[xrRazom] Saved %u slot/belt assignments for deferred equip",
+            (u32)m_slot_assignments.size());
+
+    m_inventory.clear();
+    m_money = 0;
+
+    if (m_has_quickslots)
+    {
+        for (int i = 0; i < 4; ++i)
+        {
+            xr_strcpy(ACTOR_DEFS::g_quick_use_slots[i],
+                       sizeof(ACTOR_DEFS::g_quick_use_slots[i]),
+                       m_quickslots[i].c_str());
+            m_quickslots[i].clear();
+        }
+        m_has_quickslots = false;
+        Msg("[xrRazom] Quickslots restored: [%s] [%s] [%s] [%s]",
+            ACTOR_DEFS::g_quick_use_slots[0], ACTOR_DEFS::g_quick_use_slots[1],
+            ACTOR_DEFS::g_quick_use_slots[2], ACTOR_DEFS::g_quick_use_slots[3]);
+    }
+
+    m_equip_frames = 3;
+}
+
+void XrrPendingRestore::try_deferred_equip(XrrPlayerSyncState& sync_state)
+{
+    // Persistent weapon un-slot window
+    if (m_holster_frames > 0)
+    {
+        --m_holster_frames;
+        CActor* actor = Actor();
+        if (actor && actor->g_Alive())
+        {
+            CInventory& inv = actor->inventory();
+            for (u16 s = KNIFE_SLOT; s <= inv.LastSlot(); ++s)
+            {
+                bool has_assignment = false;
+                for (const auto& a : m_slot_assignments)
+                    if (a.place == 1 && a.slot == s) { has_assignment = true; break; }
+                if (has_assignment) continue;
+
+                PIItem si = inv.ItemFromSlot(s);
+                if (!si) continue;
+                if (smart_cast<CWeapon*>(&si->object()))
+                {
+                    inv.Ruck(si);
+                    Msg("[xrRazom] Holster window: moved %s from slot %u to ruck",
+                        si->object().cNameSect().c_str(), s);
+                }
+            }
+        }
+        if (m_holster_frames == 0)
+        {
+            m_slot_assignments.clear();
+            m_equip_slot = 0;
+            sync_state.inv_send_accum_ms = 30000;
+        }
+    }
+
+    // One-shot equip pass
+    if (m_equip_frames <= 0) return;
+    if (--m_equip_frames > 0) return;
+
+    CActor* actor = Actor();
+    if (!actor || !actor->g_Alive()) return;
+
+    CInventory& inv = actor->inventory();
+
+    // Phase 1: Un-slot all items → ruck
+    u32 cleared = 0;
+    for (u16 s = KNIFE_SLOT; s <= inv.LastSlot(); ++s)
+    {
+        PIItem si = inv.ItemFromSlot(s);
+        if (si)
+        {
+            inv.Ruck(si);
+            ++cleared;
+        }
+    }
+
+    // Phase 2a: Slot items first
+    u32 slotted = 0, belted = 0;
+    for (const auto& a : m_slot_assignments)
+    {
+        if (a.place != 1) continue;
+        for (PIItem pi : inv.m_all)
+        {
+            if (!pi) continue;
+            if (a.section != pi->object().cNameSect().c_str()) continue;
+            if (pi->CurrPlace() == eItemPlaceSlot) continue;
+            bool activate = (a.slot == m_equip_slot);
+            if (inv.Slot(a.slot, pi, !activate))
+            {
+                ++slotted;
+                Msg("[xrRazom] Deferred equip: slotted %s → slot %u%s",
+                    a.section.c_str(), a.slot, activate ? " (active)" : "");
+            }
+            break;
+        }
+    }
+
+    // Phase 2b: Belt items
+    for (const auto& a : m_slot_assignments)
+    {
+        if (a.place != 2) continue;
+        for (PIItem pi : inv.m_all)
+        {
+            if (!pi) continue;
+            if (a.section != pi->object().cNameSect().c_str()) continue;
+            if (pi->CurrPlace() == eItemPlaceBelt) continue;
+            if (inv.Belt(pi))
+            {
+                ++belted;
+                Msg("[xrRazom] Deferred equip: belted %s", a.section.c_str());
+            }
+            break;
+        }
+    }
+
+    m_holster_frames = 15;
+
+    Msg("[xrRazom] Deferred equip: cleared %u slots, slotted %u, belted %u (active_slot=%u, assignments=%u)",
+        cleared, slotted, belted, m_equip_slot, (u32)m_slot_assignments.size());
+
+    m_equip_armor.clear();
+    m_equip_weapon.clear();
+    m_equip_helmet.clear();
+}

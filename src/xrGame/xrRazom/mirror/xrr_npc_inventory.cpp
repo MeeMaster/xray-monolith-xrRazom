@@ -1,5 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
+#include "xrr_npc_inventory_queue.h"
+#include "xrr_mirror_registry.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_container_sync.h"
@@ -14,11 +16,6 @@
 #include "ai_object_location.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
-
-// ── NPC inventory replication: host → peer ────────────────────────────────────
-// Host sends a serialised inventory string per stalker; peer queues it (mirror
-// may not be online for several ticks after ALIFE_ONLINE_BULK), then applies
-// the inventory directly in C++ once Level().Objects.net_Find resolves the mirror.
 
 static constexpr u32 INVENTORY_QUEUE_TIMEOUT_MS = 5000;
 
@@ -36,13 +33,13 @@ void XrrNetManager::send_npc_inventory(u64 peer_netid, u32 host_id, u16 client_i
     send_rpc_to(peer_netid, XrrMsgType::ALIFE_NPC_INVENTORY, w.buf);
 }
 
-void XrrNetManager::queue_npc_inventory(u32 host_id, pcstr items_data)
+void XrrNpcInventoryQueue::queue(u32 host_id, pcstr items_data)
 {
-    PendingInventory e;
+    Entry e;
     e.host_id     = host_id;
     e.items_data  = items_data ? items_data : "";
     e.deadline_ms = Device.dwTimeGlobal + INVENTORY_QUEUE_TIMEOUT_MS;
-    m_pending_inventories.push_back(std::move(e));
+    m_entries.push_back(std::move(e));
 }
 
 // Parse "section1:count1:cond1,section2:count2:cond2,..." and apply to mirror NPC.
@@ -139,23 +136,23 @@ static void apply_inventory_from_string(CObject* obj, u16 client_id, const xr_st
     }
 }
 
-void XrrNetManager::drain_pending_inventories()
+void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
 {
-    if (m_pending_inventories.empty()) return;
+    if (m_entries.empty()) return;
     if (!g_pGameLevel) return;
 
-    auto it = m_pending_inventories.begin();
-    while (it != m_pending_inventories.end())
+    auto it = m_entries.begin();
+    while (it != m_entries.end())
     {
-        const u16 client_id = m_mirrors.client_id(it->host_id);
-        CObject* obj = (client_id != u16(-1))
-            ? Level().Objects.net_Find(client_id)
+        const u16 cid = mirrors.client_id(it->host_id);
+        CObject* obj = (cid != u16(-1))
+            ? Level().Objects.net_Find(cid)
             : nullptr;
 
         if (obj)
         {
-            apply_inventory_from_string(obj, client_id, it->items_data);
-            it = m_pending_inventories.erase(it);
+            apply_inventory_from_string(obj, cid, it->items_data);
+            it = m_entries.erase(it);
             continue;
         }
 
@@ -163,7 +160,7 @@ void XrrNetManager::drain_pending_inventories()
         {
             Msg("![xrRazom][Client] inventory queue timeout: host_id=%u (mirror never came online)",
                 it->host_id);
-            it = m_pending_inventories.erase(it);
+            it = m_entries.erase(it);
             continue;
         }
 

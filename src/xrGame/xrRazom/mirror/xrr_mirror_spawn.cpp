@@ -1,7 +1,6 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_mirror_registry.h"
-#include "../net/xrr_net_manager.h"
 #include "../ai/xrr_ai_flags.h"
 #include "ai/stalker/ai_stalker.h"
 #include "stalker_movement_manager_smart_cover.h"
@@ -39,7 +38,8 @@
 // work (inventory cleanup, weapon attach, initial AI state) once
 // Level().Objects.net_Find resolves.
 
-void MirrorRegistry::drain_pending_mirror_spawns()
+void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
+                                                  const PlayerDummyCallback& on_player_dummy)
 {
     if (!g_pGameLevel || m_pending_spawns.empty()) return;
 
@@ -47,7 +47,7 @@ void MirrorRegistry::drain_pending_mirror_spawns()
     if (!a) return;
 
     auto it = std::remove_if(m_pending_spawns.begin(), m_pending_spawns.end(),
-        [this, a](PendingMirrorSpawn& entry)
+        [this, a, inbound_source_netid, &on_player_dummy](PendingMirrorSpawn& entry)
         {
             // Already mirrored?
             if (client_id(entry.host_id) != u16(-1))
@@ -88,11 +88,9 @@ void MirrorRegistry::drain_pending_mirror_spawns()
             // planner_state == 254 marks this as a player dummy (host's actor representation)
             if (entry.planner_state == 254)
             {
-                // Source netid is captured from the bulk header by the receive handler.
-                u64 host_netid = m_mgr.online_bulk().inbound_source_netid();
-                m_mgr.register_player_dummy(host_netid, entry.host_id, cid);
+                on_player_dummy(inbound_source_netid, entry.host_id, cid);
                 Msg("[xrRazom][Client] PlayerDummySpawn: host_netid=%llu host=%u → client=%u sec=%s",
-                    host_netid, entry.host_id, cid, entry.section.c_str());
+                    inbound_source_netid, entry.host_id, cid, entry.section.c_str());
             }
             else
             {
@@ -114,7 +112,7 @@ void MirrorRegistry::drain_pending_mirror_spawns()
             setup.alive         = entry.alive;
             setup.deadline_ms   = Device.dwTimeGlobal + 3000u;
             if (entry.planner_state == 254)
-                setup.netid = m_mgr.online_bulk().inbound_source_netid();
+                setup.netid = inbound_source_netid;
             m_pending_setups.push_back(std::move(setup));
 
             Msg("[xrRazom][Client] MirrorSpawn: host=%u → client=%u sec=%s",
@@ -125,7 +123,7 @@ void MirrorRegistry::drain_pending_mirror_spawns()
     m_pending_spawns.erase(it, m_pending_spawns.end());
 }
 
-void MirrorRegistry::drain_pending_mirror_setups()
+void MirrorRegistry::drain_pending_mirror_setups(bool friendly_fire)
 {
     if (!g_pGameLevel || m_pending_setups.empty()) return;
 
@@ -133,7 +131,7 @@ void MirrorRegistry::drain_pending_mirror_setups()
     if (!a) return;
 
     auto it = std::remove_if(m_pending_setups.begin(), m_pending_setups.end(),
-        [this, a](PendingMirrorSetup& entry)
+        [this, a, friendly_fire](PendingMirrorSetup& entry)
         {
             CObject* obj = Level().Objects.net_Find(entry.client_id);
             if (!obj)
@@ -269,7 +267,7 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 // here, NPCs/anomalies could otherwise kill the proxy). Set early so
                 // the proxy is shielded before the first PLAYER_STATE arrives.
                 // The PLAYER_STATE handler also re-asserts this idempotently.
-                if (entry.planner_state == 254 && !m_mgr.friendly_fire())
+                if (entry.planner_state == 254 && !friendly_fire)
                     st->invulnerable(true);
 
                 // Apply invulnerability for regular NPC mirrors (quest NPCs, etc.).

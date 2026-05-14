@@ -1,0 +1,75 @@
+#include "stdafx.h"
+#include "pch_script.h"
+#include "xrr_player_dummy_registry.h"
+
+void XrrPlayerDummyRegistry::add(u64 peer_netid, u32 host_id, u16 client_id)
+{
+    m_host_ids.insert(host_id);
+    m_client_ids.insert(client_id);
+    m_netid_to_host[peer_netid]   = host_id;
+    m_netid_to_client[peer_netid] = client_id;
+}
+
+RemovedDummy XrrPlayerDummyRegistry::remove(u64 peer_netid)
+{
+    RemovedDummy r;
+    auto it_h = m_netid_to_host.find(peer_netid);
+    if (it_h != m_netid_to_host.end())
+    {
+        r.host_id = it_h->second;
+        m_host_ids.erase(r.host_id);
+        m_netid_to_host.erase(it_h);
+    }
+    auto it_c = m_netid_to_client.find(peer_netid);
+    if (it_c != m_netid_to_client.end())
+    {
+        r.client_id = it_c->second;
+        m_client_ids.erase(r.client_id);
+        m_netid_to_client.erase(it_c);
+    }
+    return r;
+}
+
+void XrrPlayerDummyRegistry::clear()
+{
+    m_host_ids.clear();
+    m_client_ids.clear();
+    m_netid_to_host.clear();
+    m_netid_to_client.clear();
+    m_proxy_weapons.clear();
+}
+
+u16 XrrPlayerDummyRegistry::client_id(u64 netid) const
+{
+    auto it = m_netid_to_client.find(netid);
+    return (it != m_netid_to_client.end()) ? it->second : u16(-1);
+}
+
+u32 XrrPlayerDummyRegistry::host_id(u64 netid) const
+{
+    auto it = m_netid_to_host.find(netid);
+    return (it != m_netid_to_host.end()) ? it->second : 0;
+}
+
+u64 XrrPlayerDummyRegistry::peer_netid(u32 host_id) const
+{
+    for (const auto& kv : m_netid_to_host)
+        if (kv.second == host_id) return kv.first;
+    return 0;
+}
+
+void XrrPlayerDummyRegistry::register_proxy_weapon(u16 proxy_id, u8 slot, pcstr section)
+{
+    if (!section || slot == 0) return;
+    m_proxy_weapons[proxy_id] = { slot, xr_string(section) };
+}
+
+bool XrrPlayerDummyRegistry::consume_proxy_weapon(u16 proxy_id, u8& out_slot, xr_string& out_section)
+{
+    auto it = m_proxy_weapons.find(proxy_id);
+    if (it == m_proxy_weapons.end()) return false;
+    out_slot    = it->second.slot;
+    out_section = it->second.section;
+    m_proxy_weapons.erase(it);
+    return true;
+}

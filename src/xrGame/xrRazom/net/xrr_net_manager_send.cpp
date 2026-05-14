@@ -67,13 +67,6 @@ void XrrNetManager::send_rpc_to_conn(HSteamNetConnection conn, XrrMsgType type, 
 
 // ── NPC_HIT_PEER: host relays NPC hit on player proxy → owning peer ──────────
 
-u64 XrrNetManager::player_dummy_peer_netid(u32 host_id) const
-{
-    for (const auto& kv : m_netid_to_dummy_host_id)
-        if (kv.second == host_id) return kv.first;
-    return 0;
-}
-
 void XrrNetManager::relay_npc_hit_to_peer(u32 attacker_host_id, u32 proxy_host_id,
                                            float power, Fvector dir,
                                            u16 bone_id, u8 hit_type, float impulse)

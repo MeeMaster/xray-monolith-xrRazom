@@ -23,7 +23,7 @@
 void XrrNetManager::clear_level_sync_state()
 {
     m_synced_containers.clear();
-    m_pending_inventories.clear();
+    m_npc_inv_queue.clear();
     m_pending_npc_lock_host_id  = 0;
     m_pending_npc_lock_local_id = u16(-1);
     m_online_bulk.reset();
@@ -79,12 +79,12 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
 
     // ── 2. Collect stale proxy host IDs for deferred alife release ────────────
 
-    m_stale_proxy_host_ids.clear();
+    m_stale_cleanup.clear_proxies();
     for (const auto& peer : m_players.peers())
     {
         u32 hid = player_dummy_host_id(peer.netid);
         if (hid != 0)
-            m_stale_proxy_host_ids.push_back(hid);
+            m_stale_cleanup.add_proxy(hid);
     }
 
     // ── 3. Clear level-specific tracking state ────────────────────────────────
@@ -212,12 +212,12 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
 
     // ── 4. Collect stale proxy host IDs for deferred alife release ────────────
 
-    m_stale_proxy_host_ids.clear();
+    m_stale_cleanup.clear_proxies();
     for (const auto& peer : m_players.peers())
     {
         u32 hid = player_dummy_host_id(peer.netid);
         if (hid != 0)
-            m_stale_proxy_host_ids.push_back(hid);
+            m_stale_cleanup.add_proxy(hid);
     }
 
     // ── 5. Clear level-specific tracking state ───────────────────────────────
