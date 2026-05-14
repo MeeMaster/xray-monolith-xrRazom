@@ -83,10 +83,10 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
         news_manager.send_tip(db.actor, nick .. " joined the session", nil, "nano", 6000)
     end
 
-    SteamGameManager():EmitJoinSyncTo(player_netid)
+    XrrNet():EmitJoinSyncTo(player_netid)
 
     if lvid and gvid then
-        SteamGameManager():SpawnPeerProxy(
+        XrrNet():SpawnPeerProxy(
             player_netid, nick, visual or "", faction or "",
             weapon_section or "", active_slot or 0,
             x, y, z, lvid, gvid)
@@ -118,7 +118,7 @@ function OnPlayerDisconnected(player_netid, nickname)
     local was_ready = player_ready[player_netid]
     player_nicknames[player_netid] = nil
     player_ready[player_netid] = nil
-    SteamGameManager():ReleasePeerProxy(player_netid)
+    XrrNet():ReleasePeerProxy(player_netid)
     -- Only show tip if peer made it in-game; pre-game disconnects are silent.
     if was_ready and db.actor then
         local name = (nickname and nickname ~= "") and nickname or ("peer " .. tostring(player_netid))

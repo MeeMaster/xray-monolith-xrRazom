@@ -17,7 +17,7 @@
 
 struct lua_State;
 
-// Facade exposed to Lua as XrrNet() (legacy alias: SteamGameManager()).
+// Facade exposed to Lua as XrrNet().
 // Owns all networking subsystems. Lifetime matches the engine session.
 // XrrPlayerManager pointer returned by get_player_manager() is valid for
 // the entire lifetime of this object — never store it past session end.

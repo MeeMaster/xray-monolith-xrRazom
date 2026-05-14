@@ -6,7 +6,7 @@
   Applied once by xrr_callbacks.on_game_start when IIsClient().
 ]]
 
-local GameManager = SteamGameManager()
+local GameManager = XrrNet()
 
 local NOP         = function() end
 local RETURN_TRUE  = function() return true end
@@ -336,7 +336,7 @@ function apply()
             local hint = (txt and txt ~= "") and txt
                 or strformat(game.translate_string("st_itm_stash_of_character"),
                              actor:character_name())
-            SteamGameManager():SendPeerStashDeploy("inv_backpack",
+            XrrNet():SendPeerStashDeploy("inv_backpack",
                 pos.x, pos.y, pos.z,
                 actor:level_vertex_id(),
                 actor:game_vertex_id(),
@@ -408,7 +408,7 @@ function apply()
             local placeable = ini_sys:r_string_ex(sec, "placeable_section") or "ph_tent"
             local dir = actor:direction()
             local pos = actor:position():add(dir:mul(3))
-            SteamGameManager():SendPeerStashDeploy(placeable,
+            XrrNet():SendPeerStashDeploy(placeable,
                 pos.x, pos.y, pos.z,
                 level.vertex_id(pos),
                 actor:game_vertex_id(),

@@ -89,7 +89,7 @@ end
 
 local function actor_on_sleep(hour)
     if not (IIsHosted() or IIsConnected()) then return end
-    GameManager:OnPeerAnim("sleep_idle_0", 1.6, "")
+    GameManager:SendPeerAnim("sleep_idle_0", 1.6, "")
 end
 
 local function actor_on_item_use(item)
@@ -114,14 +114,14 @@ local function actor_on_item_use(item)
         motion, dur = "xrr_use_drug", 3.5
     end
     if motion then
-        GameManager:OnPeerAnimItem(motion, dur, "", item:section())
+        GameManager:SendPeerAnimItem(motion, dur, "", item:section())
     end
 end
 
 local function actor_on_interaction(temp, _, section)
     if not (IIsHosted() or IIsConnected()) then return end
     if temp == "mutants" then
-        GameManager:OnPeerAnim("dinamit_0", 2.0, "")
+        GameManager:SendPeerAnim("dinamit_0", 2.0, "")
     end
 end
 

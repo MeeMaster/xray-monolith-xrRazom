@@ -8,7 +8,7 @@
   Peer-side: suppresses autonomous weather selection (host is authoritative).
 ]]
 
-local GameManager = SteamGameManager()
+local GameManager = XrrNet()
 
 local _orig_surge_start = surge_manager.CSurgeManager.start
 local _orig_surge_stop  = surge_manager.CSurgeManager.end_surge
@@ -31,34 +31,34 @@ end
 local function apply_host()
     function surge_manager.CSurgeManager:start(manual, force)
         _orig_surge_start(self, manual, force)
-        GameManager:OnEmissionPsy(false, true)
+        GameManager:SendEmissionPsy(false, true)
         return true
     end
 
     function surge_manager.CSurgeManager:end_surge(manual, force)
         _orig_surge_stop(self, manual, force)
-        GameManager:OnEmissionPsy(false, false)
+        GameManager:SendEmissionPsy(false, false)
         return true
     end
 
     if PSI_CLASS and _orig_psi_start then
         function PSI_CLASS:start(manual, force)
             _orig_psi_start(self, manual, force)
-            GameManager:OnEmissionPsy(true, true)
+            GameManager:SendEmissionPsy(true, true)
             return true
         end
 
         function PSI_CLASS:finish(manual, force)
             _orig_psi_stop(self, manual, force)
-            GameManager:OnEmissionPsy(true, false)
+            GameManager:SendEmissionPsy(true, false)
             return true
         end
     end
 
     ui_sleep_dialog.dream_callback2 = function()
         _orig_dream2()
-        GameManager:OnTimeChanged()
-        GameManager:OnWeatherChanged(true)
+        GameManager:SendTimeChanged()
+        GameManager:SendWeatherChanged(true)
         return true
     end
 
@@ -70,7 +70,7 @@ local function apply_host()
         WM.select_weather = function(self, now)
             _orig_select(self, now)
             if self.weather_file then
-                GameManager:OnWeatherChanged(now and true or false)
+                GameManager:SendWeatherChanged(now and true or false)
             end
         end
     end

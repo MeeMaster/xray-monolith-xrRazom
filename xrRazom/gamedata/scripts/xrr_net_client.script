@@ -313,7 +313,7 @@ function xrr_resolve_task_anchor(host_target_id,
                                  shadow_lvid, shadow_gvid)
     if not host_target_id or host_target_id <= 0 then return nil end
 
-    local mgr = SteamGameManager()
+    local mgr = XrrNet()
     if mgr then
         local mirror_id = mgr:MirrorClientId(host_target_id)
         if mirror_id and mirror_id ~= 65535 and alife_object(mirror_id) then
@@ -498,9 +498,9 @@ end
 
 -- Runtime: host entity died or was released → release client mirror.
 function OnEntityReleased(host_id)
-    local client_id = SteamGameManager():MirrorClientId(host_id)
+    local client_id = XrrNet():MirrorClientId(host_id)
     if client_id == 65535 then return end
-    SteamGameManager():UnregisterMirror(host_id)
+    XrrNet():UnregisterMirror(host_id)
     local se = alife_object(client_id)
     if se then alife_release(se) end
     log("[xrRazom][Client] EntityReleased: host=" .. tostring(host_id)
@@ -512,11 +512,11 @@ end
 function on_mirrored_npc_death(victim, killer)
     if not IIsConnected() then return end
     local client_id = victim:id()
-    local host_id   = SteamGameManager():MirrorHostId(client_id)
+    local host_id   = XrrNet():MirrorHostId(client_id)
     if host_id == 0 then return end
     -- Player dummy death is driven by PLAYER_DIED, not peer NPC kill.
-    if SteamGameManager():IsPlayerDummy(host_id) then return end
-    SteamGameManager():SendPeerNpcKilled(host_id)
+    if XrrNet():IsPlayerDummy(host_id) then return end
+    XrrNet():SendPeerNpcKilled(host_id)
     log("[xrRazom][Client] PeerNpcKilled: client=" .. tostring(client_id)
         .. " → host=" .. tostring(host_id))
 end
@@ -563,11 +563,11 @@ function xrr_on_host_npc_death(victim, killer)
     -- Proactive push: broadcast corpse inventory to all peers after
     -- ItemProcessor finishes applying conditions/uses/ammo. The processor
     -- runs per-frame via actor_on_update, so 0.2s gives it several cycles.
-    local mgr = SteamGameManager()
+    local mgr = XrrNet()
     if mgr then
         local npc_id = victim:id()
         CreateTimeEvent(0, "xrr_corpse_push_" .. tostring(npc_id), 0.2, function()
-            local m = SteamGameManager()
+            local m = XrrNet()
             if m then m:BroadcastContainerContents(npc_id, 1) end
             return true
         end)

@@ -200,7 +200,7 @@ end
 
 function main_menu:Update()
     CUIScriptWnd.Update(self)
-    local gm = SteamGameManager and SteamGameManager()
+    local gm = XrrNet and XrrNet()
     if gm then
         gm:Update()
         -- Auto-rejoin after same-level reload disconnect.
@@ -282,7 +282,7 @@ function main_menu:OnMsgYes()
         local input = self.message_box:GetHost()
         input = (input and input:match("^%s*(.-)%s*$")) or ""
         if input == "" then input = "127.0.0.1" end  -- default to localhost
-        local gm = SteamGameManager()
+        local gm = XrrNet()
         local pname = ui_mcm and ui_mcm.get("xrrazom/player_name") or ""
         if pname ~= "" then gm:SetNickName(pname) end
         gm:Connect(input)
@@ -301,7 +301,7 @@ end
 -- On host: closes listen socket so new peers can't connect during the tear-down window.
 -- Idempotent — safe to call when no session is active.
 local function xrr_end_session_safe()
-    local gm = SteamGameManager and SteamGameManager()
+    local gm = XrrNet and XrrNet()
     if gm and gm.EndSession then
         pcall(function() gm:EndSession() end)
     end

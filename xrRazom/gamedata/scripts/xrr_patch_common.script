@@ -13,7 +13,7 @@
 local function patch_death_manager_proxy_guard()
     local orig = death_manager.decide_items_to_keep
     death_manager.decide_items_to_keep = function(npc, npc_id, npc_name)
-        if SteamGameManager():IsPlayerDummy(npc:id()) then return end
+        if XrrNet():IsPlayerDummy(npc:id()) then return end
         return orig(npc, npc_id, npc_name)
     end
 end

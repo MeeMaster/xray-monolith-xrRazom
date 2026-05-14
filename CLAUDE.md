@@ -165,7 +165,7 @@ xrRazom/gamedata/scripts/
 
 ## Runtime topology
 
-- `XrrNetManager::instance()` — singleton; Lua sees it as `XrrNet()` (stored in `_G.GameManager`; legacy alias `SteamGameManager()` kept).
+- `XrrNetManager::instance()` — singleton; Lua sees it as `XrrNet()` (stored in `_G.GameManager`).
 - `XrrNetManager::is_host()` — true on the server-side process. `IsGameTypeSingle()` is always true in Anomaly; ignore it entirely.
 - The GNS poll thread calls `enqueue()` on the inbound queue. `dispatch_pending()` drains it on the main game tick (`XrrNetManager::update`).
 - Join is two-phase: Phase A = host sends bulk snapshots; `JOIN_PRE_COMPLETE (0x2E)` closes Phase A and opens the peer's first-update gate. Phase B = real-time delta stream begins.
