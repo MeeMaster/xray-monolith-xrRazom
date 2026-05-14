@@ -1,0 +1,416 @@
+#include "stdafx.h"
+#include "pch_script.h"
+#include "xrr_pda_sync.h"
+#include "xrr_pda_detail.h"
+#include "xrr_container_sync.h"
+#include "../net/xrr_net_manager.h"
+#include "../net/xrr_net_rpc.h"
+#include "../core/xrr_buf.h"
+#include "xrr_pstor_serialize.h"
+#include "Level.h"
+#include "map_manager.h"
+#include "map_location.h"
+#include "ai_space.h"
+#include "script_engine.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
+#include "xrServer_Objects_ALife_Monsters.h"
+#include <cstring>
+#include <unordered_map>
+#include <unordered_set>
+#include <string>
+
+namespace XrrPdaSync
+{
+namespace
+{
+    constexpr const char* TREASURE_SPOTS[] = {
+        "treasure",
+        "treasure_unique",
+        "treasure_searched",
+        "treasure_all",
+        "treasure_all_opened",
+        "ui_pda2_actor_sleep_location",
+    };
+
+    struct StashMeta
+    {
+        std::string section;
+        float x = 0.f, y = 0.f, z = 0.f;
+        u32   lvid = 0;
+        u16   gvid = 0;
+        std::string hint;
+    };
+    std::unordered_map<u32, std::unordered_map<std::string, StashMeta>> s_host_known;
+    bool s_host_scanned = false;
+
+    std::unordered_map<u32, std::unordered_map<std::string, u16>> s_tracked;
+    std::unordered_set<u32> s_pending_removal;
+
+    // ── Lua anchor resolution ───────────────────────────────────────────────
+
+    u16 lua_resolve_anchor(u32 host_id, pcstr section, float x, float y, float z, u32 lvid, u16 gvid)
+    {
+        lua_State* L = ai().script_engine().lua();
+        if (!L) return u16(-1);
+
+        lua_getglobal(L, "xrr_resolve_anchor_for_pda");
+        if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return u16(-1); }
+
+        lua_pushnumber(L, static_cast<lua_Number>(host_id));
+        lua_pushstring(L, section ? section : "");
+        lua_pushnumber(L, x);
+        lua_pushnumber(L, y);
+        lua_pushnumber(L, z);
+        lua_pushnumber(L, static_cast<lua_Number>(lvid));
+        lua_pushnumber(L, static_cast<lua_Number>(gvid));
+
+        if (lua_pcall(L, 7, 1, 0) != 0)
+        {
+            Msg("[xrRazom][PDA] lua_resolve_anchor pcall error: %s", lua_tostring(L, -1));
+            lua_pop(L, 1);
+            return u16(-1);
+        }
+
+        if (lua_isnil(L, -1)) { lua_pop(L, 1); return u16(-1); }
+        const u16 result = static_cast<u16>(lua_tointeger(L, -1));
+        lua_pop(L, 1);
+        return result;
+    }
+
+    // ── Apply helpers ───────────────────────────────────────────────────────
+
+    void apply_add(u32 host_id, pcstr spot, pcstr section,
+                   float x, float y, float z, u32 lvid, u16 gvid, pcstr hint)
+    {
+        if (!spot || !*spot) return;
+
+        auto& slots = s_tracked[host_id];
+        auto existing = slots.find(spot);
+        if (existing != slots.end())
+        {
+            if (ai().get_alife() && ai().alife().objects().object(existing->second, true))
+                return;
+        }
+
+        const u16 anchor_id = lua_resolve_anchor(host_id, section, x, y, z, lvid, gvid);
+        if (anchor_id == u16(-1))
+        {
+            Msg("[xrRazom][PDA] apply_stash_add: unresolved host=%u section=%s", host_id, section ? section : "");
+            return;
+        }
+
+        const shared_str spot_ss(spot);
+        if (!Level().MapManager().HasMapLocation(spot_ss, anchor_id))
+        {
+            pcstr label = (hint && *hint) ? hint : "";
+            if (!label[0])
+            {
+                if (ai().get_alife())
+                    if (CSE_Abstract* se = ai().alife().objects().object(anchor_id, true))
+                        label = se->s_name.c_str();
+            }
+            RemoteApplyScope scope;
+            CMapLocation* ml = Level().MapManager().AddMapLocation(spot_ss, anchor_id);
+            if (ml)
+            {
+                ml->SetSerializable(true);
+                ml->SetHint(label);
+            }
+            Msg("[xrRazom][PDA] apply_stash_add: placed host=%u anchor=%u spot=%s label=%s",
+                host_id, anchor_id, spot, label);
+        }
+        slots[spot] = anchor_id;
+    }
+
+    void apply_remove(u32 host_id, pcstr spot, pcstr item_section)
+    {
+        if (!spot || !*spot) return;
+
+        auto it = s_tracked.find(host_id);
+        if (it != s_tracked.end())
+        {
+            auto sit = it->second.find(spot);
+            if (sit != it->second.end())
+            {
+                const u16 anchor_id = sit->second;
+                const shared_str spot_ss(spot);
+                if (Level().MapManager().HasMapLocation(spot_ss, anchor_id))
+                {
+                    RemoteApplyScope scope;
+                    Level().MapManager().RemoveMapLocation(spot_ss, anchor_id);
+                }
+                xrr_force_destroy_object(anchor_id);
+                Msg("[xrRazom][PDA] apply_stash_remove: removed+released host=%u anchor=%u spot=%s",
+                    host_id, anchor_id, spot);
+                it->second.erase(sit);
+                if (it->second.empty()) s_tracked.erase(it);
+            }
+        }
+
+        if (item_section && *item_section && s_pending_removal.erase(host_id) > 0)
+        {
+            luabind::functor<void> fn;
+            if (ai().script_engine().functor("xrr_give_actor_item", fn))
+            {
+                fn(item_section);
+                Msg("[xrRazom][PDA] stash backpack returned: section=%s", item_section);
+            }
+        }
+    }
+
+    void host_discovery_sweep()
+    {
+        if (s_host_scanned) return;
+        s_host_scanned = true;
+        if (!ai().get_alife()) return;
+
+        u32 found = 0;
+        const auto& objects = ai().alife().objects().objects();
+        for (const auto& kv : objects)
+        {
+            CSE_ALifeDynamicObject* se = kv.second;
+            if (!se) continue;
+            const u16 id = se->ID;
+            for (const char* spot : TREASURE_SPOTS)
+            {
+                const shared_str spot_ss(spot);
+                if (Level().MapManager().HasMapLocation(spot_ss, id))
+                {
+                    auto& slots = s_host_known[static_cast<u32>(id)];
+                    if (!slots.count(spot))
+                    {
+                        StashMeta meta;
+                        meta.section = se->s_name.c_str();
+                        meta.x = se->o_Position.x; meta.y = se->o_Position.y; meta.z = se->o_Position.z;
+                        meta.lvid = se->m_tNodeID;
+                        meta.gvid = se->m_tGraphID;
+                        slots.emplace(spot, std::move(meta));
+                        ++found;
+                    }
+                }
+            }
+        }
+        if (found > 0)
+            Msg("[xrRazom][PDA] stash discovery sweep: backfilled %u entries", found);
+    }
+}
+
+// ── Public API (declared in xrr_pda_sync.h) ─────────────────────────────────
+
+bool is_stash_spot(pcstr spot_type)
+{
+    if (!spot_type) return false;
+    for (const char* s : TREASURE_SPOTS)
+        if (std::strcmp(s, spot_type) == 0) return true;
+    return false;
+}
+
+void recv_delta_stash_add(u32 host_id, pcstr spot, pcstr section,
+                          float x, float y, float z, u32 lvid, u16 gvid, pcstr hint)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+    apply_add(host_id, spot, section, x, y, z, lvid, gvid, hint);
+}
+
+void recv_delta_stash_remove(u32 host_id, pcstr spot, pcstr item_section)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    if (mgr->is_host())
+    {
+        const u16 uid = static_cast<u16>(host_id);
+        const shared_str spot_ss(spot);
+
+        xr_string bp_section;
+        {
+            luabind::functor<pcstr> fn;
+            if (ai().script_engine().functor("xrr_on_stash_cleaned", fn))
+            {
+                pcstr s = fn(host_id);
+                if (s && *s) bp_section = s;
+            }
+        }
+
+        if (Level().MapManager().HasMapLocation(spot_ss, uid))
+        {
+            RemoteApplyScope scope;
+            Level().MapManager().RemoveMapLocation(spot_ss, uid);
+        }
+        xrr_force_destroy_object(uid);
+
+        auto it = s_host_known.find(host_id);
+        if (it != s_host_known.end())
+        {
+            it->second.erase(spot);
+            if (it->second.empty()) s_host_known.erase(it);
+        }
+
+        mgr->send_map_spot_stash_remove(host_id, spot,
+            bp_section.empty() ? nullptr : bp_section.c_str());
+
+        Msg("[xrRazom][PDA] host: peer removed stash host_id=%u spot=%s item=%s",
+            host_id, spot, bp_section.c_str());
+        return;
+    }
+    apply_remove(host_id, spot, item_section);
+}
+
+void recv_join_stash_spot(u32 host_id, pcstr spot, pcstr section,
+                          float x, float y, float z, u32 lvid, u16 gvid, pcstr hint)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+    apply_add(host_id, spot, section, x, y, z, lvid, gvid, hint);
+}
+
+void invalidate_stale_stash_anchors()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+    for (auto it = s_tracked.begin(); it != s_tracked.end(); )
+    {
+        for (auto sit = it->second.begin(); sit != it->second.end(); )
+        {
+            if (!ai().get_alife() || !ai().alife().objects().object(sit->second, true))
+                sit = it->second.erase(sit);
+            else
+                ++sit;
+        }
+        if (it->second.empty())
+            it = s_tracked.erase(it);
+        else
+            ++it;
+    }
+}
+
+u32 stash_host_id(u16 local_id)
+{
+    for (const auto& kv : s_tracked)
+        for (const auto& sv : kv.second)
+            if (sv.second == local_id) return kv.first;
+    return 0;
+}
+
+u16 stash_local_id(u32 host_id)
+{
+    auto it = s_tracked.find(host_id);
+    if (it == s_tracked.end() || it->second.empty()) return u16(-1);
+    return it->second.begin()->second;
+}
+
+void emit_stash_join_bulk(HSteamNetConnection conn, u64 netid)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    host_discovery_sweep();
+
+    XrrWriter w;
+    const size_t count_offset = w.buf.size();
+    w.w_u16(0);
+    u16 count = 0;
+
+    for (const auto& kv : s_host_known)
+    {
+        const u32 host_id = kv.first;
+        for (const auto& sv : kv.second)
+        {
+            const StashMeta& meta = sv.second;
+            w.w_u32(host_id);
+            w.w_str(sv.first.c_str());
+            w.w_str(meta.section.c_str());
+            w.w_f32(meta.x);
+            w.w_f32(meta.y);
+            w.w_f32(meta.z);
+            w.w_u32(meta.lvid);
+            w.w_u16(meta.gvid);
+            w.w_str(meta.hint.c_str());
+            ++count;
+        }
+    }
+
+    if (count == 0)
+    {
+        Msg("[xrRazom][PDA] SyncJoinStashSpots: 0 stashes -> peer %llu", netid);
+        return;
+    }
+
+    pstor_patch_u16(w.buf, count_offset, count);
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_STASH_SPOTS, w.buf);
+    Msg("[xrRazom][PDA] SyncJoinStashSpots: %u stashes -> peer %llu", count, netid);
+}
+
+// ── Detail hooks (called by coordinator) ────────────────────────────────────
+
+namespace detail
+{
+    void stash_clear()
+    {
+        s_host_known.clear();
+        s_host_scanned = false;
+        s_tracked.clear();
+        s_pending_removal.clear();
+    }
+
+    void stash_host_added(u16 id, pcstr spot_type, pcstr hint)
+    {
+        const u32 uid = static_cast<u32>(id);
+        auto& slots = s_host_known[uid];
+        if (slots.count(spot_type)) return;
+
+        CSE_ALifeDynamicObject* se = nullptr;
+        if (ai().get_alife())
+            if (CSE_Abstract* abs = ai().alife().objects().object(id, true))
+                se = smart_cast<CSE_ALifeDynamicObject*>(abs);
+
+        StashMeta meta;
+        if (se)
+        {
+            meta.section = se->s_name.c_str();
+            meta.x = se->o_Position.x; meta.y = se->o_Position.y; meta.z = se->o_Position.z;
+            meta.lvid = se->m_tNodeID;
+            meta.gvid = se->m_tGraphID;
+        }
+        meta.hint = hint ? hint : "";
+
+        if (XrrNetManager* mgr = XrrNetManager::get())
+            mgr->send_map_spot_stash_add(uid, spot_type, meta.section.c_str(),
+                                         meta.x, meta.y, meta.z, meta.lvid, meta.gvid,
+                                         meta.hint.c_str());
+        slots.emplace(spot_type, std::move(meta));
+    }
+
+    void stash_host_removed(u16 id, pcstr spot_type)
+    {
+        const u32 uid = static_cast<u32>(id);
+        auto it = s_host_known.find(uid);
+        if (it == s_host_known.end()) return;
+        if (it->second.erase(spot_type) > 0)
+            if (XrrNetManager* mgr = XrrNetManager::get())
+                mgr->send_map_spot_stash_remove(uid, spot_type);
+        if (it->second.empty()) s_host_known.erase(it);
+    }
+
+    void stash_peer_removed(u16 id, pcstr spot_type)
+    {
+        if (s_tracked.empty()) return;
+        const u32 host_id = stash_host_id(id);
+        if (host_id == 0) return;
+
+        s_pending_removal.insert(host_id);
+        if (XrrNetManager* mgr = XrrNetManager::get())
+            mgr->send_peer_stash_remove(host_id, spot_type);
+
+        auto it = s_tracked.find(host_id);
+        if (it != s_tracked.end())
+        {
+            it->second.erase(spot_type);
+            if (it->second.empty()) s_tracked.erase(it);
+        }
+        Msg("[xrRazom][PDA] peer: stash removed local=%u host=%u spot=%s", id, host_id, spot_type);
+    }
+}
+
+}  // namespace XrrPdaSync

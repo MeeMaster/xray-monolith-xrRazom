@@ -80,7 +80,12 @@ src/xrGame/xrRazom/
             xrr_destroyable_sync.h/cpp
             xrr_container_sync.h/cpp
             xrr_world_items.h/cpp
-            xrr_pda_sync.h/cpp
+            xrr_pda_sync.h/cpp     ← PDA spot sync coordinator
+            xrr_pda_detail.h       ← internal per-family hooks
+            xrr_pda_sterrain.cpp   ← smart-terrain circle/fast_travel spots
+            xrr_pda_role.cpp       ← NPC role markers (trader/mechanic/medic)
+            xrr_pda_faction.cpp    ← warfare faction spots (PDA-tier-gated)
+            xrr_pda_stash.cpp      ← treasure/stash/deployable spots
             xrr_npc_lock.h/cpp     ← NPC lock for trader sync
             xrr_trade_sync.h/cpp   ← trader stock/buy/sell sync
             xrr_pstor_serialize.h/cpp

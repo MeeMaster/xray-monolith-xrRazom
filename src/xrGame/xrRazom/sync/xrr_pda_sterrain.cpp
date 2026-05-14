@@ -1,0 +1,138 @@
+#include "stdafx.h"
+#include "xrr_pda_sync.h"
+#include "xrr_pda_detail.h"
+#include "../net/xrr_net_manager.h"
+#include "../core/xrr_buf.h"
+#include "Level.h"
+#include "map_manager.h"
+#include "map_location.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
+#include <cstring>
+#include <unordered_map>
+#include <unordered_set>
+#include <string>
+
+namespace XrrPdaSync
+{
+namespace
+{
+    constexpr const char* STERRAIN_SPOTS[] = {
+        "circle_stalker",  "circle_bandit",   "circle_csky",   "circle_army",
+        "circle_freedom",  "circle_dolg",     "circle_ecolog", "circle_killer",
+        "circle_monolith", "circle_renegade", "circle_greh",   "circle_isg",
+        "circle_zombied",  "circle_empty",    "circle_target",
+        "primary_object",  "fast_travel",
+    };
+
+    std::unordered_map<u16, std::unordered_set<std::string>> s_host_known;
+
+    bool host_remember(u16 id, pcstr spot)
+    {
+        return s_host_known[id].insert(spot).second;
+    }
+
+    bool host_forget(u16 id, pcstr spot)
+    {
+        auto it = s_host_known.find(id);
+        if (it == s_host_known.end()) return false;
+        bool erased = it->second.erase(spot) > 0;
+        if (it->second.empty()) s_host_known.erase(it);
+        return erased;
+    }
+
+    void apply_add_local(u16 id, pcstr spot_type)
+    {
+        if (!spot_type || !*spot_type) return;
+        if (std::strcmp(spot_type, "primary_object") == 0) return;
+        if (!ai().get_alife()) return;
+        if (!ai().alife().objects().object(id, true)) return;
+        const shared_str spot_ss(spot_type);
+        if (Level().MapManager().HasMapLocation(spot_ss, id)) return;
+        RemoteApplyScope scope;
+        Level().MapManager().AddMapLocation(spot_ss, id);
+    }
+
+    void apply_remove_local(u16 id, pcstr spot_type)
+    {
+        if (!spot_type || !*spot_type) return;
+        const shared_str spot_ss(spot_type);
+        if (!Level().MapManager().HasMapLocation(spot_ss, id)) return;
+        RemoteApplyScope scope;
+        Level().MapManager().RemoveMapLocation(spot_ss, id);
+    }
+}
+
+// ── Public API (declared in xrr_pda_sync.h) ─────────────────────────────────
+
+bool is_sterrain_spot(pcstr spot_type)
+{
+    if (!spot_type) return false;
+    for (const char* s : STERRAIN_SPOTS)
+        if (std::strcmp(s, spot_type) == 0) return true;
+    return false;
+}
+
+void recv_delta_sterrain_add(u32 srv_id, pcstr spot_type)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+    apply_add_local(static_cast<u16>(srv_id), spot_type);
+}
+
+void recv_delta_sterrain_remove(u32 srv_id, pcstr spot_type)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+    apply_remove_local(static_cast<u16>(srv_id), spot_type);
+}
+
+void recv_join_sterrain(pcstr spot_type, u32 srv_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+    apply_add_local(static_cast<u16>(srv_id), spot_type);
+}
+
+void append_sterrain_to_join_bulk(XrrWriter& w, u16& count)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    for (const auto& kv : s_host_known)
+    {
+        const u16 id = kv.first;
+        for (const auto& spot : kv.second)
+        {
+            w.w_str(spot.c_str());
+            w.w_u32(static_cast<u32>(id));
+            ++count;
+        }
+    }
+}
+
+// ── Detail hooks (called by coordinator) ────────────────────────────────────
+
+namespace detail
+{
+    void sterrain_clear()
+    {
+        s_host_known.clear();
+    }
+
+    void sterrain_host_added(u16 id, pcstr spot_type)
+    {
+        if (host_remember(id, spot_type))
+            if (XrrNetManager* mgr = XrrNetManager::get())
+                mgr->send_map_spot_sterrain_add(id, spot_type);
+    }
+
+    void sterrain_host_removed(u16 id, pcstr spot_type)
+    {
+        if (host_forget(id, spot_type))
+            if (XrrNetManager* mgr = XrrNetManager::get())
+                mgr->send_map_spot_sterrain_remove(id, spot_type);
+    }
+}
+
+}  // namespace XrrPdaSync
