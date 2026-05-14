@@ -8,18 +8,20 @@
   Peer-side: suppresses autonomous weather selection (host is authoritative).
 ]]
 
-local _orig_surge_start = surge_manager.CSurgeManager.start
-local _orig_surge_stop  = surge_manager.CSurgeManager.end_surge
+local _orig_surge_start  = surge_manager.CSurgeManager.start
+local _orig_surge_stop   = surge_manager.CSurgeManager.end_surge
+local _orig_surge_update = surge_manager.CSurgeManager.update
 local _orig_dream2      = ui_sleep_dialog.dream_callback2
 local _orig_sleep_btn   = ui_sleep_dialog.UISleep.OnButtonSleep
 
-local _orig_psi_start, _orig_psi_stop
+local _orig_psi_start, _orig_psi_stop, _orig_psi_update
 local PSI_CLASS
 if psi_storm_manager then
     PSI_CLASS = psi_storm_manager.CPsiStormManager or psi_storm_manager.PsiStormManager
     if PSI_CLASS then
-        _orig_psi_start = PSI_CLASS.start
-        _orig_psi_stop  = PSI_CLASS.finish
+        _orig_psi_start  = PSI_CLASS.start
+        _orig_psi_stop   = PSI_CLASS.finish
+        _orig_psi_update = PSI_CLASS.update
     end
 end
 
@@ -87,11 +89,32 @@ local function apply_peer()
         return true
     end
 
+    -- Peer skips fake_start so actor_binder:load() never runs, which means
+    -- surge/psi _state_loaded is never set. Without it, every update() tick
+    -- re-calls initialize() which resets started=false, killing any emission.
+    function surge_manager.CSurgeManager:update()
+        if not self._state_loaded then
+            self:initialize()
+            self._state_loaded = true
+        end
+        _orig_surge_update(self)
+    end
+
     if PSI_CLASS and _orig_psi_start then
         function PSI_CLASS:start(manual, force)
             if not force then return true end
             _orig_psi_start(self, manual, force)
             return true
+        end
+
+        if _orig_psi_update then
+            function PSI_CLASS:update()
+                if not self._state_loaded then
+                    self:initialize()
+                    self._state_loaded = true
+                end
+                _orig_psi_update(self)
+            end
         end
     end
 
@@ -161,7 +184,7 @@ function OnEmissionPsy(is_psy, active)
         if active then
             ps:start(true, true)
         end
-        -- Stop is NOT forced: peer's own timer drives end_surge/finish naturally,
+        -- Stop is NOT forced: peer's own timer drives finish() naturally,
         -- preserving the afterglow weather_fx. Host's EMISSION(false) is a no-op.
     else
         local s = surge_manager.get_surge_manager()

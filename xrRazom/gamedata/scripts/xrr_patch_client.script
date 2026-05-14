@@ -306,8 +306,16 @@ function apply()
     function move_mgr.move_mgr:update() end
     function move_mgr.move_mgr:initialize() self.__disable = true end
 
-    -- News: suppress random dynamic tips (host-side events).
+    -- News: suppress ALL dynamic news on peer (host broadcasts via GAME_NEWS RPC).
+    function dynamic_news_manager.DynamicNewsManager:TickNews() return true end
+    function dynamic_news_manager.DynamicNewsManager:TickQuick() return true end
+    function dynamic_news_manager.DynamicNewsManager:TickSpecial() return true end
+    function dynamic_news_manager.DynamicNewsManager:TickTask() return true end
     function dynamic_news_manager.DynamicNewsManager:TickRandom() return true end
+    function dynamic_news_manager.DynamicNewsManager:TickCompanion() return true end
+    function dynamic_news_manager.DynamicNewsManager:npc_on_death_callback() end
+    function dynamic_news_manager.DynamicNewsManager:monster_on_death_callback() end
+    function dynamic_news_manager.DynamicNewsManager:npc_on_get_all_from_corpse() end
     function dynamic_news_manager.DynamicNewsManager:WelcomeToNetwork() end
 
     -- Corpse release: host despawns corpses.

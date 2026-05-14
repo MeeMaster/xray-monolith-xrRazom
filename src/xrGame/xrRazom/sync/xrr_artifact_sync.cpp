@@ -132,6 +132,8 @@ static u16 resolve_artifact_id(u32 host_id)
 
 void xrr_handle_artifact_pos(XrrReader& rd)
 {
+    if (!g_pGameLevel) return;
+
     const u8 count = rd.r_u8();
 
     for (u8 i = 0; i < count; ++i)
@@ -221,6 +223,8 @@ void xrr_on_artifact_revealed(u16 local_id)
 
 void xrr_handle_artifact_reveal(XrrReader& rd)
 {
+    if (!g_pGameLevel) return;
+
     const u32 host_id = rd.r_u32();
 
     XrrNetManager* mgr = XrrNetManager::get();
@@ -301,6 +305,8 @@ void xrr_on_detector_beep()
 
 void xrr_handle_detector_beep(XrrReader& /*rd*/)
 {
+    if (!g_pGameLevel) return;
+
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
