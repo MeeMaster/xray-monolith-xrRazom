@@ -195,7 +195,7 @@ function on_game_start()
     -- Runs after xrr_patch_world so its NOPs (door/campfire AI) take precedence on peer.
     if IIsClient() then
         xrr_patch_client.apply()
-        RegisterScriptCallback("npc_on_death_callback", xrr_on_mirrored_npc_death)
+        -- on_mirrored_npc_death promoted to C++ (xrr_on_entity_die peer path)
     else
         RegisterScriptCallback("npc_on_death_callback", xrr_on_host_npc_death)
     end

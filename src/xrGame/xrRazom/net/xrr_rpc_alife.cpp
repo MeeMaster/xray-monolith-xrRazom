@@ -118,11 +118,9 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
                     if (se)
                         const_cast<CALifeSimulator*>(ai().get_alife())->release(se, true);
                 }
+                Msg("[xrRazom] EntityReleased: host=%u client=%u", host_id, cid);
             }
         }
-
-        lua_pushnumber(L, host_id);
-        xrr_lua_call_safe(L, "OnEntityReleased", 1);
         return true;
     }
     case XrrMsgType::NPC_DIED:
@@ -135,10 +133,10 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         if (client_id == u16(-1)) return true;
 
         // Move to dead-mirror table BEFORE calling Die so the engine death
-        // callback doesn't route back through on_mirrored_npc_death →
-        // SendPeerNpcKilled (which would notify the host that the peer killed
-        // an NPC the host already killed). The ID mapping is preserved in the
-        // dead table so corpse container sync can still translate IDs.
+        // callback (xrr_on_entity_die peer path) doesn't route back through
+        // rpc_peer_npc_killed (which would notify the host that the peer
+        // killed an NPC the host already killed). The ID mapping is preserved
+        // in the dead table so corpse container sync can still translate IDs.
         mgr->mirrors().move_to_dead(host_id);
 
         CObject* obj = Level().Objects.net_Find(client_id);
@@ -239,20 +237,28 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         u64 sender_netid = rd.r_u64();
         u32 host_id      = rd.r_u32();
 
-        // Respect host-side invulnerability — quest NPCs, scripted-immune targets, etc.
-        if (g_pGameLevel)
-        {
-            CCustomMonster* npc = smart_cast<CCustomMonster*>(
-                Level().Objects.net_Find(static_cast<u16>(host_id)));
-            if (npc && npc->invulnerable()) return true;
-        }
+        if (!g_pGameLevel) return true;
 
-        u32 killer_id = 0;
+        CObject* obj = Level().Objects.net_Find(static_cast<u16>(host_id));
+        CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
+        if (!ea || !ea->g_Alive()) return true;
+
+        // Respect host-side invulnerability — quest NPCs, scripted-immune targets.
+        if (CCustomMonster* npc = smart_cast<CCustomMonster*>(obj))
+            if (npc->invulnerable()) return true;
+
+        // Resolve the peer's proxy as killer for faction goodwill cascade.
+        CObject* killer_obj = nullptr;
         if (auto* mgr = XrrNetManager::get())
-            killer_id = mgr->player_dummy_host_id(sender_netid);
-        lua_pushnumber(L, host_id);
-        lua_pushnumber(L, killer_id);
-        xrr_lua_call_safe(L, "OnPeerNpcKilled", 2);
+        {
+            u32 killer_id = mgr->player_dummy_host_id(sender_netid);
+            if (killer_id != 0)
+                killer_obj = Level().Objects.net_Find(static_cast<u16>(killer_id));
+        }
+        if (!killer_obj)
+            killer_obj = Level().CurrentControlEntity();
+
+        ea->Die(killer_obj ? killer_obj : ea);
         return true;
     }
     case XrrMsgType::PEER_NPC_HIT:

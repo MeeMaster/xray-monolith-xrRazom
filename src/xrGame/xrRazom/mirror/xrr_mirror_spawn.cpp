@@ -316,8 +316,8 @@ void MirrorRegistry::drain_pending_mirror_setups(bool friendly_fire)
                     if (ea->g_Alive())
                     {
                         // Move to dead-mirror table BEFORE Die so the death
-                        // callback path (on_mirrored_npc_death →
-                        // SendPeerNpcKilled) doesn't echo back. The dead table
+                        // callback path (xrr_on_entity_die peer path →
+                        // rpc_peer_npc_killed) doesn't echo back. The dead table
                         // preserves the ID mapping for corpse container sync.
                         const u32 hid = host_id(entry.client_id);
                         if (hid != 0) move_to_dead(hid);

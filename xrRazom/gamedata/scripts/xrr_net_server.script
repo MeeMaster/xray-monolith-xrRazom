@@ -164,21 +164,8 @@ function OnPeerQuicksaveRequest()
     exec_console_cmd("save " .. (user_name() or "") .. " - quicksave_" .. inc)
 end
 
--- Host side: peer killed a mirrored NPC → kill the host copy to trigger normal death process.
--- Defined here (not in xrr_net_client) because it operates on host-side server entities.
--- killer_id is the peer's host-side proxy id (from XrrNetManager::player_dummy_host_id).
--- Attributing the kill to the proxy makes faction goodwill cascade onto the peer's
--- community, not the host's. Falls back to db.actor only if the proxy is unknown
--- (peer disconnected mid-flight, RPC arrived before CLIENT_READY, etc).
-function OnPeerNpcKilled(host_id, killer_id)
-    local obj = level.object_by_id(host_id)
-    if not (obj and obj:alive()) then return end
-    local killer = nil
-    if killer_id and killer_id ~= 0 then
-        killer = level.object_by_id(killer_id)
-    end
-    obj:kill(killer or db.actor, true)
-end
+-- OnPeerNpcKilled promoted to C++ — PEER_NPC_KILLED handler in xrr_rpc_alife.cpp
+-- now calls Die(killer) directly without a Lua round-trip.
 
 -- Peer requests host to deploy a placeable on its behalf. Fired by peer's
 -- xrr_patch_client when the actor deploys an itm_actor_backpack (stash) or
@@ -299,7 +286,6 @@ _G.OnPlayerConnected        = OnPlayerConnected
 _G.OnPlayerDisconnected     = OnPlayerDisconnected
 _G.OnClientReady            = OnClientReady
 _G.IsUsedStorage            = IsUsedStorage
-_G.OnPeerNpcKilled          = OnPeerNpcKilled
 _G.OnPeerStashDeploy        = OnPeerStashDeploy
 _G.OnPeerQuicksaveRequest   = OnPeerQuicksaveRequest
 _G.xrr_on_stash_cleaned     = xrr_on_stash_cleaned

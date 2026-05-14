@@ -242,13 +242,25 @@ void xrr_on_entity_die(CGameObject* victim)
     // no-op (engine cleans its own map locations on despawn).
     XrrPdaSync::on_entity_died(victim->ID());
 
-    if (!mgr->is_host()) return;
+    if (mgr->is_host())
+    {
+        // Player dummy death is driven by PLAYER_DIED, not NPC_DIED — skip to
+        // avoid double-Die() on peers when the proxy is killed via PLAYER_DIED.
+        if (mgr->is_player_dummy_local(victim->ID())) return;
+        mgr->rpc_npc_died(victim->ID());
+        return;
+    }
 
-    // Player dummy death is driven by PLAYER_DIED, not NPC_DIED — skip to avoid
-    // double-Die() on peers when the proxy is killed via the PLAYER_DIED handler.
-    if (mgr->is_player_dummy_local(victim->ID())) return;
-
-    mgr->rpc_npc_died(victim->ID());
+    // Peer side: if a mirror NPC died locally (anomaly, friendly fire, etc.),
+    // notify the host so it kills the authoritative copy. Replaces the Lua
+    // on_mirrored_npc_death callback — all calls here are C++ (no Lua trip).
+    // Echo prevention: when NPC_DIED arrives from host, its handler calls
+    // move_to_dead() before Die(), so is_mirror() returns false here.
+    if (!mgr->mirrors().is_mirror(victim->ID())) return;
+    u32 hid = mgr->mirrors().host_id(victim->ID());
+    if (hid == 0) return;
+    if (mgr->is_player_dummy(hid)) return;
+    mgr->rpc_peer_npc_killed(hid);
 }
 
 // ── Engine bridge: crow died ─────────────────────────────────────────────────

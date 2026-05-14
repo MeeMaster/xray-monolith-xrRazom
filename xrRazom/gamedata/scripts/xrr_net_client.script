@@ -490,33 +490,11 @@ function OnJoinEntity(server_id, kind, flags)
 end
 
 -- ── A-Life entity mirroring ───────────────────────────────────────────────────
--- Mirror spawn and setup now handled entirely in C++ (drain_pending_mirror_spawns,
--- drain_pending_mirror_setups). Lua only handles OnEntityReleased for despawn.
-
--- Runtime: host entity died or was released → release client mirror.
-function OnEntityReleased(host_id)
-    local client_id = XrrMirrors():ClientId(host_id)
-    if client_id == 65535 then return end
-    XrrMirrors():Remove(host_id)
-    local se = alife_object(client_id)
-    if se then alife_release(se) end
-    log("[xrRazom][Client] EntityReleased: host=" .. tostring(host_id)
-        .. " client=" .. tostring(client_id))
-end
-
--- Client-side NPC death: if it was a mirrored entity, notify host so it kills its copy.
--- Registered as a callback in xrr_callbacks.on_game_start (IIsClient path).
-function on_mirrored_npc_death(victim, killer)
-    if not IIsConnected() then return end
-    local client_id = victim:id()
-    local host_id   = XrrMirrors():HostId(client_id)
-    if host_id == 0 then return end
-    -- Player dummy death is driven by PLAYER_DIED, not peer NPC kill.
-    if XrrPlayers():IsPlayerDummy(host_id) then return end
-    XrrAlife():SendPeerNpcKilled(host_id)
-    log("[xrRazom][Client] PeerNpcKilled: client=" .. tostring(client_id)
-        .. " → host=" .. tostring(host_id))
-end
+-- Mirror spawn, setup, release, and peer-side death notification are all
+-- handled in C++:
+--   drain_pending_mirror_spawns / drain_pending_mirror_setups  (spawn/setup)
+--   ENTITY_RELEASED handler in xrr_rpc_alife.cpp              (release)
+--   xrr_on_entity_die peer path in xrr_alife_send.cpp         (mirror death → host)
 
 -- ── Container sync ──────────────────────────────────────────────────────────
 -- NPC inventory sync (apply_mirror_inventory / OnNpcInventory) promoted to C++
@@ -641,11 +619,9 @@ _G.xrr_resolve_anchor_for_pda = xrr_resolve_anchor_for_pda
 _G.OnJoinDifficulty         = OnJoinDifficulty
 _G.OnJoinInteractable       = OnJoinInteractable
 _G.OnJoinEntity             = OnJoinEntity
-_G.OnEntityReleased          = OnEntityReleased
 _G.OnSessionEnd              = OnSessionEnd
 _G.OnSessionReset            = OnSessionReset
 _G.OnSessionLost             = OnSessionLost
-_G.xrr_on_mirrored_npc_death = on_mirrored_npc_death
 _G.on_container_ui_refresh   = on_container_ui_refresh
 _G.xrr_ensure_corpse_loot    = xrr_ensure_corpse_loot
 _G.xrr_on_host_npc_death     = xrr_on_host_npc_death
