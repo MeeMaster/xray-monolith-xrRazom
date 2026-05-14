@@ -114,44 +114,48 @@ void xrr_world_items_update()
     u32 now = Device.dwFrame;
 
     // ── Peer: deferred position fixups for synced ground items ──
-    for (auto it = s_pending_fixups.begin(); it != s_pending_fixups.end(); )
+    if (!s_pending_fixups.empty())
     {
-        if (now <= it->frame) { ++it; continue; }
-
-        CObject* obj = Level().Objects.net_Find(it->local_id);
-        CPhysicsShellHolder* psh = obj ? smart_cast<CPhysicsShellHolder*>(obj) : nullptr;
-        if (psh && psh->PPhysicsShell())
+        auto w = s_pending_fixups.begin();
+        for (auto r = s_pending_fixups.begin(); r != s_pending_fixups.end(); ++r)
         {
-            Fmatrix xf;
-            xf.identity();
-            xf.c = it->pos;
-            psh->XFORM().set(xf);
-            psh->PPhysicsShell()->SetGlTransformDynamic(xf);
-            it = s_pending_fixups.erase(it);
-            continue;
-        }
+            if (now <= r->frame) { if (w != r) *w = std::move(*r); ++w; continue; }
 
-        if (now - it->frame > 60)
-        {
-            it = s_pending_fixups.erase(it);
-            continue;
+            CObject* obj = Level().Objects.net_Find(r->local_id);
+            CPhysicsShellHolder* psh = obj ? smart_cast<CPhysicsShellHolder*>(obj) : nullptr;
+            if (psh && psh->PPhysicsShell())
+            {
+                Fmatrix xf;
+                xf.identity();
+                xf.c = r->pos;
+                psh->XFORM().set(xf);
+                psh->PPhysicsShell()->SetGlTransformDynamic(xf);
+                continue;
+            }
+
+            if (now - r->frame <= 60)
+            {
+                if (w != r) *w = std::move(*r);
+                ++w;
+            }
         }
-        ++it;
+        s_pending_fixups.erase(w, s_pending_fixups.end());
     }
 
     // ── Host: deferred reject broadcast ──
     if (!s_pending_rejects.empty())
     {
         const CALifeSimulator* alife = ai().get_alife();
-        for (auto it = s_pending_rejects.begin(); it != s_pending_rejects.end(); )
+        auto w = s_pending_rejects.begin();
+        for (auto r = s_pending_rejects.begin(); r != s_pending_rejects.end(); ++r)
         {
-            if (now <= it->frame) { ++it; continue; }
+            if (now <= r->frame) { if (w != r) *w = std::move(*r); ++w; continue; }
 
-            CSE_Abstract* se = alife ? alife->objects().object(it->item_id, true) : nullptr;
+            CSE_Abstract* se = alife ? alife->objects().object(r->item_id, true) : nullptr;
             if (se && is_ground_item_se(se))
-                broadcast_world_item_spawn(se, it->source_npc_id);
-            it = s_pending_rejects.erase(it);
+                broadcast_world_item_spawn(se, r->source_npc_id);
         }
+        s_pending_rejects.erase(w, s_pending_rejects.end());
     }
 
     // ── Peer: destroy NPC-rejected items that the host is authoritative over ──
@@ -160,18 +164,19 @@ void xrr_world_items_update()
         CALifeSimulator* alife = ai().get_alife()
                                      ? const_cast<CALifeSimulator*>(ai().get_alife())
                                      : nullptr;
-        for (auto it = s_pending_peer_destroys.begin(); it != s_pending_peer_destroys.end(); )
+        auto w = s_pending_peer_destroys.begin();
+        for (auto r = s_pending_peer_destroys.begin(); r != s_pending_peer_destroys.end(); ++r)
         {
-            if (now <= it->frame) { ++it; continue; }
+            if (now <= r->frame) { if (w != r) *w = std::move(*r); ++w; continue; }
 
             if (alife)
             {
-                CSE_Abstract* se = ai().get_alife()->objects().object(it->local_id, true);
+                CSE_Abstract* se = ai().get_alife()->objects().object(r->local_id, true);
                 if (se && se->ID_Parent == u16(-1))
                     alife->release(se, true);
             }
-            it = s_pending_peer_destroys.erase(it);
         }
+        s_pending_peer_destroys.erase(w, s_pending_peer_destroys.end());
     }
 }
 
@@ -392,6 +397,8 @@ void xrr_on_world_item_offline(u16 item_id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
 
+    mgr->phys_broadcast().on_object_destroyed(item_id);
+
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
@@ -405,6 +412,8 @@ void xrr_on_world_item_destroy(u16 item_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+
+    mgr->phys_broadcast().on_object_destroyed(item_id);
 
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;

@@ -23,6 +23,7 @@ public:
     void on_peer_tick(u32 dt_ms, XrrNetManager* mgr);
     void mark_interesting(u16 object_id);
     void mark_explosion_area(const Fvector& center, float radius);
+    void add_freeze_candidate(u16 object_id);
     void on_object_destroyed(u16 id);
     bool is_item_frozen(u16 id) const { return m_frozen_items.count(id) != 0; }
     void reset();
@@ -35,6 +36,7 @@ private:
     xr_hash_map<u16, Fvector>        m_settled;   // id → position when settled
     xr_hash_map<u16, u32>            m_push_debounce;  // id → last push timestamp
     xr_set<u16>                      m_frozen_items;    // items made immovable
+    xr_set<u16>                      m_freeze_candidates; // items with active physics to check for settle
     u32 m_accum{ 0 };
     u32 m_tick{ 0 };
     u32 m_peer_accum{ 0 };

@@ -355,6 +355,8 @@ public:
     // 10 Hz; peer impulses and explosion blasts register objects into the tracked set.
     XrrPhysBroadcast&       phys_broadcast()       { return m_phys_broadcast; }
     const XrrPhysBroadcast& phys_broadcast() const { return m_phys_broadcast; }
+
+    XrrAiBroadcast&         ai_broadcast()         { return m_ai_broadcast; }
 private:
 
     XrrPlayerDummyRegistry   m_dummies;

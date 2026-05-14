@@ -57,6 +57,9 @@ public:
     // Forget all cached state (e.g. on level transition).
     void reset();
 
+    // Remove cached state for a single entity (death / offline).
+    void prune_entity(u32 host_id);
+
 private:
     u32 target_period_ms(u32 npc_count, u32 peer_count) const;
 

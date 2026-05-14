@@ -237,6 +237,8 @@ void xrr_on_entity_die(CGameObject* victim)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
 
+    mgr->phys_broadcast().on_object_destroyed(victim->ID());
+
     // PDA cleanup runs on both sides. Peer-side drops role_tracked entries
     // for the dying NPC and removes leftover map markers; host-side is a
     // no-op (engine cleans its own map locations on despawn).
@@ -244,6 +246,8 @@ void xrr_on_entity_die(CGameObject* victim)
 
     if (mgr->is_host())
     {
+        mgr->ai_broadcast().prune_entity(static_cast<u32>(victim->ID()));
+
         // Player dummy death is driven by PLAYER_DIED, not NPC_DIED — skip to
         // avoid double-Die() on peers when the proxy is killed via PLAYER_DIED.
         if (mgr->is_player_dummy_local(victim->ID())) return;

@@ -193,6 +193,8 @@ static bool read_phys_entry(XrrReader& rd, u16& out_id, SPHNetState& st)
 void XrrPhysBroadcast::mark_interesting(u16 object_id)
 {
     m_settled.erase(object_id);
+    m_frozen_items.erase(object_id);
+
     if (m_tracked.count(object_id)) return;
 
     PhysSyncEntry e{};
@@ -206,6 +208,9 @@ void XrrPhysBroadcast::mark_interesting(u16 object_id)
     m_tracked[object_id] = e;
 
     CObject* obj = g_pGameLevel ? Level().Objects.net_Find(object_id) : nullptr;
+    if (obj && smart_cast<CInventoryItem*>(obj) && !smart_cast<CArtefact*>(obj))
+        add_freeze_candidate(object_id);
+
     Msg("[xrRazom] PHYS mark_interesting id=%u section=%s tracked=%u",
         object_id, obj ? obj->cNameSect().c_str() : "?",
         static_cast<u32>(m_tracked.size()));
@@ -223,15 +228,31 @@ void XrrPhysBroadcast::mark_explosion_area(const Fvector& center, float radius)
         CObject* obj = list.o_get_by_iterator(i);
         if (!obj) continue;
         if (center.distance_to_sqr(obj->Position()) > r_sq) continue;
-        if (!is_physics_prop(obj)) continue;
-        mark_interesting(obj->ID());
+
+        if (is_physics_prop(obj))
+        {
+            mark_interesting(obj->ID());
+        }
+        else if (smart_cast<CInventoryItem*>(obj) && !smart_cast<CArtefact*>(obj))
+        {
+            add_freeze_candidate(obj->ID());
+        }
     }
+}
+
+void XrrPhysBroadcast::add_freeze_candidate(u16 object_id)
+{
+    if (m_frozen_items.count(object_id)) return;
+    m_freeze_candidates.insert(object_id);
 }
 
 void XrrPhysBroadcast::on_object_destroyed(u16 id)
 {
     m_tracked.erase(id);
     m_settled.erase(id);
+    m_frozen_items.erase(id);
+    m_push_debounce.erase(id);
+    m_freeze_candidates.erase(id);
 }
 
 void XrrPhysBroadcast::reset()
@@ -240,6 +261,7 @@ void XrrPhysBroadcast::reset()
     m_settled.clear();
     m_push_debounce.clear();
     m_frozen_items.clear();
+    m_freeze_candidates.clear();
     m_accum = 0;
     m_tick  = 0;
     m_peer_accum = 0;
@@ -259,32 +281,39 @@ static void frozen_item_contact_cb(bool& do_colide, bool bo1, dContact& c,
 void XrrPhysBroadcast::freeze_settled_items()
 {
     if (!g_pGameLevel) return;
+    if (m_freeze_candidates.empty()) return;
 
-    CObjectList& list = Level().Objects;
-    const u32 n = list.o_count();
-
-    for (u32 i = 0; i < n; ++i)
+    for (auto it = m_freeze_candidates.begin(); it != m_freeze_candidates.end(); )
     {
-        CObject* obj = list.o_get_by_iterator(i);
-        if (!obj) continue;
-        if (m_frozen_items.count(obj->ID())) continue;
-        if (!smart_cast<CInventoryItem*>(obj)) continue;
-        if (smart_cast<CArtefact*>(obj)) continue;
+        const u16 id = *it;
+        CObject* obj = Level().Objects.net_Find(id);
+        if (!obj)
+        {
+            it = m_freeze_candidates.erase(it);
+            continue;
+        }
 
         CGameObject* go = smart_cast<CGameObject*>(obj);
-        if (!go) continue;
+        if (!go) { it = m_freeze_candidates.erase(it); continue; }
+
         CPhysicsShellHolder* psh = go->cast_physics_shell_holder();
-        if (!psh) continue;
+        if (!psh) { it = m_freeze_candidates.erase(it); continue; }
+
         CPhysicsShell* shell = psh->PPhysicsShell();
-        if (!shell || !shell->isActive()) continue;
-        if (psh->PHGetSyncItemsNumber() == 0) continue;
+        if (!shell || !shell->isActive())
+        {
+            it = m_freeze_candidates.erase(it);
+            continue;
+        }
+
+        if (psh->PHGetSyncItemsNumber() == 0) { ++it; continue; }
 
         CPHSynchronize* sync = psh->PHGetSyncItem(0);
-        if (!sync) continue;
+        if (!sync) { ++it; continue; }
 
         SPHNetState st;
         sync->get_State(st);
-        if (st.enabled) continue;  // still moving
+        if (st.enabled) { ++it; continue; }
 
         const u16 ne = shell->get_ElementsNumber();
         for (u16 e = 0; e < ne; ++e)
@@ -295,7 +324,8 @@ void XrrPhysBroadcast::freeze_settled_items()
             elem->set_ApplyByGravity(false);
         }
         shell->Disable();
-        m_frozen_items.insert(obj->ID());
+        m_frozen_items.insert(id);
+        it = m_freeze_candidates.erase(it);
     }
 }
 
@@ -520,10 +550,11 @@ void XrrPhysBroadcast::detect_contact_push(XrrNetManager* mgr)
     for (u32 i = 0; i < n; ++i)
     {
         CObject* obj = list.o_get_by_iterator(i);
-        if (!obj || !is_physics_prop(obj)) continue;
+        if (!obj) continue;
 
         float d_sq = pos.distance_to_sqr(obj->Position());
         if (d_sq > PUSH_RANGE_SQ) continue;
+        if (!is_physics_prop(obj)) continue;
 
         Fvector to_obj;
         to_obj.sub(obj->Position(), pos);

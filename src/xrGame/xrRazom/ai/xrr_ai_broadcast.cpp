@@ -441,6 +441,12 @@ void XrrAiBroadcast::reset()
     s_monster_tier.clear();
 }
 
+void XrrAiBroadcast::prune_entity(u32 host_id)
+{
+    m_sent.erase(host_id);
+    s_monster_tier.erase(static_cast<u16>(host_id));
+}
+
 void XrrAiBroadcast::collect_player_positions(XrrNetManager* mgr)
 {
     m_player_positions.clear();
@@ -717,18 +723,19 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         const u32 host_id = static_cast<u32>(obj->ID());
         ++npc_count;
 
+        auto sent_it = m_sent.find(host_id);
+
         // Weapon change detection — runs every tick regardless of distance band.
         if (is_stalker)
         {
             PIItem aw = static_cast<CAI_Stalker*>(mon)->inventory().ActiveItem();
             pcstr cur_section = aw ? aw->object().cNameSect().c_str() : "";
-            auto it = m_sent.find(host_id);
-            if (it != m_sent.end()
-                && xr_strcmp(cur_section, it->second.last_weapon_section.c_str()) != 0)
+            if (sent_it != m_sent.end()
+                && xr_strcmp(cur_section, sent_it->second.last_weapon_section.c_str()) != 0)
             {
                 u8 slot = derive_slot_stalker(static_cast<CAI_Stalker*>(mon));
                 mgr->send_npc_weapon_change(host_id, cur_section, slot);
-                it->second.last_weapon_section = cur_section;
+                sent_it->second.last_weapon_section = cur_section;
             }
         }
 
@@ -736,13 +743,9 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         const float dist_sq = dist_sq_to_nearest_player(mon->Position());
         const u32 skip = skip_interval_for_dist_sq(dist_sq);
 
-        if (skip > 1)
-        {
-            auto sent_it = m_sent.find(host_id);
-            if (sent_it != m_sent.end()
-                && m_tick - sent_it->second.last_sent_tick < skip)
-                continue;
-        }
+        if (skip > 1 && sent_it != m_sent.end()
+            && m_tick - sent_it->second.last_sent_tick < skip)
+            continue;
 
         eligible.push_back({ host_id, mon, is_stalker });
     }

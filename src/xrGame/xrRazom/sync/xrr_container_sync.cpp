@@ -351,43 +351,45 @@ void xrr_tick_pending_item_props()
     if (s_pending_props.empty()) return;
     const u32 now = Device.dwTimeGlobal;
 
-    for (int i = static_cast<int>(s_pending_props.size()) - 1; i >= 0; --i)
+    auto write = s_pending_props.begin();
+    for (auto read = s_pending_props.begin(); read != s_pending_props.end(); ++read)
     {
-        auto& p = s_pending_props[i];
-        CObject* obj = Level().Objects.net_Find(p.item_id);
+        CObject* obj = Level().Objects.net_Find(read->item_id);
         if (!obj)
         {
-            if (now > p.deadline)
-                s_pending_props.erase(s_pending_props.begin() + i);
+            if (now <= read->deadline)
+            {
+                if (write != read) *write = std::move(*read);
+                ++write;
+            }
             continue;
         }
 
         CInventoryItem* itm = smart_cast<CInventoryItem*>(obj);
         if (itm)
-            itm->SetCondition(p.condition);
-        if (p.ammo_count > 0)
+            itm->SetCondition(read->condition);
+        if (read->ammo_count > 0)
         {
             CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(obj);
-            if (ammo) ammo->m_boxCurr = p.ammo_count;
+            if (ammo) ammo->m_boxCurr = read->ammo_count;
         }
-        if (p.remaining_uses > 0)
+        if (read->remaining_uses > 0)
         {
             CEatableItem* eat = itm ? itm->cast_eatable_item() : nullptr;
-            if (eat) eat->SetRemainingUses(p.remaining_uses);
+            if (eat) eat->SetRemainingUses(read->remaining_uses);
         }
-        if (!p.upgrades.empty() && itm && ai().get_alife())
+        if (!read->upgrades.empty() && itm && ai().get_alife())
         {
             auto& umgr = ai().alife().inventory_upgrade_manager();
-            for (const auto& upg_str : p.upgrades)
+            for (const auto& upg_str : read->upgrades)
             {
                 shared_str upg(upg_str.c_str());
                 if (!itm->has_upgrade(upg))
                     umgr.upgrade_install(*itm, upg, true);
             }
         }
-
-        s_pending_props.erase(s_pending_props.begin() + i);
     }
+    s_pending_props.erase(write, s_pending_props.end());
 }
 
 // Defined in alife_simulator_script.cpp — the same wrapper Lua's alife():create() calls.
