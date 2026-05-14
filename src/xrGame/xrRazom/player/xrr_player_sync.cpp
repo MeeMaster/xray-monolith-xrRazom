@@ -184,6 +184,82 @@ u8 derive_player_flags(CActor* actor)
     return flags;
 }
 
+// ── Helper: compute shot delta from ammo consumption ─────────────────────────
+
+static u8 compute_shot_delta(CActor* actor, XrrPlayerSyncState& st, u8 flags)
+{
+    u8 shot_delta = 0;
+    if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(actor->inventory().ActiveItem()))
+    {
+        u8  curr_ammo    = static_cast<u8>(w->GetAmmoElapsed());
+        u16 curr_item_id = w->object_id();
+        bool curr_gl_mode = false;
+        if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(w))
+            curr_gl_mode = gl->GetGrenadeLauncherMode();
+        bool same_weapon = (st.prev_active_item_id == curr_item_id)
+                        && (st.prev_gl_mode == curr_gl_mode);
+        if (same_weapon
+            && st.prev_ammo_elapsed != 0xFF
+            && !(flags & FLAG_RELOAD)
+            && curr_ammo < st.prev_ammo_elapsed)
+        {
+            u8 delta = st.prev_ammo_elapsed - curr_ammo;
+            shot_delta = (delta > 15) ? u8(15) : delta;
+        }
+        st.prev_ammo_elapsed   = curr_ammo;
+        st.prev_active_item_id = curr_item_id;
+        st.prev_gl_mode        = curr_gl_mode;
+    }
+    else
+    {
+        st.prev_ammo_elapsed   = 0xFF;
+        st.prev_active_item_id = u16(-1);
+        st.prev_gl_mode        = false;
+    }
+    return shot_delta;
+}
+
+// ── Helper: compute delta mask (which fields changed vs baseline) ────────────
+
+static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heartbeat,
+    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch,
+    float torso_roll, float health, float radiation, u8 flags, u8 slot, u8 vtier)
+{
+    if (is_heartbeat || !st.baseline_valid)
+        return AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN;
+
+    u16 mask = 0;
+
+    // While the actor is in motion (vtier > 0), ship AI_POS every tick
+    // regardless of delta. The 5 cm POS_THRESH alone gates packets to
+    // ~20 Hz at walking speed (1 m/s × 20 ms = 20 mm < 50 mm), so the
+    // receiver's NET deque only refills every 2-3 ticks and the linear
+    // interpolation between widely-spaced samples shows as visible
+    // stutter. Idle still uses the threshold so a stationary actor
+    // doesn't burn bandwidth on micro-jitter.
+    if (vtier > 0 || pos.distance_to(st.pos) > POS_THRESH)
+        mask |= AI_POS;
+    // Pair AI_YAW/AI_AIM with AI_POS for interpolation
+    if (mask & AI_POS)
+        mask |= AI_YAW | AI_AIM;
+
+    if (std::fabsf(body_yaw - st.body_yaw) > YAW_THRESH)
+        mask |= AI_YAW;
+    if (std::fabsf(torso_yaw - st.torso_yaw) > YAW_THRESH
+        || std::fabsf(torso_pitch - st.torso_pitch) > YAW_THRESH)
+        mask |= AI_AIM;
+    if (std::fabsf(health - st.health) > HEALTH_THRESH)
+        mask |= AI_HEALTH;
+    if (flags != st.flags || slot != st.slot || vtier != st.vtier)
+        mask |= AI_FLAGS;
+    if (std::fabsf(radiation - st.radiation) > RADIATION_THRESH)
+        mask |= PLAYER_RADIATION;
+    if (std::fabsf(torso_roll - st.torso_roll) > YAW_THRESH)
+        mask |= PLAYER_LEAN;
+
+    return mask;
+}
+
 // ── Main tick: read actor state and send PLAYER_STATE ──────────────────────────
 
 void xrr_player_sync_tick(XrrNetManager* mgr)
@@ -253,77 +329,14 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     // it for player proxies.
     u8 vtier = derive_player_vtier_from_intent(actor);
 
-    u8 shot_delta = 0;
-    if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(actor->inventory().ActiveItem()))
-    {
-        u8  curr_ammo    = static_cast<u8>(w->GetAmmoElapsed());
-        u16 curr_item_id = w->object_id();
-        bool curr_gl_mode = false;
-        if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(w))
-            curr_gl_mode = gl->GetGrenadeLauncherMode();
-        // Identity: same item id AND same GL mode. GL mode swap flips
-        // GetAmmoElapsed() between primary and GL magazines — treat as a
-        // fresh delta-baseline to avoid a phantom shot_delta from the swap.
-        bool same_weapon = (st.prev_active_item_id == curr_item_id)
-                        && (st.prev_gl_mode == curr_gl_mode);
-        if (same_weapon
-            && st.prev_ammo_elapsed != 0xFF        // initialized
-            && !(flags & FLAG_RELOAD)              // not mid-reload (ammo may change as mag empties)
-            && curr_ammo < st.prev_ammo_elapsed)   // ammo went down → shots fired
-        {
-            u8 delta = st.prev_ammo_elapsed - curr_ammo;
-            shot_delta = (delta > 15) ? u8(15) : delta;  // cap to 4-bit range (never > 1 in practice)
-        }
-        st.prev_ammo_elapsed   = curr_ammo;
-        st.prev_active_item_id = curr_item_id;
-        st.prev_gl_mode        = curr_gl_mode;
-    }
-    else
-    {
-        st.prev_ammo_elapsed   = 0xFF;  // reset when no magazined weapon equipped
-        st.prev_active_item_id = u16(-1);
-        st.prev_gl_mode        = false;
-    }
+    u8 shot_delta = compute_shot_delta(actor, st, flags);
 
     // Compute delta mask
     st.tick_count++;
     bool is_heartbeat = (st.tick_count % HEARTBEAT_TICKS == 0);
-
-    u16 mask = 0;
-    if (is_heartbeat || !st.baseline_valid)
-    {
-        // First send or heartbeat: force all bits
-        mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN;
-    }
-    else
-    {
-        // While the actor is in motion (vtier > 0), ship AI_POS every tick
-        // regardless of delta. The 5 cm POS_THRESH alone gates packets to
-        // ~20 Hz at walking speed (1 m/s × 20 ms = 20 mm < 50 mm), so the
-        // receiver's NET deque only refills every 2-3 ticks and the linear
-        // interpolation between widely-spaced samples shows as visible
-        // stutter. Idle still uses the threshold so a stationary actor
-        // doesn't burn bandwidth on micro-jitter.
-        if (vtier > 0 || pos.distance_to(st.pos) > POS_THRESH)
-            mask |= AI_POS;
-        // Pair AI_YAW/AI_AIM with AI_POS for interpolation
-        if (mask & AI_POS)
-            mask |= AI_YAW | AI_AIM;
-
-        if (std::fabsf(body_yaw - st.body_yaw) > YAW_THRESH)
-            mask |= AI_YAW;
-        if (std::fabsf(torso_yaw - st.torso_yaw) > YAW_THRESH
-            || std::fabsf(torso_pitch - st.torso_pitch) > YAW_THRESH)
-            mask |= AI_AIM;
-        if (std::fabsf(health - st.health) > HEALTH_THRESH)
-            mask |= AI_HEALTH;
-        if (flags != st.flags || slot != st.slot || vtier != st.vtier)
-            mask |= AI_FLAGS;
-        if (std::fabsf(radiation - st.radiation) > RADIATION_THRESH)
-            mask |= PLAYER_RADIATION;
-        if (std::fabsf(torso_roll - st.torso_roll) > YAW_THRESH)
-            mask |= PLAYER_LEAN;
-    }
+    u16 mask = compute_player_delta_mask(st, is_heartbeat, pos, body_yaw, torso_yaw,
+                                         torso_pitch, torso_roll, health, radiation,
+                                         flags, slot, vtier);
 
     // shot_delta is always fresh (not delta-compressed); include regardless of heartbeat.
     if (shot_delta > 0) mask |= PLAYER_SHOTS;
@@ -514,6 +527,25 @@ void xrr_player_sync_reset()
     Msg("[xrRazom][player-sync] reset");
 }
 
+// ── Helper: read active detector/PDA section from actor ──────────────────────
+
+static xr_string read_active_detector_section(CActor* actor)
+{
+    if (PIItem det = actor->inventory().ItemFromSlot(DETECTOR_SLOT))
+    {
+        CCustomDevice* dev = smart_cast<CCustomDevice*>(det);
+        if (dev && dev->GetState() != CHUDState::eHidden)
+            return det->object().cNameSect().c_str();
+    }
+    if (PIItem pda = actor->inventory().ItemFromSlot(PDA_SLOT))
+    {
+        CHudItemObject* hud = smart_cast<CHudItemObject*>(pda);
+        if (hud && hud->GetState() != CHUDState::eHidden)
+            return pda->object().cNameSect().c_str();
+    }
+    return xr_string();
+}
+
 // ── PLAYER_EQUIPPED send (visual/armor/weapon/slot + addon state) ──────────────
 
 void xrr_player_sync_send_equipped(XrrNetManager* mgr,
@@ -543,21 +575,7 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
                 if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
                     gl_mode = gl->GetGrenadeLauncherMode() ? 1 : 0;
             }
-            if (PIItem det = actor->inventory().ItemFromSlot(DETECTOR_SLOT))
-            {
-                CCustomDevice* dev = smart_cast<CCustomDevice*>(det);
-                if (dev && dev->GetState() != CHUDState::eHidden)
-                    detector_sec = det->object().cNameSect().c_str();
-            }
-            if (detector_sec.empty())
-            {
-                if (PIItem pda = actor->inventory().ItemFromSlot(PDA_SLOT))
-                {
-                    CHudItemObject* hud = smart_cast<CHudItemObject*>(pda);
-                    if (hud && hud->GetState() != CHUDState::eHidden)
-                        detector_sec = pda->object().cNameSect().c_str();
-                }
-            }
+            detector_sec = read_active_detector_section(actor);
             if (xrr_actor_torch_on(actor))
                 torch_on = 1;
         }
@@ -674,22 +692,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         }
     }
 
-    xr_string detector_sec;
-    if (PIItem det = actor->inventory().ItemFromSlot(DETECTOR_SLOT))
-    {
-        CCustomDevice* dev = smart_cast<CCustomDevice*>(det);
-        if (dev && dev->GetState() != CHUDState::eHidden)
-            detector_sec = det->object().cNameSect().c_str();
-    }
-    if (detector_sec.empty())
-    {
-        if (PIItem pda = actor->inventory().ItemFromSlot(PDA_SLOT))
-        {
-            CHudItemObject* hud = smart_cast<CHudItemObject*>(pda);
-            if (hud && hud->GetState() != CHUDState::eHidden)
-                detector_sec = pda->object().cNameSect().c_str();
-        }
-    }
+    xr_string detector_sec = read_active_detector_section(actor);
 
     // Section sent is constant — proxy spawns one canonical device_torch
     // regardless of which actor light is the source (head torch / hand torch /

@@ -37,21 +37,20 @@ Four distinct spot families (sterrain, role markers, faction warfare, stash) eac
 
 ## 3. Long methods (60–236 lines)
 
-| File | Method (approx) | Lines |
-|------|-----------------|-------|
-| `xrr_player_sync.cpp:190` | player sync tick writer | 206 |
-| `xrr_player_sync.cpp:605` | player sync reader | 158 |
-| `xrr_mirror_apply.cpp:317` | apply_npc_state | 236 |
-| `xrr_container_sync.cpp:398` | container send/recv | 184 |
-| `xrr_container_sync.cpp:589` | container apply | 170 |
-| `xrr_physics_sync.cpp:305` | on_host_tick | 175 |
-| `xrr_net_manager.cpp:259` | update() | 165 |
-| `xrr_net_manager.cpp:607` | end_session() | 129 |
-| `xrr_trade_sync.cpp:167` | trader stock handler | 122 |
-| `xrr_ai_broadcast.cpp:676` | on_host_tick | 116 |
-| `xrr_player_sync.cpp:401` | equipped poll | 105 |
+| File | Method (approx) | Lines | Status |
+|------|-----------------|-------|--------|
+| `xrr_mirror_apply.cpp` | apply_monster_flags | 238→18 | **Done** — split into `apply_monster_visibility`, `apply_monster_jump`, `apply_monster_ability`, `apply_monster_locomotion` |
+| `xrr_player_sync.cpp` | player sync tick writer | 206→145 | **Done** — extracted `compute_shot_delta`, `compute_player_delta_mask` |
+| `xrr_player_sync.cpp` | equipped poll | 159→143 | **Done** — extracted `read_active_detector_section` (also deduped with `send_equipped`) |
+| `xrr_container_sync.cpp:398` | container send/recv | 184 | |
+| `xrr_container_sync.cpp:589` | container apply | 170 | |
+| `xrr_physics_sync.cpp:305` | on_host_tick | 175 | |
+| `xrr_net_manager.cpp:259` | update() | 165 | |
+| `xrr_net_manager.cpp:607` | end_session() | 129 | |
+| `xrr_trade_sync.cpp:167` | trader stock handler | 122 | |
+| `xrr_ai_broadcast.cpp:676` | on_host_tick | 116 | |
 
-Most are serialize/deserialize or apply-state functions with sequential field reads. The worst are `apply_npc_state` (236 lines) and the player sync tick (206 lines), which could be broken into sub-steps (weapon-state apply, movement apply, animation apply as helpers).
+Most remaining are serialize/deserialize or apply-state functions with sequential field reads.
 
 ---
 
