@@ -1,0 +1,267 @@
+#include "stdafx.h"
+#include "pch_script.h"
+#include "../core/xrr_lua_call.h"
+#include "xrr_net_rpc.h"
+#include "xrr_net_manager.h"
+#include "../core/xrr_buf.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_time_manager.h"
+#include <steam/isteamnetworkingsockets.h>
+
+void xrr_receive_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,
+                           int delay, int show_time, int type);
+
+// ── World / gameplay message handlers ────────────────────────────────────────
+
+static void handle_interact(lua_State* L, XrrReader& rd)
+{
+    u32  obj_id = rd.r_u32();
+    u8   t      = rd.r_u8();
+    bool state  = rd.r_bool();
+
+    if (t == 1)
+    {
+        lua_pushnumber(L, 0);
+        lua_pushnumber(L, obj_id);
+        lua_pushboolean(L, state);
+        xrr_lua_call_safe(L, "OnPlayerOpenDoor", 3);
+    }
+    else if (t == 2)
+    {
+        lua_pushnumber(L, 0);
+        lua_pushnumber(L, obj_id);
+        lua_pushboolean(L, state);
+        xrr_lua_call_safe(L, "OnPlayerSwitchButton", 3);
+    }
+    else
+    {
+        lua_pushnumber(L, 0);
+        lua_pushnumber(L, t);
+        lua_pushnumber(L, obj_id);
+        lua_pushboolean(L, state);
+        xrr_lua_call_safe(L, "OnPlayerInteracted", 4);
+    }
+}
+
+static void handle_entity_spawned(lua_State* L, XrrReader& rd)
+{
+    u32 server_id = rd.r_u32();
+    lua_pushnumber(L, server_id);
+    xrr_lua_call_safe(L, "OnEntitySpawned", 1);
+}
+
+static void handle_sound(lua_State* L, XrrReader& rd)
+{
+    XrrStrView name  = rd.r_str();
+    float      x     = rd.r_f32();
+    float      y     = rd.r_f32();
+    float      z     = rd.r_f32();
+    u32        se_id = rd.r_u32();
+
+    lua_pushlstring(L, name.ptr, name.len);
+    lua_createtable(L, 0, 3);
+    lua_pushnumber(L, x); lua_setfield(L, -2, "x");
+    lua_pushnumber(L, y); lua_setfield(L, -2, "y");
+    lua_pushnumber(L, z); lua_setfield(L, -2, "z");
+    lua_pushnumber(L, se_id);
+    xrr_lua_call_safe(L, "OnPlaySound", 3);
+}
+
+static void handle_emission(lua_State* L, XrrReader& rd)
+{
+    bool is_psy = rd.r_bool();
+    bool active = rd.r_bool();
+
+    lua_pushboolean(L, is_psy);
+    lua_pushboolean(L, active);
+    xrr_lua_call_safe(L, "OnEmissionPsy", 2);
+}
+
+static void handle_drop_item(lua_State* L, XrrReader& rd)
+{
+    u32 obj_id    = rd.r_u32();
+    u32 target_id = rd.r_u32();
+
+    lua_pushnumber(L, obj_id);
+    lua_pushnumber(L, target_id);
+    xrr_lua_call_safe(L, "OnPlayerDrop", 2);
+}
+
+static void handle_chat(lua_State* L, XrrReader& rd)
+{
+    u64        netid    = rd.r_u64();
+    XrrStrView nickname = rd.r_str();
+    XrrStrView msg      = rd.r_str();
+
+    lua_pushnumber(L, static_cast<lua_Number>(netid));
+    lua_pushlstring(L, nickname.ptr, nickname.len);
+    lua_pushlstring(L, msg.ptr, msg.len);
+    xrr_lua_call_safe(L, "OnPlayerChatted", 3);
+}
+
+static void handle_quest_spawn(lua_State* L, XrrReader& rd)
+{
+    u32 se_id = rd.r_u32();
+    lua_pushnumber(L, se_id);
+    xrr_lua_call_safe(L, "OnQuestSpawner", 1);
+}
+
+static void handle_despawn_request(lua_State* L, XrrReader& rd)
+{
+    u32 server_id = rd.r_u32();
+    lua_pushnumber(L, server_id);
+    xrr_lua_call_safe(L, "OnEntityDespawnRequest", 1);
+}
+
+static void handle_time_sync(lua_State* L, XrrReader& rd)
+{
+    if (rd.end - rd.p >= 12)
+    {
+        u64   host_time_ms  = rd.r_u64();
+        float host_tf       = rd.r_f32();
+        u64   local_time_ms = ai().get_alife()
+            ? ai().alife().time_manager().game_time() : 0;
+        s64 delta_sec = static_cast<s64>(host_time_ms - local_time_ms) / 1000;
+        lua_pushnumber(L, static_cast<lua_Number>(delta_sec));
+        lua_pushnumber(L, host_tf);
+        xrr_lua_call_safe(L, "OnTimeChanged", 2);
+    }
+    else
+    {
+        xrr_lua_call_safe(L, "OnTimeChanged", 0);
+    }
+}
+
+static void handle_weather_sync(lua_State* L, XrrReader& rd)
+{
+    bool changed = rd.r_bool();
+    lua_pushboolean(L, changed);
+    if (rd.end - rd.p >= 2)
+    {
+        XrrStrView name = rd.r_str();
+        lua_pushlstring(L, name.ptr, name.len);
+        xrr_lua_call_safe(L, "OnWeatherChanged", 2);
+    }
+    else
+    {
+        xrr_lua_call_safe(L, "OnWeatherChanged", 1);
+    }
+}
+
+static void handle_emission_sync_with(lua_State* L, XrrReader& rd)
+{
+    u64  netid   = rd.r_u64();
+    bool is_psy  = rd.r_bool();
+    bool active  = rd.r_bool();
+
+    lua_pushnumber(L, static_cast<lua_Number>(netid));
+    lua_pushboolean(L, is_psy);
+    lua_pushboolean(L, active);
+    xrr_lua_call_safe(L, "OnEmissionPsyTarget", 3);
+}
+
+static void handle_game_news(XrrReader& rd)
+{
+    XrrStrView caption   = rd.r_str();
+    XrrStrView text      = rd.r_str();
+    XrrStrView texture   = rd.r_str();
+    u32        delay     = rd.r_u32();
+    u32        show_time = rd.r_u32();
+    u8         type      = rd.r_u8();
+
+    xr_string s_caption(caption.ptr, caption.len);
+    xr_string s_text   (text.ptr,    text.len);
+    xr_string s_texture(texture.ptr, texture.len);
+
+    xrr_receive_game_news(s_caption.c_str(), s_text.c_str(), s_texture.c_str(),
+                          static_cast<int>(delay), static_cast<int>(show_time),
+                          static_cast<int>(type));
+}
+
+static void handle_anomaly_zones_sync(lua_State* L, XrrReader& rd)
+{
+    const u16 zone_count = rd.r_u16();
+    for (u16 i = 0; i < zone_count; ++i)
+    {
+        const u16 zone_id  = rd.r_u16();
+        const u8  layer    = rd.r_u8();
+        if (!rd.good()) break;
+
+        lua_pushnumber(L, zone_id);
+        lua_pushnumber(L, layer);
+        xrr_lua_call_safe(L, "OnAnomalyZoneLayer", 2);
+    }
+
+    const u16 dyn_count = rd.r_u16();
+    for (u16 i = 0; i < dyn_count; ++i)
+    {
+        XrrStrView section = rd.r_str();
+        float x   = rd.r_f32();
+        float y   = rd.r_f32();
+        float z   = rd.r_f32();
+        u32   lvid = rd.r_u32();
+        u16   gvid = rd.r_u16();
+        u8    enabled = rd.r_u8();
+        if (!rd.good()) break;
+
+        lua_pushlstring(L, section.ptr, section.len);
+        lua_pushnumber(L, x);
+        lua_pushnumber(L, y);
+        lua_pushnumber(L, z);
+        lua_pushnumber(L, lvid);
+        lua_pushnumber(L, gvid);
+        lua_pushnumber(L, enabled);
+        xrr_lua_call_safe(L, "OnDynAnomaly", 7);
+    }
+}
+
+// ── Dispatcher ───────────────────────────────────────────────────────────────
+
+bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
+                            HSteamNetConnection sender, const xr_vector<u8>& raw)
+{
+    switch (type)
+    {
+    case XrrMsgType::INTERACT:
+        handle_interact(L, rd);
+        {
+            auto* mgr = XrrNetManager::get();
+            if (mgr && mgr->is_host())
+            {
+                for (const auto& peer : mgr->get_player_manager()->peers())
+                {
+                    if (peer.conn == sender) continue;
+                    SteamNetworkingSockets()->SendMessageToConnection(
+                        peer.conn, raw.data(), static_cast<u32>(raw.size()),
+                        k_nSteamNetworkingSend_Reliable, nullptr);
+                }
+            }
+        }
+        return true;
+    case XrrMsgType::ENTITY_SPAWNED:    handle_entity_spawned(L, rd); return true;
+    case XrrMsgType::SOUND:             handle_sound(L, rd); return true;
+    case XrrMsgType::EMISSION:          handle_emission(L, rd); return true;
+    case XrrMsgType::DROP_ITEM:         handle_drop_item(L, rd); return true;
+    case XrrMsgType::CHAT:              handle_chat(L, rd); return true;
+    case XrrMsgType::QUEST_SPAWN:       handle_quest_spawn(L, rd); return true;
+    case XrrMsgType::DESPAWN_REQUEST:   handle_despawn_request(L, rd); return true;
+    case XrrMsgType::TIME_SYNC:         handle_time_sync(L, rd); return true;
+    case XrrMsgType::WEATHER_SYNC:      handle_weather_sync(L, rd); return true;
+    case XrrMsgType::EMISSION_SYNC_WITH: handle_emission_sync_with(L, rd); return true;
+    case XrrMsgType::GAME_NEWS:         handle_game_news(rd); return true;
+    case XrrMsgType::ANOMALY_ZONES_SYNC: handle_anomaly_zones_sync(L, rd); return true;
+    case XrrMsgType::SESSION_RESET:
+    {
+        u8 reason = rd.good() ? rd.r_u8() : 0;
+        Msg("[xrRazom] SESSION_RESET received — reason=%u", reason);
+        if (L) {
+            lua_pushnumber(L, reason);
+            xrr_lua_call_safe(L, "OnSessionReset", 1);
+        }
+        return true;
+    }
+    default:
+        return false;
+    }
+}
