@@ -327,10 +327,18 @@ function main_menu:StartGame()
 end
 
 function main_menu:ShowFactionUI()
-    if self.new_game_dlg == nil then
-        self.new_game_dlg = ui_mm_faction_select.UINewGame(self)
+    local gm = XrrNet and XrrNet()
+    if gm and gm:IsConnected() and not gm:IsHost() then
+        if self.peer_faction_dlg == nil then
+            self.peer_faction_dlg = xrr_ui_peer_faction.UIPeerFaction(self)
+        end
+        self.peer_faction_dlg:ShowDialog(true)
+    else
+        if self.new_game_dlg == nil then
+            self.new_game_dlg = ui_mm_faction_select.UINewGame(self)
+        end
+        self.new_game_dlg:ShowDialog(true)
     end
-    self.new_game_dlg:ShowDialog(true)
     self:HideDialog()
     self:Show(false)
 end
@@ -338,6 +346,7 @@ end
 function main_menu:on_localization_change()
     self.opt_dlg = nil
     self.new_game_dlg = nil
+    self.peer_faction_dlg = nil
 end
 
 function main_menu:Dispatch(cmd, param) --virtual function
