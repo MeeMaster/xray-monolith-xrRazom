@@ -144,6 +144,9 @@ enum class XrrMsgType : u8
     // --- telekinesis sync ---
     TELE_GRAB                    = 0x57, // host → all: physics object grabbed by telekinesis (reliable)
     TELE_RELEASE                 = 0x58, // host → all: object released or fired (reliable)
+
+    // --- torrid zone (walking anomaly) sync ---
+    JOIN_TORRID_ZONES            = 0x59, // host → joining peer: torrid zone animator time sync
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

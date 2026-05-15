@@ -27,6 +27,8 @@
 #include "ai/trader/ai_trader.h"
 #include "InventoryOwner.h"
 #include "Inventory.h"
+#include "../../TorridZone.h"
+#include "../../../xrEngine/objectanimator.h"
 #include <cstring>
 
 namespace XrrJoinSync
@@ -688,6 +690,47 @@ void artifact_paths(HSteamNetConnection conn, u64 netid, lua_State* L)
     lua_pop(L, 1);  // result table
 
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_ARTIFACT_PATHS, w.buf);
+}
+
+// ── Torrid zone (walking anomaly) animation time ────────────────────────────
+
+void torrid_zones(HSteamNetConnection conn, u64 netid)
+{
+    if (!g_pGameLevel) return;
+
+    CObjectList& list = Level().Objects;
+    const u32 n = list.o_count();
+
+    XrrWriter w;
+    w.w_u16(0);  // placeholder
+    const size_t count_off = w.buf.size() - 2;
+
+    u16 count = 0;
+    for (u32 i = 0; i < n; ++i)
+    {
+        CObject* obj = list.o_get_by_iterator(i);
+        if (!obj) continue;
+
+        CTorridZone* tz = smart_cast<CTorridZone*>(obj);
+        if (!tz) continue;
+
+        CObjectAnimator* anim = tz->animator();
+        if (!anim) continue;
+
+        const SAnimParams& p = anim->anim_param();
+        const u8 flags = anim->IsPlaying() ? 1u : 0u;
+
+        w.w_u16(static_cast<u16>(obj->ID()));
+        w.w_f32(p.t_current);
+        w.w_u8(flags);
+        ++count;
+    }
+
+    if (count == 0) return;
+
+    memcpy(w.buf.data() + count_off, &count, 2);
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_TORRID_ZONES, w.buf);
+    Msg("[xrRazom] SyncJoinTorridZones: %u zones -> peer %llu", count, netid);
 }
 
 }  // namespace XrrJoinSync

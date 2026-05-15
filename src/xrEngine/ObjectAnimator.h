@@ -37,6 +37,7 @@ public:
 
 	IC const Fmatrix& XFORM() { return m_XFORM; }
 	const SAnimParams& anim_param() { return m_MParam; }
+	void Seek(float t) { m_MParam.t_current = t; m_MParam.tmp = t; }
 	bool bLoop;
 	float GetLength();
 	// Update

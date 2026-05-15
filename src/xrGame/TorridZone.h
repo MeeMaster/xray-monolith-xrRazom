@@ -16,6 +16,7 @@ public:
 	BOOL net_Spawn(CSE_Abstract* DC);
 
 	virtual bool IsVisibleForZones() { return true; }
+	CObjectAnimator* animator() const { return m_animator; }
 	virtual bool Enable();
 	virtual bool Disable();
 

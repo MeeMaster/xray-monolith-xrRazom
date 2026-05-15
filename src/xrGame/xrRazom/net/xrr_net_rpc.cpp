@@ -130,6 +130,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::HOST_GAME_SAVED:              return "GAME_SAVED";
     case XrrMsgType::TELE_GRAB:                    return "TELE_GRAB";
     case XrrMsgType::TELE_RELEASE:                 return "TELE_RLSE";
+    case XrrMsgType::JOIN_TORRID_ZONES:            return "JOIN_TORRD";
     default:                                       return "UNKNOWN";
     }
 }

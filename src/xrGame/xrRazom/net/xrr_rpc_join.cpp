@@ -10,6 +10,8 @@
 #include "../sync/xrr_physics_sync.h"
 #include "Level.h"
 #include "actor_defs.h"
+#include "../../TorridZone.h"
+#include "../../../xrEngine/objectanimator.h"
 
 // ── Join-sync message handlers ────────────────────────────────────────────────
 
@@ -502,6 +504,42 @@ static void handle_join_pre_complete(lua_State* L, XrrReader& /*rd*/)
     xrr_lua_call_safe(L, "OnJoinPreComplete", 0);
 }
 
+// ── Torrid zone (walking anomaly) animation seek ────────────────────────────
+
+static void handle_join_torrid_zones(XrrReader& rd)
+{
+    if (!g_pGameLevel) return;
+
+    const u16 count = rd.r_u16();
+    u16 applied = 0;
+
+    for (u16 i = 0; i < count; ++i)
+    {
+        const u16 object_id = rd.r_u16();
+        const float t       = rd.r_f32();
+        const u8 flags      = rd.r_u8();
+        if (!rd.good()) break;
+
+        if (!(flags & 1u)) continue;
+
+        CObject* obj = Level().Objects.net_Find(object_id);
+        if (!obj) continue;
+
+        CTorridZone* tz = smart_cast<CTorridZone*>(obj);
+        if (!tz) continue;
+
+        CObjectAnimator* anim = tz->animator();
+        if (!anim || !anim->IsPlaying()) continue;
+
+        anim->Seek(t);
+        anim->Update(0.f);
+        tz->XFORM().set(anim->XFORM());
+        ++applied;
+    }
+
+    Msg("[xrRazom] JOIN_TORRID_ZONES: %u/%u applied", applied, count);
+}
+
 // ── Join message dispatcher ──────────────────────────────────────────────────
 
 bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection /*sender*/)
@@ -578,6 +616,10 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
             if (auto* mgr = XrrNetManager::get())
                 mgr->handle_peer_level_request(gvid, lvid, pos, angles);
         }
+        return true;
+
+    case XrrMsgType::JOIN_TORRID_ZONES:
+        handle_join_torrid_zones(rd);
         return true;
 
     default:

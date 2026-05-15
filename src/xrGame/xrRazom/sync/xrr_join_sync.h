@@ -29,6 +29,7 @@ namespace XrrJoinSync
     void destroyed_objects  (HSteamNetConnection conn, u64 netid);
     void physics_objects    (HSteamNetConnection conn, u64 netid);
     void telekinesis_objects(HSteamNetConnection conn, u64 netid);
+    void torrid_zones       (HSteamNetConnection conn, u64 netid);
 
     // Writes shadow-spawn metadata for a task target into the provided writer:
     //   str section, f32 x, f32 y, f32 z, u32 lvid, u16 gvid
