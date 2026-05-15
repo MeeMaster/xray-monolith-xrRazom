@@ -32,32 +32,11 @@ static_assert(u8(FLAG_SAFE) == u8(FLAG_SPRINT),  "FLAG_SAFE and FLAG_SPRINT must
 // read only in the !is_stalker branch of apply path.
 // Reuse stalker-only bits (safe: encode/decode paths are type-branched).
 static const u8 FLAG_MONSTER_MELEE       = 0x01;  // any melee attack animation
-static const u8 FLAG_MONSTER_TURN_LEFT   = 0x02;  // turning left (from current animation)
-static const u8 FLAG_MONSTER_TURN_RIGHT  = 0x04;  // turning right (from current animation)
 // 2-bit bloodsucker visibility field (partial / no_visibility / full):
 static const u8 FLAG_MONSTER_VIS_PARTIAL = 0x08;  // partial_visibility (shimmer)
 static const u8 FLAG_MONSTER_VIS_NONE    = 0x10;  // no_visibility (fully cloaked)
 static const u8 FLAG_MONSTER_JUMP        = 0x20;  // CControlJump active (airborne jump attack)
 static const u8 FLAG_MONSTER_JUMP_GROUND = 0x40;  // CControlJump in ground/landing phase
-
-// Monster idle action — packed into vtier bits 2-5 for monsters (bits 0-1 = velocity tier).
-// Tells the peer which rest/idle animation the host monster is playing.
-enum MonsterIdleAction : u8
-{
-    MIA_STAND_IDLE      = 0,
-    MIA_EAT             = 1,
-    MIA_SLEEP           = 2,
-    MIA_SLEEP_STANDING  = 3,
-    MIA_LIE_IDLE        = 4,
-    MIA_SIT_IDLE        = 5,
-    MIA_CHECK_CORPSE    = 6,
-    MIA_LOOK_AROUND     = 7,
-    MIA_SCARED          = 8,
-    MIA_DRAG_CORPSE     = 9,
-};
-
-static const u8 VTIER_MONSTER_IDLE_SHIFT = 2;
-static const u8 VTIER_MONSTER_IDLE_MASK  = 0x0F;  // 4 bits
 
 // Monster ability enum — occupies the `slot` byte for monsters in the AI_FLAGS field.
 // Monsters don't use inventory slots (always 0xFF), so we repurpose that byte.

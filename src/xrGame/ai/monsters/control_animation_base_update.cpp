@@ -113,21 +113,20 @@ void CControlAnimationBase::update_frame()
 
 void CControlAnimationBase::update()
 {
-	// --- Peer-driven jump animation state machine ---
-	// Replays the host's CControlJump sequence (prepare/glide/ground) locally
-	// using species-specific MotionIDs from load_jump_data().
-	// Phase transitions: animation-end or timeout for prepare/ground,
-	// host FLAG_MONSTER_JUMP_GROUND bit (latched) for glide→ground.
+	enum { XRR_JP_DONE = 0, XRR_JP_PREP_SET = 1, XRR_JP_PREP_WAIT = 2,
+	       XRR_JP_GLIDE_SET = 3, XRR_JP_GLIDE_WAIT = 4,
+	       XRR_JP_GROUND_SET = 5, XRR_JP_GROUND_WAIT = 6 };
+
 	if (m_object->xrr_mirror_jump)
 	{
 		auto* jc = m_object->com_man().get_jump_control();
-		if (!jc) { m_object->xrr_mirror_jump = 0; }
+		if (!jc) { m_object->xrr_mirror_jump = XRR_JP_DONE; }
 		else
 		{
 			auto* ctrl_data = (SControlAnimationData*)m_man->data(this, ControlCom::eControlAnimation);
 			switch (m_object->xrr_mirror_jump)
 			{
-			case 1:
+			case XRR_JP_PREP_SET:
 			{
 				MotionID mot = jc->setup_data().state_prepare.motion;
 				if (!mot.valid())
@@ -136,14 +135,14 @@ void CControlAnimationBase::update()
 				{
 					ctrl_data->global.set_motion(mot);
 					ctrl_data->global.actual = false;
-					m_object->xrr_mirror_jump = 2;
+					m_object->xrr_mirror_jump = XRR_JP_PREP_WAIT;
 					m_object->xrr_mirror_jump_t = Device.dwTimeGlobal;
 				}
 				else
-					m_object->xrr_mirror_jump = 3;
+					m_object->xrr_mirror_jump = XRR_JP_GLIDE_SET;
 				break;
 			}
-			case 2:
+			case XRR_JP_PREP_WAIT:
 			{
 				bool done = false;
 				if (ctrl_data && ctrl_data->global.blend)
@@ -156,10 +155,10 @@ void CControlAnimationBase::update()
 				if (!done && Device.dwTimeGlobal - m_object->xrr_mirror_jump_t > 600)
 					done = true;
 				if (done)
-					m_object->xrr_mirror_jump = 3;
+					m_object->xrr_mirror_jump = XRR_JP_GLIDE_SET;
 				break;
 			}
-			case 3:
+			case XRR_JP_GLIDE_SET:
 			{
 				MotionID mot = jc->setup_data().state_glide.motion;
 				if (mot.valid() && ctrl_data)
@@ -167,40 +166,47 @@ void CControlAnimationBase::update()
 					ctrl_data->global.set_motion(mot);
 					ctrl_data->global.actual = false;
 				}
-				m_object->xrr_mirror_jump = 4;
+				m_object->xrr_mirror_jump = XRR_JP_GLIDE_WAIT;
 				m_object->xrr_mirror_jump_t = Device.dwTimeGlobal;
 				break;
 			}
-			case 4:
+			case XRR_JP_GLIDE_WAIT:
 			{
 				u32 glide_elapsed = Device.dwTimeGlobal - m_object->xrr_mirror_jump_t;
-				if (m_object->xrr_mirror_jump_ground_seen && glide_elapsed > 300)
-					m_object->xrr_mirror_jump = 5;
+				if (m_object->xrr_mirror_jump_ground_seen)
+					m_object->xrr_mirror_jump = XRR_JP_GROUND_SET;
 				else if (glide_elapsed > 8000)
-					m_object->xrr_mirror_jump = 5;
+					m_object->xrr_mirror_jump = XRR_JP_GROUND_SET;
 				break;
 			}
-			case 5:
+			case XRR_JP_GROUND_SET:
 			{
 				MotionID mot = jc->setup_data().state_ground.motion;
 				if (mot.valid() && ctrl_data)
 				{
 					ctrl_data->global.set_motion(mot);
 					ctrl_data->global.actual = false;
+					m_object->xrr_mirror_jump = XRR_JP_GROUND_WAIT;
+					m_object->xrr_mirror_jump_t = Device.dwTimeGlobal;
 				}
-				m_object->xrr_mirror_jump = 6;
-				m_object->xrr_mirror_jump_t = Device.dwTimeGlobal;
+				else
+					m_object->xrr_mirror_jump = XRR_JP_DONE;
 				break;
 			}
-			case 6:
+			case XRR_JP_GROUND_WAIT:
 			{
 				bool done = false;
 				if (ctrl_data && ctrl_data->global.blend)
-					done = !ctrl_data->global.blend->playing;
-				if (!done && Device.dwTimeGlobal - m_object->xrr_mirror_jump_t > 4000)
+				{
+					if (!ctrl_data->global.blend->playing)
+						done = true;
+					else if (ctrl_data->global.blend->timeCurrent >= ctrl_data->global.blend->timeTotal * 0.9f)
+						done = true;
+				}
+				if (!done && Device.dwTimeGlobal - m_object->xrr_mirror_jump_t > 1500)
 					done = true;
 				if (done)
-					m_object->xrr_mirror_jump = 0;
+					m_object->xrr_mirror_jump = XRR_JP_DONE;
 				break;
 			}
 			}
@@ -212,7 +218,8 @@ void CControlAnimationBase::update()
 		}
 	}
 
-	if (m_state_attack && m_override_animation == eAnimUndefined) return;
+	if (m_state_attack && m_override_animation == eAnimUndefined
+		&& !m_object->xrr_mirror_anim) return;
 
 	// Установка Yaw
 	if (m_object->control().path_builder().is_moving_on_path() && m_object->path().enabled())
@@ -234,6 +241,7 @@ void CControlAnimationBase::update()
 
 void CControlAnimationBase::clear_override_animation()
 {
+	if (m_object->xrr_mirror_anim) return;
 	m_override_animation = eAnimUndefined;
 	m_override_animation_index = (u32)-1;
 }

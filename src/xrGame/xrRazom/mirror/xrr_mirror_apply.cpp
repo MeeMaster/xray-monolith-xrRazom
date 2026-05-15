@@ -9,6 +9,8 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 
+static const bool XRR_TRACE_MONSTER_APPLY = false;
+
 namespace {
     std::unordered_map<u16, u8>  s_last_ability;
     std::unordered_map<u16, u32> s_shield_particle_time;
@@ -355,7 +357,6 @@ static bool apply_monster_jump(CBaseMonster* bm, u8 prev_flags, u8 flags)
         }
         return true;
     }
-    // Host jump finished — latch ground so peer completes the sequence locally
     if (was_jump && bm->xrr_mirror_jump)
         bm->xrr_mirror_jump_ground_seen = true;
     return false;
@@ -498,65 +499,13 @@ static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
 }
 
 // -----------------------------------------------------------------------------
-// Helper: Apply melee attack and locomotion animations
+// Helper: Apply locomotion animation (direct from host's GetCurAnim)
 // -----------------------------------------------------------------------------
 static void apply_monster_locomotion(CBaseMonster* bm, u8 flags, u8 vtier)
 {
-    const bool now_melee = (flags & FLAG_MONSTER_MELEE) != 0;
-    u8 tier = vtier & 0x03;
-
-    if (now_melee)
-    {
-        if (tier >= 2)
-        {
-            bm->anim().set_override_animation(eAnimAttackOnRunLeft);
-            if (bm->anim().get_override_animation() != eAnimAttackOnRunLeft)
-                bm->anim().set_override_animation(eAnimAttackRun);
-            if (bm->anim().get_override_animation() != eAnimAttackRun
-                && bm->anim().get_override_animation() != eAnimAttackOnRunLeft)
-                bm->anim().set_override_animation(eAnimAttack);
-        }
-        else
-            bm->anim().set_override_animation(eAnimAttack);
-        return;
-    }
-
-    const bool turn_left  = (flags & FLAG_MONSTER_TURN_LEFT)  != 0;
-    const bool turn_right = (flags & FLAG_MONSTER_TURN_RIGHT) != 0;
-
-    if (tier == 0)
-    {
-        if (turn_left)       bm->anim().set_override_animation(eAnimStandTurnLeft);
-        else if (turn_right) bm->anim().set_override_animation(eAnimStandTurnRight);
-        else
-        {
-            u8 idle_action = (vtier >> VTIER_MONSTER_IDLE_SHIFT) & VTIER_MONSTER_IDLE_MASK;
-            switch (idle_action) {
-            case MIA_EAT:            bm->anim().set_override_animation(eAnimEat); break;
-            case MIA_SLEEP:          bm->anim().set_override_animation(eAnimSleep); break;
-            case MIA_SLEEP_STANDING: bm->anim().set_override_animation(eAnimSleepStanding); break;
-            case MIA_LIE_IDLE:       bm->anim().set_override_animation(eAnimLieIdle); break;
-            case MIA_SIT_IDLE:       bm->anim().set_override_animation(eAnimSitIdle); break;
-            case MIA_CHECK_CORPSE:   bm->anim().set_override_animation(eAnimCheckCorpse); break;
-            case MIA_LOOK_AROUND:    bm->anim().set_override_animation(eAnimLookAround); break;
-            case MIA_SCARED:         bm->anim().set_override_animation(eAnimScared); break;
-            case MIA_DRAG_CORPSE:    bm->anim().set_override_animation(eAnimDragCorpse); break;
-            default:                 bm->anim().set_override_animation(eAnimStandIdle); break;
-            }
-        }
-    }
-    else if (tier == 1)
-    {
-        if (turn_left)       bm->anim().set_override_animation(eAnimWalkTurnLeft);
-        else if (turn_right) bm->anim().set_override_animation(eAnimWalkTurnRight);
-        else                 bm->anim().set_override_animation(eAnimWalkFwd);
-    }
-    else
-    {
-        if (turn_left)       bm->anim().set_override_animation(eAnimRunTurnLeft);
-        else if (turn_right) bm->anim().set_override_animation(eAnimRunTurnRight);
-        else                 bm->anim().set_override_animation(eAnimRun);
-    }
+    EMotionAnim anim = static_cast<EMotionAnim>(vtier);
+    if (anim < eAnimCount)
+        bm->anim().set_override_animation(anim);
 }
 
 // -----------------------------------------------------------------------------
@@ -568,6 +517,17 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
     auto& lf = mgr->mirrors().last_flags();
     u8 prev = lf.count(client_id) ? lf[client_id] : 0;
     lf[client_id] = flags;
+
+    if (XRR_TRACE_MONSTER_APPLY)
+    {
+        EMotionAnim before = bm->anim().GetCurAnim();
+        EMotionAnim ovr    = bm->anim().get_override_animation();
+        Msg("[xrRazom][monster-apply] [%s] id=%u flags=0x%02x vtier=%u ability=%u "
+            "cur_anim=%d override=%d m_state_atk=%d jump=%u",
+            bm->cNameSect().c_str(), (unsigned)client_id, (unsigned)flags,
+            (unsigned)vtier, (unsigned)ability, (int)before, (int)ovr,
+            (int)bm->anim().is_attacking(), (unsigned)bm->xrr_mirror_jump);
+    }
 
     apply_monster_visibility(bm, prev, flags);
 

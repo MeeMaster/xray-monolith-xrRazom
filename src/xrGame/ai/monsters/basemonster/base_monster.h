@@ -465,6 +465,7 @@ public:
 	u8   xrr_mirror_jump;
 	u32  xrr_mirror_jump_t;
 	bool xrr_mirror_jump_ground_seen;
+	bool xrr_mirror_anim;  // mirror-side: animation controller skips local AI guards
 
 protected:
 	CControl_Manager* m_control_manager;

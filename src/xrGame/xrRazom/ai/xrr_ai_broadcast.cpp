@@ -64,47 +64,7 @@ static u8 derive_velocity_tier(float v)
     return 3;                      // sprint
 }
 
-// Map current monster animation to an idle action code (packed into vtier upper bits).
-static u8 derive_monster_idle_action(EMotionAnim anim)
-{
-    switch (anim) {
-    case eAnimEat:             return MIA_EAT;
-    case eAnimSleep:           return MIA_SLEEP;
-    case eAnimSleepStanding:   return MIA_SLEEP_STANDING;
-    case eAnimLieIdle:         return MIA_LIE_IDLE;
-    case eAnimSitIdle:         return MIA_SIT_IDLE;
-    case eAnimCheckCorpse:     return MIA_CHECK_CORPSE;
-    case eAnimLookAround:      return MIA_LOOK_AROUND;
-    case eAnimScared:          return MIA_SCARED;
-    case eAnimDragCorpse:      return MIA_DRAG_CORPSE;
-    default:                   return MIA_STAND_IDLE;
-    }
-}
-
-// Animation-based tier for monsters.  The current animation enum is the visual
-// ground truth on the host — used as the primary tier source for ALL monsters,
-// with physics velocity as fallback for sliding-while-idle only.
-static u8 derive_vtier_from_anim(EMotionAnim anim)
-{
-    switch (anim) {
-    case eAnimRun:
-    case eAnimRunTurnLeft:
-    case eAnimRunTurnRight:
-    case eAnimRunDamaged:
-    case eAnimAttackOnRunLeft:
-    case eAnimAttackOnRunRight:
-        return 2;
-    case eAnimWalkFwd:
-    case eAnimWalkBkwd:
-    case eAnimWalkTurnLeft:
-    case eAnimWalkTurnRight:
-    case eAnimWalkDamaged:
-    case eAnimSteal:
-        return 1;
-    default:
-        return 0;
-    }
-}
+static_assert(eAnimCount < 255, "EMotionAnim must fit in u8");
 
 static u8 derive_flags_stalker(CAI_Stalker* s)
 {
@@ -155,17 +115,7 @@ static u8 derive_flags_stalker(CAI_Stalker* s)
 static u8 derive_flags_monster(CBaseMonster* m)
 {
     u8 flags = 0;
-    float v = 0.f;
-    if (auto* phys = m->character_physics_support())
-        if (auto* mc = phys->movement())
-            v = mc->GetXZVelocityActual();
-    u8 phys_tier = derive_velocity_tier(v);
-    u8 anim_tier = derive_vtier_from_anim(m->anim().GetCurAnim());
-    u8 tier = (anim_tier > phys_tier) ? anim_tier : phys_tier;
-    if (tier == 2) flags |= FLAG_RUN;
-    if (tier == 3) flags |= FLAG_SPRINT;
 
-    // --- Action state (hooked from CControl_Manager::activate/deactivate) ---
     const u8 act = m->xrr_action;
     if (act == ControlCom::eControlJump)
     {
@@ -177,7 +127,6 @@ static u8 derive_flags_monster(CBaseMonster* m)
     else if (act == ControlCom::eControlMeleeJump)
         flags |= FLAG_MONSTER_MELEE;
 
-    // Regular melee (ACT_ATTACK, not a 3rd-level control) — keep old detection
     if (!(flags & (FLAG_MONSTER_JUMP | FLAG_MONSTER_MELEE)))
     {
         EMotionAnim cur = m->anim().GetCurAnim();
@@ -189,10 +138,6 @@ static u8 derive_flags_monster(CBaseMonster* m)
             || cur == eAnimAttackOnRunRight)
             flags |= FLAG_MONSTER_MELEE;
     }
-
-    // --- Turns (hooked from CBaseMonster::SetTurnAnimation) ---
-    if (m->xrr_turn == 1)      flags |= FLAG_MONSTER_TURN_LEFT;
-    else if (m->xrr_turn == 2) flags |= FLAG_MONSTER_TURN_RIGHT;
 
     if (auto* bs = smart_cast<CAI_Bloodsucker*>(m))
     {
@@ -382,14 +327,6 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
                     s->CObjectHandler::planner().current_action_state_id());
 }
 
-// Downward tier hysteresis for monsters: steps down one tier at a time after a
-// hold period, so walk is visible during deceleration.  Brief dips (<267ms) during
-// turns are filtered.  Upward transitions are instant.
-static const u32 MONSTER_TIER_DOWN_HOLD = 8; // ticks at 30 Hz ≈ 267 ms per step
-
-struct MonsterTierState { u8 sent_tier; u32 hold; };
-static xr_hash_map<u16, MonsterTierState> s_monster_tier;
-
 static void extract_monster_state(CBaseMonster* m, AiEntityState& out)
 {
     out.flags = derive_flags_monster(m);
@@ -398,36 +335,7 @@ static void extract_monster_state(CBaseMonster* m, AiEntityState& out)
         if (auto* mc = phys->movement())
             out.velocity = mc->GetXZVelocityActual();
 
-    u8 phys_tier = derive_velocity_tier(out.velocity);
-    u8 anim_tier = derive_vtier_from_anim(m->anim().GetCurAnim());
-    // Animation-first: the current animation is the visual ground truth on the
-    // host, so let it drive the tier whenever it reports locomotion.  Physics
-    // serves as fallback for sliding-while-idle (tier 0) only.  This matches
-    // the behaviour invisible bloodsuckers get accidentally (physics = 0) and
-    // eliminates run→walk tier drops caused by physics decelerating faster
-    // than the animation transitions.
-    u8 raw_tier  = (anim_tier > 0) ? anim_tier : phys_tier;
-    auto& ts = s_monster_tier[m->ID()];
-
-    if (raw_tier >= ts.sent_tier)
-    {
-        ts.sent_tier = raw_tier;
-        ts.hold      = 0;
-    }
-    else if (++ts.hold >= MONSTER_TIER_DOWN_HOLD)
-    {
-        ts.sent_tier--;
-        ts.hold = 0;
-    }
-
-    out.vtier = ts.sent_tier;
-
-    // Pack idle action into bits 2-5 when monster is stationary.
-    if (ts.sent_tier == 0)
-    {
-        u8 idle = derive_monster_idle_action(m->anim().GetCurAnim());
-        out.vtier |= (idle & VTIER_MONSTER_IDLE_MASK) << VTIER_MONSTER_IDLE_SHIFT;
-    }
+    out.vtier = static_cast<u8>(m->anim().GetCurAnim());
 }
 
 void XrrAiBroadcast::reset()
@@ -438,13 +346,11 @@ void XrrAiBroadcast::reset()
     m_npc_count = 0;
     m_player_positions.clear();
     m_cursor = 0;
-    s_monster_tier.clear();
 }
 
 void XrrAiBroadcast::prune_entity(u32 host_id)
 {
     m_sent.erase(host_id);
-    s_monster_tier.erase(static_cast<u16>(host_id));
 }
 
 void XrrAiBroadcast::collect_player_positions(XrrNetManager* mgr)
@@ -628,9 +534,9 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
             {
                 s_mon_trace_tick = m_tick;
                 s_mon_trace_id   = host_id;
-                Msg("[xrRazom][monster-bcast] id=%u vel=%.2f vtier=%u flags=0x%02x act=%u trn=%u anim=%d",
+                Msg("[xrRazom][monster-bcast] id=%u vel=%.2f anim=%u flags=0x%02x act=%u trn=%u",
                     host_id, cur.velocity, (unsigned)cur.vtier, (unsigned)cur.flags,
-                    (unsigned)act, (unsigned)trn, (int)bm->anim().GetCurAnim());
+                    (unsigned)act, (unsigned)trn);
             }
         }
     }

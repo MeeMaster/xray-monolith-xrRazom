@@ -281,6 +281,7 @@ void MirrorRegistry::drain_pending_mirror_setups(bool friendly_fire)
             // packet arrives with the correct velocity tier and flags.
             if (auto* bm = smart_cast<CBaseMonster*>(obj))
             {
+                bm->xrr_mirror_anim = true;
                 bm->anim().set_override_animation(eAnimStandIdle);
 
                 u8 vis_bits = entry.flags & (FLAG_MONSTER_VIS_PARTIAL | FLAG_MONSTER_VIS_NONE);
