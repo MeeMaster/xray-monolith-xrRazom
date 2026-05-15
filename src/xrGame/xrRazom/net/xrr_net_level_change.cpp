@@ -35,6 +35,15 @@ void XrrNetManager::clear_level_sync_state()
     xrr_physics_sync_reset();
 }
 
+void XrrNetManager::reset_level_state()
+{
+    collect_stale_mirrors();
+    m_mirrors.clear();
+    clear_player_dummy_maps();
+    clear_level_sync_state();
+    clear_pending_restore();
+}
+
 // ── Host-initiated level transition ──────────────────────────────────────────
 // Called from CALifeUpdateManager::change_level() BEFORE the engine unloads
 // the current level. Broadcasts LOAD_LEVEL to every peer, collects stale proxy
@@ -89,10 +98,7 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
 
     // ── 3. Clear level-specific tracking state ────────────────────────────────
 
-    clear_player_dummy_maps();
-    collect_stale_mirrors();
-    m_mirrors.clear();
-    clear_level_sync_state();
+    reset_level_state();
 
     // ── 4. Allow sync_join_all to re-run on the new level's CLIENT_READY ──────
 
@@ -222,10 +228,7 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
 
     // ── 5. Clear level-specific tracking state ───────────────────────────────
 
-    clear_player_dummy_maps();
-    collect_stale_mirrors();
-    m_mirrors.clear();
-    clear_level_sync_state();
+    reset_level_state();
 
     // ── 6. Allow sync_join_all to re-run on CLIENT_READY after reload ────────
 
@@ -247,6 +250,7 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
 
     // ── 8. Reload PeerDb from sidecar, preserving live connection state ──────
 
+    m_peer_db.clear();
     m_peer_db.load(save_name);
     for (u64 netid : peers_to_keep)
     {

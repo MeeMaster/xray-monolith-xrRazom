@@ -257,6 +257,8 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     {
         u8 reason = rd.good() ? rd.r_u8() : 0;
         Msg("[xrRazom] SESSION_RESET received — reason=%u", reason);
+        if (auto* mgr = XrrNetManager::get())
+            mgr->reset_level_state();
         if (L) {
             lua_pushnumber(L, reason);
             xrr_lua_call_safe(L, "OnSessionReset", 1);

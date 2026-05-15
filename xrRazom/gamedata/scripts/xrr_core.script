@@ -58,6 +58,8 @@ end
 
 _G.xrr_session_cleanup = function()
     log("[xrRazom] xrr_session_cleanup")
+    local gm = XrrNet and XrrNet()
+    if gm then gm:SetGameLoaded(false) end
     _G.GameLoaded     = false
     _G.IDead          = false
     _G.XrrJoinSyncReady = false

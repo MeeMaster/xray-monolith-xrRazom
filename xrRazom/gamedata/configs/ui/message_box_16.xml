@@ -515,6 +515,18 @@
 	    </button_ok>
 	</message_box_gs_info>
 
+	<msg_box_xrr_connecting type="ok" x="240" y="256" width="541" height="255" stretch="1">
+	    <texture>ui_inGame2_message_box</texture>
+	    <message_text x="49" y="28" width="461" height="150" complex_mode="1">
+		    <text r="240" g="240" b="240" align="c" vert_align="c" font="letterica18">ui_xrr_connecting</text>
+	    </message_text>
+	    <button_ok x="220" y="212" width="101" height="28" check_mode="0">
+	        <window_name>button_ok</window_name>
+	        <text font="letterica18">Btn_Cancel</text>
+	        <texture>ui_button_ordinary</texture>
+	    </button_ok>
+	</msg_box_xrr_connecting>
+
 	<message_box_gs_acc_creation type="info" x="240" y="256" width="541" height="255" stretch="1">
 	    <texture>ui_inGame2_message_box</texture>
 	    <message_text x="49" y="28" width="461" height="150" complex_mode="1">

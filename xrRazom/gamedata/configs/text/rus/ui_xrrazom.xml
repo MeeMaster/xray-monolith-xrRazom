@@ -5,6 +5,15 @@
 	<string id="ui_xrr_server_ip">
 		<text>Server IP:Port</text>
 	</string>
+	<string id="ui_xrr_connecting">
+		<text>Підключення...</text>
+	</string>
+	<string id="ui_xrr_connection_failed">
+		<text>Не вдалося підключитися</text>
+	</string>
+	<string id="ui_xrr_invalid_address">
+		<text>Невірна адреса сервера</text>
+	</string>
 	<string id="ui_mcm_xrrazom_allow_peer_save_load">
 		<text>Дозволити пірам зберігати/завантажувати</text>
 	</string>

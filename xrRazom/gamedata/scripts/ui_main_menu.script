@@ -58,6 +58,9 @@ function main_menu:InitControls()
     self.message_box = CUIMessageBoxEx()
     self:Register(self.message_box, "msg_box")
 
+    self.xrr_msg_box = CUIMessageBoxEx()
+    self:Register(self.xrr_msg_box, "xrr_msg_box")
+
     local _ver = xml:InitStatic("static_version", self)
     local mm = _G.main_menu.get_main_menu()
     _ver:TextControl():SetTextColor(GetARGB(190, 190, 190, 190))
@@ -97,6 +100,9 @@ function main_menu:InitCallBacks()
     self:AddCallback("msg_box", ui_events.MESSAGE_BOX_NO_CLICKED,     self.OnMsgNo,           self)
     self:AddCallback("msg_box", ui_events.MESSAGE_BOX_QUIT_GAME_CLICKED, self.OnMessageQuitGame, self)
     self:AddCallback("msg_box", ui_events.MESSAGE_BOX_QUIT_WIN_CLICKED,  self.OnMessageQuitWin,  self)
+
+    -- xrRazom connecting / error dialog
+    self:AddCallback("xrr_msg_box", ui_events.MESSAGE_BOX_OK_CLICKED, self.OnXrrMsgOk, self)
 
     self:Register(self, "self")
     self:AddCallback("self", ui_events.MAIN_MENU_RELOADED, self.OnMenuReloaded, self)
@@ -209,6 +215,25 @@ function main_menu:Update()
         if not level.present() and gm:ConsumePendingAutoRejoin() then
             self:StartGame()
         end
+
+        -- Fallback: detect session lost while "Connecting..." dialog is shown.
+        -- C++ end_session() clears the connection; if the Lua OnSessionLost
+        -- callback didn't fire, the dialog stays up. Poll and dismiss here.
+        if self.xrr_connecting and not gm:IsConnected() then
+            self:OnXrrConnectFailed()
+        end
+
+        -- Show pending error from mid-game session loss (persists across disconnect).
+        if not self.xrr_connecting then
+            local err = gm:PendingError()
+            if err and err ~= "" then
+                gm:ClearPendingError()
+                self.xrr_msg_box:InitMessageBox("message_box_ok")
+                self.xrr_msg_box:SetText(err)
+                self.xrr_msg_box:ShowDialog(true)
+                self.mbox_mode = 0
+            end
+        end
     end
     -- Warning messages timer
     if (self.msg_wnd_timer) then
@@ -281,12 +306,26 @@ function main_menu:OnMsgYes()
     if self.mbox_mode == 4 then
         local input = self.message_box:GetHost()
         input = (input and input:match("^%s*(.-)%s*$")) or ""
-        if input == "" then input = "127.0.0.1" end  -- default to localhost
+        if input == "" then input = "127.0.0.1" end
         local gm = XrrNet()
         local pname = ui_mcm and ui_mcm.get("xrrazom/player_name") or ""
         if pname ~= "" then gm:SetNickName(pname) end
         gm:Connect(input)
         self.message_box:Show(false)
+
+        if not gm:IsConnected() then
+            self.xrr_msg_box:InitMessageBox("message_box_ok")
+            self.xrr_msg_box:SetText(game.translate_string("ui_xrr_invalid_address"))
+            self.xrr_msg_box:ShowDialog(true)
+            self.mbox_mode = 0
+            return
+        end
+
+        self.xrr_connecting = true
+        self.xrr_msg_box:InitMessageBox("msg_box_xrr_connecting")
+        self.xrr_msg_box:SetText(game.translate_string("ui_xrr_connecting"))
+        self.xrr_msg_box:ShowDialog(true)
+        self.mbox_mode = 5
         return
     end
     self.mbox_mode = 0
@@ -294,6 +333,27 @@ end
 
 function main_menu:OnMsgNo()
     self.mbox_mode = 0
+end
+
+function main_menu:OnXrrMsgOk()
+    if self.xrr_connecting then
+        local gm = XrrNet and XrrNet()
+        if gm then gm:EndSession() end
+        self.xrr_connecting = false
+        self.mbox_mode = 0
+    end
+end
+
+function main_menu:OnXrrConnectFailed(reason)
+    if not self.xrr_connecting then return end
+    self.xrr_connecting = false
+    self.mbox_mode = 0
+    self.xrr_msg_box:HideDialog()
+    local text = reason and reason ~= ""
+        and reason or game.translate_string("ui_xrr_connection_failed")
+    self.xrr_msg_box:InitMessageBox("message_box_ok")
+    self.xrr_msg_box:SetText(text)
+    self.xrr_msg_box:ShowDialog(true)
 end
 
 -- Graceful net teardown before engine disconnect/quit.
@@ -319,14 +379,23 @@ end
 
 
 function main_menu:StartGame()
+    if self.xrr_connecting then
+        self.xrr_connecting = false
+        self.xrr_msg_box:HideDialog()
+        self.mbox_mode = 0
+    end
     if (alife() ~= nil) then
         exec_console_cmd("disconnect")
     end
     exec_console_cmd("start server(all/single/alife/new) client(localhost)")
-    exec_console_cmd("main_menu off")
 end
 
 function main_menu:ShowFactionUI()
+    if self.xrr_connecting then
+        self.xrr_connecting = false
+        self.xrr_msg_box:HideDialog()
+        self.mbox_mode = 0
+    end
     local gm = XrrNet and XrrNet()
     if gm and gm:IsConnected() and not gm:IsHost() then
         if self.peer_faction_dlg == nil then

@@ -106,7 +106,8 @@ void XrrClient::disconnect()
 {
     if (m_connection != k_HSteamNetConnection_Invalid)
     {
-        SteamNetworkingSockets()->CloseConnection(m_connection, 0, nullptr, false);
+        HSteamNetConnection c = m_connection;
         m_connection = k_HSteamNetConnection_Invalid;
+        SteamNetworkingSockets()->CloseConnection(c, 0, nullptr, false);
     }
 }

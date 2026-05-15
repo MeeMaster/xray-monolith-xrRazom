@@ -350,10 +350,21 @@ void XrrNetManager::update(lua_State* L)
 
     if (m_pending_session_lost.exchange(false))
     {
-        Msg("[xrRazom] session lost — running end_session on main thread");
+        bool was_connecting = !m_is_host && !m_game_loaded;
+        xr_string close_reason(m_pending_close_reason);
+        m_pending_close_reason[0] = 0;
+
+        Msg("[xrRazom] session lost — running end_session on main thread (reason: %s)", close_reason.c_str());
         end_session();
+
+        if (!was_connecting)
+            m_pending_error = "Connection to host was lost";
+
         if (m_L)
-            xrr_lua_call_safe(m_L, "OnSessionLost", 0);
+        {
+            lua_pushstring(m_L, close_reason.c_str());
+            xrr_lua_call_safe(m_L, "OnSessionLost", 1);
+        }
         return;
     }
 
@@ -710,6 +721,7 @@ void XrrNetManager::end_session()
     }
     m_pending_client_connected.store(false);
     m_pending_session_lost.store(false);
+    m_pending_close_reason[0] = 0;
 
     // Reset accumulator for bulk writer so a stray Flush doesn't re-emit stale entries.
     m_online_bulk.reset();
@@ -796,7 +808,15 @@ void XrrNetManager::on_connection_changed(SteamNetConnectionStatusChangedCallbac
         else if (newState == k_ESteamNetworkingConnectionState_ClosedByPeer ||
                  newState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
         {
-            Msg("[xrRazom] Disconnected from host");
+            if (conn != m_client.connection())
+            {
+                Msg("[xrRazom] Ignoring stale close event for conn=%u (current=%u)",
+                    conn, (u32)m_client.connection());
+                return;
+            }
+            Msg("[xrRazom] Disconnected from host: %s", info->m_info.m_szEndDebug);
+            xr_strcpy(m_pending_close_reason, sizeof(m_pending_close_reason),
+                      info->m_info.m_szEndDebug);
             m_client.assign_connection(k_HSteamNetConnection_Invalid);
             m_pending_session_lost.store(true);
         }

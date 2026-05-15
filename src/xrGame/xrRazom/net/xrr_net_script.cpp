@@ -194,7 +194,10 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)
             .def("Update",                   &XrrNetManager::tick)
             .def("EndSession",               &XrrNetManager::end_session)
-            .def("ConsumePendingAutoRejoin", &XrrNetManager::consume_pending_auto_rejoin),
+            .def("ConsumePendingAutoRejoin", &XrrNetManager::consume_pending_auto_rejoin)
+            .def("SetPendingError",          &XrrNetManager::set_pending_error)
+            .def("PendingError",             &XrrNetManager::pending_error)
+            .def("ClearPendingError",        &XrrNetManager::clear_pending_error),
 
         // ── XrrPlayers() — player proxy / peer data / animation ──────
         class_<XrrPlayersFacade>("XrrPlayersType")

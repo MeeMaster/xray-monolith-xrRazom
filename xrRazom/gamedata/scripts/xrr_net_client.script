@@ -572,23 +572,48 @@ local function OnSessionReset(reason)
     reason = reason or 0
     local msg = "Host ended the session"
     if reason == 1 then
-        msg = "Host loaded a save without your character data — disconnecting"
+        msg = "Host loaded a save without your character data"
     end
     log("[xrRazom] OnSessionReset — reason=" .. tostring(reason) .. " msg=" .. msg)
+
+    local mm = main_menu and main_menu.INSTANCE
+    if mm and mm.xrr_connecting then
+        mm:OnXrrConnectFailed(msg)
+        return
+    end
+
+    if not level.present() then
+        log("[xrRazom] OnSessionReset — already on main menu, nothing to disconnect")
+        return
+    end
+
     xrr_session_cleanup()
+    local gm = XrrNet and XrrNet()
+    if gm then gm:SetPendingError(msg) end
     if db.actor then
         news_manager.send_tip(db.actor, msg, nil, "nano", 10000)
     end
-    -- Defer disconnect to next frame — calling it during RPC dispatch would
-    -- destroy the Lua VM while the C++ dispatch loop is still running.
     CreateTimeEvent(0, "xrr_session_reset_kick", 0, function()
         exec_console_cmd("disconnect")
         return true
     end)
 end
 
-local function OnSessionLost()
-    log("[xrRazom] OnSessionLost — connection to host dropped")
+local function OnSessionLost(reason)
+    log("[xrRazom] OnSessionLost — connection to host dropped"
+        .. (reason and reason ~= "" and (": " .. reason) or ""))
+
+    local mm = main_menu and main_menu.INSTANCE
+    if mm and mm.xrr_connecting then
+        mm:OnXrrConnectFailed(reason)
+        return
+    end
+
+    if not level.present() then
+        log("[xrRazom] OnSessionLost — already on main menu, nothing to disconnect")
+        return
+    end
+
     CreateTimeEvent(0, "xrr_session_lost_kick", 0, function()
         exec_console_cmd("disconnect")
         return true

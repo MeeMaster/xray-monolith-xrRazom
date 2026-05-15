@@ -156,13 +156,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         // level unload. Releasing online CObjects mid-frame causes a hard crash.
         // Proxy dummies are also in m_mirrors (register_player_dummy adds them),
         // so collect_stale_mirrors covers both mirrors and proxies.
-        mgr->collect_stale_mirrors();
-        mgr->mirrors().clear();
-        mgr->clear_player_dummy_maps();
-        mgr->clear_level_sync_state();
-
-        // Parse optional inventory payload (returning peers only).
-        mgr->clear_pending_restore();
+        mgr->reset_level_state();
         if (rd.good())
         {
             u32 money      = rd.r_u32();

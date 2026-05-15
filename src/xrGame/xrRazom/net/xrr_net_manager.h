@@ -248,13 +248,16 @@ public:
     void    set_pending_auto_rejoin(bool v)  { m_pending_auto_rejoin = v; }
     bool    consume_pending_auto_rejoin()    { bool v = m_pending_auto_rejoin; m_pending_auto_rejoin = false; return v; }
 
-    // Clear per-level sync caches shared between host and peer.
-    // Called from on_host_level_change (host) and handle_load_level (peer).
-    void    clear_level_sync_state();
+    // Full level-state teardown: marks mirrors for deferred release, clears
+    // mirror registry + dummy ID maps + per-level sync caches + pending restore.
+    // Host callers must collect proxy IDs (m_stale_cleanup) BEFORE this call
+    // because it wipes the dummy maps that proxy collection reads.
+    void    reset_level_state();
 
+    // Low-level pieces — prefer reset_level_state() unless only a subset is needed.
+    void    clear_level_sync_state();
     void    collect_stale_mirrors() { m_stale_cleanup.collect_mirrors(m_mirrors.client_ids()); }
     void    clear_stale_entity_lists() { m_stale_cleanup.clear(); }
-
     void    clear_player_dummy_maps() { m_dummies.clear(); }
 
     // Host → peer: relay a hit on a player-dummy proxy to the owning peer's actor.
@@ -288,6 +291,11 @@ public:
     void    send_peer_load_last_save_request();
     void    broadcast_game_saved(pcstr save_name);
     bool    check_peer_save_load_cooldown();
+
+    // Pending error — survives disconnect + Lua VM restart.
+    void    set_pending_error(pcstr msg) { m_pending_error = msg ? msg : ""; }
+    pcstr   pending_error() const        { return m_pending_error.c_str(); }
+    void    clear_pending_error()        { m_pending_error.clear(); }
 
     // Lua toggle: suppress auto-broadcast from _give_news for the next call.
     void    set_news_broadcast(bool enabled) { m_news_broadcast = enabled; }
@@ -369,9 +377,14 @@ private:
     // Pending main-thread Lua notifications (set from GNS callback thread).
     std::atomic<bool>  m_pending_client_connected{ false };
     std::atomic<bool>  m_pending_session_lost{ false };  // peer: host closed connection
+    char               m_pending_close_reason[128]{};    // written before m_pending_session_lost store
     std::mutex         m_pending_disc_mutex;
     xr_vector<u64>     m_pending_disconnects;
     bool               m_had_peers{ false };
+
+    // Error message that survives Lua VM restart (disconnect). Set when session
+    // is lost mid-game; consumed by main_menu:Update() after menu reappears.
+    xr_string          m_pending_error;
 
     // Background poll thread — calls RunCallbacks() so GNS delivers state changes
     // even when no game level is running (e.g. peer at main menu).
