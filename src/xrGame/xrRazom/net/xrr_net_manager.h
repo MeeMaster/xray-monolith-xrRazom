@@ -103,6 +103,16 @@ public:
     void request_entity_despawn(u16 se_id);
     void block_info_portion(pcstr name);
 
+    // Quest sync RPCs
+    void rpc_quest_list_request(u32 npc_host_id);
+    void rpc_quest_list_response(HSteamNetConnection conn, u32 npc_host_id,
+                                 const char* blob, size_t blob_len);
+    void rpc_quest_accept(pcstr task_id, u32 npc_host_id);
+    void rpc_quest_skip(u32 npc_host_id);
+    void rpc_quest_reward(pcstr task_id, s32 money,
+                          pcstr items_blob, pcstr gw_blob);
+    void rpc_quest_fetch_update(pcstr task_id, pcstr section, u16 count);
+
     // ALIFE_ONLINE_BULK accumulator — join-time bulk send (host) +
     // inbound source netid (peer). See xrr_online_bulk.h.
     OnlineBulkAccumulator&       online_bulk()       { return m_online_bulk; }
@@ -175,6 +185,9 @@ public:
     float  pending_join_x()    const { return m_pending_join.x(); }
     float  pending_join_y()    const { return m_pending_join.y(); }
     float  pending_join_z()    const { return m_pending_join.z(); }
+    pcstr  pending_join_faction() const { return m_pending_faction.c_str(); }
+    void   set_pending_faction(pcstr f) { m_pending_faction = f ? f : ""; }
+    void   clear_pending_faction()      { m_pending_faction.clear(); }
 
     // ID translation — delegates to XrrPlayerManager
     u16 get_local_id_by_server_id(u16 server_id) const;
@@ -317,6 +330,7 @@ private:
 
     XrrPendingJoin      m_pending_join;
     XrrPendingRestore   m_pending_restore;
+    xr_string           m_pending_faction;
 
     bool                m_is_lan{ false };
     int                 m_max_players{ 4 };

@@ -131,6 +131,12 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::TELE_GRAB:                    return "TELE_GRAB";
     case XrrMsgType::TELE_RELEASE:                 return "TELE_RLSE";
     case XrrMsgType::JOIN_TORRID_ZONES:            return "JOIN_TORRD";
+    case XrrMsgType::QUEST_LIST_REQUEST:           return "Q_LIST_REQ";
+    case XrrMsgType::QUEST_LIST_RESPONSE:          return "Q_LIST_RSP";
+    case XrrMsgType::QUEST_ACCEPT:                 return "Q_ACCEPT";
+    case XrrMsgType::QUEST_SKIP:                   return "Q_SKIP";
+    case XrrMsgType::QUEST_REWARD:                 return "Q_REWARD";
+    case XrrMsgType::QUEST_FETCH_UPDATE:           return "Q_FETCH";
     default:                                       return "UNKNOWN";
     }
 }
@@ -412,6 +418,9 @@ static bool is_join_flow_msg(u8 type_byte)
     case XrrMsgType::SHOW_START:
     case XrrMsgType::LOAD_LEVEL:
     case XrrMsgType::SESSION_RESET:
+    case XrrMsgType::JOIN_INFO_PORTIONS:
+    case XrrMsgType::JOIN_ACTOR_PSTOR:
+    case XrrMsgType::JOIN_TASK_BULK:
     case XrrMsgType::JOIN_PRE_COMPLETE:
         return true;
     default:

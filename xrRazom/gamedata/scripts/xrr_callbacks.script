@@ -23,6 +23,19 @@ local function on_game_load()
         log("[xrRazom] on_game_load(xrr): config faction=" .. tostring(f)
             .. " money=" .. tostring(m))
     end
+
+    -- Peer faction fix: axr_main.config write in OnLoadLevel doesn't survive the
+    -- new_game() Lua VM restart. Use the C++ pending_join faction (survives restart)
+    -- to apply the correct community and default_faction.
+    if comm == "actor" and GameManager then
+        local pf = GameManager:PendingJoinFaction()
+        if pf and pf ~= "" then
+            local bare = pf:match("^actor_(.+)") or pf
+            db.actor:set_character_community("actor_" .. bare, 0, 0)
+            alife_storage_manager.get_state().default_faction = bare
+            log("[xrRazom] on_game_load(xrr): applied pending faction=" .. bare)
+        end
+    end
 end
 
 local function actor_on_first_update()
@@ -206,12 +219,12 @@ function on_game_start()
     -- [HOOK 1b-weather] Weather / time / emission sync (host broadcasts, peer suppresses autonomous).
     xrr_patch_weather.apply()
 
-    -- [HOOK 1c] Task broadcast — give_task and check_task forward to peers when hosting.
-    -- Remove when xrr_patch_quests.script is promoted (it provides the same hooks plus more).
-    xrr_patch_tasks.apply()
+    -- [HOOK 1c] Quest sync — give_task, check_task, available list, accept,
+    -- skip, reward, fetch tracking, story quest delegation.
+    xrr_patch_quests.apply()
 
     -- [HOOK 2] Per-module on_game_start registrations.
-    -- xrr_patch_quests.on_game_start()
+    xrr_patch_quests.on_game_start()
     xrr_net_server.on_game_start()
 
     -- [HOOK 3a] First-update gate: defer fill_primary_objects + give_info_portion

@@ -112,12 +112,13 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     HSteamNetConnection conn = find_conn(m_peers, netid);
     if (conn == k_HSteamNetConnection_Invalid) return true;
 
-    // Phase A — peer's first-update body reads these (info portions and map
-    // spots feed pda.fill_primary_objects via has_alife_info / map state).
+    // Phase A — peer's first-update body reads these (info portions, pstor,
+    // and map spots feed pda.fill_primary_objects / dialog state).
     // Sent before the gate-open sentinel so peer can run actor_on_first_update
     // against fully-populated state.
     XrrJoinSync::info_portions(conn, netid);
     XrrJoinSync::tasks        (conn, netid, L);
+    XrrJoinSync::actor_pstor  (conn, netid, L);
     XrrJoinSync::role_markers (conn, netid, L);
     XrrJoinSync::faction_spots(conn, netid, L);
 
@@ -128,7 +129,6 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     // Phase B — streams into a running world after the peer's first-update
     // gate has opened. These touch global tables and alife objects but do not
     // feed first_update.
-    XrrJoinSync::actor_pstor  (conn, netid, L);
     XrrJoinSync::difficulty    (conn, netid, L);
     XrrJoinSync::entities     (conn, netid, L);
     XrrJoinSync::time_sync    (conn, netid);

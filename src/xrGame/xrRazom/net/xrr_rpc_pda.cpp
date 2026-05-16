@@ -233,6 +233,83 @@ static void handle_peer_stash_deploy(lua_State* L, XrrReader& rd, HSteamNetConne
     (void)sender;
 }
 
+// ── Quest sync handlers ─────────────────────────────────────────────────────
+
+static void handle_quest_list_request(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+{
+    u32 npc_host_id = rd.r_u32();
+    Msg("[xrRazom][Quest] QUEST_LIST_REQUEST npc=%u", npc_host_id);
+    lua_pushnumber(L, static_cast<lua_Number>(sender));
+    lua_pushnumber(L, npc_host_id);
+    xrr_lua_call_safe(L, "OnQuestListRequest", 2);
+}
+
+static void handle_quest_list_response(lua_State* L, XrrReader& rd)
+{
+    u32 npc_host_id = rd.r_u32();
+    size_t blob_len = rd.end - rd.p;
+    const char* blob = reinterpret_cast<const char*>(rd.p);
+    rd.p = rd.end;
+
+    lua_pushnumber(L, npc_host_id);
+    lua_pushlstring(L, blob, blob_len);
+
+    Msg("[xrRazom][Quest] QUEST_LIST_RESPONSE npc=%u blob=%u",
+        npc_host_id, (u32)blob_len);
+    xrr_lua_call_safe(L, "OnQuestListResponse", 2);
+}
+
+static void handle_quest_accept(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+{
+    XrrStrView task_id    = rd.r_str();
+    u32        npc_host_id = rd.r_u32();
+    Msg("[xrRazom][Quest] QUEST_ACCEPT task=%.*s npc=%u",
+        (int)task_id.len, task_id.ptr, npc_host_id);
+    lua_pushnumber(L, static_cast<lua_Number>(sender));
+    lua_pushlstring(L, task_id.ptr, task_id.len);
+    lua_pushnumber(L, npc_host_id);
+    xrr_lua_call_safe(L, "OnQuestAccept", 3);
+}
+
+static void handle_quest_skip(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+{
+    u32 npc_host_id = rd.r_u32();
+    Msg("[xrRazom][Quest] QUEST_SKIP npc=%u", npc_host_id);
+    lua_pushnumber(L, static_cast<lua_Number>(sender));
+    lua_pushnumber(L, npc_host_id);
+    xrr_lua_call_safe(L, "OnQuestSkip", 2);
+}
+
+static void handle_quest_reward(lua_State* L, XrrReader& rd)
+{
+    XrrStrView task_id    = rd.r_str();
+    s32        money      = rd.r_s32();
+    XrrStrView items_blob = rd.r_str();
+    XrrStrView gw_blob    = rd.r_str();
+
+    lua_pushlstring(L, task_id.ptr, task_id.len);
+    lua_pushnumber(L, money);
+    lua_pushlstring(L, items_blob.ptr, items_blob.len);
+    lua_pushlstring(L, gw_blob.ptr, gw_blob.len);
+
+    Msg("[xrRazom][Quest] QUEST_REWARD task=%.*s money=%d items_len=%u gw_len=%u",
+        (int)task_id.len, task_id.ptr, money, items_blob.len, gw_blob.len);
+    xrr_lua_call_safe(L, "OnQuestReward", 4);
+}
+
+static void handle_quest_fetch_update(lua_State* L, XrrReader& rd)
+{
+    XrrStrView task_id = rd.r_str();
+    XrrStrView section = rd.r_str();
+    u16        count   = rd.r_u16();
+    Msg("[xrRazom][Quest] QUEST_FETCH_UPDATE task=%.*s section=%.*s count=%u",
+        (int)task_id.len, task_id.ptr, (int)section.len, section.ptr, count);
+    lua_pushlstring(L, task_id.ptr, task_id.len);
+    lua_pushlstring(L, section.ptr, section.len);
+    lua_pushnumber(L, count);
+    xrr_lua_call_safe(L, "OnQuestFetchUpdate", 3);
+}
+
 // ── Dispatcher ───────────────────────────────────────────────────────────────
 
 bool xrr_dispatch_pda_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
@@ -240,11 +317,17 @@ bool xrr_dispatch_pda_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
 {
     switch (type)
     {
-    case XrrMsgType::TASK_UPDATE:       handle_task_update(L, rd); return true;
-    case XrrMsgType::FORCED_TASK:       handle_forced_task(L, rd); return true;
-    case XrrMsgType::TASK_SYNC_WITH:    handle_task_sync_with(L, rd); return true;
-    case XrrMsgType::MAP_SPOT_DELTA:    handle_map_spot_delta(L, rd); return true;
-    case XrrMsgType::PEER_STASH_DEPLOY: handle_peer_stash_deploy(L, rd, sender); return true;
+    case XrrMsgType::TASK_UPDATE:          handle_task_update(L, rd); return true;
+    case XrrMsgType::FORCED_TASK:          handle_forced_task(L, rd); return true;
+    case XrrMsgType::TASK_SYNC_WITH:       handle_task_sync_with(L, rd); return true;
+    case XrrMsgType::MAP_SPOT_DELTA:       handle_map_spot_delta(L, rd); return true;
+    case XrrMsgType::PEER_STASH_DEPLOY:    handle_peer_stash_deploy(L, rd, sender); return true;
+    case XrrMsgType::QUEST_LIST_REQUEST:   handle_quest_list_request(L, rd, sender); return true;
+    case XrrMsgType::QUEST_LIST_RESPONSE:  handle_quest_list_response(L, rd); return true;
+    case XrrMsgType::QUEST_ACCEPT:         handle_quest_accept(L, rd, sender); return true;
+    case XrrMsgType::QUEST_SKIP:           handle_quest_skip(L, rd, sender); return true;
+    case XrrMsgType::QUEST_REWARD:         handle_quest_reward(L, rd); return true;
+    case XrrMsgType::QUEST_FETCH_UPDATE:   handle_quest_fetch_update(L, rd); return true;
     default: return false;
     }
 }

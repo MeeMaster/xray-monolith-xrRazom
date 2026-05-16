@@ -149,9 +149,11 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
 
     // Persist in C++ — survives Lua VM restart for pre-game (reconnect) path.
     xr_string level_str(level_name.ptr, level_name.len);
+    xr_string faction_str(faction.ptr ? faction.ptr : "", faction.len);
     if (auto* mgr = XrrNetManager::get())
     {
         mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
+        mgr->set_pending_faction(faction_str.c_str());
         mgr->set_host_directed_level_change(true);
 
         // Collect mirror + proxy client IDs for deferred alife release AFTER

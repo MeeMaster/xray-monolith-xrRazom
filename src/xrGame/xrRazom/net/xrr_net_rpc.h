@@ -147,6 +147,14 @@ enum class XrrMsgType : u8
 
     // --- torrid zone (walking anomaly) sync ---
     JOIN_TORRID_ZONES            = 0x59, // host → joining peer: torrid zone animator time sync
+
+    // --- quest sync ---
+    QUEST_LIST_REQUEST   = 0x5A, // peer → host: request available tasks for locked NPC
+    QUEST_LIST_RESPONSE  = 0x5B, // host → peer: available + ongoing task IDs + pstor blob
+    QUEST_ACCEPT         = 0x5C, // peer → host: accept a task by ID
+    QUEST_SKIP           = 0x5D, // peer → host: decline current task offer
+    QUEST_REWARD         = 0x5E, // host → all peers: reward distribution on completion
+    QUEST_FETCH_UPDATE   = 0x5F, // peer → host: fetch-item count changed for a quest
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

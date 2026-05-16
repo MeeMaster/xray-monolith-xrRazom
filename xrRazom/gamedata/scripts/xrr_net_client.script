@@ -17,6 +17,14 @@ local function send_tip_local(...)
     if mgr then mgr:SetNewsBroadcast(true) end
 end
 
+-- Shadows are peer-local entities — alife_release_client won't work (host
+-- doesn't know about them). Release directly via alife():release().
+local function release_shadow(shadow_id)
+    local se = alife_object(shadow_id)
+    if not se then return end
+    alife():release(se, true)
+end
+
 function OnConnected(state)
     local role = state and "host" or "client"
     printf("[xrRazom] OnConnected | role=%s level=%s GameLoaded=%s",
@@ -94,6 +102,7 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
         -- and IIsHosted() is false on the peer so no re-broadcast fires.
         tm:give_task(task_id, task_giver < 65535 and task_giver or nil)
     end
+    xrr_patch_quests.xrr_drx_task_received(task_id)
 end
 
 -- Join-time task sync — host sends task_id/giver/stage without state or target.
@@ -108,45 +117,24 @@ function OnTaskSyncWith(netid, task_id, giver_id, stage)
     else
         tm:give_task(task_id, giver_id < 65535 and giver_id or nil)
     end
+    xrr_patch_quests.xrr_drx_task_received(task_id)
 end
 
--- Quest effect functions that must NOT run on clients when a task completes.
-local _blocked_effects = {
-    ["fetch_reward_and_remove"]       = true,
-    ["remove_fetch_item"]             = true,
-    ["remove_artefact_item"]          = true,
-    ["remove_delivery_item"]          = true,
-    ["multifetch_remove"]             = true,
-    ["remove_quest_item"]             = true,
-    ["reward_random_money"]           = true,
-    ["reward_random_money_by_dist"]   = true,
-    ["reward_random_item"]            = true,
-    ["drx_sl_reward_random_artefact"] = true,
-    ["reward_item"]                   = true,
-}
-
 function OnForcedTaskState(player_netid, task_id, task_state)
-    printf("[xrRazom] OnForcedTaskState player=%s task=%s state=%s", player_netid, task_id, task_state)
+    local status_str = task_state == 2 and "complete" or task_state == 1 and "fail" or task_state
+    printf("[xrRazom] OnForcedTaskState player=%s task=%s state=%s host=%s",
+        player_netid, task_id, tostring(status_str), tostring(IIsHost()))
     local tm  = task_manager.get_task_manager()
     local tsk = tm and tm.task_info[task_id]
     if not tsk then return end
-    tsk.forced_status = task_state
-    if task_state ~= "complete" or type(tsk.on_complete) ~= "table" then return end
-    -- Strip reward/removal effects so clients don't double-apply them.
-    for _, cond_block in pairs(tsk.on_complete) do
-        if type(cond_block) == "table" then
-            for _, effects_list in pairs(cond_block) do
-                if type(effects_list) == "table" then
-                    for k = #effects_list, 1, -1 do
-                        local action = effects_list[k]
-                        if type(action) == "table" and type(action[1]) == "string"
-                            and _blocked_effects[action[1]] then
-                            table.remove(effects_list, k)
-                        end
-                    end
-                end
-            end
-        end
+    tsk.forced_status = status_str
+    if IIsHost() then
+        XrrAlife():SendForcedTaskState(task_id, task_state)
+        return
+    end
+    if status_str == "complete" then
+        tsk.on_complete = nil
+        xrr_patch_quests.xrr_drx_on_task_complete(task_id)
     end
 end
 
@@ -218,6 +206,7 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
     if faction and faction ~= "" then
         local bare = faction:match("^actor_(.+)") or faction
         axr_main.config:w_value("character_creation", "new_game_faction", bare)
+        axr_main.config:w_value("character_creation", "new_game_story_mode", "true")
         axr_main.config:save()
     end
     -- Re-close the first-update gate so the new level's actor_binder waits for
@@ -244,7 +233,7 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
             if se then
                 local lvl = sim:level_name(gg:vertex(se.m_game_vertex_id):level_id())
                 if lvl == level_name then
-                    alife_release_client_id(shadow_id, "xrr_shadow_on_level_enter")
+                    release_shadow(shadow_id)
                     _G.xrr_shadow_dedup[key] = nil
                     log("[xrRazom][shadow] released id=" .. tostring(shadow_id)
                         .. " on level=" .. tostring(level_name))
@@ -388,6 +377,7 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
 
     if tm.task_info[task_id] then return end  -- already tracked
     tm:give_task(task_id, giver_id < 65535 and giver_id or nil)
+    xrr_patch_quests.xrr_drx_task_received(task_id)
     if _G.XrrDebugTasks then
         local tsk = tm.task_info[task_id]
         if tsk then
@@ -416,6 +406,44 @@ function OnJoinPreComplete()
     _G.XrrJoinSyncReady = true
     if late and pda and pda.fill_primary_objects then
         pda.fill_primary_objects()
+    end
+    if xrr_patch_quests and xrr_patch_quests.xrr_reconstruct_drx_state then
+        xrr_patch_quests.xrr_reconstruct_drx_state()
+    end
+    -- Deferred shadow sweep: Phase B delivers mirrors after this point.
+    -- Wait for them to register, then release any shadow whose target now
+    -- resolves to a live mirror (shadow became redundant).
+    CreateTimeEvent("xrr", "xrr_shadow_sweep", 2, function()
+        xrr_release_redundant_shadows()
+        return true
+    end)
+end
+
+function xrr_release_redundant_shadows()
+    if not _G.xrr_shadow_dedup then return end
+    local lvl = level.present() and level.name()
+    if not lvl then return end
+    local sim = alife()
+    local gg  = game_graph()
+    for key, shadow_id in pairs(_G.xrr_shadow_dedup) do
+        local se = alife_object(shadow_id)
+        if not se then
+            _G.xrr_shadow_dedup[key] = nil
+        else
+            local shadow_lvl = sim:level_name(gg:vertex(se.m_game_vertex_id):level_id())
+            if shadow_lvl == lvl then
+                release_shadow(shadow_id)
+                _G.xrr_shadow_dedup[key] = nil
+                log("[xrRazom][shadow] sweep released same-level id=" .. tostring(shadow_id))
+            end
+        end
+    end
+    if _G.xrr_synced_task_targets then
+        for tid, anchor in pairs(_G.xrr_synced_task_targets) do
+            if not alife_object(anchor) then
+                _G.xrr_synced_task_targets[tid] = nil
+            end
+        end
     end
 end
 

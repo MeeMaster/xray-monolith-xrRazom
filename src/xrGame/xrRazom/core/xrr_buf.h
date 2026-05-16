@@ -24,6 +24,7 @@ struct XrrWriter
         const auto* b = reinterpret_cast<const u8*>(data);
         buf.insert(buf.end(), b, b + len);
     }
+    void w_s32 (s32   v) { w_u32(static_cast<u32>(v)); }
     void w_i16 (s16   v) { w_u16(static_cast<u16>(v)); }
     void w_float_q8(float a, float mn, float mx) {
         float q = (a - mn) / (mx - mn);
@@ -65,7 +66,14 @@ struct XrrReader
         memcpy(dst, p, len);
         p += len;
     }
+    s32 r_s32() { return static_cast<s32>(r_u32()); }
     s16 r_i16() { return static_cast<s16>(r_u16()); }
+    XrrStrView r_str_raw(u32 len) {
+        if (!ok || p + len > end) { ok = false; return {"", 0}; }
+        XrrStrView sv{ reinterpret_cast<const char*>(p), static_cast<u16>(len) };
+        p += len;
+        return sv;
+    }
     float r_float_q8(float mn, float mx) {
         return mn + (r_u8() / 255.f) * (mx - mn);
     }

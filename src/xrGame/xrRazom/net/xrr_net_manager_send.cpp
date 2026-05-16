@@ -151,7 +151,64 @@ void XrrNetManager::rpc_forced_task_state(pcstr task_id, u8 state)
     w.w_u64(get_my_snetid());
     w.w_str(task_id);
     w.w_u8(state);
-    send_rpc_all(XrrMsgType::FORCED_TASK, w.buf);
+    if (m_is_host)
+        send_rpc_all(XrrMsgType::FORCED_TASK, w.buf);
+    else
+        send_to_host_reliable(XrrMsgType::FORCED_TASK, w.buf);
+}
+
+// ── Quest sync sends ────────────────────────────────────────────────────────
+
+void XrrNetManager::rpc_quest_list_request(u32 npc_host_id)
+{
+    XrrWriter w;
+    w.w_u32(npc_host_id);
+    send_to_host_reliable(XrrMsgType::QUEST_LIST_REQUEST, w.buf);
+}
+
+void XrrNetManager::rpc_quest_list_response(HSteamNetConnection conn, u32 npc_host_id,
+                                            const char* blob, size_t blob_len)
+{
+    XrrWriter w;
+    w.w_u32(npc_host_id);
+    const auto* b = reinterpret_cast<const u8*>(blob);
+    w.buf.insert(w.buf.end(), b, b + blob_len);
+    send_rpc_to_conn(conn, XrrMsgType::QUEST_LIST_RESPONSE, w.buf);
+}
+
+void XrrNetManager::rpc_quest_accept(pcstr task_id, u32 npc_host_id)
+{
+    XrrWriter w;
+    w.w_str(task_id);
+    w.w_u32(npc_host_id);
+    send_to_host_reliable(XrrMsgType::QUEST_ACCEPT, w.buf);
+}
+
+void XrrNetManager::rpc_quest_skip(u32 npc_host_id)
+{
+    XrrWriter w;
+    w.w_u32(npc_host_id);
+    send_to_host_reliable(XrrMsgType::QUEST_SKIP, w.buf);
+}
+
+void XrrNetManager::rpc_quest_reward(pcstr task_id, s32 money,
+                                     pcstr items_blob, pcstr gw_blob)
+{
+    XrrWriter w;
+    w.w_str(task_id);
+    w.w_s32(money);
+    w.w_str(items_blob);
+    w.w_str(gw_blob);
+    send_rpc_all(XrrMsgType::QUEST_REWARD, w.buf);
+}
+
+void XrrNetManager::rpc_quest_fetch_update(pcstr task_id, pcstr section, u16 count)
+{
+    XrrWriter w;
+    w.w_str(task_id);
+    w.w_str(section);
+    w.w_u16(count);
+    send_to_host_reliable(XrrMsgType::QUEST_FETCH_UPDATE, w.buf);
 }
 
 void XrrNetManager::rpc_quest_spawner(u16 se_id)

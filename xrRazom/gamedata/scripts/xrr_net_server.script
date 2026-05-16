@@ -124,18 +124,11 @@ function OnPlayerDisconnected(player_netid, nickname)
         local name = (nickname and nickname ~= "") and nickname or ("peer " .. tostring(player_netid))
         news_manager.send_tip(db.actor, name .. " left the session", nil, "nano", 10000)
     end
-    -- [HOOK 5] Release NPC dialog lock — re-enable with quest patch.
-    -- local busied = xrr_patch_quests.get_busied_npcs()
-    -- for id, entry in pairs(busied) do
-    --     if entry.netid == player_netid then
-    --         busied[id] = nil
-    --         local npc = level.object_by_id(entry.id)
-    --         if npc then
-    --             npc:set_nonscript_usable(true)
-    --             npc:enable_talk()
-    --         end
-    --     end
-    -- end
+    -- NPC lock cleanup handled by C++ xrr_npc_lock_release_all(conn).
+    -- Peer fetch counts cleanup:
+    if _G.xrr_peer_fetch_counts then
+        _G.xrr_peer_fetch_counts = {}
+    end
 end
 
 function OnPlayerChatted(player_netid, nickname, msg)

@@ -4,6 +4,7 @@
 #include "../player/xrr_player_manager.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_pda_sync.h"
+#include "../sync/xrr_npc_lock.h"
 #include "ai_space.h"
 #include "level_graph.h"
 #include "game_level_cross_table.h"
@@ -142,6 +143,32 @@ static void lua_alife_peer_npc_killed(XrrAlifeFacade*, u32 host_id)
 static void lua_alife_send_get_task(XrrAlifeFacade*, pcstr task, u32 giver_id, u16 stage, u32 target_id)
 { M()->rpc_get_task(task, giver_id, stage, target_id); }
 
+static void lua_alife_send_forced_task_state(XrrAlifeFacade*, pcstr task_id, u8 state)
+{ M()->rpc_forced_task_state(task_id, state); }
+
+static void lua_alife_send_quest_list_request(XrrAlifeFacade*, u32 npc_host_id)
+{ M()->rpc_quest_list_request(npc_host_id); }
+
+static void lua_alife_send_quest_list_response(XrrAlifeFacade*, double conn_d, u32 npc_host_id, pcstr blob)
+{
+    HSteamNetConnection conn = static_cast<HSteamNetConnection>(conn_d);
+    size_t len = blob ? strlen(blob) : 0;
+    M()->rpc_quest_list_response(conn, npc_host_id, blob, len);
+}
+
+static void lua_alife_send_quest_accept(XrrAlifeFacade*, pcstr task_id, u32 npc_host_id)
+{ M()->rpc_quest_accept(task_id, npc_host_id); }
+
+static void lua_alife_send_quest_skip(XrrAlifeFacade*, u32 npc_host_id)
+{ M()->rpc_quest_skip(npc_host_id); }
+
+static void lua_alife_send_quest_reward(XrrAlifeFacade*, pcstr task_id, s32 money,
+                                        pcstr items_blob, pcstr gw_blob)
+{ M()->rpc_quest_reward(task_id, money, items_blob, gw_blob); }
+
+static void lua_alife_send_quest_fetch_update(XrrAlifeFacade*, pcstr task_id, pcstr section, u16 count)
+{ M()->rpc_quest_fetch_update(task_id, section, count); }
+
 // ─── XrrWorld wrappers ───────────────────────────────────────────────
 static void lua_world_send_interact(XrrWorldFacade*, u16 obj_id, u8 type, bool state)
 { M()->rpc_interact(obj_id, type, state); }
@@ -197,7 +224,9 @@ void XrrNetManager::script_register(lua_State* L)
             .def("ConsumePendingAutoRejoin", &XrrNetManager::consume_pending_auto_rejoin)
             .def("SetPendingError",          &XrrNetManager::set_pending_error)
             .def("PendingError",             &XrrNetManager::pending_error)
-            .def("ClearPendingError",        &XrrNetManager::clear_pending_error),
+            .def("ClearPendingError",        &XrrNetManager::clear_pending_error)
+            .def("BlockInfoPortion",         &XrrNetManager::block_info_portion)
+            .def("PendingJoinFaction",       &XrrNetManager::pending_join_faction),
 
         // ── XrrPlayers() — player proxy / peer data / animation ──────
         class_<XrrPlayersFacade>("XrrPlayersType")
@@ -226,7 +255,14 @@ void XrrNetManager::script_register(lua_State* L)
             .def("RequestEntityDespawn",  &lua_alife_request_despawn)
             .def("GetServerIDByLocalID",  &lua_alife_server_to_local)
             .def("SendPeerNpcKilled",     &lua_alife_peer_npc_killed)
-            .def("SendGetTask",           &lua_alife_send_get_task),
+            .def("SendGetTask",              &lua_alife_send_get_task)
+            .def("SendForcedTaskState",      &lua_alife_send_forced_task_state)
+            .def("SendQuestListRequest",     &lua_alife_send_quest_list_request)
+            .def("SendQuestListResponse",    &lua_alife_send_quest_list_response)
+            .def("SendQuestAccept",          &lua_alife_send_quest_accept)
+            .def("SendQuestSkip",            &lua_alife_send_quest_skip)
+            .def("SendQuestReward",          &lua_alife_send_quest_reward)
+            .def("SendQuestFetchUpdate",     &lua_alife_send_quest_fetch_update),
 
         // ── XrrWorld() — world state sync RPCs ───────────────────────
         class_<XrrWorldFacade>("XrrWorldType")
@@ -246,7 +282,8 @@ void XrrNetManager::script_register(lua_State* L)
         def("XrrMirrors", &lua_XrrMirrors),
         def("XrrAlife",   &lua_XrrAlife),
         def("XrrWorld",   &lua_XrrWorld),
-        def("xrr_force_destroy_object", &xrr_force_destroy_object),
-        def("xrr_set_news_sound",       &xrr_set_news_sound)
+        def("xrr_force_destroy_object",       &xrr_force_destroy_object),
+        def("xrr_set_news_sound",             &xrr_set_news_sound),
+        def("xrr_pending_npc_lock_host_id",   &xrr_pending_npc_lock_host_id)
     ];
 }

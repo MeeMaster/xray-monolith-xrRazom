@@ -203,7 +203,8 @@ void CWeapon::UpdateXForm()
 		return;
 
 	IKinematics* V = smart_cast<IKinematics*>(E->Visual());
-	VERIFY(V);
+	if (!V || !V->LL_Bones())
+		return;
 
 	// Get matrices
 	int boneL = -1, boneR = -1, boneR2 = -1;
