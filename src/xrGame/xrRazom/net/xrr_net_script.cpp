@@ -127,6 +127,9 @@ static void lua_mirrors_remove(XrrMirrorsFacade*, u32 host_id)
 static u16 lua_mirrors_client_id(XrrMirrorsFacade*, u32 host_id)
 { return M()->mirrors().client_id(host_id); }
 
+static u16 lua_mirrors_client_id_including_dead(XrrMirrorsFacade*, u32 host_id)
+{ return M()->mirrors().client_id_including_dead(host_id); }
+
 static u32 lua_mirrors_host_id(XrrMirrorsFacade*, u16 client_id)
 { return M()->mirrors().host_id(client_id); }
 
@@ -248,6 +251,7 @@ void XrrNetManager::script_register(lua_State* L)
         class_<XrrMirrorsFacade>("XrrMirrorsType")
             .def("Remove",    &lua_mirrors_remove)
             .def("ClientId",  &lua_mirrors_client_id)
+            .def("ClientIdIncludingDead", &lua_mirrors_client_id_including_dead)
             .def("HostId",    &lua_mirrors_host_id),
 
         // ── XrrAlife() — entity lifecycle / ID mapping ───────────────

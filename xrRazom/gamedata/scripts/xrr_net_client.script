@@ -302,7 +302,7 @@ function xrr_resolve_task_anchor(host_target_id,
                                  shadow_lvid, shadow_gvid)
     if not host_target_id or host_target_id <= 0 then return nil end
 
-    local mirror_id = XrrMirrors():ClientId(host_target_id)
+    local mirror_id = XrrMirrors():ClientIdIncludingDead(host_target_id)
     if mirror_id and mirror_id ~= 65535 and alife_object(mirror_id) then
         return mirror_id
     end
