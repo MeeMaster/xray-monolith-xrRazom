@@ -125,7 +125,7 @@ Key engine files that call xrRazom: `Level_start.cpp`, `Level_Bullet_Manager.cpp
 ## Message protocol
 
 **`XrrMsgType`** is defined in `src/xrGame/xrRazom/net/xrr_net_rpc.h` (enum class, u8).  
-**Next free slot: `0x60`** (last assigned: `QUEST_FETCH_UPDATE = 0x5F`).
+**Next free slot: `0x65`** (last assigned: `PDA_ACTION = 0x64`).
 
 Adding a message requires four symmetric changes:
 1. `xrr_net_rpc.h` — add enum entry with comment
@@ -157,6 +157,7 @@ xrRazom/gamedata/scripts/
   xrr_patch_weather.script     ← weather sync patches
   xrr_patch_anomalies.script   ← anomaly zone sync patches
   xrr_patch_activatables.script ← door/campfire/button sync patches
+  xrr_patch_pda.script         ← PDA rankings + NPC messages + stat sync
   ui_main_menu.script          ← main menu override (host/join UI)
 ```
 

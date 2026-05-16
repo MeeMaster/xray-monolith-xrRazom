@@ -211,6 +211,66 @@ void XrrNetManager::rpc_quest_fetch_update(pcstr task_id, pcstr section, u16 cou
     send_to_host_reliable(XrrMsgType::QUEST_FETCH_UPDATE, w.buf);
 }
 
+// ── PDA statistics / rankings / NPC messages ────────────────────────────────
+
+void XrrNetManager::rpc_stat_increment(u64 target_netid, pcstr key, u8 count,
+                                       s16 rank_delta, s16 rep_delta)
+{
+    XrrWriter w;
+    w.w_str(key);
+    w.w_u8(count);
+    w.w_i16(rank_delta);
+    w.w_i16(rep_delta);
+    if (target_netid == 0)
+        send_rpc_all(XrrMsgType::STAT_INCREMENT, w.buf);
+    else
+        send_rpc_to(target_netid, XrrMsgType::STAT_INCREMENT, w.buf);
+}
+
+void XrrNetManager::rpc_stat_increment_all(pcstr key, u8 count,
+                                           s16 rank_delta, s16 rep_delta)
+{
+    XrrWriter w;
+    w.w_str(key);
+    w.w_u8(count);
+    w.w_i16(rank_delta);
+    w.w_i16(rep_delta);
+    send_rpc_all(XrrMsgType::STAT_INCREMENT, w.buf);
+}
+
+void XrrNetManager::rpc_ranking_request(u32 actor_rank)
+{
+    XrrWriter w;
+    w.w_u32(actor_rank);
+    send_to_host_reliable(XrrMsgType::RANKING_REQUEST, w.buf);
+}
+
+void XrrNetManager::rpc_ranking_response(HSteamNetConnection conn,
+                                         const char* blob, size_t blob_len)
+{
+    XrrWriter w;
+    const auto* b = reinterpret_cast<const u8*>(blob);
+    w.buf.insert(w.buf.end(), b, b + blob_len);
+    send_rpc_to_conn(conn, XrrMsgType::RANKING_RESPONSE, w.buf);
+}
+
+void XrrNetManager::rpc_pda_info(const char* blob, size_t blob_len)
+{
+    XrrWriter w;
+    const auto* b = reinterpret_cast<const u8*>(blob);
+    w.buf.insert(w.buf.end(), b, b + blob_len);
+    send_rpc_all(XrrMsgType::PDA_INFO, w.buf);
+}
+
+void XrrNetManager::rpc_pda_action(u32 host_item_id, u8 msg_index, u8 action_type)
+{
+    XrrWriter w;
+    w.w_u32(host_item_id);
+    w.w_u8(msg_index);
+    w.w_u8(action_type);
+    send_to_host_reliable(XrrMsgType::PDA_ACTION, w.buf);
+}
+
 void XrrNetManager::rpc_quest_spawner(u16 se_id)
 {
     XrrWriter w;

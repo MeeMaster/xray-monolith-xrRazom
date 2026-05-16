@@ -563,6 +563,51 @@ function xrr_on_host_npc_death(victim, killer)
     if item_money and item_money.actor_on_loot_money then
         item_money.actor_on_loot_money(victim)
     end
+
+    -- Kill attribution: send stat increment to the peer who made the kill
+    if killer and killer:alive() then
+        local players = XrrPlayers()
+        if players then
+            local killer_id = killer:id()
+            local is_host_actor = (killer_id == AC_ID)
+            local peer_netid = nil
+
+            if not is_host_actor and players:IsPlayerDummy(killer_id) then
+                peer_netid = players:PlayerDummyPeerNetid(killer_id)
+            end
+
+            if peer_netid and peer_netid ~= 0 then
+                local a = XrrAlife()
+                if a then
+                    local is_monster = IsMonster(victim)
+                    local key = is_monster and "killed_monsters" or "killed_stalkers"
+                    local stat = game_statistics.actor_statistics[key]
+                    local rank_delta = stat and stat.rank or 0
+                    local rep_delta  = stat and stat.rept or 0
+                    a:SendStatIncrement(peer_netid, key, 1, rank_delta, rep_delta)
+
+                    -- Faction-relation sub-key
+                    local killer_faction = character_community(killer)
+                    local victim_faction = character_community(victim)
+                    if not is_monster and killer_faction and victim_faction then
+                        local sub_key
+                        if xr_conditions.is_factions_friends(nil, nil, {killer_faction, victim_faction}) then
+                            sub_key = "killed_stalkers_f"
+                        elseif xr_conditions.is_factions_enemies(nil, nil, {killer_faction, victim_faction}) then
+                            sub_key = "killed_stalkers_e"
+                        else
+                            sub_key = "killed_stalkers_n"
+                        end
+                        local sub_stat = game_statistics.actor_statistics[sub_key]
+                        local sub_rank = sub_stat and sub_stat.rank or 0
+                        local sub_rep  = sub_stat and sub_stat.rept or 0
+                        a:SendStatIncrement(peer_netid, sub_key, 1, sub_rank, sub_rep)
+                    end
+                end
+            end
+        end
+    end
+
     -- Proactive push: broadcast corpse inventory to all peers after
     -- ItemProcessor finishes applying conditions/uses/ammo. The processor
     -- runs per-frame via actor_on_update, so 0.2s gives it several cycles.
@@ -694,6 +739,35 @@ _G.xrr_on_npc_lock_denied = function()
         news_manager.send_tip(db.actor, "NPC is busy talking to another player", nil, "nano", 4000)
     end
 end
+
+-- ============================================================
+-- PDA STATISTICS / RANKINGS / NPC MESSAGES
+-- ============================================================
+
+function OnStatIncrement(key, count, rank_delta, rep_delta)
+    if not game_statistics then return end
+    for i = 1, count do
+        game_statistics.increment_statistic(key,
+            rank_delta ~= 0 and rank_delta or nil,
+            rep_delta  ~= 0 and rep_delta  or nil)
+    end
+end
+
+function OnRankingResponse(blob)
+    if xrr_patch_pda and xrr_patch_pda.on_ranking_response then
+        xrr_patch_pda.on_ranking_response(blob)
+    end
+end
+
+function OnPdaInfo(blob)
+    if xrr_patch_pda and xrr_patch_pda.on_pda_info then
+        xrr_patch_pda.on_pda_info(blob)
+    end
+end
+
+_G.OnStatIncrement   = OnStatIncrement
+_G.OnRankingResponse = OnRankingResponse
+_G.OnPdaInfo         = OnPdaInfo
 
 -- Inventory restore moved to LOAD_LEVEL payload — handled entirely in C++
 -- (XrrNetManager::try_restore_pending_inventory).

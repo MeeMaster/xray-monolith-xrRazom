@@ -113,6 +113,14 @@ public:
                           pcstr items_blob, pcstr gw_blob);
     void rpc_quest_fetch_update(pcstr task_id, pcstr section, u16 count);
 
+    // PDA statistics / rankings / NPC messages RPCs
+    void rpc_stat_increment(u64 target_netid, pcstr key, u8 count, s16 rank_delta, s16 rep_delta);
+    void rpc_stat_increment_all(pcstr key, u8 count, s16 rank_delta, s16 rep_delta);
+    void rpc_ranking_request(u32 actor_rank);
+    void rpc_ranking_response(HSteamNetConnection conn, const char* blob, size_t blob_len);
+    void rpc_pda_info(const char* blob, size_t blob_len);
+    void rpc_pda_action(u32 host_item_id, u8 msg_index, u8 action_type);
+
     // ALIFE_ONLINE_BULK accumulator — join-time bulk send (host) +
     // inbound source netid (peer). See xrr_online_bulk.h.
     OnlineBulkAccumulator&       online_bulk()       { return m_online_bulk; }

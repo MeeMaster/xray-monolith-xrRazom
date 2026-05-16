@@ -274,6 +274,22 @@ function xrr_ensure_box_loot(box_id)
     return true
 end
 
+-- ============================================================
+-- PDA RANKINGS / NPC MESSAGES (host handlers)
+-- ============================================================
+
+function OnRankingRequest(conn, actor_rank)
+    if xrr_patch_pda and xrr_patch_pda.on_ranking_request then
+        xrr_patch_pda.on_ranking_request(conn, actor_rank)
+    end
+end
+
+function OnPdaAction(conn, host_item_id, msg_index, action_type)
+    if xrr_patch_pda and xrr_patch_pda.on_pda_action then
+        xrr_patch_pda.on_pda_action(conn, host_item_id, msg_index, action_type)
+    end
+end
+
 -- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
 _G.OnPlayerConnected        = OnPlayerConnected
 _G.OnPlayerDisconnected     = OnPlayerDisconnected
@@ -283,3 +299,5 @@ _G.OnPeerStashDeploy        = OnPeerStashDeploy
 _G.OnPeerQuicksaveRequest   = OnPeerQuicksaveRequest
 _G.xrr_on_stash_cleaned     = xrr_on_stash_cleaned
 _G.xrr_ensure_box_loot      = xrr_ensure_box_loot
+_G.OnRankingRequest          = OnRankingRequest
+_G.OnPdaAction               = OnPdaAction

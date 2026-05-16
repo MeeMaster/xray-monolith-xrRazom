@@ -54,6 +54,9 @@ static void lua_players_release_proxy(XrrPlayersFacade*, double peer_netid)
 static bool lua_players_is_dummy(XrrPlayersFacade*, u32 host_id)
 { return M()->is_player_dummy(host_id); }
 
+static double lua_players_dummy_peer_netid(XrrPlayersFacade*, u32 host_id)
+{ return static_cast<double>(M()->player_dummy_peer_netid(host_id)); }
+
 static void lua_players_emit_join_sync(XrrPlayersFacade*, double peer_netid)
 { M()->emit_join_sync_to(static_cast<u64>(peer_netid)); }
 
@@ -172,6 +175,29 @@ static void lua_alife_send_quest_reward(XrrAlifeFacade*, pcstr task_id, s32 mone
 static void lua_alife_send_quest_fetch_update(XrrAlifeFacade*, pcstr task_id, pcstr section, u16 count)
 { M()->rpc_quest_fetch_update(task_id, section, count); }
 
+static void lua_alife_send_stat_increment(XrrAlifeFacade*, double netid, pcstr key, u8 count, s16 rank, s16 rep)
+{ M()->rpc_stat_increment(static_cast<u64>(netid), key, count, rank, rep); }
+
+static void lua_alife_send_stat_increment_all(XrrAlifeFacade*, pcstr key, u8 count, s16 rank, s16 rep)
+{ M()->rpc_stat_increment_all(key, count, rank, rep); }
+
+static void lua_alife_send_ranking_request(XrrAlifeFacade*, u32 actor_rank)
+{ M()->rpc_ranking_request(actor_rank); }
+
+static void lua_alife_send_ranking_response(XrrAlifeFacade*, double conn_d, pcstr blob, u32 blob_len)
+{
+    HSteamNetConnection conn = static_cast<HSteamNetConnection>(conn_d);
+    M()->rpc_ranking_response(conn, blob ? blob : "", blob_len);
+}
+
+static void lua_alife_send_pda_info(XrrAlifeFacade*, pcstr blob, u32 blob_len)
+{
+    M()->rpc_pda_info(blob ? blob : "", blob_len);
+}
+
+static void lua_alife_send_pda_action(XrrAlifeFacade*, u32 host_item_id, u8 msg_index, u8 action_type)
+{ M()->rpc_pda_action(host_item_id, msg_index, action_type); }
+
 // ─── XrrWorld wrappers ───────────────────────────────────────────────
 static void lua_world_send_interact(XrrWorldFacade*, u16 obj_id, u8 type, bool state)
 { M()->rpc_interact(obj_id, type, state); }
@@ -236,6 +262,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SpawnPeerProxy",               &lua_players_spawn_proxy)
             .def("ReleasePeerProxy",             &lua_players_release_proxy)
             .def("IsPlayerDummy",                &lua_players_is_dummy)
+            .def("PlayerDummyPeerNetid",         &lua_players_dummy_peer_netid)
             .def("EmitJoinSyncTo",               &lua_players_emit_join_sync)
             .def("HasPeerData",                  &lua_players_has_peer_data)
             .def("GetPeerFaction",               &lua_players_get_peer_faction)
@@ -266,7 +293,13 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendQuestAccept",          &lua_alife_send_quest_accept)
             .def("SendQuestSkip",            &lua_alife_send_quest_skip)
             .def("SendQuestReward",          &lua_alife_send_quest_reward)
-            .def("SendQuestFetchUpdate",     &lua_alife_send_quest_fetch_update),
+            .def("SendQuestFetchUpdate",     &lua_alife_send_quest_fetch_update)
+            .def("SendStatIncrement",        &lua_alife_send_stat_increment)
+            .def("SendStatIncrementAll",     &lua_alife_send_stat_increment_all)
+            .def("SendRankingRequest",       &lua_alife_send_ranking_request)
+            .def("SendRankingResponse",      &lua_alife_send_ranking_response)
+            .def("SendPdaInfo",              &lua_alife_send_pda_info)
+            .def("SendPdaAction",            &lua_alife_send_pda_action),
 
         // ── XrrWorld() — world state sync RPCs ───────────────────────
         class_<XrrWorldFacade>("XrrWorldType")

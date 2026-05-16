@@ -155,6 +155,13 @@ enum class XrrMsgType : u8
     QUEST_SKIP           = 0x5D, // peer → host: decline current task offer
     QUEST_REWARD         = 0x5E, // host → all peers: reward distribution on completion
     QUEST_FETCH_UPDATE   = 0x5F, // peer → host: fetch-item count changed for a quest
+
+    // --- PDA statistics / rankings / NPC messages ---
+    STAT_INCREMENT       = 0x60, // host → peer(s): increment a game_statistics counter
+    RANKING_REQUEST      = 0x61, // peer → host: request ranking list (carries actor rank)
+    RANKING_RESPONSE     = 0x62, // host → peer: top-N ranking entries (opaque Lua blob)
+    PDA_INFO             = 0x63, // host → all: NPC PDA generated info blob
+    PDA_ACTION           = 0x64, // peer → host: stash/route/rf reveal request
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

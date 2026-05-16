@@ -310,6 +310,61 @@ static void handle_quest_fetch_update(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnQuestFetchUpdate", 3);
 }
 
+// ── PDA statistics / rankings / NPC messages ────────────────────────────────
+
+static void handle_stat_increment(lua_State* L, XrrReader& rd)
+{
+    XrrStrView key = rd.r_str();
+    u8  count      = rd.r_u8();
+    s16 rank_delta = rd.r_i16();
+    s16 rep_delta  = rd.r_i16();
+    lua_pushlstring(L, key.ptr, key.len);
+    lua_pushnumber(L, count);
+    lua_pushnumber(L, rank_delta);
+    lua_pushnumber(L, rep_delta);
+    xrr_lua_call_safe(L, "OnStatIncrement", 4);
+}
+
+static void handle_ranking_request(lua_State* L, XrrReader& rd,
+                                   HSteamNetConnection sender)
+{
+    u32 actor_rank = rd.r_u32();
+    lua_pushnumber(L, static_cast<lua_Number>(sender));
+    lua_pushnumber(L, actor_rank);
+    xrr_lua_call_safe(L, "OnRankingRequest", 2);
+}
+
+static void handle_ranking_response(lua_State* L, XrrReader& rd)
+{
+    size_t blob_len = rd.end - rd.p;
+    const char* blob = reinterpret_cast<const char*>(rd.p);
+    rd.p = rd.end;
+    lua_pushlstring(L, blob, blob_len);
+    xrr_lua_call_safe(L, "OnRankingResponse", 1);
+}
+
+static void handle_pda_info(lua_State* L, XrrReader& rd)
+{
+    size_t blob_len = rd.end - rd.p;
+    const char* blob = reinterpret_cast<const char*>(rd.p);
+    rd.p = rd.end;
+    lua_pushlstring(L, blob, blob_len);
+    xrr_lua_call_safe(L, "OnPdaInfo", 1);
+}
+
+static void handle_pda_action(lua_State* L, XrrReader& rd,
+                              HSteamNetConnection sender)
+{
+    u32 host_item_id = rd.r_u32();
+    u8  msg_index    = rd.r_u8();
+    u8  action_type  = rd.r_u8();
+    lua_pushnumber(L, static_cast<lua_Number>(sender));
+    lua_pushnumber(L, host_item_id);
+    lua_pushnumber(L, msg_index);
+    lua_pushnumber(L, action_type);
+    xrr_lua_call_safe(L, "OnPdaAction", 4);
+}
+
 // ── Dispatcher ───────────────────────────────────────────────────────────────
 
 bool xrr_dispatch_pda_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
@@ -328,6 +383,11 @@ bool xrr_dispatch_pda_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::QUEST_SKIP:           handle_quest_skip(L, rd, sender); return true;
     case XrrMsgType::QUEST_REWARD:         handle_quest_reward(L, rd); return true;
     case XrrMsgType::QUEST_FETCH_UPDATE:   handle_quest_fetch_update(L, rd); return true;
+    case XrrMsgType::STAT_INCREMENT:       handle_stat_increment(L, rd); return true;
+    case XrrMsgType::RANKING_REQUEST:      handle_ranking_request(L, rd, sender); return true;
+    case XrrMsgType::RANKING_RESPONSE:     handle_ranking_response(L, rd); return true;
+    case XrrMsgType::PDA_INFO:             handle_pda_info(L, rd); return true;
+    case XrrMsgType::PDA_ACTION:           handle_pda_action(L, rd, sender); return true;
     default: return false;
     }
 }

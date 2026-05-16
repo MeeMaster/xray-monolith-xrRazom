@@ -223,6 +223,9 @@ function on_game_start()
     -- skip, reward, fetch tracking, story quest delegation.
     xrr_patch_quests.apply()
 
+    -- [HOOK 1d] PDA rankings + NPC PDA messages sync.
+    xrr_patch_pda.apply()
+
     -- [HOOK 2] Per-module on_game_start registrations.
     xrr_patch_quests.on_game_start()
     xrr_net_server.on_game_start()
