@@ -115,6 +115,12 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
         end
         return true
     end)
+
+    -- Replay currently tracked planted mines so peer's local _mines table mirrors
+    -- the host's (vanilla proximity/timer trigger logic then runs on peer too).
+    if xrr_patch_mines and xrr_patch_mines.replay_to_peer then
+        xrr_patch_mines.replay_to_peer(player_netid)
+    end
 end
 
 function OnPlayerDisconnected(player_netid, nickname)

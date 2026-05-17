@@ -218,6 +218,44 @@ static void handle_anomaly_zones_sync(lua_State* L, XrrReader& rd)
     }
 }
 
+// ── Mines sync ───────────────────────────────────────────────────────────────
+
+// Peer → host: forward plant_bomb action. Host's Lua handler alife_creates the
+// _blow entity, registers it in txr_mines._mines, then broadcasts MINE_SYNC.
+static void handle_peer_mine_plant(lua_State* L, XrrReader& rd)
+{
+    XrrStrView section = rd.r_str();
+    u8         mode    = rd.r_u8();
+    u8         delay   = rd.r_u8();
+    float      x       = rd.r_f32();
+    float      y       = rd.r_f32();
+    float      z       = rd.r_f32();
+    u32        lvid    = rd.r_u32();
+    u16        gvid    = rd.r_u16();
+    lua_pushlstring(L, section.ptr, section.len);
+    lua_pushnumber(L, mode);
+    lua_pushnumber(L, delay);
+    lua_pushnumber(L, x);
+    lua_pushnumber(L, y);
+    lua_pushnumber(L, z);
+    lua_pushnumber(L, lvid);
+    lua_pushnumber(L, gvid);
+    xrr_lua_call_safe(L, "OnPeerMinePlant", 8);
+}
+
+// Host → peer: register a planted mine in peer's local txr_mines._mines table
+// so trigger logic (proximity/timer) runs locally on the peer side.
+static void handle_mine_sync(lua_State* L, XrrReader& rd)
+{
+    u32   server_id = rd.r_u32();
+    float exp_time  = rd.r_f32();
+    u8    mode      = rd.r_u8();
+    lua_pushnumber(L, server_id);
+    lua_pushnumber(L, exp_time);
+    lua_pushnumber(L, mode);
+    xrr_lua_call_safe(L, "OnMineSync", 3);
+}
+
 // ── Dispatcher ───────────────────────────────────────────────────────────────
 
 bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
@@ -253,6 +291,8 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::EMISSION_SYNC_WITH: handle_emission_sync_with(L, rd); return true;
     case XrrMsgType::GAME_NEWS:         handle_game_news(rd); return true;
     case XrrMsgType::ANOMALY_ZONES_SYNC: handle_anomaly_zones_sync(L, rd); return true;
+    case XrrMsgType::PEER_MINE_PLANT:    handle_peer_mine_plant(L, rd); return true;
+    case XrrMsgType::MINE_SYNC:          handle_mine_sync(L, rd); return true;
     case XrrMsgType::SESSION_RESET:
     {
         u8 reason = rd.good() ? rd.r_u8() : 0;

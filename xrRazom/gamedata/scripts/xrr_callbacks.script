@@ -209,6 +209,9 @@ function on_game_start()
     -- actually spawn on peer.
     xrr_patch_workshop.apply()
 
+    -- [HOOK 1b-mines] Mines sync — peer→host plant forwarding + MINE_SYNC broadcast.
+    xrr_patch_mines.apply()
+
     -- [HOOK 1a] Client simulation patches (Sprint A — xrr_patch_client promoted).
     -- Runs after xrr_patch_world so its NOPs (door/campfire AI) take precedence on peer.
     if IIsClient() then

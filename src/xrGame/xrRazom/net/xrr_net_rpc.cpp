@@ -139,6 +139,8 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::QUEST_REWARD:                 return "Q_REWARD";
     case XrrMsgType::QUEST_FETCH_UPDATE:           return "Q_FETCH";
     case XrrMsgType::RELATION_SYNC:                return "REL_SYNC";
+    case XrrMsgType::PEER_MINE_PLANT:              return "MINE_PLANT";
+    case XrrMsgType::MINE_SYNC:                    return "MINE_SYNC";
     default:                                       return "UNKNOWN";
     }
 }

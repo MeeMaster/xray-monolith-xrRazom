@@ -1,0 +1,149 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Module: Mines sync — txr_mines.plant_bomb forwarded peer→host so the
+  planted explosive (mine_new_blow / rpg_new_blow / ied_new_blow) is
+  alife_create'd authoritatively on host. Host then broadcasts MINE_SYNC
+  back so every peer's local txr_mines._mines table mirrors the host's,
+  letting vanilla proximity/timer triggers run locally on each side.
+
+  Called once from xrr_callbacks.on_game_start via apply().
+]]
+
+local FUSE_TIME       = 5
+local MIN_FORGET_TIME = 60 * 10
+local MAX_FORGET_TIME = 60 * 30
+
+local EXPLOSIVE_SECTION_LOOKUP = {
+    mine_new    = "mine_new_blow",
+    ied_rpg_new = "rpg_new_blow",
+    ied_new     = "ied_new_blow",
+}
+
+local FX_BY_SECTION = {
+    mine_new    = "mine",
+    ied_rpg_new = "ied_rpg",
+    ied_new     = "ied",
+}
+
+local function tss()
+    return game.get_game_time():diffSec(level.get_start_time())
+end
+
+-- Host-side: alife_create the planted explosive, register it in _mines, and
+-- broadcast MINE_SYNC to every peer. Used by both the host's local plant_bomb
+-- path and the peer-forwarded OnPeerMinePlant callback.
+local function host_create_planted_mine(section, mode, delay, pos, lvid, gvid)
+    local planted_section = EXPLOSIVE_SECTION_LOOKUP[section]
+    if not planted_section then
+        printe("![xrRazom][mines] unknown source section [%s]", tostring(section))
+        return
+    end
+
+    local se = alife_create(planted_section, pos, lvid, gvid)
+    if not se then return end
+
+    local time_factor = level.get_time_factor()
+    local now         = tss()
+    local exp_time    = now + (delay or FUSE_TIME) * time_factor
+
+    -- Witnesses: NPCs that saw the actor plant the mine. Gates faction-relation
+    -- attribution in vanilla's npc_on_before_hit. Host-only — peer doesn't track.
+    local witnesses = {}
+    for i in pairs(db.OnlineStalkers) do
+        local id  = db.OnlineStalkers[i]
+        local npc = level.object_by_id(id)
+        if npc and IsStalker(npc) and npc:alive() and npc:see(db.actor) then
+            witnesses[id] = now + math.random(MIN_FORGET_TIME, MAX_FORGET_TIME) * time_factor
+        end
+    end
+
+    txr_mines._mines[se.id] = {
+        exp_time  = exp_time,
+        mode      = mode,
+        witnesses = witnesses,
+        active    = true,
+    }
+
+    XrrWorld():SendMineSync(se.id, exp_time, mode)
+end
+
+function apply()
+    if not txr_mines then
+        printe("![xrRazom][mines] txr_mines module not loaded — skipping patch")
+        return
+    end
+
+    -- Override plant_bomb so peer forwards to host; host plants locally + broadcasts.
+    function txr_mines.plant_bomb(obj, mode, delay)
+        local section = obj:section()
+        local sfx     = FX_BY_SECTION[section]
+        if sfx then actor_effects.play_item_fx(sfx) end
+
+        local pos  = db.actor:position()
+        local lvid = db.actor:level_vertex_id()
+        local gvid = db.actor:game_vertex_id()
+
+        -- Vanilla consumes the source inventory item before planting. Same on peer:
+        -- matches the PEER_STASH_DEPLOY pattern (xrr_patch_client.script:353).
+        alife_release(obj)
+
+        if IIsHost() then
+            host_create_planted_mine(section, mode, delay, pos, lvid, gvid)
+        else
+            XrrWorld():SendPeerMinePlant(section, mode, delay or FUSE_TIME,
+                                         pos.x, pos.y, pos.z, lvid, gvid)
+        end
+    end
+
+    -- Vanilla mine_killer runs `alife_release_id` on every world mine/ied/ied_rpg
+    -- on first actor_on_update tick after load. Host-only — peer must not race the
+    -- alife sync by issuing parallel releases.
+    local vanilla_mine_killer = txr_mines.mine_killer
+    if vanilla_mine_killer then
+        txr_mines.mine_killer = function()
+            if not IIsHost() then return end
+            return vanilla_mine_killer()
+        end
+    end
+end
+
+-- Host callback (fired by C++ handle_peer_mine_plant).
+function _G.OnPeerMinePlant(section, mode, delay, x, y, z, lvid, gvid)
+    if not IIsHost() then return end
+    if not txr_mines then return end
+    host_create_planted_mine(section, mode, delay, vector():set(x, y, z), lvid, gvid)
+end
+
+-- Peer callback (fired by C++ handle_mine_sync). Keyed by server_id — relies on
+-- alife replication keeping the _blow entity's id aligned between host and peer
+-- (true for passive alife entities with no proxy/mirror remap).
+function _G.OnMineSync(server_id, exp_time, mode)
+    if IIsHost() then return end
+    if not txr_mines then return end
+    txr_mines._mines[server_id] = {
+        exp_time  = exp_time,
+        mode      = mode,
+        witnesses = {},
+        active    = true,
+    }
+end
+
+-- Called from xrr_net_server.OnClientReady to replay the host's current mine
+-- table to a newly-ready peer.
+function replay_to_peer(player_netid)
+    if not IIsHost() then return end
+    if not (txr_mines and txr_mines._mines) then return end
+    local n = 0
+    for mine_id, data in pairs(txr_mines._mines) do
+        if data.active and alife_object(mine_id) then
+            XrrWorld():SendMineSyncTo(player_netid, mine_id, data.exp_time, data.mode)
+            n = n + 1
+        end
+    end
+    if n > 0 then
+        log(string.format("[xrRazom][mines] replay_to_peer netid=%s sent=%d",
+                          tostring(player_netid), n))
+    end
+end

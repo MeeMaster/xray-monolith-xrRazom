@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_net_manager.h"
+#include "../core/xrr_buf.h"
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_player_sync.h"
 #include "../sync/xrr_container_sync.h"
@@ -147,6 +148,9 @@ static void lua_alife_request_despawn(XrrAlifeFacade*, u16 se_id)
 static u16 lua_alife_server_to_local(XrrAlifeFacade*, u16 local_id)
 { return M()->get_server_id_by_local_id(local_id); }
 
+static u16 lua_alife_local_by_server(XrrAlifeFacade*, u16 server_id)
+{ return M()->get_local_id_by_server_id(server_id); }
+
 static void lua_alife_peer_npc_killed(XrrAlifeFacade*, u32 host_id)
 { M()->rpc_peer_npc_killed(host_id); }
 
@@ -225,6 +229,45 @@ static void lua_world_send_peer_stash_deploy(XrrWorldFacade*, pcstr section,
     float x, float y, float z, u32 lvid, u16 gvid, pcstr hint, pcstr spot_type, pcstr item_section)
 { XrrPdaSync::send_peer_stash_deploy(section, x, y, z, lvid, gvid, hint, spot_type, item_section); }
 
+// ── Mines sync (txr_mines.plant_bomb forwarding + per-mine metadata broadcast) ──
+static void lua_world_send_peer_mine_plant(XrrWorldFacade*, pcstr section, u8 mode, u8 delay,
+                                           float x, float y, float z, u32 lvid, u16 gvid)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+    XrrWriter w;
+    w.w_str(section ? section : "");
+    w.w_u8(mode);
+    w.w_u8(delay);
+    w.w_f32(x); w.w_f32(y); w.w_f32(z);
+    w.w_u32(lvid);
+    w.w_u16(gvid);
+    mgr->send_to_host_reliable(XrrMsgType::PEER_MINE_PLANT, w.buf);
+}
+
+static void lua_world_send_mine_sync(XrrWorldFacade*, u32 server_id, float exp_time, u8 mode)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    XrrWriter w;
+    w.w_u32(server_id);
+    w.w_f32(exp_time);
+    w.w_u8(mode);
+    mgr->send_rpc_all(XrrMsgType::MINE_SYNC, w.buf);
+}
+
+static void lua_world_send_mine_sync_to(XrrWorldFacade*, double netid_d,
+                                        u32 server_id, float exp_time, u8 mode)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    XrrWriter w;
+    w.w_u32(server_id);
+    w.w_f32(exp_time);
+    w.w_u8(mode);
+    mgr->send_rpc_to(static_cast<u64>(netid_d), XrrMsgType::MINE_SYNC, w.buf);
+}
+
 static void lua_world_broadcast_container(XrrWorldFacade*, u16 id, u8 kind)
 { xrr_broadcast_container_contents(id, kind); }
 
@@ -290,6 +333,7 @@ void XrrNetManager::script_register(lua_State* L)
         class_<XrrAlifeFacade>("XrrAlifeType")
             .def("RequestEntityDespawn",  &lua_alife_request_despawn)
             .def("GetServerIDByLocalID",  &lua_alife_server_to_local)
+            .def("GetLocalIDByServerID",  &lua_alife_local_by_server)
             .def("SendPeerNpcKilled",     &lua_alife_peer_npc_killed)
             .def("SendGetTask",              &lua_alife_send_get_task)
             .def("SendForcedTaskState",      &lua_alife_send_forced_task_state)
@@ -316,7 +360,10 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendWeatherChanged",       &lua_world_send_weather_changed)
             .def("SendPeerStashDeploy",      &lua_world_send_peer_stash_deploy)
             .def("SendPeerStashCleaned",     &lua_world_send_peer_stash_cleaned)
-            .def("BroadcastContainerContents", &lua_world_broadcast_container),
+            .def("BroadcastContainerContents", &lua_world_broadcast_container)
+            .def("SendPeerMinePlant",        &lua_world_send_peer_mine_plant)
+            .def("SendMineSync",             &lua_world_send_mine_sync)
+            .def("SendMineSyncTo",           &lua_world_send_mine_sync_to),
 
         // ── Global accessors ─────────────────────────────────────────
         def("XrrNet",     &lua_XrrNet),

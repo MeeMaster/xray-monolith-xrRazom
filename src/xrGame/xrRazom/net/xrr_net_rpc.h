@@ -165,6 +165,10 @@ enum class XrrMsgType : u8
 
     // --- Relation sync ---
     RELATION_SYNC        = 0x65, // host → peer: community goodwill + rep/rank after cascade
+
+    // --- Mines sync (planted explosives: mine_new / ied_new / ied_rpg_new) ---
+    PEER_MINE_PLANT      = 0x66, // peer → host: forward txr_mines.plant_bomb action
+    MINE_SYNC            = 0x67, // host → peer(s): register planted mine in _mines table
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.
