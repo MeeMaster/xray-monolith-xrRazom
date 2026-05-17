@@ -7,6 +7,12 @@
 #include "ai_monster_space.h"
 #include "../Include/xrRender/Kinematics.h"
 #include "../xrEngine/bone.h"
+#include <unordered_set>
+
+// IDs whose spine callbacks are already attached. Hot RPC paths consult
+// this before doing the smart_cast + LL_BoneID work. Invalidated by lifecycle
+// hooks (mirror remove, player-dummy release) and visual-swap sites.
+static std::unordered_set<u16> s_installed_ids;
 
 // Roll (Q/E lean) factors mirror the actor's r_*_factor in ActorAnimation.cpp.
 static const float r_spin0_factor    = 0.3f;
@@ -54,6 +60,12 @@ static void _BCL ShoulderCb(CBoneInstance* B) { XrrPlayerBoneCallback(B, r_shoul
 void xrr_install_player_lean(CObject* proxy)
 {
     if (!proxy) return;
+
+    // Hot-path short-circuit: skip the smart_cast + LL_BoneID work when we
+    // know the callbacks are already attached for this entity. Invalidated
+    // by xrr_invalidate_player_lean on visual swap / destruction.
+    if (s_installed_ids.count(proxy->ID())) return;
+
     CCustomMonster* M = smart_cast<CCustomMonster*>(proxy);
     if (!M) return;
 
@@ -69,11 +81,23 @@ void xrr_install_player_lean(CObject* proxy)
     const u16 shoulder = K->LL_BoneID("bip01_spine2");
     if (spine0 == BI_NONE || spine1 == BI_NONE || shoulder == BI_NONE) return;
 
-    // Idempotent — if our callback is already installed on spine0, assume the
-    // whole set is in place. Lets retry-on-PLAYER_STATE be a cheap pointer compare.
-    if (K->LL_GetBoneInstance(spine0).callback() == Spin0Cb) return;
+    // Safety net: even when the static set is bypassed (e.g. a missed
+    // invalidate after an unexpected kinematics rebuild), the callback
+    // pointer compare keeps the call idempotent.
+    if (K->LL_GetBoneInstance(spine0).callback() == Spin0Cb)
+    {
+        s_installed_ids.insert(proxy->ID());
+        return;
+    }
 
     K->LL_GetBoneInstance(spine0  ).set_callback(bctCustom, Spin0Cb,    M);
     K->LL_GetBoneInstance(spine1  ).set_callback(bctCustom, Spin1Cb,    M);
     K->LL_GetBoneInstance(shoulder).set_callback(bctCustom, ShoulderCb, M);
+
+    s_installed_ids.insert(proxy->ID());
+}
+
+void xrr_invalidate_player_lean(u16 id)
+{
+    s_installed_ids.erase(id);
 }

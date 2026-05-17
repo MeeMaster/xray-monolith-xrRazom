@@ -10,3 +10,8 @@
 class CObject;
 
 void xrr_install_player_lean(CObject* proxy);
+
+// Drop the installed-state entry for an entity. Call before paths that
+// rebuild the entity's IKinematics (visual swap) or on destruction so the
+// next install actually runs.
+void xrr_invalidate_player_lean(u16 id);

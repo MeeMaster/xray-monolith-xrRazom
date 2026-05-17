@@ -131,7 +131,7 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
 
     apply_net_update(proxy, mask, pos, body_yaw, torso_yaw, torso_pitch, torso_roll, health, local_ts);
 
-    xrr_install_player_lean(Level().Objects.net_Find(proxy->ID()));
+    xrr_install_player_lean(proxy);
 
     if (mask & (AI_FLAGS | PLAYER_SHOTS))
     {

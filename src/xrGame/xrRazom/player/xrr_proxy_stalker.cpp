@@ -295,6 +295,10 @@ void CProxyStalker::apply_equipped(pcstr visual, pcstr weapon, u8 slot,
             cancel_peer_anim();
             if (CScriptGameObject* sgo = lua_game_object())
             {
+                // set_visual_name rebuilds IKinematics, so previously-installed
+                // spine callbacks are gone. Drop our installed-state record so
+                // the immediate re-install actually runs.
+                xrr_invalidate_player_lean(ID());
                 sgo->set_visual_name(visual, false);
                 xrr_install_player_lean(this);
             }

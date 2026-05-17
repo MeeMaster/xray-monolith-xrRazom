@@ -3,6 +3,7 @@
 #include "xrr_mirror_registry.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../player/xrr_player_lean.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -63,6 +64,8 @@ void MirrorRegistry::remove(u32 host_id)
             }
         }
 
+        xrr_invalidate_player_lean(client_id);
+
         m_client_ids.erase(client_id);
         m_client_to_host.erase(client_id);
         m_host_to_client.erase(it);
@@ -115,6 +118,9 @@ void MirrorRegistry::clear()
     // online (active CObjects). Releasing them mid-frame crashes the engine.
     // Callers collect client_ids() via XrrStaleEntityCleanup BEFORE
     // calling clear(); deferred release runs in set_game_loaded(true).
+
+    for (u16 cid : m_client_ids)
+        xrr_invalidate_player_lean(cid);
 
     m_client_ids.clear();
     m_host_to_client.clear();
