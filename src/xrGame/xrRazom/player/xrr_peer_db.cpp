@@ -211,7 +211,7 @@ void XrrPeerDb::clear()
 // ── Persistence (Phase 2) ────────────────────────────────────────────────────
 
 static const u32 XRR_PEERS_MAGIC   = 0x52525058;
-static const u32 XRR_PEERS_VERSION = 2;
+static const u32 XRR_PEERS_VERSION = 3;
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
 bool XrrPeerDb::has_any_character() const
@@ -297,6 +297,24 @@ void XrrPeerDb::save(pcstr save_name) const
             w->w_u8(item.upgrades.size() < 255 ? static_cast<u8>(item.upgrades.size()) : u8(255));
             for (const auto& upg : item.upgrades)
                 w->w_stringZ(upg.c_str());
+        }
+
+        // v3: reputation, rank, relation snapshot
+        w->w_s32(pd.reputation);
+        w->w_s32(pd.rank);
+        u16 comm_count = static_cast<u16>(pd.relation_community.size());
+        w->w_u16(comm_count);
+        for (const auto& cg : pd.relation_community)
+        {
+            w->w_u8(cg.community_index);
+            w->w_s32(cg.goodwill);
+        }
+        u16 pers_count = static_cast<u16>(pd.relation_personal.size());
+        w->w_u16(pers_count);
+        for (const auto& pe : pd.relation_personal)
+        {
+            w->w_u16(pe.npc_id);
+            w->w_s32(pe.goodwill);
         }
     }
 
@@ -407,6 +425,28 @@ void XrrPeerDb::load(pcstr save_name)
                 item.upgrades.push_back(std::move(upg));
             }
             pd.inventory.push_back(std::move(item));
+        }
+
+        // v3: reputation, rank, relation snapshot
+        pd.reputation = r->r_s32();
+        pd.rank       = r->r_s32();
+        u16 comm_count = r->r_u16();
+        pd.relation_community.reserve(comm_count);
+        for (u16 ci = 0; ci < comm_count; ++ci)
+        {
+            PeerCommunityGoodwill cg;
+            cg.community_index = r->r_u8();
+            cg.goodwill        = r->r_s32();
+            pd.relation_community.push_back(cg);
+        }
+        u16 pers_count = r->r_u16();
+        pd.relation_personal.reserve(pers_count);
+        for (u16 pi = 0; pi < pers_count; ++pi)
+        {
+            PeerRelationEntry pe;
+            pe.npc_id   = r->r_u16();
+            pe.goodwill = r->r_s32();
+            pd.relation_personal.push_back(pe);
         }
 
         xr_string key = to_lower(pd.nickname);

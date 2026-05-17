@@ -98,8 +98,9 @@ void RELATION_REGISTRY::Action(CEntityAlive* from, CEntityAlive* to, ERelationAc
 	CInventoryOwner* inv_owner_from = smart_cast<CInventoryOwner*>(from);
 	CAI_Stalker* stalker_from = smart_cast<CAI_Stalker*>(from);
 	CAI_Stalker* stalker = smart_cast<CAI_Stalker*>(to);
+	const bool from_is_proxy = stalker_from && stalker_from->is_proxy_player();
 
-	//вычисление изменения репутации и рейтинга пока ведется 
+	//вычисление изменения репутации и рейтинга пока ведется
 	//только для актера
 	if (!inv_owner_from || from->cast_base_monster()) return;
 
@@ -114,17 +115,17 @@ void RELATION_REGISTRY::Action(CEntityAlive* from, CEntityAlive* to, ERelationAc
 	{
 	case ATTACK:
 		{
-			if (actor)
+			if (actor || from_is_proxy)
 			{
 				//учитывать ATTACK и FIGHT_HELP, только если прошло время
-				//min_attack_delta_time 
+				//min_attack_delta_time
 				FIGHT_DATA* fight_data_from = FindFight(from->ID(), true);
 				if (Device.dwTimeGlobal - fight_data_from->attack_time < min_attack_delta_time)
 					break;
 
 				fight_data_from->attack_time = Device.dwTimeGlobal;
 
-				//если мы атаковали персонажа или монстра, который 
+				//если мы атаковали персонажа или монстра, который
 				//кого-то атаковал, то мы помогли тому, кто защищался
 				FIGHT_DATA* fight_data = FindFight(to->ID(), true);
 				if (fight_data)
@@ -135,7 +136,7 @@ void RELATION_REGISTRY::Action(CEntityAlive* from, CEntityAlive* to, ERelationAc
 					{
 						CAI_Stalker* attacking_stalker = smart_cast<CAI_Stalker*>(
 							Level().Objects.net_Find(fight_data->attacker));
-						Action(actor, defending_stalker, attacking_stalker ? FIGHT_HELP_HUMAN : FIGHT_HELP_MONSTER);
+						Action(from, defending_stalker, attacking_stalker ? FIGHT_HELP_HUMAN : FIGHT_HELP_MONSTER);
 					}
 				}
 			}
@@ -144,7 +145,7 @@ void RELATION_REGISTRY::Action(CEntityAlive* from, CEntityAlive* to, ERelationAc
 			{
 				bool bDangerScheme = false;
 				const CEntityAlive* stalker_enemy = stalker->memory().enemy().selected();
-				if (actor && stalker_enemy)
+				if ((actor || from_is_proxy) && stalker_enemy)
 				{
 					const CInventoryOwner* const_inv_owner_from = inv_owner_from;
 					if (stalker_enemy->human_being())
@@ -187,7 +188,8 @@ void RELATION_REGISTRY::Action(CEntityAlive* from, CEntityAlive* to, ERelationAc
 				//сталкер при нападении на членов своей же группировки отношения не меняют
 				//(считается, что такое нападение всегда случайно)
 				// change relation only for pairs actor->stalker, do not use pairs stalker->stalker
-				bool stalker_attack_team_mate = stalker && stalker_from;
+				// xrRazom: proxy players are treated as players, not NPCs
+				bool stalker_attack_team_mate = stalker && stalker_from && !from_is_proxy;
 				if (delta_goodwill && !stalker_attack_team_mate)
 				{
 					//изменить отношение ко всем членам атакованой группы (если такая есть)

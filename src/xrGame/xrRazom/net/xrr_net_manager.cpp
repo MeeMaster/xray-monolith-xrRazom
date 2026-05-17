@@ -276,6 +276,7 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
             }
         }
 
+        release_peer_proxy(netid);
         m_peer_db.mark_disconnected(nick.c_str());
         m_players.remove_peer(netid);
         if (L)

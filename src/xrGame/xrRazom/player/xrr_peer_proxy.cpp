@@ -18,6 +18,10 @@
 #include "InventoryOwner.h"
 #include "CustomMonster.h"
 #include "ai/monsters/basemonster/base_monster.h"
+#include "relation_registry.h"
+#include "alife_registry_wrappers.h"
+#include "relation_registry_defs.h"
+#include "../sync/xrr_relation_sync.h"
 #include "ai/monsters/control_animation_base.h"
 #include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "ai/crow/ai_crow.h"
@@ -362,6 +366,91 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
     Msg("[xrRazom][Server] EmitJoinSync: inventory for %u stalkers → peer %llu", inv_count, peer_netid);
 }
 
+// ── Relation snapshot helpers ────────────────────────────────────────────────
+
+static void snapshot_proxy_relations(u16 proxy_id, PeerPlayerData& pd)
+{
+    pd.relation_community.clear();
+    pd.relation_personal.clear();
+
+    // 1. Community goodwill toward the proxy (stored in proxy's own RELATION_DATA).
+    const RELATION_DATA* proxy_rel =
+        RELATION_REGISTRY::relation_registry().registry().objects_ptr(proxy_id);
+    if (proxy_rel)
+    {
+        for (auto it = proxy_rel->communities.begin(); it != proxy_rel->communities.end(); ++it)
+        {
+            if (it->second.Goodwill() != 0)
+            {
+                PeerCommunityGoodwill cg;
+                cg.community_index = static_cast<u8>(it->first);
+                cg.goodwill        = it->second.Goodwill();
+                pd.relation_community.push_back(cg);
+            }
+        }
+    }
+
+    // 2. Personal goodwill FROM NPCs toward the proxy.
+    const u32 n = Level().Objects.o_count();
+    for (u32 i = 0; i < n; ++i)
+    {
+        CObject* o = Level().Objects.o_get_by_iterator(i);
+        if (!o) continue;
+        CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
+        if (!st || st->ID() == proxy_id || st->is_proxy_player()) continue;
+
+        const RELATION_DATA* rel =
+            RELATION_REGISTRY::relation_registry().registry().objects_ptr(st->ID());
+        if (!rel) continue;
+        auto pit = rel->personal.find(proxy_id);
+        if (pit != rel->personal.end() && pit->second.Goodwill() != 0)
+        {
+            PeerRelationEntry entry;
+            entry.npc_id   = st->ID();
+            entry.goodwill = pit->second.Goodwill();
+            pd.relation_personal.push_back(entry);
+            if (pd.relation_personal.size() >= 128) break;
+        }
+    }
+
+    // 3. Current reputation and rank
+    CObject* proxy_obj = Level().Objects.net_Find(proxy_id);
+    CInventoryOwner* iown = smart_cast<CInventoryOwner*>(proxy_obj);
+    if (iown)
+    {
+        pd.reputation = iown->Reputation();
+        pd.rank       = iown->Rank();
+    }
+
+    Msg("[xrRazom] snapshot_proxy_relations id=%u: community=%u personal=%u",
+        proxy_id, pd.relation_community.size(), pd.relation_personal.size());
+}
+
+static void restore_proxy_relations(u16 new_proxy_id, const PeerPlayerData& pd)
+{
+    // 1. Restore community goodwill toward the new proxy ID.
+    for (const auto& cg : pd.relation_community)
+    {
+        RELATION_REGISTRY().SetCommunityGoodwill(
+            static_cast<CHARACTER_COMMUNITY_INDEX>(cg.community_index),
+            new_proxy_id, cg.goodwill);
+    }
+
+    // 2. Restore personal goodwill from NPCs that are still online.
+    u32 restored = 0;
+    for (const auto& pe : pd.relation_personal)
+    {
+        CObject* npc = Level().Objects.net_Find(pe.npc_id);
+        if (npc)
+        {
+            RELATION_REGISTRY().SetGoodwill(pe.npc_id, new_proxy_id, pe.goodwill);
+            ++restored;
+        }
+    }
+    Msg("[xrRazom] restore_proxy_relations id=%u: community=%u personal=%u/%u",
+        new_proxy_id, pd.relation_community.size(), restored, pd.relation_personal.size());
+}
+
 // ── Peer proxy lifecycle (host side) ──────────────────────────────────────────
 // Spawn: creates the server entity, sets nickname/visual on the CSE before it
 // goes online, registers it as a player dummy, queues the initial weapon, and
@@ -409,6 +498,19 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
             sev->set_visual(visual, false);
     }
 
+    // Set rep/rank on the SE entity BEFORE switch_online so that
+    // CharacterInfo().Init(pTrader) during net_Spawn picks up the correct
+    // values. SetReputation/SetRank need the CObject which doesn't exist yet.
+    PeerPlayerData* pd = m_peer_db.find(nickname);
+    if (pd)
+    {
+        if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
+        {
+            if (pd->reputation != 0) trader->m_reputation = pd->reputation;
+            if (pd->rank != 0)       trader->m_rank       = pd->rank;
+        }
+    }
+
     register_player_dummy(peer_netid, proxy_id, proxy_id);
 
     if (weapon_section && weapon_section[0] && active_slot > 0)
@@ -421,6 +523,13 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     // same frame, so the CProxyStalker CObject exists before the next RPC dispatch.
     if (auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
         alife->switch_online(dyn);
+
+    // Restore persisted community/personal relations for the new proxy ID.
+    if (pd)
+        restore_proxy_relations(proxy_id, *pd);
+
+    // Sync current community goodwill + rep/rank to the peer so its UI is correct.
+    xrr_send_relation_sync(proxy_id);
 
     // Push host's current actor state immediately — peer renders the host avatar
     // at the correct pose without waiting for the ~2s heartbeat.
@@ -441,6 +550,15 @@ void XrrNetManager::release_peer_proxy(u64 peer_netid)
         release_player_dummy(peer_netid);  // idempotent — clears any partial state
         return;
     }
+
+    // Snapshot proxy relations before destroying the entity.
+    xr_string nick = get_player_manager()->peer_nickname(peer_netid);
+    PeerPlayerData* pd = m_peer_db.find(nick.c_str());
+    if (pd && g_pGameLevel)
+        snapshot_proxy_relations(static_cast<u16>(host_id), *pd);
+    else
+        Msg("![xrRazom] release_peer_proxy: cannot snapshot relations — nick='%s' pd=%p level=%p",
+            nick.c_str(), pd, g_pGameLevel);
 
     // Release the alife server entity. For online entities, alife->release(...)
     // is a no-op for our needs — the script-side alife:release() actually sends

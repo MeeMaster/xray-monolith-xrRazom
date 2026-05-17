@@ -273,6 +273,7 @@ public:
 	void DropItemSendMessage(CObject* O);
 	bool bfCheckForNodeVisibility(u32 dwNodeID, bool bIfRyPick = false);
 	virtual ALife::ERelationType tfGetRelationType(const CEntityAlive* tpEntityAlive) const;
+	virtual bool is_proxy_player() const { return false; }
 	virtual const SRotation Orientation() const;
 	virtual const MonsterSpace::SBoneRotation& head_orientation() const;
 

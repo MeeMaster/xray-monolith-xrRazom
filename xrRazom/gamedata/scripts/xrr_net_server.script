@@ -118,7 +118,7 @@ function OnPlayerDisconnected(player_netid, nickname)
     local was_ready = player_ready[player_netid]
     player_nicknames[player_netid] = nil
     player_ready[player_netid] = nil
-    XrrPlayers():ReleasePeerProxy(player_netid)
+    -- Proxy release is done in C++ before this callback fires (relation snapshot needs peer_nickname).
     -- Only show tip if peer made it in-game; pre-game disconnects are silent.
     if was_ready and db.actor then
         local name = (nickname and nickname ~= "") and nickname or ("peer " .. tostring(player_netid))

@@ -6,6 +6,7 @@
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_telekinesis_sync.h"
+#include "../sync/xrr_relation_sync.h"
 #include "xrr_net_manager.h"
 #include "UIGameCustom.h"
 #include "string_table.h"
@@ -137,6 +138,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::QUEST_SKIP:                   return "Q_SKIP";
     case XrrMsgType::QUEST_REWARD:                 return "Q_REWARD";
     case XrrMsgType::QUEST_FETCH_UPDATE:           return "Q_FETCH";
+    case XrrMsgType::RELATION_SYNC:                return "REL_SYNC";
     default:                                       return "UNKNOWN";
     }
 }
@@ -403,6 +405,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_QUICKSAVE_REQUEST:      handle_peer_quicksave_request(L); break;
     case XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST: handle_peer_load_last_save_request(L); break;
     case XrrMsgType::HOST_GAME_SAVED:             handle_host_game_saved(rd); break;
+    case XrrMsgType::RELATION_SYNC:               xrr_handle_relation_sync(rd); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

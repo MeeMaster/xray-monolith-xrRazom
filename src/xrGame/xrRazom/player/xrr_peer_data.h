@@ -25,6 +25,18 @@ struct PeerInventoryItem
     xr_vector<xr_string> upgrades; // installed upgrade section names
 };
 
+struct PeerRelationEntry
+{
+    u16 npc_id;
+    s32 goodwill;
+};
+
+struct PeerCommunityGoodwill
+{
+    u8  community_index;
+    s32 goodwill;
+};
+
 struct PeerPlayerData
 {
     // Identity (immutable after first join; primary key is lowercase nickname)
@@ -60,6 +72,14 @@ struct PeerPlayerData
 
     // Consumable quickslots (section names, max 4)
     xr_string  quick_slots[4];
+
+    // Reputation / rank (from peer's actual state)
+    s32        reputation{ 0 };
+    s32        rank{ 0 };
+
+    // Relation snapshot (persists across reconnect / level transition)
+    xr_vector<PeerRelationEntry>     relation_personal;   // NPCs' personal goodwill toward proxy
+    xr_vector<PeerCommunityGoodwill> relation_community;  // community goodwill toward proxy
 
     // Lifecycle
     bool       connected{ false };

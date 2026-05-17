@@ -15,6 +15,7 @@ class CProxyStalker : public CAI_Stalker
 public:
     BOOL net_Spawn(CSE_Abstract* DC) override;
     void Hit(SHit* pHDS) override;
+    bool is_proxy_player() const override { return true; }
 
     void shedule_Update(u32 DT) override;
     void OnItemTake(CInventoryItem* item) override;

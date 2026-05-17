@@ -428,6 +428,8 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     u32        gvid    = rd.r_u32();
     XrrStrView weapon  = rd.r_str();
     u8         slot    = rd.r_u8();
+    s32        reputation = rd.good() ? rd.r_s32() : 0;
+    s32        rank       = rd.good() ? rd.r_s32() : 0;
 
     auto* mgr = XrrNetManager::get();
     if (!mgr) return;
@@ -472,6 +474,8 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
         pd->visual         = xr_string(visual.ptr, visual.len);
         pd->weapon_section = xr_string(weapon.ptr, weapon.len);
         pd->active_slot    = slot;
+        if (reputation != 0) pd->reputation = reputation;
+        if (rank != 0)       pd->rank       = rank;
         if (g_pGameLevel)
             pd->last_level = Level().name().c_str();
     }

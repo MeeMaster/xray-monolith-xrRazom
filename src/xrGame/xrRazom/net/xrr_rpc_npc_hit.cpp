@@ -4,10 +4,13 @@
 #include "xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"   // xrr_friendly_fire — PvP gate on PEER_ACTOR_HIT receive
+#include "../sync/xrr_relation_sync.h"
 #include "Level.h"
 #include "entity_alive.h"
 #include "Hit.h"
 #include "relation_registry.h"
+#include "InventoryOwner.h"
+#include "character_community.h"
 #include "Actor.h"
 #include "ActorEffector.h"
 #include "CameraEffector.h"
@@ -70,10 +73,29 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
              /*armor_piercing=*/0.f, /*aim_bullet=*/false);
 
     target->Hit(&hit);
+    // Goodwill cascade fires inside CEntityAlive::Hit → RELATION_REGISTRY::Action(proxy, target, ATTACK).
+    // The cascade guard in relation_registry_actions.cpp now recognises proxy players.
+    // If the hit killed the target, Die() fires the KILL cascade synchronously inside
+    // Hit(), so by this point rep/rank are already updated.
 
-    // Force immediate combat: bypass Anomaly's IsActor(who) check in npc_on_hit_callback.
-    // -10000 personal goodwill overrides any positive community_to_community base.
-    RELATION_REGISTRY().ForceSetGoodwill(target->ID(), static_cast<u16>(attacker_host_id), -10000);
+    // On kill: the KILL cascade changes personal goodwill + rep/rank but never writes
+    // community_goodwill (vanilla sympathy=0). Explicitly apply community goodwill for
+    // the victim's faction so the peer's UI reflects the hostility change.
+    if (!target->g_Alive())
+    {
+        CInventoryOwner* target_io = smart_cast<CInventoryOwner*>(target);
+        if (target_io)
+        {
+            CHARACTER_COMMUNITY_INDEX target_comm = target_io->Community();
+            // community_member_kill_goodwill = -2000 (game_relations.ltx).
+            // ChangeCommunityGoodwill respects community_goodwill_limits (-3000..3000).
+            RELATION_REGISTRY().ChangeCommunityGoodwill(
+                target_comm, static_cast<u16>(attacker_host_id), -2000);
+        }
+    }
+
+    // Sync resulting relation state to the owning peer.
+    xrr_send_relation_sync(static_cast<u16>(attacker_host_id));
 }
 
 // ── NPC_HIT_PEER peer-side handler ───────────────────────────────────────────

@@ -162,6 +162,9 @@ enum class XrrMsgType : u8
     RANKING_RESPONSE     = 0x62, // host → peer: top-N ranking entries (opaque Lua blob)
     PDA_INFO             = 0x63, // host → all: NPC PDA generated info blob
     PDA_ACTION           = 0x64, // peer → host: stash/route/rf reveal request
+
+    // --- Relation sync ---
+    RELATION_SYNC        = 0x65, // host → peer: community goodwill + rep/rank after cascade
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

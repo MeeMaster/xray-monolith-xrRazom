@@ -103,6 +103,8 @@ void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
             weapon_section = active_item->object().cNameSect().c_str();
     }
 
+    CInventoryOwner* inv_owner = smart_cast<CInventoryOwner*>(actor);
+
     XrrWriter w;
     w.w_u64(get_my_snetid());
     w.w_str(visual  ? visual  : "");
@@ -112,6 +114,8 @@ void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
     w.w_u32(gvid);
     w.w_str(weapon_section.c_str());
     w.w_u8(active_slot);
+    w.w_s32(inv_owner ? inv_owner->Reputation() : 0);
+    w.w_s32(inv_owner ? inv_owner->Rank()       : 0);
     m_rpc.send_reliable(m_client.connection(), XrrMsgType::CLIENT_READY, w.buf);
     Msg("[xrRazom] ClientReady sent: visual=%s faction=%s pos=(%.1f,%.1f,%.1f) lvid=%u gvid=%u weapon=%s slot=%u",
         visual, faction, x, y, z, lvid, gvid, weapon_section.c_str(), active_slot);
