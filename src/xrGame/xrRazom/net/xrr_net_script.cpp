@@ -105,8 +105,8 @@ static void lua_players_send_load_level(XrrPlayersFacade*, double netid, pcstr l
 }
 
 static void lua_players_send_show_start(XrrPlayersFacade*, double netid, pcstr level,
-    u32 lvid, u32 gvid, float x, float y, float z)
-{ M()->send_show_start(static_cast<u64>(netid), level, lvid, gvid, x, y, z); }
+    u32 lvid, u32 gvid, float x, float y, float z, u8 game_mode_flags)
+{ M()->send_show_start(static_cast<u64>(netid), level, lvid, gvid, x, y, z, game_mode_flags); }
 
 static void lua_players_send_peer_anim(XrrPlayersFacade*, pcstr motion, float duration, pcstr sound)
 { M()->rpc_peer_anim(motion, duration, sound); }

@@ -160,8 +160,9 @@ public:
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z, pcstr faction,
                          const PeerPlayerData* pd = nullptr);
+    // game_mode_flags: bit 0 = story_mode, bit 1 = warfare
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
-                         float x, float y, float z);
+                         float x, float y, float z, u8 game_mode_flags);
     void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z, u32 lvid, u32 gvid);
     void send_request_inventory_all();
 

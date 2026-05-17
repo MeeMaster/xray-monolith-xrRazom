@@ -1090,17 +1090,36 @@ end
 -- POST-JOIN DRX RECONSTRUCTION — called from OnJoinPreComplete
 -- ═══════════════════════════════════════════════════════════════
 
--- DRX info portions are synced via join bulk (JoinInfoPortions).
--- No reconstruction needed — the peer receives exactly the info portions
--- the host has, keeping both players at the same DRX dialog stage.
+-- Peer's new_game runs ui_mm_faction_select which — without a config
+-- story_mode flag — takes the freeplay branch, giving story_mode_disabled
+-- plus all psi-off / faction-spawn info portions. JoinInfoPortions ADDS
+-- host portions but never removes the peer's stale freeplay ones.
+-- When the host runs story mode we must strip the entire freeplay set so
+-- the peer's info-portion state matches the host's.
+local freeplay_info_portions = {
+    "story_mode_disabled",
+    "yan_labx16_switcher_1_off",
+    "yan_labx16_switcher_2_off",
+    "yan_labx16_switcher_3_off",
+    "yan_labx16_switcher_primary_off",
+    "bar_deactivate_radar_done",
+    "warlab_deactivate_generators_done",
+    "mortal_sin",
+    "isg_entered_the_zone",
+}
+
 function xrr_reconstruct_drx_state()
     if not IIsClient() then return end
     if not has_alife_info("story_mode_disabled") then return end
     local honcho = utils_data.load_var(db.actor, "drx_sl_current_honcho", "")
     local pf = GameManager and GameManager:PendingJoinFaction() or ""
     if honcho ~= "" or pf ~= "" then
-        disable_info("story_mode_disabled")
-        printf("[xrRazom][quest] xrr_reconstruct_drx_state: removed story_mode_disabled (honcho=%s pf=%s)",
+        for _, info in ipairs(freeplay_info_portions) do
+            if has_alife_info(info) then
+                disable_info(info)
+            end
+        end
+        printf("[xrRazom][quest] xrr_reconstruct_drx_state: stripped freeplay info portions (honcho=%s pf=%s)",
             honcho, pf)
     end
 end

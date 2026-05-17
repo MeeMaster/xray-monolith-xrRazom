@@ -51,9 +51,13 @@ function OnPlayerConnected(player_netid, nickname)
                 pos.x, pos.y, pos.z, faction)
         else
             -- New peer: no character — show faction/loadout selection screen.
+            -- game_mode_flags: bit 0 = story_mode, bit 1 = warfare
+            local flags = 0
+            if not has_alife_info("story_mode_disabled") then flags = flags + 1 end
+            if alife_storage_manager.get_state().enable_warfare_mode then flags = flags + 2 end
             XrrPlayers():SendShowStart(player_netid, level.name(),
                 db.actor:level_vertex_id(), db.actor:game_vertex_id(),
-                pos.x, pos.y, pos.z)
+                pos.x, pos.y, pos.z, flags)
         end
     end
 end

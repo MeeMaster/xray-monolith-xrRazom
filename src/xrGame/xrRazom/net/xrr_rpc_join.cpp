@@ -264,6 +264,45 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     }
 }
 
+// Writes a boolean config value to axr_main.config:character_creation:<key>.
+// Assumes axr_main.config is at stack index cfg_idx.
+static void write_config_bool(lua_State* L, int cfg_idx, const char* key, bool value)
+{
+    lua_getfield(L, cfg_idx, "w_value");
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
+    lua_pushvalue(L, cfg_idx);                      // self (config)
+    lua_pushliteral(L, "character_creation");
+    lua_pushstring(L, key);
+    lua_pushboolean(L, value ? 1 : 0);
+    xrr_lua_pcall(L, 4, 0, key);
+}
+
+// Writes host game-mode flags to axr_main.config so that
+// ui_mm_faction_select takes the correct branches (story vs freeplay,
+// warfare on/off) when the engine boots the peer's new_game.
+// Bit 0 = story_mode, bit 1 = warfare.
+static void write_game_mode_config(lua_State* L, u8 flags)
+{
+    lua_getglobal(L, "axr_main");
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
+    lua_getfield(L, -1, "config");
+    if (lua_isnil(L, -1))    { lua_pop(L, 2); return; }
+
+    const int cfg_idx = lua_gettop(L);
+    write_config_bool(L, cfg_idx, "new_game_story_mode", (flags & 0x01) != 0);
+    write_config_bool(L, cfg_idx, "new_game_warfare",    (flags & 0x02) != 0);
+
+    lua_getfield(L, cfg_idx, "save");
+    if (lua_isfunction(L, -1))
+    {
+        lua_pushvalue(L, cfg_idx);  // self
+        xrr_lua_pcall(L, 1, 0, "config:save()");
+    }
+    else lua_pop(L, 1);
+    lua_pop(L, 2);  // config, axr_main
+    Msg("[xrRazom] SHOW_START | wrote game_mode_flags=0x%02X to axr_main.config", flags);
+}
+
 static void handle_show_start(lua_State* L, XrrReader& rd)
 {
     XrrStrView level_name = rd.r_str();
@@ -272,14 +311,16 @@ static void handle_show_start(lua_State* L, XrrReader& rd)
     float      x          = rd.r_f32();
     float      y          = rd.r_f32();
     float      z          = rd.r_f32();
+    u8         game_flags = rd.good() ? rd.r_u8() : u8(0);
 
-    Msg("[xrRazom] SHOW_START | target=%.*s lvid=%u gvid=%u",
-        (int)level_name.len, level_name.ptr, lvid, gvid);
+    Msg("[xrRazom] SHOW_START | target=%.*s lvid=%u gvid=%u game_mode_flags=0x%02X",
+        (int)level_name.len, level_name.ptr, lvid, gvid, game_flags);
 
     xr_string level_str(level_name.ptr, level_name.len);
     if (auto* mgr = XrrNetManager::get())
         mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
 
+    write_game_mode_config(L, game_flags);
     try_show_faction_ui(L);
 }
 
