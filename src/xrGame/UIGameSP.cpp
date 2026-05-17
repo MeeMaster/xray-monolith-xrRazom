@@ -249,6 +249,9 @@ void CUIGameSP::StartCarBody(CInventoryOwner* pActorInv, CInventoryOwner* pOther
 	if (auto* mgr = XrrNetManager::get(); mgr && mgr->is_session_active() && !mgr->is_host())
 	{
 		CGameObject* GO_other = smart_cast<CGameObject*>(pOtherOwner);
+		Msg("[xrRazom] StartCarBody(corpse): other_id=%u alive=%d",
+			GO_other ? GO_other->ID() : u16(-1),
+			GO_other ? (smart_cast<CEntityAlive*>(GO_other) && smart_cast<CEntityAlive*>(GO_other)->g_Alive() ? 1 : 0) : -1);
 		if (GO_other)
 			xrr_request_container_contents(GO_other->ID(), 1);
 	}

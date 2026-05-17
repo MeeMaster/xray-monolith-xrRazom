@@ -557,6 +557,8 @@ end
 function xrr_on_host_npc_death(victim, killer)
     if not IIsHosted() then return end
     if not victim then return end
+    log("[xrRazom] xrr_on_host_npc_death: victim_id=" .. tostring(victim:id())
+        .. " killer=" .. tostring(killer and killer:id()))
     if death_manager and death_manager.create_release_item then
         death_manager.create_release_item(victim)
     end
@@ -608,13 +610,14 @@ function xrr_on_host_npc_death(victim, killer)
         end
     end
 
-    -- Proactive push: broadcast corpse inventory to all peers after
-    -- ItemProcessor finishes applying conditions/uses/ammo. The processor
-    -- runs per-frame via actor_on_update, so 0.2s gives it several cycles.
+    -- Proactive push: broadcast corpse inventory to all peers after alife
+    -- items materialize. 1.0s covers the alife spawn tick + ItemProcessor
+    -- condition pass. If the push arrives incomplete, the peer will
+    -- re-request on corpse open (unsolicited pushes don't set the synced flag).
     local mgr = XrrNet()
     if mgr then
         local npc_id = victim:id()
-        CreateTimeEvent(0, "xrr_corpse_push_" .. tostring(npc_id), 0.2, function()
+        CreateTimeEvent(0, "xrr_corpse_push_" .. tostring(npc_id), 1.0, function()
             local w = XrrWorld()
             if w then w:BroadcastContainerContents(npc_id, 1) end
             return true

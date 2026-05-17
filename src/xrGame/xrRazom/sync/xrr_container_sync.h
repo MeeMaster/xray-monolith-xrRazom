@@ -59,8 +59,10 @@ void xrr_request_container_contents(u16 id, u8 kind = 0);
 // Host → peer: serialize container and send to one peer.
 // is_treasure: set when box content was freshly spawned by try_spawn_treasure
 // (peer uses this to fire the "Stash found" notification on first take).
+// solicited: set when this is a response to a CONTAINER_REQUEST (peer marks
+// the container as synced and won't re-request on open).
 void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind = 0,
-                                 bool is_treasure = false);
+                                 bool is_treasure = false, bool solicited = false);
 
 // Host → all peers: broadcast container contents.
 void xrr_broadcast_container_contents(u16 id, u8 kind = 0);
@@ -69,8 +71,14 @@ void xrr_broadcast_container_contents(u16 id, u8 kind = 0);
 // After try_spawn_treasure, items need one alife update tick to appear in
 // box->m_items. Schedule a delayed send so the peer gets the real contents.
 void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id,
-                                    bool is_treasure = false);
+                                    bool is_treasure = false, bool solicited = false,
+                                    u8 kind = 0);
 void xrr_tick_deferred_box_send();
+
+// ── Deferred corpse broadcast (host-side) ───────────────────────────────────
+// Schedule a broadcast of corpse contents to all peers after items materialize.
+void xrr_schedule_corpse_broadcast(u16 npc_id);
+void xrr_tick_deferred_corpse_broadcast();
 
 // ── Synced-container tracking (peer-side) ───────────────────────────────────
 

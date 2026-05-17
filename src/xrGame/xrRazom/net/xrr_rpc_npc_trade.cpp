@@ -25,7 +25,9 @@ static void handle_container_request(lua_State* L, XrrReader& rd, HSteamNetConne
     {
         lua_pushnumber(L, id);
         xrr_lua_call_safe(L, "xrr_ensure_corpse_loot", 1);
-        xrr_send_container_contents(sender, id, kind);
+        // Defer: create_release_item spawns items via alife():create()
+        // which needs a server update tick to materialize in inventory.
+        xrr_schedule_deferred_box_send(sender, id, false, true, /*kind=*/1);
         return;
     }
 
@@ -52,9 +54,9 @@ static void handle_container_request(lua_State* L, XrrReader& rd, HSteamNetConne
         lua_pop(L, 1);
 
     if (freshly_spawned)
-        xrr_schedule_deferred_box_send(sender, id, true);
+        xrr_schedule_deferred_box_send(sender, id, true, true);
     else
-        xrr_send_container_contents(sender, id, 0);
+        xrr_send_container_contents(sender, id, 0, false, true);
 }
 
 // Peer receives full container contents from host.
@@ -67,14 +69,19 @@ static void handle_container_contents(lua_State* L, XrrReader& rd)
     const u8  raw_kind   = rd.r_u8();
     const u8  kind       = raw_kind & 0x01;
     const bool is_treasure = (raw_kind & 0x02) != 0;
+    const bool solicited   = (raw_kind & 0x04) != 0;
     const u16 item_count = rd.r_u16();
+
+    Msg("[xrRazom] handle_container_contents: id=%u kind=%u items=%u solicited=%d",
+        id, kind, item_count, solicited ? 1 : 0);
 
     if (kind == 1)
         xrr_reconcile_corpse(id, item_count, rd, 0);
     else
         xrr_reconcile_box(id, item_count, rd);
 
-    xrr_mark_container_synced(id);
+    if (solicited)
+        xrr_mark_container_synced(id);
 
     if (is_treasure && item_count > 0)
     {

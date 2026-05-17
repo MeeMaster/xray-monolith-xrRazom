@@ -4,6 +4,7 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "xrr_pda_sync.h"
+#include "xrr_container_sync.h"
 #include "xrr_world_items.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
@@ -246,11 +247,27 @@ void xrr_on_entity_die(CGameObject* victim)
 
     if (mgr->is_host())
     {
+        Msg("[xrRazom] xrr_on_entity_die HOST: id=%u section=%s",
+            victim->ID(), victim->cNameSect().c_str());
+
         mgr->ai_broadcast().prune_entity(static_cast<u32>(victim->ID()));
 
         // Player dummy death is driven by PLAYER_DIED, not NPC_DIED — skip to
         // avoid double-Die() on peers when the proxy is killed via PLAYER_DIED.
         if (mgr->is_player_dummy_local(victim->ID())) return;
+
+        // Eager loot generation + proactive broadcast: vanilla create_release_item
+        // only runs when the player opens the corpse (use_callback), but peers
+        // need inventory synced on death. Generate loot now and schedule a deferred
+        // broadcast so items have time to materialize via alife.
+        if (smart_cast<CAI_Stalker*>(victim))
+        {
+            luabind::functor<void> fn;
+            if (ai().script_engine().functor("xrr_ensure_corpse_loot", fn))
+                fn(static_cast<u32>(victim->ID()));
+            xrr_schedule_corpse_broadcast(victim->ID());
+        }
+
         mgr->rpc_npc_died(victim->ID());
         return;
     }

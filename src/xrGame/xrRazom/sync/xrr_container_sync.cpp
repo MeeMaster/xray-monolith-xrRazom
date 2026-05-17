@@ -225,21 +225,25 @@ void xrr_tick_container_refresh()
 // try_spawn_treasure creates alife entities that need one server update tick
 // before they appear in CInventoryBox::m_items. 150ms covers a few frames
 // with margin while staying imperceptible to the peer.
-static constexpr u32 BOX_SPAWN_DELAY_MS = 100;
+static constexpr u32 BOX_SPAWN_DELAY_MS  = 100;
+static constexpr u32 CORPSE_SEND_DELAY_MS = 250;
 
 struct DeferredBoxSend
 {
     HSteamNetConnection conn;
     u16                 box_id;
     u32                 deadline;
+    u8                  kind;
     bool                is_treasure;
+    bool                solicited;
 };
 
 static xr_vector<DeferredBoxSend> s_deferred_box_sends;
 
-void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id, bool is_treasure)
+void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id, bool is_treasure, bool solicited, u8 kind)
 {
-    s_deferred_box_sends.push_back({peer_conn, box_id, Device.dwTimeGlobal + BOX_SPAWN_DELAY_MS, is_treasure});
+    const u32 delay = (kind == 1) ? CORPSE_SEND_DELAY_MS : BOX_SPAWN_DELAY_MS;
+    s_deferred_box_sends.push_back({peer_conn, box_id, Device.dwTimeGlobal + delay, kind, is_treasure, solicited});
 }
 
 void xrr_tick_deferred_box_send()
@@ -251,7 +255,7 @@ void xrr_tick_deferred_box_send()
     {
         if (now >= it->deadline)
         {
-            xrr_send_container_contents(it->conn, it->box_id, 0, it->is_treasure);
+            xrr_send_container_contents(it->conn, it->box_id, it->kind, it->is_treasure, it->solicited);
             it = s_deferred_box_sends.erase(it);
         }
         else
@@ -885,18 +889,56 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
     }
 }
 
+// ── Deferred corpse broadcast (host-side) ───────────────────────────────────
+// After xrr_ensure_corpse_loot spawns items via alife():create(), we need a
+// server update tick for them to materialize before broadcasting to all peers.
+
+struct DeferredCorpseBroadcast
+{
+    u16 npc_id;
+    u32 deadline;
+};
+
+static xr_vector<DeferredCorpseBroadcast> s_deferred_corpse_broadcasts;
+
+void xrr_schedule_corpse_broadcast(u16 npc_id)
+{
+    for (const auto& e : s_deferred_corpse_broadcasts)
+        if (e.npc_id == npc_id) return;
+    s_deferred_corpse_broadcasts.push_back({npc_id, Device.dwTimeGlobal + CORPSE_SEND_DELAY_MS});
+}
+
+void xrr_tick_deferred_corpse_broadcast()
+{
+    if (s_deferred_corpse_broadcasts.empty()) return;
+    const u32 now = Device.dwTimeGlobal;
+
+    for (auto it = s_deferred_corpse_broadcasts.begin(); it != s_deferred_corpse_broadcasts.end(); )
+    {
+        if (now >= it->deadline)
+        {
+            xrr_broadcast_container_contents(it->npc_id, 1);
+            it = s_deferred_corpse_broadcasts.erase(it);
+        }
+        else
+            ++it;
+    }
+}
+
 // ── Synced-container tracking (peer-side) ───────────────────────────────────
 
 static xr_set<u16> s_synced_containers;
 
 void xrr_mark_container_synced(u16 box_id)    { s_synced_containers.insert(box_id); }
 bool xrr_is_container_synced(u16 box_id)      { return s_synced_containers.count(box_id) > 0; }
-void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); }
+void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); }
 
 // ── Outbound sends ──────────────────────────────────────────────────────────
 
 void xrr_request_container_contents(u16 id, u8 kind)
 {
+    Msg("[xrRazom] request_container_contents ENTER: id=%u kind=%u", id, kind);
+
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
@@ -917,15 +959,21 @@ void xrr_request_container_contents(u16 id, u8 kind)
     }
 
     if (xrr_is_container_synced(wire_id))
+    {
+        Msg("[xrRazom] request_container_contents: BLOCKED by synced flag id=%u wire_id=%u kind=%u",
+            id, wire_id, kind);
         return;
+    }
 
+    Msg("[xrRazom] request_container_contents: sending id=%u wire_id=%u kind=%u",
+        id, wire_id, kind);
     XrrWriter w;
     w.w_u16(wire_id);
     w.w_u8(kind);
     mgr->send_to_host_reliable(XrrMsgType::CONTAINER_REQUEST, w.buf);
 }
 
-void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind, bool is_treasure)
+void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind, bool is_treasure, bool solicited)
 {
     if (!g_pGameLevel) return;
 
@@ -938,11 +986,13 @@ void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind,
 
     // Bit 1 of the kind byte carries the treasure flag so the peer can fire
     // the "Stash found" notification on first take.
-    const u8 wire_kind = kind | (is_treasure ? 0x02 : 0x00);
+    const u8 wire_kind = kind | (is_treasure ? 0x02 : 0x00) | (solicited ? 0x04 : 0x00);
 
     XrrWriter w;
     w.w_u16(id);
     w.w_u8(wire_kind);
+
+    u16 sent_count = 0;
 
     if (kind == 0)
     {
@@ -952,7 +1002,8 @@ void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind,
             Msg("![xrRazom] send_container_contents: not a box id=%u", id);
             return;
         }
-        w.w_u16(static_cast<u16>(box->m_items.size()));
+        sent_count = static_cast<u16>(box->m_items.size());
+        w.w_u16(sent_count);
         for (u16 item_id : box->m_items)
         {
             CObject* itm_obj = Level().Objects.net_Find(item_id);
@@ -983,14 +1034,13 @@ void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind,
             Msg("![xrRazom] send_container_contents: not an inventory owner id=%u", id);
             return;
         }
-        u16 count = 0;
         for (PIItem item : owner->inventory().m_all)
-            if (item) ++count;
+            if (item && !item->IsInvalid()) ++sent_count;
 
-        w.w_u16(count);
+        w.w_u16(sent_count);
         for (PIItem item : owner->inventory().m_all)
         {
-            if (!item) continue;
+            if (!item || item->IsInvalid()) continue;
             w.w_str(item->object().cNameSect().c_str());
             w.w_f32(item->GetCondition());
             CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&item->object());
@@ -1001,6 +1051,9 @@ void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind,
         w.w_u32(static_cast<u32>(owner->get_money()));
     }
 
+    Msg("[xrRazom] send_container_contents: id=%u kind=%u solicited=%d items=%u",
+        id, kind, solicited ? 1 : 0, static_cast<u32>(sent_count));
+
     XrrRpcDispatcher::send_reliable(peer_conn, XrrMsgType::CONTAINER_CONTENTS, w.buf);
 }
 
@@ -1010,6 +1063,8 @@ void xrr_broadcast_container_contents(u16 id, u8 kind)
     if (!mgr || !mgr->is_host()) return;
     XrrPlayerManager* pm = mgr->get_player_manager();
     if (!pm || pm->peers().empty()) return;
+    Msg("[xrRazom] broadcast_container_contents: id=%u kind=%u peers=%u",
+        id, kind, static_cast<u32>(pm->peers().size()));
     for (const auto& p : pm->peers())
         xrr_send_container_contents(p.conn, id, kind);
 }
