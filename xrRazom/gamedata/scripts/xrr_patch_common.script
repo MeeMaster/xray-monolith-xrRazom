@@ -49,8 +49,93 @@ local function patch_news_sound_broadcast()
     end
 end
 
+-- Extend the vanilla AI to treat peer-proxy attackers like Actor attackers.
+-- Three sites are patched, all keyed off XrrPlayers():IsPlayerDummy(id):
+--
+--   1. xr_combat_ignore.ignore_enemy_by_overrides — return false for proxies,
+--      so the typical {!actor_enemy} true, false combat_ignore condlist that
+--      rejects non-Actor enemies stops gating the proxy.
+--
+--   2. xr_combat_ignore.is_enemy — return alive+alive+(relation>=2) for proxies,
+--      skipping the full vanilla filter chain. The Actor's AC_ID fast-path at
+--      line 129 of the vanilla is broken by _g.load_var's `or defval` idiom
+--      (false reads back as the default), so we can't rely on it; we trust the
+--      relation cascade from CEntityAlive::Hit instead.
+--
+--   3. xr_danger.evaluator_danger:evaluate — wrap with a scoped IsStalker swap
+--      so xr_danger.is_danger sees CLSID_AI_PROXY_STALKER as a stalker. The
+--      swap is restored before returning, keeping every other vanilla code
+--      path (dynamic_news_manager, smart_terrain, condition condlists, etc.)
+--      blind to proxies — a global IsStalker patch crashed those iterations.
+--
+-- On peer the whole patch is harmless: xrr_patch_client.apply() runs after
+-- xrr_patch_common.apply() and replaces xr_combat_ignore.is_enemy with
+-- RETURN_FALSE. In solo, IsPlayerDummy returns false for every id, so all
+-- three wrappers fall through to the originals.
+local function patch_combat_ignore_proxy_bypass()
+    if not xr_combat_ignore then
+        log("[xrRazom][combat] INSTALL FAILED: xr_combat_ignore module missing")
+        return
+    end
+
+    -- Resolved once at install — the section name registered in
+    -- object_factory_register.cpp:260 ("proxy_stalker") becomes clsid.proxy_stalker.
+    local PROXY_CLSID = clsid and clsid.proxy_stalker
+    if not PROXY_CLSID then
+        log("[xrRazom][combat] INSTALL WARNING: clsid.proxy_stalker not exposed; danger evaluator scoped swap will be a no-op")
+    end
+
+    -- 1. ignore_enemy_by_overrides — never ignore a proxy.
+    local orig_ignore_overrides = xr_combat_ignore.ignore_enemy_by_overrides
+    xr_combat_ignore.ignore_enemy_by_overrides = function(obj, enemy, no_check_job)
+        if enemy and XrrPlayers():IsPlayerDummy(enemy:id()) then
+            return false
+        end
+        return orig_ignore_overrides(obj, enemy, no_check_job)
+    end
+
+    -- 2. is_enemy — direct alive+hostile check for proxies.
+    local orig_is_enemy = xr_combat_ignore.is_enemy
+    xr_combat_ignore.is_enemy = function(obj, enemy, no_memory)
+        if obj and enemy and XrrPlayers():IsPlayerDummy(enemy:id()) then
+            local result = obj:alive() and enemy:alive() and obj:relation(enemy) >= 2
+            if result then
+                local st = db.storage[obj:id()]
+                if st then st.enemy_id = enemy:id() end
+            end
+            return result
+        end
+        return orig_is_enemy(obj, enemy, no_memory)
+    end
+
+    -- 3. evaluator_danger:evaluate — scoped IsStalker swap for the duration of
+    -- one call so xr_danger.is_danger (a local function we can't reach directly)
+    -- accepts proxies as stalker-class danger targets. pcall guards the global
+    -- so a crash inside vanilla can't strand _G.IsStalker pointing at the swap.
+    if xr_danger and xr_danger.evaluator_danger then
+        local cls = xr_danger.evaluator_danger
+        local orig_eval = cls.evaluate
+        function cls:evaluate()
+            local vanilla_IsStalker = _G.IsStalker
+            _G.IsStalker = function(o, c)
+                if not c and o then c = o:clsid() end
+                if c and PROXY_CLSID and c == PROXY_CLSID then return true end
+                return vanilla_IsStalker(o, c)
+            end
+            local ok, result = pcall(orig_eval, self)
+            _G.IsStalker = vanilla_IsStalker
+            if not ok then
+                log("[xrRazom][combat] evaluator_danger crashed: " .. tostring(result))
+                return false
+            end
+            return result
+        end
+    end
+end
+
 function apply()
     patch_death_manager_proxy_guard()
     patch_change_level_guard()
     patch_news_sound_broadcast()
+    patch_combat_ignore_proxy_bypass()
 end
