@@ -9,6 +9,7 @@
 #include "igame_level.h"
 #include "igame_persistent.h"
 #include "xrRazom/net/xrr_net_init.h"
+#include "xrRazom/net/xrr_steam.h"
 
 #include "dedicated_server_only.h"
 #include "no_single.h"
@@ -173,6 +174,8 @@ void InitEngine()
 	Engine.Initialize();
 	while (!g_bIntroFinished) Sleep(100);
 	Device.Initialize();
+	xrr_steam_init();          // must precede xrr_net_global_init so XrrNetManager
+	                           // ctor's SteamFriends()->GetPersonaName() works
 	xrr_net_global_init();
 }
 
@@ -627,6 +630,7 @@ void Startup()
 
 	// Discord
 	clearDiscordPresence();
+	xrr_steam_shutdown();
 
 	//Reshade
 	if (use_reshade)

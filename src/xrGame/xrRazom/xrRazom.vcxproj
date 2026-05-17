@@ -305,8 +305,10 @@
     <ClCompile Include="net\xrr_rpc_npc_trade.cpp" />
     <ClCompile Include="net\xrr_net_script.cpp" />
     <ClCompile Include="net\xrr_net_sockets.cpp" />
+    <ClCompile Include="net\xrr_steam.cpp" />
     <ClInclude Include="net\xrr_net_handshake.h" />
     <ClInclude Include="net\xrr_net_init.h" />
+    <ClInclude Include="net\xrr_steam.h" />
     <ClInclude Include="net\xrr_net_manager.h" />
     <ClInclude Include="net\xrr_net_rpc.h" />
     <ClInclude Include="net\xrr_rpc_monster_ability.h" />

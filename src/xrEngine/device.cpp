@@ -18,6 +18,7 @@
 
 #include "x_ray.h"
 #include "discord\discord.h"
+#include "xrRazom/net/xrr_steam.h"
 #include "render.h"
 #include <chrono>
 
@@ -617,6 +618,23 @@ void mt_DiscordThread(void*)
 	}
 }
 
+// Drains Steamworks callbacks (Friends/Presence/Overlay-Join). 10 Hz is enough
+// for presence updates and inbound join requests; main game tick handles the
+// hand-off to XrrNetManager (see XrrNetManager::update drain).
+void mt_SteamCallbackThread(void*)
+{
+	while (true)
+	{
+		if (!pApp)
+		{
+			Msg("[xrr/steam] pApp destroyed, killing thread");
+			return;
+		}
+		xrr_steam_tick();
+		Sleep(100);
+	}
+}
+
 void CRenderDevice::Run()
 {
 	// DUMP_PHASE;
@@ -641,6 +659,7 @@ void CRenderDevice::Run()
 	thread_spawn(mt_FreezeThread, "Freeze detecting thread", 0, 0);
 	thread_spawn(mt_Thread, "X-RAY Secondary thread", 0, this);
 	thread_spawn(mt_DiscordThread, "X-RAY Discord thread", 0, 0);
+	thread_spawn(mt_SteamCallbackThread, "X-RAY Steam callback thread", 0, 0);
 	// Message cycle
 	seqAppStart.Process(rp_AppStart);
 	m_pRender->ClearTarget();

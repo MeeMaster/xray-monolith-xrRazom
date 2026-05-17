@@ -15,6 +15,8 @@
 #include "../player/xrr_player_sync.h"  // XrrPlayerSyncState (m_player_sync)
 #include "../sync/xrr_physics_sync.h"  // XrrPhysBroadcast (m_phys_broadcast)
 #include <steam/isteamnetworkingsockets.h>
+#include <steam/steam_api_common.h>  // STEAM_CALLBACK_MANUAL, CCallbackManual
+#include <steam/isteamfriends.h>     // GameRichPresenceJoinRequested_t
 #include <atomic>
 #include <mutex>
 #include <thread>
@@ -406,6 +408,13 @@ private:
     std::atomic<bool>  m_pending_client_connected{ false };
     std::atomic<bool>  m_pending_session_lost{ false };  // peer: host closed connection
     char               m_pending_close_reason[128]{};    // written before m_pending_session_lost store
+
+    // Steam-overlay-triggered join (cold-start +connect or in-game "Join Game"
+    // click). Set from cold-start parse OR from on_join_requested (Steam callback
+    // thread). Drained on main thread in update() so the connect routes through
+    // the normal connect()/join_host() path.
+    std::atomic<u64>   m_pending_join_steam64{ 0 };
+
     std::mutex         m_pending_disc_mutex;
     xr_vector<u64>     m_pending_disconnects;
     bool               m_had_peers{ false };
@@ -428,5 +437,23 @@ private:
     static void s_on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info);
     void        on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info);
 
+    // Steam overlay "Join Game" → fires on the Steam callback thread (see
+    // mt_SteamCallbackThread in device.cpp). Parses "+connect <id>" and stashes
+    // into m_pending_join_steam64; the main thread runs the connect.
+    // Registered via CCallbackManual::Register in the ctor, but only if
+    // SteamAPI_Init succeeded (xrr_steam_ready()).
+    STEAM_CALLBACK_MANUAL(XrrNetManager, on_join_requested,
+                          GameRichPresenceJoinRequested_t,
+                          m_cb_join_requested);
+
+public:
+    // Called from xrr_steam.cpp's cold-start +connect parse (before Lua / actor
+    // binder is up). Drained on the main thread in update().
+    void set_pending_join_steam64(u64 id)
+    {
+        m_pending_join_steam64.store(id, std::memory_order_relaxed);
+    }
+
+private:
     static XrrNetManager* s_instance;
 };

@@ -13,17 +13,34 @@
 .PARAMETER SkipBuild
     Skip MSBuild and only run the deploy step (useful after IDE builds).
 
+.PARAMETER SkipGamedata
+    Skip packing the engine gamedata DB (xrCompress run). The existing
+    00_modded_exes_gamedata.db0 in the install dir is left untouched.
+
+.PARAMETER SkipSteamDeploy
+    Skip copying steam_api64.dll + steam_appid.txt to the install bins.
+
+.PARAMETER Zip
+    Also produce xrRazom-<Config>-<timestamp>.zip in the repo's parent folder,
+    containing the full deployable set (bin/ + gamedata/ + db/mods/). Runs
+    alongside the regular deploy.
+
 .EXAMPLE
     .\build.ps1
     .\build.ps1 -Config DX11
     .\build.ps1 -All
     .\build.ps1 -SkipBuild
+    .\build.ps1 -SkipBuild -SkipGamedata -SkipSteamDeploy
+    .\build.ps1 -Zip
 #>
 param(
-    [string] $Config    = "DX11-AVX",
+    [string] $Config          = "DX11-AVX",
     [switch] $All,
     [switch] $SkipBuild,
-    [switch] $Force
+    [switch] $SkipGamedata,
+    [switch] $SkipSteamDeploy,
+    [switch] $Force,
+    [switch] $Zip
 )
 
 Set-StrictMode -Version Latest
@@ -136,6 +153,19 @@ foreach ($binPath in @($GameBin, $PeerBin)) {
     }
 }
 
+# Steamworks runtime — required for SteamAPI_Init (Friends/Presence/Overlay-Join)
+$SteamApiSrc    = Join-Path $GnsBin "steam_api64.dll"
+$SteamAppIdSrc  = Join-Path $GnsBin "steam_appid.txt"
+if ($SkipSteamDeploy) {
+    Write-Host "  Skipping Steamworks runtime deploy (-SkipSteamDeploy)" -ForegroundColor DarkYellow
+} else {
+    Write-Host "  Deploying Steamworks runtime ..." -ForegroundColor Gray
+    foreach ($binPath in @($GameBin, $PeerBin)) {
+        if (Test-Path $SteamApiSrc)   { Copy-Item $SteamApiSrc   $binPath -Force }
+        if (Test-Path $SteamAppIdSrc) { Copy-Item $SteamAppIdSrc $binPath -Force }
+    }
+}
+
 # ── Pack engine gamedata ──────────────────────────────────────────────────────
 
 $Compressor   = Join-Path $Root "compressor"
@@ -143,27 +173,31 @@ $CompStaging  = Join-Path $Compressor "gamedata"
 $CompressedDb = Join-Path $Compressor "gamedata.db0"
 $DbOut        = "D:\Games\Anomaly xrRazom\db\mods\00_modded_exes_gamedata.db0"
 
-if (-not (Test-Path $EngineGamedata)) { throw "Engine gamedata not found: $EngineGamedata" }
+if ($SkipGamedata) {
+    Write-Host "  Skipping engine gamedata pack (-SkipGamedata)" -ForegroundColor DarkYellow
+} else {
+    if (-not (Test-Path $EngineGamedata)) { throw "Engine gamedata not found: $EngineGamedata" }
 
-Write-Host "  Packing engine gamedata ..." -ForegroundColor Gray
+    Write-Host "  Packing engine gamedata ..." -ForegroundColor Gray
 
-if (Test-Path $CompStaging) { Remove-Item $CompStaging -Recurse -Force }
-New-Item -Path $CompStaging -ItemType Directory -Force | Out-Null
-Copy-Item (Join-Path $EngineGamedata "*") $CompStaging -Recurse -Force
+    if (Test-Path $CompStaging) { Remove-Item $CompStaging -Recurse -Force }
+    New-Item -Path $CompStaging -ItemType Directory -Force | Out-Null
+    Copy-Item (Join-Path $EngineGamedata "*") $CompStaging -Recurse -Force
 
-Push-Location $Compressor
-try {
-    & .\xrCompress.exe gamedata -ltx build_patch.ltx -pack -strong -1024 -db
-    if ($LASTEXITCODE -ne 0) { throw "xrCompress.exe failed (exit $LASTEXITCODE)" }
-} finally {
-    Pop-Location
+    Push-Location $Compressor
+    try {
+        & .\xrCompress.exe gamedata -ltx build_patch.ltx -pack -strong -1024 -db
+        if ($LASTEXITCODE -ne 0) { throw "xrCompress.exe failed (exit $LASTEXITCODE)" }
+    } finally {
+        Pop-Location
+    }
+
+    Move-Item $CompressedDb $DbOut -Force
+    Copy-Item $DbOut $PeerDbOut -Force
+    Remove-Item $CompStaging -Recurse -Force
+
+    Write-Host "  -> $DbOut" -ForegroundColor Gray
 }
-
-Move-Item $CompressedDb $DbOut -Force
-Copy-Item $DbOut $PeerDbOut -Force
-Remove-Item $CompStaging -Recurse -Force
-
-Write-Host "  -> $DbOut" -ForegroundColor Gray
 
 # ── Deploy MCM + xrRazom scripts ─────────────────────────────────────────────
 
@@ -221,6 +255,86 @@ if (Test-Path $OmfSrc) {
         $label = Split-Path $gd -Parent | Split-Path -Leaf
         Write-Host "  [$label] OMF animations deployed." -ForegroundColor Gray
     }
+}
+
+# ── Zip artifacts ────────────────────────────────────────────────────────────
+
+if ($Zip) {
+    $ts       = Get-Date -Format "yyyyMMdd-HHmmss"
+    $cfgTag   = if ($All) { "all" } else { $Config }
+    $zipName  = "xrRazom-$cfgTag-$ts.zip"
+    $zipOut   = Join-Path (Split-Path $Root -Parent) $zipName
+    $stage    = Join-Path $Root "_build\_zip"
+    $stageBin = Join-Path $stage "bin"
+    $stageGd  = Join-Path $stage "gamedata"
+    $stageDb  = Join-Path $stage "db\mods"
+
+    Write-Host "`nStaging zip artifacts ..." -ForegroundColor Cyan
+
+    if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+    foreach ($d in @($stageBin, (Join-Path $stageGd "scripts"), (Join-Path $stageGd "configs"), $stageDb)) {
+        New-Item -Path $d -ItemType Directory -Force | Out-Null
+    }
+
+    # Exes - whichever configs were built this run
+    $cfgsToStage = if ($All) { $AllConfigs } else { @($Config) }
+    foreach ($cfg in $cfgsToStage) {
+        $exeName = $ExeMap[$cfg]
+        $src = Join-Path $BuildOut $exeName
+        if (Test-Path $src) {
+            Copy-Item $src (Join-Path $stageBin $exeName) -Force
+        } else {
+            Write-Host "  WARNING: built exe not found for ${cfg}: $src" -ForegroundColor Yellow
+        }
+    }
+
+    # GNS runtime
+    Copy-Item $GnsSrc (Join-Path $stageBin "gns.dll") -Force
+    foreach ($dll in @("libprotobuf.dll","libcrypto-3-x64.dll","icudt65.dll","icuuc65.dll")) {
+        $s = Join-Path $GnsBin $dll
+        if (Test-Path $s) { Copy-Item $s $stageBin -Force }
+    }
+
+    # Steam runtime (always included in the zip, independent of -SkipSteamDeploy)
+    foreach ($f in @("steam_api64.dll","steam_appid.txt")) {
+        $s = Join-Path $GnsBin $f
+        if (Test-Path $s) { Copy-Item $s $stageBin -Force }
+    }
+
+    # MCM gamedata (scripts + configs + textures)
+    Copy-Item (Join-Path $McmGamedata "*") $stageGd -Recurse -Force
+
+    # xrRazom configs
+    $SrcConfigs = Join-Path $Root "xrRazom\gamedata\configs"
+    if (Test-Path $SrcConfigs) {
+        Copy-Item (Join-Path $SrcConfigs "*") (Join-Path $stageGd "configs") -Recurse -Force
+    }
+
+    # xrRazom scripts
+    Copy-Item (Join-Path $SrcScripts "*.script") (Join-Path $stageGd "scripts") -Force
+
+    # OMF animations
+    $OmfSrc = Join-Path $Root "xrRazom\gamedata\meshes\actors\modded_stalker_animations"
+    if (Test-Path $OmfSrc) {
+        $OmfStage = Join-Path $stageGd "meshes\actors\modded_stalker_animations"
+        New-Item -Path $OmfStage -ItemType Directory -Force | Out-Null
+        Copy-Item (Join-Path $OmfSrc "*") $OmfStage -Force
+    }
+
+    # Engine gamedata DB - from the last successful pack (may be stale if -SkipGamedata)
+    if (Test-Path $DbOut) {
+        Copy-Item $DbOut (Join-Path $stageDb "00_modded_exes_gamedata.db0") -Force
+    } else {
+        Write-Host "  WARNING: no $DbOut on disk - zip will lack engine gamedata DB." -ForegroundColor Yellow
+    }
+
+    Write-Host "  Compressing -> $zipOut" -ForegroundColor Gray
+    if (Test-Path $zipOut) { Remove-Item $zipOut -Force }
+    Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zipOut -CompressionLevel Optimal
+
+    Remove-Item $stage -Recurse -Force
+
+    Write-Host "  -> $zipOut" -ForegroundColor Green
 }
 
 Write-Host "`nDone." -ForegroundColor Green

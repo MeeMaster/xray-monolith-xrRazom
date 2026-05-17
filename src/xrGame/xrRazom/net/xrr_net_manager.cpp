@@ -3,6 +3,7 @@
 #include "xrr_net_manager.h"
 #include "xrr_net_handshake.h"
 #include "xrr_net_rpc.h"
+#include "xrr_steam.h"  // xrr_steam_ready
 #include "../core/xrr_lua_call.h"
 #include "../player/xrr_player_sync.h"
 #include "../player/xrr_player_lean.h"
@@ -125,6 +126,11 @@ XrrNetManager::XrrNetManager()
 
     auto* f    = SteamFriends();
     m_nickname = f ? f->GetPersonaName() : "Player";
+
+    // Register Steam overlay-join callback. Only safe after SteamAPI_Init has
+    // succeeded — otherwise SteamAPI_RegisterCallback has no pipe to talk to.
+    if (xrr_steam_ready())
+        m_cb_join_requested.Register(this, &XrrNetManager::on_join_requested);
 
     m_gns_poll_running = true;
     m_gns_poll_thread  = std::thread(&XrrNetManager::poll_loop, this);
@@ -342,6 +348,24 @@ void XrrNetManager::update(lua_State* L)
     if (!m_L && L) m_L = L;
 
     drain_pending_disconnects(L);
+
+    // Drain Steam-triggered join (cold-start +connect or overlay click).
+    // Route through connect(pcstr) so the existing Steam64-vs-IP discriminator
+    // and the post-connect Lua callbacks all fire as in a manual join.
+    if (u64 sid = m_pending_join_steam64.exchange(0, std::memory_order_relaxed))
+    {
+        if (m_is_host || m_client.is_connected())
+        {
+            Msg("[xrRazom] Steam join ignored: session already active (steam64=%llu)", sid);
+        }
+        else
+        {
+            char buf[32];
+            snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(sid));
+            Msg("[xrRazom] Steam join → connect(\"%s\")", buf);
+            connect(buf);
+        }
+    }
 
     if (m_pending_client_connected.exchange(false) && L)
     {
@@ -566,6 +590,15 @@ void XrrNetManager::start_host(u16 virtual_port)
 
     if (m_peer_db.empty() && g_last_saved_game[0])
         m_peer_db.load(g_last_saved_game);
+
+    if (auto* f = SteamFriends())
+    {
+        char buf[64];
+        snprintf(buf, sizeof(buf), "+connect %llu",
+                 static_cast<unsigned long long>(get_my_snetid()));
+        f->SetRichPresence("status",  "Hosting xrRazom co-op");
+        f->SetRichPresence("connect", buf);
+    }
 }
 
 void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
@@ -577,6 +610,9 @@ void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
     m_client.connect(id, virtual_port, &XrrNetManager::s_on_connection_changed);
     Msg("[xrRazom] Connecting to host steam64=%llu port=%u", host_steam64, virtual_port);
     XrrPdaSync::on_session_start(false);
+
+    if (auto* f = SteamFriends())
+        f->SetRichPresence("status", "In an xrRazom co-op session");
 }
 
 void XrrNetManager::start_host_lan(u16 port)
@@ -592,6 +628,10 @@ void XrrNetManager::start_host_lan(u16 port)
 
     if (m_peer_db.empty() && g_last_saved_game[0])
         m_peer_db.load(g_last_saved_game);
+
+    // LAN endpoints aren't routable through Steam overlay → no "connect" key.
+    if (auto* f = SteamFriends())
+        f->SetRichPresence("status", "Hosting xrRazom (LAN)");
 }
 
 void XrrNetManager::join_host_lan(pcstr addr_port)
@@ -604,6 +644,9 @@ void XrrNetManager::join_host_lan(pcstr addr_port)
     Msg("[xrRazom] Connecting to LAN host at %s: %s (handle=%u)",
         addr_port, ok ? "OK" : "FAILED", m_client.connection());
     XrrPdaSync::on_session_start(false);
+
+    if (auto* f = SteamFriends())
+        f->SetRichPresence("status", "In an xrRazom co-op session (LAN)");
 }
 
 void XrrNetManager::destroy_session_mirrors()
@@ -659,6 +702,10 @@ void XrrNetManager::end_session()
         XrrRpcDispatcher::broadcast_reliable(conns, XrrMsgType::SESSION_RESET, xr_vector<u8>{ 0 });
         Msg("[xrRazom] SESSION_RESET sent to %u peers", (u32)conns.size());
     }
+
+    // Clear Steam rich presence (removes "Join Game" button from friends' UI).
+    if (auto* f = SteamFriends())
+        f->ClearRichPresence();
 
     // Notify Lua before tearing down state — lets scripts run cleanup while
     // alife / level objects are still valid.
@@ -764,6 +811,24 @@ void XrrNetManager::connect(pcstr input)
 void XrrNetManager::s_on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info)
 {
     if (s_instance) s_instance->on_connection_changed(info);
+}
+
+// Fires on the Steam callback thread (mt_SteamCallbackThread). Must not touch
+// game state directly — stash the steam64 and let update() consume it on the
+// main thread.
+void XrrNetManager::on_join_requested(GameRichPresenceJoinRequested_t* p)
+{
+    const char* arg = p ? p->m_rgchConnect : nullptr;
+    if (!arg || strncmp(arg, "+connect ", 9) != 0)
+    {
+        Msg("[xrRazom] on_join_requested: unrecognized connect string '%s'",
+            arg ? arg : "(null)");
+        return;
+    }
+    u64 id = strtoull(arg + 9, nullptr, 10);
+    if (!id) return;
+    Msg("[xrRazom] join_requested via Steam overlay: steam64=%llu", id);
+    m_pending_join_steam64.store(id, std::memory_order_relaxed);
 }
 
 void XrrNetManager::on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info)

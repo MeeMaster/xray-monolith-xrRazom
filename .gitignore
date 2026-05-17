@@ -11,6 +11,9 @@
 _build/
 /src/*.tss
 /**/x64/
+# Whitelist third-party import libs (redistributables required to link)
+!3rd party/gns/lib/x64/
+!3rd party/steamworks/lib/x64/
 **/.vs/
 *.pdb
 *.ilk
