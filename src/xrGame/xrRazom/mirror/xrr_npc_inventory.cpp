@@ -5,6 +5,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_item_snapshot.h"
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "InventoryOwner.h"
@@ -24,38 +25,37 @@ extern CSE_Abstract* CALifeSimulator__spawn_item2(
     u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id,
     ALife::_OBJECT_ID id_parent);
 
-void XrrNetManager::send_npc_inventory(u64 peer_netid, u32 host_id, u16 client_id, const char* items_data)
+void XrrNetManager::send_npc_inventory(u64 peer_netid, u32 host_id, u16 client_id,
+                                       const xr_vector<u8>& payload)
 {
     XrrWriter w;
     w.w_u32(host_id);
     w.w_u16(client_id);
-    w.w_str(items_data);
+    w.w_raw(payload.data(), static_cast<u16>(payload.size()));
     send_rpc_to(peer_netid, XrrMsgType::ALIFE_NPC_INVENTORY, w.buf);
 }
 
-void XrrNpcInventoryQueue::queue(u32 host_id, pcstr items_data)
+void XrrNpcInventoryQueue::queue(u32 host_id, xr_vector<u8> payload)
 {
     Entry e;
     e.host_id     = host_id;
-    e.items_data  = items_data ? items_data : "";
+    e.payload     = std::move(payload);
     e.deadline_ms = Device.dwTimeGlobal + INVENTORY_QUEUE_TIMEOUT_MS;
     m_entries.push_back(std::move(e));
 }
 
-// Parse "section1:count1:cond1,section2:count2:cond2,..." and apply to mirror NPC.
-static void apply_inventory_from_string(CObject* obj, u16 client_id, const xr_string& items_data)
+// Parse N item snapshots out of the payload and apply to a mirror NPC.
+static void apply_inventory_payload(CObject* obj, u16 client_id, const xr_vector<u8>& payload)
 {
-    if (items_data.empty()) return;
+    if (payload.empty()) return;
 
     CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
     if (!io) return;
 
     // --- Clear non-outfit/non-helmet items (same pattern as drain_pending_mirror_setups) ---
     xr_vector<u16> to_release;
-    for (TIItemContainer::iterator it_item = io->inventory().m_all.begin();
-         it_item != io->inventory().m_all.end(); ++it_item)
+    for (CInventoryItem* item : io->inventory().m_all)
     {
-        CInventoryItem* item = *it_item;
         if (!item) continue;
         pcstr sec = item->object().cNameSect().c_str();
         if (std::strncmp(sec, "outfit_", 7) != 0 && std::strncmp(sec, "helm_", 5) != 0)
@@ -66,73 +66,36 @@ static void apply_inventory_from_string(CObject* obj, u16 client_id, const xr_st
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ca);
     if (alife)
     {
-        for (size_t i = 0; i < to_release.size(); ++i)
+        for (u16 id : to_release)
         {
-            CSE_Abstract* item_se = ca->objects().object(to_release[i], true);
+            CSE_Abstract* item_se = ca->objects().object(id, true);
             if (item_se)
                 alife->release(item_se, true);
         }
     }
 
-    // --- Parse items and spawn ---
+    if (!alife) return;
+
+    // --- Parse snapshots and spawn ---
     CGameObject* go = smart_cast<CGameObject*>(obj);
     Fvector pos  = obj->Position();
     u32     lvid = go ? go->ai_location().level_vertex_id() : 0;
     u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
 
-    const char* p = items_data.c_str();
-    while (*p)
+    XrrReader rd(payload.data(), payload.size());
+    const u16 count = rd.r_u16();
+    if (!rd.good()) return;
+
+    for (u16 i = 0; i < count; ++i)
     {
-        // section (until ':' or ',' or '\0')
-        const char* sec_start = p;
-        while (*p && *p != ':' && *p != ',') ++p;
-        if (p == sec_start) { if (*p) ++p; continue; }
-        xr_string section(sec_start, static_cast<size_t>(p - sec_start));
+        XrrItemSnapshot snap;
+        if (!snap.read(rd)) break;
+        if (snap.section.empty()) continue;
 
-        // count (skip — display-only, always spawn one)
-        if (*p == ':')
-        {
-            ++p;
-            while (*p && *p != ':' && *p != ',') ++p;
-        }
-
-        // condition
-        float cond = 1.0f;
-        if (*p == ':')
-        {
-            ++p;
-            const char* cond_start = p;
-            while (*p && *p != ',' && *p != ':') ++p;
-            if (p > cond_start)
-                cond = static_cast<float>(atof(cond_start));
-        }
-
-        // upgrades (optional 4th field: "upg1|upg2|...")
-        xr_vector<xr_string> upgrades;
-        if (*p == ':')
-        {
-            ++p;
-            while (*p && *p != ',')
-            {
-                const char* upg_start = p;
-                while (*p && *p != '|' && *p != ',') ++p;
-                if (p > upg_start)
-                    upgrades.emplace_back(upg_start, static_cast<size_t>(p - upg_start));
-                if (*p == '|') ++p;
-            }
-        }
-
-        // advance past comma
-        if (*p == ',') ++p;
-
-        // Spawn item in mirror's inventory
-        if (!alife) continue;
         CSE_Abstract* se = CALifeSimulator__spawn_item2(
-            alife, section.c_str(), pos, lvid, gvid, client_id);
+            alife, snap.section.c_str(), pos, lvid, gvid, client_id);
         if (se)
-        {
-            xrr_defer_item_props(se->ID, cond, 0, 0, upgrades);
-        }
+            xrr_defer_item_props(se->ID, std::move(snap));
     }
 }
 
@@ -151,7 +114,7 @@ void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
 
         if (obj)
         {
-            apply_inventory_from_string(obj, cid, it->items_data);
+            apply_inventory_payload(obj, cid, it->payload);
             it = m_entries.erase(it);
             continue;
         }

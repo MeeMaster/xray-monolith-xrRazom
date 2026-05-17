@@ -7,10 +7,16 @@
 #include "../core/xrr_buf.h"
 #include <steam/isteamnetworkingsockets.h>
 
+// Protocol version. Bump on any wire-format change so a stale peer install
+// refuses the handshake cleanly instead of mis-parsing.
+//   1: pre-snapshot baseline
+//   2: XrrItemSnapshot unifies CONTAINER_*, TRADER_*, ALIFE_NPC_INVENTORY
+static constexpr u8 XRR_PROTOCOL_VERSION = 2;
+
 void xrr_send_hello(HSteamNetConnection conn, u64 snetid, pcstr nickname)
 {
     XrrWriter w;
-    w.w_u8(1);              // protocol_version
+    w.w_u8(XRR_PROTOCOL_VERSION);
     w.w_str("0.1.0");       // mod_version
     w.w_u32(0);             // capabilities (reserved)
     w.w_u64(snetid);
@@ -43,9 +49,10 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         SteamNetworkingSockets()->CloseConnection(conn, 0, "bad hello", false);
         return;
     }
-    if (proto_ver != 1)
+    if (proto_ver != XRR_PROTOCOL_VERSION)
     {
-        Msg("[xrRazom] HELLO rejected: protocol version mismatch (got %u, want 1)", proto_ver);
+        Msg("[xrRazom] HELLO rejected: protocol version mismatch (got %u, want %u)",
+            proto_ver, XRR_PROTOCOL_VERSION);
         SteamNetworkingSockets()->CloseConnection(conn, 0, "version mismatch", false);
         return;
     }

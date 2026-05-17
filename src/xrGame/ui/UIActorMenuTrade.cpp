@@ -28,13 +28,10 @@
 #include "../xrRazom/net/xrr_net_manager.h"
 #include "../xrRazom/sync/xrr_npc_lock.h"
 #include "../xrRazom/sync/xrr_trade_sync.h"
+#include "../xrRazom/sync/xrr_item_snapshot.h"
 #include "../WeaponAmmo.h"
 
 // -------------------------------------------------
-
-namespace {
-	struct TradeEntry { xr_string sec; float cnd; u16 ammo; u8 uses; };
-}
 
 void CUIActorMenu::InitTradeMode()
 {
@@ -572,7 +569,7 @@ void CUIActorMenu::OnBtnPerformTradeBuy(CUIWindow* w, void* d)
 		// xrRazom: capture items before TransferItems clears the list.
 		auto* mgr = XrrNetManager::get();
 		bool do_sync = mgr && mgr->is_session_active();
-		xr_vector<TradeEntry> sync_items;
+		xr_vector<XrrItemSnapshot> sync_items;
 		if (do_sync)
 		{
 			for (u32 idx = 0; idx < m_pTradePartnerList->ItemsCount(); ++idx)
@@ -580,14 +577,7 @@ void CUIActorMenu::OnBtnPerformTradeBuy(CUIWindow* w, void* d)
 				CUICellItem* ci = m_pTradePartnerList->GetItemIdx(idx);
 				PIItem itm = (PIItem)ci->m_pData;
 				if (!itm) continue;
-				TradeEntry e;
-				e.sec  = itm->object().cNameSect().c_str();
-				e.cnd  = itm->GetCondition();
-				CWeaponAmmo* wa = smart_cast<CWeaponAmmo*>(&itm->object());
-				e.ammo = wa ? wa->m_boxCurr : u16(0);
-				CEatableItem* eat = itm->cast_eatable_item();
-				e.uses = eat ? eat->GetRemainingUses() : u8(0);
-				sync_items.push_back(e);
+				sync_items.push_back(XrrItemSnapshot::from_item(itm));
 			}
 		}
 
@@ -604,14 +594,14 @@ void CUIActorMenu::OnBtnPerformTradeBuy(CUIWindow* w, void* d)
 			{
 				CGameObject* partner_go = smart_cast<CGameObject*>(m_pPartnerInvOwner);
 				npc_host_id = partner_go ? partner_go->ID() : 0;
-				for (const auto& e : sync_items)
-					xrr_host_broadcast_trade_delta(npc_host_id, true, e.sec.c_str(), e.cnd, e.ammo, e.uses);
+				for (const auto& snap : sync_items)
+					xrr_host_broadcast_trade_delta(npc_host_id, true, snap);
 			}
 			else
 			{
 				npc_host_id = xrr_pending_npc_lock_host_id();
-				for (const auto& e : sync_items)
-					xrr_send_trader_buy(npc_host_id, e.sec.c_str(), e.cnd, e.ammo, e.uses);
+				for (const auto& snap : sync_items)
+					xrr_send_trader_buy(npc_host_id, snap);
 			}
 		}
 	}
@@ -675,7 +665,7 @@ void CUIActorMenu::OnBtnPerformTradeSell(CUIWindow* w, void* d)
 		// xrRazom: capture items before TransferItems clears the list.
 		auto* mgr = XrrNetManager::get();
 		bool do_sync = mgr && mgr->is_session_active();
-		xr_vector<TradeEntry> sync_items;
+		xr_vector<XrrItemSnapshot> sync_items;
 		if (do_sync)
 		{
 			for (u32 idx = 0; idx < m_pTradeActorList->ItemsCount(); ++idx)
@@ -683,14 +673,7 @@ void CUIActorMenu::OnBtnPerformTradeSell(CUIWindow* w, void* d)
 				CUICellItem* ci = m_pTradeActorList->GetItemIdx(idx);
 				PIItem itm = (PIItem)ci->m_pData;
 				if (!itm) continue;
-				TradeEntry e;
-				e.sec  = itm->object().cNameSect().c_str();
-				e.cnd  = itm->GetCondition();
-				CWeaponAmmo* wa = smart_cast<CWeaponAmmo*>(&itm->object());
-				e.ammo = wa ? wa->m_boxCurr : u16(0);
-				CEatableItem* eat = itm->cast_eatable_item();
-				e.uses = eat ? eat->GetRemainingUses() : u8(0);
-				sync_items.push_back(e);
+				sync_items.push_back(XrrItemSnapshot::from_item(itm));
 			}
 		}
 
@@ -707,14 +690,14 @@ void CUIActorMenu::OnBtnPerformTradeSell(CUIWindow* w, void* d)
 			{
 				CGameObject* partner_go = smart_cast<CGameObject*>(m_pPartnerInvOwner);
 				npc_host_id = partner_go ? partner_go->ID() : 0;
-				for (const auto& e : sync_items)
-					xrr_host_broadcast_trade_delta(npc_host_id, false, e.sec.c_str(), e.cnd, e.ammo, e.uses);
+				for (const auto& snap : sync_items)
+					xrr_host_broadcast_trade_delta(npc_host_id, false, snap);
 			}
 			else
 			{
 				npc_host_id = xrr_pending_npc_lock_host_id();
-				for (const auto& e : sync_items)
-					xrr_send_trader_sell(npc_host_id, e.sec.c_str(), e.cnd, e.ammo, e.uses);
+				for (const auto& snap : sync_items)
+					xrr_send_trader_sell(npc_host_id, snap);
 			}
 		}
 	}

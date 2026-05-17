@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_container_sync.h"
+#include "xrr_item_snapshot.h"
 #include "xrr_pda_sync.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
@@ -15,12 +16,9 @@
 #include "script_engine.h"
 #include "InventoryOwner.h"
 #include "Inventory.h"
-#include "WeaponAmmo.h"
-#include "eatable_item.h"
 #include "ai_object_location.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
-#include "inventory_upgrade_manager.h"
 
 // ── Suppression map ─────────────────────────────────────────────────────────
 // Items currently in a container transfer. Prevents the engine's OnItemDrop /
@@ -141,36 +139,16 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
         }
     }
 
-    // Read item section + condition.
     CObject* item_obj = Level().Objects.net_Find(item_id);
     if (!item_obj) return;
-
     CInventoryItem* itm = smart_cast<CInventoryItem*>(item_obj);
     if (!itm) return;
 
-    const char* section   = itm->object().cNameSect().c_str();
-    const float condition = itm->GetCondition();
-    CWeaponAmmo* ammo     = smart_cast<CWeaponAmmo*>(item_obj);
-    const u16 ammo_count  = ammo ? ammo->m_boxCurr : u16(0);
-    CEatableItem* eat     = itm->cast_eatable_item();
-    const u8 remaining_uses = eat ? eat->GetRemainingUses() : u8(0);
-
-    // Collect upgrades (only meaningful for PUT — TAKE side just needs section+condition).
-    const CInventoryItem::Upgrades_type& upgs = itm->upgardes();
-    const u8 upg_count = upgs.size() < 255 ? static_cast<u8>(upgs.size()) : u8(255);
-
-    // Serialise CONTAINER_DELTA.
     XrrWriter w;
     w.w_u8(action);
     w.w_u8(kind);
     w.w_u32(host_id);
-    w.w_str(section);
-    w.w_f32(condition);
-    w.w_u16(ammo_count);
-    w.w_u8(remaining_uses);
-    w.w_u8(upg_count);
-    for (u8 ui = 0; ui < upg_count; ++ui)
-        w.w_str(upgs[ui].c_str());
+    XrrItemSnapshot::from_item(itm).write(w);
 
     if (mgr->is_host())
         mgr->send_rpc_all(XrrMsgType::CONTAINER_DELTA, w.buf);
@@ -323,30 +301,23 @@ void xrr_force_destroy_object(u16 id)
 // ── Deferred item property queue ────────────────────────────────────────────
 // Spawned items go through the server pipeline asynchronously — the game_object
 // doesn't exist yet when alife().create() returns. This queue retries until the
-// object comes online, then applies condition/ammo/remaining_uses.
+// object comes online, then applies the captured snapshot.
 
 struct PendingItemProps
 {
-    u16              item_id;
-    float            condition;
-    u16              ammo_count;
-    u8               remaining_uses;
-    u32              deadline;
-    xr_vector<xr_string> upgrades;
+    u16             item_id;
+    u32             deadline;
+    XrrItemSnapshot snap;
 };
 
 static xr_vector<PendingItemProps> s_pending_props;
 
-void xrr_defer_item_props(u16 item_id, float condition, u16 ammo_count, u8 remaining_uses,
-                          const xr_vector<xr_string>& upgrades)
+void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap)
 {
     PendingItemProps p;
-    p.item_id        = item_id;
-    p.condition      = condition;
-    p.ammo_count     = ammo_count;
-    p.remaining_uses = remaining_uses;
-    p.deadline       = Device.dwTimeGlobal + 2000;
-    p.upgrades       = upgrades;
+    p.item_id  = item_id;
+    p.deadline = Device.dwTimeGlobal + 2000;
+    p.snap     = std::move(snap);
     s_pending_props.push_back(std::move(p));
 }
 
@@ -369,29 +340,8 @@ void xrr_tick_pending_item_props()
             continue;
         }
 
-        CInventoryItem* itm = smart_cast<CInventoryItem*>(obj);
-        if (itm)
-            itm->SetCondition(read->condition);
-        if (read->ammo_count > 0)
-        {
-            CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(obj);
-            if (ammo) ammo->m_boxCurr = read->ammo_count;
-        }
-        if (read->remaining_uses > 0)
-        {
-            CEatableItem* eat = itm ? itm->cast_eatable_item() : nullptr;
-            if (eat) eat->SetRemainingUses(read->remaining_uses);
-        }
-        if (!read->upgrades.empty() && itm && ai().get_alife())
-        {
-            auto& umgr = ai().alife().inventory_upgrade_manager();
-            for (const auto& upg_str : read->upgrades)
-            {
-                shared_str upg(upg_str.c_str());
-                if (!itm->has_upgrade(upg))
-                    umgr.upgrade_install(*itm, upg, true);
-            }
-        }
+        if (CInventoryItem* itm = smart_cast<CInventoryItem*>(obj))
+            read->snap.apply_to(itm);
     }
     s_pending_props.erase(write, s_pending_props.end());
 }
@@ -434,373 +384,187 @@ static void container_release_item(u16 item_id)
     xrr_force_destroy_object(item_id);
 }
 
-// ── Corpse reconciliation (C++ fast-path) ───────────────────────────────────
-// Called directly from handle_container_contents when kind==1.
-// Parses host items from the wire reader, builds peer inventory map from
-// CInventoryOwner::inventory(), reconciles by section, applies properties.
+// ── Container reconciliation (C++ fast-path) ────────────────────────────────
+// Called from handle_container_contents. Reads N item snapshots from the wire,
+// builds a section→local-ids map from the local container, and reconciles:
+//   - matched pairs → snap.apply_to (covers condition/ammo/uses/addon/upgrades)
+//   - surplus host items → spawn + defer apply
+//   - surplus peer items → release
+// is_corpse: true iterates CInventoryOwner::inventory(), trailing u32 is money;
+//            false iterates CInventoryBox::m_items, no money tail.
 
-void xrr_reconcile_corpse(u16 host_id, u16 item_count, XrrReader& rd, u32 money)
+namespace {
+
+void collect_peer_ids_by_section(CObject* cont_obj, bool is_corpse,
+                                 xr_map<xr_string, xr_vector<u16>>& out)
 {
-    // --- Parse host items from wire ---
-    struct HostItem
+    if (is_corpse)
     {
-        xr_string section;
-        float     condition;
-        u16       ammo_count;
-        u8        remaining_uses;
-    };
-
-    xr_vector<HostItem> host_items;
-    host_items.reserve(item_count);
-
-    for (u16 i = 0; i < item_count; ++i)
-    {
-        XrrStrView sec = rd.r_str();
-        float cnd      = rd.r_f32();
-        u16   ammo     = rd.r_u16();
-        u8    ruses    = rd.r_u8();
-        if (!rd.good()) break;
-        if (sec.len == 0 || (sec.len == 9 && memcmp(sec.ptr, "_invalid_", 9) == 0))
-            continue;
-
-        HostItem hi;
-        hi.section        = xr_string(sec.ptr, sec.len);
-        hi.condition      = cnd;
-        hi.ammo_count     = ammo;
-        hi.remaining_uses = ruses;
-        host_items.push_back(hi);
-    }
-
-    if (rd.good() && (rd.end - rd.p) >= 4)
-        money = rd.r_u32();
-
-    // --- Translate mirror ID ---
-    XrrNetManager* mgr = XrrNetManager::get();
-    u16 local_id = host_id;
-    if (mgr && !mgr->is_host())
-    {
-        u16 cid = mgr->mirrors().client_id_including_dead(host_id);
-        if (cid != u16(-1))
-            local_id = cid;
-    }
-
-    CObject* cont_obj = Level().Objects.net_Find(local_id);
-    if (!cont_obj)
-    {
-        Msg("![xrRazom] reconcile_corpse: not found id=%u (host=%u)", local_id, host_id);
-        return;
-    }
-
-    CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj);
-    if (!owner)
-    {
-        Msg("![xrRazom] reconcile_corpse: not CInventoryOwner id=%u", local_id);
-        return;
-    }
-
-    // --- Build peer inventory map ---
-    struct PeerItem { u16 id; float condition; u16 ammo_count; u8 remaining_uses; };
-    typedef xr_vector<PeerItem> PeerItemVec;
-    xr_map<xr_string, PeerItemVec> peer_map;
-
-    for (TIItemContainer::iterator it = owner->inventory().m_all.begin();
-         it != owner->inventory().m_all.end(); ++it)
-    {
-        PIItem item = *it;
-        if (!item) continue;
-        PeerItem pi;
-        pi.id             = item->object().ID();
-        pi.condition      = item->GetCondition();
-        CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&item->object());
-        pi.ammo_count     = ammo ? ammo->m_boxCurr : u16(0);
-        CEatableItem* eat = item->cast_eatable_item();
-        pi.remaining_uses = eat ? eat->GetRemainingUses() : u8(0);
-        peer_map[item->object().cNameSect().c_str()].push_back(pi);
-    }
-
-    // --- Build host map (section → pointers into host_items) ---
-    xr_map<xr_string, xr_vector<HostItem*>> host_map;
-    for (size_t i = 0; i < host_items.size(); ++i)
-        host_map[host_items[i].section].push_back(&host_items[i]);
-
-    // --- Reconcile ---
-    CGameObject* go = smart_cast<CGameObject*>(cont_obj);
-    Fvector pos  = cont_obj->Position();
-    u32     lvid = go ? go->ai_location().level_vertex_id() : 0;
-    u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
-
-    u32 kept = 0, updated = 0, spawned = 0, released = 0;
-
-    for (xr_map<xr_string, xr_vector<HostItem*>>::iterator hm_it = host_map.begin();
-         hm_it != host_map.end(); ++hm_it)
-    {
-        const xr_string& section = hm_it->first;
-        xr_vector<HostItem*>& host_entries = hm_it->second;
-
-        xr_map<xr_string, PeerItemVec>::iterator peer_it = peer_map.find(section);
-        PeerItemVec* peer_items = (peer_it != peer_map.end()) ? &peer_it->second : nullptr;
-        u32 peer_count = peer_items ? static_cast<u32>(peer_items->size()) : 0;
-        u32 keep_count = std::min(static_cast<u32>(host_entries.size()), peer_count);
-
-        for (u32 i = 0; i < keep_count; ++i)
+        CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj);
+        if (!owner) return;
+        for (PIItem item : owner->inventory().m_all)
         {
-            ++kept;
-            PeerItem& pe  = (*peer_items)[i];
-            HostItem* he  = host_entries[i];
-
-            CObject* obj = Level().Objects.net_Find(pe.id);
-            if (!obj) continue;
-
-            CInventoryItem* itm = smart_cast<CInventoryItem*>(obj);
-            if (itm && pe.condition != he->condition)
-            {
-                itm->SetCondition(he->condition);
-                ++updated;
-            }
-            if (he->ammo_count > 0 && pe.ammo_count != he->ammo_count)
-            {
-                CWeaponAmmo* a = smart_cast<CWeaponAmmo*>(obj);
-                if (a) { a->m_boxCurr = he->ammo_count; ++updated; }
-            }
-            if (he->remaining_uses > 0 && pe.remaining_uses != he->remaining_uses)
-            {
-                CEatableItem* eat = itm ? itm->cast_eatable_item() : nullptr;
-                if (eat) { eat->SetRemainingUses(he->remaining_uses); ++updated; }
-            }
-        }
-
-        for (u32 i = keep_count; i < static_cast<u32>(host_entries.size()); ++i)
-        {
-            HostItem* he = host_entries[i];
-            CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-            CSE_Abstract* se = alife
-                ? CALifeSimulator__spawn_item2(alife, he->section.c_str(), pos, lvid, gvid, local_id)
-                : nullptr;
-            if (se)
-            {
-                ++spawned;
-                xrr_defer_item_props(se->ID, he->condition, he->ammo_count, he->remaining_uses);
-            }
-        }
-
-        if (peer_items)
-        {
-            for (u32 i = keep_count; i < peer_count; ++i)
-            {
-                container_release_item((*peer_items)[i].id);
-                ++released;
-            }
-        }
-
-        if (peer_it != peer_map.end())
-            peer_map.erase(peer_it);
-    }
-
-    for (xr_map<xr_string, PeerItemVec>::iterator rm_it = peer_map.begin();
-         rm_it != peer_map.end(); ++rm_it)
-    {
-        for (size_t i = 0; i < rm_it->second.size(); ++i)
-        {
-            container_release_item(rm_it->second[i].id);
-            ++released;
+            if (!item) continue;
+            out[item->object().cNameSect().c_str()].push_back(item->object().ID());
         }
     }
-
-    // --- Money sync ---
-    u32 cur_money = owner->get_money();
-    if (cur_money != money)
-        owner->set_money(money, false);
-
-    // --- Set death_dropped flag via Lua ---
-    if (go)
+    else
     {
-        luabind::functor<void> fn;
-        if (ai().script_engine().functor("se_save_var", fn))
-            fn(local_id, go->cName().c_str(), "death_dropped", true);
+        CInventoryBox* box = smart_cast<CInventoryBox*>(cont_obj);
+        if (!box) return;
+        for (u16 item_id : box->m_items)
+        {
+            CObject* item_obj = Level().Objects.net_Find(item_id);
+            CInventoryItem* itm = item_obj ? smart_cast<CInventoryItem*>(item_obj) : nullptr;
+            if (!itm) continue;
+            out[itm->object().cNameSect().c_str()].push_back(item_id);
+        }
     }
-
-    // --- Schedule UI refresh ---
-    xrr_schedule_container_refresh(local_id);
-
-    Msg("[xrRazom] reconcile_corpse: kept=%u updated=%u spawned=%u released=%u money=%u",
-        kept, updated, spawned, released, money);
 }
 
-// ── Inventory-box reconciliation (C++ fast-path) ────────────────────────────
-// Mirrors xrr_reconcile_corpse but iterates CInventoryBox::m_items.
-// No money sync, no death_dropped flag.
+} // namespace
 
-void xrr_reconcile_box(u16 host_id, u16 item_count, XrrReader& rd)
+void xrr_reconcile_container(u16 host_id, u16 item_count, XrrReader& rd,
+                             bool is_corpse, u32 money)
 {
-    // --- Parse host items from wire ---
-    struct HostItem
-    {
-        xr_string section;
-        float     condition;
-        u16       ammo_count;
-        u8        remaining_uses;
-    };
-
-    xr_vector<HostItem> host_items;
+    // --- Parse host snapshots from the wire ---
+    xr_vector<XrrItemSnapshot> host_items;
     host_items.reserve(item_count);
 
     for (u16 i = 0; i < item_count; ++i)
     {
-        XrrStrView sec = rd.r_str();
-        float cnd      = rd.r_f32();
-        u16   ammo     = rd.r_u16();
-        u8    ruses    = rd.r_u8();
-        if (!rd.good()) break;
-        if (sec.len == 0 || (sec.len == 9 && memcmp(sec.ptr, "_invalid_", 9) == 0))
-            continue;
-
-        HostItem hi;
-        hi.section        = xr_string(sec.ptr, sec.len);
-        hi.condition      = cnd;
-        hi.ammo_count     = ammo;
-        hi.remaining_uses = ruses;
-        host_items.push_back(hi);
+        XrrItemSnapshot s;
+        if (!s.read(rd)) break;
+        if (s.section.empty()) continue;          // legacy placeholder slot
+        host_items.push_back(std::move(s));
     }
 
-    // --- Translate host ID → local ID (peer stash map) ---
+    if (is_corpse && rd.good() && (rd.end - rd.p) >= 4)
+        money = rd.r_u32();
+
+    // --- Translate host ID → local ID ---
     XrrNetManager* mgr = XrrNetManager::get();
     u16 local_id = host_id;
     if (mgr && !mgr->is_host())
     {
-        u16 sid = XrrPdaSync::stash_local_id(host_id);
-        if (sid != u16(-1))
-            local_id = sid;
+        u16 cid = is_corpse
+            ? mgr->mirrors().client_id_including_dead(host_id)
+            : XrrPdaSync::stash_local_id(host_id);
+        if (cid != u16(-1)) local_id = cid;
     }
 
     CObject* cont_obj = Level().Objects.net_Find(local_id);
     if (!cont_obj)
     {
-        Msg("![xrRazom] reconcile_box: not found id=%u (host=%u)", local_id, host_id);
+        Msg("![xrRazom] reconcile_container: not found id=%u (host=%u) corpse=%d",
+            local_id, host_id, is_corpse ? 1 : 0);
         return;
     }
 
-    CInventoryBox* box = smart_cast<CInventoryBox*>(cont_obj);
-    if (!box)
+    // Sanity check container kind before iterating its contents.
+    if (is_corpse && !smart_cast<CInventoryOwner*>(cont_obj))
     {
-        Msg("![xrRazom] reconcile_box: not CInventoryBox id=%u", local_id);
+        Msg("![xrRazom] reconcile_container: not CInventoryOwner id=%u", local_id);
+        return;
+    }
+    if (!is_corpse && !smart_cast<CInventoryBox*>(cont_obj))
+    {
+        Msg("![xrRazom] reconcile_container: not CInventoryBox id=%u", local_id);
         return;
     }
 
-    // --- Build peer inventory map from box->m_items ---
-    struct PeerItem { u16 id; float condition; u16 ammo_count; u8 remaining_uses; };
-    typedef xr_vector<PeerItem> PeerItemVec;
-    xr_map<xr_string, PeerItemVec> peer_map;
+    // --- Build peer index: section → list of local item IDs ---
+    xr_map<xr_string, xr_vector<u16>> peer_map;
+    collect_peer_ids_by_section(cont_obj, is_corpse, peer_map);
 
-    for (xr_vector<u16>::iterator it = box->m_items.begin(); it != box->m_items.end(); ++it)
-    {
-        CObject* item_obj = Level().Objects.net_Find(*it);
-        if (!item_obj) continue;
-        CInventoryItem* itm = smart_cast<CInventoryItem*>(item_obj);
-        if (!itm) continue;
+    // --- Group host snapshots by section so we can pair them per section ---
+    xr_map<xr_string, xr_vector<XrrItemSnapshot*>> host_map;
+    for (XrrItemSnapshot& s : host_items)
+        host_map[s.section].push_back(&s);
 
-        PeerItem pi;
-        pi.id             = *it;
-        pi.condition      = itm->GetCondition();
-        CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(item_obj);
-        pi.ammo_count     = ammo ? ammo->m_boxCurr : u16(0);
-        CEatableItem* eat = itm->cast_eatable_item();
-        pi.remaining_uses = eat ? eat->GetRemainingUses() : u8(0);
-        peer_map[itm->object().cNameSect().c_str()].push_back(pi);
-    }
-
-    // --- Build host map (section → pointers into host_items) ---
-    xr_map<xr_string, xr_vector<HostItem*>> host_map;
-    for (size_t i = 0; i < host_items.size(); ++i)
-        host_map[host_items[i].section].push_back(&host_items[i]);
-
-    // --- Reconcile ---
     CGameObject* go = smart_cast<CGameObject*>(cont_obj);
     Fvector pos  = cont_obj->Position();
     u32     lvid = go ? go->ai_location().level_vertex_id() : 0;
     u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
 
-    u32 kept = 0, updated = 0, spawned = 0, released = 0;
+    u32 kept = 0, spawned = 0, released = 0;
 
-    for (xr_map<xr_string, xr_vector<HostItem*>>::iterator hm_it = host_map.begin();
-         hm_it != host_map.end(); ++hm_it)
+    for (auto& hm : host_map)
     {
-        const xr_string& section = hm_it->first;
-        xr_vector<HostItem*>& host_entries = hm_it->second;
+        const xr_string& section = hm.first;
+        xr_vector<XrrItemSnapshot*>& host_entries = hm.second;
 
-        xr_map<xr_string, PeerItemVec>::iterator peer_it = peer_map.find(section);
-        PeerItemVec* peer_items = (peer_it != peer_map.end()) ? &peer_it->second : nullptr;
-        u32 peer_count = peer_items ? static_cast<u32>(peer_items->size()) : 0;
-        u32 keep_count = std::min(static_cast<u32>(host_entries.size()), peer_count);
+        auto peer_it = peer_map.find(section);
+        xr_vector<u16>* peer_ids = (peer_it != peer_map.end()) ? &peer_it->second : nullptr;
+        const u32 peer_count = peer_ids ? static_cast<u32>(peer_ids->size()) : 0;
+        const u32 keep_count = std::min(static_cast<u32>(host_entries.size()), peer_count);
 
+        // Matched pairs — apply snapshot in-place.
         for (u32 i = 0; i < keep_count; ++i)
         {
             ++kept;
-            PeerItem& pe  = (*peer_items)[i];
-            HostItem* he  = host_entries[i];
-
-            CObject* obj = Level().Objects.net_Find(pe.id);
-            if (!obj) continue;
-
-            CInventoryItem* itm = smart_cast<CInventoryItem*>(obj);
-            if (itm && pe.condition != he->condition)
-            {
-                itm->SetCondition(he->condition);
-                ++updated;
-            }
-            if (he->ammo_count > 0 && pe.ammo_count != he->ammo_count)
-            {
-                CWeaponAmmo* a = smart_cast<CWeaponAmmo*>(obj);
-                if (a) { a->m_boxCurr = he->ammo_count; ++updated; }
-            }
-            if (he->remaining_uses > 0 && pe.remaining_uses != he->remaining_uses)
-            {
-                CEatableItem* eat = itm ? itm->cast_eatable_item() : nullptr;
-                if (eat) { eat->SetRemainingUses(he->remaining_uses); ++updated; }
-            }
+            CObject* obj = Level().Objects.net_Find((*peer_ids)[i]);
+            if (CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr)
+                host_entries[i]->apply_to(itm);
         }
 
+        // Surplus host items — spawn + defer apply.
         for (u32 i = keep_count; i < static_cast<u32>(host_entries.size()); ++i)
         {
-            HostItem* he = host_entries[i];
             CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
             CSE_Abstract* se = alife
-                ? CALifeSimulator__spawn_item2(alife, he->section.c_str(), pos, lvid, gvid, local_id)
+                ? CALifeSimulator__spawn_item2(alife, host_entries[i]->section.c_str(),
+                                               pos, lvid, gvid, local_id)
                 : nullptr;
             if (se)
             {
                 ++spawned;
-                xrr_defer_item_props(se->ID, he->condition, he->ammo_count, he->remaining_uses);
+                xrr_defer_item_props(se->ID, std::move(*host_entries[i]));
             }
         }
 
-        if (peer_items)
+        // Surplus peer items — release.
+        if (peer_ids)
         {
             for (u32 i = keep_count; i < peer_count; ++i)
             {
-                container_release_item((*peer_items)[i].id);
+                container_release_item((*peer_ids)[i]);
                 ++released;
             }
-        }
-
-        if (peer_it != peer_map.end())
             peer_map.erase(peer_it);
+        }
     }
 
-    for (xr_map<xr_string, PeerItemVec>::iterator rm_it = peer_map.begin();
-         rm_it != peer_map.end(); ++rm_it)
+    // Peer-only sections — release everything.
+    for (auto& pm : peer_map)
     {
-        for (size_t i = 0; i < rm_it->second.size(); ++i)
+        for (u16 id : pm.second)
         {
-            container_release_item(rm_it->second[i].id);
+            container_release_item(id);
             ++released;
         }
     }
 
-    // --- Schedule UI refresh ---
+    // --- Corpse-only tail: money + death_dropped flag ---
+    if (is_corpse)
+    {
+        if (CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj))
+        {
+            if (owner->get_money() != money)
+                owner->set_money(money, false);
+        }
+        if (go)
+        {
+            luabind::functor<void> fn;
+            if (ai().script_engine().functor("se_save_var", fn))
+                fn(local_id, go->cName().c_str(), "death_dropped", true);
+        }
+    }
+
     xrr_schedule_container_refresh(local_id);
 
-    Msg("[xrRazom] reconcile_box: kept=%u updated=%u spawned=%u released=%u",
-        kept, updated, spawned, released);
+    Msg("[xrRazom] reconcile_container: corpse=%d id=%u kept=%u spawned=%u released=%u money=%u",
+        is_corpse ? 1 : 0, local_id, kept, spawned, released, is_corpse ? money : 0);
 }
 
 // ── Single-item container delta (C++ fast-path) ────────────────────────────
@@ -808,9 +572,7 @@ void xrr_reconcile_box(u16 host_id, u16 item_count, XrrReader& rd)
 // PUT:  spawn item in container, defer property application.
 
 void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
-                               const char* section, u16 sec_len,
-                               float condition, u16 ammo_count, u8 remaining_uses,
-                               const xr_vector<xr_string>& upgrades)
+                               const XrrItemSnapshot& snap)
 {
     CObject* cont_obj = Level().Objects.net_Find(local_cont_id);
     if (!cont_obj)
@@ -819,55 +581,41 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
         return;
     }
 
-    xr_string sec_str(section, sec_len);
+    auto find_matching_id = [&](auto&& iterate_ids) -> u16 {
+        u16 found = u16(-1);
+        iterate_ids([&](u16 id) -> bool {
+            CObject* obj = Level().Objects.net_Find(id);
+            CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
+            if (!itm) return false;
+            if (xr_strcmp(itm->object().cNameSect().c_str(), snap.section.c_str()) != 0)
+                return false;
+            float diff = itm->GetCondition() - snap.condition;
+            if (diff < 0) diff = -diff;
+            if (diff < 0.02f) { found = id; return true; }
+            return false;
+        });
+        return found;
+    };
 
     if (action == 0) // TAKE
     {
         u16 found_id = u16(-1);
-
-        if (kind == 0) // inventory box
+        if (kind == 0)
         {
             CInventoryBox* box = smart_cast<CInventoryBox*>(cont_obj);
             if (!box) return;
-
-            for (xr_vector<u16>::iterator it = box->m_items.begin();
-                 it != box->m_items.end(); ++it)
-            {
-                CObject* item_obj = Level().Objects.net_Find(*it);
-                if (!item_obj) continue;
-                CInventoryItem* itm = smart_cast<CInventoryItem*>(item_obj);
-                if (!itm) continue;
-                if (xr_strcmp(itm->object().cNameSect().c_str(), sec_str.c_str()) != 0)
-                    continue;
-                float diff = itm->GetCondition() - condition;
-                if (diff < 0) diff = -diff;
-                if (diff < 0.02f)
-                {
-                    found_id = *it;
-                    break;
-                }
-            }
+            found_id = find_matching_id([&](auto&& visit) {
+                for (u16 id : box->m_items) if (visit(id)) break;
+            });
         }
-        else // corpse
+        else
         {
             CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj);
             if (!owner) return;
-
-            for (TIItemContainer::iterator it = owner->inventory().m_all.begin();
-                 it != owner->inventory().m_all.end(); ++it)
-            {
-                PIItem item = *it;
-                if (!item) continue;
-                if (xr_strcmp(item->object().cNameSect().c_str(), sec_str.c_str()) != 0)
-                    continue;
-                float diff = item->GetCondition() - condition;
-                if (diff < 0) diff = -diff;
-                if (diff < 0.02f)
-                {
-                    found_id = item->object().ID();
-                    break;
-                }
-            }
+            found_id = find_matching_id([&](auto&& visit) {
+                for (PIItem item : owner->inventory().m_all)
+                    if (item && visit(item->object().ID())) break;
+            });
         }
 
         if (found_id != u16(-1))
@@ -882,10 +630,10 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
 
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
         CSE_Abstract* se = alife
-            ? CALifeSimulator__spawn_item2(alife, sec_str.c_str(), pos, lvid, gvid, local_cont_id)
+            ? CALifeSimulator__spawn_item2(alife, snap.section.c_str(), pos, lvid, gvid, local_cont_id)
             : nullptr;
         if (se)
-            xrr_defer_item_props(se->ID, condition, ammo_count, remaining_uses, upgrades);
+            xrr_defer_item_props(se->ID, snap);
     }
 }
 
@@ -1008,22 +756,9 @@ void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind,
         {
             CObject* itm_obj = Level().Objects.net_Find(item_id);
             CInventoryItem* itm = itm_obj ? smart_cast<CInventoryItem*>(itm_obj) : nullptr;
-            if (itm)
-            {
-                w.w_str(itm->object().cNameSect().c_str());
-                w.w_f32(itm->GetCondition());
-                CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(itm_obj);
-                w.w_u16(ammo ? ammo->m_boxCurr : u16(0));
-                CEatableItem* eat = itm->cast_eatable_item();
-                w.w_u8(eat ? eat->GetRemainingUses() : u8(0));
-            }
-            else
-            {
-                w.w_str("_invalid_");
-                w.w_f32(1.0f);
-                w.w_u16(0);
-                w.w_u8(0);
-            }
+            // from_item(nullptr) writes a default snapshot (empty section);
+            // peer's reconcile_container skips empty-section slots.
+            XrrItemSnapshot::from_item(itm).write(w);
         }
     }
     else
@@ -1041,12 +776,7 @@ void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind,
         for (PIItem item : owner->inventory().m_all)
         {
             if (!item || item->IsInvalid()) continue;
-            w.w_str(item->object().cNameSect().c_str());
-            w.w_f32(item->GetCondition());
-            CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&item->object());
-            w.w_u16(ammo ? ammo->m_boxCurr : u16(0));
-            CEatableItem* eat = item->cast_eatable_item();
-            w.w_u8(eat ? eat->GetRemainingUses() : u8(0));
+            XrrItemSnapshot::from_item(item).write(w);
         }
         w.w_u32(static_cast<u32>(owner->get_money()));
     }

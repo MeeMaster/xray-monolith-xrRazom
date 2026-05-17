@@ -7,6 +7,7 @@
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_pda_sync.h"
 #include "Level.h"
 #include "Actor.h"
@@ -75,10 +76,7 @@ static void handle_container_contents(lua_State* L, XrrReader& rd)
     Msg("[xrRazom] handle_container_contents: id=%u kind=%u items=%u solicited=%d",
         id, kind, item_count, solicited ? 1 : 0);
 
-    if (kind == 1)
-        xrr_reconcile_corpse(id, item_count, rd, 0);
-    else
-        xrr_reconcile_box(id, item_count, rd);
+    xrr_reconcile_container(id, item_count, rd, /*is_corpse=*/kind == 1, /*money=*/0);
 
     if (solicited)
         xrr_mark_container_synced(id);
@@ -92,29 +90,13 @@ static void handle_container_contents(lua_State* L, XrrReader& rd)
 
 static void handle_container_delta(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
 {
-    const u8  action     = rd.r_u8();
-    const u8  kind       = rd.r_u8();
-    const u32 cont_id    = rd.r_u32();
-    XrrStrView section   = rd.r_str();
-    const float condition = rd.r_f32();
-    const u16 ammo_count = rd.r_u16();
-    const u8  remaining_uses = rd.r_u8();
+    const u8  action  = rd.r_u8();
+    const u8  kind    = rd.r_u8();
+    const u32 cont_id = rd.r_u32();
+    XrrItemSnapshot snap;
+    if (!snap.read(rd)) return;
 
-    // Read upgrade list (appended after remaining_uses in new format).
-    xr_vector<xr_string> upgrades;
-    if (rd.good())
-    {
-        const u8 upg_count = rd.r_u8();
-        for (u8 ui = 0; ui < upg_count && rd.good(); ++ui)
-        {
-            XrrStrView sv = rd.r_str();
-            upgrades.emplace_back(sv.ptr, sv.len);
-        }
-    }
-
-    if (!rd.good()) return;
-
-    // Host: re-broadcast to all other peers (include upgrade list)
+    // Host: re-broadcast to all other peers
     auto* mgr = XrrNetManager::get();
     if (mgr && mgr->is_host())
     {
@@ -122,39 +104,27 @@ static void handle_container_delta(lua_State* /*L*/, XrrReader& rd, HSteamNetCon
         w.w_u8(action);
         w.w_u8(kind);
         w.w_u32(cont_id);
-        w.w_str(xr_string(section.ptr, section.len).c_str());
-        w.w_f32(condition);
-        w.w_u16(ammo_count);
-        w.w_u8(remaining_uses);
-        u8 upg_count = upgrades.size() < 255 ? static_cast<u8>(upgrades.size()) : u8(255);
-        w.w_u8(upg_count);
-        for (u8 ui = 0; ui < upg_count; ++ui)
-            w.w_str(upgrades[ui].c_str());
+        snap.write(w);
         mgr->send_rpc_all_except(sender, XrrMsgType::CONTAINER_DELTA, w.buf);
     }
 
     // Translate host-side container ID to local ID on peer
     u32 local_cont = cont_id;
+    if (mgr && !mgr->is_host())
     {
-        auto* mgr_t = XrrNetManager::get();
-        if (mgr_t && !mgr_t->is_host())
+        if (kind == 1)
         {
-            if (kind == 1)
-            {
-                u16 cid = mgr_t->mirrors().client_id_including_dead(cont_id);
-                if (cid != u16(-1)) local_cont = cid;
-            }
-            else if (kind == 0)
-            {
-                u16 sid = XrrPdaSync::stash_local_id(cont_id);
-                if (sid != u16(-1)) local_cont = sid;
-            }
+            u16 cid = mgr->mirrors().client_id_including_dead(cont_id);
+            if (cid != u16(-1)) local_cont = cid;
+        }
+        else if (kind == 0)
+        {
+            u16 sid = XrrPdaSync::stash_local_id(cont_id);
+            if (sid != u16(-1)) local_cont = sid;
         }
     }
 
-    xrr_apply_container_delta(action, kind, static_cast<u16>(local_cont),
-                              section.ptr, section.len,
-                              condition, ammo_count, remaining_uses, upgrades);
+    xrr_apply_container_delta(action, kind, static_cast<u16>(local_cont), snap);
 
     xrr_schedule_container_refresh(static_cast<u16>(local_cont));
 }
@@ -328,57 +298,46 @@ static void handle_trader_stock_resp(lua_State* /*L*/, XrrReader& rd)
 
 static void handle_trader_buy(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
 {
-    u32 npc_host_id      = rd.r_u32();
-    XrrStrView section   = rd.r_str();
-    float condition      = rd.r_f32();
-    u16 ammo_count       = rd.r_u16();
-    u8 remaining_uses    = rd.r_u8();
-    if (!rd.good()) return;
+    u32 npc_host_id = rd.r_u32();
+    XrrItemSnapshot snap;
+    if (!snap.read(rd)) return;
 
-    xr_string sec_str(section.ptr, section.len);
-    xrr_host_process_buy(npc_host_id, sec_str.c_str(), condition, ammo_count, remaining_uses, sender);
+    xrr_host_process_buy(npc_host_id, snap, sender);
 
     if (auto* mgr = XrrNetManager::get())
     {
         xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
         if (!nick.empty())
-            mgr->peer_db().on_trader_buy(nick.c_str(), sec_str.c_str(), condition);
+            mgr->peer_db().on_trader_buy(nick.c_str(), snap.section.c_str(), snap.condition);
     }
 }
 
 static void handle_trader_sell(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
 {
-    u32 npc_host_id      = rd.r_u32();
-    XrrStrView section   = rd.r_str();
-    float condition      = rd.r_f32();
-    u16 ammo_count       = rd.r_u16();
-    u8 remaining_uses    = rd.r_u8();
-    if (!rd.good()) return;
+    u32 npc_host_id = rd.r_u32();
+    XrrItemSnapshot snap;
+    if (!snap.read(rd)) return;
 
-    xr_string sec_str(section.ptr, section.len);
-    xrr_host_process_sell(npc_host_id, sec_str.c_str(), condition, ammo_count, remaining_uses, sender);
+    xrr_host_process_sell(npc_host_id, snap, sender);
 
     if (auto* mgr = XrrNetManager::get())
     {
         xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
         if (!nick.empty())
-            mgr->peer_db().on_trader_sell(nick.c_str(), sec_str.c_str());
+            mgr->peer_db().on_trader_sell(nick.c_str(), snap.section.c_str());
     }
 }
 
 static void handle_trader_delta(lua_State* /*L*/, XrrReader& rd)
 {
-    u32 npc_host_id     = rd.r_u32();
-    u8  action          = rd.r_u8();
-    XrrStrView section  = rd.r_str();
-    float condition     = rd.r_f32();
-    u16 ammo_count      = rd.r_u16();
-    u8 remaining_uses   = rd.r_u8();
-    u32 new_money       = rd.r_u32();
+    u32 npc_host_id = rd.r_u32();
+    u8  action      = rd.r_u8();
+    XrrItemSnapshot snap;
+    if (!snap.read(rd)) return;
+    u32 new_money   = rd.r_u32();
     if (!rd.good()) return;
 
-    xrr_apply_trader_delta(npc_host_id, action, section, condition,
-                           ammo_count, remaining_uses, new_money);
+    xrr_apply_trader_delta(npc_host_id, action, snap, new_money);
 }
 
 // ── Dispatcher ───────────────────────────────────────────────────────────────

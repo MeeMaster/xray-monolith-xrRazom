@@ -1,0 +1,131 @@
+#include "stdafx.h"
+#include "pch_script.h"
+#include "xrr_item_snapshot.h"
+#include "../core/xrr_buf.h"
+#include "Inventory_item.h"
+#include "WeaponAmmo.h"
+#include "Weapon.h"
+#include "eatable_item.h"
+#include "GameObject.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "inventory_upgrade_manager.h"
+
+void XrrItemSnapshot::write(XrrWriter& w) const
+{
+    w.w_str(section.c_str());
+    w.w_f32(condition);
+    w.w_u16(ammo_count);
+    w.w_u8(remaining_uses);
+    w.w_u8(addon_state);
+    const u8 upg_count = upgrades.size() < 255
+        ? static_cast<u8>(upgrades.size())
+        : u8(255);
+    w.w_u8(upg_count);
+    for (u8 i = 0; i < upg_count; ++i)
+        w.w_str(upgrades[i].c_str());
+}
+
+bool XrrItemSnapshot::read(XrrReader& r)
+{
+    XrrStrView sec = r.r_str();
+    if (!r.good()) return false;
+    section.assign(sec.ptr, sec.len);
+
+    condition      = r.r_f32();
+    ammo_count     = r.r_u16();
+    remaining_uses = r.r_u8();
+    addon_state    = r.r_u8();
+    const u8 upg_count = r.r_u8();
+    if (!r.good()) return false;
+
+    upgrades.clear();
+    upgrades.reserve(upg_count);
+    for (u8 i = 0; i < upg_count; ++i)
+    {
+        XrrStrView upg = r.r_str();
+        if (!r.good()) return false;
+        upgrades.emplace_back(upg.ptr, upg.len);
+    }
+    return true;
+}
+
+XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm)
+{
+    XrrItemSnapshot s;
+    if (!itm) return s;
+
+    CGameObject& go = itm->object();
+    s.section   = go.cNameSect().c_str();
+    s.condition = itm->GetCondition();
+
+    if (CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&go))
+        s.ammo_count = ammo->m_boxCurr;
+
+    if (CEatableItem* eat = itm->cast_eatable_item())
+        s.remaining_uses = eat->GetRemainingUses();
+
+    if (CWeapon* wpn = smart_cast<CWeapon*>(&go))
+        s.addon_state = wpn->GetAddonsState();
+
+    const CInventoryItem::Upgrades_type& upgs = itm->upgardes();
+    s.upgrades.reserve(upgs.size());
+    for (size_t i = 0; i < upgs.size(); ++i)
+        s.upgrades.emplace_back(upgs[i].c_str());
+
+    return s;
+}
+
+void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
+{
+    if (!itm) return;
+
+    CGameObject& go = itm->object();
+
+    if (itm->GetCondition() != condition)
+        itm->SetCondition(condition);
+
+    if (ammo_count > 0)
+    {
+        if (CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&go))
+        {
+            if (ammo->m_boxCurr != ammo_count)
+                ammo->m_boxCurr = ammo_count;
+        }
+    }
+
+    if (remaining_uses > 0)
+    {
+        if (CEatableItem* eat = itm->cast_eatable_item())
+        {
+            if (eat->GetRemainingUses() != remaining_uses)
+                eat->SetRemainingUses(remaining_uses);
+        }
+    }
+
+    // Only re-init addons when the bitfield actually changes. Calling
+    // InitAddons() unconditionally races the physics worker thread — geoms
+    // for the kept item can be re-registered while ODE is iterating, leaving
+    // dxGeomUserData::ph_ref_object pointing at freed memory and crashing
+    // the next contact-mark callback. The vanilla engine never re-calls
+    // InitAddons() outside of Weapon::Load + actual addon changes.
+    if (CWeapon* wpn = smart_cast<CWeapon*>(&go))
+    {
+        if (wpn->GetAddonsState() != addon_state)
+        {
+            wpn->SetAddonsState(addon_state);
+            wpn->InitAddons();
+        }
+    }
+
+    if (!upgrades.empty() && ai().get_alife())
+    {
+        auto& umgr = ai().alife().inventory_upgrade_manager();
+        for (const xr_string& upg_str : upgrades)
+        {
+            shared_str upg(upg_str.c_str());
+            if (!itm->has_upgrade(upg))
+                umgr.upgrade_install(*itm, upg, true);
+        }
+    }
+}

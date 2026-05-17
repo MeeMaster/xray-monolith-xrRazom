@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_trade_sync.h"
+#include "xrr_item_snapshot.h"
 #include "xrr_npc_lock.h"
 #include "xrr_container_sync.h"
 #include "../net/xrr_net_manager.h"
@@ -10,8 +11,6 @@
 #include "Inventory_item.h"
 #include "InventoryOwner.h"
 #include "Inventory.h"
-#include "WeaponAmmo.h"
-#include "eatable_item.h"
 #include "GameObject.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
@@ -44,19 +43,11 @@ bool xrr_trade_is_synced(u32 host_id)    { return s_synced_traders.count(host_id
 
 // ── Pending trader stock (for mirror NPCs that spawn after stock message) ───
 
-struct PendingHostItem
-{
-    xr_string section;
-    float     condition;
-    u16       ammo_count;
-    u8        remaining_uses;
-};
-
 struct PendingTraderStock
 {
     u32                        host_id;
     u32                        money;
-    xr_vector<PendingHostItem> items;
+    xr_vector<XrrItemSnapshot> items;
 };
 
 static xr_vector<PendingTraderStock> s_pending_stocks;
@@ -134,27 +125,13 @@ void xrr_send_trader_stock(HSteamNetConnection peer, u32 npc_host_id)
     size_t count_pos = w.buf.size();
     w.w_u16(0); // placeholder
 
-    for (TIItemContainer::iterator it = owner->inventory().m_all.begin();
-         it != owner->inventory().m_all.end(); ++it)
+    for (PIItem item : owner->inventory().m_all)
     {
-        PIItem item = *it;
         if (!item) continue;
-
-        const char* section = item->object().cNameSect().c_str();
-        float cnd           = item->GetCondition();
-        CWeaponAmmo* ammo   = smart_cast<CWeaponAmmo*>(&item->object());
-        u16 ammo_count      = ammo ? ammo->m_boxCurr : u16(0);
-        CEatableItem* eat   = item->cast_eatable_item();
-        u8 remaining_uses   = eat ? eat->GetRemainingUses() : u8(0);
-
-        w.w_str(section);
-        w.w_f32(cnd);
-        w.w_u16(ammo_count);
-        w.w_u8(remaining_uses);
+        XrrItemSnapshot::from_item(item).write(w);
         ++count;
     }
 
-    // Patch item_count
     memcpy(&w.buf[count_pos], &count, sizeof(u16));
 
     mgr->send_rpc_to_conn(peer, XrrMsgType::TRADER_STOCK_RESP, w.buf);
@@ -163,7 +140,7 @@ void xrr_send_trader_stock(HSteamNetConnection peer, u32 npc_host_id)
 // ── Reconciliation helper ───────────────────────────────────────────────────
 
 static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj,
-                                       const xr_vector<PendingHostItem>& host_items,
+                                       const xr_vector<XrrItemSnapshot>& host_items,
                                        u32 trader_money, u16 local_id)
 {
     // Diff-based: compare existing peer inventory against host's list by section.
@@ -195,7 +172,7 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
     //    then spawn the rest. Track which host items need spawning so we get
     //    their condition / ammo / uses right.
     std::unordered_map<std::string, u32> consumed;  // section → how many local kept
-    xr_vector<const PendingHostItem*> to_spawn;
+    xr_vector<const XrrItemSnapshot*> to_spawn;
     for (size_t i = 0; i < host_items.size(); ++i)
     {
         const char* sec = host_items[i].section.c_str();
@@ -265,14 +242,14 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
     u32 spawned = 0, spawn_fail = 0;
     for (size_t i = 0; i < to_spawn.size(); ++i)
     {
-        const PendingHostItem& he = *to_spawn[i];
+        const XrrItemSnapshot& he = *to_spawn[i];
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
         CSE_Abstract* se = alife
             ? CALifeSimulator__spawn_item2(alife, he.section.c_str(), pos, lvid, gvid, local_id)
             : nullptr;
         if (se)
         {
-            xrr_defer_item_props(se->ID, he.condition, he.ammo_count, he.remaining_uses);
+            xrr_defer_item_props(se->ID, he);
             ++spawned;
         }
         else
@@ -301,23 +278,14 @@ void xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui)
     if (!rd.good()) return;
 
     // Parse host items
-    xr_vector<PendingHostItem> host_items;
+    xr_vector<XrrItemSnapshot> host_items;
     host_items.reserve(item_count);
 
     for (u16 i = 0; i < item_count; ++i)
     {
-        XrrStrView sec = rd.r_str();
-        float cnd      = rd.r_f32();
-        u16   ammo     = rd.r_u16();
-        u8    ruses    = rd.r_u8();
-        if (!rd.good()) break;
-
-        PendingHostItem hi;
-        hi.section        = xr_string(sec.ptr, sec.len);
-        hi.condition      = cnd;
-        hi.ammo_count     = ammo;
-        hi.remaining_uses = ruses;
-        host_items.push_back(hi);
+        XrrItemSnapshot s;
+        if (!s.read(rd)) break;
+        host_items.push_back(std::move(s));
     }
 
     // Translate host_id → local_id
@@ -364,8 +332,7 @@ void xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui)
 // ── Host: broadcast trade delta ─────────────────────────────────────────────
 
 static void broadcast_trade_delta_impl(u32 npc_host_id, bool removed,
-                                       const char* section, float condition,
-                                       u16 ammo_count, u8 remaining_uses,
+                                       const XrrItemSnapshot& snap,
                                        HSteamNetConnection exclude)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -378,10 +345,7 @@ static void broadcast_trade_delta_impl(u32 npc_host_id, bool removed,
     XrrWriter w;
     w.w_u32(npc_host_id);
     w.w_u8(removed ? 0 : 1);
-    w.w_str(section);
-    w.w_f32(condition);
-    w.w_u16(ammo_count);
-    w.w_u8(remaining_uses);
+    snap.write(w);
     w.w_u32(new_money);
 
     if (exclude != k_HSteamNetConnection_Invalid)
@@ -391,17 +355,14 @@ static void broadcast_trade_delta_impl(u32 npc_host_id, bool removed,
 }
 
 void xrr_host_broadcast_trade_delta(u32 npc_host_id, bool removed,
-                                    const char* section, float condition,
-                                    u16 ammo_count, u8 remaining_uses)
+                                    const XrrItemSnapshot& snap)
 {
-    broadcast_trade_delta_impl(npc_host_id, removed, section, condition,
-                               ammo_count, remaining_uses, k_HSteamNetConnection_Invalid);
+    broadcast_trade_delta_impl(npc_host_id, removed, snap, k_HSteamNetConnection_Invalid);
 }
 
 // ── Host: process peer buy ──────────────────────────────────────────────────
 
-void xrr_host_process_buy(u32 npc_host_id, const char* section,
-                          float condition, u16 ammo_count, u8 remaining_uses,
+void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
                           HSteamNetConnection buyer)
 {
     if (!g_pGameLevel) return;
@@ -416,37 +377,32 @@ void xrr_host_process_buy(u32 npc_host_id, const char* section,
     if (!owner) return;
 
     PIItem found_item = nullptr;
-    for (TIItemContainer::iterator it = owner->inventory().m_all.begin();
-         it != owner->inventory().m_all.end(); ++it)
+    for (PIItem item : owner->inventory().m_all)
     {
-        PIItem item = *it;
         if (!item) continue;
-        if (xr_strcmp(item->object().cNameSect().c_str(), section) != 0) continue;
-        if (_abs(item->GetCondition() - condition) > 0.01f) continue;
-
-        CWeaponAmmo* wa = smart_cast<CWeaponAmmo*>(&item->object());
-        if (wa && wa->m_boxCurr != ammo_count) continue;
-
+        if (xr_strcmp(item->object().cNameSect().c_str(), snap.section.c_str()) != 0) continue;
+        if (_abs(item->GetCondition() - snap.condition) > 0.01f) continue;
+        // Section+condition match is sufficient; ammo_count differs naturally
+        // on stackable ammo and shouldn't gate the find.
         found_item = item;
         break;
     }
 
     if (!found_item)
     {
-        Msg("![xrRazom] host_process_buy: item not found sec=%s npc=%u", section, npc_host_id);
+        Msg("![xrRazom] host_process_buy: item not found sec=%s npc=%u",
+            snap.section.c_str(), npc_host_id);
         return;
     }
 
     xrr_force_destroy_object(found_item->object().ID());
 
-    broadcast_trade_delta_impl(npc_host_id, true, section, condition,
-                               ammo_count, remaining_uses, buyer);
+    broadcast_trade_delta_impl(npc_host_id, true, snap, buyer);
 }
 
 // ── Host: process peer sell ─────────────────────────────────────────────────
 
-void xrr_host_process_sell(u32 npc_host_id, const char* section,
-                           float condition, u16 ammo_count, u8 remaining_uses,
+void xrr_host_process_sell(u32 npc_host_id, const XrrItemSnapshot& snap,
                            HSteamNetConnection seller)
 {
     if (!g_pGameLevel) return;
@@ -466,24 +422,24 @@ void xrr_host_process_sell(u32 npc_host_id, const char* section,
 
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     CSE_Abstract* se = alife
-        ? CALifeSimulator__spawn_item2(alife, section, pos, lvid, gvid, static_cast<u16>(npc_host_id))
+        ? CALifeSimulator__spawn_item2(alife, snap.section.c_str(), pos, lvid, gvid,
+                                       static_cast<u16>(npc_host_id))
         : nullptr;
 
     if (!se)
     {
-        Msg("![xrRazom] host_process_sell: spawn FAILED sec=%s npc=%u", section, npc_host_id);
+        Msg("![xrRazom] host_process_sell: spawn FAILED sec=%s npc=%u",
+            snap.section.c_str(), npc_host_id);
         return;
     }
-    xrr_defer_item_props(se->ID, condition, ammo_count, remaining_uses);
+    xrr_defer_item_props(se->ID, snap);
 
-    broadcast_trade_delta_impl(npc_host_id, false, section, condition,
-                               ammo_count, remaining_uses, seller);
+    broadcast_trade_delta_impl(npc_host_id, false, snap, seller);
 }
 
 // ── Peer: apply trader delta ────────────────────────────────────────────────
 
-void xrr_apply_trader_delta(u32 npc_host_id, u8 action, XrrStrView section,
-                            float condition, u16 ammo_count, u8 remaining_uses,
+void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& snap,
                             u32 new_money)
 {
     if (!g_pGameLevel) return;
@@ -506,13 +462,12 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, XrrStrView section,
             if (s_pending_stocks[pi].host_id != npc_host_id) continue;
             PendingTraderStock& ps = s_pending_stocks[pi];
             ps.money = new_money;
-            xr_string sec_s(section.ptr, section.len);
             if (action == 0)
             {
                 for (size_t j = 0; j < ps.items.size(); ++j)
                 {
-                    if (ps.items[j].section == sec_s &&
-                        _abs(ps.items[j].condition - condition) < 0.02f)
+                    if (ps.items[j].section == snap.section &&
+                        _abs(ps.items[j].condition - snap.condition) < 0.02f)
                     {
                         ps.items.erase(ps.items.begin() + j);
                         break;
@@ -521,12 +476,7 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, XrrStrView section,
             }
             else
             {
-                PendingHostItem hi;
-                hi.section        = sec_s;
-                hi.condition      = condition;
-                hi.ammo_count     = ammo_count;
-                hi.remaining_uses = remaining_uses;
-                ps.items.push_back(hi);
+                ps.items.push_back(snap);
             }
             return;
         }
@@ -536,18 +486,13 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, XrrStrView section,
     CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj);
     if (!owner) return;
 
-    xr_string sec_str(section.ptr, section.len);
-
     if (action == 0) // removed from NPC
     {
-        for (TIItemContainer::iterator it = owner->inventory().m_all.begin();
-             it != owner->inventory().m_all.end(); ++it)
+        for (PIItem item : owner->inventory().m_all)
         {
-            PIItem item = *it;
             if (!item) continue;
-            if (xr_strcmp(item->object().cNameSect().c_str(), sec_str.c_str()) != 0) continue;
-            if (_abs(item->GetCondition() - condition) > 0.01f) continue;
-
+            if (xr_strcmp(item->object().cNameSect().c_str(), snap.section.c_str()) != 0) continue;
+            if (_abs(item->GetCondition() - snap.condition) > 0.01f) continue;
             xrr_force_destroy_object(item->object().ID());
             break;
         }
@@ -562,14 +507,15 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, XrrStrView section,
 
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
         CSE_Abstract* se = alife
-            ? CALifeSimulator__spawn_item2(alife, sec_str.c_str(), pos, lvid, gvid, local_id)
+            ? CALifeSimulator__spawn_item2(alife, snap.section.c_str(), pos, lvid, gvid, local_id)
             : nullptr;
         if (se)
-            xrr_defer_item_props(se->ID, condition, ammo_count, remaining_uses);
+            xrr_defer_item_props(se->ID, snap);
     }
 
     owner->set_money(new_money, false);
-    Msg("[xrRazom] apply_trader_delta: npc=%u action=%u sec=%s", local_id, action, sec_str.c_str());
+    Msg("[xrRazom] apply_trader_delta: npc=%u action=%u sec=%s",
+        local_id, action, snap.section.c_str());
 }
 
 // ── Tick pending trader stocks ──────────────────────────────────────────────
@@ -658,12 +604,7 @@ void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id)
     CInventoryItem* itm = smart_cast<CInventoryItem*>(item_obj);
     if (!itm) return;
 
-    const char* section = itm->object().cNameSect().c_str();
-    float condition     = itm->GetCondition();
-    CWeaponAmmo* ammo   = smart_cast<CWeaponAmmo*>(item_obj);
-    u16 ammo_count      = ammo ? ammo->m_boxCurr : u16(0);
-    CEatableItem* eat   = itm->cast_eatable_item();
-    u8 remaining_uses   = eat ? eat->GetRemainingUses() : u8(0);
+    XrrItemSnapshot snap = XrrItemSnapshot::from_item(itm);
 
     // Resolve host-side NPC id
     u32 npc_host_id = npc_id;
@@ -676,15 +617,14 @@ void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id)
 
     if (mgr->is_host())
     {
-        xrr_host_broadcast_trade_delta(npc_host_id, item_removed_from_npc,
-                                       section, condition, ammo_count, remaining_uses);
+        xrr_host_broadcast_trade_delta(npc_host_id, item_removed_from_npc, snap);
     }
     else
     {
         if (item_removed_from_npc)
-            xrr_send_trader_buy(npc_host_id, section, condition, ammo_count, remaining_uses);
+            xrr_send_trader_buy(npc_host_id, snap);
         else
-            xrr_send_trader_sell(npc_host_id, section, condition, ammo_count, remaining_uses);
+            xrr_send_trader_sell(npc_host_id, snap);
     }
 }
 
@@ -793,22 +733,13 @@ void xrr_tick_restock_diffs()
             old_ids.insert(snap_it->second.item_ids[j]);
 
         u32 deltas = 0;
-        for (TIItemContainer::iterator it = owner->inventory().m_all.begin();
-             it != owner->inventory().m_all.end(); ++it)
+        for (PIItem item : owner->inventory().m_all)
         {
-            PIItem item = *it;
             if (!item) continue;
             if (old_ids.count(item->object().ID())) continue;
 
-            const char* section = item->object().cNameSect().c_str();
-            float cnd           = item->GetCondition();
-            CWeaponAmmo* ammo   = smart_cast<CWeaponAmmo*>(&item->object());
-            u16 ammo_count      = ammo ? ammo->m_boxCurr : u16(0);
-            CEatableItem* eat   = item->cast_eatable_item();
-            u8 remaining_uses   = eat ? eat->GetRemainingUses() : u8(0);
-
-            broadcast_trade_delta_impl(npc_id, false, section, cnd,
-                                       ammo_count, remaining_uses,
+            broadcast_trade_delta_impl(npc_id, false,
+                                       XrrItemSnapshot::from_item(item),
                                        k_HSteamNetConnection_Invalid);
             ++deltas;
         }
@@ -843,31 +774,25 @@ void xrr_request_trader_stock(u16 local_npc_id)
     mgr->send_to_host_reliable(XrrMsgType::TRADER_STOCK, w.buf);
 }
 
-void xrr_send_trader_buy(u32 npc_host_id, pcstr section, float condition, u16 ammo_count, u8 remaining_uses)
+void xrr_send_trader_buy(u32 npc_host_id, const XrrItemSnapshot& snap)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
     XrrWriter w;
     w.w_u32(npc_host_id);
-    w.w_str(section);
-    w.w_f32(condition);
-    w.w_u16(ammo_count);
-    w.w_u8(remaining_uses);
+    snap.write(w);
     mgr->send_to_host_reliable(XrrMsgType::TRADER_BUY, w.buf);
 }
 
-void xrr_send_trader_sell(u32 npc_host_id, pcstr section, float condition, u16 ammo_count, u8 remaining_uses)
+void xrr_send_trader_sell(u32 npc_host_id, const XrrItemSnapshot& snap)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
     XrrWriter w;
     w.w_u32(npc_host_id);
-    w.w_str(section);
-    w.w_f32(condition);
-    w.w_u16(ammo_count);
-    w.w_u8(remaining_uses);
+    snap.write(w);
     mgr->send_to_host_reliable(XrrMsgType::TRADER_SELL, w.buf);
 }
 

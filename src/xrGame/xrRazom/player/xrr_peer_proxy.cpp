@@ -5,6 +5,7 @@
 #include "../core/xrr_lua_call.h"
 #include "../ai/xrr_ai_flags.h"
 #include "../player/xrr_player_sync.h"  // xrr_player_sync_send_full
+#include "../sync/xrr_item_snapshot.h"
 #include "Level.h"
 #include "Actor.h"
 #include "ai/stalker/ai_stalker.h"
@@ -86,27 +87,6 @@ bool is_synced_inventory_item(pcstr sec)
     return xrr_is_synced_inventory_item(sec);
 }
 
-// Compose "section:1:cond[:upg1|upg2]" entry for the NPC inventory wire string.
-void append_inventory_entry(xr_string& out, pcstr section, float condition,
-                            const CInventoryItem::Upgrades_type* upgrades)
-{
-    if (!out.empty()) out += ',';
-    out += section;
-    out += ":1";
-    char buf[16];
-    std::snprintf(buf, sizeof(buf), ":%.3f", condition);
-    out += buf;
-    if (upgrades && !upgrades->empty())
-    {
-        out += ':';
-        for (size_t ui = 0; ui < upgrades->size(); ++ui)
-        {
-            if (ui > 0) out += '|';
-            out += (*upgrades)[ui].c_str();
-        }
-    }
-}
-
 // Stalker initial AI state for ALIFE_ONLINE_BULK. State stream corrects within ~33ms,
 // so accuracy here only matters for the first frame of pose rendering on the peer.
 void derive_stalker_initial_state(CAI_Stalker* s, u8& body, u8& mental, u8& movement, u8& flags)
@@ -139,18 +119,31 @@ static void derive_monster_initial_flags(CBaseMonster* m, u8& flags)
     }
 }
 
-void serialize_inventory_to_string(CInventoryOwner* owner, xr_string& out, bool filter)
+// Builds an ALIFE_NPC_INVENTORY payload: u16 count, then `count` XrrItemSnapshot
+// blobs. Returns true if any items were written.
+bool serialize_inventory_to_payload(CInventoryOwner* owner, xr_vector<u8>& out, bool filter)
 {
     out.clear();
-    if (!owner) return;
+    if (!owner) return false;
+
+    XrrWriter w;
+    u16 count = 0;
+    const size_t count_pos = w.buf.size();
+    w.w_u16(0); // placeholder
+
     for (PIItem item : owner->inventory().m_all)
     {
         if (!item) continue;
         pcstr sec = item->object().cNameSect().c_str();
         if (filter && !is_synced_inventory_item(sec)) continue;
-        const CInventoryItem::Upgrades_type* upgs = &item->upgardes();
-        append_inventory_entry(out, sec, item->GetCondition(), upgs->empty() ? nullptr : upgs);
+        XrrItemSnapshot::from_item(item).write(w);
+        ++count;
     }
+
+    if (count == 0) return false;
+    memcpy(&w.buf[count_pos], &count, sizeof(u16));
+    out = std::move(w.buf);
+    return true;
 }
 
 } // namespace
@@ -354,13 +347,13 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
         if (is_player_dummy(host_id)) continue;
         if (std::strncmp(o->cNameSect().c_str(), "stalker_xrr_proxy", 17) == 0) continue;
 
-        xr_string items;
-        serialize_inventory_to_string(static_cast<CInventoryOwner*>(st), items, false);
-        if (items.empty()) continue;
+        xr_vector<u8> payload;
+        if (!serialize_inventory_to_payload(static_cast<CInventoryOwner*>(st), payload, false))
+            continue;
 
         // client_id is unknown to the host (peer assigns it on receive); send 0
         // and let the peer resolve via mirror_client_id(host_id).
-        send_npc_inventory(peer_netid, host_id, /*client_id*/0, items.c_str());
+        send_npc_inventory(peer_netid, host_id, /*client_id*/0, payload);
         ++inv_count;
     }
     Msg("[xrRazom][Server] EmitJoinSync: inventory for %u stalkers → peer %llu", inv_count, peer_netid);

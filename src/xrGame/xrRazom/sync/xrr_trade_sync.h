@@ -2,12 +2,13 @@
 #include <steam/isteamnetworkingsockets.h>
 
 struct XrrReader;
+struct XrrItemSnapshot;
 
 // ── Outbound sends (peer → host) ────────────────────────────────────────────
 
 void xrr_request_trader_stock(u16 local_npc_id);
-void xrr_send_trader_buy(u32 npc_host_id, pcstr section, float condition, u16 ammo_count, u8 remaining_uses);
-void xrr_send_trader_sell(u32 npc_host_id, pcstr section, float condition, u16 ammo_count, u8 remaining_uses);
+void xrr_send_trader_buy(u32 npc_host_id, const XrrItemSnapshot& snap);
+void xrr_send_trader_sell(u32 npc_host_id, const XrrItemSnapshot& snap);
 
 // ── Trader stock request/response ────────────────────────────────────────────
 
@@ -20,9 +21,7 @@ void xrr_send_trader_stock(HSteamNetConnection peer, u32 npc_host_id);
 void xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui = true);
 
 // Peer-side: applies a single item add/remove delta to the local NPC's inventory.
-struct XrrStrView;
-void xrr_apply_trader_delta(u32 npc_host_id, u8 action, XrrStrView section,
-                            float condition, u16 ammo_count, u8 remaining_uses,
+void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& snap,
                             u32 new_money);
 
 // ── Deferred trade UI open ──────────────────────────────────────────────────
@@ -36,19 +35,16 @@ void xrr_tick_trade_open();
 // ── Host-side transaction processing ─────────────────────────────────────────
 
 // Peer bought an item from the NPC — host removes it and broadcasts delta.
-void xrr_host_process_buy(u32 npc_host_id, const char* section,
-                          float condition, u16 ammo_count, u8 remaining_uses,
+void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
                           HSteamNetConnection buyer);
 
 // Peer sold an item to the NPC — host spawns it and broadcasts delta.
-void xrr_host_process_sell(u32 npc_host_id, const char* section,
-                           float condition, u16 ammo_count, u8 remaining_uses,
+void xrr_host_process_sell(u32 npc_host_id, const XrrItemSnapshot& snap,
                            HSteamNetConnection seller);
 
 // Host player traded locally — broadcast delta for a single item.
 void xrr_host_broadcast_trade_delta(u32 npc_host_id, bool removed,
-                                    const char* section, float condition,
-                                    u16 ammo_count, u8 remaining_uses);
+                                    const XrrItemSnapshot& snap);
 
 // ── Trade transfer notification (called from TransferItem) ──────────────────
 

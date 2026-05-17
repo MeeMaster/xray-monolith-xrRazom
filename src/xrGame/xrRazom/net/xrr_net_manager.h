@@ -141,8 +141,10 @@ public:
     void rpc_npc_died(u32 host_id);
     void rpc_peer_npc_killed(u32 host_id);
     void send_npc_weapon_change(u32 host_id, pcstr section, u8 slot);
-    // Send full inventory for a mirrored NPC (items: section, count, condition)
-    void send_npc_inventory(u64 peer_netid, u32 host_id, u16 client_id, const char* items_data);
+    // Send full inventory for a mirrored NPC. payload is a binary list of
+    // XrrItemSnapshot entries: w_u16(count) then count * snapshot blobs.
+    void send_npc_inventory(u64 peer_netid, u32 host_id, u16 client_id,
+                            const xr_vector<u8>& payload);
     // Send grenade throw event to all peers (host → all peers)
     // target_pos: the intended destination, not the physics result
     void send_grenade_throw(u32 thrower_id, pcstr section, Fvector origin, Fvector vel);
@@ -394,7 +396,10 @@ private:
     XrrStaleEntityCleanup    m_stale_cleanup;
     XrrNpcInventoryQueue     m_npc_inv_queue;
 public:
-    void queue_npc_inventory(u32 host_id, pcstr items_data) { m_npc_inv_queue.queue(host_id, items_data); }
+    void queue_npc_inventory(u32 host_id, xr_vector<u8> payload)
+    {
+        m_npc_inv_queue.queue(host_id, std::move(payload));
+    }
 private:
 
     // Pending main-thread Lua notifications (set from GNS callback thread).
