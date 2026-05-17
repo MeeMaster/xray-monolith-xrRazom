@@ -50,7 +50,7 @@ local function patch_news_sound_broadcast()
 end
 
 -- Extend the vanilla AI to treat peer-proxy attackers like Actor attackers.
--- Three sites are patched, all keyed off XrrPlayers():IsPlayerDummy(id):
+-- Four sites are patched, all keyed off XrrPlayers():IsPlayerDummy(id):
 --
 --   1. xr_combat_ignore.ignore_enemy_by_overrides — return false for proxies,
 --      so the typical {!actor_enemy} true, false combat_ignore condlist that
@@ -68,10 +68,19 @@ end
 --      path (dynamic_news_manager, smart_terrain, condition condlists, etc.)
 --      blind to proxies — a global IsStalker patch crashed those iterations.
 --
+--   4. heli_combat:is_enemy — same scoped IsStalker swap. heli_combat.script:79
+--      rejects non-(stalker|monster) candidates before reaching the
+--      heli_enemy_flag/community/distance checks. Without this patch hostile
+--      helicopters would ignore proxies entirely. Monster perception itself
+--      doesn't need a patch — monsters don't register set_enemy_callback,
+--      they use pure C++ enemy manager (visibility + relation), which already
+--      passes the proxy. bind_monster/bind_heli IsStalker calls are only for
+--      kill-statistics attribution.
+--
 -- On peer the whole patch is harmless: xrr_patch_client.apply() runs after
 -- xrr_patch_common.apply() and replaces xr_combat_ignore.is_enemy with
 -- RETURN_FALSE. In solo, IsPlayerDummy returns false for every id, so all
--- three wrappers fall through to the originals.
+-- wrappers fall through to the originals.
 local function patch_combat_ignore_proxy_bypass()
     if not xr_combat_ignore then
         log("[xrRazom][combat] INSTALL FAILED: xr_combat_ignore module missing")
@@ -82,7 +91,7 @@ local function patch_combat_ignore_proxy_bypass()
     -- object_factory_register.cpp:260 ("proxy_stalker") becomes clsid.proxy_stalker.
     local PROXY_CLSID = clsid and clsid.proxy_stalker
     if not PROXY_CLSID then
-        log("[xrRazom][combat] INSTALL WARNING: clsid.proxy_stalker not exposed; danger evaluator scoped swap will be a no-op")
+        log("[xrRazom][combat] INSTALL WARNING: clsid.proxy_stalker not exposed; scoped IsStalker swaps will be a no-op")
     end
 
     -- 1. ignore_enemy_by_overrides — never ignore a proxy.
@@ -108,27 +117,52 @@ local function patch_combat_ignore_proxy_bypass()
         return orig_is_enemy(obj, enemy, no_memory)
     end
 
-    -- 3. evaluator_danger:evaluate — scoped IsStalker swap for the duration of
-    -- one call so xr_danger.is_danger (a local function we can't reach directly)
-    -- accepts proxies as stalker-class danger targets. pcall guards the global
-    -- so a crash inside vanilla can't strand _G.IsStalker pointing at the swap.
+    -- Helper for wrappers 3 and 4: invoke `fn` with `_G.IsStalker` temporarily
+    -- replaced by a proxy-aware version. pcall ensures the global pointer is
+    -- always restored, even on vanilla error, so other code never sees the
+    -- swap. Returns (ok, result_or_error).
+    local function call_with_proxy_isstalker(fn, ...)
+        local vanilla_IsStalker = _G.IsStalker
+        _G.IsStalker = function(o, c)
+            if not c and o then c = o:clsid() end
+            if c and PROXY_CLSID and c == PROXY_CLSID then return true end
+            return vanilla_IsStalker(o, c)
+        end
+        local ok, result = pcall(fn, ...)
+        _G.IsStalker = vanilla_IsStalker
+        return ok, result
+    end
+
+    -- 3. evaluator_danger:evaluate — see comment block above.
     if xr_danger and xr_danger.evaluator_danger then
         local cls = xr_danger.evaluator_danger
         local orig_eval = cls.evaluate
         function cls:evaluate()
-            local vanilla_IsStalker = _G.IsStalker
-            _G.IsStalker = function(o, c)
-                if not c and o then c = o:clsid() end
-                if c and PROXY_CLSID and c == PROXY_CLSID then return true end
-                return vanilla_IsStalker(o, c)
-            end
-            local ok, result = pcall(orig_eval, self)
-            _G.IsStalker = vanilla_IsStalker
+            local ok, result = call_with_proxy_isstalker(orig_eval, self)
             if not ok then
                 log("[xrRazom][combat] evaluator_danger crashed: " .. tostring(result))
                 return false
             end
             return result
+        end
+    end
+
+    -- 4. heli_combat:is_enemy — see comment block above. The scoped swap unblocks
+    -- the IsStalker filter; the rest of vanilla is_enemy (community/heli_enemy_flag
+    -- /safe_zone) handles the proxy naturally because bind_heli.script:232 already
+    -- sets db.storage[proxy_id].heli_enemy_flag when the proxy attacks the heli.
+    if heli_combat and heli_combat.is_enemy then
+        local orig_heli_is_enemy = heli_combat.is_enemy
+        function heli_combat:is_enemy(obj)
+            if obj and XrrPlayers():IsPlayerDummy(obj:id()) then
+                local ok, result = call_with_proxy_isstalker(orig_heli_is_enemy, self, obj)
+                if not ok then
+                    log("[xrRazom][combat] heli_combat:is_enemy crashed: " .. tostring(result))
+                    return false
+                end
+                return result
+            end
+            return orig_heli_is_enemy(self, obj)
         end
     end
 end

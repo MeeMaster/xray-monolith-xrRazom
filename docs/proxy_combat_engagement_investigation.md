@@ -140,7 +140,7 @@ Crashed twice:
 opens every one of those code paths to proxy participation, which is not what
 we want — we just want the proxy to count as a stalker for danger evaluation.
 
-## Final Fix: Three Scoped Wrappers
+## Final Fix: Four Scoped Wrappers
 
 [`xrr_patch_common.script`](../xrRazom/gamedata/scripts/xrr_patch_common.script)
 `patch_combat_ignore_proxy_bypass()`:
@@ -160,14 +160,52 @@ we want — we just want the proxy to count as a stalker for danger evaluation.
    that even if vanilla throws inside the evaluator, the global pointer is
    always restored.
 
+4. **`heli_combat:is_enemy`** — same scoped IsStalker swap. The vanilla
+   `heli_combat:is_enemy` at [heli_combat.script:79](../../../../../tmp/anomaly_unpacked/scripts/scripts/heli_combat.script)
+   rejects `if not (IsStalker(obj) or IsMonster(obj))` before reaching the
+   `heli_enemy_flag` / community / distance checks. With the swap active, the
+   proxy passes that filter and the rest of the function handles it correctly
+   — `bind_heli.script:232` already sets `db.storage[proxy_id].heli_enemy_flag`
+   when the proxy attacks the heli, so subsequent targeting works the same as
+   any other entity. (Not in-game tested — heli encounters are scripted/warfare
+   events that are hard to trigger on demand.)
+
+The scoped swap is shared between wrappers 3 and 4 via a local helper
+`call_with_proxy_isstalker(fn, ...)` that always restores `_G.IsStalker` via
+`pcall`, even if vanilla throws.
+
 Solo mode is a complete no-op because `XrrPlayers():IsPlayerDummy(id)` returns
 false for every id when there's no host session. Peer mode is also harmless:
 `xrr_patch_client.apply()` runs after `xrr_patch_common.apply()` and replaces
 `xr_combat_ignore.is_enemy` with `RETURN_FALSE` for mirror inertness.
 
+### Why Monster Perception Doesn't Need a Patch
+
+The C++ enemy manager (`CEnemyManager::useful`) calls a Lua callback only when
+one has been registered via `npc:set_enemy_callback(...)`. The only script
+that ever registers an enemy callback is `xr_combat_ignore.reset_generic_scheme`
+([xr_combat_ignore.script:435]), which runs only for entities that get the
+`xr_combat_ignore` generic scheme — i.e. stalker NPCs. Monsters never go
+through that path, so `m_useful_callback` is nil for them and the C++
+`useful()` returns true unconditionally. Monster perception only needs the
+proxy to be visible (`STYPE_VISIBLEFORAI`, set by `CCustomMonster::net_Spawn`)
+and at hostile relation (set by the cascade in `CEntityAlive::Hit`). Both are
+already true for proxies.
+
+`bind_monster.script:196` and `bind_heli.script:254` do call `IsStalker(obj)`,
+but only to attribute kill stats ("killed_monsters", "helicopters_downed").
+A proxy kill is silently uncredited — peer should track its own stats client-
+side anyway.
+
+`mob_camp.script:204` rejects proxies in the `enemy == nil and was_hit` branch
+that decides whether an idling camp mutant should return home. It's an
+edge-case scheme used by warfare camp jobs, not primary monster behavior,
+and a proxy hit still propagates through the regular C++ enemy manager —
+not patched.
+
 ## Verification Sequence (from the test session that confirmed the fix)
 
-```
+```text
 [xrRazom][combat] proxy clsid resolved — PROXY_CLSID=32
 [xrRazom][combat] proxy bypass patch INSTALLED (...)
 [xrRazom][combat] HIT_CB npc=sim_default_stalker_019434 attacker=stalker_xrr_proxy_stalker1451 relation_pre=1 first_hit=true
@@ -198,7 +236,7 @@ took over and the NPC investigated.
 
 ### Script-Side Filter Chain
 
-```
+```text
 CMemoryManager::update (C++)
   └─ danger().add(hit_object)         eDangerTypeAttacked (5)
 xr_danger.evaluator_danger:evaluate (Lua, replaces C++ evaluator)
