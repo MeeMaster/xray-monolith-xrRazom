@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_net_manager.h"
 #include "../player/xrr_player_manager.h"
+#include "../player/xrr_player_sync.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_npc_lock.h"
@@ -122,6 +123,9 @@ static void lua_players_send_quicksave_req(XrrPlayersFacade*)
 
 static void lua_players_send_load_last_save_req(XrrPlayersFacade*)
 { M()->send_peer_load_last_save_request(); }
+
+static void lua_players_force_send_inventory(XrrPlayersFacade*)
+{ xrr_player_inventory_send_now(M()); }
 
 // ─── XrrMirrors wrappers ──────────────────────────────────────────────
 static void lua_mirrors_remove(XrrMirrorsFacade*, u32 host_id)
@@ -272,7 +276,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendPeerAnimItem",             &lua_players_send_peer_anim_item)
             .def("SendPeerAnimLoopItem",         &lua_players_send_peer_anim_loop_item)
             .def("SendPeerQuicksaveRequest",     &lua_players_send_quicksave_req)
-            .def("SendPeerLoadLastSaveRequest",  &lua_players_send_load_last_save_req),
+            .def("SendPeerLoadLastSaveRequest",  &lua_players_send_load_last_save_req)
+            .def("ForceSendInventorySnapshot",   &lua_players_force_send_inventory),
 
         // ── XrrMirrors() — mirror NPC registry ───────────────────────
         class_<XrrMirrorsFacade>("XrrMirrorsType")

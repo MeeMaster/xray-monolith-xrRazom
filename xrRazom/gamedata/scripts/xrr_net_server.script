@@ -139,6 +139,17 @@ function OnPlayerChatted(player_netid, nickname, msg)
     -- Reserved for future server-side chat commands.
 end
 
+-- Peer requests the host to release an alife entity it owns. Wired by
+-- xrr_patch_workshop for NPC-trader-owned ingredients consumed when a peer
+-- crafts/repairs at a workshop. Host releases from its alife; mirror sync
+-- propagates the removal back to peers.
+function OnEntityDespawnRequest(server_id)
+    if not IIsHost() then return end
+    if not server_id or server_id == 0 or server_id == 65535 then return end
+    local se = alife_object(server_id)
+    if se then alife_release(se) end
+end
+
 function OnPeerQuicksaveRequest()
     if not (db.actor and db.actor:alive()) then return end
 
