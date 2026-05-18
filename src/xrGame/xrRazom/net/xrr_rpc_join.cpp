@@ -249,14 +249,16 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             for (u16 i = 0; i < item_count && rd.good(); ++i)
             {
                 PeerInventoryItem it;
+                it.peer_item_id = rd.r_u32();   // v4: stable key (echoed back unchanged)
                 XrrStrView sec = rd.r_str();
                 it.section.assign(sec.ptr, sec.len);
-                it.count        = rd.r_u16();
-                it.condition    = rd.r_f32();
-                it.ammo_elapsed = rd.r_u16();
-                it.addon_state  = rd.r_u8();
-                it.slot         = rd.r_u8();
-                it.place        = rd.r_u8();
+                it.count          = rd.r_u16();
+                it.condition      = rd.r_f32();
+                it.ammo_elapsed   = rd.r_u16();
+                it.addon_state    = rd.r_u8();
+                it.slot           = rd.r_u8();
+                it.place          = rd.r_u8();
+                it.remaining_uses = rd.r_u8();  // v4
                 u8 upg_count = rd.good() ? rd.r_u8() : 0;
                 for (u8 ui = 0; ui < upg_count && rd.good(); ++ui)
                 {

@@ -2,6 +2,7 @@
 #include "xrCore/_vector3d.h"
 #include "xrCore/_stl_extensions.h"
 #include <cstring>
+#include <unordered_map>
 
 inline bool xrr_is_synced_inventory_item(pcstr sec)
 {
@@ -15,13 +16,15 @@ inline bool xrr_is_synced_inventory_item(pcstr sec)
 
 struct PeerInventoryItem
 {
+    u32       peer_item_id{ 0 }; // peer-side CGameObject::ID() — stable key on this peer
     xr_string section;
-    u16       count;          // stack size (ammo boxes), 1 for normal items
-    float     condition;      // [0..1]
-    u16       ammo_elapsed;   // loaded magazine (weapons only, 0 otherwise)
-    u8        addon_state;    // scope/silencer/GL bitfield
-    u8        slot;           // inventory slot (0xFF = ruck/unslotted)
-    u8        place;          // eItemPlace: 0=undefined, 1=slot, 2=belt, 3=ruck
+    u16       count{ 1 };        // stack size (ammo boxes), 1 for normal items
+    float     condition{ 1.f };  // [0..1]
+    u16       ammo_elapsed{ 0 }; // loaded magazine (weapons only, 0 otherwise)
+    u8        addon_state{ 0 };  // scope/silencer/GL bitfield
+    u8        slot{ 0xFF };      // inventory slot (0xFF = ruck/unslotted)
+    u8        place{ 0 };        // eItemPlace: 0=undefined, 1=slot, 2=belt, 3=ruck
+    u8        remaining_uses{ 0 }; // CEatableItem::m_iRemainingUses (food/toolkits)
     xr_vector<xr_string> upgrades; // installed upgrade section names
 };
 
@@ -66,8 +69,10 @@ struct PeerPlayerData
     float      health{ 1.f };
     float      radiation{ 0.f };
 
-    // Inventory (first-join snapshot + host-side delta tracking)
-    xr_vector<PeerInventoryItem> inventory;
+    // Inventory (ID-keyed map; key is peer-side CGameObject::ID()).
+    // Maintained by delta RPCs (INV_ITEM_OP) and rebuilt from PLAYER_INVENTORY
+    // snapshot on first-join, recovery, and post-level-transition rekey.
+    std::unordered_map<u32, PeerInventoryItem> inventory;
     u32        money{ 0 };
 
     // Consumable quickslots (section names, max 4)

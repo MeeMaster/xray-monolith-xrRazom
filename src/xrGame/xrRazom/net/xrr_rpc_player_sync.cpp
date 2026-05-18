@@ -422,14 +422,16 @@ static void handle_player_inventory(XrrReader& rd, HSteamNetConnection sender)
     for (u16 i = 0; i < item_count && rd.good(); ++i)
     {
         PeerInventoryItem item;
+        item.peer_item_id = rd.r_u32();   // v4: peer-side CGameObject::ID()
         XrrStrView sec = rd.r_str();
         item.section.assign(sec.ptr, sec.len);
-        item.count        = rd.r_u16();
-        item.condition    = rd.r_f32();
-        item.ammo_elapsed = rd.r_u16();
-        item.addon_state  = rd.r_u8();
-        item.slot         = rd.r_u8();
-        item.place        = rd.r_u8();
+        item.count          = rd.r_u16();
+        item.condition      = rd.r_f32();
+        item.ammo_elapsed   = rd.r_u16();
+        item.addon_state    = rd.r_u8();
+        item.slot           = rd.r_u8();
+        item.place          = rd.r_u8();
+        item.remaining_uses = rd.r_u8();  // v4
         u8 upg_count = rd.good() ? rd.r_u8() : 0;
         for (u8 ui = 0; ui < upg_count && rd.good(); ++ui)
         {

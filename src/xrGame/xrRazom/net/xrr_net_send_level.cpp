@@ -34,8 +34,10 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
     {
         w.w_u32(pd->money);
         w.w_u16(static_cast<u16>(pd->inventory.size()));
-        for (const auto& item : pd->inventory)
+        for (const auto& kv : pd->inventory)
         {
+            const PeerInventoryItem& item = kv.second;
+            w.w_u32(item.peer_item_id);     // v4: stable peer-side key
             w.w_str(item.section.c_str());
             w.w_u16(item.count);
             w.w_f32(item.condition);
@@ -43,6 +45,7 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
             w.w_u8(item.addon_state);
             w.w_u8(item.slot);
             w.w_u8(item.place);
+            w.w_u8(item.remaining_uses);    // v4: CEatableItem uses
             u8 upg_count = item.upgrades.size() < 255 ? static_cast<u8>(item.upgrades.size()) : u8(255);
             w.w_u8(upg_count);
             for (u8 ui = 0; ui < upg_count; ++ui)

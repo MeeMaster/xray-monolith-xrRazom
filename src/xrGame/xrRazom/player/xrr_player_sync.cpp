@@ -21,6 +21,7 @@
 #include "CustomDevice.h"
 #include "Torch.h"
 #include "Flashlight.h"
+#include "eatable_item.h"
 #include "Level.h"
 #include "xr_level_controller.h"
 #include "../xrEngine/CameraBase.h"
@@ -789,6 +790,7 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
         pcstr sec = pi->object().cNameSect().c_str();
         if (!sec || !sec[0]) continue;
 
+        w.w_u32(static_cast<u32>(pi->object().ID()));   // v4: peer-side stable key
         w.w_str(sec);
 
         u16 count        = 1;
@@ -796,6 +798,7 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
         u16 ammo_elapsed = 0;
         u8  addon_state  = 0;
         u8  slot         = static_cast<u8>(std::min(pi->CurrSlot(), u16(0xFE)));
+        u8  remaining_uses = 0;
 
         if (CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&pi->object()))
         {
@@ -806,6 +809,8 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
             ammo_elapsed = static_cast<u16>(wpn->GetAmmoElapsed());
             addon_state  = wpn->GetAddonsState();
         }
+        if (CEatableItem* eat = smart_cast<CEatableItem*>(&pi->object()))
+            remaining_uses = eat->GetRemainingUses();
 
         u8 place = static_cast<u8>(pi->CurrPlace());
 
@@ -815,6 +820,7 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
         w.w_u8(addon_state);
         w.w_u8(slot);
         w.w_u8(place);
+        w.w_u8(remaining_uses);    // v4
         const CInventoryItem::Upgrades_type& upgs = pi->upgardes();
         u8 upg_count = upgs.size() < 255 ? static_cast<u8>(upgs.size()) : u8(255);
         w.w_u8(upg_count);
