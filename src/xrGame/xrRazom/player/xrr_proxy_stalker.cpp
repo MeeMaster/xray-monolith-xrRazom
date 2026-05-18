@@ -36,6 +36,11 @@ BOOL CProxyStalker::net_Spawn(CSE_Abstract* DC)
     // keep them invulnerable to peer-local damage unless FF is on.
     if (!xrr_friendly_fire())
         invulnerable(true);
+    // Make anomalies visible to the proxy so that walking the remote player's
+    // avatar into a zone triggers its activation locally. Damage absorbed by
+    // invulnerability; health is host-authoritative regardless.
+    m_enable_anomalies_pathfinding = true;
+    m_enable_anomalies_damage      = true;
     DisableTalk();
     DisableTrade();
     return TRUE;

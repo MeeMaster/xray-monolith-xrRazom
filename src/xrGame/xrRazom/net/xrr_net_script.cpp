@@ -53,8 +53,12 @@ static void lua_players_spawn_proxy(XrrPlayersFacade*, double peer_netid, pcstr 
 static void lua_players_release_proxy(XrrPlayersFacade*, double peer_netid)
 { M()->release_peer_proxy(static_cast<u64>(peer_netid)); }
 
-static bool lua_players_is_dummy(XrrPlayersFacade*, u32 host_id)
-{ return M()->is_player_dummy(host_id); }
+// Local-id semantics: every Lua call site passes obj:id() (a local id). On
+// host, local_id == host_id for proxies so this matches the original
+// behaviour; on peer, local_id differs from host_id and only the local-id
+// table is populated correctly.
+static bool lua_players_is_dummy(XrrPlayersFacade*, u32 local_id)
+{ return M()->is_player_dummy_local(static_cast<u16>(local_id)); }
 
 static double lua_players_dummy_peer_netid(XrrPlayersFacade*, u32 host_id)
 { return static_cast<double>(M()->player_dummy_peer_netid(host_id)); }

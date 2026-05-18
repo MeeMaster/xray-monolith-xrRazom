@@ -81,15 +81,31 @@ end
 -- xrr_patch_common.apply() and replaces xr_combat_ignore.is_enemy with
 -- RETURN_FALSE. In solo, IsPlayerDummy returns false for every id, so all
 -- wrappers fall through to the originals.
+-- Resolved once at install — the section name registered in
+-- object_factory_register.cpp:260 ("proxy_stalker") becomes clsid.proxy_stalker.
+local PROXY_CLSID = nil
+
+-- Helper: invoke `fn` with `_G.IsStalker` temporarily replaced by a proxy-aware
+-- version. pcall ensures the global pointer is always restored, even on vanilla
+-- error, so other code never sees the swap. Returns (ok, result_or_error).
+local function call_with_proxy_isstalker(fn, ...)
+    local vanilla_IsStalker = _G.IsStalker
+    _G.IsStalker = function(o, c)
+        if not c and o then c = o:clsid() end
+        if c and PROXY_CLSID and c == PROXY_CLSID then return true end
+        return vanilla_IsStalker(o, c)
+    end
+    local ok, result = pcall(fn, ...)
+    _G.IsStalker = vanilla_IsStalker
+    return ok, result
+end
+
 local function patch_combat_ignore_proxy_bypass()
     if not xr_combat_ignore then
         log("[xrRazom][combat] INSTALL FAILED: xr_combat_ignore module missing")
         return
     end
 
-    -- Resolved once at install — the section name registered in
-    -- object_factory_register.cpp:260 ("proxy_stalker") becomes clsid.proxy_stalker.
-    local PROXY_CLSID = clsid and clsid.proxy_stalker
     if not PROXY_CLSID then
         log("[xrRazom][combat] INSTALL WARNING: clsid.proxy_stalker not exposed; scoped IsStalker swaps will be a no-op")
     end
@@ -115,22 +131,6 @@ local function patch_combat_ignore_proxy_bypass()
             return result
         end
         return orig_is_enemy(obj, enemy, no_memory)
-    end
-
-    -- Helper for wrappers 3 and 4: invoke `fn` with `_G.IsStalker` temporarily
-    -- replaced by a proxy-aware version. pcall ensures the global pointer is
-    -- always restored, even on vanilla error, so other code never sees the
-    -- swap. Returns (ok, result_or_error).
-    local function call_with_proxy_isstalker(fn, ...)
-        local vanilla_IsStalker = _G.IsStalker
-        _G.IsStalker = function(o, c)
-            if not c and o then c = o:clsid() end
-            if c and PROXY_CLSID and c == PROXY_CLSID then return true end
-            return vanilla_IsStalker(o, c)
-        end
-        local ok, result = pcall(fn, ...)
-        _G.IsStalker = vanilla_IsStalker
-        return ok, result
     end
 
     -- 3. evaluator_danger:evaluate — see comment block above.
@@ -167,9 +167,35 @@ local function patch_combat_ignore_proxy_bypass()
     end
 end
 
+-- Make anomaly zones treat the player proxy as a stalker so they activate when
+-- the remote player walks through. Vanilla bind_anomaly_field.anomaly_on_before_activate
+-- (called per-tick via _G.CCustomZone_BeforeActivateCallback) sets ret_value=false
+-- for anything that is not IsStalker/IsMonster/bolt — the proxy clsid is none of
+-- those, so without the scoped swap the zone is silently ignored and never awakes.
+local function patch_anomaly_before_activate_proxy_bypass()
+    local orig = _G.CCustomZone_BeforeActivateCallback
+    if not orig then
+        log("[xrRazom][anomaly] INSTALL FAILED: _G.CCustomZone_BeforeActivateCallback missing")
+        return
+    end
+    _G.CCustomZone_BeforeActivateCallback = function(zone, obj)
+        if obj and XrrPlayers():IsPlayerDummy(obj:id()) then
+            local ok, result = call_with_proxy_isstalker(orig, zone, obj)
+            if not ok then
+                log("[xrRazom][anomaly] CCustomZone_BeforeActivateCallback crashed: " .. tostring(result))
+                return true
+            end
+            return result
+        end
+        return orig(zone, obj)
+    end
+end
+
 function apply()
+    PROXY_CLSID = clsid and clsid.proxy_stalker
     patch_death_manager_proxy_guard()
     patch_change_level_guard()
     patch_news_sound_broadcast()
     patch_combat_ignore_proxy_bypass()
+    patch_anomaly_before_activate_proxy_bypass()
 end
