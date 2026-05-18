@@ -208,15 +208,14 @@ void XrrPeerDb::on_item_mutate(pcstr nickname, u32 peer_item_id,
     auto it = pd->inventory.find(peer_item_id);
     if (it == pd->inventory.end()) return;  // caller (handler) decides drift recovery
     auto& dst = it->second;
-    // Field-mask bits mirror InvFieldMask (defined alongside INV_ITEM_OP in Commit 3).
-    if (field_mask & 0x0001) dst.condition      = diff.condition;
-    if (field_mask & 0x0002) dst.count          = diff.count;
-    if (field_mask & 0x0004) dst.ammo_elapsed   = diff.ammo_elapsed;
-    if (field_mask & 0x0008) dst.addon_state    = diff.addon_state;
-    if (field_mask & 0x0010) dst.slot           = diff.slot;
-    if (field_mask & 0x0020) dst.place          = diff.place;
-    if (field_mask & 0x0040) dst.remaining_uses = diff.remaining_uses;
-    if (field_mask & 0x0080) dst.upgrades       = diff.upgrades;
+    if (field_mask & INV_F_CONDITION)      dst.condition      = diff.condition;
+    if (field_mask & INV_F_COUNT)          dst.count          = diff.count;
+    if (field_mask & INV_F_AMMO_ELAPSED)   dst.ammo_elapsed   = diff.ammo_elapsed;
+    if (field_mask & INV_F_ADDON_STATE)    dst.addon_state    = diff.addon_state;
+    if (field_mask & INV_F_SLOT)           dst.slot           = diff.slot;
+    if (field_mask & INV_F_PLACE)          dst.place          = diff.place;
+    if (field_mask & INV_F_REMAINING_USES) dst.remaining_uses = diff.remaining_uses;
+    if (field_mask & INV_F_UPGRADES)       dst.upgrades       = diff.upgrades;
 }
 
 // ── Legacy section-keyed helpers (removed in Commit 4) ──────────────────────

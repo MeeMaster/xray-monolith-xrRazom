@@ -23,6 +23,7 @@
 #include <unordered_set>
 
 struct lua_State;
+struct XrrItemSnapshot;  // sync/xrr_item_snapshot.h — INV_ITEM_OP ADD payload
 
 // Facade exposed to Lua as XrrNet().
 // Owns all networking subsystems. Lifetime matches the engine session.
@@ -114,6 +115,23 @@ public:
                                 u32 host_item_id = 0);
     void request_entity_despawn(u16 se_id);
     void block_info_portion(pcstr name);
+
+    // ── Delta-inventory senders (INV_ITEM_OP = 0x69, peer → host) ────────────
+    // No-op on host and outside an active session.  XrrItemSnapshot is the
+    // ADD payload — same wire blob used by container / trader / NPC inventory.
+    void rpc_inv_item_add   (u32 peer_item_id, const XrrItemSnapshot& snap,
+                             u8 slot, u8 place);
+    void rpc_inv_item_remove(u32 peer_item_id);
+    // Mutation helpers — one per field.  Each builds a tiny MUTATE payload with
+    // a single mask bit set.  Reload sends two of these (mag + box).
+    void rpc_inv_item_mutate_condition     (u32 peer_item_id, float condition);
+    void rpc_inv_item_mutate_count         (u32 peer_item_id, u16 count);
+    void rpc_inv_item_mutate_ammo_elapsed  (u32 peer_item_id, u16 ammo_elapsed);
+    void rpc_inv_item_mutate_addon_state   (u32 peer_item_id, u8 addon_state);
+    void rpc_inv_item_mutate_slot_place    (u32 peer_item_id, u8 slot, u8 place);
+    void rpc_inv_item_mutate_remaining_uses(u32 peer_item_id, u8 remaining_uses);
+    void rpc_inv_item_mutate_upgrades      (u32 peer_item_id,
+                                            const xr_vector<xr_string>& upgrades);
 
     // Reflexive-broadcast guard. The info-portion receive handler sets this
     // around its local db.actor:give/disable_info_portion call so the engine

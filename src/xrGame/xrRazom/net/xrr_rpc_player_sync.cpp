@@ -10,6 +10,7 @@
 #include "../core/xrr_lua_call.h"
 #include "../player/xrr_player_lean.h"  // xrr_install_player_lean
 #include "../sync/xrr_world_items.h"
+#include "../sync/xrr_item_snapshot.h"
 #include "Level.h"
 #include "ai_object_location.h"
 #include "Inventory.h"
@@ -472,6 +473,112 @@ static void handle_request_inventory()
     }
 }
 
+// ── INV_ITEM_OP (delta inventory) ────────────────────────────────────────────
+// Peer-originated per-item ADD / REMOVE / MUTATE.  Replaces the
+// PLAYER_ITEM_DROP/PICKUP pair (still alive in Commit 3 — retired in Commit 4)
+// and lets host track magazine / addon / upgrade / condition / uses mutations
+// the snapshot heartbeat can't reach in time.
+//
+// Wire layout:
+//   u8  op                          // 0=ADD, 1=REMOVE, 2=MUTATE
+//   u32 peer_item_id                // peer-side CGameObject::ID(), opaque to host
+//   ADD:    XrrItemSnapshot + u8 slot + u8 place
+//   REMOVE: (nothing)
+//   MUTATE: u16 field_mask + per-bit fields in InvFieldMask order
+static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
+{
+    const u8  op  = rd.r_u8();
+    const u32 pid = rd.r_u32();
+    if (!rd.good()) return;
+
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+
+    xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
+    if (nick.empty()) return;
+
+    switch (op)
+    {
+    case 0:  // ADD
+    {
+        XrrItemSnapshot snap;
+        if (!snap.read(rd)) return;
+        const u8 slot  = rd.r_u8();
+        const u8 place = rd.r_u8();
+        if (!rd.good()) return;
+
+        PeerInventoryItem it;
+        it.peer_item_id   = pid;
+        it.section        = snap.section;
+        it.condition      = snap.condition;
+        it.count          = snap.ammo_count;       // CWeaponAmmo box stack
+        it.ammo_elapsed   = snap.ammo_elapsed;     // CWeaponMagazined mag
+        it.addon_state    = snap.addon_state;
+        it.remaining_uses = snap.remaining_uses;
+        it.upgrades       = snap.upgrades;
+        it.slot           = slot;
+        it.place          = place;
+        mgr->peer_db().on_item_add(nick.c_str(), pid, it);
+        break;
+    }
+    case 1:  // REMOVE
+        mgr->peer_db().on_item_remove(nick.c_str(), pid);
+        break;
+    case 2:  // MUTATE
+    {
+        const u16 mask = rd.r_u16();
+        if (!rd.good()) return;
+
+        PeerInventoryItem diff{};
+        if (mask & INV_F_CONDITION)      diff.condition      = rd.r_f32();
+        if (mask & INV_F_COUNT)          diff.count          = rd.r_u16();
+        if (mask & INV_F_AMMO_ELAPSED)   diff.ammo_elapsed   = rd.r_u16();
+        if (mask & INV_F_ADDON_STATE)    diff.addon_state    = rd.r_u8();
+        if (mask & INV_F_SLOT)           diff.slot           = rd.r_u8();
+        if (mask & INV_F_PLACE)          diff.place          = rd.r_u8();
+        if (mask & INV_F_REMAINING_USES) diff.remaining_uses = rd.r_u8();
+        if (mask & INV_F_UPGRADES)
+        {
+            const u8 n = rd.r_u8();
+            diff.upgrades.reserve(n);
+            for (u8 i = 0; i < n && rd.good(); ++i)
+            {
+                XrrStrView sv = rd.r_str();
+                diff.upgrades.emplace_back(sv.ptr, sv.len);
+            }
+        }
+        if (!rd.good()) return;
+
+        // Drift recovery: MUTATE for an unknown id means peer and host disagree
+        // on which items exist. Demand a fresh snapshot, but rate-limit so a
+        // burst of stale MUTATEs (e.g. just after a remove race) doesn't storm.
+        PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
+        const bool unknown = pd && pd->inventory.find(pid) == pd->inventory.end();
+        if (unknown)
+        {
+            static std::unordered_map<HSteamNetConnection, u32> s_last_recover_ms;
+            const u32 now = Device.dwTimeGlobal;
+            u32& last = s_last_recover_ms[sender];
+            if (last == 0 || (now - last) >= 5000)
+            {
+                last = now;
+                mgr->send_rpc_to_conn(sender, XrrMsgType::REQUEST_INVENTORY, xr_vector<u8>{});
+                Msg("[xrRazom][INV] MUTATE for unknown pid=%u from '%s' — REQUEST_INVENTORY (drift recovery)",
+                    pid, nick.c_str());
+            }
+            return;
+        }
+
+        mgr->peer_db().on_item_mutate(nick.c_str(), pid, mask, diff);
+        break;
+    }
+    default:
+        Msg("! [xrRazom][INV] INV_ITEM_OP from '%s' with unknown op=%u pid=%u",
+            nick.c_str(), (u32)op, pid);
+        break;
+    }
+}
+
 // ── PLAYER_QUICKSLOTS ────────────────────────────────────────────────────────
 
 static void handle_player_quickslots(XrrReader& rd, HSteamNetConnection sender)
@@ -558,6 +665,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::PLAYER_ITEM_PICKUP:    handle_player_item_pickup(rd, sender);   return true;
     case XrrMsgType::PLAYER_INVENTORY:      handle_player_inventory(rd, sender);     return true;
     case XrrMsgType::REQUEST_INVENTORY:     handle_request_inventory();              return true;
+    case XrrMsgType::INV_ITEM_OP:           handle_inv_item_op(rd, sender);          return true;
     case XrrMsgType::PLAYER_QUICKSLOTS:     handle_player_quickslots(rd, sender);    return true;
     case XrrMsgType::PEER_ANIM:             handle_peer_anim(L, rd, sender, raw);    return true;
     default:                                return false;

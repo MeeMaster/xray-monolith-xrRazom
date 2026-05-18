@@ -176,6 +176,27 @@ enum class XrrMsgType : u8
 
     // --- Info-portion disable delta (paired with JOIN_INFO_PORTIONS = 0x18 give path) ---
     INFO_PORTION_DISABLE = 0x68, // any↔any: actor disabled an info portion; re-broadcast to others
+
+    // --- Delta inventory (peer → host: per-item ADD/REMOVE/MUTATE) ---
+    // Replaces PLAYER_INVENTORY snapshot heartbeat (heartbeat demotes to recovery-only)
+    // and supersedes PLAYER_ITEM_DROP/PICKUP (which become reserved/unused in Commit 4).
+    // Payload: u8 op (0=ADD, 1=REMOVE, 2=MUTATE), u32 peer_item_id, then op-specific body.
+    INV_ITEM_OP          = 0x69, // peer → host: inventory delta keyed by peer_item_id
+};
+
+// Field-mask bits for INV_ITEM_OP MUTATE payload.
+// Only fields whose bit is set are present in the wire after (op, peer_item_id, mask).
+// Mirrored verbatim in XrrPeerDb::on_item_mutate so the bit values are the wire.
+enum InvFieldMask : u16
+{
+    INV_F_CONDITION      = 0x0001,  // f32 — peer-side current condition
+    INV_F_COUNT          = 0x0002,  // u16 — CWeaponAmmo box stack
+    INV_F_AMMO_ELAPSED   = 0x0004,  // u16 — CWeaponMagazined loaded magazine
+    INV_F_ADDON_STATE    = 0x0008,  // u8  — scope/silencer/GL bitfield
+    INV_F_SLOT           = 0x0010,  // u8  — inventory slot (0xFF unslotted)
+    INV_F_PLACE          = 0x0020,  // u8  — eItemPlace
+    INV_F_REMAINING_USES = 0x0040,  // u8  — CEatableItem uses
+    INV_F_UPGRADES       = 0x0080,  // u8 cnt + sz-prefixed string[] — full list resend
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

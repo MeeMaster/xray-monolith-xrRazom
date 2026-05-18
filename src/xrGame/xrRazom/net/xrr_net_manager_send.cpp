@@ -6,6 +6,7 @@
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_world_items.h"
+#include "../sync/xrr_item_snapshot.h"
 #include "Level.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
@@ -521,6 +522,120 @@ void XrrNetManager::request_entity_despawn(u16 se_id)
     w.w_u32(se_id);
     if (!m_is_host && m_client.is_connected())
         m_rpc.send_reliable(m_client.connection(), XrrMsgType::DESPAWN_REQUEST, w.buf);
+}
+
+// ── Delta-inventory senders (peer → host, INV_ITEM_OP = 0x69) ────────────────
+// Each method is a no-op on host (host's own inventory is the authority) and
+// when no session is active.  Wire layout matches handle_inv_item_op in
+// xrr_rpc_player_sync.cpp.
+
+static bool xrr_inv_send_ready(XrrNetManager* mgr)
+{
+    return mgr && mgr->is_session_active() && !mgr->is_host();
+}
+
+void XrrNetManager::rpc_inv_item_add(u32 peer_item_id, const XrrItemSnapshot& snap,
+                                     u8 slot, u8 place)
+{
+    if (!xrr_inv_send_ready(this)) return;
+    XrrWriter w;
+    w.w_u8(0);                  // op = ADD
+    w.w_u32(peer_item_id);
+    snap.write(w);
+    w.w_u8(slot);
+    w.w_u8(place);
+    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+}
+
+void XrrNetManager::rpc_inv_item_remove(u32 peer_item_id)
+{
+    if (!xrr_inv_send_ready(this)) return;
+    XrrWriter w;
+    w.w_u8(1);                  // op = REMOVE
+    w.w_u32(peer_item_id);
+    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+}
+
+void XrrNetManager::rpc_inv_item_mutate_condition(u32 peer_item_id, float condition)
+{
+    if (!xrr_inv_send_ready(this)) return;
+    XrrWriter w;
+    w.w_u8(2);                  // op = MUTATE
+    w.w_u32(peer_item_id);
+    w.w_u16(INV_F_CONDITION);
+    w.w_f32(condition);
+    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+}
+
+void XrrNetManager::rpc_inv_item_mutate_count(u32 peer_item_id, u16 count)
+{
+    if (!xrr_inv_send_ready(this)) return;
+    XrrWriter w;
+    w.w_u8(2);
+    w.w_u32(peer_item_id);
+    w.w_u16(INV_F_COUNT);
+    w.w_u16(count);
+    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+}
+
+void XrrNetManager::rpc_inv_item_mutate_ammo_elapsed(u32 peer_item_id, u16 ammo_elapsed)
+{
+    if (!xrr_inv_send_ready(this)) return;
+    XrrWriter w;
+    w.w_u8(2);
+    w.w_u32(peer_item_id);
+    w.w_u16(INV_F_AMMO_ELAPSED);
+    w.w_u16(ammo_elapsed);
+    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+}
+
+void XrrNetManager::rpc_inv_item_mutate_addon_state(u32 peer_item_id, u8 addon_state)
+{
+    if (!xrr_inv_send_ready(this)) return;
+    XrrWriter w;
+    w.w_u8(2);
+    w.w_u32(peer_item_id);
+    w.w_u16(INV_F_ADDON_STATE);
+    w.w_u8(addon_state);
+    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+}
+
+void XrrNetManager::rpc_inv_item_mutate_slot_place(u32 peer_item_id, u8 slot, u8 place)
+{
+    if (!xrr_inv_send_ready(this)) return;
+    XrrWriter w;
+    w.w_u8(2);
+    w.w_u32(peer_item_id);
+    w.w_u16(INV_F_SLOT | INV_F_PLACE);
+    w.w_u8(slot);
+    w.w_u8(place);
+    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+}
+
+void XrrNetManager::rpc_inv_item_mutate_remaining_uses(u32 peer_item_id, u8 remaining_uses)
+{
+    if (!xrr_inv_send_ready(this)) return;
+    XrrWriter w;
+    w.w_u8(2);
+    w.w_u32(peer_item_id);
+    w.w_u16(INV_F_REMAINING_USES);
+    w.w_u8(remaining_uses);
+    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+}
+
+void XrrNetManager::rpc_inv_item_mutate_upgrades(u32 peer_item_id,
+                                                 const xr_vector<xr_string>& upgrades)
+{
+    if (!xrr_inv_send_ready(this)) return;
+    XrrWriter w;
+    w.w_u8(2);
+    w.w_u32(peer_item_id);
+    w.w_u16(INV_F_UPGRADES);
+    const u8 n = upgrades.size() < 255 ? static_cast<u8>(upgrades.size()) : u8(255);
+    w.w_u8(n);
+    for (u8 i = 0; i < n; ++i)
+        w.w_str(upgrades[i].c_str());
+    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
 }
 
 // ── Engine-bridge: item drop/pickup ──────────────────────────────────────────
