@@ -408,6 +408,12 @@ void XrrNetManager::update(lua_State* L)
         xrr_lua_call_safe(L, "OnConnected", 1);
     }
 
+    if (m_pending_session_reset.exchange(false))
+    {
+        end_session();
+        return;
+    }
+
     if (m_pending_session_lost.exchange(false))
     {
         bool was_connecting = !m_is_host && !m_game_loaded;
@@ -805,6 +811,7 @@ void XrrNetManager::end_session()
     }
     m_pending_client_connected.store(false);
     m_pending_session_lost.store(false);
+    m_pending_session_reset.store(false);
     m_pending_close_reason[0] = 0;
 
     // Reset accumulator for bulk writer so a stray Flush doesn't re-emit stale entries.

@@ -256,6 +256,33 @@ static void handle_mine_sync(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnMineSync", 3);
 }
 
+// Host → peer: end this peer's session. Reasons: 0 = host ended/quit,
+// 1 = host loaded a save that doesn't contain this peer.
+//
+// Order matters: clear level mirrors first, then surface the message to Lua
+// (so the user-facing dialog populates while alife is still valid), then
+// schedule the GNS teardown for the next tick. Running end_session() inline
+// would leave the rest of this dispatch batch operating on half-torn state.
+static void handle_session_reset(lua_State* L, XrrReader& rd)
+{
+    const u8 reason = rd.good() ? rd.r_u8() : 0;
+    Msg("[xrRazom] SESSION_RESET received — reason=%u", reason);
+
+    auto* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    mgr->reset_level_state();
+
+    if (L)
+    {
+        lua_pushnumber(L, reason);
+        xrr_lua_call_safe(L, "OnSessionReset", 1);
+    }
+
+    if (!mgr->is_host())
+        mgr->request_session_reset();
+}
+
 // ── Dispatcher ───────────────────────────────────────────────────────────────
 
 bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
@@ -293,18 +320,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::ANOMALY_ZONES_SYNC: handle_anomaly_zones_sync(L, rd); return true;
     case XrrMsgType::PEER_MINE_PLANT:    handle_peer_mine_plant(L, rd); return true;
     case XrrMsgType::MINE_SYNC:          handle_mine_sync(L, rd); return true;
-    case XrrMsgType::SESSION_RESET:
-    {
-        u8 reason = rd.good() ? rd.r_u8() : 0;
-        Msg("[xrRazom] SESSION_RESET received — reason=%u", reason);
-        if (auto* mgr = XrrNetManager::get())
-            mgr->reset_level_state();
-        if (L) {
-            lua_pushnumber(L, reason);
-            xrr_lua_call_safe(L, "OnSessionReset", 1);
-        }
-        return true;
-    }
+    case XrrMsgType::SESSION_RESET:      handle_session_reset(L, rd); return true;
     default:
         return false;
     }

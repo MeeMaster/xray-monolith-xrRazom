@@ -80,6 +80,9 @@ public:
     // Idempotent: safe to call when not connected / not hosting.
     void end_session();
 
+    // Defer end_session() to the next update() tick. See m_pending_session_reset.
+    void request_session_reset() { m_pending_session_reset.store(true); }
+
     // Lua API — RPC outbound
     void send_peer_anim(pcstr motion, u8 flags, float duration, pcstr sound, pcstr item_section);
     void rpc_peer_anim(pcstr motion, float duration, pcstr sound);
@@ -423,6 +426,11 @@ private:
     std::atomic<bool>  m_pending_client_connected{ false };
     std::atomic<bool>  m_pending_session_lost{ false };  // peer: host closed connection
     char               m_pending_close_reason[128]{};    // written before m_pending_session_lost store
+
+    // Peer: SESSION_RESET handler defers end_session() to the next tick.
+    // Tearing down inline would leave the rest of the current dispatch batch
+    // running against half-torn state.
+    std::atomic<bool>  m_pending_session_reset{ false };
 
     // Steam-overlay-triggered join (cold-start +connect or in-game "Join Game"
     // click). Set from cold-start parse OR from on_join_requested (Steam callback
