@@ -68,6 +68,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::JOIN_ENTITIES_BULK:    return "JOIN_ENT_B";
     case XrrMsgType::JOIN_ACTOR_PSTOR:      return "JOIN_PSTOR";
     case XrrMsgType::JOIN_INFO_PORTIONS:    return "JOIN_INFOP";
+    case XrrMsgType::INFO_PORTION_DISABLE:  return "INFOP_DIS";
     case XrrMsgType::ALIFE_ONLINE_BULK:     return "AL_ONL_BULK";
     case XrrMsgType::ALIFE_ENTITY_ONLINE:   return "AL_ENT_ONL";
     case XrrMsgType::ENTITY_RELEASED:       return "ENT_RELEASE";

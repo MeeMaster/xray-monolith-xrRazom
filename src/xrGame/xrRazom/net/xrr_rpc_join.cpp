@@ -15,11 +15,39 @@
 
 // ── Join-sync message handlers ────────────────────────────────────────────────
 
-// Hoists db.actor and its give_info_portion method once, then calls it for each
-// info portion in the packet.  luabind __index on userdata is not free — N lookups
-// avoided by resolving once outside the loop.
-static void handle_join_info_portions(XrrReader& rd, lua_State* L)
+// RAII scope: sets XrrNetManager::m_applying_remote_info_portion=true on enter
+// and clears on exit. While set, the engine-side hook fired during the local
+// apply is suppressed, preventing reflexive sends back to the wire.
+namespace
 {
+    struct InfoPortionApplyScope
+    {
+        XrrNetManager* mgr;
+        explicit InfoPortionApplyScope(XrrNetManager* m) : mgr(m)
+        {
+            if (mgr) mgr->m_applying_remote_info_portion = true;
+        }
+        ~InfoPortionApplyScope()
+        {
+            if (mgr) mgr->m_applying_remote_info_portion = false;
+        }
+    };
+}
+
+// Shared body for the give and disable receive handlers. Resolves db.actor and
+// the requested Lua method once, applies the wire payload under the apply scope
+// to suppress reflexive sends, then (host only) re-broadcasts each name to
+// every peer except the originator. When sender == k_HSteamNetConnection_Invalid
+// the packet came from the bulk-join host→peer path and re-broadcast is skipped.
+// Returns (applied, count).
+static std::pair<u16, u16>
+handle_info_portion_payload(XrrReader& rd, lua_State* L,
+                            const char* method_name,
+                            HSteamNetConnection sender,
+                            bool is_disable)
+{
+    auto* mgr = XrrNetManager::get();
+
     lua_getglobal(L, "db");
     lua_getfield(L, -1, "actor");
     lua_remove(L, -2);                                   // stack: actor
@@ -27,28 +55,79 @@ static void handle_join_info_portions(XrrReader& rd, lua_State* L)
     bool has_method = false;
     if (has_actor)
     {
-        lua_getfield(L, -1, "give_info_portion");        // stack: actor, method
+        lua_getfield(L, -1, method_name);                // stack: actor, method
         has_method = lua_isfunction(L, -1);
         if (!has_method) lua_pop(L, 1);
     }
 
     const u16 count = rd.r_u16();
+
+    // Collect names up front so we can re-broadcast after the apply scope ends.
+    // XrrStrView points into the inbound packet buffer; valid for the lifetime
+    // of the dispatch frame, which fully contains this function call.
+    xr_vector<XrrStrView> names;
+    names.reserve(count);
+
     u16 applied = 0;
-    for (u16 i = 0; i < count && rd.good(); ++i)
     {
-        XrrStrView name = rd.r_str();
-        if (has_method)
+        InfoPortionApplyScope scope(mgr);
+        for (u16 i = 0; i < count && rd.good(); ++i)
         {
-            lua_pushvalue(L, -1);                        // method copy
-            lua_pushvalue(L, -3);                        // self (actor)
-            lua_pushlstring(L, name.ptr, name.len);
-            if (xrr_lua_pcall(L, 2, 0, nullptr))
-                ++applied;
+            XrrStrView name = rd.r_str();
+            names.push_back(name);
+            if (has_method)
+            {
+                lua_pushvalue(L, -1);                    // method copy
+                lua_pushvalue(L, -3);                    // self (actor)
+                lua_pushlstring(L, name.ptr, name.len);
+                if (xrr_lua_pcall(L, 2, 0, nullptr))
+                    ++applied;
+            }
         }
     }
+
     if (has_method) lua_pop(L, 1);                       // method
     lua_pop(L, 1);                                       // actor or nil
-    Msg("[xrRazom] JoinInfoPortions: applied %u/%u", applied, count);
+
+    // Host fan-out: re-broadcast each name to peers, attributing the originator
+    // so the originating peer is skipped. Peers never re-broadcast (they have
+    // only one connection — the host). Skip when sender is invalid: that path
+    // is the join-bulk host→peer broadcast; re-broadcasting would loop.
+    if (mgr && mgr->is_host() && sender != k_HSteamNetConnection_Invalid)
+    {
+        for (const auto& n : names)
+        {
+            char buf[256];
+            const size_t copy_len = (n.len < sizeof(buf) - 1) ? n.len : (sizeof(buf) - 1);
+            std::memcpy(buf, n.ptr, copy_len);
+            buf[copy_len] = '\0';
+            if (is_disable)
+                mgr->rpc_info_portion_disabled(buf, sender);
+            else
+                mgr->rpc_info_portion(buf, sender);
+        }
+    }
+
+    return { applied, count };
+}
+
+// Used for both bulk-at-join (sender=Invalid) and give-delta (sender = originator).
+static void handle_join_info_portions(XrrReader& rd, lua_State* L,
+                                      HSteamNetConnection sender)
+{
+    const auto r = handle_info_portion_payload(rd, L, "give_info_portion",
+                                               sender, /*is_disable=*/false);
+    Msg("[xrRazom] JoinInfoPortions: applied %u/%u", r.first, r.second);
+}
+
+// Disable-delta receive handler (no bulk-disable path today; sender always
+// real). Symmetric to handle_join_info_portions otherwise.
+static void handle_info_portion_disabled(XrrReader& rd, lua_State* L,
+                                         HSteamNetConnection sender)
+{
+    const auto r = handle_info_portion_payload(rd, L, "disable_info_portion",
+                                               sender, /*is_disable=*/true);
+    Msg("[xrRazom] InfoPortionDisable: applied %u/%u", r.first, r.second);
 }
 
 // Reads each pstor entry from the wire and calls save_var(db.actor, key, value).
@@ -589,7 +668,7 @@ static void handle_join_torrid_zones(XrrReader& rd)
 
 // ── Join message dispatcher ──────────────────────────────────────────────────
 
-bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection /*sender*/)
+bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender)
 {
     switch (type)
     {
@@ -630,7 +709,11 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         return true;
 
     case XrrMsgType::JOIN_INFO_PORTIONS:
-        handle_join_info_portions(rd, L);
+        handle_join_info_portions(rd, L, sender);
+        return true;
+
+    case XrrMsgType::INFO_PORTION_DISABLE:
+        handle_info_portion_disabled(rd, L, sender);
         return true;
 
     case XrrMsgType::JOIN_ACTOR_PSTOR:

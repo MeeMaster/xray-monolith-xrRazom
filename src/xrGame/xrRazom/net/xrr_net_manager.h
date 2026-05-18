@@ -98,12 +98,27 @@ public:
     void rpc_custom_sound(pcstr name, const Fvector& pos, u16 se_id);
     void rpc_time_changed();
     void rpc_weather_changed(bool changed);
-    void rpc_info_portion(pcstr name);  // broadcast single new info portion to all peers
+    // Single info-portion delta. originator = the connection that sent the
+    // change to us; when locally originated, pass k_HSteamNetConnection_Invalid.
+    // On host: broadcasts to all peers except originator. On peer: sends to host.
+    // Suppressed when m_applying_remote_info_portion is set (reflexive guard
+    // during the receive handler's local apply).
+    void rpc_info_portion(pcstr name,
+                          HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
+    void rpc_info_portion_disabled(pcstr name,
+                                   HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
     void rpc_player_item_drop(pcstr section, float x, float y, float z, u32 lvid, u16 gvid, float condition);
     void rpc_player_item_pickup(pcstr section, float x, float y, float z,
                                 u32 host_item_id = 0);
     void request_entity_despawn(u16 se_id);
     void block_info_portion(pcstr name);
+
+    // Reflexive-broadcast guard. The info-portion receive handler sets this
+    // around its local db.actor:give/disable_info_portion call so the engine
+    // hook fired during the apply doesn't re-send back to the wire. Main-tick
+    // dispatch is single-threaded; a plain bool is sufficient. RAII helper
+    // recommended at call sites — see InfoPortionApplyScope in xrr_rpc_join.cpp.
+    bool                m_applying_remote_info_portion{ false };
 
     // Quest sync RPCs
     void rpc_quest_list_request(u32 npc_host_id);

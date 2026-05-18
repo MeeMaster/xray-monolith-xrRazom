@@ -39,7 +39,7 @@ enum class XrrMsgType : u8
     JOIN_DIFFICULTY     = 0x12,
     JOIN_ENTITIES_BULK = 0x16,  // inv boxes / corpses the host already looted
     JOIN_ACTOR_PSTOR   = 0x17,  // actor pstor sync (full, strip list applied)
-    JOIN_INFO_PORTIONS = 0x18,  // info-portion list from host's ALife registry
+    JOIN_INFO_PORTIONS = 0x18,  // bulk at join + give delta (any↔any) info portion
     ALIFE_ONLINE_BULK  = 0x19,  // snapshot of online stalkers/monsters on host level
 
     // --- NPC sync ---
@@ -169,6 +169,9 @@ enum class XrrMsgType : u8
     // --- Mines sync (planted explosives: mine_new / ied_new / ied_rpg_new) ---
     PEER_MINE_PLANT      = 0x66, // peer → host: forward txr_mines.plant_bomb action
     MINE_SYNC            = 0x67, // host → peer(s): register planted mine in _mines table
+
+    // --- Info-portion disable delta (paired with JOIN_INFO_PORTIONS = 0x18 give path) ---
+    INFO_PORTION_DISABLE = 0x68, // any↔any: actor disabled an info portion; re-broadcast to others
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

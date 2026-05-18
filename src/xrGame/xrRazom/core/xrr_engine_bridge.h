@@ -5,8 +5,13 @@
 
 // Called from CInventoryOwner::OnReceiveInfo when the actor acquires a new
 // info portion (via dialog, task completion, or direct Lua give_info_portion).
-// No-op when no host session is active.
+// No-op when no active session. Originator-skip semantics: peer→host→other peers.
 void xrr_on_actor_info_portion(const char* info_id);
+
+// Called from CInventoryOwner::OnDisableInfo when the actor loses an info
+// portion (via dialog <disable_info>, condlist effect, or Lua disable_info_portion).
+// Symmetric to xrr_on_actor_info_portion. No-op when no active session.
+void xrr_on_actor_info_portion_disabled(const char* info_id);
 
 // Returns true when the given entity id is a peer-mirror NPC spawned by xrRazom.
 // Use this instead of Local()/Remote() flags — those gate dormant vanilla MP paths

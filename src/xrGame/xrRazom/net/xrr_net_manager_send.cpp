@@ -433,22 +433,58 @@ void XrrNetManager::rpc_weather_changed(bool changed)
     send_rpc_all(XrrMsgType::WEATHER_SYNC, w.buf);
 }
 
-void XrrNetManager::rpc_info_portion(pcstr name)
+void XrrNetManager::rpc_info_portion(pcstr name, HSteamNetConnection originator)
 {
-    if (!m_is_host || m_players.peers().empty()) return;
+    if (m_applying_remote_info_portion) return;  // reflexive guard
     if (!name || !*name) return;
     for (const auto& b : m_blocked_info_portions)
         if (b == name) return;
     XrrWriter w;
     w.w_u16(1);
     w.w_str(name);
-    send_rpc_all(XrrMsgType::JOIN_INFO_PORTIONS, w.buf);
+    if (m_is_host)
+    {
+        // Broadcast to every peer except the originator. When locally
+        // originated (originator == k_HSteamNetConnection_Invalid), the
+        // exclude matches no peer and the call is equivalent to send_rpc_all.
+        send_rpc_all_except(originator, XrrMsgType::JOIN_INFO_PORTIONS, w.buf);
+    }
+    else if (m_client.is_connected())
+    {
+        // Peer's only connection is the host. Originator irrelevant here.
+        m_rpc.send_reliable(m_client.connection(), XrrMsgType::JOIN_INFO_PORTIONS, w.buf);
+    }
+}
+
+void XrrNetManager::rpc_info_portion_disabled(pcstr name, HSteamNetConnection originator)
+{
+    if (m_applying_remote_info_portion) return;
+    if (!name || !*name) return;
+    for (const auto& b : m_blocked_info_portions)
+        if (b == name) return;
+    XrrWriter w;
+    w.w_u16(1);
+    w.w_str(name);
+    if (m_is_host)
+    {
+        send_rpc_all_except(originator, XrrMsgType::INFO_PORTION_DISABLE, w.buf);
+    }
+    else if (m_client.is_connected())
+    {
+        m_rpc.send_reliable(m_client.connection(), XrrMsgType::INFO_PORTION_DISABLE, w.buf);
+    }
 }
 
 void xrr_on_actor_info_portion(const char* info_id)
 {
     if (auto* mgr = XrrNetManager::get())
         mgr->rpc_info_portion(info_id);
+}
+
+void xrr_on_actor_info_portion_disabled(const char* info_id)
+{
+    if (auto* mgr = XrrNetManager::get())
+        mgr->rpc_info_portion_disabled(info_id);
 }
 
 void XrrNetManager::rpc_player_item_drop(pcstr section, float x, float y, float z,

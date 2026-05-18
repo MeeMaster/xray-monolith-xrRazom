@@ -98,6 +98,12 @@ void CInventoryOwner::OnDisableInfo(shared_str info_id) const
 	KNOWN_INFO_VECTOR_IT it = std::find_if(known_info.begin(), known_info.end(), CFindByIDPred(info_id));
 	if (known_info.end() == it) return;
 	known_info.erase(it);
+	// Broadcast to connected peers when the actor (not an NPC) loses a portion.
+	// Symmetric to the receive-side hook above. Engine-level idempotency in this
+	// function (early-return when not present) prevents repeated firing under
+	// duplicate disable calls.
+	if (smart_cast<const CActor*>(this))
+		xrr_on_actor_info_portion_disabled(info_id.c_str());
 }
 
 void CInventoryOwner::TransferInfo(shared_str info_id, bool add_info) const
