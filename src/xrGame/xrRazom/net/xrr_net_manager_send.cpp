@@ -5,6 +5,7 @@
 #include "../core/xrr_lua_call.h"
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "Level.h"
@@ -651,18 +652,38 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     if (xrr_is_container_transfer(item->object().ID()))
         return;
 
-    // Consumed eatable (medkit, food, drink) — the engine ejects the empty
-    // husk via SetDropManual, but this is a destruction side-effect, not a
-    // real player drop.  Without this guard the host spawns a lootable ghost.
-    if (CEatableItem* eat = item->cast_eatable_item())
-        if (eat->Empty())
-            return;
-
     CObject* actor = Level().CurrentEntity();
     if (!actor) return;
 
     pcstr section = item->object().cNameSect().c_str();
     if (!section || !section[0]) return;
+
+    const u16 obj_id       = item->object().ID();
+    const u32 peer_item_id = static_cast<u32>(obj_id);
+
+    // Consumed eatable (medkit, food, drink) — the engine ejects the empty
+    // husk via SetDropManual.  Skip the world-spawn message (no lootable
+    // ghost on host), but still emit INV_ITEM_OP REMOVE so host's PeerDb
+    // drops the now-gone item without waiting for snapshot heartbeat.
+    if (CEatableItem* eat = item->cast_eatable_item())
+    {
+        if (eat->Empty())
+        {
+            mgr->rpc_inv_item_remove(peer_item_id);
+            return;
+        }
+    }
+
+    // Trade transfer (actor → live NPC): xrr_notify_trade_transfer marked
+    // this item just before TransferItem fired the engine events that now
+    // trigger this OnItemDrop.  Skip the world-spawn channel (the item went
+    // to the trader, not the ground) — but still emit INV_ITEM_OP REMOVE
+    // so host's PeerDb reflects the actor losing the item.
+    if (xrr_is_trade_transfer(obj_id))
+    {
+        mgr->rpc_inv_item_remove(peer_item_id);
+        return;
+    }
 
     const Fvector& pos = actor->Position();
     CGameObject* go = smart_cast<CGameObject*>(actor);
@@ -670,7 +691,11 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     u16 gvid = go ? go->ai_location().game_vertex_id() : 0;
     float condition = item->GetCondition();
 
+    // World-item channel: host materializes the alife item so other peers see it.
     mgr->rpc_player_item_drop(section, pos.x, pos.y, pos.z, lvid, gvid, condition);
+
+    // Delta-inventory channel: host updates PeerDb entry for this peer.
+    mgr->rpc_inv_item_remove(peer_item_id);
 }
 
 void xrr_on_actor_item_take(CInventoryItem* item)
@@ -690,9 +715,33 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     pcstr section = item->object().cNameSect().c_str();
     if (!section || !section[0]) return;
 
+    const u16 obj_id       = item->object().ID();
+    const u32 peer_item_id = static_cast<u32>(obj_id);
+
+    // Trader transfer (live NPC → actor): see comment in the drop bridge.
+    // Skip the world-item-release channel (no real world item exists for a
+    // trader-bought item), but emit INV_ITEM_OP ADD so PeerDb gains the entry.
+    if (xrr_is_trade_transfer(obj_id))
+    {
+        const XrrItemSnapshot snap = XrrItemSnapshot::from_item(item);
+        const u8 slot  = static_cast<u8>(std::min(item->CurrSlot(), u16(0xFE)));
+        const u8 place = static_cast<u8>(item->CurrPlace());
+        mgr->rpc_inv_item_add(peer_item_id, snap, slot, place);
+        return;
+    }
+
     const Fvector& pos = item->object().Position();
-    u32 host_id = xrr_local_to_host_item_id(item->object().ID());
+    u32 host_id = xrr_local_to_host_item_id(obj_id);
+
+    // World-item channel: host destroys the alife item the peer just picked up.
     mgr->rpc_player_item_pickup(section, pos.x, pos.y, pos.z, host_id);
+
+    // Delta-inventory channel: host adds the item to PeerDb with full per-item
+    // state (condition, magazine, addons, upgrades, uses) plus slot/place.
+    const XrrItemSnapshot snap = XrrItemSnapshot::from_item(item);
+    const u8 slot  = static_cast<u8>(std::min(item->CurrSlot(), u16(0xFE)));
+    const u8 place = static_cast<u8>(item->CurrPlace());
+    mgr->rpc_inv_item_add(peer_item_id, snap, slot, place);
 }
 
 // ── PDA notification broadcast ───────────────────────────────────────────────

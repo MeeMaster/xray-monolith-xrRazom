@@ -302,14 +302,11 @@ static void handle_trader_buy(lua_State* /*L*/, XrrReader& rd, HSteamNetConnecti
     XrrItemSnapshot snap;
     if (!snap.read(rd)) return;
 
+    // PeerDb tracking: trader transactions fire CActor::OnItemTake on the peer,
+    // so xrr_on_actor_item_take emits INV_ITEM_OP ADD with full state.  No
+    // direct PeerDb call here — the section-keyed on_trader_buy/sell were
+    // retired with the delta-arch rewire.
     xrr_host_process_buy(npc_host_id, snap, sender);
-
-    if (auto* mgr = XrrNetManager::get())
-    {
-        xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
-        if (!nick.empty())
-            mgr->peer_db().on_trader_buy(nick.c_str(), snap.section.c_str(), snap.condition);
-    }
 }
 
 static void handle_trader_sell(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
@@ -318,14 +315,8 @@ static void handle_trader_sell(lua_State* /*L*/, XrrReader& rd, HSteamNetConnect
     XrrItemSnapshot snap;
     if (!snap.read(rd)) return;
 
+    // PeerDb tracking: see handle_trader_buy comment above.
     xrr_host_process_sell(npc_host_id, snap, sender);
-
-    if (auto* mgr = XrrNetManager::get())
-    {
-        xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
-        if (!nick.empty())
-            mgr->peer_db().on_trader_sell(nick.c_str(), snap.section.c_str());
-    }
 }
 
 static void handle_trader_delta(lua_State* /*L*/, XrrReader& rd)

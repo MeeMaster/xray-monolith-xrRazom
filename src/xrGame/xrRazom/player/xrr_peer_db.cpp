@@ -154,15 +154,6 @@ void XrrPeerDb::capture_quickslots(pcstr nickname, const xr_string slots[4])
 
 // ── Inventory ────────────────────────────────────────────────────────────────
 
-// Synthetic id for legacy section-keyed callbacks (no peer_item_id on the wire).
-// Real CGameObject::ID() is u16, so anything >= 0x00010000 cannot collide.
-// Removed in Commit 4 when legacy PLAYER_ITEM_DROP/PICKUP go away.
-static u32 next_synthetic_item_id()
-{
-    static u32 s_next = 0x00010000u;
-    return s_next++;
-}
-
 void XrrPeerDb::store_inventory(pcstr nickname, u32 money,
                                 const xr_vector<PeerInventoryItem>& items)
 {
@@ -172,9 +163,8 @@ void XrrPeerDb::store_inventory(pcstr nickname, u32 money,
     pd->inventory.reserve(items.size());
     for (const auto& it : items)
     {
-        u32 key = it.peer_item_id ? it.peer_item_id : next_synthetic_item_id();
-        pd->inventory[key] = it;
-        pd->inventory[key].peer_item_id = key;
+        if (it.peer_item_id == 0) continue;  // ignore stale v3-shape data
+        pd->inventory[it.peer_item_id] = it;
     }
     pd->money = money;
     Msg("[xrRazom][PeerDb] store_inventory nick=%s items=%u money=%u",
@@ -216,50 +206,6 @@ void XrrPeerDb::on_item_mutate(pcstr nickname, u32 peer_item_id,
     if (field_mask & INV_F_PLACE)          dst.place          = diff.place;
     if (field_mask & INV_F_REMAINING_USES) dst.remaining_uses = diff.remaining_uses;
     if (field_mask & INV_F_UPGRADES)       dst.upgrades       = diff.upgrades;
-}
-
-// ── Legacy section-keyed helpers (removed in Commit 4) ──────────────────────
-
-void XrrPeerDb::on_item_dropped(pcstr nickname, pcstr section)
-{
-    PeerPlayerData* pd = find(nickname);
-    if (!pd || !section || !section[0]) return;
-
-    for (auto it = pd->inventory.begin(); it != pd->inventory.end(); ++it)
-    {
-        if (it->second.section == section)
-        {
-            if (it->second.count > 1)
-                --it->second.count;
-            else
-                pd->inventory.erase(it);
-            return;
-        }
-    }
-}
-
-void XrrPeerDb::on_item_picked_up(pcstr nickname, pcstr section, float condition)
-{
-    PeerPlayerData* pd = find(nickname);
-    if (!pd || !section || !section[0]) return;
-
-    u32 key = next_synthetic_item_id();
-    PeerInventoryItem item;
-    item.peer_item_id = key;
-    item.section      = section;
-    item.count        = 1;
-    item.condition    = condition;
-    pd->inventory[key] = std::move(item);
-}
-
-void XrrPeerDb::on_trader_buy(pcstr nickname, pcstr section, float condition)
-{
-    on_item_picked_up(nickname, section, condition);
-}
-
-void XrrPeerDb::on_trader_sell(pcstr nickname, pcstr section)
-{
-    on_item_dropped(nickname, section);
 }
 
 // ── Lifecycle ────────────────────────────────────────────────────────────────

@@ -52,6 +52,13 @@ void xrr_host_broadcast_trade_delta(u32 npc_host_id, bool removed,
 // Detects trade context (live NPC ↔ actor) and broadcasts delta.
 void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id);
 
+// True for ~2 s after xrr_notify_trade_transfer marked item_id as in-trade.
+// Used by xrr_on_actor_item_drop/take to skip the world-item spawn channel
+// (PLAYER_ITEM_DROP/PICKUP) — otherwise the actor's OnItemDrop fires during
+// the trader transfer and host spawns a ground ghost under the seller.
+// INV_ITEM_OP REMOVE/ADD still fires so PeerDb stays correct.
+bool xrr_is_trade_transfer(u16 item_id);
+
 // ── Open-pending flag for StartTrade re-entry ───────────────────────────────
 
 void xrr_trade_set_open_pending(bool v);

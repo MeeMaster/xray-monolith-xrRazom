@@ -555,6 +555,24 @@ void xrr_tick_pending_trader_stock()
     }
 }
 
+// ── Trade transfer suppression ──────────────────────────────────────────────
+// Tracks items currently moving through a trade so CActor::OnItemDrop/Take
+// doesn't fire PLAYER_ITEM_DROP/PICKUP for them (those would spawn a world
+// ghost under the seller and/or destroy a stray nearby world item).
+
+static xr_map<u16, u32> s_trade_suppressed_items;  // item_id → timestamp
+static constexpr u32 TRADE_SUPPRESS_TTL_MS = 2000;
+
+bool xrr_is_trade_transfer(u16 item_id)
+{
+    auto it = s_trade_suppressed_items.find(item_id);
+    if (it == s_trade_suppressed_items.end()) return false;
+    if (Device.dwTimeGlobal - it->second < TRADE_SUPPRESS_TTL_MS)
+        return true;
+    s_trade_suppressed_items.erase(it);
+    return false;
+}
+
 // ── Trade transfer notification (called from TransferItem) ──────────────────
 
 void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id)
@@ -603,6 +621,10 @@ void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id)
 
     CInventoryItem* itm = smart_cast<CInventoryItem*>(item_obj);
     if (!itm) return;
+
+    // Mark item as in-trade so the upcoming OnItemDrop/Take fired by the
+    // engine's GE_TRADE_SELL/BUY events skip PLAYER_ITEM_DROP/PICKUP.
+    s_trade_suppressed_items[item_id] = Device.dwTimeGlobal;
 
     XrrItemSnapshot snap = XrrItemSnapshot::from_item(itm);
 

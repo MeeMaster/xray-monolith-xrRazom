@@ -38,19 +38,12 @@ public:
     void store_inventory(pcstr nickname, u32 money,
                          const xr_vector<PeerInventoryItem>& items);
 
-    // Delta API (INV_ITEM_OP 0x69 — wired up in Commit 3+).
+    // Delta API (INV_ITEM_OP 0x69).
     void on_item_add   (pcstr nickname, u32 peer_item_id,
                         const PeerInventoryItem& item);
     void on_item_remove(pcstr nickname, u32 peer_item_id);
     void on_item_mutate(pcstr nickname, u32 peer_item_id,
                         u16 field_mask, const PeerInventoryItem& diff);
-
-    // Legacy section-keyed handlers — kept functional during the transition,
-    // removed in Commit 4 once INV_ITEM_OP replaces PLAYER_ITEM_DROP/PICKUP.
-    void on_item_dropped  (pcstr nickname, pcstr section);
-    void on_item_picked_up(pcstr nickname, pcstr section, float condition);
-    void on_trader_buy    (pcstr nickname, pcstr section, float condition);
-    void on_trader_sell   (pcstr nickname, pcstr section);
 
     // ── Lifecycle ──────────────────────────────────────────────────────────
     void clear();  // end_session wipe

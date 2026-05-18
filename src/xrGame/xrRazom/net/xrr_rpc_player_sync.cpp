@@ -288,6 +288,10 @@ static void handle_player_died(XrrReader& rd, HSteamNetConnection sender,
 }
 
 // ── PLAYER_ITEM_DROP ─────────────────────────────────────────────────────────
+// Post-delta-arch: pure world-item-spawn channel.  PeerDb tracking moved to
+// INV_ITEM_OP REMOVE (handle_inv_item_op).  Kept because the host alife needs
+// to materialize the dropped item so the rest of the lobby can see and pick
+// it up — INV_ITEM_OP carries no position/condition for that spawn.
 
 static void handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
 {
@@ -317,16 +321,12 @@ static void handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
             xrr_suppress_world_item(se->ID, static_cast<u32>(sender));
         }
     }
-
-    if (auto* mgr = XrrNetManager::get())
-    {
-        xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
-        if (!nick.empty())
-            mgr->peer_db().on_item_dropped(nick.c_str(), sec_buf);
-    }
 }
 
 // ── PLAYER_ITEM_PICKUP ───────────────────────────────────────────────────────
+// Post-delta-arch: pure world-item-release channel.  PeerDb tracking moved to
+// INV_ITEM_OP ADD (handle_inv_item_op).  Kept because the host alife needs to
+// destroy the picked-up item so it disappears for the rest of the lobby.
 
 static void handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
 {
@@ -382,18 +382,6 @@ static void handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
     }
 
     if (!best) return;
-
-    float item_condition = 1.f;
-    CSE_ALifeInventoryItem* inv_item = smart_cast<CSE_ALifeInventoryItem*>(best);
-    if (inv_item)
-        item_condition = inv_item->m_fCondition;
-
-    if (auto* mgr = XrrNetManager::get())
-    {
-        xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
-        if (!nick.empty())
-            mgr->peer_db().on_item_picked_up(nick.c_str(), sec_buf, item_condition);
-    }
 
     xrr_suppress_world_item(best->ID, static_cast<u32>(sender));
 
