@@ -5,6 +5,7 @@
 #include "Inventory_item.h"
 #include "WeaponAmmo.h"
 #include "Weapon.h"
+#include "WeaponMagazined.h"
 #include "eatable_item.h"
 #include "GameObject.h"
 #include "ai_space.h"
@@ -16,6 +17,7 @@ void XrrItemSnapshot::write(XrrWriter& w) const
     w.w_str(section.c_str());
     w.w_f32(condition);
     w.w_u16(ammo_count);
+    w.w_u16(ammo_elapsed);
     w.w_u8(remaining_uses);
     w.w_u8(addon_state);
     const u8 upg_count = upgrades.size() < 255
@@ -34,6 +36,7 @@ bool XrrItemSnapshot::read(XrrReader& r)
 
     condition      = r.r_f32();
     ammo_count     = r.r_u16();
+    ammo_elapsed   = r.r_u16();
     remaining_uses = r.r_u8();
     addon_state    = r.r_u8();
     const u8 upg_count = r.r_u8();
@@ -61,6 +64,9 @@ XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm)
 
     if (CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&go))
         s.ammo_count = ammo->m_boxCurr;
+
+    if (CWeaponMagazined* mag = smart_cast<CWeaponMagazined*>(&go))
+        s.ammo_elapsed = static_cast<u16>(mag->GetAmmoElapsed());
 
     if (CEatableItem* eat = itm->cast_eatable_item())
         s.remaining_uses = eat->GetRemainingUses();
@@ -92,6 +98,12 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
             if (ammo->m_boxCurr != ammo_count)
                 ammo->m_boxCurr = ammo_count;
         }
+    }
+
+    if (CWeaponMagazined* mag = smart_cast<CWeaponMagazined*>(&go))
+    {
+        if (static_cast<u16>(mag->GetAmmoElapsed()) != ammo_elapsed)
+            mag->SetAmmoElapsed(static_cast<int>(ammo_elapsed));
     }
 
     if (remaining_uses > 0)
