@@ -94,7 +94,7 @@ static void handle_chat(lua_State* L, XrrReader& rd)
     XrrStrView nickname = rd.r_str();
     XrrStrView msg      = rd.r_str();
 
-    lua_pushnumber(L, static_cast<lua_Number>(netid));
+    xrr_lua_push_u64_str(L, netid);   // steam64 → string (precision)
     lua_pushlstring(L, nickname.ptr, nickname.len);
     lua_pushlstring(L, msg.ptr, msg.len);
     xrr_lua_call_safe(L, "OnPlayerChatted", 3);
@@ -155,7 +155,7 @@ static void handle_emission_sync_with(lua_State* L, XrrReader& rd)
     bool is_psy  = rd.r_bool();
     bool active  = rd.r_bool();
 
-    lua_pushnumber(L, static_cast<lua_Number>(netid));
+    xrr_lua_push_u64_str(L, netid);   // steam64 → string (precision)
     lua_pushboolean(L, is_psy);
     lua_pushboolean(L, active);
     xrr_lua_call_safe(L, "OnEmissionPsyTarget", 3);

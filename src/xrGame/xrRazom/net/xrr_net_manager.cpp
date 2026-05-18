@@ -48,22 +48,31 @@ extern void xrr_net_unpause_for_multiplayer();
 extern string_path g_last_saved_game;
 void xrr_tick_pending_news();
 
-// Standalone GNS requires one-time init after SteamAPI_Init().
-// Called lazily from start_host/start_host_lan, not at engine startup.
-extern "C" bool GameNetworkingSockets_Init(const SteamNetworkingIdentity*, SteamNetworkingErrMsg*);
+// Networking comes up automatically with SteamAPI_Init() — no separate init
+// needed when linking the Steam SDK's ISteamNetworkingSockets (vs. the
+// open-source standalone GameNetworkingSockets library, which exported its own
+// GameNetworkingSockets_Init and lacks SDR support).
 static void ensure_gns_initialized()
 {
-    static bool s_done = false;
-    if (s_done) return;
-    SteamNetworkingErrMsg errMsg;
-    if (GameNetworkingSockets_Init(nullptr, &errMsg))
-        Msg("[xrRazom] GameNetworkingSockets_Init OK");
-    else
-        Msg("[xrRazom] GameNetworkingSockets_Init FAILED: %s", errMsg);
-    s_done = true;
+    static bool s_logged = false;
+    if (s_logged) return;
+    if (!xrr_steam_ready())
+        Msg("![xrRazom] networking interface accessed before SteamAPI_Init");
+    s_logged = true;
 }
 
 // ── Singleton ─────────────────────────────────────────────────────────────────
+
+// Only logs terminal status — SDR warm-up flips through several intermediate
+// states (cert fetch / ping-in-progress) that aren't actionable on their own.
+static void s_on_sdr_status_changed(SteamRelayNetworkStatus_t* s)
+{
+    if (!s) return;
+    static int s_last_avail = -1;
+    if (s->m_eAvail == s_last_avail) return;
+    s_last_avail = s->m_eAvail;
+    Msg("[xrRazom] SDR avail=%d (%s)", (int)s->m_eAvail, s->m_debugMsg);
+}
 
 void XrrNetManager::init_gns()
 {
@@ -73,6 +82,26 @@ void XrrNetManager::init_gns()
     SteamNetworkingUtils()->SetGlobalConfigValuePtr(
         k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged,
         reinterpret_cast<void*>(&XrrNetManager::s_on_connection_changed));
+    SteamNetworkingUtils()->SetGlobalCallback_SteamRelayNetworkStatusChanged(&s_on_sdr_status_changed);
+
+    // SDR warm-up — async fetch of relay certs + pinging. Must complete before
+    // ConnectP2P can succeed (else it returns invalid handle). Kicked off at
+    // engine startup so by the time the user clicks Join, SDR is ready.
+    SteamNetworkingUtils()->InitRelayNetworkAccess();
+
+    // ICE direct-UDP P2P fallback. Without this, transport is SDR-only, and if
+    // Valve's relay refuses to route (silent on non-publisher appids) the
+    // connection times out with no fallback. "All" = LAN + STUN-discovered
+    // public + TURN relay candidates.
+    SteamNetworkingUtils()->SetGlobalConfigValueInt32(
+        k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable,
+        k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_All);
+
+    // STUN servers — required for ICE to discover the host's public address
+    // through NAT. Without this, ICE "public" candidates can't be generated.
+    SteamNetworkingUtils()->SetGlobalConfigValueString(
+        k_ESteamNetworkingConfig_P2P_STUN_ServerList,
+        "stun.l.google.com:19302,stun1.l.google.com:19302,stun.stunprotocol.org:3478");
 }
 
 XrrNetManager* XrrNetManager::instance()
@@ -287,7 +316,7 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
         m_players.remove_peer(netid);
         if (L)
         {
-            lua_pushnumber(L, static_cast<lua_Number>(netid));
+            xrr_lua_push_u64_str(L, netid);   // steam64 → string (precision)
             lua_pushstring(L, nick.c_str());
             xrr_lua_call_safe(L, "OnPlayerDisconnected", 2);
         }
@@ -363,6 +392,12 @@ void XrrNetManager::update(lua_State* L)
             char buf[32];
             snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(sid));
             Msg("[xrRazom] Steam join → connect(\"%s\")", buf);
+            // OnSteamJoinRequested shows the connecting dialog. If it's missing
+            // from _G (usually a stale script deploy), the user gets no UI
+            // feedback during the connect — worth surfacing.
+            const bool dialog_fired = L && xrr_lua_call_safe(L, "OnSteamJoinRequested", 0);
+            if (!dialog_fired)
+                Msg("![xrRazom] OnSteamJoinRequested handler missing (stale script?)");
             connect(buf);
         }
     }
@@ -582,10 +617,9 @@ void XrrNetManager::start_host(u16 virtual_port)
     ensure_gns_initialized();
     m_is_host = true;
     m_poll_group = SteamNetworkingSockets()->CreatePollGroup();
-    // Warm up SDR here — SteamAPI is live by the time Lua calls StartHost().
-    SteamNetworkingUtils()->InitRelayNetworkAccess();
-    m_server.open_listen_socket(virtual_port, &XrrNetManager::s_on_connection_changed);
-    Msg("[xrRazom] Listen socket opened on virtual port %u", virtual_port);
+    bool listen_ok = m_server.open_listen_socket(virtual_port, &XrrNetManager::s_on_connection_changed);
+    Msg("[xrRazom] Listen socket on virtual port %u: %s (handle=%u)",
+        virtual_port, listen_ok ? "OK" : "FAILED", (u32)m_server.socket());
     XrrPdaSync::on_session_start(true);
 
     if (m_peer_db.empty() && g_last_saved_game[0])
@@ -607,8 +641,9 @@ void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
     m_is_host = false;
     SteamNetworkingIdentity id;
     id.SetSteamID64(host_steam64);
-    m_client.connect(id, virtual_port, &XrrNetManager::s_on_connection_changed);
-    Msg("[xrRazom] Connecting to host steam64=%llu port=%u", host_steam64, virtual_port);
+    bool ok = m_client.connect(id, virtual_port, &XrrNetManager::s_on_connection_changed);
+    Msg("[xrRazom] Connecting to host steam64=%llu port=%u: %s (handle=%u)",
+        host_steam64, virtual_port, ok ? "OK" : "FAILED", m_client.connection());
     XrrPdaSync::on_session_start(false);
 
     if (auto* f = SteamFriends())
@@ -839,13 +874,31 @@ void XrrNetManager::on_connection_changed(SteamNetConnectionStatusChangedCallbac
     Msg("[xrRazom] on_connection_changed: %d->%d conn=%u is_host=%d",
         (int)oldState, (int)newState, conn, (int)m_is_host);
 
+    // On Connected: log the selected transport + relay (SDR vs ICE direct UDP).
+    // On Closed: log the end reason + Steam's debug message — primary diagnostic
+    // for connect failures and mid-session drops.
+    const auto& ci = info->m_info;
+    if (newState == k_ESteamNetworkingConnectionState_Connected)
+    {
+        Msg("[xrRazom]   transport='%s' pop_relay=%u",
+            ci.m_szConnectionDescription, (u32)ci.m_idPOPRelay);
+    }
+    else if (newState == k_ESteamNetworkingConnectionState_ClosedByPeer ||
+             newState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
+    {
+        Msg("[xrRazom]   end_reason=%d end_dbg='%s'", ci.m_eEndReason, ci.m_szEndDebug);
+    }
+
     if (m_is_host)
     {
         if (newState == k_ESteamNetworkingConnectionState_Connecting)
         {
-            SteamNetworkingSockets()->AcceptConnection(conn);
+            EResult acc = SteamNetworkingSockets()->AcceptConnection(conn);
+            bool pg_ok = false;
             if (m_poll_group != k_HSteamNetPollGroup_Invalid)
-                SteamNetworkingSockets()->SetConnectionPollGroup(conn, m_poll_group);
+                pg_ok = SteamNetworkingSockets()->SetConnectionPollGroup(conn, m_poll_group);
+            Msg("[xrRazom] Host accepted incoming conn=%u: AcceptConnection=%d poll_group_set=%d",
+                conn, (int)acc, (int)pg_ok);
         }
         else if (newState == k_ESteamNetworkingConnectionState_ClosedByPeer ||
                  newState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally)

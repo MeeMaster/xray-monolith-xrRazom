@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_lua_call.h"   // xrr_str_to_u64
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_player_sync.h"
 #include "../sync/xrr_container_sync.h"
@@ -23,7 +24,17 @@ static XrrNetManager* lua_XrrNet() { return M(); }
 
 static bool   lua_IsListening(XrrNetManager* m)  { return m->get_server()->is_socket_open(); }
 static bool   lua_IsConnected(XrrNetManager* m)   { return m->get_client()->is_connected(); }
-static double lua_GetMySNETID(XrrNetManager* m)   { return static_cast<double>(m->get_my_snetid()); }
+
+// All luabind bindings that surface a u64 (steam64) to Lua return it as a
+// decimal string — lua_Number truncates 64-bit IDs. See xrr_lua_push_u64_str.
+// The static buf is safe because luabind copies const char* into a Lua string
+// before returning to Lua land (single-threaded VM, no reentrancy).
+static const char* lua_GetMySNETID(XrrNetManager* m)
+{
+    static char buf[32];
+    snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(m->get_my_snetid()));
+    return buf;
+}
 
 // ─── Facade tags ──────────────────────────────────────────────────────
 // Stateless — luabind needs a distinct C++ type per Lua class.
@@ -44,14 +55,14 @@ static XrrAlifeFacade*   lua_XrrAlife()   { return &s_alife; }
 static XrrWorldFacade*   lua_XrrWorld()   { return &s_world; }
 
 // ─── XrrPlayers wrappers ──────────────────────────────────────────────
-static void lua_players_spawn_proxy(XrrPlayersFacade*, double peer_netid, pcstr nickname,
+static void lua_players_spawn_proxy(XrrPlayersFacade*, pcstr peer_netid_str, pcstr nickname,
     pcstr visual, pcstr faction, pcstr weapon_section, u8 active_slot,
     float x, float y, float z, u32 lvid, u32 gvid)
-{ M()->spawn_peer_proxy(static_cast<u64>(peer_netid), nickname, visual, faction,
+{ M()->spawn_peer_proxy(xrr_str_to_u64(peer_netid_str), nickname, visual, faction,
                         weapon_section, active_slot, x, y, z, lvid, gvid); }
 
-static void lua_players_release_proxy(XrrPlayersFacade*, double peer_netid)
-{ M()->release_peer_proxy(static_cast<u64>(peer_netid)); }
+static void lua_players_release_proxy(XrrPlayersFacade*, pcstr peer_netid_str)
+{ M()->release_peer_proxy(xrr_str_to_u64(peer_netid_str)); }
 
 // Local-id semantics: every Lua call site passes obj:id() (a local id). On
 // host, local_id == host_id for proxies so this matches the original
@@ -60,11 +71,16 @@ static void lua_players_release_proxy(XrrPlayersFacade*, double peer_netid)
 static bool lua_players_is_dummy(XrrPlayersFacade*, u32 local_id)
 { return M()->is_player_dummy_local(static_cast<u16>(local_id)); }
 
-static double lua_players_dummy_peer_netid(XrrPlayersFacade*, u32 host_id)
-{ return static_cast<double>(M()->player_dummy_peer_netid(host_id)); }
+static const char* lua_players_dummy_peer_netid(XrrPlayersFacade*, u32 host_id)
+{
+    static char buf[32];
+    snprintf(buf, sizeof(buf), "%llu",
+             static_cast<unsigned long long>(M()->player_dummy_peer_netid(host_id)));
+    return buf;
+}
 
-static void lua_players_emit_join_sync(XrrPlayersFacade*, double peer_netid)
-{ M()->emit_join_sync_to(static_cast<u64>(peer_netid)); }
+static void lua_players_emit_join_sync(XrrPlayersFacade*, pcstr peer_netid_str)
+{ M()->emit_join_sync_to(xrr_str_to_u64(peer_netid_str)); }
 
 static bool lua_players_has_peer_data(XrrPlayersFacade*, pcstr nickname)
 { return M()->has_peer_data_lua(nickname); }
@@ -75,10 +91,10 @@ static pcstr lua_players_get_peer_faction(XrrPlayersFacade*, pcstr nickname)
     return (pd && !pd->faction.empty()) ? pd->faction.c_str() : "";
 }
 
-static void lua_players_send_load_level(XrrPlayersFacade*, double netid, pcstr level,
+static void lua_players_send_load_level(XrrPlayersFacade*, pcstr netid_str, pcstr level,
     u32 lvid, u32 gvid, float x, float y, float z, pcstr faction)
 {
-    u64 id = static_cast<u64>(netid);
+    u64 id = xrr_str_to_u64(netid_str);
     xr_string nick = M()->get_player_manager()->peer_nickname(id);
     const PeerPlayerData* pd = nick.empty() ? nullptr : M()->peer_db().find(nick.c_str());
     Msg("[xrRazom] lua_send_load_level: nick=%s pd=%s inv=%u money=%u armor=%s weapon=%s",
@@ -110,9 +126,11 @@ static void lua_players_send_load_level(XrrPlayersFacade*, double netid, pcstr l
     M()->send_load_level(id, level, lvid, gvid, x, y, z, faction, pd);
 }
 
-static void lua_players_send_show_start(XrrPlayersFacade*, double netid, pcstr level,
+static void lua_players_send_show_start(XrrPlayersFacade*, pcstr netid_str, pcstr level,
     u32 lvid, u32 gvid, float x, float y, float z, u8 game_mode_flags)
-{ M()->send_show_start(static_cast<u64>(netid), level, lvid, gvid, x, y, z, game_mode_flags); }
+{
+    M()->send_show_start(xrr_str_to_u64(netid_str), level, lvid, gvid, x, y, z, game_mode_flags);
+}
 
 static void lua_players_send_peer_anim(XrrPlayersFacade*, pcstr motion, float duration, pcstr sound)
 { M()->rpc_peer_anim(motion, duration, sound); }
@@ -187,8 +205,8 @@ static void lua_alife_send_quest_reward(XrrAlifeFacade*, pcstr task_id, s32 mone
 static void lua_alife_send_quest_fetch_update(XrrAlifeFacade*, pcstr task_id, pcstr section, u16 count)
 { M()->rpc_quest_fetch_update(task_id, section, count); }
 
-static void lua_alife_send_stat_increment(XrrAlifeFacade*, double netid, pcstr key, u8 count, s16 rank, s16 rep)
-{ M()->rpc_stat_increment(static_cast<u64>(netid), key, count, rank, rep); }
+static void lua_alife_send_stat_increment(XrrAlifeFacade*, pcstr netid_str, pcstr key, u8 count, s16 rank, s16 rep)
+{ M()->rpc_stat_increment(xrr_str_to_u64(netid_str), key, count, rank, rep); }
 
 static void lua_alife_send_stat_increment_all(XrrAlifeFacade*, pcstr key, u8 count, s16 rank, s16 rep)
 { M()->rpc_stat_increment_all(key, count, rank, rep); }
@@ -260,7 +278,7 @@ static void lua_world_send_mine_sync(XrrWorldFacade*, u32 server_id, float exp_t
     mgr->send_rpc_all(XrrMsgType::MINE_SYNC, w.buf);
 }
 
-static void lua_world_send_mine_sync_to(XrrWorldFacade*, double netid_d,
+static void lua_world_send_mine_sync_to(XrrWorldFacade*, pcstr netid_str,
                                         u32 server_id, float exp_time, u8 mode)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -269,7 +287,7 @@ static void lua_world_send_mine_sync_to(XrrWorldFacade*, double netid_d,
     w.w_u32(server_id);
     w.w_f32(exp_time);
     w.w_u8(mode);
-    mgr->send_rpc_to(static_cast<u64>(netid_d), XrrMsgType::MINE_SYNC, w.buf);
+    mgr->send_rpc_to(xrr_str_to_u64(netid_str), XrrMsgType::MINE_SYNC, w.buf);
 }
 
 static void lua_world_broadcast_container(XrrWorldFacade*, u16 id, u8 kind)

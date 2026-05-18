@@ -1,6 +1,7 @@
 #pragma once
 
 #include "xrCore/_stl_extensions.h"
+#include <steam/steam_api_common.h>
 #include <steam/isteamnetworkingsockets.h>
 
 struct XrrReader;

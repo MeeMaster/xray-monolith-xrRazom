@@ -306,11 +306,9 @@ void destroyConsole()
 
 void destroyEngine()
 {
-	// Flush xrRazom net state before tearing down the engine.  The Lua-side
-	// menu quit handlers already call GameManager:EndSession() for the
-	// normal "Quit to Windows" / "Quit to Main Menu" paths, but this catches
-	// fallthrough cases (Alt+F4, crash-exit, console "quit") where the menu
-	// handler never runs.  Idempotent if already torn down.
+	// Idempotent safety net — the main shutdown path calls this earlier (before
+	// SteamAPI_Shutdown), but if some abnormal exit reaches here without that,
+	// destroy() is safe to call again (delete on nullptr is a no-op).
 	xrr_net_global_shutdown();
 	Device.Destroy();
 	Engine.Destroy();
@@ -630,6 +628,11 @@ void Startup()
 
 	// Discord
 	clearDiscordPresence();
+	// Stop the GNS poll thread BEFORE SteamAPI_Shutdown — Steam SDK's
+	// ISteamNetworkingSockets interface lives in steam_api64.dll and disappears
+	// after SteamAPI_Shutdown. Letting the poll thread call RunCallbacks() past
+	// that point crashes in xrr_net_manager.cpp poll_loop.
+	xrr_net_global_shutdown();
 	xrr_steam_shutdown();
 
 	//Reshade

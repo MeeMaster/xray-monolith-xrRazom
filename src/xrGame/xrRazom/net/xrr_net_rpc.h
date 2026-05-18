@@ -2,6 +2,10 @@
 #include <mutex>
 #include <queue>
 #include <vector>
+// steam_api_common.h provides STEAM_DEFINE_USER_INTERFACE_ACCESSOR, which the
+// networking headers expand under STEAMNETWORKINGSOCKETS_STEAMAPI. The Steam
+// SDK's isteamnetworking*.h doesn't self-include it, so we pull it in first.
+#include <steam/steam_api_common.h>
 #include <steam/isteamnetworkingsockets.h>
 
 struct lua_State;

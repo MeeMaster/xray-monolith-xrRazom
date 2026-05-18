@@ -68,7 +68,14 @@ local function actor_on_first_update()
         and level and level.present() and level.name() ~= "fake_start" then
         local port = HostPort or 27015
         if HostSteam then
-            pcall(function() GameManager:StartHost(port) end)
+            -- Steam P2P uses virtual_port (a Steam-internal logical channel, NOT a UDP port).
+            -- The peer's overlay-join drain (xrr_net_manager.cpp join_host default arg)
+            -- connects on virtual_port=0. The two MUST match — Steam's rendezvous service
+            -- pairs listener and caller by (steamID, virtual_port) tuple. Passing the LAN
+            -- UDP port here (27015) made the host listen on virtual_port 27015 while peers
+            -- targeted 0, so rendezvous silently failed with generic timeout (end_reason
+            -- 5003) — no transport was ever selected.
+            pcall(function() GameManager:StartHost(0) end)
         else
             pcall(function() GameManager:StartHostLAN(port) end)
         end

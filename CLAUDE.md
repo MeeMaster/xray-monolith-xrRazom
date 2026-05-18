@@ -135,7 +135,13 @@ Adding a message requires four symmetric changes:
 
 **Wire format:** `XrrWriter` / `XrrReader` from `xrr_buf.h`. Messages begin with `XrrMsgType` (1 byte) prepended by `XrrRpcDispatcher::send_reliable` / `send_unreliable`. Don't include the type byte in the payload vector — the dispatcher adds it.
 
-**`u64` in Lua bindings:** luabind cannot bind `u64` directly (loses precision). Wrap as two `u32` (hi/lo) or use the existing `xr_string` netid helpers. Never expose a raw `u64` to Lua.
+**`u64` in Lua bindings:** luabind cannot bind `u64` directly, and `lua_Number` (double) truncates real Steam IDs (~57 bits) at the 53-bit mantissa boundary — a round-trip silently corrupts the low bits. Use the decimal-string helpers in `core/xrr_lua_call.h`:
+
+- `xrr_lua_push_u64_str(L, v)` — direct push from RPC handlers
+- `xrr_str_to_u64(s)` — parse from a luabind `pcstr` parameter
+- For luabind return values, use a function-static `char buf[32] + snprintf` returning `const char*` (luabind copies into a Lua string before returning)
+
+Never use `lua_pushnumber(L, (lua_Number)netid)` or take a `double netid` parameter — that's the bug we keep regressing into.
 
 **`AiStateMask`** (also in `xrr_net_rpc.h`): delta bits for `ALIFE_NPC_STATE_BULK`. Only set bits are serialised. `PLAYER_RADIATION`, `PLAYER_LEAN`, `PLAYER_SHOTS` are player-proxy-specific.
 

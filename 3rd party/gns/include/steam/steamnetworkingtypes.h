@@ -15,13 +15,15 @@
 
 //----------------------------------------
 // SteamNetworkingSockets library config
-// Opensource version
+// xrRazom: switched from STANDALONELIB to STEAMAPI default. The standalone GNS
+// build lacks Steam Datagram Relay (SDR), so peer-to-peer over the Internet
+// fails. Steam SDK's ISteamNetworkingSockets (steam_api64.dll) provides SDR.
+// Match the Steam SDK header behavior: default to STEAMAPI unless explicitly
+// overridden.
 //
-#ifndef STEAMNETWORKINGSOCKETS_OPENSOURCE
-#define STEAMNETWORKINGSOCKETS_OPENSOURCE
+#if !defined(STEAMNETWORKINGSOCKETS_STANDALONELIB) && !defined(STEAMNETWORKINGSOCKETS_STEAMAPI)
+    #define STEAMNETWORKINGSOCKETS_STEAMAPI
 #endif
-#define STEAMNETWORKINGSOCKETS_STANDALONELIB
-//#define STEAMNETWORKINGSOCKETS_STEAMAPI // Comment this in to support linking with steam_api.h as well
 // End SteamNetworkingSockets config.
 //-----------------------------------------------------------------------------
 

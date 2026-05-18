@@ -57,7 +57,7 @@ $GameScripts = Join-Path $GameData "scripts"
 $SrcScripts  = Join-Path $Root "xrRazom\gamedata\scripts"
 $EngineGamedata = Join-Path $Root "gamedata"
 $McmGamedata = Join-Path $Root "MCM\gamedata"
-$GnsSrc      = Join-Path $Root "xrRazom\bin\GameNetworkingSockets.dll"
+$XrrBinDir   = Join-Path $Root "xrRazom\bin"
 
 $PeerBin     = "D:\Games\Anomaly xrRazom Peer\bin"
 $PeerData    = "D:\Games\Anomaly xrRazom Peer\gamedata"
@@ -142,20 +142,9 @@ foreach ($binPath in @($GameBin, $PeerBin)) {
     }
 }
 
-# GNS runtime + its dependencies (protobuf, crypto, ICU bundled alongside GNS)
-Write-Host "  Deploying GNS runtime ..." -ForegroundColor Gray
-$GnsBin = Split-Path $GnsSrc
-foreach ($binPath in @($GameBin, $PeerBin)) {
-    Copy-Item $GnsSrc (Join-Path $binPath "gns.dll") -Force
-    foreach ($dll in @("libprotobuf.dll", "libcrypto-3-x64.dll", "icudt65.dll", "icuuc65.dll")) {
-        $src = Join-Path $GnsBin $dll
-        if (Test-Path $src) { Copy-Item $src $binPath -Force }
-    }
-}
-
-# Steamworks runtime — required for SteamAPI_Init (Friends/Presence/Overlay-Join)
-$SteamApiSrc    = Join-Path $GnsBin "steam_api64.dll"
-$SteamAppIdSrc  = Join-Path $GnsBin "steam_appid.txt"
+# Networking now via Steam SDK (steam_api64.dll); standalone GNS no longer linked.
+$SteamApiSrc    = Join-Path $XrrBinDir "steam_api64.dll"
+$SteamAppIdSrc  = Join-Path $XrrBinDir "steam_appid.txt"
 if ($SkipSteamDeploy) {
     Write-Host "  Skipping Steamworks runtime deploy (-SkipSteamDeploy)" -ForegroundColor DarkYellow
 } else {
@@ -288,16 +277,10 @@ if ($Zip) {
         }
     }
 
-    # GNS runtime
-    Copy-Item $GnsSrc (Join-Path $stageBin "gns.dll") -Force
-    foreach ($dll in @("libprotobuf.dll","libcrypto-3-x64.dll","icudt65.dll","icuuc65.dll")) {
-        $s = Join-Path $GnsBin $dll
-        if (Test-Path $s) { Copy-Item $s $stageBin -Force }
-    }
-
-    # Steam runtime (always included in the zip, independent of -SkipSteamDeploy)
+    # Steam runtime (provides networking too — standalone GNS no longer linked).
+    # Always included in the zip, independent of -SkipSteamDeploy.
     foreach ($f in @("steam_api64.dll","steam_appid.txt")) {
-        $s = Join-Path $GnsBin $f
+        $s = Join-Path $XrrBinDir $f
         if (Test-Path $s) { Copy-Item $s $stageBin -Force }
     }
 

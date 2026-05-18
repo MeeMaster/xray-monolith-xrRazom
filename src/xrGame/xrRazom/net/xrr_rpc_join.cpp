@@ -600,7 +600,7 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
             pd->last_level = Level().name().c_str();
     }
 
-    lua_pushnumber(L, static_cast<lua_Number>(snetid));
+    xrr_lua_push_u64_str(L, snetid);   // steam64 → string (precision)
     lua_pushlstring(L, visual.ptr, visual.len);
     lua_pushlstring(L, effective_faction.c_str(), effective_faction.size());
     lua_pushnumber(L, x);

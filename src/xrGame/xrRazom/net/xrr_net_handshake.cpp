@@ -93,7 +93,7 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
 
     if (L)
     {
-        lua_pushnumber(L, static_cast<lua_Number>(peer_id));
+        xrr_lua_push_u64_str(L, peer_id);   // see xrr_lua_call.h — preserves all 64 bits
         lua_pushlstring(L, nickname.ptr, nickname.len);
         xrr_lua_call_safe(L, "OnPlayerConnected", 2);
     }

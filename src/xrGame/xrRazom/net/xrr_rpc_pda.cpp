@@ -22,7 +22,7 @@ static void handle_task_update(lua_State* L, XrrReader& rd)
     u32        shadow_lvid = rd.r_u32();
     u16        shadow_gvid = rd.r_u16();
 
-    lua_pushnumber(L, static_cast<lua_Number>(netid));
+    xrr_lua_push_u64_str(L, netid);   // steam64 → string (precision)
     lua_pushlstring(L, task_id.ptr, task_id.len);
     lua_pushnumber(L, giver_id);
     lua_pushnumber(L, target_id);  // formerly task_mid (STogether artifact, hard-zeroed)
@@ -43,7 +43,7 @@ static void handle_forced_task(lua_State* L, XrrReader& rd)
     XrrStrView task_id = rd.r_str();
     u8         state   = rd.r_u8();
 
-    lua_pushnumber(L, static_cast<lua_Number>(netid));
+    xrr_lua_push_u64_str(L, netid);   // steam64 → string (precision)
     lua_pushlstring(L, task_id.ptr, task_id.len);
     lua_pushnumber(L, state);
     xrr_lua_call_safe(L, "OnForcedTaskState", 3);
@@ -56,7 +56,7 @@ static void handle_task_sync_with(lua_State* L, XrrReader& rd)
     u32        giver_id = rd.r_u32();
     u16        stage    = rd.r_u16();
 
-    lua_pushnumber(L, static_cast<lua_Number>(netid));
+    xrr_lua_push_u64_str(L, netid);   // steam64 → string (precision)
     lua_pushlstring(L, task_id.ptr, task_id.len);
     lua_pushnumber(L, giver_id);
     lua_pushnumber(L, stage);

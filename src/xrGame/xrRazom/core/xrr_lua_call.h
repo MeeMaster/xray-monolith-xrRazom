@@ -1,5 +1,24 @@
 #pragma once
 // Include after pch_script.h — needs full Lua headers for lua_getglobal etc.
+#include <cstdio>
+#include <cstdlib>
+
+// Push a u64 (e.g., Steam ID) to Lua as a decimal string.
+// lua_Number is double — its 53-bit mantissa truncates 64-bit Steam IDs (~57
+// bits), so a C++ → Lua → C++ round-trip corrupts the value and subsequent
+// lookups dispatch to a non-existent peer. Decimal-string round-trip is exact.
+inline void xrr_lua_push_u64_str(lua_State* L, u64 v)
+{
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(v));
+    lua_pushstring(L, buf);
+}
+
+// Parse a steam64 decimal string back to u64. Tolerates null/empty.
+inline u64 xrr_str_to_u64(const char* s)
+{
+    return s ? strtoull(s, nullptr, 10) : 0;
+}
 
 // Call the function already on top of the stack (below its arguments).
 //   nargs    — number of argument values already pushed above the function
@@ -15,7 +34,9 @@ inline bool xrr_lua_pcall(lua_State* L, int nargs, int nresults, const char* ctx
     return false;
 }
 
-// Push args first, then call fn by name.  Handles not-found and pcall errors.
+// Push args first, then call fn by name. Handles not-found and pcall errors.
+// "Function not in _G" is silent (returns false) — many callbacks are optional.
+// For required callbacks, check the return value and log at the call site.
 inline bool xrr_lua_call_safe(lua_State* L, const char* fn, int nargs)
 {
     lua_getglobal(L, fn);

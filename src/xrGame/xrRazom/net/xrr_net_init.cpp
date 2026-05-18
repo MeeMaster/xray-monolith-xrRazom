@@ -4,9 +4,10 @@
 
 void xrr_net_global_init()
 {
-    // GNS (open-source, no SteamAPI_Init dependency) — initialize now so the
-    // global callback and service thread are live before any connect attempt.
-    // SDR warm-up stays deferred to start_host() (needs SteamAPI alive).
+    // Steam SDK networking interface comes up with SteamAPI_Init (called earlier
+    // by xrr_steam_init). This step registers global callbacks and kicks off
+    // async SDR warm-up: the user navigates the main menu while relay-cert
+    // fetch + pinging completes in the background before they can click Join.
     XrrNetManager::init_gns();
     Msg("[xrRazom] net global init");
 }
