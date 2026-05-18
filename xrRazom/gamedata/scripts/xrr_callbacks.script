@@ -227,6 +227,10 @@ function on_game_start()
     -- [HOOK 1b-weather] Weather / time / emission sync (host broadcasts, peer suppresses autonomous).
     xrr_patch_weather.apply()
 
+    -- [HOOK 1c-guards] Peer-side host-guards for vanilla task functor tables.
+    -- Must run before xrr_patch_quests.apply() (which used to own wrap_task_functors).
+    xrr_patch_task_guards.apply()
+
     -- [HOOK 1c] Quest sync — give_task, check_task, available list, accept,
     -- skip, reward, fetch tracking, story quest delegation.
     xrr_patch_quests.apply()

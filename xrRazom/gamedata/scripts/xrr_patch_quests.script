@@ -5,10 +5,10 @@
   Quest synchronisation — shared journal, any player's actions count,
   both players receive rewards.
 
-  Supersedes xrr_patch_tasks.script: absorbs task-functor wrapping,
-  give_task / check_task host broadcast, adds full quest sync
+  Covers give_task / check_task host broadcast, full quest sync
   (available list, accept, skip, reward, fetch-item tracking) and
-  story-quest delegation.
+  story-quest delegation. Task functor peer-guards live in
+  xrr_patch_task_guards.script (runs before this).
 ]]
 
 local _orig_give_task    = task_manager.CRandomTask.give_task
@@ -108,32 +108,6 @@ function xrr_drx_on_task_complete(task_id)
         if has_alife_info("drx_sl_on_find_wish_granter") then
             disable_info("drx_sl_on_find_wish_granter")
             printf("[xrRazom][quest] xrr_drx_on_task_complete: disabled drx_sl_on_find_wish_granter")
-        end
-    end
-end
-
--- ═══════════════════════════════════════════════════════════════
--- TASK FUNCTOR WRAPPING
--- ═══════════════════════════════════════════════════════════════
-
-local _functors_wrapped = false
-
-local function wrap_task_functors()
-    if _functors_wrapped then return end
-    _functors_wrapped = true
-    local originals = {}
-    for k, v in pairs(task_functor) do
-        if type(v) == "function" then originals[k] = v end
-    end
-    for k, orig in pairs(originals) do
-        task_functor[k] = function(task_id, field, p, tsk)
-            if field == "target" and not IIsHost() then
-                local override = _G.xrr_synced_task_targets[task_id]
-                if override and override > 0 and alife_object(override) then
-                    return override
-                end
-            end
-            return orig(task_id, field, p, tsk)
         end
     end
 end
@@ -428,7 +402,6 @@ end
 
 function apply()
     log("[xrRazom] Patching quest scripts and task sync (full quest patch)")
-    wrap_task_functors()
 
     if not IIsHost() and axr_task_manager.generate_cache then
         axr_task_manager.generate_cache()

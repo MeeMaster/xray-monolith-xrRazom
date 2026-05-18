@@ -1,0 +1,155 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Peer-side host-guards for vanilla task functor tables.
+  Replaces ~16 wholesale tasks_*.script overrides whose only purpose was
+  to insert `if not IIsHost() then return ... end` at the top of
+  registered functor callbacks.
+
+  Owns:
+    (1) Allowlist wrap for xr_conditions / xr_effects / task_status_functor
+    (2) Universal task_functor target-field wrap with no-override fallback
+        (relocated from xrr_patch_quests.script; covers every target functor
+        including ones added by future updates or other mods)
+    (3) Host-side after-hook for setup_bounty_task — copies target_id onto
+        task_info[task_id].current_target so the universal wrap's peer
+        fallback can return the host-selected target.
+
+  Apply order: xrr_patch_task_guards.apply() runs from xrr_callbacks
+  on_game_start BEFORE xrr_patch_quests.apply().
+]]
+
+-- ═══════════════════════════════════════════════════════════════
+-- ALLOWLIST
+-- ═══════════════════════════════════════════════════════════════
+-- Sentinel for "return nil" — distinguishes from "no entry in table".
+local NIL = {}
+
+-- For each table, map functor name -> peer return value.
+-- Values: a literal (false/true/string), or NIL sentinel for nil return.
+local HOST_ONLY = {
+    xr_conditions = {
+        validate_anomaly_scanner_field   = false,
+        validate_smart_control_task      = false,
+        mutants_in_map_ge                = false,
+        recover_mutant_data_precondition = false,
+    },
+    xr_effects = {
+        setup_spy_task                = true,
+        pick_anomaly_scanner_field    = NIL,
+        on_init_delivery_task         = NIL,
+        on_init_fate_task             = NIL,
+        setup_smart_control_task      = NIL,
+        drx_sl_create_quest_stash     = NIL,
+        setup_top_10_task             = NIL,
+        multifetch_remove             = NIL,
+        recover_mutant_data_location  = NIL,
+        recover_mutant_data_unset     = NIL,
+        -- setup_bounty_task handled by install_host_after_hooks() below.
+    },
+    task_status_functor = {
+        assault_task_status_functor             = NIL,
+        smart_control_task_status_functor       = NIL,
+        top_10_task_status_functor              = NIL,
+        veh_destroy_sf                          = NIL,
+        gd_task_status_functor                  = NIL,
+        recover_item_on_corpse_status_functor   = NIL,
+        recover_mutant_data_status              = NIL,
+    },
+    -- task_functor is handled by wrap_task_functors() — universal coverage.
+}
+
+local function apply_host_only_guards()
+    for tbl_name, entries in pairs(HOST_ONLY) do
+        local tbl = _G[tbl_name]
+        if type(tbl) == "table" then
+            for fn_name, ret in pairs(entries) do
+                local orig = tbl[fn_name]
+                if type(orig) == "function" then
+                    local peer_ret = (ret == NIL) and nil or ret
+                    tbl[fn_name] = function(...)
+                        if not IIsHost() then return peer_ret end
+                        return orig(...)
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- UNIVERSAL TARGET FUNCTOR WRAP
+-- ═══════════════════════════════════════════════════════════════
+-- Relocated from xrr_patch_quests.script. Two changes vs the original:
+--   (a) Lives here so xrr_patch_quests can shrink.
+--   (b) Adds a no-override fallback: when on peer with no synced override,
+--       return tsk.current_target or tsk.task_giver_id INSTEAD of falling
+--       through to vanilla. Vanilla target functors read host-side caches
+--       (bounty_cache, cache_info, DATA[task_id], _m[task_id]) that are
+--       empty on peer and would crash. This fallback removes the need for
+--       per-task IIsHost guards inside every target functor.
+
+local _functors_wrapped = false
+
+local function wrap_task_functors()
+    if _functors_wrapped then return end
+    _functors_wrapped = true
+    local originals = {}
+    for k, v in pairs(task_functor) do
+        if type(v) == "function" then originals[k] = v end
+    end
+    for k, orig in pairs(originals) do
+        task_functor[k] = function(task_id, field, p, tsk)
+            if field == "target" and not IIsHost() then
+                local override = _G.xrr_synced_task_targets
+                                 and _G.xrr_synced_task_targets[task_id]
+                if override and override > 0 and alife_object(override) then
+                    return override
+                end
+                if tsk then return tsk.current_target or tsk.task_giver_id end
+                return nil
+            end
+            return orig(task_id, field, p, tsk)
+        end
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- HOST-SIDE AFTER-HOOKS
+-- ═══════════════════════════════════════════════════════════════
+-- For functors that need both a peer guard AND a host-side post-step.
+-- Wrap order: this runs AFTER apply_host_only_guards, so the resulting
+-- onion is peer-guard(host-after-hook(orig)). On peer the outer guard
+-- short-circuits; on host both layers run.
+
+local function install_host_after_hooks()
+    -- setup_bounty_task: vanilla saves target_id via save_var only.
+    -- xrRazom additionally copies target_id onto task_info[task_id].current_target
+    -- so the peer fallback in wrap_task_functors can return the host-selected
+    -- target without a separate RPC.
+    local _orig_bounty = xr_effects.setup_bounty_task
+    if type(_orig_bounty) == "function" then
+        xr_effects.setup_bounty_task = function(actor, npc, p)
+            if not IIsHost() then return true end
+            _orig_bounty(actor, npc, p)
+            if p and p[1] and axr_task_manager and axr_task_manager.bounties_by_id then
+                local tid = axr_task_manager.bounties_by_id[p[1]]
+                local tm = task_manager.get_task_manager()
+                local tsk = tm and tm.task_info and tm.task_info[p[1]]
+                if tsk and tid then tsk.current_target = tid end
+            end
+        end
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- MAIN PATCH — apply()
+-- ═══════════════════════════════════════════════════════════════
+
+function apply()
+    log("[xrRazom] Patching task functors with peer-side host-guards")
+    apply_host_only_guards()
+    wrap_task_functors()
+    install_host_after_hooks()
+end
