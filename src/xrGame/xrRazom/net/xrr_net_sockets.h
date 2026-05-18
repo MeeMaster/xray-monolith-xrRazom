@@ -1,7 +1,6 @@
 #pragma once
 #include <atomic>
-#include <steam/steam_api_common.h>
-#include <steam/isteamnetworkingsockets.h>
+#include "xrr_transport.h"  // pulls in steam_api_common + isteamnetworkingsockets types
 
 // Wraps the GNS listen socket on the host side.
 // Lua: XrrNet():IsListening() / StopListening().

@@ -11,7 +11,7 @@
 #include "UIGameCustom.h"
 #include "string_table.h"
 #include "../../../xrEngine/xr_ioconsole.h"
-#include <steam/isteamnetworkingsockets.h>
+#include "xrr_transport.h"  // forwards SteamNetworkingSockets() to active transport
 #include <unordered_map>
 
 // Domain handlers (defined in xrr_rpc_*.cpp)

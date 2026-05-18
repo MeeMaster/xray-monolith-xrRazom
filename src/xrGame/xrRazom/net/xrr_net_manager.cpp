@@ -3,7 +3,7 @@
 #include "xrr_net_manager.h"
 #include "xrr_net_handshake.h"
 #include "xrr_net_rpc.h"
-#include "xrr_steam.h"  // xrr_steam_ready
+#include "xrr_transport.h"  // single-point transport (Steam SDK or standalone GNS)
 #include "../core/xrr_lua_call.h"
 #include "../player/xrr_player_sync.h"
 #include "../player/xrr_player_lean.h"
@@ -48,18 +48,10 @@ extern void xrr_net_unpause_for_multiplayer();
 extern string_path g_last_saved_game;
 void xrr_tick_pending_news();
 
-// Networking comes up automatically with SteamAPI_Init() — no separate init
-// needed when linking the Steam SDK's ISteamNetworkingSockets (vs. the
-// open-source standalone GameNetworkingSockets library, which exported its own
-// GameNetworkingSockets_Init and lacks SDR support).
-static void ensure_gns_initialized()
-{
-    static bool s_logged = false;
-    if (s_logged) return;
-    if (!xrr_steam_ready())
-        Msg("![xrRazom] networking interface accessed before SteamAPI_Init");
-    s_logged = true;
-}
+// Transport is brought up by xrr_steam_init() earlier in engine boot — either
+// Steam SDK (full P2P/SDR/Friends) or standalone GameNetworkingSockets (LAN /
+// direct-IP only). This routine only registers callbacks on the already-live
+// transport and configures Steam-only features when applicable.
 
 // ── Singleton ─────────────────────────────────────────────────────────────────
 
@@ -76,32 +68,44 @@ static void s_on_sdr_status_changed(SteamRelayNetworkStatus_t* s)
 
 void XrrNetManager::init_gns()
 {
-    ensure_gns_initialized();
-    // Registered here (member context) so we can access private s_on_connection_changed.
-    // Delivered via RunCallbacks() — poll_loop() covers the main-menu case.
+    using xrr::transport::Mode;
+    if (xrr::transport::mode() == Mode::None)
+    {
+        Msg("![xrRazom] init_gns skipped — no transport available; co-op networking disabled this run");
+        return;
+    }
+
+    // Connection-status-changed callback — required in both modes. Registered
+    // in member context so we can access private s_on_connection_changed.
     SteamNetworkingUtils()->SetGlobalConfigValuePtr(
         k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged,
         reinterpret_cast<void*>(&XrrNetManager::s_on_connection_changed));
-    SteamNetworkingUtils()->SetGlobalCallback_SteamRelayNetworkStatusChanged(&s_on_sdr_status_changed);
 
-    // SDR warm-up — async fetch of relay certs + pinging. Must complete before
-    // ConnectP2P can succeed (else it returns invalid handle). Kicked off at
-    // engine startup so by the time the user clicks Join, SDR is ready.
-    SteamNetworkingUtils()->InitRelayNetworkAccess();
+    // SDR + ICE + STUN are Steam-SDK-only — standalone GNS has no Valve relay
+    // network and no Steam-credential-driven ICE. Skip cleanly in Gns mode.
+    if (xrr::transport::has_relay())
+    {
+        SteamNetworkingUtils()->SetGlobalCallback_SteamRelayNetworkStatusChanged(&s_on_sdr_status_changed);
 
-    // ICE direct-UDP P2P fallback. Without this, transport is SDR-only, and if
-    // Valve's relay refuses to route (silent on non-publisher appids) the
-    // connection times out with no fallback. "All" = LAN + STUN-discovered
-    // public + TURN relay candidates.
-    SteamNetworkingUtils()->SetGlobalConfigValueInt32(
-        k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable,
-        k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_All);
+        // SDR warm-up — async fetch of relay certs + pinging. Must complete before
+        // ConnectP2P can succeed (else it returns invalid handle).
+        SteamNetworkingUtils()->InitRelayNetworkAccess();
+    }
 
-    // STUN servers — required for ICE to discover the host's public address
-    // through NAT. Without this, ICE "public" candidates can't be generated.
-    SteamNetworkingUtils()->SetGlobalConfigValueString(
-        k_ESteamNetworkingConfig_P2P_STUN_ServerList,
-        "stun.l.google.com:19302,stun1.l.google.com:19302,stun.stunprotocol.org:3478");
+    if (xrr::transport::has_p2p())
+    {
+        // ICE direct-UDP P2P fallback. Without this, transport is SDR-only, and if
+        // Valve's relay refuses to route, the connection times out with no fallback.
+        SteamNetworkingUtils()->SetGlobalConfigValueInt32(
+            k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable,
+            k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_All);
+
+        // STUN servers — required for ICE to discover the host's public address
+        // through NAT.
+        SteamNetworkingUtils()->SetGlobalConfigValueString(
+            k_ESteamNetworkingConfig_P2P_STUN_ServerList,
+            "stun.l.google.com:19302,stun1.l.google.com:19302,stun.stunprotocol.org:3478");
+    }
 }
 
 XrrNetManager* XrrNetManager::instance()
@@ -116,49 +120,18 @@ void XrrNetManager::destroy()
     s_instance = nullptr;
 }
 
-static u64 load_or_create_lan_id()
-{
-    string_path path;
-    xr_strcpy(path, FS.get_path("$app_data_root$")->m_Path);
-    xr_strcat(path, "xrrazom_lan_id.bin");
-
-    // IDs must fit in a 53-bit double mantissa so they round-trip through Lua unchanged.
-    // Mask to 48 bits (max 281474976710656, well within 2^53 = 9007199254740992).
-    static const u64 k_id_mask = 0x0000FFFFFFFFFFFFull;
-
-    FILE* f = fopen(path, "rb");
-    if (f)
-    {
-        u64 id = 0;
-        fread(&id, sizeof(id), 1, f);
-        fclose(f);
-        if (id != 0 && id <= k_id_mask) return id;
-    }
-
-    std::random_device rd;
-    std::mt19937_64    gen(rd());
-    u64 id = (gen() & k_id_mask) | 1ull; // |1 ensures nonzero
-
-    f = fopen(path, "wb");
-    if (f)
-    {
-        fwrite(&id, sizeof(id), 1, f);
-        fclose(f);
-    }
-    return id;
-}
-
 XrrNetManager::XrrNetManager()
 {
-    m_lan_id = load_or_create_lan_id();
-    Msg("[xrRazom] LAN peer ID: %llu", m_lan_id);
+    // LAN ID is the persistent fallback identity; transport::self_id() picks
+    // SteamID over it when Steam is up. We keep both — m_is_lan can force LAN
+    // ID even when Steam is available (testing on the same machine).
+    m_lan_id   = xrr::transport::lan_id();
+    m_nickname = xrr::transport::nickname();
+    Msg("[xrRazom] self_id=%llu nickname=%s mode=%d",
+        m_lan_id, m_nickname.c_str(), (int)xrr::transport::mode());
 
-    auto* f    = SteamFriends();
-    m_nickname = f ? f->GetPersonaName() : "Player";
-
-    // Register Steam overlay-join callback. Only safe after SteamAPI_Init has
-    // succeeded — otherwise SteamAPI_RegisterCallback has no pipe to talk to.
-    if (xrr_steam_ready())
+    // Steam overlay-join is meaningful only with the Steam Friends pipe up.
+    if (xrr::transport::has_friends())
         m_cb_join_requested.Register(this, &XrrNetManager::on_join_requested);
 
     m_gns_poll_running = true;
@@ -620,7 +593,12 @@ bool XrrNetManager::is_join_complete() const noexcept
 
 void XrrNetManager::start_host(u16 virtual_port)
 {
-    ensure_gns_initialized();
+    if (!xrr::transport::has_p2p())
+    {
+        Msg("![xrRazom] start_host: P2P unavailable in current transport (mode=%d) — use start_host_lan",
+            (int)xrr::transport::mode());
+        return;
+    }
     m_is_host = true;
     m_poll_group = SteamNetworkingSockets()->CreatePollGroup();
     bool listen_ok = m_server.open_listen_socket(virtual_port, &XrrNetManager::s_on_connection_changed);
@@ -643,7 +621,12 @@ void XrrNetManager::start_host(u16 virtual_port)
 
 void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
 {
-    ensure_gns_initialized();
+    if (!xrr::transport::has_p2p())
+    {
+        Msg("![xrRazom] join_host: P2P unavailable in current transport (mode=%d) — use join_host_lan",
+            (int)xrr::transport::mode());
+        return;
+    }
     m_is_host = false;
     SteamNetworkingIdentity id;
     id.SetSteamID64(host_steam64);
@@ -658,7 +641,11 @@ void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
 
 void XrrNetManager::start_host_lan(u16 port)
 {
-    ensure_gns_initialized();
+    if (xrr::transport::mode() == xrr::transport::Mode::None)
+    {
+        Msg("![xrRazom] start_host_lan: no transport available — co-op disabled this run");
+        return;
+    }
     m_is_host = true;
     m_is_lan  = true;
     m_poll_group = SteamNetworkingSockets()->CreatePollGroup();
@@ -677,7 +664,11 @@ void XrrNetManager::start_host_lan(u16 port)
 
 void XrrNetManager::join_host_lan(pcstr addr_port)
 {
-    ensure_gns_initialized();
+    if (xrr::transport::mode() == xrr::transport::Mode::None)
+    {
+        Msg("![xrRazom] join_host_lan: no transport available — co-op disabled this run");
+        return;
+    }
     m_client.disconnect();
     m_is_host = false;
     m_is_lan  = true;

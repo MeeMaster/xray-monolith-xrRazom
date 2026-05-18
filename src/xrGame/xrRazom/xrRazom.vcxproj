@@ -131,7 +131,7 @@
     </Midl>
     <ClCompile>
       <AdditionalIncludeDirectories>$(SolutionDir)..\3rd party\gns\include;..;$(SolutionDir);$(SolutionDir)xrCore;$(SolutionDir)xrServerEntities;$(SolutionDir)xrNetServer;$(SolutionDir)3rd party\luajit-2\src\;$(SolutionDir)3rd party\luabind\;$(xrSdkDir)include;$(SolutionDir)3rd party\CxImage;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>STEAMNETWORKINGSOCKETS_STEAMAPI;XRGAME_EXPORTS;NDEBUG;WIN32;_WINDOWS;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>STEAMNETWORKINGSOCKETS_STEAMAPI;STEAMNETWORKINGSOCKETS_STANDALONELIB;XRGAME_EXPORTS;NDEBUG;WIN32;_WINDOWS;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <EnableEnhancedInstructionSet>NotSet</EnableEnhancedInstructionSet>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <UndefinePreprocessorDefinitions>USE_LUAJIT_ONE</UndefinePreprocessorDefinitions>
@@ -162,7 +162,7 @@
     </Midl>
     <ClCompile>
       <AdditionalIncludeDirectories>$(SolutionDir)..\3rd party\gns\include;..;$(SolutionDir);$(SolutionDir)xrCore;$(SolutionDir)xrServerEntities;$(SolutionDir)xrNetServer;$(SolutionDir)3rd party\luajit-2\src\;$(SolutionDir)3rd party\luabind\;$(xrSdkDir)include;$(SolutionDir)3rd party\CxImage;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>STEAMNETWORKINGSOCKETS_STEAMAPI;XRCORE_PROFILER;XRGAME_EXPORTS;NDEBUG;WIN32;_WINDOWS;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>STEAMNETWORKINGSOCKETS_STEAMAPI;STEAMNETWORKINGSOCKETS_STANDALONELIB;XRCORE_PROFILER;XRGAME_EXPORTS;NDEBUG;WIN32;_WINDOWS;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <EnableEnhancedInstructionSet>NotSet</EnableEnhancedInstructionSet>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <UndefinePreprocessorDefinitions>USE_LUAJIT_ONE</UndefinePreprocessorDefinitions>
@@ -198,7 +198,7 @@
       <EnableFiberSafeOptimizations>false</EnableFiberSafeOptimizations>
       <WholeProgramOptimization>false</WholeProgramOptimization>
       <AdditionalIncludeDirectories>$(SolutionDir)..\3rd party\gns\include;..;$(SolutionDir);$(SolutionDir)xrCore;$(SolutionDir)xrServerEntities;$(SolutionDir)xrNetServer;$(SolutionDir)3rd party\luajit-2\src\;$(SolutionDir)3rd party\luabind\;$(xrSdkDir)include;$(SolutionDir)3rd party\CxImage;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>STEAMNETWORKINGSOCKETS_STEAMAPI;USE_VERIFY_IN_RELEASE;XRGAME_EXPORTS;NDEBUG;WIN32;_WINDOWS;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>STEAMNETWORKINGSOCKETS_STEAMAPI;STEAMNETWORKINGSOCKETS_STANDALONELIB;USE_VERIFY_IN_RELEASE;XRGAME_EXPORTS;NDEBUG;WIN32;_WINDOWS;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <EnableEnhancedInstructionSet>NotSet</EnableEnhancedInstructionSet>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <DebugInformationFormat>EditAndContinue</DebugInformationFormat>
@@ -232,7 +232,7 @@
       <EnableFiberSafeOptimizations>false</EnableFiberSafeOptimizations>
       <WholeProgramOptimization>false</WholeProgramOptimization>
       <AdditionalIncludeDirectories>$(SolutionDir)..\3rd party\gns\include;..;$(SolutionDir);$(SolutionDir)xrCore;$(SolutionDir)xrServerEntities;$(SolutionDir)xrNetServer;$(SolutionDir)3rd party\luajit-2\src\;$(SolutionDir)3rd party\luabind\;$(xrSdkDir)include;$(SolutionDir)3rd party\CxImage;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>STEAMNETWORKINGSOCKETS_STEAMAPI;USE_VERIFY_IN_RELEASE;XRGAME_EXPORTS;NDEBUG;WIN32;_WINDOWS;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>STEAMNETWORKINGSOCKETS_STEAMAPI;STEAMNETWORKINGSOCKETS_STANDALONELIB;USE_VERIFY_IN_RELEASE;XRGAME_EXPORTS;NDEBUG;WIN32;_WINDOWS;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <EnableEnhancedInstructionSet>NotSet</EnableEnhancedInstructionSet>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <DebugInformationFormat>EditAndContinue</DebugInformationFormat>
@@ -259,7 +259,7 @@
     </Midl>
     <ClCompile>
       <AdditionalIncludeDirectories>$(SolutionDir)..\3rd party\gns\include;..;$(SolutionDir);$(SolutionDir)xrCore;$(SolutionDir)xrServerEntities;$(SolutionDir)xrNetServer;$(SolutionDir)3rd party\luajit-2\src\;$(SolutionDir)3rd party\luabind\;$(xrSdkDir)include;$(SolutionDir)3rd party\CxImage;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>STEAMNETWORKINGSOCKETS_STEAMAPI;XRGAME_EXPORTS;NDEBUG;WIN32;_WINDOWS;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>STEAMNETWORKINGSOCKETS_STEAMAPI;STEAMNETWORKINGSOCKETS_STANDALONELIB;XRGAME_EXPORTS;NDEBUG;WIN32;_WINDOWS;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <EnableEnhancedInstructionSet>AdvancedVectorExtensions</EnableEnhancedInstructionSet>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <UndefinePreprocessorDefinitions>USE_LUAJIT_ONE</UndefinePreprocessorDefinitions>
@@ -306,9 +306,11 @@
     <ClCompile Include="net\xrr_net_script.cpp" />
     <ClCompile Include="net\xrr_net_sockets.cpp" />
     <ClCompile Include="net\xrr_steam.cpp" />
+    <ClCompile Include="net\xrr_transport.cpp" />
     <ClInclude Include="net\xrr_net_handshake.h" />
     <ClInclude Include="net\xrr_net_init.h" />
     <ClInclude Include="net\xrr_steam.h" />
+    <ClInclude Include="net\xrr_transport.h" />
     <ClInclude Include="net\xrr_net_manager.h" />
     <ClInclude Include="net\xrr_net_rpc.h" />
     <ClInclude Include="net\xrr_rpc_monster_ability.h" />

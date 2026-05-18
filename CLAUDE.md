@@ -46,8 +46,11 @@ src/xrGame/xrRazom/
             xrr_net_rpc.h          ← XrrMsgType enum + AiStateMask + XrrRpcDispatcher
             xrr_net_rpc.cpp        ← all inbound message handlers (dispatch_one switch)
             xrr_net_handshake.h/cpp ← connection handshake + nickname validation
-            xrr_net_init.h/cpp     ← GNS library init/shutdown
+            xrr_net_init.h/cpp     ← XrrNetManager global init/shutdown
             xrr_net_sockets.h/cpp  ← GNS socket wrappers
+            xrr_transport.h/cpp    ← dual-mode transport: Steam SDK (P2P/SDR/Friends) or
+                                     standalone GameNetworkingSockets (LAN/IP only)
+            xrr_steam.h/cpp        ← engine-facing lifecycle shim (init/tick/shutdown) → transport
             xrr_net_script.cpp     ← luabind registrations (XrrNet/Players/Mirrors/Alife/World)
             xrr_net_level_change.cpp ← level transition orchestration
             xrr_net_send_level.cpp ← LOAD_LEVEL outbound

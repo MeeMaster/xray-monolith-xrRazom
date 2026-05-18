@@ -1,6 +1,6 @@
 #include "stdafx.h"
 #include "xrr_net_sockets.h"
-#include <steam/isteamnetworkingsockets.h>
+#include "xrr_transport.h"  // forwards SteamNetworkingSockets() to active transport
 
 // ── XrrServer ────────────────────────────────────────────────────────────────
 

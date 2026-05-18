@@ -142,16 +142,20 @@ foreach ($binPath in @($GameBin, $PeerBin)) {
     }
 }
 
-# Networking now via Steam SDK (steam_api64.dll); standalone GNS no longer linked.
+# Dual-transport networking: steam_api64.dll = Steam SDK (preferred);
+# GameNetworkingSockets.dll = standalone fallback (LAN/direct-IP only, used when
+# SteamAPI_Init fails — e.g. peer running under Sandboxie can't reach Steam).
 $SteamApiSrc    = Join-Path $XrrBinDir "steam_api64.dll"
 $SteamAppIdSrc  = Join-Path $XrrBinDir "steam_appid.txt"
+$GnsDllSrc      = Join-Path $XrrBinDir "GameNetworkingSockets.dll"
 if ($SkipSteamDeploy) {
     Write-Host "  Skipping Steamworks runtime deploy (-SkipSteamDeploy)" -ForegroundColor DarkYellow
 } else {
-    Write-Host "  Deploying Steamworks runtime ..." -ForegroundColor Gray
+    Write-Host "  Deploying Steamworks + GNS runtime ..." -ForegroundColor Gray
     foreach ($binPath in @($GameBin, $PeerBin)) {
         if (Test-Path $SteamApiSrc)   { Copy-Item $SteamApiSrc   $binPath -Force }
         if (Test-Path $SteamAppIdSrc) { Copy-Item $SteamAppIdSrc $binPath -Force }
+        if (Test-Path $GnsDllSrc)     { Copy-Item $GnsDllSrc     $binPath -Force }
     }
 }
 

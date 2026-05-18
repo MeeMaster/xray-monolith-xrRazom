@@ -1,6 +1,5 @@
 #pragma once
-#include <steam/steam_api_common.h>
-#include <steam/isteamnetworkingsockets.h>
+#include "xrr_transport.h"  // pulls in steam_api_common + isteamnetworkingsockets types
 
 struct lua_State;
 class XrrNetManager;

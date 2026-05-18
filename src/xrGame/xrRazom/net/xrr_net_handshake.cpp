@@ -5,7 +5,7 @@
 #include "xrr_net_rpc.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_buf.h"
-#include <steam/isteamnetworkingsockets.h>
+#include "xrr_transport.h"  // forwards SteamNetworkingSockets() to active transport
 
 // Protocol version. Bump on any wire-format change so a stale peer install
 // refuses the handshake cleanly instead of mis-parsing.

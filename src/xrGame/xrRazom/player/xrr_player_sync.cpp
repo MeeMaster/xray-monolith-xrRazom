@@ -24,7 +24,7 @@
 #include "Level.h"
 #include "xr_level_controller.h"
 #include "../xrEngine/CameraBase.h"
-#include <steam/isteamnetworkingsockets.h>
+#include "../net/xrr_transport.h"  // forwards SteamNetworkingSockets() to active transport
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 

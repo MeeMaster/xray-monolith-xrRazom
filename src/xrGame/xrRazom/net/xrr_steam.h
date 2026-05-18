@@ -1,9 +1,12 @@
 #pragma once
 
-// Steamworks SDK init / shutdown / per-tick callback drain for xrRazom.
-// Independent of GNS init — GNS continues to run in standalone/opensource mode.
-// Failure of SteamAPI_Init is non-fatal: xrr_steam_ready() stays false and the
-// rest of xrRazom (LAN + manual-Steam64 join) keeps working unchanged.
+// Engine-facing transport lifecycle hooks. The real implementation lives in
+// xrr_transport: it tries Steam SDK first (full P2P/SDR/Friends), then falls
+// back to standalone GameNetworkingSockets (LAN/direct-IP only).
+//
+// xrr_steam_ready() is the legacy "Steam-specifically-came-up" predicate,
+// kept so callers can gate Friends/Presence/SDR-only paths. For "any transport
+// is up at all", consume xrr::transport::mode() directly.
 
 void xrr_steam_init();
 void xrr_steam_shutdown();

@@ -14,9 +14,8 @@
 #include "xrr_stale_entity_cleanup.h"
 #include "../player/xrr_player_sync.h"  // XrrPlayerSyncState (m_player_sync)
 #include "../sync/xrr_physics_sync.h"  // XrrPhysBroadcast (m_phys_broadcast)
-#include <steam/isteamnetworkingsockets.h>
-#include <steam/steam_api_common.h>  // STEAM_CALLBACK_MANUAL, CCallbackManual
-#include <steam/isteamfriends.h>     // GameRichPresenceJoinRequested_t
+#include "xrr_transport.h"           // transport accessors + Steam interface types
+#include <steam/isteamfriends.h>     // GameRichPresenceJoinRequested_t (Steam-mode only)
 #include <atomic>
 #include <mutex>
 #include <thread>

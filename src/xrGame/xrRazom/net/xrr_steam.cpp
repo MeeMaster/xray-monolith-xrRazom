@@ -1,38 +1,24 @@
 #include "stdafx.h"
 #include "xrr_steam.h"
+#include "xrr_transport.h"
 #include "xrr_net_manager.h"
 
-// Modern Steamworks made SteamAPI_Init() an inline wrapper around
-// SteamInternal_SteamAPI_Init that injects an interface-version check string
-// built from the interface headers. Only steam_api.h has that definition, so
-// we include it here. Other translation units stick to the minimal subset
-// (steam_api_common.h + isteamfriends.h + isteamuser.h) to avoid pulling in
-// all 25 interface headers project-wide.
-#include <steam/steam_api.h>
-
-static bool g_steam_ready = false;
-
-bool xrr_steam_ready() { return g_steam_ready; }
+// Engine-facing thin shim. The Steam SDK init/tick/shutdown lifecycle is now
+// owned by xrr_transport, which also handles the standalone-GNS fallback when
+// SteamAPI_Init fails. We keep this header so x_ray.cpp / device.cpp don't
+// need to learn about the transport namespace.
 
 void xrr_steam_init()
 {
-    if (g_steam_ready) return;
+    xrr::transport::init();
 
-    if (!SteamAPI_Init())
-    {
-        Msg("[xrRazom] SteamAPI_Init failed — Friends/Presence/Overlay-Join unavailable. "
-            "Game continues in LAN / manual-Steam64 mode.");
-        return;
-    }
-    g_steam_ready = true;
-    Msg("[xrRazom] SteamAPI_Init OK (appid in steam_appid.txt)");
-
-    // Cold-start overlay-join: when Steam launches Anomaly from a friend's "Join
-    // Game" click, the host's steam64 lands in Core.Params as "+connect <id>".
-    // xrRazom isn't ready to connect yet (Lua + actor binder must come up first),
-    // so we stash the id on XrrNetManager. The main-thread drain in
-    // XrrNetManager::update consumes it once the session machinery is alive.
-    if (Core.Params)
+    // Cold-start overlay-join: when Steam launches Anomaly from a friend's
+    // "Join Game" click, the host's steam64 lands in Core.Params as
+    // "+connect <id>". xrRazom isn't ready to connect yet (Lua + actor binder
+    // must come up first), so we stash the id on XrrNetManager. The main-thread
+    // drain in XrrNetManager::update consumes it once the session machinery is
+    // alive. Only meaningful in Steam mode (no Steam overlay otherwise).
+    if (xrr::transport::has_friends() && Core.Params)
     {
         if (const char* p = strstr(Core.Params, "+connect "))
         {
@@ -46,15 +32,6 @@ void xrr_steam_init()
     }
 }
 
-void xrr_steam_tick()
-{
-    if (!g_steam_ready) return;
-    SteamAPI_RunCallbacks();
-}
-
-void xrr_steam_shutdown()
-{
-    if (!g_steam_ready) return;
-    SteamAPI_Shutdown();
-    g_steam_ready = false;
-}
+void xrr_steam_tick()     { xrr::transport::tick(); }
+void xrr_steam_shutdown() { xrr::transport::shutdown(); }
+bool xrr_steam_ready()    { return xrr::transport::mode() == xrr::transport::Mode::Steam; }

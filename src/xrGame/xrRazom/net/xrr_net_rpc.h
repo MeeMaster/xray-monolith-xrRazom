@@ -2,11 +2,11 @@
 #include <mutex>
 #include <queue>
 #include <vector>
-// steam_api_common.h provides STEAM_DEFINE_USER_INTERFACE_ACCESSOR, which the
-// networking headers expand under STEAMNETWORKINGSOCKETS_STEAMAPI. The Steam
-// SDK's isteamnetworking*.h doesn't self-include it, so we pull it in first.
-#include <steam/steam_api_common.h>
-#include <steam/isteamnetworkingsockets.h>
+// xrr_transport.h pulls in steam_api_common.h + isteamnetworkingsockets.h and
+// provides our runtime-dispatching SteamNetworkingSockets() forwarder (the plain
+// name is unclaimed by Valve's headers when both STEAMAPI and STANDALONELIB
+// macros are defined, which is the xrRazom build mode).
+#include "xrr_transport.h"
 
 struct lua_State;
 
