@@ -1,0 +1,319 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  DRX Questlines content-mod sync (peer + host).
+
+  Owns:
+    (1) Peer pstor reconstruction when host broadcasts a DRX task
+        (xrr_drx_task_received, called from xrr_net_client OnPlayerTask /
+        OnJoinTask paths).
+    (2) Peer info-portion cleanup on task complete
+        (xrr_drx_on_task_complete, called from OnForcedTaskState).
+    (3) Three drx_sl_give_*_task peer overrides — fire SendQuestAccept with a
+        pseudo-id ("__drx_sl" / "__drx_cf" / "__drx_mc"); host's OnQuestAccept
+        dispatches via xrr_story_quest_handlers to run vanilla drx_sl_give_*
+        locally on host (full A-Life). Vanilla's give_task then broadcasts the
+        chosen task back to peer via the standard OnPlayerTask path. No local
+        task selection on peer.
+    (4) Three drx_sl_text_* passthroughs to vanilla. The text/description shown
+        on peer is whatever vanilla picks locally — possibly wrong because
+        peer's section_logic is empty. Cosmetic only; the actual task that
+        lands in the journal comes from the host via (3).
+    (5) Story-handler registrations for __drx_sl / __drx_cf / __drx_mc.
+    (6) Post-join freeplay info-portion strip
+        (xrr_reconstruct_drx_state, called from OnJoinPreComplete).
+    (7) Peer-route xr_effects.drx_sl_meet_random_honcho and
+        xr_effects.drx_sl_decrease_sl_tasks_count to host via pseudo-ids
+        (__drx_meet_random / __drx_decrease). Same A-Life-blind / pstor-fork
+        problem as the dialog generators — host runs vanilla, broadcasts.
+]]
+
+local _orig_drx_sl_give = dialogs.drx_sl_give_sl_task
+local _orig_drx_cf_give = dialogs.drx_sl_give_cf_task
+local _orig_drx_mc_give = dialogs.drx_sl_give_mechanic_task
+local _orig_drx_mc_text = dialogs.drx_sl_text_mechanic_has_ordered_task_to_give
+local _orig_drx_sl_text = dialogs.drx_sl_text_honcho_has_storyline_task_to_give
+
+-- Capture the xr_effects we route through pseudo-ids on peer, so the host-side
+-- pseudo-id handlers can call vanilla without re-entering our own wrapper.
+local _orig_meet_random_honcho   = xr_effects and xr_effects.drx_sl_meet_random_honcho
+local _orig_decrease_sl_count    = xr_effects and xr_effects.drx_sl_decrease_sl_tasks_count
+
+-- ═══════════════════════════════════════════════════════════════
+-- PEER-LOCAL FILLER FILTER
+-- ═══════════════════════════════════════════════════════════════
+-- Some DRX task IDs are placeholders given by the peer's vanilla DRX state
+-- machine in reaction to a real accept — e.g. drx_sl_<honcho>_default_task
+-- is auto-given alongside every meet_task and auto-completes when the next
+-- real task is accepted. The host's own DRX machinery creates the same
+-- placeholder locally, so a peer→host round-trip is wasted work: it spawns a
+-- SendQuestAccept → broadcast_quest_reward → SendForcedTaskState loop.
+-- xrr_patch_quests give_task override consults this before SendQuestAccept.
+
+function is_peer_local_filler(task_id)
+    if not task_id then return false end
+    return task_id:match("^drx_sl_.+_default_task$") ~= nil
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- PEER PSTOR RECONSTRUCTION
+-- ═══════════════════════════════════════════════════════════════
+-- When host broadcasts a DRX task, peer needs matching pstor state
+-- so that dialog actions (drx_sl_give_sl_task) can read the correct
+-- drx_sl_current_honcho / task_number.
+
+function xrr_drx_task_received(task_id)
+    if IIsHost() then return end
+    if not task_id or string.sub(task_id, 1, 7) ~= "drx_sl_" then return end
+
+    utils_data.save_var(db.actor, "drx_sl_current_task", task_id)
+
+    -- Meet tasks: extract honcho from task_id and update pstor.
+    local honcho = task_id:match("^drx_sl_(.+)_meet_task_%d+$")
+    if honcho then
+        utils_data.save_var(db.actor, "drx_sl_current_honcho", honcho)
+        printf("[xrRazom][quest] xrr_drx_task_received meet honcho=%s", honcho)
+        return
+    end
+
+    -- Start-game tasks: extract honcho from pattern drx_sl_<honcho>_start_game_<N>
+    local sg_honcho = task_id:match("^drx_sl_(.+)_start_game_%d+$")
+    if sg_honcho then
+        utils_data.save_var(db.actor, "drx_sl_current_honcho", sg_honcho)
+        printf("[xrRazom][quest] xrr_drx_task_received start_game honcho=%s", sg_honcho)
+        return
+    end
+
+    -- find_wish_granter: no additional pstor needed (info portion is the gate)
+end
+
+-- Called on peer when a DRX task completes (via OnForcedTaskState).
+-- Disables blocking info portions so dialog options disappear.
+function xrr_drx_on_task_complete(task_id)
+    if IIsHost() then return end
+    if not task_id or string.sub(task_id, 1, 7) ~= "drx_sl_" then return end
+
+    local honcho = task_id:match("^drx_sl_(.+)_meet_task_%d+$")
+    if honcho then
+        local info = "drx_sl_meet_honcho_" .. honcho
+        if has_alife_info(info) then
+            disable_info(info)
+            printf("[xrRazom][quest] xrr_drx_on_task_complete: disabled %s", info)
+        end
+        return
+    end
+
+    local sg_honcho = task_id:match("^drx_sl_(.+)_start_game_%d+$")
+    if sg_honcho then
+        local info = "drx_sl_start_game_" .. sg_honcho
+        if has_alife_info(info) then
+            disable_info(info)
+            printf("[xrRazom][quest] xrr_drx_on_task_complete: disabled %s", info)
+        end
+        return
+    end
+
+    if task_id == "drx_sl_find_wish_granter" then
+        if has_alife_info("drx_sl_on_find_wish_granter") then
+            disable_info("drx_sl_on_find_wish_granter")
+            printf("[xrRazom][quest] xrr_drx_on_task_complete: disabled drx_sl_on_find_wish_granter")
+        end
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- POST-JOIN FREEPLAY INFO-PORTION STRIP
+-- ═══════════════════════════════════════════════════════════════
+-- Peer's new_game runs ui_mm_faction_select which — without a config
+-- story_mode flag — takes the freeplay branch, giving story_mode_disabled
+-- plus all psi-off / faction-spawn info portions. JoinInfoPortions ADDS
+-- host portions but never removes the peer's stale freeplay ones.
+-- When the host runs story mode we must strip the entire freeplay set so
+-- the peer's info-portion state matches the host's.
+
+local freeplay_info_portions = {
+    "story_mode_disabled",
+    "yan_labx16_switcher_1_off",
+    "yan_labx16_switcher_2_off",
+    "yan_labx16_switcher_3_off",
+    "yan_labx16_switcher_primary_off",
+    "bar_deactivate_radar_done",
+    "warlab_deactivate_generators_done",
+    "mortal_sin",
+    "isg_entered_the_zone",
+}
+
+function xrr_reconstruct_drx_state()
+    if not IIsClient() then return end
+    if not has_alife_info("story_mode_disabled") then return end
+    local honcho = utils_data.load_var(db.actor, "drx_sl_current_honcho", "")
+    local pf = GameManager and GameManager:PendingJoinFaction() or ""
+    if honcho ~= "" or pf ~= "" then
+        for _, info in ipairs(freeplay_info_portions) do
+            if has_alife_info(info) then
+                disable_info(info)
+            end
+        end
+        printf("[xrRazom][quest] xrr_reconstruct_drx_state: stripped freeplay info portions (honcho=%s pf=%s)",
+            honcho, pf)
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- MAIN PATCH — apply()
+-- ═══════════════════════════════════════════════════════════════
+
+function apply()
+    log("[xrRazom] Patching DRX Questlines for co-op")
+
+    _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
+
+    -- (0) Peer-route DRX xr_effects to host via pseudo-ids. These vanilla
+    --     effects are fired by DRX dialogs.xml phrase actions AND task
+    --     on_fail/on_complete condlists. They read/write actor pstor and
+    --     A-Life-derived honcho state — broken on peer (mirror NPCs blind to
+    --     section_logic, is_alive). Suppressing them outright (earlier attempt)
+    --     broke the Sidorovich intro flow because no one fires the next
+    --     meet_task. Instead, peer sends a pseudo-id to host; host runs vanilla
+    --     locally on its A-Life state; resulting give_task → broadcast_task →
+    --     OnPlayerTask delivers the chosen task to peer.
+    if xr_effects and type(xr_effects.drx_sl_meet_random_honcho) == "function" then
+        xr_effects.drx_sl_meet_random_honcho = function(actor, npc, p)
+            if IIsHost() then return _orig_meet_random_honcho(actor, npc, p) end
+            local host_id = xrr_pending_npc_lock_host_id() or 65535
+            if host_id == 0 then host_id = 65535 end
+            printf("[xrRazom][quest] xr_effects.drx_sl_meet_random_honcho PEER -> __drx_meet_random npc=%s",
+                tostring(host_id))
+            XrrAlife():SendQuestAccept("__drx_meet_random", host_id)
+        end
+    end
+
+    if xr_effects and type(xr_effects.drx_sl_decrease_sl_tasks_count) == "function" then
+        xr_effects.drx_sl_decrease_sl_tasks_count = function(actor, npc, p)
+            if IIsHost() then return _orig_decrease_sl_count(actor, npc, p) end
+            local host_id = xrr_pending_npc_lock_host_id() or 65535
+            if host_id == 0 then host_id = 65535 end
+            printf("[xrRazom][quest] xr_effects.drx_sl_decrease_sl_tasks_count PEER -> __drx_decrease npc=%s",
+                tostring(host_id))
+            XrrAlife():SendQuestAccept("__drx_decrease", host_id)
+        end
+    end
+
+    -- (1) DRX text-precondition passthroughs. Vanilla runs on both sides — it
+    --     generates a task locally to display the description string and as a
+    --     side effect sets dialogs.last_task_id. On peer the selected id is
+    --     likely wrong (section_logic / honcho-alive checks are A-Life-blind),
+    --     so the description shown in dialog may not match the task that
+    --     actually lands in the journal. Cosmetic only; the real task is
+    --     picked by host vanilla via the pseudo-id pathway in (2).
+    dialogs.drx_sl_text_mechanic_has_ordered_task_to_give = function(a, b)
+        return _orig_drx_mc_text(a, b)
+    end
+
+    dialogs.drx_sl_text_honcho_has_storyline_task_to_give = function(a, b)
+        return _orig_drx_sl_text(a, b)
+    end
+
+    -- (2) DRX give-task pseudo-id pivot. Vanilla on host runs the full state
+    --     machine (generate, save pstor, disable info portion, give_task,
+    --     broadcast). On peer we send a pseudo-id ("__drx_sl" / "__drx_cf" /
+    --     "__drx_mc"); host's OnQuestAccept dispatches via
+    --     xrr_story_quest_handlers, runs vanilla _orig_drx_*_give locally,
+    --     and the resulting tm:give_task → broadcast_task → OnPlayerTask
+    --     delivers the chosen task to peer. No local state machine on peer.
+    local function send_drx_pseudo(pseudo_id)
+        local host_id = xrr_pending_npc_lock_host_id()
+        if not (host_id and host_id > 0) then
+            printf("[xrRazom][quest] %s PEER: no lock host_id, dropping", pseudo_id)
+            return
+        end
+        printf("[xrRazom][quest] %s PEER -> SendQuestAccept npc=%s", pseudo_id, tostring(host_id))
+        XrrAlife():SendQuestAccept(pseudo_id, host_id)
+    end
+
+    dialogs.drx_sl_give_sl_task = function(a, b)
+        if IIsHost() then return _orig_drx_sl_give(a, b) end
+        send_drx_pseudo("__drx_sl")
+    end
+
+    dialogs.drx_sl_give_cf_task = function(a, b)
+        if IIsHost() then return _orig_drx_cf_give(a, b) end
+        send_drx_pseudo("__drx_cf")
+    end
+
+    dialogs.drx_sl_give_mechanic_task = function(a, b)
+        if IIsHost() then return _orig_drx_mc_give(a, b) end
+        send_drx_pseudo("__drx_mc")
+    end
+
+    -- (3) Story-quest peer→host delegation handlers (consumed by OnQuestAccept).
+    --     Vanilla drx_sl_give_*_task functions rely on the GLOBAL
+    --     dialogs.last_task_id being pre-set by the matching text-precondition
+    --     function (drx_sl_text_*). On host, the text precondition never ran
+    --     for this NPC (peer did the talking), so we mimic its side effect
+    --     here: run the same generator on host (correct A-Life) and stash the
+    --     result in dialogs.last_task_id.
+    --
+    --     Just as important: vanilla's text precondition also calls
+    --     axr_task_manager.trigger_job_func + trigger_fetch_func — these
+    --     evaluate the task's on_job_descr / fetch_descr condlists, which
+    --     for assault and smart_control task types call setup_assault_task /
+    --     setup_smart_control_task and save the actor-pstor target var that
+    --     the target functor later reads. Skipping them on host leaves the
+    --     pstor var nil → target_functor returns nil → task auto-fails the
+    --     first check_task with "assault_task_target_functor - var is nil"
+    --     or unlock_smart's "failed to get smart (nil)" via on_fail.
+    local function run_drx_give_on_host(generator, orig_give, npc, kind)
+        if axr_task_manager and generator then
+            dialogs.last_task_id = generator(npc)
+        end
+        if dialogs.last_task_id and axr_task_manager then
+            if axr_task_manager.trigger_job_func then
+                axr_task_manager.trigger_job_func(dialogs.last_task_id)
+            end
+            if axr_task_manager.trigger_fetch_func then
+                axr_task_manager.trigger_fetch_func(dialogs.last_task_id)
+            end
+        end
+        printf("[xrRazom][quest] %s HOST -> last_task_id=%s, running vanilla",
+            kind, tostring(dialogs.last_task_id))
+        orig_give(db.actor, npc)
+    end
+
+    _G.xrr_story_quest_handlers["__drx_sl"] = function(npc_host_id)
+        local npc = level.object_by_id(npc_host_id)
+        if not npc then return end
+        run_drx_give_on_host(axr_task_manager and axr_task_manager.drx_sl_generate_random_sl_task,
+                             _orig_drx_sl_give, npc, "__drx_sl")
+    end
+    _G.xrr_story_quest_handlers["__drx_cf"] = function(npc_host_id)
+        local npc = level.object_by_id(npc_host_id)
+        if not npc then return end
+        run_drx_give_on_host(axr_task_manager and axr_task_manager.drx_sl_generate_change_factions_task,
+                             _orig_drx_cf_give, npc, "__drx_cf")
+    end
+    _G.xrr_story_quest_handlers["__drx_mc"] = function(npc_host_id)
+        local npc = level.object_by_id(npc_host_id)
+        if not npc then return end
+        run_drx_give_on_host(axr_task_manager and axr_task_manager.drx_sl_get_mechanic_task,
+                             _orig_drx_mc_give, npc, "__drx_mc")
+    end
+
+    -- (4) xr_effects pseudo-id handlers. Vanilla effects use db.actor and
+    -- don't need the npc arg, so we ignore npc_host_id here. The host's
+    -- give_task / give_info side effects propagate to peer via the existing
+    -- broadcast_task + info-portion sync paths.
+    _G.xrr_story_quest_handlers["__drx_meet_random"] = function(npc_host_id)
+        if _orig_meet_random_honcho then
+            printf("[xrRazom][quest] __drx_meet_random HOST -> running vanilla")
+            _orig_meet_random_honcho(db.actor, nil, nil)
+        end
+    end
+    _G.xrr_story_quest_handlers["__drx_decrease"] = function(npc_host_id)
+        if _orig_decrease_sl_count then
+            printf("[xrRazom][quest] __drx_decrease HOST -> running vanilla")
+            _orig_decrease_sl_count(db.actor, nil, nil)
+        end
+    end
+end

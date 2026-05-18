@@ -122,11 +122,16 @@ task_status_functor.drx_sl_quest_item_task_status = function(tsk, task_id)
 		return
 	end
 
-	-- Create stash and update var afterwards
+	-- Create stash and update var afterwards.
+	-- Always mark + persist stash_created on first entry: set_random_stash returns
+	-- false on subsequent calls (items already in world from a prior session or
+	-- earlier tick), and without persisting we'd loop forever and never reach the
+	-- actor_has_item check below.
 	if not var.stash_created and IIsHost() then
 		local created = treasure_manager.set_random_stash(nil, nil, { ("drx_sl_quest_item_" .. var.stash_type), drx_sl_quest_stash_bonus() }, var.target_id)
+		var.stash_created = true
+		save_var(db.actor, task_id, var)
 		if created then
-			var.stash_created = true
 			db.actor:give_info_portion("drx_sl_quest_item_task_" .. var.stash_type .. "_started")
 			printf("- %s | stash created", task_id)
 		end

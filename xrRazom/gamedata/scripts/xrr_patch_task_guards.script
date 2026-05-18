@@ -102,11 +102,21 @@ local function wrap_task_functors()
     for k, orig in pairs(originals) do
         task_functor[k] = function(task_id, field, p, tsk)
             if field == "target" and not IIsHost() then
-                local override = _G.xrr_synced_task_targets
-                                 and _G.xrr_synced_task_targets[task_id]
-                if override and override > 0 and alife_object(override) then
-                    return override
+                -- xrr_resolve_synced_target re-resolves on every call:
+                -- mirror > direct host_id > existing shadow. After a level
+                -- transition that brings the real entity online, the wrap
+                -- automatically switches from shadow id to mirror id — no
+                -- explicit refetch on transition required.
+                local resolved = xrr_net_client and
+                                 xrr_net_client.xrr_resolve_synced_target and
+                                 xrr_net_client.xrr_resolve_synced_target(task_id)
+                if resolved and resolved > 0 then
+                    return resolved
                 end
+                -- Fall back to the previous good (cached by vanilla check_task
+                -- as self.current_target) so the spot stays at the last
+                -- known position during a transient resolution gap rather
+                -- than flickering off via remove_map_locations.
                 if tsk then return tsk.current_target or tsk.task_giver_id end
                 return nil
             end

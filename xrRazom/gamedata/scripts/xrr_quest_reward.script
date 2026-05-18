@@ -1,0 +1,136 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Quest reward extraction + broadcast helpers.
+  No monkeypatching, no apply() — pure helpers consumed by
+  xrr_patch_quests.script (task_callback complete branch).
+
+  Parses task INI into wire-friendly money / items / goodwill triples
+  for QUEST_REWARD. Sources:
+    (1) reward_money / reward_item / reward_goodwill condlist fields
+    (2) on_complete effects:
+        - reward_random_money(min:max)
+        - reward_random_money_by_dist(min:max)
+        - complete_task_inc_goodwill(delta:community)
+        - fetch_reward_and_remove(var:multiplier)
+]]
+
+-- ═══════════════════════════════════════════════════════════════
+-- FETCH REWARD MATH
+-- ═══════════════════════════════════════════════════════════════
+-- Compute the fetch-item reward money for a task (0 if not applicable).
+-- Each call rolls math.random — the peer broadcast and the host-side
+-- credit intentionally use independent rolls (preserved from pre-extraction
+-- behavior; the two players will see different fetch-reward amounts).
+function calc_fetch_money(task_id)
+    local raw_oc = task_manager.task_ini:r_string_ex(task_id, "on_complete")
+    if not raw_oc then return 0 end
+    local fetch_var = raw_oc:match("fetch_reward_and_remove%(([^:%)]+)")
+    if not fetch_var then return 0 end
+    local sec = utils_data.load_var(db.actor, fetch_var)
+    local count = utils_data.load_var(db.actor, task_id .. "_fetch_count") or 1
+    if not (sec and ini_sys:section_exist(sec)) then return 0 end
+    local multi = game_difficulties.get_eco_factor("rewards") or 1
+    local cost = ini_sys:r_float_ex(sec, "cost") or 500
+    local total = cost * count * multi
+    local delta_r = math.floor(total * 0.1)
+    return math.random(math.floor(total - delta_r), math.floor(total + delta_r))
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- REWARD EXTRACTION
+-- ═══════════════════════════════════════════════════════════════
+
+function extract(tsk)
+    local money = 0
+    local items = {}
+    local goodwill = {}
+
+    -- Source 1: reward_money / reward_item / reward_goodwill fields
+    if tsk.reward_money then
+        local cond = tsk.reward_money
+        if type(cond) == "table" then
+            local m = xr_logic.pick_section_from_condlist(db.actor, db.actor, cond)
+            money = money + (tonumber(m) or 0)
+        end
+    end
+
+    if tsk.reward_item then
+        local cond = tsk.reward_item
+        if type(cond) == "table" then
+            local itm = xr_logic.pick_section_from_condlist(db.actor, db.actor, cond)
+            if itm and itm ~= "" then
+                for section in itm:gmatch("[^,]+") do
+                    local sec, cnt = section:match("^(.+):(%d+)$")
+                    if sec then
+                        for _ = 1, tonumber(cnt) do items[#items + 1] = sec end
+                    else
+                        items[#items + 1] = section
+                    end
+                end
+            end
+        end
+    end
+
+    if tsk.reward_goodwill then
+        local cond = tsk.reward_goodwill
+        if type(cond) == "table" then
+            local gw = xr_logic.pick_section_from_condlist(db.actor, db.actor, cond)
+            if gw and gw ~= "" then
+                for entry in gw:gmatch("[^,]+") do
+                    local comm, delta = entry:match("^(.+):([%-]?%d+)$")
+                    if comm then
+                        goodwill[#goodwill + 1] = { community = comm, delta = tonumber(delta) }
+                    end
+                end
+            end
+        end
+    end
+
+    -- Source 2: on_complete effects from task INI
+    local raw_oc = task_manager.task_ini:r_string_ex(tsk.id, "on_complete")
+    if raw_oc then
+        local multi = game_difficulties.get_eco_factor("rewards") or 1
+        local mn, mx = raw_oc:match("reward_random_money%((%d+):(%d+)%)")
+        if mn and mx then
+            local min_val = math.ceil((tonumber(mn) * multi) / 50)
+            local max_val = math.ceil((tonumber(mx) * multi) / 50)
+            money = money + math.random(min_val, max_val) * 50
+        end
+        local mn2, mx2 = raw_oc:match("reward_random_money_by_dist%((%d+):(%d+)%)")
+        if mn2 and mx2 then
+            local min_val = math.ceil((tonumber(mn2) * multi) / 50)
+            local max_val = math.ceil((tonumber(mx2) * multi) / 50)
+            money = money + math.random(min_val, max_val) * 50
+        end
+        local gw_delta, gw_comm = raw_oc:match("complete_task_inc_goodwill%((%d+):(%w+)%)")
+        if gw_delta and gw_comm then
+            local gw_multi = game_difficulties.get_eco_factor("goodwill") or 1
+            goodwill[#goodwill + 1] = { community = gw_comm, delta = math.floor(tonumber(gw_delta) * gw_multi) }
+        end
+        if raw_oc:find("fetch_reward_and_remove") then
+            money = money + calc_fetch_money(tsk.id)
+        end
+    end
+
+    return money, items, goodwill
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- BROADCAST
+-- ═══════════════════════════════════════════════════════════════
+
+function broadcast(tsk)
+    if not IIsHosted() then return end
+    local money, items, goodwill = extract(tsk)
+    local items_blob = table.concat(items, ",")
+    local gw_parts = {}
+    for _, entry in ipairs(goodwill) do
+        gw_parts[#gw_parts + 1] = tostring(entry.community) .. ":" .. tostring(entry.delta)
+    end
+    local gw_blob = table.concat(gw_parts, ",")
+    printf("[xrRazom][quest] broadcast_quest_reward id=%s money=%s items=[%s] gw=[%s]",
+        tsk.id, tostring(money), items_blob, gw_blob)
+    XrrAlife():SendQuestReward(tsk.id, money, items_blob, gw_blob)
+end

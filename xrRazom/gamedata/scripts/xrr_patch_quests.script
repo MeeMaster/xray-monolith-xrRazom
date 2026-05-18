@@ -6,9 +6,16 @@
   both players receive rewards.
 
   Covers give_task / check_task host broadcast, full quest sync
-  (available list, accept, skip, reward, fetch-item tracking) and
-  story-quest delegation. Task functor peer-guards live in
-  xrr_patch_task_guards.script (runs before this).
+  (available list, accept, skip, reward, fetch-item tracking) and the
+  story-quest delegation dispatch table.
+
+  Sibling files (extracted from here):
+    xrr_patch_task_guards.script         — task-functor peer guards (runs first)
+    xrr_quest_serialize.script           — pstor / quest-var wire format
+    xrr_quest_reward.script              — reward INI parser + broadcast
+    xrr_patch_quest_spawns.script        — xr_effects.spawn_* + mlr_utils.spawn_item
+    xrr_patch_quest_story_dialogs.script — Yantar/MLR story dialogs + target functor
+    xrr_patch_quest_drx.script           — DRX Questlines (pstor, dialogs, side effects)
 ]]
 
 local _orig_give_task    = task_manager.CRandomTask.give_task
@@ -17,11 +24,6 @@ local _orig_gen_tasks    = axr_task_manager.generate_available_tasks
 local _orig_npc_has_task = dialogs.text_npc_has_task
 local _orig_npc_skip     = dialogs.npc_skip_task
 local _orig_talking_npc  = mob_trade.GetTalkingNpc
-local _orig_drx_sl_give  = dialogs.drx_sl_give_sl_task
-local _orig_drx_cf_give  = dialogs.drx_sl_give_cf_task
-local _orig_drx_mc_give  = dialogs.drx_sl_give_mechanic_task
-local _orig_drx_mc_text  = dialogs.drx_sl_text_mechanic_has_ordered_task_to_give
-local _orig_drx_sl_text  = dialogs.drx_sl_text_honcho_has_storyline_task_to_give
 local _orig_actor_has_finished     = dialogs.actor_has_finished_ordered_task
 local _orig_actor_sim_has_finished = dialogs.actor_sim_has_finished_ordered_task
 local _orig_text_task_finish       = dialogs.text_task_finish
@@ -43,74 +45,18 @@ _G.xrr_peer_fetch_counts = _G.xrr_peer_fetch_counts or {}
 
 -- Peer-side: active fetch sections → task_id, rebuilt after give_task.
 local active_fetch_sections = {}
+-- Peer-side: active DRX-stash quest item sections → task_id (parallel registry).
+-- DRX stash tasks don't set the `<tid>_fetch` pstor var so they're invisible to
+-- active_fetch_sections; tracked here so the same peer→host inventory reporting
+-- (SendQuestFetchUpdate) fires for them too.
+local active_quest_sections = {}
 
 local temp_npc_entry = nil
 
--- ════════════════════════════════════════════════���══════════════
--- DRX PSTOR RECONSTRUCTION (peer-side)
--- When host broadcasts a DRX task, peer needs matching pstor state
--- so that dialog actions (drx_sl_give_sl_task) can read the correct
--- drx_sl_current_honcho / task_number.
--- ═══════════════════════════════════════════════════════════════
-
-function xrr_drx_task_received(task_id)
-    if IIsHost() then return end
-    if not task_id or string.sub(task_id, 1, 7) ~= "drx_sl_" then return end
-
-    utils_data.save_var(db.actor, "drx_sl_current_task", task_id)
-
-    -- Meet tasks: extract honcho from task_id and update pstor.
-    local honcho = task_id:match("^drx_sl_(.+)_meet_task_%d+$")
-    if honcho then
-        utils_data.save_var(db.actor, "drx_sl_current_honcho", honcho)
-        printf("[xrRazom][quest] xrr_drx_task_received meet honcho=%s", honcho)
-        return
-    end
-
-    -- Start-game tasks: extract honcho from pattern drx_sl_<honcho>_start_game_<N>
-    local sg_honcho = task_id:match("^drx_sl_(.+)_start_game_%d+$")
-    if sg_honcho then
-        utils_data.save_var(db.actor, "drx_sl_current_honcho", sg_honcho)
-        printf("[xrRazom][quest] xrr_drx_task_received start_game honcho=%s", sg_honcho)
-        return
-    end
-
-    -- find_wish_granter: no additional pstor needed (info portion is the gate)
-end
-
--- Called on peer when a DRX task completes (via OnForcedTaskState).
--- Disables blocking info portions so dialog options disappear.
-function xrr_drx_on_task_complete(task_id)
-    if IIsHost() then return end
-    if not task_id or string.sub(task_id, 1, 7) ~= "drx_sl_" then return end
-
-    local honcho = task_id:match("^drx_sl_(.+)_meet_task_%d+$")
-    if honcho then
-        local info = "drx_sl_meet_honcho_" .. honcho
-        if has_alife_info(info) then
-            disable_info(info)
-            printf("[xrRazom][quest] xrr_drx_on_task_complete: disabled %s", info)
-        end
-        return
-    end
-
-    local sg_honcho = task_id:match("^drx_sl_(.+)_start_game_%d+$")
-    if sg_honcho then
-        local info = "drx_sl_start_game_" .. sg_honcho
-        if has_alife_info(info) then
-            disable_info(info)
-            printf("[xrRazom][quest] xrr_drx_on_task_complete: disabled %s", info)
-        end
-        return
-    end
-
-    if task_id == "drx_sl_find_wish_granter" then
-        if has_alife_info("drx_sl_on_find_wish_granter") then
-            disable_info("drx_sl_on_find_wish_granter")
-            printf("[xrRazom][quest] xrr_drx_on_task_complete: disabled drx_sl_on_find_wish_granter")
-        end
-    end
-end
+-- Story-quest pseudo-id dispatch table. Modules register peer→host
+-- delegation handlers (e.g. __drx_sl, __yan_bad_helmet) here; consumed
+-- by OnQuestAccept. Initialised lazily so apply order doesn't matter.
+_G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
 
 -- ═══════════════════════════════════════════════════════════════
 -- HELPERS
@@ -156,244 +102,32 @@ local function remove_peer_fetch_items(task_id)
         task_id, sec, tostring(removed), tostring(count))
 end
 
+-- DRX stash tasks declare their quest-item type via the on_job_descr line, e.g.
+--   on_job_descr = %=drx_sl_create_quest_stash(<task_id>:3)%
+-- Returns the matching `drx_sl_quest_item_<typ>` section name, or nil if this
+-- task isn't a DRX stash task.
+local function drx_stash_section_for(task_id)
+    if not (task_manager.task_ini and task_manager.task_ini:section_exist(task_id)) then return nil end
+    if task_manager.task_ini:r_string_ex(task_id, "target_functor") ~= "drx_sl_quest_item_task_target" then
+        return nil
+    end
+    local on_jd = task_manager.task_ini:r_string_ex(task_id, "on_job_descr") or ""
+    local typ = on_jd:match("drx_sl_create_quest_stash%([^:]+:(%d+)%)")
+    if not typ then return nil end
+    return "drx_sl_quest_item_" .. typ
+end
+
 local function rebuild_fetch_sections()
     active_fetch_sections = {}
+    active_quest_sections = {}
     local tm = task_manager.get_task_manager()
     if not tm then return end
     for tid, _ in pairs(tm.task_info) do
         local sec = utils_data.load_var(db.actor, tid .. "_fetch")
         if sec then active_fetch_sections[sec] = tid end
+        local qsec = drx_stash_section_for(tid)
+        if qsec then active_quest_sections[qsec] = tid end
     end
-end
-
--- ═══════════════════════════════════════════════════════════════
--- PSTOR VARIABLE SYNC (used by QUEST_LIST_RESPONSE)
--- ═══════════════════════════════════════════════════════════════
--- Collects pstor keys related to a task into a flat table.
-
-local function collect_task_variables(task_id, out)
-    if not (task_id and db.actor) then return end
-    local actor_st = db.storage[db.actor:id()]
-    if actor_st and actor_st.pstor then
-        for var_name, val in pairs(actor_st.pstor) do
-            if string.find(tostring(var_name), "^" .. task_id) then
-                local mtype = type(val)
-                if mtype ~= "function" and mtype ~= "userdata" then
-                    out[var_name] = val
-                end
-            end
-        end
-    end
-    local sec = utils_data.load_var(db.actor, task_id .. "_fetch")
-    if sec then
-        out[task_id .. "_fetch"]       = sec
-        out[task_id .. "_fetch_count"] = utils_data.load_var(db.actor, task_id .. "_fetch_count")
-    end
-    local task_data = utils_data.load_var(db.actor, task_id)
-    if task_data and type(task_data) == "table" then
-        local target_id = tonumber(task_data.target_id or task_data.item_2_id
-                                   or task_data.squad_id or "65535")
-        local se_obj = target_id and target_id ~= 65535 and alife_object(target_id)
-        if se_obj then
-            task_data.target_position = { se_obj.position.x, se_obj.position.y, se_obj.position.z }
-        end
-        out[task_id] = task_data
-    end
-end
-
--- Minimal serializer for the variable blob sent inside QUEST_LIST_RESPONSE.
--- Produces a string that can be deserialised by the peer.
--- Format: newline-separated "key\ttype\tvalue" triples.
--- Supported types: string, number, boolean, table (JSON-ish via utils_data).
-
-local function serialize_quest_vars(vars)
-    if not vars or not next(vars) then return "" end
-    local parts = {}
-    for k, v in pairs(vars) do
-        local t = type(v)
-        if t == "string" then
-            parts[#parts + 1] = tostring(k) .. "\ts\t" .. v
-        elseif t == "number" then
-            parts[#parts + 1] = tostring(k) .. "\tn\t" .. tostring(v)
-        elseif t == "boolean" then
-            parts[#parts + 1] = tostring(k) .. "\tb\t" .. (v and "1" or "0")
-        elseif t == "table" then
-            local ok, js = pcall(utils_data.write_to_ini_str, v)
-            if ok and js then
-                parts[#parts + 1] = tostring(k) .. "\tt\t" .. js
-            end
-        end
-    end
-    return table.concat(parts, "\n")
-end
-
-local function deserialize_quest_vars(blob)
-    if not blob or blob == "" then return end
-    for line in blob:gmatch("[^\n]+") do
-        local key, vtype, val = line:match("^(.+)\t(.)\t(.*)$")
-        if key and vtype then
-            if vtype == "s" then
-                utils_data.save_var(db.actor, key, val)
-            elseif vtype == "n" then
-                utils_data.save_var(db.actor, key, tonumber(val))
-            elseif vtype == "b" then
-                utils_data.save_var(db.actor, key, val == "1")
-            elseif vtype == "t" then
-                local ok, tbl = pcall(utils_data.read_from_ini_str, val)
-                if ok and tbl and type(tbl) == "table" then
-                    if tbl.target_id then
-                        tbl.target_id = XrrMirrors():ClientIdIncludingDead(tonumber(tbl.target_id) or 0)
-                        if tbl.target_id == 65535 then tbl.target_id = nil end
-                    end
-                    if tbl.item_2_id then
-                        tbl.item_2_id = XrrMirrors():ClientIdIncludingDead(tonumber(tbl.item_2_id) or 0)
-                        if tbl.item_2_id == 65535 then tbl.item_2_id = nil end
-                    end
-                    if tbl.squad_id then
-                        tbl.squad_id = XrrMirrors():ClientIdIncludingDead(tonumber(tbl.squad_id) or 0)
-                        if tbl.squad_id == 65535 then tbl.squad_id = nil end
-                    end
-                    utils_data.save_var(db.actor, key, tbl)
-                end
-            end
-        end
-    end
-end
-
--- Serialize a quest list (available + ongoing task IDs + variable blob)
--- into a single string for QUEST_LIST_RESPONSE.
--- Format: "avail_id1,avail_id2|ongoing_id1,ongoing_id2|var_blob"
-
-local function serialize_quest_data(available, ongoing, vars)
-    local a_str = table.concat(available or {}, ",")
-    local o_str = table.concat(ongoing or {}, ",")
-    local v_str = serialize_quest_vars(vars)
-    return a_str .. "|" .. o_str .. "|" .. v_str
-end
-
-local function deserialize_quest_data(blob)
-    if not blob or blob == "" then return {}, {}, "" end
-    local a_str, o_str, v_str = blob:match("^([^|]*)|([^|]*)|(.*)$")
-    if not a_str then return {}, {}, "" end
-    local available = {}
-    if a_str ~= "" then
-        for id in a_str:gmatch("[^,]+") do available[#available + 1] = id end
-    end
-    local ongoing = {}
-    if o_str ~= "" then
-        for id in o_str:gmatch("[^,]+") do ongoing[#ongoing + 1] = id end
-    end
-    return available, ongoing, v_str or ""
-end
-
--- Serialize reward data for QUEST_REWARD.
--- Format: "money|section1,section2|community1:delta1,community2:delta2"
-
-
--- ═══════════════════════════════════════════════════════════════
--- QUEST REWARD EXTRACTION
--- ═══════════════════════════════════════════════════════════════
-
-local function extract_quest_reward(tsk)
-    local money = 0
-    local items = {}
-    local goodwill = {}
-
-    -- Source 1: reward_money / reward_item / reward_goodwill fields
-    if tsk.reward_money then
-        local cond = tsk.reward_money
-        if type(cond) == "table" then
-            local m = xr_logic.pick_section_from_condlist(db.actor, db.actor, cond)
-            money = money + (tonumber(m) or 0)
-        end
-    end
-
-    if tsk.reward_item then
-        local cond = tsk.reward_item
-        if type(cond) == "table" then
-            local itm = xr_logic.pick_section_from_condlist(db.actor, db.actor, cond)
-            if itm and itm ~= "" then
-                for section in itm:gmatch("[^,]+") do
-                    local sec, cnt = section:match("^(.+):(%d+)$")
-                    if sec then
-                        for _ = 1, tonumber(cnt) do items[#items + 1] = sec end
-                    else
-                        items[#items + 1] = section
-                    end
-                end
-            end
-        end
-    end
-
-    if tsk.reward_goodwill then
-        local cond = tsk.reward_goodwill
-        if type(cond) == "table" then
-            local gw = xr_logic.pick_section_from_condlist(db.actor, db.actor, cond)
-            if gw and gw ~= "" then
-                for entry in gw:gmatch("[^,]+") do
-                    local comm, delta = entry:match("^(.+):([%-]?%d+)$")
-                    if comm then
-                        goodwill[#goodwill + 1] = { community = comm, delta = tonumber(delta) }
-                    end
-                end
-            end
-        end
-    end
-
-    -- Source 2: on_complete effects from task INI
-    local raw_oc = task_manager.task_ini:r_string_ex(tsk.id, "on_complete")
-    if raw_oc then
-        local multi = game_difficulties.get_eco_factor("rewards") or 1
-        -- reward_random_money(min:max)
-        local mn, mx = raw_oc:match("reward_random_money%((%d+):(%d+)%)")
-        if mn and mx then
-            local min_val = math.ceil((tonumber(mn) * multi) / 50)
-            local max_val = math.ceil((tonumber(mx) * multi) / 50)
-            money = money + math.random(min_val, max_val) * 50
-        end
-        -- reward_random_money_by_dist(min:max)
-        local mn2, mx2 = raw_oc:match("reward_random_money_by_dist%((%d+):(%d+)%)")
-        if mn2 and mx2 then
-            local min_val = math.ceil((tonumber(mn2) * multi) / 50)
-            local max_val = math.ceil((tonumber(mx2) * multi) / 50)
-            money = money + math.random(min_val, max_val) * 50
-        end
-        -- complete_task_inc_goodwill(delta:community)
-        local gw_delta, gw_comm = raw_oc:match("complete_task_inc_goodwill%((%d+):(%w+)%)")
-        if gw_delta and gw_comm then
-            local gw_multi = game_difficulties.get_eco_factor("goodwill") or 1
-            goodwill[#goodwill + 1] = { community = gw_comm, delta = math.floor(tonumber(gw_delta) * gw_multi) }
-        end
-        -- fetch_reward_and_remove(var_name:multiplier) — calculate from item cost
-        local fetch_var = raw_oc:match("fetch_reward_and_remove%(([^:%)]+)")
-        if fetch_var then
-            local sec = utils_data.load_var(db.actor, fetch_var)
-            local count = utils_data.load_var(db.actor, tsk.id .. "_fetch_count") or 1
-            if sec and ini_sys:section_exist(sec) then
-                local cost = ini_sys:r_float_ex(sec, "cost") or 500
-                local total = cost * count * multi
-                local delta_r = math.floor(total * 0.1)
-                local fetch_money = math.random(math.floor(total - delta_r), math.floor(total + delta_r))
-                money = money + fetch_money
-            end
-        end
-    end
-
-    return money, items, goodwill
-end
-
-local function broadcast_quest_reward(tsk)
-    if not IIsHosted() then return end
-    local money, items, goodwill = extract_quest_reward(tsk)
-    local items_blob = table.concat(items, ",")
-    local gw_parts = {}
-    for _, entry in ipairs(goodwill) do
-        gw_parts[#gw_parts + 1] = tostring(entry.community) .. ":" .. tostring(entry.delta)
-    end
-    local gw_blob = table.concat(gw_parts, ",")
-    printf("[xrRazom][quest] broadcast_quest_reward id=%s money=%s items=[%s] gw=[%s]",
-        tsk.id, tostring(money), items_blob, gw_blob)
-    XrrAlife():SendQuestReward(tsk.id, money, items_blob, gw_blob)
 end
 
 -- ═══════════════════════════════════════════════════════════════
@@ -436,22 +170,34 @@ function apply()
             printf("[xrRazom][quest] give_task HOST id=%s giver=%s -> broadcast",
                 task_id, tostring(task_giver_id))
             broadcast_task(task_id)
-        elseif IIsConnected() and not IIsHost() then
-            local host_id = xrr_pending_npc_lock_host_id()
-            if host_id and host_id > 0 then
-                printf("[xrRazom][quest] give_task PEER id=%s -> SendQuestAccept npc=%s",
-                    task_id, tostring(host_id))
-                XrrAlife():SendQuestAccept(task_id, host_id)
-            else
-                printf("[xrRazom][quest] give_task PEER id=%s no lock host_id, not sent",
+        elseif IIsClient() then
+            -- When the give_task call came from a broadcast-handler (OnPlayerTask,
+            -- OnJoinTask, OnTaskSyncWith), the host already has this task — sending
+            -- SendQuestAccept would cause host to re-give if the task transient-failed
+            -- and was removed from task_info between the broadcast and our echo,
+            -- producing duplicate on_fail effects (rep loss, decrement, next-honcho
+            -- meet task). _G.xrr_applying_remote_task is set by those handlers and
+            -- cleared after the call.
+            if _G.xrr_applying_remote_task then
+                printf("[xrRazom][quest] give_task PEER id=%s SKIP echo (applying remote broadcast)",
                     task_id)
+            else
+                local host_id = xrr_pending_npc_lock_host_id()
+                if host_id and host_id > 0 then
+                    printf("[xrRazom][quest] give_task PEER id=%s -> SendQuestAccept npc=%s",
+                        task_id, tostring(host_id))
+                    XrrAlife():SendQuestAccept(task_id, host_id)
+                else
+                    printf("[xrRazom][quest] give_task PEER id=%s no lock host_id, not sent",
+                        task_id)
+                end
             end
         else
             printf("[xrRazom][quest] give_task SOLO id=%s giver=%s",
                 task_id, tostring(task_giver_id))
         end
         rebuild_fetch_sections()
-        if not IIsHost() and IIsConnected() then
+        if IIsClient() then
             local fetch_sec = utils_data.load_var(db.actor, task_id .. "_fetch")
             if fetch_sec then
                 local count = utils_data.load_var(db.actor, task_id .. "_fetch_count") or 1
@@ -494,26 +240,14 @@ function apply()
                 local rtask = tm_ and tm_.task_info[id]
                 if rtask then
                     printf("[xrRazom][quest] task_callback COMPLETE id=%s -> broadcasting reward + state", id)
-                    broadcast_quest_reward(rtask)
+                    xrr_quest_reward.broadcast(rtask)
                     if not rtask.forced_status then
                         XrrAlife():SendForcedTaskState(id, 2)
                     end
-                    local raw_oc = task_manager.task_ini:r_string_ex(id, "on_complete")
-                    if raw_oc and raw_oc:find("fetch_reward_and_remove") then
-                        local fetch_var = raw_oc:match("fetch_reward_and_remove%(([^:%)]+)")
-                        if fetch_var then
-                            local sec = utils_data.load_var(db.actor, fetch_var)
-                            local count = utils_data.load_var(db.actor, id .. "_fetch_count") or 1
-                            if sec and ini_sys:section_exist(sec) then
-                                local multi = game_difficulties.get_eco_factor("rewards") or 1
-                                local cost = ini_sys:r_float_ex(sec, "cost") or 500
-                                local total = cost * count * multi
-                                local delta_r = math.floor(total * 0.1)
-                                local fetch_money = math.random(math.floor(total - delta_r), math.floor(total + delta_r))
-                                printf("[xrRazom][quest] giving host fetch_money=%s for sec=%s", tostring(fetch_money), sec)
-                                dialogs.relocate_money(db.actor, fetch_money, "in")
-                            end
-                        end
+                    local fetch_money = xrr_quest_reward.calc_fetch_money(id)
+                    if fetch_money > 0 then
+                        printf("[xrRazom][quest] giving host fetch_money=%s", tostring(fetch_money))
+                        dialogs.relocate_money(db.actor, fetch_money, "in")
                     end
                 end
             elseif state == task.fail then
@@ -529,7 +263,7 @@ function apply()
 
     -- (4c) give_reward — suppress on peer (rewards come via OnQuestReward broadcast).
     function task_objects.CGeneralTask:give_reward()
-        if not IIsHost() and IIsConnected() then return end
+        if IIsClient() then return end
         _orig_give_reward(self)
     end
 
@@ -645,16 +379,7 @@ function apply()
         return has
     end
 
-    -- (6c) DRX mechanic/honcho text functions — peer generates tasks locally
-    --      (drx_sl_generate_random_sl_task / drx_sl_get_mechanic_task work on peer
-    --       since CFG_CACHE + info portions are synced). Originals set last_task_id.
-    dialogs.drx_sl_text_mechanic_has_ordered_task_to_give = function(a, b)
-        return _orig_drx_mc_text(a, b)
-    end
-
-    dialogs.drx_sl_text_honcho_has_storyline_task_to_give = function(a, b)
-        return _orig_drx_sl_text(a, b)
-    end
+    -- (6c) DRX text passthroughs live in xrr_patch_quest_drx.script.
 
     -- (6d) npc_has_ordered_task_to_give — peer checks synced available_tasks
     --      OR dialogs.last_task_id (set by DRX text functions that generate locally).
@@ -784,12 +509,32 @@ function apply()
         return (IsMonster(nil, cls) or IsStalker(nil, cls)) and se_obj:alive()
     end
 
+    -- (9a) actor_has_item — vanilla checks db.actor only. Peer's inventory holdings
+    --     are reported via SendQuestFetchUpdate and live in _G.xrr_peer_fetch_counts.
+    --     Wrap so quest status functors that ask "does the actor have section X?"
+    --     (e.g. drx_sl_quest_item_task_status) see items picked up by any participant.
+    xr_conditions.actor_has_item = function(actor, npc, p)
+        if not (p and p[1]) then return false end
+        if actor and actor:object(p[1]) then return true end
+        -- IIsHosted() is true on the host process when peers are connected.
+        -- IIsConnected() returns true only on a *peer* connected to a host —
+        -- it's false on the host, so don't gate the host-side lookup on it.
+        if IIsHosted() and _G.xrr_peer_fetch_counts then
+            for _, e in pairs(_G.xrr_peer_fetch_counts) do
+                if e.section == p[1] and e.count and e.count > 0 then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
     -- (9) Fetch-item combined check — host counts own + peer items.
     --      Peer: skip vanilla check (host is authoritative for stage via combined counts).
     if task_status_functor and task_status_functor.actor_has_fetch_item then
         local _orig_fetch = task_status_functor.actor_has_fetch_item
         task_status_functor.actor_has_fetch_item = function(tsk, task_id)
-            if not IIsHost() and IIsConnected() then return end
+            if IIsClient() then return end
             _orig_fetch(tsk, task_id)
             if not IIsHosted() then return end
             if tsk.stage ~= 0 then return end
@@ -811,290 +556,20 @@ function apply()
     -- STORY QUEST DELEGATION (peer → host)
     -- ═══════════════════════════════════════════════════════════
 
-    -- (10) DRX give-task overrides — peer uses dialogs.last_task_id (set by text
-    --      functions that generate locally) and calls give_task which sends SendQuestAccept.
-    dialogs.drx_sl_give_sl_task = function(a, b)
-        if IIsHost() then return _orig_drx_sl_give(a, b) end
-        local npc = dialogs.who_is_npc(a, b)
-        if not npc then return end
-        local task_id = dialogs.last_task_id
-        if not task_id then
-            printf("[xrRazom][quest] drx_sl_give_sl_task PEER: no last_task_id")
-            return
-        end
-        local honcho = utils_data.load_var(db.actor, "drx_sl_current_honcho", "")
-        if honcho ~= "" then
-            disable_info("drx_sl_meet_honcho_" .. honcho)
-        end
-        utils_data.save_var(db.actor, "drx_sl_current_task", task_id)
-        local se_obj = alife():object(npc:id())
-        local giver_id = se_obj and (se_obj.group_id ~= 65535 and se_obj.group_id or se_obj.id)
-        printf("[xrRazom][quest] drx_sl_give_sl_task PEER task=%s giver=%s", task_id, tostring(giver_id))
-        task_manager.get_task_manager():give_task(task_id, giver_id)
-        dialogs.last_task_id = nil
-    end
+    -- (10) DRX give-task overrides live in xrr_patch_quest_drx.script.
 
-    dialogs.drx_sl_give_cf_task = function(a, b)
-        if IIsHost() then return _orig_drx_cf_give(a, b) end
-        local npc = dialogs.who_is_npc(a, b)
-        if not npc then return end
-        local task_id = dialogs.last_task_id
-        if not task_id then
-            printf("[xrRazom][quest] drx_sl_give_cf_task PEER: no last_task_id")
-            return
-        end
-        local se_obj = alife():object(npc:id())
-        local giver_id = se_obj and (se_obj.group_id ~= 65535 and se_obj.group_id or se_obj.id)
-        printf("[xrRazom][quest] drx_sl_give_cf_task PEER task=%s giver=%s", task_id, tostring(giver_id))
-        task_manager.get_task_manager():give_task(task_id, giver_id)
-        dialogs.last_task_id = nil
-    end
+    -- (11) Yantar/MLR story dialogs and yan_ecolog target functor live in
+    --      xrr_patch_quest_story_dialogs.script (registers __yan_* / __mlr_*
+    --      entries into _G.xrr_story_quest_handlers).
 
-    dialogs.drx_sl_give_mechanic_task = function(a, b)
-        if IIsHost() then return _orig_drx_mc_give(a, b) end
-        local npc = dialogs.who_is_npc(a, b)
-        if not npc then return end
-        local task_id = dialogs.last_task_id
-        if not task_id then
-            printf("[xrRazom][quest] drx_sl_give_mechanic_task PEER: no last_task_id")
-            return
-        end
-        local se_obj = alife():object(npc:id())
-        local giver_id = se_obj and (se_obj.group_id ~= 65535 and se_obj.group_id or se_obj.id)
-        printf("[xrRazom][quest] drx_sl_give_mechanic_task PEER task=%s giver=%s", task_id, tostring(giver_id))
-        task_manager.get_task_manager():give_task(task_id, giver_id)
-        dialogs.last_task_id = nil
-    end
+    -- (12) xr_effects.spawn_* + mlr_utils.spawn_item live in
+    --      xrr_patch_quest_spawns.script (host-only alife_create wrappers).
 
-    -- (11) Yantar helmet quests — only give if actor doesn't already have one.
-    dialogs_yantar.give_player_bad_psi_helmet = function(a, b)
-        if db.actor:object("bad_psy_helmet") then return end
-        if a then dialogs.relocate_money_from_actor(a, b, 10000) end
-        alife_create_item("bad_psy_helmet", db.actor)
-        news_manager.relocate_item(db.actor, "in", "bad_psy_helmet")
-        task_manager.get_task_manager():give_task("turn_off_brain_scorcher")
-        if not IIsHost() and a then
-            local host_id = xrr_pending_npc_lock_host_id()
-            if host_id and host_id > 0 then
-                XrrAlife():SendQuestAccept("__yan_bad_helmet", host_id)
-            end
-        end
-    end
-
-    dialogs_yantar.give_player_good_psi_helmet = function(a, b)
-        if db.actor:object("good_psy_helmet") then return end
-        alife_create_item("good_psy_helmet", db.actor)
-        news_manager.relocate_item(db.actor, "in", "good_psy_helmet")
-        local tm_ = task_manager.get_task_manager()
-        if tm_.task_info and tm_.task_info["yan_stalker_sakharov_psi_helmet_upgrade"] then
-            tm_:set_task_completed("yan_stalker_sakharov_psi_helmet_upgrade")
-        end
-        tm_:give_task("turn_off_brain_machine")
-        tm_:give_task("turn_off_brain_scorcher")
-        if not IIsHost() and a then
-            local host_id = xrr_pending_npc_lock_host_id()
-            if host_id and host_id > 0 then
-                XrrAlife():SendQuestAccept("__yan_good_helmet", host_id)
-            end
-        end
-    end
-
-    -- (12) MLR — ball artefact spawn is host-only.
-    dialogs_mlr.give_task_fanat_training_2 = function(first_speaker, second_speaker)
-        if not IIsHost() then
-            local host_id = xrr_pending_npc_lock_host_id()
-            if host_id and host_id > 0 then
-                XrrAlife():SendQuestAccept("__mlr_fanat_training_2", host_id)
-            end
-            return
-        end
-        task_manager.get_task_manager():give_task("task_fanat_training_2")
-        local sim = alife()
-        for i = 1, 65534 do
-            local se_obj = sim:object(i)
-            if se_obj and se_obj:name() == "secret_fanat" then
-                alife_create_item("af_ball", se_obj)
-                break
-            end
-        end
-    end
-
-    -- (13) xr_effects.spawn_* — host-only item spawns.
-    xr_effects.spawn_item_at_pos = function(actor, npc, p)
-        if not IIsHost() then return end
-        if not (p and p[1]) then return end
-        local pos_itms = {
-            ["drx_x8_documents"]       = { -101.9361038208,    -31.361772537231,  90.615669250488,  636,    5090 },
-            ["drx_x16_documents"]      = { -46.306594848633,    20.461000442505,   2.1229863166809, 2220,   3792 },
-            ["drx_x18_documents"]      = {  23.617618560791,    -5.6467723846436, -18.183609008789, 6311,   3760 },
-            ["drx_x19_documents"]      = {   6.817852973938,    -7.8305835723877, -15.558134078979, 7638,   3842 },
-            ["drx_agr_u_documents"]    = {  46.072761535645,     1.8872995376587,  75.970985412598, 3968,   3630 },
-            ["drx_jup_u_documents"]    = {  27.983295440674,    12.515381813049,   -1.1357840299606,39736,  4861 },
-            ["lx8_history_documents"]  = { -93.635635375977, -27.296674728394, 96.18310546875,  1318,   5079 },
-            ["lx8_history_2_documents"]= { -116.10192871094, -27.196212768555, 82.614562988281,   30,   5090 },
-            ["lx8_history_3_documents"]= { -43.184757232666, -19.527189254761, 67.334884643555, 6770,   5094 },
-            ["wpn_gauss_quest"]        = { -426.44213867188,    26.069364547729, -383.1135559082, 138111,   4140 },
-        }
-        local pos_data = pos_itms[p[1]]
-        if pos_data then
-            alife_create(p[1],
-                vector():set(pos_data[1], pos_data[2], pos_data[3]),
-                pos_data[4], pos_data[5])
-        else
-            printe("!ERROR: spawn_item_at_pos | no info for item [%s]", p[1])
-        end
-    end
-
-    xr_effects.spawn_strelok_notes = function(actor, npc, p)
-        if not IIsHost() then return end
-        alife_create("strelok_notes",
-            vector():set(43.601459503174, 1.3544018268585, 75.227851867676), 3762, 3630)
-    end
-
-    xr_effects.spawn_monolith_shard = function()
-        if not IIsHost() then return end
-        alife_create("monolith_shard",
-            vector():set(0.072339810431004, -34.356998443604, 17.800102233887), 1849, 4055)
-    end
-
-    xr_effects.spawn_stitch_decoder = function()
-        if not IIsHost() then return end
-        local locs = {
-            { 50.247924804688, 3.9755771160126, 156.77543640137, 509188, 5248 },
-            { 51.563461303711, 7.1993789672852, 224.42543029785, 514950, 5155 },
-            { 19.012723922729, 1.1766533851624, 112.65353393555, 472104, 5144 },
-        }
-        local r = locs[math.random(#locs)]
-        alife_create_awaite(function(se_obj)
-            if se_obj then item_radio.add_target(se_obj.id, 171, 75) end
-        end, "stitch_decoder", vector():set(r[1], r[2], r[3]), r[4], r[5])
-    end
-
-    xr_effects.spawn_contact_lost_pda = function()
-        if not IIsHost() then return end
-        local locs = {
-            { -35.871238708496, -4.0057287216187, 139.02619934082, 8109,  2458 },
-            { -18.989786148071, -3.9511435031891, 143.22698974609, 15620, 2477 },
-            { -24.930610656738, -4.015763759613,  139.54330444336, 12734, 2458 },
-        }
-        local r = locs[math.random(#locs)]
-        alife_create("contact_lost_pda", vector():set(r[1], r[2], r[3]), r[4], r[5])
-    end
-
-    xr_effects.spawn_jupiter_documents = function()
-        if not IIsHost() then return end
-        local locs = {
-            { 304.7744140625,  28.783397674561, -299.32592773438, 1209997, 4517 },
-            { 324.68350219727, 31.384368896484, -305.80865478516, 1235548, 4517 },
-            { 351.95175170898, 27.543346405029, -343.99871826172, 1276714, 4516 },
-        }
-        local r = locs[math.random(#locs)]
-        alife_create("jupiter_documents", vector():set(r[1], r[2], r[3]), r[4], r[5])
-    end
-
-    xr_effects.jup_b219_restore_gate = function()
-        if not IIsHost() then return end
-        local obj = get_story_object("jup_b219_gate_id")
-        if obj then
-            local se_obj = alife_create("jup_b219_gate",
-                vector():set(obj:position()),
-                obj:level_vertex_id(), obj:game_vertex_id())
-            if se_obj then se_obj:set_yaw(0) end
-        end
-    end
-
-    xr_effects.spawn_x8_documents = function()
-        if not IIsHost() then return end
-        local locs = {
-            { -79.236862182617, -24.324705123901, 89.061508178711, 3417, 5077 },
-            { -101.86143493652, -31.362953186035, 90.774269104004,  636, 5090 },
-            { -79.810501098633, -15.038819313049, 114.17692565918, 3459, 5098 },
-        }
-        local r = locs[math.random(#locs)]
-        alife_create("x8_documents", vector():set(r[1], r[2], r[3]), r[4], r[5])
-    end
-
-    -- (14) mlr_utils.spawn_item — host-only.
-    mlr_utils.spawn_item = function(name)
-        if not IIsHost() then return end
-        local SPWN = {
-            spawn_1_11_af_medusa_kmb       = { ["af_medusa"]              = { -245.78, -14.29,  -16.55, 16254, 381    } },
-            spawn_povars_12_70             = { ["ammo_12x70_buck"]        = {   25.58, -11.88, -236.22, 77453, 1986, 5 } },
-            spawn_povars_ammo_pkm_100      = { ["ammo_pkm_100"]           = {   25.58, -11.88, -236.22, 77453, 1986, 5 } },
-            spawn_povars_9_18_6            = { ["ammo_9x18_fmj"]          = {   25.58, -11.88, -236.22, 77453, 1986, 6 } },
-            spawn_povars_5_45_3            = { ["ammo_5.45x39_fmj"]       = {   25.58, -11.88, -236.22, 77453, 1986, 3 } },
-            spawn_povars_5_45_6            = { ["ammo_5.45x39_fmj"]       = {   25.58, -11.88, -236.22, 77453, 1986, 6 } },
-            spawn_povars_7_62              = { ["ammo_7.62x54_7h1"]       = {   25.58, -11.88, -236.22, 77453, 1986, 2 } },
-            spawn_povars_berill            = { ["specops_outfit"]          = {   25.54, -11.88, -234.85, 77112, 1986   } },
-            spawn_wpn_ak74_jurov_task_2_1  = { ["wpn_ak74_jurov_task_2"]  = {  -65.71, -31.52, -352.51, 314724, 571   } },
-            spawn_wpn_ak74_jurov_task_2_2  = { ["wpn_ak74_jurov_task_2"]  = { -106.22, -29.38, -394.22, 232856, 443   } },
-            spawn_wpn_saiga_rookie_pole    = { ["wpn_saiga_rookie_pole"]  = { -164.93,   0.16,   77.97,  80940, 5146  } },
-            wpn_svd_bandit_depo_task_1_1   = { ["wpn_svd_bandit_depo_task_1"] = { -219.37, 1.37,  209.31, 1777, 971   } },
-            wpn_svd_bandit_depo_task_1_2   = { ["wpn_svd_bandit_depo_task_1"] = { -240.83, 3.53,  217.42,  203, 935   } },
-            wpn_svd_bandit_depo_task_1_3   = { ["wpn_svd_bandit_depo_task_1"] = { -213.45, 3.63,  269.33, 2672, 977   } },
-        }
-        local entry = SPWN[name]
-        if not entry then return end
-        for section, v in pairs(entry) do
-            for _ = 1, (v[6] or 1) do
-                alife_create(section, vector():set(v[1], v[2], v[3]), v[4], v[5])
-            end
-        end
-    end
-
-    -- (15) Yantar ecolog target functor — host-authoritative.
-    task_functor.yan_ecolog_semenov_task_target_1 = function(task_id, field, p, tsk)
-        if not (db.actor and tsk) then return end
-        if not IIsHost() then return tsk.current_target end
-        local squad = get_story_squad("yan_ecolog_semenov_squad")
-        if squad and (tsk.stage >= 1 or squad.dist_to_actor and squad.dist_to_actor > 50) then
-            return squad.id
-        end
-    end
-
-    -- (16) Prevent host-only story flags from broadcasting to peers.
+    -- (13) Prevent host-only story flags from broadcasting to peers.
     GameManager:BlockInfoPortion("barrier_defense_zombie_finished")
     GameManager:BlockInfoPortion("barrier_defense_zombie_first_spawn")
     GameManager:BlockInfoPortion("barrier_defense_monolith_finished")
     GameManager:BlockInfoPortion("barrier_defense_monolith_first_spawn")
-end
-
--- ═══════════════════════════════════════════════════════════════
--- POST-JOIN DRX RECONSTRUCTION — called from OnJoinPreComplete
--- ═══════════════════════════════════════════════════════════════
-
--- Peer's new_game runs ui_mm_faction_select which — without a config
--- story_mode flag — takes the freeplay branch, giving story_mode_disabled
--- plus all psi-off / faction-spawn info portions. JoinInfoPortions ADDS
--- host portions but never removes the peer's stale freeplay ones.
--- When the host runs story mode we must strip the entire freeplay set so
--- the peer's info-portion state matches the host's.
-local freeplay_info_portions = {
-    "story_mode_disabled",
-    "yan_labx16_switcher_1_off",
-    "yan_labx16_switcher_2_off",
-    "yan_labx16_switcher_3_off",
-    "yan_labx16_switcher_primary_off",
-    "bar_deactivate_radar_done",
-    "warlab_deactivate_generators_done",
-    "mortal_sin",
-    "isg_entered_the_zone",
-}
-
-function xrr_reconstruct_drx_state()
-    if not IIsClient() then return end
-    if not has_alife_info("story_mode_disabled") then return end
-    local honcho = utils_data.load_var(db.actor, "drx_sl_current_honcho", "")
-    local pf = GameManager and GameManager:PendingJoinFaction() or ""
-    if honcho ~= "" or pf ~= "" then
-        for _, info in ipairs(freeplay_info_portions) do
-            if has_alife_info(info) then
-                disable_info(info)
-            end
-        end
-        printf("[xrRazom][quest] xrr_reconstruct_drx_state: stripped freeplay info portions (honcho=%s pf=%s)",
-            honcho, pf)
-    end
 end
 
 -- ═══════════════════════════════════════════════════════════════
@@ -1115,10 +590,12 @@ function on_game_start()
     end)
 
     -- (B) Fetch-item tracking on peer: send count updates to host.
+    --     active_quest_sections covers DRX stash quest items so host can also see
+    --     them via _G.xrr_peer_fetch_counts (consumed by the actor_has_item wrap).
     local function on_fetch_item_changed(item)
         if IIsHost() or not IIsConnected() or not item then return end
         local sec = item:section()
-        local tid = active_fetch_sections[sec]
+        local tid = active_fetch_sections[sec] or active_quest_sections[sec]
         if not tid then return end
         local count = get_personal_item_count(sec)
         printf("[xrRazom][quest] fetch_item_changed sec=%s tid=%s count=%s -> SendQuestFetchUpdate",
@@ -1144,37 +621,10 @@ end
 -- ═══════════════════════════════════════════════════════════════
 -- DLL → LUA CALLBACKS (registered in _G)
 -- ═══════════════════════════════════════════════════════════════
-
--- Handler dispatch table for pseudo quest_ids from story delegation.
-local story_quest_handlers = {
-    ["__drx_sl"] = function(npc_host_id)
-        local npc = level.object_by_id(npc_host_id)
-        if npc then _orig_drx_sl_give(db.actor, npc) end
-    end,
-    ["__drx_cf"] = function(npc_host_id)
-        local npc = level.object_by_id(npc_host_id)
-        if npc then _orig_drx_cf_give(db.actor, npc) end
-    end,
-    ["__drx_mc"] = function(npc_host_id)
-        local npc = level.object_by_id(npc_host_id)
-        if npc then _orig_drx_mc_give(db.actor, npc) end
-    end,
-    ["__yan_bad_helmet"] = function(npc_host_id)
-        local npc = level.object_by_id(npc_host_id)
-        if npc then
-            dialogs_yantar.give_player_bad_psi_helmet(db.actor, npc)
-        end
-    end,
-    ["__yan_good_helmet"] = function(npc_host_id)
-        local npc = level.object_by_id(npc_host_id)
-        if npc then
-            dialogs_yantar.give_player_good_psi_helmet(db.actor, npc)
-        end
-    end,
-    ["__mlr_fanat_training_2"] = function(npc_host_id)
-        dialogs_mlr.give_task_fanat_training_2(db.actor, db.actor)
-    end,
-}
+--
+-- Story-handler entries (__drx_*, __yan_*, __mlr_*) are registered into
+-- _G.xrr_story_quest_handlers by the per-mod patch files (xrr_patch_quest_drx,
+-- xrr_patch_quest_story_dialogs) and consumed by OnQuestAccept below.
 
 -- HOST: peer requests available tasks for a locked NPC.
 function OnQuestListRequest(sender_conn, npc_host_id)
@@ -1216,10 +666,10 @@ function OnQuestListRequest(sender_conn, npc_host_id)
         if task_manager.task_ini:r_string_ex(tid, "fetch_descr") then
             axr_task_manager.trigger_fetch_func(tid)
         end
-        collect_task_variables(tid, vars)
+        xrr_quest_serialize.collect_task_variables(tid, vars)
     end
 
-    local blob = serialize_quest_data(avail, ong, vars)
+    local blob = xrr_quest_serialize.serialize_quest_data(avail, ong, vars)
     printf("[xrRazom][quest] OnQuestListRequest -> SendResponse blob=%s tasks=[%s]",
         tostring(#blob), table.concat(avail, ","))
 
@@ -1238,7 +688,7 @@ function OnQuestListResponse(npc_host_id, blob)
         local_npc_id = npc_host_id
     end
 
-    local available_tbl, ongoing_tbl, var_blob = deserialize_quest_data(blob)
+    local available_tbl, ongoing_tbl, var_blob = xrr_quest_serialize.deserialize_quest_data(blob)
     printf("[xrRazom][quest] OnQuestListResponse local_npc=%s avail=%s ong=%s vars=%s tasks=[%s]",
         tostring(local_npc_id), tostring(#available_tbl), tostring(#ongoing_tbl),
         tostring(#var_blob), table.concat(available_tbl, ","))
@@ -1249,7 +699,7 @@ function OnQuestListResponse(npc_host_id, blob)
         axr_task_manager.ongoing_tasks[local_npc_id] = ongoing_tbl
     end
 
-    deserialize_quest_vars(var_blob)
+    xrr_quest_serialize.deserialize_quest_vars(var_blob)
     rebuild_fetch_sections()
 end
 
@@ -1259,7 +709,7 @@ function OnQuestAccept(sender_conn, task_id, npc_host_id)
     printf("[xrRazom][quest] OnQuestAccept conn=%s task=%s npc=%s",
         tostring(sender_conn), task_id, tostring(npc_host_id))
 
-    local handler = story_quest_handlers[task_id]
+    local handler = _G.xrr_story_quest_handlers and _G.xrr_story_quest_handlers[task_id]
     if handler then
         printf("[xrRazom][quest] OnQuestAccept -> story handler for %s", task_id)
         handler(npc_host_id)
@@ -1273,32 +723,13 @@ function OnQuestAccept(sender_conn, task_id, npc_host_id)
         return
     end
 
-    -- DRX storyline side effects (shared journal)
-    if string.sub(task_id, 1, 7) == "drx_sl_" then
-        local old_honcho = utils_data.load_var(db.actor, "drx_sl_current_honcho", "")
-        if old_honcho ~= "" then
-            disable_info("drx_sl_meet_honcho_" .. old_honcho)
-        end
-        -- Meet tasks: give the blocking info portion so condlist doesn't auto-complete.
-        -- Pattern: drx_sl_<honcho>_meet_task_<N>
-        local new_honcho = task_id:match("^drx_sl_(.+)_meet_task_%d+$")
-        if new_honcho then
-            give_info("drx_sl_meet_honcho_" .. new_honcho)
-            utils_data.save_var(db.actor, "drx_sl_current_honcho", new_honcho)
-            local task_num = utils_data.load_var(db.actor, "drx_sl_current_task_number", 1)
-            utils_data.save_var(db.actor, "drx_sl_current_task_number", task_num + 1)
-        end
-        utils_data.save_var(db.actor, "drx_sl_current_task", task_id)
-        -- Track task giver count (mirrors dialogs.drx_sl_give_sl_task's save_var)
-        if not new_honcho and npc_host_id < 65535 then
-            local se_obj = alife():object(npc_host_id)
-            local giver_id = se_obj and (se_obj.group_id ~= 65535 and se_obj.group_id or se_obj.id) or npc_host_id
-            local count = utils_data.load_var(db.actor, "drx_sl_task_giver_" .. giver_id, 0)
-            utils_data.save_var(db.actor, "drx_sl_task_giver_" .. giver_id, count + 1)
-        end
-        printf("[xrRazom][quest] OnQuestAccept DRX side effects old=%s new=%s task=%s",
-            tostring(old_honcho), tostring(new_honcho), task_id)
-    end
+    -- DRX side effects: when peer sends a real task_id (not a pseudo-id like
+    -- __drx_sl), host needs to mirror the side effects vanilla drx_sl_give_sl_task
+    -- would apply on the actor (pstor / info portion / giver count). The
+    -- pseudo-id path runs vanilla on host directly, so no mirror is needed.
+    -- Today peer's DRX give-task overrides use the pseudo-id path, so this
+    -- block is effectively a no-op — but leave the hook in case third-party
+    -- mods route DRX accepts through the real-id path.
 
     printf("[xrRazom][quest] OnQuestAccept -> give_task(%s, %s)",
         task_id, tostring(npc_host_id < 65535 and npc_host_id or nil))

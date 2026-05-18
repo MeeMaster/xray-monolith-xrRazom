@@ -235,6 +235,15 @@ function on_game_start()
     -- skip, reward, fetch tracking, story quest delegation.
     xrr_patch_quests.apply()
 
+    -- [HOOK 1c-spawns] Host-only guards on xr_effects.spawn_* + mlr_utils.spawn_item.
+    xrr_patch_quest_spawns.apply()
+
+    -- [HOOK 1c-story] Yantar/MLR story-quest dialogs + target functor.
+    xrr_patch_quest_story_dialogs.apply()
+
+    -- [HOOK 1c-drx] DRX Questlines (pstor, dialogs, side effects).
+    xrr_patch_quest_drx.apply()
+
     -- [HOOK 1d] PDA rankings + NPC PDA messages sync.
     xrr_patch_pda.apply()
 

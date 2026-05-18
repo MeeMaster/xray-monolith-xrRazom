@@ -73,36 +73,65 @@ end
 function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, task_stage,
                      shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
     local tm = task_manager.get_task_manager()
-    -- task_mid carries host's current_target. Resolve via the standard chain
-    -- so dynamic-task targets (kill-stalker-X etc., online host NPCs that
-    -- have a peer mirror) anchor to the live mirror, not a static shadow.
+    if not tm then return end
+
+    -- Pre-create the shadow (if applicable) so xrr_resolve_synced_target can
+    -- find it later via _G.xrr_shadow_dedup. Return value is consumed only
+    -- for the log line — we no longer store peer's resolved id (it goes stale
+    -- when a shadow is superseded by a mirror after a level transition).
     local anchor_id = xrr_resolve_task_anchor(task_mid,
         shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
-    if anchor_id then
-        _G.xrr_synced_task_targets = _G.xrr_synced_task_targets or {}
-        _G.xrr_synced_task_targets[task_id] = anchor_id
+
+    -- Store the STABLE host_id plus shadow meta. The task_functor wrap calls
+    -- xrr_resolve_synced_target on every check_task tick to pick the best
+    -- currently-resolvable peer-local id: mirror > direct host_id > existing
+    -- shadow. Level transitions naturally swap shadow → mirror with no
+    -- explicit refetch logic — vanilla check_task picks up the change.
+    _G.xrr_synced_task_targets = _G.xrr_synced_task_targets or {}
+    if task_mid and task_mid > 0 then
+        _G.xrr_synced_task_targets[task_id] = {
+            host_id        = task_mid,
+            shadow_section = shadow_section,
+            shadow_x       = shadow_x, shadow_y = shadow_y, shadow_z = shadow_z,
+            shadow_lvid    = shadow_lvid, shadow_gvid = shadow_gvid,
+        }
+    else
+        _G.xrr_synced_task_targets[task_id] = nil
     end
 
-    local tsk = tm and tm.task_info[task_id]
+    printf("[xrRazom][quest] OnPlayerTask task=%s giver=%s task_mid=%s anchor=%s state=%s stage=%s",
+        task_id, tostring(task_giver), tostring(task_mid),
+        tostring(anchor_id), tostring(task_state), tostring(task_stage))
+
+    -- Ensure the task exists locally. xrr_patch_quests give_task guards the
+    -- duplicate case; IIsHosted() is false on peer so no re-broadcast fires.
+    -- The xrr_applying_remote_task flag suppresses the peer-branch SendQuestAccept
+    -- echo — host already has this task, echoing causes re-give cascades if the
+    -- task transient-fails between host's broadcast and the echo's arrival.
+    if not tm.task_info[task_id] then
+        _G.xrr_applying_remote_task = true
+        tm:give_task(task_id, task_giver < 65535 and task_giver or nil)
+        _G.xrr_applying_remote_task = false
+    end
+
+    -- Update host-authoritative fields. Vanilla CGeneralTask:init() already
+    -- ran (via give_task above) and called task_functor → our wrap → the
+    -- resolver → init() set self.current_target + level.map_add_object_spot.
+    -- For target *updates* (task already existed), vanilla check_task fires
+    -- on its next tick (~500ms), calls the wrap, gets the new resolution,
+    -- and updates the spot via change_map_location. No explicit map-spot
+    -- code needed here.
+    local tsk = tm.task_info[task_id]
     if tsk then
-        tsk.current_target  = anchor_id or task_mid
-        tsk.stage           = task_stage
-        tsk.task_giver_id   = task_giver
+        tsk.stage         = task_stage
+        tsk.task_giver_id = task_giver
         if task_state == task.completed then
             tsk.forced_status = "complete"
         elseif task_state == task.fail then
             tsk.forced_status = "fail"
         end
-        if tsk.t and anchor_id then
-            tsk.t:change_map_location(tsk.spot, anchor_id)
-        end
-    elseif tm then
-        -- give_task_client is defined by xrr_patch_quests (not yet promoted).
-        -- Give directly; xrr_patch_tasks patches give_task with a duplicate guard,
-        -- and IIsHosted() is false on the peer so no re-broadcast fires.
-        tm:give_task(task_id, task_giver < 65535 and task_giver or nil)
     end
-    xrr_patch_quests.xrr_drx_task_received(task_id)
+    xrr_patch_quest_drx.xrr_drx_task_received(task_id)
 end
 
 -- Join-time task sync — host sends task_id/giver/stage without state or target.
@@ -115,9 +144,11 @@ function OnTaskSyncWith(netid, task_id, giver_id, stage)
         tsk.stage         = stage
         tsk.task_giver_id = giver_id
     else
+        _G.xrr_applying_remote_task = true
         tm:give_task(task_id, giver_id < 65535 and giver_id or nil)
+        _G.xrr_applying_remote_task = false
     end
-    xrr_patch_quests.xrr_drx_task_received(task_id)
+    xrr_patch_quest_drx.xrr_drx_task_received(task_id)
 end
 
 function OnForcedTaskState(player_netid, task_id, task_state)
@@ -134,7 +165,7 @@ function OnForcedTaskState(player_netid, task_id, task_state)
     end
     if status_str == "complete" then
         tsk.on_complete = nil
-        xrr_patch_quests.xrr_drx_on_task_complete(task_id)
+        xrr_patch_quest_drx.xrr_drx_on_task_complete(task_id)
     end
 end
 
@@ -221,10 +252,11 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
     _G.XrrJoinSyncReady = false
     -- Release shadow NPCs on the level we're entering — host's mirror system
     -- will deliver the real entity. Leaving the shadow would auto-online next
-    -- to the mirror and we'd have two visible NPCs at the same position. The
-    -- xrr_synced_task_targets entry is dropped too so the wrap falls through
-    -- to the orig functor, which (after the mirror lands and registers its
-    -- story_id) will resolve to the mirror's local id on the next check_task tick.
+    -- to the mirror and we'd have two visible NPCs at the same position.
+    -- xrr_synced_task_targets entries are NOT pruned here: each entry stores
+    -- host's stable id + shadow meta, and xrr_resolve_synced_target re-runs
+    -- the mirror→direct→shadow chain at every check_task tick. Once the
+    -- mirror lands, the resolver picks it up automatically.
     if _G.xrr_shadow_dedup then
         local sim = alife()
         local gg  = game_graph()
@@ -240,13 +272,6 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
                 end
             else
                 _G.xrr_shadow_dedup[key] = nil  -- stale entry
-            end
-        end
-        if _G.xrr_synced_task_targets then
-            for tid, anchor in pairs(_G.xrr_synced_task_targets) do
-                if not alife_object(anchor) then
-                    _G.xrr_synced_task_targets[tid] = nil
-                end
             end
         end
         -- Stash anchor invalidation now runs in C++ XrrPdaSync::invalidate_stale_stash_anchors()
@@ -319,6 +344,54 @@ function xrr_resolve_task_anchor(host_target_id,
     return nil
 end
 
+-- Re-resolve a synced task's target id at call time. Called by the
+-- task_functor wrap in xrr_patch_task_guards on every vanilla check_task
+-- tick. The synced entry stores the host's stable id plus the shadow meta;
+-- this function picks the best currently-resolvable peer-local id:
+--   1. Mirror lookup against host_id — the case after a level transition
+--      that brought the real entity online; supersedes any old shadow.
+--   2. Direct alife_object(host_id) — works for entities with stable ids
+--      across both sides (m_trader, story NPCs).
+--   3. Existing shadow from _G.xrr_shadow_dedup, keyed by section+pos that
+--      OnPlayerTask/OnJoinTask seeded at receive time. No creation here —
+--      that already happened at receive; recreating per check_task tick
+--      (every ~500-1000ms) would churn alife.
+--   4. nil — wrap then falls back to tsk.current_target / tsk.task_giver_id.
+function xrr_resolve_synced_target(task_id)
+    local synced = _G.xrr_synced_task_targets and _G.xrr_synced_task_targets[task_id]
+    if not synced then return nil end
+
+    -- Legacy form: just a peer-local id (pre-table-refactor). Honour it
+    -- until a fresh broadcast overwrites the entry.
+    if type(synced) == "number" then
+        if synced > 0 and alife_object(synced) then return synced end
+        return nil
+    end
+
+    if type(synced) ~= "table" or not synced.host_id then return nil end
+    local host_id = synced.host_id
+
+    local mirror_id = XrrMirrors():ClientIdIncludingDead(host_id)
+    if mirror_id and mirror_id ~= 65535 and alife_object(mirror_id) then
+        return mirror_id
+    end
+
+    if alife_object(host_id) then
+        return host_id
+    end
+
+    local sec = synced.shadow_section
+    if sec and sec ~= "" and _G.xrr_shadow_dedup then
+        local key = sec .. "@" .. tostring(math.floor(synced.shadow_x or 0)) .. ","
+                    .. tostring(math.floor(synced.shadow_y or 0)) .. ","
+                    .. tostring(math.floor(synced.shadow_z or 0))
+        local id = _G.xrr_shadow_dedup[key]
+        if id and alife_object(id) then return id end
+    end
+
+    return nil
+end
+
 -- Creates a peer-local "shadow" alife object so a synced task target can
 -- anchor a map spot. Used when the target NPC isn't (and never will be) in
 -- peer's alife — typically a respawn-driven story NPC like Mangun whose
@@ -359,12 +432,22 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
     local tm = task_manager.get_task_manager()
     if not tm then return end
 
+    -- Pre-create shadow if applicable; result consumed only for log.
     local anchor_id = xrr_resolve_task_anchor(target_id,
         shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
 
-    if anchor_id then
-        _G.xrr_synced_task_targets = _G.xrr_synced_task_targets or {}
-        _G.xrr_synced_task_targets[task_id] = anchor_id
+    -- Same table shape as OnPlayerTask — host_id + shadow meta. The wrap
+    -- re-resolves at every check_task tick.
+    _G.xrr_synced_task_targets = _G.xrr_synced_task_targets or {}
+    if target_id and target_id > 0 then
+        _G.xrr_synced_task_targets[task_id] = {
+            host_id        = target_id,
+            shadow_section = shadow_section,
+            shadow_x       = shadow_x, shadow_y = shadow_y, shadow_z = shadow_z,
+            shadow_lvid    = shadow_lvid, shadow_gvid = shadow_gvid,
+        }
+    else
+        _G.xrr_synced_task_targets[task_id] = nil
     end
 
     if _G.XrrDebugTasks then
@@ -375,15 +458,27 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
             .. " section=" .. tostring(shadow_section))
     end
 
-    if tm.task_info[task_id] then return end  -- already tracked
-    tm:give_task(task_id, giver_id < 65535 and giver_id or nil)
-    xrr_patch_quests.xrr_drx_task_received(task_id)
+    if not tm.task_info[task_id] then
+        _G.xrr_applying_remote_task = true
+        tm:give_task(task_id, giver_id < 65535 and giver_id or nil)
+        _G.xrr_applying_remote_task = false
+    end
+    xrr_patch_quest_drx.xrr_drx_task_received(task_id)
+
+    -- Vanilla check_task picks up target changes on its next tick via the
+    -- wrap → xrr_resolve_synced_target chain. No explicit spot wiring here.
+    local tsk = tm.task_info[task_id]
+    if tsk then
+        tsk.stage         = stage
+        tsk.task_giver_id = giver_id
+    end
+
     if _G.XrrDebugTasks then
-        local tsk = tm.task_info[task_id]
-        if tsk then
+        local dbg = tm.task_info[task_id]
+        if dbg then
             log("[xrRazom][task] OnJoinTask post-give task=" .. tostring(task_id)
-                .. " current_target=" .. tostring(tsk.current_target)
-                .. " spot=" .. tostring(tsk.spot))
+                .. " current_target=" .. tostring(dbg.current_target)
+                .. " spot=" .. tostring(dbg.spot))
         end
     end
 end
@@ -407,8 +502,8 @@ function OnJoinPreComplete()
     if late and pda and pda.fill_primary_objects then
         pda.fill_primary_objects()
     end
-    if xrr_patch_quests and xrr_patch_quests.xrr_reconstruct_drx_state then
-        xrr_patch_quests.xrr_reconstruct_drx_state()
+    if xrr_patch_quest_drx and xrr_patch_quest_drx.xrr_reconstruct_drx_state then
+        xrr_patch_quest_drx.xrr_reconstruct_drx_state()
     end
     -- Deferred shadow sweep: Phase B delivers mirrors after this point.
     -- Wait for them to register, then release any shadow whose target now
@@ -438,13 +533,11 @@ function xrr_release_redundant_shadows()
             end
         end
     end
-    if _G.xrr_synced_task_targets then
-        for tid, anchor in pairs(_G.xrr_synced_task_targets) do
-            if not alife_object(anchor) then
-                _G.xrr_synced_task_targets[tid] = nil
-            end
-        end
-    end
+    -- No longer prune xrr_synced_task_targets entries here: each entry stores
+    -- host's stable id + shadow meta, and the wrap re-resolves on every
+    -- check_task tick via xrr_resolve_synced_target — stale references can't
+    -- accumulate. Pruning here would clobber valid host_id entries whose
+    -- mirror just got delivered in the same tick.
 end
 
 -- OnMapSpotRoleAdd / OnMapSpotRoleRemove forwarders are gone —

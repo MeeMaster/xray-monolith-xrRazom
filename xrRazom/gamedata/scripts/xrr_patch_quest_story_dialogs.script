@@ -1,0 +1,105 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Yantar + MLR story-quest dialog and target-functor patches.
+
+  Each entry is a one-off override of a vanilla story-quest callback —
+  the peer side delegates to the host via the __yan_* / __mlr_* pseudo
+  quest IDs registered in _G.xrr_story_quest_handlers (consumed by
+  OnQuestAccept in xrr_patch_quests.script).
+
+  Apply order: runs from xrr_callbacks on_game_start after
+  xrr_patch_quests.apply(). The handler table is initialised lazily
+  (`or {}`) in both modules so apply order is not load-bearing.
+]]
+
+function apply()
+    log("[xrRazom] Patching Yantar/MLR story-quest dialogs")
+
+    _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
+
+    -- Yantar — psi helmet quests. Only give if actor doesn't already have one.
+    dialogs_yantar.give_player_bad_psi_helmet = function(a, b)
+        if db.actor:object("bad_psy_helmet") then return end
+        if a then dialogs.relocate_money_from_actor(a, b, 10000) end
+        alife_create_item("bad_psy_helmet", db.actor)
+        news_manager.relocate_item(db.actor, "in", "bad_psy_helmet")
+        task_manager.get_task_manager():give_task("turn_off_brain_scorcher")
+        if not IIsHost() and a then
+            local host_id = xrr_pending_npc_lock_host_id()
+            if host_id and host_id > 0 then
+                XrrAlife():SendQuestAccept("__yan_bad_helmet", host_id)
+            end
+        end
+    end
+
+    dialogs_yantar.give_player_good_psi_helmet = function(a, b)
+        if db.actor:object("good_psy_helmet") then return end
+        alife_create_item("good_psy_helmet", db.actor)
+        news_manager.relocate_item(db.actor, "in", "good_psy_helmet")
+        local tm_ = task_manager.get_task_manager()
+        if tm_.task_info and tm_.task_info["yan_stalker_sakharov_psi_helmet_upgrade"] then
+            tm_:set_task_completed("yan_stalker_sakharov_psi_helmet_upgrade")
+        end
+        tm_:give_task("turn_off_brain_machine")
+        tm_:give_task("turn_off_brain_scorcher")
+        if not IIsHost() and a then
+            local host_id = xrr_pending_npc_lock_host_id()
+            if host_id and host_id > 0 then
+                XrrAlife():SendQuestAccept("__yan_good_helmet", host_id)
+            end
+        end
+    end
+
+    -- MLR — ball artefact spawn is host-only.
+    dialogs_mlr.give_task_fanat_training_2 = function(first_speaker, second_speaker)
+        if not IIsHost() then
+            local host_id = xrr_pending_npc_lock_host_id()
+            if host_id and host_id > 0 then
+                XrrAlife():SendQuestAccept("__mlr_fanat_training_2", host_id)
+            end
+            return
+        end
+        task_manager.get_task_manager():give_task("task_fanat_training_2")
+        local sim = alife()
+        for i = 1, 65534 do
+            local se_obj = sim:object(i)
+            if se_obj and se_obj:name() == "secret_fanat" then
+                alife_create_item("af_ball", se_obj)
+                break
+            end
+        end
+    end
+
+    -- Yantar ecolog target functor — host-authoritative.
+    -- This replaces (rather than wraps) the function installed by
+    -- xrr_patch_task_guards.wrap_task_functors(); the peer branch below
+    -- reproduces the wrap's fallback (tsk.current_target) without the
+    -- xrr_synced_task_targets check, matching pre-extraction behavior.
+    task_functor.yan_ecolog_semenov_task_target_1 = function(task_id, field, p, tsk)
+        if not (db.actor and tsk) then return end
+        if not IIsHost() then return tsk.current_target end
+        local squad = get_story_squad("yan_ecolog_semenov_squad")
+        if squad and (tsk.stage >= 1 or squad.dist_to_actor and squad.dist_to_actor > 50) then
+            return squad.id
+        end
+    end
+
+    -- Register story handlers for peer → host delegation (consumed by OnQuestAccept).
+    _G.xrr_story_quest_handlers["__yan_bad_helmet"] = function(npc_host_id)
+        local npc = level.object_by_id(npc_host_id)
+        if npc then
+            dialogs_yantar.give_player_bad_psi_helmet(db.actor, npc)
+        end
+    end
+    _G.xrr_story_quest_handlers["__yan_good_helmet"] = function(npc_host_id)
+        local npc = level.object_by_id(npc_host_id)
+        if npc then
+            dialogs_yantar.give_player_good_psi_helmet(db.actor, npc)
+        end
+    end
+    _G.xrr_story_quest_handlers["__mlr_fanat_training_2"] = function(npc_host_id)
+        dialogs_mlr.give_task_fanat_training_2(db.actor, db.actor)
+    end
+end
