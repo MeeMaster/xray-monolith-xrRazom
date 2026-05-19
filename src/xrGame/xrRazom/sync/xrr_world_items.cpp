@@ -237,7 +237,15 @@ void xrr_world_items_reset_maps()
 static bool is_ground_item_se(CSE_Abstract* se)
 {
     if (!se || se->ID_Parent != u16(-1)) return false;
-    return !!smart_cast<CSE_ALifeItem*>(se);
+    if (!smart_cast<CSE_ALifeItem*>(se)) return false;
+    // Explosive props (barrels / fuelcans / gas balloons) are world-resident,
+    // never pickupable, and synced via the dedicated explosive-auth channel
+    // (JOIN_EXPLOSIVES_AUTH at join/transition; DESTROYABLE_DESTROY /
+    // EXPLOSIVE_EXPLODE / PHYS_STATE_BULK at runtime).  Excluding them here
+    // stops the world-item channel from creating identical-ID duplicates on
+    // peers that already loaded them from their own all.spawn.
+    if (smart_cast<CSE_ALifeItemExplosive*>(se)) return false;
+    return true;
 }
 
 static void write_item_fields(XrrWriter& w, CSE_Abstract* se, u32 source_npc_id)
@@ -541,6 +549,55 @@ static void release_ground_item(u16 local_id)
     }
 }
 
+// Returns true if the host_item_id already exists in the peer's local alife
+// (all.spawn-resident — both clients have it by identity ID). In that case,
+// records an identity link so downstream remove / pickup / physics resolves
+// route through the existing entity and applies host-authoritative mutable
+// state.  Returns false if no matching local SE exists OR if the local SE's
+// section doesn't match the wire — caller should fall through to spawn the
+// item as a genuine host-originated dynamic item.
+static bool try_link_existing_world_item(u32 host_item_id, const char* section,
+                                          float condition, u16 ammo_elapsed,
+                                          u8 addon_state)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return false;
+
+    CSE_Abstract* existing = alife->objects().object(static_cast<u16>(host_item_id), true);
+    if (!existing) return false;
+
+    // Defensive: peer's local copy must be an independent ground item.
+    if (existing->ID_Parent != u16(-1)) return false;
+
+    // ID-collision guard: peer-side dynamic spawn could have allocated the same
+    // ID for an unrelated section.  Refuse the link and fall through to spawn
+    // (which will assign a fresh local ID and register a non-identity mapping).
+    if (xr_strcmp(existing->s_name.c_str(), section) != 0)
+    {
+        Msg("![xrRazom] WorldItem link: section mismatch id=%u local=%s wire=%s",
+            host_item_id, existing->s_name.c_str(), section);
+        return false;
+    }
+
+    s_host_to_local[host_item_id] = static_cast<u16>(host_item_id);
+    s_local_to_host[static_cast<u16>(host_item_id)] = host_item_id;
+
+    if (CSE_ALifeInventoryItem* inv = smart_cast<CSE_ALifeInventoryItem*>(existing))
+        inv->m_fCondition = condition;
+
+    if (CSE_ALifeItemWeapon* wpn = smart_cast<CSE_ALifeItemWeapon*>(existing))
+    {
+        wpn->set_ammo_elapsed(ammo_elapsed);
+        wpn->m_addon_flags.assign(addon_state);
+    }
+    else if (CSE_ALifeItemAmmo* am = smart_cast<CSE_ALifeItemAmmo*>(existing))
+    {
+        am->a_elapsed = ammo_elapsed;
+    }
+
+    return true;
+}
+
 void xrr_handle_world_item_spawn(XrrReader& rd)
 {
     u32 host_item_id   = rd.r_u32();
@@ -569,6 +626,10 @@ void xrr_handle_world_item_spawn(XrrReader& rd)
     sec_buf[sec_len] = '\0';
 
     if (s_host_to_local.count(host_item_id))
+        return;
+
+    if (try_link_existing_world_item(host_item_id, sec_buf, condition,
+                                      ammo_elapsed, addon_state))
         return;
 
     spawn_ground_item(host_item_id, sec_buf, x, y, z, lvid, gvid,
@@ -623,11 +684,87 @@ void xrr_handle_join_world_items(XrrReader& rd)
         if (s_host_to_local.count(host_item_id))
             continue;
 
+        if (try_link_existing_world_item(host_item_id, sec_buf, condition,
+                                          ammo_elapsed, addon_state))
+            continue;
+
         spawn_ground_item(host_item_id, sec_buf, x, y, z, lvid, gvid,
                           condition, ammo_elapsed, addon_state, source_npc, upgrades);
     }
 
     Msg("[xrRazom] JoinWorldItems: received %u items", count);
+}
+
+// ── Explosive-prop authoritative reconciliation ───────────────────────────
+// Sent at every join + level transition.  Host snapshots every independent
+// CSE_ALifeItemExplosive in its alife (online + offline); peer releases any
+// local explosive whose ID isn't in the snapshot.
+//
+// Why explosives specifically: they're the only CSE_ALifeItem subclass that
+// vanilla Anomaly places loose in all.spawn, so they're the only category
+// where both sides' alife load identical copies that can drift apart when
+// the host destroys / removes one out-of-band.
+
+void xrr_send_join_explosives_auth(HSteamNetConnection conn, u64 netid)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    XrrWriter ids_buf;
+    u16 count = 0;
+
+    const auto& objects = alife->objects().objects();
+    for (const auto& kv : objects)
+    {
+        CSE_Abstract* se = kv.second;
+        if (!se || se->ID_Parent != u16(-1)) continue;
+        if (!smart_cast<CSE_ALifeItemExplosive*>(se)) continue;
+        ids_buf.w_u16(static_cast<u16>(se->ID));
+        ++count;
+    }
+
+    XrrWriter w;
+    w.w_u16(count);
+    if (count > 0)
+        w.buf.insert(w.buf.end(), ids_buf.buf.begin(), ids_buf.buf.end());
+
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_EXPLOSIVES_AUTH, w.buf);
+    Msg("[xrRazom] JoinExplosivesAuth: %u IDs -> peer %llu", count, netid);
+}
+
+void xrr_handle_join_explosives_auth(XrrReader& rd)
+{
+    const u16 count = rd.r_u16();
+
+    xr_set<u16> host_set;
+    for (u16 i = 0; i < count; ++i)
+        host_set.insert(rd.r_u16());
+
+    if (!g_pGameLevel) return;
+
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    // Collect IDs to release in a separate pass — release_ground_item dispatches
+    // GE_DESTROY / alife->release(), either of which mutates the alife object
+    // table we're iterating.
+    xr_vector<u16> to_release;
+    const auto& objects = alife->objects().objects();
+    for (const auto& kv : objects)
+    {
+        CSE_Abstract* se = kv.second;
+        if (!se || se->ID_Parent != u16(-1)) continue;
+        if (!smart_cast<CSE_ALifeItemExplosive*>(se)) continue;
+        const u16 id = static_cast<u16>(se->ID);
+        if (host_set.count(id)) continue;
+        to_release.push_back(id);
+    }
+
+    for (u16 id : to_release)
+        release_ground_item(id);
+
+    Msg("[xrRazom] JoinExplosivesAuth: host set=%u local released=%u",
+        static_cast<u32>(host_set.size()), static_cast<u32>(to_release.size()));
 }
 
 // ── Public ID translation (for physics sync) ──────────────────────────────

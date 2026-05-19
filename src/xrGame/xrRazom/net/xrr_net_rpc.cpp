@@ -103,6 +103,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::WORLD_ITEM_SPAWN:      return "W_ITEM_SPW";
     case XrrMsgType::WORLD_ITEM_REMOVE:     return "W_ITEM_REM";
     case XrrMsgType::JOIN_WORLD_ITEMS:      return "JOIN_W_ITM";
+    case XrrMsgType::JOIN_EXPLOSIVES_AUTH:  return "JOIN_EXPL_A";
     case XrrMsgType::NPC_LOCK:              return "NPC_LOCK";
     case XrrMsgType::NPC_LOCK_RESULT:       return "NPC_LOCK_R";
     case XrrMsgType::NPC_UNLOCK:            return "NPC_UNLCK";

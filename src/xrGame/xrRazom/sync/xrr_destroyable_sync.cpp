@@ -53,9 +53,13 @@ void xrr_send_peer_destroyable_hit(u16 target_id, const SHit& hit)
 void xrr_on_destroyable_destroyed(u16 object_id, const Fvector& hit_dir)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    if (!mgr || !mgr->is_host()) return;
 
+    // Track session-wide regardless of peer presence so late-joiners receive
+    // the full destroyed list via JOIN_DESTROYED_OBJECTS.
     xrr_destroyed_add(object_id);
+
+    if (!mgr->has_active_peers()) return;
 
     XrrWriter w;
     w.w_u16(object_id);
@@ -69,12 +73,16 @@ void xrr_on_explosive_exploded(u16 object_id, u16 initiator_id,
                                const Fvector& pos, const Fvector& normal)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    if (!mgr || !mgr->is_host()) return;
 
     CObject* obj = g_pGameLevel ? Level().Objects.net_Find(object_id) : nullptr;
     if (!obj || !xrr_is_explosive_item(obj)) return;
 
+    // Track session-wide regardless of peer presence so late-joiners receive
+    // the full destroyed list via JOIN_DESTROYED_OBJECTS.
     xrr_destroyed_add(object_id);
+
+    if (!mgr->has_active_peers()) return;
 
     xrr_mark_phys_explosion(pos, 10.f);
 

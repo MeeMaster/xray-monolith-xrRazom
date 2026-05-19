@@ -627,6 +627,13 @@ void world_items(HSteamNetConnection conn, u64 netid)
     xrr_send_join_world_items(static_cast<u32>(conn), netid);
 }
 
+// ── Explosive props (barrel / fuelcan / gas balloon) ───────────────────────
+
+void explosives_auth(HSteamNetConnection conn, u64 netid)
+{
+    xrr_send_join_explosives_auth(conn, netid);
+}
+
 // ── Destroyed objects ───────────────────────────────────────────────────────
 
 void destroyed_objects(HSteamNetConnection conn, u64 netid)

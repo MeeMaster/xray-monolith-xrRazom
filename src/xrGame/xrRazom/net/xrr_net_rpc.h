@@ -186,6 +186,15 @@ enum class XrrMsgType : u8
     // --- Sleep coordination (5m proximity gate + host-authoritative time skip) ---
     SLEEP_REQUEST        = 0x6A, // peer → host: request a sleep (u8 hours)
     SLEEP_BEGIN          = 0x6B, // host → peer(s): begin fade-out FX (u8 hours, informational)
+
+    // --- Explosive props (S_EXPLO / CSE_ALifeItemExplosive) authoritative set ---
+    // Snapshot of every explosive barrel / fuelcan / gas balloon ID the host
+    // currently has in its alife (online + offline, ID_Parent == 0xffff).
+    // Peer scans its own alife and releases any explosive not in this set so
+    // host-destroyed and host-removed props don't re-online as phantoms from
+    // peer's own all.spawn.  Built fresh at every join / level transition, so
+    // it survives save/load on either side.
+    JOIN_EXPLOSIVES_AUTH = 0x6C,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

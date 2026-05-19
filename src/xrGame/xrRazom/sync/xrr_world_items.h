@@ -1,4 +1,5 @@
 #pragma once
+#include <steam/steamnetworkingtypes.h>
 
 struct XrrReader;
 
@@ -27,10 +28,17 @@ void xrr_on_world_item_online(u16 item_id);
 // Host-side join bulk: sends all online ground items to a joining peer.
 void xrr_send_join_world_items(u32 conn_as_u32, u64 netid);
 
+// Host-side join bulk: sends every independent CSE_ALifeItemExplosive ID the
+// host has in alife.  Peer reconciles its own alife against this list and
+// releases any explosive not in it (host-authoritative for barrels and
+// related props).  Also sent on level transitions.
+void xrr_send_join_explosives_auth(HSteamNetConnection conn, u64 netid);
+
 // Peer-side handlers (called from dispatch).
 void xrr_handle_world_item_spawn(XrrReader& rd);
 void xrr_handle_world_item_remove(XrrReader& rd);
 void xrr_handle_join_world_items(XrrReader& rd);
+void xrr_handle_join_explosives_auth(XrrReader& rd);
 
 // Suppress WORLD_ITEM_SPAWN / WORLD_ITEM_REMOVE for a short window when the
 // item was already broadcast via another path (e.g. reject hook already sent

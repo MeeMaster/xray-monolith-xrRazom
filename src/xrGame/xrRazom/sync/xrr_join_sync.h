@@ -25,6 +25,7 @@ namespace XrrJoinSync
     void containers         (HSteamNetConnection conn, u64 netid);
     void traders            (HSteamNetConnection conn, u64 netid);
     void world_items        (HSteamNetConnection conn, u64 netid);
+    void explosives_auth    (HSteamNetConnection conn, u64 netid);
     void artifact_paths     (HSteamNetConnection conn, u64 netid, lua_State* L);
     void destroyed_objects  (HSteamNetConnection conn, u64 netid);
     void physics_objects    (HSteamNetConnection conn, u64 netid);

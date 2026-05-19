@@ -296,6 +296,9 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     case XrrMsgType::JOIN_WORLD_ITEMS:
         xrr_handle_join_world_items(rd);
         return true;
+    case XrrMsgType::JOIN_EXPLOSIVES_AUTH:
+        xrr_handle_join_explosives_auth(rd);
+        return true;
     case XrrMsgType::JOIN_ARTIFACT_PATHS:
     {
         const u16 count = rd.r_u16();
