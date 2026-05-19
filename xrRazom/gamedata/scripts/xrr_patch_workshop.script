@@ -7,28 +7,22 @@
   UIRepair:OnRepair.
 
   Vanilla flows mutate the local alife directly: actor-owned ingredients
-  get alife_release()'d, multi-use tools get utils_item.discharge()'d, and
-  the crafted result is created via alife_create_item(). On peer this is
-  doubly broken: the host never learns about the consumption (XrrPeerDb
-  stays stale until the next 30 s heartbeat — F5/F9 inside the window
-  restores the eaten items), and alife():create is blocked entirely so
-  the result never spawns.
-
-  This patch keeps host on the vanilla path and, on peer:
+  get alife_release()'d, multi-use tools get utils_item.discharge()'d,
+  and the crafted result is created via alife_create_item(). On peer the
+  alife():create block prevents the result spawn, so each override:
     1. Releases actor-owned ingredients locally (peer's own alife).
     2. Asks host to release NPC-trader-owned ingredients via
        XrrAlife():RequestEntityDespawn (server-id-translated).
     3. Spawns the crafted/cooked result locally by temporarily lifting
        the alife():create block via xrr_alife_create_orig.
-    4. Schedules deferred PLAYER_INVENTORY snapshots so XrrPeerDb catches
-       up before any F5 lands (see schedule_inventory_snapshot for the
-       timing rationale).
 
-  Treat this as a tactical fix. The smell is the deferred snapshots — the
-  proper architecture is per-item ID-keyed mutation deltas (ADD/REMOVE/
-  MUTATE with field-mask), which would let workshop send synchronous
-  surgical updates instead of guessing when the engine has settled. Until
-  that lands, this keeps inventory consistent across save/load.
+  Host's XrrPeerDb tracking of the consumption is handled entirely by the
+  engine-bridge seams introduced with the delta inventory architecture:
+  alife_release fires the CALifeSimulator__release hook (REMOVE), and
+  utils_item.discharge → CScriptGameObject::SetRemainingUses fires the
+  MUTATE(REMAINING_USES) hook. No deferred PLAYER_INVENTORY snapshot
+  needed — the old schedule_inventory_snapshot hack was retired with
+  this commit.
 ]]
 
 -- Vanilla constants (locals in their own scripts — copy here).
@@ -60,25 +54,6 @@ local function host_release(local_id)
     local srv = GameManager:GetServerIDByLocalID(local_id)
     if not srv or srv == 0 or srv == 65535 then return end
     XrrAlife():RequestEntityDespawn(srv)
-end
-
--- Defer the PLAYER_INVENTORY snapshot. alife():release / alife_create_item
--- don't reflect in actor->inventory().m_all until the engine processes the
--- alife update on subsequent frames (and alife_create_item itself uses
--- CreateTimeEvent for multi-use / condition post-processing). Sending the
--- snapshot synchronously captures the pre-craft state — host then restores
--- it on F9, undoing the craft. Two passes (~1 s and ~3 s) cover both fast
--- inline mutations and slower deferred ones.
-local function schedule_inventory_snapshot()
-    local stamp = tostring(time_global())
-    CreateTimeEvent("xrr_workshop_snap_" .. stamp, "fast_" .. stamp, 1, function()
-        XrrPlayers():ForceSendInventorySnapshot()
-        return true
-    end)
-    CreateTimeEvent("xrr_workshop_snap2_" .. stamp, "slow_" .. stamp, 3, function()
-        XrrPlayers():ForceSendInventorySnapshot()
-        return true
-    end)
 end
 
 -- Release an item: actor-owned → local alife; NPC-owned → ask host.
@@ -123,7 +98,6 @@ function apply()
 
         game_statistics.increment_statistic("items_crafted")
         actor_effects.play_item_fx("craft_dummy")
-        schedule_inventory_snapshot()
         self:Close()
     end
 
@@ -163,7 +137,6 @@ function apply()
         item_parts.set_parts_con(id, result)
 
         actor_effects.play_item_fx("craft_dummy")
-        schedule_inventory_snapshot()
         self:Close()
     end
 
@@ -214,7 +187,6 @@ function apply()
         if self.cooking_use_actor_effects and actor_effects then
             actor_effects.play_item_fx(self.section .. "_dummy")
         end
-        schedule_inventory_snapshot()
         self:Close()
     end
 
@@ -237,7 +209,6 @@ function apply()
             actor_effects.play_item_fx(self.section .. "_dummy")
         end
         game_statistics.increment_statistic("self_repairs")
-        schedule_inventory_snapshot()
         self:OnCancel()
     end
 end
