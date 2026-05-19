@@ -40,6 +40,7 @@ static void read_mirror_spawn_entry(XrrReader& rd, PendingMirrorSpawn& e)
     e.flags         = rd.r_u8();
     e.planner_state = rd.r_u8();
     e.invulnerable  = rd.r_u8();
+    e.owner_netid   = rd.r_u64();
 }
 
 static void skip_mirror_spawn_entry(XrrReader& rd)
@@ -50,6 +51,7 @@ static void skip_mirror_spawn_entry(XrrReader& rd)
     rd.r_str(); rd.r_u8();
     rd.r_str(); rd.r_str();
     rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8();
+    rd.r_u64();
 }
 
 bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
@@ -59,14 +61,19 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     case XrrMsgType::ALIFE_ONLINE_BULK:
     {
         u16 count           = rd.r_u16();
-        u64 bulk_sender     = rd.r_u64();  // host snetid — needed to key player dummy registration
+        u64 bulk_sender     = rd.r_u64();  // host snetid — kept for backward-compat logging only
         if (auto* mgr = XrrNetManager::get())
         {
             mgr->online_bulk().set_inbound_source_netid(bulk_sender);
+            const u64 my_netid = mgr->get_my_snetid();
             for (u16 i = 0; i < count; ++i)
             {
                 PendingMirrorSpawn entry;
                 read_mirror_spawn_entry(rd, entry);
+                // Self-mirror guard: a player-dummy entry owned by this peer is
+                // its own actor — never spawn a mirror of ourselves.
+                if (entry.planner_state == 254 && entry.owner_netid == my_netid)
+                    continue;
                 mgr->mirrors().enqueue_spawn(std::move(entry));
             }
         }
@@ -83,6 +90,9 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         {
             PendingMirrorSpawn entry;
             read_mirror_spawn_entry(rd, entry);
+            // Self-mirror guard — see ALIFE_ONLINE_BULK above.
+            if (entry.planner_state == 254 && entry.owner_netid == mgr->get_my_snetid())
+                return true;
             mgr->mirrors().enqueue_spawn(std::move(entry));
         }
         else

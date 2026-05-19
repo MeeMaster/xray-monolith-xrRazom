@@ -313,9 +313,12 @@ void xrr_handle_detector_beep(XrrReader& /*rd*/)
     Fvector proxy_pos;
     bool found = false;
 
-    for (u32 hid : mgr->player_dummy_host_ids())
+    // Iterate local proxy IDs — host_ids carries the host's local entity IDs
+    // and never resolves via Level().Objects.net_Find on a peer. Same pattern
+    // as XrrNetManager::any_peer_proxy_beyond.
+    for (u16 cid : mgr->player_dummy_client_ids())
     {
-        CObject* dummy = Level().Objects.net_Find(static_cast<u16>(hid));
+        CObject* dummy = Level().Objects.net_Find(cid);
         if (dummy)
         {
             proxy_pos = dummy->Position();

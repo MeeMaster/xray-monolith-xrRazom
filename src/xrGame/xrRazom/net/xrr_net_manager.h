@@ -169,7 +169,8 @@ public:
                                  pcstr weapon_section, u8 active_slot,
                                  pcstr visual_name, pcstr character_name,
                                  u8 body_state, u8 mental_state, u8 movement_type,
-                                 u8 flags, u8 planner_state, u8 invulnerable = 0);
+                                 u8 flags, u8 planner_state, u8 invulnerable = 0,
+                                 u64 owner_netid = 0);
     void rpc_entity_released(u32 host_id);
     // Host → all peers: NPC died — peer plays death animation + ragdoll on mirror.
     // Distinct from ENTITY_RELEASED, which silently despawns (used for player-proxy
@@ -328,7 +329,8 @@ public:
                                   float power, Fvector dir,
                                   u16 bone_id, u8 hit_type, float impulse);
     u64     player_dummy_peer_netid(u32 host_id) const { return m_dummies.peer_netid(host_id); }
-    const std::unordered_set<u32>& player_dummy_host_ids() const { return m_dummies.host_ids(); }
+    const std::unordered_set<u32>& player_dummy_host_ids()   const { return m_dummies.host_ids(); }
+    const std::unordered_set<u16>& player_dummy_client_ids() const { return m_dummies.client_ids(); }
 
     // Returns true if any registered peer-proxy is farther than `radius` (metres)
     // from the local actor. Empty registry (single-player) returns false.

@@ -54,6 +54,7 @@ struct PendingMirrorSpawn {
     u8        flags{ 0 };
     u8        planner_state{ 0 };
     u8        invulnerable{ 0 };
+    u64       owner_netid{ 0 };     // player dummy netid (planner_state 254 only; 0 for NPCs/monsters)
 };
 
 struct PendingMirrorSetup {

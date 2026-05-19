@@ -208,6 +208,11 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
     CObjectList& list = Level().Objects;
     const u32    n    = list.o_count();
 
+    // Joining peer's own proxy host id — skipped from the bulk so the peer
+    // doesn't spawn a mirror of itself. Other peer proxies ARE emitted as
+    // player-dummies so the joining peer sees existing peers.
+    const u32 joining_proxy_id = player_dummy_host_id(peer_netid);
+
     // ── Phase 1: ALIFE_ONLINE_BULK ───────────────────────────────────────────
     m_online_bulk.begin(peer_netid);
     u32 bulk_count = 0;
@@ -240,10 +245,55 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
         if (!mon) continue;
 
         const u16 host_id = o->ID();
-        if (is_player_dummy(host_id)) continue;  // peer's own proxy — never echo back
 
-        pcstr          section = o->cNameSect().c_str();
-        if (std::strncmp(section, "stalker_xrr_proxy", 17) == 0) continue;
+        // Skip the joining peer's own proxy — the peer doesn't need a mirror
+        // of itself. Other peer proxies still need to be emitted.
+        if (static_cast<u32>(host_id) == joining_proxy_id) continue;
+
+        pcstr section = o->cNameSect().c_str();
+
+        // Player-dummy proxy entries (other peers' avatars). Emit with
+        // PLANNER_PLAYER_DUMMY + owner_netid so the joining peer registers
+        // each dummy under the correct peer netid.
+        const bool is_other_dummy =
+            is_player_dummy(host_id) ||
+            std::strncmp(section, "stalker_xrr_proxy", 17) == 0;
+
+        if (is_other_dummy)
+        {
+            const u64 owner_netid = player_dummy_peer_netid(host_id);
+            if (owner_netid == 0) continue;  // not registered yet — skip
+
+            CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
+            if (!st) continue;
+
+            pcstr weapon_sec  = "";
+            if (PIItem item = st->inventory().ActiveItem())
+                weapon_sec = item->object().cNameSect().c_str();
+            const u8 active_slot = static_cast<u8>(st->inventory().GetActiveSlot());
+            pcstr visual_name = o->cNameVisual().c_str();
+            pcstr char_name = "";
+            if (const CALifeSimulator* alife = ai().get_alife())
+            {
+                CSE_Abstract* se = alife->objects().object(host_id, true);
+                if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
+                    char_name = trader->m_character_name.c_str();
+            }
+
+            const Fvector& pos  = mon->Position();
+            const u32      lvid = mon->ai_location().level_vertex_id();
+            const u16      gvid = mon->ai_location().game_vertex_id();
+
+            m_online_bulk.add_entity(host_id, section,
+                                     pos.x, pos.y, pos.z, gvid, lvid, /*alive=*/1,
+                                     weapon_sec, active_slot,
+                                     visual_name, char_name,
+                                     /*body*/1, /*mental*/1, /*movement*/2,
+                                     /*flags*/0, PLANNER_PLAYER_DUMMY,
+                                     /*invulnerable*/0, owner_netid);
+            ++bulk_count;
+            continue;
+        }
 
         const Fvector& pos     = mon->Position();
         const u32      lvid    = mon->ai_location().level_vertex_id();
@@ -322,7 +372,8 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
                                      weapon_sec, active_slot,
                                      visual_name, char_name,
                                      /*body*/1, /*mental*/1, /*movement*/2,
-                                     host_flags, PLANNER_PLAYER_DUMMY);
+                                     host_flags, PLANNER_PLAYER_DUMMY,
+                                     /*invulnerable*/0, /*owner_netid*/get_my_snetid());
             ++bulk_count;
         }
     }

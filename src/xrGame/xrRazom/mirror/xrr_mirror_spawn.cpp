@@ -85,12 +85,17 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
 
             u16 cid = static_cast<u16>(se->ID);
 
-            // planner_state == 254 marks this as a player dummy (host's actor representation)
+            // planner_state == 254 marks this as a player dummy (other peer's
+            // actor representation). Use the per-entry owner_netid — it carries
+            // the netid of the player this proxy belongs to. inbound_source_netid
+            // (bulk sender) is the host for every entry, so using it here would
+            // clobber m_netid_to_* maps in 3+ player sessions.
             if (entry.planner_state == 254)
             {
-                on_player_dummy(inbound_source_netid, entry.host_id, cid);
-                Msg("[xrRazom][Client] PlayerDummySpawn: host_netid=%llu host=%u → client=%u sec=%s",
-                    inbound_source_netid, entry.host_id, cid, entry.section.c_str());
+                const u64 owner = entry.owner_netid != 0 ? entry.owner_netid : inbound_source_netid;
+                on_player_dummy(owner, entry.host_id, cid);
+                Msg("[xrRazom][Client] PlayerDummySpawn: owner_netid=%llu host=%u → client=%u sec=%s",
+                    owner, entry.host_id, cid, entry.section.c_str());
             }
             else
             {
@@ -112,7 +117,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             setup.alive         = entry.alive;
             setup.deadline_ms   = Device.dwTimeGlobal + 3000u;
             if (entry.planner_state == 254)
-                setup.netid = inbound_source_netid;
+                setup.netid = entry.owner_netid != 0 ? entry.owner_netid : inbound_source_netid;
             m_pending_setups.push_back(std::move(setup));
 
             Msg("[xrRazom][Client] MirrorSpawn: host=%u → client=%u sec=%s",

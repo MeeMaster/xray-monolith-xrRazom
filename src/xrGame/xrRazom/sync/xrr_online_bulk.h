@@ -23,7 +23,8 @@ public:
                     pcstr weapon_section, u8 active_slot,
                     pcstr visual_name, pcstr character_name,
                     u8 body_state, u8 mental_state, u8 movement_type,
-                    u8 flags, u8 planner_state, u8 invulnerable = 0);
+                    u8 flags, u8 planner_state, u8 invulnerable = 0,
+                    u64 owner_netid = 0);
     void flush();
 
     // Recv-side
