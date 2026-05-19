@@ -1905,6 +1905,13 @@ void CScriptGameObject::SetRemainingUses(u8 value)
 		return;
 
 	eItm->SetRemainingUses(value);
+
+	// xrRazom: Lua-driven path for toolkit discharge (workshop),
+	// ingredient consumption (cook), and degrade-to-zero (utils_item).
+	// Bridge filters to actor-owned items so NPC scheme writes don't echo.
+	// Read back the actual stored value — SetRemainingUses silently
+	// ignores writes when value > m_iMaxUses.
+	xrr_on_remaining_uses_changed(object().ID(), eItm->GetRemainingUses());
 }
 
 u8 CScriptGameObject::GetRemainingUses()
