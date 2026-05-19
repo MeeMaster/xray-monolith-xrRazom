@@ -23,6 +23,7 @@
 #include "script_game_object.h"
 #include "player_hud.h"
 #include "HudSound.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 #include "../build_config_defines.h"
 #include "WeaponRG6.h"
@@ -1432,6 +1433,11 @@ bool CWeaponMagazined::Attach(PIItem pIItem, bool b_send_event)
 
 	if (result)
 	{
+		// xrRazom: capture the consumed addon's id BEFORE DestroyObject
+		// invalidates the reference, so the peer bridge can emit REMOVE
+		// alongside the addon_state mutation.
+		const u16 consumed_id = pIItem->object().ID();
+
 		if (b_send_event && OnServer())
 		{
 			//уничтожить подсоединенную вещь из инвентаря
@@ -1441,6 +1447,8 @@ bool CWeaponMagazined::Attach(PIItem pIItem, bool b_send_event)
 
 		UpdateAddonsVisibility();
 		InitAddons();
+
+		xrr_on_weapon_addon_attached(ID(), m_flagsAddOnState, consumed_id);
 
 		return true;
 	}

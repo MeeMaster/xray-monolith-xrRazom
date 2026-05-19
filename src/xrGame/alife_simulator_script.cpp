@@ -300,6 +300,16 @@ void CALifeSimulator__release(CALifeSimulator* self, CSE_Abstract* object, bool)
 	// strip (it iterates all stalkers and alife_releases their device_torch
 	// when not "needed"). Our proxy torches are driven by PLAYER_EQUIPPED.
 	if (xrr_is_mirror_torch_item(static_cast<u16>(object->ID))) return;
+
+	// xrRazom: emit INV_ITEM_OP REMOVE here, BEFORE the offline release or
+	// the GE_DESTROY dispatch.  For online items the dispatch unparents
+	// before the underlying CALifeSimulatorBase::release runs, so the hook
+	// there sees pid=65535 and can't recover the actor-owned link.  Catching
+	// it at the Lua binding preserves the original ID_Parent.  Idempotent on
+	// host so the offline-branch's downstream release(true) hook firing
+	// again is harmless.
+	xrr_on_alife_actor_item_release(object->ID, object->ID_Parent);
+
 	if (!alife_object->m_bOnline)
 	{
 		self->release(object, true);

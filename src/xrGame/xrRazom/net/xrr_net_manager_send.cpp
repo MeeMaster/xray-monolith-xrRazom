@@ -11,6 +11,7 @@
 #include "Level.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
+#include "alife_object_registry.h"
 #include "alife_time_manager.h"
 #include "inventory_item.h"
 #include "PhysicsShellHolder.h"
@@ -775,6 +776,22 @@ void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state)
     mgr->rpc_inv_item_mutate_addon_state(static_cast<u32>(weapon_id), new_state);
 }
 
+// ── Engine-bridge: weapon addon attached (CWeaponMagazined::Attach) ─────────
+// SP attach chokepoint — the addon item is DestroyObject'd from the actor's
+// inventory and absorbed into the weapon's addon_state bitfield.  Both deltas
+// need to reach host atomically: addon_state mutation on the weapon and
+// removal of the consumed item.
+
+void xrr_on_weapon_addon_attached(u16 weapon_id, u8 new_addon_state,
+                                   u16 consumed_item_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    if (!xrr_actor_owned_item(weapon_id)) return;
+    mgr->rpc_inv_item_mutate_addon_state(static_cast<u32>(weapon_id), new_addon_state);
+    mgr->rpc_inv_item_remove(static_cast<u32>(consumed_item_id));
+}
+
 // ── Engine-bridge: item upgrade installed (mechanic) ────────────────────────
 
 void xrr_on_item_upgrade_installed(u16 item_id)
@@ -808,15 +825,64 @@ void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses)
 }
 
 // ── Engine-bridge: CInventoryItem condition set (Lua chokepoint) ────────────
-// Discrete writes only — workshop / field repair / degrade. The hot per-shot
-// ChangeCondition path needs separate rate-capping (seam 5h, follow-up).
+// Catches workshop / field repair / degrade discrete writes — but also gets
+// hit by Anomaly's periodic Lua tickers (item_device drain_device for PDA /
+// detector / torch battery, item_artefact degradation, etc.) which call
+// set_condition every frame or every few seconds.  Apply a per-item baseline
+// rate-cap so only meaningful jumps (>= 1%) reach the wire — workshop /
+// degrade writes still propagate, battery drift catches up gradually.
 
 void xrr_on_item_condition_set(u16 item_id, float new_condition)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
     if (!xrr_actor_owned_item(item_id)) return;
+
+    static std::unordered_map<u16, float> s_last_sent_condition;
+    const float CONDITION_DELTA_THRESHOLD = 0.01f;
+
+    auto it = s_last_sent_condition.find(item_id);
+    if (it != s_last_sent_condition.end())
+    {
+        float delta = new_condition - it->second;
+        if (delta < 0.f) delta = -delta;
+        if (delta < CONDITION_DELTA_THRESHOLD) return;
+    }
+    s_last_sent_condition[item_id] = new_condition;
+
     mgr->rpc_inv_item_mutate_condition(static_cast<u32>(item_id), new_condition);
+}
+
+// ── Engine-bridge: alife release for an actor-owned item ────────────────────
+// Walks the alife parent chain so attached scopes (parent = weapon, weapon's
+// parent = actor) still resolve through their carrier. Catches workshop
+// ingredient consumption, depleted toolkits, attached addons, degrade-to-zero
+// — all server-side destructions that bypass CActor::OnItemDrop.
+
+void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    if (!Actor() || !ai().get_alife()) return;
+
+    const u16 actor_id = Actor()->ID();
+    if (parent_id == u16(-1)) return;     // unparented (ground item, etc.)
+    if (item_id   == actor_id) return;    // actor's own release — children handle themselves
+
+    // Walk up the alife parent chain (bounded to avoid pathological loops)
+    // so attached scopes / nested containers still resolve to the actor.
+    u16 cur = parent_id;
+    for (int hops = 0; hops < 8 && cur != u16(-1); ++hops)
+    {
+        if (cur == actor_id)
+        {
+            mgr->rpc_inv_item_remove(static_cast<u32>(item_id));
+            return;
+        }
+        CSE_Abstract* p = ai().alife().objects().object(cur, true);
+        if (!p) return;
+        cur = p->ID_Parent;
+    }
 }
 
 // ── PDA notification broadcast ───────────────────────────────────────────────

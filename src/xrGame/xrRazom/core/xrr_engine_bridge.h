@@ -121,12 +121,25 @@ void xrr_on_actor_item_take(CInventoryItem* item);
 void xrr_on_actor_item_drop(CInventoryItem* item);
 
 // Called from CWeapon::OnEvent(GE_ADDON_CHANGE) after the weapon's
-// m_flagsAddOnState bitfield (scope/silencer/GL) is updated. Sends
-// INV_ITEM_OP MUTATE so host's PeerDb addon_state tracks attach/detach
-// without waiting for the next snapshot heartbeat — required for the
-// post-rejoin restore to spawn weapons with the right addons attached.
-// No-op on host or outside an active session.
+// m_flagsAddOnState bitfield (scope/silencer/GL) is updated. Safety net
+// for hypothetical MP / network-driven addon changes — Anomaly never
+// fires GE_ADDON_CHANGE locally in SP, so this is a no-op in practice.
+// The actual addon-attach path (CWeaponMagazined::Attach) uses
+// xrr_on_weapon_addon_attached below.
 void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state);
+
+// Called from CWeaponMagazined::Attach (and CWeaponMagazinedWGrenade::Attach)
+// after a successful addon installation. The engine bitfield (scope/silencer/
+// GL) has been set and the consumed addon item has been DestroyObject'd
+// from the actor's inventory. Emits two INV_ITEM_OP deltas in one call:
+//   - MUTATE(ADDON_STATE) on the weapon → host knows the bit flipped
+//   - REMOVE on the consumed item → host drops the now-absorbed addon
+// Without this, host's PeerDb keeps the addon as a separate item AND
+// the weapon's addon_state stays stale, so post-rejoin restore spawns a
+// duplicate weapon + free addon on top of the engine-save state.
+// No-op on host or outside an active session.
+void xrr_on_weapon_addon_attached(u16 weapon_id, u8 new_addon_state,
+                                   u16 consumed_item_id);
 
 // Called from inventory::upgrade::Manager::upgrade_install after a
 // successful add_upgrade — but only for fresh installs (loading == false).
@@ -152,6 +165,18 @@ void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses);
 // ChangeCondition path — that's far too hot and gets a rate-capped
 // seam separately. Bridge filters to actor-owned items.
 void xrr_on_item_condition_set(u16 item_id, float new_condition);
+
+// Called from CALifeSimulatorBase::release for every alife object about
+// to be destroyed. Filters to items in the actor's inventory (walking
+// the alife parent chain so attached scopes etc. still resolve to the
+// actor through their weapon). Sends INV_ITEM_OP REMOVE so host's
+// PeerDb drops the item immediately — alife_release bypasses
+// CActor::OnItemDrop, so without this workshop ingredient consumption,
+// depleted toolkits, degrade-to-zero, and attached scopes leave ghost
+// entries until the snapshot heartbeat catches up. Gates Commit 6
+// (workshop hack removal).
+// No-op on host, outside an active session, or for non-actor items.
+void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id);
 
 class CGameObject;
 

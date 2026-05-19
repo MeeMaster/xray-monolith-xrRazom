@@ -654,6 +654,9 @@ bool CWeaponMagazinedWGrenade::Attach(PIItem pIItem, bool b_send_event)
 
 		CRocketLauncher::m_fLaunchSpeed = pGrenadeLauncher->GetGrenadeVel();
 
+		// xrRazom: capture consumed id before DestroyObject invalidates it.
+		const u16 consumed_id = pIItem->object().ID();
+
 		//уничтожить подствольник из инвентаря
 		if (b_send_event)
 		{
@@ -662,6 +665,8 @@ bool CWeaponMagazinedWGrenade::Attach(PIItem pIItem, bool b_send_event)
 		}
 		InitAddons();
 		UpdateAddonsVisibility();
+
+		xrr_on_weapon_addon_attached(ID(), m_flagsAddOnState, consumed_id);
 
 		if (GetState() == eIdle)
 			PlayAnimIdle();

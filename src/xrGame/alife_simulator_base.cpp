@@ -9,6 +9,7 @@
 #include "pch_script.h"
 #include "alife_simulator_base.h"
 #include "alife_simulator_header.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 #include "alife_time_manager.h"
 #include "alife_spawn_registry.h"
 #include "alife_object_registry.h"
@@ -275,6 +276,15 @@ void CALifeSimulatorBase::release(CSE_Abstract* abstract, bool alife_query)
 #endif
 	CSE_ALifeDynamicObject* object = objects().object(abstract->ID);
 	VERIFY(object);
+
+	// xrRazom: catch-all alife-release seam. Fires the bridge for engine-
+	// internal direct release() calls (e.g. xrServer_process_event_destroy
+	// after GE_DESTROY) and offline-item paths. The Lua binding wrapper
+	// CALifeSimulator__release fires a SECOND, earlier hook with the original
+	// parent intact — that's the one that catches scope-attach, ingredient
+	// consumption, depleted toolkits, etc. REMOVE is idempotent so dual-fire
+	// is harmless.
+	xrr_on_alife_actor_item_release(abstract->ID, abstract->ID_Parent);
 
 	if (!object->children.empty())
 	{
