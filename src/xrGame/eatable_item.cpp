@@ -19,6 +19,7 @@
 #include "InventoryOwner.h"
 #include "UIGameCustom.h"
 #include "ui/UIActorMenu.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 CEatableItem::CEatableItem()
 {
@@ -170,6 +171,11 @@ bool CEatableItem::UseBy(CEntityAlive* entity_alive)
 		else
 			SetCondition(0);
 	}
+
+	// xrRazom: notify host of remaining_uses decrement so PeerDb tracks
+	// consumption immediately. Snapshot heartbeat would catch it within
+	// 30 s but workshop / rapid-use scenarios drop quickly through that gap.
+	xrr_on_remaining_uses_changed(object_id(), m_iRemainingUses);
 
 	return true;
 }

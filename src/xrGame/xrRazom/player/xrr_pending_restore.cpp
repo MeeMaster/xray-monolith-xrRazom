@@ -2,6 +2,8 @@
 #include "pch_script.h"
 #include "xrr_pending_restore.h"
 #include "xrr_player_sync.h"   // XrrPlayerSyncState
+#include "../sync/xrr_container_sync.h"   // xrr_defer_item_props
+#include "../sync/xrr_item_snapshot.h"
 #include "Actor.h"
 #include "Inventory.h"
 #include "Weapon.h"
@@ -121,7 +123,25 @@ void XrrPendingRestore::try_restore()
         VERIFY(dummy == M_SPAWN);
 
         CSE_Abstract* se = alife->server().Process_spawn(packet, clientID);
-        if (se) ++spawned;
+        if (!se) continue;
+        ++spawned;
+
+        // CEatableItem::m_iRemainingUses lives on the client-side CGameObject,
+        // not the server entity — so it can't ride the spawn packet.  Build a
+        // snapshot and queue a deferred apply that fires after the item comes
+        // online (same pattern container/trader/NPC-join sync uses).  Without
+        // this a partially-drunk purified water restores with full charges.
+        XrrItemSnapshot snap;
+        snap.section        = item.section;
+        snap.condition      = item.condition;
+        snap.ammo_count     = item.count;
+        snap.ammo_elapsed   = item.ammo_elapsed;
+        snap.remaining_uses = item.remaining_uses;
+        snap.addon_state    = item.addon_state;
+        snap.upgrades.reserve(item.upgrades.size());
+        for (const auto& upg : item.upgrades)
+            snap.upgrades.emplace_back(upg);
+        xrr_defer_item_props(se->ID, std::move(snap));
     }
 
     Msg("[xrRazom] Inventory restore: spawned %u items from %u entries",

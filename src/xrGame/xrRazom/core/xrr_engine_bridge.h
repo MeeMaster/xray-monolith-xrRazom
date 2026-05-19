@@ -136,6 +136,15 @@ void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state);
 // with the full vector (idempotent diff applied host-side).
 void xrr_on_item_upgrade_installed(u16 item_id);
 
+// Called after CEatableItem::m_iRemainingUses changes — both the engine
+// path (CEatableItem::UseBy: player ate / drank / used a medkit) and the
+// Lua path (CScriptGameObject::SetRemainingUses: toolkit discharge,
+// workshop ingredient consumption). Sends INV_ITEM_OP MUTATE(REMAINING_USES)
+// so host's PeerDb tracks consumption immediately instead of waiting on
+// the snapshot heartbeat (which masked workshop ghost-toolkit bugs).
+// No-op on host or outside an active session.
+void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses);
+
 class CGameObject;
 
 // Called from CGameObject::net_Spawn after the engine brings the object online.

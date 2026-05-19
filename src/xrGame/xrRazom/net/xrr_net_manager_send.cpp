@@ -15,6 +15,7 @@
 #include "inventory_item.h"
 #include "PhysicsShellHolder.h"
 #include "ai_object_location.h"
+#include "Actor.h"
 #include <steam/isteamnetworkingsockets.h>
 #include "eatable_item.h"
 
@@ -744,12 +745,33 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     mgr->rpc_inv_item_add(peer_item_id, snap, slot, place);
 }
 
+// ── Inventory-mutation bridge guard ─────────────────────────────────────────
+// True when item_id refers to a CInventoryItem currently parented to the
+// local actor. Mutation seams (addon/upgrade/uses/condition/...) fire from
+// engine functions called for any inventory owner — actor, NPC, even
+// proxy-stalker mirrors. PeerDb only tracks the local actor's inventory,
+// so emitting MUTATE for an NPC item would either no-op host-side (wasted
+// bandwidth) or trip the unknown-pid drift-recovery path (REQUEST_INVENTORY
+// storm). Returns NULL'able CInventoryItem* so upgrade bridge can re-use
+// the lookup it already needs.
+static CInventoryItem* xrr_actor_owned_item(u16 item_id)
+{
+    CObject* obj = Level().Objects.net_Find(item_id);
+    if (!obj) return nullptr;
+    CInventoryItem* itm = smart_cast<CInventoryItem*>(obj);
+    if (!itm) return nullptr;
+    CObject* parent = itm->object().H_Parent();
+    if (!parent || !Actor() || parent->ID() != Actor()->ID()) return nullptr;
+    return itm;
+}
+
 // ── Engine-bridge: weapon addon (scope / silencer / GL) change ──────────────
 
 void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    if (!xrr_actor_owned_item(weapon_id)) return;
     mgr->rpc_inv_item_mutate_addon_state(static_cast<u32>(weapon_id), new_state);
 }
 
@@ -760,8 +782,7 @@ void xrr_on_item_upgrade_installed(u16 item_id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
 
-    CObject* obj = Level().Objects.net_Find(item_id);
-    CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
+    CInventoryItem* itm = xrr_actor_owned_item(item_id);
     if (!itm) return;
 
     const CInventoryItem::Upgrades_type& upgs = itm->upgardes();
@@ -771,6 +792,19 @@ void xrr_on_item_upgrade_installed(u16 item_id)
         upgrades.emplace_back(upg.c_str());
 
     mgr->rpc_inv_item_mutate_upgrades(static_cast<u32>(item_id), upgrades);
+}
+
+// ── Engine-bridge: CEatableItem remaining uses changed ──────────────────────
+// Shared by CEatableItem::UseBy (engine consume path) and
+// CScriptGameObject::SetRemainingUses (Lua toolkit / ingredient discharge).
+// NPCs eat food + use medkits in their schemes — must filter to actor-owned.
+
+void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    if (!xrr_actor_owned_item(item_id)) return;
+    mgr->rpc_inv_item_mutate_remaining_uses(static_cast<u32>(item_id), new_uses);
 }
 
 // ── PDA notification broadcast ───────────────────────────────────────────────
