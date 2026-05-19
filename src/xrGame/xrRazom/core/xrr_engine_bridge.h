@@ -145,6 +145,14 @@ void xrr_on_item_upgrade_installed(u16 item_id);
 // No-op on host or outside an active session.
 void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses);
 
+// Called from CScriptGameObject::SetCondition after the Lua-driven
+// condition write completes. Catches workshop / field repair jumps,
+// utils_item.degrade discrete writes, and any script that calls
+// obj:set_condition(v). Does NOT hook the per-shot CInventoryItem::
+// ChangeCondition path — that's far too hot and gets a rate-capped
+// seam separately. Bridge filters to actor-owned items.
+void xrr_on_item_condition_set(u16 item_id, float new_condition);
+
 class CGameObject;
 
 // Called from CGameObject::net_Spawn after the engine brings the object online.

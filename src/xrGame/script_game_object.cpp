@@ -28,6 +28,7 @@
 #include "patrol_path_manager.h"
 #include "ai_object_location.h"
 #include "custommonster.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 #include "entitycondition.h"
 #include "space_restrictor.h"
 #include "detail_path_manager.h"
@@ -794,6 +795,11 @@ void CScriptGameObject::SetCondition(float val)
 	}
 	val -= inventory_item->GetCondition();
 	inventory_item->ChangeCondition(val);
+
+	// xrRazom: Lua-driven discrete condition write (workshop repair, field
+	// repair, utils_item.degrade). Read back post-write since ChangeCondition
+	// may clamp. Bridge filters to actor-owned items.
+	xrr_on_item_condition_set(object().ID(), inventory_item->GetCondition());
 }
 
 float CScriptGameObject::GetPowerCritical() const

@@ -807,6 +807,18 @@ void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses)
     mgr->rpc_inv_item_mutate_remaining_uses(static_cast<u32>(item_id), new_uses);
 }
 
+// ── Engine-bridge: CInventoryItem condition set (Lua chokepoint) ────────────
+// Discrete writes only — workshop / field repair / degrade. The hot per-shot
+// ChangeCondition path needs separate rate-capping (seam 5h, follow-up).
+
+void xrr_on_item_condition_set(u16 item_id, float new_condition)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    if (!xrr_actor_owned_item(item_id)) return;
+    mgr->rpc_inv_item_mutate_condition(static_cast<u32>(item_id), new_condition);
+}
+
 // ── PDA notification broadcast ───────────────────────────────────────────────
 
 void XrrNetManager::rpc_game_news(pcstr caption, pcstr text, pcstr texture,
