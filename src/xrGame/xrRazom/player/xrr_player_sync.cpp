@@ -767,8 +767,10 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
 }
 
 // ── Inventory snapshot (peer → host) ────────────────────────────────────────
-
-static const u32 INV_HEARTBEAT_MS = 30000; // 30 s
+// Recovery / rekey channel only after the delta-arch landed: fires once
+// post-restore (XrrPendingRestore flips inv_force_send) and on host's
+// REQUEST_INVENTORY when MUTATE for an unknown pid is detected.  No
+// periodic heartbeat — INV_ITEM_OP carries every per-item change live.
 
 static void send_inventory_snapshot(XrrNetManager* mgr)
 {
@@ -842,26 +844,13 @@ void xrr_player_inventory_tick(XrrNetManager* mgr)
 {
     if (mgr->is_host()) return;
     if (!mgr->is_game_loaded()) return;
-
-    // Suppress while inventory restore / deferred equip is in progress —
-    // sending an empty snapshot now would wipe the host's PeerDb.
-    if (mgr->has_pending_restore())
-    {
-        mgr->m_player_sync.inv_send_accum_ms = 0;
-        return;
-    }
+    if (mgr->has_pending_restore()) return;  // restore in progress — wait
 
     XrrPlayerSyncState& st = mgr->m_player_sync;
-    st.inv_send_accum_ms += Device.dwTimeDelta;
-
-    bool should_send = st.inv_force_send
-                    || st.inv_send_accum_ms >= INV_HEARTBEAT_MS;
-    if (!should_send) return;
+    if (!st.inv_force_send) return;          // recovery-only — no periodic heartbeat
 
     send_inventory_snapshot(mgr);
-
-    st.inv_send_accum_ms = 0;
-    st.inv_force_send    = false;
+    st.inv_force_send = false;
 }
 
 void xrr_player_inventory_send_now(XrrNetManager* mgr)

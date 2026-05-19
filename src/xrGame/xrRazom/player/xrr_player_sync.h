@@ -49,9 +49,10 @@ struct XrrPlayerSyncState
     bool      last_alive { false };
 
     // Inventory snapshot send state (peer side).
-    // Starts at heartbeat threshold so the first tick fires immediately.
-    u32  inv_send_accum_ms{ 30000 };
-    bool inv_force_send{ false };
+    // Demoted to recovery / rekey only since the delta-arch landed: set true
+    // by post-restore (XrrPendingRestore) and by the REQUEST_INVENTORY
+    // handler. No periodic heartbeat — INV_ITEM_OP carries live changes.
+    bool inv_force_send{ true };  // initial join: fires the first snapshot
 
     // Shot-delta tracking: ammo-elapsed snapshot from the previous tick.
     // 0xFF = uninitialized (no magazined weapon last tick or first tick after equip).

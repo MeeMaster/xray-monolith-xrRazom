@@ -209,7 +209,12 @@ void XrrPendingRestore::try_deferred_equip(XrrPlayerSyncState& sync_state)
         {
             m_slot_assignments.clear();
             m_equip_slot = 0;
-            sync_state.inv_send_accum_ms = 30000;
+            // Post-restore rekey: items are spawned, equipped, and the
+            // holster window has settled. Force a PLAYER_INVENTORY snapshot
+            // so host rebuilds its PeerDb map with the NEW peer-side
+            // CGameObject::IDs assigned by Process_spawn — pre-restore IDs
+            // are stale once try_restore re-creates the inventory.
+            sync_state.inv_force_send = true;
         }
     }
 

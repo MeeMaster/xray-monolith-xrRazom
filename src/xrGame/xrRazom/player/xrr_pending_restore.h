@@ -18,7 +18,8 @@ public:
     bool has_pending() const;
 
     // Per-frame tick: runs restore + deferred equip when ready.
-    // sync_state receives inv_send_accum_ms bump when holster window ends.
+    // sync_state.inv_force_send is set when the holster window ends so the
+    // next inventory tick rekeys host's PeerDb with the new peer-side IDs.
     void tick(XrrPlayerSyncState& sync_state);
 
 private:
