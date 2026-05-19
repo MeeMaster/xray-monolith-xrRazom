@@ -128,6 +128,14 @@ void xrr_on_actor_item_drop(CInventoryItem* item);
 // No-op on host or outside an active session.
 void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state);
 
+// Called from inventory::upgrade::Manager::upgrade_install after a
+// successful add_upgrade — but only for fresh installs (loading == false).
+// Save loads + XrrItemSnapshot::apply_to call upgrade_install with
+// loading == true and must not echo back to host.
+// Bridge reads the item's current upgrade list and sends INV_ITEM_OP MUTATE
+// with the full vector (idempotent diff applied host-side).
+void xrr_on_item_upgrade_installed(u16 item_id);
+
 class CGameObject;
 
 // Called from CGameObject::net_Spawn after the engine brings the object online.

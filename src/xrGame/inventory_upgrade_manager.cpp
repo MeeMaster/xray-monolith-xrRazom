@@ -13,6 +13,7 @@
 #include "inventory_upgrade_root.h"
 #include "inventory_upgrade_group.h"
 #include "inventory_upgrade_property.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 extern int g_upgrades_log = 0;
 
@@ -379,6 +380,13 @@ void Manager::test_all_upgrades( CInventoryItem& item )
 				{
 					upgrade->run_effects(loading);
 					item.add_upgrade(upgrade_id, loading);
+
+					// xrRazom: notify host so peer's PeerDb upgrade list
+					// updates immediately. Skip when loading (save load /
+					// XrrItemSnapshot::apply_to) to avoid echoing upgrades
+					// we just received from host.
+					if (!loading)
+						xrr_on_item_upgrade_installed(item.object_id());
 
 					if (g_upgrades_log == 1)
 					{

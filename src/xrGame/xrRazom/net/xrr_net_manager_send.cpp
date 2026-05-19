@@ -753,6 +753,26 @@ void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state)
     mgr->rpc_inv_item_mutate_addon_state(static_cast<u32>(weapon_id), new_state);
 }
 
+// ── Engine-bridge: item upgrade installed (mechanic) ────────────────────────
+
+void xrr_on_item_upgrade_installed(u16 item_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+
+    CObject* obj = Level().Objects.net_Find(item_id);
+    CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
+    if (!itm) return;
+
+    const CInventoryItem::Upgrades_type& upgs = itm->upgardes();
+    xr_vector<xr_string> upgrades;
+    upgrades.reserve(upgs.size());
+    for (const auto& upg : upgs)
+        upgrades.emplace_back(upg.c_str());
+
+    mgr->rpc_inv_item_mutate_upgrades(static_cast<u32>(item_id), upgrades);
+}
+
 // ── PDA notification broadcast ───────────────────────────────────────────────
 
 void XrrNetManager::rpc_game_news(pcstr caption, pcstr text, pcstr texture,
