@@ -26,6 +26,7 @@
 #include "static_cast_checked.hpp"
 #include "clsid_game.h"
 #include "weaponBinocularsVision.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 #include "ui/UIWindow.h"
 #include "ui/UIXmlInit.h"
 #include "Torch.h"
@@ -1172,6 +1173,7 @@ void CWeapon::OnEvent(NET_Packet& P, u16 type)
 			P.r_u8(m_flagsAddOnState);
 			InitAddons();
 			UpdateAddonsVisibility();
+			xrr_on_weapon_addon_change(ID(), m_flagsAddOnState);
 		}
 		break;
 

@@ -120,6 +120,14 @@ void xrr_on_actor_item_take(CInventoryItem* item);
 // No-op when there are no active peers.
 void xrr_on_actor_item_drop(CInventoryItem* item);
 
+// Called from CWeapon::OnEvent(GE_ADDON_CHANGE) after the weapon's
+// m_flagsAddOnState bitfield (scope/silencer/GL) is updated. Sends
+// INV_ITEM_OP MUTATE so host's PeerDb addon_state tracks attach/detach
+// without waiting for the next snapshot heartbeat — required for the
+// post-rejoin restore to spawn weapons with the right addons attached.
+// No-op on host or outside an active session.
+void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state);
+
 class CGameObject;
 
 // Called from CGameObject::net_Spawn after the engine brings the object online.

@@ -744,6 +744,15 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     mgr->rpc_inv_item_add(peer_item_id, snap, slot, place);
 }
 
+// ── Engine-bridge: weapon addon (scope / silencer / GL) change ──────────────
+
+void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    mgr->rpc_inv_item_mutate_addon_state(static_cast<u32>(weapon_id), new_state);
+}
+
 // ── PDA notification broadcast ───────────────────────────────────────────────
 
 void XrrNetManager::rpc_game_news(pcstr caption, pcstr text, pcstr texture,
