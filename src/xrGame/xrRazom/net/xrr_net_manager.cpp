@@ -528,6 +528,27 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
     Msg("[xrRazom][player-sync] release dummy peer=%llu", peer_netid);
 }
 
+bool XrrNetManager::any_peer_proxy_beyond(float radius) const
+{
+    if (!g_pGameLevel) return false;
+    CObject* actor = Level().CurrentEntity();
+    if (!actor) return false;
+
+    // Iterate client_ids (the registry's local-id index) — works on both host
+    // and peer. host_ids would carry the host's local IDs, which on peer side
+    // are not findable via Level().Objects.net_Find (the peer spawns its own
+    // mirror entity with a separate local ID — see xrr_mirror_spawn.cpp:86-91).
+    const float r_sq = radius * radius;
+    for (u16 cid : m_dummies.client_ids())
+    {
+        CObject* proxy = Level().Objects.net_Find(cid);
+        if (!proxy) continue;
+        if (actor->Position().distance_to_sqr(proxy->Position()) > r_sq)
+            return true;
+    }
+    return false;
+}
+
 void XrrNetManager::send_to_host_unreliable(XrrMsgType type, const xr_vector<u8>& payload)
 {
     if (!m_client.is_connected()) return;

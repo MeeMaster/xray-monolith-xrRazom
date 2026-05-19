@@ -19,7 +19,8 @@ public:
     u16     client_id(u64 netid)     const;
     u32     host_id(u64 netid)       const;
     u64     peer_netid(u32 host_id)  const;
-    const std::unordered_set<u32>& host_ids() const { return m_host_ids; }
+    const std::unordered_set<u32>& host_ids()   const { return m_host_ids; }
+    const std::unordered_set<u16>& client_ids() const { return m_client_ids; }
 
     void    register_proxy_weapon(u16 proxy_id, u8 slot, pcstr section);
     bool    consume_proxy_weapon(u16 proxy_id, u8& out_slot, xr_string& out_section);

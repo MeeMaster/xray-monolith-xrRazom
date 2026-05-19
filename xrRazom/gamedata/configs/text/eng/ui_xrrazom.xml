@@ -20,4 +20,7 @@
 	<string id="ui_mcm_xrrazom_allow_peer_save_load_desc">
 		<text>Allow connected peers to request quicksave and load-last-save on the host.</text>
 	</string>
+	<string id="st_xrr_sleep_peers_far">
+		<text>All players must be within 4 meters to sleep.</text>
+	</string>
 </string_table>

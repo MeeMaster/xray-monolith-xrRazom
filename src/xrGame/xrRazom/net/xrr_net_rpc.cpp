@@ -364,6 +364,34 @@ static void handle_peer_load_last_save_request(lua_State* L)
     Console->Execute("load_last_save");
 }
 
+static void handle_peer_sleep_request(lua_State* L, XrrReader& rd)
+{
+    const u8 hours = rd.r_u8();
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host())
+    {
+        Msg("![xrRazom] SLEEP_REQUEST: ignored on non-host");
+        return;
+    }
+    lua_pushinteger(L, hours);
+    if (!xrr_lua_call_safe(L, "OnPeerSleepRequest", 1))
+        Msg("![xrRazom] SLEEP_REQUEST: Lua call failed (function missing or error)");
+}
+
+static void handle_sleep_begin(lua_State* L, XrrReader& rd)
+{
+    const u8 hours = rd.r_u8();
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host())
+    {
+        Msg("![xrRazom] SLEEP_BEGIN: ignored on host");
+        return;
+    }
+    lua_pushinteger(L, hours);
+    if (!xrr_lua_call_safe(L, "OnSleepBegin", 1))
+        Msg("![xrRazom] SLEEP_BEGIN: Lua call failed (function missing or error)");
+}
+
 static void handle_host_game_saved(XrrReader& rd)
 {
     XrrStrView name = rd.r_str();
@@ -410,6 +438,8 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST: handle_peer_load_last_save_request(L); break;
     case XrrMsgType::HOST_GAME_SAVED:             handle_host_game_saved(rd); break;
     case XrrMsgType::RELATION_SYNC:               xrr_handle_relation_sync(rd); break;
+    case XrrMsgType::SLEEP_REQUEST:               handle_peer_sleep_request(L, rd); break;
+    case XrrMsgType::SLEEP_BEGIN:                 handle_sleep_begin(L, rd); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

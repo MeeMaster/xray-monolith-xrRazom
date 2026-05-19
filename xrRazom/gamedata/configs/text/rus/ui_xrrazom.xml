@@ -20,4 +20,7 @@
 	<string id="ui_mcm_xrrazom_allow_peer_save_load_desc">
 		<text>Дозволити підключеним пірам надсилати запити на швидке збереження та завантаження останнього збереження на хості.</text>
 	</string>
+	<string id="st_xrr_sleep_peers_far">
+		<text>Усі гравці мають бути в межах 4 метрів, щоб лягти спати.</text>
+	</string>
 </string_table>

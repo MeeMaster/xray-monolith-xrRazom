@@ -330,6 +330,11 @@ public:
     u64     player_dummy_peer_netid(u32 host_id) const { return m_dummies.peer_netid(host_id); }
     const std::unordered_set<u32>& player_dummy_host_ids() const { return m_dummies.host_ids(); }
 
+    // Returns true if any registered peer-proxy is farther than `radius` (metres)
+    // from the local actor. Empty registry (single-player) returns false.
+    // Used by the sleep proximity gate; safe to call from Lua.
+    bool    any_peer_proxy_beyond(float radius) const;
+
     // Generic send helpers — also used by grenade and player-sync send paths.
     void    send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload) override;
     void    send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload) override;

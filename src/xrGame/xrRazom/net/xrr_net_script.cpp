@@ -85,6 +85,9 @@ static void lua_players_emit_join_sync(XrrPlayersFacade*, pcstr peer_netid_str)
 static bool lua_players_has_peer_data(XrrPlayersFacade*, pcstr nickname)
 { return M()->has_peer_data_lua(nickname); }
 
+static bool lua_players_any_peer_beyond(XrrPlayersFacade*, float radius)
+{ return M()->any_peer_proxy_beyond(radius); }
+
 static pcstr lua_players_get_peer_faction(XrrPlayersFacade*, pcstr nickname)
 {
     const PeerPlayerData* pd = M()->peer_db().find(nickname);
@@ -296,6 +299,25 @@ static void lua_world_broadcast_container(XrrWorldFacade*, u16 id, u8 kind)
 static void lua_world_send_peer_stash_cleaned(XrrWorldFacade*, u32 host_id)
 { XrrPdaSync::send_peer_stash_remove(host_id, "treasure"); }
 
+// ── Sleep coordination (5m proximity gate + host-authoritative time skip) ──
+static void lua_world_send_sleep_request(XrrWorldFacade*, u8 hours)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+    XrrWriter w;
+    w.w_u8(hours);
+    mgr->send_to_host_reliable(XrrMsgType::SLEEP_REQUEST, w.buf);
+}
+
+static void lua_world_broadcast_sleep_begin(XrrWorldFacade*, u8 hours)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    XrrWriter w;
+    w.w_u8(hours);
+    mgr->send_rpc_all(XrrMsgType::SLEEP_BEGIN, w.buf);
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 void XrrNetManager::script_register(lua_State* L)
 {
@@ -334,6 +356,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("PlayerDummyPeerNetid",         &lua_players_dummy_peer_netid)
             .def("EmitJoinSyncTo",               &lua_players_emit_join_sync)
             .def("HasPeerData",                  &lua_players_has_peer_data)
+            .def("AnyPeerBeyond",                &lua_players_any_peer_beyond)
             .def("GetPeerFaction",               &lua_players_get_peer_faction)
             .def("SendLoadLevel",                &lua_players_send_load_level)
             .def("SendShowStart",                &lua_players_send_show_start)
@@ -385,7 +408,9 @@ void XrrNetManager::script_register(lua_State* L)
             .def("BroadcastContainerContents", &lua_world_broadcast_container)
             .def("SendPeerMinePlant",        &lua_world_send_peer_mine_plant)
             .def("SendMineSync",             &lua_world_send_mine_sync)
-            .def("SendMineSyncTo",           &lua_world_send_mine_sync_to),
+            .def("SendMineSyncTo",           &lua_world_send_mine_sync_to)
+            .def("SendSleepRequest",         &lua_world_send_sleep_request)
+            .def("BroadcastSleepBegin",      &lua_world_broadcast_sleep_begin),
 
         // ── Global accessors ─────────────────────────────────────────
         def("XrrNet",     &lua_XrrNet),

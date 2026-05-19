@@ -2,16 +2,22 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Module: Weather / Time / Emission Sync
+  Module: Weather / Time / Emission / Sleep Sync
   Host-side: wraps surge/psi-storm start/stop to broadcast state changes.
   Host-side: wraps sleep callback to broadcast time + weather after sleeping.
+  Host-side: gates sleep on peer proximity (5m), broadcasts SLEEP_BEGIN so peers fade.
   Peer-side: suppresses autonomous weather selection (host is authoritative).
+  Peer-side: routes sleep through host (SLEEP_REQUEST), skips local time skip,
+             overrides dream_callback to keep stamina restore but drop change_game_time.
 ]]
+
+local SLEEP_RADIUS = 4.0
 
 local _orig_surge_start  = surge_manager.CSurgeManager.start
 local _orig_surge_stop   = surge_manager.CSurgeManager.end_surge
 local _orig_surge_update = surge_manager.CSurgeManager.update
 local _orig_dream2      = ui_sleep_dialog.dream_callback2
+local _orig_dream_cb    = ui_sleep_dialog.dream_callback
 local _orig_sleep_btn   = ui_sleep_dialog.UISleep.OnButtonSleep
 
 local _orig_psi_start, _orig_psi_stop, _orig_psi_update
@@ -62,6 +68,22 @@ local function apply_host()
         return true
     end
 
+    -- Wrap OnButtonSleep: gate on peer proximity (5m), broadcast SLEEP_BEGIN
+    -- so peers fade in lockstep, then run vanilla flow (fade + time skip +
+    -- dream_callback2-broadcast). Forced sleep (GUI.forced ~= nil) bypasses
+    -- the gate so survival mechanics keep working when peers are scattered.
+    function ui_sleep_dialog.UISleep:OnButtonSleep()
+        local forced = self.forced or (ui_sleep_dialog.GUI and ui_sleep_dialog.GUI.forced)
+        if not forced and XrrPlayers():AnyPeerBeyond(SLEEP_RADIUS) then
+            news_manager.send_tip(db.actor,
+                game.translate_string("st_xrr_sleep_peers_far"), nil, nil, 4000)
+            return
+        end
+        local hours = forced or self.time_track:GetIValue()
+        XrrWorld():BroadcastSleepBegin(hours)
+        _orig_sleep_btn(self)
+    end
+
     -- Broadcast weather to peers whenever select_weather runs (hourly transitions,
     -- forced post-emission change, sleep, etc.). This is the single source of truth.
     local WM = level_weathers.WeatherManager
@@ -74,6 +96,20 @@ local function apply_host()
             end
         end
     end
+end
+
+-- Host-side helper used by OnPeerSleepRequest: runs the same flow as if the
+-- host pressed Sleep itself with `hours` forced, but skips the proximity
+-- gate (already validated by the requesting peer) and the BroadcastSleepBegin
+-- (the caller already sent it). Calls the captured _orig_sleep_btn directly
+-- to bypass the OnButtonSleep wrap.
+local function _xrr_host_sleep_now(hours)
+    if not db.actor then return end
+    if ui_sleep_dialog.GUI == nil then
+        ui_sleep_dialog.GUI = ui_sleep_dialog.UISleep()
+    end
+    ui_sleep_dialog.GUI.forced = hours
+    _orig_sleep_btn(ui_sleep_dialog.GUI)
 end
 
 -- ============================================================
@@ -139,6 +175,49 @@ local function apply_peer()
             end
         end
     end
+
+    -- Wrap OnButtonSleep on peer:
+    --   * Forced sleep (status_sleep/status_thirst): local recovery nap — run
+    --     vanilla flow; the dream_callback override below skips the time skip.
+    --     No proximity gate, no SendSleepRequest.
+    --   * Voluntary sleep: gate on 5m, close dialog, ask host to coordinate.
+    --     Peer waits for host's SLEEP_BEGIN before fading.
+    function ui_sleep_dialog.UISleep:OnButtonSleep()
+        local forced = self.forced or (ui_sleep_dialog.GUI and ui_sleep_dialog.GUI.forced)
+        if forced then
+            _orig_sleep_btn(self)
+            return
+        end
+        if XrrPlayers():AnyPeerBeyond(SLEEP_RADIUS) then
+            news_manager.send_tip(db.actor,
+                game.translate_string("st_xrr_sleep_peers_far"), nil, nil, 4000)
+            return
+        end
+        local hours = self.time_track:GetIValue()
+        if self:IsShown() then
+            self:HideDialog()
+            Unregister_UI("UISleep")
+        end
+        XrrWorld():SendSleepRequest(hours)
+    end
+
+    -- Override dream_callback on peer: skip level.change_game_time (host owns
+    -- the world clock; OnTimeChanged from the host-side dream_callback2 wrap
+    -- applies the new time during the faded window). Keep stamina restore and
+    -- the actor_on_sleep callback — those are local-actor concerns.
+    ui_sleep_dialog.dream_callback = function()
+        local GUI = ui_sleep_dialog.GUI
+        if GUI and GUI.forced then
+            level.add_cam_effector("camera_effects\\surge_01.anm", 10, false, "ui_sleep_dialog.dream_callback2")
+        else
+            level.add_cam_effector("camera_effects\\sleep.anm", 10, false, "ui_sleep_dialog.dream_callback2")
+        end
+        local hours = (GUI and (GUI.forced or (GUI.time_track and GUI.time_track:GetIValue()))) or 0
+        if db.actor then
+            db.actor.power = 1
+        end
+        SendScriptCallback("actor_on_sleep", hours)
+    end
 end
 
 -- ============================================================
@@ -200,6 +279,29 @@ function OnEmissionPsyTarget(netid, is_psy, active)
     OnEmissionPsy(is_psy, active)
 end
 
+-- Host-side handler: a peer asked to sleep. Peer already validated proximity
+-- from its own view, so don't re-gate here — broadcast SLEEP_BEGIN so all
+-- peers (including the requester) fade, then run the host's local sleep
+-- chain (advances world clock and triggers SendTimeChanged via the
+-- dream_callback2 wrap).
+function OnPeerSleepRequest(hours)
+    XrrWorld():BroadcastSleepBegin(hours)
+    _xrr_host_sleep_now(hours)
+end
+
+-- Peer-side handler: host has begun a coordinated sleep. Play fade FX
+-- locally without a dialog. Vanilla dream_callback (overridden on peer to
+-- skip change_game_time) chains into dream_callback2 which restores UI/sound.
+-- World clock change arrives via OnTimeChanged during the faded window.
+function OnSleepBegin(hours)
+    if not db.actor then return end
+    if ui_sleep_dialog.GUI == nil then
+        ui_sleep_dialog.GUI = ui_sleep_dialog.UISleep()
+    end
+    ui_sleep_dialog.GUI.forced = hours
+    _orig_sleep_btn(ui_sleep_dialog.GUI)
+end
+
 -- ============================================================
 -- ENTRY POINT
 -- ============================================================
@@ -212,7 +314,9 @@ function apply()
 end
 
 -- Export to _G so C++ dispatch can find them.
-_G.OnTimeChanged       = OnTimeChanged
-_G.OnWeatherChanged    = OnWeatherChanged
-_G.OnEmissionPsy       = OnEmissionPsy
-_G.OnEmissionPsyTarget = OnEmissionPsyTarget
+_G.OnTimeChanged        = OnTimeChanged
+_G.OnWeatherChanged     = OnWeatherChanged
+_G.OnEmissionPsy        = OnEmissionPsy
+_G.OnEmissionPsyTarget  = OnEmissionPsyTarget
+_G.OnPeerSleepRequest   = OnPeerSleepRequest
+_G.OnSleepBegin         = OnSleepBegin

@@ -182,6 +182,10 @@ enum class XrrMsgType : u8
     // and supersedes PLAYER_ITEM_DROP/PICKUP (which become reserved/unused in Commit 4).
     // Payload: u8 op (0=ADD, 1=REMOVE, 2=MUTATE), u32 peer_item_id, then op-specific body.
     INV_ITEM_OP          = 0x69, // peer → host: inventory delta keyed by peer_item_id
+
+    // --- Sleep coordination (5m proximity gate + host-authoritative time skip) ---
+    SLEEP_REQUEST        = 0x6A, // peer → host: request a sleep (u8 hours)
+    SLEEP_BEGIN          = 0x6B, // host → peer(s): begin fade-out FX (u8 hours, informational)
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.
