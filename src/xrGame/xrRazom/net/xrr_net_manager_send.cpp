@@ -900,9 +900,13 @@ void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
-    if (!Actor() || !ai().get_alife()) return;
+    // Read g_actor directly: Actor() asserts on Level().game which is NULL
+    // during xrServer::Connect → CALifeStorageManager::load, where stale-entity
+    // purges still drive this hook before the actor (or game object) exists.
+    extern CActor* g_actor;
+    if (!g_actor || !ai().get_alife()) return;
 
-    const u16 actor_id = Actor()->ID();
+    const u16 actor_id = g_actor->ID();
     if (parent_id == u16(-1)) return;     // unparented (ground item, etc.)
     if (item_id   == actor_id) return;    // actor's own release — children handle themselves
 
