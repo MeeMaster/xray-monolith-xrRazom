@@ -21,6 +21,7 @@
 #include "game_cl_base.h"
 #include "Actor.h"
 #include "string_table.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 #include "../Include/xrRender/Kinematics.h"
 #include "ai_object_location.h"
 #include "object_broker.h"
@@ -146,6 +147,12 @@ void CInventoryItem::ChangeCondition(float fDeltaCondition)
 {
 	m_fCondition += fDeltaCondition;
 	clamp(m_fCondition, 0.f, 1.f);
+
+	// xrRazom: per-shot / per-hit condition path. Hot — fires from Hit()
+	// + WeaponFire at 20-30Hz in firefights. xrr_on_item_condition_set
+	// has a per-item baseline rate-cap (1% threshold) and an actor-owned
+	// filter, so wire traffic stays bounded and NPC items are skipped.
+	xrr_on_item_condition_set(object().ID(), m_fCondition);
 }
 
 
