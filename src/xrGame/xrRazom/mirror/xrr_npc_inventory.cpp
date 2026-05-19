@@ -104,6 +104,16 @@ void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
     if (m_entries.empty()) return;
     if (!g_pGameLevel) return;
 
+    // Per-frame apply budget. apply_inventory_payload spawns every item in
+    // the NPC's inventory (5-15 items typical, weapons + ammo + upgrades).
+    // Dense join scenarios (33 stalkers in EmitJoinSync) used to flood this
+    // path and exhaust the heap mid-spawn (Windows error 8 from one specific
+    // emplace_back inside XrrItemSnapshot::read). Throttling to a few NPCs
+    // per frame lets the allocator catch up; the visible cost is a fraction
+    // of a second longer for the full join-bulk to materialize.
+    static constexpr u32 MAX_APPLIES_PER_FRAME = 2;
+    u32 applied = 0;
+
     auto it = m_entries.begin();
     while (it != m_entries.end())
     {
@@ -114,7 +124,13 @@ void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
 
         if (obj)
         {
+            if (applied >= MAX_APPLIES_PER_FRAME)
+            {
+                ++it;             // defer the rest to the next frame
+                continue;
+            }
             apply_inventory_payload(obj, cid, it->payload);
+            ++applied;
             it = m_entries.erase(it);
             continue;
         }
