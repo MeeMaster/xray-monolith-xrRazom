@@ -18,6 +18,7 @@
 #include "xrmessages.h"
 #include "xr_level_controller.h"
 #include "level.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 #include "ai_space.h"
 #include "entitycondition.h"
 #include "game_base_space.h"
@@ -439,6 +440,8 @@ bool CInventory::Slot(u16 slot_id, PIItem pIItem, bool bNotActivate, bool strict
 
 	pIItem->object().processing_activate();
 
+	xrr_on_actor_item_place_changed(pIItem);
+
 	return true;
 }
 
@@ -477,6 +480,8 @@ bool CInventory::Belt(PIItem pIItem, bool strict_placement)
 		pIItem->object().processing_deactivate();
 
 	pIItem->object().processing_activate();
+
+	xrr_on_actor_item_place_changed(pIItem);
 
 	return true;
 }
@@ -539,6 +544,8 @@ bool CInventory::Ruck(PIItem pIItem, bool strict_placement)
 
 	if (in_slot)
 		pIItem->object().processing_deactivate();
+
+	xrr_on_actor_item_place_changed(pIItem);
 
 	return true;
 }

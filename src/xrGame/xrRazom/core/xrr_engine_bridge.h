@@ -187,6 +187,17 @@ void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id);
 void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed,
                           u16 box_id, u16 box_count);
 
+// Called from the bottom of CInventory::Slot, CInventory::Belt, and
+// CInventory::Ruck after pIItem->m_ItemCurrPlace has been updated.
+// Sends INV_ITEM_OP MUTATE(SLOT | PLACE) so host's PeerDb tracks
+// equipment moves immediately — PDA into PDA slot, weapon swap between
+// slots 1 and 2, artifact onto belt, etc. Without this the post-restore
+// equipment layout falls back to wherever items happened to be at the
+// last snapshot, which (since the snapshot heartbeat was demoted to
+// recovery-only) is the initial join state.
+// Bridge filters to actor-owned items via xrr_actor_owned_item.
+void xrr_on_actor_item_place_changed(CInventoryItem* item);
+
 class CGameObject;
 
 // Called from CGameObject::net_Spawn after the engine brings the object online.

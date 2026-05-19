@@ -239,7 +239,13 @@ void XrrPendingRestore::try_deferred_equip(XrrPlayerSyncState& sync_state)
         }
     }
 
-    // Phase 2a: Slot items first
+    // Phase 2a: Slot items FIRST. Armor specifically must equip before
+    // artifacts get belted — the bare actor has ZERO artifact-belt slots;
+    // outfits unlock them. Belting any artifact before armor fails
+    // unconditionally. Stat order ("artifacts before armor") is the
+    // player's setup-time preference, not a restore-time constraint —
+    // Anomaly recalculates artifact stats on each equip regardless of
+    // armor state.
     u32 slotted = 0, belted = 0;
     for (const auto& a : m_slot_assignments)
     {
@@ -260,7 +266,8 @@ void XrrPendingRestore::try_deferred_equip(XrrPlayerSyncState& sync_state)
         }
     }
 
-    // Phase 2b: Belt items
+    // Phase 2b: Belt items (artifacts, grenades) — armor now equipped so
+    // the belt's full artifact-slot count is available.
     for (const auto& a : m_slot_assignments)
     {
         if (a.place != 2) continue;

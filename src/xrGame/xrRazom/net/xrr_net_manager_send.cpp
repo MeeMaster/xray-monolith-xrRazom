@@ -766,6 +766,25 @@ static CInventoryItem* xrr_actor_owned_item(u16 item_id)
     return itm;
 }
 
+// ── Engine-bridge: inventory slot/place change ──────────────────────────────
+// Fires from CInventory::Slot/Belt/Ruck after m_ItemCurrPlace updates.
+// Carries the new slot + place atomically (one MUTATE with both bits set
+// via rpc_inv_item_mutate_slot_place).
+
+void xrr_on_actor_item_place_changed(CInventoryItem* item)
+{
+    if (!item) return;
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+
+    const u16 item_id = item->object().ID();
+    if (!xrr_actor_owned_item(item_id)) return;
+
+    const u8 slot  = static_cast<u8>(std::min(item->CurrSlot(), u16(0xFE)));
+    const u8 place = static_cast<u8>(item->CurrPlace());
+    mgr->rpc_inv_item_mutate_slot_place(static_cast<u32>(item_id), slot, place);
+}
+
 // ── Engine-bridge: weapon reload (magazine fill + ammo box consumption) ─────
 
 void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed,
