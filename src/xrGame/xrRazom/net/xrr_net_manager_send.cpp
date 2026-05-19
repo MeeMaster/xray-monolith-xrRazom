@@ -766,6 +766,24 @@ static CInventoryItem* xrr_actor_owned_item(u16 item_id)
     return itm;
 }
 
+// ── Engine-bridge: weapon reload (magazine fill + ammo box consumption) ─────
+
+void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed,
+                          u16 box_id, u16 box_count)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    if (!xrr_actor_owned_item(weapon_id)) return;
+
+    mgr->rpc_inv_item_mutate_ammo_elapsed(static_cast<u32>(weapon_id), new_ammo_elapsed);
+
+    // Box still in inventory after reload — sync remaining count.
+    // Depleted boxes are dropped via SetDropManual → CActor::OnItemDrop
+    // → Commit 4 drop bridge emits REMOVE for the empty husk.
+    if (box_id != 0 && box_count > 0)
+        mgr->rpc_inv_item_mutate_count(static_cast<u32>(box_id), box_count);
+}
+
 // ── Engine-bridge: weapon addon (scope / silencer / GL) change ──────────────
 
 void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state)

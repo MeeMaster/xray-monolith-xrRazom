@@ -606,6 +606,17 @@ void CWeaponMagazined::ReloadMagazine()
 	}
 
 	VERIFY((u32) iAmmoElapsed == m_magazine.size());
+
+	// xrRazom: notify host of magazine + ammo-box change. If reload recursed
+	// (different ammo type), this fires from each level — the outer call
+	// reflects the final state. box_id=0 when unlimited / no ammo consumed.
+	// cast_inventory_item() disambiguates the diamond — m_pCurrentAmmo's
+	// CWeaponAmmo->CInventoryItemObject path has ambiguous object().
+	xrr_on_weapon_reload(
+		ID(),
+		static_cast<u16>(iAmmoElapsed),
+		m_pCurrentAmmo ? static_cast<u16>(m_pCurrentAmmo->cast_inventory_item()->object().ID()) : u16(0),
+		m_pCurrentAmmo ? static_cast<u16>(m_pCurrentAmmo->m_boxCurr) : u16(0));
 }
 
 void CWeaponMagazined::OnStateSwitch(u32 S, u32 oldState)

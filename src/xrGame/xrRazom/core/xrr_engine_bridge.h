@@ -178,6 +178,15 @@ void xrr_on_item_condition_set(u16 item_id, float new_condition);
 // No-op on host, outside an active session, or for non-actor items.
 void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id);
 
+// Called from CWeaponMagazined::ReloadMagazine after the magazine fill
+// loop + empty-husk check. Emits two INV_ITEM_OP deltas:
+//   - MUTATE(AMMO_ELAPSED) on the weapon — magazine count after reload
+//   - MUTATE(COUNT)        on the ammo box — surviving count, if any
+// Empty-box drop is handled by the Commit 4 OnItemDrop bridge.
+// box_id == 0 means no ammo box was consumed (unlimited / no reload).
+void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed,
+                          u16 box_id, u16 box_count);
+
 class CGameObject;
 
 // Called from CGameObject::net_Spawn after the engine brings the object online.
