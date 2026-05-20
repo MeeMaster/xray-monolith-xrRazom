@@ -37,6 +37,7 @@ void xrr_send_join_explosives_auth(HSteamNetConnection conn, u64 netid);
 // Peer-side handlers (called from dispatch).
 void xrr_handle_world_item_spawn(XrrReader& rd);
 void xrr_handle_world_item_remove(XrrReader& rd);
+void xrr_handle_world_item_link_local(XrrReader& rd);
 void xrr_handle_join_world_items(XrrReader& rd);
 void xrr_handle_join_explosives_auth(XrrReader& rd);
 

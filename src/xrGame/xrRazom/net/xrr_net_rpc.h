@@ -195,6 +195,14 @@ enum class XrrMsgType : u8
     // peer's own all.spawn.  Built fresh at every join / level transition, so
     // it survives save/load on either side.
     JOIN_EXPLOSIVES_AUTH = 0x6C,
+
+    // --- Peer-drop ID handshake ---
+    // Host echoes back the host-assigned alife ID for an item the dropper just
+    // sent via PLAYER_ITEM_DROP, so the dropper can record host_id ↔ peer_local_id
+    // in its world-items tracking maps.  Without this, host-side WORLD_ITEM_REMOVE
+    // for the dropper's item can't resolve to the dropper's local entity.
+    // Payload: u32 host_id, u32 peer_local_id.
+    WORLD_ITEM_LINK_LOCAL = 0x6D,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

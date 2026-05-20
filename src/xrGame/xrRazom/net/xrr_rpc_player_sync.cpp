@@ -297,9 +297,10 @@ static void handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
 {
     XrrStrView section_sv = rd.r_str();
     float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
-    u32   lvid      = rd.r_u32();
-    u16   gvid      = rd.r_u16();
-    float condition  = rd.r_f32();
+    u32   lvid          = rd.r_u32();
+    u16   gvid          = rd.r_u16();
+    float condition     = rd.r_f32();
+    u32   peer_local_id = rd.r_u32();
 
     char sec_buf[128];
     size_t sec_len = std::min(static_cast<size_t>(section_sv.len), size_t(127));
@@ -319,6 +320,15 @@ static void handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
                 inv->m_fCondition = condition;
 
             xrr_suppress_world_item(se->ID, static_cast<u32>(sender));
+
+            // Echo the host-assigned ID back to the dropper so it can map
+            // host_id → peer_local_id in its world-items tracking and resolve
+            // a later WORLD_ITEM_REMOVE for this same item (e.g. host picks
+            // up the peer-dropped item).
+            XrrWriter link;
+            link.w_u32(static_cast<u32>(se->ID));
+            link.w_u32(peer_local_id);
+            XrrRpcDispatcher::send_reliable(sender, XrrMsgType::WORLD_ITEM_LINK_LOCAL, link.buf);
         }
     }
 }

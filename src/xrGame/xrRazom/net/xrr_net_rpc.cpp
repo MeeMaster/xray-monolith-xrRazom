@@ -102,6 +102,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::CONTAINER_DELTA:       return "CONT_DELTA";
     case XrrMsgType::WORLD_ITEM_SPAWN:      return "W_ITEM_SPW";
     case XrrMsgType::WORLD_ITEM_REMOVE:     return "W_ITEM_REM";
+    case XrrMsgType::WORLD_ITEM_LINK_LOCAL: return "W_ITEM_LNK";
     case XrrMsgType::JOIN_WORLD_ITEMS:      return "JOIN_W_ITM";
     case XrrMsgType::JOIN_EXPLOSIVES_AUTH:  return "JOIN_EXPL_A";
     case XrrMsgType::NPC_LOCK:              return "NPC_LOCK";

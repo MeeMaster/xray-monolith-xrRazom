@@ -110,7 +110,8 @@ public:
                           HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
     void rpc_info_portion_disabled(pcstr name,
                                    HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
-    void rpc_player_item_drop(pcstr section, float x, float y, float z, u32 lvid, u16 gvid, float condition);
+    void rpc_player_item_drop(pcstr section, float x, float y, float z, u32 lvid, u16 gvid,
+                              float condition, u32 peer_local_id);
     void rpc_player_item_pickup(pcstr section, float x, float y, float z,
                                 u32 host_item_id = 0);
     void request_entity_despawn(u16 se_id);

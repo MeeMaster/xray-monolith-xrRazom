@@ -492,7 +492,8 @@ void xrr_on_actor_info_portion_disabled(const char* info_id)
 }
 
 void XrrNetManager::rpc_player_item_drop(pcstr section, float x, float y, float z,
-                                          u32 lvid, u16 gvid, float condition)
+                                          u32 lvid, u16 gvid, float condition,
+                                          u32 peer_local_id)
 {
     XrrWriter w;
     w.w_str(section);
@@ -500,6 +501,7 @@ void XrrNetManager::rpc_player_item_drop(pcstr section, float x, float y, float 
     w.w_u32(lvid);
     w.w_u16(gvid);
     w.w_f32(condition);
+    w.w_u32(peer_local_id);
     if (m_is_host)
         send_rpc_all(XrrMsgType::PLAYER_ITEM_DROP, w.buf);
     else
@@ -694,7 +696,10 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     float condition = item->GetCondition();
 
     // World-item channel: host materializes the alife item so other peers see it.
-    mgr->rpc_player_item_drop(section, pos.x, pos.y, pos.z, lvid, gvid, condition);
+    // Passing peer_item_id lets host echo WORLD_ITEM_LINK_LOCAL so this peer can
+    // record host_id ↔ peer_local_id and resolve later WORLD_ITEM_REMOVE for it.
+    mgr->rpc_player_item_drop(section, pos.x, pos.y, pos.z, lvid, gvid, condition,
+                              peer_item_id);
 
     // Delta-inventory channel: host updates PeerDb entry for this peer.
     mgr->rpc_inv_item_remove(peer_item_id);

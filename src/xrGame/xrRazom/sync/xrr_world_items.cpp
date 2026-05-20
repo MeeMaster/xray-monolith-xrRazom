@@ -650,6 +650,21 @@ void xrr_handle_world_item_remove(XrrReader& rd)
     release_ground_item(local_id);
 }
 
+// Host echoes this back to the dropper right after spawning a peer-originated
+// drop, so the dropper records host_id ↔ peer_local_id and a later
+// WORLD_ITEM_REMOVE (e.g. host picks up the dropped item) resolves to the
+// dropper's existing local entity instead of leaving it on the ground.
+void xrr_handle_world_item_link_local(XrrReader& rd)
+{
+    const u32 host_item_id  = rd.r_u32();
+    const u32 peer_local_id = rd.r_u32();
+    if (!rd.good()) return;
+
+    const u16 local_id = static_cast<u16>(peer_local_id);
+    s_host_to_local[host_item_id] = local_id;
+    s_local_to_host[local_id]     = host_item_id;
+}
+
 void xrr_handle_join_world_items(XrrReader& rd)
 {
     u16 count = rd.r_u16();
