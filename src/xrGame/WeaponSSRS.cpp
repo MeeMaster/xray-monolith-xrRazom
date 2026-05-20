@@ -31,6 +31,8 @@
 #include "WeaponSSRS.h"
 
 #include "ai/stalker/ai_stalker.h"
+#include "CustomMonster.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 #ifdef DEBUG
 #	include "phdebug.h"
@@ -120,6 +122,20 @@ void CWeaponSSRS::UnloadRocket()
 	}
 }
 #endif
+
+// xrRazom: mirrors don't run the reload state machine, so re-attach a rocket
+// here whenever the magazine is empty. Spawn at most ONE — see the matching
+// RG6 override for the rationale (peer mini-server ID-pool exhaustion when
+// multiple SpawnRockets fire in one frame).
+void CWeaponSSRS::RefillMagazineForMirror()
+{
+	inheritedWM::RefillMagazineForMirror();
+	if (iAmmoElapsed && !getCurrentRocket())
+	{
+		shared_str fake_grenade_name = pSettings->r_string(m_ammoTypes[m_ammoType].c_str(), "fake_grenade_name");
+		inheritedRL::SpawnRocket(*fake_grenade_name, this);
+	}
+}
 
 void CWeaponSSRS::ReloadMagazine()
 {
@@ -288,7 +304,8 @@ void CWeaponSSRS::state_Fire(float dt)
 			LPCSTR ammo_name = m_ammoTypes[m_ammoType].c_str();
 			float launch_speed = READ_IF_EXISTS(pSettings, r_float, ammo_name, "ammo_grenade_vel", CRocketLauncher::m_fLaunchSpeed);
 #endif
-			if (E)
+			const bool firer_is_mirror = (E && xrr_is_mirror_npc(E->ID()));
+			if (E && !firer_is_mirror)
 			{
 				CInventoryOwner* io = smart_cast<CInventoryOwner*>(H_Parent());
 				if (NULL == io->inventory().ActiveItem())
@@ -299,6 +316,25 @@ void CWeaponSSRS::state_Fire(float dt)
 					Log("H_Parent", H_Parent()->cNameSect().c_str());
 				}
 				E->g_fireParams(this, p1, d);
+			}
+			else if (firer_is_mirror)
+			{
+				// Same as the underbarrel fix in WeaponMagazinedWGrenade::LaunchGrenade:
+				// g_fireParams returns 0 on mirrors (script-anim branch), and eye_matrix
+				// is stale because mirrors skip Exec_Visibility. Reproduce eye_pp_s0's
+				// HPB formula from NET_Last.o_torso — same source live NPCs use.
+				if (CCustomMonster* m = smart_cast<CCustomMonster*>(E))
+				{
+					Fmatrix aim;
+					aim.setHPB(-m->NET_Last.o_torso.yaw, -m->NET_Last.o_torso.pitch, 0);
+					d = aim.k;
+					if (fis_zero(d.square_magnitude()))
+						d = E->XFORM().k;
+				}
+				else
+				{
+					d = E->XFORM().k;
+				}
 			}
 
 			Fmatrix launch_matrix;

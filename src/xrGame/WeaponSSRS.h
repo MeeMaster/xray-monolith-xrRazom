@@ -24,6 +24,7 @@ public:
 protected:
 	virtual void FireStart();
 	virtual void ReloadMagazine();
+	virtual void RefillMagazineForMirror();
 	virtual void state_Fire(float dt);
 	float fAiOneShotTime;
 
