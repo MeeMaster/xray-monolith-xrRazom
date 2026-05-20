@@ -13,6 +13,7 @@
 #include "GameObject.h"
 #include "inventory_item.h"
 #include "Artefact.h"
+#include "ExplosiveItem.h"
 #include "../../xrServerEntities/PHSynchronize.h"
 #include "../../xrphysics/PhysicsShell.h"
 #include "alife_simulator.h"
@@ -64,7 +65,15 @@ static bool is_physics_prop(CObject* obj)
     CGameObject* go = smart_cast<CGameObject*>(obj);
     if (!go) return false;
     if (smart_cast<CEntity*>(obj)) return false;
-    if (smart_cast<CInventoryItem*>(obj)) return false;
+    // CInventoryItem covers actual pickupables (food, weapons, ammo) AND
+    // CExplosiveItem (barrels / fuelcans).  Exclude the former — they ride
+    // the world-item channel — but treat explosives as physics props so
+    // kicks, hits, and explosion-area shoves replicate to peers.  Artefact
+    // is also a CInventoryItem subclass and has its own sync channel; it's
+    // implicitly carved out because artefacts always smart_cast to
+    // CInventoryItem but never to CExplosiveItem.
+    if (smart_cast<CInventoryItem*>(obj) && !smart_cast<CExplosiveItem*>(obj))
+        return false;
     CPhysicsShellHolder* psh = go->cast_physics_shell_holder();
     if (!psh || !psh->PPhysicsShell()) return false;
     if (psh->PHGetSyncItemsNumber() == 0) return false;
@@ -208,7 +217,12 @@ void XrrPhysBroadcast::mark_interesting(u16 object_id)
     m_tracked[object_id] = e;
 
     CObject* obj = g_pGameLevel ? Level().Objects.net_Find(object_id) : nullptr;
-    if (obj && smart_cast<CInventoryItem*>(obj) && !smart_cast<CArtefact*>(obj))
+    // Freeze settled props for performance, but never freeze explosives —
+    // they must stay interactive so a kick / shot after settling still
+    // works.  Artefacts excluded as before (separate sync channel).
+    if (obj && smart_cast<CInventoryItem*>(obj)
+        && !smart_cast<CArtefact*>(obj)
+        && !smart_cast<CExplosiveItem*>(obj))
         add_freeze_candidate(object_id);
 
     Msg("[xrRazom] PHYS mark_interesting id=%u section=%s tracked=%u",
