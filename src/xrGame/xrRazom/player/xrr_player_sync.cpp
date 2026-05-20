@@ -140,6 +140,10 @@ u8 derive_player_flags(CActor* actor)
     // have a real mental state — Free vs Danger here only switches between relaxed
     // and weapon-ready torso animations on the mirror. Panic is unused.
     PIItem active = actor->inventory().ActiveItem();
+    // PDA in hand: torso overlay drives the pose; keep proxy in Free so the
+    // body is relaxed while the player browses the PDA.
+    if (actor->inventory().GetActiveSlot() == PDA_SLOT)
+        active = nullptr;
     if (CWeapon* w = smart_cast<CWeapon*>(active))
     {
         // CWeaponKnife::FireStart() never calls CShootingObject::FireStart() so
