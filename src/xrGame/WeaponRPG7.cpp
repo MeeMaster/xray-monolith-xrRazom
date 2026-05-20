@@ -6,6 +6,8 @@
 #include "level.h"
 #include "player_hud.h"
 #include "hudmanager.h"
+#include "CustomMonster.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 CWeaponRPG7::CWeaponRPG7()
 {
@@ -89,6 +91,17 @@ void CWeaponRPG7::ReloadMagazine()
 		CRocketLauncher::SpawnRocket(m_sRocketSection.c_str(), this);
 }
 
+// xrRazom: mirrors don't run the reload state machine, so re-attach the
+// rocket here whenever the magazine is replenished. Mirrors ReloadMagazine's
+// tail rocket-respawn but called from the xrRazom refill path.
+void CWeaponRPG7::RefillMagazineForMirror()
+{
+	inherited::RefillMagazineForMirror();
+	if (iAmmoElapsed && !getRocketCount())
+		CRocketLauncher::SpawnRocket(m_sRocketSection.c_str(), this);
+	UpdateMissileVisibility();
+}
+
 void CWeaponRPG7::SwitchState(u32 S)
 {
 	inherited::SwitchState(S);
@@ -117,7 +130,8 @@ void CWeaponRPG7::switch2_Fire()
 		p = p1;
 		d = d1;
 		CEntity* E = smart_cast<CEntity*>(H_Parent());
-		if (E)
+		const bool firer_is_mirror = (E && xrr_is_mirror_npc(E->ID()));
+		if (E && !firer_is_mirror)
 		{
 			E->g_fireParams(this, p2, d2);
 			p = p2;
@@ -132,6 +146,25 @@ void CWeaponRPG7::switch2_Fire()
 				p = p1;
 				d.sub(p0, p1);
 				d.normalize_safe();
+			}
+		}
+		else if (firer_is_mirror)
+		{
+			// Same as the underbarrel fix in WeaponMagazinedWGrenade::LaunchGrenade:
+			// g_fireParams returns 0 on mirrors (script-anim branch), and eye_matrix
+			// is stale because mirrors skip Exec_Visibility. Reproduce eye_pp_s0's
+			// HPB formula from NET_Last.o_torso — same source live NPCs use.
+			if (CCustomMonster* m = smart_cast<CCustomMonster*>(E))
+			{
+				Fmatrix aim;
+				aim.setHPB(-m->NET_Last.o_torso.yaw, -m->NET_Last.o_torso.pitch, 0);
+				d = aim.k;
+				if (fis_zero(d.square_magnitude()))
+					d = E->XFORM().k;
+			}
+			else
+			{
+				d = E->XFORM().k;
 			}
 		}
 
