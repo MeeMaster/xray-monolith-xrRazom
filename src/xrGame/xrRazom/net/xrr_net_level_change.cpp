@@ -72,7 +72,14 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
         pcstr faction = (pd && !pd->faction.empty()) ? pd->faction.c_str() : "";
 
         if (pd)
+        {
             pd->last_level = level_name;
+            // Keep last_pos in sync with last_level: the autosave fired by
+            // change_level() runs before peer can send PLAYER_STATE from the
+            // new level, so without this the sidecar pairs the new level
+            // with stale old-level coords -> peer reloads under the map.
+            pd->last_pos   = target_pos;
+        }
 
         const float angle = peer_idx * 2.09f;  // ~120° apart
         const float ox    = std::cos(angle) * 1.5f;
