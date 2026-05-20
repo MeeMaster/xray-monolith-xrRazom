@@ -14,16 +14,106 @@
 	<string id="ui_xrr_invalid_address">
 		<text>Invalid server address</text>
 	</string>
+	<string id="st_xrr_sleep_peers_far">
+		<text>All players must be within 4 meters to sleep.</text>
+	</string>
+	<string id="st_send_to">
+		<text>Send to</text>
+	</string>
+
+	<!-- MCM: category + banner -->
+	<string id="ui_mcm_menu_xrrazom">
+		<text>xrRazom Co-op</text>
+	</string>
+	<string id="ui_mcm_xrrazom_banner">
+		<text>xrRazom — STALKER Anomaly Co-op</text>
+	</string>
+
+	<!-- MCM: player identity -->
+	<string id="ui_mcm_xrrazom_player_name">
+		<text>Player name</text>
+	</string>
+	<string id="ui_mcm_xrrazom_player_name_desc">
+		<text>Nickname shown to other peers. Leave empty to use your Steam name.</text>
+	</string>
+
+	<!-- MCM: player visibility -->
+	<string id="ui_mcm_xrrazom_show_marks">
+		<text>Show peer markers on PDA map</text>
+	</string>
+	<string id="ui_mcm_xrrazom_show_marks_desc">
+		<text>Draw a map spot for every connected peer on your PDA.</text>
+	</string>
+	<string id="ui_mcm_xrrazom_show_name">
+		<text>Show peer nameplates</text>
+	</string>
+	<string id="ui_mcm_xrrazom_show_name_desc">
+		<text>Display each peer's nickname floating above their avatar in the world.</text>
+	</string>
+
+	<!-- MCM: death rules -->
+	<string id="ui_mcm_xrrazom_clear_inv">
+		<text>Clear inventory on death</text>
+	</string>
+	<string id="ui_mcm_xrrazom_clear_inv_desc">
+		<text>Wipe a peer's inventory when they die. Mutually exclusive with "Drop inventory on death".</text>
+	</string>
+	<string id="ui_mcm_xrrazom_drop_inv">
+		<text>Drop inventory on death</text>
+	</string>
+	<string id="ui_mcm_xrrazom_drop_inv_desc">
+		<text>Spawn a lootable corpse with the dead peer's inventory. Mutually exclusive with "Clear inventory on death".</text>
+	</string>
+	<string id="ui_mcm_xrrazom_resurrect_allow">
+		<text>Allow resurrection</text>
+	</string>
+	<string id="ui_mcm_xrrazom_resurrect_allow_desc">
+		<text>Let dead peers respawn after the resurrect timeout. Disable for one-life sessions.</text>
+	</string>
+	<string id="ui_mcm_xrrazom_resurrect_timeout">
+		<text>Resurrect timeout (seconds)</text>
+	</string>
+	<string id="ui_mcm_xrrazom_resurrect_timeout_desc">
+		<text>Delay between a peer's death and the moment they can respawn.</text>
+	</string>
+
+	<!-- MCM: session rules -->
+	<string id="ui_mcm_xrrazom_friendly_fire">
+		<text>Friendly fire</text>
+	</string>
+	<string id="ui_mcm_xrrazom_friendly_fire_desc">
+		<text>Allow peers to damage each other. When disabled, peer-on-peer hits are suppressed.</text>
+	</string>
 	<string id="ui_mcm_xrrazom_allow_peer_save_load">
 		<text>Allow peer save/load</text>
 	</string>
 	<string id="ui_mcm_xrrazom_allow_peer_save_load_desc">
 		<text>Allow connected peers to request quicksave and load-last-save on the host.</text>
 	</string>
-	<string id="st_xrr_sleep_peers_far">
-		<text>All players must be within 4 meters to sleep.</text>
+	<string id="ui_mcm_xrrazom_max_players">
+		<text>Max players</text>
 	</string>
-	<string id="st_send_to">
-		<text>Send to</text>
+	<string id="ui_mcm_xrrazom_max_players_desc">
+		<text>Maximum number of players in your hosted session, including yourself.</text>
+	</string>
+
+	<!-- MCM: hosting -->
+	<string id="ui_mcm_xrrazom_host_session">
+		<text>Host session on game start</text>
+	</string>
+	<string id="ui_mcm_xrrazom_host_session_desc">
+		<text>Automatically open a co-op session when you load into the game. Required for peers to be able to connect to you.</text>
+	</string>
+	<string id="ui_mcm_xrrazom_host_steam">
+		<text>Use Steam networking</text>
+	</string>
+	<string id="ui_mcm_xrrazom_host_steam_desc">
+		<text>Route the session through Steam (P2P, SDR, Friends). Disable for direct LAN/IP hosting via the port below.</text>
+	</string>
+	<string id="ui_mcm_xrrazom_host_lan_port">
+		<text>LAN port</text>
+	</string>
+	<string id="ui_mcm_xrrazom_host_lan_port_desc">
+		<text>UDP port for direct LAN/IP connections. Only used when Steam networking is disabled.</text>
 	</string>
 </string_table>

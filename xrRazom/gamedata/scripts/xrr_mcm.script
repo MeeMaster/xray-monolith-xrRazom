@@ -9,7 +9,7 @@
 function on_mcm_load()
     return {
         id = "xrrazom", sh = true, gr = {
-            { id = "banner",            type = "slide",  text = "ui_radmp_title", size = { 512, 50 }, spacing = 20 },
+            { id = "banner",            type = "slide",  text = "ui_mcm_xrrazom_banner", size = { 512, 50 }, spacing = 20 },
 
             -- Player identity
             { id = "player_name",       type = "input",  val = 3, def = "" },
