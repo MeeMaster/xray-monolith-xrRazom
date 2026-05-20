@@ -378,6 +378,7 @@
     <ClCompile Include="sync\xrr_sound_send.cpp" />
     <ClCompile Include="sync\xrr_npc_lock.cpp" />
     <ClCompile Include="sync\xrr_trade_sync.cpp" />
+    <ClCompile Include="sync\xrr_send_to_peer.cpp" />
     <ClInclude Include="sync\xrr_join_sync.h" />
     <ClInclude Include="sync\xrr_online_bulk.h" />
     <ClInclude Include="sync\xrr_container_sync.h" />
@@ -394,6 +395,7 @@
     <ClInclude Include="sync\xrr_pstor_types.h" />
     <ClInclude Include="sync\xrr_npc_lock.h" />
     <ClInclude Include="sync\xrr_trade_sync.h" />
+    <ClInclude Include="sync\xrr_send_to_peer.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)xrNetServer\xrNetServer.vcxproj">

@@ -203,6 +203,15 @@ enum class XrrMsgType : u8
     // for the dropper's item can't resolve to the dropper's local entity.
     // Payload: u32 host_id, u32 peer_local_id.
     WORLD_ITEM_LINK_LOCAL = 0x6D,
+
+    // --- Peer-to-peer item gift (RMB "Send To" submenu) ---
+    // Source side destroys the item locally then sends this message.  Host
+    // either consumes locally (target == 0 || target == own snetid) or
+    // forwards unchanged to the target peer's connection.  If the target
+    // peer disconnected mid-flight the send_rpc_to call no-ops and the item
+    // is lost (matches drop-to-world semantics).
+    // Payload: u64 sender_netid (0 = host), u64 target_netid, XrrItemSnapshot.
+    PEER_GIVE_ITEM       = 0x6E,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

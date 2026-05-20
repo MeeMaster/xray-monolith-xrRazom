@@ -1,0 +1,79 @@
+#include "stdafx.h"
+#include "pch_script.h"
+#include "xrr_send_to_peer.h"
+#include "xrr_container_sync.h"
+#include "Level.h"
+#include "GameObject.h"
+#include "Actor.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "ai_object_location.h"
+
+extern CSE_Abstract* CALifeSimulator__spawn_item2(
+    CALifeSimulator* self, LPCSTR section, const Fvector& position,
+    u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id,
+    ALife::_OBJECT_ID id_parent);
+
+// ── In-flight transfer suppression ──────────────────────────────────────────
+// Mirrors xrr_is_trade_transfer in xrr_trade_sync.cpp.  The actor's
+// OnItemDrop bridge fires during local destruction of the gifted item; the
+// world-spawn channel (PLAYER_ITEM_DROP) must be skipped because the item
+// isn't dropping to the ground.  INV_ITEM_OP REMOVE still fires from the
+// alife-release bridge so host's PeerDb stays consistent.
+
+static xr_map<u16, u32> s_suppressed_items;  // item_id → timestamp
+static constexpr u32 SEND_TO_SUPPRESS_TTL_MS = 2000;
+
+bool xrr_is_send_to_peer_transfer(u16 item_id)
+{
+    auto it = s_suppressed_items.find(item_id);
+    if (it == s_suppressed_items.end()) return false;
+    if (Device.dwTimeGlobal - it->second < SEND_TO_SUPPRESS_TTL_MS)
+        return true;
+    s_suppressed_items.erase(it);
+    return false;
+}
+
+void xrr_mark_send_to_peer_transfer(u16 item_id)
+{
+    s_suppressed_items[item_id] = Device.dwTimeGlobal;
+}
+
+// ── Spawn helper ────────────────────────────────────────────────────────────
+
+bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
+{
+    if (snap.section.empty()) return false;
+    if (!g_pGameLevel) return false;
+
+    CObject* actor_obj = Level().CurrentEntity();
+    if (!actor_obj) return false;
+    if (!smart_cast<CActor*>(actor_obj)) return false;  // not in-game actor (spectator etc.)
+
+    CGameObject* go = smart_cast<CGameObject*>(actor_obj);
+    if (!go) return false;
+
+    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+    if (!alife) return false;
+
+    const Fvector& pos  = actor_obj->Position();
+    const u32      lvid = go->ai_location().level_vertex_id();
+    const u16      gvid = go->ai_location().game_vertex_id();
+    const u16      parent_id = static_cast<u16>(actor_obj->ID());
+
+    CSE_Abstract* se = CALifeSimulator__spawn_item2(
+        alife, snap.section.c_str(), pos, lvid, gvid, parent_id);
+
+    if (!se)
+    {
+        Msg("![xrRazom][send-to] spawn FAILED sec=%s parent=%u",
+            snap.section.c_str(), parent_id);
+        return false;
+    }
+
+    // Defer apply: server entity exists now, but the CInventoryItem online
+    // object materialises a few ticks later.  xrr_tick_pending_item_props
+    // polls and calls snap.apply_to when net_Find resolves.
+    xrr_defer_item_props(se->ID, snap);
+    return true;
+}

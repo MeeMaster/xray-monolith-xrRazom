@@ -1,0 +1,32 @@
+#pragma once
+#include "xrr_item_snapshot.h"
+
+// Peer-to-peer "Send To" inventory gift — RMB context-menu feature.
+//
+// Wire path (PEER_GIVE_ITEM = 0x6E):
+//   1. Source side captures XrrItemSnapshot, marks the item id as in-flight
+//      via xrr_mark_send_to_peer_transfer, then destroys it locally.
+//   2. The OnItemDrop bridge fires during destruction; the suppression check
+//      below skips the PLAYER_ITEM_DROP world-spawn channel.  INV_ITEM_OP
+//      REMOVE still fires from the alife-release bridge so host's PeerDb
+//      drops the entry naturally.
+//   3. Source sends PEER_GIVE_ITEM to host (or directly to target if source
+//      is host).  Host either consumes locally (target == 0 || target ==
+//      own snetid) or relays unchanged to the target peer's connection.
+//   4. Recipient spawns the item into Actor()->inventory() via the shared
+//      helper, then applies the snapshot.
+
+// True for ~2 s after xrr_mark_send_to_peer_transfer marked item_id.
+// Read by xrr_on_actor_item_drop to skip the world-spawn channel.
+bool xrr_is_send_to_peer_transfer(u16 item_id);
+
+// Stamps item_id so the next OnItemDrop bridge call treats it as "in-flight
+// to peer" instead of "drop to ground".  Caller invokes immediately before
+// the alife-release / GE_DESTROY that empties the actor's inventory slot.
+void xrr_mark_send_to_peer_transfer(u16 item_id);
+
+// Spawns a fresh item into Actor()->inventory() and applies `snap`.
+// Used by the dispatcher when target is the local actor (host or peer).
+// Returns false on failure (no actor, no alife, snap.section empty, spawn
+// rejected).
+bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap);

@@ -134,6 +134,17 @@ public:
     void rpc_inv_item_mutate_upgrades      (u32 peer_item_id,
                                             const xr_vector<xr_string>& upgrades);
 
+    // ── Peer-to-peer item gift (PEER_GIVE_ITEM = 0x6E) ───────────────────────
+    // Called from the Lua "Send To <Nickname>" RMB menu entry (see
+    // xrr_patch_inventory.script) via XrrPlayers():SendGiveItem.  Captures
+    // the XrrItemSnapshot, destroys the item locally (the alife-release
+    // bridge emits INV_ITEM_OP REMOVE so host's PeerDb stays consistent),
+    // then sends the gift.  Host caller routes directly to target_netid;
+    // peer caller routes via the host, which either consumes (target is
+    // 0 or matches own snetid) or relays unchanged to the target peer.
+    // Bails if item_id isn't in the local actor's inventory.
+    void send_peer_give_item(u64 target_netid, u16 item_id);
+
     // Reflexive-broadcast guard. The info-portion receive handler sets this
     // around its local db.actor:give/disable_info_portion call so the engine
     // hook fired during the apply doesn't re-send back to the wire. Main-tick

@@ -7,6 +7,8 @@
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_telekinesis_sync.h"
 #include "../sync/xrr_relation_sync.h"
+#include "../sync/xrr_send_to_peer.h"
+#include "../sync/xrr_item_snapshot.h"
 #include "xrr_net_manager.h"
 #include "UIGameCustom.h"
 #include "string_table.h"
@@ -103,6 +105,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::WORLD_ITEM_SPAWN:      return "W_ITEM_SPW";
     case XrrMsgType::WORLD_ITEM_REMOVE:     return "W_ITEM_REM";
     case XrrMsgType::WORLD_ITEM_LINK_LOCAL: return "W_ITEM_LNK";
+    case XrrMsgType::PEER_GIVE_ITEM:        return "PEER_GIVE";
     case XrrMsgType::JOIN_WORLD_ITEMS:      return "JOIN_W_ITM";
     case XrrMsgType::JOIN_EXPLOSIVES_AUTH:  return "JOIN_EXPL_A";
     case XrrMsgType::NPC_LOCK:              return "NPC_LOCK";
@@ -413,6 +416,56 @@ static void handle_host_game_saved(XrrReader& rd)
     Msg("[xrRazom] HOST_GAME_SAVED: %s", s_name.c_str());
 }
 
+// ── PEER_GIVE_ITEM handler ────────────────────────────────────────────────────
+// Source side already destroyed the item.  Host consumes locally when target
+// is 0 (host-as-sender sentinel) or matches its own snetid (peer-as-sender:
+// the peer takes the target netid straight from its dummy registry, where the
+// host appears with snetid != 0); otherwise the host forwards unchanged to
+// the target peer's connection.  Peer side always consumes — by the time the
+// message arrives the host has already validated and routed.
+
+static void handle_peer_give_item(XrrReader& rd)
+{
+    const u64 sender_netid = rd.r_u64();
+    const u64 target_netid = rd.r_u64();
+    XrrItemSnapshot snap;
+    if (!snap.read(rd)) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    if (mgr->is_host())
+    {
+        // Host is the recipient when target == 0 (sender-side host-as-host
+        // sentinel) OR when target equals the host's own snetid (peer-side
+        // takes the host's netid from its dummy registry — see PEER_GIVE_ITEM
+        // log line "register dummy peer=<host_snetid> host=0 …").
+        if (target_netid == 0 || target_netid == mgr->get_my_snetid())
+        {
+            if (xrr_spawn_gift_into_actor(snap))
+                Msg("[xrRazom][send-to] received target=host from=%llu sec=%s",
+                    sender_netid, snap.section.c_str());
+            return;
+        }
+
+        // Forward to the target peer.  Rebuild the payload (the reader has
+        // consumed `rd`; just re-serialise the three fields).
+        XrrWriter w;
+        w.w_u64(sender_netid);
+        w.w_u64(target_netid);
+        snap.write(w);
+        mgr->send_rpc_to(target_netid, XrrMsgType::PEER_GIVE_ITEM, w.buf);
+        Msg("[xrRazom][send-to] host relay from=%llu target=%llu sec=%s",
+            sender_netid, target_netid, snap.section.c_str());
+        return;
+    }
+
+    // Peer side — host already validated and routed.  Spawn locally.
+    if (xrr_spawn_gift_into_actor(snap))
+        Msg("[xrRazom][send-to] received from=%llu sec=%s",
+            sender_netid, snap.section.c_str());
+}
+
 // ── Inbound typed dispatch (main-thread only) ─────────────────────────────────
 
 static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender, const xr_vector<u8>& raw)
@@ -442,6 +495,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::RELATION_SYNC:               xrr_handle_relation_sync(rd); break;
     case XrrMsgType::SLEEP_REQUEST:               handle_peer_sleep_request(L, rd); break;
     case XrrMsgType::SLEEP_BEGIN:                 handle_sleep_begin(L, rd); break;
+    case XrrMsgType::PEER_GIVE_ITEM:              handle_peer_give_item(rd); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

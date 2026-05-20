@@ -1,0 +1,131 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Module: Inventory Patch — adds a "Send to <Nickname>" entry per nearby peer
+          to the Tronex UIInventory RMB context menu.
+
+  Background: Anomaly ships with a full Lua replacement for the vanilla
+  inventory UI (scripts/ui_inventory.script, "Inventory simulation"). It builds
+  the context menu from `self.properties`, completely bypassing the C++
+  CUIActorMenu::ActivatePropertiesBox path. To extend it we monkey-patch
+  `UIInventory:InitProperties` and inject our own properties on first call.
+
+  Each "send_to_N" slot is an independent entry. N goes 1..MAX_SEND_TO_SLOTS.
+  On each menu open we cache up to N candidates (in-range peers); each slot
+  resolves to a cached candidate via its index. Slots beyond the candidate
+  count return false from precondition and never appear in the menu.
+
+  Wire side is the C++ PEER_GIVE_ITEM RPC + send_peer_give_item — see
+  src/xrGame/xrRazom/net/xrr_net_manager_send.cpp.  C++ logs every send /
+  receive / relay; no per-RMB chatter here.
+]]
+
+local MAX_SEND_TO_SLOTS = 8
+local SEND_TO_RADIUS_M  = 5.0
+
+-- Slot cache, refreshed once at the start of every InitProperties call.
+-- _slot_cache[N] = { netid = "<u64-as-string>", nick = "<display-name>" } or nil.
+local _slot_cache = {}
+
+local function refresh_slot_cache()
+    _slot_cache = {}
+
+    if not _G.GameManager then return end
+    if not (IIsConnected() or IIsHost()) then return end
+
+    local actor = db.actor
+    if not actor then return end
+    local actor_pos = actor:position()
+    local r_sq = SEND_TO_RADIUS_M * SEND_TO_RADIUS_M
+
+    local peer_count = XrrPlayers():GetPeerCount()
+    local slot = 1
+    for i = 1, peer_count do
+        if slot > MAX_SEND_TO_SLOTS then break end
+
+        local netid = XrrPlayers():GetPeerNetidAt(i)
+        local cid   = XrrPlayers():GetPeerLocalIdAt(i)
+
+        -- netid is a u64-as-string ("" on out-of-range, "0" theoretically possible
+        -- if a peer registers with snetid=0 — neither is a valid send target).
+        -- cid==0 means net_Find won't resolve.
+        if netid and netid ~= "" and netid ~= "0" and cid and cid > 0 then
+            local proxy = level.object_by_id(cid)
+            if proxy then
+                local d_sq = actor_pos:distance_to_sqr(proxy:position())
+                if d_sq <= r_sq then
+                    local nick = proxy:character_name()
+                    if not nick or nick == "" then nick = proxy:name() end
+                    _slot_cache[slot] = { netid = netid, nick = nick or "?" }
+                    slot = slot + 1
+                end
+            end
+        end
+    end
+end
+
+function apply()
+    if not (ui_inventory and ui_inventory.UIInventory) then
+        printe("[xrr_patch_inventory] ui_inventory.UIInventory missing — Tronex inventory mod not active; nothing to patch")
+        return
+    end
+
+    local UIInv = ui_inventory.UIInventory
+
+    -- "Send to" prefix — looked up once at apply().  The game.translate_string
+    -- result is cached as `_send_to_prefix` because Name_SendTo runs once per
+    -- candidate per menu open and the lookup is non-trivial.
+    local _send_to_prefix = game.translate_string("st_send_to") .. " "
+
+    -- ── Methods used by the property entries ──────────────────────────────
+    -- All three are invoked by UIInventory:InitProperties — see the vanilla
+    -- iterator in scripts/ui_inventory.script:711-764.
+    --
+    -- Signatures from the call sites:
+    --   precondition1 : (self, obj_game_object, bag, fn_name, i)
+    --   name_func     : (self, item_id_u16,   bag, fn_name, i)
+    --   action        : (self, item_id_u16,   bag, fn_name, i)
+    --     (action is invoked from UICellProperties:OnListItemDbClicked via
+    --      self.owner[item.func](self.owner, unpack(item.params)) — params
+    --      are built as {id, bag, unpack(props.action)} at line 759.)
+
+    function UIInv:xrr_Cond_SendTo(obj, bag, fn_name, i)
+        return _slot_cache[i] ~= nil
+    end
+
+    function UIInv:xrr_Name_SendTo(id, bag, fn_name, i)
+        local slot = _slot_cache[i]
+        if not slot then return false end
+        return _send_to_prefix .. slot.nick
+    end
+
+    function UIInv:xrr_Action_SendTo(id, bag, fn_name, i)
+        local slot = _slot_cache[i]
+        if not slot then return end
+        if not id or id == 0 or id == 65535 then return end
+        XrrPlayers():SendGiveItem(slot.netid, id)
+    end
+
+    -- ── InitProperties wrapper ────────────────────────────────────────────
+    -- Refresh the per-open cache, install slot properties once per instance,
+    -- then delegate to the vanilla iterator.
+    local _orig_InitProperties = UIInv.InitProperties
+    function UIInv:InitProperties(obj, bag)
+        refresh_slot_cache()
+
+        if not self._xrr_send_to_installed then
+            for i = 1, MAX_SEND_TO_SLOTS do
+                self.properties["xrr_send_to_" .. i] = {
+                    index         = 26 + i,                              -- after vanilla 25 (drop_all)
+                    name_func     = { "xrr_Name_SendTo", i },
+                    mode          = { inventory = true },                -- pre-t2k'd (vanilla __init t2k pass already ran)
+                    cont          = { actor_bag = true, actor_equ = true, actor_belt = true },
+                    precondition1 = { "xrr_Cond_SendTo", i },
+                    action        = { "xrr_Action_SendTo", i },
+                }
+            end
+            self._xrr_send_to_installed = true
+        end
+
+        return _orig_InitProperties(self, obj, bag)
+    end
+end

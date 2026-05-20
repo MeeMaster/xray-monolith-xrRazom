@@ -23,4 +23,7 @@
 	<string id="st_xrr_sleep_peers_far">
 		<text>All players must be within 4 meters to sleep.</text>
 	</string>
+	<string id="st_send_to">
+		<text>Send to</text>
+	</string>
 </string_table>

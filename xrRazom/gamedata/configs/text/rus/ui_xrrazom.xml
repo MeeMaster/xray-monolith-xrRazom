@@ -23,4 +23,7 @@
 	<string id="st_xrr_sleep_peers_far">
 		<text>Усі гравці мають бути в межах 4 метрів, щоб лягти спати.</text>
 	</string>
+	<string id="st_send_to">
+		<text>Передати</text>
+	</string>
 </string_table>

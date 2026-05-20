@@ -91,6 +91,7 @@ src/xrGame/xrRazom/
             xrr_pda_stash.cpp      ← treasure/stash/deployable spots
             xrr_npc_lock.h/cpp     ← NPC lock + pending state + lock/unlock sends
             xrr_trade_sync.h/cpp   ← trader stock/buy/sell sync + sends
+            xrr_send_to_peer.h/cpp ← peer-to-peer item gift suppression + spawn helper
             xrr_pstor_serialize.h/cpp
             xrr_pstor_types.h      ← pstor key/type definitions
             xrr_telekinesis_sync.h/cpp ← burer/poltergeist telekinesis grab/release sync
@@ -128,7 +129,7 @@ Key engine files that call xrRazom: `Level_start.cpp`, `Level_Bullet_Manager.cpp
 ## Message protocol
 
 **`XrrMsgType`** is defined in `src/xrGame/xrRazom/net/xrr_net_rpc.h` (enum class, u8).  
-**Next free slot: `0x69`** (last assigned: `INFO_PORTION_DISABLE = 0x68`).
+**Next free slot: `0x6F`** (last assigned: `PEER_GIVE_ITEM = 0x6E`).
 
 Adding a message requires four symmetric changes:
 1. `xrr_net_rpc.h` — add enum entry with comment
@@ -167,6 +168,7 @@ xrRazom/gamedata/scripts/
   xrr_patch_anomalies.script   ← anomaly zone sync patches
   xrr_patch_activatables.script ← door/campfire/button sync patches
   xrr_patch_pda.script         ← PDA rankings + NPC messages + stat sync
+  xrr_patch_inventory.script   ← "Send to <peer>" RMB entries (Tronex UIInventory monkey-patch)
   ui_main_menu.script          ← main menu override (host/join UI)
 ```
 

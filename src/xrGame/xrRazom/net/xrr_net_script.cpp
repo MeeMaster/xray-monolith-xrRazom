@@ -11,6 +11,7 @@
 #include "ai_space.h"
 #include "level_graph.h"
 #include "game_level_cross_table.h"
+#include <iterator>  // std::advance for unordered_set iteration in send-to enum
 
 void xrr_set_news_sound(LPCSTR sound);
 
@@ -87,6 +88,61 @@ static bool lua_players_has_peer_data(XrrPlayersFacade*, pcstr nickname)
 
 static bool lua_players_any_peer_beyond(XrrPlayersFacade*, float radius)
 { return M()->any_peer_proxy_beyond(radius); }
+
+// ── Peer enumeration for the inventory "Send To" Lua menu ─────────────
+// XrrPlayerDummyRegistry::host_ids() is an unordered_set so iteration order
+// is unstable across rebuilds; for a single Lua "open inventory" the order
+// is consistent enough — the script doesn't rely on stable identity, it just
+// builds {netid, nickname, cid} tuples for each index 1..count.
+
+static u32 lua_players_peer_count(XrrPlayersFacade*)
+{
+    return static_cast<u32>(M()->player_dummy_host_ids().size());
+}
+
+// Out-of-range sentinel.  host_id == 0 is a VALID id on peer side — the host
+// actor's stable AC_ID is 0, and the peer's dummy registry stores it as-is
+// (see [xrRazom][Client] PlayerDummySpawn: owner_netid=… host=0 in the log).
+// Using 0 as a "not found" sentinel here previously caused GetPeerNetidAt to
+// return "" for the host-actor entry on the peer, hiding the only candidate
+// the "Send To" submenu had to offer.
+static constexpr u32 INVALID_HOST_ID = 0xFFFFFFFFu;
+
+static u32 lua_players_peer_host_id_at(XrrPlayersFacade*, u32 idx_1based)
+{
+    const auto& s = M()->player_dummy_host_ids();
+    if (idx_1based == 0 || idx_1based > s.size()) return INVALID_HOST_ID;
+    auto it = s.begin();
+    std::advance(it, idx_1based - 1);
+    return *it;
+}
+
+static const char* lua_players_peer_netid_at(XrrPlayersFacade* f, u32 idx_1based)
+{
+    static char buf[32];
+    const u32 host_id = lua_players_peer_host_id_at(f, idx_1based);
+    if (host_id == INVALID_HOST_ID) { buf[0] = '\0'; return buf; }
+    snprintf(buf, sizeof(buf), "%llu",
+             static_cast<unsigned long long>(M()->player_dummy_peer_netid(host_id)));
+    return buf;
+}
+
+static u32 lua_players_peer_local_id_at(XrrPlayersFacade* f, u32 idx_1based)
+{
+    const u32 host_id = lua_players_peer_host_id_at(f, idx_1based);
+    if (host_id == INVALID_HOST_ID) return 0;
+    const u64 netid = M()->player_dummy_peer_netid(host_id);
+    if (netid == 0) return 0;
+    const u16 cid = M()->player_dummy_client_id(netid);
+    return (cid == u16(-1)) ? 0 : static_cast<u32>(cid);
+}
+
+static void lua_players_send_give_item(XrrPlayersFacade*, pcstr target_netid_str,
+                                       u32 item_id)
+{
+    M()->send_peer_give_item(xrr_str_to_u64(target_netid_str),
+                             static_cast<u16>(item_id));
+}
 
 static pcstr lua_players_get_peer_faction(XrrPlayersFacade*, pcstr nickname)
 {
@@ -365,7 +421,12 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendPeerAnimLoopItem",         &lua_players_send_peer_anim_loop_item)
             .def("SendPeerQuicksaveRequest",     &lua_players_send_quicksave_req)
             .def("SendPeerLoadLastSaveRequest",  &lua_players_send_load_last_save_req)
-            .def("ForceSendInventorySnapshot",   &lua_players_force_send_inventory),
+            .def("ForceSendInventorySnapshot",   &lua_players_force_send_inventory)
+            // "Send To" inventory submenu (Tronex UIInventory monkey-patch)
+            .def("GetPeerCount",                 &lua_players_peer_count)
+            .def("GetPeerNetidAt",               &lua_players_peer_netid_at)
+            .def("GetPeerLocalIdAt",             &lua_players_peer_local_id_at)
+            .def("SendGiveItem",                 &lua_players_send_give_item),
 
         // ── XrrMirrors() — mirror NPC registry ───────────────────────
         class_<XrrMirrorsFacade>("XrrMirrorsType")

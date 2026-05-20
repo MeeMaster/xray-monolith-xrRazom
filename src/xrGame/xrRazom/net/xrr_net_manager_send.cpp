@@ -6,6 +6,7 @@
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_trade_sync.h"
+#include "../sync/xrr_send_to_peer.h"
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "Level.h"
@@ -689,6 +690,17 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
         return;
     }
 
+    // Peer-to-peer gift (RMB "Send To" submenu): send_peer_give_item marked
+    // this item just before destroying it locally.  Skip the world-spawn
+    // channel — the item is materialising in the recipient's inventory, not
+    // dropping to the ground.  INV_ITEM_OP REMOVE still fires from the
+    // alife-release bridge so host's PeerDb drops the entry.
+    if (xrr_is_send_to_peer_transfer(obj_id))
+    {
+        mgr->rpc_inv_item_remove(peer_item_id);
+        return;
+    }
+
     const Fvector& pos = actor->Position();
     CGameObject* go = smart_cast<CGameObject*>(actor);
     u32 lvid = go ? go->ai_location().level_vertex_id() : 0;
@@ -987,5 +999,104 @@ void XrrNetManager::broadcast_game_saved(pcstr save_name)
     XrrWriter w;
     w.w_str(save_name);
     send_rpc_all(XrrMsgType::HOST_GAME_SAVED, w.buf);
+}
+
+// ── Peer-to-peer item gift (PEER_GIVE_ITEM = 0x6E) ──────────────────────────
+// Inventory RMB "Send To" submenu calls this on the source side.  Mirrors
+// container_release_item's destruction path (xrr_container_sync.cpp:362-385).
+
+void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
+{
+    if (!is_session_active())                return;
+    if (!g_pGameLevel)                       return;
+
+    CObject* obj = Level().Objects.net_Find(item_id);
+    if (!obj)
+    {
+        Msg("![xrRazom][send-to] item %u not found locally", item_id);
+        return;
+    }
+    CInventoryItem* item = smart_cast<CInventoryItem*>(obj);
+    if (!item)
+    {
+        Msg("![xrRazom][send-to] obj %u is not a CInventoryItem", item_id);
+        return;
+    }
+
+    // Verify the item is in our actor's inventory (not a corpse, container,
+    // or NPC we're trading with) — guards against UI race conditions.
+    CObject* actor_obj = Level().CurrentEntity();
+    if (!actor_obj) return;
+    if (obj->H_Parent() != actor_obj)
+    {
+        Msg("![xrRazom][send-to] item %u parent is not the local actor", item_id);
+        return;
+    }
+
+    const XrrItemSnapshot snap = XrrItemSnapshot::from_item(item);
+    if (snap.section.empty()) return;
+
+    // Build wire payload BEFORE destroying the item (the snapshot already
+    // captured everything, but we keep the order obvious).
+    const u64 sender_netid = m_is_host ? u64(0) : get_my_snetid();
+
+    XrrWriter w;
+    w.w_u64(sender_netid);
+    w.w_u64(target_netid);
+    snap.write(w);
+
+    // Mark in-flight, then destroy locally.  The alife-release bridge
+    // (xrr_engine_bridge.h:169-179) fires INV_ITEM_OP REMOVE so host's
+    // PeerDb drops the entry.  The OnItemDrop bridge — if it fires during
+    // GE_DESTROY processing — checks xrr_is_send_to_peer_transfer and
+    // skips PLAYER_ITEM_DROP so no ground ghost spawns under the sender.
+    xrr_mark_send_to_peer_transfer(item_id);
+
+    // objects() is protected on the non-const base — read via const, cast to
+    // non-const only for the actual release (memory: alife objects() is protected).
+    if (const CALifeSimulator* alife_const = ai().get_alife())
+    {
+        CSE_Abstract* se = alife_const->objects().object(item_id, true);
+        if (se)
+        {
+            CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
+            if (ao && ao->m_bOnline)
+            {
+                NET_Packet P;
+                P.w_begin(M_EVENT);
+                P.w_u32(Level().timeServer());
+                P.w_u16(GE_DESTROY);
+                P.w_u16(item_id);
+                Level().Send(P, net_flags(TRUE, TRUE));
+            }
+            else
+            {
+                const_cast<CALifeSimulator*>(alife_const)->release(se, true);
+            }
+        }
+    }
+
+    // Send.  Peer caller routes through host (host either consumes or
+    // forwards).  Host caller routes directly to target.
+    if (m_is_host)
+    {
+        // Self-targeting can't happen via the UI (host's own actor isn't in
+        // its own dummy registry), but guard defensively against both 0 and
+        // own snetid sentinels — the host is never a valid target on the
+        // host's own send path.
+        if (target_netid == 0 || target_netid == get_my_snetid())
+        {
+            Msg("![xrRazom][send-to] host send-to-self ignored");
+            return;
+        }
+        send_rpc_to(target_netid, XrrMsgType::PEER_GIVE_ITEM, w.buf);
+    }
+    else
+    {
+        send_to_host_reliable(XrrMsgType::PEER_GIVE_ITEM, w.buf);
+    }
+
+    Msg("[xrRazom][send-to] sent target=%llu sec=%s item=%u",
+        target_netid, snap.section.c_str(), item_id);
 }
 
