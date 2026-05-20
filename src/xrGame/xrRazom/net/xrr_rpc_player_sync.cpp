@@ -11,6 +11,10 @@
 #include "../player/xrr_player_lean.h"  // xrr_install_player_lean
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_item_snapshot.h"
+#include "Actor.h"
+#include "actor_defs.h"                 // mcClimb
+#include "CharacterPhysicsSupport.h"
+#include "PHMovementControl.h"
 #include "Level.h"
 #include "ai_object_location.h"
 #include "Inventory.h"
@@ -648,6 +652,58 @@ static void handle_peer_anim(lua_State* L, XrrReader& rd, HSteamNetConnection se
         relay_reliable_to_others(mgr, sender, raw);
 }
 
+// ── PEER_PUSH ────────────────────────────────────────────────────────────────
+// Host consumes locally if target == my snetid, otherwise relays to the target
+// peer's connection (same routing pattern as PEER_GIVE_ITEM).  Target applies
+// the push to its local actor only when AFK; the next PLAYER_STATE broadcasts
+// the displacement.
+
+static void handle_peer_push(XrrReader& rd)
+{
+    const u64   target_netid = rd.r_u64();
+    const float dx           = rd.r_f32();
+    const float dz           = rd.r_f32();
+
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel) return;
+
+    if (target_netid != mgr->get_my_snetid())
+    {
+        // Relay only on the host — peers shouldn't forward.
+        if (mgr->is_host())
+        {
+            XrrWriter w;
+            w.w_u64(target_netid);
+            w.w_f32(dx);
+            w.w_f32(dz);
+            mgr->send_rpc_to(target_netid, XrrMsgType::PEER_PUSH, w.buf);
+        }
+        return;
+    }
+
+    if (!xrr_player_sync_is_afk()) return;
+
+    CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
+    if (!actor || !actor->g_Alive()) return;
+    if (actor->Holder()) return;                                // in vehicle
+    if (actor->MovingState() & (mcClimb | mcJump | mcFall)) return;
+
+    // Wire is supposed to be a unit horizontal vector — clamp out anything wild.
+    const float mag = std::sqrtf(dx * dx + dz * dz);
+    if (mag < 0.01f || mag > 2.0f) return;
+
+    // PHSimpleCharacter::ApplyAcceleration normalises AddControlVel's magnitude
+    // into one frame of standard walking force, so a single call only shoves
+    // the actor ~1 cm.  xrr_player_sync_tick re-feeds the direction every tick
+    // for PUSH_RESIDUAL_MS to produce a sustained nudge.
+    constexpr u32 PUSH_RESIDUAL_MS = 250;
+
+    auto& st = mgr->m_player_sync;
+    const float inv = 1.0f / mag;
+    st.push_residual_dir.set(dx * inv, 0.f, dz * inv);
+    st.push_residual_ms = PUSH_RESIDUAL_MS;
+}
+
 // ── Dispatch ─────────────────────────────────────────────────────────────────
 
 bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
@@ -666,6 +722,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::INV_ITEM_OP:           handle_inv_item_op(rd, sender);          return true;
     case XrrMsgType::PLAYER_QUICKSLOTS:     handle_player_quickslots(rd, sender);    return true;
     case XrrMsgType::PEER_ANIM:             handle_peer_anim(L, rd, sender, raw);    return true;
+    case XrrMsgType::PEER_PUSH:             handle_peer_push(rd);                    return true;
     default:                                return false;
     }
 }

@@ -2,6 +2,7 @@
 
 #include "xrCore/_vector3d.h"      // Fvector
 #include "xrCore/_stl_extensions.h" // xr_string
+#include <unordered_map>
 
 class XrrNetManager;
 
@@ -84,6 +85,31 @@ struct XrrPlayerSyncState
     // Consumable quickslots (section names, g_quick_use_slots mirror).
     xr_string last_quick_slots[4];
     bool      quick_slots_baseline_valid { false };
+
+    // ── AFK push state ───────────────────────────────────────────────────────
+    // Local actor's idle counter (PEER_PUSH receive-gate): incremented when
+    // both MovingState lacks mcAnyMove and position delta is below POS_THRESH.
+    // Cleared as soon as either condition fails.  Reaches XRR_PUSH_AFK_MS to
+    // arm acceptance.
+    u32 afk_ms { 0 };
+
+    // Per-target push-detection state.  Keyed by target peer snetid (the
+    // proxy stalker we're pushing into).  contact_ms accumulates while the
+    // contact-gate holds continuously; cooldown_ms counts down between sends.
+    struct PushTargetState
+    {
+        u32 contact_ms { 0 };
+        u32 cooldown_ms { 0 };
+    };
+    std::unordered_map<u64, PushTargetState> push_targets;
+
+    // Receive-side push residual.  AddControlVel feeds vExternalImpulse, but
+    // ApplyAcceleration normalises the magnitude away (it becomes one frame of
+    // "walk in this direction" = ~1 cm displacement).  To get a visible nudge
+    // we keep calling AddControlVel each tick for push_residual_ms after a
+    // PEER_PUSH arrives.  push_residual_dir is the horizontal unit vector.
+    Fvector push_residual_dir { 0, 0, 0 };
+    u32     push_residual_ms { 0 };
 };
 
 // Derive flag byte from actor state (crouch, mental, strapped, aim, firing).
@@ -119,3 +145,7 @@ void xrr_player_quickslots_poll(XrrNetManager* mgr);
 
 // Reset baseline (on session end / level transition).
 void xrr_player_sync_reset();
+
+// True when the local actor has been AFK long enough to accept inbound PEER_PUSH
+// nudges (no movement input and no position drift for XRR_PUSH_AFK_MS).
+bool xrr_player_sync_is_afk();

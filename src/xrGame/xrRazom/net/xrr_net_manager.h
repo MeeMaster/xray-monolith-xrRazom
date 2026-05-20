@@ -357,6 +357,7 @@ public:
     u64     player_dummy_peer_netid(u32 host_id) const { return m_dummies.peer_netid(host_id); }
     const std::unordered_set<u32>& player_dummy_host_ids()   const { return m_dummies.host_ids(); }
     const std::unordered_set<u16>& player_dummy_client_ids() const { return m_dummies.client_ids(); }
+    const std::unordered_map<u64, u16>& player_dummy_netid_to_client() const { return m_dummies.netid_to_client(); }
 
     // Returns true if any registered peer-proxy is farther than `radius` (metres)
     // from the local actor. Empty registry (single-player) returns false.

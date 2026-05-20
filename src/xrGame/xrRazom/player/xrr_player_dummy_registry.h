@@ -21,6 +21,10 @@ public:
     u64     peer_netid(u32 host_id)  const;
     const std::unordered_set<u32>& host_ids()   const { return m_host_ids; }
     const std::unordered_set<u16>& client_ids() const { return m_client_ids; }
+    // Iteration source for any code that needs both the remote snetid and the
+    // local proxy stalker id (push detection, etc.) without going through
+    // XrrPlayerManager::peers() — that vector is host-only.
+    const std::unordered_map<u64, u16>& netid_to_client() const { return m_netid_to_client; }
 
     void    register_proxy_weapon(u16 proxy_id, u8 slot, pcstr section);
     bool    consume_proxy_weapon(u16 proxy_id, u8& out_slot, xr_string& out_section);

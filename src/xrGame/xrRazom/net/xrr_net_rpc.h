@@ -224,6 +224,17 @@ enum class XrrMsgType : u8
     // Payload (both): u16 count + count × sz-prefixed string.
     JOIN_ACHIEVEMENTS    = 0x6F, // host → joining peer: bulk unlock list
     ACHIEVEMENT_EARNED   = 0x70, // any↔any: mid-game single unlock delta (count=1)
+
+    // --- AFK push (peer→peer via host relay) ---
+    // Pusher detects sustained contact with an AFK proxy and sends a horizontal
+    // push vector to the target.  Target accepts only if it has been AFK for
+    // AFK_THRESHOLD_MS (no movement input + stationary).  Apply path is
+    // AddControlVel on the target's actor capsule so walls still block —
+    // displacement reaches everyone via the target's next PLAYER_STATE.
+    // Routing: peer → host → peer (host consumes if target == my snetid,
+    // otherwise relays to target's connection — same pattern as PEER_GIVE_ITEM).
+    // Payload: u64 target_netid, f32 dx, f32 dz (unit horizontal vector).
+    PEER_PUSH            = 0x71,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

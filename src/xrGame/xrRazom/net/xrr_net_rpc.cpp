@@ -151,6 +151,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::INV_ITEM_OP:                  return "INV_ITEM_OP";
     case XrrMsgType::JOIN_ACHIEVEMENTS:            return "JOIN_ACHV";
     case XrrMsgType::ACHIEVEMENT_EARNED:           return "ACHV_EARN";
+    case XrrMsgType::PEER_PUSH:                    return "PEER_PUSH";
     default:                                       return "UNKNOWN";
     }
 }

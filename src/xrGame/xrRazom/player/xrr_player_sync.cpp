@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_player_sync.h"
+#include "xrr_proxy_stalker.h"
 #include "../mirror/xrr_mirror_helpers.h"
 #include "../ai/xrr_ai_flags.h"
 #include "../net/xrr_net_manager.h"
@@ -265,6 +266,111 @@ static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heart
     return mask;
 }
 
+// ── AFK push detection ───────────────────────────────────────────────────────
+// Local actor walks into another peer's proxy capsule → if contact is sustained
+// for PUSH_CONTACT_MS, send PEER_PUSH(target, dx, dz) so the target peer can
+// nudge its own actor via AddControlVel.  The target's next PLAYER_STATE
+// broadcasts the displacement to everyone naturally.  Receiver-side AFK gate
+// (XRR_PUSH_AFK_MS) lives in the PEER_PUSH handler.
+
+static constexpr u32   XRR_PUSH_AFK_MS       = 30000;   // 30 s
+static constexpr float PUSH_DIST_MAX         = 1.2f;    // m (actor + stalker capsule radii + slop)
+static constexpr float PUSH_DY_MAX           = 2.0f;    // m (skip if on a different floor)
+static constexpr float PUSH_DIR_DOT_MIN      = 0.3f;    // cos ~72° — strafe-walking still triggers
+static constexpr u32   PUSH_CONTACT_MS       = 150;     // sustained contact before firing
+static constexpr u32   PUSH_COOLDOWN_MS      = 250;     // between sends to the same target
+
+// Refresh AFK counter: clear on any movement input; otherwise accumulate dt_ms.
+// Deliberately ignores position drift — the push itself displaces the actor a
+// few cm, and we don't want that to reset the AFK window and reject subsequent
+// pushes from the same shover.
+static void update_afk_counter(CActor* actor, XrrPlayerSyncState& st, u32 dt_ms)
+{
+    if (actor->MovingState() & mcAnyMove)
+        st.afk_ms = 0;
+    else
+        st.afk_ms += dt_ms;
+}
+
+static void push_detection_tick(CActor* actor, XrrNetManager* mgr,
+                                XrrPlayerSyncState& st, u32 dt_ms)
+{
+    // Only meaningful while the local actor is actually walking into something.
+    const bool actor_moving = (actor->MovingState() & mcAnyMove) != 0;
+
+    // Horizontal forward direction (xray Direction() is already body/camera-forward).
+    Fvector fwd = actor->Direction();
+    fwd.y = 0.f;
+    if (fwd.square_magnitude() < 1e-6f) return;
+    fwd.normalize_safe();
+
+    const Fvector apos = actor->Position();
+
+    // Per-tick "touched this target" set lets us decay contact_ms on misses.
+    // Map is small (one entry per nearby proxy) so a flat scan is fine.
+    for (auto it = st.push_targets.begin(); it != st.push_targets.end();)
+    {
+        if (it->second.cooldown_ms > dt_ms) it->second.cooldown_ms -= dt_ms;
+        else                                it->second.cooldown_ms = 0;
+        ++it;
+    }
+
+    // Iterate the dummy registry directly — XrrPlayerManager::peers() is only
+    // populated on the host (its HELLO handler is the sole add_peer caller),
+    // so peer-side pushes would otherwise loop over an empty list.
+    for (const auto& kv : mgr->player_dummy_netid_to_client())
+    {
+        const u64 target_netid = kv.first;
+        const u16 client_id    = kv.second;
+
+        CObject* obj = Level().Objects.net_Find(client_id);
+        CProxyStalker* proxy = smart_cast<CProxyStalker*>(obj);
+        if (!proxy || !proxy->g_Alive()) continue;
+
+        const Fvector ppos = proxy->Position();
+        Fvector delta;  delta.sub(ppos, apos);
+        if (std::fabsf(delta.y) > PUSH_DY_MAX) continue;
+
+        Fvector horiz = delta;  horiz.y = 0.f;
+        const float dist = horiz.magnitude();
+        if (dist >= PUSH_DIST_MAX) continue;
+
+        auto& ts = st.push_targets[target_netid];
+
+        bool contact = actor_moving;
+        if (contact && dist > 0.001f)
+        {
+            Fvector to_proxy = horiz;  to_proxy.mul(1.f / dist);
+            if (fwd.dotproduct(to_proxy) < PUSH_DIR_DOT_MIN)
+                contact = false;
+        }
+
+        if (!contact)
+        {
+            ts.contact_ms = 0;
+            continue;
+        }
+
+        ts.contact_ms += dt_ms;
+        if (ts.contact_ms < PUSH_CONTACT_MS || ts.cooldown_ms > 0)
+            continue;
+
+        // Fire push.  Direction is unit horiz vector from actor toward proxy.
+        Fvector dir = horiz;  dir.mul(dist > 0.001f ? (1.f / dist) : 0.f);
+        XrrWriter w;
+        w.w_u64(target_netid);
+        w.w_f32(dir.x);
+        w.w_f32(dir.z);
+        if (mgr->is_host())
+            mgr->send_rpc_to(target_netid, XrrMsgType::PEER_PUSH, w.buf);
+        else
+            mgr->send_to_host_reliable(XrrMsgType::PEER_PUSH, w.buf);
+
+        ts.contact_ms  = 0;
+        ts.cooldown_ms = PUSH_COOLDOWN_MS;
+    }
+}
+
 // ── Main tick: read actor state and send PLAYER_STATE ──────────────────────────
 
 void xrr_player_sync_tick(XrrNetManager* mgr)
@@ -283,6 +389,9 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     // fresh-spawned actor pushes its initial snapshot immediately.
     st.send_accum_ms += Device.dwTimeDelta;
     if (st.baseline_valid && st.send_accum_ms < SEND_PERIOD_MS) return;
+    // Elapsed since the previous body invocation — used by AFK + push-detection
+    // timers so they advance in real time rather than ticks-since-last.
+    const u32 tick_dt_ms = st.send_accum_ms;
     if (st.send_accum_ms >= SEND_PERIOD_MS)
         st.send_accum_ms -= SEND_PERIOD_MS;
 
@@ -304,9 +413,32 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
             else
                 mgr->send_to_host_reliable(XrrMsgType::PLAYER_DIED, w.buf);
         }
+        st.afk_ms = 0;
+        st.push_targets.clear();
         return;
     }
     st.last_alive = true;
+
+    update_afk_counter(actor, st, tick_dt_ms);
+    push_detection_tick(actor, mgr, st, tick_dt_ms);
+
+    // Per-tick application of inbound push residual.  PHSimpleCharacter's
+    // ApplyAcceleration normalises the magnitude into one frame of standard
+    // walking force.  The vAccel magnitude only matters for PHMovementControl::
+    // Calculate where it sets SetMaximumVelocity(mAccel / 10) — a cap on the
+    // physics body's speed.  We need this cap to exceed the pusher's walking
+    // speed (~5 m/s) so the target actually outruns the pusher; otherwise both
+    // move forward at walking pace, collision-locked, and the shove is invisible
+    // from the pusher's POV.  PUSH_VEL_CAP=150 → SetMaximumVelocity≈15 m/s.
+    if (st.push_residual_ms > 0)
+    {
+        constexpr float PUSH_VEL_CAP = 150.f;
+        Fvector v = st.push_residual_dir;
+        v.mul(PUSH_VEL_CAP);
+        actor->character_physics_support()->movement()->AddControlVel(v);
+        if (st.push_residual_ms > tick_dt_ms) st.push_residual_ms -= tick_dt_ms;
+        else                                  st.push_residual_ms = 0;
+    }
 
     // Read current state
     Fvector pos = actor->Position();
@@ -530,6 +662,12 @@ void xrr_player_sync_reset()
     if (auto* mgr = XrrNetManager::get())
         mgr->m_player_sync = XrrPlayerSyncState{};
     Msg("[xrRazom][player-sync] reset");
+}
+
+bool xrr_player_sync_is_afk()
+{
+    auto* mgr = XrrNetManager::get();
+    return mgr && mgr->m_player_sync.afk_ms >= XRR_PUSH_AFK_MS;
 }
 
 // ── Helper: read active detector/PDA section from actor ──────────────────────
