@@ -145,6 +145,7 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::destroyed_objects  (conn, netid);
     XrrJoinSync::physics_objects    (conn, netid);
     XrrJoinSync::telekinesis_objects(conn, netid);
+    XrrJoinSync::achievements       (conn, netid, L);
     return true;
 }
 

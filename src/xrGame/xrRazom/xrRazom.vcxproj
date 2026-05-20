@@ -379,6 +379,8 @@
     <ClCompile Include="sync\xrr_npc_lock.cpp" />
     <ClCompile Include="sync\xrr_trade_sync.cpp" />
     <ClCompile Include="sync\xrr_send_to_peer.cpp" />
+    <ClCompile Include="sync\xrr_achievement_sync.cpp" />
+    <ClInclude Include="sync\xrr_achievement_sync.h" />
     <ClInclude Include="sync\xrr_join_sync.h" />
     <ClInclude Include="sync\xrr_online_bulk.h" />
     <ClInclude Include="sync\xrr_container_sync.h" />

@@ -6,6 +6,7 @@
 #include "xrr_destroyable_sync.h"
 #include "xrr_physics_sync.h"
 #include "xrr_telekinesis_sync.h"
+#include "xrr_achievement_sync.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
@@ -738,6 +739,13 @@ void torrid_zones(HSteamNetConnection conn, u64 netid)
     memcpy(w.buf.data() + count_off, &count, 2);
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_TORRID_ZONES, w.buf);
     Msg("[xrRazom] SyncJoinTorridZones: %u zones -> peer %llu", count, netid);
+}
+
+// ── Achievements (host-authoritative unlock set) ────────────────────────────
+
+void achievements(HSteamNetConnection conn, u64 netid, lua_State* L)
+{
+    XrrAchievementSync::emit_join_bulk(conn, netid, L);
 }
 
 }  // namespace XrrJoinSync

@@ -9,6 +9,7 @@
 #include "../sync/xrr_relation_sync.h"
 #include "../sync/xrr_send_to_peer.h"
 #include "../sync/xrr_item_snapshot.h"
+#include "../sync/xrr_achievement_sync.h"
 #include "xrr_net_manager.h"
 #include "UIGameCustom.h"
 #include "string_table.h"
@@ -148,6 +149,8 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::PEER_MINE_PLANT:              return "MINE_PLANT";
     case XrrMsgType::MINE_SYNC:                    return "MINE_SYNC";
     case XrrMsgType::INV_ITEM_OP:                  return "INV_ITEM_OP";
+    case XrrMsgType::JOIN_ACHIEVEMENTS:            return "JOIN_ACHV";
+    case XrrMsgType::ACHIEVEMENT_EARNED:           return "ACHV_EARN";
     default:                                       return "UNKNOWN";
     }
 }
@@ -496,6 +499,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::SLEEP_REQUEST:               handle_peer_sleep_request(L, rd); break;
     case XrrMsgType::SLEEP_BEGIN:                 handle_sleep_begin(L, rd); break;
     case XrrMsgType::PEER_GIVE_ITEM:              handle_peer_give_item(rd); break;
+    case XrrMsgType::ACHIEVEMENT_EARNED:          XrrAchievementSync::handle_earned(rd, L, sender); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

@@ -259,6 +259,9 @@
     <ClCompile Include="sync\xrr_telekinesis_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_achievement_sync.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_relation_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -281,6 +284,9 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_telekinesis_sync.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_achievement_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_relation_sync.h">

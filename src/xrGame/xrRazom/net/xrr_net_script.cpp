@@ -26,6 +26,15 @@ static XrrNetManager* lua_XrrNet() { return M(); }
 static bool   lua_IsListening(XrrNetManager* m)  { return m->get_server()->is_socket_open(); }
 static bool   lua_IsConnected(XrrNetManager* m)   { return m->get_client()->is_connected(); }
 
+// Achievement sync — locally-originated earn.  Lua's
+// actor_on_achievement_earned hook (registered in xrr_callbacks.script) calls
+// this after vanilla applied its own rewards.  Suppressed inside a remote-apply
+// scope by rpc_achievement_earned's m_applying_remote_achievement check.
+static void   lua_SendAchievementEarned(XrrNetManager* m, pcstr name)
+                                                  { m->rpc_achievement_earned(name); }
+static bool   lua_IsApplyingRemoteAchievement(XrrNetManager* m)
+                                                  { return m->m_applying_remote_achievement; }
+
 // All luabind bindings that surface a u64 (steam64) to Lua return it as a
 // decimal string — lua_Number truncates 64-bit IDs. See xrr_lua_push_u64_str.
 // The static buf is safe because luabind copies const char* into a Lua string
@@ -402,7 +411,9 @@ void XrrNetManager::script_register(lua_State* L)
             .def("PendingError",             &XrrNetManager::pending_error)
             .def("ClearPendingError",        &XrrNetManager::clear_pending_error)
             .def("BlockInfoPortion",         &XrrNetManager::block_info_portion)
-            .def("PendingJoinFaction",       &XrrNetManager::pending_join_faction),
+            .def("PendingJoinFaction",       &XrrNetManager::pending_join_faction)
+            .def("SendAchievementEarned",       &lua_SendAchievementEarned)
+            .def("IsApplyingRemoteAchievement", &lua_IsApplyingRemoteAchievement),
 
         // ── XrrPlayers() — player proxy / peer data / animation ──────
         class_<XrrPlayersFacade>("XrrPlayersType")

@@ -260,6 +260,7 @@ function on_game_start()
     -- [HOOK 2] Per-module on_game_start registrations.
     xrr_patch_quests.on_game_start()
     xrr_net_server.on_game_start()
+    xrr_achievement_sync.on_game_start()
 
     -- [HOOK 3a] First-update gate: defer fill_primary_objects + give_info_portion
     -- until the host's Phase A bulk lands (info portions, tasks, map spots,

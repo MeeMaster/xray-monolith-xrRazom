@@ -492,6 +492,26 @@ void xrr_on_actor_info_portion_disabled(const char* info_id)
         mgr->rpc_info_portion_disabled(info_id);
 }
 
+void XrrNetManager::rpc_achievement_earned(pcstr name, HSteamNetConnection originator)
+{
+    if (m_applying_remote_achievement) return;  // reflexive guard
+    if (!name || !*name) return;
+    XrrWriter w;
+    w.w_u16(1);
+    w.w_str(name);
+    if (m_is_host)
+    {
+        // Broadcast to every peer except the originator.  Locally-originated
+        // calls pass Invalid; that matches no peer and degenerates to all.
+        send_rpc_all_except(originator, XrrMsgType::ACHIEVEMENT_EARNED, w.buf);
+    }
+    else if (m_client.is_connected())
+    {
+        // Peer's only connection is the host.  Originator irrelevant.
+        m_rpc.send_reliable(m_client.connection(), XrrMsgType::ACHIEVEMENT_EARNED, w.buf);
+    }
+}
+
 void XrrNetManager::rpc_player_item_drop(pcstr section, float x, float y, float z,
                                           u32 lvid, u16 gvid, float condition,
                                           u32 peer_local_id)

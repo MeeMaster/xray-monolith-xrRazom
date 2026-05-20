@@ -1,0 +1,230 @@
+--[[
+  xrRazom — Achievement sync (host-authoritative mirror of actor_achievements)
+
+  Each player runs the vanilla game_achievements functor path locally — own
+  rewards (news, rank/rep, side effects like give_money / faction unlocks /
+  tourist stashes) apply on the earner's machine.  This module mirrors only
+  the unlock bit across the session, with two protocols:
+
+  - ACHIEVEMENT_EARNED (mid-game) — peer-originator sends to host, host
+    applies full reward path + Bucket 3 host-only side effects, re-broadcasts
+    to all peers except originator.  Each peer recipient applies the per-actor
+    reward path (Bucket 1 + 2) so a peer who didn't satisfy the condition
+    still receives the 40k from iron_curtain or the renegade unlock from
+    wishful_thinking.
+
+  - JOIN_ACHIEVEMENTS (host → joining peer, Phase A bulk) — silent bit-flip
+    only.  No news, no rank/rep, no Bucket 2 replay.  A peer joining late
+    benefits from passive predicates and sees the entries in their PDA, but
+    doesn't retroactively receive cash dumps for achievements earned weeks
+    ago in a different session.
+
+  Reward buckets:
+    1. Passive predicate (most achievements) — has_achievement(name) gates
+       gameplay benefits in 20+ consumers.  No replay needed; just set the bit.
+    2. Per-actor one-shot — applied on every recipient who hadn't unlocked it:
+         * iron_curtain         → db.actor:give_money(40000)
+         * wishful_thinking     → axr_main.config unlock renegade faction
+         * absolver             → axr_main.config unlock greh (Sin) faction
+         * collaborator         → axr_main.config unlock isg faction
+    3. Host-only world-spawn — only host applies regardless of originator:
+         * tourist              → spawn 3 "Curious stash" stashes
+]]
+
+-- ─── Constants ───────────────────────────────────────────────────────────
+
+-- Mirrors the explicit message strings vanilla functors pass to
+-- SendScriptCallback in game_achievements.script.  Not derivable from
+-- achievements.ltx — vanilla hardcodes them per-functor.
+local unlock_msg = {
+    bookworm_food       = "st_achievement_15_unlock",
+    completionist       = "st_achievement_10_unlock",
+    down_to_earth       = "st_achievement_12_unlock",
+    duga_free           = "st_achievement_4_unlock",
+    geologist           = "st_achievement_13_unlock",
+    heavy_pockets       = "st_achievement_1_unlock",
+    infopreneur         = "st_achievement_3_unlock",
+    mechanized_warfare  = "st_achievement_7_unlock",
+    patriarch           = "st_achievement_14_unlock",
+    radiotherapy        = "st_achievement_2_unlock",
+    rag_and_bone        = "st_achievement_9_unlock",
+    silver_or_lead      = "st_achievement_6_unlock",
+    tourist             = "st_achievement_8_unlock",
+    well_dressed        = "st_achievement_5_unlock",
+    wishful_thinking    = "st_achievement_11_unlock",
+    infantile_pleasure  = "st_achievement_16_unlock",
+    recycler            = "st_achievement_17_unlock",
+    artificer_eagerness = "st_achievement_18_unlock",
+    unforeseen_guest    = "st_achievement_19_unlock",
+    absolver            = "st_achievement_20_unlock",
+    collaborator        = "st_achievement_21_unlock",
+    iron_curtain        = "st_achievement_22_unlock",
+    murky_spirit        = "st_achievement_23_unlock",
+    invictus            = "st_achievement_24_unlock",
+}
+
+-- ─── Apply primitives ────────────────────────────────────────────────────
+
+-- Returns true if the local actor has the achievement already (idempotent guard).
+local function already_unlocked(name)
+    local entry = game_statistics.actor_achievements[name]
+    return entry and entry.unlocked == true
+end
+
+-- Sets the unlocked bit, creating the entry if the local table doesn't
+-- carry it (e.g. peer's mode-filtered list might omit ironman entries).
+local function set_unlocked_bit(name)
+    local entry = game_statistics.actor_achievements[name]
+    if entry then
+        entry.unlocked = true
+    else
+        game_statistics.actor_achievements[name] = { unlocked = true }
+    end
+end
+
+-- Per-actor rewards: news tip + rank/rep + Bucket 2 one-shots.  Mirrors the
+-- vanilla actor_on_achievement_earned listener (game_statistics.script:222)
+-- WITHOUT firing SendScriptCallback — that would re-enter our own outbound
+-- hook.  Applied on every recipient who hadn't yet unlocked the achievement.
+local function apply_local_rewards(name)
+    if not db.actor then return end
+
+    local msg = unlock_msg[name]
+    if msg then
+        -- Suppress GAME_NEWS auto-broadcast: this apply path runs on a recipient
+        -- (host receiving from peer OR peer receiving host's re-broadcast).  The
+        -- originator's vanilla functor already broadcast GAME_NEWS to everyone;
+        -- letting the recipient broadcast too round-trips back to the originator
+        -- as a duplicate news line.  Mirrors send_tip_local in xrr_net_server.script.
+        local mgr = GameManager
+        if mgr then mgr:SetNewsBroadcast(false) end
+        news_manager.send_tip(db.actor, msg, nil, name, nil, nil)
+        if mgr then mgr:SetNewsBroadcast(true) end
+    end
+
+    local entry = game_statistics.actor_achievements[name]
+    if entry then
+        if entry.rank then game_statistics.increment_rank(entry.rank) end
+        if entry.rept then game_statistics.increment_reputation(entry.rept) end
+    end
+
+    -- Bucket 2: per-actor one-shots that vanilla reward functions apply.
+    if name == "iron_curtain" then
+        db.actor:give_money(40000)
+    elseif name == "wishful_thinking" then
+        if axr_main and axr_main.config then
+            axr_main.config:w_value("unlocked_factions", "renegade", true)
+            axr_main.config:save()
+        end
+    elseif name == "absolver" then
+        if axr_main and axr_main.config then
+            axr_main.config:w_value("unlocked_factions", "greh", true)
+            axr_main.config:save()
+        end
+    elseif name == "collaborator" then
+        if axr_main and axr_main.config then
+            axr_main.config:w_value("unlocked_factions", "isg", true)
+            axr_main.config:save()
+        end
+    end
+end
+
+-- Bucket 3: host-only world-spawn rewards.  Skipped on peers — their
+-- treasure_manager call would target peer's alife stub and not propagate to
+-- host's authoritative world.  Existing stash sync replicates host's spawns
+-- to peers.
+local function apply_host_rewards(name)
+    if name == "tourist" then
+        for i = 1, 3 do
+            treasure_manager.create_random_stash(nil, "Curious stash", nil)
+        end
+        if db.actor and has_alife_info("tourist_achievement_delay") then
+            db.actor:disable_info_portion("tourist_achievement_delay")
+        end
+    end
+end
+
+-- ─── C++ → Lua handlers ──────────────────────────────────────────────────
+
+-- Mid-game delta receive, peer side (host broadcast).  Full per-actor reward
+-- replay.  No Bucket 3 (host owns world-spawn).
+function OnAchievementEarned(name)
+    if not name or name == "" then return end
+    if already_unlocked(name) then return end
+    set_unlocked_bit(name)
+    apply_local_rewards(name)
+    log("[xrRazom][achv] OnAchievementEarned applied: " .. tostring(name))
+end
+
+-- Mid-game delta receive, host side (peer originator).  Same as peer-side
+-- plus host-only Bucket 3.  C++ side fans out to other peers AFTER this
+-- handler returns (rpc_achievement_earned with sender=originator).
+function OnPeerAchievementEarned(name)
+    if not name or name == "" then return end
+    if already_unlocked(name) then return end
+    set_unlocked_bit(name)
+    apply_local_rewards(name)
+    apply_host_rewards(name)
+    log("[xrRazom][achv] OnPeerAchievementEarned applied: " .. tostring(name))
+end
+
+-- Phase A bulk receive, peer side.  Silent — bit-flip only so a joining
+-- peer doesn't get a news cascade or retroactive cash for prior earns.
+function OnAchievementBulk(names)
+    if not names then return end
+    local applied = 0
+    for _, name in ipairs(names) do
+        if not already_unlocked(name) then
+            set_unlocked_bit(name)
+            applied = applied + 1
+        end
+    end
+    log("[xrRazom][achv] OnAchievementBulk applied "
+        .. tostring(applied) .. "/" .. tostring(#names) .. " names")
+end
+
+-- ─── Lua → C++ outbound (locally-earned) ─────────────────────────────────
+
+-- Fires after vanilla game_statistics.actor_on_achievement_earned ran (the
+-- order of RegisterScriptCallback dispatch is registration order, and
+-- game_statistics registers in its own on_game_start; we register from
+-- xrr_callbacks.on_game_start, which runs after).  By the time we get here
+-- the local table already says unlocked=true.
+local function on_actor_achievement_earned(achievement, _)
+    if not achievement then return end
+    if not (IIsHosted() or IIsConnected()) then return end
+    -- Belt-and-suspenders: if this fires while a remote apply is in flight
+    -- on the C++ side, don't echo back.  Our apply helpers don't fire
+    -- SendScriptCallback("actor_on_achievement_earned",...), so this only
+    -- triggers on true local earns through the vanilla functor path — but
+    -- the guard keeps us safe if any future code path re-fires the
+    -- vanilla callback.
+    if GameManager and GameManager:IsApplyingRemoteAchievement() then return end
+    GameManager:SendAchievementEarned(tostring(achievement))
+    log("[xrRazom][achv] forwarded local earn → wire: " .. tostring(achievement))
+end
+
+-- ─── Host-side collector for JOIN_ACHIEVEMENTS bulk ──────────────────────
+
+-- Returns an array of name strings currently unlocked in host's
+-- actor_achievements.  Consumed by XrrAchievementSync::emit_join_bulk.
+function xrr_collect_achievements_unlocked()
+    local out = {}
+    for name, entry in pairs(game_statistics.actor_achievements) do
+        if entry.unlocked then out[#out + 1] = name end
+    end
+    return out
+end
+
+-- ─── Lifecycle ───────────────────────────────────────────────────────────
+
+function on_game_start()
+    RegisterScriptCallback("actor_on_achievement_earned", on_actor_achievement_earned)
+end
+
+-- Export C++ callbacks + globals to _G (xray scripts run in module env via
+-- setfenv, not _G).
+_G.OnAchievementEarned              = OnAchievementEarned
+_G.OnAchievementBulk                = OnAchievementBulk
+_G.OnPeerAchievementEarned          = OnPeerAchievementEarned
+_G.xrr_collect_achievements_unlocked = xrr_collect_achievements_unlocked

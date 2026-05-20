@@ -212,6 +212,18 @@ enum class XrrMsgType : u8
     // is lost (matches drop-to-world semantics).
     // Payload: u64 sender_netid (0 = host), u64 target_netid, XrrItemSnapshot.
     PEER_GIVE_ITEM       = 0x6E,
+
+    // --- Achievement sync (host-authoritative mirror of game_statistics.actor_achievements) ---
+    // Pair mirrors JOIN_INFO_PORTIONS (0x18) / INFO_PORTION_DISABLE (0x68):
+    // JOIN_ACHIEVEMENTS is the bulk-at-join host→peer snapshot (silent apply,
+    // bit-flip only, no news/rank/rewards).  ACHIEVEMENT_EARNED is the mid-game
+    // delta — peer-originator sends to host, host applies full reward path
+    // (incl. host-only Bucket 3 stash spawn for "tourist") and re-broadcasts
+    // to all peers except originator.  Each peer's apply runs the full per-actor
+    // reward path (news + rank/rep + Bucket 2 cash / faction unlocks).
+    // Payload (both): u16 count + count × sz-prefixed string.
+    JOIN_ACHIEVEMENTS    = 0x6F, // host → joining peer: bulk unlock list
+    ACHIEVEMENT_EARNED   = 0x70, // any↔any: mid-game single unlock delta (count=1)
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

@@ -110,6 +110,13 @@ public:
                           HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
     void rpc_info_portion_disabled(pcstr name,
                                    HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
+    // Single achievement delta.  originator: connection that sent the change
+    // to us (or Invalid when locally originated).  On host: broadcasts to all
+    // peers except originator.  On peer: sends to host.  Suppressed when
+    // m_applying_remote_achievement is set (reflexive guard during the
+    // receive handler's local apply).
+    void rpc_achievement_earned(pcstr name,
+                                HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
     void rpc_player_item_drop(pcstr section, float x, float y, float z, u32 lvid, u16 gvid,
                               float condition, u32 peer_local_id);
     void rpc_player_item_pickup(pcstr section, float x, float y, float z,
@@ -151,6 +158,13 @@ public:
     // dispatch is single-threaded; a plain bool is sufficient. RAII helper
     // recommended at call sites — see InfoPortionApplyScope in xrr_rpc_join.cpp.
     bool                m_applying_remote_info_portion{ false };
+
+    // Reflexive-broadcast guard for ACHIEVEMENT_EARNED.  Set by the
+    // achievement-sync receive handler (AchievementApplyScope in
+    // xrr_achievement_sync.cpp) around the Lua apply so the
+    // actor_on_achievement_earned hook fired during the local apply doesn't
+    // re-send back to the wire.
+    bool                m_applying_remote_achievement{ false };
 
     // Quest sync RPCs
     void rpc_quest_list_request(u32 npc_host_id);
