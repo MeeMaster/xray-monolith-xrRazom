@@ -423,16 +423,17 @@ void CWeaponMagazinedWGrenade::LaunchGrenade()
 		}
 		else if (firer_is_mirror)
 		{
-			// Bypass g_fireParams for mirror NPCs: our sync layer pushes script
-			// animations onto the proxy, so g_fireParams takes the
-			// script_animations branch which returns weapon->get_LastFD() —
-			// zero on proxies whose bone hierarchy doesn't drive the weapon's
-			// XFORM rotation. Use the stalker's eye_matrix forward (head pose)
-			// with a body-forward fallback so the grenade flies where the
-			// proxy is looking.
+			// Bypass g_fireParams: on mirrors, the script-animation branch
+			// returns weapon->get_LastFD() = 0. eye_matrix.k is also unusable —
+			// mirrors skip Exec_Visibility, so eye_pp_s0 never runs and
+			// eye_matrix stays at identity (.k = world +Z). Reproduce
+			// eye_pp_s0's HPB formula from NET_Last.o_torso, the same source
+			// it uses on live NPCs.
 			if (CCustomMonster* m = smart_cast<CCustomMonster*>(E))
 			{
-				d = m->eye_matrix.k;
+				Fmatrix aim;
+				aim.setHPB(-m->NET_Last.o_torso.yaw, -m->NET_Last.o_torso.pitch, 0);
+				d = aim.k;
 				if (fis_zero(d.square_magnitude()))
 					d = E->XFORM().k;
 			}
