@@ -192,6 +192,14 @@ void CPHElement::setDensity(float M)
 void CPHElement::setMass(float M)
 {
 	calculate_it_data(get_mc_data(), M);
+	// Propagate to ODE.  Without this, setMass only updates the internal
+	// m_mass struct — ODE's contact solver keeps using whatever mass was
+	// set during build().  Needed by xrRazom for heavy-proxy kinematic-wall
+	// behavior; harmless to other callers (they previously got the same
+	// no-op behavior, now they get the propagation that the function name
+	// implies).
+	if (isActive() && !m_flags.test(flFixed) && m_body)
+		dBodySetMass(m_body, &m_mass);
 }
 
 void CPHElement::setDensityMC(float M, const Fvector& mass_center)

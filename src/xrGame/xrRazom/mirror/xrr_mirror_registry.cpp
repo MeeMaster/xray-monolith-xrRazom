@@ -208,6 +208,12 @@ bool xrr_is_peer_session()
     return mgr && mgr->is_session_active() && !mgr->is_host();
 }
 
+bool xrr_session_active()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    return mgr && mgr->is_session_active();
+}
+
 void xrr_on_host_save_load(const char* save_name)
 {
     XrrNetManager* mgr = XrrNetManager::get();

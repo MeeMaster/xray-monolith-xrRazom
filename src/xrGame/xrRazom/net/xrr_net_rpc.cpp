@@ -490,7 +490,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::DESTROYABLE_DESTROY:    xrr_handle_destroyable_destroy(rd); break;
     case XrrMsgType::EXPLOSIVE_EXPLODE:      xrr_handle_explosive_explode(rd); break;
     case XrrMsgType::PHYS_STATE_BULK:        xrr_handle_phys_state_bulk(rd); break;
-    case XrrMsgType::PHYS_IMPULSE:           xrr_handle_phys_impulse(rd); break;
+    case XrrMsgType::PHYS_IMPULSE:           xrr_handle_phys_impulse(rd, sender); break;
     case XrrMsgType::TELE_GRAB:              xrr_handle_tele_grab(rd); break;
     case XrrMsgType::TELE_RELEASE:           xrr_handle_tele_release(rd); break;
     case XrrMsgType::PEER_QUICKSAVE_REQUEST:      handle_peer_quicksave_request(L); break;

@@ -154,9 +154,30 @@ void CPhysicsShellHolder::PHHit(SHit& H)
 	{
 		if (xrr_is_item_frozen(this->ID()))
 			return;
+
+		const bool is_phys_prop = !smart_cast<CEntity*>(this) && !smart_cast<CInventoryItem*>(this);
+		const bool is_strike    = (H.type() == ALife::eHitTypeStrike);
+
+		// xrr: For physics props in a multiplayer session, character contact
+		// (Strike) is handled by xrr_physics_sync::detect_contact_push at a
+		// debounced rate, applied symmetrically on both sides.  Skip the
+		// engine's per-frame ODE Strike PHHit entirely — both the local apply
+		// AND the remote replication — so:
+		//   - peer's avatar walking into barrel only generates ODE penetration
+		//     resolution (geoms push apart, no momentum transfer)
+		//   - the debounced kicks from detect_contact_push provide the only
+		//     momentum on both sides, so motion is symmetric
+		// Without this skip, peer's barrel is driven by continuous ODE PHHit
+		// (75 Hz applyHit) while host's barrel is driven by 3 Hz kicks — the
+		// resulting position/orientation divergence triggers bulk corrections
+		// that fight the player's push ("barrel snaps back").  Bullets / fire-
+		// wounds / explosions still flow through here at their natural rate.
+		if (is_phys_prop && is_strike && xrr_session_active())
+			return;
+
 		if (m_pPhysicsShell) m_pPhysicsShell->applyHit(H.bone_space_position(), H.direction(), H.phys_impulse(),
 		                                               H.bone(), H.type());
-		if (!smart_cast<CEntity*>(this) && !smart_cast<CInventoryItem*>(this))
+		if (is_phys_prop)
 			xrr_on_phys_impulse(this->ID(), H.bone_space_position(), H.direction(), H.phys_impulse(), H.bone());
 	}
 }

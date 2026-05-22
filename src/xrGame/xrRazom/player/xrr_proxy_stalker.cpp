@@ -3,6 +3,7 @@
 #include "xrr_proxy_stalker.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../net/xrr_net_manager.h"
+#include "../sync/xrr_physics_sync.h"
 #include "../mirror/xrr_mirror_registry.h"
 #include "../mirror/xrr_mirror_helpers.h"
 #include "../ai/xrr_ai_flags.h"
@@ -13,6 +14,7 @@
 #include "stalker_animation_manager.h"
 #include "stalker_animation_pair.h"
 #include "stalker_movement_manager_smart_cover.h"
+#include "CharacterPhysicsSupport.h"
 #include "Inventory.h"
 #include "Weapon.h"
 #include "WeaponMagazined.h"
@@ -43,6 +45,15 @@ BOOL CProxyStalker::net_Spawn(CSE_Abstract* DC)
     m_enable_anomalies_damage      = true;
     DisableTalk();
     DisableTrade();
+    // Filter all proxy↔physics-prop contacts so the kinematic-driven proxy
+    // never imparts momentum to barrels/boxes via ODE penetration.  All
+    // prop motion comes from the debounced kicks replicated through
+    // xrr_physics_sync, applied symmetrically on every side.  Without
+    // this filter, peer's real-actor ODE pushed props one way and host's
+    // kinematic proxy pushed them differently → ~1 m position drift over
+    // a single doorway push.  See actor_phys_prop_filter_cb for the
+    // symmetric install on the local actor side.
+    xrr_install_actor_prop_filter(character_physics_support()->movement());
     return TRUE;
 }
 

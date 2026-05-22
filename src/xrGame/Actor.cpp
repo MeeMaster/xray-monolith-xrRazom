@@ -297,6 +297,12 @@ void CActor::reinit()
 {
 	character_physics_support()->movement()->CreateCharacter();
 	character_physics_support()->movement()->SetPhysicsRefObject(this);
+	// xrr: filter actor↔physics-prop contacts when in a multiplayer session
+	// so the local actor doesn't impart asymmetric ODE momentum to barrels/
+	// boxes — only the symmetric debounced kicks from detect_contact_push
+	// move physics props.  Callback no-ops outside an xrr session, so this
+	// is safe to install unconditionally.  See actor_phys_prop_filter_cb.
+	xrr_install_actor_prop_filter(character_physics_support()->movement());
 	CEntityAlive::reinit();
 	CInventoryOwner::reinit();
 
