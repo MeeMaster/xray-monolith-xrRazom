@@ -9,6 +9,7 @@
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_artifact_sync.h"
 #include "../sync/xrr_world_items.h"
+#include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_physics_sync.h"
 #include "ai_space.h"
 #include "game_graph.h"
@@ -31,7 +32,8 @@ void XrrNetManager::clear_level_sync_state()
     xrr_npc_lock_clear();
     xrr_destroyed_clear();
     xrr_artifact_sync_clear();
-    xrr_world_items_reset_maps();
+    xrr_world_items_reset_maps();   // clears shared mirror map (no entity release)
+    xrr_world_objects_reset_maps(); // drops world-object accumulator + fixup queue
     xrr_physics_sync_reset();
 }
 

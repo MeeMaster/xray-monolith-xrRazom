@@ -152,6 +152,9 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::JOIN_ACHIEVEMENTS:            return "JOIN_ACHV";
     case XrrMsgType::ACHIEVEMENT_EARNED:           return "ACHV_EARN";
     case XrrMsgType::PEER_PUSH:                    return "PEER_PUSH";
+    case XrrMsgType::WORLD_OBJECT_SPAWN:           return "W_OBJ_SPW";
+    case XrrMsgType::WORLD_OBJECT_REMOVE:          return "W_OBJ_REM";
+    case XrrMsgType::JOIN_OBJECTS_AUTH:            return "JOIN_W_OBJ";
     default:                                       return "UNKNOWN";
     }
 }

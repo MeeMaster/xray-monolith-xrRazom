@@ -159,15 +159,9 @@ static bool get_player_positions(XrrNetManager* mgr, Fvector& host_pos, Fvector&
     return true;
 }
 
-static CObject* resolve_object(u16 id)
-{
-    CObject* obj = Level().Objects.net_Find(id);
-    if (obj) return obj;
-    u16 local_id = xrr_host_to_local_item_id(id);
-    if (local_id != u16(-1))
-        obj = Level().Objects.net_Find(local_id);
-    return obj;
-}
+// Thin shim — the actual resolve lives in xrr_mirror_map so destroyable_sync,
+// telekinesis_sync, and physics_sync share one canonical implementation.
+static CObject* resolve_object(u16 id) { return xrr_resolve_host_id(id); }
 
 // ── Character-on-prop detection ──────────────────────────────────────────────
 //
@@ -1398,8 +1392,15 @@ void xrr_handle_phys_state_bulk(XrrReader& rd)
         (void)host_settled;
         XrrNetManager* mgr = XrrNetManager::get();
         if (!mgr) continue;
+        // Key the snapshot map by PEER-LOCAL id (obj->ID()), not the wire
+        // host id.  apply_kinematic_interp looks up entities via
+        // Level().Objects.net_Find on the map key directly — for mirror
+        // entries (host_id != local_id) keying by host_id silently fails
+        // the lookup and the mirror stays static.  is_body_disabled is
+        // also queried by local_id (CPHCollisionDamageReceiver gating).
+        const u16 local_id = static_cast<u16>(obj->ID());
         mgr->phys_broadcast().push_kinematic_snapshot(
-            object_id, host_st.position, host_st.quaternion, shell);
+            local_id, host_st.position, host_st.quaternion, shell);
         ++applied;
     }
 
@@ -1473,13 +1474,10 @@ void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,
 
     mgr->phys_broadcast().mark_interesting(target_id);
 
-    u16 wire_id = target_id;
-    if (!mgr->is_host())
-    {
-        u32 host_id = xrr_local_to_host_item_id(target_id);
-        if (host_id != 0)
-            wire_id = static_cast<u16>(host_id);
-    }
+    // Peer must translate its local id into host's wire id space.
+    const u16 wire_id = mgr->is_host()
+        ? target_id
+        : xrr_wire_id_from_local(target_id);
 
     XrrWriter w;
     w.w_u16(wire_id);
@@ -1614,9 +1612,12 @@ void xrr_handle_join_phys_objects(XrrReader& rd)
         // the prop before the first PHYS_STATE_BULK arrives) and a first
         // snapshot exists in m_kin_snapshots for apply_kinematic_interp
         // to lerp toward once the second broadcast lands.
+        // Key by PEER-LOCAL id (obj->ID()), not the wire host id — see
+        // xrr_handle_phys_state_bulk for the rationale.
         if (XrrNetManager* mgr = XrrNetManager::get())
             mgr->phys_broadcast().push_kinematic_snapshot(
-                object_id, st.position, st.quaternion, psh->PPhysicsShell());
+                static_cast<u16>(obj->ID()), st.position, st.quaternion,
+                psh->PPhysicsShell());
 
         ++applied;
     }

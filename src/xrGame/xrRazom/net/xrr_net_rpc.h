@@ -235,6 +235,30 @@ enum class XrrMsgType : u8
     // otherwise relays to target's connection — same pattern as PEER_GIVE_ITEM).
     // Payload: u64 target_netid, f32 dx, f32 dz (unit horizontal vector).
     PEER_PUSH            = 0x71,
+
+    // --- World-object sync (non-item dynamic visuals: debris, lamps, generic
+    // physic props, vehicles — anything CSE_PHSkeleton-derived that isn't a
+    // CSE_ALifeItem or CSE_ALifeCreatureAbstract).  Parallel to the WORLD_ITEM
+    // channel; shares the host_id ↔ peer_local_id translation map in
+    // xrr_mirror_map.{h,cpp} so physics sync / telekinesis / artifact sync
+    // all resolve non-item mirrors transparently. ---
+    //
+    // Payload (SPAWN): u32 host_id, str section, str visual,
+    //                  f32 px, f32 py, f32 pz, f32 qx, f32 qy, f32 qz, f32 qw,
+    //                  u32 lvid, u16 gvid.
+    // Payload (REMOVE): u32 host_id.
+    WORLD_OBJECT_SPAWN   = 0x72, // host → peers: non-item dynamic visual came online
+    WORLD_OBJECT_REMOVE  = 0x73, // host → peers: non-item dynamic visual destroyed/offline
+
+    // --- Authoritative reconciliation for non-item world objects ---
+    // Chunked: each packet carries (u16 count, count × {u16 id, str section}).
+    // count == 0 is the terminator chunk; on receipt peer runs reconciliation:
+    //   • peer-local id NOT in host set    → release (covers host-removed all.spawn)
+    //   • section mismatch                  → release; mirror with fresh local id
+    //   • peer-local id in host set         → record identity link N → N
+    //   • host id absent from peer's alife  → spawn mirror, record host_id → local_id
+    // Chunking pattern mirrors JOIN_PHYS_OBJECTS.
+    JOIN_OBJECTS_AUTH    = 0x74, // host → joining peer: full non-item world-object set
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

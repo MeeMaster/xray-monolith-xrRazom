@@ -6,6 +6,7 @@
 #include "xrr_pda_sync.h"
 #include "xrr_container_sync.h"
 #include "xrr_world_items.h"
+#include "xrr_world_objects.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -152,10 +153,13 @@ void xrr_on_object_net_spawn(CGameObject* obj)
         return;
     }
 
-    // Ground items: broadcast WORLD_ITEM_SPAWN for independent items coming online.
+    // Non-monsters: route through both world-item (items) and world-object
+    // (non-item dynamic visuals — debris, lamps, generic phys props) channels.
+    // Each filters by SE type so only the right channel emits.
     if (!smart_cast<CCustomMonster*>(obj))
     {
         xrr_on_world_item_online(obj->ID());
+        xrr_on_world_object_online(obj->ID());
         return;
     }
     CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);

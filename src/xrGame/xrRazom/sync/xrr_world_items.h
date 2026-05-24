@@ -58,7 +58,7 @@ void xrr_world_items_clear();
 // Entities go offline naturally during level unload — releasing mid-frame crashes.
 void xrr_world_items_reset_maps();
 
-// Peer-side ID translation for physics sync.
-// Translates dynamically-spawned item IDs between host and peer address spaces.
-u16 xrr_host_to_local_item_id(u32 host_id);  // returns 0xFFFF if not found
-u32 xrr_local_to_host_item_id(u16 local_id);  // returns 0 if not found
+// Peer-side ID translation now lives in xrr_mirror_map.h (shared across the
+// item and non-item world-object channels). Existing callers including this
+// header keep getting the accessors via the transitive include below.
+#include "xrr_mirror_map.h"

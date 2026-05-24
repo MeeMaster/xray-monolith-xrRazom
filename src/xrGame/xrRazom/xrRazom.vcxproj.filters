@@ -260,6 +260,12 @@
     <ClCompile Include="sync\xrr_item_snapshot.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_mirror_map.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_world_objects.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_destroyable_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -285,6 +291,12 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_item_snapshot.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_mirror_map.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_world_objects.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_destroyable_sync.h">

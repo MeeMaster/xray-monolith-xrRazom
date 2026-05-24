@@ -10,6 +10,7 @@
 #include "Hit.h"
 #include "GameObject.h"
 #include "xrr_physics_sync.h"
+#include "xrr_mirror_map.h"  // xrr_wire_id_from_local / xrr_resolve_host_id
 
 // ── Destroyed-object tracking ───────────────────────────────────────────────
 
@@ -38,7 +39,9 @@ void xrr_send_peer_destroyable_hit(u16 target_id, const SHit& hit)
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());
-    w.w_u16(target_id);
+    // Translate peer-local id into host's wire id space — for mirror props
+    // (host_id != local_id) host's net_Find would otherwise miss the target.
+    w.w_u16(xrr_wire_id_from_local(target_id));
     w.w_f32(hit.power);
     w.w_f32(hit.dir.x); w.w_f32(hit.dir.y); w.w_f32(hit.dir.z);
     w.w_u16(hit.boneID);
@@ -144,7 +147,9 @@ void xrr_handle_destroyable_destroy(XrrReader& rd)
     if (!g_pGameLevel) return;
     xrr_destroyed_add(object_id);
 
-    CObject* obj = Level().Objects.net_Find(object_id);
+    // Resolve via shared mirror map — direct net_Find for identity-mapped,
+    // map translation for host-runtime-spawned mirrors.
+    CObject* obj = xrr_resolve_host_id(object_id);
     if (!obj) return;
 
     if (xrr_force_destroy_object(obj, hit_dir)) return;
@@ -166,7 +171,7 @@ void xrr_handle_explosive_explode(XrrReader& rd)
     if (!g_pGameLevel) return;
     xrr_destroyed_add(object_id);
 
-    CObject* obj = Level().Objects.net_Find(object_id);
+    CObject* obj = xrr_resolve_host_id(object_id);
     if (!obj) return;
 
     s_peer_explosion_in_progress = true;
@@ -206,7 +211,7 @@ void xrr_handle_join_destroyed_objects(XrrReader& rd)
         const u16 object_id = rd.r_u16();
         xrr_destroyed_add(object_id);
 
-        CObject* obj = Level().Objects.net_Find(object_id);
+        CObject* obj = xrr_resolve_host_id(object_id);
         if (!obj) continue;
 
         Fvector up; up.set(0.f, 1.f, 0.f);

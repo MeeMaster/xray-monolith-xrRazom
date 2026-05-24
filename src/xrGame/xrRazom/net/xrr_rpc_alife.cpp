@@ -7,6 +7,7 @@
 #include "../mirror/xrr_mirror_apply.h"
 #include "../mirror/xrr_mirror_registry.h"
 #include "../sync/xrr_world_items.h"
+#include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_artifact_sync.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
@@ -301,6 +302,15 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         return true;
     case XrrMsgType::JOIN_EXPLOSIVES_AUTH:
         xrr_handle_join_explosives_auth(rd);
+        return true;
+    case XrrMsgType::WORLD_OBJECT_SPAWN:
+        xrr_handle_world_object_spawn(rd);
+        return true;
+    case XrrMsgType::WORLD_OBJECT_REMOVE:
+        xrr_handle_world_object_remove(rd);
+        return true;
+    case XrrMsgType::JOIN_OBJECTS_AUTH:
+        xrr_handle_join_objects_auth(rd);
         return true;
     case XrrMsgType::JOIN_ARTIFACT_PATHS:
     {

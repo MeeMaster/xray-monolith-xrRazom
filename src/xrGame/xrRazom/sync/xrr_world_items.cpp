@@ -1,6 +1,8 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_world_items.h"
+#include "xrr_mirror_map.h"
+#include "xrr_world_objects.h"  // chained dispatch for non-item dynamic visuals
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../mirror/xrr_mirror_registry.h"
@@ -69,9 +71,10 @@ static u32 pop_world_item_exclude(u16 item_id)
 }
 
 // ── Peer-side tracking map ──────────────────────────────────────────────────
-
-static xr_map<u32, u16> s_host_to_local;  // host_item_id → peer-local alife id
-static xr_map<u16, u32> s_local_to_host;  // peer-local alife id → host_item_id
+// host_id ↔ local_id translation lives in xrr_mirror_map.{h,cpp} and is
+// shared with the non-item world-object channel (debris, generic physic
+// props, lamps, ...). Items, debris, and generic objects coexist in the
+// same alife ID space so a single map is correct.
 
 // ── Deferred position fixup ────────────────────────────────────────────────
 // CGameObject is created asynchronously (queued spawn packet), so we can't
@@ -112,6 +115,11 @@ static xr_vector<PendingFixup> s_pending_peer_destroys;  // reuse struct (only l
 void xrr_world_items_update()
 {
     u32 now = Device.dwFrame;
+
+    // Sibling channel: drain world-object transform fixups.  Same per-tick
+    // cadence, same lifecycle constraints — co-locating avoids duplicating
+    // the Device.dwFrame plumbing in xrr_net_manager::update().
+    xrr_world_objects_tick();
 
     // ── Peer: deferred position fixups for synced ground items ──
     if (!s_pending_fixups.empty())
@@ -182,40 +190,9 @@ void xrr_world_items_update()
 
 void xrr_world_items_clear()
 {
-    const CALifeSimulator* alife_c = ai().get_alife();
-    if (alife_c && !s_host_to_local.empty())
-    {
-        CALifeSimulator* alife = const_cast<CALifeSimulator*>(alife_c);
-        u32 destroyed = 0;
-        for (const auto& kv : s_host_to_local)
-        {
-            u16 cid = kv.second;
-            CSE_Abstract* se = alife_c->objects().object(cid, true);
-            if (!se) continue;
-
-            CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
-            if (ao && ao->m_bOnline && g_pGameLevel)
-            {
-                NET_Packet P;
-                P.w_begin(M_EVENT);
-                P.w_u32(Level().timeServer());
-                P.w_u16(GE_DESTROY);
-                P.w_u16(cid);
-                Level().Send(P, net_flags(TRUE, TRUE));
-                ++destroyed;
-            }
-            else
-            {
-                alife->release(se, true);
-                ++destroyed;
-            }
-        }
-        if (destroyed)
-            Msg("[xrRazom] world_items_clear: released %u items", destroyed);
-    }
-
-    s_host_to_local.clear();
-    s_local_to_host.clear();
+    // Shared map release — also covers non-item world-object mirrors.
+    // Idempotent: second caller (xrr_world_objects_clear) sees empty map.
+    xrr_mirror_map_release_all();
     s_suppress.clear();
     s_pending_fixups.clear();
     s_pending_rejects.clear();
@@ -224,8 +201,7 @@ void xrr_world_items_clear()
 
 void xrr_world_items_reset_maps()
 {
-    s_host_to_local.clear();
-    s_local_to_host.clear();
+    xrr_mirror_map_clear();
     s_suppress.clear();
     s_pending_fixups.clear();
     s_pending_rejects.clear();
@@ -403,33 +379,51 @@ void xrr_on_world_item_taken(u16 item_id)
 void xrr_on_world_item_offline(u16 item_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host())
+    {
+        xrr_on_world_object_offline(item_id);  // safe no-op when not host
+        return;
+    }
 
     mgr->phys_broadcast().on_object_destroyed(item_id);
 
     const CALifeSimulator* alife = ai().get_alife();
-    if (!alife) return;
+    if (!alife)
+    {
+        xrr_on_world_object_offline(item_id);
+        return;
+    }
 
     CSE_Abstract* se = alife->objects().object(item_id, true);
-    if (!is_ground_item_se(se)) return;
-
-    broadcast_world_item_remove(item_id);
+    if (is_ground_item_se(se))
+        broadcast_world_item_remove(item_id);
+    else
+        xrr_on_world_object_offline(item_id);
 }
 
 void xrr_on_world_item_destroy(u16 item_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host())
+    {
+        xrr_on_world_object_destroy(item_id);
+        return;
+    }
 
     mgr->phys_broadcast().on_object_destroyed(item_id);
 
     const CALifeSimulator* alife = ai().get_alife();
-    if (!alife) return;
+    if (!alife)
+    {
+        xrr_on_world_object_destroy(item_id);
+        return;
+    }
 
     CSE_Abstract* se = alife->objects().object(item_id, true);
-    if (!is_ground_item_se(se)) return;
-
-    broadcast_world_item_remove(item_id);
+    if (is_ground_item_se(se))
+        broadcast_world_item_remove(item_id);
+    else
+        xrr_on_world_object_destroy(item_id);
 }
 
 // ── Join bulk ───────────────────────────────────────────────────────────────
@@ -503,8 +497,7 @@ static void spawn_ground_item(u32 host_item_id, const char* section,
         am->a_elapsed = ammo_elapsed;
     }
 
-    s_host_to_local[host_item_id] = se->ID;
-    s_local_to_host[se->ID] = host_item_id;
+    xrr_mirror_map_record(host_item_id, se->ID);
 
     CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
     if (dyn && !dyn->m_bOnline)
@@ -532,6 +525,12 @@ static void release_ground_item(u16 local_id)
 
     CSE_Abstract* se = alife->objects().object(local_id, true);
     if (!se) return;
+
+    // Peer-side phys-sync cleanup — host's hook runs from xrServer events,
+    // peer has no equivalent so we drop kin-snapshot / body-disabled / etc.
+    // here.  Idempotent for items (which usually aren't tracked).
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        mgr->phys_broadcast().on_object_destroyed(local_id);
 
     CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
     if (ao && ao->m_bOnline)
@@ -579,8 +578,7 @@ static bool try_link_existing_world_item(u32 host_item_id, const char* section,
         return false;
     }
 
-    s_host_to_local[host_item_id] = static_cast<u16>(host_item_id);
-    s_local_to_host[static_cast<u16>(host_item_id)] = host_item_id;
+    xrr_mirror_map_record(host_item_id, static_cast<u16>(host_item_id));
 
     if (CSE_ALifeInventoryItem* inv = smart_cast<CSE_ALifeInventoryItem*>(existing))
         inv->m_fCondition = condition;
@@ -625,7 +623,7 @@ void xrr_handle_world_item_spawn(XrrReader& rd)
     std::memcpy(sec_buf, section.ptr, sec_len);
     sec_buf[sec_len] = '\0';
 
-    if (s_host_to_local.count(host_item_id))
+    if (xrr_mirror_map_has_host(host_item_id))
         return;
 
     if (try_link_existing_world_item(host_item_id, sec_buf, condition,
@@ -640,13 +638,22 @@ void xrr_handle_world_item_remove(XrrReader& rd)
 {
     u32 host_item_id = rd.r_u32();
 
-    auto it = s_host_to_local.find(host_item_id);
-    if (it == s_host_to_local.end())
-        return;
+    // Resolve via map first, fall back to identity if peer's alife happens
+    // to hold the same id (e.g. all.spawn item host removed before a
+    // matching WORLD_ITEM_SPAWN identity-linked it on peer).
+    u16 local_id = xrr_host_to_local_item_id(host_item_id);
+    if (local_id == u16(-1))
+    {
+        if (g_pGameLevel && Level().Objects.net_Find(static_cast<u16>(host_item_id)))
+            local_id = static_cast<u16>(host_item_id);
+        else
+            return;
+    }
+    else
+    {
+        xrr_mirror_map_erase_host(host_item_id);
+    }
 
-    u16 local_id = it->second;
-    s_host_to_local.erase(it);
-    s_local_to_host.erase(local_id);
     release_ground_item(local_id);
 }
 
@@ -660,9 +667,7 @@ void xrr_handle_world_item_link_local(XrrReader& rd)
     const u32 peer_local_id = rd.r_u32();
     if (!rd.good()) return;
 
-    const u16 local_id = static_cast<u16>(peer_local_id);
-    s_host_to_local[host_item_id] = local_id;
-    s_local_to_host[local_id]     = host_item_id;
+    xrr_mirror_map_record(host_item_id, static_cast<u16>(peer_local_id));
 }
 
 void xrr_handle_join_world_items(XrrReader& rd)
@@ -696,7 +701,7 @@ void xrr_handle_join_world_items(XrrReader& rd)
         std::memcpy(sec_buf, section.ptr, sec_len);
         sec_buf[sec_len] = '\0';
 
-        if (s_host_to_local.count(host_item_id))
+        if (xrr_mirror_map_has_host(host_item_id))
             continue;
 
         if (try_link_existing_world_item(host_item_id, sec_buf, condition,
@@ -782,16 +787,4 @@ void xrr_handle_join_explosives_auth(XrrReader& rd)
         static_cast<u32>(host_set.size()), static_cast<u32>(to_release.size()));
 }
 
-// ── Public ID translation (for physics sync) ──────────────────────────────
-
-u16 xrr_host_to_local_item_id(u32 host_id)
-{
-    auto it = s_host_to_local.find(host_id);
-    return (it != s_host_to_local.end()) ? it->second : u16(-1);
-}
-
-u32 xrr_local_to_host_item_id(u16 local_id)
-{
-    auto it = s_local_to_host.find(local_id);
-    return (it != s_local_to_host.end()) ? it->second : 0;
-}
+// xrr_host_to_local_item_id / xrr_local_to_host_item_id live in xrr_mirror_map.cpp.

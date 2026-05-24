@@ -10,6 +10,7 @@
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_world_items.h"
+#include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_trade_sync.h"
@@ -795,7 +796,8 @@ void XrrNetManager::end_session()
     clear_pending_restore();
     xrr_clear_synced_containers();
     xrr_clear_pending_npc_lock();
-    xrr_world_items_clear();
+    xrr_world_items_clear();   // releases shared mirror map via xrr_mirror_map_release_all
+    xrr_world_objects_clear(); // drops world-object accumulator + fixup queue
     xrr_artifact_sync_clear();
     xrr_npc_lock_clear();
     xrr_trade_sync_clear();

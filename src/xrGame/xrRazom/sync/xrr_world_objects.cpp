@@ -1,0 +1,646 @@
+#include "stdafx.h"
+#include "pch_script.h"
+#include "xrr_world_objects.h"
+#include "xrr_mirror_map.h"
+#include "../net/xrr_net_manager.h"
+#include "../net/xrr_net_rpc.h"
+#include "../core/xrr_buf.h"
+#include "../ai/xrr_ai_broadcast.h"   // XRR_BULK_CHUNK_BYTES
+#include "Level.h"
+#include "GameObject.h"
+#include "PhysicsShellHolder.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
+#include "xrServer_Objects_ALife.h"
+#include "xrServer_Objects_ALife_Items.h"
+#include "xrServer_Objects_ALife_Monsters.h"
+#include "../../xrphysics/PhysicsShell.h"
+#include "../../xrServerEntities/PHSynchronize.h"
+#include <cstring>
+
+extern CSE_Abstract* CALifeSimulator__spawn_item2(
+    CALifeSimulator* self, LPCSTR section, const Fvector& position,
+    u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id,
+    ALife::_OBJECT_ID id_parent);
+
+// ── Filter ─────────────────────────────────────────────────────────────────
+
+bool xrr_is_world_object_se(CSE_Abstract* se)
+{
+    if (!se || se->ID_Parent != u16(-1)) return false;
+    if (!smart_cast<CSE_PHSkeleton*>(se)) return false;            // physics-skeleton mixin
+    if (smart_cast<CSE_ALifeItem*>(se)) return false;              // items have their own channel
+    if (smart_cast<CSE_ALifeCreatureAbstract*>(se)) return false;  // NPCs / monsters
+    return true;
+}
+
+// ── Deferred peer-side transform fixup ────────────────────────────────────
+// Peer's alife spawn → add_online is asynchronous: the CGameObject pops up
+// next frame.  Stash the host's authoritative transform and apply it once
+// the shell exists; mirrors the world-items pattern but carries a rotation
+// (debris arrives in arbitrary orientation).
+
+struct PendingObjectFixup
+{
+    u16     local_id;
+    Fvector pos;
+    Fquaternion quat;
+    u32     frame;
+};
+static xr_vector<PendingObjectFixup> s_pending_fixups;
+
+// ── Peer-side join-auth accumulator ──────────────────────────────────────
+// JOIN_OBJECTS_AUTH is chunked.  Each chunk appends to this set; the
+// terminator chunk (count == 0) flushes the reconciliation.
+
+// Auth flags (wire-stable; future bits welcome).
+//   SPAWN_SAFE — host's SE is a vanilla CSE_ALifeObjectPhysic.  Peer is
+//   safe to runtime-spawn this id via alife->spawn_item if it isn't
+//   present in the local alife.  Helicopters / cars / lamps / projectors
+//   /etc. need extra runtime data (startup_animation cycle, configured
+//   graph vertex, light params, ...) that bare alife->spawn_item won't
+//   set — those crash CHelicopter::net_Spawn → PlayCycle("") if we try.
+static constexpr u8 AUTH_F_SPAWN_SAFE = 0x01;
+
+struct AuthEntry
+{
+    u32         host_id;
+    u8          flags;
+    xr_string   section;
+    xr_string   visual;
+    Fvector     pos;
+    Fquaternion quat;
+};
+static xr_vector<AuthEntry> s_auth_pending;
+static bool                 s_auth_in_progress = false;
+
+// ── Helpers ────────────────────────────────────────────────────────────────
+
+static void write_object_fields(XrrWriter& w, CSE_Abstract* se)
+{
+    CSE_ALifeDynamicObjectVisual* dyn = smart_cast<CSE_ALifeDynamicObjectVisual*>(se);
+    const Fvector pos = se->o_Position;
+    const u32 lvid = dyn ? dyn->m_tNodeID  : 0;
+    const u16 gvid = dyn ? dyn->m_tGraphID : 0;
+
+    // Pull pivot position from the live CGameObject (not sync->get_State —
+    // that returns the body COM, which when used as o_Position on peer
+    // offsets the spawned shell by mass_center).  Rotation comes from
+    // get_State (body rotation == pivot rotation since mass_center is a
+    // translation offset only).  Debris is created online so the shell
+    // already exists when this runs.
+    Fquaternion quat;
+    quat.x = 0.f; quat.y = 0.f; quat.z = 0.f; quat.w = 1.f;
+    Fvector live_pos = pos;
+    if (g_pGameLevel)
+    {
+        if (CObject* obj = Level().Objects.net_Find(static_cast<u16>(se->ID)))
+        {
+            live_pos = obj->Position();
+            if (CGameObject* go = smart_cast<CGameObject*>(obj))
+            {
+                if (CPhysicsShellHolder* psh = go->cast_physics_shell_holder())
+                {
+                    if (psh->PHGetSyncItemsNumber() > 0)
+                    {
+                        if (CPHSynchronize* sync = psh->PHGetSyncItem(0))
+                        {
+                            SPHNetState st;
+                            sync->get_State(st);
+                            quat = st.quaternion;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    w.w_u32(static_cast<u32>(se->ID));
+    w.w_str(se->s_name.c_str());
+    CSE_Visual* vis = smart_cast<CSE_Visual*>(se);
+    pcstr visual = vis ? vis->get_visual() : "";
+    w.w_str(visual ? visual : "");
+    w.w_f32(live_pos.x); w.w_f32(live_pos.y); w.w_f32(live_pos.z);
+    w.w_f32(quat.x); w.w_f32(quat.y); w.w_f32(quat.z); w.w_f32(quat.w);
+    w.w_u32(lvid);
+    w.w_u16(gvid);
+}
+
+static void broadcast_world_object_spawn(CSE_Abstract* se)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+
+    XrrWriter w;
+    write_object_fields(w, se);
+    mgr->send_rpc_all(XrrMsgType::WORLD_OBJECT_SPAWN, w.buf);
+
+    // Ensure host's physics broadcaster starts tracking the prop immediately.
+    // Debris is born already-moving (NotificatePart applied impulse + inherited
+    // velocity), so without an explicit mark it might escape the 1 Hz proximity
+    // scan window entirely and the peer's mirror would freeze at spawn pose.
+    mgr->phys_broadcast().mark_interesting(static_cast<u16>(se->ID));
+}
+
+static void broadcast_world_object_remove(u16 object_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+
+    XrrWriter w;
+    w.w_u32(static_cast<u32>(object_id));
+    mgr->send_rpc_all(XrrMsgType::WORLD_OBJECT_REMOVE, w.buf);
+}
+
+static void release_local_object(u16 local_id)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    CSE_Abstract* se = alife->objects().object(local_id, true);
+    if (!se) return;
+
+    // Peer-side: drop any phys-sync state tied to this entity.  Host's
+    // hook fires from xrServer event processing; peer has no equivalent
+    // bridge so we clean up explicitly here.  Idempotent — no-op if the
+    // id was never tracked.
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        mgr->phys_broadcast().on_object_destroyed(local_id);
+
+    CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
+    if (ao && ao->m_bOnline && g_pGameLevel)
+    {
+        NET_Packet P;
+        P.w_begin(M_EVENT);
+        P.w_u32(Level().timeServer());
+        P.w_u16(GE_DESTROY);
+        P.w_u16(local_id);
+        Level().Send(P, net_flags(TRUE, TRUE));
+    }
+    else
+    {
+        const_cast<CALifeSimulator*>(alife)->release(se, true);
+    }
+}
+
+// Spawn a host-originated world object on peer and record host_id → local_id.
+// `visual` may be empty for ordinary CSE_ALifeObjectPhysic (visual comes from
+// the section ltx); for debris it is the per-piece destroyed_vis_name override.
+static void spawn_world_object(u32 host_id, const char* section, const char* visual,
+                                const Fvector& pos, const Fquaternion& quat,
+                                u32 lvid, u16 gvid)
+{
+    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+    if (!alife) return;
+
+    CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1));
+    if (!se) return;
+
+    if (visual && visual[0])
+    {
+        if (CSE_Visual* v = smart_cast<CSE_Visual*>(se))
+            v->set_visual(visual);
+    }
+
+    xrr_mirror_map_record(host_id, se->ID);
+
+    CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
+    if (dyn && !dyn->m_bOnline)
+    {
+        alife->add_online(dyn, true);
+        s_pending_fixups.push_back({ se->ID, pos, quat, Device.dwFrame });
+    }
+}
+
+// Identity link if peer's local alife already has the same host_id with a
+// matching section.  Otherwise caller must release-and-respawn (section
+// mismatch) or spawn-fresh-with-local-id (no match).
+static bool try_link_existing_world_object(u32 host_id, const char* section)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return false;
+
+    CSE_Abstract* existing = alife->objects().object(static_cast<u16>(host_id), true);
+    if (!existing) return false;
+    if (existing->ID_Parent != u16(-1)) return false;
+    if (xr_strcmp(existing->s_name.c_str(), section) != 0)
+    {
+        Msg("![xrRazom] WorldObject link: section mismatch id=%u local=%s wire=%s",
+            host_id, existing->s_name.c_str(), section);
+        return false;
+    }
+
+    xrr_mirror_map_record(host_id, static_cast<u16>(host_id));
+    return true;
+}
+
+// ── Host-side hooks (called from xrr_alife_send.cpp / engine hooks) ──────
+
+void xrr_on_world_object_online(u16 object_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    CSE_Abstract* se = alife->objects().object(object_id, true);
+    if (!xrr_is_world_object_se(se)) return;
+
+    broadcast_world_object_spawn(se);
+}
+
+void xrr_on_world_object_destroy(u16 object_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+
+    mgr->phys_broadcast().on_object_destroyed(object_id);
+
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    CSE_Abstract* se = alife->objects().object(object_id, true);
+    if (!xrr_is_world_object_se(se)) return;
+
+    broadcast_world_object_remove(object_id);
+}
+
+void xrr_on_world_object_offline(u16 object_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+
+    mgr->phys_broadcast().on_object_destroyed(object_id);
+
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    CSE_Abstract* se = alife->objects().object(object_id, true);
+    if (!xrr_is_world_object_se(se)) return;
+
+    broadcast_world_object_remove(object_id);
+}
+
+// ── Per-frame deferred transform fixup (peer-side) ────────────────────────
+// Invoked from xrr_world_items_update (cheaper than wiring a second per-tick
+// site); world_items and world_objects share the engine update plumbing.
+// Declared in xrr_world_objects.h, called from xrr_world_items_update below.
+
+static void apply_pending_fixups()
+{
+    if (s_pending_fixups.empty()) return;
+    const u32 now = Device.dwFrame;
+
+    auto w = s_pending_fixups.begin();
+    for (auto r = s_pending_fixups.begin(); r != s_pending_fixups.end(); ++r)
+    {
+        if (now <= r->frame) { if (w != r) *w = std::move(*r); ++w; continue; }
+
+        CObject* obj = Level().Objects.net_Find(r->local_id);
+        CPhysicsShellHolder* psh = obj ? smart_cast<CGameObject*>(obj)->cast_physics_shell_holder() : nullptr;
+        if (psh && psh->PPhysicsShell() && psh->PHGetSyncItemsNumber() > 0)
+        {
+            // Position was already correct: alife->spawn_item(section, pivot,
+            // ...) wrote pivot into o_Position, and CPhysicObject::net_Spawn
+            // built the shell with body at pivot+mass_center.  We only need
+            // to apply the orientation override (default spawn is identity).
+            // SetGlTransformDynamic takes a BONE-space matrix (pivot pose);
+            // the engine derives body pose by adding mass_center internally.
+            // Do NOT call sync->set_State here — that writes the BODY to
+            // pivot pose (off by mass_center), and do NOT push_kinematic_
+            // snapshot with pivot — that snapshot buffer expects COM.
+            Fmatrix m;
+            m.mk_xform(r->quat, r->pos);
+            psh->XFORM().set(m);
+            psh->PPhysicsShell()->SetGlTransformDynamic(m);
+            continue;
+        }
+
+        if (now - r->frame <= 60)
+        {
+            if (w != r) *w = std::move(*r);
+            ++w;
+        }
+    }
+    s_pending_fixups.erase(w, s_pending_fixups.end());
+}
+
+// Public hook called from xrr_world_items_update each tick.
+void xrr_world_objects_tick()
+{
+    apply_pending_fixups();
+}
+
+// ── Peer-side handlers ────────────────────────────────────────────────────
+
+void xrr_handle_world_object_spawn(XrrReader& rd)
+{
+    const u32 host_id = rd.r_u32();
+    XrrStrView section = rd.r_str();
+    XrrStrView visual  = rd.r_str();
+    const float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
+    Fquaternion quat;
+    quat.x = rd.r_f32(); quat.y = rd.r_f32();
+    quat.z = rd.r_f32(); quat.w = rd.r_f32();
+    const u32 lvid = rd.r_u32();
+    const u16 gvid = rd.r_u16();
+    if (!rd.good()) return;
+
+    char sec_buf[128], vis_buf[256];
+    const size_t sec_len = section.len < 127 ? section.len : 127u;
+    std::memcpy(sec_buf, section.ptr, sec_len);
+    sec_buf[sec_len] = '\0';
+    const size_t vis_len = visual.len < 255 ? visual.len : 255u;
+    std::memcpy(vis_buf, visual.ptr, vis_len);
+    vis_buf[vis_len] = '\0';
+
+    if (xrr_mirror_map_has_host(host_id)) return;
+
+    if (try_link_existing_world_object(host_id, sec_buf)) return;
+
+    spawn_world_object(host_id, sec_buf, vis_buf, {x, y, z}, quat, lvid, gvid);
+}
+
+void xrr_handle_world_object_remove(XrrReader& rd)
+{
+    const u32 host_id = rd.r_u32();
+    if (!rd.good()) return;
+
+    // Resolve via map first (mirror), fall back to identity (peer's local
+    // alife may have the same id from all.spawn without an explicit map
+    // entry — e.g. host onlined and destroyed an object after auth ran).
+    u16 local_id = xrr_host_to_local_item_id(static_cast<u32>(host_id));
+    if (local_id == u16(-1))
+    {
+        if (g_pGameLevel && Level().Objects.net_Find(static_cast<u16>(host_id)))
+            local_id = static_cast<u16>(host_id);
+        else
+            return;
+    }
+    else
+    {
+        xrr_mirror_map_erase_host(host_id);
+    }
+
+    release_local_object(local_id);
+}
+
+// ── Join-time auth (host-side send, chunked) ─────────────────────────────
+
+// Serialize one entry: { u16 id, u8 flags, str section, str visual,
+//                        f32 px,py,pz, f32 qx,qy,qz,qw }.  Visual + transform
+// let peer mint a working mirror in Pass 2 when SPAWN_SAFE is set.
+static void write_auth_entry(XrrWriter& w, CSE_Abstract* se)
+{
+    u8 flags = 0;
+    // SPAWN_SAFE classes: vanilla generic phys props (obj_physic /
+    // obj_phys_destroyable both register as CSE_ALifeObjectPhysic) and
+    // PHSkeleton debris (obj_phskeleton → CSE_ALifePHSkeletonObject).
+    // Both spawn cleanly via alife->spawn_item with just section + transform.
+    if (smart_cast<CSE_ALifeObjectPhysic*>(se) ||
+        smart_cast<CSE_ALifePHSkeletonObject*>(se))
+        flags |= AUTH_F_SPAWN_SAFE;
+
+    Fquaternion quat; quat.x = 0; quat.y = 0; quat.z = 0; quat.w = 1;
+    Fvector pos = se->o_Position;
+    pcstr visual = "";
+    if (CSE_Visual* vis = smart_cast<CSE_Visual*>(se))
+        visual = vis->get_visual();
+
+    // For online entities pull pivot pose from the live CGameObject.  Note:
+    // sync->get_State().position returns the BODY-COM, not the pivot — using
+    // it as o_Position on peer offsets the spawned shell by mass_center
+    // (~0.3-0.6m up), enough to stuff a barrel into the floor or a wall.
+    // obj->Position() is the pivot, matching what spawn_item expects.
+    // Quaternion comes from get_State because the body rotation equals the
+    // pivot rotation (mass_center is a translation offset only).
+    if (g_pGameLevel)
+    {
+        if (CObject* obj = Level().Objects.net_Find(static_cast<u16>(se->ID)))
+        {
+            pos = obj->Position();
+            if (CGameObject* go = smart_cast<CGameObject*>(obj))
+            {
+                if (CPhysicsShellHolder* psh = go->cast_physics_shell_holder())
+                {
+                    if (psh->PHGetSyncItemsNumber() > 0)
+                    {
+                        if (CPHSynchronize* sync = psh->PHGetSyncItem(0))
+                        {
+                            SPHNetState st;
+                            sync->get_State(st);
+                            quat = st.quaternion;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    w.w_u16(static_cast<u16>(se->ID));
+    w.w_u8(flags);
+    w.w_str(se->s_name.c_str());
+    w.w_str(visual ? visual : "");
+    w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
+    w.w_f32(quat.x); w.w_f32(quat.y); w.w_f32(quat.z); w.w_f32(quat.w);
+}
+
+void xrr_send_join_objects_auth(HSteamNetConnection conn, u64 netid)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    XrrWriter w;
+    u16 count = 0;
+    size_t count_offset = w.buf.size();
+    w.w_u16(0);
+    u32 total = 0;
+
+    const auto& objects = alife->objects().objects();
+    for (const auto& kv : objects)
+    {
+        CSE_Abstract* se = kv.second;
+        if (!xrr_is_world_object_se(se)) continue;
+
+        // Section names can be long-ish; visual paths even longer.  Keep
+        // the flush threshold generous so a single entry can't overflow.
+        if (w.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
+        {
+            memcpy(w.buf.data() + count_offset, &count, 2);
+            XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_OBJECTS_AUTH, w.buf);
+
+            w.buf.clear();
+            count = 0;
+            count_offset = w.buf.size();
+            w.w_u16(0);
+        }
+
+        write_auth_entry(w, se);
+        ++count;
+        ++total;
+    }
+
+    if (count > 0)
+    {
+        memcpy(w.buf.data() + count_offset, &count, 2);
+        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_OBJECTS_AUTH, w.buf);
+    }
+
+    // Terminator chunk (count == 0) signals end-of-stream so peer can run
+    // reconciliation in one pass.
+    {
+        XrrWriter term;
+        term.w_u16(0);
+        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_OBJECTS_AUTH, term.buf);
+    }
+
+    Msg("[xrRazom] JoinObjectsAuth: %u entries -> peer %llu", total, netid);
+}
+
+// ── Join-time auth (peer-side receive + reconcile on terminator) ─────────
+
+static void reconcile_world_objects(const xr_vector<AuthEntry>& host_entries)
+{
+    if (!g_pGameLevel) return;
+    const CALifeSimulator* alife_c = ai().get_alife();
+    if (!alife_c) return;
+    CALifeSimulator* alife = const_cast<CALifeSimulator*>(alife_c);
+
+    // Index host set by id for O(1) lookup.
+    xr_map<u32, const AuthEntry*> host_by_id;
+    for (const AuthEntry& e : host_entries)
+        host_by_id[e.host_id] = &e;
+
+    // Pass 1: walk peer's alife.  Collect releases (host removed it),
+    // section-mismatch releases (will respawn), and identity links.
+    // Skip any entry that's already a mapped mirror — that's a runtime
+    // WORLD_OBJECT_SPAWN that landed during the join window; its local_id
+    // is NOT a host_id and we must not match it against host_by_id.
+    xr_vector<u16> to_release;
+    u32 identity_links = 0;
+    {
+        const auto& objects = alife_c->objects().objects();
+        for (const auto& kv : objects)
+        {
+            CSE_Abstract* se = kv.second;
+            if (!xrr_is_world_object_se(se)) continue;
+
+            const u32 id = static_cast<u32>(se->ID);
+            if (xrr_local_to_host_item_id(static_cast<u16>(id)) != 0)
+                continue;  // already a mirror — its host_id lives elsewhere
+
+            auto it = host_by_id.find(id);
+            if (it == host_by_id.end())
+            {
+                to_release.push_back(static_cast<u16>(id));
+                continue;
+            }
+
+            if (xr_strcmp(se->s_name.c_str(), it->second->section.c_str()) != 0)
+            {
+                Msg("![xrRazom] WorldObjectAuth: section mismatch id=%u local=%s host=%s — releasing",
+                    id, se->s_name.c_str(), it->second->section.c_str());
+                to_release.push_back(static_cast<u16>(id));
+                continue;
+            }
+
+            // Identity link (host_id == local_id) — only if not already mapped.
+            if (!xrr_mirror_map_has_host(id))
+            {
+                xrr_mirror_map_record(id, static_cast<u16>(id));
+                ++identity_links;
+            }
+        }
+    }
+
+    for (u16 id : to_release)
+        release_local_object(id);
+
+    // Pass 2: mint mirrors for host-only entries.  Gated to SPAWN_SAFE
+    // (vanilla CSE_ALifeObjectPhysic) — helicopters / cars / lamps /
+    // projectors need extra runtime data that bare alife->spawn_item
+    // doesn't carry and would crash net_Spawn (see PlayCycle("") regression).
+    u32 spawned = 0;
+    u32 skipped_unsafe = 0;
+    for (const AuthEntry& e : host_entries)
+    {
+        if (xrr_mirror_map_has_host(e.host_id)) continue;
+        CSE_Abstract* probe = alife_c->objects().object(static_cast<u16>(e.host_id), true);
+        if (probe) continue;  // identity-linked or released above
+
+        if (!(e.flags & AUTH_F_SPAWN_SAFE))
+        {
+            ++skipped_unsafe;
+            if (skipped_unsafe <= 8)
+                Msg("![xrRazom] WorldObjectAuth: skipping non-safe class id=%u section=%s",
+                    e.host_id, e.section.c_str());
+            continue;
+        }
+
+        spawn_world_object(e.host_id, e.section.c_str(),
+                           e.visual.empty() ? "" : e.visual.c_str(),
+                           e.pos, e.quat, /*lvid*/0, /*gvid*/0);
+        ++spawned;
+    }
+
+    Msg("[xrRazom] WorldObjectAuth: host=%u local_released=%u identity_links=%u spawned=%u skipped_unsafe=%u",
+        static_cast<u32>(host_entries.size()),
+        static_cast<u32>(to_release.size()), identity_links, spawned, skipped_unsafe);
+}
+
+void xrr_handle_join_objects_auth(XrrReader& rd)
+{
+    const u16 count = rd.r_u16();
+    if (!rd.good()) return;
+
+    if (!s_auth_in_progress)
+    {
+        s_auth_pending.clear();
+        s_auth_in_progress = true;
+    }
+
+    if (count == 0)
+    {
+        // Terminator — run reconciliation, then reset.
+        reconcile_world_objects(s_auth_pending);
+        s_auth_pending.clear();
+        s_auth_in_progress = false;
+        return;
+    }
+
+    for (u16 i = 0; i < count && rd.good(); ++i)
+    {
+        const u16 id    = rd.r_u16();
+        const u8  flags = rd.r_u8();
+        XrrStrView section = rd.r_str();
+        XrrStrView visual  = rd.r_str();
+        AuthEntry entry;
+        entry.host_id = static_cast<u32>(id);
+        entry.flags   = flags;
+        entry.section.assign(section.ptr, section.len);
+        entry.visual.assign(visual.ptr, visual.len);
+        entry.pos.x = rd.r_f32(); entry.pos.y = rd.r_f32(); entry.pos.z = rd.r_f32();
+        entry.quat.x = rd.r_f32(); entry.quat.y = rd.r_f32();
+        entry.quat.z = rd.r_f32(); entry.quat.w = rd.r_f32();
+        if (!rd.good()) break;
+        s_auth_pending.push_back(std::move(entry));
+    }
+}
+
+// ── Reset / clear (called from session-end + level-transition orchestration) ──
+
+void xrr_world_objects_clear()
+{
+    s_pending_fixups.clear();
+    s_auth_pending.clear();
+    s_auth_in_progress = false;
+}
+
+void xrr_world_objects_reset_maps()
+{
+    s_pending_fixups.clear();
+    s_auth_pending.clear();
+    s_auth_in_progress = false;
+}

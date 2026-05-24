@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_telekinesis_sync.h"
 #include "xrr_physics_sync.h"
+#include "xrr_mirror_map.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
@@ -24,11 +25,16 @@ static xr_hash_map<u16, TeleGrabEntry>  s_host_grabs;
 
 static xr_hash_map<u16, TelePeerEntry>  s_peer_grabs;
 
-// ── Object resolution (same pattern as xrr_physics_sync.cpp) ─────────────
+// ── Object resolution ─────────────────────────────────────────────────────
+// Wire ids on TELE_GRAB / TELE_RELEASE are host-canonical.  Use the shared
+// mirror-map resolver so Pass-2 spawned mirrors (host runtime-spawned phys
+// props where host_id != peer_local_id) resolve correctly.  Host-side
+// callers pass their own local ids, which resolve via the direct net_Find
+// branch of xrr_resolve_host_id (identity case).
 
 static CPhysicsShellHolder* resolve_psh(u16 id)
 {
-    CObject* obj = Level().Objects.net_Find(id);
+    CObject* obj = xrr_resolve_host_id(id);
     if (!obj) return nullptr;
     CGameObject* go = smart_cast<CGameObject*>(obj);
     if (!go) return nullptr;

@@ -3,6 +3,7 @@
 #include "xrr_join_sync.h"
 #include "xrr_container_sync.h"
 #include "xrr_world_items.h"
+#include "xrr_world_objects.h"
 #include "xrr_destroyable_sync.h"
 #include "xrr_physics_sync.h"
 #include "xrr_telekinesis_sync.h"
@@ -633,6 +634,13 @@ void world_items(HSteamNetConnection conn, u64 netid)
 void explosives_auth(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_explosives_auth(conn, netid);
+}
+
+// ── World objects (non-item dynamic visuals) auth ──────────────────────────
+
+void world_objects_auth(HSteamNetConnection conn, u64 netid)
+{
+    xrr_send_join_objects_auth(conn, netid);
 }
 
 // ── Destroyed objects ───────────────────────────────────────────────────────
