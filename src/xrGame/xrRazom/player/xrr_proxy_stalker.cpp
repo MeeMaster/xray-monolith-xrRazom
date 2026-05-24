@@ -15,6 +15,8 @@
 #include "stalker_animation_pair.h"
 #include "stalker_movement_manager_smart_cover.h"
 #include "CharacterPhysicsSupport.h"
+#include "PHMovementControl.h"
+#include "../../../xrPhysics/PHCharacter.h"
 #include "Inventory.h"
 #include "Weapon.h"
 #include "WeaponMagazined.h"
@@ -45,16 +47,74 @@ BOOL CProxyStalker::net_Spawn(CSE_Abstract* DC)
     m_enable_anomalies_damage      = true;
     DisableTalk();
     DisableTrade();
-    // Filter all proxy↔physics-prop contacts so the kinematic-driven proxy
-    // never imparts momentum to barrels/boxes via ODE penetration.  All
-    // prop motion comes from the debounced kicks replicated through
-    // xrr_physics_sync, applied symmetrically on every side.  Without
-    // this filter, peer's real-actor ODE pushed props one way and host's
-    // kinematic proxy pushed them differently → ~1 m position drift over
-    // a single doorway push.  See actor_phys_prop_filter_cb for the
-    // symmetric install on the local actor side.
-    xrr_install_actor_prop_filter(character_physics_support()->movement());
+    // PHASE-1 PIVOT (host-authoritative kinematic): see Actor.cpp.  On host
+    // side the velocity-fed proxy MUST push host's prop via natural ODE
+    // contact so the peer-originating push is reflected in host's state
+    // stream.  Filter would suppress that.  On peer side the proxy's
+    // contact with the peer's prop body is irrelevant because the prop
+    // body is disabled by push_kinematic_snapshot — no contact response
+    // runs.
+    // xrr_install_actor_prop_filter(character_physics_support()->movement());
+
+    // DIAGNOSTIC: log proxy↔prop contacts so we can verify ODE is actually
+    // generating them when peer is pressing into a box.
+    xrr_install_proxy_contact_logger(character_physics_support()->movement());
+
     return TRUE;
+}
+
+void CProxyStalker::apply_remote_velocity(const Fvector& v)
+{
+    m_remote_velocity = v;
+    m_remote_velocity_ts = Device.dwTimeGlobal;
+
+    // Latch "active" samples (magnitude > 0.5 m/s) so we can hold the last
+    // good walking velocity across the noise frames where peer's intent
+    // override misses.  See the m_remote_velocity_active comment in the
+    // header for the full rationale.
+    const float mag_xz_sq = v.x*v.x + v.z*v.z;
+    if (mag_xz_sq > 0.5f * 0.5f)
+    {
+        m_remote_velocity_active    = v;
+        m_remote_velocity_active_ts = m_remote_velocity_ts;
+    }
+
+    // Mirror to the contact-callback lookup table so proxy_contact_log_cb can
+    // push physics props in the player's INTENT direction rather than the
+    // proxy's pinned actual velocity.  Key by the character dBodyID — the
+    // body pointer is stable for the proxy's lifetime.
+    if (auto* mc = character_physics_support()->movement())
+    {
+        if (auto* ch = mc->PHCharacter())
+        {
+            if (auto* body = ch->get_body())
+                xrr_set_proxy_intent_velocity(static_cast<void*>(body), v);
+        }
+    }
+}
+
+bool CProxyStalker::get_remote_velocity(Fvector& out) const
+{
+    // Prefer the active sample (last received with magnitude > 0.5 m/s),
+    // held for 200 ms.  Without this hold, the velocity-feed block in
+    // CAI_Stalker::UpdateCL drives the proxy's character body with the
+    // raw oscillating value (1.5 ⇆ 0.04 ⇆ 1.5 across consecutive frames),
+    // which makes the contact constraint with host's physics props yo-yo:
+    // push, decelerate, push, decelerate — net momentum transfer ≈ zero.
+    // The held value gives the contact solver a stable walk vector to
+    // work with.  Falls back to the raw current value when no active
+    // sample was received recently.
+    const u32 now = Device.dwTimeGlobal;
+    if (m_remote_velocity_active_ts != 0
+        && now - m_remote_velocity_active_ts <= 200)
+    {
+        out = m_remote_velocity_active;
+        return true;
+    }
+    if (m_remote_velocity_ts == 0) return false;
+    if (now - m_remote_velocity_ts > 100) return false;
+    out = m_remote_velocity;
+    return true;
 }
 
 void CProxyStalker::Hit(SHit* pHDS)

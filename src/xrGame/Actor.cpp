@@ -297,12 +297,23 @@ void CActor::reinit()
 {
 	character_physics_support()->movement()->CreateCharacter();
 	character_physics_support()->movement()->SetPhysicsRefObject(this);
-	// xrr: filter actor↔physics-prop contacts when in a multiplayer session
-	// so the local actor doesn't impart asymmetric ODE momentum to barrels/
-	// boxes — only the symmetric debounced kicks from detect_contact_push
-	// move physics props.  Callback no-ops outside an xrr session, so this
-	// is safe to install unconditionally.  See actor_phys_prop_filter_cb.
-	xrr_install_actor_prop_filter(character_physics_support()->movement());
+	// PHASE-1 PIVOT (host-authoritative kinematic): mass-shrink filter is
+	// only needed when both sides run ODE on props.  Now host is the only
+	// authoritative simulator — host's actor MUST push host's prop via
+	// natural ODE contact for the motion to propagate (via PHYS_STATE_BULK)
+	// to peer's kinematic interp.  Keeping the filter installed would
+	// suppress host's push and make props un-movable.  Peer's prop bodies
+	// are disabled by push_kinematic_snapshot, so peer-side contact response
+	// doesn't run either way.
+	// xrr_install_actor_prop_filter(character_physics_support()->movement());
+
+	// DIAGNOSTIC: read-only contact logger on host's actor so we can compare
+	// how the engine reports box state during a known-working actor push vs
+	// the broken proxy push.  Logs ACTOR-CONTACT lines with the same fields
+	// as PROXY-CONTACT (en / has_obj / obj_act / isl_act + box state).  No
+	// force application, no wake calls — purely passive.
+	xrr_install_actor_contact_diag(character_physics_support()->movement());
+
 	CEntityAlive::reinit();
 	CInventoryOwner::reinit();
 

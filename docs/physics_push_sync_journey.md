@@ -445,3 +445,550 @@ Bridge:
   `xrr_install_actor_prop_filter`, `xrr_phys_post_step`
 - `src/xrGame/xrRazom/mirror/xrr_mirror_registry.cpp` — `xrr_session_active`
   implementation
+
+---
+
+## Phase 2: Pivot to host-authoritative kinematic (2026-05-23)
+
+Everything above this point is the **symmetric-ODE + kicks + drift correction**
+era.  We hit a wall: each fix exposed another edge case (off-axis pushing
+rotation divergence, settled-state asymptotic misalignment, jumping on
+synced boxes), and patching them piecewise was diverging.  The honest
+problem statement: **two independent ODEs cannot agree given the same
+inputs over time** — float-order, contact ordering, friction integration
+all diverge.  Every layer was asymptotic against that; none eliminated it.
+
+The architectural pivot: **host runs ODE on props authoritatively; peer
+plays back host's state stream via snapshot interpolation**.  Cost is
+~100 ms perceived input lag for the pusher; benefit is divergence
+vanishes by construction.  Same model the telekinesis subsystem already
+uses for grabbed props.
+
+### What got disabled (Phase 1 = "route around")
+
+- `detect_contact_push` in both ticks — kicks no longer fire
+- `xrr_install_actor_prop_filter` on `CActor::reinit` and
+  `CProxyStalker::net_Spawn` — mass-shrink filter no longer installed
+- The drift correction + FLAG_SETTLED snap + on-top guard + kick grace
+  window in `xrr_handle_phys_state_bulk` — replaced by a single
+  `push_kinematic_snapshot` call per inbound entry
+
+### What got plumbed up (the kinematic interp pipeline)
+
+The `push_kinematic_snapshot` / `apply_kinematic_interp` pair in
+`xrr_physics_sync.cpp` was **fully implemented but never invoked** before
+this pivot.  We:
+
+- Routed `xrr_handle_phys_state_bulk` non-tele entries through
+  `push_kinematic_snapshot(id, host_pos, host_quat, shell)`.  This stores
+  prev/curr snapshots in `m_kin_snapshots`, one-shot Disable()'s the
+  body via `m_body_disabled` set, and lets ODE never integrate the prop
+  on peer.
+- Wired `apply_kinematic_interp()` into `on_peer_tick` so it runs each
+  peer frame.  Snapshot interpolation between (n-1) and (n) at
+  `now - INTERP_DELAY_MS` (100 ms).
+- Seeded `xrr_handle_join_phys_objects` with a `push_kinematic_snapshot`
+  after the existing `set_State` so newly-joined peers immediately
+  disable their prop bodies and have a starting snapshot.
+
+### Kinematic-interp bugs surfaced during testing
+
+#### Bug A: 20 cm float above ground after pushing a prop
+
+Initially the kinematic-interp used `shell->SetGlTransformDynamic(m)` +
+`psh->XFORM().set(m)` to position the body.  **Symptom**: peer-side prop
+ended up ~20 cm above the ground after any push.
+
+**Root cause**: a wire-format / API mismatch around the mass-center offset.
+- Host transmits `state.position` from `sync->get_State()`, which calls
+  `CPHElement::GetGlobalPositionDynamic` — raw `dBodyGetPosition` (**COM-
+  space**, no mass-center offset).
+- `CPhysicsShell::SetGlTransformDynamic` interprets its input matrix as
+  **bone-space**: it calls `GetGlobalTransformDynamic` (which DOES apply
+  `MulB43InverceLocalForm`) to compute a delta, then applies it.  So
+  feeding COM-space data to a bone-space setter offsets the body by
+  `m_mass_center` per step.
+- Math: peer's body COM ends up at `TRUE_COM + m_mass_center`.  For a box
+  with `m_mass_center.y ≈ +half_height` (~15-20 cm), this is the observed
+  float.
+
+**Fix**: replaced the `SetGlTransformDynamic + XFORM().set` pair with
+`sync->set_State(...)` (which uses `SetGlobalPositionDynamic` — direct
+COM-space) plus `shell->InterpolateGlobalTransform(&bone_xform)` for the
+render-side `XFORM` (correctly applies the bone-space offset).
+
+#### Bug B: prop rolls into the ground after rolling off the road edge
+
+Same root cause as Bug A.  When a box rotates 180°, the inverse mass-
+center offset in `MulB43InverceLocalForm` rotates with it and now adds
+NEGATIVE Y — pushing the body below ground.  Fixed by the same change to
+sync->set_State.
+
+#### Bug C: Peer push deadlock — host's barrel doesn't move
+
+After A/B were fixed, peer pushing a barrel produced NO motion on host.
+**Root cause chain**:
+
+- Peer's actor's body is real ODE — when blocked by peer's (kinematic-
+  disabled) barrel geom, ODE penetration resolution slows the actor to
+  ~0 velocity even with W held.
+- PLAYER_VEL transmission used `GetCharacterVelocity()` — the achieved
+  velocity, which collapses to 0 against an immovable obstacle.
+- Host's proxy receives velocity = 0 → contact with host's barrel
+  transfers no momentum → host's barrel doesn't move → peer's barrel
+  position doesn't update via state stream → peer's actor stays blocked.
+  Deadlock.
+
+**Fix**: ported the walking-intent override from Phase 1's
+`detect_contact_push` to the PLAYER_VEL writer in `xrr_player_sync.cpp`.
+Reads `MovingState()` keys, builds local intent direction (mcFwd/Back/
+Strafe), transforms by actor `XFORM`, applies walking speed.  If intent-
+magnitude exceeds achieved, override the transmitted velocity (preserving
+Y for gravity).  Verified via `INTENT` log entries — when blocked,
+override fires and transmits 1.5 m/s instead of 0.05.
+
+#### Bug D: Box only pushes once, then sticks
+
+After A/B/C, peer could push boxes briefly, but they "stuck" after a
+fraction of a second.
+
+**Root cause chain** (took several diagnostic iterations to unpack):
+
+1. Initial hypothesis — `CPHDisablingFull::Disabling()` sleeping the box
+   body via `dBodyDisable`.  Fix: added `dBodyEnable(other_body)` in the
+   proxy's contact callback.  **Helped slightly but didn't resolve.**
+
+2. Second hypothesis — the box's CPHObject is `deactivate()`'d separately
+   from the ODE body's enable state.  ph_world only steps active
+   CPHObjects.  Confirmed via diagnostic log showing `box_f` (force
+   accumulator) growing to **100+ kN** while `box_v` stayed at 0 — ODE
+   was accepting `dBodyAddForce` calls but not integrating the body.
+   Fix: also call `CPHObject::activate()` in the contact callback.
+   **Helped intermittently — box would fly briefly when activation
+   succeeded, then stick again as the disabling tracker re-deactivated.**
+
+3. Third approach (current) — bypass force accumulation entirely.  Use
+   `dBodySetLinearVel` to **directly equalize** the box's velocity-along-
+   push-direction to the proxy's velocity.  No accumulation problem,
+   bounded.  Velocity is clamped — only set if target > current, so
+   faster-moving boxes aren't slowed.  **Status: improved but not fully
+   resolved.**  Logs show box velocity reaching 3+ m/s in push direction,
+   but user reports residual sticking — likely a combination of:
+   - Box deceleration between contacts (friction acts in the gap between
+     proxy contact frames, box drops to 0 before next contact)
+   - Push-direction vs. contact-normal mismatch (box ends up moving
+     sideways from the actual push when geometry / friction conspire)
+   - The "from standing position" case specifically — initial proxy
+     velocity may be below the 0.5 m/s threshold gate for the velocity
+     override, so first contact does nothing
+   - Possibly residual interaction with `CPHDisablingFull` that
+     occasionally pauses ph_world stepping of the body
+
+Final tuning: `PUSH_MULTIPLIER = 2.0`, `MAX_PUSH_SPEED = 5.0 m/s`.
+Walking (1.5 m/s) → target box speed 3 m/s.  Sprint (5 m/s) → 5 m/s
+(capped).  Unphysical (boxes shouldn't move faster than the pusher) but
+matches game-feel expectations.
+
+**Bug D is in "improved but not solved" state.**  Visual capture
+(`C:/Users/riabk/Videos/Desktop/Desktop 2026.05.23 - 16.39.07.04.DVR.mp4`
+00:45-00:55) confirms host-side box stays nearly stationary despite log
+showing `box_v` reaching 3+ m/s after our velocity-equalization sets it.
+There's a gap between what we set and what visibly renders / persists.
+
+Hypotheses to investigate next:
+
+- **Post-step velocity reset**: our contact callback sets `box_v = 3`,
+  but ODE's constraint solver or `CPHDisablingFull` may zero it after
+  the step.  Need a `PROXY-POSTSTEP` log to see the box's velocity
+  AFTER `dWorldStep` (currently we log it AT contact-callback time,
+  which is pre-step).
+- **Direction mismatch**: we equalize velocity along proxy's velocity
+  direction, but ODE's contact constraint operates along the contact
+  NORMAL.  If push direction ≠ normal direction, constraint may fight
+  our applied velocity.  Try equalizing velocity along the NEGATIVE
+  contact normal instead.
+- **Contact softness (CFM/ERP)**: very soft contacts let the proxy
+  penetrate the box without transferring much momentum.  Inspect
+  `c->surface.soft_cfm/erp` for proxy↔prop contacts; possibly stiffen.
+- **Actor XFORM vs camera yaw mismatch on host**: peer's intent dir is
+  derived from `actor->XFORM().transform_dir`.  If actor body yaw on
+  HOST'S PROXY doesn't match peer's camera yaw, the transmitted push
+  direction is rotated incorrectly.  Investigate with a log of
+  intent_world vs actor's true facing on peer side, and what proxy
+  ends up oriented as on host side.
+
+**Quick mitigations to try first:**
+
+- Drop the 0.1 m/s velocity gate entirely (always equalize when contact
+  fires and proxy has any velocity)
+- Equalize along contact NORMAL not proxy velocity
+- Brief "push residual" window — set velocity for 100 ms after last
+  contact ends, so box doesn't decelerate to 0 between contact frames
+
+### Lessons learned from the pivot (don't re-derive these either)
+
+1. **Symmetric ODE is structurally non-convergent.**  Two independent
+   ODE simulations CAN NOT agree given matching inputs over time.  The
+   journey doc's pre-pivot "iteration N+1" pattern was patching this
+   asymptote.  If we hit divergence symptoms again in the future, the
+   architectural answer is "one authoritative simulator" — never
+   "another correction layer".
+
+2. **xRay's wake/disable layers don't map 1:1 to ODE's.**  Body state
+   has THREE dimensions in this engine:
+   - `dBodyIsEnabled` (ODE's sleep state)
+   - `CPHObject::is_active()` (membership in ph_world's active step
+     list)
+   - `CPHDisablingFull::m_disabled` (xRay's disabling-tracker verdict)
+
+   All three must be addressed to wake a "stuck" body.  Calling
+   `dBodyEnable` alone is necessary but not sufficient.
+
+3. **`dBodyAddForce` accumulates while a body is non-stepped.**  If
+   ph_world isn't stepping the object (CPHObject deactivated), force
+   accumulators just grow.  When the object is later activated, all the
+   accumulated force releases at once → "fly briefly then stop"
+   symptom.  Use `dBodySetLinearVel` for direct, bounded velocity
+   application when you need predictable behavior independent of step
+   state.
+
+4. **Wire format is COM-space, not bone-space.**  `sync->get_State` /
+   `sync->set_State` operate in COM-space (raw `dBodyGetPosition` /
+   `dBodySetPosition`).  `SetGlTransformDynamic` / `GetGlobalTransform-
+   Dynamic` operate in bone-space (with `MulB43InverceLocalForm`).
+   These don't compose — feeding one's output to the other offsets by
+   `m_mass_center`.  Pair them correctly OR use `set_State` everywhere
+   (recommended).
+
+5. **Walking-intent override is universal across the sync layer.**  Any
+   code that reads peer actor velocity (`GetCharacterVelocity`) and
+   transmits it must apply the intent override or it'll collapse to 0
+   against blocked-actor states.  Currently applied in two places:
+   `detect_contact_push` (legacy, dead) and PLAYER_VEL writer (active).
+
+### Current architecture (post-pivot)
+
+```text
+PEER pushes box                       HOST                            ALL OTHER PEERS
+───────────────                       ────                            ──────────────
+Actor presses W →                                                     
+intent override                                                       
+fires → PLAYER_STATE                                                  
+sends vel = 1.5 m/s ──────────────→  Proxy velocity-fed to 1.5        
+                                     SetAcceleration too               
+                                                                       
+                                     ODE step on host:                
+                                       proxy_geom contacts box_geom   
+                                       → proxy_contact_log_cb fires:  
+                                         - CPHObject::activate()      
+                                         - dBodyEnable(box)           
+                                         - dBodySetLinearVel(box,     
+                                             proxy_v × 2, cap 5 m/s)  
+                                     Host's box now moving at 3 m/s   
+                                                                       
+                                     Host broadcasts PHYS_STATE_BULK  
+                                     with new box position ──────────→  push_kinematic_snapshot
+                                                                       (id, pos, quat, shell)
+                                                                       → shell->Disable()
+                                                                       → snapshot stored
+                                                                       → apply_kinematic_interp
+                                                                         each peer tick lerps
+                                                                         body+geom to host pos
+                                                                       
+                                                                       Peer's actor sees box
+                                                                       slide forward ~100ms
+                                                                       behind real-time
+```
+
+### What stays from Phase 1 (still in tree, mostly dead)
+
+- `detect_contact_push` body — kicks not called from on_host_tick or
+  on_peer_tick, but the function and its `PUSH_DEBOUNCE_MS` /
+  `DV_PER_PUSHER_SPEED` constants remain.
+- Mass-shrink filter `actor_phys_prop_filter_cb` + `xrr_install_actor_
+  prop_filter` + `xrr_phys_post_step` engine hook — install sites
+  commented out, function bodies still compile.
+- `FLAG_SETTLED` wire bit + the `host_settled` parse — present but
+  ignored by the new bulk handler.
+- Drift correction constants and code path — never reached for non-tele
+  props.
+- `is_character_on_top`, `is_character_near`, `m_push_debounce`,
+  `last_local_kick_ms` — all unreferenced.
+
+A Phase 2 cleanup pass would remove all of the above plus the
+`xrr_phys_post_step` call in `CPHWorld::Step` and the bridge
+declarations.  Holding off until the new architecture is stable.
+
+### Active diagnostic instrumentation
+
+Three log lines support the current debugging cycle:
+
+- `INTENT` (peer-side, in PLAYER_STATE writer) — `ms`, achieved velocity,
+  intent speed, intent dir, override fired/not, sent velocity.  Fires
+  ~1 Hz while peer is pressing movement keys.  Tells us if the intent
+  override is producing the expected velocity.
+- `PROXY-VEL` (host-side, in `ai_stalker.cpp` velocity-feed) — id,
+  velocity vector, source (`PLAYER_VEL` from network or `NET-delta`
+  fallback).  Fires ~1 Hz per moving proxy.  Tells us the velocity the
+  proxy is being driven with.
+- `PROXY-CONTACT` (host-side, in `proxy_contact_log_cb`) — prop id,
+  contact depth, normal, proxy speed, box velocity, accumulated force,
+  enabled state.  Fires ~2 Hz per prop in contact.  Tells us whether the
+  push pipeline (activate → enable → velocity-equalize) is producing
+  motion on host's authoritative box.
+
+### Updated tuning constants
+
+In `proxy_contact_log_cb` (xrr_physics_sync.cpp):
+
+- `PUSH_MULTIPLIER = 2.0` — box pushed at 2× proxy walking speed
+- `MAX_PUSH_SPEED = 5.0 m/s` — cap on transferred velocity
+
+In intent override (xrr_player_sync.cpp):
+
+- Walking 1.5, accel 3.0, sprint 5.0, crouch 1.0 (matches Phase 1
+  detect_contact_push values)
+
+### Open issues post-pivot
+
+- **Peer-side actor feel during push**: ~100 ms input lag (interp delay)
+  is a real cost.  When peer presses W against a box, peer's actor is
+  blocked locally and the box doesn't visibly move until host's update
+  arrives ~100 ms later.  Felt as "slight stickiness" at the start of
+  any push.  Could be reduced by lowering `INTERP_DELAY_MS` at the cost
+  of more extrapolation, or worked around with a brief client-side
+  prediction of the push.
+
+- **PUSH_MULTIPLIER feel**: at 2.0× with cap 5.0 m/s, walking pushes
+  feel "punchy" but sprint pushes are clamped to walking-push equivalent.
+  May want to raise cap for sprint to feel more impactful.
+
+- **Phase 2 deletion pass**: hundreds of lines of now-unused code from
+  the symmetric-ODE era.  Should be deleted once the kinematic pivot is
+  proven stable in a few sessions of testing.
+
+---
+
+## Phase 3: Post-pivot destruction iteration (2026-05-24)
+
+The Phase 2 pivot eliminated divergence and the FLAG_SETTLED snap-break
+mode.  Walking pushes worked smoothly across both screens.  A follow-up
+session surfaced new destruction modes — different mechanism, same
+asymmetry root.
+
+### Symptoms
+
+- Crates occasionally broke under sustained walking push (visible host-
+  side, peer's local kinematic copy snaps to the broken state via the
+  kinematic interp).
+- **Slingshot break**: peer's path lurched (around a stack of crates,
+  through a doorway), mirror momentarily snapped through the lurch via
+  TryPosition's sub-step, slammed any crate in the way at phantom-
+  velocity, ejected it at 3+ m/s with destructive Y-component.
+- **Chained break**: peer pushes crate A toward crate B, walks around
+  between them, mirror lags + keeps pushing A, A breaks, mirror gets
+  pulled forward to peer's new pos by TryPosition, slams B en route.
+
+Log evidence from [`xray_riabk.log:5065`] (2026-05-24): mirror's
+`PROXY-CONTACT` reported `proxy_v=15.30 m/s` during a TryPosition
+sub-step, then a different crate showed `box_v_mag=4.62` with
+`box_v=(2.51, -1.48, -3.88)` — clear penetration-resolution ejection.
+
+### Sub-iteration: damage-callback cushion
+
+Added `xrr_mirror_cushion_suppress(damager_id, our_id, our_bone_id)` in
+`xrr_physics_sync.cpp` and called it from
+`CPHCollisionDamageReceiver::CollisionHit` right after the existing
+`xrr_is_peer_kinematic_prop` check.  Suppresses contact-damage events
+when the damager is a player-dummy mirror and relative velocity is
+below threshold.
+
+**Gate function evolution:**
+
+- v1 used `dBodyGetLinearVel` on the mirror body — failed because
+  TryPosition writes 15 m/s sub-step velocity into that same field
+  while contacts fire.  Cushion saw 15 m/s, allowed the hit, crate
+  broke.
+- v2 gates on `max(peer_intent_xz, prop_speed)`.  Peer's PLAYER_VEL
+  (`g_proxy_intent_vel`) is immune to host-side sub-step phantoms; the
+  prop's stored ODE velocity reflects real momentum.  Walking push:
+  intent=1.5, prop≈1.5, max=1.5 < 3.5 → suppress.  Sprint or thrown-
+  prop: max ≥ 5 → allow.  Diagnostic log fires on every call (suppress
+  or allow), throttled per-prop at 200 ms.
+
+**Limitation discovered in next test**: logs from the post-fix session
+showed **zero `CUSHION` lines** even when crates broke.  The damage
+path that breaks crates is NOT going through `CollisionHit` — most
+destruction is via the ODE penetration-correction impulse itself
+(boxes ejected from a stack and breaking on landing, joint torque
+accumulation in `CPHFracture::Update`).  The cushion catches the
+narrow subset that routes through the damage callback; the rest needs
+a different gate.
+
+### Sub-iteration: leash on intent acceleration
+
+Bounds the "mirror leads peer during push" drift.  Mirror body's intent
+velocity advances ahead of `peer.pos` (because peer is locally blocked
+by their kinematic crate copy, ~100 ms behind host).  Implemented in
+`ai_stalker.cpp` at the SetAcceleration call site:
+
+```cpp
+if (xrr_is_player_dummy(ID())) {
+    constexpr float LEASH_M = 0.5f;
+    Fvector mirror_pos;
+    mc->GetPosition(mirror_pos);
+    const float dx = NET_Last.p_pos.x - mirror_pos.x;
+    const float dz = NET_Last.p_pos.z - mirror_pos.z;
+    const float drift_sq = dx*dx + dz*dz;
+    if (drift_sq > LEASH_M * LEASH_M) {
+        // Cancel only the away-from-peer component of accel.
+        const float drift = sqrt(drift_sq);
+        const float ux = dx/drift, uz = dz/drift;
+        const float along = accel.x*ux + accel.z*uz;
+        if (along < 0.f) {
+            accel.x -= along * ux;
+            accel.z -= along * uz;
+        }
+    }
+}
+```
+
+Asymmetric clamp: pushing perpendicular to the leash and retreating
+toward peer remain free; only "running further past peer" is canceled.
+Bounds drift to ≤ 0.5 m without breaking the push.
+
+**Discussion outcome** during iteration: the leash is acknowledged as a
+bandaid — drift is the visible symptom of a deeper architectural
+property (host's authoritative crate position vs peer's interp-lagged
+view).  Tightening the leash makes drift smaller but doesn't address
+the root, and the proper architectural answer is either decoupled push
+or a different position-tracking strategy.
+
+### Sub-iteration: depth-bounded ERP + velocity-gated CFM
+
+The largest destruction-prevention win came from rethinking the contact
+softness.  The pre-pivot tuning had constant `soft_erp=0.1` +
+`soft_cfm=0.003`, sized for shallow walking contacts (1-3 cm).  At
+deeper penetration the impulse scaled linearly:
+
+```text
+Δv_per_step = ERP × depth / dt
+```
+
+A 25 cm desync-wedge (mirror's hull buried inside a stack of crates
+because peer.pos lands inside host's currently-pushed crate position)
+produced Δv ≈ 2.5 m/s per step → crate ejected at 3+ m/s → destruction.
+
+Replaced with **depth-bounded ERP**:
+
+```cpp
+constexpr float K_PUSH   = 0.0015f;   // target Δv per step ≈ 0.15 m/s
+constexpr float ERP_MAX  = 0.2f;
+constexpr float ERP_MIN  = 0.001f;
+const float depth_clamped = std::max(0.005f, c.geom.depth);
+float erp_dyn = K_PUSH / depth_clamped;
+clamp(erp_dyn, ERP_MIN, ERP_MAX);
+c.surface.soft_erp = erp_dyn;
+```
+
+Effect: at 1 cm walking contact ERP ≈ 0.15 (push works normally); at
+25 cm wedge ERP ≈ 0.006 (same Δv/step, no ejection).  Per-step impulse
+on the crate is essentially constant regardless of penetration depth.
+The catastrophic ejection mode is killed at the source.
+
+Plus **velocity-gated CFM** for the launched-crate case:
+
+```cpp
+c.surface.soft_cfm = (other_speed_sq > 16.0f /* (4 m/s)² */)
+    ? 0.5f          // launched — constraint barely fights motion
+    : 0.003f;       // normal walking-push compliance
+```
+
+A poltergeist-thrown crate or explosion debris keeps its trajectory
+when hitting mirror's hull — the contact still fires (damage path
+through `DamageReceiverCollisionCallback` still runs, mirror takes the
+hit via the existing cushion-suppress gate), but the constraint impulse
+is suppressed by factor `1/(1 + 0.5 × 50 / 0.01) ≈ 1/2500`.  Crate
+doesn't bounce off the mirror.
+
+### Sub-iteration: cushion-as-driver attempt (regression)
+
+User-proposed direction: eliminate drift entirely by making mirror's
+body passive — no intent velocity, no momentum.  Let the cushion's
+ERP-driven penetration impulse drive the push autonomously.
+
+Implementation:
+
+- `SetMaximumVelocity(0)` + `SetAcceleration(0, 0, 0)` for player-dummy
+  mirrors in `ai_stalker.cpp` (NPC mirrors kept the original drive).
+- Leash deleted (no SetAcceleration left to clamp).
+- Mirror tracks `peer.pos` via TryPosition alone.
+
+**Result: mirrors got stuck on every prop contact.**  Confirmed in
+[`xray_riabk.log:3958+`]: mirror touches crate 13674, `depth=0.009`
+frozen, `proxy_v=0.00` frozen, `box_p` constant — no motion in either
+body indefinitely.
+
+Two failures combining:
+
+1. **TryPosition guard**: `CPHAICharacter::TryPosition`
+   ([`src/xrPhysics/PHAICharacter.cpp:36`]) early-returns when
+   `DoCollideObj()` is true (any dynamic contact exists).  With body's
+   intent drive removed, no fallback motion source — mirror is pinned
+   to peer.pos at the moment of contact and can't advance.
+2. **Cushion alone can't overcome friction**: at depth=0.009 m, even
+   at `ERP_MAX=0.2` with `cfm=0.003`, per-step impulse ≈ 0.45 N·s →
+   effective force ~45 N.  Kinetic friction on a 50 kg crate is
+   ~345 N.  The J_vel term (`m_eff × v_rel × factor`) was the dominant
+   push force in the original setup; zeroing body velocity removed it.
+   Penetration depth can't grow because mirror can't advance, ERP
+   impulse can't grow either — deadlock.
+
+**Honest takeaway**: drift can't be cleanly separated from push without
+modifying the engine's `DoCollideObj` guard.  Body momentum is what
+drives the push AND unsticks the mirror; both are intrinsic to ODE's
+contact response.  Pure cushion-as-driver requires friction-clearing
+explicit force, which means re-introducing a force application path
+either way.
+
+### Open paths at checkpoint
+
+Two viable directions, neither built:
+
+**Path A — "Stuff the cushion"**: add explicit `dBodyAddForce(crate,
+intent_direction × F)` inside `proxy_contact_log_cb`, with per-frame
+dedup.  Magnitude sized to clear friction (`F ≈ crate_mass ×
+intent_speed × 10 ≈ 750 N` at walking).  Crate moves on its own, mirror
+unsticks naturally (depth drops to zero → TryPosition succeeds), no
+body momentum required → zero drift.  Velocity-gated so launched
+crates aren't re-pushed against their trajectory.
+
+**Path B — "Tight leash, body velocity restored"**: revert
+SetMaxVelocity=0 / SetAccel=0, drop LEASH_M from 0.5 m to ~0.05 m.
+Drift bounded but non-zero.  Pulse-y steady-state (body surges → hits
+leash → coasts → repeats).  Simpler change; preserves the
+post-Phase-2 destruction protection (depth-bounded ERP still does its
+job regardless of body velocity).
+
+### Checkpoint state
+
+In tree, working:
+
+- Phase 2 host-authoritative kinematic pivot.
+- Damage-callback cushion (`xrr_mirror_cushion_suppress`) — limited
+  coverage (only catches CollisionHit-routed damage).
+- Depth-bounded ERP + velocity-gated CFM in `proxy_contact_log_cb` —
+  catches the catastrophic ejection mode at the source.
+- Mirror cushion-suppress predicate in
+  `CPHCollisionDamageReceiver::CollisionHit`.
+
+In tree, broken (cushion-as-driver experiment):
+
+- `SetMaximumVelocity(0)` + `SetAcceleration(0)` for player-dummy in
+  `ai_stalker.cpp` — mirrors stuck on every prop contact.
+- Leash code removed.
+
+Decision pending: Path A (active force in cushion) or Path B (tight
+leash + restored body velocity).  Either reverts the SetMaxVel=0 /
+SetAccel=0 change; they differ in whether the push force comes from
+explicit application (A) or restored body velocity (B).

@@ -279,6 +279,17 @@ bool xrr_session_active();
 class CPHMovementControl;
 void xrr_install_actor_prop_filter(CPHMovementControl* mc);
 
+// DIAGNOSTIC: read-only ACTOR-CONTACT logger for host's actor.  No body
+// modification — just logs box state on each contact for side-by-side
+// comparison with the proxy's PROXY-CONTACT logs.
+void xrr_install_actor_contact_diag(CPHMovementControl* mc);
+
+// Milliseconds since the given proxy character body last touched a physics
+// prop.  Returns u32(-1) if never.  Used by ai_stalker UpdateCL to skip
+// the per-frame SetPosition teleport while the mirror is pressing on a
+// prop, so host-side ODE can advance the mirror to push the prop.
+u32 xrr_proxy_ms_since_prop_contact(void* body);
+
 // Called from CPHWorld::Step after island integration but before the
 // contact joint group is emptied.  Restores any actor/proxy body masses
 // that were temporarily shrunk in actor_phys_prop_filter_cb for this

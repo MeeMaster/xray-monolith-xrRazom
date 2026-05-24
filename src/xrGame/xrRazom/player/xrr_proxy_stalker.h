@@ -36,6 +36,14 @@ public:
 
     u8   last_fire_flags() const { return m_last_fire_flags; }
 
+    // Remote actor velocity from PLAYER_STATE.  Used by CAI_Stalker::UpdateCL
+    // velocity-feed block to give the proxy's ODE body the peer's actual
+    // instantaneous velocity (instead of NET-sample-delta which lags +
+    // averages).  Freshness window: 100 ms — outside that, fall back to
+    // NET-delta derivation (which is still correct, just lower-fidelity).
+    void apply_remote_velocity(const Fvector& v);
+    bool get_remote_velocity(Fvector& out) const override;
+
 private:
     void apply_fire(u8 flags, u8 shot_delta);
 
@@ -48,4 +56,15 @@ private:
     u8   m_anim_flags       = 0;
     char m_anim_name[64]    = {};
     bool m_has_item_prop    = false;
+
+    Fvector m_remote_velocity { 0, 0, 0 };
+    u32     m_remote_velocity_ts { 0 };
+    // "Active" remote velocity — last received with magnitude > 0.5 m/s.
+    // Held across the noise frames where peer's intent override fails to
+    // fire (peer's actor blocked by kinematic box → actual vel ≈ 0.04 → no
+    // override → sent_vel ≈ 0.04).  Using the held vector feeds the proxy's
+    // character body a stable walk velocity, so contact with host's box
+    // produces smooth ODE momentum transfer instead of yo-yo behavior.
+    Fvector m_remote_velocity_active { 0, 0, 0 };
+    u32     m_remote_velocity_active_ts { 0 };
 };

@@ -88,9 +88,11 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     u16 mask = rd.r_u16();
 
     Fvector pos{ 0, 0, 0 };
+    Fvector vel{ 0, 0, 0 };
     float body_yaw = 0, torso_yaw = 0, torso_pitch = 0, torso_roll = 0;
     float health = 0, radiation = 0;
     u8 flags = 0, slot = 0, vtier = 0, shot_delta = 0;
+    bool have_vel = false;
 
     if (mask & AI_POS)
     {
@@ -119,6 +121,13 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
         torso_roll = rd.r_f32();
     if (mask & PLAYER_SHOTS)
         shot_delta = rd.r_u8();
+    if (mask & PLAYER_VEL)
+    {
+        vel.x = rd.r_f32();
+        vel.y = rd.r_f32();
+        vel.z = rd.r_f32();
+        have_vel = true;
+    }
     (void)radiation;  // not yet applied to proxy — sync wire-format only
 
     auto* mgr = XrrNetManager::get();
@@ -135,6 +144,9 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
         local_ts = proxy->NET.back().dwTimeStamp + 1;
 
     apply_net_update(proxy, mask, pos, body_yaw, torso_yaw, torso_pitch, torso_roll, health, local_ts);
+
+    if (have_vel)
+        proxy->apply_remote_velocity(vel);
 
     xrr_install_player_lean(proxy);
 

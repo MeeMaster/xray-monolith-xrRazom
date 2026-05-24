@@ -272,6 +272,7 @@ enum AiStateMask : u16
     PLAYER_LEAN      = 0x0400, // player-specific: torso roll (Q/E peek lean) — f32 radians
     AI_INVULN        = 0x0800, // NPC invulnerability flag (u8 0/1) — mirrors engine invulnerable()
     PLAYER_SHOTS     = 0x1000, // player-specific: u8 shots-fired delta (ammo-elapsed decrement)
+    PLAYER_VEL       = 0x2000, // player-specific: actor's ODE linear velocity (Fvector f32×3)
 };
 
 struct XrrRawMessage

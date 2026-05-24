@@ -228,11 +228,11 @@ static u8 compute_shot_delta(CActor* actor, XrrPlayerSyncState& st, u8 flags)
 // ── Helper: compute delta mask (which fields changed vs baseline) ────────────
 
 static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heartbeat,
-    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch,
+    const Fvector& pos, const Fvector& vel, float body_yaw, float torso_yaw, float torso_pitch,
     float torso_roll, float health, float radiation, u8 flags, u8 slot, u8 vtier)
 {
     if (is_heartbeat || !st.baseline_valid)
-        return AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN;
+        return AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN | PLAYER_VEL;
 
     u16 mask = 0;
 
@@ -262,6 +262,17 @@ static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heart
         mask |= PLAYER_RADIATION;
     if (std::fabsf(torso_roll - st.torso_roll) > YAW_THRESH)
         mask |= PLAYER_LEAN;
+
+    // Send velocity whenever actor is moving (>0.05 m/s) OR baseline was non-zero
+    // (capture stop event), OR significant velocity change.  Pairs with AI_POS so
+    // the receiver gets matching pose+velocity samples for ODE momentum feed.
+    static const float VEL_THRESH_SQ      = 0.05f * 0.05f;
+    static const float VEL_DELTA_SQ       = 0.3f * 0.3f;  // 0.3 m/s change
+    const float cur_sq  = vel.square_magnitude();
+    const float base_sq = st.vel.square_magnitude();
+    Fvector dv; dv.sub(vel, st.vel);
+    if (cur_sq > VEL_THRESH_SQ || base_sq > VEL_THRESH_SQ || dv.square_magnitude() > VEL_DELTA_SQ)
+        mask |= PLAYER_VEL;
 
     return mask;
 }
@@ -442,6 +453,90 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
 
     // Read current state
     Fvector pos = actor->Position();
+    Fvector vel { 0, 0, 0 };
+    actor->character_physics_support()->movement()->GetCharacterVelocity(vel);
+
+    // Transmit the actor's INTENT VELOCITY, not the achieved velocity.
+    //
+    // Rationale:
+    //   - On the peer side, the player's CActor walks into a kinematic
+    //     mirror box → ODE pins the actor at the contact, actual XZ vel
+    //     collapses to ~0.04 m/s.
+    //   - If we transmit that collapsed value, the host's proxy mirror
+    //     gets it as the only input signal → it drives the mirror with
+    //     0.04 m/s of velocity / acceleration → host's box receives a
+    //     tiny contact impulse → nothing moves → peer stays blocked,
+    //     forever-deadlock.
+    //   - A real actor or stalker in vanilla physics keeps full control-
+    //     force into the obstacle regardless of being blocked.  Their
+    //     m_acceleration comes from input (actor) or planner (NPC), not
+    //     from any "achieved velocity" feedback.  Contact constraint
+    //     converts that constant force into a push on the obstacle.
+    //   - The mirror has no input, no planner — only what we tell it.
+    //     So we must tell it the intent.  When the peer holds W, the
+    //     wire stream carries intent_speed (1.5 / 3 / 5 / 1.0 by tier)
+    //     in the world-space input direction, ALWAYS, no "exceeded
+    //     actual" gate.  Host's mirror is then driven with that intent
+    //     via SetMaximumVelocity + SetAcceleration (see ai_stalker.cpp
+    //     UpdateCL velocity-feed block), producing continuous control-
+    //     force per ODE step — exactly like the vanilla actor produces.
+    //
+    // Trade-off: on slopes / edge cases where peer's actual XZ exceeds
+    // intent (sliding down a hill while holding W), we'll transmit only
+    // the intent component.  Mirror won't reflect the slide-augmented
+    // velocity.  Position sync (AI_POS) still carries the actual location
+    // so the mirror stays put with peer, just animated at intent speed
+    // rather than slide speed.  Acceptable for the win on push.
+    {
+        const u32 ms = actor->MovingState();
+        bool override_fired = false;
+        float diag_intent_speed = 0.f;
+        Fvector diag_intent_world{ 0, 0, 0 };
+        const float actual_xz = std::sqrtf(vel.x*vel.x + vel.z*vel.z);
+        if (ms & mcAnyMove)
+        {
+            float intent_speed = 1.5f;
+            if      (ms & mcSprint) intent_speed = 5.0f;
+            else if (ms & mcAccel)  intent_speed = 3.0f;
+            else if (ms & mcCrouch) intent_speed = 1.0f;
+            diag_intent_speed = intent_speed;
+
+            Fvector intent_local = { 0, 0, 0 };
+            if (ms & mcFwd)     intent_local.z += 1.f;
+            if (ms & mcBack)    intent_local.z -= 1.f;
+            if (ms & mcLStrafe) intent_local.x -= 1.f;
+            if (ms & mcRStrafe) intent_local.x += 1.f;
+            if (intent_local.square_magnitude() > EPS_S)
+            {
+                intent_local.normalize();
+                Fvector intent_world;
+                actor->XFORM().transform_dir(intent_world, intent_local);
+                intent_world.y = 0.f;
+                if (intent_world.square_magnitude() > EPS_S)
+                {
+                    intent_world.normalize();
+                    diag_intent_world = intent_world;
+                    // UNCONDITIONAL override — see block comment above.
+                    vel.x = intent_world.x * intent_speed;
+                    vel.z = intent_world.z * intent_speed;
+                    override_fired = true;
+                    // keep vel.y (gravity / jump)
+                }
+            }
+        }
+        // Diagnostic: ~1 Hz, only when peer is pressing movement keys
+        static u32 s_intent_log_ms = 0;
+        const u32 now_ms = Device.dwTimeGlobal;
+        if ((ms & mcAnyMove) && now_ms - s_intent_log_ms > 1000)
+        {
+            s_intent_log_ms = now_ms;
+            Msg("[xrRazom] INTENT ms=0x%08x actual_xz=%.2f intent_spd=%.2f "
+                "intent_dir=(%.2f,%.2f,%.2f) override=%d sent_vel=(%.2f,%.2f,%.2f)",
+                ms, actual_xz, diag_intent_speed,
+                diag_intent_world.x, diag_intent_world.y, diag_intent_world.z,
+                override_fired ? 1 : 0, vel.x, vel.y, vel.z);
+        }
+    }
 
     float body_yaw = derive_body_yaw(actor);
 
@@ -471,7 +566,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     // Compute delta mask
     st.tick_count++;
     bool is_heartbeat = (st.tick_count % HEARTBEAT_TICKS == 0);
-    u16 mask = compute_player_delta_mask(st, is_heartbeat, pos, body_yaw, torso_yaw,
+    u16 mask = compute_player_delta_mask(st, is_heartbeat, pos, vel, body_yaw, torso_yaw,
                                          torso_pitch, torso_roll, health, radiation,
                                          flags, slot, vtier);
 
@@ -520,6 +615,12 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
         w.w_f32(torso_roll);
     if (mask & PLAYER_SHOTS)
         w.w_u8(shot_delta);
+    if (mask & PLAYER_VEL)
+    {
+        w.w_f32(vel.x);
+        w.w_f32(vel.y);
+        w.w_f32(vel.z);
+    }
 
     // Send
     if (mgr->is_host())
@@ -533,6 +634,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
 
     // Update baseline
     st.pos = pos;
+    st.vel = vel;
     st.body_yaw = body_yaw;
     st.torso_yaw = torso_yaw;
     st.torso_pitch = torso_pitch;
@@ -556,6 +658,8 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     if (!actor) return;
 
     Fvector pos = actor->Position();
+    Fvector vel { 0, 0, 0 };
+    actor->character_physics_support()->movement()->GetCharacterVelocity(vel);
 
     float body_yaw = derive_body_yaw(actor);
 
@@ -573,7 +677,7 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     // vtier verbatim (typically 0 = Stand for a just-joined peer).
     u8 vtier = mgr->m_player_sync.vtier;
 
-    u16 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN;
+    u16 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN | PLAYER_VEL;
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());
@@ -591,6 +695,9 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     w.w_u8(vtier);
     w.w_f32(radiation);
     w.w_f32(torso_roll);
+    w.w_f32(vel.x);
+    w.w_f32(vel.y);
+    w.w_f32(vel.z);
 
     if (mgr->is_host())
     {

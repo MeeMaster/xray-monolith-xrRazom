@@ -16,6 +16,7 @@ struct XrrPlayerSyncState
 {
     // Outbound delta-compression baseline (PLAYER_STATE)
     Fvector pos {0, 0, 0};
+    Fvector vel {0, 0, 0};  // CPHMovementControl::GetCharacterVelocity baseline
     float   body_yaw    { 0 };
     float   torso_yaw   { 0 };
     float   torso_pitch { 0 };
