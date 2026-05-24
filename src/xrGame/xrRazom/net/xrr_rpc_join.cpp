@@ -118,7 +118,10 @@ static void handle_join_info_portions(XrrReader& rd, lua_State* L,
 {
     const auto r = handle_info_portion_payload(rd, L, "give_info_portion",
                                                sender, /*is_disable=*/false);
-    Msg("[xrRazom] JoinInfoPortions: applied %u/%u", r.first, r.second);
+    // Single-portion deltas are routine and noisy; only log when this carries
+    // a real batch (bulk-at-join snapshot, mass replays).
+    if (r.second > 1)
+        Msg("[xrRazom] JoinInfoPortions: applied %u/%u", r.first, r.second);
 }
 
 // Disable-delta receive handler (no bulk-disable path today; sender always
@@ -128,7 +131,8 @@ static void handle_info_portion_disabled(XrrReader& rd, lua_State* L,
 {
     const auto r = handle_info_portion_payload(rd, L, "disable_info_portion",
                                                sender, /*is_disable=*/true);
-    Msg("[xrRazom] InfoPortionDisable: applied %u/%u", r.first, r.second);
+    if (r.second > 1)
+        Msg("[xrRazom] InfoPortionDisable: applied %u/%u", r.first, r.second);
 }
 
 // Reads each pstor entry from the wire and calls save_var(db.actor, key, value).

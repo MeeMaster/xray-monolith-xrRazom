@@ -96,17 +96,10 @@ void xrr_mark_phys_explosion(const Fvector& center, float radius);
 void xrr_physics_sync_reset();
 bool xrr_is_item_frozen(u16 id);
 
-// Install a contact callback on the proxy that logs whenever it touches a
-// physics prop.  Diagnostic only — doesn't modify do_colide or apply force.
+// Install a proxy-side contact callback that wakes the prop's ODE body so
+// post-sleep contacts integrate.  Momentum transfer itself is left to the
+// ODE solver (CRemotePhysSync supplies real control_force-driven velocity).
 void xrr_install_proxy_contact_logger(CPHMovementControl* mc);
-
-// DIAGNOSTIC: install a READ-ONLY contact logger on the local actor (host)
-// — no force application, no wake calls, no body modification.  Just
-// dBodyGetPosition/Velocity/Force + the same en/has_obj/obj_act/isl_act
-// fields as the proxy logger, so host's push and peer's push can be
-// compared frame-for-frame in the same log to see what's different about
-// the engine's state in each case.
-void xrr_install_actor_contact_diag(CPHMovementControl* mc);
 
 // Predicate: is this prop's body managed as a peer-side kinematic mirror
 // (i.e. host-authoritative, replicated via PHYS_STATE_BULK and recorded

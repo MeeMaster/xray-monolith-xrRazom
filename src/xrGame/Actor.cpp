@@ -297,10 +297,6 @@ void CActor::reinit()
 {
 	character_physics_support()->movement()->CreateCharacter();
 	character_physics_support()->movement()->SetPhysicsRefObject(this);
-	// Diagnostic contact logger on the local actor — logs ACTOR-CONTACT
-	// lines for prop contacts (read-only, no force / wake / body modification).
-	// Used to compare host-actor push behavior against the proxy push path.
-	xrr_install_actor_contact_diag(character_physics_support()->movement());
 
 	CEntityAlive::reinit();
 	CInventoryOwner::reinit();
@@ -1847,31 +1843,6 @@ void CActor::shedule_Update(u32 DT)
 		g_Orientate(mstate_real, dt);
 
 		g_Physics(NET_SavedAccel, NET_Jump, dt);
-
-		// xrRazom diagnostic: ACTOR-VEL log mirrors PROXY-VEL on the mirror
-		// side so peer-push and host-push are directly comparable.  Shows
-		// host's NET_SavedAccel (commanded accel) + body velocity from
-		// GetCharacterVelocity (post-Calculate integration).  Throttled 1Hz,
-		// only when accel is non-trivial.
-		{
-			static u32 s_actor_vel_log_ms = 0;
-			const u32 now_ms = Device.dwTimeGlobal;
-			const float accel_xz_sq = NET_SavedAccel.x * NET_SavedAccel.x
-			                        + NET_SavedAccel.z * NET_SavedAccel.z;
-			if (accel_xz_sq > 0.05f * 0.05f && now_ms - s_actor_vel_log_ms > 1000)
-			{
-				s_actor_vel_log_ms = now_ms;
-				Fvector vel;
-				character_physics_support()->movement()->GetCharacterVelocity(vel);
-				const float accel_mag = std::sqrt(accel_xz_sq
-				                                + NET_SavedAccel.y * NET_SavedAccel.y);
-				const float body_v_xz = std::sqrt(vel.x * vel.x + vel.z * vel.z);
-				Msg("[xrRazom] ACTOR-VEL accel=(%.2f,%.2f,%.2f) |accel|=%.2f "
-				    "body_v=(%.2f,%.2f,%.2f) body_v_xz=%.2f",
-				    NET_SavedAccel.x, NET_SavedAccel.y, NET_SavedAccel.z, accel_mag,
-				    vel.x, vel.y, vel.z, body_v_xz);
-			}
-		}
 
 		g_cl_ValidateMState(dt, mstate_wishful);
 		g_SetAnimation(mstate_real);

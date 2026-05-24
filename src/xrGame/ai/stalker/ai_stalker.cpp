@@ -1164,11 +1164,9 @@ void CAI_Stalker::UpdateCL()
 					auto* mc = character_physics_support()->movement();
 					Fvector v;
 					bool have_xz = false;
-					bool from_remote = false;
 					if (get_remote_velocity(v))
 					{
 						have_xz = true;
-						from_remote = true;
 					}
 					else if (NET.size() >= 2)
 					{
@@ -1200,24 +1198,6 @@ void CAI_Stalker::UpdateCL()
 							accel.y = 0.f;
 							accel.z = v.z * 10.f;
 							ch->SetAcceleration(accel);
-						}
-					}
-					if (have_xz)
-					{
-
-						// Diagnostic: throttle ~1 Hz per proxy.
-						static xr_hash_map<u16, u32> s_proxy_vel_log_ms;
-						const u32 now_ms = Device.dwTimeGlobal;
-						auto lit = s_proxy_vel_log_ms.find(ID());
-						const bool overdue = (lit == s_proxy_vel_log_ms.end()) ||
-											 (now_ms - lit->second > 1000);
-						const bool moving = v.x*v.x + v.z*v.z > 0.05f * 0.05f;
-						if (overdue && moving)
-						{
-							s_proxy_vel_log_ms[ID()] = now_ms;
-							Msg("[xrRazom] PROXY-VEL id=%u v=(%.2f,%.2f,%.2f) src=%s",
-								ID(), v.x, v.y, v.z,
-								from_remote ? "PLAYER_VEL" : "NET-delta");
 						}
 					}
 					// Belt+suspenders: explicit EnableCharacter() each frame so

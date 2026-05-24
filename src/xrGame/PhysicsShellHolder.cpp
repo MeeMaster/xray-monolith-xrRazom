@@ -173,27 +173,6 @@ void CPhysicsShellHolder::PHHit(SHit& H)
 		// PHHit Strike then fires there.
 		const bool gate_wire = is_phys_prop && is_strike && xrr_session_active();
 
-		// Diagnostic: log Strike impulses on phys props in an xrr session,
-		// throttled per-id ~1 Hz.  Tells us whether ODE contact is producing
-		// Strikes at the prop and what magnitude — if proxy velocity is
-		// correct (PROXY-VEL log) but no PHYS-STRIKE entries appear, the
-		// contact isn't firing PHHit; if Strikes fire but impulse is tiny,
-		// ODE's contact transfer is too weak.
-		if (is_phys_prop && is_strike && xrr_session_active())
-		{
-			static xr_hash_map<u16, u32> s_strike_log_ms;
-			const u16 id = this->ID();
-			const u32 now_ms = Device.dwTimeGlobal;
-			auto lit = s_strike_log_ms.find(id);
-			if (lit == s_strike_log_ms.end() || now_ms - lit->second > 1000)
-			{
-				s_strike_log_ms[id] = now_ms;
-				const Fvector& d = H.direction();
-				Msg("[xrRazom] PHYS-STRIKE id=%u impulse=%.1f dir=(%.2f,%.2f,%.2f)",
-					id, H.phys_impulse(), d.x, d.y, d.z);
-			}
-		}
-
 		if (m_pPhysicsShell) m_pPhysicsShell->applyHit(H.bone_space_position(), H.direction(), H.phys_impulse(),
 		                                               H.bone(), H.type());
 		if (is_phys_prop && !gate_wire)

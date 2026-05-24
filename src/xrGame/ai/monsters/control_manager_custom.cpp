@@ -456,41 +456,14 @@ void CControlManagerCustom::check_attack_jump()
 {
 	if (!m_object->EnemyMan.get_enemy()) return;
 	if (m_object->GetScriptControl()) return;
-	if (!m_object->check_start_conditions(ControlCom::eControlJump))
-	{
-		// throttle: one log per 5 seconds per monster
-		static u32 s_last_id = 0; static u32 s_last_t = 0;
-		if (m_object->xrr_action == 0 &&
-			(m_object->ID() != s_last_id || Device.dwTimeGlobal - s_last_t > 5000))
-		{
-			s_last_id = m_object->ID(); s_last_t = Device.dwTimeGlobal;
-			Msg("[xrRazom][jump-diag] id=%u BLOCKED by check_start_conditions(monster)", m_object->ID());
-		}
-		return;
-	}
-	if (!m_object->EnemyMan.see_enemy_now())
-	{
-		Msg("[xrRazom][jump-diag] id=%u BLOCKED by see_enemy_now=false", m_object->ID());
-		return;
-	}
+	if (!m_object->check_start_conditions(ControlCom::eControlJump)) return;
+	if (!m_object->EnemyMan.see_enemy_now()) return;
 
 	CEntityAlive* target = const_cast<CEntityAlive*>(m_object->EnemyMan.get_enemy());
-	if (!m_jump->can_jump(target))
-	{
-		float dist = m_object->Position().distance_to(target->Position());
-		// throttle: one log per second per monster
-		static u32 s_cj_id = 0; static u32 s_cj_t = 0;
-		if (m_object->ID() != s_cj_id || Device.dwTimeGlobal - s_cj_t > 1000)
-		{
-			s_cj_id = m_object->ID(); s_cj_t = Device.dwTimeGlobal;
-			Msg("[xrRazom][jump-diag] id=%u BLOCKED by can_jump dist=%.1f", m_object->ID(), dist);
-		}
-		return;
-	}
+	if (!m_jump->can_jump(target)) return;
 
 	if (m_man->check_start_conditions(ControlCom::eControlJump))
 	{
-		Msg("[xrRazom][jump-diag] id=%u JUMP STARTING!", m_object->ID());
 		m_jump->setup_data().flags.set(SControlJumpData::ePrepareSkip, false);
 		m_jump->setup_data().flags.set(SControlJumpData::eUseTargetPosition, false);
 		m_jump->setup_data().flags.set(SControlJumpData::eUseAutoAim, true);
@@ -498,11 +471,6 @@ void CControlManagerCustom::check_attack_jump()
 		m_jump->setup_data().target_position = target->Position();
 
 		jump(m_jump->setup_data());
-	}
-	else
-	{
-		Msg("[xrRazom][jump-diag] id=%u BLOCKED by check_start_conditions(ctrl) captured=%d",
-			m_object->ID(), (int)m_man->is_captured_pure());
 	}
 }
 

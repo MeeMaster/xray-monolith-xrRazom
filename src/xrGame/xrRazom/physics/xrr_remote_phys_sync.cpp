@@ -95,20 +95,6 @@ void CRemotePhysSync::ph_b_crpr()
 
     m_owner->CrPr_SetActivated(true);
 
-    // Diagnostic: log first PH_B_CrPr per proxy so we can confirm the
-    // predicted-state pipeline is running.  Throttled to once per second.
-    static xr_hash_map<u16, u32> s_log_ms;
-    const u32 now_ms = Device.dwTimeGlobal;
-    auto it = s_log_ms.find(m_owner->ID());
-    if (it == s_log_ms.end() || now_ms - it->second > 1000)
-    {
-        s_log_ms[m_owner->ID()] = now_ms;
-        Msg("[xrRazom][crpr] PH_B_CrPr id=%u accel=(%.2f,%.2f,%.2f) NET_A=%u "
-            "dwNumSteps=%u",
-            m_owner->ID(), m_p_accel.x, m_p_accel.y, m_p_accel.z, (u32)m_NET_A.size(),
-            Level().GetNumCrSteps());
-    }
-
     m_IStart.Pos = m_owner->Position();
     if (!m_mc)
         m_mc = m_owner->character_physics_support()->movement();

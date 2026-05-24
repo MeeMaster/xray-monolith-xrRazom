@@ -515,14 +515,6 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
 
     if (mask == 0) return; // Nothing changed
 
-    if (mask & (AI_FLAGS | PLAYER_SHOTS))
-    {
-        PIItem active = actor->inventory().ActiveItem();
-        const char* wpn = active ? active->object().cNameSect().c_str() : "none";
-        Msg("[xrRazom][fire-send] mask=0x%04x flags=0x%02x delta=%u wpn=%s",
-            (unsigned)mask, (unsigned)flags, (unsigned)shot_delta, wpn);
-    }
-
     // Serialize.
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());

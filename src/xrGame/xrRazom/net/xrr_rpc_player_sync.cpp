@@ -216,8 +216,6 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
         // delta compression), flags=0 was never read from the wire. Use the proxy's
         // last-known flags so edge detection stays coherent.
         u8 eff_flags = (mask & AI_FLAGS) ? flags : proxy->last_fire_flags();
-        Msg("[xrRazom][fire-recv] mask=0x%04x wire_flags=0x%02x eff=0x%02x delta=%u id=%u",
-            (unsigned)mask, (unsigned)flags, (unsigned)eff_flags, (unsigned)shot_delta, proxy->ID());
         proxy->apply_flags(eff_flags, slot, vtier, shot_delta);
     }
 

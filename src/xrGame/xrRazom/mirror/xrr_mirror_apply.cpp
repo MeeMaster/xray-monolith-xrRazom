@@ -163,32 +163,12 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
 // -----------------------------------------------------------------------------
 // Helper: Apply strapped mode to weapon
 // -----------------------------------------------------------------------------
-void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 slot, u16 client_id)
+void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 /*slot*/, u16 /*client_id*/)
 {
     CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem());
+    if (!w) return;
     const bool want_strap = (flags & FLAG_STRAPPED) != 0;
-    bool before = false, after = false, can_strap = false;
-
-    if (w)
-    {
-        before = w->strapped_mode();
-        can_strap = w->can_be_strapped();
-        w->strapped_mode(want_strap);
-        after = w->strapped_mode();
-    }
-
-    // Named-NPC strapped-path trace — prints only for "Fanatic"
-    auto* io = smart_cast<CInventoryOwner*>(st);
-    const char* nm = io ? io->Name() : "";
-    if (nm && std::strstr(nm, "Fanatic"))
-    {
-        Msg("[xrRazom][AI-trace][PEER STRAP %s id=%u] "
-            "wire flags=0x%02x want=%d active=%s can_strap=%d "
-            "strapped_before=%d strapped_after=%d slot=%u",
-            nm, client_id, (unsigned)flags, (int)want_strap,
-            w ? "yes" : "NULL", (int)can_strap,
-            (int)before, (int)after, (unsigned)slot);
-    }
+    w->strapped_mode(want_strap);
 }
 
 // -----------------------------------------------------------------------------

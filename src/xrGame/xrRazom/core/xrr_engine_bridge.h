@@ -274,11 +274,6 @@ bool xrr_is_peer_session();
 // Used by engine code to gate xrRazom-specific behavior overrides.
 bool xrr_session_active();
 
-// Diagnostic ACTOR-CONTACT logger for host's actor.  No body modification —
-// logs box state on each contact for side-by-side comparison with PROXY-CONTACT.
-class CPHMovementControl;
-void xrr_install_actor_contact_diag(CPHMovementControl* mc);
-
 // Called from Level_network_messages.cpp before M_LOAD_GAME / M_RELOAD_GAME
 // processing begins. Notifies connected peers via LOAD_LEVEL or disconnects
 // them via SESSION_RESET if the target save has no data for that peer.
