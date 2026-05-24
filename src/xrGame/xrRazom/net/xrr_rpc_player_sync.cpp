@@ -6,6 +6,7 @@
 #include "../mirror/xrr_mirror_helpers.h"
 #include "../mirror/xrr_mirror_registry.h"
 #include "../player/xrr_proxy_stalker.h"
+#include "../physics/xrr_remote_phys_sync.h"
 #include "../player/xrr_player_sync.h"  // xrr_player_sync_send_full, xrr_player_inventory_send_now
 #include "../core/xrr_lua_call.h"
 #include "../player/xrr_player_lean.h"  // xrr_install_player_lean
@@ -88,9 +89,17 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     u16 mask = rd.r_u16();
 
     Fvector pos{ 0, 0, 0 };
+    Fvector vel{ 0, 0, 0 };
     float body_yaw = 0, torso_yaw = 0, torso_pitch = 0, torso_roll = 0;
     float health = 0, radiation = 0;
     u8 flags = 0, slot = 0, vtier = 0, shot_delta = 0;
+    bool have_vel = false;
+
+    // PLAYER_PHYS slice (consumed by CRemotePhysSync).
+    Fvector     phys_prev_pos{ 0, 0, 0 };
+    Fvector     phys_lin_vel { 0, 0, 0 };
+    Fquaternion phys_quat;   phys_quat.x = phys_quat.y = phys_quat.z = 0.f; phys_quat.w = 1.f;
+    bool        have_phys = false;
 
     if (mask & AI_POS)
     {
@@ -119,6 +128,21 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
         torso_roll = rd.r_f32();
     if (mask & PLAYER_SHOTS)
         shot_delta = rd.r_u8();
+    if (mask & PLAYER_VEL)
+    {
+        vel.x = rd.r_f32();
+        vel.y = rd.r_f32();
+        vel.z = rd.r_f32();
+        have_vel = true;
+    }
+    if (mask & PLAYER_PHYS)
+    {
+        phys_prev_pos.x = rd.r_f32(); phys_prev_pos.y = rd.r_f32(); phys_prev_pos.z = rd.r_f32();
+        phys_lin_vel.x  = rd.r_f32(); phys_lin_vel.y  = rd.r_f32(); phys_lin_vel.z  = rd.r_f32();
+        phys_quat.x     = rd.r_f32(); phys_quat.y     = rd.r_f32();
+        phys_quat.z     = rd.r_f32(); phys_quat.w     = rd.r_f32();
+        have_phys = true;
+    }
     (void)radiation;  // not yet applied to proxy — sync wire-format only
 
     auto* mgr = XrrNetManager::get();
@@ -135,6 +159,54 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
         local_ts = proxy->NET.back().dwTimeStamp + 1;
 
     apply_net_update(proxy, mask, pos, body_yaw, torso_yaw, torso_pitch, torso_roll, health, local_ts);
+
+    if (have_vel)
+        proxy->apply_remote_velocity(vel);
+
+    // PLAYER_PHYS → feed the predicted-state pipeline.  AI_POS provides the
+    // authoritative current position; PLAYER_PHYS adds the rest of the
+    // SPHNetState slice needed by CRemotePhysSync.
+    if (have_phys && (mask & AI_POS))
+    {
+        SPHNetState state{};
+        state.position           = pos;
+        state.previous_position  = phys_prev_pos;
+        state.linear_vel         = phys_lin_vel;
+        state.quaternion         = phys_quat;
+        state.previous_quaternion= phys_quat;
+        state.enabled            = true;
+
+        // camDir from peer's torso yaw/pitch — vanilla CActor uses
+        // cameras[cam_active]->vDirection; we mirror what the previous
+        // per-frame proxy drive did (ai_stalker.cpp:1206-1208).
+        Fvector cam_dir;
+        cam_dir.setHP(torso_yaw, -torso_pitch);
+
+        // Query GNS for the connection's current ping (round-trip).  One-way
+        // lag estimate ≈ ping/2.  Matches vanilla MP M_CL_UPDATE handler's
+        // dTime semantics (Level_network_messages.cpp:187-198): the
+        // predicted-state pipeline uses this to run NumSteps ODE steps
+        // forward, "catching up" to current host time from peer's reported
+        // (lag_ms-old) state.  On LAN ping≈0 → NumSteps=0 (degenerates to
+        // unconditional set_State, no prediction).  On internet the
+        // NumSteps>0 prediction restores push strength by giving control_force
+        // headroom to ramp body velocity instead of re-clamping every 50ms.
+        u32 lag_ms = 0;
+        {
+            SteamNetConnectionRealTimeStatus_t status{};
+            if (SteamNetworkingSockets()->GetConnectionRealTimeStatus(sender, &status, 0, nullptr) == k_EResultOK
+                && status.m_nPing > 0)
+            {
+                // Clamp absurdly-high ping reports — Level.cpp caps m_dwNumSteps
+                // at 10 anyway but we'd rather not feed CalcNumSteps junk.
+                int ping = status.m_nPing;
+                if (ping > 400) ping = 400;
+                lag_ms = u32(ping) / 2u;
+            }
+        }
+
+        proxy->remote_phys_sync().on_net_physic(state, /*p_accel*/vel, cam_dir, local_ts, lag_ms);
+    }
 
     xrr_install_player_lean(proxy);
 

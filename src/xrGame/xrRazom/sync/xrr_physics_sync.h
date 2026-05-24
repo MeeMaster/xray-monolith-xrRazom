@@ -7,8 +7,9 @@ class  CPHMovementControl;
 
 struct PhysSyncEntry
 {
-    u32     last_sent_frame;   // host frame counter — drives distance-band skip
-    u32     last_changed_ms;   // Device.dwTimeGlobal — drives SETTLE_MS
+    u32     last_sent_frame;        // host frame counter — drives distance-band skip
+    u32     last_changed_ms;        // Device.dwTimeGlobal — drives SETTLE_MS
+    u32     last_settled_emit_ms;   // Device.dwTimeGlobal — throttles settled keep-alive
     Fvector last_sent_pos;
     Fvector last_scan_pos;
     float   last_sent_qx, last_sent_qy, last_sent_qz, last_sent_qw;
@@ -43,6 +44,7 @@ public:
     void add_freeze_candidate(u16 object_id);
     void on_object_destroyed(u16 id);
     bool is_item_frozen(u16 id) const { return m_frozen_items.count(id) != 0; }
+    bool is_body_disabled(u16 id) const { return m_body_disabled.count(id) != 0; }
 
     // Most-recent local-kick timestamp for an object, or 0 if we've never
     // kicked it locally.  The bulk handler reads this to skip drift
@@ -94,28 +96,25 @@ void xrr_mark_phys_explosion(const Fvector& center, float radius);
 void xrr_physics_sync_reset();
 bool xrr_is_item_frozen(u16 id);
 
-// Install the proxy-vs-physics-prop collision filter on a CProxyStalker's
-// character movement control.  DEPRECATED in favor of xrr_make_proxy_heavy,
-// kept declared in case we need to fall back.
-void xrr_install_proxy_prop_filter(CPHMovementControl* mc);
+// Install a contact callback on the proxy that logs whenever it touches a
+// physics prop.  Diagnostic only — doesn't modify do_colide or apply force.
+void xrr_install_proxy_contact_logger(CPHMovementControl* mc);
 
-// Install a contact filter that rejects ALL collisions between this
-// character and any physics prop while in an xrr session.  Called from
-// both CActor::reinit (local player) and CProxyStalker::net_Spawn (host's
-// proxy of peer) so character↔prop momentum transfer is removed on every
-// side — only debounced kicks from detect_contact_push move physics
-// props.  Outside an xrr session the callback is inert.
-void xrr_install_actor_prop_filter(CPHMovementControl* mc);
+// DIAGNOSTIC: install a READ-ONLY contact logger on the local actor (host)
+// — no force application, no wake calls, no body modification.  Just
+// dBodyGetPosition/Velocity/Force + the same en/has_obj/obj_act/isl_act
+// fields as the proxy logger, so host's push and peer's push can be
+// compared frame-for-frame in the same log to see what's different about
+// the engine's state in each case.
+void xrr_install_actor_contact_diag(CPHMovementControl* mc);
 
-// Apply effectively-infinite mass to a proxy stalker's character body.
-// Replaces the do_colide=false filter — the proxy now collides physically
-// (so barrels can't roll through where peer's avatar stands) but is
-// immovable from any impulse (so barrel collisions don't push the proxy
-// and barrel motion stays driven by replicated kicks).  Goes through
-// CPHCharacter::SetMas which calls dBodySetMass internally — no engine
-// modification needed for this path (unlike CPHElement::setMass which we
-// also fix for prop-side use).
-void xrr_make_proxy_heavy(CPHMovementControl* mc);
+// Predicate: is this prop's body managed as a peer-side kinematic mirror
+// (i.e. host-authoritative, replicated via PHYS_STATE_BULK and recorded
+// in m_body_disabled)?  Used by CPHCollisionDamageReceiver to suppress
+// local collision damage on mirror boxes — host is the only authority
+// for fracture / destruction on these props, so any local collision
+// damage would just desync (peer's box destroyed while host's intact).
+bool xrr_is_peer_kinematic_prop(u16 id);
 
 // ── Join-time bulk ─────────────────────────────────────────────────────────
 

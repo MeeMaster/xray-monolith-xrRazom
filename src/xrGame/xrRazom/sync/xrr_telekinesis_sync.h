@@ -17,12 +17,9 @@ struct TeleGrabEntry
 
 struct TelePeerEntry
 {
-    u16     monster_mirror_id;
-    u8      monster_type;
-    bool    effects_active;
-    Fvector target_pos;
-    Fquaternion target_rot;
-    bool    has_target;
+    u16  monster_mirror_id;
+    u8   monster_type;
+    bool effects_active;
 };
 
 // ── Host API (called from engine bridge hooks) ────────────────────────────
@@ -34,19 +31,12 @@ void xrr_tele_on_deactivate(u16 monster_id);
 
 void xrr_tele_host_tick(XrrNetManager* mgr);
 bool xrr_tele_is_grabbed(u16 object_id);
-bool xrr_tele_is_peer_grabbed(u16 object_id);
-bool xrr_tele_in_throw_grace(u16 object_id);
 void xrr_tele_mark_grabbed_interesting(XrrNetManager* mgr);
 
 // ── Peer handlers (called from dispatch) ──────────────────────────────────
 
 void xrr_handle_tele_grab   (XrrReader& rd);
 void xrr_handle_tele_release(XrrReader& rd);
-
-// ── Per-frame interpolation (called from XrrNetManager::update) ──────────
-
-void xrr_tele_peer_frame_update(float dt);
-void xrr_tele_peer_set_target(u16 local_id, const Fvector& pos, const Fquaternion& rot);
 
 // ── Lifecycle ─────────────────────────────────────────────────────────────
 

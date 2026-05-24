@@ -18,9 +18,11 @@
 #include "ExplosiveItem.h"
 #include "../../xrServerEntities/PHSynchronize.h"
 #include "../../xrphysics/PhysicsShell.h"
+#include "../../xrphysics/PHObject.h"  // CPHObject::activate/is_active for contact-wake
 #include "../../xrphysics/ExtendedGeom.h"
 #include "../../xrphysics/IPhysicsShellHolder.h"
 #include "../../xrphysics/PHCharacter.h"
+#include "../../xrphysics/PhysicsCommon.h"  // fixed_step (impulse → force conversion)
 #include "../../3rd party/ode/include/ode/objects.h"
 #include "../../3rd party/ode/include/ode/mass.h"
 #include "PHMovementControl.h"
@@ -34,6 +36,7 @@
 static constexpr u8  FLAG_ENABLED     = 0x01;
 static constexpr u8  FLAG_HAS_LINVEL  = 0x02;
 static constexpr u8  FLAG_HAS_ANGVEL  = 0x04;
+static constexpr u8  FLAG_SETTLED     = 0x08;  // host-authoritative settled keep-alive — peer must hard-snap
 
 static constexpr float VEL_Q16_MIN    = -32.f;
 static constexpr float VEL_Q16_MAX    =  32.f;
@@ -166,9 +169,66 @@ static CObject* resolve_object(u16 id)
     return obj;
 }
 
+// ── Character-on-prop detection ──────────────────────────────────────────────
+//
+// Drift correction + settled snap must not move a prop while a character is
+// standing on it — otherwise the prop shifts under their feet and they fall /
+// ragdoll.  Same bbox-based "above + within xz footprint" check the kick path
+// uses to suppress self-pushes (journey doc §9.7), but applied across ALL
+// known characters on this side (own actor + every peer/host proxy).
+
+static bool character_above_bbox(CObject* prop, const Fvector& char_pos)
+{
+    ICollisionForm* cform = prop->CFORM();
+    if (!cform) return false;
+    const Fbox& bb = cform->getBBox();
+    Fvector half_extent;
+    bb.getradius(half_extent);
+    const float xz_half  = (half_extent.x > half_extent.z) ? half_extent.x : half_extent.z;
+    const float xz_thr   = xz_half * 0.7f;
+    const Fvector& prop_pos = prop->Position();
+    const float dx = char_pos.x - prop_pos.x;
+    const float dz = char_pos.z - prop_pos.z;
+    if (dx*dx + dz*dz > xz_thr * xz_thr) return false;
+    return char_pos.y > prop_pos.y;
+}
+
+static bool is_character_on_top(CObject* prop, XrrNetManager* mgr)
+{
+    if (!prop || !mgr) return false;
+    if (CObject* actor = Level().CurrentEntity())
+        if (character_above_bbox(prop, actor->Position()))
+            return true;
+    for (u32 hid : mgr->player_dummy_host_ids())
+    {
+        CObject* dummy = Level().Objects.net_Find(static_cast<u16>(hid));
+        if (dummy && character_above_bbox(prop, dummy->Position()))
+            return true;
+    }
+    return false;
+}
+
+static bool is_character_near(CObject* prop, float range, XrrNetManager* mgr)
+{
+    if (!prop || !mgr) return false;
+    const Fvector& prop_pos = prop->Position();
+    const float range_sq = range * range;
+    if (CObject* actor = Level().CurrentEntity())
+        if (prop_pos.distance_to_sqr(actor->Position()) < range_sq)
+            return true;
+    for (u32 hid : mgr->player_dummy_host_ids())
+    {
+        CObject* dummy = Level().Objects.net_Find(static_cast<u16>(hid));
+        if (dummy && prop_pos.distance_to_sqr(dummy->Position()) < range_sq)
+            return true;
+    }
+    return false;
+}
+
 // ── Wire write / read helpers ──────────────────────────────────────────────
 
-static void write_phys_entry(XrrWriter& w, u16 object_id, const SPHNetState& st)
+static void write_phys_entry(XrrWriter& w, u16 object_id, const SPHNetState& st,
+                              bool is_settled)
 {
     u8 flags = 0;
     if (st.enabled)                                         flags |= FLAG_ENABLED;
@@ -176,6 +236,7 @@ static void write_phys_entry(XrrWriter& w, u16 object_id, const SPHNetState& st)
     bool has_av = st.angular_vel.square_magnitude() > ANGVEL_ZERO_SQ;
     if (has_lv)                                             flags |= FLAG_HAS_LINVEL;
     if (has_av)                                             flags |= FLAG_HAS_ANGVEL;
+    if (is_settled)                                         flags |= FLAG_SETTLED;
 
     w.w_u16(object_id);
     w.w_u8(flags);
@@ -201,10 +262,11 @@ static void write_phys_entry(XrrWriter& w, u16 object_id, const SPHNetState& st)
     }
 }
 
-static bool read_phys_entry(XrrReader& rd, u16& out_id, SPHNetState& st)
+static bool read_phys_entry(XrrReader& rd, u16& out_id, SPHNetState& st, bool& out_settled)
 {
     out_id = rd.r_u16();
     u8 flags = rd.r_u8();
+    out_settled = !!(flags & FLAG_SETTLED);
     st.position.x = rd.r_f32();
     st.position.y = rd.r_f32();
     st.position.z = rd.r_f32();
@@ -300,10 +362,31 @@ void XrrPhysBroadcast::push_kinematic_snapshot(u16 id, const Fvector& pos,
     if (!s.has_prev && s.prev_ms != 0)
         s.has_prev = true;
 
-    // One-shot Disable so local ODE doesn't drive this prop.  Geom stays
-    // active; the per-frame interp loop stomps body+geom transform anyway.
+    // Track which props are host-mirror-driven (so xrr_is_peer_kinematic_prop
+    // can still gate damage decisions), but stop overriding the body's mass
+    // and gravity.  The previous mass=1e6 + gravity-off "immovable bandaid"
+    // gave peer's actor an artificial full-stop on contact (m_eff ≈ m_actor),
+    // which collapsed peer.actor.linear_vel to ~0 on every push.  Peer then
+    // shipped ~0 vel to host → host's predicted-state body started at 0 and
+    // ramped up under control_force to MaxVelocity unobstructed → high
+    // contact velocity vs host prop → fracture-grade E_NL on the prop's
+    // collision_damage receiver bones.
+    //
+    // With natural masses, peer's actor↔prop contact constraint clamps
+    // peer.actor.linear_vel to the realistic walking-against-a-real-prop
+    // value.  Peer ships that clamped vel.  Host's body inherits it via
+    // set_State in PH_B_CrPr → contact velocity stays low → no destruction.
+    // This matches vanilla MP's "peer ships already-constraint-clamped
+    // velocity" model.
+    //
+    // apply_kinematic_interp continues to hard-set body position each tick,
+    // so peer's local prop motion (briefly between sets, under ODE) is still
+    // suppressed visually.  shell->Disable is kept as-is (no-op in xRay's
+    // ODE per util.cpp:314-319, but signals intent).
     if (shell && m_body_disabled.insert(id).second)
+    {
         shell->Disable();
+    }
 }
 
 void XrrPhysBroadcast::apply_kinematic_interp()
@@ -346,30 +429,66 @@ void XrrPhysBroadcast::apply_kinematic_interp()
         CPhysicsShell* shell = psh->PPhysicsShell();
         if (!shell || !shell->isActive()) continue;
 
+        CPHSynchronize* sync = psh->PHGetSyncItem(0);
+        if (!sync) continue;
+
         // Diagnostic: sample body position pre-stomp so we can see what ODE
         // moved it to since the last stomp.  Throttled ~1 Hz per object.
-        Fvector pre_body_pos;
+        SPHNetState pre_st;
+        sync->get_State(pre_st);
+        const Fvector pre_body_pos = pre_st.position;
+
+        // Apply via sync->set_State, NOT shell->SetGlTransformDynamic.
+        // Why: host's broadcast uses sync->get_State which returns COM-space
+        // position (raw dBodyGetPosition, no mass-center offset applied).
+        // shell->SetGlTransformDynamic interprets its input matrix as bone-
+        // space — it compares to GetGlobalTransformDynamic which DOES apply
+        // MulB43InverceLocalForm — so feeding a COM-space matrix produces a
+        // delta offset by m_mass_center.  Result: peer's body ends up at
+        // (TRUE_COM + m_mass_center) → visible float of ~mass_center.y above
+        // host's authoritative position (typically 15-20 cm for a box with
+        // bone at base + visual extending up).  sync->set_State routes
+        // through SetGlobalPositionDynamic which writes dBodySetPosition
+        // directly with COM-space input — matches what we transmit.
+        // Derive linear velocity from the snapshot delta so peer's actor
+        // contact constraint sees the prop as *moving at its actual trajectory
+        // rate*, not stationary.  Setting linear_vel=0 every frame was a
+        // residual of the immovable-bandaid era — with normal prop mass it
+        // collapses peer.actor.linear_vel to ~0 along the contact normal
+        // (constraint clamps against a 0-velocity prop), which then ships to
+        // host as ~0, and host's PH_B_CrPr sets body to 0 → control_force
+        // ramps it to MaxVelocity unobstructed → fracture-grade E_NL on
+        // host prop contact.  Matching the interp's own derivative lets
+        // peer.actor.linear_vel constraint-clamp to a realistic value
+        // (≈ trajectory speed), shipped honestly to host.
+        Fvector lin_vel{ 0, 0, 0 };
+        if (s.curr_ms > s.prev_ms)
         {
-            CPHSynchronize* sync = psh->PHGetSyncItem(0);
-            if (sync)
-            {
-                SPHNetState pre_st;
-                sync->get_State(pre_st);
-                pre_body_pos = pre_st.position;
-            }
-            else pre_body_pos = pos;
+            const float dt_s = float(s.curr_ms - s.prev_ms) / 1000.f;
+            lin_vel.sub(s.curr_pos, s.prev_pos);
+            lin_vel.div(dt_s);
         }
 
-        // SetGlTransformDynamic updates body position + orientation (and the
-        // collision geom, which follows the body).  It does NOT re-enable the
-        // body — TransformPosition just calls dBodySetPosition/Rotation.
-        Fmatrix m;
-        m.mk_xform(quat, pos);
-        shell->SetGlTransformDynamic(m);
+        SPHNetState state;
+        state.position           = pos;
+        state.previous_position  = pos;
+        state.quaternion         = quat;
+        state.previous_quaternion= quat;
+        state.linear_vel         = lin_vel;
+        state.angular_vel.set(0, 0, 0);
+        state.force      .set(0, 0, 0);
+        state.torque     .set(0, 0, 0);
+        state.enabled            = false;  // keep disabled — no-op after first
+        sync->set_State(state);
 
-        // Belt + suspenders: render uses CGameObject XFORM; make sure it
-        // matches what we just put on the body.
-        psh->XFORM().set(m);
+        // Derive XFORM via InterpolateGlobalTransform (bone-space, applies
+        // MulB43InverceLocalForm) so rendering matches the body+mesh layout.
+        // This is what CPhysicObject::UpdateCL does in the normal ODE-driven
+        // path; doing it here ensures XFORM is current even if Update doesn't
+        // fire this frame.
+        Fmatrix bone_xform;
+        shell->InterpolateGlobalTransform(&bone_xform);
+        psh->XFORM().set(bone_xform);
 
         // Diagnostic: log if body drifted significantly from last stomp
         // (ODE local motion between frames) or if interp target itself has
@@ -423,6 +542,12 @@ void XrrPhysBroadcast::add_freeze_candidate(u16 object_id)
     m_freeze_candidates.insert(object_id);
 }
 
+// Tracks props that have already had ODE auto-disable cleared by
+// proxy_contact_log_cb, so the dBodySetAutoDisableFlag call is one-shot
+// per prop.  Cleared on reset / on_object_destroyed so level transitions
+// don't leave stale IDs blocking the one-shot.
+static xr_set<u16> g_proxy_autodisable_off;
+
 void XrrPhysBroadcast::on_object_destroyed(u16 id)
 {
     m_tracked.erase(id);
@@ -430,6 +555,7 @@ void XrrPhysBroadcast::on_object_destroyed(u16 id)
     m_frozen_items.erase(id);
     m_push_debounce.erase(id);
     m_freeze_candidates.erase(id);
+    g_proxy_autodisable_off.erase(id);
 }
 
 void XrrPhysBroadcast::reset()
@@ -441,6 +567,7 @@ void XrrPhysBroadcast::reset()
     m_freeze_candidates.clear();
     m_kin_snapshots.clear();
     m_body_disabled.clear();
+    g_proxy_autodisable_off.clear();
     m_tick = 0;
     m_housekeep_accum = 0;
     m_scan_accum = 0;
@@ -457,67 +584,26 @@ static void frozen_item_contact_cb(bool& do_colide, bool bo1, dContact& c,
     do_colide = false;
 }
 
-// ── Proxy-stalker collision filter (vertical-normal rejector) ─────────────
+// PHASE-1: when the proxy's character body contacts a physics prop:
+//   1. Wake the prop's ODE body (CPHDisablingFull puts it to sleep after
+//      L2frames=64 steps ≈ 0.85s of low motion).  Without waking, contacts
+//      keep firing but the body doesn't integrate.
+//   2. Add a continuous push force in the proxy's XZ velocity direction.
+//      This serves two purposes:
+//        a) Clears m_disabled each step (PHDisabling line 108:
+//           "if (dDOT(force,force) > 0.f) m_disabled = false;").  Without
+//           a continuous force, the body re-disables next step.
+//        b) Drives the prop forward against static friction — ODE contact
+//           constraint alone produces ~mass-equalizing impulse but static
+//           friction can absorb most of it, especially after the prop
+//           initially settles.
+//   3. Log contact ~1 Hz per prop for diagnosis.
 //
-// Installed alongside the heavy-mass proxy treatment.  Heavy mass alone made
-// the barrel get pushed into the ground when the proxy's tall capsule
-// overlapped the barrel's short cylinder from above — contact normal pointed
-// upward, ODE resolution put all impulse on the (low-mass) barrel side,
-// pushing it down into ground penetration where friction pinned it.
-//
-// We allow horizontal contacts (barrel rolling into proxy's side — proxy
-// acts as a wall thanks to heavy mass) and reject contacts whose normal
-// has a large vertical component (proxy stepping on/over barrel from above).
-static void proxy_prop_contact_cb(bool& do_colide, bool bo1, dContact& c,
-                                   SGameMtl*, SGameMtl*)
-{
-    dxGeomUserData* other_gd = bo1
-        ? PHRetrieveGeomUserData(c.geom.g2)
-        : PHRetrieveGeomUserData(c.geom.g1);
-    if (!other_gd || !other_gd->ph_ref_object) return;
-    CObject* other = Level().Objects.net_Find(other_gd->ph_ref_object->ObjectID());
-    if (!other) return;
-    if (!is_physics_prop(other)) return;
-
-    // |normal.y| > 0.7 → contact normal within ~45° of vertical.
-    // That's a "proxy above barrel" or "proxy below barrel" geometry, which
-    // is exactly the case where heavy proxy slams the barrel into the
-    // ground.  Reject so ODE doesn't create the contact joint.  Horizontal
-    // contacts (normal.y small) pass through and the heavy-mass behavior
-    // gives us the desired wall-against-barrel-rebound effect.
-    const float ny = c.geom.normal[1];
-    if (ny > 0.7f || ny < -0.7f)
-        do_colide = false;
-}
-
-void xrr_install_proxy_prop_filter(CPHMovementControl* mc)
-{
-    if (mc) mc->SetOjectContactCallback(&proxy_prop_contact_cb);
-}
-
-// Asymmetric character↔phys-prop contact while in an xrr session.
-//
-// Goal: actor and proxy stay solid (avatars stop at boxes/barrels, props
-// stop avatars) but the contact transfers ~zero momentum INTO the prop.
-// Only the debounced kicks from detect_contact_push move the prop, on
-// every side, identically.
-//
-// Mechanism: shrink the ACTOR/PROXY body's mass to 0.001 kg during the
-// contact callback.  ODE's contact impulse magnitude scales with the
-// reduced mass μ = m_actor × m_prop / (m_actor + m_prop).  With m_actor
-// = 0.001, m_prop = 50, μ ≈ 0.001, so the per-contact impulse is tiny:
-//   Δv_actor  ≈ v_rel        (actor stops normally)
-//   Δv_prop   ≈ 2e-5 × v_rel (prop receives effectively nothing)
-// Mass is saved and restored at end of step in xrr_phys_post_step(), so
-// outside the contact callback gravity, walking, animation forces, and
-// our applied kicks operate on the body's normal mass.
-//
-// Outside an xrr session the callback is a no-op — single-player physics
-// unchanged.
-static xr_hash_map<dBodyID, dMass> g_saved_actor_masses;
-
-static void actor_phys_prop_filter_cb(bool& do_colide, bool bo1, dContact& c,
-                                       SGameMtl*, SGameMtl*)
+// Magnitude: force = prop_mass * push_accel where push_accel = 10 m/s².
+// For a 50kg box: 500N/step.  Net acceleration after ~5 m/s² ground
+// friction = 5 m/s² forward = walking-speed equilibrium.
+static void proxy_contact_log_cb(bool& /*do_colide*/, bool bo1, dContact& c,
+                                  SGameMtl*, SGameMtl*)
 {
     if (!xrr_session_active()) return;
     dxGeomUserData* other_gd = bo1
@@ -528,46 +614,196 @@ static void actor_phys_prop_filter_cb(bool& do_colide, bool bo1, dContact& c,
     if (!other) return;
     if (!is_physics_prop(other)) return;
 
-    // The "our" geom is on bo1's side: c.geom.g1 if bo1 (we are body1),
-    // otherwise c.geom.g2.
-    dGeomID our_geom = bo1 ? c.geom.g1 : c.geom.g2;
-    dBodyID our_body = dGeomGetBody(our_geom);
-    if (!our_body) return;
+    dGeomID our_geom   = bo1 ? c.geom.g1 : c.geom.g2;
+    dGeomID other_geom = bo1 ? c.geom.g2 : c.geom.g1;
+    dBodyID our_body   = dGeomGetBody(our_geom);
+    dBodyID other_body = dGeomGetBody(other_geom);
+    if (!our_body || !other_body) return;
 
-    // First contact this step for this body: snapshot the mass before
-    // overwriting.  Subsequent contacts (same body, same step) skip — we
-    // already have the original mass saved.
-    if (g_saved_actor_masses.find(our_body) != g_saved_actor_masses.end())
-        return;
-    dMass m;
-    dBodyGetMass(our_body, &m);
-    g_saved_actor_masses[our_body] = m;
-
-    dMass tiny;
-    dMassSetSphereTotal(&tiny, 0.001f, 0.5f);  // 1 g pseudo-mass
-    dBodySetMass(our_body, &tiny);
-}
-
-void xrr_phys_post_step()
-{
-    if (g_saved_actor_masses.empty()) return;
-    for (auto& kv : g_saved_actor_masses)
+    // One-shot mass diagnostic per (mirror_body, prop) pair — helps spot
+    // mass asymmetries between the proxy character and host's authoritative
+    // crate that would explain push-strength differences vs host's own actor.
     {
-        if (kv.first) dBodySetMass(kv.first, &kv.second);
+        const u16 dbg_prop_id = static_cast<u16>(other->ID());
+        static xr_set<u16> s_proxy_mass_logged_props;
+        if (s_proxy_mass_logged_props.insert(dbg_prop_id).second)
+        {
+            dMass m_us, m_them;
+            dBodyGetMass(our_body, &m_us);
+            dBodyGetMass(other_body, &m_them);
+            Msg("[xrRazom] PROXY-MASS mirror_mass=%.4f prop=%u prop_mass=%.4f "
+                "mirror_body=%p prop_body=%p",
+                float(m_us.mass), dbg_prop_id, float(m_them.mass),
+                static_cast<void*>(our_body), static_cast<void*>(other_body));
+        }
     }
-    g_saved_actor_masses.clear();
+
+    // (1) Wake the prop — full multi-layer attack on the engine's three
+    // independent disable layers, because each "one is enough" attempt has
+    // failed in practice:
+    //   - dBodySetAutoDisableFlag(0) defeats ODE's own velocity-based sleep
+    //     (one-shot per prop; cleared on session reset).
+    //   - shell->Enable() calls each element's Enable (→ shell EnableObject
+    //     + dBodyEnable) AND the splitter Activate, which the engine's
+    //     NearCallback uses when it auto-wakes a settled prop via
+    //     obj2->EnableObject(obj1).  More thorough than our manual
+    //     activate+enable pair.
+    // (CPHIsland.variable_active is also a possible disable layer — if Merge
+    // leaves it FALSE and Unmerge doesn't restore it for some reason,
+    // dWorldStep is skipped for the body entirely.  We log isl_act below to
+    // diagnose this; if it's FALSE here, we'll need to add an IslandReinit
+    // call — but that's risky inside dCollide because it could disrupt
+    // other contact pairs being processed, so we instrument first.)
+    const u16 prop_id = static_cast<u16>(other->ID());
+
+    if (g_proxy_autodisable_off.find(prop_id) == g_proxy_autodisable_off.end())
+    {
+        dBodySetAutoDisableFlag(other_body, 0);
+        g_proxy_autodisable_off.insert(prop_id);
+    }
+    CPhysicsShell* shell = nullptr;
+    if (CGameObject* go = smart_cast<CGameObject*>(other))
+    {
+        if (CPhysicsShellHolder* psh = go->cast_physics_shell_holder())
+            shell = psh->PPhysicsShell();
+    }
+    if (shell)
+        shell->Enable();
+    if (CPHObject* obj = other_gd->ph_object)
+    {
+        if (!obj->is_active())
+            obj->activate();
+    }
+    if (!dBodyIsEnabled(other_body))
+        dBodyEnable(other_body);
+
+    // Mirror push-assist removed: predicted-state pipeline now gives the
+    // proxy body real control_force-driven velocity (CRemotePhysSync), so
+    // ODE's natural contact response transfers momentum to the prop on its
+    // own.  The pre-lift assist (dBodyAddForce on the prop) compensated for
+    // the old per-frame SetPosition resetting penetration, but layered on
+    // top of natural contact it double-counts — driving the prop into the
+    // ground hard enough for its collision_damage bones to register
+    // fracture-grade E_NL on the floor contact.  Adopt vanilla MP physics:
+    // momentum transfer is the contact solver's job, not ours.
+
+    // Throttled diagnostic log — confirms ODE is actually integrating motion.
+    static xr_hash_map<u16, u32> s_contact_log_ms;
+    const u32 now_ms = Device.dwTimeGlobal;
+    auto lit = s_contact_log_ms.find(prop_id);
+    if (lit != s_contact_log_ms.end() && now_ms - lit->second < 500) return;
+    s_contact_log_ms[prop_id] = now_ms;
+    const float* n = c.geom.normal;
+    const dReal* box_p = dBodyGetPosition(other_body);
+    const dReal* box_v = dBodyGetLinearVel(other_body);
+    const dReal* proxy_v_log = dBodyGetLinearVel(our_body);
+    const float proxy_speed_xz = std::sqrtf(
+        float(proxy_v_log[0]) * float(proxy_v_log[0])
+      + float(proxy_v_log[2]) * float(proxy_v_log[2]));
+    const float box_speed_xz = std::sqrtf(
+        float(box_v[0]) * float(box_v[0])
+      + float(box_v[2]) * float(box_v[2]));
+    const int enabled = dBodyIsEnabled(other_body);
+    CPHObject* dbg_obj = other_gd->ph_object;
+    const int has_obj = dbg_obj ? 1 : 0;
+    const int obj_active = (dbg_obj && dbg_obj->is_active()) ? 1 : 0;
+    const int isl_active = (dbg_obj && dbg_obj->Island().IsActive()) ? 1 : 0;
+    Msg("[xrRazom] PROXY-CONTACT prop=%u depth=%.3f normal=(%.2f,%.2f,%.2f) "
+        "proxy_v=%.2f box_v_mag=%.2f box_p=(%.2f,%.2f,%.2f) "
+        "box_v=(%.2f,%.2f,%.2f) en=%d has_obj=%d obj_act=%d isl_act=%d",
+        prop_id, c.geom.depth, n[0], n[1], n[2],
+        proxy_speed_xz, box_speed_xz,
+        (float)box_p[0], (float)box_p[1], (float)box_p[2],
+        (float)box_v[0], (float)box_v[1], (float)box_v[2],
+        enabled, has_obj, obj_active, isl_active);
 }
 
-void xrr_install_actor_prop_filter(CPHMovementControl* mc)
+void xrr_install_proxy_contact_logger(CPHMovementControl* mc)
 {
-    if (mc) mc->SetOjectContactCallback(&actor_phys_prop_filter_cb);
+    if (mc) mc->SetOjectContactCallback(&proxy_contact_log_cb);
 }
 
-void xrr_make_proxy_heavy(CPHMovementControl* mc)
+// READ-ONLY diagnostic: log the same fields as proxy_contact_log_cb but
+// without ANY body modification.  Installed on host's actor so we can
+// compare how the engine reports box state during a known-working push
+// (actor → vanilla ODE → box moves) vs the broken proxy push.  Frame-
+// for-frame field comparison will reveal what's different about ph_object
+// / island / enable state in each scenario.
+static void actor_contact_diag_cb(bool& /*do_colide*/, bool bo1, dContact& c,
+                                   SGameMtl*, SGameMtl*)
 {
-    if (!mc) return;
-    CPHCharacter* ch = mc->PHCharacter();
-    if (ch) ch->SetMas(1.0e6f);
+    if (!xrr_session_active()) return;
+    dxGeomUserData* other_gd = bo1
+        ? PHRetrieveGeomUserData(c.geom.g2)
+        : PHRetrieveGeomUserData(c.geom.g1);
+    if (!other_gd || !other_gd->ph_ref_object) return;
+    CObject* other = Level().Objects.net_Find(other_gd->ph_ref_object->ObjectID());
+    if (!other) return;
+    if (!is_physics_prop(other)) return;
+
+    dGeomID our_geom   = bo1 ? c.geom.g1 : c.geom.g2;
+    dGeomID other_geom = bo1 ? c.geom.g2 : c.geom.g1;
+    dBodyID our_body   = dGeomGetBody(our_geom);
+    dBodyID other_body = dGeomGetBody(other_geom);
+    if (!our_body || !other_body) return;
+
+    // One-shot mass diagnostic per (host_actor, prop) pair — pair with
+    // PROXY-MASS for direct comparison of m_actor / m_crate on both sides.
+    {
+        const u16 dbg_prop_id = static_cast<u16>(other->ID());
+        static xr_set<u16> s_actor_mass_logged_props;
+        if (s_actor_mass_logged_props.insert(dbg_prop_id).second)
+        {
+            dMass m_us, m_them;
+            dBodyGetMass(our_body, &m_us);
+            dBodyGetMass(other_body, &m_them);
+            Msg("[xrRazom] ACTOR-MASS actor_mass=%.4f prop=%u prop_mass=%.4f "
+                "actor_body=%p prop_body=%p",
+                float(m_us.mass), dbg_prop_id, float(m_them.mass),
+                static_cast<void*>(our_body), static_cast<void*>(other_body));
+        }
+    }
+
+    // Throttled log only — no wake, no force, no anything.
+    static xr_hash_map<u16, u32> s_actor_log_ms;
+    const u16 prop_id = static_cast<u16>(other->ID());
+    const u32 now_ms = Device.dwTimeGlobal;
+    auto lit = s_actor_log_ms.find(prop_id);
+    if (lit != s_actor_log_ms.end() && now_ms - lit->second < 500) return;
+    s_actor_log_ms[prop_id] = now_ms;
+
+    const dReal* avel = dBodyGetLinearVel(our_body);
+    const float actor_speed = std::sqrtf(float(avel[0]) * float(avel[0])
+                                       + float(avel[2]) * float(avel[2]));
+    const float* n = c.geom.normal;
+    const dReal* box_p = dBodyGetPosition(other_body);
+    const dReal* box_v = dBodyGetLinearVel(other_body);
+    const dReal* box_f = dBodyGetForce(other_body);
+    const int enabled = dBodyIsEnabled(other_body);
+    CPHObject* dbg_obj = other_gd->ph_object;
+    const int has_obj = dbg_obj ? 1 : 0;
+    const int obj_active = (dbg_obj && dbg_obj->is_active()) ? 1 : 0;
+    const int isl_active = (dbg_obj && dbg_obj->Island().IsActive()) ? 1 : 0;
+    Msg("[xrRazom] ACTOR-CONTACT prop=%u depth=%.3f normal=(%.2f,%.2f,%.2f) "
+        "actor_speed=%.2f box_p=(%.2f,%.2f,%.2f) box_v=(%.2f,%.2f,%.2f) "
+        "box_f=(%.0f,%.0f,%.0f) en=%d has_obj=%d obj_act=%d isl_act=%d",
+        prop_id, c.geom.depth, n[0], n[1], n[2], actor_speed,
+        (float)box_p[0], (float)box_p[1], (float)box_p[2],
+        (float)box_v[0], (float)box_v[1], (float)box_v[2],
+        (float)box_f[0], (float)box_f[1], (float)box_f[2], enabled,
+        has_obj, obj_active, isl_active);
+}
+
+void xrr_install_actor_contact_diag(CPHMovementControl* mc)
+{
+    if (mc) mc->SetOjectContactCallback(&actor_contact_diag_cb);
+}
+
+bool xrr_is_peer_kinematic_prop(u16 id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return false;
+    return mgr->phys_broadcast().is_body_disabled(id);
 }
 
 void XrrPhysBroadcast::freeze_settled_items()
@@ -645,11 +881,12 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 
     ++m_tick;
 
-    // Symmetric contact-push detect: host's own actor pushing a barrel fires
-    // kicks broadcast to all peers (xrr_on_phys_impulse routes via
-    // send_rpc_all on host).  This replaces the role host-proxy-vs-prop ODE
-    // collision used to play on the peer side (now filtered in CProxyStalker).
-    detect_contact_push(mgr, dt_ms);
+    // PHASE-1 PIVOT (host-authoritative kinematic): peer plays back host's
+    // state stream via apply_kinematic_interp; no symmetric ODE → no kick
+    // replication needed.  Host's actor and proxies push host's prop via
+    // natural ODE contact (filters disabled in Actor.cpp / xrr_proxy_stalker
+    // .cpp), and the state propagates to peers through PHYS_STATE_BULK.
+    // detect_contact_push(mgr, dt_ms);
 
     Fvector host_pos, peer_pos;
     bool have_peer = false;
@@ -707,7 +944,7 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 
     // ── Build eligible list: walk m_tracked, filter, settle, delta-check ──
 
-    struct Eligible { u16 id; PhysSyncEntry* entry; SPHNetState st; };
+    struct Eligible { u16 id; PhysSyncEntry* entry; SPHNetState st; bool settled; };
     xr_vector<Eligible> eligible;
     eligible.reserve(m_tracked.size());
 
@@ -761,12 +998,16 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
                 entry.last_changed_ms = now;
 
             if (!tele_grabbed && now - entry.last_changed_ms > SETTLE_MS)
-            {
-                m_settled[id] = obj->Position();
-                to_erase.push_back(id);
-                continue;
-            }
+                m_settled[id] = obj->Position();  // record but keep in m_tracked for keep-alive
         }
+
+        // "Settled" = host's barrel hasn't moved > 3 cm for SETTLE_MS.  Don't
+        // erase from m_tracked: peer's barrel may still be displaced (ODE
+        // non-determinism), and drift correction needs a live signal to
+        // converge against.  Emit at SETTLED_REBROADCAST_MS (low) rate,
+        // bypassing the delta gate so the unchanged state still ships.
+        const bool is_settled = !tele_grabbed
+            && now - entry.last_changed_ms > SETTLE_MS;
 
         // Distance-band skip: is this object due to emit this frame?
         const u32 skip = phys_skip_for_dist_sq(d_sq);
@@ -774,8 +1015,27 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             && m_tick - entry.last_sent_frame < skip)
             continue;
 
-        // Delta check — nothing to say if state hasn't moved enough.
+        if (is_settled)
         {
+            // Keep-alive throttle — drop everything but the periodic re-send.
+            // Tighter cadence when a character is near (≤3 m): the prop could
+            // be the target of an imminent push/jump, so we want it sub-cm
+            // aligned at the moment of interaction.  Far-away settled props
+            // tick at the cheap 3 s cadence.
+            static constexpr u32 SETTLED_REBROADCAST_FAR_MS  = 3000;
+            static constexpr u32 SETTLED_REBROADCAST_NEAR_MS = 500;
+            const u32 interval = is_character_near(obj, 3.f, mgr)
+                ? SETTLED_REBROADCAST_NEAR_MS
+                : SETTLED_REBROADCAST_FAR_MS;
+            if (entry.last_settled_emit_ms != 0
+                && now - entry.last_settled_emit_ms < interval)
+                continue;
+            entry.last_settled_emit_ms = now;
+            // Fall through and emit the (unchanged) state; skip delta gate.
+        }
+        else
+        {
+            // Delta check — nothing to say if state hasn't moved enough.
             float pos_d_sq = entry.last_sent_pos.distance_to_sqr(st.position);
             float qdot = entry.last_sent_qx * st.quaternion.x
                        + entry.last_sent_qy * st.quaternion.y
@@ -785,9 +1045,13 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 
             if (pos_d_sq < POS_DELTA_SQ && qdot > QUAT_DOT_THRESHOLD)
                 continue;
+
+            // Object is active again — clear the settled emit timestamp so
+            // a future re-settle starts the keep-alive cycle fresh.
+            entry.last_settled_emit_ms = 0;
         }
 
-        eligible.push_back({ id, &entry, st });
+        eligible.push_back({ id, &entry, st, is_settled });
     }
 
     for (u16 id : to_erase)
@@ -832,7 +1096,7 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             w.w_u16(0);
         }
 
-        write_phys_entry(w, e.id, e.st);
+        write_phys_entry(w, e.id, e.st, e.settled);
         ++count;
         ++emitted;
 
@@ -1067,7 +1331,15 @@ void XrrPhysBroadcast::on_peer_tick(u32 dt_ms, XrrNetManager* mgr)
         freeze_settled_items();
     }
 
-    detect_contact_push(mgr, dt_ms);
+    // PHASE-1 PIVOT (host-authoritative kinematic):
+    //   • Kicks disabled (see on_host_tick).
+    //   • apply_kinematic_interp drives all prop bodies on peer from the
+    //     host-broadcast snapshot stream in m_kin_snapshots.  Bodies are
+    //     one-shot-Disabled by push_kinematic_snapshot so local ODE never
+    //     fights the playback; the geom transform is stomped every frame
+    //     from the lerp between prev/curr snapshots at (now - INTERP_DELAY_MS).
+    // detect_contact_push(mgr, dt_ms);
+    apply_kinematic_interp();
 }
 
 // ── Peer handler: PHYS_STATE_BULK — buffer for interpolation ────────────
@@ -1097,7 +1369,8 @@ void xrr_handle_phys_state_bulk(XrrReader& rd)
     {
         u16 object_id;
         SPHNetState host_st;
-        if (!read_phys_entry(rd, object_id, host_st)) break;
+        bool host_settled = false;
+        if (!read_phys_entry(rd, object_id, host_st, host_settled)) break;
 
         CObject* obj = resolve_object(object_id);
         if (!obj || !is_physics_prop(obj)) continue;
@@ -1109,143 +1382,25 @@ void xrr_handle_phys_state_bulk(XrrReader& rd)
         CPHSynchronize* sync = psh->PHGetSyncItem(0);
         if (!sync) continue;
 
-        // Telekinesis-grabbed: feed target to per-frame interpolation instead
-        // of touching the physics shell (which is disabled during grab).
-        if (xrr_tele_is_peer_grabbed(obj->ID()))
-        {
-            xrr_tele_peer_set_target(obj->ID(), host_st.position, host_st.quaternion);
-            ++applied;
-            continue;
-        }
-
-        if (xrr_tele_in_throw_grace(obj->ID()))
-            continue;
-
-        // Drift-correction path.  Both sides run ODE normally; kicks are
-        // applied locally + replicated, so most divergence is small ODE
-        // non-determinism.  Two independent gates: position (don't fight
-        // local push) and orientation (rolling/tumbling barrels evolve into
-        // different quats on each side even when positions agree).
-        SPHNetState local_st;
-        sync->get_State(local_st);
-
-        Fvector error;
-        error.sub(host_st.position, local_st.position);
-        const float error_sq = error.square_magnitude();
-
-        float qdot = local_st.quaternion.x * host_st.quaternion.x
-                   + local_st.quaternion.y * host_st.quaternion.y
-                   + local_st.quaternion.z * host_st.quaternion.z
-                   + local_st.quaternion.w * host_st.quaternion.w;
-        if (qdot < 0.f) qdot = -qdot;
-
-        static constexpr float DEAD_ZONE_SQ   = 0.40f * 0.40f;   // <40 cm: leave alone
-        static constexpr float SNAP_SQ        = 1.2f  * 1.2f;    // >1.2 m: soft-snap
-        static constexpr float QUAT_DEAD_ZONE = 0.92f;           // qdot >0.92 (~23°): leave quat alone
-        static constexpr float QUAT_SNAP      = 0.50f;           // qdot <0.50 (~60°): soft-snap
-        static constexpr float SNAP_LERP      = 0.40f;           // snap zone: ~40% per applied step
-        static constexpr float DRIFT_SPRING_K = 1.5f;            // mid-range impulse per metre of error
-        static constexpr float DRIFT_IMPULSE_CAP = 2.0f;         // hard cap per applied step
-        static constexpr u32   DRIFT_INTERVAL_MS = 50;           // 20 Hz cap per object (mid-range)
-        static constexpr u32   SNAP_INTERVAL_MS  = 100;          // 10 Hz cap per object (snap)
-
-        const bool pos_drift = error_sq > DEAD_ZONE_SQ;
-        const bool pos_snap  = error_sq > SNAP_SQ;
-        const bool quat_drift = qdot < QUAT_DEAD_ZONE;
-        const bool quat_snap  = qdot < QUAT_SNAP;
-
-        if (!pos_drift && !quat_drift) continue;
-
-        // Time-gate corrections per object.  NEAR-band broadcasts fire at
-        // ~75 Hz; applying a correction every broadcast cumulatively pumps
-        // far too much force/blend into the body.  Caps the rate to a fixed
-        // number of corrections per second regardless of broadcast band.
-        static xr_hash_map<u16, u32> s_correction_last_ms;
-        const u32 now_ms = Device.dwTimeGlobal;
-        u32 last_correction_ms = 0;
-        auto cit = s_correction_last_ms.find(object_id);
-        if (cit != s_correction_last_ms.end()) last_correction_ms = cit->second;
-
-        const bool snap_zone = pos_snap || quat_snap;
-        const u32  min_interval = snap_zone ? SNAP_INTERVAL_MS : DRIFT_INTERVAL_MS;
-        if (now_ms - last_correction_ms < min_interval) continue;
-
-        // Local-kick grace window.  When we kick a prop, our local body
-        // jumps forward immediately; host hasn't received/applied the kick
-        // yet, so the bulk it broadcasts shows the OLD pre-kick position.
-        // Applying a drift correction during this window pulls our box
-        // backward against the kick that's still integrating — the user
-        // sees the box "try to move but tumble".  Suppress drift correction
-        // for ~600 ms after our last local kick on this object — long
-        // enough for the kick to reach host, host to apply it, and at
-        // least one post-kick bulk to come back.  Snap path still fires
-        // (catastrophic divergence trumps the race).
-        if (XrrNetManager* m = XrrNetManager::get())
-        {
-            const u32 last_kick = m->phys_broadcast().last_local_kick_ms(object_id);
-            if (last_kick != 0 && now_ms - last_kick < 600 && !snap_zone)
-                continue;
-        }
-
-        // Diagnostic — log when correction actually fires (already gated)
-        {
-            static xr_hash_map<u16, u32> s_drift_log_ms;
-            auto lit = s_drift_log_ms.find(object_id);
-            const bool overdue = (lit == s_drift_log_ms.end()) || (now_ms - lit->second > 500);
-            if (overdue)
-            {
-                s_drift_log_ms[object_id] = now_ms;
-                Msg("[xrRazom] PHYS-DRIFT id=%u pos_err=%.3fm qdot=%.3f snap=%d",
-                    object_id, _sqrt(error_sq), qdot, snap_zone ? 1 : 0);
-            }
-        }
-
-        s_correction_last_ms[object_id] = now_ms;
-
-        if (snap_zone)
-        {
-            // Soft snap — partial pose + velocity blend per applied step.
-            // Time-gated to 10 Hz, so a 1.5 m divergence reduces by ~40%
-            // each 100 ms — three steps and ~300 ms to recover.  Each step
-            // is a visible jump but bounded; no teleport feel.
-            SPHNetState blended = local_st;
-            blended.position.lerp(local_st.position, host_st.position, SNAP_LERP);
-            Fquaternion q;
-            q.slerp(local_st.quaternion, host_st.quaternion, SNAP_LERP);
-            blended.quaternion = q;
-            blended.linear_vel.lerp (local_st.linear_vel,  host_st.linear_vel,  SNAP_LERP);
-            blended.angular_vel.lerp(local_st.angular_vel, host_st.angular_vel, SNAP_LERP);
-            blended.enabled = local_st.enabled;
-            sync->set_State(blended);
-            Fmatrix m;
-            m.mk_xform(blended.quaternion, blended.position);
-            psh->XFORM().set(m);
-            ++applied;
-            continue;
-        }
-
-        // Mid-range correction via CPHShell::applyImpulse — adds force at
-        // body COM (zero torque, orientation-invariant).  Earlier attempts
-        // used shell->applyHit which routes through applyImpulseTrace +
-        // dBodyAddForceAtRelPos — that path uses `pos - m_mass_center` as
-        // the relative position, but ODE interprets it in the body's
-        // rotated local frame.  For a lying barrel, a world-frame offset
-        // gets reinterpreted as body-local and produces a torque along
-        // the barrel's model-UP axis — exactly the "lying barrel jumps
-        // sideways" symptom.  applyImpulse skips that entirely.
-        if (pos_drift)
-        {
-            Fvector to_host = error;        // host - local, computed above
-            const float err_mag = _sqrt(error_sq);
-            to_host.div(err_mag);
-            float impulse_mag = err_mag * DRIFT_SPRING_K;
-            if (impulse_mag > DRIFT_IMPULSE_CAP) impulse_mag = DRIFT_IMPULSE_CAP;
-            shell->applyImpulse(to_host, impulse_mag);
-            ++applied;
-        }
-        // Quat-only mid-range drift (no position drift): skipped.  Pure
-        // orientation divergence without translation is rare and self-
-        // corrects once friction couples back into the next contact.
+        // PHASE-1 PIVOT (host-authoritative kinematic): hand the host-
+        // broadcast state to push_kinematic_snapshot.  It records prev/curr
+        // for apply_kinematic_interp (called per peer tick) and one-shot
+        // Disable()s the prop's body so peer-side ODE never fights the
+        // playback.  No more drift-correction spring, FLAG_SETTLED snap,
+        // on-top guard, kick grace window — the entire correction
+        // machinery is bypassed because divergence cannot exist (only one
+        // simulation is authoritative; peer just plays it back).
+        //
+        // host_settled is still parsed from the wire but is informational —
+        // the kinematic interp behaves identically for active vs settled
+        // broadcasts.  Phase 2 will remove the FLAG_SETTLED bit and the
+        // remaining unused machinery.
+        (void)host_settled;
+        XrrNetManager* mgr = XrrNetManager::get();
+        if (!mgr) continue;
+        mgr->phys_broadcast().push_kinematic_snapshot(
+            object_id, host_st.position, host_st.quaternion, shell);
+        ++applied;
     }
 
     if (applied > 0)
@@ -1411,7 +1566,7 @@ void xrr_send_join_physics_objects(HSteamNetConnection conn, u64 netid)
             w.w_u16(0);
         }
 
-        write_phys_entry(w, obj->ID(), st);
+        write_phys_entry(w, obj->ID(), st, /*is_settled=*/false);
         ++count;
     }
 
@@ -1437,7 +1592,8 @@ void xrr_handle_join_phys_objects(XrrReader& rd)
     {
         u16 object_id;
         SPHNetState st;
-        if (!read_phys_entry(rd, object_id, st)) break;
+        bool unused_settled = false;
+        if (!read_phys_entry(rd, object_id, st, unused_settled)) break;
 
         CObject* obj = resolve_object(object_id);
         if (!obj || !is_physics_prop(obj)) continue;
@@ -1452,6 +1608,15 @@ void xrr_handle_join_phys_objects(XrrReader& rd)
         Fmatrix m;
         m.mk_xform(st.quaternion, st.position);
         psh->XFORM().set(m);
+
+        // PHASE-1 PIVOT: seed the kinematic-interp pipeline so the body
+        // gets Disable()d immediately (preventing peer ODE from drifting
+        // the prop before the first PHYS_STATE_BULK arrives) and a first
+        // snapshot exists in m_kin_snapshots for apply_kinematic_interp
+        // to lerp toward once the second broadcast lands.
+        if (XrrNetManager* mgr = XrrNetManager::get())
+            mgr->phys_broadcast().push_kinematic_snapshot(
+                object_id, st.position, st.quaternion, psh->PPhysicsShell());
 
         ++applied;
     }

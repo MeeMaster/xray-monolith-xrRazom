@@ -9,6 +9,7 @@
 //#include "Physics.h"
 #include "xrMessages.h"
 #include "CharacterPhysicsSupport.h"
+#include "xrRazom/sync/xrr_physics_sync.h"  // xrr_is_peer_kinematic_prop
 
 void CPHCollisionDamageReceiver::BoneInsert(u16 id, float k)
 {
@@ -48,8 +49,17 @@ void CPHCollisionDamageReceiver::CollisionHit(u16 source_id, u16 bone_id, float 
 	power *= i->second;
 	if (power < hit_threthhold)return;
 
-	NET_Packet P;
 	CPhysicsShellHolder* ph = PPhysicsShellHolder();
+	// Suppress local collision damage on peer-side kinematic mirror props.
+	// Host is authoritative for damage/destruction on these — accepting
+	// local hits here would let peer's actor destroy its own mirror copy
+	// of a box (penetration impulse from apply_kinematic_interp's per-tick
+	// position reset feeds DamageReceiverCollisionCallback with large
+	// pseudo-impulses), desyncing from host where the real box is fine.
+	// Verified visually in 2026-05-24 desync video at 00:09-00:11.
+	if (xrr_is_peer_kinematic_prop(ph->ID())) return;
+
+	NET_Packet P;
 	SHit HS;
 
 	HS.GenHeader(GE_HIT, ph->ID()); //	ph->u_EventGen(P,GE_HIT,ph->ID());

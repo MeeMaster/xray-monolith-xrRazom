@@ -13,6 +13,7 @@
 #include "../../hit.h"
 #include "../../phdestroyable.h"
 #include "../../CharacterPhysicsSupport.h"
+#include "../../../xrPhysics/PHCharacter.h"  // CPHCharacter::SetAcceleration for proxy velocity-feed
 #include "../../script_entity_action.h"
 #include "../../game_level_cross_table.h"
 #include "../../game_graph.h"
@@ -1130,10 +1131,113 @@ void CAI_Stalker::UpdateCL()
 				if (!Device.Paused())
 					animation().update();
 
+				// XFORM follow: CCustomMonster::UpdateCL line 558 does its own
+				// translate_over(NET_Last.p_pos) but skips when
+				// animation_movement_controlled() is true (walk/run cycles
+				// activate the animation movement controller).  Mirrors
+				// (both NPC and player-dummy) need the snap unconditionally
+				// otherwise XFORM stalls while body advances under ODE, and
+				// the rendered mesh + spatial::sphere lag behind the body's
+				// actual collision position.
 				XFORM().translate_over(NET_Last.p_pos);
 
 				if (character_physics_support() && character_physics_support()->movement()->CharacterExist())
-					character_physics_support()->movement()->SetPosition(NET_Last.p_pos);
+				{
+					// Feed real linear XZ velocity to the proxy's ODE body so prop
+					// contact transfers true momentum (not the teleport-stomp default
+					// where dBodyGetLinearVel ≈ 0).
+					//
+					// XZ-only: replacing the body's full velocity each frame wipes
+					// gravity (Y component), which collapses CPHDisablingTranslational's
+					// mean-velocity tracker → ODE auto-disables the body → contacts
+					// stop firing → barrels/walls pass through the proxy at low
+					// horizontal velocity.  Preserve Y from the body itself; gravity
+					// + ground contact keep settling naturally.
+					//
+					// Two XZ sources, in priority order:
+					//   1. get_remote_velocity(): player proxies receive the peer's
+					//      actual actor velocity in PLAYER_STATE (instantaneous,
+					//      matches the local actor's ODE-driven velocity exactly).
+					//   2. NET-sample delta: fallback for NPC mirrors (no remote
+					//      velocity available) and for player proxies whose last
+					//      PLAYER_STATE.PLAYER_VEL is stale.
+					auto* mc = character_physics_support()->movement();
+					Fvector v;
+					bool have_xz = false;
+					bool from_remote = false;
+					if (get_remote_velocity(v))
+					{
+						have_xz = true;
+						from_remote = true;
+					}
+					else if (NET.size() >= 2)
+					{
+						const auto& a = NET[NET.size() - 2];
+						const auto& b = NET.back();
+						const u32 dt_ms = (b.dwTimeStamp > a.dwTimeStamp)
+							? b.dwTimeStamp - a.dwTimeStamp : 0;
+						if (dt_ms > 0)
+						{
+							v.sub(b.p_pos, a.p_pos);
+							v.mul(1000.f / float(dt_ms));
+							have_xz = true;
+						}
+					}
+					// Player-dummy proxies: physics drive owned entirely by
+					// CRemotePhysSync via PH_B/I/A_CrPr + make_interpolation
+					// (see xrr_remote_phys_sync.{h,cpp}).  control_force is
+					// applied inside the predicted-state prediction loop, not
+					// per-render-frame here.  Only NPC mirrors run the
+					// SetMaximumVelocity + SetAcceleration drive below.
+					if (have_xz && !xrr_is_player_dummy(ID()))
+					{
+						if (auto* ch = mc->PHCharacter())
+						{
+							const float v_mag = std::sqrt(v.x*v.x + v.z*v.z);
+							ch->SetMaximumVelocity(v_mag);
+							Fvector accel;
+							accel.x = v.x * 10.f;  // engine convention: |accel| = 10 × max_vel
+							accel.y = 0.f;
+							accel.z = v.z * 10.f;
+							ch->SetAcceleration(accel);
+						}
+					}
+					if (have_xz)
+					{
+
+						// Diagnostic: throttle ~1 Hz per proxy.
+						static xr_hash_map<u16, u32> s_proxy_vel_log_ms;
+						const u32 now_ms = Device.dwTimeGlobal;
+						auto lit = s_proxy_vel_log_ms.find(ID());
+						const bool overdue = (lit == s_proxy_vel_log_ms.end()) ||
+											 (now_ms - lit->second > 1000);
+						const bool moving = v.x*v.x + v.z*v.z > 0.05f * 0.05f;
+						if (overdue && moving)
+						{
+							s_proxy_vel_log_ms[ID()] = now_ms;
+							Msg("[xrRazom] PROXY-VEL id=%u v=(%.2f,%.2f,%.2f) src=%s",
+								ID(), v.x, v.y, v.z,
+								from_remote ? "PLAYER_VEL" : "NET-delta");
+						}
+					}
+					// Belt+suspenders: explicit EnableCharacter() each frame so
+					// the body can't slip into the disabling tracker's "should
+					// disable" state on a brief low-motion window.
+					mc->EnableCharacter();
+
+					// NPC mirrors: hard-set body position to NET_Last each frame.
+					// Vanilla-MP pattern (Actor_Network.cpp:1324): remote actor
+					// position is set directly per-frame rather than via
+					// TryPosition, whose DoCollideObj guard (PHAICharacter.cpp:36)
+					// refuses to advance the body while a dynamic contact exists.
+					//
+					// Player-dummy proxies are NOT driven here — their body
+					// position is set by CRemotePhysSync::make_interpolation
+					// (curve-sampled SetPosition + 3D SetVelocity) from the
+					// CProxyStalker::UpdateCL override.
+					if (!xrr_is_player_dummy(ID()))
+						mc->SetPosition(NET_Last.p_pos);
+				}
 			}
 
 			if (g_Alive())

@@ -158,26 +158,45 @@ void CPhysicsShellHolder::PHHit(SHit& H)
 		const bool is_phys_prop = !smart_cast<CEntity*>(this) && !smart_cast<CInventoryItem*>(this);
 		const bool is_strike    = (H.type() == ALife::eHitTypeStrike);
 
-		// xrr: For physics props in a multiplayer session, character contact
-		// (Strike) is handled by xrr_physics_sync::detect_contact_push at a
-		// debounced rate, applied symmetrically on both sides.  Skip the
-		// engine's per-frame ODE Strike PHHit entirely — both the local apply
-		// AND the remote replication — so:
-		//   - peer's avatar walking into barrel only generates ODE penetration
-		//     resolution (geoms push apart, no momentum transfer)
-		//   - the debounced kicks from detect_contact_push provide the only
-		//     momentum on both sides, so motion is symmetric
-		// Without this skip, peer's barrel is driven by continuous ODE PHHit
-		// (75 Hz applyHit) while host's barrel is driven by 3 Hz kicks — the
-		// resulting position/orientation divergence triggers bulk corrections
-		// that fight the player's push ("barrel snaps back").  Bullets / fire-
-		// wounds / explosions still flow through here at their natural rate.
+		// xrr (PHASE-1 PIVOT): host-authoritative kinematic for prop sync.
+		//   - On HOST: character/proxy contact with active prop body fires
+		//     PHHit Strike → local applyHit drives the prop via ODE.  This
+		//     is the primary push mechanism now that detect_contact_push
+		//     kicks are disabled.  Without this local apply, the proxy can
+		//     only push via ODE contact-joint penetration resolution (weak,
+		//     no momentum transfer through the Strike notification).
+		//   - On PEER: prop body is Disable()d by push_kinematic_snapshot →
+		//     applyHit queues forces that never integrate.  Harmless no-op.
+		// We keep the WIRE REPLICATION gate to avoid 75 Hz PHYS_IMPULSE spam
+		// from peer's per-frame contact frames.  Peer's actual push routes
+		// to host via velocity-fed proxy (ai_stalker.cpp UpdateCL) — host's
+		// PHHit Strike then fires there.
+		const bool gate_wire = is_phys_prop && is_strike && xrr_session_active();
+
+		// Diagnostic: log Strike impulses on phys props in an xrr session,
+		// throttled per-id ~1 Hz.  Tells us whether ODE contact is producing
+		// Strikes at the prop and what magnitude — if proxy velocity is
+		// correct (PROXY-VEL log) but no PHYS-STRIKE entries appear, the
+		// contact isn't firing PHHit; if Strikes fire but impulse is tiny,
+		// ODE's contact transfer is too weak.
 		if (is_phys_prop && is_strike && xrr_session_active())
-			return;
+		{
+			static xr_hash_map<u16, u32> s_strike_log_ms;
+			const u16 id = this->ID();
+			const u32 now_ms = Device.dwTimeGlobal;
+			auto lit = s_strike_log_ms.find(id);
+			if (lit == s_strike_log_ms.end() || now_ms - lit->second > 1000)
+			{
+				s_strike_log_ms[id] = now_ms;
+				const Fvector& d = H.direction();
+				Msg("[xrRazom] PHYS-STRIKE id=%u impulse=%.1f dir=(%.2f,%.2f,%.2f)",
+					id, H.phys_impulse(), d.x, d.y, d.z);
+			}
+		}
 
 		if (m_pPhysicsShell) m_pPhysicsShell->applyHit(H.bone_space_position(), H.direction(), H.phys_impulse(),
 		                                               H.bone(), H.type());
-		if (is_phys_prop)
+		if (is_phys_prop && !gate_wire)
 			xrr_on_phys_impulse(this->ID(), H.bone_space_position(), H.direction(), H.phys_impulse(), H.bone());
 	}
 }

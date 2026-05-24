@@ -2,10 +2,6 @@
 
 #include "PHWorld.h"
 
-// xrr bridge: defined in xrGame/xrRazom/sync/xrr_physics_sync.cpp.
-// Static-library link resolution puts xrPhysics inside xrGame, so the
-// extern symbol is found at link time.
-extern void xrr_phys_post_step();
 #include "tri-colliderknoopc/dTriList.h"
 #include "PhysicsCommon.h"
 //#include "Level.h"
@@ -458,13 +454,6 @@ void CPHWorld::Step()
 #ifdef DEBUG
 	debug_output().dbg_contacts_num()=ContactGroup->num;
 #endif
-	// xrr: restore any actor/proxy body masses that the contact callback
-	// shrunk this step to suppress character→prop momentum transfer.  Must
-	// run AFTER PhDataUpdate (so the suppressed-momentum result has been
-	// reflected in game-object state) and BEFORE the contact joint group
-	// is emptied (so bodies stay accessible).
-	xrr_phys_post_step();
-
 	dJointGroupEmpty(ContactGroup); //this is to be called after PhDataUpdate!!!-the order is critical!!!
 	ContactFeedBacks.empty();
 	ContactEffectors.empty();

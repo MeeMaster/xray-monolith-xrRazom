@@ -11,7 +11,6 @@
 #include "GameObject.h"
 #include "../../xrphysics/PhysicsShell.h"
 #include "../../xrServerEntities/PHSynchronize.h"
-#include "../../xrphysics/MathUtils.h"
 #include "ai/monsters/telekinesis.h"
 #include "ai/monsters/basemonster/base_monster.h"
 #include "ai/monsters/burer/burer.h"
@@ -24,9 +23,6 @@ static xr_hash_map<u16, TeleGrabEntry>  s_host_grabs;
 // ── Peer-side state ───────────────────────────────────────────────────────
 
 static xr_hash_map<u16, TelePeerEntry>  s_peer_grabs;
-static xr_hash_map<u16, u32>           s_tele_release_tick;
-
-static constexpr u32 TELE_THROW_GRACE_MS = 1500;
 
 // ── Object resolution (same pattern as xrr_physics_sync.cpp) ─────────────
 
@@ -54,21 +50,15 @@ static void send_tele_grab_msg(XrrNetManager* mgr, u16 object_id, u16 monster_id
     mgr->send_rpc_all(XrrMsgType::TELE_GRAB, w.buf);
 }
 
-static void send_tele_release_msg(XrrNetManager* mgr, u16 object_id,
-                                  u8 fire_mode,
-                                  float tx = 0.f, float ty = 0.f, float tz = 0.f,
-                                  float fire_time = 0.f)
+// fire_mode: 0 = passive drop (monster gave up), 1 = throw (monster fired).
+// Throw trajectory + flight is host-simulated on the real prop and replicated
+// via PHYS_STATE_BULK; fire_mode is kept on the wire purely so peer-side audio
+// or VFX can later branch on drop-vs-throw without another protocol bump.
+static void send_tele_release_msg(XrrNetManager* mgr, u16 object_id, u8 fire_mode)
 {
     XrrWriter w;
     w.w_u16(object_id);
     w.w_u8(fire_mode);
-    if (fire_mode == 1)
-    {
-        w.w_f32(tx);
-        w.w_f32(ty);
-        w.w_f32(tz);
-        w.w_f32(fire_time);
-    }
     mgr->send_rpc_all(XrrMsgType::TELE_RELEASE, w.buf);
 }
 
@@ -99,11 +89,13 @@ void xrr_tele_on_activate(u16 monster_id, u16 object_id, u8 monster_type, float 
 void xrr_tele_on_fire_t(u16 monster_id, u16 object_id,
                          float tx, float ty, float tz, float fire_time)
 {
+    (void)tx; (void)ty; (void)tz; (void)fire_time;
+
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
 
     s_host_grabs.erase(object_id);
-    send_tele_release_msg(mgr, object_id, 1, tx, ty, tz, fire_time);
+    send_tele_release_msg(mgr, object_id, 1);
 }
 
 void xrr_tele_on_deactivate(u16 monster_id)
@@ -174,23 +166,6 @@ bool xrr_tele_is_grabbed(u16 object_id)
     return s_host_grabs.count(object_id) > 0;
 }
 
-bool xrr_tele_is_peer_grabbed(u16 object_id)
-{
-    return s_peer_grabs.count(object_id) > 0;
-}
-
-bool xrr_tele_in_throw_grace(u16 object_id)
-{
-    auto it = s_tele_release_tick.find(object_id);
-    if (it == s_tele_release_tick.end()) return false;
-    if (Device.dwTimeGlobal - it->second > TELE_THROW_GRACE_MS)
-    {
-        s_tele_release_tick.erase(it);
-        return false;
-    }
-    return true;
-}
-
 void xrr_tele_mark_grabbed_interesting(XrrNetManager* mgr)
 {
     for (const auto& kv : s_host_grabs)
@@ -225,19 +200,18 @@ void xrr_handle_tele_grab(XrrReader& rd)
     u16 monster_hid  = rd.r_u16();
     u8  monster_type = rd.r_u8();
     float height     = rd.r_f32();
+    (void)height;
 
     if (!rd.good()) return;
 
+    // No body-state writes here: the prop's motion (lift, hover, throw flight)
+    // is driven host-side and replicated via PHYS_STATE_BULK → push_kinematic_
+    // snapshot / apply_kinematic_interp.  Touching gravity / Enable / velocity
+    // would un-Disable the body and let peer-side ODE fight the kinematic
+    // playback, producing duplicated collision audio.
+
     CPhysicsShellHolder* psh = resolve_psh(object_id);
     if (!psh) return;
-
-    CPhysicsShell* shell = psh->PPhysicsShell();
-    shell->set_ApplyByGravity(FALSE);
-    shell->Enable();
-
-    // Zero all velocities so the shell sits still until our frame update moves it.
-    shell->set_LinearVel(Fvector().set(0.f, 0.f, 0.f));
-    shell->set_AngularVel(Fvector().set(0.f, 0.f, 0.f));
 
     XrrNetManager* mgr = XrrNetManager::get();
     u16 monster_mirror = u16(-1);
@@ -248,9 +222,6 @@ void xrr_handle_tele_grab(XrrReader& rd)
     entry.monster_mirror_id = monster_mirror;
     entry.monster_type      = monster_type;
     entry.effects_active    = false;
-    entry.target_pos        = psh->Position();
-    entry.target_rot.set(0.f, 0.f, 0.f, 1.f);
-    entry.has_target        = false;
 
     if (monster_type == 0 && monster_mirror != u16(-1))
     {
@@ -275,84 +246,20 @@ void xrr_handle_tele_release(XrrReader& rd)
 {
     u16 object_id = rd.r_u16();
     u8  fire_mode = rd.r_u8();
-
-    float tx = 0.f, ty = 0.f, tz = 0.f, fire_time = 0.f;
-    if (fire_mode == 1)
-    {
-        tx        = rd.r_f32();
-        ty        = rd.r_f32();
-        tz        = rd.r_f32();
-        fire_time = rd.r_f32();
-    }
+    (void)fire_mode;
 
     if (!rd.good()) return;
+
+    // Body-state restore is unnecessary: under host-authoritative kinematic
+    // playback the body stays Disabled on peer regardless of grab state, and
+    // host simulates both the throw trajectory and the post-release fall on
+    // its real prop.  Peer plays the result back through apply_kinematic_interp.
 
     auto it = s_peer_grabs.find(object_id);
     if (it != s_peer_grabs.end())
     {
         peer_stop_effects(object_id, it->second);
         s_peer_grabs.erase(it);
-    }
-
-    if (fire_mode == 1)
-        s_tele_release_tick[object_id] = Device.dwTimeGlobal;
-
-    CPhysicsShellHolder* psh = resolve_psh(object_id);
-    if (!psh) return;
-
-    CPhysicsShell* shell = psh->PPhysicsShell();
-    shell->set_ApplyByGravity(TRUE);
-
-    if (fire_mode == 1 && fire_time > 0.001f)
-    {
-        Fvector transference;
-        transference.set(tx, ty, tz);
-        transference.sub(psh->Position());
-        TransferenceToThrowVel(transference, fire_time, psh->EffectiveGravity());
-        shell->set_LinearVel(transference);
-    }
-}
-
-// ── Per-frame interpolation ───────────────────────────────────────────────
-
-static constexpr float TELE_LERP_SPEED = 12.f;
-
-void xrr_tele_peer_set_target(u16 local_id, const Fvector& pos, const Fquaternion& rot)
-{
-    auto it = s_peer_grabs.find(local_id);
-    if (it == s_peer_grabs.end()) return;
-    it->second.target_pos = pos;
-    it->second.target_rot = rot;
-    it->second.has_target = true;
-}
-
-void xrr_tele_peer_frame_update(float dt)
-{
-    if (s_peer_grabs.empty()) return;
-    if (dt < 0.0001f) return;
-
-    for (auto& kv : s_peer_grabs)
-    {
-        if (!kv.second.has_target) continue;
-
-        CPhysicsShellHolder* psh = resolve_psh(kv.first);
-        if (!psh) continue;
-
-        CPhysicsShell* shell = psh->PPhysicsShell();
-
-        // Wake up the body — ODE auto-disables resting bodies and they ignore
-        // velocity changes while sleeping.
-        shell->Enable();
-        shell->set_ApplyByGravity(FALSE);
-
-        // Steer toward target via velocity — physics moves the body naturally
-        // and respects collisions (no teleporting into geometry).
-        Fvector error;
-        error.sub(kv.second.target_pos, psh->Position());
-        Fvector vel;
-        vel.set(error).mul(TELE_LERP_SPEED);
-        shell->set_LinearVel(vel);
-        shell->set_AngularVel(Fvector().set(0.f, 0.f, 0.f));
     }
 }
 
@@ -362,21 +269,13 @@ void xrr_tele_reset()
 {
     xrr_tele_cleanup_peer_effects();
     s_host_grabs.clear();
-    s_tele_release_tick.clear();
 }
 
 void xrr_tele_cleanup_peer_effects()
 {
     for (const auto& kv : s_peer_grabs)
-    {
         peer_stop_effects(kv.first, kv.second);
-
-        CPhysicsShellHolder* psh = resolve_psh(kv.first);
-        if (psh && psh->PPhysicsShell())
-            psh->PPhysicsShell()->set_ApplyByGravity(TRUE);
-    }
     s_peer_grabs.clear();
-    s_tele_release_tick.clear();
 }
 
 // ── Join-time bulk ────────────────────────────────────────────────────────

@@ -445,10 +445,7 @@ void XrrNetManager::update(lua_State* L)
     }
 
     if (!m_is_host && m_game_loaded && m_client.is_connected())
-    {
         m_phys_broadcast.on_peer_tick(Device.dwTimeDelta, this);
-        xrr_tele_peer_frame_update(Device.fTimeDelta);
-    }
 
     if (m_game_loaded && (m_is_host || m_client.is_connected()))
         xrr_player_sync_tick(this);

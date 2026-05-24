@@ -16,6 +16,15 @@ struct XrrPlayerSyncState
 {
     // Outbound delta-compression baseline (PLAYER_STATE)
     Fvector pos {0, 0, 0};
+    Fvector vel {0, 0, 0};  // CPHMovementControl::GetCharacterVelocity baseline
+
+    // PLAYER_PHYS payload: previous position (for SPHNetState.previous_position),
+    // full 3D linear velocity (SPHNetState.linear_vel), quaternion (body rotation).
+    // Cached one tick back so the host's predicted-state pipeline gets a
+    // (position, previous_position) pair to derive instantaneous velocity from
+    // when linear_vel is zero (see CRemotePhysSync::calculate_interpolation_params).
+    Fvector prev_phys_pos {0, 0, 0};
+    bool    phys_baseline_valid { false };
     float   body_yaw    { 0 };
     float   torso_yaw   { 0 };
     float   torso_pitch { 0 };

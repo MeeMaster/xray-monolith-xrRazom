@@ -228,11 +228,12 @@ static u8 compute_shot_delta(CActor* actor, XrrPlayerSyncState& st, u8 flags)
 // ── Helper: compute delta mask (which fields changed vs baseline) ────────────
 
 static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heartbeat,
-    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch,
+    const Fvector& pos, const Fvector& vel, float body_yaw, float torso_yaw, float torso_pitch,
     float torso_roll, float health, float radiation, u8 flags, u8 slot, u8 vtier)
 {
     if (is_heartbeat || !st.baseline_valid)
-        return AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN;
+        return AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION
+             | PLAYER_LEAN | PLAYER_VEL | PLAYER_PHYS;
 
     u16 mask = 0;
 
@@ -262,6 +263,23 @@ static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heart
         mask |= PLAYER_RADIATION;
     if (std::fabsf(torso_roll - st.torso_roll) > YAW_THRESH)
         mask |= PLAYER_LEAN;
+
+    // Send velocity whenever actor is moving (>0.05 m/s) OR baseline was non-zero
+    // (capture stop event), OR significant velocity change.  Pairs with AI_POS so
+    // the receiver gets matching pose+velocity samples for ODE momentum feed.
+    static const float VEL_THRESH_SQ      = 0.05f * 0.05f;
+    static const float VEL_DELTA_SQ       = 0.3f * 0.3f;  // 0.3 m/s change
+    const float cur_sq  = vel.square_magnitude();
+    const float base_sq = st.vel.square_magnitude();
+    Fvector dv; dv.sub(vel, st.vel);
+    if (cur_sq > VEL_THRESH_SQ || base_sq > VEL_THRESH_SQ || dv.square_magnitude() > VEL_DELTA_SQ)
+        mask |= PLAYER_VEL;
+
+    // PLAYER_PHYS (SPHNetState slice for predicted-state pipeline) is paired
+    // with AI_POS — host needs prev_pos + linear_vel + quaternion to build
+    // a coherent SPHNetState every time the proxy's position advances.
+    if (mask & AI_POS)
+        mask |= PLAYER_PHYS;
 
     return mask;
 }
@@ -442,6 +460,23 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
 
     // Read current state
     Fvector pos = actor->Position();
+    // Path C (vanilla-MP pattern): transmit peer's COMMANDED ACCELERATION,
+    // not achieved velocity.  NET_SavedAccel is populated each frame by
+    // g_cl_CheckControls — world-space accel vector derived from input
+    // (mstate_wishful) + camera direction + walk/run/sprint LTX magnitudes.
+    // It is the same accel the local actor feeds to g_Physics → Calculate.
+    //
+    // Why not velocity: when peer's actor is locally blocked (e.g. against
+    // a kinematic mirror crate copy), GetCharacterVelocity collapses to ~0
+    // even though the player is pressing W.  Mirror would receive 0 and have
+    // no force to push host's prop.  Acceleration reflects intent regardless
+    // of whether peer is currently blocked — control_force is constant.
+    //
+    // Wire field name stays "vel" for legacy wire format compatibility; the
+    // receiver (apply_remote_velocity / ai_stalker drive) treats this vector
+    // as ACCELERATION and feeds it directly into CPHMovementControl::Calculate.
+    // Public accessor — NET_SavedAccel is protected.
+    Fvector vel = actor->GetMovementSpeed();
 
     float body_yaw = derive_body_yaw(actor);
 
@@ -471,7 +506,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     // Compute delta mask
     st.tick_count++;
     bool is_heartbeat = (st.tick_count % HEARTBEAT_TICKS == 0);
-    u16 mask = compute_player_delta_mask(st, is_heartbeat, pos, body_yaw, torso_yaw,
+    u16 mask = compute_player_delta_mask(st, is_heartbeat, pos, vel, body_yaw, torso_yaw,
                                          torso_pitch, torso_roll, health, radiation,
                                          flags, slot, vtier);
 
@@ -520,6 +555,32 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
         w.w_f32(torso_roll);
     if (mask & PLAYER_SHOTS)
         w.w_u8(shot_delta);
+    if (mask & PLAYER_VEL)
+    {
+        w.w_f32(vel.x);
+        w.w_f32(vel.y);
+        w.w_f32(vel.z);
+    }
+    // PLAYER_PHYS slice: previous position + body linear velocity + quaternion.
+    // Consumed by CRemotePhysSync::on_net_physic to build an SPHNetState that
+    // feeds the host's predicted-state pipeline.  Position field reuses AI_POS
+    // (we only ship prev_pos + lin_vel + quat here).
+    Fvector     phys_lin_vel{ 0, 0, 0 };
+    Fquaternion phys_quat;   phys_quat.x = phys_quat.y = phys_quat.z = 0.f; phys_quat.w = 1.f;
+    Fvector     phys_prev_pos = st.phys_baseline_valid ? st.prev_phys_pos : pos;
+    if (mask & PLAYER_PHYS)
+    {
+        if (CPHSynchronize* sync = actor->PHGetSyncItem(0))
+        {
+            SPHNetState s;
+            sync->get_State(s);
+            phys_lin_vel = s.linear_vel;
+            phys_quat    = s.quaternion;
+        }
+        w.w_f32(phys_prev_pos.x); w.w_f32(phys_prev_pos.y); w.w_f32(phys_prev_pos.z);
+        w.w_f32(phys_lin_vel.x);  w.w_f32(phys_lin_vel.y);  w.w_f32(phys_lin_vel.z);
+        w.w_f32(phys_quat.x);     w.w_f32(phys_quat.y);     w.w_f32(phys_quat.z);     w.w_f32(phys_quat.w);
+    }
 
     // Send
     if (mgr->is_host())
@@ -532,7 +593,10 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     }
 
     // Update baseline
+    st.prev_phys_pos = pos;
+    st.phys_baseline_valid = true;
     st.pos = pos;
+    st.vel = vel;
     st.body_yaw = body_yaw;
     st.torso_yaw = torso_yaw;
     st.torso_pitch = torso_pitch;
@@ -556,6 +620,8 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     if (!actor) return;
 
     Fvector pos = actor->Position();
+    Fvector vel { 0, 0, 0 };
+    actor->character_physics_support()->movement()->GetCharacterVelocity(vel);
 
     float body_yaw = derive_body_yaw(actor);
 
@@ -573,7 +639,7 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     // vtier verbatim (typically 0 = Stand for a just-joined peer).
     u8 vtier = mgr->m_player_sync.vtier;
 
-    u16 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN;
+    u16 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN | PLAYER_VEL;
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());
@@ -591,6 +657,9 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     w.w_u8(vtier);
     w.w_f32(radiation);
     w.w_f32(torso_roll);
+    w.w_f32(vel.x);
+    w.w_f32(vel.y);
+    w.w_f32(vel.z);
 
     if (mgr->is_host())
     {

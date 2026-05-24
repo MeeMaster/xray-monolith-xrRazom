@@ -15,6 +15,8 @@
 #include "stalker_animation_pair.h"
 #include "stalker_movement_manager_smart_cover.h"
 #include "CharacterPhysicsSupport.h"
+#include "PHMovementControl.h"
+#include "../../../xrPhysics/PHCharacter.h"
 #include "Inventory.h"
 #include "Weapon.h"
 #include "WeaponMagazined.h"
@@ -29,6 +31,11 @@
 using namespace MonsterSpace;
 
 // ── Lifecycle overrides ──────────────────────────────────────────────────────
+
+CProxyStalker::CProxyStalker()
+    : m_phys_sync(this)
+{
+}
 
 BOOL CProxyStalker::net_Spawn(CSE_Abstract* DC)
 {
@@ -45,16 +52,30 @@ BOOL CProxyStalker::net_Spawn(CSE_Abstract* DC)
     m_enable_anomalies_damage      = true;
     DisableTalk();
     DisableTrade();
-    // Filter all proxy↔physics-prop contacts so the kinematic-driven proxy
-    // never imparts momentum to barrels/boxes via ODE penetration.  All
-    // prop motion comes from the debounced kicks replicated through
-    // xrr_physics_sync, applied symmetrically on every side.  Without
-    // this filter, peer's real-actor ODE pushed props one way and host's
-    // kinematic proxy pushed them differently → ~1 m position drift over
-    // a single doorway push.  See actor_phys_prop_filter_cb for the
-    // symmetric install on the local actor side.
-    xrr_install_actor_prop_filter(character_physics_support()->movement());
+    // Diagnostic: log proxy↔prop contacts (read-only — no force or wake).
+    xrr_install_proxy_contact_logger(character_physics_support()->movement());
+
     return TRUE;
+}
+
+// Path C semantics: the "velocity" argument is actually peer's
+// commanded ACCELERATION (NET_SavedAccel — world-space accel vector from
+// g_cl_CheckControls).  Wire field name kept for legacy compatibility;
+// consumer is ai_stalker UpdateCL which feeds this into
+// CPHMovementControl::Calculate(accel, camDir, ...) — same drive path the
+// local actor uses via CActor::g_Physics.
+void CProxyStalker::apply_remote_velocity(const Fvector& v)
+{
+    m_remote_velocity = v;
+    m_remote_velocity_ts = Device.dwTimeGlobal;
+}
+
+bool CProxyStalker::get_remote_velocity(Fvector& out) const
+{
+    if (m_remote_velocity_ts == 0) return false;
+    if (Device.dwTimeGlobal - m_remote_velocity_ts > 100) return false;
+    out = m_remote_velocity;
+    return true;
 }
 
 void CProxyStalker::Hit(SHit* pHDS)
@@ -64,6 +85,18 @@ void CProxyStalker::Hit(SHit* pHDS)
     xrr_relay_npc_hit_to_peer(ID(), *pHDS);
     xrr_send_peer_actor_hit(ID(), *pHDS);
     inherited::Hit(pHDS);
+}
+
+void CProxyStalker::UpdateCL()
+{
+    // CAI_Stalker handles animation / sight / look; the predicted-state
+    // pipeline owns physics drive entirely via PH_B/I/A_CrPr + make_interpolation.
+    // (Pre-fix this override did not exist and the per-frame drive lived in
+    // CAI_Stalker::UpdateCL's xrr_is_player_dummy gate.  See plan
+    // implement-this-approach-compressed-sparrow.md.)
+    inherited::UpdateCL();
+    if (m_phys_sync.active())
+        m_phys_sync.make_interpolation();
 }
 
 void CProxyStalker::shedule_Update(u32 DT)

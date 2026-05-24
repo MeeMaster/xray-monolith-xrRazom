@@ -19,6 +19,9 @@
     <Filter Include="mirror">
       <UniqueIdentifier>{F6A7B8C9-D0E1-2345-F012-456789012345}</UniqueIdentifier>
     </Filter>
+    <Filter Include="physics">
+      <UniqueIdentifier>{A7B8C9D0-E1F2-3456-0123-567890123456}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <!-- core/ -->
@@ -203,6 +206,13 @@
     </ClInclude>
     <ClInclude Include="player\xrr_player_sync.h">
       <Filter>player</Filter>
+    </ClInclude>
+    <!-- physics/ -->
+    <ClCompile Include="physics\xrr_remote_phys_sync.cpp">
+      <Filter>physics</Filter>
+    </ClCompile>
+    <ClInclude Include="physics\xrr_remote_phys_sync.h">
+      <Filter>physics</Filter>
     </ClInclude>
     <!-- sync/ -->
     <ClCompile Include="sync\xrr_alife_send.cpp">
