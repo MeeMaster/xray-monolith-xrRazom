@@ -33,7 +33,8 @@ CRemotePhysSync::CRemotePhysSync(CProxyStalker* owner)
 void CRemotePhysSync::on_net_physic(const SPHNetState& state,
                                     const Fvector&     p_accel,
                                     const Fvector&     cam_dir,
-                                    u32                server_timestamp)
+                                    u32                server_timestamp,
+                                    u32                lag_ms)
 {
     net_update_A N_A;
     N_A.dwTimeStamp = server_timestamp;
@@ -62,35 +63,20 @@ void CRemotePhysSync::on_net_physic(const SPHNetState& state,
     // CActor::net_Import_Physic_proceed (Actor_Network.cpp:505-510) only does
     // AddObject_To_Objects4CrPr + reset CrPr flags — the M_CL_UPDATE handler
     // (Level_network_messages.cpp:197-201) is what calls SetNumCrSteps and
-    // sets the activation step.  We don't have a true network ping/lag here,
-    // so feed a constant dTime ≈ our send period (50 Hz); CalcNumSteps turns
-    // that into ~4 prediction steps which is enough for control_force to
-    // push host props through ODE contact.  Without SetNumCrSteps,
-    // m_bNeed_CrPr stays false and make_NetCorrectionPrediction never fires.
+    // sets the activation step.  Without SetNumCrSteps, m_bNeed_CrPr stays
+    // false and make_NetCorrectionPrediction never fires.
     Level().AddObject_To_Objects4CrPr(m_owner);
 
-    // Vanilla MP feeds CalcNumSteps with (ping + (now - timeReceive)) — on
-    // LAN that's effectively ~0 and yields NumSteps=0 (no prediction loop
-    // runs, only PH_B/I/A_CrPr and curve build).  We don't ship sender
-    // timestamps yet (Path 2 TODO), so feed dTime=0 to match the LAN-vanilla
-    // case explicitly.  Reason for going through CalcNumSteps anyway: keeps
-    // the pipeline call shape identical so the swap to real ping later is
-    // a one-line change.
-    //
-    // Why NumSteps=0 is the right choice: the prediction loop runs against
-    // a frozen world — the proxy body advances under control_force without
-    // contact-constraint clamping from the (frozen) host prop, so
-    // PredictedState ends with the body INSIDE the prop's geom.  make_inter-
-    // polation then SetPosition's the body to that penetrated position,
-    // and the next ODE step's contact callback sees full-velocity geom-deep
-    // penetration → fracture-grade E_NL on the prop.  Vanilla LOCAL actor
-    // doesn't have this asymmetry — its body position is only updated by
-    // ODE integration AFTER constraint solve, so it never teleports inside
-    // a prop's geom.  With NumSteps=0, our pipeline matches: no teleport,
-    // body advances only via natural ODE on subsequent normal physics ticks
-    // (control_force still drives it via SetAcceleration set in PH_B_CrPr).
-    const u32 dTime_ms = 0;
-    const u32 NumSteps = physics_world()->CalcNumSteps(dTime_ms);
+    // Vanilla MP feeds CalcNumSteps with (ping + (now - timeReceive)) —
+    // see Level_network_messages.cpp:187-198.  We use the caller-supplied
+    // lag_ms (typically GNS round-trip ping / 2 for the one-way estimate).
+    // On LAN that's ≈ 0 → NumSteps=0 → no prediction loop runs and the
+    // pipeline degenerates to "set body to peer state, build trivial
+    // curve, snap body once".  On internet (50ms ping → ~25ms one-way)
+    // → NumSteps≈1-2 → small prediction headroom restores push strength
+    // by letting control_force ramp body velocity during the prediction
+    // window rather than re-clamping to peer's reported vel every 50ms.
+    const u32 NumSteps = physics_world()->CalcNumSteps(lag_ms);
     Level().SetNumCrSteps(NumSteps);
 
     m_owner->CrPr_SetActivated(false);
@@ -110,16 +96,17 @@ void CRemotePhysSync::ph_b_crpr()
     m_owner->CrPr_SetActivated(true);
 
     // Diagnostic: log first PH_B_CrPr per proxy so we can confirm the
-    // predicted-state pipeline is running.  Throttled to once per second
-    // afterwards.
+    // predicted-state pipeline is running.  Throttled to once per second.
     static xr_hash_map<u16, u32> s_log_ms;
     const u32 now_ms = Device.dwTimeGlobal;
     auto it = s_log_ms.find(m_owner->ID());
     if (it == s_log_ms.end() || now_ms - it->second > 1000)
     {
         s_log_ms[m_owner->ID()] = now_ms;
-        Msg("[xrRazom][crpr] PH_B_CrPr id=%u accel=(%.2f,%.2f,%.2f) NET_A=%u",
-            m_owner->ID(), m_p_accel.x, m_p_accel.y, m_p_accel.z, (u32)m_NET_A.size());
+        Msg("[xrRazom][crpr] PH_B_CrPr id=%u accel=(%.2f,%.2f,%.2f) NET_A=%u "
+            "dwNumSteps=%u",
+            m_owner->ID(), m_p_accel.x, m_p_accel.y, m_p_accel.z, (u32)m_NET_A.size(),
+            Level().GetNumCrSteps());
     }
 
     m_IStart.Pos = m_owner->Position();

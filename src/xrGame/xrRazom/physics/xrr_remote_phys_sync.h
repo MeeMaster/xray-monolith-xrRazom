@@ -37,10 +37,17 @@ public:
     // Receiver-side: push a new physics sample.  Triggers Level
     // CrPr registration so the next physics tick runs the prediction
     // pipeline on this owner.
+    //
+    // lag_ms is the one-way network latency estimate (≈ GNS ping / 2).
+    // It's fed straight to CalcNumSteps → m_dwNumSteps prediction steps,
+    // so peer's reported state can "catch up" to current host time.
+    // Match vanilla MP M_CL_UPDATE handler semantics.  Pass 0 on LAN
+    // (no prediction) or when ping data isn't available.
     void on_net_physic(const SPHNetState& state,
                        const Fvector&     p_accel,
                        const Fvector&     cam_dir,
-                       u32                server_timestamp);
+                       u32                server_timestamp,
+                       u32                lag_ms);
 
     // CGameObject virtual-hook delegates.
     void ph_b_crpr();

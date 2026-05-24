@@ -182,7 +182,30 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
         Fvector cam_dir;
         cam_dir.setHP(torso_yaw, -torso_pitch);
 
-        proxy->remote_phys_sync().on_net_physic(state, /*p_accel*/vel, cam_dir, local_ts);
+        // Query GNS for the connection's current ping (round-trip).  One-way
+        // lag estimate ≈ ping/2.  Matches vanilla MP M_CL_UPDATE handler's
+        // dTime semantics (Level_network_messages.cpp:187-198): the
+        // predicted-state pipeline uses this to run NumSteps ODE steps
+        // forward, "catching up" to current host time from peer's reported
+        // (lag_ms-old) state.  On LAN ping≈0 → NumSteps=0 (degenerates to
+        // unconditional set_State, no prediction).  On internet the
+        // NumSteps>0 prediction restores push strength by giving control_force
+        // headroom to ramp body velocity instead of re-clamping every 50ms.
+        u32 lag_ms = 0;
+        {
+            SteamNetConnectionRealTimeStatus_t status{};
+            if (SteamNetworkingSockets()->GetConnectionRealTimeStatus(sender, &status, 0, nullptr) == k_EResultOK
+                && status.m_nPing > 0)
+            {
+                // Clamp absurdly-high ping reports — Level.cpp caps m_dwNumSteps
+                // at 10 anyway but we'd rather not feed CalcNumSteps junk.
+                int ping = status.m_nPing;
+                if (ping > 400) ping = 400;
+                lag_ms = u32(ping) / 2u;
+            }
+        }
+
+        proxy->remote_phys_sync().on_net_physic(state, /*p_accel*/vel, cam_dir, local_ts, lag_ms);
     }
 
     xrr_install_player_lean(proxy);
