@@ -59,15 +59,6 @@ void CPHCollisionDamageReceiver::CollisionHit(u16 source_id, u16 bone_id, float 
 	// Verified visually in 2026-05-24 desync video at 00:09-00:11.
 	if (xrr_is_peer_kinematic_prop(ph->ID())) return;
 
-	// Mirror push cushion (host-side).  When a player-dummy mirror is the
-	// damager and its body's true ODE velocity relative to the prop is
-	// below threshold, drop the damage signal.  Eats the three artificial-
-	// destruction sources (TryPosition substep phantom, post-stop coast,
-	// sustained wedged push) without affecting legitimate impacts —
-	// sprint, prop thrown into mirror, explosion debris all propagate
-	// damage normally.  See xrr_mirror_cushion_suppress for full rationale.
-	if (xrr_mirror_cushion_suppress(source_id, ph->ID(), bone_id)) return;
-
 	NET_Packet P;
 	SHit HS;
 

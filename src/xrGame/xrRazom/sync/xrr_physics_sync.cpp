@@ -20,13 +20,12 @@
 #include "../../xrphysics/PhysicsShell.h"
 #include "../../xrphysics/PHObject.h"  // CPHObject::activate/is_active for contact-wake
 #include "../../xrphysics/ExtendedGeom.h"
-#include "../../xrphysics/Geometry.h"  // CODEGeom::geom() — needed by xrr_mirror_cushion_suppress
 #include "../../xrphysics/IPhysicsShellHolder.h"
 #include "../../xrphysics/PHCharacter.h"
+#include "../../xrphysics/PhysicsCommon.h"  // fixed_step (impulse → force conversion)
 #include "../../3rd party/ode/include/ode/objects.h"
 #include "../../3rd party/ode/include/ode/mass.h"
 #include "PHMovementControl.h"
-#include "CharacterPhysicsSupport.h"  // ea->character_physics_support()->movement() chain for cushion body lookup
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife.h"
@@ -550,67 +549,6 @@ void XrrPhysBroadcast::add_freeze_candidate(u16 object_id)
 // don't leave stale IDs blocking the one-shot.
 static xr_set<u16> g_proxy_autodisable_off;
 
-// Proxy character dBodyID → (intent velocity from PLAYER_VEL, ts of last
-// non-trivial intent).  CProxyStalker::apply_remote_velocity updates this.
-//
-// We track ts_active_ms separately from ts_ms because peer's PLAYER_VEL
-// stream legitimately includes low values (~0.04 m/s) interleaved with
-// high ones (~1.5) — the override on the peer side fires *most* but not
-// *every* frame while the player holds a walk key.  If we gate the push
-// on the current frame's magnitude, those gap frames kill the force and
-// the box gets nudged in fits and starts.  ts_active_ms is updated only
-// when |vel_xz| > INTENT_ACTIVE_THRESH, giving us a "peer wants to walk
-// right now" signal that survives the low-value gaps.
-struct ProxyIntent
-{
-    Fvector vel;
-    u32     ts_ms;          // last update from PLAYER_VEL (any magnitude)
-    u32     ts_active_ms;   // last update with |vel_xz| > INTENT_ACTIVE_THRESH
-};
-static xr_hash_map<void*, ProxyIntent> g_proxy_intent_vel;
-static constexpr float INTENT_ACTIVE_THRESH = 0.5f;  // m/s
-
-// Proxy character dBodyID → timestamp of last contact with a physics prop.
-// Updated in proxy_contact_log_cb every contact; queried by ai_stalker.cpp
-// UpdateCL to decide whether to skip the per-frame mc->SetPosition teleport.
-// While the mirror is pressing on a prop, the teleport slams it back to
-// peer's stuck position each frame, preventing host-side advancement → box
-// can't be pushed (sticking).  When jumping, the teleport causes large
-// penetration impulses → wooden boxes fracture.  Skipping the teleport
-// during recent prop contact lets ODE drive the mirror naturally.
-static xr_hash_map<void*, u32> g_proxy_last_prop_contact_ts;
-
-u32 xrr_proxy_ms_since_prop_contact(void* body)
-{
-    if (!body) return u32(-1);
-    auto it = g_proxy_last_prop_contact_ts.find(body);
-    if (it == g_proxy_last_prop_contact_ts.end()) return u32(-1);
-    return Device.dwTimeGlobal - it->second;
-}
-
-void xrr_set_proxy_intent_velocity(void* body, const Fvector& vel)
-{
-    if (!body) return;
-    ProxyIntent& pi = g_proxy_intent_vel[body];
-    pi.vel = vel;
-    pi.ts_ms = Device.dwTimeGlobal;
-    const float mag_xz_sq = vel.x*vel.x + vel.z*vel.z;
-    if (mag_xz_sq > INTENT_ACTIVE_THRESH * INTENT_ACTIVE_THRESH)
-        pi.ts_active_ms = pi.ts_ms;
-    // Diagnostic: log every accepted intent so we can correlate peer-sent
-    // magnitudes with what the contact callback actually reads.  Throttled
-    // 1 Hz per body.
-    static xr_hash_map<void*, u32> s_apply_log_ms;
-    auto lit = s_apply_log_ms.find(body);
-    if (lit == s_apply_log_ms.end() || pi.ts_ms - lit->second > 1000)
-    {
-        s_apply_log_ms[body] = pi.ts_ms;
-        const float mag = std::sqrtf(mag_xz_sq);
-        Msg("[xrRazom] PROXY-INTENT-RX body=%p vel=(%.2f,%.2f,%.2f) mag_xz=%.2f",
-            body, vel.x, vel.y, vel.z, mag);
-    }
-}
-
 void XrrPhysBroadcast::on_object_destroyed(u16 id)
 {
     m_tracked.erase(id);
@@ -631,8 +569,6 @@ void XrrPhysBroadcast::reset()
     m_kin_snapshots.clear();
     m_body_disabled.clear();
     g_proxy_autodisable_off.clear();
-    g_proxy_intent_vel.clear();
-    g_proxy_last_prop_contact_ts.clear();
     m_tick = 0;
     m_housekeep_accum = 0;
     m_scan_accum = 0;
@@ -647,44 +583,6 @@ static void frozen_item_contact_cb(bool& do_colide, bool bo1, dContact& c,
                                     SGameMtl* material_1, SGameMtl* material_2)
 {
     do_colide = false;
-}
-
-// ── Proxy-stalker collision filter (vertical-normal rejector) ─────────────
-//
-// Installed alongside the heavy-mass proxy treatment.  Heavy mass alone made
-// the barrel get pushed into the ground when the proxy's tall capsule
-// overlapped the barrel's short cylinder from above — contact normal pointed
-// upward, ODE resolution put all impulse on the (low-mass) barrel side,
-// pushing it down into ground penetration where friction pinned it.
-//
-// We allow horizontal contacts (barrel rolling into proxy's side — proxy
-// acts as a wall thanks to heavy mass) and reject contacts whose normal
-// has a large vertical component (proxy stepping on/over barrel from above).
-static void proxy_prop_contact_cb(bool& do_colide, bool bo1, dContact& c,
-                                   SGameMtl*, SGameMtl*)
-{
-    dxGeomUserData* other_gd = bo1
-        ? PHRetrieveGeomUserData(c.geom.g2)
-        : PHRetrieveGeomUserData(c.geom.g1);
-    if (!other_gd || !other_gd->ph_ref_object) return;
-    CObject* other = Level().Objects.net_Find(other_gd->ph_ref_object->ObjectID());
-    if (!other) return;
-    if (!is_physics_prop(other)) return;
-
-    // |normal.y| > 0.7 → contact normal within ~45° of vertical.
-    // That's a "proxy above barrel" or "proxy below barrel" geometry, which
-    // is exactly the case where heavy proxy slams the barrel into the
-    // ground.  Reject so ODE doesn't create the contact joint.  Horizontal
-    // contacts (normal.y small) pass through and the heavy-mass behavior
-    // gives us the desired wall-against-barrel-rebound effect.
-    const float ny = c.geom.normal[1];
-    if (ny > 0.7f || ny < -0.7f)
-        do_colide = false;
-}
-
-void xrr_install_proxy_prop_filter(CPHMovementControl* mc)
-{
-    if (mc) mc->SetOjectContactCallback(&proxy_prop_contact_cb);
 }
 
 // PHASE-1: when the proxy's character body contacts a physics prop:
@@ -723,6 +621,24 @@ static void proxy_contact_log_cb(bool& /*do_colide*/, bool bo1, dContact& c,
     dBodyID other_body = dGeomGetBody(other_geom);
     if (!our_body || !other_body) return;
 
+    // One-shot mass diagnostic per (mirror_body, prop) pair — helps spot
+    // mass asymmetries between the proxy character and host's authoritative
+    // crate that would explain push-strength differences vs host's own actor.
+    {
+        const u16 dbg_prop_id = static_cast<u16>(other->ID());
+        static xr_set<u16> s_proxy_mass_logged_props;
+        if (s_proxy_mass_logged_props.insert(dbg_prop_id).second)
+        {
+            dMass m_us, m_them;
+            dBodyGetMass(our_body, &m_us);
+            dBodyGetMass(other_body, &m_them);
+            Msg("[xrRazom] PROXY-MASS mirror_mass=%.4f prop=%u prop_mass=%.4f "
+                "mirror_body=%p prop_body=%p",
+                float(m_us.mass), dbg_prop_id, float(m_them.mass),
+                static_cast<void*>(our_body), static_cast<void*>(other_body));
+        }
+    }
+
     // (1) Wake the prop — full multi-layer attack on the engine's three
     // independent disable layers, because each "one is enough" attempt has
     // failed in practice:
@@ -740,60 +656,7 @@ static void proxy_contact_log_cb(bool& /*do_colide*/, bool bo1, dContact& c,
     // call — but that's risky inside dCollide because it could disrupt
     // other contact pairs being processed, so we instrument first.)
     const u16 prop_id = static_cast<u16>(other->ID());
-    // Record this contact for ai_stalker's "skip SetPosition while pushing"
-    // gate.  Keyed by the proxy character body, not the prop, since the
-    // gate question is "is THIS proxy currently in contact with ANY prop?"
-    g_proxy_last_prop_contact_ts[static_cast<void*>(our_body)] = Device.dwTimeGlobal;
 
-    // ── CUSHION-AS-DRIVER ─────────────────────────────────────────────────
-    //
-    // Mirror's body has no intent-driven momentum (see ai_stalker.cpp).
-    // Push of host's crate is produced by the J_pen term of the contact
-    // constraint: TryPosition advances the body into the crate each frame,
-    // depth grows, ODE's penetration correction shoves the crate forward.
-    //
-    // J_pen = ERP × depth / dt  ⇒  Δv_step = ERP × depth / dt.
-    //
-    // Constant ERP made Δv proportional to depth — fine at 1 cm walking
-    // contact (Δv ≈ 0.15 m/s), catastrophic at 25 cm desync wedge (Δv
-    // ≈ 2.5 m/s, crate ejected, log 4459-4465 on 2026-05-24).
-    //
-    // Depth-bounded ERP:  erp = K / max(d_min, depth), clamped.
-    // K is chosen so K/dt = target Δv per step.  Result: at any depth the
-    // crate gains the same ~constant Δv per step — gentle walking-speed
-    // push at low depth, no ejection spike at large depth.  Mirror still
-    // visually overlaps the crate at large depth for a frame or two until
-    // intent moves it out, which we accept (host-side cosmetic, peer
-    // sees only the kinematic-interp playback of crate motion).
-    constexpr float K_PUSH   = 0.0015f;   // target Δv per step ≈ 0.15 m/s
-    constexpr float ERP_MAX  = 0.2f;
-    constexpr float ERP_MIN  = 0.001f;
-    const float depth_clamped = std::max(0.005f, float(c.geom.depth));
-    float erp_dyn = K_PUSH / depth_clamped;
-    if (erp_dyn > ERP_MAX) erp_dyn = ERP_MAX;
-    if (erp_dyn < ERP_MIN) erp_dyn = ERP_MIN;
-
-    // Velocity-gated CFM: when the OTHER body (crate) is already moving
-    // fast — poltergeist throw, explosion debris, prior kick — make the
-    // constraint very compliant so the contact barely fights the crate's
-    // trajectory.  Impulse-suppression factor 1/(1 + cfm·m_eff/dt) ≈ 1/2500
-    // at cfm=0.5, so the launched crate retains its velocity.  The contact
-    // STILL fires — DamageReceiverCollisionCallback runs, the existing
-    // CollisionHit cushion gates damage based on v_rel from peer-intent +
-    // prop velocity.  So mirror takes the hit (peer's damage path) when
-    // crate is genuinely fast; we just don't waste energy on a stiff
-    // bounce-back that would also slow the crate.
-    const dReal* v_other = dBodyGetLinearVel(other_body);
-    const float other_speed_sq =
-        float(v_other[0]) * float(v_other[0]) +
-        float(v_other[1]) * float(v_other[1]) +
-        float(v_other[2]) * float(v_other[2]);
-    constexpr float LAUNCHED_SPEED_SQ = 4.0f * 4.0f;   // 4 m/s — between sprint and explosion
-    const float cfm_dyn = (other_speed_sq > LAUNCHED_SPEED_SQ) ? 0.5f : 0.003f;
-
-    c.surface.mode    |= dContactSoftERP | dContactSoftCFM;
-    c.surface.soft_erp = erp_dyn;
-    c.surface.soft_cfm = cfm_dyn;
     if (g_proxy_autodisable_off.find(prop_id) == g_proxy_autodisable_off.end())
     {
         dBodySetAutoDisableFlag(other_body, 0);
@@ -815,107 +678,133 @@ static void proxy_contact_log_cb(bool& /*do_colide*/, bool bo1, dContact& c,
     if (!dBodyIsEnabled(other_body))
         dBodyEnable(other_body);
 
-    // (2) Push via continuous FORCE, not velocity-set.  This is the engine's
-    // own pattern (CPHElement::applyImpulseVsMC → dBodyAddForceAtRelPos) and
-    // it solves the "live but frozen" bug we hit with dBodySetLinearVel:
+    // ── Mirror push assist ──────────────────────────────────────────────────
     //
-    //   - dBodySetLinearVel writes the velocity field with NO force on the
-    //     body.  CPHDisablingFull's L1/L2 sleep check (PHDisabling.cpp:106-108)
-    //     keeps m_disabled=false only when |force|>0; with zero force and a
-    //     low time-integrated velocity (the body settled before our last
-    //     contact), it flips m_disabled=true and calls dBodyDisable.  ODE
-    //     stops integrating the body, but dBodyGetLinearVel still reports the
-    //     last value we wrote — hence the host log showing box_v=(5.52,
-    //     -0.00, -4.34) frozen for 3+ seconds.
+    // Compensates for the asymmetry vs host's local actor:
     //
-    //   - dBodyAddForce keeps |force|>0 each contact step, which the disable
-    //     check explicitly observes ("m_disabled = false").  Body stays
-    //     awake; ODE integrates the force into velocity each step; friction
-    //     equilibrium settles around walking pace.
+    //   • Host actor pushes a crate: body advances ~v×dt per frame under
+    //     natural ODE integration → penetration accumulates → sustained
+    //     contact constraint pressure → crate gets continuous impulse → moves.
+    //   • Mirror pushes a crate: SetPosition resets body to peer.pos each
+    //     frame → penetration depth is wiped → contact constraint sees fresh
+    //     contact every step instead of sustained pressure → crate barely
+    //     moves despite identical body velocity (verified 2026-05-24 logs:
+    //     proxy_v=5.76 sprint vs box_v_mag=0.00 throughout).
     //
-    // Force magnitude: prop_mass × PUSH_ACCEL.  PUSH_ACCEL=20 m/s² produces
-    // ~F=1000N on a 50kg box — high enough to overcome STALKER's mtl static
-    // friction (μ_s up to ~2.0 on metal-on-concrete), so a stalled box can
-    // be re-started even when the pusher is pressed against it at near-zero
-    // ODE-reported velocity.
+    // Fix: apply explicit force on the CRATE body in the contact-normal
+    // direction (away from mirror), scaled by the relative velocity along
+    // that direction.  Per-frame dedup so multiple ODE contact points per
+    // pair don't compound.
     //
-    // Direction: prefer INTENT velocity (g_proxy_intent_vel — the peer's
-    // PLAYER_VEL, what the player WANTS to walk at) over dBodyGetLinearVel
-    // (the contact-pinned actual velocity).  When proxy is pressed against
-    // a box, ODE's character physics clamps the body's actual velocity to
-    // ~0.2 m/s in whatever direction the contact resolved, so direction
-    // becomes jittery and points sideways or even into the box.  The intent
-    // vector is the player's input direction transformed to world space,
-    // which is what we actually want to push along.  Fall back to actual
-    // velocity if no recent intent is recorded (host's own actor doesn't
-    // populate this — host pushes via ODE contact constraint alone).
+    // Self-limiting:
+    //   - rel_proj scales by mirror's velocity along push direction MINUS
+    //     crate's velocity along that direction.  Once crate matches mirror's
+    //     speed, rel_proj → 0, force → 0.  Steady state: crate moves at
+    //     mirror's intent speed.  No runaway acceleration.
+    //   - Glancing contacts (mirror sliding past crate's corner): rel_proj
+    //     is small → small force.  No spurious nudges.
     //
-    // dBodySetForce (not Add) is critical: when the box's CPHIsland goes
-    // inactive (which happens routinely after a settle — character-body
-    // contacts seem to leave the prop's island in an unsteppable state),
-    // dWorldStep is skipped and AddForce stockpiles each frame without
-    // clearing.  Logs showed 800+ kN of accumulated force after a few
-    // seconds, which then released as a single fracture-inducing impulse
-    // when the island re-activated, destroying the prop.  SetForce caps
-    // the body's force vector at exactly this frame's intent each call,
-    // so even if the island is stuck, the force never spikes.
-    // Decoupled "is peer trying to push?" from "what magnitude this frame?":
+    // Safe vs the destruction-prone pre-strip version because Y-only
+    // SetVelocity in ai_stalker.cpp now makes the mirror body's velocity
+    // honest for E_NL (no synthetic gravity drift driving damage).
     //
-    // Gate ON intent ACTIVITY (was vel_xz > 0.5 m/s within last 200 ms),
-    // NOT on this frame's magnitude.  Logs proved peer's PLAYER_VEL stream
-    // legitimately oscillates 1.5 ⇆ 0.04 every few frames when actor is
-    // blocked — using current-frame magnitude as a gate produces a sparse,
-    // sputtering push that the prop's friction immediately defeats.
+    // dContact normal convention: points INTO body 1.  If bo1 (we are
+    // body 1), normal points crate→us, so push direction (mirror→crate)
+    // = -normal.  If !bo1, we are body 2, normal points us→crate, push
+    // direction = +normal.
     //
-    // Direction comes from the contact NORMAL, not the intent vector:
-    // - Contact normal is always physically valid (ODE just resolved it).
-    // - Peer-intent direction can be off-axis vs the actual contact face
-    //   (player walks toward NE corner of box, contact is on N face), so
-    //   normal-based push slides the box along the face the player is
-    //   actually pressing — which feels right and matches what host's
-    //   actor push does via vanilla ODE contact resolution.
-    //
-    // dContact convention: c.geom.normal points INTO body 1.  If we are
-    // body 1 (bo1=true), normal points from box toward us; push box AWAY
-    // from us = -normal.  If we are body 2, normal points from us toward
-    // box; push direction = +normal.  Either way the formula gives "from
-    // proxy through contact, into box."
-    static constexpr u32 INTENT_ACTIVE_WINDOW_MS = 200;
-    const u32 now_g = Device.dwTimeGlobal;
-    auto iv = g_proxy_intent_vel.find(static_cast<void*>(our_body));
-    const bool intent_recent = (iv != g_proxy_intent_vel.end()
-        && iv->second.ts_active_ms != 0
-        && now_g - iv->second.ts_active_ms < INTENT_ACTIVE_WINDOW_MS);
-    const u32 intent_active_age_ms = (iv != g_proxy_intent_vel.end()
-        && iv->second.ts_active_ms != 0)
-        ? (now_g - iv->second.ts_active_ms) : 0xFFFFu;
+    // 2026-05-24 revert: dropped dBodySetLinearVel direct-write path
+    // (PUSH-VEL diagnostic showed cvel_in≈0 every callback — velocity
+    // arrested between writes, hypothesised to be ODE crate↔ground tangent
+    // friction clamping within the same dWorldStep cycle).  Back to
+    // dBodyAddForce so the per-frame impulse participates in every
+    // constraint-solver iteration within the step.  No explicit
+    // dBodySetForce(0) needed — ODE auto-clears force accumulators each
+    // step and the per-frame dedup prevents multi-contact-point compounding.
+    {
+        static u32 s_push_frame = 0;
+        static xr_set<dBodyID> s_pushed_this_frame;
+        if (Device.dwFrame != s_push_frame)
+        {
+            s_push_frame = Device.dwFrame;
+            s_pushed_this_frame.clear();
+        }
+        if (s_pushed_this_frame.insert(other_body).second)
+        {
+            const float push_x = bo1 ? -c.geom.normal[0] : c.geom.normal[0];
+            const float push_z = bo1 ? -c.geom.normal[2] : c.geom.normal[2];
+            const dReal* mvel    = dBodyGetLinearVel(our_body);
+            const dReal* cvel_in = dBodyGetLinearVel(other_body);
+            const dReal* fprev   = dBodyGetForce(other_body);     // accumulator state at entry
+            const float rel_x = float(mvel[0]) - float(cvel_in[0]);
+            const float rel_z = float(mvel[2]) - float(cvel_in[2]);
+            const float rel_proj = rel_x * push_x + rel_z * push_z;
+            constexpr float PUSH_MIN_REL   = 0.5f;  // m/s — below this, no push
+            constexpr float PUSH_VEL_SCALE = 0.5f;  // each frame target half the rel-vel gap
 
-    // No supplemental SetForce — rely on ODE's contact constraint alone.
-    //
-    // History: we used to apply ~1000N (50kg × 20 m/s²) along the contact
-    // normal to "help" the prop move.  That was needed back when the proxy
-    // had no real ODE velocity (the SetPosition-every-frame slamback meant
-    // dBodyGetLinearVel(proxy_body) was ~0, so the contact constraint
-    // couldn't transfer any momentum to the prop).  Now that the proxy
-    // is driven by SetAcceleration + TryPosition (vanilla stalker pattern),
-    // its body has true ODE velocity at intent magnitude, and the contact
-    // constraint between proxy and prop transfers momentum exactly like
-    // actor-push does — verified in logs where box_v_mag = proxy_v with
-    // our force at zero (deficit-clamp branch hit).
-    //
-    // The 1000N continuous force is now actively harmful — combined with
-    // penetration-resolution impulses (e.g. when the mirror lands or
-    // brushes a stack of boxes from a fast vertical drop), it pushes total
-    // impulse into the wooden-box fracture regime, destroying props.
-    // Removing it eliminates that failure mode without losing push
-    // functionality (ODE alone handles ~1.5 m/s walking push cleanly).
-    //
-    // We still zero the force on every contact frame so any residual from
-    // an earlier code path doesn't linger if ODE doesn't step this body.
-    dBodySetForce(other_body, 0.f, 0.f, 0.f);
+            if (rel_proj > PUSH_MIN_REL)
+            {
+                // FORCE-ADD path (re-test of the earlier force experiment,
+                // now with proper diagnostics).
+                //
+                // Why we switched back from dBodySetLinearVel: under the
+                // velocity-write path, PUSH-VEL readback every callback
+                // showed cvel_in≈0 — meaning the velocity we wrote was
+                // arrested between callback firings.  Hypothesis: ODE's
+                // crate↔ground tangent friction constraint clamps our
+                // one-shot velocity write within the same dWorldStep cycle
+                // (the constraint solver iterates and zeroes tangential
+                // velocity against the ground each iteration; our write
+                // doesn't participate in those iterations).
+                //
+                // Force differs: dBodyAddForce stays in the accumulator
+                // for the duration of the next dWorldStep — every solver
+                // iteration sees it and adds its contribution to body
+                // velocity.  If friction is what arrested the velocity
+                // write, force should win against it (or at least produce
+                // a different signature in the diagnostic).
+                //
+                // impulse = mass × Δv   →   force = impulse / fixed_step
+                dMass m_crate;
+                dBodyGetMass(other_body, &m_crate);
+                const float dv   = rel_proj * PUSH_VEL_SCALE;
+                const float fmag = float(m_crate.mass) * dv / fixed_step;
+                const float fx   = push_x * fmag;
+                const float fz   = push_z * fmag;
+                dBodyAddForce(other_body, fx, 0.f, fz);
 
-    // (3) Throttled log including box POSITION — confirms whether ODE is
-    // actually integrating motion, not just reporting cached velocity.
+                // PUSH-FORCE diagnostic.  Captures, per frame:
+                //   - fprev: force accumulator AT CALLBACK ENTRY.
+                //     0 = ODE consumed last frame's force normally;
+                //     non-zero = last frame's force was never dispatched
+                //     (would indicate a force-zero-mid-step bug, not friction).
+                //   - cvel_in: velocity at entry.  0 with previous force
+                //     ≈ 0 and our writes reaching ODE = friction is the
+                //     wedge (Step 2 justified).
+                //   - fafter: accumulator immediately after our AddForce.
+                //     Confirms our write reached ODE (sanity).
+                static xr_hash_map<u16, u32> s_push_log_ms;
+                const u32 now_log_ms = Device.dwTimeGlobal;
+                auto pit = s_push_log_ms.find(prop_id);
+                if (pit == s_push_log_ms.end() || now_log_ms - pit->second > 500)
+                {
+                    s_push_log_ms[prop_id] = now_log_ms;
+                    const dReal* fafter = dBodyGetForce(other_body);
+                    Msg("[xrRazom] PUSH-FORCE prop=%u mass=%.1f rel_proj=%.2f "
+                        "push_dir=(%.2f,%.2f) cvel_in=(%.2f,%.2f,%.2f) "
+                        "fprev=(%.1f,%.1f,%.1f) f_add=(%.1f,%.1f) "
+                        "fafter=(%.1f,%.1f,%.1f)",
+                        prop_id, float(m_crate.mass), rel_proj, push_x, push_z,
+                        float(cvel_in[0]), float(cvel_in[1]), float(cvel_in[2]),
+                        float(fprev[0]), float(fprev[1]), float(fprev[2]),
+                        fx, fz,
+                        float(fafter[0]), float(fafter[1]), float(fafter[2]));
+                }
+            }
+        }
+    }
+
+    // Throttled diagnostic log — confirms ODE is actually integrating motion.
     static xr_hash_map<u16, u32> s_contact_log_ms;
     const u32 now_ms = Device.dwTimeGlobal;
     auto lit = s_contact_log_ms.find(prop_id);
@@ -924,7 +813,6 @@ static void proxy_contact_log_cb(bool& /*do_colide*/, bool bo1, dContact& c,
     const float* n = c.geom.normal;
     const dReal* box_p = dBodyGetPosition(other_body);
     const dReal* box_v = dBodyGetLinearVel(other_body);
-    const dReal* box_f = dBodyGetForce(other_body);
     const dReal* proxy_v_log = dBodyGetLinearVel(our_body);
     const float proxy_speed_xz = std::sqrtf(
         float(proxy_v_log[0]) * float(proxy_v_log[0])
@@ -938,16 +826,13 @@ static void proxy_contact_log_cb(bool& /*do_colide*/, bool bo1, dContact& c,
     const int obj_active = (dbg_obj && dbg_obj->is_active()) ? 1 : 0;
     const int isl_active = (dbg_obj && dbg_obj->Island().IsActive()) ? 1 : 0;
     Msg("[xrRazom] PROXY-CONTACT prop=%u depth=%.3f normal=(%.2f,%.2f,%.2f) "
-        "active=%d age_active=%ums proxy_v=%.2f box_v_mag=%.2f box_p=(%.2f,%.2f,%.2f) "
-        "box_v=(%.2f,%.2f,%.2f) box_f=(%.0f,%.0f,%.0f) "
-        "en=%d has_obj=%d obj_act=%d isl_act=%d",
+        "proxy_v=%.2f box_v_mag=%.2f box_p=(%.2f,%.2f,%.2f) "
+        "box_v=(%.2f,%.2f,%.2f) en=%d has_obj=%d obj_act=%d isl_act=%d",
         prop_id, c.geom.depth, n[0], n[1], n[2],
-        intent_recent ? 1 : 0, intent_active_age_ms,
         proxy_speed_xz, box_speed_xz,
         (float)box_p[0], (float)box_p[1], (float)box_p[2],
         (float)box_v[0], (float)box_v[1], (float)box_v[2],
-        (float)box_f[0], (float)box_f[1], (float)box_f[2], enabled,
-        has_obj, obj_active, isl_active);
+        enabled, has_obj, obj_active, isl_active);
 }
 
 void xrr_install_proxy_contact_logger(CPHMovementControl* mc)
@@ -978,6 +863,23 @@ static void actor_contact_diag_cb(bool& /*do_colide*/, bool bo1, dContact& c,
     dBodyID our_body   = dGeomGetBody(our_geom);
     dBodyID other_body = dGeomGetBody(other_geom);
     if (!our_body || !other_body) return;
+
+    // One-shot mass diagnostic per (host_actor, prop) pair — pair with
+    // PROXY-MASS for direct comparison of m_actor / m_crate on both sides.
+    {
+        const u16 dbg_prop_id = static_cast<u16>(other->ID());
+        static xr_set<u16> s_actor_mass_logged_props;
+        if (s_actor_mass_logged_props.insert(dbg_prop_id).second)
+        {
+            dMass m_us, m_them;
+            dBodyGetMass(our_body, &m_us);
+            dBodyGetMass(other_body, &m_them);
+            Msg("[xrRazom] ACTOR-MASS actor_mass=%.4f prop=%u prop_mass=%.4f "
+                "actor_body=%p prop_body=%p",
+                float(m_us.mass), dbg_prop_id, float(m_them.mass),
+                static_cast<void*>(our_body), static_cast<void*>(other_body));
+        }
+    }
 
     // Throttled log only — no wake, no force, no anything.
     static xr_hash_map<u16, u32> s_actor_log_ms;
@@ -1019,185 +921,6 @@ bool xrr_is_peer_kinematic_prop(u16 id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return false;
     return mgr->phys_broadcast().is_body_disabled(id);
-}
-
-bool xrr_mirror_cushion_suppress(u16 damager_id, u16 our_id, u16 our_bone_id)
-{
-    // Only applies to player-dummy mirror damagers.  Everything else (host
-    // actor, NPCs, prop-vs-prop chains, poltergeist-thrown box hitting the
-    // mirror) flows through unchanged — for those, source_id is not a
-    // player-dummy and we early-return false.
-    if (!xrr_is_player_dummy(damager_id)) return false;
-    if (!g_pGameLevel) return false;
-
-    // Resolve mirror's character body — needed as the KEY into the intent
-    // map, not to read dBodyGetLinearVel.  See the long comment below for
-    // why we don't trust the body's stored velocity.
-    CObject* dmgr = Level().Objects.net_Find(damager_id);
-    if (!dmgr) return false;
-    CEntityAlive* ea = smart_cast<CEntityAlive*>(dmgr);
-    if (!ea) return false;
-    CCharacterPhysicsSupport* cps = ea->character_physics_support();
-    if (!cps) return false;
-    CPHMovementControl* mc = cps->movement();
-    if (!mc) return false;
-    CPHCharacter* ch = mc->PHCharacter();
-    if (!ch) return false;
-    dBodyID body_dmgr = ch->get_body();
-    if (!body_dmgr) return false;
-
-    // Resolve our prop body for the contacted bone.
-    CObject* self = Level().Objects.net_Find(our_id);
-    if (!self) return false;
-    CGameObject* go_self = smart_cast<CGameObject*>(self);
-    if (!go_self) return false;
-    CPhysicsShellHolder* psh = go_self->cast_physics_shell_holder();
-    if (!psh) return false;
-    CPhysicsShell* shell = psh->PPhysicsShell();
-    if (!shell) return false;
-    CODEGeom* og = shell->get_GeomByID(our_bone_id);
-    if (!og) return false;
-    dBodyID body_self = dGeomGetBody(og->geom());
-    if (!body_self) return false;
-
-    // ── Velocity gating ───────────────────────────────────────────────────
-    // First version of this gate trusted dBodyGetLinearVel on the mirror,
-    // on the assumption that SetMaximumVelocity bounded the body to walk/
-    // sprint speed regardless of TryPosition substep math.  Logs from
-    // 2026-05-24 (xray_riabk.log:5065) disproved that: a TryPosition
-    // catch-up substep wrote proxy_v=15.30 m/s into dBodyGetLinearVel,
-    // sailed past the cushion (15.3 > 3.5), and the box broke.
-    //
-    // Two sources are immune to substep phantoms:
-    //   • peer's PLAYER_VEL (g_proxy_intent_vel) — peer's input direction
-    //     magnitude, never spiked by host-side substep math.
-    //   • the PROP's body velocity — the box's real momentum (only nonzero
-    //     when something has actually transferred energy to it).
-    //
-    // Take the MAX of those.  If both are below the cushion, no real
-    // momentum exists on either side → suppress.  If either is above,
-    // there is legitimate momentum somewhere (peer sprinting, prop
-    // launched at mirror, explosion fragment) → allow.
-    float intent_mag_xz = 0.f;
-    auto iv_it = g_proxy_intent_vel.find(static_cast<void*>(body_dmgr));
-    if (iv_it != g_proxy_intent_vel.end())
-    {
-        const Fvector& iv = iv_it->second.vel;
-        intent_mag_xz = _sqrt(iv.x*iv.x + iv.z*iv.z);
-    }
-
-    const dReal* v_s = dBodyGetLinearVel(body_self);
-    const float prop_speed = _sqrt(
-        float(v_s[0])*float(v_s[0])
-      + float(v_s[1])*float(v_s[1])
-      + float(v_s[2])*float(v_s[2]));
-
-    const float vel_gate = (intent_mag_xz > prop_speed) ? intent_mag_xz : prop_speed;
-
-    // Threshold sits between run (3.0 m/s) and sprint (5.0 m/s) so that
-    // walking, post-stop coast, TryPosition catch-up, and sustained wedged
-    // push (all peer-intent ≤ 1.5, prop velocity ≤ 1.5) are filtered;
-    // sprint impact and thrown-prop hits (≥ 5.0) pass through.
-    constexpr float CUSHION_M_PER_S = 3.5f;
-    const bool suppress = vel_gate < CUSHION_M_PER_S;
-
-    // Per-prop throttled log on EVERY call (suppress and allow both) — the
-    // previous suppress-only log left us blind to whether the function was
-    // even being entered when boxes broke.  200 ms keeps the trail visible
-    // without flooding.
-    static xr_hash_map<u16, u32> s_cushion_log_ms;
-    const u32 now_ms = Device.dwTimeGlobal;
-    auto lit = s_cushion_log_ms.find(our_id);
-    if (lit == s_cushion_log_ms.end() || now_ms - lit->second > 200)
-    {
-        s_cushion_log_ms[our_id] = now_ms;
-        const dReal* v_d = dBodyGetLinearVel(body_dmgr);
-        const float body_mag_xz = _sqrt(
-            float(v_d[0])*float(v_d[0])
-          + float(v_d[2])*float(v_d[2]));
-        Msg("[xrRazom] CUSHION %s prop=%u dmgr=%u intent=%.2f prop_v=%.2f "
-            "body_v_xz=%.2f gate=%.2f",
-            suppress ? "suppress" : "allow",
-            our_id, damager_id, intent_mag_xz, prop_speed,
-            body_mag_xz, vel_gate);
-    }
-
-    return suppress;
-}
-
-// Asymmetric character↔phys-prop contact while in an xrr session.
-//
-// Goal: actor and proxy stay solid (avatars stop at boxes/barrels, props
-// stop avatars) but the contact transfers ~zero momentum INTO the prop.
-// Only the debounced kicks from detect_contact_push move the prop, on
-// every side, identically.
-//
-// Mechanism: shrink the ACTOR/PROXY body's mass to 0.001 kg during the
-// contact callback.  ODE's contact impulse magnitude scales with the
-// reduced mass μ = m_actor × m_prop / (m_actor + m_prop).  With m_actor
-// = 0.001, m_prop = 50, μ ≈ 0.001, so the per-contact impulse is tiny:
-//   Δv_actor  ≈ v_rel        (actor stops normally)
-//   Δv_prop   ≈ 2e-5 × v_rel (prop receives effectively nothing)
-// Mass is saved and restored at end of step in xrr_phys_post_step(), so
-// outside the contact callback gravity, walking, animation forces, and
-// our applied kicks operate on the body's normal mass.
-//
-// Outside an xrr session the callback is a no-op — single-player physics
-// unchanged.
-static xr_hash_map<dBodyID, dMass> g_saved_actor_masses;
-
-static void actor_phys_prop_filter_cb(bool& do_colide, bool bo1, dContact& c,
-                                       SGameMtl*, SGameMtl*)
-{
-    if (!xrr_session_active()) return;
-    dxGeomUserData* other_gd = bo1
-        ? PHRetrieveGeomUserData(c.geom.g2)
-        : PHRetrieveGeomUserData(c.geom.g1);
-    if (!other_gd || !other_gd->ph_ref_object) return;
-    CObject* other = Level().Objects.net_Find(other_gd->ph_ref_object->ObjectID());
-    if (!other) return;
-    if (!is_physics_prop(other)) return;
-
-    // The "our" geom is on bo1's side: c.geom.g1 if bo1 (we are body1),
-    // otherwise c.geom.g2.
-    dGeomID our_geom = bo1 ? c.geom.g1 : c.geom.g2;
-    dBodyID our_body = dGeomGetBody(our_geom);
-    if (!our_body) return;
-
-    // First contact this step for this body: snapshot the mass before
-    // overwriting.  Subsequent contacts (same body, same step) skip — we
-    // already have the original mass saved.
-    if (g_saved_actor_masses.find(our_body) != g_saved_actor_masses.end())
-        return;
-    dMass m;
-    dBodyGetMass(our_body, &m);
-    g_saved_actor_masses[our_body] = m;
-
-    dMass tiny;
-    dMassSetSphereTotal(&tiny, 0.001f, 0.5f);  // 1 g pseudo-mass
-    dBodySetMass(our_body, &tiny);
-}
-
-void xrr_phys_post_step()
-{
-    if (g_saved_actor_masses.empty()) return;
-    for (auto& kv : g_saved_actor_masses)
-    {
-        if (kv.first) dBodySetMass(kv.first, &kv.second);
-    }
-    g_saved_actor_masses.clear();
-}
-
-void xrr_install_actor_prop_filter(CPHMovementControl* mc)
-{
-    if (mc) mc->SetOjectContactCallback(&actor_phys_prop_filter_cb);
-}
-
-void xrr_make_proxy_heavy(CPHMovementControl* mc)
-{
-    if (!mc) return;
-    CPHCharacter* ch = mc->PHCharacter();
-    if (ch) ch->SetMas(1.0e6f);
 }
 
 void XrrPhysBroadcast::freeze_settled_items()

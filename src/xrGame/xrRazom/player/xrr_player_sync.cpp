@@ -453,90 +453,23 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
 
     // Read current state
     Fvector pos = actor->Position();
-    Fvector vel { 0, 0, 0 };
-    actor->character_physics_support()->movement()->GetCharacterVelocity(vel);
-
-    // Transmit the actor's INTENT VELOCITY, not the achieved velocity.
+    // Path C (vanilla-MP pattern): transmit peer's COMMANDED ACCELERATION,
+    // not achieved velocity.  NET_SavedAccel is populated each frame by
+    // g_cl_CheckControls — world-space accel vector derived from input
+    // (mstate_wishful) + camera direction + walk/run/sprint LTX magnitudes.
+    // It is the same accel the local actor feeds to g_Physics → Calculate.
     //
-    // Rationale:
-    //   - On the peer side, the player's CActor walks into a kinematic
-    //     mirror box → ODE pins the actor at the contact, actual XZ vel
-    //     collapses to ~0.04 m/s.
-    //   - If we transmit that collapsed value, the host's proxy mirror
-    //     gets it as the only input signal → it drives the mirror with
-    //     0.04 m/s of velocity / acceleration → host's box receives a
-    //     tiny contact impulse → nothing moves → peer stays blocked,
-    //     forever-deadlock.
-    //   - A real actor or stalker in vanilla physics keeps full control-
-    //     force into the obstacle regardless of being blocked.  Their
-    //     m_acceleration comes from input (actor) or planner (NPC), not
-    //     from any "achieved velocity" feedback.  Contact constraint
-    //     converts that constant force into a push on the obstacle.
-    //   - The mirror has no input, no planner — only what we tell it.
-    //     So we must tell it the intent.  When the peer holds W, the
-    //     wire stream carries intent_speed (1.5 / 3 / 5 / 1.0 by tier)
-    //     in the world-space input direction, ALWAYS, no "exceeded
-    //     actual" gate.  Host's mirror is then driven with that intent
-    //     via SetMaximumVelocity + SetAcceleration (see ai_stalker.cpp
-    //     UpdateCL velocity-feed block), producing continuous control-
-    //     force per ODE step — exactly like the vanilla actor produces.
+    // Why not velocity: when peer's actor is locally blocked (e.g. against
+    // a kinematic mirror crate copy), GetCharacterVelocity collapses to ~0
+    // even though the player is pressing W.  Mirror would receive 0 and have
+    // no force to push host's prop.  Acceleration reflects intent regardless
+    // of whether peer is currently blocked — control_force is constant.
     //
-    // Trade-off: on slopes / edge cases where peer's actual XZ exceeds
-    // intent (sliding down a hill while holding W), we'll transmit only
-    // the intent component.  Mirror won't reflect the slide-augmented
-    // velocity.  Position sync (AI_POS) still carries the actual location
-    // so the mirror stays put with peer, just animated at intent speed
-    // rather than slide speed.  Acceptable for the win on push.
-    {
-        const u32 ms = actor->MovingState();
-        bool override_fired = false;
-        float diag_intent_speed = 0.f;
-        Fvector diag_intent_world{ 0, 0, 0 };
-        const float actual_xz = std::sqrtf(vel.x*vel.x + vel.z*vel.z);
-        if (ms & mcAnyMove)
-        {
-            float intent_speed = 1.5f;
-            if      (ms & mcSprint) intent_speed = 5.0f;
-            else if (ms & mcAccel)  intent_speed = 3.0f;
-            else if (ms & mcCrouch) intent_speed = 1.0f;
-            diag_intent_speed = intent_speed;
-
-            Fvector intent_local = { 0, 0, 0 };
-            if (ms & mcFwd)     intent_local.z += 1.f;
-            if (ms & mcBack)    intent_local.z -= 1.f;
-            if (ms & mcLStrafe) intent_local.x -= 1.f;
-            if (ms & mcRStrafe) intent_local.x += 1.f;
-            if (intent_local.square_magnitude() > EPS_S)
-            {
-                intent_local.normalize();
-                Fvector intent_world;
-                actor->XFORM().transform_dir(intent_world, intent_local);
-                intent_world.y = 0.f;
-                if (intent_world.square_magnitude() > EPS_S)
-                {
-                    intent_world.normalize();
-                    diag_intent_world = intent_world;
-                    // UNCONDITIONAL override — see block comment above.
-                    vel.x = intent_world.x * intent_speed;
-                    vel.z = intent_world.z * intent_speed;
-                    override_fired = true;
-                    // keep vel.y (gravity / jump)
-                }
-            }
-        }
-        // Diagnostic: ~1 Hz, only when peer is pressing movement keys
-        static u32 s_intent_log_ms = 0;
-        const u32 now_ms = Device.dwTimeGlobal;
-        if ((ms & mcAnyMove) && now_ms - s_intent_log_ms > 1000)
-        {
-            s_intent_log_ms = now_ms;
-            Msg("[xrRazom] INTENT ms=0x%08x actual_xz=%.2f intent_spd=%.2f "
-                "intent_dir=(%.2f,%.2f,%.2f) override=%d sent_vel=(%.2f,%.2f,%.2f)",
-                ms, actual_xz, diag_intent_speed,
-                diag_intent_world.x, diag_intent_world.y, diag_intent_world.z,
-                override_fired ? 1 : 0, vel.x, vel.y, vel.z);
-        }
-    }
+    // Wire field name stays "vel" for legacy wire format compatibility; the
+    // receiver (apply_remote_velocity / ai_stalker drive) treats this vector
+    // as ACCELERATION and feeds it directly into CPHMovementControl::Calculate.
+    // Public accessor — NET_SavedAccel is protected.
+    Fvector vel = actor->GetMovementSpeed();
 
     float body_yaw = derive_body_yaw(actor);
 

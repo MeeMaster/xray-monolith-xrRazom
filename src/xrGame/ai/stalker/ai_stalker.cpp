@@ -1183,72 +1183,38 @@ void CAI_Stalker::UpdateCL()
 					}
 					if (have_xz)
 					{
-						// Drive the proxy via control-force (acceleration), NOT
-						// per-frame velocity slams.  Mirrors how CActor walks via
-						// PHMovementControl::UpdateMovement:
+						// Path C drive for player-dummy mirrors: feed peer’s
+						// COMMANDED ACCELERATION (NET_SavedAccel, transmitted via
+						// PLAYER_VEL — wire field name preserved for legacy,
+						// semantic content is accel since Path C) into
+						// CPHMovementControl::Calculate, the same entry point
+						// CActor::g_Physics uses for the local actor.  Calculate
+						// internally sets camDir + MaxVelocity(|accel|/10) +
+						// Acceleration + Jump on the character; body advances
+						// via control_force through ODE.  Body has continuous
+						// velocity even when peer is locally blocked (peer keeps
+						// pressing W → NET_SavedAccel stays high → mirror body
+						// integrates accel into walking-speed velocity → contact
+						// with host prop transfers J_vel momentum naturally).
 						//
-						//   m_character->SetMaximumVelocity(|vAccel| / 10);
-						//   m_character->SetAcceleration(vAccel);
-						//
-						// where vAccel has magnitude ≈ 10× desired speed.  The
-						// character integrates naturally to the velocity limit
-						// under its own control_force; no SetVelocity override.
-						//
-						// Why we used to call SetVelocity, and why we stopped:
-						// SetVelocity each frame clamped the proxy to exactly
-						// the intent value (e.g. 1.5 m/s) — but ODE's contact
-						// impulse with a physics prop temporarily speeds the
-						// proxy to ~1.97 m/s in the contact step.  The next
-						// frame's SetVelocity slammed it back to 1.5.  The box,
-						// already at 1.97 from the same contact impulse, now
-						// outpaces the proxy → contact breaks → friction kills
-						// the box's momentum → bursty push.  Switching to the
-						// acceleration/limit pattern lets the proxy float to a
-						// steady-state walking speed via control_force and stay
-						// locked with the box via ODE contact.
-						const float v_mag = std::sqrt(v.x*v.x + v.z*v.z);
-						if (auto* ch = mc->PHCharacter())
+						// NPC mirrors keep the v × 10 → Set{MaxVel,Acceleration}
+						// path: their v is NET-snapshot delta velocity, not
+						// commanded accel; the multiplier converts to engine
+						// convention.
+						if (xrr_is_player_dummy(ID()))
 						{
+							Fvector camDir;
+							camDir.setHP(NET_Last.o_torso.yaw, -NET_Last.o_torso.pitch);
+							mc->Calculate(v, camDir, 0.f, 0.f, Device.fTimeDelta, false);
+						}
+						else if (auto* ch = mc->PHCharacter())
+						{
+							const float v_mag = std::sqrt(v.x*v.x + v.z*v.z);
 							ch->SetMaximumVelocity(v_mag);
 							Fvector accel;
 							accel.x = v.x * 10.f;  // engine convention: |accel| = 10 × max_vel
 							accel.y = 0.f;
 							accel.z = v.z * 10.f;
-
-							// Leash for player-dummy mirrors.  Mirror's body is driven by
-							// both intent velocity (so it pushes host props via ODE contact)
-							// AND per-frame TryPosition toward NET_Last.p_pos.  When the
-							// mirror pushes a prop, host's box yields and mirror's body
-							// advances with it; peer is locally bounded by their interpolated
-							// kinematic copy of the box (~100 ms behind), so peer.pos can't
-							// track mirror.pos and drift builds.  Cancel the away-from-peer
-							// component of intent accel once |mirror - peer| > LEASH_M.
-							// Pushing perpendicular to the leash and retreating toward peer
-							// remain free; mirror re-advances as soon as peer.pos catches up.
-							if (xrr_is_player_dummy(ID()))
-							{
-								constexpr float LEASH_M = 0.5f;
-								Fvector mirror_pos;
-								mc->GetPosition(mirror_pos);
-								const float dx = NET_Last.p_pos.x - mirror_pos.x;
-								const float dz = NET_Last.p_pos.z - mirror_pos.z;
-								const float drift_sq = dx * dx + dz * dz;
-								if (drift_sq > LEASH_M * LEASH_M)
-								{
-									const float drift = std::sqrt(drift_sq);
-									const float ux = dx / drift;
-									const float uz = dz / drift;
-									// along < 0 ⇔ accel pulling AWAY from peer.  Subtract that
-									// component; toward-peer and perpendicular components pass.
-									const float along = accel.x * ux + accel.z * uz;
-									if (along < 0.f)
-									{
-										accel.x -= along * ux;
-										accel.z -= along * uz;
-									}
-								}
-							}
-
 							ch->SetAcceleration(accel);
 						}
 
@@ -1272,47 +1238,78 @@ void CAI_Stalker::UpdateCL()
 					// disable" state on a brief low-motion window.
 					mc->EnableCharacter();
 
-					// Physics-aware position update via TryPosition — see big
-					// block comment on this call in earlier revisions.  Briefly:
-					// vanilla CMovementManager uses this primitive to walk
-					// stalkers along their paths; it sub-steps the body toward
-					// the target with physics, early-returns on contact with
-					// another dynamic body (so it doesn't pull the mirror back
-					// while pressing on a prop).
+					// SetPosition (hard set) for both player-dummy and NPC mirrors.
+					// Vanilla-MP pattern: remote actor position is set directly each
+					// frame, not via TryPosition.  TryPosition's DoCollideObj guard
+					// (PHAICharacter.cpp:36) refuses to advance the body while any
+					// dynamic contact exists — which pins the mirror to any prop it
+					// touches.  SetPosition has no such guard; ODE then handles
+					// contact response normally during the next physics step.
 					//
-					// Known limitation: TryPosition's sub-step velocity is
-					// always ~30 m/s (FootRadius / fixed_step).  When the
-					// mirror is in mid-air and a sub-step lands on a box, the
-					// contact impulse is computed from that 30 m/s — wooden
-					// crates fracture, sliding standoffs accumulate impulses.
-					// This is acceptable for now (walking pushes work cleanly);
-					// the sprint-destroy and slide-break cases are tracked
-					// separately and need their own fixes.
-					//
-					// Player_dummy only — NPC mirrors take the per-frame
-					// SetPosition path (their motion comes from the AI planner,
-					// not from real-time intent).
+					// Body velocity for prop push comes from the SetMaximumVelocity +
+					// SetAcceleration calls above (intent-driven control_force).
+					// SetPosition resets the body to peer.pos each frame, so drift
+					// is zero by construction — body advances briefly during the ODE
+					// step under control_force (which is what transfers momentum to
+					// the prop via contact), then snaps back to peer.pos next frame.
 					if (xrr_is_player_dummy(ID()))
 					{
-						mc->TryPosition(NET_Last.p_pos);
+						// Hybrid Y-only SetVelocity — adapts vanilla’s make_Interpolation
+						// pattern (Actor_Network.cpp:1324-25) to our peer-locally-blocked
+						// scenario:
+						//
+						// • Y component <- snapshot tangent (peer’s real displacement
+						//   rate).  This is the jump-onto-crate fix: when SetPosition
+						//   lands the body on a crate top, body.Y velocity matches peer’s
+						//   real trajectory derivative (≈ 0 once peer lands locally) so
+						//   E_NL in DamageReceiverCollisionCallback sees authentic motion
+						//   instead of the gravity-accumulated synthetic value that
+						//   would otherwise read fracture-grade.
+						//
+						// • X/Z components <- left untouched.  Calculate’s control_force
+						//   accumulates body X/Z velocity toward MaxVel = |accel|/10
+						//   across multiple frames.  Critical because peer’s reported
+						//   X/Z velocity collapses to ~0.5 m/s when peer’s actor is
+						//   locally pinned against the kinematic crate copy — a full
+						//   3D SetVelocity from snapshot would clamp the body to that
+						//   collapsed value each frame and the push collapses too.
+						//   X/Z from Calculate keeps push at full intent strength even
+						//   when peer is locally blocked, because it’s driven by peer’s
+						//   commanded accel (NET_SavedAccel), not by peer’s achieved
+						//   velocity.
+						//
+						// Verified jump fix in 2026-05-24 test session; verified push
+						// strength loss with full 3D SetVelocity (proxy_v=0.46-0.93
+						// during sustained push, well below walking 1.5 m/s) which
+						// motivated splitting the velocity write into Y-only.
+						if (NET.size() >= 2)
+						{
+							const auto& a = NET[NET.size() - 2];
+							const auto& b = NET.back();
+							const u32 dt_ms = (b.dwTimeStamp > a.dwTimeStamp)
+								? b.dwTimeStamp - a.dwTimeStamp : 0;
+							if (dt_ms > 0)
+							{
+								if (auto* ch = mc->PHCharacter())
+								{
+									if (auto* body = ch->get_body())
+									{
+										const dReal* cur_vel = dBodyGetLinearVel(body);
+										const float speed_y =
+											(b.p_pos.y - a.p_pos.y) * 1000.f / float(dt_ms);
+										dBodySetLinearVel(body,
+											cur_vel[0], speed_y, cur_vel[2]);
+									}
+								}
+							}
+						}
+						mc->SetPosition(NET_Last.p_pos);
 						// Anchor XFORM to body position so visual matches
 						// physics (handles animation root-bone drift).
 						Fvector body_pos;
 						mc->GetPosition(body_pos);
 						XFORM().translate_over(body_pos);
 					}
-					// TODO(xrRazom): NPC mirrors are still on per-frame SetPosition
-					// — a physics-blind teleport that ghosts through props and
-					// ignores world collision.  Player_dummies moved to TryPosition
-					// because the mirror's body needs to push host's props via ODE
-					// contact and halt at obstacles; NPC mirrors may want the same
-					// treatment for visual fidelity (no clipping through kinematic
-					// prop copies, proper contact response on stairs/clutter).
-					// Caveats before switching: NPCs have no PLAYER_VEL stream, so
-					// body momentum would come from NET-delta velocity only (jittery
-					// during direction changes), and TryPosition's sub-step velocity
-					// can spike to ~30 m/s under large per-frame displacements —
-					// would need the same leash discipline applied above.
 					else
 						mc->SetPosition(NET_Last.p_pos);
 				}

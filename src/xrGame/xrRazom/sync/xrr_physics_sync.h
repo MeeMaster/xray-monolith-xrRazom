@@ -96,31 +96,8 @@ void xrr_mark_phys_explosion(const Fvector& center, float radius);
 void xrr_physics_sync_reset();
 bool xrr_is_item_frozen(u16 id);
 
-// Record a proxy's INTENT velocity (the peer's actor input, before contact
-// pinning).  The proxy contact callback reads this to push physics props in
-// the player's intended direction — using dBodyGetLinearVel(proxy_body) on
-// its own returns a jittery low value when the proxy is pinned against the
-// prop, producing random push directions.  body is the proxy's character
-// dBodyID; passed as void* so the engine bridge stays ODE-free.
-void xrr_set_proxy_intent_velocity(void* body, const Fvector& vel);
-
-// Milliseconds since the proxy's character body last touched a physics prop
-// (returns u32(-1) if never).  ai_stalker.cpp UpdateCL reads this to decide
-// whether to skip the per-frame SetPosition teleport: while the mirror is
-// pressing on a prop, the teleport would slam it back to peer's stuck
-// position each frame, preventing it from advancing on host to actually
-// push the prop via ODE contact constraint.  Letting the mirror "drift
-// forward" briefly during a push is what allows host's box to receive
-// sustained contact force.
-u32 xrr_proxy_ms_since_prop_contact(void* body);
-
-// Install the proxy-vs-physics-prop collision filter on a CProxyStalker's
-// character movement control.  DEPRECATED in favor of xrr_make_proxy_heavy,
-// kept declared in case we need to fall back.
-void xrr_install_proxy_prop_filter(CPHMovementControl* mc);
-
-// PHASE-1 DIAGNOSTIC: install a contact callback on the proxy that just
-// logs whenever it touches a physics prop.  Doesn't modify do_colide.
+// Install a contact callback on the proxy that logs whenever it touches a
+// physics prop.  Diagnostic only — doesn't modify do_colide or apply force.
 void xrr_install_proxy_contact_logger(CPHMovementControl* mc);
 
 // DIAGNOSTIC: install a READ-ONLY contact logger on the local actor (host)
@@ -138,42 +115,6 @@ void xrr_install_actor_contact_diag(CPHMovementControl* mc);
 // for fracture / destruction on these props, so any local collision
 // damage would just desync (peer's box destroyed while host's intact).
 bool xrr_is_peer_kinematic_prop(u16 id);
-
-// Mirror push cushion.  Returns true when a contact-damage event should be
-// dropped because no real momentum exists on either side of the contact.
-// Asymmetric by design: only player-dummy damagers activate the cushion;
-// host actor, NPCs, prop-vs-prop chains, poltergeist-thrown props hitting
-// the mirror all bypass it.
-//
-// Gate: max(peer_intent_xz, prop_speed_total) < CUSHION_M_PER_S.  Reads
-// peer's intent from g_proxy_intent_vel (the PLAYER_VEL stream — peer's
-// real input, never spiked by host-side substep math) and the prop's
-// stored ODE velocity (real momentum on the prop).  We do NOT read the
-// mirror's own dBodyGetLinearVel — TryPosition's catch-up substep writes
-// phantom velocities (up to ~15 m/s) into it that would defeat the gate
-// (verified xray_riabk.log:5065, 2026-05-24).  Peer's intent and the
-// prop's true velocity together cover walking push, post-stop coast,
-// TryPosition phantom, wedged push (all suppress), as well as sprint
-// impact and thrown-prop hits (both allow).
-bool xrr_mirror_cushion_suppress(u16 damager_id, u16 our_id, u16 our_bone_id);
-
-// Install a contact filter that rejects ALL collisions between this
-// character and any physics prop while in an xrr session.  Called from
-// both CActor::reinit (local player) and CProxyStalker::net_Spawn (host's
-// proxy of peer) so character↔prop momentum transfer is removed on every
-// side — only debounced kicks from detect_contact_push move physics
-// props.  Outside an xrr session the callback is inert.
-void xrr_install_actor_prop_filter(CPHMovementControl* mc);
-
-// Apply effectively-infinite mass to a proxy stalker's character body.
-// Replaces the do_colide=false filter — the proxy now collides physically
-// (so barrels can't roll through where peer's avatar stands) but is
-// immovable from any impulse (so barrel collisions don't push the proxy
-// and barrel motion stays driven by replicated kicks).  Goes through
-// CPHCharacter::SetMas which calls dBodySetMass internally — no engine
-// modification needed for this path (unlike CPHElement::setMass which we
-// also fix for prop-side use).
-void xrr_make_proxy_heavy(CPHMovementControl* mc);
 
 // ── Join-time bulk ─────────────────────────────────────────────────────────
 

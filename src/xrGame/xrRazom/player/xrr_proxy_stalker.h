@@ -59,12 +59,4 @@ private:
 
     Fvector m_remote_velocity { 0, 0, 0 };
     u32     m_remote_velocity_ts { 0 };
-    // "Active" remote velocity — last received with magnitude > 0.5 m/s.
-    // Held across the noise frames where peer's intent override fails to
-    // fire (peer's actor blocked by kinematic box → actual vel ≈ 0.04 → no
-    // override → sent_vel ≈ 0.04).  Using the held vector feeds the proxy's
-    // character body a stable walk velocity, so contact with host's box
-    // produces smooth ODE momentum transfer instead of yo-yo behavior.
-    Fvector m_remote_velocity_active { 0, 0, 0 };
-    u32     m_remote_velocity_active_ts { 0 };
 };

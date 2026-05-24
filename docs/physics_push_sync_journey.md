@@ -992,3 +992,490 @@ Decision pending: Path A (active force in cushion) or Path B (tight
 leash + restored body velocity).  Either reverts the SetMaxVel=0 /
 SetAccel=0 change; they differ in whether the push force comes from
 explicit application (A) or restored body velocity (B).
+
+---
+
+## Phase 4: Strip + Path C (vanilla-MP-inspired accel transmission) (2026-05-24)
+
+### Branch topology
+
+After Phase 3 settled into a dead-end (tight leash kills push, slack
+leash allows corner-destruction, cushion-as-driver gets mirrors stuck),
+the work was branched off `develop` for two parallel baselines:
+
+- `physics-pivot` (commit `d565bd53`): Phase 2 pivot + Phase 3 cushion
+  improvements working layer.  Body velocity drive, leash, depth-bounded
+  ERP, velocity-gated CFM, mirror cushion suppress, walking-intent
+  override, m_remote_velocity_active hold all in place.
+- `physics-pivot-cushion` (commit `9a115ab1`): same plus the
+  cushion-as-driver regression (`SetMaximumVelocity(0)` +
+  `SetAcceleration(0)` on player-dummy).  Known-broken; kept as the
+  baseline for any future Path A (active-force-in-cushion) exploration.
+- `physics-pivot-momentum` (this chapter): a third branch off
+  `physics-pivot`, where everything Phase 3 added that doesn't address
+  root cause was stripped, and the vanilla-MP remote-actor drive
+  primitives were applied.
+
+### Architecture clarification — host-authoritative world, peer-local own-actor
+
+Re-read of vanilla MP code (`Actor_Network.cpp` net_Export / net_Import)
+clarified our model vs vanilla.  Vanilla is **state-authoritative on
+the server** (server has the canonical history, can correct/reconcile)
+but **simulation-authoritative on the client** — peer simulates their
+own actor locally, sends position + accel + velocity + full physics
+state to the server, server distributes.
+
+Our xrRazom is the same shape for **peer's own actor** (peer-local,
+P2P-style) and host-authoritative for **props / NPCs / world**.
+Peer's actor on host is a CProxyStalker mirror — reflector, not a
+simulation.
+
+This is the asymmetry that makes "fix the push" complicated: in
+vanilla MP, peer's actor isn't blocked locally by anything special
+when pushing a prop; it just walks freely.  In our model, peer's
+actor is locally pinned against the kinematic-mirror crate copy
+(heavy mass, body disabled, geom enabled blocks peer motion), so
+peer's reported velocity collapses to ~0.04 m/s during attempted
+push.  Any sync mechanism that derives mirror body velocity from
+peer's reported velocity loses push strength.  Vanilla MP didn't
+have this problem because vanilla didn't have host-authoritative
+kinematic crates.
+
+### Strip (≈ 715 lines deleted across 10 files)
+
+Removed from `physics-pivot-momentum`:
+
+- Leash (intent-accel clamp in `ai_stalker.cpp`)
+- Soft contact tuning (depth-bounded ERP, alignment-gated CFM,
+  velocity-gated CFM, soft contact assignment) in
+  `proxy_contact_log_cb`
+- Mirror cushion suppress (`xrr_mirror_cushion_suppress`) — impl,
+  decl, and CollisionHit call site
+- Walking-intent override (peer-side velocity replacement in
+  `xrr_player_sync.cpp`)
+- `m_remote_velocity_active` 200 ms hold (peer-velocity latching
+  in `xrr_proxy_stalker.cpp/.h`)
+- `xrr_proxy_ms_since_prop_contact` instrumentation + its
+  `g_proxy_last_prop_contact_ts` map + bridge declaration
+- Dead Phase 1 code: `xrr_make_proxy_heavy`,
+  `xrr_install_proxy_prop_filter`, `xrr_install_actor_prop_filter`,
+  `actor_phys_prop_filter_cb`, `proxy_prop_contact_cb`,
+  `xrr_phys_post_step` (incl. its PHWorld.cpp call site),
+  `g_saved_actor_masses`
+- `g_proxy_intent_vel` + `xrr_set_proxy_intent_velocity` + the
+  `ProxyIntent` struct (intent-velocity tracking table — only
+  consumer was the now-deleted cushion / kick code)
+
+Kept (Phase 2 structural):
+
+- `push_kinematic_snapshot` / `apply_kinematic_interp` (peer-side
+  kinematic playback)
+- `xrr_is_peer_kinematic_prop` + its damage-receiver early-return
+- Body-wake logic in `proxy_contact_log_cb` (dBodyEnable,
+  shell->Enable, autodisable=0, dBodySetForce 0)
+- PROXY-CONTACT + ACTOR-CONTACT diagnostic logs
+
+### Path C as actually wired
+
+Three changes on top of the strip:
+
+**(1) Transmit acceleration, not velocity** — `xrr_player_sync.cpp`
+PLAYER_VEL writer now sends `actor->GetMovementSpeed()` (returns
+NET_SavedAccel, peer's commanded world-space accel from
+`g_cl_CheckControls`).  Wire field name "vel" kept for legacy
+compatibility; semantic content is accel.  The walking-intent override
+hack becomes redundant because NET_SavedAccel is intent-based by
+construction (not collapsed by local blocks).
+
+**(2) Drive mirror via `Calculate(accel, camDir, …)`** —
+`ai_stalker.cpp` player-dummy block now calls
+`mc->Calculate(received_accel, camDir, 0.f, 0.f, Device.fTimeDelta,
+false)` instead of the direct `SetMaximumVelocity + SetAcceleration`.
+Same entry point CActor::g_Physics uses locally; internally sets
+SetCamDir + MaxVel(|accel|/10) + Acceleration + Jump on the character.
+`camDir` derived from `NET_Last.o_torso.yaw/pitch` via `Fvector::setHP`.
+
+**(3) Replace `TryPosition` with `SetPosition`** for player-dummy
+mirrors.  TryPosition's `DoCollideObj()` guard
+(`PHAICharacter.cpp:36`) refuses to advance the body while any
+dynamic contact exists — the stuck-mirror bug.  SetPosition has no
+such guard; the body teleports to `NET_Last.p_pos` each frame.  Body
+velocity is *not* touched by SetPosition, so accel-driven velocity
+from Calculate accumulates across frames toward MaxVel.
+
+### Initial test result and the SetVelocity addition
+
+After Path C as above:
+
+- Push: weak but possible (only when sprint pre-contact built up
+  enough body velocity).  Sustained walking push: crate barely moves.
+- Jumping onto a crate: still broke the crate.
+
+The jumping destruction analysis (colleague-provided + log
+confirmation): mirror body Y velocity drifts under gravity each
+ODE step, uncorrelated with peer's real trajectory.  SetPosition
+lands the body on the crate top while body has e.g. -5 m/s Y from
+accumulated gravity; E_NL in DamageReceiverCollisionCallback reads
+the synthetic velocity and produces fracture-grade damage.  Vanilla
+make_Interpolation's pairing of `SetPosition(ResPosition)` +
+`SetVelocity(SpeedVector)` (Actor_Network.cpp:1324-25) is what
+keeps body velocity *honest* — matches peer's real displacement
+rate, so E_NL sees authentic motion.
+
+Added per-frame `SetVelocity(SpeedVector)` from snapshot delta
+(linear, two most recent NET samples).  Result:
+
+- Jumping onto crate **fixed** — body Y matches peer's real
+  trajectory, E_NL no longer reads synthetic damage value.
+- Push **regressed further** — proxy_v dropped from 1.5 m/s
+  (Calculate-driven) to 0.46-0.93 m/s during sustained walking.
+  Full 3D SetVelocity from snapshot clamps body X/Z velocity to
+  peer's locally-pinned ~0.5 m/s value each frame, fighting
+  Calculate's control_force accumulation.
+
+### Y-only SetVelocity hybrid
+
+Targeted compromise: split the velocity write component-wise.
+
+```cpp
+const dReal* cur_vel = dBodyGetLinearVel(body);
+const float speed_y = (b.p_pos.y - a.p_pos.y) * 1000.f / float(dt_ms);
+dBodySetLinearVel(body, cur_vel[0], speed_y, cur_vel[2]);
+```
+
+- Y from snapshot tangent → jump-onto-crate fix preserved.
+- X/Z left untouched → Calculate's control_force accumulation
+  preserved → push strength returns to Calculate-driven walking
+  speed.
+
+### Diagnostic instrumentation (this phase)
+
+Added for side-by-side comparison of peer-push vs host-push on the
+same crate:
+
+- `PROXY-VEL` (mirror side, host log) — `id`, accel vector, mag,
+  `src=PLAYER_VEL|NET-delta`.  Throttled ~1 Hz when moving.
+- `PROXY-CONTACT` (mirror side) — prop_id, depth, normal, proxy_v
+  (body XZ speed), box_v_mag, box_p, box_v, en/has_obj/obj_act/
+  isl_act flags.  Throttled ~2 Hz per prop.
+- `ACTOR-VEL` (host's local actor) — same shape as PROXY-VEL but
+  for host's NET_SavedAccel + GetCharacterVelocity.  Throttled
+  ~1 Hz when moving.
+- `ACTOR-CONTACT` (host's local actor) — same shape as
+  PROXY-CONTACT.
+- `PROXY-MASS` + `ACTOR-MASS` — one-shot per prop ID, dumps
+  `dBodyGetMass` on both sides of the contact pair, plus body
+  pointers.
+
+### Test session findings (2026-05-24, post Y-only hybrid)
+
+Same crate (13675), peer push vs host push:
+
+| Source | accel mag | body velocity | crate velocity | crate displacement |
+| --- | --- | --- | --- | --- |
+| ACTOR-VEL + ACTOR-CONTACT (host) | 27.71 | 2.77-2.10 | 2.35-1.92 | ~5 m in seconds |
+| PROXY-VEL + PROXY-CONTACT (peer mirror) | 27.7 (same) | 1.59-5.76 (sprint) | **0.00** | ~0.4 m creep |
+
+Confirmed:
+
+1. Accel transmission honest (27.7 ≈ 27.7).
+2. Body velocity now reaches expected magnitudes
+   (proxy_v ≈ |accel|/10).
+3. Crate response still anemic — only J_pen creep, no J_vel
+   transfer.
+
+So the SetVelocity-vs-Calculate gap was closed by the Y-only hybrid,
+but a deeper asymmetry remains: same body velocity, same contact
+geometry, host's actor moves the crate at 2+ m/s while peer's
+mirror moves it 100x slower.
+
+### Open investigation: J_vel collapse on mirror side
+
+Hypothesis space:
+
+- Mirror body mass differs from host actor mass in a way that
+  collapses `m_eff = m1*m2/(m1+m2)` (e.g., m_mirror tiny).
+  Investigation: `PROXY-MASS` and `ACTOR-MASS` one-shot diagnostics
+  added.  Test session pending.
+- Character class behavior differs (PHAICharacter vs
+  PHActorCharacter) in contact constraint participation.
+- ODE island wake / scheduling differs for proxy contacts.
+- Residual side effect from one of the stripped pieces (unlikely
+  given the strip was thorough; verify if mass diag is normal).
+
+### Intermittent `src=NET-delta` PROXY-VEL lines
+
+Observed in test session: when peer's PLAYER_VEL stream gaps
+briefly (>100 ms staleness window), get_remote_velocity() falls
+back to NET-snapshot-delta which yields a *velocity* (not accel),
+typically 0.22-0.55 m/s.  Calculate then interprets that as accel
+→ MaxVel ≈ 0.05 m/s → body decelerates → momentary push drag.
+Low frequency (<10% of stream) but real.  Deferred fix: either
+widen the staleness window or change NET-delta to skip the
+Calculate call entirely.
+
+### Phase 4 checkpoint state
+
+In tree on `physics-pivot-momentum` (uncommitted at the time of
+writing):
+
+- Path C drive: NET_SavedAccel transmitted via PLAYER_VEL,
+  Calculate-driven body, SetPosition-tracked location.
+- Y-only SetVelocity hybrid (Y from spline, X/Z from Calculate).
+- ACTOR-VEL / ACTOR-MASS / PROXY-MASS diagnostic logs.
+- Jumping-on-crate destruction: fixed.
+- Walking-into-crate push: body velocity correct, crate response
+  still 100x weaker than host's actor; mass diagnostic pending.
+
+Decision pending: interpret PROXY-MASS / ACTOR-MASS log values.
+If mirror mass is degenerate, restore something like the old
+`xrr_make_proxy_heavy` (heavy character mass on the proxy so
+m_eff ≈ m_crate during contact).  If masses are equal, the
+investigation moves to character-class contact handling.
+
+## Phase 5: Mirror push assist (force, velocity, force again), and what the diagnostics finally proved
+
+### Mass diagnostic result
+
+PROXY-MASS line on `physics-pivot-momentum`:
+
+```text
+PROXY-MASS mirror_mass=94.0000 prop=13675 prop_mass=100.0000
+```
+
+Proxy character mass ≈ host actor mass ≈ 94 kg. Crate mass 100 kg.
+`m_eff` between proxy/crate is essentially identical to actor/crate.
+The "100× weaker push" asymmetry is **not** a mass problem. The
+deferred `xrr_make_proxy_heavy` restoration is unnecessary;
+investigation moves to character-class contact handling and the
+constraint-solver coupling.
+
+### Attempt A — Direct force-add on the crate from `proxy_contact_log_cb`
+
+New mechanism in `proxy_contact_log_cb` (`xrr_physics_sync.cpp`),
+running on host whenever peer's mirror touches a prop:
+
+- Per-frame dedup keyed by `(Device.dwFrame, other_body)` so multiple
+  contact points per pair don't compound.
+- Compute push direction = contact normal projected to XZ, flipped
+  by `bo1` (vanilla `dContact` normal points INTO body 1).
+- `rel_proj = (mirror_vel - crate_vel) · push_dir`; gated by
+  `PUSH_MIN_REL = 0.5 m/s` so glancing contacts don't fire.
+- Apply via `dBodyAddForce(crate_body, mass × rel_proj × scale / fixed_step)`.
+
+In-game result: crate moved but only weakly. User reported "Force is
+accumulated even with high value, but not dispatched, crate remained
+mostly idle." This led to Attempt B.
+
+### Attempt B — Direct velocity write (`dBodySetLinearVel`)
+
+Switched the push mechanism from `dBodyAddForce` to
+`dBodySetLinearVel(crate_body, target_cx, cur_cy, target_cz)`.
+Hypothesis: force was being integrated but consumed in the same step
+by something we didn't understand; writing velocity directly would
+bypass the integration step.
+
+PUSH-VEL diagnostic ran the readback right after the write:
+
+```text
+cvel_in=(-0.00, -0.00, 0.00) target=(1.38, -0.05) readback=(1.38, -0.00, -0.05)
+cvel_in=(-0.00, -0.00, 0.00) target=(1.38, -0.05) readback=(1.38, -0.00, -0.05)
+```
+
+Readback always matches the target → write succeeds. But `cvel_in`
+at the **next** callback firing is back to zero. Something between
+callback firings was resetting the crate's velocity to 0.
+
+### The velocity-zeroing hunt
+
+Eliminated, by source reading in `src/xrPhysics`:
+
+| Candidate                                     | Verdict                                          |
+| --------------------------------------------- | ------------------------------------------------ |
+| `apply_kinematic_interp` zero-write           | Runs on **peer**; callback fires on **host**     |
+| `PHIsland::Repair` → `dBodySetLinearVel(0)`   | Only on `!dV_valid` (NaN guard)                  |
+| `FixBody`                                     | Only at body activation                          |
+| `AnimToVel`                                   | Animated bones only                              |
+| `CutVelocity`                                 | Only when over `l_limit`                         |
+| `set_LinearVel` overrides                     | Only when explicitly called                      |
+
+None directly zero the crate per-frame on host.
+
+### Attempt C — Force again, with better diagnostics
+
+Reverted to `dBodyAddForce` (impulse → force conversion:
+`mass × Δv / fixed_step`), added richer logging:
+
+- `fprev` — force accumulator at callback entry.
+- `cvel_in` — body velocity at entry.
+- `fafter` — accumulator immediately after our `AddForce`.
+
+Test log lines (2026-05-24 session):
+
+```text
+PUSH-FORCE prop=13675 mass=100.0 rel_proj=2.77 push_dir=(1.00,-0.00)
+  cvel_in=(0.00,0.00,0.00) fprev=(13854.2,0.0,-46.7)
+  f_add=(13854.2,-46.7) fafter=(13854.2,0.0,-46.7)
+PROXY-CONTACT prop=13675 depth=0.012 ... box_v=(0.00,0.00,0.00) ...
+  isl_act=0 box_p=(-412.24,40.47,-349.50)
+```
+
+Position progression across logged lines (500 ms throttle):
+
+| Time (s) | `box_p.x` | Δ from prior | Inferred steady-state speed |
+| -------- | --------- | ------------ | --------------------------- |
+| 0.0      | -412.24   | —            | —                           |
+| 0.5      | -412.10   | +0.14        | 0.28 m/s                    |
+| 1.0      | -411.99   | +0.11        | 0.22 m/s                    |
+| 1.5      | -411.78   | +0.21        | 0.42 m/s                    |
+| 2.0      | -411.56   | +0.22        | 0.44 m/s                    |
+| 2.5      | -411.45   | +0.11        | 0.22 m/s                    |
+
+Steady-state **~0.3 m/s** despite a per-frame force of ~13854 N
+applied to a 100 kg crate. If only friction were opposing, expected
+acceleration would be `(13854 - μ·m·g)/m ≈ (13854 - 980)/100 ≈
+128 m/s²` — runaway. The observed steady-state-with-no-acceleration
+signature rules out friction as the dominant opponent.
+
+### Diagnostic bug discovered, then accepted
+
+`fprev == fafter` in every log line looked alarming. The cause was
+not in ODE: `dBodyGetForce()` returns a **live pointer** into
+`b->facc`, and both `fprev` and `fafter` were saved as pointers, not
+snapshots. They both reference the same memory at log-print time,
+so they read identically. Real ODE `dBodyAddForce` is the standard
+accumulator (`ode.cpp:447 → b->facc[i] += fi`). The mechanism is
+fine; the diagnostic was misleading on that axis.
+
+The position progression remains the definitive signal.
+
+### Root cause discovery — `PHAICharacter::InitContact`
+
+`src/xrPhysics/PHAICharacter.cpp:190-191`:
+
+```cpp
+if (is_control || b_lose_control || b_jumping)
+    c->surface.mu = 0.00f;
+```
+
+The proxy character zeroes friction on **every one of its contacts**
+when controlled, including proxy↔crate. So friction suppression on
+crate↔ground (a Step 2 we'd been planning) is unnecessary —
+friction is already off on the proxy side.
+
+The wedge is the **normal contact constraint itself**. With μ=0:
+
+- No tangent friction; the only constraint is "don't interpenetrate."
+- Normal constraint enforces "crate.vel along normal ≥ proxy.vel
+  along normal" — but if proxy.vel along normal is near zero, the
+  constraint actively **clamps** any positive crate velocity back to
+  ~proxy.vel each step.
+- The only motion left is ERP penetration correction:
+  `Δx ≈ ERP × depth ≈ 0.2 × small_depth` each step.
+
+`PROXY-CONTACT` shows `depth=0.001–0.012 m` per frame. At 100 Hz
+and ERP ≈ 0.2, that's 0.02–0.24 m/s — matching the observed
+0.3 m/s steady-state. The math fits ERP-only motion exactly.
+
+### Why host's own actor push works on the same crate
+
+Host actor sets μ=0 too (same `is_control` gate via
+PHActorCharacter). The difference is positional handling:
+
+- **Host actor** (Actor.cpp:1049,1059): `Calculate(accel, ..., dt,
+  false)` then **`GetPosition(Position())`** — *reads* position back.
+  Body advances naturally via ODE integration; continuous body
+  velocity → constraint solver propagates push to crate every
+  iteration.
+- **Proxy** (ai_stalker.cpp player_dummy): `Calculate(...)` then
+  **`SetPosition(NET_Last.p_pos)`** — *teleports* body to peer's
+  reported position each frame. Penetration depth caps at peer's
+  per-packet displacement (~1.5 m/s × 30 ms ≈ 4 cm max), so ERP
+  impulses stay tiny. The constraint solver, seeing proxy's body
+  velocity at the contact ≈ 0 (after constraint clamping by the
+  previous step), produces no propagation impulse.
+
+### Vanilla MP `make_Interpolation` — what we adopted, what we missed
+
+`CActor::make_Interpolation` (Actor_Network.cpp:1247-1325) is the
+vanilla remote-actor smoothing routine. It does:
+
+- Interpolate position between `IStart` and `IEnd` snapshots over
+  the broadcast window using one of three curve types (linear /
+  spline / hermite, picked by `g_cl_InterpolationType`).
+- Each frame compute both `ResPosition` (interpolated position) AND
+  `SpeedVector` (curve tangent — true velocity along the curve).
+- Apply both: `SetPosition(ResPosition)` + `SetVelocity(SpeedVector)`.
+
+What we adopted in `ai_stalker.cpp` player_dummy block:
+
+- `SetPosition(NET_Last.p_pos)` — but to the **latest** snapshot,
+  not interpolated. No IStart/IEnd lerp.
+- `SetVelocity` is **Y-only** — X/Z left to `Calculate()`'s accel
+  integration. (Phase 4 rationale: full 3D collapses peer-locally-
+  pinned X/Z to ~0.5 m/s.)
+
+The Y-only choice's justification was a **peer-local** problem
+(peer pinned against own kinematic crate copy). On **host**, the
+proxy contacts the real, fully-simulated crate; the snapshot tangent
+would be honest there IF peer were moving freely. So:
+
+- The full 3D SetVelocity that vanilla uses is exactly what host-side
+  push needs: the proxy's body velocity becomes peer's real
+  displacement rate every frame, and ODE's contact constraint
+  propagates that to the crate as natural push.
+- But the snapshot tangent is only honest if **peer's own actor isn't
+  blocked locally by peer's kinematic-disabled crate**. If peer is
+  pinned, the position-rate collapses to ~0.5 m/s on peer, the
+  snapshot tangent collapses with it, and full 3D SetVelocity on
+  host can't recover.
+
+### The architectural root cause
+
+The chain that produces "weak push from peer, strong push from host"
+is now traceable end-to-end:
+
+1. Peer's actor walks into peer's local kinematic-disabled crate
+   copy (the one `push_kinematic_snapshot` Disable()d).
+2. Peer's actor is blocked locally by that crate (the crate body is
+   disabled but the geom is still active for character collision).
+3. Peer's reported position-rate collapses to whatever the local
+   block allows (~0.5 m/s with marginal slipping).
+4. PLAYER_VEL / position snapshots transmitted to host carry this
+   collapsed rate.
+5. On host, `ai_stalker.cpp` builds the proxy body via Calculate
+   (uses transmitted accel, which is honest) but X/Z body velocity
+   tracks the collapsed rate after contact clamping.
+6. Proxy contacts the **real** crate on host; ODE constraint solver
+   sees proxy.vel along normal ≈ collapsed value; crate gets only
+   ERP-strength push (≈0.3 m/s).
+
+The chain breaks at step 2 if peer's actor can walk past the local
+kinematic crate without being blocked. Once peer's reported rate is
+honest, full 3D SetVelocity on host produces honest proxy body
+velocity, and ODE's constraint propagates natural push to the real
+crate without any force-add hack on host.
+
+### Phase 5 checkpoint state
+
+In tree (uncommitted at the time of writing):
+
+- `proxy_contact_log_cb` push assist switched velocity → force →
+  velocity → force across A/B/C attempts. Current state: force-add
+  with PUSH-FORCE diagnostic in place.
+- Diagnostic pointer-aliasing bug in `fprev`/`fafter` documented,
+  not fixed (position-progression signal is sufficient).
+- `PHAICharacter::InitContact` μ=0 gate identified as already
+  satisfying "no tangent friction on the proxy side."
+- Mass diagnostic completed: proxy 94 kg, crate 100 kg → no
+  asymmetry.
+- ODE constraint solver clamping identified as the real wedge.
+- Architectural root cause traced to peer-side actor-vs-kinematic-
+  crate blocking; vanilla MP `make_Interpolation` pattern only
+  partially adopted (Y-only).
+
+Next decision pending: investigate peer-side mechanism that blocks
+peer's actor against the local kinematic-disabled crate. If we can
+make peer's geom non-blocking for the local actor (visual respect
+only, body passes through), the chain breaks at its source and full
+3D SetVelocity on host becomes safe to adopt.
