@@ -32,6 +32,11 @@ using namespace MonsterSpace;
 
 // ── Lifecycle overrides ──────────────────────────────────────────────────────
 
+CProxyStalker::CProxyStalker()
+    : m_phys_sync(this)
+{
+}
+
 BOOL CProxyStalker::net_Spawn(CSE_Abstract* DC)
 {
     if (!inherited::net_Spawn(DC))
@@ -80,6 +85,18 @@ void CProxyStalker::Hit(SHit* pHDS)
     xrr_relay_npc_hit_to_peer(ID(), *pHDS);
     xrr_send_peer_actor_hit(ID(), *pHDS);
     inherited::Hit(pHDS);
+}
+
+void CProxyStalker::UpdateCL()
+{
+    // CAI_Stalker handles animation / sight / look; the predicted-state
+    // pipeline owns physics drive entirely via PH_B/I/A_CrPr + make_interpolation.
+    // (Pre-fix this override did not exist and the per-frame drive lived in
+    // CAI_Stalker::UpdateCL's xrr_is_player_dummy gate.  See plan
+    // implement-this-approach-compressed-sparrow.md.)
+    inherited::UpdateCL();
+    if (m_phys_sync.active())
+        m_phys_sync.make_interpolation();
 }
 
 void CProxyStalker::shedule_Update(u32 DT)

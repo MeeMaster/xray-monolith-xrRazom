@@ -6,6 +6,7 @@
 #include "../mirror/xrr_mirror_helpers.h"
 #include "../mirror/xrr_mirror_registry.h"
 #include "../player/xrr_proxy_stalker.h"
+#include "../physics/xrr_remote_phys_sync.h"
 #include "../player/xrr_player_sync.h"  // xrr_player_sync_send_full, xrr_player_inventory_send_now
 #include "../core/xrr_lua_call.h"
 #include "../player/xrr_player_lean.h"  // xrr_install_player_lean
@@ -94,6 +95,12 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     u8 flags = 0, slot = 0, vtier = 0, shot_delta = 0;
     bool have_vel = false;
 
+    // PLAYER_PHYS slice (consumed by CRemotePhysSync).
+    Fvector     phys_prev_pos{ 0, 0, 0 };
+    Fvector     phys_lin_vel { 0, 0, 0 };
+    Fquaternion phys_quat;   phys_quat.x = phys_quat.y = phys_quat.z = 0.f; phys_quat.w = 1.f;
+    bool        have_phys = false;
+
     if (mask & AI_POS)
     {
         pos.x = rd.r_f32();
@@ -128,6 +135,14 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
         vel.z = rd.r_f32();
         have_vel = true;
     }
+    if (mask & PLAYER_PHYS)
+    {
+        phys_prev_pos.x = rd.r_f32(); phys_prev_pos.y = rd.r_f32(); phys_prev_pos.z = rd.r_f32();
+        phys_lin_vel.x  = rd.r_f32(); phys_lin_vel.y  = rd.r_f32(); phys_lin_vel.z  = rd.r_f32();
+        phys_quat.x     = rd.r_f32(); phys_quat.y     = rd.r_f32();
+        phys_quat.z     = rd.r_f32(); phys_quat.w     = rd.r_f32();
+        have_phys = true;
+    }
     (void)radiation;  // not yet applied to proxy — sync wire-format only
 
     auto* mgr = XrrNetManager::get();
@@ -147,6 +162,28 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
 
     if (have_vel)
         proxy->apply_remote_velocity(vel);
+
+    // PLAYER_PHYS → feed the predicted-state pipeline.  AI_POS provides the
+    // authoritative current position; PLAYER_PHYS adds the rest of the
+    // SPHNetState slice needed by CRemotePhysSync.
+    if (have_phys && (mask & AI_POS))
+    {
+        SPHNetState state{};
+        state.position           = pos;
+        state.previous_position  = phys_prev_pos;
+        state.linear_vel         = phys_lin_vel;
+        state.quaternion         = phys_quat;
+        state.previous_quaternion= phys_quat;
+        state.enabled            = true;
+
+        // camDir from peer's torso yaw/pitch — vanilla CActor uses
+        // cameras[cam_active]->vDirection; we mirror what the previous
+        // per-frame proxy drive did (ai_stalker.cpp:1206-1208).
+        Fvector cam_dir;
+        cam_dir.setHP(torso_yaw, -torso_pitch);
+
+        proxy->remote_phys_sync().on_net_physic(state, /*p_accel*/vel, cam_dir, local_ts);
+    }
 
     xrr_install_player_lean(proxy);
 

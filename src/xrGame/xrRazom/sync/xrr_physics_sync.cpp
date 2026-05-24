@@ -362,50 +362,30 @@ void XrrPhysBroadcast::push_kinematic_snapshot(u16 id, const Fvector& pos,
     if (!s.has_prev && s.prev_ms != 0)
         s.has_prev = true;
 
-    // One-shot Disable so local ODE doesn't drive this prop.  Geom stays
-    // active; the per-frame interp loop stomps body+geom transform anyway.
+    // Track which props are host-mirror-driven (so xrr_is_peer_kinematic_prop
+    // can still gate damage decisions), but stop overriding the body's mass
+    // and gravity.  The previous mass=1e6 + gravity-off "immovable bandaid"
+    // gave peer's actor an artificial full-stop on contact (m_eff ≈ m_actor),
+    // which collapsed peer.actor.linear_vel to ~0 on every push.  Peer then
+    // shipped ~0 vel to host → host's predicted-state body started at 0 and
+    // ramped up under control_force to MaxVelocity unobstructed → high
+    // contact velocity vs host prop → fracture-grade E_NL on the prop's
+    // collision_damage receiver bones.
     //
-    // NOTE: shell->Disable is essentially a no-op in xRay's bundled ODE —
-    // dxProcessIslands clears every body's dxBodyDisabled flag at every
-    // step (util.cpp:314-319).  Two compensating measures:
+    // With natural masses, peer's actor↔prop contact constraint clamps
+    // peer.actor.linear_vel to the realistic walking-against-a-real-prop
+    // value.  Peer ships that clamped vel.  Host's body inherits it via
+    // set_State in PH_B_CrPr → contact velocity stays low → no destruction.
+    // This matches vanilla MP's "peer ships already-constraint-clamped
+    // velocity" model.
     //
-    //   1. Heavy mass on each element.  Peer's actor contacts the mirror
-    //      box → contact constraint: m_eff = m_actor × m_box / (m_actor +
-    //      m_box).  With m_box = 1e6 kg, m_eff ≈ m_actor (100 kg).  Actor
-    //      gets full stop impulse (actor blocked, no walk-through), box
-    //      gets impulse ≈ J/1e6 ≈ 0 → no local push, no visual jitter from
-    //      apply_kinematic_interp snapping the box back each tick.
-    //
-    //   2. Local collision damage suppression in
-    //      CPHCollisionDamageReceiver::CollisionHit, which checks
-    //      xrr_is_peer_kinematic_prop and returns early.  This prevents
-    //      the GE_HIT path from accumulating fracture damage on peer's
-    //      mirror — host is authoritative for destruction.
-    //
-    // Result: peer's actor is solidly blocked at the box (correct visual),
-    // box stays at host's reported position (no local jitter), box never
-    // breaks locally (no desync from peer destroying a box host has not).
+    // apply_kinematic_interp continues to hard-set body position each tick,
+    // so peer's local prop motion (briefly between sets, under ODE) is still
+    // suppressed visually.  shell->Disable is kept as-is (no-op in xRay's
+    // ODE per util.cpp:314-319, but signals intent).
     if (shell && m_body_disabled.insert(id).second)
     {
         shell->Disable();
-        // Set each element's mass to effectively infinite for peer-side
-        // contact resolution.  Host never calls push_kinematic_snapshot —
-        // only peer receives PHYS_STATE_BULK / join_phys_objects — so
-        // host's real prop masses are unaffected.
-        //
-        // Also disable gravity: with a 1e6 kg body, gravity force is 9.8e6 N
-        // which adds ~10 cm/s of fall velocity per ODE step.  Without gravity
-        // off, the body would drift downward between apply_kinematic_interp
-        // resets, producing visible Y-jitter as the interp snaps it back.
-        const u16 ne = shell->get_ElementsNumber();
-        for (u16 e = 0; e < ne; ++e)
-        {
-            if (CPhysicsElement* elem = shell->get_ElementByStoreOrder(e))
-            {
-                elem->setMass(1.0e6f);
-                elem->set_ApplyByGravity(false);
-            }
-        }
     }
 }
 
@@ -470,12 +450,31 @@ void XrrPhysBroadcast::apply_kinematic_interp()
         // bone at base + visual extending up).  sync->set_State routes
         // through SetGlobalPositionDynamic which writes dBodySetPosition
         // directly with COM-space input — matches what we transmit.
+        // Derive linear velocity from the snapshot delta so peer's actor
+        // contact constraint sees the prop as *moving at its actual trajectory
+        // rate*, not stationary.  Setting linear_vel=0 every frame was a
+        // residual of the immovable-bandaid era — with normal prop mass it
+        // collapses peer.actor.linear_vel to ~0 along the contact normal
+        // (constraint clamps against a 0-velocity prop), which then ships to
+        // host as ~0, and host's PH_B_CrPr sets body to 0 → control_force
+        // ramps it to MaxVelocity unobstructed → fracture-grade E_NL on
+        // host prop contact.  Matching the interp's own derivative lets
+        // peer.actor.linear_vel constraint-clamp to a realistic value
+        // (≈ trajectory speed), shipped honestly to host.
+        Fvector lin_vel{ 0, 0, 0 };
+        if (s.curr_ms > s.prev_ms)
+        {
+            const float dt_s = float(s.curr_ms - s.prev_ms) / 1000.f;
+            lin_vel.sub(s.curr_pos, s.prev_pos);
+            lin_vel.div(dt_s);
+        }
+
         SPHNetState state;
         state.position           = pos;
         state.previous_position  = pos;
         state.quaternion         = quat;
         state.previous_quaternion= quat;
-        state.linear_vel .set(0, 0, 0);
+        state.linear_vel         = lin_vel;
         state.angular_vel.set(0, 0, 0);
         state.force      .set(0, 0, 0);
         state.torque     .set(0, 0, 0);
@@ -678,131 +677,15 @@ static void proxy_contact_log_cb(bool& /*do_colide*/, bool bo1, dContact& c,
     if (!dBodyIsEnabled(other_body))
         dBodyEnable(other_body);
 
-    // ── Mirror push assist ──────────────────────────────────────────────────
-    //
-    // Compensates for the asymmetry vs host's local actor:
-    //
-    //   • Host actor pushes a crate: body advances ~v×dt per frame under
-    //     natural ODE integration → penetration accumulates → sustained
-    //     contact constraint pressure → crate gets continuous impulse → moves.
-    //   • Mirror pushes a crate: SetPosition resets body to peer.pos each
-    //     frame → penetration depth is wiped → contact constraint sees fresh
-    //     contact every step instead of sustained pressure → crate barely
-    //     moves despite identical body velocity (verified 2026-05-24 logs:
-    //     proxy_v=5.76 sprint vs box_v_mag=0.00 throughout).
-    //
-    // Fix: apply explicit force on the CRATE body in the contact-normal
-    // direction (away from mirror), scaled by the relative velocity along
-    // that direction.  Per-frame dedup so multiple ODE contact points per
-    // pair don't compound.
-    //
-    // Self-limiting:
-    //   - rel_proj scales by mirror's velocity along push direction MINUS
-    //     crate's velocity along that direction.  Once crate matches mirror's
-    //     speed, rel_proj → 0, force → 0.  Steady state: crate moves at
-    //     mirror's intent speed.  No runaway acceleration.
-    //   - Glancing contacts (mirror sliding past crate's corner): rel_proj
-    //     is small → small force.  No spurious nudges.
-    //
-    // Safe vs the destruction-prone pre-strip version because Y-only
-    // SetVelocity in ai_stalker.cpp now makes the mirror body's velocity
-    // honest for E_NL (no synthetic gravity drift driving damage).
-    //
-    // dContact normal convention: points INTO body 1.  If bo1 (we are
-    // body 1), normal points crate→us, so push direction (mirror→crate)
-    // = -normal.  If !bo1, we are body 2, normal points us→crate, push
-    // direction = +normal.
-    //
-    // 2026-05-24 revert: dropped dBodySetLinearVel direct-write path
-    // (PUSH-VEL diagnostic showed cvel_in≈0 every callback — velocity
-    // arrested between writes, hypothesised to be ODE crate↔ground tangent
-    // friction clamping within the same dWorldStep cycle).  Back to
-    // dBodyAddForce so the per-frame impulse participates in every
-    // constraint-solver iteration within the step.  No explicit
-    // dBodySetForce(0) needed — ODE auto-clears force accumulators each
-    // step and the per-frame dedup prevents multi-contact-point compounding.
-    {
-        static u32 s_push_frame = 0;
-        static xr_set<dBodyID> s_pushed_this_frame;
-        if (Device.dwFrame != s_push_frame)
-        {
-            s_push_frame = Device.dwFrame;
-            s_pushed_this_frame.clear();
-        }
-        if (s_pushed_this_frame.insert(other_body).second)
-        {
-            const float push_x = bo1 ? -c.geom.normal[0] : c.geom.normal[0];
-            const float push_z = bo1 ? -c.geom.normal[2] : c.geom.normal[2];
-            const dReal* mvel    = dBodyGetLinearVel(our_body);
-            const dReal* cvel_in = dBodyGetLinearVel(other_body);
-            const dReal* fprev   = dBodyGetForce(other_body);     // accumulator state at entry
-            const float rel_x = float(mvel[0]) - float(cvel_in[0]);
-            const float rel_z = float(mvel[2]) - float(cvel_in[2]);
-            const float rel_proj = rel_x * push_x + rel_z * push_z;
-            constexpr float PUSH_MIN_REL   = 0.5f;  // m/s — below this, no push
-            constexpr float PUSH_VEL_SCALE = 0.5f;  // each frame target half the rel-vel gap
-
-            if (rel_proj > PUSH_MIN_REL)
-            {
-                // FORCE-ADD path (re-test of the earlier force experiment,
-                // now with proper diagnostics).
-                //
-                // Why we switched back from dBodySetLinearVel: under the
-                // velocity-write path, PUSH-VEL readback every callback
-                // showed cvel_in≈0 — meaning the velocity we wrote was
-                // arrested between callback firings.  Hypothesis: ODE's
-                // crate↔ground tangent friction constraint clamps our
-                // one-shot velocity write within the same dWorldStep cycle
-                // (the constraint solver iterates and zeroes tangential
-                // velocity against the ground each iteration; our write
-                // doesn't participate in those iterations).
-                //
-                // Force differs: dBodyAddForce stays in the accumulator
-                // for the duration of the next dWorldStep — every solver
-                // iteration sees it and adds its contribution to body
-                // velocity.  If friction is what arrested the velocity
-                // write, force should win against it (or at least produce
-                // a different signature in the diagnostic).
-                //
-                // impulse = mass × Δv   →   force = impulse / fixed_step
-                dMass m_crate;
-                dBodyGetMass(other_body, &m_crate);
-                const float dv   = rel_proj * PUSH_VEL_SCALE;
-                const float fmag = float(m_crate.mass) * dv / fixed_step;
-                const float fx   = push_x * fmag;
-                const float fz   = push_z * fmag;
-                dBodyAddForce(other_body, fx, 0.f, fz);
-
-                // PUSH-FORCE diagnostic.  Captures, per frame:
-                //   - fprev: force accumulator AT CALLBACK ENTRY.
-                //     0 = ODE consumed last frame's force normally;
-                //     non-zero = last frame's force was never dispatched
-                //     (would indicate a force-zero-mid-step bug, not friction).
-                //   - cvel_in: velocity at entry.  0 with previous force
-                //     ≈ 0 and our writes reaching ODE = friction is the
-                //     wedge (Step 2 justified).
-                //   - fafter: accumulator immediately after our AddForce.
-                //     Confirms our write reached ODE (sanity).
-                static xr_hash_map<u16, u32> s_push_log_ms;
-                const u32 now_log_ms = Device.dwTimeGlobal;
-                auto pit = s_push_log_ms.find(prop_id);
-                if (pit == s_push_log_ms.end() || now_log_ms - pit->second > 500)
-                {
-                    s_push_log_ms[prop_id] = now_log_ms;
-                    const dReal* fafter = dBodyGetForce(other_body);
-                    Msg("[xrRazom] PUSH-FORCE prop=%u mass=%.1f rel_proj=%.2f "
-                        "push_dir=(%.2f,%.2f) cvel_in=(%.2f,%.2f,%.2f) "
-                        "fprev=(%.1f,%.1f,%.1f) f_add=(%.1f,%.1f) "
-                        "fafter=(%.1f,%.1f,%.1f)",
-                        prop_id, float(m_crate.mass), rel_proj, push_x, push_z,
-                        float(cvel_in[0]), float(cvel_in[1]), float(cvel_in[2]),
-                        float(fprev[0]), float(fprev[1]), float(fprev[2]),
-                        fx, fz,
-                        float(fafter[0]), float(fafter[1]), float(fafter[2]));
-                }
-            }
-        }
-    }
+    // Mirror push-assist removed: predicted-state pipeline now gives the
+    // proxy body real control_force-driven velocity (CRemotePhysSync), so
+    // ODE's natural contact response transfers momentum to the prop on its
+    // own.  The pre-lift assist (dBodyAddForce on the prop) compensated for
+    // the old per-frame SetPosition resetting penetration, but layered on
+    // top of natural contact it double-counts — driving the prop into the
+    // ground hard enough for its collision_damage bones to register
+    // fracture-grade E_NL on the floor contact.  Adopt vanilla MP physics:
+    // momentum transfer is the contact solver's job, not ours.
 
     // Throttled diagnostic log — confirms ODE is actually integrating motion.
     static xr_hash_map<u16, u32> s_contact_log_ms;

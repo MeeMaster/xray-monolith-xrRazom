@@ -1,5 +1,6 @@
 #pragma once
 #include "ai/stalker/ai_stalker.h"
+#include "../physics/xrr_remote_phys_sync.h"
 
 struct SHit;
 class CInventoryItem;
@@ -13,13 +14,26 @@ class CProxyStalker : public CAI_Stalker
 {
     typedef CAI_Stalker inherited;
 public:
+    CProxyStalker();
+
     BOOL net_Spawn(CSE_Abstract* DC) override;
     void Hit(SHit* pHDS) override;
     bool is_proxy_player() const override { return true; }
 
     void shedule_Update(u32 DT) override;
+    void UpdateCL() override;
     void OnItemTake(CInventoryItem* item) override;
     void OnItemDrop(CInventoryItem* item, bool just_before_destroy) override;
+
+    // Predicted-state physics-sync hooks — engine pipeline in
+    // CLevel::make_NetCorrectionPrediction invokes these on registered
+    // CGameObjects.  We delegate to the helper.
+    void PH_B_CrPr() override { m_phys_sync.ph_b_crpr(); }
+    void PH_I_CrPr() override { m_phys_sync.ph_i_crpr(); }
+    void PH_A_CrPr() override { m_phys_sync.ph_a_crpr(); }
+
+    CRemotePhysSync&       remote_phys_sync()       { return m_phys_sync; }
+    const CRemotePhysSync& remote_phys_sync() const { return m_phys_sync; }
 
     // ── Player-proxy state application (called from RPC handlers) ────────────
     void apply_flags(u8 flags, u8 slot, u8 vtier, u8 shot_delta);
@@ -59,4 +73,6 @@ private:
 
     Fvector m_remote_velocity { 0, 0, 0 };
     u32     m_remote_velocity_ts { 0 };
+
+    CRemotePhysSync m_phys_sync;
 };

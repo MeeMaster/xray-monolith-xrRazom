@@ -1131,13 +1131,15 @@ void CAI_Stalker::UpdateCL()
 				if (!Device.Paused())
 					animation().update();
 
-				// (XFORM correction moved to AFTER TryPosition below — for
-				// player proxies we want XFORM to track the body's POST-
-				// TryPosition position, since the body may end up ahead of
-				// peer.pos when pushing a prop.  NPC mirrors still sync to
-				// peer.pos here before the velocity feed runs.)
-				if (!xrr_is_player_dummy(ID()))
-					XFORM().translate_over(NET_Last.p_pos);
+				// XFORM follow: CCustomMonster::UpdateCL line 558 does its own
+				// translate_over(NET_Last.p_pos) but skips when
+				// animation_movement_controlled() is true (walk/run cycles
+				// activate the animation movement controller).  Mirrors
+				// (both NPC and player-dummy) need the snap unconditionally
+				// otherwise XFORM stalls while body advances under ODE, and
+				// the rendered mesh + spatial::sphere lag behind the body's
+				// actual collision position.
+				XFORM().translate_over(NET_Last.p_pos);
 
 				if (character_physics_support() && character_physics_support()->movement()->CharacterExist())
 				{
@@ -1181,33 +1183,15 @@ void CAI_Stalker::UpdateCL()
 							have_xz = true;
 						}
 					}
-					if (have_xz)
+					// Player-dummy proxies: physics drive owned entirely by
+					// CRemotePhysSync via PH_B/I/A_CrPr + make_interpolation
+					// (see xrr_remote_phys_sync.{h,cpp}).  control_force is
+					// applied inside the predicted-state prediction loop, not
+					// per-render-frame here.  Only NPC mirrors run the
+					// SetMaximumVelocity + SetAcceleration drive below.
+					if (have_xz && !xrr_is_player_dummy(ID()))
 					{
-						// Path C drive for player-dummy mirrors: feed peer’s
-						// COMMANDED ACCELERATION (NET_SavedAccel, transmitted via
-						// PLAYER_VEL — wire field name preserved for legacy,
-						// semantic content is accel since Path C) into
-						// CPHMovementControl::Calculate, the same entry point
-						// CActor::g_Physics uses for the local actor.  Calculate
-						// internally sets camDir + MaxVelocity(|accel|/10) +
-						// Acceleration + Jump on the character; body advances
-						// via control_force through ODE.  Body has continuous
-						// velocity even when peer is locally blocked (peer keeps
-						// pressing W → NET_SavedAccel stays high → mirror body
-						// integrates accel into walking-speed velocity → contact
-						// with host prop transfers J_vel momentum naturally).
-						//
-						// NPC mirrors keep the v × 10 → Set{MaxVel,Acceleration}
-						// path: their v is NET-snapshot delta velocity, not
-						// commanded accel; the multiplier converts to engine
-						// convention.
-						if (xrr_is_player_dummy(ID()))
-						{
-							Fvector camDir;
-							camDir.setHP(NET_Last.o_torso.yaw, -NET_Last.o_torso.pitch);
-							mc->Calculate(v, camDir, 0.f, 0.f, Device.fTimeDelta, false);
-						}
-						else if (auto* ch = mc->PHCharacter())
+						if (auto* ch = mc->PHCharacter())
 						{
 							const float v_mag = std::sqrt(v.x*v.x + v.z*v.z);
 							ch->SetMaximumVelocity(v_mag);
@@ -1217,6 +1201,9 @@ void CAI_Stalker::UpdateCL()
 							accel.z = v.z * 10.f;
 							ch->SetAcceleration(accel);
 						}
+					}
+					if (have_xz)
+					{
 
 						// Diagnostic: throttle ~1 Hz per proxy.
 						static xr_hash_map<u16, u32> s_proxy_vel_log_ms;
@@ -1238,79 +1225,17 @@ void CAI_Stalker::UpdateCL()
 					// disable" state on a brief low-motion window.
 					mc->EnableCharacter();
 
-					// SetPosition (hard set) for both player-dummy and NPC mirrors.
-					// Vanilla-MP pattern: remote actor position is set directly each
-					// frame, not via TryPosition.  TryPosition's DoCollideObj guard
-					// (PHAICharacter.cpp:36) refuses to advance the body while any
-					// dynamic contact exists — which pins the mirror to any prop it
-					// touches.  SetPosition has no such guard; ODE then handles
-					// contact response normally during the next physics step.
+					// NPC mirrors: hard-set body position to NET_Last each frame.
+					// Vanilla-MP pattern (Actor_Network.cpp:1324): remote actor
+					// position is set directly per-frame rather than via
+					// TryPosition, whose DoCollideObj guard (PHAICharacter.cpp:36)
+					// refuses to advance the body while a dynamic contact exists.
 					//
-					// Body velocity for prop push comes from the SetMaximumVelocity +
-					// SetAcceleration calls above (intent-driven control_force).
-					// SetPosition resets the body to peer.pos each frame, so drift
-					// is zero by construction — body advances briefly during the ODE
-					// step under control_force (which is what transfers momentum to
-					// the prop via contact), then snaps back to peer.pos next frame.
-					if (xrr_is_player_dummy(ID()))
-					{
-						// Hybrid Y-only SetVelocity — adapts vanilla’s make_Interpolation
-						// pattern (Actor_Network.cpp:1324-25) to our peer-locally-blocked
-						// scenario:
-						//
-						// • Y component <- snapshot tangent (peer’s real displacement
-						//   rate).  This is the jump-onto-crate fix: when SetPosition
-						//   lands the body on a crate top, body.Y velocity matches peer’s
-						//   real trajectory derivative (≈ 0 once peer lands locally) so
-						//   E_NL in DamageReceiverCollisionCallback sees authentic motion
-						//   instead of the gravity-accumulated synthetic value that
-						//   would otherwise read fracture-grade.
-						//
-						// • X/Z components <- left untouched.  Calculate’s control_force
-						//   accumulates body X/Z velocity toward MaxVel = |accel|/10
-						//   across multiple frames.  Critical because peer’s reported
-						//   X/Z velocity collapses to ~0.5 m/s when peer’s actor is
-						//   locally pinned against the kinematic crate copy — a full
-						//   3D SetVelocity from snapshot would clamp the body to that
-						//   collapsed value each frame and the push collapses too.
-						//   X/Z from Calculate keeps push at full intent strength even
-						//   when peer is locally blocked, because it’s driven by peer’s
-						//   commanded accel (NET_SavedAccel), not by peer’s achieved
-						//   velocity.
-						//
-						// Verified jump fix in 2026-05-24 test session; verified push
-						// strength loss with full 3D SetVelocity (proxy_v=0.46-0.93
-						// during sustained push, well below walking 1.5 m/s) which
-						// motivated splitting the velocity write into Y-only.
-						if (NET.size() >= 2)
-						{
-							const auto& a = NET[NET.size() - 2];
-							const auto& b = NET.back();
-							const u32 dt_ms = (b.dwTimeStamp > a.dwTimeStamp)
-								? b.dwTimeStamp - a.dwTimeStamp : 0;
-							if (dt_ms > 0)
-							{
-								if (auto* ch = mc->PHCharacter())
-								{
-									if (auto* body = ch->get_body())
-									{
-										const dReal* cur_vel = dBodyGetLinearVel(body);
-										const float speed_y =
-											(b.p_pos.y - a.p_pos.y) * 1000.f / float(dt_ms);
-										dBodySetLinearVel(body,
-											cur_vel[0], speed_y, cur_vel[2]);
-									}
-								}
-							}
-						}
-						mc->SetPosition(NET_Last.p_pos);
-						// Anchor XFORM to body position so visual matches
-						// physics (handles animation root-bone drift).
-						Fvector body_pos;
-						mc->GetPosition(body_pos);
-						XFORM().translate_over(body_pos);
-					}
-					else
+					// Player-dummy proxies are NOT driven here — their body
+					// position is set by CRemotePhysSync::make_interpolation
+					// (curve-sampled SetPosition + 3D SetVelocity) from the
+					// CProxyStalker::UpdateCL override.
+					if (!xrr_is_player_dummy(ID()))
 						mc->SetPosition(NET_Last.p_pos);
 				}
 			}

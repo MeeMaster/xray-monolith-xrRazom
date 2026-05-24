@@ -232,7 +232,8 @@ static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heart
     float torso_roll, float health, float radiation, u8 flags, u8 slot, u8 vtier)
 {
     if (is_heartbeat || !st.baseline_valid)
-        return AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN | PLAYER_VEL;
+        return AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION
+             | PLAYER_LEAN | PLAYER_VEL | PLAYER_PHYS;
 
     u16 mask = 0;
 
@@ -273,6 +274,12 @@ static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heart
     Fvector dv; dv.sub(vel, st.vel);
     if (cur_sq > VEL_THRESH_SQ || base_sq > VEL_THRESH_SQ || dv.square_magnitude() > VEL_DELTA_SQ)
         mask |= PLAYER_VEL;
+
+    // PLAYER_PHYS (SPHNetState slice for predicted-state pipeline) is paired
+    // with AI_POS — host needs prev_pos + linear_vel + quaternion to build
+    // a coherent SPHNetState every time the proxy's position advances.
+    if (mask & AI_POS)
+        mask |= PLAYER_PHYS;
 
     return mask;
 }
@@ -554,6 +561,26 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
         w.w_f32(vel.y);
         w.w_f32(vel.z);
     }
+    // PLAYER_PHYS slice: previous position + body linear velocity + quaternion.
+    // Consumed by CRemotePhysSync::on_net_physic to build an SPHNetState that
+    // feeds the host's predicted-state pipeline.  Position field reuses AI_POS
+    // (we only ship prev_pos + lin_vel + quat here).
+    Fvector     phys_lin_vel{ 0, 0, 0 };
+    Fquaternion phys_quat;   phys_quat.x = phys_quat.y = phys_quat.z = 0.f; phys_quat.w = 1.f;
+    Fvector     phys_prev_pos = st.phys_baseline_valid ? st.prev_phys_pos : pos;
+    if (mask & PLAYER_PHYS)
+    {
+        if (CPHSynchronize* sync = actor->PHGetSyncItem(0))
+        {
+            SPHNetState s;
+            sync->get_State(s);
+            phys_lin_vel = s.linear_vel;
+            phys_quat    = s.quaternion;
+        }
+        w.w_f32(phys_prev_pos.x); w.w_f32(phys_prev_pos.y); w.w_f32(phys_prev_pos.z);
+        w.w_f32(phys_lin_vel.x);  w.w_f32(phys_lin_vel.y);  w.w_f32(phys_lin_vel.z);
+        w.w_f32(phys_quat.x);     w.w_f32(phys_quat.y);     w.w_f32(phys_quat.z);     w.w_f32(phys_quat.w);
+    }
 
     // Send
     if (mgr->is_host())
@@ -566,6 +593,8 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     }
 
     // Update baseline
+    st.prev_phys_pos = pos;
+    st.phys_baseline_valid = true;
     st.pos = pos;
     st.vel = vel;
     st.body_yaw = body_yaw;

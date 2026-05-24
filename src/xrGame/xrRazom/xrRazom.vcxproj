@@ -356,6 +356,9 @@
     <ClCompile Include="player\xrr_player_sync.cpp" />
     <ClInclude Include="player\xrr_player_lean.h" />
     <ClInclude Include="player\xrr_player_sync.h" />
+    <!-- physics/ -->
+    <ClCompile Include="physics\xrr_remote_phys_sync.cpp" />
+    <ClInclude Include="physics\xrr_remote_phys_sync.h" />
     <!-- sync/ -->
     <ClCompile Include="sync\xrr_alife_send.cpp" />
     <ClCompile Include="sync\xrr_grenade_send.cpp" />
