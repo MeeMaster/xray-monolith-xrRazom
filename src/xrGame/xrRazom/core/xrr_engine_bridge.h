@@ -36,10 +36,13 @@ bool xrr_friendly_fire();
 bool xrr_is_mirror_torch_item(u16 id);
 
 
-// Called from CMissile::activate_physic_shell when an NPC throws a grenade.
-// Reads throw_target() from the CAI_Stalker to send intended throw destination, not physics result.
+// Called from CMissile::Throw when an NPC's stalker throws a grenade.
+// thrower_id is the host stalker's id; grenade_id is the host's m_fake_missile
+// id (i.e. the actual flying CGrenade entity). Peers record host_grenade_id ↔
+// peer_local_grenade_id in xrr_mirror_map so host-authoritative messages about
+// the grenade (PHYS_STATE_BULK, TELE_GRAB) resolve correctly on peer.
 // No-op when there are no peers or when the thrower is a mirror NPC.
-void xrr_send_grenade_throw(u32 thrower_id, pcstr section);
+void xrr_send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section);
 
 struct SHit;
 // Called from CEntityAlive::Hit when the local actor damages a mirrored NPC on peer side.
@@ -63,11 +66,19 @@ void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit);
 void xrr_send_peer_actor_hit(u16 target_client_id, const SHit& hit);
 
 // Called from CMissile::Throw when the local actor (player) throws a grenade.
+// grenade_id is the local m_fake_missile id — peer→host uses peer-local id,
+// host→other-peers uses host's id (host rewrites the field before relay).
 // Receiver spawns a mirror grenade attached to the sender's player dummy.
 // No-op when no host session is active.
-void xrr_send_player_grenade_throw(pcstr section,
+void xrr_send_player_grenade_throw(pcstr section, u32 grenade_id,
                                    float ox, float oy, float oz,
                                    float vx, float vy, float vz);
+
+// Called from CMissile::net_Destroy when a flying missile (grenade) is
+// destroyed. Erases the host_id ↔ peer_local_id mapping so a future grenade
+// that happens to inherit the same local id isn't misrouted by a stale entry.
+// No-op outside an active session.
+void xrr_on_missile_destroy(u16 local_id);
 
 // Called from bloodsucker vampire execute when targeting a peer proxy.
 // Sends MONSTER_ABILITY_EFFECT ME_VAMPIRE_START/END to the peer.

@@ -209,12 +209,17 @@ public:
     // XrrItemSnapshot entries: w_u16(count) then count * snapshot blobs.
     void send_npc_inventory(u64 peer_netid, u32 host_id, u16 client_id,
                             const xr_vector<u8>& payload);
-    // Send grenade throw event to all peers (host → all peers)
-    // target_pos: the intended destination, not the physics result
-    void send_grenade_throw(u32 thrower_id, pcstr section, Fvector origin, Fvector vel);
+    // Send grenade throw event to all peers (host → all peers).
+    // grenade_id is the host-side flying CGrenade entity id so peers can
+    // record host_id ↔ peer_local_id in xrr_mirror_map after mirror spawn.
+    void send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section,
+                            Fvector origin, Fvector vel);
     // Send player grenade throw event. Sender is the local actor; receiver
     // resolves the player dummy via sender_netid (same scheme as PLAYER_STATE).
-    void send_player_grenade_throw(pcstr section, Fvector origin, Fvector vel);
+    // grenade_id is the local flying CGrenade id: peer→host carries peer-local,
+    // host→other-peers carries host's id (host rewrites before relay).
+    void send_player_grenade_throw(pcstr section, u32 grenade_id,
+                                   Fvector origin, Fvector vel);
 
     // Peer-side mirror registry. State, weapon/torch/detector helpers, and
     // per-tick drain queues live in sync/xrr_mirror_registry.h. Engine bridges

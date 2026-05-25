@@ -259,6 +259,17 @@ enum class XrrMsgType : u8
     //   • host id absent from peer's alife  → spawn mirror, record host_id → local_id
     // Chunking pattern mirrors JOIN_PHYS_OBJECTS.
     JOIN_OBJECTS_AUTH    = 0x74, // host → joining peer: full non-item world-object set
+
+    // --- Grenade-throw ID link (paired with PLAYER_GRENADE_THROW = 0x24) ---
+    // After the host spawns its own grenade in response to a peer-thrown
+    // PLAYER_GRENADE_THROW, the host echoes the host-assigned alife ID back
+    // to the originating peer so it can record host_id ↔ peer_local_id in
+    // xrr_mirror_map. Without this, host-authoritative messages about the
+    // grenade (PHYS_STATE_BULK, TELE_GRAB, ...) carry the host's id and fail
+    // to resolve on the originator. Other peers learn the host id from the
+    // relayed PLAYER_GRENADE_THROW directly (no LINK needed).
+    // Payload: u32 host_grenade_id, u32 peer_local_grenade_id.
+    PLAYER_GRENADE_LINK  = 0x75,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

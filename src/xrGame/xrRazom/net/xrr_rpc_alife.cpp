@@ -206,8 +206,9 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     }
     case XrrMsgType::GRENADE_THROW:
     {
-        u32        host_id = rd.r_u32();
-        XrrStrView section = rd.r_str();
+        u32        host_id         = rd.r_u32();
+        u32        host_grenade_id = rd.r_u32();
+        XrrStrView section         = rd.r_str();
         float ox = rd.r_f32(), oy = rd.r_f32(), oz = rd.r_f32();
         float vx = rd.r_f32(), vy = rd.r_f32(), vz = rd.r_f32();
 
@@ -236,14 +237,15 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
 
         // Use origin + velocity sent by host — no need to recompute on peer.
         PendingPeerGrenade e;
-        e.section      = sec_buf;
-        e.pos          = Fvector{ox, oy, oz};
-        e.vel          = Fvector{vx, vy, vz};
-        e.lvid         = st->ai_location().level_vertex_id();
-        e.gvid         = st->ai_location().game_vertex_id();
-        e.entity_id    = 0;
-        e.initiator_id = st->ID();   // mirror stalker — xrr_is_mirror_npc gate in CExplosive::Explode
-        e.deadline_ms  = 0;
+        e.section         = sec_buf;
+        e.pos             = Fvector{ox, oy, oz};
+        e.vel             = Fvector{vx, vy, vz};
+        e.lvid            = st->ai_location().level_vertex_id();
+        e.gvid            = st->ai_location().game_vertex_id();
+        e.entity_id       = 0;
+        e.initiator_id    = st->ID();   // mirror stalker — xrr_is_mirror_npc gate in CExplosive::Explode
+        e.host_grenade_id = host_grenade_id;
+        e.deadline_ms     = 0;
         mgr->mirrors().enqueue_grenade(std::move(e));
         return true;
     }

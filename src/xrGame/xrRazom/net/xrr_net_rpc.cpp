@@ -155,6 +155,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::WORLD_OBJECT_SPAWN:           return "W_OBJ_SPW";
     case XrrMsgType::WORLD_OBJECT_REMOVE:          return "W_OBJ_REM";
     case XrrMsgType::JOIN_OBJECTS_AUTH:            return "JOIN_W_OBJ";
+    case XrrMsgType::PLAYER_GRENADE_LINK:          return "PL_GR_LNK";
     default:                                       return "UNKNOWN";
     }
 }

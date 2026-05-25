@@ -120,6 +120,11 @@ BOOL CMissile::net_Spawn(CSE_Abstract* DC)
 
 void CMissile::net_Destroy()
 {
+	// xrRazom: scrub any mirror-map entry for this flying missile so a stale
+	// host_id → local_id mapping doesn't outlive the entity (a future grenade
+	// could inherit the same local id and get misrouted).
+	xrr_on_missile_destroy(ID());
+
 	inherited::net_Destroy();
 	m_fake_missile = 0;
 	m_dwStateTime = 0;
@@ -583,9 +588,11 @@ void CMissile::Throw()
 	// xrRazom: hook NPC grenade throws here — H_Parent() is the stalker at this point
 	// (after setup_throw_params so throw_target() and update_throw_params() are computed).
 	// Must NOT use activate_physic_shell(): by then H_Parent is null (GE_OWNERSHIP_REJECT).
+	// m_fake_missile->ID() is the flying CGrenade entity host's ODE will simulate —
+	// peers register it in xrr_mirror_map so PHYS_STATE_BULK / TELE_GRAB land correctly.
 	const bool parent_is_actor = smart_cast<CActor*>(H_Parent()) != nullptr;
-	if (!parent_is_actor)
-		xrr_send_grenade_throw(H_Parent()->ID(), cNameSect().c_str());
+	if (!parent_is_actor && m_fake_missile)
+		xrr_send_grenade_throw(H_Parent()->ID(), m_fake_missile->ID(), cNameSect().c_str());
 
 	CInventoryOwner* inventory_owner = smart_cast<CInventoryOwner*>(H_Parent());
 	VERIFY(inventory_owner);
@@ -613,7 +620,8 @@ void CMissile::Throw()
 			}
 		}
 		const Fvector& origin = m_throw_matrix.c;
-		xrr_send_player_grenade_throw(cNameSect().c_str(),
+		const u32 grenade_id = m_fake_missile ? u32(m_fake_missile->ID()) : 0;
+		xrr_send_player_grenade_throw(cNameSect().c_str(), grenade_id,
 			origin.x, origin.y, origin.z,
 			vel.x, vel.y, vel.z);
 	}

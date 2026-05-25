@@ -409,35 +409,46 @@ void CProxyStalker::apply_equipped(pcstr visual, pcstr weapon, u8 slot,
 
 // ── apply_grenade_throw ──────────────────────────────────────────────────────
 // Enqueue grenade spawn + drive proxy missile through throw animation.
+//
+// host_grenade_id is the host's canonical id for this grenade.  Passed via the
+// PendingPeerGrenade so drain_pending_grenades can register an xrr_mirror_map
+// entry once the local entity comes online — that mapping lets host-side
+// PHYS_STATE_BULK and TELE_GRAB messages resolve to this peer body.
+// host_grenade_id == 0 means the host applied its own throw (no mapping needed
+// because host_id IS the local id on host).
 
-void CProxyStalker::apply_grenade_throw(pcstr section, const Fvector& origin, const Fvector& velocity)
+void CProxyStalker::apply_grenade_throw(pcstr section, u32 host_grenade_id,
+                                        const Fvector& origin, const Fvector& velocity)
 {
     auto* mgr = XrrNetManager::get();
     if (!mgr) return;
 
     PendingPeerGrenade e;
-    e.section      = section;
-    e.pos          = origin;
-    e.vel          = velocity;
-    e.lvid         = ai_location().level_vertex_id();
-    e.gvid         = ai_location().game_vertex_id();
-    e.entity_id    = 0;
-    e.initiator_id = ID();
-    e.deadline_ms  = 0;
+    e.section         = section;
+    e.pos             = origin;
+    e.vel             = velocity;
+    e.lvid            = ai_location().level_vertex_id();
+    e.gvid            = ai_location().game_vertex_id();
+    e.entity_id       = 0;
+    e.initiator_id    = ID();
+    e.host_grenade_id = host_grenade_id;
+    e.deadline_ms     = 0;
     mgr->mirrors().enqueue_grenade(std::move(e));
 
-    if (CMissile* proxy_missile = smart_cast<CMissile*>(inventory().ActiveItem()))
-    {
-        pcstr proxy_sec = proxy_missile->cNameSect().c_str();
-        if (proxy_sec && std::strcmp(proxy_sec, section) == 0)
-        {
-            u32 cur = proxy_missile->GetState();
-            if (cur != CMissile::eIdle)
-                proxy_missile->OnStateSwitch(CMissile::eIdle, cur);
-            proxy_missile->OnStateSwitch(CMissile::eThrow, CMissile::eIdle);
-            animation().torso().make_inactual();
-        }
-    }
+    drive_throw_animation(section);
+}
+
+void CProxyStalker::drive_throw_animation(pcstr section)
+{
+    CMissile* proxy_missile = smart_cast<CMissile*>(inventory().ActiveItem());
+    if (!proxy_missile) return;
+    pcstr proxy_sec = proxy_missile->cNameSect().c_str();
+    if (!proxy_sec || std::strcmp(proxy_sec, section) != 0) return;
+    u32 cur = proxy_missile->GetState();
+    if (cur != CMissile::eIdle)
+        proxy_missile->OnStateSwitch(CMissile::eIdle, cur);
+    proxy_missile->OnStateSwitch(CMissile::eThrow, CMissile::eIdle);
+    animation().torso().make_inactual();
 }
 
 // ── apply_death ──────────────────────────────────────────────────────────────

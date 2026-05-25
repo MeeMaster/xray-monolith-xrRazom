@@ -12,6 +12,13 @@
 #include "../player/xrr_player_lean.h"  // xrr_install_player_lean
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_item_snapshot.h"
+#include "../sync/xrr_mirror_map.h"
+#include "../sync/xrr_physics_sync.h"
+#include "Missile.h"
+#include "PhysicsShellHolder.h"
+#include "GameObject.h"
+#include "../../xrphysics/PhysicsShell.h"
+#include "../../xrServerEntities/PHSynchronize.h"
 #include "Actor.h"
 #include "actor_defs.h"                 // mcClimb
 #include "CharacterPhysicsSupport.h"
@@ -316,11 +323,24 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
 }
 
 // ── PLAYER_GRENADE_THROW ─────────────────────────────────────────────────────
+//
+// Wire (always): u64 sender_netid + u32 grenade_id + str section +
+//                f32×3 origin + f32×3 velocity.
+//
+// Semantics of grenade_id depends on direction:
+//   peer → host         : peer-local id (the thrower's own m_fake_missile).
+//   host → other peers  : host-canonical id (host rewrites the field before relay).
+//
+// Host applies → spawns its own grenade → echoes PLAYER_GRENADE_LINK back to
+// the originator (so the originator can record host_id ↔ peer_local_id) →
+// broadcasts a re-stamped packet to the other peers (so they record
+// host_id ↔ their_local_id after their own mirror spawn).
 
 static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sender,
                                         const xr_vector<u8>& raw)
 {
     u64        sender_netid = rd.r_u64();
+    u32        grenade_id   = rd.r_u32();
     XrrStrView section      = rd.r_str();
     float ox = rd.r_f32(), oy = rd.r_f32(), oz = rd.r_f32();
     float vx = rd.r_f32(), vy = rd.r_f32(), vz = rd.r_f32();
@@ -336,10 +356,145 @@ static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sende
     std::memcpy(sec_buf, section.ptr, sec_len);
     sec_buf[sec_len] = '\0';
 
-    proxy->apply_grenade_throw(sec_buf, Fvector{ox, oy, oz}, Fvector{vx, vy, vz});
+    const Fvector origin{ox, oy, oz};
+    const Fvector velocity{vx, vy, vz};
 
-    if (mgr->is_host())
-        relay_reliable_to_others(mgr, sender, raw);
+    if (!mgr->is_host())
+    {
+        // Peer receiving relayed payload: grenade_id IS the host's canonical id.
+        // Drain registers the mirror_map(host_id → peer_local_id) entry after
+        // spawn so PHYS_STATE_BULK and TELE_GRAB land correctly.
+        proxy->apply_grenade_throw(sec_buf, grenade_id, origin, velocity);
+        return;
+    }
+
+    // ── Host path ──────────────────────────────────────────────────────────
+    // grenade_id is the originator's peer-local id.  Spawn the host-side
+    // grenade synchronously so we know its host-canonical id for the LINK
+    // echo + relay re-stamp.  Enqueue a Phase-2-only PendingPeerGrenade so
+    // the drain activates the physics shell once net_Find resolves the new
+    // entity.  Proxy throw animation drives independently.
+
+    proxy->drive_throw_animation(sec_buf);
+
+    CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
+    if (!a) return;
+
+    CSE_Abstract* se = a->spawn_item(sec_buf, origin,
+                                     proxy->ai_location().level_vertex_id(),
+                                     proxy->ai_location().game_vertex_id(),
+                                     u16(-1), true);
+    if (!se) return;
+
+    const u32 host_grenade_id = se->ID;
+    xrr_suppress_world_item(se->ID);
+
+    // Force the alife entity online so the CObject materialises and drain
+    // Phase 2 can finish in the next tick instead of waiting on the alife
+    // update scheduler.  Same pattern as world-items drop spawn.
+    if (CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
+        if (!dyn->m_bOnline)
+            a->add_online(dyn, true);
+
+    // Phase-2-only drain entry: entity_id pre-filled so drain skips spawn and
+    // jumps straight to peer_activate_throw once the CObject comes online.
+    // host_grenade_id == 0 because on host the canonical id IS the local id;
+    // no xrr_mirror_map entry needed.
+    PendingPeerGrenade e;
+    e.section         = sec_buf;
+    e.pos             = origin;
+    e.vel             = velocity;
+    e.lvid            = proxy->ai_location().level_vertex_id();
+    e.gvid            = proxy->ai_location().game_vertex_id();
+    e.entity_id       = u16(host_grenade_id);
+    e.initiator_id    = proxy->ID();
+    e.host_grenade_id = 0;
+    e.deadline_ms     = Device.dwTimeGlobal + 500u;
+    mgr->mirrors().enqueue_grenade(std::move(e));
+
+    // Echo the host-assigned id back to the originating peer so it records
+    // host_id ↔ peer_local_id in xrr_mirror_map.
+    {
+        XrrWriter link;
+        link.w_u32(host_grenade_id);
+        link.w_u32(grenade_id);  // peer_local_id from the inbound payload
+        XrrRpcDispatcher::send_reliable(sender, XrrMsgType::PLAYER_GRENADE_LINK,
+                                        link.buf);
+    }
+
+    // Re-stamp the payload's grenade_id field with the host's id, then relay
+    // to all peers except the originator.  raw layout:
+    //   [type:u8][netid:u64][grenade_id:u32][...]
+    {
+        xr_vector<u8> relay = raw;
+        if (relay.size() >= 1 + 8 + 4)
+        {
+            u8* p = relay.data() + 1 + 8;
+            p[0] = u8((host_grenade_id      ) & 0xFF);
+            p[1] = u8((host_grenade_id >>  8) & 0xFF);
+            p[2] = u8((host_grenade_id >> 16) & 0xFF);
+            p[3] = u8((host_grenade_id >> 24) & 0xFF);
+        }
+        relay_reliable_to_others(mgr, sender, relay);
+    }
+    // mark_interesting deferred to drain Phase 2 — at this point spawn_item has
+    // created the alife record but the CObject hasn't materialized yet (alife
+    // update brings it online on a later tick).  mark_interesting'ing now would
+    // immediately get erased by the on_host_tick broadcast loop because
+    // net_Find returns nullptr.  Drain Phase 2 runs after the CObject is
+    // online + shell active, the correct moment to begin tracking.
+}
+
+// ── PLAYER_GRENADE_LINK ──────────────────────────────────────────────────────
+// Host echoes this back to the originating peer right after spawning the
+// host-side grenade in handle_player_grenade_throw.  Originator records
+// host_id ↔ peer_local_id so subsequent PHYS_STATE_BULK / TELE_GRAB about
+// this grenade resolve to its existing flying entity instead of failing
+// the host-id lookup in xrr_resolve_host_id.
+//
+// **Seed kin_snapshot at LINK time.**  Until this point, the originator's
+// local grenade has been running its own ODE simulation (started by the
+// standard CMissile::Throw → activate_physic_shell path).  Once mirror_map
+// is set, the next inbound PHYS_STATE_BULK will hit push_kinematic_snapshot
+// and the body will be Disable()'d — but kinematic interpolation needs *two*
+// snapshots before it produces frames.  Seeding here with the body's current
+// state means:
+//   1. The body is Disable()'d immediately (no more local ODE drift).
+//   2. The first inbound PHYS_STATE_BULK becomes the second snapshot,
+//      so apply_kinematic_interp starts producing frames after just one
+//      network round of host broadcast.
+//   3. Interpolation begins at the originator's *local* position rather
+//      than snapping back to host's RTT-delayed initial snapshot — which
+//      is what produced the "behaves independently" jitter when LINK
+//      arrived late.
+
+static void handle_player_grenade_link(XrrReader& rd)
+{
+    const u32 host_grenade_id  = rd.r_u32();
+    const u32 peer_local_id    = rd.r_u32();
+    if (!rd.good()) return;
+
+    xrr_mirror_map_record(host_grenade_id, u16(peer_local_id));
+
+    if (!g_pGameLevel) return;
+    CObject* obj = Level().Objects.net_Find(u16(peer_local_id));
+    if (!obj) return;
+    CGameObject* go = smart_cast<CGameObject*>(obj);
+    if (!go) return;
+    CPhysicsShellHolder* psh = go->cast_physics_shell_holder();
+    if (!psh) return;
+    CPhysicsShell* shell = psh->PPhysicsShell();
+    if (!shell || !shell->isActive()) return;
+    CPHSynchronize* sync = psh->PHGetSyncItem(0);
+    if (!sync) return;
+
+    SPHNetState st;
+    sync->get_State(st);
+
+    auto* mgr = XrrNetManager::get();
+    if (!mgr) return;
+    mgr->phys_broadcast().push_kinematic_snapshot(
+        u16(peer_local_id), st.position, st.quaternion, shell);
 }
 
 // ── PLAYER_DIED ──────────────────────────────────────────────────────────────
@@ -784,6 +939,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::PLAYER_STATE:          handle_player_state(rd, sender, raw);    return true;
     case XrrMsgType::PLAYER_EQUIPPED:       handle_player_equipped(rd, sender, raw); return true;
     case XrrMsgType::PLAYER_GRENADE_THROW:  handle_player_grenade_throw(rd, sender, raw); return true;
+    case XrrMsgType::PLAYER_GRENADE_LINK:   handle_player_grenade_link(rd);          return true;
     case XrrMsgType::PLAYER_DIED:           handle_player_died(rd, sender, raw);     return true;
     case XrrMsgType::PLAYER_ITEM_DROP:      handle_player_item_drop(rd, sender);     return true;
     case XrrMsgType::PLAYER_ITEM_PICKUP:    handle_player_item_pickup(rd, sender);   return true;
