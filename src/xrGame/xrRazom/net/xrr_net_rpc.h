@@ -301,6 +301,27 @@ enum class XrrMsgType : u8
     // stays parked in the glide loop until the next activation.
     // Payload: u16 host_id.
     MONSTER_JUMP_END     = 0x78,
+
+    // --- Mutant rotation-jump activation (host → all) ---
+    // Reliable rising-edge signal for xrr_action == eControlRotationJump:
+    // peer calls CControlManagerCustom::mirror_rotation_jump so vanilla
+    // CControlRotationJump runs on the mirror with the correct side + once
+    // flags.  Engine drives eStop→eRun stage transition via eventAnimationEnd.
+    // Payload: u16 host_id, u8 flags:
+    //   bit 0: right_side (1=right, 0=left)
+    //   bit 1: eStopAtOnce (single-stage direct stop)
+    //   bit 2: eRotateOnce (terminate after eStop, no eRun stage)
+    //   bits 3-7: reserved
+    MONSTER_ROTATION_JUMP_BEGIN = 0x79,
+
+    // --- Mutant rotation-jump termination (host → all) ---
+    // Reliable signal sent from host's CControlRotationJump::notify_end() —
+    // single chokepoint replacing the 4 inline eventRotationJumpEnd notifies.
+    // Peer calls jc_rot->notify_end() so the mirror exits the rotation cycle
+    // cleanly via eventRotationJumpEnd → CControlManagerCustom releases
+    // eControlRotationJump → on_release frees capture chain.
+    // Payload: u16 host_id.
+    MONSTER_ROTATION_JUMP_END = 0x7A,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

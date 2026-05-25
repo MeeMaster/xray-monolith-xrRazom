@@ -260,6 +260,12 @@ void xrr_send_monster_jump_ground(u16 host_id);
 // no glide).  Without this the mirror parks in the glide loop indefinitely.
 void xrr_send_monster_jump_end(u16 host_id);
 
+// Mutant rotation-jump termination broadcast — host-only.  Called from
+// CControlRotationJump::notify_end() (single chokepoint replacing the 4
+// inline eventRotationJumpEnd notify sites).  Peer calls jc_rot->notify_end()
+// so its mirror exits the rotation cycle via the same engine event chain.
+void xrr_send_monster_rotation_jump_end(u16 host_id);
+
 // Physics sync hooks — replicate impulse events bidirectionally and mark
 // explosion blast areas for physics tracking. No-op outside an active session.
 void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,

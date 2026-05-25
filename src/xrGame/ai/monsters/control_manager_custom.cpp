@@ -351,6 +351,27 @@ void CControlManagerCustom::mirror_jump(u8 entry_cur, u8 entry_prev)
 	m_man->activate(ControlCom::eControlJump);
 }
 
+// xrRazom mirror-side rotation-jump activation.  Mirror copies the first
+// SControlRotationJumpData entry from m_rot_jump_data — host's check_rotation_jump
+// picks randomly, mirror doesn't have the same RNG state, but motion IDs are
+// entity-local so vanilla's set_motion picks up the right blend either way.
+// The flags byte overrides eStopAtOnce/eRotateOnce from host's chosen config.
+void CControlManagerCustom::mirror_rotation_jump(u8 flags)
+{
+	if (m_rot_jump_data.empty()) return;
+
+	m_man->capture(this, ControlCom::eControlRotationJump);
+
+	SControlRotationJumpData* ctrl_data = (SControlRotationJumpData *)m_man->data(
+		this, ControlCom::eControlRotationJump);
+	VERIFY(ctrl_data);
+
+	(*ctrl_data) = m_rot_jump_data[0];
+	ctrl_data->mirror_entry_flags = flags;
+
+	m_man->activate(ControlCom::eControlRotationJump);
+}
+
 void CControlManagerCustom::load_jump_data(LPCSTR s1, LPCSTR s2, LPCSTR s3, LPCSTR s4, u32 vel_mask_prepare,
                                            u32 vel_mask_ground, u32 flags)
 {

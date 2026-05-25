@@ -87,6 +87,16 @@ public:
 	// dispatch in xrr_net_rpc.cpp.
 	void mirror_jump(u8 entry_cur, u8 entry_prev);
 
+	// xrRazom: peer-side activation of CControlRotationJump on a mirrored
+	// monster.  Same pattern as mirror_jump — bypasses check_start_conditions /
+	// GetScriptControl, copies a SControlRotationJumpData entry from
+	// m_rot_jump_data (uses first config — mirror doesn't have host's RNG
+	// state but motion IDs match per-entity), overwrites flags from synced
+	// bits, sets mirror_entry_flags so CControlRotationJump::activate skips
+	// EnemyMan/path work.  Called from MONSTER_ROTATION_JUMP_BEGIN dispatch.
+	// flags layout: bit 0=right_side, bit 1=eStopAtOnce, bit 2=eRotateOnce.
+	void mirror_rotation_jump(u8 flags);
+
 	bool check_if_jump_possible(Fvector const& target, bool full_check);
 	bool jump_if_possible(Fvector const& target,
 	                      CEntityAlive* target_object,
@@ -116,6 +126,9 @@ public:
 	void remove_links(CObject* object);
 
 	CControlJump* get_jump_control() { return m_jump; }
+	// xrRazom: needed by xrr_ai_broadcast for the rotation-jump rising-edge
+	// hook to read setup_data().flags before sending MONSTER_ROTATION_JUMP_BEGIN.
+	CControlRotationJump* get_rotation_jump_control() { return m_rotation_jump; }
 private:
 
 	void check_attack_jump();

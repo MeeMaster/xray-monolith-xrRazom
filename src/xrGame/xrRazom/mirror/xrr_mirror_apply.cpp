@@ -415,22 +415,9 @@ static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
         }
         break;
     }
-    case MA_ROTATION_JUMP_L:
-    case MA_ROTATION_JUMP_R:
-    {
-        if (ability != prev_ability)
-        {
-            if (IKinematicsAnimated* sa = smart_cast<IKinematicsAnimated*>(bm->Visual()))
-            {
-                const bool right = (ability == MA_ROTATION_JUMP_R);
-                MotionID m = sa->ID_Cycle_Safe(right ? "stand_jump_right_0" : "stand_jump_left_0");
-                if (!m) m = sa->ID_Cycle_Safe(right ? "run_turn_r_0" : "run_turn_l_0");
-                if (!m) m = sa->ID_Cycle_Safe(right ? "3" : "1");
-                if (m) sa->PlayCycle(m, TRUE);
-            }
-        }
-        break;
-    }
+    // MA_ROTATION_JUMP_L/R cases removed — rotation jumps now sync via vanilla
+    // CControlRotationJump on the mirror (MONSTER_ROTATION_JUMP_BEGIN/END
+    // messages).  See xrr_handle_monster_rotation_jump_begin in this file.
     case MA_GIGANT_STOMP:
     {
         if (ability != prev_ability)
@@ -863,4 +850,64 @@ void xrr_handle_monster_jump_end(XrrReader& rd)
     // arrival after a fresh BEGIN already replaced state.
     if (bm->control().get_capturer(ControlCom::eControlAnimation) != jc) return;
     jc->stop();
+}
+
+// ── MONSTER_ROTATION_JUMP_BEGIN handler ──────────────────────────────────────
+// Peer-side activation of vanilla CControlRotationJump on a mirror, response
+// to host's CControlRotationJump::activate rising edge.  Decodes flags byte
+// (bit 0=right_side, bit 1=eStopAtOnce, bit 2=eRotateOnce), routes via
+// CControlManagerCustom::mirror_rotation_jump which seeds the data and
+// triggers vanilla's eventAnimationEnd-driven eStop→eRun stage transition.
+void xrr_handle_monster_rotation_jump_begin(XrrReader& rd)
+{
+    u16 host_id = rd.r_u16();
+    u8  flags   = rd.r_u8();
+    if (!rd.good()) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel) return;
+    u16 client_id = mgr->mirrors().client_id(host_id);
+    if (client_id == u16(-1)) return;
+    CObject* obj = Level().Objects.net_Find(client_id);
+    CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
+    if (!bm) return;
+
+    bm->com_man().mirror_rotation_jump(flags);
+}
+
+// ── MONSTER_ROTATION_JUMP_END host-side send (engine bridge) ─────────────────
+// Called from CControlRotationJump::notify_end() on the host — single
+// chokepoint for the 4 eventRotationJumpEnd notify sites.  Mirror exits the
+// rotation cycle via the same vanilla event chain on receipt.
+void xrr_send_monster_rotation_jump_end(u16 host_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    XrrWriter w;
+    w.w_u16(host_id);
+    mgr->send_rpc_all(XrrMsgType::MONSTER_ROTATION_JUMP_END, w.buf);
+}
+
+// ── MONSTER_ROTATION_JUMP_END handler (peer-side) ────────────────────────────
+// Calls jc_rot->notify_end() which fires eventRotationJumpEnd →
+// CControlManagerCustom releases eControlRotationJump → on_release frees the
+// four pure controls (eControlAnimation back to CControlAnimationBase).
+// Mirror short-circuit guard in notify_end() prevents loopback.
+void xrr_handle_monster_rotation_jump_end(XrrReader& rd)
+{
+    u16 host_id = rd.r_u16();
+    if (!rd.good()) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel) return;
+    u16 client_id = mgr->mirrors().client_id(host_id);
+    if (client_id == u16(-1)) return;
+    CObject* obj = Level().Objects.net_Find(client_id);
+    CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
+    if (!bm) return;
+
+    auto* jc_rot = bm->com_man().get_rotation_jump_control();
+    if (!jc_rot) return;
+    if (bm->control().get_capturer(ControlCom::eControlAnimation) != jc_rot) return;
+    jc_rot->notify_end();
 }

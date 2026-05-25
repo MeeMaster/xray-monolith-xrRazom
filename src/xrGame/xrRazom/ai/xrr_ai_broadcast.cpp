@@ -160,11 +160,13 @@ static u8 derive_monster_ability(CBaseMonster* m)
         return m->xrr_ability;
 
     // Active 3rd-level controls that need distinct animations on peer.
+    // eControlRotationJump intentionally omitted — rotation jumps now sync via
+    // vanilla CControlRotationJump on the mirror, activated by the dedicated
+    // MONSTER_ROTATION_JUMP_BEGIN message (rising-edge detected separately
+    // in write_entity using AiSentState::last_xrr_action).
     const u8 act = m->xrr_action;
     if (act == ControlCom::eControlRunAttack)
         return MA_RUN_ATTACK;
-    if (act == ControlCom::eControlRotationJump)
-        return m->xrr_rotation_right ? MA_ROTATION_JUMP_R : MA_ROTATION_JUMP_L;
     if (act == ControlCom::eControlThreaten)
         return MA_GIGANT_STOMP;
 
@@ -607,6 +609,35 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
             jw.w_u8(entry);
             XrrNetManager::get()->send_rpc_all(XrrMsgType::MONSTER_JUMP_BEGIN, jw.buf);
         }
+    }
+
+    // xrr_action == eControlRotationJump rising-edge: ship side + flags so
+    // peer activates vanilla CControlRotationJump on the mirror.  Engine
+    // drives eStop→eRun via eventAnimationEnd; MONSTER_ROTATION_JUMP_END
+    // closes out via the notify_end() chokepoint.  Tracked via prev.last_xrr_action
+    // because rotation-jump doesn't have a FLAG_ bit (no need to expand byte).
+    if (!is_stalker)
+    {
+        CBaseMonster* bm = smart_cast<CBaseMonster*>(mon);
+        const u8 act_now = bm ? bm->xrr_action : u8(0);
+        if (act_now == ControlCom::eControlRotationJump
+            && prev.last_xrr_action != ControlCom::eControlRotationJump)
+        {
+            auto* jc_rot = bm->com_man().get_rotation_jump_control();
+            if (jc_rot && XrrNetManager::get())
+            {
+                const u32 jf = jc_rot->setup_data().flags.flags;
+                u8 flags = 0;
+                if (bm->xrr_rotation_right)                              flags |= 0x01;
+                if (jf & SControlRotationJumpData::eStopAtOnce)          flags |= 0x02;
+                if (jf & SControlRotationJumpData::eRotateOnce)          flags |= 0x04;
+                XrrWriter rw;
+                rw.w_u16(u16(host_id));
+                rw.w_u8(flags);
+                XrrNetManager::get()->send_rpc_all(XrrMsgType::MONSTER_ROTATION_JUMP_BEGIN, rw.buf);
+            }
+        }
+        prev.last_xrr_action = act_now;
     }
 
     if (is_stalker && is_new)
