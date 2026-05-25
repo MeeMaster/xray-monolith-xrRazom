@@ -44,6 +44,8 @@ void xrr_clear_monster_ability_state()
 #include "ai/monsters/burer/burer.h"
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "../Include/xrRender/animation_motion.h"
+#include "../sync/xrr_mirror_map.h"
+#include "../core/xrr_buf.h"
 #include <cstring>
 #include <unordered_map>
 
@@ -316,31 +318,13 @@ static void apply_monster_visibility(CBaseMonster* bm, u8 prev_flags, u8 flags)
 // Helper: Apply monster jump state machine.
 // Returns true if jump is active (caller should skip remaining processing).
 // -----------------------------------------------------------------------------
-static bool apply_monster_jump(CBaseMonster* bm, u8 prev_flags, u8 flags)
+static bool apply_monster_jump(CBaseMonster* /*bm*/, u8 /*prev_flags*/, u8 flags)
 {
-    const bool was_jump = (prev_flags & FLAG_MONSTER_JUMP) != 0;
-    const bool now_jump = (flags      & FLAG_MONSTER_JUMP) != 0;
-
-    if (now_jump)
-    {
-        if (bm->xrr_mirror_jump == 0)
-        {
-            bm->xrr_mirror_jump = 1;
-            bm->xrr_mirror_jump_t = Device.dwTimeGlobal;
-            bm->xrr_mirror_jump_ground_seen = false;
-        }
-        if (flags & FLAG_MONSTER_JUMP_GROUND)
-        {
-            if (bm->xrr_mirror_jump == 4)
-                bm->xrr_mirror_jump = 5;
-            else if (bm->xrr_mirror_jump >= 1 && bm->xrr_mirror_jump <= 3)
-                bm->xrr_mirror_jump_ground_seen = true;
-        }
-        return true;
-    }
-    if (was_jump && bm->xrr_mirror_jump)
-        bm->xrr_mirror_jump_ground_seen = true;
-    return false;
+    // Mirror jump activation + grounding both happen out-of-band via reliable
+    // messages (MONSTER_JUMP_BEGIN and MONSTER_JUMP_GROUND).  This function
+    // only reports whether a jump is currently active so the caller can skip
+    // locomotion sync (which would visually compete with the jump cycle).
+    return (flags & FLAG_MONSTER_JUMP) != 0;
 }
 
 // -----------------------------------------------------------------------------
@@ -547,15 +531,16 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
         const bool ts_changed = (ts != prev_ts);
         if (ts_changed) s_last_ts[client_id] = ts;
 
-        if (ts != 0 || ts_changed || ability != MA_NONE || bm->xrr_mirror_jump)
+        const bool now_jump = (flags & FLAG_MONSTER_JUMP) != 0;
+        if (ts != 0 || ts_changed || ability != MA_NONE || now_jump)
         {
             Msg("[xrRazom][monster-apply] [%s] id=%u flags=0x%02x vtier=0x%02x "
                 "(act=%u ts=%u sr=%u) ability=%u cur_anim=%d override=%d "
-                "m_state_atk=%d jump=%u runturn=%d/%d",
+                "m_state_atk=%d jump=%d runturn=%d/%d",
                 bm->cNameSect().c_str(), (unsigned)client_id, (unsigned)flags,
                 (unsigned)vtier, (unsigned)act_bits, (unsigned)ts, (unsigned)sr,
                 (unsigned)ability, (int)before, (int)ovr,
-                (int)bm->anim().is_attacking(), (unsigned)bm->xrr_mirror_jump,
+                (int)bm->anim().is_attacking(), now_jump ? 1 : 0,
                 (int)bm->m_bRunTurnLeft, (int)bm->m_bRunTurnRight);
         }
     }
@@ -765,4 +750,117 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
             }
         }
     }
+}
+
+// ── MONSTER_JUMP_BEGIN handler ───────────────────────────────────────────────
+// Peer-side activation of vanilla CControlJump on a mirrored monster, in
+// response to host's CControlJump::activate rising edge.  Decodes entry_state
+// = (cur << 4) | prev (4-bit EStateAnimJump each) and routes to
+// CControlManagerCustom::mirror_jump which seeds the anim state machine so
+// the engine drives prepare→glide phase advance via eventAnimationEnd.
+// Misses are tolerated: handler silently no-ops if mirror is not yet spawned
+// or has gone offline; host's next ALIFE_NPC_STATE_BULK still carries the
+// FLAG_MONSTER_JUMP/JUMP_GROUND bits so the apply path stays consistent.
+void xrr_handle_monster_jump_begin(XrrReader& rd)
+{
+    u16 host_id     = rd.r_u16();
+    u8  entry_state = rd.r_u8();
+    if (!rd.good()) return;
+
+    // NPC mirrors use MirrorRegistry (host_id → client_id), same as
+    // ALIFE_NPC_STATE_BULK apply.  xrr_resolve_host_id is for items / world
+    // objects / grenades — wrong for AI mirrors.
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel) return;
+    u16 client_id = mgr->mirrors().client_id(host_id);
+    if (client_id == u16(-1)) return;
+    CObject* obj = Level().Objects.net_Find(client_id);
+    CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
+    if (!bm) return;
+
+    bm->com_man().mirror_jump((entry_state >> 4) & 0x0F, entry_state & 0x0F);
+}
+
+// ── MONSTER_JUMP_GROUND host-side send (engine bridge) ───────────────────────
+// Called from CControlJump::grounding() on the host — the exact moment vanilla
+// decides the jump landed (via update_frame's ray pick or velocity-bounce
+// event).  Sub-second windows make this far more reliable than the
+// FLAG_MONSTER_JUMP_GROUND bit on ALIFE_NPC_STATE_BULK (unreliable + skip).
+void xrr_send_monster_jump_ground(u16 host_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    XrrWriter w;
+    w.w_u16(host_id);
+    mgr->send_rpc_all(XrrMsgType::MONSTER_JUMP_GROUND, w.buf);
+}
+
+// ── MONSTER_JUMP_GROUND handler (peer-side) ──────────────────────────────────
+// Bridges glide→ground on the mirror by calling vanilla CControlJump::grounding()
+// directly.  grounding() short-circuits its host-only side effects (path-builder,
+// dir_stop) via xrr_mirror_anim and just advances the anim state machine to
+// eStateGround → select_next_anim_state writes state_ground.motion.
+void xrr_handle_monster_jump_ground(XrrReader& rd)
+{
+    u16 host_id = rd.r_u16();
+    if (!rd.good()) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel) return;
+    u16 client_id = mgr->mirrors().client_id(host_id);
+    if (client_id == u16(-1)) return;
+    CObject* obj = Level().Objects.net_Find(client_id);
+    CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
+    if (!bm) return;
+
+    auto* jc = bm->com_man().get_jump_control();
+    if (!jc) return;
+    // Only act if jc currently owns eControlAnimation — otherwise mirror_jump
+    // hasn't activated yet (BEGIN message in flight) and grounding would write
+    // through the wrong capturer.  Vanilla's host-side flow will re-send
+    // grounding implicitly if the peer reconnects mid-jump, but a single miss
+    // here just leaves the mirror parked at glide pose briefly until the
+    // next jump activation resets state.
+    if (bm->control().get_capturer(ControlCom::eControlAnimation) != jc) return;
+    jc->grounding();
+}
+
+// ── MONSTER_JUMP_END host-side send (engine bridge) ──────────────────────────
+// Called from CControlJump::stop() on the host so the mirror exits glide
+// cleanly even on the termination paths that don't go through grounding()
+// (velocity bounce while airborne, ePrepareSkip with no glide, etc.).
+void xrr_send_monster_jump_end(u16 host_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    XrrWriter w;
+    w.w_u16(host_id);
+    mgr->send_rpc_all(XrrMsgType::MONSTER_JUMP_END, w.buf);
+}
+
+// ── MONSTER_JUMP_END handler (peer-side) ─────────────────────────────────────
+// Calls jc->stop() to fire eventJumpEnd → CControlManagerCustom catches it
+// and calls m_man->release(eControlJump) → on_release frees the four pure
+// controls (eControlAnimation back to CControlAnimationBase) so locomotion
+// SelectAnimation resumes writing motion on the next tick.
+void xrr_handle_monster_jump_end(XrrReader& rd)
+{
+    u16 host_id = rd.r_u16();
+    if (!rd.good()) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel) return;
+    u16 client_id = mgr->mirrors().client_id(host_id);
+    if (client_id == u16(-1)) return;
+    CObject* obj = Level().Objects.net_Find(client_id);
+    CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
+    if (!bm) return;
+
+    auto* jc = bm->com_man().get_jump_control();
+    if (!jc) return;
+    // Only stop if jc still owns the slot — guards against double-fire
+    // (host can call stop() multiple times in pathological cases) and against
+    // arrival after a fresh BEGIN already replaced state.
+    if (bm->control().get_capturer(ControlCom::eControlAnimation) != jc) return;
+    jc->stop();
 }

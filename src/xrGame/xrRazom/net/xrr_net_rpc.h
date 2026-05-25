@@ -270,6 +270,37 @@ enum class XrrMsgType : u8
     // relayed PLAYER_GRENADE_THROW directly (no LINK needed).
     // Payload: u32 host_grenade_id, u32 peer_local_grenade_id.
     PLAYER_GRENADE_LINK  = 0x75,
+
+    // --- Mutant jump activation (host → all) ---
+    // Reliable rising-edge signal for FLAG_MONSTER_JUMP: peer calls
+    // CControlManagerCustom::mirror_jump so vanilla CControlJump runs on the
+    // mirror with the host's resolved entry state.  Engine then drives the
+    // prepare→glide→ground sequence via its own eventAnimationEnd plumbing.
+    // Payload: u16 host_id, u8 entry_state = (cur << 4) | prev (EStateAnimJump).
+    // Miss = mirror plays no jump animation that round (acceptable).
+    MONSTER_JUMP_BEGIN   = 0x76,
+
+    // --- Mutant jump grounding (host → all) ---
+    // Reliable signal sent from host's CControlJump::grounding() — the exact
+    // moment vanilla decides the jump has hit the ground (via update_frame's
+    // is_on_the_ground() ray pick or velocity-bounce event).  Peer calls
+    // jc->grounding() to bridge glide→ground.  Replaces ALIFE_NPC_STATE_BULK's
+    // FLAG_MONSTER_JUMP_GROUND bit which was unreliable and could be skipped
+    // by distance-band throttling (jump phases are sub-second; the unreliable
+    // bulk tick frequently missed the rising edge entirely).
+    // Payload: u16 host_id.
+    MONSTER_JUMP_GROUND  = 0x77,
+
+    // --- Mutant jump termination (host → all) ---
+    // Reliable signal sent from host's CControlJump::stop() — fires for every
+    // jump termination path, including the ones that bypass grounding()
+    // (velocity bounce while airborne, mid-air velocity_bounced + path_end in
+    // update_frame, ground motion invalid).  Peer calls jc->stop() so the
+    // mirror exits glide cleanly via eventJumpEnd → on_release → eControlAnim
+    // capture returns to CControlAnimationBase.  Without this the mirror
+    // stays parked in the glide loop until the next activation.
+    // Payload: u16 host_id.
+    MONSTER_JUMP_END     = 0x78,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

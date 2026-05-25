@@ -2,6 +2,7 @@
 #include "control_jump.h"
 #include "BaseMonster/base_monster.h"
 #include "control_manager.h"
+#include "../../xrRazom/core/xrr_engine_bridge.h"
 #include "../../PHMovementControl.h"
 #include "../../../Include/xrRender/KinematicsAnimated.h"
 #include "../../detail_path_manager.h"
@@ -76,6 +77,20 @@ void CControlJump::activate()
 	{
 		m_man->subscribe(this, ControlCom::eventVelocityBounce);
 		m_data.flags.set(SControlJumpData::eDontUseVelocityBounce, false);
+	}
+
+	// xrRazom mirror short-circuit: skip start_jump's path-builder / physics /
+	// target work; just seed the anim state machine with host's resolved entry
+	// state and let select_next_anim_state write the first phase motion.
+	// Engine's eventAnimationEnd advances prepare→glide on its own; host's
+	// MONSTER_JUMP_GROUND signal bridges glide→ground; MONSTER_JUMP_END (from
+	// stop()) releases the capture for the bypass-grounding termination paths.
+	if (m_data.mirror_entry_cur != 0xFF)
+	{
+		m_anim_state_current = (EStateAnimJump)m_data.mirror_entry_cur;
+		m_anim_state_prev    = (EStateAnimJump)m_data.mirror_entry_prev;
+		select_next_anim_state();
+		return;
 	}
 
 	if (m_data.target_object &&
@@ -222,6 +237,13 @@ void CControlJump::start_jump(const Fvector& point)
 		}
 	}
 
+	// xrRazom: cache the pre-call entry state so the broadcast tick can ship
+	// it on MONSTER_JUMP_BEGIN.  Sampled here rather than at activate() exit
+	// because select_next_anim_state below mutates m_anim_state_current/prev
+	// (advances them past the first phase write).
+	m_xrr_entry_cur  = (u8)m_anim_state_current;
+	m_xrr_entry_prev = (u8)m_anim_state_prev;
+
 	select_next_anim_state();
 }
 
@@ -306,6 +328,12 @@ bool CControlJump::in_auto_aim()
 //////////////////////////////////////////////////////////////////////////
 void CControlJump::update_frame()
 {
+	// xrRazom: defensive — mirror's CBaseMonster::UpdateCL already skips
+	// control().update_frame() entirely, but guard here too so this stays safe
+	// if any future caller routes through differently.
+	if (auto* bm = smart_cast<CBaseMonster*>(m_object); bm && bm->xrr_mirror_anim)
+		return;
+
 	// check if all jump stages are ended
 	if (m_velocity_bounced && m_man->path_builder().is_path_end(0.1f))
 	{
@@ -380,11 +408,30 @@ bool CControlJump::is_on_the_ground()
 
 void CControlJump::grounding()
 {
+	CBaseMonster* bm = smart_cast<CBaseMonster*>(m_object);
+	const bool is_mirror = bm && bm->xrr_mirror_anim;
+
+	// Host-only: broadcast the grounding event so peers transition out of
+	// glide in lockstep.  Reliable + sent at vanilla's exact decision moment,
+	// independent of broadcast skip throttling.
+	if (!is_mirror)
+		xrr_send_monster_jump_ground(u16(m_object->ID()));
+
 	if ((m_data.state_ground.velocity_mask == u32(-1)) || is_flag(SControlJumpData::eGroundSkip) || !m_data
 	                                                                                                 .state_ground.
 	                                                                                                 motion.valid())
 	{
 		stop();
+		return;
+	}
+
+	// Mirror short-circuit: skip path-builder / dir_stop / time bookkeeping.
+	// Mirror position is NET-interpolated so path-builder would conflict; we
+	// don't tick update_frame so m_time_started/m_jump_time are unread.
+	if (is_mirror)
+	{
+		m_anim_state_current = eStateGround;
+		select_next_anim_state();
 		return;
 	}
 
@@ -415,6 +462,14 @@ void CControlJump::grounding()
 
 void CControlJump::stop()
 {
+	// Host-only: broadcast termination so the mirror exits glide cleanly even
+	// for paths that bypass grounding() (velocity bounce while airborne,
+	// ePrepareSkip with no glide, ground motion invalid).  Guarded on mirror
+	// to avoid loopback when peer's handler calls jc->stop().
+	CBaseMonster* bm = smart_cast<CBaseMonster*>(m_object);
+	if (!bm || !bm->xrr_mirror_anim)
+		xrr_send_monster_jump_end(u16(m_object->ID()));
+
 	m_man->notify(ControlCom::eventJumpEnd, 0);
 }
 
@@ -468,6 +523,13 @@ void CControlJump::on_event(ControlCom::EEventType type, ControlCom::IEventData*
 	}
 	else if (type == ControlCom::eventAnimationStart)
 	{
+		// xrRazom: skip physics Jump() impulse + heading-speed write on mirror.
+		// Position is NET-driven; firing a vanilla jump impulse would launch the
+		// mirror through geometry relative to its interpolated position.
+		// Animation playback (above) is untouched.
+		if (auto* bm = smart_cast<CBaseMonster*>(m_object); bm && bm->xrr_mirror_anim)
+			return;
+
 		// start new animation
 		SControlAnimationData* ctrl_data = (SControlAnimationData*)m_man->data(this, ControlCom::eControlAnimation);
 		VERIFY(ctrl_data);

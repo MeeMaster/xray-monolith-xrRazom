@@ -30,6 +30,9 @@ bool xrr_dispatch_npc_trade_msg   (lua_State* L, XrrMsgType type, XrrReader& rd,
                                    HSteamNetConnection sender);
 void xrr_handle_npc_hit_peer      (lua_State* L, XrrReader& rd);
 void xrr_apply_monster_ability_effect(XrrReader& rd);
+void xrr_handle_monster_jump_begin(XrrReader& rd);
+void xrr_handle_monster_jump_ground(XrrReader& rd);
+void xrr_handle_monster_jump_end(XrrReader& rd);
 
 // ── RPC stats logging ─────────────────────────────────────────────────────────
 // Set to 1 to enable periodic 5-second RPC stats dump to log (debug only).
@@ -156,6 +159,9 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::WORLD_OBJECT_REMOVE:          return "W_OBJ_REM";
     case XrrMsgType::JOIN_OBJECTS_AUTH:            return "JOIN_W_OBJ";
     case XrrMsgType::PLAYER_GRENADE_LINK:          return "PL_GR_LNK";
+    case XrrMsgType::MONSTER_JUMP_BEGIN:           return "MON_JUMP";
+    case XrrMsgType::MONSTER_JUMP_GROUND:          return "MON_GRND";
+    case XrrMsgType::MONSTER_JUMP_END:             return "MON_JEND";
     default:                                       return "UNKNOWN";
     }
 }
@@ -505,6 +511,9 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::SLEEP_BEGIN:                 handle_sleep_begin(L, rd); break;
     case XrrMsgType::PEER_GIVE_ITEM:              handle_peer_give_item(rd); break;
     case XrrMsgType::ACHIEVEMENT_EARNED:          XrrAchievementSync::handle_earned(rd, L, sender); break;
+    case XrrMsgType::MONSTER_JUMP_BEGIN:          xrr_handle_monster_jump_begin(rd); break;
+    case XrrMsgType::MONSTER_JUMP_GROUND:         xrr_handle_monster_jump_ground(rd); break;
+    case XrrMsgType::MONSTER_JUMP_END:            xrr_handle_monster_jump_end(rd); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

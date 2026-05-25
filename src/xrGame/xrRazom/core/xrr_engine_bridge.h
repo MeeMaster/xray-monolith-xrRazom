@@ -246,6 +246,20 @@ void xrr_on_world_item_destroy(u16 item_id);
 // False when this machine is a connected peer.
 bool xrr_is_host();
 
+// Mutant jump grounding broadcast — host-only.  Called from
+// CControlJump::grounding() so peers receive a reliable signal at the exact
+// moment vanilla detects ground contact (via ray pick or velocity bounce),
+// bypassing ALIFE_NPC_STATE_BULK's distance-throttled unreliable bit which
+// frequently misses sub-second ground windows.
+void xrr_send_monster_jump_ground(u16 host_id);
+
+// Mutant jump termination broadcast — host-only.  Called from
+// CControlJump::stop() so peers can release the mirror's eControlJump capture
+// for every termination path (including the ones that bypass grounding —
+// velocity bounce while airborne, ground motion invalid, ePrepareSkip with
+// no glide).  Without this the mirror parks in the glide loop indefinitely.
+void xrr_send_monster_jump_end(u16 host_id);
+
 // Physics sync hooks — replicate impulse events bidirectionally and mark
 // explosion blast areas for physics tracking. No-op outside an active session.
 void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,

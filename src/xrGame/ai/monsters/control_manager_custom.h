@@ -78,6 +78,15 @@ public:
 	                    u32 flags);
 	bool is_jumping();
 
+	// xrRazom: peer-side activation of CControlJump on a mirrored monster.
+	// Bypasses check_start_conditions / GetScriptControl (host has already
+	// approved); pulls motions + flags from m_jump's reinit-populated m_data;
+	// seeds the anim state machine via SControlJumpData::mirror_entry_cur/prev
+	// so CControlJump::activate skips start_jump and lets eventAnimationEnd
+	// drive prepare→glide phase advance.  Called from MONSTER_JUMP_BEGIN
+	// dispatch in xrr_net_rpc.cpp.
+	void mirror_jump(u8 entry_cur, u8 entry_prev);
+
 	bool check_if_jump_possible(Fvector const& target, bool full_check);
 	bool jump_if_possible(Fvector const& target,
 	                      CEntityAlive* target_object,

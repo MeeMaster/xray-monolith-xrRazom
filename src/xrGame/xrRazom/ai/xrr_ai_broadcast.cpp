@@ -588,6 +588,27 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
         it = m_sent.emplace(host_id, AiSentState{}).first;
     AiSentState& prev = it->second;
 
+    // FLAG_MONSTER_JUMP rising-edge: ship the host's resolved entry state
+    // (cur << 4) | prev as a reliable MONSTER_JUMP_BEGIN so the peer mirror
+    // calls CControlManagerCustom::mirror_jump and lets vanilla CControlJump
+    // run through the prepare→glide→ground sequence on its own.  Mutants only.
+    if (!is_stalker
+        && (cur.flags & FLAG_MONSTER_JUMP)
+        && !(prev.flags & FLAG_MONSTER_JUMP))
+    {
+        CBaseMonster* bm = smart_cast<CBaseMonster*>(mon);
+        auto* jc = bm ? bm->com_man().get_jump_control() : nullptr;
+        if (jc && XrrNetManager::get())
+        {
+            const u8 entry = u8((jc->get_anim_state_current_u8() & 0x0F) << 4)
+                           | u8( jc->get_anim_state_prev_u8()    & 0x0F);
+            XrrWriter jw;
+            jw.w_u16(u16(host_id));
+            jw.w_u8(entry);
+            XrrNetManager::get()->send_rpc_all(XrrMsgType::MONSTER_JUMP_BEGIN, jw.buf);
+        }
+    }
+
     if (is_stalker && is_new)
         prev.last_weapon_section = cur.weapon_section;
 
