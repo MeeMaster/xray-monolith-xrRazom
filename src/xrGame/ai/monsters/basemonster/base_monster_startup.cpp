@@ -310,6 +310,7 @@ void CBaseMonster::reinit()
 	xrr_mirror_jump_t = 0;
 	xrr_mirror_jump_ground_seen = false;
 	xrr_mirror_anim = false;
+	xrr_turn_sync = 0;
 
 	control().reinit();
 

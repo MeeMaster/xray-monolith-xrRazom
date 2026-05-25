@@ -14,6 +14,8 @@
 #include "stalker_movement_manager_smart_cover.h"
 #include "ai/monsters/basemonster/base_monster.h"
 #include "ai/monsters/control_animation_base.h"
+#include "ai/monsters/control_path_builder_base.h"
+#include "ai/monsters/control_manager.h"
 #include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "ai/monsters/burer/burer.h"
 #include "ai/monsters/poltergeist/poltergeist.h"
@@ -38,7 +40,7 @@
 static const char* XRR_TRACE_NPC_NAME = "";
 
 // Monster locomotion trace — set true to log monster broadcast/apply data.
-static const bool XRR_TRACE_MONSTER_LOCO = false;
+static const bool XRR_TRACE_MONSTER_LOCO = true;
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -335,7 +337,31 @@ static void extract_monster_state(CBaseMonster* m, AiEntityState& out)
         if (auto* mc = phys->movement())
             out.velocity = mc->GetXZVelocityActual();
 
-    out.vtier = static_cast<u8>(m->anim().GetCurAnim());
+    // Pack vanilla SelectAnimation inputs into vtier:
+    //   bits 0-3 : resolved EAction (ACT_NONE → 0x0F)
+    //   bits 4-5 : turn state (0=none, 1=run-turn-L, 2=run-turn-R, 3=stand-turn)
+    //   bit  6   : stand-turn right (only meaningful when turn state == 3)
+    //   bit  7   : reserved
+    //
+    // Important: sample the *resolved* action the same way vanilla SelectAnimation
+    // does — m_tAction is only the baseline. For a chasing dog, m_tAction stays
+    // at ACT_STAND_IDLE (only ever written by script/scripted-state setters); the
+    // real running action comes from GetActionFromPath() reading path velocity.
+    // Sampling m_tAction alone leaves the peer thinking the dog is standing idle.
+    //
+    // xrr_turn is set by CBaseMonster::SetTurnAnimation and reset each tick in
+    // SelectAnimation; broadcast runs after host's update_frame so the sample
+    // reflects the latest decision.
+    EAction act = m->anim().m_tAction;
+    if (m->control().path_builder().is_moving_on_path() && m->path().enabled())
+        act = m->anim().GetActionFromPath();
+    const u8 act_bits = (act == ACT_NONE) ? 0x0Fu : static_cast<u8>(act & 0x0F);
+    u8 ts = 0;
+    u8 sr = 0;
+    if      (m->m_bRunTurnLeft)   ts = 1;
+    else if (m->m_bRunTurnRight)  ts = 2;
+    else if (m->xrr_turn != 0)  { ts = 3; sr = (m->xrr_turn == 2) ? 1 : 0; }
+    out.vtier = static_cast<u8>(act_bits | (ts << 4) | (sr << 6));
 }
 
 void XrrAiBroadcast::reset()
@@ -525,18 +551,32 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
         {
             const bool has_atk  = (cur.flags & FLAG_MONSTER_MELEE) != 0;
             const bool has_jump = (cur.flags & FLAG_MONSTER_JUMP)  != 0;
-            const u8   act      = bm->xrr_action;
+            const u8   act3     = bm->xrr_action;
             const u8   trn      = bm->xrr_turn;
+            const u8   act_bits = cur.vtier & 0x0F;
+            const u8   ts       = (cur.vtier >> 4) & 0x03;
+            const u8   sr       = (cur.vtier >> 6) & 0x01;
             static u32 s_mon_trace_tick = 0;
             static u32 s_mon_trace_id   = 0;
-            if (has_atk || has_jump || act != 0
+            // Edge-trigger on turn-state changes per NPC so we don't miss
+            // brief ts=1/2 windows during arc turns (shedule cadence is ~100ms,
+            // 30-tick throttle would skip most of them).
+            static std::unordered_map<u32, u8> s_mon_trace_last_ts;
+            const u8 prev_ts = s_mon_trace_last_ts.count(host_id)
+                             ? s_mon_trace_last_ts[host_id] : 0;
+            const bool ts_changed = (ts != prev_ts);
+            if (ts_changed) s_mon_trace_last_ts[host_id] = ts;
+
+            if (has_atk || has_jump || act3 != 0 || ts != 0 || ts_changed
                 || m_tick - s_mon_trace_tick >= 30 || host_id != s_mon_trace_id)
             {
                 s_mon_trace_tick = m_tick;
                 s_mon_trace_id   = host_id;
-                Msg("[xrRazom][monster-bcast] id=%u vel=%.2f anim=%u flags=0x%02x act=%u trn=%u",
-                    host_id, cur.velocity, (unsigned)cur.vtier, (unsigned)cur.flags,
-                    (unsigned)act, (unsigned)trn);
+                Msg("[xrRazom][monster-bcast] id=%u vel=%.2f vtier=0x%02x "
+                    "(act=%u ts=%u sr=%u) flags=0x%02x ctl_act=%u trn=%u",
+                    host_id, cur.velocity, (unsigned)cur.vtier,
+                    (unsigned)act_bits, (unsigned)ts, (unsigned)sr,
+                    (unsigned)cur.flags, (unsigned)act3, (unsigned)trn);
             }
         }
     }

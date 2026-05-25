@@ -8,8 +8,9 @@
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+#include "../core/xrr_engine_bridge.h"
 
-static const bool XRR_TRACE_MONSTER_APPLY = false;
+static const bool XRR_TRACE_MONSTER_APPLY = true;
 
 namespace {
     std::unordered_map<u16, u8>  s_last_ability;
@@ -479,13 +480,45 @@ static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
 }
 
 // -----------------------------------------------------------------------------
-// Helper: Apply locomotion animation (direct from host's GetCurAnim)
+// Helper: Apply locomotion by feeding vanilla SelectAnimation its real inputs.
+// Wire format (packed by extract_monster_state in xrr_ai_broadcast.cpp):
+//   bits 0-3 : m_tAction (0x0F = ACT_NONE)
+//   bits 4-5 : turn state (0=none, 1=run-turn-L, 2=run-turn-R, 3=stand-turn)
+//   bit  6   : stand-turn right (only when turn state == 3)
+//   bit  7   : reserved
+//
+// Always runs (even during jumps / abilities). The fields written here are
+// pure data that vanilla SelectAnimation reads if/when it runs. The jump
+// state machine reads ctrl_data->global.motion directly, separate from
+// cur_anim_info, so writing locomotion fields can't affect the jump anim.
+//
+// Override clearing is gated: ability handlers (Burer shield, Controller
+// psy, etc.) legitimately set m_override_animation and must not be stomped.
 // -----------------------------------------------------------------------------
-static void apply_monster_locomotion(CBaseMonster* bm, u8 flags, u8 vtier)
+static void apply_monster_locomotion(CBaseMonster* bm, u8 /*flags*/, u8 vtier,
+                                     bool clear_override)
 {
-    EMotionAnim anim = static_cast<EMotionAnim>(vtier);
-    if (anim < eAnimCount)
-        bm->anim().set_override_animation(anim);
+    const u8 act_bits = vtier & 0x0F;
+    const u8 ts       = (vtier >> 4) & 0x03;
+    const bool sr     = ((vtier >> 6) & 0x01) != 0;
+
+    // 0x0F is the wire sentinel for ACT_NONE on the host. ACT_NONE has no
+    // entry in m_tMotions, so feeding it to SelectAnimation would crash —
+    // fall back to ACT_STAND_IDLE on the mirror.
+    bm->anim().m_tAction =
+        (act_bits == 0x0F) ? ACT_STAND_IDLE : static_cast<EAction>(act_bits);
+    bm->m_bRunTurnLeft   = (ts == 1);
+    bm->m_bRunTurnRight  = (ts == 2);
+
+    // Stand-turn intent: vanilla CControlAnimationBase::SetTurnAnimation()
+    // is mirror-aware and reads this field. Writing it once here and re-asserting
+    // each AI_FLAGS tick gives us the same persistence as m_bRunTurnLeft/Right —
+    // vanilla SelectAnimation re-runs SetTurnAnimation every tick and the synced
+    // intent re-applies the stand-turn anim until host clears it.
+    bm->xrr_turn_sync = (ts == 3) ? (sr ? 2u : 1u) : 0u;
+
+    if (clear_override)
+        xrr_force_clear_override_animation(bm);
 }
 
 // -----------------------------------------------------------------------------
@@ -500,27 +533,52 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
 
     if (XRR_TRACE_MONSTER_APPLY)
     {
-        EMotionAnim before = bm->anim().GetCurAnim();
-        EMotionAnim ovr    = bm->anim().get_override_animation();
-        Msg("[xrRazom][monster-apply] [%s] id=%u flags=0x%02x vtier=%u ability=%u "
-            "cur_anim=%d override=%d m_state_atk=%d jump=%u",
-            bm->cNameSect().c_str(), (unsigned)client_id, (unsigned)flags,
-            (unsigned)vtier, (unsigned)ability, (int)before, (int)ovr,
-            (int)bm->anim().is_attacking(), (unsigned)bm->xrr_mirror_jump);
+        EMotionAnim before   = bm->anim().GetCurAnim();
+        EMotionAnim ovr      = bm->anim().get_override_animation();
+        const u8    act_bits = vtier & 0x0F;
+        const u8    ts       = (vtier >> 4) & 0x03;
+        const u8    sr       = (vtier >> 6) & 0x01;
+
+        // Edge-trigger per client_id on turn-state changes — keeps the trace
+        // useful for diagnosing head-tilt/stand-turn issues without spamming
+        // a line per AI_FLAGS apply tick per mirror.
+        static std::unordered_map<u16, u8> s_last_ts;
+        const u8 prev_ts = s_last_ts.count(client_id) ? s_last_ts[client_id] : 0;
+        const bool ts_changed = (ts != prev_ts);
+        if (ts_changed) s_last_ts[client_id] = ts;
+
+        if (ts != 0 || ts_changed || ability != MA_NONE || bm->xrr_mirror_jump)
+        {
+            Msg("[xrRazom][monster-apply] [%s] id=%u flags=0x%02x vtier=0x%02x "
+                "(act=%u ts=%u sr=%u) ability=%u cur_anim=%d override=%d "
+                "m_state_atk=%d jump=%u runturn=%d/%d",
+                bm->cNameSect().c_str(), (unsigned)client_id, (unsigned)flags,
+                (unsigned)vtier, (unsigned)act_bits, (unsigned)ts, (unsigned)sr,
+                (unsigned)ability, (int)before, (int)ovr,
+                (int)bm->anim().is_attacking(), (unsigned)bm->xrr_mirror_jump,
+                (int)bm->m_bRunTurnLeft, (int)bm->m_bRunTurnRight);
+        }
     }
 
     apply_monster_visibility(bm, prev, flags);
 
-    if (apply_monster_jump(bm, prev, flags))
-        return;
+    // Jump and ability handlers drive the *visible* anim through their own
+    // channels (jump state machine writes ctrl_data->global directly; abilities
+    // set m_override_animation). But we still need to keep the locomotion
+    // fields (m_tAction, m_bRunTurn*, xrr_turn_sync) current so that when those
+    // handlers stop, SelectAnimation has fresh inputs to work with — otherwise
+    // the post-jump frame uses stale data captured before the jump started.
+    apply_monster_jump(bm, prev, flags);
 
     u8 prev_ability = s_last_ability.count(client_id) ? s_last_ability[client_id] : MA_NONE;
     s_last_ability[client_id] = ability;
 
-    if (apply_monster_ability(bm, ability, prev_ability, client_id))
-        return;
+    const bool in_ability = apply_monster_ability(bm, ability, prev_ability, client_id);
 
-    apply_monster_locomotion(bm, flags, vtier);
+    // Always update locomotion data. Clear override only when no ability is
+    // governing the visible anim — otherwise we'd stomp legitimate overrides
+    // (Burer shield, Controller psy, Burer telekinesis, etc.).
+    apply_monster_locomotion(bm, flags, vtier, /*clear_override=*/ !in_ability);
 }
 
 // -----------------------------------------------------------------------------

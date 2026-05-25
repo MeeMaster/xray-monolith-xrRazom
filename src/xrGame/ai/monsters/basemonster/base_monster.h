@@ -466,6 +466,11 @@ public:
 	u32  xrr_mirror_jump_t;
 	bool xrr_mirror_jump_ground_seen;
 	bool xrr_mirror_anim;  // mirror-side: animation controller skips local AI guards
+	// Mirror-side stand-turn intent synced from host (0 = none, 1 = left, 2 = right).
+	// Read by CControlAnimationBase::SetTurnAnimation() when xrr_mirror_anim is true —
+	// mirror has no synced direction().yaw_target so vanilla delta_yaw would be wrong.
+	// Written by xrRazom apply_monster_locomotion each AI_FLAGS apply tick.
+	u8   xrr_turn_sync;
 
 protected:
 	CControl_Manager* m_control_manager;

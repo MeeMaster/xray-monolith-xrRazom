@@ -303,3 +303,12 @@ void xrr_tele_on_fire_t    (u16 monster_id, u16 object_id,
                              float tx, float ty, float tz, float fire_time);
 void xrr_tele_on_deactivate(u16 monster_id);
 
+class CBaseMonster;
+
+// Force-clear m_override_animation on a mirror NPC, bypassing the
+// xrr_mirror_anim guard in CControlAnimationBase::clear_override_animation.
+// The guard is load-bearing for ability stickiness (Burer shield etc.) so
+// we don't relax it globally — this is a focused bypass used by the mirror
+// locomotion apply path, which only runs when no ability override is active.
+void xrr_force_clear_override_animation(CBaseMonster* bm);
+

@@ -165,7 +165,12 @@ protected:
 	void SelectAnimation();
 	void SelectVelocities();
 
+public:
+	// xrRazom: needs to sample the resolved action (same logic vanilla
+	// SelectAnimation applies) for the AI broadcast — host's m_tAction alone
+	// is just a baseline and stays at ACT_STAND_IDLE for path-driven chase.
 	EAction GetActionFromPath();
+protected:
 	EAction VelocityIndex2Action(u32 velocity_index);
 
 
@@ -241,6 +246,9 @@ public:
 	void set_override_animation_script(EMotionAnim anim = eAnimUndefined, u32 index = -1);
 	void set_override_animation(pcstr name);
 	void clear_override_animation();
+	// xrRazom: bypass the xrr_mirror_anim guard. Caller must ensure no
+	// legitimate ability override is currently desired on the mirror.
+	void xrr_clear_override_animation_force();
 	EMotionAnim get_override_animation() const { return m_override_animation; }
 	bool has_override_animation() const { return get_override_animation() != eAnimUndefined; }
 
