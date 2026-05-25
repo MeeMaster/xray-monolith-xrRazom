@@ -204,30 +204,6 @@ void CControlAnimationBase::select_animation(bool anim_end)
 	// start new animation
 	SControlAnimationData* ctrl_data = (SControlAnimationData*)m_man->data(this, ControlCom::eControlAnimation);
 
-	// xrRazom diagnostic: log every select_animation call on mirrors so we
-	// know when (and why) the blend gets restarted. ctrl_data may legitimately
-	// be null if eControlAnimation isn't captured by `this` — we want to see
-	// when that happens.
-	if (m_object->xrr_mirror_anim)
-	{
-		static std::unordered_map<u32, u32> s_last_log;
-		const u32 oid = (u32)m_object->ID();
-		const u32 now = Device.dwFrame;
-		const u32 last = s_last_log.count(oid) ? s_last_log[oid] : 0;
-		if (now - last >= 30)
-		{
-			s_last_log[oid] = now;
-			Msg("[xrRazom][select-anim] id=%u frame=%u motion=%d anim_end=%d "
-				"ctrl_data=%p m_state_atk=%d override=%d",
-				oid, now,
-				(int)cur_anim_info().get_motion(),
-				(int)anim_end,
-				(void*)ctrl_data,
-				(int)m_state_attack,
-				(int)m_override_animation);
-		}
-	}
-
 	if (!ctrl_data) return;
 
 	if (m_state_attack && !anim_end && m_override_animation == eAnimUndefined

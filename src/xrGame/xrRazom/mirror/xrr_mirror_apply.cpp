@@ -10,7 +10,10 @@
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"
 
-static const bool XRR_TRACE_MONSTER_APPLY = true;
+// Per-tick diagnostic for mirror NPC state apply.  Off by default — flip to
+// true for surgical debugging only (writes thousands of lines per minute
+// per active monster).  Block at apply_monster_flags() guards on this flag.
+static const bool XRR_TRACE_MONSTER_APPLY = false;
 
 namespace {
     std::unordered_map<u16, u8>  s_last_ability;
@@ -42,6 +45,8 @@ void xrr_clear_monster_ability_state()
 #include "ai/monsters/control_animation_base.h"
 #include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "ai/monsters/burer/burer.h"
+#include "ai/monsters/controller/controller.h"
+#include "ai/monsters/controller/controller_psy_hit.h"
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "../Include/xrRender/animation_motion.h"
 #include "../sync/xrr_mirror_map.h"
@@ -386,25 +391,13 @@ static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
     case MA_BLOODSUCKER_VAMPIRE:
         bm->anim().set_override_animation(eAnimCapturePrepare, 1);
         break;
-    case MA_CONTROLLER_PSY_0:
-    case MA_CONTROLLER_PSY_1:
-    case MA_CONTROLLER_PSY_2:
-    case MA_CONTROLLER_PSY_3:
-    {
-        u8 stage = ability - MA_CONTROLLER_PSY_0;
-        if (ability != prev_ability)
-        {
-            char motion_name[32];
-            xr_sprintf(motion_name, sizeof(motion_name), "psy_attack_%u", (unsigned)stage);
-            if (IKinematicsAnimated* sa = smart_cast<IKinematicsAnimated*>(bm->Visual()))
-            {
-                MotionID m = sa->ID_Cycle_Safe(motion_name);
-                if (m)
-                    sa->PlayCycle(m, TRUE);
-            }
-        }
-        break;
-    }
+    // MA_CONTROLLER_PSY_0..3 cases removed — controller psy-hit now syncs via
+    // vanilla CControllerPsyHit on the mirror (MONSTER_PSY_HIT_BEGIN/END).
+    // The xrr_ability byte still cycles 0..3 on host (CControllerPsyHit::on_event
+    // updates it as each stage starts) and is broadcast, but the visual is
+    // driven by the mirror's own com running through eventAnimationEnd —
+    // PlayCycle would clobber the captured eControlAnimation slot.
+    // See xrr_handle_monster_psy_hit_begin in this file.
     case MA_RUN_ATTACK:
     {
         if (IKinematicsAnimated* sa = smart_cast<IKinematicsAnimated*>(bm->Visual()))
@@ -910,4 +903,64 @@ void xrr_handle_monster_rotation_jump_end(XrrReader& rd)
     if (!jc_rot) return;
     if (bm->control().get_capturer(ControlCom::eControlAnimation) != jc_rot) return;
     jc_rot->notify_end();
+}
+
+// ── MONSTER_PSY_HIT_BEGIN handler ────────────────────────────────────────────
+// Peer-side activation of vanilla CControllerPsyHit on a mirrored controller,
+// triggered by host's CControllerPsyHit::activate rising-edge (detected in
+// xrr_ai_broadcast.cpp via xrr_action == eComCustom1).  Routes through
+// CControllerPsyHit::mirror_activate which sets the entry sentinel and triggers
+// vanilla's 4-stage anim sequence (psy_attack_0..3) driven by eventAnimationEnd.
+// Mirror short-circuits skip death_glide_*/hit (host-only damage/camera/weapon).
+void xrr_handle_monster_psy_hit_begin(XrrReader& rd)
+{
+    u16 host_id = rd.r_u16();
+    if (!rd.good()) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel) return;
+    u16 client_id = mgr->mirrors().client_id(host_id);
+    if (client_id == u16(-1)) return;
+    CObject* obj = Level().Objects.net_Find(client_id);
+    CController* ctrl = smart_cast<CController*>(obj);
+    if (!ctrl || !ctrl->m_psy_hit) return;
+
+    ctrl->m_psy_hit->mirror_activate();
+}
+
+// ── MONSTER_PSY_HIT_END host-side send (engine bridge) ───────────────────────
+// Called from CControllerPsyHit::deactivate() on the host — single chokepoint
+// for both natural 4-stage completion AND every early-exit path.  Mirror
+// triggers its own deactivate on receipt so the same vanilla cleanup runs.
+void xrr_send_monster_psy_hit_end(u16 host_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    XrrWriter w;
+    w.w_u16(host_id);
+    mgr->send_rpc_all(XrrMsgType::MONSTER_PSY_HIT_END, w.buf);
+}
+
+// ── MONSTER_PSY_HIT_END handler (peer-side) ──────────────────────────────────
+// Triggers the mirror's deactivate via CControl_Manager::deactivate(eComCustom1)
+// which calls CControllerPsyHit::deactivate() — the mirror branch there skips
+// the host-only weapon-unblock/ability-effect work but still does
+// release_pure/unsubscribe and zeros xrr_ability so eControlAnimation returns
+// to CControlAnimationBase and locomotion resumes.  Mirror guard in deactivate()
+// prevents loopback (xrr_send_monster_psy_hit_end short-circuits on xrr_mirror_anim).
+void xrr_handle_monster_psy_hit_end(XrrReader& rd)
+{
+    u16 host_id = rd.r_u16();
+    if (!rd.good()) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel) return;
+    u16 client_id = mgr->mirrors().client_id(host_id);
+    if (client_id == u16(-1)) return;
+    CObject* obj = Level().Objects.net_Find(client_id);
+    CController* ctrl = smart_cast<CController*>(obj);
+    if (!ctrl || !ctrl->m_psy_hit) return;
+
+    if (ctrl->control().get_capturer(ControlCom::eControlAnimation) != ctrl->m_psy_hit) return;
+    ctrl->control().deactivate(ctrl->m_psy_hit);
 }

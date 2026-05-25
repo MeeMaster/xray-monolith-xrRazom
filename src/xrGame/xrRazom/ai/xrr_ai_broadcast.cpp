@@ -611,32 +611,47 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
         }
     }
 
-    // xrr_action == eControlRotationJump rising-edge: ship side + flags so
-    // peer activates vanilla CControlRotationJump on the mirror.  Engine
-    // drives eStop→eRun via eventAnimationEnd; MONSTER_ROTATION_JUMP_END
-    // closes out via the notify_end() chokepoint.  Tracked via prev.last_xrr_action
-    // because rotation-jump doesn't have a FLAG_ bit (no need to expand byte).
+    // xrr_action rising-edge dispatch — vanilla com activations replicated to
+    // mirrors via reliable BEGIN messages.  Tracked through prev.last_xrr_action
+    // (no need to expand the AI flag byte; chain transitions like
+    // Jump→RotationJump within one tick handled correctly because the
+    // comparison is against the previous value, not a binary flag).
     if (!is_stalker)
     {
         CBaseMonster* bm = smart_cast<CBaseMonster*>(mon);
         const u8 act_now = bm ? bm->xrr_action : u8(0);
-        if (act_now == ControlCom::eControlRotationJump
-            && prev.last_xrr_action != ControlCom::eControlRotationJump)
+        const u8 act_prev = prev.last_xrr_action;
+
+        if (bm && XrrNetManager::get() && act_now != act_prev)
         {
-            auto* jc_rot = bm->com_man().get_rotation_jump_control();
-            if (jc_rot && XrrNetManager::get())
+            // CControlRotationJump (180° decel-turn): ship side + flags.
+            if (act_now == ControlCom::eControlRotationJump)
             {
-                const u32 jf = jc_rot->setup_data().flags.flags;
-                u8 flags = 0;
-                if (bm->xrr_rotation_right)                              flags |= 0x01;
-                if (jf & SControlRotationJumpData::eStopAtOnce)          flags |= 0x02;
-                if (jf & SControlRotationJumpData::eRotateOnce)          flags |= 0x04;
+                auto* jc_rot = bm->com_man().get_rotation_jump_control();
+                if (jc_rot)
+                {
+                    const u32 jf = jc_rot->setup_data().flags.flags;
+                    u8 flags = 0;
+                    if (bm->xrr_rotation_right)                              flags |= 0x01;
+                    if (jf & SControlRotationJumpData::eStopAtOnce)          flags |= 0x02;
+                    if (jf & SControlRotationJumpData::eRotateOnce)          flags |= 0x04;
+                    XrrWriter rw;
+                    rw.w_u16(u16(host_id));
+                    rw.w_u8(flags);
+                    XrrNetManager::get()->send_rpc_all(XrrMsgType::MONSTER_ROTATION_JUMP_BEGIN, rw.buf);
+                }
+            }
+            // CControllerPsyHit (4-stage psy attack): no params — stage
+            // progression is internal via eventAnimationEnd on the mirror.
+            // Hosted at eComCustom1 slot (controller.cpp:72).
+            else if (act_now == ControlCom::eComCustom1)
+            {
                 XrrWriter rw;
                 rw.w_u16(u16(host_id));
-                rw.w_u8(flags);
-                XrrNetManager::get()->send_rpc_all(XrrMsgType::MONSTER_ROTATION_JUMP_BEGIN, rw.buf);
+                XrrNetManager::get()->send_rpc_all(XrrMsgType::MONSTER_PSY_HIT_BEGIN, rw.buf);
             }
         }
+
         prev.last_xrr_action = act_now;
     }
 

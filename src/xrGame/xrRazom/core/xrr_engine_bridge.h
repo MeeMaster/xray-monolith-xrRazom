@@ -266,6 +266,14 @@ void xrr_send_monster_jump_end(u16 host_id);
 // so its mirror exits the rotation cycle via the same engine event chain.
 void xrr_send_monster_rotation_jump_end(u16 host_id);
 
+// Controller psy-hit termination broadcast — host-only.  Called from
+// CControllerPsyHit::deactivate() (single chokepoint for both natural 4-stage
+// completion AND every early-exit path: on_event-overflow, on_death,
+// on_target_relcase, check_conditions_final).  Peer's END handler triggers
+// the mirror's deactivate via the same chain so its 4-stage anim sequence
+// exits cleanly and eControlAnimation returns to CControlAnimationBase.
+void xrr_send_monster_psy_hit_end(u16 host_id);
+
 // Physics sync hooks — replicate impulse events bidirectionally and mark
 // explosion blast areas for physics tracking. No-op outside an active session.
 void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,

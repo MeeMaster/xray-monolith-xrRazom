@@ -322,6 +322,30 @@ enum class XrrMsgType : u8
     // eControlRotationJump → on_release frees capture chain.
     // Payload: u16 host_id.
     MONSTER_ROTATION_JUMP_END = 0x7A,
+
+    // --- Controller psy-hit activation (host → all) ---
+    // Reliable rising-edge signal for xrr_action == eComCustom1 (the slot
+    // controller's m_psy_hit is registered at): peer calls
+    // CControllerPsyHit::mirror_activate so vanilla psy-hit runs on the mirror.
+    // Engine drives the 4-stage anim sequence (psy_attack_0..3) internally via
+    // eventAnimationEnd; mirror short-circuits skip death_glide_*/hit (those
+    // touch Actor()/camera/weapon-block/damage — handled separately by
+    // MONSTER_ABILITY_EFFECT 0x32 on the targeted-peer side).
+    // Replaces the old MA_CONTROLLER_PSY_0..3 PlayCycle path that got clobbered
+    // by next-frame SelectAnimation within ~1 frame because raw PlayCycle
+    // didn't update CControlAnimationBase's cur_anim_info state.
+    // Payload: u16 host_id.
+    MONSTER_PSY_HIT_BEGIN = 0x7B,
+
+    // --- Controller psy-hit termination (host → all) ---
+    // Reliable signal sent from host's CControllerPsyHit::deactivate() — the
+    // single chokepoint for natural 4-stage completion AND every early-exit
+    // path (on_event-overflow, on_death, on_target_relcase,
+    // check_conditions_final).  Peer triggers its mirror's deactivate
+    // (bm->control().deactivate(eComCustom1)) so the same vanilla cleanup runs
+    // and eControlAnimation returns to CControlAnimationBase.
+    // Payload: u16 host_id.
+    MONSTER_PSY_HIT_END = 0x7C,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

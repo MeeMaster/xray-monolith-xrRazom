@@ -107,6 +107,21 @@ void CControllerPsyHit::activate()
 	m_man->capture_pure(this);
 	m_man->subscribe(this, ControlCom::eventAnimationEnd);
 
+	// xrRazom mirror short-circuit: skip path_stop/move_stop, ctrl_dir
+	// target-angle (needs m_target — mirror has none), and set_sound_state
+	// (host-side sounds replicate via the standard NPC sound-sync channel).
+	// Just seed stage 0 and play_anim() — engine drives stages 1..3 via
+	// eventAnimationEnd, mirror branch in on_event skips death_glide_*.
+	if (m_xrr_mirror_entry != 0xFF)
+	{
+		m_xrr_mirror_entry = 0xFF;
+		m_current_index = 0;
+		m_blocked = false;
+		m_object->xrr_ability = MA_CONTROLLER_PSY_0;
+		play_anim();
+		return;
+	}
+
 	m_man->path_stop(this);
 	m_man->move_stop(this);
 
@@ -128,12 +143,37 @@ void CControllerPsyHit::activate()
 	set_sound_state(ePrepare);
 }
 
+void CControllerPsyHit::mirror_activate()
+{
+	// Peer-side activation: bypass check_start_conditions (no target on
+	// mirror), seed the sentinel so activate() short-circuits, then route
+	// through CControl_Manager so the on_start_control(eComCustom1)
+	// subscription chain fires for proper cleanup on deactivate.
+	m_xrr_mirror_entry = 1;
+	m_man->capture(this, ControlCom::eComCustom1);
+	m_man->activate(ControlCom::eComCustom1);
+}
+
 void CControllerPsyHit::deactivate()
 {
+	// xrRazom: deactivate() is the single chokepoint for psy-hit termination —
+	// called for both natural 4-stage completion AND every early-exit path
+	// (on_event-overflow, on_death, on_target_relcase, check_conditions_final).
+	// Host broadcasts MONSTER_PSY_HIT_END so the mirror exits via the same
+	// chain.  Mirror-gated to avoid loopback when peer's END handler triggers
+	// this deactivate.
+	CBaseMonster* bm = smart_cast<CBaseMonster*>(m_object);
+	const bool mirror = bm && bm->xrr_mirror_anim;
+	if (!mirror)
+		xrr_send_monster_psy_hit_end(u16(m_object->ID()));
+
 	m_man->release_pure(this);
 	m_man->unsubscribe(this, ControlCom::eventAnimationEnd);
 
-	if (m_blocked)
+	// Host-only: weapon-unblock / proxy psy-end effect.  Mirror has no
+	// Actor()/proxy interaction here — the actor-side damage + camera + weapon
+	// block on the *targeted* peer flows via MONSTER_ABILITY_EFFECT (0x32).
+	if (m_blocked && !mirror)
 	{
 		if (m_target_is_proxy)
 		{
@@ -155,13 +195,21 @@ void CControllerPsyHit::deactivate()
 	m_target              = nullptr;
 	m_target_is_proxy     = false;
 
-	set_sound_state(eNone);
+	if (!mirror)
+		set_sound_state(eNone);
 }
 
 void CControllerPsyHit::on_event(ControlCom::EEventType type, ControlCom::IEventData* data)
 {
 	if (type == ControlCom::eventAnimationEnd)
 	{
+		// xrRazom mirror short-circuit: drive the 4-stage anim sequence locally
+		// but skip every side-effecting branch (death_glide_*, hit) — those
+		// touch Actor()/camera/weapon-block/damage and only make sense on host.
+		// Damage flows separately via MONSTER_ABILITY_EFFECT (0x32).
+		CBaseMonster* bm = smart_cast<CBaseMonster*>(m_object);
+		const bool mirror = bm && bm->xrr_mirror_anim;
+
 		if (m_current_index < 3)
 		{
 			m_current_index++;
@@ -169,14 +217,17 @@ void CControllerPsyHit::on_event(ControlCom::EEventType type, ControlCom::IEvent
 
 			m_object->xrr_ability = u8(MA_CONTROLLER_PSY_0 + m_current_index);
 
-			switch (m_current_index)
+			if (!mirror)
 			{
-			case 1: death_glide_start();
-				break;
-			case 2: hit();
-				break;
-			case 3: death_glide_end();
-				break;
+				switch (m_current_index)
+				{
+				case 1: death_glide_start();
+					break;
+				case 2: hit();
+					break;
+				case 3: death_glide_end();
+					break;
+				}
 			}
 		}
 		else

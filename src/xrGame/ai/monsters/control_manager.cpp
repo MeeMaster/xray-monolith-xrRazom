@@ -362,11 +362,15 @@ void CControl_Manager::activate(ControlCom::EControlType type)
 	check_active_com(m_control_elems[type], eAdd);
 	m_object->on_activate_control(type);
 
-	if (type >= ControlCom::eControlJump && type <= ControlCom::eControlMeleeJump)
+	// xrRazom: cache the active 3rd-level com on the monster so the broadcast
+	// tick can detect rising edges (per-com BEGIN messages for jump,
+	// rotation-jump, run-attack, threaten, melee-jump).  eComCustom1 is also
+	// tracked because CControllerPsyHit lives there (controller.cpp:72) — its
+	// activation is the rising edge for MONSTER_PSY_HIT_BEGIN.
+	if ((type >= ControlCom::eControlJump && type <= ControlCom::eControlMeleeJump)
+		|| type == ControlCom::eComCustom1)
 	{
 		m_object->xrr_action = static_cast<u8>(type);
-		Msg("[xrRazom][ctrl-mgr] id=%u ACTIVATE type=%u xrr_action=%u",
-			m_object->ID(), (unsigned)type, (unsigned)m_object->xrr_action);
 	}
 }
 
@@ -376,10 +380,7 @@ void CControl_Manager::deactivate(ControlCom::EControlType type)
 	check_active_com(m_control_elems[type], eRemove);
 
 	if (m_object->xrr_action == static_cast<u8>(type))
-	{
-		Msg("[xrRazom][ctrl-mgr] id=%u DEACTIVATE type=%u", m_object->ID(), (unsigned)type);
 		m_object->xrr_action = 0;
-	}
 }
 
 void CControl_Manager::deactivate(CControl_Com* com)
