@@ -579,7 +579,7 @@ u32 XrrAiBroadcast::target_period_ms(u32 npc_count, u32 peer_count) const
     u32 load = npc_count * peer_count;
     if (load > 600) return 66;  // ~15 Hz — extreme load
     if (load > 300) return 33;  // ~30 Hz — heavy load
-    return 0;                    // every host frame — NEAR band at host FPS
+    return 16;                  // ~60 Hz cap — NEAR band ceiling, independent of host FPS
 }
 
 // ── Main tick ─────────────────────────────────────────────────────────────────

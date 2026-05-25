@@ -12,11 +12,11 @@ constexpr float XRR_BAND_MID_SQ   =  100.f * 100.f;   //  50 – 100 m
 constexpr float XRR_BAND_FAR_SQ   =  200.f * 200.f;   // 100 – 200 m
 
 // Tick-skip intervals per band: how many ticks between sends.
-// Base tick rate = host FPS (period 0 under normal load).
-constexpr u32   XRR_SKIP_NEAR     =  1;   // every frame (host FPS)
-constexpr u32   XRR_SKIP_MID      =  3;   // every 3rd frame (~25 Hz @ 75fps)
-constexpr u32   XRR_SKIP_FAR      =  8;   // every 8th frame (~9 Hz @ 75fps)
-constexpr u32   XRR_SKIP_VERY_FAR = 20;   // every 20th frame (~4 Hz @ 75fps)
+// Base tick rate = 60 Hz (period 16 ms under normal load; coarser under heavy load).
+constexpr u32   XRR_SKIP_NEAR     =  1;   // every tick (~60 Hz)
+constexpr u32   XRR_SKIP_MID      =  3;   // every 3rd tick (~20 Hz)
+constexpr u32   XRR_SKIP_FAR      =  8;   // every 8th tick (~7.5 Hz)
+constexpr u32   XRR_SKIP_VERY_FAR = 20;   // every 20th tick (~3 Hz)
 
 // Per-tick amortization cap: max write_entity calls per tick.
 constexpr u32   XRR_AMORT_CAP     = 20;
@@ -41,9 +41,10 @@ struct AiSentState
     xr_string last_weapon_section;     // last transmitted weapon section for delta detection
 };
 
-// Host-side broadcast loop: runs every host frame (distance-band skip intervals
-// throttle per-NPC rate). Iterates all online stalkers and monsters, computes
-// per-entity delta masks, and sends a batched ALIFE_NPC_STATE_BULK packet.
+// Host-side broadcast loop: capped at ~60 Hz (16 ms period under normal load;
+// 33 / 66 ms under heavy / extreme NPC×peer load). Distance-band skip intervals
+// throttle per-NPC rate on top of that. Iterates all online stalkers and monsters,
+// computes per-entity delta masks, and sends a batched ALIFE_NPC_STATE_BULK packet.
 //
 // Called from XrrNetManager::update() — host side only.
 class XrrAiBroadcast

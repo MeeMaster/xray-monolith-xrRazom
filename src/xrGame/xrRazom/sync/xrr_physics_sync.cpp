@@ -65,10 +65,14 @@ static constexpr float PHYS_BAND_NEAR_SQ    = 10.f * 10.f;
 static constexpr float PHYS_BAND_MID_SQ     = 25.f * 25.f;
 static constexpr float PHYS_BAND_FAR_SQ     = 50.f * 50.f;
 
-static constexpr u32   PHYS_SKIP_NEAR       = 1;    // every host frame  (~host fps)
-static constexpr u32   PHYS_SKIP_MID        = 3;    // ~25 Hz @ 75 fps
-static constexpr u32   PHYS_SKIP_FAR        = 8;    // ~9 Hz  @ 75 fps
-static constexpr u32   PHYS_SKIP_VERY_FAR   = 20;   // ~4 Hz  @ 75 fps
+// Outer emit cap — gates the broadcast loop so PHYS_SKIP_* counts are in
+// 60 Hz ticks regardless of host FPS.  NEAR-band emits never exceed 60 Hz.
+static constexpr u32   EMIT_PERIOD_MS       = 16;   // ~60 Hz
+
+static constexpr u32   PHYS_SKIP_NEAR       = 1;    // every tick  (~60 Hz)
+static constexpr u32   PHYS_SKIP_MID        = 3;    // ~20 Hz
+static constexpr u32   PHYS_SKIP_FAR        = 8;    // ~7.5 Hz
+static constexpr u32   PHYS_SKIP_VERY_FAR   = 20;   // ~3 Hz
 
 static constexpr u32   PHYS_AMORT_CAP       = 16;   // max entries written per host frame
 
@@ -533,6 +537,7 @@ void XrrPhysBroadcast::reset()
     m_body_disabled.clear();
     g_proxy_autodisable_off.clear();
     m_tick = 0;
+    m_emit_accum = 0;
     m_housekeep_accum = 0;
     m_scan_accum = 0;
     m_freeze_accum = 0;
@@ -700,6 +705,13 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     }
 
     if (!g_pGameLevel) return;
+
+    // 60 Hz cap on the broadcast loop.  m_tick advances at this rate, so
+    // PHYS_SKIP_* counts are 60 Hz ticks regardless of host FPS; NEAR-band
+    // emits ceiling at ~60 Hz instead of running unbounded at host frame rate.
+    m_emit_accum += dt_ms;
+    if (m_emit_accum < EMIT_PERIOD_MS) return;
+    m_emit_accum -= EMIT_PERIOD_MS;
 
     ++m_tick;
 

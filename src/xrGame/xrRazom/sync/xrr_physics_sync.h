@@ -79,7 +79,8 @@ private:
     xr_set<u16>                      m_freeze_candidates; // items with active physics to check for settle
     xr_hash_map<u16, KinObjectState> m_kin_snapshots;   // peer-side: last 2 broadcasts per object
     xr_set<u16>                      m_body_disabled;   // peer-side: shells we've Disabled (one-shot)
-    u32 m_tick{ 0 };               // host frame counter (drives distance-band skip)
+    u32 m_tick{ 0 };               // 60 Hz tick counter (drives distance-band skip)
+    u32 m_emit_accum{ 0 };         // gates the broadcast loop at EMIT_PERIOD_MS
     u32 m_housekeep_accum{ 0 };    // drives 10 Hz settle/change detection
     u32 m_scan_accum{ 0 };         // drives 1 Hz proximity scan
     u32 m_freeze_accum{ 0 };
