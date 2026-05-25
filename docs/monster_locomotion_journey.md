@@ -172,55 +172,90 @@ entirely. With it off, no com captures `eControlAnimation` on the mirror,
 **Cost**: mirrors don't play jump anims during host attacks. Pseudodog's
 rotation-jump-driven dynamic moves render as plain turns on peer.
 
-## Current state (this commit)
+### 7. Vanilla `CControlJump` on mirror — v6 (shipped 2026-05-26, commit `fe7178a2`)
+
+Research agent unblocked the v5 deadlock by correcting the capture-leak diagnosis: `CBaseMonster::shedule_Update` and `UpdateCL` already skip `control().update_schedule/frame()` on mirrors, so AI coms cannot fire there. The capture leak was self-inflicted — the custom FSM was writing `ctrl_data->global.set_motion()` through a slot the FSM itself never captured. **Going through the proper capture/activate chain eliminates the whole class of failure.**
+
+Architecture: instead of imitating jump phases, run vanilla `CControlJump` directly on the mirror with three surgical short-circuits.
+
+- `CControlJump::activate()` short-circuits when `m_data.mirror_entry_cur != 0xFF` — skips `start_jump`'s path-builder/physics/target work; just seeds the anim state machine and calls `select_next_anim_state()`. Engine fires `eventAnimationEnd` from the kinematics callback, advancing prepare→glide automatically.
+- `on_event(eventAnimationStart)` `xrr_mirror_anim` guard skips the physics `Jump()` impulse (would launch mirror through geometry relative to NET-interpolated position).
+- `grounding()` mirror short-circuit + host-side broadcast hook.
+- `stop()` host-side broadcast hook for every termination path.
+
+Wire: three reliable messages.
+
+- `MONSTER_JUMP_BEGIN = 0x76` — `(u16 host_id, u8 entry_state)` where entry_state is the **pre-call** `(cur, prev)` of `EStateAnimJump`. Cached in `CControlJump::m_xrr_entry_cur/prev` written in `start_jump` right before `select_next_anim_state` — post-call values would skip the prepare motion (e.g. snork's windup).
+- `MONSTER_JUMP_GROUND = 0x77` — host's `CControlJump::grounding()` chokepoint. Replaces the `FLAG_MONSTER_JUMP_GROUND` bit on `ALIFE_NPC_STATE_BULK` which was unreliable + distance-throttled and frequently missed the sub-second ground window.
+- `MONSTER_JUMP_END = 0x78` — host's `CControlJump::stop()` chokepoint. Catches the termination paths that bypass `grounding()` (velocity bounce while airborne, ePrepareSkip with no glide, ground motion invalid). Without this the mirror parks in the glide loop indefinitely.
+
+Mirror activation goes through `CControlManagerCustom::mirror_jump(u8 cur, u8 prev)` (sibling to vanilla `jump()`, bypasses `check_start_conditions`/`GetScriptControl`). Uses `m_man->capture(eControlJump) + activate(eControlJump)` — so the existing `on_start_control(eControlJump)` → `eventJumpEnd` subscription chain handles cleanup automatically. No new release plumbing needed.
+
+**4 bug-fix iterations during testing** (lessons captured below):
+
+1. Used `xrr_resolve_host_id` to resolve the mirror — wrong! That helper is for items / world-objects (`xrr_mirror_map`). NPC mirrors live in `MirrorRegistry`, resolved via `mgr->mirrors().client_id(host_id)` (same as `ALIFE_NPC_STATE_BULK`).
+2. Wire shipped **post-call** entry state. Broadcast tick samples `jc->get_anim_state_*()` after `start_jump` ran and `select_next_anim_state` already advanced. Snork: pre-call `(Prepare=0, None=4)` → wire `0x04` (windup); post-call `(Glide=2, Prepare=0)` → wire `0x20` (skipped windup). Fixed by caching pre-call state in `start_jump`.
+3. `FLAG_MONSTER_JUMP_GROUND` rising edge missed entirely for half of test jumps — host's ground state completed within ONE broadcast skip window. Added the reliable `MONSTER_JUMP_GROUND` signal.
+4. Even with reliable ground signal, perma-glide on terminations that bypass `grounding()` — velocity bounce while airborne fires `stop()` directly. Added reliable `MONSTER_JUMP_END` from `stop()` chokepoint.
+
+Tested: snork + pseudodog with 0 freezes across multiple jump cycles through all four termination paths. Deleted: XRR_JP_* 6-phase FSM block (control_animation_base_update.cpp:128-253), `XRR_MIRROR_DISABLE_JUMP_FSM` toggle, `xrr_mirror_jump/_t/_ground_seen` fields on `CBaseMonster`.
+
+### 8. Vanilla `CControlRotationJump` on mirror — v7 (shipped 2026-05-26, commit `41b3dbb6`)
+
+Same playbook applied to the original "180-turn freeze" from iteration 1 — finally fixed cleanly by the engine-driven architecture. Single-pass implementation, first-try success, no bug-fix iterations (playbook was now established).
+
+- Two reliable messages: `MONSTER_ROTATION_JUMP_BEGIN = 0x79` `(u16 host_id, u8 flags)` where flags pack `right_side|eStopAtOnce|eRotateOnce`, and `MONSTER_ROTATION_JUMP_END = 0x7A` `(u16 host_id)`.
+- `CControlRotationJump` has no `stop()` chokepoint — it fires `notify(eventRotationJumpEnd, 0)` directly at 4 sites. Added a `notify_end()` helper that wraps the notify + sends `MONSTER_ROTATION_JUMP_END` (mirror-gated to avoid loopback). Replaced all 4 inline sites with the helper.
+- `CControlRotationJump::activate()` mirror short-circuit skips EnemyMan deref + path_stop/move_stop + build_path_line.
+- `on_event(eventAnimationEnd)` mirror branch writes `anim_run_*s` motion directly instead of `build_line_second`'s path-build work.
+- Rising-edge detection on `xrr_action == eControlRotationJump` via new `AiSentState::last_xrr_action u8` field — no FLAG_ byte expansion needed. Handles chain transitions (Jump→RotationJump in one tick) correctly because comparison is against the *value*.
+- Deleted: `MA_ROTATION_JUMP_L/R` direct-PlayCycle cases in `apply_monster_ability` + mapping in `derive_monster_ability`. Enum entries retained but unused.
+
+Tested in-game: full decel-turn animation plays on peer mirror, locomotion doesn't clobber, mirror returns to normal locomotion cleanly.
+
+## Current state (post-iteration 8)
 
 ### Code
 - State-driven locomotion sync (action + turn flags + turn intent via `xrr_turn_sync`).
 - Mirror-aware `SetTurnAnimation` reads `xrr_turn_sync`.
 - `SelectVelocities` skipped on mirrors.
 - `post_fsm_update` and `ProcessScripts` guarded against mirror state stomping.
-- `GetActionFromPath` sampled at broadcast time (made public).
-- Apply always reaches locomotion (no early-returns for jump/ability).
+- `GetActionFromPath` sampled at broadcast time (public).
+- Apply always reaches locomotion (no early-returns).
 - Override-clear gated on `!in_ability`.
-- Custom jump FSM disabled via `XRR_MIRROR_DISABLE_JUMP_FSM` toggle.
+- **Vanilla `CControlJump` runs on mirror** via `CControlManagerCustom::mirror_jump`, driven by reliable BEGIN/GROUND/END messages.
+- **Vanilla `CControlRotationJump` runs on mirror** via `CControlManagerCustom::mirror_rotation_jump`, driven by reliable BEGIN/END messages.
 
-### Diagnostics (enabled, will be stripped before merge)
-- `XRR_TRACE_MONSTER_LOCO = true` (host broadcast)
-- `XRR_TRACE_MONSTER_APPLY = true` (peer apply)
-- `XRR_TRACE_MIRROR_UPDATE = true` (mirror update heartbeat)
+### Diagnostics (still enabled, low-volume)
+
+- `XRR_TRACE_MONSTER_LOCO` (host broadcast)
+- `XRR_TRACE_MONSTER_APPLY` (peer apply — useful for ts/ability transitions)
 - `[xrRazom][turn-NOOP]` detector inside `SetTurnAnimation`
-- `[xrRazom][select-anim]` tracer inside `select_animation()` lowercase
 
-### Files touched (engine — 6 files, all minimal)
-- `src/xrGame/ai/monsters/basemonster/base_monster.h` — `xrr_turn_sync` field
-- `src/xrGame/ai/monsters/basemonster/base_monster_startup.cpp` — init field to 0
-- `src/xrGame/ai/monsters/basemonster/base_monster_think.cpp` — `xrr_mirror_anim` early-out in `post_fsm_update`
-- `src/xrGame/ai/monsters/basemonster/base_monster_script.cpp` — same early-out in `ProcessScripts`
-- `src/xrGame/ai/monsters/control_animation_base.h` — public `GetActionFromPath`, new `xrr_clear_override_animation_force` method
-- `src/xrGame/ai/monsters/control_animation_base.cpp` — `select-anim` diagnostic
-- `src/xrGame/ai/monsters/control_animation_base_update.cpp` — force-clear impl, mirror branch in `SetTurnAnimation`, `SelectVelocities` mirror guard, jump-FSM disable toggle, mirror-update heartbeat, turn-NOOP detector
+Stripped: per-jump diagnostics (`[xrr][jump-send/recv/act]`, `[xrr][mirror_jump]`, `[xrr][anim-end]`), the `XRR_MIRROR_DISABLE_JUMP_FSM` toggle, the `XRR_TRACE_MIRROR_UPDATE` heartbeat, the `[xrRazom][select-anim]` tracer.
 
-### Files touched (xrRazom)
-- `src/xrGame/xrRazom/ai/xrr_ai_broadcast.cpp` — packed-vtier extract, `GetActionFromPath` sampling, host-side trace
-- `src/xrGame/xrRazom/core/xrr_engine_bridge.h` — `xrr_force_clear_override_animation` declaration
-- `src/xrGame/xrRazom/mirror/xrr_mirror_apply.cpp` — decoded apply, always-run locomotion, peer-side trace
+### Engine files now touched (cumulative)
+
+- `basemonster/base_monster.h` / `_startup.cpp` / `_think.cpp` / `_script.cpp` — `xrr_turn_sync` field + mirror early-outs.
+- `control_animation_base.h` / `_base_update.cpp` / `_animation.cpp` — public `GetActionFromPath`, mirror branch in `SetTurnAnimation`, `SelectVelocities` mirror guard, force-clear helper. (XRR_JP_* FSM block deleted in iteration 7.)
+- `control_jump.h` / `.cpp` — `SControlJumpData::mirror_entry_cur/prev` sentinel, `m_xrr_entry_cur/prev` pre-call cache, mirror short-circuit in `activate()`, `xrr_mirror_anim` guards in `on_event` + `update_frame`, public `grounding()`, host-side broadcast hooks in `grounding()` + `stop()`.
+- `control_rotation_jump.h` / `.cpp` — `SControlRotationJumpData::mirror_entry_flags` sentinel, mirror short-circuit in `activate()` + `on_event`, public `notify_end()` helper consolidating 4 notify sites.
+- `control_manager_custom.h` / `.cpp` — `mirror_jump()`, `mirror_rotation_jump()`, `get_rotation_jump_control()`.
+
+### xrRazom files
+
+- `xrr_net_rpc.h` / `.cpp` — five new XrrMsgType entries (0x76-0x7A) + dispatch.
+- `xrr_engine_bridge.h` — three new send declarations.
+- `xrr_ai_broadcast.cpp` / `.h` — rising-edge hooks for both BEGIN messages; new `AiSentState::last_xrr_action` field.
+- `xrr_mirror_apply.cpp` — five new handlers; `apply_monster_jump` reduced to one-liner; `MA_ROTATION_JUMP_L/R` cases removed.
 
 ## Open issues
 
-1. **Lost dynamic jump anims on mirrors** — rotation-jump-based "fast decel + turn" and proper jump-attack visuals are gone because the FSM is disabled. Tactical fix is to lock `SelectAnimation` against clobbering ability cycles for the cycle's duration. Strategic fix needs the next item.
+1. **1-frame visual stutter** between prepare blend ending and glide motion starting on the mirror. Vanilla host masks this with physics flight; mirror has NET-interpolated position so the gap shows as brief still pose. Perceptual, would need subframe blending to truly eliminate.
 
-2. **`eControlAnimation` capture/release on mirrors not understood** — our custom FSM tries to write `ctrl_data->global.set_motion()` directly without going through the vanilla capture/release dance. Some other com captures the slot and never releases on the mirror (no AI to drive the release), leaving `data()` returning NULL for our class. Pending research agent investigation.
+2. **Three vanilla coms still on raw PlayCycle path**: `CControlRunAttack` (bloodsucker run-charge), `CControlThreaten` (pseudogigant stomp), `CControllerPsyHit` (controller's 4-stage psy attack). Same engine-driven playbook applies — separate refactor task. Next free XrrMsgType slot: `0x7B`. See `project_monster_jump_sync.md` memory + commit history of the jump refactors for the established pattern.
 
-3. **No vanilla-style jump animation on peer** — host's `CControlJump` activation flow (`activate()` capturing `eControlAnimation` and orchestrating prepare→glide→ground) is the canonical way; we sidestepped it. Worth understanding whether we can drive vanilla `CControlJump::activate` from the mirror directly with synthesised inputs.
-
-## Path forward
-
-Spawn a research agent to:
-1. Read `CControlJump`, `CControlRotationJump`, the control manager's capture/release, and our custom FSM.
-2. Identify who's holding `eControlAnimation` captured on the mirror.
-3. Recommend whether to fix the capture story (option A), drive vanilla `CControlJump` directly on mirrors (option B), or replace the FSM with cycle-lock-extended ability sync (option C).
-
-Research prompt prepared in conversation — not yet executed. Branch this work.
+3. **`CControlMeleeJump` never synced on peer** — chimera/bloodsucker single-stage lunge currently invisible on mirror. New feature, not bug. Same playbook applies.
 
 ## Lessons (in order of bite)
 
@@ -233,3 +268,13 @@ Research prompt prepared in conversation — not yet executed. Branch this work.
 4. **Diagnostics earn their keep.** Three hypotheses (mirror not updating, SetCurAnim no-op, ctrl_data null) all looked equally likely from static reading. One log line resolved it. Add diagnostics earlier next time.
 
 5. **Mirrors are not host monsters with the AI stub'd out.** They lack path, enemy, yaw_target, direction subsystem state. Every vanilla function that reads those returns garbage. When porting vanilla behavior to mirrors, ask first: "what inputs does this function actually consume, and which of them does the mirror have?"
+
+6. **Vanilla coms ARE the replication primitive.** Iteration 7's key insight: don't imitate `CControlJump`'s state machine with our own FSM — activate vanilla `CControlJump` itself on the mirror with surgical short-circuits. The engine's existing capture/release plumbing, `eventAnimationEnd` advance, and `on_release` cleanup all work for free. The custom FSM tried to imitate this and silently failed via a self-inflicted capture-confusion race that took 3 sessions to even understand.
+
+7. **Reliable signals beat unreliable bulk for sub-second events.** The `FLAG_MONSTER_JUMP_GROUND` bit on `ALIFE_NPC_STATE_BULK` (unreliable + distance-throttled) missed the ground window entirely in half of test jumps — host's ground state completed within one broadcast skip. Any event with a sub-second host-side window needs a dedicated reliable RPC, not a bit on the per-tick bulk.
+
+8. **Single termination chokepoint > distributed notify sites.** `CControlRotationJump` had 4 inline `m_man->notify(eventRotationJumpEnd, 0)` sites — easy to broadcast from one, miss the other three. Wrapping in a `notify_end()` helper made the wire-send hook trivially correct.
+
+9. **Use the right mirror-resolution helper.** `xrr_resolve_host_id` is for items / world-objects (backed by `xrr_mirror_map`). NPC mirrors are in a separate registry, resolved via `mgr->mirrors().client_id(host_id)` (same path as `ALIFE_NPC_STATE_BULK` apply). Wrong helper = silent no-op.
+
+10. **Sample pre-call state for replication, not post-call.** When mirroring a state machine that mutates+advances in `start_jump`/equivalent, the broadcast tick fires after the state already advanced. The replicated value is the **resolved post-advance state** unless you cache the pre-call values explicitly. We caught this in jump refactor bug #2 (snork shipped post-call → mirror skipped windup).
