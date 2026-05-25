@@ -1134,12 +1134,23 @@ void CAI_Stalker::UpdateCL()
 				// XFORM follow: CCustomMonster::UpdateCL line 558 does its own
 				// translate_over(NET_Last.p_pos) but skips when
 				// animation_movement_controlled() is true (walk/run cycles
-				// activate the animation movement controller).  Mirrors
-				// (both NPC and player-dummy) need the snap unconditionally
-				// otherwise XFORM stalls while body advances under ODE, and
-				// the rendered mesh + spatial::sphere lag behind the body's
-				// actual collision position.
-				XFORM().translate_over(NET_Last.p_pos);
+				// activate the animation movement controller).  NPC mirrors
+				// need the snap unconditionally otherwise XFORM stalls while
+				// body advances under ODE, and the rendered mesh +
+				// spatial::sphere lag behind the body's actual collision
+				// position.
+				//
+				// Player dummies SKIP this write: XFORM is authoritatively
+				// anchored by CRemotePhysSync::make_interpolation (called
+				// from CProxyStalker::UpdateCL) to the curve-sampled body
+				// position. NET_Last.p_pos here is the lagged wire pos
+				// (~50ms behind via NET_Latency); writing it would clobber
+				// XFORM for one frame before make_interpolation corrects it,
+				// causing visible mesh judder as XFORM ping-pongs between
+				// curve_pos (NumSteps ahead) and wire_pos (lagged) every
+				// frame during locomotion.
+				if (!xrr_is_player_dummy(ID()))
+					XFORM().translate_over(NET_Last.p_pos);
 
 				if (character_physics_support() && character_physics_support()->movement()->CharacterExist())
 				{

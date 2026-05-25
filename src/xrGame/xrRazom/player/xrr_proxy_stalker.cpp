@@ -96,7 +96,25 @@ void CProxyStalker::UpdateCL()
     // implement-this-approach-compressed-sparrow.md.)
     inherited::UpdateCL();
     if (m_phys_sync.active())
+    {
         m_phys_sync.make_interpolation();
+
+        // Vanilla g_Physics analog (CActor::g_Physics in Actor.cpp:1030).
+        // Without this, SetAcceleration / SetMaximumVelocity on the character
+        // body only get refreshed inside PH_B_CrPr (once per NET sample), so
+        // the body's cached velocity goes stale between samples and the
+        // stalker animation pipeline's movement.speed(direction) read sees
+        // SpeedVector spikes from make_interpolation's SetVelocity rather
+        // than the smoothed peer-intent. Calling Calculate per frame matches
+        // vanilla CActor::shedule_Update remote-actor order:
+        // make_Interpolation -> g_Physics(NET_SavedAccel, ...).
+        Fvector accel, cam;
+        m_phys_sync.get_drive_inputs(accel, cam);
+        auto* mc = character_physics_support()->movement();
+        const float dt = float(Device.dwTimeDelta) * 0.001f;
+        mc->Calculate(accel, cam, 0.f, 0.f, dt, false);
+        mc->GetPosition(Position());
+    }
 }
 
 void CProxyStalker::shedule_Update(u32 DT)
@@ -156,11 +174,21 @@ void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier, u8 shot_delta)
     animation().set_mirror_airborne(airborne);
 
     {
+        // Hysteresis: set_movement_type triggers a stalker locomotion-clip
+        // transition (stalker_movement_manager walks through set_desired_*
+        // and resets the planner). Calling it every PLAYER_STATE (~50Hz)
+        // with an unchanged value forces clip blend resets every packet,
+        // producing visible leg flicker. Mirrors m_last_body / m_last_mental
+        // guards below.
         u8 move_tier = vtier & 0x03;
-        EMovementType mt = (move_tier == 0) ? eMovementTypeStand :
-                           (move_tier == 1) ? eMovementTypeWalk  :
-                                              eMovementTypeRun;
-        movement().set_movement_type(mt);
+        if (m_last_move_tier != move_tier)
+        {
+            EMovementType mt = (move_tier == 0) ? eMovementTypeStand :
+                               (move_tier == 1) ? eMovementTypeWalk  :
+                                                  eMovementTypeRun;
+            movement().set_movement_type(mt);
+            m_last_move_tier = move_tier;
+        }
     }
 
     if (m_last_body != static_cast<u8>(body))
@@ -179,14 +207,38 @@ void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier, u8 shot_delta)
     // Drive proxy torso aim pose via planner-state override.
     // FLAG_AIM (0x02) repurposes the NPC-only FLAG_RUN slot — safe because
     // derive_player_flags() never writes FLAG_RUN/FLAG_SPRINT.
+    //
+    // 200ms dwell: a single dropped PLAYER_STATE packet that loses FLAG_AIM
+    // (transient over a lossy link) would otherwise force a full torso
+    // aim-out + aim-in retrigger every dropout, flickering the torso
+    // animation. Honor a flip only if the new desired state is observed
+    // consistently for DWELL_MS.
     {
         using namespace ObjectHandlerSpace;
         u32 prev = animation().mirror_planner_state();
-        bool is_aiming = (flags & FLAG_AIM) != 0;
-        if (is_aiming && prev == u32(-1))
-            animation().set_mirror_planner_state(eWorldOperatorAim1);
-        else if (!is_aiming && prev == u32(eWorldOperatorAim1))
-            animation().set_mirror_planner_state(u32(-1));
+        bool wants_aim  = (flags & FLAG_AIM) != 0;
+        bool is_aim_now = (prev == u32(eWorldOperatorAim1));
+        u8   desired    = wants_aim ? u8(1) : u8(0);
+
+        if (desired == (is_aim_now ? u8(1) : u8(0)))
+        {
+            m_pending_aim = u8(-1);  // already matches reality; clear pending
+        }
+        else
+        {
+            const u32 DWELL_MS = 200;
+            if (m_pending_aim != desired)
+            {
+                m_pending_aim       = desired;
+                m_pending_aim_since = Device.dwTimeGlobal;
+            }
+            else if (Device.dwTimeGlobal - m_pending_aim_since >= DWELL_MS)
+            {
+                animation().set_mirror_planner_state(
+                    desired ? u32(eWorldOperatorAim1) : u32(-1));
+                m_pending_aim = u8(-1);
+            }
+        }
     }
 
     apply_strapped_mode(this, flags, slot, ID());
@@ -396,4 +448,9 @@ void CProxyStalker::apply_death()
     cancel_peer_anim();
     set_invulnerable_direct(false);
     Die(this);
+    // Reset hysteresis state so a respawn re-emits movement_type / aim
+    // transitions instead of inheriting the dead proxy's last state.
+    m_last_move_tier    = u8(-1);
+    m_pending_aim       = u8(-1);
+    m_pending_aim_since = 0;
 }

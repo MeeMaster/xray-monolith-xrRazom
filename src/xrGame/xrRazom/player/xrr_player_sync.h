@@ -7,7 +7,23 @@
 class XrrNetManager;
 
 // Sender's PLAYER_STATE send-rate cap.
-static const u32 XRR_PLAYER_SYNC_PERIOD_MS = 20;  // 50 Hz
+//
+// Matched to the predicted-state curve duration on the receiver side
+// (CRemotePhysSync::calculate_interpolation_params at xrr_remote_phys_sync.cpp:222):
+//   ConstTime ~= (fixed_step - FrameTime) * 1000 + GetInterpolationSteps() * fixed_step * 1000
+//             ~= 64 ms at default GetInterpolationSteps()=3.
+// A 60 ms send period lets each curve complete before the next sample
+// restarts it. With shorter periods (e.g. 20 ms = 50 Hz) the curve is
+// restarted ~3x mid-traversal -- each restart sets IStart at body's
+// current mid-curve velocity and refits SP1/SP2 tangents with the
+// lV0 > TotalLen/3 clamp engaging hard, producing SpeedVector
+// discontinuities that the stalker animation pipeline (which reads
+// movement.speed(direction) from PHMovementControl) renders as visible
+// locomotion-clip flicker.
+//
+// Trade-off: ~40 ms more input-to-visual latency on peers vs the prior
+// 20 ms regime. Matches vanilla MP's 10-15 Hz cadence in spirit.
+static const u32 XRR_PLAYER_SYNC_PERIOD_MS = 60;  // ~17 Hz
 
 // Local actor's last-broadcast snapshot. Owned by XrrNetManager::m_player_sync so it's
 // reset cleanly on end_session and persists for the session's lifetime; mutated only

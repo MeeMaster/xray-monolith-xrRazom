@@ -65,6 +65,14 @@ private:
     u8  m_rising_credit    = 0;
     u8  m_last_body        = u8(-1);
     u8  m_last_mental      = u8(-1);
+    u8  m_last_move_tier   = u8(-1);   // hysteresis on movement_type retrigger
+
+    // Aim-toggle dwell: peer's FLAG_AIM must remain in the new state for
+    // DWELL_MS before we retrigger the torso planner-state transition. A
+    // single dropped PLAYER_STATE packet that loses FLAG_AIM otherwise
+    // causes a full torso aim-out / aim-in flicker.
+    u8  m_pending_aim       = u8(-1);  // 0=wants off, 1=wants on, -1=none
+    u32 m_pending_aim_since = 0;       // Device.dwTimeGlobal of first observation
 
     u32  m_anim_deadline_ms = 0;
     u8   m_anim_flags       = 0;

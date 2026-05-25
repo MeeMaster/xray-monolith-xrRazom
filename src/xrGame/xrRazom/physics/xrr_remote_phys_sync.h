@@ -60,6 +60,19 @@ public:
 
     bool active() const { return m_bInterpolate; }
 
+    // Latest peer-commanded acceleration + camera direction, as fed by the
+    // most recent on_net_physic().  Consumed per render frame by
+    // CProxyStalker::UpdateCL to mirror vanilla CActor::g_Physics — keeps
+    // SetAcceleration / SetMaximumVelocity fresh on the character body so
+    // the stalker animation pipeline's movement.speed(direction) read
+    // reflects peer's commanded intent every frame, not just at NET-sample
+    // boundaries.
+    void get_drive_inputs(Fvector& accel_out, Fvector& cam_out) const
+    {
+        accel_out = m_p_accel;
+        cam_out   = m_cam_dir;
+    }
+
 private:
     void calculate_interpolation_params();
 

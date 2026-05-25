@@ -30,17 +30,15 @@
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-// Send-rate cap: 50 Hz (20 ms period, see XRR_PLAYER_SYNC_PERIOD_MS).
-// Player sync is cheap (~30 B per peer, small player counts) so we run hot
-// enough to fit ~2.5 samples in the engine's NET_Latency = 50 ms render-delay
-// window — denser sample spacing makes the linear interpolation between
-// adjacent samples visibly smoother.
+// Send-rate cap: see XRR_PLAYER_SYNC_PERIOD_MS (currently 60 ms = ~17 Hz)
+// matched to the receiver's predicted-state curve duration so each curve
+// completes between samples.
 static const u32  SEND_PERIOD_MS  = XRR_PLAYER_SYNC_PERIOD_MS;
-// Heartbeat interval: every 25 ticks (~500 ms at 50 Hz). Bandwidth is trivial
+// Heartbeat interval: every 8 ticks (~480 ms at 17 Hz). Bandwidth is trivial
 // (full state ≈ 60 B × 2 Hz ≈ 120 B/s) and bounds host's worst-case stale view
-// of an idle peer to 500 ms — when peer first moves, host has had a recent
+// of an idle peer to ~500 ms — when peer first moves, host has had a recent
 // position to lerp from instead of one up to 2 s old.
-static const u32  HEARTBEAT_TICKS = 25;
+static const u32  HEARTBEAT_TICKS = 8;
 static const float POS_THRESH     = 0.05f; // 5 cm
 static const float YAW_THRESH     = 0.035f; // ~2 deg in radians
 static const float HEALTH_THRESH  = 1.0f;
@@ -403,7 +401,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
 
     auto& st = mgr->m_player_sync;
 
-    // 50 Hz send-rate cap (SEND_PERIOD_MS). First send bypasses the cap so a
+    // Send-rate cap (SEND_PERIOD_MS, ~17 Hz). First send bypasses the cap so a
     // fresh-spawned actor pushes its initial snapshot immediately.
     st.send_accum_ms += Device.dwTimeDelta;
     if (st.baseline_valid && st.send_accum_ms < SEND_PERIOD_MS) return;
