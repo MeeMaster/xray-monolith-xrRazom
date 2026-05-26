@@ -70,6 +70,16 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         }
     }
 
+    // max_players is the total slot count including the host, so peers cap at max-1.
+    const int cap = mgr.max_players();
+    if (cap > 0 && static_cast<int>(players.peers().size()) >= cap - 1)
+    {
+        Msg("[xrRazom] HELLO rejected: session full (%d peers, max_players=%d)",
+            (int)players.peers().size(), cap);
+        SteamNetworkingSockets()->CloseConnection(conn, 0, "session full", false);
+        return;
+    }
+
     // Reject if nickname is in use by an active peer.
     for (const auto& p : players.peers())
     {

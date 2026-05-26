@@ -29,7 +29,6 @@ function actor_binder_mp:net_spawn(se_abstract)
     if not object_binder.net_spawn(self, se_abstract) then return false end
 
     log("[xrRazom] Remote player spawned: " .. tostring(self.object:name()))
-    level.map_add_object_spot(self.object:id(), "green_spot", tostring(self.object:character_name()))
 
     self.object:set_callback(callback.hit,              self.mpactor_on_hit,          self)
     self.object:set_callback(callback.item_to_ruck,     self.mpactor_item_to_ruck,    self)
@@ -52,8 +51,6 @@ function actor_binder_mp:net_destroy()
             "Player " .. tostring(self.object:name()) .. " disconnected",
             nil, "nano", 20000)
     end
-
-    level.map_remove_object_spot(self.object:id(), "green_spot")
 
     self.object:set_callback(callback.hit,              nil)
     self.object:set_callback(callback.item_to_ruck,     nil)

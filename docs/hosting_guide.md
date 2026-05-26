@@ -33,20 +33,17 @@ Your Steam64 ID is shown in the xrRazom MCM panel. Players need it to connect.
 
 | Setting | Default | Description |
 |---|---|---|
-| **Max Players** | 3 | Total player slots, 1–4 |
-| **Friendly Fire** | Off | Enables PvP damage |
-| **Show Player Markers** | On | Draws player positions on screen |
-| **Show Player Names** | On | Names above markers |
-| **Show Network Stats** | Off | Overlay with ping / packet counters |
-| **Section Mismatch Check** | Off | Warns if clients have different NPC/item configs — enable when debugging mod conflicts |
-| **Clear Inventory on Death** | Off | Wipes all items on respawn |
-| **Drop Inventory on Death** | Off | Drops all items as loot on death |
-| **Allow Respawn** | On | Players can respawn after dying |
-| **Respawn Timeout** | 15 s | Seconds before respawn is allowed |
-| **Level Transit** | On | All players can change level together; disable to lock everyone to the current map |
-| **Chat Key** | Right Alt | Key to open text chat |
+| **Player Name** | _(empty)_ | Nickname seen by other peers; empty falls back to the engine default |
+| **Show peer markers on PDA map** | On | Toggles the green PDA spot for every connected peer |
+| **Show peer nameplates** | On | Floating in-world nameplate above each peer avatar _(not yet wired)_ |
+| **Friendly Fire** | Off | Enables peer-on-peer damage |
+| **Allow peer save/load** | On | Lets connected peers request quicksave / load-last-save on the host |
+| **Max Players** | 3 | Total player slots including host (1–4); excess HELLOs are rejected with `"session full"` |
+| **Host session on game start** | Off | Auto-listen on `actor_on_first_update` so the host is reachable without using a console command |
+| **Use Steam P2P** | On | When auto-host is on: Steam P2P + SDR when Steam is available, otherwise LAN/IP |
+| **LAN listen port** | 27015 | UDP port for the LAN listener (only used when Steam P2P is off) |
 
-Settings are applied immediately — no restart needed.
+Settings are applied immediately on MCM change.
 
 ---
 
@@ -56,7 +53,7 @@ Settings are applied immediately — no restart needed.
 2. Click **Multiplayer**
 3. Enter the host's **Steam64 ID** and click Connect
 
-Format accepted: `<Steam64>` or `<Steam64>:<port>`. Default port is **44139** — you only need to specify a port if the host is using a non-default one.
+Format accepted: `<Steam64>` or `<Steam64>:<port>`. Default LAN port is **27015** — you only need to specify a port for LAN sessions whose host changed it.
 
 On successful connection you will see a tip: *"Connected to server as client!"*
 

@@ -62,6 +62,7 @@ public:
     void set_game_loaded(bool loaded);
     bool is_game_loaded() const { return m_game_loaded; }
     void set_max_players(int n);
+    int  max_players() const { return m_max_players; }
     void set_friendly_fire(bool enabled);
     bool friendly_fire() const { return m_friendly_fire; }
     void set_draw_player_marks(bool marks, bool names);
@@ -450,6 +451,7 @@ public:
     void                mark_join_complete() noexcept { m_join_complete = true; }
 private:
     bool                m_friendly_fire{ false };  // PvP toggle, MCM-driven
+    bool                m_show_marks{ true };      // PDA "green_location" spot per peer, MCM-driven
     bool                m_news_broadcast{ true };  // Lua-toggled: auto-broadcast give_game_news
     u64                 m_lan_id{ 0 };   // random per-instance ID — unique per process, used as peer identity
     xr_string           m_nickname;      // cached at construction — safe to read from poll thread

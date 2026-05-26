@@ -260,7 +260,37 @@ void XrrNetManager::set_friendly_fire(bool enabled)
             mon->invulnerable(!enabled);
     }
 }
-void XrrNetManager::set_draw_player_marks(bool, bool) {}
+static pcstr xrr_lookup_dummy_name(u16 client_id)
+{
+    if (const CALifeSimulator* ca = ai().get_alife())
+        if (CSE_Abstract* se = ca->objects().object(client_id, true))
+            if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
+                return trader->m_character_name.c_str();
+    return "";
+}
+
+void XrrNetManager::set_draw_player_marks(bool marks, bool /*names*/)
+{
+    if (m_show_marks == marks) return;
+    m_show_marks = marks;
+    Msg("[xrRazom] show_marks = %s", marks ? "on" : "off");
+
+    if (!g_pGameLevel) return;
+    auto& mm = Level().MapManager();
+    for (u16 client_id : m_dummies.client_ids())
+    {
+        const bool has = mm.HasMapLocation("green_location", client_id);
+        if (marks && !has)
+        {
+            if (CMapLocation* ml = mm.AddMapLocation("green_location", client_id))
+                ml->SetHint(xrr_lookup_dummy_name(client_id));
+        }
+        else if (!marks && has)
+        {
+            mm.RemoveMapLocation("green_location", client_id);
+        }
+    }
+}
 
 // ── Pending death-drop tracking ──────────────────────────────────────────────
 
@@ -546,20 +576,10 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
     if (g_pGameLevel)
         xrr_install_player_lean(Level().Objects.net_Find(client_id));
 
-    if (g_pGameLevel)
+    if (g_pGameLevel && m_show_marks)
     {
-        CMapLocation* ml = Level().MapManager().AddMapLocation("green_location", client_id);
-        if (ml)
-        {
-            if (const CALifeSimulator* ca = ai().get_alife())
-            {
-                if (CSE_Abstract* se = ca->objects().object(client_id, true))
-                {
-                    if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
-                        ml->SetHint(trader->m_character_name.c_str());
-                }
-            }
-        }
+        if (CMapLocation* ml = Level().MapManager().AddMapLocation("green_location", client_id))
+            ml->SetHint(xrr_lookup_dummy_name(client_id));
     }
 
     Msg("[xrRazom][player-sync] register dummy peer=%llu host=%u client=%u", peer_netid, host_id, client_id);
