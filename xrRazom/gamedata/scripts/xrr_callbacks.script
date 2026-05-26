@@ -48,6 +48,9 @@ local function actor_on_first_update()
     GameManager:SetGameLoaded(true)
     RestoreSettings()
 
+    -- Peer health HUD: slim xrMPE-style list above the companion HUD.
+    xrr_peer_hud.activate_hud()
+
     -- CLIENT_READY moved to engine CActor::net_Spawn (XrrNetManager::on_local_actor_net_spawned).
     -- Firing at level-load completion gives host's bulk a much wider RTT window to arrive
     -- before this Lua tick — covers the press-any-key pause and any long-load slack. The

@@ -5,6 +5,9 @@
 #include "../core/xrr_lua_call.h"   // xrr_str_to_u64
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_player_sync.h"
+#include "../player/xrr_proxy_stalker.h"
+#include "Level.h"
+#include "InventoryOwner.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_npc_lock.h"
@@ -163,6 +166,48 @@ static pcstr lua_players_get_peer_faction(XrrPlayersFacade*, pcstr nickname)
 {
     const PeerPlayerData* pd = M()->peer_db().find(nickname);
     return (pd && !pd->faction.empty()) ? pd->faction.c_str() : "";
+}
+
+// HUD enumeration — sources data from the local CProxyStalker entity, not
+// PeerDb. XrrPlayerManager::peers() is host-only (xrr_player_sync.cpp:334-336)
+// and PeerDb writes also only happen host-side (xrr_rpc_player_sync.cpp:229),
+// so any nickname/health lookup keyed by PeerDb returns empty on peers. The
+// proxy entity, by contrast, exists symmetrically on both sides with
+// CInventoryOwner::m_game_name populated at spawn.
+static CProxyStalker* resolve_proxy_at_index(XrrPlayersFacade* f, u32 idx_1based)
+{
+    const u32 host_id = lua_players_peer_host_id_at(f, idx_1based);
+    if (host_id == INVALID_HOST_ID) return nullptr;
+    const u16 cid = M()->player_dummy_client_id_from_host(host_id);
+    if (cid == u16(-1) || !g_pGameLevel) return nullptr;
+    return smart_cast<CProxyStalker*>(Level().Objects.net_Find(cid));
+}
+
+static const char* lua_players_get_peer_nickname_at(XrrPlayersFacade* f, u32 idx_1based)
+{
+    static char buf[64];
+    buf[0] = '\0';
+    CProxyStalker* p = resolve_proxy_at_index(f, idx_1based);
+    if (!p) return buf;
+    CInventoryOwner* inv = smart_cast<CInventoryOwner*>(p);
+    if (!inv) return buf;
+    LPCSTR name = inv->Name();
+    if (name && name[0])
+        strncpy_s(buf, sizeof(buf), name, _TRUNCATE);
+    return buf;
+}
+
+static float lua_players_get_peer_health_at(XrrPlayersFacade* f, u32 idx_1based)
+{
+    // PLAYER_STATE → apply_net_update writes to proxy->NET.back().fHealth but
+    // never calls SetfHealth on the CProxyStalker, so p->GetfHealth() stays
+    // pinned at spawn-time max forever (NPC mirrors get an explicit SetfHealth
+    // for this exact reason at xrr_mirror_apply.cpp:694-696, but the player
+    // proxy path doesn't). Read the freshest sample directly out of the net
+    // deque so the HUD reflects replicated damage.
+    CProxyStalker* p = resolve_proxy_at_index(f, idx_1based);
+    if (!p || !p->g_Alive()) return 0.f;
+    return p->NET.empty() ? p->GetfHealth() : p->NET.back().fHealth;
 }
 
 static void lua_players_send_load_level(XrrPlayersFacade*, pcstr netid_str, pcstr level,
@@ -444,6 +489,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("GetPeerCount",                 &lua_players_peer_count)
             .def("GetPeerNetidAt",               &lua_players_peer_netid_at)
             .def("GetPeerLocalIdAt",             &lua_players_peer_local_id_at)
+            .def("GetPeerNicknameAt",            &lua_players_get_peer_nickname_at)
+            .def("GetPeerHealthAt",              &lua_players_get_peer_health_at)
             .def("SendGiveItem",                 &lua_players_send_give_item),
 
         // ── XrrMirrors() — mirror NPC registry ───────────────────────
@@ -497,7 +544,7 @@ void XrrNetManager::script_register(lua_State* L)
         def("XrrMirrors", &lua_XrrMirrors),
         def("XrrAlife",   &lua_XrrAlife),
         def("XrrWorld",   &lua_XrrWorld),
-        def("xrr_force_destroy_object",       &xrr_force_destroy_object),
+        def("xrr_force_destroy_object",       static_cast<void(*)(u16)>(&xrr_force_destroy_object)),
         def("xrr_set_news_sound",             &xrr_set_news_sound),
         def("xrr_pending_npc_lock_host_id",   &xrr_pending_npc_lock_host_id)
     ];

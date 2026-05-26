@@ -1,0 +1,114 @@
+--[[
+  xrRazom — peer health HUD.
+
+  Slim xrMPE-style list of connected players (nickname + thin red bar) anchored
+  top-right above the vanilla companion_list. Mirrors the
+  axr_companions.UICompanionList pattern: CUIScriptWnd attached to the HUD via
+  AddDialogToRender, polled every refresh_ms inside Update().
+
+  Source of truth is XrrPlayers() (peer registry). Each side sees the "other
+  players" set: host sees connected peers, each peer sees the host actor plus
+  the other peers.
+]]
+
+local MAX_SLOTS   = 4   -- matches xrrazom/max_players MCM cap
+local REFRESH_MS  = 500
+
+HUD = nil
+
+function activate_hud()
+    if HUD == nil then
+        HUD = UIPeerList()
+        get_hud():AddDialogToRender(HUD)
+    end
+    RegisterScriptCallback("actor_on_net_destroy", deactivate_hud)
+    RegisterScriptCallback("on_console_execute",   on_console_execute)
+end
+
+function deactivate_hud()
+    if HUD ~= nil then
+        get_hud():RemoveDialogToRender(HUD)
+        HUD = nil
+    end
+    UnregisterScriptCallback("actor_on_net_destroy", deactivate_hud)
+    UnregisterScriptCallback("on_console_execute",   on_console_execute)
+end
+
+function on_console_execute(name)
+    if name == "hud_draw" and HUD then
+        HUD:Update(true)
+    end
+end
+
+---------------------------------------
+class "UIPeerList" (CUIScriptWnd)
+
+function UIPeerList:__init() super()
+    self.slots = {}
+    self._tmr  = time_global()
+    self:InitControls()
+end
+
+function UIPeerList:__finalize() end
+
+function UIPeerList:InitControls()
+    local xml = CScriptXmlInit()
+    xml:ParseFile("ui_xrrazom_hud.xml")
+
+    self.dialog = xml:InitStatic("peer_list", self)
+
+    for i = 1, MAX_SLOTS do
+        local s = {}
+        s.base = xml:InitStatic     ("peer_list:slot",        self.dialog)
+        s.name = xml:InitTextWnd    ("peer_list:slot:name",   s.base)
+        s.hp   = xml:InitProgressBar("peer_list:slot:health", s.base)
+
+        for _, ele in pairs(s) do
+            utils_xml.correct_ratio(ele)
+        end
+
+        local h = s.base:GetHeight()
+        s.base:SetWndPos(vector2():set(0, (i - 1) * (h + 3)))
+        s.base:Show(false)
+
+        self.slots[i] = s
+    end
+end
+
+function UIPeerList:Update(force)
+    CUIScriptWnd.Update(self)
+
+    local tg = time_global()
+    if force then self._tmr = tg - 1 end
+    if self._tmr >= tg then return end
+    self._tmr = tg + REFRESH_MS
+
+    local mcm_on = (ui_mcm == nil) or (ui_mcm.get("xrrazom/show_players_hp") ~= false)
+    local in_session = IIsHosted() or IIsConnected()
+    local show = main_hud_shown() and mcm_on and in_session
+
+    if not show then
+        for i = 1, MAX_SLOTS do self.slots[i].base:Show(false) end
+        return
+    end
+
+    local count = XrrPlayers():GetPeerCount()
+    local shown = 0
+
+    for i = 1, count do
+        if shown >= MAX_SLOTS then break end
+        local nick = XrrPlayers():GetPeerNicknameAt(i)
+        if nick ~= "" then
+            shown = shown + 1
+            local s  = self.slots[shown]
+            local hp = clamp(XrrPlayers():GetPeerHealthAt(i), 0, 1)
+            s.name:SetText(nick)
+            s.hp:SetProgressPos(hp)
+            s.base:Show(true)
+        end
+    end
+
+    for i = shown + 1, MAX_SLOTS do
+        self.slots[i].base:Show(false)
+    end
+end

@@ -17,6 +17,7 @@ function on_mcm_load()
             -- Player visibility
             { id = "show_marks",        type = "check",  val = 1, def = true  },
             { id = "show_name",         type = "check",  val = 1, def = true  },
+            { id = "show_players_hp",   type = "check",  val = 1, def = true  },
 
             -- Session rules
             { id = "friendly_fire",     type = "check",  val = 1, def = false },

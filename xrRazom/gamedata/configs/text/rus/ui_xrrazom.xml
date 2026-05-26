@@ -50,6 +50,12 @@
 	<string id="ui_mcm_xrrazom_show_name_desc">
 		<text>Відображати нікнейм піра над його аватаром у світі.</text>
 	</string>
+	<string id="ui_mcm_xrrazom_show_players_hp">
+		<text>Показувати індикатори здоров'я інших гравців</text>
+	</string>
+	<string id="ui_mcm_xrrazom_show_players_hp_desc">
+		<text>Відображати список підключених гравців із тонкою смугою здоров'я у правому верхньому куті HUD.</text>
+	</string>
 
 	<!-- MCM: session rules -->
 	<string id="ui_mcm_xrrazom_friendly_fire">
