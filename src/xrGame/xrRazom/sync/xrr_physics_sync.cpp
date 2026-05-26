@@ -139,35 +139,33 @@ static bool is_physics_prop(CObject* obj)
     return true;
 }
 
-static float dist_sq_to_nearest_player(const Fvector& pos, const Fvector& host_pos,
-                                        const Fvector* peer_pos)
+static float dist_sq_to_nearest_player(const Fvector& pos,
+                                        const xr_vector<Fvector>& players)
 {
-    float d = host_pos.distance_to_sqr(pos);
-    if (peer_pos)
+    float best = FLT_MAX;
+    for (const Fvector& p : players)
     {
-        float dp = peer_pos->distance_to_sqr(pos);
-        if (dp < d) d = dp;
+        const float d = p.distance_to_sqr(pos);
+        if (d < best) best = d;
     }
-    return d;
+    return best;
 }
 
-static bool get_player_positions(XrrNetManager* mgr, Fvector& host_pos, Fvector& peer_pos,
-                                  bool& have_peer)
+// Fills `out` with the local actor's position followed by every connected
+// peer dummy's position, in one pass.  Returns false (and leaves `out`
+// untouched) when there is no local actor — caller should early-return so
+// downstream proximity checks don't see an empty player set.
+static bool get_player_positions(XrrNetManager* mgr, xr_vector<Fvector>& out)
 {
-    have_peer = false;
     CObject* actor = Level().CurrentEntity();
     if (!actor) return false;
-    host_pos = actor->Position();
+    out.clear();
+    out.push_back(actor->Position());
 
     for (u32 hid : mgr->player_dummy_host_ids())
     {
-        CObject* dummy = Level().Objects.net_Find(static_cast<u16>(hid));
-        if (dummy)
-        {
-            peer_pos = dummy->Position();
-            have_peer = true;
-            break;
-        }
+        if (CObject* dummy = Level().Objects.net_Find(static_cast<u16>(hid)))
+            out.push_back(dummy->Position());
     }
     return true;
 }
@@ -200,34 +198,32 @@ static bool character_above_bbox(CObject* prop, const Fvector& char_pos)
     return char_pos.y > prop_pos.y;
 }
 
-static bool is_character_on_top(CObject* prop, XrrNetManager* mgr)
+// Takes the cached `players` vector (actor + every peer dummy) for symmetry
+// with is_character_near.  Callers should reuse the same vector that was
+// gathered once per on_host_tick via get_player_positions().
+static bool is_character_on_top(CObject* prop, const xr_vector<Fvector>& players)
 {
-    if (!prop || !mgr) return false;
-    if (CObject* actor = Level().CurrentEntity())
-        if (character_above_bbox(prop, actor->Position()))
+    if (!prop) return false;
+    for (const Fvector& p : players)
+        if (character_above_bbox(prop, p))
             return true;
-    for (u32 hid : mgr->player_dummy_host_ids())
-    {
-        CObject* dummy = Level().Objects.net_Find(static_cast<u16>(hid));
-        if (dummy && character_above_bbox(prop, dummy->Position()))
-            return true;
-    }
     return false;
 }
 
-// Uses cached host_pos / peer_pos gathered once per on_host_tick via
-// get_player_positions(), avoiding a fresh Level().Objects.net_Find per peer
-// per call. peer_pos may be null when no peer dummy is currently resolvable.
+// Uses the cached `players` vector gathered once per on_host_tick via
+// get_player_positions() — contains the host actor + every connected peer
+// dummy.  Avoids per-call iteration over player_dummy_host_ids + net_Find,
+// and correctly handles 3+ peer sessions (the prior single-peer cache
+// short-circuited after the first dummy).
 static bool is_character_near(CObject* prop, float range,
-                              const Fvector& host_pos, const Fvector* peer_pos)
+                              const xr_vector<Fvector>& players)
 {
     if (!prop) return false;
     const Fvector& prop_pos = prop->Position();
     const float range_sq = range * range;
-    if (prop_pos.distance_to_sqr(host_pos) < range_sq)
-        return true;
-    if (peer_pos && prop_pos.distance_to_sqr(*peer_pos) < range_sq)
-        return true;
+    for (const Fvector& p : players)
+        if (prop_pos.distance_to_sqr(p) < range_sq)
+            return true;
     return false;
 }
 
@@ -730,12 +726,10 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     // .cpp), and the state propagates to peers through PHYS_STATE_BULK.
     // detect_contact_push(mgr, dt_ms);
 
-    Fvector host_pos, peer_pos;
-    bool have_peer = false;
-    if (!get_player_positions(mgr, host_pos, peer_pos, have_peer))
+    xr_vector<Fvector> players;
+    if (!get_player_positions(mgr, players))
         return;
 
-    const Fvector* pp = have_peer ? &peer_pos : nullptr;
     const u32 now = Device.dwTimeGlobal;
 
     // 10 Hz housekeeping accumulator: settle/change detection on tracked entries.
@@ -762,7 +756,7 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             if (m_tracked.count(obj->ID())) continue;
             if (!is_physics_prop(obj)) continue;
 
-            if (dist_sq_to_nearest_player(obj->Position(), host_pos, pp) > scan_sq) continue;
+            if (dist_sq_to_nearest_player(obj->Position(), players) > scan_sq) continue;
 
             // Re-check settled objects: did they move from where they settled?
             auto sit = m_settled.find(obj->ID());
@@ -814,7 +808,7 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         const bool tele_grabbed = xrr_tele_is_grabbed(id);
 
         // Distance cull (uses synced position, not XFORM, to match write path)
-        float d_sq = dist_sq_to_nearest_player(st.position, host_pos, pp);
+        float d_sq = dist_sq_to_nearest_player(st.position, players);
         if (!tele_grabbed && d_sq > CULL_RANGE_SQ)
         {
             if (entry.grace_expire == 0)
@@ -866,7 +860,7 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             // tick at the cheap 3 s cadence.
             static constexpr u32 SETTLED_REBROADCAST_FAR_MS  = 3000;
             static constexpr u32 SETTLED_REBROADCAST_NEAR_MS = 500;
-            const u32 interval = is_character_near(obj, 3.f, host_pos, pp)
+            const u32 interval = is_character_near(obj, 3.f, players)
                 ? SETTLED_REBROADCAST_NEAR_MS
                 : SETTLED_REBROADCAST_FAR_MS;
             if (entry.last_settled_emit_ms != 0
