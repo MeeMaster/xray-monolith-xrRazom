@@ -25,6 +25,17 @@ public:
     void OnItemTake(CInventoryItem* item) override;
     void OnItemDrop(CInventoryItem* item, bool just_before_destroy) override;
 
+    // Proxy is driven entirely by PLAYER_STATE / PLAYER_EQUIPPED / apply_*
+    // packets — it has no autonomous behaviour. CAI_Stalker::Think runs
+    // brain().update() (the AXR_Beh behaviour planner) and movement().update()
+    // (the AI movement state machine), both of which are nonsense on a
+    // network-driven avatar and crash the moment AXR_Beh tries to parse a
+    // waypoint string the proxy section never defines. shedule_Update's
+    // earlier "bypass" was incomplete: it skipped CAI_Stalker::shedule_Update
+    // but then CCustomMonster::shedule_Update virtual-dispatched Think back
+    // into CAI_Stalker. Override Think() directly to break that chain.
+    void Think() override {}
+
     // Predicted-state physics-sync hooks — engine pipeline in
     // CLevel::make_NetCorrectionPrediction invokes these on registered
     // CGameObjects.  We delegate to the helper.

@@ -4,6 +4,7 @@
 #include "xrr_net_handshake.h"
 #include "xrr_net_rpc.h"
 #include "xrr_transport.h"  // single-point transport (Steam SDK or standalone GNS)
+#include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_lua_call.h"
 #include "../player/xrr_player_sync.h"
 #include "../player/xrr_player_lean.h"
@@ -903,6 +904,7 @@ void XrrNetManager::end_session()
     xrr_destroyed_clear();
     xrr_physics_sync_reset();
     XrrPdaSync::on_session_end();
+    xrr_nameplates_reset();
 
     // Player manager — clears peers, ready-peers, and ID translation table.
     m_players.reset();

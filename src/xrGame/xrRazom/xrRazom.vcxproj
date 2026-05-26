@@ -406,6 +406,8 @@
     <ClInclude Include="sync\xrr_npc_lock.h" />
     <ClInclude Include="sync\xrr_trade_sync.h" />
     <ClInclude Include="sync\xrr_send_to_peer.h" />
+    <!-- ui/ -->
+    <ClCompile Include="ui\xrr_nameplates.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)xrNetServer\xrNetServer.vcxproj">

@@ -383,3 +383,25 @@ void xrr_on_npc_prop_attach(u16 owner_id, pcstr section, bool attached);
 class CObject;
 CObject* xrr_resolve_aim_target(u16 host_id);
 
+// ── Player-proxy nameplate render ───────────────────────────────────────────
+//
+// Draw nameplates over all live CProxyStalker peers (icon + nickname +
+// distance). Called from CLevel::OnRender immediately after Game().OnRender()
+// — the slot is post-physics and pre-RT-swap so the head-bone projection
+// matches the same Device.mFullTransform the world was drawn with. Moving
+// the call site earlier (before inherited::OnRender) would desync the
+// projection from the rendered mesh. No-op when no proxies are live or
+// the MCM toggle _G.ShowNames is off.
+void xrr_render_nameplates();
+
+// Clear the head-bone-id cache. Called from XrrNetManager::end_session so
+// the cache doesn't carry stale entries across session boundaries.
+void xrr_nameplates_reset();
+
+// Push the MCM toggle into the render-side atomic. Called from Lua (MCM
+// script) on module load and on each settings change. NEVER read Lua from
+// inside xrr_render_nameplates — OnRender runs concurrently with the alife
+// secondary thread, so direct lua_getglobal from the render path is a race
+// on the global lua_State that corrupts unrelated Lua callbacks.
+void xrr_nameplates_set_show(bool on);
+

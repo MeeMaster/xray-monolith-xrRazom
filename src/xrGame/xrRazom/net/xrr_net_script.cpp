@@ -14,6 +14,7 @@
 #include <iterator>  // std::advance for unordered_set iteration in send-to enum
 
 void xrr_set_news_sound(LPCSTR sound);
+void xrr_nameplates_set_show(bool on);   // defined in xrRazom/ui/xrr_nameplates.cpp
 
 using namespace luabind;
 
@@ -25,6 +26,11 @@ static XrrNetManager* lua_XrrNet() { return M(); }
 
 static bool   lua_IsListening(XrrNetManager* m)  { return m->get_server()->is_socket_open(); }
 static bool   lua_IsConnected(XrrNetManager* m)   { return m->get_client()->is_connected(); }
+
+// Push the MCM show_name toggle into the nameplate render atomic. Must be
+// called from Lua (main thread), never read Lua from the render path — see
+// xrr_engine_bridge.h note on xrr_nameplates_set_show.
+static void   lua_SetShowNames(XrrNetManager*, bool on) { xrr_nameplates_set_show(on); }
 
 // Achievement sync — locally-originated earn.  Lua's
 // actor_on_achievement_earned hook (registered in xrr_callbacks.script) calls
@@ -403,6 +409,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SetMaxPlayers",            &XrrNetManager::set_max_players)
             .def("SetFriendFire",            &XrrNetManager::set_friendly_fire)
             .def("SetDrawPlayerMarks",       &XrrNetManager::set_draw_player_marks)
+            .def("SetShowNames",             &lua_SetShowNames)
             .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)
             .def("Update",                   &XrrNetManager::tick)
             .def("EndSession",               &XrrNetManager::end_session)

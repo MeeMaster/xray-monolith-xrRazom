@@ -22,6 +22,9 @@
     <Filter Include="physics">
       <UniqueIdentifier>{A7B8C9D0-E1F2-3456-0123-567890123456}</UniqueIdentifier>
     </Filter>
+    <Filter Include="ui">
+      <UniqueIdentifier>{B8C9D0E1-F2A3-4567-1234-678901234567}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <!-- core/ -->
@@ -335,5 +338,8 @@
     <ClInclude Include="sync\xrr_pstor_types.h">
       <Filter>sync</Filter>
     </ClInclude>
+    <ClCompile Include="ui\xrr_nameplates.cpp">
+      <Filter>ui</Filter>
+    </ClCompile>
   </ItemGroup>
 </Project>

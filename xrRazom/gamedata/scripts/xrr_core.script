@@ -119,6 +119,7 @@ function _G.RestoreSettings()
     GameManager:SetMaxPlayers(MaxPlayers)
     GameManager:SetFriendFire(FriendlyFire)
     GameManager:SetDrawPlayerMarks(ShowMarks, ShowNames)
+    GameManager:SetShowNames(ShowNames)
 end
 
 -- ============================================================
