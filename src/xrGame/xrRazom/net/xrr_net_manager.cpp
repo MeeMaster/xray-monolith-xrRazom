@@ -49,6 +49,17 @@ extern void xrr_net_unpause_for_multiplayer();
 extern string_path g_last_saved_game;
 void xrr_tick_pending_news();
 
+// Defined in xrr_alife_send.cpp. Runs Lua xrr_corpse_finalize (create_release_item
+// + actor_on_loot_money) then schedules the deferred corpse broadcast. Called by
+// XrrNetManager::tick_pending_death_drops when a 1.5 s fallback fires.
+void xrr_finalize_corpse(u16 npc_id);
+
+// Death-drop fallback window. CStalkerActionDead caps the death-grip burst at
+// 500 ms; SetDropManual → DropItem → OnItemDrop typically completes within
+// ~1 tick after that. 1500 ms covers both phases plus generous slack for
+// planner-stuck / instant-destroyed NPCs that won't fire OnItemDrop at all.
+static constexpr u32 DEATH_DROP_DEADLINE_MS = 1500;
+
 // Transport is brought up by xrr_steam_init() earlier in engine boot — either
 // Steam SDK (full P2P/SDR/Friends) or standalone GameNetworkingSockets (LAN /
 // direct-IP only). This routine only registers callbacks on the already-live
@@ -251,6 +262,51 @@ void XrrNetManager::set_friendly_fire(bool enabled)
 }
 void XrrNetManager::set_draw_player_marks(bool, bool) {}
 
+// ── Pending death-drop tracking ──────────────────────────────────────────────
+
+void XrrNetManager::mark_pending_death_drop(u16 npc_id)
+{
+    m_pending_death_drop[npc_id] = Device.dwTimeGlobal + DEATH_DROP_DEADLINE_MS;
+}
+
+bool XrrNetManager::is_pending_death_drop(u16 npc_id) const
+{
+    return m_pending_death_drop.count(npc_id) > 0;
+}
+
+void XrrNetManager::clear_pending_death_drop(u16 npc_id)
+{
+    m_pending_death_drop.erase(npc_id);
+}
+
+void XrrNetManager::tick_pending_death_drops()
+{
+    if (m_pending_death_drop.empty()) return;
+    const u32 now = Device.dwTimeGlobal;
+
+    // Collect expirations first, then finalize — xrr_finalize_corpse can
+    // mutate inventories (alife_release on excess ammo etc.) which could fire
+    // re-entrant OnItemDrop into clear_pending_death_drop, which would
+    // invalidate the iterator if we erased mid-loop.
+    xr_vector<u16> expired;
+    for (auto it = m_pending_death_drop.begin(); it != m_pending_death_drop.end(); )
+    {
+        if (now >= it->second)
+        {
+            expired.push_back(it->first);
+            it = m_pending_death_drop.erase(it);
+        }
+        else
+            ++it;
+    }
+
+    for (u16 npc_id : expired)
+    {
+        Msg("[xrRazom] death-drop deadline fallback: finalizing corpse id=%u", npc_id);
+        xrr_finalize_corpse(npc_id);
+    }
+}
+
 // ── ID translation ────────────────────────────────────────────────────────────
 
 u16 XrrNetManager::get_local_id_by_server_id(u16 server_id) const
@@ -430,6 +486,7 @@ void XrrNetManager::update(lua_State* L)
         xrr_tick_container_refresh();
         xrr_tick_deferred_box_send();
         xrr_tick_deferred_corpse_broadcast();
+        tick_pending_death_drops();
         xrr_tick_pending_news();
         xrr_tick_pending_item_props();
         xrr_world_items_update();
@@ -715,6 +772,27 @@ void XrrNetManager::destroy_session_mirrors()
             CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
             if (ao && ao->m_bOnline && g_pGameLevel)
             {
+                // Mirror entities are forced-destroyed without going through
+                // the death-and-drop pipeline.  Send GE_DESTROY for each child
+                // first so inventory items detach via DropItem → OnItemDrop →
+                // detach BEFORE the parent's net_Destroy fires the
+                // CAttachmentOwner::net_Destroy empty-attachments assertion.
+                // Without this children-first pass, peer-quit teardown leaves
+                // weapons / grenades / cosmetic props parented to mirror
+                // stalkers when CObjectList's bulk cleanup runs setDestroy()
+                // on everything — same workaround as release_peer_proxy in
+                // xrr_peer_proxy.cpp.
+                const xr_vector<u16> children_copy = se->children;
+                for (u16 child_id : children_copy)
+                {
+                    NET_Packet cp;
+                    cp.w_begin(M_EVENT);
+                    cp.w_u32(Level().timeServer());
+                    cp.w_u16(GE_DESTROY);
+                    cp.w_u16(child_id);
+                    Level().Send(cp, net_flags(TRUE, TRUE));
+                }
+
                 NET_Packet P;
                 P.w_begin(M_EVENT);
                 P.w_u32(Level().timeServer());
@@ -825,6 +903,7 @@ void XrrNetManager::end_session()
     m_pending_session_lost.store(false);
     m_pending_session_reset.store(false);
     m_pending_close_reason[0] = 0;
+    m_pending_death_drop.clear();
 
     // Reset accumulator for bulk writer so a stray Flush doesn't re-emit stale entries.
     m_online_bulk.reset();

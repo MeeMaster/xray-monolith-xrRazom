@@ -656,20 +656,18 @@ function on_container_ui_refresh(box_id)
     gui:LMode_RefreshInventories()
 end
 
--- Host-side: generate corpse loot immediately on NPC death so inventory
--- is populated before any peer sends CONTAINER_REQUEST.
+-- Host-side: kill attribution stat send.  Independent of inventory, so it
+-- stays at the eDeath instant (no benefit to deferring).
+-- Loot generation + corpse broadcast moved to xrr_corpse_finalize below — fired
+-- from C++ once CStalkerActionDead has physically dropped the active weapon
+-- (or via 1.5 s fallback for empty-handed NPCs / instant kills).  This breaks
+-- the snapshot oscillation that drove the peer-side reconcile race.
 -- Registered as npc_on_death_callback in xrr_callbacks (host path only).
 function xrr_on_host_npc_death(victim, killer)
     if not IIsHosted() then return end
     if not victim then return end
     log("[xrRazom] xrr_on_host_npc_death: victim_id=" .. tostring(victim:id())
         .. " killer=" .. tostring(killer and killer:id()))
-    if death_manager and death_manager.create_release_item then
-        death_manager.create_release_item(victim)
-    end
-    if item_money and item_money.actor_on_loot_money then
-        item_money.actor_on_loot_money(victim)
-    end
 
     -- Kill attribution: send stat increment to the peer who made the kill
     if killer and killer:alive() then
@@ -714,19 +712,22 @@ function xrr_on_host_npc_death(victim, killer)
             end
         end
     end
+end
 
-    -- Proactive push: broadcast corpse inventory to all peers after alife
-    -- items materialize. 1.0s covers the alife spawn tick + ItemProcessor
-    -- condition pass. If the push arrives incomplete, the peer will
-    -- re-request on corpse open (unsolicited pushes don't set the synced flag).
-    local mgr = XrrNet()
-    if mgr then
-        local npc_id = victim:id()
-        CreateTimeEvent(0, "xrr_corpse_push_" .. tostring(npc_id), 1.0, function()
-            local w = XrrWorld()
-            if w then w:BroadcastContainerContents(npc_id, 1) end
-            return true
-        end)
+-- Called from C++ xrr_finalize_corpse (xrr_alife_send.cpp) after the active-
+-- slot weapon has physically left the dead NPC's inventory (OnItemDrop hook),
+-- OR after the 1.5 s death-drop deadline elapsed, OR immediately for empty-
+-- handed NPCs.  Generates loot via vanilla create_release_item (community
+-- items, ammo, outfit, story-id picks) and applies money loot, then C++
+-- schedules the corpse broadcast.
+function xrr_corpse_finalize(npc_id)
+    local npc = level.object_by_id(npc_id)
+    if not npc then return end
+    if death_manager and death_manager.create_release_item then
+        death_manager.create_release_item(npc)
+    end
+    if item_money and item_money.actor_on_loot_money then
+        item_money.actor_on_loot_money(npc)
     end
 end
 
@@ -847,6 +848,7 @@ _G.OnSessionReset            = OnSessionReset
 _G.OnSessionLost             = OnSessionLost
 _G.on_container_ui_refresh   = on_container_ui_refresh
 _G.xrr_ensure_corpse_loot    = xrr_ensure_corpse_loot
+_G.xrr_corpse_finalize       = xrr_corpse_finalize
 _G.xrr_on_host_npc_death     = xrr_on_host_npc_death
 _G.xrr_give_actor_item       = function(section)
     if db.actor and section and section ~= "" then

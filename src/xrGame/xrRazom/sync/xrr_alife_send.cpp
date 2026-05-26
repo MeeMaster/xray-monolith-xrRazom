@@ -310,6 +310,10 @@ void xrr_on_object_net_spawn(CGameObject* obj)
                                  flags, /*planner_state*/0);
 }
 
+// Defined below; forward-declared so xrr_on_entity_die can take the immediate
+// path for empty-handed dead NPCs without going via the pending-death-drop map.
+void xrr_finalize_corpse(u16 npc_id);
+
 // ── Engine bridge: entity died ────────────────────────────────────────────────
 // Replaces RegisterScriptCallback("npc_on_death_callback", on_npc_death) from
 // xrr_net_server.script. Fires for every CEntityAlive::Die — actor death is
@@ -341,16 +345,26 @@ void xrr_on_entity_die(CGameObject* victim)
         // avoid double-Die() on peers when the proxy is killed via PLAYER_DIED.
         if (mgr->is_player_dummy_local(victim->ID())) return;
 
-        // Eager loot generation + proactive broadcast: vanilla create_release_item
-        // only runs when the player opens the corpse (use_callback), but peers
-        // need inventory synced on death. Generate loot now and schedule a deferred
-        // broadcast so items have time to materialize via alife.
-        if (smart_cast<CAI_Stalker*>(victim))
+        // Loot generation + corpse broadcast must wait until CStalkerActionDead
+        // has physically dropped the active-slot weapon (up to ~500 ms death-grip
+        // burst + 1 tick for SetDropManual → DropItem). Broadcasting earlier
+        // sends a snapshot with the weapon still in the corpse's inventory; a
+        // later snapshot then says it's gone, and the peer's reconcile destroys
+        // the lingering child item — same id can ride two destroy pipelines in
+        // consecutive ticks and trigger a physics use-after-free
+        // (physics_game.cpp:192). If the NPC has an active-slot item we defer
+        // and let xrr_on_inventory_owner_item_drop (or the 1.5 s fallback)
+        // finalize; otherwise we finalize immediately.
+        if (CAI_Stalker* st = smart_cast<CAI_Stalker*>(victim))
         {
-            luabind::functor<void> fn;
-            if (ai().script_engine().functor("xrr_ensure_corpse_loot", fn))
-                fn(static_cast<u32>(victim->ID()));
-            xrr_schedule_corpse_broadcast(victim->ID());
+            const bool has_active_item =
+                st->inventory().GetActiveSlot() != NO_ACTIVE_SLOT
+                && st->inventory().ActiveItem() != nullptr;
+
+            if (has_active_item)
+                mgr->mark_pending_death_drop(victim->ID());
+            else
+                xrr_finalize_corpse(victim->ID());
         }
 
         mgr->rpc_npc_died(victim->ID());
@@ -367,6 +381,62 @@ void xrr_on_entity_die(CGameObject* victim)
     if (hid == 0) return;
     if (mgr->is_player_dummy(hid)) return;
     mgr->rpc_peer_npc_killed(hid);
+}
+
+// ── Corpse finalize ──────────────────────────────────────────────────────────
+// Runs the Lua side of corpse-loot generation (create_release_item +
+// actor_on_loot_money) via the xrr_corpse_finalize functor, then schedules the
+// deferred container broadcast. The 250 ms delay inside
+// xrr_schedule_corpse_broadcast covers the alife spawn-tick + ItemProcessor
+// condition pass for newly-created items. Called from two sites:
+//   1. xrr_on_inventory_owner_item_drop — canonical post-drop signal for NPCs
+//      with an active-slot item.
+//   2. xrr_on_entity_die immediate branch — empty-handed NPCs.
+//   3. XrrNetManager::tick_pending_death_drops — 1.5 s deadline fallback.
+
+void xrr_finalize_corpse(u16 npc_id)
+{
+    luabind::functor<void> fn;
+    if (ai().script_engine().functor("xrr_corpse_finalize", fn))
+        fn(static_cast<u32>(npc_id));
+    xrr_schedule_corpse_broadcast(npc_id);
+}
+
+// ── Engine bridge: inventory-owner item drop ─────────────────────────────────
+// Engine fires this for every DropItem detach (CInventory::DropItem →
+// m_pOwner->OnItemDrop). We only care about the post-death drop on the host:
+// the active-slot weapon physically leaving a dead NPC's inventory. Filters:
+//   - host-only
+//   - !just_before_destroy (excludes our own xrr_force_destroy_object orphan
+//     path which calls DropItem(true, true))
+//   - owner is a dead CEntityAlive (excludes alive actor / NPC inventory ops)
+//   - owner is not a mirror (defensive; mirrors never run on host anyway)
+//   - owner is in the pending-death-drop set (excludes loot-step ammo releases
+//     that fire OnItemDrop as side effects of xrr_finalize_corpse itself)
+// On pass: clear the pending entry FIRST so the subsequent
+// create_release_item's own DropItem callbacks short-circuit, then finalize.
+
+void xrr_on_inventory_owner_item_drop(CInventoryOwner* owner,
+                                      CInventoryItem* /*item*/,
+                                      bool just_before_destroy)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    if (just_before_destroy) return;
+
+    CGameObject* go = smart_cast<CGameObject*>(owner);
+    if (!go) return;
+    if (xrr_is_mirror_npc(go->ID())) return;
+
+    CEntityAlive* alive = smart_cast<CEntityAlive*>(go);
+    if (!alive || alive->g_Alive()) return;
+
+    if (!mgr->is_pending_death_drop(go->ID())) return;
+    mgr->clear_pending_death_drop(go->ID());
+
+    Msg("[xrRazom] death-drop hook: finalizing corpse id=%u after active-item drop",
+        go->ID());
+    xrr_finalize_corpse(go->ID());
 }
 
 // ── Engine bridge: crow died ─────────────────────────────────────────────────

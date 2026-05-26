@@ -209,6 +209,21 @@ void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed,
 // Bridge filters to actor-owned items via xrr_actor_owned_item.
 void xrr_on_actor_item_place_changed(CInventoryItem* item);
 
+class CInventoryOwner;
+
+// Called from CInventoryOwner::OnItemDrop on every inventory detach. On host,
+// when a dead stalker's pending-death-drop entry matches the owner, fires the
+// corpse-finalize pipeline (create_release_item + actor_on_loot_money +
+// xrr_schedule_corpse_broadcast). This replaces the eager-on-eDeath loot
+// generation that previously broadcast the corpse snapshot before the active
+// weapon had physically left the NPC — the snapshot mismatch was driving the
+// peer-side reconcile race that crashed in physics_game.cpp:192.
+// Filters: host-only, !just_before_destroy, owner is a non-mirror dead NPC
+// already marked pending. No-op otherwise.
+void xrr_on_inventory_owner_item_drop(CInventoryOwner* owner,
+                                      CInventoryItem* item,
+                                      bool just_before_destroy);
+
 class CGameObject;
 
 // Called from CGameObject::net_Spawn after the engine brings the object online.
