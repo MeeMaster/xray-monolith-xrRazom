@@ -421,6 +421,7 @@ void XrrNetManager::update(lua_State* L)
         m_mirrors.drain_pending_mirror_setups(m_friendly_fire);
         m_mirrors.drain_pending_slot_activations();
         m_mirrors.drain_pending_torch_switches();
+        m_mirrors.drain_pending_prop_attaches();
         m_mirrors.drain_pending_grenades();
         m_npc_inv_queue.drain(m_mirrors);
         xrr_player_sync_poll_equipped(this);

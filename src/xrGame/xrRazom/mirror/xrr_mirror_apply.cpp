@@ -767,6 +767,22 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
         return;
     }
 
+    // Prop attach/detach sentinels (0xFE = attach, 0xFD = detach).  `anim_name`
+    // carries the prop's ltx section (guitar_a, vodka, anim_binoc, hand_radio).
+    // Spawns a local cosmetic inventory item if missing, then drives
+    // CAttachableItem::enable so the visual appears on the mirror's hand bone.
+    if (flags == 0xFEu || flags == 0xFDu)
+    {
+        const bool attached = (flags == 0xFEu);
+        extern bool g_xrr_trace_prop_sync;
+        if (g_xrr_trace_prop_sync)
+            Msg("[xrRazom][prop] PEER recv host=%u client=%u sec=%s %s",
+                host_id, (unsigned)client_id, anim_name,
+                attached ? "ATTACH" : "DETACH");
+        mgr->mirrors().ensure_prop(client_id, anim_name, attached);
+        return;
+    }
+
     const bool is_add_anim       = (flags & 0x01) != 0;
     const bool mix_in_or_hand    = (flags & 0x02) != 0;
     const bool use_movement_ctrl = (flags & 0x04) != 0;

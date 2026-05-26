@@ -27,6 +27,9 @@
 #include <algorithm>
 #include <cstring>
 
+// Defined in xrr_mirror_prop.cpp; gates per-attach diagnostic Msg lines.
+extern bool g_xrr_trace_prop_sync;
+
 // ── A-Life entity mirroring: host → peer broadcasts ───────────────────────────
 // Runtime deltas (entity online/released, NPC died, weapon change), Layer-3
 // script anim replication, and engine-side bridges (net_Spawn / Die) that
@@ -117,6 +120,46 @@ void XrrNetManager::send_npc_script_anim_clear(u32 host_id)
     w.w_u8(0xFFu);  // sentinel: clear all script animations
     w.w_u8(0u);     // name_len = 0
     send_rpc_all(XrrMsgType::ALIFE_NPC_SCRIPT_ANIM, w.buf);
+}
+
+// Reuses the ALIFE_NPC_SCRIPT_ANIM wire shape with sentinel flags so the
+// peer's existing reader path handles prop attach/detach via the same dispatch
+// branch as regular script anims.  flags=0xFE = attach prop, 0xFD = detach prop;
+// `name` field carries the prop section (e.g. "guitar_a", "vodka", "anim_binoc").
+void XrrNetManager::send_npc_prop_attach(u32 host_id, LPCSTR section, bool attached)
+{
+    if (!section || !section[0]) return;
+    u8 name_len = static_cast<u8>(std::min(std::strlen(section), size_t(255)));
+    XrrWriter w;
+    w.w_u32(host_id);
+    w.w_u8(attached ? 0xFEu : 0xFDu);
+    w.w_u8(name_len);
+    w.w_raw(section, name_len);
+    if (g_xrr_trace_prop_sync)
+        Msg("[xrRazom][prop] HOST send npc=%u sec=%s %s", host_id, section,
+            attached ? "ATTACH" : "DETACH");
+    send_rpc_all(XrrMsgType::ALIFE_NPC_SCRIPT_ANIM, w.buf);
+}
+
+// Engine-bridge: called from CScriptGameObject::enable_attachable_item when
+// state_mgr_animation's {a=...}/{d=...} directive runs.  Host-only.  Filters
+// out actor-owned items (player anims handled by PEER_ANIM/PEER_EQUIPPED) and
+// mirror-NPC-owned items (peer-side loopback prevention).
+void xrr_on_npc_prop_attach(u16 owner_id, pcstr section, bool attached)
+{
+    if (!section || !section[0]) return;
+    XrrNetManager* nm = XrrNetManager::get();
+    if (!nm || !nm->is_host()) return;
+    if (xrr_is_mirror_npc(owner_id) || xrr_is_player_dummy(owner_id)) return;
+
+    // Resolve owner — must be an online stalker NPC (not actor, not monster
+    // — only stalkers go through state_mgr_animation's prop directives).
+    if (!g_pGameLevel) return;
+    CObject* obj = Level().Objects.net_Find(owner_id);
+    if (!obj) return;
+    if (!smart_cast<CAI_Stalker*>(obj)) return;
+
+    nm->send_npc_prop_attach(static_cast<u32>(owner_id), section, attached);
 }
 
 // ── Engine bridge: object came online ─────────────────────────────────────────

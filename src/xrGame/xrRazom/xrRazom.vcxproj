@@ -333,6 +333,7 @@
     <ClCompile Include="mirror\xrr_device_torso.cpp" />
     <ClCompile Include="mirror\xrr_mirror_apply.cpp" />
     <ClCompile Include="mirror\xrr_mirror_detector.cpp" />
+    <ClCompile Include="mirror\xrr_mirror_prop.cpp" />
     <ClCompile Include="mirror\xrr_mirror_registry.cpp" />
     <ClCompile Include="mirror\xrr_mirror_spawn.cpp" />
     <ClCompile Include="mirror\xrr_mirror_torch.cpp" />

@@ -280,6 +280,9 @@ public:
     // Layer 3: replicate NPC play_cycle / add_animation to peer mirrors.
     void send_npc_script_anim(u32 host_id, LPCSTR anim, u8 flags);
     void send_npc_script_anim_clear(u32 host_id);
+    // Prop attach/detach: reuses ALIFE_NPC_SCRIPT_ANIM wire with sentinel flags
+    // 0xFE (attach) / 0xFD (detach); `section` is the prop's ltx section.
+    void send_npc_prop_attach(u32 host_id, LPCSTR section, bool attached);
 
     // Called by XrrAiBroadcast to fan out the state-stream packet unreliably.
     void send_rpc_all_unreliable(XrrMsgType type, const xr_vector<u8>& payload) override;

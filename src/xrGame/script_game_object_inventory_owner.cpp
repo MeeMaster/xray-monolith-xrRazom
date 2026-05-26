@@ -1399,6 +1399,14 @@ void CScriptGameObject::enable_attachable_item(bool value)
 	// even though the alife release itself is blocked downstream.
 	if (!value && xrr_is_mirror_torch_item(static_cast<u16>(object().ID()))) return;
 	attachable_item->enable(value);
+
+	// xrRazom: replicate the attach/detach to peers for stalker-owned props
+	// (campfire guitar, harmonica, vodka bottle, raised binoculars, hand_radio).
+	// state_mgr_animation.script:process_special_action triggers this via
+	// Lua's :enable_attachable_item; bridge filters to host + stalker owner.
+	if (CObject* parent = object().H_Parent())
+		xrr_on_npc_prop_attach(static_cast<u16>(parent->ID()),
+		                        object().cNameSect().c_str(), value);
 }
 
 bool CScriptGameObject::attachable_item_enabled() const
