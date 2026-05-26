@@ -213,10 +213,63 @@ Same playbook applied to the original "180-turn freeze" from iteration 1 — fin
 
 Tested in-game: full decel-turn animation plays on peer mirror, locomotion doesn't clobber, mirror returns to normal locomotion cleanly.
 
-## Current state (post-iteration 8)
+### 9. Vanilla `CControllerPsyHit` on mirror — v8 (shipped 2026-05-26, commit `7a34b669`)
+
+Same playbook applied to the controller's 4-stage psy attack. Twist: `CControllerPsyHit` is **not** in `CControlManagerCustom` — it lives on `CController` directly, registered at the `eComCustom1` slot (`controller.cpp:72`) and accessed as `controller->m_psy_hit`. So the mirror-side activation method goes on the com itself (`CControllerPsyHit::mirror_activate()`) rather than on com_man.
+
+- Two reliable messages: `MONSTER_PSY_HIT_BEGIN = 0x7B` `(u16 host_id)` (no params — the 4-stage `psy_attack_0..3` progression is internal to the com via `eventAnimationEnd`) and `MONSTER_PSY_HIT_END = 0x7C` `(u16 host_id)`.
+- **Engine touch**: `CControl_Manager::activate()` gate extended to set `xrr_action` for `eComCustom1` (was only tracking `[eControlJump..eControlMeleeJump]` 3rd-level range). Without this, psy-hit activation was invisible to the broadcast tick.
+- `CControllerPsyHit::activate()` mirror short-circuit skips path/move stop, `ctrl_dir` target-angle (needs `m_target`), and `set_sound_state(ePrepare)`. Just seeds `m_current_index = 0` + plays `psy_attack_0` + sets `xrr_ability = MA_CONTROLLER_PSY_0`.
+- `on_event(eventAnimationEnd)` mirror branch advances `m_current_index` + plays next stage but skips the host-side `death_glide_start/hit/death_glide_end` calls (those touch Actor()/camera/weapon-block/damage; actor-side damage flows separately via `MONSTER_ABILITY_EFFECT 0x32`).
+- `deactivate()` is the single chokepoint — called for both natural 4-stage completion AND every early-exit path (`on_event` overflow, `on_death`, `on_target_relcase`, `check_conditions_final`). One bridge call at the top, mirror-gated; skips `m_blocked` weapon-unblock + proxy ability-effect on mirror.
+
+Stripped: the existing `MA_CONTROLLER_PSY_0..3` PlayCycle cases in `apply_monster_ability`. Also stripped: the noisy `[xrRazom][ctrl-mgr] ACTIVATE/DEACTIVATE` `Msg()` lines that lived alongside `xrr_action` gating since 2026-05-02 (fired per com activate/deactivate × all monsters → log file bloat → slow shutdown). Plus per-frame `[xrRazom][monster-apply]` (flipped `XRR_TRACE_MONSTER_APPLY` to false) and `[xrRazom][select-anim]` (deleted the diagnostic block entirely).
+
+### 10. Attack-on-run override-poll — v9 (shipped 2026-05-26, commit `66fd9e07`)
+
+The pivot iteration. User reported "boar/bloodsucker attack-while-chasing not replicating on peer." Spent the first ~30 minutes implementing the full vanilla-on-mirror playbook for `CControlRunAttack` (mirror_run_attack delegate, BEGIN/END wire messages, notify_end chokepoint, short-circuited activate). **Then the diagnostic logs revealed `CControlRunAttack::activate()` literally never fires** — its `check_start_conditions` are too strict (enemy faced within 30°, exact run-speed match, distance band, cooldown). The vanilla refactor was correct but pointed at dead code.
+
+The actual driver is `CStateMonsterAttackOnRun::update_attack()` ([monster_state_attack_on_run_inline.h:553](src/xrGame/ai/monsters/states/monster_state_attack_on_run_inline.h#L553)) firing `set_override_animation(eAnimAttackOnRun{L|R})`. Different engine path entirely (state machine → override animation, not com → captured slot).
+
+Reverted the `CControlRunAttack` refactor in full (engine surgery, com_man wrapper, bridge + enum + dispatch + broadcast + peer handlers all gone). Replaced with the **override-poll sister pattern** — same shape as the long-standing `MA_THREATEN_ANIM` (`cur_anim == eAnimThreaten`) check:
+
+- `xrr_ai_flags.h` — `MA_ATTACK_ON_RUN_L = 0x12`, `MA_ATTACK_ON_RUN_R = 0x13`.
+- `derive_monster_ability` — poll `get_override_animation()` for `eAnimAttackOnRunLeft/Right`, return new MA values.
+- `apply_monster_ability` — `set_override_animation(eAnimAttackOnRun{Left|Right})`. Same wire as MA_CHIMERA_THREATEN-family.
+- `MA_RUN_ATTACK` mapping in `derive_monster_ability` + PlayCycle case in `apply_monster_ability` removed (both dead code, would conflict with override path).
+
+**Also fixed**: `m_tAction == ACT_ATTACK` was being clobbered by `GetActionFromPath()` in `extract_monster_state` whenever the monster was moving on a path. `CStateMonsterAttackMelee::execute` calls `set_action(ACT_ATTACK)` → `m_tAction = ACT_ATTACK` briefly mid-chase; the vanilla path-sampler overwrote it with `ACT_RUN/ACT_WALK` so peer never saw the swing. Tiny tweak: prefer `ACT_ATTACK` when present, fall back to path-derived action otherwise. Preserves chase locomotion + makes melee state visible.
+
+### 11. Vanilla `CControlThreaten` on mirror + snork bonus fix — v10 (shipped 2026-05-26, commit `91336fd8`)
+
+Diagnostic-first this time per v9's lesson: dropped a `Msg` in `CControlThreaten::activate()` before doing the refactor. Pseudogigant test showed 7 activations in one session (vs zero for `CControlRunAttack`). Vanilla-on-mirror is correct here — proceeded with the full refactor.
+
+- Two reliable messages: `MONSTER_THREATEN_BEGIN = 0x7D` `(u16 host_id)` (no params — peer pulls per-monster `m_threaten_anim`/`m_threaten_time` from its own com_man, populated by each monster init's `set_threaten_data()`) and `MONSTER_THREATEN_END = 0x7E` `(u16 host_id)`.
+- `CControlThreaten::activate()` mirror short-circuit skips path/move stop, `ctrl_dir` EnemyMan deref, and `add_anim_event` (which would re-fire `on_threaten_execute` on the mirror — host-only damage/sound side effects).
+- `on_event(eventAnimationEnd)` → `notify_end()` chokepoint replacing the inline `m_man->notify(eventThreatenEnd, 0)` site.
+- `CControlManagerCustom::mirror_threaten()` copies `m_threaten_anim`/`m_threaten_time` into the data struct + sets `mirror_entry_flags = 1`.
+
+**Bonus fix**: the old `MA_GIGANT_STOMP` apply hardcoded `PlayCycle("stand_kick_0")` — pseudogigant-specific. **Silently broken for snork** (snork's threaten anim is `stand_threaten_0`; PlayCycle no-op on the wrong motion ID). The vanilla com automatically pulls each monster's own `m_threaten_anim`, so snork now plays its growl on peer correctly. Pseudogigant stomp damage + sound flow via `on_threaten_execute` on host + standard NPC sound replication (no ad-hoc peer playback needed — also stripped the old `sound_threaten_start` create+play from the deleted apply case).
+
+Stripped: `MA_GIGANT_STOMP` PlayCycle case + ad-hoc sound playback in `apply_monster_ability`; `xrr_action == eControlThreaten → MA_GIGANT_STOMP` mapping in `derive_monster_ability`. Enum value retained for wire-format backward compat but no longer emitted or consumed.
+
+### 12. Task 4 skipped + `MA_CHIMERA_THREATEN` rename — v11 (shipped 2026-05-26)
+
+Task 4 was originally framed as "implement `CControlMeleeJump` vanilla-on-mirror sync for chimera/bloodsucker close-range pounce." Investigation showed the com is **doubly dead**:
+
+- `add_ability(eControlMeleeJump)` — only [dog.cpp:35](src/xrGame/ai/monsters/dog/dog.cpp#L35), **commented out**.
+- `add_melee_jump_data("...", "...")` — only [dog.cpp:219,221](src/xrGame/ai/monsters/dog/dog.cpp#L219), **also commented out** (so `m_data.anim_ls/anim_rs` would be invalid MotionIDs even if it fired).
+- No `eAnimMeleeJump` EMotionAnim exists in the engine.
+
+Visible close-range chimera/bloodsucker lunge animation is already covered by iteration 10's `MA_ATTACK_ON_RUN_L/R` (state machine `CStateMonsterAttackOnRun` is what fires when monster faces enemy at close range). Skipped Task 4 — added a `NOTE (xrRazom)` comment block to `control_melee_jump.h` documenting the dead state and how to revive it if a future content patch enables the dog config.
+
+Also renamed `MA_CHIMERA_THREATEN` → `MA_THREATEN_ANIM` (`xrr_ai_flags.h`, `xrr_ai_broadcast.cpp`, `xrr_mirror_apply.cpp`). The old name was misleading — chimera doesn't trigger it (its `SetCurAnim(eAnimThreaten)` is commented out). Active consumers are bloodsucker/dog/pseudodog/flesh direct `SetCurAnim(eAnimThreaten)` paths. Pure rename, no semantic change.
+
+## Current state (post-iteration 12)
 
 ### Code
 - State-driven locomotion sync (action + turn flags + turn intent via `xrr_turn_sync`).
+- `m_tAction == ACT_ATTACK` wins over `GetActionFromPath()` (catches `CStateMonsterAttackMelee` swings on chasing monsters).
 - Mirror-aware `SetTurnAnimation` reads `xrr_turn_sync`.
 - `SelectVelocities` skipped on mirrors.
 - `post_fsm_update` and `ProcessScripts` guarded against mirror state stomping.
@@ -225,6 +278,11 @@ Tested in-game: full decel-turn animation plays on peer mirror, locomotion doesn
 - Override-clear gated on `!in_ability`.
 - **Vanilla `CControlJump` runs on mirror** via `CControlManagerCustom::mirror_jump`, driven by reliable BEGIN/GROUND/END messages.
 - **Vanilla `CControlRotationJump` runs on mirror** via `CControlManagerCustom::mirror_rotation_jump`, driven by reliable BEGIN/END messages.
+- **Vanilla `CControllerPsyHit` runs on mirror** via `CControllerPsyHit::mirror_activate`, driven by reliable BEGIN/END messages. `CControl_Manager::activate` gate extended to track `eComCustom1` (psy_hit slot) on `xrr_action`.
+- **Vanilla `CControlThreaten` runs on mirror** via `CControlManagerCustom::mirror_threaten`, driven by reliable BEGIN/END messages. Per-monster animation correctness (snork: `stand_threaten_0`, pseudogigant: `stand_kick_0`) via mirror's own `m_threaten_anim`.
+- **`MA_ATTACK_ON_RUN_L/R` override-poll** catches `CStateMonsterAttackOnRun::set_override_animation(eAnimAttackOnRun{L|R})` — same sister pattern as the long-standing `MA_THREATEN_ANIM` `cur_anim == eAnimThreaten` poll. Override-clear automatic via locomotion `clear_override` pipeline.
+- **`MA_CHIMERA_THREATEN` renamed to `MA_THREATEN_ANIM`** — name was misleading; active consumers are bloodsucker/dog/pseudodog/flesh direct `SetCurAnim(eAnimThreaten)`.
+- **`CControlMeleeJump` documented dead** — no monster registers `add_ability(eControlMeleeJump)` or `add_melee_jump_data()`; no `eAnimMeleeJump` exists. The close-range melee animation is delivered by `MA_ATTACK_ON_RUN_L/R` instead.
 
 ### Diagnostics (still enabled, low-volume)
 
@@ -244,18 +302,19 @@ Stripped: per-jump diagnostics (`[xrr][jump-send/recv/act]`, `[xrr][mirror_jump]
 
 ### xrRazom files
 
-- `xrr_net_rpc.h` / `.cpp` — five new XrrMsgType entries (0x76-0x7A) + dispatch.
-- `xrr_engine_bridge.h` — three new send declarations.
-- `xrr_ai_broadcast.cpp` / `.h` — rising-edge hooks for both BEGIN messages; new `AiSentState::last_xrr_action` field.
-- `xrr_mirror_apply.cpp` — five new handlers; `apply_monster_jump` reduced to one-liner; `MA_ROTATION_JUMP_L/R` cases removed.
+- `xrr_net_rpc.h` / `.cpp` — nine new `XrrMsgType` entries (`0x76-0x7E`) + dispatch.
+- `xrr_engine_bridge.h` — five new send declarations.
+- `xrr_ai_broadcast.cpp` / `.h` — rising-edge dispatcher for four BEGIN messages (jump, rotation-jump, psy-hit, threaten); override-poll detection for `MA_ATTACK_ON_RUN_L/R`; `m_tAction == ACT_ATTACK` prioritization; `AiSentState::last_xrr_action` field; `MA_GIGANT_STOMP`/`MA_RUN_ATTACK`/`MA_ROTATION_JUMP_L/R` mappings removed.
+- `xrr_mirror_apply.cpp` — nine new handlers (jump-begin/ground/end, rot-jump-begin/end, psy-hit-begin/end, threaten-begin/end); `apply_monster_jump` reduced to one-liner; `MA_CONTROLLER_PSY_0..3` / `MA_RUN_ATTACK` / `MA_ROTATION_JUMP_L/R` / `MA_GIGANT_STOMP` PlayCycle cases removed; `MA_ATTACK_ON_RUN_L/R` apply cases added; `MA_THREATEN_ANIM` (renamed) retained.
+- `xrr_ai_flags.h` — `MA_ATTACK_ON_RUN_L/R = 0x12/0x13`; `MA_CHIMERA_THREATEN → MA_THREATEN_ANIM` rename. Retired enum values retained for wire-format backward compat.
 
 ## Open issues
 
 1. **1-frame visual stutter** between prepare blend ending and glide motion starting on the mirror. Vanilla host masks this with physics flight; mirror has NET-interpolated position so the gap shows as brief still pose. Perceptual, would need subframe blending to truly eliminate.
 
-2. **Three vanilla coms still on raw PlayCycle path**: `CControlRunAttack` (bloodsucker run-charge), `CControlThreaten` (pseudogigant stomp), `CControllerPsyHit` (controller's 4-stage psy attack). Same engine-driven playbook applies — separate refactor task. Next free XrrMsgType slot: `0x7B`. See `project_monster_jump_sync.md` memory + commit history of the jump refactors for the established pattern.
+2. **Snork threaten not user-verified yet** — fix is mechanically guaranteed (same code path as pseudogigant, the mirror just picks up snork's `m_threaten_anim` value `stand_threaten_0` instead of pseudogigant's `stand_kick_0`). Confirm next time snork is encountered in-game.
 
-3. **`CControlMeleeJump` never synced on peer** — chimera/bloodsucker single-stage lunge currently invisible on mirror. New feature, not bug. Same playbook applies.
+3. **`CControlMeleeJump` dead-code state documented but not removed** — Conservative call: kept the com class + allocation as-is so future content patches that re-enable the dog config (or add `add_ability(eControlMeleeJump)` to another monster) can wire in via the established vanilla-on-mirror playbook directly. Comment block in `control_melee_jump.h` explains the state.
 
 ## Lessons (in order of bite)
 
@@ -278,3 +337,14 @@ Stripped: per-jump diagnostics (`[xrr][jump-send/recv/act]`, `[xrr][mirror_jump]
 9. **Use the right mirror-resolution helper.** `xrr_resolve_host_id` is for items / world-objects (backed by `xrr_mirror_map`). NPC mirrors are in a separate registry, resolved via `mgr->mirrors().client_id(host_id)` (same path as `ALIFE_NPC_STATE_BULK` apply). Wrong helper = silent no-op.
 
 10. **Sample pre-call state for replication, not post-call.** When mirroring a state machine that mutates+advances in `start_jump`/equivalent, the broadcast tick fires after the state already advanced. The replicated value is the **resolved post-advance state** unless you cache the pre-call values explicitly. We caught this in jump refactor bug #2 (snork shipped post-call → mirror skipped windup).
+
+11. **Verify the com actually fires on host before refactoring it.** Iteration 10 burned ~30 minutes of vanilla-on-mirror plumbing for `CControlRunAttack` (full BEGIN/END wire, chokepoint, sentinel, delegate) before a one-line diagnostic at `activate()` revealed the com never runs in vanilla — `check_start_conditions` is too strict. Drop a `Msg` in the com's `activate()` BEFORE writing the plumbing. Cheap insurance.
+
+12. **`CControlXxx` is not the only animation primitive.** Some monster animations are driven by state machines (`CStateMonsterAttackOnRun`, `CStateMonsterAttackMelee`) calling `set_override_animation` or `set_action(ACT_ATTACK)` directly — never through a control com. For those, the `MA_xxx` override-poll pattern (matching the long-standing `MA_THREATEN_ANIM` `cur_anim == eAnimThreaten` check) is the right tool, not vanilla-on-mirror. Decision tree:
+    - Com's `activate()` fires in practice → vanilla-on-mirror refactor (jump / rotation-jump / psy-hit / threaten).
+    - Com doesn't fire, animation comes from state-machine override → MA_xxx override-poll (attack-on-run).
+    - Animation comes from state-machine `set_action` → host already sends `m_tAction` in vtier, just make sure it survives the `GetActionFromPath` clobber (the iter-10 tweak).
+
+13. **The `slot` byte in AI_FLAGS is the existing override-poll channel.** Burer shield, anti-aim, controller psy (legacy), bloodsucker vampire, threaten, attack-on-run — all polled host-side and broadcast as 1 byte. Zero bandwidth cost (rides existing delta mask). Use this for any "host plays animation X, peer replicates" case where there's no obvious chokepoint event.
+
+14. **Names rot when the underlying mechanism shifts.** `MA_CHIMERA_THREATEN` actually serves bloodsucker/dog/pseudodog/flesh because chimera's `SetCurAnim(eAnimThreaten)` was commented out at some point. Rename when the mechanism changes — future-you reading "chimera" will follow the wrong lead.

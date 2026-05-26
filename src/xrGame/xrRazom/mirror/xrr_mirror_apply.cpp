@@ -387,7 +387,10 @@ static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
     case MA_BURER_ANTIAIM:
         bm->anim().set_override_animation(eAnimAntiAimAbility);
         break;
-    case MA_CHIMERA_THREATEN:
+    case MA_THREATEN_ANIM:
+        // Direct SetCurAnim(eAnimThreaten) by bloodsucker/dog/pseudodog/flesh
+        // (separate path from CControlThreaten — that com is handled via
+        // MONSTER_THREATEN_BEGIN/END since 2026-05-26).
         bm->anim().set_override_animation(eAnimThreaten);
         break;
     case MA_ATTACK_ON_RUN_L:

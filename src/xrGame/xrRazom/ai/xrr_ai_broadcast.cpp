@@ -183,14 +183,20 @@ static u8 derive_monster_ability(CBaseMonster* m)
         if (aa->is_active())
             return MA_BURER_ANTIAIM;
     }
+    // Direct SetCurAnim(eAnimThreaten) by bloodsucker (line 467) / dog (269) /
+    // pseudodog (165) / flesh (124 via ASP_THREATEN spec_param) — those four
+    // monsters bypass CControlThreaten and just play the growl/howl anim
+    // directly.  Polling cur_anim catches them all; peer set_override_animation
+    // replicates.  (Snork/pseudogigant DO use CControlThreaten with their own
+    // motions stand_threaten_0/stand_kick_0 — handled via MONSTER_THREATEN_BEGIN.)
     if (m->anim().GetCurAnim() == eAnimThreaten)
-        return MA_CHIMERA_THREATEN;
+        return MA_THREATEN_ANIM;
 
     // CStateMonsterAttackOnRun fires set_override_animation(eAnimAttackOnRun{L|R})
     // from monster_state_attack_on_run_inline.h:553 on every swing.  The override
     // persists until update_attack clears it post-hit; sample it directly here so
     // peer replicates the attack frame via the same override path (matches the
-    // MA_CHIMERA_THREATEN shape above).
+    // MA_THREATEN_ANIM shape above).
     {
         EMotionAnim const ovr = m->anim().get_override_animation();
         if (ovr == eAnimAttackOnRunLeft)  return MA_ATTACK_ON_RUN_L;
