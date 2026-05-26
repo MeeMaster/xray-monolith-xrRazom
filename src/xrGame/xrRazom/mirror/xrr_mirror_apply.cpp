@@ -548,14 +548,32 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
 }
 
 // -----------------------------------------------------------------------------
-// Helper: Apply planner state for Layer 2 torso animations
+// Reliable edge handler for STALKER_PLANNER_EDGE (host → all).  Drives the
+// mirror's Layer 2 torso animation override (CStalkerAnimationManager::
+// set_mirror_planner_state) within one RTT of the host's planner transition
+// instead of one bulk-broadcast tick.  Replaces the polled AI_PLANNER_STATE
+// bit (now deprecated, kept reserved for mid-version peers).
+// Wire: u16 host_id, u8 planner_state.
 // -----------------------------------------------------------------------------
-static void apply_planner_state(CCustomMonster* mon, u8 planner_state)
+void xrr_handle_stalker_planner_edge(XrrReader& rd)
 {
-    if (planner_state == u8(-1)) return;
+    u16 host_id       = rd.r_u16();
+    u8  planner_state = rd.r_u8();
+    if (!rd.good()) return;
 
-    if (auto* st = smart_cast<CAI_Stalker*>(mon))
-        st->animation().set_mirror_planner_state(static_cast<u32>(planner_state));
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel) return;
+
+    u16 client_id = mgr->mirrors().client_id(host_id);
+    if (client_id == u16(-1)) return;
+
+    CObject* obj = Level().Objects.net_Find(client_id);
+    if (!obj) return;
+
+    CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
+    if (!st) return;
+
+    st->animation().set_mirror_planner_state(static_cast<u32>(planner_state));
 }
 
 // -----------------------------------------------------------------------------
@@ -600,7 +618,6 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         float   torso_yaw { 0.f }, torso_pitch { 0.f };
         float   health    { 0.f };
         u8      flags     { 0 }, slot { 0xFF }, vtier { 0 };
-        u8      planner_state { u8(-1) };
         u8      weapon_state { 0 }, weapon_substate { 0 };
         u8      invulnerable { 0 };
 
@@ -609,7 +626,8 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         if (mask & AI_AIM)   { torso_yaw = rd.r_f32(); torso_pitch = rd.r_f32(); }
         if (mask & AI_HEALTH){ health = rd.r_f32(); }
         if (mask & AI_FLAGS)         { flags = rd.r_u8(); slot = rd.r_u8(); vtier = rd.r_u8(); }
-        if (mask & AI_PLANNER_STATE) { planner_state = rd.r_u8(); }
+        // AI_PLANNER_STATE deprecated — driven by reliable STALKER_PLANNER_EDGE now.
+        // Bit shouldn't appear on the wire from a same-version host; nothing to skip.
         if (mask & AI_WEAPON_STATE)  { weapon_state = rd.r_u8(); weapon_substate = rd.r_u8(); }
         if (mask & AI_INVULN)        { invulnerable = rd.r_u8(); }
 
@@ -650,9 +668,8 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
                 apply_monster_flags(mgr, bm, flags, slot, vtier, client_id);
         }
 
-        // Apply planner state
-        if (mask & AI_PLANNER_STATE)
-            apply_planner_state(mon, planner_state);
+        // Planner state now driven by reliable STALKER_PLANNER_EDGE
+        // (xrr_handle_stalker_planner_edge above); no bulk-tick apply.
 
         // Apply weapon state machine sync
         if (mask & AI_WEAPON_STATE)

@@ -466,8 +466,8 @@ static u16 compute_delta_mask(const AiEntityState& cur, const AiSentState& prev,
     u8 cur_invuln = cur.invulnerable ? 1u : 0u;
     if (is_new || cur_invuln != prev.invulnerable)
         mask |= AI_INVULN;
-    if (is_stalker && (is_new || cur.planner_state != prev.planner_state))
-        mask |= AI_PLANNER_STATE;
+    // AI_PLANNER_STATE deprecated — superseded by reliable STALKER_PLANNER_EDGE
+    // dispatched from write_entity's rising-edge block.
     if (is_stalker && (is_new || cur.weapon_state != prev.weapon_state
                      || cur.weapon_substate != prev.weapon_substate))
         mask |= AI_WEAPON_STATE;
@@ -503,8 +503,8 @@ static void write_state_wire(XrrWriter& w, u32 host_id, u16 mask, const AiEntity
         w.w_u8(cur.slot);
         w.w_u8(cur.vtier);
     }
-    if (mask & AI_PLANNER_STATE)
-        w.w_u8(cur.planner_state);
+    // AI_PLANNER_STATE wire write retired with the deprecation — see
+    // STALKER_PLANNER_EDGE in xrr_net_rpc.h.
     if (mask & AI_WEAPON_STATE)
     {
         w.w_u8(cur.weapon_state);
@@ -687,6 +687,28 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
         prev.last_xrr_action = act_now;
     }
 
+    // Stalker planner-state rising-edge: drives the mirror's Layer 2 torso
+    // animation override (CStalkerAnimationManager::set_mirror_planner_state)
+    // within one RTT of the host transition.  Replaces the polled-bulk
+    // AI_PLANNER_STATE bit which lagged by one bulk-tick window (~50–100 ms).
+    // Cache update happens here (not in update_cache) because write_entity's
+    // heartbeat early-return path skips update_cache — without this guard the
+    // edge would refire every tick the planner has changed but no other delta
+    // is present.
+    if (is_stalker
+        && cur.planner_state != prev.planner_state
+        && cur.planner_state != u8(-1))
+    {
+        if (XrrNetManager::get())
+        {
+            XrrWriter pw;
+            pw.w_u16(u16(host_id));
+            pw.w_u8(cur.planner_state);
+            XrrNetManager::get()->send_rpc_all(XrrMsgType::STALKER_PLANNER_EDGE, pw.buf);
+        }
+        prev.planner_state = cur.planner_state;
+    }
+
     if (is_stalker && is_new)
         prev.last_weapon_section = cur.weapon_section;
 
@@ -699,7 +721,6 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
         if (m_tick - prev.last_sent_tick < HEARTBEAT_TICKS)
             return 0;
         mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS;
-        if (is_stalker) mask |= AI_PLANNER_STATE;
     }
 
     // Write to wire
