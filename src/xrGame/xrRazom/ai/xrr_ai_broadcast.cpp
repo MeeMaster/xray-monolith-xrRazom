@@ -29,6 +29,8 @@
 #include "InventoryOwner.h"
 #include "Weapon.h"
 #include "Level.h"
+#include "sight_manager.h"
+#include "sight_control_action.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "object_handler_space.h"
 #include "object_handler_planner.h"
@@ -284,6 +286,7 @@ struct AiEntityState
     u8      planner_state{ u8(-1) };
     u8      weapon_state { 0 };
     u8      weapon_substate{ 0 };
+    u16     aim_target_host_id { 0xFFFF };
     pcstr   weapon_section{ "" };
     bool    scripted     { false };
     bool    invulnerable { false };
@@ -327,6 +330,27 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
     // (ai_stalker.cpp:1087-1090).
     out.torso_yaw   = s->movement().m_head.current.yaw;
     out.torso_pitch = s->movement().m_head.current.pitch;
+
+    // Aim-target extract: when host is tracking a specific entity, ship the
+    // target's host id so the mirror can angle-track it per frame via
+    // SetPointLookAngles against the target's live local position.  Falls
+    // through to NET_Last.o_torso (wire angles) otherwise.
+    //
+    // Scripted NPCs skip — peer can't replay scripted aim semantics and the
+    // wire angles already reflect whatever the script anim moved the head to.
+    if (!out.scripted)
+    {
+        const CSightControlAction& sa = s->sight().current_action();
+        const SightManager::ESightType st = sa.sight_type();
+        if (st == SightManager::eSightTypeObject
+            || st == SightManager::eSightTypeFireObject)
+        {
+            // Sight type gate guarantees object pointer is non-null (engine
+            // never sets eSightTypeObject without a valid object_to_look).
+            out.aim_target_host_id = u16(sa.object().ID());
+        }
+        // else leave at 0xFFFF — peer falls back to wire angles.
+    }
 
     // vtier derived from movement_type(), NOT from physics velocity.
     // Walking stalkers activate animation_movement_controlled() which was
@@ -471,6 +495,8 @@ static u16 compute_delta_mask(const AiEntityState& cur, const AiSentState& prev,
     if (is_stalker && (is_new || cur.weapon_state != prev.weapon_state
                      || cur.weapon_substate != prev.weapon_substate))
         mask |= AI_WEAPON_STATE;
+    if (is_stalker && (is_new || cur.aim_target_host_id != prev.aim_target_host_id))
+        mask |= AI_AIM_TARGET;
 
     return mask;
 }
@@ -512,6 +538,8 @@ static void write_state_wire(XrrWriter& w, u32 host_id, u16 mask, const AiEntity
     }
     if (mask & AI_INVULN)
         w.w_u8(cur.invulnerable ? 1u : 0u);
+    if (mask & AI_AIM_TARGET)
+        w.w_u16(cur.aim_target_host_id);
 }
 
 // ── Cache update ──────────────────────────────────────────────────────────────
@@ -531,6 +559,7 @@ static void update_cache(AiSentState& prev, const AiEntityState& cur, u32 tick)
     prev.weapon_state   = cur.weapon_state;
     prev.weapon_substate = cur.weapon_substate;
     prev.invulnerable   = cur.invulnerable ? 1u : 0u;
+    prev.aim_target_host_id = cur.aim_target_host_id;
 }
 
 // ── Main entity write ─────────────────────────────────────────────────────────

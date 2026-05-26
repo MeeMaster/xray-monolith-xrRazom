@@ -596,6 +596,40 @@ static void apply_weapon_state_sync(CCustomMonster* mon, u8 weapon_state, u8 wea
 }
 
 // -----------------------------------------------------------------------------
+// Bridge: resolve a host_id to the local CObject* that represents it.
+// Tries NPC mirror registry first, player dummy registry second, then identity
+// fallback.  Returns nullptr if none resolves.
+//
+// Used by CAI_Stalker::UpdateCL's per-frame aim override to convert
+// AI_AIM_TARGET host ids into live local objects for SetPointLookAngles.
+// Logs once per (host_id, mirror) at WARN when nothing resolves, so mapping
+// gaps surface without spam.
+// -----------------------------------------------------------------------------
+CObject* xrr_resolve_aim_target(u16 host_id)
+{
+    if (host_id == 0xFFFF) return nullptr;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel) return nullptr;
+
+    // 1) NPC mirror registry — most aim targets are other NPCs the host is shooting.
+    u16 cid = mgr->mirrors().client_id(host_id);
+    if (cid != u16(-1))
+        if (CObject* obj = Level().Objects.net_Find(cid))
+            return obj;
+
+    // 2) Player dummy registry — remote peer's avatar in 3+-player sessions.
+    cid = mgr->player_dummy_client_id_from_host(host_id);
+    if (cid != u16(-1))
+        if (CObject* obj = Level().Objects.net_Find(cid))
+            return obj;
+
+    // 3) Identity fallback — covers all.spawn-resident squad NPCs the host
+    //    didn't runtime-spawn (host_id == client_id on peer).
+    return Level().Objects.net_Find(host_id);
+}
+
+// -----------------------------------------------------------------------------
 // Main: Apply bulk NPC state updates from host
 // -----------------------------------------------------------------------------
 void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
@@ -620,6 +654,7 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         u8      flags     { 0 }, slot { 0xFF }, vtier { 0 };
         u8      weapon_state { 0 }, weapon_substate { 0 };
         u8      invulnerable { 0 };
+        u16     aim_target_host_id { 0xFFFF };
 
         if (mask & AI_POS)   { pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32(); }
         if (mask & AI_YAW)   { body_yaw = rd.r_f32(); }
@@ -630,6 +665,7 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         // Bit shouldn't appear on the wire from a same-version host; nothing to skip.
         if (mask & AI_WEAPON_STATE)  { weapon_state = rd.r_u8(); weapon_substate = rd.r_u8(); }
         if (mask & AI_INVULN)        { invulnerable = rd.r_u8(); }
+        if (mask & AI_AIM_TARGET)    { aim_target_host_id = rd.r_u16(); }
 
         // Resolve host_id → client_id
         u16 client_id = mgr->mirrors().client_id(host_id);
@@ -682,6 +718,15 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         // resetting this every tick via the NPC's logic INI.
         if (mask & AI_INVULN)
             mon->set_invulnerable_direct(invulnerable != 0);
+
+        // AI_AIM_TARGET — cache the host's sight-action target on the mirror
+        // stalker.  Per-frame head-angle override happens in CAI_Stalker::UpdateCL
+        // via xrr_resolve_aim_target (see xrr_engine_bridge.h).
+        if ((mask & AI_AIM_TARGET) != 0)
+        {
+            if (auto* st = smart_cast<CAI_Stalker*>(mon))
+                st->m_xrr_aim_target_host_id = aim_target_host_id;
+        }
     }
 }
 

@@ -8,6 +8,7 @@ void XrrPlayerDummyRegistry::add(u64 peer_netid, u32 host_id, u16 client_id)
     m_client_ids.insert(client_id);
     m_netid_to_host[peer_netid]   = host_id;
     m_netid_to_client[peer_netid] = client_id;
+    m_host_to_client[host_id]     = client_id;
 }
 
 RemovedDummy XrrPlayerDummyRegistry::remove(u64 peer_netid)
@@ -18,6 +19,7 @@ RemovedDummy XrrPlayerDummyRegistry::remove(u64 peer_netid)
     {
         r.host_id = it_h->second;
         m_host_ids.erase(r.host_id);
+        m_host_to_client.erase(r.host_id);
         m_netid_to_host.erase(it_h);
     }
     auto it_c = m_netid_to_client.find(peer_netid);
@@ -36,6 +38,7 @@ void XrrPlayerDummyRegistry::clear()
     m_client_ids.clear();
     m_netid_to_host.clear();
     m_netid_to_client.clear();
+    m_host_to_client.clear();
     m_proxy_weapons.clear();
 }
 
@@ -56,6 +59,12 @@ u64 XrrPlayerDummyRegistry::peer_netid(u32 host_id) const
     for (const auto& kv : m_netid_to_host)
         if (kv.second == host_id) return kv.first;
     return 0;
+}
+
+u16 XrrPlayerDummyRegistry::client_id_from_host(u32 host_id) const
+{
+    auto it = m_host_to_client.find(host_id);
+    return (it != m_host_to_client.end()) ? it->second : u16(-1);
 }
 
 void XrrPlayerDummyRegistry::register_proxy_weapon(u16 proxy_id, u8 slot, pcstr section)

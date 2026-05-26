@@ -422,6 +422,12 @@ enum AiStateMask : u16
     PLAYER_PHYS      = 0x4000, // player-specific: full SPHNetState slice for the predicted-state
                                // pipeline — previous_position (f32×3) + linear_vel (f32×3) +
                                // quaternion (f32×4).  Consumed by CRemotePhysSync.
+    AI_AIM_TARGET    = 0x8000, // stalker-only: u16 host_id of CSightAction target object
+                               // (sentinel 0xFFFF = clear).  Sent on edge only (target
+                               // changed or cleared).  Peer overrides head yaw/pitch
+                               // per frame via sight().SetPointLookAngles against the
+                               // target's live position.  Body yaw stays under wire-angle
+                               // control; only head/aim is overridden.
 };
 
 struct XrrRawMessage

@@ -360,6 +360,7 @@ public:
                                   float power, Fvector dir,
                                   u16 bone_id, u8 hit_type, float impulse);
     u64     player_dummy_peer_netid(u32 host_id) const { return m_dummies.peer_netid(host_id); }
+    u16     player_dummy_client_id_from_host(u32 host_id) const { return m_dummies.client_id_from_host(host_id); }
     const std::unordered_set<u32>& player_dummy_host_ids()   const { return m_dummies.host_ids(); }
     const std::unordered_set<u16>& player_dummy_client_ids() const { return m_dummies.client_ids(); }
     const std::unordered_map<u64, u16>& player_dummy_netid_to_client() const { return m_dummies.netid_to_client(); }

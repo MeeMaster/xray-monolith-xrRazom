@@ -348,3 +348,14 @@ class CBaseMonster;
 // locomotion apply path, which only runs when no ability override is active.
 void xrr_force_clear_override_animation(CBaseMonster* bm);
 
+// Resolve a host_id (peer's authoritative entity id) to the local CObject
+// that mirrors / represents it on this machine.  Tries (in order):
+//   1. NPC mirror registry (CAI_Stalker / CBaseMonster mirrors)
+//   2. Player dummy registry (CProxyStalker — the remote player's avatar)
+//   3. Identity fallback (Level().Objects.net_Find(host_id))
+// Returns nullptr if none resolves.  Used by the mirror-side per-frame aim
+// override (CAI_Stalker::UpdateCL) to convert AI_AIM_TARGET host ids into
+// live local objects for SetPointLookAngles tracking.
+class CObject;
+CObject* xrr_resolve_aim_target(u16 host_id);
+
