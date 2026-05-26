@@ -26,6 +26,11 @@
 #include "xrServer_Objects_Abstract.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "../sync/xrr_world_items.h"
+#include "../sync/xrr_mirror_map.h"
+#include "../sync/xrr_physics_sync.h"
+#include "../net/xrr_net_manager.h"
+#include "../../xrphysics/PhysicsShell.h"
+#include "../../xrServerEntities/PHSynchronize.h"
 #include "../player/xrr_proxy_stalker.h"
 #include "WeaponMagazined.h"
 #include "WeaponMagazinedWGrenade.h"
@@ -447,6 +452,43 @@ void MirrorRegistry::drain_pending_grenades()
                 // and the gate misses.
                 if (CExplosive* explosive = smart_cast<CExplosive*>(obj))
                     explosive->SetInitiator(e.initiator_id);
+
+                XrrNetManager* mgr = XrrNetManager::get();
+
+                if (e.host_grenade_id != 0 && mgr && !mgr->is_host())
+                {
+                    // Peer path: register host_id ↔ peer_local_id so host-
+                    // authoritative messages (PHYS_STATE_BULK, TELE_GRAB)
+                    // resolve to this entity; then seed push_kinematic_snapshot
+                    // with the just-activated throw state so the body Disable()s
+                    // immediately and the first inbound PHYS_STATE_BULK becomes
+                    // the second snapshot — interpolation begins one host tick
+                    // later instead of letting local ODE drift independently.
+                    xrr_mirror_map_record(e.host_grenade_id, e.entity_id);
+
+                    CPhysicsShellHolder* psh =
+                        smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
+                    if (psh && psh->PPhysicsShell() && psh->PPhysicsShell()->isActive())
+                    {
+                        if (CPHSynchronize* sync = psh->PHGetSyncItem(0))
+                        {
+                            SPHNetState st;
+                            sync->get_State(st);
+                            mgr->phys_broadcast().push_kinematic_snapshot(
+                                e.entity_id, st.position, st.quaternion,
+                                psh->PPhysicsShell());
+                        }
+                    }
+                }
+                else if (mgr && mgr->is_host())
+                {
+                    // Host path: this entry is the host's mirror of a peer-thrown
+                    // grenade.  CObject just came online; mark it interesting now
+                    // so PHYS_STATE_BULK starts the next tick.  Doing it in the
+                    // handler (before drain Phase 2) would mark before CObject
+                    // exists and on_host_tick would immediately erase the entry.
+                    mgr->phys_broadcast().mark_interesting(e.entity_id);
+                }
             }
             return true;  // done
         });

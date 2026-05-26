@@ -36,10 +36,13 @@ bool xrr_friendly_fire();
 bool xrr_is_mirror_torch_item(u16 id);
 
 
-// Called from CMissile::activate_physic_shell when an NPC throws a grenade.
-// Reads throw_target() from the CAI_Stalker to send intended throw destination, not physics result.
+// Called from CMissile::Throw when an NPC's stalker throws a grenade.
+// thrower_id is the host stalker's id; grenade_id is the host's m_fake_missile
+// id (i.e. the actual flying CGrenade entity). Peers record host_grenade_id ↔
+// peer_local_grenade_id in xrr_mirror_map so host-authoritative messages about
+// the grenade (PHYS_STATE_BULK, TELE_GRAB) resolve correctly on peer.
 // No-op when there are no peers or when the thrower is a mirror NPC.
-void xrr_send_grenade_throw(u32 thrower_id, pcstr section);
+void xrr_send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section);
 
 struct SHit;
 // Called from CEntityAlive::Hit when the local actor damages a mirrored NPC on peer side.
@@ -63,11 +66,19 @@ void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit);
 void xrr_send_peer_actor_hit(u16 target_client_id, const SHit& hit);
 
 // Called from CMissile::Throw when the local actor (player) throws a grenade.
+// grenade_id is the local m_fake_missile id — peer→host uses peer-local id,
+// host→other-peers uses host's id (host rewrites the field before relay).
 // Receiver spawns a mirror grenade attached to the sender's player dummy.
 // No-op when no host session is active.
-void xrr_send_player_grenade_throw(pcstr section,
+void xrr_send_player_grenade_throw(pcstr section, u32 grenade_id,
                                    float ox, float oy, float oz,
                                    float vx, float vy, float vz);
+
+// Called from CMissile::net_Destroy when a flying missile (grenade) is
+// destroyed. Erases the host_id ↔ peer_local_id mapping so a future grenade
+// that happens to inherit the same local id isn't misrouted by a stale entry.
+// No-op outside an active session.
+void xrr_on_missile_destroy(u16 local_id);
 
 // Called from bloodsucker vampire execute when targeting a peer proxy.
 // Sends MONSTER_ABILITY_EFFECT ME_VAMPIRE_START/END to the peer.
@@ -235,6 +246,42 @@ void xrr_on_world_item_destroy(u16 item_id);
 // False when this machine is a connected peer.
 bool xrr_is_host();
 
+// Mutant jump grounding broadcast — host-only.  Called from
+// CControlJump::grounding() so peers receive a reliable signal at the exact
+// moment vanilla detects ground contact (via ray pick or velocity bounce),
+// bypassing ALIFE_NPC_STATE_BULK's distance-throttled unreliable bit which
+// frequently misses sub-second ground windows.
+void xrr_send_monster_jump_ground(u16 host_id);
+
+// Mutant jump termination broadcast — host-only.  Called from
+// CControlJump::stop() so peers can release the mirror's eControlJump capture
+// for every termination path (including the ones that bypass grounding —
+// velocity bounce while airborne, ground motion invalid, ePrepareSkip with
+// no glide).  Without this the mirror parks in the glide loop indefinitely.
+void xrr_send_monster_jump_end(u16 host_id);
+
+// Mutant rotation-jump termination broadcast — host-only.  Called from
+// CControlRotationJump::notify_end() (single chokepoint replacing the 4
+// inline eventRotationJumpEnd notify sites).  Peer calls jc_rot->notify_end()
+// so its mirror exits the rotation cycle via the same engine event chain.
+void xrr_send_monster_rotation_jump_end(u16 host_id);
+
+// Controller psy-hit termination broadcast — host-only.  Called from
+// CControllerPsyHit::deactivate() (single chokepoint for both natural 4-stage
+// completion AND every early-exit path: on_event-overflow, on_death,
+// on_target_relcase, check_conditions_final).  Peer's END handler triggers
+// the mirror's deactivate via the same chain so its 4-stage anim sequence
+// exits cleanly and eControlAnimation returns to CControlAnimationBase.
+void xrr_send_monster_psy_hit_end(u16 host_id);
+
+// Mutant threaten/stomp termination broadcast — host-only.  Called from
+// CControlThreaten::notify_end() (single chokepoint replacing the inline
+// eventThreatenEnd notify at the eventAnimationEnd branch).  Peer calls
+// notify_end() on its mirror's CControlThreaten so the threaten cycle
+// exits via the same engine event chain (eventThreatenEnd → release →
+// on_release).
+void xrr_send_monster_threaten_end(u16 host_id);
+
 // Physics sync hooks — replicate impulse events bidirectionally and mark
 // explosion blast areas for physics tracking. No-op outside an active session.
 void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,
@@ -291,4 +338,13 @@ void xrr_tele_on_activate  (u16 monster_id, u16 object_id, u8 monster_type, floa
 void xrr_tele_on_fire_t    (u16 monster_id, u16 object_id,
                              float tx, float ty, float tz, float fire_time);
 void xrr_tele_on_deactivate(u16 monster_id);
+
+class CBaseMonster;
+
+// Force-clear m_override_animation on a mirror NPC, bypassing the
+// xrr_mirror_anim guard in CControlAnimationBase::clear_override_animation.
+// The guard is load-bearing for ability stickiness (Burer shield etc.) so
+// we don't relax it globally — this is a focused bypass used by the mirror
+// locomotion apply path, which only runs when no ability override is active.
+void xrr_force_clear_override_animation(CBaseMonster* bm);
 

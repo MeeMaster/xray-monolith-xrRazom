@@ -17,6 +17,15 @@ struct SControlRotationJumpData : public ControlCom::IComData
 	};
 
 	flags32 flags;
+
+	// xrRazom mirror entry-state override.  When non-0xFF (set by
+	// CControlManagerCustom::mirror_rotation_jump), CControlRotationJump::activate
+	// short-circuits its host-only side effects (EnemyMan dereference,
+	// path_stop, move_stop, build_path_line) and just seeds the captured
+	// eControlAnimation slot with anim_stop_rs/ls so engine drives the
+	// eStop→eRun stage transition via eventAnimationEnd.
+	// Wire byte layout (bits): 0=right_side, 1=eStopAtOnce, 2=eRotateOnce.
+	u8 mirror_entry_flags { 0xFF };
 };
 
 class CControlRotationJump : public CControl_ComCustom<SControlRotationJumpData>
@@ -48,6 +57,15 @@ public:
 	virtual void activate();
 	virtual void on_release();
 	virtual bool check_start_conditions();
+
+	// xrRazom: single chokepoint for eventRotationJumpEnd notify.  On host,
+	// also broadcasts MONSTER_ROTATION_JUMP_END so the peer mirror exits the
+	// rotation cycle cleanly via the same vanilla event chain.  Replaces the
+	// 4 inline m_man->notify(eventRotationJumpEnd, 0) call sites that
+	// previously gave peer no termination signal.
+	void notify_end();
+
+	SControlRotationJumpData& setup_data() { return m_data; }
 
 private:
 	void build_line_first();

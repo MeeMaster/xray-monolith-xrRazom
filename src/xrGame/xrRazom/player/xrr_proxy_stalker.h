@@ -40,7 +40,13 @@ public:
     void apply_equipped(pcstr visual, pcstr weapon, u8 slot, u8 addon_state,
                         u8 fire_mode, u8 gl_mode, pcstr detector,
                         pcstr torch_sec, u8 torch_on);
-    void apply_grenade_throw(pcstr section, const Fvector& origin, const Fvector& velocity);
+    void apply_grenade_throw(pcstr section, u32 host_grenade_id,
+                             const Fvector& origin, const Fvector& velocity);
+    // Drive the proxy's missile state machine through eThrow so the throw
+    // animation plays even when the grenade entity itself is host-spawned
+    // (the peer→host PLAYER_GRENADE_THROW path).  No-op if the active item
+    // isn't the matching missile section.
+    void drive_throw_animation(pcstr section);
     void apply_death();
 
     // ── Peer animation state machine ────────────────────────────────────────

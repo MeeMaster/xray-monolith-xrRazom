@@ -14,6 +14,8 @@
 #include "stalker_movement_manager_smart_cover.h"
 #include "ai/monsters/basemonster/base_monster.h"
 #include "ai/monsters/control_animation_base.h"
+#include "ai/monsters/control_path_builder_base.h"
+#include "ai/monsters/control_manager.h"
 #include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "ai/monsters/burer/burer.h"
 #include "ai/monsters/poltergeist/poltergeist.h"
@@ -38,7 +40,7 @@
 static const char* XRR_TRACE_NPC_NAME = "";
 
 // Monster locomotion trace — set true to log monster broadcast/apply data.
-static const bool XRR_TRACE_MONSTER_LOCO = false;
+static const bool XRR_TRACE_MONSTER_LOCO = true;
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -157,14 +159,16 @@ static u8 derive_monster_ability(CBaseMonster* m)
     if (m->xrr_ability != MA_NONE)
         return m->xrr_ability;
 
-    // Active 3rd-level controls that need distinct animations on peer.
-    const u8 act = m->xrr_action;
-    if (act == ControlCom::eControlRunAttack)
-        return MA_RUN_ATTACK;
-    if (act == ControlCom::eControlRotationJump)
-        return m->xrr_rotation_right ? MA_ROTATION_JUMP_R : MA_ROTATION_JUMP_L;
-    if (act == ControlCom::eControlThreaten)
-        return MA_GIGANT_STOMP;
+    // All 3rd-level controls that used to map to MA_xxx ability bytes are now
+    // synced via dedicated vanilla-com-on-mirror messages:
+    //   eControlJump          → MONSTER_JUMP_BEGIN
+    //   eControlRotationJump  → MONSTER_ROTATION_JUMP_BEGIN
+    //   eControlThreaten      → MONSTER_THREATEN_BEGIN
+    //   eComCustom1 (psy_hit) → MONSTER_PSY_HIT_BEGIN
+    // eControlRunAttack rarely fires in practice; the real attack-while-running
+    // animation is CStateMonsterAttackOnRun → MA_ATTACK_ON_RUN_L/R override-poll
+    // (below).  All rising-edge detection for these coms lives in write_entity
+    // via AiSentState::last_xrr_action.
 
     // Inspectable abilities detected by polling.
     if (auto* burer = smart_cast<CBurer*>(m))
@@ -179,8 +183,25 @@ static u8 derive_monster_ability(CBaseMonster* m)
         if (aa->is_active())
             return MA_BURER_ANTIAIM;
     }
+    // Direct SetCurAnim(eAnimThreaten) by bloodsucker (line 467) / dog (269) /
+    // pseudodog (165) / flesh (124 via ASP_THREATEN spec_param) — those four
+    // monsters bypass CControlThreaten and just play the growl/howl anim
+    // directly.  Polling cur_anim catches them all; peer set_override_animation
+    // replicates.  (Snork/pseudogigant DO use CControlThreaten with their own
+    // motions stand_threaten_0/stand_kick_0 — handled via MONSTER_THREATEN_BEGIN.)
     if (m->anim().GetCurAnim() == eAnimThreaten)
-        return MA_CHIMERA_THREATEN;
+        return MA_THREATEN_ANIM;
+
+    // CStateMonsterAttackOnRun fires set_override_animation(eAnimAttackOnRun{L|R})
+    // from monster_state_attack_on_run_inline.h:553 on every swing.  The override
+    // persists until update_attack clears it post-hit; sample it directly here so
+    // peer replicates the attack frame via the same override path (matches the
+    // MA_THREATEN_ANIM shape above).
+    {
+        EMotionAnim const ovr = m->anim().get_override_animation();
+        if (ovr == eAnimAttackOnRunLeft)  return MA_ATTACK_ON_RUN_L;
+        if (ovr == eAnimAttackOnRunRight) return MA_ATTACK_ON_RUN_R;
+    }
     if (auto* polter = smart_cast<CPoltergeist*>(m))
     {
         if (polter->CTelekinesis::is_active() && polter->CTelekinesis::get_objects_count() > 0)
@@ -335,7 +356,36 @@ static void extract_monster_state(CBaseMonster* m, AiEntityState& out)
         if (auto* mc = phys->movement())
             out.velocity = mc->GetXZVelocityActual();
 
-    out.vtier = static_cast<u8>(m->anim().GetCurAnim());
+    // Pack vanilla SelectAnimation inputs into vtier:
+    //   bits 0-3 : resolved EAction (ACT_NONE → 0x0F)
+    //   bits 4-5 : turn state (0=none, 1=run-turn-L, 2=run-turn-R, 3=stand-turn)
+    //   bit  6   : stand-turn right (only meaningful when turn state == 3)
+    //   bit  7   : reserved
+    //
+    // Important: sample the *resolved* action the same way vanilla SelectAnimation
+    // does — m_tAction is only the baseline. For a chasing dog, m_tAction stays
+    // at ACT_STAND_IDLE (only ever written by script/scripted-state setters); the
+    // real running action comes from GetActionFromPath() reading path velocity.
+    // Sampling m_tAction alone leaves the peer thinking the dog is standing idle.
+    //
+    // xrr_turn is set by CBaseMonster::SetTurnAnimation and reset each tick in
+    // SelectAnimation; broadcast runs after host's update_frame so the sample
+    // reflects the latest decision.
+    EAction act = m->anim().m_tAction;
+    // xrRazom: m_tAction == ACT_ATTACK is set briefly while a monster swings
+    // mid-chase via CStateMonsterAttackMelee::execute -> set_action(ACT_ATTACK).
+    // Vanilla path-sampling would overwrite it with ACT_RUN/ACT_WALK so the
+    // peer never sees the attack frame.  Prefer ACT_ATTACK when present.
+    if (act != ACT_ATTACK
+        && m->control().path_builder().is_moving_on_path() && m->path().enabled())
+        act = m->anim().GetActionFromPath();
+    const u8 act_bits = (act == ACT_NONE) ? 0x0Fu : static_cast<u8>(act & 0x0F);
+    u8 ts = 0;
+    u8 sr = 0;
+    if      (m->m_bRunTurnLeft)   ts = 1;
+    else if (m->m_bRunTurnRight)  ts = 2;
+    else if (m->xrr_turn != 0)  { ts = 3; sr = (m->xrr_turn == 2) ? 1 : 0; }
+    out.vtier = static_cast<u8>(act_bits | (ts << 4) | (sr << 6));
 }
 
 void XrrAiBroadcast::reset()
@@ -525,18 +575,32 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
         {
             const bool has_atk  = (cur.flags & FLAG_MONSTER_MELEE) != 0;
             const bool has_jump = (cur.flags & FLAG_MONSTER_JUMP)  != 0;
-            const u8   act      = bm->xrr_action;
+            const u8   act3     = bm->xrr_action;
             const u8   trn      = bm->xrr_turn;
+            const u8   act_bits = cur.vtier & 0x0F;
+            const u8   ts       = (cur.vtier >> 4) & 0x03;
+            const u8   sr       = (cur.vtier >> 6) & 0x01;
             static u32 s_mon_trace_tick = 0;
             static u32 s_mon_trace_id   = 0;
-            if (has_atk || has_jump || act != 0
+            // Edge-trigger on turn-state changes per NPC so we don't miss
+            // brief ts=1/2 windows during arc turns (shedule cadence is ~100ms,
+            // 30-tick throttle would skip most of them).
+            static std::unordered_map<u32, u8> s_mon_trace_last_ts;
+            const u8 prev_ts = s_mon_trace_last_ts.count(host_id)
+                             ? s_mon_trace_last_ts[host_id] : 0;
+            const bool ts_changed = (ts != prev_ts);
+            if (ts_changed) s_mon_trace_last_ts[host_id] = ts;
+
+            if (has_atk || has_jump || act3 != 0 || ts != 0 || ts_changed
                 || m_tick - s_mon_trace_tick >= 30 || host_id != s_mon_trace_id)
             {
                 s_mon_trace_tick = m_tick;
                 s_mon_trace_id   = host_id;
-                Msg("[xrRazom][monster-bcast] id=%u vel=%.2f anim=%u flags=0x%02x act=%u trn=%u",
-                    host_id, cur.velocity, (unsigned)cur.vtier, (unsigned)cur.flags,
-                    (unsigned)act, (unsigned)trn);
+                Msg("[xrRazom][monster-bcast] id=%u vel=%.2f vtier=0x%02x "
+                    "(act=%u ts=%u sr=%u) flags=0x%02x ctl_act=%u trn=%u",
+                    host_id, cur.velocity, (unsigned)cur.vtier,
+                    (unsigned)act_bits, (unsigned)ts, (unsigned)sr,
+                    (unsigned)cur.flags, (unsigned)act3, (unsigned)trn);
             }
         }
     }
@@ -547,6 +611,81 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
     if (is_new)
         it = m_sent.emplace(host_id, AiSentState{}).first;
     AiSentState& prev = it->second;
+
+    // FLAG_MONSTER_JUMP rising-edge: ship the host's resolved entry state
+    // (cur << 4) | prev as a reliable MONSTER_JUMP_BEGIN so the peer mirror
+    // calls CControlManagerCustom::mirror_jump and lets vanilla CControlJump
+    // run through the prepare→glide→ground sequence on its own.  Mutants only.
+    if (!is_stalker
+        && (cur.flags & FLAG_MONSTER_JUMP)
+        && !(prev.flags & FLAG_MONSTER_JUMP))
+    {
+        CBaseMonster* bm = smart_cast<CBaseMonster*>(mon);
+        auto* jc = bm ? bm->com_man().get_jump_control() : nullptr;
+        if (jc && XrrNetManager::get())
+        {
+            const u8 entry = u8((jc->get_anim_state_current_u8() & 0x0F) << 4)
+                           | u8( jc->get_anim_state_prev_u8()    & 0x0F);
+            XrrWriter jw;
+            jw.w_u16(u16(host_id));
+            jw.w_u8(entry);
+            XrrNetManager::get()->send_rpc_all(XrrMsgType::MONSTER_JUMP_BEGIN, jw.buf);
+        }
+    }
+
+    // xrr_action rising-edge dispatch — vanilla com activations replicated to
+    // mirrors via reliable BEGIN messages.  Tracked through prev.last_xrr_action
+    // (no need to expand the AI flag byte; chain transitions like
+    // Jump→RotationJump within one tick handled correctly because the
+    // comparison is against the previous value, not a binary flag).
+    if (!is_stalker)
+    {
+        CBaseMonster* bm = smart_cast<CBaseMonster*>(mon);
+        const u8 act_now = bm ? bm->xrr_action : u8(0);
+        const u8 act_prev = prev.last_xrr_action;
+
+        if (bm && XrrNetManager::get() && act_now != act_prev)
+        {
+            // CControlRotationJump (180° decel-turn): ship side + flags.
+            if (act_now == ControlCom::eControlRotationJump)
+            {
+                auto* jc_rot = bm->com_man().get_rotation_jump_control();
+                if (jc_rot)
+                {
+                    const u32 jf = jc_rot->setup_data().flags.flags;
+                    u8 flags = 0;
+                    if (bm->xrr_rotation_right)                              flags |= 0x01;
+                    if (jf & SControlRotationJumpData::eStopAtOnce)          flags |= 0x02;
+                    if (jf & SControlRotationJumpData::eRotateOnce)          flags |= 0x04;
+                    XrrWriter rw;
+                    rw.w_u16(u16(host_id));
+                    rw.w_u8(flags);
+                    XrrNetManager::get()->send_rpc_all(XrrMsgType::MONSTER_ROTATION_JUMP_BEGIN, rw.buf);
+                }
+            }
+            // CControllerPsyHit (4-stage psy attack): no params — stage
+            // progression is internal via eventAnimationEnd on the mirror.
+            // Hosted at eComCustom1 slot (controller.cpp:72).
+            else if (act_now == ControlCom::eComCustom1)
+            {
+                XrrWriter rw;
+                rw.w_u16(u16(host_id));
+                XrrNetManager::get()->send_rpc_all(XrrMsgType::MONSTER_PSY_HIT_BEGIN, rw.buf);
+            }
+            // CControlThreaten (snork growl, pseudogigant ground stomp): no
+            // params — peer's mirror pulls the per-monster m_threaten_anim /
+            // m_threaten_time from its own com_man (set by each monster's
+            // init via set_threaten_data).
+            else if (act_now == ControlCom::eControlThreaten)
+            {
+                XrrWriter rw;
+                rw.w_u16(u16(host_id));
+                XrrNetManager::get()->send_rpc_all(XrrMsgType::MONSTER_THREATEN_BEGIN, rw.buf);
+            }
+        }
+
+        prev.last_xrr_action = act_now;
+    }
 
     if (is_stalker && is_new)
         prev.last_weapon_section = cur.weapon_section;

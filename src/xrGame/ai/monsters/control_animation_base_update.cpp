@@ -9,6 +9,7 @@
 #include "../../detail_path_manager.h"
 #include "monster_velocity_space.h"
 #include "control_path_builder_base.h"
+#include "../../xrRazom/core/xrr_engine_bridge.h"
 
 // DEBUG purpose only
 char* dbg_anim_name_table[] = {
@@ -113,111 +114,6 @@ void CControlAnimationBase::update_frame()
 
 void CControlAnimationBase::update()
 {
-	enum { XRR_JP_DONE = 0, XRR_JP_PREP_SET = 1, XRR_JP_PREP_WAIT = 2,
-	       XRR_JP_GLIDE_SET = 3, XRR_JP_GLIDE_WAIT = 4,
-	       XRR_JP_GROUND_SET = 5, XRR_JP_GROUND_WAIT = 6 };
-
-	if (m_object->xrr_mirror_jump)
-	{
-		auto* jc = m_object->com_man().get_jump_control();
-		if (!jc) { m_object->xrr_mirror_jump = XRR_JP_DONE; }
-		else
-		{
-			auto* ctrl_data = (SControlAnimationData*)m_man->data(this, ControlCom::eControlAnimation);
-			switch (m_object->xrr_mirror_jump)
-			{
-			case XRR_JP_PREP_SET:
-			{
-				MotionID mot = jc->setup_data().state_prepare.motion;
-				if (!mot.valid())
-					mot = jc->setup_data().state_prepare_in_move.motion;
-				if (mot.valid() && ctrl_data)
-				{
-					ctrl_data->global.set_motion(mot);
-					ctrl_data->global.actual = false;
-					m_object->xrr_mirror_jump = XRR_JP_PREP_WAIT;
-					m_object->xrr_mirror_jump_t = Device.dwTimeGlobal;
-				}
-				else
-					m_object->xrr_mirror_jump = XRR_JP_GLIDE_SET;
-				break;
-			}
-			case XRR_JP_PREP_WAIT:
-			{
-				bool done = false;
-				if (ctrl_data && ctrl_data->global.blend)
-				{
-					if (!ctrl_data->global.blend->playing)
-						done = true;
-					else if (ctrl_data->global.blend->timeCurrent >= ctrl_data->global.blend->timeTotal * 0.9f)
-						done = true;
-				}
-				if (!done && Device.dwTimeGlobal - m_object->xrr_mirror_jump_t > 600)
-					done = true;
-				if (done)
-					m_object->xrr_mirror_jump = XRR_JP_GLIDE_SET;
-				break;
-			}
-			case XRR_JP_GLIDE_SET:
-			{
-				MotionID mot = jc->setup_data().state_glide.motion;
-				if (mot.valid() && ctrl_data)
-				{
-					ctrl_data->global.set_motion(mot);
-					ctrl_data->global.actual = false;
-				}
-				m_object->xrr_mirror_jump = XRR_JP_GLIDE_WAIT;
-				m_object->xrr_mirror_jump_t = Device.dwTimeGlobal;
-				break;
-			}
-			case XRR_JP_GLIDE_WAIT:
-			{
-				u32 glide_elapsed = Device.dwTimeGlobal - m_object->xrr_mirror_jump_t;
-				if (m_object->xrr_mirror_jump_ground_seen)
-					m_object->xrr_mirror_jump = XRR_JP_GROUND_SET;
-				else if (glide_elapsed > 8000)
-					m_object->xrr_mirror_jump = XRR_JP_GROUND_SET;
-				break;
-			}
-			case XRR_JP_GROUND_SET:
-			{
-				MotionID mot = jc->setup_data().state_ground.motion;
-				if (mot.valid() && ctrl_data)
-				{
-					ctrl_data->global.set_motion(mot);
-					ctrl_data->global.actual = false;
-					m_object->xrr_mirror_jump = XRR_JP_GROUND_WAIT;
-					m_object->xrr_mirror_jump_t = Device.dwTimeGlobal;
-				}
-				else
-					m_object->xrr_mirror_jump = XRR_JP_DONE;
-				break;
-			}
-			case XRR_JP_GROUND_WAIT:
-			{
-				bool done = false;
-				if (ctrl_data && ctrl_data->global.blend)
-				{
-					if (!ctrl_data->global.blend->playing)
-						done = true;
-					else if (ctrl_data->global.blend->timeCurrent >= ctrl_data->global.blend->timeTotal * 0.9f)
-						done = true;
-				}
-				if (!done && Device.dwTimeGlobal - m_object->xrr_mirror_jump_t > 1500)
-					done = true;
-				if (done)
-					m_object->xrr_mirror_jump = XRR_JP_DONE;
-				break;
-			}
-			}
-			if (m_object->xrr_mirror_jump)
-			{
-				prev_motion = eAnimUndefined;
-				return;
-			}
-		}
-	}
-
 	if (m_state_attack && m_override_animation == eAnimUndefined
 		&& !m_object->xrr_mirror_anim) return;
 
@@ -228,7 +124,11 @@ void CControlAnimationBase::update()
 	}
 
 	SelectAnimation();
-	if (m_override_animation == eAnimUndefined)
+	// xrRazom: mirrors derive position from the NET deque interp, not from
+	// vanilla move().set_velocity(anim_vel.linear). Letting SelectVelocities
+	// run on mirrors mis-phases the step manager against external position
+	// drive — feels like the monster is sliding rather than animating.
+	if (m_override_animation == eAnimUndefined && !m_object->xrr_mirror_anim)
 		SelectVelocities();
 
 	// применить
@@ -244,6 +144,18 @@ void CControlAnimationBase::clear_override_animation()
 	if (m_object->xrr_mirror_anim) return;
 	m_override_animation = eAnimUndefined;
 	m_override_animation_index = (u32)-1;
+}
+
+void CControlAnimationBase::xrr_clear_override_animation_force()
+{
+	m_override_animation = eAnimUndefined;
+	m_override_animation_index = (u32)-1;
+}
+
+void xrr_force_clear_override_animation(CBaseMonster* bm)
+{
+	if (!bm) return;
+	bm->anim().xrr_clear_override_animation_force();
 }
 
 void CControlAnimationBase::set_override_animation(EMotionAnim anim, u32 index)
@@ -339,6 +251,43 @@ void CControlAnimationBase::SelectAnimation()
 
 void CControlAnimationBase::SetTurnAnimation()
 {
+	// xrRazom: mirrors have no synced direction().yaw_target, so vanilla's
+	// delta_yaw would be unreliable and fire spurious turns. Turn intent comes
+	// from the host via m_object->xrr_turn_sync, written by
+	// apply_monster_locomotion. This branch re-asserts the stand-turn each
+	// SelectAnimation pass — same persistence model as m_bRunTurnLeft/Right —
+	// so vanilla's per-tick SelectAnimation→set_motion(StandIdle) reset doesn't
+	// stomp the turn anim.
+	if (m_object->xrr_mirror_anim)
+	{
+		const u8 cur_ts = m_object->xrr_turn_sync;
+		const int motion_before = (int)cur_anim_info().get_motion();
+		if (cur_ts == 1)
+			m_object->SetTurnAnimation(true);
+		else if (cur_ts == 2)
+			m_object->SetTurnAnimation(false);
+		const int motion_after = (int)cur_anim_info().get_motion();
+
+		// Diagnostic: log when our SetCurAnim *should* have flipped motion
+		// (sync set) but didn't. Edge-throttled per monster to avoid spam.
+		if (cur_ts != 0 && motion_before == motion_after)
+		{
+			static std::unordered_map<u32, u32> s_last_log;
+			const u32 oid = (u32)m_object->ID();
+			const u32 now = Device.dwFrame;
+			const u32 last = s_last_log.count(oid) ? s_last_log[oid] : 0;
+			if (now - last >= 30)
+			{
+				s_last_log[oid] = now;
+				Msg("[xrRazom][turn-NOOP] id=%u frame=%u sync=%u motion=%d "
+					"override=%d (SetCurAnim didn't change motion)",
+					oid, now, (unsigned)cur_ts,
+					motion_before, (int)get_override_animation());
+			}
+		}
+		return;
+	}
+
 	float yaw_current, yaw_target;
 	m_man->direction().get_heading(yaw_current, yaw_target);
 	float delta_yaw = angle_difference(yaw_target, yaw_current);

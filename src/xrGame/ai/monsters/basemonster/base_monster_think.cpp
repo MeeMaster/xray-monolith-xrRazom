@@ -61,6 +61,11 @@ void CBaseMonster::update_fsm()
 
 void CBaseMonster::post_fsm_update()
 {
+	// xrRazom: mirrors get m_bRunTurnLeft/Right synced from the host via the
+	// AI broadcast. Vanilla's reset-and-rederive here would erase those flags
+	// between apply ticks (mirrors have no real enemy/path of their own).
+	if (xrr_mirror_anim) return;
+
 	if (!EnemyMan.get_enemy()) return;
 
 	EMonsterState state = StateMan->get_state_type();

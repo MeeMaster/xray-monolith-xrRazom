@@ -16,6 +16,7 @@
 #include "inventory_item.h"
 #include "Artefact.h"
 #include "ExplosiveItem.h"
+#include "Missile.h"
 #include "../../xrServerEntities/PHSynchronize.h"
 #include "../../xrphysics/PhysicsShell.h"
 #include "../../xrphysics/PHObject.h"  // CPHObject::activate/is_active for contact-wake
@@ -116,16 +117,24 @@ static bool is_physics_prop(CObject* obj)
     if (!go) return false;
     if (smart_cast<CEntity*>(obj)) return false;
     // CInventoryItem covers actual pickupables (food, weapons, ammo) AND
-    // CExplosiveItem (barrels / fuelcans).  Exclude the former — they ride
-    // the world-item channel — but treat explosives as physics props so
-    // kicks, hits, and explosion-area shoves replicate to peers.  Artefact
-    // is also a CInventoryItem subclass and has its own sync channel; it's
-    // implicitly carved out because artefacts always smart_cast to
-    // CInventoryItem but never to CExplosiveItem.
-    if (smart_cast<CInventoryItem*>(obj) && !smart_cast<CExplosiveItem*>(obj))
+    // CExplosiveItem (barrels / fuelcans) AND CMissile (held grenades).
+    // - Excluded: generic pickupables (they ride the world-item channel).
+    // - Included: CExplosiveItem (kicks/explosion-shoves replicate to peers),
+    //             CMissile with an active shell (a thrown grenade — held
+    //             grenades have no active shell so they're filtered below).
+    // - Artefacts: smart_cast<CExplosiveItem*> + smart_cast<CMissile*> both
+    //              fail, so they're implicitly excluded — handled by their
+    //              own sync channel.
+    if (smart_cast<CInventoryItem*>(obj)
+        && !smart_cast<CExplosiveItem*>(obj)
+        && !smart_cast<CMissile*>(obj))
         return false;
     CPhysicsShellHolder* psh = go->cast_physics_shell_holder();
     if (!psh || !psh->PPhysicsShell()) return false;
+    // Filter out held missiles (in-hand grenade) — they have no active shell
+    // even after the cast above succeeds, because shell activation happens
+    // only on the flying m_fake_missile after Throw().
+    if (!psh->PPhysicsShell()->isActive()) return false;
     if (psh->PHGetSyncItemsNumber() == 0) return false;
     return true;
 }

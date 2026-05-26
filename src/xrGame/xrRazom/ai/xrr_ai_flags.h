@@ -51,7 +51,12 @@ enum MonsterAbility : u8
     MA_CONTROLLER_PSY_1   = 0x05,  // start (death_glide_start)
     MA_CONTROLLER_PSY_2   = 0x06,  // pull (hit)
     MA_CONTROLLER_PSY_3   = 0x07,  // end (death_glide_end)
-    MA_CHIMERA_THREATEN   = 0x08,
+    // Direct SetCurAnim(eAnimThreaten) growl/howl by bloodsucker, dog,
+    // pseudodog, flesh — NOT the CControlThreaten com (that's MONSTER_THREATEN_*
+    // since 2026-05-26 and never sets eAnimThreaten as cur_anim).  Detected
+    // host-side by cur_anim polling; replicated peer-side via
+    // set_override_animation(eAnimThreaten).
+    MA_THREATEN_ANIM      = 0x08,
     MA_BLOODSUCKER_VAMPIRE = 0x09,
     MA_BURER_ANTIAIM      = 0x0A,
     MA_RUN_ATTACK         = 0x0B,  // eControlRunAttack lunge (bloodsucker, boar, pseudogigant)
@@ -61,4 +66,11 @@ enum MonsterAbility : u8
     MA_POLTER_FLAME       = 0x0F,  // poltergeist flame thrower active
     MA_BURER_TELE         = 0x10,  // burer telekinesis active (hold phase)
     MA_POLTER_TELE        = 0x11,  // poltergeist telekinesis active
+    // CStateMonsterAttackOnRun fires set_override_animation(eAnimAttackOnRun{L|R})
+    // from update_attack() when in good_attack_angle + good_attack_dist range.
+    // Host's override polled in derive_monster_ability; peer replicates via
+    // set_override_animation in apply_monster_ability — same shape as
+    // MA_THREATEN_ANIM.
+    MA_ATTACK_ON_RUN_L    = 0x12,  // attack-on-run swing leftward
+    MA_ATTACK_ON_RUN_R    = 0x13,  // attack-on-run swing rightward
 };

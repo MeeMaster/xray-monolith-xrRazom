@@ -259,6 +259,115 @@ enum class XrrMsgType : u8
     //   • host id absent from peer's alife  → spawn mirror, record host_id → local_id
     // Chunking pattern mirrors JOIN_PHYS_OBJECTS.
     JOIN_OBJECTS_AUTH    = 0x74, // host → joining peer: full non-item world-object set
+
+    // --- Grenade-throw ID link (paired with PLAYER_GRENADE_THROW = 0x24) ---
+    // After the host spawns its own grenade in response to a peer-thrown
+    // PLAYER_GRENADE_THROW, the host echoes the host-assigned alife ID back
+    // to the originating peer so it can record host_id ↔ peer_local_id in
+    // xrr_mirror_map. Without this, host-authoritative messages about the
+    // grenade (PHYS_STATE_BULK, TELE_GRAB, ...) carry the host's id and fail
+    // to resolve on the originator. Other peers learn the host id from the
+    // relayed PLAYER_GRENADE_THROW directly (no LINK needed).
+    // Payload: u32 host_grenade_id, u32 peer_local_grenade_id.
+    PLAYER_GRENADE_LINK  = 0x75,
+
+    // --- Mutant jump activation (host → all) ---
+    // Reliable rising-edge signal for FLAG_MONSTER_JUMP: peer calls
+    // CControlManagerCustom::mirror_jump so vanilla CControlJump runs on the
+    // mirror with the host's resolved entry state.  Engine then drives the
+    // prepare→glide→ground sequence via its own eventAnimationEnd plumbing.
+    // Payload: u16 host_id, u8 entry_state = (cur << 4) | prev (EStateAnimJump).
+    // Miss = mirror plays no jump animation that round (acceptable).
+    MONSTER_JUMP_BEGIN   = 0x76,
+
+    // --- Mutant jump grounding (host → all) ---
+    // Reliable signal sent from host's CControlJump::grounding() — the exact
+    // moment vanilla decides the jump has hit the ground (via update_frame's
+    // is_on_the_ground() ray pick or velocity-bounce event).  Peer calls
+    // jc->grounding() to bridge glide→ground.  Replaces ALIFE_NPC_STATE_BULK's
+    // FLAG_MONSTER_JUMP_GROUND bit which was unreliable and could be skipped
+    // by distance-band throttling (jump phases are sub-second; the unreliable
+    // bulk tick frequently missed the rising edge entirely).
+    // Payload: u16 host_id.
+    MONSTER_JUMP_GROUND  = 0x77,
+
+    // --- Mutant jump termination (host → all) ---
+    // Reliable signal sent from host's CControlJump::stop() — fires for every
+    // jump termination path, including the ones that bypass grounding()
+    // (velocity bounce while airborne, mid-air velocity_bounced + path_end in
+    // update_frame, ground motion invalid).  Peer calls jc->stop() so the
+    // mirror exits glide cleanly via eventJumpEnd → on_release → eControlAnim
+    // capture returns to CControlAnimationBase.  Without this the mirror
+    // stays parked in the glide loop until the next activation.
+    // Payload: u16 host_id.
+    MONSTER_JUMP_END     = 0x78,
+
+    // --- Mutant rotation-jump activation (host → all) ---
+    // Reliable rising-edge signal for xrr_action == eControlRotationJump:
+    // peer calls CControlManagerCustom::mirror_rotation_jump so vanilla
+    // CControlRotationJump runs on the mirror with the correct side + once
+    // flags.  Engine drives eStop→eRun stage transition via eventAnimationEnd.
+    // Payload: u16 host_id, u8 flags:
+    //   bit 0: right_side (1=right, 0=left)
+    //   bit 1: eStopAtOnce (single-stage direct stop)
+    //   bit 2: eRotateOnce (terminate after eStop, no eRun stage)
+    //   bits 3-7: reserved
+    MONSTER_ROTATION_JUMP_BEGIN = 0x79,
+
+    // --- Mutant rotation-jump termination (host → all) ---
+    // Reliable signal sent from host's CControlRotationJump::notify_end() —
+    // single chokepoint replacing the 4 inline eventRotationJumpEnd notifies.
+    // Peer calls jc_rot->notify_end() so the mirror exits the rotation cycle
+    // cleanly via eventRotationJumpEnd → CControlManagerCustom releases
+    // eControlRotationJump → on_release frees capture chain.
+    // Payload: u16 host_id.
+    MONSTER_ROTATION_JUMP_END = 0x7A,
+
+    // --- Controller psy-hit activation (host → all) ---
+    // Reliable rising-edge signal for xrr_action == eComCustom1 (the slot
+    // controller's m_psy_hit is registered at): peer calls
+    // CControllerPsyHit::mirror_activate so vanilla psy-hit runs on the mirror.
+    // Engine drives the 4-stage anim sequence (psy_attack_0..3) internally via
+    // eventAnimationEnd; mirror short-circuits skip death_glide_*/hit (those
+    // touch Actor()/camera/weapon-block/damage — handled separately by
+    // MONSTER_ABILITY_EFFECT 0x32 on the targeted-peer side).
+    // Replaces the old MA_CONTROLLER_PSY_0..3 PlayCycle path that got clobbered
+    // by next-frame SelectAnimation within ~1 frame because raw PlayCycle
+    // didn't update CControlAnimationBase's cur_anim_info state.
+    // Payload: u16 host_id.
+    MONSTER_PSY_HIT_BEGIN = 0x7B,
+
+    // --- Controller psy-hit termination (host → all) ---
+    // Reliable signal sent from host's CControllerPsyHit::deactivate() — the
+    // single chokepoint for natural 4-stage completion AND every early-exit
+    // path (on_event-overflow, on_death, on_target_relcase,
+    // check_conditions_final).  Peer triggers its mirror's deactivate
+    // (bm->control().deactivate(eComCustom1)) so the same vanilla cleanup runs
+    // and eControlAnimation returns to CControlAnimationBase.
+    // Payload: u16 host_id.
+    MONSTER_PSY_HIT_END = 0x7C,
+
+    // --- Mutant threaten activation (host → all) ---
+    // Reliable rising-edge signal for xrr_action == eControlThreaten:
+    // peer calls CControlManagerCustom::mirror_threaten so vanilla
+    // CControlThreaten runs on the mirror with the per-monster
+    // m_threaten_anim/m_threaten_time (snork: stand_threaten_0,
+    // pseudogigant: stand_kick_0).  Engine drives termination via
+    // eventAnimationEnd → notify_end().
+    // Replaces the old MA_GIGANT_STOMP PlayCycle path which hardcoded
+    // "stand_kick_0" for every monster (silently broken for snork).
+    // Payload: u16 host_id.
+    MONSTER_THREATEN_BEGIN = 0x7D,
+
+    // --- Mutant threaten termination (host → all) ---
+    // Reliable signal sent from host's CControlThreaten::notify_end() —
+    // single chokepoint replacing the inline eventThreatenEnd notify at
+    // the eventAnimationEnd branch.  Peer calls notify_end() on its
+    // mirror so the threaten cycle exits via eventThreatenEnd →
+    // CControlManagerCustom releases eControlThreaten → on_release frees
+    // capture chain.
+    // Payload: u16 host_id.
+    MONSTER_THREATEN_END = 0x7E,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

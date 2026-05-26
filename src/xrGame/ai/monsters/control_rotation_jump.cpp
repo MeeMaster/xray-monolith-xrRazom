@@ -6,6 +6,7 @@
 #include "control_direction_base.h"
 #include "control_movement_base.h"
 #include "control_animation_base.h"
+#include "../../xrRazom/core/xrr_engine_bridge.h"
 
 #define ROTATION_JUMP_DELAY_MIN		3000
 #define ROTATION_JUMP_DELAY_MAX		5000
@@ -26,6 +27,32 @@ void CControlRotationJump::activate()
 	m_man->capture_pure(this);
 	m_man->subscribe(this, ControlCom::eventAnimationEnd);
 
+	// xrRazom mirror short-circuit: skip the EnemyMan dereference (mirror has
+	// no enemy), path_stop/move_stop (mirror's path/move controllers aren't
+	// ticking), and the build_path_line work in stop_at_once/build_line_first
+	// (mirror's position is NET-driven, vanilla path would conflict).  Just
+	// seed m_stage = eStop + write anim_stop_*s motion through captured
+	// eControlAnimation, let engine drive eStop→eRun via eventAnimationEnd.
+	if (m_data.mirror_entry_flags != 0xFF)
+	{
+		const u8 flags = m_data.mirror_entry_flags;
+		m_right_side = (flags & 0x01) != 0;
+		m_object->xrr_rotation_right = m_right_side ? 1 : 0;
+
+		// Sync the data flags so on_event(eventAnimationEnd)'s eRotateOnce
+		// branch + select-next logic see what host saw.
+		m_data.flags.assign(0);
+		if (flags & 0x02) m_data.flags.set(SControlRotationJumpData::eStopAtOnce, TRUE);
+		if (flags & 0x04) m_data.flags.set(SControlRotationJumpData::eRotateOnce, TRUE);
+
+		m_stage = eStop;
+		SControlAnimationData* ctrl_data = (SControlAnimationData*)m_man->data(this, ControlCom::eControlAnimation);
+		VERIFY(ctrl_data);
+		ctrl_data->global.set_motion(m_right_side ? m_data.anim_stop_rs : m_data.anim_stop_ls);
+		ctrl_data->global.actual = false;
+		return;
+	}
+
 	// disable path builder and movement
 	m_man->path_stop(this);
 	m_man->move_stop(this);
@@ -40,6 +67,19 @@ void CControlRotationJump::activate()
 	else
 		build_line_first();
 	//////////////////////////////////////////////////////////////////////////
+}
+
+void CControlRotationJump::notify_end()
+{
+	// Host-only: broadcast termination so the mirror exits the rotation cycle
+	// cleanly even if the peer hasn't seen the final eventAnimationEnd yet
+	// (network latency, broadcast skip).  Guarded on mirror to avoid loopback
+	// when peer's handler calls notify_end().
+	CBaseMonster* bm = smart_cast<CBaseMonster*>(m_object);
+	if (!bm || !bm->xrr_mirror_anim)
+		xrr_send_monster_rotation_jump_end(u16(m_object->ID()));
+
+	m_man->notify(ControlCom::eventRotationJumpEnd, 0);
 }
 
 void CControlRotationJump::on_release()
@@ -80,9 +120,25 @@ void CControlRotationJump::on_event(ControlCom::EEventType type, ControlCom::IEv
 	{
 	case ControlCom::eventAnimationEnd:
 		if ((m_stage == eStop) && (m_data.flags.is(SControlRotationJumpData::eRotateOnce) == FALSE))
-			build_line_second();
+		{
+			// xrRazom mirror short-circuit: skip build_line_second's
+			// build_path_line + EnemyMan deref + SControlMovementData setup.
+			// Just write anim_run_*s motion into the captured slot and let
+			// engine drive eRun→termination via the next eventAnimationEnd.
+			CBaseMonster* bm = smart_cast<CBaseMonster*>(m_object);
+			if (bm && bm->xrr_mirror_anim)
+			{
+				m_stage = eRun;
+				SControlAnimationData* ctrl_data = (SControlAnimationData*)m_man->data(this, ControlCom::eControlAnimation);
+				VERIFY(ctrl_data);
+				ctrl_data->global.set_motion(m_right_side ? m_data.anim_run_rs : m_data.anim_run_ls);
+				ctrl_data->global.actual = false;
+			}
+			else
+				build_line_second();
+		}
 		else
-			m_man->notify(ControlCom::eventRotationJumpEnd, 0);
+			notify_end();
 		break;
 	}
 }
@@ -168,7 +224,7 @@ void CControlRotationJump::build_line_first()
 
 	if (!m_man->build_path_line(this, target_position, u32(-1), velocity_mask))
 	{
-		m_man->notify(ControlCom::eventRotationJumpEnd, 0);
+		notify_end();
 	}
 	else
 	{
@@ -197,7 +253,7 @@ void CControlRotationJump::build_line_second()
 {
 	if (!m_object->EnemyMan.get_enemy())
 	{
-		m_man->notify(ControlCom::eventRotationJumpEnd, 0);
+		notify_end();
 		return;
 	}
 
@@ -244,7 +300,7 @@ void CControlRotationJump::build_line_second()
 
 	if (!m_man->build_path_line(this, target_position, u32(-1), velocity_mask))
 	{
-		m_man->notify(ControlCom::eventRotationJumpEnd, 0);
+		notify_end();
 	}
 	else
 	{
