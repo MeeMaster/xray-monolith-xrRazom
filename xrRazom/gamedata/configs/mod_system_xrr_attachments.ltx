@@ -16,3 +16,15 @@ xrr_hand_offset_rot = -74.6, 6.1, -97.5
 ![device_pda_3]
 xrr_hand_offset_pos = 0.14, 0.001, 0.02
 xrr_hand_offset_rot = -74.6, 6.1, -97.5
+
+; ── Binoculars ──────────────────────────────────────────────────────────────
+; Binoculars flow through the engine's NPC weapon-attach path (CWeapon entity
+; spawned on the proxy by ensure_weapon), not the script_attachment hook used
+; above for detectors/PDA. Override the vanilla attach_* keys to retune the
+; in-hand placement. wpn_binoc_inv inherits from wpn_binoc, so this single
+; patch covers both.
+
+![wpn_binoc]
+attach_bone_name       = bip01_r_hand
+attach_position_offset = 0.080000, 0.021273, 0.100000
+attach_angle_offset    = 3.080506, -1.493053, -1.202040

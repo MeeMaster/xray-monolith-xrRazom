@@ -739,6 +739,12 @@ static xr_string read_active_detector_section(CActor* actor)
         if (dev && dev->GetState() != CHUDState::eHidden)
             return det->object().cNameSect().c_str();
     }
+    if (PIItem binoc = actor->inventory().ItemFromSlot(BINOCULAR_SLOT))
+    {
+        CHudItemObject* hud = smart_cast<CHudItemObject*>(binoc);
+        if (hud && hud->GetState() != CHUDState::eHidden)
+            return binoc->object().cNameSect().c_str();
+    }
     if (PIItem pda = actor->inventory().ItemFromSlot(PDA_SLOT))
     {
         CHudItemObject* hud = smart_cast<CHudItemObject*>(pda);

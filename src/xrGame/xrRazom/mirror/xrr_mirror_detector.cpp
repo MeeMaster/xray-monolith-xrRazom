@@ -27,10 +27,15 @@ void MirrorRegistry::ensure_detector(u16 client_id, pcstr section)
     CGameObject* proxy_go = smart_cast<CGameObject*>(obj);
     CAI_Stalker* stalker = smart_cast<CAI_Stalker*>(obj);
 
+    // Binoculars come through the weapon-equipment channel (ensure_weapon) which
+    // already spawns the OGF; we only drive the torso FSM here. Detector/PDA have
+    // no weapon-channel mirror and need this attachment.
+    const bool is_binoc = (new_sec.find("binoc") != xr_string::npos);
+
     if (!cur_sec.empty() && proxy_go)
         proxy_go->remove_child("xrr_detector", true);
 
-    if (!new_sec.empty() && proxy_go && pSettings->line_exist(new_sec.c_str(), "visual"))
+    if (!new_sec.empty() && !is_binoc && proxy_go && pSettings->line_exist(new_sec.c_str(), "visual"))
     {
         pcstr ogf = pSettings->r_string(new_sec.c_str(), "visual");
         script_attachment* att = xr_new<script_attachment>("xrr_detector", ogf);
@@ -72,8 +77,13 @@ void MirrorRegistry::ensure_detector(u16 client_id, pcstr section)
         {
             if (KA)
             {
-                bool is_pda = (new_sec.find("pda") != xr_string::npos);
-                XrrDeviceTorso::EType dtype = is_pda ? XrrDeviceTorso::ePDA : XrrDeviceTorso::eDetector;
+                XrrDeviceTorso::EType dtype;
+                if (is_binoc)
+                    dtype = XrrDeviceTorso::eBinoculars;
+                else if (new_sec.find("pda") != xr_string::npos)
+                    dtype = XrrDeviceTorso::ePDA;
+                else
+                    dtype = XrrDeviceTorso::eDetector;
                 stalker->animation().device_torso().activate(dtype, KA);
             }
         }

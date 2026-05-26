@@ -8,7 +8,7 @@ struct MotionID;
 
 struct XrrDeviceTorso
 {
-    enum EType  { eNone, eDetector, ePDA };
+    enum EType  { eNone, eDetector, ePDA, eBinoculars };
     enum EPhase { eDrawing, eActive, eHolstering };
 
     EType  type         = eNone;

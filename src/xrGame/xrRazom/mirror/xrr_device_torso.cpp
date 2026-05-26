@@ -54,6 +54,8 @@ void XrrDeviceTorso::activate(EType t, IKinematicsAnimated* KA)
     MotionID draw_m;
     if (t == eDetector)
         draw_m = KA->ID_Cycle_Safe("norm_torso_0+detector_drawdevice_0");
+    else if (t == eBinoculars)
+        draw_m = KA->ID_Cycle_Safe("norm_torso_13_draw_0");
     else
         draw_m = KA->ID_Cycle_Safe("norm_torso_pda_draw_0");
 
@@ -77,6 +79,8 @@ void XrrDeviceTorso::deactivate(IKinematicsAnimated* KA)
     MotionID holster_m;
     if (type == eDetector)
         holster_m = KA->ID_Cycle_Safe("norm_torso_0+detector_holsterdevice_0");
+    else if (type == eBinoculars)
+        holster_m = KA->ID_Cycle_Safe("norm_torso_13_holster_0");
     else
         holster_m = KA->ID_Cycle_Safe("norm_torso_pda_holster_0");
 
@@ -198,6 +202,37 @@ MotionID XrrDeviceTorso::select_active(IKinematicsAnimated* KA,
         return resolve_detector(KA, action, 1, anim_slot, crouched);
     }
 
+    if (type == eBinoculars)
+    {
+        // Binoculars are slot-13 anims with no weapon-prefix variants and no crouch
+        // pose (xrMPE didn't ship cr_torso_13_*). Crouched body falls through to
+        // standing motions — acceptable MVP gap.
+
+        if (mental == eMentalStatePanic)
+        {
+            MotionID m = KA->ID_Cycle_Safe("norm_torso_13_escape_0");
+            if (m) return m;
+        }
+
+        if (zoomed)
+        {
+            pcstr name;
+            if (move == eMovementTypeRun)       name = "norm_torso_13_aim_3";
+            else if (move == eMovementTypeWalk) name = "norm_torso_13_aim_2";
+            else                                name = "norm_torso_13_aim_0";
+            MotionID m = KA->ID_Cycle_Safe(name);
+            if (m) return m;
+            // Stand-zoomed fallback if aim_0 missing.
+            m = KA->ID_Cycle_Safe("norm_torso_13_aim_1");
+            if (m) return m;
+        }
+
+        pcstr name = (move == eMovementTypeRun)  ? "norm_torso_13_run_1"  :
+                     (move == eMovementTypeWalk) ? "norm_torso_13_walk_1" :
+                                                   "norm_torso_13_idle_1";
+        return KA->ID_Cycle_Safe(name);
+    }
+
     // PDA path
     char buf[80];
 
@@ -237,6 +272,8 @@ MotionID XrrDeviceTorso::select(IKinematicsAnimated* KA,
                 }
                 return KA->ID_Cycle_Safe("norm_torso_0+detector_holsterdevice_0");
             }
+            if (type == eBinoculars)
+                return KA->ID_Cycle_Safe("norm_torso_13_holster_0");
             return KA->ID_Cycle_Safe("norm_torso_pda_holster_0");
         }
         type = eNone;
@@ -259,6 +296,8 @@ MotionID XrrDeviceTorso::select(IKinematicsAnimated* KA,
                 }
                 return KA->ID_Cycle_Safe("norm_torso_0+detector_drawdevice_0");
             }
+            if (type == eBinoculars)
+                return KA->ID_Cycle_Safe("norm_torso_13_draw_0");
             return KA->ID_Cycle_Safe("norm_torso_pda_draw_0");
         }
     }
