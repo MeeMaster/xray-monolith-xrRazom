@@ -258,6 +258,22 @@ void MirrorRegistry::release_prop(u16 client_id)
     u16 item_id = it->second.item_id;
     if (g_pGameLevel && Level().Server)
     {
+        // Detach first: CAttachableItem::enable(false) routes through
+        // owner->detach() which removes the item from the parent
+        // CAttachmentOwner::m_attached_objects vector. Without this,
+        // a subsequent alife->release destroys the item CObject while
+        // the parent still holds a dangling pointer, and
+        // CAttachmentOwner::net_Destroy hits R_ASSERT(empty()) on
+        // level unload or session teardown.
+        if (CObject* item_obj = Level().Objects.net_Find(item_id))
+        {
+            if (auto* attachable = smart_cast<CAttachableItem*>(item_obj))
+            {
+                if (attachable->enabled())
+                    attachable->enable(false);
+            }
+        }
+
         const CALifeSimulator* ca = ai().get_alife();
         if (ca)
         {

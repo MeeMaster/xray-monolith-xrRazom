@@ -240,6 +240,21 @@ void MirrorRegistry::release_torch(u16 client_id)
     u16 item_id = it->second.item_id;
     if (g_pGameLevel && Level().Server)
     {
+        // Detach the torch from CAttachmentOwner::m_attached_objects before
+        // releasing the alife entity. Torches enter that vector via
+        // xrr_apply_mirror_torch's enable(true); skipping the matching
+        // enable(false) leaves a dangling pointer on the parent stalker
+        // and CAttachmentOwner::net_Destroy hits R_ASSERT(empty()) on level
+        // unload (vanilla net_Stop bulk-destroys both child and parent).
+        if (CObject* item_obj = Level().Objects.net_Find(item_id))
+        {
+            if (auto* attachable = smart_cast<CAttachableItem*>(item_obj))
+            {
+                if (attachable->enabled())
+                    attachable->enable(false);
+            }
+        }
+
         // objects() is protected on the non-const overload; resolve through the
         // const accessor (matches release_weapon's pattern), then drop
         // const for release().
