@@ -259,6 +259,12 @@ void xrr_on_object_net_spawn(CGameObject* obj)
         return;
     }
 
+    // Register host-local NPCs (stalkers + monsters) into the AI broadcast
+    // scan registry.  Replaces the per-tick Level().Objects walk in
+    // XrrAiBroadcast::on_host_tick — pruning is paired in xrr_on_entity_die's
+    // prune_entity call.
+    mgr->ai_broadcast().add_alive_npc(static_cast<u32>(host_id));
+
     // Regular NPC — collect data and broadcast.
     const Fvector& pos = mon->Position();
     u32 lvid = mon->ai_location().level_vertex_id();

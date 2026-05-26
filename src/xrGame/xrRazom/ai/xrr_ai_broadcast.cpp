@@ -415,6 +415,8 @@ static void extract_monster_state(CBaseMonster* m, AiEntityState& out)
 void XrrAiBroadcast::reset()
 {
     m_sent.clear();
+    m_alive_npcs.clear();
+    m_alive_npcs_seeded = false;
     m_tick  = 0;
     m_accum = 0;
     m_npc_count = 0;
@@ -422,9 +424,34 @@ void XrrAiBroadcast::reset()
     m_cursor = 0;
 }
 
+void XrrAiBroadcast::backfill_alive_npcs(XrrNetManager* mgr)
+{
+    if (!g_pGameLevel) return;
+    CObjectList& list = Level().Objects;
+    const u32 n = list.o_count();
+    u32 added = 0;
+    for (u32 i = 0; i < n; ++i)
+    {
+        CObject* obj = list.o_get_by_iterator(i);
+        if (!obj || !obj->Local()) continue;
+        if (mgr->is_player_dummy_local(static_cast<u16>(obj->ID()))) continue;
+        if (!smart_cast<CAI_Stalker*>(obj) && !smart_cast<CBaseMonster*>(obj))
+            continue;
+        if (m_alive_npcs.insert(static_cast<u32>(obj->ID())).second)
+            ++added;
+    }
+    Msg("[xrRazom][ai-bcast] backfill seeded %u alive NPCs", added);
+}
+
 void XrrAiBroadcast::prune_entity(u32 host_id)
 {
     m_sent.erase(host_id);
+    m_alive_npcs.erase(host_id);
+}
+
+void XrrAiBroadcast::add_alive_npc(u32 host_id)
+{
+    m_alive_npcs.insert(host_id);
 }
 
 void XrrAiBroadcast::collect_player_positions(XrrNetManager* mgr)
@@ -781,6 +808,15 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     const u32 peer_count = static_cast<u32>(mgr->get_player_manager()->peers().size());
     if (peer_count == 0) return;
 
+    // One-shot backfill on first eligible tick — picks up NPCs that came online
+    // before start_host (the xrr_on_object_net_spawn add path is no-op until the
+    // session is active). Subsequent NPC spawns enter via the regular hook.
+    if (!m_alive_npcs_seeded)
+    {
+        backfill_alive_npcs(mgr);
+        m_alive_npcs_seeded = true;
+    }
+
     m_accum += dt_ms;
     const u32 period = target_period_ms(m_npc_count, peer_count);
     if (m_accum < period) return;
@@ -789,21 +825,31 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 
     collect_player_positions(mgr);
 
-    // ── Scan: weapon changes + distance filter → eligible list ───────────
+    // ── Scan: registry-driven (was full Level().Objects walk) ────────────
+    //
+    // Iterate the alive-NPC registry maintained by xrr_on_object_net_spawn
+    // (add) and prune_entity (remove via xrr_on_entity_die). Stale IDs are
+    // dropped lazily here when net_Find returns null or the cast fails —
+    // covers transient races (entity offline-transitioning before its
+    // death hook fires) without needing a hook per failure mode.
+    //
+    // Weapon-change detection moved INSIDE the distance-band gate below so
+    // VERY_FAR stalkers (which already throttle to ~3 Hz position) don't
+    // pay a per-tick smart_cast<CWeapon> + xr_strcmp.
 
     struct NpcEntry { u32 host_id; CCustomMonster* mon; bool is_stalker; };
     xr_vector<NpcEntry> eligible;
-    eligible.reserve(64);
+    eligible.reserve(m_alive_npcs.size());
 
-    CObjectList& list = Level().Objects;
-    const u32 n = list.o_count();
+    xr_vector<u32> to_prune;
     u32 npc_count = 0;
 
-    for (u32 i = 0; i < n; ++i)
+    for (u32 host_id : m_alive_npcs)
     {
-        CObject* obj = list.o_get_by_iterator(i);
-        if (!obj || !obj->Local()) continue;
-        if (mgr->is_player_dummy_local(static_cast<u16>(obj->ID()))) continue;
+        CObject* obj = Level().Objects.net_Find(static_cast<u16>(host_id));
+        if (!obj) { to_prune.push_back(host_id); continue; }
+        if (!obj->Local()) continue;
+        if (mgr->is_player_dummy_local(static_cast<u16>(host_id))) continue;
 
         CCustomMonster* mon = nullptr;
         bool is_stalker = false;
@@ -813,15 +859,24 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         else if (CBaseMonster* bm = smart_cast<CBaseMonster*>(obj))
         { mon = bm; }
 
-        if (!mon || !mon->g_Alive() || mon->NET.empty()) continue;
+        if (!mon) { to_prune.push_back(host_id); continue; }
+        if (!mon->g_Alive() || mon->NET.empty()) continue;
 
-        const u32 host_id = static_cast<u32>(obj->ID());
         ++npc_count;
 
         auto sent_it = m_sent.find(host_id);
 
-        // Weapon change detection — runs every tick regardless of distance band.
-        if (is_stalker)
+        // Distance-band skip: check if this NPC is due for update.
+        const float dist_sq = dist_sq_to_nearest_player(mon->Position());
+        const u32 skip = skip_interval_for_dist_sq(dist_sq);
+
+        const bool throttled = (skip > 1 && sent_it != m_sent.end()
+                                && m_tick - sent_it->second.last_sent_tick < skip);
+
+        // Weapon change detection — runs once a stalker is past its distance
+        // gate, so VERY_FAR stalkers check at ~3 Hz instead of host-tick rate.
+        // Weapon swap visuals at sniping range don't need sub-100 ms latency.
+        if (is_stalker && !throttled)
         {
             PIItem aw = static_cast<CAI_Stalker*>(mon)->inventory().ActiveItem();
             pcstr cur_section = aw ? aw->object().cNameSect().c_str() : "";
@@ -834,16 +889,13 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             }
         }
 
-        // Distance-band skip: check if this NPC is due for update.
-        const float dist_sq = dist_sq_to_nearest_player(mon->Position());
-        const u32 skip = skip_interval_for_dist_sq(dist_sq);
-
-        if (skip > 1 && sent_it != m_sent.end()
-            && m_tick - sent_it->second.last_sent_tick < skip)
-            continue;
+        if (throttled) continue;
 
         eligible.push_back({ host_id, mon, is_stalker });
     }
+
+    for (u32 host_id : to_prune)
+        m_alive_npcs.erase(host_id);
 
     m_npc_count = npc_count;
     if (eligible.empty()) return;

@@ -99,11 +99,14 @@ BOOL CArtefact::net_Spawn(CSE_Abstract* DC)
 	o_render_frame = 0;
 	SetState(eHidden);
 
+	xrr_artifact_register(ID());
 	return result;
 }
 
 void CArtefact::net_Destroy()
 {
+	xrr_artifact_unregister(ID());
+
 	inherited::net_Destroy();
 
 	StopLights();

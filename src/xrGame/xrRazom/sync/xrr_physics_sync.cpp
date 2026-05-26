@@ -215,20 +215,19 @@ static bool is_character_on_top(CObject* prop, XrrNetManager* mgr)
     return false;
 }
 
-static bool is_character_near(CObject* prop, float range, XrrNetManager* mgr)
+// Uses cached host_pos / peer_pos gathered once per on_host_tick via
+// get_player_positions(), avoiding a fresh Level().Objects.net_Find per peer
+// per call. peer_pos may be null when no peer dummy is currently resolvable.
+static bool is_character_near(CObject* prop, float range,
+                              const Fvector& host_pos, const Fvector* peer_pos)
 {
-    if (!prop || !mgr) return false;
+    if (!prop) return false;
     const Fvector& prop_pos = prop->Position();
     const float range_sq = range * range;
-    if (CObject* actor = Level().CurrentEntity())
-        if (prop_pos.distance_to_sqr(actor->Position()) < range_sq)
-            return true;
-    for (u32 hid : mgr->player_dummy_host_ids())
-    {
-        CObject* dummy = Level().Objects.net_Find(static_cast<u16>(hid));
-        if (dummy && prop_pos.distance_to_sqr(dummy->Position()) < range_sq)
-            return true;
-    }
+    if (prop_pos.distance_to_sqr(host_pos) < range_sq)
+        return true;
+    if (peer_pos && prop_pos.distance_to_sqr(*peer_pos) < range_sq)
+        return true;
     return false;
 }
 
@@ -867,7 +866,7 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             // tick at the cheap 3 s cadence.
             static constexpr u32 SETTLED_REBROADCAST_FAR_MS  = 3000;
             static constexpr u32 SETTLED_REBROADCAST_NEAR_MS = 500;
-            const u32 interval = is_character_near(obj, 3.f, mgr)
+            const u32 interval = is_character_near(obj, 3.f, host_pos, pp)
                 ? SETTLED_REBROADCAST_NEAR_MS
                 : SETTLED_REBROADCAST_FAR_MS;
             if (entry.last_settled_emit_ms != 0

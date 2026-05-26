@@ -11,6 +11,7 @@
 #include "PhysicsShellHolder.h"
 #include "../../xrphysics/PhysicsShell.h"
 #include "../../xrSound/Sound.h"
+#include <unordered_set>
 
 // ── Position correction constants ────────────────────────────────────────────
 
@@ -20,6 +21,24 @@ static constexpr float SNAP_THRESHOLD     = 0.5f;  // teleport if drift exceeds 
 static constexpr float IMPULSE_STRENGTH   = 20.f;  // correction impulse scalar (0.1–0.5 m window)
 
 static u32 s_pos_accum = 0;
+
+// Live artifact ID registry — populated from CArtefact::net_Spawn, pruned from
+// net_Destroy.  Replaces the per-tick Level().Objects scan that previously
+// found host-side artifacts via smart_cast on every object.  Picked-up
+// artifacts stay in the set; the emit-time H_Parent()/CanBeInvisible() filter
+// in xrr_artifact_pos_host_tick handles transient ineligibility, and stale
+// IDs are lazy-GC'd when net_Find returns null.
+static std::unordered_set<u16> s_known_artifacts;
+
+void xrr_artifact_register(u16 local_id)
+{
+    s_known_artifacts.insert(local_id);
+}
+
+void xrr_artifact_unregister(u16 local_id)
+{
+    s_known_artifacts.erase(local_id);
+}
 
 // ── Reveal echo suppression ─────────────────────────────────────────────────
 
@@ -75,35 +94,41 @@ void xrr_artifact_pos_host_tick(u32 dt_ms, XrrNetManager* mgr)
     s_pos_accum -= POS_TICK_MS;
 
     if (!mgr || !mgr->is_host() || !g_pGameLevel) return;
-
-    CObjectList& list = Level().Objects;
-    const u32 n = list.o_count();
+    if (s_known_artifacts.empty()) return;
 
     XrrWriter w;
     u8 count = 0;
     XrrWriter body;
 
-    for (u32 i = 0; i < n; ++i)
+    // Walk the registry instead of Level().Objects.  Stale IDs (artifact
+    // destroyed mid-tick, or registered but never spawned a CObject) are
+    // dropped lazily via the to_erase pass below — net_Destroy's unregister
+    // handles the common path.
+    xr_vector<u16> to_erase;
+    for (u16 id : s_known_artifacts)
     {
-        CObject* obj = list.o_get_by_iterator(i);
-        if (!obj) continue;
+        CObject* obj = Level().Objects.net_Find(id);
+        if (!obj) { to_erase.push_back(id); continue; }
 
         CArtefact* af = smart_cast<CArtefact*>(obj);
-        if (!af) continue;
-        if (af->H_Parent()) continue;
+        if (!af) { to_erase.push_back(id); continue; }
+
+        if (af->H_Parent()) continue;          // picked up — still tracked
         if (!af->CanBeInvisible()) continue;
 
         const Fvector& p = af->Position();
-        body.w_u16(obj->ID());
+        body.w_u16(id);
         body.w_f32(p.x);
         body.w_f32(p.y);
         body.w_f32(p.z);
-
         body.w_u16(af->GetPatrolVertexId());
 
         ++count;
         if (count == 255) break;
     }
+
+    for (u16 id : to_erase)
+        s_known_artifacts.erase(id);
 
     if (count == 0) return;
 
@@ -347,6 +372,7 @@ void xrr_artifact_sync_clear()
 {
     s_pos_accum = 0;
     s_remote_reveals.clear();
+    s_known_artifacts.clear();
     s_last_beep_send = 0;
     s_last_reveal_ping = 0;
 

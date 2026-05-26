@@ -1,5 +1,6 @@
 #pragma once
 #include "../core/xrr_buf.h"
+#include <unordered_set>
 
 // Maximum payload size for unreliable bulk messages.
 // GNS silently drops unreliable packets over ~1200 bytes on relay connections.
@@ -63,7 +64,14 @@ public:
     void reset();
 
     // Remove cached state for a single entity (death / offline).
+    // Also erases the entity from m_alive_npcs — the scan loop's registry —
+    // so the existing xrr_on_entity_die call site doesn't need a second hook.
     void prune_entity(u32 host_id);
+
+    // Add a host-local NPC (CAI_Stalker / CBaseMonster) to the scan registry.
+    // Called from xrr_on_object_net_spawn for the "regular NPC" branch.
+    // Player dummies are filtered out at the call site so they never enter.
+    void add_alive_npc(u32 host_id);
 
 private:
     u32 target_period_ms(u32 npc_count, u32 peer_count) const;
@@ -75,7 +83,15 @@ private:
     float dist_sq_to_nearest_player(const Fvector& pos) const;
     static u32 skip_interval_for_dist_sq(float dist_sq);
 
+    // One-shot backfill: scan Level().Objects to seed m_alive_npcs with NPCs
+    // that came online before session-start (and therefore missed the
+    // xrr_on_object_net_spawn add path, which gates on is_session_active).
+    // Runs lazily on the first on_host_tick after reset.
+    void backfill_alive_npcs(class XrrNetManager* mgr);
+
     xr_hash_map<u32, AiSentState>  m_sent;
+    std::unordered_set<u32>        m_alive_npcs;
+    bool                           m_alive_npcs_seeded { false };
     u32                            m_tick  { 0 };
     u32                            m_accum { 0 };
     u32                            m_npc_count { 0 };
