@@ -346,6 +346,28 @@ enum class XrrMsgType : u8
     // and eControlAnimation returns to CControlAnimationBase.
     // Payload: u16 host_id.
     MONSTER_PSY_HIT_END = 0x7C,
+
+    // --- Mutant threaten activation (host → all) ---
+    // Reliable rising-edge signal for xrr_action == eControlThreaten:
+    // peer calls CControlManagerCustom::mirror_threaten so vanilla
+    // CControlThreaten runs on the mirror with the per-monster
+    // m_threaten_anim/m_threaten_time (snork: stand_threaten_0,
+    // pseudogigant: stand_kick_0).  Engine drives termination via
+    // eventAnimationEnd → notify_end().
+    // Replaces the old MA_GIGANT_STOMP PlayCycle path which hardcoded
+    // "stand_kick_0" for every monster (silently broken for snork).
+    // Payload: u16 host_id.
+    MONSTER_THREATEN_BEGIN = 0x7D,
+
+    // --- Mutant threaten termination (host → all) ---
+    // Reliable signal sent from host's CControlThreaten::notify_end() —
+    // single chokepoint replacing the inline eventThreatenEnd notify at
+    // the eventAnimationEnd branch.  Peer calls notify_end() on its
+    // mirror so the threaten cycle exits via eventThreatenEnd →
+    // CControlManagerCustom releases eControlThreaten → on_release frees
+    // capture chain.
+    // Payload: u16 host_id.
+    MONSTER_THREATEN_END = 0x7E,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

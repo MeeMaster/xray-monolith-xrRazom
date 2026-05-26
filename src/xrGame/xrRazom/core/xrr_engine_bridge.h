@@ -274,6 +274,14 @@ void xrr_send_monster_rotation_jump_end(u16 host_id);
 // exits cleanly and eControlAnimation returns to CControlAnimationBase.
 void xrr_send_monster_psy_hit_end(u16 host_id);
 
+// Mutant threaten/stomp termination broadcast — host-only.  Called from
+// CControlThreaten::notify_end() (single chokepoint replacing the inline
+// eventThreatenEnd notify at the eventAnimationEnd branch).  Peer calls
+// notify_end() on its mirror's CControlThreaten so the threaten cycle
+// exits via the same engine event chain (eventThreatenEnd → release →
+// on_release).
+void xrr_send_monster_threaten_end(u16 host_id);
+
 // Physics sync hooks — replicate impulse events bidirectionally and mark
 // explosion blast areas for physics tracking. No-op outside an active session.
 void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,

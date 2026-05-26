@@ -159,19 +159,16 @@ static u8 derive_monster_ability(CBaseMonster* m)
     if (m->xrr_ability != MA_NONE)
         return m->xrr_ability;
 
-    // Active 3rd-level controls that need distinct animations on peer.
-    // eControlRotationJump intentionally omitted — rotation jumps now sync via
-    // vanilla CControlRotationJump on the mirror, activated by the dedicated
-    // MONSTER_ROTATION_JUMP_BEGIN message (rising-edge detected separately
-    // in write_entity using AiSentState::last_xrr_action).
-    // eControlRunAttack intentionally omitted — that com has strict gating
-    // conditions and rarely fires in practice; what visually looks like an
-    // "attack while running" is the state machine's CStateMonsterAttackOnRun
-    // path, which fires set_override_animation(eAnimAttackOnRun{L|R}) and
-    // syncs via MA_ATTACK_ON_RUN_L/R override polling below.
-    const u8 act = m->xrr_action;
-    if (act == ControlCom::eControlThreaten)
-        return MA_GIGANT_STOMP;
+    // All 3rd-level controls that used to map to MA_xxx ability bytes are now
+    // synced via dedicated vanilla-com-on-mirror messages:
+    //   eControlJump          → MONSTER_JUMP_BEGIN
+    //   eControlRotationJump  → MONSTER_ROTATION_JUMP_BEGIN
+    //   eControlThreaten      → MONSTER_THREATEN_BEGIN
+    //   eComCustom1 (psy_hit) → MONSTER_PSY_HIT_BEGIN
+    // eControlRunAttack rarely fires in practice; the real attack-while-running
+    // animation is CStateMonsterAttackOnRun → MA_ATTACK_ON_RUN_L/R override-poll
+    // (below).  All rising-edge detection for these coms lives in write_entity
+    // via AiSentState::last_xrr_action.
 
     // Inspectable abilities detected by polling.
     if (auto* burer = smart_cast<CBurer*>(m))
@@ -668,6 +665,16 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
                 XrrWriter rw;
                 rw.w_u16(u16(host_id));
                 XrrNetManager::get()->send_rpc_all(XrrMsgType::MONSTER_PSY_HIT_BEGIN, rw.buf);
+            }
+            // CControlThreaten (snork growl, pseudogigant ground stomp): no
+            // params — peer's mirror pulls the per-monster m_threaten_anim /
+            // m_threaten_time from its own com_man (set by each monster's
+            // init via set_threaten_data).
+            else if (act_now == ControlCom::eControlThreaten)
+            {
+                XrrWriter rw;
+                rw.w_u16(u16(host_id));
+                XrrNetManager::get()->send_rpc_all(XrrMsgType::MONSTER_THREATEN_BEGIN, rw.buf);
             }
         }
 

@@ -372,6 +372,29 @@ void CControlManagerCustom::mirror_rotation_jump(u8 flags)
 	m_man->activate(ControlCom::eControlRotationJump);
 }
 
+// xrRazom mirror-side threaten activation.  Copies the per-monster
+// m_threaten_anim/m_threaten_time (config-driven, set by each monster init
+// — snork: stand_threaten_0, pseudogigant: stand_kick_0, etc.) into the
+// data struct so the mirror's CControlThreaten plays the right animation
+// per entity.  mirror_entry_flags = 1 signals the activate() short-circuit.
+void CControlManagerCustom::mirror_threaten()
+{
+	if (!m_threaten) return;
+	if (!m_threaten_anim) return;  // no threaten configured for this monster
+
+	m_man->capture(this, ControlCom::eControlThreaten);
+
+	SControlThreatenData* ctrl_data = (SControlThreatenData*)m_man->data(
+		this, ControlCom::eControlThreaten);
+	VERIFY(ctrl_data);
+
+	ctrl_data->animation          = m_threaten_anim;
+	ctrl_data->time               = m_threaten_time;
+	ctrl_data->mirror_entry_flags = 1;
+
+	m_man->activate(ControlCom::eControlThreaten);
+}
+
 void CControlManagerCustom::load_jump_data(LPCSTR s1, LPCSTR s2, LPCSTR s3, LPCSTR s4, u32 vel_mask_prepare,
                                            u32 vel_mask_ground, u32 flags)
 {

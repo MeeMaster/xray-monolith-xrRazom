@@ -43,6 +43,8 @@ void xrr_clear_monster_ability_state()
 #include "ai_monster_space.h"
 #include "ai/monsters/basemonster/base_monster.h"
 #include "ai/monsters/control_animation_base.h"
+#include "ai/monsters/control_manager_custom.h"
+#include "ai/monsters/control_threaten.h"
 #include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "ai/monsters/burer/burer.h"
 #include "ai/monsters/controller/controller.h"
@@ -414,25 +416,18 @@ static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
     // MA_ROTATION_JUMP_L/R cases removed — rotation jumps now sync via vanilla
     // CControlRotationJump on the mirror (MONSTER_ROTATION_JUMP_BEGIN/END
     // messages).  See xrr_handle_monster_rotation_jump_begin in this file.
-    case MA_GIGANT_STOMP:
-    {
-        if (ability != prev_ability)
-        {
-            if (IKinematicsAnimated* sa = smart_cast<IKinematicsAnimated*>(bm->Visual()))
-            {
-                MotionID m = sa->ID_Cycle_Safe("stand_kick_0");
-                if (m) sa->PlayCycle(m, TRUE);
-            }
-            LPCSTR sect = bm->cNameSect().c_str();
-            if (pSettings->line_exist(sect, "sound_threaten_start"))
-            {
-                static ref_sound s_stomp_start;
-                s_stomp_start.create(pSettings->r_string(sect, "sound_threaten_start"), st_Effect, sg_SourceType);
-                s_stomp_start.play_at_pos(bm, bm->Position());
-            }
-        }
-        break;
-    }
+    // MA_GIGANT_STOMP case removed — threaten/stomp now syncs via vanilla
+    // CControlThreaten on the mirror (MONSTER_THREATEN_BEGIN/END).  Per-monster
+    // animation correctness too: the old PlayCycle hardcoded "stand_kick_0"
+    // (pseudogigant-specific) which silently broke snork (its threaten anim
+    // is "stand_threaten_0" — wrong motion ID on snork's skeleton, PlayCycle
+    // no-op).  The vanilla com pulls m_threaten_anim from the mirror's own
+    // com_man, populated by each monster's init.
+    // Sound effect: host's on_threaten_execute fires its monster-specific
+    // sound (pseudogigant stomp explosion etc.) which the standard NPC sound
+    // replication carries to peer — no need for the ad-hoc playback the old
+    // case had.
+    // See xrr_handle_monster_threaten_begin in this file.
     case MA_POLTER_FLAME:
         break;
     case MA_BURER_TELE:
@@ -966,4 +961,66 @@ void xrr_handle_monster_psy_hit_end(XrrReader& rd)
 
     if (ctrl->control().get_capturer(ControlCom::eControlAnimation) != ctrl->m_psy_hit) return;
     ctrl->control().deactivate(ctrl->m_psy_hit);
+}
+
+// ── MONSTER_THREATEN_BEGIN handler ───────────────────────────────────────────
+// Peer-side activation of vanilla CControlThreaten on a mirrored monster,
+// triggered by host's CControlThreaten::activate rising-edge (detected in
+// xrr_ai_broadcast.cpp via xrr_action == eControlThreaten).  Routes through
+// CControlManagerCustom::mirror_threaten which copies the mirror's own
+// m_threaten_anim/m_threaten_time into the data struct + sets the entry
+// sentinel.  Vanilla activate() short-circuits skip EnemyMan deref / path
+// stops / add_anim_event (which would re-fire on_threaten_execute on the
+// mirror — host-only damage/sound side effects).
+void xrr_handle_monster_threaten_begin(XrrReader& rd)
+{
+    u16 host_id = rd.r_u16();
+    if (!rd.good()) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel) return;
+    u16 client_id = mgr->mirrors().client_id(host_id);
+    if (client_id == u16(-1)) return;
+    CObject* obj = Level().Objects.net_Find(client_id);
+    CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
+    if (!bm) return;
+
+    bm->com_man().mirror_threaten();
+}
+
+// ── MONSTER_THREATEN_END host-side send (engine bridge) ──────────────────────
+// Called from CControlThreaten::notify_end() on the host — single chokepoint
+// for the eventThreatenEnd notify.  Mirror exits the threaten cycle via the
+// same event chain on receipt.
+void xrr_send_monster_threaten_end(u16 host_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    XrrWriter w;
+    w.w_u16(host_id);
+    mgr->send_rpc_all(XrrMsgType::MONSTER_THREATEN_END, w.buf);
+}
+
+// ── MONSTER_THREATEN_END handler (peer-side) ─────────────────────────────────
+// Calls notify_end() on the mirror's CControlThreaten which fires
+// eventThreatenEnd → CControlManagerCustom releases eControlThreaten →
+// on_release frees capture chain (eControlAnimation back to
+// CControlAnimationBase).  Mirror guard in notify_end() prevents loopback.
+void xrr_handle_monster_threaten_end(XrrReader& rd)
+{
+    u16 host_id = rd.r_u16();
+    if (!rd.good()) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel) return;
+    u16 client_id = mgr->mirrors().client_id(host_id);
+    if (client_id == u16(-1)) return;
+    CObject* obj = Level().Objects.net_Find(client_id);
+    CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
+    if (!bm) return;
+
+    auto* jc_thr = bm->com_man().get_threaten_control();
+    if (!jc_thr) return;
+    if (bm->control().get_capturer(ControlCom::eControlAnimation) != jc_thr) return;
+    jc_thr->notify_end();
 }

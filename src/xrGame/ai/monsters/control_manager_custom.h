@@ -129,6 +129,18 @@ public:
 	// xrRazom: needed by xrr_ai_broadcast for the rotation-jump rising-edge
 	// hook to read setup_data().flags before sending MONSTER_ROTATION_JUMP_BEGIN.
 	CControlRotationJump* get_rotation_jump_control() { return m_rotation_jump; }
+	// xrRazom: needed by MONSTER_THREATEN_END handler to call notify_end() on
+	// the mirror's CControlThreaten instance.
+	CControlThreaten* get_threaten_control() { return m_threaten; }
+
+	// xrRazom: peer-side activation of CControlThreaten on a mirrored monster.
+	// Bypasses check_start_conditions (no enemy on mirror), copies the
+	// per-monster m_threaten_anim/m_threaten_time (snork's stand_threaten_0,
+	// pseudogigant's stand_kick_0, etc.) into the data struct, sets
+	// mirror_entry_flags so CControlThreaten::activate short-circuits the
+	// EnemyMan deref / path stops / on_threaten_execute add_anim_event.
+	// Called from MONSTER_THREATEN_BEGIN dispatch.
+	void mirror_threaten();
 private:
 
 	void check_attack_jump();
