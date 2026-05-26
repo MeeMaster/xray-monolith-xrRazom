@@ -177,7 +177,16 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     {
         SPHNetState state{};
         state.position           = pos;
-        state.previous_position  = phys_prev_pos;
+        // Match vanilla MP (Actor_Network.cpp:476) and xrRazom's PHYS_STATE_BULK
+        // convention: collapse previous_position to position on receive.  The
+        // wire's phys_prev_pos is a PLAYER_STATE-tick-old sample (~60ms), but
+        // CPHCharacter::set_State writes previous_position into body-interpolation
+        // slot 0, and CalculateInterpolationParams divides (pos - prev_pos) by
+        // fixed_step (~16ms) — feeding the 60ms delta in inflates the spline
+        // tangent ~3.75x and, combined with the m_radius Y offset added by
+        // CPHSimpleCharacter::get_State, lets ODE briefly sink the proxy body
+        // into terrain before contact resolution pulls it back out.
+        state.previous_position  = pos;
         state.linear_vel         = phys_lin_vel;
         state.quaternion         = phys_quat;
         state.previous_quaternion= phys_quat;

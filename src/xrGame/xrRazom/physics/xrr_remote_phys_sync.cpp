@@ -70,13 +70,21 @@ void CRemotePhysSync::on_net_physic(const SPHNetState& state,
     // Vanilla MP feeds CalcNumSteps with (ping + (now - timeReceive)) —
     // see Level_network_messages.cpp:187-198.  We use the caller-supplied
     // lag_ms (typically GNS round-trip ping / 2 for the one-way estimate).
-    // On LAN that's ≈ 0 → NumSteps=0 → no prediction loop runs and the
-    // pipeline degenerates to "set body to peer state, build trivial
-    // curve, snap body once".  On internet (50ms ping → ~25ms one-way)
-    // → NumSteps≈1-2 → small prediction headroom restores push strength
-    // by letting control_force ramp body velocity during the prediction
-    // window rather than re-clamping to peer's reported vel every 50ms.
-    const u32 NumSteps = physics_world()->CalcNumSteps(lag_ms);
+    // On internet (50ms ping → ~25ms one-way) → NumSteps≈1-2 → small
+    // prediction headroom restores push strength by letting control_force
+    // ramp body velocity during the prediction window rather than
+    // re-clamping to peer's reported vel every 50ms.
+    //
+    // Floor of 1 on sub-ms LAN (Sandboxie / loopback): without at least
+    // one prediction step, the engine captures m_RecalculatedState directly
+    // from set_State output (peer's raw linear_vel.y) — which then gets
+    // restored to the body in PH_A_CrPr and persists across normal physics
+    // ticks until the next NET sample.  A peer body bob (~1-3 m/s ODE
+    // contact resolution noise) becomes a visible 5-15cm dive over 60ms.
+    // One ODE step is enough for the local contact constraint to clamp
+    // Y velocity against the ground before m_RecalculatedState capture.
+    u32 NumSteps = physics_world()->CalcNumSteps(lag_ms);
+    if (NumSteps < 1) NumSteps = 1;
     Level().SetNumCrSteps(NumSteps);
 
     m_owner->CrPr_SetActivated(false);
