@@ -368,6 +368,16 @@ enum class XrrMsgType : u8
     // capture chain.
     // Payload: u16 host_id.
     MONSTER_THREATEN_END = 0x7E,
+
+    // --- Stalker planner-state transition (host → all) ---
+    // Reliable rising-edge signal: stalker's ObjectHandler planner action
+    // state_id changed.  Drives the mirror's Layer 2 torso animation override
+    // (CStalkerAnimationManager::set_mirror_planner_state) within one RTT of
+    // the host transition, instead of within one bulk-broadcast tick (~50–100ms
+    // lag).  Supersedes the polled AI_PLANNER_STATE bit on ALIFE_NPC_STATE_BULK
+    // (kept reserved for mid-version peers).
+    // Payload: u16 host_id, u8 planner_state.
+    STALKER_PLANNER_EDGE = 0x7F,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.
@@ -399,7 +409,9 @@ enum AiStateMask : u16
     // AI_ANIM = 0x0040 — REMOVED: MotionID is engine-instance-local, not portable to peer.
     //                    Crashes with _Xrange when played on separately-loaded skeleton.
     //                    Semantic-key approach used instead (AI_PLANNER_STATE).
-    AI_PLANNER_STATE = 0x0080, // v2 Layer 2: ObjectHandler planner action state — u8 state_id
+    AI_PLANNER_STATE = 0x0080, // DEPRECATED — superseded by reliable STALKER_PLANNER_EDGE.
+                               // Bit kept reserved so mid-version peers' bulk payloads
+                               // decode cleanly.
     AI_WEAPON_STATE  = 0x0100, // weapon state machine (eReload, eFire, etc.) + reload substate
     PLAYER_RADIATION = 0x0200, // player-specific: radiation level (f32)
     PLAYER_LEAN      = 0x0400, // player-specific: torso roll (Q/E peek lean) — f32 radians
@@ -410,6 +422,12 @@ enum AiStateMask : u16
     PLAYER_PHYS      = 0x4000, // player-specific: full SPHNetState slice for the predicted-state
                                // pipeline — previous_position (f32×3) + linear_vel (f32×3) +
                                // quaternion (f32×4).  Consumed by CRemotePhysSync.
+    AI_AIM_TARGET    = 0x8000, // stalker-only: u16 host_id of CSightAction target object
+                               // (sentinel 0xFFFF = clear).  Sent on edge only (target
+                               // changed or cleared).  Peer overrides head yaw/pitch
+                               // per frame via sight().SetPointLookAngles against the
+                               // target's live position.  Body yaw stays under wire-angle
+                               // control; only head/aim is overridden.
 };
 
 struct XrrRawMessage

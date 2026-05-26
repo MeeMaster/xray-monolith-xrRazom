@@ -1126,6 +1126,33 @@ void CAI_Stalker::UpdateCL()
 				movement().m_head.current.pitch = NET_Last.o_torso.pitch;
 				movement().m_head.target.pitch  = NET_Last.o_torso.pitch;
 
+				// xrRazom: when host's sight is locked to an entity, override the
+				// wire-angle head yaw/pitch with per-frame target-tracking angles.
+				// Target position is real-time on peer (actor / proxy / mirror NPC
+				// NET update), so the mirror gun tracks the actual on-screen target
+				// smoothly between host-side sample windows.  Body yaw stays under
+				// wire-angle control (untouched above).
+				if (m_xrr_aim_target_host_id != 0xFFFF && xrr_is_mirror_npc(ID()))
+				{
+					if (CObject* target_obj = xrr_resolve_aim_target(m_xrr_aim_target_host_id))
+					{
+						Fvector look_pos;
+						target_obj->Center(look_pos);
+						float yaw = 0.f, pitch = 0.f;
+						sight().SetPointLookAngles(look_pos, yaw, pitch,
+						                            eye_matrix.c,
+						                            smart_cast<CGameObject*>(target_obj));
+						movement().m_head.current.yaw   = yaw;
+						movement().m_head.target.yaw    = yaw;
+						movement().m_head.current.pitch = pitch;
+						movement().m_head.target.pitch  = pitch;
+					}
+					// If resolve fails (target offline or not yet mirrored), the
+					// wire-angle writes above stand — no flicker, one extra cycle
+					// of stale aim.  Resolver itself does not log (called per
+					// frame; spam-prone).
+				}
+
 				movement().force_sync_anim_state();
 
 				if (!Device.Paused())

@@ -548,14 +548,32 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
 }
 
 // -----------------------------------------------------------------------------
-// Helper: Apply planner state for Layer 2 torso animations
+// Reliable edge handler for STALKER_PLANNER_EDGE (host → all).  Drives the
+// mirror's Layer 2 torso animation override (CStalkerAnimationManager::
+// set_mirror_planner_state) within one RTT of the host's planner transition
+// instead of one bulk-broadcast tick.  Replaces the polled AI_PLANNER_STATE
+// bit (now deprecated, kept reserved for mid-version peers).
+// Wire: u16 host_id, u8 planner_state.
 // -----------------------------------------------------------------------------
-static void apply_planner_state(CCustomMonster* mon, u8 planner_state)
+void xrr_handle_stalker_planner_edge(XrrReader& rd)
 {
-    if (planner_state == u8(-1)) return;
+    u16 host_id       = rd.r_u16();
+    u8  planner_state = rd.r_u8();
+    if (!rd.good()) return;
 
-    if (auto* st = smart_cast<CAI_Stalker*>(mon))
-        st->animation().set_mirror_planner_state(static_cast<u32>(planner_state));
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel) return;
+
+    u16 client_id = mgr->mirrors().client_id(host_id);
+    if (client_id == u16(-1)) return;
+
+    CObject* obj = Level().Objects.net_Find(client_id);
+    if (!obj) return;
+
+    CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
+    if (!st) return;
+
+    st->animation().set_mirror_planner_state(static_cast<u32>(planner_state));
 }
 
 // -----------------------------------------------------------------------------
@@ -575,6 +593,40 @@ static void apply_weapon_state_sync(CCustomMonster* mon, u8 weapon_state, u8 wea
             w->SetReloadState(weapon_substate);
         }
     }
+}
+
+// -----------------------------------------------------------------------------
+// Bridge: resolve a host_id to the local CObject* that represents it.
+// Tries NPC mirror registry first, player dummy registry second, then identity
+// fallback.  Returns nullptr if none resolves.
+//
+// Used by CAI_Stalker::UpdateCL's per-frame aim override to convert
+// AI_AIM_TARGET host ids into live local objects for SetPointLookAngles.
+// Logs once per (host_id, mirror) at WARN when nothing resolves, so mapping
+// gaps surface without spam.
+// -----------------------------------------------------------------------------
+CObject* xrr_resolve_aim_target(u16 host_id)
+{
+    if (host_id == 0xFFFF) return nullptr;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel) return nullptr;
+
+    // 1) NPC mirror registry — most aim targets are other NPCs the host is shooting.
+    u16 cid = mgr->mirrors().client_id(host_id);
+    if (cid != u16(-1))
+        if (CObject* obj = Level().Objects.net_Find(cid))
+            return obj;
+
+    // 2) Player dummy registry — remote peer's avatar in 3+-player sessions.
+    cid = mgr->player_dummy_client_id_from_host(host_id);
+    if (cid != u16(-1))
+        if (CObject* obj = Level().Objects.net_Find(cid))
+            return obj;
+
+    // 3) Identity fallback — covers all.spawn-resident squad NPCs the host
+    //    didn't runtime-spawn (host_id == client_id on peer).
+    return Level().Objects.net_Find(host_id);
 }
 
 // -----------------------------------------------------------------------------
@@ -600,18 +652,20 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         float   torso_yaw { 0.f }, torso_pitch { 0.f };
         float   health    { 0.f };
         u8      flags     { 0 }, slot { 0xFF }, vtier { 0 };
-        u8      planner_state { u8(-1) };
         u8      weapon_state { 0 }, weapon_substate { 0 };
         u8      invulnerable { 0 };
+        u16     aim_target_host_id { 0xFFFF };
 
         if (mask & AI_POS)   { pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32(); }
         if (mask & AI_YAW)   { body_yaw = rd.r_f32(); }
         if (mask & AI_AIM)   { torso_yaw = rd.r_f32(); torso_pitch = rd.r_f32(); }
         if (mask & AI_HEALTH){ health = rd.r_f32(); }
         if (mask & AI_FLAGS)         { flags = rd.r_u8(); slot = rd.r_u8(); vtier = rd.r_u8(); }
-        if (mask & AI_PLANNER_STATE) { planner_state = rd.r_u8(); }
+        // AI_PLANNER_STATE deprecated — driven by reliable STALKER_PLANNER_EDGE now.
+        // Bit shouldn't appear on the wire from a same-version host; nothing to skip.
         if (mask & AI_WEAPON_STATE)  { weapon_state = rd.r_u8(); weapon_substate = rd.r_u8(); }
         if (mask & AI_INVULN)        { invulnerable = rd.r_u8(); }
+        if (mask & AI_AIM_TARGET)    { aim_target_host_id = rd.r_u16(); }
 
         // Resolve host_id → client_id
         u16 client_id = mgr->mirrors().client_id(host_id);
@@ -650,9 +704,8 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
                 apply_monster_flags(mgr, bm, flags, slot, vtier, client_id);
         }
 
-        // Apply planner state
-        if (mask & AI_PLANNER_STATE)
-            apply_planner_state(mon, planner_state);
+        // Planner state now driven by reliable STALKER_PLANNER_EDGE
+        // (xrr_handle_stalker_planner_edge above); no bulk-tick apply.
 
         // Apply weapon state machine sync
         if (mask & AI_WEAPON_STATE)
@@ -665,6 +718,15 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         // resetting this every tick via the NPC's logic INI.
         if (mask & AI_INVULN)
             mon->set_invulnerable_direct(invulnerable != 0);
+
+        // AI_AIM_TARGET — cache the host's sight-action target on the mirror
+        // stalker.  Per-frame head-angle override happens in CAI_Stalker::UpdateCL
+        // via xrr_resolve_aim_target (see xrr_engine_bridge.h).
+        if ((mask & AI_AIM_TARGET) != 0)
+        {
+            if (auto* st = smart_cast<CAI_Stalker*>(mon))
+                st->m_xrr_aim_target_host_id = aim_target_host_id;
+        }
     }
 }
 
@@ -702,6 +764,22 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
         st->animation().clear_script_animations();
         if (trace)
             Msg("[xrRazom][AI-trace][PEER SCRIPT_ANIM clear %s id=%u]", npc_name, client_id);
+        return;
+    }
+
+    // Prop attach/detach sentinels (0xFE = attach, 0xFD = detach).  `anim_name`
+    // carries the prop's ltx section (guitar_a, vodka, anim_binoc, hand_radio).
+    // Spawns a local cosmetic inventory item if missing, then drives
+    // CAttachableItem::enable so the visual appears on the mirror's hand bone.
+    if (flags == 0xFEu || flags == 0xFDu)
+    {
+        const bool attached = (flags == 0xFEu);
+        extern bool g_xrr_trace_prop_sync;
+        if (g_xrr_trace_prop_sync)
+            Msg("[xrRazom][prop] PEER recv host=%u client=%u sec=%s %s",
+                host_id, (unsigned)client_id, anim_name,
+                attached ? "ATTACH" : "DETACH");
+        mgr->mirrors().ensure_prop(client_id, anim_name, attached);
         return;
     }
 

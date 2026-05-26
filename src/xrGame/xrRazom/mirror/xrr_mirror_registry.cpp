@@ -45,6 +45,7 @@ void MirrorRegistry::remove(u32 host_id)
         u16 client_id = it->second;
         release_weapon(client_id);
         release_torch(client_id);
+        release_prop(client_id);
 
         const CALifeSimulator* ca = ai().get_alife();
         if (ca)
@@ -114,6 +115,16 @@ void MirrorRegistry::clear()
             release_torch(cid);
     }
 
+    // Release all mirror cosmetic props — same alife-release reasoning.
+    {
+        xr_vector<u16> clients;
+        clients.reserve(m_props.size());
+        for (const auto& kv : m_props)
+            clients.push_back(kv.first);
+        for (u16 cid : clients)
+            release_prop(cid);
+    }
+
     // NPC entity + children release is NOT done here — these entities may be
     // online (active CObjects). Releasing them mid-frame crashes the engine.
     // Callers collect client_ids() via XrrStaleEntityCleanup BEFORE
@@ -133,8 +144,10 @@ void MirrorRegistry::clear()
     m_weapons.clear();
     m_detector_sections.clear();
     m_torches.clear();
+    m_props.clear();
     m_pending_slot_activations.clear();
     m_pending_torch_switches.clear();
+    m_pending_prop_attaches.clear();
     m_pending_spawns.clear();
     m_pending_setups.clear();
     m_pending_grenades.clear();

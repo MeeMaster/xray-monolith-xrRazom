@@ -29,6 +29,8 @@
 #include "InventoryOwner.h"
 #include "Weapon.h"
 #include "Level.h"
+#include "sight_manager.h"
+#include "sight_control_action.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "object_handler_space.h"
 #include "object_handler_planner.h"
@@ -40,7 +42,7 @@
 static const char* XRR_TRACE_NPC_NAME = "";
 
 // Monster locomotion trace — set true to log monster broadcast/apply data.
-static const bool XRR_TRACE_MONSTER_LOCO = true;
+static const bool XRR_TRACE_MONSTER_LOCO = false;
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -284,6 +286,7 @@ struct AiEntityState
     u8      planner_state{ u8(-1) };
     u8      weapon_state { 0 };
     u8      weapon_substate{ 0 };
+    u16     aim_target_host_id { 0xFFFF };
     pcstr   weapon_section{ "" };
     bool    scripted     { false };
     bool    invulnerable { false };
@@ -327,6 +330,27 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
     // (ai_stalker.cpp:1087-1090).
     out.torso_yaw   = s->movement().m_head.current.yaw;
     out.torso_pitch = s->movement().m_head.current.pitch;
+
+    // Aim-target extract: when host is tracking a specific entity, ship the
+    // target's host id so the mirror can angle-track it per frame via
+    // SetPointLookAngles against the target's live local position.  Falls
+    // through to NET_Last.o_torso (wire angles) otherwise.
+    //
+    // Scripted NPCs skip — peer can't replay scripted aim semantics and the
+    // wire angles already reflect whatever the script anim moved the head to.
+    if (!out.scripted)
+    {
+        const CSightControlAction& sa = s->sight().current_action();
+        const SightManager::ESightType st = sa.sight_type();
+        if (st == SightManager::eSightTypeObject
+            || st == SightManager::eSightTypeFireObject)
+        {
+            // Sight type gate guarantees object pointer is non-null (engine
+            // never sets eSightTypeObject without a valid object_to_look).
+            out.aim_target_host_id = u16(sa.object().ID());
+        }
+        // else leave at 0xFFFF — peer falls back to wire angles.
+    }
 
     // vtier derived from movement_type(), NOT from physics velocity.
     // Walking stalkers activate animation_movement_controlled() which was
@@ -466,11 +490,13 @@ static u16 compute_delta_mask(const AiEntityState& cur, const AiSentState& prev,
     u8 cur_invuln = cur.invulnerable ? 1u : 0u;
     if (is_new || cur_invuln != prev.invulnerable)
         mask |= AI_INVULN;
-    if (is_stalker && (is_new || cur.planner_state != prev.planner_state))
-        mask |= AI_PLANNER_STATE;
+    // AI_PLANNER_STATE deprecated — superseded by reliable STALKER_PLANNER_EDGE
+    // dispatched from write_entity's rising-edge block.
     if (is_stalker && (is_new || cur.weapon_state != prev.weapon_state
                      || cur.weapon_substate != prev.weapon_substate))
         mask |= AI_WEAPON_STATE;
+    if (is_stalker && (is_new || cur.aim_target_host_id != prev.aim_target_host_id))
+        mask |= AI_AIM_TARGET;
 
     return mask;
 }
@@ -503,8 +529,8 @@ static void write_state_wire(XrrWriter& w, u32 host_id, u16 mask, const AiEntity
         w.w_u8(cur.slot);
         w.w_u8(cur.vtier);
     }
-    if (mask & AI_PLANNER_STATE)
-        w.w_u8(cur.planner_state);
+    // AI_PLANNER_STATE wire write retired with the deprecation — see
+    // STALKER_PLANNER_EDGE in xrr_net_rpc.h.
     if (mask & AI_WEAPON_STATE)
     {
         w.w_u8(cur.weapon_state);
@@ -512,6 +538,8 @@ static void write_state_wire(XrrWriter& w, u32 host_id, u16 mask, const AiEntity
     }
     if (mask & AI_INVULN)
         w.w_u8(cur.invulnerable ? 1u : 0u);
+    if (mask & AI_AIM_TARGET)
+        w.w_u16(cur.aim_target_host_id);
 }
 
 // ── Cache update ──────────────────────────────────────────────────────────────
@@ -531,6 +559,7 @@ static void update_cache(AiSentState& prev, const AiEntityState& cur, u32 tick)
     prev.weapon_state   = cur.weapon_state;
     prev.weapon_substate = cur.weapon_substate;
     prev.invulnerable   = cur.invulnerable ? 1u : 0u;
+    prev.aim_target_host_id = cur.aim_target_host_id;
 }
 
 // ── Main entity write ─────────────────────────────────────────────────────────
@@ -687,6 +716,28 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
         prev.last_xrr_action = act_now;
     }
 
+    // Stalker planner-state rising-edge: drives the mirror's Layer 2 torso
+    // animation override (CStalkerAnimationManager::set_mirror_planner_state)
+    // within one RTT of the host transition.  Replaces the polled-bulk
+    // AI_PLANNER_STATE bit which lagged by one bulk-tick window (~50–100 ms).
+    // Cache update happens here (not in update_cache) because write_entity's
+    // heartbeat early-return path skips update_cache — without this guard the
+    // edge would refire every tick the planner has changed but no other delta
+    // is present.
+    if (is_stalker
+        && cur.planner_state != prev.planner_state
+        && cur.planner_state != u8(-1))
+    {
+        if (XrrNetManager::get())
+        {
+            XrrWriter pw;
+            pw.w_u16(u16(host_id));
+            pw.w_u8(cur.planner_state);
+            XrrNetManager::get()->send_rpc_all(XrrMsgType::STALKER_PLANNER_EDGE, pw.buf);
+        }
+        prev.planner_state = cur.planner_state;
+    }
+
     if (is_stalker && is_new)
         prev.last_weapon_section = cur.weapon_section;
 
@@ -699,7 +750,6 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
         if (m_tick - prev.last_sent_tick < HEARTBEAT_TICKS)
             return 0;
         mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS;
-        if (is_stalker) mask |= AI_PLANNER_STATE;
     }
 
     // Write to wire

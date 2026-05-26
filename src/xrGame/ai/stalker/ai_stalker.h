@@ -884,6 +884,15 @@ public:
 	bool use_HolderEx(CHolderCustom *object);
 #endif
 
+	// xrRazom: mirror-only — host id of CSightAction target object on the
+	// authoritative host.  0xFFFF = sight is non-object-typed / cleared; mirror
+	// falls back to NET_Last.o_torso wire angles.  Otherwise UpdateCL resolves
+	// the host id to a live local CObject and overrides head yaw/pitch per
+	// frame via sight().SetPointLookAngles.  Body yaw stays under wire-angle
+	// control.  Field is harmless on host (host code never reads it).
+public:
+	u16 m_xrr_aim_target_host_id { 0xFFFF };
+
 public:
 DECLARE_SCRIPT_REGISTER_FUNCTION
 };

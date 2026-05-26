@@ -280,6 +280,9 @@ public:
     // Layer 3: replicate NPC play_cycle / add_animation to peer mirrors.
     void send_npc_script_anim(u32 host_id, LPCSTR anim, u8 flags);
     void send_npc_script_anim_clear(u32 host_id);
+    // Prop attach/detach: reuses ALIFE_NPC_SCRIPT_ANIM wire with sentinel flags
+    // 0xFE (attach) / 0xFD (detach); `section` is the prop's ltx section.
+    void send_npc_prop_attach(u32 host_id, LPCSTR section, bool attached);
 
     // Called by XrrAiBroadcast to fan out the state-stream packet unreliably.
     void send_rpc_all_unreliable(XrrMsgType type, const xr_vector<u8>& payload) override;
@@ -360,6 +363,7 @@ public:
                                   float power, Fvector dir,
                                   u16 bone_id, u8 hit_type, float impulse);
     u64     player_dummy_peer_netid(u32 host_id) const { return m_dummies.peer_netid(host_id); }
+    u16     player_dummy_client_id_from_host(u32 host_id) const { return m_dummies.client_id_from_host(host_id); }
     const std::unordered_set<u32>& player_dummy_host_ids()   const { return m_dummies.host_ids(); }
     const std::unordered_set<u16>& player_dummy_client_ids() const { return m_dummies.client_ids(); }
     const std::unordered_map<u64, u16>& player_dummy_netid_to_client() const { return m_dummies.netid_to_client(); }

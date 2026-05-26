@@ -348,3 +348,23 @@ class CBaseMonster;
 // locomotion apply path, which only runs when no ability override is active.
 void xrr_force_clear_override_animation(CBaseMonster* bm);
 
+// Called from CScriptGameObject::enable_attachable_item — Lua hits this when
+// state_mgr_animation's {a="<section>"} / {d="<section>"} directive fires
+// (campfire stalker plays guitar/harmonica, drinks vodka, raises binoculars).
+// On host: broadcasts ALIFE_NPC_SCRIPT_ANIM with prop_attach/detach sentinel
+// flags so peer's mirror NPC attaches/detaches the same cosmetic visual to its
+// hand bone.  Filters: host-only, owner is a stalker NPC (not actor, not
+// mirror), valid section.
+void xrr_on_npc_prop_attach(u16 owner_id, pcstr section, bool attached);
+
+// Resolve a host_id (peer's authoritative entity id) to the local CObject
+// that mirrors / represents it on this machine.  Tries (in order):
+//   1. NPC mirror registry (CAI_Stalker / CBaseMonster mirrors)
+//   2. Player dummy registry (CProxyStalker — the remote player's avatar)
+//   3. Identity fallback (Level().Objects.net_Find(host_id))
+// Returns nullptr if none resolves.  Used by the mirror-side per-frame aim
+// override (CAI_Stalker::UpdateCL) to convert AI_AIM_TARGET host ids into
+// live local objects for SetPointLookAngles tracking.
+class CObject;
+CObject* xrr_resolve_aim_target(u16 host_id);
+

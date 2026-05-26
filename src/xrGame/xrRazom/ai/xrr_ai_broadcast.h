@@ -38,6 +38,9 @@ struct AiSentState
     u8      weapon_state  { 0 };       // CWeapon::EWeaponStates (eIdle, eReload, eFire, etc.)
     u8      weapon_substate { 0 };     // CWeapon::EWeaponSubStates (reload begin/process/end)
     u8      invulnerable  { 0 };       // last transmitted invulnerable() state
+    u16     aim_target_host_id { 0xFFFF }; // last transmitted CSightAction target host_id
+                                           // (0xFFFF = sight is non-object-typed / cleared).
+                                           // Drives AI_AIM_TARGET edge dedup.
     u8      last_xrr_action { 0 };     // last seen CBaseMonster::xrr_action — drives rotation-jump rising-edge detection (eControlRotationJump value=7)
     xr_string last_weapon_section;     // last transmitted weapon section for delta detection
 };
