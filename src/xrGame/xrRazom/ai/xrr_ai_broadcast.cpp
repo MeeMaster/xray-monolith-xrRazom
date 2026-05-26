@@ -42,7 +42,7 @@
 static const char* XRR_TRACE_NPC_NAME = "";
 
 // Monster locomotion trace — set true to log monster broadcast/apply data.
-static const bool XRR_TRACE_MONSTER_LOCO = true;
+static const bool XRR_TRACE_MONSTER_LOCO = false;
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
