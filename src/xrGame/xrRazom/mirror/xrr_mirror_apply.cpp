@@ -388,6 +388,12 @@ static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
     case MA_CHIMERA_THREATEN:
         bm->anim().set_override_animation(eAnimThreaten);
         break;
+    case MA_ATTACK_ON_RUN_L:
+        bm->anim().set_override_animation(eAnimAttackOnRunLeft);
+        break;
+    case MA_ATTACK_ON_RUN_R:
+        bm->anim().set_override_animation(eAnimAttackOnRunRight);
+        break;
     case MA_BLOODSUCKER_VAMPIRE:
         bm->anim().set_override_animation(eAnimCapturePrepare, 1);
         break;
@@ -398,16 +404,13 @@ static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
     // driven by the mirror's own com running through eventAnimationEnd —
     // PlayCycle would clobber the captured eControlAnimation slot.
     // See xrr_handle_monster_psy_hit_begin in this file.
-    case MA_RUN_ATTACK:
-    {
-        if (IKinematicsAnimated* sa = smart_cast<IKinematicsAnimated*>(bm->Visual()))
-        {
-            MotionID m = sa->ID_Cycle_Safe("stand_attack_run_0");
-            if (m && ability != prev_ability)
-                sa->PlayCycle(m, TRUE);
-        }
-        break;
-    }
+    // MA_RUN_ATTACK case removed — eControlRunAttack rarely activates in
+    // practice (its check_start_conditions are very strict).  What visually
+    // looks like "attack while running" comes through
+    // CStateMonsterAttackOnRun -> set_override_animation(eAnimAttackOnRun{L|R})
+    // which is replicated via MA_ATTACK_ON_RUN_L/R above.  Enum value retained
+    // in xrr_ai_flags.h for wire-format backward compat but no longer emitted
+    // or consumed.
     // MA_ROTATION_JUMP_L/R cases removed — rotation jumps now sync via vanilla
     // CControlRotationJump on the mirror (MONSTER_ROTATION_JUMP_BEGIN/END
     // messages).  See xrr_handle_monster_rotation_jump_begin in this file.

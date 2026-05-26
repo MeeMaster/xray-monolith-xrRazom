@@ -61,4 +61,11 @@ enum MonsterAbility : u8
     MA_POLTER_FLAME       = 0x0F,  // poltergeist flame thrower active
     MA_BURER_TELE         = 0x10,  // burer telekinesis active (hold phase)
     MA_POLTER_TELE        = 0x11,  // poltergeist telekinesis active
+    // CStateMonsterAttackOnRun fires set_override_animation(eAnimAttackOnRun{L|R})
+    // from update_attack() when in good_attack_angle + good_attack_dist range.
+    // Host's override polled in derive_monster_ability; peer replicates via
+    // set_override_animation in apply_monster_ability — same shape as
+    // MA_CHIMERA_THREATEN.
+    MA_ATTACK_ON_RUN_L    = 0x12,  // attack-on-run swing leftward
+    MA_ATTACK_ON_RUN_R    = 0x13,  // attack-on-run swing rightward
 };

@@ -164,9 +164,12 @@ static u8 derive_monster_ability(CBaseMonster* m)
     // vanilla CControlRotationJump on the mirror, activated by the dedicated
     // MONSTER_ROTATION_JUMP_BEGIN message (rising-edge detected separately
     // in write_entity using AiSentState::last_xrr_action).
+    // eControlRunAttack intentionally omitted — that com has strict gating
+    // conditions and rarely fires in practice; what visually looks like an
+    // "attack while running" is the state machine's CStateMonsterAttackOnRun
+    // path, which fires set_override_animation(eAnimAttackOnRun{L|R}) and
+    // syncs via MA_ATTACK_ON_RUN_L/R override polling below.
     const u8 act = m->xrr_action;
-    if (act == ControlCom::eControlRunAttack)
-        return MA_RUN_ATTACK;
     if (act == ControlCom::eControlThreaten)
         return MA_GIGANT_STOMP;
 
@@ -185,6 +188,17 @@ static u8 derive_monster_ability(CBaseMonster* m)
     }
     if (m->anim().GetCurAnim() == eAnimThreaten)
         return MA_CHIMERA_THREATEN;
+
+    // CStateMonsterAttackOnRun fires set_override_animation(eAnimAttackOnRun{L|R})
+    // from monster_state_attack_on_run_inline.h:553 on every swing.  The override
+    // persists until update_attack clears it post-hit; sample it directly here so
+    // peer replicates the attack frame via the same override path (matches the
+    // MA_CHIMERA_THREATEN shape above).
+    {
+        EMotionAnim const ovr = m->anim().get_override_animation();
+        if (ovr == eAnimAttackOnRunLeft)  return MA_ATTACK_ON_RUN_L;
+        if (ovr == eAnimAttackOnRunRight) return MA_ATTACK_ON_RUN_R;
+    }
     if (auto* polter = smart_cast<CPoltergeist*>(m))
     {
         if (polter->CTelekinesis::is_active() && polter->CTelekinesis::get_objects_count() > 0)
@@ -355,7 +369,12 @@ static void extract_monster_state(CBaseMonster* m, AiEntityState& out)
     // SelectAnimation; broadcast runs after host's update_frame so the sample
     // reflects the latest decision.
     EAction act = m->anim().m_tAction;
-    if (m->control().path_builder().is_moving_on_path() && m->path().enabled())
+    // xrRazom: m_tAction == ACT_ATTACK is set briefly while a monster swings
+    // mid-chase via CStateMonsterAttackMelee::execute -> set_action(ACT_ATTACK).
+    // Vanilla path-sampling would overwrite it with ACT_RUN/ACT_WALK so the
+    // peer never sees the attack frame.  Prefer ACT_ATTACK when present.
+    if (act != ACT_ATTACK
+        && m->control().path_builder().is_moving_on_path() && m->path().enabled())
         act = m->anim().GetActionFromPath();
     const u8 act_bits = (act == ACT_NONE) ? 0x0Fu : static_cast<u8>(act & 0x0F);
     u8 ts = 0;
