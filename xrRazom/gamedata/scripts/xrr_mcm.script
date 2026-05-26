@@ -18,12 +18,6 @@ function on_mcm_load()
             { id = "show_marks",        type = "check",  val = 1, def = true  },
             { id = "show_name",         type = "check",  val = 1, def = true  },
 
-            -- Death rules
-            { id = "clear_inv",         type = "check",  val = 1, def = false },
-            { id = "drop_inv",          type = "check",  val = 1, def = false },
-            { id = "resurrect_allow",   type = "check",  val = 1, def = true  },
-            { id = "resurrect_timeout", type = "track",  val = 2, min = 1, max = 60, step = 1, def = 15 },
-
             -- Session rules
             { id = "friendly_fire",     type = "check",  val = 1, def = false },
             { id = "allow_peer_save_load", type = "check", val = 1, def = true  },
@@ -32,7 +26,7 @@ function on_mcm_load()
             -- Hosting
             { id = "host_session",      type = "check",  val = 1, def = false },
             { id = "host_steam",        type = "check",  val = 1, def = true  },
-            { id = "host_lan_port",     type = "track",  val = 2, min = 1024, max = 65535, step = 1, def = 27015 },
+            { id = "host_lan_port",     type = "input",  val = 2, min = 1024, max = 65535, def = 27015 },
         }
     }
 end

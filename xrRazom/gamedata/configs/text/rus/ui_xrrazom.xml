@@ -51,32 +51,6 @@
 		<text>Відображати нікнейм піра над його аватаром у світі.</text>
 	</string>
 
-	<!-- MCM: death rules -->
-	<string id="ui_mcm_xrrazom_clear_inv">
-		<text>Очищати інвентар при смерті</text>
-	</string>
-	<string id="ui_mcm_xrrazom_clear_inv_desc">
-		<text>Видаляти інвентар піра, коли він помирає. Взаємовиключно з «Викидати інвентар при смерті».</text>
-	</string>
-	<string id="ui_mcm_xrrazom_drop_inv">
-		<text>Викидати інвентар при смерті</text>
-	</string>
-	<string id="ui_mcm_xrrazom_drop_inv_desc">
-		<text>Залишати труп піра з його інвентарем, придатний для лутання. Взаємовиключно з «Очищати інвентар при смерті».</text>
-	</string>
-	<string id="ui_mcm_xrrazom_resurrect_allow">
-		<text>Дозволити воскресіння</text>
-	</string>
-	<string id="ui_mcm_xrrazom_resurrect_allow_desc">
-		<text>Дозволити мертвим пірам відродитися після таймауту. Вимкніть для сесій з одним життям.</text>
-	</string>
-	<string id="ui_mcm_xrrazom_resurrect_timeout">
-		<text>Таймаут воскресіння (секунд)</text>
-	</string>
-	<string id="ui_mcm_xrrazom_resurrect_timeout_desc">
-		<text>Затримка між смертю піра і моментом, коли він може відродитися.</text>
-	</string>
-
 	<!-- MCM: session rules -->
 	<string id="ui_mcm_xrrazom_friendly_fire">
 		<text>Дружній вогонь</text>

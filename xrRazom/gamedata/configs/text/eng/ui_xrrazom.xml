@@ -51,32 +51,6 @@
 		<text>Display each peer's nickname floating above their avatar in the world.</text>
 	</string>
 
-	<!-- MCM: death rules -->
-	<string id="ui_mcm_xrrazom_clear_inv">
-		<text>Clear inventory on death</text>
-	</string>
-	<string id="ui_mcm_xrrazom_clear_inv_desc">
-		<text>Wipe a peer's inventory when they die. Mutually exclusive with "Drop inventory on death".</text>
-	</string>
-	<string id="ui_mcm_xrrazom_drop_inv">
-		<text>Drop inventory on death</text>
-	</string>
-	<string id="ui_mcm_xrrazom_drop_inv_desc">
-		<text>Spawn a lootable corpse with the dead peer's inventory. Mutually exclusive with "Clear inventory on death".</text>
-	</string>
-	<string id="ui_mcm_xrrazom_resurrect_allow">
-		<text>Allow resurrection</text>
-	</string>
-	<string id="ui_mcm_xrrazom_resurrect_allow_desc">
-		<text>Let dead peers respawn after the resurrect timeout. Disable for one-life sessions.</text>
-	</string>
-	<string id="ui_mcm_xrrazom_resurrect_timeout">
-		<text>Resurrect timeout (seconds)</text>
-	</string>
-	<string id="ui_mcm_xrrazom_resurrect_timeout_desc">
-		<text>Delay between a peer's death and the moment they can respawn.</text>
-	</string>
-
 	<!-- MCM: session rules -->
 	<string id="ui_mcm_xrrazom_friendly_fire">
 		<text>Friendly fire</text>
