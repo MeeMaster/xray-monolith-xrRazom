@@ -240,10 +240,10 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         mgr->set_pending_faction(faction_str.c_str());
         mgr->set_host_directed_level_change(true);
 
-        // Collect mirror + proxy client IDs for deferred alife release AFTER
-        // level unload. Releasing online CObjects mid-frame causes a hard crash.
-        // Proxy dummies are also in m_mirrors (register_player_dummy adds them),
-        // so collect_stale_mirrors covers both mirrors and proxies.
+        // Drop per-level state. Mirror NPCs + peer-side player dummies spawn
+        // flCanSave=FALSE (never serialized), so the cross-level autosave reload
+        // resurrects none and they need no deferred release — the engine's
+        // net_Stop/Unload destroys the live CObjects for free.
         mgr->reset_level_state();
         if (rd.good())
         {

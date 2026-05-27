@@ -21,7 +21,7 @@
 // ── Per-level sync cache clear ───────────────────────────────────────────────
 // Reusable between on_host_level_change (host) and handle_load_level (peer).
 // Does NOT touch mirrors, dummy maps, or broadcast state — callers handle
-// those separately (clear_player_dummy_maps, collect_stale_mirrors, etc.).
+// those separately (m_mirrors.clear, clear_player_dummy_maps, etc.).
 
 void XrrNetManager::clear_level_sync_state()
 {
@@ -41,7 +41,11 @@ void XrrNetManager::clear_level_sync_state()
 
 void XrrNetManager::reset_level_state()
 {
-    collect_stale_mirrors();
+    // Mirror NPCs are not collected for deferred release: they spawn
+    // flCanSave=FALSE (never serialized, so the cross-level autosave reload
+    // resurrects none) and the engine's net_Stop/Unload destroys the live
+    // CObjects for free. m_mirrors.clear() just drops the peer-side registry +
+    // detaches tracked weapons/torches/props.
     m_mirrors.clear();
     clear_player_dummy_maps();
     clear_level_sync_state();

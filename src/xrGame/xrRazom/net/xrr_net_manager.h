@@ -406,15 +406,16 @@ public:
     void    set_pending_auto_rejoin(bool v)  { m_pending_auto_rejoin = v; }
     bool    consume_pending_auto_rejoin()    { bool v = m_pending_auto_rejoin; m_pending_auto_rejoin = false; return v; }
 
-    // Full level-state teardown: marks mirrors for deferred release, clears
-    // mirror registry + dummy ID maps + per-level sync caches + pending restore.
-    // Host callers must collect proxy IDs (m_stale_cleanup) BEFORE this call
-    // because it wipes the dummy maps that proxy collection reads.
+    // Full level-state teardown: clears mirror registry + dummy ID maps +
+    // per-level sync caches + pending restore. Mirror NPCs need no explicit
+    // release — they spawn flCanSave=FALSE (never serialized) and the engine's
+    // net_Stop/Unload destroys the live CObjects for free. Host callers must
+    // still collect proxy IDs (m_stale_cleanup) BEFORE this call because it
+    // wipes the dummy maps that proxy collection reads.
     void    reset_level_state();
 
     // Low-level pieces — prefer reset_level_state() unless only a subset is needed.
     void    clear_level_sync_state();
-    void    collect_stale_mirrors() { m_stale_cleanup.collect_mirrors(m_mirrors.client_ids()); }
     void    clear_stale_entity_lists() { m_stale_cleanup.clear(); }
     void    clear_player_dummy_maps() { m_dummies.clear(); }
 

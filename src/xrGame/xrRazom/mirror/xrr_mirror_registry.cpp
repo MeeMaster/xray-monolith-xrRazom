@@ -126,9 +126,10 @@ void MirrorRegistry::clear()
     }
 
     // NPC entity + children release is NOT done here — these entities may be
-    // online (active CObjects). Releasing them mid-frame crashes the engine.
-    // Callers collect client_ids() via XrrStaleEntityCleanup BEFORE
-    // calling clear(); deferred release runs in set_game_loaded(true).
+    // online (active CObjects), and releasing them mid-frame crashes the engine.
+    // No explicit release is needed: mirror NPCs spawn flCanSave=FALSE (never
+    // serialized, so the autosave reload resurrects none) and the engine's
+    // net_Stop/Unload destroys the live CObjects for free on quit/transition.
 
     for (u16 cid : m_client_ids)
         xrr_invalidate_player_lean(cid);

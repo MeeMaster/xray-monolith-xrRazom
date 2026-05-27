@@ -66,6 +66,19 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                 return true;
             }
 
+            // Mirror/proxy entities are re-synced from the host on every level —
+            // they must never persist into the peer's autosave. Clearing flCanSave
+            // on the (parentless) mirror excludes it AND its child subtree (mirror
+            // weapons, torch) from serialization (alife_object_registry only saves
+            // savable top-level objects and recurses their children), so a
+            // cross-level autosave reload resurrects NO stale mirrors. Set here —
+            // after spawn_item/register_object, not via CALifeSimulatorBase::create
+            // — so it touches only the save path, never runtime alife control.
+            // Replaces the collect_stale_mirrors / XrrStaleEntityCleanup mirror
+            // release machinery.
+            if (auto* ao = smart_cast<CSE_ALifeObject*>(se))
+                ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+
             // Set visual if provided
             if (!entry.visual.empty())
             {
