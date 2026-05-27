@@ -32,6 +32,151 @@ if psi_storm_manager then
 end
 
 -- ============================================================
+-- ANABIOTIC (co-op emission ride-out)
+-- ============================================================
+-- Vanilla anabiotic skips ~40 min of world clock to fast-forward through an
+-- emission. In a session that desyncs the shared clock, so we strip the time
+-- skip / surge-end / forced-weather and instead let anabiotic_in_process (the
+-- info portion that flips the surge `survive` condlist to "true") persist until
+-- the emission actually ends — the actor rides it out immune in real time.
+-- Fade, sound mute, psy reset, and the in-combat use block are vanilla code
+-- paths we don't touch. _orig captured in apply_anabiotic (after all scripts load).
+local _orig_ana_cb, _orig_ana_cb2
+
+local _ana_active      = false
+local _ana_t0          = 0
+local _ana_seen_surge  = false
+local _ana_next_check  = 0
+local ANA_GRACE_MS     = 20000    -- popped with no emission incoming → clear after this
+local ANA_MAX_HOLD_MS  = 300000   -- safety cap so immunity can't latch forever
+
+local function _ana_in_session()
+    return IIsHosted() or IIsConnected()
+end
+
+local function _ana_emission_active()
+    if surge_manager.is_started() then return true end
+    if psi_storm_manager and psi_storm_manager.is_started() then return true end
+    return false
+end
+
+-- Clears anabiotic_in_process once the emission the actor is riding out ends.
+-- Latches on having seen an active emission so a pop during the warning phase
+-- doesn't clear early; grace covers "popped with nothing incoming"; the cap is
+-- a safety net. Runs per-process (host + peer each own their surge manager).
+local function _ana_poll()
+    local tg = time_global()
+    if tg < _ana_next_check then return end
+    _ana_next_check = tg + 1000
+    if _ana_active then
+        -- Our own ride-out: clear immunity when the emission ends.
+        local active = _ana_emission_active()
+        if active then _ana_seen_surge = true end
+        local elapsed = tg - _ana_t0
+        if (_ana_seen_surge and not active)
+           or (not _ana_seen_surge and elapsed > ANA_GRACE_MS)
+           or (elapsed > ANA_MAX_HOLD_MS)
+        then
+            disable_info("anabiotic_in_process")
+            _ana_active     = false
+            _ana_seen_surge = false
+        end
+    elseif _ana_in_session() and has_alife_info("anabiotic_in_process") then
+        -- Flag present but we never popped anabiotic locally (_ana_active is set
+        -- at use). Runtime give/disable is blocked, so this can only have arrived
+        -- via the join-bulk info-portion snapshot — strip it so a peer joining
+        -- mid-host-anabiotic doesn't inherit permanent immunity. disable_info is
+        -- also block-listed, so this clear stays local (no echo to the host).
+        disable_info("anabiotic_in_process")
+    end
+end
+
+-- The surge `survive` condlist only blocks the lethal HP wave. Psi-storm psy
+-- damage flows through arszi_psy.actor_on_before_hit (type 4 / Telepatic),
+-- which drains actor_psy_health and never checks anabiotic_in_process. Vanilla
+-- dodged it by time-skipping past the storm; riding it out exposes every tick.
+-- Neutralise psy hits while the flag is held. Order-independent vs arszi's own
+-- handler: zero the power (no drain if we run first) AND restore psy-health (undo
+-- the drain if we run after) — arszi resets psy to full on anabiotic use anyway.
+local function _ana_before_hit(s_hit)
+    if not _ana_in_session() then return end
+    if not s_hit or s_hit.type ~= 4 then return end   -- 4 == Telepatic (matches arszi_psy)
+    if not has_alife_info("anabiotic_in_process") then return end
+    s_hit.power = 0
+    if arszi_psy and arszi_psy.set_psy_health then
+        arszi_psy.set_psy_health(1)
+    end
+end
+
+-- Arms the ride-out tracker the instant anabiotic is used (same dispatch that
+-- sets anabiotic_in_process), so a locally-popped flag is unambiguous: _ana_active
+-- true means "ours", false-with-flag means "arrived via join-bulk sync" (the poll
+-- strips those). Arming at use — not in anabiotic_callback — also covers the fade-in.
+local function _ana_on_item_use(item)
+    if not _ana_in_session() then return end
+    if not item or item:section() ~= "drug_anabiotic" then return end
+    _ana_active     = true
+    _ana_t0         = time_global()
+    _ana_seen_surge = false
+end
+
+local function apply_anabiotic()
+    if _orig_ana_cb then return end  -- already installed (guard re-apply on rejoin)
+    if not bind_stalker_ext then return end
+    _orig_ana_cb  = bind_stalker_ext.anabiotic_callback
+    _orig_ana_cb2 = bind_stalker_ext.anabiotic_callback2
+    if not (_orig_ana_cb and _orig_ana_cb2) then
+        _orig_ana_cb = nil   -- keep guard open so a later apply can retry
+        return
+    end
+
+    -- anabiotic_in_process is a per-actor transient flag (emission immunity for
+    -- the user only). Without this it would replicate via the info-portion give/
+    -- disable sync and make the OTHER player immune too. Blocked on both send
+    -- paths, per-process — call on host and peer alike.
+    if GameManager and GameManager.BlockInfoPortion then
+        GameManager:BlockInfoPortion("anabiotic_in_process")
+    end
+
+    -- Fires when the fade-in finishes. Co-op: drop the time skip / surge-end /
+    -- weather change; just play the vanilla fade-out (brief blackout) and arm
+    -- the ride-out tracker. anabiotic_in_process was already set on use and
+    -- keeps the actor immune via the surge `survive` condlist until _ana_poll
+    -- clears it at emission end.
+    bind_stalker_ext.anabiotic_callback = function()
+        if not _ana_in_session() then return _orig_ana_cb() end
+        -- Ride-out tracker is armed at item-use (_ana_on_item_use), which also
+        -- covers this fade-in window. Here we only drop the vanilla time skip /
+        -- surge-end / weather change and play the fade-out.
+        level.add_cam_effector("camera_effects\\surge_01.anm", 10, false,
+            "bind_stalker_ext.anabiotic_callback2")
+    end
+
+    -- Fires when the fade-out finishes. Co-op: restore UI + sound but DON'T
+    -- clear anabiotic_in_process — _ana_poll owns clearing it at emission end.
+    bind_stalker_ext.anabiotic_callback2 = function()
+        if not _ana_in_session() then return _orig_ana_cb2() end
+        xr_effects.enable_ui(db.actor, nil)
+        exec_console_cmd("snd_volume_music " .. tostring(_G.mus_vol))
+        exec_console_cmd("snd_volume_eff " .. tostring(_G.amb_vol))
+        _G.amb_vol = 0
+        _G.mus_vol = 0
+    end
+
+    RegisterScriptCallback("actor_on_item_use", _ana_on_item_use)
+    RegisterScriptCallback("actor_on_update", _ana_poll)
+    RegisterScriptCallback("actor_on_before_hit", _ana_before_hit)
+
+    if xrr_register_cleanup then
+        xrr_register_cleanup(function()
+            _ana_active     = false
+            _ana_seen_surge = false
+            _ana_next_check = 0
+        end)
+    end
+end
+
+-- ============================================================
 -- HOST PATCHES
 -- ============================================================
 local function apply_host()
@@ -311,6 +456,8 @@ function apply()
     elseif IIsClient() then
         apply_peer()
     end
+    -- Anabiotic rework applies to both roles (overrides self-gate on session).
+    apply_anabiotic()
 end
 
 -- Export to _G so C++ dispatch can find them.
