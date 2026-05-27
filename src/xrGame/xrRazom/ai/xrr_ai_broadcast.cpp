@@ -287,6 +287,9 @@ struct AiEntityState
     u8      weapon_state { 0 };
     u8      weapon_substate{ 0 };
     u16     aim_target_host_id { 0xFFFF };
+    u8      ammo_elapsed { 0xFF };  // current active-weapon ammo-elapsed (0xFF = no weapon)
+    u16     weapon_id    { u16(-1) }; // current active-weapon id (shot-delta weapon-swap guard)
+    u8      shot_delta   { 0 };     // shells fired since last sent update (computed in write_entity)
     pcstr   weapon_section{ "" };
     bool    scripted     { false };
     bool    invulnerable { false };
@@ -307,6 +310,10 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
     {
         out.weapon_state    = static_cast<u8>(w->GetState() & 0xFF);
         out.weapon_substate = static_cast<u8>(w->GetReloadState() & 0xFF);
+        // Shot-delta baseline: ammo-elapsed + weapon id (knife/binocs read 0,
+        // never produce a false delta). 0xFF stays as the "no weapon" sentinel.
+        out.ammo_elapsed    = static_cast<u8>(w->GetAmmoElapsed() & 0xFF);
+        out.weapon_id       = static_cast<u16>(w->ID());
     }
 
     // Planner state (suppressed for scripted NPCs)
@@ -524,6 +531,11 @@ static u16 compute_delta_mask(const AiEntityState& cur, const AiSentState& prev,
         mask |= AI_WEAPON_STATE;
     if (is_stalker && (is_new || cur.aim_target_host_id != prev.aim_target_host_id))
         mask |= AI_AIM_TARGET;
+    // Shot-delta is fresh per-tick (not delta-compressed vs prev); a non-zero
+    // value must force the packet out so discrete shots aren't held back waiting
+    // on a position/flag change.
+    if (is_stalker && cur.shot_delta > 0)
+        mask |= PLAYER_SHOTS;
 
     return mask;
 }
@@ -567,6 +579,10 @@ static void write_state_wire(XrrWriter& w, u32 host_id, u16 mask, const AiEntity
         w.w_u8(cur.invulnerable ? 1u : 0u);
     if (mask & AI_AIM_TARGET)
         w.w_u16(cur.aim_target_host_id);
+    // Appended last so the existing field order is undisturbed — reader must
+    // match (xrr_apply_npc_state_bulk reads PLAYER_SHOTS after AI_AIM_TARGET).
+    if (mask & PLAYER_SHOTS)
+        w.w_u8(cur.shot_delta);
 }
 
 // ── Cache update ──────────────────────────────────────────────────────────────
@@ -587,6 +603,8 @@ static void update_cache(AiSentState& prev, const AiEntityState& cur, u32 tick)
     prev.weapon_substate = cur.weapon_substate;
     prev.invulnerable   = cur.invulnerable ? 1u : 0u;
     prev.aim_target_host_id = cur.aim_target_host_id;
+    prev.prev_ammo_elapsed  = cur.ammo_elapsed;   // shot-delta baseline (stays 0xFF for monsters)
+    prev.prev_weapon_id     = cur.weapon_id;
 }
 
 // ── Main entity write ─────────────────────────────────────────────────────────
@@ -767,6 +785,23 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
 
     if (is_stalker && is_new)
         prev.last_weapon_section = cur.weapon_section;
+
+    // Shot-delta: shells fired since the last sent update. Discrete-fire weapons
+    // (shotguns, pistols, bolt rifles) pulse FLAG_FIRING too briefly to catch
+    // reliably at the broadcast sample rate, so the mirror replays exact shot
+    // counts instead of relying on edge detection. Same model the player proxy
+    // uses (xrr_player_sync.cpp compute_shot_delta). Guards: same weapon (id),
+    // initialised baseline, not reloading (reload raises ammo), ammo dropped.
+    if (is_stalker
+        && cur.ammo_elapsed != 0xFF
+        && prev.prev_ammo_elapsed != 0xFF
+        && prev.prev_weapon_id == cur.weapon_id
+        && !(cur.flags & FLAG_RELOAD)
+        && cur.ammo_elapsed < prev.prev_ammo_elapsed)
+    {
+        u8 d = u8(prev.prev_ammo_elapsed - cur.ammo_elapsed);
+        cur.shot_delta = (d > 15) ? u8(15) : d;
+    }
 
     // Compute delta mask
     u16 mask = compute_delta_mask(cur, prev, is_new, is_stalker);

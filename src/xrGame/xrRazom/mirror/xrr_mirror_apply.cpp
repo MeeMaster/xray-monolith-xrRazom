@@ -193,26 +193,96 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
     bool was_firing = (prev_flags & FLAG_FIRING) != 0;
     bool now_firing = (flags & FLAG_FIRING) != 0;
 
-    if (!was_firing && now_firing)
+    // Rising-credit shot model (mirrors CProxyStalker::apply_fire). FLAG_FIRING
+    // edges drive bursts for automatic weapons (latched IsWorking); shot_delta
+    // replays discrete shots for semi-auto/pump weapons whose brief FLAG_FIRING
+    // pulses alias away at the broadcast sample rate. rising_credit tracks how
+    // many shells the in-flight burst already accounts for, so a shot_delta that
+    // the burst already produced isn't fired a second time.
+    auto& credit_map = mgr->mirrors().rising_credit();
+    u8 credit = credit_map.count(client_id) ? credit_map[client_id] : 0;
+
+    CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st->inventory().ActiveItem());
+    bool active_is_knife = smart_cast<CWeaponKnife*>(st->inventory().ActiveItem()) != nullptr;
+
+    if (active_is_knife)
     {
-        mgr->mirrors().refill_weapon(st);
-        if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st->inventory().ActiveItem()))
-            w->SetQueueSize(w->GetCurrentFireMode());
-        st->inventory().Action(kWPN_FIRE, CMD_START);
-    }
-    else if (was_firing && !now_firing)
-    {
-        if (CWeaponKnife* knife = smart_cast<CWeaponKnife*>(st->inventory().ActiveItem()))
+        // Knife: discrete stabs have no magazine — keep the simple edge logic.
+        if (!was_firing && now_firing)
         {
-            u32 s = knife->GetState();
-            if (s == CWeapon::eFire || s == CWeapon::eFire2)
-                knife->SwitchState(CWeapon::eIdle);
+            mgr->mirrors().refill_weapon(st);
+            if (w) w->SetQueueSize(w->GetCurrentFireMode());
+            st->inventory().Action(kWPN_FIRE, CMD_START);
         }
-        else
+        else if (was_firing && !now_firing)
+        {
+            if (CWeaponKnife* knife = smart_cast<CWeaponKnife*>(st->inventory().ActiveItem()))
+            {
+                u32 s = knife->GetState();
+                if (s == CWeapon::eFire || s == CWeapon::eFire2)
+                    knife->SwitchState(CWeapon::eIdle);
+            }
+        }
+    }
+    else
+    {
+        // Clear any leftover puppet reload state before issuing a fire command:
+        // FireStart() bails when GetState()==eReload, and the reload falling-edge
+        // reset below runs after this firing block — so a reload→fire transition
+        // in a single tick would otherwise leave the weapon stuck in eReload and
+        // the burst would never start. Firing and reloading are mutually exclusive
+        // on the host, so if we're firing here the host is not reloading.
+        if (w && (now_firing || shot_delta > 0) && w->GetState() == CWeapon::eReload)
+            w->SetState(CWeapon::eIdle);
+
+        if (!was_firing && now_firing)
+        {
+            // Burst start: reset + fire one fire-mode's worth, and credit it so a
+            // trailing shot_delta for the same shells isn't replayed on top.
+            mgr->mirrors().refill_weapon(st);
+            st->inventory().Action(kWPN_FIRE, CMD_STOP);
+            int q = w ? w->GetCurrentFireMode() : 1;
+            if (w) { w->ForceReadyToFire(); w->SetQueueSize(q); }
+            st->inventory().Action(kWPN_FIRE, CMD_START);
+            if (q > 0)
+            {
+                int room = 255 - int(credit);
+                credit = u8(int(credit) + (q < room ? q : room));
+            }
+            else
+                credit = 0;   // q<0 = unbounded auto: no per-shot crediting
+        }
+        else if (was_firing && !now_firing)
         {
             st->inventory().Action(kWPN_FIRE, CMD_STOP);
+            if (shot_delta > 0 && credit > 0)
+                credit = (shot_delta >= credit) ? u8(0) : u8(credit - shot_delta);
+            if (w && w->GetCurrentFireMode() < 0 && credit == 0)
+                credit = 1;
+        }
+        else if (now_firing && shot_delta > 0)
+        {
+            // Still firing across ticks: drain credit, don't re-fire (the held
+            // burst is already producing shots locally).
+            mgr->mirrors().refill_weapon(st);
+            credit = (shot_delta >= credit) ? u8(0) : u8(credit - shot_delta);
+        }
+        else if (!now_firing && shot_delta > 0)
+        {
+            // Shots happened with FLAG_FIRING already low (pulse missed): replay
+            // exactly the surplus the in-flight burst didn't already cover.
+            u8 effective = (shot_delta > credit) ? u8(shot_delta - credit) : u8(0);
+            credit = 0;
+            if (effective > 0)
+            {
+                mgr->mirrors().refill_weapon(st);
+                st->inventory().Action(kWPN_FIRE, CMD_STOP);
+                if (w) { w->ForceReadyToFire(); w->SetQueueSize(static_cast<int>(effective)); }
+                st->inventory().Action(kWPN_FIRE, CMD_START);
+            }
         }
     }
+    credit_map[client_id] = credit;
 
     bool was_reloading = (prev_flags & FLAG_RELOAD) != 0;
     bool now_reloading = (flags & FLAG_RELOAD) != 0;
@@ -228,8 +298,22 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
         }
         else
         {
-            if (CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem()))
-                w->SwitchState(CWeapon::eReload);
+            // Puppet the reload state (raw SetState — see apply_weapon_state_sync)
+            // so the weapon's autonomous reload machine doesn't run and finish
+            // early. The torso selector animates from this state; the host's
+            // substate stream advances the phases in lockstep.
+            if (CWeapon* rw = smart_cast<CWeapon*>(st->inventory().ActiveItem()))
+            {
+                rw->SetState(CWeapon::eReload);
+                rw->SetReloadState(CWeapon::eSubstateReloadBegin);
+            }
+            // Host just started a reload — on the host this refills the magazine (and,
+            // with infinite_ammo, tops the ammo box via try_advance_ammo in the GOAP
+            // reload action). That planner is dead on the mirror, so mirror its effect
+            // directly: force the magazine to full. The host can never fire more than one
+            // magazine per burst (reloading drops IsWorking() → FLAG_FIRING breaks), so a
+            // full mag entering each burst guarantees the mirror can't run dry first.
+            mgr->mirrors().refill_weapon(st, true);
         }
     }
     else if (was_reloading && !now_reloading)
@@ -245,7 +329,11 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
         }
         else
         {
-            st->inventory().Action(kWPN_RELOAD, CMD_STOP);
+            // End the puppet reload — drop straight back to idle so the torso
+            // selector leaves the reload phase. No kWPN_RELOAD was ever issued
+            // (we set the state raw), so this is a raw reset, not a CMD_STOP.
+            if (CWeapon* rw = smart_cast<CWeapon*>(st->inventory().ActiveItem()))
+                rw->SetState(CWeapon::eIdle);
         }
     }
 
@@ -581,17 +669,34 @@ void xrr_handle_stalker_planner_edge(XrrReader& rd)
 // -----------------------------------------------------------------------------
 static void apply_weapon_state_sync(CCustomMonster* mon, u8 weapon_state, u8 weapon_substate)
 {
-    if (weapon_state == 0) return;
+    if (weapon_state == 0) return;  // eIdle — handled by the FLAG_RELOAD falling edge
 
-    if (auto* st = smart_cast<CAI_Stalker*>(mon))
+    auto* st = smart_cast<CAI_Stalker*>(mon);
+    if (!st) return;
+    CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem());
+    if (!w) return;
+
+    if (weapon_state == CWeapon::eReload)
     {
-        CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem());
-        if (w && weapon_state != CWeapon::eIdle)
-        {
-            // SwitchState() triggers OnStateSwitch() which plays sounds
+        // Puppet the reload purely for the stalker torso animation selector
+        // (stalker_animation_torso.cpp reads GetState()/GetReloadState() each
+        // frame to pick the open / repeated-add-cartridge / close phase). These
+        // are raw writes — NOT SwitchState — so the weapon's own tri-state reload
+        // machine never runs. That machine would otherwise advance via its HUD
+        // motion callbacks and, on the force-filled mirror magazine, short-circuit
+        // straight to "end" and drop the NPC to idle well before the host finishes
+        // its multi-shell reload. Holding the host's substate keeps the mirror's
+        // phases in lockstep with the host instead of racing ahead. (Side effect:
+        // no per-shell reload SFX on the mirror — visual fidelity is the priority.)
+        w->SetState(CWeapon::eReload);
+        w->SetReloadState(weapon_substate);
+    }
+    else if (weapon_state != CWeapon::eIdle)
+    {
+        // Showing / hiding / switch — a one-shot transition is correct here.
+        // Firing is driven separately by apply_firing_state (kWPN_FIRE).
+        if (static_cast<u32>(w->GetState()) != static_cast<u32>(weapon_state))
             w->SwitchState(weapon_state);
-            w->SetReloadState(weapon_substate);
-        }
     }
 }
 
@@ -655,6 +760,7 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         u8      weapon_state { 0 }, weapon_substate { 0 };
         u8      invulnerable { 0 };
         u16     aim_target_host_id { 0xFFFF };
+        u8      shot_delta { 0 };
 
         if (mask & AI_POS)   { pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32(); }
         if (mask & AI_YAW)   { body_yaw = rd.r_f32(); }
@@ -666,6 +772,7 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         if (mask & AI_WEAPON_STATE)  { weapon_state = rd.r_u8(); weapon_substate = rd.r_u8(); }
         if (mask & AI_INVULN)        { invulnerable = rd.r_u8(); }
         if (mask & AI_AIM_TARGET)    { aim_target_host_id = rd.r_u16(); }
+        if (mask & PLAYER_SHOTS)     { shot_delta = rd.r_u8(); }
 
         // Resolve host_id → client_id
         u16 client_id = mgr->mirrors().client_id(host_id);
@@ -699,9 +806,22 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         if (mask & AI_FLAGS)
         {
             if (auto* st = smart_cast<CAI_Stalker*>(mon))
-                apply_stalker_flags(mgr, st, flags, slot, vtier, client_id, host_id);
+                apply_stalker_flags(mgr, st, flags, slot, vtier, client_id, host_id, shot_delta);
             else if (auto* bm = smart_cast<CBaseMonster*>(mon))
                 apply_monster_flags(mgr, bm, flags, slot, vtier, client_id);
+        }
+        else if ((mask & PLAYER_SHOTS) && shot_delta > 0)
+        {
+            // Shells fired with no flag change (NPC firing in place — FLAG_FIRING
+            // pulse fell between flag samples). Replay against the last-known
+            // flags so discrete shots aren't dropped. apply_firing_state writes
+            // last_flags[client_id] back unchanged in this case.
+            if (auto* st = smart_cast<CAI_Stalker*>(mon))
+            {
+                auto& lf = mgr->mirrors().last_flags();
+                u8 cur_flags = lf.count(client_id) ? lf[client_id] : 0;
+                apply_firing_state(mgr, st, cur_flags, client_id, host_id, shot_delta);
+            }
         }
 
         // Planner state now driven by reliable STALKER_PLANNER_EDGE

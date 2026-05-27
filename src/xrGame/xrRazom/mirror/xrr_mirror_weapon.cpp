@@ -30,15 +30,18 @@ static constexpr u32 ACTIVATE_TIMEOUT_MS = 6000u;
 
 // ── Mirror weapon magazine refill (peer-side fire sync) ───────────────────────
 
-void MirrorRegistry::refill_weapon(CAI_Stalker* st)
+void MirrorRegistry::refill_weapon(CAI_Stalker* st, bool force)
 {
     if (!st) return;
 
     CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st->inventory().ActiveItem());
     if (!w) return;
 
-    // If magazine has enough ammo, no refill needed
-    if (w->GetAmmoElapsed() >= 5) return;
+    // If magazine has enough ammo, no refill needed. The host's GOAP reload + ammo-box
+    // top-up (CObjectActionReload / try_advance_ammo) is dead on mirrors, so without a
+    // forced top-up on the host's reload edge the mirror's magazine drifts down and can
+    // empty mid-burst. force=true bypasses this threshold for exactly that case.
+    if (!force && w->GetAmmoElapsed() >= 5) return;
 
     // Refill magazine to full — prevents VERIFY(m_magazine.size()) failure in FireTrace
     // This is a visual-only sync: mirror bullets don't deal damage (SendHitAllowed guard)

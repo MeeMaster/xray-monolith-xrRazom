@@ -145,7 +145,9 @@ public:
     const std::unordered_set<u16>& client_ids() const { return m_client_ids; }
 
     // ── Mirror weapon (peer-side; xrr_mirror_weapon.cpp) ────────────────────
-    void refill_weapon(CAI_Stalker* st);
+    // force=true tops the magazine to full regardless of current count — used on
+    // the host's reload edge so the mirror enters each burst as full as the host.
+    void refill_weapon(CAI_Stalker* st, bool force = false);
     void ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state = 0);
     void release_weapon(u16 client_id);
 

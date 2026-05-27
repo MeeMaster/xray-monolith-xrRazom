@@ -441,7 +441,8 @@ enum AiStateMask : u16
     PLAYER_RADIATION = 0x0200, // player-specific: radiation level (f32)
     PLAYER_LEAN      = 0x0400, // player-specific: torso roll (Q/E peek lean) — f32 radians
     AI_INVULN        = 0x0800, // NPC invulnerability flag (u8 0/1) — mirrors engine invulnerable()
-    PLAYER_SHOTS     = 0x1000, // player-specific: u8 shots-fired delta (ammo-elapsed decrement)
+    PLAYER_SHOTS     = 0x1000, // u8 shots-fired delta (ammo-elapsed decrement) — player proxy
+                               // (PLAYER_STATE) and NPC mirror bulk (ALIFE_NPC_STATE_BULK) both use it
     PLAYER_VEL       = 0x2000, // player-specific: peer's commanded acceleration (NET_SavedAccel,
                                // Fvector f32×3 — wire field name kept for legacy; semantic is accel)
     PLAYER_PHYS      = 0x4000, // player-specific: full SPHNetState slice for the predicted-state

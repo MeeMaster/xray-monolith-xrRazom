@@ -43,6 +43,8 @@ struct AiSentState
                                            // (0xFFFF = sight is non-object-typed / cleared).
                                            // Drives AI_AIM_TARGET edge dedup.
     u8      last_xrr_action { 0 };     // last seen CBaseMonster::xrr_action — drives rotation-jump rising-edge detection (eControlRotationJump value=7)
+    u8      prev_ammo_elapsed { 0xFF };// ammo-elapsed at last sent update; 0xFF = no weapon / uninitialised (shot-delta baseline)
+    u16     prev_weapon_id   { u16(-1) }; // active weapon id at last sent update (shot-delta weapon-swap guard)
     xr_string last_weapon_section;     // last transmitted weapon section for delta detection
 };
 
