@@ -50,12 +50,13 @@ struct HeliSnap
     u32         prev_ms;
     Fvector     prev_pos;
     Fquaternion prev_quat;
-    float       prev_bx, prev_by;
     u32         curr_ms;
     Fvector     curr_pos;
     Fquaternion curr_quat;
-    float       curr_bx, curr_by;
     bool        has_prev;
+    // Latest combat state (not interpolated — the mirror reads the most recent).
+    bool        curr_has_enemy;
+    Fvector     curr_enemy_pos;
 };
 static xr_hash_map<u16, HeliSnap> s_snaps;
 
@@ -179,20 +180,22 @@ bool xrr_is_mirror_heli(u16 id)
 
 // ── Bridge: peer mirror pose fetch (called from CHelicopter::UpdateCL) ──────
 
-bool xrr_heli_get_interp_xform(u16 id, Fmatrix& out_xform,
-                               float& out_barrel_x, float& out_barrel_y)
+bool xrr_heli_get_mirror_state(u16 id, Fmatrix& out_xform,
+                               bool& out_has_enemy, Fvector& out_enemy_pos)
 {
     auto it = s_snaps.find(host_id_for_local(id));
     if (it == s_snaps.end()) return false;
     HeliSnap& s = it->second;
+
+    // Combat state is the latest (not interpolated).
+    out_has_enemy = s.curr_has_enemy;
+    out_enemy_pos = s.curr_enemy_pos;
 
     // Only one snapshot so far → snap to it (converges to host pose immediately
     // instead of freezing at the spawn pose).
     if (!s.has_prev)
     {
         out_xform.mk_xform(s.curr_quat, s.curr_pos);
-        out_barrel_x = s.curr_bx;
-        out_barrel_y = s.curr_by;
         return true;
     }
 
@@ -211,8 +214,6 @@ bool xrr_heli_get_interp_xform(u16 id, Fmatrix& out_xform,
     quat.slerp(s.prev_quat, s.curr_quat, t);
 
     out_xform.mk_xform(quat, pos);
-    out_barrel_x = s.prev_bx + (s.curr_bx - s.prev_bx) * t;
-    out_barrel_y = s.prev_by + (s.curr_by - s.prev_by) * t;
     return true;
 }
 
@@ -314,13 +315,19 @@ void xrr_heli_host_tick(u32 dt_ms, XrrNetManager* mgr)
         const Fmatrix& xf = h->XFORM();
         Fquaternion q;
         q.set(xf);
-        const u8 flags = (h->state() == CHelicopter::eDead) ? 1u : 0u;
+        const bool dead      = (h->state() == CHelicopter::eDead);
+        const bool has_enemy = !dead && h->isOnAttack();
+        const u8   flags      = (dead ? 0x1u : 0u) | (has_enemy ? 0x2u : 0u);
 
         w.w_u16(kv.first);
         w.w_f32(xf.c.x); w.w_f32(xf.c.y); w.w_f32(xf.c.z);
         w.w_f32(q.x); w.w_f32(q.y); w.w_f32(q.z); w.w_f32(q.w);
-        w.w_f32(h->m_cur_rot.x); w.w_f32(h->m_cur_rot.y);
         w.w_u8(flags);
+        if (has_enemy)
+        {
+            const Fvector& ep = h->GetEnemyPos();
+            w.w_f32(ep.x); w.w_f32(ep.y); w.w_f32(ep.z);
+        }
         ++count;
     }
 
@@ -359,32 +366,39 @@ void xrr_handle_heli_state(XrrReader& rd)
         pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32();
         Fquaternion quat;
         quat.x = rd.r_f32(); quat.y = rd.r_f32(); quat.z = rd.r_f32(); quat.w = rd.r_f32();
-        const float bx = rd.r_f32();
-        const float by = rd.r_f32();
-        const u8 flags = rd.r_u8();  // bit0 = dead — informational; lifecycle drives visual death
+        const u8 flags = rd.r_u8();  // bit0 = dead (informational), bit1 = has_enemy
+        const bool has_enemy = (flags & 0x2) != 0;
+        Fvector epos; epos.set(0.f, 0.f, 0.f);
+        if (has_enemy)
+        {
+            epos.x = rd.r_f32(); epos.y = rd.r_f32(); epos.z = rd.r_f32();
+        }
         if (!rd.good()) break;
 
         HeliSnap& s = s_snaps[id];
-        const bool first_state   = (s.curr_ms == 0 && s.prev_ms == 0);
-        const bool was_has_prev  = s.has_prev;
+        const bool first_state    = (s.curr_ms == 0 && s.prev_ms == 0);
+        const bool was_has_prev   = s.has_prev;
+        const bool was_has_enemy  = s.curr_has_enemy;
         s.prev_ms   = s.curr_ms;
         s.prev_pos  = s.curr_pos;
         s.prev_quat = s.curr_quat;
-        s.prev_bx   = s.curr_bx;
-        s.prev_by   = s.curr_by;
         s.curr_ms   = now;
         s.curr_pos  = pos;
         s.curr_quat = quat;
-        s.curr_bx   = bx;
-        s.curr_by   = by;
+        s.curr_has_enemy = has_enemy;
+        s.curr_enemy_pos = epos;
         if (!s.has_prev && s.prev_ms != 0)
             s.has_prev = true;
 
         if (first_state)
-            HELI_MSG("[xrRazom][heli] peer first HELI_STATE id=%u pos=(%.1f,%.1f,%.1f) dead=%d",
-                     id, pos.x, pos.y, pos.z, (flags & 1) ? 1 : 0);
+            HELI_MSG("[xrRazom][heli] peer first HELI_STATE id=%u pos=(%.1f,%.1f,%.1f) dead=%d enemy=%d",
+                     id, pos.x, pos.y, pos.z, (flags & 1) ? 1 : 0, has_enemy ? 1 : 0);
         else if (!was_has_prev && s.has_prev)
             HELI_MSG("[xrRazom][heli] peer interp ready id=%u (2nd snapshot landed)", id);
+
+        if (has_enemy != was_has_enemy)
+            HELI_MSG("[xrRazom][heli] peer combat edge id=%u has_enemy=%d enemy=(%.1f,%.1f,%.1f)",
+                     id, has_enemy ? 1 : 0, epos.x, epos.y, epos.z);
     }
 }
 
@@ -507,7 +521,8 @@ void xrr_handle_heli_spawn(XrrReader& rd)
     HeliSnap& s = s_snaps[host_id];
     s.curr_ms = Device.dwTimeGlobal;
     s.curr_pos = pos; s.curr_quat = quat;
-    s.curr_bx = 0.f;  s.curr_by = 0.f;
+    s.curr_has_enemy = false;
+    s.curr_enemy_pos.set(0.f, 0.f, 0.f);
     s.has_prev = false;
 
     CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);

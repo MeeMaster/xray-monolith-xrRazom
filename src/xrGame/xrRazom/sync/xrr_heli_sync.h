@@ -17,7 +17,7 @@ class  XrrNetManager;
 // interpolation; it forwards its own hits to the host (PEER_HELI_HIT).
 //
 // The engine-facing bridge functions (xrr_on_heli_spawn / xrr_is_mirror_heli /
-// xrr_heli_get_interp_xform / xrr_heli_consume_lifecycle / xrr_send_peer_heli_hit /
+// xrr_heli_get_mirror_state / xrr_heli_consume_lifecycle / xrr_send_peer_heli_hit /
 // xrr_on_heli_death / xrr_on_heli_explode / xrr_on_heli_destroy) are declared in
 // core/xrr_engine_bridge.h and implemented in xrr_heli_sync.cpp.
 

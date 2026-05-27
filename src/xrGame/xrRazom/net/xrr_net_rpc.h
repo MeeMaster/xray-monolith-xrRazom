@@ -413,11 +413,14 @@ enum class XrrMsgType : u8
     // ph_heli brain + integrator and renders a streamed transform; it forwards
     // its own hits to the host and replays host-authoritative death/explosion.
     //
-    // HELI_STATE (unreliable, host→peers, ~17-20 Hz): per-tick kinematic pose.
-    //   Payload: u16 count, then per heli
-    //     { u16 id, f32 px,py,pz, f32 qx,qy,qz,qw, f32 barrel_x, f32 barrel_y, u8 flags }
-    //   flags bit0 = dead.  Peer interpolates at now-100ms (snapshot lerp/slerp),
-    //   matching the physics-sync kinematic-interp pattern.
+    // HELI_STATE (unreliable, host→peers, ~17-20 Hz): per-tick kinematic pose +
+    //   combat state.  Payload: u16 count, then per heli
+    //     { u16 id, f32 px,py,pz, f32 qx,qy,qz,qw, u8 flags,
+    //       [if flags&0x2: f32  enemy_x, enemy_y, enemy_z] }
+    //   flags: bit0 = dead, bit1 = has_enemy.  Peer interpolates pose at now-100ms
+    //   (snapshot lerp/slerp) and, when has_enemy, feeds enemy_pos into the mirror's
+    //   m_enemy + runs UpdateWeapons so MGun fire-trail / tracers + rockets are
+    //   produced by the heli's own code (local FX + local damage to the peer).
     HELI_STATE            = 0x83,
 
     // HELI_LIFECYCLE (reliable, host→peers): authoritative state edge.

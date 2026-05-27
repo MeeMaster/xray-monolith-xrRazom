@@ -148,6 +148,61 @@ local function actor_on_interaction(temp, _, section)
     end
 end
 
+-- Host-side: make peer proxies visible to the helicopter combat AI.
+--
+-- heli_combat:find_valid_target / heli_binder:on_hit both resolve targets through
+-- db.storage[id].object and only scan ids present in db.heli_enemies. The proxy
+-- (CProxyStalker) has no Lua binder, so it never gets a db.storage entry and is
+-- never in db.heli_enemies — which is why a hostile heli ignores the peer and
+-- doesn't react when the peer shoots it (bind_heli.script:214 bails when
+-- db.storage[enemy_id].object is nil). We mirror what db.add_obj/db.add_enemy do
+-- for a normal NPC: a minimal { object = <proxy> } storage entry (all real
+-- db.storage iterations nil-check .object, so this is safe) + heli_enemies
+-- membership. is_enemy (patched in xrr_patch_common) still gates actual hostility.
+-- Host-only: heli combat runs only on the host; the peer's heli is a dumb mirror.
+local _heli_proxy_ids = {}
+local _heli_proxy_t   = 0
+local function heli_sync_proxy_targets()
+    if not IIsHosted() then return end
+    local now = time_global()
+    if now - _heli_proxy_t < 1500 then return end
+    _heli_proxy_t = now
+
+    local players = XrrPlayers()
+    local n = players:GetPeerCount()
+    local seen = {}
+    for i = 1, n do
+        local cid = players:GetPeerLocalIdAt(i)
+        if cid and cid > 0 and cid ~= 65535 then
+            local obj = level.object_by_id(cid)
+            if obj then
+                seen[cid] = true
+                if not db.storage[cid] then db.storage[cid] = {} end
+                db.storage[cid].object = obj
+                db.add_enemy(obj)           -- idempotent (membership-checked)
+                if not _heli_proxy_ids[cid] then   -- TRIM BEFORE SHIP: log on register edge
+                    log("[xrRazom][heli] registered proxy id=" .. tostring(cid) ..
+                        " in db.storage + db.heli_enemies (heli targets="
+                        .. tostring(#db.heli_enemies) .. ")")
+                end
+                _heli_proxy_ids[cid] = true
+            end
+        end
+    end
+
+    -- Drop proxies that went away (disconnect / level change) so the heli scan
+    -- never dereferences a released object.
+    for cid in pairs(_heli_proxy_ids) do
+        if not seen[cid] then
+            for j = #db.heli_enemies, 1, -1 do
+                if db.heli_enemies[j] == cid then table.remove(db.heli_enemies, j) end
+            end
+            db.storage[cid] = nil
+            _heli_proxy_ids[cid] = nil
+        end
+    end
+end
+
 -- Wraps actor_binder:update with a two-pass first-update gate. Pass 1 sends
 -- CLIENT_READY (via bind_stalker_ext.actor_on_first_update) without letting the
 -- inline first-update body run; pass 2 lets the original update run when
@@ -284,6 +339,13 @@ function on_game_start()
     RegisterScriptCallback("actor_on_item_use",     actor_on_item_use)
     RegisterScriptCallback("actor_on_interaction",  actor_on_interaction)
     RegisterScriptCallback("actor_on_sleep",        actor_on_sleep)
+
+    -- Heli combat needs peer proxies in db.storage + db.heli_enemies. Hook both
+    -- the vanilla and co-op actor-update callbacks since the active actor binder
+    -- (bind_stalker vs actor_binder_mp) depends on host/peer state; the handler
+    -- self-throttles so double-firing is harmless.
+    RegisterScriptCallback("actor_on_update",       heli_sync_proxy_targets)
+    RegisterScriptCallback("mpactor_on_update",     heli_sync_proxy_targets)
     -- [HOOK chat] on_key_press — re-enable when xrr_chat is promoted.
     -- RegisterScriptCallback("on_key_press",          on_key_press)
     RegisterScriptCallback("on_option_change",      RestoreSettings)

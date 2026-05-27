@@ -281,11 +281,16 @@ void xrr_on_heli_destroy(u16 id);
 // branch on this.  False on host and outside a peer session.
 bool xrr_is_mirror_heli(u16 id);
 
-// Peer mirror UpdateCL: fetch the current interpolated pose + barrel-aim angle.
-// Returns false until two snapshots have arrived (caller keeps the last XFORM).
+// Peer mirror UpdateCL: fetch the current interpolated pose + the host's combat
+// state (whether it has an attack target and where).  The mirror feeds the target
+// into its own m_enemy and runs UpdateWeapons so MGun fire-trail / tracers and
+// rockets are produced by the heli's own code (local FX + local damage to the
+// peer player — same model as mirror NPCs firing their real weapons).
+// Returns false until a snapshot has arrived (caller keeps the last XFORM).
 // Fmatrix/Fvector are globally available (xrCore math) wherever this header is
 // included — same as the Fvector params above.
-bool xrr_heli_get_interp_xform(u16 id, Fmatrix& out_xform, float& out_barrel_x, float& out_barrel_y);
+bool xrr_heli_get_mirror_state(u16 id, Fmatrix& out_xform,
+                               bool& out_has_enemy, Fvector& out_enemy_pos);
 
 // Peer mirror UpdateCL: consume a pending host-authoritative lifecycle event for
 // this heli, if any.  Returns 0 = none, 1 = death, 2 = explode.  One-shot (the

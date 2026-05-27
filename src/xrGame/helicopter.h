@@ -343,6 +343,9 @@ public:
 	bool isVisible(CScriptGameObject* O);
 	bool isObjectVisible(CObject* O);
 	bool isOnAttack() { return m_enemy.type != eEnemyNone; }
+	// xrRazom: host streams the current attack target so the peer's mirror can run
+	// its own UpdateWeapons (MGun fire-trail + rockets) toward the same point.
+	const Fvector& GetEnemyPos() const { return m_enemy.destEnemyPos; }
 
 	void goPatrolByPatrolPath(LPCSTR path_name, int start_idx);
 	void goByRoundPath(Fvector center, float radius, bool clockwise);

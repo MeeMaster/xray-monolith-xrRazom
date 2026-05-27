@@ -430,14 +430,25 @@ void CHelicopter::UpdateCL()
 			MirrorVisualDeath();
 
 		Fmatrix m;
-		float bx = 0.f, by = 0.f;
-		if (xrr_heli_get_interp_xform(ID(), m, bx, by))
-		{
+		bool has_enemy = false;
+		Fvector enemy_pos;
+		if (xrr_heli_get_mirror_state(ID(), m, has_enemy, enemy_pos))
 			XFORM().set(m);
-			m_cur_rot.set(bx, by);
-		}
 		if (PPhysicsShell())
 			PPhysicsShell()->SetTransform(XFORM(), mh_unspecified);
+
+		// Combat: feed the host's attack target into our own m_enemy and run the
+		// heli's real weapon code, so MGun fire-trail / tracers and rockets appear
+		// (and damage local players) — the same model as mirror NPCs firing.
+		// UpdateWeapons also drives the barrel (m_cur_rot) toward the target, or
+		// back to neutral when there's no enemy.
+		if (state() != CHelicopter::eDead)
+		{
+			if (has_enemy) { m_enemy.type = eEnemyPoint; m_enemy.destEnemyPos = enemy_pos; }
+			else           { m_enemy.type = eEnemyNone; }
+			UpdateWeapons();
+		}
+
 		if (m_engineSound._feedback())
 			m_engineSound.set_position(XFORM().c);
 		if (m_brokenSound._feedback())
@@ -507,11 +518,10 @@ void CHelicopter::shedule_Update(u32 time_delta)
 	if (CPHDestroyable::Destroyed())CPHDestroyable::SheduleUpdate(time_delta);
 	else CPHSkeleton::Update(time_delta);
 
-	// xrRazom: peer mirror is host-authoritative — no local rocket respawn and no
-	// local explode self-trigger (explosion arrives via HELI_LIFECYCLE).
-	if (xrr_is_mirror_heli(ID()))
-		return;
-
+	// NB: rocket respawn runs on the mirror too — it fires rockets locally via
+	// UpdateWeapons (see UpdateCL), so it needs ammo kept topped up.  The
+	// m_ready_explode self-trigger stays harmless on the mirror (its physics shell
+	// is never enabled, and ExplodeHelicopter is mirror-guarded anyway).
 	if (state() != CHelicopter::eDead)
 	{
 		for (u32 i = getRocketCount(); i < 4; ++i)

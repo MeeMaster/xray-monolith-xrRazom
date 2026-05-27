@@ -151,19 +151,36 @@ local function patch_combat_ignore_proxy_bypass()
     -- the IsStalker filter; the rest of vanilla is_enemy (community/heli_enemy_flag
     -- /safe_zone) handles the proxy naturally because bind_heli.script:232 already
     -- sets db.storage[proxy_id].heli_enemy_flag when the proxy attacks the heli.
-    if heli_combat and heli_combat.is_enemy then
-        local orig_heli_is_enemy = heli_combat.is_enemy
-        function heli_combat:is_enemy(obj)
+    -- Anomaly sandboxes each script into a module table, so the *class* lives at
+    -- heli_combat.heli_combat (cf. bind_heli.script:55
+    -- `heli_combat.heli_combat(self.object, ...)`), NOT heli_combat.is_enemy. We
+    -- wrap the class method so every heli_combat instance picks it up via metatable.
+    local heli_cls = heli_combat and heli_combat.heli_combat
+    if heli_cls and heli_cls.is_enemy then
+        local orig_heli_is_enemy = heli_cls.is_enemy
+        local _heli_dbg_t = 0   -- TRIM BEFORE SHIP: throttle for the proxy is_enemy probe
+        function heli_cls:is_enemy(obj)
             if obj and XrrPlayers():IsPlayerDummy(obj:id()) then
                 local ok, result = call_with_proxy_isstalker(orig_heli_is_enemy, self, obj)
                 if not ok then
                     log("[xrRazom][combat] heli_combat:is_enemy crashed: " .. tostring(result))
                     return false
                 end
+                local now = time_global()
+                if (now - _heli_dbg_t) > 1000 then   -- TRIM BEFORE SHIP
+                    _heli_dbg_t = now
+                    local st = db.storage[obj:id()]
+                    log(string.format("[xrRazom][heli] is_enemy(PROXY id=%s) -> %s (db.storage=%s flag=%s)",
+                        tostring(obj:id()), tostring(result),
+                        tostring(st ~= nil), tostring(st and st.heli_enemy_flag)))
+                end
                 return result
             end
             return orig_heli_is_enemy(self, obj)
         end
+        log("[xrRazom][heli] heli_combat:is_enemy wrapper INSTALLED")
+    else
+        log("[xrRazom][heli] heli_combat:is_enemy wrapper NOT installed (module/func missing) — proxy will never be a heli enemy")
     end
 end
 
