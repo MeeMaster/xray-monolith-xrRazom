@@ -48,6 +48,10 @@ public:
 
     // ── Player-proxy state application (called from RPC handlers) ────────────
     void apply_flags(u8 flags, u8 slot, u8 vtier, u8 shot_delta);
+    // Puppet the reload animation: hold the host's weapon state/reload substate
+    // (raw SetState/SetReloadState, no autonomous reload machine) so multi-phase
+    // shotgun reloads match the real reload's length. See apply_fire reload edges.
+    void apply_weapon_state(u8 weapon_state, u8 substate);
     void apply_equipped(pcstr visual, pcstr weapon, u8 slot, u8 addon_state,
                         u8 fire_mode, u8 gl_mode, pcstr detector,
                         pcstr torch_sec, u8 torch_on);

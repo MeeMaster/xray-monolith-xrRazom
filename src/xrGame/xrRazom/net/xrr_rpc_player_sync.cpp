@@ -100,6 +100,7 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     float body_yaw = 0, torso_yaw = 0, torso_pitch = 0, torso_roll = 0;
     float health = 0, radiation = 0;
     u8 flags = 0, slot = 0, vtier = 0, shot_delta = 0;
+    u8 weapon_state = 0, weapon_substate = 0;
     bool have_vel = false;
 
     // PLAYER_PHYS slice (consumed by CRemotePhysSync).
@@ -128,6 +129,11 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
         flags = rd.r_u8();
         slot  = rd.r_u8();
         vtier = rd.r_u8();
+    }
+    if (mask & AI_WEAPON_STATE)
+    {
+        weapon_state    = rd.r_u8();
+        weapon_substate = rd.r_u8();
     }
     if (mask & PLAYER_RADIATION)
         radiation = rd.r_f32();
@@ -234,6 +240,13 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
         u8 eff_flags = (mask & AI_FLAGS) ? flags : proxy->last_fire_flags();
         proxy->apply_flags(eff_flags, slot, vtier, shot_delta);
     }
+
+    // Reload-animation puppet: hold the host's reload phase/substate so multi-
+    // phase (shotgun) reloads match the real reload's length. Runs after
+    // apply_flags so the FLAG_RELOAD edge (which sets eReload) lands first; also
+    // fires standalone when only the substate advanced (FLAG_RELOAD unchanged).
+    if (mask & AI_WEAPON_STATE)
+        proxy->apply_weapon_state(weapon_state, weapon_substate);
 
     if (mgr->is_host())
     {

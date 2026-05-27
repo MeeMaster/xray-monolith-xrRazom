@@ -266,6 +266,14 @@ void CProxyStalker::apply_fire(u8 flags, u8 shot_delta)
     {
         CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(inventory().ActiveItem());
 
+        // Fire preempts an in-progress reload: the proxy's reload is a puppet
+        // (raw eReload, see apply_weapon_state) whose length tracks the host's,
+        // so the proxy can still be mid-reload when the player fires. Cut the
+        // leftover eReload first — FireStart() bails on eReload, which would both
+        // drop the shot and keep the torso showing reload.
+        if (w && (now_firing || shot_delta > 0) && w->GetState() == CWeapon::eReload)
+            w->SetState(CWeapon::eIdle);
+
         if (!was_firing && now_firing)
         {
             mgr->mirrors().refill_weapon(this);
@@ -342,8 +350,19 @@ void CProxyStalker::apply_fire(u8 flags, u8 shot_delta)
         }
         else
         {
+            // Puppet the reload (raw SetState — see apply_weapon_state) so the
+            // proxy weapon's own reload machine doesn't run; its timing/short-
+            // circuit (instant on a full mag) mismatched the real reload length.
+            // The host's substate stream (AI_WEAPON_STATE) advances the phases.
             if (CWeapon* w = smart_cast<CWeapon*>(inventory().ActiveItem()))
-                w->SwitchState(CWeapon::eReload);
+            {
+                w->SetState(CWeapon::eReload);
+                w->SetReloadState(CWeapon::eSubstateReloadBegin);
+            }
+            // The puppet reload never runs ReloadMagazine, so force the magazine
+            // full here (as the dead machine would have) — the proxy fires from
+            // it after the reload.
+            mgr->mirrors().refill_weapon(this, true);
         }
     }
     else if (was_reloading && !now_reloading)
@@ -359,11 +378,44 @@ void CProxyStalker::apply_fire(u8 flags, u8 shot_delta)
         }
         else
         {
-            inventory().Action(kWPN_RELOAD, CMD_STOP);
+            // End the puppet reload — raw reset to idle (no kWPN_RELOAD was issued).
+            // Guard on eReload: if the firing block above already cut the reload and
+            // started a shot this same tick, the weapon is in eFire — don't stomp it.
+            if (CWeapon* w = smart_cast<CWeapon*>(inventory().ActiveItem()))
+                if (w->GetState() == CWeapon::eReload)
+                    w->SetState(CWeapon::eIdle);
         }
     }
 
     m_last_fire_flags = flags;
+}
+
+// ── apply_weapon_state ─────────────────────────────────────────────────────────
+// Puppet the reload animation from the host's weapon state-machine sample. Raw
+// SetState/SetReloadState only — no SwitchState, so the proxy weapon's own reload
+// machine never runs (it is mistimed vs the real reload and short-circuits to
+// 'end' on a full mag). The stalker torso selector reads GetState()/
+// GetReloadState() each frame, so holding the host's substate keeps the reload
+// phases (open / repeated add-cartridge / close) in lockstep with the host.
+void CProxyStalker::apply_weapon_state(u8 weapon_state, u8 substate)
+{
+    if (weapon_state == 0) return;  // eIdle — handled by the FLAG_RELOAD falling edge
+
+    CWeapon* w = smart_cast<CWeapon*>(inventory().ActiveItem());
+    if (!w) return;
+
+    if (weapon_state == CWeapon::eReload)
+    {
+        w->SetState(CWeapon::eReload);
+        w->SetReloadState(substate);
+    }
+    else if (weapon_state != CWeapon::eIdle)
+    {
+        // Showing / hiding / switch — one-shot transition. Firing is driven by
+        // apply_fire (kWPN_FIRE).
+        if (static_cast<u32>(w->GetState()) != static_cast<u32>(weapon_state))
+            w->SwitchState(weapon_state);
+    }
 }
 
 // ── apply_equipped ───────────────────────────────────────────────────────────

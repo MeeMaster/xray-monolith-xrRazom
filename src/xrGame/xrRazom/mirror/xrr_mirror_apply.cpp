@@ -332,8 +332,11 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
             // End the puppet reload — drop straight back to idle so the torso
             // selector leaves the reload phase. No kWPN_RELOAD was ever issued
             // (we set the state raw), so this is a raw reset, not a CMD_STOP.
+            // Guard on eReload: if the firing block above already cut the reload
+            // and started a shot this tick, the weapon is in eFire — don't stomp it.
             if (CWeapon* rw = smart_cast<CWeapon*>(st->inventory().ActiveItem()))
-                rw->SetState(CWeapon::eIdle);
+                if (rw->GetState() == CWeapon::eReload)
+                    rw->SetState(CWeapon::eIdle);
         }
     }
 

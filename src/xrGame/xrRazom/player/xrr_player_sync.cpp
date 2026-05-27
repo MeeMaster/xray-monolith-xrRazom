@@ -230,8 +230,8 @@ static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heart
     float torso_roll, float health, float radiation, u8 flags, u8 slot, u8 vtier)
 {
     if (is_heartbeat || !st.baseline_valid)
-        return AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION
-             | PLAYER_LEAN | PLAYER_VEL | PLAYER_PHYS;
+        return AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | AI_WEAPON_STATE
+             | PLAYER_RADIATION | PLAYER_LEAN | PLAYER_VEL | PLAYER_PHYS;
 
     u16 mask = 0;
 
@@ -501,6 +501,17 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
 
     u8 shot_delta = compute_shot_delta(actor, st, flags);
 
+    // Weapon state-machine sample for the proxy reload puppet (AI_WEAPON_STATE).
+    // Carries GetState()+GetReloadState() so the proxy can hold the host's reload
+    // phase/substate (matches multi-phase shotgun reload length) instead of
+    // running its own mistimed reload machine.
+    u8 weapon_state = 0, weapon_substate = 0;
+    if (CWeapon* aw = smart_cast<CWeapon*>(actor->inventory().ActiveItem()))
+    {
+        weapon_state    = static_cast<u8>(aw->GetState() & 0xFF);
+        weapon_substate = static_cast<u8>(aw->GetReloadState() & 0xFF);
+    }
+
     // Compute delta mask
     st.tick_count++;
     bool is_heartbeat = (st.tick_count % HEARTBEAT_TICKS == 0);
@@ -510,6 +521,10 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
 
     // shot_delta is always fresh (not delta-compressed); include regardless of heartbeat.
     if (shot_delta > 0) mask |= PLAYER_SHOTS;
+    // Weapon state/substate change → ship it (delta-gated, so on the wire only
+    // during reloads / state transitions).
+    if (weapon_state != st.prev_weapon_state || weapon_substate != st.prev_weapon_substate)
+        mask |= AI_WEAPON_STATE;
 
     if (mask == 0) return; // Nothing changed
 
@@ -538,6 +553,11 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
         w.w_u8(flags);
         w.w_u8(slot);
         w.w_u8(vtier);
+    }
+    if (mask & AI_WEAPON_STATE)
+    {
+        w.w_u8(weapon_state);
+        w.w_u8(weapon_substate);
     }
     if (mask & PLAYER_RADIATION)
         w.w_f32(radiation);
@@ -596,6 +616,8 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     st.flags = flags;
     st.slot = slot;
     st.vtier = vtier;
+    st.prev_weapon_state = weapon_state;
+    st.prev_weapon_substate = weapon_substate;
     st.baseline_valid = true;
 }
 

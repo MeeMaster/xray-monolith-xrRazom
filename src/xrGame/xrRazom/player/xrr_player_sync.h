@@ -90,6 +90,13 @@ struct XrrPlayerSyncState
     u16       prev_active_item_id { u16(-1) };
     bool      prev_gl_mode { false };
 
+    // Weapon state-machine baseline (PLAYER_STATE, AI_WEAPON_STATE bit). Drives
+    // the proxy's reload-animation puppet: the proxy holds the host's reload
+    // substate so multi-phase (shotgun) reloads match the real reload's length
+    // instead of running the proxy weapon's own (mistimed) reload machine.
+    u8        prev_weapon_state { 0 };
+    u8        prev_weapon_substate { 0 };
+
     // Fire mode index for the active magazined weapon. Sent in PLAYER_EQUIPPED so
     // the proxy weapon gets SetFireMode() to match the peer's current mode.
     // -1 = uninitialized; forces a send on the first valid poll.
