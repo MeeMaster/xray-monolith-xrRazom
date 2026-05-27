@@ -636,23 +636,10 @@ void XrrNetManager::release_peer_proxy(u64 peer_netid)
             }
             else
             {
-                // Destroy inventory children first. Forced GE_DESTROY on an online
-                // stalker bypasses the death-and-drop path, so any items still parented
-                // to the proxy (mirror weapons, knife, addons) would trigger
-                // "incorrect destroy sequence" in setDestroy. Send GE_DESTROY for each
-                // child up front. Iterate a copy because the children vector mutates
-                // as releases are processed.
-                const xr_vector<u16> children_copy = se->children;
-                for (u16 child_id : children_copy)
-                {
-                    NET_Packet child_pk;
-                    child_pk.w_begin(M_EVENT);
-                    child_pk.w_u32(Level().timeServer());
-                    child_pk.w_u16(GE_DESTROY);
-                    child_pk.w_u16(child_id);
-                    Level().Send(child_pk, net_flags(TRUE, TRUE));
-                }
-
+                // Single GE_DESTROY on the proxy: the engine's
+                // Process_event_destroy recursively rejects + destroys the
+                // inventory children before the parent — the vanilla teardown
+                // we previously hand-rolled with a per-child GE_DESTROY loop.
                 NET_Packet packet;
                 packet.w_begin(M_EVENT);
                 packet.w_u32(Level().timeServer());

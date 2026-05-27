@@ -27,12 +27,11 @@ struct MirrorTorch {
 
 // Tracks a single host-driven cosmetic prop attached to a mirror NPC via
 // state_mgr_animation's {a="<section>"} directive (guitar_a, harmonica_a,
-// vodka, anim_binoc, hand_radio).  Spawned local-only on the peer; released
-// when host sends the matching {d="<section>"}.  Single slot per mirror —
-// re-attaching with a different section releases the old prop first.
+// vodka, hand_radio).  Attached as a pure-visual script_attachment on the peer
+// (no alife entity); removed when host sends the matching {d="<section>"}.
+// Single slot per mirror — re-attaching a different section replaces it.
 struct MirrorProp {
     xr_string section;
-    u16       item_id{ u16(-1) };
 };
 
 struct PendingSlotActivate {
@@ -44,15 +43,6 @@ struct PendingSlotActivate {
 struct PendingTorchSwitch {
     u16  client_id{ 0 };
     bool on{ false };
-    u32  deadline_ms{ 0 };
-};
-
-// Deferred prop attach — pushed by ensure_prop when the just-spawned alife
-// item hasn't gone online yet (one-tick race after Process_spawn).  Drained
-// per-tick; calls CAttachableItem::enable(true) once the CObject is online.
-struct PendingPropAttach {
-    u16  client_id{ 0 };
-    u16  item_id{ u16(-1) };
     u32  deadline_ms{ 0 };
 };
 
@@ -162,16 +152,16 @@ public:
 
     // ── Mirror prop (peer-side; xrr_mirror_prop.cpp) ─────────────────────────
     // Cosmetic prop attached to a mirror NPC during a state_mgr_animation
-    // sequence (guitar, harmonica, vodka, binoculars, radio).  Spawns a
-    // local-only inventory item the first time the host sends an attach
-    // for this mirror; releases on detach.  Single tracked slot per mirror.
+    // sequence (guitar, harmonica, vodka, radio).  Attached as a pure-visual
+    // script_attachment (not a real alife item) the first time the host sends
+    // an attach for this mirror; removed on detach.  Single tracked slot per
+    // mirror.
     void ensure_prop(u16 client_id, pcstr section, bool attached);
     void release_prop(u16 client_id);
 
     // ── Per-tick drains (called from XrrNetManager::update) ──────────────────
     void drain_pending_slot_activations();
     void drain_pending_torch_switches();
-    void drain_pending_prop_attaches();
     void drain_pending_grenades();
     using PlayerDummyCallback = std::function<void(u64 netid, u32 host_id, u16 client_id)>;
     void drain_pending_mirror_spawns(u64 inbound_source_netid, const PlayerDummyCallback& on_player_dummy);
@@ -221,7 +211,6 @@ private:
     // Deferred-action queues
     xr_vector<PendingSlotActivate>  m_pending_slot_activations;
     xr_vector<PendingTorchSwitch>   m_pending_torch_switches;
-    xr_vector<PendingPropAttach>    m_pending_prop_attaches;
     xr_vector<PendingMirrorSpawn>   m_pending_spawns;
     xr_vector<PendingMirrorSetup>   m_pending_setups;
     xr_vector<PendingPeerGrenade>   m_pending_grenades;

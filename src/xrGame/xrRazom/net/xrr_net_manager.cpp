@@ -547,7 +547,6 @@ void XrrNetManager::update(lua_State* L)
         m_mirrors.drain_pending_mirror_setups(m_friendly_fire);
         m_mirrors.drain_pending_slot_activations();
         m_mirrors.drain_pending_torch_switches();
-        m_mirrors.drain_pending_prop_attaches();
         m_mirrors.drain_pending_grenades();
         m_npc_inv_queue.drain(m_mirrors);
         xrr_player_sync_poll_equipped(this);
@@ -844,27 +843,11 @@ void XrrNetManager::destroy_session_mirrors()
             CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
             if (ao && ao->m_bOnline && g_pGameLevel)
             {
-                // Mirror entities are forced-destroyed without going through
-                // the death-and-drop pipeline.  Send GE_DESTROY for each child
-                // first so inventory items detach via DropItem → OnItemDrop →
-                // detach BEFORE the parent's net_Destroy fires the
-                // CAttachmentOwner::net_Destroy empty-attachments assertion.
-                // Without this children-first pass, peer-quit teardown leaves
-                // weapons / grenades / cosmetic props parented to mirror
-                // stalkers when CObjectList's bulk cleanup runs setDestroy()
-                // on everything — same workaround as release_peer_proxy in
-                // xrr_peer_proxy.cpp.
-                const xr_vector<u16> children_copy = se->children;
-                for (u16 child_id : children_copy)
-                {
-                    NET_Packet cp;
-                    cp.w_begin(M_EVENT);
-                    cp.w_u32(Level().timeServer());
-                    cp.w_u16(GE_DESTROY);
-                    cp.w_u16(child_id);
-                    Level().Send(cp, net_flags(TRUE, TRUE));
-                }
-
+                // Single GE_DESTROY on the parent: the engine's
+                // Process_event_destroy recursively rejects (detaches) +
+                // destroys every inventory child before destroying the parent.
+                // This is the vanilla teardown we previously hand-rolled with a
+                // per-child GE_DESTROY loop.
                 NET_Packet P;
                 P.w_begin(M_EVENT);
                 P.w_u32(Level().timeServer());

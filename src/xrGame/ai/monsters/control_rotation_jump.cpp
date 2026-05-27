@@ -87,8 +87,13 @@ void CControlRotationJump::on_release()
 	m_man->unlock(this, ControlCom::eControlPath);
 
 	SControlDirectionData* ctrl_data_dir = (SControlDirectionData*)m_man->data(this, ControlCom::eControlDir);
-	VERIFY(ctrl_data_dir);
-	ctrl_data_dir->linear_dependency = true;
+	// xrRazom: a mirror's rotation-jump short-circuits the eControlDir setup in
+	// activate() (direction is NET-driven), so it may not own eControlDir at
+	// release. linear_dependency is meaningless for a NET-driven mirror — skip
+	// when absent rather than null-deref (the VERIFY here was debug-only and
+	// would also false-fire on the mirror in a debug build).
+	if (ctrl_data_dir)
+		ctrl_data_dir->linear_dependency = true;
 
 	m_man->release_pure(this);
 	m_man->unsubscribe(this, ControlCom::eventAnimationEnd);
