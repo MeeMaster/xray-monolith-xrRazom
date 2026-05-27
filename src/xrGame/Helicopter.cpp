@@ -420,7 +420,6 @@ void CHelicopter::UpdateCL()
 		const u8 evt = xrr_heli_consume_lifecycle(ID());
 		if (evt == 2 /*explode*/)
 		{
-			Msg("[xrRazom][heli] mirror explode applied id=%u", ID());  // TRIM BEFORE SHIP
 			m_mirror_explode = true;
 			ExplodeHelicopter();
 			m_mirror_explode = false;
@@ -430,9 +429,9 @@ void CHelicopter::UpdateCL()
 			MirrorVisualDeath();
 
 		Fmatrix m;
-		bool has_enemy = false;
+		bool has_enemy = false, flaming = false;
 		Fvector enemy_pos;
-		if (xrr_heli_get_mirror_state(ID(), m, has_enemy, enemy_pos))
+		if (xrr_heli_get_mirror_state(ID(), m, has_enemy, enemy_pos, flaming))
 			XFORM().set(m);
 		if (PPhysicsShell())
 			PPhysicsShell()->SetTransform(XFORM(), mh_unspecified);
@@ -448,6 +447,11 @@ void CHelicopter::UpdateCL()
 			else           { m_enemy.type = eEnemyNone; }
 			UpdateWeapons();
 		}
+
+		// Damage smoke/flame: host streams m_flame_started (health < flame_start_health);
+		// the mirror has no brain to trigger it, so start it here once.
+		if (flaming && !m_flame_started)
+			StartFlame();
 
 		if (m_engineSound._feedback())
 			m_engineSound.set_position(XFORM().c);

@@ -290,7 +290,8 @@ bool xrr_is_mirror_heli(u16 id);
 // Fmatrix/Fvector are globally available (xrCore math) wherever this header is
 // included — same as the Fvector params above.
 bool xrr_heli_get_mirror_state(u16 id, Fmatrix& out_xform,
-                               bool& out_has_enemy, Fvector& out_enemy_pos);
+                               bool& out_has_enemy, Fvector& out_enemy_pos,
+                               bool& out_flaming);
 
 // Peer mirror UpdateCL: consume a pending host-authoritative lifecycle event for
 // this heli, if any.  Returns 0 = none, 1 = death, 2 = explode.  One-shot (the

@@ -180,11 +180,6 @@ local function heli_sync_proxy_targets()
                 if not db.storage[cid] then db.storage[cid] = {} end
                 db.storage[cid].object = obj
                 db.add_enemy(obj)           -- idempotent (membership-checked)
-                if not _heli_proxy_ids[cid] then   -- TRIM BEFORE SHIP: log on register edge
-                    log("[xrRazom][heli] registered proxy id=" .. tostring(cid) ..
-                        " in db.storage + db.heli_enemies (heli targets="
-                        .. tostring(#db.heli_enemies) .. ")")
-                end
                 _heli_proxy_ids[cid] = true
             end
         end

@@ -158,7 +158,6 @@ local function patch_combat_ignore_proxy_bypass()
     local heli_cls = heli_combat and heli_combat.heli_combat
     if heli_cls and heli_cls.is_enemy then
         local orig_heli_is_enemy = heli_cls.is_enemy
-        local _heli_dbg_t = 0   -- TRIM BEFORE SHIP: throttle for the proxy is_enemy probe
         function heli_cls:is_enemy(obj)
             if obj and XrrPlayers():IsPlayerDummy(obj:id()) then
                 local ok, result = call_with_proxy_isstalker(orig_heli_is_enemy, self, obj)
@@ -166,21 +165,12 @@ local function patch_combat_ignore_proxy_bypass()
                     log("[xrRazom][combat] heli_combat:is_enemy crashed: " .. tostring(result))
                     return false
                 end
-                local now = time_global()
-                if (now - _heli_dbg_t) > 1000 then   -- TRIM BEFORE SHIP
-                    _heli_dbg_t = now
-                    local st = db.storage[obj:id()]
-                    log(string.format("[xrRazom][heli] is_enemy(PROXY id=%s) -> %s (db.storage=%s flag=%s)",
-                        tostring(obj:id()), tostring(result),
-                        tostring(st ~= nil), tostring(st and st.heli_enemy_flag)))
-                end
                 return result
             end
             return orig_heli_is_enemy(self, obj)
         end
-        log("[xrRazom][heli] heli_combat:is_enemy wrapper INSTALLED")
     else
-        log("[xrRazom][heli] heli_combat:is_enemy wrapper NOT installed (module/func missing) — proxy will never be a heli enemy")
+        log("[xrRazom][heli] heli_combat.heli_combat:is_enemy missing — proxy will never be a heli enemy (Anomaly heli scheme changed?)")
     end
 end
 
@@ -208,6 +198,48 @@ local function patch_anomaly_before_activate_proxy_bypass()
     end
 end
 
+-- "Down to Earth" achievement for peer heli kills. Vanilla heli_binder:on_hit
+-- (bind_heli.script:245) credits only AC_ID (host) or an NPC via IsStalker — a
+-- player proxy is neither, so a peer who downs a heli gets no helicopters_downed
+-- / helicopters_downed2 stat and never unlocks the achievement. Wrap on_hit and
+-- route the stat to the killing peer (SendStatIncrement → peer's OnStatIncrement
+-- → game_statistics → achievement check), mirroring the NPC-kill attribution in
+-- xrr_net_client. on_hit only fires on the host (the peer's mirror heli suppresses
+-- Hit), so this is implicitly host-only.
+local function patch_heli_kill_attribution()
+    local heli_b = bind_heli and bind_heli.heli_binder
+    if not (heli_b and heli_b.on_hit) then
+        log("[xrRazom][heli] bind_heli.heli_binder.on_hit missing — peer heli kills won't credit Down to Earth")
+        return
+    end
+    local orig_on_hit = heli_b.on_hit
+    function heli_b:on_hit(power, impulse, hit_type, enemy_id)
+        orig_on_hit(self, power, impulse, hit_type, enemy_id)
+
+        if not (enemy_id and XrrPlayers():IsPlayerDummy(enemy_id)) then return end
+        local st = self.st
+        if not st or st.__xrr_heli_credited then return end
+        local heli = st.heliObject
+        if not (heli and heli:GetfHealth() <= 0.005) then return end   -- only the lethal hit
+        st.__xrr_heli_credited = true
+
+        local peer_netid = XrrPlayers():PlayerDummyPeerNetid(enemy_id)
+        if not peer_netid or peer_netid == 0 then return end
+        local a = XrrAlife()
+        if not a then return end
+
+        local function credit(key)
+            local s = game_statistics.actor_statistics[key]
+            a:SendStatIncrement(peer_netid, key, 1, s and s.rank or 0, s and s.rept or 0)
+        end
+        credit("helicopters_downed")
+        local proxy = db.storage[enemy_id] and db.storage[enemy_id].object
+        if proxy and IsLauncher(proxy:active_item()) then
+            credit("helicopters_downed2")   -- RPG / launcher bonus
+        end
+    end
+end
+
 function apply()
     PROXY_CLSID = clsid and clsid.proxy_stalker
     patch_death_manager_proxy_guard()
@@ -215,4 +247,5 @@ function apply()
     patch_news_sound_broadcast()
     patch_combat_ignore_proxy_bypass()
     patch_anomaly_before_activate_proxy_bypass()
+    patch_heli_kill_attribution()
 end

@@ -396,8 +396,6 @@ void CHelicopter::MirrorVisualDeath()
 
 	setState(CHelicopter::eDead);
 	m_dead = true;
-
-	Msg("[xrRazom][heli] mirror visual death applied id=%u", ID());  // TRIM BEFORE SHIP
 }
 
 void SHeliEnemy::Load(LPCSTR section)
