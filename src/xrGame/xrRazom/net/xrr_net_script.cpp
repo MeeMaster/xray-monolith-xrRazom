@@ -434,6 +434,36 @@ static void lua_world_broadcast_sleep_begin(XrrWorldFacade*, u8 hours)
     mgr->send_rpc_all(XrrMsgType::SLEEP_BEGIN, w.buf);
 }
 
+// ── Teleport sync (intra-level quest/dialog actor teleport) ──
+// Patched xr_effects.teleport_actor resolves dest/heading from the patrol path,
+// reads origin = current actor pos + gvid, then routes here. The local actor is
+// moved only by OnTeleportApply (fired from apply_teleport_filtered).
+// "No look path" is encoded as a sentinel heading (>= 9e9) so the luabind arity
+// stays at the proven 9 (object + 8) instead of needing a separate bool arg.
+static constexpr float XRR_TP_NO_DIR = 9.0e9f;
+
+static void lua_net_send_teleport_all(XrrNetManager* mgr,
+    float dx, float dy, float dz, float heading,
+    float ox, float oy, float oz, int gvid)
+{
+    if (!mgr) return;
+    const bool has_dir = heading < XRR_TP_NO_DIR;
+    Fvector dest;   dest.set(dx, dy, dz);
+    Fvector origin; origin.set(ox, oy, oz);
+    mgr->send_teleport_all(dest, has_dir ? heading : 0.f, has_dir, origin, (u16)gvid);
+}
+
+static void lua_net_send_teleport_request(XrrNetManager* mgr,
+    float dx, float dy, float dz, float heading,
+    float ox, float oy, float oz, int gvid)
+{
+    if (!mgr) return;
+    const bool has_dir = heading < XRR_TP_NO_DIR;
+    Fvector dest;   dest.set(dx, dy, dz);
+    Fvector origin; origin.set(ox, oy, oz);
+    mgr->send_teleport_request(dest, has_dir ? heading : 0.f, has_dir, origin, (u16)gvid);
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 void XrrNetManager::script_register(lua_State* L)
 {
@@ -456,6 +486,9 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SetDrawPlayerMarks",       &XrrNetManager::set_draw_player_marks)
             .def("SetShowNames",             &lua_SetShowNames)
             .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)
+            .def("SetTeleportRadius",        &XrrNetManager::set_teleport_radius)
+            .def("SendTeleportAll",          &lua_net_send_teleport_all)
+            .def("SendTeleportRequest",      &lua_net_send_teleport_request)
             .def("Update",                   &XrrNetManager::tick)
             .def("EndSession",               &XrrNetManager::end_session)
             .def("ConsumePendingAutoRejoin", &XrrNetManager::consume_pending_auto_rejoin)

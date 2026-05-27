@@ -1,0 +1,102 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Intra-level quest/dialog actor-teleport sync.
+
+  Cross-level transitions are already synced in C++ (LOAD_LEVEL /
+  PEER_LEVEL_REQUEST). This patch covers the OTHER teleport: the vanilla
+  xr_effects.teleport_actor(actor, npc, p) effect that quests fire via LTX
+  on_info = %=teleport_actor(walk_path:look_path)%. Without sync, only the
+  triggering player moves; teammates are left behind.
+
+  Model — suppress & host-authoritative single-source:
+    The wrapper resolves the destination from the patrol path (deterministic on
+    every client) but does NOT move the local actor. It routes the move through
+    the host (SendTeleportAll on host, SendTeleportRequest on peer). The host
+    emits one authoritative TELEPORT_ALL; every machine applies it via
+    OnTeleportApply iff C++ apply_teleport_filtered passes the level + radius +
+    dedup gate. Radius is the initiator's MCM value, carried in the wire.
+
+  Scope: actor teleports only. NPC/squad teleports and sr_teleport (random
+  anomaly zones) are intentionally untouched — see the implementation plan.
+]]
+
+local _orig_teleport_actor = nil
+
+-- Sentinel heading meaning "no look path" — keeps the SendTeleport* luabind
+-- arity at the proven 9 (no separate bool arg). Must match XRR_TP_NO_DIR in
+-- xrr_net_script.cpp.
+local TP_NO_DIR = 1.0e10
+
+-- Resolve the vanilla teleport_actor destination + heading WITHOUT moving the
+-- actor. Mirrors vanilla: dest = patrol(p[1]):point(0); heading present iff a
+-- look path p[2] is given. pcall-guarded so a bad path name falls back to the
+-- original effect (which would error the same way) instead of half-applying.
+local function resolve_dest(p)
+    return pcall(function()
+        local point = patrol(p[1])
+        local dest  = point:point(0)
+        if p[2] ~= nil then
+            local heading = -patrol(p[2]):point(0):sub(dest):getH()
+            return dest, heading, true
+        end
+        return dest, 0, false
+    end)
+end
+
+local function teleport_actor_wrapper(actor, npc, p)
+    -- Solo / disabled / not in a session → exact vanilla behaviour.
+    if not SyncTeleport or not (IIsHosted() or IIsConnected())
+       or not db.actor or not GameManager or not (p and p[1]) then
+        return _orig_teleport_actor(actor, npc, p)
+    end
+
+    local ok, dest, heading, has_dir = resolve_dest(p)
+    if not ok or not dest then
+        return _orig_teleport_actor(actor, npc, p)
+    end
+
+    -- Pre-teleport position drives the radius gate on every recipient; gvid
+    -- pins the destination level for the same-level guard.
+    local o       = db.actor:position()
+    local gvid    = db.actor:game_vertex_id()
+    local send_h  = has_dir and heading or TP_NO_DIR  -- sentinel = no look path
+
+    if IIsHost() then
+        GameManager:SendTeleportAll(dest.x, dest.y, dest.z, send_h,
+                                    o.x, o.y, o.z, gvid)
+    else
+        GameManager:SendTeleportRequest(dest.x, dest.y, dest.z, send_h,
+                                        o.x, o.y, o.z, gvid)
+    end
+    -- Deliberately do NOT call _orig: the host's TELEPORT_ALL echo teleports us
+    -- (and nearby teammates) through OnTeleportApply.
+end
+
+-- C++ → Lua apply callback (fired by apply_teleport_filtered on host self-apply
+-- and on every in-range peer). The gate already ran in C++; just move the actor.
+function OnTeleportApply(x, y, z, heading, has_dir)
+    if not db.actor then return end
+    local pos = vector():set(x, y, z)
+    -- Small XZ spread so a stacked party doesn't land on a single point.
+    pos.x = pos.x + (math.random() - 0.5) * 2.0
+    pos.z = pos.z + (math.random() - 0.5) * 2.0
+    db.actor:set_actor_position(pos)
+    if has_dir then
+        db.actor:set_actor_direction(heading)
+    end
+end
+_G.OnTeleportApply = OnTeleportApply
+
+-- Installed from xrr_callbacks.on_game_start. xr_effects loads before us, so the
+-- module-load capture in apply() is safe (same pattern as xrr_patch_quest_drx).
+function apply()
+    if not (xr_effects and type(xr_effects.teleport_actor) == "function") then
+        log("[xrRazom] teleport sync: xr_effects.teleport_actor missing — skipped")
+        return
+    end
+    _orig_teleport_actor = xr_effects.teleport_actor
+    xr_effects.teleport_actor = teleport_actor_wrapper
+    log("[xrRazom] teleport sync: wrapped xr_effects.teleport_actor")
+end

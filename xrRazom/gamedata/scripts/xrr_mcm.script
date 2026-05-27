@@ -24,6 +24,10 @@ function on_mcm_load()
             { id = "allow_peer_save_load", type = "check", val = 1, def = true  },
             { id = "max_players",       type = "track",  val = 2, min = 1, max = 4, step = 1, def = 3  },
 
+            -- Teleport sync (quest/dialog actor teleports bring nearby teammates)
+            { id = "sync_teleport",     type = "check",  val = 1, def = true  },
+            { id = "teleport_radius",   type = "track",  val = 2, min = 0, max = 200, step = 5, def = 30 },
+
             -- Hosting
             { id = "host_session",      type = "check",  val = 1, def = false },
             { id = "host_steam",        type = "check",  val = 1, def = true  },

@@ -76,6 +76,18 @@
 	<string id="ui_mcm_xrrazom_max_players_desc">
 		<text>Maximum number of players in your hosted session, including yourself.</text>
 	</string>
+	<string id="ui_mcm_xrrazom_sync_teleport">
+		<text>Sync quest teleports</text>
+	</string>
+	<string id="ui_mcm_xrrazom_sync_teleport_desc">
+		<text>When a quest or dialog teleports you, pull nearby teammates along to the same destination. Disable to keep teleports local (vanilla behaviour).</text>
+	</string>
+	<string id="ui_mcm_xrrazom_teleport_radius">
+		<text>Teleport follow radius (m)</text>
+	</string>
+	<string id="ui_mcm_xrrazom_teleport_radius_desc">
+		<text>Teammates within this distance of you (when you trigger a teleport) are teleported too. 0 = everyone on your level. Uses your setting as the initiator.</text>
+	</string>
 
 	<!-- MCM: hosting -->
 	<string id="ui_mcm_xrrazom_host_session">

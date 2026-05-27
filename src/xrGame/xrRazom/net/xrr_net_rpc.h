@@ -378,6 +378,22 @@ enum class XrrMsgType : u8
     // (kept reserved for mid-version peers).
     // Payload: u16 host_id, u8 planner_state.
     STALKER_PLANNER_EDGE = 0x7F,
+
+    // --- Intra-level quest/dialog actor teleport (radius-gated party follow) ---
+    // Patched xr_effects.teleport_actor resolves its destination from the patrol
+    // path (deterministic on every client) but does NOT move the local actor;
+    // instead it routes the move through the host so nearby teammates follow.
+    //   PEER_TELEPORT_REQUEST (peer → host): peer reached a teleport effect.
+    //     Host applies to itself if in range, then re-broadcasts TELEPORT_ALL to
+    //     all peers (incl. originator) verbatim.
+    //   TELEPORT_ALL (host → peers): authoritative move.  Each recipient applies
+    //     iff dest level == current level AND dist(actor, origin) <= radius AND
+    //     not within the dedup cooldown of the same dest (absorbs info-portion-
+    //     driven re-fires).  Apply path fires Lua OnTeleportApply.
+    // Identical payload for both: f32 dest_x,y,z, f32 heading, u8 has_dir,
+    //                            f32 orig_x,y,z, u16 gvid, f32 radius.
+    PEER_TELEPORT_REQUEST = 0x80, // peer → host: reached a teleport effect
+    TELEPORT_ALL          = 0x81, // host → peers: authoritative radius-gated move
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

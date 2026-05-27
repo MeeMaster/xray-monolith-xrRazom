@@ -117,6 +117,8 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::WORLD_ITEM_REMOVE:     return "W_ITEM_REM";
     case XrrMsgType::WORLD_ITEM_LINK_LOCAL: return "W_ITEM_LNK";
     case XrrMsgType::PEER_GIVE_ITEM:        return "PEER_GIVE";
+    case XrrMsgType::PEER_TELEPORT_REQUEST: return "TP_REQ";
+    case XrrMsgType::TELEPORT_ALL:          return "TP_ALL";
     case XrrMsgType::JOIN_WORLD_ITEMS:      return "JOIN_W_ITM";
     case XrrMsgType::JOIN_EXPLOSIVES_AUTH:  return "JOIN_EXPL_A";
     case XrrMsgType::NPC_LOCK:              return "NPC_LOCK";
@@ -425,6 +427,36 @@ static void handle_sleep_begin(lua_State* L, XrrReader& rd)
         Msg("![xrRazom] SLEEP_BEGIN: Lua call failed (function missing or error)");
 }
 
+// ── Teleport sync handlers ────────────────────────────────────────────────────
+// PEER_TELEPORT_REQUEST: host applies to itself (if in range) + re-broadcasts.
+// TELEPORT_ALL: every recipient applies through the shared radius/level/dedup
+// gate.  Payload read is symmetric with xrr_write_teleport_payload.
+
+static void handle_peer_teleport_request(XrrReader& rd)
+{
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host())
+    {
+        Msg("![xrRazom][tp] PEER_TELEPORT_REQUEST: ignored on non-host");
+        return;
+    }
+    mgr->handle_teleport_request(rd);
+}
+
+static void handle_teleport_all(XrrReader& rd)
+{
+    auto* mgr = XrrNetManager::get();
+    if (!mgr) return;
+    Fvector dest, origin;
+    dest.x   = rd.r_f32(); dest.y   = rd.r_f32(); dest.z   = rd.r_f32();
+    const float heading = rd.r_f32();
+    const bool  has_dir = rd.r_u8() != 0;
+    origin.x = rd.r_f32(); origin.y = rd.r_f32(); origin.z = rd.r_f32();
+    const u16   gvid    = rd.r_u16();
+    const float radius  = rd.r_f32();
+    mgr->apply_teleport_filtered(dest, heading, has_dir, origin, gvid, radius);
+}
+
 static void handle_host_game_saved(XrrReader& rd)
 {
     XrrStrView name = rd.r_str();
@@ -524,6 +556,8 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::SLEEP_REQUEST:               handle_peer_sleep_request(L, rd); break;
     case XrrMsgType::SLEEP_BEGIN:                 handle_sleep_begin(L, rd); break;
     case XrrMsgType::PEER_GIVE_ITEM:              handle_peer_give_item(rd); break;
+    case XrrMsgType::PEER_TELEPORT_REQUEST:       handle_peer_teleport_request(rd); break;
+    case XrrMsgType::TELEPORT_ALL:                handle_teleport_all(rd); break;
     case XrrMsgType::ACHIEVEMENT_EARNED:          XrrAchievementSync::handle_earned(rd, L, sender); break;
     case XrrMsgType::MONSTER_JUMP_BEGIN:          xrr_handle_monster_jump_begin(rd); break;
     case XrrMsgType::MONSTER_JUMP_GROUND:         xrr_handle_monster_jump_ground(rd); break;

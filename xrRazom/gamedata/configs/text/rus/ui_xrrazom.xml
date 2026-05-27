@@ -76,6 +76,18 @@
 	<string id="ui_mcm_xrrazom_max_players_desc">
 		<text>Максимальна кількість гравців у вашій сесії, разом із вами.</text>
 	</string>
+	<string id="ui_mcm_xrrazom_sync_teleport">
+		<text>Синхронізувати телепорти квестів</text>
+	</string>
+	<string id="ui_mcm_xrrazom_sync_teleport_desc">
+		<text>Коли квест або діалог телепортує вас, перенести й напарників поруч до тієї ж точки. Вимкніть, щоб телепорт лишався локальним (як у ванілі).</text>
+	</string>
+	<string id="ui_mcm_xrrazom_teleport_radius">
+		<text>Радіус телепорту напарників (м)</text>
+	</string>
+	<string id="ui_mcm_xrrazom_teleport_radius_desc">
+		<text>Напарники в межах цієї відстані від вас (коли ви запускаєте телепорт) телепортуються разом із вами. 0 = усі на вашій локації. Враховується налаштування ініціатора.</text>
+	</string>
 
 	<!-- MCM: hosting -->
 	<string id="ui_mcm_xrrazom_host_session">

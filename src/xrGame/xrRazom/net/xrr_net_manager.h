@@ -24,6 +24,7 @@
 
 struct lua_State;
 struct XrrItemSnapshot;  // sync/xrr_item_snapshot.h — INV_ITEM_OP ADD payload
+struct XrrReader;        // core/xrr_buf.h — handle_teleport_request payload reader
 
 // Facade exposed to Lua as XrrNet().
 // Owns all networking subsystems. Lifetime matches the engine session.
@@ -352,6 +353,25 @@ public:
     void    handle_peer_level_request(u16 gvid, u32 lvid,
                                       const Fvector& pos, const Fvector& angles);
 
+    // ── Intra-level teleport sync (PEER_TELEPORT_REQUEST / TELEPORT_ALL) ──────
+    // Host: build TELEPORT_ALL from the local actor (origin = own pre-teleport
+    // pos), apply to self if in range, then broadcast to all peers.
+    void    send_teleport_all(const Fvector& dest, float heading, bool has_dir,
+                              const Fvector& origin, u16 gvid);
+    // Peer: forward the resolved teleport to the host (does not move locally).
+    void    send_teleport_request(const Fvector& dest, float heading, bool has_dir,
+                                  const Fvector& origin, u16 gvid);
+    // Host-side handler for PEER_TELEPORT_REQUEST: apply-to-self + re-broadcast.
+    void    handle_teleport_request(XrrReader& rd);
+    // Shared gate: apply iff dest level == current level, dist(actor,origin) <=
+    // radius, and not within the dedup cooldown of the same dest. Fires Lua
+    // OnTeleportApply on pass.
+    void    apply_teleport_filtered(const Fvector& dest, float heading, bool has_dir,
+                                    const Fvector& origin, u16 gvid, float radius);
+    // MCM: party-follow radius in metres (0 = whole level). Carried in the wire
+    // so behaviour follows the initiator's setting, not the recipient's.
+    void    set_teleport_radius(float m) { m_teleport_radius = m; }
+
     void    set_host_directed_level_change(bool v) { m_host_directed_level_change = v; }
     bool    host_directed_level_change()     const { return m_host_directed_level_change; }
 
@@ -453,6 +473,9 @@ private:
     bool                m_friendly_fire{ false };  // PvP toggle, MCM-driven
     bool                m_show_marks{ true };      // PDA "green_location" spot per peer, MCM-driven
     bool                m_news_broadcast{ true };  // Lua-toggled: auto-broadcast give_game_news
+    float               m_teleport_radius{ 30.f }; // teleport party-follow radius (m); 0 = whole level, MCM-driven
+    Fvector             m_last_tp_dest{};          // dedup: last applied teleport destination
+    u32                 m_last_tp_ms{ 0 };         // dedup: time_global() of last applied teleport
     u64                 m_lan_id{ 0 };   // random per-instance ID — unique per process, used as peer identity
     xr_string           m_nickname;      // cached at construction — safe to read from poll thread
     XrrPlayerManager    m_players;

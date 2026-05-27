@@ -260,6 +260,10 @@ function on_game_start()
     -- [HOOK 1d] PDA rankings + NPC PDA messages sync.
     xrr_patch_pda.apply()
 
+    -- [HOOK 1e-teleport] Intra-level quest/dialog actor teleport — wrap
+    -- xr_effects.teleport_actor so a triggered teleport drags nearby teammates.
+    xrr_patch_teleport.apply()
+
     -- [HOOK 2] Per-module on_game_start registrations.
     xrr_patch_quests.on_game_start()
     xrr_net_server.on_game_start()
