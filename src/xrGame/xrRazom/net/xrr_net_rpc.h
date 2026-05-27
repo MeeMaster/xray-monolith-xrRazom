@@ -403,6 +403,53 @@ enum class XrrMsgType : u8
     // the level-transition load-screen hold — see XrrNetManager::world_sync_ready /
     // xrr_should_hold_load.  Budget-exempt like the other join sentinels.
     JOIN_BULK_COMPLETE    = 0x82, // host → peer: full join bulk delivered
+
+    // --- AI helicopter sync (host-authoritative kinematic mirror) ──────────────
+    // A helicopter is a CEntity (not a creature, not a physics prop) that moves
+    // kinematically while alive (shell Disable()d, MoveStep writes XFORM directly)
+    // and becomes a ragdoll on death.  It's a static all.spawn object, so its
+    // alife id is identical on host and peer — these messages key on that shared
+    // id directly (no mirror-map translation).  The peer suppresses its local
+    // ph_heli brain + integrator and renders a streamed transform; it forwards
+    // its own hits to the host and replays host-authoritative death/explosion.
+    //
+    // HELI_STATE (unreliable, host→peers, ~17-20 Hz): per-tick kinematic pose.
+    //   Payload: u16 count, then per heli
+    //     { u16 id, f32 px,py,pz, f32 qx,qy,qz,qw, f32 barrel_x, f32 barrel_y, u8 flags }
+    //   flags bit0 = dead.  Peer interpolates at now-100ms (snapshot lerp/slerp),
+    //   matching the physics-sync kinematic-interp pattern.
+    HELI_STATE            = 0x83,
+
+    // HELI_LIFECYCLE (reliable, host→peers): authoritative state edge.
+    //   Payload: u16 id, u8 event (1=DEATH, 2=EXPLODE).  DEATH also carries
+    //   f32 lin_vel{3} + f32 ang_vel{3} (ragdoll seed — informational; peer keeps
+    //   using the streamed transform, seed reserved for a future local-physics
+    //   death option).  Peer replays the visual death/explosion and suppresses
+    //   its own local Die/Explode triggers.
+    HELI_LIFECYCLE        = 0x84,
+
+    // PEER_HELI_HIT (reliable, peer→host): peer's actor damaged the helicopter.
+    //   Mirrors PEER_DESTROYABLE_HIT.  Host applies Hit to its authoritative heli
+    //   (damages it + fires eHelicopterOnHit so its ph_heli brain aggros the
+    //   peer's proxy).  Payload: u64 sender_netid, u16 id, f32 power,
+    //   f32 dir{3}, u16 bone, u8 hit_type, f32 impulse.
+    PEER_HELI_HIT         = 0x85,
+
+    // HELI_SPAWN (reliable, host→peer + join-bulk): mint a mirror helicopter for a
+    //   host-only (runtime / warfare-simulation) heli that isn't in the peer's
+    //   all.spawn.  Carries the SE fields a bare alife->spawn_item won't set
+    //   (startup_animation / engine_sound) so net_Spawn doesn't hit PlayCycle("").
+    //   Peer mints via spawn_item, records host_id → peer_local_id in xrr_mirror_map
+    //   (the peer's local id differs from the host id), and onlines it.  If the
+    //   peer already has the heli (static all.spawn, identity id) it's a no-op.
+    //   Payload: u16 host_id, str section, str visual, str startup_animation,
+    //            str engine_sound, f32 px,py,pz, f32 qx,qy,qz,qw, u32 lvid, u16 gvid.
+    HELI_SPAWN            = 0x86,
+
+    // HELI_REMOVE (reliable, host→peer): release the mirror helicopter.  Sent when
+    //   the host's heli net_Destroys (warfare despawn).  Peer resolves host_id via
+    //   the mirror map and releases the local mirror.  Payload: u16 host_id.
+    HELI_REMOVE           = 0x87,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

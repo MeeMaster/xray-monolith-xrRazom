@@ -32,6 +32,7 @@ bool xrr_is_world_object_se(CSE_Abstract* se)
     if (!smart_cast<CSE_PHSkeleton*>(se)) return false;            // physics-skeleton mixin
     if (smart_cast<CSE_ALifeItem*>(se)) return false;              // items have their own channel
     if (smart_cast<CSE_ALifeCreatureAbstract*>(se)) return false;  // NPCs / monsters
+    if (smart_cast<CSE_ALifeHelicopter*>(se)) return false;        // helis: own channel (xrr_heli_sync)
     return true;
 }
 

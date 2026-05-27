@@ -12,6 +12,7 @@
 #include "../xrEngine/LightAnimLibrary.h"
 //#include "physicscommon.h"
 #include "ui_base.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 //50fps fixed
 float STEP = 0.02f;
 
@@ -146,6 +147,7 @@ BOOL CHelicopter::net_Spawn(CSE_Abstract* DC)
 	m_exploded = false;
 	m_ready_explode = false;
 	m_dead = false;
+	m_mirror_explode = false;
 
 	if (!inherited::net_Spawn(DC))
 		return (FALSE);
@@ -256,11 +258,19 @@ BOOL CHelicopter::net_Spawn(CSE_Abstract* DC)
 		}
 	}
 
+	// xrRazom: register for host-authoritative sync.  On a peer session this heli
+	// becomes a mirror — turn the engine sound on now since the suppressed ph_heli
+	// scheme never will, so a flying mirror would otherwise be silent.
+	xrr_on_heli_spawn(this);
+	if (xrr_is_mirror_heli(ID()))
+		TurnEngineSound(true);
+
 	return TRUE;
 }
 
 void CHelicopter::net_Destroy()
 {
+	xrr_on_heli_destroy(ID());
 	inherited::net_Destroy();
 	CExplosive::net_Destroy();
 	CShootingObject::Light_Destroy();
@@ -401,6 +411,43 @@ void CHelicopter::UpdateCL()
 {
 	inherited::UpdateCL();
 	CExplosive::UpdateCL();
+
+	// xrRazom: peer-side mirror — host is authoritative.  Render the streamed
+	// transform (snapshot-interpolated), apply host-authoritative lifecycle edges,
+	// and skip all local simulation (movement integrator, weapons, physics death).
+	if (xrr_is_mirror_heli(ID()))
+	{
+		const u8 evt = xrr_heli_consume_lifecycle(ID());
+		if (evt == 2 /*explode*/)
+		{
+			Msg("[xrRazom][heli] mirror explode applied id=%u", ID());  // TRIM BEFORE SHIP
+			m_mirror_explode = true;
+			ExplodeHelicopter();
+			m_mirror_explode = false;
+			return;   // object is transitioning to wreckage — stop touching it
+		}
+		if (evt == 1 /*death*/)
+			MirrorVisualDeath();
+
+		Fmatrix m;
+		float bx = 0.f, by = 0.f;
+		if (xrr_heli_get_interp_xform(ID(), m, bx, by))
+		{
+			XFORM().set(m);
+			m_cur_rot.set(bx, by);
+		}
+		if (PPhysicsShell())
+			PPhysicsShell()->SetTransform(XFORM(), mh_unspecified);
+		if (m_engineSound._feedback())
+			m_engineSound.set_position(XFORM().c);
+		if (m_brokenSound._feedback())
+			m_brokenSound.set_position(XFORM().c);
+		UpdateHeliParticles();
+		if (IKinematics* K = smart_cast<IKinematics*>(Visual()))
+			K->CalculateBones();
+		return;
+	}
+
 	if (PPhysicsShell() && (state() == CHelicopter::eDead))
 	{
 		PPhysicsShell()->InterpolateGlobalTransform(&XFORM());
@@ -460,6 +507,11 @@ void CHelicopter::shedule_Update(u32 time_delta)
 	if (CPHDestroyable::Destroyed())CPHDestroyable::SheduleUpdate(time_delta);
 	else CPHSkeleton::Update(time_delta);
 
+	// xrRazom: peer mirror is host-authoritative — no local rocket respawn and no
+	// local explode self-trigger (explosion arrives via HELI_LIFECYCLE).
+	if (xrr_is_mirror_heli(ID()))
+		return;
+
 	if (state() != CHelicopter::eDead)
 	{
 		for (u32 i = getRocketCount(); i < 4; ++i)
@@ -469,19 +521,27 @@ void CHelicopter::shedule_Update(u32 time_delta)
 }
 
 
+// xrRazom: the peer's ph_heli Lua scheme still runs and issues movement/combat
+// commands.  They're inert on a mirror (UpdateCL skips the integrator), but
+// goByRoundPath allocates a CPatrolPath on each re-issue — so gate the
+// script-callable command setters to no-op on a mirror, killing both the churn
+// and the leak at the source (no dependency on the packed scheme scripts).
 void CHelicopter::goPatrolByPatrolPath(LPCSTR path_name, int start_idx)
 {
+	if (xrr_is_mirror_heli(ID())) return;
 	m_movement.goPatrolByPatrolPath(path_name, start_idx);
 }
 
 
 void CHelicopter::goByRoundPath(Fvector center, float radius, bool clockwise)
 {
+	if (xrr_is_mirror_heli(ID())) return;
 	m_movement.goByRoundPath(center, radius, clockwise);
 }
 
 void CHelicopter::LookAtPoint(Fvector point, bool do_it)
 {
+	if (xrr_is_mirror_heli(ID())) return;
 	m_body.LookAtPoint(point, do_it);
 }
 

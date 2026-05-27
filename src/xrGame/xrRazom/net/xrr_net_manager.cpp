@@ -13,6 +13,7 @@
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_destroyable_sync.h"
+#include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_artifact_sync.h"
@@ -575,6 +576,7 @@ void XrrNetManager::update(lua_State* L)
         m_ai_broadcast.on_host_tick(Device.dwTimeDelta, this);
         m_phys_broadcast.on_host_tick(Device.dwTimeDelta, this);
         xrr_artifact_pos_host_tick(Device.dwTimeDelta, this);
+        xrr_heli_host_tick(Device.dwTimeDelta, this);
     }
 
     if (!m_is_host && m_game_loaded && m_client.is_connected())
@@ -958,6 +960,7 @@ void XrrNetManager::end_session()
     xrr_trade_sync_clear();
     xrr_destroyed_clear();
     xrr_physics_sync_reset();
+    xrr_heli_sync_reset();
     XrrPdaSync::on_session_end();
     xrr_nameplates_reset();
 

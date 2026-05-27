@@ -275,6 +275,9 @@
     <ClCompile Include="sync\xrr_destroyable_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_heli_sync.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_physics_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -306,6 +309,9 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_destroyable_sync.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_heli_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_physics_sync.h">

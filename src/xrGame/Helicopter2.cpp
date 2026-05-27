@@ -13,6 +13,7 @@
 
 #include "actor.h"
 #include "physics_game.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 bool CHelicopter::isObjectVisible(CObject* O)
 {
@@ -100,6 +101,12 @@ void CHelicopter::UpdateHeliParticles()
 
 void CHelicopter::ExplodeHelicopter()
 {
+	// xrRazom: a peer mirror only explodes when the host says so (m_mirror_explode
+	// is set by the HELI_LIFECYCLE explode handler in UpdateCL); local self-triggers
+	// are suppressed.
+	if (xrr_is_mirror_heli(ID()) && !m_mirror_explode)
+		return;
+
 	m_ready_explode = false;
 	m_exploded = true;
 	if (m_pParticle)
@@ -114,10 +121,16 @@ void CHelicopter::ExplodeHelicopter()
 	CExplosive::GenExplodeEvent(Position(), Fvector().set(0.f, 1.f, 0.f));
 	m_brokenSound.stop();
 	m_layered_sounds.PlaySound("sndExplode", Position(), this, false);
+
+	// xrRazom: host broadcasts the explosion so each peer replays it on its mirror
+	// (no-op on peer / outside a session).
+	xrr_on_heli_explode(this);
 }
 
 void CHelicopter::SetDestPosition(Fvector* pos)
 {
+	// xrRazom: host-authoritative — ignore the peer scheme's movement commands.
+	if (xrr_is_mirror_heli(ID())) return;
 	m_movement.SetDestPosition(pos);
 #ifndef MASTER_GOLD
 	if(bDebug)
@@ -137,12 +150,14 @@ void CHelicopter::UnSetEnemy()
 
 void CHelicopter::SetEnemy(CScriptGameObject* e)
 {
+	if (xrr_is_mirror_heli(ID())) return;
 	m_enemy.type = eEnemyEntity;
 	m_enemy.destEnemyID = e->ID();
 }
 
 void CHelicopter::SetEnemy(Fvector* pos)
 {
+	if (xrr_is_mirror_heli(ID())) return;
 	m_enemy.type = eEnemyPoint;
 	m_enemy.destEnemyPos = *pos;
 }
@@ -216,6 +231,14 @@ void CHelicopter::Hit(SHit* pHDS)
 {
 	//	inherited::Hit(pHDS);
 
+	// xrRazom: a peer mirror takes no local damage — forward the hit to the host
+	// so it damages the authoritative heli (and aggros the peer's proxy).  The
+	// forward self-gates to the local actor's hits; other hit sources are dropped.
+	if (xrr_is_mirror_heli(ID()))
+	{
+		xrr_send_peer_heli_hit(ID(), *pHDS);
+		return;
+	}
 
 	if (GetfHealth() < 0.005f)
 		return;
@@ -287,6 +310,11 @@ void CHelicopter::DieHelicopter()
 {
 	if (state() == CHelicopter::eDead)
 		return;
+	// xrRazom: a peer mirror never runs the local physics death — the
+	// authoritative death arrives via HELI_LIFECYCLE and is applied by
+	// MirrorVisualDeath (visual only; transform stays host-driven).
+	if (xrr_is_mirror_heli(ID()))
+		return;
 	CEntity::Die(NULL);
 
 	m_engineSound.stop();
@@ -332,6 +360,44 @@ void CHelicopter::DieHelicopter()
 	m_engineSound.stop();
 	processing_deactivate();
 	m_dead = true;
+
+	// xrRazom: host broadcasts the death so each peer replays it on its mirror
+	// (no-op on peer / outside a session).  lin_vel + m_death_ang_vel are the
+	// ragdoll seed (informational — peer keeps using the streamed transform).
+	xrr_on_heli_death(this, lin_vel, m_death_ang_vel);
+}
+
+// xrRazom: peer-side visual-only death.  Mirrors the non-physics parts of
+// DieHelicopter (broken sound, hide death bones, stop engine, mark dead) WITHOUT
+// enabling the physics shell — the wreck's transform keeps arriving via
+// HELI_STATE (host streams its ragdoll pose), so the peer must not run its own ODE.
+void CHelicopter::MirrorVisualDeath()
+{
+	if (state() == CHelicopter::eDead)
+		return;
+
+	m_engineSound.stop();
+
+	m_brokenSound.create(pSettings->r_string(*cNameSect(), "broken_snd"), st_Effect, sg_SourceType);
+	m_brokenSound.play_at_pos(0, XFORM().c, sm_Looped);
+
+	if (IKinematics* K = smart_cast<IKinematics*>(Visual()))
+	{
+		string256 I;
+		LPCSTR bone;
+		u16 bone_id;
+		for (u32 i = 0, n = _GetItemCount(*m_death_bones_to_hide); i < n; ++i)
+		{
+			bone = _GetItem(*m_death_bones_to_hide, i, I);
+			bone_id = K->LL_BoneID(bone);
+			K->LL_SetBoneVisible(bone_id, FALSE, TRUE);
+		}
+	}
+
+	setState(CHelicopter::eDead);
+	m_dead = true;
+
+	Msg("[xrRazom][heli] mirror visual death applied id=%u", ID());  // TRIM BEFORE SHIP
 }
 
 void SHeliEnemy::Load(LPCSTR section)

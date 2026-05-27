@@ -6,6 +6,7 @@
 #include "xrr_world_objects.h"
 #include "xrr_destroyable_sync.h"
 #include "xrr_physics_sync.h"
+#include "xrr_heli_sync.h"
 #include "xrr_telekinesis_sync.h"
 #include "xrr_achievement_sync.h"
 #include "../net/xrr_net_rpc.h"
@@ -656,6 +657,13 @@ void explosives_auth(HSteamNetConnection conn, u64 netid)
 void world_objects_auth(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_objects_auth(conn, netid);
+}
+
+// ── Helicopters (host-only / warfare runtime spawns) ────────────────────────
+
+void helis(HSteamNetConnection conn, u64 netid)
+{
+    xrr_send_join_helis(conn, netid);
 }
 
 // ── Destroyed objects ───────────────────────────────────────────────────────

@@ -5,6 +5,7 @@
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_physics_sync.h"
+#include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_telekinesis_sync.h"
 #include "../sync/xrr_relation_sync.h"
 #include "../sync/xrr_send_to_peer.h"
@@ -179,6 +180,11 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::MONSTER_THREATEN_END:         return "THR_END";
     case XrrMsgType::STALKER_PLANNER_EDGE:         return "ST_PLAN";
     case XrrMsgType::JOIN_BULK_COMPLETE:           return "JOIN_BULK_C";
+    case XrrMsgType::HELI_STATE:                   return "HELI_ST";
+    case XrrMsgType::HELI_LIFECYCLE:               return "HELI_LIFE";
+    case XrrMsgType::PEER_HELI_HIT:                return "HELI_HIT";
+    case XrrMsgType::HELI_SPAWN:                   return "HELI_SPWN";
+    case XrrMsgType::HELI_REMOVE:                  return "HELI_RMV";
     default:                                       return "UNKNOWN";
     }
 }
@@ -587,6 +593,11 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::MONSTER_THREATEN_BEGIN:      xrr_handle_monster_threaten_begin(rd); break;
     case XrrMsgType::MONSTER_THREATEN_END:        xrr_handle_monster_threaten_end(rd); break;
     case XrrMsgType::STALKER_PLANNER_EDGE:        xrr_handle_stalker_planner_edge(rd); break;
+    case XrrMsgType::HELI_STATE:                  xrr_handle_heli_state(rd); break;
+    case XrrMsgType::HELI_LIFECYCLE:              xrr_handle_heli_lifecycle(rd); break;
+    case XrrMsgType::PEER_HELI_HIT:               xrr_handle_peer_heli_hit(rd); break;
+    case XrrMsgType::HELI_SPAWN:                  xrr_handle_heli_spawn(rd); break;
+    case XrrMsgType::HELI_REMOVE:                 xrr_handle_heli_remove(rd); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

@@ -11,6 +11,7 @@
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_physics_sync.h"
+#include "../sync/xrr_heli_sync.h"
 #include "ai_space.h"
 #include "game_graph.h"
 #include "Level.h"
@@ -35,6 +36,7 @@ void XrrNetManager::clear_level_sync_state()
     xrr_world_items_reset_maps();   // clears shared mirror map (no entity release)
     xrr_world_objects_reset_maps(); // drops world-object accumulator + fixup queue
     xrr_physics_sync_reset();
+    xrr_heli_sync_reset();          // drops heli registry + snapshots + pending events
 }
 
 void XrrNetManager::reset_level_state()

@@ -215,6 +215,13 @@ public:
 	bool m_exploded;
 	bool m_dead;
 
+	// xrRazom: set true only while the peer applies a host-authoritative
+	// HELI_LIFECYCLE explode, so ExplodeHelicopter's mirror guard lets it through.
+	bool m_mirror_explode;
+	// xrRazom: peer-side visual-only death (hide bones, broken sound, stop engine)
+	// without enabling the physics shell — the transform stays host-driven.
+	void MirrorVisualDeath();
+
 protected:
 	SHeliEnemy m_enemy;
 	SHeliBodyState m_body;

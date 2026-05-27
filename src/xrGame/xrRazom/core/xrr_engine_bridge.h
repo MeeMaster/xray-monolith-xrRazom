@@ -257,6 +257,52 @@ void xrr_on_world_item_taken  (u16 item_id);
 void xrr_on_world_item_offline(u16 item_id);
 void xrr_on_world_item_destroy(u16 item_id);
 
+// ── AI helicopter sync ──────────────────────────────────────────────────────
+// A helicopter (CHelicopter, CEntity) is host-authoritative.  It's a static
+// all.spawn object so its alife id is identical on host and peer.  On a peer the
+// local helicopter becomes a dumb visual mirror: its transform is streamed from
+// the host, its hits are forwarded to the host, and its death/explosion are
+// replayed from host-authoritative events.  All hooks are no-ops outside an
+// active session.
+class CHelicopter;
+struct SHit;
+
+// Called at the end of CHelicopter::net_Spawn.  Registers the heli so the host
+// broadcaster can find it; on a peer session marks it as a mirror (suppresses
+// local sim).  On a peer mirror, also turns the engine sound on (the suppressed
+// ph_heli scheme never calls TurnEngineSound(true)).
+void xrr_on_heli_spawn(CHelicopter* heli);
+
+// Called from CHelicopter::net_Destroy.  Unregisters the heli.
+void xrr_on_heli_destroy(u16 id);
+
+// Returns true when the given heli id is a peer-side mirror (host-authoritative).
+// Engine gates (UpdateCL / shedule_Update / Hit / DieHelicopter / ExplodeHelicopter)
+// branch on this.  False on host and outside a peer session.
+bool xrr_is_mirror_heli(u16 id);
+
+// Peer mirror UpdateCL: fetch the current interpolated pose + barrel-aim angle.
+// Returns false until two snapshots have arrived (caller keeps the last XFORM).
+// Fmatrix/Fvector are globally available (xrCore math) wherever this header is
+// included — same as the Fvector params above.
+bool xrr_heli_get_interp_xform(u16 id, Fmatrix& out_xform, float& out_barrel_x, float& out_barrel_y);
+
+// Peer mirror UpdateCL: consume a pending host-authoritative lifecycle event for
+// this heli, if any.  Returns 0 = none, 1 = death, 2 = explode.  One-shot (the
+// pending intent is cleared on read).  The engine drives the actual death/explode
+// from inside CHelicopter (visual death + bypass-guarded ExplodeHelicopter).
+u8 xrr_heli_consume_lifecycle(u16 id);
+
+// Peer mirror Hit: forward the hit to the host so it damages the authoritative
+// heli.  Self-gates to hits whose attacker is the local actor; other hit sources
+// on the mirror are dropped by the caller.  No-op on host / outside a session.
+void xrr_send_peer_heli_hit(u16 id, const SHit& hit);
+
+// Host: broadcast HELI_LIFECYCLE death / explode for a heli the host owns.
+// No-op on peer or outside a session.
+void xrr_on_heli_death(CHelicopter* heli, const Fvector& lin_vel, const Fvector& ang_vel);
+void xrr_on_heli_explode(CHelicopter* heli);
+
 // Returns true when this machine is the session host (or no session is active).
 // False when this machine is a connected peer.
 bool xrr_is_host();
