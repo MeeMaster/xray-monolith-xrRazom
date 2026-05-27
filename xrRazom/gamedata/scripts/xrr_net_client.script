@@ -590,20 +590,21 @@ end
 
 -- Join-time interactable sync — applies campfire/door state with delta check
 -- so already-correct objects don't replay their animation.
+-- Doors route through xrr_apply_join_door_state (xrr_patch_activatables), which
+-- queues states whose binder isn't bound yet — far-level doors stream in after
+-- JOIN_INTERACTABLES arrives, so a one-shot apply would silently drop them.
 function OnJoinInteractable(obj_id, typea, state)
-    local obj = level.object_by_id(obj_id)
-    if not obj then return end
     if typea == 0 then
+        local obj = level.object_by_id(obj_id)
+        if not obj then return end
         local cf = obj.get_campfire and obj:get_campfire()
         if cf then
             if state and not cf:is_on() then cf:turn_on()
             elseif not state and cf:is_on() then cf:turn_off() end
         end
     elseif typea == 1 then
-        local to = db.storage[obj_id]
-        local door = to and to.ph_door and to.ph_door.door_action
-        if door and door.st and door.st.closed ~= state then
-            if state then door:close_door(false) else door:open_door(false) end
+        if xrr_apply_join_door_state then
+            xrr_apply_join_door_state(obj_id, state)
         end
     end
 end

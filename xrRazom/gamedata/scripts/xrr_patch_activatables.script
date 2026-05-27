@@ -6,6 +6,34 @@
   Called once from xrr_callbacks.on_game_start via apply().
 ]]
 
+-- Join-time door sections whose binder hadn't bound yet at JOIN_INTERACTABLES
+-- arrival.  Drained by door_replay_poll (registered in apply()).  Necessary
+-- because doors are alife-streamed: far-level doors aren't online when Phase B
+-- fires on the peer, and OnJoinInteractable would otherwise silently drop them.
+--
+-- We sync the xr_logic active section (e.g. "ph_door@open") rather than just
+-- the physics state.  The bool-only sync lost to on_actor_in_zone transitions
+-- (Sidorovich bunker): peer's actor zone-fires a switch back to @near (closed)
+-- on the next door update tick, undoing our open_door() call.
+local pending_door_states = {}
+
+local function try_apply_door_state(obj_id, section)
+    if not section or section == "" then return true end
+    local to = db.storage[obj_id]
+    if not to or not to.ph_door or not to.ini then return false end
+    if to.active_section == section then return true end
+    local npc = level.object_by_id(obj_id)
+    if not npc then return false end
+    xr_logic.switch_to_section(npc, to.ini, section)
+    return true
+end
+
+function _G.xrr_apply_join_door_state(obj_id, section)
+    if not try_apply_door_state(obj_id, section) then
+        pending_door_states[obj_id] = section
+    end
+end
+
 function apply()
 
     -- ---- CAMPFIRE SYNC ----
@@ -88,10 +116,23 @@ function apply()
     end
     RegisterScriptCallback("actor_on_update", campfire_poll)
 
+    -- ---- DOOR JOIN-STATE REPLAY ----
+    -- Drains pending_door_states whose binder has finally come online.
+    -- Cheap when empty; the inner check costs one table lookup.
+    local function door_replay_poll()
+        for id, state in pairs(pending_door_states) do
+            if try_apply_door_state(id, state) then
+                pending_door_states[id] = nil
+            end
+        end
+    end
+    RegisterScriptCallback("actor_on_update", door_replay_poll)
+
     xrr_register_cleanup(function()
         cf_suppress = {}
         cf_prev_state = {}
         cf_next_check = 0
+        pending_door_states = {}
     end)
 
     -- ---- INSTRUMENTS ----
@@ -191,11 +232,11 @@ function xrr_collect_interactable_states()
     if db.level_doors then
         for id in pairs(db.level_doors) do
             local to = db.storage[id]
-            if to and to.ph_door and to.ph_door.door_action
-                and to.ph_door.door_action.st then
+            local section = to and to.active_section
+            if section and to.ph_door and to.ph_door.door_action then
                 n = n + 1; result[n] = id
                 n = n + 1; result[n] = 1
-                n = n + 1; result[n] = to.ph_door.door_action.st.closed
+                n = n + 1; result[n] = section
             end
         end
     end

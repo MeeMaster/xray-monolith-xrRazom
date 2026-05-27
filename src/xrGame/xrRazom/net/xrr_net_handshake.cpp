@@ -11,7 +11,8 @@
 // refuses the handshake cleanly instead of mis-parsing.
 //   1: pre-snapshot baseline
 //   2: XrrItemSnapshot unifies CONTAINER_*, TRADER_*, ALIFE_NPC_INVENTORY
-static constexpr u8 XRR_PROTOCOL_VERSION = 2;
+//   3: JOIN_INTERACTABLES carries xr_logic section name for doors (was bool)
+static constexpr u8 XRR_PROTOCOL_VERSION = 3;
 
 void xrr_send_hello(HSteamNetConnection conn, u64 snetid, pcstr nickname)
 {

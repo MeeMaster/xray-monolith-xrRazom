@@ -487,13 +487,28 @@ void interactables(HSteamNetConnection conn, u64 netid, lua_State* L)
         const u8 type = static_cast<u8>(lua_tointeger(L, -1));
         lua_pop(L, 1);
 
-        lua_rawgeti(L, -1, i + 2);
-        const bool state = lua_toboolean(L, -1) != 0;
-        lua_pop(L, 1);
-
         w.w_u16(obj_id);
         w.w_u8(type);
-        w.w_bool(state);
+
+        lua_rawgeti(L, -1, i + 2);
+        if (type == 1)
+        {
+            // Doors: active xr_logic section name (e.g. "ph_door@open").
+            // Syncing the section drives set_scheme + reset_scheme on the peer
+            // so st.closed matches host and on_actor_in_zone transitions don't
+            // immediately fight the join state.
+            size_t sect_len = 0;
+            const char* sect = lua_tolstring(L, -1, &sect_len);
+            const u16 wire_len = sect_len > 65535 ? 65535 : static_cast<u16>(sect_len);
+            w.w_u16(wire_len);
+            if (sect && wire_len) w.w_raw(sect, wire_len);
+        }
+        else
+        {
+            // Campfires (type 0): on/off bool.
+            w.w_bool(lua_toboolean(L, -1) != 0);
+        }
+        lua_pop(L, 1);
     }
 
     lua_pop(L, 1);  // result table
