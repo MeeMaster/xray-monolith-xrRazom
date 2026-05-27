@@ -79,15 +79,36 @@ void XrrPendingRestore::try_restore()
     GameGraph::_GRAPH_ID gvid = actor->ai_location().game_vertex_id();
     u16 parent_id = actor->ID();
 
-    if (m_money > 0)
+    // ── Additive reconciliation ──────────────────────────────────────────────
+    // The bundle is a FLOOR, not an authority.  The engine re-assigns
+    // CGameObject::IDs on every reload, so peer_item_id can't match live items
+    // — we match by section instead.  Spawn only what's missing and NEVER
+    // remove a live item: the host's PeerDb is known to drift behind the peer
+    // (it issues a full REQUEST_INVENTORY whenever it sees a MUTATE for an item
+    // it never registered), so a removing reconciler would delete items the
+    // host hasn't caught up on yet.  Outcomes:
+    //   • all sections already present (engine kept inventory) -> spawned == 0,
+    //     leave money/loadout untouched and bail.
+    //   • some/all sections missing (same-level wipe) -> refill the gap.
+    xr_map<xr_string, u32> live_counts;
+    for (PIItem pi : actor->inventory().m_all)
     {
-        actor->set_money(m_money, false);
-        Msg("[xrRazom] Inventory restore: set money to %u", m_money);
+        if (pi)
+            ++live_counts[pi->object().cNameSect().c_str()];
     }
 
     u32 spawned = 0;
     for (const auto& item : m_inventory)
     {
+        // Already present?  Charge it against the live budget and leave the
+        // (fresher) live item alone — don't overwrite its condition/ammo.
+        u32& live = live_counts[item.section];
+        if (live > 0)
+        {
+            --live;
+            continue;
+        }
+
         NET_Packet packet;
         packet.w_begin(M_SPAWN);
         packet.w_stringZ(item.section.c_str());
@@ -144,7 +165,29 @@ void XrrPendingRestore::try_restore()
         xrr_defer_item_props(se->ID, std::move(snap));
     }
 
-    Msg("[xrRazom] Inventory restore: spawned %u items from %u entries",
+    // Nothing was missing — the peer kept its inventory across the transition.
+    // Leave money, slot layout and quickslots exactly as the live actor has
+    // them: the bundle's money may lag the peer's earnings, and re-running the
+    // equip pass would needlessly un-slot/re-slot an already-correct loadout.
+    if (spawned == 0 && !m_inventory.empty())
+    {
+        Msg("[xrRazom] Inventory reconcile: all %u bundle entries already present — no-op",
+            (u32)m_inventory.size());
+        m_inventory.clear();
+        m_money          = 0;
+        m_has_quickslots = false;
+        return;
+    }
+
+    // A wipe (or partial wipe) was refilled — restore the rest of the
+    // authoritative state so it matches.
+    if (m_money > 0)
+    {
+        actor->set_money(m_money, false);
+        Msg("[xrRazom] Inventory reconcile: set money to %u", m_money);
+    }
+
+    Msg("[xrRazom] Inventory reconcile: spawned %u of %u bundle entries",
         spawned, (u32)m_inventory.size());
 
     m_slot_assignments.clear();

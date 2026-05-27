@@ -64,6 +64,16 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     Msg("[xrRazom] Host level change -> %s.  Broadcasting LOAD_LEVEL to %u peers.",
         level_name, (u32)m_players.peers().size());
 
+    // A same-level ChangeLevel (e.g. a debug PDA teleport the engine promotes
+    // to a transition) re-spawns the peer's actor EMPTY.  A cross-level change
+    // instead reloads the peer's autosave, so the actor comes back with its
+    // inventory intact.  Ship the inventory bundle ONLY on a same-level change
+    // — the peer applies it as an additive reconciliation.  Sending it
+    // cross-level would race the engine's own inventory reload and could spawn
+    // duplicates.
+    const bool same_level =
+        g_pGameLevel && (0 == xr_strcmp(level_name, Level().name().c_str()));
+
     // ── 1. Broadcast LOAD_LEVEL to each peer (with slight XZ spread) ─────────
 
     int peer_idx = 0;
@@ -87,11 +97,11 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
         const float ox    = std::cos(angle) * 1.5f;
         const float oz    = std::sin(angle) * 1.5f;
 
-        // Mid-session: peer's inventory survives ChangeLevel() via autosave.
-        // Pass nullptr to skip the inventory bundle (only needed for reconnect).
+        // Same-level -> actor respawns empty, send the bundle for refill.
+        // Cross-level -> engine restores inventory; skip to avoid duplication.
         send_load_level(peer.netid, level_name, target_lvid, target_gvid,
                         target_pos.x + ox, target_pos.y, target_pos.z + oz,
-                        faction, nullptr);
+                        faction, same_level ? pd : nullptr);
         ++peer_idx;
     }
 
