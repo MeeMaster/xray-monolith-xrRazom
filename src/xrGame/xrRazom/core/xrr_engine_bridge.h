@@ -336,6 +336,16 @@ bool xrr_is_peer_session();
 // Used by engine code to gate xrRazom-specific behavior overrides.
 bool xrr_session_active();
 
+// Peer-side level-transition load-screen hold. Returns true while the peer is
+// mid host-directed transition and the host's full join bulk (incl. mirror NPC
+// spawns) has not yet arrived/applied. Called every frame from
+// CGamePersistent::game_loaded(); while true the engine must NOT surface the
+// "Press Any Key to Continue" prompt — the load-screen image stays up and the
+// world keeps simulating behind it so the bulk applies. Self-disarms (and returns
+// false) the moment the bulk is ready. No-op (false) for host / solo / initial
+// join. See XrrNetManager::world_sync_ready.
+bool xrr_should_hold_load();
+
 // Called from Level_network_messages.cpp before M_LOAD_GAME / M_RELOAD_GAME
 // processing begins. Notifies connected peers via LOAD_LEVEL or disconnects
 // them via SESSION_RESET if the target save has no data for that peer.

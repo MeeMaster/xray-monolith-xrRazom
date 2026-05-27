@@ -44,6 +44,13 @@ void XrrNetManager::reset_level_state()
     clear_player_dummy_maps();
     clear_level_sync_state();
     clear_pending_restore();
+
+    // Peer load-screen hold: re-arm closed for the level we're entering. The
+    // cross-level branch in handle_load_level re-sets m_pending_world_sync after
+    // this; the host's broadcast-settle fields are intentionally left untouched
+    // (on_host_level_change manages them).
+    m_pending_world_sync = false;
+    m_join_bulk_received = false;
 }
 
 // ── Host-initiated level transition ──────────────────────────────────────────
@@ -131,6 +138,12 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     m_ai_broadcast.reset();
     m_phys_broadcast.reset();
     xrr_player_sync_reset();
+
+    // Mark a transition in progress so set_game_loaded(true) arms the broadcast
+    // settle when the host's new level goes live (distinguishes transition from
+    // initial join). Close the gate now; set_game_loaded re-arms the deadline.
+    m_host_post_transition = true;
+    m_broadcast_resume_at  = 0;
 
     Msg("[xrRazom] Host level change: broadcast done, state reset for %s.", level_name);
 }

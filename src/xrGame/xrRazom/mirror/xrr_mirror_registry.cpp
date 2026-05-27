@@ -227,6 +227,21 @@ bool xrr_session_active()
     return mgr && mgr->is_session_active();
 }
 
+bool xrr_should_hold_load()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->pending_world_sync())
+        return false;
+    if (mgr->world_sync_ready())
+    {
+        // Full join bulk landed and mirror NPCs have spawned — release the hold
+        // and disarm so subsequent frames (and a same-frame re-poll) don't re-hold.
+        mgr->set_pending_world_sync(false);
+        return false;
+    }
+    return true;
+}
+
 void xrr_on_host_save_load(const char* save_name)
 {
     XrrNetManager* mgr = XrrNetManager::get();

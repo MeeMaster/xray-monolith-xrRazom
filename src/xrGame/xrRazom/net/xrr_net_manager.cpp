@@ -213,6 +213,18 @@ bool XrrNetManager::has_peer_data_lua(pcstr nickname) const
 
 // ── Settings (plain setters — no GNS side effects per RE findings) ────────────
 
+// Host post-transition settle window: after the host's own level finishes loading,
+// wait this long before resuming the AI/physics broadcast and processing peers'
+// CLIENT_READY, so entities have settled into place and aren't snapshotted
+// mid-placement. Tunable; ~0.75 s covers the alife online/placement burst.
+static constexpr u32 XRR_TRANSITION_SETTLE_MS = 750;
+
+bool XrrNetManager::host_broadcast_settling() const noexcept
+{
+    return m_is_host && m_broadcast_resume_at != 0
+        && Device.dwTimeGlobal < m_broadcast_resume_at;
+}
+
 void XrrNetManager::set_game_loaded(bool loaded)
 {
     bool was = m_game_loaded;
@@ -228,6 +240,18 @@ void XrrNetManager::set_game_loaded(bool loaded)
             money, m_pending_restore.has_pending() ? "yes" : "no");
 
         m_stale_cleanup.release_all();
+
+        // Host post-transition: the new level just went live. Arm the broadcast
+        // settle so the AI/physics broadcast and deferred CLIENT_READY wait for
+        // the engine to finish placing entities. Only set on a transition (via
+        // on_host_level_change); initial join leaves m_host_post_transition false.
+        if (m_host_post_transition)
+        {
+            m_broadcast_resume_at  = Device.dwTimeGlobal + XRR_TRANSITION_SETTLE_MS;
+            m_host_post_transition = false;
+            Msg("[xrRazom] HOST: post-transition broadcast settle armed (+%u ms)",
+                XRR_TRANSITION_SETTLE_MS);
+        }
     }
     if (!loaded)
     {
@@ -500,6 +524,20 @@ void XrrNetManager::update(lua_State* L)
 
     if (m_game_loaded)
     {
+        // Host post-transition settle: replay CLIENT_READY packets that were held
+        // while the freshly-loaded level placed its entities (see dispatch_typed).
+        // dwTimeGlobal only advances per-frame, so this drains on a later frame
+        // once the window has elapsed — never the same frame they were deferred.
+        if (!m_deferred_client_ready.empty() && !host_broadcast_settling())
+        {
+            xr_vector<XrrRawMessage> pending;
+            pending.swap(m_deferred_client_ready);
+            Msg("[xrRazom] HOST: replaying %u deferred CLIENT_READY (settle elapsed)",
+                (u32)pending.size());
+            for (auto& msg : pending)
+                m_rpc.dispatch_one(L, msg.sender, msg.data);
+        }
+
         m_pending_restore.tick(m_player_sync);
         m_rpc.dispatch_pending(L);
         m_mirrors.drain_pending_mirror_spawns(
@@ -527,7 +565,12 @@ void XrrNetManager::update(lua_State* L)
         xrr_tick_restock_diffs();
     }
 
-    if (m_is_host && m_game_loaded && !m_players.peers().empty())
+    // Host AI/physics/artifact broadcast — gated by the post-transition settle so
+    // the host doesn't snapshot entities mid-placement on a fresh level and race
+    // its own engine. m_broadcast_resume_at is 0 outside transitions (gate always
+    // open) and in the past once the settle elapsed (gate re-opens permanently).
+    if (m_is_host && m_game_loaded && !m_players.peers().empty()
+        && Device.dwTimeGlobal >= m_broadcast_resume_at)
     {
         m_ai_broadcast.on_host_tick(Device.dwTimeDelta, this);
         m_phys_broadcast.on_host_tick(Device.dwTimeDelta, this);
@@ -537,7 +580,13 @@ void XrrNetManager::update(lua_State* L)
     if (!m_is_host && m_game_loaded && m_client.is_connected())
         m_phys_broadcast.on_peer_tick(Device.dwTimeDelta, this);
 
-    if (m_game_loaded && (m_is_host || m_client.is_connected()))
+    // PLAYER_STATE: suppressed on the peer while the level-transition load-screen
+    // hold is armed. The sim runs behind the held load screen (so the bulk applies)
+    // but the actor isn't truly live yet — streaming its position would put the
+    // peer in the host's view before the host has finished placing the world.
+    // m_pending_world_sync is always false on host/solo, so this only affects a
+    // held peer.
+    if (m_game_loaded && !m_pending_world_sync && (m_is_host || m_client.is_connected()))
         xrr_player_sync_tick(this);
 
     if (m_game_loaded && !m_is_host && m_client.is_connected())
@@ -893,6 +942,12 @@ void XrrNetManager::end_session()
     m_game_loaded   = false;
     m_join_complete = false;
     m_had_peers     = false;
+    // Level-transition load-screen hold + host broadcast-settle state.
+    m_pending_world_sync   = false;
+    m_join_bulk_received   = false;
+    m_host_post_transition = false;
+    m_broadcast_resume_at  = 0;
+    m_deferred_client_ready.clear();
     clear_pending_restore();
     xrr_clear_synced_containers();
     xrr_clear_pending_npc_lock();

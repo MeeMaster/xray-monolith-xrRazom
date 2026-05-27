@@ -19,6 +19,7 @@
 #include "actor.h"
 #include "spectator.h"
 #include "xrRazom/net/xrr_net_manager.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 #include "UI/UItextureMaster.h"
 
@@ -519,6 +520,15 @@ void CGamePersistent::update_logo_intro()
 
 void CGamePersistent::game_loaded()
 {
+	// xrRazom level-transition hold: keep the peer on the load screen (no
+	// "Press Any Key" prompt) until the host's full bulk + mirror NPCs land.
+	// Returning here without clearing m_intro_event leaves it bound, so the
+	// per-frame load_screen_renderer.stop() in OnFrame is skipped (the load image
+	// stays up) while FrameMove keeps ticking the sim so the bulk applies behind
+	// it. Self-disarms when ready → vanilla prompt path runs as normal.
+	if (xrr_should_hold_load())
+		return;
+
 	if (Device.dwPrecacheFrame <= 2)
 	{
 		if (g_pGameLevel &&

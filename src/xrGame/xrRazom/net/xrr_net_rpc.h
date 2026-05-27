@@ -394,6 +394,15 @@ enum class XrrMsgType : u8
     //                            f32 orig_x,y,z, u16 gvid, f32 radius.
     PEER_TELEPORT_REQUEST = 0x80, // peer → host: reached a teleport effect
     TELEPORT_ALL          = 0x81, // host → peers: authoritative radius-gated move
+
+    // --- Join-bulk completion sentinel (host → peer, reliable, empty) ───────────
+    // Sent after the full join bulk has been queued to a peer — i.e. after Phase B
+    // (sync_join_all) AND the mirror-spawn snapshot (EmitJoinSyncTo in OnClientReady).
+    // Companion to JOIN_PRE_COMPLETE (0x2E), which only ends Phase A.  The peer uses
+    // this (plus a drained mirror-spawn queue) as its "world ready" signal to release
+    // the level-transition load-screen hold — see XrrNetManager::world_sync_ready /
+    // xrr_should_hold_load.  Budget-exempt like the other join sentinels.
+    JOIN_BULK_COMPLETE    = 0x82, // host → peer: full join bulk delivered
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

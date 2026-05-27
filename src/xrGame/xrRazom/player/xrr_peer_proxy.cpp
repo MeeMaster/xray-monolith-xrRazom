@@ -315,6 +315,22 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
             active_slot = static_cast<u8>(st->inventory().GetActiveSlot());
             visual_name = o->cNameVisual().c_str();
 
+            // A stalker that just came online hasn't drawn a weapon yet, so
+            // ActiveItem() is null even though best_weapon() (AI-authoritative)
+            // already knows its weapon. Carry best_weapon in the spawn snapshot so
+            // the mirror equips it via the reliable spawn→setup queue. The
+            // post-spawn WEAPON_CHANGE self-heal can't cover this: it arrives
+            // before the mirror object is online, net_Find fails, and it's dropped
+            // with no retry (confirmed in logs).
+            if (!weapon_sec[0])
+            {
+                if (CInventoryItem* bw = st->best_weapon())
+                {
+                    weapon_sec  = bw->object().cNameSect().c_str();
+                    active_slot = static_cast<u8>(bw->BaseSlot());
+                }
+            }
+
             if (const CALifeSimulator* alife = ai().get_alife())
             {
                 CSE_Abstract* se = alife->objects().object(host_id, true);

@@ -178,6 +178,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::MONSTER_THREATEN_BEGIN:       return "THREAT";
     case XrrMsgType::MONSTER_THREATEN_END:         return "THR_END";
     case XrrMsgType::STALKER_PLANNER_EDGE:         return "ST_PLAN";
+    case XrrMsgType::JOIN_BULK_COMPLETE:           return "JOIN_BULK_C";
     default:                                       return "UNKNOWN";
     }
 }
@@ -531,6 +532,23 @@ static void handle_peer_give_item(XrrReader& rd)
 static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender, const xr_vector<u8>& raw)
 {
     if (type == XrrMsgType::HELLO) return;
+
+    // Host post-transition settle: defer CLIENT_READY (and therefore sync_join_all
+    // + EmitJoinSyncTo, which iterate Level().Objects) until the host's freshly
+    // loaded level has finished placing its entities, so the join snapshot isn't
+    // built mid-placement. Replayed verbatim from XrrNetManager::update() once the
+    // settle window elapses.
+    if (type == XrrMsgType::CLIENT_READY)
+    {
+        auto* mgr = XrrNetManager::get();
+        if (mgr && mgr->is_host() && mgr->host_broadcast_settling())
+        {
+            mgr->defer_client_ready(sender, raw);
+            Msg("[xrRazom] HOST: CLIENT_READY deferred (post-transition settle)");
+            return;
+        }
+    }
+
     if (xrr_dispatch_join_msg(L, type, rd, sender)) return;
     if (xrr_dispatch_alife_msg(L, type, rd)) return;
     if (xrr_dispatch_player_sync_msg(L, type, rd, sender, raw)) return;
@@ -706,8 +724,14 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         msg.data.clear();
     }
 
-    // 3a½. Critical join sentinels — budget-exempt so they can't be starved
-    //       by a continuous PLAYER_STATE stream.
+    // 3a½. Critical join sentinel — budget-exempt so it can't be starved by a
+    //       continuous PLAYER_STATE stream.
+    // NOTE: JOIN_BULK_COMPLETE is deliberately NOT exempt here. It must be
+    // processed in wire order (pass 3b, below) AFTER the ALIFE_ONLINE_BULK /
+    // ALIFE_ENTITY_ONLINE messages that precede it on the wire — otherwise the
+    // peer's world_sync_ready() observes has_pending_spawns()==0 before any mirror
+    // spawn was enqueued and releases the load-screen hold prematurely. Being
+    // budget-deferred by a frame is harmless (it only lengthens the hold).
     static constexpr u8 JPC_TYPE = static_cast<u8>(XrrMsgType::JOIN_PRE_COMPLETE);
     for (size_t i = 0; i < msgs.size(); ++i)
     {

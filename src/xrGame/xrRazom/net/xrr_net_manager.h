@@ -375,6 +375,32 @@ public:
     void    set_host_directed_level_change(bool v) { m_host_directed_level_change = v; }
     bool    host_directed_level_change()     const { return m_host_directed_level_change; }
 
+    // ── Level-transition load-screen hold (peer side) ─────────────────────────
+    // m_pending_world_sync is armed when the peer begins a host-directed
+    // cross-level transition (handle_load_level) and gates xrr_should_hold_load,
+    // which keeps the peer on the engine load screen until the host's full join
+    // bulk has arrived and its mirror NPCs have spawned. m_join_bulk_received is
+    // set by the JOIN_BULK_COMPLETE (0x82) handler. Both reset on reset_level_state
+    // and end_session.
+    void    set_pending_world_sync(bool v) noexcept { m_pending_world_sync = v; }
+    bool    pending_world_sync()     const noexcept { return m_pending_world_sync; }
+    void    mark_join_bulk_received()      noexcept { m_join_bulk_received = true; }
+    // World is ready to be handed to the player: the join bulk completion sentinel
+    // has landed AND the mirror spawn/setup queues have drained into live objects.
+    bool    world_sync_ready() const noexcept
+            { return m_join_bulk_received && !m_mirrors.has_pending_spawns(); }
+
+    // Host-side: true while inside the post-transition settle window (the host's
+    // new level just went live and entities are still being placed). Defined in
+    // the .cpp where Device.dwTimeGlobal is visible. Used to defer CLIENT_READY
+    // handling and the AI/physics broadcast so the host doesn't snapshot entities
+    // mid-placement and race its own engine.
+    bool    host_broadcast_settling() const noexcept;
+    // Stash a CLIENT_READY packet received during the settle window; replayed
+    // from update() once host_broadcast_settling() clears.
+    void    defer_client_ready(HSteamNetConnection conn, const xr_vector<u8>& raw)
+            { m_deferred_client_ready.push_back(XrrRawMessage{ conn, raw }); }
+
     // Peer-side: set when same-level reload requires disconnect + fresh start.
     // Checked by main_menu:Update after engine restart; triggers StartGame.
     void    set_pending_auto_rejoin(bool v)  { m_pending_auto_rejoin = v; }
@@ -463,6 +489,22 @@ private:
     int                 m_max_players{ 4 };
     bool                m_game_loaded{ false };
     bool                m_pending_auto_rejoin{ false };
+
+    // Peer-side level-transition load-screen hold. See set_pending_world_sync.
+    bool                m_pending_world_sync{ false };
+    bool                m_join_bulk_received{ false };
+
+    // Host-side post-transition broadcast settle. m_host_post_transition is set
+    // in on_host_level_change (distinguishes a transition from an initial join);
+    // when the host's new level goes live (set_game_loaded(true)) it arms
+    // m_broadcast_resume_at = Device.dwTimeGlobal + TRANSITION_SETTLE_MS. The AI/
+    // physics/artifact broadcast block and deferred CLIENT_READY handling wait
+    // for that deadline so the host doesn't snapshot entities mid-placement.
+    bool                m_host_post_transition{ false };
+    u32                 m_broadcast_resume_at{ 0 };
+    // CLIENT_READY packets received while host_broadcast_settling(); replayed in
+    // update() once the settle window elapses.
+    xr_vector<XrrRawMessage> m_deferred_client_ready;
     // Peer-side: flips true when JOIN_PRE_COMPLETE arrives. Read via
     // is_join_complete() (which short-circuits to true for solo / host).
     // Reset to false in end_session.

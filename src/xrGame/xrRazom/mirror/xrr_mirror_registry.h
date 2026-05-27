@@ -181,6 +181,12 @@ public:
     std::unordered_map<u16, u8>& last_body_state()   { return m_last_body_state; }
     std::unordered_map<u16, u8>& last_mental_state() { return m_last_mental_state; }
 
+    // True while mirror spawn/setup work is still queued — i.e. ALIFE_ONLINE_BULK
+    // entries received but not yet drained into live CObjects. Used by
+    // XrrNetManager::world_sync_ready to hold the level-transition load screen
+    // until the host's snapshot has actually spawned its NPCs on this peer.
+    bool has_pending_spawns() const { return !m_pending_spawns.empty() || !m_pending_setups.empty(); }
+
     // ── External enqueue (RPC handlers push here on receive) ─────────────────
     void enqueue_spawn  (PendingMirrorSpawn  e) { m_pending_spawns.push_back(std::move(e)); }
     void enqueue_grenade(PendingPeerGrenade  e) { m_pending_grenades.push_back(std::move(e)); }

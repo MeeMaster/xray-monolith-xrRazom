@@ -347,6 +347,15 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             // In-game cross-level: ChangeLevel → MakeReconnect handles it.
             try_start_game(L);
         }
+        else if (was_in_game && !same_level)
+        {
+            // In-game cross-level transition: OnLoadLevel(Lua) issued ChangeLevel.
+            // Arm the load-screen hold so the new level's "Press Any Key" screen
+            // waits until the host's full bulk + mirror spawns land. reset_level_state
+            // above already cleared m_join_bulk_received, so the gate starts closed.
+            mgr->set_pending_world_sync(true);
+            Msg("[xrRazom] LOAD_LEVEL | cross-level transition — load-screen hold armed");
+        }
     }
 }
 
@@ -629,6 +638,15 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnClientReady", 12);
 
     // Inventory restore moved to LOAD_LEVEL payload — no separate message needed.
+
+    // Bulk-complete sentinel: ordered AFTER Phase B (sync_join_all, above) AND the
+    // mirror-spawn snapshot (EmitJoinSyncTo, fired inside OnClientReady). The peer
+    // uses it to release the level-transition load-screen hold once its mirror
+    // queue drains. Reaches here only when sync_join_all returned true (first
+    // CLIENT_READY for this peer on this level) — the early-return above skips
+    // duplicates.
+    mgr->send_rpc_to(snetid, XrrMsgType::JOIN_BULK_COMPLETE, xr_vector<u8>{});
+    Msg("[xrRazom] HOST: sent JOIN_BULK_COMPLETE to peer %llu", snetid);
 }
 
 // Empty payload. Sentinel that ends Phase A of the join sync — peer's
@@ -642,6 +660,20 @@ static void handle_join_pre_complete(lua_State* L, XrrReader& /*rd*/)
     if (mgr)
         mgr->mark_join_complete();
     xrr_lua_call_safe(L, "OnJoinPreComplete", 0);
+}
+
+// Empty payload. Sent by the host after the FULL join bulk (Phase B +
+// EmitJoinSyncTo's mirror-spawn snapshot). Combined with a drained mirror-spawn
+// queue this is the peer's "world ready" signal that releases the level-transition
+// load-screen hold (see XrrNetManager::world_sync_ready / xrr_should_hold_load).
+static void handle_join_bulk_complete(lua_State* /*L*/, XrrReader& /*rd*/)
+{
+    auto* mgr = XrrNetManager::get();
+    Msg("[xrRazom] JOIN_BULK_COMPLETE received  pending_world_sync=%d  has_pending_spawns=%d",
+        mgr ? (int)mgr->pending_world_sync() : -1,
+        mgr ? (int)mgr->mirrors().has_pending_spawns() : -1);
+    if (mgr)
+        mgr->mark_join_bulk_received();
 }
 
 // ── Torrid zone (walking anomaly) animation seek ────────────────────────────
@@ -740,6 +772,10 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     case XrrMsgType::JOIN_PRE_COMPLETE:
         handle_join_pre_complete(L, rd);
+        return true;
+
+    case XrrMsgType::JOIN_BULK_COMPLETE:
+        handle_join_bulk_complete(L, rd);
         return true;
 
     case XrrMsgType::JOIN_DESTROYED_OBJECTS:
