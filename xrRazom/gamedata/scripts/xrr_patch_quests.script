@@ -570,6 +570,18 @@ function apply()
     GameManager:BlockInfoPortion("barrier_defense_zombie_first_spawn")
     GameManager:BlockInfoPortion("barrier_defense_monolith_finished")
     GameManager:BlockInfoPortion("barrier_defense_monolith_first_spawn")
+
+    -- (14) esc_skip_angry is a transient Cordon-intro scene flag, not real state.
+    --      The trader intro scheme (esc_2_12_stalker_trader) sets it while the
+    --      actor is talking and esc_space_restrictor_wait_trader immediately
+    --      clears it. Synced over the info-portion channel this give/disable
+    --      echoes host<->peer ~10x/sec, and every toggle landing on the peer's
+    --      actor rebuilt the open talk window's question list (the engine ties
+    --      dialog refresh to OnReceiveInfo/OnDisableInfo), destroying and
+    --      recreating the buttons mid-click so mouse clicks and scrolling broke.
+    --      It's purely local scene bookkeeping that must never hit the wire;
+    --      blocking it per-process breaks the echo and stops the rebuild.
+    GameManager:BlockInfoPortion("esc_skip_angry")
 end
 
 -- ═══════════════════════════════════════════════════════════════
