@@ -310,26 +310,18 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
 
         if (CAI_Stalker* st = smart_cast<CAI_Stalker*>(o))
         {
+            // Snapshot the host NPC's *actual* drawn weapon. ActiveItem() is null
+            // when the host has stowed its weapon (scripted idle/sit/talk) — those
+            // NPCs render no weapon on the host, so the mirror must be weaponless too.
+            // A relaxed stalker that strapped its rifle is still the active item (in
+            // strapped pose), so it reads non-null here and is carried normally.
+            // The transient null of a fresh-spawned NPC mid-draw is covered by the
+            // runtime ALIFE_NPC_WEAPON_CHANGE, which now survives the spawn race via
+            // the host-id-keyed deferral (MirrorRegistry::apply_weapon_change).
             if (PIItem item = st->inventory().ActiveItem())
                 weapon_sec = item->object().cNameSect().c_str();
             active_slot = static_cast<u8>(st->inventory().GetActiveSlot());
             visual_name = o->cNameVisual().c_str();
-
-            // A stalker that just came online hasn't drawn a weapon yet, so
-            // ActiveItem() is null even though best_weapon() (AI-authoritative)
-            // already knows its weapon. Carry best_weapon in the spawn snapshot so
-            // the mirror equips it via the reliable spawn→setup queue. The
-            // post-spawn WEAPON_CHANGE self-heal can't cover this: it arrives
-            // before the mirror object is online, net_Find fails, and it's dropped
-            // with no retry (confirmed in logs).
-            if (!weapon_sec[0])
-            {
-                if (CInventoryItem* bw = st->best_weapon())
-                {
-                    weapon_sec  = bw->object().cNameSect().c_str();
-                    active_slot = static_cast<u8>(bw->BaseSlot());
-                }
-            }
 
             if (const CALifeSimulator* alife = ai().get_alife())
             {

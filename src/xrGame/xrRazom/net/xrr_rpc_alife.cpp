@@ -177,9 +177,11 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         u8         slot    = rd.r_u8();
         if (auto* mgr = XrrNetManager::get())
         {
-            u16 client_id = mgr->mirrors().client_id(host_id);
-            if (client_id != u16(-1))
-                mgr->mirrors().ensure_weapon(client_id, slot, xr_string(sec.ptr, sec.len).c_str());
+            xr_string sec_str(sec.ptr, sec.len);
+            // Route through apply_weapon_change so a change that outruns the mirror
+            // spawn (mapping not registered yet / CObject offline) is deferred and
+            // replayed rather than dropped.
+            mgr->mirrors().apply_weapon_change(host_id, slot, sec_str.c_str());
         }
         return true;
     }

@@ -28,6 +28,12 @@
 // which can take several ticks during a fresh proxy spawn on a slow load.
 static constexpr u32 ACTIVATE_TIMEOUT_MS = 6000u;
 
+// Deadline for replaying a WEAPON_CHANGE that beat its mirror into existence. On a
+// level transition the peer is still loading when the host fires these, so the gap
+// to mapping + online can span a load screen — keep the bound generous, but drop
+// the entry eventually so an NPC that went offline host-side doesn't leak.
+static constexpr u32 WEAPON_CHANGE_RETRY_TIMEOUT_MS = 15000u;
+
 // ── Mirror weapon magazine refill (peer-side fire sync) ───────────────────────
 
 void MirrorRegistry::refill_weapon(CAI_Stalker* st, bool force)
@@ -92,6 +98,10 @@ void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 add
     if (!g_pGameLevel) return;
 
     CObject* obj = Level().Objects.net_Find(client_id);
+    // Callers route weapon-change traffic through apply_weapon_change, which only
+    // dispatches here once the mirror is mapped + online; other callers (player
+    // dummies, spawn setup) likewise hold a live object. A null here means the
+    // object vanished mid-flight — nothing to equip.
     if (!obj) return;
 
     CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
@@ -331,4 +341,69 @@ void MirrorRegistry::drain_pending_slot_activations()
         });
 
     m_pending_slot_activations.erase(it, m_pending_slot_activations.end());
+}
+
+// ── WEAPON_CHANGE deferral (peer-side) ───────────────────────────────────────
+// ALIFE_NPC_WEAPON_CHANGE is dispatched the instant it arrives, but the mirror it
+// targets is only *queued* by ALIFE_ONLINE_BULK — the host↔client mapping isn't
+// registered until drain_pending_mirror_spawns, and the CObject isn't online until
+// the setup pass. On a level transition (peer mid-load) the change reliably beats
+// both, so it must be held on host_id and replayed once the mirror is ready.
+
+void MirrorRegistry::apply_weapon_change(u32 host_id, u8 slot, pcstr section)
+{
+    const u16  cid   = client_id(host_id);
+    const bool ready = (cid != u16(-1)) && g_pGameLevel
+                       && Level().Objects.net_Find(cid) != nullptr;
+
+    if (ready)
+        ensure_weapon(cid, slot, section);
+    else
+        defer_weapon_change(host_id, slot, section);
+}
+
+void MirrorRegistry::defer_weapon_change(u32 host_id, u8 slot, pcstr section)
+{
+    // Collapse to latest-per-host: a burst of changes while the mirror isn't ready
+    // should converge on the host's final weapon, not replay churn.
+    for (auto& e : m_pending_weapon_changes)
+    {
+        if (e.host_id == host_id)
+        {
+            e.slot        = slot;
+            e.section     = section ? section : "";
+            e.deadline_ms = Device.dwTimeGlobal + WEAPON_CHANGE_RETRY_TIMEOUT_MS;
+            return;
+        }
+    }
+    m_pending_weapon_changes.push_back({ host_id, slot, section ? section : "",
+                                         Device.dwTimeGlobal + WEAPON_CHANGE_RETRY_TIMEOUT_MS });
+}
+
+void MirrorRegistry::drain_pending_weapon_changes()
+{
+    if (!g_pGameLevel || m_pending_weapon_changes.empty()) return;
+
+    auto it = std::remove_if(m_pending_weapon_changes.begin(), m_pending_weapon_changes.end(),
+        [this](PendingWeaponChange& e)
+        {
+            // Replay only once the mirror is mapped AND online, so ensure_weapon's
+            // own net_Find succeeds (it can't re-enter this queue — apply paths only
+            // defer, and ensure_weapon never touches m_pending_weapon_changes).
+            const u16 cid = client_id(e.host_id);
+            if (cid != u16(-1) && Level().Objects.net_Find(cid))
+            {
+                ensure_weapon(cid, e.slot, e.section.c_str());
+                return true;
+            }
+            if (Device.dwTimeGlobal > e.deadline_ms)
+            {
+                Msg("![xrRazom][Client] weapon-change retry timeout: host=%u section=%s slot=%u — mirror never came online",
+                    e.host_id, e.section.empty() ? "<empty>" : e.section.c_str(), e.slot);
+                return true;
+            }
+            return false;
+        });
+
+    m_pending_weapon_changes.erase(it, m_pending_weapon_changes.end());
 }

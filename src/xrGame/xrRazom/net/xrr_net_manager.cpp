@@ -543,6 +543,9 @@ void XrrNetManager::update(lua_State* L)
             m_online_bulk.inbound_source_netid(),
             [this](u64 n, u32 h, u16 c) { register_player_dummy(n, h, c); });
         m_mirrors.drain_pending_mirror_setups(m_friendly_fire);
+        // Before slot activations: a weapon-change that resolves here equips via
+        // ensure_weapon, which queues the slot activation picked up just below.
+        m_mirrors.drain_pending_weapon_changes();
         m_mirrors.drain_pending_slot_activations();
         m_mirrors.drain_pending_torch_switches();
         m_mirrors.drain_pending_grenades();

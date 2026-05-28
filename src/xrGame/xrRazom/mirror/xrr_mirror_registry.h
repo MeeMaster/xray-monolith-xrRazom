@@ -40,6 +40,18 @@ struct PendingSlotActivate {
     u32 deadline_ms{ 0 };
 };
 
+// An ALIFE_NPC_WEAPON_CHANGE can outrun the mirror it targets: ALIFE_ONLINE_BULK
+// only *queues* the spawn, so neither the host↔client mapping (registered in
+// drain_pending_mirror_spawns) nor the CObject (online in the setup pass) exists
+// for several ticks. A change dispatched in that window used to be dropped — keyed
+// on host_id and held here until both are ready. Latest state per host wins.
+struct PendingWeaponChange {
+    u32       host_id{ 0 };
+    u8        slot{ 0 };
+    xr_string section;
+    u32       deadline_ms{ 0 };
+};
+
 struct PendingTorchSwitch {
     u16  client_id{ 0 };
     bool on{ false };
@@ -141,6 +153,10 @@ public:
     void ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state = 0);
     void release_weapon(u16 client_id);
 
+    // Host-id-keyed entry point for ALIFE_NPC_WEAPON_CHANGE. Applies immediately
+    // when the mirror is mapped + online, otherwise defers (see PendingWeaponChange).
+    void apply_weapon_change(u32 host_id, u8 slot, pcstr section);
+
     // ── Mirror detector (peer-side; xrr_mirror_detector.cpp) ─────────────────
     void ensure_detector(u16 client_id, pcstr section);
     void release_detector(u16 client_id);
@@ -161,6 +177,7 @@ public:
 
     // ── Per-tick drains (called from XrrNetManager::update) ──────────────────
     void drain_pending_slot_activations();
+    void drain_pending_weapon_changes();
     void drain_pending_torch_switches();
     void drain_pending_grenades();
     using PlayerDummyCallback = std::function<void(u64 netid, u32 host_id, u16 client_id)>;
@@ -190,6 +207,10 @@ public:
     const DeferredPlayerEquipped* take_deferred_equipped(u64 netid);
 
 private:
+    // Enqueue a WEAPON_CHANGE whose mirror isn't ready (unmapped or offline);
+    // replayed by drain_pending_weapon_changes. Collapses to latest-per-host.
+    void defer_weapon_change(u32 host_id, u8 slot, pcstr section);
+
     std::unordered_set<u16>              m_client_ids;
     std::unordered_map<u32, u16>         m_host_to_client;
     std::unordered_map<u16, u32>         m_client_to_host;
@@ -210,6 +231,7 @@ private:
 
     // Deferred-action queues
     xr_vector<PendingSlotActivate>  m_pending_slot_activations;
+    xr_vector<PendingWeaponChange>  m_pending_weapon_changes;
     xr_vector<PendingTorchSwitch>   m_pending_torch_switches;
     xr_vector<PendingMirrorSpawn>   m_pending_spawns;
     xr_vector<PendingMirrorSetup>   m_pending_setups;

@@ -147,6 +147,7 @@ void MirrorRegistry::clear()
     m_torches.clear();
     m_props.clear();
     m_pending_slot_activations.clear();
+    m_pending_weapon_changes.clear();
     m_pending_torch_switches.clear();
     m_pending_spawns.clear();
     m_pending_setups.clear();
