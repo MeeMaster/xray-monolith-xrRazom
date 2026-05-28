@@ -453,6 +453,22 @@ enum class XrrMsgType : u8
     //   the host's heli net_Destroys (warfare despawn).  Peer resolves host_id via
     //   the mirror map and releases the local mirror.  Payload: u16 host_id.
     HELI_REMOVE           = 0x87,
+
+    // --- Route discovery sync (level-transition accessibility) ─────────────────
+    // Pair mirrors JOIN_ACHIEVEMENTS (0x6F) / ACHIEVEMENT_EARNED (0x70).  The
+    // vanilla ui_sr_teleport gate allows a transition only if the global
+    // "Accessible zone" flag (alife_storage_manager.get_state().opened_routes) is
+    // set OR the specific route has been discovered (mlr pstor "routes_<name>").
+    // Neither is synced natively, so a peer hits "Unknown path".
+    // JOIN_ROUTES is the bulk-at-join host→peer snapshot: the opened_routes flag
+    // plus every currently-discovered route pair (silent apply).  ROUTE_OPENED is
+    // the any↔any mid-game delta — opener sends, host re-broadcasts to all peers
+    // except sender; recipients apply via vanilla txr_routes.open_route (shows the
+    // "New path discovered" notification + sound).
+    // JOIN_ROUTES payload : u8 opened + u16 count + count × (sz map1, sz map2).
+    // ROUTE_OPENED payload: u16 count + count × (sz map1, sz map2).
+    JOIN_ROUTES          = 0x88, // host → joining peer: opened_routes flag + discovered pairs
+    ROUTE_OPENED         = 0x89, // any↔any: mid-game route-open delta (count=1)
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

@@ -133,6 +133,13 @@ public:
     // receive handler's local apply).
     void rpc_achievement_earned(pcstr name,
                                 HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
+    // Single route-open delta (level-transition discovery).  originator: the
+    // connection that sent the change to us (or Invalid when locally originated).
+    // On host: broadcasts ROUTE_OPENED to all peers except originator.  On peer:
+    // sends to host.  No reflexive guard needed — the Lua apply path calls the
+    // saved original open_route, so it never re-enters the outbound wrapper.
+    void rpc_route_opened(pcstr map1, pcstr map2,
+                          HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
     void rpc_player_item_drop(pcstr section, float x, float y, float z, u32 lvid, u16 gvid,
                               float condition, u32 peer_local_id);
     void rpc_player_item_pickup(pcstr section, float x, float y, float z,

@@ -44,6 +44,13 @@ static void   lua_SendAchievementEarned(XrrNetManager* m, pcstr name)
 static bool   lua_IsApplyingRemoteAchievement(XrrNetManager* m)
                                                   { return m->m_applying_remote_achievement; }
 
+// Route discovery sync — locally-originated open.  xrr_patch_routes.script's
+// txr_routes.open_route wrapper calls this after the route was applied locally.
+// No reflexive guard: the inbound apply path calls the saved original
+// open_route, never the wrapper, so this only fires on genuine local opens.
+static void   lua_SendRouteOpened(XrrNetManager* m, pcstr map1, pcstr map2)
+                                                  { m->rpc_route_opened(map1, map2); }
+
 // All luabind bindings that surface a u64 (steam64) to Lua return it as a
 // decimal string — lua_Number truncates 64-bit IDs. See xrr_lua_push_u64_str.
 // The static buf is safe because luabind copies const char* into a Lua string
@@ -498,7 +505,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("BlockInfoPortion",         &XrrNetManager::block_info_portion)
             .def("PendingJoinFaction",       &XrrNetManager::pending_join_faction)
             .def("SendAchievementEarned",       &lua_SendAchievementEarned)
-            .def("IsApplyingRemoteAchievement", &lua_IsApplyingRemoteAchievement),
+            .def("IsApplyingRemoteAchievement", &lua_IsApplyingRemoteAchievement)
+            .def("SendRouteOpened",             &lua_SendRouteOpened),
 
         // ── XrrPlayers() — player proxy / peer data / animation ──────
         class_<XrrPlayersFacade>("XrrPlayersType")

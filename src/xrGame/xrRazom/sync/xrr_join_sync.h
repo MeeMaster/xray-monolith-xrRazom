@@ -34,6 +34,7 @@ namespace XrrJoinSync
     void telekinesis_objects(HSteamNetConnection conn, u64 netid);
     void torrid_zones       (HSteamNetConnection conn, u64 netid);
     void achievements       (HSteamNetConnection conn, u64 netid, lua_State* L);
+    void routes             (HSteamNetConnection conn, u64 netid, lua_State* L);
 
     // Writes shadow-spawn metadata for a task target into the provided writer:
     //   str section, f32 x, f32 y, f32 z, u32 lvid, u16 gvid

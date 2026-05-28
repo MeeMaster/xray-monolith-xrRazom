@@ -9,6 +9,7 @@
 #include "xrr_heli_sync.h"
 #include "xrr_telekinesis_sync.h"
 #include "xrr_achievement_sync.h"
+#include "xrr_route_sync.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
@@ -777,6 +778,13 @@ void torrid_zones(HSteamNetConnection conn, u64 netid)
 void achievements(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
     XrrAchievementSync::emit_join_bulk(conn, netid, L);
+}
+
+// ── Route discovery (opened_routes flag + discovered route pairs) ───────────
+
+void routes(HSteamNetConnection conn, u64 netid, lua_State* L)
+{
+    XrrRouteSync::emit_join_bulk(conn, netid, L);
 }
 
 }  // namespace XrrJoinSync

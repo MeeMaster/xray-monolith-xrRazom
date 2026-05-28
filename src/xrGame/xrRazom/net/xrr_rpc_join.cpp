@@ -9,6 +9,7 @@
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_achievement_sync.h"
+#include "../sync/xrr_route_sync.h"
 #include "Level.h"
 #include "actor_defs.h"
 #include "../../TorridZone.h"
@@ -803,6 +804,10 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     case XrrMsgType::JOIN_ACHIEVEMENTS:
         XrrAchievementSync::handle_join_bulk(rd, L);
+        return true;
+
+    case XrrMsgType::JOIN_ROUTES:
+        XrrRouteSync::handle_join_bulk(rd, L);
         return true;
 
     default:
