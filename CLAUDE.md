@@ -129,11 +129,11 @@ Key engine files that call xrRazom: `Level_start.cpp`, `Level_Bullet_Manager.cpp
 ## Message protocol
 
 **`XrrMsgType`** is defined in `src/xrGame/xrRazom/net/xrr_net_rpc.h` (enum class, u8).  
-**Next free slot: `0x8A`** (last assigned: `ROUTE_OPENED = 0x89`). Reusable gaps from removed/consolidated messages: `0x02`, `0x07`–`0x09`, `0x51`, `0x77`–`0x7E`.
+**Next free slot: `0x7D`** (last assigned: `TELEPORT_ALL = 0x7C`). The enum was regrouped into 12 logical sections and renumbered contiguously (no gaps) 2026-05-28 — append a new type at the end of the matching section and bump the next-free slot.
 
-Some channels reuse existing message types via sentinel flags rather than new slots — e.g. `ALIFE_NPC_SCRIPT_ANIM = 0x1E` uses `flags=0xFF` for "clear all", `0xFE`/`0xFD` for prop attach/detach with the name field carrying the prop section. Prefer sentinel reuse when the wire shape and logical domain match exactly.
+Some channels reuse existing message types via sentinel flags rather than new slots — e.g. `ALIFE_NPC_SCRIPT_ANIM = 0x3E` uses `flags=0xFF` for "clear all", `0xFE`/`0xFD` for prop attach/detach with the name field carrying the prop section. Prefer sentinel reuse when the wire shape and logical domain match exactly.
 
-Group same-domain variants under one message with a leading sub-action byte rather than minting one slot per variant — e.g. `MAP_SPOT_DELTA` (role/faction/sterrain/stash add+remove), `MONSTER_ABILITY_EFFECT = 0x32` (`effect_type`), `MONSTER_CONTROL_EDGE = 0x76` (jump/rotation-jump/psy-hit/threaten begin+end+ground via `MonsterControlEdge`).
+Group same-domain variants under one message with a leading sub-action byte rather than minting one slot per variant — e.g. `MAP_SPOT_DELTA` (role/faction/sterrain/stash add+remove), `MONSTER_ABILITY_EFFECT = 0x48` (`effect_type`), `MONSTER_CONTROL_EDGE = 0x46` (jump/rotation-jump/psy-hit/threaten begin+end+ground via `MonsterControlEdge`).
 
 Adding a message requires four symmetric changes:
 1. `xrr_net_rpc.h` — add enum entry with comment
@@ -201,7 +201,7 @@ xrRazom/gamedata/scripts/
 - `XrrNetManager::instance()` — singleton; Lua sees it as `XrrNet()` (session/config only) and `_G.GameManager`.
 - `XrrNetManager::is_host()` — true on the server-side process. `IsGameTypeSingle()` is always true in Anomaly; ignore it entirely.
 - The GNS poll thread calls `enqueue()` on the inbound queue. `dispatch_pending()` drains it on the main game tick (`XrrNetManager::update`).
-- Join is two-phase: Phase A = host sends bulk snapshots; `JOIN_PRE_COMPLETE (0x2E)` closes Phase A and opens the peer's first-update gate. Phase B = real-time delta stream begins.
+- Join is two-phase: Phase A = host sends bulk snapshots; `JOIN_PRE_COMPLETE (0x1C)` closes Phase A and opens the peer's first-update gate. Phase B = real-time delta stream begins.
 - Player proxies: host spawns a `CAI_Stalker`-backed `CProxyStalker` per peer. Peer sees a local mirror of this stalker. `XrrNetManager::register_player_dummy` / `release_player_dummy` track the `netid ↔ host_id ↔ client_id` mapping.
 - Mirror NPCs: peer spawns local `CAI_Stalker` clones of host's online entities. `MirrorRegistry` tracks them. State delivered via `ALIFE_NPC_STATE_BULK` (unreliable, per-tick delta-encoded).
 

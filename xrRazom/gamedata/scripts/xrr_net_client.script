@@ -224,9 +224,9 @@ function OnPlaySound(sound_name, position, np_id)
     snd:play_no_feedback(anchor, 0, 0, pos, 1.0, 1.0)
 end
 
--- Called by DLL on LOAD_LEVEL (0x13): reconnect or in-game zone transition.
+-- Called by DLL on LOAD_LEVEL (0x02): reconnect or in-game zone transition.
 -- No faction UI — peer already has a character.
--- For initial join, DLL sends SHOW_START (0x15) which calls ShowFactionUI directly.
+-- For initial join, DLL sends SHOW_START (0x01) which calls ShowFactionUI directly.
 function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
     log("[xrRazom] OnLoadLevel | target=" .. tostring(level_name) .. " faction=" .. tostring(faction))
     -- Restore faction for reconnect: write to axr_main config so

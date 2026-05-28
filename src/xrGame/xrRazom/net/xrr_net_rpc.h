@@ -10,377 +10,324 @@
 
 struct lua_State;
 
+// Wire message type (1 byte, prepended by XrrRpcDispatcher::send_*).  Values are
+// an internal contract between this build's writers and readers only — never
+// persisted, never seen by Lua (dispatch routes to named OnXxx callbacks).  They
+// were regrouped + renumbered 2026-05-28; a renumbered build cannot interop with
+// an older one, which is fine since both installs are always rebuilt together.
 enum class XrrMsgType : u8
 {
-    // --- session ---
-    HELLO              = 0x00,
-    LOAD_LEVEL         = 0x13,  // level transition (no UI): reconnect or in-game zone change
-    CLIENT_READY       = 0x14,
-    SHOW_START         = 0x15,  // initial join only: set target level + show faction UI
+    // --- Session & lifecycle ---
+    HELLO                       = 0x00,
+    SHOW_START                  = 0x01,  // initial join only: set target level + show faction UI
+    LOAD_LEVEL                  = 0x02,  // level transition (no UI): reconnect or in-game zone change
+    CLIENT_READY                = 0x03,
+    PEER_LEVEL_REQUEST          = 0x04,  // peer → host: peer entered a level changer, request group transition
+    SESSION_RESET               = 0x05,  // host → peers: session ending, clean up and disconnect
+    PEER_QUICKSAVE_REQUEST      = 0x06,  // peer → host: request quicksave
+    PEER_LOAD_LAST_SAVE_REQUEST = 0x07,  // peer → host: request load of most recent save
+    HOST_GAME_SAVED             = 0x08,  // host → all peers: game saved notification (string name)
 
-    // --- world events ---
-    INTERACT           = 0x01,
-    SOUND              = 0x04,
-    PEER_ANIM          = 0x05,
-    EMISSION           = 0x06,
-    DESPAWN_REQUEST    = 0x0A,
-    TIME_SYNC          = 0x0B,
-    WEATHER_SYNC       = 0x0C,
+    // --- Join-time bulk & gates ---
+    // Numeric order here is cosmetic; wire/dispatch order is set by the join-sync
+    // send sequence, not by these values.
+    ALIFE_ONLINE_BULK      = 0x09,  // snapshot of online stalkers/monsters on host level
+    JOIN_ENTITIES_BULK     = 0x0A,  // inv boxes / corpses the host already looted
+    JOIN_ACTOR_PSTOR       = 0x0B,  // actor pstor sync (full, strip list applied)
+    JOIN_TASK_BULK         = 0x0C,
+    JOIN_MAP_SPOTS         = 0x0D,
+    JOIN_FACTION_SPOTS     = 0x0E,  // host → joining peer: bulk friendly-squad faction-spot list
+    JOIN_STASH_SPOTS       = 0x0F,  // host → joining peer: bulk treasure spots with shadow meta
+    JOIN_INFO_PORTIONS     = 0x10,  // host → joining peer: bulk give of all set info portions (paired with INFO_PORTION_DISABLE)
+    JOIN_INTERACTABLES     = 0x11,  // host → joining peer: bulk campfire/door state
+    JOIN_WORLD_ITEMS       = 0x12,  // host → joining peer: bulk of all online ground items
+    JOIN_OBJECTS_AUTH      = 0x13,  // host → joining peer: full non-item world-object set (see note below)
+    JOIN_DESTROYED_OBJECTS = 0x14,  // host → joining peer: bulk of already-destroyed object IDs
+    JOIN_PHYS_OBJECTS      = 0x15,  // host → joining peer: displaced physics objects bulk (reliable)
+    JOIN_ARTIFACT_PATHS    = 0x16,  // host → joining peer: bulk path/force data for wild artifacts
+    JOIN_TORRID_ZONES      = 0x17,  // host → joining peer: torrid zone animator time sync
 
-    // --- tasks ---
-    TASK_UPDATE        = 0x03,
-    TASK_SYNC_WITH     = 0x0D,
-    EMISSION_SYNC_WITH = 0x0E,
-    FORCED_TASK        = 0x0F,
+    // JOIN_EXPLOSIVES_AUTH — snapshot of every explosive barrel / fuelcan / gas
+    // balloon ID the host currently has in its alife (online + offline, ID_Parent
+    // == 0xffff).  Peer scans its own alife and releases any explosive not in this
+    // set so host-destroyed/removed props don't re-online as phantoms from peer's
+    // own all.spawn.  Built fresh at every join / level transition, so it survives
+    // save/load on either side.
+    JOIN_EXPLOSIVES_AUTH   = 0x18,
 
-    // --- join-time bulk ---
-    JOIN_TASK_BULK     = 0x10,
-    JOIN_MAP_SPOTS     = 0x11,
-    JOIN_DIFFICULTY     = 0x12,
-    JOIN_ENTITIES_BULK = 0x16,  // inv boxes / corpses the host already looted
-    JOIN_ACTOR_PSTOR   = 0x17,  // actor pstor sync (full, strip list applied)
-    JOIN_INFO_PORTIONS = 0x18,  // bulk at join + give delta (any↔any) info portion
-    ALIFE_ONLINE_BULK  = 0x19,  // snapshot of online stalkers/monsters on host level
+    JOIN_ACHIEVEMENTS      = 0x19,  // host → joining peer: bulk achievement unlock list (silent apply; paired with ACHIEVEMENT_EARNED)
+    JOIN_ROUTES            = 0x1A,  // host → joining peer: opened_routes flag + discovered route pairs (paired with ROUTE_OPENED)
+    JOIN_DIFFICULTY        = 0x1B,
+    JOIN_PRE_COMPLETE      = 0x1C,  // empty: end of Phase A bulk; opens peer's first-update gate
 
-    // --- NPC sync ---
-    ALIFE_ENTITY_ONLINE     = 0x1A,  // entity went online on host level → create mirror on client
-    ENTITY_RELEASED         = 0x1B,  // entity died/released on host → release mirror on client
-    PEER_NPC_KILLED         = 0x1C,  // peer → host: peer killed an NPC (host_id), host triggers death
-    ALIFE_NPC_STATE_BULK    = 0x1D,  // per-tick delta state for online stalkers/monsters
-    ALIFE_NPC_SCRIPT_ANIM   = 0x1E,  // NPC play_cycle / add_animation event
-    ALIFE_NPC_WEAPON_CHANGE = 0x1F,  // NPC active weapon section changed
-    ALIFE_NPC_INVENTORY     = 0x20,  // full inventory sync for a mirrored NPC
-    GRENADE_THROW           = 0x21,  // NPC grenade throw event
-    NPC_DIED                = 0x25,  // NPC died — peer ragdolls mirror via Die()
-    PEER_NPC_HIT            = 0x26,  // peer → host: peer's actor hit a mirrored NPC
-    NPC_HIT_PEER            = 0x27,  // host → peer: mirrored NPC hit the peer's player proxy
+    // JOIN_BULK_COMPLETE — sent after the full join bulk has been queued to a peer,
+    // i.e. after Phase B (sync_join_all) AND the mirror-spawn snapshot (EmitJoinSyncTo
+    // in OnClientReady).  Companion to JOIN_PRE_COMPLETE (which only ends Phase A).
+    // The peer uses this (plus a drained mirror-spawn queue) as its "world ready"
+    // signal to release the level-transition load-screen hold — see
+    // XrrNetManager::world_sync_ready / xrr_should_hold_load.  Budget-exempt like
+    // the other join sentinels.
+    JOIN_BULK_COMPLETE     = 0x1D,  // host → peer: full join bulk delivered
 
-    // --- player sync ---
-    PLAYER_STATE          = 0x22,  // player position/state delta stream
-    PLAYER_EQUIPPED       = 0x23,  // player armor/weapon change event
-    PLAYER_GRENADE_THROW  = 0x24,  // player grenade throw event
-    PLAYER_DIED           = 0x28,  // local actor died — call Die() on proxy
-    PEER_ACTOR_HIT        = 0x29,  // peer → host: peer hit host's player-dummy (PvP/FF)
-    PLAYER_ITEM_DROP      = 0x2A,  // player dropped an item on the ground
-    PLAYER_ITEM_PICKUP    = 0x2B,  // player picked up an item
+    // --- World / environment ---
+    TIME_SYNC              = 0x1E,
+    WEATHER_SYNC           = 0x1F,
+    EMISSION               = 0x20,
+    EMISSION_SYNC_WITH     = 0x21,
+    ANOMALY_ZONES_SYNC     = 0x22,  // host → peer(s): anomaly zone layers + dynamic anomaly states
 
-    // --- map / PDA spots ---
-    MAP_SPOT_DELTA        = 0x2C,  // host → peers: real-time role/faction spot add/remove
-    JOIN_FACTION_SPOTS    = 0x2D,  // host → joining peer: bulk friendly-squad faction-spot list
+    // --- Tasks & quests ---
+    TASK_UPDATE            = 0x23,
+    TASK_SYNC_WITH         = 0x24,
+    FORCED_TASK            = 0x25,
+    QUEST_LIST_REQUEST     = 0x26,  // peer → host: request available tasks for locked NPC
+    QUEST_LIST_RESPONSE    = 0x27,  // host → peer: available + ongoing task IDs + pstor blob
+    QUEST_ACCEPT           = 0x28,  // peer → host: accept a task by ID
+    QUEST_SKIP             = 0x29,  // peer → host: decline current task offer
+    QUEST_REWARD           = 0x2A,  // host → all peers: reward distribution on completion
+    QUEST_FETCH_UPDATE     = 0x2B,  // peer → host: fetch-item count changed for a quest
 
-    // --- join-time gate sentinel ---
-    JOIN_PRE_COMPLETE     = 0x2E,  // empty: end of Phase A bulk; opens peer's first-update gate
+    // --- Player sync ---
+    PLAYER_STATE           = 0x2C,  // player position/state delta stream
+    PLAYER_EQUIPPED        = 0x2D,  // player armor/weapon change event
+    PLAYER_DIED            = 0x2E,  // local actor died — call Die() on proxy
+    PEER_ACTOR_HIT         = 0x2F,  // peer → host: peer hit host's player-dummy (PvP/FF)
+    PLAYER_GRENADE_THROW   = 0x30,  // player grenade throw event
 
-    // --- stash / treasure spots (full mirror→direct→shadow chain) ---
-    JOIN_STASH_SPOTS      = 0x2F,  // host → joining peer: bulk treasure spots with shadow meta
-    PEER_STASH_DEPLOY     = 0x30,  // peer → host: forward deploy request (backpack, tent, sleepbag); host creates alife item + places spot, host wrapper broadcasts STASH_ADD
+    // PLAYER_GRENADE_LINK — after the host spawns its own grenade in response to a
+    // peer-thrown PLAYER_GRENADE_THROW, the host echoes the host-assigned alife ID
+    // back to the originating peer so it can record host_id ↔ peer_local_id in
+    // xrr_mirror_map.  Without this, host-authoritative messages about the grenade
+    // (PHYS_STATE_BULK, TELE_GRAB, ...) carry the host's id and fail to resolve on
+    // the originator.  Other peers learn the host id from the relayed
+    // PLAYER_GRENADE_THROW directly (no LINK needed).
+    // Payload: u32 host_grenade_id, u32 peer_local_grenade_id.
+    PLAYER_GRENADE_LINK    = 0x31,
 
-    // --- notifications ---
-    GAME_NEWS             = 0x31,  // host → peers: PDA notification (caption, text, texture, delay, showtime, type)
+    PLAYER_ITEM_DROP       = 0x32,  // player dropped an item on the ground
+    PLAYER_ITEM_PICKUP     = 0x33,  // player picked up an item
+    PLAYER_INVENTORY       = 0x34,  // peer → host: full inventory snapshot (recovery + on-demand)
+    REQUEST_INVENTORY      = 0x35,  // host → peers: request immediate PLAYER_INVENTORY
+    PLAYER_QUICKSLOTS      = 0x36,  // peer → host: consumable quickslot assignments (on change)
 
-    // --- monster ability effects ---
-    MONSTER_ABILITY_EFFECT = 0x32, // host → peer: monster special attack effect on peer's actor
-
-    // --- world state join sync ---
-    JOIN_INTERACTABLES    = 0x33, // host → joining peer: bulk campfire/door state
-    ANOMALY_ZONES_SYNC    = 0x34, // host → peer(s): anomaly zone layers + dynamic anomaly states
-
-    // --- container sync ---
-    CONTAINER_REQUEST     = 0x35, // peer → host: request full box contents on open
-    CONTAINER_CONTENTS    = 0x36, // host → peer: full inventory box item list
-    CONTAINER_DELTA       = 0x37, // any → host → all: item taken/put from box or corpse
-
-    // --- world item sync ---
-    WORLD_ITEM_SPAWN      = 0x38, // host → peers: ground item appeared (drop, spawn, online)
-    WORLD_ITEM_REMOVE     = 0x39, // host → peers: ground item disappeared (pickup, destroy, offline)
-    JOIN_WORLD_ITEMS      = 0x3A, // host → joining peer: bulk of all online ground items
-
-    // --- NPC interaction lock ---
-    NPC_LOCK              = 0x3B, // peer → host: request exclusive dialog with NPC
-    NPC_LOCK_RESULT       = 0x3C, // host → peer: grant/deny
-    NPC_UNLOCK            = 0x3D, // peer → host → all: release NPC dialog lock
-
-    // --- trader sync ---
-    TRADER_STOCK          = 0x3E, // peer → host: request trader inventory
-    TRADER_STOCK_RESP     = 0x3F, // host → peer: full NPC inventory snapshot
-    TRADER_BUY            = 0x40, // peer → host: peer bought item from NPC
-    TRADER_SELL           = 0x41, // peer → host: peer sold item to NPC
-    TRADER_DELTA          = 0x42, // host → all: item added/removed from trader
-
-    // --- destroyable / explosive object sync ---
-    PEER_DESTROYABLE_HIT  = 0x43, // peer → host: peer hit a destroyable/explosive/breakable object
-    DESTROYABLE_DESTROY   = 0x44, // host → all: CDestroyablePhysicsObject or CBreakableObject destroyed
-    EXPLOSIVE_EXPLODE     = 0x45, // host → all: CExplosiveItem exploded
-    JOIN_DESTROYED_OBJECTS = 0x46, // host → joining peer: bulk of already-destroyed object IDs
-
-    // --- physics object sync ---
-    PHYS_STATE_BULK       = 0x47, // host → peer: batched physics correction (unreliable, 10 Hz)
-    PHYS_IMPULSE          = 0x48, // bidirectional: physics impulse event (reliable)
-    JOIN_PHYS_OBJECTS     = 0x49, // host → joining peer: displaced physics objects bulk (reliable)
-
-    // --- artifact sync ---
-    JOIN_ARTIFACT_PATHS   = 0x4A, // host → joining peer: bulk path/force data for wild artifacts
-    ARTIFACT_POS          = 0x4B, // host → peer: periodic wild artifact position correction (unreliable, 5 Hz)
-    ARTIFACT_REVEAL       = 0x4C, // bidirectional: detector revealed an artifact
-    DETECTOR_BEEP         = 0x4D, // bidirectional: detector beeped (unreliable)
-
-    // --- session lifecycle ---
-    SESSION_RESET         = 0x4E, // host → peers: session ending, clean up and disconnect
-
-    // --- peer inventory persistence ---
-    PLAYER_INVENTORY      = 0x4F, // peer → host: full inventory snapshot (periodic + on-demand)
-    REQUEST_INVENTORY     = 0x50, // host → peers: request immediate PLAYER_INVENTORY
-    // 0x51 removed (was INVENTORY_RESTORE)
-    PLAYER_QUICKSLOTS     = 0x52, // peer → host: consumable quickslot assignments (on change)
-
-    // --- peer-initiated level transition ---
-    PEER_LEVEL_REQUEST    = 0x53, // peer → host: peer entered a level changer, request group transition
-
-    // --- peer-delegated save/load ---
-    PEER_QUICKSAVE_REQUEST       = 0x54, // peer → host: request quicksave
-    PEER_LOAD_LAST_SAVE_REQUEST  = 0x55, // peer → host: request load of most recent save
-    HOST_GAME_SAVED              = 0x56, // host → all peers: game saved notification (string name)
-
-    // --- telekinesis sync ---
-    TELE_GRAB                    = 0x57, // host → all: physics object grabbed by telekinesis (reliable)
-    TELE_RELEASE                 = 0x58, // host → all: object released or fired (reliable)
-
-    // --- torrid zone (walking anomaly) sync ---
-    JOIN_TORRID_ZONES            = 0x59, // host → joining peer: torrid zone animator time sync
-
-    // --- quest sync ---
-    QUEST_LIST_REQUEST   = 0x5A, // peer → host: request available tasks for locked NPC
-    QUEST_LIST_RESPONSE  = 0x5B, // host → peer: available + ongoing task IDs + pstor blob
-    QUEST_ACCEPT         = 0x5C, // peer → host: accept a task by ID
-    QUEST_SKIP           = 0x5D, // peer → host: decline current task offer
-    QUEST_REWARD         = 0x5E, // host → all peers: reward distribution on completion
-    QUEST_FETCH_UPDATE   = 0x5F, // peer → host: fetch-item count changed for a quest
-
-    // --- PDA statistics / rankings / NPC messages ---
-    STAT_INCREMENT       = 0x60, // host → peer(s): increment a game_statistics counter
-    RANKING_REQUEST      = 0x61, // peer → host: request ranking list (carries actor rank)
-    RANKING_RESPONSE     = 0x62, // host → peer: top-N ranking entries (opaque Lua blob)
-    PDA_INFO             = 0x63, // host → all: NPC PDA generated info blob
-    PDA_ACTION           = 0x64, // peer → host: stash/route/rf reveal request
-
-    // --- Relation sync ---
-    RELATION_SYNC        = 0x65, // host → peer: community goodwill + rep/rank after cascade
-
-    // --- Mines sync (planted explosives: mine_new / ied_new / ied_rpg_new) ---
-    PEER_MINE_PLANT      = 0x66, // peer → host: forward txr_mines.plant_bomb action
-    MINE_SYNC            = 0x67, // host → peer(s): register planted mine in _mines table
-
-    // --- Info-portion disable delta (paired with JOIN_INFO_PORTIONS = 0x18 give path) ---
-    INFO_PORTION_DISABLE = 0x68, // any↔any: actor disabled an info portion; re-broadcast to others
-
-    // --- Delta inventory (peer → host: per-item ADD/REMOVE/MUTATE) ---
-    // Replaces the PLAYER_INVENTORY snapshot heartbeat for PeerDb upkeep (heartbeat
-    // demotes to recovery-only).  Runs alongside PLAYER_ITEM_DROP/PICKUP, which remain
-    // the world-item channel (host materializes/destroys the ground item) — this is the
+    // INV_ITEM_OP — per-item delta keyed by peer_item_id.  Primary PeerDb-state
+    // channel for inventory changes (PLAYER_INVENTORY heartbeat demoted to
+    // recovery-only).  Runs alongside PLAYER_ITEM_DROP/PICKUP, which remain the
+    // world-item channel (host materializes/destroys the ground item) — this is the
     // separate PeerDb-state channel for the same drop/pickup events.
     // Payload: u8 op (0=ADD, 1=REMOVE, 2=MUTATE), u32 peer_item_id, then op-specific body.
-    INV_ITEM_OP          = 0x69, // peer → host: inventory delta keyed by peer_item_id
+    INV_ITEM_OP            = 0x37,
 
-    // --- Sleep coordination (5m proximity gate + host-authoritative time skip) ---
-    SLEEP_REQUEST        = 0x6A, // peer → host: request a sleep (u8 hours)
-    SLEEP_BEGIN          = 0x6B, // host → peer(s): begin fade-out FX (u8 hours, informational)
+    PEER_ANIM              = 0x38,  // peer animation state (item-use / instruments)
 
-    // --- Explosive props (S_EXPLO / CSE_ALifeItemExplosive) authoritative set ---
-    // Snapshot of every explosive barrel / fuelcan / gas balloon ID the host
-    // currently has in its alife (online + offline, ID_Parent == 0xffff).
-    // Peer scans its own alife and releases any explosive not in this set so
-    // host-destroyed and host-removed props don't re-online as phantoms from
-    // peer's own all.spawn.  Built fresh at every join / level transition, so
-    // it survives save/load on either side.
-    JOIN_EXPLOSIVES_AUTH = 0x6C,
-
-    // --- Peer-drop ID handshake ---
-    // Host echoes back the host-assigned alife ID for an item the dropper just
-    // sent via PLAYER_ITEM_DROP, so the dropper can record host_id ↔ peer_local_id
-    // in its world-items tracking maps.  Without this, host-side WORLD_ITEM_REMOVE
-    // for the dropper's item can't resolve to the dropper's local entity.
-    // Payload: u32 host_id, u32 peer_local_id.
-    WORLD_ITEM_LINK_LOCAL = 0x6D,
-
-    // --- Peer-to-peer item gift (RMB "Send To" submenu) ---
-    // Source side destroys the item locally then sends this message.  Host
-    // either consumes locally (target == 0 || target == own snetid) or
-    // forwards unchanged to the target peer's connection.  If the target
-    // peer disconnected mid-flight the send_rpc_to call no-ops and the item
-    // is lost (matches drop-to-world semantics).
-    // Payload: u64 sender_netid (0 = host), u64 target_netid, XrrItemSnapshot.
-    PEER_GIVE_ITEM       = 0x6E,
-
-    // --- Achievement sync (host-authoritative mirror of game_statistics.actor_achievements) ---
-    // Pair mirrors JOIN_INFO_PORTIONS (0x18) / INFO_PORTION_DISABLE (0x68):
-    // JOIN_ACHIEVEMENTS is the bulk-at-join host→peer snapshot (silent apply,
-    // bit-flip only, no news/rank/rewards).  ACHIEVEMENT_EARNED is the mid-game
-    // delta — peer-originator sends to host, host applies full reward path
-    // (incl. host-only Bucket 3 stash spawn for "tourist") and re-broadcasts
-    // to all peers except originator.  Each peer's apply runs the full per-actor
-    // reward path (news + rank/rep + Bucket 2 cash / faction unlocks).
-    // Payload (both): u16 count + count × sz-prefixed string.
-    JOIN_ACHIEVEMENTS    = 0x6F, // host → joining peer: bulk unlock list
-    ACHIEVEMENT_EARNED   = 0x70, // any↔any: mid-game single unlock delta (count=1)
-
-    // --- AFK push (peer→peer via host relay) ---
-    // Pusher detects sustained contact with an AFK proxy and sends a horizontal
-    // push vector to the target.  Target accepts only if it has been AFK for
-    // AFK_THRESHOLD_MS (no movement input + stationary).  Apply path is
+    // PEER_PUSH — pusher detects sustained contact with an AFK proxy and sends a
+    // horizontal push vector to the target.  Target accepts only if it has been AFK
+    // for AFK_THRESHOLD_MS (no movement input + stationary).  Apply path is
     // AddControlVel on the target's actor capsule so walls still block —
     // displacement reaches everyone via the target's next PLAYER_STATE.
-    // Routing: peer → host → peer (host consumes if target == my snetid,
-    // otherwise relays to target's connection — same pattern as PEER_GIVE_ITEM).
+    // Routing: peer → host → peer (host consumes if target == my snetid, otherwise
+    // relays to target's connection — same pattern as PEER_GIVE_ITEM).
     // Payload: u64 target_netid, f32 dx, f32 dz (unit horizontal vector).
-    PEER_PUSH            = 0x71,
+    PEER_PUSH              = 0x39,
 
-    // --- World-object sync (non-item dynamic visuals: debris, lamps, generic
-    // physic props, vehicles — anything CSE_PHSkeleton-derived that isn't a
-    // CSE_ALifeItem or CSE_ALifeCreatureAbstract).  Parallel to the WORLD_ITEM
-    // channel; shares the host_id ↔ peer_local_id translation map in
-    // xrr_mirror_map.{h,cpp} so physics sync / telekinesis / artifact sync
-    // all resolve non-item mirrors transparently. ---
-    //
-    // Payload (SPAWN): u32 host_id, str section, str visual,
-    //                  f32 px, f32 py, f32 pz, f32 qx, f32 qy, f32 qz, f32 qw,
-    //                  u32 lvid, u16 gvid.
-    // Payload (REMOVE): u32 host_id.
-    WORLD_OBJECT_SPAWN   = 0x72, // host → peers: non-item dynamic visual came online
-    WORLD_OBJECT_REMOVE  = 0x73, // host → peers: non-item dynamic visual destroyed/offline
+    // PEER_GIVE_ITEM — peer-to-peer item gift (RMB "Send To" submenu).  Source side
+    // destroys the item locally then sends this message.  Host either consumes
+    // locally (target == 0 || target == own snetid) or forwards unchanged to the
+    // target peer's connection.  If the target peer disconnected mid-flight the
+    // send_rpc_to call no-ops and the item is lost (matches drop-to-world semantics).
+    // Payload: u64 sender_netid (0 = host), u64 target_netid, XrrItemSnapshot.
+    PEER_GIVE_ITEM         = 0x3A,
 
-    // --- Authoritative reconciliation for non-item world objects ---
-    // Chunked: each packet carries (u16 count, count × {u16 id, str section}).
-    // count == 0 is the terminator chunk; on receipt peer runs reconciliation:
-    //   • peer-local id NOT in host set    → release (covers host-removed all.spawn)
-    //   • section mismatch                  → release; mirror with fresh local id
-    //   • peer-local id in host set         → record identity link N → N
-    //   • host id absent from peer's alife  → spawn mirror, record host_id → local_id
-    // Chunking pattern mirrors JOIN_PHYS_OBJECTS.
-    JOIN_OBJECTS_AUTH    = 0x74, // host → joining peer: full non-item world-object set
+    // --- NPC / alife sync ---
+    ALIFE_ENTITY_ONLINE     = 0x3B,  // entity went online on host level → create mirror on client
+    ENTITY_RELEASED         = 0x3C,  // entity died/released on host → release mirror on client
+    ALIFE_NPC_STATE_BULK    = 0x3D,  // per-tick delta state for online stalkers/monsters
+    ALIFE_NPC_SCRIPT_ANIM   = 0x3E,  // NPC play_cycle / add_animation event (sentinel flags 0xFF/0xFE/0xFD reuse it)
+    ALIFE_NPC_WEAPON_CHANGE = 0x3F,  // NPC active weapon section changed
+    ALIFE_NPC_INVENTORY     = 0x40,  // full inventory sync for a mirrored NPC
+    GRENADE_THROW           = 0x41,  // NPC grenade throw event
+    NPC_DIED                = 0x42,  // NPC died — peer ragdolls mirror via Die()
+    PEER_NPC_KILLED         = 0x43,  // peer → host: peer killed an NPC (host_id), host triggers death
+    PEER_NPC_HIT            = 0x44,  // peer → host: peer's actor hit a mirrored NPC
+    NPC_HIT_PEER            = 0x45,  // host → peer: mirrored NPC hit the peer's player proxy
 
-    // --- Grenade-throw ID link (paired with PLAYER_GRENADE_THROW = 0x24) ---
-    // After the host spawns its own grenade in response to a peer-thrown
-    // PLAYER_GRENADE_THROW, the host echoes the host-assigned alife ID back
-    // to the originating peer so it can record host_id ↔ peer_local_id in
-    // xrr_mirror_map. Without this, host-authoritative messages about the
-    // grenade (PHYS_STATE_BULK, TELE_GRAB, ...) carry the host's id and fail
-    // to resolve on the originator. Other peers learn the host id from the
-    // relayed PLAYER_GRENADE_THROW directly (no LINK needed).
-    // Payload: u32 host_grenade_id, u32 peer_local_grenade_id.
-    PLAYER_GRENADE_LINK  = 0x75,
-
-    // --- Mutant control-state edge (host → all, reliable) ---
-    // One channel for every rising/falling control-state edge on a mutant
-    // mirror: host detects the edge (rising edges from the per-tick broadcast in
-    // xrr_ai_broadcast.cpp; falling edges from the vanilla control chokepoints
-    // via engine-bridge senders), peer replays it on the mirror by driving the
-    // matching vanilla CControl* so the engine's own eventAnimationEnd plumbing
-    // runs the animation.  See MonsterControlEdge for the action codes and which
-    // ones carry an arg byte.
+    // MONSTER_CONTROL_EDGE — one channel for every rising/falling control-state edge
+    // on a mutant mirror: host detects the edge (rising edges from the per-tick
+    // broadcast in xrr_ai_broadcast.cpp; falling edges from the vanilla control
+    // chokepoints via engine-bridge senders), peer replays it on the mirror by
+    // driving the matching vanilla CControl* so the engine's own eventAnimationEnd
+    // plumbing runs the animation.  See MonsterControlEdge for the action codes and
+    // which ones carry an arg byte.
     // Payload: u16 host_id, u8 action (MonsterControlEdge), u8 arg (0 if unused).
-    // Slots 0x77–0x7E are free gaps (folded into this message 2026-05-28).
-    MONSTER_CONTROL_EDGE = 0x76,
+    MONSTER_CONTROL_EDGE    = 0x46,
 
-    // --- Stalker planner-state transition (host → all) ---
-    // Reliable rising-edge signal: stalker's ObjectHandler planner action
-    // state_id changed.  Drives the mirror's Layer 2 torso animation override
-    // (CStalkerAnimationManager::set_mirror_planner_state) within one RTT of
-    // the host transition, instead of within one bulk-broadcast tick (~50–100ms
-    // lag).  Supersedes the polled AI_PLANNER_STATE bit on ALIFE_NPC_STATE_BULK
-    // (kept reserved for mid-version peers).
+    // STALKER_PLANNER_EDGE — reliable rising-edge signal: stalker's ObjectHandler
+    // planner action state_id changed.  Drives the mirror's Layer 2 torso animation
+    // override (CStalkerAnimationManager::set_mirror_planner_state) within one RTT
+    // of the host transition, instead of within one bulk-broadcast tick.  Supersedes
+    // the polled AI_PLANNER_STATE bit on ALIFE_NPC_STATE_BULK (kept reserved for
+    // mid-version peers).
     // Payload: u16 host_id, u8 planner_state.
-    STALKER_PLANNER_EDGE = 0x7F,
+    STALKER_PLANNER_EDGE    = 0x47,
 
-    // --- Intra-level quest/dialog actor teleport (radius-gated party follow) ---
-    // Patched xr_effects.teleport_actor resolves its destination from the patrol
-    // path (deterministic on every client) but does NOT move the local actor;
-    // instead it routes the move through the host so nearby teammates follow.
-    //   PEER_TELEPORT_REQUEST (peer → host): peer reached a teleport effect.
-    //     Host applies to itself if in range, then re-broadcasts TELEPORT_ALL to
-    //     all peers (incl. originator) verbatim.
-    //   TELEPORT_ALL (host → peers): authoritative move.  Each recipient applies
-    //     iff dest level == current level AND dist(actor, origin) <= radius AND
-    //     not within the dedup cooldown of the same dest (absorbs info-portion-
-    //     driven re-fires).  Apply path fires Lua OnTeleportApply.
-    // Identical payload for both: f32 dest_x,y,z, f32 heading, u8 has_dir,
-    //                            f32 orig_x,y,z, u16 gvid, f32 radius.
-    PEER_TELEPORT_REQUEST = 0x80, // peer → host: reached a teleport effect
-    TELEPORT_ALL          = 0x81, // host → peers: authoritative radius-gated move
+    MONSTER_ABILITY_EFFECT  = 0x48,  // host → peer: monster special attack effect on peer's actor
+    SOUND                   = 0x49,  // NPC sound replication
 
-    // --- Join-bulk completion sentinel (host → peer, reliable, empty) ───────────
-    // Sent after the full join bulk has been queued to a peer — i.e. after Phase B
-    // (sync_join_all) AND the mirror-spawn snapshot (EmitJoinSyncTo in OnClientReady).
-    // Companion to JOIN_PRE_COMPLETE (0x2E), which only ends Phase A.  The peer uses
-    // this (plus a drained mirror-spawn queue) as its "world ready" signal to release
-    // the level-transition load-screen hold — see XrrNetManager::world_sync_ready /
-    // xrr_should_hold_load.  Budget-exempt like the other join sentinels.
-    JOIN_BULK_COMPLETE    = 0x82, // host → peer: full join bulk delivered
+    // --- NPC interaction (lock / trade / relations) ---
+    NPC_LOCK              = 0x4A,  // peer → host: request exclusive dialog with NPC
+    NPC_LOCK_RESULT       = 0x4B,  // host → peer: grant/deny
+    NPC_UNLOCK            = 0x4C,  // peer → host → all: release NPC dialog lock
+    TRADER_STOCK          = 0x4D,  // peer → host: request trader inventory
+    TRADER_STOCK_RESP     = 0x4E,  // host → peer: full NPC inventory snapshot
+    TRADER_BUY            = 0x4F,  // peer → host: peer bought item from NPC
+    TRADER_SELL           = 0x50,  // peer → host: peer sold item to NPC
+    TRADER_DELTA          = 0x51,  // host → all: item added/removed from trader
+    RELATION_SYNC         = 0x52,  // host → peer: community goodwill + rep/rank after cascade
 
-    // --- AI helicopter sync (host-authoritative kinematic mirror) ──────────────
+    // --- Map / PDA / notifications ---
+    MAP_SPOT_DELTA        = 0x53,  // host → peers: real-time role/faction spot add/remove
+    GAME_NEWS             = 0x54,  // host → peers: PDA notification (caption, text, texture, delay, showtime, type)
+    STAT_INCREMENT        = 0x55,  // host → peer(s): increment a game_statistics counter
+    RANKING_REQUEST       = 0x56,  // peer → host: request ranking list (carries actor rank)
+    RANKING_RESPONSE      = 0x57,  // host → peer: top-N ranking entries (opaque Lua blob)
+    PDA_INFO              = 0x58,  // host → all: NPC PDA generated info blob
+    PDA_ACTION            = 0x59,  // peer → host: stash/route/rf reveal request
+
+    // --- Containers / world items / world objects / interactables ---
+    INTERACT              = 0x5A,  // door/campfire/button activate (paired with JOIN_INTERACTABLES)
+    CONTAINER_REQUEST     = 0x5B,  // peer → host: request full box contents on open
+    CONTAINER_CONTENTS    = 0x5C,  // host → peer: full inventory box item list
+    CONTAINER_DELTA       = 0x5D,  // any → host → all: item taken/put from box or corpse
+    WORLD_ITEM_SPAWN      = 0x5E,  // host → peers: ground item appeared (drop, spawn, online)
+    WORLD_ITEM_REMOVE     = 0x5F,  // host → peers: ground item disappeared (pickup, destroy, offline)
+
+    // WORLD_ITEM_LINK_LOCAL — host echoes back the host-assigned alife ID for an
+    // item the dropper just sent via PLAYER_ITEM_DROP, so the dropper can record
+    // host_id ↔ peer_local_id in its world-items tracking maps.  Without this,
+    // host-side WORLD_ITEM_REMOVE for the dropper's item can't resolve to the
+    // dropper's local entity.  Payload: u32 host_id, u32 peer_local_id.
+    WORLD_ITEM_LINK_LOCAL = 0x60,
+
+    // WORLD_OBJECT_SPAWN / _REMOVE — non-item dynamic visuals (debris, lamps,
+    // generic physic props, vehicles — anything CSE_PHSkeleton-derived that isn't a
+    // CSE_ALifeItem or CSE_ALifeCreatureAbstract).  Parallel to the WORLD_ITEM
+    // channel; shares the host_id ↔ peer_local_id translation map in xrr_mirror_map
+    // so physics sync / telekinesis / artifact sync all resolve non-item mirrors
+    // transparently.  JOIN_OBJECTS_AUTH carries the chunked join-bulk reconciliation
+    // for this channel (each packet: u16 count, count × {u16 id, str section};
+    // count == 0 terminates — mirrors JOIN_PHYS_OBJECTS chunking).
+    // Payload (SPAWN): u32 host_id, str section, str visual,
+    //                  f32 px,py,pz, f32 qx,qy,qz,qw, u32 lvid, u16 gvid.
+    // Payload (REMOVE): u32 host_id.
+    WORLD_OBJECT_SPAWN    = 0x61,  // host → peers: non-item dynamic visual came online
+    WORLD_OBJECT_REMOVE   = 0x62,  // host → peers: non-item dynamic visual destroyed/offline
+
+    PEER_STASH_DEPLOY     = 0x63,  // peer → host: forward deploy request (backpack/tent/sleepbag); host creates alife item + spot, broadcasts STASH_ADD
+    DESPAWN_REQUEST       = 0x64,
+
+    // --- Physics / destroyable / artifact / telekinesis ---
+    PHYS_STATE_BULK       = 0x65,  // host → peer: batched physics correction (unreliable, 10 Hz)
+    PHYS_IMPULSE          = 0x66,  // bidirectional: physics impulse event (reliable)
+    PEER_DESTROYABLE_HIT  = 0x67,  // peer → host: peer hit a destroyable/explosive/breakable object
+    DESTROYABLE_DESTROY   = 0x68,  // host → all: CDestroyablePhysicsObject or CBreakableObject destroyed
+    EXPLOSIVE_EXPLODE     = 0x69,  // host → all: CExplosiveItem exploded
+    ARTIFACT_POS          = 0x6A,  // host → peer: periodic wild artifact position correction (unreliable, 5 Hz)
+    ARTIFACT_REVEAL       = 0x6B,  // bidirectional: detector revealed an artifact
+    DETECTOR_BEEP         = 0x6C,  // bidirectional: detector beeped (unreliable)
+    TELE_GRAB             = 0x6D,  // host → all: physics object grabbed by telekinesis (reliable)
+    TELE_RELEASE          = 0x6E,  // host → all: object released or fired (reliable)
+
+    // --- AI helicopter sync (host-authoritative kinematic mirror) ---
     // A helicopter is a CEntity (not a creature, not a physics prop) that moves
     // kinematically while alive (shell Disable()d, MoveStep writes XFORM directly)
-    // and becomes a ragdoll on death.  It's a static all.spawn object, so its
-    // alife id is identical on host and peer — these messages key on that shared
-    // id directly (no mirror-map translation).  The peer suppresses its local
-    // ph_heli brain + integrator and renders a streamed transform; it forwards
-    // its own hits to the host and replays host-authoritative death/explosion.
+    // and becomes a ragdoll on death.  It's a static all.spawn object, so its alife
+    // id is identical on host and peer — these messages key on that shared id
+    // directly (no mirror-map translation) except HELI_SPAWN (peer-mint).
     //
     // HELI_STATE (unreliable, host→peers, ~17-20 Hz): per-tick kinematic pose +
     //   combat state.  Payload: u16 count, then per heli
     //     { u16 id, f32 px,py,pz, f32 qx,qy,qz,qw, u8 flags,
-    //       [if flags&0x2: f32  enemy_x, enemy_y, enemy_z] }
+    //       [if flags&0x2: f32 enemy_x, enemy_y, enemy_z] }
     //   flags: bit0 = dead, bit1 = has_enemy.  Peer interpolates pose at now-100ms
-    //   (snapshot lerp/slerp) and, when has_enemy, feeds enemy_pos into the mirror's
-    //   m_enemy + runs UpdateWeapons so MGun fire-trail / tracers + rockets are
-    //   produced by the heli's own code (local FX + local damage to the peer).
-    HELI_STATE            = 0x83,
+    //   and, when has_enemy, feeds enemy_pos into the mirror's m_enemy + runs
+    //   UpdateWeapons so MGun fire-trail/tracers + rockets are produced by the
+    //   heli's own code (local FX + local damage to the peer).
+    HELI_STATE            = 0x6F,
 
-    // HELI_LIFECYCLE (reliable, host→peers): authoritative state edge.
-    //   Payload: u16 id, u8 event (1=DEATH, 2=EXPLODE).  DEATH also carries
-    //   f32 lin_vel{3} + f32 ang_vel{3} (ragdoll seed — informational; peer keeps
-    //   using the streamed transform, seed reserved for a future local-physics
-    //   death option).  Peer replays the visual death/explosion and suppresses
-    //   its own local Die/Explode triggers.
-    HELI_LIFECYCLE        = 0x84,
+    // HELI_LIFECYCLE (reliable, host→peers): authoritative state edge.  Payload:
+    //   u16 id, u8 event (1=DEATH, 2=EXPLODE).  DEATH also carries f32 lin_vel{3} +
+    //   f32 ang_vel{3} (ragdoll seed — informational; peer keeps using the streamed
+    //   transform).  Peer replays the visual death/explosion and suppresses its own
+    //   local Die/Explode triggers.
+    HELI_LIFECYCLE        = 0x70,
 
     // PEER_HELI_HIT (reliable, peer→host): peer's actor damaged the helicopter.
     //   Mirrors PEER_DESTROYABLE_HIT.  Host applies Hit to its authoritative heli
-    //   (damages it + fires eHelicopterOnHit so its ph_heli brain aggros the
-    //   peer's proxy).  Payload: u64 sender_netid, u16 id, f32 power,
-    //   f32 dir{3}, u16 bone, u8 hit_type, f32 impulse.
-    PEER_HELI_HIT         = 0x85,
+    //   (damages it + fires eHelicopterOnHit so its ph_heli brain aggros the peer's
+    //   proxy).  Payload: u64 sender_netid, u16 id, f32 power, f32 dir{3}, u16 bone,
+    //   u8 hit_type, f32 impulse.
+    PEER_HELI_HIT         = 0x71,
 
     // HELI_SPAWN (reliable, host→peer + join-bulk): mint a mirror helicopter for a
     //   host-only (runtime / warfare-simulation) heli that isn't in the peer's
     //   all.spawn.  Carries the SE fields a bare alife->spawn_item won't set
     //   (startup_animation / engine_sound) so net_Spawn doesn't hit PlayCycle("").
-    //   Peer mints via spawn_item, records host_id → peer_local_id in xrr_mirror_map
-    //   (the peer's local id differs from the host id), and onlines it.  If the
-    //   peer already has the heli (static all.spawn, identity id) it's a no-op.
-    //   Payload: u16 host_id, str section, str visual, str startup_animation,
-    //            str engine_sound, f32 px,py,pz, f32 qx,qy,qz,qw, u32 lvid, u16 gvid.
-    HELI_SPAWN            = 0x86,
+    //   Peer mints via spawn_item, records host_id → peer_local_id in xrr_mirror_map,
+    //   and onlines it.  If the peer already has the heli (static all.spawn) it's a
+    //   no-op.  Payload: u16 host_id, str section, str visual, str startup_animation,
+    //   str engine_sound, f32 px,py,pz, f32 qx,qy,qz,qw, u32 lvid, u16 gvid.
+    HELI_SPAWN            = 0x72,
 
     // HELI_REMOVE (reliable, host→peer): release the mirror helicopter.  Sent when
     //   the host's heli net_Destroys (warfare despawn).  Peer resolves host_id via
     //   the mirror map and releases the local mirror.  Payload: u16 host_id.
-    HELI_REMOVE           = 0x87,
+    HELI_REMOVE           = 0x73,
 
-    // --- Route discovery sync (level-transition accessibility) ─────────────────
-    // Pair mirrors JOIN_ACHIEVEMENTS (0x6F) / ACHIEVEMENT_EARNED (0x70).  The
-    // vanilla ui_sr_teleport gate allows a transition only if the global
-    // "Accessible zone" flag (alife_storage_manager.get_state().opened_routes) is
-    // set OR the specific route has been discovered (mlr pstor "routes_<name>").
-    // Neither is synced natively, so a peer hits "Unknown path".
-    // JOIN_ROUTES is the bulk-at-join host→peer snapshot: the opened_routes flag
-    // plus every currently-discovered route pair (silent apply).  ROUTE_OPENED is
-    // the any↔any mid-game delta — opener sends, host re-broadcasts to all peers
-    // except sender; recipients apply via vanilla txr_routes.open_route (shows the
-    // "New path discovered" notification + sound).
-    // JOIN_ROUTES payload : u8 opened + u16 count + count × (sz map1, sz map2).
-    // ROUTE_OPENED payload: u16 count + count × (sz map1, sz map2).
-    JOIN_ROUTES          = 0x88, // host → joining peer: opened_routes flag + discovered pairs
-    ROUTE_OPENED         = 0x89, // any↔any: mid-game route-open delta (count=1)
+    // --- Cross-cutting deltas (mid-game; bulk counterparts live in the join section) ---
+
+    // INFO_PORTION_DISABLE — any↔any: actor disabled an info portion; re-broadcast
+    // to others.  Disable half of the give/disable pair whose give path + bulk-at-
+    // join snapshot is JOIN_INFO_PORTIONS (0x10).
+    INFO_PORTION_DISABLE  = 0x74,
+
+    // ACHIEVEMENT_EARNED — any↔any mid-game single unlock delta (count=1).  Peer-
+    // originator sends to host; host applies the full reward path (incl. host-only
+    // Bucket 3 stash spawn for "tourist") and re-broadcasts to all peers except
+    // originator.  Each peer's apply runs the full per-actor reward path (news +
+    // rank/rep + Bucket 2 cash / faction unlocks).  Bulk-at-join snapshot is
+    // JOIN_ACHIEVEMENTS (0x19).  Payload: u16 count + count × sz-prefixed string.
+    ACHIEVEMENT_EARNED    = 0x75,
+
+    // ROUTE_OPENED — any↔any mid-game route-open delta.  Opener sends; host
+    // re-broadcasts to all peers except sender; recipients apply via vanilla
+    // txr_routes.open_route (shows "New path discovered" notification + sound).
+    // Bulk-at-join snapshot is JOIN_ROUTES (0x1A).
+    // Payload: u16 count + count × (sz map1, sz map2).
+    ROUTE_OPENED          = 0x76,
+
+    // Mines (planted explosives: mine_new / ied_new / ied_rpg_new).
+    PEER_MINE_PLANT       = 0x77,  // peer → host: forward txr_mines.plant_bomb action
+    MINE_SYNC             = 0x78,  // host → peer(s): register planted mine in _mines table
+
+    // Sleep coordination (5m proximity gate + host-authoritative time skip).
+    SLEEP_REQUEST         = 0x79,  // peer → host: request a sleep (u8 hours)
+    SLEEP_BEGIN           = 0x7A,  // host → peer(s): begin fade-out FX (u8 hours, informational)
+
+    // Intra-level quest/dialog actor teleport (radius-gated party follow).
+    // Patched xr_effects.teleport_actor resolves its destination from the patrol
+    // path (deterministic on every client) but does NOT move the local actor;
+    // instead it routes the move through the host so nearby teammates follow.
+    //   PEER_TELEPORT_REQUEST (peer → host): peer reached a teleport effect.  Host
+    //     applies to itself if in range, then re-broadcasts TELEPORT_ALL to all
+    //     peers (incl. originator) verbatim.
+    //   TELEPORT_ALL (host → peers): authoritative move.  Each recipient applies iff
+    //     dest level == current level AND dist(actor, origin) <= radius AND not
+    //     within the dedup cooldown of the same dest.  Apply path fires Lua
+    //     OnTeleportApply.
+    // Identical payload for both: f32 dest_x,y,z, f32 heading, u8 has_dir,
+    //                             f32 orig_x,y,z, u16 gvid, f32 radius.
+    PEER_TELEPORT_REQUEST = 0x7B,  // peer → host: reached a teleport effect
+    TELEPORT_ALL          = 0x7C,  // host → peers: authoritative radius-gated move
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

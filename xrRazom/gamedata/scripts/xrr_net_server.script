@@ -62,7 +62,7 @@ function OnPlayerConnected(player_netid, nickname)
     end
 end
 
--- Called by DLL when the client's actor is alive on the real level (CLIENT_READY 0x14).
+-- Called by DLL when the client's actor is alive on the real level (CLIENT_READY 0x03).
 -- This is the correct moment for all heavy sync.
 -- lvid/gvid are the peer's navigation vertex IDs, needed to correctly place the proxy NPC.
 -- weapon_section and active_slot are the peer's current weapon for initial sync.
