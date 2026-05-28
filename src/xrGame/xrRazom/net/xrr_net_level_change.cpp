@@ -118,26 +118,20 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
         ++peer_idx;
     }
 
-    // ── 2. Collect stale proxy host IDs for deferred alife release ────────────
+    // Proxies need no deferred release: they spawn flCanSave=FALSE (never
+    // serialized) and the engine's net_Stop/Unload frees the live CObjects on
+    // transition. Fresh proxies are spawned when peers re-send CLIENT_READY.
 
-    m_stale_cleanup.clear_proxies();
-    for (const auto& peer : m_players.peers())
-    {
-        u32 hid = player_dummy_host_id(peer.netid);
-        if (hid != 0)
-            m_stale_cleanup.add_proxy(hid);
-    }
-
-    // ── 3. Clear level-specific tracking state ────────────────────────────────
+    // ── 2. Clear level-specific tracking state ────────────────────────────────
 
     reset_level_state();
 
-    // ── 4. Allow sync_join_all to re-run on the new level's CLIENT_READY ──────
+    // ── 3. Allow sync_join_all to re-run on the new level's CLIENT_READY ──────
 
     for (const auto& peer : m_players.peers())
         m_players.clear_ready(peer.netid);
 
-    // ── 5. Reset broadcast state (host never calls set_game_loaded(false)
+    // ── 4. Reset broadcast state (host never calls set_game_loaded(false)
     //       during its own transition — this is the only place). ───────────────
 
     m_game_loaded = false;
@@ -254,39 +248,32 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
         }
     }
 
-    // ── 4. Collect stale proxy host IDs for deferred alife release ────────────
+    // Proxies need no deferred release: they spawn flCanSave=FALSE (never
+    // serialized — the loaded save contains none) and the load's net_Stop/Unload
+    // frees the live CObjects. Fresh proxies spawn on peer CLIENT_READY.
 
-    m_stale_cleanup.clear_proxies();
-    for (const auto& peer : m_players.peers())
-    {
-        u32 hid = player_dummy_host_id(peer.netid);
-        if (hid != 0)
-            m_stale_cleanup.add_proxy(hid);
-    }
-
-    // ── 5. Clear level-specific tracking state ───────────────────────────────
+    // ── 4. Clear level-specific tracking state ───────────────────────────────
 
     reset_level_state();
 
-    // ── 6. Allow sync_join_all to re-run on CLIENT_READY after reload ────────
+    // ── 5. Allow sync_join_all to re-run on CLIENT_READY after reload ────────
 
     for (const auto& peer : m_players.peers())
         m_players.clear_ready(peer.netid);
 
-    // ── 7. Reset broadcast state ─────────────────────────────────────────────
+    // ── 6. Reset broadcast state ─────────────────────────────────────────────
     // Don't set m_game_loaded = false: same-level QuickLoad won't fire
     // actor_on_first_update, so the flag would stay false forever — gating
     // dispatch_pending and blocking CLIENT_READY from reconnecting peers.
     // Cross-level MakeReconnect calls set_game_loaded(true) from
-    // actor_on_first_update; calling it here is idempotent (stale lists
-    // already cleared after the first run).
+    // actor_on_first_update; calling it here is idempotent.
 
     m_ai_broadcast.reset();
     m_phys_broadcast.reset();
     xrr_player_sync_reset();
-    set_game_loaded(true);   // releases stale proxies + keeps dispatch gate open
+    set_game_loaded(true);   // keeps dispatch gate open
 
-    // ── 8. Reload PeerDb from sidecar, preserving live connection state ──────
+    // ── 7. Reload PeerDb from sidecar, preserving live connection state ──────
 
     m_peer_db.clear();
     m_peer_db.load(save_name);

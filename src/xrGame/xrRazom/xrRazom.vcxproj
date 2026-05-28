@@ -317,8 +317,6 @@
     <ClInclude Include="net\xrr_net_sockets.h" />
     <ClInclude Include="net\xrr_pending_join.h" />
     <ClInclude Include="net\xrr_send_channel.h" />
-    <ClCompile Include="net\xrr_stale_entity_cleanup.cpp" />
-    <ClInclude Include="net\xrr_stale_entity_cleanup.h" />
     <!-- player/ -->
     <ClCompile Include="player\xrr_player_manager.cpp" />
     <ClCompile Include="player\xrr_proxy_stalker.cpp" />

@@ -240,8 +240,6 @@ void XrrNetManager::set_game_loaded(bool loaded)
         Msg("[xrRazom] set_game_loaded(true): actor money=%u, pending_restore=%s",
             money, m_pending_restore.has_pending() ? "yes" : "no");
 
-        m_stale_cleanup.release_all();
-
         // Host post-transition: the new level just went live. Arm the broadcast
         // settle so the AI/physics broadcast and deferred CLIENT_READY wait for
         // the engine to finish placing entities. Only set on a transition (via
@@ -955,7 +953,6 @@ void XrrNetManager::end_session()
 
     // Player dummy tracking — wipe host↔client ID maps.
     clear_player_dummy_maps();
-    m_stale_cleanup.clear();
     m_npc_inv_queue.clear();
 
     {

@@ -11,7 +11,6 @@
 #include "../mirror/xrr_mirror_registry.h"
 #include "../mirror/xrr_npc_inventory_queue.h"
 #include "../sync/xrr_online_bulk.h"
-#include "xrr_stale_entity_cleanup.h"
 #include "../player/xrr_player_sync.h"  // XrrPlayerSyncState (m_player_sync)
 #include "../sync/xrr_physics_sync.h"  // XrrPhysBroadcast (m_phys_broadcast)
 #include "xrr_transport.h"           // transport accessors + Steam interface types
@@ -407,16 +406,13 @@ public:
     bool    consume_pending_auto_rejoin()    { bool v = m_pending_auto_rejoin; m_pending_auto_rejoin = false; return v; }
 
     // Full level-state teardown: clears mirror registry + dummy ID maps +
-    // per-level sync caches + pending restore. Mirror NPCs need no explicit
-    // release — they spawn flCanSave=FALSE (never serialized) and the engine's
-    // net_Stop/Unload destroys the live CObjects for free. Host callers must
-    // still collect proxy IDs (m_stale_cleanup) BEFORE this call because it
-    // wipes the dummy maps that proxy collection reads.
+    // per-level sync caches + pending restore. Mirrors and proxies need no
+    // explicit release — they spawn flCanSave=FALSE (never serialized) and the
+    // engine's net_Stop/Unload destroys the live CObjects for free.
     void    reset_level_state();
 
     // Low-level pieces — prefer reset_level_state() unless only a subset is needed.
     void    clear_level_sync_state();
-    void    clear_stale_entity_lists() { m_stale_cleanup.clear(); }
     void    clear_player_dummy_maps() { m_dummies.clear(); }
 
     // Host → peer: relay a hit on a player-dummy proxy to the owning peer's actor.
@@ -556,7 +552,6 @@ public:
 private:
 
     XrrPlayerDummyRegistry   m_dummies;
-    XrrStaleEntityCleanup    m_stale_cleanup;
     XrrNpcInventoryQueue     m_npc_inv_queue;
 public:
     void queue_npc_inventory(u32 host_id, xr_vector<u8> payload)

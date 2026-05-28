@@ -165,20 +165,6 @@ void CALifeStorageManager::load(void* buffer, const u32& buffer_size, LPCSTR fil
 	for (I = B; I != E; ++I)
 		(*I).second->on_register();
 
-	// [xrRazom] Purge peer proxy objects baked into the save while peers were online.
-	// All objects are offline at this point — direct release avoids GE_DESTROY.
-	{
-		xr_vector<CSE_Abstract*> stale;
-		for (const auto& kv : objects().objects())
-			if (strncmp(*kv.second->s_name, "stalker_xrr_proxy", 17) == 0)
-				stale.push_back(kv.second);
-		for (CSE_Abstract* se : stale)
-		{
-			Msg("[xrRazom] Purging stale peer proxy id=%u section=%s", se->ID, *se->s_name);
-			release(se, true);
-		}
-	}
-
 	if (!g_pGameLevel)
 		return;
 

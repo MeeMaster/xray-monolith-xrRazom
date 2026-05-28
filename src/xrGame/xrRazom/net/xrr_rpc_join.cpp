@@ -333,7 +333,6 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             // ConsumePendingAutoRejoin() and calls StartGame → fresh new game →
             // xrr_override_actor_level moves actor using pending_join data.
             mgr->set_game_loaded(false);          // reset baselines
-            mgr->clear_stale_entity_lists();      // stale IDs invalid after fresh start
             mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);  // re-set
             mgr->set_host_directed_level_change(true);
             mgr->set_pending_auto_rejoin(true);

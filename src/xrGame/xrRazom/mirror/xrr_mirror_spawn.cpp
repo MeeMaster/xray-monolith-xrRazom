@@ -74,8 +74,8 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             // cross-level autosave reload resurrects NO stale mirrors. Set here —
             // after spawn_item/register_object, not via CALifeSimulatorBase::create
             // — so it touches only the save path, never runtime alife control.
-            // Replaces the collect_stale_mirrors / XrrStaleEntityCleanup mirror
-            // release machinery.
+            // (Replaced the old deferred stale-mirror collect/release machinery;
+            // host proxies use the same flag in xrr_peer_proxy::spawn_peer_proxy.)
             if (auto* ao = smart_cast<CSE_ALifeObject*>(se))
                 ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
 

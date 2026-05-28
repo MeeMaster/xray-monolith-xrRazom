@@ -584,6 +584,15 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     if (auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
         alife->switch_online(dyn);
 
+    // Proxies are re-synced from the peer on every level — never persist one into
+    // a host save. Clearing flCanSave (after switch_online, so it's save-path only,
+    // never the create() m_bALifeControl branch) excludes the proxy + its child
+    // subtree from serialization, so a transition autosave / manual save reload
+    // resurrects no stale proxy. Same treatment as mirror NPCs (xrr_mirror_spawn);
+    // the engine's net_Stop/Unload frees the live CObject on quit/transition.
+    if (auto* ao = smart_cast<CSE_ALifeObject*>(se))
+        ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+
     // Restore persisted community/personal relations for the new proxy ID.
     if (pd)
         restore_proxy_relations(proxy_id, *pd);
