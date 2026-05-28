@@ -313,6 +313,13 @@ void xrr_on_heli_explode(CHelicopter* heli);
 // False when this machine is a connected peer.
 bool xrr_is_host();
 
+// Shared MONSTER_CONTROL_EDGE sender (host-only).  All mutant control-edge
+// broadcasts go through this — the engine-bridge END/GROUND senders below
+// delegate to it, and xrr_ai_broadcast.cpp calls it directly for the rising
+// edges.  `action` is a MonsterControlEdge code (see xrr_net_rpc.h); `arg`
+// carries the jump entry-state / rotation-jump flags and is 0 otherwise.
+void xrr_send_monster_control_edge(u16 host_id, u8 action, u8 arg = 0);
+
 // Mutant jump grounding broadcast — host-only.  Called from
 // CControlJump::grounding() so peers receive a reliable signal at the exact
 // moment vanilla detects ground contact (via ray pick or velocity bounce),

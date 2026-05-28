@@ -419,7 +419,7 @@ static void apply_monster_visibility(CBaseMonster* bm, u8 prev_flags, u8 flags)
 static bool apply_monster_jump(CBaseMonster* /*bm*/, u8 /*prev_flags*/, u8 flags)
 {
     // Mirror jump activation + grounding both happen out-of-band via reliable
-    // messages (MONSTER_JUMP_BEGIN and MONSTER_JUMP_GROUND).  This function
+    // MONSTER_CONTROL_EDGE (MCE_JUMP_BEGIN and MCE_JUMP_GROUND).  This function
     // only reports whether a jump is currently active so the caller can skip
     // locomotion sync (which would visually compete with the jump cycle).
     return (flags & FLAG_MONSTER_JUMP) != 0;
@@ -481,7 +481,7 @@ static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
     case MA_THREATEN_ANIM:
         // Direct SetCurAnim(eAnimThreaten) by bloodsucker/dog/pseudodog/flesh
         // (separate path from CControlThreaten — that com is handled via
-        // MONSTER_THREATEN_BEGIN/END since 2026-05-26).
+        // MONSTER_CONTROL_EDGE / MCE_THREATEN_* since 2026-05-26).
         bm->anim().set_override_animation(eAnimThreaten);
         break;
     case MA_ATTACK_ON_RUN_L:
@@ -494,12 +494,12 @@ static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
         bm->anim().set_override_animation(eAnimCapturePrepare, 1);
         break;
     // MA_CONTROLLER_PSY_0..3 cases removed — controller psy-hit now syncs via
-    // vanilla CControllerPsyHit on the mirror (MONSTER_PSY_HIT_BEGIN/END).
+    // vanilla CControllerPsyHit on the mirror (MONSTER_CONTROL_EDGE / MCE_PSY_HIT_*).
     // The xrr_ability byte still cycles 0..3 on host (CControllerPsyHit::on_event
     // updates it as each stage starts) and is broadcast, but the visual is
     // driven by the mirror's own com running through eventAnimationEnd —
     // PlayCycle would clobber the captured eControlAnimation slot.
-    // See xrr_handle_monster_psy_hit_begin in this file.
+    // See xrr_handle_monster_control_edge (MCE_PSY_HIT_*) in this file.
     // MA_RUN_ATTACK case removed — eControlRunAttack rarely activates in
     // practice (its check_start_conditions are very strict).  What visually
     // looks like "attack while running" comes through
@@ -508,10 +508,10 @@ static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
     // in xrr_ai_flags.h for wire-format backward compat but no longer emitted
     // or consumed.
     // MA_ROTATION_JUMP_L/R cases removed — rotation jumps now sync via vanilla
-    // CControlRotationJump on the mirror (MONSTER_ROTATION_JUMP_BEGIN/END
-    // messages).  See xrr_handle_monster_rotation_jump_begin in this file.
+    // CControlRotationJump on the mirror (MONSTER_CONTROL_EDGE / MCE_ROT_JUMP_*).
+    // See xrr_handle_monster_control_edge (MCE_ROT_JUMP_*) in this file.
     // MA_GIGANT_STOMP case removed — threaten/stomp now syncs via vanilla
-    // CControlThreaten on the mirror (MONSTER_THREATEN_BEGIN/END).  Per-monster
+    // CControlThreaten on the mirror (MONSTER_CONTROL_EDGE / MCE_THREATEN_*).  Per-monster
     // animation correctness too: the old PlayCycle hardcoded "stand_kick_0"
     // (pseudogigant-specific) which silently broke snork (its threaten anim
     // is "stand_threaten_0" — wrong motion ID on snork's skeleton, PlayCycle
@@ -521,7 +521,7 @@ static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
     // sound (pseudogigant stomp explosion etc.) which the standard NPC sound
     // replication carries to peer — no need for the ad-hoc playback the old
     // case had.
-    // See xrr_handle_monster_threaten_begin in this file.
+    // See xrr_handle_monster_control_edge (MCE_THREATEN_*) in this file.
     case MA_POLTER_FLAME:
         break;
     case MA_BURER_TELE:
@@ -934,297 +934,137 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
     }
 }
 
-// ── MONSTER_JUMP_BEGIN handler ───────────────────────────────────────────────
-// Peer-side activation of vanilla CControlJump on a mirrored monster, in
-// response to host's CControlJump::activate rising edge.  Decodes entry_state
-// = (cur << 4) | prev (4-bit EStateAnimJump each) and routes to
-// CControlManagerCustom::mirror_jump which seeds the anim state machine so
-// the engine drives prepare→glide phase advance via eventAnimationEnd.
-// Misses are tolerated: handler silently no-ops if mirror is not yet spawned
-// or has gone offline; host's next ALIFE_NPC_STATE_BULK still carries the
-// FLAG_MONSTER_JUMP/JUMP_GROUND bits so the apply path stays consistent.
-void xrr_handle_monster_jump_begin(XrrReader& rd)
-{
-    u16 host_id     = rd.r_u16();
-    u8  entry_state = rd.r_u8();
-    if (!rd.good()) return;
+// ── Monster control-state edge (MONSTER_CONTROL_EDGE) ────────────────────────
+// One sender + one handler for every rising/falling control-state edge on a
+// mutant mirror.  Host detects the edge and broadcasts; peer resolves the
+// mirror once, then drives the matching vanilla CControl* so the engine's own
+// eventAnimationEnd plumbing runs the animation.  Action codes: MonsterControlEdge.
 
-    // NPC mirrors use MirrorRegistry (host_id → client_id), same as
-    // ALIFE_NPC_STATE_BULK apply.  xrr_resolve_host_id is for items / world
-    // objects / grenades — wrong for AI mirrors.
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
-    u16 client_id = mgr->mirrors().client_id(host_id);
-    if (client_id == u16(-1)) return;
-    CObject* obj = Level().Objects.net_Find(client_id);
-    CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
-    if (!bm) return;
-
-    bm->com_man().mirror_jump((entry_state >> 4) & 0x0F, entry_state & 0x0F);
-}
-
-// ── MONSTER_JUMP_GROUND host-side send (engine bridge) ───────────────────────
-// Called from CControlJump::grounding() on the host — the exact moment vanilla
-// decides the jump landed (via update_frame's ray pick or velocity-bounce
-// event).  Sub-second windows make this far more reliable than the
-// FLAG_MONSTER_JUMP_GROUND bit on ALIFE_NPC_STATE_BULK (unreliable + skip).
-void xrr_send_monster_jump_ground(u16 host_id)
+// Shared host→all sender.  The engine-bridge falling-edge senders below delegate
+// here; xrr_ai_broadcast.cpp calls it directly for the rising edges.
+void xrr_send_monster_control_edge(u16 host_id, u8 action, u8 arg)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return;
     XrrWriter w;
     w.w_u16(host_id);
-    mgr->send_rpc_all(XrrMsgType::MONSTER_JUMP_GROUND, w.buf);
+    w.w_u8(action);
+    w.w_u8(arg);
+    mgr->send_rpc_all(XrrMsgType::MONSTER_CONTROL_EDGE, w.buf);
 }
 
-// ── MONSTER_JUMP_GROUND handler (peer-side) ──────────────────────────────────
-// Bridges glide→ground on the mirror by calling vanilla CControlJump::grounding()
-// directly.  grounding() short-circuits its host-only side effects (path-builder,
-// dir_stop) via xrr_mirror_anim and just advances the anim state machine to
-// eStateGround → select_next_anim_state writes state_ground.motion.
-void xrr_handle_monster_jump_ground(XrrReader& rd)
+// Engine-bridge falling-edge senders — signatures unchanged so the vanilla
+// control chokepoints (CControlJump::grounding/stop, CControlRotationJump /
+// CControllerPsyHit / CControlThreaten ::notify_end/deactivate) keep calling
+// them verbatim.
+void xrr_send_monster_jump_ground      (u16 id) { xrr_send_monster_control_edge(id, MCE_JUMP_GROUND); }
+void xrr_send_monster_jump_end         (u16 id) { xrr_send_monster_control_edge(id, MCE_JUMP_END); }
+void xrr_send_monster_rotation_jump_end(u16 id) { xrr_send_monster_control_edge(id, MCE_ROT_JUMP_END); }
+void xrr_send_monster_psy_hit_end      (u16 id) { xrr_send_monster_control_edge(id, MCE_PSY_HIT_END); }
+void xrr_send_monster_threaten_end     (u16 id) { xrr_send_monster_control_edge(id, MCE_THREATEN_END); }
+
+// Peer-side replay.  Resolve the mirror once (MirrorRegistry host_id → client_id,
+// same as ALIFE_NPC_STATE_BULK apply), then per-action smart_cast + capturer
+// guard + the exact vanilla call the former nine xrr_handle_monster_* handlers
+// used.  The capturer guard (jc owns eControlAnimation) protects every falling
+// edge against double-fire and against arrival after a fresh BEGIN replaced
+// state — a single miss only briefly parks the mirror until the next activation.
+void xrr_handle_monster_control_edge(XrrReader& rd)
 {
-    u16 host_id = rd.r_u16();
+    const u16 host_id = rd.r_u16();
+    const u8  action  = rd.r_u8();
+    const u8  arg     = rd.r_u8();
     if (!rd.good()) return;
 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return;
-    u16 client_id = mgr->mirrors().client_id(host_id);
+    const u16 client_id = mgr->mirrors().client_id(host_id);
     if (client_id == u16(-1)) return;
     CObject* obj = Level().Objects.net_Find(client_id);
-    CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
-    if (!bm) return;
+    if (!obj) return;
 
-    auto* jc = bm->com_man().get_jump_control();
-    if (!jc) return;
-    // Only act if jc currently owns eControlAnimation — otherwise mirror_jump
-    // hasn't activated yet (BEGIN message in flight) and grounding would write
-    // through the wrong capturer.  Vanilla's host-side flow will re-send
-    // grounding implicitly if the peer reconnects mid-jump, but a single miss
-    // here just leaves the mirror parked at glide pose briefly until the
-    // next jump activation resets state.
-    if (bm->control().get_capturer(ControlCom::eControlAnimation) != jc) return;
-    jc->grounding();
-}
-
-// ── MONSTER_JUMP_END host-side send (engine bridge) ──────────────────────────
-// Called from CControlJump::stop() on the host so the mirror exits glide
-// cleanly even on the termination paths that don't go through grounding()
-// (velocity bounce while airborne, ePrepareSkip with no glide, etc.).
-void xrr_send_monster_jump_end(u16 host_id)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
-    XrrWriter w;
-    w.w_u16(host_id);
-    mgr->send_rpc_all(XrrMsgType::MONSTER_JUMP_END, w.buf);
-}
-
-// ── MONSTER_JUMP_END handler (peer-side) ─────────────────────────────────────
-// Calls jc->stop() to fire eventJumpEnd → CControlManagerCustom catches it
-// and calls m_man->release(eControlJump) → on_release frees the four pure
-// controls (eControlAnimation back to CControlAnimationBase) so locomotion
-// SelectAnimation resumes writing motion on the next tick.
-void xrr_handle_monster_jump_end(XrrReader& rd)
-{
-    u16 host_id = rd.r_u16();
-    if (!rd.good()) return;
-
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
-    u16 client_id = mgr->mirrors().client_id(host_id);
-    if (client_id == u16(-1)) return;
-    CObject* obj = Level().Objects.net_Find(client_id);
-    CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
-    if (!bm) return;
-
-    auto* jc = bm->com_man().get_jump_control();
-    if (!jc) return;
-    // Only stop if jc still owns the slot — guards against double-fire
-    // (host can call stop() multiple times in pathological cases) and against
-    // arrival after a fresh BEGIN already replaced state.
-    if (bm->control().get_capturer(ControlCom::eControlAnimation) != jc) return;
-    jc->stop();
-}
-
-// ── MONSTER_ROTATION_JUMP_BEGIN handler ──────────────────────────────────────
-// Peer-side activation of vanilla CControlRotationJump on a mirror, response
-// to host's CControlRotationJump::activate rising edge.  Decodes flags byte
-// (bit 0=right_side, bit 1=eStopAtOnce, bit 2=eRotateOnce), routes via
-// CControlManagerCustom::mirror_rotation_jump which seeds the data and
-// triggers vanilla's eventAnimationEnd-driven eStop→eRun stage transition.
-void xrr_handle_monster_rotation_jump_begin(XrrReader& rd)
-{
-    u16 host_id = rd.r_u16();
-    u8  flags   = rd.r_u8();
-    if (!rd.good()) return;
-
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
-    u16 client_id = mgr->mirrors().client_id(host_id);
-    if (client_id == u16(-1)) return;
-    CObject* obj = Level().Objects.net_Find(client_id);
-    CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
-    if (!bm) return;
-
-    bm->com_man().mirror_rotation_jump(flags);
-}
-
-// ── MONSTER_ROTATION_JUMP_END host-side send (engine bridge) ─────────────────
-// Called from CControlRotationJump::notify_end() on the host — single
-// chokepoint for the 4 eventRotationJumpEnd notify sites.  Mirror exits the
-// rotation cycle via the same vanilla event chain on receipt.
-void xrr_send_monster_rotation_jump_end(u16 host_id)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
-    XrrWriter w;
-    w.w_u16(host_id);
-    mgr->send_rpc_all(XrrMsgType::MONSTER_ROTATION_JUMP_END, w.buf);
-}
-
-// ── MONSTER_ROTATION_JUMP_END handler (peer-side) ────────────────────────────
-// Calls jc_rot->notify_end() which fires eventRotationJumpEnd →
-// CControlManagerCustom releases eControlRotationJump → on_release frees the
-// four pure controls (eControlAnimation back to CControlAnimationBase).
-// Mirror short-circuit guard in notify_end() prevents loopback.
-void xrr_handle_monster_rotation_jump_end(XrrReader& rd)
-{
-    u16 host_id = rd.r_u16();
-    if (!rd.good()) return;
-
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
-    u16 client_id = mgr->mirrors().client_id(host_id);
-    if (client_id == u16(-1)) return;
-    CObject* obj = Level().Objects.net_Find(client_id);
-    CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
-    if (!bm) return;
-
-    auto* jc_rot = bm->com_man().get_rotation_jump_control();
-    if (!jc_rot) return;
-    if (bm->control().get_capturer(ControlCom::eControlAnimation) != jc_rot) return;
-    jc_rot->notify_end();
-}
-
-// ── MONSTER_PSY_HIT_BEGIN handler ────────────────────────────────────────────
-// Peer-side activation of vanilla CControllerPsyHit on a mirrored controller,
-// triggered by host's CControllerPsyHit::activate rising-edge (detected in
-// xrr_ai_broadcast.cpp via xrr_action == eComCustom1).  Routes through
-// CControllerPsyHit::mirror_activate which sets the entry sentinel and triggers
-// vanilla's 4-stage anim sequence (psy_attack_0..3) driven by eventAnimationEnd.
-// Mirror short-circuits skip death_glide_*/hit (host-only damage/camera/weapon).
-void xrr_handle_monster_psy_hit_begin(XrrReader& rd)
-{
-    u16 host_id = rd.r_u16();
-    if (!rd.good()) return;
-
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
-    u16 client_id = mgr->mirrors().client_id(host_id);
-    if (client_id == u16(-1)) return;
-    CObject* obj = Level().Objects.net_Find(client_id);
-    CController* ctrl = smart_cast<CController*>(obj);
-    if (!ctrl || !ctrl->m_psy_hit) return;
-
-    ctrl->m_psy_hit->mirror_activate();
-}
-
-// ── MONSTER_PSY_HIT_END host-side send (engine bridge) ───────────────────────
-// Called from CControllerPsyHit::deactivate() on the host — single chokepoint
-// for both natural 4-stage completion AND every early-exit path.  Mirror
-// triggers its own deactivate on receipt so the same vanilla cleanup runs.
-void xrr_send_monster_psy_hit_end(u16 host_id)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
-    XrrWriter w;
-    w.w_u16(host_id);
-    mgr->send_rpc_all(XrrMsgType::MONSTER_PSY_HIT_END, w.buf);
-}
-
-// ── MONSTER_PSY_HIT_END handler (peer-side) ──────────────────────────────────
-// Triggers the mirror's deactivate via CControl_Manager::deactivate(eComCustom1)
-// which calls CControllerPsyHit::deactivate() — the mirror branch there skips
-// the host-only weapon-unblock/ability-effect work but still does
-// release_pure/unsubscribe and zeros xrr_ability so eControlAnimation returns
-// to CControlAnimationBase and locomotion resumes.  Mirror guard in deactivate()
-// prevents loopback (xrr_send_monster_psy_hit_end short-circuits on xrr_mirror_anim).
-void xrr_handle_monster_psy_hit_end(XrrReader& rd)
-{
-    u16 host_id = rd.r_u16();
-    if (!rd.good()) return;
-
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
-    u16 client_id = mgr->mirrors().client_id(host_id);
-    if (client_id == u16(-1)) return;
-    CObject* obj = Level().Objects.net_Find(client_id);
-    CController* ctrl = smart_cast<CController*>(obj);
-    if (!ctrl || !ctrl->m_psy_hit) return;
-
-    if (ctrl->control().get_capturer(ControlCom::eControlAnimation) != ctrl->m_psy_hit) return;
-    ctrl->control().deactivate(ctrl->m_psy_hit);
-}
-
-// ── MONSTER_THREATEN_BEGIN handler ───────────────────────────────────────────
-// Peer-side activation of vanilla CControlThreaten on a mirrored monster,
-// triggered by host's CControlThreaten::activate rising-edge (detected in
-// xrr_ai_broadcast.cpp via xrr_action == eControlThreaten).  Routes through
-// CControlManagerCustom::mirror_threaten which copies the mirror's own
-// m_threaten_anim/m_threaten_time into the data struct + sets the entry
-// sentinel.  Vanilla activate() short-circuits skip EnemyMan deref / path
-// stops / add_anim_event (which would re-fire on_threaten_execute on the
-// mirror — host-only damage/sound side effects).
-void xrr_handle_monster_threaten_begin(XrrReader& rd)
-{
-    u16 host_id = rd.r_u16();
-    if (!rd.good()) return;
-
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
-    u16 client_id = mgr->mirrors().client_id(host_id);
-    if (client_id == u16(-1)) return;
-    CObject* obj = Level().Objects.net_Find(client_id);
-    CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
-    if (!bm) return;
-
-    bm->com_man().mirror_threaten();
-}
-
-// ── MONSTER_THREATEN_END host-side send (engine bridge) ──────────────────────
-// Called from CControlThreaten::notify_end() on the host — single chokepoint
-// for the eventThreatenEnd notify.  Mirror exits the threaten cycle via the
-// same event chain on receipt.
-void xrr_send_monster_threaten_end(u16 host_id)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
-    XrrWriter w;
-    w.w_u16(host_id);
-    mgr->send_rpc_all(XrrMsgType::MONSTER_THREATEN_END, w.buf);
-}
-
-// ── MONSTER_THREATEN_END handler (peer-side) ─────────────────────────────────
-// Calls notify_end() on the mirror's CControlThreaten which fires
-// eventThreatenEnd → CControlManagerCustom releases eControlThreaten →
-// on_release frees capture chain (eControlAnimation back to
-// CControlAnimationBase).  Mirror guard in notify_end() prevents loopback.
-void xrr_handle_monster_threaten_end(XrrReader& rd)
-{
-    u16 host_id = rd.r_u16();
-    if (!rd.good()) return;
-
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
-    u16 client_id = mgr->mirrors().client_id(host_id);
-    if (client_id == u16(-1)) return;
-    CObject* obj = Level().Objects.net_Find(client_id);
-    CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
-    if (!bm) return;
-
-    auto* jc_thr = bm->com_man().get_threaten_control();
-    if (!jc_thr) return;
-    if (bm->control().get_capturer(ControlCom::eControlAnimation) != jc_thr) return;
-    jc_thr->notify_end();
+    switch (action)
+    {
+    case MCE_JUMP_BEGIN:
+    {
+        CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
+        if (!bm) return;
+        // arg = entry_state = (cur << 4) | prev (4-bit EStateAnimJump each)
+        bm->com_man().mirror_jump((arg >> 4) & 0x0F, arg & 0x0F);
+        break;
+    }
+    case MCE_JUMP_GROUND:
+    {
+        CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
+        if (!bm) return;
+        auto* jc = bm->com_man().get_jump_control();
+        if (!jc) return;
+        if (bm->control().get_capturer(ControlCom::eControlAnimation) != jc) return;
+        jc->grounding();
+        break;
+    }
+    case MCE_JUMP_END:
+    {
+        CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
+        if (!bm) return;
+        auto* jc = bm->com_man().get_jump_control();
+        if (!jc) return;
+        if (bm->control().get_capturer(ControlCom::eControlAnimation) != jc) return;
+        jc->stop();
+        break;
+    }
+    case MCE_ROT_JUMP_BEGIN:
+    {
+        CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
+        if (!bm) return;
+        // arg flags: bit0 right_side, bit1 eStopAtOnce, bit2 eRotateOnce
+        bm->com_man().mirror_rotation_jump(arg);
+        break;
+    }
+    case MCE_ROT_JUMP_END:
+    {
+        CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
+        if (!bm) return;
+        auto* jc_rot = bm->com_man().get_rotation_jump_control();
+        if (!jc_rot) return;
+        if (bm->control().get_capturer(ControlCom::eControlAnimation) != jc_rot) return;
+        jc_rot->notify_end();
+        break;
+    }
+    case MCE_PSY_HIT_BEGIN:
+    {
+        CController* ctrl = smart_cast<CController*>(obj);
+        if (!ctrl || !ctrl->m_psy_hit) return;
+        ctrl->m_psy_hit->mirror_activate();
+        break;
+    }
+    case MCE_PSY_HIT_END:
+    {
+        CController* ctrl = smart_cast<CController*>(obj);
+        if (!ctrl || !ctrl->m_psy_hit) return;
+        if (ctrl->control().get_capturer(ControlCom::eControlAnimation) != ctrl->m_psy_hit) return;
+        ctrl->control().deactivate(ctrl->m_psy_hit);
+        break;
+    }
+    case MCE_THREATEN_BEGIN:
+    {
+        CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
+        if (!bm) return;
+        bm->com_man().mirror_threaten();
+        break;
+    }
+    case MCE_THREATEN_END:
+    {
+        CBaseMonster* bm = smart_cast<CBaseMonster*>(obj);
+        if (!bm) return;
+        auto* jc_thr = bm->com_man().get_threaten_control();
+        if (!jc_thr) return;
+        if (bm->control().get_capturer(ControlCom::eControlAnimation) != jc_thr) return;
+        jc_thr->notify_end();
+        break;
+    }
+    default:
+        Msg("[xrRazom][RPC] MONSTER_CONTROL_EDGE unknown action=%u", action);
+        break;
+    }
 }

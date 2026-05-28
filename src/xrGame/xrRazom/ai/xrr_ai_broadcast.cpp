@@ -5,6 +5,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_engine_bridge.h"   // xrr_send_monster_control_edge
 #include "../sync/xrr_pstor_serialize.h"  // pstor_patch_u16
 
 #include "CustomMonster.h"
@@ -162,11 +163,11 @@ static u8 derive_monster_ability(CBaseMonster* m)
         return m->xrr_ability;
 
     // All 3rd-level controls that used to map to MA_xxx ability bytes are now
-    // synced via dedicated vanilla-com-on-mirror messages:
-    //   eControlJump          → MONSTER_JUMP_BEGIN
-    //   eControlRotationJump  → MONSTER_ROTATION_JUMP_BEGIN
-    //   eControlThreaten      → MONSTER_THREATEN_BEGIN
-    //   eComCustom1 (psy_hit) → MONSTER_PSY_HIT_BEGIN
+    // synced via vanilla-com-on-mirror, carried on MONSTER_CONTROL_EDGE:
+    //   eControlJump          → MCE_JUMP_BEGIN
+    //   eControlRotationJump  → MCE_ROT_JUMP_BEGIN
+    //   eControlThreaten      → MCE_THREATEN_BEGIN
+    //   eComCustom1 (psy_hit) → MCE_PSY_HIT_BEGIN
     // eControlRunAttack rarely fires in practice; the real attack-while-running
     // animation is CStateMonsterAttackOnRun → MA_ATTACK_ON_RUN_L/R override-poll
     // (below).  All rising-edge detection for these coms lives in write_entity
@@ -190,7 +191,7 @@ static u8 derive_monster_ability(CBaseMonster* m)
     // monsters bypass CControlThreaten and just play the growl/howl anim
     // directly.  Polling cur_anim catches them all; peer set_override_animation
     // replicates.  (Snork/pseudogigant DO use CControlThreaten with their own
-    // motions stand_threaten_0/stand_kick_0 — handled via MONSTER_THREATEN_BEGIN.)
+    // motions stand_threaten_0/stand_kick_0 — handled via MCE_THREATEN_BEGIN.)
     if (m->anim().GetCurAnim() == eAnimThreaten)
         return MA_THREATEN_ANIM;
 
@@ -687,7 +688,7 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
     AiSentState& prev = it->second;
 
     // FLAG_MONSTER_JUMP rising-edge: ship the host's resolved entry state
-    // (cur << 4) | prev as a reliable MONSTER_JUMP_BEGIN so the peer mirror
+    // (cur << 4) | prev as a reliable MCE_JUMP_BEGIN so the peer mirror
     // calls CControlManagerCustom::mirror_jump and lets vanilla CControlJump
     // run through the prepare→glide→ground sequence on its own.  Mutants only.
     if (!is_stalker
@@ -700,10 +701,7 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
         {
             const u8 entry = u8((jc->get_anim_state_current_u8() & 0x0F) << 4)
                            | u8( jc->get_anim_state_prev_u8()    & 0x0F);
-            XrrWriter jw;
-            jw.w_u16(u16(host_id));
-            jw.w_u8(entry);
-            XrrNetManager::get()->send_rpc_all(XrrMsgType::MONSTER_JUMP_BEGIN, jw.buf);
+            xrr_send_monster_control_edge(u16(host_id), MCE_JUMP_BEGIN, entry);
         }
     }
 
@@ -731,10 +729,7 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
                     if (bm->xrr_rotation_right)                              flags |= 0x01;
                     if (jf & SControlRotationJumpData::eStopAtOnce)          flags |= 0x02;
                     if (jf & SControlRotationJumpData::eRotateOnce)          flags |= 0x04;
-                    XrrWriter rw;
-                    rw.w_u16(u16(host_id));
-                    rw.w_u8(flags);
-                    XrrNetManager::get()->send_rpc_all(XrrMsgType::MONSTER_ROTATION_JUMP_BEGIN, rw.buf);
+                    xrr_send_monster_control_edge(u16(host_id), MCE_ROT_JUMP_BEGIN, flags);
                 }
             }
             // CControllerPsyHit (4-stage psy attack): no params — stage
@@ -742,9 +737,7 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
             // Hosted at eComCustom1 slot (controller.cpp:72).
             else if (act_now == ControlCom::eComCustom1)
             {
-                XrrWriter rw;
-                rw.w_u16(u16(host_id));
-                XrrNetManager::get()->send_rpc_all(XrrMsgType::MONSTER_PSY_HIT_BEGIN, rw.buf);
+                xrr_send_monster_control_edge(u16(host_id), MCE_PSY_HIT_BEGIN);
             }
             // CControlThreaten (snork growl, pseudogigant ground stomp): no
             // params — peer's mirror pulls the per-monster m_threaten_anim /
@@ -752,9 +745,7 @@ u16 XrrAiBroadcast::write_entity(XrrWriter& w, u32 host_id,
             // init via set_threaten_data).
             else if (act_now == ControlCom::eControlThreaten)
             {
-                XrrWriter rw;
-                rw.w_u16(u16(host_id));
-                XrrNetManager::get()->send_rpc_all(XrrMsgType::MONSTER_THREATEN_BEGIN, rw.buf);
+                xrr_send_monster_control_edge(u16(host_id), MCE_THREATEN_BEGIN);
             }
         }
 
