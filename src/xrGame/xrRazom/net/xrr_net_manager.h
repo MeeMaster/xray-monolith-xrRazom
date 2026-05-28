@@ -407,6 +407,11 @@ public:
     void    set_pending_auto_rejoin(bool v)  { m_pending_auto_rejoin = v; }
     bool    consume_pending_auto_rejoin()    { bool v = m_pending_auto_rejoin; m_pending_auto_rejoin = false; return v; }
 
+    // Peer-side: set in connect() when a new client connection handle is
+    // established. Polled by main_menu:Update to raise the "Connecting..."
+    // dialog uniformly for manual-IP and Steam-overlay joins.
+    bool    consume_show_connecting()        { bool v = m_pending_show_connecting; m_pending_show_connecting = false; return v; }
+
     // Full level-state teardown: clears mirror registry + dummy ID maps +
     // per-level sync caches + pending restore. Mirrors and proxies need no
     // explicit release — they spawn flCanSave=FALSE (never serialized) and the
@@ -488,6 +493,7 @@ private:
     int                 m_max_players{ 4 };
     bool                m_game_loaded{ false };
     bool                m_pending_auto_rejoin{ false };
+    bool                m_pending_show_connecting{ false };
 
     // Peer-side level-transition load-screen hold. See set_pending_world_sync.
     bool                m_pending_world_sync{ false };

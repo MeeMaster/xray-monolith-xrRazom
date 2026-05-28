@@ -476,12 +476,8 @@ void XrrNetManager::update(lua_State* L)
             char buf[32];
             snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(sid));
             Msg("[xrRazom] Steam join → connect(\"%s\")", buf);
-            // OnSteamJoinRequested shows the connecting dialog. If it's missing
-            // from _G (usually a stale script deploy), the user gets no UI
-            // feedback during the connect — worth surfacing.
-            const bool dialog_fired = L && xrr_lua_call_safe(L, "OnSteamJoinRequested", 0);
-            if (!dialog_fired)
-                Msg("![xrRazom] OnSteamJoinRequested handler missing (stale script?)");
+            // connect() raises m_pending_show_connecting; main_menu:Update polls
+            // it to show the "Connecting..." dialog — same path as a manual join.
             connect(buf);
         }
     }
@@ -507,7 +503,17 @@ void XrrNetManager::update(lua_State* L)
         Msg("[xrRazom] session lost — running end_session on main thread (reason: %s)", close_reason.c_str());
         end_session();
 
-        if (!was_connecting)
+        // Surface the close reason at the main menu. While connecting, m_L is
+        // still null (the menu drives us via tick(), not update(L)), so the
+        // OnSessionLost Lua callback below never fires — the connect watchdog in
+        // ui_main_menu:Update reads m_pending_error instead. Mid-game loss keeps
+        // the generic message; the host's debug string is for the connect case.
+        if (was_connecting)
+        {
+            if (!close_reason.empty())
+                m_pending_error = close_reason;
+        }
+        else
             m_pending_error = "Connection to host was lost";
 
         if (m_L)
@@ -1000,6 +1006,12 @@ void XrrNetManager::connect(pcstr input)
         const u64 steam64 = strtoull(input, nullptr, 10);
         if (steam64) join_host(steam64);
     }
+
+    // A handle now exists → a connect is genuinely in flight (not an invalid
+    // address). main_menu:Update polls this to raise the "Connecting..." dialog,
+    // unifying the manual-IP and Steam-overlay join paths.
+    if (m_client.is_connected())
+        m_pending_show_connecting = true;
 }
 
 // ── GNS connection state callback ─────────────────────────────────────────────

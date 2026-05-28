@@ -143,6 +143,8 @@ Adding a message requires four symmetric changes:
 
 **Wire format:** `XrrWriter` / `XrrReader` from `xrr_buf.h`. Messages begin with `XrrMsgType` (1 byte) prepended by `XrrRpcDispatcher::send_reliable` / `send_unreliable`. Don't include the type byte in the payload vector — the dispatcher adds it.
 
+**Handshake:** `xrr_net_handshake.cpp` owns the `HELLO` exchange. Its first byte is `XRR_PROTOCOL_VERSION` (currently `4`) — bump it on any HELLO wire-format change so a stale install rejects cleanly instead of mis-parsing. HELLO also carries a trailing `u32` config fingerprint (CRC32 over the entire merged `pSettings`, computed once in `xrr_local_config_fingerprint()`); the host hard-rejects a peer whose fingerprint differs (mod/addon mismatch) via `CloseConnection`, and the reason string surfaces on the peer through `m_pending_error` → `PendingError()` polled in `ui_main_menu:Update`.
+
 **`u64` in Lua bindings:** luabind cannot bind `u64` directly, and `lua_Number` (double) truncates real Steam IDs (~57 bits) at the 53-bit mantissa boundary — a round-trip silently corrupts the low bits. Use the decimal-string helpers in `core/xrr_lua_call.h`:
 
 - `xrr_lua_push_u64_str(L, v)` — direct push from RPC handlers

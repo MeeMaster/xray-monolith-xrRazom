@@ -216,11 +216,27 @@ function main_menu:Update()
             self:StartGame()
         end
 
+        -- Raise the "Connecting..." dialog for any client connect in flight,
+        -- however it was initiated (manual IP entry or Steam overlay). C++
+        -- connect() edge-sets this; polling here keeps both join paths on one
+        -- reliable lifecycle (self is always valid in Update, unlike the
+        -- main_menu.INSTANCE / m_L callback paths).
+        if gm:ConsumeShowConnecting() and not self.xrr_connecting then
+            self.xrr_connecting = true
+            gm:ClearPendingError()
+            self.xrr_msg_box:InitMessageBox("msg_box_xrr_connecting")
+            self.xrr_msg_box:SetText(game.translate_string("ui_xrr_connecting"))
+            self.xrr_msg_box:ShowDialog(true)
+            self.mbox_mode = 5
+        end
+
         -- Fallback: detect session lost while "Connecting..." dialog is shown.
         -- C++ end_session() clears the connection; if the Lua OnSessionLost
         -- callback didn't fire, the dialog stays up. Poll and dismiss here.
         if self.xrr_connecting and not gm:IsConnected() then
-            self:OnXrrConnectFailed()
+            local reason = gm:PendingError()
+            gm:ClearPendingError()
+            self:OnXrrConnectFailed(reason)
         end
 
         -- Show pending error from mid-game session loss (persists across disconnect).
@@ -321,11 +337,9 @@ function main_menu:OnMsgYes()
             return
         end
 
-        self.xrr_connecting = true
-        self.xrr_msg_box:InitMessageBox("msg_box_xrr_connecting")
-        self.xrr_msg_box:SetText(game.translate_string("ui_xrr_connecting"))
-        self.xrr_msg_box:ShowDialog(true)
-        self.mbox_mode = 5
+        -- Connect is in flight; main_menu:Update raises the "Connecting..."
+        -- dialog from the ConsumeShowConnecting edge signal (shared with Steam).
+        self.mbox_mode = 0
         return
     end
     self.mbox_mode = 0

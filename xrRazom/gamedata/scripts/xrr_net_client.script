@@ -25,18 +25,6 @@ local function release_shadow(shadow_id)
     alife():release(se, true)
 end
 
-function OnSteamJoinRequested()
-    log("[xrRazom] OnSteamJoinRequested — showing connecting dialog")
-    local mm = main_menu and main_menu.INSTANCE
-    if mm and not mm.xrr_connecting then
-        mm.xrr_connecting = true
-        mm.xrr_msg_box:InitMessageBox("msg_box_xrr_connecting")
-        mm.xrr_msg_box:SetText(game.translate_string("ui_xrr_connecting"))
-        mm.xrr_msg_box:ShowDialog(true)
-        mm.mbox_mode = 5
-    end
-end
-
 function OnConnected(state)
     local role = state and "host" or "client"
     printf("[xrRazom] OnConnected | role=%s level=%s GameLoaded=%s",
@@ -777,11 +765,11 @@ local function OnSessionLost(reason)
     local mm = main_menu and main_menu.INSTANCE
 
     -- If we're at the main menu, show the failure dialog to the user. Don't
-    -- gate this on mm.xrr_connecting — the Steam-overlay-join path can reach
-    -- this without xrr_connecting having been set (e.g. when the C++ fire of
-    -- OnSteamJoinRequested didn't run, or when the user clicks Join while we
-    -- haven't fully wired up the connecting dialog). A silent failure with no
-    -- user feedback is worse than a slightly-wrong dialog state.
+    -- gate this on mm.xrr_connecting — a join can reach this before the
+    -- connecting dialog was raised. (Note: main_menu.INSTANCE is usually nil and
+    -- m_L is null at the menu, so this callback rarely fires there; the reliable
+    -- menu-side failure path is the PendingError watchdog in ui_main_menu:Update.
+    -- This block still serves the in-game / valid-INSTANCE cases.)
     if mm and not level.present() then
         if mm.xrr_connecting then
             mm:OnXrrConnectFailed(reason)
@@ -812,7 +800,6 @@ end
 -- is loaded after this file (alphabetically later), so the server version wins in _G.
 -- OnClientReady is only meaningful on the host — export a no-op here so the DLL
 -- doesn't error if it fires before xrr_net_server has exported its version.
-_G.OnSteamJoinRequested     = OnSteamJoinRequested
 _G.OnConnected              = OnConnected
 _G.OnLoadLevel              = OnLoadLevel
 _G.OnClientReady            = function() end

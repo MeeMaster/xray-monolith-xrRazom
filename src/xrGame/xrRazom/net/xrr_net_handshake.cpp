@@ -12,7 +12,46 @@
 //   1: pre-snapshot baseline
 //   2: XrrItemSnapshot unifies CONTAINER_*, TRADER_*, ALIFE_NPC_INVENTORY
 //   3: JOIN_INTERACTABLES carries xr_logic section name for doors (was bool)
-static constexpr u8 XRR_PROTOCOL_VERSION = 3;
+//   4: HELLO carries u32 config fingerprint (mod-mismatch hard reject)
+static constexpr u8 XRR_PROTOCOL_VERSION = 4;
+
+// CRC32 over the entire merged config (pSettings). Host and peer each compute
+// their own; a difference means the two installs run different addon configs,
+// which silently desyncs spawns. Computed once — pSettings is immutable after
+// engine init. sections() is already sorted deterministically (by section name,
+// then by key within a section), so iteration order matches across machines.
+// Provenance metadata (filename/depth/insertionIndex) is intentionally excluded.
+static u32 xrr_local_config_fingerprint()
+{
+    static bool s_done = false;
+    static u32  s_fp   = 0;
+    if (s_done)
+        return s_fp;
+
+    u32 crc = 0;
+    if (pSettings)
+    {
+        for (const CInifile::Sect& sect : pSettings->sections())
+        {
+            pcstr sn = sect.Name.c_str();
+            if (sn)
+                crc = crc32(sn, (u32)xr_strlen(sn), crc);
+            for (const CInifile::Item& item : sect.Data)
+            {
+                pcstr k = item.first.c_str();
+                pcstr v = item.second.c_str();
+                if (k)
+                    crc = crc32(k, (u32)xr_strlen(k), crc);
+                if (v)
+                    crc = crc32(v, (u32)xr_strlen(v), crc);
+            }
+        }
+    }
+
+    s_fp   = crc;
+    s_done = true;
+    return s_fp;
+}
 
 void xrr_send_hello(HSteamNetConnection conn, u64 snetid, pcstr nickname)
 {
@@ -22,6 +61,7 @@ void xrr_send_hello(HSteamNetConnection conn, u64 snetid, pcstr nickname)
     w.w_u32(0);             // capabilities (reserved)
     w.w_u64(snetid);
     w.w_str(nickname);
+    w.w_u32(xrr_local_config_fingerprint());
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::HELLO, w.buf);
 }
 
@@ -42,6 +82,7 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
     u32        caps      = rd.r_u32();
     u64        peer_id   = rd.r_u64();
     XrrStrView nickname  = rd.r_str();
+    u32        cfg_hash  = rd.r_u32();
     (void)mod_ver; (void)caps;
 
     if (!rd.good())
@@ -55,6 +96,14 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         Msg("[xrRazom] HELLO rejected: protocol version mismatch (got %u, want %u)",
             proto_ver, XRR_PROTOCOL_VERSION);
         SteamNetworkingSockets()->CloseConnection(conn, 0, "version mismatch", false);
+        return;
+    }
+    if (cfg_hash != xrr_local_config_fingerprint())
+    {
+        Msg("[xrRazom] HELLO rejected: config mismatch (peer=%08x host=%08x)",
+            cfg_hash, xrr_local_config_fingerprint());
+        SteamNetworkingSockets()->CloseConnection(conn, 0,
+            "Your mods don't match the host's. Both players must run the same modpack.", false);
         return;
     }
 
