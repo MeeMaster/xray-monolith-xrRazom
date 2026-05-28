@@ -59,17 +59,13 @@ static const char* xrr_msg_type_name(u8 t)
     switch (static_cast<XrrMsgType>(t))
     {
     case XrrMsgType::HELLO:                 return "HELLO";
-    case XrrMsgType::CHAT:                  return "CHAT";
     case XrrMsgType::LOAD_LEVEL:            return "LOAD_LEVEL";
     case XrrMsgType::CLIENT_READY:          return "CLIENT_READY";
     case XrrMsgType::SHOW_START:            return "SHOW_START";
     case XrrMsgType::INTERACT:              return "INTERACT";
-    case XrrMsgType::ENTITY_SPAWNED:        return "ENTITY_SPAWNED";
     case XrrMsgType::SOUND:                 return "SOUND";
     case XrrMsgType::PEER_ANIM:             return "PEER_ANIM";
     case XrrMsgType::EMISSION:              return "EMISSION";
-    case XrrMsgType::DROP_ITEM:             return "DROP_ITEM";
-    case XrrMsgType::QUEST_SPAWN:           return "QUEST_SPAWN";
     case XrrMsgType::DESPAWN_REQUEST:       return "DESPAWN_REQ";
     case XrrMsgType::TIME_SYNC:             return "TIME_SYNC";
     case XrrMsgType::WEATHER_SYNC:          return "WEATHER_SYNC";

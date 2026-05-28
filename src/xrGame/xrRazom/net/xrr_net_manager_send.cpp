@@ -107,11 +107,6 @@ void XrrNetManager::rpc_peer_anim(pcstr motion, float duration, pcstr sound)
     send_peer_anim(motion, 0x01u | 0x02u, duration, sound, "");
 }
 
-void XrrNetManager::rpc_peer_anim_loop(pcstr motion, float duration, pcstr sound)
-{
-    send_peer_anim(motion, 0x01u | 0x02u | 0x04u, duration, sound, "");
-}
-
 void XrrNetManager::rpc_peer_anim_item(pcstr motion, float duration, pcstr sound, pcstr item)
 {
     send_peer_anim(motion, 0x01u | 0x02u, duration, sound, item);
@@ -120,11 +115,6 @@ void XrrNetManager::rpc_peer_anim_item(pcstr motion, float duration, pcstr sound
 void XrrNetManager::rpc_peer_anim_loop_item(pcstr motion, float duration, pcstr sound, pcstr item)
 {
     send_peer_anim(motion, 0x01u | 0x02u | 0x04u, duration, sound, item);
-}
-
-void XrrNetManager::rpc_peer_anim_cancel()
-{
-    send_peer_anim("", 0x08u, 0.f, "", "");
 }
 
 void XrrNetManager::rpc_interact(u16 obj_id, u8 type, bool state)
@@ -276,24 +266,6 @@ void XrrNetManager::rpc_pda_action(u32 host_item_id, u8 msg_index, u8 action_typ
     w.w_u8(msg_index);
     w.w_u8(action_type);
     send_to_host_reliable(XrrMsgType::PDA_ACTION, w.buf);
-}
-
-void XrrNetManager::rpc_quest_spawner(u16 se_id)
-{
-    XrrWriter w;
-    w.w_u32(se_id);
-    if (!m_is_host && m_client.is_connected())
-        m_rpc.send_reliable(m_client.connection(), XrrMsgType::QUEST_SPAWN, w.buf);
-}
-
-void XrrNetManager::rpc_entity_spawned(u16 se_id, u64 netid)
-{
-    XrrWriter w;
-    w.w_u32(se_id);
-    if (netid != 0)
-        send_rpc_to(netid, XrrMsgType::ENTITY_SPAWNED, w.buf);
-    else
-        send_rpc_all(XrrMsgType::ENTITY_SPAWNED, w.buf);
 }
 
 void XrrNetManager::rpc_emission_psy(bool is_psy, bool active)
@@ -1000,15 +972,6 @@ void XrrNetManager::rpc_game_news(pcstr caption, pcstr text, pcstr texture,
     w.w_u8(type);
     w.w_str(sound ? sound : "");
     send_rpc_all(XrrMsgType::GAME_NEWS, w.buf);
-}
-
-// ── Peer inventory persistence ──────────────────────────────────────────────
-
-void XrrNetManager::send_request_inventory_all()
-{
-    if (!m_is_host || m_players.peers().empty()) return;
-    send_rpc_all(XrrMsgType::REQUEST_INVENTORY, xr_vector<u8>{});
-    Msg("[xrRazom] Sent REQUEST_INVENTORY to %u peers", (u32)m_players.peers().size());
 }
 
 // ── Peer-delegated save/load ────────────────────────────────────────────────

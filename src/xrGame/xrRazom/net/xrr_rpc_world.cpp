@@ -44,13 +44,6 @@ static void handle_interact(lua_State* L, XrrReader& rd)
     }
 }
 
-static void handle_entity_spawned(lua_State* L, XrrReader& rd)
-{
-    u32 server_id = rd.r_u32();
-    lua_pushnumber(L, server_id);
-    xrr_lua_call_safe(L, "OnEntitySpawned", 1);
-}
-
 static void handle_sound(lua_State* L, XrrReader& rd)
 {
     XrrStrView name  = rd.r_str();
@@ -76,35 +69,6 @@ static void handle_emission(lua_State* L, XrrReader& rd)
     lua_pushboolean(L, is_psy);
     lua_pushboolean(L, active);
     xrr_lua_call_safe(L, "OnEmissionPsy", 2);
-}
-
-static void handle_drop_item(lua_State* L, XrrReader& rd)
-{
-    u32 obj_id    = rd.r_u32();
-    u32 target_id = rd.r_u32();
-
-    lua_pushnumber(L, obj_id);
-    lua_pushnumber(L, target_id);
-    xrr_lua_call_safe(L, "OnPlayerDrop", 2);
-}
-
-static void handle_chat(lua_State* L, XrrReader& rd)
-{
-    u64        netid    = rd.r_u64();
-    XrrStrView nickname = rd.r_str();
-    XrrStrView msg      = rd.r_str();
-
-    xrr_lua_push_u64_str(L, netid);   // steam64 → string (precision)
-    lua_pushlstring(L, nickname.ptr, nickname.len);
-    lua_pushlstring(L, msg.ptr, msg.len);
-    xrr_lua_call_safe(L, "OnPlayerChatted", 3);
-}
-
-static void handle_quest_spawn(lua_State* L, XrrReader& rd)
-{
-    u32 se_id = rd.r_u32();
-    lua_pushnumber(L, se_id);
-    xrr_lua_call_safe(L, "OnQuestSpawner", 1);
 }
 
 static void handle_despawn_request(lua_State* L, XrrReader& rd)
@@ -306,12 +270,8 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
             }
         }
         return true;
-    case XrrMsgType::ENTITY_SPAWNED:    handle_entity_spawned(L, rd); return true;
     case XrrMsgType::SOUND:             handle_sound(L, rd); return true;
     case XrrMsgType::EMISSION:          handle_emission(L, rd); return true;
-    case XrrMsgType::DROP_ITEM:         handle_drop_item(L, rd); return true;
-    case XrrMsgType::CHAT:              handle_chat(L, rd); return true;
-    case XrrMsgType::QUEST_SPAWN:       handle_quest_spawn(L, rd); return true;
     case XrrMsgType::DESPAWN_REQUEST:   handle_despawn_request(L, rd); return true;
     case XrrMsgType::TIME_SYNC:         handle_time_sync(L, rd); return true;
     case XrrMsgType::WEATHER_SYNC:      handle_weather_sync(L, rd); return true;

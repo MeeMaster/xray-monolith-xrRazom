@@ -141,10 +141,6 @@ function OnPlayerDisconnected(player_netid, nickname)
     end
 end
 
-function OnPlayerChatted(player_netid, nickname, msg)
-    -- Reserved for future server-side chat commands.
-end
-
 -- Peer requests the host to release an alife entity it owns. Wired by
 -- xrr_patch_workshop for NPC-trader-owned ingredients consumed when a peer
 -- crafts/repairs at a workshop. Host releases from its alife; mirror sync

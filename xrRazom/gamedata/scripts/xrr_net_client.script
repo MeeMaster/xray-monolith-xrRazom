@@ -70,18 +70,6 @@ function OnPlayerChangedLevel(player_netid, se_obj, nickname)
     end
 end
 
-function OnPlayerChatted(player_netid, nickname, msg)
-    if not db.actor then return end
-    local text = nickname .. "> " .. tostring(msg)
-    send_tip_local(db.actor, text, nil, "freedom2", 20000)
-    local chat = xrr_chat and xrr_chat.get_chat_box()
-    if chat then chat:AddMessage(text) end
-end
-
-function OnEntitySpawned(se_obj)
-    if not se_obj then return end
-end
-
 function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, task_stage,
                      shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
     local tm = task_manager.get_task_manager()
@@ -829,8 +817,6 @@ _G.OnConnected              = OnConnected
 _G.OnLoadLevel              = OnLoadLevel
 _G.OnClientReady            = function() end
 _G.OnPlayerChangedLevel     = OnPlayerChangedLevel
-_G.OnPlayerChatted          = OnPlayerChatted
-_G.OnEntitySpawned          = OnEntitySpawned
 _G.OnPlayerTask             = OnPlayerTask
 _G.OnTaskSyncWith           = OnTaskSyncWith
 _G.OnForcedTaskState        = OnForcedTaskState

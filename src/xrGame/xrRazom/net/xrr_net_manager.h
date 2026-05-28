@@ -102,15 +102,11 @@ public:
     // Lua API — RPC outbound
     void send_peer_anim(pcstr motion, u8 flags, float duration, pcstr sound, pcstr item_section);
     void rpc_peer_anim(pcstr motion, float duration, pcstr sound);
-    void rpc_peer_anim_loop(pcstr motion, float duration, pcstr sound);
     void rpc_peer_anim_item(pcstr motion, float duration, pcstr sound, pcstr item);
     void rpc_peer_anim_loop_item(pcstr motion, float duration, pcstr sound, pcstr item);
-    void rpc_peer_anim_cancel();
     void rpc_interact(u16 obj_id, u8 type, bool state);
     void rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id);
     void rpc_forced_task_state(pcstr task_id, u8 state);
-    void rpc_quest_spawner(u16 se_id);
-    void rpc_entity_spawned(u16 se_id, u64 netid = 0);
     void rpc_emission_psy(bool is_psy, bool active);
     void rpc_anomaly_zones_sync();
     void rpc_artifact_paths_sync();
@@ -258,7 +254,6 @@ public:
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z, u8 game_mode_flags);
     void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z, u32 lvid, u32 gvid);
-    void send_request_inventory_all();
 
     // Engine hook called from CActor::net_Spawn (local actor only). Sends
     // CLIENT_READY if peer + no pending join. No-op

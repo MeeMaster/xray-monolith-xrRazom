@@ -14,19 +14,15 @@ enum class XrrMsgType : u8
 {
     // --- session ---
     HELLO              = 0x00,
-    CHAT               = 0x08,
     LOAD_LEVEL         = 0x13,  // level transition (no UI): reconnect or in-game zone change
     CLIENT_READY       = 0x14,
     SHOW_START         = 0x15,  // initial join only: set target level + show faction UI
 
     // --- world events ---
     INTERACT           = 0x01,
-    ENTITY_SPAWNED     = 0x02,
     SOUND              = 0x04,
     PEER_ANIM          = 0x05,
     EMISSION           = 0x06,
-    DROP_ITEM          = 0x07,
-    QUEST_SPAWN        = 0x09,
     DESPAWN_REQUEST    = 0x0A,
     TIME_SYNC          = 0x0B,
     WEATHER_SYNC       = 0x0C,
@@ -178,8 +174,10 @@ enum class XrrMsgType : u8
     INFO_PORTION_DISABLE = 0x68, // any↔any: actor disabled an info portion; re-broadcast to others
 
     // --- Delta inventory (peer → host: per-item ADD/REMOVE/MUTATE) ---
-    // Replaces PLAYER_INVENTORY snapshot heartbeat (heartbeat demotes to recovery-only)
-    // and supersedes PLAYER_ITEM_DROP/PICKUP (which become reserved/unused in Commit 4).
+    // Replaces the PLAYER_INVENTORY snapshot heartbeat for PeerDb upkeep (heartbeat
+    // demotes to recovery-only).  Runs alongside PLAYER_ITEM_DROP/PICKUP, which remain
+    // the world-item channel (host materializes/destroys the ground item) — this is the
+    // separate PeerDb-state channel for the same drop/pickup events.
     // Payload: u8 op (0=ADD, 1=REMOVE, 2=MUTATE), u32 peer_item_id, then op-specific body.
     INV_ITEM_OP          = 0x69, // peer → host: inventory delta keyed by peer_item_id
 
