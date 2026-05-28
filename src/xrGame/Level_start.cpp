@@ -191,6 +191,14 @@ static void xrr_override_actor_level()
 		gvid, lvid, x, y, z);
 
 	mgr->clear_pending_join();
+
+	// The LOAD_LEVEL handler set host_directed_level_change to suppress
+	// re-forwarding the peer's responding ChangeLevel. The pre-game / rejoin boot
+	// places the actor by graph-move above instead of ChangeLevel, so the only
+	// reset (in CALifeUpdateManager::change_level) never fires and the flag would
+	// stay stuck true — making the peer's first real level-changer contact
+	// transition locally instead of forwarding PEER_LEVEL_REQUEST to the host.
+	mgr->set_host_directed_level_change(false);
 }
 
 bool CLevel::net_start2()
