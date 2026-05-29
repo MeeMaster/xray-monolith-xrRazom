@@ -13,6 +13,7 @@
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "relation_registry.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 void CSE_ALifeHumanAbstract::update()
 {
@@ -78,6 +79,13 @@ void CSE_ALifeHumanAbstract::on_unregister()
 void CSE_ALifeHumanAbstract::spawn_supplies()
 {
 	specific_character();
+	// Peer-side stalker NPCs are host mirrors; their inventory is delivered via
+	// ALIFE_NPC_INVENTORY sync, not the character profile. Skipping the default
+	// PDA + supplies spawn means there is no default loadout to strip/reconcile.
+	// The actor takes CSE_ALifeCreatureActor::spawn_supplies (not this), so it
+	// keeps its PDA + starting gear (then reconciled from the LOAD_LEVEL bundle).
+	if (xrr_is_peer_session())
+		return;
 	inherited1::spawn_supplies();
 	inherited2::spawn_supplies();
 }

@@ -73,6 +73,10 @@ function apply()
     death_manager.set_weapon_drop_condition = NOP
     death_manager.keep_item              = RETURN_FALSE
     treasure_manager.try_spawn_treasure  = NOP
+    -- Random NPC weapon loadout: peer mirrors get their weapon from host sync
+    -- (ensure_weapon), so the peer's independent random roll is always wrong and
+    -- pure churn. NOP the callee (on_creation is captured by se_stalker_on_spawn).
+    xrs_rnd_npc_loadout.create_item_on_npc = NOP
     -- Box/crate loot: host-side eDeath spawns the drops; peer's DESTROYABLE_DESTROY
     -- handler also fires eDeath locally, which would re-run spawn_items. alife():create
     -- is blocked above, but sim:create_ammo isn't — so ammo would duplicate on peer.
