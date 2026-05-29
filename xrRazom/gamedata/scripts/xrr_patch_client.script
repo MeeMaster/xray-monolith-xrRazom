@@ -197,29 +197,9 @@ function apply()
     function sim_squad_scripted.sim_squad_scripted:remove_squad() end
     function sim_squad_scripted.sim_squad_scripted:sim_available() end
 
-    -- Companions: forward to host via RPC.
-    -- RPC(mod, fn, args, exec_on_self) — remote call
-    -- XrrAlife():GetServerIDByLocalID(id) — translate local NPC id to server id
-    dialogs_axr_companion.become_actor_companion = function(actor, npc)
-        npc = dialogs.who_is_npc(actor, npc)
-        local srv_id = XrrAlife():GetServerIDByLocalID(npc:id())
-        RPC("dialogs_axr_companion", "become_actor_companion",
-            "db.actor, level.object_by_id(" .. tostring(srv_id) .. ")", true)
-    end
-    dialogs_axr_companion.remove_companions_from_squad = function(actor, npc)
-        npc = dialogs.who_is_npc(actor, npc)
-        local srv_id = XrrAlife():GetServerIDByLocalID(npc:id())
-        RPC("dialogs_axr_companion", "remove_companions_from_squad",
-            "db.actor, level.object_by_id(" .. tostring(srv_id) .. ")", true)
-    end
-    axr_companions.add_to_actor_squad       = dialogs_axr_companion.become_actor_companion
-    axr_companions.remove_from_actor_squad  = dialogs_axr_companion.remove_companions_from_squad
-    dialogs_lostzone.set_stalker_living_legend_as_companion    = dialogs_axr_companion.become_actor_companion
-    dialogs_lostzone.dismiss_speaker_companion                 = dialogs_axr_companion.remove_companions_from_squad
-    dialogs_lostzone.set_degtyarev_taskforce_squad_as_companion = dialogs_axr_companion.become_actor_companion
-    dialogs_agr_u.set_speaker_as_companion  = dialogs_axr_companion.become_actor_companion
-    axr_companions.companion_add_waypoints  = NOP
-    axr_companions.companion_remove_waypoints = NOP
+    -- Companions: recruit/dismiss delegation lives in xrr_patch_companions.script
+    -- (runs host + peer; peer forwards dialog actions to host via the
+    -- SendQuestAccept "__companion_add"/"__companion_remove" pseudo-id channel).
 
     -- Spy tasks: disabled on client.
     xr_conditions.validate_spy_task       = RETURN_FALSE
