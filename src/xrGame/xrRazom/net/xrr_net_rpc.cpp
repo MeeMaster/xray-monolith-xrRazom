@@ -322,6 +322,23 @@ void XrrRpcDispatcher::send_reliable(HSteamNetConnection conn,
 #endif
 }
 
+void XrrRpcDispatcher::send_unreliable(HSteamNetConnection conn,
+                                       XrrMsgType type,
+                                       const xr_vector<u8>& payload)
+{
+    if (conn == k_HSteamNetConnection_Invalid) return;
+#if XRR_RPC_STATS
+    s_rpc_out_stats.record(type, (u32)payload.size(), 1);
+#endif
+    auto pkt = make_packet(type, payload);
+    SteamNetworkingSockets()->SendMessageToConnection(
+        conn, pkt.data(), static_cast<u32>(pkt.size()),
+        k_nSteamNetworkingSend_Unreliable, nullptr);
+#if XRR_RPC_STATS
+    s_rpc_out_stats.maybe_log();
+#endif
+}
+
 void XrrRpcDispatcher::broadcast_reliable(const xr_vector<HSteamNetConnection>& peers,
                                           XrrMsgType type,
                                           const xr_vector<u8>& payload)

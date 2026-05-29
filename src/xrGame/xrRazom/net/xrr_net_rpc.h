@@ -423,6 +423,10 @@ public:
     // Outbound helpers — called from XrrNetManager RPC methods
     static void send_reliable(HSteamNetConnection conn, XrrMsgType type,
                               const xr_vector<u8>& payload);
+    // Unreliable single-connection send — per-peer counterpart to send_reliable,
+    // used by the per-peer AI bulk broadcast.
+    static void send_unreliable(HSteamNetConnection conn, XrrMsgType type,
+                                const xr_vector<u8>& payload);
     static void broadcast_reliable(const xr_vector<HSteamNetConnection>& peers,
                                    XrrMsgType type, const xr_vector<u8>& payload);
     static void broadcast_unreliable(const xr_vector<HSteamNetConnection>& peers,

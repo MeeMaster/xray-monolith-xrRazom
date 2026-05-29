@@ -19,12 +19,34 @@ constexpr u32   XRR_SKIP_MID      =  3;   // every 3rd tick (~20 Hz)
 constexpr u32   XRR_SKIP_FAR      =  8;   // every 8th tick (~7.5 Hz)
 constexpr u32   XRR_SKIP_VERY_FAR = 20;   // every 20th tick (~3 Hz)
 
-// Per-tick amortization cap: max write_entity calls per tick.
+// Per-tick amortization cap: max entities EXTRACTED (+ edge-dispatched) per tick.
+// Extraction is the expensive shared pass; per-peer delta+write is cheap on top.
 constexpr u32   XRR_AMORT_CAP     = 20;
 
-// Per-entity snapshot of the last state we transmitted to peers.
-// Used to compute the delta mask; only changed fields are put on the wire.
-struct AiSentState
+// ── Per-peer view-relevance LOD (transmission side) ─────────────────────────────
+// Each peer receives only the NPCs relevant to ITS position + view-cone, at a rate
+// that's high in-cone and reduced (never frozen) out-of-cone. Mirrors the engine's
+// frustum-driven update model and the production-side crow bubble. Reuses the same
+// cone shape as xrr_peer_wants_crow (core sphere + ~140° horizontal forward wedge),
+// measured per receiving peer. The host actor is NOT a viewer here — it renders the
+// real NPCs locally and never receives this stream.
+constexpr float XRR_TX_CORE_SQ            =  30.f *  30.f;  // always in-cone within 30 m (any dir)
+constexpr float XRR_TX_RADIUS_SQ          = 200.f * 200.f;  // cone reach (= FAR band edge)
+constexpr float XRR_TX_COS2               = 0.117f;         // cos(70°)^2 → ~140° wedge (as crow)
+constexpr u32   XRR_SKIP_OUT_OF_CONE      = 12;             // out-of-cone rate ceiling (~5 Hz) — DIAL
+constexpr u32   XRR_CONE_LEAVE_GRACE_TICKS = 18;            // hold in-cone ~0.3 s after leaving
+
+// Single-chunk-per-peer-per-tick invariant: the receive-side coalescer keeps only the
+// LAST ALIFE_NPC_STATE_BULK per sender per frame, so a peer's per-tick payload must fit
+// in one chunk. Worst-case write_state_wire entry (all delta bits) is 43 B → round to 48.
+constexpr u32   XRR_MAX_ENTRY_BYTES       = 48;
+static_assert(XRR_AMORT_CAP * XRR_MAX_ENTRY_BYTES + 6 <= XRR_BULK_CHUNK_BYTES,
+              "AI bulk must fit one chunk/peer/tick (coalescer drops earlier chunks)");
+
+// Per-(entity, peer) snapshot of the last state transmitted to ONE peer. Drives that
+// peer's delta mask (only changed fields go on its wire), its view-LOD throttle +
+// heartbeat, and the cone hysteresis. Stored in m_peer_sent[host_id][netid].
+struct PeerSentState
 {
     Fvector pos;
     float   body_yaw    { 0.f };
@@ -34,24 +56,39 @@ struct AiSentState
     u8      flags       { 0 };   // body_state_flags byte
     u8      slot        { 0xFF };
     u8      velocity_tier{ 0 };
-    u32     last_sent_tick { 0 };
-    u8      planner_state { u8(-1) };  // eWorldOperator* low-byte; u8(-1) = initial/unknown
+    u8      invulnerable  { 0 };       // last transmitted invulnerable() state
     u8      weapon_state  { 0 };       // CWeapon::EWeaponStates (eIdle, eReload, eFire, etc.)
     u8      weapon_substate { 0 };     // CWeapon::EWeaponSubStates (reload begin/process/end)
-    u8      invulnerable  { 0 };       // last transmitted invulnerable() state
     u16     aim_target_host_id { 0xFFFF }; // last transmitted CSightAction target host_id
-                                           // (0xFFFF = sight is non-object-typed / cleared).
-                                           // Drives AI_AIM_TARGET edge dedup.
-    u8      last_xrr_action { 0 };     // last seen CBaseMonster::xrr_action — drives rotation-jump rising-edge detection (eControlRotationJump value=7)
-    u8      prev_ammo_elapsed { 0xFF };// ammo-elapsed at last sent update; 0xFF = no weapon / uninitialised (shot-delta baseline)
-    u16     prev_weapon_id   { u16(-1) }; // active weapon id at last sent update (shot-delta weapon-swap guard)
-    xr_string last_weapon_section;     // last transmitted weapon section for delta detection
+                                           // (0xFFFF = sight non-object-typed / cleared)
+    u32     last_sent_tick { 0 };      // per-peer throttle + heartbeat anchor
+    // View-cone leave-grace anchor: last tick the geometric cone test was true
+    // (0 = never in cone). relevance_skip keeps the entity "in" for
+    // XRR_CONE_LEAVE_GRACE_TICKS after it leaves, so a fast peer turn doesn't clip
+    // an NPC mid-stream.
+    u32     last_in_tick   { 0 };
 };
 
+// Per-entity (NOT per-peer) baseline for the things computed/sent ONCE per entity:
+// reliable rising-edge messages and shot-delta / weapon-change detection. Stored in
+// m_sent[host_id]. Kept separate from PeerSentState so edges fire exactly once.
+struct AiSentState
+{
+    u8        planner_state   { u8(-1) }; // STALKER_PLANNER_EDGE rising-edge baseline (u8(-1)=unknown)
+    u8        last_xrr_action { 0 };      // CBaseMonster::xrr_action — monster control-edge baseline
+    u8        prev_ammo_elapsed { 0xFF }; // shot-delta baseline (0xFF = no weapon / uninitialised)
+    u16       prev_weapon_id  { u16(-1) };// shot-delta weapon-swap guard
+    xr_string last_weapon_section;        // weapon-change detection baseline
+};
+
+// Defined in xrr_ai_broadcast.cpp — the per-tick extracted state for one entity,
+// passed from the once-per-entity extract+edge pass to the per-peer delta/write pass.
+struct AiEntityState;
+
 // Host-side broadcast loop: capped at ~60 Hz (16 ms period under normal load;
-// 33 / 66 ms under heavy / extreme NPC×peer load). Distance-band skip intervals
-// throttle per-NPC rate on top of that. Iterates all online stalkers and monsters,
-// computes per-entity delta masks, and sends a batched ALIFE_NPC_STATE_BULK packet.
+// 33 / 66 ms under heavy / extreme NPC×peer load). Per-peer view-relevance LOD then
+// decides, for each peer, which NPCs to include and at what rate (high in its view
+// cone, reduced out-of-cone). Each peer receives its own ALIFE_NPC_STATE_BULK packet.
 //
 // Called from XrrNetManager::update() — host side only.
 class XrrAiBroadcast
@@ -70,6 +107,11 @@ public:
     // so the existing xrr_on_entity_die call site doesn't need a second hook.
     void prune_entity(u32 host_id);
 
+    // Drop all per-(entity,peer) baselines for a peer that disconnected. Frees the
+    // inner-map entries across every entity and guards against netid reuse on rejoin.
+    // Called from the disconnect path (release_peer_proxy / remove_peer).
+    void prune_peer(u64 netid);
+
     // Add a host-local NPC (CAI_Stalker / CBaseMonster) to the scan registry.
     // Called from xrr_on_object_net_spawn for the "regular NPC" branch.
     // Player dummies are filtered out at the call site so they never enter.
@@ -78,12 +120,12 @@ public:
 private:
     u32 target_period_ms(u32 npc_count, u32 peer_count) const;
 
-    u16 write_entity(XrrWriter& w, u32 host_id, class CCustomMonster* mon,
-                     bool is_stalker);
-
-    void collect_player_positions(class XrrNetManager* mgr);
-    float dist_sq_to_nearest_player(const Fvector& pos) const;
-    static u32 skip_interval_for_dist_sq(float dist_sq);
+    // Once per entity per tick: extract state into `cur`, fire the reliable rising-edge
+    // messages (jump / monster-control / planner) + run shot-delta & weapon-change
+    // detection against the entity-global baseline (m_sent[host_id]). Peer-independent.
+    void extract_and_dispatch_global(class XrrNetManager* mgr, u32 host_id,
+                                     class CCustomMonster* mon, bool is_stalker,
+                                     AiEntityState& cur);
 
     // One-shot backfill: scan Level().Objects to seed m_alive_npcs with NPCs
     // that came online before session-start (and therefore missed the
@@ -91,12 +133,14 @@ private:
     // Runs lazily on the first on_host_tick after reset.
     void backfill_alive_npcs(class XrrNetManager* mgr);
 
+    // Entity-global baselines (edges / shot-delta / weapon-change), keyed host_id.
     xr_hash_map<u32, AiSentState>  m_sent;
+    // Per-(entity, peer) delta baselines, keyed m_peer_sent[host_id][peer-netid].
+    xr_hash_map<u32, xr_hash_map<u64, PeerSentState>> m_peer_sent;
     std::unordered_set<u32>        m_alive_npcs;
     bool                           m_alive_npcs_seeded { false };
     u32                            m_tick  { 0 };
     u32                            m_accum { 0 };
     u32                            m_npc_count { 0 };
-    xr_vector<Fvector>             m_player_positions;
     u32                            m_cursor { 0 };
 };

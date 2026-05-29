@@ -452,6 +452,9 @@ public:
     void    send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload) override;
     void    send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload) override;
     void    send_rpc_to_conn(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload);
+    // Unreliable single-peer send — used by the per-peer AI bulk broadcast so each
+    // peer receives only the NPC subset relevant to its view.
+    void    send_rpc_to_conn_unreliable(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_unreliable(XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_reliable(XrrMsgType type, const xr_vector<u8>& payload);
     void    relay_player_state_to_all_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet);

@@ -67,6 +67,11 @@ void XrrNetManager::send_rpc_to_conn(HSteamNetConnection conn, XrrMsgType type, 
     m_rpc.send_reliable(conn, type, payload);
 }
 
+void XrrNetManager::send_rpc_to_conn_unreliable(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload)
+{
+    m_rpc.send_unreliable(conn, type, payload);
+}
+
 // ── NPC_HIT_PEER: host relays NPC hit on player proxy → owning peer ──────────
 
 void XrrNetManager::relay_npc_hit_to_peer(u32 attacker_host_id, u32 proxy_host_id,
