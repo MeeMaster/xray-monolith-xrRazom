@@ -27,6 +27,18 @@
                  2026-04-17 xrRazom — stripped social buttons
 ]]
 
+-- Persisted MCM player name, read straight from the backing store
+-- (axr_options.ltx [mcm] xrrazom/player_name). ui_mcm.get is unreliable at the
+-- cold-start menu — the option base may not be gathered yet and get() asserts if
+-- called mid-gathering — but the raw store is loaded far earlier. Empty/missing
+-- → "" (C++ SetNickName coerces "" → "Player").
+local function xrr_mcm_player_name()
+    if axr_main and axr_main.config then
+        return axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
+    end
+    return ""
+end
+
 class "main_menu" (CUIScriptWnd)
 INSTANCE = nil
 function main_menu:__init() super()
@@ -208,6 +220,13 @@ function main_menu:Update()
     CUIScriptWnd.Update(self)
     local gm = XrrNet and XrrNet()
     if gm then
+        -- Refresh the nickname from the MCM store BEFORE draining any pending
+        -- connect. gm:Update() can fire a cold-start/overlay Steam join → HELLO,
+        -- and the menu has no on_option_change hook (that's in-game only), so a
+        -- name changed in MCM while at the menu would otherwise never reach
+        -- m_nickname before HELLO. Applying it here, right before the drain,
+        -- guarantees the HELLO carries the latest saved name. Empty → "Player".
+        gm:SetNickName(xrr_mcm_player_name())
         gm:Update()
         -- Auto-rejoin after same-level reload disconnect.
         -- C++ sets the flag before the deferred disconnect; after engine restart
@@ -324,8 +343,7 @@ function main_menu:OnMsgYes()
         input = (input and input:match("^%s*(.-)%s*$")) or ""
         if input == "" then input = "127.0.0.1" end
         local gm = XrrNet()
-        local pname = ui_mcm and ui_mcm.get("xrrazom/player_name") or ""
-        if pname ~= "" then gm:SetNickName(pname) end
+        gm:SetNickName(xrr_mcm_player_name())  -- empty coerces to "Player" in C++
         gm:Connect(input)
         self.message_box:Show(false)
 

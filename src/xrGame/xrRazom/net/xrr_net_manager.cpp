@@ -140,7 +140,10 @@ XrrNetManager::XrrNetManager()
     // SteamID over it when Steam is up. We keep both — m_is_lan can force LAN
     // ID even when Steam is available (testing on the same machine).
     m_lan_id   = xrr::transport::lan_id();
-    m_nickname = xrr::transport::nickname();
+    // MCM "player_name" is the single source of truth (Lua calls SetNickName at
+    // module load). Seed "Player" — never the Steam persona — so a HELLO that
+    // races ahead of the Lua override still sends a deterministic name.
+    m_nickname = "Player";
     Msg("[xrRazom] self_id=%llu nickname=%s mode=%d",
         m_lan_id, m_nickname.c_str(), (int)xrr::transport::mode());
 

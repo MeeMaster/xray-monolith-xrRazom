@@ -25,13 +25,22 @@ local MCM_PATH   = "xrrazom"
 _G.GameManager = XrrNet()
 printf("[xrRazom] xrr_core: GameManager=%s", tostring(GameManager))
 
+-- Persisted MCM player name, read straight from the backing store
+-- (axr_options.ltx [mcm] xrrazom/player_name). ui_mcm.get is unreliable this
+-- early — the option base may not be gathered yet and get() asserts if called
+-- mid-gathering — but the raw store is loaded far earlier. Empty/missing → ""
+-- (C++ SetNickName coerces "" → "Player"). The menu (ui_main_menu) applies this
+-- too, since xrr_core isn't guaranteed loaded at the cold-start menu.
+_G.xrr_mcm_player_name = function()
+    if axr_main and axr_main.config then
+        return axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
+    end
+    return ""
+end
+
 -- Apply nickname immediately so HELLO carries the right name even before any game loads.
 -- RestoreSettings() will re-apply it later if the user changes it in MCM.
--- _mcm is defined below, but MCM_PATH is already in scope — inline the call here.
-do
-    local pname = (ui_mcm and ui_mcm.get(MCM_PATH .. "/player_name")) or ""
-    if pname ~= "" then GameManager:SetNickName(pname) end
-end
+GameManager:SetNickName(xrr_mcm_player_name())
 
 -- ============================================================
 -- STATE
@@ -117,8 +126,7 @@ function _G.RestoreSettings()
     HostEnabled      = _mcm("host_session",      false)
     HostSteam        = _mcm("host_steam",        true)
     HostPort         = _mcm("host_lan_port",     27015)
-    local pname = _mcm("player_name", "")
-    if pname ~= "" then GameManager:SetNickName(pname) end
+    GameManager:SetNickName(xrr_mcm_player_name())  -- empty coerces to "Player" in C++
     if not GameLoaded then return end
     GameManager:SetMaxPlayers(MaxPlayers)
     GameManager:SetFriendFire(FriendlyFire)

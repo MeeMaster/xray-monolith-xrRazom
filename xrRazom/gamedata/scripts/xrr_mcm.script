@@ -12,7 +12,7 @@ function on_mcm_load()
             { id = "banner",            type = "slide",  text = "ui_mcm_xrrazom_banner", size = { 512, 50 }, spacing = 20 },
 
             -- Player identity
-            { id = "player_name",       type = "input",  val = 3, def = "" },
+            { id = "player_name",       type = "input",  val = 3, def = "Player" },
 
             -- Player visibility
             { id = "show_marks",        type = "check",  val = 1, def = true  },

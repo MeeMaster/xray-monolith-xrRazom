@@ -16,6 +16,16 @@ local passwords = {
 }
 local char_cache = ""
 
+-- Persisted MCM player name, read straight from the backing store
+-- (axr_options.ltx [mcm] xrrazom/player_name). ui_mcm.get isn't reliable in all
+-- menu states; the raw store is. Empty/missing → "" (caller coerces to "Player").
+local function xrr_mcm_player_name()
+    if axr_main and axr_main.config then
+        return axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
+    end
+    return ""
+end
+
 class "UIPeerFaction" (CUIScriptWnd)
 
 function UIPeerFaction:__init(owner) super()
@@ -91,8 +101,10 @@ function UIPeerFaction:InitUI()
 
     self.character_name = xml:InitEditBox("main_dialog:input_name", self.dialog)
     self:Register(self.character_name, "input_name")
-    local pname = ui_mcm and ui_mcm.get("xrrazom/player_name") or ""
-    self.character_name:SetText(pname ~= "" and pname or "Stalker")
+    -- Name mirrors MCM (xrrazom/player_name); the box is display-only — Start
+    -- re-reads MCM rather than this widget, so edits here don't affect the nickname.
+    local pname = xrr_mcm_player_name()
+    self.character_name:SetText(pname ~= "" and pname or "Player")
 
     self.text_relations   = xml:InitTextWnd("main_dialog:text_relations", self.dialog)
     self.text_points_left = xml:InitTextWnd("main_dialog:text_points_left", self.dialog)
@@ -418,8 +430,10 @@ function UIPeerFaction:OnStartGame()
         return
     end
 
-    local character_name = self.character_name:GetText()
-    if character_name == "" then return end
+    -- Name is authoritative from MCM (xrrazom/player_name), not the input box.
+    -- Ignore any typed value so the new-game name can't diverge from the nickname.
+    local character_name = xrr_mcm_player_name()
+    if character_name == "" then character_name = "Player" end
 
     local loadout_str
     for idx, ci in pairs(self.CC["inventory"].cell) do
@@ -447,8 +461,7 @@ function UIPeerFaction:OnStartGame()
     axr_main.config:w_value("character_creation", "new_game_money",
         self.selected_money or nil)
 
-    local gm = XrrNet and XrrNet()
-    if gm then gm:SetNickName(character_name) end
+    -- Nickname is owned by MCM (set in xrr_core / RestoreSettings); don't override it here.
 
     axr_main.config:save()
     self.owner:StartGame()
