@@ -331,7 +331,7 @@ enum class XrrMsgType : u8
 
     // NPC_SHOTS — reliable, host → all peers, per-tick coalesced.  One shell-count
     // delta per host-owned NPC stalker that fired bullets this tick, sourced from the
-    // host's per-shell CWeaponMagazined::OnShot chokepoint (see xrr_on_npc_shot).
+    // host's per-shell CWeaponMagazined::OnShot chokepoint (see xrr_on_weapon_shot).
     // Replaces the lossy shot_delta sampling that rode the unreliable, view-gated
     // ALIFE_NPC_STATE_BULK (PLAYER_SHOTS bit) — discrete-fire weapons (shotguns,
     // pistols) under-fired because their FLAG_FIRING pulses aliased away at the
@@ -340,6 +340,17 @@ enum class XrrMsgType : u8
     // (refill + SetQueueSize(N) + kWPN_FIRE), one source of truth.
     // Payload: u16 count, count × { u32 host_id, u8 shells }.
     NPC_SHOTS             = 0x7D,
+
+    // ACTOR_SHOTS — player counterpart to NPC_SHOTS. Reliable, per-tick coalesced
+    // shell count for ONE actor (the local player), sourced from the same
+    // CWeaponMagazined::OnShot chokepoint (xrr_on_weapon_shot → note_actor_shot).
+    // Routing mirrors PLAYER_STATE: peer → host (host relays to the other peers),
+    // host → all. Receiver resolves the sender's CProxyStalker (resolve_proxy) and
+    // replays the exact count via the shared fire_mirror_shells — the SAME path
+    // mirror NPCs use. Replaces the lossy shot_delta on PLAYER_STATE's PLAYER_SHOTS
+    // bit + CProxyStalker's rising-credit reconstruction (one source of truth).
+    // Payload: u64 sender_netid, u8 shells.
+    ACTOR_SHOTS           = 0x7E,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.
@@ -393,10 +404,10 @@ enum AiStateMask : u16
     PLAYER_RADIATION = 0x0200, // player-specific: radiation level (f32)
     PLAYER_LEAN      = 0x0400, // player-specific: torso roll (Q/E peek lean) — f32 radians
     AI_INVULN        = 0x0800, // NPC invulnerability flag (u8 0/1) — mirrors engine invulnerable()
-    PLAYER_SHOTS     = 0x1000, // u8 shots-fired delta (ammo-elapsed decrement) — player proxy
-                               // (PLAYER_STATE) only.  NPC mirror shots moved to the reliable
-                               // per-shell NPC_SHOTS channel (xrr_net_rpc.h); this bit no longer
-                               // appears on ALIFE_NPC_STATE_BULK.
+    PLAYER_SHOTS     = 0x1000, // RETIRED 2026-05-29 — kept reserved (do not reuse the bit).
+                               // Was the sampled shots-fired delta on PLAYER_STATE / NPC bulk.
+                               // ALL bullet fire (player + NPC) now uses the reliable per-shell
+                               // ACTOR_SHOTS / NPC_SHOTS commands. Neither stream sets this bit.
     PLAYER_VEL       = 0x2000, // player-specific: peer's commanded acceleration (NET_SavedAccel,
                                // Fvector f32×3 — wire field name kept for legacy; semantic is accel)
     PLAYER_PHYS      = 0x4000, // player-specific: full SPHNetState slice for the predicted-state

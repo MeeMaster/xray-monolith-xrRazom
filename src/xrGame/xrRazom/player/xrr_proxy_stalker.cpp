@@ -174,7 +174,7 @@ void CProxyStalker::OnItemDrop(CInventoryItem* item, bool just_before_destroy)
 // Replaces apply_stalker_flags + apply_firing_state for player proxies.
 // Body/mental/strap/airborne + the player-specific fire state machine.
 
-void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier, u8 shot_delta)
+void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier)
 {
     EBodyState body = (flags & FLAG_CROUCH) ? eBodyStateCrouch : eBodyStateStand;
 
@@ -257,14 +257,17 @@ void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier, u8 shot_delta)
 
     apply_strapped_mode(this, flags, slot, ID());
 
-    apply_fire(flags, shot_delta);
+    apply_fire(flags);
 }
 
 // ── apply_fire ───────────────────────────────────────────────────────────────
-// Player-specific fire state machine with rising-credit ammo accounting.
-// Owns m_last_fire_flags and m_rising_credit — no shared registry map.
+// Knife stabs + reload puppeting only — the player-proxy counterpart to the NPC
+// apply_firing_state. Bullet fire is NOT here: it arrives on the reliable
+// ACTOR_SHOTS channel (handle_actor_shots) and replays via the shared
+// fire_mirror_shells, exactly like mirror NPCs. The old FLAG_FIRING + shot_delta
+// + rising-credit gun path (which under-fired fast/discrete weapons) is gone.
 
-void CProxyStalker::apply_fire(u8 flags, u8 shot_delta)
+void CProxyStalker::apply_fire(u8 flags)
 {
     if (m_anim_deadline_ms > 0 && (m_anim_flags & 0x02))
         return;
@@ -274,78 +277,21 @@ void CProxyStalker::apply_fire(u8 flags, u8 shot_delta)
 
     bool was_firing = (m_last_fire_flags & FLAG_FIRING) != 0;
     bool now_firing = (flags & FLAG_FIRING) != 0;
-    bool active_is_knife = smart_cast<CWeaponKnife*>(inventory().ActiveItem()) != nullptr;
 
-    if (!active_is_knife)
+    // Knife: discrete stabs have no magazine and emit no OnShot, so the FLAG_FIRING
+    // edge is the only signal (bullet weapons fire via ACTOR_SHOTS instead).
+    if (CWeaponKnife* knife = smart_cast<CWeaponKnife*>(inventory().ActiveItem()))
     {
-        CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(inventory().ActiveItem());
-
-        // Fire preempts an in-progress reload: the proxy's reload is a puppet
-        // (raw eReload, see apply_weapon_state) whose length tracks the host's,
-        // so the proxy can still be mid-reload when the player fires. Cut the
-        // leftover eReload first — FireStart() bails on eReload, which would both
-        // drop the shot and keep the torso showing reload.
-        if (w && (now_firing || shot_delta > 0) && w->GetState() == CWeapon::eReload)
-            w->SetState(CWeapon::eIdle);
-
         if (!was_firing && now_firing)
         {
             mgr->mirrors().refill_weapon(this);
-            inventory().Action(kWPN_FIRE, CMD_STOP);
-            int q = w ? w->GetCurrentFireMode() : 1;
-            if (w) { w->ForceReadyToFire(); w->SetQueueSize(q); }
-            inventory().Action(kWPN_FIRE, CMD_START);
-            if (q > 0) m_rising_credit = u8(m_rising_credit + std::min(q, int(255 - m_rising_credit)));
-            else        m_rising_credit = 0;
-        }
-        else if (was_firing && !now_firing)
-        {
-            inventory().Action(kWPN_FIRE, CMD_STOP);
-            if (shot_delta > 0 && m_rising_credit > 0)
-                m_rising_credit = (shot_delta >= m_rising_credit) ? u8(0) : u8(m_rising_credit - shot_delta);
-            if (w && w->GetCurrentFireMode() < 0 && m_rising_credit == 0)
-                m_rising_credit = 1;
-        }
-        else if (now_firing && shot_delta > 0)
-        {
-            mgr->mirrors().refill_weapon(this);
-            m_rising_credit = (shot_delta >= m_rising_credit) ? u8(0) : u8(m_rising_credit - shot_delta);
-        }
-        else if (!now_firing && shot_delta > 0)
-        {
-            u8 effective = (shot_delta > m_rising_credit) ? (shot_delta - m_rising_credit) : u8(0);
-            m_rising_credit = 0;
-            if (effective > 0)
-            {
-                mgr->mirrors().refill_weapon(this);
-                inventory().Action(kWPN_FIRE, CMD_STOP);
-                if (w) { w->ForceReadyToFire(); w->SetQueueSize(static_cast<int>(effective)); }
-                inventory().Action(kWPN_FIRE, CMD_START);
-            }
-        }
-    }
-    else
-    {
-        // Knife: same edge-based logic as NPC mirrors.
-        if (!was_firing && now_firing)
-        {
-            mgr->mirrors().refill_weapon(this);
-            if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(inventory().ActiveItem()))
-                w->SetQueueSize(w->GetCurrentFireMode());
             inventory().Action(kWPN_FIRE, CMD_START);
         }
         else if (was_firing && !now_firing)
         {
-            if (CWeaponKnife* knife = smart_cast<CWeaponKnife*>(inventory().ActiveItem()))
-            {
-                u32 s = knife->GetState();
-                if (s == CWeapon::eFire || s == CWeapon::eFire2)
-                    knife->SwitchState(CWeapon::eIdle);
-            }
-            else
-            {
-                inventory().Action(kWPN_FIRE, CMD_STOP);
-            }
+            u32 s = knife->GetState();
+            if (s == CWeapon::eFire || s == CWeapon::eFire2)
+                knife->SwitchState(CWeapon::eIdle);
         }
     }
 

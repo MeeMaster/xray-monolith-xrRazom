@@ -645,6 +645,13 @@ void XrrNetManager::update(lua_State* L)
     if (m_game_loaded && !m_pending_world_sync && (m_is_host || m_client.is_connected()))
         xrr_player_sync_tick(this);
 
+    // Actor (player) per-shell fire flush — every tick (full rate), NOT the ~17Hz
+    // PLAYER_STATE cadence: discrete shells must reach proxies promptly. Reliable +
+    // coalesced; clears the accumulator each tick so it never backlogs. Counterpart
+    // to flush_npc_shots above.
+    if (m_game_loaded && (m_is_host || m_client.is_connected()))
+        flush_actor_shots();
+
     if (m_game_loaded && !m_is_host && m_client.is_connected())
         xrr_player_inventory_tick(this);
 
@@ -961,6 +968,7 @@ void XrrNetManager::end_session()
     m_game_loaded   = false;
     m_join_complete = false;
     m_had_peers     = false;
+    m_pending_actor_shots = 0;   // drop any un-flushed local-actor shells (ACTOR_SHOTS)
     // Level-transition load-screen hold + host broadcast-settle state.
     m_pending_world_sync   = false;
     m_join_bulk_received   = false;

@@ -100,7 +100,7 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     Fvector vel{ 0, 0, 0 };
     float body_yaw = 0, torso_yaw = 0, torso_pitch = 0, torso_roll = 0;
     float health = 0, radiation = 0;
-    u8 flags = 0, slot = 0, vtier = 0, shot_delta = 0;
+    u8 flags = 0, slot = 0, vtier = 0;
     u8 weapon_state = 0, weapon_substate = 0;
     bool have_vel = false;
 
@@ -140,8 +140,8 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
         radiation = rd.r_f32();
     if (mask & PLAYER_LEAN)
         torso_roll = rd.r_f32();
-    if (mask & PLAYER_SHOTS)
-        shot_delta = rd.r_u8();
+    // PLAYER_SHOTS retired from PLAYER_STATE — player fire is on the reliable
+    // ACTOR_SHOTS channel now (handle_actor_shots). Nothing to read here.
     if (mask & PLAYER_VEL)
     {
         vel.x = rd.r_f32();
@@ -233,14 +233,8 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
 
     xrr_install_player_lean(proxy);
 
-    if (mask & (AI_FLAGS | PLAYER_SHOTS))
-    {
-        // When only PLAYER_SHOTS is set (flags unchanged, AI_FLAGS suppressed by
-        // delta compression), flags=0 was never read from the wire. Use the proxy's
-        // last-known flags so edge detection stays coherent.
-        u8 eff_flags = (mask & AI_FLAGS) ? flags : proxy->last_fire_flags();
-        proxy->apply_flags(eff_flags, slot, vtier, shot_delta);
-    }
+    if (mask & AI_FLAGS)
+        proxy->apply_flags(flags, slot, vtier);
 
     // Reload-animation puppet: hold the host's reload phase/substate so multi-
     // phase (shotgun) reloads match the real reload's length. Runs after
@@ -939,6 +933,34 @@ static void handle_peer_push(XrrReader& rd)
     st.push_residual_ms = PUSH_RESIDUAL_MS;
 }
 
+// ── ACTOR_SHOTS ──────────────────────────────────────────────────────────────
+// Reliable per-shell fire for a player's proxy — the player counterpart to NPC
+// mirror NPC_SHOTS. Routed like PLAYER_STATE: a peer's shells reach the host,
+// which relays them to the other peers; the host's own shells fan out via
+// send_rpc_all. Each receiver resolves the sender's CProxyStalker and replays the
+// exact count through the SHARED fire_mirror_shells (same path mirror NPCs use) —
+// no shot_delta sampling, no rising-credit.
+static void handle_actor_shots(XrrReader& rd, HSteamNetConnection sender,
+                               const xr_vector<u8>& raw)
+{
+    u64 sender_netid = rd.r_u64();
+    u8  shells       = rd.r_u8();
+    if (!rd.good()) return;
+
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel) return;
+
+    // Host fans the originating peer's shells out to the other peers (so their
+    // proxy of that player fires too), then applies to its own proxy below.
+    if (mgr->is_host())
+        relay_reliable_to_others(mgr, sender, raw);
+
+    CProxyStalker* proxy = resolve_proxy(mgr, sender_netid, "ACTOR_SHOTS");
+    if (!proxy || !proxy->g_Alive()) return;
+
+    fire_mirror_shells(mgr, proxy, shells);
+}
+
 // ── Dispatch ─────────────────────────────────────────────────────────────────
 
 bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
@@ -959,6 +981,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::PLAYER_QUICKSLOTS:     handle_player_quickslots(rd, sender);    return true;
     case XrrMsgType::PEER_ANIM:             handle_peer_anim(L, rd, sender, raw);    return true;
     case XrrMsgType::PEER_PUSH:             handle_peer_push(rd);                    return true;
+    case XrrMsgType::ACTOR_SHOTS:           handle_actor_shots(rd, sender, raw);     return true;
     default:                                return false;
     }
 }

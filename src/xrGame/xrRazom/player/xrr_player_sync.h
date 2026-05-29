@@ -80,15 +80,8 @@ struct XrrPlayerSyncState
     // handler. No periodic heartbeat — INV_ITEM_OP carries live changes.
     bool inv_force_send{ true };  // initial join: fires the first snapshot
 
-    // Shot-delta tracking: ammo-elapsed snapshot from the previous tick.
-    // 0xFF = uninitialized (no magazined weapon last tick or first tick after equip).
-    // shot_delta = prev_ammo_elapsed - curr_ammo_elapsed when curr < prev and not reloading.
-    // prev_active_item_id + prev_gl_mode form the delta-baseline identity: any
-    // change (weapon swap, or GL-mode toggle which flips GetAmmoElapsed between
-    // the primary and GL magazines) treats the next tick as a fresh baseline.
-    u8        prev_ammo_elapsed { 0xFF };
-    u16       prev_active_item_id { u16(-1) };
-    bool      prev_gl_mode { false };
+    // (Player bullet fire moved off PLAYER_STATE to the reliable ACTOR_SHOTS
+    // channel — the old shot_delta ammo-snapshot baseline fields were removed.)
 
     // Weapon state-machine baseline (PLAYER_STATE, AI_WEAPON_STATE bit). Drives
     // the proxy's reload-animation puppet: the proxy holds the host's reload

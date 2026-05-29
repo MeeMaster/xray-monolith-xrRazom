@@ -47,7 +47,10 @@ public:
     const CRemotePhysSync& remote_phys_sync() const { return m_phys_sync; }
 
     // ── Player-proxy state application (called from RPC handlers) ────────────
-    void apply_flags(u8 flags, u8 slot, u8 vtier, u8 shot_delta);
+    // Bullet fire is NOT here — it arrives on the reliable ACTOR_SHOTS channel and
+    // replays via the shared fire_mirror_shells. apply_flags/apply_fire handle only
+    // body/mental/strap/aim + knife stabs + reload puppeting.
+    void apply_flags(u8 flags, u8 slot, u8 vtier);
     // Puppet the reload animation: hold the host's weapon state/reload substate
     // (raw SetState/SetReloadState, no autonomous reload machine) so multi-phase
     // shotgun reloads match the real reload's length. See apply_fire reload edges.
@@ -69,8 +72,6 @@ public:
     void cancel_peer_anim();
     bool is_peer_anim_playing() const { return m_anim_deadline_ms > 0; }
 
-    u8   last_fire_flags() const { return m_last_fire_flags; }
-
     // Remote actor velocity from PLAYER_STATE.  Used by CAI_Stalker::UpdateCL
     // velocity-feed block to give the proxy's ODE body the peer's actual
     // instantaneous velocity (instead of NET-sample-delta which lags +
@@ -80,10 +81,9 @@ public:
     bool get_remote_velocity(Fvector& out) const override;
 
 private:
-    void apply_fire(u8 flags, u8 shot_delta);
+    void apply_fire(u8 flags);
 
     u8  m_last_fire_flags  = 0;
-    u8  m_rising_credit    = 0;
     u8  m_last_body        = u8(-1);
     u8  m_last_mental      = u8(-1);
     u8  m_last_move_tier   = u8(-1);   // hysteresis on movement_type retrigger

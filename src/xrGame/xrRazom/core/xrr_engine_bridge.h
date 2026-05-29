@@ -250,15 +250,18 @@ void xrr_on_inventory_owner_item_drop(CInventoryOwner* owner,
 class CGameObject;
 
 // Called from CWeaponMagazined::OnShot for every shell a magazined weapon emits
-// (the host's per-shell chokepoint, hit once per ++m_iShotNum in state_Fire).
-// On the host, if the firing entity is a host-owned NPC stalker — not the actor,
-// not a peer-proxy avatar (player dummy), not a mirror — accumulates one shell for
-// that NPC.  The per-tick flush (XrrAiBroadcast::flush_npc_shots) broadcasts a
-// reliable NPC_SHOTS delta so every peer's mirror replays the exact shell count.
-// Replaces the lossy shot_delta sampling on the unreliable ALIFE_NPC_STATE_BULK.
-// No-op on peer, outside a session, with no active peers, or for the actor /
-// player-proxy / non-stalker parent.
-void xrr_on_npc_shot(CGameObject* parent);
+// (the per-shell chokepoint, hit once per ++m_iShotNum in state_Fire). Two paths,
+// one source of truth for "a shell was fired":
+//   • Local actor (the player): accumulates one shell for the actor-shot flush
+//     (XrrNetManager::flush_actor_shots → reliable ACTOR_SHOTS, peer→host→peers /
+//     host→all). Runs on host AND peer (each owns its actor).
+//   • Host-owned NPC stalker (not the actor, not a peer-proxy avatar/player dummy,
+//     not a mirror): accumulates for XrrAiBroadcast::flush_npc_shots → reliable
+//     NPC_SHOTS to all peers. Host-only.
+// Receivers replay the exact count via fire_mirror_shells. Replaces the lossy
+// shot_delta sampling (ALIFE_NPC_STATE_BULK / PLAYER_STATE PLAYER_SHOTS bit).
+// No-op outside a session, or for proxies / mirrors / non-stalker non-actor parents.
+void xrr_on_weapon_shot(CGameObject* parent);
 
 // Called from CGameObject::net_Spawn after the engine brings the object online.
 // On the host, broadcasts ALIFE_ENTITY_ONLINE for stalkers/monsters so peers can

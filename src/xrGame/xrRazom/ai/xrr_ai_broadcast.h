@@ -115,7 +115,7 @@ public:
     // Player dummies are filtered out at the call site so they never enter.
     void add_alive_npc(u32 host_id);
 
-    // Accumulate one fired shell for a host-owned NPC (called from xrr_on_npc_shot
+    // Accumulate one fired shell for a host-owned NPC (called from xrr_on_weapon_shot
     // via CWeaponMagazined::OnShot). Coalesced per tick; flushed by flush_npc_shots.
     void note_npc_shot(u32 host_id);
 

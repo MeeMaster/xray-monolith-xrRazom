@@ -28,6 +28,7 @@
 #include "PHMovementControl.h"
 #include "Inventory.h"
 #include "InventoryOwner.h"
+#include "Actor.h"        // xrr_on_weapon_shot: smart_cast<CActor*> to detect the local player
 #include "Weapon.h"
 #include "Level.h"
 #include "sight_manager.h"
@@ -468,7 +469,7 @@ void XrrAiBroadcast::add_alive_npc(u32 host_id)
 // ── Per-shell shot replication (reliable NPC_SHOTS) ─────────────────────────────
 // Shots are discrete edge events, not continuous state — so they ride their own
 // reliable, un-gated channel instead of the lossy view-LOD bulk. The host's
-// CWeaponMagazined::OnShot hook (xrr_on_npc_shot) bumps a per-NPC counter here;
+// CWeaponMagazined::OnShot hook (xrr_on_weapon_shot) bumps a per-NPC counter here;
 // flush_npc_shots coalesces a tick's worth into one reliable broadcast.
 
 void XrrAiBroadcast::note_npc_shot(u32 host_id)
@@ -493,21 +494,29 @@ void XrrAiBroadcast::flush_npc_shots(XrrNetManager* mgr)
     m_pending_shots.clear();
 }
 
-// Engine bridge: per-shell hook from CWeaponMagazined::OnShot. Accumulates one
-// shell for a host-owned NPC stalker. Excludes the actor (not a CAI_Stalker),
-// peer-proxy avatars (player dummies — their fire is the player-sync path), and
-// runs only on a host with at least one ready peer.
-void xrr_on_npc_shot(CGameObject* parent)
+// Engine bridge: per-shell hook from CWeaponMagazined::OnShot. Routes one shell to
+// the matching reliable channel (see header). The local actor is the only CActor
+// on this machine, so smart_cast<CActor*> cleanly separates "my player's shot"
+// (ACTOR_SHOTS, host or peer) from "a host NPC's shot" (NPC_SHOTS, host only).
+// Peer-proxy avatars (player dummies) replaying remote fire are excluded from both
+// — their OnShot is a replay, not an origin.
+void xrr_on_weapon_shot(CGameObject* parent)
 {
     if (!parent) return;
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    if (!mgr || !mgr->is_session_active()) return;
 
-    // Stalkers fire bullet weapons; the actor (CActor) and monsters fail this cast.
-    if (!smart_cast<CAI_Stalker*>(parent)) return;
+    // Local actor (the player): own per-shell fire → ACTOR_SHOTS.
+    if (smart_cast<CActor*>(parent))
+    {
+        mgr->note_actor_shot();
+        return;
+    }
 
-    const u16 id = static_cast<u16>(parent->ID());
-    if (mgr->is_player_dummy_local(id)) return;  // peer-proxy avatar — player path owns it
+    // Host-owned NPC stalker → NPC_SHOTS (host-only, needs a peer to send to).
+    if (!mgr->is_host() || !mgr->has_active_peers()) return;
+    if (!smart_cast<CAI_Stalker*>(parent)) return;          // monsters don't fire guns
+    if (mgr->is_player_dummy_local(static_cast<u16>(parent->ID()))) return;  // proxy replay
 
     mgr->ai_broadcast().note_npc_shot(parent->ID());
 }
@@ -819,7 +828,7 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
 
         // Bullet fire is no longer derived here from an ammo-elapsed delta — every
         // shell is sourced directly from the host's CWeaponMagazined::OnShot and
-        // shipped on the reliable, un-gated NPC_SHOTS channel (see xrr_on_npc_shot
+        // shipped on the reliable, un-gated NPC_SHOTS channel (see xrr_on_weapon_shot
         // / XrrAiBroadcast::flush_npc_shots). That removes the sampling/aliasing
         // that under-fired discrete weapons on the view-gated bulk stream.
     }

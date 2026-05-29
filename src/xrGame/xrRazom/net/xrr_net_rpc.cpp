@@ -163,6 +163,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::MONSTER_CONTROL_EDGE:         return "MON_EDGE";
     case XrrMsgType::STALKER_PLANNER_EDGE:         return "ST_PLAN";
     case XrrMsgType::NPC_SHOTS:                    return "NPC_SHOTS";
+    case XrrMsgType::ACTOR_SHOTS:                  return "ACTOR_SHOTS";
     case XrrMsgType::JOIN_BULK_COMPLETE:           return "JOIN_BULK_C";
     case XrrMsgType::HELI_STATE:                   return "HELI_ST";
     case XrrMsgType::HELI_LIFECYCLE:               return "HELI_LIFE";

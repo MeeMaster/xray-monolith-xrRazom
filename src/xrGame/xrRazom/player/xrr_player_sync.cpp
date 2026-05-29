@@ -188,40 +188,9 @@ u8 derive_player_flags(CActor* actor)
     return flags;
 }
 
-// ── Helper: compute shot delta from ammo consumption ─────────────────────────
-
-static u8 compute_shot_delta(CActor* actor, XrrPlayerSyncState& st, u8 flags)
-{
-    u8 shot_delta = 0;
-    if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(actor->inventory().ActiveItem()))
-    {
-        u8  curr_ammo    = static_cast<u8>(w->GetAmmoElapsed());
-        u16 curr_item_id = w->object_id();
-        bool curr_gl_mode = false;
-        if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(w))
-            curr_gl_mode = gl->GetGrenadeLauncherMode();
-        bool same_weapon = (st.prev_active_item_id == curr_item_id)
-                        && (st.prev_gl_mode == curr_gl_mode);
-        if (same_weapon
-            && st.prev_ammo_elapsed != 0xFF
-            && !(flags & FLAG_RELOAD)
-            && curr_ammo < st.prev_ammo_elapsed)
-        {
-            u8 delta = st.prev_ammo_elapsed - curr_ammo;
-            shot_delta = (delta > 15) ? u8(15) : delta;
-        }
-        st.prev_ammo_elapsed   = curr_ammo;
-        st.prev_active_item_id = curr_item_id;
-        st.prev_gl_mode        = curr_gl_mode;
-    }
-    else
-    {
-        st.prev_ammo_elapsed   = 0xFF;
-        st.prev_active_item_id = u16(-1);
-        st.prev_gl_mode        = false;
-    }
-    return shot_delta;
-}
+// Player bullet fire no longer rides PLAYER_STATE as a sampled shot_delta — it
+// moved to the reliable per-shell ACTOR_SHOTS channel (CWeaponMagazined::OnShot →
+// xrr_on_weapon_shot → flush_actor_shots), matching the NPC NPC_SHOTS path.
 
 // ── Helper: compute delta mask (which fields changed vs baseline) ────────────
 
@@ -499,8 +468,6 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     // it for player proxies.
     u8 vtier = derive_player_vtier_from_intent(actor);
 
-    u8 shot_delta = compute_shot_delta(actor, st, flags);
-
     // Weapon state-machine sample for the proxy reload puppet (AI_WEAPON_STATE).
     // Carries GetState()+GetReloadState() so the proxy can hold the host's reload
     // phase/substate (matches multi-phase shotgun reload length) instead of
@@ -519,8 +486,6 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
                                          torso_pitch, torso_roll, health, radiation,
                                          flags, slot, vtier);
 
-    // shot_delta is always fresh (not delta-compressed); include regardless of heartbeat.
-    if (shot_delta > 0) mask |= PLAYER_SHOTS;
     // Weapon state/substate change → ship it (delta-gated, so on the wire only
     // during reloads / state transitions).
     if (weapon_state != st.prev_weapon_state || weapon_substate != st.prev_weapon_substate)
@@ -563,8 +528,6 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
         w.w_f32(radiation);
     if (mask & PLAYER_LEAN)
         w.w_f32(torso_roll);
-    if (mask & PLAYER_SHOTS)
-        w.w_u8(shot_delta);
     if (mask & PLAYER_VEL)
     {
         w.w_f32(vel.x);

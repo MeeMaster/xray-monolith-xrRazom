@@ -24,6 +24,29 @@
 #include <steam/isteamnetworkingsockets.h>
 #include "eatable_item.h"
 
+// ── Actor (player) per-shell fire flush (ACTOR_SHOTS) ─────────────────────────
+// Drains the local actor's accumulated shells (note_actor_shot, fed by the
+// CWeaponMagazined::OnShot hook) once per tick into a single reliable ACTOR_SHOTS.
+// Routing mirrors PLAYER_STATE: host fans out to all peers, peer sends to host
+// (which relays to the other peers). Reliable + coalesced = exact shell count on
+// every proxy, no shot_delta sampling. No-op when nothing fired.
+void XrrNetManager::flush_actor_shots()
+{
+    if (m_pending_actor_shots == 0) return;
+    // Coalesced count clamps to u8 (a tick can't realistically fire >255 shells).
+    const u8 shells = m_pending_actor_shots > 255u ? u8(255)
+                                                   : static_cast<u8>(m_pending_actor_shots);
+    m_pending_actor_shots = 0;
+
+    XrrWriter w;
+    w.w_u64(get_my_snetid());
+    w.w_u8(shells);
+    if (is_host())
+        send_rpc_all(XrrMsgType::ACTOR_SHOTS, w.buf);
+    else
+        send_to_host_reliable(XrrMsgType::ACTOR_SHOTS, w.buf);
+}
+
 // ── Internal send helpers ─────────────────────────────────────────────────────
 
 void XrrNetManager::send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload)

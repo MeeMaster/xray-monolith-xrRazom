@@ -199,8 +199,12 @@ void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 /*slot*/, u16 /*client_id
 // "10 fired → 6 replayed" bug). Instead, extend the in-flight queue — m_iShotNum
 // keeps counting toward the larger m_iQueueSize and state_Fire keeps firing at the
 // weapon's own rate until it catches up, then idles. No reset, no loss.
+//
+// Shared by both mirror NPCs (NPC_SHOTS) and player proxies (ACTOR_SHOTS) — a
+// CProxyStalker is a CAI_Stalker, so the same replay drives both. One source of
+// truth (declared in xrr_mirror_helpers.h).
 // -----------------------------------------------------------------------------
-static void fire_npc_shells(XrrNetManager* mgr, CAI_Stalker* st, u8 shells)
+void fire_mirror_shells(XrrNetManager* mgr, CAI_Stalker* st, u8 shells)
 {
     if (shells == 0) return;
     CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st->inventory().ActiveItem());
@@ -235,7 +239,7 @@ static void fire_npc_shells(XrrNetManager* mgr, CAI_Stalker* st, u8 shells)
 // Helper: Apply firing-related edge state for NPC mirrors.
 //
 // Bullet fire no longer originates here — the host's per-shell OnShot feeds the
-// reliable NPC_SHOTS channel and fire_npc_shells replays the exact count (one
+// reliable NPC_SHOTS channel and fire_mirror_shells replays the exact count (one
 // source of truth, supersedes the FLAG_FIRING/shot_delta/rising-credit model).
 // This handles the two cases NPC_SHOTS can't:
 //   • Knife: melee stabs emit no OnShot on the host, so drive them off the
@@ -317,7 +321,7 @@ void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 clien
             // End the puppet reload — drop straight back to idle so the torso
             // selector leaves the reload phase. No kWPN_RELOAD was ever issued
             // (we set the state raw), so this is a raw reset, not a CMD_STOP.
-            // Guard on eReload: an NPC_SHOTS replay (fire_npc_shells) may have cut
+            // Guard on eReload: an NPC_SHOTS replay (fire_mirror_shells) may have cut
             // the reload and put the weapon in eFire just before this falling edge
             // applied — don't stomp the shot back to idle.
             if (CWeapon* rw = smart_cast<CWeapon*>(st->inventory().ActiveItem()))
@@ -857,7 +861,7 @@ void xrr_apply_npc_shots(XrrReader& rd)
         CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
         if (!st || !st->g_Alive()) continue;
 
-        fire_npc_shells(mgr, st, shells);
+        fire_mirror_shells(mgr, st, shells);
     }
 }
 

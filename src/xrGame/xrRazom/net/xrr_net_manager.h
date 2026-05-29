@@ -546,6 +546,8 @@ private:
     XrrPhysBroadcast    m_phys_broadcast;
     HSteamNetPollGroup  m_poll_group{ k_HSteamNetPollGroup_Invalid };
 
+    u32                 m_pending_actor_shots{ 0 };  // local actor shells since last flush (ACTOR_SHOTS)
+
     xr_vector<xr_string> m_blocked_info_portions;
 
     // ALIFE_ONLINE_BULK accumulator. State + send-path methods live in
@@ -569,6 +571,14 @@ public:
     const XrrPhysBroadcast& phys_broadcast() const { return m_phys_broadcast; }
 
     XrrAiBroadcast&         ai_broadcast()         { return m_ai_broadcast; }
+
+    // ── Actor (player) per-shell fire (ACTOR_SHOTS) ──────────────────────────
+    // The local actor's CWeaponMagazined::OnShot hook (xrr_on_weapon_shot) bumps
+    // this; flush_actor_shots drains it once per tick as a reliable ACTOR_SHOTS
+    // (peer → host → other peers, or host → all). Main-thread only (OnShot + the
+    // flush both run on the game tick), so no synchronisation needed.
+    void note_actor_shot() { ++m_pending_actor_shots; }
+    void flush_actor_shots();
 private:
     // Rebuild m_sched_peer_views from the live peer-proxy registry. Called once per
     // frame from update() when hosting with peers (cleared at the call site

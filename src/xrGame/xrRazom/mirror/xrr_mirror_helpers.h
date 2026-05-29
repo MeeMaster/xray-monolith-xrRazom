@@ -29,6 +29,13 @@ void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 slot, u16 client_id);
 // Player proxies use CProxyStalker::apply_fire() instead.
 void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id);
 
+// Replay exactly `shells` bullet shots on a CAI_Stalker's active weapon by
+// extending the in-flight fire queue (never restarting — that would drop queued
+// shells under bunched arrivals). Shared replay for both mirror NPCs (NPC_SHOTS)
+// and player proxies (ACTOR_SHOTS); a CProxyStalker is a CAI_Stalker. Purely
+// visual (mirror bullets deal no damage). Defined in xrr_mirror_apply.cpp.
+void fire_mirror_shells(XrrNetManager* mgr, CAI_Stalker* st, u8 shells);
+
 // Apply stalker flags for NPC mirrors (body/movement/mental state, strap, firing).
 // Player proxies use CProxyStalker::apply_flags() instead.
 void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id);
