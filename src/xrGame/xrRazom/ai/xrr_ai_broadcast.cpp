@@ -46,6 +46,11 @@ static const char* XRR_TRACE_NPC_NAME = "";
 // Monster locomotion trace — set true to log monster broadcast/apply data.
 static const bool XRR_TRACE_MONSTER_LOCO = false;
 
+// AI-broadcast perf probe — set true to log the ~1 Hz [ai-probe] line (scan/extract
+// cost + crow/near NPC counts) from on_host_tick. Off by default; flip to true and
+// rebuild to diagnose the peer-turn host-FPS investigation. See [[investigation]].
+static const bool XRR_PROBE_AI_PERF = false;
+
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 static const u32  HEARTBEAT_TICKS = 150;  // force full re-send every ~2 s at 75 fps host
@@ -870,6 +875,24 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     m_accum -= period;
     ++m_tick;
 
+    // ── Probe (throttled ~1 Hz): time the scan + extract and count how many NPCs
+    // fall inside a peer's engine crow-wedge (xrr_peer_wants_crow — the same gate
+    // AlwaysTheCrow uses, so the count IS the per-frame UpdateCL load the peer's
+    // facing drives). Zero cost on non-probe ticks; samples one broadcast tick per
+    // ~second, enough to read a sustained turn-induced load. TEMPORARY diagnostic.
+    static u32 s_probe_accum_ms = 0;
+    bool probe_now = false;
+    if (XRR_PROBE_AI_PERF)
+    {
+        s_probe_accum_ms += period;
+        if (s_probe_accum_ms >= 1000) { s_probe_accum_ms = 0; probe_now = true; }
+    }
+    CTimerBase probe_timer;
+    if (probe_now) probe_timer.Start();
+    u32 probe_scan_us = 0;
+    u32 probe_crow    = 0;
+    u32 probe_near    = 0;
+
     // ── Phase A: per-tick transmit list — one entry per READY peer (position +
     // facing, its own writer + entry count). The host actor is NOT a viewer here:
     // transmission relevance is per receiving peer, and the host never receives
@@ -929,6 +952,16 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         ++npc_count;
 
         const Fvector npc_pos = mon->Position();
+        if (probe_now)
+        {
+            if (xrr_peer_wants_crow(npc_pos)) ++probe_crow;
+            // Sanity: is this NPC within the crow radius (100 m, matches
+            // XRR_PEER_CROW_RADIUS_SQ) of any peer at all, regardless of facing?
+            // near>0 with crow==0 means nearby NPCs sit outside the forward wedge —
+            // i.e. turning toward them is what would light up crow.
+            for (const PeerTx& t : tx)
+                if (npc_pos.distance_to_sqr(t.pos) <= 100.f * 100.f) { ++probe_near; break; }
+        }
         auto eit = m_peer_sent.find(host_id);
         bool any_due = false;
         for (const PeerTx& t : tx)
@@ -952,7 +985,15 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         m_alive_npcs.erase(h);
 
     m_npc_count = npc_count;
-    if (eligible.empty()) return;
+    if (probe_now) probe_scan_us = u32(probe_timer.GetElapsed_sec() * 1000000.f);
+    if (eligible.empty())
+    {
+        if (probe_now)
+            Msg("[xrRazom][ai-probe] npc=%u eligible=0 crow=%u near=%u peers=%u "
+                "scan=%u us (nothing due) period=%u ms",
+                m_npc_count, probe_crow, probe_near, peer_count, probe_scan_us, period);
+        return;
+    }
 
     // ── Phase B + C: amortized over `eligible` (round-robin cursor). Extract +
     // edge-dispatch ONCE per entity (B), then for each peer it's due for, compute
@@ -1008,5 +1049,14 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         if (t.count == 0) continue;
         pstor_patch_u16(t.w.buf, 4, t.count);
         mgr->send_rpc_to_conn_unreliable(t.conn, XrrMsgType::ALIFE_NPC_STATE_BULK, t.w.buf);
+    }
+
+    if (probe_now)
+    {
+        const u32 total_us = u32(probe_timer.GetElapsed_sec() * 1000000.f);
+        Msg("[xrRazom][ai-probe] npc=%u eligible=%u emitted=%u crow=%u near=%u peers=%u "
+            "scan=%u us extract=%u us total=%u us period=%u ms",
+            m_npc_count, total, emitted, probe_crow, probe_near, peer_count,
+            probe_scan_us, total_us - probe_scan_us, total_us, period);
     }
 }
