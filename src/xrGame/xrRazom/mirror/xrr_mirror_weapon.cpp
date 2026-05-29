@@ -3,6 +3,7 @@
 #include "xrr_mirror_registry.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
+#include "../sync/xrr_entity_release.h"
 #include "ai/stalker/ai_stalker.h"
 #include "Inventory.h"
 #include "inventory_item.h"
@@ -65,30 +66,19 @@ void MirrorRegistry::release_weapon(u16 client_id)
     if (it == m_weapons.end()) return;
 
     u16 item_id = it->second.item_id;
-    CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
-    if (!a) return;
 
     // Level().Server exists even in singleplayer (local server for A-Life)
-    // but we guard for safety during level transitions
-    if (!Level().Server) return;
-
-    // Validate the alife object registry, not just Level().Server. The mirror weapon
-    // may have been released elsewhere (e.g. NPC AI dropping a bolt that's irrelevant
-    // to its loadout) — Server->ID_to_entity can return a dangling pointer in that
-    // case, and CALifeSimulatorBase::release will deref a null objects().object(...)
-    // because VERIFY is a no-op in release builds.
-    CSE_Abstract* se = ai().get_alife()->objects().object(item_id, true);
-    if (se)
+    // but we guard for safety during level transitions.
+    // Validate the alife object registry too: the mirror weapon may have been
+    // released elsewhere (e.g. NPC AI dropping a bolt). xrr_release_entity sends
+    // GE_DESTROY for the online weapon — the engine detaches + destroys its addon
+    // children first, then frees the CSE/id. A raw alife->release() here would
+    // orphan the live CObject and recycle its id under it.
+    if (g_pGameLevel && Level().Server && ai().get_alife()
+        && ai().get_alife()->objects().object(item_id, true))
     {
-        const CALifeSimulator* ca = ai().get_alife();
-        const xr_vector<u16> children_copy = se->children;
-        for (u16 child_id : children_copy)
-        {
-            CSE_Abstract* child_se = ca->objects().object(child_id, true);
-            if (child_se) a->release(child_se, true);
-        }
-        a->release(se, true);
-        Msg("[xrRazom][Client] release_weapon: client_id=%u item_id=%u children=%u", client_id, item_id, (u32)children_copy.size());
+        xrr_release_entity(item_id);
+        Msg("[xrRazom][Client] release_weapon: client_id=%u item_id=%u", client_id, item_id);
     }
     m_weapons.erase(it);
 }
@@ -181,12 +171,9 @@ void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 add
             if (item->BaseSlot() == slot)
                 to_release.push_back(item->object().ID());
         }
-        const CALifeSimulator* ca = ai().get_alife();
+        // IDs collected first → synchronous GE_DESTROY can't invalidate m_all.
         for (u16 item_id : to_release)
-        {
-            CSE_Abstract* item_se = ca->objects().object(item_id, true);
-            if (item_se) a->release(item_se, true);
-        }
+            xrr_release_entity(item_id);
     }
 
     CCustomMonster* monster = smart_cast<CCustomMonster*>(obj);
@@ -281,19 +268,9 @@ void MirrorRegistry::drain_pending_slot_activations()
                 if (item->BaseSlot() == entry.slot)
                     to_release.push_back(id);
             }
-            if (!to_release.empty())
-            {
-                CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
-                if (a)
-                {
-                    const CALifeSimulator* ca = ai().get_alife();
-                    for (u16 item_id : to_release)
-                    {
-                        CSE_Abstract* item_se = ca->objects().object(item_id, true);
-                        if (item_se) a->release(item_se, true);
-                    }
-                }
-            }
+            // IDs collected first → synchronous GE_DESTROY can't invalidate m_all.
+            for (u16 item_id : to_release)
+                xrr_release_entity(item_id);
 
             if (our_item)
             {

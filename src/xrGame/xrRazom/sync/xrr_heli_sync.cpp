@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_heli_sync.h"
 #include "xrr_mirror_map.h"
+#include "xrr_entity_release.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
@@ -471,26 +472,12 @@ void xrr_handle_heli_remove(XrrReader& rd)
     u16 local = xrr_host_to_local_item_id(host_id);
     if (local == u16(-1)) local = host_id;  // identity (static all.spawn heli)
 
-    const CALifeSimulator* alife = ai().get_alife();
-    if (alife)
+    // online → GE_DESTROY, offline → release (guard so an identity id with no
+    // CSE doesn't fall through to the orphan force-destroy of an unrelated object).
+    if (const CALifeSimulator* alife = ai().get_alife())
     {
-        if (CSE_Abstract* se = alife->objects().object(local, true))
-        {
-            CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
-            if (ao && ao->m_bOnline)
-            {
-                NET_Packet P;
-                P.w_begin(M_EVENT);
-                P.w_u32(Level().timeServer());
-                P.w_u16(GE_DESTROY);
-                P.w_u16(local);
-                Level().Send(P, net_flags(TRUE, TRUE));
-            }
-            else
-            {
-                const_cast<CALifeSimulator*>(alife)->release(se, true);
-            }
-        }
+        if (alife->objects().object(local, true))
+            xrr_release_entity(local);
     }
 
     // Drop host-keyed state here (the GE_DESTROY-driven net_Destroy fires later,

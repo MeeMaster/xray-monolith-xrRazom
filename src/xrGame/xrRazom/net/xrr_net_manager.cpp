@@ -10,6 +10,7 @@
 #include "../player/xrr_player_lean.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_destroyable_sync.h"
@@ -844,37 +845,16 @@ void XrrNetManager::destroy_session_mirrors()
     if (!m_mirrors.client_ids().empty())
     {
         const CALifeSimulator* ca = ai().get_alife();
-        CALifeSimulator* a = ca ? const_cast<CALifeSimulator*>(ca) : nullptr;
         u32 destroyed = 0;
         for (u16 cid : m_mirrors.client_ids())
         {
-            CSE_Abstract* se = ca ? ca->objects().object(cid, true) : nullptr;
-            if (!se) continue;
-            CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
-            if (ao && ao->m_bOnline && g_pGameLevel)
-            {
-                // Single GE_DESTROY on the parent: the engine's
-                // Process_event_destroy recursively rejects (detaches) +
-                // destroys every inventory child before destroying the parent.
-                // This is the vanilla teardown we previously hand-rolled with a
-                // per-child GE_DESTROY loop.
-                NET_Packet P;
-                P.w_begin(M_EVENT);
-                P.w_u32(Level().timeServer());
-                P.w_u16(GE_DESTROY);
-                P.w_u16(cid);
-                Level().Send(P, net_flags(TRUE, TRUE));
-            }
-            else if (a)
-            {
-                const xr_vector<u16> children_copy = se->children;
-                for (u16 child_id : children_copy)
-                {
-                    CSE_Abstract* child_se = ca->objects().object(child_id, true);
-                    if (child_se) a->release(child_se, true);
-                }
-                a->release(se, true);
-            }
+            if (!ca || !ca->objects().object(cid, true)) continue;
+            // online  → single GE_DESTROY: Process_event_destroy recursively
+            //           rejects (detaches) + destroys every inventory child
+            //           before the parent.
+            // offline → alife->release, which also recursively releases children.
+            // (Replaces the hand-rolled online/offline branch + per-child loop.)
+            xrr_release_entity(cid);
             ++destroyed;
         }
         if (destroyed)

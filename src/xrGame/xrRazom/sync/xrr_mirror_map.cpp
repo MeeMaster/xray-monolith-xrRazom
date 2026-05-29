@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_mirror_map.h"
+#include "xrr_entity_release.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -68,29 +69,12 @@ void xrr_mirror_map_release_all()
         xrr_mirror_map_clear();
         return;
     }
-    CALifeSimulator* alife = const_cast<CALifeSimulator*>(alife_c);
-
     u32 destroyed = 0;
     for (const auto& kv : s_host_to_local)
     {
         const u16 cid = kv.second;
-        CSE_Abstract* se = alife_c->objects().object(cid, true);
-        if (!se) continue;
-
-        CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
-        if (ao && ao->m_bOnline && g_pGameLevel)
-        {
-            NET_Packet P;
-            P.w_begin(M_EVENT);
-            P.w_u32(Level().timeServer());
-            P.w_u16(GE_DESTROY);
-            P.w_u16(cid);
-            Level().Send(P, net_flags(TRUE, TRUE));
-        }
-        else
-        {
-            alife->release(se, true);
-        }
+        if (!alife_c->objects().object(cid, true)) continue;
+        xrr_release_entity(cid);   // online → GE_DESTROY, offline → release
         ++destroyed;
     }
 

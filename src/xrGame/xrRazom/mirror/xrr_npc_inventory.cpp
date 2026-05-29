@@ -5,6 +5,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
@@ -62,18 +63,14 @@ static void apply_inventory_payload(CObject* obj, u16 client_id, const xr_vector
             to_release.push_back(item->object().ID());
     }
 
-    const CALifeSimulator* ca = ai().get_alife();
-    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ca);
-    if (alife)
-    {
-        for (u16 id : to_release)
-        {
-            CSE_Abstract* item_se = ca->objects().object(id, true);
-            if (item_se)
-                alife->release(item_se, true);
-        }
-    }
+    // IDs collected first → synchronous GE_DESTROY can't invalidate m_all.
+    // xrr_release_entity routes online items through GE_DESTROY; a raw
+    // alife->release on this online mirror NPC's items would orphan the live
+    // CObjects and recycle their ids under them.
+    for (u16 id : to_release)
+        xrr_release_entity(id);
 
+    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return;
 
     // --- Parse snapshots and spawn ---

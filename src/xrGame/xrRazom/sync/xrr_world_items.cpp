@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_world_items.h"
 #include "xrr_mirror_map.h"
+#include "xrr_entity_release.h"
 #include "xrr_world_objects.h"  // chained dispatch for non-item dynamic visuals
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
@@ -180,8 +181,11 @@ void xrr_world_items_update()
             if (alife)
             {
                 CSE_Abstract* se = ai().get_alife()->objects().object(r->local_id, true);
+                // Free-standing only (skip items still parented to an owner).
+                // xrr_release_entity sends GE_DESTROY when the item is online — a
+                // raw release would orphan the live CObject + recycle its id.
                 if (se && se->ID_Parent == u16(-1))
-                    alife->release(se, true);
+                    xrr_release_entity(r->local_id);
             }
         }
         s_pending_peer_destroys.erase(w, s_pending_peer_destroys.end());
@@ -532,20 +536,7 @@ static void release_ground_item(u16 local_id)
     if (XrrNetManager* mgr = XrrNetManager::get())
         mgr->phys_broadcast().on_object_destroyed(local_id);
 
-    CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
-    if (ao && ao->m_bOnline)
-    {
-        NET_Packet P;
-        P.w_begin(M_EVENT);
-        P.w_u32(Level().timeServer());
-        P.w_u16(GE_DESTROY);
-        P.w_u16(local_id);
-        Level().Send(P, net_flags(TRUE, TRUE));
-    }
-    else
-    {
-        const_cast<CALifeSimulator*>(alife)->release(se, true);
-    }
+    xrr_release_entity(local_id);
 }
 
 // Returns true if the host_item_id already exists in the peer's local alife

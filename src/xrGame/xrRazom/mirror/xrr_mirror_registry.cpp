@@ -4,6 +4,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../player/xrr_player_lean.h"
+#include "../sync/xrr_entity_release.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -50,18 +51,19 @@ void MirrorRegistry::remove(u32 host_id)
         const CALifeSimulator* ca = ai().get_alife();
         if (ca)
         {
-            CALifeSimulator* a = const_cast<CALifeSimulator*>(ca);
             CSE_Abstract* se = ca->objects().object(client_id, true);
             if (se)
             {
-                // Copy: alife->release() modifies se->children in-place.
+                // The NPC itself is NOT destroyed here (it survives as a corpse on
+                // death; the ENTITY_RELEASED caller GE_DESTROYs it). xrr_release_entity
+                // sends GE_DESTROY for online children — each is detached from the
+                // parent's children list cleanly, so a later parent cascade finds no
+                // stale entries. (Was: raw release orphaned the live child CObjects +
+                // recycled their ids, and produced "entity not found" reject spam.)
+                // Copy: the release path mutates se->children in-place.
                 const xr_vector<u16> children_copy = se->children;
                 for (u16 child_id : children_copy)
-                {
-                    CSE_Abstract* child_se = ca->objects().object(child_id, true);
-                    if (child_se)
-                        a->release(child_se, true);
-                }
+                    xrr_release_entity(child_id);
             }
         }
 

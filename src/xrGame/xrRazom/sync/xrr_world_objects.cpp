@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_world_objects.h"
 #include "xrr_mirror_map.h"
+#include "xrr_entity_release.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
@@ -169,20 +170,7 @@ static void release_local_object(u16 local_id)
     if (XrrNetManager* mgr = XrrNetManager::get())
         mgr->phys_broadcast().on_object_destroyed(local_id);
 
-    CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
-    if (ao && ao->m_bOnline && g_pGameLevel)
-    {
-        NET_Packet P;
-        P.w_begin(M_EVENT);
-        P.w_u32(Level().timeServer());
-        P.w_u16(GE_DESTROY);
-        P.w_u16(local_id);
-        Level().Send(P, net_flags(TRUE, TRUE));
-    }
-    else
-    {
-        const_cast<CALifeSimulator*>(alife)->release(se, true);
-    }
+    xrr_release_entity(local_id);
 }
 
 // Spawn a host-originated world object on peer and record host_id → local_id.

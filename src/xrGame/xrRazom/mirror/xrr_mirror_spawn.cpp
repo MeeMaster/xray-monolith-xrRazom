@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_mirror_registry.h"
+#include "../sync/xrr_entity_release.h"
 #include "../ai/xrr_ai_flags.h"
 #include "ai/stalker/ai_stalker.h"
 #include "stalker_movement_manager_smart_cover.h"
@@ -219,13 +220,11 @@ void MirrorRegistry::drain_pending_mirror_setups(bool friendly_fire)
                     if (std::strncmp(sec, "outfit_", 7) != 0 && std::strncmp(sec, "helm_", 5) != 0)
                         to_release.push_back(item->object().ID());
                 }
+                // IDs collected first → synchronous GE_DESTROY can't invalidate m_all.
+                // xrr_release_entity routes online items through GE_DESTROY (a raw
+                // alife->release on an online item orphans the live CObject).
                 for (u16 item_id : to_release)
-                {
-                    // objects() is protected for non-const; use const version via const_cast
-                    const CALifeSimulator* ca = ai().get_alife();
-                    CSE_Abstract* item_se = ca->objects().object(item_id, true);
-                    if (item_se) a->release(item_se, true);
-                }
+                    xrr_release_entity(item_id);
             }
 
             // Attach mirror weapon

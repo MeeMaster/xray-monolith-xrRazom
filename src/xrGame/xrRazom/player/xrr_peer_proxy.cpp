@@ -6,6 +6,7 @@
 #include "../ai/xrr_ai_flags.h"
 #include "../player/xrr_player_sync.h"  // xrr_player_sync_send_full
 #include "../sync/xrr_item_snapshot.h"
+#include "../sync/xrr_entity_release.h"
 #include "Level.h"
 #include "Actor.h"
 #include "ai/stalker/ai_stalker.h"
@@ -621,34 +622,15 @@ void XrrNetManager::release_peer_proxy(u64 peer_netid)
         Msg("![xrRazom] release_peer_proxy: cannot snapshot relations — nick='%s' pd=%p level=%p",
             nick.c_str(), pd, g_pGameLevel);
 
-    // Release the alife server entity. For online entities, alife->release(...)
-    // is a no-op for our needs — the script-side alife:release() actually sends
-    // a GE_DESTROY event (see CALifeSimulator__release in alife_simulator_script.cpp).
-    // We replicate that hack here so the proxy actually leaves the world.
+    // Release the alife server entity. xrr_release_entity sends GE_DESTROY for the
+    // online proxy (engine recursively rejects + destroys its inventory children
+    // before the parent), or alife->release when offline. A raw alife->release on
+    // an online proxy is a no-op for our needs — the proxy wouldn't leave the world
+    // and its id would be recycled under the live CObject.
     if (const CALifeSimulator* ca = ai().get_alife())
     {
-        if (CSE_Abstract* se = ca->objects().object(static_cast<u16>(host_id), true))
-        {
-            CSE_ALifeObject* alo = smart_cast<CSE_ALifeObject*>(se);
-            if (alo && !alo->m_bOnline)
-            {
-                CALifeSimulator* a = const_cast<CALifeSimulator*>(ca);
-                a->release(se, true);
-            }
-            else
-            {
-                // Single GE_DESTROY on the proxy: the engine's
-                // Process_event_destroy recursively rejects + destroys the
-                // inventory children before the parent — the vanilla teardown
-                // we previously hand-rolled with a per-child GE_DESTROY loop.
-                NET_Packet packet;
-                packet.w_begin(M_EVENT);
-                packet.w_u32(Level().timeServer());
-                packet.w_u16(GE_DESTROY);
-                packet.w_u16(static_cast<u16>(host_id));
-                Level().Send(packet, net_flags(TRUE, TRUE));
-            }
-        }
+        if (ca->objects().object(static_cast<u16>(host_id), true))
+            xrr_release_entity(static_cast<u16>(host_id));
     }
 
     // Notify peers so their mirror copies of this proxy go away too.

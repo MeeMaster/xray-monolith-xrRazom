@@ -9,6 +9,7 @@
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_artifact_sync.h"
+#include "../sync/xrr_entity_release.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -112,23 +113,8 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
             u16 cid = mgr->mirrors().client_id_including_dead(host_id);
             if (cid != u16(-1))
             {
-                mgr->mirrors().remove(host_id);
-                CObject* obj = Level().Objects.net_Find(cid);
-                if (obj)
-                {
-                    NET_Packet P;
-                    P.w_begin(M_EVENT);
-                    P.w_u32(Level().timeServer());
-                    P.w_u16(GE_DESTROY);
-                    P.w_u16(cid);
-                    Level().Send(P, net_flags(TRUE, TRUE));
-                }
-                else if (ai().get_alife())
-                {
-                    CSE_Abstract* se = ai().alife().objects().object(cid, true);
-                    if (se)
-                        const_cast<CALifeSimulator*>(ai().get_alife())->release(se, true);
-                }
+                mgr->mirrors().remove(host_id);   // GE_DESTROYs the NPC's children
+                xrr_release_entity(cid);           // online → GE_DESTROY, offline → release
                 Msg("[xrRazom] EntityReleased: host=%u client=%u", host_id, cid);
             }
         }

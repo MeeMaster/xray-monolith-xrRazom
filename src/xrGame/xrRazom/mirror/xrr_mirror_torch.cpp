@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_mirror_registry.h"
 #include "../net/xrr_net_manager.h"
+#include "../sync/xrr_entity_release.h"
 #include "Torch.h"
 #include "attachable_item.h"
 #include "Inventory.h"
@@ -255,19 +256,10 @@ void MirrorRegistry::release_torch(u16 client_id)
             }
         }
 
-        // objects() is protected on the non-const overload; resolve through the
-        // const accessor (matches release_weapon's pattern), then drop
-        // const for release().
-        const CALifeSimulator* ca = ai().get_alife();
-        if (ca)
-        {
-            CSE_Abstract* se = ca->objects().object(item_id, true);
-            if (se)
-            {
-                CALifeSimulator* a = const_cast<CALifeSimulator*>(ca);
-                a->release(se, true);
-            }
-        }
+        // Online torch must go through GE_DESTROY (engine detaches + destroys it,
+        // then frees the CSE/id); a raw alife->release would orphan the live
+        // CObject and recycle its id. xrr_release_entity encodes the rule.
+        xrr_release_entity(item_id);
     }
     m_torches.erase(it);
 }

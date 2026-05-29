@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_container_sync.h"
+#include "xrr_entity_release.h"
 #include "xrr_item_snapshot.h"
 #include "xrr_pda_sync.h"
 #include "../net/xrr_net_manager.h"
@@ -354,34 +355,13 @@ extern CSE_Abstract* CALifeSimulator__spawn_item2(
     ALife::_OBJECT_ID id_parent);
 
 // ── Container item release ──────────────────────────────────────────────────
-// Matches CALifeSimulator__release (the Lua alife():release() binding):
-//   online  → GE_DESTROY event through Level().Send() pipeline
-//   offline → alife()->release(se, true) direct call
-//   orphan  → xrr_force_destroy_object fallback
+// Online-safe release lives in xrr_release_entity (online → GE_DESTROY, offline →
+// alife->release, orphan → xrr_force_destroy_object). Kept as a named wrapper so
+// the container call sites read clearly.
 
 static void container_release_item(u16 item_id)
 {
-    if (ai().get_alife())
-    {
-        CSE_Abstract* se = ai().alife().objects().object(item_id, true);
-        if (se)
-        {
-            CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
-            if (ao && ao->m_bOnline)
-            {
-                NET_Packet P;
-                P.w_begin(M_EVENT);
-                P.w_u32(Level().timeServer());
-                P.w_u16(GE_DESTROY);
-                P.w_u16(item_id);
-                Level().Send(P, net_flags(TRUE, TRUE));
-                return;
-            }
-            const_cast<CALifeSimulator*>(ai().get_alife())->release(se, true);
-            return;
-        }
-    }
-    xrr_force_destroy_object(item_id);
+    xrr_release_entity(item_id);
 }
 
 // ── Container reconciliation (C++ fast-path) ────────────────────────────────

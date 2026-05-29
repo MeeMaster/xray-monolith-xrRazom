@@ -13,6 +13,7 @@
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_mirror_map.h"
+#include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_physics_sync.h"
 #include "Missile.h"
 #include "PhysicsShellHolder.h"
@@ -645,20 +646,7 @@ static void handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
     if (!best) return;
 
     xrr_suppress_world_item(best->ID, static_cast<u32>(sender));
-
-    if (best->m_bOnline)
-    {
-        NET_Packet packet;
-        packet.w_begin(M_EVENT);
-        packet.w_u32(Level().timeServer());
-        packet.w_u16(GE_DESTROY);
-        packet.w_u16(best->ID);
-        Level().Send(packet, net_flags(TRUE, TRUE));
-    }
-    else
-    {
-        alife->release(best, true);
-    }
+    xrr_release_entity(best->ID);   // online → GE_DESTROY, offline → release
 }
 
 // ── PLAYER_INVENTORY ─────────────────────────────────────────────────────────

@@ -5,6 +5,7 @@
 #include "../core/xrr_lua_call.h"
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_send_to_peer.h"
 #include "../sync/xrr_world_items.h"
@@ -1057,28 +1058,12 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
     // skips PLAYER_ITEM_DROP so no ground ghost spawns under the sender.
     xrr_mark_send_to_peer_transfer(item_id);
 
-    // objects() is protected on the non-const base — read via const, cast to
-    // non-const only for the actual release (memory: alife objects() is protected).
+    // online → GE_DESTROY (engine destroys the CObject + frees the id), offline
+    // → release. A raw release on an online item would orphan the live CObject.
     if (const CALifeSimulator* alife_const = ai().get_alife())
     {
-        CSE_Abstract* se = alife_const->objects().object(item_id, true);
-        if (se)
-        {
-            CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
-            if (ao && ao->m_bOnline)
-            {
-                NET_Packet P;
-                P.w_begin(M_EVENT);
-                P.w_u32(Level().timeServer());
-                P.w_u16(GE_DESTROY);
-                P.w_u16(item_id);
-                Level().Send(P, net_flags(TRUE, TRUE));
-            }
-            else
-            {
-                const_cast<CALifeSimulator*>(alife_const)->release(se, true);
-            }
-        }
+        if (alife_const->objects().object(item_id, true))
+            xrr_release_entity(item_id);
     }
 
     // Send.  Peer caller routes through host (host either consumes or
