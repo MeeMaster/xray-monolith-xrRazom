@@ -4,7 +4,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-xrRazom is a peer-to-peer co-op networking layer bolted onto STALKER Anomaly (xray-monolith engine). It lives entirely in `src/xrGame/xrRazom/` (C++) and `xrRazom/gamedata/scripts/` (Lua). The rest of the engine is upstream baseline — do not modify it unless injecting an xrRazom call via `xrr_engine_bridge.h`.
+xrRazom is a peer-to-peer co-op networking layer bolted onto STALKER Anomaly (xray-monolith engine). Its own code lives in `src/xrGame/xrRazom/` (C++) and `xrRazom/gamedata/scripts/` (Lua), but it **does** modify engine files directly where needed — added methods (e.g. `CWeaponMagazined::RefillMagazineForMirror`), gated branches (e.g. the mirror path in `CAI_Stalker::OnItemDrop`), and small defensive fixes.
+
+The constraint is **behavioural, not territorial**: never change vanilla / single-player behaviour unless that *is* the task. Every engine-side edit must be guarded by the `xrr_engine_bridge.h` predicates (`xrr_is_host()`, `xrr_is_mirror_npc(id)`, `xrr_is_player_dummy(id)`, session-active checks) so the baseline code path is byte-for-byte unchanged when xrRazom is inactive. Prefer `xrr_engine_bridge.h` free-function injection for non-trivial logic (keeps engine files clean); keep inline engine edits minimal, guarded, and commented as xrRazom.
+
+---
+
+## Architecture principle: align with vanilla, don't reinvent it
+
+When a sync does markedly **more** than vanilla does for the same visible effect — spawning/destroying entities where vanilla flips the active slot, force-placing items, hand-rolling a state machine the engine already runs, `GE_DESTROY`-ing things under live objects — treat that over-complexity as a symptom of an **architectural mismatch**, not the normal cost of the feature. When a fix needs *yet another* guard / retry / strip / defer layered on a hand-rolled engine substitute, stop and align with the vanilla mechanism (inventory slot switch, `strapped_mode`, natural `OnActiveItem`/`OnHiddenItem` show-hide) instead of adding another patch. Two sources of truth for one engine concept (two systems both populating a mirror's weapon) is the same smell. Most of the recent commit history has been unwinding early-development syncs that fought the engine — don't add to that pile; surface the mismatch and fix the model.
 
 ---
 
