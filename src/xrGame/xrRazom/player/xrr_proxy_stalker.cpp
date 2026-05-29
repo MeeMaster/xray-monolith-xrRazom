@@ -153,6 +153,20 @@ void CProxyStalker::OnItemTake(CInventoryItem* item)
 
 void CProxyStalker::OnItemDrop(CInventoryItem* item, bool just_before_destroy)
 {
+    // xrRazom CTD fix: when the proxy's weapon is GE_DESTROYed under it (teardown via
+    // release_weapon), the engine removes it from inventory().m_all but CAI_Stalker's
+    // best-item cache still points at the freed CInventoryItem. The next
+    // CAI_Stalker::Hit → best_weapon() → update_best_item_info_impl then smart_casts
+    // that dangling pointer and CTDs (ai_stalker_fire.cpp:478). Vanilla never destroys a
+    // weapon under a live stalker (items are dropped, not freed), so this only bites
+    // mirror/proxy. Note: this override does NOT chain CAI_Stalker::OnItemDrop, so its
+    // own m_item_actuality reset never runs here — clear the cache explicitly.
+    if (m_best_item_to_kill == item)       m_best_item_to_kill = nullptr;
+    if (m_best_ammo == item)               m_best_ammo = nullptr;
+    if (m_best_found_item_to_kill == item) m_best_found_item_to_kill = nullptr;
+    if (m_best_found_ammo == item)         m_best_found_ammo = nullptr;
+    m_item_actuality = false;
+
     CInventoryOwner::OnItemDrop(item, just_before_destroy);
 }
 
