@@ -33,7 +33,7 @@ xr_effects.drx_sl_create_quest_stash = function(actor, npc, p)
 	--	Usage: drx_sl_create_quest_stash_1()
 	--	Parameters: none
 	--	Return value (type: none): none
-	if not (p and p[1] and p[2] and IIsHost()) then
+	if not (p and p[1] and p[2] and XrrIsHost()) then
 		return
 	end
 
@@ -127,7 +127,7 @@ task_status_functor.drx_sl_quest_item_task_status = function(tsk, task_id)
 	-- false on subsequent calls (items already in world from a prior session or
 	-- earlier tick), and without persisting we'd loop forever and never reach the
 	-- actor_has_item check below.
-	if not var.stash_created and IIsHost() then
+	if not var.stash_created and XrrIsHost() then
 		local created = treasure_manager.set_random_stash(nil, nil, { ("drx_sl_quest_item_" .. var.stash_type), drx_sl_quest_stash_bonus() }, var.target_id)
 		var.stash_created = true
 		save_var(db.actor, task_id, var)

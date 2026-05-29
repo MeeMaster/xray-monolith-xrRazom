@@ -64,7 +64,7 @@ end
 -- drx_sl_current_honcho / task_number.
 
 function xrr_drx_task_received(task_id)
-    if IIsHost() then return end
+    if XrrIsHost() then return end
     if not task_id or string.sub(task_id, 1, 7) ~= "drx_sl_" then return end
 
     utils_data.save_var(db.actor, "drx_sl_current_task", task_id)
@@ -91,7 +91,7 @@ end
 -- Called on peer when a DRX task completes (via OnForcedTaskState).
 -- Disables blocking info portions so dialog options disappear.
 function xrr_drx_on_task_complete(task_id)
-    if IIsHost() then return end
+    if XrrIsHost() then return end
     if not task_id or string.sub(task_id, 1, 7) ~= "drx_sl_" then return end
 
     local honcho = task_id:match("^drx_sl_(.+)_meet_task_%d+$")
@@ -145,10 +145,10 @@ local freeplay_info_portions = {
 }
 
 function xrr_reconstruct_drx_state()
-    if not IIsClient() then return end
+    if not XrrIsClient() then return end
     if not has_alife_info("story_mode_disabled") then return end
     local honcho = utils_data.load_var(db.actor, "drx_sl_current_honcho", "")
-    local pf = GameManager and GameManager:PendingJoinFaction() or ""
+    local pf = XrrNet() and XrrNet():PendingJoinFaction() or ""
     if honcho ~= "" or pf ~= "" then
         for _, info in ipairs(freeplay_info_portions) do
             if has_alife_info(info) then
@@ -180,7 +180,7 @@ function apply()
     --     OnPlayerTask delivers the chosen task to peer.
     if xr_effects and type(xr_effects.drx_sl_meet_random_honcho) == "function" then
         xr_effects.drx_sl_meet_random_honcho = function(actor, npc, p)
-            if IIsHost() then return _orig_meet_random_honcho(actor, npc, p) end
+            if XrrIsHost() then return _orig_meet_random_honcho(actor, npc, p) end
             local host_id = xrr_pending_npc_lock_host_id() or 65535
             if host_id == 0 then host_id = 65535 end
             printf("[xrRazom][quest] xr_effects.drx_sl_meet_random_honcho PEER -> __drx_meet_random npc=%s",
@@ -191,7 +191,7 @@ function apply()
 
     if xr_effects and type(xr_effects.drx_sl_decrease_sl_tasks_count) == "function" then
         xr_effects.drx_sl_decrease_sl_tasks_count = function(actor, npc, p)
-            if IIsHost() then return _orig_decrease_sl_count(actor, npc, p) end
+            if XrrIsHost() then return _orig_decrease_sl_count(actor, npc, p) end
             local host_id = xrr_pending_npc_lock_host_id() or 65535
             if host_id == 0 then host_id = 65535 end
             printf("[xrRazom][quest] xr_effects.drx_sl_decrease_sl_tasks_count PEER -> __drx_decrease npc=%s",
@@ -233,17 +233,17 @@ function apply()
     end
 
     dialogs.drx_sl_give_sl_task = function(a, b)
-        if IIsHost() then return _orig_drx_sl_give(a, b) end
+        if XrrIsHost() then return _orig_drx_sl_give(a, b) end
         send_drx_pseudo("__drx_sl")
     end
 
     dialogs.drx_sl_give_cf_task = function(a, b)
-        if IIsHost() then return _orig_drx_cf_give(a, b) end
+        if XrrIsHost() then return _orig_drx_cf_give(a, b) end
         send_drx_pseudo("__drx_cf")
     end
 
     dialogs.drx_sl_give_mechanic_task = function(a, b)
-        if IIsHost() then return _orig_drx_mc_give(a, b) end
+        if XrrIsHost() then return _orig_drx_mc_give(a, b) end
         send_drx_pseudo("__drx_mc")
     end
 

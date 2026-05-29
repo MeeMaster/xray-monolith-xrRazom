@@ -29,8 +29,7 @@ local _slot_cache = {}
 local function refresh_slot_cache()
     _slot_cache = {}
 
-    if not _G.GameManager then return end
-    if not (IIsConnected() or IIsHost()) then return end
+    if not (XrrIsConnected() or XrrIsHost()) then return end
 
     local actor = db.actor
     if not actor then return end

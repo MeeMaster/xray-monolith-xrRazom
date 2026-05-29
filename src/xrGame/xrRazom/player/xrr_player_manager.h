@@ -5,7 +5,7 @@
 struct lua_State;
 
 // Per-player state and targeted in-session sync.
-// Exposed to Lua via GameManager:GetPlayerManager().
+// Exposed to Lua via the XrrPlayers() facade.
 // Join-time bulk sync lives in xrr_join_sync.h — called via sync_join_all.
 class XrrPlayerManager
 {

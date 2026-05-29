@@ -220,7 +220,7 @@ local _GUNS_FOR_GUARDS = {
 	-- {'wpn_lr300_custom','ammo_5.56x45_fmj'},
 }
 function spawn_and_set(kill,sec,x,y,z,lvid,gvid,guard_profile,give_guns)
-	if not IIsHost() then return end
+	if not XrrIsHost() then return end
 	local se = alife_create(sec,vector():set(x,y,z),lvid,gvid)
 	if not se then return end
 	if kill then 

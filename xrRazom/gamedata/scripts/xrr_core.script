@@ -22,8 +22,7 @@ local MCM_PATH   = "xrrazom"
 -- XrrAlife()   — entity lifecycle, ID mapping, tasks
 -- XrrWorld()   — world state sync (weather, anomalies, interactables)
 -- ============================================================
-_G.GameManager = XrrNet()
-printf("[xrRazom] xrr_core: GameManager=%s", tostring(GameManager))
+printf("[xrRazom] xrr_core loaded; XrrNet=%s", tostring(XrrNet()))
 
 -- Persisted MCM player name, read straight from the backing store
 -- (axr_options.ltx [mcm] xrrazom/player_name). ui_mcm.get is unreliable this
@@ -40,13 +39,12 @@ end
 
 -- Apply nickname immediately so HELLO carries the right name even before any game loads.
 -- RestoreSettings() will re-apply it later if the user changes it in MCM.
-GameManager:SetNickName(xrr_mcm_player_name())
+XrrNet():SetNickName(xrr_mcm_player_name())
 
 -- ============================================================
 -- STATE
 -- ============================================================
 _G.GameLoaded     = false
-_G.IDead          = false   -- debounce for death events
 
 -- Set by DLL when LOAD_LEVEL is received (client joining); cleared after ChangeLevel fires.
 _G.JoinTargetLevel = nil
@@ -70,7 +68,6 @@ _G.xrr_session_cleanup = function()
     local gm = XrrNet and XrrNet()
     if gm then gm:SetGameLoaded(false) end
     _G.GameLoaded     = false
-    _G.IDead          = false
     _G.XrrJoinSyncReady = false
     _G.xrr_synced_task_targets = nil
     _G.xrr_shadow_dedup = nil
@@ -126,28 +123,28 @@ function _G.RestoreSettings()
     HostEnabled      = _mcm("host_session",      false)
     HostSteam        = _mcm("host_steam",        true)
     HostPort         = _mcm("host_lan_port",     27015)
-    GameManager:SetNickName(xrr_mcm_player_name())  -- empty coerces to "Player" in C++
+    XrrNet():SetNickName(xrr_mcm_player_name())  -- empty coerces to "Player" in C++
     if not GameLoaded then return end
-    GameManager:SetMaxPlayers(MaxPlayers)
-    GameManager:SetFriendFire(FriendlyFire)
-    GameManager:SetDrawPlayerMarks(ShowMarks, ShowNames)
-    GameManager:SetShowNames(ShowNames)
-    GameManager:SetTeleportRadius(TeleportRadius)
+    XrrNet():SetMaxPlayers(MaxPlayers)
+    XrrNet():SetFriendFire(FriendlyFire)
+    XrrNet():SetDrawPlayerMarks(ShowMarks, ShowNames)
+    XrrNet():SetShowNames(ShowNames)
+    XrrNet():SetTeleportRadius(TeleportRadius)
 end
 
 -- ============================================================
 -- HOST / CLIENT PREDICATES
 -- ============================================================
-_G.IIsConnected = function() return GameManager:IsConnected() end
-_G.IIsHosted    = function() return GameManager:IsListening() end
-_G.IIsHost      = function()
-    if not (IIsHosted() or IIsConnected()) then return true end
-    return GameManager:IsHost()
+_G.XrrIsConnected = function() return XrrNet():IsConnected() end
+_G.XrrIsHosted    = function() return XrrNet():IsListening() end
+_G.XrrIsHost      = function()
+    if not (XrrIsHosted() or XrrIsConnected()) then return true end
+    return XrrNet():IsHost()
 end
-_G.IIsClient    = function() return not IIsHost() end
+_G.XrrIsClient    = function() return not XrrIsHost() end
 
 _G.connect = function(input)
-    GameManager:Connect(tostring(input):match("^%s*(.-)%s*$"))
+    XrrNet():Connect(tostring(input):match("^%s*(.-)%s*$"))
 end
 
 -- ============================================================
@@ -331,7 +328,7 @@ end
 
 -- Client: request host to despawn entity.
 _G.alife_release_client = function(se_obj, msg)
-    if IIsHost() then return alife_release(se_obj, msg) end
+    if XrrIsHost() then return alife_release(se_obj, msg) end
     if not se_obj then
         callstack()
         printe("!ERROR: alife_release_client | no server object!")

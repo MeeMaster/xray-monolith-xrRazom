@@ -137,13 +137,13 @@ end
 function apply()
     log("[xrRazom] Patching quest scripts and task sync (full quest patch)")
 
-    if not IIsHost() and axr_task_manager.generate_cache then
+    if not XrrIsHost() and axr_task_manager.generate_cache then
         axr_task_manager.generate_cache()
     end
 
     -- (1) Suppress generate_available_tasks on peer — list comes from host.
     axr_task_manager.generate_available_tasks = function(npc, is_sim)
-        if IIsHost() then return _orig_gen_tasks(npc, is_sim) end
+        if XrrIsHost() then return _orig_gen_tasks(npc, is_sim) end
     end
 
     -- (2) mob_trade.GetTalkingNpc — host tracks NPC via _TEMP_NPC_KEY during
@@ -166,11 +166,11 @@ function apply()
             return
         end
         _orig_give_task(self, task_id, task_giver_id)
-        if IIsHosted() then
+        if XrrIsHosted() then
             printf("[xrRazom][quest] give_task HOST id=%s giver=%s -> broadcast",
                 task_id, tostring(task_giver_id))
             broadcast_task(task_id)
-        elseif IIsClient() then
+        elseif XrrIsClient() then
             -- When the give_task call came from a broadcast-handler (OnPlayerTask,
             -- OnJoinTask, OnTaskSyncWith), the host already has this task — sending
             -- SendQuestAccept would cause host to re-give if the task transient-failed
@@ -197,7 +197,7 @@ function apply()
                 task_id, tostring(task_giver_id))
         end
         rebuild_fetch_sections()
-        if IIsClient() then
+        if XrrIsClient() then
             local fetch_sec = utils_data.load_var(db.actor, task_id .. "_fetch")
             if fetch_sec then
                 local count = utils_data.load_var(db.actor, task_id .. "_fetch_count") or 1
@@ -222,7 +222,7 @@ function apply()
         local prev_stage  = self.stage
         local prev_target = self.current_target
         _orig_check_task(self, tm)
-        if not IIsHosted() then return end
+        if not XrrIsHosted() then return end
         if self.stage ~= prev_stage or self.current_target ~= prev_target then
             printf("[xrRazom][quest] check_task CHANGED id=%s stage %s->%s target %s->%s",
                 self.id, tostring(prev_stage), tostring(self.stage),
@@ -233,7 +233,7 @@ function apply()
 
     -- (4b) task_callback — broadcast rewards + forced state to peers when engine completes/fails a task.
     task_manager.task_callback = function(tsk, state)
-        if IIsHosted() then
+        if XrrIsHosted() then
             local tm_ = task_manager.get_task_manager()
             local id  = tsk:get_id()
             if state == task.completed then
@@ -263,7 +263,7 @@ function apply()
 
     -- (4c) give_reward — suppress on peer (rewards come via OnQuestReward broadcast).
     function task_objects.CGeneralTask:give_reward()
-        if IIsClient() then return end
+        if XrrIsClient() then return end
         _orig_give_reward(self)
     end
 
@@ -272,10 +272,10 @@ function apply()
         if not self.task_info[task_id] then return end
         self.task_info[task_id].forced_status = "complete"
         printf("[xrRazom][quest] set_task_completed id=%s connected=%s host=%s",
-            task_id, tostring(IIsConnected()), tostring(IIsHost()))
-        if IIsConnected() then
+            task_id, tostring(XrrIsConnected()), tostring(XrrIsHost()))
+        if XrrIsConnected() then
             XrrAlife():SendForcedTaskState(task_id, 2)
-            if not IIsHost() then
+            if not XrrIsHost() then
                 self.task_info[task_id].on_complete = nil
                 remove_peer_fetch_items(task_id)
             end
@@ -286,8 +286,8 @@ function apply()
         if not self.task_info[task_id] then return end
         self.task_info[task_id].forced_status = "fail"
         printf("[xrRazom][quest] set_task_failed id=%s connected=%s host=%s",
-            task_id, tostring(IIsConnected()), tostring(IIsHost()))
-        if IIsConnected() then
+            task_id, tostring(XrrIsConnected()), tostring(XrrIsHost()))
+        if XrrIsConnected() then
             XrrAlife():SendForcedTaskState(task_id, 1)
         end
     end
@@ -354,7 +354,7 @@ function apply()
 
     -- text_npc_has_task — peer reads from synced available_tasks.
     dialogs.text_npc_has_task = function(a, b)
-        if IIsHost() then return _orig_npc_has_task(a, b) end
+        if XrrIsHost() then return _orig_npc_has_task(a, b) end
         local npc = dialogs.who_is_npc(a, b)
         if not npc then return game.translate_string("st_no_available_task") end
         local npc_id = npc:id()
@@ -368,7 +368,7 @@ function apply()
     -- (6b) npc_has_task — peer checks synced available_tasks.
     local _orig_npc_has_task_bool = dialogs.npc_has_task
     dialogs.npc_has_task = function(a, b)
-        if IIsHost() then return _orig_npc_has_task_bool(a, b) end
+        if XrrIsHost() then return _orig_npc_has_task_bool(a, b) end
         local npc = dialogs.who_is_npc(a, b)
         if not npc then return false end
         local npc_id = npc:id()
@@ -385,7 +385,7 @@ function apply()
     --      OR dialogs.last_task_id (set by DRX text functions that generate locally).
     local _orig_npc_has_ordered = dialogs.npc_has_ordered_task_to_give
     dialogs.npc_has_ordered_task_to_give = function(a, b)
-        if IIsHost() then return _orig_npc_has_ordered(a, b) end
+        if XrrIsHost() then return _orig_npc_has_ordered(a, b) end
         if dialogs.last_task_id then return true end
         local npc = dialogs.who_is_npc(a, b)
         if not npc then return false end
@@ -400,7 +400,7 @@ function apply()
     -- (6e) Turn-in dialog patches — peer uses peer_get_first_finished_task
     --      instead of axr_task_manager.get_first_finished_task (which needs CFG_CACHE).
     dialogs.actor_has_finished_ordered_task = function(a, b)
-        if IIsHost() then return _orig_actor_has_finished(a, b) end
+        if XrrIsHost() then return _orig_actor_has_finished(a, b) end
         local npc = dialogs.who_is_npc(a, b)
         if not npc then return false end
         local tid = peer_get_first_finished_task(npc, false)
@@ -414,7 +414,7 @@ function apply()
     end
 
     dialogs.actor_sim_has_finished_ordered_task = function(a, b)
-        if IIsHost() then return _orig_actor_sim_has_finished(a, b) end
+        if XrrIsHost() then return _orig_actor_sim_has_finished(a, b) end
         local npc = dialogs.who_is_npc(a, b)
         if not npc then return false end
         local tid = peer_get_first_finished_task(npc, true)
@@ -428,7 +428,7 @@ function apply()
     end
 
     dialogs.text_task_finish = function(a, b)
-        if IIsHost() then return _orig_text_task_finish(a, b) end
+        if XrrIsHost() then return _orig_text_task_finish(a, b) end
         local npc = dialogs.who_is_npc(a, b)
         if not npc then
             return game.translate_string("st_default_task_finished_" .. math.random(1, 3))
@@ -444,7 +444,7 @@ function apply()
     end
 
     dialogs.text_sim_task_finish = function(a, b)
-        if IIsHost() then return _orig_text_sim_task_finish(a, b) end
+        if XrrIsHost() then return _orig_text_sim_task_finish(a, b) end
         local npc = dialogs.who_is_npc(a, b)
         if not npc then
             return game.translate_string("st_default_task_finished_" .. math.random(1, 3))
@@ -460,7 +460,7 @@ function apply()
     end
 
     dialogs.npc_set_finished_task_complete = function(a, b)
-        if IIsHost() then return _orig_npc_set_finished(a, b) end
+        if XrrIsHost() then return _orig_npc_set_finished(a, b) end
         local npc = dialogs.who_is_npc(a, b)
         if not npc then return end
         local tid = peer_get_first_finished_task(npc, false)
@@ -472,7 +472,7 @@ function apply()
     end
 
     dialogs.npc_sim_set_finished_task_complete = function(a, b)
-        if IIsHost() then return _orig_npc_sim_set_finished(a, b) end
+        if XrrIsHost() then return _orig_npc_sim_set_finished(a, b) end
         local npc = dialogs.who_is_npc(a, b)
         if not npc then return end
         local tid = peer_get_first_finished_task(npc, true)
@@ -486,7 +486,7 @@ function apply()
     -- (7) npc_skip_task — peer sends QUEST_SKIP to host.
     dialogs.npc_skip_task = function(a, b)
         local result = _orig_npc_skip(a, b)
-        if not IIsHost() then
+        if not XrrIsHost() then
             local host_id = xrr_pending_npc_lock_host_id()
             if host_id and host_id > 0 then
                 printf("[xrRazom][quest] npc_skip_task PEER -> SendQuestSkip npc=%s", tostring(host_id))
@@ -516,10 +516,10 @@ function apply()
     xr_conditions.actor_has_item = function(actor, npc, p)
         if not (p and p[1]) then return false end
         if actor and actor:object(p[1]) then return true end
-        -- IIsHosted() is true on the host process when peers are connected.
-        -- IIsConnected() returns true only on a *peer* connected to a host —
+        -- XrrIsHosted() is true on the host process when peers are connected.
+        -- XrrIsConnected() returns true only on a *peer* connected to a host —
         -- it's false on the host, so don't gate the host-side lookup on it.
-        if IIsHosted() and _G.xrr_peer_fetch_counts then
+        if XrrIsHosted() and _G.xrr_peer_fetch_counts then
             for _, e in pairs(_G.xrr_peer_fetch_counts) do
                 if e.section == p[1] and e.count and e.count > 0 then
                     return true
@@ -534,9 +534,9 @@ function apply()
     if task_status_functor and task_status_functor.actor_has_fetch_item then
         local _orig_fetch = task_status_functor.actor_has_fetch_item
         task_status_functor.actor_has_fetch_item = function(tsk, task_id)
-            if IIsClient() then return end
+            if XrrIsClient() then return end
             _orig_fetch(tsk, task_id)
-            if not IIsHosted() then return end
+            if not XrrIsHosted() then return end
             if tsk.stage ~= 0 then return end
             local peer = _G.xrr_peer_fetch_counts and _G.xrr_peer_fetch_counts[task_id]
             if not peer then return end
@@ -566,10 +566,10 @@ function apply()
     --      xrr_patch_quest_spawns.script (host-only alife_create wrappers).
 
     -- (13) Prevent host-only story flags from broadcasting to peers.
-    GameManager:BlockInfoPortion("barrier_defense_zombie_finished")
-    GameManager:BlockInfoPortion("barrier_defense_zombie_first_spawn")
-    GameManager:BlockInfoPortion("barrier_defense_monolith_finished")
-    GameManager:BlockInfoPortion("barrier_defense_monolith_first_spawn")
+    XrrNet():BlockInfoPortion("barrier_defense_zombie_finished")
+    XrrNet():BlockInfoPortion("barrier_defense_zombie_first_spawn")
+    XrrNet():BlockInfoPortion("barrier_defense_monolith_finished")
+    XrrNet():BlockInfoPortion("barrier_defense_monolith_first_spawn")
 
     -- (14) esc_skip_angry is a transient Cordon-intro scene flag, not real state.
     --      The trader intro scheme (esc_2_12_stalker_trader) sets it while the
@@ -581,7 +581,7 @@ function apply()
     --      recreating the buttons mid-click so mouse clicks and scrolling broke.
     --      It's purely local scene bookkeeping that must never hit the wire;
     --      blocking it per-process breaks the echo and stops the rebuild.
-    GameManager:BlockInfoPortion("esc_skip_angry")
+    XrrNet():BlockInfoPortion("esc_skip_angry")
 
     -- (15) Silent task restore. On join + level transition the host re-sends the
     --      full task bulk; the peer materialises each task via give_task (the
@@ -620,7 +620,7 @@ end
 function on_game_start()
     -- (A) Peer requests quest list when dialog opens.
     RegisterScriptCallback("GUI_on_show", function(name)
-        if name ~= "Dialog" or IIsHost() then return end
+        if name ~= "Dialog" or XrrIsHost() then return end
         local host_id = xrr_pending_npc_lock_host_id()
         if host_id and host_id > 0 then
             printf("[xrRazom][quest] GUI_on_show Dialog -> SendQuestListRequest npc=%s", tostring(host_id))
@@ -634,7 +634,7 @@ function on_game_start()
     --     active_quest_sections covers DRX stash quest items so host can also see
     --     them via _G.xrr_peer_fetch_counts (consumed by the actor_has_item wrap).
     local function on_fetch_item_changed(item)
-        if IIsHost() or not IIsConnected() or not item then return end
+        if XrrIsHost() or not XrrIsConnected() or not item then return end
         local sec = item:section()
         local tid = active_fetch_sections[sec] or active_quest_sections[sec]
         if not tid then return end
@@ -669,7 +669,7 @@ end
 
 -- HOST: peer requests available tasks for a locked NPC.
 function OnQuestListRequest(sender_conn, npc_host_id)
-    if not IIsHost() then return end
+    if not XrrIsHost() then return end
     printf("[xrRazom][quest] OnQuestListRequest conn=%s npc=%s",
         tostring(sender_conn), tostring(npc_host_id))
     local npc = level.object_by_id(npc_host_id)
@@ -720,7 +720,7 @@ end
 
 -- PEER: host sends back the available + ongoing task list + pstor vars.
 function OnQuestListResponse(npc_host_id, blob)
-    if IIsHost() then return end
+    if XrrIsHost() then return end
     printf("[xrRazom][quest] OnQuestListResponse npc_host=%s blob_len=%s",
         tostring(npc_host_id), tostring(blob and #blob or 0))
 
@@ -746,7 +746,7 @@ end
 
 -- HOST: peer accepts a task.
 function OnQuestAccept(sender_conn, task_id, npc_host_id)
-    if not IIsHost() then return end
+    if not XrrIsHost() then return end
     printf("[xrRazom][quest] OnQuestAccept conn=%s task=%s npc=%s",
         tostring(sender_conn), task_id, tostring(npc_host_id))
 
@@ -779,7 +779,7 @@ end
 
 -- HOST: peer declines current task offer (skip to next).
 function OnQuestSkip(sender_conn, npc_host_id)
-    if not IIsHost() then return end
+    if not XrrIsHost() then return end
     local npc = level.object_by_id(npc_host_id)
     if not npc then
         printf("[xrRazom][quest] OnQuestSkip FAIL npc not found id=%s", tostring(npc_host_id))
@@ -800,7 +800,7 @@ end
 -- items_str: "section1,section2,..."
 -- gw_str:    "community1:delta1,community2:delta2,..."
 function OnQuestReward(task_id, money, items_str, gw_str)
-    if IIsHost() then return end
+    if XrrIsHost() then return end
     printf("[xrRazom][quest] OnQuestReward task=%s money=%s items=[%s] gw=[%s]",
         task_id, tostring(money), tostring(items_str), tostring(gw_str))
     if money and money > 0 then
@@ -827,7 +827,7 @@ end
 
 -- HOST: peer's fetch-item count changed.
 function OnQuestFetchUpdate(task_id, section, count)
-    if not IIsHost() then return end
+    if not XrrIsHost() then return end
     printf("[xrRazom][quest] OnQuestFetchUpdate task=%s sec=%s count=%s",
         task_id, tostring(section), tostring(count))
     _G.xrr_peer_fetch_counts = _G.xrr_peer_fetch_counts or {}

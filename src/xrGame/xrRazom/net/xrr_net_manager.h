@@ -36,7 +36,7 @@ public:
     static void           destroy();
     static void           init_gns();   // idempotent — safe to call at engine start
 
-    // Lua API — GameManager
+    // Lua API — XrrNet()
     bool                is_host()            const { return m_is_host; }
     bool                is_session_active()  const { return m_is_host || m_client.is_connected(); }
     bool                has_active_peers()   const { return m_client.is_connected() || !m_players.peers().empty(); }

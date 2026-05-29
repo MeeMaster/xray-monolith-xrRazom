@@ -26,7 +26,7 @@ function apply()
         alife_create_item("bad_psy_helmet", db.actor)
         news_manager.relocate_item(db.actor, "in", "bad_psy_helmet")
         task_manager.get_task_manager():give_task("turn_off_brain_scorcher")
-        if not IIsHost() and a then
+        if not XrrIsHost() and a then
             local host_id = xrr_pending_npc_lock_host_id()
             if host_id and host_id > 0 then
                 XrrAlife():SendQuestAccept("__yan_bad_helmet", host_id)
@@ -44,7 +44,7 @@ function apply()
         end
         tm_:give_task("turn_off_brain_machine")
         tm_:give_task("turn_off_brain_scorcher")
-        if not IIsHost() and a then
+        if not XrrIsHost() and a then
             local host_id = xrr_pending_npc_lock_host_id()
             if host_id and host_id > 0 then
                 XrrAlife():SendQuestAccept("__yan_good_helmet", host_id)
@@ -54,7 +54,7 @@ function apply()
 
     -- MLR — ball artefact spawn is host-only.
     dialogs_mlr.give_task_fanat_training_2 = function(first_speaker, second_speaker)
-        if not IIsHost() then
+        if not XrrIsHost() then
             local host_id = xrr_pending_npc_lock_host_id()
             if host_id and host_id > 0 then
                 XrrAlife():SendQuestAccept("__mlr_fanat_training_2", host_id)
@@ -79,7 +79,7 @@ function apply()
     -- xrr_synced_task_targets check, matching pre-extraction behavior.
     task_functor.yan_ecolog_semenov_task_target_1 = function(task_id, field, p, tsk)
         if not (db.actor and tsk) then return end
-        if not IIsHost() then return tsk.current_target end
+        if not XrrIsHost() then return tsk.current_target end
         local squad = get_story_squad("yan_ecolog_semenov_squad")
         if squad and (tsk.stage >= 1 or squad.dist_to_actor and squad.dist_to_actor > 50) then
             return squad.id

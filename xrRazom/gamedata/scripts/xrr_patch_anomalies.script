@@ -80,7 +80,7 @@ end
 -- ============================================================
 
 local function on_anomaly_zone_layer(zone_id, layer_num)
-    if IIsHost() then return end
+    if XrrIsHost() then return end
 
     local anomalies = db.anomaly_by_name
     if not anomalies then return end
@@ -143,7 +143,7 @@ local function apply_dyn_pending()
 end
 
 local function on_dyn_anomaly(section, x, y, z, lvid, gvid, enabled)
-    if IIsHost() then return end
+    if XrrIsHost() then return end
 
     local pk = pos_key(x, y, z)
     local existing_id = dyn_pos_to_id[pk]
@@ -282,7 +282,7 @@ local function apply_af_path_pending()
 end
 
 local function on_artifact_path(local_id, path_name, waypoint_idx, force_xz, force_y)
-    if IIsHost() then return end
+    if XrrIsHost() then return end
 
     local obj = level.object_by_id(local_id)
     if obj then
@@ -309,10 +309,10 @@ end
 -- HOST: emission hook — broadcast updated state after shuffle
 -- ============================================================
 local function on_emission_end_sync(typ, _, name)
-    if not IIsHost() then return end
+    if not XrrIsHost() then return end
     if typ ~= "anomalies" then return end
     if name ~= "emission_end" and name ~= "psi_storm_end" then return end
-    if not GameManager then return end
+    if not XrrNet() then return end
 
     printf("[xrRazom][AnomalySync] HOST emission_end detected, scheduling sync broadcast (3s)")
 

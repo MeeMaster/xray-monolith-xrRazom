@@ -145,7 +145,7 @@ function main_menu:OnButton_multiplayer_clicked()
 end
 
 function main_menu:OnButton_load_clicked()
-    if IIsClient and IIsClient() then return end
+    if XrrIsClient and XrrIsClient() then return end
     if self.load_dlg == nil then
         self.load_dlg = ui_load_dialog.UILoadDialog()
         self.load_dlg.owner = self
@@ -157,8 +157,8 @@ function main_menu:OnButton_load_clicked()
 end
 
 function main_menu:OnButton_last_save()
-    if IIsClient and IIsClient() then
-        if GameManager then
+    if XrrIsClient and XrrIsClient() then
+        if XrrNet() then
             XrrPlayers():SendPeerLoadLastSaveRequest()
         end
         return
@@ -281,7 +281,7 @@ function main_menu:Update()
 end
 
 function main_menu:OnButton_save_clicked()
-    if IIsClient and IIsClient() then return end
+    if XrrIsClient and XrrIsClient() then return end
     -- Saving will be interrupted if flags.ret is set to true by a custom script
     -- that implements "on_before_save_input".
     if level.present() then

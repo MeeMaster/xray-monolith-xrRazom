@@ -4,7 +4,7 @@
 
   Peer-side host-guards for vanilla task functor tables.
   Replaces ~16 wholesale tasks_*.script overrides whose only purpose was
-  to insert `if not IIsHost() then return ... end` at the top of
+  to insert `if not XrrIsHost() then return ... end` at the top of
   registered functor callbacks.
 
   Owns:
@@ -69,7 +69,7 @@ local function apply_host_only_guards()
                 if type(orig) == "function" then
                     local peer_ret = (ret == NIL) and nil or ret
                     tbl[fn_name] = function(...)
-                        if not IIsHost() then return peer_ret end
+                        if not XrrIsHost() then return peer_ret end
                         return orig(...)
                     end
                 end
@@ -88,7 +88,7 @@ end
 --       through to vanilla. Vanilla target functors read host-side caches
 --       (bounty_cache, cache_info, DATA[task_id], _m[task_id]) that are
 --       empty on peer and would crash. This fallback removes the need for
---       per-task IIsHost guards inside every target functor.
+--       per-task XrrIsHost guards inside every target functor.
 
 local _functors_wrapped = false
 
@@ -101,7 +101,7 @@ local function wrap_task_functors()
     end
     for k, orig in pairs(originals) do
         task_functor[k] = function(task_id, field, p, tsk)
-            if field == "target" and not IIsHost() then
+            if field == "target" and not XrrIsHost() then
                 -- xrr_resolve_synced_target re-resolves on every call:
                 -- mirror > direct host_id > existing shadow. After a level
                 -- transition that brings the real entity online, the wrap
@@ -141,7 +141,7 @@ local function install_host_after_hooks()
     local _orig_bounty = xr_effects.setup_bounty_task
     if type(_orig_bounty) == "function" then
         xr_effects.setup_bounty_task = function(actor, npc, p)
-            if not IIsHost() then return true end
+            if not XrrIsHost() then return true end
             _orig_bounty(actor, npc, p)
             if p and p[1] and axr_task_manager and axr_task_manager.bounties_by_id then
                 local tid = axr_task_manager.bounties_by_id[p[1]]

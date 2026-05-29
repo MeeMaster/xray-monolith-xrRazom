@@ -122,7 +122,7 @@ end
 -- ═══════════════════════════════════════════════════════════════
 
 function broadcast(tsk)
-    if not IIsHosted() then return end
+    if not XrrIsHosted() then return end
     local money, items, goodwill = extract(tsk)
     local items_blob = table.concat(items, ",")
     local gw_parts = {}

@@ -258,7 +258,7 @@ end
 function apply()
     -- ---- PDA RANKINGS ----
     pda.calculate_rankings = function()
-        if IIsHost() then return _orig_calculate_rankings() end
+        if XrrIsHost() then return _orig_calculate_rankings() end
         local now = time_global()
         if now - _ranking_last_request < RANKING_COOLDOWN_MS then return end
         _ranking_last_request = now
@@ -269,9 +269,9 @@ function apply()
     end
 
     RegisterScriptCallback("actor_on_first_update", function()
-        if IIsClient() then
+        if XrrIsClient() then
             CreateTimeEvent("xrr", "xrr_ranking_prefetch", 3, function()
-                if db.actor and IIsConnected() then
+                if db.actor and XrrIsConnected() then
                     pda.calculate_rankings()
                 end
                 return true
@@ -280,12 +280,12 @@ function apply()
     end)
 
     pda.coc_rankings_can_show = function(index)
-        if IIsHost() then return _orig_coc_can_show(index) end
+        if XrrIsHost() then return _orig_coc_can_show(index) end
         return index <= _ranking_count or index == (pda.get_rankings_array_size() + 1)
     end
 
     pda.coc_rankings_set_name = function(index)
-        if IIsHost() then return _orig_coc_set_name(index) end
+        if XrrIsHost() then return _orig_coc_set_name(index) end
         local max_top = pda.get_rankings_array_size()
         if index == max_top + 1 then
             return strformat("%s. %s", _ranking_place, db.actor and db.actor:character_name() or "")
@@ -296,7 +296,7 @@ function apply()
     end
 
     pda.coc_rankings_set_description = function(index)
-        if IIsHost() then return _orig_coc_set_desc(index) end
+        if XrrIsHost() then return _orig_coc_set_desc(index) end
         local max_top = pda.get_rankings_array_size()
         local e
         if index == max_top + 1 then
@@ -329,12 +329,12 @@ function apply()
     end
 
     pda.coc_rankings_set_hint = function(index)
-        if IIsHost() then return _orig_coc_set_hint(index) end
+        if XrrIsHost() then return _orig_coc_set_hint(index) end
         return ""
     end
 
     pda.coc_rankings_set_icon = function(index)
-        if IIsHost() then return _orig_coc_set_icon(index) end
+        if XrrIsHost() then return _orig_coc_set_icon(index) end
         local max_top = pda.get_rankings_array_size()
         if index == max_top + 1 then
             return db.actor and db.actor:character_icon() or "ui\\ui_noise"
@@ -347,7 +347,7 @@ function apply()
     end
 
     pda.coc_rankings_show_border = function(index)
-        if IIsHost() then return _orig_coc_show_brd(index) end
+        if XrrIsHost() then return _orig_coc_show_brd(index) end
         local max_top = pda.get_rankings_array_size()
         if index == max_top + 1 then return true end
         local e = _ranking_cache[index]
@@ -358,7 +358,7 @@ function apply()
     if ui_pda_npc_tab and _orig_register_pda then
         ui_pda_npc_tab.register_pda = function(npc, pda_sec, pda_id)
             _orig_register_pda(npc, pda_sec, pda_id)
-            if not IIsHost() then return end
+            if not XrrIsHost() then return end
             local info = se_load_var(pda_id, nil, "info")
             if not info then return end
             local a = XrrAlife()
@@ -371,7 +371,7 @@ function apply()
 
     if ui_pda_npc_tab and _orig_use_view then
         ui_pda_npc_tab.use_view = function(obj)
-            if obj and not IIsHost() then
+            if obj and not XrrIsHost() then
                 local id = obj:id()
                 local info = se_load_var(id, nil, "info")
                 if not info then
@@ -397,7 +397,7 @@ end
 -- ============================================================
 
 function on_ranking_request(conn, actor_rank)
-    if not IIsHost() then return end
+    if not XrrIsHost() then return end
     _orig_calculate_rankings()
     local list = pda.get_coc_ranking_list()
     local max_top = pda.get_rankings_array_size() or 100
@@ -437,7 +437,7 @@ function on_ranking_request(conn, actor_rank)
 end
 
 function on_ranking_response(blob)
-    if IIsHost() then return end
+    if XrrIsHost() then return end
     local place, entries = unpack_ranking_response(blob)
     _ranking_place = place
     _ranking_count = #entries
@@ -448,7 +448,7 @@ function on_ranking_response(blob)
 end
 
 function on_pda_info(blob)
-    if IIsHost() then return end
+    if XrrIsHost() then return end
     local host_item_id, info = unpack_pda_info(blob)
     _pda_cache[host_item_id] = info
     local se = alife_object(host_item_id)
@@ -458,7 +458,7 @@ function on_pda_info(blob)
 end
 
 function on_pda_action(conn, host_item_id, msg_index, action_type)
-    if not IIsHost() then return end
+    if not XrrIsHost() then return end
     local info = _pda_cache[host_item_id] or se_load_var(host_item_id, nil, "info")
     if not (info and info.msg and info.msg[msg_index]) then return end
     local msg = info.msg[msg_index]

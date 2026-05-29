@@ -51,7 +51,7 @@ local ANA_GRACE_MS     = 20000    -- popped with no emission incoming → clear 
 local ANA_MAX_HOLD_MS  = 300000   -- safety cap so immunity can't latch forever
 
 local function _ana_in_session()
-    return IIsHosted() or IIsConnected()
+    return XrrIsHosted() or XrrIsConnected()
 end
 
 local function _ana_emission_active()
@@ -134,8 +134,8 @@ local function apply_anabiotic()
     -- the user only). Without this it would replicate via the info-portion give/
     -- disable sync and make the OTHER player immune too. Blocked on both send
     -- paths, per-process — call on host and peer alike.
-    if GameManager and GameManager.BlockInfoPortion then
-        GameManager:BlockInfoPortion("anabiotic_in_process")
+    if XrrNet() and XrrNet().BlockInfoPortion then
+        XrrNet():BlockInfoPortion("anabiotic_in_process")
     end
 
     -- Fires when the fade-in finishes. Co-op: drop the time skip / surge-end /
@@ -385,7 +385,7 @@ end
 
 function OnWeatherChanged(forced, weather_name)
     if not level.present() then return end
-    if not IIsHost() then
+    if not XrrIsHost() then
         if surge_manager.is_started() then return end
         if psi_storm_manager and psi_storm_manager.is_started() then return end
     end
@@ -401,7 +401,7 @@ function OnWeatherChanged(forced, weather_name)
 end
 
 function OnEmissionPsy(is_psy, active)
-    if IIsHost() then return end
+    if XrrIsHost() then return end
     if is_psy then
         local ps = psi_storm_manager and psi_storm_manager.get_psi_storm_manager()
         if not ps then return end
@@ -451,9 +451,9 @@ end
 -- ENTRY POINT
 -- ============================================================
 function apply()
-    if IIsHost() then
+    if XrrIsHost() then
         apply_host()
-    elseif IIsClient() then
+    elseif XrrIsClient() then
         apply_peer()
     end
     -- Anabiotic rework applies to both roles (overrides self-gate on session).

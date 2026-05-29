@@ -22,12 +22,12 @@ end
 -- actor_on_first_update. That callback reads the faction start location from
 -- config and transitions the actor there — but the peer already loaded
 -- directly into the host's level via the C++ engine hook.
--- Guard: IIsClient() (connected peer) + GameLoaded still false (our
+-- Guard: XrrIsClient() (connected peer) + GameLoaded still false (our
 -- xrr_callbacks.actor_on_first_update hasn't run yet, which sets it true).
 local function patch_change_level_guard()
     local orig = ChangeLevel
     _G.ChangeLevel = function(pos, lvid, gvid, angle, anim)
-        if IIsClient() and not _G.GameLoaded then
+        if XrrIsClient() and not _G.GameLoaded then
             log("[xrRazom] Suppressed vanilla ChangeLevel during co-op join")
             return
         end

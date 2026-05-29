@@ -27,8 +27,8 @@ local function on_game_load()
     -- Peer faction fix: axr_main.config write in OnLoadLevel doesn't survive the
     -- new_game() Lua VM restart. Use the C++ pending_join faction (survives restart)
     -- to apply the correct community and default_faction.
-    if comm == "actor" and GameManager then
-        local pf = GameManager:PendingJoinFaction()
+    if comm == "actor" and XrrNet() then
+        local pf = XrrNet():PendingJoinFaction()
         if pf and pf ~= "" then
             local bare = pf:match("^actor_(.+)") or pf
             db.actor:set_character_community("actor_" .. bare, 0, 0)
@@ -45,7 +45,7 @@ local function actor_on_first_update()
     -- pushing settings to the DLL.
     _G.GameLoaded = true
 
-    GameManager:SetGameLoaded(true)
+    XrrNet():SetGameLoaded(true)
     RestoreSettings()
 
     -- Peer health HUD: slim xrMPE-style list above the companion HUD.
@@ -60,14 +60,14 @@ local function actor_on_first_update()
     CreateTimeEvent(0, "xrr_set_charname", 0, function()
         local se_actor = alife():actor()
         if se_actor then
-            se_actor:set_character_name(GameManager:GetNickName())
+            se_actor:set_character_name(XrrNet():GetNickName())
         end
         return true
     end)
 
     -- Auto-start host session when configured in MCM and no session is active.
     -- Skip fake_start: that level immediately transitions and kills the GNS socket.
-    if HostEnabled and not IIsHosted() and not IIsConnected()
+    if HostEnabled and not XrrIsHosted() and not XrrIsConnected()
         and level and level.present() and level.name() ~= "fake_start" then
         local port = HostPort or 27015
         if HostSteam then
@@ -78,17 +78,17 @@ local function actor_on_first_update()
             -- UDP port here (27015) made the host listen on virtual_port 27015 while peers
             -- targeted 0, so rendezvous silently failed with generic timeout (end_reason
             -- 5003) — no transport was ever selected.
-            pcall(function() GameManager:StartHost(0) end)
+            pcall(function() XrrNet():StartHost(0) end)
         else
-            pcall(function() GameManager:StartHostLAN(port) end)
+            pcall(function() XrrNet():StartHostLAN(port) end)
         end
 
         -- Defer tip: fires during intro animation so PDA suppresses it immediately.
         CreateTimeEvent("xrr", "xrr_host_notify", 5, function()
             if not (db.actor and db.actor:alive()) then return true end
-            if IIsHosted() then
+            if XrrIsHosted() then
                 local msg = HostSteam
-                    and ("xrRazom: server started\nSteam ID: " .. tostring(GameManager:GetMySNETID()))
+                    and ("xrRazom: server started\nSteam ID: " .. tostring(XrrNet():GetMySNETID()))
                     or  ("xrRazom: LAN server started on port " .. tostring(port))
                 news_manager.send_tip(db.actor, msg, nil, nil, 10000)
             else
@@ -111,13 +111,13 @@ local function actor_on_item_take(item)
 end
 
 local function actor_on_sleep(hour)
-    if not (IIsHosted() or IIsConnected()) then return end
+    if not (XrrIsHosted() or XrrIsConnected()) then return end
     XrrPlayers():SendPeerAnim("sleep_idle_0", 1.6, "")
 end
 
 local function actor_on_item_use(item)
     if not item then return end
-    if not (IIsHosted() or IIsConnected()) then return end
+    if not (XrrIsHosted() or XrrIsConnected()) then return end
     local motion, dur
     if IsTablets(item) then
         motion, dur = "xrr_use_tablets", 2.0
@@ -142,7 +142,7 @@ local function actor_on_item_use(item)
 end
 
 local function actor_on_interaction(temp, _, section)
-    if not (IIsHosted() or IIsConnected()) then return end
+    if not (XrrIsHosted() or XrrIsConnected()) then return end
     if temp == "mutants" then
         XrrPlayers():SendPeerAnim("dinamit_0", 2.0, "")
     end
@@ -163,7 +163,7 @@ end
 local _heli_proxy_ids = {}
 local _heli_proxy_t   = 0
 local function heli_sync_proxy_targets()
-    if not IIsHosted() then return end
+    if not XrrIsHosted() then return end
     local now = time_global()
     if now - _heli_proxy_t < 1500 then return end
     _heli_proxy_t = now
@@ -207,7 +207,7 @@ local _orig_actor_binder_update = nil
 local function xrr_patched_actor_update(self, delta)
     -- Solo / host: open gate immediately so vanilla flow runs in this tick.
     if not _G.XrrJoinSyncReady then
-        if (not (IIsHosted() or IIsConnected())) or IIsHost() then
+        if (not (XrrIsHosted() or XrrIsConnected())) or XrrIsHost() then
             _G.XrrJoinSyncReady = true
         end
     end
@@ -277,7 +277,7 @@ function on_game_start()
 
     -- [HOOK 1a] Client simulation patches (Sprint A — xrr_patch_client promoted).
     -- Runs after xrr_patch_world so its NOPs (door/campfire AI) take precedence on peer.
-    if IIsClient() then
+    if XrrIsClient() then
         xrr_patch_client.apply()
         -- on_mirrored_npc_death promoted to C++ (xrr_on_entity_die peer path)
     else
@@ -340,12 +340,9 @@ function on_game_start()
     RegisterScriptCallback("actor_on_interaction",  actor_on_interaction)
     RegisterScriptCallback("actor_on_sleep",        actor_on_sleep)
 
-    -- Heli combat needs peer proxies in db.storage + db.heli_enemies. Hook both
-    -- the vanilla and co-op actor-update callbacks since the active actor binder
-    -- (bind_stalker vs actor_binder_mp) depends on host/peer state; the handler
-    -- self-throttles so double-firing is harmless.
+    -- Heli combat needs peer proxies in db.storage + db.heli_enemies; refresh
+    -- them off the actor update tick (handler self-throttles).
     RegisterScriptCallback("actor_on_update",       heli_sync_proxy_targets)
-    RegisterScriptCallback("mpactor_on_update",     heli_sync_proxy_targets)
     -- [HOOK chat] on_key_press — re-enable when xrr_chat is promoted.
     -- RegisterScriptCallback("on_key_press",          on_key_press)
     RegisterScriptCallback("on_option_change",      RestoreSettings)
@@ -354,17 +351,17 @@ function on_game_start()
     -- on_before_save_input, F9/quickload via on_before_load_input. Death screen
     -- "load_last_save" delegated in C++ (console_commands.cpp).
     RegisterScriptCallback("on_before_save_input", function(flags, save_type, save_name)
-        if IIsClient() then
+        if XrrIsClient() then
             flags.ret = true
-            if db.actor and GameManager then
+            if db.actor and XrrNet() then
                 XrrPlayers():SendPeerQuicksaveRequest()
             end
         end
     end)
     RegisterScriptCallback("on_before_load_input", function(dik, bind, flags)
-        if IIsClient() then
+        if XrrIsClient() then
             flags.ret = true
-            if db.actor and GameManager then
+            if db.actor and XrrNet() then
                 XrrPlayers():SendPeerLoadLastSaveRequest()
             end
         end

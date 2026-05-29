@@ -89,7 +89,7 @@ function apply()
         -- matches the PEER_STASH_DEPLOY pattern (xrr_patch_client.script:353).
         alife_release(obj)
 
-        if IIsHost() then
+        if XrrIsHost() then
             host_create_planted_mine(section, mode, delay, pos, lvid, gvid)
         else
             XrrWorld():SendPeerMinePlant(section, mode, delay or FUSE_TIME,
@@ -103,7 +103,7 @@ function apply()
     local vanilla_mine_killer = txr_mines.mine_killer
     if vanilla_mine_killer then
         txr_mines.mine_killer = function()
-            if not IIsHost() then return end
+            if not XrrIsHost() then return end
             return vanilla_mine_killer()
         end
     end
@@ -111,7 +111,7 @@ end
 
 -- Host callback (fired by C++ handle_peer_mine_plant).
 function _G.OnPeerMinePlant(section, mode, delay, x, y, z, lvid, gvid)
-    if not IIsHost() then return end
+    if not XrrIsHost() then return end
     if not txr_mines then return end
     host_create_planted_mine(section, mode, delay, vector():set(x, y, z), lvid, gvid)
 end
@@ -120,7 +120,7 @@ end
 -- alife replication keeping the _blow entity's id aligned between host and peer
 -- (true for passive alife entities with no proxy/mirror remap).
 function _G.OnMineSync(server_id, exp_time, mode)
-    if IIsHost() then return end
+    if XrrIsHost() then return end
     if not txr_mines then return end
     txr_mines._mines[server_id] = {
         exp_time  = exp_time,
@@ -133,7 +133,7 @@ end
 -- Called from xrr_net_server.OnClientReady to replay the host's current mine
 -- table to a newly-ready peer.
 function replay_to_peer(player_netid)
-    if not IIsHost() then return end
+    if not XrrIsHost() then return end
     if not (txr_mines and txr_mines._mines) then return end
     local n = 0
     for mine_id, data in pairs(txr_mines._mines) do

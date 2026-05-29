@@ -84,7 +84,7 @@ function UIPeerList:Update(force)
     self._tmr = tg + REFRESH_MS
 
     local mcm_on = (ui_mcm == nil) or (ui_mcm.get("xrrazom/show_players_hp") ~= false)
-    local in_session = IIsHosted() or IIsConnected()
+    local in_session = XrrIsHosted() or XrrIsConnected()
     local show = main_hud_shown() and mcm_on and in_session
 
     if not show then

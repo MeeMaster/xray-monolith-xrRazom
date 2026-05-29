@@ -94,7 +94,7 @@ function apply()
     local cf_prev_state = {}
     local cf_next_check = 0
     local function campfire_poll()
-        if not IIsHost() then return end
+        if not XrrIsHost() then return end
         local tg = time_global()
         if tg < cf_next_check then return end
         cf_next_check = tg + 1000

@@ -96,7 +96,7 @@ local function apply_local_rewards(name)
         -- originator's vanilla functor already broadcast GAME_NEWS to everyone;
         -- letting the recipient broadcast too round-trips back to the originator
         -- as a duplicate news line.  Mirrors send_tip_local in xrr_net_server.script.
-        local mgr = GameManager
+        local mgr = XrrNet()
         if mgr then mgr:SetNewsBroadcast(false) end
         news_manager.send_tip(db.actor, msg, nil, name, nil, nil)
         if mgr then mgr:SetNewsBroadcast(true) end
@@ -192,15 +192,15 @@ end
 -- the local table already says unlocked=true.
 local function on_actor_achievement_earned(achievement, _)
     if not achievement then return end
-    if not (IIsHosted() or IIsConnected()) then return end
+    if not (XrrIsHosted() or XrrIsConnected()) then return end
     -- Belt-and-suspenders: if this fires while a remote apply is in flight
     -- on the C++ side, don't echo back.  Our apply helpers don't fire
     -- SendScriptCallback("actor_on_achievement_earned",...), so this only
     -- triggers on true local earns through the vanilla functor path — but
     -- the guard keeps us safe if any future code path re-fires the
     -- vanilla callback.
-    if GameManager and GameManager:IsApplyingRemoteAchievement() then return end
-    GameManager:SendAchievementEarned(tostring(achievement))
+    if XrrNet() and XrrNet():IsApplyingRemoteAchievement() then return end
+    XrrNet():SendAchievementEarned(tostring(achievement))
     log("[xrRazom][achv] forwarded local earn → wire: " .. tostring(achievement))
 end
 

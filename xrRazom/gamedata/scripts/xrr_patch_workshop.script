@@ -38,7 +38,7 @@ local _orig_field_repair    = item_repair.UIRepair.OnRepair
 -- vanilla alife_create_item can spawn the crafted result. Restored even
 -- on error so a stray exception can't leave the engine unblocked.
 local function with_create_bypass(fn, ...)
-    if IIsHost() then return fn(...) end
+    if XrrIsHost() then return fn(...) end
     local sim = alife()
     if not (sim and xrr_alife_create_orig) then return fn(...) end
     local blocked = sim.create
@@ -51,7 +51,7 @@ end
 -- Translate peer local-id → host server-id and ask host to release.
 local function host_release(local_id)
     if not local_id or local_id == 0 or local_id == 65535 then return end
-    local srv = GameManager:GetServerIDByLocalID(local_id)
+    local srv = XrrAlife():GetServerIDByLocalID(local_id)
     if not srv or srv == 0 or srv == 65535 then return end
     XrrAlife():RequestEntityDespawn(srv)
 end
@@ -72,7 +72,7 @@ function apply()
     -- ---- WORKSHOP CRAFT ----
     function ui_workshop.UIWorkshopCraft:Craft()
         if not self.craft_allow_r then return end
-        if IIsHost() then return _orig_workshop_craft(self) end
+        if XrrIsHost() then return _orig_workshop_craft(self) end
 
         for i = 1, #self.craft_item do
             for _, item_id in ipairs(self.craft_item[i]) do
@@ -105,7 +105,7 @@ function apply()
     function ui_workshop.UIWorkshopRepair:Repair()
         local obj = self.CC["inventory"]:GetCell_Selected(true)
         if not obj then return end
-        if IIsHost() then return _orig_workshop_repair(self) end
+        if XrrIsHost() then return _orig_workshop_repair(self) end
         if is_empty(self.new_con) then return end
 
         local tot_con, cnt = 0, 0
@@ -144,7 +144,7 @@ function apply()
     function item_cooking.UICook:OnCook()
         local meal = self:GetSelectedMeal()
         if not meal then return end
-        if IIsHost() then return _orig_cook(self) end
+        if XrrIsHost() then return _orig_cook(self) end
 
         -- Fuel discharge (vanilla: gated on a global `is_campfire` that is
         -- always nil — i.e. always discharges. Preserved verbatim.)
@@ -195,7 +195,7 @@ function apply()
         local obj_1 = self.CC[1]:GetCell_Selected(true)
         local obj_2 = self.CC[2]:GetCell_Selected(true)
         if not (obj_1 and self.con_val[4]) then return end
-        if IIsHost() then return _orig_field_repair(self) end
+        if XrrIsHost() then return _orig_field_repair(self) end
 
         obj_1:set_condition(self.con_val[4] / 100)
         if obj_2 then utils_item.discharge(obj_2) end

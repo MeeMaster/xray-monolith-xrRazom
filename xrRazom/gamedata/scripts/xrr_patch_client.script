@@ -3,7 +3,7 @@
   Разом нас багато. (Together we are many.)
 
   Module: Client Patch — disables all simulation systems that the host controls.
-  Applied once by xrr_callbacks.on_game_start when IIsClient().
+  Applied once by xrr_callbacks.on_game_start when XrrIsClient().
 ]]
 
 local NOP         = function() end
