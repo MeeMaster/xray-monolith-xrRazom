@@ -195,7 +195,6 @@ public:
 
     // ── Edge-detection caches (mutated in-place by xrr_mirror_apply.cpp) ─────
     std::unordered_map<u16, u8>& last_flags()        { return m_last_flags; }
-    std::unordered_map<u16, u8>& rising_credit()     { return m_rising_credit; }
     std::unordered_map<u16, u8>& last_body_state()   { return m_last_body_state; }
     std::unordered_map<u16, u8>& last_mental_state() { return m_last_mental_state; }
 
@@ -239,7 +238,6 @@ private:
 
     // Edge-detection caches (live mutation from xrr_mirror_apply.cpp via accessors)
     std::unordered_map<u16, u8>          m_last_flags;
-    std::unordered_map<u16, u8>          m_rising_credit;
     std::unordered_map<u16, u8>          m_last_body_state;
     std::unordered_map<u16, u8>          m_last_mental_state;
 

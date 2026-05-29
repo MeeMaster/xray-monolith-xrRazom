@@ -278,6 +278,9 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     case XrrMsgType::ALIFE_NPC_SCRIPT_ANIM:
         xrr_apply_npc_script_anim(rd);
         return true;
+    case XrrMsgType::NPC_SHOTS:
+        xrr_apply_npc_shots(rd);
+        return true;
     case XrrMsgType::WORLD_ITEM_SPAWN:
         xrr_handle_world_item_spawn(rd);
         return true;

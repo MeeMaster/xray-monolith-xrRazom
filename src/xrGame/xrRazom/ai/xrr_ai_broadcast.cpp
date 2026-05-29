@@ -288,9 +288,6 @@ struct AiEntityState
     u8      weapon_state { 0 };
     u8      weapon_substate{ 0 };
     u16     aim_target_host_id { 0xFFFF };
-    u8      ammo_elapsed { 0xFF };  // current active-weapon ammo-elapsed (0xFF = no weapon)
-    u16     weapon_id    { u16(-1) }; // current active-weapon id (shot-delta weapon-swap guard)
-    u8      shot_delta   { 0 };     // shells fired since last extract (computed in extract_and_dispatch_global)
     pcstr   weapon_section{ "" };
     bool    scripted     { false };
     bool    invulnerable { false };
@@ -311,10 +308,6 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
     {
         out.weapon_state    = static_cast<u8>(w->GetState() & 0xFF);
         out.weapon_substate = static_cast<u8>(w->GetReloadState() & 0xFF);
-        // Shot-delta baseline: ammo-elapsed + weapon id (knife/binocs read 0,
-        // never produce a false delta). 0xFF stays as the "no weapon" sentinel.
-        out.ammo_elapsed    = static_cast<u8>(w->GetAmmoElapsed() & 0xFF);
-        out.weapon_id       = static_cast<u16>(w->ID());
     }
 
     // Planner state (suppressed for scripted NPCs)
@@ -425,6 +418,7 @@ void XrrAiBroadcast::reset()
     m_sent.clear();
     m_peer_sent.clear();
     m_alive_npcs.clear();
+    m_pending_shots.clear();
     m_alive_npcs_seeded = false;
     m_tick  = 0;
     m_accum = 0;
@@ -469,6 +463,53 @@ void XrrAiBroadcast::prune_peer(u64 netid)
 void XrrAiBroadcast::add_alive_npc(u32 host_id)
 {
     m_alive_npcs.insert(host_id);
+}
+
+// ── Per-shell shot replication (reliable NPC_SHOTS) ─────────────────────────────
+// Shots are discrete edge events, not continuous state — so they ride their own
+// reliable, un-gated channel instead of the lossy view-LOD bulk. The host's
+// CWeaponMagazined::OnShot hook (xrr_on_npc_shot) bumps a per-NPC counter here;
+// flush_npc_shots coalesces a tick's worth into one reliable broadcast.
+
+void XrrAiBroadcast::note_npc_shot(u32 host_id)
+{
+    ++m_pending_shots[host_id];
+}
+
+void XrrAiBroadcast::flush_npc_shots(XrrNetManager* mgr)
+{
+    if (m_pending_shots.empty()) return;
+
+    XrrWriter w;
+    w.w_u16(static_cast<u16>(m_pending_shots.size()));
+    for (const auto& kv : m_pending_shots)
+    {
+        w.w_u32(kv.first);
+        // Coalesced count clamps to u8. A single tick can't realistically fire >255
+        // shells; the clamp is a wire-format guard, not an expected path.
+        w.w_u8(kv.second > 255u ? u8(255) : static_cast<u8>(kv.second));
+    }
+    mgr->send_rpc_all(XrrMsgType::NPC_SHOTS, w.buf);
+    m_pending_shots.clear();
+}
+
+// Engine bridge: per-shell hook from CWeaponMagazined::OnShot. Accumulates one
+// shell for a host-owned NPC stalker. Excludes the actor (not a CAI_Stalker),
+// peer-proxy avatars (player dummies — their fire is the player-sync path), and
+// runs only on a host with at least one ready peer.
+void xrr_on_npc_shot(CGameObject* parent)
+{
+    if (!parent) return;
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+
+    // Stalkers fire bullet weapons; the actor (CActor) and monsters fail this cast.
+    if (!smart_cast<CAI_Stalker*>(parent)) return;
+
+    const u16 id = static_cast<u16>(parent->ID());
+    if (mgr->is_player_dummy_local(id)) return;  // peer-proxy avatar — player path owns it
+
+    mgr->ai_broadcast().note_npc_shot(parent->ID());
 }
 
 // Distance-band skip interval (ticks between sends) for one entity↔peer distance.
@@ -550,11 +591,8 @@ static u16 compute_delta_mask(const AiEntityState& cur, const PeerSentState& pre
         mask |= AI_WEAPON_STATE;
     if (is_stalker && (is_new || cur.aim_target_host_id != prev.aim_target_host_id))
         mask |= AI_AIM_TARGET;
-    // Shot-delta is fresh per-tick (not delta-compressed vs prev); a non-zero
-    // value must force the packet out so discrete shots aren't held back waiting
-    // on a position/flag change.
-    if (is_stalker && cur.shot_delta > 0)
-        mask |= PLAYER_SHOTS;
+    // NPC bullet fire is no longer carried here — it moved to the reliable
+    // per-shell NPC_SHOTS channel. PLAYER_SHOTS never appears on this stream.
 
     return mask;
 }
@@ -598,10 +636,8 @@ static void write_state_wire(XrrWriter& w, u32 host_id, u16 mask, const AiEntity
         w.w_u8(cur.invulnerable ? 1u : 0u);
     if (mask & AI_AIM_TARGET)
         w.w_u16(cur.aim_target_host_id);
-    // Appended last so the existing field order is undisturbed — reader must
-    // match (xrr_apply_npc_state_bulk reads PLAYER_SHOTS after AI_AIM_TARGET).
-    if (mask & PLAYER_SHOTS)
-        w.w_u8(cur.shot_delta);
+    // PLAYER_SHOTS is never set on this stream anymore — NPC bullet fire moved to
+    // the reliable NPC_SHOTS channel. No trailing shot field.
 }
 
 // ── Cache update ──────────────────────────────────────────────────────────────
@@ -781,23 +817,11 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
             prev.last_weapon_section = cur.weapon_section;
         }
 
-        // Shot-delta: shells fired since the last extract. Discrete-fire weapons
-        // pulse FLAG_FIRING too briefly to catch at the sample rate, so mirrors
-        // replay exact counts. Computed ONCE here; every due peer's PLAYER_SHOTS
-        // bit consumes cur.shot_delta. (Out-of-cone peers skipped this tick miss
-        // the pulse — FX-only, FLAG_FIRING still conveys "is firing".)
-        // Guards: same weapon id, initialised baseline, not reloading, ammo dropped.
-        if (cur.ammo_elapsed != 0xFF
-            && prev.prev_ammo_elapsed != 0xFF
-            && prev.prev_weapon_id == cur.weapon_id
-            && !(cur.flags & FLAG_RELOAD)
-            && cur.ammo_elapsed < prev.prev_ammo_elapsed)
-        {
-            u8 d = u8(prev.prev_ammo_elapsed - cur.ammo_elapsed);
-            cur.shot_delta = (d > 15) ? u8(15) : d;
-        }
-        prev.prev_ammo_elapsed = cur.ammo_elapsed;
-        prev.prev_weapon_id    = cur.weapon_id;
+        // Bullet fire is no longer derived here from an ammo-elapsed delta — every
+        // shell is sourced directly from the host's CWeaponMagazined::OnShot and
+        // shipped on the reliable, un-gated NPC_SHOTS channel (see xrr_on_npc_shot
+        // / XrrAiBroadcast::flush_npc_shots). That removes the sampling/aliasing
+        // that under-fired discrete weapons on the view-gated bulk stream.
     }
 }
 

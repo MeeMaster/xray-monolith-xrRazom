@@ -23,10 +23,12 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
 // Apply strapped mode to weapon.
 void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 slot, u16 client_id);
 
-// Apply firing state for NPC mirrors (edge-based FLAG_FIRING / FLAG_RELOAD).
+// Apply firing-edge state for NPC mirrors: knife stabs (FLAG_FIRING edge) and
+// reload puppeting (FLAG_RELOAD edge). Bullet fire is driven separately by the
+// reliable NPC_SHOTS channel (xrr_apply_npc_shots), not from here.
 // Player proxies use CProxyStalker::apply_fire() instead.
-void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id, u32 host_id, u8 shot_delta = 0);
+void apply_firing_state(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u16 client_id);
 
 // Apply stalker flags for NPC mirrors (body/movement/mental state, strap, firing).
 // Player proxies use CProxyStalker::apply_flags() instead.
-void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id, u32 host_id, u8 shot_delta = 0);
+void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot, u8 vtier, u16 client_id);

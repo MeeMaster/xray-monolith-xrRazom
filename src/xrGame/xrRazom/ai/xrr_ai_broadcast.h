@@ -70,14 +70,12 @@ struct PeerSentState
 };
 
 // Per-entity (NOT per-peer) baseline for the things computed/sent ONCE per entity:
-// reliable rising-edge messages and shot-delta / weapon-change detection. Stored in
+// reliable rising-edge messages and weapon-change detection. Stored in
 // m_sent[host_id]. Kept separate from PeerSentState so edges fire exactly once.
 struct AiSentState
 {
     u8        planner_state   { u8(-1) }; // STALKER_PLANNER_EDGE rising-edge baseline (u8(-1)=unknown)
     u8        last_xrr_action { 0 };      // CBaseMonster::xrr_action — monster control-edge baseline
-    u8        prev_ammo_elapsed { 0xFF }; // shot-delta baseline (0xFF = no weapon / uninitialised)
-    u16       prev_weapon_id  { u16(-1) };// shot-delta weapon-swap guard
     xr_string last_weapon_section;        // weapon-change detection baseline
 };
 
@@ -117,12 +115,22 @@ public:
     // Player dummies are filtered out at the call site so they never enter.
     void add_alive_npc(u32 host_id);
 
+    // Accumulate one fired shell for a host-owned NPC (called from xrr_on_npc_shot
+    // via CWeaponMagazined::OnShot). Coalesced per tick; flushed by flush_npc_shots.
+    void note_npc_shot(u32 host_id);
+
+    // Broadcast the accumulated per-NPC shell counts as a single reliable NPC_SHOTS
+    // message to all peers, then clear. Called every host tick from
+    // XrrNetManager::update (independent of the view-gated AI bulk cadence — shots
+    // are discrete edge events, not throttled state). No-op when nothing fired.
+    void flush_npc_shots(class XrrNetManager* mgr);
+
 private:
     u32 target_period_ms(u32 npc_count, u32 peer_count) const;
 
     // Once per entity per tick: extract state into `cur`, fire the reliable rising-edge
-    // messages (jump / monster-control / planner) + run shot-delta & weapon-change
-    // detection against the entity-global baseline (m_sent[host_id]). Peer-independent.
+    // messages (jump / monster-control / planner) + run weapon-change detection
+    // against the entity-global baseline (m_sent[host_id]). Peer-independent.
     void extract_and_dispatch_global(class XrrNetManager* mgr, u32 host_id,
                                      class CCustomMonster* mon, bool is_stalker,
                                      AiEntityState& cur);
@@ -133,11 +141,14 @@ private:
     // Runs lazily on the first on_host_tick after reset.
     void backfill_alive_npcs(class XrrNetManager* mgr);
 
-    // Entity-global baselines (edges / shot-delta / weapon-change), keyed host_id.
+    // Entity-global baselines (edges / weapon-change), keyed host_id.
     xr_hash_map<u32, AiSentState>  m_sent;
     // Per-(entity, peer) delta baselines, keyed m_peer_sent[host_id][peer-netid].
     xr_hash_map<u32, xr_hash_map<u64, PeerSentState>> m_peer_sent;
     std::unordered_set<u32>        m_alive_npcs;
+    // Per-NPC shells fired since the last flush_npc_shots (host_id → count).
+    // Filled by note_npc_shot from the per-shell OnShot hook, drained each tick.
+    xr_hash_map<u32, u32>          m_pending_shots;
     bool                           m_alive_npcs_seeded { false };
     u32                            m_tick  { 0 };
     u32                            m_accum { 0 };

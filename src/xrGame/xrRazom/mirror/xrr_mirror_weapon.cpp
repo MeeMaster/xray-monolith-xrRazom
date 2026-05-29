@@ -53,11 +53,9 @@ void MirrorRegistry::refill_weapon(CAI_Stalker* st, bool force)
     if (!force && w->GetAmmoElapsed() >= 5) return;
 
     // Refill magazine to full — prevents VERIFY(m_magazine.size()) failure in FireTrace
-    // This is a visual-only sync: mirror bullets don't deal damage (SendHitAllowed guard)
+    // This is a visual-only sync: mirror bullets don't deal damage (SendHitAllowed guard).
+    // No log here: fire_npc_shells force-calls this per shell (hot path) — a Msg would spam.
     w->RefillMagazineForMirror();
-
-    Msg("[xrRazom][fire] MAGAZINE REFILL mirror=%s ammo=%d/%d",
-        st->Name(), w->GetAmmoElapsed(), w->GetAmmoMagSize());
 }
 
 // ── Mirror weapon state management (peer-side) ─────────────────────────────────

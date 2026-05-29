@@ -75,7 +75,6 @@ void MirrorRegistry::remove(u32 host_id)
         m_last_flags.erase(client_id);
         m_last_body_state.erase(client_id);
         m_last_mental_state.erase(client_id);
-        m_rising_credit.erase(client_id);
     }
     m_dead_host_to_client.erase(host_id);
 }
@@ -143,7 +142,6 @@ void MirrorRegistry::clear()
     m_last_flags.clear();
     m_last_body_state.clear();
     m_last_mental_state.clear();
-    m_rising_credit.clear();
     m_weapons.clear();
     m_detector_sections.clear();
     m_torches.clear();

@@ -15,5 +15,12 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd);
 // Called from dispatch_typed() on ALIFE_NPC_SCRIPT_ANIM message.
 void xrr_apply_npc_script_anim(XrrReader& rd);
 
+// Replay host-owned NPC weapon fire.  Called from dispatch_typed() on NPC_SHOTS:
+// reliable, host→all, per-tick coalesced shell counts.  Each mirror stalker fires
+// exactly `shells` bullets through the magazined fire machine.  Sole driver of
+// mirror bullet fire — supersedes the FLAG_FIRING/shot_delta reconstruction.
+// Wire: u16 count, count × { u32 host_id, u8 shells }.
+void xrr_apply_npc_shots(XrrReader& rd);
+
 // Clear per-session monster ability edge-detection state.
 void xrr_clear_monster_ability_state();

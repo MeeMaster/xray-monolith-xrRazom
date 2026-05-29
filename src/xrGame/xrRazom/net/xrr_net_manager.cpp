@@ -625,6 +625,14 @@ void XrrNetManager::update(lua_State* L)
         xrr_heli_host_tick(Device.dwTimeDelta, this);
     }
 
+    // NPC shot replication: drained every tick, deliberately outside the broadcast
+    // settle gate above. It's a reliable, un-gated discrete-event channel (not the
+    // throttled state stream), so it must not stall through a level-transition
+    // settle and dump a backlog when the gate reopens. Mirrors not yet spawned on a
+    // peer resolve to no client on receipt and are skipped — safe to flush anytime.
+    if (m_is_host && m_game_loaded && !m_players.peers().empty())
+        m_ai_broadcast.flush_npc_shots(this);
+
     if (!m_is_host && m_game_loaded && m_client.is_connected())
         m_phys_broadcast.on_peer_tick(Device.dwTimeDelta, this);
 

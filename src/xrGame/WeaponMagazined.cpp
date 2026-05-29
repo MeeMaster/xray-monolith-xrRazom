@@ -958,6 +958,13 @@ void CWeaponMagazined::OnShot()
 
 	// Эффект сдвига (отдача)
 	AddHUDShootingEffect();
+
+	// xrRazom: per-shell shot replication. Hit once per ++m_iShotNum in state_Fire,
+	// so it's the exact per-shell chokepoint. On the host, host-owned NPC stalkers
+	// accumulate a shell here; the per-tick flush broadcasts a reliable NPC_SHOTS
+	// delta so every peer's mirror fires the exact count. No-op on peer / solo /
+	// for the actor / player-proxy (see xrr_on_npc_shot).
+	xrr_on_npc_shot(smart_cast<CGameObject*>(H_Parent()));
 }
 
 void CWeaponMagazined::OnEmptyClick()
