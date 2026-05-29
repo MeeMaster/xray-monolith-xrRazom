@@ -117,7 +117,10 @@ void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
     auto it = m_entries.begin();
     while (it != m_entries.end())
     {
-        const u16 cid = mirrors.client_id(it->host_id);
+        // Corpse-on-join mirrors are moved to the dead table during setup
+        // (move_to_dead), so the live-only client_id() misses them and the
+        // payload would time out. Resolve via the dead table too.
+        const u16 cid = mirrors.client_id_including_dead(it->host_id);
         CObject* obj = (cid != u16(-1))
             ? Level().Objects.net_Find(cid)
             : nullptr;
