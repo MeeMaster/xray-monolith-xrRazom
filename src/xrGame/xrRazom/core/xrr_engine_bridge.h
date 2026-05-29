@@ -91,6 +91,29 @@ class CEntityAlive;
 // redirect ability targeting from Actor to the proxy that's actually nearby.
 CEntityAlive* xrr_find_nearest_proxy(const Fvector& pos, float max_dist);
 
+// Returns the squared distance from `pos` to the nearest connected peer's avatar
+// (CProxyStalker), or -1.f when there is nothing to add — i.e. on a peer process,
+// in single-player, or on a host with no peers. Reads a per-frame cache refreshed
+// in XrrNetManager::update (no net_Find / no Lua), so it's cheap to call once per
+// scheduled NPC. Used by CCustomMonster::shedule_Scale to extend the engine's
+// distance-based AI-think throttle "bubble" around every peer, not just the host
+// camera — so NPCs near a remote peer are fully simulated instead of decaying to
+// the ~1 Hz far-schedule the broadcast then tries (and fails) to stream smoothly.
+float xrr_nearest_peer_dist_sq(const Fvector& pos);
+
+// True when `pos` is inside the per-peer "always-update" crow radius (host-side
+// only). An NPC satisfying this is forced to stay an engine "crow" so its
+// per-frame UpdateCL — the actual locomotion / animation root-motion integration
+// — runs every frame regardless of the host camera frustum. Vanilla only keeps an
+// object a full-framerate crow while it's rendered (in the host's view cone) or
+// within CROW_RADIUS of the host camera; otherwise UpdateCL drops to the
+// distance-scaled schedule rate. That strands a swarm near a remote peer but
+// outside the host's view cone at a few Hz of locomotion, so it visibly stutters
+// until the host happens to look toward it. This mirrors the CROW_RADIUS proximity
+// rule, measured from peers instead of the host camera. False on peer /
+// single-player / peerless host (vanilla behaviour preserved).
+bool xrr_peer_wants_crow(const Fvector& pos);
+
 // Called from CDestroyablePhysicsObject::Hit / CExplosiveItem::Hit /
 // CBreakableObject::Hit when a peer's actor damages a destroyable world object.
 // Sends PEER_DESTROYABLE_HIT to host. No-op on host or outside a session.

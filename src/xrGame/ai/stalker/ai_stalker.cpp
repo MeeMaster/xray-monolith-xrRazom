@@ -1761,7 +1761,11 @@ void CAI_Stalker::aim_target(Fvector& result, const CGameObject* object)
 BOOL CAI_Stalker::AlwaysTheCrow()
 {
 	VERIFY(character_physics_support ());
-	return (character_physics_support()->interactive_motion());
+	if (character_physics_support()->interactive_motion())
+		return TRUE;
+	// xrRazom: full-framerate UpdateCL for stalkers near a peer (see
+	// CCustomMonster::AlwaysTheCrow). Host-only; no-op on peer / single-player.
+	return xrr_peer_wants_crow(Position()) ? TRUE : FALSE;
 }
 
 smart_cover::cover const* CAI_Stalker::get_current_smart_cover()

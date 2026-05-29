@@ -460,6 +460,30 @@ void XrrNetManager::pull_inbound_messages()
 
 // ── Tick ──────────────────────────────────────────────────────────────────────
 
+void XrrNetManager::refresh_sched_peer_views()
+{
+    m_sched_peer_views.clear();
+    for (u32 hid : player_dummy_host_ids())
+    {
+        CObject* dummy = Level().Objects.net_Find(static_cast<u16>(hid));
+        if (!dummy) continue;
+
+        PeerView v;
+        v.pos = dummy->Position();
+        // Body facing flattened to the XZ plane — a stand-in for the peer's camera
+        // yaw (first-person body tracks the camera horizontally). Drives the crow
+        // view-wedge only; degenerate facing leaves fwd zero and the crow side
+        // falls back to an omnidirectional sphere.
+        Fvector dir = dummy->Direction();
+        dir.y = 0.f;
+        const float m = dir.magnitude();
+        if (m > EPS_S) dir.div(m); else dir.set(0.f, 0.f, 0.f);
+        v.fwd = dir;
+
+        m_sched_peer_views.push_back(v);
+    }
+}
+
 void XrrNetManager::update(lua_State* L)
 {
     if (!m_L && L) m_L = L;
@@ -575,6 +599,17 @@ void XrrNetManager::update(lua_State* L)
         xrr_tick_pending_trader_stock();
         xrr_tick_restock_diffs();
     }
+
+    // Refresh the per-frame peer-proxy view cache (position + facing) that feeds the
+    // scheduler's peer-aware hooks: the AI-think bubble (CCustomMonster::shedule_Scale
+    // via xrr_nearest_peer_dist_sq) and the per-frame UpdateCL crow wedge
+    // (AlwaysTheCrow via xrr_peer_wants_crow). Deliberately independent of the
+    // broadcast settle gate below — NPC scheduling must track peers even mid
+    // level-transition.
+    if (m_is_host && m_game_loaded && !m_players.peers().empty())
+        refresh_sched_peer_views();
+    else
+        m_sched_peer_views.clear();
 
     // Host AI/physics/artifact broadcast — gated by the post-transition settle so
     // the host doesn't snapshot entities mid-placement on a fresh level and race

@@ -156,6 +156,13 @@ public:
 	};
 	virtual void shedule_Update(u32 DT);
 	virtual void UpdateCL();
+	// xrRazom: extends the vanilla camera-distance AI-think throttle to also
+	// consider connected peers' avatars, so each peer gets a full simulation bubble.
+	virtual float shedule_Scale();
+	// xrRazom: force full-framerate UpdateCL (per-frame locomotion) for NPCs near a
+	// peer, so their motion doesn't drop to the schedule rate when off the host's
+	// view frustum. Host-only; vanilla behaviour otherwise.
+	virtual BOOL AlwaysTheCrow();
 
 	// Network
 	virtual void net_Export(NET_Packet& P); // export to server

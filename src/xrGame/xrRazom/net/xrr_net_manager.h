@@ -434,6 +434,15 @@ public:
     const std::unordered_set<u16>& player_dummy_client_ids() const { return m_dummies.client_ids(); }
     const std::unordered_map<u64, u16>& player_dummy_netid_to_client() const { return m_dummies.netid_to_client(); }
 
+    // Per-frame snapshot of a connected peer's avatar: world position + facing
+    // (XZ-normalized; a stand-in for the peer's camera yaw). Read by the object
+    // scheduler's peer-aware hooks: shedule_Scale uses pos (think-rate bubble) and
+    // the crow override uses pos + fwd (per-frame UpdateCL view wedge). Refreshed in
+    // update() (host + peers only); empty otherwise. fwd is zero when facing is
+    // unknown/degenerate (crow side then falls back to an omnidirectional sphere).
+    struct PeerView { Fvector pos; Fvector fwd; };
+    const xr_vector<PeerView>& sched_peer_views() const { return m_sched_peer_views; }
+
     // Returns true if any registered peer-proxy is farther than `radius` (metres)
     // from the local actor. Empty registry (single-player) returns false.
     // Used by the sleep proximity gate; safe to call from Lua.
@@ -558,7 +567,13 @@ public:
 
     XrrAiBroadcast&         ai_broadcast()         { return m_ai_broadcast; }
 private:
+    // Rebuild m_sched_peer_views from the live peer-proxy registry. Called once per
+    // frame from update() when hosting with peers (cleared at the call site
+    // otherwise). Main-thread only — the scheduler that reads the cache and update()
+    // that writes it both run on the main game thread, so no synchronisation needed.
+    void refresh_sched_peer_views();
 
+    xr_vector<PeerView>      m_sched_peer_views;
     XrrPlayerDummyRegistry   m_dummies;
     XrrNpcInventoryQueue     m_npc_inv_queue;
 public:

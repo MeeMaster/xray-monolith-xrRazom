@@ -293,3 +293,71 @@ CEntityAlive* xrr_find_nearest_proxy(const Fvector& pos, float max_dist)
     }
     return best;
 }
+
+float xrr_nearest_peer_dist_sq(const Fvector& pos)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    // Host-only: a peer never authoritatively simulates these NPCs (its copies are
+    // AI-gated mirrors), so the bubble would only burn scheduler slots there. The
+    // empty-cache check below also covers single-player / peerless host.
+    if (!mgr || !mgr->is_host()) return -1.f;
+
+    const xr_vector<XrrNetManager::PeerView>& pv = mgr->sched_peer_views();
+    if (pv.empty()) return -1.f;
+
+    float best = pv[0].pos.distance_to_sqr(pos);
+    for (size_t i = 1; i < pv.size(); ++i)
+    {
+        const float d = pv[i].pos.distance_to_sqr(pos);
+        if (d < best) best = d;
+    }
+    return best;
+}
+
+// Crow tuning. An NPC is force-kept a full-framerate engine "crow" on the host when
+// it's either inside the always-on CORE sphere of any peer (any direction — covers
+// melee range and instant turns) or inside that peer's forward view WEDGE out to
+// RADIUS. The wedge mirrors vanilla's "rendered → crow" rule but reconstructed from
+// the peer's synced facing, so the host only pays full-framerate UpdateCL for NPCs
+// the peer can actually render — not the whole sphere around them.
+//
+// COS2 is cos(half-angle)^2. The game's max FOV is 140 deg and full-140 users are
+// rare, so we size the wedge to ~140 deg (half-angle 70, cos(70)^2 ~= 0.117) instead
+// of a full hemisphere. The wedge is centered on the proxy's *body* facing, which
+// tracks the camera yaw closely in first person — so a typical-FOV player (<=~100
+// deg) still gets 20-30 deg of body-vs-camera margin per side, and only the rare
+// full-140 user may see brief edge clipping when the body trails a fast camera turn.
+// Widen toward a hemisphere with COS2 = 0, or narrow further by raising COS2 (a
+// tighter wedge wants re-centering on the synced aim yaw first). Beyond RADIUS, or
+// behind the peer outside the core, NPCs fall back to schedule-rate UpdateCL.
+static const float XRR_PEER_CROW_CORE_SQ   =  25.f *  25.f;
+static const float XRR_PEER_CROW_RADIUS_SQ = 100.f * 100.f;
+static const float XRR_PEER_CROW_COS2      = 0.117f;   // ~140 deg wedge — see above
+
+bool xrr_peer_wants_crow(const Fvector& pos)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return false;
+
+    const xr_vector<XrrNetManager::PeerView>& pv = mgr->sched_peer_views();
+    for (const XrrNetManager::PeerView& v : pv)
+    {
+        Fvector to;
+        to.sub(pos, v.pos);
+        const float d_sq = to.square_magnitude();
+        if (d_sq < XRR_PEER_CROW_CORE_SQ) return true;   // close: crow from any angle
+        if (d_sq > XRR_PEER_CROW_RADIUS_SQ) continue;     // beyond this peer's reach
+
+        // Unknown facing → can't form a wedge; fall back to the sphere (we already
+        // know d_sq is within RADIUS here), so we never under-crow.
+        if (v.fwd.x == 0.f && v.fwd.z == 0.f) return true;
+
+        // Horizontal wedge test, sqrt-free. fwd is unit-length in XZ, so
+        // dot == horiz_dist * cos(angle); compare squared against cos2 * horiz_sq.
+        const float dot = to.x * v.fwd.x + to.z * v.fwd.z;
+        if (dot <= 0.f) continue;                          // behind the peer
+        const float horiz_sq = to.x * to.x + to.z * to.z;
+        if (dot * dot >= XRR_PEER_CROW_COS2 * horiz_sq) return true;
+    }
+    return false;
+}
