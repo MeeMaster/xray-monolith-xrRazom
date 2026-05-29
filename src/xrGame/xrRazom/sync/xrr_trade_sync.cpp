@@ -137,6 +137,58 @@ void xrr_send_trader_stock(HSteamNetConnection peer, u32 npc_host_id)
     mgr->send_rpc_to_conn(peer, XrrMsgType::TRADER_STOCK_RESP, w.buf);
 }
 
+// ── Single-item detach + destroy ────────────────────────────────────────────
+// Removes one item from the owner's inventory containers + parent BEFORE
+// queueing its (async) destruction. Without the synchronous detach the item
+// lingers in m_all until the engine processes GE_DESTROY a frame later, so a
+// second same-section delta/buy re-selects the same physical object and tears
+// it down twice → orphan-path crash. Mirrors reconcile_trader_inventory's
+// detach loop for the single-item case.
+static void detach_and_destroy_item(CInventoryOwner* owner, PIItem item)
+{
+    if (!item) return;
+    CObject* obj  = &item->object();
+    const u16 id  = obj->ID();
+
+    // Never strip the active slot out from under the engine — clear it first.
+    if (PIItem active = owner->inventory().ActiveItem())
+        if (active->object().ID() == id)
+            owner->inventory().SetActiveSlot(NO_ACTIVE_SLOT);
+
+    auto filter = [id](TIItemContainer& c) {
+        c.erase(std::remove_if(c.begin(), c.end(), [id](PIItem it) {
+            return it && it->object().ID() == id;
+        }), c.end());
+    };
+    filter(owner->inventory().m_all);
+    filter(owner->inventory().m_ruck);
+    filter(owner->inventory().m_belt);
+
+    if (CInventoryItem* inv = smart_cast<CInventoryItem*>(obj))
+        inv->m_pInventory = NULL;
+    if (obj->H_Parent())
+        obj->H_SetParent(NULL, true);
+
+    xrr_force_destroy_object(id);
+}
+
+// Find the first live (not-yet-destroyed) item in the owner's inventory that
+// matches the snapshot's section + condition. Skips items already torn down so
+// rapid same-section transactions select distinct physical objects.
+static PIItem find_tradable_item(CInventoryOwner* owner, const XrrItemSnapshot& snap)
+{
+    for (PIItem item : owner->inventory().m_all)
+    {
+        if (!item) continue;
+        CObject& io = item->object();
+        if (io.getDestroy()) continue;
+        if (xr_strcmp(io.cNameSect().c_str(), snap.section.c_str()) != 0) continue;
+        if (_abs(item->GetCondition() - snap.condition) > 0.01f) continue;
+        return item;
+    }
+    return nullptr;
+}
+
 // ── Reconciliation helper ───────────────────────────────────────────────────
 
 static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj,
@@ -376,17 +428,10 @@ void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
     CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj);
     if (!owner) return;
 
-    PIItem found_item = nullptr;
-    for (PIItem item : owner->inventory().m_all)
-    {
-        if (!item) continue;
-        if (xr_strcmp(item->object().cNameSect().c_str(), snap.section.c_str()) != 0) continue;
-        if (_abs(item->GetCondition() - snap.condition) > 0.01f) continue;
-        // Section+condition match is sufficient; ammo_count differs naturally
-        // on stackable ammo and shouldn't gate the find.
-        found_item = item;
-        break;
-    }
+    // Section+condition match is sufficient; ammo_count differs naturally
+    // on stackable ammo and shouldn't gate the find. Skips items already
+    // mid-teardown so two rapid buys don't double-destroy one object.
+    PIItem found_item = find_tradable_item(owner, snap);
 
     if (!found_item)
     {
@@ -395,7 +440,7 @@ void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
         return;
     }
 
-    xrr_force_destroy_object(found_item->object().ID());
+    detach_and_destroy_item(owner, found_item);
 
     broadcast_trade_delta_impl(npc_host_id, true, snap, buyer);
 }
@@ -488,14 +533,11 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& s
 
     if (action == 0) // removed from NPC
     {
-        for (PIItem item : owner->inventory().m_all)
-        {
-            if (!item) continue;
-            if (xr_strcmp(item->object().cNameSect().c_str(), snap.section.c_str()) != 0) continue;
-            if (_abs(item->GetCondition() - snap.condition) > 0.01f) continue;
-            xrr_force_destroy_object(item->object().ID());
-            break;
-        }
+        // Skip items already mid-teardown so a burst of same-section removals
+        // (e.g. another player buying several vodkas) destroys distinct objects
+        // instead of re-selecting one that's already queued for GE_DESTROY.
+        if (PIItem item = find_tradable_item(owner, snap))
+            detach_and_destroy_item(owner, item);
     }
     else // added to NPC
     {

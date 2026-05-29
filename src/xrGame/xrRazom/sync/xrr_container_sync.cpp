@@ -248,6 +248,12 @@ void xrr_force_destroy_object(u16 id)
     CObject* obj = Level().Objects.net_Find(id);
     if (!obj) return;
 
+    // Idempotent: an object already flagged for destruction has GE_DESTROY
+    // (and possibly GE_OWNERSHIP_REJECT) queued. Re-tearing it down — or even
+    // re-queueing those events — operates on a half-freed object and crashes
+    // when the stale events are processed. Bail before doing anything.
+    if (obj->getDestroy()) return;
+
     // If a server entity exists, the normal event pipeline works.
     CSE_Abstract* se = (ai().get_alife())
         ? ai().alife().objects().object(id, true)
