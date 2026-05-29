@@ -94,6 +94,14 @@ static void apply_inventory_payload(CObject* obj, u16 client_id, const xr_vector
         if (se)
             xrr_defer_item_props(se->ID, std::move(snap));
     }
+
+    // The clear+respawn above destroys and re-creates the NPC's items, including its
+    // active weapon. Re-assert the desired active weapon from the repopulated inventory so
+    // it doesn't sit holstered/invisible. No-op if no weapon is desired for this mirror yet
+    // (ensure_weapon reconciles once the AI-state weapon arrives). This is the seam that
+    // makes the inventory snapshot and the weapon sync cooperate instead of fight.
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        mgr->mirrors().rearm(client_id);
 }
 
 void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)

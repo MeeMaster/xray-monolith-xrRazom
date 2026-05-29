@@ -11,6 +11,16 @@ public:
     void clear() { m_entries.clear(); }
     bool empty() const { return m_entries.empty(); }
 
+    // True if an inventory snapshot for this host NPC is still queued (not yet applied).
+    // The weapon arm waits on this before fallback-spawning, so a join NPC's weapon comes
+    // from the snapshot rather than a duplicate spawn.
+    bool has_pending(u32 host_id) const
+    {
+        for (const Entry& e : m_entries)
+            if (e.host_id == host_id) return true;
+        return false;
+    }
+
 private:
     struct Entry {
         u32           host_id{ 0 };

@@ -566,6 +566,13 @@ public:
     {
         m_npc_inv_queue.queue(host_id, std::move(payload));
     }
+    // True while an inventory snapshot for this host NPC is still queued. The mirror
+    // weapon arm waits on this so a join NPC equips the snapshot's weapon instead of
+    // fallback-spawning a duplicate.
+    bool npc_inventory_pending(u32 host_id) const
+    {
+        return m_npc_inv_queue.has_pending(host_id);
+    }
 private:
 
     // Pending main-thread Lua notifications (set from GNS callback thread).

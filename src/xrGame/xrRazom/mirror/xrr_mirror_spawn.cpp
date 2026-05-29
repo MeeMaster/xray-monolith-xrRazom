@@ -190,44 +190,28 @@ void MirrorRegistry::drain_pending_mirror_setups(bool friendly_fire)
                 return true;
             }
 
-            // Discard any weapon spawned by an earlier ensure_weapon call (e.g. from
-            // a PLAYER_EQUIPPED that arrived while the CObject was just coming online).
-            // If we skip this, the inventory cleanup below releases that item while
-            // m_weapons still holds a stale {sec, slot} entry, causing ensure_weapon
-            // to hit the "same slot+section → no-op" guard and never re-spawn the weapon.
-            release_weapon(entry.client_id);
-            // Same reasoning for any torch spawned by an early PLAYER_EQUIPPED:
-            // the inventory cleanup below would release the alife item while
-            // m_torches still tracks it, causing the next ensure call to
-            // believe the torch is alive and skip the respawn.
-            // Player dummies (planner_state 254) get torch from PLAYER_EQUIPPED
-            // only — releasing here would destroy the torch that send_full just
-            // created, and the host's poll_equipped baseline won't re-send it.
+            // Player dummies only: discard a weapon spawned by an early PLAYER_EQUIPPED so
+            // the authoritative equip below re-applies cleanly (proxies get their weapon
+            // from PLAYER_EQUIPPED, not from an inventory snapshot). NPC mirrors get their
+            // weapon from the ALIFE_NPC_INVENTORY snapshot and equip it via
+            // reconcile_active_weapon — never destroy it here. The old unconditional
+            // release + "clear every non-outfit/helmet item" loop fought the snapshot and
+            // left NPCs permanently weaponless when it ran after the inventory arrived.
+            if (entry.planner_state == 254)
+                release_weapon(entry.client_id);
+
+            // Torch: same early-PLAYER_EQUIPPED reasoning. Player dummies (254) get torch
+            // from PLAYER_EQUIPPED only — releasing would destroy what send_full created.
             if (entry.planner_state != 254)
                 release_torch(entry.client_id);
 
-            // Inventory cleanup: release non-outfit/non-helmet items
-            CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
-            if (io)
-            {
-                xr_vector<u16> to_release;
-                for (auto it_item = io->inventory().m_all.begin();
-                     it_item != io->inventory().m_all.end(); ++it_item)
-                {
-                    CInventoryItem* item = *it_item;
-                    pcstr sec = item->object().cNameSect().c_str();
-                    // Keep outfit and helmet
-                    if (std::strncmp(sec, "outfit_", 7) != 0 && std::strncmp(sec, "helm_", 5) != 0)
-                        to_release.push_back(item->object().ID());
-                }
-                // IDs collected first → synchronous GE_DESTROY can't invalidate m_all.
-                // xrr_release_entity routes online items through GE_DESTROY (a raw
-                // alife->release on an online item orphans the live CObject).
-                for (u16 item_id : to_release)
-                    xrr_release_entity(item_id);
-            }
+            // No inventory cleanup: mirrors spawn empty (0093b546 suppresses default
+            // supplies + the random loadout), so the only items present are the snapshot's.
+            // Stripping them here is exactly what produced the weaponless-mirror bug.
 
-            // Attach mirror weapon
+            // Equip the host's drawn weapon. ensure_weapon now ACTIVATES the matching item
+            // already in the inventory (the snapshot's), and only fallback-spawns for
+            // runtime NPCs that get no snapshot — it no longer re-spawns/destroys per setup.
             if (!entry.weap_sec.empty() && entry.weap_slot > 0)
                 ensure_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str());
 

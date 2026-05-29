@@ -24,9 +24,11 @@
 
 // ── Mirror weapon spawn / activate / addon state (peer-side) ─────────────────
 
-// Slot-activation deadline. Each tick may strip late-arriving default supplies AND
-// retry the placement until our_item appears in m_all and lands as ActiveItem(),
-// which can take several ticks during a fresh proxy spawn on a slow load.
+// Pending-arm deadline. Each tick the drain re-tries reconcile_active_weapon, waiting for
+// the desired weapon to appear in the NPC's inventory — either from the ALIFE_NPC_INVENTORY
+// snapshot (join/corpse NPCs) or a fallback spawn (runtime NPCs). The wait covers the
+// snapshot landing + the weapon CObject coming online, which can span several ticks on a
+// dense join wave. Only past this deadline (with no snapshot coming) do we fallback-spawn.
 static constexpr u32 ACTIVATE_TIMEOUT_MS = 6000u;
 
 // Deadline for replaying a WEAPON_CHANGE that beat its mirror into existence. On a
@@ -83,23 +85,147 @@ void MirrorRegistry::release_weapon(u16 client_id)
     m_weapons.erase(it);
 }
 
+// Make the desired weapon (m_weapons[client_id]) the active item, using an item ALREADY
+// in the NPC's inventory — placed there by the ALIFE_NPC_INVENTORY snapshot, or by a
+// fallback spawn. This is the vanilla model: weapons live in the inventory; "switching
+// weapons" is just Activate(slot) / strapped_mode, never create/destroy. Returns true once
+// our weapon is the active item (or holstered); false if it isn't in the inventory yet.
+bool MirrorRegistry::reconcile_active_weapon(u16 client_id)
+{
+    auto wit = m_weapons.find(client_id);
+    if (wit == m_weapons.end()) return true;        // nothing desired
+
+    if (!g_pGameLevel) return false;
+    CObject* obj = Level().Objects.net_Find(client_id);
+    if (!obj) return false;
+    CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
+    if (!io) return false;
+
+    const u8 slot = wit->second.slot;
+
+    // slot 0 = holstered: nothing active. The weapon stays in inventory (vanilla).
+    if (slot == 0)
+    {
+        io->inventory().Activate(0);
+        return true;
+    }
+    if (wit->second.section.empty()) return true;
+
+    // Find the desired weapon already in the inventory, matched by section (the host's
+    // active weapon is unique by section). Snapshot- or fallback-spawned.
+    CInventoryItem* found = nullptr;
+    for (CInventoryItem* item : io->inventory().m_all)
+    {
+        if (item && wit->second.section == item->object().cNameSect().c_str())
+        {
+            found = item;
+            break;
+        }
+    }
+    if (!found) return false;                        // not in inventory yet
+
+    // Force it into the active slot and activate. strict_placement writes m_slots[slot]
+    // directly, so it wins regardless of BaseSlot — no destructive slot-strip needed
+    // (mirrors carry no default supplies post-0093b546).
+    io->inventory().Slot(slot, found, /*bNotActivate*/true, /*strict_placement*/true);
+    io->inventory().Activate(slot);
+
+    if (CWeapon* wpn = smart_cast<CWeapon*>(found))
+    {
+        wpn->SetAddonsState(wit->second.addon_state);
+        wpn->InitAddons();              // re-load addon-derived params (e.g. GL launch speed)
+        wpn->UpdateAddonsVisibility();  // refresh world-model bones (silencer/scope/GL)
+    }
+    wit->second.item_id = found->object().ID();
+
+    if (io->inventory().GetActiveSlot() == slot)
+    {
+        CInventoryItem* active = io->inventory().ActiveItem();
+        if (active && active->object().ID() == wit->second.item_id)
+            return true;
+    }
+    return false;
+}
+
+// Fallback only: spawn the desired weapon into the NPC's inventory. Used for runtime NPCs
+// that never receive an ALIFE_NPC_INVENTORY snapshot (join/corpse NPCs get the weapon from
+// the snapshot instead). Spawns as a child of the NPC; it lands in m_all when it comes
+// online, and reconcile_active_weapon then activates it. Does NOT activate or track here.
+void MirrorRegistry::spawn_weapon_entity(u16 client_id)
+{
+    auto wit = m_weapons.find(client_id);
+    if (wit == m_weapons.end() || wit->second.section.empty()) return;
+    if (!g_pGameLevel) return;
+
+    CCustomMonster* monster = smart_cast<CCustomMonster*>(Level().Objects.net_Find(client_id));
+    if (!monster) return;
+
+    CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
+    if (!a) return;
+
+    const xr_string section = wit->second.section;   // copy: spawn may rehash m_weapons
+    const Fvector&  pos  = monster->Position();
+    u32             lvid = monster->ai_location().level_vertex_id();
+    u16             gvid = monster->ai_location().game_vertex_id();
+
+    NET_Packet packet;
+    packet.w_begin(M_SPAWN);
+    packet.w_stringZ(section.c_str());
+
+    CSE_Abstract* item = a->spawn_item(section.c_str(), pos, lvid, gvid, client_id, false);
+    if (!item)
+    {
+        Msg("![xrRazom][Client] mirror weapon fallback spawn_item(%s) failed for client=%u", section.c_str(), client_id);
+        return;
+    }
+
+    item->Spawn_Write(packet, FALSE);
+    a->server().FreeID(item->ID, 0);
+    F_entity_Destroy(item);
+
+    ClientID clientID;
+    clientID.set(0xffff);
+    u16 dummy;
+    packet.r_begin(dummy);
+    VERIFY(dummy == M_SPAWN);
+    CSE_Abstract* se = a->server().Process_spawn(packet, clientID);
+    if (!se)
+    {
+        Msg("![xrRazom][Client] mirror weapon fallback Process_spawn failed for client=%u", client_id);
+        return;
+    }
+}
+
+void MirrorRegistry::queue_arm(u16 client_id)
+{
+    for (auto& e : m_pending_slot_activations)
+        if (e.client_id == client_id)
+        {
+            e.spawned     = false;
+            e.deadline_ms = Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS;
+            return;
+        }
+    m_pending_slot_activations.push_back({ client_id, false, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
+}
+
+void MirrorRegistry::rearm(u16 client_id)
+{
+    if (m_weapons.find(client_id) == m_weapons.end()) return;   // nothing desired yet
+    if (reconcile_active_weapon(client_id)) return;
+    queue_arm(client_id);
+}
+
 void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state)
 {
     if (!g_pGameLevel) return;
 
     CObject* obj = Level().Objects.net_Find(client_id);
-    // Callers route weapon-change traffic through apply_weapon_change, which only
-    // dispatches here once the mirror is mapped + online; other callers (player
-    // dummies, spawn setup) likewise hold a live object. A null here means the
-    // object vanished mid-flight — nothing to equip.
     if (!obj) return;
-
     CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
     if (!io) return;
 
-    // slot 0 = NO_ACTIVE_SLOT → deactivate. Mark the cached entry as inactive
-    // so a subsequent equip with the same {section, slot} doesn't hit the
-    // same-slot+section "true no-op" early return below and skip re-activation.
+    // Holster: slot 0 = NO_ACTIVE_SLOT. Deactivate; the weapon stays in inventory so a
+    // later re-draw just re-activates it (vanilla — no destroy/respawn).
     if (slot == 0)
     {
         io->inventory().Activate(0);
@@ -108,213 +234,101 @@ void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 add
         return;
     }
 
-    // No weapon section → nothing to spawn
     if (!section || !section[0]) return;
 
-    // Re-activation after deactivate (slot 0): cached entry's slot was zeroed
-    // by the slot==0 branch above. Same section, weapon entity still alive in
-    // the proxy inventory — just queue an activation and restore the slot. No
-    // release/respawn churn.
     auto it = m_weapons.find(client_id);
-    if (it != m_weapons.end()
-        && it->second.slot == 0
-        && it->second.section == section)
-    {
-        it->second.slot = slot;
-        it->second.addon_state = addon_state;
-        m_pending_slot_activations.push_back({ client_id, slot, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
-        return;
-    }
 
-    // Same slot+section: either a true no-op or an addon-only change (e.g. user
-    // attached a scope without switching weapons). Update in place — no re-spawn.
+    // True no-op: same weapon already desired and active.
     if (it != m_weapons.end()
         && it->second.slot == slot
-        && it->second.section == section)
+        && it->second.section == section
+        && it->second.addon_state == addon_state
+        && it->second.item_id != u16(-1))
+        return;
+
+    // Addon-only change on the same active weapon (e.g. scope attached): apply in place,
+    // no re-activation (avoids replaying the draw animation).
+    if (it != m_weapons.end()
+        && it->second.slot == slot
+        && it->second.section == section
+        && it->second.item_id != u16(-1))
     {
-        if (it->second.addon_state == addon_state)
-            return;  // true no-op
         it->second.addon_state = addon_state;
         if (CObject* item_obj = Level().Objects.net_Find(it->second.item_id))
-        {
             if (CWeapon* wpn = smart_cast<CWeapon*>(item_obj))
             {
                 wpn->SetAddonsState(addon_state);
-                wpn->InitAddons();              // re-load addon-derived params (e.g. m_fLaunchSpeed from GL's grenade_vel)
-                wpn->UpdateAddonsVisibility();  // refresh world-model bones (silencer/scope/GL)
+                wpn->InitAddons();
+                wpn->UpdateAddonsVisibility();
                 return;
             }
-        }
-        // Item not online yet — re-queue activation so the lambda applies addon state
-        // on a later tick.
-        m_pending_slot_activations.push_back({ client_id, slot, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
-        return;
+        // item not online → fall through to reconcile/queue
     }
 
-    // Release old dummy if present
-    release_weapon(client_id);
+    // Record the desired weapon. Reset the cached item_id on a section change so reconcile
+    // re-finds the right item; keep it otherwise (re-draw after a holster).
+    const bool section_changed = (it == m_weapons.end()) || (it->second.section != section);
+    MirrorWeapon& w = m_weapons[client_id];
+    w.section     = section;
+    w.slot        = slot;
+    w.addon_state = addon_state;
+    if (section_changed) w.item_id = u16(-1);
 
-    CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
-    if (!a) return;
-
-    // Strip any other items in the target slot. The mirror NPC's section may
-    // spawn default supplies asynchronously (after MirrorSetup's one-shot cleanup
-    // ran), leaving a default weapon (e.g. ppsh, pm) sitting in the slot we want
-    // to occupy. If we don't remove it, Activate(slot) picks the default rather
-    // than our newly-spawned mirror weapon.
-    {
-        xr_vector<u16> to_release;
-        for (auto it_item = io->inventory().m_all.begin();
-             it_item != io->inventory().m_all.end(); ++it_item)
-        {
-            CInventoryItem* item = *it_item;
-            if (item->BaseSlot() == slot)
-                to_release.push_back(item->object().ID());
-        }
-        // IDs collected first → synchronous GE_DESTROY can't invalidate m_all.
-        for (u16 item_id : to_release)
-            xrr_release_entity(item_id);
-    }
-
-    CCustomMonster* monster = smart_cast<CCustomMonster*>(obj);
-    if (!monster) return;
-
-    const Fvector& pos = monster->Position();
-    u32 lvid = monster->ai_location().level_vertex_id();
-    u16 gvid = monster->ai_location().game_vertex_id();
-
-    // Mirror NPCs are always online, so we must use server().Process_spawn()
-    // to properly register the item with the server entity registry.
-    // This matches the Lua alife():create() path for online parents.
-    NET_Packet packet;
-    packet.w_begin(M_SPAWN);
-    packet.w_stringZ(section);
-
-    // Create the entity with temporary ID
-    CSE_Abstract* item = a->spawn_item(section, pos, lvid, gvid, client_id, false);
-    if (!item)
-    {
-        Msg("![xrRazom][Client] ensure_weapon: spawn_item(%s) failed for client_id=%u",
-            section, client_id);
-        return;
-    }
-
-    // Write spawn packet and process through server
-    item->Spawn_Write(packet, FALSE);
-    a->server().FreeID(item->ID, 0);
-    F_entity_Destroy(item);
-
-    ClientID clientID;
-    clientID.set(0xffff);
-
-    u16 dummy;
-    packet.r_begin(dummy);
-    VERIFY(dummy == M_SPAWN);
-    CSE_Abstract* se = a->server().Process_spawn(packet, clientID);
-
-    if (!se)
-    {
-        Msg("![xrRazom][Client] ensure_weapon: Process_spawn failed for client_id=%u", client_id);
-        return;
-    }
-
-    m_weapons[client_id] = { section, se->ID, slot, addon_state };
-    m_pending_slot_activations.push_back({ client_id, slot, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
+    // Arm from an item already in inventory (the snapshot's weapon). No spawn, and the
+    // previously-active weapon is LEFT in inventory (vanilla slot switch — never destroyed).
+    // If the weapon isn't present yet, queue a pending arm: the drain waits for the
+    // snapshot and only fallback-spawns for runtime NPCs that get no snapshot.
+    if (!reconcile_active_weapon(client_id))
+        queue_arm(client_id);
 }
 
 void MirrorRegistry::drain_pending_slot_activations()
 {
     if (!g_pGameLevel || m_pending_slot_activations.empty()) return;
 
+    XrrNetManager* mgr = XrrNetManager::get();
+
     auto it = std::remove_if(m_pending_slot_activations.begin(), m_pending_slot_activations.end(),
-        [this](PendingSlotActivate& entry)
+        [this, mgr](PendingSlotActivate& e)
         {
-            CObject* obj = Level().Objects.net_Find(entry.client_id);
-            if (!obj) return true;  // mirror gone
+            if (!Level().Objects.net_Find(e.client_id))
+                return true;                       // mirror gone
 
-            CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
-            if (!io)
-            {
-                Msg("![xrRazom][Client] activate_slot: client_id=%u not an InventoryOwner — discarding slot=%u",
-                    entry.client_id, entry.slot);
+            // Arm from an item already in the NPC's inventory (snapshot- or fallback-
+            // spawned). Succeeds once our weapon is the active item (or holstered).
+            if (reconcile_active_weapon(e.client_id))
                 return true;
-            }
 
-            // Force our tracked mirror weapon into the slot before activation. Asynchronous
-            // alife release of late-arriving default supplies doesn't update m_all in the
-            // same tick, so Activate(slot) would otherwise pick a stale default. Slot() with
-            // strict_placement=true bypasses CanPutInSlot and writes m_slots[slot].m_pIItem
-            // directly, guaranteeing Activate sees our item.
-            u16 keep_id = u16(-1);
-            auto wit = m_weapons.find(entry.client_id);
-            if (wit != m_weapons.end() && wit->second.slot == entry.slot)
-                keep_id = wit->second.item_id;
+            // Not armed yet — the desired weapon isn't in the inventory. Decide whether to
+            // keep waiting for the ALIFE_NPC_INVENTORY snapshot or fallback-spawn it.
+            const u32  host            = host_id_including_dead(e.client_id);
+            const bool snapshot_coming = mgr && mgr->npc_inventory_pending(host);
 
-            CInventoryItem* our_item = nullptr;
-            xr_vector<u16> to_release;
-            for (auto it_item = io->inventory().m_all.begin();
-                 it_item != io->inventory().m_all.end(); ++it_item)
+            if (!e.spawned && !snapshot_coming)
             {
-                CInventoryItem* item = *it_item;
-                u16 id = item->object().ID();
-                // Find our weapon by ID alone — the host may have placed it in a slot
-                // different from its config BaseSlot (e.g. a primary weapon dragged into
-                // the pistol slot). Filtering by BaseSlot would miss it.
-                if (id == keep_id)
+                // No snapshot will populate this weapon (runtime NPC) → spawn it now.
+                // reconcile activates it on a later tick once it comes online.
+                spawn_weapon_entity(e.client_id);
+                e.spawned     = true;
+                e.deadline_ms = Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS;
+            }
+            else if (Device.dwTimeGlobal > e.deadline_ms)
+            {
+                if (!e.spawned)
                 {
-                    our_item = item;
-                    continue;
+                    // Snapshot was expected but never delivered the weapon → last-resort spawn.
+                    spawn_weapon_entity(e.client_id);
+                    e.spawned     = true;
+                    e.deadline_ms = Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS;
                 }
-                if (item->BaseSlot() == entry.slot)
-                    to_release.push_back(id);
-            }
-            // IDs collected first → synchronous GE_DESTROY can't invalidate m_all.
-            for (u16 item_id : to_release)
-                xrr_release_entity(item_id);
-
-            if (our_item)
-            {
-                // bNotActivate=true: Slot() with default false would auto-call
-                // Activate(slot_id) when the slot is already active or no slot is
-                // active — combined with our explicit Activate() below that fires
-                // the holster/draw animation twice.
-                io->inventory().Slot(entry.slot, our_item, true, true);
-
-                // Apply tracked addon state (scope/silencer/GL bitfield) to the mirror
-                // weapon. UpdateAddonsVisibility() refreshes the world-model bones —
-                // SetAddonsState alone is a raw write that doesn't toggle silencer/GL
-                // visibility (only scope happens to refresh via other engine paths).
-                if (wit != m_weapons.end())
+                else
                 {
-                    if (CWeapon* wpn = smart_cast<CWeapon*>(our_item))
-                    {
-                        wpn->SetAddonsState(wit->second.addon_state);
-                        wpn->InitAddons();              // re-load addon-derived params (e.g. m_fLaunchSpeed from GL's grenade_vel)
-                        wpn->UpdateAddonsVisibility();
-                    }
-                }
-            }
-
-            io->inventory().Activate(entry.slot);
-
-            if (io->inventory().GetActiveSlot() == entry.slot)
-            {
-                // Only consider it done when our specific item is the active one. Otherwise
-                // a stale default may be active even though the slot index matches — keep
-                // retrying so the next tick (after async release of defaults) lands ours.
-                CInventoryItem* active = io->inventory().ActiveItem();
-                if (keep_id == u16(-1) || (active && active->object().ID() == keep_id))
+                    Msg("![xrRazom][Client] mirror weapon arm timeout: client=%u host=%u (weapon never appeared in inventory)",
+                        e.client_id, host);
                     return true;
+                }
             }
-
-            if (Device.dwTimeGlobal > entry.deadline_ms)
-            {
-                Msg("![xrRazom][Client] activate_slot timeout: client_id=%u target_slot=%u active_slot=%d",
-                    entry.client_id, entry.slot, io->inventory().GetActiveSlot());
-                return true;  // timeout
-            }
-
-            return false;  // keep retrying
+            return false;                          // keep retrying
         });
 
     m_pending_slot_activations.erase(it, m_pending_slot_activations.end());

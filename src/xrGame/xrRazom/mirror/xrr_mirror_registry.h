@@ -35,9 +35,9 @@ struct MirrorProp {
 };
 
 struct PendingSlotActivate {
-    u16 client_id{ 0 };
-    u8  slot{ 0 };
-    u32 deadline_ms{ 0 };
+    u16  client_id{ 0 };
+    bool spawned{ false };     // a fallback weapon entity has been spawned for this arm
+    u32  deadline_ms{ 0 };
 };
 
 // An ALIFE_NPC_WEAPON_CHANGE can outrun the mirror it targets: ALIFE_ONLINE_BULK
@@ -150,8 +150,17 @@ public:
     // force=true tops the magazine to full regardless of current count — used on
     // the host's reload edge so the mirror enters each burst as full as the host.
     void refill_weapon(CAI_Stalker* st, bool force = false);
+    // Vanilla-aligned weapon equip: makes `section` the active weapon in `slot` using an
+    // item ALREADY in the NPC's inventory (placed by the ALIFE_NPC_INVENTORY snapshot, or
+    // a fallback spawn for runtime NPCs that get no snapshot). Never destroys the previous
+    // weapon — switching is a slot change, like a real NPC. slot 0 = holster.
     void ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state = 0);
     void release_weapon(u16 client_id);
+
+    // Re-assert the desired active weapon from items already in the NPC's inventory.
+    // Called after an inventory snapshot repopulates the mirror (clear+respawn) so the
+    // active weapon survives. No-op if no weapon is desired yet for this client.
+    void rearm(u16 client_id);
 
     // Host-id-keyed entry point for ALIFE_NPC_WEAPON_CHANGE. Applies immediately
     // when the mirror is mapped + online, otherwise defers (see PendingWeaponChange).
@@ -210,6 +219,17 @@ private:
     // Enqueue a WEAPON_CHANGE whose mirror isn't ready (unmapped or offline);
     // replayed by drain_pending_weapon_changes. Collapses to latest-per-host.
     void defer_weapon_change(u32 host_id, u8 slot, pcstr section);
+
+    // Find the desired weapon (m_weapons[client_id]) already in the NPC's inventory and
+    // make it the active item in its slot. Returns false if it isn't present yet (caller
+    // waits for the snapshot, or fallback-spawns). No spawning, no destroying.
+    bool reconcile_active_weapon(u16 client_id);
+    // Fallback only: spawn the desired weapon into the NPC's inventory (runtime NPCs that
+    // receive no ALIFE_NPC_INVENTORY snapshot). reconcile_active_weapon activates it once
+    // it comes online.
+    void spawn_weapon_entity(u16 client_id);
+    // Queue/refresh a pending arm for this client (collapses duplicates).
+    void queue_arm(u16 client_id);
 
     std::unordered_set<u16>              m_client_ids;
     std::unordered_map<u32, u16>         m_host_to_client;
