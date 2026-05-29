@@ -132,9 +132,12 @@ function OnTaskSyncWith(netid, task_id, giver_id, stage)
         tsk.stage         = stage
         tsk.task_giver_id = giver_id
     else
+        -- Join-time restore — suppress the "New mission" popup + storyline fade.
+        _G.xrr_restoring_tasks = true
         _G.xrr_applying_remote_task = true
         tm:give_task(task_id, giver_id < 65535 and giver_id or nil)
         _G.xrr_applying_remote_task = false
+        _G.xrr_restoring_tasks = false
     end
     xrr_patch_quest_drx.xrr_drx_task_received(task_id)
 end
@@ -447,9 +450,15 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
     end
 
     if not tm.task_info[task_id] then
+        -- Silent restore: this is a join/transition bulk replay, not a fresh
+        -- acceptance. xrr_restoring_tasks suppresses the "New mission" popup +
+        -- storyline fade (see xrr_patch_quests.script). Synchronous give, so the
+        -- tight flag window covers both notification sources.
+        _G.xrr_restoring_tasks = true
         _G.xrr_applying_remote_task = true
         tm:give_task(task_id, giver_id < 65535 and giver_id or nil)
         _G.xrr_applying_remote_task = false
+        _G.xrr_restoring_tasks = false
     end
     xrr_patch_quest_drx.xrr_drx_task_received(task_id)
 

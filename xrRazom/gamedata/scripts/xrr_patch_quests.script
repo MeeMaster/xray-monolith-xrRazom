@@ -582,6 +582,35 @@ function apply()
     --      It's purely local scene bookkeeping that must never hit the wire;
     --      blocking it per-process breaks the echo and stops the rebuild.
     GameManager:BlockInfoPortion("esc_skip_angry")
+
+    -- (15) Silent task restore. On join + level transition the host re-sends the
+    --      full task bulk; the peer materialises each task via give_task (the
+    --      engine needs a real CGameTask — load_state alone can't, since the
+    --      peer's engine never saved these host tasks). give_task runs the
+    --      vanilla *acceptance* path, which fires two player-facing notices:
+    --        • news_manager.send_task("new") — the "New mission: X" PDA popup +
+    --          pda_task sound, via the engine task-state-change callback
+    --          (bind_stalker_ext.actor_on_task_callback).
+    --        • actor_menu.set_fade_msg — the storyline fade text, in
+    --          CGeneralTask:__init.
+    --      A join/transition replay isn't a new mission to the player — it's a
+    --      restore, like a save-load (silent because load_state never calls
+    --      give_task). _G.xrr_restoring_tasks is set ONLY around the
+    --      OnJoinTask / OnTaskSyncWith give calls (xrr_net_client.script) — NOT
+    --      OnPlayerTask, so a host accepting a quest mid-session still pops on the
+    --      peer (shared journal). Both callbacks fire synchronously inside
+    --      give_task, so the tight flag window catches them; outside it both
+    --      functions pass straight through.
+    local _orig_nm_send_task = news_manager.send_task
+    news_manager.send_task = function(actor, type, tsk)
+        if _G.xrr_restoring_tasks then return end
+        return _orig_nm_send_task(actor, type, tsk)
+    end
+    local _orig_set_fade_msg = actor_menu.set_fade_msg
+    actor_menu.set_fade_msg = function(...)
+        if _G.xrr_restoring_tasks then return end
+        return _orig_set_fade_msg(...)
+    end
 end
 
 -- ═══════════════════════════════════════════════════════════════
