@@ -365,6 +365,245 @@ local function patched_az_net_spawn(self, se_abstract)
 end
 
 -- ============================================================
+-- PULSE ANOMALY ("The Pulse") — sky-thunderbolt strike sync
+-- ============================================================
+-- bind_anomaly_field's "The Pulse" (an electro-psy thunderbolt that forms in the
+-- sky and discharges into the ground) is rolled per-machine around the LOCAL
+-- actor with independent RNG / weather / 2-min timer, and applied purely locally:
+-- a particle, a script light, a sound, and a direct db.actor:hit() — no alife
+-- entity exists, so none of the snapshot syncs (zone layers / dynamic / patrol)
+-- ever picked it up.  Co-located players therefore each saw their own private
+-- thunderbolts and never the other's.
+--
+-- Symmetric model: while a session is active we OWN pulse_anomaly_update (the
+-- override below).  Each machine still rolls its own pulses with the SAME gating
+-- as vanilla, plays them via the shared do_pulse, and broadcasts the chosen
+-- strike position.  Recipients replay through the SAME do_pulse — one playback
+-- path for local + remote — gated on their own current level and the per-hit
+-- distance checks (so each player is hurt only if THEY are near the bolt).
+-- Outside a session the override delegates to the saved vanilla function, so
+-- single-player is byte-for-byte unchanged.
+--
+-- The tuning table and the playback are copied from bind_anomaly_field
+-- (lines 285-469) because the originals are file-locals, unreachable from here.
+-- Keep them in sync if the base mod retunes the pulse.
+
+local _orig_pulse_update = nil
+
+-- Tuning — verbatim from bind_anomaly_field.script:285-323.
+local PA_snd_distance     = 150
+local PA_snd_delay        = 5.5
+local PA_p_hit_distance   = 10
+local PA_e_hit_distance   = 20
+local PA_hit_delay        = 11.5
+local PA_article_distance = 50
+local PA_max_distance     = 150
+local PA_delay            = 2 * 60 * 1000
+local PA_chance = {
+    ["clear"] = 0, ["partly"] = 0, ["cloudy"] = 10,
+    ["rain"]  = 15, ["storm"] = 25, ["foggy"] = 0,
+}
+local PA_maps = {
+    ["k00_marsh"] = 0.5, ["k01_darkscape"] = 1,   ["k02_trucks_cemetery"] = 1,
+    ["l01_escape"] = 0.2, ["l02_garbage"] = 0.7,  ["l03_agroprom"] = 0.5,
+    ["l04_darkvalley"] = 0.5, ["l06_rostok"] = 1,  ["l07_military"] = 0.5,
+    ["l08_yantar"] = 0.7, ["l09_deadcity"] = 0.5, ["l10_red_forest"] = 1,
+    ["jupiter"] = 1, ["pripyat"] = 1, ["zaton"] = 1, ["l13_generators"] = 1.5,
+    ["l12_stancia_2"] = 1.5, ["l12_stancia"] = 1.5, ["l11_pripyat"] = 0.2,
+    ["l10_radar"] = 1, ["y04_pole"] = 0.7,
+}
+
+-- Our own playback assets/state (never touch vanilla's file-locals).
+local pa_light     = nil
+local pa_pfx       = nil
+local pa_snd_close = nil
+local pa_snd_far   = nil
+local pa_seq       = 0   -- unique CreateTimeEvent suffix (overlapping multi-peer pulses)
+
+local function pa_ensure_assets()
+    if not pa_pfx       then pa_pfx       = particles_object("generator\\generator_accum_thunderbolt") end
+    if not pa_snd_close then pa_snd_close = sound_object("anomaly\\emi_blowout")    end
+    if not pa_snd_far   then pa_snd_far   = sound_object("anomaly\\emi_blowout_01") end
+    if not pa_light then
+        pa_light = script_light()
+        pa_light.range = 100
+        pa_light.lanim = "koster_01_electra"
+        pa_light.lanim_brightness = 0.025
+        pa_light.volumetric = true
+        pa_light.volumetric_quality = 1
+        pa_light.volumetric_distance = 0.25
+        pa_light.volumetric_intensity = 0.05
+    end
+end
+
+-- bind_anomaly_field.script:325-342
+local function pa_sound(sound_pos)
+    local distance = distance_2d(db.actor:position(), sound_pos)
+    local snd = (distance > PA_snd_distance) and pa_snd_far or pa_snd_close
+    if snd and snd:playing() then snd:stop() end
+    if snd ~= nil then
+        snd:play_at_pos(db.actor, sound_pos)
+        snd.volume = 1
+    end
+    pa_light:set_position(sound_pos)
+    pa_light.enabled = true
+    pa_light:update()
+    return true
+end
+
+-- bind_anomaly_field.script:344-402
+local function pa_hit(particle_pos)
+    pa_light.lanim_brightness = 0.2
+    pa_light.volumetric_distance = 1
+    pa_light.volumetric_intensity = 0.1
+
+    if GetEvent("current_safe_cover") then
+        return true
+    end
+
+    local hit_power = 0
+    local distance = distance_2d(db.actor:position(), particle_pos)
+
+    -- Article
+    if distance < PA_article_distance then
+        SendScriptCallback("actor_on_interaction", "anomalies", nil, "pulse")
+    end
+
+    -- Psi hit
+    if distance < PA_p_hit_distance then
+        hit_power = math.cos(distance * math.pi / PA_p_hit_distance) + 1
+        local h = hit()
+        h.type = hit.telepatic
+        if (level_environment.is_actor_immune() or dialogs_yantar.actor_has_psi_helmet()) then
+            h.power = 0
+        else
+            h.power = surge_manager.SurgeManager:hit_power(hit_power, h.type)
+        end
+        h.impulse = 0
+        h.direction = VEC_Z
+        h.draftsman = db.actor
+        db.actor:hit(h)
+        level.remove_pp_effector(666)
+        level.add_pp_effector("psi_fade.ppe", 666, false)
+        level.set_pp_effector_factor(666, h.power)
+    end
+
+    -- Electric hit
+    if distance < PA_e_hit_distance then
+        hit_power = math.cos(distance * math.pi / PA_e_hit_distance) + 1
+        local h = hit()
+        h.type = hit.shock
+        if (level_environment.is_actor_immune()) then
+            h.power = 0
+        else
+            h.power = surge_manager.SurgeManager:hit_power(hit_power, h.type)
+        end
+        h.impulse = 0
+        h.direction = VEC_Z
+        h.draftsman = db.actor
+        db.actor:hit(h)
+        level.remove_pp_effector(667)
+        level.add_pp_effector("electro_fade.ppe", 667, false)
+        level.set_pp_effector_factor(667, h.power)
+    end
+
+    return true
+end
+
+-- bind_anomaly_field.script:404-410
+local function pa_light_dim()
+    pa_light.lanim_brightness = 0.025
+    pa_light.volumetric_distance = 0.25
+    pa_light.volumetric_intensity = 0.05
+    pa_light.enabled = false
+    return true
+end
+
+-- Shared playback (bind_anomaly_field.script:444-468): particle now, then sound /
+-- hit / light-dim on the vanilla schedule.  Used by both local generation and
+-- remote replay.  Unique event suffixes keep overlapping pulses (multiple peers
+-- within ~12 s) from colliding in CreateTimeEvent's (id,name) dedup.
+local function do_pulse(particle_pos)
+    pa_ensure_assets()
+    pa_pfx:play_at_pos(particle_pos)
+
+    pa_seq = pa_seq + 1
+    local s = tostring(pa_seq)
+    CreateTimeEvent(0, "xrr_pulse_snd_" .. s, PA_snd_delay,       pa_sound,     particle_pos)
+    CreateTimeEvent(0, "xrr_pulse_hit_" .. s, PA_hit_delay,       pa_hit,       particle_pos)
+    CreateTimeEvent(0, "xrr_pulse_lgt_" .. s, PA_hit_delay + 0.5, pa_light_dim)
+end
+
+-- Play a strike locally AND announce it on the wire so peers replay it.
+local function emit_pulse(particle_pos)
+    do_pulse(particle_pos)
+    if XrrWorld then
+        XrrWorld():SendPulseAnomaly(level.name(),
+            particle_pos.x, particle_pos.y, particle_pos.z)
+    end
+end
+
+-- Throttle state (mirrors vanilla pAno_first / pAno_tg).
+local pa_first = true
+local pa_tg    = 0
+
+-- Reimplemented bind_anomaly_field.script:412-469 so we can broadcast the chosen
+-- strike position (vanilla never exposes it).  Active only during a session;
+-- otherwise delegates to the saved vanilla function (SP behaviour unchanged).
+local function pulse_update_wrapper()
+    if not (XrrNet() and (XrrIsHosted() or XrrIsConnected())) then
+        if _orig_pulse_update then return _orig_pulse_update() end
+        return
+    end
+
+    if not db.actor then return end
+
+    local tg = time_global()
+    if pa_first then
+        pa_tg = tg + PA_delay
+        pa_first = false
+        return
+    end
+
+    if pa_light and pa_light.enabled then
+        pa_light:update()
+    end
+
+    if bLevelUnderground or (tg < pa_tg) then return end
+    pa_tg = tg + PA_delay
+
+    local lvl_factor = PA_maps[level.name()] or 0
+    local wthr = level_weathers.get_weather_manager():get_curr_weather()
+    local weather_chance = PA_chance[wthr] or 1
+
+    -- Symmetric generation means every machine rolls independently, so N
+    -- co-located players would see ~N× the pulse density.  Divide each player's
+    -- per-roll chance by the participant count (peers + self) so the COMBINED
+    -- rate stays ≈ the solo rate when players are together.  Spread out, each
+    -- still gets chance/N near them — reduced but nonzero.
+    local participants = (XrrPlayers() and XrrPlayers():GetPeerCount() or 0) + 1
+    if (math.random(100) > (weather_chance * lvl_factor / participants)) then return end
+
+    local pos = db.actor:position()
+    local angle_rad    = math.rad(math.random(0, 359))
+    local ano_distance = math.random(0, PA_max_distance)
+    local particle_pos = vector():set(
+        pos.x + math.cos(angle_rad) * ano_distance,
+        pos.y + 60,
+        pos.z + math.sin(angle_rad) * ano_distance)
+
+    emit_pulse(particle_pos)
+end
+
+-- Remote strike: replay only if we're on the same level (the position lives in
+-- that level's world space).  Proximity / immunity gating happens inside pa_hit.
+local function on_pulse_anomaly(level_name, x, y, z)
+    if not db.actor then return end
+    if level.name() ~= level_name then return end
+    do_pulse(vector():set(x, y, z))
+end
+
+-- ============================================================
 -- LIFECYCLE
 -- ============================================================
 function apply()
@@ -377,12 +616,28 @@ function apply()
 
     bind_anomaly_zone.anomaly_zone_binder.net_spawn = patched_az_net_spawn
 
+    -- Take over pulse generation so strikes can be broadcast.
+    -- bind_anomaly_field.pulse_anomaly_update is module-global; vanilla's local
+    -- actor_on_update calls it by name, so this override is picked up (same
+    -- technique as the anomaly_zone_binder.net_spawn wrap above).
+    if bind_anomaly_field and type(bind_anomaly_field.pulse_anomaly_update) == "function" then
+        _orig_pulse_update = bind_anomaly_field.pulse_anomaly_update
+        bind_anomaly_field.pulse_anomaly_update = pulse_update_wrapper
+        _G.OnPulseAnomaly = on_pulse_anomaly
+    else
+        printf("[xrRazom][AnomalySync] pulse: bind_anomaly_field.pulse_anomaly_update missing — pulse sync skipped")
+    end
+
     RegisterScriptCallback("actor_on_interaction", on_emission_end_sync)
 
     xrr_register_cleanup(function()
         dyn_pos_to_id = {}
         dyn_ano_pending = {}
         af_path_pending = {}
+        -- Re-arm the pulse throttle so the next session waits a fresh interval.
+        pa_first = true
+        pa_tg    = 0
+        if pa_light then pa_light.enabled = false end
     end)
 
     printf("[xrRazom][AnomalySync] patch applied")

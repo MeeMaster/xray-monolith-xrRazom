@@ -351,6 +351,19 @@ enum class XrrMsgType : u8
     // bit + CProxyStalker's rising-credit reconstruction (one source of truth).
     // Payload: u64 sender_netid, u8 shells.
     ACTOR_SHOTS           = 0x7E,
+
+    // PULSE_ANOMALY — any↔any "The Pulse" sky-thunderbolt strike event (reliable).
+    // Vanilla bind_anomaly_field rolls these per-machine around the local actor
+    // with independent RNG / weather / 2-min timer and applies them purely locally
+    // (particle + script light + sound + a direct actor hit; no alife entity), so
+    // co-located players never saw each other's strikes.  Symmetric model: each
+    // machine keeps generating its own pulses (xrr_patch_anomalies overrides
+    // bind_anomaly_field.pulse_anomaly_update) AND broadcasts the chosen strike
+    // position; recipients replay the same particle/light/sound/hit via the shared
+    // do_pulse, gated on their own current level + the per-hit distance checks.
+    // Originator → host; host re-broadcasts to all peers except sender (same
+    // fan-out as ROUTE_OPENED).  Payload: str level_name, f32 x, f32 y, f32 z.
+    PULSE_ANOMALY         = 0x7F,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

@@ -372,6 +372,9 @@ static void lua_world_send_anomaly_zones(XrrWorldFacade*)
 static void lua_world_send_artifact_paths(XrrWorldFacade*)
 { M()->rpc_artifact_paths_sync(); }
 
+static void lua_world_send_pulse_anomaly(XrrWorldFacade*, pcstr level, float x, float y, float z)
+{ M()->rpc_pulse_anomaly(level ? level : "", x, y, z); }
+
 static void lua_world_send_time_changed(XrrWorldFacade*)
 { M()->rpc_time_changed(); }
 
@@ -575,6 +578,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendEmissionPsy",          &lua_world_send_emission_psy)
             .def("SendAnomalyZonesSync",     &lua_world_send_anomaly_zones)
             .def("SendArtifactPathsSync",    &lua_world_send_artifact_paths)
+            .def("SendPulseAnomaly",         &lua_world_send_pulse_anomaly)
             .def("SendTimeChanged",          &lua_world_send_time_changed)
             .def("SendWeatherChanged",       &lua_world_send_weather_changed)
             .def("SendPeerStashDeploy",      &lua_world_send_peer_stash_deploy)

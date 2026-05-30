@@ -136,6 +136,13 @@ public:
     // saved original open_route, so it never re-enters the outbound wrapper.
     void rpc_route_opened(pcstr map1, pcstr map2,
                           HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
+    // "The Pulse" sky-thunderbolt strike event (anomaly domain).  originator: the
+    // connection that sent the strike to us (or Invalid when locally generated).
+    // On host: broadcasts PULSE_ANOMALY to all peers except originator.  On peer:
+    // sends to host.  Recipients replay it locally (level + proximity gated in
+    // Lua), so there is no reflexive guard — a replayed pulse is not re-announced.
+    void rpc_pulse_anomaly(pcstr level, float x, float y, float z,
+                           HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
     void rpc_player_item_drop(pcstr section, float x, float y, float z, u32 lvid, u16 gvid,
                               float condition, u32 peer_local_id);
     void rpc_player_item_pickup(pcstr section, float x, float y, float z,

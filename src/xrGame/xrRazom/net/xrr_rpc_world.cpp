@@ -182,6 +182,34 @@ static void handle_anomaly_zones_sync(lua_State* L, XrrReader& rd)
     }
 }
 
+// ── Pulse anomaly ("The Pulse") ──────────────────────────────────────────────
+
+// Replay a remote sky-thunderbolt strike, then (on host) re-broadcast it to the
+// other peers — the any↔any fan-out shared with ROUTE_OPENED.  The Lua handler
+// gates on the recipient's current level + per-hit distance, so an off-level or
+// distant peer simply ignores it.
+static void handle_pulse_anomaly(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+{
+    XrrStrView level = rd.r_str();
+    float x = rd.r_f32();
+    float y = rd.r_f32();
+    float z = rd.r_f32();
+    if (!rd.good()) return;
+
+    lua_pushlstring(L, level.ptr, level.len);
+    lua_pushnumber(L, x);
+    lua_pushnumber(L, y);
+    lua_pushnumber(L, z);
+    xrr_lua_call_safe(L, "OnPulseAnomaly", 4);
+
+    auto* mgr = XrrNetManager::get();
+    if (mgr && mgr->is_host() && sender != k_HSteamNetConnection_Invalid)
+    {
+        xr_string lvl(level.ptr, level.len);
+        mgr->rpc_pulse_anomaly(lvl.c_str(), x, y, z, sender);
+    }
+}
+
 // ── Mines sync ───────────────────────────────────────────────────────────────
 
 // Peer → host: forward plant_bomb action. Host's Lua handler alife_creates the
@@ -278,6 +306,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::EMISSION_SYNC_WITH: handle_emission_sync_with(L, rd); return true;
     case XrrMsgType::GAME_NEWS:         handle_game_news(rd); return true;
     case XrrMsgType::ANOMALY_ZONES_SYNC: handle_anomaly_zones_sync(L, rd); return true;
+    case XrrMsgType::PULSE_ANOMALY:      handle_pulse_anomaly(L, rd, sender); return true;
     case XrrMsgType::PEER_MINE_PLANT:    handle_peer_mine_plant(L, rd); return true;
     case XrrMsgType::MINE_SYNC:          handle_mine_sync(L, rd); return true;
     case XrrMsgType::SESSION_RESET:      handle_session_reset(L, rd); return true;
