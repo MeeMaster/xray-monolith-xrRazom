@@ -143,17 +143,14 @@ foreach ($binPath in @($GameBin, $PeerBin)) {
 }
 
 # Dual-transport networking:
-#   steam_api64.dll = Steam SDK (preferred P2P/SDR transport)
-#   gns.dll + deps  = standalone GameNetworkingSockets fallback (LAN/direct-IP only,
-#                     used when SteamAPI_Init fails — e.g. peer under Sandboxie).
-# The engine's import table references the GNS DLL as "gns.dll" (the name baked into
-# GameNetworkingSockets.lib), so the runtime file MUST be named gns.dll — shipping it
-# as GameNetworkingSockets.dll leaves the loader unable to find it. libcrypto/libprotobuf
-# are GNS's own runtime dependencies.
+#   steam_api64.dll          = Steam SDK (preferred P2P/SDR transport)
+#   GameNetworkingSockets.dll = standalone fallback (LAN/direct-IP only, used when
+#                              SteamAPI_Init fails — e.g. peer under Sandboxie).
+# Built from source against the in-tree import lib (3rd party/gns/lib/x64), with
+# OpenSSL + protobuf statically linked, so no separate dep DLLs ship alongside.
 $SteamApiSrc    = Join-Path $XrrBinDir "steam_api64.dll"
 $SteamAppIdSrc  = Join-Path $XrrBinDir "steam_appid.txt"
 $GnsDllSrc      = Join-Path $XrrBinDir "GameNetworkingSockets.dll"
-$GnsDeps        = @("libcrypto-3-x64.dll", "libprotobuf.dll")
 if ($SkipSteamDeploy) {
     Write-Host "  Skipping Steamworks runtime deploy (-SkipSteamDeploy)" -ForegroundColor DarkYellow
 } else {
@@ -161,11 +158,7 @@ if ($SkipSteamDeploy) {
     foreach ($binPath in @($GameBin, $PeerBin)) {
         if (Test-Path $SteamApiSrc)   { Copy-Item $SteamApiSrc   $binPath -Force }
         if (Test-Path $SteamAppIdSrc) { Copy-Item $SteamAppIdSrc $binPath -Force }
-        if (Test-Path $GnsDllSrc)     { Copy-Item $GnsDllSrc (Join-Path $binPath "gns.dll") -Force }
-        foreach ($dep in $GnsDeps) {
-            $depSrc = Join-Path $XrrBinDir $dep
-            if (Test-Path $depSrc) { Copy-Item $depSrc $binPath -Force }
-        }
+        if (Test-Path $GnsDllSrc)     { Copy-Item $GnsDllSrc     $binPath -Force }
     }
 }
 
@@ -292,15 +285,12 @@ if ($Zip) {
     }
 
     # Dual-transport networking runtime: steam_api64.dll (Steam SDK, preferred) +
-    # gns.dll + deps (standalone GameNetworkingSockets, LAN/direct-IP fallback).
-    # The GNS DLL is staged as gns.dll — the name the engine's import table requires.
+    # GameNetworkingSockets.dll (standalone LAN/direct-IP fallback, self-contained).
     # Always included in the zip, independent of -SkipSteamDeploy.
-    foreach ($f in @("steam_api64.dll","steam_appid.txt","libcrypto-3-x64.dll","libprotobuf.dll")) {
+    foreach ($f in @("steam_api64.dll","steam_appid.txt","GameNetworkingSockets.dll")) {
         $s = Join-Path $XrrBinDir $f
         if (Test-Path $s) { Copy-Item $s $stageBin -Force }
     }
-    $gnsSrc = Join-Path $XrrBinDir "GameNetworkingSockets.dll"
-    if (Test-Path $gnsSrc) { Copy-Item $gnsSrc (Join-Path $stageBin "gns.dll") -Force }
 
     # MCM gamedata (scripts + configs + textures)
     Copy-Item (Join-Path $McmGamedata "*") $stageGd -Recurse -Force
