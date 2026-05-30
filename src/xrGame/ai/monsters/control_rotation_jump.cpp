@@ -133,9 +133,17 @@ void CControlRotationJump::on_event(ControlCom::EEventType type, ControlCom::IEv
 			CBaseMonster* bm = smart_cast<CBaseMonster*>(m_object);
 			if (bm && bm->xrr_mirror_anim)
 			{
-				m_stage = eRun;
 				SControlAnimationData* ctrl_data = (SControlAnimationData*)m_man->data(this, ControlCom::eControlAnimation);
-				VERIFY(ctrl_data);
+				if (!ctrl_data)
+				{
+					// Mirror doesn't currently hold the animation com (slot not
+					// captured this tick) — we can't write the run motion. End the
+					// control gracefully instead of NULL-deref (the engine's own
+					// VERIFY here is compiled out in shipped builds).
+					notify_end();
+					break;
+				}
+				m_stage = eRun;
 				ctrl_data->global.set_motion(m_right_side ? m_data.anim_run_rs : m_data.anim_run_ls);
 				ctrl_data->global.actual = false;
 			}

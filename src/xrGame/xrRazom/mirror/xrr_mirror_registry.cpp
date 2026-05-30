@@ -44,6 +44,21 @@ void MirrorRegistry::remove(u32 host_id)
     if (it != m_host_to_client.end())
     {
         u16 client_id = it->second;
+
+        // Capture the weapon/torch entity ids BEFORE releasing them. release_weapon
+        // and release_torch GE_DESTROY these items (and erase their tracking maps),
+        // but the child loop below iterates se->children — which STILL lists them
+        // this tick, because GE_DESTROY is async and the CSE child list isn't pruned
+        // until the event processes. Re-releasing the same id queues a SECOND
+        // GE_DESTROY: the engine frees the CSE/id twice, orphaning the live CObject
+        // and recycling its id under it — surfacing as "entity not found" reject spam
+        // and a dangling ph_ref_object crash in the MT-thread physics collision step.
+        // So skip them in the loop; they are already torn down exactly once above.
+        const auto wit = m_weapons.find(client_id);
+        const u16  weapon_item = (wit != m_weapons.end()) ? wit->second.item_id : u16(-1);
+        const auto tit = m_torches.find(client_id);
+        const u16  torch_item  = (tit != m_torches.end()) ? tit->second.item_id : u16(-1);
+
         release_weapon(client_id);
         release_torch(client_id);
         release_prop(client_id);
@@ -63,7 +78,11 @@ void MirrorRegistry::remove(u32 host_id)
                 // Copy: the release path mutates se->children in-place.
                 const xr_vector<u16> children_copy = se->children;
                 for (u16 child_id : children_copy)
+                {
+                    if (child_id == weapon_item || child_id == torch_item)
+                        continue;   // already GE_DESTROYed by release_weapon/release_torch
                     xrr_release_entity(child_id);
+                }
             }
         }
 
@@ -82,10 +101,46 @@ void MirrorRegistry::remove(u32 host_id)
 void MirrorRegistry::move_to_dead(u32 host_id)
 {
     auto it = m_host_to_client.find(host_id);
-    u16 cid = (it != m_host_to_client.end()) ? it->second : u16(-1);
-    remove(host_id);
-    if (cid != u16(-1))
-        m_dead_host_to_client[host_id] = cid;
+    if (it == m_host_to_client.end())
+        return;   // not a live mirror — leave any existing dead mapping intact
+
+    const u16 client_id = it->second;
+
+    // The mirror becomes a corpse — do NOT wipe its inventory here. The corpse keeps
+    // its items and reconcile_container (CONTAINER_CONTENTS, which the host defers
+    // until the dropped weapon has physically left the NPC) is authoritative for
+    // corpse loot: it keeps matched items, spawns host-only loot, and releases surplus
+    // — including the active weapon the host dropped to the world via WORLD_ITEM_SPAWN.
+    // The peer generates no loot of its own (death_manager NOP'd in xrr_patch_client),
+    // and a dead NPC has no brain so CStalkerActionDead never runs to drop a duplicate
+    // weapon locally. The old wipe (release_weapon + the full child loop in remove())
+    // was an early-dev leftover: it double-freed the weapon/torch and forced reconcile
+    // to respawn the entire corpse (kept=0 spawned=N).
+    //
+    // Torch/prop are visual lifecycles, not loot — release them. The torch must
+    // enable(false) to detach cleanly from the parent attachment owner, otherwise
+    // CAttachmentOwner::net_Destroy R_ASSERTs on level unload.
+    release_torch(client_id);
+    release_prop(client_id);
+
+    // Forget the live weapon tracking WITHOUT destroying the weapon: it stays on the
+    // corpse for reconcile to own, and this makes the WORLD_ITEM_SPAWN-side
+    // release_weapon a no-op so the weapon is released exactly once (by reconcile).
+    m_weapons.erase(client_id);
+
+    // Stop treating it as a LIVE mirror: AI-state deltas no longer apply, and
+    // xrr_on_entity_die must see is_mirror()==false during Die() so it doesn't misreport
+    // the peer as the killer. Keep the id mapping in the dead table so corpse container
+    // sync can still translate host->client ids (client_id_including_dead).
+    xrr_invalidate_player_lean(client_id);
+    m_client_ids.erase(client_id);
+    m_client_to_host.erase(client_id);
+    m_last_flags.erase(client_id);
+    m_last_body_state.erase(client_id);
+    m_last_mental_state.erase(client_id);
+    m_host_to_client.erase(it);
+
+    m_dead_host_to_client[host_id] = client_id;
 }
 
 void MirrorRegistry::clear()
