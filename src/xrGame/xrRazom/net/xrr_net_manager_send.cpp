@@ -441,10 +441,21 @@ void XrrNetManager::rpc_weather_changed(bool changed)
     send_rpc_all(XrrMsgType::WEATHER_SYNC, w.buf);
 }
 
+// Transient "UI window open/closed" info portions the engine fires on every
+// PDA/talk/inventory/trade/car-body open+close. Vanilla reserves the entire
+// "ui_" info-portion namespace for these (configs/gameplay/info_portions.xml),
+// so the prefix is a safe, complete and future-proof discriminator. They are
+// local UI state — never synced (would close peers' trade/container windows).
+bool XrrNetManager::is_ui_state_info_portion(pcstr name)
+{
+    return name && name[0] == 'u' && name[1] == 'i' && name[2] == '_';
+}
+
 void XrrNetManager::rpc_info_portion(pcstr name, HSteamNetConnection originator)
 {
     if (m_applying_remote_info_portion) return;  // reflexive guard
     if (!name || !*name) return;
+    if (is_ui_state_info_portion(name)) return;  // local UI state, never sync
     for (const auto& b : m_blocked_info_portions)
         if (b == name) return;
     XrrWriter w;
@@ -468,6 +479,7 @@ void XrrNetManager::rpc_info_portion_disabled(pcstr name, HSteamNetConnection or
 {
     if (m_applying_remote_info_portion) return;
     if (!name || !*name) return;
+    if (is_ui_state_info_portion(name)) return;  // local UI state, never sync
     for (const auto& b : m_blocked_info_portions)
         if (b == name) return;
     XrrWriter w;

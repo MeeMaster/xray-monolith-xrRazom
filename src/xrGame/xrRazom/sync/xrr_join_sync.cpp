@@ -52,14 +52,24 @@ void info_portions(HSteamNetConnection conn, u64 netid)
         alife->registry().get<CInfoPortionRegistry>().object(actor->ID);
     if (!portions || portions->empty()) return;
 
-    XrrWriter w;
-    w.w_u16(static_cast<u16>(portions->size()));
+    // Skip transient "ui_" UI-state portions (PDA/talk/inventory open flags) —
+    // never quest state, and carrying them to the joining peer would flip its
+    // fresh UI state. Same filter as the delta send paths (rpc_info_portion).
+    xr_vector<const char*> names;
+    names.reserve(portions->size());
     for (const auto& p : *portions)
-        w.w_str(p.c_str());
+        if (!XrrNetManager::is_ui_state_info_portion(p.c_str()))
+            names.push_back(p.c_str());
+    if (names.empty()) return;
+
+    XrrWriter w;
+    w.w_u16(static_cast<u16>(names.size()));
+    for (const char* n : names)
+        w.w_str(n);
 
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_INFO_PORTIONS, w.buf);
     Msg("[xrRazom] SyncJoinInfoPortions: %u portions → peer %llu",
-        static_cast<unsigned>(portions->size()), netid);
+        static_cast<unsigned>(names.size()), netid);
 }
 
 // ── Actor pstor ───────────────────────────────────────────────────────────────

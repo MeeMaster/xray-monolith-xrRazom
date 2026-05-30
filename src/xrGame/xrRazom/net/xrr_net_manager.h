@@ -122,6 +122,15 @@ public:
                           HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
     void rpc_info_portion_disabled(pcstr name,
                                    HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
+    // True for the engine's transient "in-game UI is open/closed" info portions
+    // (ui_pda, ui_pda_hide, ui_talk*, ui_inventory*, ui_trade*, ui_car_body*, ...).
+    // The engine fires these via InventoryUtilities::SendInfoToActor every time the
+    // actor opens/closes the PDA, talk, inventory, trade or car-body window — they
+    // are purely LOCAL UI state, never quest/story state, and vanilla reserves the
+    // whole "ui_" info-portion namespace for them (see configs/gameplay/info_portions.xml).
+    // Syncing them corrupts a peer's UI state and force-closes their open
+    // trade/mechanic/container windows, so all info-portion send paths skip them.
+    static bool is_ui_state_info_portion(pcstr name);
     // Single achievement delta.  originator: connection that sent the change
     // to us (or Invalid when locally originated).  On host: broadcasts to all
     // peers except originator.  On peer: sends to host.  Suppressed when
