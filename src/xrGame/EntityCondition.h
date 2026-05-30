@@ -164,6 +164,12 @@ public:
 	void UpdateConditionTime();
 	IC void SetConditionDeltaTime(float DeltaTime) { m_fDeltaTime = DeltaTime; };
 
+	// xrRazom: drop the game-time baseline so the next UpdateConditionTime() takes the
+	// "first update" path — zero delta + cleared m_fDelta* accumulators. Called on the
+	// peer right after the co-op join clock fast-forward so the actor isn't charged a
+	// single giant satiety/health/power step for the host's elapsed playtime.
+	IC void XrrResetConditionTimeBaseline() { m_bTimeValid = false; };
+
 
 	//скорость потери крови из всех открытых ран 
 	float BleedingSpeed();

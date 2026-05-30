@@ -7,6 +7,8 @@
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_time_manager.h"
+#include "Actor.h"
+#include "ActorCondition.h"
 #include <steam/isteamnetworkingsockets.h>
 
 void xrr_receive_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,
@@ -84,12 +86,26 @@ static void handle_time_sync(lua_State* L, XrrReader& rd)
     {
         u64   host_time_ms  = rd.r_u64();
         float host_tf       = rd.r_f32();
+        // Optional trailing flag set only by the join-phase time_sync (see
+        // xrr_join_sync.cpp). The post-sleep broadcast omits it.
+        bool  is_join       = (rd.end - rd.p >= 1) ? (rd.r_u8() != 0) : false;
         u64   local_time_ms = ai().get_alife()
             ? ai().alife().time_manager().game_time() : 0;
         s64 delta_sec = static_cast<s64>(host_time_ms - local_time_ms) / 1000;
         lua_pushnumber(L, static_cast<lua_Number>(delta_sec));
         lua_pushnumber(L, host_tf);
         xrr_lua_call_safe(L, "OnTimeChanged", 2);
+
+        // On join the clock just fast-forwarded by the host's elapsed playtime.
+        // Rebaseline the local actor's condition clock so the next condition tick
+        // computes ~0 game-time delta instead of one giant satiety/health/power step
+        // (the "hunger kills the peer on join" bug). Scoped to join only: the
+        // post-sleep sync keeps vanilla hunger drain.
+        if (is_join)
+        {
+            if (CActor* actor = Actor())
+                actor->conditions().XrrResetConditionTimeBaseline();
+        }
     }
     else
     {

@@ -371,6 +371,10 @@ void time_sync(HSteamNetConnection conn, u64 netid)
     XrrWriter w;
     w.w_u64(game_time_ms);
     w.w_f32(time_factor);
+    // Trailing flag = "join sync": tells the peer to rebaseline its actor condition
+    // clock after the jump so the host's elapsed playtime isn't billed as starvation
+    // (the periodic post-sleep TIME_SYNC omits this byte and keeps vanilla hunger drain).
+    w.w_u8(1);
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::TIME_SYNC, w.buf);
     Msg("[xrRazom][JoinSync] time_sync: game_time=%llu tf=%.1f -> peer=%llu",
         game_time_ms, time_factor, netid);
