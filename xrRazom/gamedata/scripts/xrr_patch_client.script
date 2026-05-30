@@ -236,6 +236,87 @@ function apply()
     -- Corpse release: host despawns corpses.
     function release_body_manager.Crelease_body:clear() end
 
+    -- Wounded / patrol evaluators: host drives NPC combat decisions.
+    function xr_wounded.evaluator_wound:evaluate()       return false end
+    function xr_patrol.evaluator_patrol_end:evaluate()   return false end
+    function xr_patrol.evaluator_patrol_comm:evaluate()  return false end
+    function xr_patrol.action_patrol:execute()           action_base.execute(self) end
+    function xr_patrol.action_commander:execute()        action_base.execute(self) end
+    function xr_camper.action_patrol:process_danger()    end
+    function xr_camper.evaluator_end:evaluate()          return false end
+    function xr_camper.evaluator_close_combat:evaluate() return false end
+    function xr_camper.action_patrol:execute()           action_base.execute(self) end
+    function xr_animpoint.animpoint:update()             end
+    function xr_animpoint.evaluator_need_animpoint:evaluate()  return false end
+    function xr_animpoint.evaluator_reach_animpoint:evaluate() return false end
+
+    -- All AI evaluators return false: NPC brain is driven by host.
+    function axr_beh.evaluator_beh:evaluate()                        return false end
+    function axr_fight_from_cover.evaluator_fight_from_cover:evaluate() return false end
+    function axr_npc_vs_box.evaluator_npc_vs_box:evaluate()          return false end
+    function axr_npc_vs_heli.evaluator_npc_vs_heli:evaluate()        return false end
+    function axr_radio_in_heli.evaluator_radio_in_heli:evaluate()    return false end
+    function axr_stalker_panic.evaluator_stalker_panic:evaluate()    return false end
+    function axr_turn_on_campfire.eva_turn_on_campfire:evaluate()    return false end
+    function post_combat_idle.evaluator_combat_enemy:evaluate()      return false end
+    function rx_ff.evaluator_dont_shoot:evaluate()                   return false end
+    function xr_abuse.evaluator_abuse:evaluate()                     return false end
+    function xr_campfire_point.evaluator_need_job:evaluate()         return false end
+    function xr_combat_camper.evaluator_combat_camper:evaluate()     return false end
+    function xr_combat_camper.evaluator_see:evaluate()               return false end
+    function xr_combat_monolith.evaluator_combat_monolith:evaluate() return false end
+    function xr_combat_monolith.evaluator_see:evaluate()             return false end
+    function xr_combat_monolith.evaluator_close:evaluate()           return false end
+    function xr_combat_monolith.evaluator_on_pos:evaluate()          return false end
+    function xr_combat_zombied.evaluator_combat_zombied:evaluate()   return false end
+    function xr_combat.evaluator_check_combat:evaluate()             return false end
+    function xr_combat.evaluator_enemy:evaluate()                    return false end
+    function xr_companion.evaluator_need_companion:evaluate()        return false end
+    function xr_corpse_detection.evaluator_corpse:evaluate()         return false end
+    function xr_cover.evaluator_need_cover:evaluate()                return false end
+    function xr_danger.evaluator_danger:evaluate()                   return false end
+    function xr_danger.evaluator_check_danger:evaluate()             return false end
+    function xr_gather_items.eva_gather_itm:evaluate()               return false end
+    function xr_gather_items.evaluator_gather_items:evaluate()       return false end
+    function xr_help_wounded.evaluator_wounded_exist:evaluate()      return false end
+    function xr_reach_task.evaluator_reached_task_location:evaluate() return false end
+    function xr_remark.evaluator_need_remark:evaluate()              return false end
+    function xr_smartcover.evaluator_use_smartcover_in_combat:evaluate() return false end
+    function xr_smartcover.evaluator_need_smartcover:evaluate()      return false end
+    function xr_walker.evaluator_need_walker:evaluate()              return false end
+    function xrs_facer.evaluator_facer:evaluate()                    return false end
+    function xrs_facer.evaluator_steal_up:evaluate()                 return false end
+    function xrs_kill_wounded.eva_kill_wounded:evaluate()            return false end
+
+    -- State manager evaluators.
+    function state_mgr_animation.eva_state_mgr_animation:evaluate()      return false end
+    function state_mgr_animstate.eva_state_mgr_animstate:evaluate()      return false end
+    function state_mgr_bodystate.eva_state_mgr_bodystate:evaluate()      return false end
+    function state_mgr_direction.eva_state_mgr_direction:evaluate()      return false end
+    function state_mgr_mental.eva_state_mgr_mental:evaluate()            return false end
+    function state_mgr_movement.eva_state_mgr_movement:evaluate()        return false end
+    function state_mgr_smartcover.eva_state_mgr_smartcover_need:evaluate() return false end
+    function state_mgr_weapon.eva_state_mgr_weapon:evaluate()            return false end
+    function state_mgr.eva_state_mgr_end:evaluate()                      return false end
+    function state_mgr.eva_state_mgr_locked:evaluate()                   return false end
+    function state_mgr.evaluator_state_mgr_idle_alife:evaluate()         return false end
+
+    -- Movement / animation update loops: host drives.
+    function state_mgr_animation.animation:set_state() end
+    function state_mgr_animation.animation:update_anim() end
+    function xrs_facer.action_facer:execute() end
+    function axr_beh.action_beh:set_desired_target() end
+
+    -- NPC strafing helpers: return identity movement.
+    utils_obj.try_to_strafe      = function(npc, v) return utils_obj.lmove(npc, v, v) end
+    utils_obj.try_go_aside_object = function(npc, v) return utils_obj.lmove(npc, v, v) end
+    utils_obj.try_go_backward    = function(npc, v) return utils_obj.lmove(npc, v, v) end
+
+    -- State/move manager full disable.
+    function state_mgr.state_manager:update() end
+    function move_mgr.move_mgr:update() end
+    function move_mgr.move_mgr:initialize() self.__disable = true end
+
     -- Combat ignore: client never evaluates enemy status.
     xr_combat_ignore.is_enemy = RETURN_FALSE
 
