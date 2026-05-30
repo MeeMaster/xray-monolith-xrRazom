@@ -1090,7 +1090,15 @@ void CGameObject::shedule_Update(u32 dt)
 	// Msg							("-SUB-:[%x][%s] CGameObject::shedule_Update",smart_cast<void*>(this),*cName());
 	inherited::shedule_Update(dt);
 
-	if (!g_dedicated_server)
+	// xrRazom: peer mirror NPCs and player-dummy proxies are host-driven and must
+	// not run their Lua scheme / state-manager tick. CAI_Stalker::shedule_Update
+	// reaches this binder call via inherited::inherited (bypassing the mirror cut
+	// in CCustomMonster::shedule_Update), so without this guard the binder ticks on
+	// mirrors and state_mgr_weapon fights the RPC-set strapped state (weapon
+	// flicker between hand and back). This is the C++-authoritative equivalent of
+	// the old per-evaluator Lua gating in xrr_patch_client. Predicates are false
+	// outside a session, so vanilla/SP behaviour is unchanged.
+	if (!g_dedicated_server && !xrr_is_mirror_npc(ID()) && !xrr_is_player_dummy(ID()))
 		CScriptBinder::shedule_Update(dt);
 }
 
