@@ -33,15 +33,20 @@ void xrr_npc_lock_release(u32 npc_host_id)
     s_locks.erase(npc_host_id);
 }
 
-void xrr_npc_lock_release_all(HSteamNetConnection holder)
+xr_vector<u32> xrr_npc_lock_release_all(HSteamNetConnection holder)
 {
+    xr_vector<u32> released;
     for (auto it = s_locks.begin(); it != s_locks.end(); )
     {
         if (it->second.holder == holder)
+        {
+            released.push_back(it->first);
             it = s_locks.erase(it);
+        }
         else
             ++it;
     }
+    return released;
 }
 
 bool xrr_npc_lock_is_held(u32 npc_host_id)
@@ -59,16 +64,27 @@ void xrr_npc_lock_tick()
 {
     if (s_locks.empty()) return;
 
+    // Collect timed-out ids first: erasing here invalidates the iterator, and
+    // xrr_host_force_unlock_npc re-enters this map via xrr_npc_lock_release.
     const u32 now = Device.dwTimeGlobal;
+    xr_vector<u32> timed_out;
     for (auto it = s_locks.begin(); it != s_locks.end(); )
     {
         if (now - it->second.lock_time_ms >= LOCK_TIMEOUT_MS)
         {
-            Msg("[xrRazom] NPC lock timeout: npc_id=%u", it->first);
+            timed_out.push_back(it->first);
             it = s_locks.erase(it);
         }
         else
             ++it;
+    }
+
+    // Finish the unlock (re-enable talk, clear busy, notify peers) so a stale
+    // lock actually restores talkability instead of just vanishing from the map.
+    for (u32 npc_host_id : timed_out)
+    {
+        Msg("[xrRazom] NPC lock timeout: npc_id=%u", npc_host_id);
+        xrr_host_force_unlock_npc(npc_host_id);
     }
 }
 

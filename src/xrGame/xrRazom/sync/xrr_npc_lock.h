@@ -1,6 +1,7 @@
 #pragma once
 #include <steam/steam_api_common.h>
 #include <steam/isteamnetworkingsockets.h>
+#include "xrCore/_stl_extensions.h"  // xr_vector
 
 // Host-side NPC interaction lock.
 // Prevents two players from talking to the same NPC simultaneously.
@@ -8,9 +9,18 @@
 
 bool xrr_npc_lock_try(u32 npc_host_id, HSteamNetConnection holder);
 void xrr_npc_lock_release(u32 npc_host_id);
-void xrr_npc_lock_release_all(HSteamNetConnection holder);
+// Releases every lock held by `holder` and returns the freed NPC host ids so the
+// caller can finish the unlock (re-enable talk, clear busy, notify peers) for a
+// peer that dropped without sending NPC_UNLOCK.
+xr_vector<u32> xrr_npc_lock_release_all(HSteamNetConnection holder);
 bool xrr_npc_lock_is_held(u32 npc_host_id);
 bool xrr_npc_lock_is_held_by(u32 npc_host_id, HSteamNetConnection holder);
+
+// Host-side full unlock for a single NPC: drops the lock, re-enables talk/trade
+// and clears the busy flag on the host's copy, and broadcasts NPC_UNLOCK so all
+// remaining peers re-enable talk on their mirror. Used when a peer disconnects
+// mid-dialog and can no longer send the unlock itself.
+void xrr_host_force_unlock_npc(u32 npc_host_id);
 
 // Called every frame from XrrNetManager::update — auto-releases stale locks.
 void xrr_npc_lock_tick();

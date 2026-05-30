@@ -390,11 +390,16 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
     {
         xr_string nick = m_players.peer_nickname(netid);
 
+        // A peer that drops mid-dialog never sends NPC_UNLOCK. Releasing the lock
+        // map alone leaves the NPC talk/trade-disabled and busy on the host and on
+        // every remaining peer's mirror — permanently un-talkable. Capture the
+        // NPCs this peer held so we can finish the unlock below.
+        xr_vector<u32> released_locks;
         for (const auto& p : m_players.peers())
         {
             if (p.netid == netid)
             {
-                xrr_npc_lock_release_all(p.conn);
+                released_locks = xrr_npc_lock_release_all(p.conn);
                 break;
             }
         }
@@ -403,6 +408,11 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
         m_ai_broadcast.prune_peer(netid);   // drop this peer's per-entity AI baselines
         m_peer_db.mark_disconnected(nick.c_str());
         m_players.remove_peer(netid);
+
+        // remove_peer above dropped the leaver from the registry, so this only
+        // re-enables talk on the host copy and notifies the peers that remain.
+        for (u32 npc_host_id : released_locks)
+            xrr_host_force_unlock_npc(npc_host_id);
         if (L)
         {
             xrr_lua_push_u64_str(L, netid);   // steam64 → string (precision)
