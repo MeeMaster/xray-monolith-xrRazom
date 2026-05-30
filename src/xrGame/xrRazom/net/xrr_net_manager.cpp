@@ -25,7 +25,6 @@
 #include "Level.h"
 #include "Actor.h"
 #include "ai_object_location.h"
-#include "CustomMonster.h"  // smart_cast + invulnerable() for set_friendly_fire apply
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -272,21 +271,10 @@ void XrrNetManager::set_friendly_fire(bool enabled)
     m_friendly_fire = enabled;
     Msg("[xrRazom] friendly_fire = %s", enabled ? "on" : "off");
 
-    // Apply to currently-spawned player dummies. invulnerable() is the only knob;
-    // FF on makes dummies vulnerable, FF off restores invulnerability. Setter's
-    // own guard already ignores false-writes when FF is off, so we set explicitly
-    // to override regardless of cached state.
-    if (!g_pGameLevel) return;
-    CObjectList& list = Level().Objects;
-    const u32    n    = list.o_count();
-    for (u32 i = 0; i < n; ++i)
-    {
-        CObject* o = list.o_get_by_iterator(i);
-        if (!o) continue;
-        if (!is_player_dummy_local(o->ID())) continue;
-        if (auto* mon = smart_cast<CCustomMonster*>(o))
-            mon->invulnerable(!enabled);
-    }
+    // FF gates only whether player→player hits are relayed as authoritative damage
+    // to the target peer (see CProxyStalker::Hit / xrr_relay_npc_hit_to_peer). Proxies
+    // stay permanently invulnerable to local damage either way, so there is nothing
+    // to re-apply on the spawned avatars here.
 }
 static pcstr xrr_lookup_dummy_name(u16 client_id)
 {
@@ -588,7 +576,7 @@ void XrrNetManager::update(lua_State* L)
         m_mirrors.drain_pending_mirror_spawns(
             m_online_bulk.inbound_source_netid(),
             [this](u64 n, u32 h, u16 c) { register_player_dummy(n, h, c); });
-        m_mirrors.drain_pending_mirror_setups(m_friendly_fire);
+        m_mirrors.drain_pending_mirror_setups();
         // Before slot activations: a weapon-change that resolves here equips via
         // ensure_weapon, which queues the slot activation picked up just below.
         m_mirrors.drain_pending_weapon_changes();

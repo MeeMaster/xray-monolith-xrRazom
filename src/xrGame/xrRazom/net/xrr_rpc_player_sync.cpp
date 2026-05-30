@@ -165,8 +165,10 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     CProxyStalker* proxy = resolve_proxy(mgr, sender_netid, "PLAYER_STATE");
     if (!proxy || !proxy->g_Alive()) return;
 
-    if (!mgr->friendly_fire())
-        proxy->invulnerable(true);
+    // Proxy is always invulnerable to local damage — its health mirrors the
+    // peer's authoritative value (carried in the NET deque below, never applied
+    // via SetfHealth). Re-assert idempotently in case a local script cleared it.
+    proxy->invulnerable(true);
 
     u32 local_ts = Level().timeServer();
     if (!proxy->NET.empty() && local_ts <= proxy->NET.back().dwTimeStamp)

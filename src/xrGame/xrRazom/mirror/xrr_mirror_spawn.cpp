@@ -147,7 +147,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
     m_pending_spawns.erase(it, m_pending_spawns.end());
 }
 
-void MirrorRegistry::drain_pending_mirror_setups(bool friendly_fire)
+void MirrorRegistry::drain_pending_mirror_setups()
 {
     if (!g_pGameLevel || m_pending_setups.empty()) return;
 
@@ -155,7 +155,7 @@ void MirrorRegistry::drain_pending_mirror_setups(bool friendly_fire)
     if (!a) return;
 
     auto it = std::remove_if(m_pending_setups.begin(), m_pending_setups.end(),
-        [this, a, friendly_fire](PendingMirrorSetup& entry)
+        [this, a](PendingMirrorSetup& entry)
         {
             CObject* obj = Level().Objects.net_Find(entry.client_id);
             if (!obj)
@@ -269,11 +269,13 @@ void MirrorRegistry::drain_pending_mirror_setups(bool friendly_fire)
                     st->animation().set_mirror_planner_state(static_cast<u32>(entry.planner_state));
 
                 // Player dummies are driven by PLAYER_STATE health from the sender;
-                // they must not take peer-local damage (host godmode wouldn't apply
-                // here, NPCs/anomalies could otherwise kill the proxy). Set early so
-                // the proxy is shielded before the first PLAYER_STATE arrives.
-                // The PLAYER_STATE handler also re-asserts this idempotently.
-                if (entry.planner_state == 254 && !friendly_fire)
+                // they must never take local damage (their health is authoritative
+                // elsewhere — local damage would create a second, unsynced pool and
+                // let the proxy die independently of the real peer). Set early so the
+                // proxy is shielded before the first PLAYER_STATE arrives; the
+                // PLAYER_STATE handler re-asserts it idempotently. PvP runs through
+                // the Hit() relay, not by making this avatar locally killable.
+                if (entry.planner_state == 254)
                     st->invulnerable(true);
 
                 // Apply invulnerability for regular NPC mirrors (quest NPCs, etc.).

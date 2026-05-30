@@ -554,8 +554,8 @@ private:
     // xrr_online_bulk.h; the manager just owns the instance.
     OnlineBulkAccumulator         m_online_bulk{ *this };
 
-    // Peer-side mirror registry. No back-pointer — drain methods take
-    // parameters from the call site (inbound_source_netid, friendly_fire).
+    // Peer-side mirror registry. No back-pointer — drain methods take any
+    // parameters they need from the call site (e.g. inbound_source_netid).
     MirrorRegistry                m_mirrors;
 
 public:

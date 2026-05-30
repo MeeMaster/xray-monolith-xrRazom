@@ -105,7 +105,11 @@ IC void CCustomMonster::invulnerable(const bool& invulnerable)
 	// network apply path may change the flag on mirrors; it uses set_invulnerable_direct.
 	if (!invulnerable)
 	{
-		if (xrr_is_player_dummy(ID()) && !xrr_friendly_fire())
+		// Player-dummy proxies are always invulnerable to local damage: their
+		// health is peer-authoritative (PLAYER_STATE) and PvP flows through the
+		// relay in CProxyStalker::Hit. Block local false-writes unconditionally so
+		// the avatar can never start taking — or computing — its own damage.
+		if (xrr_is_player_dummy(ID()))
 			return;
 		if (xrr_is_mirror_npc(ID()))
 			return;

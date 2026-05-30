@@ -41,10 +41,12 @@ BOOL CProxyStalker::net_Spawn(CSE_Abstract* DC)
 {
     if (!inherited::net_Spawn(DC))
         return FALSE;
-    // Player-dummy proxies are driven by PLAYER_STATE health;
-    // keep them invulnerable to peer-local damage unless FF is on.
-    if (!xrr_friendly_fire())
-        invulnerable(true);
+    // Player-dummy proxies are driven by PLAYER_STATE health and never compute
+    // their own — keep them permanently invulnerable to local damage so they
+    // can't accrue a second, unsynced health pool or die independently of the
+    // real peer. PvP damage reaches the peer through the relay in Hit() (gated
+    // by FF there), not by making this avatar locally killable.
+    invulnerable(true);
     // Make anomalies visible to the proxy so that walking the remote player's
     // avatar into a zone triggers its activation locally. Damage absorbed by
     // invulnerability; health is host-authoritative regardless.

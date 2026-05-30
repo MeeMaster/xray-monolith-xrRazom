@@ -127,8 +127,7 @@ struct PendingPeerGrenade {
 // gate dormant vanilla MP code that must not run in Anomaly.
 //
 // Cross-coupling eliminated: drain_pending_mirror_spawns takes an
-// inbound_source_netid + on_player_dummy callback, and
-// drain_pending_mirror_setups takes a friendly_fire bool — no back-pointer.
+// inbound_source_netid + on_player_dummy callback — no back-pointer.
 class MirrorRegistry
 {
 public:
@@ -191,7 +190,7 @@ public:
     void drain_pending_grenades();
     using PlayerDummyCallback = std::function<void(u64 netid, u32 host_id, u16 client_id)>;
     void drain_pending_mirror_spawns(u64 inbound_source_netid, const PlayerDummyCallback& on_player_dummy);
-    void drain_pending_mirror_setups(bool friendly_fire);
+    void drain_pending_mirror_setups();
 
     // ── Edge-detection caches (mutated in-place by xrr_mirror_apply.cpp) ─────
     std::unordered_map<u16, u8>& last_flags()        { return m_last_flags; }
