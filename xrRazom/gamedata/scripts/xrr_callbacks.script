@@ -70,7 +70,12 @@ local function actor_on_first_update()
     if HostEnabled and not XrrIsHosted() and not XrrIsConnected()
         and level and level.present() and level.name() ~= "fake_start" then
         local port = HostPort or 27015
-        if HostSteam then
+        -- HostSteam is intent only: Steam P2P hosting needs the Steam transport to
+        -- actually be up. When Steam isn't running (standalone GNS), fall back to LAN
+        -- hosting and log once — otherwise StartHost(0) silently no-ops on the engine's
+        -- has_p2p() guard and the host never opens a socket.
+        local steam_host = HostSteam and XrrNet():IsSteamMode()
+        if steam_host then
             -- Steam P2P uses virtual_port (a Steam-internal logical channel, NOT a UDP port).
             -- The peer's overlay-join drain (xrr_net_manager.cpp join_host default arg)
             -- connects on virtual_port=0. The two MUST match — Steam's rendezvous service
@@ -80,6 +85,9 @@ local function actor_on_first_update()
             -- 5003) — no transport was ever selected.
             pcall(function() XrrNet():StartHost(0) end)
         else
+            if HostSteam then
+                printf("![xrRazom] Steam host requested but Steam not available — launching LAN host on port %s", tostring(port))
+            end
             pcall(function() XrrNet():StartHostLAN(port) end)
         end
 
@@ -87,8 +95,8 @@ local function actor_on_first_update()
         CreateTimeEvent("xrr", "xrr_host_notify", 5, function()
             if not (db.actor and db.actor:alive()) then return true end
             if XrrIsHosted() then
-                local msg = HostSteam
-                    and ("xrRazom: server started\nSteam ID: " .. tostring(XrrNet():GetMySNETID()))
+                local msg = steam_host
+                    and "xrRazom: Steam co-op hosting active\nFriends can join via the Steam overlay"
                     or  ("xrRazom: LAN server started on port " .. tostring(port))
                 news_manager.send_tip(db.actor, msg, nil, nil, 10000)
             else

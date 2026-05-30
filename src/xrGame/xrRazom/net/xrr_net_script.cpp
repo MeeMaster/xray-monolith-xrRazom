@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_net_manager.h"
+#include "xrr_steam.h"              // xrr_steam_ready (transport==Steam predicate)
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"   // xrr_str_to_u64
 #include "../player/xrr_player_manager.h"
@@ -29,6 +30,10 @@ static XrrNetManager* lua_XrrNet() { return M(); }
 
 static bool   lua_IsListening(XrrNetManager* m)  { return m->get_server()->is_socket_open(); }
 static bool   lua_IsConnected(XrrNetManager* m)   { return m->get_client()->is_connected(); }
+// True only when the Steam SDK transport came up (overlay/friends P2P available).
+// Lua uses this to treat the HostSteam MCM flag as intent, falling back to LAN
+// hosting when Steam isn't running.
+static bool   lua_IsSteamMode(XrrNetManager*)     { return xrr_steam_ready(); }
 
 // Push the MCM show_name toggle into the nameplate render atomic. Must be
 // called from Lua (main thread), never read Lua from the render path — see
@@ -481,6 +486,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("IsHost",                   &XrrNetManager::is_host)
             .def("IsListening",              &lua_IsListening)
             .def("IsConnected",              &lua_IsConnected)
+            .def("IsSteamMode",              &lua_IsSteamMode)
             .def("GetNickName",              &XrrNetManager::get_nickname)
             .def("SetNickName",              &XrrNetManager::set_nickname)
             .def("GetMySNETID",              &lua_GetMySNETID)

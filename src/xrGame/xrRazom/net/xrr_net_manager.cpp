@@ -491,9 +491,10 @@ void XrrNetManager::update(lua_State* L)
 
     drain_pending_disconnects(L);
 
-    // Drain Steam-triggered join (cold-start +connect or overlay click).
-    // Route through connect(pcstr) so the existing Steam64-vs-IP discriminator
-    // and the post-connect Lua callbacks all fire as in a manual join.
+    // Drain Steam-triggered join (cold-start +connect or overlay click). The manual
+    // join box is direct-IP only now, so overlay joins go straight to join_host
+    // (SteamID P2P) rather than through connect(pcstr) — connect() no longer carries
+    // a SteamID branch.
     if (u64 sid = m_pending_join_steam64.exchange(0, std::memory_order_relaxed))
     {
         if (m_is_host || m_client.is_connected())
@@ -502,12 +503,12 @@ void XrrNetManager::update(lua_State* L)
         }
         else
         {
-            char buf[32];
-            snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(sid));
-            Msg("[xrRazom] Steam join → connect(\"%s\")", buf);
-            // connect() raises m_pending_show_connecting; main_menu:Update polls
-            // it to show the "Connecting..." dialog — same path as a manual join.
-            connect(buf);
+            Msg("[xrRazom] Steam overlay join → join_host(steam64=%llu)", sid);
+            join_host(sid);
+            // Mirror connect()'s post-step: raise the "Connecting..." dialog signal
+            // that main_menu:Update polls.
+            if (m_client.is_connected())
+                m_pending_show_connecting = true;
         }
     }
 
@@ -1021,6 +1022,10 @@ void XrrNetManager::end_session()
 
 void XrrNetManager::connect(pcstr input)
 {
+    // Manual join is direct-IP only. SteamID-based P2P is reachable solely via
+    // the Steam overlay/friends "Join Game" flow (on_join_requested → join_host) —
+    // the old "type a SteamID here" branch was removed: a Steam user joins through
+    // the overlay, a non-Steam user joins by IP, so manual id-entry was dead middle.
     if (strchr(input, '.'))
     {
         // CUIMessageBox::GetHost() reformats "IP:PORT" as "IP/port=PORT".
@@ -1035,11 +1040,6 @@ void XrrNetManager::connect(pcstr input)
         if (!strchr(buf, ':'))
             xr_strcat(buf, sizeof(buf), ":27015");
         join_host_lan(buf);
-    }
-    else
-    {
-        const u64 steam64 = strtoull(input, nullptr, 10);
-        if (steam64) join_host(steam64);
     }
 
     // A handle now exists → a connect is genuinely in flight (not an invalid
