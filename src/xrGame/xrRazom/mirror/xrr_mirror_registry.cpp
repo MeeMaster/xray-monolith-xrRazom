@@ -207,6 +207,8 @@ void MirrorRegistry::clear()
     m_pending_spawns.clear();
     m_pending_setups.clear();
     m_pending_grenades.clear();
+    m_pending_dead.clear();
+    m_pending_released.clear();
     m_deferred_equipped.clear();
 }
 
@@ -365,6 +367,16 @@ float xrr_nearest_peer_dist_sq(const Fvector& pos)
         if (d < best) best = d;
     }
     return best;
+}
+
+float xrr_nearest_actor_distance(const Fvector& obj_pos, float host_actor_dist)
+{
+    // -1 on a peer / single-player / peerless host → vanilla path untouched.
+    const float peer_sq = xrr_nearest_peer_dist_sq(obj_pos);
+    if (peer_sq < 0.f)
+        return host_actor_dist;
+    const float peer_dist = _sqrt(peer_sq);
+    return (peer_dist < host_actor_dist) ? peer_dist : host_actor_dist;
 }
 
 // Crow tuning. An NPC is force-kept a full-framerate engine "crow" on the host when

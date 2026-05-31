@@ -44,9 +44,48 @@
 // work (inventory cleanup, weapon attach, initial AI state) once
 // Level().Objects.net_Find resolves.
 
+void MirrorRegistry::note_pending_dead(u32 host_id)
+{
+    m_pending_dead[host_id] = Device.dwTimeGlobal + 5000u;
+}
+
+void MirrorRegistry::note_pending_released(u32 host_id)
+{
+    // Release supersedes a death note for the same host id (drop, don't corpse).
+    m_pending_dead.erase(host_id);
+    m_pending_released[host_id] = Device.dwTimeGlobal + 5000u;
+}
+
+void MirrorRegistry::mark_pending_setup_dead(u16 client_id)
+{
+    for (auto& s : m_pending_setups)
+        if (s.client_id == client_id)
+            s.alive = 0;
+}
+
+void MirrorRegistry::drop_pending_setup(u16 client_id)
+{
+    m_pending_setups.erase(
+        std::remove_if(m_pending_setups.begin(), m_pending_setups.end(),
+            [client_id](const PendingMirrorSetup& s) { return s.client_id == client_id; }),
+        m_pending_setups.end());
+}
+
 void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                                                   const PlayerDummyCallback& on_player_dummy)
 {
+    // Expire stale death/release notes every tick (runs even with no pending
+    // spawns). host ids are recycled via PerformIDgen on the host, so a lingering
+    // note must never corpse-spawn / drop an unrelated future entity.
+    if (!m_pending_dead.empty() || !m_pending_released.empty())
+    {
+        const u32 now = Device.dwTimeGlobal;
+        for (auto it = m_pending_dead.begin(); it != m_pending_dead.end(); )
+            { if (now > it->second) it = m_pending_dead.erase(it); else ++it; }
+        for (auto it = m_pending_released.begin(); it != m_pending_released.end(); )
+            { if (now > it->second) it = m_pending_released.erase(it); else ++it; }
+    }
+
     if (!g_pGameLevel || m_pending_spawns.empty()) return;
 
     CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
@@ -58,6 +97,22 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             // Already mirrored?
             if (client_id(entry.host_id) != u16(-1))
                 return true;
+
+            // Ordering guard: a death/release for this host id beat its spawn.
+            // Release wins — drop the spawn entirely; otherwise a death note
+            // makes it come up as a corpse instead of a live NPC running in place.
+            // Player dummies (proxies) are exempt — their lifecycle is PLAYER_DIED
+            // / proxy teardown, never NPC_DIED / a-life-offline release.
+            if (entry.planner_state != 254)
+            {
+                if (m_pending_released.erase(entry.host_id))
+                {
+                    m_pending_dead.erase(entry.host_id);
+                    return true;
+                }
+                if (m_pending_dead.erase(entry.host_id))
+                    entry.alive = 0;
+            }
 
             Fvector pos{ entry.x, entry.y, entry.z };
             CSE_Abstract* se = a->spawn_item(entry.section.c_str(), pos, entry.lvid, entry.gvid, u16(-1), true);

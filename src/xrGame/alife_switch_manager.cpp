@@ -95,6 +95,7 @@ void CALifeSwitchManager::remove_online(CSE_ALifeDynamicObject* object, bool upd
 		}
 
 		xrr_on_world_item_offline(object->ID);
+		xrr_on_alife_npc_offline(object->ID);
 		server().Perform_destroy(object, net_flags(TRUE,TRUE));
 		VERIFY(object->children.empty());
 

@@ -101,6 +101,16 @@ CEntityAlive* xrr_find_nearest_proxy(const Fvector& pos, float max_dist);
 // the ~1 Hz far-schedule the broadcast then tries (and fails) to stream smoothly.
 float xrr_nearest_peer_dist_sq(const Fvector& pos);
 
+// Per-player a-life online bubble. Given an object's a-life position and the
+// distance already computed to the host actor, returns the SMALLER of that and
+// the nearest live peer-proxy distance — so the engine's online/offline switch
+// keeps an object online when it's near ANY player, not just the host actor.
+// Returns host_actor_dist unchanged on a peer / single-player / peerless host,
+// so the vanilla switch comparison is byte-for-byte identical when no session is
+// active. Thin wrapper over xrr_nearest_peer_dist_sq (per-frame cache; no
+// net_Find / no Lua), so it's cheap to call from the scheduled switch check.
+float xrr_nearest_actor_distance(const Fvector& obj_pos, float host_actor_dist);
+
 // True when `pos` is inside the per-peer "always-update" crow radius (host-side
 // only). An NPC satisfying this is forced to stay an engine "crow" so its
 // per-frame UpdateCL — the actual locomotion / animation root-motion integration
@@ -293,6 +303,14 @@ void xrr_on_world_item_reject (u16 item_id, u16 parent_id);
 void xrr_on_world_item_taken  (u16 item_id);
 void xrr_on_world_item_offline(u16 item_id);
 void xrr_on_world_item_destroy(u16 item_id);
+
+// Symmetric counterpart to xrr_on_object_net_spawn's online broadcast: the host's
+// a-life just switched an NPC / monster / crow OFFLINE (it left every player's
+// bubble — see xrr_nearest_actor_distance). Broadcasts ENTITY_RELEASED so each
+// peer despawns the mirror instead of leaving it frozen with its state stream
+// cut. Player dummies are excluded (proxy teardown owns their lifecycle); items
+// go through xrr_on_world_item_offline. No-op on peer / outside an active session.
+void xrr_on_alife_npc_offline(u16 id);
 
 // ── AI helicopter sync ──────────────────────────────────────────────────────
 // A helicopter (CHelicopter, CEntity) is host-authoritative.  It's a static

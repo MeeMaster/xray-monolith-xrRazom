@@ -207,6 +207,22 @@ public:
     void enqueue_spawn  (PendingMirrorSpawn  e) { m_pending_spawns.push_back(std::move(e)); }
     void enqueue_grenade(PendingPeerGrenade  e) { m_pending_grenades.push_back(std::move(e)); }
 
+    // Death/release that arrived before the mirror's queued spawn drained.
+    // note_pending_dead → the spawn comes up as a corpse (not a live NPC running
+    // in place); note_pending_released → the spawn is dropped entirely. Honoured
+    // in drain_pending_mirror_spawns (release wins over death) and expired on a
+    // TTL so a recycled host id can't mis-flag an unrelated future entity.
+    void note_pending_dead    (u32 host_id);
+    void note_pending_released(u32 host_id);
+
+    // Death / release that landed while the mirror's spawn was registered but its
+    // CObject hadn't come online yet (PendingMirrorSetup still waiting on
+    // net_Find). mark_pending_setup_dead flips the queued setup to alive=0 so it
+    // ragdolls the instant it comes online (instead of appearing alive and
+    // running in place); drop_pending_setup cancels the setup outright (release).
+    void mark_pending_setup_dead(u16 client_id);
+    void drop_pending_setup     (u16 client_id);
+
     // Store PLAYER_EQUIPPED state for a player dummy whose CObject/mapping isn't
     // ready yet. Keyed by sender netid; consumed in drain_pending_mirror_setups.
     void defer_player_equipped(u64 sender_netid, pcstr torch_sec, u8 torch_on,
@@ -253,6 +269,10 @@ private:
     xr_vector<PendingMirrorSpawn>   m_pending_spawns;
     xr_vector<PendingMirrorSetup>   m_pending_setups;
     xr_vector<PendingPeerGrenade>   m_pending_grenades;
+
+    // host_id → deadline_ms. See note_pending_dead / note_pending_released.
+    std::unordered_map<u32, u32>    m_pending_dead;
+    std::unordered_map<u32, u32>    m_pending_released;
 
     // PLAYER_EQUIPPED that arrived before the player dummy was fully set up.
     std::unordered_map<u64, DeferredPlayerEquipped> m_deferred_equipped;

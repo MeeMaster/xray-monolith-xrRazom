@@ -18,6 +18,7 @@
 #include "xrServer.h"
 #include "level.h"
 #include "map_manager.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 void CSE_ALifeDynamicObject::on_spawn()
 {
@@ -157,7 +158,10 @@ void CSE_ALifeDynamicObject::try_switch_online()
 		return;
 	}
 
-	if (alife().graph().actor()->o_Position.distance_to(o_Position) > alife().online_distance())
+	// xrRazom: online if near ANY player (host actor or a peer proxy), not just
+	// the host actor — returns the vanilla host distance when no session active.
+	if (xrr_nearest_actor_distance(o_Position,
+	        alife().graph().actor()->o_Position.distance_to(o_Position)) > alife().online_distance())
 	{
 		on_failed_switch_online();
 		return;
@@ -177,7 +181,9 @@ void CSE_ALifeDynamicObject::try_switch_offline()
 		return;
 	}
 
-	if (alife().graph().actor()->o_Position.distance_to(o_Position) <= alife().offline_distance())
+	// xrRazom: stay online while near ANY player (host actor or a peer proxy).
+	if (xrr_nearest_actor_distance(o_Position,
+	        alife().graph().actor()->o_Position.distance_to(o_Position)) <= alife().offline_distance())
 		return;
 
 	alife().switch_offline(this);

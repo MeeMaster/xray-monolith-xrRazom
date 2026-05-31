@@ -114,8 +114,15 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
             if (cid != u16(-1))
             {
                 mgr->mirrors().remove(host_id);   // GE_DESTROYs the NPC's children
+                mgr->mirrors().drop_pending_setup(cid);  // cancel setup if still pending
                 xrr_release_entity(cid);           // online → GE_DESTROY, offline → release
                 Msg("[xrRazom] EntityReleased: host=%u client=%u", host_id, cid);
+            }
+            else
+            {
+                // Release beat the mirror's queued spawn — drop the spawn when it
+                // drains rather than letting a since-released NPC mirror appear.
+                mgr->mirrors().note_pending_released(host_id);
             }
         }
         return true;
@@ -127,7 +134,15 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         if (!mgr || !g_pGameLevel) return true;
 
         u16 client_id = mgr->mirrors().client_id(host_id);
-        if (client_id == u16(-1)) return true;
+        if (client_id == u16(-1))
+        {
+            // Death beat the mirror's queued spawn (no live or dead mapping yet):
+            // remember it so the spawn comes up as a corpse, not a live NPC
+            // running in place.
+            if (mgr->mirrors().client_id_including_dead(host_id) == u16(-1))
+                mgr->mirrors().note_pending_dead(host_id);
+            return true;
+        }
 
         // Move to dead-mirror table BEFORE calling Die so the engine death
         // callback (xrr_on_entity_die peer path) doesn't route back through
@@ -153,6 +168,14 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
             // CEntity::Die + CAI_Crow::Die handle ragdoll via CreateSkeleton.
             if (ent->g_Alive())
                 ent->Die(ent);
+        }
+        else if (!obj)
+        {
+            // Mirror spawn was registered but its CObject isn't online yet (setup
+            // pass still pending). net_Find found nothing, so the Die above was a
+            // no-op and the mirror would otherwise come up alive and run in place.
+            // Flip the queued setup to a corpse so it ragdolls on arrival.
+            mgr->mirrors().mark_pending_setup_dead(client_id);
         }
         return true;
     }

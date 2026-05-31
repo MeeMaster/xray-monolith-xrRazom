@@ -325,6 +325,34 @@ void xrr_on_object_net_spawn(CGameObject* obj)
                                  flags, /*planner_state*/0);
 }
 
+// ── Engine bridge: a-life entity switched offline (host) ─────────────────────
+// Symmetric counterpart to xrr_on_object_net_spawn. Called from
+// CALifeSwitchManager::remove_online when the host's a-life switches an NPC /
+// monster / crow offline — which, with the per-player bubble, only happens once
+// it has left EVERY player's online radius. Without this the peer's mirror is
+// left standing with its ALIFE_NPC_STATE_BULK stream cut ("frozen dolls"); here
+// we broadcast ENTITY_RELEASED so each peer despawns it cleanly. Player dummies
+// are excluded (proxy teardown owns their lifecycle); items/boxes flow through
+// xrr_on_world_item_offline. The peer's ENTITY_RELEASED handler is idempotent,
+// so a release for an entity a given peer never mirrored is a harmless no-op.
+void xrr_on_alife_npc_offline(u16 id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+    if (mgr->is_player_dummy_local(id)) return;
+
+    if (!g_pGameLevel) return;
+    CObject* obj = Level().Objects.net_Find(id);
+    if (!obj) return;
+    if (!smart_cast<CCustomMonster*>(obj) && !smart_cast<CAI_Crow*>(obj)) return;
+
+    // Stop the per-tick state broadcast for an entity that no longer has a live
+    // CObject (paired with the add_alive_npc on the online edge), then tell peers
+    // to release the mirror.
+    mgr->ai_broadcast().prune_entity(static_cast<u32>(id));
+    mgr->rpc_entity_released(static_cast<u32>(id));
+}
+
 // Defined below; forward-declared so xrr_on_entity_die can take the immediate
 // path for empty-handed dead NPCs without going via the pending-death-drop map.
 void xrr_finalize_corpse(u16 npc_id);
