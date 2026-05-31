@@ -65,6 +65,36 @@ bool xrr_is_container_transfer(u16 item_id)
     return false;
 }
 
+// ── Pending-release guard (host-side container delta) ────────────────────────
+// xrr_apply_container_delta matches a box/corpse item by section + condition and
+// queues an async GE_DESTROY. The server frees the CSE synchronously but the
+// client CObject + the box's m_items entry linger until the engine processes the
+// destroy a frame later. A rapid same-section burst ("Take All" on a stash of
+// duplicates) then re-selects the same physical object — CObject present, CSE
+// gone — and tears it down again via the orphan path, crashing when the stale
+// GE_OWNERSHIP_REJECT reaches the box (InventoryBox.cpp:70). We mark each
+// selected id here and skip it in the find loop for a window covering the async
+// destroy, so the burst selects distinct objects. We must NOT touch m_items
+// directly — the server's Process_event_destroy emits the box reject from the
+// CSE's ID_Parent and the box maintains m_items itself.
+static xr_map<u16, u32> s_pending_release;  // item_id → timestamp
+static constexpr u32 PENDING_RELEASE_TTL_MS = 5000;
+
+static bool is_pending_release(u16 item_id)
+{
+    auto it = s_pending_release.find(item_id);
+    if (it == s_pending_release.end()) return false;
+    if (Device.dwTimeGlobal - it->second < PENDING_RELEASE_TTL_MS)
+        return true;
+    s_pending_release.erase(it);
+    return false;
+}
+
+static void mark_pending_release(u16 item_id)
+{
+    s_pending_release[item_id] = Device.dwTimeGlobal;
+}
+
 // ── Container delta broadcast ────────────────────────────────────────────────
 
 void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
@@ -182,6 +212,19 @@ void xrr_tick_container_refresh()
         {
             if (now - it->second >= 2000)
                 it = s_suppressed_items.erase(it);
+            else
+                ++it;
+        }
+    }
+
+    // Drain expired pending-release entries (container-delta re-selection guard)
+    if (!s_pending_release.empty())
+    {
+        const u32 now = Device.dwTimeGlobal;
+        for (auto it = s_pending_release.begin(); it != s_pending_release.end(); )
+        {
+            if (now - it->second >= PENDING_RELEASE_TTL_MS)
+                it = s_pending_release.erase(it);
             else
                 ++it;
         }
@@ -618,12 +661,20 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
         return;
     }
 
+    const CALifeSimulator* alife_ro = ai().get_alife();
     auto find_matching_id = [&](auto&& iterate_ids) -> u16 {
         u16 found = u16(-1);
         iterate_ids([&](u16 id) -> bool {
             CObject* obj = Level().Objects.net_Find(id);
             CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
             if (!itm) return false;
+            // Skip items already mid-teardown so a same-section burst ("Take All"
+            // on a stash of duplicates) selects distinct objects instead of
+            // re-selecting one whose async destroy is already queued — see the
+            // pending-release guard comment above (InventoryBox.cpp:70 CTD).
+            if (obj->getDestroy())                                 return false;
+            if (is_pending_release(id))                            return false;
+            if (alife_ro && !alife_ro->objects().object(id, true)) return false;  // CSE already freed
             if (xr_strcmp(itm->object().cNameSect().c_str(), snap.section.c_str()) != 0)
                 return false;
             float diff = itm->GetCondition() - snap.condition;
@@ -656,7 +707,12 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
         }
 
         if (found_id != u16(-1))
+        {
+            // Mark BEFORE releasing so the next delta in the same burst can't
+            // re-select this id across the async destroy window.
+            mark_pending_release(found_id);
             container_release_item(found_id);
+        }
     }
     else if (action == 1) // PUT
     {
@@ -716,7 +772,7 @@ static xr_set<u16> s_synced_containers;
 
 void xrr_mark_container_synced(u16 box_id)    { s_synced_containers.insert(box_id); }
 bool xrr_is_container_synced(u16 box_id)      { return s_synced_containers.count(box_id) > 0; }
-void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_pending_box_loot.clear(); }
+void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_pending_box_loot.clear(); s_pending_release.clear(); }
 
 // ── Outbound sends ──────────────────────────────────────────────────────────
 
