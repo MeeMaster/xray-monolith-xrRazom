@@ -735,9 +735,6 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     // Host: world item hooks (Process_event_reject) handle broadcast.
     if (mgr->is_host()) return;
 
-    if (xrr_is_container_transfer(item->object().ID()))
-        return;
-
     CObject* actor = Level().CurrentEntity();
     if (!actor) return;
 
@@ -760,12 +757,16 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
         }
     }
 
-    // Trade transfer (actor → live NPC): xrr_notify_trade_transfer marked
-    // this item just before TransferItem fired the engine events that now
-    // trigger this OnItemDrop.  Skip the world-spawn channel (the item went
-    // to the trader, not the ground) — but still emit INV_ITEM_OP REMOVE
-    // so host's PeerDb reflects the actor losing the item.
-    if (xrr_is_trade_transfer(obj_id))
+    // Trade transfer (actor → live NPC) or container transfer (actor → box /
+    // corpse): the item moved to another owner, not onto the ground.
+    // xrr_notify_trade_transfer / xrr_suppress_if_container marked it just
+    // before TransferItem fired the GE_TRADE_SELL event that triggers this
+    // OnItemDrop, and the trade / CONTAINER_DELTA channel already carries it to
+    // the host. Skip the world-spawn channel, but still emit INV_ITEM_OP REMOVE
+    // so host's PeerDb drops the item — otherwise it lingers in PeerDb and is
+    // duplicated on the peer's next rejoin (the item ends up both in the
+    // container AND restored to the actor's inventory).
+    if (xrr_is_trade_transfer(obj_id) || xrr_is_container_transfer(obj_id))
     {
         mgr->rpc_inv_item_remove(peer_item_id);
         return;
@@ -806,9 +807,6 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     // Host: world item hooks (Process_event_ownership) handle broadcast.
     if (mgr->is_host()) return;
 
-    if (xrr_is_container_transfer(item->object().ID()))
-        return;
-
     CObject* actor = Level().CurrentEntity();
     if (!actor) return;
 
@@ -818,10 +816,13 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     const u16 obj_id       = item->object().ID();
     const u32 peer_item_id = static_cast<u32>(obj_id);
 
-    // Trader transfer (live NPC → actor): see comment in the drop bridge.
-    // Skip the world-item-release channel (no real world item exists for a
-    // trader-bought item), but emit INV_ITEM_OP ADD so PeerDb gains the entry.
-    if (xrr_is_trade_transfer(obj_id))
+    // Trader transfer (live NPC → actor) or container transfer (box / corpse →
+    // actor): see comment in the drop bridge. Skip the world-item-release
+    // channel (no real ground item to destroy — the trade / CONTAINER_DELTA
+    // channel handled the source side), but emit INV_ITEM_OP ADD so host's
+    // PeerDb gains the entry — otherwise items looted from a box/corpse never
+    // reach PeerDb and vanish on the peer's next rejoin.
+    if (xrr_is_trade_transfer(obj_id) || xrr_is_container_transfer(obj_id))
     {
         const XrrItemSnapshot snap = XrrItemSnapshot::from_item(item);
         const u8 slot  = static_cast<u8>(std::min(item->CurrSlot(), u16(0xFE)));
