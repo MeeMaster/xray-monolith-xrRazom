@@ -586,6 +586,20 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     if (auto* ao = smart_cast<CSE_ALifeObject*>(se))
         ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
 
+    // Pin the proxy online: its position is authoritative from the owning peer
+    // (PLAYER_STATE), so the host's own a-life switch must never take it offline
+    // when the host actor wanders — that would drop PLAYER_STATE (net_Find null)
+    // and let the avatar freeze / resurrect from stale CSE. The per-player bubble
+    // already keeps it online (the proxy sits at its peer's position), but pinning
+    // removes the dependency on that distance math for the avatars. Same treatment
+    // as mirror NPCs (xrr_mirror_spawn). release_player_dummy + GE_DESTROY tear it
+    // down directly, not via a switch.
+    if (auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
+    {
+        dyn->can_switch_offline(false);
+        dyn->can_switch_online(false);
+    }
+
     // Restore persisted community/personal relations for the new proxy ID.
     if (pd)
         restore_proxy_relations(proxy_id, *pd);

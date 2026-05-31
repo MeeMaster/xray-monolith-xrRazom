@@ -176,6 +176,26 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                 add(entry.host_id, cid);
             }
 
+            // Make the mirror's lifecycle 100% host-authoritative. spawn_item only
+            // *registers* the entity (offline) into THIS peer's a-life, so by default
+            // the peer's own switch manager decides when it comes online/offline by the
+            // LOCAL actor's proximity. That is the bug: a mirror the peer walks away
+            // from is switched offline (CObject destroyed) — a host NPC_DIED then hits a
+            // null net_Find and is dropped — and on return the peer resurrects it ALIVE
+            // from the stale offline CSE. Instead force it online now (same as
+            // spawn_peer_proxy) so it always has a live CObject the moment the host
+            // references it, then pin it so the peer's switch never takes it offline or
+            // re-onlines it. Existence is driven solely by ALIFE_ENTITY_ONLINE (spawn)
+            // and ENTITY_RELEASED (xrr_release_entity → direct GE_DESTROY, not a switch).
+            // Done after the host↔client mapping is registered so the engine recognises
+            // it as a mirror (xrr_is_mirror_npc) from its very first net_Spawn.
+            if (auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
+            {
+                a->switch_online(dyn);
+                dyn->can_switch_offline(false);
+                dyn->can_switch_online(false);
+            }
+
             // Push setup entry for deferred CObject work
             PendingMirrorSetup setup;
             setup.client_id     = cid;
