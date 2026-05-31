@@ -1,8 +1,6 @@
 #pragma once
 #include "xrr_item_snapshot.h"
 
-struct XrrReader;
-
 // Peer-to-peer "Send To" inventory gift — RMB context-menu feature.
 //
 // Wire path (PEER_GIVE_ITEM = 0x6E):
@@ -27,11 +25,8 @@ bool xrr_is_send_to_peer_transfer(u16 item_id);
 // the alife-release / GE_DESTROY that empties the actor's inventory slot.
 void xrr_mark_send_to_peer_transfer(u16 item_id);
 
-// Spawns a fresh item into Actor()->inventory() and applies `snap`, then
-// applies the trailing per-item se_object blob (parts/info/…) under the new id
-// by reading it from `rd` (positioned right after the snapshot). Used by the
+// Spawns a fresh item into Actor()->inventory() and applies `snap` (including
+// snap's per-item se_object blob, via xrr_defer_item_props). Used by the
 // dispatcher when target is the local actor (host or peer). Returns false on
-// failure (no actor, no alife, snap.section empty, spawn rejected) — in which
-// case the se_data blob is left unread (it is the last field, so alignment is
-// unaffected).
-bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap, XrrReader& rd);
+// failure (no actor, no alife, snap.section empty, spawn rejected).
+bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap);

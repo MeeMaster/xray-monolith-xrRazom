@@ -2,8 +2,6 @@
 #include "pch_script.h"
 #include "xrr_send_to_peer.h"
 #include "xrr_container_sync.h"
-#include "xrr_item_se_data.h"
-#include "../core/xrr_buf.h"
 #include "Level.h"
 #include "GameObject.h"
 #include "Actor.h"
@@ -43,7 +41,7 @@ void xrr_mark_send_to_peer_transfer(u16 item_id)
 
 // ── Spawn helper ────────────────────────────────────────────────────────────
 
-bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap, XrrReader& rd)
+bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
 {
     if (snap.section.empty()) return false;
     if (!g_pGameLevel) return false;
@@ -73,14 +71,11 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap, XrrReader& rd)
         return false;
     }
 
-    // Per-item Lua se_object data (parts / PDA info / disguise / …): the CSE
-    // exists now, so se_save_var(new_id, …) lands before the item's Lua binder
-    // first-updates (which would otherwise regenerate or default the data).
-    xrr_read_item_se_data(rd, static_cast<u16>(se->ID));
-
     // Defer apply: server entity exists now, but the CInventoryItem online
     // object materialises a few ticks later.  xrr_tick_pending_item_props
-    // polls and calls snap.apply_to when net_Find resolves.
+    // polls and calls snap.apply_to when net_Find resolves.  xrr_defer_item_props
+    // also applies snap's per-item se_object blob (parts/PDA-info/…) to the CSE
+    // immediately, before the item's Lua binder runs.
     xrr_defer_item_props(se->ID, snap);
     return true;
 }

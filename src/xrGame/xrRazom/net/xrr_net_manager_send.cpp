@@ -1115,11 +1115,7 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
     XrrWriter w;
     w.w_u64(sender_netid);
     w.w_u64(target_netid);
-    snap.write(w);
-    // Per-item Lua se_object data (parts/PDA-info/disguise/…) rides along so the
-    // recipient's freshly-spawned item keeps it. Captured before the destroy
-    // below — se_object[item_id] is still intact here.
-    xrr_write_item_se_data(w, item_id);
+    snap.write(w);   // snapshot carries the per-item se_object blob (from_item)
 
     // Mark in-flight, then destroy locally.  The alife-release bridge
     // (xrr_engine_bridge.h:169-179) fires INV_ITEM_OP REMOVE so host's

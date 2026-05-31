@@ -366,6 +366,12 @@ static xr_vector<PendingItemProps> s_pending_props;
 
 void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap)
 {
+    // Per-item Lua se_object blob (parts/PDA-info/disguise/…): apply to the CSE
+    // now, before the online object materialises + its binder runs. The deferred
+    // apply_to below runs post-online and only touches engine state. No-op when
+    // the snapshot carried no se_object data.
+    snap.apply_se_data_to_cse(item_id);
+
     PendingItemProps p;
     p.item_id  = item_id;
     p.deadline = Device.dwTimeGlobal + 2000;

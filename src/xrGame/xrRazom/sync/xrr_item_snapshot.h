@@ -26,9 +26,16 @@ struct XrrItemSnapshot
     u8                   addon_state    { 0 };
     xr_vector<xr_string> upgrades;
 
+    // Opaque per-item Lua se_object blob (parts/PDA-info/disguise/…), already
+    // serialized by xrr_write_item_se_data at from_item time (capture needs a
+    // lua_State, which write()/read() don't have). Empty for items with no
+    // se_object data. Applied to the freshly-spawned CSE via apply_se_data_to_cse.
+    xr_vector<u8>        se_data_blob;
+
     // Wire layout:
     //   w_str(section) w_f32(condition) w_u16(ammo_count) w_u16(ammo_elapsed)
     //   w_u8(remaining_uses) w_u8(addon_state) w_u8(upg_count) [w_str(upgrade)]*
+    //   w_u8(has_se_data) [w_u16(len) bytes]?
     void write(XrrWriter& w) const;
 
     // Returns false if the reader ran out of bytes mid-snapshot.
@@ -43,4 +50,9 @@ struct XrrItemSnapshot
     // addon_state (+InitAddons), upgrades. Upgrades are installed via the
     // alife inventory_upgrade_manager so they propagate to the server entity.
     void apply_to(CInventoryItem* itm) const;
+
+    // Re-stores the per-item se_object blob under item_id (via se_save_var).
+    // Call right after spawn, before the online object materialises — the CSE
+    // must exist (se_save_var needs alife_object(item_id)). No-op when empty.
+    void apply_se_data_to_cse(u16 item_id) const;
 };

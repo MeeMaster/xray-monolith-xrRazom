@@ -512,21 +512,19 @@ static void handle_peer_give_item(XrrReader& rd)
         // log line "register dummy peer=<host_snetid> host=0 …").
         if (target_netid == 0 || target_netid == mgr->get_my_snetid())
         {
-            if (xrr_spawn_gift_into_actor(snap, rd))
+            if (xrr_spawn_gift_into_actor(snap))
                 Msg("[xrRazom][send-to] received target=host from=%llu sec=%s",
                     sender_netid, snap.section.c_str());
             return;
         }
 
-        // Forward to the target peer.  Rebuild the header + snapshot, then pass
-        // the trailing per-item se_object blob through verbatim (the host is not
-        // the recipient, so it must not consume/apply it — everything still in
-        // `rd` is that opaque blob, since it is the last field).
+        // Forward to the target peer.  Re-serialise the header + snapshot (the
+        // snapshot already carries the per-item se_object blob, so the relay
+        // round-trips it for free).
         XrrWriter w;
         w.w_u64(sender_netid);
         w.w_u64(target_netid);
         snap.write(w);
-        w.buf.insert(w.buf.end(), rd.p, rd.end);
         mgr->send_rpc_to(target_netid, XrrMsgType::PEER_GIVE_ITEM, w.buf);
         Msg("[xrRazom][send-to] host relay from=%llu target=%llu sec=%s",
             sender_netid, target_netid, snap.section.c_str());
@@ -534,7 +532,7 @@ static void handle_peer_give_item(XrrReader& rd)
     }
 
     // Peer side — host already validated and routed.  Spawn locally.
-    if (xrr_spawn_gift_into_actor(snap, rd))
+    if (xrr_spawn_gift_into_actor(snap))
         Msg("[xrRazom][send-to] received from=%llu sec=%s",
             sender_netid, snap.section.c_str());
 }
