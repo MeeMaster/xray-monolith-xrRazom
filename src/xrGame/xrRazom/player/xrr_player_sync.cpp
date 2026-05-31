@@ -20,6 +20,7 @@
 #include "Missile.h"
 #include "WeaponAmmo.h"
 #include "CustomDevice.h"
+#include "PDA.h"
 #include "Torch.h"
 #include "Flashlight.h"
 #include "eatable_item.h"
@@ -140,8 +141,10 @@ u8 derive_player_flags(CActor* actor)
     // and weapon-ready torso animations on the mirror. Panic is unused.
     PIItem active = actor->inventory().ActiveItem();
     // PDA in hand: torso overlay drives the pose; keep proxy in Free so the
-    // body is relaxed while the player browses the PDA.
-    if (actor->inventory().GetActiveSlot() == PDA_SLOT)
+    // body is relaxed while the player browses the PDA. Detect by class, not
+    // slot — a PDA looted from the ruck is ActiveItem() but never sits in
+    // PDA_SLOT (the equipped PDA holds it), so a slot check would miss it.
+    if (smart_cast<CPda*>(active))
         active = nullptr;
     if (CWeapon* w = smart_cast<CWeapon*>(active))
     {
@@ -459,8 +462,9 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     float radiation = actor->g_Radiation();
     u8 flags = derive_player_flags(actor);
     u8 slot = static_cast<u8>(actor->inventory().GetActiveSlot());
-    // TODO: mirror PDA-in-hand pose once we have a proper animation for it
-    if (slot == PDA_SLOT)
+    // PDA in hand (equipped or looted-from-ruck): the proxy's pose comes via the
+    // detector/torso channel, so the active weapon slot must read inactive.
+    if (smart_cast<CPda*>(actor->inventory().ActiveItem()))
         slot = NO_ACTIVE_SLOT;
     // Receiver derives movement_type from NET deque velocity (see
     // CAI_Stalker::UpdateCL speed-derive). Sender ships intent-based vtier
@@ -685,10 +689,14 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
             outfit_sec = outfit->object().cNameSect().c_str();
 
         xr_string weapon_sec;
-        u8 active_slot = static_cast<u8>(actor->inventory().GetActiveSlot());
-        if (active_slot == PDA_SLOT)
+        u8     active_slot = static_cast<u8>(actor->inventory().GetActiveSlot());
+        PIItem active      = actor->inventory().ActiveItem();
+        // PDA (equipped or looted) is excluded from the weapon channel; its pose
+        // flows through detector_sec instead. Detect by class so a looted PDA
+        // active outside PDA_SLOT is caught too.
+        if (smart_cast<CPda*>(active))
             active_slot = NO_ACTIVE_SLOT;
-        else if (PIItem active = actor->inventory().ActiveItem())
+        else if (active)
             weapon_sec = active->object().cNameSect().c_str();
 
         xrr_player_sync_send_equipped(mgr,
@@ -730,11 +738,18 @@ static xr_string read_active_detector_section(CActor* actor)
         if (hud && hud->GetState() != CHUDState::eHidden)
             return binoc->object().cNameSect().c_str();
     }
-    if (PIItem pda = actor->inventory().ItemFromSlot(PDA_SLOT))
+    // PDA pose source for the torso machine. Detect via ActiveItem() rather than
+    // ItemFromSlot(PDA_SLOT): the equipped PDA is the active item when open, and a
+    // PDA looted from the ruck is also ActiveItem() but never occupies PDA_SLOT
+    // (the equipped PDA holds it). ensure_detector maps any "pda" section to
+    // XrrDeviceTorso::ePDA — left-hand dev_pda model + pda torso anims.
+    if (PIItem active = actor->inventory().ActiveItem())
     {
-        CHudItemObject* hud = smart_cast<CHudItemObject*>(pda);
-        if (hud && hud->GetState() != CHUDState::eHidden)
-            return pda->object().cNameSect().c_str();
+        // Read the section off the CInventoryItem (active->object() is
+        // unambiguous; CPda::object() is not, via CHudItemObject + Feel::Touch).
+        CPda* pda = smart_cast<CPda*>(active);
+        if (pda && pda->GetState() != CHUDState::eHidden)
+            return active->object().cNameSect().c_str();
     }
     return xr_string();
 }
@@ -842,12 +857,14 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     PIItem active = actor->inventory().ActiveItem();
     u8     slot   = static_cast<u8>(actor->inventory().GetActiveSlot());
 
-    // TODO: mirror PDA-in-hand pose once we have a proper animation for it.
-    // 3D PDA: when the player opens the PDA, PDA_SLOT becomes active. Stalkers
-    // can't hold a PDA (CanPutInSlot returns false), so sending this as a weapon
-    // would spawn a stuck PDA item on the proxy. Treat PDA as "no weapon" — the
-    // proxy just holsters its current weapon while the player browses the PDA.
-    if (slot == PDA_SLOT)
+    // PDA in hand → exclude from the weapon channel; the proxy's left-hand PDA
+    // pose flows through detector_sec → ensure_detector → XrrDeviceTorso::ePDA
+    // (see read_active_detector_section). Detect by class, not slot: the equipped
+    // PDA is active in PDA_SLOT, but a PDA looted from the ruck is ActiveItem() in
+    // some other slot — both are CPda. A stalker can't hold a PDA as a weapon
+    // (CanPutInSlot false), so leaking either into ensure_weapon spawns a stuck
+    // PDA in the proxy's weapon hand that blocks all further weapon/anim changes.
+    if (smart_cast<CPda*>(active))
     {
         active = nullptr;
         slot   = NO_ACTIVE_SLOT;
