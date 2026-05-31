@@ -927,7 +927,15 @@ void CInventory::UpdateDropItem(PIItem pIItem)
 		pIItem->SetDropManual(FALSE);
 		pIItem->DenyTrade();
 
-		if (OnServer())
+		// xrRazom: a DropManual item normally still has its owner as H_Parent.
+		// xrRazom's trade/container detach-before-destroy NULLs the parent on
+		// items it is about to GE_DESTROY (so a rapid same-section burst can't
+		// re-select them); if such an item is still referenced from a slot when
+		// UpdateDropTasks runs, H_Parent() is NULL and the original code derefs
+		// it. Skip the now-meaningless ownership reject when there is no parent
+		// to reject to. Byte-identical to vanilla whenever a parent exists (the
+		// only state single-player ever produces).
+		if (OnServer() && pIItem->object().H_Parent())
 		{
 			NET_Packet P;
 			pIItem->object().u_EventGen(P, GE_OWNERSHIP_REJECT, pIItem->object().H_Parent()->ID());
