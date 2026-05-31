@@ -73,6 +73,16 @@ function apply()
     death_manager.set_weapon_drop_condition = NOP
     death_manager.keep_item              = RETURN_FALSE
     treasure_manager.try_spawn_treasure  = NOP
+    -- Treasure roll: treasure_manager.on_game_load runs on BOTH machines with
+    -- independent math.random, so host and peer otherwise roll DIFFERENT stash
+    -- contents + different unmarked-stash sets (the mismatched debug-PDA marks).
+    -- Stash loot is host-authoritative (eager-gen + container sync) and
+    -- try_spawn_treasure is already NOPed above, so the peer's roll is pure
+    -- divergence. NOP the roll entry on_game_load calls; the deterministic
+    -- invbox scan still builds `caches` (all false), which is harmless. apply()
+    -- runs at on_game_start (XrrIsClient, connected from menu) before
+    -- on_game_load fires, so the NOP is in place for the peer's first roll.
+    treasure_manager.create_random_stash = NOP
     -- Random NPC weapon loadout: peer mirrors get their weapon from host sync
     -- (ensure_weapon), so the peer's independent random roll is always wrong and
     -- pure churn. NOP the callee (on_creation is captured by se_stalker_on_spawn).
