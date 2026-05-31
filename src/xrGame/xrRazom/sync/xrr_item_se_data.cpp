@@ -142,3 +142,40 @@ void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id)
     if (applied)
         Msg("[xrRazom][se-data] applied %u/%u keys to item id=%u", applied, count, new_item_id);
 }
+
+xr_vector<u8> xrr_capture_item_se_blob(u16 item_id)
+{
+    XrrWriter w;
+    xrr_write_item_se_data(w, item_id);
+    // Writer always emits the 2-byte count; >2 bytes means real entries follow.
+    if (w.buf.size() > 2)
+        return std::move(w.buf);
+    return {};
+}
+
+void xrr_write_se_blob_field(XrrWriter& w, const xr_vector<u8>& blob)
+{
+    if (blob.empty())
+    {
+        w.w_u8(0);
+        return;
+    }
+    w.w_u8(1);
+    w.w_u16(static_cast<u16>(blob.size()));
+    w.buf.insert(w.buf.end(), blob.begin(), blob.end());
+}
+
+bool xrr_read_se_blob_field(XrrReader& rd, xr_vector<u8>& out)
+{
+    out.clear();
+    const u8 has = rd.r_u8();
+    if (!rd.good()) return false;
+    if (!has) return true;
+    const u16 len = rd.r_u16();
+    if (!rd.good()) return false;
+    XrrStrView raw = rd.r_str_raw(len);
+    if (!rd.good()) return false;
+    const u8* b = reinterpret_cast<const u8*>(raw.ptr);
+    out.assign(b, b + raw.len);
+    return true;
+}

@@ -1,4 +1,5 @@
 #pragma once
+#include "xrCore/_stl_extensions.h"   // xr_vector
 
 struct XrrWriter;
 struct XrrReader;
@@ -35,3 +36,15 @@ void xrr_write_item_se_data(XrrWriter& w, u16 item_id);
 // Pass new_item_id == u16(-1) to DRAIN the blob without applying (e.g. an item
 // that was skipped or identity-linked and has no fresh id to store under).
 void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id);
+
+// Capture the item's se_object blob as the exact bytes xrr_write_item_se_data
+// emits (u16 count + entries). Empty when the item has no se_object data. For
+// callers that carry the blob as opaque bytes (XrrItemSnapshot, PeerDb sidecar /
+// restore bundle). Re-apply with an XrrReader over the bytes → xrr_read_item_se_data.
+xr_vector<u8> xrr_capture_item_se_blob(u16 item_id);
+
+// Flag-gated blob field on a net wire (XrrWriter/XrrReader):
+//   w_u8(has) [w_u16(len) bytes]?
+// Shared by XrrItemSnapshot, PLAYER_INVENTORY, and the LOAD_LEVEL restore bundle.
+void xrr_write_se_blob_field(XrrWriter& w, const xr_vector<u8>& blob);
+bool xrr_read_se_blob_field(XrrReader& rd, xr_vector<u8>& out);   // false on overrun

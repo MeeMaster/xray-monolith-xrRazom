@@ -162,6 +162,7 @@ void XrrPendingRestore::try_restore()
         snap.upgrades.reserve(item.upgrades.size());
         for (const auto& upg : item.upgrades)
             snap.upgrades.emplace_back(upg);
+        snap.se_data_blob = item.se_data_blob;   // per-item Lua se_object data
         xrr_defer_item_props(se->ID, std::move(snap));
     }
 

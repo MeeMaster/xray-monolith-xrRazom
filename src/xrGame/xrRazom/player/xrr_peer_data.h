@@ -26,6 +26,10 @@ struct PeerInventoryItem
     u8        place{ 0 };        // eItemPlace: 0=undefined, 1=slot, 2=belt, 3=ruck
     u8        remaining_uses{ 0 }; // CEatableItem::m_iRemainingUses (food/toolkits)
     xr_vector<xr_string> upgrades; // installed upgrade section names
+    // Opaque per-item Lua se_object blob (parts/PDA-info/disguise/…), already
+    // serialized (xrr_capture_item_se_blob). Empty for items with no se_object
+    // data. Re-applied at restore via XrrItemSnapshot::apply_se_data_to_cse.
+    xr_vector<u8> se_data_blob;
 };
 
 struct PeerRelationEntry

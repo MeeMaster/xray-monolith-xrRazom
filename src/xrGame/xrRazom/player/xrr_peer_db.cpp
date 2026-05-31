@@ -220,8 +220,10 @@ void XrrPeerDb::clear()
 static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 // v4 (2026-05-18): inventory rekeyed to std::unordered_map<u32, PeerInventoryItem>;
 //                  per-item record gains peer_item_id (u32) + remaining_uses (u8).
-//                  v3 sidecars are refused (no migration; pre-1.0 testers restart fresh).
-static const u32 XRR_PEERS_VERSION = 4;
+// v5 (2026-05-31): per-item record gains se_data_blob (opaque Lua se_object bytes:
+//                  parts/PDA-info/disguise/…).
+// Older sidecars are refused (no migration; recreate the co-op save fresh).
+static const u32 XRR_PEERS_VERSION = 5;
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
 bool XrrPeerDb::has_any_character() const
@@ -310,6 +312,13 @@ void XrrPeerDb::save(pcstr save_name) const
             w->w_u8(item.upgrades.size() < 255 ? static_cast<u8>(item.upgrades.size()) : u8(255));
             for (const auto& upg : item.upgrades)
                 w->w_stringZ(upg.c_str());
+            // v5: opaque per-item se_object blob (parts/PDA-info/…)
+            w->w_u8(item.se_data_blob.empty() ? u8(0) : u8(1));
+            if (!item.se_data_blob.empty())
+            {
+                w->w_u16(static_cast<u16>(item.se_data_blob.size()));
+                w->w(item.se_data_blob.data(), static_cast<u32>(item.se_data_blob.size()));
+            }
         }
 
         // v3: reputation, rank, relation snapshot
@@ -438,6 +447,14 @@ void XrrPeerDb::load(pcstr save_name)
                 xr_string upg;
                 r->r_stringZ(upg);
                 item.upgrades.push_back(std::move(upg));
+            }
+            // v5: opaque per-item se_object blob
+            if (r->r_u8())
+            {
+                u16 se_len = r->r_u16();
+                item.se_data_blob.resize(se_len);
+                if (se_len)
+                    r->r(item.se_data_blob.data(), se_len);
             }
             u32 key = item.peer_item_id;
             pd.inventory[key] = std::move(item);

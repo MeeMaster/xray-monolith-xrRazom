@@ -5,6 +5,7 @@
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_pstor_serialize.h"
+#include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_physics_sync.h"
@@ -271,6 +272,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                     XrrStrView sv = rd.r_str();
                     it.upgrades.emplace_back(sv.ptr, sv.len);
                 }
+                xrr_read_se_blob_field(rd, it.se_data_blob);
                 inv.push_back(std::move(it));
             }
             xr_string armor_sec, weapon_sec, helmet_sec;

@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
+#include "../sync/xrr_item_se_data.h"
 #include "Actor.h"
 #include "Inventory.h"
 #include "inventory_item.h"
@@ -50,6 +51,7 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
             w.w_u8(upg_count);
             for (u8 ui = 0; ui < upg_count; ++ui)
                 w.w_str(item.upgrades[ui].c_str());
+            xrr_write_se_blob_field(w, item.se_data_blob);
         }
         inv_count = static_cast<u32>(pd->inventory.size());
 

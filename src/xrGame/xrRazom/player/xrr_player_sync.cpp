@@ -8,6 +8,7 @@
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+#include "../sync/xrr_item_se_data.h"  // xrr_capture_item_se_blob
 #include "Actor.h"
 #include "actor_defs.h"
 #include "CharacterPhysicsSupport.h"
@@ -1037,6 +1038,10 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
         w.w_u8(upg_count);
         for (u8 ui = 0; ui < upg_count; ++ui)
             w.w_str(upgs[ui].c_str());
+
+        // Per-item Lua se_object blob (parts/PDA-info/…). The recovery snapshot
+        // wipes + rebuilds host PeerDb, so it must carry it or it'd be lost.
+        xrr_write_se_blob_field(w, xrr_capture_item_se_blob(static_cast<u16>(pi->object().ID())));
         ++item_count;
     }
 

@@ -678,6 +678,7 @@ static void handle_player_inventory(XrrReader& rd, HSteamNetConnection sender)
             XrrStrView sv = rd.r_str();
             item.upgrades.emplace_back(sv.ptr, sv.len);
         }
+        xrr_read_se_blob_field(rd, item.se_data_blob);
         items.push_back(std::move(item));
     }
     xr_string qslots[4];
@@ -755,6 +756,7 @@ static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
         it.addon_state    = snap.addon_state;
         it.remaining_uses = snap.remaining_uses;
         it.upgrades       = snap.upgrades;
+        it.se_data_blob   = snap.se_data_blob;   // per-item Lua se_object data
         it.slot           = slot;
         it.place          = place;
         mgr->peer_db().on_item_add(nick.c_str(), pid, it);

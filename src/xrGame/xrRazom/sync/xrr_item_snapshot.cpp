@@ -29,14 +29,7 @@ void XrrItemSnapshot::write(XrrWriter& w) const
         w.w_str(upgrades[i].c_str());
 
     // Opaque per-item se_object blob — flag-gated so non-Lua items cost 1 byte.
-    if (se_data_blob.empty())
-        w.w_u8(0);
-    else
-    {
-        w.w_u8(1);
-        w.w_u16(static_cast<u16>(se_data_blob.size()));
-        w.buf.insert(w.buf.end(), se_data_blob.begin(), se_data_blob.end());
-    }
+    xrr_write_se_blob_field(w, se_data_blob);
 }
 
 bool XrrItemSnapshot::read(XrrReader& r)
@@ -62,18 +55,7 @@ bool XrrItemSnapshot::read(XrrReader& r)
         upgrades.emplace_back(upg.ptr, upg.len);
     }
 
-    se_data_blob.clear();
-    const u8 has_se_data = r.r_u8();
-    if (!r.good()) return false;
-    if (has_se_data)
-    {
-        const u16 len = r.r_u16();
-        if (!r.good()) return false;
-        XrrStrView raw = r.r_str_raw(len);
-        if (!r.good()) return false;
-        const u8* b = reinterpret_cast<const u8*>(raw.ptr);
-        se_data_blob.assign(b, b + raw.len);
-    }
+    if (!xrr_read_se_blob_field(r, se_data_blob)) return false;
     return true;
 }
 
@@ -104,15 +86,8 @@ XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm)
         s.upgrades.emplace_back(upgs[i].c_str());
 
     // Capture the per-item Lua se_object blob (parts/PDA-info/disguise/…) now —
-    // serialization needs a lua_State, which write() doesn't have. Store only
-    // when there's real data (writer emits a 2-byte count==0 for none).
-    {
-        XrrWriter w;
-        xrr_write_item_se_data(w, static_cast<u16>(go.ID()));
-        const bool has_data = w.buf.size() > 2 || (w.buf.size() >= 2 && (w.buf[0] | (w.buf[1] << 8)) != 0);
-        if (has_data)
-            s.se_data_blob = std::move(w.buf);
-    }
+    // serialization needs a lua_State, which write() doesn't have.
+    s.se_data_blob = xrr_capture_item_se_blob(static_cast<u16>(go.ID()));
 
     return s;
 }
