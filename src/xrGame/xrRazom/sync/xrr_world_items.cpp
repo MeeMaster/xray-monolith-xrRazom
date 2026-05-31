@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_world_items.h"
 #include "xrr_mirror_map.h"
+#include "xrr_item_se_data.h"
 #include "xrr_entity_release.h"
 #include "xrr_world_objects.h"  // chained dispatch for non-item dynamic visuals
 #include "../net/xrr_net_manager.h"
@@ -267,6 +268,12 @@ static void write_item_fields(XrrWriter& w, CSE_Abstract* se, u32 source_npc_id)
     {
         w.w_u8(0);
     }
+
+    // Per-item Lua se_object data (parts/PDA-info/disguise/…) keyed by id. For a
+    // host-dropped item the host owns se_object[id]; for a peer-dropped item the
+    // host applied the dropper's blob in handle_player_item_drop before this
+    // broadcast, so it is present here too.
+    xrr_write_item_se_data(w, static_cast<u16>(se->ID));
 }
 
 static void broadcast_world_item_spawn(CSE_Abstract* se, u32 source_npc_id)
@@ -472,17 +479,18 @@ extern CSE_Abstract* CALifeSimulator__spawn_item2(
     u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id,
     ALife::_OBJECT_ID id_parent);
 
-static void spawn_ground_item(u32 host_item_id, const char* section,
+// Returns the new local item id, or u16(-1) on failure.
+static u16 spawn_ground_item(u32 host_item_id, const char* section,
                               float x, float y, float z, u32 lvid, u16 gvid,
                               float condition, u16 ammo_elapsed, u8 addon_state,
                               u32 source_npc_id, const xr_vector<xr_string>& upgrades)
 {
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-    if (!alife) return;
+    if (!alife) return u16(-1);
 
     Fvector pos{x, y, z};
     CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1));
-    if (!se) return;
+    if (!se) return u16(-1);
 
     if (CSE_ALifeInventoryItem* inv = smart_cast<CSE_ALifeInventoryItem*>(se))
     {
@@ -520,6 +528,8 @@ static void spawn_ground_item(u32 host_item_id, const char* section,
                 mgr->mirrors().release_weapon(client_id);
         }
     }
+
+    return static_cast<u16>(se->ID);
 }
 
 static void release_ground_item(u16 local_id)
@@ -614,15 +624,18 @@ void xrr_handle_world_item_spawn(XrrReader& rd)
     std::memcpy(sec_buf, section.ptr, sec_len);
     sec_buf[sec_len] = '\0';
 
+    u16 local_id;
     if (xrr_mirror_map_has_host(host_item_id))
-        return;
+        local_id = xrr_host_to_local_item_id(host_item_id);          // already present → refresh
+    else if (try_link_existing_world_item(host_item_id, sec_buf, condition,
+                                          ammo_elapsed, addon_state))
+        local_id = static_cast<u16>(host_item_id);                   // all.spawn identity-link
+    else
+        local_id = spawn_ground_item(host_item_id, sec_buf, x, y, z, lvid, gvid,
+                                     condition, ammo_elapsed, addon_state, source_npc, upgrades);
 
-    if (try_link_existing_world_item(host_item_id, sec_buf, condition,
-                                      ammo_elapsed, addon_state))
-        return;
-
-    spawn_ground_item(host_item_id, sec_buf, x, y, z, lvid, gvid,
-                      condition, ammo_elapsed, addon_state, source_npc, upgrades);
+    // Always drain the trailing per-item se_object blob (applies when valid).
+    xrr_read_item_se_data(rd, local_id);
 }
 
 void xrr_handle_world_item_remove(XrrReader& rd)
@@ -692,15 +705,18 @@ void xrr_handle_join_world_items(XrrReader& rd)
         std::memcpy(sec_buf, section.ptr, sec_len);
         sec_buf[sec_len] = '\0';
 
+        u16 local_id;
         if (xrr_mirror_map_has_host(host_item_id))
-            continue;
+            local_id = xrr_host_to_local_item_id(host_item_id);
+        else if (try_link_existing_world_item(host_item_id, sec_buf, condition,
+                                              ammo_elapsed, addon_state))
+            local_id = static_cast<u16>(host_item_id);
+        else
+            local_id = spawn_ground_item(host_item_id, sec_buf, x, y, z, lvid, gvid,
+                                         condition, ammo_elapsed, addon_state, source_npc, upgrades);
 
-        if (try_link_existing_world_item(host_item_id, sec_buf, condition,
-                                          ammo_elapsed, addon_state))
-            continue;
-
-        spawn_ground_item(host_item_id, sec_buf, x, y, z, lvid, gvid,
-                          condition, ammo_elapsed, addon_state, source_npc, upgrades);
+        // Always drain the trailing blob so the bulk stream stays aligned.
+        xrr_read_item_se_data(rd, local_id);
     }
 
     Msg("[xrRazom] JoinWorldItems: received %u items", count);

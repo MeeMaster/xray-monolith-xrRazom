@@ -10,6 +10,7 @@
 #include "../sync/xrr_send_to_peer.h"
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_item_snapshot.h"
+#include "../sync/xrr_item_se_data.h"
 #include "Level.h"
 #include "ai_space.h"
 #include "game_graph.h"
@@ -580,6 +581,9 @@ void XrrNetManager::rpc_player_item_drop(pcstr section, float x, float y, float 
     w.w_u16(gvid);
     w.w_f32(condition);
     w.w_u32(peer_local_id);
+    // Per-item Lua se_object data (parts/PDA-info/…) of the dropped item, so the
+    // host's materialised world copy keeps it and re-broadcasts it to peers.
+    xrr_write_item_se_data(w, static_cast<u16>(peer_local_id));
     if (m_is_host)
         send_rpc_all(XrrMsgType::PLAYER_ITEM_DROP, w.buf);
     else
@@ -1112,6 +1116,10 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
     w.w_u64(sender_netid);
     w.w_u64(target_netid);
     snap.write(w);
+    // Per-item Lua se_object data (parts/PDA-info/disguise/…) rides along so the
+    // recipient's freshly-spawned item keeps it. Captured before the destroy
+    // below — se_object[item_id] is still intact here.
+    xrr_write_item_se_data(w, item_id);
 
     // Mark in-flight, then destroy locally.  The alife-release bridge
     // (xrr_engine_bridge.h:169-179) fires INV_ITEM_OP REMOVE so host's

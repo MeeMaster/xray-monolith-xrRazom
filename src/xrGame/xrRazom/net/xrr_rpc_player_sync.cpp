@@ -12,6 +12,7 @@
 #include "../player/xrr_player_lean.h"  // xrr_install_player_lean
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_item_snapshot.h"
+#include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_mirror_map.h"
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_physics_sync.h"
@@ -566,6 +567,11 @@ static void handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
             CSE_ALifeInventoryItem* inv = smart_cast<CSE_ALifeInventoryItem*>(se);
             if (inv)
                 inv->m_fCondition = condition;
+
+            // Apply the dropper's per-item se_object blob to the CSE now (before
+            // it comes online + the host re-broadcasts via write_item_fields), so
+            // parts/PDA-info/… survive the peer→host→peer hop.
+            xrr_read_item_se_data(rd, static_cast<u16>(se->ID));
 
             xrr_suppress_world_item(se->ID, static_cast<u32>(sender));
 

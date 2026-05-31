@@ -384,6 +384,7 @@
     <ClCompile Include="sync\xrr_sound_send.cpp" />
     <ClCompile Include="sync\xrr_npc_lock.cpp" />
     <ClCompile Include="sync\xrr_trade_sync.cpp" />
+    <ClCompile Include="sync\xrr_item_se_data.cpp" />
     <ClCompile Include="sync\xrr_send_to_peer.cpp" />
     <ClCompile Include="sync\xrr_achievement_sync.cpp" />
     <ClCompile Include="sync\xrr_route_sync.cpp" />
@@ -410,6 +411,7 @@
     <ClInclude Include="sync\xrr_npc_lock.h" />
     <ClInclude Include="sync\xrr_trade_sync.h" />
     <ClInclude Include="sync\xrr_send_to_peer.h" />
+    <ClInclude Include="sync\xrr_item_se_data.h" />
     <!-- ui/ -->
     <ClCompile Include="ui\xrr_nameplates.cpp" />
   </ItemGroup>
