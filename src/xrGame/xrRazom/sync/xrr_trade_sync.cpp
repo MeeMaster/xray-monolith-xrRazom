@@ -127,7 +127,7 @@ void xrr_send_trader_stock(HSteamNetConnection peer, u32 npc_host_id)
 
     for (PIItem item : owner->inventory().m_all)
     {
-        if (!item) continue;
+        if (!item || item->IsInvalid()) continue;  // skip getDestroy / drop-in-progress
         XrrItemSnapshot::from_item(item).write(w);
         ++count;
     }
@@ -214,7 +214,7 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
          it != owner->inventory().m_all.end(); ++it)
     {
         PIItem item = *it;
-        if (!item) continue;
+        if (!item || item->IsInvalid()) continue;   // skip getDestroy / drop-in-progress
         if (item->object().ID() == active_item_id) continue;
         local_by_sec[item->object().cNameSect().c_str()].push_back(item->object().ID());
     }
