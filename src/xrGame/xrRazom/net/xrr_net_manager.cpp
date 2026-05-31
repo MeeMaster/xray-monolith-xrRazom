@@ -589,6 +589,7 @@ void XrrNetManager::update(lua_State* L)
         xrr_tick_gravi_waves();
         xrr_tick_container_refresh();
         xrr_tick_deferred_box_send();
+        xrr_tick_pending_box_loot();
         xrr_tick_deferred_corpse_broadcast();
         tick_pending_death_drops();
         xrr_tick_pending_news();

@@ -34,32 +34,40 @@ static void handle_container_request(lua_State* L, XrrReader& rd, HSteamNetConne
         return;
     }
 
-    // Box (kind==0): world stashes generate contents lazily via
-    // treasure_manager.try_spawn_treasure. Ask Lua whether fresh items
-    // were spawned — if so, defer the send so alife can materialize them.
-    bool freshly_spawned = false;
-    lua_getglobal(L, "xrr_ensure_box_loot");
-    if (lua_isfunction(L, -1))
+    // Box (kind==0): treasure is normally pre-generated when the box comes online
+    // (eager box loot). Call xrr_ensure_box_loot anyway as an idempotent fallback
+    // (no-op once generated). Derive is_treasure from caches-state — NOT from
+    // "freshly spawned" (eager-gen makes that false) — so the peer still gets the
+    // treasure flag that drives the host-authoritative "Stash found" path. Content
+    // treasures use a poll-send so a just-generated stash is never serialized empty;
+    // empty boxes (is_treasure=false) send immediately.
+    auto call_box_predicate = [&](const char* fn_name) -> bool
     {
-        lua_pushnumber(L, id);
-        if (lua_pcall(L, 1, 1, 0) == 0)
+        bool result = false;
+        lua_getglobal(L, fn_name);
+        if (lua_isfunction(L, -1))
         {
-            freshly_spawned = lua_toboolean(L, -1) != 0;
-            lua_pop(L, 1);
+            lua_pushnumber(L, id);
+            if (lua_pcall(L, 1, 1, 0) == 0)
+            {
+                result = lua_toboolean(L, -1) != 0;
+                lua_pop(L, 1);
+            }
+            else
+            {
+                Msg("[xrRazom] Lua error in %s: %s", fn_name, lua_tostring(L, -1));
+                lua_pop(L, 1);
+            }
         }
         else
-        {
-            Msg("[xrRazom] Lua error in xrr_ensure_box_loot: %s", lua_tostring(L, -1));
             lua_pop(L, 1);
-        }
-    }
-    else
-        lua_pop(L, 1);
+        return result;
+    };
 
-    if (freshly_spawned)
-        xrr_schedule_deferred_box_send(sender, id, true, true);
-    else
-        xrr_send_container_contents(sender, id, 0, false, true);
+    call_box_predicate("xrr_ensure_box_loot");                        // idempotent fallback
+    const bool is_treasure = call_box_predicate("xrr_is_treasure_box");
+    xrr_schedule_deferred_box_send(sender, id, is_treasure, /*solicited=*/true,
+                                   /*kind=*/0, /*poll=*/is_treasure);
 }
 
 // Peer receives full container contents from host.
@@ -80,7 +88,10 @@ static void handle_container_contents(lua_State* L, XrrReader& rd)
 
     xrr_reconcile_container(id, item_count, rd, /*is_corpse=*/kind == 1, /*money=*/0);
 
-    if (solicited)
+    // Don't latch an empty box as synced — a content treasure that arrived empty
+    // (lost a materialization race) must stay re-requestable on the next open.
+    // Corpses (kind==1) keep the original behavior.
+    if (solicited && (kind == 1 || item_count > 0))
         xrr_mark_container_synced(id);
 
     if (is_treasure && item_count > 0)

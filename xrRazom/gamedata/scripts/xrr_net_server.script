@@ -291,6 +291,16 @@ function xrr_ensure_box_loot(box_id)
     return true
 end
 
+-- Host: true if this box is a treasure that has/had content (caches[id]==true
+-- after generation). Lets the CONTAINER_CONTENTS is_treasure bit be sourced from
+-- caches-state instead of "freshly spawned", so eager-gen keeps the peer's
+-- host-authoritative "Stash found" path working. Empty boxes (caches==false)
+-- return false -> no spurious notification.
+function xrr_is_treasure_box(box_id)
+    return (treasure_manager and treasure_manager.caches
+        and treasure_manager.caches[box_id] == true) or false
+end
+
 -- ============================================================
 -- PDA RANKINGS / NPC MESSAGES (host handlers)
 -- ============================================================
@@ -316,5 +326,6 @@ _G.OnPeerStashDeploy        = OnPeerStashDeploy
 _G.OnPeerQuicksaveRequest   = OnPeerQuicksaveRequest
 _G.xrr_on_stash_cleaned     = xrr_on_stash_cleaned
 _G.xrr_ensure_box_loot      = xrr_ensure_box_loot
+_G.xrr_is_treasure_box      = xrr_is_treasure_box
 _G.OnRankingRequest          = OnRankingRequest
 _G.OnPdaAction               = OnPdaAction

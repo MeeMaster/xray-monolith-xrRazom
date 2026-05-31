@@ -206,6 +206,7 @@ void xrr_tick_container_refresh()
 // with margin while staying imperceptible to the peer.
 static constexpr u32 BOX_SPAWN_DELAY_MS  = 100;
 static constexpr u32 CORPSE_SEND_DELAY_MS = 250;
+static constexpr u32 BOX_POLL_DEADLINE_MS = 1000;  // poll-send hard cap for treasure boxes
 
 struct DeferredBoxSend
 {
@@ -215,14 +216,19 @@ struct DeferredBoxSend
     u8                  kind;
     bool                is_treasure;
     bool                solicited;
+    bool                poll;        // send as soon as box->m_items is non-empty (or at deadline)
 };
 
 static xr_vector<DeferredBoxSend> s_deferred_box_sends;
+static xr_set<u16>                s_pending_box_loot;   // boxes queued for eager loot gen
 
-void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id, bool is_treasure, bool solicited, u8 kind)
+void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id, bool is_treasure, bool solicited, u8 kind, bool poll)
 {
-    const u32 delay = (kind == 1) ? CORPSE_SEND_DELAY_MS : BOX_SPAWN_DELAY_MS;
-    s_deferred_box_sends.push_back({peer_conn, box_id, Device.dwTimeGlobal + delay, kind, is_treasure, solicited});
+    // Treasure boxes poll until their freshly-generated loot materializes (capped
+    // by BOX_POLL_DEADLINE_MS); corpses / empty boxes use the short fixed delay.
+    const u32 delay = poll ? BOX_POLL_DEADLINE_MS
+                           : ((kind == 1) ? CORPSE_SEND_DELAY_MS : BOX_SPAWN_DELAY_MS);
+    s_deferred_box_sends.push_back({peer_conn, box_id, Device.dwTimeGlobal + delay, kind, is_treasure, solicited, poll});
 }
 
 void xrr_tick_deferred_box_send()
@@ -232,13 +238,52 @@ void xrr_tick_deferred_box_send()
 
     for (auto it = s_deferred_box_sends.begin(); it != s_deferred_box_sends.end(); )
     {
-        if (now >= it->deadline)
+        bool ready = now >= it->deadline;
+        // Poll boxes: send the moment the freshly-generated loot has materialized
+        // into box->m_items, instead of waiting out the full deadline.
+        if (!ready && it->poll && g_pGameLevel)
+        {
+            CObject* obj = Level().Objects.net_Find(it->box_id);
+            CInventoryBox* box = obj ? smart_cast<CInventoryBox*>(obj) : nullptr;
+            if (box && !box->m_items.empty())
+                ready = true;
+        }
+        if (ready)
         {
             xrr_send_container_contents(it->conn, it->box_id, it->kind, it->is_treasure, it->solicited);
             it = s_deferred_box_sends.erase(it);
         }
         else
             ++it;
+    }
+}
+
+// ── Eager box loot (host-side) ──────────────────────────────────────────────
+// try_spawn_treasure must run on the main tick, not inside net_Spawn (spawning
+// children while the box is mid-net_Spawn is unsafe). Queue on box-online, drain
+// here. Reuses the idempotent Lua xrr_ensure_box_loot so contents exist before a
+// peer's first request — peer-first opens then behave like host-first opens.
+static constexpr u32 EAGER_BOX_LOOT_PER_TICK = 6;
+
+void xrr_mark_box_pending_loot(u16 box_id)
+{
+    s_pending_box_loot.insert(box_id);
+}
+
+void xrr_tick_pending_box_loot()
+{
+    if (s_pending_box_loot.empty()) return;
+    if (!g_pGameLevel) return;
+
+    u32  done = 0;
+    auto it   = s_pending_box_loot.begin();
+    while (it != s_pending_box_loot.end() && done < EAGER_BOX_LOOT_PER_TICK)
+    {
+        luabind::functor<bool> fn;
+        if (ai().script_engine().functor("xrr_ensure_box_loot", fn))
+            fn(*it);   // spawns if a content treasure; idempotent (no-op) otherwise
+        it = s_pending_box_loot.erase(it);
+        ++done;
     }
 }
 
@@ -665,7 +710,7 @@ static xr_set<u16> s_synced_containers;
 
 void xrr_mark_container_synced(u16 box_id)    { s_synced_containers.insert(box_id); }
 bool xrr_is_container_synced(u16 box_id)      { return s_synced_containers.count(box_id) > 0; }
-void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); }
+void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_pending_box_loot.clear(); }
 
 // ── Outbound sends ──────────────────────────────────────────────────────────
 

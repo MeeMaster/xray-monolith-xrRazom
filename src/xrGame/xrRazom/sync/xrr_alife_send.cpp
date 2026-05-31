@@ -18,6 +18,7 @@
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "CustomMonster.h"
 #include "InventoryOwner.h"
+#include "InventoryBox.h"
 #include "GameObject.h"
 #include "ai/monsters/basemonster/base_monster.h"
 #include "ai/monsters/control_animation_base.h"
@@ -199,6 +200,14 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     // Non-monsters: route through both world-item (items) and world-object
     // (non-item dynamic visuals — debris, lamps, generic phys props) channels.
     // Each filters by SE type so only the right channel emits.
+    // Host: world treasure stashes (inventory boxes) generate their loot lazily
+    // on open, which races a peer's first CONTAINER_REQUEST. Queue the box when it
+    // comes online so loot is pre-generated (drained next tick — never spawn
+    // children inside net_Spawn) before anyone asks. Additive: the box still flows
+    // through the world-item / world-object channels below unchanged.
+    if (smart_cast<CInventoryBox*>(obj))
+        xrr_mark_box_pending_loot(obj->ID());
+
     if (!smart_cast<CCustomMonster*>(obj))
     {
         xrr_on_world_item_online(obj->ID());

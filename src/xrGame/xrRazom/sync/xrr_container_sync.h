@@ -66,10 +66,19 @@ void xrr_broadcast_container_contents(u16 id, u8 kind = 0);
 // ── Deferred box send (host-side) ───────────────────────────────────────────
 // After try_spawn_treasure, items need one alife update tick to appear in
 // box->m_items. Schedule a delayed send so the peer gets the real contents.
+// poll=true: send as soon as box->m_items is non-empty (or at a hard deadline) —
+// used for treasure boxes so a freshly-generated stash is never serialized empty.
 void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id,
                                     bool is_treasure = false, bool solicited = false,
-                                    u8 kind = 0);
+                                    u8 kind = 0, bool poll = false);
 void xrr_tick_deferred_box_send();
+
+// ── Eager box loot (host-side) ──────────────────────────────────────────────
+// Queue a treasure box for loot generation when it comes online; drained on the
+// next tick (never spawn children inside net_Spawn). Generates via the idempotent
+// Lua xrr_ensure_box_loot so contents exist before any peer requests them.
+void xrr_mark_box_pending_loot(u16 box_id);
+void xrr_tick_pending_box_loot();
 
 // ── Deferred corpse broadcast (host-side) ───────────────────────────────────
 // Schedule a broadcast of corpse contents to all peers after items materialize.
