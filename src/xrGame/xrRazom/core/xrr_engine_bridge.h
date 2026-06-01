@@ -129,7 +129,8 @@ bool xrr_peer_wants_crow(const Fvector& pos);
 // Sends PEER_DESTROYABLE_HIT to host. No-op on host or outside a session.
 void xrr_send_peer_destroyable_hit(u16 target_id, const SHit& hit);
 
-// Called from CDestroyablePhysicsObject::Destroy / CBreakableObject::Break on the host.
+// Called from CDestroyablePhysicsObject::Destroy / CBreakableObject::Break /
+// CHangingLamp::Hit (on the fatal alive→dead transition) on the host.
 // Broadcasts DESTROYABLE_DESTROY to all peers and tracks the destroyed ID.
 // No-op on peer or outside a session.
 void xrr_on_destroyable_destroyed(u16 object_id, const Fvector& hit_dir);
@@ -150,6 +151,7 @@ bool xrr_force_break_object(CObject* obj);
 bool xrr_force_explode_object(CObject* obj, u16 initiator_id,
                               const Fvector& pos, const Fvector& normal);
 bool xrr_hide_explosive_object(CObject* obj);
+bool xrr_force_kill_lamp(CObject* obj);   // CHangingLamp → fHealth=0 + TurnOff
 
 class CInventoryItem;
 

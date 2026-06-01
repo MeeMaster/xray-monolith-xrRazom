@@ -154,8 +154,9 @@ void xrr_handle_destroyable_destroy(XrrReader& rd)
 
     if (xrr_force_destroy_object(obj, hit_dir)) return;
     if (xrr_force_break_object(obj)) return;
+    if (xrr_force_kill_lamp(obj)) return;
 
-    Msg("![xrRazom] DESTROYABLE_DESTROY: id %u is neither CDestroyablePhysicsObject nor CBreakableObject", object_id);
+    Msg("![xrRazom] DESTROYABLE_DESTROY: id %u is neither CDestroyablePhysicsObject, CBreakableObject nor CHangingLamp", object_id);
 }
 
 // ── Peer handler: EXPLOSIVE_EXPLODE ─────────────────────────────────────────
@@ -217,7 +218,8 @@ void xrr_handle_join_destroyed_objects(XrrReader& rd)
         Fvector up; up.set(0.f, 1.f, 0.f);
         if (xrr_force_destroy_object(obj, up) ||
             xrr_force_break_object(obj) ||
-            xrr_hide_explosive_object(obj))
+            xrr_hide_explosive_object(obj) ||
+            xrr_force_kill_lamp(obj))
         {
             ++applied;
         }

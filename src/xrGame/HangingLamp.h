@@ -55,6 +55,7 @@ public:
 	void ResetLanim();
 	void TurnOn();
 	void TurnOff();
+	void ForceKill();   // xrRazom: force the lamp dark (fHealth=0 + TurnOff) for peer-side kill replication
 	bool IsOn() { return m_bState; }
 	bool IsFlickering() { return isFlickering; }
 	virtual void Load(LPCSTR section);

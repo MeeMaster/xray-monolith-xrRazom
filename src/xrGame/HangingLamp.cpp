@@ -12,6 +12,8 @@
 #include "game_object_space.h"
 #include "script_callback_ex.h"
 #include "script_game_object.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/net/xrr_net_manager.h"
 //////////////////////////////////////////////////////////////////////
 // Construction/Destruction
 //////////////////////////////////////////////////////////////////////
@@ -472,10 +474,48 @@ void CHangingLamp::Hit(SHit* pHDS)
 	if (m_pPhysicsShell) m_pPhysicsShell->applyHit(pHDS->p_in_bone_space, pHDS->dir, pHDS->impulse, pHDS->boneID,
 	                                               pHDS->hit_type);
 
+	// xrRazom: host-authoritative lamps. The peer applies only the local physics
+	// jiggle above, then forwards the hit to the host and suppresses the local
+	// health/turn-off — the host owns the lit state and broadcasts the kill back
+	// via DESTROYABLE_DESTROY. Mirrors CDestroyablePhysicsObject::Hit.
+	{
+		XrrNetManager* mgr = XrrNetManager::get();
+		if (mgr && mgr->is_session_active() && !mgr->is_host())
+		{
+			xrr_send_peer_destroyable_hit(ID(), *pHDS);
+			return;
+		}
+	}
+
 	if (pHDS->boneID == light_bone)fHealth = 0.f;
 	else fHealth -= pHDS->damage() * 100.f;
 
-	if (bWasAlive && (!Alive())) TurnOff();
+	if (bWasAlive && (!Alive()))
+	{
+		TurnOff();
+		// xrRazom: on the host, replicate the kill to peers (+ track for late-join
+		// replay). No-op on peer / single-player.
+		xrr_on_destroyable_destroyed(ID(), pHDS->dir);
+	}
+}
+
+// xrRazom: peer-side apply of a host-broadcast lamp kill. Reproduces the local
+// effect of a fatal Hit (light off, bulb bone hidden) without re-entering Hit —
+// no eHit callback, no physics impulse, no re-broadcast. fHealth=0 also stops a
+// flickering lamp from re-lighting (its toggle is gated on Alive()). Idempotent.
+void CHangingLamp::ForceKill()
+{
+	if (!Alive()) return;
+	fHealth = 0.f;
+	TurnOff();
+}
+
+bool xrr_force_kill_lamp(CObject* obj)
+{
+	CHangingLamp* lamp = smart_cast<CHangingLamp*>(obj);
+	if (!lamp) return false;
+	lamp->ForceKill();
+	return true;
 }
 
 static BONE_P_MAP bone_map = BONE_P_MAP();
