@@ -108,10 +108,23 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                 if (m_pending_released.erase(entry.host_id))
                 {
                     m_pending_dead.erase(entry.host_id);
+                    // Diagnostic: a queued mirror spawn dropped because a release for
+                    // its host id arrived first. Expected when the host genuinely
+                    // released the entity before its spawn drained; a red flag if it
+                    // fires for an id the host still has online (recycled host id
+                    // colliding with a stale 5 s mark → silently missing NPC).
+                    Msg("![xrRazom][rel] DROP queued mirror spawn host=%u sec=%s "
+                        "(stale pending_released hit)", entry.host_id, entry.section.c_str());
                     return true;
                 }
                 if (m_pending_dead.erase(entry.host_id))
+                {
+                    // Diagnostic: queued spawn forced to corpse because NPC_DIED beat
+                    // it. Same recycled-id caveat as the release case above.
+                    Msg("![xrRazom][rel] queued mirror spawn host=%u sec=%s forced to "
+                        "corpse (pending_dead hit)", entry.host_id, entry.section.c_str());
                     entry.alive = 0;
+                }
             }
 
             Fvector pos{ entry.x, entry.y, entry.z };
