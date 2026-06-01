@@ -11,6 +11,7 @@ local RETURN_TRUE  = function() return true end
 local RETURN_FALSE = function() return false end
 
 local _old_item_parts_evaluate = item_parts.evaluate_parts
+local _old_item_parts_func_disassembly = item_parts.func_disassembly
 
 function apply()
     -- Force fresh custom-data init for physics objects and restrictors.
@@ -63,6 +64,26 @@ function apply()
         then
             return _old_item_parts_evaluate(obj)
         end
+    end
+
+    -- Disassembly is host-authoritative for loot the peer doesn't own. The
+    -- evaluate_parts override above never writes part-conditions for items still
+    -- inside a corpse/container, so vanilla disassembly_weapon/_outfit hit
+    -- `pairs(nil)` and CTD. Even with that guarded, disassembling host-owned loot
+    -- locally would desync (peer-corpse loses the item + gains parts the host
+    -- never sees, reverted on the next container reconcile / exploitable as a
+    -- dupe). Require the player to take the item into their own inventory first;
+    -- once actor-owned, vanilla disassembly works and the delta-inventory seams
+    -- sync the release + parts to the host.
+    item_parts.func_disassembly = function(obj, obj_d)
+        local parent = obj and obj:parent()
+        if parent and parent:id() ~= AC_ID then
+            news_manager.send_tip(db.actor,
+                game.translate_string("ui_xrr_disassemble_take_first"),
+                nil, "swiss_knife", 5000)
+            return
+        end
+        return _old_item_parts_func_disassembly(obj, obj_d)
     end
 
     -- Death / loot: host spawns corpse contents.

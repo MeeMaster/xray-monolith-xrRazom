@@ -11,6 +11,9 @@
 	<string id="ui_xrr_connection_failed">
 		<text>Connection failed</text>
 	</string>
+	<string id="ui_xrr_disassemble_take_first">
+		<text>Move the item to your inventory before disassembling it.</text>
+	</string>
 	<string id="ui_xrr_invalid_address">
 		<text>Invalid server address</text>
 	</string>
