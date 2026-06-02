@@ -19,7 +19,11 @@
 //   8: WEAPON_CHANGE/NPC_INVENTORY/GRENADE(thrower) keyed by sync-uid; TELE_GRAB monster u16→u32
 //   9: NPC_DIED carries host_id+uid (uid drives the recycle-safe client lookup)
 //  10: PEER_NPC_KILLED/PEER_NPC_HIT/NPC_HIT_PEER keyed by sync-uid (PEER_NPC_HIT u16→u32)
-static constexpr u8 XRR_PROTOCOL_VERSION = 10;
+//  11: peer-autonomous mirror offline — host sends nothing on a-life offline (peer's
+//      engine manages mirror online/offline by distance; NPC mirrors spawn unpinned);
+//      ENTITY_RELEASED now fires only on a TRUE release() (new CALifeSimulatorBase
+//      ::release seam) — corpse cleanup / scripted despawn no longer leak a mirror
+static constexpr u8 XRR_PROTOCOL_VERSION = 11;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

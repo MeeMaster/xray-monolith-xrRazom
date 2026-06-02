@@ -86,8 +86,15 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
     auto it = std::remove_if(m_pending_spawns.begin(), m_pending_spawns.end(),
         [this, a, inbound_source_netid, &on_player_dummy](PendingMirrorSpawn& entry)
         {
-            // Already mirrored?
-            if (client_id(entry.host_id) != u16(-1))
+            // Already registered? Resolve via the never-recycled uid (the host id may
+            // have been recycled). The peer's own a-life manages the mirror's
+            // online/offline from here (peer-autonomous model): the CSE persists across
+            // the engine's local offline cycles, so a repeat online edge for an existing
+            // mirror is a no-op — it is removed only by ENTITY_RELEASED (true release).
+            const u16 existing = (entry.sync_uid != 0)
+                                 ? client_id_by_uid(entry.sync_uid)
+                                 : client_id(entry.host_id);
+            if (existing != u16(-1))
                 return true;
 
             // Ordering guard: a death/release for this host id beat its spawn.
@@ -178,24 +185,32 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                 add(entry.sync_uid, entry.host_id, cid);
             }
 
-            // Make the mirror's lifecycle 100% host-authoritative. spawn_item only
-            // *registers* the entity (offline) into THIS peer's a-life, so by default
-            // the peer's own switch manager decides when it comes online/offline by the
-            // LOCAL actor's proximity. That is the bug: a mirror the peer walks away
-            // from is switched offline (CObject destroyed) — a host NPC_DIED then hits a
-            // null net_Find and is dropped — and on return the peer resurrects it ALIVE
-            // from the stale offline CSE. Instead force it online now (same as
-            // spawn_peer_proxy) so it always has a live CObject the moment the host
-            // references it, then pin it so the peer's switch never takes it offline or
-            // re-onlines it. Existence is driven solely by ALIFE_ENTITY_ONLINE (spawn)
-            // and ENTITY_RELEASED (xrr_release_entity → direct GE_DESTROY, not a switch).
-            // Done after the host↔client mapping is registered so the engine recognises
-            // it as a mirror (xrr_is_mirror_npc) from its very first net_Spawn.
+            // Bring the mirror online now: spawn_item only *registers* the entity
+            // (offline), so force it online so it's immediately visible and the setup
+            // pass can resolve net_Find. Done after the host↔client mapping is
+            // registered so the engine recognises it as a mirror (xrr_is_mirror_npc)
+            // from its very first net_Spawn.
+            //
+            // Pinning (peer-autonomous model): PLAYER DUMMIES (proxies) stay pinned —
+            // their lifecycle is proxy teardown, never the local actor's distance, so
+            // the peer's switch manager must never offline them. NPC MIRRORS are left
+            // UNPINNED so the peer's own a-life manages their online/offline by distance
+            // (Stage E exempts mirrors from the native-creature online block, so they
+            // online/offline freely; the host hooks inside remove_online/add_online are
+            // host-gated → no-op on the peer → no loop, no re-broadcast). A mirror the
+            // peer walks away from is engine-offlined (CObject gone, CSE kept) and
+            // re-onlined for free on return; the CSE is removed only by ENTITY_RELEASED.
+            // The old resurrect-on-return bug (a host NPC_DIED hitting a null net_Find
+            // while the mirror was offline → comes back alive) is closed in the NPC_DIED
+            // handler, which marks the offline CSE's health to 0 so it onlines dead.
             if (auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
             {
                 a->switch_online(dyn);
-                dyn->can_switch_offline(false);
-                dyn->can_switch_online(false);
+                if (entry.planner_state == 254)
+                {
+                    dyn->can_switch_offline(false);
+                    dyn->can_switch_online(false);
+                }
             }
 
             // Push setup entry for deferred CObject work

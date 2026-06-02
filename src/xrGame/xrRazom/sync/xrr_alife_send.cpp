@@ -339,12 +339,21 @@ void xrr_on_object_net_spawn(CGameObject* obj)
 // Symmetric counterpart to xrr_on_object_net_spawn. Called from
 // CALifeSwitchManager::remove_online when the host's a-life switches an NPC /
 // monster / crow offline — which, with the per-player bubble, only happens once
-// it has left EVERY player's online radius. Without this the peer's mirror is
-// left standing with its ALIFE_NPC_STATE_BULK stream cut ("frozen dolls"); here
-// we broadcast ENTITY_RELEASED so each peer despawns it cleanly. Player dummies
-// are excluded (proxy teardown owns their lifecycle); items/boxes flow through
-// xrr_on_world_item_offline. The peer's ENTITY_RELEASED handler is idempotent,
-// so a release for an entity a given peer never mirrored is a harmless no-op.
+// it has left EVERY player's online radius.
+//
+// Peer-autonomous model: the host sends NOTHING on offline. Each peer's own a-life
+// manages its mirror's online/offline by distance (mirrors are spawned UNPINNED;
+// see xrr_mirror_spawn.cpp), and — because the host offlines the NPC only once it
+// has left every player's bubble, i.e. every peer's proxy is also far — each peer's
+// actor is likewise far from its mirror, so the peer engine has already offlined it
+// (or is about to). We just stop the per-tick state broadcast (no live CObject to
+// read). The host_id↔uid pair is NOT released: the entity still exists on the host
+// (offline), so its uid must stay stable for a re-online or a later true release().
+// True teardown (and the uid release) happens only on real release() via
+// xrr_on_alife_entity_release below.
+//
+// Player dummies are excluded (proxy teardown owns their lifecycle); items/boxes
+// flow through xrr_on_world_item_offline.
 void xrr_on_alife_npc_offline(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -357,16 +366,47 @@ void xrr_on_alife_npc_offline(u16 id)
     if (!smart_cast<CCustomMonster*>(obj) && !smart_cast<CAI_Crow*>(obj)) return;
 
     // Stop the per-tick state broadcast for an entity that no longer has a live
-    // CObject (paired with the add_alive_npc on the online edge), then tell peers
-    // to release the mirror.
+    // CObject (paired with the add_alive_npc on the online edge). No message — the
+    // peer's engine offlines its own mirror by distance.
     mgr->ai_broadcast().prune_entity(static_cast<u32>(id));
-    mgr->rpc_entity_released(static_cast<u32>(id));
+}
 
-    // Forget the host_id ↔ uid pair now that peers have been told to release this
-    // entity. If the engine later recycles this host id for an unrelated NPC, it
-    // mints a fresh uid — so a stale per-tick/release for the old entity can never
-    // resolve to the new one. (Behaviour-preserving for the current offline=release
-    // model; Stage C will keep the record across offline instead.)
+// ── Engine bridge: a-life entity truly released (host) ───────────────────────
+// Called from CALifeSimulatorBase::release for every alife object about to be
+// destroyed (corpse cleanup, scripted despawn / release_object, squad-member
+// removal, GE_DESTROY event processing). This is the REAL teardown — distinct
+// from offline (above), which keeps the entity. Filters to creatures (stalkers /
+// monsters / crows) via the CSE-side cast_creature_abstract() helper, so item /
+// physics / world-object releases (which have their own channels) are untouched.
+//
+// Broadcasts ENTITY_RELEASED so each peer drops the mirror's record + GE_DESTROYs
+// it, then releases the host_id ↔ uid pair (the entity is gone — a future NPC that
+// recycles this host id mints a fresh uid, so a stale message can never resolve to
+// the new one). No-op on peer / outside a session / for player dummies (their
+// teardown is the proxy path, which sends ENTITY_RELEASED itself).
+//
+// NOTE: `se` is the CSE_Abstract (server entity) being released — passed instead
+// of just the id so we can test cast_creature_abstract() without a live CObject
+// (the entity may be offline, so net_Find would miss it).
+void xrr_on_alife_entity_release(class CSE_Abstract* se)
+{
+    if (!se) return;
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+    // Guard against a release flood during level-unload teardown (g_pGameLevel
+    // goes null first), matching xrr_on_alife_npc_offline. Real in-game releases
+    // (corpse cleanup, scripted despawn) always run with the level up.
+    if (!g_pGameLevel) return;
+
+    // Creatures only — items/physics/world objects release through their own
+    // channels. cast_creature_abstract() returns null for everything else.
+    if (!se->cast_creature_abstract()) return;
+
+    const u16 id = static_cast<u16>(se->ID);
+    if (mgr->is_player_dummy_local(id)) return;   // proxy teardown owns dummy release
+
+    mgr->ai_broadcast().prune_entity(static_cast<u32>(id));
+    mgr->rpc_entity_released(static_cast<u32>(id));   // writes the uid before we drop it
     xrr_release_uid_for_host_id(static_cast<u32>(id));
 }
 

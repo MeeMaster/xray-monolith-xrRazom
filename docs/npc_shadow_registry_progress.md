@@ -36,6 +36,7 @@ world-item/Lua host-id surface and deleting the dead-table + live dual-map — h
 | A.5 | `54f30a03` | `NPC_DIED` |
 | A.6 | `09cb022e` | **deleted** the 5 s `pending_dead`/`pending_released` TTL (uid-keyed sets now) |
 | A.7 | `270bc996` | `PEER_NPC_KILLED`, `PEER_NPC_HIT`, `NPC_HIT_PEER` |
+| E   | `d18353a4` | peer engine guard `xrr_peer_blocks_online` in the two alife switch-online paths |
 
 **Uncommitted (intentionally):** `xrr_probe_npcs.script` + its `xrr_callbacks.script`
 activate line (the temp diagnostic probe — see bottom), and `docs/npc_shadow_registry_brief.md`.
@@ -180,10 +181,77 @@ Move `ALIFE_ENTITY_ONLINE` / `ENTITY_RELEASED` (+ new `OFFLINE`) from `send_rpc_
 `send_rpc_to(peer)`, decided by each peer's proxy bubble (host already tracks `PeerView`). Fixes
 the union-broadcast "extra NPCs mirrored near peers who aren't there."
 
-### Stage C — persistent record + `ALIFE_ENTITY_OFFLINE` (next-free msg slot `0x80`)
-The core. Per-`<peer,entity>` states REGISTER/ONLINE/OFFLINE/DIED/RELEASE on a persistent record;
-**OFFLINE/DIED never release** (corpse keeps uid+mapping); RELEASE only on true host `release()`.
-**Replace the spawn force-online + double-pin block** ([xrr_mirror_spawn.cpp:205-210](../src/xrGame/xrRazom/mirror/xrr_mirror_spawn.cpp#L205) — flagged by user as harmful for the new OFFLINE state): split into REGISTER (spawn offline, keep autonomy pins) + host-delta-driven `switch_online`/`switch_offline`. Then `move_to_dead`/the dead-table can finally go (this is where the deferred grind's dead-table deletion naturally lands).
+### Stage D.1 — peer-autonomous mirrors (gap-closer) + true-release seam  ← IMPLEMENTED, PENDING IN-GAME TEST (uncommitted)
+**Final design (user calls 2026-06-02):** there is no `ALIFE_ENTITY_OFFLINE` message. The peer's own
+a-life manages mirror online/offline by distance (NPC mirrors spawn **unpinned**); the host only says
+the mirror EXISTS (`ALIFE_ENTITY_ONLINE`) and when it is truly gone (`ENTITY_RELEASED`). Static
+all.spawn NPCs already share ids host↔peer (Sidorovich, heli) — untouched. Dynamic NPCs are
+host-positioned. Protocol bumped to **11**. (The briefed OFFLINE-message / persistent-CSE machinery
+was built then fully **reverted** — see below.)
+
+**The three bugs the old force-online+pin guarded, each now closed differently:**
+- *Resurrect-on-return* (host `NPC_DIED` hits a null `net_Find` while the mirror is engine-offline):
+  the **NPC_DIED handler** zeroes the offline CSE health (`set_health(0)`) so it onlines dead.
+- *Missing-NPC-on-travel* (NPC online on host near host, walks to the peer while the peer's mirror is
+  engine-offline → its CSE pos is frozen → the peer never re-onlines it): **closed by the position
+  branch** — the peer applies the host's streamed state-bulk **position** to the offline CSE (the host
+  already streams all online NPCs to all peers via the LOD, throttled by distance), so the offline CSE
+  tracks the real NPC and the engine onlines it at the right spot on approach. Position ONLY — never
+  AI/anim/health onto an offline entity (the online↔offline data-separation invariant; `net_Find` is
+  the tag).
+- *Stale position for host-OFFLINE NPCs* (offline on the host too): can't be seen by anyone (nobody's
+  near) → fine; the host onlines + streams when a player approaches. Replicating them anyway (for
+  **offline role-marker** display on big maps) is **Stage D.2**.
+
+Player dummies (proxies) stay **PINNED** (proxy-teardown lifecycle). **Stage E** exempts mirrors from
+the native-creature online block; the `remove_online`/`add_online` hooks the peer's switch fires are
+host-gated → no-op on the peer.
+
+**As built (7 files):**
+- Host **offline seam** ([xrr_alife_send.cpp](../src/xrGame/xrRazom/sync/xrr_alife_send.cpp) `xrr_on_alife_npc_offline`): just `prune_entity`. **No message.** Keeps the uid pair (uid released only on true release()).
+- Host **true-release seam (NEW)**: `xrr_on_alife_entity_release(CSE_Abstract*)` from [CALifeSimulatorBase::release](../src/xrGame/alife_simulator_base.cpp#L287). Creatures only (`cast_creature_abstract()`), host+session+`g_pGameLevel`+not-dummy → `ENTITY_RELEASED` + release uid. **Plugs the real leak** (release-while-online sent the peer nothing before).
+- Peer **mirror spawn** ([xrr_mirror_spawn.cpp](../src/xrGame/xrRazom/mirror/xrr_mirror_spawn.cpp)): force-online once + **NPC mirrors UNPINNED** (proxies pinned). "Already mirrored?" → uid no-op.
+- Peer **state-bulk apply** ([xrr_mirror_apply.cpp](../src/xrGame/xrRazom/mirror/xrr_mirror_apply.cpp) `xrr_apply_npc_state_bulk`): when `net_Find` is null (mirror offline) but the uid maps → write `AI_POS` to the offline CSE's `o_Position` and `continue` (the missing-NPC gap-closer above).
+- Peer **NPC_DIED** ([xrr_rpc_alife.cpp](../src/xrGame/xrRazom/net/xrr_rpc_alife.cpp)): `!obj` branch also `set_health(0)` on the offline CSE.
+- `ENTITY_RELEASED` handler unchanged (true teardown). No new message type.
+
+**Reverted (built then undone):** `ALIFE_ENTITY_OFFLINE` enum/sender/handler, `rpc_entity_offline`,
+`m_pending_offline`/`note_pending_offline`, the drain re-online branch + `want_offline`. So
+`xrr_net_rpc.h`, `xrr_net_manager.h`, `xrr_mirror_registry.{h,cpp}` are back at HEAD.
+
+**In-game test (single-peer, 2026-06-02):** ① peer TP to far base → mirrors spawn correctly ✓.
+② kill bandit while together, TP peer away+back → no alive NPC (no resurrect) ✓. ③ peer far, host
+spawns+kills an NPC near host, TP peer to host → **corpse not visible** (known gap — see below).
+
+**Known non-critical gaps (NOT band-aided — left for the proper later stages, per user 2026-06-02):**
+- *Offline-death corpse not visible (test ③):* when the host kills an NPC while the peer's mirror is
+  engine-offline, `NPC_DIED` only zeroes the CSE health (prevents the *critical* resurrect-alive), but
+  the engine builds a ragdoll from the **Die() event**, not a health-0 spawn — so no visible corpse
+  appears when the peer later approaches. Expected to be covered by **Stage D.2** (full offline map
+  population streams the host's offline/dead entities). A force-online+Die band-aid was written then
+  **reverted** on user direction (don't patch non-critical mid-rework gaps the full solution will cover).
+- *Re-online stale state:* a mirror that engine-offlines then re-onlines gets no fresh full snapshot
+  (host's per-peer `m_peer_sent` baseline unchanged across the peer's local offline), so weapon-slot /
+  stance / invuln re-sync only on the next host change or ~2 s heartbeat → brief wrong stance on
+  re-approach. Proper fix = host-side per-peer online tracking (**Stage B**).
+
+**NOT done (deferred):** `move_to_dead` + dead-table (Lua-quest grind); `alive=1` runtime-online
+hardcode; multi-peer stale position (Stage B); full offline-world replication (Stage D.2 = current-level
+offline dynamic layer for role markers + offline corpses).
+
+### Stage D.2 — current-level offline dynamic layer (role markers)  ← NEXT, NOT STARTED
+Stream the current level's **offline dynamic** NPCs (sync-uid + position/graph + role metadata) so the
+peer populates them as offline mirrors → medic/technician/trader (dynamic stalker) **map markers** show
+even when the NPC is offline-and-far on a big map (Marsh/Zaton), and they online correctly on approach.
+Scope: current level only, dynamics only — NOT warfare/cross-level. First step: study the existing PDA
+role-marker sync ([xrr_pda_role.cpp](../src/xrGame/xrRazom/sync/xrr_pda_role.cpp)) + the join bulk to
+see exactly why offline-far role NPCs are missed today, then a focused plan.
+
+**Test (single-peer):** (1) NPC walks far from BOTH players → mirror engine-offlines; walk back →
+SAME mirror reappears correct (weapon/state/alive), no duplicate, no missing. (2) Kill an NPC near
+you, walk away (mirror offlines), walk back → it's a **corpse**, not resurrected alive. (3) Kill an
+NPC, let the corpse clean up / scripted-despawn → corpse mirror disappears on the peer (release-seam
+fix). (4) General no-regression on fights / spawn-despawn churn.
 
 ### Stage D — offline-squad streaming (`JOIN_SQUADS` / `SQUAD_DELTA`)
 Replicate the host's ~38-squad layer so the peer's registry knows offline NPCs; online transition

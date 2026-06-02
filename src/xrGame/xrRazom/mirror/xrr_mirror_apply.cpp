@@ -40,6 +40,10 @@ void xrr_clear_monster_ability_state()
 #include "xr_level_controller.h"
 #include "../xrServerEntities/inventory_space.h"
 #include "Level.h"
+#include "ai_space.h"                 // ai().get_alife() — reposition offline mirror CSEs
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
+#include "xrServer_Objects_ALife.h"   // CSE_Abstract::o_Position
 #include "ai_monster_space.h"
 #include "ai/monsters/basemonster/base_monster.h"
 #include "ai/monsters/control_animation_base.h"
@@ -774,7 +778,25 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         if (client_id == u16(-1)) continue;
 
         CObject* obj = Level().Objects.net_Find(client_id);
-        if (!obj) continue;
+        if (!obj)
+        {
+            // The mirror exists but is OFFLINE on this peer — the peer's own a-life
+            // switched its CObject out by distance (peer-autonomous model). The host
+            // still streams this NPC's position to us (it's online on the host, near
+            // some player), so keep the OFFLINE CSE positioned from that stream: when
+            // the peer approaches, the engine onlines the mirror at the CORRECT spot
+            // instead of a frozen one — this closes the missing-NPC-on-travel gap.
+            //
+            // POSITION ONLY — never push AI / anim / health / weapon state onto an
+            // offline entity. That is the online↔offline data-separation invariant the
+            // model requires; the net_Find result IS the online/offline tag here, so
+            // the two paths can never cross.
+            if (mask & AI_POS)
+                if (const CALifeSimulator* ca = ai().get_alife())
+                    if (CSE_Abstract* se = ca->objects().object(client_id, true))
+                        se->o_Position = pos;
+            continue;
+        }
 
         CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);
         if (!mon) continue;

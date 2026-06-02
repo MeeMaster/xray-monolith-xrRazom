@@ -286,6 +286,11 @@ void CALifeSimulatorBase::release(CSE_Abstract* abstract, bool alife_query)
 	// is harmless.
 	xrr_on_alife_actor_item_release(abstract->ID, abstract->ID_Parent);
 
+	// xrRazom: creature-release seam (Stage C). True teardown of a mirrored NPC /
+	// monster / crow — broadcasts ENTITY_RELEASED so peers GE_DESTROY the mirror.
+	// Filters to creatures internally; no-op on peer / solo / for items.
+	xrr_on_alife_entity_release(abstract);
+
 	if (!object->children.empty())
 	{
 		u32 children_count = object->children.size();

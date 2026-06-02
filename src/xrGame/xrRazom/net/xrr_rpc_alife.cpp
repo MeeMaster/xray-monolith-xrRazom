@@ -19,6 +19,7 @@
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
+#include "xrServer_Objects_ALife_Monsters.h"   // CSE_ALifeCreatureAbstract::set_health (dead-on-offline)
 
 void xrr_handle_peer_npc_hit(XrrReader& rd);
 void xrr_handle_peer_actor_hit(XrrReader& rd);
@@ -185,11 +186,26 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         }
         else if (!obj)
         {
-            // Mirror spawn was registered but its CObject isn't online yet (setup
-            // pass still pending). net_Find found nothing, so the Die above was a
-            // no-op and the mirror would otherwise come up alive and run in place.
-            // Flip the queued setup to a corpse so it ragdolls on arrival.
+            // No live CObject — the mirror is either mid-spawn (setup pending) or the
+            // peer-autonomous engine has offlined it (peer far). The Die() above was a
+            // no-op; flip any queued setup to a corpse, and zero the CSE health so the
+            // mirror onlines DEAD (not resurrected alive) whenever the peer next nears
+            // it — that resurrect prevention is the critical part.
+            //
+            // It does NOT itself build a visible ragdoll for a death that landed while
+            // the mirror was offline (the engine builds the ragdoll from the Die()
+            // EVENT, not from a health-0 spawn). That missing-corpse-on-approach case
+            // is a non-critical mid-rework gap, left for the full offline map
+            // population (Stage D.2) to cover properly rather than band-aided here.
+            // objects() is only reachable via the const overload (the non-const path
+            // is protected through the virtual base); the returned CSE is still mutable.
             mgr->mirrors().mark_pending_setup_dead(client_id);
+            if (const CALifeSimulator* ca = ai().get_alife())
+            {
+                CSE_Abstract* se = ca->objects().object(client_id, true);
+                if (auto* cr = smart_cast<CSE_ALifeCreatureAbstract*>(se))
+                    cr->set_health(0.f);
+            }
         }
         return true;
     }

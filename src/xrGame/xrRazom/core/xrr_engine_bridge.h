@@ -224,6 +224,19 @@ void xrr_on_item_condition_set(u16 item_id, float new_condition);
 // No-op on host, outside an active session, or for non-actor items.
 void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id);
 
+// Called from CALifeSimulatorBase::release for every alife object about to be
+// destroyed — the TRUE teardown seam (corpse cleanup, scripted despawn /
+// release_object, squad-member removal, GE_DESTROY processing), distinct from the
+// a-life OFFLINE switch (xrr_on_alife_npc_offline), which keeps the entity. On the
+// host this broadcasts ENTITY_RELEASED for CREATURES (stalkers / monsters / crows
+// — filtered via se->cast_creature_abstract(), so items / physics / world objects
+// are untouched) so each peer GE_DESTROYs the mirror and drops its record, then
+// releases the host_id↔uid pair. Takes the CSE_Abstract (not just the id) so the
+// creature test works even when the entity is offline (no live CObject to find).
+// No-op on peer / outside an active session / for player dummies.
+class CSE_Abstract;
+void xrr_on_alife_entity_release(CSE_Abstract* se);
+
 // Called from CWeaponMagazined::ReloadMagazine after the magazine fill
 // loop + empty-husk check. Emits two INV_ITEM_OP deltas:
 //   - MUTATE(AMMO_ELAPSED) on the weapon — magazine count after reload
