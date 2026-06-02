@@ -16,8 +16,8 @@ combat / death channel — 7 commits (A.1–A.7), each verified in-game with no
 regression. The recycle-induced "random missing / extra mirror NPC" instability is
 fixed where it actually occurs, and the 5 s pending-note TTL is deleted.
 
-**Next: architecture stages E → B → C → D.** Stage E (peer engine guard) is **not yet
-started** (injection point identified — see below).
+**Next: architecture stages B → C → D.** Stage E (peer engine guard) is
+**VERIFIED in-game** (peer native `alive=0`, no regression). See its section below.
 
 **Deferred by user decision:** the "grind" — migrating the corpse/loot/trade/PDA/
 world-item/Lua host-id surface and deleting the dead-table + live dual-map — happens
@@ -134,27 +134,46 @@ this surface *after* the architecture stages.
 
 ## Architecture stages (remaining) — from the brief
 
-### Stage E — peer engine guard  ← NEXT, NOT STARTED
+### Stage E — peer engine guard  ← IMPLEMENTED, PENDING IN-GAME TEST (uncommitted)
 Make "only host-driven mirror creatures may go online on the peer" a **hard engine invariant**
 (replaces reliance on the fragile Lua NOPs).
 
-- Add bridge predicate `bool xrr_peer_blocks_online(u16 id)` (declare in
-  [xrr_engine_bridge.h](../src/xrGame/xrRazom/core/xrr_engine_bridge.h), implement in
-  `xrr_mirror_registry.cpp` next to the other predicates): returns true when session active **&&
-  not host && the entity is a creature/group && NOT a known mirror (`!is_mirror`) && not a player
-  dummy**. Returns false off-session / on host → vanilla path byte-for-byte unchanged.
-- **Injection point (identified):** `CSE_ALifeDynamicObject::try_switch_online`
-  ([alife_dynamic_object.cpp:161-170](../src/xrGame/alife_dynamic_object.cpp#L161)) — right where
-  the `xrr_nearest_actor_distance` block decides to `alife().switch_online(this)`. Add the guard
-  there: if `xrr_peer_blocks_online(ID)` → `on_failed_switch_online(); return;`. Also the group
-  path `CSE_ALifeOnlineOfflineGroup` ([alife_online_offline_group.cpp:188](../src/xrGame/alife_online_offline_group.cpp#L188)).
-- **Why it's safe re: mirrors:** mirrors are spawned `switch_online`'d **manually** and pinned
-  `can_switch_online(false)` ([xrr_mirror_spawn.cpp:205-210](../src/xrGame/xrRazom/mirror/xrr_mirror_spawn.cpp#L205)),
-  so they never reach the *autonomous* `try_switch_online` path the guard sits in. The guard only
-  blocks the peer's *native* creatures.
-- Acceptance: `run_string xrr_probe()` on peer shows native `alive=0` **even with the Lua NOPs in
-  xrr_patch_client temporarily removed** (proves the engine guard alone holds). Then keep the Lua
-  NOPs as defense-in-depth (or remove — team call).
+**As built (3 edits + 1 doc):**
+- **Predicate `bool xrr_peer_blocks_online(u16 id)`** — declared in
+  [xrr_engine_bridge.h](../src/xrGame/xrRazom/core/xrr_engine_bridge.h) (next to `xrr_session_active`),
+  implemented in [xrr_mirror_registry.cpp](../src/xrGame/xrRazom/mirror/xrr_mirror_registry.cpp)
+  (next to `xrr_session_active`). Returns true **only** when `session active && !host && !is_mirror(id)
+  && !is_player_dummy_local(id)`; false on host / solo / for mirrors+proxies. It does **not** see the
+  CSE type or the actor — the caller filters those (see below).
+- **Individual-creature path:** [alife_dynamic_object.cpp](../src/xrGame/alife_dynamic_object.cpp)
+  `CSE_ALifeDynamicObject::try_switch_online`, inserted right after the schedulable block and **before**
+  the `can_switch_online()` check (so it also pre-empts the `!can_switch_offline()` force-online branch):
+  `if (cast_creature_abstract() && ID != alife().graph().actor()->ID && xrr_peer_blocks_online(ID)) { on_failed_switch_online(); return; }`.
+  `cast_creature_abstract()` (virtual on `CSE_Abstract`, returns non-null only for creature CSEs — no
+  smart_cast/include needed) filters out items/physics/world objects so those still come online natively;
+  the **`ID != actor->ID` exclusion is load-bearing** — the peer's own actor is a `CSE_ALifeCreatureAbstract`
+  and would otherwise be blocked.
+- **Squad-group path:** [alife_online_offline_group.cpp](../src/xrGame/alife_online_offline_group.cpp)
+  `CSE_ALifeOnlineOfflineGroup::try_switch_online`, after the `m_members.empty()` check:
+  `if (xrr_peer_blocks_online(ID)) { on_failed_switch_online(); return; }`. A group id is never a
+  mirror/proxy, so the predicate reduces to "this is a peer" → blocks every native squad on the peer.
+- **No wire change** → `XRR_PROTOCOL_VERSION` stays `10`.
+
+**Coverage proof:** the autonomous a-life update reaches creatures only via
+`CALifeSwitchManager::try_switch_online` → `I->try_switch_online()`
+([alife_switch_manager.cpp:203](../src/xrGame/alife_switch_manager.cpp#L203)), which resolves to one of
+the two guarded overrides. The respawner path (`CSE_ALifeGroupAbstract::try_switch_online`) delegates to
+`base()->try_switch_online()` → the guarded base. No bypass. Manual `switch_online` (mirror spawn) is a
+different path and intentionally unguarded.
+
+**Why it's safe re: mirrors:** mirrors are spawned `switch_online`'d **manually** and pinned
+`can_switch_online(false)` ([xrr_mirror_spawn.cpp:205-210](../src/xrGame/xrRazom/mirror/xrr_mirror_spawn.cpp#L205)),
+so they never reach the *autonomous* `try_switch_online` path; and even if one did, the predicate clears it
+(`is_mirror` → false-block). The guard only blocks the peer's *native* creatures/squads.
+
+**Acceptance:** `run_string xrr_probe()` on peer shows native `alive=0`. Stronger proof (optional): temporarily
+remove the Lua NOPs in `xrr_patch_client` and confirm native `alive=0` still holds (engine guard alone).
+Then keep the Lua NOPs as defence-in-depth.
 
 ### Stage B — per-peer lifecycle routing
 Move `ALIFE_ENTITY_ONLINE` / `ENTITY_RELEASED` (+ new `OFFLINE`) from `send_rpc_all` to

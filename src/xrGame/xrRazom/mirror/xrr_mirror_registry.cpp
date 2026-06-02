@@ -384,6 +384,22 @@ bool xrr_session_active()
     return mgr && mgr->is_session_active();
 }
 
+// Peer-side hard invariant for the alife switch-online path (Stage E of the NPC
+// lifecycle rework). See xrr_engine_bridge.h for the full contract. Block the
+// peer's own native creatures/squads from going online; allow host-driven mirrors
+// and player-dummy proxies; no-op on host / solo.
+bool xrr_peer_blocks_online(u16 id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host())
+        return false;                          // host / solo — vanilla path untouched
+    if (mgr->mirrors().is_mirror(id))          // host-driven mirror creature — allowed online
+        return false;
+    if (mgr->is_player_dummy_local(id))        // remote-player avatar proxy — allowed online
+        return false;
+    return true;                               // peer's own native creature/squad — block
+}
+
 bool xrr_should_hold_load()
 {
     XrrNetManager* mgr = XrrNetManager::get();

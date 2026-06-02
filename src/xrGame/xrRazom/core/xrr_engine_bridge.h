@@ -452,6 +452,19 @@ bool xrr_is_peer_session();
 // Used by engine code to gate xrRazom-specific behavior overrides.
 bool xrr_session_active();
 
+// Peer-side a-life invariant: on a connected peer every creature's online/offline
+// lifecycle is host-authoritative, so the peer's OWN native creatures (and squad
+// groups) must NEVER autonomously switch online — the host streams the mirrors it
+// wants visible. Returns true ONLY on a peer, for an id that is neither a known
+// host-driven mirror nor a player-dummy proxy; the caller (the alife switch-online
+// path) then fails the transition and keeps the entity offline. Returns false on
+// host / solo (vanilla path byte-for-byte unchanged), and for mirrors/proxies
+// (which are manually onlined + pinned can_switch_online(false), so they never
+// reach the autonomous path anyway — this is defence-in-depth). The caller is
+// responsible for restricting the check to creature CSEs (cast_creature_abstract)
+// and for excluding the local actor; this predicate does not see the CSE type.
+bool xrr_peer_blocks_online(u16 id);
+
 // Peer-side level-transition load-screen hold. Returns true while the peer is
 // mid host-directed transition and the host's full join bulk (incl. mirror NPC
 // spawns) has not yet arrived/applied. Called every frame from

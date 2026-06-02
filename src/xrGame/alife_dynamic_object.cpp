@@ -146,6 +146,21 @@ void CSE_ALifeDynamicObject::try_switch_online()
 			alife().scheduled().add(this);
 	}
 
+	// xrRazom: on a peer, every creature's online/offline lifecycle is
+	// host-authoritative. Block the peer's OWN native creatures from autonomously
+	// switching online — the host streams the mirrors it wants visible. Mirrors and
+	// player-dummy proxies are manually onlined + pinned can_switch_online(false),
+	// so they never reach this autonomous path (and the predicate clears them
+	// anyway). cast_creature_abstract() returns 0 for items / physics / world
+	// objects, so those keep coming online natively; the local actor is excluded
+	// explicitly. No-op on host / solo (predicate returns false).
+	if (cast_creature_abstract() && ID != alife().graph().actor()->ID &&
+	    xrr_peer_blocks_online(ID))
+	{
+		on_failed_switch_online();
+		return;
+	}
+
 	if (!can_switch_online())
 	{
 		on_failed_switch_online();
