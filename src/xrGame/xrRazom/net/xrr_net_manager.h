@@ -238,7 +238,7 @@ public:
     // disconnects). NPC death must visually ragdoll, so peer calls CEntityAlive::Die
     // on the mirror instead of releasing the server entity.
     void rpc_npc_died(u32 host_id);
-    void rpc_peer_npc_killed(u32 host_id);
+    void rpc_peer_npc_killed(u32 sync_uid);   // peer→host; host resolves uid to its current id
     void send_npc_weapon_change(u32 host_id, pcstr section, u8 slot);
     // Send full inventory for a mirrored NPC. payload is a binary list of
     // XrrItemSnapshot entries: w_u16(count) then count * snapshot blobs.

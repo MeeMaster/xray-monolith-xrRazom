@@ -10,6 +10,7 @@
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_artifact_sync.h"
 #include "../sync/xrr_entity_release.h"
+#include "../sync/xrr_sync_uid.h"   // xrr_host_id_for_uid (PEER_NPC_KILLED resolve)
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -276,9 +277,14 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     case XrrMsgType::PEER_NPC_KILLED:
     {
         u64 sender_netid = rd.r_u64();
-        u32 host_id      = rd.r_u32();
+        u32 sync_uid     = rd.r_u32();
 
         if (!g_pGameLevel) return true;
+
+        // The peer can't know the host's (possibly recycled) id — resolve the
+        // host's current id from the never-recycled uid the host minted.
+        u32 host_id = xrr_host_id_for_uid(sync_uid);
+        if (host_id == 0) return true;   // uid unknown (already released)
 
         CObject* obj = Level().Objects.net_Find(static_cast<u16>(host_id));
         CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);

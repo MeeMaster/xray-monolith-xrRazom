@@ -92,11 +92,11 @@ void XrrNetManager::rpc_npc_died(u32 host_id)
     send_rpc_all(XrrMsgType::NPC_DIED, w.buf);
 }
 
-void XrrNetManager::rpc_peer_npc_killed(u32 host_id)
+void XrrNetManager::rpc_peer_npc_killed(u32 sync_uid)
 {
     XrrWriter w;
     w.w_u64(get_my_snetid());  // sender netid → host resolves peer's proxy for kill attribution
-    w.w_u32(host_id);
+    w.w_u32(sync_uid);         // never-recycled identity; host resolves to its current id
     if (!m_is_host && m_client.is_connected())
         m_rpc.send_reliable(m_client.connection(), XrrMsgType::PEER_NPC_KILLED, w.buf);
 }
@@ -440,7 +440,7 @@ void xrr_on_entity_die(CGameObject* victim)
     u32 hid = mgr->mirrors().host_id(victim->ID());
     if (hid == 0) return;
     if (mgr->is_player_dummy(hid)) return;
-    mgr->rpc_peer_npc_killed(hid);
+    mgr->rpc_peer_npc_killed(mgr->mirrors().uid_of_client(victim->ID()));
 }
 
 // ── Corpse finalize ──────────────────────────────────────────────────────────
@@ -526,6 +526,6 @@ void xrr_on_crow_die(CGameObject* crow)
         // Move to dead table first so the NPC_DIED that bounces back
         // from host doesn't re-fire Die() or echo PEER_NPC_KILLED.
         mgr->mirrors().move_to_dead(hid);
-        mgr->rpc_peer_npc_killed(hid);
+        mgr->rpc_peer_npc_killed(mgr->mirrors().uid_of_client(crow->ID()));
     }
 }
