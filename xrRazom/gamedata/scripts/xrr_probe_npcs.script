@@ -1,0 +1,175 @@
+--[[
+  xrRazom — TEMPORARY diagnostic probe.
+
+  Console:  run_string xrr_probe()
+
+  Answers two design questions for the shadow-registry rework:
+    #1  Does the peer's engine bring its OWN all.spawn NPCs online (real
+        CObjects beside the host mirrors)?  -> ONLINE creatures: native(alive)
+    #2  How big is the offline NPC population the host would have to stream?
+        In Anomaly offline NPCs are packed inside SQUADS (sim_squad), not kept
+        as individual alife objects, so we size via sim_board, not iterate.
+
+  Reports, for the current level:
+    • ONLINE creatures split by origin: native / mirror / player-dummy
+      (every NATIVE-ONLINE listed with id, section, alive, dist — on a healthy
+       peer the alive count must be 0)
+    • raw alife iterate totals (all / online / offline) — proves whether
+      individual offline creature CSEs exist at all
+    • SQUADS on this level + their member totals, online vs offline — the real
+      #2 magnitude
+
+  Output tagged [xrr-probe]. Pure Lua, no engine build. DELETE this file + the
+  xrr_probe_npcs.activate() call in xrr_callbacks once diagnosis is done.
+
+  NOTE: printf(fmt, ...) does NOT format in this build — every line is
+  pre-built with string.format and passed as a single string.
+]]
+
+local armed = false
+
+local function is_mirror(id)
+    local ok, hid = pcall(function() return XrrMirrors():HostId(id) end)
+    return ok and hid and hid ~= 0
+end
+
+local function is_dummy(id)
+    local ok, d = pcall(function() return XrrPlayers():IsPlayerDummy(id) end)
+    return ok and d == true
+end
+
+local function level_id_of_gvid(gvid)
+    if not gvid then return nil end
+    local ok, lid = pcall(function() return game_graph():vertex(gvid):level_id() end)
+    return ok and lid or nil
+end
+
+local function section_of(se)
+    local ok, s = pcall(function() return se:section_name() end)
+    return ok and s or "?"
+end
+
+local function P(s) printf(s) end   -- single-string log helper
+
+-- ── #1 + raw totals: walk the alife object registry ──────────────────────────
+local function scan_objects(sim, actor_id, apos)
+    local iter_total, iter_online, iter_offline = 0, 0, 0
+    local na, nd, nm, ndum = 0, 0, 0, 0   -- native-alive, native-dead, mirror, dummy
+    local native_lines = {}
+
+    sim:iterate_objects(function(se)
+        pcall(function()
+            iter_total = iter_total + 1
+            local id  = se.id
+            if id == actor_id then return end
+
+            local obj = level.object_by_id(id)   -- non-nil => online on this level
+            if obj then iter_online = iter_online + 1 else iter_offline = iter_offline + 1 end
+
+            -- #1 is an ONLINE question; only classify online creatures.
+            if not obj then return end
+            if not (IsStalker(obj) or IsMonster(obj)) then return end
+
+            if is_dummy(id) then
+                ndum = ndum + 1
+            elseif is_mirror(id) then
+                nm = nm + 1
+            else
+                local alive = false
+                pcall(function() alive = obj:alive() end)
+                if alive then na = na + 1 else nd = nd + 1 end
+                if #native_lines < 80 then
+                    local d = -1
+                    pcall(function() d = obj:position():distance_to(apos) end)
+                    native_lines[#native_lines + 1] = string.format(
+                        "[xrr-probe]   NATIVE-ONLINE id=%d sec=%s alive=%s dist=%.1f",
+                        id, section_of(se), tostring(alive), d)
+                end
+            end
+        end)
+    end)
+
+    return iter_total, iter_online, iter_offline, na, nd, nm, ndum, native_lines
+end
+
+-- ── #2: size the offline population via sim_board squads ──────────────────────
+local function scan_squads(cur_lid)
+    local squads_lvl, members_lvl, members_online, members_offline = 0, 0, 0, 0
+    pcall(function()
+        local board = sim_board.get_sim_board()
+        if not board or not board.squads then return end
+        for sid, sq in pairs(board.squads) do
+            pcall(function()
+                local squad = sq
+                if type(squad) ~= "table" and type(squad) ~= "userdata" then
+                    squad = alife():object(sid)
+                end
+                if not squad then return end
+                local gvid = squad.m_game_vertex_id
+                if cur_lid ~= nil and level_id_of_gvid(gvid) ~= cur_lid then return end
+
+                squads_lvl = squads_lvl + 1
+                local cnt = 0
+                pcall(function() cnt = squad:npc_count() end)
+                members_lvl = members_lvl + cnt
+
+                -- Online vs offline per member (online == has a level CObject).
+                pcall(function()
+                    for m in squad:squad_members() do
+                        local mid = m.id
+                        if mid and level.object_by_id(mid) then
+                            members_online = members_online + 1
+                        else
+                            members_offline = members_offline + 1
+                        end
+                    end
+                end)
+            end)
+        end
+    end)
+    return squads_lvl, members_lvl, members_online, members_offline
+end
+
+local function run_probe()
+    local sim = alife()
+    if not sim or not db.actor then
+        P("[xrr-probe] no alife / no actor — run in-game")
+        return
+    end
+
+    local is_host = false
+    pcall(function() is_host = XrrNet():IsHost() end)
+
+    local cur_lid = nil
+    pcall(function() cur_lid = game_graph():vertex(db.actor:game_vertex_id()):level_id() end)
+    local lvl_name = level.name()
+    local apos     = db.actor:position()
+    local actor_id = db.actor:id()
+
+    local iter_total, iter_online, iter_offline, na, nd, nm, ndum, native_lines =
+        scan_objects(sim, actor_id, apos)
+    local sq_lvl, mem_lvl, mem_on, mem_off = scan_squads(cur_lid)
+
+    P(string.format("[xrr-probe] ===== NPC PROBE  host=%s  level=%s =====",
+        tostring(is_host), tostring(lvl_name)))
+    P(string.format("[xrr-probe] alife iterate: total=%d  online=%d  offline=%d",
+        iter_total, iter_online, iter_offline))
+    P(string.format("[xrr-probe] ONLINE creatures: native=%d (alive=%d dead=%d)  mirror=%d  dummy=%d",
+        na + nd, na, nd, nm, ndum))
+    P("[xrr-probe] (dead 'native' are usually mirror corpses — move_to_dead hides them from HostId)")
+    for _, line in ipairs(native_lines) do P(line) end
+    if (na + nd) > #native_lines then
+        P(string.format("[xrr-probe]   (+%d more native-online not listed)", (na + nd) - #native_lines))
+    end
+    P(string.format("[xrr-probe] SQUADS on this level: %d   members=%d (online=%d offline=%d)",
+        sq_lvl, mem_lvl, mem_on, mem_off))
+    P("[xrr-probe] ===== END PROBE =====")
+end
+
+-- Expose the global so it's callable as:  run_string xrr_probe()
+function activate()
+    if armed then return end
+    armed = true
+    _G.xrr_probe = run_probe
+    P("[xrr-probe] armed — type `run_string xrr_probe()` in console")
+end
