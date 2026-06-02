@@ -142,17 +142,20 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     case XrrMsgType::NPC_DIED:
     {
         u32 host_id = rd.r_u32();
+        u32 uid     = rd.r_u32();
         auto* mgr = XrrNetManager::get();
         if (!mgr || !g_pGameLevel) return true;
 
-        u16 client_id = mgr->mirrors().client_id(host_id);
+        // Recycle-safe: client_id_by_uid covers both live and corpse mirrors (the
+        // uid map persists through move_to_dead), so a single lookup replaces the
+        // old live + client_id_including_dead pair.
+        u16 client_id = mgr->mirrors().client_id_by_uid(uid);
         if (client_id == u16(-1))
         {
-            // Death beat the mirror's queued spawn (no live or dead mapping yet):
-            // remember it so the spawn comes up as a corpse, not a live NPC
-            // running in place.
-            if (mgr->mirrors().client_id_including_dead(host_id) == u16(-1))
-                mgr->mirrors().note_pending_dead(host_id);
+            // Death beat the mirror's queued spawn (uid not mapped yet): remember
+            // it (host-id-keyed pending, re-keyed in M7) so the spawn comes up as
+            // a corpse, not a live NPC running in place.
+            mgr->mirrors().note_pending_dead(host_id);
             return true;
         }
 

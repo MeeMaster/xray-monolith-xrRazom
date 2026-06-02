@@ -17,7 +17,8 @@
 //   6: ALIFE_NPC_STATE_BULK/NPC_SHOTS keyed by sync-uid; STALKER_PLANNER_EDGE u16→u32 uid
 //   7: SCRIPT_ANIM/MONSTER_ABILITY keyed by sync-uid; MONSTER_CONTROL_EDGE u16→u32 uid
 //   8: WEAPON_CHANGE/NPC_INVENTORY/GRENADE(thrower) keyed by sync-uid; TELE_GRAB monster u16→u32
-static constexpr u8 XRR_PROTOCOL_VERSION = 8;
+//   9: NPC_DIED carries host_id+uid (uid drives the recycle-safe client lookup)
+static constexpr u8 XRR_PROTOCOL_VERSION = 9;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

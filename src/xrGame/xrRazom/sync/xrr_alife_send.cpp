@@ -83,8 +83,12 @@ void XrrNetManager::rpc_entity_released(u32 host_id)
 
 void XrrNetManager::rpc_npc_died(u32 host_id)
 {
+    // Both ids: uid drives the recycle-safe client lookup on the peer; host_id
+    // still feeds the (host-id-keyed) move_to_dead / pending-dead machinery,
+    // which is re-keyed + the dead-table/TTL retired in the M7 cleanup.
     XrrWriter w;
     w.w_u32(host_id);
+    w.w_u32(xrr_uid_for_host_id(host_id));
     send_rpc_all(XrrMsgType::NPC_DIED, w.buf);
 }
 
