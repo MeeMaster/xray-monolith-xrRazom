@@ -140,7 +140,7 @@ enum class XrrMsgType : u8
 
     // --- NPC / alife sync ---
     ALIFE_ENTITY_ONLINE     = 0x3B,  // entity went online on host level → create mirror on client
-    ENTITY_RELEASED         = 0x3C,  // entity died/released on host → release mirror on client
+    ENTITY_RELEASED         = 0x3C,  // entity TRULY released on host (corpse cleanup / scripted despawn / proxy teardown) → tear down mirror. NOT death (NPC_DIED) or offline (no msg) — see D.1.
     ALIFE_NPC_STATE_BULK    = 0x3D,  // per-tick delta state for online stalkers/monsters
     ALIFE_NPC_SCRIPT_ANIM   = 0x3E,  // NPC play_cycle / add_animation event (sentinel flags 0xFF/0xFE/0xFD reuse it)
     ALIFE_NPC_WEAPON_CHANGE = 0x3F,  // NPC active weapon section changed

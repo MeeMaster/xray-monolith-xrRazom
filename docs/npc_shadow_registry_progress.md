@@ -37,6 +37,7 @@ world-item/Lua host-id surface and deleting the dead-table + live dual-map — h
 | A.6 | `09cb022e` | **deleted** the 5 s `pending_dead`/`pending_released` TTL (uid-keyed sets now) |
 | A.7 | `270bc996` | `PEER_NPC_KILLED`, `PEER_NPC_HIT`, `NPC_HIT_PEER` |
 | E   | `d18353a4` | peer engine guard `xrr_peer_blocks_online` in the two alife switch-online paths |
+| D.1 | `e0cde469` | peer-autonomous mirrors (unpinned) + true-release seam + offline-CSE reposition + NPC_DIED dead-on-offline; proto 11 |
 
 **Uncommitted (intentionally):** `xrr_probe_npcs.script` + its `xrr_callbacks.script`
 activate line (the temp diagnostic probe — see bottom), and `docs/npc_shadow_registry_brief.md`.
@@ -133,9 +134,23 @@ this surface *after* the architecture stages.
 
 ---
 
-## Architecture stages (remaining) — from the brief
+## Architecture stages — taxonomy consolidated 2026-06-02
 
-### Stage E — peer engine guard  ← IMPLEMENTED, PENDING IN-GAME TEST (uncommitted)
+> The brief's 5 stages (A/E/B/C/D) assumed an OFFLINE-message + persistent-CSE design.
+> We pivoted to the **peer-autonomous** model, which collapsed the taxonomy:
+> - **A** (sync-uid) — done. **E** (peer engine guard) — done.
+> - **D.1** (peer-autonomous mirrors + release seam) — done. **Replaced briefed C** (the
+>   OFFLINE-message persistent-record approach is dead) and **absorbed briefed B's goal** for
+>   the *online* tier — the peer's engine autonomously onlines only what's near it, i.e. per-peer
+>   relevance for free.
+> - **D.2** (offline dynamic layer) — next. The briefed D, and it **subsumes what C was reaching
+>   for** (persistent peer-side knowledge of offline entities) — implemented as host-streamed
+>   offline population, not an OFFLINE message.
+> So there is **no separate "C"** anymore; "the offline layer" is one concept split into D.1
+> (entities near the peer) + D.2 (entities offline/far on the host). Residual **B** = trimming
+> host→far-peer bandwidth, a low-priority optimization, not a correctness stage.
+
+### Stage E — peer engine guard  ← DONE (`d18353a4`)
 Make "only host-driven mirror creatures may go online on the peer" a **hard engine invariant**
 (replaces reliance on the fragile Lua NOPs).
 
@@ -176,10 +191,12 @@ so they never reach the *autonomous* `try_switch_online` path; and even if one d
 remove the Lua NOPs in `xrr_patch_client` and confirm native `alive=0` still holds (engine guard alone).
 Then keep the Lua NOPs as defence-in-depth.
 
-### Stage B — per-peer lifecycle routing
-Move `ALIFE_ENTITY_ONLINE` / `ENTITY_RELEASED` (+ new `OFFLINE`) from `send_rpc_all` to
-`send_rpc_to(peer)`, decided by each peer's proxy bubble (host already tracks `PeerView`). Fixes
-the union-broadcast "extra NPCs mirrored near peers who aren't there."
+### Stage B — per-peer lifecycle routing  ← LARGELY ABSORBED by D.1
+The briefed plan: move `ALIFE_ENTITY_ONLINE`/`ENTITY_RELEASED` from `send_rpc_all` to per-peer sends.
+**Now mostly moot:** with peer-autonomy (D.1) the peer's engine onlines only NPCs near *its* actor, so
+"extra NPCs mirrored near peers who aren't there" no longer happens regardless of the broadcast fan-out.
+The CSE spawn/release is still union-broadcast (cheap — offline CSEs, no CObject), and the *state* stream
+is already per-peer (the LOD). Residual = trimming host→far-peer state bandwidth; low-priority optimization.
 
 ### Stage D.1 — peer-autonomous mirrors (gap-closer) + true-release seam  ← IMPLEMENTED, PENDING IN-GAME TEST (uncommitted)
 **Final design (user calls 2026-06-02):** there is no `ALIFE_ENTITY_OFFLINE` message. The peer's own
@@ -239,13 +256,18 @@ spawns+kills an NPC near host, TP peer to host → **corpse not visible** (known
 hardcode; multi-peer stale position (Stage B); full offline-world replication (Stage D.2 = current-level
 offline dynamic layer for role markers + offline corpses).
 
-### Stage D.2 — current-level offline dynamic layer (role markers)  ← NEXT, NOT STARTED
-Stream the current level's **offline dynamic** NPCs (sync-uid + position/graph + role metadata) so the
-peer populates them as offline mirrors → medic/technician/trader (dynamic stalker) **map markers** show
-even when the NPC is offline-and-far on a big map (Marsh/Zaton), and they online correctly on approach.
-Scope: current level only, dynamics only — NOT warfare/cross-level. First step: study the existing PDA
-role-marker sync ([xrr_pda_role.cpp](../src/xrGame/xrRazom/sync/xrr_pda_role.cpp)) + the join bulk to
-see exactly why offline-far role NPCs are missed today, then a focused plan.
+### Stage D.2 — current-level offline dynamic layer (role markers)  ← INVESTIGATED; plan written, NOT STARTED
+Stream the current level's **offline dynamic** NPCs (sync-uid + position/graph) so the peer pre-spawns
+them as **offline mirror CSEs** → medic/technician/trader (dynamic stalker) **map markers** + warfare
+faction spots show even when the NPC is offline-and-far (Marsh/Zaton), and they online correctly on
+approach (D.1 handoff, same sync-uid → no duplicate). Scope: current level, dynamics — NOT
+warfare/cross-level (wire shaped to extend later, not cornerstoned).
+
+**Full investigation + staged plan + open questions:** [npc_offline_layer_d2_brief.md](npc_offline_layer_d2_brief.md).
+Key finding: online bulk is online-only; faction bulk already enumerates offline squads but the peer
+can't render without the anchor mirrored; role markers need the offline mirror + a `net_Find` relax in
+`apply_add_local`. Key open question: does the host keep the role map-spot when the NPC offlines (if yes,
+role sync already covers it once the peer can resolve the mirror).
 
 **Test (single-peer):** (1) NPC walks far from BOTH players → mirror engine-offlines; walk back →
 SAME mirror reappears correct (weapon/state/alive), no duplicate, no missing. (2) Kill an NPC near
