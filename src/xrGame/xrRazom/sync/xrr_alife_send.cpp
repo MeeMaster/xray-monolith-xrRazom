@@ -100,7 +100,7 @@ void XrrNetManager::rpc_peer_npc_killed(u32 host_id)
 void XrrNetManager::send_npc_weapon_change(u32 host_id, pcstr section, u8 slot)
 {
     XrrWriter w;
-    w.w_u32(host_id);
+    w.w_u32(xrr_uid_for_host_id(host_id));   // never-recycled identity
     w.w_str(section);
     w.w_u8(slot);
     send_rpc_all(XrrMsgType::ALIFE_NPC_WEAPON_CHANGE, w.buf);

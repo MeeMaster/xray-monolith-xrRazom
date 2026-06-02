@@ -16,7 +16,8 @@
 //   5: ALIFE_ONLINE_BULK/ENTITY_ONLINE carry sync-uid; ENTITY_RELEASED host_id+uid
 //   6: ALIFE_NPC_STATE_BULK/NPC_SHOTS keyed by sync-uid; STALKER_PLANNER_EDGE u16→u32 uid
 //   7: SCRIPT_ANIM/MONSTER_ABILITY keyed by sync-uid; MONSTER_CONTROL_EDGE u16→u32 uid
-static constexpr u8 XRR_PROTOCOL_VERSION = 7;
+//   8: WEAPON_CHANGE/NPC_INVENTORY/GRENADE(thrower) keyed by sync-uid; TELE_GRAB monster u16→u32
+static constexpr u8 XRR_PROTOCOL_VERSION = 8;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

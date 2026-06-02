@@ -193,22 +193,22 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     }
     case XrrMsgType::ALIFE_NPC_WEAPON_CHANGE:
     {
-        u32        host_id = rd.r_u32();
-        XrrStrView sec     = rd.r_str();
-        u8         slot    = rd.r_u8();
+        u32        sync_uid = rd.r_u32();
+        XrrStrView sec      = rd.r_str();
+        u8         slot     = rd.r_u8();
         if (auto* mgr = XrrNetManager::get())
         {
             xr_string sec_str(sec.ptr, sec.len);
             // Route through apply_weapon_change so a change that outruns the mirror
             // spawn (mapping not registered yet / CObject offline) is deferred and
             // replayed rather than dropped.
-            mgr->mirrors().apply_weapon_change(host_id, slot, sec_str.c_str());
+            mgr->mirrors().apply_weapon_change(sync_uid, slot, sec_str.c_str());
         }
         return true;
     }
     case XrrMsgType::ALIFE_NPC_INVENTORY:
     {
-        u32 host_id   = rd.r_u32();
+        u32 sync_uid  = rd.r_u32();
         u16 client_id = rd.r_u16();          // host-side hint (0); peer resolves itself
         (void)client_id;
 
@@ -224,13 +224,13 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
 
         // Queue unconditionally — mirror may not be online for several ticks after
         // ALIFE_ONLINE_BULK arrives. drain runs each tick once net_Find resolves.
-        mgr->queue_npc_inventory(host_id, std::move(payload));
+        mgr->queue_npc_inventory(sync_uid, std::move(payload));
         return true;
     }
     case XrrMsgType::GRENADE_THROW:
     {
-        u32        host_id         = rd.r_u32();
-        u32        host_grenade_id = rd.r_u32();
+        u32        thrower_uid     = rd.r_u32();   // never-recycled identity of the thrower
+        u32        host_grenade_id = rd.r_u32();   // grenade entity id (item-map, unchanged)
         XrrStrView section         = rd.r_str();
         float ox = rd.r_f32(), oy = rd.r_f32(), oz = rd.r_f32();
         float vx = rd.r_f32(), vy = rd.r_f32(), vz = rd.r_f32();
@@ -238,10 +238,10 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         auto* mgr = XrrNetManager::get();
         if (!mgr) return true;
 
-        u16 client_id = mgr->mirrors().client_id(host_id);
+        u16 client_id = mgr->mirrors().client_id_by_uid(thrower_uid);
         if (client_id == u16(-1))
         {
-            Msg("![xrRazom] GRENADE_THROW: no mirror for host=%u", host_id);
+            Msg("![xrRazom] GRENADE_THROW: no mirror for thrower uid=%u", thrower_uid);
             return true;
         }
 

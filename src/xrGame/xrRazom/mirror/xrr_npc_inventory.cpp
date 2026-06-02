@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_npc_inventory_queue.h"
 #include "xrr_mirror_registry.h"
+#include "../sync/xrr_sync_uid.h"   // xrr_uid_for_host_id — never-recycled NPC identity
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_container_sync.h"
@@ -30,16 +31,16 @@ void XrrNetManager::send_npc_inventory(u64 peer_netid, u32 host_id, u16 client_i
                                        const xr_vector<u8>& payload)
 {
     XrrWriter w;
-    w.w_u32(host_id);
+    w.w_u32(xrr_uid_for_host_id(host_id));   // never-recycled identity (peer keys queue on this)
     w.w_u16(client_id);
     w.w_raw(payload.data(), static_cast<u16>(payload.size()));
     send_rpc_to(peer_netid, XrrMsgType::ALIFE_NPC_INVENTORY, w.buf);
 }
 
-void XrrNpcInventoryQueue::queue(u32 host_id, xr_vector<u8> payload)
+void XrrNpcInventoryQueue::queue(u32 sync_uid, xr_vector<u8> payload)
 {
     Entry e;
-    e.host_id     = host_id;
+    e.sync_uid    = sync_uid;
     e.payload     = std::move(payload);
     e.deadline_ms = Device.dwTimeGlobal + INVENTORY_QUEUE_TIMEOUT_MS;
     m_entries.push_back(std::move(e));
@@ -122,10 +123,10 @@ void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
     auto it = m_entries.begin();
     while (it != m_entries.end())
     {
-        // Corpse-on-join mirrors are moved to the dead table during setup
-        // (move_to_dead), so the live-only client_id() misses them and the
-        // payload would time out. Resolve via the dead table too.
-        const u16 cid = mirrors.client_id_including_dead(it->host_id);
+        // The sync-uid map persists across death (move_to_dead keeps it), so a
+        // single uid lookup resolves both live and corpse-on-join mirrors — no
+        // separate dead-table path needed.
+        const u16 cid = mirrors.client_id_by_uid(it->sync_uid);
         CObject* obj = (cid != u16(-1))
             ? Level().Objects.net_Find(cid)
             : nullptr;
@@ -145,8 +146,8 @@ void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
 
         if (Device.dwTimeGlobal >= it->deadline_ms)
         {
-            Msg("![xrRazom][Client] inventory queue timeout: host_id=%u (mirror never came online)",
-                it->host_id);
+            Msg("![xrRazom][Client] inventory queue timeout: uid=%u (mirror never came online)",
+                it->sync_uid);
             it = m_entries.erase(it);
             continue;
         }

@@ -606,16 +606,16 @@ private:
     XrrPlayerDummyRegistry   m_dummies;
     XrrNpcInventoryQueue     m_npc_inv_queue;
 public:
-    void queue_npc_inventory(u32 host_id, xr_vector<u8> payload)
+    void queue_npc_inventory(u32 sync_uid, xr_vector<u8> payload)
     {
-        m_npc_inv_queue.queue(host_id, std::move(payload));
+        m_npc_inv_queue.queue(sync_uid, std::move(payload));
     }
-    // True while an inventory snapshot for this host NPC is still queued. The mirror
-    // weapon arm waits on this so a join NPC equips the snapshot's weapon instead of
-    // fallback-spawning a duplicate.
-    bool npc_inventory_pending(u32 host_id) const
+    // True while an inventory snapshot for this NPC (keyed by never-recycled sync-uid)
+    // is still queued. The mirror weapon arm waits on this so a join NPC equips the
+    // snapshot's weapon instead of fallback-spawning a duplicate.
+    bool npc_inventory_pending(u32 sync_uid) const
     {
-        return m_npc_inv_queue.has_pending(host_id);
+        return m_npc_inv_queue.has_pending(sync_uid);
     }
 private:
 

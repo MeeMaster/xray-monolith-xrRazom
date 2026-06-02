@@ -41,12 +41,12 @@ struct PendingSlotActivate {
 };
 
 // An ALIFE_NPC_WEAPON_CHANGE can outrun the mirror it targets: ALIFE_ONLINE_BULK
-// only *queues* the spawn, so neither the host↔client mapping (registered in
+// only *queues* the spawn, so neither the uid↔client mapping (registered in
 // drain_pending_mirror_spawns) nor the CObject (online in the setup pass) exists
 // for several ticks. A change dispatched in that window used to be dropped — keyed
-// on host_id and held here until both are ready. Latest state per host wins.
+// on the never-recycled sync-uid and held here until both are ready. Latest wins.
 struct PendingWeaponChange {
-    u32       host_id{ 0 };
+    u32       sync_uid{ 0 };
     u8        slot{ 0 };
     xr_string section;
     u32       deadline_ms{ 0 };
@@ -168,9 +168,9 @@ public:
     // active weapon survives. No-op if no weapon is desired yet for this client.
     void rearm(u16 client_id);
 
-    // Host-id-keyed entry point for ALIFE_NPC_WEAPON_CHANGE. Applies immediately
+    // Sync-uid-keyed entry point for ALIFE_NPC_WEAPON_CHANGE. Applies immediately
     // when the mirror is mapped + online, otherwise defers (see PendingWeaponChange).
-    void apply_weapon_change(u32 host_id, u8 slot, pcstr section);
+    void apply_weapon_change(u32 sync_uid, u8 slot, pcstr section);
 
     // ── Mirror detector (peer-side; xrr_mirror_detector.cpp) ─────────────────
     void ensure_detector(u16 client_id, pcstr section);
@@ -243,8 +243,8 @@ private:
     void remove_client(u16 client_id);
 
     // Enqueue a WEAPON_CHANGE whose mirror isn't ready (unmapped or offline);
-    // replayed by drain_pending_weapon_changes. Collapses to latest-per-host.
-    void defer_weapon_change(u32 host_id, u8 slot, pcstr section);
+    // replayed by drain_pending_weapon_changes. Collapses to latest-per-uid.
+    void defer_weapon_change(u32 sync_uid, u8 slot, pcstr section);
 
     // Find the desired weapon (m_weapons[client_id]) already in the NPC's inventory and
     // make it the active item in its slot. Returns false if it isn't present yet (caller
