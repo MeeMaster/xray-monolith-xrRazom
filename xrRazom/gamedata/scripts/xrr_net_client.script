@@ -559,7 +559,7 @@ function xrr_resolve_anchor_for_pda(host_id, section, x, y, z, lvid, gvid)
     return xrr_resolve_task_anchor(host_id, section, x, y, z, lvid, gvid)
 end
 
-function OnJoinDifficulty(diff_game_tbl, diff_eco_tbl)
+function OnJoinDifficulty(diff_game_tbl, diff_eco_tbl, trader_cond)
     if not game_difficulties then return end
     if type(diff_game_tbl) == "table" then
         for k, v in pairs(diff_game_tbl) do
@@ -570,6 +570,11 @@ function OnJoinDifficulty(diff_game_tbl, diff_eco_tbl)
         for k, v in pairs(diff_eco_tbl) do
             game_difficulties.set_eco_factor(k, v)
         end
+    end
+    -- "Minimum item condition for sale" lives on the alife state, not in diff_eco.
+    -- trade_manager reads it live each time a trade opens, so storing it is enough.
+    if type(trader_cond) == "number" then
+        alife_storage_manager.get_state().trader_buy_condition_override = trader_cond
     end
 end
 

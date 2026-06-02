@@ -235,6 +235,13 @@ void difficulty(HSteamNetConnection conn, u64 netid, lua_State* L)
     pstor_write_value(w, L, -1, 1);
     lua_pop(L, 1);
 
+    // xrRazom: trader_buy_condition_override ("Minimum item condition for sale")
+    // is a standalone scalar on the alife state, not part of diff_eco — append it
+    // so the peer doesn't have to re-set it manually every session. nil → PSTOR_NIL.
+    lua_getfield(L, -1, "trader_buy_condition_override");
+    pstor_write_value(w, L, -1, 1);
+    lua_pop(L, 1);
+
     lua_pop(L, 2);  // state, module
 
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_DIFFICULTY, w.buf);

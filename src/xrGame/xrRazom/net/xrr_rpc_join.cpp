@@ -520,7 +520,8 @@ static void handle_join_difficulty(lua_State* L, XrrReader& rd)
 {
     pstor_read_value(rd, L);  // diff_game table
     pstor_read_value(rd, L);  // diff_eco table
-    xrr_lua_call_safe(L, "OnJoinDifficulty", 2);
+    pstor_read_value(rd, L);  // trader_buy_condition_override (number or nil)
+    xrr_lua_call_safe(L, "OnJoinDifficulty", 3);
 }
 
 static void handle_join_entities_bulk(lua_State* L, XrrReader& rd)
