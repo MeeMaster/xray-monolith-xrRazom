@@ -634,18 +634,18 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
 // set_mirror_planner_state) within one RTT of the host's planner transition
 // instead of one bulk-broadcast tick.  Replaces the polled AI_PLANNER_STATE
 // bit (now deprecated, kept reserved for mid-version peers).
-// Wire: u16 host_id, u8 planner_state.
+// Wire: u32 sync_uid, u8 planner_state.
 // -----------------------------------------------------------------------------
 void xrr_handle_stalker_planner_edge(XrrReader& rd)
 {
-    u16 host_id       = rd.r_u16();
+    u32 sync_uid      = rd.r_u32();   // was u16 host_id; now never-recycled uid
     u8  planner_state = rd.r_u8();
     if (!rd.good()) return;
 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return;
 
-    u16 client_id = mgr->mirrors().client_id(host_id);
+    u16 client_id = mgr->mirrors().client_id_by_uid(sync_uid);
     if (client_id == u16(-1)) return;
 
     CObject* obj = Level().Objects.net_Find(client_id);
@@ -740,8 +740,8 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
 
     for (u16 i = 0; i < count; ++i)
     {
-        u32 host_id = rd.r_u32();
-        u16 mask    = rd.r_u16();
+        u32 sync_uid = rd.r_u32();
+        u16 mask     = rd.r_u16();
 
         // Read all present fields (must happen even if we can't apply them,
         // so the reader position advances correctly).
@@ -768,8 +768,8 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         // reliable NPC_SHOTS channel (xrr_apply_npc_shots). The host never sets the
         // bit on ALIFE_NPC_STATE_BULK now, so there is nothing to read here.
 
-        // Resolve host_id → client_id
-        u16 client_id = mgr->mirrors().client_id(host_id);
+        // Resolve sync-uid → client_id (never-recycled; survives host-id reuse)
+        u16 client_id = mgr->mirrors().client_id_by_uid(sync_uid);
         if (client_id == u16(-1)) continue;
 
         CObject* obj = Level().Objects.net_Find(client_id);
@@ -835,7 +835,7 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
 // Apply host-owned NPC weapon fire (NPC_SHOTS). Reliable, host→all, per-tick
 // coalesced. Sole driver of mirror bullet fire — replaces the lossy shot_delta
 // sampling that rode the unreliable, view-gated ALIFE_NPC_STATE_BULK.
-// Wire: u16 count, count × { u32 host_id, u8 shells }.
+// Wire: u16 count, count × { u32 sync_uid, u8 shells }.
 // -----------------------------------------------------------------------------
 void xrr_apply_npc_shots(XrrReader& rd)
 {
@@ -845,14 +845,14 @@ void xrr_apply_npc_shots(XrrReader& rd)
     u16 count = rd.r_u16();
     for (u16 i = 0; i < count; ++i)
     {
-        u32 host_id = rd.r_u32();
-        u8  shells  = rd.r_u8();
+        u32 sync_uid = rd.r_u32();
+        u8  shells   = rd.r_u8();
         if (!rd.good()) return;
 
         // Mirror not spawned yet (unmapped) → drop. Host is authoritative; a
         // missed shell is purely cosmetic and the mirror catches up on the next
         // burst once it exists.
-        u16 client_id = mgr->mirrors().client_id(host_id);
+        u16 client_id = mgr->mirrors().client_id_by_uid(sync_uid);
         if (client_id == u16(-1)) continue;
 
         CObject* obj = Level().Objects.net_Find(client_id);
