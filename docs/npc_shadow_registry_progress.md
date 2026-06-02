@@ -1,5 +1,9 @@
 # Progress — Peer NPC Lifecycle Rework (sync-uid + shadow registry)
 
+> **⤷ For how the lifecycle works NOW (as-built, ours + a-life), read
+> [`npc_lifecycle.md`](npc_lifecycle.md). THIS doc is the staging *history* (incl.
+> designs built then reverted) — useful for "why", not "how it works".**
+>
 > Companion to `npc_shadow_registry_brief.md` (the design). This is the **live
 > implementation state** — read this first when resuming. Last updated 2026-06-02.
 >
