@@ -44,16 +44,16 @@
 // work (inventory cleanup, weapon attach, initial AI state) once
 // Level().Objects.net_Find resolves.
 
-void MirrorRegistry::note_pending_dead(u32 host_id)
+void MirrorRegistry::note_pending_dead(u32 sync_uid)
 {
-    m_pending_dead[host_id] = Device.dwTimeGlobal + 5000u;
+    m_pending_dead.insert(sync_uid);
 }
 
-void MirrorRegistry::note_pending_released(u32 host_id)
+void MirrorRegistry::note_pending_released(u32 sync_uid)
 {
-    // Release supersedes a death note for the same host id (drop, don't corpse).
-    m_pending_dead.erase(host_id);
-    m_pending_released[host_id] = Device.dwTimeGlobal + 5000u;
+    // Release supersedes a death note for the same uid (drop, don't corpse).
+    m_pending_dead.erase(sync_uid);
+    m_pending_released.insert(sync_uid);
 }
 
 void MirrorRegistry::mark_pending_setup_dead(u16 client_id)
@@ -74,18 +74,10 @@ void MirrorRegistry::drop_pending_setup(u16 client_id)
 void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                                                   const PlayerDummyCallback& on_player_dummy)
 {
-    // Expire stale death/release notes every tick (runs even with no pending
-    // spawns). host ids are recycled via PerformIDgen on the host, so a lingering
-    // note must never corpse-spawn / drop an unrelated future entity.
-    if (!m_pending_dead.empty() || !m_pending_released.empty())
-    {
-        const u32 now = Device.dwTimeGlobal;
-        for (auto it = m_pending_dead.begin(); it != m_pending_dead.end(); )
-            { if (now > it->second) it = m_pending_dead.erase(it); else ++it; }
-        for (auto it = m_pending_released.begin(); it != m_pending_released.end(); )
-            { if (now > it->second) it = m_pending_released.erase(it); else ++it; }
-    }
-
+    // No TTL sweep: the pending notes are keyed by the never-recycled sync-uid, so
+    // a lingering note can't alias an unrelated future entity (the only reason the
+    // old 5 s expiry existed). Notes are consumed on spawn-drain below and cleared
+    // wholesale on level transition.
     if (!g_pGameLevel || m_pending_spawns.empty()) return;
 
     CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
@@ -105,24 +97,21 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             // / proxy teardown, never NPC_DIED / a-life-offline release.
             if (entry.planner_state != 254)
             {
-                if (m_pending_released.erase(entry.host_id))
+                if (m_pending_released.erase(entry.sync_uid))
                 {
-                    m_pending_dead.erase(entry.host_id);
-                    // Diagnostic: a queued mirror spawn dropped because a release for
-                    // its host id arrived first. Expected when the host genuinely
-                    // released the entity before its spawn drained; a red flag if it
-                    // fires for an id the host still has online (recycled host id
-                    // colliding with a stale 5 s mark → silently missing NPC).
-                    Msg("![xrRazom][rel] DROP queued mirror spawn host=%u sec=%s "
-                        "(stale pending_released hit)", entry.host_id, entry.section.c_str());
+                    m_pending_dead.erase(entry.sync_uid);
+                    // A queued mirror spawn dropped because a release for its uid
+                    // arrived first — the host released the entity before its spawn
+                    // drained. (uid-keyed, so no recycled-id false positive.)
+                    Msg("[xrRazom][rel] DROP queued mirror spawn uid=%u sec=%s "
+                        "(pending_released hit)", entry.sync_uid, entry.section.c_str());
                     return true;
                 }
-                if (m_pending_dead.erase(entry.host_id))
+                if (m_pending_dead.erase(entry.sync_uid))
                 {
-                    // Diagnostic: queued spawn forced to corpse because NPC_DIED beat
-                    // it. Same recycled-id caveat as the release case above.
-                    Msg("![xrRazom][rel] queued mirror spawn host=%u sec=%s forced to "
-                        "corpse (pending_dead hit)", entry.host_id, entry.section.c_str());
+                    // Queued spawn forced to corpse because NPC_DIED beat it.
+                    Msg("[xrRazom][rel] queued mirror spawn uid=%u sec=%s forced to "
+                        "corpse (pending_dead hit)", entry.sync_uid, entry.section.c_str());
                     entry.alive = 0;
                 }
             }

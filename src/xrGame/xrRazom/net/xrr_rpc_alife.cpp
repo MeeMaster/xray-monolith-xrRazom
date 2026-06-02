@@ -133,8 +133,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
             {
                 // Release beat the mirror's queued spawn — drop the spawn when it
                 // drains rather than letting a since-released NPC mirror appear.
-                // (Pending notes stay host-id-keyed until NPC_DIED migrates in M2.)
-                mgr->mirrors().note_pending_released(host_id);
+                mgr->mirrors().note_pending_released(uid);
             }
         }
         return true;
@@ -153,9 +152,8 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         if (client_id == u16(-1))
         {
             // Death beat the mirror's queued spawn (uid not mapped yet): remember
-            // it (host-id-keyed pending, re-keyed in M7) so the spawn comes up as
-            // a corpse, not a live NPC running in place.
-            mgr->mirrors().note_pending_dead(host_id);
+            // it so the spawn comes up as a corpse, not a live NPC running in place.
+            mgr->mirrors().note_pending_dead(uid);
             return true;
         }
 

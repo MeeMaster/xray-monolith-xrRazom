@@ -214,13 +214,15 @@ public:
     void enqueue_spawn  (PendingMirrorSpawn  e) { m_pending_spawns.push_back(std::move(e)); }
     void enqueue_grenade(PendingPeerGrenade  e) { m_pending_grenades.push_back(std::move(e)); }
 
-    // Death/release that arrived before the mirror's queued spawn drained.
-    // note_pending_dead → the spawn comes up as a corpse (not a live NPC running
-    // in place); note_pending_released → the spawn is dropped entirely. Honoured
-    // in drain_pending_mirror_spawns (release wins over death) and expired on a
-    // TTL so a recycled host id can't mis-flag an unrelated future entity.
-    void note_pending_dead    (u32 host_id);
-    void note_pending_released(u32 host_id);
+    // Death/release that arrived before the mirror's queued spawn drained, keyed
+    // by the never-recycled sync-uid. note_pending_dead → the spawn comes up as a
+    // corpse (not a live NPC running in place); note_pending_released → the spawn
+    // is dropped entirely. Honoured in drain_pending_mirror_spawns (release wins
+    // over death). No timed expiry: the uid never recycles, so a lingering note
+    // can't mis-flag an unrelated future entity (that was the old 5 s TTL's job);
+    // the sets are cleared on level transition.
+    void note_pending_dead    (u32 sync_uid);
+    void note_pending_released(u32 sync_uid);
 
     // Death / release that landed while the mirror's spawn was registered but its
     // CObject hadn't come online yet (PendingMirrorSetup still waiting on
@@ -287,9 +289,11 @@ private:
     xr_vector<PendingMirrorSetup>   m_pending_setups;
     xr_vector<PendingPeerGrenade>   m_pending_grenades;
 
-    // host_id → deadline_ms. See note_pending_dead / note_pending_released.
-    std::unordered_map<u32, u32>    m_pending_dead;
-    std::unordered_map<u32, u32>    m_pending_released;
+    // Never-recycled sync-uids of NPCs that died / were released before their
+    // queued mirror spawn drained. Consumed on spawn-drain, cleared on level
+    // transition — no timed expiry (the uid never recycles; see note_pending_*).
+    std::unordered_set<u32>         m_pending_dead;
+    std::unordered_set<u32>         m_pending_released;
 
     // PLAYER_EQUIPPED that arrived before the player dummy was fully set up.
     std::unordered_map<u64, DeferredPlayerEquipped> m_deferred_equipped;
