@@ -1,0 +1,197 @@
+# Progress — Peer NPC Lifecycle Rework (sync-uid + shadow registry)
+
+> Companion to `npc_shadow_registry_brief.md` (the design). This is the **live
+> implementation state** — read this first when resuming. Last updated 2026-06-02.
+>
+> Branch: `develop`. Builds triggered by the USER only (`build.ps1`). Do NOT build
+> or commit without explicit instruction. Each milestone is verified in-game by the
+> user, then committed, before the next starts.
+
+---
+
+## TL;DR status
+
+**Stage A (sync-uid migration) is functionally complete** for every hot / lifecycle /
+combat / death channel — 7 commits (A.1–A.7), each verified in-game with no
+regression. The recycle-induced "random missing / extra mirror NPC" instability is
+fixed where it actually occurs, and the 5 s pending-note TTL is deleted.
+
+**Next: architecture stages E → B → C → D.** Stage E (peer engine guard) is **not yet
+started** (injection point identified — see below).
+
+**Deferred by user decision:** the "grind" — migrating the corpse/loot/trade/PDA/
+world-item/Lua host-id surface and deleting the dead-table + live dual-map — happens
+*after* the architecture stages.
+
+---
+
+## Commits so far (all on `develop`, all verified in-game)
+
+| Stage | Hash | What |
+|---|---|---|
+| A.1 | `1cb13e95` | sync-uid foundation + lifecycle: `ALIFE_ONLINE_BULK`, `ALIFE_ENTITY_ONLINE`, `ENTITY_RELEASED` |
+| A.2 | `64eae290` | `ALIFE_NPC_STATE_BULK`, `NPC_SHOTS`, `STALKER_PLANNER_EDGE` |
+| A.3 | `95a841f4` | `ALIFE_NPC_SCRIPT_ANIM` (+prop), `MONSTER_CONTROL_EDGE`, `MONSTER_ABILITY_EFFECT` |
+| A.4 | `168b369a` | `ALIFE_NPC_WEAPON_CHANGE`, `ALIFE_NPC_INVENTORY`, `GRENADE_THROW`(thrower), `TELE_GRAB`(monster) |
+| A.5 | `54f30a03` | `NPC_DIED` |
+| A.6 | `09cb022e` | **deleted** the 5 s `pending_dead`/`pending_released` TTL (uid-keyed sets now) |
+| A.7 | `270bc996` | `PEER_NPC_KILLED`, `PEER_NPC_HIT`, `NPC_HIT_PEER` |
+
+**Uncommitted (intentionally):** `xrr_probe_npcs.script` + its `xrr_callbacks.script`
+activate line (the temp diagnostic probe — see bottom), and `docs/npc_shadow_registry_brief.md`.
+
+**`XRR_PROTOCOL_VERSION` is now `10`** ([xrr_net_handshake.cpp](../src/xrGame/xrRazom/net/xrr_net_handshake.cpp)). Both host and peer must run the same build.
+
+---
+
+## The model that now exists
+
+**`xrr_sync_uid.h`** (declarations) — implemented in
+[xrr_mirror_registry.cpp](../src/xrGame/xrRazom/mirror/xrr_mirror_registry.cpp) (host-side
+free helpers, next to `xrr_nearest_actor_distance`; no new `.cpp` to avoid vcxproj churn):
+- `u32 xrr_uid_for_host_id(u32 host_id)` — host mints a monotonic u32 (never reused in a session, starts at 1); stable per entity.
+- `u32 xrr_host_id_for_uid(u32 uid)` — host-side reverse (0 = unknown/released).
+- `void xrr_release_uid_for_host_id(u32 host_id)` — drop the pair (called from the offline/ENTITY_RELEASED path).
+- `void xrr_sync_uid_reset()` — session/level teardown (called in `clear_level_sync_state`).
+
+**`MirrorRegistry`** ([.h](../src/xrGame/xrRazom/mirror/xrr_mirror_registry.h) /
+[.cpp](../src/xrGame/xrRazom/mirror/xrr_mirror_registry.cpp)):
+- **Primary identity:** `m_uid_to_client` / `m_client_to_uid` — **persist through death**
+  (`move_to_dead` does NOT erase them), so `client_id_by_uid(uid)` resolves live AND corpse mirrors.
+- **Legacy (kept, dual-map):** `m_host_to_client` / `m_client_to_host` — still populated at
+  `add()`; used by the not-yet-migrated host-id surface (see below).
+- `add(u32 sync_uid, u32 host_id, u16 client_id)` — populates both (uid only if non-zero).
+  **Player dummies/proxies are registered with `sync_uid = 0`** (lifecycle = proxy teardown, not `ENTITY_RELEASED`).
+- `remove(u32 host_id)` (legacy) and `remove_by_uid(u32 sync_uid)` both route through the shared
+  `remove_client(u16)` body, which has a **"only erase the host-map forward entry if it still
+  points to THIS client"** guard against the recycle race.
+- `client_id_by_uid(uid)`, `uid_of_client(client_id)` are the new accessors.
+
+**Wire rule:** **creature (stalker/monster/crow) ids → sync-uid.** **Item / physics-object /
+world-object ids keep the `xrr_mirror_map` host-id translation** (unchanged). Telekinesis &
+grenade carry *both* (monster/thrower = uid; grabbed/thrown object = item-map).
+
+**Both-ids pattern** (used by `NPC_DIED`, `ENTITY_RELEASED`): the wire carries `host_id + uid`.
+The uid drives the recycle-safe client lookup (`client_id_by_uid`); the host_id still feeds the
+host-id-keyed `move_to_dead` / pending machinery. Safe because these are **reliable + ordered**,
+so they always arrive before the release+recycle that would alias the id.
+
+---
+
+## Per-channel migration status
+
+**uid-keyed (DONE):** `ALIFE_ONLINE_BULK`, `ALIFE_ENTITY_ONLINE`, `ENTITY_RELEASED`,
+`ALIFE_NPC_STATE_BULK`, `NPC_SHOTS`, `STALKER_PLANNER_EDGE`, `ALIFE_NPC_SCRIPT_ANIM` (+ prop
+sentinels 0xFE/0xFD), `MONSTER_CONTROL_EDGE`, `MONSTER_ABILITY_EFFECT`, `ALIFE_NPC_WEAPON_CHANGE`
+(+ `PendingWeaponChange` queue), `ALIFE_NPC_INVENTORY` (+ queue + `has_pending`/`npc_inventory_pending`),
+`GRENADE_THROW` (thrower), `TELE_GRAB` (monster), `NPC_DIED`, `PEER_NPC_KILLED`, `PEER_NPC_HIT`,
+`NPC_HIT_PEER`.
+
+**TTL deleted (A.6):** `pending_dead` / `pending_released` are `std::unordered_set<u32>` (uid),
+no timed expiry, consumed on spawn-drain, cleared on level transition.
+
+**STILL host-id-keyed (the deferred "grind"):**
+- container/corpse sync — [xrr_container_sync.cpp](../src/xrGame/xrRazom/sync/xrr_container_sync.cpp) (161, 531, 790)
+- trader sync — [xrr_rpc_npc_trade.cpp](../src/xrGame/xrRazom/net/xrr_rpc_npc_trade.cpp) (130), [xrr_trade_sync.cpp](../src/xrGame/xrRazom/sync/xrr_trade_sync.cpp) (348, 496, 580)
+- PDA role/faction markers — [xrr_pda_role.cpp](../src/xrGame/xrRazom/sync/xrr_pda_role.cpp), [xrr_pda_faction.cpp](../src/xrGame/xrRazom/sync/xrr_pda_faction.cpp)
+- world-item corpse-drop source — [xrr_world_items.cpp](../src/xrGame/xrRazom/sync/xrr_world_items.cpp) (526)
+- `aim_target` (`AI_AIM_TARGET` in the state bulk) — references a third entity (NPC/proxy/actor); resolver handles all three; cosmetic recycle risk
+- Lua bindings: `XrrMirrors():ClientId(host_id)` ([xrr_patch_quests.script:727](../xrRazom/gamedata/scripts/xrr_patch_quests.script#L727) — quest target), `XrrMirrors():ClientIdIncludingDead`
+- **The dead-table** (`m_dead_host_to_client` + `client_id_including_dead` + `host_id_including_dead`) and the **live `m_host_to_client`/`m_client_to_host` dual-map** stay for the above.
+
+**Why deferred / kept:** these are lower-frequency, lower-stakes (loot/trade/markers, not the
+"missing NPC" bug), and the Lua quest binding fundamentally feeds host-ids — so the live dual-map
+can't fully go without migrating quest target sync. Corpses/containers also **hold their host-id
+until cleanup** (cleanup sends a reliable-ordered `ENTITY_RELEASED` that removes the mapping
+before the id recycles), so the recycle window there is essentially nil. User decision: migrate
+this surface *after* the architecture stages.
+
+---
+
+## Foundational engine facts (verified in source)
+
+- **online↔offline PRESERVES the alife id.** `CALifeSwitchManager::remove_online` does
+  `Perform_destroy` (frees the id) then `object->ID = PerformIDgen(object_id)` which re-reserves
+  the *same* value (only `0xffff` mints fresh — `id_generator.h tfGetID`).
+- **The id is freed for reuse ONLY on `release()`** → `xrServer::entity_Destroy` → `vfFreeID`
+  ([xrServer.cpp:872-873](../src/xrGame/xrServer.cpp#L872)). Death = corpse that keeps its id
+  until corpse cleanup `release()`s it. Level change = offline, keeps id (alife graph is global).
+- Host & peer are **independent engines / id spaces** — the peer runs a real new game (full
+  all.spawn graph), so a host id is meaningless in the peer's id space (hence the translation maps).
+- `send_rpc_all` = `broadcast_reliable`; lifecycle was union-broadcast to all peers (Stage B fixes this).
+
+## Probe findings (temp `xrr_probe_npcs.script`, `run_string xrr_probe()`, k00_marsh)
+
+- **Peer brings up ZERO of its own native NPCs alive** (peer `mirror`==host `alive`; native
+  `alive=0`; the only "native" entries are dead mirror corpses). Current suppression is fragile
+  Lua ([xrr_patch_client.script:208-229](../xrRazom/gamedata/scripts/xrr_patch_client.script#L208)) —
+  **Stage E hardens this into an engine invariant.**
+- **Offline NPCs are packed inside squad group objects** (`CSE_ALifeOnlineOfflineGroup`/`sim_squad`),
+  not individual offline CSEs. Marsh = 38 squads / 98 members (14 online, 84 offline). So Stage D
+  streams the ~38-squad layer, not per-NPC.
+
+---
+
+## Architecture stages (remaining) — from the brief
+
+### Stage E — peer engine guard  ← NEXT, NOT STARTED
+Make "only host-driven mirror creatures may go online on the peer" a **hard engine invariant**
+(replaces reliance on the fragile Lua NOPs).
+
+- Add bridge predicate `bool xrr_peer_blocks_online(u16 id)` (declare in
+  [xrr_engine_bridge.h](../src/xrGame/xrRazom/core/xrr_engine_bridge.h), implement in
+  `xrr_mirror_registry.cpp` next to the other predicates): returns true when session active **&&
+  not host && the entity is a creature/group && NOT a known mirror (`!is_mirror`) && not a player
+  dummy**. Returns false off-session / on host → vanilla path byte-for-byte unchanged.
+- **Injection point (identified):** `CSE_ALifeDynamicObject::try_switch_online`
+  ([alife_dynamic_object.cpp:161-170](../src/xrGame/alife_dynamic_object.cpp#L161)) — right where
+  the `xrr_nearest_actor_distance` block decides to `alife().switch_online(this)`. Add the guard
+  there: if `xrr_peer_blocks_online(ID)` → `on_failed_switch_online(); return;`. Also the group
+  path `CSE_ALifeOnlineOfflineGroup` ([alife_online_offline_group.cpp:188](../src/xrGame/alife_online_offline_group.cpp#L188)).
+- **Why it's safe re: mirrors:** mirrors are spawned `switch_online`'d **manually** and pinned
+  `can_switch_online(false)` ([xrr_mirror_spawn.cpp:205-210](../src/xrGame/xrRazom/mirror/xrr_mirror_spawn.cpp#L205)),
+  so they never reach the *autonomous* `try_switch_online` path the guard sits in. The guard only
+  blocks the peer's *native* creatures.
+- Acceptance: `run_string xrr_probe()` on peer shows native `alive=0` **even with the Lua NOPs in
+  xrr_patch_client temporarily removed** (proves the engine guard alone holds). Then keep the Lua
+  NOPs as defense-in-depth (or remove — team call).
+
+### Stage B — per-peer lifecycle routing
+Move `ALIFE_ENTITY_ONLINE` / `ENTITY_RELEASED` (+ new `OFFLINE`) from `send_rpc_all` to
+`send_rpc_to(peer)`, decided by each peer's proxy bubble (host already tracks `PeerView`). Fixes
+the union-broadcast "extra NPCs mirrored near peers who aren't there."
+
+### Stage C — persistent record + `ALIFE_ENTITY_OFFLINE` (next-free msg slot `0x80`)
+The core. Per-`<peer,entity>` states REGISTER/ONLINE/OFFLINE/DIED/RELEASE on a persistent record;
+**OFFLINE/DIED never release** (corpse keeps uid+mapping); RELEASE only on true host `release()`.
+**Replace the spawn force-online + double-pin block** ([xrr_mirror_spawn.cpp:205-210](../src/xrGame/xrRazom/mirror/xrr_mirror_spawn.cpp#L205) — flagged by user as harmful for the new OFFLINE state): split into REGISTER (spawn offline, keep autonomy pins) + host-delta-driven `switch_online`/`switch_offline`. Then `move_to_dead`/the dead-table can finally go (this is where the deferred grind's dead-table deletion naturally lands).
+
+### Stage D — offline-squad streaming (`JOIN_SQUADS` / `SQUAD_DELTA`)
+Replicate the host's ~38-squad layer so the peer's registry knows offline NPCs; online transition
+spawns the local mirror via the existing path. Makes OFFLINE unambiguous (never mistaken for release).
+
+---
+
+## Implementation gotchas learned (avoid re-hitting)
+
+- **`printf(fmt, ...)` does NOT format in this build** — pre-build with `string.format` and pass one
+  string (Lua probe lesson).
+- **`on_console_execute` only fires for *registered* commands** — for a Lua pseudo-command use
+  `run_string fn()` against a `_G` global (pattern from removed commit `4a2512a4`).
+- **Rename-leftover bug class:** when renaming a local (e.g. `host_id`→`uid`), grep the WHOLE
+  function for stray refs — hit it twice (`xrr_mirror_weapon.cpp` timeout `Msg`, `xrr_npc_inventory.cpp`
+  `it->host_id`). The compiler catches it, but it costs a build cycle.
+- `IsStalker`/`IsMonster` accept `(obj)` OR `(nil, clsid)`. Player proxies use clsid `proxy_stalker`
+  which `IsStalker` does NOT match.
+- Benign noise: git `LF→CRLF` warnings; IDE "undefined global" for `XrrNet`/`XrrMirrors`/`game_graph`/
+  `sim_board` (C++/engine bindings) and "undefined-field `distance_to`" (valid vector method).
+- Every wire-shape change bumps `XRR_PROTOCOL_VERSION` so a stale install rejects cleanly.
+
+## Temp probe — REMOVE before final
+- `xrRazom/gamedata/scripts/xrr_probe_npcs.script` + the `xrr_probe_npcs.activate()` line in
+  `xrr_callbacks.script` (`actor_on_first_update`). Invoke in-game: `run_string xrr_probe()`.
+  Useful for verifying Stage E (native alive=0) and sizing Stage D (offline squad count).
+
+## Memory
+`investigation_npc_shadow_registry.md` (index: MEMORY.md) carries the condensed version of the
+findings + this status for cross-session recall.
