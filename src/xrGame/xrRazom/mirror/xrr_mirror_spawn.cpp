@@ -186,7 +186,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             }
             else
             {
-                add(entry.host_id, cid);
+                add(entry.sync_uid, entry.host_id, cid);
             }
 
             // Make the mirror's lifecycle 100% host-authoritative. spawn_item only

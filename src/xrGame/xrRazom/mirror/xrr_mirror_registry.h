@@ -60,6 +60,7 @@ struct PendingTorchSwitch {
 
 struct PendingMirrorSpawn {
     u32       host_id{ 0 };
+    u32       sync_uid{ 0 };        // never-recycled host identity (see xrr_sync_uid.h); 0 = legacy/none
     xr_string section;
     float     x{ 0.f }, y{ 0.f }, z{ 0.f };
     u16       gvid{ 0 };
@@ -134,13 +135,19 @@ public:
     MirrorRegistry() = default;
 
     // ── Registration / lookup ────────────────────────────────────────────────
+    // The peer-side identity is the never-recycled sync-uid (xrr_sync_uid.h). The
+    // legacy host_id maps are kept transitionally for per-tick channels not yet
+    // migrated to the uid; they are removed once every channel keys on the uid.
     bool is_mirror(u16 client_id) const;
-    void add(u32 host_id, u16 client_id);
-    void remove(u32 host_id);
+    void add(u32 sync_uid, u32 host_id, u16 client_id);
+    void remove(u32 host_id);            // legacy host-id teardown (Lua / un-migrated callers)
+    void remove_by_uid(u32 sync_uid);    // uid-native teardown (ENTITY_RELEASED) — survives host-id recycling
     void move_to_dead(u32 host_id);
     void clear();
     u16  client_id(u32 host_id) const;
     u32  host_id(u16 client_id) const;
+    u16  client_id_by_uid(u32 sync_uid) const;   // live OR dead — the uid map persists across death
+    u32  uid_of_client(u16 client_id) const;     // 0 if none (peer→host outbound, later stages)
     u16  client_id_including_dead(u32 host_id) const;
     u32  host_id_including_dead(u16 client_id) const;
     const std::unordered_set<u16>& client_ids() const { return m_client_ids; }
@@ -230,6 +237,11 @@ public:
     const DeferredPlayerEquipped* take_deferred_equipped(u64 netid);
 
 private:
+    // Shared teardown body for remove()/remove_by_uid() — destroys mirror children,
+    // releases weapon/torch/prop, and erases every map entry (uid, host, dead) for
+    // this client. Keyed on the peer-local client id so both id spaces route here.
+    void remove_client(u16 client_id);
+
     // Enqueue a WEAPON_CHANGE whose mirror isn't ready (unmapped or offline);
     // replayed by drain_pending_weapon_changes. Collapses to latest-per-host.
     void defer_weapon_change(u32 host_id, u8 slot, pcstr section);
@@ -246,6 +258,11 @@ private:
     void queue_arm(u16 client_id);
 
     std::unordered_set<u16>              m_client_ids;
+    // Primary identity: never-recycled sync-uid ↔ peer-local client id. Persists
+    // across death (a corpse keeps its uid mapping); erased only on true teardown.
+    std::unordered_map<u32, u16>         m_uid_to_client;
+    std::unordered_map<u16, u32>         m_client_to_uid;
+    // Legacy host-id maps — transitional, for per-tick channels not yet on the uid.
     std::unordered_map<u32, u16>         m_host_to_client;
     std::unordered_map<u16, u32>         m_client_to_host;
 

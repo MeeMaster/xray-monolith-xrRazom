@@ -27,6 +27,7 @@ void xrr_handle_peer_actor_hit(XrrReader& rd);
 static void read_mirror_spawn_entry(XrrReader& rd, PendingMirrorSpawn& e)
 {
     e.host_id = rd.r_u32();
+    e.sync_uid = rd.r_u32();      // never-recycled identity (keys the mirror map)
     XrrStrView sec = rd.r_str();  e.section.assign(sec.ptr, sec.len);
     e.x = rd.r_f32(); e.y = rd.r_f32(); e.z = rd.r_f32();
     e.gvid = rd.r_u16();
@@ -47,7 +48,7 @@ static void read_mirror_spawn_entry(XrrReader& rd, PendingMirrorSpawn& e)
 
 static void skip_mirror_spawn_entry(XrrReader& rd)
 {
-    rd.r_u32(); rd.r_str();
+    rd.r_u32(); rd.r_u32(); rd.r_str();   // host_id, sync_uid, section
     rd.r_f32(); rd.r_f32(); rd.r_f32();
     rd.r_u16(); rd.r_u32(); rd.r_u8();
     rd.r_str(); rd.r_u8();
@@ -106,22 +107,33 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     case XrrMsgType::ENTITY_RELEASED:
     {
         u32 host_id = rd.r_u32();
+        u32 uid     = rd.r_u32();
 
         auto* mgr = XrrNetManager::get();
         if (mgr && g_pGameLevel)
         {
-            u16 cid = mgr->mirrors().client_id_including_dead(host_id);
+            // Prefer the never-recycled uid: it resolves to exactly the entity the
+            // host released, even if that host id was since reused for a newer
+            // mirror (the delayed-release-destroys-the-wrong-NPC bug). Fall back to
+            // the legacy host-id map for entities with no uid (e.g. dummies).
+            u16 cid = mgr->mirrors().client_id_by_uid(uid);
+            const bool by_uid = (cid != u16(-1));
+            if (!by_uid)
+                cid = mgr->mirrors().client_id_including_dead(host_id);
+
             if (cid != u16(-1))
             {
-                mgr->mirrors().remove(host_id);   // GE_DESTROYs the NPC's children
+                if (by_uid) mgr->mirrors().remove_by_uid(uid);  // GE_DESTROYs children + all maps
+                else        mgr->mirrors().remove(host_id);
                 mgr->mirrors().drop_pending_setup(cid);  // cancel setup if still pending
-                xrr_release_entity(cid);           // online → GE_DESTROY, offline → release
-                Msg("[xrRazom] EntityReleased: host=%u client=%u", host_id, cid);
+                xrr_release_entity(cid);                 // online → GE_DESTROY, offline → release
+                Msg("[xrRazom] EntityReleased: host=%u uid=%u client=%u", host_id, uid, cid);
             }
             else
             {
                 // Release beat the mirror's queued spawn — drop the spawn when it
                 // drains rather than letting a since-released NPC mirror appear.
+                // (Pending notes stay host-id-keyed until NPC_DIED migrates in M2.)
                 mgr->mirrors().note_pending_released(host_id);
             }
         }

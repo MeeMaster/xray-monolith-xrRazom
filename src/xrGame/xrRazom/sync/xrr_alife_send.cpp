@@ -7,6 +7,7 @@
 #include "xrr_container_sync.h"
 #include "xrr_world_items.h"
 #include "xrr_world_objects.h"
+#include "xrr_sync_uid.h"          // never-recycled NPC identity (lifecycle wire key)
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -47,6 +48,7 @@ void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
 {
     XrrWriter w;
     w.w_u32(host_id);
+    w.w_u32(xrr_uid_for_host_id(host_id));   // never-recycled identity (peer keys mirror map on this)
     w.w_str(section);
     w.w_f32(x); w.w_f32(y); w.w_f32(z);
     w.w_u16(gvid);
@@ -70,8 +72,12 @@ void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
 
 void XrrNetManager::rpc_entity_released(u32 host_id)
 {
+    // Carries both ids: the never-recycled uid drives teardown (survives host-id
+    // reuse — a delayed release can't destroy a newer mirror that took the id),
+    // host_id is the fallback for the "release beat the queued spawn" note.
     XrrWriter w;
     w.w_u32(host_id);
+    w.w_u32(xrr_uid_for_host_id(host_id));
     send_rpc_all(XrrMsgType::ENTITY_RELEASED, w.buf);
 }
 
@@ -351,6 +357,13 @@ void xrr_on_alife_npc_offline(u16 id)
     // to release the mirror.
     mgr->ai_broadcast().prune_entity(static_cast<u32>(id));
     mgr->rpc_entity_released(static_cast<u32>(id));
+
+    // Forget the host_id ↔ uid pair now that peers have been told to release this
+    // entity. If the engine later recycles this host id for an unrelated NPC, it
+    // mints a fresh uid — so a stale per-tick/release for the old entity can never
+    // resolve to the new one. (Behaviour-preserving for the current offline=release
+    // model; Stage C will keep the record across offline instead.)
+    xrr_release_uid_for_host_id(static_cast<u32>(id));
 }
 
 // Defined below; forward-declared so xrr_on_entity_die can take the immediate

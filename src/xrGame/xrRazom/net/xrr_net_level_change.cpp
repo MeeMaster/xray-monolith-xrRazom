@@ -12,6 +12,7 @@
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_heli_sync.h"
+#include "../sync/xrr_sync_uid.h"
 #include "ai_space.h"
 #include "game_graph.h"
 #include "Level.h"
@@ -37,6 +38,7 @@ void XrrNetManager::clear_level_sync_state()
     xrr_world_objects_reset_maps(); // drops world-object accumulator + fixup queue
     xrr_physics_sync_reset();
     xrr_heli_sync_reset();          // drops heli registry + snapshots + pending events
+    xrr_sync_uid_reset();           // host-side NPC sync-uid pairs (no-op on peer)
 }
 
 void XrrNetManager::reset_level_state()

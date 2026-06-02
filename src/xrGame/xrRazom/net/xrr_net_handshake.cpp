@@ -13,7 +13,8 @@
 //   2: XrrItemSnapshot unifies CONTAINER_*, TRADER_*, ALIFE_NPC_INVENTORY
 //   3: JOIN_INTERACTABLES carries xr_logic section name for doors (was bool)
 //   4: HELLO carries u32 config fingerprint (mod-mismatch hard reject)
-static constexpr u8 XRR_PROTOCOL_VERSION = 4;
+//   5: ALIFE_ONLINE_BULK/ENTITY_ONLINE carry sync-uid; ENTITY_RELEASED host_id+uid
+static constexpr u8 XRR_PROTOCOL_VERSION = 5;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

@@ -5,9 +5,53 @@
 #include "../core/xrr_engine_bridge.h"
 #include "../player/xrr_player_lean.h"
 #include "../sync/xrr_entity_release.h"
+#include "../sync/xrr_sync_uid.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
+
+// ── Host-side sync-uid allocator (xrr_sync_uid.h) ────────────────────────────
+// Lives here next to xrr_nearest_actor_distance — both are host-side free
+// helpers that physically belong to the same TU as the mirror registry. Monotonic
+// u32, never reused within a session; uid 0 = none. See header for the rationale.
+namespace {
+    u32                          s_next_uid = 1;
+    std::unordered_map<u32, u32> s_host_to_uid;   // host server id → uid
+    std::unordered_map<u32, u32> s_uid_to_host;   // uid → host server id
+}
+
+u32 xrr_uid_for_host_id(u32 host_id)
+{
+    auto it = s_host_to_uid.find(host_id);
+    if (it != s_host_to_uid.end())
+        return it->second;
+    const u32 uid = s_next_uid++;
+    s_host_to_uid[host_id] = uid;
+    s_uid_to_host[uid]     = host_id;
+    return uid;
+}
+
+u32 xrr_host_id_for_uid(u32 uid)
+{
+    auto it = s_uid_to_host.find(uid);
+    return (it != s_uid_to_host.end()) ? it->second : u32(0);
+}
+
+void xrr_release_uid_for_host_id(u32 host_id)
+{
+    auto it = s_host_to_uid.find(host_id);
+    if (it == s_host_to_uid.end())
+        return;
+    s_uid_to_host.erase(it->second);
+    s_host_to_uid.erase(it);
+}
+
+void xrr_sync_uid_reset()
+{
+    s_host_to_uid.clear();
+    s_uid_to_host.clear();
+    s_next_uid = 1;
+}
 
 // ── Mirror registry ──────────────────────────────────────────────────────────
 // Authoritative registration / lookup for peer-side mirror NPCs and player
@@ -31,71 +75,112 @@ bool MirrorRegistry::is_mirror(u16 client_id) const
     return m_client_ids.count(client_id) != 0;
 }
 
-void MirrorRegistry::add(u32 host_id, u16 client_id)
+void MirrorRegistry::add(u32 sync_uid, u32 host_id, u16 client_id)
 {
     m_client_ids.insert(client_id);
+    if (sync_uid != 0)
+    {
+        m_uid_to_client[sync_uid]  = client_id;
+        m_client_to_uid[client_id] = sync_uid;
+    }
     m_host_to_client[host_id] = client_id;
     m_client_to_host[client_id] = host_id;
 }
 
-void MirrorRegistry::remove(u32 host_id)
+void MirrorRegistry::remove_client(u16 client_id)
 {
-    auto it = m_host_to_client.find(host_id);
-    if (it != m_host_to_client.end())
+    // Capture the weapon/torch entity ids BEFORE releasing them. release_weapon
+    // and release_torch GE_DESTROY these items (and erase their tracking maps),
+    // but the child loop below iterates se->children — which STILL lists them
+    // this tick, because GE_DESTROY is async and the CSE child list isn't pruned
+    // until the event processes. Re-releasing the same id queues a SECOND
+    // GE_DESTROY: the engine frees the CSE/id twice, orphaning the live CObject
+    // and recycling its id under it — surfacing as "entity not found" reject spam
+    // and a dangling ph_ref_object crash in the MT-thread physics collision step.
+    // So skip them in the loop; they are already torn down exactly once above.
+    const auto wit = m_weapons.find(client_id);
+    const u16  weapon_item = (wit != m_weapons.end()) ? wit->second.item_id : u16(-1);
+    const auto tit = m_torches.find(client_id);
+    const u16  torch_item  = (tit != m_torches.end()) ? tit->second.item_id : u16(-1);
+
+    release_weapon(client_id);
+    release_torch(client_id);
+    release_prop(client_id);
+
+    const CALifeSimulator* ca = ai().get_alife();
+    if (ca)
     {
-        u16 client_id = it->second;
-
-        // Capture the weapon/torch entity ids BEFORE releasing them. release_weapon
-        // and release_torch GE_DESTROY these items (and erase their tracking maps),
-        // but the child loop below iterates se->children — which STILL lists them
-        // this tick, because GE_DESTROY is async and the CSE child list isn't pruned
-        // until the event processes. Re-releasing the same id queues a SECOND
-        // GE_DESTROY: the engine frees the CSE/id twice, orphaning the live CObject
-        // and recycling its id under it — surfacing as "entity not found" reject spam
-        // and a dangling ph_ref_object crash in the MT-thread physics collision step.
-        // So skip them in the loop; they are already torn down exactly once above.
-        const auto wit = m_weapons.find(client_id);
-        const u16  weapon_item = (wit != m_weapons.end()) ? wit->second.item_id : u16(-1);
-        const auto tit = m_torches.find(client_id);
-        const u16  torch_item  = (tit != m_torches.end()) ? tit->second.item_id : u16(-1);
-
-        release_weapon(client_id);
-        release_torch(client_id);
-        release_prop(client_id);
-
-        const CALifeSimulator* ca = ai().get_alife();
-        if (ca)
+        CSE_Abstract* se = ca->objects().object(client_id, true);
+        if (se)
         {
-            CSE_Abstract* se = ca->objects().object(client_id, true);
-            if (se)
+            // The NPC itself is NOT destroyed here (it survives as a corpse on
+            // death; the ENTITY_RELEASED caller GE_DESTROYs it). xrr_release_entity
+            // sends GE_DESTROY for online children — each is detached from the
+            // parent's children list cleanly, so a later parent cascade finds no
+            // stale entries. (Was: raw release orphaned the live child CObjects +
+            // recycled their ids, and produced "entity not found" reject spam.)
+            // Copy: the release path mutates se->children in-place.
+            const xr_vector<u16> children_copy = se->children;
+            for (u16 child_id : children_copy)
             {
-                // The NPC itself is NOT destroyed here (it survives as a corpse on
-                // death; the ENTITY_RELEASED caller GE_DESTROYs it). xrr_release_entity
-                // sends GE_DESTROY for online children — each is detached from the
-                // parent's children list cleanly, so a later parent cascade finds no
-                // stale entries. (Was: raw release orphaned the live child CObjects +
-                // recycled their ids, and produced "entity not found" reject spam.)
-                // Copy: the release path mutates se->children in-place.
-                const xr_vector<u16> children_copy = se->children;
-                for (u16 child_id : children_copy)
-                {
-                    if (child_id == weapon_item || child_id == torch_item)
-                        continue;   // already GE_DESTROYed by release_weapon/release_torch
-                    xrr_release_entity(child_id);
-                }
+                if (child_id == weapon_item || child_id == torch_item)
+                    continue;   // already GE_DESTROYed by release_weapon/release_torch
+                xrr_release_entity(child_id);
             }
         }
-
-        xrr_invalidate_player_lean(client_id);
-
-        m_client_ids.erase(client_id);
-        m_client_to_host.erase(client_id);
-        m_host_to_client.erase(it);
-        m_last_flags.erase(client_id);
-        m_last_body_state.erase(client_id);
-        m_last_mental_state.erase(client_id);
     }
-    m_dead_host_to_client.erase(host_id);
+
+    xrr_invalidate_player_lean(client_id);
+
+    m_client_ids.erase(client_id);
+
+    // Erase the host-id maps — but only clear the forward entry if it still points
+    // to THIS client. A recycled host_id may already have been re-pointed to a newer
+    // mirror (online beat a delayed release); tearing this older/dead client down
+    // must not nuke the live one's mapping. (The uid path below has no such hazard —
+    // uids are never reused — which is the whole point of the rework.)
+    auto hit = m_client_to_host.find(client_id);
+    if (hit != m_client_to_host.end())
+    {
+        const u32 h = hit->second;
+        auto fwd = m_host_to_client.find(h);
+        if (fwd != m_host_to_client.end() && fwd->second == client_id)
+            m_host_to_client.erase(fwd);
+        m_client_to_host.erase(hit);
+    }
+    for (auto dit = m_dead_host_to_client.begin(); dit != m_dead_host_to_client.end(); )
+    {
+        if (dit->second == client_id) dit = m_dead_host_to_client.erase(dit);
+        else ++dit;
+    }
+
+    // Erase the uid maps (primary identity).
+    auto uit = m_client_to_uid.find(client_id);
+    if (uit != m_client_to_uid.end())
+    {
+        m_uid_to_client.erase(uit->second);
+        m_client_to_uid.erase(uit);
+    }
+
+    m_last_flags.erase(client_id);
+    m_last_body_state.erase(client_id);
+    m_last_mental_state.erase(client_id);
+}
+
+void MirrorRegistry::remove(u32 host_id)
+{
+    const u16 cid = client_id_including_dead(host_id);
+    if (cid != u16(-1))
+        remove_client(cid);
+    else
+        m_dead_host_to_client.erase(host_id);   // stale dead entry, no live client
+}
+
+void MirrorRegistry::remove_by_uid(u32 sync_uid)
+{
+    auto it = m_uid_to_client.find(sync_uid);
+    if (it != m_uid_to_client.end())
+        remove_client(it->second);
 }
 
 void MirrorRegistry::move_to_dead(u32 host_id)
@@ -191,6 +276,8 @@ void MirrorRegistry::clear()
         xrr_invalidate_player_lean(cid);
 
     m_client_ids.clear();
+    m_uid_to_client.clear();
+    m_client_to_uid.clear();
     m_host_to_client.clear();
     m_client_to_host.clear();
     m_dead_host_to_client.clear();
@@ -222,6 +309,18 @@ u32 MirrorRegistry::host_id(u16 client_id) const
 {
     auto it = m_client_to_host.find(client_id);
     return (it != m_client_to_host.end()) ? it->second : u32(0);
+}
+
+u16 MirrorRegistry::client_id_by_uid(u32 sync_uid) const
+{
+    auto it = m_uid_to_client.find(sync_uid);
+    return (it != m_uid_to_client.end()) ? it->second : u16(-1);
+}
+
+u32 MirrorRegistry::uid_of_client(u16 client_id) const
+{
+    auto it = m_client_to_uid.find(client_id);
+    return (it != m_client_to_uid.end()) ? it->second : u32(0);
 }
 
 u16 MirrorRegistry::client_id_including_dead(u32 host_id) const

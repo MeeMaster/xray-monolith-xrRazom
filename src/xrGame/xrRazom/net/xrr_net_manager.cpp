@@ -683,7 +683,10 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
 {
     m_dummies.add(peer_netid, host_id, client_id);
 
-    m_mirrors.add(host_id, client_id);
+    // Player dummies (proxies) are mirror-registry members for AI suppression /
+    // NET interp, but carry no sync-uid: their lifecycle is proxy spawn/teardown
+    // (release_player_dummy → remove by host id), never ENTITY_RELEASED. uid=0.
+    m_mirrors.add(0, host_id, client_id);
     m_players.register_id(static_cast<u16>(host_id), client_id);
 
     if (g_pGameLevel)
