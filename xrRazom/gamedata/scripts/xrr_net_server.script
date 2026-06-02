@@ -250,10 +250,15 @@ function xrr_on_stash_cleaned(host_id)
     if treasure_manager and treasure_manager.caches then
         treasure_manager.caches[host_id] = nil
     end
-    -- Host-authoritative "Stash found" — show locally on host.
-    -- C++ broadcasts GAME_NEWS to peers after this returns.
-    game_statistics.increment_statistic("stashes_found")
-    news_manager.send_treasure(1)
+    -- Host-authoritative "Stash found" — show locally on host; the news hook
+    -- auto-broadcasts GAME_NEWS to peers. Only fire it for *real* treasures.
+    -- A player-created stash returns a non-empty backpack section; looting your
+    -- own stash must not count as "Stash found" (matches vanilla item_backpack,
+    -- which never fires the treasure news on its empty-box teardown).
+    if section == "" then
+        game_statistics.increment_statistic("stashes_found")
+        news_manager.send_treasure(1)
+    end
     return section
 end
 

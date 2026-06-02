@@ -17,7 +17,6 @@
 #include "xrServer_Objects_ALife_Monsters.h"
 #include <cstring>
 #include <unordered_map>
-#include <unordered_set>
 #include <string>
 
 namespace XrrPdaSync
@@ -45,7 +44,11 @@ namespace
     bool s_host_scanned = false;
 
     std::unordered_map<u32, std::unordered_map<std::string, u16>> s_tracked;
-    std::unordered_set<u32> s_pending_removal;
+    // host_id -> local box id, captured when THIS peer initiated the removal.
+    // stash_peer_removed erases the s_tracked entry, so apply_remove can no
+    // longer resolve the anchor on the initiating peer — the captured id lets
+    // it still destroy the box (and return the backpack) when the host echoes.
+    std::unordered_map<u32, u16> s_pending_removal;
 
     // ── Lua anchor resolution ───────────────────────────────────────────────
 
@@ -148,13 +151,29 @@ namespace
             }
         }
 
-        if (item_section && *item_section && s_pending_removal.erase(host_id) > 0)
+        // Initiating peer: stash_peer_removed already erased its s_tracked entry,
+        // so the loop above couldn't destroy the box. Use the captured local id.
+        // (Non-initiating peers have no pending entry — their box was destroyed
+        // above.) A non-empty item_section means the host tore down a player-
+        // deployed stash, so mirror the teardown and return the backpack.
+        auto pit = s_pending_removal.find(host_id);
+        if (pit != s_pending_removal.end())
         {
-            luabind::functor<void> fn;
-            if (ai().script_engine().functor("xrr_give_actor_item", fn))
+            const u16 local_id = pit->second;
+            s_pending_removal.erase(pit);
+
+            if (item_section && *item_section)
             {
-                fn(item_section);
-                Msg("[xrRazom][PDA] stash backpack returned: section=%s", item_section);
+                xrr_force_destroy_object(local_id);
+                Msg("[xrRazom][PDA] apply_stash_remove: initiator destroyed host=%u local=%u spot=%s",
+                    host_id, local_id, spot);
+
+                luabind::functor<void> fn;
+                if (ai().script_engine().functor("xrr_give_actor_item", fn))
+                {
+                    fn(item_section);
+                    Msg("[xrRazom][PDA] stash backpack returned: section=%s", item_section);
+                }
             }
         }
     }
@@ -400,7 +419,7 @@ namespace detail
         const u32 host_id = stash_host_id(id);
         if (host_id == 0) return;
 
-        s_pending_removal.insert(host_id);
+        s_pending_removal[host_id] = id;   // capture local box id before erase below
         send_peer_stash_remove(host_id, spot_type);
 
         auto it = s_tracked.find(host_id);

@@ -441,8 +441,20 @@ function apply()
     -- fired locally — host fires it and GAME_NEWS auto-replicates to all peers.
     -- Discovered: spot removal propagates to host via PDA stash sync → xrr_on_stash_cleaned.
     -- Undiscovered: explicit SendPeerStashCleaned notifies host.
+    --
+    -- Removing the "treasure" spot is the trigger for the host-authoritative
+    -- teardown (C++ map-spot seam → stash_peer_removed → xrr_on_stash_cleaned).
+    -- For a real treasure that's correct: opening it on any take "finds" it.
+    -- A *player-created* stash (section "inv_backpack") must behave like vanilla
+    -- item_backpack instead — the spot persists until the box is empty, then the
+    -- backpack is returned. Removing it on a non-final take tore the whole stash
+    -- down (box released, remaining items lost, bogus "Stash found"), so gate the
+    -- inv_backpack case on is_inv_box_empty().
     RegisterScriptCallback("actor_on_item_take_from_box", function(box, itm)
         if not box then return end
+        if box:section() == "inv_backpack" and not box:is_inv_box_empty() then
+            return
+        end
         local id = box:id()
         local had_spot = false
         for _, spot in ipairs({"treasure", "treasure_searched", "treasure_unique"}) do
@@ -457,6 +469,16 @@ function apply()
             _G.xrr_treasure_boxes[id] = nil
             XrrWorld():SendPeerStashCleaned(id)
         end
+    end)
+
+    -- Player-stash teardown is host-authoritative on the peer. When the box is
+    -- emptied, vanilla item_backpack.actor_on_item_take_from_box would
+    -- alife_release() the host-owned box locally (CSE free + id recycle under a
+    -- live CObject — a known crash class) and double-tear-down against the host's
+    -- own force_destroy broadcast. Cancel it here; the handler above forwards the
+    -- empty-box event to the host, which runs the real teardown + backpack return.
+    RegisterScriptCallback("actor_on_stash_remove", function(data)
+        if data then data.cancel = true end
     end)
 
     if item_tent then
