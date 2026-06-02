@@ -113,7 +113,7 @@ void XrrNetManager::send_npc_script_anim(u32 host_id, LPCSTR anim, u8 flags)
     if (!anim || !anim[0]) return;
     u8 name_len = static_cast<u8>(std::min(std::strlen(anim), size_t(255)));
     XrrWriter w;
-    w.w_u32(host_id);
+    w.w_u32(xrr_uid_for_host_id(host_id));   // never-recycled identity
     w.w_u8(flags);
     w.w_u8(name_len);
     w.w_raw(anim, name_len);
@@ -123,7 +123,7 @@ void XrrNetManager::send_npc_script_anim(u32 host_id, LPCSTR anim, u8 flags)
 void XrrNetManager::send_npc_script_anim_clear(u32 host_id)
 {
     XrrWriter w;
-    w.w_u32(host_id);
+    w.w_u32(xrr_uid_for_host_id(host_id));   // never-recycled identity
     w.w_u8(0xFFu);  // sentinel: clear all script animations
     w.w_u8(0u);     // name_len = 0
     send_rpc_all(XrrMsgType::ALIFE_NPC_SCRIPT_ANIM, w.buf);
@@ -138,7 +138,7 @@ void XrrNetManager::send_npc_prop_attach(u32 host_id, LPCSTR section, bool attac
     if (!section || !section[0]) return;
     u8 name_len = static_cast<u8>(std::min(std::strlen(section), size_t(255)));
     XrrWriter w;
-    w.w_u32(host_id);
+    w.w_u32(xrr_uid_for_host_id(host_id));   // never-recycled identity
     w.w_u8(attached ? 0xFEu : 0xFDu);
     w.w_u8(name_len);
     w.w_raw(section, name_len);

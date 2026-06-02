@@ -15,7 +15,8 @@
 //   4: HELLO carries u32 config fingerprint (mod-mismatch hard reject)
 //   5: ALIFE_ONLINE_BULK/ENTITY_ONLINE carry sync-uid; ENTITY_RELEASED host_id+uid
 //   6: ALIFE_NPC_STATE_BULK/NPC_SHOTS keyed by sync-uid; STALKER_PLANNER_EDGE u16→u32 uid
-static constexpr u8 XRR_PROTOCOL_VERSION = 6;
+//   7: SCRIPT_ANIM/MONSTER_ABILITY keyed by sync-uid; MONSTER_CONTROL_EDGE u16→u32 uid
+static constexpr u8 XRR_PROTOCOL_VERSION = 7;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

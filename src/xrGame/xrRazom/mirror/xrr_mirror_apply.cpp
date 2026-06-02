@@ -52,6 +52,7 @@ void xrr_clear_monster_ability_state()
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "../Include/xrRender/animation_motion.h"
 #include "../sync/xrr_mirror_map.h"
+#include "../sync/xrr_sync_uid.h"   // xrr_uid_for_host_id (monster control-edge send)
 #include "../core/xrr_buf.h"
 #include <cstring>
 #include <unordered_map>
@@ -873,14 +874,14 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return;
 
-    u32 host_id  = rd.r_u32();
+    u32 sync_uid = rd.r_u32();
     u8  flags    = rd.r_u8();
     u8  name_len = rd.r_u8();
 
     char anim_name[256] = {};
     if (name_len > 0) rd.r_raw(anim_name, name_len);
 
-    u16 client_id = mgr->mirrors().client_id(host_id);
+    u16 client_id = mgr->mirrors().client_id_by_uid(sync_uid);
     if (client_id == u16(-1)) return;
 
     CObject* obj = Level().Objects.net_Find(client_id);
@@ -911,8 +912,8 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
         const bool attached = (flags == 0xFEu);
         extern bool g_xrr_trace_prop_sync;
         if (g_xrr_trace_prop_sync)
-            Msg("[xrRazom][prop] PEER recv host=%u client=%u sec=%s %s",
-                host_id, (unsigned)client_id, anim_name,
+            Msg("[xrRazom][prop] PEER recv uid=%u client=%u sec=%s %s",
+                sync_uid, (unsigned)client_id, anim_name,
                 attached ? "ATTACH" : "DETACH");
         mgr->mirrors().ensure_prop(client_id, anim_name, attached);
         return;
@@ -959,7 +960,7 @@ void xrr_send_monster_control_edge(u16 host_id, u8 action, u8 arg)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return;
     XrrWriter w;
-    w.w_u16(host_id);
+    w.w_u32(xrr_uid_for_host_id(host_id));   // was u16 host_id; uid is u32 (reader matches)
     w.w_u8(action);
     w.w_u8(arg);
     mgr->send_rpc_all(XrrMsgType::MONSTER_CONTROL_EDGE, w.buf);
@@ -975,7 +976,7 @@ void xrr_send_monster_rotation_jump_end(u16 id) { xrr_send_monster_control_edge(
 void xrr_send_monster_psy_hit_end      (u16 id) { xrr_send_monster_control_edge(id, MCE_PSY_HIT_END); }
 void xrr_send_monster_threaten_end     (u16 id) { xrr_send_monster_control_edge(id, MCE_THREATEN_END); }
 
-// Peer-side replay.  Resolve the mirror once (MirrorRegistry host_id → client_id,
+// Peer-side replay.  Resolve the mirror once (MirrorRegistry sync-uid → client_id,
 // same as ALIFE_NPC_STATE_BULK apply), then per-action smart_cast + capturer
 // guard + the exact vanilla call the former nine xrr_handle_monster_* handlers
 // used.  The capturer guard (jc owns eControlAnimation) protects every falling
@@ -983,14 +984,14 @@ void xrr_send_monster_threaten_end     (u16 id) { xrr_send_monster_control_edge(
 // state — a single miss only briefly parks the mirror until the next activation.
 void xrr_handle_monster_control_edge(XrrReader& rd)
 {
-    const u16 host_id = rd.r_u16();
-    const u8  action  = rd.r_u8();
-    const u8  arg     = rd.r_u8();
+    const u32 sync_uid = rd.r_u32();   // was u16 host_id; now never-recycled uid
+    const u8  action   = rd.r_u8();
+    const u8  arg      = rd.r_u8();
     if (!rd.good()) return;
 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return;
-    const u16 client_id = mgr->mirrors().client_id(host_id);
+    const u16 client_id = mgr->mirrors().client_id_by_uid(sync_uid);
     if (client_id == u16(-1)) return;
     CObject* obj = Level().Objects.net_Find(client_id);
     if (!obj) return;
