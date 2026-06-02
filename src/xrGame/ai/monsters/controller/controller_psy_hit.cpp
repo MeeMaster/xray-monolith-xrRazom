@@ -242,7 +242,11 @@ void CControllerPsyHit::play_anim()
 {
 	SControlAnimationData* ctrl_anim = (SControlAnimationData*)m_man->data(this, ControlCom::eControlAnimation);
 	VERIFY(ctrl_anim);
-
+	// xrRazom: psy-hit is host-driven (MONSTER_CONTROL_EDGE). A host PSY_HIT_END →
+	// deactivate() (releases the capture) can race a queued engine eventAnimationEnd
+	// that advances a stage and re-enters play_anim with no captured animation
+	// channel → m_man->data() null. Release strips the VERIFY above. Bail safely.
+	if (!ctrl_anim) return;
 	ctrl_anim->global.set_motion(m_stage[m_current_index]);
 	ctrl_anim->global.actual = false;
 }

@@ -265,6 +265,12 @@ void CControlJump::select_next_anim_state()
 	// start new animation
 	SControlAnimationData* ctrl_data = (SControlAnimationData*)m_man->data(this, ControlCom::eControlAnimation);
 	VERIFY(ctrl_data);
+	// xrRazom: mirror jumps are host-driven (MONSTER_CONTROL_EDGE), so a host END →
+	// stop() (releases the pure capture) can race a queued engine eventAnimationEnd
+	// that re-enters here on a jump no longer owning the animation channel →
+	// m_man->data() returns null. Release strips the VERIFY above, so the next write
+	// faulted (AV near-null, control_jump.cpp:269). Nothing to advance → bail.
+	if (!ctrl_data) return;
 	ctrl_data->global.actual = false;
 
 	switch (m_anim_state_current)
