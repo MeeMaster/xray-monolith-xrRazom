@@ -90,3 +90,9 @@ void xrr_tick_deferred_corpse_broadcast();
 void xrr_mark_container_synced(u16 box_id);
 bool xrr_is_container_synced(u16 box_id);
 void xrr_clear_synced_containers();
+
+// ── Host-side box-content push ──────────────────────────────────────────────
+// xrr_on_box_item_added (declared in xrr_engine_bridge.h) marks a box dirty when
+// an item enters it; this tick drains the debounced set and broadcasts each
+// dirty box's contents to peers. Called every frame from XrrNetManager::update.
+void xrr_tick_box_content_push();

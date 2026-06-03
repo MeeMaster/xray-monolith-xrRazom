@@ -305,6 +305,23 @@ void xrr_on_weapon_shot(CGameObject* parent);
 // No-op on non-host or outside an active session.
 void xrr_on_object_net_spawn(CGameObject* obj);
 
+// Called from CInventoryBox::OnEvent when an item is added to a box
+// (GE_OWNERSHIP_TAKE / GE_TRADE_BUY). On the host, marks the box for a debounced
+// broadcast of its full contents to peers, so runtime item-into-box spawns
+// (quest stashes, scripted drops, baked children attaching on box online) reach
+// peers without the peer having to open the box and win a materialization race.
+// No-op off-host / outside a session / for items already covered by a tracked
+// container move (CONTAINER_DELTA).
+void xrr_on_box_item_added(u16 box_id, u16 item_id);
+
+// Called from CInventoryBox::OnEvent when an item leaves a box
+// (GE_OWNERSHIP_REJECT / GE_TRADE_SELL). On the host, timestamps the box as
+// "recently looted" so a pending content-push (xrr_on_box_item_added) defers
+// until the box is quiescent — a full-contents broadcast taken mid-take could
+// re-spawn an item a peer is in the middle of pulling (CONTAINER_DELTA owns
+// takes). No-op off-host / outside a session.
+void xrr_on_box_item_removed(u16 box_id);
+
 // Called from CEntityAlive::Die for any dying entity.
 // On the host, broadcasts NPC_DIED so peers play death animation + ragdoll
 // on the mirror via CEntityAlive::Die. Filters out the actor (handled by its

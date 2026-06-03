@@ -726,7 +726,13 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
             ? CALifeSimulator__spawn_item2(alife, snap.section.c_str(), pos, lvid, gvid, local_cont_id)
             : nullptr;
         if (se)
+        {
             xrr_defer_item_props(se->ID, snap);
+            // This item entered the box via a tracked CONTAINER_DELTA PUT (already
+            // broadcast to peers). Mark it so the GE_OWNERSHIP_TAKE that fires when
+            // it materializes doesn't trigger a redundant full-contents push.
+            s_suppressed_items[se->ID] = Device.dwTimeGlobal;
+        }
     }
 }
 
@@ -770,9 +776,21 @@ void xrr_tick_deferred_corpse_broadcast()
 
 static xr_set<u16> s_synced_containers;
 
+// Host-side: boxes that gained an item and owe peers a content broadcast.
+// soft_due debounces an online-attach burst (box onlines, N baked children
+// attach across frames) into one broadcast; hard_due caps the deferral so a
+// continuously-looted box never starves. See xrr_on_box_item_added /
+// xrr_on_box_item_removed / xrr_tick_box_content_push.
+struct BoxPushPending { u32 soft_due; u32 hard_due; };
+static xr_map<u16, BoxPushPending> s_box_push_dirty;
+static xr_map<u16, u32>            s_box_loot_activity;  // box → last item-removed time
+static constexpr u32 BOX_PUSH_DEBOUNCE_MS = 150;   // collapse an online-attach burst
+static constexpr u32 BOX_PUSH_QUIET_MS    = 600;   // let in-flight loot takes settle first
+static constexpr u32 BOX_PUSH_HARDCAP_MS  = 4000;  // never starve a pending push
+
 void xrr_mark_container_synced(u16 box_id)    { s_synced_containers.insert(box_id); }
 bool xrr_is_container_synced(u16 box_id)      { return s_synced_containers.count(box_id) > 0; }
-void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_pending_box_loot.clear(); s_pending_release.clear(); }
+void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_pending_box_loot.clear(); s_pending_release.clear(); s_box_push_dirty.clear(); s_box_loot_activity.clear(); }
 
 // ── Outbound sends ──────────────────────────────────────────────────────────
 
@@ -890,4 +908,69 @@ void xrr_broadcast_container_contents(u16 id, u8 kind)
         id, kind, static_cast<u32>(pm->peers().size()));
     for (const auto& p : pm->peers())
         xrr_send_container_contents(p.conn, id, kind);
+}
+
+// ── Host-side box-content push (item-enters-box) ────────────────────────────
+// Engine hook: an item was added to box_id on the host. Mark the box dirty so the
+// next tick broadcasts its full contents to peers. This makes runtime
+// item-into-box spawns (quest stashes, scripted drops) push to peers instead of
+// relying on the peer opening the box and racing the item's materialization into
+// box->m_items (the bug that left the Fanatic tutorial stash empty for peers).
+
+void xrr_on_box_item_added(u16 box_id, u16 item_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
+
+    // Items arriving as part of a tracked actor<->container move are already
+    // synced via CONTAINER_DELTA — don't double-broadcast those.
+    if (xrr_is_container_transfer(item_id)) return;
+
+    // First mark sets the window; later marks within it keep the same deadlines
+    // (a multi-frame online-attach burst yields a single broadcast).
+    const u32 now = Device.dwTimeGlobal;
+    s_box_push_dirty.emplace(box_id, BoxPushPending{ now + BOX_PUSH_DEBOUNCE_MS,
+                                                     now + BOX_PUSH_HARDCAP_MS });
+}
+
+void xrr_on_box_item_removed(u16 box_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
+    s_box_loot_activity[box_id] = Device.dwTimeGlobal;
+}
+
+void xrr_tick_box_content_push()
+{
+    if (s_box_push_dirty.empty()) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host())
+    {
+        s_box_push_dirty.clear();
+        return;
+    }
+
+    const u32 now = Device.dwTimeGlobal;
+    for (auto it = s_box_push_dirty.begin(); it != s_box_push_dirty.end(); )
+    {
+        const u16 box_id = it->first;
+        bool ready = now >= it->second.hard_due;   // cap: never starve a pending push
+        if (!ready && now >= it->second.soft_due)
+        {
+            // Defer past the debounce while the box is actively being looted; a
+            // settled box serializes contents that can't clobber an in-flight take.
+            auto la = s_box_loot_activity.find(box_id);
+            ready = (la == s_box_loot_activity.end())
+                 || (now - la->second >= BOX_PUSH_QUIET_MS);
+        }
+
+        if (ready)
+        {
+            xrr_broadcast_container_contents(box_id, /*kind=*/0);
+            it = s_box_push_dirty.erase(it);
+        }
+        else
+            ++it;
+    }
 }
