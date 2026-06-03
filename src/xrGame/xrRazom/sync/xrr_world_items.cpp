@@ -114,9 +114,59 @@ static xr_vector<PendingReject> s_pending_rejects;
 // that should be on the ground.  Queue them for release on the next frame.
 static xr_vector<PendingFixup> s_pending_peer_destroys;  // reuse struct (only local_id + frame used)
 
+// Join-bulk ground items postpone their add_online until the peer is past the
+// load screen. A CObject created while the level is still precaching
+// (dwPrecacheFrame > 0) is never registered by the renderer — the entity is
+// present and flagged visible, but is never drawn — whereas one created at
+// runtime renders normally. So we create the alife SE during join (condition /
+// ammo / upgrades / se_object all apply to the SE) and online it — creating its
+// CObject — a short settle window after load completes.
+struct DeferredOnline { u16 local_id; Fvector pos; };
+static xr_vector<DeferredOnline> s_deferred_online;
+static u32 s_postload_frames = 0;
+static constexpr u32 POSTLOAD_SETTLE_FRAMES = 120;  // ~2s past precache before onlining
+
 void xrr_world_items_update()
 {
     u32 now = Device.dwFrame;
+
+    // Online the deferred join items once the peer has been past the load screen
+    // for the settle window, so their CObjects are created at runtime (and thus
+    // registered by the renderer) rather than during precache.
+    if (g_pGameLevel && Device.dwPrecacheFrame == 0)
+        ++s_postload_frames;
+    else
+        s_postload_frames = 0;
+
+    if (!s_deferred_online.empty() && s_postload_frames > POSTLOAD_SETTLE_FRAMES)
+    {
+        CALifeSimulator* alife = ai().get_alife()
+                                     ? const_cast<CALifeSimulator*>(ai().get_alife())
+                                     : nullptr;
+        if (alife)
+        {
+            // Online a few per frame so a large join bulk doesn't spawn dozens of
+            // CObjects in a single frame (one-off, drains over the next frames).
+            constexpr u32 ONLINE_PER_FRAME = 8;
+            for (u32 done = 0; done < ONLINE_PER_FRAME && !s_deferred_online.empty(); ++done)
+            {
+                const DeferredOnline d = s_deferred_online.back();
+                s_deferred_online.pop_back();
+
+                // const accessor for the lookup (objects() is protected non-const),
+                // non-const alife only for the mutating add_online below.
+                CSE_Abstract* se = ai().get_alife()->objects().object(d.local_id, true);
+                CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
+                if (dyn && !dyn->m_bOnline)
+                {
+                    alife->add_online(dyn, true);
+                    s_pending_fixups.push_back({ d.local_id,
+                                                 {d.pos.x, d.pos.y + 0.15f, d.pos.z},
+                                                 Device.dwFrame });
+                }
+            }
+        }
+    }
 
     // Sibling channel: drain world-object transform fixups.  Same per-tick
     // cadence, same lifecycle constraints — co-locating avoids duplicating
@@ -202,6 +252,8 @@ void xrr_world_items_clear()
     s_pending_fixups.clear();
     s_pending_rejects.clear();
     s_pending_peer_destroys.clear();
+    s_deferred_online.clear();
+    s_postload_frames = 0;
 }
 
 void xrr_world_items_reset_maps()
@@ -211,6 +263,8 @@ void xrr_world_items_reset_maps()
     s_pending_fixups.clear();
     s_pending_rejects.clear();
     s_pending_peer_destroys.clear();
+    s_deferred_online.clear();
+    s_postload_frames = 0;
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -480,10 +534,15 @@ extern CSE_Abstract* CALifeSimulator__spawn_item2(
     ALife::_OBJECT_ID id_parent);
 
 // Returns the new local item id, or u16(-1) on failure.
+// defer_online=true (join-bulk path): create the alife SE now but postpone
+// add_online (CObject creation) until the peer is past the load screen, since a
+// CObject created during precache is never registered by the renderer. Runtime
+// spawns pass false and online immediately.
 static u16 spawn_ground_item(u32 host_item_id, const char* section,
                               float x, float y, float z, u32 lvid, u16 gvid,
                               float condition, u16 ammo_elapsed, u8 addon_state,
-                              u32 source_npc_id, const xr_vector<xr_string>& upgrades)
+                              u32 source_npc_id, const xr_vector<xr_string>& upgrades,
+                              bool defer_online = false)
 {
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return u16(-1);
@@ -514,8 +573,14 @@ static u16 spawn_ground_item(u32 host_item_id, const char* section,
     CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
     if (dyn && !dyn->m_bOnline)
     {
-        alife->add_online(dyn, true);
-        s_pending_fixups.push_back({ se->ID, {x, y + 0.15f, z}, Device.dwFrame });
+        if (defer_online)
+            // Postpone the CObject creation until the peer is past load.
+            s_deferred_online.push_back({ static_cast<u16>(se->ID), Fvector{x, y, z} });
+        else
+        {
+            alife->add_online(dyn, true);
+            s_pending_fixups.push_back({ se->ID, {x, y + 0.15f, z}, Device.dwFrame });
+        }
     }
 
     if (source_npc_id != 0)
@@ -712,8 +777,11 @@ void xrr_handle_join_world_items(XrrReader& rd)
                                               ammo_elapsed, addon_state))
             local_id = static_cast<u16>(host_item_id);
         else
+            // Defer add_online until the peer is past the load screen — a CObject
+            // created during precache is never registered by the renderer.
             local_id = spawn_ground_item(host_item_id, sec_buf, x, y, z, lvid, gvid,
-                                         condition, ammo_elapsed, addon_state, source_npc, upgrades);
+                                         condition, ammo_elapsed, addon_state, source_npc, upgrades,
+                                         /*defer_online=*/true);
 
         // Always drain the trailing blob so the bulk stream stays aligned.
         xrr_read_item_se_data(rd, local_id);
