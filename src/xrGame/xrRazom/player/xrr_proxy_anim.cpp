@@ -59,6 +59,20 @@ void XrrProxyActorAnim::invalidate_cache()
     m_torso_blend = nullptr;
 }
 
+void XrrProxyActorAnim::set_item_torso(MotionID m)
+{
+    m_item_torso = m;
+    m_current_torso.invalidate();   // force the overlay to (re)play this frame
+}
+
+void XrrProxyActorAnim::clear_item_torso()
+{
+    if (!m_item_torso.valid()) return;
+    m_item_torso.invalidate();
+    m_current_torso.invalidate();   // revert torso to the weapon/idle selection
+    m_torso_blend = nullptr;
+}
+
 void XrrProxyActorAnim::ensure_anims()
 {
     IRenderVisual* v = m_owner->Visual();
@@ -146,8 +160,16 @@ void XrrProxyActorAnim::drive()
         moving_idx = STorsoWpn::eSprint;
     }
 
+    // ── Torso ───────────────────────────────────────────────────────────────
+    // Layer 0: use-item overlay (consumables) — a torso-bone-part clip that plays
+    // on the torso while legs/head keep locomoting. Top priority: item use holsters
+    // the weapon/device anyway. (Full-body item anims go through the script channel,
+    // not here — see play_peer_anim.)
+    if (m_item_torso.valid())
+        M_torso = m_item_torso;
+
     // Climb torso rides the leg cycle.
-    if (mstate & mcClimb)
+    if (!M_torso && (mstate & mcClimb))
     {
         if (mstate & mcFwd)          M_torso = AS->legs_fwd;
         else if (mstate & mcBack)    M_torso = AS->legs_back;
@@ -155,7 +177,6 @@ void XrrProxyActorAnim::drive()
         else if (mstate & mcRStrafe) M_torso = AS->legs_rs;
     }
 
-    // ── Torso ───────────────────────────────────────────────────────────────
     // Layer 1: XrrDeviceTorso (detector / PDA) owns the torso when active.
     if (!M_torso)
     {

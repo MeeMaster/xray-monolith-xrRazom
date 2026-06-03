@@ -7,6 +7,14 @@
 #include "script_attachment_manager.h"
 #include "GameObject.h"
 
+// Torso bone-part index on the humanoid proxy skeleton (partitions: 0=legs,
+// 1=torso, 2=head — stable across stalker/actor visuals). A motion authored for
+// this part (e.g. the xrr_use_* consumables, norm_torso_*) drives only the upper
+// body, so it can overlay the torso while the legs keep locomoting. Full-skeleton
+// motions (bone_or_part == BI_NONE: guitar/harmonica/eat/sleep) must take the
+// full-body script channel instead. A non-torso value falls back to full-body.
+static const u16 XRR_PROXY_TORSO_PART = 1;
+
 void CProxyStalker::play_peer_anim(pcstr motion, u8 flags, float duration_sec, pcstr item_section)
 {
     IKinematicsAnimated* K = smart_cast<IKinematicsAnimated*>(Visual());
@@ -39,8 +47,23 @@ void CProxyStalker::play_peer_anim(pcstr motion, u8 flags, float duration_sec, p
         m_anim_name[0] = '\0';
     }
 
-    bool hand_usage = (flags & 0x01) != 0;
-    animation().add_script_animation(motion, hand_usage, false);
+    // Torso-bone-part motions (the xrr_use_* consumables) overlay the torso on the
+    // body driver — legs/head keep locomoting. Full-skeleton motions (guitar,
+    // harmonica, eat, sleep, dinamit) take the full-body script channel as before.
+    // Routed by the motion's authored bone_or_part, so no per-name list and `eat`
+    // (full-body) correctly stays on the script channel.
+    bool torso_overlay = false;
+    if (m_actor_anim)
+        if (CMotionDef* md = K->LL_GetMotionDef(m))
+            torso_overlay = (md->bone_or_part == XRR_PROXY_TORSO_PART);
+
+    if (torso_overlay)
+        m_actor_anim->set_item_torso(m);
+    else
+    {
+        bool hand_usage = (flags & 0x01) != 0;
+        animation().add_script_animation(motion, hand_usage, false);
+    }
 
     if (m_has_item_prop)
     {
@@ -101,10 +124,18 @@ void CProxyStalker::cancel_peer_anim()
     m_anim_deadline_ms = 0;
     m_anim_flags       = 0;
     m_anim_name[0]     = '\0';
+
+    const bool had_script = !animation().script_animations().empty();
     animation().clear_script_animations();
 
-    // The script layer reset the stalker channels; force the actor driver to
-    // replay legs/torso/head from scratch so no channel resumes frozen.
     if (m_actor_anim)
-        m_actor_anim->invalidate_cache();
+    {
+        // Use-item torso overlay: revert the torso only — legs/head were never
+        // touched (they kept locomoting on the driver). No-op if none was active.
+        m_actor_anim->clear_item_torso();
+        // Full-body script anim (guitar/eat/sleep/...) reset every stalker channel,
+        // so force the driver to replay legs/torso/head from scratch.
+        if (had_script)
+            m_actor_anim->invalidate_cache();
+    }
 }

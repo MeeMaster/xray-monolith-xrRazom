@@ -46,6 +46,14 @@ public:
     // skeleton and a diffed replay would otherwise leave a channel frozen.
     void invalidate_cache();
 
+    // Use-item torso overlay (consumables: medkit/bandage/drink/...). The motion is
+    // a torso-bone-part clip, so it plays on the torso while legs/head keep
+    // locomoting from mstate — unlike the full-body PEER_ANIM script channel
+    // (guitar/harmonica/eat) which freezes the legs. Set by play_peer_anim for
+    // torso-part motions; held until cleared (PEER_ANIM deadline → cancel_peer_anim).
+    void set_item_torso(MotionID m);
+    void clear_item_torso();
+
     // Per-frame body driver, invoked from update_impl via xrr_proxy_drive_body_anim.
     void drive();
 
@@ -67,6 +75,9 @@ private:
     MotionID m_current_legs;
     MotionID m_current_torso;
     MotionID m_current_head;
+
+    // Active use-item torso overlay (invalid = none). Top-priority torso source.
+    MotionID m_item_torso;
     CBlend*  m_legs_blend  { nullptr };
     CBlend*  m_torso_blend { nullptr };
 
