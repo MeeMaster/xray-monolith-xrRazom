@@ -102,6 +102,7 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     float body_yaw = 0, torso_yaw = 0, torso_pitch = 0, torso_roll = 0;
     float health = 0, radiation = 0;
     u8 flags = 0, slot = 0, vtier = 0;
+    u32 mstate = 0;
     u8 weapon_state = 0, weapon_substate = 0;
     bool have_vel = false;
 
@@ -128,9 +129,10 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
         health = rd.r_f32();
     if (mask & AI_FLAGS)
     {
-        flags = rd.r_u8();
-        slot  = rd.r_u8();
-        vtier = rd.r_u8();
+        flags  = rd.r_u8();
+        slot   = rd.r_u8();
+        vtier  = rd.r_u8();
+        mstate = rd.r_u32();   // PLAYER_STATE-only slice extension (see AiStateMask::AI_FLAGS)
     }
     if (mask & AI_WEAPON_STATE)
     {
@@ -237,7 +239,7 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     xrr_install_player_lean(proxy);
 
     if (mask & AI_FLAGS)
-        proxy->apply_flags(flags, slot, vtier);
+        proxy->apply_flags(flags, slot, vtier, mstate);
 
     // Reload-animation puppet: hold the host's reload phase/substate so multi-
     // phase (shotgun) reloads match the real reload's length. Runs after

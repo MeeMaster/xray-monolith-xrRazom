@@ -4,6 +4,7 @@
 
 struct SHit;
 class CInventoryItem;
+class XrrProxyActorAnim;
 
 // CProxyStalker — client entity for peer player-proxy NPCs.
 // Inherits all CAI_Stalker plumbing; overrides the hot-path virtual methods to
@@ -15,6 +16,7 @@ class CProxyStalker : public CAI_Stalker
     typedef CAI_Stalker inherited;
 public:
     CProxyStalker();
+    ~CProxyStalker() override;
 
     BOOL net_Spawn(CSE_Abstract* DC) override;
     void Hit(SHit* pHDS) override;
@@ -47,10 +49,16 @@ public:
     const CRemotePhysSync& remote_phys_sync() const { return m_phys_sync; }
 
     // ── Player-proxy state application (called from RPC handlers) ────────────
-    // Bullet fire is NOT here — it arrives on the reliable ACTOR_SHOTS channel and
-    // replays via the shared fire_mirror_shells. apply_flags/apply_fire handle only
-    // body/mental/strap/aim + knife stabs + reload puppeting.
-    void apply_flags(u8 flags, u8 slot, u8 vtier);
+    // apply_flags feeds the body driver (mstate + aim → drive_body_anim) and runs
+    // the strapped-mode + fire/reload state machine. Bullet fire is NOT here — it
+    // arrives on the reliable ACTOR_SHOTS channel and replays via fire_mirror_shells;
+    // apply_fire only handles knife stabs + reload/throw puppeting.
+    void apply_flags(u8 flags, u8 slot, u8 vtier, u32 mstate);
+
+    // Per-frame body-animation driver (ported CActor::g_SetAnimation). Invoked
+    // from CStalkerAnimationManager::update_impl via xrr_proxy_drive_body_anim,
+    // between the PEER_ANIM (script) layer and the stalker global/split path.
+    void drive_body_anim();
     // Puppet the reload animation: hold the host's weapon state/reload substate
     // (raw SetState/SetReloadState, no autonomous reload machine) so multi-phase
     // shotgun reloads match the real reload's length. See apply_fire reload edges.
@@ -84,16 +92,11 @@ private:
     void apply_fire(u8 flags);
 
     u8  m_last_fire_flags  = 0;
-    u8  m_last_body        = u8(-1);
-    u8  m_last_mental      = u8(-1);
-    u8  m_last_move_tier   = u8(-1);   // hysteresis on movement_type retrigger
 
-    // Aim-toggle dwell: peer's FLAG_AIM must remain in the new state for
-    // DWELL_MS before we retrigger the torso planner-state transition. A
-    // single dropped PLAYER_STATE packet that loses FLAG_AIM otherwise
-    // causes a full torso aim-out / aim-in flicker.
-    u8  m_pending_aim       = u8(-1);  // 0=wants off, 1=wants on, -1=none
-    u32 m_pending_aim_since = 0;       // Device.dwTimeGlobal of first observation
+    // Ported actor body-animation driver (legs/torso/head clip selection from
+    // the synced mstate). Replaces the stalker movement-manager setters +
+    // hysteresis that apply_flags used to drive. Created in net_Spawn.
+    XrrProxyActorAnim* m_actor_anim = nullptr;
 
     u32  m_anim_deadline_ms = 0;
     u8   m_anim_flags       = 0;

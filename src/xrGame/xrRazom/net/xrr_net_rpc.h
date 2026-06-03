@@ -404,7 +404,11 @@ enum AiStateMask : u16
     AI_YAW          = 0x0002,  // body (model) yaw changed
     AI_AIM          = 0x0004,  // torso yaw or pitch changed
     AI_HEALTH       = 0x0008,  // health changed
-    AI_FLAGS        = 0x0010,  // body_state_flags / active_slot / velocity_tier changed
+    AI_FLAGS        = 0x0010,  // body_state_flags / active_slot / velocity_tier changed.
+                               // PLAYER_STATE extends this slice with a trailing u32 mstate
+                               // (full actor Moving() bitfield) consumed by the proxy's ported
+                               // g_SetAnimation body driver. NPC bulk's AI_FLAGS slice is
+                               // unchanged (3 bytes) — separate writer/reader.
     // AI_DEAD = 0x0020 — REMOVED: was a "alive→dead transition" hint, but the receiver
     //                    never read it (death is handled via ENTITY_RELEASED / NPC_DIED).
     // AI_ANIM = 0x0040 — REMOVED: MotionID is engine-instance-local, not portable to peer.

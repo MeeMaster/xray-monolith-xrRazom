@@ -50,6 +50,8 @@ struct XrrPlayerSyncState
     u8      flags       { 0 };
     u8      slot        { 0xFF };
     u8      vtier       { 0 };
+    u32     mstate      { 0 };     // full actor Moving() bitfield — drives the proxy's
+                                   // ported g_SetAnimation body selector (legs/torso/head)
     u32     tick_count  { 0 };
     u32     send_accum_ms { 0 };      // 50 Hz send-rate accumulator (Device.dwTimeDelta sum)
     bool    baseline_valid{ false };  // first send forces full snapshot

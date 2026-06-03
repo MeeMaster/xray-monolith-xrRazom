@@ -13,6 +13,7 @@
 #include "script_callback_ex.h"
 #include "profiler.h"
 #include "stalker_movement_manager_smart_cover.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 void CStalkerAnimationManager::play_delayed_callbacks()
 {
@@ -230,6 +231,13 @@ void CStalkerAnimationManager::update_impl()
 #endif
 
 	if (play_script())
+		return;
+
+	// xrRazom: player-proxy avatars drive the body with a ported
+	// CActor::g_SetAnimation (legs/torso/head from the synced mstate) instead of
+	// the stalker movement-manager selection. Layered under PEER_ANIM above and
+	// over the stalker path below. Returns false (no-op) for every other stalker.
+	if (xrr_proxy_drive_body_anim(&object()))
 		return;
 
 	if (play_global())

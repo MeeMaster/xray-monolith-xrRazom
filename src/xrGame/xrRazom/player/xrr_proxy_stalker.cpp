@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_proxy_stalker.h"
+#include "xrr_proxy_anim.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../net/xrr_net_manager.h"
 #include "../sync/xrr_physics_sync.h"
@@ -37,6 +38,17 @@ CProxyStalker::CProxyStalker()
 {
 }
 
+CProxyStalker::~CProxyStalker()
+{
+    xr_delete(m_actor_anim);
+}
+
+void CProxyStalker::drive_body_anim()
+{
+    if (m_actor_anim)
+        m_actor_anim->drive();
+}
+
 BOOL CProxyStalker::net_Spawn(CSE_Abstract* DC)
 {
     if (!inherited::net_Spawn(DC))
@@ -56,6 +68,11 @@ BOOL CProxyStalker::net_Spawn(CSE_Abstract* DC)
     DisableTrade();
     // Diagnostic: log proxy↔prop contacts (read-only — no force or wake).
     xrr_install_proxy_contact_logger(character_physics_support()->movement());
+
+    // Body animation driver (ported CActor::g_SetAnimation). SActorMotions is
+    // built lazily on the first drive() from the proxy's current visual.
+    if (!m_actor_anim)
+        m_actor_anim = xr_new<XrrProxyActorAnim>(this);
 
     return TRUE;
 }
@@ -173,92 +190,32 @@ void CProxyStalker::OnItemDrop(CInventoryItem* item, bool just_before_destroy)
 }
 
 // ── apply_flags ──────────────────────────────────────────────────────────────
-// Replaces apply_stalker_flags + apply_firing_state for player proxies.
-// Body/mental/strap/airborne + the player-specific fire state machine.
+// State inputs for the ported actor body driver (XrrProxyActorAnim) + the
+// player-specific fire/reload state machine. The stalker movement-manager
+// setters (set_movement_type / set_body_state / set_mental_state), the
+// planner-aim override, set_mirror_airborne, and their hysteresis are GONE —
+// legs/torso/head now come from the full mstate via drive_body_anim(), which
+// diffs internally (no per-packet clip-reset flicker to guard against).
 
-void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier)
+void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier, u32 mstate)
 {
-    EBodyState body = (flags & FLAG_CROUCH) ? eBodyStateCrouch : eBodyStateStand;
+    (void)vtier;  // superseded by mstate; still on the wire for HUD/intent.
 
-    u8 mental_bits = flags & (FLAG_MENTAL_LO | FLAG_MENTAL_HI);
-    EMentalState mental;
-    if (mental_bits == FLAG_MENTAL_LO)       mental = eMentalStateDanger;
-    else if (mental_bits == FLAG_MENTAL_HI)   mental = eMentalStatePanic;
-    else                                      mental = eMentalStateFree;
-
-    u8 airborne = (vtier >> 2) & 0x03;
-    animation().set_mirror_airborne(airborne);
-
+    // Feed the body driver. Crouch / direction / sprint / airborne all ride in
+    // mstate; aim is the synced FLAG_AIM bit (replaces the proxy weapon's
+    // never-set IsZoomed()).
+    if (m_actor_anim)
     {
-        // Hysteresis: set_movement_type triggers a stalker locomotion-clip
-        // transition (stalker_movement_manager walks through set_desired_*
-        // and resets the planner). Calling it every PLAYER_STATE (~50Hz)
-        // with an unchanged value forces clip blend resets every packet,
-        // producing visible leg flicker. Mirrors m_last_body / m_last_mental
-        // guards below.
-        u8 move_tier = vtier & 0x03;
-        if (m_last_move_tier != move_tier)
-        {
-            EMovementType mt = (move_tier == 0) ? eMovementTypeStand :
-                               (move_tier == 1) ? eMovementTypeWalk  :
-                                                  eMovementTypeRun;
-            movement().set_movement_type(mt);
-            m_last_move_tier = move_tier;
-        }
+        m_actor_anim->set_mstate(mstate);
+        m_actor_anim->set_aim((flags & FLAG_AIM) != 0);
     }
 
-    if (m_last_body != static_cast<u8>(body))
-    {
-        movement().set_body_state(body);
-        m_last_body = static_cast<u8>(body);
-    }
-
-    const bool ms_valid = !(mental == eMentalStateFree && body == eBodyStateCrouch);
-    if (ms_valid && m_last_mental != static_cast<u8>(mental))
-    {
-        movement().set_mental_state(mental);
-        m_last_mental = static_cast<u8>(mental);
-    }
-
-    // Drive proxy torso aim pose via planner-state override.
-    // FLAG_AIM (0x02) repurposes the NPC-only FLAG_RUN slot — safe because
-    // derive_player_flags() never writes FLAG_RUN/FLAG_SPRINT.
-    //
-    // 200ms dwell: a single dropped PLAYER_STATE packet that loses FLAG_AIM
-    // (transient over a lossy link) would otherwise force a full torso
-    // aim-out + aim-in retrigger every dropout, flickering the torso
-    // animation. Honor a flip only if the new desired state is observed
-    // consistently for DWELL_MS.
-    {
-        using namespace ObjectHandlerSpace;
-        u32 prev = animation().mirror_planner_state();
-        bool wants_aim  = (flags & FLAG_AIM) != 0;
-        bool is_aim_now = (prev == u32(eWorldOperatorAim1));
-        u8   desired    = wants_aim ? u8(1) : u8(0);
-
-        if (desired == (is_aim_now ? u8(1) : u8(0)))
-        {
-            m_pending_aim = u8(-1);  // already matches reality; clear pending
-        }
-        else
-        {
-            const u32 DWELL_MS = 200;
-            if (m_pending_aim != desired)
-            {
-                m_pending_aim       = desired;
-                m_pending_aim_since = Device.dwTimeGlobal;
-            }
-            else if (Device.dwTimeGlobal - m_pending_aim_since >= DWELL_MS)
-            {
-                animation().set_mirror_planner_state(
-                    desired ? u32(eWorldOperatorAim1) : u32(-1));
-                m_pending_aim = u8(-1);
-            }
-        }
-    }
-
+    // Weapon-on-back placement: feeds the driver's torso selector (strapped →
+    // relaxed/no-weapon torso) and matches the peer's visible sling state.
     apply_strapped_mode(this, flags, slot, ID());
 
+    // Drive the proxy weapon/missile into eFire/eReload+substate; the body
+    // driver's torso selector renders those states.
     apply_fire(flags);
 }
 
@@ -416,6 +373,9 @@ void CProxyStalker::apply_equipped(pcstr visual, pcstr weapon, u8 slot,
                 xrr_invalidate_player_lean(ID());
                 sgo->set_visual_name(visual, false);
                 xrr_install_player_lean(this);
+                // IKinematics rebuilt → cached SActorMotions MotionIDs are stale.
+                if (m_actor_anim)
+                    m_actor_anim->invalidate_visual();
             }
         }
     }
@@ -473,9 +433,4 @@ void CProxyStalker::apply_death()
     cancel_peer_anim();
     set_invulnerable_direct(false);
     Die(this);
-    // Reset hysteresis state so a respawn re-emits movement_type / aim
-    // transitions instead of inheriting the dead proxy's last state.
-    m_last_move_tier    = u8(-1);
-    m_pending_aim       = u8(-1);
-    m_pending_aim_since = 0;
 }

@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "xrr_proxy_stalker.h"
+#include "xrr_proxy_anim.h"
 #include "stalker_animation_manager.h"
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "../Include/xrRender/Kinematics.h"
@@ -101,4 +102,9 @@ void CProxyStalker::cancel_peer_anim()
     m_anim_flags       = 0;
     m_anim_name[0]     = '\0';
     animation().clear_script_animations();
+
+    // The script layer reset the stalker channels; force the actor driver to
+    // replay legs/torso/head from scratch so no channel resumes frozen.
+    if (m_actor_anim)
+        m_actor_anim->invalidate_cache();
 }

@@ -129,6 +129,9 @@
     <ClCompile Include="player\xrr_proxy_stalker.cpp">
       <Filter>player</Filter>
     </ClCompile>
+    <ClCompile Include="player\xrr_proxy_anim.cpp">
+      <Filter>player</Filter>
+    </ClCompile>
     <ClCompile Include="player\xrr_peer_anim.cpp">
       <Filter>player</Filter>
     </ClCompile>
@@ -136,6 +139,9 @@
       <Filter>player</Filter>
     </ClInclude>
     <ClInclude Include="player\xrr_proxy_stalker.h">
+      <Filter>player</Filter>
+    </ClInclude>
+    <ClInclude Include="player\xrr_proxy_anim.h">
       <Filter>player</Filter>
     </ClInclude>
     <!-- ai/ -->

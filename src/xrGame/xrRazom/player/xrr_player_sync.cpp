@@ -200,7 +200,7 @@ u8 derive_player_flags(CActor* actor)
 
 static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heartbeat,
     const Fvector& pos, const Fvector& vel, float body_yaw, float torso_yaw, float torso_pitch,
-    float torso_roll, float health, float radiation, u8 flags, u8 slot, u8 vtier)
+    float torso_roll, float health, float radiation, u8 flags, u8 slot, u8 vtier, u32 mstate)
 {
     if (is_heartbeat || !st.baseline_valid)
         return AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | AI_WEAPON_STATE
@@ -228,7 +228,7 @@ static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heart
         mask |= AI_AIM;
     if (std::fabsf(health - st.health) > HEALTH_THRESH)
         mask |= AI_HEALTH;
-    if (flags != st.flags || slot != st.slot || vtier != st.vtier)
+    if (flags != st.flags || slot != st.slot || vtier != st.vtier || mstate != st.mstate)
         mask |= AI_FLAGS;
     if (std::fabsf(radiation - st.radiation) > RADIATION_THRESH)
         mask |= PLAYER_RADIATION;
@@ -473,6 +473,11 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     // it for player proxies.
     u8 vtier = derive_player_vtier_from_intent(actor);
 
+    // Full actor movement bitfield — drives the proxy's ported g_SetAnimation
+    // body selector (legs/torso/head). Carries direction (fwd/back/strafe/turn),
+    // crouch, sprint, and airborne bits the 2-bit vtier collapses away.
+    u32 mstate = actor->MovingState();
+
     // Weapon state-machine sample for the proxy reload puppet (AI_WEAPON_STATE).
     // Carries GetState()+GetReloadState() so the proxy can hold the host's reload
     // phase/substate (matches multi-phase shotgun reload length) instead of
@@ -489,7 +494,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     bool is_heartbeat = (st.tick_count % HEARTBEAT_TICKS == 0);
     u16 mask = compute_player_delta_mask(st, is_heartbeat, pos, vel, body_yaw, torso_yaw,
                                          torso_pitch, torso_roll, health, radiation,
-                                         flags, slot, vtier);
+                                         flags, slot, vtier, mstate);
 
     // Weapon state/substate change → ship it (delta-gated, so on the wire only
     // during reloads / state transitions).
@@ -523,6 +528,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
         w.w_u8(flags);
         w.w_u8(slot);
         w.w_u8(vtier);
+        w.w_u32(mstate);   // PLAYER_STATE-only slice extension (see AiStateMask::AI_FLAGS)
     }
     if (mask & AI_WEAPON_STATE)
     {
@@ -584,6 +590,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     st.flags = flags;
     st.slot = slot;
     st.vtier = vtier;
+    st.mstate = mstate;
     st.prev_weapon_state = weapon_state;
     st.prev_weapon_substate = weapon_substate;
     st.baseline_valid = true;
@@ -618,6 +625,7 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     // send_full ships at session-join; no time history yet, so use last known
     // vtier verbatim (typically 0 = Stand for a just-joined peer).
     u8 vtier = mgr->m_player_sync.vtier;
+    u32 mstate = actor->MovingState();
 
     u16 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN | PLAYER_VEL;
 
@@ -635,6 +643,7 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     w.w_u8(flags);
     w.w_u8(slot);
     w.w_u8(vtier);
+    w.w_u32(mstate);   // PLAYER_STATE-only AI_FLAGS slice extension
     w.w_f32(radiation);
     w.w_f32(torso_roll);
     w.w_f32(vel.x);

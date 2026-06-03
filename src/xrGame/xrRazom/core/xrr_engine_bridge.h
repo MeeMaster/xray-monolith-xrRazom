@@ -23,6 +23,16 @@ bool xrr_is_mirror_npc(u16 id);
 // must apply only to remote-player avatars, not generic NPC mirrors.
 bool xrr_is_player_dummy(u16 id);
 
+class CAI_Stalker;
+
+// Called from CStalkerAnimationManager::update_impl, between the PEER_ANIM
+// (play_script) layer and the stalker global/split body path. For a player-proxy
+// (CProxyStalker) it drives the body with the ported CActor::g_SetAnimation
+// (legs/torso/head from the synced mstate) and returns true so the stalker body
+// selection is skipped. Returns false for every other stalker (NPC mirrors and
+// host-owned NPCs keep their normal path unchanged).
+bool xrr_proxy_drive_body_anim(CAI_Stalker* stalker);
+
 // Returns true when the friendly-fire / PvP MCM toggle is on. When true, player
 // dummies are NOT marked invulnerable to peer-local damage — peer's bullets and
 // other local hit sources land on the proxy normally. Real damage propagation
