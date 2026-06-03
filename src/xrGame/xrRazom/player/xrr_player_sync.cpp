@@ -127,6 +127,81 @@ static float derive_body_yaw(CActor* actor)
     return atan2f(dir.x, dir.z);
 }
 
+// ── Helper: resolve the weapon the proxy should show ─────────────────────────
+// The proxy is a CAI_Stalker, which slings its ACTIVE weapon via strapped_mode
+// (object_handler.cpp weapon_bones: strapped → strap_bone0/1 = back). Three cases:
+//
+//   1. Weapon/grenade in hand → shown in hand (PDA/detector pose flows via
+//      XrrDeviceTorso instead). Remember the slot as the last-held.
+//   2. Mid weapon-switch → ActiveItem is briefly null while the next weapon is
+//      drawn, but GetNextActiveSlot stays set for the whole switch. Show the
+//      INCOMING weapon in hand — NEVER sling here, or the proxy does a spurious
+//      strap/draw "dance" of a different weapon before the switch lands.
+//   3. Genuinely holstered (no pending switch) → sling the LAST weapon held. The
+//      proxy already has that weapon active, so it straps IN PLACE (no switch, no
+//      draw). If the last-held can't be strapped (pistol/knife) nothing is shown —
+//      we never switch to a *different* weapon just to sling it (that was the dance).
+//
+// can_be_strapped() is mandatory: weapon_bones THROW3s on a non-strappable weapon.
+struct ProxyWeaponView { CInventoryItem* item = nullptr; u8 slot = NO_ACTIVE_SLOT; bool strapped = false; };
+
+static void remember_inhand_slot(u8 slot)
+{
+    if (auto* mgr = XrrNetManager::get())
+        mgr->m_player_sync.last_inhand_slot = slot;
+}
+
+static ProxyWeaponView resolve_proxy_weapon(CActor* actor)
+{
+    ProxyWeaponView v;
+    CInventory& inv = actor->inventory();
+
+    // 1) In-hand weapon/grenade.
+    PIItem active = inv.ActiveItem();
+    const bool in_hand = active && !smart_cast<CPda*>(active)
+        && (smart_cast<CWeapon*>(active) || smart_cast<CMissile*>(active));
+    if (in_hand)
+    {
+        v.item = active;
+        v.slot = static_cast<u8>(inv.GetActiveSlot());
+        CWeapon* w = smart_cast<CWeapon*>(active);
+        v.strapped = w && w->strapped_mode();   // normally false for the actor
+        remember_inhand_slot(v.slot);
+        return v;
+    }
+
+    // 2) Switch in flight → show the incoming weapon in hand, don't sling.
+    const u8 next = static_cast<u8>(inv.GetNextActiveSlot());
+    if (next != NO_ACTIVE_SLOT)
+    {
+        PIItem ni = inv.ItemFromSlot(next);
+        if (ni && (smart_cast<CWeapon*>(ni) || smart_cast<CMissile*>(ni)))
+        {
+            v.item = ni;
+            v.slot = next;
+            v.strapped = false;
+            remember_inhand_slot(next);
+            return v;
+        }
+    }
+
+    // 3) Holstered → sling the last-held weapon in place (only if strappable).
+    u8 last = NO_ACTIVE_SLOT;
+    if (auto* mgr = XrrNetManager::get())
+        last = mgr->m_player_sync.last_inhand_slot;
+    if (last != NO_ACTIVE_SLOT)
+    {
+        CWeapon* w = smart_cast<CWeapon*>(inv.ItemFromSlot(last));
+        if (w && w->can_be_strapped())
+        {
+            v.item = w;
+            v.slot = last;
+            v.strapped = true;
+        }
+    }
+    return v;  // nothing slingable → no weapon shown (fists), no switch/draw
+}
+
 // ── Helper: derive flags from actor state ──────────────────────────────────────
 
 u8 derive_player_flags(CActor* actor)
@@ -160,9 +235,7 @@ u8 derive_player_flags(CActor* actor)
             flags |= FLAG_FIRING;
         if (w->GetState() == CWeapon::eReload)
             flags |= FLAG_RELOAD;
-        if (w->strapped_mode())
-            flags |= FLAG_STRAPPED;          // weapon on back → Free (relaxed)
-        else if (Actor()->is_safemode())
+        if (Actor()->is_safemode())
             ;                                // lowered weapon (B key) → Free (relaxed)
         else
         {
@@ -188,6 +261,13 @@ u8 derive_player_flags(CActor* actor)
         flags |= FLAG_MENTAL_LO;
     }
     // else: nothing in hand → Free mental state (default, bits stay 00)
+
+    // Weapon slung on the back: holstered (or a PDA/detector in hand) while the
+    // last-held weapon is strappable. On the receiver, FLAG_STRAPPED drives the
+    // proxy's apply_strap_transition (holster gesture, then sling) and the body
+    // driver shows the relaxed torso. Replaces the actor's never-set strapped_mode().
+    if (resolve_proxy_weapon(actor).strapped)
+        flags |= FLAG_STRAPPED;
 
     return flags;
 }
@@ -698,16 +778,15 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
         if (PIItem outfit = actor->inventory().ItemFromSlot(OUTFIT_SLOT))
             outfit_sec = outfit->object().cNameSect().c_str();
 
-        xr_string weapon_sec;
-        u8     active_slot = static_cast<u8>(actor->inventory().GetActiveSlot());
-        PIItem active      = actor->inventory().ActiveItem();
-        // PDA (equipped or looted) is excluded from the weapon channel; its pose
-        // flows through detector_sec instead. Detect by class so a looted PDA
-        // active outside PDA_SLOT is caught too.
-        if (smart_cast<CPda*>(active))
-            active_slot = NO_ACTIVE_SLOT;
-        else if (active)
-            weapon_sec = active->object().cNameSect().c_str();
+        // Same resolution as poll_equipped: the in-hand weapon/grenade, or the
+        // slung weapon when holstered / holding a PDA (so a join-while-holstered
+        // shows the weapon on the back immediately, not weaponless). PDAs are
+        // filtered out by resolve (their pose flows through detector_sec).
+        xr_string       weapon_sec;
+        ProxyWeaponView wv          = resolve_proxy_weapon(actor);
+        u8              active_slot = wv.slot;
+        if (wv.item)
+            weapon_sec = wv.item->object().cNameSect().c_str();
 
         xrr_player_sync_send_equipped(mgr,
                                       visual.c_str(),
@@ -862,51 +941,43 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     if (PIItem helm = actor->inventory().ItemFromSlot(HELMET_SLOT))
         helmet_sec = helm->object().cNameSect().c_str();
 
-    // ActiveItem() is a CInventoryItem — covers weapons (CWeapon), grenades (CMissile),
-    // detectors, etc. CWeapon-specific data (addon state) is read separately below.
-    PIItem active = actor->inventory().ActiveItem();
-    u8     slot   = static_cast<u8>(actor->inventory().GetActiveSlot());
-
-    // PDA in hand → exclude from the weapon channel; the proxy's left-hand PDA
-    // pose flows through detector_sec → ensure_detector → XrrDeviceTorso::ePDA
-    // (see read_active_detector_section). Detect by class, not slot: the equipped
-    // PDA is active in PDA_SLOT, but a PDA looted from the ruck is ActiveItem() in
-    // some other slot — both are CPda. A stalker can't hold a PDA as a weapon
-    // (CanPutInSlot false), so leaking either into ensure_weapon spawns a stuck
-    // PDA in the proxy's weapon hand that blocks all further weapon/anim changes.
-    if (smart_cast<CPda*>(active))
-    {
-        active = nullptr;
-        slot   = NO_ACTIVE_SLOT;
-    }
+    // The weapon channel shows the in-hand weapon/grenade, OR — when the peer is
+    // holstered or holding a PDA/detector — the weapon slung on the back (see
+    // resolve_proxy_weapon). The PDA's own left-hand pose still flows through
+    // detector_sec → XrrDeviceTorso::ePDA independently. A stalker can't hold a
+    // PDA as a weapon, so PDAs are never routed here (resolve filters them out).
+    ProxyWeaponView wv = resolve_proxy_weapon(actor);
+    CInventoryItem* witem = wv.item;
+    u8              slot  = wv.slot;
 
     xr_string weapon_sec;
     u8        addon_state = 0;
     s8        fire_mode_index = 0;
     bool      gl_mode = false;
-    if (active)
+    if (witem)
     {
-        weapon_sec = active->object().cNameSect().c_str();
+        weapon_sec = witem->object().cNameSect().c_str();
 
         // Slot/active-item race guard: holster/equip is async, so GetActiveSlot()
         // can update before ActiveItem() catches up (or vice versa). Sending now
         // produces (weapon, slot) pairs the peer can't satisfy. Wait for the next
-        // tick when they're consistent.
+        // tick when they're consistent. (Slung weapons come from ItemFromSlot(slot)
+        // so this holds for them by construction.)
         if (slot > 0)
         {
             PIItem slot_item = actor->inventory().ItemFromSlot(slot);
-            if (!slot_item || slot_item->object_id() != active->object_id())
+            if (!slot_item || slot_item->object_id() != witem->object_id())
                 return;
         }
 
-        if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(active))
+        if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(witem))
         {
             addon_state = wpn->GetAddonsState();
             fire_mode_index = static_cast<s8>(wpn->GetFireModeIndex());
             if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
                 gl_mode = gl->GetGrenadeLauncherMode();
         }
-        else if (CWeapon* wpn = smart_cast<CWeapon*>(active))
+        else if (CWeapon* wpn = smart_cast<CWeapon*>(witem))
         {
             addon_state = wpn->GetAddonsState();
         }

@@ -59,6 +59,15 @@ public:
     // from CStalkerAnimationManager::update_impl via xrr_proxy_drive_body_anim,
     // between the PEER_ANIM (script) layer and the stalker global/split path.
     void drive_body_anim();
+
+    // Strap transition with the holster/draw gesture (mirrors the vanilla stalker
+    // CObjectActionStrapping: animate first, sling at the end). On the FLAG_STRAPPED
+    // edge it drives the weapon's GetState to eHiding/eShowing so the g_SetAnimation
+    // torso plays TW->holster / TW->draw while the weapon stays in hand, then flips
+    // strapped_mode (weapon to/from the back) once the gesture finishes. Replaces the
+    // instant apply_strapped_mode for player proxies. Driven per shedule_Update tick
+    // (the gesture window) by update_strap_transition().
+    void apply_strap_transition(bool want_strapped);
     // Puppet the reload animation: hold the host's weapon state/reload substate
     // (raw SetState/SetReloadState, no autonomous reload machine) so multi-phase
     // shotgun reloads match the real reload's length. See apply_fire reload edges.
@@ -91,7 +100,15 @@ public:
 private:
     void apply_fire(u8 flags);
 
+    // Per-tick advance of the strap holster/draw gesture (called from shedule_Update):
+    // re-asserts the gesture state, then on completion slings/draws the weapon.
+    void update_strap_transition();
+
     u8  m_last_fire_flags  = 0;
+
+    // Strap gesture state: 0=none, 1=holstering (→ sling on finish), 2=drawing (→ idle).
+    u8  m_strap_anim_kind     = 0;
+    u32 m_strap_anim_until_ms = 0;
 
     // Ported actor body-animation driver (legs/torso/head clip selection from
     // the synced mstate). Replaces the stalker movement-manager setters +

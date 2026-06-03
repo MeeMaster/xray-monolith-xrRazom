@@ -153,6 +153,7 @@ void CProxyStalker::shedule_Update(u32 DT)
             else if ((m_anim_flags & 0x04) && m_anim_name[0] && animation().script_animations().empty())
                 animation().add_script_animation(m_anim_name, (m_anim_flags & 0x01) != 0, false);
         }
+        update_strap_transition();
     }
 
     CCustomMonster::shedule_Update(DT);
@@ -210,9 +211,9 @@ void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier, u32 mstate)
         m_actor_anim->set_aim((flags & FLAG_AIM) != 0);
     }
 
-    // Weapon-on-back placement: feeds the driver's torso selector (strapped →
-    // relaxed/no-weapon torso) and matches the peer's visible sling state.
-    apply_strapped_mode(this, flags, slot, ID());
+    // Weapon-on-back placement, animated: plays the holster/draw gesture on the
+    // FLAG_STRAPPED edge, then slings/draws (vanilla CObjectActionStrapping order).
+    apply_strap_transition((flags & FLAG_STRAPPED) != 0);
 
     // Drive the proxy weapon/missile into eFire/eReload+substate; the body
     // driver's torso selector renders those states.
@@ -310,31 +311,109 @@ void CProxyStalker::apply_fire(u8 flags)
 }
 
 // ── apply_weapon_state ─────────────────────────────────────────────────────────
-// Puppet the reload animation from the host's weapon state-machine sample. Raw
-// SetState/SetReloadState only — no SwitchState, so the proxy weapon's own reload
-// machine never runs (it is mistimed vs the real reload and short-circuits to
-// 'end' on a full mag). The stalker torso selector reads GetState()/
-// GetReloadState() each frame, so holding the host's substate keeps the reload
-// phases (open / repeated add-cartridge / close) in lockstep with the host.
+// Reload puppet ONLY. Raw SetState/SetReloadState (no SwitchState), so the proxy
+// weapon's own reload machine never runs (it is mistimed vs the real reload and
+// short-circuits to 'end' on a full mag). The g_SetAnimation torso selector reads
+// GetState()/GetReloadState() each frame, so holding the host's substate keeps the
+// reload phases (open / repeated add-cartridge / close) in lockstep with the host.
+//
+// Showing / hiding / draw / holster is NOT driven here — it follows ensure_weapon
+// (the PLAYER_EQUIPPED swap → inventory().Activate plays the draw). Firing follows
+// ACTOR_SHOTS. The old SwitchState(eShowing/...) branch raced ensure_weapon on a
+// separate channel and double-triggered the draw animation on weapon swap (and
+// would have re-driven eFire that ACTOR_SHOTS already owns).
 void CProxyStalker::apply_weapon_state(u8 weapon_state, u8 substate)
 {
-    if (weapon_state == 0) return;  // eIdle — handled by the FLAG_RELOAD falling edge
+    if (weapon_state != CWeapon::eReload) return;  // reload puppet only (see above)
 
     CWeapon* w = smart_cast<CWeapon*>(inventory().ActiveItem());
     if (!w) return;
 
-    if (weapon_state == CWeapon::eReload)
+    w->SetState(CWeapon::eReload);
+    w->SetReloadState(substate);
+}
+
+// ── strap transition (holster / draw gesture) ───────────────────────────────────
+// Vanilla CObjectActionStrapping animates first, then slings (sets strapped at the
+// torso anim's end). We mirror that: on the FLAG_STRAPPED edge drive the weapon's
+// GetState (raw SetState, like the reload puppet — keeps the weapon in hand/visible,
+// just signals the g_SetAnimation torso selector) so it plays TW->holster / TW->draw,
+// then flip strapped_mode once the gesture window elapses. Gesture length is a fixed
+// approximation of the clip; tune if it cuts or lingers.
+static const u32 XRR_STRAP_HOLSTER_MS = 700;  // hand → (holster gesture) → back
+static const u32 XRR_STRAP_DRAW_MS    = 600;  // back → (draw gesture) → hand
+
+void CProxyStalker::apply_strap_transition(bool want_strapped)
+{
+    CWeapon* w = smart_cast<CWeapon*>(inventory().ActiveItem());
+    if (!w)
     {
-        w->SetState(CWeapon::eReload);
-        w->SetReloadState(substate);
+        m_strap_anim_kind = 0;
+        return;
     }
-    else if (weapon_state != CWeapon::eIdle)
+
+    // Non-strappable weapon: never sling (would THROW3 in weapon_bones). Keep in hand.
+    if (want_strapped && !w->can_be_strapped())
     {
-        // Showing / hiding / switch — one-shot transition. Firing is driven by
-        // apply_fire (kWPN_FIRE).
-        if (static_cast<u32>(w->GetState()) != static_cast<u32>(weapon_state))
-            w->SwitchState(weapon_state);
+        if (w->strapped_mode()) w->strapped_mode(false);
+        m_strap_anim_kind = 0;
+        return;
     }
+
+    const bool is_strapped = w->strapped_mode();
+
+    if (want_strapped && !is_strapped && m_strap_anim_kind != 1)
+    {
+        // Begin holstering: weapon stays in hand (strapped_mode still false), the
+        // torso plays TW->holster. Slung to the back when the window elapses.
+        w->SetState(CWeapon::eHiding);
+        m_strap_anim_kind     = 1;
+        m_strap_anim_until_ms = Device.dwTimeGlobal + XRR_STRAP_HOLSTER_MS;
+    }
+    else if (!want_strapped && (is_strapped || m_strap_anim_kind == 1))
+    {
+        if (is_strapped)
+        {
+            // Begin drawing: weapon back to hand bones now, torso plays TW->draw.
+            w->strapped_mode(false);
+            w->SetState(CWeapon::eShowing);
+            m_strap_anim_kind     = 2;
+            m_strap_anim_until_ms = Device.dwTimeGlobal + XRR_STRAP_DRAW_MS;
+        }
+        else
+        {
+            // Holster cancelled before it slung — drop straight back to idle.
+            if (w->GetState() == CWeapon::eHiding) w->SetState(CWeapon::eIdle);
+            m_strap_anim_kind = 0;
+        }
+    }
+}
+
+void CProxyStalker::update_strap_transition()
+{
+    if (m_strap_anim_kind == 0) return;
+
+    CWeapon* w = smart_cast<CWeapon*>(inventory().ActiveItem());
+    if (!w)
+    {
+        m_strap_anim_kind = 0;
+        return;
+    }
+
+    if (Device.dwTimeGlobal >= m_strap_anim_until_ms)
+    {
+        if (m_strap_anim_kind == 1)
+            w->strapped_mode(true);   // gesture done → sling on the back
+        w->SetState(CWeapon::eIdle);  // release the gesture state
+        m_strap_anim_kind = 0;
+        return;
+    }
+
+    // Re-assert the gesture state each tick so the torso keeps playing holster/draw
+    // (raw SetState doesn't run the weapon's own machine, but UpdateCL may reset it).
+    const u32 desired = (m_strap_anim_kind == 1) ? u32(CWeapon::eHiding) : u32(CWeapon::eShowing);
+    if (w->GetState() != desired)
+        w->SetState(desired);
 }
 
 // ── apply_equipped ───────────────────────────────────────────────────────────
@@ -431,6 +510,7 @@ void CProxyStalker::apply_death()
 {
     if (!g_Alive()) return;
     cancel_peer_anim();
+    m_strap_anim_kind = 0;
     set_invulnerable_direct(false);
     Die(this);
 }

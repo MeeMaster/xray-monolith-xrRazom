@@ -52,6 +52,9 @@ struct XrrPlayerSyncState
     u8      vtier       { 0 };
     u32     mstate      { 0 };     // full actor Moving() bitfield — drives the proxy's
                                    // ported g_SetAnimation body selector (legs/torso/head)
+    u8      last_inhand_slot { 0 };// slot of the last weapon held in hand (0 = NO_ACTIVE_SLOT).
+                                   // On holster the proxy slings THIS weapon (strap in place,
+                                   // no switch/draw) — see resolve_proxy_weapon.
     u32     tick_count  { 0 };
     u32     send_accum_ms { 0 };      // 50 Hz send-rate accumulator (Device.dwTimeDelta sum)
     bool    baseline_valid{ false };  // first send forces full snapshot

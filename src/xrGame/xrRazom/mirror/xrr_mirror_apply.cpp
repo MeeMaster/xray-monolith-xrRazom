@@ -182,7 +182,10 @@ void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 /*slot*/, u16 /*client_id
 {
     CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem());
     if (!w) return;
-    const bool want_strap = (flags & FLAG_STRAPPED) != 0;
+    // Only strappable weapons may sling — CObjectHandler::weapon_bones THROW3s on a
+    // non-strappable weapon asked to attach to the back bones. A non-strappable
+    // active weapon stays in hand (want_strap collapses to false).
+    const bool want_strap = (flags & FLAG_STRAPPED) != 0 && w->can_be_strapped();
     w->strapped_mode(want_strap);
 }
 
