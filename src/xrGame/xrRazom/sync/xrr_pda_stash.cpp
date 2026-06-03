@@ -14,6 +14,7 @@
 #include "script_engine.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
+#include "xrServer_Objects_ALife.h"          // CSE_ALifeInventoryBox, CSE_ALifeObject::flCanSave
 #include "xrServer_Objects_ALife_Monsters.h"
 #include <cstring>
 #include <unordered_map>
@@ -50,35 +51,60 @@ namespace
     // it still destroy the box (and return the backpack) when the host echoes.
     std::unordered_map<u32, u16> s_pending_removal;
 
-    // ── Lua anchor resolution ───────────────────────────────────────────────
-
-    u16 lua_resolve_anchor(u32 host_id, pcstr section, float x, float y, float z, u32 lvid, u16 gvid)
+    // ── Anchor resolution / box materialization ─────────────────────────────
+    //
+    // A stash spot must pin to a REAL local inventory box (or tent/sleepbag).
+    // Two cases:
+    //   • Level-static world treasure — the same box exists on the peer at the
+    //     same all.spawn id; identity-link to it.  Section-guarded so we never
+    //     grab a coincidental unrelated peer object that happens to sit at the
+    //     same id (the runtime-id overlap that made the old raw alife_object()
+    //     lookup anchor stashes to the wrong object → no usable marker/box).
+    //   • Player-deployed stash (inv_backpack) / tent / sleepbag — lives ONLY in
+    //     the host's alife, with no peer-side counterpart.  Materialize a real
+    //     local box of the same section here; the existing container-sync path
+    //     (keyed by s_tracked via stash_local_id) then fills its contents and the
+    //     peer can open it.  Spawned OFFLINE → the peer's own a-life onlines it by
+    //     proximity exactly like a static box (no load-time add_online, which
+    //     would leave a static box invisible — see engine_load_time_spawn_render).
+    u16 resolve_or_spawn_stash_anchor(u32 host_id, pcstr section,
+                                      float x, float y, float z,
+                                      u32 lvid, u16 gvid, bool& spawned_fresh)
     {
-        lua_State* L = ai().script_engine().lua();
-        if (!L) return u16(-1);
+        spawned_fresh = false;
+        const CALifeSimulator* alife_ro = ai().get_alife();
+        if (!alife_ro) return u16(-1);
 
-        lua_getglobal(L, "xrr_resolve_anchor_for_pda");
-        if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return u16(-1); }
-
-        lua_pushnumber(L, static_cast<lua_Number>(host_id));
-        lua_pushstring(L, section ? section : "");
-        lua_pushnumber(L, x);
-        lua_pushnumber(L, y);
-        lua_pushnumber(L, z);
-        lua_pushnumber(L, static_cast<lua_Number>(lvid));
-        lua_pushnumber(L, static_cast<lua_Number>(gvid));
-
-        if (lua_pcall(L, 7, 1, 0) != 0)
+        // Identity-link an existing matching box (static world treasure).
+        if (CSE_Abstract* ex = alife_ro->objects().object(static_cast<u16>(host_id), true))
         {
-            Msg("[xrRazom][PDA] lua_resolve_anchor pcall error: %s", lua_tostring(L, -1));
-            lua_pop(L, 1);
-            return u16(-1);
+            if (section && *section
+                && xr_strcmp(ex->s_name.c_str(), section) == 0
+                && smart_cast<CSE_ALifeInventoryBox*>(ex))
+                return static_cast<u16>(host_id);
         }
 
-        if (lua_isnil(L, -1)) { lua_pop(L, 1); return u16(-1); }
-        const u16 result = static_cast<u16>(lua_tointeger(L, -1));
-        lua_pop(L, 1);
-        return result;
+        if (!section || !*section) return u16(-1);
+
+        // Materialize a host-only deployable (player stash / tent / sleepbag).
+        CALifeSimulator* alife = const_cast<CALifeSimulator*>(alife_ro);
+        Fvector pos; pos.set(x, y, z);
+        CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1));
+        if (!se)
+        {
+            Msg("![xrRazom][PDA] stash box spawn failed host=%u sec=%s", host_id, section);
+            return u16(-1);
+        }
+        // Host-authoritative: never serialize into the peer's save — re-replicated
+        // from the host on every join (matches mirror/proxy flCanSave handling;
+        // flCanSave excludes the box AND its child item subtree from save).
+        if (auto* ao = smart_cast<CSE_ALifeObject*>(se))
+            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+
+        spawned_fresh = true;
+        Msg("[xrRazom][PDA] stash box materialized host=%u -> local=%u sec=%s",
+            host_id, static_cast<u32>(se->ID), section);
+        return static_cast<u16>(se->ID);
     }
 
     // ── Apply helpers ───────────────────────────────────────────────────────
@@ -96,7 +122,8 @@ namespace
                 return;
         }
 
-        const u16 anchor_id = lua_resolve_anchor(host_id, section, x, y, z, lvid, gvid);
+        bool spawned_fresh = false;
+        const u16 anchor_id = resolve_or_spawn_stash_anchor(host_id, section, x, y, z, lvid, gvid, spawned_fresh);
         if (anchor_id == u16(-1))
         {
             Msg("[xrRazom][PDA] apply_stash_add: unresolved host=%u section=%s", host_id, section ? section : "");
@@ -117,7 +144,12 @@ namespace
             CMapLocation* ml = Level().MapManager().AddMapLocation(spot_ss, anchor_id);
             if (ml)
             {
-                ml->SetSerializable(true);
+                // A freshly-materialized box is flCanSave=FALSE (re-synced each
+                // join), so its spot must not persist either — otherwise a peer
+                // reload would dangle a marker on a box that no longer exists.
+                // A static-treasure identity link keeps the spot serializable to
+                // match the box's own persistence.
+                ml->SetSerializable(!spawned_fresh);
                 ml->SetHint(label);
             }
             Msg("[xrRazom][PDA] apply_stash_add: placed host=%u anchor=%u spot=%s label=%s",
