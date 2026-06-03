@@ -100,7 +100,12 @@ local function wrap_task_functors()
         if type(v) == "function" then originals[k] = v end
     end
     for k, orig in pairs(originals) do
-        task_functor[k] = function(task_id, field, p, tsk)
+        -- Forward ALL args (vararg tail), not just the first four: some functors
+        -- take extra positional params beyond (task_id, field, p, tsk) — e.g.
+        -- multifetch_task_descr_functor(tid, _, __, t, ondescr). Dropping the 5th
+        -- arg made it see ondescr=nil and then deref t.stage on a nil t, throwing
+        -- (which silently killed the "collect badges" offer preview).
+        task_functor[k] = function(task_id, field, p, tsk, ...)
             if field == "target" and not XrrIsHost() then
                 -- xrr_resolve_synced_target re-resolves on every call:
                 -- mirror > direct host_id > existing shadow. After a level
@@ -120,7 +125,7 @@ local function wrap_task_functors()
                 if tsk then return tsk.current_target or tsk.task_giver_id end
                 return nil
             end
-            return orig(task_id, field, p, tsk)
+            return orig(task_id, field, p, tsk, ...)
         end
     end
 end

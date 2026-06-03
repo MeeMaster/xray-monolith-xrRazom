@@ -40,6 +40,12 @@ local _orig_give_reward            = task_objects.CGeneralTask.give_reward
 -- Peer-side authoritative target overrides set by OnJoinTask / OnPlayerTask.
 _G.xrr_synced_task_targets = _G.xrr_synced_task_targets or {}
 
+-- Peer-side: host-rendered iconed task-offer previews keyed by task_id
+-- (caption/text/icon/templ). Populated by OnQuestListResponse, replayed in
+-- peer_task_text so the peer shows the same "Location: …" / bounty-target
+-- preview the host renders under the trader's job line.
+_G.xrr_task_offer_msgs = _G.xrr_task_offer_msgs or {}
+
 -- Host-side: per-peer fetch item counts for combined objective checking.
 _G.xrr_peer_fetch_counts = _G.xrr_peer_fetch_counts or {}
 
@@ -128,6 +134,93 @@ local function rebuild_fetch_sections()
         local qsec = drx_stash_section_for(tid)
         if qsec then active_quest_sections[qsec] = tid end
     end
+end
+
+-- HOST: render a task's iconed offer preview and capture its strings so they
+-- can be shipped to the peer (the peer can't re-derive them — bounty needs the
+-- target's character_name/character_icon, agent_rescue a dynamic point
+-- description, all from a host se_object that may not exist on the peer).
+--
+-- Vanilla dialogs.text_npc_has_task fires the task's `on_job_descr` condlist;
+-- the matching effect (recover_item on_descr / setup_bounty_task / …) builds
+-- the message and shows it via db.actor:give_talk_message2 — but DEFERRED one
+-- frame through CreateTimeEvent, and the engine only renders it while the local
+-- TalkMenu is shown (it isn't, here — the peer is the one in the dialog). So we
+-- run on_job_descr exactly as vanilla would, but:
+--   • temporarily replace CreateTimeEvent so the deferred message closure runs
+--     synchronously (a self-rescheduling closure — tasks_measure — is guarded
+--     by `in_sync` so it can't recurse);
+--   • during that closure, swap the global db.actor for a proxy that intercepts
+--     give_talk_message2 and records (caption,text,icon,templ).
+-- The OUTER effect (target pick / save_var) still runs against the real actor;
+-- only the message closure sees the proxy. Returns the captured table or nil.
+local function capture_offer_message(task_id)
+    if not task_id then return nil end
+    -- Two ways a task renders its iconed offer preview, both via a deferred
+    -- give_talk_message2:
+    --   • on_job_descr  → setup_bounty_task / recover_item on_descr / stash / …
+    --   • fetch_descr   → trigger_fetch_func runs the fetch_func (e.g. the
+    --     "needs: <item> (xN)" line for collect/supply tasks like esc_m_trader_task_3).
+    -- A fetch task has no on_job_descr, so we must also drive trigger_fetch_func
+    -- here. trigger_fetch_func ALSO does the host-side fetch setup (creates the
+    -- <tid>_fetch var that collect_task_variables ships), so it's called once,
+    -- inside the capture window, instead of separately in the request loop.
+    local on_jd     = task_manager.task_ini:r_string_ex(task_id, "on_job_descr")
+    local has_fetch = task_manager.task_ini:r_string_ex(task_id, "fetch_descr") ~= nil
+    if not (on_jd or has_fetch) then return nil end
+
+    local real_actor = db.actor
+    if not real_actor then return nil end
+
+    local captured = nil
+    local proxy = setmetatable({}, { __index = function(_, k)
+        if k == "give_talk_message2" then
+            return function(_, caption, text, icon, templ)
+                captured = {
+                    caption = caption or "",
+                    text    = text or "",
+                    icon    = icon or "",
+                    templ   = templ or "iconed_answer_item",
+                }
+            end
+        end
+        -- Known offer closures only touch give_talk_message2; anything else
+        -- resolves to nil and the closure's pcall below contains the fallout.
+        return nil
+    end })
+
+    -- Override the GLOBAL CreateTimeEvent (via _G) so the task modules — which
+    -- resolve the bare global name — see the wrapper. A plain `CreateTimeEvent =`
+    -- here would only shadow it inside this module's env, leaving the task
+    -- modules on the real global (deferred → never captured). `db` is a shared
+    -- table, so the db.actor swap below needs no _G.
+    local in_sync = false
+    local _orig_cte = _G.CreateTimeEvent
+    _G.CreateTimeEvent = function(ev_id, act_id, timer, f, ...)
+        if in_sync or type(f) ~= "function" then return end
+        in_sync = true
+        db.actor = proxy
+        pcall(f, ...)
+        db.actor = real_actor
+        in_sync = false
+    end
+
+    local ok, err = pcall(function()
+        if on_jd then
+            local cond = xr_logic.parse_condlist(real_actor, "task_manager", "on_job_descr", on_jd)
+            if cond then xr_logic.pick_section_from_condlist(real_actor, real_actor, cond) end
+        end
+        if has_fetch and axr_task_manager.trigger_fetch_func then
+            axr_task_manager.trigger_fetch_func(task_id)
+        end
+    end)
+
+    _G.CreateTimeEvent = _orig_cte
+    db.actor = real_actor  -- belt-and-braces: always restore
+    if not ok then
+        printf("[xrRazom][quest] capture_offer_message ERROR task=%s: %s", task_id, tostring(err))
+    end
+    return captured
 end
 
 -- ═══════════════════════════════════════════════════════════════
@@ -295,6 +388,27 @@ function apply()
     -- (6) Helper: get task description text for peer using synced available_tasks.
     local function peer_task_text(npc_id, task_id)
         if not task_id then return game.translate_string("st_no_available_task") end
+
+        -- Replay the host-rendered iconed task-offer preview ("Location: <level>",
+        -- a bounty target's name/faction/icon, etc.) shown beneath the trader's job
+        -- line. Vanilla emits it from text_npc_has_task's on_job_descr, but the peer
+        -- can't re-derive it (the picker effects are host-only and need a host
+        -- se_object that may be off-level here), so the host captures the rendered
+        -- strings in OnQuestListRequest and ships them per task_id; we just replay.
+        --   Deferred one frame like vanilla on_descr so the TalkMenu is settled when
+        -- _AddIconedTalkMessage runs (it only renders while the menu is shown). This
+        -- also fires for every task as it's cycled via "Have anything else?" — each
+        -- new available_tasks[1] resolves its own captured message here.
+        local m = _G.xrr_task_offer_msgs and _G.xrr_task_offer_msgs[task_id]
+        if m then
+            CreateTimeEvent(0, "xrr_task_offer_msg", 0, function()
+                if db.actor then
+                    db.actor:give_talk_message2(m.caption, m.text, m.icon, m.templ)
+                end
+                return true
+            end)
+        end
+
         local fetch = task_manager.task_ini:r_string_ex(task_id, "fetch_descr")
         if fetch then
             local fetch_sec = utils_data.load_var(db.actor, task_id .. "_fetch")
@@ -654,6 +768,7 @@ function on_game_start()
     -- (C) Cleanup on session end.
     xrr_register_cleanup(function()
         _G.xrr_peer_fetch_counts = {}
+        _G.xrr_task_offer_msgs = {}
         active_fetch_sections = {}
         temp_npc_entry = nil
     end)
@@ -698,21 +813,22 @@ function OnQuestListRequest(sender_conn, npc_host_id)
         tostring(#avail), tostring(#ong))
 
     local vars = {}
+    local msgs = {}
+    local msg_n = 0
     for _, tid in ipairs(avail) do
-        local on_job_descr = task_manager.task_ini:r_string_ex(tid, "on_job_descr")
-        if on_job_descr then
-            local cond = xr_logic.parse_condlist(db.actor, "task_manager", "on_job_descr", on_job_descr)
-            xr_logic.pick_section_from_condlist(db.actor, db.actor, cond)
-        end
-        if task_manager.task_ini:r_string_ex(tid, "fetch_descr") then
-            axr_task_manager.trigger_fetch_func(tid)
-        end
+        -- capture_offer_message runs the task's on_job_descr AND/OR its fetch_func
+        -- (driving the same host-side setup — target pick / save_var / fetch-var
+        -- creation — the inline runs used to do) and records the rendered iconed
+        -- preview so the peer can replay it. It owns trigger_fetch_func now, so we
+        -- don't call it separately here.
+        local m = capture_offer_message(tid)
+        if m then msgs[tid] = m; msg_n = msg_n + 1 end
         xrr_quest_serialize.collect_task_variables(tid, vars)
     end
 
-    local blob = xrr_quest_serialize.serialize_quest_data(avail, ong, vars)
-    printf("[xrRazom][quest] OnQuestListRequest -> SendResponse blob=%s tasks=[%s]",
-        tostring(#blob), table.concat(avail, ","))
+    local blob = xrr_quest_serialize.serialize_quest_data(avail, ong, vars, msgs)
+    printf("[xrRazom][quest] OnQuestListRequest -> SendResponse blob=%s tasks=[%s] msgs=%s",
+        tostring(#blob), table.concat(avail, ","), tostring(msg_n))
 
     XrrAlife():SendQuestListResponse(sender_conn, npc_host_id, blob)
     temp_npc_entry = nil
@@ -729,7 +845,7 @@ function OnQuestListResponse(npc_host_id, blob)
         local_npc_id = npc_host_id
     end
 
-    local available_tbl, ongoing_tbl, var_blob = xrr_quest_serialize.deserialize_quest_data(blob)
+    local available_tbl, ongoing_tbl, var_blob, msg_tbl = xrr_quest_serialize.deserialize_quest_data(blob)
     printf("[xrRazom][quest] OnQuestListResponse local_npc=%s avail=%s ong=%s vars=%s tasks=[%s]",
         tostring(local_npc_id), tostring(#available_tbl), tostring(#ongoing_tbl),
         tostring(#var_blob), table.concat(available_tbl, ","))
@@ -738,6 +854,15 @@ function OnQuestListResponse(npc_host_id, blob)
     axr_task_manager.available_tasks[local_npc_id] = available_tbl
     if axr_task_manager.ongoing_tasks then
         axr_task_manager.ongoing_tasks[local_npc_id] = ongoing_tbl
+    end
+
+    -- Stash the host-rendered iconed offer previews (keyed by task_id, identical
+    -- string on both sides — task ids are config section names, not entity ids).
+    -- peer_task_text replays msg[task_id] for whichever task is currently offered,
+    -- including each one cycled to via "Have anything else?".
+    _G.xrr_task_offer_msgs = _G.xrr_task_offer_msgs or {}
+    for tid, m in pairs(msg_tbl or {}) do
+        _G.xrr_task_offer_msgs[tid] = m
     end
 
     xrr_quest_serialize.deserialize_quest_vars(var_blob)
