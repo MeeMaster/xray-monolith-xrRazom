@@ -298,7 +298,12 @@ void XrrNetManager::set_draw_player_marks(bool marks, bool /*names*/)
     for (u16 client_id : m_dummies.client_ids())
     {
         const bool has = mm.HasMapLocation("green_location", client_id);
-        if (marks && !has)
+        // Only add a marker for a proxy whose alife se_object actually exists:
+        // CMapLocation caches objects().object(id) at construction, and a null
+        // owner crashes the per-frame minimap update (CMapLocation::UpdateSpot).
+        const CALifeSimulator* ca = ai().get_alife();
+        const bool owner_live = ca && ca->objects().object(client_id, true);
+        if (marks && !has && owner_live)
         {
             if (CMapLocation* ml = mm.AddMapLocation("green_location", client_id))
                 ml->SetHint(xrr_lookup_dummy_name(client_id));
@@ -750,10 +755,16 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
     if (g_pGameLevel)
         xrr_install_player_lean(Level().Objects.net_Find(client_id));
 
+    // Guard the marker on owner existence — see set_draw_player_marks. The proxy
+    // se_object is normally live here (the mirror spawn that triggered this drain
+    // just created it), but a deferred/failed spawn would otherwise leave an
+    // ownerless green_location that null-derefs in CMapLocation::UpdateSpot.
     if (g_pGameLevel && m_show_marks)
     {
-        if (CMapLocation* ml = Level().MapManager().AddMapLocation("green_location", client_id))
-            ml->SetHint(xrr_lookup_dummy_name(client_id));
+        const CALifeSimulator* ca = ai().get_alife();
+        if (ca && ca->objects().object(client_id, true))
+            if (CMapLocation* ml = Level().MapManager().AddMapLocation("green_location", client_id))
+                ml->SetHint(xrr_lookup_dummy_name(client_id));
     }
 
     Msg("[xrRazom][player-sync] register dummy peer=%llu host=%u client=%u", peer_netid, host_id, client_id);

@@ -358,12 +358,15 @@ void CMapLocation::UpdateSpot(CUICustomMap* map, CMapSpot* sp)
 	{
 		bool b_alife = !!ai().get_alife();
 
-		if (b_alife && m_flags.test(eHideInOffline) && !m_owner_se_object->m_bOnline)
+		// xrRazom: guard m_owner_se_object (null for an ownerless peer spot whose
+		// backing se_object is gone) — vanilla owner is always live here, so
+		// adding the check is byte-for-byte identical for the baseline path.
+		if (b_alife && m_owner_se_object && m_flags.test(eHideInOffline) && !m_owner_se_object->m_bOnline)
 		{
 			return;
 		}
 
-		if (b_alife && m_owner_se_object->m_flags.test(CSE_ALifeObject::flVisibleForMap) == FALSE)
+		if (b_alife && m_owner_se_object && m_owner_se_object->m_flags.test(CSE_ALifeObject::flVisibleForMap) == FALSE)
 		{
 			return;
 		}
@@ -435,7 +438,13 @@ void CMapLocation::UpdateSpot(CUICustomMap* map, CMapSpot* sp)
 		if (b_pointer)
 			UpdateSpotPointer(map, GetSpotPointer(sp));
 	}
-	else if (Level().name() == map->MapName() && GetSpotPointer(sp))
+	// xrRazom: m_owner_se_object can be NULL when a map location outlives (or
+	// precedes) its backing se_object — e.g. a peer "green_location" teammate
+	// marker whose proxy isn't spawned during a level transition. Every other
+	// access in this file is null-guarded; this branch was the lone exception
+	// and crashed the peer (null + 0xEC deref). Guarding it is byte-for-byte
+	// identical for vanilla, where the owner is always present here.
+	else if (m_owner_se_object && Level().name() == map->MapName() && GetSpotPointer(sp))
 	{
 		GameGraph::_GRAPH_ID dest_graph_id;
 

@@ -155,6 +155,17 @@ static void detach_and_destroy_item(CInventoryOwner* owner, PIItem item)
         if (active->object().ID() == id)
             owner->inventory().SetActiveSlot(NO_ACTIVE_SLOT);
 
+    // A slotted item must leave m_slots before destruction — the manual filter
+    // below only scrubs m_all/m_ruck/m_belt, so a freed-but-slotted weapon
+    // dangles for the AI best-weapon evaluator (ffGetTheBestWeapon ->
+    // ItemFromSlot -> GetSuitableAmmoTotal = UAF). DropItem is the engine's slot
+    // teardown (nulls m_slots[CurrSlot()] + removes from m_all + m_pInventory).
+    if (CInventoryItem* inv = smart_cast<CInventoryItem*>(obj))
+        if (inv->m_pInventory == &owner->inventory()
+                && inv->CurrPlace() == eItemPlaceSlot   // DropItem switch needs this (NODEFAULT)
+                && owner->inventory().InSlot(inv))
+            owner->inventory().DropItem(&item->object(), true, true);
+
     auto filter = [id](TIItemContainer& c) {
         c.erase(std::remove_if(c.begin(), c.end(), [id](PIItem it) {
             return it && it->object().ID() == id;
@@ -259,6 +270,29 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
     {
         if (active_item_id != u16(-1))
             owner->inventory().SetActiveSlot(NO_ACTIVE_SLOT);
+
+        // Slotted items (the active weapon and any equipped weapon in the kill
+        // set) MUST leave their slot before destruction. The fast manual filter
+        // below only scrubs m_all/m_ruck/m_belt — it does not touch the m_slots
+        // array, so a freed-but-still-slotted weapon leaves a dangling pointer
+        // that the AI best-weapon evaluator dereferences every frame
+        // (CPersonalWeaponTypeFunction::ffGetTheBestWeapon -> ItemFromSlot ->
+        // CWeapon::GetSuitableAmmoTotal on freed memory = UAF crash). DropItem is
+        // the engine's own slot teardown: it nulls m_slots[CurrSlot()], removes
+        // from m_all and clears m_pInventory. We run it only for slotted items
+        // (a handful), so the bulk ruck/belt stock keeps the fast path and avoids
+        // the O(n^2) CalcTotalWeight cascade. SetActiveSlot(NO_ACTIVE_SLOT) above
+        // means DropItem's active-slot Activate() branch is skipped here.
+        for (size_t i = 0; i < to_destroy.size(); ++i)
+        {
+            CObject* obj = Level().Objects.net_Find(to_destroy[i]);
+            if (!obj) continue;
+            CInventoryItem* inv = smart_cast<CInventoryItem*>(obj);
+            if (inv && inv->m_pInventory == &owner->inventory()
+                    && inv->CurrPlace() == eItemPlaceSlot   // DropItem switch needs this (NODEFAULT)
+                    && owner->inventory().InSlot(inv))
+                owner->inventory().DropItem(&inv->object(), true, true);
+        }
 
         // Build a set for O(1) lookup, then filter each container in one pass.
         xr_set<u16> kill_set;
