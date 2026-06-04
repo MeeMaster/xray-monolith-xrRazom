@@ -98,22 +98,19 @@ IC void CCustomMonster::critical_wounded_state_stop()
 
 IC void CCustomMonster::invulnerable(const bool& invulnerable)
 {
-	// xrRazom: block false-writes from local scripts on both player-dummy proxies
-	// and NPC mirrors. stalker_generic.update_invulnerability reads the NPC's logic
-	// INI every tick and calls invulnerable(false/true) — for mirrors this would
-	// override the host-authoritative value synced by the AI broadcast. Only the
-	// network apply path may change the flag on mirrors; it uses set_invulnerable_direct.
-	if (!invulnerable)
-	{
-		// Player-dummy proxies are always invulnerable to local damage: their
-		// health is peer-authoritative (PLAYER_STATE) and PvP flows through the
-		// relay in CProxyStalker::Hit. Block local false-writes unconditionally so
-		// the avatar can never start taking — or computing — its own damage.
-		if (xrr_is_player_dummy(ID()))
-			return;
-		if (xrr_is_mirror_npc(ID()))
-			return;
-	}
+	// xrRazom: the invulnerability flag on player-dummy proxies and NPC mirrors is
+	// HOST-AUTHORITATIVE — only the network apply path (set_invulnerable_direct) may
+	// change it. Block ALL local writes (both directions). The peer's local
+	// stalker_generic.update_invulnerability re-evaluates the [logic] condlist
+	// (`invulnerable = {!actor_true_enemy} true, false`) against the PEER's db.actor
+	// every tick; that relation diverges from the host's, so an unguarded write would
+	// ratchet the mirror back to invulnerable (the earlier guard blocked only
+	// false-writes, which still let true-writes through and latched the flag — the
+	// order-dependent "peer can't damage" bug). Player dummies are likewise immune to
+	// local damage: their health is peer-authoritative (PLAYER_STATE) and PvP flows
+	// through CProxyStalker::Hit.
+	if (xrr_is_player_dummy(ID()) || xrr_is_mirror_npc(ID()))
+		return;
 	m_invulnerable = invulnerable;
 }
 

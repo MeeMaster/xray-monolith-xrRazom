@@ -58,7 +58,9 @@ BOOL CProxyStalker::net_Spawn(CSE_Abstract* DC)
     // can't accrue a second, unsynced health pool or die independently of the
     // real peer. PvP damage reaches the peer through the relay in Hit() (gated
     // by FF there), not by making this avatar locally killable.
-    invulnerable(true);
+    // set_invulnerable_direct: the regular setter now blocks local writes on
+    // player-dummy proxies (host-authoritative flag — see CCustomMonster::invulnerable).
+    set_invulnerable_direct(true);
     // Make anomalies visible to the proxy so that walking the remote player's
     // avatar into a zone triggers its activation locally. Damage absorbed by
     // invulnerability; health is host-authoritative regardless.

@@ -838,11 +838,10 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         if (mask & AI_WEAPON_STATE)
             apply_weapon_state_sync(mon, weapon_state, weapon_substate);
 
-        // Apply invulnerability — propagates host script flags so peer can't kill
-        // quest NPCs or scripted-immune targets by shooting their local mirrors.
-        // Must use set_invulnerable_direct: the regular setter now blocks false-writes
-        // on mirror NPCs to prevent stalker_generic.update_invulnerability from
-        // resetting this every tick via the NPC's logic INI.
+        // Apply invulnerability — propagates the host's authoritative flag so the
+        // mirror tracks it exactly. set_invulnerable_direct bypasses the local setter,
+        // which now blocks ALL local writes on mirrors (both directions) so the peer's
+        // own stalker_generic.update_invulnerability can't fight this value.
         if (mask & AI_INVULN)
             mon->set_invulnerable_direct(invulnerable != 0);
 

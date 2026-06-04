@@ -17,6 +17,7 @@
 #include "CameraEffector.h"
 #include "UIGameCustom.h"
 #include "../xrEngine/CameraBase.h"
+#include "CustomMonster.h"                  // invulnerable() / set_invulnerable_direct() on the host target
 
 // ── PEER_NPC_HIT host-side handler ───────────────────────────────────────────
 // Called from xrr_dispatch_alife_msg when the host receives a PEER_NPC_HIT from
@@ -75,7 +76,40 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
              impulse, static_cast<ALife::EHitType>(hit_type_raw),
              /*armor_piercing=*/0.f, /*aim_bullet=*/false);
 
+    // ── Per-attacker invulnerability ─────────────────────────────────────────────
+    // Vanilla invulnerability (`[logic] invulnerable = {!actor_true_enemy} true, false`)
+    // is per-LOCAL-actor: an important NPC is killable only by someone it considers a
+    // true enemy. The host's single m_invulnerable flag only encodes the HOST actor's
+    // relation. For a relayed PEER hit we judge against the PEER instead: if the target
+    // is invulnerable to the host but the proxy is the target's enemy (the peer provoked
+    // it — e.g. attacked its faction), open the engine gate for this one authoritative
+    // hit so the peer can provoke-and-kill independently of the host.
+    // target->is_relation_enemy(proxy) == `npc:relation(proxy) >= enemy`, the relation
+    // clause of actor_true_enemy (xr_conditions.script). Normal (non-protected) NPCs have
+    // invulnerable()==false and take the unconditional path.
+    CCustomMonster* mon_target  = smart_cast<CCustomMonster*>(target);
+    CEntityAlive*   attacker_ea = smart_cast<CEntityAlive*>(attacker);
+    const bool host_invuln    = mon_target && mon_target->invulnerable();
+    const bool proxy_is_enemy = attacker_ea && target->is_relation_enemy(attacker_ea);
+
+    // Protected NPC that neither the host nor this peer has provoked — drop the hit,
+    // exactly as vanilla CCustomMonster::Hit does for a non-true-enemy attacker.
+    if (host_invuln && !proxy_is_enemy)
+        return;
+
+    // When the peer (but not the host) has provoked it, temporarily open the gate for
+    // this authoritative hit. Restored right after; the host's update_invulnerability
+    // recomputes the flag from the host-actor relation next tick regardless.
+    const bool bypass_gate = host_invuln && proxy_is_enemy;
+
+    if (bypass_gate)
+        mon_target->set_invulnerable_direct(false);
+
     target->Hit(&hit);
+
+    if (bypass_gate && mon_target && target->g_Alive())
+        mon_target->set_invulnerable_direct(true);
+
     // Goodwill cascade fires inside CEntityAlive::Hit → RELATION_REGISTRY::Action(proxy, target, ATTACK).
     // The cascade guard in relation_registry_actions.cpp now recognises proxy players.
     // If the hit killed the target, Die() fires the KILL cascade synchronously inside
@@ -264,9 +298,9 @@ void xrr_handle_npc_hit_peer(lua_State* /*L*/, XrrReader& rd)
 }
 
 // ── PEER_NPC_HIT send (peer side) ─────────────────────────────────────────────
-// Called from CEntityAlive::Hit for every hit that lands on any entity. Guards
-// ensure we only fire when running as a peer (non-host) that just hit a mirror NPC
-// with the local actor as the attacker.
+// Called from CAI_Stalker::Hit / CBaseMonster::Hit (mirror branch) BEFORE the
+// invulnerability gate. Guards ensure we only fire when running as a peer (non-host)
+// that just hit a mirror NPC with the local actor as the attacker.
 
 void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit)
 {

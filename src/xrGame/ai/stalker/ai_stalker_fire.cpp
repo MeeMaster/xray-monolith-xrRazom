@@ -265,6 +265,22 @@ void CAI_Stalker::g_WeaponBones(int& L, int& R1, int& R2)
 
 void CAI_Stalker::Hit(SHit* pHDS)
 {
+	// xrRazom: mirror NPC — relay the peer's hit to the host BEFORE any local
+	// processing or the inherited CCustomMonster::Hit invulnerability gate, then bail.
+	// The host owns authoritative damage (incl. bone-armor scaling) and the faction
+	// cascade. The relay used to live in CEntityAlive::Hit, *behind* CCustomMonster::Hit's
+	// invulnerable() short-circuit, so a mirror whose flag was stale-invulnerable
+	// (host-authoritative AI_INVULN edge not yet/ever delivered) silently swallowed the
+	// peer's shots — the "blood particles but no damage" symptom. Monsters already do
+	// this in CBaseMonster::Hit; this makes stalkers symmetric. Player dummies are a
+	// subset of xrr_is_mirror_npc and reach here via CProxyStalker::Hit → inherited;
+	// exclude them so their dedicated before-gate PvP relay path stays unchanged.
+	if (xrr_is_mirror_npc(ID()) && !xrr_is_player_dummy(ID()))
+	{
+		xrr_send_peer_npc_hit(ID(), *pHDS);
+		return;
+	}
+
 	//хит может меняться в зависимости от ранга (новички получают больше хита, чем ветераны)
 	SHit HDS = *pHDS;
 	HDS.add_wound = true;

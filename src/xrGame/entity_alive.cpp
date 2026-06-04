@@ -322,13 +322,11 @@ void CEntityAlive::Hit(SHit* pHDS)
 		}
 	}
 
-	// xrRazom: when the peer's local actor hits a mirror NPC, relay the hit to the host
-	// so the host applies authoritative damage + faction goodwill cascade.
-	// Local blood/flinch already rendered above — do not return early.
-	xrr_send_peer_npc_hit(ID(), HDS);
-	// PvP relays (host→peer + peer→host) live in CProxyStalker::Hit before the
-	// invulnerability gate. CEntityAlive::Hit isn't reached for invulnerable
-	// player_dummies, which is why those relays must sit higher up the chain.
+	// xrRazom: the peer→host mirror-NPC hit relay (xrr_send_peer_npc_hit) used to sit
+	// here, but CEntityAlive::Hit is only reached when CCustomMonster::Hit's
+	// invulnerable() gate passes — so a stale-invulnerable mirror swallowed the relay.
+	// It now fires BEFORE the gate in CAI_Stalker::Hit / CBaseMonster::Hit (mirror
+	// branch), matching the player-dummy PvP relays in CProxyStalker::Hit.
 }
 
 void CEntityAlive::OnEvent(NET_Packet& P, u16 type)

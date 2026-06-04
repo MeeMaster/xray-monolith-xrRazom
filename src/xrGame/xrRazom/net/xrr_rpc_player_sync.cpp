@@ -171,7 +171,9 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     // Proxy is always invulnerable to local damage — its health mirrors the
     // peer's authoritative value (carried in the NET deque below, never applied
     // via SetfHealth). Re-assert idempotently in case a local script cleared it.
-    proxy->invulnerable(true);
+    // set_invulnerable_direct: the regular setter now blocks local writes on
+    // player-dummy proxies (host-authoritative flag — see CCustomMonster::invulnerable).
+    proxy->set_invulnerable_direct(true);
 
     u32 local_ts = Level().timeServer();
     if (!proxy->NET.empty() && local_ts <= proxy->NET.back().dwTimeStamp)

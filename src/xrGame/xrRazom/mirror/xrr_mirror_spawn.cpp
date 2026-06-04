@@ -379,13 +379,16 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 // proxy is shielded before the first PLAYER_STATE arrives; the
                 // PLAYER_STATE handler re-asserts it idempotently. PvP runs through
                 // the Hit() relay, not by making this avatar locally killable.
+                // set_invulnerable_direct, not invulnerable(true): the regular setter
+                // now blocks ALL local writes on mirrors/dummies (host-authoritative
+                // flag — see CCustomMonster::invulnerable). Only the direct path may set it.
                 if (entry.planner_state == 254)
-                    st->invulnerable(true);
+                    st->set_invulnerable_direct(true);
 
                 // Apply invulnerability for regular NPC mirrors (quest NPCs, etc.).
                 // Player dummies already handled above; this path covers planner != 254.
                 if (entry.planner_state != 254 && entry.invulnerable)
-                    st->invulnerable(true);
+                    st->set_invulnerable_direct(true);
             }
 
             // Initial state for mirror monsters: set idle override so the
