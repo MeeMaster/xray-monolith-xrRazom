@@ -10,18 +10,21 @@ class CInventoryItem;
 // TRADER_BUY, TRADER_SELL, and ALIFE_NPC_INVENTORY.
 //
 // Captures everything needed to re-create an item on the peer with the same
-// attached state the host sees: condition, magazine count, food uses, weapon
-// addons (scope/silencer/GL bitfield), and installed upgrades.
+// attached state the host sees: condition, magazine count + loaded ammo type,
+// food uses, weapon addons (scope/silencer/GL bitfield), and installed upgrades.
 //
 // ammo_count is the box-stack size for CWeaponAmmo (m_boxCurr).
 // ammo_elapsed is the loaded-magazine count for CWeaponMagazined (iAmmoElapsed).
 // They're never both meaningful on the same item — only one is set per snapshot.
+// ammo_type is the selected/loaded ammo index (CWeapon::m_ammoType, into
+// m_ammoTypes) — meaningful only alongside ammo_elapsed; 0 otherwise.
 struct XrrItemSnapshot
 {
     xr_string            section;
     float                condition      { 1.0f };
     u16                  ammo_count     { 0 };
     u16                  ammo_elapsed   { 0 };
+    u8                   ammo_type      { 0 };
     u8                   remaining_uses { 0 };
     u8                   addon_state    { 0 };
     xr_vector<xr_string> upgrades;
@@ -34,7 +37,8 @@ struct XrrItemSnapshot
 
     // Wire layout:
     //   w_str(section) w_f32(condition) w_u16(ammo_count) w_u16(ammo_elapsed)
-    //   w_u8(remaining_uses) w_u8(addon_state) w_u8(upg_count) [w_str(upgrade)]*
+    //   w_u8(ammo_type) w_u8(remaining_uses) w_u8(addon_state)
+    //   w_u8(upg_count) [w_str(upgrade)]*
     //   w_u8(has_se_data) [w_u16(len) bytes]?
     void write(XrrWriter& w) const;
 

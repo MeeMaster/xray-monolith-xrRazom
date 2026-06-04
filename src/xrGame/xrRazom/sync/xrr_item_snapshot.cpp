@@ -19,6 +19,7 @@ void XrrItemSnapshot::write(XrrWriter& w) const
     w.w_f32(condition);
     w.w_u16(ammo_count);
     w.w_u16(ammo_elapsed);
+    w.w_u8(ammo_type);
     w.w_u8(remaining_uses);
     w.w_u8(addon_state);
     const u8 upg_count = upgrades.size() < 255
@@ -41,6 +42,7 @@ bool XrrItemSnapshot::read(XrrReader& r)
     condition      = r.r_f32();
     ammo_count     = r.r_u16();
     ammo_elapsed   = r.r_u16();
+    ammo_type      = r.r_u8();
     remaining_uses = r.r_u8();
     addon_state    = r.r_u8();
     const u8 upg_count = r.r_u8();
@@ -72,7 +74,10 @@ XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm)
         s.ammo_count = ammo->m_boxCurr;
 
     if (CWeaponMagazined* mag = smart_cast<CWeaponMagazined*>(&go))
+    {
         s.ammo_elapsed = static_cast<u16>(mag->GetAmmoElapsed());
+        s.ammo_type    = mag->GetAmmoType();   // selected/loaded ammo index
+    }
 
     if (CEatableItem* eat = itm->cast_eatable_item())
         s.remaining_uses = eat->GetRemainingUses();
@@ -112,6 +117,22 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
 
     if (CWeaponMagazined* mag = smart_cast<CWeaponMagazined*>(&go))
     {
+        // Set the loaded ammo type before (re)filling the magazine — SetAmmoElapsed
+        // fills m_magazine with m_ammoTypes[m_ammoType] (Weapon.cpp:2961), so the
+        // type must be current first. On a type change with an unchanged round
+        // count, SetAmmoElapsed alone would keep the old-type cartridges (it only
+        // rebuilds on a size mismatch), so drop the magazine to force a refill.
+        // Guard the index — SetAmmoElapsed dereferences m_ammoTypes[m_ammoType]
+        // unchecked (Weapon.cpp:2961), and SetAmmoType bypasses the validation the
+        // engine's own net_Import does. A same-build host never sends an OOB index,
+        // but never trust the wire with an array subscript.
+        const bool type_valid   = (ammo_type < mag->m_ammoTypes.size());
+        const bool type_changed = type_valid && (mag->GetAmmoType() != ammo_type);
+        if (type_changed)
+        {
+            mag->SetAmmoElapsed(0);
+            mag->SetAmmoType(ammo_type);
+        }
         if (static_cast<u16>(mag->GetAmmoElapsed()) != ammo_elapsed)
             mag->SetAmmoElapsed(static_cast<int>(ammo_elapsed));
     }

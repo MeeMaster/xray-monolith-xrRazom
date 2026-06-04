@@ -249,11 +249,12 @@ void xrr_on_alife_entity_release(CSE_Abstract* se);
 
 // Called from CWeaponMagazined::ReloadMagazine after the magazine fill
 // loop + empty-husk check. Emits two INV_ITEM_OP deltas:
-//   - MUTATE(AMMO_ELAPSED) on the weapon — magazine count after reload
+//   - MUTATE(AMMO_ELAPSED|AMMO_TYPE) on the weapon — magazine count + loaded
+//     ammo type after reload (a reload can switch the type)
 //   - MUTATE(COUNT)        on the ammo box — surviving count, if any
 // Empty-box drop is handled by the Commit 4 OnItemDrop bridge.
 // box_id == 0 means no ammo box was consumed (unlimited / no reload).
-void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed,
+void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed, u8 ammo_type,
                           u16 box_id, u16 box_count);
 
 // Called from the bottom of CInventory::Slot, CInventory::Belt, and

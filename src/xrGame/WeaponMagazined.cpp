@@ -483,10 +483,15 @@ void CWeaponMagazined::RefillMagazineForMirror()
 	// Refill to full magazine
 	iAmmoElapsed = iMagazineSize;
 
-	// Create a valid cartridge from weapon's ammo types
+	// Create a valid cartridge from the weapon's loaded ammo type. m_ammoType is
+	// synced from the host (XrrItemSnapshot / INV_ITEM_OP), so mirror tracers match
+	// the round the owner actually has chambered, not always the first ammo class.
 	CCartridge default_cart;
 	if (m_ammoTypes.size() > 0)
-		default_cart.Load(m_ammoTypes[0].c_str(), 0, m_APk);
+	{
+		const u8 t = (m_ammoType < m_ammoTypes.size()) ? m_ammoType : u8(0);
+		default_cart.Load(m_ammoTypes[t].c_str(), t, m_APk);
+	}
 	else
 		default_cart.Load("ammo_5.45x39_fmj", 0, m_APk);  // fallback
 
@@ -615,6 +620,7 @@ void CWeaponMagazined::ReloadMagazine()
 	xrr_on_weapon_reload(
 		ID(),
 		static_cast<u16>(iAmmoElapsed),
+		m_ammoType,
 		m_pCurrentAmmo ? static_cast<u16>(m_pCurrentAmmo->cast_inventory_item()->object().ID()) : u16(0),
 		m_pCurrentAmmo ? static_cast<u16>(m_pCurrentAmmo->m_boxCurr) : u16(0));
 }

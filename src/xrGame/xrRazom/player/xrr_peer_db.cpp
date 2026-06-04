@@ -201,6 +201,7 @@ void XrrPeerDb::on_item_mutate(pcstr nickname, u32 peer_item_id,
     if (field_mask & INV_F_CONDITION)      dst.condition      = diff.condition;
     if (field_mask & INV_F_COUNT)          dst.count          = diff.count;
     if (field_mask & INV_F_AMMO_ELAPSED)   dst.ammo_elapsed   = diff.ammo_elapsed;
+    if (field_mask & INV_F_AMMO_TYPE)      dst.ammo_type      = diff.ammo_type;
     if (field_mask & INV_F_ADDON_STATE)    dst.addon_state    = diff.addon_state;
     if (field_mask & INV_F_SLOT)           dst.slot           = diff.slot;
     if (field_mask & INV_F_PLACE)          dst.place          = diff.place;
@@ -222,8 +223,9 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 //                  per-item record gains peer_item_id (u32) + remaining_uses (u8).
 // v5 (2026-05-31): per-item record gains se_data_blob (opaque Lua se_object bytes:
 //                  parts/PDA-info/disguise/…).
+// v6 (2026-06-05): per-item record gains ammo_type (loaded ammo index, u8).
 // Older sidecars are refused (no migration; recreate the co-op save fresh).
-static const u32 XRR_PEERS_VERSION = 5;
+static const u32 XRR_PEERS_VERSION = 6;
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
 bool XrrPeerDb::has_any_character() const
@@ -305,6 +307,7 @@ void XrrPeerDb::save(pcstr save_name) const
             w->w_u16(item.count);
             w->w_float(item.condition);
             w->w_u16(item.ammo_elapsed);
+            w->w_u8(item.ammo_type);         // v6: loaded ammo index
             w->w_u8(item.addon_state);
             w->w_u8(item.slot);
             w->w_u8(item.place);
@@ -437,6 +440,7 @@ void XrrPeerDb::load(pcstr save_name)
             item.count          = r->r_u16();
             item.condition      = r->r_float();
             item.ammo_elapsed   = r->r_u16();
+            item.ammo_type      = r->r_u8();  // v6: loaded ammo index
             item.addon_state    = r->r_u8();
             item.slot           = r->r_u8();
             item.place          = r->r_u8();

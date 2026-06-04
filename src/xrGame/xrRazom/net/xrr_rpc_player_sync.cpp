@@ -672,6 +672,7 @@ static void handle_player_inventory(XrrReader& rd, HSteamNetConnection sender)
         item.count          = rd.r_u16();
         item.condition      = rd.r_f32();
         item.ammo_elapsed   = rd.r_u16();
+        item.ammo_type      = rd.r_u8();
         item.addon_state    = rd.r_u8();
         item.slot           = rd.r_u8();
         item.place          = rd.r_u8();
@@ -757,6 +758,7 @@ static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
         it.condition      = snap.condition;
         it.count          = snap.ammo_count;       // CWeaponAmmo box stack
         it.ammo_elapsed   = snap.ammo_elapsed;     // CWeaponMagazined mag
+        it.ammo_type      = snap.ammo_type;        // loaded ammo index
         it.addon_state    = snap.addon_state;
         it.remaining_uses = snap.remaining_uses;
         it.upgrades       = snap.upgrades;
@@ -792,6 +794,7 @@ static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
                 diff.upgrades.emplace_back(sv.ptr, sv.len);
             }
         }
+        if (mask & INV_F_AMMO_TYPE)      diff.ammo_type      = rd.r_u8();
         if (!rd.good()) return;
 
         // Drift recovery: MUTATE for an unknown id means peer and host disagree

@@ -297,11 +297,13 @@ static void write_item_fields(XrrWriter& w, CSE_Abstract* se, u32 source_npc_id)
     w.w_f32(se_item ? se_item->m_fCondition : 1.f);
 
     u16 ammo = 0;
+    u8  ammo_type = 0;
     u8  addon = 0;
     if (CSE_ALifeItemWeapon* wpn = smart_cast<CSE_ALifeItemWeapon*>(se))
     {
-        ammo  = wpn->a_elapsed;
-        addon = static_cast<u8>(wpn->m_addon_flags.get());
+        ammo      = wpn->a_elapsed;
+        ammo_type = wpn->ammo_type;
+        addon     = static_cast<u8>(wpn->m_addon_flags.get());
     }
     else if (CSE_ALifeItemAmmo* am = smart_cast<CSE_ALifeItemAmmo*>(se))
     {
@@ -309,6 +311,7 @@ static void write_item_fields(XrrWriter& w, CSE_Abstract* se, u32 source_npc_id)
     }
 
     w.w_u16(ammo);
+    w.w_u8(ammo_type);
     w.w_u8(addon);
     w.w_u32(source_npc_id);
     if (CSE_ALifeInventoryItem* inv_se = smart_cast<CSE_ALifeInventoryItem*>(se))
@@ -540,7 +543,7 @@ extern CSE_Abstract* CALifeSimulator__spawn_item2(
 // spawns pass false and online immediately.
 static u16 spawn_ground_item(u32 host_item_id, const char* section,
                               float x, float y, float z, u32 lvid, u16 gvid,
-                              float condition, u16 ammo_elapsed, u8 addon_state,
+                              float condition, u16 ammo_elapsed, u8 ammo_type, u8 addon_state,
                               u32 source_npc_id, const xr_vector<xr_string>& upgrades,
                               bool defer_online = false)
 {
@@ -561,6 +564,7 @@ static u16 spawn_ground_item(u32 host_item_id, const char* section,
     if (CSE_ALifeItemWeapon* wpn = smart_cast<CSE_ALifeItemWeapon*>(se))
     {
         wpn->set_ammo_elapsed(ammo_elapsed);
+        wpn->ammo_type = ammo_type;
         wpn->m_addon_flags.assign(addon_state);
     }
     else if (CSE_ALifeItemAmmo* am = smart_cast<CSE_ALifeItemAmmo*>(se))
@@ -623,7 +627,7 @@ static void release_ground_item(u16 local_id)
 // item as a genuine host-originated dynamic item.
 static bool try_link_existing_world_item(u32 host_item_id, const char* section,
                                           float condition, u16 ammo_elapsed,
-                                          u8 addon_state)
+                                          u8 ammo_type, u8 addon_state)
 {
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return false;
@@ -652,6 +656,7 @@ static bool try_link_existing_world_item(u32 host_item_id, const char* section,
     if (CSE_ALifeItemWeapon* wpn = smart_cast<CSE_ALifeItemWeapon*>(existing))
     {
         wpn->set_ammo_elapsed(ammo_elapsed);
+        wpn->ammo_type = ammo_type;
         wpn->m_addon_flags.assign(addon_state);
     }
     else if (CSE_ALifeItemAmmo* am = smart_cast<CSE_ALifeItemAmmo*>(existing))
@@ -671,6 +676,7 @@ void xrr_handle_world_item_spawn(XrrReader& rd)
     u16   gvid         = rd.r_u16();
     float condition    = rd.r_f32();
     u16   ammo_elapsed = rd.r_u16();
+    u8    ammo_type    = rd.r_u8();
     u8    addon_state  = rd.r_u8();
     u32   source_npc   = rd.r_u32();
     xr_vector<xr_string> upgrades;
@@ -693,11 +699,11 @@ void xrr_handle_world_item_spawn(XrrReader& rd)
     if (xrr_mirror_map_has_host(host_item_id))
         local_id = xrr_host_to_local_item_id(host_item_id);          // already present → refresh
     else if (try_link_existing_world_item(host_item_id, sec_buf, condition,
-                                          ammo_elapsed, addon_state))
+                                          ammo_elapsed, ammo_type, addon_state))
         local_id = static_cast<u16>(host_item_id);                   // all.spawn identity-link
     else
         local_id = spawn_ground_item(host_item_id, sec_buf, x, y, z, lvid, gvid,
-                                     condition, ammo_elapsed, addon_state, source_npc, upgrades);
+                                     condition, ammo_elapsed, ammo_type, addon_state, source_npc, upgrades);
 
     // Always drain the trailing per-item se_object blob (applies when valid).
     xrr_read_item_se_data(rd, local_id);
@@ -752,6 +758,7 @@ void xrr_handle_join_world_items(XrrReader& rd)
         u16   gvid         = rd.r_u16();
         float condition    = rd.r_f32();
         u16   ammo_elapsed = rd.r_u16();
+        u8    ammo_type    = rd.r_u8();
         u8    addon_state  = rd.r_u8();
         u32   source_npc   = rd.r_u32();
         xr_vector<xr_string> upgrades;
@@ -774,13 +781,13 @@ void xrr_handle_join_world_items(XrrReader& rd)
         if (xrr_mirror_map_has_host(host_item_id))
             local_id = xrr_host_to_local_item_id(host_item_id);
         else if (try_link_existing_world_item(host_item_id, sec_buf, condition,
-                                              ammo_elapsed, addon_state))
+                                              ammo_elapsed, ammo_type, addon_state))
             local_id = static_cast<u16>(host_item_id);
         else
             // Defer add_online until the peer is past the load screen — a CObject
             // created during precache is never registered by the renderer.
             local_id = spawn_ground_item(host_item_id, sec_buf, x, y, z, lvid, gvid,
-                                         condition, ammo_elapsed, addon_state, source_npc, upgrades,
+                                         condition, ammo_elapsed, ammo_type, addon_state, source_npc, upgrades,
                                          /*defer_online=*/true);
 
         // Always drain the trailing blob so the bulk stream stays aligned.

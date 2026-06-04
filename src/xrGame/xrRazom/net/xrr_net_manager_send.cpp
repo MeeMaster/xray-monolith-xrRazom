@@ -691,14 +691,17 @@ void XrrNetManager::rpc_inv_item_mutate_count(u32 peer_item_id, u16 count)
     send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
 }
 
-void XrrNetManager::rpc_inv_item_mutate_ammo_elapsed(u32 peer_item_id, u16 ammo_elapsed)
+void XrrNetManager::rpc_inv_item_mutate_ammo(u32 peer_item_id, u16 ammo_elapsed, u8 ammo_type)
 {
     if (!xrr_inv_send_ready(this)) return;
     XrrWriter w;
     w.w_u8(2);
     w.w_u32(peer_item_id);
-    w.w_u16(INV_F_AMMO_ELAPSED);
+    w.w_u16(INV_F_AMMO_ELAPSED | INV_F_AMMO_TYPE);
+    // Fields are read back in ascending mask-bit order: AMMO_ELAPSED (0x04) then
+    // AMMO_TYPE (0x100). Keep the writes in that order — see handle_inv_item_op.
     w.w_u16(ammo_elapsed);
+    w.w_u8(ammo_type);
     send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
 }
 
@@ -912,14 +915,16 @@ void xrr_on_actor_item_place_changed(CInventoryItem* item)
 
 // ── Engine-bridge: weapon reload (magazine fill + ammo box consumption) ─────
 
-void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed,
+void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed, u8 ammo_type,
                           u16 box_id, u16 box_count)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
     if (!xrr_actor_owned_item(weapon_id)) return;
 
-    mgr->rpc_inv_item_mutate_ammo_elapsed(static_cast<u32>(weapon_id), new_ammo_elapsed);
+    // A reload commits a pending ammo-type switch (m_set_next_ammoType_on_reload),
+    // so the loaded type can change here too — sync count + type together.
+    mgr->rpc_inv_item_mutate_ammo(static_cast<u32>(weapon_id), new_ammo_elapsed, ammo_type);
 
     // Box still in inventory after reload — sync remaining count.
     // Depleted boxes are dropped via SetDropManual → CActor::OnItemDrop

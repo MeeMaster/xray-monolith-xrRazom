@@ -21,6 +21,7 @@ struct PeerInventoryItem
     u16       count{ 1 };        // stack size (ammo boxes), 1 for normal items
     float     condition{ 1.f };  // [0..1]
     u16       ammo_elapsed{ 0 }; // loaded magazine (weapons only, 0 otherwise)
+    u8        ammo_type{ 0 };    // loaded ammo index (CWeapon::m_ammoType)
     u8        addon_state{ 0 };  // scope/silencer/GL bitfield
     u8        slot{ 0xFF };      // inventory slot (0xFF = ruck/unslotted)
     u8        place{ 0 };        // eItemPlace: 0=undefined, 1=slot, 2=belt, 3=ruck

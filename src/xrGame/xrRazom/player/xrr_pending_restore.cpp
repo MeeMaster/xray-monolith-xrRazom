@@ -129,6 +129,7 @@ void XrrPendingRestore::try_restore()
         else if (CSE_ALifeItemWeapon* wpn_se = tmp->cast_item_weapon())
         {
             wpn_se->a_elapsed = item.ammo_elapsed;
+            wpn_se->ammo_type = item.ammo_type;   // loaded ammo index — engine reads E->ammo_type in net_Spawn
             wpn_se->m_addon_flags.assign(item.addon_state);
         }
 
@@ -157,6 +158,7 @@ void XrrPendingRestore::try_restore()
         snap.condition      = item.condition;
         snap.ammo_count     = item.count;
         snap.ammo_elapsed   = item.ammo_elapsed;
+        snap.ammo_type      = item.ammo_type;
         snap.remaining_uses = item.remaining_uses;
         snap.addon_state    = item.addon_state;
         snap.upgrades.reserve(item.upgrades.size());

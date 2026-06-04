@@ -23,7 +23,10 @@
 //      engine manages mirror online/offline by distance; NPC mirrors spawn unpinned);
 //      ENTITY_RELEASED now fires only on a TRUE release() (new CALifeSimulatorBase
 //      ::release seam) — corpse cleanup / scripted despawn no longer leak a mirror
-static constexpr u8 XRR_PROTOCOL_VERSION = 11;
+//  12: loaded ammo type synced — XrrItemSnapshot/PLAYER_INVENTORY/LOAD_LEVEL gain a
+//      per-item ammo_type byte; INV_ITEM_OP adds INV_F_AMMO_TYPE (reload mutate combines
+//      AMMO_ELAPSED|AMMO_TYPE)
+static constexpr u8 XRR_PROTOCOL_VERSION = 12;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

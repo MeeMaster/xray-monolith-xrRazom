@@ -165,11 +165,13 @@ public:
     void rpc_inv_item_add   (u32 peer_item_id, const XrrItemSnapshot& snap,
                              u8 slot, u8 place);
     void rpc_inv_item_remove(u32 peer_item_id);
-    // Mutation helpers — one per field.  Each builds a tiny MUTATE payload with
-    // a single mask bit set.  Reload sends two of these (mag + box).
+    // Mutation helpers — one per field (or per logical group).  Each builds a tiny
+    // MUTATE payload with the matching mask bit(s) set.  Reload sends two of these
+    // (weapon mag+type, then box count).
     void rpc_inv_item_mutate_condition     (u32 peer_item_id, float condition);
     void rpc_inv_item_mutate_count         (u32 peer_item_id, u16 count);
-    void rpc_inv_item_mutate_ammo_elapsed  (u32 peer_item_id, u16 ammo_elapsed);
+    // Magazine count + loaded ammo type travel together (a reload can change both).
+    void rpc_inv_item_mutate_ammo          (u32 peer_item_id, u16 ammo_elapsed, u8 ammo_type);
     void rpc_inv_item_mutate_addon_state   (u32 peer_item_id, u8 addon_state);
     void rpc_inv_item_mutate_slot_place    (u32 peer_item_id, u8 slot, u8 place);
     void rpc_inv_item_mutate_remaining_uses(u32 peer_item_id, u8 remaining_uses);

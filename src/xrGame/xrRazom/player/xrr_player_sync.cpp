@@ -1088,6 +1088,7 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
         u16 count        = 1;
         float condition  = pi->GetCondition();
         u16 ammo_elapsed = 0;
+        u8  ammo_type    = 0;
         u8  addon_state  = 0;
         u8  slot         = static_cast<u8>(std::min(pi->CurrSlot(), u16(0xFE)));
         u8  remaining_uses = 0;
@@ -1099,6 +1100,7 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
         else if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(&pi->object()))
         {
             ammo_elapsed = static_cast<u16>(wpn->GetAmmoElapsed());
+            ammo_type    = wpn->GetAmmoType();
             addon_state  = wpn->GetAddonsState();
         }
         if (CEatableItem* eat = smart_cast<CEatableItem*>(&pi->object()))
@@ -1109,6 +1111,7 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
         w.w_u16(count);
         w.w_f32(condition);
         w.w_u16(ammo_elapsed);
+        w.w_u8(ammo_type);
         w.w_u8(addon_state);
         w.w_u8(slot);
         w.w_u8(place);
