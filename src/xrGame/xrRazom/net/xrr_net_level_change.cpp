@@ -67,7 +67,8 @@ void XrrNetManager::reset_level_state()
 // host IDs for post-load cleanup, and resets per-level broadcast state.
 
 void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
-                                         const Fvector& target_pos)
+                                         const Fvector& target_pos,
+                                         const Fvector& target_angles)
 {
     if (!m_is_host || m_players.peers().empty())
         return;
@@ -89,7 +90,22 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     const bool same_level =
         g_pGameLevel && (0 == xr_strcmp(level_name, Level().name().c_str()));
 
-    // ── 1. Broadcast LOAD_LEVEL to each peer (with slight XZ spread) ─────────
+    // ── 1. Broadcast LOAD_LEVEL to each peer (heading-aware forward fan) ──────
+
+    // A level changer drops the actor at target_pos facing target_angles, and
+    // the reciprocal (return) changer always sits BEHIND that facing — you
+    // emerged from it. The old blind ring could offset a peer in any direction,
+    // including straight back through that return changer: its feel_touch then
+    // forwarded a PEER_LEVEL_REQUEST and bounced the whole group mid-load (the
+    // X-16 symptom). Offsetting peers FORWARD (deeper into the level) instead is
+    // safe by construction. setHP(yaw,0) is the engine's own facing convention
+    // (-sin,0,cos); `right` is its horizontal perpendicular for a lateral fan
+    // that keeps multiple peers abreast without exact-stacking collision shove.
+    Fvector fwd;   fwd.setHP(target_angles.y, 0.f);
+    const Fvector right{ fwd.z, 0.f, -fwd.x };
+    const float kForward = 0.6f;   // push past the doorway, clear of the changer
+    const float kLateral = 0.7f;   // abreast spacing (~capsule width, no overlap)
+    const int   peer_n   = static_cast<int>(m_players.peers().size());
 
     int peer_idx = 0;
     for (const auto& peer : m_players.peers())
@@ -98,24 +114,27 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
         PeerPlayerData* pd = m_peer_db.find(nick.c_str());
         pcstr faction = (pd && !pd->faction.empty()) ? pd->faction.c_str() : "";
 
+        // Center the fan: lateral runs from -(n-1)/2 .. +(n-1)/2 steps.
+        const float lateral = (peer_idx - (peer_n - 1) * 0.5f) * kLateral;
+        const float ox = fwd.x * kForward + right.x * lateral;
+        const float oz = fwd.z * kForward + right.z * lateral;
+        Fvector peer_pos{ target_pos.x + ox, target_pos.y, target_pos.z + oz };
+
         if (pd)
         {
             pd->last_level = level_name;
             // Keep last_pos in sync with last_level: the autosave fired by
             // change_level() runs before peer can send PLAYER_STATE from the
             // new level, so without this the sidecar pairs the new level
-            // with stale old-level coords -> peer reloads under the map.
-            pd->last_pos   = target_pos;
+            // with stale old-level coords -> peer reloads under the map. Store
+            // the peer's actual (fanned) arrival, not the raw target.
+            pd->last_pos   = peer_pos;
         }
-
-        const float angle = peer_idx * 2.09f;  // ~120° apart
-        const float ox    = std::cos(angle) * 1.5f;
-        const float oz    = std::sin(angle) * 1.5f;
 
         // Same-level -> actor respawns empty, send the bundle for refill.
         // Cross-level -> engine restores inventory; skip to avoid duplication.
         send_load_level(peer.netid, level_name, target_lvid, target_gvid,
-                        target_pos.x + ox, target_pos.y, target_pos.z + oz,
+                        peer_pos.x, peer_pos.y, peer_pos.z,
                         faction, same_level ? pd : nullptr);
         ++peer_idx;
     }
@@ -224,10 +243,14 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
             // Use the peer's saved position if available, otherwise fallback.
             Fvector spawn_pos = (pd->last_pos.magnitude() > 0.1f) ? pd->last_pos : fallback_pos;
 
-            // Slight XZ spread for multiple peers.
+            // Slight XZ spread for multiple peers, kept tight (0.5 m) so a peer
+            // whose saved spot sits near a level changer isn't pushed across its
+            // boundary -> mid-load bounce. A save reload has no changer arrival
+            // heading (unlike on_host_level_change's forward fan), and last_pos
+            // is where the peer actually stood, so a small ring suffices here.
             const float angle = peer_idx * 2.09f;
-            spawn_pos.x += std::cos(angle) * 1.5f;
-            spawn_pos.z += std::sin(angle) * 1.5f;
+            spawn_pos.x += std::cos(angle) * 0.5f;
+            spawn_pos.z += std::sin(angle) * 0.5f;
 
             send_load_level(peer.netid, level_name, best_lvid, best_gvid,
                             spawn_pos.x, spawn_pos.y, spawn_pos.z,

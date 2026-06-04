@@ -80,8 +80,10 @@ function OnTeleportApply(x, y, z, heading, has_dir)
     if not db.actor then return end
     local pos = vector():set(x, y, z)
     -- Small XZ spread so a stacked party doesn't land on a single point.
-    pos.x = pos.x + (math.random() - 0.5) * 2.0
-    pos.z = pos.z + (math.random() - 0.5) * 2.0
+    -- Kept to ±0.5 m so a teleport destination near a level changer isn't
+    -- nudged across its boundary into an unwanted transition.
+    pos.x = pos.x + (math.random() - 0.5) * 1.0
+    pos.z = pos.z + (math.random() - 0.5) * 1.0
     db.actor:set_actor_position(pos)
     if has_dir then
         db.actor:set_actor_direction(heading)

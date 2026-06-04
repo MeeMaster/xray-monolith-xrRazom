@@ -195,8 +195,10 @@ bool CALifeUpdateManager::change_level(NET_Packet& net_packet)
 				return false;
 			}
 			mgr->set_host_directed_level_change(false);
-			// Host: broadcast LOAD_LEVEL to all peers.
-			mgr->on_host_level_change(target_gvid, target_lvid, target_pos);
+			// Host: broadcast LOAD_LEVEL to all peers. target_angles drives the
+			// heading-aware forward fan that places peers clear of the reciprocal
+			// changer (away from a mid-load bounce).
+			mgr->on_host_level_change(target_gvid, target_lvid, target_pos, target_angles);
 		}
 	}
 

@@ -363,7 +363,8 @@ public:
     // processes the level transition. Broadcasts LOAD_LEVEL to all peers, collects
     // stale proxy host IDs for post-transition release, resets broadcast state.
     void    on_host_level_change(u16 target_gvid, u32 target_lvid,
-                                 const Fvector& target_pos);
+                                 const Fvector& target_pos,
+                                 const Fvector& target_angles);
 
     // Host-side: called from Level_network_messages.cpp before M_LOAD_GAME /
     // M_RELOAD_GAME processing. Loads the target save's .xrr_peers sidecar,
