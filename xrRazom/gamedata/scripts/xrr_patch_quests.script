@@ -314,6 +314,29 @@ function apply()
         if not db.actor then return end
         local prev_stage  = self.stage
         local prev_target = self.current_target
+
+        -- PEER: task completion/failure is host-authoritative (OnForcedTaskState).
+        -- The vanilla status functor (bounty_task/faction_control → axr_task_manager
+        -- .is_task_giver_valid) evaluates the giver against tsk.task_giver_id, which
+        -- is the HOST's alife id stored verbatim with no host→peer translation. On the
+        -- peer that id rarely resolves to the same live NPC, so is_task_giver_valid
+        -- returns false and spams "giver not alive %s" every check tick (~0.5-1s) AND
+        -- would locally fail a task the host never failed. Suppress the status functor
+        -- here so the vanilla update still refreshes title/descr/target/map, but local
+        -- completion logic is left to the host. Stage/target/state arrive via the sync
+        -- handlers (OnPlayerTask/OnTaskSyncWith/OnForcedTaskState), so nothing the
+        -- status functor would have advanced is lost.
+        -- (The condlist_N path can also derive local complete/fail; it isn't spamming
+        --  and most synced tasks drive completion through the status functor, so it's
+        --  left intact for now — revisit if a condlist-driven task diverges on a peer.)
+        if XrrIsClient() then
+            local saved_sf = self.status_functor
+            self.status_functor = nil
+            _orig_check_task(self, tm)
+            self.status_functor = saved_sf
+            return
+        end
+
         _orig_check_task(self, tm)
         if not XrrIsHosted() then return end
         if self.stage ~= prev_stage or self.current_target ~= prev_target then
