@@ -26,6 +26,7 @@
 #include "Actor.h"
 #include <steam/isteamnetworkingsockets.h>
 #include "eatable_item.h"
+#include "WeaponAmmo.h"
 
 // ── Actor (player) per-shell fire flush (ACTOR_SHOTS) ─────────────────────────
 // Drains the local actor's accumulated shells (note_actor_shot, fed by the
@@ -780,6 +781,23 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     if (CEatableItem* eat = item->cast_eatable_item())
     {
         if (eat->Empty())
+        {
+            mgr->rpc_inv_item_remove(peer_item_id);
+            return;
+        }
+    }
+
+    // Emptied ammo box (drained by a reload / ammo-type switch) — like the
+    // eatable husk above, the engine ejects the spent box via SetDropManual.
+    // This is inventory churn, not a real ground drop: routing it through the
+    // world-spawn channel made the host materialise a phantom (full, default
+    // box_size) ammo box under the peer that the peer never sees, and the next
+    // switch's OnItemTake fuzzy-pickup then destroyed it — the "box keeps
+    // respawning under the peer on every ammo switch" bug. Skip the world-spawn
+    // channel; just drop the spent box from PeerDb.
+    if (CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&item->object()))
+    {
+        if (ammo->m_boxCurr == 0)
         {
             mgr->rpc_inv_item_remove(peer_item_id);
             return;
