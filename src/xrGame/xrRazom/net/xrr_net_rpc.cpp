@@ -148,6 +148,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::QUEST_REWARD:                 return "Q_REWARD";
     case XrrMsgType::QUEST_FETCH_UPDATE:           return "Q_FETCH";
     case XrrMsgType::RELATION_SYNC:                return "REL_SYNC";
+    case XrrMsgType::PEER_PROGRESS:                return "PEER_PROG";
     case XrrMsgType::PEER_MINE_PLANT:              return "MINE_PLANT";
     case XrrMsgType::MINE_SYNC:                    return "MINE_SYNC";
     case XrrMsgType::INV_ITEM_OP:                  return "INV_ITEM_OP";
@@ -581,6 +582,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST: handle_peer_load_last_save_request(L); break;
     case XrrMsgType::HOST_GAME_SAVED:             handle_host_game_saved(rd); break;
     case XrrMsgType::RELATION_SYNC:               xrr_handle_relation_sync(rd); break;
+    case XrrMsgType::PEER_PROGRESS:               xrr_handle_peer_progress(rd, sender); break;
     case XrrMsgType::SLEEP_REQUEST:               handle_peer_sleep_request(L, rd); break;
     case XrrMsgType::SLEEP_BEGIN:                 handle_sleep_begin(L, rd); break;
     case XrrMsgType::PEER_GIVE_ITEM:              handle_peer_give_item(rd); break;

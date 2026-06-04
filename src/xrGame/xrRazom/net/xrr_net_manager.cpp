@@ -20,10 +20,12 @@
 #include "../sync/xrr_artifact_sync.h"
 #include "../sync/xrr_telekinesis_sync.h"
 #include "../sync/xrr_physics_sync.h"
+#include "../sync/xrr_relation_sync.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "xrr_rpc_monster_ability.h"
 #include "Level.h"
 #include "Actor.h"
+#include "InventoryOwner.h"
 #include "ai_object_location.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
@@ -586,6 +588,7 @@ void XrrNetManager::update(lua_State* L)
         m_npc_inv_queue.drain(m_mirrors);
         xrr_player_sync_poll_equipped(this);
         xrr_player_quickslots_poll(this);
+        poll_peer_progress();
         xrr_tick_gravi_waves();
         xrr_tick_container_refresh();
         xrr_tick_deferred_box_send();
@@ -662,6 +665,60 @@ void XrrNetManager::update(lua_State* L)
     if (m_is_host && !m_had_peers && has_peers)
         xrr_net_unpause_for_multiplayer();
     m_had_peers = has_peers;
+}
+
+// Peer-side: report rank/reputation to the host when it changes. Rank/rep are
+// peer-authored (a dozen local game_statistics sources the host never sees), so
+// the host persists them via PEER_PROGRESS rather than recomputing on the proxy.
+// Throttled and change-gated — rank/rep move rarely, so this is near-silent.
+void XrrNetManager::poll_peer_progress()
+{
+    if (m_is_host || !m_client.is_connected()) return;
+
+    CActor* actor = Actor();
+
+    // Actor-identity guard: on any reload/rejoin (level transition, same-level
+    // QuickLoad, reconnect) the engine recreates the actor at its fresh-default
+    // rank/rep. Detect the new CObject and disarm reporting until the host's RESTORE
+    // re-seeds the baseline — otherwise a poll in that window ships the default and
+    // clobbers the persisted PeerDb value. seed_peer_progress_baseline records the
+    // restored actor pointer too, so the two orderings (poll-first / restore-first)
+    // both converge without a spurious disarm.
+    if (static_cast<const void*>(actor) != m_last_actor_ptr)
+    {
+        m_last_actor_ptr = static_cast<const void*>(actor);
+        m_peer_progress_inited = false;
+        return;
+    }
+    if (!m_peer_progress_inited) return;
+    if (++m_peer_progress_ctr < 30) return;   // ~0.5 s at 60 fps
+    m_peer_progress_ctr = 0;
+
+    CInventoryOwner* iown = smart_cast<CInventoryOwner*>(actor);
+    if (!iown) return;
+
+    const s32 rank = iown->Rank();
+    const s32 rep  = iown->Reputation();
+
+    // Mirror the client rank/rep onto the alife server entity every tick the PDA
+    // could be read — the leaderboard reads the SE, which the peer never refreshes
+    // via save. Cheap; runs regardless of whether the value changed (the local kill
+    // cascade climbs the client between reports).
+    xrr_sync_actor_se_progress(rank, rep);
+
+    if (rank == m_last_sent_rank && rep == m_last_sent_rep) return;
+
+    m_last_sent_rank = rank;
+    m_last_sent_rep  = rep;
+    rpc_peer_progress_report(rank, rep);
+}
+
+void XrrNetManager::seed_peer_progress_baseline(s32 rank, s32 rep)
+{
+    m_last_sent_rank = rank;
+    m_last_sent_rep  = rep;
+    m_last_actor_ptr = static_cast<const void*>(Actor());
+    m_peer_progress_inited = true;
 }
 
 void XrrNetManager::tick()
@@ -972,6 +1029,8 @@ void XrrNetManager::end_session()
     m_game_loaded   = false;
     m_join_complete = false;
     m_had_peers     = false;
+    m_peer_progress_inited = false;  // re-arm: next session waits for its own RESTORE
+    m_last_actor_ptr       = nullptr;
     m_pending_actor_shots = 0;   // drop any un-flushed local-actor shells (ACTOR_SHOTS)
     // Level-transition load-screen hold + host broadcast-settle state.
     m_pending_world_sync   = false;

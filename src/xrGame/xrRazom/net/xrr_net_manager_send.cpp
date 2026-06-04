@@ -12,6 +12,7 @@
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_item_se_data.h"
+#include "../sync/xrr_relation_sync.h"
 #include "Level.h"
 #include "ai_space.h"
 #include "game_graph.h"
@@ -228,6 +229,11 @@ void XrrNetManager::rpc_quest_reward(pcstr task_id, s32 money,
     w.w_str(items_blob);
     w.w_str(gw_blob);
     send_rpc_all(XrrMsgType::QUEST_REWARD, w.buf);
+
+    // Host-authoritative: the reward goodwill the peers just applied to their
+    // local actors must also land on their proxies (the canonical store), so a
+    // later snapshot/restore carries it and RELATION_SYNC doesn't clobber it.
+    xrr_proxy_apply_quest_goodwill(gw_blob);
 }
 
 void XrrNetManager::rpc_quest_fetch_update(pcstr task_id, pcstr section, u16 count)
@@ -264,6 +270,25 @@ void XrrNetManager::rpc_stat_increment_all(pcstr key, u8 count,
     w.w_i16(rank_delta);
     w.w_i16(rep_delta);
     send_rpc_all(XrrMsgType::STAT_INCREMENT, w.buf);
+}
+
+// PEER_PROGRESS — peer reports its current rank/rep to the host (persistence), or
+// the host restores a peer's rank/rep onto the recreated actor on spawn. Both are
+// absolute; direction disambiguates (host receives = store, peer receives = set).
+void XrrNetManager::rpc_peer_progress_report(s32 rank, s32 rep)
+{
+    XrrWriter w;
+    w.w_s32(rank);
+    w.w_s32(rep);
+    send_to_host_reliable(XrrMsgType::PEER_PROGRESS, w.buf);
+}
+
+void XrrNetManager::rpc_peer_progress_restore(u64 peer_netid, s32 rank, s32 rep)
+{
+    XrrWriter w;
+    w.w_s32(rank);
+    w.w_s32(rep);
+    send_rpc_to(peer_netid, XrrMsgType::PEER_PROGRESS, w.buf);
 }
 
 void XrrNetManager::rpc_ranking_request(u32 actor_rank)

@@ -80,6 +80,11 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
     // The cascade guard in relation_registry_actions.cpp now recognises proxy players.
     // If the hit killed the target, Die() fires the KILL cascade synchronously inside
     // Hit(), so by this point rep/rank are already updated.
+    //
+    // The cascade's rank/rep changes land on the proxy here, but we do NOT forward
+    // them to the peer: the peer's own actor independently runs the same vanilla
+    // cascade on its local mirror of this NPC, so it self-credits rank/rep. Forwarding
+    // would double-count. The peer's resulting total is persisted via PEER_PROGRESS.
 
     // On kill: the KILL cascade changes personal goodwill + rep/rank but never writes
     // community_goodwill (vanilla sympathy=0). Explicitly apply community goodwill for

@@ -466,14 +466,10 @@ static void snapshot_proxy_relations(u16 proxy_id, PeerPlayerData& pd)
         }
     }
 
-    // 3. Current reputation and rank
-    CObject* proxy_obj = Level().Objects.net_Find(proxy_id);
-    CInventoryOwner* iown = smart_cast<CInventoryOwner*>(proxy_obj);
-    if (iown)
-    {
-        pd.reputation = iown->Reputation();
-        pd.rank       = iown->Rank();
-    }
+    // Reputation/rank are NOT snapshotted here — they are peer-authored and kept
+    // current in PeerDb by the PEER_PROGRESS report handler. The proxy only holds
+    // a seed value, which could lag the peer's live total or drift from the engine
+    // combat cascade, so reading it back would persist a stale number.
 
     Msg("[xrRazom] snapshot_proxy_relations id=%u: community=%u personal=%u",
         proxy_id, pd.relation_community.size(), pd.relation_personal.size());
@@ -604,8 +600,15 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     if (pd)
         restore_proxy_relations(proxy_id, *pd);
 
-    // Sync current community goodwill + rep/rank to the peer so its UI is correct.
+    // Sync current community goodwill to the peer so its faction UI is correct.
     xrr_send_relation_sync(proxy_id);
+
+    // Restore the peer's persisted rank/reputation onto its recreated actor.
+    // Rank/rep are peer-authored (a dozen local game_statistics sources the host
+    // never sees), so they live in PeerDb and are seeded here — not via the
+    // continuous RELATION_SYNC, which would clobber the live value mid-session.
+    if (pd)
+        rpc_peer_progress_restore(peer_netid, pd->rank, pd->reputation);
 
     // Push host's current actor state immediately — peer renders the host avatar
     // at the correct pose without waiting for the ~2s heartbeat.
@@ -656,4 +659,23 @@ void XrrNetManager::release_peer_proxy(u64 peer_netid)
     consume_proxy_spawn_weapon(static_cast<u16>(host_id), dummy_slot, dummy_sec);
 
     Msg("[xrRazom][Server] Released peer proxy id=%u for peer %llu", host_id, peer_netid);
+}
+
+// Snapshot every live proxy's relations into PeerDb. Called right before the
+// sidecar is serialized (host save) so a mid-session save persists current
+// reputation/rank/goodwill instead of the stale values left from the last
+// release_peer_proxy. Without this, a save→reload re-seeds peers from a snapshot
+// taken whenever they last disconnected.
+void XrrNetManager::snapshot_all_proxy_relations()
+{
+    if (!is_host() || !g_pGameLevel) return;
+
+    for (const auto& peer : get_player_manager()->peers())
+    {
+        const u32 host_id = player_dummy_host_id(peer.netid);
+        if (host_id == 0) continue;
+        PeerPlayerData* pd = m_peer_db.find(peer.nickname.c_str());
+        if (pd)
+            snapshot_proxy_relations(static_cast<u16>(host_id), *pd);
+    }
 }

@@ -364,6 +364,20 @@ enum class XrrMsgType : u8
     // Originator → host; host re-broadcasts to all peers except sender (same
     // fan-out as ROUTE_OPENED).  Payload: str level_name, f32 x, f32 y, f32 z.
     PULSE_ANOMALY         = 0x7F,
+
+    // PEER_PROGRESS — actor rank + reputation, host-persisted but peer-authored.
+    // Rank/rep are a recorded scalar (engine character_rank/reputation), NOT derived
+    // from stats on load, and the peer accumulates them entirely on its own actor —
+    // kills via its local relation cascade on the mirror NPC, plus local
+    // game_statistics sources (tasks_completed, donations, …) the host never sees.
+    // So the peer owns the live value; the host only persists it.
+    //   peer → host: report current rank/rep. Host stores in PeerDb (save sidecar /
+    //     rejoin restore) and mirrors onto the proxy (AI strength).
+    //   host → peer: restore rank/rep on (re)spawn from PeerDb onto the recreated
+    //     actor. RELATION_SYNC no longer carries rank/rep, so it can't clobber the
+    //     live value mid-session.
+    // Payload: s32 rank, s32 rep.
+    PEER_PROGRESS         = 0x80,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

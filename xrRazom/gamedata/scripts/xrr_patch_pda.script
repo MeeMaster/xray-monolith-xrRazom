@@ -22,6 +22,15 @@ local _ranking_place = 9999
 local _ranking_count = 0
 local _ranking_last_request = 0
 local RANKING_COOLDOWN_MS = 5000
+-- The engine (UIRankingsCoC::Update) only queries set_name/set_description when a row
+-- is first added to the scroll list; once shown it's never re-read. So the actor's
+-- forced-slot row freezes at whatever it was at first render — which is before the
+-- host ranking reply (place=9999) and often before the rank restore (Rookie 15). The
+-- only refresh lever is can_show: returning false removes the row, true re-adds it
+-- and re-queries. _forced_dirty toggles a one-frame removal whenever new data lands so
+-- the actor row re-renders with the current place + live rank.
+local _ranking_got_reply = false
+local _forced_dirty = false
 
 -- ============================================================
 -- NPC PDA STATE (peer-side cache)
@@ -281,7 +290,16 @@ function apply()
 
     pda.coc_rankings_can_show = function(index)
         if XrrIsHost() then return _orig_coc_can_show(index) end
-        return index <= _ranking_count or index == (pda.get_rankings_array_size() + 1)
+        if index == pda.get_rankings_array_size() + 1 then
+            -- Actor's own forced-slot row. Don't show it until the host reply landed
+            -- (otherwise it freezes at place=9999 / pre-restore rank). When fresh data
+            -- arrives, return false for one frame so the engine drops the stale row and
+            -- re-adds it (re-querying set_name/description with the current values).
+            if not _ranking_got_reply then return false end
+            if _forced_dirty then _forced_dirty = false return false end
+            return true
+        end
+        return index <= _ranking_count
     end
 
     pda.coc_rankings_set_name = function(index)
@@ -445,6 +463,9 @@ function on_ranking_response(blob)
     for i = 1, #entries do
         _ranking_cache[i] = entries[i]
     end
+    -- Arm the forced-slot row: it may show now, and re-render once with this data.
+    _ranking_got_reply = true
+    _forced_dirty = true
 end
 
 function on_pda_info(blob)

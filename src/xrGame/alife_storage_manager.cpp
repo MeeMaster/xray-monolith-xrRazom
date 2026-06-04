@@ -108,7 +108,13 @@ void CALifeStorageManager::save(LPCSTR save_name_no_check, bool update_name)
 	FS.w_close(writer);
 
 	if (auto* mgr = XrrNetManager::get())
+	{
+		// xrRazom: refresh live proxies' reputation/rank/goodwill into PeerDb so
+		// this save persists current values, not the stale snapshot from the last
+		// peer disconnect. No-op when not hosting / no peers connected.
+		mgr->snapshot_all_proxy_relations();
 		mgr->peer_db().save(save_name);
+	}
 
 #ifdef DEBUG
 	Msg							("* Game %s is successfully saved to file '%s' (%d bytes compressed to %d)",m_save_name,temp,source_count,dest_count + 4);

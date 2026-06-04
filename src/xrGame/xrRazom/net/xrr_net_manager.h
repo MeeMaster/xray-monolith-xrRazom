@@ -214,6 +214,13 @@ public:
     // PDA statistics / rankings / NPC messages RPCs
     void rpc_stat_increment(u64 target_netid, pcstr key, u8 count, s16 rank_delta, s16 rep_delta);
     void rpc_stat_increment_all(pcstr key, u8 count, s16 rank_delta, s16 rep_delta);
+    // PEER_PROGRESS — peer-authored rank/rep, host-persisted (see XrrMsgType).
+    void rpc_peer_progress_report(s32 rank, s32 rep);                 // peer → host
+    void rpc_peer_progress_restore(u64 peer_netid, s32 rank, s32 rep); // host → peer
+    // Peer-side: called when a host RESTORE arrives. Seeds the report baseline (and
+    // the current actor identity) so poll_peer_progress only ships genuine
+    // post-restore changes — never the fresh-default value of a recreated actor.
+    void seed_peer_progress_baseline(s32 rank, s32 rep);
     void rpc_ranking_request(u32 actor_rank);
     void rpc_ranking_response(HSteamNetConnection conn, const char* blob, size_t blob_len);
     void rpc_pda_info(const char* blob, size_t blob_len);
@@ -347,6 +354,10 @@ public:
                              pcstr faction, pcstr weapon_section, u8 active_slot,
                              float x, float y, float z, u32 lvid, u32 gvid);
     void    release_peer_proxy(u64 peer_netid);
+
+    // Host-side: snapshot every live proxy's reputation/rank/goodwill into PeerDb.
+    // Called before the sidecar is serialized so a mid-session save is current.
+    void    snapshot_all_proxy_relations();
 
     // Host-side: called from CALifeUpdateManager::change_level() before the engine
     // processes the level transition. Broadcasts LOAD_LEVEL to all peers, collects
@@ -601,6 +612,14 @@ private:
     // otherwise). Main-thread only — the scheduler that reads the cache and update()
     // that writes it both run on the main game thread, so no synchronisation needed.
     void refresh_sched_peer_views();
+
+    // Peer-side: report local actor rank/rep to the host on change (PEER_PROGRESS).
+    void poll_peer_progress();
+    s32         m_last_sent_rank{ 0 };
+    s32         m_last_sent_rep{ 0 };
+    u32         m_peer_progress_ctr{ 0 };
+    bool        m_peer_progress_inited{ false };
+    const void* m_last_actor_ptr{ nullptr };  // detects actor recreation (reload/rejoin)
 
     xr_vector<PeerView>      m_sched_peer_views;
     XrrPlayerDummyRegistry   m_dummies;
