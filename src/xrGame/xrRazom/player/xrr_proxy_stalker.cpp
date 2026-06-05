@@ -211,6 +211,7 @@ void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier, u32 mstate)
     {
         m_actor_anim->set_mstate(mstate);
         m_actor_anim->set_aim((flags & FLAG_AIM) != 0);
+        m_actor_anim->set_safemode((flags & FLAG_SAFE) != 0);
     }
 
     // Weapon-on-back placement, animated: plays the holster/draw gesture on the

@@ -35,6 +35,10 @@ public:
     // Latest synced inputs (stashed from apply_flags on PLAYER_STATE receipt).
     void set_mstate(u32 mstate) { m_mstate = mstate; }
     void set_aim(bool aim)      { m_aim = aim; }
+    // Weapon lowered (B key) — synced FLAG_SAFE bit, mirrors the actor's
+    // m_bSafemode. Selects the weapon's relaxed _torso_X_idle_1 torso pose and
+    // (with no ready weapon) the straight/feet-together standing-idle legs.
+    void set_safemode(bool s)   { m_safemode = s; }
 
     // Visual swap (outfit change) rebuilds IKinematics → the cached SActorMotions
     // MotionIDs are stale. Drop them so the next drive() rebuilds.
@@ -84,4 +88,5 @@ private:
     u32  m_mstate      { 0 };
     u32  m_mstate_prev { 0 };   // for the legs anyMove-transition phase seed
     bool m_aim         { false };
+    bool m_safemode    { false };   // synced FLAG_SAFE — weapon lowered (B key)
 };

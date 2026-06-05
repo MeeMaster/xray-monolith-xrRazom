@@ -236,7 +236,8 @@ u8 derive_player_flags(CActor* actor)
         if (w->GetState() == CWeapon::eReload)
             flags |= FLAG_RELOAD;
         if (Actor()->is_safemode())
-            ;                                // lowered weapon (B key) → Free (relaxed)
+            flags |= FLAG_SAFE;              // lowered weapon (B key) → proxy plays the
+                                             // weapon's relaxed _torso_X_idle_1 + idle legs
         else
         {
             flags |= FLAG_MENTAL_LO;         // weapon in hand → Danger (ready pose)

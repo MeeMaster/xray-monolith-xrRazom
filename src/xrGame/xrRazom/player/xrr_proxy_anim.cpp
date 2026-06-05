@@ -34,6 +34,36 @@ extern bool isActorAccelerated(u32 mstate, bool ZoomMode);
 CBlend* PlayMotionByParts(IKinematicsAnimated* sa, MotionID motion_ID, BOOL bMixIn,
                           PlayCallback Callback, LPVOID CallbackParam);
 
+// Relaxed/lowered torso overlay for animation slot N (0 = unarmed/fists, else the
+// active weapon's animation_slot()): norm_torso_<N>_idle_1 / walk_1 / run_1. A
+// torso bone-part clip, so it overlays the (relaxed) legs while they locomote.
+// Unifies the weaponless and lowered-weapon (safe mode) poses — same naming, slot 0
+// for empty hands. Returns invalid if the clip is absent (caller falls back).
+static MotionID relaxed_torso_motion(IKinematicsAnimated* ka, u32 slot, STorsoWpn::eMovingState idx)
+{
+    pcstr act = (idx == STorsoWpn::eRun)  ? "run_1"
+              : (idx == STorsoWpn::eWalk) ? "walk_1" : "idle_1";
+    char nm[48];
+    xr_sprintf(nm, sizeof(nm), "norm_torso_%u_%s", slot, act);
+    return ka->ID_Cycle_Safe(nm);
+}
+
+// Relaxed locomotion legs (norm_walk_<dir>_1 / norm_run_<dir>_1) — the _1 siblings of
+// the ready _0 gait, matching the relaxed torso. Standing-idle uses norm_idle_1
+// (handled in the leg defaults). Returns invalid for non-ground-move states or if the
+// clip is absent, leaving the ready _0 leg already selected.
+static MotionID relaxed_legs_motion(IKinematicsAnimated* ka, u32 mstate, bool accelerated)
+{
+    pcstr dir = (mstate & mcFwd)     ? "fwd_1"
+              : (mstate & mcBack)    ? "back_1"
+              : (mstate & mcLStrafe) ? "ls_1"
+              : (mstate & mcRStrafe) ? "rs_1" : nullptr;
+    if (!dir) return MotionID();
+    char nm[48];
+    xr_sprintf(nm, sizeof(nm), "norm_%s_%s", accelerated ? "run" : "walk", dir);
+    return ka->ID_Cycle_Safe(nm);
+}
+
 XrrProxyActorAnim::XrrProxyActorAnim(CProxyStalker* owner)
     : m_owner(owner)
 {
@@ -124,6 +154,27 @@ void XrrProxyActorAnim::drive()
 
     const u32 mstate = m_mstate;
 
+    // Relaxed body posture: the proxy is not holding a ready weapon — empty hands,
+    // browsing the PDA, or a weapon that's slung (strapped) or lowered (safe mode,
+    // B key). Drives the straight/feet-together standing-idle legs (norm_idle_1) and
+    // pairs with the relaxed-arms torso below. A detector/binoculars device pose or a
+    // knife/grenade/artefact in hand keeps the weapon-ready stance.
+    bool relaxed_posture;
+    {
+        XrrDeviceTorso& dt = m_owner->animation().device_torso();
+        if (dt.is_active())
+            relaxed_posture = (dt.type == XrrDeviceTorso::ePDA);
+        else
+        {
+            CInventoryItem* ai = m_owner->inventory().ActiveItem();
+            CWeapon* aw = smart_cast<CWeapon*>(ai);
+            if (aw)
+                relaxed_posture = aw->strapped_mode() || m_safemode;
+            else
+                relaxed_posture = (ai == nullptr);
+        }
+    }
+
     STorsoWpn::eMovingState moving_idx = STorsoWpn::eIdle;
     SActorState* ST = nullptr;
     if (mstate & mcCrouch)      ST = &m_anims->m_crouch;
@@ -158,6 +209,18 @@ void XrrProxyActorAnim::drive()
         else if (mstate & mcLStrafe) M_legs = jump ? sp.legs_jump_ls  : sp.legs_ls;
         else if (mstate & mcRStrafe) M_legs = jump ? sp.legs_jump_rs  : sp.legs_rs;
         moving_idx = STorsoWpn::eSprint;
+    }
+
+    // Relaxed gait: while relaxed (fists / lowered or slung weapon) and walking or
+    // running on flat ground in the normal stance, swap the ready _0 legs for the
+    // matching relaxed _1 legs (norm_walk_fwd_1 / norm_run_*_1) so they align with the
+    // relaxed torso. Standing idle uses norm_idle_1 in the leg defaults below;
+    // crouch / climb / sprint / jump keep their own gait.
+    if (relaxed_posture
+        && !(mstate & (mcCrouch | mcClimb | mcSprint | mcJump | mcFall | mcLanding | mcLanding2 | mcTurn)))
+    {
+        MotionID rl = relaxed_legs_motion(ka, mstate, bAccelerated);
+        if (rl) M_legs = rl;
     }
 
     // ── Torso ───────────────────────────────────────────────────────────────
@@ -241,7 +304,22 @@ void XrrProxyActorAnim::drive()
             {
                 switch (W->GetState())
                 {
-                case CWeapon::eIdle: M_torso = m_aim ? TW->zoom : TW->moving[moving_idx]; break;
+                // Safe mode (B key): weapon lowered, not pointing. Standing uses the
+                // norm_torso_<slot>_{idle,walk,run}_1 overlay (OMF added the walk/run
+                // lowered variants vanilla lacked). Crouched has no torso-overlay lowered
+                // set, so it stays on the ready clip here — crouched idle is replaced by
+                // the full-body cr_idle_<slot>_1 below; crouched moving keeps the ready pose.
+                case CWeapon::eIdle:
+                    if (m_aim)
+                        M_torso = TW->zoom;
+                    else if (m_safemode && moving_idx != STorsoWpn::eSprint && !(mstate & mcCrouch))
+                    {
+                        MotionID m = relaxed_torso_motion(ka, W->animation_slot(), moving_idx);
+                        M_torso = m ? m : TW->safemode;
+                    }
+                    else
+                        M_torso = TW->moving[moving_idx];
+                    break;
                 case CWeapon::eFire:  M_torso = m_aim ? TW->attack_zoom : TW->attack; break;
                 case CWeapon::eFire2: M_torso = m_aim ? TW->attack_zoom : TW->attack; break;
                 case CWeapon::eReload:
@@ -324,10 +402,44 @@ void XrrProxyActorAnim::drive()
         }
         else
         {
-            // No active item — relaxed body.
-            M_torso = (moving_idx == STorsoWpn::eSprint)
-                ? ST->m_torso[0].moving[moving_idx]
-                : ST->m_torso[4].moving[moving_idx];
+            // No active item (fists / slung weapon) — relaxed arms. Standing uses the
+            // unarmed lowered overlay (norm_torso_0_*_1) over the relaxed legs. Crouched
+            // has no torso-overlay lowered set: idle becomes the full-body cr_idle_0_1
+            // below, moving falls back to the ready no-weapon set. Sprint = escape pose.
+            if (moving_idx == STorsoWpn::eSprint)
+                M_torso = ST->m_torso[0].moving[moving_idx];
+            else if (mstate & mcCrouch)
+                M_torso = ST->m_torso[4].moving[moving_idx];
+            else
+            {
+                MotionID m = relaxed_torso_motion(ka, 0, moving_idx);
+                M_torso = m ? m : ST->m_torso[4].moving[moving_idx];
+            }
+        }
+    }
+
+    // Crouched relaxed idle: the OMF has no crouched-moving lowered set and no crouch
+    // torso-overlay — the only "safe" crouch pose is the full-body cr_idle_<slot>_1
+    // (a stalker crouched-idle clip, slot 0 = fists). Drive all three channels from it
+    // when standing, relaxed, and no device/use-item owns the torso; crouched movement
+    // keeps the ready cr_* clips selected above. Self-correcting: if the clip wasn't
+    // authored full-body, apply it as a torso overlay and let the legs use cr_idle_1.
+    if (relaxed_posture && (mstate & mcCrouch) && is_standing
+        && !m_item_torso.valid() && !m_owner->animation().device_torso().is_active())
+    {
+        u32 slot = 0;
+        if (CWeapon* w = smart_cast<CWeapon*>(m_owner->inventory().ActiveItem()))
+            if (!w->strapped_mode())
+                slot = w->animation_slot();
+        char nm[48];
+        xr_sprintf(nm, sizeof(nm), "cr_idle_%u_1", slot);
+        if (MotionID m = ka->ID_Cycle_Safe(nm))
+        {
+            CMotionDef* md = ka->LL_GetMotionDef(m);
+            if (md && md->bone_or_part == u16(-1))   // BI_NONE → full-body crouched idle
+                M_legs = M_torso = M_head = m;
+            else
+                M_torso = m;                          // torso-only: legs use cr_idle_1 default
         }
     }
 
@@ -336,6 +448,13 @@ void XrrProxyActorAnim::drive()
     {
         if ((mstate & mcCrouch) && !isActorAccelerated(mstate, m_aim))
             M_legs = ka->ID_Cycle("cr_idle_1");
+        else if (relaxed_posture)
+        {
+            // Straight, feet together (vs norm_idle_0's ready stance: knees bent,
+            // one foot forward). Standing-idle only — walk/run set M_legs above.
+            MotionID m = ka->ID_Cycle_Safe("norm_idle_1");
+            M_legs = m ? m : ST->legs_idle;
+        }
         else
             M_legs = ST->legs_idle;
     }

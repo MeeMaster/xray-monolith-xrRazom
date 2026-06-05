@@ -10,7 +10,7 @@ enum AiFlagBit : u8
     FLAG_SPRINT    = 0x04,  // NPC AI path only — never written by derive_player_flags()
     // Player-proxy path repurposes these two bits (derive_player_flags() never writes FLAG_RUN/FLAG_SPRINT):
     FLAG_AIM       = 0x02,  // player is zoomed/RMB-aiming (weapon in hand, scoped)
-    FLAG_SAFE      = 0x04,  // reserved — not yet used
+    FLAG_SAFE      = 0x04,  // player weapon lowered / safe mode (B key) — proxy-only
     // Intentional aliases: same value, mutually exclusive encode paths.
     // If either is renumbered the assert below fires.
     // bits 0x08+0x10 encode mental_state as a 2-bit field:
