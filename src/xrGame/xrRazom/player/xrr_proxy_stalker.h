@@ -55,6 +55,14 @@ public:
     // apply_fire only handles knife stabs + reload/throw puppeting.
     void apply_flags(u8 flags, u8 slot, u8 vtier, u32 mstate);
 
+    // True when the proxy holds a ready weapon (synced FLAG_MENTAL_LO). Gates the
+    // xrr_player_lean spine/shoulder PITCH so it bends to aim only when armed; relaxed
+    // states (fists / lowered / slung / PDA) keep the body upright with a head-only
+    // look. Replaces the dead mental_state() gate — the set_mental_state sync was
+    // removed with the body-driver rewrite, leaving the proxy pinned at Danger. Roll
+    // (Q/E lean) is ungated and unaffected.
+    bool body_should_aim() const { return m_body_aim; }
+
     // Per-frame body-animation driver (ported CActor::g_SetAnimation). Invoked
     // from CStalkerAnimationManager::update_impl via xrr_proxy_drive_body_anim,
     // between the PEER_ANIM (script) layer and the stalker global/split path.
@@ -105,6 +113,9 @@ private:
     void update_strap_transition();
 
     u8  m_last_fire_flags  = 0;
+
+    // Set from FLAG_MENTAL_LO in apply_flags; read by xrr_player_lean's pitch gate.
+    bool m_body_aim = false;
 
     // Strap gesture state: 0=none, 1=holstering (→ sling on finish), 2=drawing (→ idle).
     u8  m_strap_anim_kind     = 0;

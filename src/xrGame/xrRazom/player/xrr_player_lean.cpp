@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_player_lean.h"
+#include "xrr_proxy_stalker.h"
 #include "CustomMonster.h"
 #include "ai/stalker/ai_stalker.h"
 #include "stalker_movement_manager_smart_cover.h"
@@ -36,11 +37,15 @@ static void _BCL XrrPlayerBoneCallback(CBoneInstance* B, float r_factor, float p
     const float roll = angle_normalize_signed(M->NET_Last.o_torso.roll) * r_factor;
 
     float pitch = 0.f;
-    // Apply pitch contribution only when the proxy is in danger (weapon armed),
-    // so the body bends to aim. In free state pitch stays on the model XFORM.
-    if (CAI_Stalker* st = smart_cast<CAI_Stalker*>(M))
+    // Apply the body pitch (aim) only when the proxy holds a ready weapon: the spine/
+    // shoulder bends with the look to aim. In relaxed states (fists / lowered / slung /
+    // PDA) it stays 0 — body upright, only the head pitches via the sight head bone —
+    // so a steep look-down no longer wrenches the shoulder/arm. mental_state() is dead
+    // here (the proxy's set_mental_state sync was removed, pinning it at Danger);
+    // CProxyStalker::body_should_aim() carries the live FLAG_MENTAL_LO signal.
+    if (CProxyStalker* px = smart_cast<CProxyStalker*>(M))
     {
-        if (st->movement().mental_state() == MonsterSpace::eMentalStateDanger)
+        if (px->body_should_aim())
             pitch = angle_normalize_signed(M->NET_Last.o_torso.pitch) * p_factor;
     }
 

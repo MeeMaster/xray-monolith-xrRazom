@@ -214,6 +214,11 @@ void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier, u32 mstate)
         m_actor_anim->set_safemode((flags & FLAG_SAFE) != 0);
     }
 
+    // "Body aims" = ready weapon in hand (Danger). Drives xrr_player_lean's spine/
+    // shoulder pitch: armed → body bends with the look; relaxed (no MENTAL_LO: fists /
+    // safe mode / PDA / slung) → upright, head-only look (no shoulder-wrench look-down).
+    m_body_aim = (flags & FLAG_MENTAL_LO) != 0;
+
     // Weapon-on-back placement, animated: plays the holster/draw gesture on the
     // FLAG_STRAPPED edge, then slings/draws (vanilla CObjectActionStrapping order).
     apply_strap_transition((flags & FLAG_STRAPPED) != 0);
