@@ -23,6 +23,9 @@
 	<string id="st_send_to">
 		<text>Передати</text>
 	</string>
+	<string id="st_xrr_gift_received">
+		<text>%s передав вам предмет!</text>
+	</string>
 
 	<!-- MCM: category + banner -->
 	<string id="ui_mcm_menu_xrrazom">

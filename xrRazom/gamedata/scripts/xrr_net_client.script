@@ -58,6 +58,18 @@ function OnPlayerChangedLevel(player_netid, se_obj, nickname)
     end
 end
 
+-- DLL fires this on the recipient when a peer's "Send to <you>" gift lands in
+-- the local actor's inventory.  sender_nick is the giver's display name (it
+-- rides in the PEER_GIVE_ITEM message, so it resolves even when the giver
+-- isn't in our local peer registry, e.g. host->peer).  Local-only tip —
+-- send_tip_local suppresses GAME_NEWS so it isn't re-broadcast to other peers.
+function OnPeerGiftReceived(sender_nick)
+    if not db.actor then return end
+    local name = (sender_nick and sender_nick ~= "") and sender_nick or "?"
+    local text = string.format(game.translate_string("st_xrr_gift_received"), name)
+    send_tip_local(db.actor, text, nil, "nano", 8000)
+end
+
 function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, task_stage,
                      shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
     local tm = task_manager.get_task_manager()
@@ -818,6 +830,7 @@ _G.OnConnected              = OnConnected
 _G.OnLoadLevel              = OnLoadLevel
 _G.OnClientReady            = function() end
 _G.OnPlayerChangedLevel     = OnPlayerChangedLevel
+_G.OnPeerGiftReceived       = OnPeerGiftReceived
 _G.OnPlayerTask             = OnPlayerTask
 _G.OnTaskSyncWith           = OnTaskSyncWith
 _G.OnForcedTaskState        = OnForcedTaskState

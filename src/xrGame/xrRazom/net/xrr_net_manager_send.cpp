@@ -1165,6 +1165,7 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
     XrrWriter w;
     w.w_u64(sender_netid);
     w.w_u64(target_netid);
+    w.w_str(get_nickname());   // recipient shows "<nick> sent you an item!"
     snap.write(w);   // snapshot carries the per-item se_object blob (from_item)
 
     // Mark in-flight, then destroy locally.  The alife-release bridge

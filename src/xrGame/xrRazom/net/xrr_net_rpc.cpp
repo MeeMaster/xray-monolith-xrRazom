@@ -495,10 +495,23 @@ static void handle_host_game_saved(XrrReader& rd)
 // the target peer's connection.  Peer side always consumes — by the time the
 // message arrives the host has already validated and routed.
 
-static void handle_peer_give_item(XrrReader& rd)
+// Notify the local recipient that a peer gifted them an item.  Lua shows a
+// PDA tip; sender_nick travels in the message so the name resolves even when
+// the giver isn't in the recipient's local peer registry (host->peer etc.).
+static void notify_gift_received(lua_State* L, const xr_string& sender_nick)
+{
+    if (!L) return;
+    lua_pushlstring(L, sender_nick.c_str(), sender_nick.size());
+    if (!xrr_lua_call_safe(L, "OnPeerGiftReceived", 1))
+        Msg("![xrRazom][send-to] OnPeerGiftReceived Lua call failed (handler missing?)");
+}
+
+static void handle_peer_give_item(lua_State* L, XrrReader& rd)
 {
     const u64 sender_netid = rd.r_u64();
     const u64 target_netid = rd.r_u64();
+    const XrrStrView nick_sv = rd.r_str();
+    const xr_string sender_nick(nick_sv.ptr, nick_sv.len);
     XrrItemSnapshot snap;
     if (!snap.read(rd)) return;
 
@@ -514,17 +527,22 @@ static void handle_peer_give_item(XrrReader& rd)
         if (target_netid == 0 || target_netid == mgr->get_my_snetid())
         {
             if (xrr_spawn_gift_into_actor(snap))
+            {
                 Msg("[xrRazom][send-to] received target=host from=%llu sec=%s",
                     sender_netid, snap.section.c_str());
+                notify_gift_received(L, sender_nick);
+            }
             return;
         }
 
         // Forward to the target peer.  Re-serialise the header + snapshot (the
         // snapshot already carries the per-item se_object blob, so the relay
-        // round-trips it for free).
+        // round-trips it for free).  sender_nick rides along unchanged so the
+        // recipient peer can name the giver.
         XrrWriter w;
         w.w_u64(sender_netid);
         w.w_u64(target_netid);
+        w.w_str(sender_nick.c_str());
         snap.write(w);
         mgr->send_rpc_to(target_netid, XrrMsgType::PEER_GIVE_ITEM, w.buf);
         Msg("[xrRazom][send-to] host relay from=%llu target=%llu sec=%s",
@@ -534,8 +552,11 @@ static void handle_peer_give_item(XrrReader& rd)
 
     // Peer side — host already validated and routed.  Spawn locally.
     if (xrr_spawn_gift_into_actor(snap))
+    {
         Msg("[xrRazom][send-to] received from=%llu sec=%s",
             sender_netid, snap.section.c_str());
+        notify_gift_received(L, sender_nick);
+    }
 }
 
 // ── Inbound typed dispatch (main-thread only) ─────────────────────────────────
@@ -585,7 +606,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_PROGRESS:               xrr_handle_peer_progress(rd, sender); break;
     case XrrMsgType::SLEEP_REQUEST:               handle_peer_sleep_request(L, rd); break;
     case XrrMsgType::SLEEP_BEGIN:                 handle_sleep_begin(L, rd); break;
-    case XrrMsgType::PEER_GIVE_ITEM:              handle_peer_give_item(rd); break;
+    case XrrMsgType::PEER_GIVE_ITEM:              handle_peer_give_item(L, rd); break;
     case XrrMsgType::PEER_TELEPORT_REQUEST:       handle_peer_teleport_request(rd); break;
     case XrrMsgType::TELEPORT_ALL:                handle_teleport_all(rd); break;
     case XrrMsgType::ACHIEVEMENT_EARNED:          XrrAchievementSync::handle_earned(rd, L, sender); break;
