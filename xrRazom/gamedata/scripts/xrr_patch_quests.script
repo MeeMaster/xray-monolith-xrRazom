@@ -142,6 +142,27 @@ local function rebuild_fetch_sections()
     end
 end
 
+-- PEER: report the peer's CURRENT holdings of a freshly-given fetch/quest item to
+-- the host. Vanilla advances a collect objective the moment the task is accepted if
+-- the actor already carries the items; the host's status functor does that for its
+-- own inventory, but it only sees the peer's contribution through
+-- SendQuestFetchUpdate, which otherwise fires only on an actor_on_item_take/drop
+-- event. A peer who already held the item before accepting therefore never reported
+-- it — the objective stayed at 0 until the item was dropped and picked up again.
+-- Sending the count once at give_task time closes that gap. Covers both regular
+-- `<tid>_fetch` tasks and DRX stash quest items (active_quest_sections parallel).
+local function report_initial_fetch_count(task_id)
+    if XrrIsHost() or not XrrIsConnected() or not db.actor then return end
+    local sec = utils_data.load_var(db.actor, task_id .. "_fetch")
+                or drx_stash_section_for(task_id)
+    if not sec then return end
+    local count = get_personal_item_count(sec)
+    if count <= 0 then return end
+    printf("[xrRazom][quest] report_initial_fetch_count task=%s sec=%s count=%s -> SendQuestFetchUpdate",
+        task_id, sec, tostring(count))
+    XrrAlife():SendQuestFetchUpdate(task_id, sec, count)
+end
+
 -- HOST: render a task's iconed offer preview and capture its strings so they
 -- can be shipped to the peer (the peer can't re-derive them — bounty needs the
 -- target's character_name/character_icon, agent_rescue a dynamic point
@@ -326,6 +347,7 @@ function apply()
         end
         rebuild_fetch_sections()
         if XrrIsClient() then
+            report_initial_fetch_count(task_id)
             local fetch_sec = utils_data.load_var(db.actor, task_id .. "_fetch")
             if fetch_sec then
                 local count = utils_data.load_var(db.actor, task_id .. "_fetch_count") or 1
