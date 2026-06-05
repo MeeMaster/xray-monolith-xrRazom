@@ -610,6 +610,13 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     if (pd)
         rpc_peer_progress_restore(peer_netid, pd->rank, pd->reputation);
 
+    // Restore the peer's persisted PDA game_statistics counts onto its recreated
+    // actor's game_statistics tables (peer-authored, same rationale as rank/rep).
+    // Always send — even an empty blob — so the peer ARMS its periodic reporter
+    // (set_local_stats_blob stays disarmed until this RESTORE seeds the baseline).
+    if (pd)
+        rpc_peer_stats_restore(peer_netid, pd->stats_blob.c_str());
+
     // Push host's current actor state immediately — peer renders the host avatar
     // at the correct pose without waiting for the ~2s heartbeat.
     xrr_player_sync_send_full(this, peer_netid);

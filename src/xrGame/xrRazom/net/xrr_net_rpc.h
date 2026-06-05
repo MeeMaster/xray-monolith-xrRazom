@@ -378,6 +378,22 @@ enum class XrrMsgType : u8
     //     live value mid-session.
     // Payload: s32 rank, s32 rep.
     PEER_PROGRESS         = 0x80,
+
+    // PEER_STATS — actor PDA game_statistics counts (killed_monsters, boxes_smashed,
+    // level_changes, stashes_found, … + the visited-level set), host-persisted but
+    // peer-authored. Like PEER_PROGRESS the peer owns the live value — it self-credits
+    // most stats locally (kills on its mirror NPCs, emissions, level changes, …) — but
+    // it has no save file of its own, so game_statistics resets on every level
+    // transition / rejoin. The host only persists the blob so the peer's Statistics tab
+    // survives those resets.
+    //   peer → host: report current counts (opaque Lua-serialized string). Host stores
+    //     it in PeerDb (save sidecar / rejoin restore).
+    //   host → peer: restore the stored blob onto the recreated actor's game_statistics
+    //     on (re)spawn — applied by SET, never increment (restoring N kills must not
+    //     re-award N× rank/rep).
+    // Payload: str blob.  Format is a Lua-private contract (xrr_collect_stats_blob /
+    // OnPeerStatsRestore); C++ carries it opaque.
+    PEER_STATS            = 0x81,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

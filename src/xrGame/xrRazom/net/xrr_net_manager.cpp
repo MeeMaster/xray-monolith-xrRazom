@@ -726,6 +726,38 @@ void XrrNetManager::seed_peer_progress_baseline(s32 rank, s32 rep)
     m_peer_progress_inited = true;
 }
 
+// Peer-side: Lua pushes the freshly serialized game_statistics blob here (~1 s, and a
+// final flush on level-change). We own the arming + change-gate so the report mirrors
+// poll_peer_progress's race discipline: on actor recreation (level transition / rejoin)
+// the local game_statistics resets to zero before the host's RESTORE lands — detect the
+// new CObject and disarm until seed_peer_stats_baseline re-arms, else we'd ship zeros
+// and clobber the persisted PeerDb blob.
+void XrrNetManager::set_local_stats_blob(pcstr blob)
+{
+    if (m_is_host || !m_client.is_connected()) return;
+    m_local_stats_blob = blob ? blob : "";
+
+    const void* actor = static_cast<const void*>(Actor());
+    if (actor != m_last_actor_ptr_stats)
+    {
+        m_last_actor_ptr_stats = actor;
+        m_peer_stats_inited = false;
+        return;
+    }
+    if (!m_peer_stats_inited) return;
+    if (m_local_stats_blob.empty() || m_local_stats_blob == m_last_sent_stats_blob) return;
+
+    m_last_sent_stats_blob = m_local_stats_blob;
+    rpc_peer_stats_report(m_local_stats_blob.c_str());
+}
+
+void XrrNetManager::seed_peer_stats_baseline(pcstr blob)
+{
+    m_last_sent_stats_blob = blob ? blob : "";
+    m_last_actor_ptr_stats = static_cast<const void*>(Actor());
+    m_peer_stats_inited    = true;
+}
+
 void XrrNetManager::tick()
 {
     lua_State* L = ai().script_engine().lua();

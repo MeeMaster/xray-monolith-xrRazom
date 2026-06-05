@@ -292,6 +292,23 @@ void XrrNetManager::rpc_peer_progress_restore(u64 peer_netid, s32 rank, s32 rep)
     send_rpc_to(peer_netid, XrrMsgType::PEER_PROGRESS, w.buf);
 }
 
+// PEER_STATS — peer reports its PDA game_statistics counts blob to the host
+// (persistence), or the host restores a peer's stored blob onto the recreated actor's
+// game_statistics on spawn. Opaque string; the Lua collector/applier own the format.
+void XrrNetManager::rpc_peer_stats_report(pcstr blob)
+{
+    XrrWriter w;
+    w.w_str(blob);
+    send_to_host_reliable(XrrMsgType::PEER_STATS, w.buf);
+}
+
+void XrrNetManager::rpc_peer_stats_restore(u64 peer_netid, pcstr blob)
+{
+    XrrWriter w;
+    w.w_str(blob);
+    send_rpc_to(peer_netid, XrrMsgType::PEER_STATS, w.buf);
+}
+
 void XrrNetManager::rpc_ranking_request(u32 actor_rank)
 {
     XrrWriter w;

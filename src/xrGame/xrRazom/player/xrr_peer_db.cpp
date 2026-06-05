@@ -224,8 +224,12 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 // v5 (2026-05-31): per-item record gains se_data_blob (opaque Lua se_object bytes:
 //                  parts/PDA-info/disguise/…).
 // v6 (2026-06-05): per-item record gains ammo_type (loaded ammo index, u8).
-// Older sidecars are refused (no migration; recreate the co-op save fresh).
-static const u32 XRR_PEERS_VERSION = 6;
+// v7 (2026-06-05): per-peer record gains stats_blob (PDA game_statistics counts).
+// v6 sidecars are read once (one-run migration: stats_blob defaults empty, the peer
+//    re-reports it within seconds of joining); the next host save rewrites them as v7.
+// Anything below XRR_PEERS_VERSION_MIN is refused (recreate the co-op save fresh).
+static const u32 XRR_PEERS_VERSION     = 7;
+static const u32 XRR_PEERS_VERSION_MIN = 6;  // oldest sidecar we still read (migration)
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
 bool XrrPeerDb::has_any_character() const
@@ -341,6 +345,9 @@ void XrrPeerDb::save(pcstr save_name) const
             w->w_u16(pe.npc_id);
             w->w_s32(pe.goodwill);
         }
+
+        // v7: PDA game_statistics counts blob (opaque, peer-authored).
+        w->w_stringZ(pd.stats_blob.c_str());
     }
 
     FS.w_close(w);
@@ -379,9 +386,10 @@ void XrrPeerDb::load(pcstr save_name)
     }
 
     u32 version = r->r_u32();
-    if (version != XRR_PEERS_VERSION)
+    if (version < XRR_PEERS_VERSION_MIN || version > XRR_PEERS_VERSION)
     {
-        Msg("! [xrRazom][PeerDb] '%s' version %u != %u, skipping", full_path, version, XRR_PEERS_VERSION);
+        Msg("! [xrRazom][PeerDb] '%s' version %u unsupported (read range %u..%u), skipping",
+            full_path, version, XRR_PEERS_VERSION_MIN, XRR_PEERS_VERSION);
         FS.r_close(r);
         return;
     }
@@ -485,6 +493,11 @@ void XrrPeerDb::load(pcstr save_name)
             pe.goodwill = r->r_s32();
             pd.relation_personal.push_back(pe);
         }
+
+        // v7: PDA game_statistics counts blob. Absent in v6 sidecars (one-run
+        // migration) — leave empty; the peer re-reports it within seconds of joining.
+        if (version >= 7)
+            r->r_stringZ(pd.stats_blob);
 
         xr_string key = to_lower(pd.nickname);
         m_db[key] = std::move(pd);

@@ -4,6 +4,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_lua_call.h"
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_peer_db.h"
 #include "../player/xrr_peer_data.h"
@@ -215,4 +216,36 @@ void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender)
     iown->SetReputation(rep);
     xrr_sync_actor_se_progress(rank, rep);  // keep PDA leaderboard current
     mgr->seed_peer_progress_baseline(rank, rep);
+}
+
+// ── PEER_STATS: peer-authored PDA game_statistics counts, host-persisted ─────
+
+void xrr_handle_peer_stats(XrrReader& rd, HSteamNetConnection sender, lua_State* L)
+{
+    XrrStrView blob = rd.r_str();
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    if (mgr->is_host())
+    {
+        // Report from a peer: persist the opaque blob into PeerDb (single writer,
+        // same discipline as PEER_PROGRESS). Restored verbatim on the peer's next
+        // spawn; the format is the Lua collector's private contract.
+        const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+        if (netid == 0) return;
+        const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
+        if (PeerPlayerData* pd = mgr->peer_db().find(nick.c_str()))
+            pd->stats_blob.assign(blob.ptr, blob.len);
+        return;
+    }
+
+    // Peer side: spawn restore — apply the persisted counts onto game_statistics (the
+    // Lua applier SETs, never increments) and seed the report baseline so the periodic
+    // push only ships genuine post-restore changes, never the fresh-default zeros of a
+    // recreated actor.
+    const xr_string blob_str(blob.ptr, blob.len);
+    lua_pushlstring(L, blob.ptr, blob.len);
+    xrr_lua_call_safe(L, "OnPeerStatsRestore", 1);
+    mgr->seed_peer_stats_baseline(blob_str.c_str());
 }

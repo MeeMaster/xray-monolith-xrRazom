@@ -223,6 +223,13 @@ public:
     // the current actor identity) so poll_peer_progress only ships genuine
     // post-restore changes — never the fresh-default value of a recreated actor.
     void seed_peer_progress_baseline(s32 rank, s32 rep);
+    // PEER_STATS — peer-authored PDA game_statistics counts, host-persisted (opaque blob).
+    void rpc_peer_stats_report(pcstr blob);                   // peer → host
+    void rpc_peer_stats_restore(u64 peer_netid, pcstr blob);  // host → peer
+    // Peer-side: Lua pushes its serialized counts blob (~1 s + level-change flush); we
+    // gate (arming + change) and report. seed_peer_stats_baseline arms on a host RESTORE.
+    void set_local_stats_blob(pcstr blob);
+    void seed_peer_stats_baseline(pcstr blob);
     void rpc_ranking_request(u32 actor_rank);
     void rpc_ranking_response(HSteamNetConnection conn, const char* blob, size_t blob_len);
     void rpc_pda_info(const char* blob, size_t blob_len);
@@ -623,6 +630,13 @@ private:
     u32         m_peer_progress_ctr{ 0 };
     bool        m_peer_progress_inited{ false };
     const void* m_last_actor_ptr{ nullptr };  // detects actor recreation (reload/rejoin)
+
+    // PEER_STATS peer-authored game_statistics persistence (same arming/change-gate
+    // discipline as the rank/rep set above; Lua pushes the blob via set_local_stats_blob).
+    xr_string   m_local_stats_blob;
+    xr_string   m_last_sent_stats_blob;
+    bool        m_peer_stats_inited{ false };
+    const void* m_last_actor_ptr_stats{ nullptr };
 
     xr_vector<PeerView>      m_sched_peer_views;
     XrrPlayerDummyRegistry   m_dummies;

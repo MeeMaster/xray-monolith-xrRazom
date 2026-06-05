@@ -358,6 +358,11 @@ function on_game_start()
     -- Heli combat needs peer proxies in db.storage + db.heli_enemies; refresh
     -- them off the actor update tick (handler self-throttles).
     RegisterScriptCallback("actor_on_update",       heli_sync_proxy_targets)
+    -- Peer PDA statistics persistence: serialize game_statistics counts and hand them
+    -- to C++ (PEER_STATS) ~1 s (handler self-throttles + peer-only), plus a final flush
+    -- before each level transition so the last increment is captured pre-teardown.
+    RegisterScriptCallback("actor_on_update",       xrr_stats_report_update)
+    RegisterScriptCallback("on_level_changing",     xrr_stats_report_flush)
     -- [HOOK chat] on_key_press — re-enable when xrr_chat is promoted.
     -- RegisterScriptCallback("on_key_press",          on_key_press)
     RegisterScriptCallback("on_option_change",      RestoreSettings)

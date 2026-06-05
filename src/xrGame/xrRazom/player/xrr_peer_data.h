@@ -87,6 +87,12 @@ struct PeerPlayerData
     s32        reputation{ 0 };
     s32        rank{ 0 };
 
+    // PDA game_statistics counts blob (opaque Lua-serialized string from
+    // xrr_collect_stats_blob: killed_monsters, boxes_smashed, level_changes, … plus the
+    // visited-level set). Peer-authored, persisted so the Statistics tab survives the
+    // peer's level transitions / rejoins. Empty until the peer first reports.
+    xr_string  stats_blob;
+
     // Relation snapshot (persists across reconnect / level transition)
     xr_vector<PeerRelationEntry>     relation_personal;   // NPCs' personal goodwill toward proxy
     xr_vector<PeerCommunityGoodwill> relation_community;  // community goodwill toward proxy

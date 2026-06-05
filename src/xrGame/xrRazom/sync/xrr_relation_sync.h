@@ -3,6 +3,7 @@
 #include <steam/steamnetworkingtypes.h>
 
 class XrrReader;
+struct lua_State;
 
 // Host-side: send the proxy's community goodwill to the owning peer (goodwill is
 // host-authoritative — combat cascade + quest rewards land on the proxy).
@@ -18,6 +19,11 @@ void xrr_proxy_apply_quest_goodwill(pcstr gw_blob);
 // PEER_PROGRESS: peer-authored rank/rep. peer→host report (persist into PeerDb +
 // mirror onto proxy) or host→peer restore (seed the recreated actor on spawn).
 void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender);
+
+// PEER_STATS: peer-authored PDA game_statistics counts. peer→host report (persist the
+// opaque blob into PeerDb) or host→peer restore (apply onto game_statistics on spawn —
+// the Lua applier SETs counts, so it can't re-award rank/rep).
+void xrr_handle_peer_stats(XrrReader& rd, HSteamNetConnection sender, lua_State* L);
 
 // Peer-side: mirror the local actor's rank/rep onto its alife server entity, which
 // the PDA ranking leaderboard reads (the peer never saves, so it'd stay stale).

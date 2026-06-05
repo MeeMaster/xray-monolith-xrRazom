@@ -18,6 +18,7 @@
 #include "UIGameCustom.h"
 #include "../xrEngine/CameraBase.h"
 #include "CustomMonster.h"                  // invulnerable() / set_invulnerable_direct() on the host target
+#include "ai/stalker/ai_stalker.h"          // CAI_Stalker — classify kill as stalker vs monster
 
 // ── PEER_NPC_HIT host-side handler ───────────────────────────────────────────
 // Called from xrr_dispatch_alife_msg when the host receives a PEER_NPC_HIT from
@@ -134,6 +135,23 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
             RELATION_REGISTRY().ChangeCommunityGoodwill(
                 target_comm, static_cast<u16>(attacker_host_id), -2000);
         }
+
+        // Credit the peer's KILL counter (PDA Statistics "Stalkers/Mutants killed").
+        // The peer can't self-credit: on its machine the mirror dies via a self-Die
+        // (NPC_DIED → ea->Die(ea)), so game_statistics attributes the kill to the dead
+        // NPC, not the peer's actor; and the host's death callback can't dispatch for a
+        // proxy killer (clsid.proxy_stalker fails IsStalker at xr_motivator:394). We just
+        // applied the lethal hit here with the proxy as attacker, so this is the
+        // authoritative kill point. Count-only (rank_delta=rep_delta=0 → the peer's
+        // increment_statistic uses the stat's own defaults): stalker rank/rep already
+        // self-credit through the relation cascade the peer ran on its local mirror, so
+        // forwarding a delta would double them. The faction sub-keys (killed_stalkers_e/
+        // f/n) are deliberately not sent — they're rep drivers, not visible counters,
+        // and rep is owned by PEER_PROGRESS. Persisted via PEER_STATS.
+        const bool victim_is_stalker = smart_cast<CAI_Stalker*>(target) != nullptr;
+        mgr->rpc_stat_increment(sender_netid,
+                                victim_is_stalker ? "killed_stalkers" : "killed_monsters",
+                                1, /*rank_delta=*/0, /*rep_delta=*/0);
     }
 
     // Sync resulting relation state to the owning peer.

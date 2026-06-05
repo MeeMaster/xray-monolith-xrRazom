@@ -881,6 +881,82 @@ function OnStatIncrement(key, count, rank_delta, rep_delta)
     end
 end
 
+-- ── Peer PDA statistics persistence (peer-authored, host-persisted) ──────────
+-- The peer self-credits most PDA stats locally (kills on its mirror NPCs, emissions,
+-- level changes, …) but has no save file, so game_statistics resets on every level
+-- transition / rejoin. We serialize the counts + the visited-level set and hand them to
+-- C++ (PEER_STATS): C++ owns arming + change-gating + the send, persists the blob in
+-- PeerDb, and restores it on (re)spawn via OnPeerStatsRestore. See xrr_net_rpc.h.
+
+-- Serialize game_statistics into an opaque, DETERMINISTIC string (sorted keys) so the
+-- C++ change-gate can compare successive blobs reliably.
+--   "<key>:<count>;<key>:<count>...|<level>,<level>,..."
+function xrr_collect_stats_blob()
+    if not game_statistics then return "" end
+    local keys = {}
+    for k in pairs(game_statistics.actor_statistics) do keys[#keys + 1] = k end
+    table.sort(keys)
+    local parts = {}
+    for _, k in ipairs(keys) do
+        local s = game_statistics.actor_statistics[k]
+        parts[#parts + 1] = k .. ":" .. tostring((s and s.count) or 0)
+    end
+    local counts = table.concat(parts, ";")
+
+    local lv = {}
+    for k, v in pairs(game_statistics.actor_visited_levels) do
+        if v == true then lv[#lv + 1] = k end
+    end
+    table.sort(lv)
+    return counts .. "|" .. table.concat(lv, ",")
+end
+
+-- C++ host→peer RESTORE on spawn. SET counts (NEVER increment_statistic — restoring N
+-- kills must not re-award N× rank/rep), then mark visited levels. Mirrors
+-- game_statistics.load_state. Unknown keys (mod mismatch) are skipped defensively.
+function OnPeerStatsRestore(blob)
+    if not game_statistics then return end
+    if not blob or blob == "" then return end
+    local counts_str, lv_str = blob:match("^(.-)|(.*)$")
+    if counts_str then
+        for k, c in counts_str:gmatch("([%w_]+):(%-?%d+)") do
+            local s = game_statistics.actor_statistics[k]
+            if s then s.count = tonumber(c) or 0 end
+        end
+    end
+    if lv_str then
+        for name in lv_str:gmatch("([%w_]+)") do
+            if game_statistics.actor_visited_levels[name] ~= nil then
+                game_statistics.actor_visited_levels[name] = true
+            end
+        end
+    end
+end
+
+-- Peer-side periodic push: serialize + hand to C++, which gates + sends. Throttled to
+-- ~1 s. Peers only (IsConnected() is the peer predicate; host/solo skip in both Lua and
+-- C++). Registered as actor_on_update in xrr_callbacks.
+local _xrr_stats_next_push = 0
+function xrr_stats_report_update()
+    local mgr = XrrNet and XrrNet()
+    if not (mgr and mgr:IsConnected()) then return end
+    local now = time_global()
+    if now < _xrr_stats_next_push then return end
+    _xrr_stats_next_push = now + 1000
+    mgr:SetLocalStatsBlob(xrr_collect_stats_blob())
+end
+
+-- Force a push (bypass throttle) so the last-moment increment before a level transition
+-- is captured before the Lua VM tears down. Registered as on_level_changing AFTER
+-- game_statistics' own handler (alphabetical load order: game_statistics < xrr_*), so
+-- level_changes is already incremented when we serialize.
+function xrr_stats_report_flush()
+    local mgr = XrrNet and XrrNet()
+    if not (mgr and mgr:IsConnected()) then return end
+    _xrr_stats_next_push = time_global() + 1000
+    mgr:SetLocalStatsBlob(xrr_collect_stats_blob())
+end
+
 function OnRankingResponse(blob)
     if xrr_patch_pda and xrr_patch_pda.on_ranking_response then
         xrr_patch_pda.on_ranking_response(blob)
@@ -896,6 +972,14 @@ end
 _G.OnStatIncrement   = OnStatIncrement
 _G.OnRankingResponse = OnRankingResponse
 _G.OnPdaInfo         = OnPdaInfo
+
+-- Stats persistence: publish to _G so C++ lua_getglobal finds OnPeerStatsRestore and
+-- so xrr_callbacks can register the reporter via a bare cross-file ref. (Functions
+-- defined this late in the file land in the xrr_net_client namespace, not _G, until
+-- re-exported here — same as the three above.)
+_G.OnPeerStatsRestore      = OnPeerStatsRestore
+_G.xrr_stats_report_update = xrr_stats_report_update
+_G.xrr_stats_report_flush  = xrr_stats_report_flush
 
 -- Inventory restore moved to LOAD_LEVEL payload — handled entirely in C++
 -- (XrrNetManager::try_restore_pending_inventory).
