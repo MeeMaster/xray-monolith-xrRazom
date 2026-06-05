@@ -46,6 +46,12 @@ _G.xrr_synced_task_targets = _G.xrr_synced_task_targets or {}
 -- preview the host renders under the trader's job line.
 _G.xrr_task_offer_msgs = _G.xrr_task_offer_msgs or {}
 
+-- Peer-side: pristine full available-task list per LOCAL npc id, as last sent by
+-- the host (OnQuestListResponse). generate_available_tasks rebuilds the drained
+-- working copy (axr_task_manager.available_tasks) from this so re-asking "Is there
+-- any work?" re-walks the list and an accepted task isn't offered a second time.
+_G.xrr_quest_avail_full = _G.xrr_quest_avail_full or {}
+
 -- Host-side: per-peer fetch item counts for combined objective checking.
 _G.xrr_peer_fetch_counts = _G.xrr_peer_fetch_counts or {}
 
@@ -234,9 +240,38 @@ function apply()
         axr_task_manager.generate_cache()
     end
 
-    -- (1) Suppress generate_available_tasks on peer — list comes from host.
+    -- (1) generate_available_tasks — host runs vanilla; peer rebuilds the working
+    --     list from the host-provided full snapshot (cached in OnQuestListResponse),
+    --     dropping any task already in task_info. This is the peer's stand-in for the
+    --     vanilla regeneration that the "Is there any work?" dialog ACTION triggers
+    --     (dialogs.generate_available_tasks → here), which the peer previously no-op'd:
+    --       • re-asking after walking the list to the end re-walks it instead of
+    --         answering "don't have anything else" until the dialog is reopened;
+    --       • a task accepted earlier in the same conversation — now in task_info,
+    --         whether the peer accepted it or it arrived via the shared-journal
+    --         OnPlayerTask broadcast — is filtered out so it can't be offered twice.
+    --     The list stays host-authoritative: it's only refreshed from the wire on
+    --     dialog (re)open (GUI_on_show → SendQuestListRequest). This rebuild is a pure
+    --     local filter over the last cached snapshot, mirroring vanilla's task_info skip.
     axr_task_manager.generate_available_tasks = function(npc, is_sim)
         if XrrIsHost() then return _orig_gen_tasks(npc, is_sim) end
+        if not npc then return end
+        local id   = npc:id()
+        local full = _G.xrr_quest_avail_full and _G.xrr_quest_avail_full[id]
+        local tm_  = task_manager.get_task_manager()
+        local ti   = tm_ and tm_.task_info or {}
+        local rebuilt = {}
+        if full then
+            for _, tid in ipairs(full) do
+                if ti[tid] == nil then
+                    rebuilt[#rebuilt + 1] = tid
+                end
+            end
+        end
+        axr_task_manager.available_tasks = axr_task_manager.available_tasks or {}
+        axr_task_manager.available_tasks[id] = rebuilt
+        printf("[xrRazom][quest] generate_available_tasks PEER npc=%s full=%s rebuilt=%s",
+            tostring(id), tostring(full and #full or 0), tostring(#rebuilt))
     end
 
     -- (2) mob_trade.GetTalkingNpc — host tracks NPC via _TEMP_NPC_KEY during
@@ -792,6 +827,7 @@ function on_game_start()
     xrr_register_cleanup(function()
         _G.xrr_peer_fetch_counts = {}
         _G.xrr_task_offer_msgs = {}
+        _G.xrr_quest_avail_full = {}
         active_fetch_sections = {}
         temp_npc_entry = nil
     end)
@@ -878,6 +914,14 @@ function OnQuestListResponse(npc_host_id, blob)
     if axr_task_manager.ongoing_tasks then
         axr_task_manager.ongoing_tasks[local_npc_id] = ongoing_tbl
     end
+
+    -- Cache the host's full available list (pristine, separate from the working copy
+    -- above which "Have anything else?" drains) so generate_available_tasks can rebuild
+    -- it when the player re-asks "Is there any work?" without reopening the dialog.
+    _G.xrr_quest_avail_full = _G.xrr_quest_avail_full or {}
+    local full_copy = {}
+    for i = 1, #available_tbl do full_copy[i] = available_tbl[i] end
+    _G.xrr_quest_avail_full[local_npc_id] = full_copy
 
     -- Stash the host-rendered iconed offer previews (keyed by task_id, identical
     -- string on both sides — task ids are config section names, not entity ids).
