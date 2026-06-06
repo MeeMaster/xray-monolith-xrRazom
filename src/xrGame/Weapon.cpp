@@ -1218,6 +1218,44 @@ void CWeapon::shedule_Update(u32 dT)
 	//--DSR-- SilencerOverheat_end
 }
 
+BOOL CWeapon::AlwaysTheCrow()
+{
+	// xrRazom: an NPC's active weapon is a separate CObject still on the vanilla
+	// host-camera crow throttle. CWeaponMagazined::state_Fire emits at most one shot
+	// per UpdateCL, so when the owner is near a remote peer but far from the host (and
+	// off the host's frustum) the weapon decays to schedule-rate UpdateCL (~1 Hz at
+	// >=200 m) and the NPC's effective fire rate collapses to ~1 shot/s — the peer then
+	// receives ~1 NPC_SHOTS/s and the host barely deals damage. make-me-crow only force-
+	// crows the stalker body (CAI_Stalker::AlwaysTheCrow), not the gun it holds. Close
+	// the gap: keep the weapon full-rate while its owner sits inside any peer's bubble.
+	// Test the OWNER's position (already force-crowed → fresh every frame), not the
+	// weapon's own XFORM, which only refreshes when the host actually renders the NPC.
+	// Host-only; xrr_peer_wants_crow returns false on peer / single-player / peerless
+	// host, so the vanilla path is byte-for-byte unchanged when no session is active.
+	if (CObject* owner = H_Parent())
+		if (xrr_peer_wants_crow(owner->Position()))
+			return TRUE;
+	return inherited::AlwaysTheCrow();
+}
+
+float CWeapon::shedule_Scale()
+{
+	// xrRazom companion to AlwaysTheCrow above: extend the AI-think-style schedule
+	// throttle "bubble" to the nearest of {host camera, every peer avatar} so the held
+	// weapon's first schedule tick bootstraps the per-frame crow promptly instead of
+	// waiting out the far-schedule interval. Owner-positioned and host-only; the -1
+	// sentinel keeps peer / single-player on the exact vanilla distance/200 path.
+	if (CObject* owner = H_Parent())
+	{
+		float nearest_sq = Device.vCameraPosition.distance_to_sqr(owner->Position());
+		const float peer_sq = xrr_nearest_peer_dist_sq(owner->Position());
+		if (peer_sq >= 0.f && peer_sq < nearest_sq)
+			nearest_sq = peer_sq;
+		return _sqrt(nearest_sq) / 200.f;
+	}
+	return inherited::shedule_Scale();
+}
+
 void CWeapon::OnH_B_Independent(bool just_before_destroy)
 {
 	RemoveShotEffector();

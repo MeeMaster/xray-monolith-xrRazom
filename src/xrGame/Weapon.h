@@ -117,6 +117,12 @@ public:
 	virtual void UpdateCL();
 	virtual void shedule_Update(u32 dt);
 
+	// xrRazom: keep an NPC's active weapon at full UpdateCL / schedule rate when its
+	// owner is inside a peer's sim bubble (see Weapon.cpp). Host-only; vanilla path
+	// otherwise. Mirrors CAI_Stalker::AlwaysTheCrow / CCustomMonster::shedule_Scale.
+	virtual BOOL  AlwaysTheCrow() override;
+	virtual float shedule_Scale() override;
+
 	virtual void renderable_Render();
 	virtual void render_hud_mode();
 	virtual bool need_renderable();
