@@ -772,6 +772,17 @@ void XrrNetManager::rpc_inv_item_mutate_upgrades(u32 peer_item_id,
     send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
 }
 
+void XrrNetManager::rpc_inv_item_mutate_se(u32 peer_item_id, const xr_vector<u8>& se_blob)
+{
+    if (!xrr_inv_send_ready(this)) return;
+    XrrWriter w;
+    w.w_u8(2);                  // op = MUTATE
+    w.w_u32(peer_item_id);
+    w.w_u16(INV_F_SE_DATA);     // se_object blob only — read LAST in handle_inv_item_op
+    xrr_write_se_blob_field(w, se_blob);
+    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+}
+
 // ── Engine-bridge: item drop/pickup ──────────────────────────────────────────
 
 void xrr_on_actor_item_drop(CInventoryItem* item)
@@ -1026,15 +1037,68 @@ void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses)
     mgr->rpc_inv_item_mutate_remaining_uses(static_cast<u32>(item_id), new_uses);
 }
 
-// ── Engine-bridge: CInventoryItem condition set (Lua chokepoint) ────────────
-// Catches workshop / field repair / degrade discrete writes — but also gets
-// hit by Anomaly's periodic Lua tickers (item_device drain_device for PDA /
-// detector / torch battery, item_artefact degradation, etc.) which call
-// set_condition every frame or every few seconds.  Apply a per-item baseline
-// rate-cap so only meaningful jumps (>= 1%) reach the wire — workshop /
-// degrade writes still propagate, battery drift catches up gradually.
+// ── Deferred per-item parts (se_object) resync ──────────────────────────────
+// A discrete condition write (workshop / field repair) can also rewrite the
+// item's per-part condition table via item_parts.set_parts_con — state the
+// engine condition float doesn't carry, and which a plain condition MUTATE
+// leaves stale in the host's PeerDb until the next full snapshot. The workshop
+// calls set_condition BEFORE set_parts_con on the same frame, so we can't
+// capture the new table at the condition seam — defer the capture a frame, then
+// ship it as an INV_F_SE_DATA-only MUTATE. Combat wear never touches parts, so
+// only discrete writes enqueue here (see xrr_on_item_condition_set).
+struct XrrPendingPartsResync { u16 item_id; u32 ready_at_ms; };
+static xr_vector<XrrPendingPartsResync> s_pending_parts_resync;
 
-void xrr_on_item_condition_set(u16 item_id, float new_condition)
+static void xrr_enqueue_parts_resync(u16 item_id)
+{
+    const u32 ready = Device.dwTimeGlobal + 100;   // a later frame, after set_parts_con
+    for (auto& e : s_pending_parts_resync)
+        if (e.item_id == item_id) { e.ready_at_ms = ready; return; }   // coalesce bursts
+    s_pending_parts_resync.push_back({ item_id, ready });
+}
+
+void xrr_tick_pending_parts_resync()
+{
+    if (s_pending_parts_resync.empty()) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host())
+    {
+        s_pending_parts_resync.clear();   // peer-only channel — drop if state changed
+        return;
+    }
+
+    const u32 now = Device.dwTimeGlobal;
+    auto write = s_pending_parts_resync.begin();
+    for (auto read = s_pending_parts_resync.begin(); read != s_pending_parts_resync.end(); ++read)
+    {
+        if (now < read->ready_at_ms)
+        {
+            if (write != read) *write = *read;   // not ready — keep
+            ++write;
+            continue;
+        }
+        // Still in the actor's inventory? If it was dropped / traded / destroyed in
+        // the defer window, skip — a MUTATE for a gone pid trips host drift-recovery.
+        if (xrr_actor_owned_item(read->item_id))
+            mgr->rpc_inv_item_mutate_se(static_cast<u32>(read->item_id),
+                                        xrr_capture_item_se_blob(read->item_id));
+        // ready entries are processed (or dropped) — not carried forward
+    }
+    s_pending_parts_resync.erase(write, s_pending_parts_resync.end());
+}
+
+// ── Engine-bridge: CInventoryItem condition set ─────────────────────────────
+// Both the Lua chokepoint (discrete=true: workshop / field repair / degrade) and
+// per-shot CInventoryItem::ChangeCondition (discrete=false) funnel here. Anomaly's
+// periodic Lua tickers (item_device battery drain, item_artefact degradation) also
+// hit the discrete path every few seconds. Apply a per-item rate-cap so only
+// meaningful jumps (>= 1%) reach the wire — workshop / degrade writes propagate,
+// battery drift catches up gradually. A discrete write that clears the cap also
+// schedules a deferred parts resync (the only path that can rewrite the per-part
+// table); the 1% gate keeps sub-threshold battery drain from enqueuing every tick.
+
+void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
@@ -1053,6 +1117,11 @@ void xrr_on_item_condition_set(u16 item_id, float new_condition)
     s_last_sent_condition[item_id] = new_condition;
 
     mgr->rpc_inv_item_mutate_condition(static_cast<u32>(item_id), new_condition);
+
+    // Workshop/field repair may also have rewritten the per-part table — resync it
+    // a frame later, once item_parts.set_parts_con has run.
+    if (discrete)
+        xrr_enqueue_parts_resync(item_id);
 }
 
 // ── Engine-bridge: alife release for an actor-owned item ────────────────────

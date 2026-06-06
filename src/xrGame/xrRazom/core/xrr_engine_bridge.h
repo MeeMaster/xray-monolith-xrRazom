@@ -214,13 +214,16 @@ void xrr_on_item_upgrade_installed(u16 item_id);
 // No-op on host or outside an active session.
 void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses);
 
-// Called from CScriptGameObject::SetCondition after the Lua-driven
-// condition write completes. Catches workshop / field repair jumps,
-// utils_item.degrade discrete writes, and any script that calls
-// obj:set_condition(v). Does NOT hook the per-shot CInventoryItem::
-// ChangeCondition path — that's far too hot and gets a rate-capped
-// seam separately. Bridge filters to actor-owned items.
-void xrr_on_item_condition_set(u16 item_id, float new_condition);
+// Called whenever an actor-owned item's condition changes. Two callers:
+//   • CScriptGameObject::SetCondition (Lua) — workshop / field repair jumps,
+//     utils_item.degrade, any obj:set_condition(v): discrete = true.
+//   • CInventoryItem::ChangeCondition — per-shot / per-hit wear: discrete = false.
+// Both feed the same per-item 1%-rate-capped condition MUTATE. Only discrete
+// writes additionally schedule a deferred se_object (parts) resync to PeerDb —
+// item_parts.set_parts_con runs on the same frame as repair's set_condition, so
+// the resync is captured one tick later, after the parts table settles. Bridge
+// filters to actor-owned items.
+void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete);
 
 // Called from CALifeSimulatorBase::release for every alife object about
 // to be destroyed. Filters to items in the actor's inventory (walking

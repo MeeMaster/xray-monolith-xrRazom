@@ -20,6 +20,9 @@
 #include "ai_object_location.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
+#include "xrServer.h"
+#include "xrMessages.h"
+#include "xrServer_Objects_ALife_Items.h"
 
 // ── Suppression map ─────────────────────────────────────────────────────────
 // Items currently in a container transfer. Prevents the engine's OnItemDrop /
@@ -447,13 +450,6 @@ void xrr_tick_pending_item_props()
     s_pending_props.erase(write, s_pending_props.end());
 }
 
-// Defined in alife_simulator_script.cpp — the same wrapper Lua's alife():create() calls.
-// Handles the online-parent case via Process_spawn instead of raw spawn_item.
-extern CSE_Abstract* CALifeSimulator__spawn_item2(
-    CALifeSimulator* self, LPCSTR section, const Fvector& position,
-    u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id,
-    ALife::_OBJECT_ID id_parent);
-
 // ── Container item release ──────────────────────────────────────────────────
 // Online-safe release lives in xrr_release_entity (online → GE_DESTROY, offline →
 // alife->release, orphan → xrr_force_destroy_object). Kept as a named wrapper so
@@ -462,6 +458,78 @@ extern CSE_Abstract* CALifeSimulator__spawn_item2(
 static void container_release_item(u16 item_id)
 {
     xrr_release_entity(item_id);
+}
+
+// ── Condition-baked container spawn ─────────────────────────────────────────
+// Spawn a container/corpse item with its condition/ammo/addon written into the
+// spawn packet, so the materialised online object never briefly appears at the
+// section-default (full) condition. Without this, the deferred apply_to is the
+// ONLY condition write — leaving a window where item_parts.evaluate_parts (peer,
+// on take) seeds parts from the wrong full value and XrrItemSnapshot::from_item
+// (the peer→host PeerDb capture) records full. That window is the "looted poor
+// weapon reads as repaired after rejoin" race, and the engine's own
+// set_condition-on-fresh-online quirk (death_manager.spawn_with_condition
+// documents it) makes the post-online correction unreliable on top.
+//
+// Mirrors CALifeSimulator__spawn_item2 — the online-parent path is the only one
+// a corpse/box the peer is looting takes — with the snapshot's fields set on the
+// CSE before Spawn_Write. apply_se_data_to_cse (parts blob) and the deferred
+// apply_to (remaining_uses / upgrades) still run on top; their condition/addon
+// writes become no-ops since the values now already match.
+static CSE_Abstract* spawn_item_with_snapshot(CALifeSimulator* alife,
+                                              const XrrItemSnapshot& snap,
+                                              const Fvector& pos, u32 lvid, u16 gvid,
+                                              u16 parent_id)
+{
+    if (!alife) return nullptr;
+
+    auto bake = [&](CSE_Abstract* se)
+    {
+        if (!se) return;
+        if (CSE_ALifeInventoryItem* ii = se->cast_inventory_item())
+            ii->m_fCondition = snap.condition;
+        if (CSE_ALifeItemAmmo* ammo = se->cast_item_ammo())
+            ammo->a_elapsed = static_cast<u16>(snap.ammo_count);
+        else if (CSE_ALifeItemWeapon* wpn = se->cast_item_weapon())
+        {
+            wpn->a_elapsed = static_cast<u16>(snap.ammo_elapsed);
+            wpn->ammo_type = snap.ammo_type;
+            wpn->m_addon_flags.assign(snap.addon_state);
+        }
+    };
+
+    CSE_ALifeDynamicObject* parent = (parent_id != ALife::_OBJECT_ID(-1))
+        ? ai().alife().objects().object(parent_id, true)
+        : nullptr;
+
+    // No / offline parent: the object isn't materialising right now — set the
+    // fields on the CSE directly; net_Spawn reads them when it later comes online.
+    if (parent_id == ALife::_OBJECT_ID(-1) || !parent || !parent->m_bOnline)
+    {
+        CSE_Abstract* se = alife->spawn_item(snap.section.c_str(), pos, lvid, gvid, parent_id);
+        bake(se);
+        return se;
+    }
+
+    // Online parent: build the spawn packet from a temp CSE with fields baked in,
+    // then Process_spawn — the online object reads them in net_Spawn.
+    NET_Packet packet;
+    packet.w_begin(M_SPAWN);
+    packet.w_stringZ(snap.section.c_str());
+
+    CSE_Abstract* tmp = alife->spawn_item(snap.section.c_str(), pos, lvid, gvid, parent_id, false);
+    if (!tmp) return nullptr;
+    bake(tmp);
+    tmp->Spawn_Write(packet, FALSE);
+    alife->server().FreeID(tmp->ID, 0);
+    F_entity_Destroy(tmp);
+
+    ClientID clientID;
+    clientID.set(0xffff);
+    u16 dummy;
+    packet.r_begin(dummy);
+    VERIFY(dummy == M_SPAWN);
+    return alife->server().Process_spawn(packet, clientID);
 }
 
 // ── Container reconciliation (C++ fast-path) ────────────────────────────────
@@ -588,14 +656,12 @@ void xrr_reconcile_container(u16 host_id, u16 item_count, XrrReader& rd,
                 host_entries[i]->apply_to(itm);
         }
 
-        // Surplus host items — spawn + defer apply.
+        // Surplus host items — spawn (condition baked into the packet) + defer apply.
         for (u32 i = keep_count; i < static_cast<u32>(host_entries.size()); ++i)
         {
             CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-            CSE_Abstract* se = alife
-                ? CALifeSimulator__spawn_item2(alife, host_entries[i]->section.c_str(),
-                                               pos, lvid, gvid, local_id)
-                : nullptr;
+            CSE_Abstract* se = spawn_item_with_snapshot(alife, *host_entries[i],
+                                                        pos, lvid, gvid, local_id);
             if (se)
             {
                 ++spawned;
@@ -722,9 +788,7 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
         u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
 
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-        CSE_Abstract* se = alife
-            ? CALifeSimulator__spawn_item2(alife, snap.section.c_str(), pos, lvid, gvid, local_cont_id)
-            : nullptr;
+        CSE_Abstract* se = spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, local_cont_id);
         if (se)
         {
             xrr_defer_item_props(se->ID, snap);

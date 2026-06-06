@@ -410,6 +410,9 @@ enum InvFieldMask : u16
     INV_F_REMAINING_USES = 0x0040,  // u8  — CEatableItem uses
     INV_F_UPGRADES       = 0x0080,  // u8 cnt + sz-prefixed string[] — full list resend
     INV_F_AMMO_TYPE      = 0x0100,  // u8  — CWeapon::m_ammoType (loaded ammo index)
+    INV_F_SE_DATA        = 0x0200,  // flag-gated se_object blob (parts/…); deferred
+                                    // resync after a discrete condition write — see
+                                    // xrr_tick_pending_parts_resync. Read LAST.
 };
 
 // Action codes for MONSTER_CONTROL_EDGE (the `action` byte).  Only JUMP_BEGIN

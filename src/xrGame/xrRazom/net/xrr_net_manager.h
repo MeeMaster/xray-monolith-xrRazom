@@ -177,6 +177,9 @@ public:
     void rpc_inv_item_mutate_remaining_uses(u32 peer_item_id, u8 remaining_uses);
     void rpc_inv_item_mutate_upgrades      (u32 peer_item_id,
                                             const xr_vector<xr_string>& upgrades);
+    // Deferred per-item se_object blob resync (parts/…) after a discrete condition
+    // write — INV_F_SE_DATA only. See xrr_tick_pending_parts_resync.
+    void rpc_inv_item_mutate_se            (u32 peer_item_id, const xr_vector<u8>& se_blob);
 
     // ── Peer-to-peer item gift (PEER_GIVE_ITEM = 0x6E) ───────────────────────
     // Called from the Lua "Send To <Nickname>" RMB menu entry (see

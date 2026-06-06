@@ -167,6 +167,11 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
 // Peer-side: periodic full inventory snapshot to host (30 s heartbeat).
 void xrr_player_inventory_tick(XrrNetManager* mgr);
 
+// Peer-side: drain deferred per-item parts (se_object) resyncs queued by a
+// discrete condition write (workshop / field repair). Defined in
+// xrr_net_manager_send.cpp; no-op on host / outside a session.
+void xrr_tick_pending_parts_resync();
+
 // Peer-side: force-send full inventory to host immediately.
 void xrr_player_inventory_send_now(XrrNetManager* mgr);
 

@@ -799,7 +799,7 @@ void CScriptGameObject::SetCondition(float val)
 	// xrRazom: Lua-driven discrete condition write (workshop repair, field
 	// repair, utils_item.degrade). Read back post-write since ChangeCondition
 	// may clamp. Bridge filters to actor-owned items.
-	xrr_on_item_condition_set(object().ID(), inventory_item->GetCondition());
+	xrr_on_item_condition_set(object().ID(), inventory_item->GetCondition(), true /*discrete write*/);
 }
 
 float CScriptGameObject::GetPowerCritical() const

@@ -207,6 +207,7 @@ void XrrPeerDb::on_item_mutate(pcstr nickname, u32 peer_item_id,
     if (field_mask & INV_F_PLACE)          dst.place          = diff.place;
     if (field_mask & INV_F_REMAINING_USES) dst.remaining_uses = diff.remaining_uses;
     if (field_mask & INV_F_UPGRADES)       dst.upgrades       = diff.upgrades;
+    if (field_mask & INV_F_SE_DATA)        dst.se_data_blob   = diff.se_data_blob;
 }
 
 // ── Lifecycle ────────────────────────────────────────────────────────────────

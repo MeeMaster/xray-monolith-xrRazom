@@ -662,7 +662,10 @@ void XrrNetManager::update(lua_State* L)
         flush_actor_shots();
 
     if (m_game_loaded && !m_is_host && m_client.is_connected())
+    {
         xrr_player_inventory_tick(this);
+        xrr_tick_pending_parts_resync();
+    }
 
     XrrPdaSync::update();
 

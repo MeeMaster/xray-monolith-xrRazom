@@ -795,6 +795,11 @@ static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
             }
         }
         if (mask & INV_F_AMMO_TYPE)      diff.ammo_type      = rd.r_u8();
+        // INV_F_SE_DATA is read LAST (highest bit) — flag-gated blob field.
+        if (mask & INV_F_SE_DATA)
+        {
+            if (!xrr_read_se_blob_field(rd, diff.se_data_blob)) return;
+        }
         if (!rd.good()) return;
 
         // Drift recovery: MUTATE for an unknown id means peer and host disagree

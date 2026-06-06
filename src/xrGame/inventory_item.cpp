@@ -152,7 +152,7 @@ void CInventoryItem::ChangeCondition(float fDeltaCondition)
 	// + WeaponFire at 20-30Hz in firefights. xrr_on_item_condition_set
 	// has a per-item baseline rate-cap (1% threshold) and an actor-owned
 	// filter, so wire traffic stays bounded and NPC items are skipped.
-	xrr_on_item_condition_set(object().ID(), m_fCondition);
+	xrr_on_item_condition_set(object().ID(), m_fCondition, false /*per-shot wear*/);
 }
 
 
