@@ -38,7 +38,7 @@ constexpr u32   XRR_CONE_LEAVE_GRACE_TICKS = 18;            // hold in-cone ~0.3
 
 // Single-chunk-per-peer-per-tick invariant: the receive-side coalescer keeps only the
 // LAST ALIFE_NPC_STATE_BULK per sender per frame, so a peer's per-tick payload must fit
-// in one chunk. Worst-case write_state_wire entry (all delta bits) is 43 B → round to 48.
+// in one chunk. Worst-case write_state_wire entry (all delta bits) is 44 B → round to 48.
 constexpr u32   XRR_MAX_ENTRY_BYTES       = 48;
 static_assert(XRR_AMORT_CAP * XRR_MAX_ENTRY_BYTES + 6 <= XRR_BULK_CHUNK_BYTES,
               "AI bulk must fit one chunk/peer/tick (coalescer drops earlier chunks)");
@@ -59,6 +59,7 @@ struct PeerSentState
     u8      invulnerable  { 0 };       // last transmitted invulnerable() state
     u8      weapon_state  { 0 };       // CWeapon::EWeaponStates (eIdle, eReload, eFire, etc.)
     u8      weapon_substate { 0 };     // CWeapon::EWeaponSubStates (reload begin/process/end)
+    u8      torch_on        { 0 };     // last transmitted head-torch on/off (stalker-only, AI_TORCH)
     u16     aim_target_host_id { 0xFFFF }; // last transmitted CSightAction target host_id
                                            // (0xFFFF = sight non-object-typed / cleared)
     u32     last_sent_tick { 0 };      // per-peer throttle + heartbeat anchor

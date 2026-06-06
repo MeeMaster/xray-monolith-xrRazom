@@ -440,8 +440,12 @@ enum AiStateMask : u16
                                // (full actor Moving() bitfield) consumed by the proxy's ported
                                // g_SetAnimation body driver. NPC bulk's AI_FLAGS slice is
                                // unchanged (3 bytes) — separate writer/reader.
-    // AI_DEAD = 0x0020 — REMOVED: was a "alive→dead transition" hint, but the receiver
-    //                    never read it (death is handled via ENTITY_RELEASED / NPC_DIED).
+    AI_TORCH         = 0x0020, // stalker-only: NPC head-torch on/off (u8 0/1). Reuses the
+                               // freed AI_DEAD bit. NPCs have no default torch — sr_light
+                               // CREATES device_torch on them at night, so the join inventory
+                               // snapshot can't carry it; this delta channel does. Peer drives
+                               // MirrorRegistry::ensure_torch/release_torch (Slot + enable(true)
+                               // + Switch) so the dynamic-light cone is bone-positioned.
     // AI_ANIM = 0x0040 — REMOVED: MotionID is engine-instance-local, not portable to peer.
     //                    Crashes with _Xrange when played on separately-loaded skeleton.
     //                    Semantic-key approach used instead (AI_PLANNER_STATE).

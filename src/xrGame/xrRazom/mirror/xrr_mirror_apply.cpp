@@ -760,6 +760,8 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         u8      flags     { 0 }, slot { 0xFF }, vtier { 0 };
         u8      weapon_state { 0 }, weapon_substate { 0 };
         u8      invulnerable { 0 };
+        u8      torch_on  { 0 };
+        bool    has_torch { false };
         u16     aim_target_host_id { 0xFFFF };
 
         if (mask & AI_POS)   { pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32(); }
@@ -771,6 +773,7 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         // Bit shouldn't appear on the wire from a same-version host; nothing to skip.
         if (mask & AI_WEAPON_STATE)  { weapon_state = rd.r_u8(); weapon_substate = rd.r_u8(); }
         if (mask & AI_INVULN)        { invulnerable = rd.r_u8(); }
+        if (mask & AI_TORCH)         { torch_on = rd.r_u8(); has_torch = true; }
         if (mask & AI_AIM_TARGET)    { aim_target_host_id = rd.r_u16(); }
         // PLAYER_SHOTS no longer rides this stream — NPC bullet fire moved to the
         // reliable NPC_SHOTS channel (xrr_apply_npc_shots). The host never sets the
@@ -852,6 +855,20 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         {
             if (auto* st = smart_cast<CAI_Stalker*>(mon))
                 st->m_xrr_aim_target_host_id = aim_target_host_id;
+        }
+
+        // AI_TORCH — head-torch on/off. NPCs carry no default torch; sr_light creates
+        // device_torch on the host at night, so the mirror owns it through the registry:
+        // ensure_torch does Slot + enable(true) + Switch (the enable(true) bone-binds the
+        // torch so UpdateCL positions the dynamic-light CONE at the head — the missing
+        // piece that left the inventory-snapshot torch glowing but coneless). release_torch
+        // removes it on the off edge so no dark gadget lingers by day. Sole owner of the
+        // mirror NPC torch — device_torch is excluded from the inventory snapshot
+        // (xrr_npc_inventory.cpp) so there's never a second, unattached one.
+        if (has_torch && smart_cast<CAI_Stalker*>(mon))
+        {
+            if (torch_on) mgr->mirrors().ensure_torch(client_id, "device_torch", true);
+            else          mgr->mirrors().release_torch(client_id);
         }
     }
 }

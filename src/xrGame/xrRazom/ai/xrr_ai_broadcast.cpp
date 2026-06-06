@@ -31,6 +31,7 @@
 #include "InventoryOwner.h"
 #include "Actor.h"        // xrr_on_weapon_shot: smart_cast<CActor*> to detect the local player
 #include "Weapon.h"
+#include "Torch.h"        // extract_stalker_state: read NPC head-torch on/off (AI_TORCH)
 #include "Level.h"
 #include "sight_manager.h"
 #include "sight_control_action.h"
@@ -298,6 +299,7 @@ struct AiEntityState
     pcstr   weapon_section{ "" };
     bool    scripted     { false };
     bool    invulnerable { false };
+    bool    torch_on     { false };  // stalker head-torch deployed + lit (AI_TORCH)
 };
 
 static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_id, u32 tick)
@@ -328,6 +330,18 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
         if (auto* phys = s->character_physics_support())
             if (auto* mc = phys->movement())
                 out.velocity = mc->GetVelocityActual();
+    }
+
+    // Head-torch on/off. NPCs carry no default torch — sr_light creates+switches
+    // device_torch on them at night (attach → CObjectHandler::switch_torch(true)),
+    // so torch_active() is true exactly when it's deployed and lit. Scan m_all for
+    // the CTorch (NVG shares TORCH_SLOT, so smart_cast on the item, not the slot).
+    for (CInventoryItem* it : s->inventory().m_all)
+    {
+        if (CTorch* t = smart_cast<CTorch*>(it))
+        {
+            if (t->torch_active()) { out.torch_on = true; break; }
+        }
     }
 
     out.body_yaw    = s->movement().m_body.current.yaw;
@@ -606,6 +620,8 @@ static u16 compute_delta_mask(const AiEntityState& cur, const PeerSentState& pre
         mask |= AI_WEAPON_STATE;
     if (is_stalker && (is_new || cur.aim_target_host_id != prev.aim_target_host_id))
         mask |= AI_AIM_TARGET;
+    if (is_stalker && (is_new || (cur.torch_on ? 1u : 0u) != prev.torch_on))
+        mask |= AI_TORCH;
     // NPC bullet fire is no longer carried here — it moved to the reliable
     // per-shell NPC_SHOTS channel. PLAYER_SHOTS never appears on this stream.
 
@@ -649,6 +665,8 @@ static void write_state_wire(XrrWriter& w, u32 sync_uid, u16 mask, const AiEntit
     }
     if (mask & AI_INVULN)
         w.w_u8(cur.invulnerable ? 1u : 0u);
+    if (mask & AI_TORCH)
+        w.w_u8(cur.torch_on ? 1u : 0u);
     if (mask & AI_AIM_TARGET)
         w.w_u16(cur.aim_target_host_id);
     // PLAYER_SHOTS is never set on this stream anymore — NPC bullet fire moved to
@@ -673,6 +691,7 @@ static void update_cache(PeerSentState& prev, const AiEntityState& cur, u32 tick
     prev.weapon_state   = cur.weapon_state;
     prev.weapon_substate = cur.weapon_substate;
     prev.invulnerable   = cur.invulnerable ? 1u : 0u;
+    prev.torch_on       = cur.torch_on ? 1u : 0u;
     prev.aim_target_host_id = cur.aim_target_host_id;
     prev.last_sent_tick = tick;
 }
@@ -1035,6 +1054,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             {
                 if (m_tick - ps.last_sent_tick < HEARTBEAT_TICKS) continue;  // per-peer heartbeat
                 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS;
+                if (e.is_stalker) mask |= AI_TORCH;  // self-heal a dropped torch on/off edge
             }
 
             // Single-chunk-per-peer invariant (the coalescer drops earlier chunks).

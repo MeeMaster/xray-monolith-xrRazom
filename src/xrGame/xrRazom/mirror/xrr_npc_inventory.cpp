@@ -60,6 +60,11 @@ static void apply_inventory_payload(CObject* obj, u16 client_id, const xr_vector
     {
         if (!item) continue;
         pcstr sec = item->object().cNameSect().c_str();
+        // Leave a registry-owned device_torch alone — it's managed by the mirror
+        // torch registry (AI_TORCH), not the snapshot, and may already be spawned
+        // when this apply runs (state-stream and snapshot arrival order isn't fixed).
+        // Releasing it here would dangle the m_torches entry until the next self-heal.
+        if (std::strcmp(sec, "device_torch") == 0) continue;
         if (std::strncmp(sec, "outfit_", 7) != 0 && std::strncmp(sec, "helm_", 5) != 0)
             to_release.push_back(item->object().ID());
     }
@@ -89,6 +94,13 @@ static void apply_inventory_payload(CObject* obj, u16 client_id, const xr_vector
         XrrItemSnapshot snap;
         if (!snap.read(rd)) break;
         if (snap.section.empty()) continue;
+
+        // device_torch is owned exclusively by the mirror torch registry, driven by
+        // the AI_TORCH bit on ALIFE_NPC_STATE_BULK (ensure_torch/release_torch). NPCs
+        // have no default torch — it's a runtime sr_light creation — so it belongs on
+        // the per-tick state channel, not the join-only snapshot. Skipping it here
+        // avoids a second, unattached torch fighting the registry-owned one.
+        if (std::strcmp(snap.section.c_str(), "device_torch") == 0) continue;
 
         CSE_Abstract* se = CALifeSimulator__spawn_item2(
             alife, snap.section.c_str(), pos, lvid, gvid, client_id);
