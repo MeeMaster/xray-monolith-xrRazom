@@ -216,6 +216,16 @@ end
 local _orig_actor_binder_update = nil
 
 local function xrr_patched_actor_update(self, delta)
+    -- Keep the silent-task-restore window fresh while the join gate is closed.
+    -- The restore gives ran during the held load screen, but check_task (which
+    -- emits the "Mission updated" settling burst) only ticks once the level
+    -- resumes — an arbitrary press-any-key dwell later. Re-stamping here means
+    -- the window only counts down after the gate opens. See arm_task_restore_
+    -- silence in xrr_net_client.script.
+    if not _G.XrrJoinSyncReady and _G.XrrTaskRestoreSilenceTick then
+        _G.XrrTaskRestoreSilenceTick()
+    end
+
     -- Solo / host: open gate immediately so vanilla flow runs in this tick.
     if not _G.XrrJoinSyncReady then
         if (not (XrrIsHosted() or XrrIsConnected())) or XrrIsHost() then

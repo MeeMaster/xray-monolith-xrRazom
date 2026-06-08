@@ -860,24 +860,49 @@ function apply()
     -- (15) Silent task restore. On join + level transition the host re-sends the
     --      full task bulk; the peer materialises each task via give_task (the
     --      engine needs a real CGameTask — load_state alone can't, since the
-    --      peer's engine never saved these host tasks). give_task runs the
-    --      vanilla *acceptance* path, which fires two player-facing notices:
-    --        • news_manager.send_task("new") — the "New mission: X" PDA popup +
-    --          pda_task sound, via the engine task-state-change callback
-    --          (bind_stalker_ext.actor_on_task_callback).
-    --        • actor_menu.set_fade_msg — the storyline fade text, in
-    --          CGeneralTask:__init.
-    --      A join/transition replay isn't a new mission to the player — it's a
-    --      restore, like a save-load (silent because load_state never calls
-    --      give_task). _G.xrr_restoring_tasks is set ONLY around the
-    --      OnJoinTask / OnTaskSyncWith give calls (xrr_net_client.script) — NOT
-    --      OnPlayerTask, so a host accepting a quest mid-session still pops on the
-    --      peer (shared journal). Both callbacks fire synchronously inside
-    --      give_task, so the tight flag window catches them; outside it both
-    --      functions pass straight through.
+    --      peer's engine never saved these host tasks). A join/transition replay
+    --      isn't player-facing news — it's a restore, like a save-load (silent
+    --      because load_state never calls give_task). Two notices have to be
+    --      muted, on two different timelines:
+    --
+    --        • The storyline fade (actor_menu.set_fade_msg, in CGeneralTask:__init)
+    --          and the "New mission" pop (send_task "new", via the engine task
+    --          callback) both fire SYNCHRONOUSLY inside give_task. The transient
+    --          _G.xrr_restoring_tasks flag, set only around the give calls in
+    --          xrr_net_client.script (OnJoinTask / OnTaskSyncWith), catches those.
+    --
+    --        • The "Mission updated" pop (send_task "updated", in
+    --          CGeneralTask:check_task) fires LATER, on the check_task ticks that
+    --          run after the restore: the peer's target/title/descr functors
+    --          resolve nil → value as shadow targets spawn and synced targets land,
+    --          and each transition trips task_updated → one pop per task. The flag
+    --          is long gone by then. A real save-load avoids this because
+    --          load_state pre-fills current_target/title/descr to their resolved
+    --          values, so check_task sees no change.
+    --
+    --      The "new" pop is fully covered by the transient flag (it fires
+    --      synchronously inside give_task), so only "updated" needs the window:
+    --      restored tasks go into a membership set (_G.xrr_silent_restore_tasks)
+    --      with a shared expiry (_G.xrr_task_restore_silence_until), both seeded in
+    --      xrr_net_client.script. The wrap mutes "updated" for a marked task while
+    --      the expiry is in the future, then drops it from the set so genuine
+    --      host-driven updates later in the session still pop (shared journal).
+    --      The expiry is re-stamped every closed-gate tick (XrrTaskRestoreSilence
+    --      Tick) so the window starts only when gameplay resumes, surviving an
+    --      arbitrarily long load / press-any-key dwell. OnPlayerTask is NOT marked,
+    --      so a host accepting a quest mid-session pops normally.
     local _orig_nm_send_task = news_manager.send_task
     news_manager.send_task = function(actor, type, tsk)
         if _G.xrr_restoring_tasks then return end
+        if type == "updated" and tsk and _G.xrr_silent_restore_tasks then
+            local id = tsk.get_id and tsk:get_id()
+            if id and _G.xrr_silent_restore_tasks[id] then
+                if time_global() < (_G.xrr_task_restore_silence_until or 0) then
+                    return  -- within the post-restore settling window: mute
+                end
+                _G.xrr_silent_restore_tasks[id] = nil  -- window passed; let real updates pop
+            end
+        end
         return _orig_nm_send_task(actor, type, tsk)
     end
     local _orig_set_fade_msg = actor_menu.set_fade_msg
@@ -930,6 +955,8 @@ function on_game_start()
         _G.xrr_peer_fetch_counts = {}
         _G.xrr_task_offer_msgs = {}
         _G.xrr_quest_avail_full = {}
+        _G.xrr_silent_restore_tasks = {}
+        _G.xrr_task_restore_silence_until = 0
         active_fetch_sections = {}
         temp_npc_entry = nil
     end)

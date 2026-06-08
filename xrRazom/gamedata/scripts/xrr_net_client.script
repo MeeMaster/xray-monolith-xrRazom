@@ -25,6 +25,34 @@ local function release_shadow(shadow_id)
     alife():release(se, true)
 end
 
+-- Silent task restore: mark a restored task so the post-restore "Mission
+-- updated"/"New mission" settling burst stays silent. The burst fires from
+-- check_task on the ticks AFTER the restore, as the peer's target/title/descr
+-- functors resolve nil→value (shadow targets spawn, synced targets land).
+-- Consumed in xrr_patch_quests.script's news_manager.send_task wrap.
+--
+-- Two pieces: a membership set (which tasks to mute) and a global expiry. The
+-- expiry can't simply count from give-time — the restore gives run while the
+-- join load / press-any-key screen is still up, but check_task (and thus the
+-- burst) only runs once the level resumes, an arbitrary dwell later. So the
+-- actor-binder wrapper re-stamps the expiry every tick while the join gate is
+-- closed (XrrTaskRestoreSilenceTick); the window therefore only begins counting
+-- down once the gate opens and gameplay actually resumes. Short window is then
+-- enough to cover the few settling cycles; genuine host updates later still pop.
+local TASK_RESTORE_SILENCE_MS = 8000
+local function arm_task_restore_silence(task_id)
+    _G.xrr_silent_restore_tasks = _G.xrr_silent_restore_tasks or {}
+    _G.xrr_silent_restore_tasks[tostring(task_id)] = true
+    _G.xrr_task_restore_silence_until = time_global() + TASK_RESTORE_SILENCE_MS
+end
+
+-- Called each closed-gate tick by the actor-binder wrapper (xrr_callbacks).
+function XrrTaskRestoreSilenceTick()
+    if _G.xrr_silent_restore_tasks and next(_G.xrr_silent_restore_tasks) then
+        _G.xrr_task_restore_silence_until = time_global() + TASK_RESTORE_SILENCE_MS
+    end
+end
+
 function OnConnected(state)
     local role = state and "host" or "client"
     printf("[xrRazom] OnConnected | role=%s level=%s GameLoaded=%s",
@@ -144,9 +172,13 @@ function OnTaskSyncWith(netid, task_id, giver_id, stage)
         tsk.stage         = stage
         tsk.task_giver_id = giver_id
     else
-        -- Join-time restore — suppress the "New mission" popup + storyline fade.
+        -- Join-time restore — keep it silent like a save-load. xrr_restoring_tasks
+        -- mutes the synchronous storyline fade + "New mission" pop; arm_task_
+        -- restore_silence mutes the "Mission updated" burst that check_task emits
+        -- on later ticks as targets resolve. See note (15) in xrr_patch_quests.
         _G.xrr_restoring_tasks = true
         _G.xrr_applying_remote_task = true
+        arm_task_restore_silence(task_id)
         tm:give_task(task_id, giver_id < 65535 and giver_id or nil)
         _G.xrr_applying_remote_task = false
         _G.xrr_restoring_tasks = false
@@ -486,11 +518,13 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
 
     if not tm.task_info[task_id] then
         -- Silent restore: this is a join/transition bulk replay, not a fresh
-        -- acceptance. xrr_restoring_tasks suppresses the "New mission" popup +
-        -- storyline fade (see xrr_patch_quests.script). Synchronous give, so the
-        -- tight flag window covers both notification sources.
+        -- acceptance. xrr_restoring_tasks mutes the synchronous storyline fade +
+        -- "New mission" pop; arm_task_restore_silence mutes the "Mission updated"
+        -- burst that check_task emits on later ticks as targets resolve (see
+        -- note (15) in xrr_patch_quests.script).
         _G.xrr_restoring_tasks = true
         _G.xrr_applying_remote_task = true
+        arm_task_restore_silence(task_id)
         tm:give_task(task_id, giver_id < 65535 and giver_id or nil)
         _G.xrr_applying_remote_task = false
         _G.xrr_restoring_tasks = false
@@ -863,6 +897,7 @@ _G.OnPlayerSwitchButton     = OnPlayerSwitchButton
 _G.OnPlaySound              = OnPlaySound
 _G.OnJoinTask               = OnJoinTask
 _G.OnJoinPreComplete        = OnJoinPreComplete
+_G.XrrTaskRestoreSilenceTick = XrrTaskRestoreSilenceTick
 _G.xrr_resolve_anchor_for_pda = xrr_resolve_anchor_for_pda
 _G.OnJoinDifficulty         = OnJoinDifficulty
 _G.OnJoinInteractable       = OnJoinInteractable
