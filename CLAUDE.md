@@ -137,7 +137,7 @@ Key engine files that call xrRazom: `Level_start.cpp`, `Level_Bullet_Manager.cpp
 ## Message protocol
 
 **`XrrMsgType`** is defined in `src/xrGame/xrRazom/net/xrr_net_rpc.h` (enum class, u8).  
-**Next free slot: `0x82`** (last assigned: `PEER_STATS = 0x81`). The enum was regrouped into 12 logical sections and renumbered contiguously (no gaps) 2026-05-28 — append a new type at the end of the matching section and bump the next-free slot.
+**Next free slot: `0x83`** (last assigned: `WARFARE_TIP = 0x82`). The enum was regrouped into 12 logical sections and renumbered contiguously (no gaps) 2026-05-28 — append a new type at the end of the matching section and bump the next-free slot.
 
 Some channels reuse existing message types via sentinel flags rather than new slots — e.g. `ALIFE_NPC_SCRIPT_ANIM = 0x3E` uses `flags=0xFF` for "clear all", `0xFE`/`0xFD` for prop attach/detach with the name field carrying the prop section. Prefer sentinel reuse when the wire shape and logical domain match exactly.
 
