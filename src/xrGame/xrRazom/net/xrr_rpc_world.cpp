@@ -161,6 +161,14 @@ static void handle_game_news(XrrReader& rd)
                           static_cast<int>(type), s_sound.c_str());
 }
 
+static void handle_warfare_tip(lua_State* L, XrrReader& rd)
+{
+    XrrStrView text = rd.r_str();
+    if (!L) return;
+    lua_pushlstring(L, text.ptr, text.len);
+    xrr_lua_call_safe(L, "OnWarfareTip", 1);
+}
+
 static void handle_anomaly_zones_sync(lua_State* L, XrrReader& rd)
 {
     const u16 zone_count = rd.r_u16();
@@ -321,6 +329,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::WEATHER_SYNC:      handle_weather_sync(L, rd); return true;
     case XrrMsgType::EMISSION_SYNC_WITH: handle_emission_sync_with(L, rd); return true;
     case XrrMsgType::GAME_NEWS:         handle_game_news(rd); return true;
+    case XrrMsgType::WARFARE_TIP:       handle_warfare_tip(L, rd); return true;
     case XrrMsgType::ANOMALY_ZONES_SYNC: handle_anomaly_zones_sync(L, rd); return true;
     case XrrMsgType::PULSE_ANOMALY:      handle_pulse_anomaly(L, rd, sender); return true;
     case XrrMsgType::PEER_MINE_PLANT:    handle_peer_mine_plant(L, rd); return true;

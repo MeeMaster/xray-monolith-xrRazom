@@ -8,6 +8,7 @@
 #include "../player/xrr_player_sync.h"
 #include "../player/xrr_proxy_stalker.h"
 #include "Level.h"
+#include "Actor.h"
 #include "InventoryOwner.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_pda_sync.h"
@@ -172,6 +173,53 @@ static void lua_players_send_give_item(XrrPlayersFacade*, pcstr target_netid_str
 {
     M()->send_peer_give_item(xrr_str_to_u64(target_netid_str),
                              static_cast<u16>(item_id));
+}
+
+// Warfare capture proximity (host-side). Returns the nearest player within
+// max_dist (horizontal XZ) of (x,z): "" none, "host" the host actor, or a
+// decimal netid string for the nearest peer proxy. The warfare auto-capture
+// override (xrr_patch_warfare) uses this so a peer standing on an unowned base
+// triggers / sustains the capture the same as the host actor does.
+static const char* lua_players_nearest_in_range_xz(XrrPlayersFacade*, float x, float z,
+                                                   float max_dist)
+{
+    static char buf[32];
+    buf[0] = '\0';
+    XrrNetManager* mgr = M();
+    if (!mgr || !mgr->is_host() || !g_pGameLevel) return buf;
+
+    const float max_sq = max_dist * max_dist;
+    float best_sq    = max_sq;
+    bool  found      = false;
+    bool  best_host  = false;
+    u64   best_netid = 0;
+    auto consider = [&](const Fvector& p, bool is_host, u64 netid) {
+        const float dx = p.x - x, dz = p.z - z;
+        const float d2 = dx * dx + dz * dz;
+        if (d2 <= best_sq) { best_sq = d2; found = true; best_host = is_host; best_netid = netid; }
+    };
+
+    if (CActor* a = Actor())
+        consider(a->Position(), true, 0);
+
+    for (u32 hid : mgr->player_dummy_host_ids())
+    {
+        const u16 cid = mgr->player_dummy_client_id_from_host(hid);
+        if (cid == u16(-1)) continue;
+        CObject* o = Level().Objects.net_Find(cid);
+        if (!o) continue;
+        consider(o->Position(), false, mgr->player_dummy_peer_netid(hid));
+    }
+
+    if (!found) return buf;
+    if (best_host) { xr_strcpy(buf, sizeof(buf), "host"); return buf; }
+    snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(best_netid));
+    return buf;
+}
+
+static void lua_players_send_warfare_tip(XrrPlayersFacade*, pcstr netid_str, pcstr text)
+{
+    M()->rpc_warfare_tip(xrr_str_to_u64(netid_str), text);
 }
 
 static pcstr lua_players_get_peer_faction(XrrPlayersFacade*, pcstr nickname)
@@ -543,7 +591,10 @@ void XrrNetManager::script_register(lua_State* L)
             .def("GetPeerLocalIdAt",             &lua_players_peer_local_id_at)
             .def("GetPeerNicknameAt",            &lua_players_get_peer_nickname_at)
             .def("GetPeerHealthAt",              &lua_players_get_peer_health_at)
-            .def("SendGiveItem",                 &lua_players_send_give_item),
+            .def("SendGiveItem",                 &lua_players_send_give_item)
+            // Warfare auto-capture (host-side multi-actor proximity + peer tip)
+            .def("NearestPlayerInRangeXZ",       &lua_players_nearest_in_range_xz)
+            .def("SendWarfareTip",               &lua_players_send_warfare_tip),
 
         // ── XrrMirrors() — mirror NPC registry ───────────────────────
         class_<XrrMirrorsFacade>("XrrMirrorsType")

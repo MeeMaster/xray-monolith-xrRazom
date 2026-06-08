@@ -508,6 +508,9 @@ public:
                           u32 delay, u32 show_time, u8 type,
                           pcstr sound = "");
 
+    // Host → one peer: warfare auto-capture screen message (see WARFARE_TIP).
+    void    rpc_warfare_tip(u64 target_netid, pcstr text);
+
     // Peer-delegated save/load.
     void    send_peer_quicksave_request();
     void    send_peer_load_last_save_request();

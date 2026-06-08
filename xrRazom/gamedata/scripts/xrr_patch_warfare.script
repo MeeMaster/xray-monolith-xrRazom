@@ -1,0 +1,133 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Module: Warfare Patches — multi-actor auto-capture.
+
+  Vanilla warfare auto-capture (smart_terrain_warfare.process_manual_capture) is
+  keyed entirely on the single local actor: proximity is measured to
+  alife():actor().position, and the "Autocapturing <base>" message is a local
+  actor_menu.set_msg. The capture sim runs host-only (the peer NOPs
+  smart_terrain_warfare.smart_terrain_on_update in xrr_patch_client), so a peer
+  standing on an unowned base does nothing — no message, no capture.
+
+  This override (host-side) makes the proximity multi-actor: the host actor AND
+  every connected peer proxy can start / sustain a capture. The capture itself is
+  unchanged — it still spawns a warfare.actor_faction squad, i.e. the host's
+  (shared) faction, regardless of who triggered it. The "Autocapturing" message
+  is routed to whoever triggered: the host sees it locally; a peer receives it
+  over WARFARE_TIP (XrrPlayers:SendWarfareTip) and shows it via its own set_msg.
+
+  When there are no peers (single-player or host-solo) the override falls straight
+  back to the vanilla function, so baseline behaviour is unchanged.
+]]
+
+local _orig = nil
+
+-- Find the nearest player (host actor or any peer proxy) within max_dist (XZ) of
+-- a world position. Returns nil / "host" / "<netid>" (see NearestPlayerInRangeXZ).
+local function trigger_near(pos, max_dist)
+    local players = XrrPlayers()
+    if not players then return nil end
+    local who = players:NearestPlayerInRangeXZ(pos.x, pos.z, max_dist)
+    if who == nil or who == "" then return nil end
+    return who
+end
+
+local function announce_capture(who, smart_obj)
+    local stw = smart_terrain_warfare
+    local name = stw.translate_smart_name(smart_obj:name()) or smart_obj:name()
+    local msg  = string.format(game.translate_string("st_wrfr_smrt_auto_capture"),
+                               tostring(name))
+    if who == "host" then
+        actor_menu.set_msg(1, msg, 3)
+    else
+        XrrPlayers():SendWarfareTip(who, msg)
+    end
+end
+
+-- Multi-actor reimplementation of smart_terrain_warfare.process_manual_capture.
+-- Structure mirrors vanilla 1:1; only the two actor-distance checks and the
+-- message routing differ.
+local function process_manual_capture_mp(smart)
+    local stw     = smart_terrain_warfare
+    local players = XrrPlayers()
+
+    -- Diverge from vanilla only on a host that actually has peers. Otherwise the
+    -- single-actor original is correct and host-solo / SP stays byte-for-byte.
+    if not (XrrIsHost and XrrIsHost() and players and players:GetPeerCount() > 0) then
+        return _orig(smart)
+    end
+
+    local opts     = warfare_options.options
+    local max_dist = opts.auto_capture_max_distance
+
+    -- Phase 1 — no capture in progress: scan this level's bases for any player
+    -- (host or peer) standing on an unowned base/resource smart.
+    if (stw.manual_point == nil) and opts.enable_auto_capture then
+        local lvl = game_graph():vertex(smart.m_game_vertex_id):level_id()
+        if (lvl == get_player_level_id() and warfare_levels.level_information[lvl]) then
+            for _, sm in pairs(warfare_levels.level_information[lvl].smarts) do
+                local sm_obj = sm and alife_object(sm)
+                if (sm_obj and sm_obj.props
+                    and (sm_obj.props.base > 0 or sm_obj.props.resource > 0)
+                    and sm_obj.owning_faction == "none") then
+                    local who = trigger_near(sm_obj.position, max_dist)
+                    if who then
+                        stw.manual_point = { sm_obj.id, game.get_game_time() }
+                        announce_capture(who, sm_obj)
+                        break
+                    end
+                end
+            end
+        end
+    end
+
+    -- Phase 2 — capture in progress on this smart: tick the timer / cancel.
+    local mp = stw.manual_point
+    if (mp and mp[1] and mp[2]) then
+        if (mp[1] == smart.id) then
+            if (smart.owning_faction ~= "none") then
+                stw.manual_point = nil
+                return stw.process_manual_capture(smart)
+            end
+
+            local diff = round_idp(game.get_game_time():diffSec(mp[2]) / 60)
+
+            if (diff >= opts.auto_capture_wait_time) then
+                stw.manual_point = nil
+                -- Shared faction: capture always resolves to the host's faction
+                -- (warfare.actor_faction on the host), whoever stood on the base.
+                local targeting = stw.squad_count(smart, warfare.actor_faction)
+                if (targeting < smart.max_population) then
+                    local section = faction_expansions.get_spawn_section(
+                        warfare.actor_faction,
+                        warfare_factions.faction_information[warfare.actor_faction].resource_count)
+                    local squad = utils_obj.create_squad(section, smart:name())
+                    sim_squad_warfare.set_target(squad, smart.id)
+                end
+            else
+                -- Cancel only when EVERY player has left the radius.
+                local obj = mp[1] and alife_object(mp[1])
+                if (obj) then
+                    if not trigger_near(obj.position, max_dist) then
+                        stw.manual_point = nil
+                    end
+                end
+            end
+        end
+    end
+end
+
+function apply()
+    if not (smart_terrain_warfare and smart_terrain_warfare.process_manual_capture) then
+        log("[xrRazom] xrr_patch_warfare: smart_terrain_warfare missing — skipped")
+        return
+    end
+    -- Guard against a double-install capturing our own override as _orig (which
+    -- would make the no-peer fallback recurse forever).
+    if smart_terrain_warfare.process_manual_capture == process_manual_capture_mp then return end
+    _orig = smart_terrain_warfare.process_manual_capture
+    smart_terrain_warfare.process_manual_capture = process_manual_capture_mp
+    log("[xrRazom] xrr_patch_warfare: multi-actor auto-capture installed")
+end

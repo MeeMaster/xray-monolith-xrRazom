@@ -868,6 +868,14 @@ _G.xrr_on_npc_lock_denied = function()
     end
 end
 
+-- Warfare auto-capture screen message, pushed by the host (WARFARE_TIP) when this
+-- peer walks into a capturable base. Text is already resolved host-side.
+_G.OnWarfareTip = function(text)
+    if db.actor and actor_menu and actor_menu.set_msg then
+        actor_menu.set_msg(1, text, 3)
+    end
+end
+
 -- ============================================================
 -- PDA STATISTICS / RANKINGS / NPC MESSAGES
 -- ============================================================

@@ -150,6 +150,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::RELATION_SYNC:                return "REL_SYNC";
     case XrrMsgType::PEER_PROGRESS:                return "PEER_PROG";
     case XrrMsgType::PEER_STATS:                   return "PEER_STAT";
+    case XrrMsgType::WARFARE_TIP:                  return "WARFARE_TIP";
     case XrrMsgType::PEER_MINE_PLANT:              return "MINE_PLANT";
     case XrrMsgType::MINE_SYNC:                    return "MINE_SYNC";
     case XrrMsgType::INV_ITEM_OP:                  return "INV_ITEM_OP";

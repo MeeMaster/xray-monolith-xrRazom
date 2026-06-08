@@ -1177,6 +1177,14 @@ void XrrNetManager::rpc_game_news(pcstr caption, pcstr text, pcstr texture,
     send_rpc_all(XrrMsgType::GAME_NEWS, w.buf);
 }
 
+void XrrNetManager::rpc_warfare_tip(u64 target_netid, pcstr text)
+{
+    if (!is_host()) return;
+    XrrWriter w;
+    w.w_str(text ? text : "");
+    send_rpc_to(target_netid, XrrMsgType::WARFARE_TIP, w.buf);
+}
+
 // ── Peer-delegated save/load ────────────────────────────────────────────────
 
 static constexpr u32 PEER_SAVE_LOAD_COOLDOWN_MS = 3000;

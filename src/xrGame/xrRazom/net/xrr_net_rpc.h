@@ -394,6 +394,15 @@ enum class XrrMsgType : u8
     // Payload: str blob.  Format is a Lua-private contract (xrr_collect_stats_blob /
     // OnPeerStatsRestore); C++ carries it opaque.
     PEER_STATS            = 0x81,
+
+    // WARFARE_TIP — host → one peer: show a warfare auto-capture screen message
+    // (actor_menu.set_msg) on the peer who walked into a capturable base. The
+    // capture sim is host-only (smart_terrain_warfare.smart_terrain_on_update is
+    // NOP on the peer), so the host detects peer proximity in the multi-actor
+    // process_manual_capture override (xrr_patch_warfare) and pushes the
+    // already-resolved message text to the in-range peer here.
+    // Payload: str text.
+    WARFARE_TIP           = 0x82,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

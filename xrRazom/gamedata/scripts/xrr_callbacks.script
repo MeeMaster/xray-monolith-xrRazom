@@ -334,6 +334,12 @@ function on_game_start()
     -- "Accessible zone" (opened_routes) flag at join. Closes "Unknown path".
     xrr_patch_routes.apply()
 
+    -- [HOOK 1g-warfare] Multi-actor warfare auto-capture — host-side override of
+    -- smart_terrain_warfare.process_manual_capture so peers (not just the host
+    -- actor) can trigger / sustain base captures and get the "Autocapturing"
+    -- message. Self-gates to host-with-peers; vanilla fallback otherwise.
+    xrr_patch_warfare.apply()
+
     -- [HOOK 2] Per-module on_game_start registrations.
     xrr_patch_quests.on_game_start()
     xrr_net_server.on_game_start()
