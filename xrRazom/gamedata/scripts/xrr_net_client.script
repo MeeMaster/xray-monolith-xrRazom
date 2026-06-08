@@ -169,6 +169,12 @@ function OnForcedTaskState(player_netid, task_id, task_state)
     if status_str == "complete" then
         tsk.on_complete = nil
         xrr_patch_quest_drx.xrr_drx_on_task_complete(task_id)
+        -- Match SP: the recover_mutant_data device is alife_released on completion.
+        -- This quest auto-completes with no turn-in, so the peer's normal fetch
+        -- strip never runs — do it here. No-op if the host recovered the device.
+        if _G.xrr_strip_recover_device_on_complete then
+            _G.xrr_strip_recover_device_on_complete(task_id)
+        end
     end
 end
 
@@ -335,6 +341,15 @@ function xrr_resolve_task_anchor(host_target_id,
         return mirror_id
     end
 
+    -- World-item mirror map: a host runtime-spawned item (e.g. a quest device
+    -- dropped on the ground) is recreated on the peer under a fresh local id.
+    -- Translate before the bare alife_object(host_id) check below, which would
+    -- otherwise either miss or resolve to an unrelated peer entity at that slot.
+    local item_local = XrrAlife():GetLocalItemIDByHostID(host_target_id)
+    if item_local and item_local ~= 65535 and alife_object(item_local) then
+        return item_local
+    end
+
     if alife_object(host_target_id) then
         return host_target_id
     end
@@ -377,6 +392,14 @@ function xrr_resolve_synced_target(task_id)
     local mirror_id = XrrMirrors():ClientIdIncludingDead(host_id)
     if mirror_id and mirror_id ~= 65535 and alife_object(mirror_id) then
         return mirror_id
+    end
+
+    -- World-item mirror map (host runtime-spawned ground items: quest devices,
+    -- dropped loot). Translate host id → peer-local id before the bare
+    -- alife_object(host_id) fallback, which could resolve to an unrelated slot.
+    local item_local = XrrAlife():GetLocalItemIDByHostID(host_id)
+    if item_local and item_local ~= 65535 and alife_object(item_local) then
+        return item_local
     end
 
     if alife_object(host_id) then

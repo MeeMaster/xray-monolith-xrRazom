@@ -129,6 +129,21 @@ local function drx_stash_section_for(task_id)
     return "drx_sl_quest_item_" .. typ
 end
 
+-- The "Recover the tracking device" family (recover_mutant_data) tracks a fixed
+-- item section by alife id rather than a `<tid>_fetch` var, so it's invisible to
+-- active_fetch_sections AND its host status functor checks alife parent_id (not
+-- actor_has_item). Detect it the same way DRX stash tasks are detected — by the
+-- task's target_functor — and route the device section through the same peer→host
+-- holdings reporting so the host status wrap (see apply()) can complete the task
+-- when a PEER, not the host actor, recovers the device.
+local function recover_section_for(task_id)
+    if not (task_manager.task_ini and task_manager.task_ini:section_exist(task_id)) then return nil end
+    if task_manager.task_ini:r_string_ex(task_id, "target_functor") ~= "recover_mutant_data_target" then
+        return nil
+    end
+    return "recover_mutant_data_device"
+end
+
 local function rebuild_fetch_sections()
     active_fetch_sections = {}
     active_quest_sections = {}
@@ -137,10 +152,33 @@ local function rebuild_fetch_sections()
     for tid, _ in pairs(tm.task_info) do
         local sec = utils_data.load_var(db.actor, tid .. "_fetch")
         if sec then active_fetch_sections[sec] = tid end
-        local qsec = drx_stash_section_for(tid)
+        local qsec = drx_stash_section_for(tid) or recover_section_for(tid)
         if qsec then active_quest_sections[qsec] = tid end
     end
 end
+
+-- PEER: strip the recovered device on completion, to match SP. In SP the device
+-- is removed from the actor's inventory by recover_mutant_data_unset (on_complete
+-- → alife_release of M[tid].item_id). In co-op, when the PEER recovered it the
+-- host's unset finds its own copy already destroyed (GE_DESTROY'd on the peer's
+-- pickup), so nothing is released; and this quest auto-completes with no turn-in
+-- dialog, so the set_task_completed → remove_peer_fetch_items strip never fires.
+-- Hook the completion signal that DOES reach the peer (OnForcedTaskState) instead.
+-- No-op if the host (not this peer) recovered the device. Called from
+-- xrr_net_client.OnForcedTaskState. Strips one device (a single quest token).
+function xrr_strip_recover_device_on_complete(task_id)
+    if XrrIsHost() or not db.actor then return end
+    local sec = recover_section_for(task_id)
+    if not sec then return end
+    local ids = {}
+    db.actor:iterate_inventory(function(owner, item)
+        if item:section() == sec then ids[#ids + 1] = item:id() end
+    end, db.actor)
+    if #ids == 0 then return end
+    alife_release_id(ids[1])  -- release after iteration (don't mutate mid-walk)
+    printf("[xrRazom][quest] strip_recover_device task=%s sec=%s id=%s", task_id, sec, tostring(ids[1]))
+end
+_G.xrr_strip_recover_device_on_complete = xrr_strip_recover_device_on_complete
 
 -- PEER: report the peer's CURRENT holdings of a freshly-given fetch/quest item to
 -- the host. Vanilla advances a collect objective the moment the task is accepted if
@@ -155,6 +193,7 @@ local function report_initial_fetch_count(task_id)
     if XrrIsHost() or not XrrIsConnected() or not db.actor then return end
     local sec = utils_data.load_var(db.actor, task_id .. "_fetch")
                 or drx_stash_section_for(task_id)
+                or recover_section_for(task_id)
     if not sec then return end
     local count = get_personal_item_count(sec)
     if count <= 0 then return end
@@ -743,6 +782,47 @@ function apply()
                     task_id, tostring(sec), tostring(host_count), tostring(peer.count), tostring(need))
                 tsk.stage = 1
             end
+        end
+    end
+
+    -- (9b) recover_mutant_data ("Recover the tracking device") — team-aware
+    --      completion. Unlike fetch tasks, this family tracks a fixed device
+    --      section BY ALIFE ID (M[tid].item_id) and its status functor checks
+    --      device.parent_id == 0 (host actor owns it) for completion, item-gone
+    --      for fail. When a PEER recovers the device, the host destroys its world
+    --      copy (peer pickup → PLAYER_ITEM_PICKUP → GE_DESTROY) and the vanilla
+    --      fail_condition fires → instant fail. The peer reports holding the
+    --      device through the same SendQuestFetchUpdate channel (recover_section_for
+    --      → active_quest_sections), landing in _G.xrr_peer_fetch_counts. Wrap so:
+    --        • a peer holding the device completes the task (stage 2), and
+    --        • on a co-op host the stage>0 "item gone" fail is HELD (swallowed),
+    --          because it almost always means a peer grabbed it and the holdings
+    --          update can land a tick after the pickup that destroyed the item.
+    --      The wrap is the outermost layer over the HOST_ONLY guard (peer→nil),
+    --      so the peer path is unaffected (and check_task nils the status functor
+    --      on peers regardless — host stays authoritative for completion).
+    if task_status_functor and task_status_functor.recover_mutant_data_status then
+        local _orig_rmd = task_status_functor.recover_mutant_data_status
+        task_status_functor.recover_mutant_data_status = function(tsk, task_id)
+            if XrrIsClient() or not XrrIsHosted() then return _orig_rmd(tsk, task_id) end
+            if tsk and tsk.stage and tsk.stage > 0 then
+                local peer = _G.xrr_peer_fetch_counts and _G.xrr_peer_fetch_counts[task_id]
+                if peer and peer.section == "recover_mutant_data_device"
+                   and (peer.count or 0) > 0 then
+                    printf("[xrRazom][quest] recover_mutant_data COMBINED id=%s -> peer holds device, complete",
+                        tostring(task_id))
+                    tsk.stage = 2  -- stage_complete → fires on_complete
+                    return
+                end
+                local ret = _orig_rmd(tsk, task_id)
+                if ret == "fail" then
+                    printf("[xrRazom][quest] recover_mutant_data HOLD id=%s -> item gone, awaiting peer holdings",
+                        tostring(task_id))
+                    return
+                end
+                return ret
+            end
+            return _orig_rmd(tsk, task_id)
         end
     end
 

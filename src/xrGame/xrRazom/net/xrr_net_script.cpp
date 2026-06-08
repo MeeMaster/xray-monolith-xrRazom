@@ -13,6 +13,7 @@
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_npc_lock.h"
+#include "../sync/xrr_mirror_map.h"  // host→local world-item id translation
 #include "ai_space.h"
 #include "level_graph.h"
 #include "game_level_cross_table.h"
@@ -352,6 +353,14 @@ static u16 lua_alife_server_to_local(XrrAlifeFacade*, u16 local_id)
 static u16 lua_alife_local_by_server(XrrAlifeFacade*, u16 server_id)
 { return M()->get_local_id_by_server_id(server_id); }
 
+// Peer-side: translate a HOST world-item id into this peer's local alife id via
+// the shared world-item mirror map (host runtime-spawned items get a fresh local
+// id on the peer).  Returns 0xFFFF when the host id isn't mapped.  Used by task
+// target resolution so a quest marker that names a host item id (e.g. the
+// "Recover the tracking device" device) anchors on the peer's local copy.
+static u16 lua_alife_local_item_by_host(XrrAlifeFacade*, u32 host_id)
+{ return xrr_host_to_local_item_id(host_id); }
+
 static void lua_alife_peer_npc_killed(XrrAlifeFacade*, u32 host_id)
 { M()->rpc_peer_npc_killed(host_id); }
 
@@ -608,6 +617,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("RequestEntityDespawn",  &lua_alife_request_despawn)
             .def("GetServerIDByLocalID",  &lua_alife_server_to_local)
             .def("GetLocalIDByServerID",  &lua_alife_local_by_server)
+            .def("GetLocalItemIDByHostID", &lua_alife_local_item_by_host)
             .def("SendPeerNpcKilled",     &lua_alife_peer_npc_killed)
             .def("SendGetTask",              &lua_alife_send_get_task)
             .def("SendForcedTaskState",      &lua_alife_send_forced_task_state)
