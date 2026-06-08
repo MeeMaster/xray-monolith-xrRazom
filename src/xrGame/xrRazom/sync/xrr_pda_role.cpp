@@ -230,6 +230,7 @@ void append_role_to_join_bulk(XrrWriter& w, u16& count)
         {
             w.w_str(spot.c_str());
             w.w_u32(static_cast<u32>(id));
+            w.w_str("");  // hint — role markers carry none; field kept uniform with sterrain entries
             ++count;
         }
     }

@@ -134,12 +134,17 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
     {
         u32        srv_id = rd.r_u32();
         XrrStrView spot   = rd.r_str();
+        XrrStrView hint   = rd.r_str();
         Msg("[xrRazom][PDA] MAP_SPOT_DELTA STERRAIN_ADD srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
         char spot_buf[128];
         const size_t copy_len = (spot.len < sizeof(spot_buf) - 1) ? spot.len : sizeof(spot_buf) - 1;
         std::memcpy(spot_buf, spot.ptr, copy_len);
         spot_buf[copy_len] = '\0';
-        XrrPdaSync::recv_delta_sterrain_add(srv_id, spot_buf);
+        char hint_buf[512];
+        const size_t hint_len = (hint.len < sizeof(hint_buf) - 1) ? hint.len : sizeof(hint_buf) - 1;
+        std::memcpy(hint_buf, hint.ptr, hint_len);
+        hint_buf[hint_len] = '\0';
+        XrrPdaSync::recv_delta_sterrain_add(srv_id, spot_buf, hint_buf);
         break;
     }
     case MAP_SPOT_STERRAIN_REMOVE:

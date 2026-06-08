@@ -12,7 +12,7 @@ namespace XrrPdaSync { namespace detail
     void stash_clear();
 
     // Host-side Lua-seam dispatch — called from on_lua_spot_added/removed.
-    void sterrain_host_added  (u16 id, pcstr spot_type);
+    void sterrain_host_added  (u16 id, pcstr spot_type, pcstr hint);
     void sterrain_host_removed(u16 id, pcstr spot_type);
     void role_host_added      (u16 id, pcstr spot_type);
     void role_host_removed    (u16 id, pcstr spot_type);

@@ -63,7 +63,7 @@ void on_lua_spot_added(u16 id, pcstr spot_type, pcstr hint, bool serializable)
 
     if (mgr->is_host())
     {
-        if (is_sterrain_spot(spot_type)) { detail::sterrain_host_added(id, spot_type); return; }
+        if (is_sterrain_spot(spot_type)) { detail::sterrain_host_added(id, spot_type, hint); return; }
         if (is_role_spot(spot_type))     { detail::role_host_added(id, spot_type);     return; }
         if (is_faction_spot(spot_type))  { detail::faction_host_added(id, spot_type);  return; }
         if (is_stash_spot(spot_type))    { detail::stash_host_added(id, spot_type, hint); return; }
@@ -128,15 +128,17 @@ namespace {
     constexpr u8 ACT_STASH_REMOVE    = 0x08;
 }
 
-void send_sterrain_add(u32 server_id, pcstr spot_type)
+void send_sterrain_add(u32 server_id, pcstr spot_type, pcstr hint)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
-    Msg("[xrRazom][PDA] send STERRAIN_ADD srv=%u spot=%s", server_id, spot_type ? spot_type : "");
+    Msg("[xrRazom][PDA] send STERRAIN_ADD srv=%u spot=%s hint=%s",
+        server_id, spot_type ? spot_type : "", hint ? hint : "");
     XrrWriter w;
     w.w_u8(ACT_STERRAIN_ADD);
     w.w_u32(server_id);
     w.w_str(spot_type ? spot_type : "");
+    w.w_str(hint ? hint : "");
     mgr->send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
 }
 

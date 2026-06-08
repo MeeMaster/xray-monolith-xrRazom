@@ -51,12 +51,12 @@ namespace XrrPdaSync
     // Receive: peer applies a host-originated delta. Re-entrant under
     // RemoteApplyScope so the level_script.cpp wrappers' seam hooks short-
     // circuit and don't echo the placement back to the wire.
-    void recv_delta_sterrain_add   (u32 srv_id, pcstr spot_type);
+    void recv_delta_sterrain_add   (u32 srv_id, pcstr spot_type, pcstr hint);
     void recv_delta_sterrain_remove(u32 srv_id, pcstr spot_type);
 
     // Receive: per-entry dispatcher for join bulk JOIN_MAP_SPOTS — same
     // shape as recv_delta_sterrain_add but called from xrr_rpc_join.cpp.
-    void recv_join_sterrain        (pcstr spot_type, u32 srv_id);
+    void recv_join_sterrain        (pcstr spot_type, u32 srv_id, pcstr hint);
 
     // Host: append the host's currently-tracked sterrain spots to the
     // shared JOIN_MAP_SPOTS writer. Caller is the writer in xrr_join_sync.cpp
@@ -112,7 +112,7 @@ namespace XrrPdaSync
     // ── Outbound sends (host → peers, peer → host) ────────────────────────────
     // Moved from XrrNetManager — the PDA domain owns the wire format.
 
-    void send_sterrain_add   (u32 server_id, pcstr spot_type);
+    void send_sterrain_add   (u32 server_id, pcstr spot_type, pcstr hint);
     void send_sterrain_remove(u32 server_id, pcstr spot_type);
     void send_role_add       (u32 server_id, pcstr spot_type);
     void send_role_remove    (u32 server_id, pcstr spot_type);

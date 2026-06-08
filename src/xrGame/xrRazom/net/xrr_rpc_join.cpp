@@ -460,15 +460,20 @@ static void handle_join_map_spots(lua_State* L, XrrReader& rd)
     // in C++ XrrPdaSync; the Lua OnJoinMapSpot forwarder is dead.
     (void)L;
     char spot_buf[128];
+    char hint_buf[512];
     for (u16 i = 0; i < count; ++i)
     {
         XrrStrView spot_type = rd.r_str();
         u32        server_id = rd.r_u32();
+        XrrStrView hint      = rd.r_str();
         const size_t copy_len = (spot_type.len < sizeof(spot_buf) - 1) ? spot_type.len : sizeof(spot_buf) - 1;
         std::memcpy(spot_buf, spot_type.ptr, copy_len);
         spot_buf[copy_len] = '\0';
+        const size_t hint_len = (hint.len < sizeof(hint_buf) - 1) ? hint.len : sizeof(hint_buf) - 1;
+        std::memcpy(hint_buf, hint.ptr, hint_len);
+        hint_buf[hint_len] = '\0';
         if (XrrPdaSync::is_sterrain_spot(spot_buf))
-            XrrPdaSync::recv_join_sterrain(spot_buf, server_id);
+            XrrPdaSync::recv_join_sterrain(spot_buf, server_id, hint_buf);
         else if (XrrPdaSync::is_role_spot(spot_buf))
             XrrPdaSync::recv_join_role_marker(spot_buf, server_id);
         else

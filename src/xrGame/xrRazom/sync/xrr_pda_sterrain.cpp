@@ -26,11 +26,15 @@ namespace
         "primary_object",  "fast_travel",
     };
 
-    std::unordered_map<u16, std::unordered_set<std::string>> s_host_known;
+    // spot_type → hint string. The hint is the resolved (already-translated)
+    // text the host passed to map_add_object_spot — for warfare circles this is
+    // get_warfare_info() (smart name / territory / owner / capture countdown).
+    // Captured at add time; live map_change_spot_hint updates are not seamed yet.
+    std::unordered_map<u16, std::unordered_map<std::string, std::string>> s_host_known;
 
-    bool host_remember(u16 id, pcstr spot)
+    bool host_remember(u16 id, pcstr spot, pcstr hint)
     {
-        return s_host_known[id].insert(spot).second;
+        return s_host_known[id].emplace(spot, hint ? hint : "").second;
     }
 
     bool host_forget(u16 id, pcstr spot)
@@ -42,7 +46,7 @@ namespace
         return erased;
     }
 
-    void apply_add_local(u16 id, pcstr spot_type)
+    void apply_add_local(u16 id, pcstr spot_type, pcstr hint)
     {
         if (!spot_type || !*spot_type) return;
         if (std::strcmp(spot_type, "primary_object") == 0) return;
@@ -51,7 +55,9 @@ namespace
         const shared_str spot_ss(spot_type);
         if (Level().MapManager().HasMapLocation(spot_ss, id)) return;
         RemoteApplyScope scope;
-        Level().MapManager().AddMapLocation(spot_ss, id);
+        CMapLocation* ml = Level().MapManager().AddMapLocation(spot_ss, id);
+        if (ml && hint && *hint)
+            ml->SetHint(hint);
     }
 
     void apply_remove_local(u16 id, pcstr spot_type)
@@ -74,11 +80,11 @@ bool is_sterrain_spot(pcstr spot_type)
     return false;
 }
 
-void recv_delta_sterrain_add(u32 srv_id, pcstr spot_type)
+void recv_delta_sterrain_add(u32 srv_id, pcstr spot_type, pcstr hint)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
-    apply_add_local(static_cast<u16>(srv_id), spot_type);
+    apply_add_local(static_cast<u16>(srv_id), spot_type, hint);
 }
 
 void recv_delta_sterrain_remove(u32 srv_id, pcstr spot_type)
@@ -88,11 +94,11 @@ void recv_delta_sterrain_remove(u32 srv_id, pcstr spot_type)
     apply_remove_local(static_cast<u16>(srv_id), spot_type);
 }
 
-void recv_join_sterrain(pcstr spot_type, u32 srv_id)
+void recv_join_sterrain(pcstr spot_type, u32 srv_id, pcstr hint)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
-    apply_add_local(static_cast<u16>(srv_id), spot_type);
+    apply_add_local(static_cast<u16>(srv_id), spot_type, hint);
 }
 
 void append_sterrain_to_join_bulk(XrrWriter& w, u16& count)
@@ -104,8 +110,9 @@ void append_sterrain_to_join_bulk(XrrWriter& w, u16& count)
         const u16 id = kv.first;
         for (const auto& spot : kv.second)
         {
-            w.w_str(spot.c_str());
+            w.w_str(spot.first.c_str());
             w.w_u32(static_cast<u32>(id));
+            w.w_str(spot.second.c_str());
             ++count;
         }
     }
@@ -120,10 +127,10 @@ namespace detail
         s_host_known.clear();
     }
 
-    void sterrain_host_added(u16 id, pcstr spot_type)
+    void sterrain_host_added(u16 id, pcstr spot_type, pcstr hint)
     {
-        if (host_remember(id, spot_type))
-            send_sterrain_add(id, spot_type);
+        if (host_remember(id, spot_type, hint))
+            send_sterrain_add(id, spot_type, hint);
     }
 
     void sterrain_host_removed(u16 id, pcstr spot_type)
