@@ -511,6 +511,11 @@ public:
     // Host → one peer: warfare auto-capture screen message (see WARFARE_TIP).
     void    rpc_warfare_tip(u64 target_netid, pcstr text);
 
+    // Peer → host: faction/loadout selection from the new-game menu (PEER_CHARACTER_SELECT).
+    // items carry only section + count; the host builds the authoritative PeerPlayerData.
+    void    send_character_select(pcstr faction, u32 money,
+                                  const xr_vector<PeerInventoryItem>& items);
+
     // Peer-delegated save/load.
     void    send_peer_quicksave_request();
     void    send_peer_load_last_save_request();

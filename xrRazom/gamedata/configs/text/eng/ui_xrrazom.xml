@@ -27,6 +27,14 @@
 		<text>%s sent you an item!</text>
 	</string>
 
+	<!-- Peer faction screen -->
+	<string id="ui_xrr_name_mcm_hint">
+		<text>Change in MCM</text>
+	</string>
+	<string id="ui_xrr_coop_options">
+		<text>Co-op Options</text>
+	</string>
+
 	<!-- MCM: category + banner -->
 	<string id="ui_mcm_menu_xrrazom">
 		<text>xrRazom Co-op</text>

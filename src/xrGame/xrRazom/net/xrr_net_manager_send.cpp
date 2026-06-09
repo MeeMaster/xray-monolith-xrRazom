@@ -1199,6 +1199,24 @@ bool XrrNetManager::check_peer_save_load_cooldown()
     return true;
 }
 
+void XrrNetManager::send_character_select(pcstr faction, u32 money,
+                                          const xr_vector<PeerInventoryItem>& items)
+{
+    XrrWriter w;
+    w.w_u64(get_my_snetid());            // host resolves this peer's nickname → PeerDb
+    w.w_str(faction ? faction : "stalker");
+    w.w_u32(money);
+    w.w_u16(static_cast<u16>(items.size()));
+    for (const auto& it : items)
+    {
+        w.w_str(it.section.c_str());
+        w.w_u16(it.count);
+    }
+    send_to_host_reliable(XrrMsgType::PEER_CHARACTER_SELECT, w.buf);
+    Msg("[xrRazom] Sent PEER_CHARACTER_SELECT: faction=%s money=%u items=%u",
+        faction ? faction : "stalker", money, (u32)items.size());
+}
+
 void XrrNetManager::send_peer_quicksave_request()
 {
     send_to_host_reliable(XrrMsgType::PEER_QUICKSAVE_REQUEST, xr_vector<u8>{});

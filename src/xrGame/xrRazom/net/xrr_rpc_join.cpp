@@ -13,6 +13,8 @@
 #include "../sync/xrr_route_sync.h"
 #include "Level.h"
 #include "actor_defs.h"
+#include "Actor.h"
+#include "ai_object_location.h"
 #include "../../TorridZone.h"
 #include "../../../xrEngine/objectanimator.h"
 
@@ -304,7 +306,15 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             mgr->set_pending_restore(std::move(inv), money,
                                      armor_sec.c_str(), weapon_sec.c_str(), equip_slot,
                                      helmet_sec.c_str());
-            mgr->set_pending_quickslots(pending_qs);
+            // Only apply quickslots if the peer actually has saved bindings. A fresh
+            // character (PEER_CHARACTER_SELECT) carries all-empty quickslots; applying
+            // them would overwrite the actor.ltx defaults (medkit/bandage/medkit_army/
+            // stimpack) that pda.add_quick_slot_items_on_game_start loads on new-game
+            // boot — wiping the F1-F4 bindings. Leave the engine defaults in that case.
+            const bool any_qs = !pending_qs[0].empty() || !pending_qs[1].empty()
+                             || !pending_qs[2].empty() || !pending_qs[3].empty();
+            if (any_qs)
+                mgr->set_pending_quickslots(pending_qs);
         }
     }
     XrrPdaSync::invalidate_stale_stash_anchors();
@@ -420,6 +430,89 @@ static void handle_show_start(lua_State* L, XrrReader& rd)
 
     write_game_mode_config(L, game_flags);
     try_show_faction_ui(L);
+}
+
+// Host-side: the joining peer submitted its faction/loadout from the new-game menu.
+// Build the authoritative PeerPlayerData (faction + money + inventory) from the
+// selection, mark the peer as having a character, and reply with LOAD_LEVEL at the
+// host's current position so the peer boots straight into the session and restores
+// the inventory — the same path reconnect uses. No SHOW_START/StartGame round-trip,
+// no vanilla on_game_load new-game character setup on the peer.
+static void handle_peer_character_select(lua_State* /*L*/, XrrReader& rd)
+{
+    u64        snetid  = rd.r_u64();
+    XrrStrView faction = rd.r_str();
+    u32        money   = rd.r_u32();
+    u16        count   = rd.r_u16();
+
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+
+    CActor* host_actor = Actor();
+    if (!g_pGameLevel || !host_actor)
+    {
+        Msg("![xrRazom] PEER_CHARACTER_SELECT ignored — host not in a live level");
+        return;
+    }
+
+    xr_string nick = mgr->get_player_manager()->peer_nickname(snetid);
+    if (nick.empty())
+    {
+        Msg("![xrRazom] PEER_CHARACTER_SELECT from unknown peer %llu — ignored", snetid);
+        return;
+    }
+
+    xr_string faction_str;
+    if (faction.ptr && faction.len > 0) faction_str.assign(faction.ptr, faction.len);
+    else                                faction_str = "stalker";
+
+    PeerPlayerData& pd = mgr->peer_db().ensure(nick.c_str(), snetid);
+    pd.faction       = faction_str;
+    pd.money         = money;
+    pd.has_character  = true;
+    pd.inventory.clear();
+
+    u32 synth_id = 1;   // try_restore matches by section, so the key is arbitrary
+    for (u16 i = 0; i < count && rd.good(); ++i)
+    {
+        XrrStrView sec = rd.r_str();
+        u16        cnt = rd.r_u16();
+        if (sec.len == 0) continue;
+
+        PeerInventoryItem it;
+        it.peer_item_id = synth_id;
+        it.section.assign(sec.ptr, sec.len);
+        it.count     = cnt ? cnt : u16(1);
+        it.condition = 1.f;
+        it.slot      = 0xFF;   // unslotted
+        it.place     = 3;      // eItemPlaceRuck — first cut equips nothing automatically
+
+        // Firearms come loaded: spawn with a full magazine of their default ammo
+        // (ammo_type 0 = first ammo_class entry). try_restore writes ammo_elapsed →
+        // CSE_ALifeItemWeapon::a_elapsed. Non-firearms have no ammo_mag_size (or 0),
+        // so they're left empty. Matches the player expectation of a ready loadout.
+        if (pSettings->line_exist(it.section.c_str(), "ammo_mag_size"))
+        {
+            u32 mag = pSettings->r_u32(it.section.c_str(), "ammo_mag_size");
+            if (mag > 0)
+            {
+                it.ammo_elapsed = static_cast<u16>(mag);
+                it.ammo_type    = 0;
+            }
+        }
+        pd.inventory.emplace(synth_id, std::move(it));
+        ++synth_id;
+    }
+
+    const Fvector& pos = host_actor->Position();
+    u32 lvid = host_actor->ai_location().level_vertex_id();
+    u32 gvid = static_cast<u32>(host_actor->ai_location().game_vertex_id());
+
+    mgr->send_load_level(snetid, Level().name().c_str(), lvid, gvid,
+                         pos.x, pos.y, pos.z, pd.faction.c_str(), &pd);
+
+    Msg("[xrRazom] PEER_CHARACTER_SELECT: nick=%s faction=%s money=%u items=%u -> LOAD_LEVEL",
+        nick.c_str(), pd.faction.c_str(), money, (u32)pd.inventory.size());
 }
 
 static void handle_join_task_bulk(lua_State* L, XrrReader& rd)
@@ -733,6 +826,10 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     case XrrMsgType::SHOW_START:
         handle_show_start(L, rd);
+        return true;
+
+    case XrrMsgType::PEER_CHARACTER_SELECT:
+        handle_peer_character_select(L, rd);
         return true;
 
     case XrrMsgType::JOIN_TASK_BULK:

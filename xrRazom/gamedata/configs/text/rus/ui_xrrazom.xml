@@ -27,6 +27,14 @@
 		<text>%s передав вам предмет!</text>
 	</string>
 
+	<!-- Peer faction screen -->
+	<string id="ui_xrr_name_mcm_hint">
+		<text>Змінюється в MCM</text>
+	</string>
+	<string id="ui_xrr_coop_options">
+		<text>Налаштування кооперативу</text>
+	</string>
+
 	<!-- MCM: category + banner -->
 	<string id="ui_mcm_menu_xrrazom">
 		<text>xrRazom Co-op</text>

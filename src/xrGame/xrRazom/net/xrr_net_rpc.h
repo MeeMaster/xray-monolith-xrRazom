@@ -403,6 +403,18 @@ enum class XrrMsgType : u8
     // already-resolved message text to the in-range peer here.
     // Payload: str text.
     WARFARE_TIP           = 0x82,
+
+    // PEER_CHARACTER_SELECT — peer → host (pre-game, from the faction/loadout menu).
+    // Carries the peer's chosen faction + starting money + the expanded loadout item
+    // list (weapons already ammo-expanded peer-side). The host builds/owns the peer's
+    // PeerPlayerData from it (single source of truth — the same record reconnect
+    // restores), marks has_character, and replies with LOAD_LEVEL (0x02) to drive the
+    // engine boot + inventory restore at the host's position. Replaces the old peer-
+    // local StartGame path (vanilla on_game_load new-game character setup) for the
+    // initial join, so initial-join and reconnect share one LOAD_LEVEL path.
+    // Payload: u64 snetid, str faction, u32 money, u16 count,
+    //          count × { str section, u16 count }.
+    PEER_CHARACTER_SELECT = 0x83,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

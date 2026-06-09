@@ -321,6 +321,34 @@ static void lua_players_send_peer_anim_item(XrrPlayersFacade*, pcstr motion, flo
 static void lua_players_send_peer_anim_loop_item(XrrPlayersFacade*, pcstr motion, float duration, pcstr sound, pcstr item)
 { M()->rpc_peer_anim_loop_item(motion, duration, sound, item); }
 
+// Peer → host: submit faction + loadout from the new-game menu.
+// items_str is the expanded item list "section:count,section:count,..." (the menu
+// already ammo-expands weapons). Section names contain no ':' or ',', so the split
+// is unambiguous. The host builds the authoritative PeerPlayerData and replies with
+// LOAD_LEVEL — see handle_peer_character_select.
+static void lua_players_send_character_select(XrrPlayersFacade*, pcstr faction,
+                                              u32 money, pcstr items_str)
+{
+    xr_vector<PeerInventoryItem> items;
+    for (const char* p = (items_str ? items_str : ""); *p; )
+    {
+        const char* comma = strchr(p, ',');
+        const char* end   = comma ? comma : (p + xr_strlen(p));
+        const char* colon = static_cast<const char*>(memchr(p, ':', end - p));
+        if (colon && colon > p)
+        {
+            PeerInventoryItem it;
+            it.section.assign(p, colon - p);
+            int cnt = atoi(colon + 1);
+            it.count = (cnt > 0) ? static_cast<u16>(cnt) : u16(1);
+            items.push_back(std::move(it));
+        }
+        if (!comma) break;
+        p = comma + 1;
+    }
+    M()->send_character_select(faction ? faction : "stalker", money, items);
+}
+
 static void lua_players_send_quicksave_req(XrrPlayersFacade*)
 { M()->send_peer_quicksave_request(); }
 
@@ -591,6 +619,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendPeerAnim",                 &lua_players_send_peer_anim)
             .def("SendPeerAnimItem",             &lua_players_send_peer_anim_item)
             .def("SendPeerAnimLoopItem",         &lua_players_send_peer_anim_loop_item)
+            .def("SendCharacterSelect",          &lua_players_send_character_select)
             .def("SendPeerQuicksaveRequest",     &lua_players_send_quicksave_req)
             .def("SendPeerLoadLastSaveRequest",  &lua_players_send_load_last_save_req)
             .def("ForceSendInventorySnapshot",   &lua_players_force_send_inventory)

@@ -54,6 +54,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::LOAD_LEVEL:            return "LOAD_LEVEL";
     case XrrMsgType::CLIENT_READY:          return "CLIENT_READY";
     case XrrMsgType::SHOW_START:            return "SHOW_START";
+    case XrrMsgType::PEER_CHARACTER_SELECT: return "PEER_CHAR_SELECT";
     case XrrMsgType::INTERACT:              return "INTERACT";
     case XrrMsgType::SOUND:                 return "SOUND";
     case XrrMsgType::PEER_ANIM:             return "PEER_ANIM";

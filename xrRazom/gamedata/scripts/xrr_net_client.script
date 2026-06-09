@@ -270,17 +270,14 @@ end
 -- For initial join, DLL sends SHOW_START (0x01) which calls ShowFactionUI directly.
 function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
     log("[xrRazom] OnLoadLevel | target=" .. tostring(level_name) .. " faction=" .. tostring(faction))
-    -- Restore faction for reconnect: write to axr_main config so
-    -- ui_mm_faction_select.on_game_load sets the actor community correctly
-    -- after the Lua VM restart triggered by new_game().
-    -- Config stores the BARE faction name ("stalker"); vanilla on_game_load
-    -- prepends "actor_" itself. The DLL sends the full community ID, so strip.
-    if faction and faction ~= "" then
-        local bare = faction:match("^actor_(.+)") or faction
-        axr_main.config:w_value("character_creation", "new_game_faction", bare)
-        axr_main.config:w_value("character_creation", "new_game_story_mode", "true")
-        axr_main.config:save()
-    end
+    -- Faction/community is applied directly by xrr_callbacks.on_game_load from the
+    -- C++ pending_join faction (XrrNet():PendingJoinFaction(), set by the LOAD_LEVEL
+    -- handler), NOT via new_game_faction config. Writing new_game_faction would make
+    -- vanilla ui_mm_faction_select.on_game_load re-run the whole single-player
+    -- character setup on the peer (DRX questlines, story info-portions, faction-
+    -- relation edits, goodwill reset, MLR routes) — all host-synced state we must not
+    -- regenerate locally. So we deliberately write nothing here; the host owns the
+    -- character (initial join via PEER_CHARACTER_SELECT, reconnect via PeerDb).
     -- Re-close the first-update gate so the new level's actor_binder waits for
     -- the host's Phase A bulk before running fill_primary_objects.
     -- XRR-TODO(level-transition-sync): host does not re-run sync_join_all on
