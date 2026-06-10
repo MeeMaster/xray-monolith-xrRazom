@@ -37,6 +37,7 @@
 #include "holder_custom.h"
 #include "Weapon.h"
 #include "CustomOutfit.h"
+#include "xrRazom/core/xrr_engine_bridge.h"	// xrRazom: kXRR_TAG co-op ping
 
 extern u32 hud_adj_mode;
 
@@ -175,6 +176,11 @@ void CActor::IR_OnKeyboardPress(int cmd)
 	case kTORCH:
 		{
 			//SwitchTorch(); //Tronex: now it's controlled via LUA scripts for timing and animations
+			break;
+		}
+	case kXRR_TAG:
+		{
+			xrr_tag_keypress();	// xrRazom: no-op outside an active co-op session
 			break;
 		}
 

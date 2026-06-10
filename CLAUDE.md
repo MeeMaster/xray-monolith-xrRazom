@@ -103,6 +103,7 @@ src/xrGame/xrRazom/
             xrr_pstor_serialize.h/cpp
             xrr_pstor_types.h      ← pstor key/type definitions
             xrr_telekinesis_sync.h/cpp ← burer/poltergeist telekinesis grab/release sync
+            xrr_tag_sync.h/cpp     ← co-op ping/tag registry + keypress + wire format
             xrr_grenade_send.cpp   ← grenade launch replication
             xrr_sound_send.cpp     ← NPC sound replication
             xrr_alife_send.cpp     ← alife entity online/offline send helpers
@@ -137,7 +138,7 @@ Key engine files that call xrRazom: `Level_start.cpp`, `Level_Bullet_Manager.cpp
 ## Message protocol
 
 **`XrrMsgType`** is defined in `src/xrGame/xrRazom/net/xrr_net_rpc.h` (enum class, u8).  
-**Next free slot: `0x84`** (last assigned: `PEER_CHARACTER_SELECT = 0x83`). The enum was regrouped into 12 logical sections and renumbered contiguously (no gaps) 2026-05-28 — append a new type at the end of the matching section and bump the next-free slot.
+**Next free slot: `0x85`** (last assigned: `PLAYER_TAG = 0x84`). The enum was regrouped into 12 logical sections and renumbered contiguously (no gaps) 2026-05-28 — append a new type at the end of the matching section and bump the next-free slot.
 
 Some channels reuse existing message types via sentinel flags rather than new slots — e.g. `ALIFE_NPC_SCRIPT_ANIM = 0x3E` uses `flags=0xFF` for "clear all", `0xFE`/`0xFD` for prop attach/detach with the name field carrying the prop section. Prefer sentinel reuse when the wire shape and logical domain match exactly.
 

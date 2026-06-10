@@ -22,6 +22,7 @@
 #include "map_manager.h"
 #include "player_hud.h"
 #include "script_attachment_manager.h"
+#include "xrRazom/core/xrr_engine_bridge.h"	// xrRazom: co-op ping/tag render
 
 extern CUIGameCustom* CurrentGameUI()
 {
@@ -281,6 +282,7 @@ void CHUDManager::RenderUI()
 	if (true /*|| psHUD_Flags.is(HUD_DRAW | HUD_DRAW_RT)*/)
 	{
 		HitMarker.Render();
+		xrr_render_tags();	// xrRazom: co-op ping/tag markers (no-op outside a session)
 		if (pUIGame)
 			pUIGame->Render();
 

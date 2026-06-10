@@ -21,6 +21,7 @@
 #include "../sync/xrr_telekinesis_sync.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_relation_sync.h"
+#include "../sync/xrr_tag_sync.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "xrr_rpc_monster_ability.h"
 #include "Level.h"
@@ -1097,6 +1098,7 @@ void XrrNetManager::end_session()
     xrr_heli_sync_reset();
     XrrPdaSync::on_session_end();
     xrr_nameplates_reset();
+    xrr_tags_clear();
 
     // Player manager — clears peers, ready-peers, and ID translation table.
     m_players.reset();

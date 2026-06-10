@@ -27,6 +27,14 @@
 		<text>%s передав вам предмет!</text>
 	</string>
 
+	<!-- Keybinding (Controls options screen) -->
+	<string id="kb_grp_xrrazom">
+		<text>xrRazom Co-op</text>
+	</string>
+	<string id="kb_xrr_tag">
+		<text>Поставити / прибрати мітку</text>
+	</string>
+
 	<!-- Peer faction screen -->
 	<string id="ui_xrr_name_mcm_hint">
 		<text>Змінюється в MCM</text>
@@ -69,6 +77,12 @@
 	</string>
 	<string id="ui_mcm_xrrazom_show_players_hp_desc">
 		<text>Відображати список підключених гравців із тонкою смугою здоров'я у правому верхньому куті HUD.</text>
+	</string>
+	<string id="ui_mcm_xrrazom_tag_duration">
+		<text>Час життя мітки (с)</text>
+	</string>
+	<string id="ui_mcm_xrrazom_tag_duration_desc">
+		<text>Скільки часу ваша мітка видима всім гравцям. 0 = поки ви її не заміните чи не приберете. Клавіша мітки призначається в Налаштування → Керування (xrRazom Co-op).</text>
 	</string>
 
 	<!-- MCM: session rules -->

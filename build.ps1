@@ -211,6 +211,14 @@ function Deploy-Gamedata-To([string]$gameData, [string]$scriptsDir) {
         Copy-Item (Join-Path $SrcConfigs "*") (Join-Path $gameData "configs") -Recurse -Force
     }
 
+    $SrcTextures = Join-Path $Root "xrRazom\gamedata\textures"
+    if (Test-Path $SrcTextures) {
+        Write-Host "  [$label] Deploying xrRazom textures ..." -ForegroundColor Gray
+        $texDst = Join-Path $gameData "textures"
+        if (-not (Test-Path $texDst)) { New-Item -Path $texDst -ItemType Directory -Force | Out-Null }
+        Copy-Item (Join-Path $SrcTextures "*") $texDst -Recurse -Force
+    }
+
     Write-Host "  [$label] Deploying xrRazom scripts ..." -ForegroundColor Gray
     $xrrScripts = Get-ChildItem (Join-Path $SrcScripts "*.script")
     if ($xrrScripts.Count -eq 0) { throw "No .script files found in $SrcScripts" }
@@ -299,6 +307,14 @@ if ($Zip) {
     $SrcConfigs = Join-Path $Root "xrRazom\gamedata\configs"
     if (Test-Path $SrcConfigs) {
         Copy-Item (Join-Path $SrcConfigs "*") (Join-Path $stageGd "configs") -Recurse -Force
+    }
+
+    # xrRazom textures (ping-tag icons etc.)
+    $SrcTextures = Join-Path $Root "xrRazom\gamedata\textures"
+    if (Test-Path $SrcTextures) {
+        $texStage = Join-Path $stageGd "textures"
+        New-Item -Path $texStage -ItemType Directory -Force | Out-Null
+        Copy-Item (Join-Path $SrcTextures "*") $texStage -Recurse -Force
     }
 
     # xrRazom scripts

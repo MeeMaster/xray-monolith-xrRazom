@@ -588,3 +588,17 @@ void xrr_nameplates_reset();
 // on the global lua_State that corrupts unrelated Lua callbacks.
 void xrr_nameplates_set_show(bool on);
 
+// ── Co-op ping/tag (PLAYER_TAG; xrr_tag_sync.cpp / xrr_tag_render.cpp) ───────
+//
+// kXRR_TAG bind pressed (CActor::IR_OnKeyboardPress).  Resolves the crosshair
+// target, toggles/places the local tag and broadcasts it.  No-op outside an
+// active xrRazom session, so the vanilla key path is unchanged (the action is
+// unbound by default anyway).
+void xrr_tag_keypress();
+
+// Draw all live tags (icon + tagger nick + distance).  Called from
+// CHUDManager::RenderUI next to HitMarker.Render() — CUIStaticItem quads need
+// the UI render phase (UIRender geometry + ScreenFrustum), unlike the
+// font-only nameplates which can queue from CLevel::OnRender.
+void xrr_render_tags();
+

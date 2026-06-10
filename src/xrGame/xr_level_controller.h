@@ -112,6 +112,8 @@ enum EGameActions
 	kCAM_AUTOAIM,
 	kEDITOR,
 
+	kXRR_TAG,		// xrRazom: place/remove co-op ping tag at crosshair
+
 	kLASTACTION,
 	kNOTBINDED,
 	kFORCEDWORD = u32(-1)

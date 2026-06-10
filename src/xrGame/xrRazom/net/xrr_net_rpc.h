@@ -415,6 +415,26 @@ enum class XrrMsgType : u8
     // Payload: u64 snetid, str faction, u32 money, u16 count,
     //          count × { str section, u16 count }.
     PEER_CHARACTER_SELECT = 0x83,
+
+    // PLAYER_TAG — any↔any co-op ping/tag marker (reliable). A player aims at an
+    // NPC/monster or a world spot and presses the kXRR_TAG bind; everyone sees a
+    // floating tag icon there (hostile = red, neutral = yellow). One tag per
+    // owner (a new PLACE replaces the owner's previous tag everywhere) and one
+    // tag per target (PLACE on an entity/spot already tagged by someone else
+    // replaces that tag). Re-tagging your own current target removes it (op
+    // REMOVE). Expiry runs per-machine from receive time (duration carried in
+    // the message, 0 = until replaced). Routing matches PULSE_ANOMALY:
+    // originator applies locally then sends to host; host applies and
+    // re-broadcasts to all peers except the sender. Entity tags key on the
+    // host-space id (peer translates its mirror id before sending; render
+    // resolves back via MirrorRegistry). Spot tags carry the level name —
+    // recipients on another level drop the message.
+    // Payload: u8 op (0=PLACE, 1=REMOVE), u64 owner_netid (0 = host),
+    //   PLACE: str owner_nick, u8 kind (0=spot, 1=entity), u8 hostile,
+    //          u16 duration_sec, then kind-specific:
+    //            entity → u16 host_id
+    //            spot   → str level_name, f32 x, f32 y, f32 z.
+    PLAYER_TAG            = 0x84,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

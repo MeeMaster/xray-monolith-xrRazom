@@ -11,6 +11,7 @@
 #include "../core/xrr_lua_call.h"
 #include "../player/xrr_player_lean.h"  // xrr_install_player_lean
 #include "../sync/xrr_world_items.h"
+#include "../sync/xrr_tag_sync.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_mirror_map.h"
@@ -983,6 +984,19 @@ static void handle_actor_shots(XrrReader& rd, HSteamNetConnection sender,
     fire_mirror_shells(mgr, proxy, shells);
 }
 
+// Co-op ping/tag.  Parse + apply lives in xrr_tag_sync.cpp (one file owns the
+// wire format for both directions); host relays the raw message to the other
+// peers — same any↔any fan-out as PULSE_ANOMALY.
+static void handle_player_tag(XrrReader& rd, HSteamNetConnection sender,
+                              const xr_vector<u8>& raw)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+    if (!xrr_tag_apply_wire(rd)) return;   // malformed — don't relay
+    if (mgr->is_host() && sender != k_HSteamNetConnection_Invalid)
+        relay_reliable_to_others(mgr, sender, raw);
+}
+
 // ── Dispatch ─────────────────────────────────────────────────────────────────
 
 bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
@@ -1004,6 +1018,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::PEER_ANIM:             handle_peer_anim(L, rd, sender, raw);    return true;
     case XrrMsgType::PEER_PUSH:             handle_peer_push(rd);                    return true;
     case XrrMsgType::ACTOR_SHOTS:           handle_actor_shots(rd, sender, raw);     return true;
+    case XrrMsgType::PLAYER_TAG:            handle_player_tag(rd, sender, raw);      return true;
     default:                                return false;
     }
 }

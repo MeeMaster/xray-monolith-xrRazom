@@ -118,6 +118,7 @@ _action actions[] = {
 	{"freelook", kFREELOOK, _both},
 	{"cam_autoaim", kCAM_AUTOAIM, _sp},
 	{"editor", kEDITOR, _both},
+	{"xrr_tag", kXRR_TAG, _sp},		// xrRazom co-op ping tag
 	{NULL, kLASTACTION, _both}
 };
 

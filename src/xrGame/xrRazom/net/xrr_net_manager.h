@@ -152,6 +152,12 @@ public:
     // Lua), so there is no reflexive guard — a replayed pulse is not re-announced.
     void rpc_pulse_anomaly(pcstr level, float x, float y, float z,
                            HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
+    // Co-op ping/tag (PLAYER_TAG, see xrr_net_rpc.h).  Same fan-out as
+    // PULSE_ANOMALY: on host broadcasts to all peers except originator, on peer
+    // sends to host.  The payload is pre-built by xrr_tag_sync.cpp (place /
+    // remove share one message; this just routes the bytes).
+    void rpc_player_tag(const xr_vector<u8>& payload,
+                        HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
     void rpc_player_item_drop(pcstr section, float x, float y, float z, u32 lvid, u16 gvid,
                               float condition, u32 peer_local_id);
     void rpc_player_item_pickup(pcstr section, float x, float y, float z,

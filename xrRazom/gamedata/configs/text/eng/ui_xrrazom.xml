@@ -27,6 +27,14 @@
 		<text>%s sent you an item!</text>
 	</string>
 
+	<!-- Keybinding (Controls options screen) -->
+	<string id="kb_grp_xrrazom">
+		<text>xrRazom Co-op</text>
+	</string>
+	<string id="kb_xrr_tag">
+		<text>Place / remove ping tag</text>
+	</string>
+
 	<!-- Peer faction screen -->
 	<string id="ui_xrr_name_mcm_hint">
 		<text>Change in MCM</text>
@@ -69,6 +77,12 @@
 	</string>
 	<string id="ui_mcm_xrrazom_show_players_hp_desc">
 		<text>Display a list of connected players with a thin health bar in the top-right of the HUD.</text>
+	</string>
+	<string id="ui_mcm_xrrazom_tag_duration">
+		<text>Ping tag lifetime (s)</text>
+	</string>
+	<string id="ui_mcm_xrrazom_tag_duration_desc">
+		<text>How long your ping tag stays visible to everyone. 0 = until you replace or remove it. Bind the ping key in Options → Controls (xrRazom Co-op).</text>
 	</string>
 
 	<!-- MCM: session rules -->

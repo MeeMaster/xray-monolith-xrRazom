@@ -42,6 +42,11 @@ static bool   lua_IsSteamMode(XrrNetManager*)     { return xrr_steam_ready(); }
 // xrr_engine_bridge.h note on xrr_nameplates_set_show.
 static void   lua_SetShowNames(XrrNetManager*, bool on) { xrr_nameplates_set_show(on); }
 
+// Push the MCM ping-tag lifetime (seconds, 0 = until replaced) into
+// xrr_tag_sync.cpp.  Read at tag-place time on the main thread.
+void xrr_tags_set_duration(int sec);     // defined in xrRazom/sync/xrr_tag_sync.cpp
+static void   lua_SetTagDuration(XrrNetManager*, int sec) { xrr_tags_set_duration(sec); }
+
 // Achievement sync — locally-originated earn.  Lua's
 // actor_on_achievement_earned hook (registered in xrr_callbacks.script) calls
 // this after vanilla applied its own rewards.  Suppressed inside a remote-apply
@@ -586,6 +591,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SetFriendFire",            &XrrNetManager::set_friendly_fire)
             .def("SetDrawPlayerMarks",       &XrrNetManager::set_draw_player_marks)
             .def("SetShowNames",             &lua_SetShowNames)
+            .def("SetTagDuration",           &lua_SetTagDuration)
             .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)
             .def("SetTeleportRadius",        &XrrNetManager::set_teleport_radius)
             .def("SendTeleportAll",          &lua_net_send_teleport_all)
