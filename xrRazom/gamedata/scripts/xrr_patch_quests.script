@@ -52,16 +52,25 @@ _G.xrr_task_offer_msgs = _G.xrr_task_offer_msgs or {}
 -- any work?" re-walks the list and an accepted task isn't offered a second time.
 _G.xrr_quest_avail_full = _G.xrr_quest_avail_full or {}
 
--- Host-side: per-peer fetch item counts for combined objective checking.
+-- Host-side: per-peer holdings of watched quest-item sections:
+--   _G.xrr_peer_fetch_counts[task_id][section][sender_netid] = count
+-- Written by OnQuestFetchUpdate; the sender key is the peer's netid decimal
+-- string (same id OnPlayerDisconnected gets, so disconnect cleanup is exact).
 _G.xrr_peer_fetch_counts = _G.xrr_peer_fetch_counts or {}
 
--- Peer-side: active fetch sections → task_id, rebuilt after give_task.
-local active_fetch_sections = {}
--- Peer-side: active DRX-stash quest item sections → task_id (parallel registry).
--- DRX stash tasks don't set the `<tid>_fetch` pstor var so they're invisible to
--- active_fetch_sections; tracked here so the same peer→host inventory reporting
--- (SendQuestFetchUpdate) fires for them too.
-local active_quest_sections = {}
+-- Watched quest-item sections, derived from each active task's ini schema by
+-- rebuild_watch_sets() (see task_watch_entry). Both sides build the same view
+-- (task configs are fingerprint-enforced identical):
+--   watched_sections[section][task_id] = true   peer: report counts on take/drop
+--   task_watch[task_id] = { watch = {[sec]=true}, pass = {[sec]=need} or nil }
+-- `pass` marks sections owned by a presence status functor ("actor holds the
+-- item(s) → stage 1"); the host's check_task team pass consumes it. watch-only
+-- sections feed the xr_conditions.actor_has_item* wraps and the bespoke
+-- recover_mutant_data wrap. This replaces the old per-family detectors
+-- (active_fetch_sections / active_quest_sections) whose hardcoded section
+-- sources let whole task families slip through silently.
+local watched_sections = {}
+local task_watch = {}
 
 local temp_npc_entry = nil
 
@@ -97,6 +106,36 @@ function get_personal_item_count(section)
     return count
 end
 
+-- HOST: Σ of all peers' reported holdings of `sec` under one task.
+local function peer_task_section_count(task_id, sec)
+    local sections = _G.xrr_peer_fetch_counts and _G.xrr_peer_fetch_counts[task_id]
+    local by_sender = sections and sections[sec]
+    if not by_sender then return 0 end
+    local sum = 0
+    for _, c in pairs(by_sender) do sum = sum + c end
+    return sum
+end
+
+-- HOST: Σ of peers' holdings of `sec` across ALL tasks watching it. The same
+-- peer's count is reported under every watching task id — those are statements
+-- about one inventory, so take each sender's max across tasks, then sum senders.
+-- This is the section-level view for the xr_conditions.actor_has_item* wraps,
+-- which have no task context.
+local function xrr_peer_item_count(sec)
+    local best = {}
+    for _, sections in pairs(_G.xrr_peer_fetch_counts or {}) do
+        local by_sender = sections[sec]
+        if by_sender then
+            for sender, c in pairs(by_sender) do
+                if (best[sender] or 0) < c then best[sender] = c end
+            end
+        end
+    end
+    local sum = 0
+    for _, c in pairs(best) do sum = sum + c end
+    return sum
+end
+
 
 local function remove_peer_fetch_items(task_id)
     local sec = utils_data.load_var(db.actor, task_id .. "_fetch")
@@ -130,10 +169,9 @@ local function drx_stash_section_for(task_id)
 end
 
 -- The "Recover the tracking device" family (recover_mutant_data) tracks a fixed
--- item section by alife id rather than a `<tid>_fetch` var, so it's invisible to
--- active_fetch_sections AND its host status functor checks alife parent_id (not
--- actor_has_item). Detect it the same way DRX stash tasks are detected — by the
--- task's target_functor — and route the device section through the same peer→host
+-- item section by alife id rather than a `<tid>_fetch` var, AND its host status
+-- functor checks alife parent_id (not actor_has_item). Detect it by the task's
+-- target_functor and route the device section through the same peer→host
 -- holdings reporting so the host status wrap (see apply()) can complete the task
 -- when a PEER, not the host actor, recovers the device.
 local function recover_section_for(task_id)
@@ -144,62 +182,163 @@ local function recover_section_for(task_id)
     return "recover_mutant_data_device"
 end
 
-local function rebuild_fetch_sections()
-    active_fetch_sections = {}
-    active_quest_sections = {}
+-- Presence status functors: "actor holds the watched item(s) → tsk.stage = 1".
+-- Tasks driven by one of these get a `pass` watch the host's check_task team
+-- pass can satisfy from combined host+peer holdings. Anything not listed keeps
+-- vanilla (host-only) stage semantics — recover_mutant_data_status deliberately
+-- so (alife-id check + fail-hold; see its bespoke wrap in apply()).
+local PASS_FUNCTORS = {
+    actor_has_fetch_item             = true,  -- `<tid>_fetch` collect/supply family
+    drx_sl_retrieve_item_task_status = true,  -- status_functor_params item list
+    drx_sl_quest_item_task_status    = true,  -- DRX stash (also team-aware via actor_has_item wrap)
+}
+
+-- Derive the watched item sections for one task from its ini schema. Returns
+-- { watch = {[sec]=true}, pass = {[sec]=need}|nil } or nil if the task tracks
+-- no inventory sections. Schema sources, in order:
+--   (a) `<tid>_fetch` pstor var (+ `<tid>_fetch_count` need); section_exist
+--       filters out drx_sl_money_task_status, which reuses the var for a sum
+--   (b) status_functor_params entries that are item sections (drx_sl_retrieve
+--       family — one of each listed section is required)
+--   (c) target_functor schema rules: DRX stash item, recover_mutant_data device
+--   (d) actor_has_item* tokens inside the raw target / condlist_N condlists
+--       (watch-only; the xr_conditions wraps consume the reported counts)
+-- Any task using a standard "actor has item X" idiom is picked up without a
+-- bespoke patch — the gap that let drx_sl_retrieve tasks slip through.
+local function task_watch_entry(tid)
+    local ini = task_manager.task_ini
+    if not (ini and ini:section_exist(tid) and db.actor) then return nil end
+    local watch, pass = {}, nil
+    local functor = ini:r_string_ex(tid, "status_functor")
+    local function add(sec, need)
+        watch[sec] = true
+        if need then
+            pass = pass or {}
+            pass[sec] = need
+        end
+    end
+
+    local fsec = utils_data.load_var(db.actor, tid .. "_fetch")
+    if fsec and type(fsec) == "string" and ini_sys:section_exist(fsec) then
+        local need = utils_data.load_var(db.actor, tid .. "_fetch_count") or 1
+        add(fsec, functor == "actor_has_fetch_item" and need or nil)
+    end
+
+    if functor and PASS_FUNCTORS[functor] then
+        local params = ini:r_string_ex(tid, "status_functor_params")
+        if params then
+            for sec in params:gmatch("[^,%s]+") do
+                if ini_sys:section_exist(sec) then add(sec, 1) end
+            end
+        end
+    end
+
+    local qsec = drx_stash_section_for(tid)
+    if qsec then add(qsec, 1) end
+    local rsec = recover_section_for(tid)
+    if rsec then add(rsec, nil) end
+
+    local function scan_condlist(str)
+        if not str then return end
+        for args in str:gmatch("actor_has_item[%w_]*%(([^%)]*)%)") do
+            local sec = args:match("^([^:,%s]+)")
+            if sec and ini_sys:section_exist(sec) then add(sec, nil) end
+        end
+    end
+    scan_condlist(ini:r_string_ex(tid, "target"))
+    local i = 0
+    while ini:line_exist(tid, "condlist_" .. i) do
+        scan_condlist(ini:r_string_ex(tid, "condlist_" .. i))
+        i = i + 1
+    end
+
+    if not next(watch) then return nil end
+    return { watch = watch, pass = pass }
+end
+
+local function rebuild_watch_sets()
+    watched_sections = {}
+    task_watch = {}
     local tm = task_manager.get_task_manager()
-    if not tm then return end
+    if not (tm and db.actor) then return end
     for tid, _ in pairs(tm.task_info) do
-        local sec = utils_data.load_var(db.actor, tid .. "_fetch")
-        if sec then active_fetch_sections[sec] = tid end
-        local qsec = drx_stash_section_for(tid) or recover_section_for(tid)
-        if qsec then active_quest_sections[qsec] = tid end
+        local e = task_watch_entry(tid)
+        if e then
+            task_watch[tid] = e
+            for sec in pairs(e.watch) do
+                watched_sections[sec] = watched_sections[sec] or {}
+                watched_sections[sec][tid] = true
+            end
+        end
     end
 end
 
--- PEER: strip the recovered device on completion, to match SP. In SP the device
--- is removed from the actor's inventory by recover_mutant_data_unset (on_complete
--- → alife_release of M[tid].item_id). In co-op, when the PEER recovered it the
--- host's unset finds its own copy already destroyed (GE_DESTROY'd on the peer's
--- pickup), so nothing is released; and this quest auto-completes with no turn-in
--- dialog, so the set_task_completed → remove_peer_fetch_items strip never fires.
--- Hook the completion signal that DOES reach the peer (OnForcedTaskState) instead.
--- No-op if the host (not this peer) recovered the device. Called from
--- xrr_net_client.OnForcedTaskState. Strips one device (a single quest token).
-function xrr_strip_recover_device_on_complete(task_id)
+-- PEER: strip quest items the HOST's completion effects couldn't reach. Two
+-- families need it, both resolving with no peer turn-in dialog (so the
+-- set_task_completed → remove_peer_fetch_items strip never fires):
+--   • recover_mutant_data: SP alife_releases the device on completion
+--     (recover_mutant_data_unset → M[tid].item_id); when the PEER recovered it
+--     the host's world copy was already GE_DESTROY'd on pickup, so only the
+--     peer's inventory copy remains.
+--   • on_complete `=remove_item(sec[:amt])` (drx_sl_retrieve family): vanilla
+--     removes from the host actor's inventory; a peer-held copy survives.
+-- Hooked on the completion signal that DOES reach the peer — called from
+-- xrr_net_client.OnForcedTaskState. No-op when the host held the items (its
+-- own effects consumed them, nothing matches in the peer inventory).
+function xrr_strip_quest_items_on_complete(task_id)
     if XrrIsHost() or not db.actor then return end
-    local sec = recover_section_for(task_id)
-    if not sec then return end
-    local ids = {}
-    db.actor:iterate_inventory(function(owner, item)
-        if item:section() == sec then ids[#ids + 1] = item:id() end
-    end, db.actor)
-    if #ids == 0 then return end
-    alife_release_id(ids[1])  -- release after iteration (don't mutate mid-walk)
-    printf("[xrRazom][quest] strip_recover_device task=%s sec=%s id=%s", task_id, sec, tostring(ids[1]))
+    local strip = {}  -- [sec] = max items to remove
+    local rsec = recover_section_for(task_id)
+    if rsec then strip[rsec] = 1 end
+    local ini = task_manager.task_ini
+    if ini and ini:section_exist(task_id) then
+        local oc = ini:r_string_ex(task_id, "on_complete")
+        if oc then
+            for args in oc:gmatch("remove_item%(([^%)]*)%)") do
+                local sec, amt = args:match("^([^:]+):?(%d*)")
+                if sec and ini_sys:section_exist(sec) then
+                    strip[sec] = (strip[sec] or 0) + (tonumber(amt) or 1)
+                end
+            end
+        end
+    end
+    for sec, amt in pairs(strip) do
+        local ids = {}
+        db.actor:iterate_inventory(function(owner, item)
+            if item:section() == sec and #ids < amt then ids[#ids + 1] = item:id() end
+        end, db.actor)
+        for i = 1, #ids do  -- release after iteration (don't mutate mid-walk)
+            alife_release_id(ids[i])
+        end
+        if #ids > 0 then
+            printf("[xrRazom][quest] strip_quest_items task=%s sec=%s removed=%s",
+                task_id, sec, tostring(#ids))
+        end
+    end
 end
-_G.xrr_strip_recover_device_on_complete = xrr_strip_recover_device_on_complete
+_G.xrr_strip_quest_items_on_complete = xrr_strip_quest_items_on_complete
 
--- PEER: report the peer's CURRENT holdings of a freshly-given fetch/quest item to
--- the host. Vanilla advances a collect objective the moment the task is accepted if
--- the actor already carries the items; the host's status functor does that for its
--- own inventory, but it only sees the peer's contribution through
--- SendQuestFetchUpdate, which otherwise fires only on an actor_on_item_take/drop
--- event. A peer who already held the item before accepting therefore never reported
--- it — the objective stayed at 0 until the item was dropped and picked up again.
--- Sending the count once at give_task time closes that gap. Covers both regular
--- `<tid>_fetch` tasks and DRX stash quest items (active_quest_sections parallel).
+-- PEER: report the peer's CURRENT holdings of a freshly-given task's watched
+-- sections to the host. Vanilla advances a collect objective the moment the
+-- task is accepted if the actor already carries the items; the host's status
+-- functor does that for its own inventory, but it only sees the peer's
+-- contribution through SendQuestFetchUpdate, which otherwise fires only on an
+-- actor_on_item_take/drop event. A peer who already held the item before
+-- accepting therefore never reported it — the objective stayed at 0 until the
+-- item was dropped and picked up again. Sending the counts once at give_task
+-- time closes that gap, for every watched section of the task.
 local function report_initial_fetch_count(task_id)
     if XrrIsHost() or not XrrIsConnected() or not db.actor then return end
-    local sec = utils_data.load_var(db.actor, task_id .. "_fetch")
-                or drx_stash_section_for(task_id)
-                or recover_section_for(task_id)
-    if not sec then return end
-    local count = get_personal_item_count(sec)
-    if count <= 0 then return end
-    printf("[xrRazom][quest] report_initial_fetch_count task=%s sec=%s count=%s -> SendQuestFetchUpdate",
-        task_id, sec, tostring(count))
-    XrrAlife():SendQuestFetchUpdate(task_id, sec, count)
+    local e = task_watch[task_id]
+    if not e then return end
+    for sec in pairs(e.watch) do
+        local count = get_personal_item_count(sec)
+        if count > 0 then
+            printf("[xrRazom][quest] report_initial_fetch_count task=%s sec=%s count=%s -> SendQuestFetchUpdate",
+                task_id, sec, tostring(count))
+            XrrAlife():SendQuestFetchUpdate(task_id, sec, count)
+        end
+    end
 end
 
 -- HOST: render a task's iconed offer preview and capture its strings so they
@@ -384,7 +523,7 @@ function apply()
             printf("[xrRazom][quest] give_task SOLO id=%s giver=%s",
                 task_id, tostring(task_giver_id))
         end
-        rebuild_fetch_sections()
+        rebuild_watch_sets()
         if XrrIsClient() then
             report_initial_fetch_count(task_id)
             local fetch_sec = utils_data.load_var(db.actor, task_id .. "_fetch")
@@ -435,6 +574,37 @@ function apply()
 
         _orig_check_task(self, tm)
         if not XrrIsHosted() then return end
+
+        -- Team stage pass: presence status functors only see the HOST's
+        -- inventory (db.actor:object / fetch count); peers' holdings live in
+        -- _G.xrr_peer_fetch_counts. If peers contribute and combined host+peer
+        -- counts satisfy every pass section, raise stage 0→1 exactly as the
+        -- functor would have. Raised AFTER the orig call (the functor resets
+        -- stage to 0 each tick while the host lacks the items); that sticks
+        -- because completion is read lazily by axr_task_manager dialog queries,
+        -- not inside check_task. The peer_contrib gate keeps host-only
+        -- situations on untouched vanilla logic (preserving e.g. the
+        -- condition-gated fetch specials in tasks_fetch).
+        local w = task_watch[self.id]
+        if w and w.pass and self.stage == 0 then
+            local peer_contrib = false
+            local satisfied = true
+            for sec, need in pairs(w.pass) do
+                local pc = peer_task_section_count(self.id, sec)
+                if pc > 0 then peer_contrib = true end
+                if get_personal_item_count(sec) + pc < need then
+                    satisfied = false
+                    break
+                end
+            end
+            if peer_contrib and satisfied then
+                if prev_stage ~= 1 then  -- steady-state re-raises happen every tick; log the transition only
+                    printf("[xrRazom][quest] check_task TEAM PASS id=%s -> stage=1", self.id)
+                end
+                self.stage = 1
+            end
+        end
+
         if self.stage ~= prev_stage or self.current_target ~= prev_target then
             printf("[xrRazom][quest] check_task CHANGED id=%s stage %s->%s target %s->%s",
                 self.id, tostring(prev_stage), tostring(self.stage),
@@ -742,48 +912,44 @@ function apply()
         return (IsMonster(nil, cls) or IsStalker(nil, cls)) and se_obj:alive()
     end
 
-    -- (9a) actor_has_item — vanilla checks db.actor only. Peer's inventory holdings
+    -- (9a) actor_has_item — vanilla checks db.actor only. Peers' inventory holdings
     --     are reported via SendQuestFetchUpdate and live in _G.xrr_peer_fetch_counts.
-    --     Wrap so quest status functors that ask "does the actor have section X?"
-    --     (e.g. drx_sl_quest_item_task_status) see items picked up by any participant.
+    --     Wrap so quest status functors and task condlists that ask "does the actor
+    --     have section X?" see items picked up by any participant.
     xr_conditions.actor_has_item = function(actor, npc, p)
         if not (p and p[1]) then return false end
         if actor and actor:object(p[1]) then return true end
         -- XrrIsHosted() is true on the host process when peers are connected.
         -- XrrIsConnected() returns true only on a *peer* connected to a host —
         -- it's false on the host, so don't gate the host-side lookup on it.
-        if XrrIsHosted() and _G.xrr_peer_fetch_counts then
-            for _, e in pairs(_G.xrr_peer_fetch_counts) do
-                if e.section == p[1] and e.count and e.count > 0 then
-                    return true
-                end
-            end
-        end
+        if XrrIsHosted() and xrr_peer_item_count(p[1]) > 0 then return true end
         return false
     end
 
-    -- (9) Fetch-item combined check — host counts own + peer items.
-    --      Peer: skip vanilla check (host is authoritative for stage via combined counts).
-    if task_status_functor and task_status_functor.actor_has_fetch_item then
-        local _orig_fetch = task_status_functor.actor_has_fetch_item
-        task_status_functor.actor_has_fetch_item = function(tsk, task_id)
-            if XrrIsClient() then return end
-            _orig_fetch(tsk, task_id)
-            if not XrrIsHosted() then return end
-            if tsk.stage ~= 0 then return end
-            local peer = _G.xrr_peer_fetch_counts and _G.xrr_peer_fetch_counts[task_id]
-            if not peer then return end
-            local sec  = utils_data.load_var(db.actor, task_id .. "_fetch")
-            local need = utils_data.load_var(db.actor, task_id .. "_fetch_count") or 1
-            if peer.section ~= sec then return end
-            local host_count = get_personal_item_count(sec)
-            if host_count + peer.count >= need then
-                printf("[xrRazom][quest] fetch COMBINED id=%s sec=%s host=%s peer=%s need=%s -> stage=1",
-                    task_id, tostring(sec), tostring(host_count), tostring(peer.count), tostring(need))
-                tsk.stage = 1
-            end
-        end
+    -- (9a') actor_has_item_amount / actor_has_item_count — same team view for
+    --     the counting variants (vanilla logic + peers' reported holdings).
+    xr_conditions.actor_has_item_amount = function(actor, npc, p)
+        local cnt = p[1] and utils_item.get_amount(db.actor, p[1]) or 0
+        if XrrIsHosted() and p[1] then cnt = cnt + xrr_peer_item_count(p[1]) end
+        local amt = p[2] and tonumber(p[2])
+        return amt and (cnt >= amt)
     end
+    xr_conditions.actor_has_item_count = function(actor, npc, p)
+        local item_section = p and p[1]
+        local need_count   = p and tonumber(p[2])
+        if not (item_section and need_count) then return false end
+        local has_count = 0
+        db.actor:iterate_inventory(function(_, item)
+            if item:section() == item_section then has_count = has_count + 1 end
+        end, db.actor)
+        if XrrIsHosted() then has_count = has_count + xrr_peer_item_count(item_section) end
+        return has_count >= need_count
+    end
+
+    -- (9) Fetch/retrieve combined objective check — handled generically by the
+    --     team stage pass in the check_task wrap above (task_watch[].pass):
+    --     for any presence status functor the host counts own + peer items and
+    --     raises stage 0→1, so no per-functor wrap is needed here any more.
 
     -- (9b) recover_mutant_data ("Recover the tracking device") — team-aware
     --      completion. Unlike fetch tasks, this family tracks a fixed device
@@ -793,7 +959,7 @@ function apply()
     --      copy (peer pickup → PLAYER_ITEM_PICKUP → GE_DESTROY) and the vanilla
     --      fail_condition fires → instant fail. The peer reports holding the
     --      device through the same SendQuestFetchUpdate channel (recover_section_for
-    --      → active_quest_sections), landing in _G.xrr_peer_fetch_counts. Wrap so:
+    --      → watch-only entry in task_watch), landing in _G.xrr_peer_fetch_counts. Wrap so:
     --        • a peer holding the device completes the task (stage 2), and
     --        • on a co-op host the stage>0 "item gone" fail is HELD (swallowed),
     --          because it almost always means a peer grabbed it and the holdings
@@ -806,9 +972,7 @@ function apply()
         task_status_functor.recover_mutant_data_status = function(tsk, task_id)
             if XrrIsClient() or not XrrIsHosted() then return _orig_rmd(tsk, task_id) end
             if tsk and tsk.stage and tsk.stage > 0 then
-                local peer = _G.xrr_peer_fetch_counts and _G.xrr_peer_fetch_counts[task_id]
-                if peer and peer.section == "recover_mutant_data_device"
-                   and (peer.count or 0) > 0 then
+                if peer_task_section_count(task_id, "recover_mutant_data_device") > 0 then
                     printf("[xrRazom][quest] recover_mutant_data COMBINED id=%s -> peer holds device, complete",
                         tostring(task_id))
                     tsk.stage = 2  -- stage_complete → fires on_complete
@@ -929,18 +1093,19 @@ function on_game_start()
         end
     end)
 
-    -- (B) Fetch-item tracking on peer: send count updates to host.
-    --     active_quest_sections covers DRX stash quest items so host can also see
-    --     them via _G.xrr_peer_fetch_counts (consumed by the actor_has_item wrap).
+    -- (B) Watched-item tracking on peer: send count updates to host for every
+    --     active task watching the changed section (see rebuild_watch_sets).
     local function on_fetch_item_changed(item)
         if XrrIsHost() or not XrrIsConnected() or not item then return end
         local sec = item:section()
-        local tid = active_fetch_sections[sec] or active_quest_sections[sec]
-        if not tid then return end
+        local tids = watched_sections[sec]
+        if not tids then return end
         local count = get_personal_item_count(sec)
-        printf("[xrRazom][quest] fetch_item_changed sec=%s tid=%s count=%s -> SendQuestFetchUpdate",
-            sec, tid, tostring(count))
-        XrrAlife():SendQuestFetchUpdate(tid, sec, count)
+        for tid in pairs(tids) do
+            printf("[xrRazom][quest] fetch_item_changed sec=%s tid=%s count=%s -> SendQuestFetchUpdate",
+                sec, tid, tostring(count))
+            XrrAlife():SendQuestFetchUpdate(tid, sec, count)
+        end
     end
 
     RegisterScriptCallback("actor_on_item_take", function(item)
@@ -950,6 +1115,14 @@ function on_game_start()
         on_fetch_item_changed(item)
     end)
 
+    -- (B') Watch sets for tasks already active at load time (host save with
+    --      running tasks, peer after level transition): give_task/QUEST_LIST_
+    --      RESPONSE rebuilds only cover newly given tasks, but the host's team
+    --      stage pass needs task_watch for pre-existing ones too.
+    RegisterScriptCallback("actor_on_first_update", function()
+        rebuild_watch_sets()
+    end)
+
     -- (C) Cleanup on session end.
     xrr_register_cleanup(function()
         _G.xrr_peer_fetch_counts = {}
@@ -957,7 +1130,8 @@ function on_game_start()
         _G.xrr_quest_avail_full = {}
         _G.xrr_silent_restore_tasks = {}
         _G.xrr_task_restore_silence_until = 0
-        active_fetch_sections = {}
+        watched_sections = {}
+        task_watch = {}
         temp_npc_entry = nil
     end)
 end
@@ -1062,7 +1236,7 @@ function OnQuestListResponse(npc_host_id, blob)
     end
 
     xrr_quest_serialize.deserialize_quest_vars(var_blob)
-    rebuild_fetch_sections()
+    rebuild_watch_sets()
 end
 
 -- HOST: peer accepts a task.
@@ -1146,13 +1320,19 @@ function OnQuestReward(task_id, money, items_str, gw_str)
     end
 end
 
--- HOST: peer's fetch-item count changed.
-function OnQuestFetchUpdate(task_id, section, count)
+-- HOST: a peer's holdings of a watched quest-item section changed.
+-- sender_netid is the peer's netid decimal string (resolved C++-side from the
+-- connection) — the same key OnPlayerDisconnected gets, so its cleanup can
+-- drop exactly this peer's contributions.
+function OnQuestFetchUpdate(sender_netid, task_id, section, count)
     if not XrrIsHost() then return end
-    printf("[xrRazom][quest] OnQuestFetchUpdate task=%s sec=%s count=%s",
-        task_id, tostring(section), tostring(count))
+    printf("[xrRazom][quest] OnQuestFetchUpdate peer=%s task=%s sec=%s count=%s",
+        tostring(sender_netid), task_id, tostring(section), tostring(count))
     _G.xrr_peer_fetch_counts = _G.xrr_peer_fetch_counts or {}
-    _G.xrr_peer_fetch_counts[task_id] = { section = section, count = count }
+    local t = _G.xrr_peer_fetch_counts
+    t[task_id] = t[task_id] or {}
+    t[task_id][section] = t[task_id][section] or {}
+    t[task_id][section][tostring(sender_netid)] = count or 0
 end
 
 -- ═══════════════════════════════════════════════════════════════

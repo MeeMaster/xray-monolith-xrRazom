@@ -201,11 +201,12 @@ function OnForcedTaskState(player_netid, task_id, task_state)
     if status_str == "complete" then
         tsk.on_complete = nil
         xrr_patch_quest_drx.xrr_drx_on_task_complete(task_id)
-        -- Match SP: the recover_mutant_data device is alife_released on completion.
-        -- This quest auto-completes with no turn-in, so the peer's normal fetch
-        -- strip never runs — do it here. No-op if the host recovered the device.
-        if _G.xrr_strip_recover_device_on_complete then
-            _G.xrr_strip_recover_device_on_complete(task_id)
+        -- Match SP: strip quest items the host's completion effects couldn't
+        -- reach (recover_mutant_data device, on_complete remove_item sections).
+        -- These tasks complete with no peer turn-in, so the normal fetch strip
+        -- never runs — do it here. No-op if the host held the items.
+        if _G.xrr_strip_quest_items_on_complete then
+            _G.xrr_strip_quest_items_on_complete(task_id)
         end
     end
 end
