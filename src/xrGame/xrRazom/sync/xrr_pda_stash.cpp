@@ -51,6 +51,26 @@ namespace
     // it still destroy the box (and return the backpack) when the host echoes.
     std::unordered_map<u32, u16> s_pending_removal;
 
+    // The stash's display name ("Cracked tree log") lives on the host's
+    // CMapLocation hint — that is exactly what the host renders on hover. The
+    // Lua call that set it varies: create_random_stash passes the name as the
+    // spot text (caught by our live seam), but a quest set_random_stash re-uses
+    // an already-named spot and passes nothing, and host_discovery_sweep never
+    // saw the original add at all. Reading the live hint straight off the
+    // authoritative map location is the one source of truth that always matches
+    // the host display, so peers stop falling back to the bare section name
+    // ("inventory_box"). Caller copies into std::string immediately — GetHint()
+    // hands back a translated, transient buffer.
+    std::string read_live_spot_hint(u16 id, pcstr spot)
+    {
+        if (!spot || !*spot) return std::string();
+        const shared_str spot_ss(spot);
+        if (CMapLocation* ml = Level().MapManager().GetMapLocation(spot_ss, id))
+            if (LPCSTR h = ml->GetHint())
+                return std::string(h);
+        return std::string();
+    }
+
     // ── Anchor resolution / box materialization ─────────────────────────────
     //
     // A stash spot must pin to a REAL local inventory box (or tent/sleepbag).
@@ -236,6 +256,7 @@ namespace
                         meta.x = se->o_Position.x; meta.y = se->o_Position.y; meta.z = se->o_Position.z;
                         meta.lvid = se->m_tNodeID;
                         meta.gvid = se->m_tGraphID;
+                        meta.hint = read_live_spot_hint(id, spot);   // authoritative host display name
                         slots.emplace(spot, std::move(meta));
                         ++found;
                     }
@@ -428,6 +449,10 @@ namespace detail
             meta.gvid = se->m_tGraphID;
         }
         meta.hint = hint ? hint : "";
+        // Quest stashes re-use an already-named spot and pass no text; pull the
+        // name the host actually shows so the peer doesn't fall back to section.
+        if (meta.hint.empty())
+            meta.hint = read_live_spot_hint(id, spot_type);
 
         send_stash_add(uid, spot_type, meta.section.c_str(),
                        meta.x, meta.y, meta.z, meta.lvid, meta.gvid,
