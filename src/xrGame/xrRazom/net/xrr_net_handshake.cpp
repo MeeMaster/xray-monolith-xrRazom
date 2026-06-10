@@ -26,7 +26,10 @@
 //  12: loaded ammo type synced — XrrItemSnapshot/PLAYER_INVENTORY/LOAD_LEVEL gain a
 //      per-item ammo_type byte; INV_ITEM_OP adds INV_F_AMMO_TYPE (reload mutate combines
 //      AMMO_ELAPSED|AMMO_TYPE)
-static constexpr u8 XRR_PROTOCOL_VERSION = 12;
+//  13: WORLD_ITEM_REMOVE / WORLD_OBJECT_REMOVE carry the section fingerprint —
+//      peer releases only a section-matched local SE (id-pool collision can no
+//      longer destroy an unrelated entity; stale mappings detected and dropped)
+static constexpr u8 XRR_PROTOCOL_VERSION = 13;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

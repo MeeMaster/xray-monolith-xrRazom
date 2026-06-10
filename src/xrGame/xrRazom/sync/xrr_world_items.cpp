@@ -357,8 +357,20 @@ static void broadcast_world_item_remove(u16 item_id)
 
     u32 exclude = pop_world_item_exclude(item_id);
 
+    // Section fingerprint: the peer verifies its resolved local SE matches
+    // before releasing, so a remove can only ever destroy the item the host
+    // meant (host/peer id pools recycle independently — a raw id alone can
+    // alias an unrelated local entity). Empty only if the SE is already gone
+    // (defensive — every emit hook checks the SE first); the peer then skips
+    // the identity fallback and relies on the map + class guard alone.
+    pcstr section = "";
+    if (const CALifeSimulator* alife = ai().get_alife())
+        if (CSE_Abstract* se = alife->objects().object(item_id, true))
+            section = se->s_name.c_str();
+
     XrrWriter w;
     w.w_u32(static_cast<u32>(item_id));
+    w.w_str(section);
 
     if (exclude)
         mgr->send_rpc_all_except(static_cast<HSteamNetConnection>(exclude),
@@ -732,15 +744,37 @@ void xrr_handle_world_item_spawn(XrrReader& rd)
     std::memcpy(sec_buf, section.ptr, sec_len);
     sec_buf[sec_len] = '\0';
 
-    u16 local_id;
+    // Recycled-id staleness guard: honour an existing mapping only while the
+    // mapped local SE still wears the wire section. A lingering mapping can
+    // point at an OLD mirror when this host id was recycled to a new item
+    // (the old item's remove was suppressed or lost) — refreshing that mirror
+    // would alias two different items onto one local entity. The orphan is
+    // left in place (cosmetic; never released — it might be a LINK_LOCAL
+    // entry for the peer's own item).
+    u16 local_id = u16(-1);
     if (xrr_mirror_map_has_host(host_item_id))
-        local_id = xrr_host_to_local_item_id(host_item_id);          // already present → refresh
-    else if (try_link_existing_world_item(host_item_id, sec_buf, condition,
-                                          ammo_elapsed, ammo_type, addon_state))
-        local_id = static_cast<u16>(host_item_id);                   // all.spawn identity-link
-    else
-        local_id = spawn_ground_item(host_item_id, sec_buf, x, y, z, lvid, gvid,
-                                     condition, ammo_elapsed, ammo_type, addon_state, source_npc, upgrades);
+    {
+        const u16 mapped = xrr_host_to_local_item_id(host_item_id);
+        const CALifeSimulator* alife = ai().get_alife();
+        CSE_Abstract* se = alife ? alife->objects().object(mapped, true) : nullptr;
+        if (se && xr_strcmp(se->s_name.c_str(), sec_buf) == 0)
+            local_id = mapped;                                       // already present → refresh
+        else
+        {
+            Msg("![xrRazom] WorldItemSpawn STALE MAP: host=%u local=%u sec=%s wire=%s — remap",
+                host_item_id, mapped, se ? se->s_name.c_str() : "<gone>", sec_buf);
+            xrr_mirror_map_erase_host(host_item_id);
+        }
+    }
+    if (local_id == u16(-1))
+    {
+        if (try_link_existing_world_item(host_item_id, sec_buf, condition,
+                                         ammo_elapsed, ammo_type, addon_state))
+            local_id = static_cast<u16>(host_item_id);               // all.spawn identity-link
+        else
+            local_id = spawn_ground_item(host_item_id, sec_buf, x, y, z, lvid, gvid,
+                                         condition, ammo_elapsed, ammo_type, addon_state, source_npc, upgrades);
+    }
 
     // Always drain the trailing per-item se_object blob (applies when valid).
     xrr_read_item_se_data(rd, local_id);
@@ -749,32 +783,57 @@ void xrr_handle_world_item_spawn(XrrReader& rd)
 void xrr_handle_world_item_remove(XrrReader& rd)
 {
     u32 host_item_id = rd.r_u32();
+    XrrStrView wire_sec = rd.r_str();
+    if (!rd.good()) return;
 
-    // Resolve via map first, fall back to identity if peer's alife happens
-    // to hold the same id (e.g. all.spawn item host removed before a
-    // matching WORLD_ITEM_SPAWN identity-linked it on peer).
+    char sec_buf[128];
+    const size_t sec_len = wire_sec.len < 127 ? static_cast<size_t>(wire_sec.len) : 127u;
+    std::memcpy(sec_buf, wire_sec.ptr, sec_len);
+    sec_buf[sec_len] = '\0';
+
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    // Mapped path. The mapping is consumed either way, but the release only
+    // proceeds when the mapped local SE still wears the wire section —
+    // otherwise the mapping is stale (host id recycled while its old remove
+    // was suppressed/lost) and the local entity is NOT the host's item.
     u16 local_id = xrr_host_to_local_item_id(host_item_id);
-    if (local_id == u16(-1))
-    {
-        if (g_pGameLevel && Level().Objects.net_Find(static_cast<u16>(host_item_id)))
-        {
-            // Unmapped id resolved by raw number — legit only for the
-            // all.spawn race above; otherwise it's an id-pool collision and
-            // release_ground_item's ownership guard is the last line. Always
-            // log: this is the path that silently destroyed unrelated
-            // entities (mirror NPCs) before the guard existed.
-            local_id = static_cast<u16>(host_item_id);
-            Msg("[xrRazom] WorldItemRemove: unmapped host=%u — identity fallback", host_item_id);
-        }
-        else
-            return;
-    }
-    else
+    if (local_id != u16(-1))
     {
         xrr_mirror_map_erase_host(host_item_id);
+        if (sec_buf[0])
+        {
+            CSE_Abstract* se = alife->objects().object(local_id, true);
+            if (se && xr_strcmp(se->s_name.c_str(), sec_buf) != 0)
+            {
+                Msg("![xrRazom] WorldItemRemove STALE MAP: host=%u local=%u sec=%s wire=%s — skip",
+                    host_item_id, local_id, se->s_name.c_str(), sec_buf);
+                return;
+            }
+        }
+        release_ground_item(local_id);
+        return;
     }
 
-    release_ground_item(local_id);
+    // Unmapped: section-verified identity resolution. Legit case = the peer's
+    // own all.spawn copy of an item the host removed before a WORLD_ITEM_SPAWN
+    // identity-linked it (the copy may be offline here if the peer never came
+    // near it — releasing it offline is correct, the item is gone). An id-pool
+    // collision can no longer release an unrelated entity: that would need the
+    // same numeric id AND section AND the free-standing-item class that
+    // release_ground_item still enforces.
+    if (!g_pGameLevel || !sec_buf[0]) return;
+    CSE_Abstract* se = alife->objects().object(static_cast<u16>(host_item_id), true);
+    if (!se) return;
+    if (xr_strcmp(se->s_name.c_str(), sec_buf) != 0)
+    {
+        Msg("[xrRazom] WorldItemRemove: unmapped host=%u wire=%s vs local %s — id collision, skip",
+            host_item_id, sec_buf, se->s_name.c_str());
+        return;
+    }
+    Msg("[xrRazom] WorldItemRemove: unmapped host=%u sec=%s — identity verified", host_item_id, sec_buf);
+    release_ground_item(static_cast<u16>(host_item_id));
 }
 
 // Host echoes this back to the dropper right after spawning a peer-originated
