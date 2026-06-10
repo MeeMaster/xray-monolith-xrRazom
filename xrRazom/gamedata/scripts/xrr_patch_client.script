@@ -108,6 +108,24 @@ function apply()
     -- (ensure_weapon), so the peer's independent random roll is always wrong and
     -- pure churn. NOP the callee (on_creation is captured by se_stalker_on_spawn).
     xrs_rnd_npc_loadout.create_item_on_npc = NOP
+    -- New-game starting-gear damage: itms_manager.new_game_equippment clamps every
+    -- weapon/outfit/helmet/device to a random 75-85% condition ~4s after first
+    -- update, gated by the start_equippment_handled info. A peer's inventory is
+    -- host-restored, and a fresh reconnect (start...new) resets that info, so it
+    -- would clobber the just-restored gear down to 75-85% -- confirmed firing on the
+    -- peer (the "repaired gear reverts / poor loot gets repaired after rejoin"
+    -- report). Suppress for peers; set the info so the gate also stops rescheduling.
+    itms_manager.new_game_equippment = function()
+        if not has_alife_info("start_equippment_handled") then
+            give_info("start_equippment_handled")
+        end
+        printf("[xrRazom] new_game_equippment suppressed for peer (inventory is host-restored)")
+    end
+    -- start_equippment_handled is per-character new-game bookkeeping — keep it off
+    -- the wire so the give_info above (and the host's own marker) never crosses to
+    -- the other machine and mis-gates its new-game damage. Reuses the existing
+    -- info-portion block list (same as esc_skip_angry / barrier_defense_*).
+    XrrNet():BlockInfoPortion("start_equippment_handled")
     -- Box/crate loot: host-side eDeath spawns the drops; peer's DESTROYABLE_DESTROY
     -- handler also fires eDeath locally, which would re-run spawn_items. alife():create
     -- is blocked above, but sim:create_ammo isn't — so ammo would duplicate on peer.
