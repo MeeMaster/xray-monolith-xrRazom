@@ -11,6 +11,7 @@
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_achievement_sync.h"
 #include "../sync/xrr_route_sync.h"
+#include "../sync/xrr_encyclopedia_sync.h"
 #include "Level.h"
 #include "actor_defs.h"
 #include "Actor.h"
@@ -914,6 +915,10 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     case XrrMsgType::JOIN_ROUTES:
         XrrRouteSync::handle_join_bulk(rd, L);
+        return true;
+
+    case XrrMsgType::JOIN_ENCYCLOPEDIA:
+        XrrEncyclopediaSync::handle_join_bulk(rd, L);
         return true;
 
     default:

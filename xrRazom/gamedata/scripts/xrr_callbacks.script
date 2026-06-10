@@ -51,9 +51,6 @@ local function actor_on_first_update()
     -- Peer health HUD: slim xrMPE-style list above the companion HUD.
     xrr_peer_hud.activate_hud()
 
-    -- [TEMP] NPC-origin probe — `run_string xrr_probe()`. Remove after diagnosis.
-    xrr_probe_npcs.activate()
-
     -- CLIENT_READY moved to engine CActor::net_Spawn (XrrNetManager::on_local_actor_net_spawned).
     -- Firing at level-load completion gives host's bulk a much wider RTT window to arrive
     -- before this Lua tick — covers the press-any-key pause and any long-load slack. The
@@ -343,6 +340,12 @@ function on_game_start()
     -- txr_routes.open_route so route opens propagate, and sync the
     -- "Accessible zone" (opened_routes) flag at join. Closes "Unknown path".
     xrr_patch_routes.apply()
+
+    -- [HOOK 1f-encyclopedia] Shared PDA encyclopedia — wrap
+    -- ui_pda_encyclopedia_tab.unlock_note/unlock_article so a craft manual
+    -- read by any player (and every article discovery) propagates to the
+    -- whole session, persists in the host save, and bulk-restores at join.
+    xrr_patch_encyclopedia.apply()
 
     -- [HOOK 1g-warfare] Multi-actor warfare auto-capture — host-side override of
     -- smart_terrain_warfare.process_manual_capture so peers (not just the host

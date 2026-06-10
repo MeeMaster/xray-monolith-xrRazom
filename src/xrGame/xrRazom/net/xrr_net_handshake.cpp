@@ -29,7 +29,9 @@
 //  13: WORLD_ITEM_REMOVE / WORLD_OBJECT_REMOVE carry the section fingerprint —
 //      peer releases only a section-matched local SE (id-pool collision can no
 //      longer destroy an unrelated entity; stale mappings detected and dropped)
-static constexpr u8 XRR_PROTOCOL_VERSION = 13;
+//  14: shared PDA encyclopedia — new ENCYCLOPEDIA_UNLOCKED delta +
+//      JOIN_ENCYCLOPEDIA bulk (craft recipe/manual notes + articles)
+static constexpr u8 XRR_PROTOCOL_VERSION = 14;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

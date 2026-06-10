@@ -592,6 +592,25 @@ void XrrNetManager::rpc_route_opened(pcstr map1, pcstr map2, HSteamNetConnection
     }
 }
 
+void XrrNetManager::rpc_encyclopedia_unlocked(pcstr section, HSteamNetConnection originator)
+{
+    if (!section || !*section) return;
+    XrrWriter w;
+    w.w_u16(1);          // count
+    w.w_str(section);
+    if (m_is_host)
+    {
+        // Broadcast to every peer except the originator.  Locally-originated
+        // calls pass Invalid; that matches no peer and degenerates to all.
+        send_rpc_all_except(originator, XrrMsgType::ENCYCLOPEDIA_UNLOCKED, w.buf);
+    }
+    else if (m_client.is_connected())
+    {
+        // Peer's only connection is the host.  Originator irrelevant.
+        m_rpc.send_reliable(m_client.connection(), XrrMsgType::ENCYCLOPEDIA_UNLOCKED, w.buf);
+    }
+}
+
 void XrrNetManager::rpc_pulse_anomaly(pcstr level, float x, float y, float z,
                                        HSteamNetConnection originator)
 {

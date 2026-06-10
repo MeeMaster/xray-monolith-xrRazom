@@ -145,6 +145,14 @@ public:
     // saved original open_route, so it never re-enters the outbound wrapper.
     void rpc_route_opened(pcstr map1, pcstr map2,
                           HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
+    // Single encyclopedia-unlock delta (craft recipe/manual note or article).
+    // originator: the connection that sent the unlock to us (or Invalid when
+    // locally originated).  On host: broadcasts ENCYCLOPEDIA_UNLOCKED to all
+    // peers except originator.  On peer: sends to host.  No reflexive guard
+    // needed — the Lua apply path calls the saved original
+    // unlock_note/unlock_article, so it never re-enters the outbound wrapper.
+    void rpc_encyclopedia_unlocked(pcstr section,
+                                   HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
     // "The Pulse" sky-thunderbolt strike event (anomaly domain).  originator: the
     // connection that sent the strike to us (or Invalid when locally generated).
     // On host: broadcasts PULSE_ANOMALY to all peers except originator.  On peer:

@@ -63,6 +63,14 @@ static bool   lua_IsApplyingRemoteAchievement(XrrNetManager* m)
 static void   lua_SendRouteOpened(XrrNetManager* m, pcstr map1, pcstr map2)
                                                   { m->rpc_route_opened(map1, map2); }
 
+// Encyclopedia sync — locally-originated unlock.  xrr_patch_encyclopedia's
+// unlock_note/unlock_article wrappers call this after the vanilla original
+// returned true (new unlock).  No reflexive guard: the inbound apply path
+// calls the saved originals, never the wrappers, so this only fires on
+// genuine local unlocks.
+static void   lua_SendEncyclopediaUnlocked(XrrNetManager* m, pcstr section)
+                                                  { m->rpc_encyclopedia_unlocked(section); }
+
 // All luabind bindings that surface a u64 (steam64) to Lua return it as a
 // decimal string — lua_Number truncates 64-bit IDs. See xrr_lua_push_u64_str.
 // The static buf is safe because luabind copies const char* into a Lua string
@@ -608,6 +616,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendAchievementEarned",       &lua_SendAchievementEarned)
             .def("IsApplyingRemoteAchievement", &lua_IsApplyingRemoteAchievement)
             .def("SendRouteOpened",             &lua_SendRouteOpened)
+            .def("SendEncyclopediaUnlocked",    &lua_SendEncyclopediaUnlocked)
             .def("SetLocalStatsBlob",           &XrrNetManager::set_local_stats_blob),
 
         // ── XrrPlayers() — player proxy / peer data / animation ──────

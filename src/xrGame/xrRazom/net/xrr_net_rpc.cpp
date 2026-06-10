@@ -12,6 +12,7 @@
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_achievement_sync.h"
 #include "../sync/xrr_route_sync.h"
+#include "../sync/xrr_encyclopedia_sync.h"
 #include "xrr_net_manager.h"
 #include "UIGameCustom.h"
 #include "string_table.h"
@@ -160,6 +161,8 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::ACHIEVEMENT_EARNED:           return "ACHV_EARN";
     case XrrMsgType::JOIN_ROUTES:                  return "JOIN_ROUTE";
     case XrrMsgType::ROUTE_OPENED:                 return "ROUTE_OPEN";
+    case XrrMsgType::JOIN_ENCYCLOPEDIA:            return "JOIN_ENCY";
+    case XrrMsgType::ENCYCLOPEDIA_UNLOCKED:        return "ENCY_UNLCK";
     case XrrMsgType::PULSE_ANOMALY:                return "PULSE_ANOM";
     case XrrMsgType::PEER_PUSH:                    return "PEER_PUSH";
     case XrrMsgType::WORLD_OBJECT_SPAWN:           return "W_OBJ_SPW";
@@ -616,6 +619,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::TELEPORT_ALL:                handle_teleport_all(rd); break;
     case XrrMsgType::ACHIEVEMENT_EARNED:          XrrAchievementSync::handle_earned(rd, L, sender); break;
     case XrrMsgType::ROUTE_OPENED:                XrrRouteSync::handle_opened(rd, L, sender); break;
+    case XrrMsgType::ENCYCLOPEDIA_UNLOCKED:       XrrEncyclopediaSync::handle_unlocked(rd, L, sender); break;
     case XrrMsgType::MONSTER_CONTROL_EDGE:        xrr_handle_monster_control_edge(rd); break;
     case XrrMsgType::STALKER_PLANNER_EDGE:        xrr_handle_stalker_planner_edge(rd); break;
     case XrrMsgType::HELI_STATE:                  xrr_handle_heli_state(rd); break;

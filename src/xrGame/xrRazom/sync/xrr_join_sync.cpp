@@ -10,6 +10,7 @@
 #include "xrr_telekinesis_sync.h"
 #include "xrr_achievement_sync.h"
 #include "xrr_route_sync.h"
+#include "xrr_encyclopedia_sync.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
@@ -806,6 +807,13 @@ void achievements(HSteamNetConnection conn, u64 netid, lua_State* L)
 void routes(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
     XrrRouteSync::emit_join_bulk(conn, netid, L);
+}
+
+// ── Encyclopedia (shared craft recipe/manual notes + articles) ──────────────
+
+void encyclopedia(HSteamNetConnection conn, u64 netid, lua_State* L)
+{
+    XrrEncyclopediaSync::emit_join_bulk(conn, netid, L);
 }
 
 }  // namespace XrrJoinSync

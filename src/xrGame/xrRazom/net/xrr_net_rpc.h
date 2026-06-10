@@ -435,6 +435,30 @@ enum class XrrMsgType : u8
     //            entity → u16 host_id
     //            spot   → str level_name, f32 x, f32 y, f32 z.
     PLAYER_TAG            = 0x84,
+
+    // ── Shared PDA encyclopedia (craft recipes / manuals + articles) ──
+    // Craft & cooking recipes are gated on encyclopedia NOTES (ui_workshop /
+    // item_cooking re-check ui_pda_encyclopedia_tab.is_unlocked_note live on
+    // every UI open); articles (mutants/anomalies/items/...) unlock the same
+    // way via unlock_article. Both persist only in the host save
+    // (m_data.game_statistics.actor_notes/actor_articles → .scoc), so without
+    // sync a manual read by one player is neither shared nor restored for a
+    // rejoining peer. Routing matches ROUTE_OPENED: the Lua wrapper around
+    // unlock_note/unlock_article announces genuine local unlocks; recipients
+    // apply via the SAVED originals (never the wrappers — structurally
+    // loop-free); host re-broadcasts to all peers except sender.
+
+    // ENCYCLOPEDIA_UNLOCKED — any↔any mid-game unlock delta. Notes show the
+    // vanilla PDA-note notification on recipients (rare + meaningful: a
+    // teammate read a recipe/letter); articles apply silently (chatty: they
+    // fire on every first-time item pickup / mutant loot / anomaly contact).
+    // Payload: u16 count + count × (sz section).
+    ENCYCLOPEDIA_UNLOCKED = 0x85,
+
+    // JOIN_ENCYCLOPEDIA — host → joining peer: bulk unlocked encyclopedia
+    // section list (notes + articles), applied fully silently (paired with
+    // ENCYCLOPEDIA_UNLOCKED). Payload: u16 count + count × (sz section).
+    JOIN_ENCYCLOPEDIA     = 0x86,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.
