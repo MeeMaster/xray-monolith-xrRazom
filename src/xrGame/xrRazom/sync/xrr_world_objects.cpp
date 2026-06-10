@@ -163,6 +163,19 @@ static void release_local_object(u16 local_id)
     CSE_Abstract* se = alife->objects().object(local_id, true);
     if (!se) return;
 
+    // Channel-ownership guard: local_id may come from the remove handler's
+    // identity fallback (raw HOST id == whatever local entity wears that
+    // number — runtime id pools recycle independently per side, so collisions
+    // are routine and differ per peer). Only release what this channel owns:
+    // a genuine world-object SE. A mirror NPC / proxy / item wearing a
+    // colliding id must survive a stray remove.
+    if (!xrr_is_world_object_se(se))
+    {
+        Msg("![xrRazom] WorldObjectRemove BLOCKED: local=%u sec=%s parent=%u — not a world object",
+            local_id, se->s_name.c_str(), se->ID_Parent);
+        return;
+    }
+
     // Peer-side: drop any phys-sync state tied to this entity.  Host's
     // hook fires from xrServer event processing; peer has no equivalent
     // bridge so we clean up explicitly here.  Idempotent — no-op if the
@@ -245,6 +258,10 @@ void xrr_on_world_object_destroy(u16 object_id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
 
+    // Level-unload teardown guard (matching xrr_on_alife_npc_offline): don't
+    // volley removes for the departing level's ids at peers mid-transition.
+    if (!g_pGameLevel) return;
+
     mgr->phys_broadcast().on_object_destroyed(object_id);
 
     const CALifeSimulator* alife = ai().get_alife();
@@ -260,6 +277,9 @@ void xrr_on_world_object_offline(u16 object_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+
+    // Level-unload teardown guard — see xrr_on_world_object_destroy.
+    if (!g_pGameLevel) return;
 
     mgr->phys_broadcast().on_object_destroyed(object_id);
 
@@ -364,7 +384,13 @@ void xrr_handle_world_object_remove(XrrReader& rd)
     if (local_id == u16(-1))
     {
         if (g_pGameLevel && Level().Objects.net_Find(static_cast<u16>(host_id)))
+        {
+            // Unmapped id resolved by raw number — legit only for the
+            // all.spawn case above; otherwise it's an id-pool collision and
+            // release_local_object's ownership guard is the last line.
             local_id = static_cast<u16>(host_id);
+            Msg("[xrRazom] WorldObjectRemove: unmapped host=%u — identity fallback", host_id);
+        }
         else
             return;
     }

@@ -433,6 +433,13 @@ void xrr_on_world_item_taken(u16 item_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+    if (!g_pGameLevel) return;
+
+    // Never announced (spawn was suppressed) → never remove. A REMOVE for an
+    // id no peer mapped is poison: each peer's identity fallback resolves it
+    // against its own id space. Sender-scoped entries (sender_conn != 0) are
+    // untouched — pop_world_item_exclude still handles the picker exclusion.
+    if (xrr_is_world_item_suppressed(item_id)) return;
 
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
@@ -453,6 +460,12 @@ void xrr_on_world_item_offline(u16 item_id)
         return;
     }
 
+    // Guard against the level-unload switch-offline flood (matching
+    // xrr_on_alife_npc_offline): a volley of removes for the departing
+    // level's ids would land on peers AFTER their map clear + new-level
+    // spawn, where every unmapped id rolls the identity-fallback dice.
+    if (!g_pGameLevel) return;
+
     mgr->phys_broadcast().on_object_destroyed(item_id);
 
     const CALifeSimulator* alife = ai().get_alife();
@@ -464,7 +477,10 @@ void xrr_on_world_item_offline(u16 item_id)
 
     CSE_Abstract* se = alife->objects().object(item_id, true);
     if (is_ground_item_se(se))
-        broadcast_world_item_remove(item_id);
+    {
+        if (!xrr_is_world_item_suppressed(item_id))  // never announced → never remove
+            broadcast_world_item_remove(item_id);
+    }
     else
         xrr_on_world_object_offline(item_id);
 }
@@ -478,6 +494,9 @@ void xrr_on_world_item_destroy(u16 item_id)
         return;
     }
 
+    // Level-unload teardown guard — see xrr_on_world_item_offline.
+    if (!g_pGameLevel) return;
+
     mgr->phys_broadcast().on_object_destroyed(item_id);
 
     const CALifeSimulator* alife = ai().get_alife();
@@ -489,7 +508,10 @@ void xrr_on_world_item_destroy(u16 item_id)
 
     CSE_Abstract* se = alife->objects().object(item_id, true);
     if (is_ground_item_se(se))
-        broadcast_world_item_remove(item_id);
+    {
+        if (!xrr_is_world_item_suppressed(item_id))  // never announced → never remove
+            broadcast_world_item_remove(item_id);
+    }
     else
         xrr_on_world_object_destroy(item_id);
 }
@@ -609,6 +631,21 @@ static void release_ground_item(u16 local_id)
     CSE_Abstract* se = alife->objects().object(local_id, true);
     if (!se) return;
 
+    // Channel-ownership guard: local_id may come from the remove handler's
+    // identity fallback (raw HOST id == whatever local entity wears that
+    // number — host and peer runtime id pools recycle independently, so
+    // collisions are routine and differ per peer). Only release what the item
+    // channel can own: a free-standing item-class SE. CSE_ALifeItemExplosive
+    // stays allowed (the explosives-auth reconcile releases through here);
+    // creatures / world objects / proxies wearing a colliding id must survive
+    // a stray remove. Mirrors the ID-collision guard on the spawn-link path.
+    if (se->ID_Parent != u16(-1) || !smart_cast<CSE_ALifeItem*>(se))
+    {
+        Msg("![xrRazom] WorldItemRemove BLOCKED: local=%u sec=%s parent=%u — not a free-standing item",
+            local_id, se->s_name.c_str(), se->ID_Parent);
+        return;
+    }
+
     // Peer-side phys-sync cleanup — host's hook runs from xrServer events,
     // peer has no equivalent so we drop kin-snapshot / body-disabled / etc.
     // here.  Idempotent for items (which usually aren't tracked).
@@ -720,7 +757,15 @@ void xrr_handle_world_item_remove(XrrReader& rd)
     if (local_id == u16(-1))
     {
         if (g_pGameLevel && Level().Objects.net_Find(static_cast<u16>(host_item_id)))
+        {
+            // Unmapped id resolved by raw number — legit only for the
+            // all.spawn race above; otherwise it's an id-pool collision and
+            // release_ground_item's ownership guard is the last line. Always
+            // log: this is the path that silently destroyed unrelated
+            // entities (mirror NPCs) before the guard existed.
             local_id = static_cast<u16>(host_item_id);
+            Msg("[xrRazom] WorldItemRemove: unmapped host=%u — identity fallback", host_item_id);
+        }
         else
             return;
     }
