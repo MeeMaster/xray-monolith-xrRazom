@@ -501,8 +501,7 @@ void XrrNetManager::rpc_info_portion(pcstr name, HSteamNetConnection originator)
     if (m_applying_remote_info_portion) return;  // reflexive guard
     if (!name || !*name) return;
     if (is_ui_state_info_portion(name)) return;  // local UI state, never sync
-    for (const auto& b : m_blocked_info_portions)
-        if (b == name) return;
+    if (is_blocked_info_portion(name)) return;
     XrrWriter w;
     w.w_u16(1);
     w.w_str(name);
@@ -525,8 +524,7 @@ void XrrNetManager::rpc_info_portion_disabled(pcstr name, HSteamNetConnection or
     if (m_applying_remote_info_portion) return;
     if (!name || !*name) return;
     if (is_ui_state_info_portion(name)) return;  // local UI state, never sync
-    for (const auto& b : m_blocked_info_portions)
-        if (b == name) return;
+    if (is_blocked_info_portion(name)) return;
     XrrWriter w;
     w.w_u16(1);
     w.w_str(name);

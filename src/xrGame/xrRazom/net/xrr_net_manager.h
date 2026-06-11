@@ -172,6 +172,7 @@ public:
                                 u32 host_item_id = 0);
     void request_entity_despawn(u16 se_id);
     void block_info_portion(pcstr name);
+    bool is_blocked_info_portion(pcstr name) const;
 
     // ── Delta-inventory senders (INV_ITEM_OP = 0x69, peer → host) ────────────
     // No-op on host and outside an active session.  XrrItemSnapshot is the

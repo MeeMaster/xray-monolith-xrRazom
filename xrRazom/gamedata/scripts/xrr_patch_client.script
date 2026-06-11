@@ -171,6 +171,20 @@ function apply()
     -- Tasks: client can't fail tasks directly.
     function task_manager.CRandomTask:task_fail() end
 
+    -- tasks_defense (Barrier defense event): all its state lives in mdata
+    -- (load_state). A fresh-join peer never loads a .scoc, so the script-local
+    -- MDATA stays nil while synced host state (the barrier task via quest
+    -- sync, or barrier_defense_* infos before they were block-listed) takes
+    -- the "state exists" paths — nil-index fatal in actor_on_first_update /
+    -- barrier_defense_target_functor (2026-06-10 join crash). Seed the
+    -- new-game default so every MDATA path is safe, and kill the peer's own
+    -- announce/expiry roll — the event is host-owned, and a local announce
+    -- would enable the Lukash start dialog whose SIMBOARD:create_squad is
+    -- NOPed below (nil-index on sq.id).
+    tasks_defense.load_state({})
+    UnregisterScriptCallback("actor_on_first_update", tasks_defense.actor_on_first_update)
+    tasks_defense.actor_on_first_update = NOP
+
     -- World item / door spawning: host responsibility.
     game_setup.try_spawn_world_item = NOP
     ph_door.try_to_open_door        = NOP

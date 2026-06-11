@@ -775,6 +775,13 @@ void XrrNetManager::block_info_portion(pcstr name)
     m_blocked_info_portions.emplace_back(name);
 }
 
+bool XrrNetManager::is_blocked_info_portion(pcstr name) const
+{
+    for (const auto& b : m_blocked_info_portions)
+        if (b == name) return true;
+    return false;
+}
+
 
 // ── Player dummy NPC management ───────────────────────────────────────────────
 

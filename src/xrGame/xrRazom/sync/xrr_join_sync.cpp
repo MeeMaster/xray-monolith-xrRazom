@@ -56,10 +56,16 @@ void info_portions(HSteamNetConnection conn, u64 netid)
     // Skip transient "ui_" UI-state portions (PDA/talk/inventory open flags) —
     // never quest state, and carrying them to the joining peer would flip its
     // fresh UI state. Same filter as the delta send paths (rpc_info_portion).
+    // Likewise honour the BlockInfoPortion list: host-local flags (e.g.
+    // barrier_defense_*) are coupled to host-only mdata state — leaking them
+    // through the join bulk steers vanilla scripts into nil-state derefs on
+    // the peer (tasks_defense MDATA fatal on join).
+    const XrrNetManager* mgr = XrrNetManager::get();
     xr_vector<const char*> names;
     names.reserve(portions->size());
     for (const auto& p : *portions)
-        if (!XrrNetManager::is_ui_state_info_portion(p.c_str()))
+        if (!XrrNetManager::is_ui_state_info_portion(p.c_str()) &&
+            !(mgr && mgr->is_blocked_info_portion(p.c_str())))
             names.push_back(p.c_str());
     if (names.empty()) return;
 

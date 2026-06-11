@@ -1004,10 +1004,17 @@ function apply()
     --      xrr_patch_quest_spawns.script (host-only alife_create wrappers).
 
     -- (13) Prevent host-only story flags from broadcasting to peers.
+    --      All barrier_defense_* flags are coupled to tasks_defense's MDATA,
+    --      which lives in the host's mdata (load_state) — a peer holding the
+    --      flag without the state nil-derefs in vanilla tasks_defense
+    --      (actor_on_first_update fatal on every join while *_announced was
+    --      set on the host, 2026-06-10 crash log).
     XrrNet():BlockInfoPortion("barrier_defense_zombie_finished")
     XrrNet():BlockInfoPortion("barrier_defense_zombie_first_spawn")
+    XrrNet():BlockInfoPortion("barrier_defense_zombie_announced")
     XrrNet():BlockInfoPortion("barrier_defense_monolith_finished")
     XrrNet():BlockInfoPortion("barrier_defense_monolith_first_spawn")
+    XrrNet():BlockInfoPortion("barrier_defense_monolith_announced")
 
     -- (14) esc_skip_angry is a transient Cordon-intro scene flag, not real state.
     --      The trader intro scheme (esc_2_12_stalker_trader) sets it while the
