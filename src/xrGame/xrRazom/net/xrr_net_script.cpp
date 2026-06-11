@@ -14,6 +14,7 @@
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_mirror_map.h"  // host→local world-item id translation
+#include "../sync/xrr_entity_release.h"  // xrr_release_entity (online-safe teardown)
 #include "ai_space.h"
 #include "level_graph.h"
 #include "game_level_cross_table.h"
@@ -703,6 +704,7 @@ void XrrNetManager::script_register(lua_State* L)
         def("XrrAlife",   &lua_XrrAlife),
         def("XrrWorld",   &lua_XrrWorld),
         def("xrr_force_destroy_object",       static_cast<void(*)(u16)>(&xrr_force_destroy_object)),
+        def("xrr_release_entity",             &xrr_release_entity),
         def("xrr_set_news_sound",             &xrr_set_news_sound),
         def("xrr_pending_npc_lock_host_id",   &xrr_pending_npc_lock_host_id)
     ];
