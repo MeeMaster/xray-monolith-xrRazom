@@ -18,6 +18,7 @@
 #include "UIGameCustom.h"
 #include "../xrEngine/CameraBase.h"
 #include "CustomMonster.h"                  // invulnerable() / set_invulnerable_direct() on the host target
+#include "CustomZone.h"                     // anomaly-hit filter in xrr_relay_npc_hit_to_peer
 #include "ai/stalker/ai_stalker.h"          // CAI_Stalker — classify kill as stalker vs monster
 
 // ── PEER_NPC_HIT host-side handler ───────────────────────────────────────────
@@ -394,6 +395,14 @@ void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit)
 
     // Target must be a player dummy (the peer's proxy stalker on the host).
     if (!mgr->is_player_dummy_local(target_local_id)) return;
+
+    // Anomaly hits are NOT relayed: zones are synced, so the peer's local actor
+    // already runs the authoritative vanilla zone path (pull/blowout with actor
+    // semantics + suit/artifact immunities). Relaying the proxy's copy would
+    // double the damage — and for CMincer zones (whirligig/galantine) it leaks
+    // the per-tick NPC-only pull damage (CMincer::AffectPullAlife exempts only
+    // CActor), insta-killing the peer the moment the anomaly captures the proxy.
+    if (smart_cast<CCustomZone*>(hit.who)) return;
 
     // PvP: actor→proxy hits relay only when FF is on. Otherwise drop them so
     // the host's actor can't damage another player. (NPC→proxy hits always
