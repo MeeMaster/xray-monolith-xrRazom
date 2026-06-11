@@ -214,6 +214,13 @@ static void spawn_world_object(u32 host_id, const char* section, const char* vis
             v->set_visual(visual);
     }
 
+    // Host-authoritative mirror — never serialize into the peer's local save
+    // (matches mirror/proxy/stash-box flCanSave policy). It is re-synced via
+    // join auth + runtime WORLD_OBJECT_SPAWN every session; a saved copy
+    // resurrects untracked (mirror map is session-local) as a ghost prop.
+    if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+        ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+
     xrr_mirror_map_record(host_id, se->ID);
 
     CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
@@ -521,7 +528,15 @@ void xrr_send_join_objects_auth(HSteamNetConnection conn, u64 netid)
     const auto& objects = alife->objects().objects();
     for (const auto& kv : objects)
     {
-        CSE_Abstract* se = kv.second;
+        CSE_ALifeDynamicObject* se = kv.second;
+        // Online-only, matching xrr_send_join_world_items: the registry spans
+        // EVERY level, and the peer's reconcile Pass 2 mints host-only entries
+        // onto its CURRENT level at the host's recorded coordinates — an
+        // unfiltered walk turned every runtime scene prop from other levels
+        // (e.g. jup_b43_af_fuzz_kolobok) into a floating ghost on join.
+        // Offline props self-heal: xrr_on_world_object_online broadcasts a
+        // WORLD_OBJECT_SPAWN when the host's bubble reaches them.
+        if (!se || !se->m_bOnline) continue;
         if (!xrr_is_world_object_se(se)) continue;
 
         // Section names can be long-ish; visual paths even longer.  Keep
@@ -584,7 +599,13 @@ static void reconcile_world_objects(const xr_vector<AuthEntry>& host_entries)
         const auto& objects = alife_c->objects().objects();
         for (const auto& kv : objects)
         {
-            CSE_Abstract* se = kv.second;
+            CSE_ALifeDynamicObject* se = kv.second;
+            // Online-only, same domain as the host's (now online-filtered)
+            // auth walk. Without this, the peer's own offline statics from
+            // OTHER levels would miss host_by_id and be mass-released. A
+            // peer-online/host-offline straggler released here is re-minted
+            // by the host's next online broadcast.
+            if (!se || !se->m_bOnline) continue;
             if (!xrr_is_world_object_se(se)) continue;
 
             const u32 id = static_cast<u32>(se->ID);
