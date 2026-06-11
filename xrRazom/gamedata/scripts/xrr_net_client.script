@@ -103,6 +103,22 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
     local tm = task_manager.get_task_manager()
     if not tm then return end
 
+    -- Drift-only update? Same target id, same stage, no forced state — the
+    -- host re-sent purely because the target's position moved (drift
+    -- re-broadcast in xrr_patch_quests). The shadow recreate below makes the
+    -- resolver return a NEW peer-local id, which trips vanilla check_task's
+    -- task_updated → "Mission updated" pop. A marker sliding along the map
+    -- isn't news — mute it via the restore-silence window. Genuine stage /
+    -- state / retarget updates still pop normally.
+    do
+        local prev = _G.xrr_synced_task_targets and _G.xrr_synced_task_targets[task_id]
+        local tsk0 = tm.task_info[task_id]
+        if tsk0 and task_state == 0 and tsk0.stage == task_stage
+           and type(prev) == "table" and prev.host_id == task_mid then
+            arm_task_restore_silence(task_id)
+        end
+    end
+
     -- Pre-create the shadow (if applicable) so xrr_resolve_synced_target can
     -- find it later via _G.xrr_shadow_dedup. Return value is consumed only
     -- for the log line — we no longer store peer's resolved id (it goes stale
@@ -289,28 +305,31 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
     -- post-transition CLIENT_READY, or reset the timeout window to a shorter
     -- value for transitions vs initial join. Search: XRR-TODO(level-transition-sync)
     _G.XrrJoinSyncReady = false
-    -- Release shadow NPCs on the level we're entering — host's mirror system
-    -- will deliver the real entity. Leaving the shadow would auto-online next
-    -- to the mirror and we'd have two visible NPCs at the same position.
+    -- Release shadow NPCs on the level we're entering — their snapshot went
+    -- stale while we were away, and the new level's task bulk re-seeds fresh
+    -- meta from which xrr_resolve_synced_target re-creates on demand.
+    -- (Shadows are pinned can_switch_online(false), so the historical dupe
+    -- danger — shadow auto-onlining next to an arriving mirror — is gone;
+    -- this is purely an anchor refresh now.)
     -- xrr_synced_task_targets entries are NOT pruned here: each entry stores
     -- host's stable id + shadow meta, and xrr_resolve_synced_target re-runs
-    -- the mirror→direct→shadow chain at every check_task tick. Once the
-    -- mirror lands, the resolver picks it up automatically.
+    -- the live→shadow chain at every check_task tick. Once the mirror lands,
+    -- the resolver picks it up automatically.
     if _G.xrr_shadow_dedup then
         local sim = alife()
         local gg  = game_graph()
-        for key, shadow_id in pairs(_G.xrr_shadow_dedup) do
+        for host_id, shadow_id in pairs(_G.xrr_shadow_dedup) do
             local se = alife_object(shadow_id)
             if se then
                 local lvl = sim:level_name(gg:vertex(se.m_game_vertex_id):level_id())
                 if lvl == level_name then
                     release_shadow(shadow_id)
-                    _G.xrr_shadow_dedup[key] = nil
+                    _G.xrr_shadow_dedup[host_id] = nil
                     log("[xrRazom][shadow] released id=" .. tostring(shadow_id)
                         .. " on level=" .. tostring(level_name))
                 end
             else
-                _G.xrr_shadow_dedup[key] = nil  -- stale entry
+                _G.xrr_shadow_dedup[host_id] = nil  -- stale entry
             end
         end
         -- Stash anchor invalidation now runs in C++ XrrPdaSync::invalidate_stale_stash_anchors()
@@ -348,44 +367,63 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
     end
 end
 
--- Resolves a host-srv task target to a peer-side alife slot for marker anchor.
--- Three-step chain — try cheaper before more expensive:
+-- Live resolution of a host-side target id to a peer-local entity:
 --   1. MirrorClientId — online host entity that's mirrored to peer (dynamic
 --      NPCs targeted by secondary tasks). Marker tracks the mirror's live
 --      position via the existing AI broadcast pipeline.
---   2. Direct lookup — peer's alife slot at the same id holds a real entity.
---      Deterministic for static smart-terrain / story objects spawned at
---      game start (slot order matches host's because both sides loaded the
---      same level config).
---   3. Shadow spawn — off-level respawn-driven NPCs that never enter peer's
---      alife (smart-terrain respawn NOPed by xrr_patch_client). Creates an
---      offline placeholder at host's snapshot position via the saved
---      alife():create. See xrr_create_shadow_npc below.
+--   2. World-item mirror map — a host runtime-spawned item (e.g. a quest
+--      device dropped on the ground) recreated on the peer under a fresh
+--      local id.
+--   3. Direct lookup — peer's alife slot at the same id, but ONLY when its
+--      section matches the host's snapshot. Peer ids are allocated
+--      independently (mirrors, minted world items consume slots), so a bare
+--      slot hit can be an unrelated entity — trusting it both misplaces the
+--      marker and blocks the shadow fallback that would have been correct.
+--      With no section snapshot (host couldn't resolve its own target) the
+--      unvalidated hit is kept, matching the legacy wire format.
+-- Shadow lookup/creation is the callers' fallback, not handled here.
+local function resolve_live_target(host_id, expect_section)
+    if not host_id or host_id <= 0 then return nil end
+
+    local mirror_id = XrrMirrors():ClientIdIncludingDead(host_id)
+    if mirror_id and mirror_id ~= 65535 and alife_object(mirror_id) then
+        return mirror_id
+    end
+
+    local item_local = XrrAlife():GetLocalItemIDByHostID(host_id)
+    if item_local and item_local ~= 65535 and alife_object(item_local) then
+        return item_local
+    end
+
+    local se = alife_object(host_id)
+    if se then
+        if not expect_section or expect_section == ""
+           or se:section_name() == expect_section then
+            return host_id
+        end
+    end
+
+    return nil
+end
+
+-- Resolves a host-srv task target to a peer-side alife slot for marker anchor.
+-- Chain: live resolution (mirror → item map → section-validated direct), then
+-- shadow spawn for targets that never enter peer's alife — off-level
+-- respawn-driven NPCs (smart-terrain respawn NOPed by xrr_patch_client) and
+-- same-level NPCs outside the online bubble. The shadow is an offline
+-- placeholder at host's snapshot position created via the saved
+-- alife():create. See xrr_create_shadow_npc below.
 function xrr_resolve_task_anchor(host_target_id,
                                  shadow_section, shadow_x, shadow_y, shadow_z,
                                  shadow_lvid, shadow_gvid)
     if not host_target_id or host_target_id <= 0 then return nil end
 
-    local mirror_id = XrrMirrors():ClientIdIncludingDead(host_target_id)
-    if mirror_id and mirror_id ~= 65535 and alife_object(mirror_id) then
-        return mirror_id
-    end
-
-    -- World-item mirror map: a host runtime-spawned item (e.g. a quest device
-    -- dropped on the ground) is recreated on the peer under a fresh local id.
-    -- Translate before the bare alife_object(host_id) check below, which would
-    -- otherwise either miss or resolve to an unrelated peer entity at that slot.
-    local item_local = XrrAlife():GetLocalItemIDByHostID(host_target_id)
-    if item_local and item_local ~= 65535 and alife_object(item_local) then
-        return item_local
-    end
-
-    if alife_object(host_target_id) then
-        return host_target_id
-    end
+    local live = resolve_live_target(host_target_id, shadow_section)
+    if live then return live end
 
     if shadow_section and shadow_section ~= "" then
-        return xrr_create_shadow_npc(shadow_section, shadow_x, shadow_y, shadow_z,
+        return xrr_create_shadow_npc(host_target_id, shadow_section,
+                                     shadow_x, shadow_y, shadow_z,
                                      shadow_lvid, shadow_gvid)
     end
 
@@ -396,15 +434,18 @@ end
 -- task_functor wrap in xrr_patch_task_guards on every vanilla check_task
 -- tick. The synced entry stores the host's stable id plus the shadow meta;
 -- this function picks the best currently-resolvable peer-local id:
---   1. Mirror lookup against host_id — the case after a level transition
---      that brought the real entity online; supersedes any old shadow.
---   2. Direct alife_object(host_id) — works for entities with stable ids
---      across both sides (m_trader, story NPCs).
---   3. Existing shadow from _G.xrr_shadow_dedup, keyed by section+pos that
---      OnPlayerTask/OnJoinTask seeded at receive time. No creation here —
---      that already happened at receive; recreating per check_task tick
---      (every ~500-1000ms) would churn alife.
---   4. nil — wrap then falls back to tsk.current_target / tsk.task_giver_id.
+--   1. Live resolution (mirror → item map → section-validated direct) — the
+--      mirror case covers a level transition that brought the real entity
+--      online, superseding any shadow.
+--   2. Shadow from _G.xrr_shadow_dedup, (re)created on demand from the
+--      synced meta. Creation here (not only at receive time) closes two
+--      gaps: a shadow released by OnLoadLevel / the redundancy sweep whose
+--      mirror never arrived (same-level target outside the online bubble),
+--      and a target that was mirrored at receive time (so no shadow was
+--      seeded) whose mirror later went offline. xrr_create_shadow_npc is
+--      dedup-keyed by host_id, so the steady-state call is a cheap lookup;
+--      create failures are throttled per task to avoid churn every tick.
+--   3. nil — wrap then falls back to tsk.current_target / tsk.task_giver_id.
 function xrr_resolve_synced_target(task_id)
     local synced = _G.xrr_synced_task_targets and _G.xrr_synced_task_targets[task_id]
     if not synced then return nil end
@@ -417,68 +458,70 @@ function xrr_resolve_synced_target(task_id)
     end
 
     if type(synced) ~= "table" or not synced.host_id then return nil end
-    local host_id = synced.host_id
 
-    local mirror_id = XrrMirrors():ClientIdIncludingDead(host_id)
-    if mirror_id and mirror_id ~= 65535 and alife_object(mirror_id) then
-        return mirror_id
-    end
-
-    -- World-item mirror map (host runtime-spawned ground items: quest devices,
-    -- dropped loot). Translate host id → peer-local id before the bare
-    -- alife_object(host_id) fallback, which could resolve to an unrelated slot.
-    local item_local = XrrAlife():GetLocalItemIDByHostID(host_id)
-    if item_local and item_local ~= 65535 and alife_object(item_local) then
-        return item_local
-    end
-
-    if alife_object(host_id) then
-        return host_id
-    end
+    local live = resolve_live_target(synced.host_id, synced.shadow_section)
+    if live then return live end
 
     local sec = synced.shadow_section
-    if sec and sec ~= "" and _G.xrr_shadow_dedup then
-        local key = sec .. "@" .. tostring(math.floor(synced.shadow_x or 0)) .. ","
-                    .. tostring(math.floor(synced.shadow_y or 0)) .. ","
-                    .. tostring(math.floor(synced.shadow_z or 0))
-        local id = _G.xrr_shadow_dedup[key]
-        if id and alife_object(id) then return id end
+    if sec and sec ~= "" then
+        if synced.create_block_until and time_global() < synced.create_block_until then
+            return nil
+        end
+        local id = xrr_create_shadow_npc(synced.host_id, sec,
+                                         synced.shadow_x, synced.shadow_y, synced.shadow_z,
+                                         synced.shadow_lvid, synced.shadow_gvid)
+        if id then return id end
+        synced.create_block_until = time_global() + 10000
     end
 
     return nil
 end
 
 -- Creates a peer-local "shadow" alife object so a synced task target can
--- anchor a map spot. Used when the target NPC isn't (and never will be) in
--- peer's alife — typically a respawn-driven story NPC like Mangun whose
--- bar_visitors smart terrain stays inert on peer (xrr_patch_client NOPs
--- smart-terrain respawn). Bypasses the alife():create Lua block via the
--- original method saved in xrr_patch_client.apply.
--- Keyed by section+pos to dedupe rejoins so we don't accumulate shadows.
-function xrr_create_shadow_npc(section, x, y, z, lvid, gvid)
+-- anchor a map spot. Used when the target NPC isn't in peer's alife —
+-- typically a respawn-driven story NPC like Mangun whose bar_visitors smart
+-- terrain stays inert on peer (xrr_patch_client NOPs smart-terrain respawn),
+-- or any host entity outside the online bubble. Bypasses the alife():create
+-- Lua block via the original method saved in xrr_patch_client.apply.
+--
+-- Pinned can_switch_online(false): without the pin the peer's engine a-life
+-- onlines the shadow once the actor walks within switch_distance — a ghost
+-- NPC next to (or instead of) the host's real entity.
+--
+-- Dedup-keyed by host_id — one shadow per host entity. When the host's
+-- snapshot moved (drift re-broadcast in xrr_patch_quests) or the section
+-- changed, the stale shadow is released and recreated; the resolver then
+-- returns the new id and vanilla check_task re-points the map spot.
+function xrr_create_shadow_npc(host_id, section, x, y, z, lvid, gvid)
     if not section or section == "" then return nil end
+    if not host_id or host_id <= 0 then return nil end
     if not _G.xrr_alife_create_orig then
         log("[xrRazom][shadow] no _orig_alife_create — patch_client not applied?")
         return nil
     end
     _G.xrr_shadow_dedup = _G.xrr_shadow_dedup or {}
-    local key = section .. "@" .. tostring(math.floor(x or 0)) .. ","
-                .. tostring(math.floor(y or 0)) .. "," .. tostring(math.floor(z or 0))
-    local existing = _G.xrr_shadow_dedup[key]
-    if existing and alife_object(existing) then
-        return existing
-    end
     local pos = vector():set(x or 0, y or 0, z or 0)
+    local existing = _G.xrr_shadow_dedup[host_id]
+    if existing then
+        local se = alife_object(existing)
+        if se and se:section_name() == section
+           and se.position:distance_to_sqr(pos) < 4 then
+            return existing
+        end
+        _G.xrr_shadow_dedup[host_id] = nil
+        if se then release_shadow(existing) end
+    end
     local ok, se = pcall(_G.xrr_alife_create_orig, alife(), section, pos, lvid or 0, gvid or 0)
     if not ok or not se then
         log("[xrRazom][shadow] create failed section=" .. tostring(section)
             .. " err=" .. tostring(se))
         return nil
     end
-    _G.xrr_shadow_dedup[key] = se.id
+    se:can_switch_online(false)
+    _G.xrr_shadow_dedup[host_id] = se.id
     log("[xrRazom][shadow] created section=" .. tostring(section)
-        .. " id=" .. tostring(se.id) .. " lvid=" .. tostring(lvid)
-        .. " gvid=" .. tostring(gvid)
+        .. " id=" .. tostring(se.id) .. " host_id=" .. tostring(host_id)
+        .. " lvid=" .. tostring(lvid) .. " gvid=" .. tostring(gvid)
         .. " pos=" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z))
     return se.id
 end
@@ -526,6 +569,12 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
         tm:give_task(task_id, giver_id < 65535 and giver_id or nil)
         _G.xrr_applying_remote_task = false
         _G.xrr_restoring_tasks = false
+    else
+        -- Transition re-bulk over an existing task: the fresh meta can move or
+        -- recreate the shadow anchor, flipping the resolver's id and tripping
+        -- check_task's "Mission updated" pop. A bulk replay isn't news — mute
+        -- the settling burst the same way the fresh-restore branch does.
+        arm_task_restore_silence(task_id)
     end
     xrr_patch_quest_drx.xrr_drx_task_received(task_id)
 
@@ -580,20 +629,24 @@ end
 
 function xrr_release_redundant_shadows()
     if not _G.xrr_shadow_dedup then return end
-    local lvl = level.present() and level.name()
-    if not lvl then return end
-    local sim = alife()
-    local gg  = game_graph()
-    for key, shadow_id in pairs(_G.xrr_shadow_dedup) do
+    for host_id, shadow_id in pairs(_G.xrr_shadow_dedup) do
         local se = alife_object(shadow_id)
         if not se then
-            _G.xrr_shadow_dedup[key] = nil
-        else
-            local shadow_lvl = sim:level_name(gg:vertex(se.m_game_vertex_id):level_id())
-            if shadow_lvl == lvl then
+            _G.xrr_shadow_dedup[host_id] = nil
+        elseif type(host_id) == "number" then
+            -- Redundant only when the host id now resolves to a live local
+            -- entity (mirror delivered, or section-validated direct slot).
+            -- Same-level targets outside the online bubble keep their shadow
+            -- — no mirror will ever arrive for them, and releasing on a bare
+            -- same-level test (the old behaviour) permanently killed their
+            -- markers. live ~= shadow_id guards the coincidence where the
+            -- peer allocator gave the shadow the host's own id.
+            local live = resolve_live_target(host_id, se:section_name())
+            if live and live ~= shadow_id then
                 release_shadow(shadow_id)
-                _G.xrr_shadow_dedup[key] = nil
-                log("[xrRazom][shadow] sweep released same-level id=" .. tostring(shadow_id))
+                _G.xrr_shadow_dedup[host_id] = nil
+                log("[xrRazom][shadow] sweep released redundant id=" .. tostring(shadow_id)
+                    .. " host_id=" .. tostring(host_id) .. " live=" .. tostring(live))
             end
         end
     end

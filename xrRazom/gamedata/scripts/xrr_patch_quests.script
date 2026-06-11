@@ -83,6 +83,14 @@ _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
 -- HELPERS
 -- ═══════════════════════════════════════════════════════════════
 
+-- Target position at last broadcast, per task — feeds the drift re-broadcast
+-- in the check_task wrap. The TASK_UPDATE wire snapshot (write_task_shadow_meta)
+-- is one-shot; peers outside the target's online bubble anchor their marker on
+-- a static shadow at that snapshot, so a target that keeps moving while
+-- offline needs a position-driven re-send (stage/target-id never change for
+-- pure movement, so no other broadcast would fire).
+local _target_pos_sent = {}
+
 local function broadcast_task(task_id)
     local tm  = task_manager.get_task_manager()
     local tma = tm and tm.task_info[task_id]
@@ -92,6 +100,12 @@ local function broadcast_task(task_id)
         tostring(tma.stage), tostring(tma.current_target))
     XrrAlife():SendGetTask(task_id, tma.task_giver_id or 65535, tma.stage or 0,
                           tma.current_target or 0)
+    local se = tma.current_target and alife_object(tma.current_target)
+    if se then
+        _target_pos_sent[task_id] = { pos = vector():set(se.position), t = time_global() }
+    else
+        _target_pos_sent[task_id] = nil
+    end
 end
 
 function get_personal_item_count(section)
@@ -610,6 +624,28 @@ function apply()
                 self.id, tostring(prev_stage), tostring(self.stage),
                 tostring(prev_target), tostring(self.current_target))
             broadcast_task(self.id)
+        elseif self.current_target then
+            -- Drift re-broadcast: peers outside the target's online bubble
+            -- anchor on a static shadow at the last wire snapshot. An offline
+            -- target that keeps travelling — or one that switched offline
+            -- mid-route, freezing o_Position at the ~750-825m switch ring —
+            -- would otherwise pin peer markers at a stale point forever
+            -- (stage/target-id don't change for pure movement). Re-send when
+            -- the target moved >50m since the last send, at most every 5s.
+            local sent = _target_pos_sent[self.id]
+            local se = alife_object(self.current_target)
+            if se then
+                if not sent then
+                    -- No baseline (task reached peers via join bulk, which
+                    -- bypasses broadcast_task): seed from the current
+                    -- position — the join snapshot is at most seconds old.
+                    _target_pos_sent[self.id] = { pos = vector():set(se.position), t = time_global() }
+                elseif time_global() - sent.t > 5000
+                       and se.position:distance_to_sqr(sent.pos) > 2500 then
+                    printf("[xrRazom][quest] check_task target DRIFT id=%s -> rebroadcast", self.id)
+                    broadcast_task(self.id)
+                end
+            end
         end
     end
 
@@ -1060,8 +1096,10 @@ function apply()
     --      host-driven updates later in the session still pop (shared journal).
     --      The expiry is re-stamped every closed-gate tick (XrrTaskRestoreSilence
     --      Tick) so the window starts only when gameplay resumes, surviving an
-    --      arbitrarily long load / press-any-key dwell. OnPlayerTask is NOT marked,
-    --      so a host accepting a quest mid-session pops normally.
+    --      arbitrarily long load / press-any-key dwell. OnPlayerTask marks only
+    --      drift-only updates (same target id + stage, no forced state — pure
+    --      marker movement from the drift re-broadcast); a host accepting a
+    --      quest or advancing a stage mid-session still pops normally.
     local _orig_nm_send_task = news_manager.send_task
     news_manager.send_task = function(actor, type, tsk)
         if _G.xrr_restoring_tasks then return end
@@ -1140,6 +1178,7 @@ function on_game_start()
         watched_sections = {}
         task_watch = {}
         temp_npc_entry = nil
+        _target_pos_sent = {}
     end)
 end
 
