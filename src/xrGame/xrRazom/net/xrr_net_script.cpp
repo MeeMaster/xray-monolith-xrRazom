@@ -19,6 +19,9 @@
 #include "ai_space.h"
 #include "level_graph.h"
 #include "game_level_cross_table.h"
+#include "alife_simulator.h"         // PinShadow: se lookup for shadow anchors
+#include "alife_object_registry.h"
+#include "xrServer_Objects_ALife.h"
 #include <iterator>  // std::advance for unordered_set iteration in send-to enum
 
 void xrr_set_news_sound(LPCSTR sound);
@@ -411,6 +414,23 @@ static u16 lua_alife_local_item_by_host(XrrAlifeFacade*, u32 host_id)
 static void lua_alife_peer_npc_killed(XrrAlifeFacade*, u32 host_id)
 { M()->rpc_peer_npc_killed(host_id); }
 
+// Pins a peer-local shadow anchor (xrr_create_shadow_npc): never switches
+// online (it's an invisible map-spot anchor, not a real entity) and never
+// saves (a shadow baked into a peer quicksave resurrects outside the dedup
+// registry as an untracked ghost). Done in C++ on the CSE base because the
+// Lua can_switch_online binding is missing on several server-class luabind
+// hierarchies (the quest-item shadow for "Recover stolen monolith equipment"
+// threw "attempt to call method 'can_switch_online' (a nil value)", aborting
+// the whole task handler).
+static void lua_alife_pin_shadow(XrrAlifeFacade*, u16 se_id)
+{
+    if (!ai().get_alife()) return;
+    CSE_ALifeDynamicObject* se = ai().alife().objects().object(se_id, true);
+    if (!se) return;
+    se->can_switch_online(false);
+    se->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+}
+
 static void lua_alife_send_get_task(XrrAlifeFacade*, pcstr task, u32 giver_id, u16 stage, u32 target_id)
 { M()->rpc_get_task(task, giver_id, stage, target_id); }
 
@@ -669,6 +689,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("GetServerIDByLocalID",  &lua_alife_server_to_local)
             .def("GetLocalIDByServerID",  &lua_alife_local_by_server)
             .def("GetLocalItemIDByHostID", &lua_alife_local_item_by_host)
+            .def("PinShadow",             &lua_alife_pin_shadow)
             .def("SendPeerNpcKilled",     &lua_alife_peer_npc_killed)
             .def("SendGetTask",              &lua_alife_send_get_task)
             .def("SendForcedTaskState",      &lua_alife_send_forced_task_state)

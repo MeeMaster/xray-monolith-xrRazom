@@ -123,8 +123,17 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
     -- find it later via _G.xrr_shadow_dedup. Return value is consumed only
     -- for the log line — we no longer store peer's resolved id (it goes stale
     -- when a shadow is superseded by a mirror after a level transition).
-    local anchor_id = xrr_resolve_task_anchor(task_mid,
+    -- pcall: an anchor failure must never abort the rest of this handler —
+    -- a thrown pin once killed the meta store AND the give below, losing the
+    -- task on the peer until the next broadcast. Anchoring is best-effort;
+    -- the resolver retries every check_task tick anyway.
+    local anchor_ok, anchor_id = pcall(xrr_resolve_task_anchor, task_mid,
         shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
+    if not anchor_ok then
+        log("[xrRazom][shadow] anchor pre-create failed task=" .. tostring(task_id)
+            .. " err=" .. tostring(anchor_id))
+        anchor_id = nil
+    end
 
     -- Store the STABLE host_id plus shadow meta. The task_functor wrap calls
     -- xrr_resolve_synced_target on every check_task tick to pick the best
@@ -406,6 +415,24 @@ local function resolve_live_target(host_id, expect_section)
     return nil
 end
 
+-- Once a host target resolves live (mirror arrived, item map landed, direct
+-- slot validated), any shadow still tracked for it is redundant — release it
+-- immediately instead of waiting for the one-shot post-join sweep. Without
+-- this, a shadow created during a resolution gap (e.g. join bulk before the
+-- world-item map populated) lingered for the rest of the session next to the
+-- real entity.
+local function release_superseded_shadow(host_id, live_id)
+    local dedup = _G.xrr_shadow_dedup
+    local sid = dedup and dedup[host_id]
+    if not sid or sid == live_id then return end
+    dedup[host_id] = nil
+    if alife_object(sid) then
+        release_shadow(sid)
+        log("[xrRazom][shadow] released superseded id=" .. tostring(sid)
+            .. " host_id=" .. tostring(host_id) .. " live=" .. tostring(live_id))
+    end
+end
+
 -- Resolves a host-srv task target to a peer-side alife slot for marker anchor.
 -- Chain: live resolution (mirror → item map → section-validated direct), then
 -- shadow spawn for targets that never enter peer's alife — off-level
@@ -419,7 +446,10 @@ function xrr_resolve_task_anchor(host_target_id,
     if not host_target_id or host_target_id <= 0 then return nil end
 
     local live = resolve_live_target(host_target_id, shadow_section)
-    if live then return live end
+    if live then
+        release_superseded_shadow(host_target_id, live)
+        return live
+    end
 
     if shadow_section and shadow_section ~= "" then
         return xrr_create_shadow_npc(host_target_id, shadow_section,
@@ -460,7 +490,10 @@ function xrr_resolve_synced_target(task_id)
     if type(synced) ~= "table" or not synced.host_id then return nil end
 
     local live = resolve_live_target(synced.host_id, synced.shadow_section)
-    if live then return live end
+    if live then
+        release_superseded_shadow(synced.host_id, live)
+        return live
+    end
 
     local sec = synced.shadow_section
     if sec and sec ~= "" then
@@ -484,9 +517,13 @@ end
 -- or any host entity outside the online bubble. Bypasses the alife():create
 -- Lua block via the original method saved in xrr_patch_client.apply.
 --
--- Pinned can_switch_online(false): without the pin the peer's engine a-life
--- onlines the shadow once the actor walks within switch_distance — a ghost
--- NPC next to (or instead of) the host's real entity.
+-- Pinned via XrrAlife():PinShadow — can_switch_online(false) so the peer's
+-- engine a-life never onlines the shadow (a ghost entity next to, or instead
+-- of, the host's real one), and flCanSave=FALSE so it never bakes into a
+-- peer quicksave (a saved shadow resurrects outside this dedup registry as
+-- an untracked ghost). Pinning is C++: the Lua se:can_switch_online binding
+-- is missing on several server-class hierarchies (quest items at least) and
+-- calling it threw, aborting the whole task handler mid-way.
 --
 -- Dedup-keyed by host_id — one shadow per host entity. When the host's
 -- snapshot moved (drift re-broadcast in xrr_patch_quests) or the section
@@ -517,7 +554,7 @@ function xrr_create_shadow_npc(host_id, section, x, y, z, lvid, gvid)
             .. " err=" .. tostring(se))
         return nil
     end
-    se:can_switch_online(false)
+    XrrAlife():PinShadow(se.id)
     _G.xrr_shadow_dedup[host_id] = se.id
     log("[xrRazom][shadow] created section=" .. tostring(section)
         .. " id=" .. tostring(se.id) .. " host_id=" .. tostring(host_id)
@@ -532,8 +569,16 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
     if not tm then return end
 
     -- Pre-create shadow if applicable; result consumed only for log.
-    local anchor_id = xrr_resolve_task_anchor(target_id,
+    -- pcall: same rationale as OnPlayerTask — a thrown anchor must not abort
+    -- the meta store / give below (a pin error here once dropped a whole task
+    -- from the join bulk).
+    local anchor_ok, anchor_id = pcall(xrr_resolve_task_anchor, target_id,
         shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
+    if not anchor_ok then
+        log("[xrRazom][shadow] anchor pre-create failed task=" .. tostring(task_id)
+            .. " err=" .. tostring(anchor_id))
+        anchor_id = nil
+    end
 
     -- Same table shape as OnPlayerTask — host_id + shadow meta. The wrap
     -- re-resolves at every check_task tick.
