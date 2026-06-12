@@ -120,6 +120,9 @@ function apply()
             give_info("start_equippment_handled")
         end
         printf("[xrRazom] new_game_equippment suppressed for peer (inventory is host-restored)")
+        -- consume the delay_new_game_autosave time event (vanilla returns true too);
+        -- without this the event re-fires the stub every tick for the whole session
+        return true
     end
     -- start_equippment_handled is per-character new-game bookkeeping — keep it off
     -- the wire so the give_info above (and the host's own marker) never crosses to
