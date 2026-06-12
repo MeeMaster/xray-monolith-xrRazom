@@ -581,6 +581,12 @@ void xrr_render_nameplates();
 // the cache doesn't carry stale entries across session boundaries.
 void xrr_nameplates_reset();
 
+// Draw the local connection-health warning (top-center text, severity-colored,
+// blinking at the top tier). Same CLevel::OnRender slot as the nameplates.
+// No-op when the session is healthy or inactive. State is produced at ~1 Hz by
+// xrr::nethealth::evaluate (main tick) and read here through atomics.
+void xrr_render_net_health();
+
 // Push the MCM toggle into the render-side atomic. Called from Lua (MCM
 // script) on module load and on each settings change. NEVER read Lua from
 // inside xrr_render_nameplates — OnRender runs concurrently with the alife

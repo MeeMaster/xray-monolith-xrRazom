@@ -1293,6 +1293,7 @@ void CLevel::OnRender()
 		return;
 	Game().OnRender();
 	xrr_render_nameplates();
+	xrr_render_net_health();
 	BulletManager().Render();
 
 	if (Device.m_SecondViewport.IsSVPFrame())

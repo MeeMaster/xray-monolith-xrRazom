@@ -289,6 +289,7 @@
     <ClInclude Include="core\xrr_lua_call.h" />
     <!-- net/ -->
     <ClCompile Include="net\xrr_net_handshake.cpp" />
+    <ClCompile Include="net\xrr_net_health.cpp" />
     <ClCompile Include="net\xrr_net_init.cpp" />
     <ClCompile Include="net\xrr_net_manager.cpp" />
     <ClCompile Include="net\xrr_net_manager_send.cpp" />
@@ -308,6 +309,7 @@
     <ClCompile Include="net\xrr_steam.cpp" />
     <ClCompile Include="net\xrr_transport.cpp" />
     <ClInclude Include="net\xrr_net_handshake.h" />
+    <ClInclude Include="net\xrr_net_health.h" />
     <ClInclude Include="net\xrr_net_init.h" />
     <ClInclude Include="net\xrr_steam.h" />
     <ClInclude Include="net\xrr_transport.h" />

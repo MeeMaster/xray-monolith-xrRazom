@@ -44,6 +44,9 @@
     <ClCompile Include="net\xrr_net_handshake.cpp">
       <Filter>net</Filter>
     </ClCompile>
+    <ClCompile Include="net\xrr_net_health.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
     <ClCompile Include="net\xrr_net_init.cpp">
       <Filter>net</Filter>
     </ClCompile>
@@ -102,6 +105,9 @@
       <Filter>net</Filter>
     </ClInclude>
     <ClInclude Include="net\xrr_net_handshake.h">
+      <Filter>net</Filter>
+    </ClInclude>
+    <ClInclude Include="net\xrr_net_health.h">
       <Filter>net</Filter>
     </ClInclude>
     <ClInclude Include="net\xrr_net_init.h">

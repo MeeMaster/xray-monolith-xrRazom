@@ -3,6 +3,7 @@
 #include "xrr_net_manager.h"
 #include "xrr_net_handshake.h"
 #include "xrr_net_rpc.h"
+#include "xrr_net_health.h"
 #include "xrr_transport.h"  // single-point transport (Steam SDK or standalone GNS)
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_lua_call.h"
@@ -670,6 +671,8 @@ void XrrNetManager::update(lua_State* L)
 
     XrrPdaSync::update();
 
+    update_connection_health();
+
     bool has_peers = !m_players.peers().empty();
     if (m_is_host && !m_had_peers && has_peers)
         xrr_net_unpause_for_multiplayer();
@@ -720,6 +723,33 @@ void XrrNetManager::poll_peer_progress()
     m_last_sent_rank = rank;
     m_last_sent_rep  = rep;
     rpc_peer_progress_report(rank, rep);
+}
+
+// ~1 Hz: gather the connections this process owns and drive the local
+// connection-health indicator (reuses vanilla max_ping_warn_*). Peer watches its
+// single host link; host watches every peer link and shows the worst. Local-only
+// — no wire traffic. When no session is active, clear so nothing lingers.
+void XrrNetManager::update_connection_health()
+{
+    const u32 now = Device.dwTimeGlobal;
+    if (now < m_net_health_next_ms) return;
+    m_net_health_next_ms = now + 1000;
+
+    xr_vector<xrr::nethealth::WatchedConn> conns;
+    if (m_is_host)
+    {
+        // Labelled per peer so the on-screen line names the affected player.
+        for (const auto& p : m_players.peers())
+            if (p.conn != k_HSteamNetConnection_Invalid)
+                conns.push_back({ p.conn, p.nickname.c_str() });
+    }
+    else if (m_client.is_connected())
+    {
+        // Unlabelled: the peer's one link is always "my connection to the host".
+        conns.push_back({ m_client.connection(), nullptr });
+    }
+
+    xrr::nethealth::evaluate(conns);  // empty → clears the indicator
 }
 
 void XrrNetManager::seed_peer_progress_baseline(s32 rank, s32 rep)
@@ -1033,6 +1063,11 @@ void XrrNetManager::end_session()
 {
     Msg("[xrRazom] end_session: is_host=%d is_lan=%d client_connected=%d",
         m_is_host, m_is_lan, m_client.is_connected());
+
+    // Drop the connection-health indicator so a stale warning never bleeds into
+    // the main menu / next session.
+    xrr::nethealth::clear();
+    m_net_health_next_ms = 0;
 
     // Notify connected peers that the session is ending before closing sockets.
     if (m_is_host && !m_players.peers().empty())

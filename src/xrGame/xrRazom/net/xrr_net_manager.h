@@ -653,6 +653,12 @@ private:
     void poll_peer_progress();
     s32         m_last_sent_rank{ 0 };
     s32         m_last_sent_rep{ 0 };
+
+    // ~1 Hz local connection-health indicator (reuses vanilla max_ping_warn_*).
+    // Gathers the connections this process owns (peer → host link; host → all peer
+    // links) and drives the on-screen warning. Throttled by m_net_health_next_ms.
+    void update_connection_health();
+    u32         m_net_health_next_ms{ 0 };
     u32         m_peer_progress_ctr{ 0 };
     bool        m_peer_progress_inited{ false };
     const void* m_last_actor_ptr{ nullptr };  // detects actor recreation (reload/rejoin)
