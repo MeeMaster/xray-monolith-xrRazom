@@ -736,6 +736,15 @@ void XrrNetManager::update_connection_health()
     m_net_health_next_ms = now + 1000;
 
     xr_vector<xrr::nethealth::WatchedConn> conns;
+    // Only watch links during a loaded session: the inbound-silence trigger
+    // assumes the remote streams continuously (player state / AI bulk), which
+    // is only true in-game. Join/load phases have legitimate quiet gaps and
+    // the on-screen warning can't usefully render there anyway.
+    if (!m_game_loaded)
+    {
+        xrr::nethealth::evaluate(conns);  // empty → clears state + indicator
+        return;
+    }
     if (m_is_host)
     {
         // Labelled per peer so the on-screen line names the affected player.

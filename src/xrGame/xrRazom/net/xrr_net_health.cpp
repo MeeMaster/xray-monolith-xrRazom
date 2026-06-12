@@ -28,13 +28,26 @@ namespace
     constexpr float QUAL_T4 = 0.30f;
 
     // Stall detection: the symptom we actually care about — link stays "Connected"
-    // but reliable traffic stops moving. GNS keeps buffering our outbound reliable
-    // bytes; the backlog climbs and never drains. If it stays backed up beyond
-    // STALL_MS, force the top tier regardless of the (possibly still-low) ping.
-    constexpr int   BACKLOG_BYTES = 2048;   // pending + sent-unacked reliable
-    constexpr u32   STALL_MS      = 3000;
+    // but real traffic stops moving. Two independent triggers, because the two
+    // ends of a dying link see different halves of the problem (field-verified
+    // 2026-06-12: host's reliable backlog tripped while the peer — whose sends
+    // were fine and who simply stopped RECEIVING — saw nothing):
+    //   outbound: our reliable backlog climbs and never drains
+    //   inbound:  the remote streams constantly during a live session (player
+    //             state / AI bulk / acks), so multi-second receive silence on a
+    //             "Connected" link means their traffic is being eaten in flight
+    constexpr int   BACKLOG_BYTES   = 2048;   // pending + sent-unacked reliable
+    constexpr u32   STALL_MS        = 3000;
+    constexpr float RECV_PPS_FLOOR  = 0.5f;   // below this = effectively silent
+    constexpr u32   RECV_SILENCE_MS = 5000;   // longer than STALL_MS: rides out
+                                              // host level-transition lulls
 
-    struct ConnState { u32 backlog_since_ms = 0; };
+    struct ConnState
+    {
+        u32  backlog_since_ms = 0;
+        u32  quiet_since_ms   = 0;
+        bool dumped           = false;  // one diagnostic dump per stall episode
+    };
     std::unordered_map<HSteamNetConnection, ConnState> s_conns;
 
     // Display list, written by evaluate() (main tick) and read by
@@ -52,6 +65,18 @@ namespace
     constexpr u32 MAX_ENTRIES = 8;
     Entry s_entries[MAX_ENTRIES];
     u32   s_entry_count = 0;
+
+    // MCM "show_net_health" — gates the on-screen warning ONLY. Detection and
+    // the one-shot stall dumps keep running regardless, so the field tracing
+    // survives players who turn the UI off. Plain bool: written from the MCM
+    // Lua setter (main thread) and read by the render hook (same thread).
+    bool s_show = true;
+
+    // Unattributed (peer-side "CONNECTION:") lines render only from this tier
+    // up — minor ping wobble is noise to a player who can't act on it. Host
+    // lines stay unfiltered: the host is the session operator and the named
+    // per-peer lines are its only early view of a degrading peer link.
+    constexpr int PEER_MIN_DISPLAY_TIER = 3;
 
     int tier_from_ping(int ping)
     {
@@ -73,8 +98,47 @@ namespace
         return 0;
     }
 
+    // Stall post-mortem into the game log, once per episode. The detailed dump
+    // is GNS's own multi-line report — current route (direct P2P vs which SDR
+    // relay), MTU, loss both ways, send buffer depth. Captured at the moment
+    // the stall trips so the friend's log answers "what was the link doing"
+    // without anyone reproducing it on demand. Reading it:
+    //   pending_reliable climbing while quality ~1.0 → MTU blackhole +
+    //     reliable head-of-line wedge (big packets dropped, keepalives pass)
+    //   route flapping relay↔direct                  → NAT/ICE path death
+    //   ping in the thousands                        → uplink saturation
+    void dump_stall_diagnostics(ISteamNetworkingSockets* sockets,
+                                HSteamNetConnection conn, pcstr label, pcstr reason,
+                                const SteamNetConnectionRealTimeStatus_t& st)
+    {
+        Msg("[xrRazom][nethealth] STALL(%s) on '%s': state=%d ping=%dms qual_local=%.2f qual_remote=%.2f "
+            "in=%.1fpps out=%.1fpps pend_unrel=%d pend_rel=%d unacked_rel=%d",
+            reason, (label && *label) ? label : "host-link", (int)st.m_eState, st.m_nPing,
+            st.m_flConnectionQualityLocal, st.m_flConnectionQualityRemote,
+            st.m_flInPacketsPerSec, st.m_flOutPacketsPerSec,
+            st.m_cbPendingUnreliable, st.m_cbPendingReliable, st.m_cbSentUnackedReliable);
+
+        char detail[4096];
+        const int rc = sockets->GetDetailedConnectionStatus(conn, detail, sizeof(detail));
+        if (rc < 0)
+        {
+            Msg("[xrRazom][nethealth] detailed status unavailable (rc=%d)", rc);
+            return;
+        }
+        // Multi-line blob (rc>0 = truncated to our buffer; log what we got).
+        // Msg one line at a time — the log writer handles long single lines
+        // poorly and per-line output keeps the dump grep-able.
+        for (char* line = detail; line && *line; )
+        {
+            char* nl = strchr(line, '\n');
+            if (nl) *nl = 0;
+            if (*line) Msg("[xrRazom][nethealth]   %s", line);
+            line = nl ? nl + 1 : nullptr;
+        }
+    }
+
     // Worst tier across one connection, plus whether it's an outright stall.
-    int evaluate_conn(HSteamNetConnection conn, int& out_ping, bool& out_stalled)
+    int evaluate_conn(HSteamNetConnection conn, pcstr label, int& out_ping, bool& out_stalled)
     {
         auto* sockets = SteamNetworkingSockets();
         if (!sockets) return 0;
@@ -104,14 +168,42 @@ namespace
         else
             cs.backlog_since_ms = 0;
 
-        const bool stalled =
-            (cs.backlog_since_ms != 0 && now - cs.backlog_since_ms >= STALL_MS)
-            || st.m_eState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally;
+        // Inbound-silence tracking — the receiving-end half of stall detection.
+        if (st.m_flInPacketsPerSec < RECV_PPS_FLOOR)
+        {
+            if (cs.quiet_since_ms == 0)
+                cs.quiet_since_ms = now;
+        }
+        else
+            cs.quiet_since_ms = 0;
+
+        pcstr reason = nullptr;
+        if (cs.backlog_since_ms != 0 && now - cs.backlog_since_ms >= STALL_MS)
+            reason = "backlog";
+        else if (cs.quiet_since_ms != 0 && now - cs.quiet_since_ms >= RECV_SILENCE_MS)
+            reason = "recv-silence";
+        else if (st.m_eState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
+            reason = "problem-detected";
+        const bool stalled = reason != nullptr;
 
         if (stalled)
         {
             tier        = 4;
             out_stalled = true;
+            if (!cs.dumped)
+            {
+                cs.dumped = true;
+                dump_stall_diagnostics(sockets, conn, label, reason, st);
+            }
+        }
+        else if (cs.dumped)
+        {
+            // Episode over — re-arm, and record that the link healed WITHOUT a
+            // reconnect (distinguishes a transient route hiccup from the
+            // wedged-until-rejoin reliable-stream case).
+            cs.dumped = false;
+            Msg("[xrRazom][nethealth] stall on '%s' cleared (ping=%dms)",
+                (label && *label) ? label : "host-link", st.m_nPing);
         }
         return tier;
     }
@@ -126,7 +218,7 @@ void evaluate(const xr_vector<WatchedConn>& conns)
         if (wc.conn == k_HSteamNetConnection_Invalid) continue;
         int  ping    = 0;
         bool stalled = false;
-        int  tier    = evaluate_conn(wc.conn, ping, stalled);
+        int  tier    = evaluate_conn(wc.conn, wc.label, ping, stalled);
         if (tier <= 0 || s_entry_count >= MAX_ENTRIES) continue;
 
         Entry& e = s_entries[s_entry_count++];
@@ -150,6 +242,11 @@ void clear()
     s_conns.clear();
     s_entry_count = 0;
 }
+
+void set_show(bool on)
+{
+    s_show = on;
+}
 }
 
 // Render hook — called from CLevel::OnRender right after xrr_render_nameplates.
@@ -162,7 +259,7 @@ void xrr_render_net_health()
 {
     using namespace xrr::nethealth;
 
-    if (s_entry_count == 0) return;
+    if (s_entry_count == 0 || !s_show) return;
 
     CGameFont* font = UI().Font().pFontGraffiti22Russian;
     if (!font) return;
@@ -188,6 +285,7 @@ void xrr_render_net_health()
     for (u32 i = 0; i < s_entry_count; ++i)
     {
         const Entry& e = s_entries[i];
+        if (!e.label[0] && e.tier < PEER_MIN_DISPLAY_TIER) continue;
         if (e.tier >= 4 && blanked) { y += line_h; continue; }
 
         string128 buf;

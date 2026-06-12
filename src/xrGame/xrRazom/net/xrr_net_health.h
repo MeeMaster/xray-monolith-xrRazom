@@ -37,4 +37,8 @@ namespace xrr::nethealth
     // Reset indicator state + per-connection stall tracking. Call on session
     // end so a stale indicator never lingers into the main menu.
     void clear();
+
+    // MCM "show_net_health": hide/show the on-screen warning. Detection and
+    // the one-shot stall log dumps are NOT affected — field tracing stays on.
+    void set_show(bool on);
 }

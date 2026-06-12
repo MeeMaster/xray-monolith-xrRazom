@@ -78,6 +78,12 @@
 	<string id="ui_mcm_xrrazom_show_players_hp_desc">
 		<text>Відображати список підключених гравців із тонкою смугою здоров'я у правому верхньому куті HUD.</text>
 	</string>
+	<string id="ui_mcm_xrrazom_show_net_health">
+		<text>Показувати попередження про з'єднання</text>
+	</string>
+	<string id="ui_mcm_xrrazom_show_net_health_desc">
+		<text>Екранне попередження при погіршенні з'єднання (висока затримка, втрата пакетів або відсутність відповіді). Діагностика пишеться в лог навіть коли вимкнено.</text>
+	</string>
 	<string id="ui_mcm_xrrazom_tag_duration">
 		<text>Час життя мітки (с)</text>
 	</string>

@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_net_manager.h"
+#include "xrr_net_health.h"         // xrr::nethealth::set_show (MCM toggle)
 #include "xrr_steam.h"              // xrr_steam_ready (transport==Steam predicate)
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"   // xrr_str_to_u64
@@ -42,6 +43,10 @@ static bool   lua_IsSteamMode(XrrNetManager*)     { return xrr_steam_ready(); }
 // called from Lua (main thread), never read Lua from the render path — see
 // xrr_engine_bridge.h note on xrr_nameplates_set_show.
 static void   lua_SetShowNames(XrrNetManager*, bool on) { xrr_nameplates_set_show(on); }
+
+// Push the MCM show_net_health toggle into the connection-health indicator.
+// Hides the on-screen warning only — stall detection + log dumps stay active.
+static void   lua_SetShowNetHealth(XrrNetManager*, bool on) { xrr::nethealth::set_show(on); }
 
 // Push the MCM ping-tag lifetime (seconds, 0 = until replaced) into
 // xrr_tag_sync.cpp.  Read at tag-place time on the main thread.
@@ -600,6 +605,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SetFriendFire",            &XrrNetManager::set_friendly_fire)
             .def("SetDrawPlayerMarks",       &XrrNetManager::set_draw_player_marks)
             .def("SetShowNames",             &lua_SetShowNames)
+            .def("SetShowNetHealth",         &lua_SetShowNetHealth)
             .def("SetTagDuration",           &lua_SetTagDuration)
             .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)
             .def("SetTeleportRadius",        &XrrNetManager::set_teleport_radius)

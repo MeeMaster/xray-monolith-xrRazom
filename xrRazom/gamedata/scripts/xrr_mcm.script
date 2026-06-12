@@ -18,6 +18,7 @@ function on_mcm_load()
             { id = "show_marks",        type = "check",  val = 1, def = true  },
             { id = "show_name",         type = "check",  val = 1, def = true  },
             { id = "show_players_hp",   type = "check",  val = 1, def = true  },
+            { id = "show_net_health",   type = "check",  val = 1, def = true  },
 
             -- Ping/tag lifetime in seconds (0 = stays until replaced/removed)
             { id = "tag_duration",      type = "track",  val = 2, min = 0, max = 300, step = 15, def = 60 },

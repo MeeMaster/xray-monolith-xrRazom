@@ -78,6 +78,12 @@
 	<string id="ui_mcm_xrrazom_show_players_hp_desc">
 		<text>Display a list of connected players with a thin health bar in the top-right of the HUD.</text>
 	</string>
+	<string id="ui_mcm_xrrazom_show_net_health">
+		<text>Show connection warnings</text>
+	</string>
+	<string id="ui_mcm_xrrazom_show_net_health_desc">
+		<text>On-screen warning when the connection degrades (high latency, packet loss, or no response). Diagnostics are still written to the log when disabled.</text>
+	</string>
 	<string id="ui_mcm_xrrazom_tag_duration">
 		<text>Ping tag lifetime (s)</text>
 	</string>
