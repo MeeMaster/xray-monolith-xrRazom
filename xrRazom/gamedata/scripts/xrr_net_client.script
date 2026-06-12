@@ -861,6 +861,22 @@ local function OnSessionEnd()
     xrr_session_cleanup()
 end
 
+-- Pre-game join flow: if the peer faction/loadout screen is up (no level yet,
+-- main menu hidden behind it), close it back to the menu and queue msg for the
+-- PendingError watchdog in ui_main_menu:Update — that watchdog resumes the
+-- moment the menu is shown again. Without this the screen stays up with a dead
+-- connection and Start silently falls back to a local single-player new game.
+-- Returns true when the screen was open and handled.
+local function close_faction_screen(msg)
+    local mm = ui_main_menu and ui_main_menu.INSTANCE
+    local dlg = mm and mm.peer_faction_dlg
+    if not (dlg and dlg:IsShown()) then return false end
+    local gm = XrrNet and XrrNet()
+    if gm and msg and msg ~= "" then gm:SetPendingError(msg) end
+    dlg:CloseToMenu()
+    return true
+end
+
 local function OnSessionReset(reason)
     reason = reason or 0
     local msg = "Host ended the session"
@@ -872,6 +888,11 @@ local function OnSessionReset(reason)
     local mm = main_menu and main_menu.INSTANCE
     if mm and mm.xrr_connecting then
         mm:OnXrrConnectFailed(msg)
+        return
+    end
+
+    if close_faction_screen(msg) then
+        log("[xrRazom] OnSessionReset — closed faction screen, error queued for menu")
         return
     end
 
@@ -895,6 +916,15 @@ end
 local function OnSessionLost(reason)
     log("[xrRazom] OnSessionLost — connection to host dropped"
         .. (reason and reason ~= "" and (": " .. reason) or ""))
+
+    -- C++ already set m_pending_error before firing this callback; passing the
+    -- same (or fallback) text just guarantees the menu watchdog has something.
+    local lost_msg = (reason and reason ~= "") and reason
+        or game.translate_string("ui_xrr_connection_failed")
+    if close_faction_screen(lost_msg) then
+        log("[xrRazom] OnSessionLost — closed faction screen, error queued for menu")
+        return
+    end
 
     local mm = main_menu and main_menu.INSTANCE
 

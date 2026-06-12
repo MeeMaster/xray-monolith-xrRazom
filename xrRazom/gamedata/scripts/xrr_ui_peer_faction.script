@@ -464,6 +464,15 @@ function UIPeerFaction:OnQuit()
         pcall(function() gm:EndSession() end)
     end
 
+    self:CloseToMenu()
+end
+
+-- Close back to the owning main menu without touching the session. Used by OnQuit
+-- and by the session-reset/lost path in xrr_net_client (there the connection is
+-- already being torn down by C++). Clears `submitted` so the cached dialog
+-- (ShowFactionUI reuses peer_faction_dlg) can submit again on a later reconnect.
+function UIPeerFaction:CloseToMenu()
+    self.submitted = nil
     self.owner:ShowDialog(true)
     self.owner:Show(true)
     if self:IsShown() then self:HideDialog() end

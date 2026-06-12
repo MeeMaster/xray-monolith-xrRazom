@@ -176,6 +176,9 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
 // processing. Loads the target save's .xrr_peers sidecar, sends LOAD_LEVEL
 // (with inventory) to peers that exist in the sidecar, sends SESSION_RESET
 // (reason=1) to peers without data, and resets all level-specific state.
+// Exception: a connected peer that has never created a character (still on the
+// faction/loadout screen) is kept — its PEER_CHARACTER_SELECT arrives later and
+// is handled against the loaded save's world, so the join flow just resumes.
 
 void XrrNetManager::on_host_save_load(pcstr save_name)
 {
@@ -265,6 +268,22 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
         }
         else
         {
+            // Pending joiner: connected but never in-game (has_character only
+            // flips in handle_peer_character_select / handle_client_ready).
+            // Keep the connection — there is no proxy, ready state, or sidecar
+            // entry to reconcile, and the faction screen's eventual
+            // PEER_CHARACTER_SELECT is built from the host's live position at
+            // handling time, i.e. the loaded save's world.
+            // (m_peer_db is still the pre-reload session db here; the entry was
+            // created by HELLO's ensure().)
+            const PeerPlayerData* cur = m_peer_db.find(nick.c_str());
+            if (cur && !cur->has_character)
+            {
+                Msg("[xrRazom] on_host_save_load: keeping pending peer '%s' (netid=%llu) — no character yet",
+                    nick.c_str(), peer.netid);
+                continue;
+            }
+
             // No sidecar data for this peer — disconnect with reason.
             XrrWriter w;
             w.w_u8(1);  // reason: no peer data in loaded save
