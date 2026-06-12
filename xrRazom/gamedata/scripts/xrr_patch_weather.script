@@ -231,13 +231,18 @@ local function apply_host()
 
     -- Broadcast weather to peers whenever select_weather runs (hourly transitions,
     -- forced post-emission change, sleep, etc.). This is the single source of truth.
+    -- The forced bit must mirror what the host's engine actually did: vanilla's
+    -- forced_weather_change_on_time_change flips `now` to true INSIDE select_weather
+    -- (after our argument was captured), so read it before calling through —
+    -- otherwise the host snaps while telling peers it blended.
     local WM = level_weathers.WeatherManager
     if WM then
         local _orig_select = WM.select_weather
         WM.select_weather = function(self, now)
+            local effective_now = now or self.forced_weather_change_on_time_change
             _orig_select(self, now)
             if self.weather_file then
-                XrrWorld():SendWeatherChanged(now and true or false)
+                XrrWorld():SendWeatherChanged(effective_now and true or false)
             end
         end
     end
@@ -390,7 +395,14 @@ function OnWeatherChanged(forced, weather_name)
         if psi_storm_manager and psi_storm_manager.is_started() then return end
     end
     if weather_name and weather_name ~= "" then
-        level.set_weather(weather_name, true)
+        -- Honor the host's forced/deferred semantics. Hourly transitions arrive
+        -- deferred: the engine keeps the current blend pair and folds the new
+        -- file in at the next env-section boundary — the same game-time boundary
+        -- the host crosses (clock is synced), so everyone blends in lockstep.
+        -- Forcing here (the old behaviour) snapped peers instantly while the
+        -- host eased over, leaving the host visibly behind for up to two game
+        -- hours. Join sync and sleep/post-emission changes still arrive forced.
+        level.set_weather(weather_name, forced and true or false)
     else
         _G.xrr_weather_forced = true
         local wm = level_weathers.get_weather_manager()
