@@ -459,6 +459,19 @@ enum class XrrMsgType : u8
     // section list (notes + articles), applied fully silently (paired with
     // ENCYCLOPEDIA_UNLOCKED). Payload: u16 count + count × (sz section).
     JOIN_ENCYCLOPEDIA     = 0x86,
+
+    // DOOR_STATE — any↔any runtime door state change (reliable). Carries the
+    // door's active xr_logic section name (e.g. "ph_door@open"), NOT a bool.
+    // The peer applies it via xr_logic.switch_to_section (xrr_apply_join_door_state),
+    // the SAME path JOIN_INTERACTABLES uses for doors — one source of truth. Syncing
+    // the section (vs the old INTERACT bool that called action_door:open_door/
+    // close_door raw) keeps st.closed + active_section in step with the host, so the
+    // peer's own door binder + on_actor_in_zone transitions don't fight the synced
+    // state, and the physics never welds shut out-of-band (the "door stuck until you
+    // hit it" bug — a hit fired hit_callback → switch_to_section, the clean reset).
+    // Routing matches INTERACT: originator → host; host applies + re-broadcasts to
+    // all peers except sender. Payload: u32 obj_id, str section.
+    DOOR_STATE            = 0x87,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

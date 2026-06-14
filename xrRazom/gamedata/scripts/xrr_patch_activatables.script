@@ -170,13 +170,18 @@ function apply()
     end
 
     -- ---- DOOR ----
+    -- Sync the xr_logic active section (e.g. "ph_door@open"), not a bool: the peer
+    -- re-runs switch_to_section so st.closed/active_section stay authoritative and the
+    -- physics never welds shut out-of-band (the "door stuck until you hit it" bug).
+    -- Mirrors the join-time door path (xrr_apply_join_door_state).
     function ph_door.action_door:use_callback(door, actor)
         if not self.object then return end
         if self.st.locked and self.st.snd_open_start then
             xr_sound.set_sound_play(self.object:id(), self.st.snd_open_start)
         end
         self:try_switch()
-        XrrWorld():SendInteract(self.object:id(), 1, self.st.closed)
+        local to = db.storage[self.object:id()]
+        XrrWorld():SendDoorState(self.object:id(), (to and to.active_section) or "")
     end
 
     ph_door.try_to_open_door = function(npc, opened_doors)

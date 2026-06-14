@@ -236,7 +236,7 @@ function OnForcedTaskState(player_netid, task_id, task_state)
     end
 end
 
--- typea=0 campfire, typea=1 door, typea=2 button
+-- typea=0 campfire, typea=2 button (doors moved to OnPlayerOpenDoorSection)
 function OnPlayerInteracted(player_netid, typea, obj_id, state)
     local obj = level.object_by_id(obj_id)
     if not obj then return end
@@ -249,21 +249,19 @@ function OnPlayerInteracted(player_netid, typea, obj_id, state)
                 cf:turn_off()
             end
         end
-    elseif typea == 1 then
-        OnPlayerOpenDoor(player_netid, obj_id, state)
     elseif typea == 2 then
         OnPlayerSwitchButton(player_netid, obj_id, state)
     end
 end
 
-function OnPlayerOpenDoor(player_netid, door_id, state)
-    local to   = db.storage[door_id]
-    local door = to and to.ph_door and to.ph_door.door_action
-    if not door or not door.open_door or not door.close_door then
-        log("[xrRazom] OnPlayerOpenDoor: door " .. tostring(door_id) .. " not found")
-        return
+-- Runtime door state. Routes through the same section-switch applier as the join
+-- path (xrr_apply_join_door_state → xr_logic.switch_to_section), which queues the
+-- state if the door's binder hasn't bound yet. Replaces the old raw
+-- open_door/close_door call that left active_section stale and could weld the door.
+function OnPlayerOpenDoorSection(door_id, section)
+    if xrr_apply_join_door_state then
+        xrr_apply_join_door_state(door_id, section)
     end
-    if state then door:close_door(false) else door:open_door(false) end
 end
 
 function OnPlayerSwitchButton(player_netid, button_id, state)
@@ -1018,7 +1016,7 @@ _G.OnPlayerTask             = OnPlayerTask
 _G.OnTaskSyncWith           = OnTaskSyncWith
 _G.OnForcedTaskState        = OnForcedTaskState
 _G.OnPlayerInteracted       = OnPlayerInteracted
-_G.OnPlayerOpenDoor         = OnPlayerOpenDoor
+_G.OnPlayerOpenDoorSection  = OnPlayerOpenDoorSection
 _G.OnPlayerSwitchButton     = OnPlayerSwitchButton
 _G.OnPlaySound              = OnPlaySound
 _G.OnJoinTask               = OnJoinTask

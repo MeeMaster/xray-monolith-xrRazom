@@ -17,6 +17,7 @@
 #include "Artefact.h"
 #include "ExplosiveItem.h"
 #include "Missile.h"
+#include "PhysicObject.h"  // CPhysicObject::get_door_vectors — door detection
 #include "../../xrServerEntities/PHSynchronize.h"
 #include "../../xrphysics/PhysicsShell.h"
 #include "../../xrphysics/PHObject.h"  // CPHObject::activate/is_active for contact-wake
@@ -136,6 +137,20 @@ static bool is_physics_prop(CObject* obj)
     // only on the flying m_fake_missile after Throw().
     if (!psh->PPhysicsShell()->isActive()) return false;
     if (psh->PHGetSyncItemsNumber() == 0) return false;
+    // Doors run a deterministic xr_logic state machine that BOTH host and peer
+    // simulate locally; we replicate the logic section (DOOR_STATE / the join-time
+    // door path), not the transform.  Excluding them from this kinematic physics-prop
+    // sync keeps the peer's door shell ENABLED, so action_door:open_door/close_door's
+    // joint forces actually move it — otherwise the bulk handler Disables the shell and
+    // the door welds wherever it spawned ("door stuck slightly open" / host action not
+    // mirrored).  get_door_vectors() is the structural door test (false unless the
+    // visual has a real "door" joint); it early-outs cheaply for plain debris props.
+    if (CPhysicObject* po = smart_cast<CPhysicObject*>(obj))
+    {
+        Fvector door_closed, door_open;
+        if (po->Visual() && po->get_door_vectors(door_closed, door_open))
+            return false;
+    }
     return true;
 }
 

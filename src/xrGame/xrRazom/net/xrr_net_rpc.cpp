@@ -102,6 +102,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::GAME_NEWS:             return "GAME_NEWS";
     case XrrMsgType::MONSTER_ABILITY_EFFECT:return "MONST_ABIL";
     case XrrMsgType::JOIN_INTERACTABLES:    return "JOIN_INTER";
+    case XrrMsgType::DOOR_STATE:            return "DOOR_STATE";
     case XrrMsgType::ANOMALY_ZONES_SYNC:    return "ANOM_ZONES";
     case XrrMsgType::CONTAINER_REQUEST:     return "CONT_REQ";
     case XrrMsgType::CONTAINER_CONTENTS:    return "CONT_CONT";

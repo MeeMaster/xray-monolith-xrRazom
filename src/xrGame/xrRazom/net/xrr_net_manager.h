@@ -105,6 +105,7 @@ public:
     void rpc_peer_anim_item(pcstr motion, float duration, pcstr sound, pcstr item);
     void rpc_peer_anim_loop_item(pcstr motion, float duration, pcstr sound, pcstr item);
     void rpc_interact(u16 obj_id, u8 type, bool state);
+    void rpc_door_state(u16 obj_id, pcstr section);
     void rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id);
     void rpc_forced_task_state(pcstr task_id, u8 state);
     void rpc_emission_psy(bool is_psy, bool active);

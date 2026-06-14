@@ -162,6 +162,20 @@ void XrrNetManager::rpc_interact(u16 obj_id, u8 type, bool state)
         send_to_host_reliable(XrrMsgType::INTERACT, w.buf);
 }
 
+// Runtime door state — carries the active xr_logic section name (not a bool); the
+// receiver re-runs switch_to_section so st.closed/active_section stay authoritative
+// and the door physics never welds shut out-of-band. See DOOR_STATE in xrr_net_rpc.h.
+void XrrNetManager::rpc_door_state(u16 obj_id, pcstr section)
+{
+    XrrWriter w;
+    w.w_u32(obj_id);
+    w.w_str(section ? section : "");
+    if (m_is_host)
+        send_rpc_all(XrrMsgType::DOOR_STATE, w.buf);
+    else
+        send_to_host_reliable(XrrMsgType::DOOR_STATE, w.buf);
+}
+
 void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id)
 {
     XrrWriter w;

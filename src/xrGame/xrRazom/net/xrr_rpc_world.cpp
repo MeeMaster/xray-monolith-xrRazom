@@ -16,20 +16,15 @@ void xrr_receive_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,
 
 // ── World / gameplay message handlers ────────────────────────────────────────
 
+// INTERACT carries campfire (type 0) and button (type 2) bools. Doors moved to the
+// dedicated DOOR_STATE message (section-string, applied via switch_to_section).
 static void handle_interact(lua_State* L, XrrReader& rd)
 {
     u32  obj_id = rd.r_u32();
     u8   t      = rd.r_u8();
     bool state  = rd.r_bool();
 
-    if (t == 1)
-    {
-        lua_pushnumber(L, 0);
-        lua_pushnumber(L, obj_id);
-        lua_pushboolean(L, state);
-        xrr_lua_call_safe(L, "OnPlayerOpenDoor", 3);
-    }
-    else if (t == 2)
+    if (t == 2)
     {
         lua_pushnumber(L, 0);
         lua_pushnumber(L, obj_id);
@@ -44,6 +39,18 @@ static void handle_interact(lua_State* L, XrrReader& rd)
         lua_pushboolean(L, state);
         xrr_lua_call_safe(L, "OnPlayerInteracted", 4);
     }
+}
+
+// Runtime door state — section-string apply, mirroring the join-time door path.
+static void handle_door_state(lua_State* L, XrrReader& rd)
+{
+    u32        obj_id  = rd.r_u32();
+    XrrStrView section = rd.r_str();
+    if (!rd.good()) return;
+
+    lua_pushnumber(L, obj_id);
+    lua_pushlstring(L, section.ptr, section.len);
+    xrr_lua_call_safe(L, "OnPlayerOpenDoorSection", 2);
 }
 
 static void handle_sound(lua_State* L, XrrReader& rd)
@@ -308,6 +315,22 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     {
     case XrrMsgType::INTERACT:
         handle_interact(L, rd);
+        {
+            auto* mgr = XrrNetManager::get();
+            if (mgr && mgr->is_host())
+            {
+                for (const auto& peer : mgr->get_player_manager()->peers())
+                {
+                    if (peer.conn == sender) continue;
+                    SteamNetworkingSockets()->SendMessageToConnection(
+                        peer.conn, raw.data(), static_cast<u32>(raw.size()),
+                        k_nSteamNetworkingSend_Reliable, nullptr);
+                }
+            }
+        }
+        return true;
+    case XrrMsgType::DOOR_STATE:
+        handle_door_state(L, rd);
         {
             auto* mgr = XrrNetManager::get();
             if (mgr && mgr->is_host())
