@@ -214,6 +214,10 @@ void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier, u32 mstate)
         m_actor_anim->set_safemode((flags & FLAG_SAFE) != 0);
     }
 
+    // Posture bits for the xr_meet patch (xrr_safemode / xrr_weapon_strapped).
+    m_xrr_safemode = (flags & FLAG_SAFE) != 0;
+    m_xrr_strapped = (flags & FLAG_STRAPPED) != 0;
+
     // "Body aims" = ready weapon in hand (Danger). Drives xrr_player_lean's spine/
     // shoulder pitch: armed → body bends with the look; relaxed (no MENTAL_LO: fists /
     // safe mode / PDA / slung) → upright, head-only look (no shoulder-wrench look-down).

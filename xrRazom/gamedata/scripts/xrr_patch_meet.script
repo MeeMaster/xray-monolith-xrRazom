@@ -1,0 +1,522 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  NPC meet reactions for peer proxies (host-side).
+
+  Vanilla xr_meet.Cmeet_manager hardwires every check to db.actor: the greet /
+  bye voice lines, the "lower your weapon" threat reaction (threat_na +
+  meet_stop/meet_hide_weapon), the step-aside (gtfo) shuffle and the squad
+  commander_threat stance all measure distance/visibility against the host
+  actor only — so host NPCs silently ignore peer proxies standing in their
+  face.
+
+  Model — host-only overlay on the vanilla meet scheme; all outputs ride
+  existing replication:
+    * voice lines  → xr_sound → npc:play_sound() → CSoundPlayer::play() hook
+                     (xrr_sound_send.cpp) → peers hear them on their mirror
+    * threat_na    → state_mgr → ALIFE_NPC_STATE_BULK anim/rotation sync
+    * AI cadence   → peer sim bubble already keeps NPC think-rate full near peers
+
+  Patches:
+    * Cmeet_manager:update        — vanilla pass first (host actor + all the
+      dialog/use/abuse/trade logic, untouched), then a peer overlay: per-peer
+      hello/bye flags + focus selection (nearest player in meet range drives
+      current_distance, so the meet action triggers for peers too).
+    * Cmeet_manager:update_state  — when the focus is a peer, evaluate the
+      anim/victim/far_snd condlists with the PEER as the actor argument
+      (xr_logic.pick_section_from_condlist forwards it to xr_conditions
+      functions) and aim look_object at the proxy.
+    * Cmeet_manager:set_start_distance — per-peer "already in range at scheme
+      init → don't greet" flag seeding, mirroring the vanilla actor path.
+    * evaluator_contact:evaluate  — gtfo bump + commander_threat react to any
+      player (host actor or proxy), not just db.actor.
+    * action_meet_wait:execute    — gtfo exit distance + commander_threat
+      look target use the nearest player.
+    * xr_conditions.actor_is_safemode / actor_has_weapon — when the actor
+      argument is a peer proxy, read the PEER's synced posture
+      (XrrPlayers():IsProxySafemode / IsProxyWeaponStrapped) instead of the
+      host actor's globals. The proxy keeps a strapped weapon as its active
+      item, so active_item() alone would misreport "gun in hand".
+
+  after_first_meet for peers: vanilla sets it only in notify_on_use (host
+  actor dialog). A peer dialog goes through the NPC_LOCK channel instead, so
+  handle_npc_lock (xrr_rpc_npc_trade.cpp) calls _G.xrr_on_peer_npc_talk on a
+  granted lock — without it, an armed neutral peer would keep getting the
+  "lower your weapon" reaction forever after already talking to the NPC.
+
+  Self-gates to host-with-peers; every entry point falls back to the saved
+  vanilla original otherwise (solo / peer / empty session = byte-identical).
+]]
+
+-- Saved vanilla originals, captured in apply().
+local _orig_mm_update         = nil
+local _orig_mm_update_state   = nil
+local _orig_mm_set_start_dist = nil
+local _orig_eva_evaluate      = nil
+local _orig_act_execute       = nil
+local _orig_actor_is_safemode = nil
+local _orig_actor_has_weapon  = nil
+
+-- Same set the vanilla evaluator uses to suppress gtfo during animpoints.
+local good_acts = { [xr_actions_id.animpoint_action + 1] = true }
+
+-- ── Helpers ────────────────────────────────────────────────────────────────
+
+local function meet_sync_active()
+    return XrrIsHosted() and XrrPlayers():GetPeerCount() > 0
+end
+
+-- Alive peer proxy game objects on this level (host-side ids).
+local function alive_proxies()
+    local out = {}
+    local players = XrrPlayers()
+    for i = 1, players:GetPeerCount() do
+        local cid = players:GetPeerLocalIdAt(i)
+        if cid and cid > 0 and cid ~= 65535 then
+            local obj = level.object_by_id(cid)
+            if obj and obj:alive() then
+                out[#out + 1] = obj
+            end
+        end
+    end
+    return out
+end
+
+-- Squared distance from pos to the nearest player (host actor or proxy).
+local function nearest_player_dist_sqr(pos)
+    local best = db.actor and db.actor:alive()
+        and db.actor:position():distance_to_sqr(pos) or math.huge
+    local proxies = alive_proxies()
+    for i = 1, #proxies do
+        local d = proxies[i]:position():distance_to_sqr(pos)
+        if d < best then best = d end
+    end
+    return best
+end
+
+-- Nearest player object to pos (falls back to db.actor).
+local function nearest_player(pos)
+    local best, best_d = db.actor, db.actor and db.actor:alive()
+        and db.actor:position():distance_to_sqr(pos) or math.huge
+    local proxies = alive_proxies()
+    for i = 1, #proxies do
+        local d = proxies[i]:position():distance_to_sqr(pos)
+        if d < best_d then best, best_d = proxies[i], d end
+    end
+    return best
+end
+
+-- True when npc sees any player or any player is within sqrt(dist_sqr) m.
+local function any_player_seen_or_near(npc, dist_sqr)
+    local npc_pos = npc:position()
+    if db.actor and db.actor:alive()
+        and (npc:see(db.actor) or db.actor:position():distance_to_sqr(npc_pos) <= dist_sqr) then
+        return true
+    end
+    local proxies = alive_proxies()
+    for i = 1, #proxies do
+        local p = proxies[i]
+        if npc:see(p) or p:position():distance_to_sqr(npc_pos) <= dist_sqr then
+            return true
+        end
+    end
+    return false
+end
+
+-- Copy of the file-local xr_meet get_vertex (not exported): random flank
+-- vertex for the commander_threat spread-out shuffle.
+local function get_vertex(npc)
+    local rnd1, ang = math.random(100)
+    if rnd1 < 43 then
+        ang = math.random(50, 60)
+    elseif rnd1 < 58 then
+        ang = math.random(160, 200)
+    else
+        ang = math.random(300, 310)
+    end
+    local dir = vector_rotate_y(npc:direction(), ang)
+    return npc:vertex_in_direction(npc:level_vertex_id(), dir, math.random(4, 6))
+end
+
+local function pick_num(who, npc, condlist, def)
+    return tonumber(xr_logic.pick_section_from_condlist(who, npc, condlist)) or def
+end
+
+-- ── Cmeet_manager:update — vanilla pass + peer overlay ─────────────────────
+
+local function mm_update(self)
+    if not meet_sync_active() then
+        self.xrr_focus_id = nil
+        return _orig_mm_update(self)
+    end
+
+    -- Pre-check the same 500ms throttle the original uses so the overlay runs
+    -- on the same cadence (the original re-checks with the same tg and passes).
+    local tg = time_global()
+    if self.__stimer and tg < self.__stimer then return end
+
+    -- Vanilla pass: host-actor sounds/current_distance + the whole dialog /
+    -- use / abuse / trade block (db.actor-only by design — peer dialog has its
+    -- own NPC_LOCK delegation path).
+    _orig_mm_update(self)
+
+    local npc = self.npc
+    local npc_pos = npc:position()
+    local proxies = alive_proxies()
+
+    -- Focus candidate from the vanilla pass (host actor / is_talking).
+    local focus_id, focus_state = nil, self.current_distance
+    local focus_dist = math.huge
+    if focus_state then
+        focus_id = AC_ID
+        if db.actor then focus_dist = db.actor:position():distance_to(npc_pos) end
+    end
+
+    if #proxies == 0 then
+        self.xrr_focus_id = focus_id
+        return
+    end
+
+    self.xrr_flags = self.xrr_flags or {}
+    local in_combat = state_mgr.is_npc_in_combat(npc)
+
+    for i = 1, #proxies do
+        local p = proxies[i]
+        local pid = p:id()
+        local dist = npc_pos:distance_to(p:position())
+        local visible = npc:see(p)
+        local fl = self.xrr_flags[pid]
+        if not fl then fl = {}; self.xrr_flags[pid] = fl end
+
+        -- Hello / bye, vanilla shape, condlists evaluated with the PEER as actor.
+        if visible then
+            if dist <= pick_num(p, npc, self.a.close_snd_distance, 0) then
+                if not fl.hello then
+                    fl.hello = true
+                    if not in_combat then
+                        local snd = self.a.close_snd_hello
+                            and xr_logic.pick_section_from_condlist(p, npc, self.a.close_snd_hello)
+                        if snd and snd ~= "nil" and snd ~= "" then
+                            xr_sound.set_sound_play(npc:id(), snd)
+                        end
+                    end
+                end
+            elseif dist <= pick_num(p, npc, self.a.far_snd_distance, 0) then
+                if fl.hello and not fl.bye then
+                    fl.bye = true
+                    if not in_combat then
+                        local snd = self.a.close_snd_bye
+                            and xr_logic.pick_section_from_condlist(p, npc, self.a.close_snd_bye)
+                        if snd and snd ~= "nil" and snd ~= "" then
+                            xr_sound.set_sound_play(npc:id(), snd)
+                        end
+                    end
+                end
+            end
+        end
+
+        -- Meet-range candidate ("close" beats "far"; nearest wins within a tier).
+        local is_close = visible and dist <= pick_num(p, npc, self.a.close_distance, 3)
+        local is_far   = visible and dist <= pick_num(p, npc, self.a.far_distance, 5)
+
+        if is_close then
+            if focus_state ~= "close" or dist < focus_dist then
+                focus_id, focus_state, focus_dist = pid, "close", dist
+            end
+        elseif is_far then
+            if not focus_state or (focus_state == "far" and dist < focus_dist) then
+                focus_id, focus_state, focus_dist = pid, "far", dist
+            end
+        elseif dist > self.a.reset_distance then
+            fl.hello = false
+            fl.bye = false
+        end
+    end
+
+    self.current_distance = focus_state
+    self.xrr_focus_id = focus_id
+end
+
+-- ── Cmeet_manager:update_state — peer-focused anim/victim/far_snd ──────────
+
+local function mm_update_state(self)
+    local fid = self.xrr_focus_id
+    if not (meet_sync_active() and fid and fid ~= AC_ID) then
+        return _orig_mm_update_state(self)
+    end
+
+    -- Re-resolve: the proxy can be released between update() ticks
+    -- (disconnect / level change) — fall back to the vanilla path then.
+    local focus = level.object_by_id(fid)
+    if not (focus and focus:alive()) then
+        self.xrr_focus_id = nil
+        return _orig_mm_update_state(self)
+    end
+
+    local npc = self.npc
+    local condlist = self.current_distance == "close" and self.a.close_anim or self.a.far_anim
+    local state = condlist and xr_logic.pick_section_from_condlist(focus, npc, condlist)
+
+    if state and state ~= "nil" and state ~= "" then
+        local victim_str = xr_logic.pick_section_from_condlist(focus, npc,
+            self.current_distance == "close" and self.a.close_victim or self.a.far_victim)
+        -- "actor" in a meet profile means "the player being met" — for a
+        -- peer-focused meet that's the proxy, so the NPC faces the peer.
+        local victim
+        if victim_str == "actor" then
+            victim = focus
+        else
+            victim = get_story_object(victim_str)
+        end
+        state_mgr.set_state(npc, state, nil, nil, {look_object = victim})
+    end
+
+    local snd = self.a.far_snd and xr_logic.pick_section_from_condlist(focus, npc, self.a.far_snd)
+    if snd and snd ~= "nil" and snd ~= "" then
+        xr_sound.set_sound_play(npc:id(), snd)
+    end
+end
+
+-- ── Cmeet_manager:set_start_distance — per-peer flag seeding ───────────────
+
+local function mm_set_start_distance(self)
+    _orig_mm_set_start_dist(self)
+    if not meet_sync_active() then return end
+    if not self.npc:alive() then return end
+
+    -- Mirror the vanilla "already in range at scheme init → don't greet /
+    -- don't say bye" seeding for each peer.
+    local npc = self.npc
+    local npc_pos = npc:position()
+    local proxies = alive_proxies()
+    if #proxies == 0 then return end
+
+    self.xrr_flags = self.xrr_flags or {}
+    for i = 1, #proxies do
+        local p = proxies[i]
+        local pid = p:id()
+        local dist = npc_pos:distance_to(p:position())
+        local visible = npc:see(p)
+        local is_far   = visible and dist <= pick_num(p, npc, self.a.far_distance, 5)
+        local is_close = visible and dist <= pick_num(p, npc, self.a.close_distance, 3)
+        local fl = self.xrr_flags[pid]
+        if not fl then fl = {}; self.xrr_flags[pid] = fl end
+        if is_close then
+            fl.hello = true
+        elseif is_far then
+            fl.bye = true
+        elseif dist > self.a.reset_distance then
+            fl.hello = false
+            fl.bye = false
+        end
+    end
+end
+
+-- ── evaluator_contact:evaluate — gtfo + commander_threat for any player ────
+
+local function eva_evaluate(self)
+    if not meet_sync_active() then
+        return _orig_eva_evaluate(self)
+    end
+
+    if not self.object:alive() then return false end
+    if self.a.meet_set ~= true then return false end
+    if not db.actor then return false end
+    if not db.actor:alive() then return false end
+
+    self.a.meet_manager:update()
+
+    if db.storage[self.object:id()].victim_surrender == AC_ID then
+        return true
+    end
+
+    if xr_wounded.is_wounded(self.object) then return false end
+    if self.object:best_enemy() ~= nil then return false end
+
+    local state = state_mgr.get_state(self.object)
+    if state == "search_corpse" or state == "pickup_crouch" then return false end
+
+    if (self.object:has_info("npcx_is_companion") or not get_object_story_id(self.object:id()))
+        and not self.object:is_talking() then
+        if self.a.gtfo == true then
+            return true
+        end
+        -- xrRazom: any player (host actor OR peer proxy) bumping into the NPC.
+        if nearest_player_dist_sqr(self.object:position()) < 1.5
+            and not good_acts[utils_obj.get_current_action_id(self.object)] then
+            self.a.dtimer = not self.a.dtimer and time_global() + 4000 or self.a.dtimer
+            if time_global() > self.a.dtimer then
+                self.a.dtimer = nil
+                self.a.gtfo = true
+                return true
+            end
+        end
+    end
+
+    local squad = self.object and get_object_squad(self.object)
+    local commander = squad and squad:commander_id() ~= self.object:id()
+        and level.object_by_id(squad:commander_id())
+    if commander and state_mgr.get_state(commander) == "threat_na"
+        and utils_obj.get_current_action_id(commander) == xr_actions_id.stohe_meet_base + 1 then
+        -- xrRazom: join the commander's stance if ANY player is seen / within 15m.
+        if any_player_seen_or_near(self.object, 225) then
+            self.a.commander_threat = true
+            return true
+        end
+    else
+        self.a.commander_threat = nil
+    end
+
+    return self.a.meet_manager.current_distance ~= nil
+end
+
+-- ── action_meet_wait:execute — gtfo exit + commander_threat target ─────────
+
+local function act_execute(self)
+    if not meet_sync_active() then
+        return _orig_act_execute(self)
+    end
+
+    action_base.execute(self)
+    local npc = self.object
+
+    if self.a.gtfo and self.a.can_gtfo == 'true' then
+        -- xrRazom: release when the NEAREST player backed off (vanilla: db.actor).
+        if npc:is_talking() or nearest_player_dist_sqr(npc:position()) > 4 then
+            utils_obj.send_to_nearest_accessible_vertex(npc, npc:level_vertex_id())
+            self.a.gtfo = nil
+            self.a.vertex_id = nil
+            self.a.stage = 0
+            return
+        end
+        if self.a.stage == 0 then
+            self.a.vertex_id = utils_obj.try_go_backward(npc, 5, self.a.vertex_id)
+            if self.a.vertex_id then
+                npc:set_desired_direction()
+                state_mgr.set_state(npc, "patrol")
+                self.a.stage = 1
+                self.a.dtimer = time_global() + 4000
+            end
+        elseif self.a.stage == 1 then
+            if npc:level_vertex_id() == self.a.vertex_id or time_global() > self.a.dtimer then
+                self.a.gtfo = nil
+                self.a.vertex_id = nil
+                self.a.stage = 0
+                return
+            end
+            utils_obj.send_to_nearest_accessible_vertex(npc, self.a.vertex_id)
+        end
+        return
+    elseif self.a.commander_threat then
+        -- xrRazom: face / check LOS against the nearest player, not db.actor.
+        local target = nearest_player(npc:position()) or db.actor
+        if self.a.stage == 0 then
+            if utils_obj.squad_in_los(npc, target) then
+                npc:set_desired_direction()
+                state_mgr.set_state(npc, "rush")
+                self.a.stage = 1
+                return
+            else
+                utils_obj.send_to_nearest_accessible_vertex(npc, npc:level_vertex_id(), "xr_meet")
+            end
+        elseif self.a.stage == 1 then
+            state_mgr.set_state(npc, "rush")
+
+            local squad = get_object_squad(npc)
+            local commander = squad:commander_id() and level.object_by_id(squad:commander_id())
+            self.a.vertex_id = get_vertex(commander) or npc:level_vertex_id()
+            self.a.vertex_id = utils_obj.send_to_nearest_accessible_vertex(npc, self.a.vertex_id, "xr_meet")
+
+            self.a.dtimer = time_global() + 3000
+            self.a.stage = 2
+            return
+        elseif self.a.stage == 2 then
+            npc:set_desired_direction()
+            state_mgr.set_state(npc, "rush")
+            if npc:level_vertex_id() == self.a.vertex_id then
+                self.a.stage = 0
+            else
+                if time_global() > self.a.dtimer then
+                    self.a.stage = 0
+                end
+            end
+            return
+        end
+        npc:set_desired_direction()
+        state_mgr.set_state(self.object, "threat_na", nil, nil, {look_object = target})
+        return
+    end
+    self.a.meet_manager:update_state()
+end
+
+-- ── xr_conditions posture overrides for proxies ────────────────────────────
+
+local function patched_actor_is_safemode(actor, npc)
+    if actor and XrrIsHosted() then
+        local id = actor:id()
+        if id ~= AC_ID and XrrPlayers():IsPlayerDummy(id) then
+            return XrrPlayers():IsProxySafemode(id)
+        end
+    end
+    return _orig_actor_is_safemode(actor, npc)
+end
+
+local function patched_actor_has_weapon(actor, npc)
+    if actor and XrrIsHosted() then
+        local id = actor:id()
+        if id ~= AC_ID and XrrPlayers():IsPlayerDummy(id) then
+            local obj = actor:active_item()
+            return obj ~= nil and IsWeapon(obj)
+                and not XrrPlayers():IsProxyWeaponStrapped(id)
+        end
+    end
+    return _orig_actor_has_weapon(actor, npc)
+end
+
+-- ── C++ → Lua: peer dialog counts as first meet ────────────────────────────
+
+-- Called from handle_npc_lock (xrr_rpc_npc_trade.cpp) on the host when a peer
+-- is granted the dialog lock on an NPC. Mirrors xr_meet.notify_on_use's
+-- storage.after_first_meet so the threat reaction clears after a first talk.
+function xrr_on_peer_npc_talk(npc_id)
+    local st = db.storage[npc_id]
+    if st then
+        st.after_first_meet = true
+    end
+end
+
+-- ── Lifecycle ───────────────────────────────────────────────────────────────
+
+-- Installed from xrr_callbacks.on_game_start.
+function apply()
+    if not (xr_meet and xr_meet.Cmeet_manager and xr_meet.evaluator_contact
+            and xr_meet.action_meet_wait) then
+        log("[xrRazom] meet sync: xr_meet classes missing — skipped")
+        return
+    end
+
+    _orig_mm_update         = xr_meet.Cmeet_manager.update
+    _orig_mm_update_state   = xr_meet.Cmeet_manager.update_state
+    _orig_mm_set_start_dist = xr_meet.Cmeet_manager.set_start_distance
+    xr_meet.Cmeet_manager.update             = mm_update
+    xr_meet.Cmeet_manager.update_state       = mm_update_state
+    xr_meet.Cmeet_manager.set_start_distance = mm_set_start_distance
+
+    _orig_eva_evaluate = xr_meet.evaluator_contact.evaluate
+    xr_meet.evaluator_contact.evaluate = eva_evaluate
+
+    _orig_act_execute = xr_meet.action_meet_wait.execute
+    xr_meet.action_meet_wait.execute = act_execute
+
+    _orig_actor_is_safemode = xr_conditions.actor_is_safemode
+    xr_conditions.actor_is_safemode = patched_actor_is_safemode
+
+    _orig_actor_has_weapon = xr_conditions.actor_has_weapon
+    xr_conditions.actor_has_weapon = patched_actor_has_weapon
+
+    log("[xrRazom] meet sync: NPC greet/threat reactions extended to peer proxies")
+end
+
+-- Export the C++ callback to _G (xray scripts run in a module env, not _G).
+_G.xrr_on_peer_npc_talk = xrr_on_peer_npc_talk

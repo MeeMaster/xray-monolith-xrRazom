@@ -187,7 +187,7 @@ static bool host_can_peer_talk(u32 npc_host_id, HSteamNetConnection sender)
     return true;
 }
 
-static void handle_npc_lock(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
+static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
     u32 npc_host_id = rd.r_u32();
     auto* mgr = XrrNetManager::get();
@@ -240,6 +240,13 @@ static void handle_npc_lock(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection
             XrrWriter bcast;
             bcast.w_u32(npc_host_id);
             mgr->send_rpc_all_except(sender, XrrMsgType::NPC_LOCK, bcast.buf);
+
+            // A peer talking to this NPC counts as its "first meet" — vanilla
+            // sets after_first_meet only via the host actor's own dialog use
+            // (xr_meet.notify_on_use), so without this the xr_meet threat
+            // reaction ("lower your weapon") never clears for armed peers.
+            lua_pushnumber(L, npc_host_id);
+            xrr_lua_call_safe(L, "xrr_on_peer_npc_talk", 1);
         }
         return;
     }

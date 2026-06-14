@@ -191,6 +191,32 @@ static u32 lua_players_peer_local_id_at(XrrPlayersFacade* f, u32 idx_1based)
     return (cid == u16(-1)) ? 0 : static_cast<u32>(cid);
 }
 
+// Peer weapon-posture queries for the xr_meet patch (xrr_patch_meet.script).
+// Host NPCs evaluating greet / "lower your weapon" reactions against a peer
+// proxy need the PEER's synced posture, not the host actor's:
+//   safemode  — weapon lowered (B key), synced FLAG_SAFE
+//   strapped  — weapon slung on back, synced FLAG_STRAPPED (the proxy keeps the
+//               strapped weapon as its active item, so active_item() alone
+//               misreports "weapon in hand")
+static CProxyStalker* find_proxy(u32 local_id)
+{
+    if (!g_pGameLevel) return nullptr;
+    CObject* obj = Level().Objects.net_Find(static_cast<u16>(local_id));
+    return smart_cast<CProxyStalker*>(obj);
+}
+
+static bool lua_players_proxy_safemode(XrrPlayersFacade*, u32 local_id)
+{
+    CProxyStalker* p = find_proxy(local_id);
+    return p && p->xrr_safemode();
+}
+
+static bool lua_players_proxy_strapped(XrrPlayersFacade*, u32 local_id)
+{
+    CProxyStalker* p = find_proxy(local_id);
+    return p && p->xrr_weapon_strapped();
+}
+
 static void lua_players_send_give_item(XrrPlayersFacade*, pcstr target_netid_str,
                                        u32 item_id)
 {
@@ -672,6 +698,9 @@ void XrrNetManager::script_register(lua_State* L)
             .def("GetPeerNicknameAt",            &lua_players_get_peer_nickname_at)
             .def("GetPeerHealthAt",              &lua_players_get_peer_health_at)
             .def("SendGiveItem",                 &lua_players_send_give_item)
+            // NPC-reaction (xr_meet) peer posture queries (xrr_patch_meet)
+            .def("IsProxySafemode",              &lua_players_proxy_safemode)
+            .def("IsProxyWeaponStrapped",        &lua_players_proxy_strapped)
             // Warfare auto-capture (host-side multi-actor proximity + peer tip)
             .def("NearestPlayerInRangeXZ",       &lua_players_nearest_in_range_xz)
             .def("SendWarfareTip",               &lua_players_send_warfare_tip),

@@ -353,6 +353,11 @@ function on_game_start()
     -- message. Self-gates to host-with-peers; vanilla fallback otherwise.
     xrr_patch_warfare.apply()
 
+    -- [HOOK 1h-meet] NPC meet reactions (greet/bye, "lower your weapon",
+    -- step-aside, commander threat) extended to peer proxies — host-side
+    -- overlay on xr_meet; outputs ride existing sound/anim replication.
+    xrr_patch_meet.apply()
+
     -- [HOOK 2] Per-module on_game_start registrations.
     xrr_patch_quests.on_game_start()
     xrr_net_server.on_game_start()

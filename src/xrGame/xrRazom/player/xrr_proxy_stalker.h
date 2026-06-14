@@ -63,6 +63,12 @@ public:
     // (Q/E lean) is ungated and unaffected.
     bool body_should_aim() const { return m_body_aim; }
 
+    // Last synced PLAYER_STATE posture bits, queried by the xr_meet patch via
+    // XrrPlayers() so host NPCs evaluate the PEER's weapon posture (not the
+    // host actor's) when deciding the "lower your weapon" reaction.
+    bool xrr_safemode()        const { return m_xrr_safemode; }
+    bool xrr_weapon_strapped() const { return m_xrr_strapped; }
+
     // Per-frame body-animation driver (ported CActor::g_SetAnimation). Invoked
     // from CStalkerAnimationManager::update_impl via xrr_proxy_drive_body_anim,
     // between the PEER_ANIM (script) layer and the stalker global/split path.
@@ -116,6 +122,10 @@ private:
 
     // Set from FLAG_MENTAL_LO in apply_flags; read by xrr_player_lean's pitch gate.
     bool m_body_aim = false;
+
+    // Set from FLAG_SAFE / FLAG_STRAPPED in apply_flags (see xrr_safemode()).
+    bool m_xrr_safemode = false;
+    bool m_xrr_strapped = false;
 
     // Strap gesture state: 0=none, 1=holstering (→ sling on finish), 2=drawing (→ idle).
     u8  m_strap_anim_kind     = 0;
