@@ -23,6 +23,18 @@ bool xrr_is_mirror_npc(u16 id);
 // must apply only to remote-player avatars, not generic NPC mirrors.
 bool xrr_is_player_dummy(u16 id);
 
+// True on the host while a Bar-arena monster fight is in its walk-in phase
+// (the local actor has bar_arena_spawn_monstr but not yet bar_arena_monstr_ready).
+// The arena monster is community-hostile to ALL players (the trace showed
+// relActor=1); vanilla relies on the player being unreachable behind the closed
+// arena door during walk-in, but the mobile peer proxy gets perceived and chased
+// out of the pit, so the monster never reaches its waypoint and the fight never
+// starts. The monster enemy gates use this to suppress proxy acquisition for that
+// window only; once the fight begins the proxy is a normal enemy again, so both
+// players are engaged. False off-host / solo / outside the window. Cheap (<=2
+// actor info-portion lookups, only ever reached for a player-dummy target).
+bool xrr_arena_walkin_active();
+
 class CAI_Stalker;
 
 // Called from CStalkerAnimationManager::update_impl, between the PEER_ANIM

@@ -14,6 +14,56 @@ local _old_item_parts_evaluate = item_parts.evaluate_parts
 local _old_item_parts_func_disassembly = item_parts.func_disassembly
 
 function apply()
+    -- Bar arena: the whole arena is vanilla single-player logic (static
+    -- restrictors driving a state machine over bar_arena_* info portions),
+    -- coupled across machines ONLY by the bidirectional info-portion sync. The
+    -- peer loads the same Bar level with its own copies of every arena object,
+    -- so without this both the host AND the peer run the SAME arena state
+    -- machine in parallel, toggling the shared bar_arena_* flags at different
+    -- times. The peer's copy corrupts the host: its buffer-stage restrictor hits
+    -- its timeout / mis-sequences (the peer's local actor isn't in the peer's
+    -- local arena zones), emits a bar_arena_* transition that syncs to the host
+    -- and stalls/resets the host's run — so the monster never becomes "ready",
+    -- "fight begin" never fires, and the forward door never opens. The arena
+    -- must be host-authoritative; the peer is a passive participant (walks in
+    -- through the host-synced doors, shoots the mirrored monster). So park the
+    -- DRIVER restrictors on the peer: skip their scheme tick so they neither run
+    -- timers nor emit/clear bar_arena_* infos.
+    --
+    -- Object names are from the live Bar level (host log), NOT the older
+    -- c:\tmp vanilla reference (this install has no bar_arena_spam / no
+    -- bar_dolg_megafone announcer; the buffer/airlock/fight sequence lives on
+    -- the bar_arena_sr / _start / _shluz / _fight quartet). Deliberately NOT
+    -- parked: the doors (bar_arena_door / _2 / _3 are physic_objects, must stay
+    -- reactive to the host-synced bar_arena_door_N_open) and the utility zones
+    -- (bar_arena_waiter[_out], _restrictor, _locator, _surge_hide* — surge-hide
+    -- must keep protecting the peer). Detection zones still populate
+    -- db.actor_inside_zones via the net_spawn zone callbacks (independent of the
+    -- scheme), which the later all-players start gate will use.
+    -- NOTE: bar_arena_triger + the totalizator (the gladiator/teleport+gear
+    -- path) ARE parked here too — leaving them live re-introduces the same
+    -- parallel-machine corruption for #2. That removes the peer's local
+    -- teleport+gear-swap, which is replaced by the host-coordinated path in the
+    -- gear-swap increment.
+    local ARENA_DRIVER_RESTR = {
+        bar_arena_sr               = true,  -- OLD-arena master state machine
+        bar_arena_sr_start         = true,  -- entry/buffer stage (timeout driver)
+        bar_arena_sr_shluz         = true,  -- airlock stage (door advance)
+        bar_arena_sr_fight         = true,  -- fight stage
+        bar_arena_rank_checker     = true,  -- reads the PEER's rank → wrong gating
+        bar_arena_check_death      = true,  -- arena death detection
+        bar_arena_triger           = true,  -- NEW-arena (gladiator) machine
+        bar_arena_totalizator      = true,  -- MLR totalizator machine
+        bar_arena_totalizator_remove = true,
+    }
+    local function is_arena_driver_restr(name)
+        if not name then return false end
+        if ARENA_DRIVER_RESTR[name] then return true end
+        -- bar_arena_comment_1[_NNNN] — fight/death commentary emitters
+        if name:find("^bar_arena_comment") then return true end
+        return false
+    end
+
     -- Force fresh custom-data init for physics objects and restrictors.
     -- The peer's new-game flow loads the same level twice (faction start →
     -- host redirect). The second load's save/load cycle leaves self.loaded=true
@@ -29,7 +79,14 @@ function apply()
 
     local _orig_restr_update = bind_restrictor.restrictor_binder.update
     bind_restrictor.restrictor_binder.update = function(self, delta)
+        if self.__xrr_arena_parked then return end
         if not self.initialized and db.actor then
+            if self.object and is_arena_driver_restr(self.object:name()) then
+                self.__xrr_arena_parked = true
+                printf("[xrRazom] arena: parked driver restrictor %s on peer",
+                       self.object:name())
+                return
+            end
             self.loaded = false
         end
         _orig_restr_update(self, delta)
