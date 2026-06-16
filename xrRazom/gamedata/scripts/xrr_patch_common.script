@@ -249,6 +249,44 @@ end
 -- proxy acquisition while xrr_arena_walkin_active() (bar_arena_spawn_monstr set,
 -- bar_arena_monstr_ready not). No Lua hook needed.
 
+-- Bar arena reward for ALL players. Both arena rewards are money-only:
+-- dialogs_bar.arena_give_reward (OLD monster) and new_arena_give_reward (NEW
+-- gladiator) relocate money to whoever talks to Arnie (the host). In co-op both
+-- players fought, so each peer should be paid the same. Capture the amount the
+-- host receives (via dialogs.relocate_money_to_actor) and broadcast it on the
+-- existing quest-reward channel (OnQuestReward → db.actor:give_money on each
+-- peer). Host-only broadcast; solo/peer never reach the broadcast (the peer
+-- doesn't talk to Arnie, and XrrIsHost gates it).
+local function patch_arena_reward_all()
+    if not (dialogs and dialogs_bar) then return end
+
+    local _capture = nil  -- nil except while an arena reward fn runs
+    if type(dialogs.relocate_money_to_actor) == "function" then
+        local _orig_relocate = dialogs.relocate_money_to_actor
+        dialogs.relocate_money_to_actor = function(fs, ss, m)
+            if _capture ~= nil then _capture = _capture + (tonumber(m) or 0) end
+            return _orig_relocate(fs, ss, m)
+        end
+    end
+
+    local function wrap_reward(name)
+        local fn = dialogs_bar[name]
+        if type(fn) ~= "function" then return end
+        dialogs_bar[name] = function(fs, ss)
+            _capture = 0
+            fn(fs, ss)                       -- host gets money (captured via relocate)
+            local m = _capture
+            _capture = nil
+            if m and m > 0 and XrrIsHost() and XrrNet() then
+                XrrAlife():SendQuestReward("__arena_reward", m, "", "")
+                printf("[xrRazom] arena: broadcast reward %s money to peers", tostring(m))
+            end
+        end
+    end
+    wrap_reward("arena_give_reward")
+    wrap_reward("new_arena_give_reward")
+end
+
 function apply()
     PROXY_CLSID = clsid and clsid.proxy_stalker
     patch_death_manager_proxy_guard()
@@ -257,4 +295,5 @@ function apply()
     patch_combat_ignore_proxy_bypass()
     patch_anomaly_before_activate_proxy_bypass()
     patch_heli_kill_attribution()
+    patch_arena_reward_all()
 end
