@@ -16,6 +16,7 @@
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_mirror_map.h"  // host→local world-item id translation
 #include "../sync/xrr_entity_release.h"  // xrr_release_entity (online-safe teardown)
+#include "../sync/xrr_send_to_peer.h"     // xrr_spawn_section_into_actor (arena loadout)
 #include "ai_space.h"
 #include "level_graph.h"
 #include "game_level_cross_table.h"
@@ -766,6 +767,7 @@ void XrrNetManager::script_register(lua_State* L)
         def("xrr_force_destroy_object",       static_cast<void(*)(u16)>(&xrr_force_destroy_object)),
         def("xrr_release_entity",             &xrr_release_entity),
         def("xrr_set_news_sound",             &xrr_set_news_sound),
-        def("xrr_pending_npc_lock_host_id",   &xrr_pending_npc_lock_host_id)
+        def("xrr_pending_npc_lock_host_id",   &xrr_pending_npc_lock_host_id),
+        def("xrr_spawn_actor_item",           &xrr_spawn_section_into_actor)
     ];
 }

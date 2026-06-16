@@ -40,11 +40,18 @@ function apply()
     -- must keep protecting the peer). Detection zones still populate
     -- db.actor_inside_zones via the net_spawn zone callbacks (independent of the
     -- scheme), which the later all-players start gate will use.
-    -- NOTE: bar_arena_triger + the totalizator (the gladiator/teleport+gear
-    -- path) ARE parked here too — leaving them live re-introduces the same
-    -- parallel-machine corruption for #2. That removes the peer's local
-    -- teleport+gear-swap, which is replaced by the host-coordinated path in the
-    -- gear-swap increment.
+    -- NOTE: bar_arena_triger (the NEW/gladiator machine) is deliberately NOT
+    -- parked. Unlike the OLD arena it is purely info+timer driven (no
+    -- actor-in-zone / afraid-timeout that diverges on the peer), so it runs in
+    -- lockstep on the peer off the synced bar_arena_fight_N — letting the peer
+    -- self-run its own teleport-in + gear-swap + exit (vanilla, per-player).
+    -- Parking it (early #1 attempt) broke that: the peer kept its inventory and
+    -- never teleported out, because the gear-swap (bar_arena_teleport) and exit
+    -- (bar_arena_teleport_2) are machine-driven. The gear-swap *correctness* is
+    -- handled elsewhere, NOT by parking: #2b (gear conflation) by making the arena
+    -- gear boxes per-actor local in C++ (xrr_is_arena_gear_box in xrr_container_sync),
+    -- and #2a (no match loadout) by the loadout re-spawn below. The MLR totalizator
+    -- stays parked for now (separate, untested).
     local ARENA_DRIVER_RESTR = {
         bar_arena_sr               = true,  -- OLD-arena master state machine
         bar_arena_sr_start         = true,  -- entry/buffer stage (timeout driver)
@@ -52,16 +59,21 @@ function apply()
         bar_arena_sr_fight         = true,  -- fight stage
         bar_arena_rank_checker     = true,  -- reads the PEER's rank → wrong gating
         bar_arena_check_death      = true,  -- arena death detection
-        bar_arena_triger           = true,  -- NEW-arena (gladiator) machine
-        bar_arena_totalizator      = true,  -- MLR totalizator machine
+        bar_arena_totalizator      = true,  -- MLR totalizator machine (untested)
         bar_arena_totalizator_remove = true,
     }
+    -- bar_arena_comment_* objects are deliberately NOT parked. One of them runs
+    -- bar_arena_comment_fight_1.ltx, which is the gladiator fight's announcer AND
+    -- its EXIT driver: on the victory-comment sound_end it fires =bar_arena_teleport_2
+    -- (teleport the player out + restore gear). Parking it left the peer stuck in
+    -- the arena after the match. The rest are sound-only crowd commentary
+    -- (bar_arena_comment_death_* → play_sound + clear bar_arena_public_death), which
+    -- is cosmetic on the peer and emits no OLD-arena driving info, so running them
+    -- there is safe. (OLD-arena passivity is enforced by the C++ monster-enemy gate
+    -- + the parked sr quartet, not by these.)
     local function is_arena_driver_restr(name)
         if not name then return false end
-        if ARENA_DRIVER_RESTR[name] then return true end
-        -- bar_arena_comment_1[_NNNN] — fight/death commentary emitters
-        if name:find("^bar_arena_comment") then return true end
-        return false
+        return ARENA_DRIVER_RESTR[name] == true
     end
 
     -- Force fresh custom-data init for physics objects and restrictors.
@@ -110,6 +122,44 @@ function apply()
         alife().create   = function(self, ...)
             callstack()
             log("!XRR: alife():create blocked on client")
+        end
+    end
+
+    -- Bar gladiator arena match loadout (issue #2a). The peer self-runs the
+    -- vanilla bar_arena_teleport, which spawns the match gear via
+    -- alife_create(section, ..., AC_ID). On a client that path errors
+    -- ("alife():object(id) invalid id specified" — clients can't allocate a-life
+    -- ids), so the peer entered the arena with no match gear. Fix: while
+    -- bar_arena_teleport runs, capture the loadout sections it tries to spawn
+    -- (still delegating to the original so the effect's bookkeeping is unchanged —
+    -- the failed spawn is a harmless no-op), then re-spawn each via the working
+    -- C++ client-spawn xrr_spawn_actor_item (CALifeSimulator__spawn_item2 with the
+    -- real local actor id — the same path that delivers send-to-peer gifts). Uses
+    -- the REAL deployed loadout (captured at runtime, not hardcoded). Peer-only
+    -- (this whole module is client-side); the host's native loadout spawn works.
+    if xr_effects and type(xr_effects.bar_arena_teleport) == "function" then
+        local _orig_arena_tp = xr_effects.bar_arena_teleport
+        local _orig_ac       = _G.alife_create
+        local _capturing     = nil   -- a table only while bar_arena_teleport runs
+
+        _G.alife_create = function(sec, pos, lid, gid, id, state)
+            if _capturing and sec then
+                _capturing[#_capturing + 1] = sec
+            end
+            return _orig_ac(sec, pos, lid, gid, id, state)
+        end
+
+        xr_effects.bar_arena_teleport = function(actor, npc, p)
+            _capturing = {}
+            _orig_arena_tp(actor, npc, p)   -- gear → box (works); loadout spawn fails (no-op)
+            local loadout = _capturing
+            _capturing = nil
+            local n = 0
+            for _, sec in ipairs(loadout) do
+                if xrr_spawn_actor_item(sec) then n = n + 1 end
+            end
+            printf("[xrRazom] arena: peer match loadout = %s/%s item(s) via client-spawn",
+                   tostring(n), tostring(#loadout))
         end
     end
 

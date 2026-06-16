@@ -41,6 +41,23 @@ static bool is_container_side(CObject* obj)
     return ea && !ea->g_Alive();
 }
 
+// Bar gladiator arena gear boxes (bar_arena_inventory_box / _box_2) are story
+// objects with the SAME id on host and peer. Each fighter's gear-swap stores its
+// own gear into "the box"; if container sync replicates that, both players' gear
+// merges into one logical box and bar_arena_teleport_2 restores the wrong owner's
+// gear — the reported "peer's gear lands on the host" when both fight at once.
+// Treat them as per-actor LOCAL: never sync their contents in either direction
+// (skip the CONTAINER_DELTA send AND the host content-push). Cheap: net_Find +
+// a name check, only on the (infrequent) container-move/box-add seams.
+static bool xrr_is_arena_gear_box(u16 box_id)
+{
+    CObject* o = Level().Objects.net_Find(box_id);
+    if (!o)
+        return false;
+    LPCSTR nm = *o->cName();
+    return nm && strstr(nm, "bar_arena_inventory_box") != nullptr;
+}
+
 void xrr_suppress_if_container(u16 from_id, u16 to_id, u16 item_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -104,6 +121,10 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active())
+        return;
+
+    // Arena gear boxes are per-actor local — never broadcast their moves.
+    if (xrr_is_arena_gear_box(from_id) || xrr_is_arena_gear_box(to_id))
         return;
 
     CObject* from_obj = Level().Objects.net_Find(from_id);
@@ -989,6 +1010,9 @@ void xrr_on_box_item_added(u16 box_id, u16 item_id)
     // Items arriving as part of a tracked actor<->container move are already
     // synced via CONTAINER_DELTA — don't double-broadcast those.
     if (xrr_is_container_transfer(item_id)) return;
+
+    // Arena gear boxes are per-actor local — never push their contents to peers.
+    if (xrr_is_arena_gear_box(box_id)) return;
 
     // First mark sets the window; later marks within it keep the same deadlines
     // (a multi-frame online-attach burst yields a single broadcast).

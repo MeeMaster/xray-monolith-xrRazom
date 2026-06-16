@@ -79,3 +79,12 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
     xrr_defer_item_props(se->ID, snap);
     return true;
 }
+
+bool xrr_spawn_section_into_actor(const char* section)
+{
+    if (!section || !*section)
+        return false;
+    XrrItemSnapshot snap;
+    snap.section = section;
+    return xrr_spawn_gift_into_actor(snap);
+}
