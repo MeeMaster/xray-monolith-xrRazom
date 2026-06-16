@@ -386,7 +386,7 @@ function apply()
     -- Artefact spawning: host only.
     function bind_anomaly_zone.anomaly_zone_binder:spawn_artefact_randomly() end
 
-    -- Legacy STogether per-evaluator / state+move-manager / strafe AI gating
+    -- Legacy per-evaluator / state+move-manager / strafe AI gating
     -- used to sit here; removed 2026-05-30. Mirror NPC AI is severed in C++
     -- (xrr_is_mirror_npc): CCustomMonster::UpdateCL early-returns (skips AI +
     -- script callbacks) and CAI_Stalker skips planner/sight/schedule Think, so

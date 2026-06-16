@@ -2,9 +2,6 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Based on reverse-engineered architecture of STogether (Werasik2aa / Monokit).
-  Rewritten under Ukrainian authorship.
-
   Module: Core — globals, DLL handles, alife wrappers, type helpers, settings.
 ]]
 
@@ -98,7 +95,7 @@ local function _mcm(key, default)
 end
 
 -- Read at module load time (forces MCM init_opt_base early, safe to call here).
--- Matches STogether pattern: never trigger init_opt_base inside a game callback.
+-- Never trigger init_opt_base inside a game callback.
 _G.ShowMarks        = _mcm("show_marks",        false)
 _G.ShowNames        = _mcm("show_name",         false)
 _G.ShowNetHealth    = _mcm("show_net_health",   true)

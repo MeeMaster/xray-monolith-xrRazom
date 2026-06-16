@@ -2,14 +2,10 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Based on reverse-engineered architecture of STogether (Werasik2aa / Monokit).
-  Rewritten under Ukrainian authorship.
-
   Module: Main menu override.
 
-  This file replaces Anomaly's main_menu UI. Trimmed from STogether's version:
-    - Removed the `btn_adst` / `btn_adst2` advertising buttons (Discord / Boosty
-      links to STogether's Russian community properties).
+  This file replaces Anomaly's main_menu UI. Trimmed down:
+    - Removed the `btn_adst` / `btn_adst2` advertising buttons.
     - Removed the `GetOurWebsite` dependency on the C++ DLL. Our replacement
       engine layer does not expose that method.
 
@@ -23,7 +19,6 @@
     Description: Load Dialog for STALKER
     Created:     28.10.2004   (GSC Game World)
     Modified:    2018/7/17, 2019/10/28 — Tronex
-                 STogether (Werasik2aa / Monokit) — added social buttons
                  2026-04-17 xrRazom — stripped social buttons
 ]]
 

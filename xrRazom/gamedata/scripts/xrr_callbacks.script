@@ -2,9 +2,6 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Based on reverse-engineered architecture of STogether (Werasik2aa / Monokit).
-  Rewritten under Ukrainian authorship.
-
   This is the single entry point. on_game_start() applies all patches once and
   registers all Anomaly callbacks. Nothing is patched at module load time.
 ]]
@@ -48,7 +45,7 @@ local function actor_on_first_update()
     XrrNet():SetGameLoaded(true)
     RestoreSettings()
 
-    -- Peer health HUD: slim xrMPE-style list above the companion HUD.
+    -- Peer health HUD: slim list above the companion HUD.
     xrr_peer_hud.activate_hud()
 
     -- CLIENT_READY moved to engine CActor::net_Spawn (XrrNetManager::on_local_actor_net_spawned).

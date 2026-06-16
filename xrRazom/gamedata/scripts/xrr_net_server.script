@@ -1,9 +1,6 @@
 --[[
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
-
-  Based on reverse-engineered architecture of STogether (Werasik2aa / Monokit).
-  Rewritten under Ukrainian authorship.
 ]]
 
 -- Nickname cache: populated on HELLO, used in OnClientReady, cleared on disconnect.

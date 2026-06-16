@@ -1,7 +1,7 @@
 --[[
   xrRazom — peer health HUD.
 
-  Slim xrMPE-style list of connected players (nickname + thin red bar) anchored
+  Slim list of connected players (nickname + thin red bar) anchored
   top-right above the vanilla companion_list. Mirrors the
   axr_companions.UICompanionList pattern: CUIScriptWnd attached to the HUD via
   AddDialogToRender, polled every refresh_ms inside Update().
