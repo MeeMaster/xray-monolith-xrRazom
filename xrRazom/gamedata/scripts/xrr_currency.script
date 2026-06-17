@@ -1,0 +1,13 @@
+-- xrRazom: single source of truth for the in-game currency suffix.
+-- Money is a plain integer everywhere in the engine; "RU" was only ever a
+-- display string glued on at each call site. Route every money readout through
+-- here so the unit is defined once (st_xrr_currency in ui_xrrazom.xml).
+
+function suffix()
+	return game.translate_string("st_xrr_currency")
+end
+
+-- amount may be a number or an already-formatted string (e.g. "..." for rich NPCs)
+function money(amount)
+	return tostring(amount) .. " " .. suffix()
+end

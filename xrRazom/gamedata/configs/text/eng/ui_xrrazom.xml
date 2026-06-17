@@ -27,6 +27,11 @@
 		<text>%s sent you an item!</text>
 	</string>
 
+	<!-- In-game currency unit (suffix after money amounts) -->
+	<string id="st_xrr_currency">
+		<text>UAH</text>
+	</string>
+
 	<!-- Keybinding (Controls options screen) -->
 	<string id="kb_grp_xrrazom">
 		<text>xrRazom Co-op</text>

@@ -1,0 +1,133 @@
+--[[ xrRazom: currency-unit patch (RU -> st_xrr_currency)
+
+  Money is a plain integer in the engine; the unit suffix was only ever a raw
+  " RU" string literal concatenated at each display site (there is NO C++ choke
+  point -- the engine never formats the unit, the only C++ money-format is the
+  dormant MP deathmatch buy menu).
+
+  xrRazom ships no copies of the affected vanilla/Tronex scripts (ui_inventory,
+  pda, utils_ui, ui_companion_inv, inventory_upgrades, ui_mm_faction_select),
+  so every site is handled here by monkey-patch -- no full-file override, no
+  merge burden against Anomaly updates.
+
+  Pattern: let the vanilla function run, then rewrite the " RU" it produced --
+  on a string field, on a widget (GetText/SetText), or on its return value.
+  Re-stamping is idempotent: once rebranded the string has no " RU" left, so a
+  per-frame Update re-applies cleanly.
+
+  Timing split: in-game screens are patched from apply() on game start; the
+  new-game faction screen lives at the main menu (before any game loads) and is
+  patched from apply_menu(), called by main_menu:__init().
+]]
+
+-- Replace the bare " RU" suffix with the configured unit. Guards non-strings so
+-- it is safe to drop onto any return value / widget readout / table field.
+local function rebrand(s)
+	if type(s) ~= "string" then return s end
+	return (s:gsub(" RU", " " .. xrr_currency.suffix()))
+end
+
+-- Re-stamp a CUITextWnd in place (no-op if the widget or its text is absent).
+local function restamp(wnd)
+	if wnd then wnd:SetText(rebrand(wnd:GetText())) end
+end
+
+----------------------------------------------------------------------------
+-- In-game screens (applied on game start)
+----------------------------------------------------------------------------
+local _applied = false
+
+function apply()
+	if _applied then return end
+	_applied = true
+
+	-- ui_inventory.UIInventory:UpdateCharacter -> player / NPC money readouts
+	if ui_inventory and ui_inventory.UIInventory then
+		local UIInv = ui_inventory.UIInventory
+
+		local _UpdateCharacter = UIInv.UpdateCharacter
+		function UIInv:UpdateCharacter()
+			_UpdateCharacter(self)
+			restamp(self.player_money)
+			restamp(self.npc_up_money)
+			restamp(self.npc_money)
+		end
+
+		-- TMode_UpdatePrice(ele_txt, ele_btn, bag) -> disassemble total cost
+		local _TMode_UpdatePrice = UIInv.TMode_UpdatePrice
+		function UIInv:TMode_UpdatePrice(ele_txt, ele_btn, bag)
+			_TMode_UpdatePrice(self, ele_txt, ele_btn, bag)
+			restamp(ele_txt)
+		end
+	end
+
+	-- pda.get_stat(index) -> PDA stats "money" row (index 18) returns the string
+	if pda and pda.get_stat then
+		local _get_stat = pda.get_stat
+		pda.get_stat = function(index) return rebrand(_get_stat(index)) end
+	end
+
+	-- utils_ui.UICellItem:Check_TradeMode -> self.flags.value_str = "...: N RU"
+	if utils_ui and utils_ui.UICellItem then
+		local _Check_TradeMode = utils_ui.UICellItem.Check_TradeMode
+		function utils_ui.UICellItem:Check_TradeMode(obj, sec)
+			local r = _Check_TradeMode(self, obj, sec)
+			if self.flags then
+				self.flags.value_str = rebrand(self.flags.value_str)
+			end
+			return r
+		end
+	end
+
+	-- utils_ui.UIInfoUpgr:Update -> self.cost:SetText("N RU")
+	if utils_ui and utils_ui.UIInfoUpgr then
+		local _Update = utils_ui.UIInfoUpgr.Update
+		function utils_ui.UIInfoUpgr:Update(upgr, prereq, installed)
+			_Update(self, upgr, prereq, installed)
+			restamp(self.cost)
+		end
+	end
+
+	-- ui_companion_inv.UICompanionInv:Reset -> player_money / npc_money SetText
+	if ui_companion_inv and ui_companion_inv.UICompanionInv then
+		local _Reset = ui_companion_inv.UICompanionInv.Reset
+		function ui_companion_inv.UICompanionInv:Reset(npc)
+			_Reset(self, npc)
+			restamp(self.player_money)
+			restamp(self.npc_money)
+		end
+	end
+
+	-- inventory_upgrades: functors that *return* a string carrying " RU"
+	-- (engine resolves these by name from the module table at call time, so a
+	--  table-field swap is honoured -- same mechanism xrr_patch_inventory uses).
+	if inventory_upgrades then
+		if inventory_upgrades.prereq_functor_a then
+			local _orig = inventory_upgrades.prereq_functor_a
+			inventory_upgrades.prereq_functor_a = function(...) return rebrand(_orig(...)) end
+		end
+		if inventory_upgrades.question_repair_item then
+			local _orig = inventory_upgrades.question_repair_item
+			inventory_upgrades.question_repair_item = function(...) return rebrand(_orig(...)) end
+		end
+	end
+end
+
+----------------------------------------------------------------------------
+-- Main-menu screens (applied at menu init, before any game loads)
+----------------------------------------------------------------------------
+local _applied_menu = false
+
+function apply_menu()
+	if _applied_menu then return end
+	_applied_menu = true
+
+	-- ui_mm_faction_select.UINewGame:UpdateMoney -> self.text_money:SetText
+	if ui_mm_faction_select and ui_mm_faction_select.UINewGame then
+		local _UpdateMoney = ui_mm_faction_select.UINewGame.UpdateMoney
+		function ui_mm_faction_select.UINewGame:UpdateMoney()
+			_UpdateMoney(self)
+			restamp(self.text_money)
+		end
+	end
+end

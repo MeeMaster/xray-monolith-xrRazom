@@ -290,6 +290,10 @@ function on_game_start()
     -- [HOOK 1b-inventory] "Send to <peer>" RMB entries in the Tronex UIInventory.
     xrr_patch_inventory.apply()
 
+    -- [HOOK 1b-currency] Rebrand the " RU" money suffix on vanilla screens we
+    -- don't ship as overrides (utils_ui / ui_companion_inv / inventory_upgrades).
+    xrr_patch_currency.apply()
+
     -- [HOOK 1a] Client simulation patches (Sprint A — xrr_patch_client promoted).
     -- Runs after xrr_patch_world so its NOPs (door/campfire AI) take precedence on peer.
     if XrrIsClient() then

@@ -42,6 +42,9 @@ function main_menu:__init() super()
     self.mbox_mode = 0
     self:InitControls()
     self:InitCallBacks()
+    -- Rebrand the " RU" money suffix on the new-game faction screen (pre-game,
+    -- so on_game_start is too late). Idempotent.
+    xrr_patch_currency.apply_menu()
     SendScriptCallback("main_menu_on_init", self)
     RegisterScriptCallback("on_localization_change", self)
     if not level.present() then
