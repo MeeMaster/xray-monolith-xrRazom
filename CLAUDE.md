@@ -33,7 +33,7 @@ When a sync does markedly **more** than vanilla does for the same visible effect
 ```
 
 Toolchain: MSVC v143, Win10 SDK 10.0.22621.0, `/std:c++17`.  
-Solution: `src/engine-vs2022.sln`, project: `src/xrGame/xrRazom/xrRazom.vcxproj`.
+Solution: `src/engine.sln`, project: `src/xrGame/xrRazom/xrRazom.vcxproj`.
 
 Deploy targets: `D:\Games\Anomaly xrRazom\` (host) and `D:\Games\Anomaly xrRazom Peer\` (Sandboxie peer).
 
