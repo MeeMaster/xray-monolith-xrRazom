@@ -99,6 +99,7 @@ function main_menu:InitCallBacks()
     self:AddCallback("btn_ret",         ui_events.BUTTON_CLICKED,               self.OnButton_return_game,          self)
     self:AddCallback("btn_lastsave",    ui_events.BUTTON_CLICKED,               self.OnButton_last_save,            self)
     self:AddCallback("btn_mcm",         ui_events.BUTTON_CLICKED,               self.OnButton_mcm_clicked,          self)
+    self:AddCallback("btn_originals",   ui_events.BUTTON_CLICKED,               self.OnButton_originals_clicked,    self)
 
     -- message box
     self:AddCallback("msg_box", ui_events.MESSAGE_BOX_OK_CLICKED,     self.OnMsgOk,           self)
@@ -119,11 +120,7 @@ function main_menu:OnButton_mcm_clicked()
     if not ui_mcm then return end
     printf("MCMBTN press")
     if (self.mcm_dlg == nil) then
-        if type(ui_mcm.UI_MCM) ~= "table" then
-            self.mcm_dlg = ui_mcm.UI_MCM()
-        else
-            self.mcm_dlg = ui_mcm.UIMCM()
-        end
+        self.mcm_dlg = ui_mcm.UI_MCM()
         self.mcm_dlg.owner = self
     end
 
@@ -131,6 +128,13 @@ function main_menu:OnButton_mcm_clicked()
     self:HideDialog()
     self:Show(false)
     self.mcm_dlg:Reset_last_opt()
+end
+
+-- "Original Games" — opens the official STALKER store page (where to buy the
+-- original GSC titles). Vanilla Anomaly behaviour, restored via the intact engine
+-- binding (game.open_originals_link → ShellExecute).
+function main_menu:OnButton_originals_clicked()
+    game.open_originals_link()
 end
 
 function main_menu:OnButton_multiplayer_clicked()
