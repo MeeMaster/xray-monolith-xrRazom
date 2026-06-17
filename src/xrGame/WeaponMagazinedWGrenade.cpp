@@ -508,6 +508,15 @@ void CWeaponMagazinedWGrenade::LaunchGrenade()
 		VERIFY(pGrenade);
 		pGrenade->SetInitiator(H_Parent()->ID());
 
+		// xrRazom: per-grenade fire replication. In GL mode the actor/NPC fires via
+		// Action(kWPN_FIRE) → LaunchGrenade, bypassing CWeaponMagazined::OnShot where
+		// the bullet shot-hook lives — so the underbarrel shot never reached the
+		// ACTOR_SHOTS / NPC_SHOTS channel. Feed it here: the local actor → ACTOR_SHOTS,
+		// a host NPC → NPC_SHOTS. Mirror/proxy replays are filtered out inside the hook
+		// (peer side bails, host-side player dummies are skipped), so no fire loop.
+		if (!firer_is_mirror)
+			xrr_on_weapon_shot(smart_cast<CGameObject*>(H_Parent()));
+
 		if (Local() && OnServer())
 		{
 			VERIFY(m_magazine.size());
