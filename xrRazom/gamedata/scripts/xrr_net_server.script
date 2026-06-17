@@ -228,11 +228,42 @@ end
 -- Runtime A-Life delta callbacks moved to C++:
 --   game_object_on_net_spawn → xrr_on_object_net_spawn (CGameObject::net_Spawn hook)
 --   npc_on_death_callback    → xrr_on_entity_die       (CEntityAlive::Die hook)
+-- Quest / NPC-PDA / achievement reward stashes funnel their (late) content
+-- through treasure_manager.set_random_stash. By the time it runs the target
+-- invbox is usually already online (spawn_local / nearby PDA-target boxes), so
+-- the C++ box-online eager pass has long since fired against an empty cache.
+-- Re-run the idempotent eager spawn right after the content lands so the loot
+-- exists immediately; the items entering the box fire InventoryBox.cpp's
+-- xrr_on_box_item_added hook, which broadcasts the contents to peers next tick.
+-- Net effect: a peer-first open now behaves exactly like a host-first open.
+--
+-- Host-only at call time: try_spawn_treasure is NOPed on peers, and
+-- xrr_patch_pda's received-stash handler also calls set_random_stash peer-side
+-- (to draw the map hint) where it must NOT spawn anything locally.
+local _xrr_set_random_stash_wrapped = false
+local function xrr_wrap_set_random_stash()
+    if _xrr_set_random_stash_wrapped then return end
+    if not (treasure_manager and treasure_manager.set_random_stash) then return end
+    _xrr_set_random_stash_wrapped = true
+
+    local _orig = treasure_manager.set_random_stash
+    treasure_manager.set_random_stash = function(no_spot, hint, bonus_items, id, dbg)
+        local ret = _orig(no_spot, hint, bonus_items, id, dbg)
+        -- ret is the box id only when content was actually placed (caches[ret]
+        -- set to a string); nil/empty boxes and dbg simulations return nil.
+        if ret and not dbg and XrrIsHost() and xrr_ensure_box_loot then
+            xrr_ensure_box_loot(ret)
+        end
+        return ret
+    end
+end
+
 function on_game_start()
     xrr_register_cleanup(function()
         player_nicknames = {}
         player_ready = {}
     end)
+    xrr_wrap_set_random_stash()
 end
 
 function xrr_on_stash_cleaned(host_id)
@@ -290,13 +321,29 @@ function IsUsedStorage(npc)
 end
 
 -- Returns true if items were freshly spawned (caller must defer the send).
+--
+-- The spawn gate is treasure_manager.caches[id], NOT the loot_dropped se_save_var:
+--   * caches[id] == "<sections>"  -> content planned, not yet spawned (spawn now)
+--   * caches[id] == true          -> already spawned (try_spawn_treasure flips it
+--                                    to true BEFORE the spawn loop, so re-entry is
+--                                    a no-op — no duplicate loot)
+--   * caches[id] == false / nil   -> empty or already looted
+--
+-- caches is persisted via treasure_manager.save_state, so this recovers a box
+-- whose content was assigned in a PRIOR session but never spawned. Quest / NPC-PDA
+-- "coordinate" reward stashes (purple map icon) assign their content late, via
+-- set_random_stash, often AFTER the box is already online; the old loot_dropped
+-- gate had two failure modes for them: (a) an empty box-online eager pass baked
+-- loot_dropped=true, and (b) that flag persisted into the save, so even a fixed
+-- session stayed blocked on load. The content then only ever materialised when
+-- the HOST physically opened the box (physic_object_on_use_callback bypasses
+-- loot_dropped), leaving a peer-first open empty. Gating on caches sidesteps both.
 function xrr_ensure_box_loot(box_id)
     local box = level.object_by_id(box_id)
     if not box or not IsInvbox(box) then return false end
-    if se_load_var(box_id, box:name(), "loot_dropped") then return false end
+    if type(treasure_manager.caches[box_id]) ~= "string" then return false end
     log("[xrRazom][Server] Pre-spawning box loot for peer request id=" .. tostring(box_id))
     treasure_manager.try_spawn_treasure(box)
-    se_save_var(box_id, box:name(), "loot_dropped", true)
     return true
 end
 
