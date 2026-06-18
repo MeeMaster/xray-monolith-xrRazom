@@ -338,13 +338,11 @@ function apply()
     sim_squad_bounty.on_game_start = NOP
     tasks_chimera_scan.spawn_on_squad_member = NOP
 
-    -- Sleep: simplified — no world-state changes.
-    ui_sleep_dialog.dream_callback = function()
-        level.add_cam_effector("camera_effects\\sleep.anm", 10, false, "ui_sleep_dialog.dream_callback2")
-        db.actor.power = 1
-        disable_info("actor_is_sleeping")
-        disable_info("force_slp2")
-    end
+    -- Sleep dream_callback override lives in xrr_patch_weather.script (apply_peer),
+    -- which runs after this script and owns the peer sleep flow (skips the shared
+    -- clock skip, keeps stamina restore + actor_on_sleep). No override here — a
+    -- second one was dead code (immediately overwritten) and a second source of
+    -- truth for one engine callback.
 
     -- Stop respawns on client.
     alife_storage_manager.get_state().stop_respawns = true

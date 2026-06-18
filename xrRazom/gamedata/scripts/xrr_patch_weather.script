@@ -13,6 +13,28 @@
 
 local SLEEP_RADIUS = 4.0
 
+-- Set by the host OnButtonSleep `forced` branch so the host's dream_callback
+-- override knows this is a private survival nap (recover locally, do NOT skip
+-- the shared world clock). Cleared the moment that dream_callback consumes it.
+local _xrr_host_local_nap = false
+
+-- Real-time re-entrancy guard for the sleep fade: block a second overlapping
+-- trigger within this window. Deliberately NOT the actor_is_sleeping info
+-- portion — vanilla dream_callback2 autosaves BEFORE clearing it, so a save
+-- made mid-fade bakes actor_is_sleeping=true and it never clears on load, which
+-- would wrongly block sleep forever after such a load. A local resets to 0 on
+-- VM reload (save/load reinitialises Lua), so a stuck-portion can't poison it.
+local SLEEP_GUARD_MS        = 10000
+local _xrr_sleep_guard_until = 0
+
+local function _xrr_sleep_in_progress()
+    return time_global() < _xrr_sleep_guard_until
+end
+
+local function _xrr_arm_sleep_guard()
+    _xrr_sleep_guard_until = time_global() + SLEEP_GUARD_MS
+end
+
 local _orig_surge_start  = surge_manager.CSurgeManager.start
 local _orig_surge_stop   = surge_manager.CSurgeManager.end_surge
 local _orig_surge_update = surge_manager.CSurgeManager.update
@@ -213,18 +235,58 @@ local function apply_host()
         return true
     end
 
-    -- Wrap OnButtonSleep: gate on peer proximity (5m), broadcast SLEEP_BEGIN
-    -- so peers fade in lockstep, then run vanilla flow (fade + time skip +
-    -- dream_callback2-broadcast). Forced sleep (GUI.forced ~= nil) bypasses
-    -- the gate so survival mechanics keep working when peers are scattered.
+    -- Host dream_callback override: only the forced/survival nap path diverges
+    -- from vanilla. A private nap recovers locally (stamina + actor_on_sleep)
+    -- but must NOT advance the shared world clock — the host owns the clock and
+    -- one player's exhaustion can't fast-forward everyone's time (this mirrors
+    -- the peer's dream_callback, which never calls change_game_time). Voluntary/
+    -- coordinated sleep leaves the flag false and falls through to vanilla
+    -- (which advances the clock; dream_callback2 then broadcasts the new time).
+    ui_sleep_dialog.dream_callback = function()
+        if not _xrr_host_local_nap then
+            return _orig_dream_cb()
+        end
+        _xrr_host_local_nap = false
+        local GUI = ui_sleep_dialog.GUI
+        if GUI and GUI.forced then
+            level.add_cam_effector("camera_effects\\surge_01.anm", 10, false, "ui_sleep_dialog.dream_callback2")
+        else
+            level.add_cam_effector("camera_effects\\sleep.anm", 10, false, "ui_sleep_dialog.dream_callback2")
+        end
+        local hours = (GUI and (GUI.forced or (GUI.time_track and GUI.time_track:GetIValue()))) or 0
+        if db.actor then db.actor.power = 1 end
+        SendScriptCallback("actor_on_sleep", hours)
+    end
+
+    -- Wrap OnButtonSleep:
+    --   * Forced sleep (GUI.forced ~= nil — survival exhaustion / consumables):
+    --     a PRIVATE local recovery nap. Run the vanilla fade only; do NOT
+    --     broadcast SLEEP_BEGIN and (via the dream_callback override above) do
+    --     NOT skip the shared clock. Mirrors the peer's forced-nap branch — a
+    --     host eating high-sleepiness food must not fade every peer / skip the
+    --     world clock (and previously could loop while last_sleep stayed >=9000).
+    --   * Voluntary sleep: gate on peer proximity (5m), broadcast SLEEP_BEGIN so
+    --     peers fade in lockstep, then run vanilla (fade + clock skip + the
+    --     dream_callback2 time/weather broadcast).
     function ui_sleep_dialog.UISleep:OnButtonSleep()
         local forced = self.forced or (ui_sleep_dialog.GUI and ui_sleep_dialog.GUI.forced)
-        if not forced and XrrPlayers():AnyPeerBeyond(SLEEP_RADIUS) then
+        if forced then
+            printf("[xrRazom][Sleep] HOST forced nap hours=%s (local recovery, no broadcast)", tostring(forced))
+            _xrr_host_local_nap = true
+            _xrr_arm_sleep_guard()
+            _orig_sleep_btn(self)
+            return
+        end
+        if XrrPlayers():AnyPeerBeyond(SLEEP_RADIUS) then
+            printf("[xrRazom][Sleep] HOST blocked: peer beyond %sm", SLEEP_RADIUS)
             news_manager.send_tip(db.actor,
                 game.translate_string("st_xrr_sleep_peers_far"), nil, nil, 4000)
             return
         end
-        local hours = forced or self.time_track:GetIValue()
+        local hours = self.time_track:GetIValue()
+        printf("[xrRazom][Sleep] HOST sleep init hours=%s -> SLEEP_BEGIN", hours)
+        _xrr_host_local_nap = false  -- coordinated sleep advances the shared clock
+        _xrr_arm_sleep_guard()
         XrrWorld():BroadcastSleepBegin(hours)
         _orig_sleep_btn(self)
     end
@@ -255,10 +317,18 @@ end
 -- to bypass the OnButtonSleep wrap.
 local function _xrr_host_sleep_now(hours)
     if not db.actor then return end
+    -- Re-entrancy guard: don't stack a second coordinated sleep on a fade still
+    -- in flight.
+    if _xrr_sleep_in_progress() then
+        printf("[xrRazom][Sleep] HOST already sleeping — coalesced duplicate coordinated sleep")
+        return
+    end
     if ui_sleep_dialog.GUI == nil then
         ui_sleep_dialog.GUI = ui_sleep_dialog.UISleep()
     end
     ui_sleep_dialog.GUI.forced = hours
+    _xrr_host_local_nap = false  -- coordinated sleep advances the shared clock
+    _xrr_arm_sleep_guard()
     _orig_sleep_btn(ui_sleep_dialog.GUI)
 end
 
@@ -335,10 +405,13 @@ local function apply_peer()
     function ui_sleep_dialog.UISleep:OnButtonSleep()
         local forced = self.forced or (ui_sleep_dialog.GUI and ui_sleep_dialog.GUI.forced)
         if forced then
+            printf("[xrRazom][Sleep] PEER forced nap hours=%s (local recovery, no host)", tostring(forced))
+            _xrr_arm_sleep_guard()
             _orig_sleep_btn(self)
             return
         end
         if XrrPlayers():AnyPeerBeyond(SLEEP_RADIUS) then
+            printf("[xrRazom][Sleep] PEER blocked: peer beyond %sm", SLEEP_RADIUS)
             news_manager.send_tip(db.actor,
                 game.translate_string("st_xrr_sleep_peers_far"), nil, nil, 4000)
             return
@@ -348,6 +421,7 @@ local function apply_peer()
             self:HideDialog()
             Unregister_UI("UISleep")
         end
+        printf("[xrRazom][Sleep] PEER -> SLEEP_REQUEST hours=%s (awaiting host SLEEP_BEGIN)", hours)
         XrrWorld():SendSleepRequest(hours)
     end
 
@@ -442,6 +516,14 @@ end
 -- chain (advances world clock and triggers SendTimeChanged via the
 -- dream_callback2 wrap).
 function OnPeerSleepRequest(hours)
+    -- Coalesce: if a sleep is already in flight on the host, ignore the request
+    -- rather than broadcast a second SLEEP_BEGIN (which would double-fade every
+    -- peer). The requester can retry once the current fade clears.
+    if _xrr_sleep_in_progress() then
+        printf("[xrRazom][Sleep] HOST recv SLEEP_REQUEST hours=%s but already sleeping — ignored", hours)
+        return
+    end
+    printf("[xrRazom][Sleep] HOST recv SLEEP_REQUEST hours=%s -> SLEEP_BEGIN + local sleep", hours)
     XrrWorld():BroadcastSleepBegin(hours)
     _xrr_host_sleep_now(hours)
 end
@@ -452,10 +534,18 @@ end
 -- World clock change arrives via OnTimeChanged during the faded window.
 function OnSleepBegin(hours)
     if not db.actor then return end
+    -- Re-entrancy guard: if we're already mid-fade (own forced nap or a prior
+    -- SLEEP_BEGIN still running), don't start a second overlapping fade.
+    if _xrr_sleep_in_progress() then
+        printf("[xrRazom][Sleep] PEER recv SLEEP_BEGIN hours=%s but already sleeping — coalesced", hours)
+        return
+    end
+    printf("[xrRazom][Sleep] PEER recv SLEEP_BEGIN hours=%s -> fade (clock via OnTimeChanged)", hours)
     if ui_sleep_dialog.GUI == nil then
         ui_sleep_dialog.GUI = ui_sleep_dialog.UISleep()
     end
     ui_sleep_dialog.GUI.forced = hours
+    _xrr_arm_sleep_guard()
     _orig_sleep_btn(ui_sleep_dialog.GUI)
 end
 
