@@ -17,6 +17,7 @@
 #include "../sync/xrr_mirror_map.h"  // host→local world-item id translation
 #include "../sync/xrr_entity_release.h"  // xrr_release_entity (online-safe teardown)
 #include "../sync/xrr_send_to_peer.h"     // xrr_spawn_section_into_actor (arena loadout)
+#include "../sync/xrr_chat.h"             // co-op text chat send / input-open flag
 #include "ai_space.h"
 #include "level_graph.h"
 #include "game_level_cross_table.h"
@@ -407,6 +408,14 @@ static void lua_players_send_load_last_save_req(XrrPlayersFacade*)
 static void lua_players_force_send_inventory(XrrPlayersFacade*)
 { xrr_player_inventory_send_now(M()); }
 
+// Co-op text chat — Lua input box (xrr_chat.script) hands the submitted line
+// here; C++ owns the echo, transmission and overlay (no inbound Lua callback).
+static void lua_players_send_chat(XrrPlayersFacade*, pcstr text)
+{ xrr_chat_send(text ? text : ""); }
+
+static void lua_players_set_chat_input_open(XrrPlayersFacade*, bool open)
+{ xrr_chat_set_input_open(open); }
+
 // ─── XrrMirrors wrappers ──────────────────────────────────────────────
 static void lua_mirrors_remove(XrrMirrorsFacade*, u32 host_id)
 { M()->mirrors().remove(host_id); }
@@ -695,6 +704,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendPeerQuicksaveRequest",     &lua_players_send_quicksave_req)
             .def("SendPeerLoadLastSaveRequest",  &lua_players_send_load_last_save_req)
             .def("ForceSendInventorySnapshot",   &lua_players_force_send_inventory)
+            .def("SendChat",                     &lua_players_send_chat)
+            .def("SetChatInputOpen",             &lua_players_set_chat_input_open)
             // "Send To" inventory submenu (Tronex UIInventory monkey-patch)
             .def("GetPeerCount",                 &lua_players_peer_count)
             .def("GetPeerNetidAt",               &lua_players_peer_netid_at)

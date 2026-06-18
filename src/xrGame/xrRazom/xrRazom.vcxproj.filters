@@ -305,6 +305,9 @@
     <ClCompile Include="sync\xrr_tag_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_chat.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_achievement_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -356,6 +359,9 @@
     <ClInclude Include="sync\xrr_tag_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
+    <ClInclude Include="sync\xrr_chat.h">
+      <Filter>sync</Filter>
+    </ClInclude>
     <ClInclude Include="sync\xrr_achievement_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
@@ -390,6 +396,9 @@
       <Filter>ui</Filter>
     </ClCompile>
     <ClCompile Include="ui\xrr_tag_render.cpp">
+      <Filter>ui</Filter>
+    </ClCompile>
+    <ClCompile Include="ui\xrr_chat_render.cpp">
       <Filter>ui</Filter>
     </ClCompile>
   </ItemGroup>

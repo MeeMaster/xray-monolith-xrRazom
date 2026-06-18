@@ -39,6 +39,9 @@
 	<string id="kb_xrr_tag">
 		<text>Поставити / прибрати мітку</text>
 	</string>
+	<string id="kb_xrr_chat">
+		<text>Відкрити кооп-чат</text>
+	</string>
 
 	<!-- Peer faction screen -->
 	<string id="ui_xrr_name_mcm_hint">
@@ -94,6 +97,12 @@
 	</string>
 	<string id="ui_mcm_xrrazom_tag_duration_desc">
 		<text>Скільки часу ваша мітка видима всім гравцям. 0 = поки ви її не заміните чи не приберете. Клавіша мітки призначається в Налаштування → Керування (xrRazom Co-op).</text>
+	</string>
+	<string id="ui_mcm_xrrazom_chat_enable">
+		<text>Текстовий чат</text>
+	</string>
+	<string id="ui_mcm_xrrazom_chat_enable_desc">
+		<text>Увімкнути ігровий кооп-чат. Призначте клавішу чату в Налаштування → Керування (xrRazom Co-op) і натисніть її, щоб відкрити поле вводу. Повідомлення з'являються внизу ліворуч у всіх учасників сесії.</text>
 	</string>
 
 	<!-- MCM: session rules -->

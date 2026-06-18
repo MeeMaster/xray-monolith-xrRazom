@@ -113,6 +113,7 @@ enum EGameActions
 	kEDITOR,
 
 	kXRR_TAG,		// xrRazom: place/remove co-op ping tag at crosshair
+	kXRR_CHAT,		// xrRazom: open/close the co-op text chat input box
 
 	kLASTACTION,
 	kNOTBINDED,

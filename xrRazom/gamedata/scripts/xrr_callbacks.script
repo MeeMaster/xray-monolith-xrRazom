@@ -106,11 +106,9 @@ local function actor_on_first_update()
     end
 end
 
--- [HOOK chat] on_key_press — restore when xrr_chat is promoted.
--- local function on_key_press(key)
---     if not db.actor then return end
---     if key == ChatKeyBind then xrr_chat.open_close() end
--- end
+-- Co-op chat opens via the kXRR_CHAT game binding (Options -> Controls), handled
+-- in the engine (ActorInput -> xrr_chat_toggle_input -> _G.xrr_open_chat); no
+-- Lua key hook needed here.
 
 local function actor_on_item_take(item)
 end
@@ -388,8 +386,6 @@ function on_game_start()
     -- before each level transition so the last increment is captured pre-teardown.
     RegisterScriptCallback("actor_on_update",       xrr_stats_report_update)
     RegisterScriptCallback("on_level_changing",     xrr_stats_report_flush)
-    -- [HOOK chat] on_key_press — re-enable when xrr_chat is promoted.
-    -- RegisterScriptCallback("on_key_press",          on_key_press)
     RegisterScriptCallback("on_option_change",      RestoreSettings)
 
     -- [HOOK 5] Peer save/load delegation — F5/F6/menu-save delegated to host via

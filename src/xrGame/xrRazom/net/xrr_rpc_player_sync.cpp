@@ -12,6 +12,7 @@
 #include "../player/xrr_player_lean.h"  // xrr_install_player_lean
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_tag_sync.h"
+#include "../sync/xrr_chat.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_mirror_map.h"
@@ -997,6 +998,19 @@ static void handle_player_tag(XrrReader& rd, HSteamNetConnection sender,
         relay_reliable_to_others(mgr, sender, raw);
 }
 
+// Co-op text chat.  Parse + push lives in xrr_chat.cpp (one file owns the wire
+// format for both directions); host relays the raw message to the other peers
+// — same any↔any fan-out as PLAYER_TAG.
+static void handle_player_chat(XrrReader& rd, HSteamNetConnection sender,
+                               const xr_vector<u8>& raw)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+    if (!xrr_chat_apply_wire(rd)) return;  // malformed — don't relay
+    if (mgr->is_host() && sender != k_HSteamNetConnection_Invalid)
+        relay_reliable_to_others(mgr, sender, raw);
+}
+
 // ── Dispatch ─────────────────────────────────────────────────────────────────
 
 bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
@@ -1019,6 +1033,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::PEER_PUSH:             handle_peer_push(rd);                    return true;
     case XrrMsgType::ACTOR_SHOTS:           handle_actor_shots(rd, sender, raw);     return true;
     case XrrMsgType::PLAYER_TAG:            handle_player_tag(rd, sender, raw);      return true;
+    case XrrMsgType::PLAYER_CHAT:           handle_player_chat(rd, sender, raw);     return true;
     default:                                return false;
     }
 }

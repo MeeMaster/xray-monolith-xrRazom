@@ -167,6 +167,10 @@ public:
     // remove share one message; this just routes the bytes).
     void rpc_player_tag(const xr_vector<u8>& payload,
                         HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
+    // Co-op text chat (PLAYER_CHAT, see xrr_net_rpc.h).  Same fan-out as
+    // PLAYER_TAG; payload is pre-built by xrr_chat.cpp.
+    void rpc_player_chat(const xr_vector<u8>& payload,
+                         HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
     void rpc_player_item_drop(pcstr section, float x, float y, float z, u32 lvid, u16 gvid,
                               float condition, u32 peer_local_id);
     void rpc_player_item_pickup(pcstr section, float x, float y, float z,

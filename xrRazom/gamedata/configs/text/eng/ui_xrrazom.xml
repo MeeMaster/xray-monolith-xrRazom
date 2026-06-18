@@ -39,6 +39,9 @@
 	<string id="kb_xrr_tag">
 		<text>Place / remove ping tag</text>
 	</string>
+	<string id="kb_xrr_chat">
+		<text>Open co-op text chat</text>
+	</string>
 
 	<!-- Peer faction screen -->
 	<string id="ui_xrr_name_mcm_hint">
@@ -94,6 +97,12 @@
 	</string>
 	<string id="ui_mcm_xrrazom_tag_duration_desc">
 		<text>How long your ping tag stays visible to everyone. 0 = until you replace or remove it. Bind the ping key in Options → Controls (xrRazom Co-op).</text>
+	</string>
+	<string id="ui_mcm_xrrazom_chat_enable">
+		<text>Text chat</text>
+	</string>
+	<string id="ui_mcm_xrrazom_chat_enable_desc">
+		<text>Enable the in-game co-op text chat. Bind the chat key in Options → Controls (xrRazom Co-op); press it to open the input box. Messages appear bottom-left for everyone in the session.</text>
 	</string>
 
 	<!-- MCM: session rules -->

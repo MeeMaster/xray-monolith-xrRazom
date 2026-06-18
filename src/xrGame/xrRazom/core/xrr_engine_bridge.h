@@ -620,3 +620,15 @@ void xrr_tag_keypress();
 // font-only nameplates which can queue from CLevel::OnRender.
 void xrr_render_tags();
 
+// ── Co-op text chat (PLAYER_CHAT; xrr_chat.cpp / xrr_chat_render.cpp) ────────
+//
+// Draw the bottom-left chat overlay (sender nick + message; recent lines fade
+// when the input box is closed).  Font-only, queued from CHUDManager::RenderUI
+// next to xrr_render_tags.  No-op outside an active xrRazom session.
+void xrr_render_chat();
+
+// kXRR_CHAT bind pressed (CActor::IR_OnKeyboardPress).  Opens/closes the Lua
+// chat input box (the box itself owns Enter/Esc once shown).  No-op outside an
+// active session, so the vanilla key path is unchanged (unbound by default).
+void xrr_chat_toggle_input();
+

@@ -472,6 +472,17 @@ enum class XrrMsgType : u8
     // Routing matches INTERACT: originator → host; host applies + re-broadcasts to
     // all peers except sender. Payload: u32 obj_id, str section.
     DOOR_STATE            = 0x87,
+
+    // PLAYER_CHAT — any↔any text chat line (reliable). A player opens the Lua
+    // input box (kXRR_CHAT bind), types, and submits; the line shows
+    // in the C++ chat overlay (xrr_render_chat) on every machine. Routing
+    // matches PLAYER_TAG: originator pushes a local echo + sends; host applies
+    // (pushes to its own overlay) and re-broadcasts to all peers except the
+    // sender. Global scope — survives level transitions (no level filter),
+    // unlike tags. Display history lives in C++ (xrr_chat.cpp ring buffer); the
+    // sender identity travels as a nick string (no id translation needed).
+    // Payload: u64 sender_netid (0 = host), str nick, str text.
+    PLAYER_CHAT           = 0x88,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

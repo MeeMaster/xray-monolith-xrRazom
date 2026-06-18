@@ -183,6 +183,11 @@ void CActor::IR_OnKeyboardPress(int cmd)
 			xrr_tag_keypress();	// xrRazom: no-op outside an active co-op session
 			break;
 		}
+	case kXRR_CHAT:
+		{
+			xrr_chat_toggle_input();	// xrRazom: open/close chat box (no-op outside a session)
+			break;
+		}
 
 	case kDETECTOR:
 		{

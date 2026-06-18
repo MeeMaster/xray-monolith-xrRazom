@@ -23,6 +23,7 @@
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_relation_sync.h"
 #include "../sync/xrr_tag_sync.h"
+#include "../sync/xrr_chat.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "xrr_rpc_monster_ability.h"
 #include "Level.h"
@@ -1150,6 +1151,7 @@ void XrrNetManager::end_session()
     XrrPdaSync::on_session_end();
     xrr_nameplates_reset();
     xrr_tags_clear();
+    xrr_chat_clear();          // global chat history — only end_session clears it
 
     // Player manager — clears peers, ready-peers, and ID translation table.
     m_players.reset();

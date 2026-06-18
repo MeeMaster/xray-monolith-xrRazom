@@ -1,0 +1,92 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  In-game co-op chat INPUT box. The chat history + overlay are owned by C++
+  (xrr_render_chat, bottom-left); this script is ONLY the text-entry line.
+  Submitted text is handed to C++ via XrrPlayers():SendChat — there is no
+  inbound Lua handler, recipients render straight from the C++ ring buffer.
+
+  Open/close is driven by the kXRR_CHAT game binding (Options -> Controls ->
+  xrRazom Co-op). The engine input handler calls the C++ bridge
+  xrr_chat_toggle_input, which fires the _G.xrr_open_chat global below.
+]]
+
+local _box = nil
+
+local function in_session()
+    return db.actor and (XrrIsHosted() or XrrIsConnected())
+end
+
+function get_box()
+    if not _box then _box = ChatBox() end
+    return _box
+end
+
+-- Toggle the input line. Entry point for the kXRR_CHAT bind (via C++ ->
+-- _G.xrr_open_chat) and any direct caller.
+function open_close()
+    if not ChatEnabled then return end
+    if not in_session() then return end
+    local box = get_box()
+    if box:IsShown() then box:Close() else box:Open() end
+end
+
+-- Global the C++ kXRR_CHAT handler (xrr_chat_toggle_input) calls by name.
+_G.xrr_open_chat = function() open_close() end
+
+class "ChatBox" (CUIScriptWnd)
+
+function ChatBox:__init() super()
+    self.shown = false
+    self:SetWndRect(Frect():set(0, 0, 1024, 768))
+
+    self.xml = CScriptXmlInit()
+    self.xml:ParseFile("chatbox.xml")
+    self.input = self.xml:InitEditBox("input", self)
+    self:Register(self.input, "chat_input")
+end
+
+function ChatBox:__finalize() end
+
+function ChatBox:IsShown() return self.shown end
+
+function ChatBox:Open()
+    self.input:SetText("")
+    self:ShowDialog(true)
+    self:Show(true)
+    self.input:CaptureFocus(true)
+    self.shown = true
+    -- Tell the C++ overlay to show the full unfaded scrollback while typing.
+    XrrPlayers():SetChatInputOpen(true)
+    Register_UI("ChatBox", "xrr_chat")
+end
+
+function ChatBox:Close()
+    self.input:CaptureFocus(false)
+    self:HideDialog()
+    self:Show(false)
+    self.shown = false
+    XrrPlayers():SetChatInputOpen(false)
+    Unregister_UI("ChatBox")
+end
+
+function ChatBox:Send()
+    local txt = self.input:GetText()
+    self:Close()
+    if txt and txt ~= "" and txt ~= " " then
+        XrrPlayers():SendChat(txt)
+    end
+end
+
+function ChatBox:OnKeyboard(dik, action)
+    local res = CUIScriptWnd.OnKeyboard(self, dik, action)
+    if action == ui_events.WINDOW_KEY_PRESSED then
+        if dik == DIK_keys.DIK_RETURN or dik == DIK_keys.DIK_NUMPADENTER then
+            self:Send()
+        elseif dik == DIK_keys.DIK_ESCAPE then
+            self:Close()
+        end
+    end
+    return res
+end

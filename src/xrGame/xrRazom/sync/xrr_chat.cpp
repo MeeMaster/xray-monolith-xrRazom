@@ -1,0 +1,98 @@
+#include "stdafx.h"
+#include "pch_script.h"
+
+#include "xrr_chat.h"
+
+#include "../core/xrr_buf.h"
+#include "../core/xrr_engine_bridge.h"
+#include "../core/xrr_lua_call.h"
+#include "../net/xrr_net_manager.h"
+
+#include "ai_space.h"               // ai().script_engine().lua()
+#include "script_engine.h"
+
+namespace {
+
+// Ring-buffer cap — far more than the overlay ever shows, but a returning peer
+// scrolling back through a long session shouldn't grow this unbounded.
+constexpr size_t MAX_LINES = 50;
+
+// Outbound text clamp (chars).  w_str already caps at u16, but a sane chat line
+// is short; this also bounds the local buffer below.
+constexpr size_t MAX_TEXT = 200;
+
+xr_vector<XrrChatLine> s_lines;
+bool                   s_input_open = false;
+
+void push_line(const char* nick, const char* text)
+{
+    XrrChatLine line;
+    line.nick.assign(nick ? nick : "");
+    line.text.assign(text ? text : "");
+    line.received_at = Device.dwTimeGlobal;
+    s_lines.push_back(std::move(line));
+    if (s_lines.size() > MAX_LINES)
+        s_lines.erase(s_lines.begin());
+}
+
+} // namespace
+
+xr_vector<XrrChatLine>& xrr_chat_lines() { return s_lines; }
+
+void xrr_chat_send(const char* text)
+{
+    if (!text || !*text) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+
+    char clamped[MAX_TEXT + 1];
+    xr_strcpy(clamped, sizeof(clamped), text);   // truncates safely at MAX_TEXT
+    if (!clamped[0]) return;
+
+    const char* nick = mgr->get_nickname();
+
+    // Local echo first — the host relay excludes the originator, so the sender
+    // never receives its own line back and would otherwise not see it.
+    push_line(nick, clamped);
+
+    XrrWriter w;
+    w.w_u64(mgr->is_host() ? 0 : mgr->get_my_snetid());
+    w.w_str(nick);
+    w.w_str(clamped);
+    mgr->rpc_player_chat(w.buf);
+}
+
+bool xrr_chat_apply_wire(XrrReader& rd)
+{
+    rd.r_u64();                          // sender_netid — identity is the nick string
+    const XrrStrView nick = rd.r_str();
+    const XrrStrView text = rd.r_str();
+    if (!rd.good()) return false;
+
+    const xr_string nick_s(nick.ptr, nick.len);
+    const xr_string text_s(text.ptr, text.len);
+    push_line(nick_s.c_str(), text_s.c_str());
+    return true;
+}
+
+void xrr_chat_set_input_open(bool open) { s_input_open = open; }
+bool xrr_chat_input_open()              { return s_input_open; }
+
+void xrr_chat_clear()
+{
+    s_lines.clear();
+    s_input_open = false;
+}
+
+void xrr_chat_toggle_input()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;   // vanilla key path unchanged
+
+    // Opening the box is UI work — defer to Lua (the CUIScriptWnd lives there).
+    // One-way open, not a DLL→Lua→DLL loop: the box's own SendChat is later and
+    // user-initiated.
+    lua_State* L = ai().script_engine().lua();
+    if (L) xrr_lua_call_safe(L, "xrr_open_chat", 0);
+}

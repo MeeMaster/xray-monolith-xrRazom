@@ -662,6 +662,23 @@ void XrrNetManager::rpc_player_tag(const xr_vector<u8>& payload,
     }
 }
 
+void XrrNetManager::rpc_player_chat(const xr_vector<u8>& payload,
+                                    HSteamNetConnection originator)
+{
+    if (payload.empty()) return;
+    if (m_is_host)
+    {
+        // Broadcast to every peer except the originator.  Locally-generated
+        // calls pass Invalid; that matches no peer and degenerates to all.
+        send_rpc_all_except(originator, XrrMsgType::PLAYER_CHAT, payload);
+    }
+    else if (m_client.is_connected())
+    {
+        // Peer's only connection is the host.  Originator irrelevant.
+        m_rpc.send_reliable(m_client.connection(), XrrMsgType::PLAYER_CHAT, payload);
+    }
+}
+
 void XrrNetManager::rpc_player_item_drop(pcstr section, float x, float y, float z,
                                           u32 lvid, u16 gvid, float condition,
                                           u32 peer_local_id)

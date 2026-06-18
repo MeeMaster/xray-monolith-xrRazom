@@ -106,5 +106,6 @@
 	</group>
 	<group name="kb_grp_xrrazom">
 		<command id="kb_xrr_tag"						exe="xrr_tag"/>
+		<command id="kb_xrr_chat"						exe="xrr_chat"/>
 	</group>
 </keybingidg>

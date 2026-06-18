@@ -119,6 +119,7 @@ _action actions[] = {
 	{"cam_autoaim", kCAM_AUTOAIM, _sp},
 	{"editor", kEDITOR, _both},
 	{"xrr_tag", kXRR_TAG, _sp},		// xrRazom co-op ping tag
+	{"xrr_chat", kXRR_CHAT, _sp},	// xrRazom co-op text chat
 	{NULL, kLASTACTION, _both}
 };
 
