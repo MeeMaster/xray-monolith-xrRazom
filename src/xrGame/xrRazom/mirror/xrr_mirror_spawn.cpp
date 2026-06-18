@@ -81,15 +81,14 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
     if (!g_pGameLevel || m_pending_spawns.empty()) return;
 
     // Render-registration gate. A CObject brought online while the level is still
-    // precaching (dwPrecacheFrame > 0) is never registered by the renderer — it is
-    // present and flagged visible but never drawn. Moving mirrors self-heal on their
-    // first movement; STATIONARY ones (idle / guarding / sitting) never move, so they
-    // stay permanently invisible on the peer. So hold the whole spawn drain until
-    // precache completes, then online the mirrors at runtime where they register
-    // normally. Keeping the entries queued meanwhile also keeps has_pending_spawns()
-    // true, so the level-transition load-screen hold (xrr_should_hold_load) naturally
-    // stays up until the mirrors are renderable. Same constraint the world-item join
-    // bulk solves via defer_online — see xrr_world_items.cpp.
+    // precaching (dwPrecacheFrame > 0) is never registered by the renderer — present
+    // and flagged visible but never drawn. Hold the spawn drain until precache
+    // completes, then online the mirrors at runtime where they register normally.
+    // Keeping the entries queued meanwhile keeps has_pending_spawns() true, so the
+    // level-transition load-screen hold (xrr_should_hold_load) stays up until the
+    // mirrors are renderable. (Separately: a mirror that goes dormant out of the
+    // peer's view is kept tracking the host by the apply-path XFORM push in
+    // xrr_mirror_apply.cpp — UpdateCL alone never moves a dormant mirror.)
     if (Device.dwPrecacheFrame > 0) return;
 
     CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());

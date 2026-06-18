@@ -814,6 +814,29 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, 0.f, health,
                          Level().timeServer());
 
+        // Keep the mirror TRANSFORM tracking the stream even when the engine has the
+        // object dormant. UpdateCL — which is what applies the NET deque to the XFORM
+        // (CCustomMonster::UpdateCL: XFORM().translate_over(NET_Last.p_pos)) — is
+        // skipped for any object whose processing_enabled() is false (off the peer's
+        // camera; xr_object_list.cpp SingleUpdate). A mirror that spawns OUT of the
+        // peer's view and whose host entity then walks elsewhere never gets UpdateCL,
+        // so its XFORM freezes at the spawn point while the NET deque (fed just above)
+        // keeps advancing — the snork stranded at the corridor mouth while the host
+        // fought it across the room (confirmed 2026-06-17 via the position probe:
+        // mirror frozen ~50 s at spawn while streamed pos crossed the room). Push the
+        // latest streamed position straight to the XFORM + spatial DB here, in the
+        // apply path (which always runs — it's the RPC dispatch, not engine UpdateCL),
+        // so the mirror follows the host regardless of dormancy. That also relocates
+        // it into the peer's processing range, re-enabling UpdateCL, which then drives
+        // the smooth lerp and overwrites this within the same frame when active — no
+        // jitter (apply runs before object UpdateCL). Guarded like the engine's own
+        // translate_over (alive + not anim-movement-controlled, which owns the XFORM).
+        if ((mask & AI_POS) && mon->g_Alive() && !mon->animation_movement_controlled())
+        {
+            mon->XFORM().translate_over(pos);
+            mon->spatial_move();
+        }
+
         // Install upper-body bone callbacks so the mirror tilts its spine when
         // aiming in danger state instead of only rotating its head. Idempotent
         // and self-heals once kinematics is loaded; same callbacks used for
