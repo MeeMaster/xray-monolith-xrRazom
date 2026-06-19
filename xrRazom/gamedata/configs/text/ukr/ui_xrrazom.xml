@@ -30,7 +30,7 @@
 
 	<!-- In-game currency unit (suffix after money amounts) -->
 	<string id="st_xrr_currency">
-		<text>грн</text>
+		<text>UAH</text>
 	</string>
 
 	<!-- Keybinding (Controls options screen) -->
