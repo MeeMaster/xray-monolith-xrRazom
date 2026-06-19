@@ -5,14 +5,18 @@ Third-party Ukrainian localization for STALKER Anomaly. Adds a `ukr` language
 Ukrainian voice-overs.
 
 - **Text/textures:** Ukrainizator Anomaly (v16-02-25) — by Sosombo / UnDenya
-- **Voices:** "Additional Ukrainian Voices" — Core audio (under `gamedata/sounds/`)
-  plus Megaphones + Ukrainian Monolith. The `gamedata/configs/gameplay/character_desc_general_*.xml`
-  are a **custom 100%** variant: starting from the 50% pack, every `<snd_config>`
-  whose voice has a `_ukr` recording in Core is switched to that `_ukr` folder
-  (bandit_1/2/3, csky_1/3, freedom_1/3, military_1/3, stalker_1/2/3). Voices with
-  no UA recording (stalker_4, ecolog_3, killer_3) stay vanilla, so e.g. ecologs
-  remain English/Russian. To re-derive: take the 50% configs and replace each
-  `\<base>\` with `\<base>_ukr\` for those 12 bases.
+- **Voices:** "Ukrainian Voices" (anomaly_ukrainian-voices v1.2.2). 100% by
+  default — `configs/gameplay/character_desc_*.xml` (29 files, generic factions
+  **and** per-level named/story NPCs) point each profile at
+  `characters_voice\human_ukr\<voice>\` where a Ukrainian recording exists
+  (13 voices incl. ecolog) and at vanilla `characters_voice\human\<voice>\`
+  otherwise (dolg, monolith, zombied, killer, woman, …). Also ships scenario /
+  trader / dialog / multiplayer / player voices and `scripts/mob_sound.script`
+  (vanilla trader-monolog router, data-only delta — routes the UA scenario lines).
+  - Carried over from the previous "Additional Ukrainian Voices" mod (the new
+    one lacks these, no path conflict): `sounds/mlr/` (Freedom-base loudspeaker)
+    and `sounds/characters_voice/scenario/agroprom/` (Agroprom commander
+    megaphone). The Monolith wish-granter calls are already in v1.2.2.
 - **Activation:** `gamedata/configs/localization.ltx` sets `language = ukr`.
 
 ## ⚠️ Payload is not tracked in git
