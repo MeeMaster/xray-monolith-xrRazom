@@ -87,6 +87,26 @@ void CStringTable::Init()
 	//---
 	ReparseKeyBindings();
 
+	// xrRazom: brand the engine version line (main-menu footer, "ui_st_game_version")
+	// and the loading-screen title ("ls_header") with the co-op build's name. By now
+	// DXML has already appended "Modded Exes, <ver>" to ui_st_game_version, so our tag
+	// trails it. Cosmetic and unconditional — branding the build is the mod's identity.
+	{
+		const LPCSTR brand_keys[] = { "ui_st_game_version", "ls_header" };
+		for (LPCSTR key : brand_keys)
+		{
+			STRING_TABLE_MAP_IT it = pData->m_StringTable.find(key);
+			if (it == pData->m_StringTable.end())
+				continue;
+			LPCSTR cur = it->second.c_str();
+			if (cur && strstr(cur, "xrRazom"))
+				continue; // idempotent across reloads
+			string512 tmp;
+			xr_sprintf(tmp, "%s - xrRazom", cur ? cur : "");
+			it->second = tmp;
+		}
+	}
+
 	//Discord
 	snprintf(discord_strings.mainmenu, 128, xr_ToUTF8(*CStringTable().translate("st_main_menu")));
 	snprintf(discord_strings.paused, 128, xr_ToUTF8(*CStringTable().translate("st_pause_menu")));
