@@ -220,11 +220,15 @@ void XrrNetManager::rpc_quest_list_response(HSteamNetConnection conn, u32 npc_ho
     send_rpc_to_conn(conn, XrrMsgType::QUEST_LIST_RESPONSE, w.buf);
 }
 
-void XrrNetManager::rpc_quest_accept(pcstr task_id, u32 npc_host_id)
+void XrrNetManager::rpc_quest_accept(pcstr task_id, u32 npc_host_id, pcstr fetch_sec, u32 fetch_count)
 {
     XrrWriter w;
     w.w_str(task_id);
     w.w_u32(npc_host_id);
+    // Peer-chosen fetch item (lttz_ll_medical_supplies & any on_init=setup_fetch_task
+    // task): the host adopts it so the shared journal agrees. Empty for non-fetch tasks.
+    w.w_str(fetch_sec ? fetch_sec : "");
+    w.w_u32(fetch_count);
     send_to_host_reliable(XrrMsgType::QUEST_ACCEPT, w.buf);
 }
 

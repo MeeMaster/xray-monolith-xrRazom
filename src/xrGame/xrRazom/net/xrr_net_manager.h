@@ -230,7 +230,7 @@ public:
     void rpc_quest_list_request(u32 npc_host_id);
     void rpc_quest_list_response(HSteamNetConnection conn, u32 npc_host_id,
                                  const char* blob, size_t blob_len);
-    void rpc_quest_accept(pcstr task_id, u32 npc_host_id);
+    void rpc_quest_accept(pcstr task_id, u32 npc_host_id, pcstr fetch_sec, u32 fetch_count);
     void rpc_quest_skip(u32 npc_host_id);
     void rpc_quest_reward(pcstr task_id, s32 money,
                           pcstr items_blob, pcstr gw_blob);

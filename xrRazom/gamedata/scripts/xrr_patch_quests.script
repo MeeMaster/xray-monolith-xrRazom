@@ -525,9 +525,21 @@ function apply()
             else
                 local host_id = xrr_pending_npc_lock_host_id()
                 if host_id and host_id > 0 then
-                    printf("[xrRazom][quest] give_task PEER id=%s -> SendQuestAccept npc=%s",
-                        task_id, tostring(host_id))
-                    XrrAlife():SendQuestAccept(task_id, host_id)
+                    -- Carry the locally-picked fetch item so the host adopts it
+                    -- instead of re-rolling its own (shared-journal agreement).
+                    -- _orig_give_task above ran on_init/fetch setup, so the var is
+                    -- set by now for fetch tasks; empty for everything else.
+                    local fsec = utils_data.load_var(db.actor, task_id .. "_fetch")
+                    if fsec and ini_sys:section_exist(fsec) then
+                        local fcnt = utils_data.load_var(db.actor, task_id .. "_fetch_count") or 1
+                        printf("[xrRazom][quest] give_task PEER id=%s -> SendQuestAcceptFetch npc=%s fetch=%s x%s",
+                            task_id, tostring(host_id), fsec, tostring(fcnt))
+                        XrrAlife():SendQuestAcceptFetch(task_id, host_id, fsec, fcnt)
+                    else
+                        printf("[xrRazom][quest] give_task PEER id=%s -> SendQuestAccept npc=%s",
+                            task_id, tostring(host_id))
+                        XrrAlife():SendQuestAccept(task_id, host_id)
+                    end
                 else
                     printf("[xrRazom][quest] give_task PEER id=%s no lock host_id, not sent",
                         task_id)
@@ -557,6 +569,40 @@ function apply()
             end
         end
     end
+
+    -- (3b) setup_fetch_task family — adopt an already-chosen fetch item instead
+    --      of re-rolling. xr_effects.setup_fetch_task / *_lostzone_patch /
+    --      setup_generic_fetch_task each pick a RANDOM item (and call get_speaker
+    --      → ranks.get_obj_rank_name, which THROWS when no NPC is talking — the
+    --      host has no speaker on the OnQuestAccept give path). In a co-op session
+    --      both sides must agree on one item: the peer picks first (locally), then
+    --      the host pre-seeds the peer's choice (OnQuestAccept) and this wrap makes
+    --      the on_init/fetch setup adopt the pre-set <tid>_fetch var, short-circuiting
+    --      before the random pick AND the speaker-dependent code. Gated to live
+    --      sessions so solo play is byte-for-byte vanilla (var unset on first give
+    --      → falls through to the original picker).
+    --      Only lttz_ll_medical_supplies runs setup_fetch_task in on_init; every
+    --      other fetch task runs it via fetch_func at request time (where a speaker
+    --      exists), but adopting a stable var there too prevents a re-roll desync
+    --      across re-asks / level transitions.
+    local function wrap_fetch_setup(fname)
+        local orig = xr_effects[fname]
+        if not orig then return end
+        xr_effects[fname] = function(actor, npc, p)
+            if (XrrIsConnected() or XrrIsHosted()) and p and p[1] and db.actor then
+                local sec = utils_data.load_var(db.actor, p[1])
+                if sec and type(sec) == "string" and ini_sys:section_exist(sec) then
+                    dialogs._FETCH_TEXT = ui_item.get_sec_name(sec)
+                    printf("[xrRazom][quest] %s ADOPT var=%s sec=%s", fname, tostring(p[1]), sec)
+                    return
+                end
+            end
+            return orig(actor, npc, p)
+        end
+    end
+    wrap_fetch_setup("setup_fetch_task")
+    wrap_fetch_setup("setup_supplies_fetch_task_lostzone_patch")
+    wrap_fetch_setup("setup_generic_fetch_task")
 
     -- (4) check_task — detect stage/target changes for broadcast.
     function task_objects.CGeneralTask:check_task(tm)
@@ -1286,10 +1332,13 @@ function OnQuestListResponse(npc_host_id, blob)
 end
 
 -- HOST: peer accepts a task.
-function OnQuestAccept(sender_conn, task_id, npc_host_id)
+-- fetch_sec/fetch_count: the peer's randomly-chosen fetch item (QUEST_ACCEPT wire
+-- field; "" / 0 for non-fetch tasks and pseudo-id story handlers).
+function OnQuestAccept(sender_conn, task_id, npc_host_id, fetch_sec, fetch_count)
     if not XrrIsHost() then return end
-    printf("[xrRazom][quest] OnQuestAccept conn=%s task=%s npc=%s",
-        tostring(sender_conn), task_id, tostring(npc_host_id))
+    printf("[xrRazom][quest] OnQuestAccept conn=%s task=%s npc=%s fetch=%s x%s",
+        tostring(sender_conn), task_id, tostring(npc_host_id),
+        tostring(fetch_sec), tostring(fetch_count))
 
     local handler = _G.xrr_story_quest_handlers and _G.xrr_story_quest_handlers[task_id]
     if handler then
@@ -1313,9 +1362,33 @@ function OnQuestAccept(sender_conn, task_id, npc_host_id)
     -- block is effectively a no-op — but leave the hook in case third-party
     -- mods route DRX accepts through the real-id path.
 
+    -- Adopt the peer's chosen fetch item: pre-seed the <tid>_fetch var so the
+    -- setup_fetch_task wrap (apply()) takes it instead of re-rolling, keeping the
+    -- shared journal in sync. Tasks whose setup lives in on_init (only
+    -- lttz_ll_medical_supplies) otherwise re-pick a different random item here.
+    if fetch_sec and fetch_sec ~= "" and ini_sys:section_exist(fetch_sec) then
+        -- global save_var (_g.script): the canonical pstor the fetch functors and
+        -- setup_fetch_task read/write — same store utils_data.load_var sees.
+        save_var(db.actor, task_id .. "_fetch", fetch_sec)
+        save_var(db.actor, task_id .. "_fetch_count",
+            (fetch_count and fetch_count > 0) and fetch_count or 1)
+    end
+
+    -- Resolve get_speaker() to the giver NPC for the duration of the give, so
+    -- on_init effects that query the talking NPC (setup_fetch_task → get_speaker
+    -- → ranks.get_obj_rank_name) don't hit a nil speaker and abort the give
+    -- before db.actor:give_task (the journal/PDA-notify call). Mirrors
+    -- OnQuestListRequest. pcall-guarded so a throw can't leak the stale entry.
     printf("[xrRazom][quest] OnQuestAccept -> give_task(%s, %s)",
         task_id, tostring(npc_host_id < 65535 and npc_host_id or nil))
-    tm_:give_task(task_id, npc_host_id < 65535 and npc_host_id or nil)
+    temp_npc_entry = { id = npc_host_id, busy = true, netid = sender_conn }
+    local ok, err = pcall(function()
+        tm_:give_task(task_id, npc_host_id < 65535 and npc_host_id or nil)
+    end)
+    temp_npc_entry = nil
+    if not ok then
+        printf("[xrRazom][quest] OnQuestAccept give_task ERROR task=%s: %s", task_id, tostring(err))
+    end
 end
 
 -- HOST: peer declines current task offer (skip to next).

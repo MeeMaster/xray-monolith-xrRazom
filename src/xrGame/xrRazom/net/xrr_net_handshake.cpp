@@ -31,7 +31,9 @@
 //      longer destroy an unrelated entity; stale mappings detected and dropped)
 //  14: shared PDA encyclopedia — new ENCYCLOPEDIA_UNLOCKED delta +
 //      JOIN_ENCYCLOPEDIA bulk (craft recipe/manual notes + articles)
-static constexpr u8 XRR_PROTOCOL_VERSION = 14;
+//  15: QUEST_ACCEPT now carries the peer-chosen fetch item (sec + count) so the
+//      host adopts it (on_init=setup_fetch_task tasks: lttz_ll_medical_supplies)
+static constexpr u8 XRR_PROTOCOL_VERSION = 15;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

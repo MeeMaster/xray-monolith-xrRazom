@@ -268,14 +268,19 @@ static void handle_quest_list_response(lua_State* L, XrrReader& rd)
 
 static void handle_quest_accept(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
-    XrrStrView task_id    = rd.r_str();
-    u32        npc_host_id = rd.r_u32();
-    Msg("[xrRazom][Quest] QUEST_ACCEPT task=%.*s npc=%u",
-        (int)task_id.len, task_id.ptr, npc_host_id);
+    XrrStrView task_id     = rd.r_str();
+    u32        npc_host_id  = rd.r_u32();
+    XrrStrView fetch_sec    = rd.r_str();   // peer-chosen fetch item, "" for non-fetch tasks
+    u32        fetch_count  = rd.r_u32();
+    Msg("[xrRazom][Quest] QUEST_ACCEPT task=%.*s npc=%u fetch=%.*s x%u",
+        (int)task_id.len, task_id.ptr, npc_host_id,
+        (int)fetch_sec.len, fetch_sec.ptr, fetch_count);
     lua_pushnumber(L, static_cast<lua_Number>(sender));
     lua_pushlstring(L, task_id.ptr, task_id.len);
     lua_pushnumber(L, npc_host_id);
-    xrr_lua_call_safe(L, "OnQuestAccept", 3);
+    lua_pushlstring(L, fetch_sec.ptr, fetch_sec.len);
+    lua_pushnumber(L, fetch_count);
+    xrr_lua_call_safe(L, "OnQuestAccept", 5);
 }
 
 static void handle_quest_skip(lua_State* L, XrrReader& rd, HSteamNetConnection sender)

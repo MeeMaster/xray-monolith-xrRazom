@@ -82,7 +82,7 @@ enum class XrrMsgType : u8
     FORCED_TASK            = 0x25,
     QUEST_LIST_REQUEST     = 0x26,  // peer → host: request available tasks for locked NPC
     QUEST_LIST_RESPONSE    = 0x27,  // host → peer: available + ongoing task IDs + pstor blob
-    QUEST_ACCEPT           = 0x28,  // peer → host: accept a task by ID
+    QUEST_ACCEPT           = 0x28,  // peer → host: accept a task by ID (+ chosen fetch sec/count)
     QUEST_SKIP             = 0x29,  // peer → host: decline current task offer
     QUEST_REWARD           = 0x2A,  // host → all peers: reward distribution on completion
     QUEST_FETCH_UPDATE     = 0x2B,  // peer → host: fetch-item count changed for a quest

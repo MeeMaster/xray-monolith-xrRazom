@@ -488,7 +488,13 @@ static void lua_alife_send_quest_list_response(XrrAlifeFacade*, double conn_d, u
 }
 
 static void lua_alife_send_quest_accept(XrrAlifeFacade*, pcstr task_id, u32 npc_host_id)
-{ M()->rpc_quest_accept(task_id, npc_host_id); }
+{ M()->rpc_quest_accept(task_id, npc_host_id, "", 0); }
+
+// Same as SendQuestAccept but carries the peer's randomly-chosen fetch item so the
+// host adopts it instead of re-rolling (shared-journal item agreement).
+static void lua_alife_send_quest_accept_fetch(XrrAlifeFacade*, pcstr task_id, u32 npc_host_id,
+                                              pcstr fetch_sec, u32 fetch_count)
+{ M()->rpc_quest_accept(task_id, npc_host_id, fetch_sec, fetch_count); }
 
 static void lua_alife_send_quest_skip(XrrAlifeFacade*, u32 npc_host_id)
 { M()->rpc_quest_skip(npc_host_id); }
@@ -745,6 +751,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendQuestListRequest",     &lua_alife_send_quest_list_request)
             .def("SendQuestListResponse",    &lua_alife_send_quest_list_response)
             .def("SendQuestAccept",          &lua_alife_send_quest_accept)
+            .def("SendQuestAcceptFetch",     &lua_alife_send_quest_accept_fetch)
             .def("SendQuestSkip",            &lua_alife_send_quest_skip)
             .def("SendQuestReward",          &lua_alife_send_quest_reward)
             .def("SendQuestFetchUpdate",     &lua_alife_send_quest_fetch_update)
