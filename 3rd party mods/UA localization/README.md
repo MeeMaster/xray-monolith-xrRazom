@@ -5,9 +5,14 @@ Third-party Ukrainian localization for STALKER Anomaly. Adds a `ukr` language
 Ukrainian voice-overs.
 
 - **Text/textures:** Ukrainizator Anomaly (v16-02-25) — by Sosombo / UnDenya
-- **Voices:** "Additional Ukrainian Voices" (FOMOD: Core + Megaphones + Ukrainian
-  Monolith + 33/50% packs) — placed under `gamedata/sounds/` and
-  `gamedata/configs/gameplay/`
+- **Voices:** "Additional Ukrainian Voices" — Core audio (under `gamedata/sounds/`)
+  plus Megaphones + Ukrainian Monolith. The `gamedata/configs/gameplay/character_desc_general_*.xml`
+  are a **custom 100%** variant: starting from the 50% pack, every `<snd_config>`
+  whose voice has a `_ukr` recording in Core is switched to that `_ukr` folder
+  (bandit_1/2/3, csky_1/3, freedom_1/3, military_1/3, stalker_1/2/3). Voices with
+  no UA recording (stalker_4, ecolog_3, killer_3) stay vanilla, so e.g. ecologs
+  remain English/Russian. To re-derive: take the 50% configs and replace each
+  `\<base>\` with `\<base>_ukr\` for those 12 bases.
 - **Activation:** `gamedata/configs/localization.ltx` sets `language = ukr`.
 
 ## ⚠️ Payload is not tracked in git
