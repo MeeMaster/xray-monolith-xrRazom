@@ -32,10 +32,11 @@ one-line change: `ukr` added to the in-game Language dropdown (line ~657,
 selectable language, so the options system rewrites `localization.ltx` back to
 `eng` on launch — the language silently never sticks and isn't listed.
 
-It is a loose override of the packed `ui_options.script`, so it must track the
+It overrides the base game's `ui_options.script` (it ships inside this mod's
+packed `db/mods` archive, which loads after the base db), so it must track the
 ship's baseline: if the ship's `ui_options.script` changes, re-derive this copy
 from `xrRazom/extracted/vanilla_scripts/ui_options.script` and re-apply the
-single `content=` edit. Only deployed with `-UA`.
+single `content=` edit. Only packed with `-UA`.
 
 ## Deployment
 
@@ -47,7 +48,9 @@ Optional. Not deployed by a default build. Enable with the `-UA` switch:
 .\build.ps1 -Zip -UA         # also fold UA into the release zip
 ```
 
-Files deploy **loose** into each install's `gamedata/` (same as MCM / FDDA), so
-the loose `localization.ltx` switches the game language to `ukr` and the loose
-`ui_options.script` makes `ukr` selectable. Omit `-UA` and the loose
-`ui_options.script` is pruned (reverting to the packed eng/rus dropdown).
+The mod is **packed** into `db/mods/11_ua_localization_gamedata.db0` (via
+xrCompress + `compressor/build_mod.ltx`) rather than copied loose — one file
+instead of ~6000. The `11_` prefix sorts after `00_modded_exes`, and `db/mods`
+archives override base game data (LocatorAPI: last-registered wins), so the
+packed `localization.ltx` sets the language to `ukr` and the packed
+`ui_options.script` makes it selectable. Skipped under `-SkipGamedata`.

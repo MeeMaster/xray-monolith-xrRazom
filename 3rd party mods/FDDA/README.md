@@ -25,6 +25,8 @@ Optional. Not deployed by a default build. Enable with the `-FDDA` switch:
 .\build.ps1 -Zip -FDDA       # also fold FDDA into the release zip
 ```
 
-Files deploy **loose** into each install's `gamedata/` (same as MCM), so loose
-FDDA assets override the packed engine DB. Without `-FDDA`, the build prunes
-FDDA's loose `.script` files from the installs.
+The mod is **packed** into `db/mods/10_fdda_gamedata.db0` (via xrCompress +
+`compressor/build_mod.ltx`) rather than copied loose — one file instead of ~630.
+The `10_` prefix sorts after `00_modded_exes`, and `db/mods` archives override
+base game data (LocatorAPI: last-registered wins), so the effect matches a loose
+deploy. Skipped under `-SkipGamedata` (the existing db is left in place).

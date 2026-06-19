@@ -26,16 +26,16 @@
     alongside the regular deploy.
 
 .PARAMETER FDDA
-    Also deploy the optional third-party "Food, Drug and Drinks Animations"
-    cosmetic mod ("3rd party mods\FDDA\gamedata") loose into each install, and
-    fold it into the -Zip artifact. Off by default. Without this switch a build
-    prunes FDDA's loose .script files from the installs.
+    Also pack the optional third-party "Food, Drug and Drinks Animations" cosmetic
+    mod ("3rd party mods\FDDA\gamedata") into db/mods\10_fdda_gamedata.db0 in each
+    install (and the -Zip artifact). Off by default. Skipped under -SkipGamedata.
 
 .PARAMETER UA
-    Also deploy the optional third-party Ukrainian localization
-    ("3rd party mods\UA localization\gamedata") loose into each install, and
-    fold it into the -Zip artifact. Off by default. Note: this sets the game
-    language to ukr via localization.ltx.
+    Also pack the optional third-party Ukrainian localization
+    ("3rd party mods\UA localization\gamedata") into
+    db/mods\11_ua_localization_gamedata.db0 in each install (and the -Zip
+    artifact). Off by default. Skipped under -SkipGamedata. Note: this sets the
+    game language to ukr via localization.ltx.
 
 .EXAMPLE
     .\build.ps1
@@ -82,6 +82,14 @@ $PeerBin     = "D:\Games\Anomaly xrRazom Peer\bin"
 $PeerData    = "D:\Games\Anomaly xrRazom Peer\gamedata"
 $PeerScripts = Join-Path $PeerData "scripts"
 $PeerDbOut   = "D:\Games\Anomaly xrRazom Peer\db\mods\00_modded_exes_gamedata.db0"
+
+# db/mods folders (where packed mod archives land). Load order is alphabetical
+# and last-registered wins (LocatorAPI), so 10_/11_ sort after 00_modded_exes
+# and override base game data — same effect the loose deploy had.
+$GameMods    = "D:\Games\Anomaly xrRazom\db\mods"
+$PeerMods    = "D:\Games\Anomaly xrRazom Peer\db\mods"
+$FddaDbName  = "10_fdda_gamedata.db0"
+$UaDbName    = "11_ua_localization_gamedata.db0"
 
 $MSBuild = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe"
 if (-not (Test-Path $MSBuild)) {
@@ -245,18 +253,8 @@ function Deploy-Gamedata-To([string]$gameData, [string]$scriptsDir) {
     $keep = @{}
     foreach ($f in $mcmScripts) { $keep[$f.Name] = $true }
     foreach ($f in $xrrScripts) { $keep[$f.Name] = $true }
-    # When an optional mod is enabled, keep its loose third-party scripts (deployed
-    # below) so the prune pass doesn't strip them. When disabled, they fall out of
-    # the keep set and get pruned, cleanly removing a previous deploy of that mod.
-    foreach ($optGd in @(
-            @{ On = $FDDA; Path = $FddaGamedata },
-            @{ On = $UA;   Path = $UaGamedata })) {
-        if ($optGd.On) {
-            foreach ($f in Get-ChildItem (Join-Path $optGd.Path "scripts\*.script") -ErrorAction SilentlyContinue) {
-                $keep[$f.Name] = $true
-            }
-        }
-    }
+    # FDDA/UA ship as packed db/mods archives (not loose), so their scripts are
+    # NOT in the keep set — any left over from an older loose deploy get pruned.
     $pruned = 0
     foreach ($existing in Get-ChildItem (Join-Path $scriptsDir "*.script") -ErrorAction SilentlyContinue) {
         if (-not $keep.ContainsKey($existing.Name)) {
@@ -277,25 +275,50 @@ function Deploy-Gamedata-To([string]$gameData, [string]$scriptsDir) {
 Deploy-Gamedata-To $GameData $GameScripts
 Deploy-Gamedata-To $PeerData $PeerScripts
 
-# ── Deploy optional third-party mods ─────────────────────────────────────────
-# Loose gamedata, opt-in only. Copied after Deploy-Gamedata-To so any scripts
-# they carry survive that pass's prune (FDDA scripts are kept there explicitly).
+# ── Pack optional third-party mods into db/mods ──────────────────────────────
+# Opt-in only. Instead of deploying ~thousands of loose files, each mod's
+# gamedata is packed into a single db/mods/NN_*.db0 (same mechanism as the
+# modded-exes gamedata). build_mod.ltx keeps every asset type (incl. .tga the
+# default build_patch.ltx drops). Skipped under -SkipGamedata (existing db kept).
 # NB: $modGamedata must NOT be named $gameData — PowerShell variable names are
-# case-insensitive, so a $gameData param would shadow the script-scope $GameData
-# install target and make the first copy target the mod's own source folder.
-function Deploy-OptionalMod([string]$modName, [string]$modGamedata) {
+# case-insensitive and would shadow the script-scope $GameData install target.
+function Pack-OptionalMod([string]$modName, [string]$modGamedata, [string]$dbFileName) {
     if (-not (Test-Path $modGamedata)) {
         throw "$modName requested but not found: $modGamedata"
     }
-    foreach ($gd in @($GameData, $PeerData)) {
-        $label = Split-Path $gd -Parent | Split-Path -Leaf
-        Write-Host "  [$label] Deploying $modName ..." -ForegroundColor Gray
-        Copy-Item (Join-Path $modGamedata "*") $gd -Recurse -Force
+    Write-Host "  Packing $modName ..." -ForegroundColor Gray
+    $staging = Join-Path $Compressor "gamedata"
+    if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
+    New-Item -Path $staging -ItemType Directory -Force | Out-Null
+    Copy-Item (Join-Path $modGamedata "*") $staging -Recurse -Force
+
+    Push-Location $Compressor
+    try {
+        & .\xrCompress.exe gamedata -ltx build_mod.ltx -pack -strong -1024 -db
+        if ($LASTEXITCODE -ne 0) { throw "xrCompress failed for $modName (exit $LASTEXITCODE)" }
+    } finally { Pop-Location }
+
+    $packed = Join-Path $Compressor "gamedata.db0"
+    if (-not (Test-Path $packed)) { throw "xrCompress produced no .db0 for $modName" }
+
+    foreach ($mods in @($GameMods, $PeerMods)) {
+        if (-not (Test-Path $mods)) { New-Item -Path $mods -ItemType Directory -Force | Out-Null }
+        Copy-Item $packed (Join-Path $mods $dbFileName) -Force
+        $inst = Split-Path (Split-Path $mods -Parent) -Parent | Split-Path -Leaf
+        Write-Host "  [$inst] -> db/mods/$dbFileName" -ForegroundColor Gray
     }
+    Remove-Item $packed -Force
+    Remove-Item $staging -Recurse -Force
 }
 
-if ($FDDA) { Deploy-OptionalMod "FDDA cosmetic mod" $FddaGamedata }
-if ($UA)   { Deploy-OptionalMod "UA localization"   $UaGamedata }
+if ($SkipGamedata) {
+    if ($FDDA -or $UA) {
+        Write-Host "  Skipping optional-mod pack (-SkipGamedata); existing db/mods kept." -ForegroundColor DarkYellow
+    }
+} else {
+    if ($FDDA) { Pack-OptionalMod "FDDA cosmetic mod" $FddaGamedata $FddaDbName }
+    if ($UA)   { Pack-OptionalMod "UA localization"   $UaGamedata   $UaDbName }
+}
 
 # ── Deploy OMF animations ────────────────────────────────────────────────────
 
@@ -379,16 +402,19 @@ if ($Zip) {
         Copy-Item (Join-Path $OmfSrc "*") $OmfStage -Force
     }
 
-    # Optional third-party mods (loose gamedata), only when their switch is set
+    # Optional third-party mods — packed db/mods archives (reuse what the deploy
+    # step just produced in the host install; may be stale under -SkipGamedata).
     foreach ($opt in @(
-            @{ On = $FDDA; Name = "FDDA cosmetic mod"; Path = $FddaGamedata },
-            @{ On = $UA;   Name = "UA localization";   Path = $UaGamedata })) {
+            @{ On = $FDDA; Db = $FddaDbName },
+            @{ On = $UA;   Db = $UaDbName })) {
         if ($opt.On) {
-            if (-not (Test-Path $opt.Path)) {
-                throw "$($opt.Name) requested but not found: $($opt.Path)"
+            $src = Join-Path $GameMods $opt.Db
+            if (Test-Path $src) {
+                Write-Host "  Staging $($opt.Db) ..." -ForegroundColor Gray
+                Copy-Item $src (Join-Path $stageDb $opt.Db) -Force
+            } else {
+                Write-Host "  WARNING: packed $($opt.Db) not found - run without -SkipGamedata first." -ForegroundColor Yellow
             }
-            Write-Host "  Staging $($opt.Name) ..." -ForegroundColor Gray
-            Copy-Item (Join-Path $opt.Path "*") $stageGd -Recurse -Force
         }
     }
 
