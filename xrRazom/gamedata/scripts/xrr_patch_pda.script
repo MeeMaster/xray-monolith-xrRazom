@@ -443,10 +443,24 @@ function on_ranking_request(conn, actor_rank)
         end
     end
 
-    -- Compute requesting peer's place
+    -- Compute the peer's EXACT place across the full ranked stalker set, not just
+    -- the max_top entries packed for display. Counting only the visible slice pinned
+    -- a sub-top peer at max_top+1 (e.g. 101). This mirrors vanilla calculate_rankings'
+    -- own filter (IsStalker, alive, not zombied/trader, no story id) so the peer's
+    -- placement matches what a single-player actor at this rank would see. The host
+    -- actor competes too (vanilla adds it as t[0]); sim:object(i) starts at 1 and
+    -- excludes it, so count it explicitly. The peer's proxy carries its mirrored rank
+    -- (== actor_rank), so the strict > test never counts the peer against itself.
     local place = 1
-    for _, e in ipairs(entries) do
-        if e.rank > actor_rank then place = place + 1 end
+    if db.actor and db.actor:character_rank() > actor_rank then place = place + 1 end
+    for i = 1, 65534 do
+        local se = sim:object(i)
+        if se and IsStalker(nil, se:clsid()) and se:alive()
+           and se:community() ~= "zombied" and se:community() ~= "trader"
+           and not story_objects.story_id_by_object_id[se.id]
+           and se:rank() > actor_rank then
+            place = place + 1
+        end
     end
 
     local blob = pack_ranking_response(place, entries)
