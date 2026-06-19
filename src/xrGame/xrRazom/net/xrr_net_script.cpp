@@ -58,6 +58,10 @@ static void   lua_SetShowNetHealth(XrrNetManager*, bool on) { xrr::nethealth::se
 void xrr_tags_set_duration(int sec);     // defined in xrRazom/sync/xrr_tag_sync.cpp
 static void   lua_SetTagDuration(XrrNetManager*, int sec) { xrr_tags_set_duration(sec); }
 
+// Push the MCM chat-sound toggle into xrr_chat.cpp (cached; read on the inbound
+// chat path on the main thread).
+static void   lua_SetChatSound(XrrNetManager*, bool on) { xrr_chat_set_sound(on); }
+
 // Achievement sync — locally-originated earn.  Lua's
 // actor_on_achievement_earned hook (registered in xrr_callbacks.script) calls
 // this after vanilla applied its own rewards.  Suppressed inside a remote-apply
@@ -666,6 +670,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SetShowNames",             &lua_SetShowNames)
             .def("SetShowNetHealth",         &lua_SetShowNetHealth)
             .def("SetTagDuration",           &lua_SetTagDuration)
+            .def("SetChatSound",             &lua_SetChatSound)
             .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)
             .def("SetTeleportRadius",        &XrrNetManager::set_teleport_radius)
             .def("SendTeleportAll",          &lua_net_send_teleport_all)

@@ -104,6 +104,12 @@
 	<string id="ui_mcm_xrrazom_chat_enable_desc">
 		<text>Enable the in-game co-op text chat. Bind the chat key in Options → Controls (xrRazom Co-op); press it to open the input box. Messages appear bottom-left for everyone in the session.</text>
 	</string>
+	<string id="ui_mcm_xrrazom_chat_sound">
+		<text>Chat sound</text>
+	</string>
+	<string id="ui_mcm_xrrazom_chat_sound_desc">
+		<text>Play a short blip when a chat message arrives from another player (never for your own). Volume follows the game's effects-volume setting.</text>
+	</string>
 
 	<!-- MCM: session rules -->
 	<string id="ui_mcm_xrrazom_friendly_fire">

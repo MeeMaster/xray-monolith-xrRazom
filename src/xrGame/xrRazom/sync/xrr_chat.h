@@ -37,6 +37,11 @@ void xrr_chat_send(const char* text);
 // payload (caller must not relay it).
 bool xrr_chat_apply_wire(XrrReader& rd);
 
+// MCM toggle (chat_sound): play a short blip when a chat line arrives from
+// someone else.  Cached so the inbound path never reads Lua (nameplate/
+// net-health pattern).  Pushed from RestoreSettings.
+void xrr_chat_set_sound(bool on);
+
 // Lua → render mode flag.  Input box open → the overlay shows the full recent
 // history unfaded (you can read context while typing); closed → recent lines
 // fade out after their lifetime.

@@ -20,8 +20,9 @@ function on_mcm_load()
             -- Ping/tag lifetime in seconds (0 = stays until replaced/removed)
             { id = "tag_duration",      type = "track",  val = 2, min = 0, max = 300, step = 15, def = 60 },
 
-            -- Text chat (master toggle; open key is in Options -> Controls -> xrRazom Co-op)
+            -- Text chat (master toggle + arrival sound; open key is in Options -> Controls -> xrRazom Co-op)
             { id = "chat_enable",       type = "check",  val = 1, def = true },
+            { id = "chat_sound",        type = "check",  val = 1, def = true },
 
             -- Session rules
             { id = "friendly_fire",     type = "check",  val = 1, def = false },

@@ -104,6 +104,12 @@
 	<string id="ui_mcm_xrrazom_chat_enable_desc">
 		<text>Увімкнути ігровий кооп-чат. Призначте клавішу чату в Налаштування → Керування (xrRazom Co-op) і натисніть її, щоб відкрити поле вводу. Повідомлення з'являються внизу ліворуч у всіх учасників сесії.</text>
 	</string>
+	<string id="ui_mcm_xrrazom_chat_sound">
+		<text>Звук чату</text>
+	</string>
+	<string id="ui_mcm_xrrazom_chat_sound_desc">
+		<text>Програвати короткий сигнал, коли надходить повідомлення від іншого гравця (ніколи для власних). Гучність залежить від налаштування гучності ефектів у грі.</text>
+	</string>
 
 	<!-- MCM: session rules -->
 	<string id="ui_mcm_xrrazom_friendly_fire">

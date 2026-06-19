@@ -10,6 +10,7 @@
 
 #include "ai_space.h"               // ai().script_engine().lua()
 #include "script_engine.h"
+#include "../../xrSound/Sound.h"    // ref_sound
 
 namespace {
 
@@ -23,6 +24,37 @@ constexpr size_t MAX_TEXT = 200;
 
 xr_vector<XrrChatLine> s_lines;
 bool                   s_input_open = false;
+
+// ── Incoming-message blip ────────────────────────────────────────────────────
+// A short PDA beep on the effects bus (auto-obeys the game's sound-volume
+// slider).  Only plays on the inbound path (never the sender's own echo), and
+// is debounced so a burst of lines doesn't machine-gun.
+constexpr pcstr CHAT_SND_PATH   = "device\\pda\\pda_beep_1";
+constexpr u32   SND_DEBOUNCE_MS = 150;
+
+ref_sound s_snd;
+bool      s_snd_loaded = false;
+bool      s_sound_on   = true;     // MCM chat_sound (cached; default on)
+u32       s_last_snd   = 0;
+
+void play_recv_blip()
+{
+    if (!s_sound_on) return;
+    const u32 now = Device.dwTimeGlobal;
+    if (now - s_last_snd < SND_DEBOUNCE_MS) return;
+
+    if (!s_snd_loaded)
+    {
+        s_snd.create(CHAT_SND_PATH, st_Effect, sg_SourceType);
+        s_snd_loaded = true;       // create once; missing path leaves a null handle
+    }
+    if (!s_snd._handle()) return;   // missing sound — silent no-op
+
+    // 2D UI blip — no positional attenuation, full volume on the effects bus.
+    // (play_at_pos was 3D and a close-range world sound went inaudible.)
+    s_last_snd = now;
+    s_snd.play(nullptr, sm_2D);
+}
 
 void push_line(const char* nick, const char* text)
 {
@@ -73,9 +105,11 @@ bool xrr_chat_apply_wire(XrrReader& rd)
     const xr_string nick_s(nick.ptr, nick.len);
     const xr_string text_s(text.ptr, text.len);
     push_line(nick_s.c_str(), text_s.c_str());
+    play_recv_blip();   // inbound only — the sender's own echo never reaches here
     return true;
 }
 
+void xrr_chat_set_sound(bool on)       { s_sound_on = on; }
 void xrr_chat_set_input_open(bool open) { s_input_open = open; }
 bool xrr_chat_input_open()              { return s_input_open; }
 
