@@ -25,6 +25,18 @@
     containing the full deployable set (bin/ + gamedata/ + db/mods/). Runs
     alongside the regular deploy.
 
+.PARAMETER FDDA
+    Also deploy the optional third-party "Food, Drug and Drinks Animations"
+    cosmetic mod ("3rd party mods\FDDA\gamedata") loose into each install, and
+    fold it into the -Zip artifact. Off by default. Without this switch a build
+    prunes FDDA's loose .script files from the installs.
+
+.PARAMETER UA
+    Also deploy the optional third-party Ukrainian localization
+    ("3rd party mods\UA localization\gamedata") loose into each install, and
+    fold it into the -Zip artifact. Off by default. Note: this sets the game
+    language to ukr via localization.ltx.
+
 .EXAMPLE
     .\build.ps1
     .\build.ps1 -Config DX11
@@ -32,6 +44,8 @@
     .\build.ps1 -SkipBuild
     .\build.ps1 -SkipBuild -SkipGamedata -SkipSteamDeploy
     .\build.ps1 -Zip
+    .\build.ps1 -FDDA
+    .\build.ps1 -SkipBuild -FDDA -UA
 #>
 param(
     [string] $Config          = "DX11-AVX",
@@ -40,7 +54,9 @@ param(
     [switch] $SkipGamedata,
     [switch] $SkipSteamDeploy,
     [switch] $Force,
-    [switch] $Zip
+    [switch] $Zip,
+    [switch] $FDDA,
+    [switch] $UA
 )
 
 Set-StrictMode -Version Latest
@@ -56,7 +72,10 @@ $GameData    = "D:\Games\Anomaly xrRazom\gamedata"
 $GameScripts = Join-Path $GameData "scripts"
 $SrcScripts  = Join-Path $Root "xrRazom\gamedata\scripts"
 $EngineGamedata = Join-Path $Root "gamedata"
-$McmGamedata = Join-Path $Root "MCM\gamedata"
+$ThirdPartyMods = Join-Path $Root "3rd party mods"
+$McmGamedata = Join-Path $ThirdPartyMods "MCM\gamedata"
+$FddaGamedata = Join-Path $ThirdPartyMods "FDDA\gamedata"
+$UaGamedata  = Join-Path $ThirdPartyMods "UA localization\gamedata"
 $XrrBinDir   = Join-Path $Root "xrRazom\bin"
 
 $PeerBin     = "D:\Games\Anomaly xrRazom Peer\bin"
@@ -226,6 +245,18 @@ function Deploy-Gamedata-To([string]$gameData, [string]$scriptsDir) {
     $keep = @{}
     foreach ($f in $mcmScripts) { $keep[$f.Name] = $true }
     foreach ($f in $xrrScripts) { $keep[$f.Name] = $true }
+    # When an optional mod is enabled, keep its loose third-party scripts (deployed
+    # below) so the prune pass doesn't strip them. When disabled, they fall out of
+    # the keep set and get pruned, cleanly removing a previous deploy of that mod.
+    foreach ($optGd in @(
+            @{ On = $FDDA; Path = $FddaGamedata },
+            @{ On = $UA;   Path = $UaGamedata })) {
+        if ($optGd.On) {
+            foreach ($f in Get-ChildItem (Join-Path $optGd.Path "scripts\*.script") -ErrorAction SilentlyContinue) {
+                $keep[$f.Name] = $true
+            }
+        }
+    }
     $pruned = 0
     foreach ($existing in Get-ChildItem (Join-Path $scriptsDir "*.script") -ErrorAction SilentlyContinue) {
         if (-not $keep.ContainsKey($existing.Name)) {
@@ -245,6 +276,26 @@ function Deploy-Gamedata-To([string]$gameData, [string]$scriptsDir) {
 
 Deploy-Gamedata-To $GameData $GameScripts
 Deploy-Gamedata-To $PeerData $PeerScripts
+
+# ── Deploy optional third-party mods ─────────────────────────────────────────
+# Loose gamedata, opt-in only. Copied after Deploy-Gamedata-To so any scripts
+# they carry survive that pass's prune (FDDA scripts are kept there explicitly).
+# NB: $modGamedata must NOT be named $gameData — PowerShell variable names are
+# case-insensitive, so a $gameData param would shadow the script-scope $GameData
+# install target and make the first copy target the mod's own source folder.
+function Deploy-OptionalMod([string]$modName, [string]$modGamedata) {
+    if (-not (Test-Path $modGamedata)) {
+        throw "$modName requested but not found: $modGamedata"
+    }
+    foreach ($gd in @($GameData, $PeerData)) {
+        $label = Split-Path $gd -Parent | Split-Path -Leaf
+        Write-Host "  [$label] Deploying $modName ..." -ForegroundColor Gray
+        Copy-Item (Join-Path $modGamedata "*") $gd -Recurse -Force
+    }
+}
+
+if ($FDDA) { Deploy-OptionalMod "FDDA cosmetic mod" $FddaGamedata }
+if ($UA)   { Deploy-OptionalMod "UA localization"   $UaGamedata }
 
 # ── Deploy OMF animations ────────────────────────────────────────────────────
 
@@ -326,6 +377,19 @@ if ($Zip) {
         $OmfStage = Join-Path $stageGd "meshes\actors\modded_stalker_animations"
         New-Item -Path $OmfStage -ItemType Directory -Force | Out-Null
         Copy-Item (Join-Path $OmfSrc "*") $OmfStage -Force
+    }
+
+    # Optional third-party mods (loose gamedata), only when their switch is set
+    foreach ($opt in @(
+            @{ On = $FDDA; Name = "FDDA cosmetic mod"; Path = $FddaGamedata },
+            @{ On = $UA;   Name = "UA localization";   Path = $UaGamedata })) {
+        if ($opt.On) {
+            if (-not (Test-Path $opt.Path)) {
+                throw "$($opt.Name) requested but not found: $($opt.Path)"
+            }
+            Write-Host "  Staging $($opt.Name) ..." -ForegroundColor Gray
+            Copy-Item (Join-Path $opt.Path "*") $stageGd -Recurse -Force
+        }
     }
 
     # Engine gamedata DB - from the last successful pack (may be stale if -SkipGamedata)

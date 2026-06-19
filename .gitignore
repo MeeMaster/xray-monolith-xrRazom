@@ -48,3 +48,20 @@ xrRazom/bin/*.dll
 xrRazom/bin/*.exe
 xrRazom/db/
 xrRazom/extracted/
+
+# ── Third-party mod payloads ─────────────────────────────────────────────────
+# Other authors' redistributable mods (~hundreds of MB of binaries). NOT
+# committed — each mod's README records the source URL + version to reconstruct
+# the working tree. Our own patches are kept tracked via the exceptions below.
+# (MCM stays tracked: small, and already in pushed history.)
+#
+# FDDA — keep only the README.
+3rd party mods/FDDA/*
+!3rd party mods/FDDA/README.md
+#
+# UA localization — keep the README + our patched ui_options.script (adds "ukr"
+# to the language dropdown); ignore the verbatim translations/textures/voices.
+3rd party mods/UA localization/gamedata/*
+!3rd party mods/UA localization/gamedata/scripts/
+3rd party mods/UA localization/gamedata/scripts/*
+!3rd party mods/UA localization/gamedata/scripts/ui_options.script
