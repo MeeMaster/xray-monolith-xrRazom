@@ -1,3 +1,4 @@
+<?xml version="1.0" encoding="windows-1251"?>
 <string_table>
 	<string id="ui_xrr_connect">
 		<text>Connect to Session</text>
@@ -56,7 +57,7 @@
 		<text>xrRazom Co-op</text>
 	</string>
 	<string id="ui_mcm_xrrazom_banner">
-		<text>xrRazom — STALKER Anomaly Co-op</text>
+		<text>xrRazom � STALKER Anomaly Co-op</text>
 	</string>
 
 	<!-- MCM: player identity -->
@@ -96,13 +97,13 @@
 		<text>Ping tag lifetime (s)</text>
 	</string>
 	<string id="ui_mcm_xrrazom_tag_duration_desc">
-		<text>How long your ping tag stays visible to everyone. 0 = until you replace or remove it. Bind the ping key in Options → Controls (xrRazom Co-op).</text>
+		<text>How long your ping tag stays visible to everyone. 0 = until you replace or remove it. Bind the ping key in Options -> Controls (xrRazom Co-op).</text>
 	</string>
 	<string id="ui_mcm_xrrazom_chat_enable">
 		<text>Text chat</text>
 	</string>
 	<string id="ui_mcm_xrrazom_chat_enable_desc">
-		<text>Enable the in-game co-op text chat. Bind the chat key in Options → Controls (xrRazom Co-op); press it to open the input box. Messages appear bottom-left for everyone in the session.</text>
+		<text>Enable the in-game co-op text chat. Bind the chat key in Options -> Controls (xrRazom Co-op); press it to open the input box. Messages appear bottom-left for everyone in the session.</text>
 	</string>
 	<string id="ui_mcm_xrrazom_chat_sound">
 		<text>Chat sound</text>
