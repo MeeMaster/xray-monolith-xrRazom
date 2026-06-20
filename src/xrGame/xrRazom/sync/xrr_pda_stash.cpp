@@ -195,8 +195,19 @@ namespace
                     RemoteApplyScope scope;
                     Level().MapManager().RemoveMapLocation(spot_ss, anchor_id);
                 }
-                xrr_force_destroy_object(anchor_id);
-                Msg("[xrRazom][PDA] apply_stash_remove: removed+released host=%u anchor=%u spot=%s",
+                // Only destroy player-deployed stash boxes (backpack/tent),
+                // signalled by a non-empty item_section. World treasure/stash
+                // boxes are permanent level objects that may hold the players'
+                // shared loot — mirror the host-side invariant (see the host
+                // branch of recv_delta_stash_remove) and never destroy them
+                // here. A world stash can also hold hundreds of items, and
+                // force-destroying it cascades a GE_DESTROY over every child
+                // that overflows the M_EVENT_PACK buffer and crashes.
+                const bool is_deployed = (item_section && *item_section);
+                if (is_deployed)
+                    xrr_force_destroy_object(anchor_id);
+                Msg("[xrRazom][PDA] apply_stash_remove: %s host=%u anchor=%u spot=%s",
+                    is_deployed ? "removed+released" : "marker removed (box kept)",
                     host_id, anchor_id, spot);
                 it->second.erase(sit);
                 if (it->second.empty()) s_tracked.erase(it);
