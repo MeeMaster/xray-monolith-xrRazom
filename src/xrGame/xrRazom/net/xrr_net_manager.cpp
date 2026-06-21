@@ -808,6 +808,37 @@ void XrrNetManager::seed_peer_stats_baseline(pcstr blob)
     m_peer_stats_inited    = true;
 }
 
+// PEER_CONDITION reporter — identical arming/gating discipline as the stats blob:
+// the fresh new-game actor (level transition / rejoin) resets satiety/thirst/sleep
+// to defaults before the host's RESTORE lands, so detect the new CObject and stay
+// disarmed until seed_peer_condition_baseline re-arms — else we'd ship the default
+// (full satiety, zero thirst/sleep) and clobber the persisted PeerDb blob.
+void XrrNetManager::set_local_condition_blob(pcstr blob)
+{
+    if (m_is_host || !m_client.is_connected()) return;
+    m_local_condition_blob = blob ? blob : "";
+
+    const void* actor = static_cast<const void*>(Actor());
+    if (actor != m_last_actor_ptr_condition)
+    {
+        m_last_actor_ptr_condition = actor;
+        m_peer_condition_inited = false;
+        return;
+    }
+    if (!m_peer_condition_inited) return;
+    if (m_local_condition_blob.empty() || m_local_condition_blob == m_last_sent_condition_blob) return;
+
+    m_last_sent_condition_blob = m_local_condition_blob;
+    rpc_peer_condition_report(m_local_condition_blob.c_str());
+}
+
+void XrrNetManager::seed_peer_condition_baseline(pcstr blob)
+{
+    m_last_sent_condition_blob = blob ? blob : "";
+    m_last_actor_ptr_condition = static_cast<const void*>(Actor());
+    m_peer_condition_inited    = true;
+}
+
 void XrrNetManager::tick()
 {
     lua_State* L = ai().script_engine().lua();

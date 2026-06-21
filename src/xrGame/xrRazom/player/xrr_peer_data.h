@@ -22,6 +22,8 @@ struct PeerInventoryItem
     float     condition{ 1.f };  // [0..1]
     u16       ammo_elapsed{ 0 }; // loaded magazine (weapons only, 0 otherwise)
     u8        ammo_type{ 0 };    // loaded ammo index (CWeapon::m_ammoType)
+    u8        gl_grenades{ 0 };  // underbarrel GL: packed (type<<6 | count), 0 = empty/none
+                                 // — mirrors CSE_ALifeItemWeapon::a_elapsed_grenades
     u8        addon_state{ 0 };  // scope/silencer/GL bitfield
     u8        slot{ 0xFF };      // inventory slot (0xFF = ruck/unslotted)
     u8        place{ 0 };        // eItemPlace: 0=undefined, 1=slot, 2=belt, 3=ruck
@@ -92,6 +94,14 @@ struct PeerPlayerData
     // visited-level set). Peer-authored, persisted so the Statistics tab survives the
     // peer's level transitions / rejoins. Empty until the peer first reports.
     xr_string  stats_blob;
+
+    // Opaque peer-authored survival-condition blob: engine satiety (hunger) +
+    // Lua last_drink (thirst) + last_sleep (sleepiness). Faithful restore on
+    // rejoin/transition — the fresh new-game actor resets these to defaults, so
+    // without this the peer returns hunger/thirst/sleep at zero. Format is the
+    // Lua collector's private contract (xrr_collect_condition_blob /
+    // OnPeerConditionRestore). Empty until the peer first reports.
+    xr_string  condition_blob;
 
     // Relation snapshot (persists across reconnect / level transition)
     xr_vector<PeerRelationEntry>     relation_personal;   // NPCs' personal goodwill toward proxy

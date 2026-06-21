@@ -1144,6 +1144,78 @@ function xrr_stats_report_flush()
     mgr:SetLocalStatsBlob(xrr_collect_stats_blob())
 end
 
+-- ── Survival-condition persistence (hunger / thirst / sleep) ─────────────────
+-- Mirrors the stats round-trip: peer serializes its live condition, C++ gates +
+-- sends (PEER_CONDITION), host persists in PeerDb, restores on (re)spawn. The fresh
+-- new-game actor (transition / rejoin) resets these to defaults, so without restore
+-- a rejoining peer loses hunger/thirst/sleep. Faithful restore: SET the levels
+-- exactly; the thirst/sleep timer checkpoints re-baseline to "now" (no next-tick spike).
+
+-- Read the live values. Hunger = engine satiety property; thirst/sleep = the
+-- actor_status_* module-locals, read via their OWN save_state (populates a passed
+-- table without exposing internals). Deterministic format so the C++ change-gate
+-- can compare successive blobs.
+function xrr_collect_condition_blob()
+    local sat = 1.0
+    if db.actor then sat = db.actor.satiety or 1.0 end
+
+    local drink, sleep = 0, 0
+    if actor_status_thirst and actor_status_thirst.save_state then
+        local t = {}
+        actor_status_thirst.save_state(t)
+        if t.drink then drink = t.drink.last_drink or 0 end
+    end
+    if actor_status_sleep and actor_status_sleep.save_state then
+        local t = {}
+        actor_status_sleep.save_state(t)
+        if t.sleep then sleep = t.sleep.last_sleep or 0 end
+    end
+
+    return string.format("sat:%.3f;drink:%d;sleep:%d",
+        sat, math.floor(drink + 0.5), math.floor(sleep + 0.5))
+end
+
+-- C++ host→peer RESTORE on spawn. SET satiety + the thirst/sleep levels (never the
+-- timer path) so a rejoining peer resumes exactly where they left. Checkpoints are
+-- left nil → the next actor_on_update re-baselines them to current game time, so the
+-- restored level can't trigger a stale-timestamp catch-up.
+function OnPeerConditionRestore(blob)
+    if not blob or blob == "" then return end
+    local sat   = tonumber(blob:match("sat:([%-%d%.]+)"))
+    local drink = tonumber(blob:match("drink:(%-?%d+)"))
+    local sleep = tonumber(blob:match("sleep:(%-?%d+)"))
+
+    if db.actor and sat then
+        db.actor.satiety = clamp(sat, 0, 1)
+    end
+    if drink and actor_status_thirst and actor_status_thirst.load_state then
+        actor_status_thirst.load_state({ drink = { last_drink = drink } })
+    end
+    if sleep and actor_status_sleep and actor_status_sleep.load_state then
+        actor_status_sleep.load_state({ sleep = { last_sleep = sleep } })
+    end
+end
+
+-- Peer-side periodic push (~5 s; these values decay slowly). C++ gates + sends.
+local _xrr_cond_next_push = 0
+function xrr_condition_report_update()
+    local mgr = XrrNet and XrrNet()
+    if not (mgr and mgr:IsConnected()) then return end
+    local now = time_global()
+    if now < _xrr_cond_next_push then return end
+    _xrr_cond_next_push = now + 5000
+    mgr:SetLocalConditionBlob(xrr_collect_condition_blob())
+end
+
+-- Force a push before a level transition tears the Lua VM down (the host reads
+-- PeerDb at transition time), bypassing the throttle.
+function xrr_condition_report_flush()
+    local mgr = XrrNet and XrrNet()
+    if not (mgr and mgr:IsConnected()) then return end
+    _xrr_cond_next_push = time_global() + 5000
+    mgr:SetLocalConditionBlob(xrr_collect_condition_blob())
+end
+
 function OnRankingResponse(blob)
     if xrr_patch_pda and xrr_patch_pda.on_ranking_response then
         xrr_patch_pda.on_ranking_response(blob)
@@ -1167,6 +1239,11 @@ _G.OnPdaInfo         = OnPdaInfo
 _G.OnPeerStatsRestore      = OnPeerStatsRestore
 _G.xrr_stats_report_update = xrr_stats_report_update
 _G.xrr_stats_report_flush  = xrr_stats_report_flush
+
+-- Survival-condition persistence — same _G publish rationale as the stats trio.
+_G.OnPeerConditionRestore      = OnPeerConditionRestore
+_G.xrr_condition_report_update = xrr_condition_report_update
+_G.xrr_condition_report_flush  = xrr_condition_report_flush
 
 -- Inventory restore moved to LOAD_LEVEL payload — handled entirely in C++
 -- (XrrNetManager::try_restore_pending_inventory).

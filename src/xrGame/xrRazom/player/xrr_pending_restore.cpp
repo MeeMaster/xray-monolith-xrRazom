@@ -131,6 +131,10 @@ void XrrPendingRestore::try_restore()
             wpn_se->a_elapsed = item.ammo_elapsed;
             wpn_se->ammo_type = item.ammo_type;   // loaded ammo index — engine reads E->ammo_type in net_Spawn
             wpn_se->m_addon_flags.assign(item.addon_state);
+            // Underbarrel GL grenade — net_Spawn reads a_elapsed_grenades into
+            // iAmmoElapsed2/m_ammoType2 (WeaponMagazinedWGrenade.cpp). Packed byte
+            // is type<<6 | count, matching grenade_count_t::pack_to_byte.
+            wpn_se->a_elapsed_grenades.unpack_from_byte(item.gl_grenades);
         }
 
         tmp->Spawn_Write(packet, FALSE);
@@ -161,6 +165,7 @@ void XrrPendingRestore::try_restore()
         snap.ammo_type      = item.ammo_type;
         snap.remaining_uses = item.remaining_uses;
         snap.addon_state    = item.addon_state;
+        snap.gl_grenades    = item.gl_grenades;   // underbarrel GL — reconciled post-online
         snap.upgrades.reserve(item.upgrades.size());
         for (const auto& upg : item.upgrades)
             snap.upgrades.emplace_back(upg);

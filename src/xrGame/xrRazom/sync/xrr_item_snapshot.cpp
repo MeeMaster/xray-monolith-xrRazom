@@ -7,6 +7,7 @@
 #include "WeaponAmmo.h"
 #include "Weapon.h"
 #include "WeaponMagazined.h"
+#include "WeaponMagazinedWGrenade.h"
 #include "eatable_item.h"
 #include "GameObject.h"
 #include "ai_space.h"
@@ -22,6 +23,7 @@ void XrrItemSnapshot::write(XrrWriter& w) const
     w.w_u8(ammo_type);
     w.w_u8(remaining_uses);
     w.w_u8(addon_state);
+    w.w_u8(gl_grenades);
     const u8 upg_count = upgrades.size() < 255
         ? static_cast<u8>(upgrades.size())
         : u8(255);
@@ -45,6 +47,7 @@ bool XrrItemSnapshot::read(XrrReader& r)
     ammo_type      = r.r_u8();
     remaining_uses = r.r_u8();
     addon_state    = r.r_u8();
+    gl_grenades    = r.r_u8();
     const u8 upg_count = r.r_u8();
     if (!r.good()) return false;
 
@@ -77,6 +80,19 @@ XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm)
     {
         s.ammo_elapsed = static_cast<u16>(mag->GetAmmoElapsed());
         s.ammo_type    = mag->GetAmmoType();   // selected/loaded ammo index
+    }
+
+    // Underbarrel GL weapons: PerformSwitchGL swaps the primary and GL magazines
+    // in grenade mode, so the GetAmmoElapsed/GetAmmoType read above is the GL
+    // magazine (not the primary) while in GL mode. Re-read both magazines
+    // mode-independently — fixes the primary capture AND records the GL grenade.
+    if (CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(&go))
+    {
+        u16 prim_count; u8 prim_type, gl_count, gl_type;
+        glw->GetCanonicalMagazines(prim_count, prim_type, gl_count, gl_type);
+        s.ammo_elapsed = prim_count;
+        s.ammo_type    = prim_type;
+        s.gl_grenades  = static_cast<u8>(((gl_type & 0x3) << 6) | (gl_count & 0x3F));
     }
 
     if (CEatableItem* eat = itm->cast_eatable_item())
@@ -135,6 +151,28 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
         }
         if (static_cast<u16>(mag->GetAmmoElapsed()) != ammo_elapsed)
             mag->SetAmmoElapsed(static_cast<int>(ammo_elapsed));
+    }
+
+    // Underbarrel GL grenade. The CSE carries it via a_elapsed_grenades, but
+    // net_Spawn's single-player branch sets iAmmoElapsed2 from it WITHOUT filling
+    // m_magazine2 (only the non-SP branch pushes a cartridge), leaving a half-loaded
+    // GL that can't fire and reads as empty. Reconcile here via SetAmmoElapsed2,
+    // which rebuilds m_magazine2 to match. Gate on the cartridge VECTOR (not the
+    // count — net_Spawn already set the count) and on NORMAL mode: PerformSwitchGL's
+    // swap makes m_magazine2 the PRIMARY magazine in grenade mode, so SetAmmoElapsed2
+    // would corrupt it (a freshly-restored weapon is always in normal mode). gl_count
+    // == 0 (no GL / empty) is left alone so we never clear a GL we didn't capture.
+    if (CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(&go))
+    {
+        const u8 gl_count = gl_grenades & 0x3F;
+        const u8 gl_type  = gl_grenades >> 6;
+        if (gl_count > 0 && !glw->GetGrenadeLauncherMode()
+            && gl_type < glw->m_ammoTypes2.size()
+            && static_cast<u8>(glw->m_magazine2.size()) != gl_count)
+        {
+            glw->SetAmmoType2(gl_type);
+            glw->SetAmmoElapsed2(gl_count);
+        }
     }
 
     if (remaining_uses > 0)

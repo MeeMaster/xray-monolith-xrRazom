@@ -44,6 +44,7 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
             w.w_f32(item.condition);
             w.w_u16(item.ammo_elapsed);
             w.w_u8(item.ammo_type);
+            w.w_u8(item.gl_grenades);       // underbarrel GL packed byte
             w.w_u8(item.addon_state);
             w.w_u8(item.slot);
             w.w_u8(item.place);

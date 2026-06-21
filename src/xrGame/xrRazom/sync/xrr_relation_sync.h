@@ -25,6 +25,11 @@ void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender);
 // the Lua applier SETs counts, so it can't re-award rank/rep).
 void xrr_handle_peer_stats(XrrReader& rd, HSteamNetConnection sender, lua_State* L);
 
+// PEER_CONDITION: peer-authored survival condition (satiety/thirst/sleep). peer→host
+// report (persist the opaque blob into PeerDb) or host→peer restore (apply onto the
+// recreated actor on spawn — faithful: SET the levels, checkpoints re-baseline).
+void xrr_handle_peer_condition(XrrReader& rd, HSteamNetConnection sender, lua_State* L);
+
 // Peer-side: mirror the local actor's rank/rep onto its alife server entity, which
 // the PDA ranking leaderboard reads (the peer never saves, so it'd stay stale).
 void xrr_sync_actor_se_progress(s32 rank, s32 rep);

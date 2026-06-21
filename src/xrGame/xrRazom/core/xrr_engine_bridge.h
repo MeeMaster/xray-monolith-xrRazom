@@ -272,6 +272,13 @@ void xrr_on_alife_entity_release(CSE_Abstract* se);
 void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed, u8 ammo_type,
                           u16 box_id, u16 box_count);
 
+// Called from CWeaponMagazinedWGrenade::LaunchGrenade after the underbarrel round
+// is consumed (m_magazine.pop_back + --iAmmoElapsed). The GL fire path bypasses
+// CWeaponMagazined::ReloadMagazine, so without this the host's PeerDb keeps the
+// stale loaded count and a spent GL "reloads" itself on rejoin. Peer→host only;
+// reads the live weapon's canonical GL and emits INV_ITEM_OP MUTATE(GL_GRENADES).
+void xrr_on_gl_grenade_change(u16 weapon_id);
+
 // Called from the bottom of CInventory::Slot, CInventory::Belt, and
 // CInventory::Ruck after pIItem->m_ItemCurrPlace has been updated.
 // Sends INV_ITEM_OP MUTATE(SLOT | PLACE) so host's PeerDb tracks

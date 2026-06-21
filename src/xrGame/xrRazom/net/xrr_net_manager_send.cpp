@@ -27,6 +27,7 @@
 #include <steam/isteamnetworkingsockets.h>
 #include "eatable_item.h"
 #include "WeaponAmmo.h"
+#include "WeaponMagazinedWGrenade.h"
 
 // ── Actor (player) per-shell fire flush (ACTOR_SHOTS) ─────────────────────────
 // Drains the local actor's accumulated shells (note_actor_shot, fed by the
@@ -325,6 +326,23 @@ void XrrNetManager::rpc_peer_stats_restore(u64 peer_netid, pcstr blob)
     XrrWriter w;
     w.w_str(blob);
     send_rpc_to(peer_netid, XrrMsgType::PEER_STATS, w.buf);
+}
+
+// PEER_CONDITION — peer reports its survival-condition blob (satiety/thirst/sleep)
+// to the host (persistence), or the host restores a peer's stored blob onto the
+// recreated actor on spawn. Opaque string; the Lua collector/applier own the format.
+void XrrNetManager::rpc_peer_condition_report(pcstr blob)
+{
+    XrrWriter w;
+    w.w_str(blob);
+    send_to_host_reliable(XrrMsgType::PEER_CONDITION, w.buf);
+}
+
+void XrrNetManager::rpc_peer_condition_restore(u64 peer_netid, pcstr blob)
+{
+    XrrWriter w;
+    w.w_str(blob);
+    send_rpc_to(peer_netid, XrrMsgType::PEER_CONDITION, w.buf);
 }
 
 void XrrNetManager::rpc_ranking_request(u32 actor_rank)
@@ -792,6 +810,17 @@ void XrrNetManager::rpc_inv_item_mutate_ammo(u32 peer_item_id, u16 ammo_elapsed,
     send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
 }
 
+void XrrNetManager::rpc_inv_item_mutate_gl(u32 peer_item_id, u8 gl_grenades)
+{
+    if (!xrr_inv_send_ready(this)) return;
+    XrrWriter w;
+    w.w_u8(2);                  // op = MUTATE
+    w.w_u32(peer_item_id);
+    w.w_u16(INV_F_GL_GRENADES);
+    w.w_u8(gl_grenades);        // underbarrel GL packed byte (type<<6 | count)
+    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+}
+
 void XrrNetManager::rpc_inv_item_mutate_addon_state(u32 peer_item_id, u8 addon_state)
 {
     if (!xrr_inv_send_ready(this)) return;
@@ -1039,6 +1068,27 @@ void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed, u8 ammo_type,
 
     // A reload commits a pending ammo-type switch (m_set_next_ammoType_on_reload),
     // so the loaded type can change here too — sync count + type together.
+    //
+    // GL weapons: reloading in grenade mode fills the underbarrel via the same
+    // ReloadMagazine path, but PerformSwitchGL's swap means the new_ammo_elapsed/
+    // ammo_type the engine passed are actually the GL magazine, not the primary.
+    // Recompute both from the live weapon so host PeerDb tracks the true primary
+    // AND the loaded GL grenade — otherwise a "load GL, then transition" loses it.
+    if (CObject* o = Level().Objects.net_Find(weapon_id))
+    {
+        if (CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(o))
+        {
+            u16 pc; u8 pt, gc, gt;
+            glw->GetCanonicalMagazines(pc, pt, gc, gt);
+            mgr->rpc_inv_item_mutate_ammo(static_cast<u32>(weapon_id), pc, pt);
+            mgr->rpc_inv_item_mutate_gl(static_cast<u32>(weapon_id),
+                static_cast<u8>(((gt & 0x3) << 6) | (gc & 0x3F)));
+            if (box_id != 0 && box_count > 0)
+                mgr->rpc_inv_item_mutate_count(static_cast<u32>(box_id), box_count);
+            return;
+        }
+    }
+
     mgr->rpc_inv_item_mutate_ammo(static_cast<u32>(weapon_id), new_ammo_elapsed, ammo_type);
 
     // Box still in inventory after reload — sync remaining count.
@@ -1046,6 +1096,27 @@ void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed, u8 ammo_type,
     // → Commit 4 drop bridge emits REMOVE for the empty husk.
     if (box_id != 0 && box_count > 0)
         mgr->rpc_inv_item_mutate_count(static_cast<u32>(box_id), box_count);
+}
+
+// ── Engine-bridge: underbarrel GL grenade count change (load OR fire) ────────
+// The reload seam above covers loading; this covers firing (LaunchGrenade), which
+// bypasses ReloadMagazine. Either way, report the live canonical GL so host PeerDb
+// tracks an emptied launcher and doesn't restore a phantom round on rejoin.
+
+void xrr_on_gl_grenade_change(u16 weapon_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    if (!xrr_actor_owned_item(weapon_id)) return;
+
+    CObject* o = Level().Objects.net_Find(weapon_id);
+    CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(o);
+    if (!glw) return;
+
+    u16 pc; u8 pt, gc, gt;
+    glw->GetCanonicalMagazines(pc, pt, gc, gt);
+    mgr->rpc_inv_item_mutate_gl(static_cast<u32>(weapon_id),
+        static_cast<u8>(((gt & 0x3) << 6) | (gc & 0x3F)));
 }
 
 // ── Engine-bridge: weapon addon (scope / silencer / GL) change ──────────────

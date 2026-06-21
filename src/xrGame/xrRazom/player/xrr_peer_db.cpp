@@ -202,6 +202,7 @@ void XrrPeerDb::on_item_mutate(pcstr nickname, u32 peer_item_id,
     if (field_mask & INV_F_COUNT)          dst.count          = diff.count;
     if (field_mask & INV_F_AMMO_ELAPSED)   dst.ammo_elapsed   = diff.ammo_elapsed;
     if (field_mask & INV_F_AMMO_TYPE)      dst.ammo_type      = diff.ammo_type;
+    if (field_mask & INV_F_GL_GRENADES)    dst.gl_grenades    = diff.gl_grenades;
     if (field_mask & INV_F_ADDON_STATE)    dst.addon_state    = diff.addon_state;
     if (field_mask & INV_F_SLOT)           dst.slot           = diff.slot;
     if (field_mask & INV_F_PLACE)          dst.place          = diff.place;
@@ -226,8 +227,13 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 //                  parts/PDA-info/disguise/…).
 // v6 (2026-06-05): per-item record gains ammo_type (loaded ammo index, u8).
 // v7 (2026-06-05): per-peer record gains stats_blob (PDA game_statistics counts).
-// Older sidecars are refused (no migration; recreate the co-op save fresh).
-static const u32 XRR_PEERS_VERSION = 7;
+// v8 (2026-06-21): per-item record gains gl_grenades (underbarrel GL packed byte);
+//                  per-peer record gains condition_blob (satiety/thirst/sleep).
+// TEMP MIGRATION: v7 sidecars are still accepted on load (the new v8 fields default
+// to 0 / empty), so in-progress co-op test saves keep loading instead of being
+// refused — they re-save as v8.  Remove the v7 acceptance branch in load() once all
+// test saves have been re-saved.  Versions < 7 are still refused.
+static const u32 XRR_PEERS_VERSION = 8;
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
 bool XrrPeerDb::has_any_character() const
@@ -324,6 +330,9 @@ void XrrPeerDb::save(pcstr save_name) const
                 w->w_u16(static_cast<u16>(item.se_data_blob.size()));
                 w->w(item.se_data_blob.data(), static_cast<u32>(item.se_data_blob.size()));
             }
+            // v8: underbarrel GL packed byte (type<<6 | count) — appended last so a
+            // v7 reader stops cleanly before it.
+            w->w_u8(item.gl_grenades);
         }
 
         // v3: reputation, rank, relation snapshot
@@ -346,6 +355,9 @@ void XrrPeerDb::save(pcstr save_name) const
 
         // v7: PDA game_statistics counts blob (opaque, peer-authored).
         w->w_stringZ(pd.stats_blob.c_str());
+
+        // v8: survival-condition blob (satiety/thirst/sleep, opaque, peer-authored).
+        w->w_stringZ(pd.condition_blob.c_str());
     }
 
     FS.w_close(w);
@@ -384,9 +396,11 @@ void XrrPeerDb::load(pcstr save_name)
     }
 
     u32 version = r->r_u32();
-    if (version != XRR_PEERS_VERSION)
+    // TEMP MIGRATION: accept v7 alongside the current v8 so in-progress co-op test
+    // saves keep loading across the bump (v8 fields default when reading a v7 record).
+    if (version != 7 && version != XRR_PEERS_VERSION)
     {
-        Msg("! [xrRazom][PeerDb] '%s' version %u != %u, skipping", full_path, version, XRR_PEERS_VERSION);
+        Msg("! [xrRazom][PeerDb] '%s' version %u not in {7,%u}, skipping", full_path, version, XRR_PEERS_VERSION);
         FS.r_close(r);
         return;
     }
@@ -465,6 +479,9 @@ void XrrPeerDb::load(pcstr save_name)
                 if (se_len)
                     r->r(item.se_data_blob.data(), se_len);
             }
+            // v8: underbarrel GL packed byte (default 0 for v7 records).
+            if (version >= 8)
+                item.gl_grenades = r->r_u8();
             u32 key = item.peer_item_id;
             pd.inventory[key] = std::move(item);
         }
@@ -493,6 +510,10 @@ void XrrPeerDb::load(pcstr save_name)
 
         // v7: PDA game_statistics counts blob (opaque, peer-authored).
         r->r_stringZ(pd.stats_blob);
+
+        // v8: survival-condition blob (default empty for v7 records).
+        if (version >= 8)
+            r->r_stringZ(pd.condition_blob);
 
         xr_string key = to_lower(pd.nickname);
         m_db[key] = std::move(pd);

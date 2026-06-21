@@ -103,6 +103,32 @@ public:
 			PerformSwitchGL();
 	}
 
+	// xrRazom: mode-independent read of the two magazines. PerformSwitchGL swaps
+	// the primary and GL magazines (m_magazine <-> m_magazine2, m_ammoType <->
+	// m_ammoType2) but does NOT keep iAmmoElapsed2 in sync across the swap — so
+	// the only reliable count is the cartridge-vector size of whichever magazine
+	// currently holds the grenades. Returns the TRUE primary mag + TRUE underbarrel
+	// GL state regardless of m_bGrenadeMode. GL count is <= 63 (engine grenade_count_t).
+	void GetCanonicalMagazines(u16& primary_count, u8& primary_type,
+	                           u8& gl_count, u8& gl_type)
+	{
+		if (m_bGrenadeMode)
+		{
+			// GL is the active magazine after the swap; primary swapped into "2".
+			gl_count      = static_cast<u8>(GetAmmoElapsed());
+			gl_type       = GetAmmoType();
+			primary_count = static_cast<u16>(m_magazine2.size());
+			primary_type  = GetAmmoType2();
+		}
+		else
+		{
+			primary_count = static_cast<u16>(GetAmmoElapsed());
+			primary_type  = GetAmmoType();
+			gl_count      = static_cast<u8>(m_magazine2.size());
+			gl_type       = GetAmmoType2();
+		}
+	}
+
 #ifdef CROCKETLAUNCHER_CHANGE
 	virtual void UnloadRocket();
 #endif

@@ -694,7 +694,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("IsApplyingRemoteAchievement", &lua_IsApplyingRemoteAchievement)
             .def("SendRouteOpened",             &lua_SendRouteOpened)
             .def("SendEncyclopediaUnlocked",    &lua_SendEncyclopediaUnlocked)
-            .def("SetLocalStatsBlob",           &XrrNetManager::set_local_stats_blob),
+            .def("SetLocalStatsBlob",           &XrrNetManager::set_local_stats_blob)
+            .def("SetLocalConditionBlob",       &XrrNetManager::set_local_condition_blob),
 
         // ── XrrPlayers() — player proxy / peer data / animation ──────
         class_<XrrPlayersFacade>("XrrPlayersType")

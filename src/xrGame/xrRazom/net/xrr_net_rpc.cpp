@@ -614,6 +614,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::RELATION_SYNC:               xrr_handle_relation_sync(rd); break;
     case XrrMsgType::PEER_PROGRESS:               xrr_handle_peer_progress(rd, sender); break;
     case XrrMsgType::PEER_STATS:                  xrr_handle_peer_stats(rd, sender, L); break;
+    case XrrMsgType::PEER_CONDITION:              xrr_handle_peer_condition(rd, sender, L); break;
     case XrrMsgType::SLEEP_REQUEST:               handle_peer_sleep_request(L, rd); break;
     case XrrMsgType::SLEEP_BEGIN:                 handle_sleep_begin(L, rd); break;
     case XrrMsgType::PEER_GIVE_ITEM:              handle_peer_give_item(L, rd); break;

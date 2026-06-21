@@ -266,6 +266,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 it.condition      = rd.r_f32();
                 it.ammo_elapsed   = rd.r_u16();
                 it.ammo_type      = rd.r_u8();
+                it.gl_grenades    = rd.r_u8();   // underbarrel GL packed byte
                 it.addon_state    = rd.r_u8();
                 it.slot           = rd.r_u8();
                 it.place          = rd.r_u8();

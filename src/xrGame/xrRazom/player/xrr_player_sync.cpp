@@ -1090,6 +1090,7 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
         float condition  = pi->GetCondition();
         u16 ammo_elapsed = 0;
         u8  ammo_type    = 0;
+        u8  gl_grenades  = 0;
         u8  addon_state  = 0;
         u8  slot         = static_cast<u8>(std::min(pi->CurrSlot(), u16(0xFE)));
         u8  remaining_uses = 0;
@@ -1103,6 +1104,16 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
             ammo_elapsed = static_cast<u16>(wpn->GetAmmoElapsed());
             ammo_type    = wpn->GetAmmoType();
             addon_state  = wpn->GetAddonsState();
+            // Underbarrel GL: re-read both magazines mode-independently (the GL/primary
+            // swap in grenade mode makes the GetAmmoElapsed above the GL, not primary).
+            if (CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
+            {
+                u16 pc; u8 pt, gc, gt;
+                glw->GetCanonicalMagazines(pc, pt, gc, gt);
+                ammo_elapsed = pc;
+                ammo_type    = pt;
+                gl_grenades  = static_cast<u8>(((gt & 0x3) << 6) | (gc & 0x3F));
+            }
         }
         if (CEatableItem* eat = smart_cast<CEatableItem*>(&pi->object()))
             remaining_uses = eat->GetRemainingUses();
@@ -1113,6 +1124,7 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
         w.w_f32(condition);
         w.w_u16(ammo_elapsed);
         w.w_u8(ammo_type);
+        w.w_u8(gl_grenades);
         w.w_u8(addon_state);
         w.w_u8(slot);
         w.w_u8(place);

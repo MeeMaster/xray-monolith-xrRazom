@@ -27,6 +27,10 @@ struct XrrItemSnapshot
     u8                   ammo_type      { 0 };
     u8                   remaining_uses { 0 };
     u8                   addon_state    { 0 };
+    // Underbarrel GL state, packed (type<<6 | count) like the engine's
+    // a_elapsed_grenades byte. 0 = empty/no GL. Captured mode-aware in from_item
+    // (the GL/primary magazines swap in grenade mode — see GetCanonicalMagazines).
+    u8                   gl_grenades    { 0 };
     xr_vector<xr_string> upgrades;
 
     // Opaque per-item Lua se_object blob (parts/PDA-info/disguise/…), already
@@ -37,7 +41,7 @@ struct XrrItemSnapshot
 
     // Wire layout:
     //   w_str(section) w_f32(condition) w_u16(ammo_count) w_u16(ammo_elapsed)
-    //   w_u8(ammo_type) w_u8(remaining_uses) w_u8(addon_state)
+    //   w_u8(ammo_type) w_u8(remaining_uses) w_u8(addon_state) w_u8(gl_grenades)
     //   w_u8(upg_count) [w_str(upgrade)]*
     //   w_u8(has_se_data) [w_u16(len) bytes]?
     void write(XrrWriter& w) const;

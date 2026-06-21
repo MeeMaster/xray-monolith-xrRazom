@@ -386,6 +386,10 @@ function on_game_start()
     -- before each level transition so the last increment is captured pre-teardown.
     RegisterScriptCallback("actor_on_update",       xrr_stats_report_update)
     RegisterScriptCallback("on_level_changing",     xrr_stats_report_flush)
+    -- Peer survival-condition persistence (hunger/thirst/sleep): same shape as stats —
+    -- ~5 s throttled push (values decay slowly) + pre-transition flush (PEER_CONDITION).
+    RegisterScriptCallback("actor_on_update",       xrr_condition_report_update)
+    RegisterScriptCallback("on_level_changing",     xrr_condition_report_flush)
     RegisterScriptCallback("on_option_change",      RestoreSettings)
 
     -- [HOOK 5] Peer save/load delegation — F5/F6/menu-save delegated to host via

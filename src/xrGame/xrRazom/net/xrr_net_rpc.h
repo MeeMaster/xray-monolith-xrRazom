@@ -483,6 +483,15 @@ enum class XrrMsgType : u8
     // sender identity travels as a nick string (no id translation needed).
     // Payload: u64 sender_netid (0 = host), str nick, str text.
     PLAYER_CHAT           = 0x88,
+
+    // PEER_CONDITION — peer-authored survival-condition blob: engine satiety
+    // (hunger) + Lua last_drink (thirst) + last_sleep (sleepiness). Same pattern
+    // as PEER_STATS: peer reports its live blob to the host (persisted in PeerDb
+    // for re-save), host restores the stored blob onto the recreated actor on
+    // (re)spawn. The fresh new-game actor resets these to defaults, so without
+    // restore a rejoining peer loses hunger/thirst/sleep. Opaque string; the Lua
+    // collector/applier own the format. Payload: str blob.
+    PEER_CONDITION        = 0x89,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.
@@ -502,6 +511,10 @@ enum InvFieldMask : u16
     INV_F_SE_DATA        = 0x0200,  // flag-gated se_object blob (parts/…); deferred
                                     // resync after a discrete condition write — see
                                     // xrr_tick_pending_parts_resync. Read LAST.
+    INV_F_GL_GRENADES    = 0x0400,  // u8  — underbarrel GL packed byte (type<<6 | count).
+                                    // Read immediately after AMMO_TYPE and BEFORE the
+                                    // variable-length SE_DATA blob, despite the higher
+                                    // bit value — no message ever combines GL + SE_DATA.
 };
 
 // Action codes for MONSTER_CONTROL_EDGE (the `action` byte).  Only JUMP_BEGIN

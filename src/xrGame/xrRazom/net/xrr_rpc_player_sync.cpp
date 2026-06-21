@@ -675,6 +675,7 @@ static void handle_player_inventory(XrrReader& rd, HSteamNetConnection sender)
         item.condition      = rd.r_f32();
         item.ammo_elapsed   = rd.r_u16();
         item.ammo_type      = rd.r_u8();
+        item.gl_grenades    = rd.r_u8();  // underbarrel GL packed byte
         item.addon_state    = rd.r_u8();
         item.slot           = rd.r_u8();
         item.place          = rd.r_u8();
@@ -761,6 +762,7 @@ static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
         it.count          = snap.ammo_count;       // CWeaponAmmo box stack
         it.ammo_elapsed   = snap.ammo_elapsed;     // CWeaponMagazined mag
         it.ammo_type      = snap.ammo_type;        // loaded ammo index
+        it.gl_grenades    = snap.gl_grenades;      // underbarrel GL packed byte
         it.addon_state    = snap.addon_state;
         it.remaining_uses = snap.remaining_uses;
         it.upgrades       = snap.upgrades;
@@ -797,7 +799,11 @@ static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
             }
         }
         if (mask & INV_F_AMMO_TYPE)      diff.ammo_type      = rd.r_u8();
-        // INV_F_SE_DATA is read LAST (highest bit) — flag-gated blob field.
+        // INV_F_GL_GRENADES is read here (after AMMO_TYPE, before the SE blob) even
+        // though its bit (0x400) is higher than SE_DATA (0x200): no message combines
+        // the two, and the variable-length blob must stay last.
+        if (mask & INV_F_GL_GRENADES)    diff.gl_grenades    = rd.r_u8();
+        // INV_F_SE_DATA is read LAST — flag-gated blob field.
         if (mask & INV_F_SE_DATA)
         {
             if (!xrr_read_se_blob_field(rd, diff.se_data_blob)) return;

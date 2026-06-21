@@ -33,7 +33,9 @@
 //      JOIN_ENCYCLOPEDIA bulk (craft recipe/manual notes + articles)
 //  15: QUEST_ACCEPT now carries the peer-chosen fetch item (sec + count) so the
 //      host adopts it (on_init=setup_fetch_task tasks: lttz_ll_medical_supplies)
-static constexpr u8 XRR_PROTOCOL_VERSION = 15;
+//  16: per-item underbarrel-GL byte (gl_grenades) added to PLAYER_INVENTORY /
+//      INV_ITEM_OP / LOAD_LEVEL; new PEER_CONDITION (0x89) survival-condition blob
+static constexpr u8 XRR_PROTOCOL_VERSION = 16;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

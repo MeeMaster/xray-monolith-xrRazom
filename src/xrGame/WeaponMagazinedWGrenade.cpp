@@ -524,6 +524,11 @@ void CWeaponMagazinedWGrenade::LaunchGrenade()
 			--iAmmoElapsed;
 			VERIFY((u32) iAmmoElapsed == m_magazine.size());
 
+			// xrRazom: GL round consumed — report the emptied launcher to the host
+			// so PeerDb doesn't restore a spent grenade on rejoin (the GL fire path
+			// bypasses ReloadMagazine where the reload seam lives).
+			xrr_on_gl_grenade_change(ID());
+
 			NET_Packet P;
 			u_EventGen(P, GE_LAUNCH_ROCKET, ID());
 			P.w_u16(getCurrentRocket()->ID());

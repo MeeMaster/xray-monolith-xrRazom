@@ -192,6 +192,9 @@ public:
     void rpc_inv_item_mutate_count         (u32 peer_item_id, u16 count);
     // Magazine count + loaded ammo type travel together (a reload can change both).
     void rpc_inv_item_mutate_ammo          (u32 peer_item_id, u16 ammo_elapsed, u8 ammo_type);
+    // Underbarrel GL packed byte (type<<6 | count) — fired alongside the ammo mutate
+    // on a GL weapon reload (see xrr_on_weapon_reload).
+    void rpc_inv_item_mutate_gl            (u32 peer_item_id, u8 gl_grenades);
     void rpc_inv_item_mutate_addon_state   (u32 peer_item_id, u8 addon_state);
     void rpc_inv_item_mutate_slot_place    (u32 peer_item_id, u8 slot, u8 place);
     void rpc_inv_item_mutate_remaining_uses(u32 peer_item_id, u8 remaining_uses);
@@ -253,6 +256,12 @@ public:
     // gate (arming + change) and report. seed_peer_stats_baseline arms on a host RESTORE.
     void set_local_stats_blob(pcstr blob);
     void seed_peer_stats_baseline(pcstr blob);
+    // PEER_CONDITION — peer-authored survival condition (satiety/thirst/sleep), host-
+    // persisted (opaque blob). Same arming/gating discipline as the stats blob.
+    void rpc_peer_condition_report(pcstr blob);                  // peer → host
+    void rpc_peer_condition_restore(u64 peer_netid, pcstr blob); // host → peer
+    void set_local_condition_blob(pcstr blob);
+    void seed_peer_condition_baseline(pcstr blob);
     void rpc_ranking_request(u32 actor_rank);
     void rpc_ranking_response(HSteamNetConnection conn, const char* blob, size_t blob_len);
     void rpc_pda_info(const char* blob, size_t blob_len);
@@ -678,6 +687,12 @@ private:
     xr_string   m_last_sent_stats_blob;
     bool        m_peer_stats_inited{ false };
     const void* m_last_actor_ptr_stats{ nullptr };
+
+    // PEER_CONDITION reporter state (mirrors the stats reporter above).
+    xr_string   m_local_condition_blob;
+    xr_string   m_last_sent_condition_blob;
+    bool        m_peer_condition_inited{ false };
+    const void* m_last_actor_ptr_condition{ nullptr };
 
     xr_vector<PeerView>      m_sched_peer_views;
     XrrPlayerDummyRegistry   m_dummies;
