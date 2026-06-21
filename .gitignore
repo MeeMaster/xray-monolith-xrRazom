@@ -48,6 +48,8 @@ xrRazom/bin/*.dll
 xrRazom/bin/*.exe
 xrRazom/db/
 xrRazom/extracted/
+# throwaway tool previews
+xrRazom/tools/_*.png
 
 # ── Third-party mod payloads ─────────────────────────────────────────────────
 # Other authors' redistributable mods (~hundreds of MB of binaries). NOT
