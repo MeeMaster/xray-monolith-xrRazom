@@ -281,6 +281,11 @@ public:
                                  u8 flags, u8 planner_state, u8 invulnerable = 0,
                                  u64 owner_netid = 0);
     void rpc_entity_released(u32 host_id);
+    // Host → all peers (UNGATED — reaches a peer still mid-rejoin): an a-life
+    // entity went OFFLINE on host. Peer drops its mirror (or cancels a queued
+    // join-snapshot spawn). Unlike rpc_entity_released, the host KEEPS the uid so a
+    // re-online re-mirrors. See xrr_on_alife_npc_offline + XrrMsgType::ENTITY_OFFLINE.
+    void rpc_entity_offline(u32 host_id);
     // Host → all peers: NPC died — peer plays death animation + ragdoll on mirror.
     // Distinct from ENTITY_RELEASED, which silently despawns (used for player-proxy
     // disconnects). NPC death must visually ragdoll, so peer calls CEntityAlive::Die

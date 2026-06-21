@@ -79,6 +79,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::ALIFE_ONLINE_BULK:     return "AL_ONL_BULK";
     case XrrMsgType::ALIFE_ENTITY_ONLINE:   return "AL_ENT_ONL";
     case XrrMsgType::ENTITY_RELEASED:       return "ENT_RELEASE";
+    case XrrMsgType::ENTITY_OFFLINE:        return "ENT_OFFLINE";
     case XrrMsgType::PEER_NPC_KILLED:       return "PEER_NPC_K";
     case XrrMsgType::ALIFE_NPC_STATE_BULK:  return "AI_STATE_B";
     case XrrMsgType::ALIFE_NPC_SCRIPT_ANIM: return "AI_ANIM";

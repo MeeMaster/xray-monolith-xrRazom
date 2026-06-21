@@ -98,10 +98,11 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
         [this, a, inbound_source_netid, &on_player_dummy](PendingMirrorSpawn& entry)
         {
             // Already registered? Resolve via the never-recycled uid (the host id may
-            // have been recycled). The peer's own a-life manages the mirror's
-            // online/offline from here (peer-autonomous model): the CSE persists across
-            // the engine's local offline cycles, so a repeat online edge for an existing
-            // mirror is a no-op — it is removed only by ENTITY_RELEASED (true release).
+            // have been recycled). A repeat online edge for an existing mirror is a
+            // no-op — the peer's own a-life cycles the mirror's CObject in/out by
+            // distance while the CSE persists. The mirror is torn down by ENTITY_RELEASED
+            // (true release) or ENTITY_OFFLINE (the host's a-life offlined it); the next
+            // online edge then spawns it fresh rather than hitting this no-op.
             const u16 existing = (entry.sync_uid != 0)
                                  ? client_id_by_uid(entry.sync_uid)
                                  : client_id(entry.host_id);

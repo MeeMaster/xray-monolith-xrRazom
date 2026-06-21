@@ -147,17 +147,24 @@ NPC truly released                 ENTITY_RELEASED             remove_by_uid + G
 
 Key points:
 
-- **The peer keeps the mirror CSE across its own local offline** (a far mirror's `CObject`
-  is destroyed, the CSE stays). It is destroyed only by `ENTITY_RELEASED`.
-- **Offline is silent.** The host sends nothing when its a-life offlines an NPC — because it
-  offlines only once *every* player's proxy is far, so the peer's own actor is far too and its
-  engine has already offlined the mirror. (Multi-peer caveat: an NPC online via peer B but far
-  from peer A → see §10.)
+- **The peer keeps the mirror CSE across its own local, distance-driven offline** (a far
+  mirror's `CObject` is destroyed, the CSE stays). It is fully torn down by `ENTITY_RELEASED`
+  (true release) or `ENTITY_OFFLINE` (the host's a-life offlined it).
+- **Offline is host-authoritative (proto 17+).** When the host's a-life offlines an NPC it
+  sends `ENTITY_OFFLINE` (ungated, so it reaches a peer mid-rejoin) and every peer drops the
+  mirror. The original model sent *nothing*, assuming the host offlines only once *every*
+  player's proxy is far — so each peer's own engine had already offlined its mirror. That
+  assumption breaks on save-load / level-transition: the a-life reconciliation offlines
+  entities *inside* the shared bubble (host + peer standing on them), stranding a frozen,
+  unkillable orphan; the explicit message fixes it. The host keeps the uid, so a re-online
+  re-mirrors. (Multi-peer caveat: an NPC online via peer B but far from peer A → see §10.)
 - **`ENTITY_RELEASED` means a genuine release** (corpse cleanup, scripted despawn, proxy
   teardown, psy-dog phantom self-destruct) — **never** death (that's `NPC_DIED`, keeps the
-  corpse) and **never** offline (no message). The uid is freed here.
-- **Re-online is automatic**: when the peer walks back, its engine onlines the kept CSE; the
-  full state stream resumes once `net_Find` resolves.
+  corpse). Distinct from `ENTITY_OFFLINE`: release frees the uid, offline keeps it.
+- **Re-online re-mirrors from the host**: when a player nears the offline NPC again, the host's
+  per-player bubble onlines it and sends `ALIFE_ENTITY_ONLINE`, spawning a fresh mirror (the
+  prior one was torn down by `ENTITY_OFFLINE`). The full state stream resumes once `net_Find`
+  resolves.
 
 ---
 

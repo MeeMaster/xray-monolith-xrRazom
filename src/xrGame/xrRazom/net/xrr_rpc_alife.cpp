@@ -59,6 +59,43 @@ static void skip_mirror_spawn_entry(XrrReader& rd)
     rd.r_u64();
 }
 
+// Shared mirror teardown for the two host-authoritative despawn edges:
+// ENTITY_RELEASED (true release — host also drops the uid) and ENTITY_OFFLINE
+// (a-life offline — host keeps the uid for a later re-online). The peer-side action
+// is identical, so both route here.
+//
+// Prefer the never-recycled uid: it resolves to exactly the entity the host
+// despawned even if that host id was since reused for a newer mirror (the
+// delayed-despawn-destroys-the-wrong-NPC bug). Fall back to the legacy host-id map
+// for entities with no uid (e.g. dummies). If the mirror's join-snapshot spawn
+// hasn't drained yet, flag the uid so that queued spawn is dropped rather than
+// surfacing a mirror the host has already despawned.
+static void xrr_teardown_mirror(u32 host_id, u32 uid, const char* tag)
+{
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel) return;
+
+    u16 cid = mgr->mirrors().client_id_by_uid(uid);
+    const bool by_uid = (cid != u16(-1));
+    if (!by_uid)
+        cid = mgr->mirrors().client_id_including_dead(host_id);
+
+    if (cid != u16(-1))
+    {
+        if (by_uid) mgr->mirrors().remove_by_uid(uid);  // GE_DESTROYs children + all maps
+        else        mgr->mirrors().remove(host_id);
+        mgr->mirrors().drop_pending_setup(cid);  // cancel setup if still pending
+        xrr_release_entity(cid);                 // online → GE_DESTROY, offline → release
+        Msg("[xrRazom] %s: host=%u uid=%u client=%u", tag, host_id, uid, cid);
+    }
+    else
+    {
+        // Despawn beat the mirror's queued spawn — drop the spawn when it drains
+        // rather than letting an already-despawned NPC mirror appear.
+        mgr->mirrors().note_pending_released(uid);
+    }
+}
+
 bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
 {
     switch (type)
@@ -110,34 +147,18 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     {
         u32 host_id = rd.r_u32();
         u32 uid     = rd.r_u32();
-
-        auto* mgr = XrrNetManager::get();
-        if (mgr && g_pGameLevel)
-        {
-            // Prefer the never-recycled uid: it resolves to exactly the entity the
-            // host released, even if that host id was since reused for a newer
-            // mirror (the delayed-release-destroys-the-wrong-NPC bug). Fall back to
-            // the legacy host-id map for entities with no uid (e.g. dummies).
-            u16 cid = mgr->mirrors().client_id_by_uid(uid);
-            const bool by_uid = (cid != u16(-1));
-            if (!by_uid)
-                cid = mgr->mirrors().client_id_including_dead(host_id);
-
-            if (cid != u16(-1))
-            {
-                if (by_uid) mgr->mirrors().remove_by_uid(uid);  // GE_DESTROYs children + all maps
-                else        mgr->mirrors().remove(host_id);
-                mgr->mirrors().drop_pending_setup(cid);  // cancel setup if still pending
-                xrr_release_entity(cid);                 // online → GE_DESTROY, offline → release
-                Msg("[xrRazom] EntityReleased: host=%u uid=%u client=%u", host_id, uid, cid);
-            }
-            else
-            {
-                // Release beat the mirror's queued spawn — drop the spawn when it
-                // drains rather than letting a since-released NPC mirror appear.
-                mgr->mirrors().note_pending_released(uid);
-            }
-        }
+        xrr_teardown_mirror(host_id, uid, "EntityReleased");
+        return true;
+    }
+    case XrrMsgType::ENTITY_OFFLINE:
+    {
+        // Host a-life offlined an entity a peer may mirror (incl. the save-load /
+        // transition "offline inside the bubble" case). Same teardown as
+        // ENTITY_RELEASED; the host keeps the uid, so a re-online re-mirrors via
+        // ALIFE_ENTITY_ONLINE — which spawns fresh since teardown cleared the uid map.
+        u32 host_id = rd.r_u32();
+        u32 uid     = rd.r_u32();
+        xrr_teardown_mirror(host_id, uid, "EntityOffline");
         return true;
     }
     case XrrMsgType::NPC_DIED:

@@ -140,7 +140,7 @@ enum class XrrMsgType : u8
 
     // --- NPC / alife sync ---
     ALIFE_ENTITY_ONLINE     = 0x3B,  // entity went online on host level → create mirror on client
-    ENTITY_RELEASED         = 0x3C,  // entity TRULY released on host (corpse cleanup / scripted despawn / proxy teardown) → tear down mirror. NOT death (NPC_DIED) or offline (no msg) — see D.1.
+    ENTITY_RELEASED         = 0x3C,  // entity TRULY released on host (corpse cleanup / scripted despawn / proxy teardown) → tear down mirror + drop uid. NOT death (NPC_DIED). Offline (keeps uid) is ENTITY_OFFLINE (0x8A). See D.1.
     ALIFE_NPC_STATE_BULK    = 0x3D,  // per-tick delta state for online stalkers/monsters
     ALIFE_NPC_SCRIPT_ANIM   = 0x3E,  // NPC play_cycle / add_animation event (sentinel flags 0xFF/0xFE/0xFD reuse it)
     ALIFE_NPC_WEAPON_CHANGE = 0x3F,  // NPC active weapon section changed
@@ -492,6 +492,18 @@ enum class XrrMsgType : u8
     // restore a rejoining peer loses hunger/thirst/sleep. Opaque string; the Lua
     // collector/applier own the format. Payload: str blob.
     PEER_CONDITION        = 0x89,
+
+    // Host → all peers, UNGATED (reaches a peer still mid-rejoin): an a-life
+    // creature/crow that a peer may hold a mirror of went OFFLINE on the host —
+    // it left every player's bubble OR a save-load / level-transition a-life
+    // reconciliation offlined it INSIDE the shared bubble. The peer tears its
+    // mirror down (an AI-gated host-driven visual it can't self-simulate would
+    // otherwise strand as a frozen, unkillable orphan), or cancels its still-queued
+    // join-snapshot spawn via note_pending_released. Offline counterpart to
+    // ENTITY_RELEASED (0x3C); unlike release, the host KEEPS the host_id↔uid pair
+    // so a re-online re-mirrors cleanly. Payload: u32 host_id, u32 uid. Sent from
+    // xrr_on_alife_npc_offline → rpc_entity_offline.
+    ENTITY_OFFLINE        = 0x8A,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

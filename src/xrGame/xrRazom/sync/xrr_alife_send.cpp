@@ -81,6 +81,26 @@ void XrrNetManager::rpc_entity_released(u32 host_id)
     send_rpc_all(XrrMsgType::ENTITY_RELEASED, w.buf);
 }
 
+void XrrNetManager::rpc_entity_offline(u32 host_id)
+{
+    // Same wire as rpc_entity_released (host_id + uid), but sent UNGATED to every
+    // connected peer — including one still mid-rejoin. The is_ready-gated
+    // send_rpc_all would drop this in exactly the window the bug lives in: a
+    // save-load / transition offlines an entity that already rode the join snapshot
+    // (ALIFE_ONLINE_BULK, itself sent ungated) onto a not-yet-ready peer. Routing it
+    // the same ungated, reliable, in-order path as the snapshot lets the peer either
+    // tear the live mirror down or — if its snapshot spawn hasn't drained yet —
+    // cancel it via note_pending_released. The host does NOT release the uid: the
+    // entity still exists offline, so a re-online re-mirrors through
+    // ALIFE_ENTITY_ONLINE (uid release happens only on true release()).
+    if (m_players.peers().empty()) return;
+    XrrWriter w;
+    w.w_u32(host_id);
+    w.w_u32(xrr_uid_for_host_id(host_id));
+    for (const auto& p : m_players.peers())
+        m_rpc.send_reliable(p.conn, XrrMsgType::ENTITY_OFFLINE, w.buf);
+}
+
 void XrrNetManager::rpc_npc_died(u32 host_id)
 {
     // Both ids: uid drives the recycle-safe client lookup on the peer; host_id
@@ -341,16 +361,17 @@ void xrr_on_object_net_spawn(CGameObject* obj)
 // monster / crow offline — which, with the per-player bubble, only happens once
 // it has left EVERY player's online radius.
 //
-// Peer-autonomous model: the host sends NOTHING on offline. Each peer's own a-life
-// manages its mirror's online/offline by distance (mirrors are spawned UNPINNED;
-// see xrr_mirror_spawn.cpp), and — because the host offlines the NPC only once it
-// has left every player's bubble, i.e. every peer's proxy is also far — each peer's
-// actor is likewise far from its mirror, so the peer engine has already offlined it
-// (or is about to). We just stop the per-tick state broadcast (no live CObject to
-// read). The host_id↔uid pair is NOT released: the entity still exists on the host
-// (offline), so its uid must stay stable for a re-online or a later true release().
-// True teardown (and the uid release) happens only on real release() via
-// xrr_on_alife_entity_release below.
+// Host-authoritative offline edge: stops the per-tick broadcast AND sends
+// ENTITY_OFFLINE so each peer drops its mirror. The old peer-autonomous model sent
+// NOTHING here, betting that the host offlines an NPC only once it has left EVERY
+// player's bubble — so each peer's actor would be far from its own mirror and the
+// peer engine would offline it by distance too. That bet loses on save-load /
+// level-transition: the engine's a-life reconciliation offlines entities INSIDE the
+// shared bubble (host + peer standing on them), and a mirror is an AI-gated
+// host-driven visual the peer cannot self-simulate, so it strands as a frozen,
+// unkillable orphan. The host_id↔uid pair is NOT released here — the entity still
+// exists offline, so its uid stays stable for a re-online; true teardown + uid
+// release happen only on real release() via xrr_on_alife_entity_release below.
 //
 // Player dummies are excluded (proxy teardown owns their lifecycle); items/boxes
 // flow through xrr_on_world_item_offline.
@@ -366,9 +387,11 @@ void xrr_on_alife_npc_offline(u16 id)
     if (!smart_cast<CCustomMonster*>(obj) && !smart_cast<CAI_Crow*>(obj)) return;
 
     // Stop the per-tick state broadcast for an entity that no longer has a live
-    // CObject (paired with the add_alive_npc on the online edge). No message — the
-    // peer's engine offlines its own mirror by distance.
+    // CObject (paired with the add_alive_npc on the online edge).
     mgr->ai_broadcast().prune_entity(static_cast<u32>(id));
+
+    // Drop the mirror on every peer (host-authoritative offline — see header note).
+    mgr->rpc_entity_offline(static_cast<u32>(id));
 }
 
 // ── Engine bridge: a-life entity truly released (host) ───────────────────────
