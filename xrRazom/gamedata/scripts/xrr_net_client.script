@@ -1156,8 +1156,15 @@ end
 -- table without exposing internals). Deterministic format so the C++ change-gate
 -- can compare successive blobs.
 function xrr_collect_condition_blob()
+    -- Read satiety via the explicit engine accessor (what actor_status uses for the
+    -- Hunger indicator). The db.actor.satiety property was reading 1.0/nil here, which
+    -- defaulted hunger to full and never captured the real level.
     local sat = 1.0
-    if db.actor then sat = db.actor.satiety or 1.0 end
+    if db.actor then
+        local act = db.actor:cast_Actor()
+        local cond = act and act:conditions()
+        if cond then sat = cond:GetSatiety() end
+    end
 
     local drink, sleep = 0, 0
     if actor_status_thirst and actor_status_thirst.save_state then
@@ -1185,14 +1192,26 @@ function OnPeerConditionRestore(blob)
     local drink = tonumber(blob:match("drink:(%-?%d+)"))
     local sleep = tonumber(blob:match("sleep:(%-?%d+)"))
 
-    if db.actor and sat then
-        db.actor.satiety = clamp(sat, 0, 1)
-    end
     if drink and actor_status_thirst and actor_status_thirst.load_state then
         actor_status_thirst.load_state({ drink = { last_drink = drink } })
     end
     if sleep and actor_status_sleep and actor_status_sleep.load_state then
         actor_status_sleep.load_state({ sleep = { last_sleep = sleep } })
+    end
+
+    -- Hunger = engine satiety. Unlike thirst/sleep (Lua module-locals nothing else
+    -- touches), CActorCondition::reinit() on the fresh new-game actor sets satiety=1.0
+    -- and can land just after this restore. Set now and re-apply on a short deferred
+    -- schedule so the restored value wins regardless of init timing.
+    if db.actor and sat then
+        local target = clamp(sat, 0, 1)
+        db.actor.satiety = target
+        local function reapply()
+            if db.actor then db.actor.satiety = target end
+            return true
+        end
+        CreateTimeEvent("xrr_cond_satiety", "reapply_1", 1, reapply)
+        CreateTimeEvent("xrr_cond_satiety", "reapply_3", 3, reapply)
     end
 end
 
