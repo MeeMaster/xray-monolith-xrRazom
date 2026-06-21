@@ -359,7 +359,18 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             // Pre-game only: Lua couldn't call ChangeLevel (no level.present()).
             // Boot the engine from main menu via StartGame.
             // In-game cross-level: ChangeLevel → MakeReconnect handles it.
-            try_start_game(L);
+            //
+            // BUT: if a same-level-reload auto-rejoin is already queued, main_menu:
+            // Update boots it via ConsumePendingAutoRejoin in this same menu tick
+            // (it runs right after gm:Update() drains us). Issuing StartGame here
+            // too would queue a second "start server" → a second eStart while the
+            // first level boot is in flight → R_ASSERT(0 == g_pGameLevel). Leave
+            // the boot to the pending auto-rejoin; our set_pending_join above
+            // already refreshed the target with this LOAD_LEVEL's data.
+            if (!mgr->is_auto_rejoin_pending())
+                try_start_game(L);
+            else
+                Msg("[xrRazom] LOAD_LEVEL | pre-game boot skipped — auto-rejoin already pending");
         }
         else if (was_in_game && !same_level)
         {

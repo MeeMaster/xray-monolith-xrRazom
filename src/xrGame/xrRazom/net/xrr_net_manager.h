@@ -466,6 +466,10 @@ public:
     // Checked by main_menu:Update after engine restart; triggers StartGame.
     void    set_pending_auto_rejoin(bool v)  { m_pending_auto_rejoin = v; }
     bool    consume_pending_auto_rejoin()    { bool v = m_pending_auto_rejoin; m_pending_auto_rejoin = false; return v; }
+    // Non-consuming peek: handle_load_level checks this before issuing its own
+    // pre-game StartGame, so a fresh LOAD_LEVEL arriving at the menu while an
+    // auto-rejoin is still queued doesn't queue a second "start server".
+    bool    is_auto_rejoin_pending() const   { return m_pending_auto_rejoin; }
 
     // Peer-side: set in connect() when a new client connection handle is
     // established. Polled by main_menu:Update to raise the "Connecting..."

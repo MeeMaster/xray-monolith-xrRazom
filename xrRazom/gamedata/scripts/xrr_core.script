@@ -226,7 +226,12 @@ end
 -- ============================================================
 _G.alife_object = function(id)
     if not id or id >= INVALID_ID then return end
-    return alife():object(id)
+    -- alife() is nil at the main menu / between levels (e.g. a LOAD_LEVEL
+    -- arriving mid-reconnect runs OnLoadLevel while the sim is torn down).
+    -- Guard so callers degrade to nil instead of indexing a nil value.
+    local sim = alife()
+    if not sim then return end
+    return sim:object(id)
 end
 
 -- Extract position data from either a vector + lid/gid, or an object reference.
