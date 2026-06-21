@@ -122,6 +122,17 @@ void CMonsterEnemyMemory::update()
 		}
 	}
 
+	// xrRazom: feel peer proxies the way the vanilla g_actor branch above feels the
+	// player, so host monsters acquire and engage them. The actor branch gates on
+	// RECIPROCAL sight (g_actor->memory().visual().visible_now(monster)); a proxy is
+	// a brain-suppressed CAI_Stalker dummy whose own visual memory never updates, so
+	// it can't report whether IT sees the monster. Substitute the monster's OWN sight
+	// of the proxy (visible_now — the same LOS-gated predicate the object loop above
+	// uses). Without this gate the block was a pure feel_enemy_max_distance (50 m
+	// from [monster_base]) proximity add with no line-of-sight test, which let
+	// mutants sense and chase proxies through walls. Once seen, the proxy persists in
+	// EnemyMemory exactly like the actor (remove_non_actual ages it out), so the
+	// brief chase-to-last-known-position behaviour is preserved.
 	XrrNetManager* xrr_mgr = XrrNetManager::get();
 	if (xrr_mgr)
 	{
@@ -137,7 +148,8 @@ void CMonsterEnemyMemory::update()
 
 			if (xz_dist < feel_enemy_max_distance &&
 				y_dist < 10 &&
-				monster->memory().enemy().is_useful(proxy))
+				monster->memory().enemy().is_useful(proxy) &&
+				monster->memory().visual().visible_now(proxy))
 			{
 				add_enemy(proxy);
 			}
