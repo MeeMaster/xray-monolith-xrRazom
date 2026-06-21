@@ -1,16 +1,20 @@
 # Money item icons (hryvnia) + how to replace them
 
-How xrRazom shows lootable money as Ukrainian hryvnia banknotes, and how to
-regenerate the icons when you have new source images (e.g. worn-out notes).
+How xrRazom shows lootable money as Ukrainian hryvnia banknotes/coins, and how
+to regenerate the icons when you have new source images (e.g. worn-out notes).
 
 ## What's involved
 
 | File | Role |
 | --- | --- |
-| `xrRazom/gamedata/textures/ui/xrr_money_uah.dds` | the icon atlas (512×128 DXT5) — the **generated** asset |
-| `xrRazom/gamedata/configs/mod_system_xrr_money_icons.ltx` | DLTX override pointing money items at the atlas — **static** |
-| `xrRazom/tools/gen_money_icons.py` | builds the atlas from 6 source banknote PNGs/JPGs |
+| `xrRazom/tools/gen_money_icons.py` | **single source of truth** — builds the atlas DDS **and** the DLTX from the source images |
+| `xrRazom/gamedata/textures/ui/xrr_money_uah.dds` | the icon atlas (512×128 DXT5) — generated |
+| `xrRazom/gamedata/configs/mod_system_xrr_money_icons.ltx` | DLTX override mapping money items → atlas cells — generated |
 | `st_xrr_currency` (text/*/ui_xrrazom.xml) | the unit suffix ("UAH"), applied by `xrr_patch_currency` — separate from icons |
+
+Both the `.dds` and the `.ltx` are produced by the script, so the texture layout
+and the item→cell mapping can never drift apart. Don't hand-edit the `.ltx`;
+change the script's `ATLAS`/`SECTIONS` and re-run.
 
 ## How it works (engine mechanism)
 
@@ -29,77 +33,71 @@ the memory note `engine_dltx_override_and_item_icons`.
    [Xr_ini.cpp](../src/xrCore/Xr_ini.cpp) scans for `mod_<basename>_*.ltx` only
    when loading a **root** file (`bIsRootFile`). `items_money.ltx` is `#include`d
    into `system.ltx`, so a `mod_items_money_*.ltx` is **silently ignored** (no
-   warning). That's why the override must live in **`mod_system_*.ltx`**:
-   `system.ltx` is the root, `mod_system_*` loads after all its includes, so the
-   `money_*` sections exist and the override lands. **Do not rename it back to
-   `mod_items_money_*` — it will do nothing.**
+   warning). That's why the override is named **`mod_system_*.ltx`**: `system.ltx`
+   is the root, `mod_system_*` loads after all its includes, so the `money_*`
+   sections exist and the override lands. **Never rename it to `mod_items_money_*`
+   — it will do nothing.**
 
-## Atlas layout (must match the DLTX)
+## Atlas layout
 
-6×2 grid of 50 px cells in the top-left of the 512×128 texture:
+6×2 grid of 50 px cells (+ coins) in the top-left of the 512×128 texture:
 
 ```
-        col 0     col 1     col 2       col 3        col 4         col 5
-row 0   money_10  money_50  money_100   money_500    money_1000    money_5000     (single notes)
-row 1   10+50     50+100    100+500     500+1000     1000+5000     5000+5000      (range piles)
+        col 0     col 1     col 2       col 3        col 4         col 5        col 6
+row 0   money_10  money_50  money_100   money_500    money_1000    money_5000   coins (roubles)
+row 1   10+50     50+100    100+500     500+1000     1000+5000     5000+5000
+        (single notes)                                             (range piles)
 ```
 
-`mod_system_xrr_money_icons.ltx` maps each money section to a cell:
-- singles → row 0
-- range stacks (`money_10_50`, `money_100_200`, …) → row 1, grouped by range
-  (e.g. `money_100_200/200_300/300_400/400_500` all share the `100+500` pile cell)
-- `roubles` (coins) and `cash` (the $500 wallet) are **left vanilla**.
-
-If you change `SINGLES`/`PILES` in the script, update the `inv_grid_x/y` in the
-.ltx to match.
+The script's `SECTIONS` maps each money section to a cell: singles → row 0,
+`roubles` (small change) → the coins cell, the range stacks
+(`money_10_50`, `money_100_200`, …) → row 1 grouped by range. `cash` (the $500
+wallet) is left vanilla.
 
 ## Source images
 
-Put **6** banknote images in a folder, named by denomination:
+Put images in a folder, named by denomination (coins optional):
 
 ```
-10.png   50.png   100.png   500.png   1000.png   5000.png    (jpg also fine)
+10.jpg  50.jpg  100.jpg  500.jpg  1000.jpg  5000.jpg      banknotes (~2:1)
+coins.png                                                 coin pile (square, alpha)
 ```
 
-- Any resolution; the script autocrops borders and scales. Roughly **2:1**
-  (a banknote) works best. RGBA or RGB both fine.
-- Default source folder is `C:/Users/riabk/Downloads/UAH` (override with a CLI arg).
-- Source images are **not** committed (the scans are large) — keep them yourself.
+- Any resolution; the script autocrops borders and scales. RGB or RGBA fine.
+- Default source folder is `C:/Users/riabk/Desktop/prison/Updated money`
+  (override with a CLI arg). Source images are **not** committed.
+- If `coins.*` is absent, the script leaves `roubles` vanilla (coins skipped).
 
-## Regenerate the atlas
+## Regenerate
 
 ```powershell
-pip install Pillow                                  # once
-python xrRazom\tools\gen_money_icons.py             # uses the default source folder
+pip install Pillow                                      # once
+python xrRazom\tools\gen_money_icons.py                 # default source folder
 # or point at a different folder:
-python xrRazom\tools\gen_money_icons.py "C:\path\to\new\notes"
+python xrRazom\tools\gen_money_icons.py "C:\path\to\notes"
 ```
 
-This writes `xrRazom/gamedata/textures/ui/xrr_money_uah.dds` and a 4× preview
-`xrRazom/tools/_money_preview.png` (gitignored — open it to eyeball the result;
-note it's NEAREST-scaled so it looks blocky, in-game it's smoothly upscaled).
-
-Then deploy and test:
+Writes `xrr_money_uah.dds`, rewrites `mod_system_xrr_money_icons.ltx`, and a 4×
+preview `xrRazom/tools/_money_preview.png` (gitignored — NEAREST-scaled, so blocky;
+in-game it's smoothly upscaled). Then deploy + test:
 
 ```powershell
 .\build.ps1 -SkipBuild
 ```
 
-Loot money off an NPC / open a stash — the icons should be hryvnia.
+Loot money / open a stash — banknotes and the coin (small-change) item should be
+hryvnia.
 
-## Pile generation
+## Pile generation & tuning
 
-The range "pile" cells are composited, not separate art:
-`pile = front note (straight) + the next-nominal note rotated 18° behind it`.
-Tweak `ANGLE` (tilt) and the `PILES` pairs in the script. Inventory cells are
-**50 px** in the engine, so per-cell detail is inherently low (same as vanilla
-money) — colour + the denomination number carry it.
+Range "pile" cells are composited, not separate art:
+`pile = front note (straight) + the next-nominal note rotated 18° behind`.
+Top-of-script tunables: `ANGLE` (tilt), `PILES`/`ATLAS` (which notes), `NOTE_W`,
+`COIN_SZ`. Cells are **50 px** in the engine (same as vanilla money), so per-cell
+detail is inherently low — colour + the denomination number carry it.
 
 ## Notes / gotchas
 
-- Pillow saves valid DXT5 DDS (FourCC `DXT5`); the atlas is 512×128 (power-of-two,
-  multiple of 4 for DXT blocks). No mips — fine for UI.
-- The atlas overrides only the money items it lists; everything else uses the
-  shared equipment atlas as before.
-- A stale `configs/items/items/mod_items_money_xrr_icons.ltx` may still sit in old
-  installs from the first (broken) attempt — harmless, DLTX never reads it.
+- Pillow saves valid DXT5 DDS; atlas is 512×128 (pow-2, multiple of 4 for DXT). No mips — fine for UI.
+- Only the listed money items are overridden; everything else uses the shared atlas.
+- A stale `configs/items/items/mod_items_money_xrr_icons.ltx` may linger in old installs from the first (broken) attempt — harmless, DLTX never reads it.
