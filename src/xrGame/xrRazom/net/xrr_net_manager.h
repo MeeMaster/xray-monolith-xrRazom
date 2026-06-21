@@ -504,7 +504,7 @@ public:
     // the crow override uses pos + fwd (per-frame UpdateCL view wedge). Refreshed in
     // update() (host + peers only); empty otherwise. fwd is zero when facing is
     // unknown/degenerate (crow side then falls back to an omnidirectional sphere).
-    struct PeerView { Fvector pos; Fvector fwd; };
+    struct PeerView { Fvector pos; Fvector fwd; bool scoped; };
     const xr_vector<PeerView>& sched_peer_views() const { return m_sched_peer_views; }
 
     // Returns true if any registered peer-proxy is farther than `radius` (metres)

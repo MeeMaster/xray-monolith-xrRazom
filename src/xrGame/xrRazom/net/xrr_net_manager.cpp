@@ -9,6 +9,7 @@
 #include "../core/xrr_lua_call.h"
 #include "../player/xrr_player_sync.h"
 #include "../player/xrr_player_lean.h"
+#include "../player/xrr_proxy_stalker.h"  // CProxyStalker::is_scoped() — scope crow tier
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_entity_release.h"
@@ -488,6 +489,11 @@ void XrrNetManager::refresh_sched_peer_views()
         const float m = dir.magnitude();
         if (m > EPS_S) dir.div(m); else dir.set(0.f, 0.f, 0.f);
         v.fwd = dir;
+
+        // Scoped/ADS/glassing peer → host extends the crow bubble down its sightline
+        // (xrr_peer_wants_crow) so distant scoped targets are simulated per-frame.
+        CProxyStalker* px = smart_cast<CProxyStalker*>(dummy);
+        v.scoped = px && px->is_scoped();
 
         m_sched_peer_views.push_back(v);
     }

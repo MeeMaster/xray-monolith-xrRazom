@@ -16,8 +16,9 @@ constexpr float XRR_BAND_FAR_SQ   =  200.f * 200.f;   // 100 – 200 m
 // Base tick rate = 60 Hz (period 16 ms under normal load; coarser under heavy load).
 constexpr u32   XRR_SKIP_NEAR     =  1;   // every tick (~60 Hz)
 constexpr u32   XRR_SKIP_MID      =  3;   // every 3rd tick (~20 Hz)
-constexpr u32   XRR_SKIP_FAR      =  8;   // every 8th tick (~7.5 Hz)
-constexpr u32   XRR_SKIP_VERY_FAR = 20;   // every 20th tick (~3 Hz)
+constexpr u32   XRR_SKIP_FAR      =  6;   // every 6th tick (~10 Hz)  — 100-200 m
+constexpr u32   XRR_SKIP_VERY_FAR =  8;   // every 8th tick (~7.5 Hz) — >200 m (barely visible
+                                          // naked-eye; scoped peers get the scope tier below)
 
 // Per-tick amortization cap: max entities EXTRACTED (+ edge-dispatched) per tick.
 // Extraction is the expensive shared pass; per-peer delta+write is cheap on top.
@@ -33,8 +34,23 @@ constexpr u32   XRR_AMORT_CAP     = 20;
 constexpr float XRR_TX_CORE_SQ            =  30.f *  30.f;  // always in-cone within 30 m (any dir)
 constexpr float XRR_TX_RADIUS_SQ          = 200.f * 200.f;  // cone reach (= FAR band edge)
 constexpr float XRR_TX_COS2               = 0.117f;         // cos(70°)^2 → ~140° wedge (as crow)
-constexpr u32   XRR_SKIP_OUT_OF_CONE      = 12;             // out-of-cone rate ceiling (~5 Hz) — DIAL
+constexpr u32   XRR_SKIP_OUT_OF_CONE      = 12;             // out-of-cone rate floor (~5 Hz)
 constexpr u32   XRR_CONE_LEAVE_GRACE_TICKS = 18;            // hold in-cone ~0.3 s after leaving
+
+// ── Scope tier ──────────────────────────────────────────────────────────────────
+// When a peer is scoped/glassing (FLAG_AIM / IsZoomed — covers binoculars and x8/x10
+// optics), magnification turns even sub-degree position steps into visible teleports,
+// so distant in-scope targets need a near-full rate the distance bands don't give.
+// A scoped peer is looking down a thin, long sightline at very few NPCs, so a narrow
+// wedge with extended reach is cheap. This OVERRIDES the distance band (and the 200 m
+// XRR_TX_RADIUS_SQ reach cap) only for targets inside the scope wedge; everything else
+// keeps the cheap default. The host-sim side (xrr_peer_wants_crow) is extended in
+// lockstep so the host actually advances these targets per-frame — broadcast rate is
+// useless if the host integrates their locomotion at schedule rate (a few Hz).
+constexpr float XRR_SCOPE_TX_RADIUS_SQ    = 600.f * 600.f;  // scope sightline reach (x8/x10 + binoc)
+constexpr float XRR_SCOPE_TX_COS2         = 0.933f;         // cos(15°)^2 → ~30° wedge (margin over the
+                                                           // body-yaw-vs-camera lag; tighten for less cost)
+constexpr u32   XRR_SCOPE_SKIP            =  3;             // ~20 Hz in-scope (proven smooth under zoom)
 
 // Single-chunk-per-peer-per-tick invariant: the receive-side coalescer keeps only the
 // LAST ALIFE_NPC_STATE_BULK per sender per frame, so a peer's per-tick payload must fit

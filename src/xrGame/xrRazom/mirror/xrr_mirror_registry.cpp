@@ -514,6 +514,14 @@ static const float XRR_PEER_CROW_CORE_SQ   =  25.f *  25.f;
 static const float XRR_PEER_CROW_RADIUS_SQ = 100.f * 100.f;
 static const float XRR_PEER_CROW_COS2      = 0.117f;   // ~140 deg wedge — see above
 
+// Scope crow tier: when a peer is scoped/glassing (x8/x10 / binoculars), extend the
+// force-sim bubble down a thin, long sightline so distant scoped targets advance their
+// locomotion per-frame on the host (the broadcast scope tier is useless if the host
+// integrates them at schedule rate). Mirror of XRR_SCOPE_TX_* in xrr_ai_broadcast.h —
+// keep the two in sync. Narrow wedge → few NPCs → bounded host CPU cost.
+static const float XRR_PEER_SCOPE_CROW_RADIUS_SQ = 600.f * 600.f;
+static const float XRR_PEER_SCOPE_CROW_COS2      = 0.933f;   // cos(15 deg)^2 → ~30 deg wedge
+
 bool xrr_peer_wants_crow(const Fvector& pos)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -526,18 +534,29 @@ bool xrr_peer_wants_crow(const Fvector& pos)
         to.sub(pos, v.pos);
         const float d_sq = to.square_magnitude();
         if (d_sq < XRR_PEER_CROW_CORE_SQ) return true;   // close: crow from any angle
-        if (d_sq > XRR_PEER_CROW_RADIUS_SQ) continue;     // beyond this peer's reach
 
-        // Unknown facing → can't form a wedge; fall back to the sphere (we already
-        // know d_sq is within RADIUS here), so we never under-crow.
-        if (v.fwd.x == 0.f && v.fwd.z == 0.f) return true;
+        const bool within_normal = (d_sq <= XRR_PEER_CROW_RADIUS_SQ);
+        const bool within_scope  = (v.scoped && d_sq <= XRR_PEER_SCOPE_CROW_RADIUS_SQ);
+        if (!within_normal && !within_scope) continue;   // beyond all reach for this peer
+
+        // Unknown facing → can't form a wedge; fall back to the sphere, but only within
+        // the normal radius (never omnidirectionally crow the long scope range).
+        if (v.fwd.x == 0.f && v.fwd.z == 0.f)
+        {
+            if (within_normal) return true;
+            continue;
+        }
 
         // Horizontal wedge test, sqrt-free. fwd is unit-length in XZ, so
         // dot == horiz_dist * cos(angle); compare squared against cos2 * horiz_sq.
         const float dot = to.x * v.fwd.x + to.z * v.fwd.z;
         if (dot <= 0.f) continue;                          // behind the peer
         const float horiz_sq = to.x * to.x + to.z * to.z;
-        if (dot * dot >= XRR_PEER_CROW_COS2 * horiz_sq) return true;
+
+        // Normal ~140 deg wedge — bounded to the 100 m reach.
+        if (within_normal && dot * dot >= XRR_PEER_CROW_COS2 * horiz_sq) return true;
+        // Scope tier: thin ~30 deg sightline extended to the scope reach.
+        if (within_scope  && dot * dot >= XRR_PEER_SCOPE_CROW_COS2 * horiz_sq) return true;
     }
     return false;
 }

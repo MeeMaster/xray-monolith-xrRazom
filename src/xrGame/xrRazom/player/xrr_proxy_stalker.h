@@ -63,6 +63,12 @@ public:
     // (Q/E lean) is ungated and unaffected.
     bool body_should_aim() const { return m_body_aim; }
 
+    // True when the peer is scoped / ADS / glassing (synced FLAG_AIM = IsZoomed —
+    // includes binoculars and x8/x10 optics). Read host-side by the AI broadcast +
+    // crow bubble to grant a narrow, long-reach high-rate "scope tier" so magnified
+    // distant targets don't visibly teleport between sparse updates.
+    bool is_scoped() const { return m_zoom_aim; }
+
     // Last synced PLAYER_STATE posture bits, queried by the xr_meet patch via
     // XrrPlayers() so host NPCs evaluate the PEER's weapon posture (not the
     // host actor's) when deciding the "lower your weapon" reaction.
@@ -122,6 +128,9 @@ private:
 
     // Set from FLAG_MENTAL_LO in apply_flags; read by xrr_player_lean's pitch gate.
     bool m_body_aim = false;
+
+    // Set from FLAG_AIM in apply_flags; read host-side via is_scoped() (scope tier).
+    bool m_zoom_aim = false;
 
     // Set from FLAG_SAFE / FLAG_STRAPPED in apply_flags (see xrr_safemode()).
     bool m_xrr_safemode = false;

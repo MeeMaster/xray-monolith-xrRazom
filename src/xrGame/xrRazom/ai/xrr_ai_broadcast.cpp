@@ -8,6 +8,7 @@
 #include "../core/xrr_engine_bridge.h"   // xrr_send_monster_control_edge
 #include "../sync/xrr_pstor_serialize.h"  // pstor_patch_u16
 #include "../sync/xrr_sync_uid.h"          // xrr_uid_for_host_id — never-recycled NPC identity
+#include "../player/xrr_proxy_stalker.h"    // CProxyStalker::is_scoped() — scope tier
 
 #include "CustomMonster.h"
 #include "ai/stalker/ai_stalker.h"
@@ -558,8 +559,8 @@ static u32 skip_interval_for_dist_sq(float dist_sq)
 // `prior_in_tick` is the peer-state's last_in_tick (0 = never in cone) for leave-grace;
 // `out_geom_in` returns the raw geometric test so the caller can refresh last_in_tick.
 static u32 relevance_skip(const Fvector& npc, const Fvector& peer_pos,
-                          const Fvector& peer_fwd, u32 tick, u32 prior_in_tick,
-                          bool& out_geom_in)
+                          const Fvector& peer_fwd, bool scoped, u32 tick,
+                          u32 prior_in_tick, bool& out_geom_in)
 {
     Fvector to; to.sub(npc, peer_pos);
     const float d_sq = to.square_magnitude();
@@ -580,7 +581,24 @@ static u32 relevance_skip(const Fvector& npc, const Fvector& peer_pos,
     const bool in_grace = (prior_in_tick != 0)
                        && (tick - prior_in_tick <= XRR_CONE_LEAVE_GRACE_TICKS);
     const u32 tier = skip_interval_for_dist_sq(d_sq);
-    return (geom_in || in_grace) ? tier : _max(tier, XRR_SKIP_OUT_OF_CONE);
+    u32 skip = (geom_in || in_grace) ? tier : _max(tier, XRR_SKIP_OUT_OF_CONE);
+
+    // Scope tier: a thin, long wedge along the peer's aim, overriding the distance
+    // band + the 200 m reach cap so magnified distant targets stay near-full rate.
+    // Cheap — a scoped peer's sightline holds very few NPCs. (min: never slow a target
+    // the distance band already rates faster, e.g. a NEAR-band target seen through ADS.)
+    if (scoped && d_sq <= XRR_SCOPE_TX_RADIUS_SQ
+        && !(peer_fwd.x == 0.f && peer_fwd.z == 0.f))
+    {
+        const float dot = to.x * peer_fwd.x + to.z * peer_fwd.z;
+        if (dot > 0.f)
+        {
+            const float horiz_sq = to.x * to.x + to.z * to.z;
+            if (dot * dot >= XRR_SCOPE_TX_COS2 * horiz_sq)
+                skip = _min(skip, XRR_SCOPE_SKIP);
+        }
+    }
+    return skip;
 }
 
 // ── Delta mask computation ────────────────────────────────────────────────────
@@ -918,7 +936,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     // transmission relevance is per receiving peer, and the host never receives
     // this stream. fwd is the proxy body facing flattened to XZ (camera-yaw proxy);
     // zero when degenerate (relevance then treats it as in-cone, never under-sends).
-    struct PeerTx { u64 netid; HSteamNetConnection conn; Fvector pos; Fvector fwd; XrrWriter w; u16 count; };
+    struct PeerTx { u64 netid; HSteamNetConnection conn; Fvector pos; Fvector fwd; bool scoped; XrrWriter w; u16 count; };
     xr_vector<PeerTx> tx;
     tx.reserve(peer_count);
     for (const auto& p : pm->peers())
@@ -938,6 +956,8 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         const float dm = dir.magnitude();
         if (dm > EPS_S) dir.div(dm); else dir.set(0.f, 0.f, 0.f);
         t.fwd   = dir;
+        CProxyStalker* px = smart_cast<CProxyStalker*>(dummy);
+        t.scoped = px && px->is_scoped();
         t.w.w_u32(m_tick);
         t.w.w_u16(0);                                          // entry count patched in Phase D
         t.count = 0;
@@ -993,7 +1013,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
                 if (j != eit->second.end()) ps = &j->second;
             }
             bool geom_in = false;
-            const u32 skip = relevance_skip(npc_pos, t.pos, t.fwd, m_tick,
+            const u32 skip = relevance_skip(npc_pos, t.pos, t.fwd, t.scoped, m_tick,
                                             ps ? ps->last_in_tick : 0u, geom_in);
             if (ps == nullptr || (m_tick - ps->last_sent_tick >= skip)) { any_due = true; break; }
         }
@@ -1041,7 +1061,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             const PeerSentState* pprev = nullptr;
             { auto j = peer_map.find(t.netid); if (j != peer_map.end()) pprev = &j->second; }
             bool geom_in = false;
-            const u32 skip = relevance_skip(cur.pos, t.pos, t.fwd, m_tick,
+            const u32 skip = relevance_skip(cur.pos, t.pos, t.fwd, t.scoped, m_tick,
                                             pprev ? pprev->last_in_tick : 0u, geom_in);
             const bool is_new = (pprev == nullptr);
             if (!is_new && (m_tick - pprev->last_sent_tick < skip)) continue;  // not due this peer

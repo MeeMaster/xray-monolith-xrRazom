@@ -214,6 +214,9 @@ void CProxyStalker::apply_flags(u8 flags, u8 slot, u8 vtier, u32 mstate)
         m_actor_anim->set_safemode((flags & FLAG_SAFE) != 0);
     }
 
+    // Scoped/ADS/glassing state for the host-side scope tier (AI broadcast + crow).
+    m_zoom_aim = (flags & FLAG_AIM) != 0;
+
     // Posture bits for the xr_meet patch (xrr_safemode / xrr_weapon_strapped).
     m_xrr_safemode = (flags & FLAG_SAFE) != 0;
     m_xrr_strapped = (flags & FLAG_STRAPPED) != 0;
