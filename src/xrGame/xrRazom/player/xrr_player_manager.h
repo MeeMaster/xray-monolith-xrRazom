@@ -12,7 +12,6 @@ class XrrPlayerManager
 public:
     // Lua API — targeted in-session sync
     void sync_task_with   (u64 netid, pcstr task, u32 giver_id, u16 stage);
-    void sync_emission_psy(u64 netid, bool is_psy, bool active);
 
     // Called by XrrNetManager on connect/disconnect
     void      add_peer     (u64 netid, HSteamNetConnection conn, pcstr nickname);

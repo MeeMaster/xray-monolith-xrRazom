@@ -330,46 +330,45 @@ void entities(HSteamNetConnection conn, u64 netid, lua_State* L)
 
 // ── Emission ──────────────────────────────────────────────────────────────────
 
-static bool lua_read_manager_started(lua_State* L, const char* module, const char* getter)
-{
-    bool result = false;
-    lua_getglobal(L, module);
-    if (lua_istable(L, -1))
-    {
-        lua_getfield(L, -1, getter);
-        if (lua_isfunction(L, -1))
-        {
-            if (xrr_lua_pcall(L, 0, 1, nullptr))
-            {
-                if (!lua_isnil(L, -1))
-                {
-                    lua_getfield(L, -1, "started");
-                    result = lua_toboolean(L, -1) != 0;
-                    lua_pop(L, 1);
-                }
-                lua_pop(L, 1);
-            }
-        }
-        else lua_pop(L, 1);
-    }
-    lua_pop(L, 1);
-    return result;
-}
-
+// Sends the host's live surge + psi-storm state to a joining peer, carrying the
+// inited_time anchor (Y/M/D/h/mi/s) so a mid-surge joiner resumes at the host's
+// exact phase instead of a fresh full-length surge. Must run AFTER time_sync so
+// the peer's clock is already fast-forwarded (diffSec(inited_time) then matches
+// the host). The flat collector returns seven numbers per manager:
+//   [1..7]  surge: active(1/0), Y, M, D, h, mi, s
+//   [8..14] psi  : active(1/0), Y, M, D, h, mi, s
 void emission(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
-    const bool surge_active = lua_read_manager_started(L, "surge_manager",     "get_surge_manager");
-    const bool psi_active   = lua_read_manager_started(L, "psi_storm_manager", "get_psi_storm_manager");
+    lua_getglobal(L, "xrr_collect_emission_state");
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
+    if (!xrr_lua_pcall(L, 0, 1, "XrrJoinSync::emission: xrr_collect_emission_state()"))
+        return;
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
 
-    auto send = [&](bool is_psy, bool active) {
+    auto num = [&](int i) -> u32 {
+        lua_rawgeti(L, -1, i);                       // table stays at -2 while value at -1
+        u32 v = static_cast<u32>(lua_tointeger(L, -1));
+        lua_pop(L, 1);
+        return v;
+    };
+
+    auto send = [&](bool is_psy, int base) {
         XrrWriter w;
         w.w_u64(netid);
         w.w_bool(is_psy);
-        w.w_bool(active);
+        w.w_bool(num(base) != 0);                    // active
+        w.w_u16(static_cast<u16>(num(base + 1)));    // Y
+        w.w_u8 (static_cast<u8> (num(base + 2)));    // M
+        w.w_u8 (static_cast<u8> (num(base + 3)));    // D
+        w.w_u8 (static_cast<u8> (num(base + 4)));    // h
+        w.w_u8 (static_cast<u8> (num(base + 5)));    // mi
+        w.w_u8 (static_cast<u8> (num(base + 6)));    // s
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::EMISSION_SYNC_WITH, w.buf);
     };
-    send(false, surge_active);
-    send(true,  psi_active);
+    send(false, 1);   // surge
+    send(true,  8);   // psi
+
+    lua_pop(L, 1);  // result table
 }
 
 // ── Time sync ─────────────────────────────────────────────────────────────────

@@ -467,11 +467,20 @@ void XrrNetManager::rpc_pda_action(u32 host_item_id, u8 msg_index, u8 action_typ
     send_to_host_reliable(XrrMsgType::PDA_ACTION, w.buf);
 }
 
-void XrrNetManager::rpc_emission_psy(bool is_psy, bool active)
+void XrrNetManager::rpc_emission_psy(bool is_psy, bool active, u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s)
 {
+    // Trailing inited_time anchor: the peer set()s it verbatim and lets its own
+    // update loop resume the surge at the host's phase. Components only (no clock
+    // arithmetic) — generate_time() can't take a negative second offset.
     XrrWriter w;
     w.w_bool(is_psy);
     w.w_bool(active);
+    w.w_u16(static_cast<u16>(y));
+    w.w_u8(static_cast<u8>(mo));
+    w.w_u8(static_cast<u8>(d));
+    w.w_u8(static_cast<u8>(h));
+    w.w_u8(static_cast<u8>(mi));
+    w.w_u8(static_cast<u8>(s));
     send_rpc_all(XrrMsgType::EMISSION, w.buf);
 }
 

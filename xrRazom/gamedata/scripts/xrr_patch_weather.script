@@ -54,6 +54,90 @@ if psi_storm_manager then
 end
 
 -- ============================================================
+-- EMISSION (surge / psi-storm) STATE SYNC
+-- ============================================================
+-- A surge/psi-storm is a pure function of one anchor: inited_time. Every stage
+-- (begin / siren / impact / quakes / waves / end at diff_sec >= duration) is
+-- gated on
+--     diff_sec = ceil(game_time:diffSec(inited_time) / level.get_time_factor())
+-- so replicating the host's inited_time onto the peer makes its own (unblocked)
+-- update loop resume the surge at exactly the host's phase — the same mechanism
+-- vanilla save/load uses. We send the host's inited_time components verbatim
+-- (Y/M/D/h/mi/s); the peer set()s them directly. Components, not an elapsed
+-- offset: the engine's generate_time() takes only unsigned fields, so a
+-- "now − elapsed" subtraction would wrap on the second underflow. The END is
+-- never synced — the peer's own timer drives it so the afterglow FX plays out.
+
+-- Normal (non-surge) time factor, read from config like surge_manager does. The
+-- peer can't capture it at apply time (its clock is already at surge rate during
+-- join) and the host's game_time_factor isn't on the wire, so reconstruct it from
+-- the fingerprint-matched alife.ltx. Restored by the peer's own end_surge.
+local NORMAL_TF = ini_file("alife.ltx"):r_float_ex("alife", "time_factor") or 6
+
+-- Host send: ship the manager's running state + inited_time anchor. start()/
+-- end_surge self-skip on invalid levels, so trust mgr.started for `active`.
+local function send_emission_state(is_psy, mgr)
+    if mgr and mgr.started and mgr.inited_time then
+        local Y, M, D, h, mi, s, ms = 0, 0, 0, 0, 0, 0, 0
+        Y, M, D, h, mi, s, ms = mgr.inited_time:get(Y, M, D, h, mi, s, ms)
+        XrrWorld():SendEmissionPsy(is_psy, true, Y, M, D, h, mi, s)
+    else
+        XrrWorld():SendEmissionPsy(is_psy, false, 0, 0, 0, 0, 0, 0)
+    end
+end
+
+-- Host join-bulk collector (read by C++ XrrJoinSync::emission). Flat array:
+--   [1..7]  surge: active(1/0), Y, M, D, h, mi, s
+--   [8..14] psi  : active(1/0), Y, M, D, h, mi, s
+function xrr_collect_emission_state()
+    local out = {}
+    local function pack(mgr, base)
+        if mgr and mgr.started and mgr.inited_time then
+            local Y, M, D, h, mi, s, ms = 0, 0, 0, 0, 0, 0, 0
+            Y, M, D, h, mi, s, ms = mgr.inited_time:get(Y, M, D, h, mi, s, ms)
+            out[base]     = 1
+            out[base + 1] = Y; out[base + 2] = M; out[base + 3] = D
+            out[base + 4] = h; out[base + 5] = mi; out[base + 6] = s
+        else
+            for i = 0, 6 do out[base + i] = 0 end
+        end
+    end
+    pack(surge_manager.get_surge_manager(), 1)
+    pack(psi_storm_manager and psi_storm_manager.get_psi_storm_manager(), 8)
+    return out
+end
+
+-- Peer-side: resume a surge/psi to the host's anchor. Reuses vanilla start() for
+-- all setup (time_factor=10, started=true, empty stages, emission_start callback)
+-- then overwrites inited_time with the host's so the local update loop replays
+-- from the host's current phase. active=false is a deliberate no-op (the peer's
+-- timer owns the end). Idempotent: a duplicate on a running surge only re-anchors.
+local function xrr_apply_emission(mgr, active, Y, M, D, h, mi, s)
+    if not mgr or not active then return end
+    -- Force _state_loaded so the peer's update() override (which calls
+    -- initialize() — resetting started=false — whenever _state_loaded is false)
+    -- can't wipe the surge we are about to start on its next tick.
+    if not mgr._state_loaded then
+        mgr:initialize()
+        mgr._state_loaded = true
+    end
+    if not mgr.started then
+        mgr:start(true, true)
+        if not mgr.started then return end  -- start() self-skipped (invalid level / option off)
+    end
+    -- "Set surge on a specific time": inited_time = host's exact anchor. Same
+    -- components → same CTime, so the peer's diff_sec matches the host's.
+    if Y and Y > 0 then
+        local t = game.get_game_time()
+        t:set(Y, M, D, h, mi, s, 0)
+        mgr.inited_time = t
+    end
+    -- vanilla start() captured game_time_factor = current factor (already the
+    -- surge rate during join) — fix it so the peer's end_surge restores normal.
+    mgr.game_time_factor = NORMAL_TF
+end
+
+-- ============================================================
 -- ANABIOTIC (co-op emission ride-out)
 -- ============================================================
 -- Vanilla anabiotic skips ~40 min of world clock to fast-forward through an
@@ -204,26 +288,28 @@ end
 local function apply_host()
     function surge_manager.CSurgeManager:start(manual, force)
         _orig_surge_start(self, manual, force)
-        XrrWorld():SendEmissionPsy(false, true)
+        -- send_emission_state reads self.started, so a host start() that
+        -- self-skipped (invalid level) correctly broadcasts active=false.
+        send_emission_state(false, self)
         return true
     end
 
     function surge_manager.CSurgeManager:end_surge(manual, force)
         _orig_surge_stop(self, manual, force)
-        XrrWorld():SendEmissionPsy(false, false)
+        send_emission_state(false, self)  -- started=false now → active=false
         return true
     end
 
     if PSI_CLASS and _orig_psi_start then
         function PSI_CLASS:start(manual, force)
             _orig_psi_start(self, manual, force)
-            XrrWorld():SendEmissionPsy(true, true)
+            send_emission_state(true, self)
             return true
         end
 
         function PSI_CLASS:finish(manual, force)
             _orig_psi_stop(self, manual, force)
-            XrrWorld():SendEmissionPsy(true, false)
+            send_emission_state(true, self)
             return true
         end
     end
@@ -486,28 +572,23 @@ function OnWeatherChanged(forced, weather_name)
     end
 end
 
-function OnEmissionPsy(is_psy, active)
+function OnEmissionPsy(is_psy, active, Y, M, D, h, mi, s)
     if XrrIsHost() then return end
     if is_psy then
         local ps = psi_storm_manager and psi_storm_manager.get_psi_storm_manager()
-        if not ps then return end
-        if active then
-            ps:start(true, true)
-        end
-        -- Stop is NOT forced: peer's own timer drives finish() naturally,
-        -- preserving the afterglow weather_fx. Host's EMISSION(false) is a no-op.
+        xrr_apply_emission(ps, active, Y, M, D, h, mi, s)
+        -- active=false is a no-op: the peer's own timer drives finish() naturally,
+        -- preserving the afterglow weather_fx. Host's EMISSION(false) is a safety net.
     else
-        local s = surge_manager.get_surge_manager()
-        if not s then return end
-        if active then
-            s:start(true, true)
-        end
+        local sm = surge_manager.get_surge_manager()
+        xrr_apply_emission(sm, active, Y, M, D, h, mi, s)
     end
 end
 
--- Join-time variant: same logic, ignores netid (it's "for us" by definition).
-function OnEmissionPsyTarget(netid, is_psy, active)
-    OnEmissionPsy(is_psy, active)
+-- Join-time variant: carries the host's surge anchor so a mid-surge joiner
+-- resumes at the host's phase. Ignores netid (it's "for us" by definition).
+function OnEmissionPsyTarget(netid, is_psy, active, Y, M, D, h, mi, s)
+    OnEmissionPsy(is_psy, active, Y, M, D, h, mi, s)
 end
 
 -- Host-side handler: a peer asked to sleep. Peer already validated proximity
@@ -569,3 +650,4 @@ _G.OnEmissionPsy        = OnEmissionPsy
 _G.OnEmissionPsyTarget  = OnEmissionPsyTarget
 _G.OnPeerSleepRequest   = OnPeerSleepRequest
 _G.OnSleepBegin         = OnSleepBegin
+_G.xrr_collect_emission_state = xrr_collect_emission_state  -- read by C++ XrrJoinSync::emission

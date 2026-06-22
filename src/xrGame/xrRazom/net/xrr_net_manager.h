@@ -108,7 +108,7 @@ public:
     void rpc_door_state(u16 obj_id, pcstr section);
     void rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id);
     void rpc_forced_task_state(pcstr task_id, u8 state);
-    void rpc_emission_psy(bool is_psy, bool active);
+    void rpc_emission_psy(bool is_psy, bool active, u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s);
     void rpc_anomaly_zones_sync();
     void rpc_artifact_paths_sync();
     void rpc_custom_sound(pcstr name, const Fvector& pos, u16 se_id);

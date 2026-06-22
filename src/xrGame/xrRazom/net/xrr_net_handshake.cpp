@@ -45,7 +45,10 @@
 //      peer's vanilla disguise bar
 //  22: new DISGUISE_MIRROR (0x8F) — host → peers, apply a player's disguise community
 //      onto other clients' local copies (multi-peer / host-own-disguise cosmetics)
-static constexpr u8 XRR_PROTOCOL_VERSION = 22;
+//  23: EMISSION / EMISSION_SYNC_WITH gained trailing inited_time anchor
+//      {Y:u16, M,D,h,mi,s:u8} so a mid-surge joiner resumes at the host's exact
+//      surge phase (set surge on a specific time) instead of a fresh full surge
+static constexpr u8 XRR_PROTOCOL_VERSION = 23;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

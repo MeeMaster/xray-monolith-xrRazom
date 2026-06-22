@@ -579,8 +579,9 @@ static void lua_world_send_interact(XrrWorldFacade*, u16 obj_id, u8 type, bool s
 static void lua_world_send_door_state(XrrWorldFacade*, u16 obj_id, pcstr section)
 { M()->rpc_door_state(obj_id, section ? section : ""); }
 
-static void lua_world_send_emission_psy(XrrWorldFacade*, bool is_psy, bool active)
-{ M()->rpc_emission_psy(is_psy, active); }
+static void lua_world_send_emission_psy(XrrWorldFacade*, bool is_psy, bool active,
+                                        u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s)
+{ M()->rpc_emission_psy(is_psy, active, y, mo, d, h, mi, s); }
 
 static void lua_world_send_anomaly_zones(XrrWorldFacade*)
 { M()->rpc_anomaly_zones_sync(); }

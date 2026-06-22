@@ -96,17 +96,6 @@ void XrrPlayerManager::sync_task_with(u64 netid, pcstr task, u32 giver_id, u16 s
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::TASK_SYNC_WITH, w.buf);
 }
 
-void XrrPlayerManager::sync_emission_psy(u64 netid, bool is_psy, bool active)
-{
-    HSteamNetConnection conn = find_conn(m_peers, netid);
-    if (conn == k_HSteamNetConnection_Invalid) return;
-    XrrWriter w;
-    w.w_u64(netid);
-    w.w_bool(is_psy);
-    w.w_bool(active);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::EMISSION_SYNC_WITH, w.buf);
-}
-
 // ── Join-time sync ────────────────────────────────────────────────────────────
 
 bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
@@ -140,6 +129,9 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::entities     (conn, netid, L);
     XrrJoinSync::time_sync    (conn, netid);
     XrrJoinSync::weather_sync (conn, netid);
+    // After time_sync: the peer's clock is fast-forwarded, so emission() can
+    // reconstruct inited_time = now − elapsed and resume a mid-surge in phase.
+    XrrJoinSync::emission     (conn, netid, L);
     XrrJoinSync::stash_spots    (conn, netid, L);
     XrrJoinSync::interactables  (conn, netid, L);
     XrrJoinSync::anomaly_zones  (conn, netid, L);

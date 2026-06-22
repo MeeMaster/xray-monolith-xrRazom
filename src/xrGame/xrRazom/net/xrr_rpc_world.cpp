@@ -74,10 +74,19 @@ static void handle_emission(lua_State* L, XrrReader& rd)
 {
     bool is_psy = rd.r_bool();
     bool active = rd.r_bool();
+    // Trailing inited_time anchor (protocol >= 23): Y/M/D/h/mi/s.
+    u32 y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
+    if (rd.end - rd.p >= 7)
+    {
+        y = rd.r_u16(); mo = rd.r_u8(); d = rd.r_u8();
+        h = rd.r_u8();  mi = rd.r_u8(); s = rd.r_u8();
+    }
 
     lua_pushboolean(L, is_psy);
     lua_pushboolean(L, active);
-    xrr_lua_call_safe(L, "OnEmissionPsy", 2);
+    lua_pushnumber(L, y);  lua_pushnumber(L, mo); lua_pushnumber(L, d);
+    lua_pushnumber(L, h);  lua_pushnumber(L, mi); lua_pushnumber(L, s);
+    xrr_lua_call_safe(L, "OnEmissionPsy", 8);
 }
 
 static void handle_despawn_request(lua_State* L, XrrReader& rd)
@@ -141,11 +150,20 @@ static void handle_emission_sync_with(lua_State* L, XrrReader& rd)
     u64  netid   = rd.r_u64();
     bool is_psy  = rd.r_bool();
     bool active  = rd.r_bool();
+    // Trailing inited_time anchor (protocol >= 23): Y/M/D/h/mi/s.
+    u32 y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
+    if (rd.end - rd.p >= 7)
+    {
+        y = rd.r_u16(); mo = rd.r_u8(); d = rd.r_u8();
+        h = rd.r_u8();  mi = rd.r_u8(); s = rd.r_u8();
+    }
 
     xrr_lua_push_u64_str(L, netid);   // steam64 → string (precision)
     lua_pushboolean(L, is_psy);
     lua_pushboolean(L, active);
-    xrr_lua_call_safe(L, "OnEmissionPsyTarget", 3);
+    lua_pushnumber(L, y);  lua_pushnumber(L, mo); lua_pushnumber(L, d);
+    lua_pushnumber(L, h);  lua_pushnumber(L, mi); lua_pushnumber(L, s);
+    xrr_lua_call_safe(L, "OnEmissionPsyTarget", 9);
 }
 
 static void handle_game_news(XrrReader& rd)
