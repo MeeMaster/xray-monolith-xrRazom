@@ -229,11 +229,18 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 // v7 (2026-06-05): per-peer record gains stats_blob (PDA game_statistics counts).
 // v8 (2026-06-21): per-item record gains gl_grenades (underbarrel GL packed byte);
 //                  per-peer record gains condition_blob (satiety/thirst/sleep).
-// TEMP MIGRATION: v7 sidecars are still accepted on load (the new v8 fields default
-// to 0 / empty), so in-progress co-op test saves keep loading instead of being
-// refused — they re-save as v8.  Remove the v7 acceptance branch in load() once all
-// test saves have been re-saved.  Versions < 7 are still refused.
-static const u32 XRR_PEERS_VERSION = 8;
+// v9 (2026-06-22): SAME byte layout as v8 — version is purely a one-time migration
+//                  marker. An earlier build applied a synthetic -2000 community-goodwill
+//                  penalty per proxy kill (vanilla never does — sympathy=0), flooring
+//                  the proxy at -3000 and baking it into relation_community. On a pre-v9
+//                  load we scrub the NEGATIVE community-goodwill entries (the only thing
+//                  that bug could produce), keeping legitimately quest-earned positive
+//                  goodwill, then re-save as v9.
+// TEMP MIGRATION: v7 + v8 sidecars are still accepted on load (v8 fields default to
+// 0 / empty for v7; v9 == v8 layout) so in-progress co-op test saves keep loading
+// instead of being refused — they re-save as v9.  Remove the v7/v8 acceptance branch in
+// load() once all test saves have been re-saved.  Versions < 7 are still refused.
+static const u32 XRR_PEERS_VERSION = 9;
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
 bool XrrPeerDb::has_any_character() const
@@ -396,11 +403,12 @@ void XrrPeerDb::load(pcstr save_name)
     }
 
     u32 version = r->r_u32();
-    // TEMP MIGRATION: accept v7 alongside the current v8 so in-progress co-op test
-    // saves keep loading across the bump (v8 fields default when reading a v7 record).
-    if (version != 7 && version != XRR_PEERS_VERSION)
+    // TEMP MIGRATION: accept v7 + v8 alongside the current v9 so in-progress co-op test
+    // saves keep loading across the bump (v8 fields default when reading a v7 record;
+    // v9 shares v8's byte layout — see the version-history comment above).
+    if (version != 7 && version != 8 && version != XRR_PEERS_VERSION)
     {
-        Msg("! [xrRazom][PeerDb] '%s' version %u not in {7,%u}, skipping", full_path, version, XRR_PEERS_VERSION);
+        Msg("! [xrRazom][PeerDb] '%s' version %u not in {7,8,%u}, skipping", full_path, version, XRR_PEERS_VERSION);
         FS.r_close(r);
         return;
     }
@@ -497,6 +505,24 @@ void XrrPeerDb::load(pcstr save_name)
             cg.community_index = r->r_u8();
             cg.goodwill        = r->r_s32();
             pd.relation_community.push_back(cg);
+        }
+
+        // v9 one-time migration: scrub the synthetic -2000-per-kill corruption (see the
+        // version-history comment). The bug only ever drove community goodwill negative,
+        // so drop the negative entries while keeping legit quest-earned positive goodwill.
+        // Self-heals the live proxy + the peer's local actor on the next proxy (re)spawn
+        // (restore_proxy_relations → xrr_send_relation_sync absolute-SETs the clean value).
+        if (version < 9 && !pd.relation_community.empty())
+        {
+            const size_t before = pd.relation_community.size();
+            pd.relation_community.erase(
+                std::remove_if(pd.relation_community.begin(), pd.relation_community.end(),
+                               [](const PeerCommunityGoodwill& cg) { return cg.goodwill < 0; }),
+                pd.relation_community.end());
+            const size_t dropped = before - pd.relation_community.size();
+            if (dropped)
+                Msg("[xrRazom][PeerDb] v9 migration: nick=%s dropped %u negative community-goodwill entr%s",
+                    pd.nickname.c_str(), static_cast<u32>(dropped), dropped == 1 ? "y" : "ies");
         }
         u16 pers_count = r->r_u16();
         pd.relation_personal.reserve(pers_count);

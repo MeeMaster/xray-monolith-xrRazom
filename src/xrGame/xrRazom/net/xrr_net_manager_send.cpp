@@ -345,6 +345,95 @@ void XrrNetManager::rpc_peer_condition_restore(u64 peer_netid, pcstr blob)
     send_rpc_to(peer_netid, XrrMsgType::PEER_CONDITION, w.buf);
 }
 
+// PEER_DISGUISE — peer reports a disguise community change to the host (which
+// re-applies it to the peer's proxy). v1 is peer→host only: the host's own
+// disguise affects its real NPCs natively, so there's nothing to send for it,
+// and multi-peer mirror cosmetics are deferred to v2. No-op off a session so
+// vanilla/solo behaviour is byte-for-byte unchanged.
+void XrrNetManager::rpc_peer_disguise_report(pcstr community, bool is_disguised)
+{
+    if (is_host()) return;              // host disguise is native; v2 handles mirrors
+    if (!m_client.is_connected()) return;
+
+    XrrWriter w;
+    w.w_u8(is_disguised ? 1 : 0);
+    w.w_str(community ? community : "");
+    send_to_host_reliable(XrrMsgType::PEER_DISGUISE, w.buf);
+}
+
+// PEER_DISGUISE_INPUT — peer reports the actor-owned half of the suspicion formula
+// (item_factor + spike) while disguised, so the host can evaluate suspicion against
+// the proxy. Unreliable: dropping one ~2 Hz sample only delays suspicion a tick.
+void XrrNetManager::rpc_peer_disguise_input(u8 item_factor, u8 spike)
+{
+    if (is_host()) return;
+    if (!m_client.is_connected()) return;
+
+    XrrWriter w;
+    w.w_u8(item_factor);
+    w.w_u8(spike);
+    send_to_host_unreliable(XrrMsgType::PEER_DISGUISE_INPUT, w.buf);
+}
+
+// DISGUISE_EXPOSE — host tells the owning peer its disguise was seen through. The
+// host has already reverted the proxy community + applied the faction-matrix hits;
+// the peer runs the LOCAL half of vanilla expose_actor (revert actor community,
+// reputation hit, banner). Reliable — a missed exposure would desync the peer's
+// disguise state from the host's.
+void XrrNetManager::rpc_disguise_expose(u64 peer_netid, u8 is_enem, s32 rep_hit,
+                                        pcstr npc_community)
+{
+    if (!is_host()) return;
+
+    XrrWriter w;
+    w.w_u8(is_enem);
+    w.w_s32(rep_hit);
+    w.w_str(npc_community ? npc_community : "");
+    send_rpc_to(peer_netid, XrrMsgType::DISGUISE_EXPOSE, w.buf);
+}
+
+// DISGUISE_SUSPICION — host pushes the proxy's suspicion meter to the owning peer for
+// its vanilla disguise bar. Unreliable + sent only on change: a dropped sample just
+// delays one bar step (the bar slides toward the target anyway).
+void XrrNetManager::rpc_disguise_suspicion(u64 peer_netid, u8 suspicion)
+{
+    if (!is_host()) return;
+    for (const auto& p : m_players.peers())
+    {
+        if (p.netid == peer_netid)
+        {
+            XrrWriter w;
+            w.w_u8(suspicion);
+            m_rpc.send_unreliable(p.conn, XrrMsgType::DISGUISE_SUSPICION, w.buf);
+            return;
+        }
+    }
+}
+
+// DISGUISE_MIRROR — broadcast a player's current disguise community to every OTHER peer
+// so their local copy of that player shows the same faction. Reliable + on-change only
+// (a dropped one would leave a stale faction colour). Excludes player_netid: a client
+// never mirrors its own disguise (its actor community is swapped locally by vanilla).
+void XrrNetManager::rpc_disguise_mirror(u64 player_netid, pcstr community)
+{
+    if (!is_host()) return;
+
+    XrrWriter w;
+    w.w_u64(player_netid);
+    w.w_str(community ? community : "");
+    for (const auto& p : m_players.peers())
+    {
+        if (p.netid == player_netid) continue;
+        m_rpc.send_reliable(p.conn, XrrMsgType::DISGUISE_MIRROR, w.buf);
+    }
+}
+
+void XrrNetManager::rpc_broadcast_my_disguise(pcstr community)
+{
+    if (!is_host()) return;
+    rpc_disguise_mirror(get_my_snetid(), community);
+}
+
 void XrrNetManager::rpc_ranking_request(u32 actor_rank)
 {
     XrrWriter w;

@@ -469,6 +469,12 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 }
             }
 
+            // Replay any host-pushed mirror→actor relation (RELATION_SYNC personal
+            // goodwill) that arrived before this mirror was online — fixes the crosshair
+            // staying neutral over NPCs the peer had provoked before a rejoin/transition.
+            // No-op for proxies/monsters (the host only caches stalker NPC goodwill).
+            apply_actor_goodwill(entry.client_id);
+
             Msg("[xrRazom][Client] MirrorSetup done: client=%u", entry.client_id);
             return true;
         });

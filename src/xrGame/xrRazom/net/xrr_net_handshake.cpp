@@ -36,7 +36,16 @@
 //  16: per-item underbarrel-GL byte (gl_grenades) added to PLAYER_INVENTORY /
 //      INV_ITEM_OP / LOAD_LEVEL; new PEER_CONDITION (0x89) survival-condition blob
 //  17: new ENTITY_OFFLINE (0x8A) — host-authoritative mirror drop on a-life offline
-static constexpr u8 XRR_PROTOCOL_VERSION = 17;
+//  18: new PEER_DISGUISE (0x8B) — peer disguise community → host applies to proxy
+//  19: RELATION_SYNC gains a trailing per-NPC personal-goodwill section (npc→proxy,
+//      applied peer-side as mirror→actor) so mirror crosshair colour matches the host
+//  20: new PEER_DISGUISE_INPUT (0x8C) + DISGUISE_EXPOSE (0x8D) — host-authoritative
+//      disguise suspicion/exposure against the peer's proxy (disguise co-op v2)
+//  21: new DISGUISE_SUSPICION (0x8E) — host → peer suspicion meter feed for the
+//      peer's vanilla disguise bar
+//  22: new DISGUISE_MIRROR (0x8F) — host → peers, apply a player's disguise community
+//      onto other clients' local copies (multi-peer / host-own-disguise cosmetics)
+static constexpr u8 XRR_PROTOCOL_VERSION = 22;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

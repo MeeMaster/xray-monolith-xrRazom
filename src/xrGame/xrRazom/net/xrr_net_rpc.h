@@ -504,6 +504,75 @@ enum class XrrMsgType : u8
     // so a re-online re-mirrors cleanly. Payload: u32 host_id, u32 uid. Sent from
     // xrr_on_alife_npc_offline → rpc_entity_offline.
     ENTITY_OFFLINE        = 0x8A,
+
+    // PEER_DISGUISE — peer → host: the peer's disguise community changed (vanilla
+    // gameplay_disguise swaps the local actor's character_community when a faction
+    // outfit is equipped; the equip gate — anybody_see / anybody_remember — runs on
+    // the peer against engine-populated mirror perception, so the peer's LOCAL
+    // decision is authoritative and trustworthy). The host re-applies the reported
+    // community to that peer's PROXY (SetCommunity + ChangeTeam), so the host-run
+    // NPCs around the peer — which decide hostility against the proxy, not the peer's
+    // own (mirror, AI-suppressed) NPCs — treat the disguised peer correctly.
+    //   The carried community is the one to APPLY right now: the disguise faction
+    //   while disguised, the true faction when reverting/exposed — so the host just
+    //   applies whatever arrives (no separate revert message). Stored host-side as a
+    //   RUNTIME-ONLY PeerPlayerData::disguise_faction (NEVER serialized — the save
+    //   sidecar keeps the true `faction`, so a disguise can't bake in as the real one).
+    //   v1 is peer→host→proxy only; the host's own disguise works natively, and
+    //   multi-peer mirror cosmetics + peer-side suspicion/exposure are deferred to v2.
+    // Payload: u8 is_disguised, str community (bare, e.g. "dolg"; no "actor_" prefix).
+    PEER_DISGUISE         = 0x8B,
+
+    // PEER_DISGUISE_INPUT — peer → host (v2): the actor-owned half of the vanilla
+    // suspicion formula, reported periodically (~2 Hz) WHILE DISGUISED so the host
+    // can evaluate suspicion against the peer's proxy. The host owns the NPC-side
+    // half (awareness / distance / stay_time / best_enemy) and derives speed from
+    // the proxy's own movement, so only the inputs the host cannot see cross the
+    // wire. item_factor is the 100 − weighted-average of vanilla's six examinate_*
+    // values (computed peer-side with the peer's own MCM weights); spike is the
+    // transient "sudden action" bump (item take/drop = 15, weapon-zoom = 30).
+    // Runtime-only on the host (PeerPlayerData::disguise_item_factor / _spike, never
+    // serialized). No-op off a session.
+    // Payload: u8 item_factor (0..100), u8 spike (0/15/30).
+    PEER_DISGUISE_INPUT   = 0x8C,
+
+    // DISGUISE_EXPOSE — host → peer (v2): the host's suspicion evaluator decided an
+    // NPC saw through this peer's disguise (highest suspicion > break_point). The
+    // host has already reverted the proxy's community to the true faction and applied
+    // the host-authoritative faction-matrix relation/goodwill hits; this tells the
+    // peer to run the LOCAL half of vanilla expose_actor — revert the actor community
+    // (set_comm → drops the disguise), apply the personal reputation hit (peer-owned,
+    // PEER_PROGRESS picks it up), and show the exposed banner. is_enem mirrors vanilla
+    // (an enemy faction catching you carries no reputation/relation penalty, so
+    // rep_hit arrives 0). npc_community is the exposing NPC's bare community (for the
+    // banner / future news tip).
+    // Payload: u8 is_enem, s32 rep_hit, str npc_community.
+    DISGUISE_EXPOSE       = 0x8D,
+
+    // DISGUISE_SUSPICION — host → peer (v2): the host-computed highest suspicion against
+    // this peer's proxy (0..100), so the peer's vanilla disguise bar (gameplay_disguise
+    // hud_update, the green bar_disguise static) reflects reality. The peer's own
+    // highest_suspicion never moves (its mirror NPCs don't run npc_on_update), so the bar
+    // would otherwise sit empty. Sent on change while the proxy is disguised (≤ host eval
+    // rate); the peer overrides hud_update to read this (peer-in-session only — solo /
+    // host keep vanilla, which reads their working local meter). Stored peer-side as a
+    // single value (a peer has exactly one proxy: itself).
+    // Payload: u8 suspicion (0..100).
+    DISGUISE_SUSPICION    = 0x8E,
+
+    // DISGUISE_MIRROR — host → peers (v2 cosmetic): apply player <netid>'s current
+    // disguise community onto every OTHER client's local copy of that player, so a
+    // disguised teammate shows the disguise faction on everyone's screen — not just on
+    // the host (whose NPCs already react via the proxy community swap). Receiver maps
+    // netid → its local avatar object (player_dummy_client_id) and applies the community.
+    // Carries the community to apply right now (disguise faction, or true faction on
+    // revert), like PEER_DISGUISE — the receiver just applies whatever arrives. Sent to
+    // all peers except the player it describes (a client never mirrors its own disguise;
+    // its own actor community is swapped locally by vanilla). Cosmetic only — the
+    // receiver's player mirror has no live AI, so this just drives faction colour /
+    // nameplate / crosshair tint.
+    // Payload: u64 player_netid, str community (bare).
+    DISGUISE_MIRROR       = 0x8F,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

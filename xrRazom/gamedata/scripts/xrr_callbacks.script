@@ -390,6 +390,16 @@ function on_game_start()
     -- ~5 s throttled push (values decay slowly) + pre-transition flush (PEER_CONDITION).
     RegisterScriptCallback("actor_on_update",       xrr_condition_report_update)
     RegisterScriptCallback("on_level_changing",     xrr_condition_report_flush)
+    -- Disguise sync (v1 community → proxy + v2 host-authoritative suspicion/exposure).
+    -- One actor_on_update entry branches peer (report community + suspicion inputs while
+    -- disguised) vs host (evaluate vanilla suspicion against each disguised proxy). Self-
+    -- throttled, session-gated; vanilla gameplay_disguise still runs locally for the equip
+    -- gate/HUD. The peer also re-tracks the suspicion spike (vanilla's is a file-local) off
+    -- item-drop / weapon-zoom, and the host re-reads disguise tuning on option change.
+    RegisterScriptCallback("actor_on_update",        xrr_disguise_report_update)
+    RegisterScriptCallback("actor_on_item_drop",     xrr_disguise_on_item_drop)
+    RegisterScriptCallback("actor_on_weapon_zoom_in", xrr_disguise_on_weapon_zoom)
+    RegisterScriptCallback("on_option_change",       xrr_disguise_on_option_change)
     RegisterScriptCallback("on_option_change",      RestoreSettings)
 
     -- [HOOK 5] Peer save/load delegation — F5/F6/menu-save delegated to host via

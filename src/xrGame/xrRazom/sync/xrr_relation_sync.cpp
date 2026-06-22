@@ -10,6 +10,7 @@
 #include "../player/xrr_peer_data.h"
 #include "Level.h"
 #include "Actor.h"
+#include "entity.h"               // CEntity::ChangeTeam / g_Squad / g_Group (disguise apply)
 #include "InventoryOwner.h"
 #include "relation_registry.h"
 #include "alife_registry_wrappers.h"
@@ -21,6 +22,9 @@
 #include "alife_graph_registry.h"
 #include "alife_graph_registry_inline.h"
 #include "xrServer_Objects_ALife_Monsters.h"
+#include "ai/stalker/ai_stalker.h"          // CAI_Stalker / is_proxy_player (personal-goodwill walk)
+#include "../../xrEngine/xr_object_list.h"  // Level().Objects walk
+#include "xrr_sync_uid.h"                    // xrr_uid_for_host_id (stable wire key for mirror NPCs)
 
 // ── Host-side: send relation state to the owning peer ────────────────────────
 
@@ -57,6 +61,45 @@ void xrr_send_relation_sync(u16 proxy_id)
     }
     w.buf[count_pos] = comm_count;
 
+    // ── Personal goodwill: each NPC's relation toward the proxy ──────────────────
+    // The community block above can't carry per-NPC aggro: provoking one stalker
+    // drops the victim SQUAD's PERSONAL goodwill toward the proxy (community goodwill
+    // is sympathy-gated = 0, so it never moves on a hit). The peer's mirror NPCs never
+    // run that cascade locally — CCustomMonster::Hit skips
+    // CEntityAlive::Hit (and its RELATION_REGISTRY::Action) for invulnerable mirrors —
+    // so the peer's crosshair (HUDRecon GetRelationType) stays neutral over an NPC that
+    // is in fact shooting it. Mirror the host-authoritative npc→proxy personal goodwill
+    // so the peer can apply it as mirror→actor. Keyed by never-recycled sync-uid; capped
+    // to keep the per-hit reliable packet small (only provoked NPCs carry non-zero gw).
+    u16 pers_count = 0;
+    const size_t pers_pos = w.buf.size();
+    w.w_u16(0); // placeholder
+
+    if (g_pGameLevel)
+    {
+        const u32 n = Level().Objects.o_count();
+        for (u32 i = 0; i < n && pers_count < 128; ++i)
+        {
+            CObject* o = Level().Objects.o_get_by_iterator(i);
+            if (!o) continue;
+            CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
+            if (!st || st->ID() == proxy_id || st->is_proxy_player()) continue;
+
+            const RELATION_DATA* npc_rel =
+                RELATION_REGISTRY::relation_registry().registry().objects_ptr(st->ID());
+            if (!npc_rel) continue;
+            auto pit = npc_rel->personal.find(proxy_id);
+            if (pit == npc_rel->personal.end() || pit->second.Goodwill() == 0) continue;
+
+            const u32 uid = xrr_uid_for_host_id(st->ID());
+            if (uid == 0) continue;
+            w.w_u32(uid);
+            w.w_s32(pit->second.Goodwill());
+            ++pers_count;
+        }
+    }
+    memcpy(&w.buf[pers_pos], &pers_count, sizeof(u16));
+
     mgr->send_rpc_to(peer_netid, XrrMsgType::RELATION_SYNC, w.buf);
 }
 
@@ -80,6 +123,22 @@ void xrr_handle_relation_sync(XrrReader& rd)
             RELATION_REGISTRY().SetCommunityGoodwill(
                 static_cast<CHARACTER_COMMUNITY_INDEX>(cidx), actor_id, gw);
         }
+    }
+
+    // Personal goodwill: host-authoritative npc→proxy relation, applied as mirror→actor
+    // so the crosshair (HUDRecon GetRelationType(mirror, actor)) matches the host. A
+    // stale (pre-format) sender omits this section; r_u16 reads 0 past the end (XrrReader
+    // EOF-safe), so the loop is skipped. set_actor_goodwill caches by sync-uid and applies
+    // immediately if the mirror is online — and is replayed when a not-yet-online mirror
+    // finishes setup (drain_pending_mirror_setups), which is the join/rejoin case where
+    // this RELATION_SYNC arrives before the bulk has spawned the mirrors.
+    XrrNetManager* mgr = XrrNetManager::get();
+    u16 pers_count = rd.r_u16();
+    for (u16 i = 0; i < pers_count; ++i)
+    {
+        u32 uid = rd.r_u32();
+        s32 gw  = rd.r_s32();
+        if (mgr) mgr->mirrors().set_actor_goodwill(uid, gw);
     }
 }
 
@@ -280,4 +339,208 @@ void xrr_handle_peer_condition(XrrReader& rd, HSteamNetConnection sender, lua_St
     lua_pushlstring(L, blob.ptr, blob.len);
     xrr_lua_call_safe(L, "OnPeerConditionRestore", 1);
     mgr->seed_peer_condition_baseline(blob_str.c_str());
+}
+
+// ── PEER_DISGUISE: apply a peer's disguise community onto its proxy ───────────
+// The disguise EFFECT is just a community swap (vanilla gameplay_disguise.set_comm
+// → set_character_community); after it, each NPC's own brain re-evaluates hostility
+// through the engine relation system. For a peer, those NPCs run on the HOST against
+// the peer's proxy, so the host must mirror the swap onto the proxy. This is the C++
+// equivalent of CScriptGameObject::SetCharacterCommunity, applied to the proxy.
+
+void xrr_apply_disguise_community(u16 obj_id, pcstr bare_community)
+{
+    if (!bare_community || !bare_community[0]) return;
+
+    CObject* obj = Level().Objects.net_Find(obj_id);
+    CInventoryOwner* iown = smart_cast<CInventoryOwner*>(obj);
+    CEntity*         ent  = smart_cast<CEntity*>(obj);
+    if (!iown || !ent) return;
+
+    // Proxies (like the actor) carry an "actor_<faction>" community; the peer reports
+    // the bare name. Replicate SetCharacterCommunity (SetCommunity + ChangeTeam),
+    // preserving the proxy's current squad/group.
+    string128 full;
+    strconcat(sizeof(full), full, "actor_", bare_community);
+
+    CHARACTER_COMMUNITY community;
+    community.set(full);
+    if (community.index() < 0) return;
+
+    iown->SetCommunity(community.index());
+    ent->ChangeTeam(community.team(), ent->g_Squad(), ent->g_Group());
+}
+
+// Host-side handler. v1 is peer→host only (rpc_peer_disguise_report no-ops on the
+// host), so this is only reached on the host with a peer `sender`.
+void xrr_handle_peer_disguise(XrrReader& rd, HSteamNetConnection sender)
+{
+    const u8   is_disguised = rd.r_u8();
+    XrrStrView comm         = rd.r_str();
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    if (netid == 0) return;
+
+    const xr_string bare(comm.ptr, comm.len);
+
+    // Record runtime-only — NEVER write pd->faction (the persisted true faction).
+    // Empty disguise_faction == not disguised; re-applied on the proxy's next spawn.
+    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
+    if (PeerPlayerData* pd = mgr->peer_db().find(nick.c_str()))
+        pd->disguise_faction = is_disguised ? bare : xr_string();
+
+    // Apply onto the live proxy so the host-run NPCs around the peer re-evaluate it.
+    const u32 proxy_id = mgr->player_dummy_host_id(netid);
+    if (proxy_id != 0 && !bare.empty())
+        xrr_apply_disguise_community(static_cast<u16>(proxy_id), bare.c_str());
+
+    // Multi-peer cosmetic: relay to every OTHER peer so their local mirror of this peer
+    // shows the same community (carries whatever arrived — disguise faction or, on revert,
+    // the true faction). The host's own NPCs already reacted via the proxy apply above.
+    mgr->rpc_disguise_mirror(netid, bare.c_str());
+}
+
+// ── Disguise v2: host-authoritative suspicion / exposure ─────────────────────
+// The host evaluates vanilla's suspicion formula against each disguised proxy. The
+// per-NPC half (awareness/distance/stay_time/best_enemy) and speed run host-side in
+// Lua (xrr_patch_disguise) against the real host NPCs that see the proxy; the
+// actor-owned half (item_factor + spike) arrives here via PEER_DISGUISE_INPUT.
+
+static PeerPlayerData* peer_data_for_proxy(u32 proxy_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return nullptr;
+    const u64 netid = mgr->player_dummy_peer_netid(proxy_id);
+    if (netid == 0) return nullptr;
+    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
+    return mgr->peer_db().find(nick.c_str());
+}
+
+void xrr_handle_peer_disguise_input(XrrReader& rd, HSteamNetConnection sender)
+{
+    const u8 item_factor = rd.r_u8();
+    const u8 spike       = rd.r_u8();
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    if (netid == 0) return;
+    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
+    if (PeerPlayerData* pd = mgr->peer_db().find(nick.c_str()))
+    {
+        pd->disguise_item_factor = item_factor;
+        pd->disguise_spike       = spike;
+    }
+}
+
+void xrr_handle_disguise_expose(XrrReader& rd, lua_State* L)
+{
+    const u8   is_enem = rd.r_u8();
+    const s32  rep_hit = rd.r_s32();
+    XrrStrView comm    = rd.r_str();
+
+    // Peer-side: run the local half of vanilla expose_actor (revert community, apply
+    // the personal reputation hit, show the banner). Lua owns it because set_comm /
+    // game_statistics / actor_menu are all Lua — no DLL→Lua→DLL loop (this is a pure
+    // host→peer command, the callback does not call back into C++).
+    lua_pushboolean(L, is_enem ? 1 : 0);
+    lua_pushinteger(L, rep_hit);
+    lua_pushlstring(L, comm.ptr, comm.len);
+    xrr_lua_call_safe(L, "OnDisguiseExpose", 3);
+}
+
+const char* xrr_proxy_disguise_faction(u32 proxy_id)
+{
+    PeerPlayerData* pd = peer_data_for_proxy(proxy_id);
+    return (pd && !pd->disguise_faction.empty()) ? pd->disguise_faction.c_str() : "";
+}
+
+const char* xrr_proxy_true_faction(u32 proxy_id)
+{
+    PeerPlayerData* pd = peer_data_for_proxy(proxy_id);
+    return (pd && !pd->faction.empty()) ? pd->faction.c_str() : "";
+}
+
+u8 xrr_proxy_disguise_item_factor(u32 proxy_id)
+{
+    PeerPlayerData* pd = peer_data_for_proxy(proxy_id);
+    return pd ? pd->disguise_item_factor : u8(100);
+}
+
+u8 xrr_proxy_disguise_spike(u32 proxy_id)
+{
+    PeerPlayerData* pd = peer_data_for_proxy(proxy_id);
+    return pd ? pd->disguise_spike : u8(0);
+}
+
+void xrr_expose_proxy(u16 proxy_id, u8 is_enem, s32 rep_hit, const char* npc_community)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+
+    PeerPlayerData* pd = peer_data_for_proxy(proxy_id);
+    if (!pd) return;
+
+    // Revert the proxy to its true community (drops the disguise) so host-run NPCs
+    // re-evaluate it as the real faction, and clear the runtime disguise so a respawn
+    // doesn't re-assert it.
+    const xr_string true_faction = pd->faction;
+    pd->disguise_faction.clear();
+    pd->disguise_item_factor = 100;
+    pd->disguise_spike       = 0;
+    if (!true_faction.empty())
+        xrr_apply_disguise_community(proxy_id, true_faction.c_str());
+
+    // Notify the owning peer to run the local half of expose_actor.
+    const u64 netid = mgr->player_dummy_peer_netid(proxy_id);
+    if (netid != 0)
+        mgr->rpc_disguise_expose(netid, is_enem, rep_hit,
+                                 npc_community ? npc_community : "");
+}
+
+// Peer-side cache of the host-computed suspicion meter for this peer's own proxy. A peer
+// has exactly one proxy (itself), so a single value suffices. Read by the peer's vanilla
+// disguise-bar override (xrr_patch_disguise) via the DisguiseSuspicion binding.
+static u8 g_peer_disguise_suspicion = 0;
+
+void xrr_handle_disguise_suspicion(XrrReader& rd)
+{
+    g_peer_disguise_suspicion = rd.r_u8();
+}
+
+u8 xrr_peer_disguise_suspicion()
+{
+    return g_peer_disguise_suspicion;
+}
+
+void xrr_send_disguise_suspicion(u16 proxy_id, u8 suspicion)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    const u64 netid = mgr->player_dummy_peer_netid(proxy_id);
+    if (netid != 0)
+        mgr->rpc_disguise_suspicion(netid, suspicion);
+}
+
+void xrr_handle_disguise_mirror(XrrReader& rd)
+{
+    const u64  player_netid = rd.r_u64();
+    XrrStrView comm         = rd.r_str();
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;   // host→peer only
+
+    // Map the player's netid to this client's local copy of that player (a CProxyStalker
+    // mirror). u16(-1) = not mirrored here; never our own actor.
+    const u16 local_id = mgr->player_dummy_client_id(player_netid);
+    if (local_id == u16(-1)) return;
+    if (CActor* a = Actor(); a && a->ID() == local_id) return;
+
+    const xr_string bare(comm.ptr, comm.len);
+    if (!bare.empty())
+        xrr_apply_disguise_community(local_id, bare.c_str());
 }

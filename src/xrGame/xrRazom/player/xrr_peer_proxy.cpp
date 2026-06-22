@@ -600,6 +600,13 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     if (pd)
         restore_proxy_relations(proxy_id, *pd);
 
+    // Re-assert a still-active disguise onto the freshly-spawned proxy. disguise_faction
+    // is runtime-only (never serialized — the proxy spawns from the TRUE `faction` above),
+    // so a host save/load comes back un-disguised; a mid-session proxy recreate (level
+    // transition) or a PEER_DISGUISE that arrived before the proxy existed is covered here.
+    if (pd && !pd->disguise_faction.empty())
+        xrr_apply_disguise_community(proxy_id, pd->disguise_faction.c_str());
+
     // Sync current community goodwill to the peer so its faction UI is correct.
     xrr_send_relation_sync(proxy_id);
 

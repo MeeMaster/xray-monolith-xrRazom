@@ -33,3 +33,53 @@ void xrr_handle_peer_condition(XrrReader& rd, HSteamNetConnection sender, lua_St
 // Peer-side: mirror the local actor's rank/rep onto its alife server entity, which
 // the PDA ranking leaderboard reads (the peer never saves, so it'd stay stale).
 void xrr_sync_actor_se_progress(s32 rank, s32 rep);
+
+// PEER_DISGUISE (host-side): a peer reported a disguise community change. Re-apply
+// the reported community onto that peer's proxy so host-run NPCs treat it correctly,
+// and record it as a RUNTIME-ONLY PeerPlayerData::disguise_faction (never persisted).
+void xrr_handle_peer_disguise(XrrReader& rd, HSteamNetConnection sender);
+
+// Apply a bare disguise community (e.g. "dolg") onto an online proxy/dummy object,
+// the C++ equivalent of CScriptGameObject::SetCharacterCommunity("actor_<comm>").
+// Used on (re)spawn to re-assert a still-active disguise. No-op if the object isn't
+// online or isn't an inventory-owner entity.
+void xrr_apply_disguise_community(u16 obj_id, pcstr bare_community);
+
+// ── Disguise v2 (host-authoritative suspicion / exposure) ────────────────────
+
+// PEER_DISGUISE_INPUT (host-side): store a peer's reported actor-owned suspicion
+// inputs (item_factor + spike) into its PeerPlayerData for the host evaluator.
+void xrr_handle_peer_disguise_input(XrrReader& rd, HSteamNetConnection sender);
+
+// DISGUISE_EXPOSE (peer-side): the host saw through this peer's disguise. Hands the
+// payload to the Lua peer (OnDisguiseExpose) to run the local half of expose_actor.
+void xrr_handle_disguise_expose(XrrReader& rd, lua_State* L);
+
+// Host-side accessors for the Lua suspicion evaluator (xrr_patch_disguise host
+// branch). All resolve PeerPlayerData from a proxy's host-side object id.
+//   *_faction      — bare community ("" if not disguised / unknown)
+//   *_item_factor  — last reported 100−weighted-avg equipment factor (default 100)
+//   *_spike        — last reported sudden-action spike (default 0)
+const char* xrr_proxy_disguise_faction(u32 proxy_id);
+const char* xrr_proxy_true_faction(u32 proxy_id);
+u8          xrr_proxy_disguise_item_factor(u32 proxy_id);
+u8          xrr_proxy_disguise_spike(u32 proxy_id);
+
+// Host-side exposure: revert the proxy to its true community (clears the runtime
+// disguise) and notify the owning peer (DISGUISE_EXPOSE) so it runs the local half
+// of vanilla expose_actor. The faction-matrix relation/goodwill hits + per-proxy
+// memory×10 stay in the Lua evaluator (they reuse game_relations / its own state).
+void xrr_expose_proxy(u16 proxy_id, u8 is_enem, s32 rep_hit, const char* npc_community);
+
+// DISGUISE_SUSPICION (peer-side): cache the host-computed suspicion meter (0..100) for
+// this peer's proxy; the peer's vanilla disguise-bar override reads it via the getter.
+void xrr_handle_disguise_suspicion(XrrReader& rd);
+u8   xrr_peer_disguise_suspicion();
+
+// Host-side: push a proxy's current suspicion meter to its owning peer (the Lua
+// evaluator sends on change). No-op off host / for an unmapped proxy.
+void xrr_send_disguise_suspicion(u16 proxy_id, u8 suspicion);
+
+// DISGUISE_MIRROR (peer-side): apply player <netid>'s disguise community onto this
+// client's local copy of that player (cosmetic — faction colour / nameplate / crosshair).
+void xrr_handle_disguise_mirror(XrrReader& rd);

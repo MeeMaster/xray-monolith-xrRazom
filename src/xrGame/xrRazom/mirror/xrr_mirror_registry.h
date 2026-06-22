@@ -190,6 +190,16 @@ public:
     void ensure_prop(u16 client_id, pcstr section, bool attached);
     void release_prop(u16 client_id);
 
+    // ── Mirror→actor relation (peer-side; xrr_mirror_registry.cpp) ───────────
+    // The host pushes its authoritative npc→proxy personal goodwill via RELATION_SYNC;
+    // applied here as mirror→actor so the crosshair (HUDRecon GetRelationType) is
+    // correct over an NPC the peer provoked. Cached by never-recycled sync-uid because
+    // a RELATION_SYNC — notably the spawn-time one at join/rejoin — can arrive before
+    // the mirror's CObject is online (ALIFE_ONLINE_BULK only queues the spawn). Same
+    // hold-until-ready pattern as PendingWeaponChange.
+    void set_actor_goodwill(u32 sync_uid, s32 goodwill);  // cache + apply if mirror online
+    void apply_actor_goodwill(u16 client_id);             // replay cached gw on mirror online
+
     // ── Per-tick drains (called from XrrNetManager::update) ──────────────────
     void drain_pending_slot_activations();
     void drain_pending_weapon_changes();
@@ -280,6 +290,9 @@ private:
     std::unordered_map<u16, xr_string>    m_detector_sections;
     std::unordered_map<u16, MirrorTorch>  m_torches;
     std::unordered_map<u16, MirrorProp>   m_props;
+    // sync-uid → mirror's goodwill toward the local actor (host-authoritative,
+    // from RELATION_SYNC). Held even before the mirror is online; replayed on setup.
+    std::unordered_map<u32, s32>          m_actor_goodwill;
 
     // Deferred-action queues
     xr_vector<PendingSlotActivate>  m_pending_slot_activations;

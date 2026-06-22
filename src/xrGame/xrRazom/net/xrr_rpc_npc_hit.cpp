@@ -122,21 +122,18 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
     // cascade on its local mirror of this NPC, so it self-credits rank/rep. Forwarding
     // would double-count. The peer's resulting total is persisted via PEER_PROGRESS.
 
-    // On kill: the KILL cascade changes personal goodwill + rep/rank but never writes
-    // community_goodwill (vanilla sympathy=0). Explicitly apply community goodwill for
-    // the victim's faction so the peer's UI reflects the hostility change.
+    // On kill the KILL cascade above already ran on the proxy exactly as it does for the
+    // host actor: personal goodwill toward the victim's squad + a rank bump, and — like
+    // vanilla — NO community-goodwill change (every faction's sympathy is 0.0 in
+    // game_relations.ltx, so the sympathy-gated ChangeCommunityGoodwill in
+    // RELATION_REGISTRY::Action never fires). We deliberately do NOT add a synthetic
+    // community-goodwill penalty here: an earlier build did (-2000 per kill "so the UI
+    // reflects the hostility"), which floored the proxy at the -3000 community limit after
+    // a couple of kills and baked into the sidecar — a disguised peer then read as hostile
+    // to a faction the equally-killing host actor stayed neutral to. Dropping it makes the
+    // proxy behave identically to the host actor and to single-player.
     if (!target->g_Alive())
     {
-        CInventoryOwner* target_io = smart_cast<CInventoryOwner*>(target);
-        if (target_io)
-        {
-            CHARACTER_COMMUNITY_INDEX target_comm = target_io->Community();
-            // community_member_kill_goodwill = -2000 (game_relations.ltx).
-            // ChangeCommunityGoodwill respects community_goodwill_limits (-3000..3000).
-            RELATION_REGISTRY().ChangeCommunityGoodwill(
-                target_comm, static_cast<u16>(attacker_host_id), -2000);
-        }
-
         // Credit the peer's KILL counter (PDA Statistics "Stalkers/Mutants killed").
         // The peer can't self-credit: on its machine the mirror dies via a self-Die
         // (NPC_DIED → ea->Die(ea)), so game_statistics attributes the kill to the dead
