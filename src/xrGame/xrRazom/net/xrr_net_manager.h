@@ -267,6 +267,15 @@ public:
     // true faction when reverting). Peer-only; no-op on the host (host disguise is
     // native) and when no session is active (vanilla/solo untouched).
     void rpc_peer_disguise_report(pcstr community, bool is_disguised);
+    // PEER_DISGUISE_INPUT — peer → host (v2): actor-owned suspicion inputs, reported
+    // periodically while disguised. Peer-only; no-op on host / off session.
+    void rpc_peer_disguise_input(u8 item_factor, u8 spike);
+    // DISGUISE_EXPOSE — host → peer (v2): tell the owning peer its disguise was seen
+    // through. Host-only.
+    void rpc_disguise_expose(u64 peer_netid, u8 is_enem, s32 rep_hit, pcstr npc_community);
+    // DISGUISE_SUSPICION — host → peer (v2): the host-computed suspicion meter (0..100)
+    // for the peer's proxy, feeding the peer's vanilla disguise bar. Host-only.
+    void rpc_disguise_suspicion(u64 peer_netid, u8 suspicion);
     void rpc_ranking_request(u32 actor_rank);
     void rpc_ranking_response(HSteamNetConnection conn, const char* blob, size_t blob_len);
     void rpc_pda_info(const char* blob, size_t blob_len);

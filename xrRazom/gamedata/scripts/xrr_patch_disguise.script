@@ -1,56 +1,426 @@
 --[[
-  xrRazom — Disguise sync (v1)
+  xrRazom — Disguise sync (v1 + v2)
 
-  Vanilla gameplay_disguise.script swaps the LOCAL actor's character_community when a
-  faction outfit is equipped (and reverts on expose / un-equip / torn patch). Its equip
-  gate (anybody_see / anybody_remember) runs against engine-populated mirror perception
-  — Exec_Visibility + memory().update DO run for mirror NPCs on a peer (ai_stalker.cpp),
-  even though their Lua binder (npc_on_update) does NOT — so the peer's local disguise
-  DECISION is sound and tested (fails when an NPC is near, succeeds when alone).
+  v1 (peer faction → proxy). Vanilla gameplay_disguise.script swaps the LOCAL actor's
+  character_community when a faction outfit is equipped. The equip gate (anybody_see /
+  anybody_remember) runs against engine-populated mirror perception — Exec_Visibility +
+  memory().update DO run for mirror NPCs on a peer — so the peer's local disguise DECISION
+  is sound. But hostility toward a peer is decided by the HOST's NPCs against the peer's
+  PROXY, whose community the peer's local swap never touches. So we poll the local actor's
+  community and report changes to the host (PEER_DISGUISE); the host re-applies it onto the
+  proxy (xrr_apply_disguise_community).
 
-  The catch: hostility toward a peer is decided by the HOST's NPCs against the peer's
-  PROXY, whose community the peer's local swap never touches. So we poll the local
-  actor's community and report changes to the host (PEER_DISGUISE); the host re-applies
-  the community onto the proxy (xrr_apply_disguise_community), making the host-run NPCs
-  around the peer treat the disguised peer correctly.
+  v2 (host-authoritative suspicion / exposure). The vanilla suspicion machinery
+  (npc_on_update → calculate_npc_suspicion → expose_actor) is dead for a peer: a mirror
+  NPC's Lua binder (npc_on_update) never ticks (CScriptBinder::shedule_Update is gated off
+  for mirrors). So the HOST evaluates vanilla's suspicion formula against each disguised
+  proxy, using its REAL NPCs' vision. The formula's inputs split by data ownership:
 
-  We poll (vs. monkey-patching gameplay_disguise.set_comm) because polling catches every
-  community change — disguise on, revert, expose, torn patch, the join-time set — with
-  no dependence on Lua name-resolution of internal set_comm calls. It is also self-
-  healing across level transitions: a fresh actor re-applies its TRUE community, the
-  poll reports it, and the host clears the disguise; a re-equip re-disguises and re-reports.
+      suspicion = awareness × (stay_time × distance × speed) × item_factor + spike − discount
+                  └──────────────── HOST owns ────────────────┘   └─ PEER owns ─┘   └ HOST ┘
 
-  v1 scope: peer -> host -> proxy. The host's own disguise affects its real NPCs
-  natively (rpc_peer_disguise_report no-ops on the host). Peer-side suspicion/exposure
-  and multi-peer mirror cosmetics are deferred to v2. The host persists the peer's TRUE
-  faction in the save sidecar; the disguise lives only in a runtime field there.
+  The peer reports the actor-owned half — item_factor (100 − weighted-avg of vanilla's six
+  examinate_* values, computed with the peer's own MCM weights) and spike (sudden-action
+  bump) — via PEER_DISGUISE_INPUT (~1 Hz while disguised). The host derives speed from the
+  proxy's own movement and owns awareness / distance / stay_time / best_enemy, so it runs
+  the per-NPC formula locally and, when highest suspicion > break_point, exposes: it reverts
+  the proxy community + applies the host-authoritative faction-matrix relation/goodwill hits
+  (game_relations, exactly as vanilla expose_actor) + multiplies its per-proxy memory ×10,
+  then sends DISGUISE_EXPOSE so the peer runs the LOCAL half of expose_actor (revert its own
+  community, personal reputation hit, exposed banner).
+
+  Both ends reuse vanilla gameplay_disguise (examinate_*, get_npc_awareness, set_comm,
+  get_default_comm, set_msg) and vanilla's tuning (plugins\disguise.ltx + MCM); only the
+  per-NPC loop is ported (vanilla's is local + db.actor-bound).
+
+  Deferred to a follow-up: ally-exemption (host player + companions seeing through a
+  teammate's disguise); the fancy dynamic_news exposed tip (needs the exposing NPC's
+  name/icon, resolvable peer-side via the mirror sync-uid). A minor deviation: the peer's
+  post-expose re-disguise block is anybody_see only (mirror perception, which works), not
+  anybody_remember (host-side memory) — so a peer can re-disguise the instant it breaks LOS,
+  slightly sooner than vanilla's memory window. The host re-exposes immediately if a watcher
+  still sees it (memory ×10 keeps suspicion past break_point).
 ]]
 
+----------------------------------------------------------------------
+-- Peer side: report the actor-owned suspicion inputs while disguised
+----------------------------------------------------------------------
+
 local last_sent_comm = nil
-local next_check_tg  = 0
+local next_peer_tg   = 0
+local peer_spike     = 0   -- re-tracked locally (vanilla's gameplay_disguise spike is a file-local)
 
--- actor_on_update callback (registered from xrr_callbacks.on_game_start). Self-throttled.
-local function disguise_report_update()
-    -- Active co-op session only; solo / single-player path stays byte-for-byte vanilla.
-    if not (XrrIsHosted() or XrrIsConnected()) then return end
-    if not db.actor then return end
+-- The itm_factor half of vanilla calculate_npc_suspicion: 100 − weighted average of the six
+-- examinate_* values (each already gated to 0 by its own MCM enable), divided by the count
+-- of enabled factors. Reuses vanilla's examinate_* verbatim (they read the peer's real actor
+-- and cache into gameplay_disguise's own state) + the peer's own MCM multipliers.
+local function compute_item_factor()
+    local gd = gameplay_disguise
+    if not gd then return 100 end
+    local vals = {
+        { gd.examinate_active_item(), ui_options.get("gameplay/disguise/active_item_factor") or 1 },
+        { gd.examinate_weapon(),      ui_options.get("gameplay/disguise/weapon_factor")      or 1 },
+        { gd.examinate_outfit(),      ui_options.get("gameplay/disguise/outfit_factor")      or 1 },
+        { gd.examinate_helmet(),      ui_options.get("gameplay/disguise/helmet_factor")      or 1 },
+        { gd.examinate_backpack(),    ui_options.get("gameplay/disguise/backpack_factor")    or 1 },
+        { gd.examinate_inventory(),   ui_options.get("gameplay/disguise/inventory_factor")   or 1 },
+    }
+    local fraction, sum = 0, 0
+    for _, p in ipairs(vals) do
+        if p[1] and p[1] > 0 then           -- examinate returns 0 only when its factor is disabled
+            fraction = fraction + 1
+            sum = sum + p[1] * p[2]
+        end
+    end
+    if fraction <= 0 then return 1 end
+    return clamp(math.floor(100 - (sum / fraction)), 0, 100)
+end
 
+local function peer_report()
     local tg = time_global()
-    if tg < next_check_tg then return end
-    next_check_tg = tg + 1000  -- disguise changes are rare; 1 Hz poll is ample
+    if tg < next_peer_tg then return end
+    next_peer_tg = tg + 1000   -- disguise changes are rare; 1 Hz poll is ample
 
-    local cur = character_community(db.actor)  -- e.g. "actor_dolg"
+    local cur = character_community(db.actor)   -- e.g. "actor_dolg"
     if not cur or cur == "" then return end
+    local bare = cur:match("^actor_(.+)") or cur
 
+    local gd = gameplay_disguise
+    local disguised = gd and gd.is_actor_disguised and gd.is_actor_disguised() and true or false
+
+    -- v1: community change → PEER_DISGUISE (host re-applies onto the proxy).
     if cur ~= last_sent_comm then
         last_sent_comm = cur
-        local bare = cur:match("^actor_(.+)") or cur
-        local disguised = false
-        if gameplay_disguise and gameplay_disguise.is_actor_disguised then
-            disguised = gameplay_disguise.is_actor_disguised() and true or false
-        end
         XrrPlayers():ReportDisguise(bare, disguised)
-        printf("[xrRazom] disguise report: comm=%s disguised=%s", bare, tostring(disguised))
+    end
+
+    -- v2: while disguised → PEER_DISGUISE_INPUT (the host's suspicion evaluator reads these).
+    if disguised then
+        XrrPlayers():ReportDisguiseInput(compute_item_factor(), peer_spike)
+    end
+    peer_spike = 0   -- vanilla resets spike every actor-update window
+end
+
+-- DISGUISE_EXPOSE (host → peer): run the LOCAL half of vanilla expose_actor.
+function OnDisguiseExpose(is_enem, rep_hit, npc_community)
+    local gd = gameplay_disguise
+    if not (gd and db.actor) then return end
+    local def = (gd.get_default_comm and gd.get_default_comm())
+                or (character_community(db.actor):sub(7)) or "stalker"
+    if gd.set_msg  then gd.set_msg("st_disguse_actor_exposed", def) end
+    if gd.set_comm then gd.set_comm(def) end                 -- revert community; clears is_disguised
+    if rep_hit and rep_hit ~= 0 then
+        game_statistics.increment_reputation(rep_hit)        -- peer owns its reputation (PEER_PROGRESS)
+    end
+    last_sent_comm = nil   -- force an immediate community re-report so host + peer agree
+end
+
+-- Peer disguise bar. Vanilla gameplay_disguise.hud_update reads the script-local
+-- highest_suspicion, which never moves on a peer (mirror NPCs don't run npc_on_update),
+-- so the bottom-screen bar would sit empty. We override hud_update to read the host-synced
+-- meter (XrrPlayers():DisguiseSuspicion) instead — but ONLY for a peer in a session; solo
+-- play and the host's own disguise fall through to the original (their local meter works).
+-- This is a faithful copy of vanilla's bar_disguise drawing + slide (own display state).
+local hud_override_installed = false
+local orig_hud_update        = nil
+local hb_tmr, hb_val         = 0, 1
+local HB_STEP, HB_TIME       = 10, 500
+
+local function peer_hud_update()
+    local gd  = gameplay_disguise
+    local hud = get_hud()
+    local hud_d = hud:GetCustomStatic("bar_disguise")
+
+    local disguised = gd and gd.is_actor_disguised and gd.is_actor_disguised()
+    if (not disguised) or db.actor:is_talking() then
+        if hud_d ~= nil then hud:RemoveCustomStatic("bar_disguise") end
+        return
+    end
+
+    if hud_d == nil then
+        hud:AddCustomStatic("bar_disguise", true)
+        hud_d = hud:GetCustomStatic("bar_disguise")
+        local w = hud_d:wnd()
+        if w ~= nil then w:SetAutoDelete(true) end
+    end
+
+    local tg = time_global()
+    if hb_tmr >= tg then return end
+    hb_tmr = tg + HB_TIME
+
+    local wnd = hud_d:wnd()
+    if wnd == nil then return end
+
+    local val = XrrPlayers():DisguiseSuspicion()    -- host-computed meter (0..100)
+    if (val > hb_val) and (val - hb_val > HB_STEP) then
+        hb_val = hb_val + HB_STEP
+    elseif (val < hb_val) and (hb_val - val > HB_STEP) then
+        hb_val = hb_val - HB_STEP
+    end
+    hb_val = clamp(hb_val, 0, 100)
+
+    local str   = gd.hud_val_to_str(hb_val)
+    local green = math.floor(255 * ((100 - hb_val) / 100))
+    local red   = math.floor(255 * (hb_val / 100))
+    wnd:TextControl():SetTextST(str)
+    wnd:TextControl():SetTextColor(GetARGB(255, red, green, 50))
+end
+
+local function install_hud_override()
+    if hud_override_installed then return end
+    if not (gameplay_disguise and gameplay_disguise.hud_update) then return end
+    hud_override_installed = true
+    orig_hud_update = gameplay_disguise.hud_update
+    gameplay_disguise.hud_update = function()
+        if XrrIsConnected() then peer_hud_update() else orig_hud_update() end
     end
 end
-_G.xrr_disguise_report_update = disguise_report_update
+
+----------------------------------------------------------------------
+-- Host side: evaluate vanilla suspicion against each disguised proxy
+----------------------------------------------------------------------
+
+-- Tuning (mirrors vanilla gameplay_disguise locals); loaded lazily + on option change.
+local host_cfg_loaded   = false
+local break_point       = 90
+local usual_memory_limit, enemy_memory_limit, memory_multi = 10, 30, 10
+local relation_hit, reputation_hit, goodwill_hit           = -75, -100, -50
+local distance_en, distance_factor    = true, 5
+local stay_time_en, stay_time_factor  = true, 20
+local speed_en, speed_factor          = true, 1
+local time_f      = 6
+local susp_cool   = 5
+
+local host_memory   = {}    -- [proxy_id] = { npcs = {[npc_id]=...}, highest = {value,id}, old_pos, last_tg }
+local next_host_tg  = 0
+
+local function refresh_host_config()
+    local ini = ini_file("plugins\\disguise.ltx")
+    break_point        = ini:r_float_ex("diguise_controls", "break_point")        or 90
+    usual_memory_limit = ini:r_float_ex("diguise_controls", "usual_memory_limit") or 10
+    enemy_memory_limit = ini:r_float_ex("diguise_controls", "enemy_memory_limit") or 30
+    memory_multi       = ini:r_float_ex("diguise_controls", "memory_multi")       or 10
+    relation_hit       = ini:r_float_ex("relation_impact",  "relation_hit")       or -75
+    reputation_hit     = ini:r_float_ex("relation_impact",  "reputation_hit")     or -100
+    goodwill_hit       = ini:r_float_ex("relation_impact",  "goodwill_hit")       or -50
+
+    distance_en      = ui_options.get("gameplay/disguise/distance")
+    distance_factor  = ui_options.get("gameplay/disguise/distance_factor")  or 5
+    stay_time_en     = ui_options.get("gameplay/disguise/stay_time")
+    stay_time_factor = ui_options.get("gameplay/disguise/stay_time_factor") or 20
+    speed_en         = ui_options.get("gameplay/disguise/speed")
+    speed_factor     = ui_options.get("gameplay/disguise/speed_factor")     or 1
+
+    time_f = (level and level.get_time_factor and level.get_time_factor()) or 6
+    host_cfg_loaded = true
+end
+
+-- examinate_* behaviour ports (vanilla's are db.actor-bound; these take proxy-side inputs).
+local function exam_distance(proxy_pos, npc_pos)
+    if not distance_en then return 1 end
+    local d = proxy_pos:distance_to(npc_pos)
+    d = (d > 1) and d or 1
+    return (d < distance_factor) and (distance_factor / d) or 1
+end
+
+local function exam_stay_time(first_ct, last_ct)
+    if not stay_time_en then return 1 end
+    local stay = last_ct:diffSec(first_ct) / time_f
+    return (stay > stay_time_factor) and (stay / stay_time_factor) or 1
+end
+
+local function exam_speed(speed_mps)
+    if not speed_en then return 1 end
+    local s = (speed_mps > 1 and speed_mps < 10) and math.floor(speed_mps) or 1
+    return ((9 + s) / 10) * (speed_factor or 1)
+end
+
+local function calc_suspicion(npc, proxy_id, awareness, item_factor, spike, stay, dist, speed)
+    local be = npc:best_enemy()
+    local discount = (be and be:id() ~= proxy_id) and 50 or 0
+    local susp = (awareness * (stay * dist * speed) * item_factor) + spike - discount
+    return math.floor(clamp(susp, 1, 100))
+end
+
+local function expire_memory(mem, now)
+    for k, v in pairs(mem.npcs) do
+        if v and v.last_seen then
+            if now:diffSec(v.last_seen) > (v.memo or 0) then
+                mem.npcs[k] = nil
+                if k == mem.highest.id then mem.highest = { value = 0, id = false } end
+            end
+        else
+            mem.npcs[k] = nil
+        end
+    end
+    mem.highest.value = clamp(mem.highest.value, 0, 100)
+    if mem.highest.value == 0 then mem.highest.id = false end
+end
+
+-- Feed the owning peer's vanilla disguise bar with the host-computed meter (on change).
+local function push_suspicion(proxy_id, mem)
+    local v = math.floor(mem.highest.value or 0)
+    if v ~= mem.last_sent_susp then
+        mem.last_sent_susp = v
+        XrrPlayers():SendDisguiseSuspicion(proxy_id, v)
+    end
+end
+
+local function cool_and_expire(mem, proxy_id)
+    mem.highest.value = clamp(mem.highest.value - susp_cool, 0, 100)
+    expire_memory(mem, game.get_game_time())
+    push_suspicion(proxy_id, mem)
+    if mem.highest.value == 0 and (not next(mem.npcs)) then host_memory[proxy_id] = nil end
+end
+
+local function host_expose(proxy_id, comm, is_enem, true_faction, mem)
+    -- Faction-matrix relation/goodwill hits — host-authoritative, exactly as vanilla
+    -- expose_actor. Only on a non-enemy NPC catching a real disguise (enemy factions
+    -- carry no penalty — they were hostile anyway).
+    local rep_hit = 0
+    if (not is_enem) and (comm ~= true_faction) then
+        if (ui_options.get("alife/general/dynamic_relations") == true)
+           and (not game_relations.is_faction_unaffected(comm))
+           and (not game_relations.is_faction_unaffected(true_faction))
+           and (not game_relations.is_faction_pair_unaffected(comm, true_faction)) then
+            game_relations.change_faction_relations(comm, true_faction, relation_hit)
+        end
+        game_relations.change_factions_community_num(comm, true_faction, goodwill_hit)
+        rep_hit = math.floor(reputation_hit)
+    end
+
+    -- Long-term memory: keep watchers remembering this proxy (re-disguise stays exposed
+    -- while remembered — the evaluator re-fires expose immediately if still seen).
+    for _, v in pairs(mem.npcs) do
+        if v then v.memo = (v.memo or 0) * memory_multi end
+    end
+    mem.highest = { value = 0, id = false }
+    push_suspicion(proxy_id, mem)   -- drop the peer's bar to empty on exposure
+
+    -- Revert the proxy community + tell the owning peer to run the local half.
+    XrrPlayers():ExposeProxy(proxy_id, is_enem and true or false, rep_hit, comm)
+    printf("[xrRazom] disguise expose: proxy=%s caught-by-comm=%s is_enem=%s rep_hit=%s",
+           proxy_id, comm, tostring(is_enem), rep_hit)
+end
+
+local function eval_proxy(proxy_id, disg, tg, pset)
+    local proxy = level.object_by_id(proxy_id)
+    if not (proxy and proxy:alive()) then host_memory[proxy_id] = nil; return end
+
+    local mem = host_memory[proxy_id]
+    if not mem then mem = { npcs = {}, highest = { value = 0, id = false }, last_tg = tg }; host_memory[proxy_id] = mem end
+
+    local proxy_pos = proxy:position()
+
+    -- speed: derive from the proxy's own movement (host owns the proxy transform).
+    local dt = (tg - (mem.last_tg or tg)) / 1000
+    local speed_mps = 1
+    if mem.old_pos and dt > 0 then speed_mps = proxy_pos:distance_to(mem.old_pos) / dt end
+    mem.old_pos = vector():set(proxy_pos)
+    mem.last_tg = tg
+
+    local true_faction = XrrPlayers():ProxyTrueFaction(proxy_id)
+    local item_factor  = XrrPlayers():ProxyDisguiseItemFactor(proxy_id)
+    local spike        = XrrPlayers():ProxyDisguiseSpike(proxy_id)
+    local now          = game.get_game_time()
+
+    for i = 1, #db.OnlineStalkers do
+        local id = db.OnlineStalkers[i]
+        if not pset[id] then                                    -- skip all proxies (incl. self)
+            local st  = db.storage[id]
+            local npc = st and st.object or level.object_by_id(id)
+            if npc and IsStalker(npc) and npc:alive() and npc:see(proxy) then
+                local comm = character_community(npc)
+                local e = mem.npcs[id]
+                if not e then
+                    local is_enem = game_relations.is_factions_enemies(true_faction, comm)
+                    local memo = (is_enem and enemy_memory_limit or usual_memory_limit) * time_f
+                    memo = math.floor(memo * (math.random(80, 120) / 100))
+                    e = { is_enem = is_enem, memo = memo,
+                          awareness = gameplay_disguise.get_npc_awareness(npc:section()) }
+                    mem.npcs[id] = e
+                end
+                e.first_seen = e.first_seen or now
+                e.last_seen  = now
+
+                -- Only suspicious if the NPC isn't already a natural enemy of the disguise.
+                if not game_relations.is_factions_enemies(disg, comm) then
+                    local stay  = exam_stay_time(e.first_seen, e.last_seen)
+                    local dist  = exam_distance(proxy_pos, npc:position())
+                    local speed = exam_speed(speed_mps)
+                    e.suspicion = calc_suspicion(npc, proxy_id, e.awareness, item_factor, spike, stay, dist, speed)
+
+                    if e.suspicion > mem.highest.value then
+                        mem.highest.value = e.suspicion
+                        mem.highest.id    = id
+                    elseif (id == mem.highest.id) and (e.suspicion < mem.highest.value) then
+                        mem.highest.value = mem.highest.value - susp_cool
+                    end
+
+                    if mem.highest.value > break_point then
+                        host_expose(proxy_id, comm, e.is_enem, true_faction, mem)
+                        return
+                    end
+                end
+            end
+        end
+    end
+
+    expire_memory(mem, now)
+    push_suspicion(proxy_id, mem)
+end
+
+local function host_eval(tg)
+    local count = XrrPlayers():GetPeerCount()
+    if count <= 0 then return end
+
+    -- Snapshot all proxy ids — used both as the work-list and as the observer skip-set.
+    local pset = {}
+    for i = 1, count do
+        local pid = XrrPlayers():GetPeerHostIdAt(i)
+        if pid and pid < 4294967295 then pset[pid] = true end
+    end
+
+    for proxy_id in pairs(pset) do
+        local disg = XrrPlayers():ProxyDisguiseFaction(proxy_id)
+        if disg and disg ~= "" then
+            eval_proxy(proxy_id, disg, tg, pset)
+        elseif host_memory[proxy_id] then
+            cool_and_expire(host_memory[proxy_id], proxy_id)
+        end
+    end
+end
+
+----------------------------------------------------------------------
+-- Dispatch + callback registration
+----------------------------------------------------------------------
+
+-- actor_on_update entry (registered from xrr_callbacks.on_game_start). Self-throttled.
+local function disguise_update()
+    if not db.actor then return end
+    if XrrIsConnected() then          -- peer
+        install_hud_override()        -- one-time: feed the vanilla bar from the synced meter
+        peer_report()
+    elseif XrrIsHosted() then         -- host with peers
+        local tg = time_global()
+        if tg < next_host_tg then return end
+        next_host_tg = tg + 250       -- ~4 Hz; suspicion accumulates via stay_time, not poll rate
+        if not host_cfg_loaded then refresh_host_config() end
+        host_eval(tg)
+    end
+end
+
+-- Peer spike tracking (vanilla's gameplay_disguise spike is a file-local we can't read).
+local function on_item_drop(_)   peer_spike = 15 end
+local function on_weapon_zoom(_) peer_spike = 30 end
+
+-- Host re-reads disguise tuning when the player changes MCM options.
+local function on_option_change()
+    if XrrIsHosted() then refresh_host_config() end
+end
+
+_G.xrr_disguise_report_update     = disguise_update
+_G.xrr_disguise_on_item_drop      = on_item_drop
+_G.xrr_disguise_on_weapon_zoom    = on_weapon_zoom
+_G.xrr_disguise_on_option_change  = on_option_change
+_G.OnDisguiseExpose               = OnDisguiseExpose

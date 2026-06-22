@@ -63,6 +63,15 @@ struct PeerPlayerData
     // true faction).
     xr_string  disguise_faction;
 
+    // Runtime-only disguise suspicion inputs (PEER_DISGUISE_INPUT, v2). The peer
+    // reports the actor-owned half of vanilla's suspicion formula while disguised;
+    // the host's evaluator (xrr_patch_disguise host branch) reads these per proxy.
+    // NOT serialized (same rationale as disguise_faction). disguise_item_factor is
+    // 100 − weighted-average of the six examinate_* values; disguise_spike is the
+    // transient sudden-action bump (0/15/30).
+    u8         disguise_item_factor{ 100 };
+    u8         disguise_spike{ 0 };
+
     // Equipment (from PLAYER_EQUIPPED)
     xr_string  visual;
     xr_string  armor_section;

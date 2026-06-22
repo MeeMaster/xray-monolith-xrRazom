@@ -18,6 +18,7 @@
 #include "../sync/xrr_entity_release.h"  // xrr_release_entity (online-safe teardown)
 #include "../sync/xrr_send_to_peer.h"     // xrr_spawn_section_into_actor (arena loadout)
 #include "../sync/xrr_chat.h"             // co-op text chat send / input-open flag
+#include "../sync/xrr_relation_sync.h"    // disguise v2: host-side proxy accessors / expose
 #include "ai_space.h"
 #include "level_graph.h"
 #include "game_level_cross_table.h"
@@ -426,6 +427,37 @@ static void lua_players_set_chat_input_open(XrrPlayersFacade*, bool open)
 static void lua_players_report_disguise(XrrPlayersFacade*, pcstr community, bool is_disguised)
 { M()->rpc_peer_disguise_report(community ? community : "", is_disguised); }
 
+// Disguise v2 — actor-owned suspicion inputs (peer→host) + host-side proxy accessors
+// and exposure trigger used by the host suspicion evaluator (xrr_patch_disguise host
+// branch). The getters resolve PeerPlayerData from a proxy's host-side object id.
+static void lua_players_report_disguise_input(XrrPlayersFacade*, u32 item_factor, u32 spike)
+{ M()->rpc_peer_disguise_input(static_cast<u8>(item_factor), static_cast<u8>(spike)); }
+
+static const char* lua_players_proxy_disguise_faction(XrrPlayersFacade*, u32 proxy_id)
+{ return xrr_proxy_disguise_faction(proxy_id); }
+
+static const char* lua_players_proxy_true_faction(XrrPlayersFacade*, u32 proxy_id)
+{ return xrr_proxy_true_faction(proxy_id); }
+
+static u32 lua_players_proxy_disguise_item_factor(XrrPlayersFacade*, u32 proxy_id)
+{ return xrr_proxy_disguise_item_factor(proxy_id); }
+
+static u32 lua_players_proxy_disguise_spike(XrrPlayersFacade*, u32 proxy_id)
+{ return xrr_proxy_disguise_spike(proxy_id); }
+
+static void lua_players_expose_proxy(XrrPlayersFacade*, u32 proxy_id, bool is_enem,
+                                     s32 rep_hit, pcstr npc_community)
+{ xrr_expose_proxy(static_cast<u16>(proxy_id), is_enem ? 1 : 0, rep_hit,
+                   npc_community ? npc_community : ""); }
+
+// Host pushes a proxy's suspicion meter to its owning peer (Lua evaluator sends on change).
+static void lua_players_send_disguise_suspicion(XrrPlayersFacade*, u32 proxy_id, u32 suspicion)
+{ xrr_send_disguise_suspicion(static_cast<u16>(proxy_id), static_cast<u8>(suspicion)); }
+
+// Peer reads the host-computed suspicion meter for its proxy (feeds the vanilla bar).
+static u32 lua_players_disguise_suspicion(XrrPlayersFacade*)
+{ return xrr_peer_disguise_suspicion(); }
+
 // ─── XrrMirrors wrappers ──────────────────────────────────────────────
 static void lua_mirrors_remove(XrrMirrorsFacade*, u32 host_id)
 { M()->mirrors().remove(host_id); }
@@ -725,6 +757,18 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendChat",                     &lua_players_send_chat)
             .def("SetChatInputOpen",             &lua_players_set_chat_input_open)
             .def("ReportDisguise",               &lua_players_report_disguise)
+            // Disguise v2 — host-authoritative suspicion / exposure
+            .def("ReportDisguiseInput",          &lua_players_report_disguise_input)
+            .def("ProxyDisguiseFaction",         &lua_players_proxy_disguise_faction)
+            .def("ProxyTrueFaction",             &lua_players_proxy_true_faction)
+            .def("ProxyDisguiseItemFactor",      &lua_players_proxy_disguise_item_factor)
+            .def("ProxyDisguiseSpike",           &lua_players_proxy_disguise_spike)
+            .def("ExposeProxy",                  &lua_players_expose_proxy)
+            .def("SendDisguiseSuspicion",        &lua_players_send_disguise_suspicion)
+            .def("DisguiseSuspicion",            &lua_players_disguise_suspicion)
+            // Proxy host-id enumeration (host-side) — the disguise evaluator keys all
+            // its per-proxy accessors on host_id (= the proxy's object id on the host).
+            .def("GetPeerHostIdAt",              &lua_players_peer_host_id_at)
             // "Send To" inventory submenu (Tronex UIInventory monkey-patch)
             .def("GetPeerCount",                 &lua_players_peer_count)
             .def("GetPeerNetidAt",               &lua_players_peer_netid_at)

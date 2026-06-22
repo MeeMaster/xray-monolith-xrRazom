@@ -397,3 +397,126 @@ void xrr_handle_peer_disguise(XrrReader& rd, HSteamNetConnection sender)
     if (proxy_id != 0 && !bare.empty())
         xrr_apply_disguise_community(static_cast<u16>(proxy_id), bare.c_str());
 }
+
+// ── Disguise v2: host-authoritative suspicion / exposure ─────────────────────
+// The host evaluates vanilla's suspicion formula against each disguised proxy. The
+// per-NPC half (awareness/distance/stay_time/best_enemy) and speed run host-side in
+// Lua (xrr_patch_disguise) against the real host NPCs that see the proxy; the
+// actor-owned half (item_factor + spike) arrives here via PEER_DISGUISE_INPUT.
+
+static PeerPlayerData* peer_data_for_proxy(u32 proxy_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return nullptr;
+    const u64 netid = mgr->player_dummy_peer_netid(proxy_id);
+    if (netid == 0) return nullptr;
+    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
+    return mgr->peer_db().find(nick.c_str());
+}
+
+void xrr_handle_peer_disguise_input(XrrReader& rd, HSteamNetConnection sender)
+{
+    const u8 item_factor = rd.r_u8();
+    const u8 spike       = rd.r_u8();
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    if (netid == 0) return;
+    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
+    if (PeerPlayerData* pd = mgr->peer_db().find(nick.c_str()))
+    {
+        pd->disguise_item_factor = item_factor;
+        pd->disguise_spike       = spike;
+    }
+}
+
+void xrr_handle_disguise_expose(XrrReader& rd, lua_State* L)
+{
+    const u8   is_enem = rd.r_u8();
+    const s32  rep_hit = rd.r_s32();
+    XrrStrView comm    = rd.r_str();
+
+    // Peer-side: run the local half of vanilla expose_actor (revert community, apply
+    // the personal reputation hit, show the banner). Lua owns it because set_comm /
+    // game_statistics / actor_menu are all Lua — no DLL→Lua→DLL loop (this is a pure
+    // host→peer command, the callback does not call back into C++).
+    lua_pushboolean(L, is_enem ? 1 : 0);
+    lua_pushinteger(L, rep_hit);
+    lua_pushlstring(L, comm.ptr, comm.len);
+    xrr_lua_call_safe(L, "OnDisguiseExpose", 3);
+}
+
+const char* xrr_proxy_disguise_faction(u32 proxy_id)
+{
+    PeerPlayerData* pd = peer_data_for_proxy(proxy_id);
+    return (pd && !pd->disguise_faction.empty()) ? pd->disguise_faction.c_str() : "";
+}
+
+const char* xrr_proxy_true_faction(u32 proxy_id)
+{
+    PeerPlayerData* pd = peer_data_for_proxy(proxy_id);
+    return (pd && !pd->faction.empty()) ? pd->faction.c_str() : "";
+}
+
+u8 xrr_proxy_disguise_item_factor(u32 proxy_id)
+{
+    PeerPlayerData* pd = peer_data_for_proxy(proxy_id);
+    return pd ? pd->disguise_item_factor : u8(100);
+}
+
+u8 xrr_proxy_disguise_spike(u32 proxy_id)
+{
+    PeerPlayerData* pd = peer_data_for_proxy(proxy_id);
+    return pd ? pd->disguise_spike : u8(0);
+}
+
+void xrr_expose_proxy(u16 proxy_id, u8 is_enem, s32 rep_hit, const char* npc_community)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+
+    PeerPlayerData* pd = peer_data_for_proxy(proxy_id);
+    if (!pd) return;
+
+    // Revert the proxy to its true community (drops the disguise) so host-run NPCs
+    // re-evaluate it as the real faction, and clear the runtime disguise so a respawn
+    // doesn't re-assert it.
+    const xr_string true_faction = pd->faction;
+    pd->disguise_faction.clear();
+    pd->disguise_item_factor = 100;
+    pd->disguise_spike       = 0;
+    if (!true_faction.empty())
+        xrr_apply_disguise_community(proxy_id, true_faction.c_str());
+
+    // Notify the owning peer to run the local half of expose_actor.
+    const u64 netid = mgr->player_dummy_peer_netid(proxy_id);
+    if (netid != 0)
+        mgr->rpc_disguise_expose(netid, is_enem, rep_hit,
+                                 npc_community ? npc_community : "");
+}
+
+// Peer-side cache of the host-computed suspicion meter for this peer's own proxy. A peer
+// has exactly one proxy (itself), so a single value suffices. Read by the peer's vanilla
+// disguise-bar override (xrr_patch_disguise) via the DisguiseSuspicion binding.
+static u8 g_peer_disguise_suspicion = 0;
+
+void xrr_handle_disguise_suspicion(XrrReader& rd)
+{
+    g_peer_disguise_suspicion = rd.r_u8();
+}
+
+u8 xrr_peer_disguise_suspicion()
+{
+    return g_peer_disguise_suspicion;
+}
+
+void xrr_send_disguise_suspicion(u16 proxy_id, u8 suspicion)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    const u64 netid = mgr->player_dummy_peer_netid(proxy_id);
+    if (netid != 0)
+        mgr->rpc_disguise_suspicion(netid, suspicion);
+}

@@ -39,7 +39,11 @@
 //  18: new PEER_DISGUISE (0x8B) — peer disguise community → host applies to proxy
 //  19: RELATION_SYNC gains a trailing per-NPC personal-goodwill section (npc→proxy,
 //      applied peer-side as mirror→actor) so mirror crosshair colour matches the host
-static constexpr u8 XRR_PROTOCOL_VERSION = 19;
+//  20: new PEER_DISGUISE_INPUT (0x8C) + DISGUISE_EXPOSE (0x8D) — host-authoritative
+//      disguise suspicion/exposure against the peer's proxy (disguise co-op v2)
+//  21: new DISGUISE_SUSPICION (0x8E) — host → peer suspicion meter feed for the
+//      peer's vanilla disguise bar
+static constexpr u8 XRR_PROTOCOL_VERSION = 21;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,
