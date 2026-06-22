@@ -160,6 +160,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::PEER_DISGUISE_INPUT:          return "DISG_INPUT";
     case XrrMsgType::DISGUISE_EXPOSE:              return "DISG_EXPOSE";
     case XrrMsgType::DISGUISE_SUSPICION:           return "DISG_SUSP";
+    case XrrMsgType::DISGUISE_MIRROR:              return "DISG_MIRROR";
     case XrrMsgType::WARFARE_TIP:                  return "WARFARE_TIP";
     case XrrMsgType::PEER_MINE_PLANT:              return "MINE_PLANT";
     case XrrMsgType::MINE_SYNC:                    return "MINE_SYNC";
@@ -624,6 +625,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_DISGUISE_INPUT:         xrr_handle_peer_disguise_input(rd, sender); break;
     case XrrMsgType::DISGUISE_EXPOSE:             xrr_handle_disguise_expose(rd, L); break;
     case XrrMsgType::DISGUISE_SUSPICION:          xrr_handle_disguise_suspicion(rd); break;
+    case XrrMsgType::DISGUISE_MIRROR:             xrr_handle_disguise_mirror(rd); break;
     case XrrMsgType::SLEEP_REQUEST:               handle_peer_sleep_request(L, rd); break;
     case XrrMsgType::SLEEP_BEGIN:                 handle_sleep_begin(L, rd); break;
     case XrrMsgType::PEER_GIVE_ITEM:              handle_peer_give_item(L, rd); break;

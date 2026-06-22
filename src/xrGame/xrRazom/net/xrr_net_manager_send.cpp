@@ -410,6 +410,30 @@ void XrrNetManager::rpc_disguise_suspicion(u64 peer_netid, u8 suspicion)
     }
 }
 
+// DISGUISE_MIRROR — broadcast a player's current disguise community to every OTHER peer
+// so their local copy of that player shows the same faction. Reliable + on-change only
+// (a dropped one would leave a stale faction colour). Excludes player_netid: a client
+// never mirrors its own disguise (its actor community is swapped locally by vanilla).
+void XrrNetManager::rpc_disguise_mirror(u64 player_netid, pcstr community)
+{
+    if (!is_host()) return;
+
+    XrrWriter w;
+    w.w_u64(player_netid);
+    w.w_str(community ? community : "");
+    for (const auto& p : m_players.peers())
+    {
+        if (p.netid == player_netid) continue;
+        m_rpc.send_reliable(p.conn, XrrMsgType::DISGUISE_MIRROR, w.buf);
+    }
+}
+
+void XrrNetManager::rpc_broadcast_my_disguise(pcstr community)
+{
+    if (!is_host()) return;
+    rpc_disguise_mirror(get_my_snetid(), community);
+}
+
 void XrrNetManager::rpc_ranking_request(u32 actor_rank)
 {
     XrrWriter w;

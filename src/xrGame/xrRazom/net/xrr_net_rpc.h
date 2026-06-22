@@ -559,6 +559,20 @@ enum class XrrMsgType : u8
     // single value (a peer has exactly one proxy: itself).
     // Payload: u8 suspicion (0..100).
     DISGUISE_SUSPICION    = 0x8E,
+
+    // DISGUISE_MIRROR — host → peers (v2 cosmetic): apply player <netid>'s current
+    // disguise community onto every OTHER client's local copy of that player, so a
+    // disguised teammate shows the disguise faction on everyone's screen — not just on
+    // the host (whose NPCs already react via the proxy community swap). Receiver maps
+    // netid → its local avatar object (player_dummy_client_id) and applies the community.
+    // Carries the community to apply right now (disguise faction, or true faction on
+    // revert), like PEER_DISGUISE — the receiver just applies whatever arrives. Sent to
+    // all peers except the player it describes (a client never mirrors its own disguise;
+    // its own actor community is swapped locally by vanilla). Cosmetic only — the
+    // receiver's player mirror has no live AI, so this just drives faction colour /
+    // nameplate / crosshair tint.
+    // Payload: u64 player_netid, str community (bare).
+    DISGUISE_MIRROR       = 0x8F,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

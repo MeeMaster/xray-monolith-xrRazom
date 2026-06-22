@@ -43,7 +43,9 @@
 //      disguise suspicion/exposure against the peer's proxy (disguise co-op v2)
 //  21: new DISGUISE_SUSPICION (0x8E) — host → peer suspicion meter feed for the
 //      peer's vanilla disguise bar
-static constexpr u8 XRR_PROTOCOL_VERSION = 21;
+//  22: new DISGUISE_MIRROR (0x8F) — host → peers, apply a player's disguise community
+//      onto other clients' local copies (multi-peer / host-own-disguise cosmetics)
+static constexpr u8 XRR_PROTOCOL_VERSION = 22;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

@@ -266,10 +266,33 @@ local function push_suspicion(proxy_id, mem)
     end
 end
 
+-- Ally-exemption: the host player + companion NPCs see through a teammate's disguise.
+-- force_set_goodwill pins the TOTAL relation friendly regardless of the disguise community
+-- (so companions don't open fire on a teammate disguised as their enemy); unpinned to
+-- neutral personal goodwill on revert, letting the true (friendly) community govern again.
+local ALLY_GW = 1000
+
+local function unpin_allies(proxy_id, mem)
+    if not mem.allies_pinned then return end
+    mem.allies_pinned = false
+    local proxy = level.object_by_id(proxy_id)
+    if not proxy then return end
+    if db.actor then db.actor:set_goodwill(0, proxy) end
+    for i = 1, #db.OnlineStalkers do
+        local id  = db.OnlineStalkers[i]
+        local st  = db.storage[id]
+        local npc = st and st.object or level.object_by_id(id)
+        if npc and IsStalker(npc) and npc:alive() and npc:has_info("npcx_is_companion") then
+            npc:set_goodwill(0, proxy)
+        end
+    end
+end
+
 local function cool_and_expire(mem, proxy_id)
     mem.highest.value = clamp(mem.highest.value - susp_cool, 0, 100)
     expire_memory(mem, game.get_game_time())
     push_suspicion(proxy_id, mem)
+    unpin_allies(proxy_id, mem)   -- proxy no longer disguised: restore normal ally relations
     if mem.highest.value == 0 and (not next(mem.npcs)) then host_memory[proxy_id] = nil end
 end
 
@@ -319,6 +342,12 @@ local function eval_proxy(proxy_id, disg, tg, pset)
     mem.old_pos = vector():set(proxy_pos)
     mem.last_tg = tg
 
+    -- Ally-exemption: the host player sees through the disguise (companions are pinned in
+    -- the loop below). Marked here — before any early expose return — so the revert path
+    -- always unpins.
+    if db.actor then db.actor:force_set_goodwill(ALLY_GW, proxy) end
+    mem.allies_pinned = true
+
     local true_faction = XrrPlayers():ProxyTrueFaction(proxy_id)
     local item_factor  = XrrPlayers():ProxyDisguiseItemFactor(proxy_id)
     local spike        = XrrPlayers():ProxyDisguiseSpike(proxy_id)
@@ -329,7 +358,11 @@ local function eval_proxy(proxy_id, disg, tg, pset)
         if not pset[id] then                                    -- skip all proxies (incl. self)
             local st  = db.storage[id]
             local npc = st and st.object or level.object_by_id(id)
-            if npc and IsStalker(npc) and npc:alive() and npc:see(proxy) then
+            if npc and IsStalker(npc) and npc:alive() and npc:has_info("npcx_is_companion") then
+                -- Ally-exemption: a companion sees through the disguise (friendly regardless
+                -- of community, even before it has LOS) and never builds suspicion.
+                npc:force_set_goodwill(ALLY_GW, proxy)
+            elseif npc and IsStalker(npc) and npc:alive() and npc:see(proxy) then
                 local comm = character_community(npc)
                 local e = mem.npcs[id]
                 if not e then
@@ -395,6 +428,19 @@ end
 -- Dispatch + callback registration
 ----------------------------------------------------------------------
 
+-- Multi-peer cosmetic: broadcast the HOST's own disguise community to peers so their local
+-- copy of the host shows the disguise faction (the host's own NPCs react natively, so this
+-- is display-only). On change, like the peer poller; reverts carry the true community.
+local last_host_comm = nil
+local function host_own_disguise_poll()
+    local cur = character_community(db.actor)
+    if not cur or cur == "" then return end
+    if cur ~= last_host_comm then
+        last_host_comm = cur
+        XrrPlayers():BroadcastMyDisguise(cur:match("^actor_(.+)") or cur)
+    end
+end
+
 -- actor_on_update entry (registered from xrr_callbacks.on_game_start). Self-throttled.
 local function disguise_update()
     if not db.actor then return end
@@ -406,6 +452,7 @@ local function disguise_update()
         if tg < next_host_tg then return end
         next_host_tg = tg + 250       -- ~4 Hz; suspicion accumulates via stay_time, not poll rate
         if not host_cfg_loaded then refresh_host_config() end
+        host_own_disguise_poll()      -- cosmetic: host's own disguise -> peers' host mirror
         host_eval(tg)
     end
 end

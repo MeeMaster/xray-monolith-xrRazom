@@ -396,6 +396,11 @@ void xrr_handle_peer_disguise(XrrReader& rd, HSteamNetConnection sender)
     const u32 proxy_id = mgr->player_dummy_host_id(netid);
     if (proxy_id != 0 && !bare.empty())
         xrr_apply_disguise_community(static_cast<u16>(proxy_id), bare.c_str());
+
+    // Multi-peer cosmetic: relay to every OTHER peer so their local mirror of this peer
+    // shows the same community (carries whatever arrived — disguise faction or, on revert,
+    // the true faction). The host's own NPCs already reacted via the proxy apply above.
+    mgr->rpc_disguise_mirror(netid, bare.c_str());
 }
 
 // ── Disguise v2: host-authoritative suspicion / exposure ─────────────────────
@@ -519,4 +524,23 @@ void xrr_send_disguise_suspicion(u16 proxy_id, u8 suspicion)
     const u64 netid = mgr->player_dummy_peer_netid(proxy_id);
     if (netid != 0)
         mgr->rpc_disguise_suspicion(netid, suspicion);
+}
+
+void xrr_handle_disguise_mirror(XrrReader& rd)
+{
+    const u64  player_netid = rd.r_u64();
+    XrrStrView comm         = rd.r_str();
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;   // host→peer only
+
+    // Map the player's netid to this client's local copy of that player (a CProxyStalker
+    // mirror). u16(-1) = not mirrored here; never our own actor.
+    const u16 local_id = mgr->player_dummy_client_id(player_netid);
+    if (local_id == u16(-1)) return;
+    if (CActor* a = Actor(); a && a->ID() == local_id) return;
+
+    const xr_string bare(comm.ptr, comm.len);
+    if (!bare.empty())
+        xrr_apply_disguise_community(local_id, bare.c_str());
 }

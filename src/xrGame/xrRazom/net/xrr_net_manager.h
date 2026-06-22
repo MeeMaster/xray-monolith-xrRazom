@@ -276,6 +276,12 @@ public:
     // DISGUISE_SUSPICION — host → peer (v2): the host-computed suspicion meter (0..100)
     // for the peer's proxy, feeding the peer's vanilla disguise bar. Host-only.
     void rpc_disguise_suspicion(u64 peer_netid, u8 suspicion);
+    // DISGUISE_MIRROR — host → peers (v2 cosmetic): apply player <player_netid>'s current
+    // disguise community onto every OTHER client's local copy. Sent to all peers except
+    // player_netid (a client never mirrors its own disguise). Host-only.
+    void rpc_disguise_mirror(u64 player_netid, pcstr community);
+    // Broadcast the host's OWN disguise community to all peers (player_netid = host snetid).
+    void rpc_broadcast_my_disguise(pcstr community);
     void rpc_ranking_request(u32 actor_rank);
     void rpc_ranking_response(HSteamNetConnection conn, const char* blob, size_t blob_len);
     void rpc_pda_info(const char* blob, size_t blob_len);

@@ -458,6 +458,11 @@ static void lua_players_send_disguise_suspicion(XrrPlayersFacade*, u32 proxy_id,
 static u32 lua_players_disguise_suspicion(XrrPlayersFacade*)
 { return xrr_peer_disguise_suspicion(); }
 
+// Host broadcasts its OWN disguise community to peers so their local copy of the host
+// shows the disguise faction (multi-peer cosmetic; the host's own NPCs are native).
+static void lua_players_broadcast_my_disguise(XrrPlayersFacade*, pcstr community)
+{ M()->rpc_broadcast_my_disguise(community ? community : ""); }
+
 // ─── XrrMirrors wrappers ──────────────────────────────────────────────
 static void lua_mirrors_remove(XrrMirrorsFacade*, u32 host_id)
 { M()->mirrors().remove(host_id); }
@@ -766,6 +771,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("ExposeProxy",                  &lua_players_expose_proxy)
             .def("SendDisguiseSuspicion",        &lua_players_send_disguise_suspicion)
             .def("DisguiseSuspicion",            &lua_players_disguise_suspicion)
+            .def("BroadcastMyDisguise",          &lua_players_broadcast_my_disguise)
             // Proxy host-id enumeration (host-side) — the disguise evaluator keys all
             // its per-proxy accessors on host_id (= the proxy's object id on the host).
             .def("GetPeerHostIdAt",              &lua_players_peer_host_id_at)

@@ -79,3 +79,7 @@ u8   xrr_peer_disguise_suspicion();
 // Host-side: push a proxy's current suspicion meter to its owning peer (the Lua
 // evaluator sends on change). No-op off host / for an unmapped proxy.
 void xrr_send_disguise_suspicion(u16 proxy_id, u8 suspicion);
+
+// DISGUISE_MIRROR (peer-side): apply player <netid>'s disguise community onto this
+// client's local copy of that player (cosmetic — faction colour / nameplate / crosshair).
+void xrr_handle_disguise_mirror(XrrReader& rd);
