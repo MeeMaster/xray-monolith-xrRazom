@@ -22,6 +22,9 @@
 #include "alife_graph_registry.h"
 #include "alife_graph_registry_inline.h"
 #include "xrServer_Objects_ALife_Monsters.h"
+#include "ai/stalker/ai_stalker.h"          // CAI_Stalker / is_proxy_player (personal-goodwill walk)
+#include "../../xrEngine/xr_object_list.h"  // Level().Objects walk
+#include "xrr_sync_uid.h"                    // xrr_uid_for_host_id (stable wire key for mirror NPCs)
 
 // ── Host-side: send relation state to the owning peer ────────────────────────
 
@@ -58,6 +61,45 @@ void xrr_send_relation_sync(u16 proxy_id)
     }
     w.buf[count_pos] = comm_count;
 
+    // ── Personal goodwill: each NPC's relation toward the proxy ──────────────────
+    // The community block above can't carry per-NPC aggro: provoking one stalker
+    // drops the victim SQUAD's PERSONAL goodwill toward the proxy (community goodwill
+    // is sympathy-gated = 0, so it never moves on a hit). The peer's mirror NPCs never
+    // run that cascade locally — CCustomMonster::Hit skips
+    // CEntityAlive::Hit (and its RELATION_REGISTRY::Action) for invulnerable mirrors —
+    // so the peer's crosshair (HUDRecon GetRelationType) stays neutral over an NPC that
+    // is in fact shooting it. Mirror the host-authoritative npc→proxy personal goodwill
+    // so the peer can apply it as mirror→actor. Keyed by never-recycled sync-uid; capped
+    // to keep the per-hit reliable packet small (only provoked NPCs carry non-zero gw).
+    u16 pers_count = 0;
+    const size_t pers_pos = w.buf.size();
+    w.w_u16(0); // placeholder
+
+    if (g_pGameLevel)
+    {
+        const u32 n = Level().Objects.o_count();
+        for (u32 i = 0; i < n && pers_count < 128; ++i)
+        {
+            CObject* o = Level().Objects.o_get_by_iterator(i);
+            if (!o) continue;
+            CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
+            if (!st || st->ID() == proxy_id || st->is_proxy_player()) continue;
+
+            const RELATION_DATA* npc_rel =
+                RELATION_REGISTRY::relation_registry().registry().objects_ptr(st->ID());
+            if (!npc_rel) continue;
+            auto pit = npc_rel->personal.find(proxy_id);
+            if (pit == npc_rel->personal.end() || pit->second.Goodwill() == 0) continue;
+
+            const u32 uid = xrr_uid_for_host_id(st->ID());
+            if (uid == 0) continue;
+            w.w_u32(uid);
+            w.w_s32(pit->second.Goodwill());
+            ++pers_count;
+        }
+    }
+    memcpy(&w.buf[pers_pos], &pers_count, sizeof(u16));
+
     mgr->send_rpc_to(peer_netid, XrrMsgType::RELATION_SYNC, w.buf);
 }
 
@@ -81,6 +123,22 @@ void xrr_handle_relation_sync(XrrReader& rd)
             RELATION_REGISTRY().SetCommunityGoodwill(
                 static_cast<CHARACTER_COMMUNITY_INDEX>(cidx), actor_id, gw);
         }
+    }
+
+    // Personal goodwill: host-authoritative npc→proxy relation, applied as mirror→actor
+    // so the crosshair (HUDRecon GetRelationType(mirror, actor)) matches the host. A
+    // stale (pre-format) sender omits this section; r_u16 reads 0 past the end (XrrReader
+    // EOF-safe), so the loop is skipped. set_actor_goodwill caches by sync-uid and applies
+    // immediately if the mirror is online — and is replayed when a not-yet-online mirror
+    // finishes setup (drain_pending_mirror_setups), which is the join/rejoin case where
+    // this RELATION_SYNC arrives before the bulk has spawned the mirrors.
+    XrrNetManager* mgr = XrrNetManager::get();
+    u16 pers_count = rd.r_u16();
+    for (u16 i = 0; i < pers_count; ++i)
+    {
+        u32 uid = rd.r_u32();
+        s32 gw  = rd.r_s32();
+        if (mgr) mgr->mirrors().set_actor_goodwill(uid, gw);
     }
 }
 

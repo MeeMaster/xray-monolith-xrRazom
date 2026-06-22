@@ -9,6 +9,8 @@
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
+#include "Actor.h"               // Actor() — target of mirror→actor goodwill
+#include "relation_registry.h"   // RELATION_REGISTRY().SetGoodwill (mirror crosshair colour)
 
 // ── Host-side sync-uid allocator (xrr_sync_uid.h) ────────────────────────────
 // Lives here next to xrr_nearest_actor_distance — both are host-side free
@@ -288,6 +290,7 @@ void MirrorRegistry::clear()
     m_detector_sections.clear();
     m_torches.clear();
     m_props.clear();
+    m_actor_goodwill.clear();
     m_pending_slot_activations.clear();
     m_pending_weapon_changes.clear();
     m_pending_torch_switches.clear();
@@ -321,6 +324,35 @@ u32 MirrorRegistry::uid_of_client(u16 client_id) const
 {
     auto it = m_client_to_uid.find(client_id);
     return (it != m_client_to_uid.end()) ? it->second : u32(0);
+}
+
+// ── Mirror→actor relation ────────────────────────────────────────────────────
+// Apply the host-authoritative goodwill onto the local relation registry as
+// mirror→actor. SetGoodwill (not Change) — the host sends the absolute value, so a
+// replay is idempotent. No-op until the actor exists (early join frames).
+static void apply_mirror_goodwill_toward_actor(u16 client_id, s32 goodwill)
+{
+    CActor* actor = Actor();
+    if (!actor) return;
+    RELATION_REGISTRY().SetGoodwill(client_id, actor->ID(), goodwill);
+}
+
+void MirrorRegistry::set_actor_goodwill(u32 sync_uid, s32 goodwill)
+{
+    if (sync_uid == 0) return;
+    m_actor_goodwill[sync_uid] = goodwill;        // hold for a not-yet-online mirror
+    const u16 cid = client_id_by_uid(sync_uid);
+    if (cid != u16(-1))
+        apply_mirror_goodwill_toward_actor(cid, goodwill);
+}
+
+void MirrorRegistry::apply_actor_goodwill(u16 client_id)
+{
+    const u32 uid = uid_of_client(client_id);
+    if (uid == 0) return;
+    auto it = m_actor_goodwill.find(uid);
+    if (it != m_actor_goodwill.end())
+        apply_mirror_goodwill_toward_actor(client_id, it->second);
 }
 
 u16 MirrorRegistry::client_id_including_dead(u32 host_id) const
