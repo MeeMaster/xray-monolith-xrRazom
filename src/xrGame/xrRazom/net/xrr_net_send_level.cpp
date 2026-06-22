@@ -19,7 +19,8 @@
 void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
                                     u32 lvid, u32 gvid,
                                     float x, float y, float z, pcstr faction,
-                                    const PeerPlayerData* pd)
+                                    const PeerPlayerData* pd,
+                                    bool authoritative_replace)
 {
     XrrWriter w;
     w.w_str(level_name);
@@ -29,6 +30,10 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
     w.w_f32(y);
     w.w_f32(z);
     w.w_str(faction ? faction : "");
+    // Proto 24: authoritative-replace flag, always written right after faction so
+    // the peer reads it even when no inventory block follows. True only on a
+    // save-load (the bundle is complete) → peer drops stale dragged-in gear.
+    w.w_u8(authoritative_replace ? 1 : 0);
 
     u32 inv_count = 0;
     if (pd && !pd->inventory.empty())

@@ -48,7 +48,10 @@
 //  23: EMISSION / EMISSION_SYNC_WITH gained trailing inited_time anchor
 //      {Y:u16, M,D,h,mi,s:u8} so a mid-surge joiner resumes at the host's exact
 //      surge phase (set surge on a specific time) instead of a fresh full surge
-static constexpr u8 XRR_PROTOCOL_VERSION = 23;
+//  24: LOAD_LEVEL gained a trailing authoritative-replace byte (after faction).
+//      Set only by on_host_save_load — the peer then drops live items the loaded
+//      save's bundle doesn't contain, fixing cross-game gear contamination.
+static constexpr u8 XRR_PROTOCOL_VERSION = 24;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

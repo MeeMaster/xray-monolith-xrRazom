@@ -231,6 +231,11 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     float      y          = rd.r_f32();
     float      z          = rd.r_f32();
     XrrStrView faction    = rd.good() ? rd.r_str() : XrrStrView{};
+    // Proto 24: authoritative-replace flag (set only by on_host_save_load). When
+    // true, try_restore drops live items the bundle doesn't contain — the peer
+    // arrives carrying the loadout from the session it loaded OUT of and must not
+    // union it onto the loaded save's gear.
+    const bool auth_replace = rd.good() ? (rd.r_u8() != 0) : false;
 
     Msg("[xrRazom] LOAD_LEVEL | target=%.*s lvid=%u gvid=%u faction=%.*s",
         (int)level_name.len, level_name.ptr, lvid, gvid,
@@ -300,14 +305,14 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 pending_qs[i].assign(sv.ptr, sv.len);
             }
 
-            Msg("[xrRazom] LOAD_LEVEL carries inventory: %u items, %u money, armor=%s weapon=%s helmet=%s slot=%u",
-                item_count, money, armor_sec.c_str(), weapon_sec.c_str(), helmet_sec.c_str(), equip_slot);
+            Msg("[xrRazom] LOAD_LEVEL carries inventory: %u items, %u money, armor=%s weapon=%s helmet=%s slot=%u auth_replace=%d",
+                item_count, money, armor_sec.c_str(), weapon_sec.c_str(), helmet_sec.c_str(), equip_slot, (int)auth_replace);
             Msg("[xrRazom] LOAD_LEVEL quickslots: [%s] [%s] [%s] [%s]",
                 pending_qs[0].c_str(), pending_qs[1].c_str(),
                 pending_qs[2].c_str(), pending_qs[3].c_str());
             mgr->set_pending_restore(std::move(inv), money,
                                      armor_sec.c_str(), weapon_sec.c_str(), equip_slot,
-                                     helmet_sec.c_str());
+                                     helmet_sec.c_str(), auth_replace);
             // Only apply quickslots if the peer actually has saved bindings. A fresh
             // character (PEER_CHARACTER_SELECT) carries all-empty quickslots; applying
             // them would overwrite the actor.ltx defaults (medkit/bandage/medkit_army/

@@ -257,9 +257,14 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
             spawn_pos.x += std::cos(angle) * 0.5f;
             spawn_pos.z += std::sin(angle) * 0.5f;
 
+            // authoritative_replace=true: this is the loaded save's COMPLETE
+            // inventory. The peer arrives still carrying the loadout from the
+            // session we loaded out of (engine ChangeLevel preserves it), so it
+            // must drop anything the bundle doesn't contain — otherwise the two
+            // loadouts union into duplicate gear (see XrrPendingRestore::try_restore).
             send_load_level(peer.netid, level_name, best_lvid, best_gvid,
                             spawn_pos.x, spawn_pos.y, spawn_pos.z,
-                            faction, pd);
+                            faction, pd, /*authoritative_replace=*/true);
             peers_to_keep.push_back(peer.netid);
             ++peer_idx;
 

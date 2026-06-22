@@ -336,9 +336,14 @@ public:
     MirrorRegistry&       mirrors()       { return m_mirrors; }
     const MirrorRegistry& mirrors() const { return m_mirrors; }
 
+    // authoritative_replace: true only for an in-game save-load (on_host_save_load).
+    // The bundle is the loaded save's COMPLETE inventory, so the peer drops live
+    // items the bundle doesn't contain (stale gear from the session it loaded out
+    // of). Normal transitions / joins leave it false (additive reconcile).
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z, pcstr faction,
-                         const PeerPlayerData* pd = nullptr);
+                         const PeerPlayerData* pd = nullptr,
+                         bool authoritative_replace = false);
     // game_mode_flags: bit 0 = story_mode, bit 1 = warfare
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z, u8 game_mode_flags);
@@ -355,8 +360,8 @@ public:
     const XrrPendingRestore& pending_restore() const { return m_pending_restore; }
     void set_pending_restore(xr_vector<PeerInventoryItem>&& inv, u32 money,
                              pcstr armor = nullptr, pcstr weapon = nullptr, u8 slot = 0,
-                             pcstr helmet = nullptr)
-                             { m_pending_restore.set(std::move(inv), money, armor, weapon, slot, helmet); }
+                             pcstr helmet = nullptr, bool authoritative = false)
+                             { m_pending_restore.set(std::move(inv), money, armor, weapon, slot, helmet, authoritative); }
     void set_pending_quickslots(const xr_string slots[4])
                              { m_pending_restore.set_quickslots(slots); }
     void clear_pending_restore() { m_pending_restore.clear(); }

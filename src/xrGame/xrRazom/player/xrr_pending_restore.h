@@ -11,7 +11,7 @@ class XrrPendingRestore
 public:
     void set(xr_vector<PeerInventoryItem>&& inv, u32 money,
              pcstr armor = nullptr, pcstr weapon = nullptr, u8 slot = 0,
-             pcstr helmet = nullptr);
+             pcstr helmet = nullptr, bool authoritative = false);
     void set_quickslots(const xr_string slots[4]);
     void clear();
 
@@ -39,4 +39,10 @@ private:
     xr_vector<PendingSlotAssignment> m_slot_assignments;
     xr_string m_quickslots[4];
     bool      m_has_quickslots{ false };
+
+    // Save-load only (set by the LOAD_LEVEL authoritative-replace flag): the
+    // bundle is the loaded save's COMPLETE inventory, so try_restore additionally
+    // removes any live item the bundle didn't account for — stale gear the peer
+    // dragged in from the session it loaded out of. False = additive reconcile.
+    bool      m_authoritative{ false };
 };

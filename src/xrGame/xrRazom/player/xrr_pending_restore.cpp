@@ -4,6 +4,7 @@
 #include "xrr_player_sync.h"   // XrrPlayerSyncState
 #include "../sync/xrr_container_sync.h"   // xrr_defer_item_props
 #include "../sync/xrr_item_snapshot.h"
+#include "../sync/xrr_entity_release.h"   // xrr_release_entity (online-safe GE_DESTROY)
 #include "Actor.h"
 #include "Inventory.h"
 #include "Weapon.h"
@@ -17,7 +18,8 @@
 #include "actor_defs.h"
 
 void XrrPendingRestore::set(xr_vector<PeerInventoryItem>&& inv, u32 money,
-                            pcstr armor, pcstr weapon, u8 slot, pcstr helmet)
+                            pcstr armor, pcstr weapon, u8 slot, pcstr helmet,
+                            bool authoritative)
 {
     m_inventory     = std::move(inv);
     m_money         = money;
@@ -25,6 +27,7 @@ void XrrPendingRestore::set(xr_vector<PeerInventoryItem>&& inv, u32 money,
     m_equip_weapon  = weapon  ? weapon  : "";
     m_equip_helmet  = helmet  ? helmet  : "";
     m_equip_slot    = slot;
+    m_authoritative = authoritative;
 }
 
 void XrrPendingRestore::set_quickslots(const xr_string slots[4])
@@ -44,6 +47,7 @@ void XrrPendingRestore::clear()
     m_equip_slot       = 0;
     m_equip_frames     = 0;
     m_holster_frames   = 0;
+    m_authoritative    = false;
     m_slot_assignments.clear();
     for (int i = 0; i < 4; ++i)
         m_quickslots[i].clear();
@@ -171,6 +175,36 @@ void XrrPendingRestore::try_restore()
             snap.upgrades.emplace_back(upg);
         snap.se_data_blob = item.se_data_blob;   // per-item Lua se_object data
         xrr_defer_item_props(se->ID, std::move(snap));
+    }
+
+    // ── Authoritative replace (in-game save-load only) ───────────────────────
+    // The additive pass above NEVER removes a live item — correct for a normal
+    // transition, where the bundle is the peer's own inventory and the host's
+    // PeerDb may lag behind. But a save-load ships the loaded save's COMPLETE
+    // inventory, while the peer arrives still carrying the loadout from the
+    // session it loaded OUT of (the engine's ChangeLevel preserves it). Without
+    // removal those two loadouts union into duplicate gear. So, ONLY when the
+    // host flagged this restore authoritative, drop every live item the bundle
+    // didn't account for: after the spawn loop, live_counts holds — per section —
+    // the count of live copies no bundle entry matched. Collect IDs first; the
+    // GE_DESTROY behind xrr_release_entity is async and must not invalidate
+    // m_all mid-walk.
+    if (m_authoritative)
+    {
+        xr_vector<u16> contaminants;
+        for (PIItem pi : actor->inventory().m_all)
+        {
+            if (!pi) continue;
+            u32& rem = live_counts[pi->object().cNameSect().c_str()];
+            if (rem == 0) continue;
+            contaminants.push_back(static_cast<u16>(pi->object().ID()));
+            --rem;
+        }
+        for (u16 id : contaminants)
+            xrr_release_entity(id);
+        if (!contaminants.empty())
+            Msg("[xrRazom] Authoritative restore: removed %u stale item(s) absent from the loaded save's bundle",
+                (u32)contaminants.size());
     }
 
     // Nothing was missing — the peer kept its inventory across the transition.
