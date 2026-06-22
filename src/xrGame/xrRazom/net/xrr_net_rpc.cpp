@@ -156,6 +156,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::RELATION_SYNC:                return "REL_SYNC";
     case XrrMsgType::PEER_PROGRESS:                return "PEER_PROG";
     case XrrMsgType::PEER_STATS:                   return "PEER_STAT";
+    case XrrMsgType::PEER_DISGUISE:                return "PEER_DISG";
     case XrrMsgType::WARFARE_TIP:                  return "WARFARE_TIP";
     case XrrMsgType::PEER_MINE_PLANT:              return "MINE_PLANT";
     case XrrMsgType::MINE_SYNC:                    return "MINE_SYNC";
@@ -616,6 +617,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_PROGRESS:               xrr_handle_peer_progress(rd, sender); break;
     case XrrMsgType::PEER_STATS:                  xrr_handle_peer_stats(rd, sender, L); break;
     case XrrMsgType::PEER_CONDITION:              xrr_handle_peer_condition(rd, sender, L); break;
+    case XrrMsgType::PEER_DISGUISE:               xrr_handle_peer_disguise(rd, sender); break;
     case XrrMsgType::SLEEP_REQUEST:               handle_peer_sleep_request(L, rd); break;
     case XrrMsgType::SLEEP_BEGIN:                 handle_sleep_begin(L, rd); break;
     case XrrMsgType::PEER_GIVE_ITEM:              handle_peer_give_item(L, rd); break;

@@ -52,7 +52,16 @@ struct PeerPlayerData
     // Identity (immutable after first join; primary key is lowercase nickname)
     xr_string  nickname;
     u64        netid{ 0 };
-    xr_string  faction;
+    xr_string  faction;            // TRUE faction — set at character-select / join,
+                                   // persisted (sidecar). The proxy spawns from this.
+
+    // Runtime-only disguise override (PEER_DISGUISE). Bare community the peer is
+    // currently disguised as (e.g. "dolg"); empty = not disguised. Re-applied onto
+    // the proxy on (re)spawn. DELIBERATELY NOT serialized in xrr_peer_db — the save
+    // sidecar must keep `faction` as the real one, so a disguise can never bake in as
+    // the peer's true faction. Cleared by an un-disguise/revert report (community ==
+    // true faction).
+    xr_string  disguise_faction;
 
     // Equipment (from PLAYER_EQUIPPED)
     xr_string  visual;

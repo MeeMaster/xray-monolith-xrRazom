@@ -345,6 +345,22 @@ void XrrNetManager::rpc_peer_condition_restore(u64 peer_netid, pcstr blob)
     send_rpc_to(peer_netid, XrrMsgType::PEER_CONDITION, w.buf);
 }
 
+// PEER_DISGUISE — peer reports a disguise community change to the host (which
+// re-applies it to the peer's proxy). v1 is peer→host only: the host's own
+// disguise affects its real NPCs natively, so there's nothing to send for it,
+// and multi-peer mirror cosmetics are deferred to v2. No-op off a session so
+// vanilla/solo behaviour is byte-for-byte unchanged.
+void XrrNetManager::rpc_peer_disguise_report(pcstr community, bool is_disguised)
+{
+    if (is_host()) return;              // host disguise is native; v2 handles mirrors
+    if (!m_client.is_connected()) return;
+
+    XrrWriter w;
+    w.w_u8(is_disguised ? 1 : 0);
+    w.w_str(community ? community : "");
+    send_to_host_reliable(XrrMsgType::PEER_DISGUISE, w.buf);
+}
+
 void XrrNetManager::rpc_ranking_request(u32 actor_rank)
 {
     XrrWriter w;

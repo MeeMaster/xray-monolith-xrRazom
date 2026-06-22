@@ -36,7 +36,8 @@
 //  16: per-item underbarrel-GL byte (gl_grenades) added to PLAYER_INVENTORY /
 //      INV_ITEM_OP / LOAD_LEVEL; new PEER_CONDITION (0x89) survival-condition blob
 //  17: new ENTITY_OFFLINE (0x8A) — host-authoritative mirror drop on a-life offline
-static constexpr u8 XRR_PROTOCOL_VERSION = 17;
+//  18: new PEER_DISGUISE (0x8B) — peer disguise community → host applies to proxy
+static constexpr u8 XRR_PROTOCOL_VERSION = 18;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

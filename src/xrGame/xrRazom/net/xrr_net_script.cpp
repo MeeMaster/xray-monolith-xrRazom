@@ -420,6 +420,12 @@ static void lua_players_send_chat(XrrPlayersFacade*, pcstr text)
 static void lua_players_set_chat_input_open(XrrPlayersFacade*, bool open)
 { xrr_chat_set_input_open(open); }
 
+// Disguise — the peer's gameplay_disguise community changed (xrr_patch_disguise
+// poller). Reports the bare community to apply now + the disguised flag; C++ relays
+// to the host, which re-applies it to the peer's proxy. No-op off a session / on host.
+static void lua_players_report_disguise(XrrPlayersFacade*, pcstr community, bool is_disguised)
+{ M()->rpc_peer_disguise_report(community ? community : "", is_disguised); }
+
 // ─── XrrMirrors wrappers ──────────────────────────────────────────────
 static void lua_mirrors_remove(XrrMirrorsFacade*, u32 host_id)
 { M()->mirrors().remove(host_id); }
@@ -718,6 +724,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("ForceSendInventorySnapshot",   &lua_players_force_send_inventory)
             .def("SendChat",                     &lua_players_send_chat)
             .def("SetChatInputOpen",             &lua_players_set_chat_input_open)
+            .def("ReportDisguise",               &lua_players_report_disguise)
             // "Send To" inventory submenu (Tronex UIInventory monkey-patch)
             .def("GetPeerCount",                 &lua_players_peer_count)
             .def("GetPeerNetidAt",               &lua_players_peer_netid_at)

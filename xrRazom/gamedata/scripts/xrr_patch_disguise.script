@@ -1,0 +1,56 @@
+--[[
+  xrRazom — Disguise sync (v1)
+
+  Vanilla gameplay_disguise.script swaps the LOCAL actor's character_community when a
+  faction outfit is equipped (and reverts on expose / un-equip / torn patch). Its equip
+  gate (anybody_see / anybody_remember) runs against engine-populated mirror perception
+  — Exec_Visibility + memory().update DO run for mirror NPCs on a peer (ai_stalker.cpp),
+  even though their Lua binder (npc_on_update) does NOT — so the peer's local disguise
+  DECISION is sound and tested (fails when an NPC is near, succeeds when alone).
+
+  The catch: hostility toward a peer is decided by the HOST's NPCs against the peer's
+  PROXY, whose community the peer's local swap never touches. So we poll the local
+  actor's community and report changes to the host (PEER_DISGUISE); the host re-applies
+  the community onto the proxy (xrr_apply_disguise_community), making the host-run NPCs
+  around the peer treat the disguised peer correctly.
+
+  We poll (vs. monkey-patching gameplay_disguise.set_comm) because polling catches every
+  community change — disguise on, revert, expose, torn patch, the join-time set — with
+  no dependence on Lua name-resolution of internal set_comm calls. It is also self-
+  healing across level transitions: a fresh actor re-applies its TRUE community, the
+  poll reports it, and the host clears the disguise; a re-equip re-disguises and re-reports.
+
+  v1 scope: peer -> host -> proxy. The host's own disguise affects its real NPCs
+  natively (rpc_peer_disguise_report no-ops on the host). Peer-side suspicion/exposure
+  and multi-peer mirror cosmetics are deferred to v2. The host persists the peer's TRUE
+  faction in the save sidecar; the disguise lives only in a runtime field there.
+]]
+
+local last_sent_comm = nil
+local next_check_tg  = 0
+
+-- actor_on_update callback (registered from xrr_callbacks.on_game_start). Self-throttled.
+local function disguise_report_update()
+    -- Active co-op session only; solo / single-player path stays byte-for-byte vanilla.
+    if not (XrrIsHosted() or XrrIsConnected()) then return end
+    if not db.actor then return end
+
+    local tg = time_global()
+    if tg < next_check_tg then return end
+    next_check_tg = tg + 1000  -- disguise changes are rare; 1 Hz poll is ample
+
+    local cur = character_community(db.actor)  -- e.g. "actor_dolg"
+    if not cur or cur == "" then return end
+
+    if cur ~= last_sent_comm then
+        last_sent_comm = cur
+        local bare = cur:match("^actor_(.+)") or cur
+        local disguised = false
+        if gameplay_disguise and gameplay_disguise.is_actor_disguised then
+            disguised = gameplay_disguise.is_actor_disguised() and true or false
+        end
+        XrrPlayers():ReportDisguise(bare, disguised)
+        printf("[xrRazom] disguise report: comm=%s disguised=%s", bare, tostring(disguised))
+    end
+end
+_G.xrr_disguise_report_update = disguise_report_update

@@ -10,6 +10,7 @@
 #include "../player/xrr_peer_data.h"
 #include "Level.h"
 #include "Actor.h"
+#include "entity.h"               // CEntity::ChangeTeam / g_Squad / g_Group (disguise apply)
 #include "InventoryOwner.h"
 #include "relation_registry.h"
 #include "alife_registry_wrappers.h"
@@ -280,4 +281,61 @@ void xrr_handle_peer_condition(XrrReader& rd, HSteamNetConnection sender, lua_St
     lua_pushlstring(L, blob.ptr, blob.len);
     xrr_lua_call_safe(L, "OnPeerConditionRestore", 1);
     mgr->seed_peer_condition_baseline(blob_str.c_str());
+}
+
+// ── PEER_DISGUISE: apply a peer's disguise community onto its proxy ───────────
+// The disguise EFFECT is just a community swap (vanilla gameplay_disguise.set_comm
+// → set_character_community); after it, each NPC's own brain re-evaluates hostility
+// through the engine relation system. For a peer, those NPCs run on the HOST against
+// the peer's proxy, so the host must mirror the swap onto the proxy. This is the C++
+// equivalent of CScriptGameObject::SetCharacterCommunity, applied to the proxy.
+
+void xrr_apply_disguise_community(u16 obj_id, pcstr bare_community)
+{
+    if (!bare_community || !bare_community[0]) return;
+
+    CObject* obj = Level().Objects.net_Find(obj_id);
+    CInventoryOwner* iown = smart_cast<CInventoryOwner*>(obj);
+    CEntity*         ent  = smart_cast<CEntity*>(obj);
+    if (!iown || !ent) return;
+
+    // Proxies (like the actor) carry an "actor_<faction>" community; the peer reports
+    // the bare name. Replicate SetCharacterCommunity (SetCommunity + ChangeTeam),
+    // preserving the proxy's current squad/group.
+    string128 full;
+    strconcat(sizeof(full), full, "actor_", bare_community);
+
+    CHARACTER_COMMUNITY community;
+    community.set(full);
+    if (community.index() < 0) return;
+
+    iown->SetCommunity(community.index());
+    ent->ChangeTeam(community.team(), ent->g_Squad(), ent->g_Group());
+}
+
+// Host-side handler. v1 is peer→host only (rpc_peer_disguise_report no-ops on the
+// host), so this is only reached on the host with a peer `sender`.
+void xrr_handle_peer_disguise(XrrReader& rd, HSteamNetConnection sender)
+{
+    const u8   is_disguised = rd.r_u8();
+    XrrStrView comm         = rd.r_str();
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    if (netid == 0) return;
+
+    const xr_string bare(comm.ptr, comm.len);
+
+    // Record runtime-only — NEVER write pd->faction (the persisted true faction).
+    // Empty disguise_faction == not disguised; re-applied on the proxy's next spawn.
+    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
+    if (PeerPlayerData* pd = mgr->peer_db().find(nick.c_str()))
+        pd->disguise_faction = is_disguised ? bare : xr_string();
+
+    // Apply onto the live proxy so the host-run NPCs around the peer re-evaluate it.
+    const u32 proxy_id = mgr->player_dummy_host_id(netid);
+    if (proxy_id != 0 && !bare.empty())
+        xrr_apply_disguise_community(static_cast<u16>(proxy_id), bare.c_str());
 }

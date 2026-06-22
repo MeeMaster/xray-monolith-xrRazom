@@ -33,3 +33,14 @@ void xrr_handle_peer_condition(XrrReader& rd, HSteamNetConnection sender, lua_St
 // Peer-side: mirror the local actor's rank/rep onto its alife server entity, which
 // the PDA ranking leaderboard reads (the peer never saves, so it'd stay stale).
 void xrr_sync_actor_se_progress(s32 rank, s32 rep);
+
+// PEER_DISGUISE (host-side): a peer reported a disguise community change. Re-apply
+// the reported community onto that peer's proxy so host-run NPCs treat it correctly,
+// and record it as a RUNTIME-ONLY PeerPlayerData::disguise_faction (never persisted).
+void xrr_handle_peer_disguise(XrrReader& rd, HSteamNetConnection sender);
+
+// Apply a bare disguise community (e.g. "dolg") onto an online proxy/dummy object,
+// the C++ equivalent of CScriptGameObject::SetCharacterCommunity("actor_<comm>").
+// Used on (re)spawn to re-assert a still-active disguise. No-op if the object isn't
+// online or isn't an inventory-owner entity.
+void xrr_apply_disguise_community(u16 obj_id, pcstr bare_community);

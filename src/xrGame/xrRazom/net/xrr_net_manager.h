@@ -262,6 +262,11 @@ public:
     void rpc_peer_condition_restore(u64 peer_netid, pcstr blob); // host → peer
     void set_local_condition_blob(pcstr blob);
     void seed_peer_condition_baseline(pcstr blob);
+    // PEER_DISGUISE — peer → host: the local actor's disguise community changed.
+    // `community` is the bare faction to apply now (disguise faction while disguised,
+    // true faction when reverting). Peer-only; no-op on the host (host disguise is
+    // native) and when no session is active (vanilla/solo untouched).
+    void rpc_peer_disguise_report(pcstr community, bool is_disguised);
     void rpc_ranking_request(u32 actor_rank);
     void rpc_ranking_response(HSteamNetConnection conn, const char* blob, size_t blob_len);
     void rpc_pda_info(const char* blob, size_t blob_len);
