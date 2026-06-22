@@ -178,9 +178,25 @@ function apply()
     --     meet_task. Instead, peer sends a pseudo-id to host; host runs vanilla
     --     locally on its A-Life state; resulting give_task → broadcast_task →
     --     OnPlayerTask delivers the chosen task to peer.
+    --     Host-driven task lifecycle guard: a DRX storyline/start task carries
+    --     on_complete = %=drx_sl_meet_random_honcho()% (and on_fail = decrement +
+    --     meet-gen). The engine replays these condlists inside task_callback on
+    --     BOTH sides — the host (authoritative completion) and the peer (when the
+    --     host force-completes via SendForcedTaskState). The host already ran the
+    --     effect on its own copy and broadcasts the resulting meet task, so the
+    --     peer re-routing it here would generate a SECOND "Meet <honcho>" task
+    --     (the duplication that leaves two meet tasks active at once). The peer
+    --     task_callback wrap (xrr_patch_quests) sets _G.xrr_host_driven_task_effect
+    --     while replaying on_complete/on_fail; skip the route in that window. The
+    --     legitimate peer-initiated path (game-start dialog action) does NOT run
+    --     through task_callback, so the flag is false there and the route fires.
     if xr_effects and type(xr_effects.drx_sl_meet_random_honcho) == "function" then
         xr_effects.drx_sl_meet_random_honcho = function(actor, npc, p)
             if XrrIsHost() then return _orig_meet_random_honcho(actor, npc, p) end
+            if _G.xrr_host_driven_task_effect then
+                printf("[xrRazom][quest] drx_sl_meet_random_honcho PEER: host-driven task effect, skip (host owns meet-gen)")
+                return
+            end
             local host_id = xrr_pending_npc_lock_host_id() or 65535
             if host_id == 0 then host_id = 65535 end
             printf("[xrRazom][quest] xr_effects.drx_sl_meet_random_honcho PEER -> __drx_meet_random npc=%s",
@@ -192,6 +208,10 @@ function apply()
     if xr_effects and type(xr_effects.drx_sl_decrease_sl_tasks_count) == "function" then
         xr_effects.drx_sl_decrease_sl_tasks_count = function(actor, npc, p)
             if XrrIsHost() then return _orig_decrease_sl_count(actor, npc, p) end
+            if _G.xrr_host_driven_task_effect then
+                printf("[xrRazom][quest] drx_sl_decrease_sl_tasks_count PEER: host-driven task effect, skip (host owns counter)")
+                return
+            end
             local host_id = xrr_pending_npc_lock_host_id() or 65535
             if host_id == 0 then host_id = 65535 end
             printf("[xrRazom][quest] xr_effects.drx_sl_decrease_sl_tasks_count PEER -> __drx_decrease npc=%s",

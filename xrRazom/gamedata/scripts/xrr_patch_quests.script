@@ -722,7 +722,26 @@ function apply()
                 end
             end
         end
-        _orig_task_callback(tsk, state)
+        -- PEER: _orig_task_callback replays the task's on_complete/on_fail condlist.
+        -- For DRX storyline/start tasks those call drx_sl_meet_random_honcho /
+        -- drx_sl_decrease_sl_tasks_count. The host runs the IDENTICAL lifecycle on
+        -- its own copy and is authoritative (it broadcasts the resulting meet task
+        -- and the decremented counter), so the peer must not re-route them — doing
+        -- so spawns a duplicate "Meet <honcho>" task and double-decrements progress.
+        -- Flag the replay window; the peer DRX effect overrides no-op while it's set
+        -- (xrr_patch_quest_drx). The game-start dialog route does not pass through
+        -- task_callback, so it still reaches the host. pcall so the flag can't leak
+        -- true (which would mute a later legitimate dialog-driven meet-gen).
+        if XrrIsClient() then
+            _G.xrr_host_driven_task_effect = true
+            local ok, err = pcall(_orig_task_callback, tsk, state)
+            _G.xrr_host_driven_task_effect = false
+            if not ok then
+                printf("[xrRazom][quest] task_callback PEER _orig error: %s", tostring(err))
+            end
+        else
+            _orig_task_callback(tsk, state)
+        end
     end
 
     -- (4c) give_reward — suppress on peer (rewards come via OnQuestReward broadcast).
