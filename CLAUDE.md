@@ -14,29 +14,13 @@ The constraint is **behavioural, not territorial**: never change vanilla / singl
 
 When a sync does markedly **more** than vanilla does for the same visible effect — spawning/destroying entities where vanilla flips the active slot, force-placing items, hand-rolling a state machine the engine already runs, `GE_DESTROY`-ing things under live objects — treat that over-complexity as a symptom of an **architectural mismatch**, not the normal cost of the feature. When a fix needs *yet another* guard / retry / strip / defer layered on a hand-rolled engine substitute, stop and align with the vanilla mechanism (inventory slot switch, `strapped_mode`, natural `OnActiveItem`/`OnHiddenItem` show-hide) instead of adding another patch. Two sources of truth for one engine concept (two systems both populating a mirror's weapon) is the same smell. Most of the recent commit history has been unwinding early-development syncs that fought the engine — don't add to that pile; surface the mismatch and fix the model.
 
+## How to work here
+
+**Think before coding.** State assumptions explicitly; if uncertain, ask. If multiple interpretations exist, present them — don't silently pick one. If a simpler approach exists, say so and push back when warranted. Don't hide confusion — name what's unclear and stop.
+
+**Simplicity first.** Minimum code that solves the problem, nothing speculative — no unrequested features, no abstractions for single-use code, no "flexibility" nobody asked for, no error handling for impossible cases. If 200 lines could be 50, rewrite it. Ask: "would a senior engineer call this overcomplicated?" — if yes, simplify. This is *align with vanilla*, turned on your own code.
+
 ---
-
-## Think Before Coding
-
-**Don't assume. Don't hide confusion. Surface tradeoffs.**
-
-Before implementing:
-- State your assumptions explicitly. If uncertain, ask.
-- If multiple interpretations exist, present them - don't pick silently.
-- If a simpler approach exists, say so. Push back when warranted.
-- If something is unclear, stop. Name what's confusing. Ask.
-
-## Simplicity First
-
-**Minimum code that solves the problem. Nothing speculative.**
-
-- No features beyond what was asked.
-- No abstractions for single-use code.
-- No "flexibility" or "configurability" that wasn't requested.
-- No error handling for impossible scenarios.
-- If you write 200 lines and it could be 50, rewrite it.
-
-Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
 
 ## Build & deploy
 
@@ -57,81 +41,29 @@ Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, sim
 Toolchain: MSVC v143, Win10 SDK 10.0.22621.0, `/std:c++17`.  
 Solution: `src/engine.sln`, project: `src/xrGame/xrRazom/xrRazom.vcxproj`.
 
-Deploy targets: `D:\Games\Anomaly xrRazom\` (host) and `D:\Games\Anomaly xrRazom Peer\` (Sandboxie peer).
+Deploy targets: `D:\Games\Anomaly xrRazom\` (host) and `D:\Games\Anomaly xrRazom Peer\` (Sandboxie peer base install).
 
 **Script edits:** always edit `xrRazom/gamedata/scripts/` in the repo. Never touch `D:/Games/.../gamedata` directly — `build.ps1 -SkipBuild` copies them.
+
+## Logs
+
+- **Host:** `D:\Games\Anomaly xrRazom\appdata\logs\xray_riabk.log`
+- **Peer (Sandboxie — canonical):** `C:\Sandbox\riabk\AnomalyClient\drive\D\Games\Anomaly xrRazom Peer\appdata\logs\xray_riabk.log`
+
+Sandboxie redirects the peer's writes into the box, so `D:\Games\Anomaly xrRazom Peer\appdata\logs\` is the *unsandboxed* install — **stale, do not read it**. The on-disk log fully flushes only on clean exit; while the game is running, the most recent lines stay buffered. Use the `log-errors` / `log-events` skills (host) and the `peer-session-triager` agent (host + peer together).
 
 ---
 
 ## xrRazom C++ layout
 
-```
-src/xrGame/xrRazom/
-  core/     xrr_engine_bridge.h    ← only header engine files include
-            xrr_buf.h              ← XrrWriter/XrrReader (message serialisation)
-            xrr_lua_call.h         ← safe Lua callback helpers
-            xrr_gns_version.h      ← GNS protocol version constant
-  net/      xrr_net_manager.h/cpp  ← XrrNetManager singleton (Lua: XrrNet())
-            xrr_net_manager_send.cpp ← generic outbound RPCs (events, anim, items, news, save)
-            xrr_net_rpc.h          ← XrrMsgType enum + AiStateMask + XrrRpcDispatcher
-            xrr_net_rpc.cpp        ← all inbound message handlers (dispatch_one switch)
-            xrr_net_handshake.h/cpp ← connection handshake + nickname validation
-            xrr_net_init.h/cpp     ← XrrNetManager global init/shutdown
-            xrr_net_sockets.h/cpp  ← GNS socket wrappers
-            xrr_transport.h/cpp    ← dual-mode transport: Steam SDK (P2P/SDR/Friends) or
-                                     standalone GameNetworkingSockets (LAN/IP only)
-            xrr_steam.h/cpp        ← engine-facing lifecycle shim (init/tick/shutdown) → transport
-            xrr_net_script.cpp     ← luabind registrations (XrrNet/Players/Mirrors/Alife/World)
-            xrr_net_level_change.cpp ← level transition orchestration
-            xrr_net_send_level.cpp ← LOAD_LEVEL outbound
-            xrr_rpc_join.cpp       ← join-phase bulk handlers
-            xrr_rpc_alife.cpp      ← NPC online/state handlers
-            xrr_rpc_player_sync.cpp
-            xrr_rpc_npc_hit.cpp
-            xrr_rpc_monster_ability.h/cpp ← monster ability effect handlers
-  player/   xrr_player_manager.h/cpp ← peer registry (netid ↔ proxy mapping)
-            xrr_proxy_stalker.h/cpp ← CProxyStalker: the peer avatar entity
-            xrr_peer_proxy.cpp     ← proxy spawn/release helpers
-            xrr_peer_data.h        ← PeerPlayerData struct
-            xrr_peer_db.h/cpp      ← persistent peer data (inventory, faction, etc.)
-            xrr_peer_anim.cpp      ← PEER_ANIM state machine
-            xrr_player_sync.h/cpp  ← outbound PLAYER_STATE delta baseline
-            xrr_player_lean.h/cpp  ← spine bone callbacks for lean/pitch
-  mirror/   xrr_mirror_registry.h/cpp ← NPC mirror set (peer side)
-            xrr_mirror_apply.h/cpp ← apply incoming NPC state to mirror entity
-            xrr_mirror_helpers.h   ← shared mirror utility functions
-            xrr_mirror_spawn.cpp   ← spawn/release mirror entities
-            xrr_mirror_weapon.cpp  ← mirror weapon ensure/swap
-            xrr_mirror_detector.cpp ← mirror detector ensure/swap
-            xrr_mirror_torch.cpp   ← mirror torch sync
-            xrr_npc_inventory.cpp  ← NPC inventory sync on join
-            xrr_device_torso.h/cpp ← per-frame detector/PDA torso overlay
-  sync/     xrr_join_sync.h/cpp    ← two-phase join orchestration
-            xrr_online_bulk.h/cpp  ← ALIFE_ONLINE_BULK accumulator
-            xrr_physics_sync.h/cpp
-            xrr_artifact_sync.h/cpp
-            xrr_destroyable_sync.h/cpp
-            xrr_container_sync.h/cpp ← box/corpse container sync + sends + synced tracking
-            xrr_world_items.h/cpp
-            xrr_pda_sync.h/cpp     ← PDA spot sync coordinator + all map-spot sends
-            xrr_pda_detail.h       ← internal per-family hooks
-            xrr_pda_sterrain.cpp   ← smart-terrain circle/fast_travel spots
-            xrr_pda_role.cpp       ← NPC role markers (trader/mechanic/medic)
-            xrr_pda_faction.cpp    ← warfare faction spots (PDA-tier-gated)
-            xrr_pda_stash.cpp      ← treasure/stash/deployable spots
-            xrr_npc_lock.h/cpp     ← NPC lock + pending state + lock/unlock sends
-            xrr_trade_sync.h/cpp   ← trader stock/buy/sell sync + sends
-            xrr_send_to_peer.h/cpp ← peer-to-peer item gift suppression + spawn helper
-            xrr_pstor_serialize.h/cpp
-            xrr_pstor_types.h      ← pstor key/type definitions
-            xrr_telekinesis_sync.h/cpp ← burer/poltergeist telekinesis grab/release sync
-            xrr_tag_sync.h/cpp     ← co-op ping/tag registry + keypress + wire format
-            xrr_grenade_send.cpp   ← grenade launch replication
-            xrr_sound_send.cpp     ← NPC sound replication
-            xrr_alife_send.cpp     ← alife entity online/offline send helpers
-  ai/       xrr_ai_broadcast.h/cpp ← per-tick ALIFE_NPC_STATE_BULK delta encoder
-            xrr_ai_flags.h
-```
+`src/xrGame/xrRazom/` holds all own code. One line per subsystem folder below — `ls` the folder for its current file list (the set changes often, so it is **not** enumerated here). Listed files are the non-obvious *anchors* worth knowing by name.
+
+- **core/** — engine bridge, serialisation, Lua glue. Anchors: `xrr_engine_bridge.h` (the *only* header engine files include), `xrr_buf.h` (`XrrWriter`/`XrrReader`), `xrr_lua_call.h` (u64-safe Lua helpers).
+- **net/** — transport + RPC. Anchors: `xrr_net_rpc.h` (`XrrMsgType` enum + `AiStateMask` + `XrrRpcDispatcher`), `xrr_net_rpc.cpp` (all inbound handlers — `dispatch_one` switch), `xrr_net_manager.h/cpp` (the `XrrNetManager` singleton = `XrrNet()`), `xrr_net_manager_send.cpp` (generic outbound RPCs), `xrr_transport.*` (Steam SDK **or** standalone GNS), `xrr_net_handshake.*` (HELLO + config fingerprint). `xrr_rpc_*.cpp` = per-domain inbound handler groups.
+- **player/** — the peer avatar. Anchors: `xrr_proxy_stalker.*` (`CProxyStalker` entity), `xrr_player_manager.*` (netid↔proxy registry), `xrr_peer_db.*` (persistent peer data + save sidecar).
+- **mirror/** — peer-side clones of the host's online NPCs. Anchors: `xrr_mirror_registry.*` (the mirror set), `xrr_mirror_apply.*` (apply incoming NPC state to a mirror).
+- **sync/** — one `xrr_<domain>_sync.*` per replicated subsystem (container, trade, pda, physics, artifact, telekinesis, heli, relation, route, encyclopedia, achievement, world objects, …). `xrr_mirror_map.*` keys item/object mirrors; `xrr_pstor_*` is the pstor (persistent-storage) serializer.
+- **ai/** — `xrr_ai_broadcast.*`: the per-tick `ALIFE_NPC_STATE_BULK` delta encoder.
 
 ---
 
@@ -159,28 +91,31 @@ Key engine files that call xrRazom: `Level_start.cpp`, `Level_Bullet_Manager.cpp
 
 ## Message protocol
 
-**`XrrMsgType`** is defined in `src/xrGame/xrRazom/net/xrr_net_rpc.h` (enum class, u8).  
-**Next free slot: `0x88`** (last assigned: `DOOR_STATE = 0x87`). The enum was regrouped into 12 logical sections and renumbered contiguously (no gaps) 2026-05-28 — append a new type at the end of the matching section and bump the next-free slot.
+**`XrrMsgType`** (enum class, u8) is defined in `src/xrGame/xrRazom/net/xrr_net_rpc.h`. The enum is grouped into logical sections and numbered contiguously (no gaps) — append a new type at the **end of its matching section**.
 
-Some channels reuse existing message types via sentinel flags rather than new slots — e.g. `ALIFE_NPC_SCRIPT_ANIM = 0x3E` uses `flags=0xFF` for "clear all", `0xFE`/`0xFD` for prop attach/detach with the name field carrying the prop section. Prefer sentinel reuse when the wire shape and logical domain match exactly.
+> **Don't cache slot numbers or the protocol version in this file.** The next-free `XrrMsgType` slot is canonical **only** in `xrr_net_rpc.h`; `XRR_PROTOCOL_VERSION` is canonical in `xrr_net_handshake.cpp`. Both are also tracked in MEMORY.md. They move nearly every feature — read them at the source, never hard-code them here.
 
-Group same-domain variants under one message with a leading sub-action byte rather than minting one slot per variant — e.g. `MAP_SPOT_DELTA` (role/faction/sterrain/stash add+remove), `MONSTER_ABILITY_EFFECT = 0x48` (`effect_type`), `MONSTER_CONTROL_EDGE = 0x46` (jump/rotation-jump/psy-hit/threaten begin+end+ground via `MonsterControlEdge`).
+**Reuse before minting a slot:**
 
-Adding a message requires four symmetric changes:
-1. `xrr_net_rpc.h` — add enum entry with comment
-2. `xrr_net_manager.h/cpp` (or `xrr_net_manager_send.cpp`) — writer (outbound RPC method)
+- *Sentinel flags* when the wire shape + logical domain match exactly — e.g. `ALIFE_NPC_SCRIPT_ANIM` uses `flags=0xFF` for "clear all", `0xFE`/`0xFD` for prop attach/detach (name field carries the prop section).
+- *Leading sub-action byte* to group same-domain variants under one message — e.g. `MAP_SPOT_DELTA` (role/faction/sterrain/stash add+remove), `MONSTER_ABILITY_EFFECT` (`effect_type`), `MONSTER_CONTROL_EDGE` (jump/rotation/psy/threaten edges).
+
+**Adding a message — four symmetric changes:**
+
+1. `xrr_net_rpc.h` — enum entry (with comment)
+2. `xrr_net_manager_send.cpp` (or `xrr_net_manager.cpp`) — writer (outbound RPC method)
 3. `xrr_net_rpc.cpp` — reader (`dispatch_one` switch case)
-4. `xrr_net_client.script` or `xrr_net_server.script` — Lua handler (if needed)
+4. `xrr_net_client.script` / `xrr_net_server.script` — Lua handler (if needed)
 
-**Wire format:** `XrrWriter` / `XrrReader` from `xrr_buf.h`. Messages begin with `XrrMsgType` (1 byte) prepended by `XrrRpcDispatcher::send_reliable` / `send_unreliable`. Don't include the type byte in the payload vector — the dispatcher adds it.
+**Wire format:** `XrrWriter` / `XrrReader` from `xrr_buf.h`. The `XrrMsgType` byte is prepended by `XrrRpcDispatcher::send_reliable` / `send_unreliable` — don't put it in the payload vector.
 
-**Handshake:** `xrr_net_handshake.cpp` owns the `HELLO` exchange. Its first byte is `XRR_PROTOCOL_VERSION` (currently `4`) — bump it on any HELLO wire-format change so a stale install rejects cleanly instead of mis-parsing. HELLO also carries a trailing `u32` config fingerprint (CRC32 over the entire merged `pSettings`, computed once in `xrr_local_config_fingerprint()`); the host hard-rejects a peer whose fingerprint differs (mod/addon mismatch) via `CloseConnection`, and the reason string surfaces on the peer through `m_pending_error` → `PendingError()` polled in `ui_main_menu:Update`.
+**Handshake:** `xrr_net_handshake.cpp` owns the `HELLO` exchange. Its first byte is `XRR_PROTOCOL_VERSION` — bump it on any HELLO wire-format change so a stale install rejects cleanly instead of mis-parsing. HELLO also carries a trailing `u32` config fingerprint (CRC32 over the entire merged `pSettings`, computed once in `xrr_local_config_fingerprint()`); the host hard-rejects a peer whose fingerprint differs (mod/addon mismatch) via `CloseConnection`, and the reason string surfaces on the peer through `m_pending_error` → `PendingError()` polled in `ui_main_menu:Update`.
 
 **`u64` in Lua bindings:** luabind cannot bind `u64` directly, and `lua_Number` (double) truncates real Steam IDs (~57 bits) at the 53-bit mantissa boundary — a round-trip silently corrupts the low bits. Use the decimal-string helpers in `core/xrr_lua_call.h`:
 
 - `xrr_lua_push_u64_str(L, v)` — direct push from RPC handlers
 - `xrr_str_to_u64(s)` — parse from a luabind `pcstr` parameter
-- For luabind return values, use a function-static `char buf[32] + snprintf` returning `const char*` (luabind copies into a Lua string before returning)
+- For luabind return values, use a function-static `char buf[32]` + `snprintf` returning `const char*` (luabind copies into a Lua string before returning)
 
 Never use `lua_pushnumber(L, (lua_Number)netid)` or take a `double netid` parameter — that's the bug we keep regressing into.
 
@@ -190,24 +125,15 @@ Never use `lua_pushnumber(L, (lua_Number)netid)` or take a `double netid` parame
 
 ## Lua scripts
 
-```
-xrRazom/gamedata/scripts/
-  xrr_core.script              ← init, module registration
-  xrr_callbacks.script         ← lifecycle callbacks (actor_on_first_update, etc.)
-  xrr_net_client.script        ← peer-side RPC handlers (OnXxx callbacks from C++)
-  xrr_net_server.script        ← host-side RPC handlers
-  xrr_binder_player.script     ← CProxyStalker Lua binder
-  xrr_mcm.script               ← MCM options UI
-  xrr_patch_client.script      ← peer-side alife/spawn patches
-  xrr_patch_common.script      ← shared patches (both host + peer)
-  xrr_patch_quests.script      ← full quest sync (supersedes xrr_patch_tasks)
-  xrr_patch_weather.script     ← weather sync patches
-  xrr_patch_anomalies.script   ← anomaly zone sync patches
-  xrr_patch_activatables.script ← door/campfire/button sync patches
-  xrr_patch_pda.script         ← PDA rankings + NPC messages + stat sync
-  xrr_patch_inventory.script   ← "Send to <peer>" RMB entries (Tronex UIInventory monkey-patch)
-  ui_main_menu.script          ← main menu override (host/join UI)
-```
+`xrRazom/gamedata/scripts/` — `ls` for the full set. Anchors:
+
+- `xrr_core.script` — init, module registration; caches `_G.GameManager = XrrNet()`.
+- `xrr_callbacks.script` — lifecycle callbacks (`actor_on_first_update`, etc.).
+- `xrr_net_client.script` / `xrr_net_server.script` — peer-side / host-side RPC handlers.
+- `xrr_binder_player.script` — `CProxyStalker` Lua binder.
+- `xrr_mcm.script` — MCM options UI.
+- `ui_main_menu.script` — main-menu override (host/join UI).
+- `xrr_patch_*.script` — per-domain vanilla monkey-patches (quests, weather, anomalies, activatables, pda, inventory, …). Patch vanilla here via `module.ClassName` — never edit `deps/` (reference-only, never deployed).
 
 **Cross-script globals:** write `_G.MyName = value`; read as `MyName`. Never use `setfenv` on xrRazom modules.
 
@@ -234,7 +160,7 @@ xrRazom/gamedata/scripts/
 - `XrrNetManager::instance()` — singleton; Lua sees it as `XrrNet()` (session/config only) and `_G.GameManager`.
 - `XrrNetManager::is_host()` — true on the server-side process. `IsGameTypeSingle()` is always true in Anomaly; ignore it entirely.
 - The GNS poll thread calls `enqueue()` on the inbound queue. `dispatch_pending()` drains it on the main game tick (`XrrNetManager::update`).
-- Join is two-phase: Phase A = host sends bulk snapshots; `JOIN_PRE_COMPLETE (0x1C)` closes Phase A and opens the peer's first-update gate. Phase B = real-time delta stream begins.
+- Join is two-phase: Phase A = host sends bulk snapshots; `JOIN_PRE_COMPLETE` closes Phase A and opens the peer's first-update gate. Phase B = real-time delta stream begins.
 - Player proxies: host spawns a `CAI_Stalker`-backed `CProxyStalker` per peer. Peer sees a local mirror of this stalker. `XrrNetManager::register_player_dummy` / `release_player_dummy` track the `netid ↔ host_id ↔ client_id` mapping.
 - Mirror NPCs: peer spawns local `CAI_Stalker` clones of host's online entities. `MirrorRegistry` tracks them. State delivered via `ALIFE_NPC_STATE_BULK` (unreliable, per-tick delta-encoded).
 
