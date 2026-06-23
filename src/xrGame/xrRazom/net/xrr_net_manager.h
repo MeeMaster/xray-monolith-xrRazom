@@ -267,6 +267,13 @@ public:
     // true faction when reverting). Peer-only; no-op on the host (host disguise is
     // native) and when no session is active (vanilla/solo untouched).
     void rpc_peer_disguise_report(pcstr community, bool is_disguised);
+    // PEER_FACTION_CHANGE — peer → host: the peer's TRUE (default) community changed
+    // (vanilla set_actor_true_community). `community` is the bare new faction. Peer-only;
+    // no-op on the host (its own change is native) and off a session (vanilla untouched).
+    void rpc_peer_faction_change(pcstr community);
+    // HOST_FACTION_SET — host → one peer (conn): command that peer to set its TRUE
+    // faction locally (DRX cf-task redirect). Host-only; sent to the owning peer's conn.
+    void rpc_host_faction_set(HSteamNetConnection conn, pcstr community);
     // PEER_DISGUISE_INPUT — peer → host (v2): actor-owned suspicion inputs, reported
     // periodically while disguised. Peer-only; no-op on host / off session.
     void rpc_peer_disguise_input(u8 item_factor, u8 spike);

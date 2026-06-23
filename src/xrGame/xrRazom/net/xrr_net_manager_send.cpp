@@ -361,6 +361,32 @@ void XrrNetManager::rpc_peer_disguise_report(pcstr community, bool is_disguised)
     send_to_host_reliable(XrrMsgType::PEER_DISGUISE, w.buf);
 }
 
+// PEER_FACTION_CHANGE — peer reports a permanent TRUE-faction change to the host,
+// which persists it (PeerPlayerData::faction) and re-applies it to the proxy. Peer
+// only: the host's own faction change affects its real NPCs natively. Reliable —
+// a faction change must not be lost. No-op off a session (vanilla/solo unchanged).
+void XrrNetManager::rpc_peer_faction_change(pcstr community)
+{
+    if (is_host()) return;
+    if (!m_client.is_connected()) return;
+
+    XrrWriter w;
+    w.w_str(community ? community : "");
+    send_to_host_reliable(XrrMsgType::PEER_FACTION_CHANGE, w.buf);
+}
+
+// HOST_FACTION_SET — host commands one peer (by conn) to change its TRUE faction
+// locally. Used by the DRX cf-task redirect: the host suppresses its own faction
+// change and tells the owning peer to apply it instead. Host-only; reliable.
+void XrrNetManager::rpc_host_faction_set(HSteamNetConnection conn, pcstr community)
+{
+    if (!is_host()) return;
+
+    XrrWriter w;
+    w.w_str(community ? community : "");
+    send_rpc_to_conn(conn, XrrMsgType::HOST_FACTION_SET, w.buf);
+}
+
 // PEER_DISGUISE_INPUT — peer reports the actor-owned half of the suspicion formula
 // (item_factor + spike) while disguised, so the host can evaluate suspicion against
 // the proxy. Unreliable: dropping one ~2 Hz sample only delays suspicion a tick.

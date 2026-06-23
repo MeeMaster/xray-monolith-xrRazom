@@ -45,6 +45,18 @@ void xrr_handle_peer_disguise(XrrReader& rd, HSteamNetConnection sender);
 // online or isn't an inventory-owner entity.
 void xrr_apply_disguise_community(u16 obj_id, pcstr bare_community);
 
+// PEER_FACTION_CHANGE (host-side): a peer reported a permanent TRUE-faction change
+// (vanilla set_actor_true_community). Writes the PERSISTED PeerPlayerData::faction and,
+// when the peer isn't currently disguised, applies it onto the live proxy and mirrors it
+// to the other peers' local copies. Unlike the disguise field, this DOES persist.
+void xrr_handle_peer_faction_change(XrrReader& rd, HSteamNetConnection sender);
+
+// HOST_FACTION_SET (peer-side): the host commanded this peer to change its TRUE
+// faction (DRX cf-task redirect). Hands the bare community to Lua (OnHostFactionSet),
+// which applies it via vanilla gameplay_disguise.update_default; the peer's poll then
+// reports it back so the host persists + applies the proxy + mirrors to other peers.
+void xrr_handle_host_faction_set(XrrReader& rd, lua_State* L);
+
 // ── Disguise v2 (host-authoritative suspicion / exposure) ────────────────────
 
 // PEER_DISGUISE_INPUT (host-side): store a peer's reported actor-owned suspicion

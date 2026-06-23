@@ -157,6 +157,8 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::PEER_PROGRESS:                return "PEER_PROG";
     case XrrMsgType::PEER_STATS:                   return "PEER_STAT";
     case XrrMsgType::PEER_DISGUISE:                return "PEER_DISG";
+    case XrrMsgType::PEER_FACTION_CHANGE:         return "PEER_FACTION";
+    case XrrMsgType::HOST_FACTION_SET:            return "HOST_FACTION";
     case XrrMsgType::PEER_DISGUISE_INPUT:          return "DISG_INPUT";
     case XrrMsgType::DISGUISE_EXPOSE:              return "DISG_EXPOSE";
     case XrrMsgType::DISGUISE_SUSPICION:           return "DISG_SUSP";
@@ -622,6 +624,8 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_STATS:                  xrr_handle_peer_stats(rd, sender, L); break;
     case XrrMsgType::PEER_CONDITION:              xrr_handle_peer_condition(rd, sender, L); break;
     case XrrMsgType::PEER_DISGUISE:               xrr_handle_peer_disguise(rd, sender); break;
+    case XrrMsgType::PEER_FACTION_CHANGE:         xrr_handle_peer_faction_change(rd, sender); break;
+    case XrrMsgType::HOST_FACTION_SET:            xrr_handle_host_faction_set(rd, L); break;
     case XrrMsgType::PEER_DISGUISE_INPUT:         xrr_handle_peer_disguise_input(rd, sender); break;
     case XrrMsgType::DISGUISE_EXPOSE:             xrr_handle_disguise_expose(rd, L); break;
     case XrrMsgType::DISGUISE_SUSPICION:          xrr_handle_disguise_suspicion(rd); break;

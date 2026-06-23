@@ -732,7 +732,12 @@ function apply()
                 printf("[xrRazom][quest] task_callback PEER _orig error: %s", tostring(err))
             end
         else
+            -- Expose the completing task id so the DRX cf-task redirect (the
+            -- drx_sl_change_factions wrap in xrr_patch_quest_drx) can tell whether this
+            -- on_complete belongs to a peer-delegated faction-change task.
+            _G.xrr_completing_task_id = tsk:get_id()
             _orig_task_callback(tsk, state)
+            _G.xrr_completing_task_id = nil
         end
     end
 
@@ -1353,7 +1358,11 @@ function OnQuestAccept(sender_conn, task_id, npc_host_id, fetch_sec, fetch_count
     local handler = _G.xrr_story_quest_handlers and _G.xrr_story_quest_handlers[task_id]
     if handler then
         printf("[xrRazom][quest] OnQuestAccept -> story handler for %s", task_id)
+        -- Expose the acting peer's conn so a handler can attribute the task it
+        -- generates to its owner (the DRX cf-task redirect keys faction change on this).
+        _G.xrr_quest_accept_conn = sender_conn
         handler(npc_host_id)
+        _G.xrr_quest_accept_conn = nil
         return
     end
 

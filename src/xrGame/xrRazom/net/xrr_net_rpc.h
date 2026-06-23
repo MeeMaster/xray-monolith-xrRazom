@@ -573,6 +573,33 @@ enum class XrrMsgType : u8
     // nameplate / crosshair tint.
     // Payload: u64 player_netid, str community (bare).
     DISGUISE_MIRROR       = 0x8F,
+
+    // PEER_FACTION_CHANGE — peer → host: the peer's TRUE faction changed (vanilla
+    // set_actor_true_community, fired by a faction-leader task / dialog). Distinct
+    // from PEER_DISGUISE: a disguise swaps the live character_community temporarily,
+    // while this is a PERMANENT change to vanilla's stored "default" community
+    // (gameplay_disguise.default_comm, read peer-side via get_actor_true_community()).
+    // The host writes it to the PERSISTED PeerPlayerData::faction (the sidecar already
+    // serializes that field, so save/load, level transition and rejoin all carry it),
+    // and — when the peer isn't currently disguised — applies it onto the live proxy
+    // (SetCommunity + ChangeTeam) and mirrors it to the other peers' local copies, so
+    // every client and the host-run NPCs see the new faction immediately. While
+    // disguised, only the persisted field updates; the disguise revert/expose path then
+    // applies the (now new) true faction.
+    // Payload: str community (bare, e.g. "dolg"; no "actor_" prefix).
+    PEER_FACTION_CHANGE   = 0x90,
+
+    // HOST_FACTION_SET — host → one peer: command that peer to set its TRUE faction
+    // locally. Used for the DRX faction-change task (drx_sl_change_factions): that task
+    // is host-delegated, so its on_complete effect runs on the HOST's db.actor and would
+    // wrongly change the host. The host instead detects which peer owns the completing
+    // cf-task, SUPPRESSES its own change, and sends this so the owning peer changes its
+    // own actor community (vanilla gameplay_disguise.update_default). The peer's existing
+    // PEER_FACTION_CHANGE poll then reports the result back, so the host persists
+    // PeerPlayerData::faction + applies the proxy + mirrors to other peers through the
+    // same path a self-initiated change uses — no separate persist here.
+    // Payload: str community (bare).
+    HOST_FACTION_SET      = 0x91,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

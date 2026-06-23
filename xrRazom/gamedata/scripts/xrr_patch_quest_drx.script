@@ -197,6 +197,34 @@ function apply()
         end
     end
 
+    -- (0b) DRX faction-change redirect. The cf-task's on_complete runs
+    --      =drx_sl_change_factions(<faction>), which calls set_actor_true_community on
+    --      db.actor. The cf-task is host-delegated (__drx_cf), so on the HOST this would
+    --      change the HOST's own faction (and recycle the host's questlines). When the
+    --      completing task is one a peer owns (recorded in __drx_cf above, surfaced via
+    --      _G.xrr_completing_task_id by the task_callback wrap), suppress the host change
+    --      and command the owning peer to change its own actor instead (HOST_FACTION_SET).
+    --      The peer's faction poll then reports back so the host persists + proxies +
+    --      mirrors via the normal PEER_FACTION_CHANGE path. The host's own cf-task (no
+    --      recorded owner) and solo both fall through to vanilla.
+    if xr_effects and type(xr_effects.drx_sl_change_factions) == "function" then
+        local _orig_change_factions = xr_effects.drx_sl_change_factions
+        xr_effects.drx_sl_change_factions = function(actor, npc, p)
+            if XrrIsHost() and p and p[1] then
+                local tid   = _G.xrr_completing_task_id
+                local owner = tid and _G.xrr_cf_task_owner and _G.xrr_cf_task_owner[tid]
+                if owner then
+                    printf("[xrRazom][quest] drx_sl_change_factions: peer-owned cf task=%s conn=%s faction=%s -> redirect (host unchanged)",
+                        tostring(tid), tostring(owner), tostring(p[1]))
+                    XrrAlife():SendFactionSet(owner, p[1])
+                    _G.xrr_cf_task_owner[tid] = nil
+                    return
+                end
+            end
+            return _orig_change_factions(actor, npc, p)
+        end
+    end
+
     if xr_effects and type(xr_effects.drx_sl_decrease_sl_tasks_count) == "function" then
         xr_effects.drx_sl_decrease_sl_tasks_count = function(actor, npc, p)
             if XrrIsHost() then return _orig_decrease_sl_count(actor, npc, p) end
@@ -280,9 +308,13 @@ function apply()
                 axr_task_manager.trigger_fetch_func(dialogs.last_task_id)
             end
         end
+        -- Capture before orig_give: vanilla drx_sl_give_*_task sets last_task_id = nil
+        -- once it has given the task, so reading it afterwards yields nil.
+        local given_task_id = dialogs.last_task_id
         printf("[xrRazom][quest] %s HOST -> last_task_id=%s, running vanilla",
-            kind, tostring(dialogs.last_task_id))
+            kind, tostring(given_task_id))
         orig_give(db.actor, npc)
+        return given_task_id
     end
 
     _G.xrr_story_quest_handlers["__drx_sl"] = function(npc_host_id)
@@ -294,8 +326,18 @@ function apply()
     _G.xrr_story_quest_handlers["__drx_cf"] = function(npc_host_id)
         local npc = level.object_by_id(npc_host_id)
         if not npc then return end
-        run_drx_give_on_host(axr_task_manager and axr_task_manager.drx_sl_generate_change_factions_task,
+        local cf_task_id = run_drx_give_on_host(
+                             axr_task_manager and axr_task_manager.drx_sl_generate_change_factions_task,
                              _orig_drx_cf_give, npc, "__drx_cf")
+        -- Attribute this change-faction task to the peer that requested it. When it
+        -- completes, its on_complete drx_sl_change_factions runs on the HOST's actor;
+        -- the wrap below uses this map to redirect the change to the owning peer instead.
+        if cf_task_id and _G.xrr_quest_accept_conn then
+            _G.xrr_cf_task_owner = _G.xrr_cf_task_owner or {}
+            _G.xrr_cf_task_owner[cf_task_id] = _G.xrr_quest_accept_conn
+            printf("[xrRazom][quest] __drx_cf owner: task=%s conn=%s",
+                tostring(cf_task_id), tostring(_G.xrr_quest_accept_conn))
+        end
     end
     _G.xrr_story_quest_handlers["__drx_mc"] = function(npc_host_id)
         local npc = level.object_by_id(npc_host_id)

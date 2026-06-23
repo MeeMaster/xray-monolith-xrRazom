@@ -47,6 +47,7 @@
 ----------------------------------------------------------------------
 
 local last_sent_comm = nil
+local last_sent_true = nil   -- last reported TRUE faction (PEER_FACTION_CHANGE); see peer_report
 local next_peer_tg   = 0
 local peer_spike     = 0   -- re-tracked locally (vanilla's gameplay_disguise spike is a file-local)
 
@@ -99,6 +100,38 @@ local function peer_report()
         XrrPlayers():ReportDisguiseInput(compute_item_factor(), peer_spike)
     end
     peer_spike = 0   -- vanilla resets spike every actor-update window
+
+    -- TRUE faction change (faction-leader task/dialog → set_actor_true_community). Read the
+    -- vanilla "default" community (NOT the live character_community, which a disguise swaps);
+    -- a permanent change persists host-side (PeerPlayerData::faction) via PEER_FACTION_CHANGE.
+    local true_comm = get_actor_true_community and get_actor_true_community()
+    if true_comm and true_comm ~= "" then
+        if last_sent_true == nil then
+            last_sent_true = true_comm        -- seed on first poll: host already has the join faction
+        elseif true_comm ~= last_sent_true then
+            last_sent_true = true_comm
+            XrrPlayers():ReportFactionChange(true_comm)
+        end
+    end
+end
+
+-- HOST_FACTION_SET (host → peer): apply a host-commanded TRUE-faction change. The DRX
+-- faction-change task is host-delegated, so its on_complete drx_sl_change_factions ran on
+-- the host; the host suppressed its own change and redirected it here. Set the true faction
+-- via vanilla update_default (sets the stored "default" community + the live community when
+-- not disguised) — NOT the full set_actor_true_community, which would also recycle DRX
+-- questlines locally (host-owned on a peer). The peer's faction poll (peer_report) then
+-- reports the change so the host persists it + applies the proxy + mirrors to other peers.
+function OnHostFactionSet(community)
+    if XrrIsHost() then return end
+    if not (community and community ~= "" and db.actor) then return end
+    local gd = gameplay_disguise
+    if gd and gd.update_default then
+        gd.update_default(community)
+    else
+        db.actor:set_character_community("actor_" .. community, 0, 0)
+    end
+    printf("[xrRazom][faction] OnHostFactionSet -> %s", community)
 end
 
 -- DISGUISE_EXPOSE (host → peer): run the LOCAL half of vanilla expose_actor.
@@ -470,3 +503,4 @@ _G.xrr_disguise_on_item_drop      = on_item_drop
 _G.xrr_disguise_on_weapon_zoom    = on_weapon_zoom
 _G.xrr_disguise_on_option_change  = on_option_change
 _G.OnDisguiseExpose               = OnDisguiseExpose
+_G.OnHostFactionSet               = OnHostFactionSet

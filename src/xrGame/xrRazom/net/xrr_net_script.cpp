@@ -427,6 +427,11 @@ static void lua_players_set_chat_input_open(XrrPlayersFacade*, bool open)
 static void lua_players_report_disguise(XrrPlayersFacade*, pcstr community, bool is_disguised)
 { M()->rpc_peer_disguise_report(community ? community : "", is_disguised); }
 
+// PEER_FACTION_CHANGE — peer reports a permanent true-faction change (the host persists
+// it as PeerPlayerData::faction). Peer-only; the send no-ops on host / off a session.
+static void lua_players_report_faction_change(XrrPlayersFacade*, pcstr community)
+{ M()->rpc_peer_faction_change(community ? community : ""); }
+
 // Disguise v2 — actor-owned suspicion inputs (peer→host) + host-side proxy accessors
 // and exposure trigger used by the host suspicion evaluator (xrr_patch_disguise host
 // branch). The getters resolve PeerPlayerData from a proxy's host-side object id.
@@ -541,6 +546,12 @@ static void lua_alife_send_quest_accept_fetch(XrrAlifeFacade*, pcstr task_id, u3
 
 static void lua_alife_send_quest_skip(XrrAlifeFacade*, u32 npc_host_id)
 { M()->rpc_quest_skip(npc_host_id); }
+
+// HOST_FACTION_SET — host commands one peer (by its OnQuestAccept sender conn, a u32
+// connection handle) to change its TRUE faction locally. Used by the DRX cf-task
+// redirect so the host's own actor stays unchanged. Host-only (rpc no-ops otherwise).
+static void lua_alife_send_faction_set(XrrAlifeFacade*, u32 conn, pcstr community)
+{ M()->rpc_host_faction_set(static_cast<HSteamNetConnection>(conn), community ? community : ""); }
 
 static void lua_alife_send_quest_reward(XrrAlifeFacade*, pcstr task_id, s32 money,
                                         pcstr items_blob, pcstr gw_blob)
@@ -763,6 +774,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendChat",                     &lua_players_send_chat)
             .def("SetChatInputOpen",             &lua_players_set_chat_input_open)
             .def("ReportDisguise",               &lua_players_report_disguise)
+            .def("ReportFactionChange",          &lua_players_report_faction_change)
             // Disguise v2 — host-authoritative suspicion / exposure
             .def("ReportDisguiseInput",          &lua_players_report_disguise_input)
             .def("ProxyDisguiseFaction",         &lua_players_proxy_disguise_faction)
@@ -812,6 +824,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendQuestAccept",          &lua_alife_send_quest_accept)
             .def("SendQuestAcceptFetch",     &lua_alife_send_quest_accept_fetch)
             .def("SendQuestSkip",            &lua_alife_send_quest_skip)
+            .def("SendFactionSet",           &lua_alife_send_faction_set)
             .def("SendQuestReward",          &lua_alife_send_quest_reward)
             .def("SendQuestFetchUpdate",     &lua_alife_send_quest_fetch_update)
             .def("SendStatIncrement",        &lua_alife_send_stat_increment)

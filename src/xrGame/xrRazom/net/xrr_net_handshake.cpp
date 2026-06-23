@@ -51,7 +51,13 @@
 //  24: LOAD_LEVEL gained a trailing authoritative-replace byte (after faction).
 //      Set only by on_host_save_load — the peer then drops live items the loaded
 //      save's bundle doesn't contain, fixing cross-game gear contamination.
-static constexpr u8 XRR_PROTOCOL_VERSION = 24;
+//  25: new PEER_FACTION_CHANGE (0x90) — peer → host permanent true-faction change
+//      (vanilla set_actor_true_community) → persisted PeerPlayerData::faction + live
+//      proxy/other-peer apply; distinct from the runtime-only PEER_DISGUISE swap.
+//  26: new HOST_FACTION_SET (0x91) — host → peer command for the DRX faction-change
+//      task (drx_sl_change_factions): the host-delegated cf-task's on_complete ran on
+//      the host actor; host now suppresses its own change and commands the owning peer.
+static constexpr u8 XRR_PROTOCOL_VERSION = 26;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

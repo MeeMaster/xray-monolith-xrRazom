@@ -403,6 +403,57 @@ void xrr_handle_peer_disguise(XrrReader& rd, HSteamNetConnection sender)
     mgr->rpc_disguise_mirror(netid, bare.c_str());
 }
 
+// ── PEER_FACTION_CHANGE: persist a peer's permanent true-faction change ───────
+// A disguise (PEER_DISGUISE) is a temporary live-community swap stored runtime-only.
+// A true-faction change (vanilla set_actor_true_community, fired by a faction-leader
+// task/dialog) is permanent — it must update the PERSISTED PeerPlayerData::faction so
+// the proxy respawns from it after save/load, level transition or rejoin. The sidecar
+// already serializes `faction`, so writing it here is the whole persistence story.
+
+void xrr_handle_peer_faction_change(XrrReader& rd, HSteamNetConnection sender)
+{
+    XrrStrView comm = rd.r_str();
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    if (netid == 0) return;
+
+    const xr_string bare(comm.ptr, comm.len);
+    if (bare.empty()) return;
+
+    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
+    PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
+    if (!pd) return;
+
+    if (pd->faction == bare) return;     // idempotent — peer seeds + may resend the same value
+    pd->faction = bare;                  // PERSISTED true faction; proxy (re)spawns from this
+
+    // Apply onto the live proxy + mirror to other peers only when the peer isn't
+    // disguised right now — a disguise owns the live community until it reverts, and the
+    // revert/expose path re-asserts pd->faction (now the new one). When not disguised the
+    // disguise poller carries the same change too; this apply is idempotent.
+    const u32 proxy_id = mgr->player_dummy_host_id(netid);
+    if (proxy_id != 0 && pd->disguise_faction.empty())
+    {
+        xrr_apply_disguise_community(static_cast<u16>(proxy_id), bare.c_str());
+        mgr->rpc_disguise_mirror(netid, bare.c_str());
+    }
+}
+
+// ── HOST_FACTION_SET: peer applies a host-commanded true-faction change ───────
+// Peer-side. The host redirected a DRX cf-task's faction change here (so the host's
+// own actor stays unchanged). Hand the community to Lua, which applies it via vanilla
+// gameplay_disguise.update_default; the peer's faction poll then reports it back so the
+// host persists + proxies + mirrors through the normal PEER_FACTION_CHANGE path.
+void xrr_handle_host_faction_set(XrrReader& rd, lua_State* L)
+{
+    XrrStrView comm = rd.r_str();
+    lua_pushlstring(L, comm.ptr, comm.len);
+    xrr_lua_call_safe(L, "OnHostFactionSet", 1);
+}
+
 // ── Disguise v2: host-authoritative suspicion / exposure ─────────────────────
 // The host evaluates vanilla's suspicion formula against each disguised proxy. The
 // per-NPC half (awareness/distance/stay_time/best_enemy) and speed run host-side in
