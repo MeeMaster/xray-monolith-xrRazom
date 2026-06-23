@@ -118,8 +118,7 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
 
     -- Pre-create the shadow (if applicable) so xrr_resolve_synced_target can
     -- find it later via _G.xrr_shadow_dedup. Return value is consumed only
-    -- for the log line — we no longer store peer's resolved id (it goes stale
-    -- when a shadow is superseded by a mirror after a level transition).
+    -- for the log line.
     -- pcall: an anchor failure must never abort the rest of this handler —
     -- a thrown pin once killed the meta store AND the give below, losing the
     -- task on the peer until the next broadcast. Anchoring is best-effort;
@@ -253,8 +252,8 @@ end
 
 -- Runtime door state. Routes through the same section-switch applier as the join
 -- path (xrr_apply_join_door_state → xr_logic.switch_to_section), which queues the
--- state if the door's binder hasn't bound yet. Replaces the old raw
--- open_door/close_door call that left active_section stale and could weld the door.
+-- state if the door's binder hasn't bound yet. A raw open_door/close_door call
+-- leaves active_section stale and can weld the door.
 function OnPlayerOpenDoorSection(door_id, section)
     if xrr_apply_join_door_state then
         xrr_apply_join_door_state(door_id, section)
@@ -312,9 +311,6 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
     -- Release shadow NPCs on the level we're entering — their snapshot went
     -- stale while we were away, and the new level's task bulk re-seeds fresh
     -- meta from which xrr_resolve_synced_target re-creates on demand.
-    -- (Shadows are pinned can_switch_online(false), so the historical dupe
-    -- danger — shadow auto-onlining next to an arriving mirror — is gone;
-    -- this is purely an anchor refresh now.)
     -- xrr_synced_task_targets entries are NOT pruned here: each entry stores
     -- host's stable id + shadow meta, and xrr_resolve_synced_target re-runs
     -- the live→shadow chain at every check_task tick. Once the mirror lands,
@@ -636,13 +632,9 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
     end
 end
 
--- OnJoinMapSpot is gone — both sterrain (commit 2a) and role markers
--- (commit 2b) are dispatched directly in xrr_rpc_join.cpp::handle_join_map_spots
--- to XrrPdaSync::recv_join_sterrain / recv_join_role_marker.
-
--- OnJoinFactionSpotsBegin / OnJoinFactionSpot forwarders are gone —
--- xrr_rpc_join.cpp handle_join_faction_spots now routes directly to
--- XrrPdaSync::recv_join_faction_begin / recv_join_faction_spot.
+-- Join map-spot dispatch (sterrain, role markers, faction spots) is in C++:
+-- xrr_rpc_join.cpp::handle_join_map_spots / handle_join_faction_spots →
+-- XrrPdaSync::recv_join_*.
 
 -- End of Phase A bulk. Opens the peer's first-update gate so
 -- actor_binder:update can run pass 2 against fully-populated info portions
@@ -690,28 +682,16 @@ function xrr_release_redundant_shadows()
             end
         end
     end
-    -- No longer prune xrr_synced_task_targets entries here: each entry stores
-    -- host's stable id + shadow meta, and the wrap re-resolves on every
-    -- check_task tick via xrr_resolve_synced_target — stale references can't
-    -- accumulate. Pruning here would clobber valid host_id entries whose
+    -- Don't prune xrr_synced_task_targets here: the wrap re-resolves on every
+    -- check_task tick via xrr_resolve_synced_target, so stale references can't
+    -- accumulate — and pruning would clobber valid host_id entries whose
     -- mirror just got delivered in the same tick.
 end
 
--- OnMapSpotRoleAdd / OnMapSpotRoleRemove forwarders are gone —
--- xrr_net_rpc.cpp handle_map_spot_delta routes ACT_ROLE_* directly to
--- XrrPdaSync::recv_delta_role_*.
-
--- OnMapSpotFactionAdd / OnMapSpotFactionRemove forwarders are gone —
--- xrr_net_rpc.cpp handle_map_spot_delta routes ACT_FACTION_* directly to
--- XrrPdaSync::recv_delta_faction_*.
-
--- OnMapSpotSterrainAdd / OnMapSpotSterrainRemove forwarders are gone —
--- xrr_net_rpc.cpp handle_map_spot_delta now routes ACT_STERRAIN_* directly
--- to XrrPdaSync::recv_delta_sterrain_*.
-
--- OnJoinStashSpot / OnMapSpotStashAdd / OnMapSpotStashRemove forwarders are
--- gone — xrr_rpc_join.cpp and xrr_net_rpc.cpp route stash messages directly
--- to XrrPdaSync::recv_*. The Lua trampoline below is the only stash bridge.
+-- Mid-session map-spot deltas (role / faction / sterrain) dispatch in C++:
+-- xrr_net_rpc.cpp handle_map_spot_delta → XrrPdaSync::recv_delta_*.
+-- Stash messages route directly to XrrPdaSync::recv_* (xrr_rpc_join.cpp,
+-- xrr_net_rpc.cpp); the Lua trampoline below is the only stash bridge.
 
 -- Thin trampoline called from C++ XrrPdaSync::lua_resolve_stash_anchor.
 -- Wraps xrr_resolve_task_anchor (mirror→direct→shadow chain).
@@ -759,10 +739,9 @@ function OnJoinInteractable(obj_id, typea, state)
     end
 end
 
--- Loot-state table populated by OnJoinEntity at join time.
--- Phase 5.3 (xrr_patch_items) will consult this when the peer opens a container or
--- corpse, to avoid re-spawning loot the host already generated.
--- Key: server_id → "loot_dropped" | "death_dropped".
+-- Loot-state table populated by OnJoinEntity at join time. Consulted when the
+-- peer opens a container or corpse, to avoid re-spawning loot the host already
+-- generated. Key: server_id → "loot_dropped" | "death_dropped".
 xrr_sync_state = xrr_sync_state or {}
 xrr_sync_state.looted = xrr_sync_state.looted or {}
 
@@ -781,9 +760,7 @@ end
 --   xrr_on_entity_die peer path in xrr_alife_send.cpp         (mirror death → host)
 
 -- ── Container sync ──────────────────────────────────────────────────────────
--- NPC inventory sync (apply_mirror_inventory / OnNpcInventory) promoted to C++
--- in xrr_npc_inventory.cpp — drain_pending_inventories now does item
--- manipulation directly without a Lua round-trip.
+-- NPC inventory sync lives in C++ (xrr_npc_inventory.cpp, drain_pending_inventories).
 
 -- Returns the Anomaly Lua UI instance if it's currently showing the given box.
 local function get_active_box_ui(box_id)
@@ -808,11 +785,9 @@ function on_container_ui_refresh(box_id)
 end
 
 -- Host-side: kill attribution stat send.  Independent of inventory, so it
--- stays at the eDeath instant (no benefit to deferring).
--- Loot generation + corpse broadcast moved to xrr_corpse_finalize below — fired
--- from C++ once CStalkerActionDead has physically dropped the active weapon
--- (or via 1.5 s fallback for empty-handed NPCs / instant kills).  This breaks
--- the snapshot oscillation that drove the peer-side reconcile race.
+-- stays at the eDeath instant (no benefit to deferring). Loot generation +
+-- corpse broadcast happen later in xrr_corpse_finalize (deferred until the
+-- active weapon has physically dropped) to avoid the peer-side reconcile race.
 -- Registered as npc_on_death_callback in xrr_callbacks (host path only).
 function xrr_on_host_npc_death(victim, killer)
     if not XrrIsHosted() then return end
@@ -1263,6 +1238,3 @@ _G.xrr_stats_report_flush  = xrr_stats_report_flush
 _G.OnPeerConditionRestore      = OnPeerConditionRestore
 _G.xrr_condition_report_update = xrr_condition_report_update
 _G.xrr_condition_report_flush  = xrr_condition_report_flush
-
--- Inventory restore moved to LOAD_LEVEL payload — handled entirely in C++
--- (XrrNetManager::try_restore_pending_inventory).

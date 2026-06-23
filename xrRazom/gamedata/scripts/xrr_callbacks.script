@@ -48,10 +48,10 @@ local function actor_on_first_update()
     -- Peer health HUD: slim list above the companion HUD.
     xrr_peer_hud.activate_hud()
 
-    -- CLIENT_READY moved to engine CActor::net_Spawn (XrrNetManager::on_local_actor_net_spawned).
-    -- Firing at level-load completion gives host's bulk a much wider RTT window to arrive
-    -- before this Lua tick — covers the press-any-key pause and any long-load slack. The
-    -- fake_start and HasPendingJoin guards now live alongside the send in C++.
+    -- CLIENT_READY is sent from engine CActor::net_Spawn, not here: firing at
+    -- level-load completion gives the host's bulk a wider RTT window to arrive
+    -- (covers the press-any-key pause and long-load slack). fake_start and
+    -- HasPendingJoin guards live alongside the send in C++.
 
     -- Deferred: set_character_name triggers ALife serialization which re-enters Lua.
     CreateTimeEvent(0, "xrr_set_charname", 0, function()
@@ -292,11 +292,10 @@ function on_game_start()
     -- don't ship as overrides (utils_ui / ui_companion_inv / inventory_upgrades).
     xrr_patch_currency.apply()
 
-    -- [HOOK 1a] Client simulation patches (Sprint A — xrr_patch_client promoted).
-    -- Runs after xrr_patch_world so its NOPs (door/campfire AI) take precedence on peer.
+    -- [HOOK 1a] Client simulation patches. Runs after the world patches so its
+    -- NOPs (door/campfire AI) take precedence on peer.
     if XrrIsClient() then
         xrr_patch_client.apply()
-        -- on_mirrored_npc_death promoted to C++ (xrr_on_entity_die peer path)
     else
         RegisterScriptCallback("npc_on_death_callback", xrr_on_host_npc_death)
     end
@@ -308,7 +307,7 @@ function on_game_start()
     xrr_patch_weather.apply()
 
     -- [HOOK 1c-guards] Peer-side host-guards for vanilla task functor tables.
-    -- Must run before xrr_patch_quests.apply() (which used to own wrap_task_functors).
+    -- Must run before xrr_patch_quests.apply().
     xrr_patch_task_guards.apply()
 
     -- [HOOK 1c] Quest sync — give_task, check_task, available list, accept,
@@ -390,12 +389,12 @@ function on_game_start()
     -- ~5 s throttled push (values decay slowly) + pre-transition flush (PEER_CONDITION).
     RegisterScriptCallback("actor_on_update",       xrr_condition_report_update)
     RegisterScriptCallback("on_level_changing",     xrr_condition_report_flush)
-    -- Disguise sync (v1 community → proxy + v2 host-authoritative suspicion/exposure).
-    -- One actor_on_update entry branches peer (report community + suspicion inputs while
-    -- disguised) vs host (evaluate vanilla suspicion against each disguised proxy). Self-
-    -- throttled, session-gated; vanilla gameplay_disguise still runs locally for the equip
-    -- gate/HUD. The peer also re-tracks the suspicion spike (vanilla's is a file-local) off
-    -- item-drop / weapon-zoom, and the host re-reads disguise tuning on option change.
+    -- Disguise sync (community → proxy + host-authoritative suspicion/exposure).
+    -- One actor_on_update entry branches peer (report community + suspicion inputs
+    -- while disguised) vs host (evaluate suspicion against each disguised proxy).
+    -- Self-throttled, session-gated; vanilla gameplay_disguise still runs locally
+    -- for the equip gate/HUD. The peer re-tracks the suspicion spike (vanilla's is
+    -- file-local) off item-drop / weapon-zoom; host re-reads tuning on option change.
     RegisterScriptCallback("actor_on_update",        xrr_disguise_report_update)
     RegisterScriptCallback("actor_on_item_drop",     xrr_disguise_on_item_drop)
     RegisterScriptCallback("actor_on_weapon_zoom_in", xrr_disguise_on_weapon_zoom)

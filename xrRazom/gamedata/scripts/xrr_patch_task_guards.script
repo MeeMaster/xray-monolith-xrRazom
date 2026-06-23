@@ -81,14 +81,12 @@ end
 -- ═══════════════════════════════════════════════════════════════
 -- UNIVERSAL TARGET FUNCTOR WRAP
 -- ═══════════════════════════════════════════════════════════════
--- Relocated from xrr_patch_quests.script. Two changes vs the original:
---   (a) Lives here so xrr_patch_quests can shrink.
---   (b) Adds a no-override fallback: when on peer with no synced override,
---       return tsk.current_target or tsk.task_giver_id INSTEAD of falling
---       through to vanilla. Vanilla target functors read host-side caches
---       (bounty_cache, cache_info, DATA[task_id], _m[task_id]) that are
---       empty on peer and would crash. This fallback removes the need for
---       per-task XrrIsHost guards inside every target functor.
+-- No-override fallback: on peer with no synced override, return
+-- tsk.current_target or tsk.task_giver_id INSTEAD of falling through to
+-- vanilla. Vanilla target functors read host-side caches (bounty_cache,
+-- cache_info, DATA[task_id], _m[task_id]) that are empty on peer and would
+-- crash. This removes the need for per-task XrrIsHost guards inside every
+-- target functor.
 
 local _functors_wrapped = false
 

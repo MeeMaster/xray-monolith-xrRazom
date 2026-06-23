@@ -83,9 +83,9 @@ local function set_unlocked_bit(name)
 end
 
 -- Per-actor rewards: news tip + rank/rep + Bucket 2 one-shots.  Mirrors the
--- vanilla actor_on_achievement_earned listener (game_statistics.script:222)
--- WITHOUT firing SendScriptCallback — that would re-enter our own outbound
--- hook.  Applied on every recipient who hadn't yet unlocked the achievement.
+-- vanilla actor_on_achievement_earned listener WITHOUT firing
+-- SendScriptCallback — that would re-enter our own outbound hook.  Applied on
+-- every recipient who hadn't yet unlocked the achievement.
 local function apply_local_rewards(name)
     if not db.actor then return end
 
@@ -185,20 +185,15 @@ end
 
 -- ─── Lua → C++ outbound (locally-earned) ─────────────────────────────────
 
--- Fires after vanilla game_statistics.actor_on_achievement_earned ran (the
--- order of RegisterScriptCallback dispatch is registration order, and
--- game_statistics registers in its own on_game_start; we register from
--- xrr_callbacks.on_game_start, which runs after).  By the time we get here
--- the local table already says unlocked=true.
+-- Fires after vanilla game_statistics.actor_on_achievement_earned ran
+-- (dispatch is registration order; we register after game_statistics).  By the
+-- time we get here the local table already says unlocked=true.
 local function on_actor_achievement_earned(achievement, _)
     if not achievement then return end
     if not (XrrIsHosted() or XrrIsConnected()) then return end
-    -- Belt-and-suspenders: if this fires while a remote apply is in flight
-    -- on the C++ side, don't echo back.  Our apply helpers don't fire
-    -- SendScriptCallback("actor_on_achievement_earned",...), so this only
-    -- triggers on true local earns through the vanilla functor path — but
-    -- the guard keeps us safe if any future code path re-fires the
-    -- vanilla callback.
+    -- Belt-and-suspenders: don't echo back if a remote apply is in flight on
+    -- the C++ side.  Our apply helpers don't re-fire the vanilla callback, so
+    -- this guards only against a future code path that does.
     if XrrNet() and XrrNet():IsApplyingRemoteAchievement() then return end
     XrrNet():SendAchievementEarned(tostring(achievement))
     log("[xrRazom][achv] forwarded local earn → wire: " .. tostring(achievement))

@@ -13,9 +13,9 @@
 
 local SLEEP_RADIUS = 4.0
 
--- Set by the host OnButtonSleep `forced` branch so the host's dream_callback
--- override knows this is a private survival nap (recover locally, do NOT skip
--- the shared world clock). Cleared the moment that dream_callback consumes it.
+-- Set by the host OnButtonSleep `forced` branch: marks a private survival nap
+-- (recover locally, do NOT skip the shared world clock). Cleared when the host's
+-- dream_callback override consumes it.
 local _xrr_host_local_nap = false
 
 -- Real-time re-entrancy guard for the sleep fade: block a second overlapping
@@ -108,10 +108,9 @@ function xrr_collect_emission_state()
 end
 
 -- Peer-side: resume a surge/psi to the host's anchor. Reuses vanilla start() for
--- all setup (time_factor=10, started=true, empty stages, emission_start callback)
--- then overwrites inited_time with the host's so the local update loop replays
--- from the host's current phase. active=false is a deliberate no-op (the peer's
--- timer owns the end). Idempotent: a duplicate on a running surge only re-anchors.
+-- all setup, then overwrites inited_time with the host's so the local update loop
+-- replays from the host's current phase. active=false is a deliberate no-op (the
+-- peer's timer owns the end). Idempotent: a duplicate on a running surge re-anchors.
 local function xrr_apply_emission(mgr, active, Y, M, D, h, mi, s)
     if not mgr or not active then return end
     -- Force _state_loaded so the peer's update() override (which calls
@@ -125,8 +124,8 @@ local function xrr_apply_emission(mgr, active, Y, M, D, h, mi, s)
         mgr:start(true, true)
         if not mgr.started then return end  -- start() self-skipped (invalid level / option off)
     end
-    -- "Set surge on a specific time": inited_time = host's exact anchor. Same
-    -- components → same CTime, so the peer's diff_sec matches the host's.
+    -- inited_time = host's exact anchor. Same components → same CTime, so the
+    -- peer's diff_sec matches the host's.
     if Y and Y > 0 then
         local t = game.get_game_time()
         t:set(Y, M, D, h, mi, s, 0)
@@ -348,9 +347,8 @@ local function apply_host()
     --   * Forced sleep (GUI.forced ~= nil — survival exhaustion / consumables):
     --     a PRIVATE local recovery nap. Run the vanilla fade only; do NOT
     --     broadcast SLEEP_BEGIN and (via the dream_callback override above) do
-    --     NOT skip the shared clock. Mirrors the peer's forced-nap branch — a
-    --     host eating high-sleepiness food must not fade every peer / skip the
-    --     world clock (and previously could loop while last_sleep stayed >=9000).
+    --     NOT skip the shared clock. A host eating high-sleepiness food must not
+    --     fade every peer / skip the world clock.
     --   * Voluntary sleep: gate on peer proximity (5m), broadcast SLEEP_BEGIN so
     --     peers fade in lockstep, then run vanilla (fade + clock skip + the
     --     dream_callback2 time/weather broadcast).
@@ -559,9 +557,9 @@ function OnWeatherChanged(forced, weather_name)
         -- deferred: the engine keeps the current blend pair and folds the new
         -- file in at the next env-section boundary — the same game-time boundary
         -- the host crosses (clock is synced), so everyone blends in lockstep.
-        -- Forcing here (the old behaviour) snapped peers instantly while the
-        -- host eased over, leaving the host visibly behind for up to two game
-        -- hours. Join sync and sleep/post-emission changes still arrive forced.
+        -- Do NOT force here: that snaps peers instantly while the host eases over,
+        -- leaving the host visibly behind for up to two game hours. Join sync and
+        -- sleep/post-emission changes still arrive forced.
         level.set_weather(weather_name, forced and true or false)
     else
         _G.xrr_weather_forced = true

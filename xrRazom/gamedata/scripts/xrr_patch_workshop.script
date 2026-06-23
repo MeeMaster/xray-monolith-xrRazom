@@ -20,9 +20,7 @@
   engine-bridge seams introduced with the delta inventory architecture:
   alife_release fires the CALifeSimulator__release hook (REMOVE), and
   utils_item.discharge → CScriptGameObject::SetRemainingUses fires the
-  MUTATE(REMAINING_USES) hook. No deferred PLAYER_INVENTORY snapshot
-  needed — the old schedule_inventory_snapshot hack was retired with
-  this commit.
+  MUTATE(REMAINING_USES) hook. No deferred PLAYER_INVENTORY snapshot needed.
 ]]
 
 -- Vanilla constants (locals in their own scripts — copy here).

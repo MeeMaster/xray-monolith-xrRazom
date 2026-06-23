@@ -24,7 +24,6 @@ local function drx_sl_quest_stash_bonus() -- Pick quest stash bonus:
 		"ammo_pkm_100",  -- [50]   2000
 	}
 
-	-- Pick random bonus item:
 	return reward_items[math.random(1, #reward_items)]
 end
 
@@ -45,13 +44,11 @@ xr_effects.drx_sl_create_quest_stash = function(actor, npc, p)
 		target_id = treasure_manager.get_random_stash(nil, nil, true, true)
 	end
 
-	-- Verify obtained ID
 	if not target_id then
 		printf("! %s - Unable to get quest stash %s id !!", task_id, type_id)
 		return
 	end
 
-	-- Searching se_target
 	local se_target = alife_object(target_id)
 	if not se_target then
 		printf("! %s - Unable to get quest stash %s object !!", task_id, type_id)
@@ -66,7 +63,6 @@ xr_effects.drx_sl_create_quest_stash = function(actor, npc, p)
 		stash_type = type_id
 	}
 
-	-- Save the stash id:
 	save_var(db.actor, task_id, tbl)
 	printdbg("- %s | drx_sl_create_quest_stash | target_id: %s - lvl_target: %s - type: %s", task_id, target_id, level_target, type_id)
 

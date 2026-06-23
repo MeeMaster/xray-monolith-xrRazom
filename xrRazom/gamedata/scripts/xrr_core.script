@@ -308,7 +308,6 @@ _G.alife_release_full = function(se_obj, msg)
 end
 
 -- Standard release that handles squads and non-squad objects.
--- Fixes original bug: cls was undefined — now derived from se_obj.
 _G.alife_release = function(se_obj, msg)
     if se_obj and type(se_obj.id) == "function" then
         se_obj = alife_object(se_obj:id())

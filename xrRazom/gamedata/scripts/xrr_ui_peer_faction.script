@@ -1,10 +1,9 @@
 -- xrr_ui_peer_faction.script
 -- Simplified faction select for peers joining a co-op session.
--- Keeps: faction, name, inventory/loadout.
--- Removes: options, difficulty, economy, map, portrait, randomize.
--- Layout: ui_mm_xrr_peer_faction.xml (our own trimmed copy of the vanilla
--- ui_mm_faction_select.xml). Removed widgets are gone from the XML rather than
--- left uninitialized, so the layout is ours to tweak.
+-- Keeps: faction, name, inventory/loadout. Removes: options, difficulty,
+-- economy, map, portrait, randomize.
+-- Layout: ui_mm_xrr_peer_faction.xml (our own trimmed copy of vanilla
+-- ui_mm_faction_select.xml).
 
 local ini_itm = ini_file("items\\settings\\new_game_loadouts.ltx")
 
@@ -30,8 +29,8 @@ local function xrr_mcm_player_name()
 end
 
 -- Read a boolean MCM option straight from the backing store (axr_options.ltx [mcm]).
--- Same reason xrr_mcm_player_name reads the raw store: ui_mcm.get is unreliable at the
--- menu. ini_file_ex:r_value(section, key, typ=1 → bool, default).
+-- Same reason as xrr_mcm_player_name: ui_mcm.get is unreliable at the menu.
+-- r_value(section, key, typ=1 → bool, default).
 local function xrr_mcm_bool(key, default)
     if axr_main and axr_main.config then
         return axr_main.config:r_value("mcm", "xrrazom/" .. key, 1, default)
@@ -166,10 +165,9 @@ function UIPeerFaction:InitUI()
     self.ck_reset = xml:Init3tButton("main_dialog:check_reset", self.dialog)
     self:Register(self.ck_reset, "check_reset")
 
-    -- Co-op option toggles (bottom panel). Initialised from the MCM store; the user
-    -- flips them and they're persisted back on Start (OnStartGame). CUICheckButton
-    -- auto-toggles its own state on click, so no per-box callback is needed — we read
-    -- GetCheck() at Start.
+    -- Co-op option toggles (bottom panel), initialised from the MCM store and
+    -- persisted back on Start. CUICheckButton auto-toggles on click, so no
+    -- per-box callback is needed — we read GetCheck() at Start.
     xml:InitStatic("main_dialog:cap_coop_opts", self.dialog)
     self.opt_checks = {}
     for _, o in ipairs(COOP_OPTS) do
@@ -560,9 +558,8 @@ function UIPeerFaction:OnStartGame()
 end
 
 -- Persist the co-op option toggles to the MCM store (axr_options.ltx [mcm]) so the
--- game reads them on boot (xrr_core._mcm → ui_mcm.get, which loads from this store on
--- the fresh VM). Writes booleans as "true"/"false"; cache stays consistent for any
--- in-session re-read.
+-- game reads them on boot (xrr_core._mcm → ui_mcm.get loads from this store on the
+-- fresh VM).
 function UIPeerFaction:SaveCoopOptions()
     if not (axr_main and axr_main.config and self.opt_checks) then return end
     for key, ck in pairs(self.opt_checks) do

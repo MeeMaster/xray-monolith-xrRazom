@@ -170,26 +170,18 @@ function apply()
     _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
 
     -- (0) Peer-route DRX xr_effects to host via pseudo-ids. These vanilla
-    --     effects are fired by DRX dialogs.xml phrase actions AND task
-    --     on_fail/on_complete condlists. They read/write actor pstor and
-    --     A-Life-derived honcho state — broken on peer (mirror NPCs blind to
-    --     section_logic, is_alive). Suppressing them outright (earlier attempt)
-    --     broke the Sidorovich intro flow because no one fires the next
-    --     meet_task. Instead, peer sends a pseudo-id to host; host runs vanilla
-    --     locally on its A-Life state; resulting give_task → broadcast_task →
-    --     OnPlayerTask delivers the chosen task to peer.
-    --     Host-driven task lifecycle guard: a DRX storyline/start task carries
-    --     on_complete = %=drx_sl_meet_random_honcho()% (and on_fail = decrement +
-    --     meet-gen). The engine replays these condlists inside task_callback on
-    --     BOTH sides — the host (authoritative completion) and the peer (when the
-    --     host force-completes via SendForcedTaskState). The host already ran the
-    --     effect on its own copy and broadcasts the resulting meet task, so the
-    --     peer re-routing it here would generate a SECOND "Meet <honcho>" task
-    --     (the duplication that leaves two meet tasks active at once). The peer
-    --     task_callback wrap (xrr_patch_quests) sets _G.xrr_host_driven_task_effect
-    --     while replaying on_complete/on_fail; skip the route in that window. The
-    --     legitimate peer-initiated path (game-start dialog action) does NOT run
-    --     through task_callback, so the flag is false there and the route fires.
+    --     effects read/write actor pstor and A-Life-derived honcho state —
+    --     broken on peer (mirror NPCs blind to section_logic, is_alive).
+    --     Suppressing them outright broke the Sidorovich intro (no one fires the
+    --     next meet_task), so peer routes to host; host runs vanilla, broadcasts.
+    --     Host-driven task lifecycle guard: a DRX task's on_complete/on_fail
+    --     condlist is replayed inside task_callback on BOTH sides. The host
+    --     already ran the effect and broadcasts the meet task, so a peer re-route
+    --     here would generate a SECOND "Meet <honcho>" task. The peer task_callback
+    --     wrap (xrr_patch_quests) sets _G.xrr_host_driven_task_effect while
+    --     replaying; skip the route in that window. The legitimate peer-initiated
+    --     path (game-start dialog action) doesn't run through task_callback, so the
+    --     flag is false there and the route fires.
     if xr_effects and type(xr_effects.drx_sl_meet_random_honcho) == "function" then
         xr_effects.drx_sl_meet_random_honcho = function(actor, npc, p)
             if XrrIsHost() then return _orig_meet_random_honcho(actor, npc, p) end
@@ -220,13 +212,9 @@ function apply()
         end
     end
 
-    -- (1) DRX text-precondition passthroughs. Vanilla runs on both sides — it
-    --     generates a task locally to display the description string and as a
-    --     side effect sets dialogs.last_task_id. On peer the selected id is
-    --     likely wrong (section_logic / honcho-alive checks are A-Life-blind),
-    --     so the description shown in dialog may not match the task that
-    --     actually lands in the journal. Cosmetic only; the real task is
-    --     picked by host vanilla via the pseudo-id pathway in (2).
+    -- (1) DRX text-precondition passthroughs. Cosmetic only — the description
+    --     shown on peer may be wrong (section_logic / honcho-alive checks are
+    --     A-Life-blind); the real task is picked by host vanilla via (2).
     dialogs.drx_sl_text_mechanic_has_ordered_task_to_give = function(a, b)
         return _orig_drx_mc_text(a, b)
     end
@@ -235,13 +223,11 @@ function apply()
         return _orig_drx_sl_text(a, b)
     end
 
-    -- (2) DRX give-task pseudo-id pivot. Vanilla on host runs the full state
-    --     machine (generate, save pstor, disable info portion, give_task,
-    --     broadcast). On peer we send a pseudo-id ("__drx_sl" / "__drx_cf" /
-    --     "__drx_mc"); host's OnQuestAccept dispatches via
-    --     xrr_story_quest_handlers, runs vanilla _orig_drx_*_give locally,
-    --     and the resulting tm:give_task → broadcast_task → OnPlayerTask
-    --     delivers the chosen task to peer. No local state machine on peer.
+    -- (2) DRX give-task pseudo-id pivot. Peer sends a pseudo-id ("__drx_sl" /
+    --     "__drx_cf" / "__drx_mc"); host's OnQuestAccept dispatches via
+    --     xrr_story_quest_handlers, runs vanilla _orig_drx_*_give locally, and
+    --     the resulting give_task → broadcast_task delivers the task to peer. No
+    --     local state machine on peer.
     local function send_drx_pseudo(pseudo_id)
         local host_id = xrr_pending_npc_lock_host_id()
         if not (host_id and host_id > 0) then
@@ -268,12 +254,10 @@ function apply()
     end
 
     -- (3) Story-quest peer→host delegation handlers (consumed by OnQuestAccept).
-    --     Vanilla drx_sl_give_*_task functions rely on the GLOBAL
-    --     dialogs.last_task_id being pre-set by the matching text-precondition
-    --     function (drx_sl_text_*). On host, the text precondition never ran
-    --     for this NPC (peer did the talking), so we mimic its side effect
-    --     here: run the same generator on host (correct A-Life) and stash the
-    --     result in dialogs.last_task_id.
+    --     Vanilla drx_sl_give_*_task relies on the global dialogs.last_task_id
+    --     pre-set by the matching text-precondition (drx_sl_text_*), which never
+    --     ran on host (peer did the talking) — so we mimic its side effect: run
+    --     the same generator on host and stash the result in dialogs.last_task_id.
     --
     --     Just as important: vanilla's text precondition also calls
     --     axr_task_manager.trigger_job_func + trigger_fetch_func — these

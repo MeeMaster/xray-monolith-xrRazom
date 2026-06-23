@@ -20,11 +20,8 @@
 
   Behaviour note: the host runs the recruit with its own db.actor, so a
   peer-recruited companion joins the HOST's squad / follows the host (there is
-  no per-peer squad). This restores recruitment in co-op — it previously called
-  a dangling RPC global that threw. A peer-following companion would
-  need a separate squad-ownership feature.
-
-  Replaces the companion block formerly in xrr_patch_client.script.
+  no per-peer squad). A peer-following companion would need a separate
+  squad-ownership feature.
 ]]
 
 local NOP = function() end

@@ -115,12 +115,11 @@ function OnDisguiseExpose(is_enem, rep_hit, npc_community)
     last_sent_comm = nil   -- force an immediate community re-report so host + peer agree
 end
 
--- Peer disguise bar. Vanilla gameplay_disguise.hud_update reads the script-local
--- highest_suspicion, which never moves on a peer (mirror NPCs don't run npc_on_update),
--- so the bottom-screen bar would sit empty. We override hud_update to read the host-synced
--- meter (XrrPlayers():DisguiseSuspicion) instead — but ONLY for a peer in a session; solo
--- play and the host's own disguise fall through to the original (their local meter works).
--- This is a faithful copy of vanilla's bar_disguise drawing + slide (own display state).
+-- Peer disguise bar. Vanilla hud_update reads the script-local highest_suspicion,
+-- which never moves on a peer (mirror NPCs don't run npc_on_update), so the bar
+-- would sit empty. Override it to read the host-synced meter — but ONLY for a peer
+-- in a session; solo and host's own disguise fall through to vanilla. Faithful copy
+-- of vanilla's bar_disguise drawing + slide.
 local hud_override_installed = false
 local orig_hud_update        = nil
 local hb_tmr, hb_val         = 0, 1

@@ -176,9 +176,9 @@ end
 -- dyn_pos_to_id dies with every level-change script reload, but the zones we
 -- minted on earlier visits PERSIST in our alife — fresh-spawning each incoming
 -- batch therefore stacked a full duplicate set per level revisit, and the stale
--- copies resurrect with engine-default state instead of the synced one (the
--- "ghost anomaly the host doesn't have" desync). Rebuild the pos→id mapping
--- from alife once per level load so batches reuse the existing zone object.
+-- copies resurrect with engine-default state (the "ghost anomaly the host doesn't
+-- have" desync). Rebuild the pos→id mapping from alife once per level load so
+-- batches reuse the existing zone object.
 -- dyn_scan[pos_key] = { {id=, sec=}, ... } — candidates, possibly stacked dups.
 local dyn_scan = nil
 
@@ -251,7 +251,7 @@ local function on_dyn_anomaly(section, x, y, z, lvid, gvid, enabled)
             printf("[xrRazom][AnomalySync] PEER dyn UPDATE pos=%s enabled=%s (id=%s)",
                 pk, enabled, existing_id)
         else
-            -- Not online right now — apply when it is (was a silent state drop).
+            -- Not online right now — apply when it is.
             queue_dyn_state(existing_id, enabled)
             printf("[xrRazom][AnomalySync] PEER dyn UPDATE pos=%s enabled=%s — queued (not online yet)",
                 pk, enabled)

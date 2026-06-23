@@ -30,28 +30,21 @@ function apply()
     -- DRIVER restrictors on the peer: skip their scheme tick so they neither run
     -- timers nor emit/clear bar_arena_* infos.
     --
-    -- Object names are from the live Bar level (host log), NOT the older
-    -- c:\tmp vanilla reference (this install has no bar_arena_spam / no
-    -- bar_dolg_megafone announcer; the buffer/airlock/fight sequence lives on
-    -- the bar_arena_sr / _start / _shluz / _fight quartet). Deliberately NOT
-    -- parked: the doors (bar_arena_door / _2 / _3 are physic_objects, must stay
-    -- reactive to the host-synced bar_arena_door_N_open) and the utility zones
+    -- Object names are from the live Bar level (host log), NOT the c:\tmp
+    -- vanilla reference (this install has no bar_arena_spam / bar_dolg_megafone;
+    -- the buffer/airlock/fight sequence lives on the bar_arena_sr/_start/_shluz/
+    -- _fight quartet). Deliberately NOT parked: the doors (physic_objects, must
+    -- stay reactive to host-synced bar_arena_door_N_open) and utility zones
     -- (bar_arena_waiter[_out], _restrictor, _locator, _surge_hide* — surge-hide
     -- must keep protecting the peer). Detection zones still populate
-    -- db.actor_inside_zones via the net_spawn zone callbacks (independent of the
-    -- scheme), which the later all-players start gate will use.
-    -- NOTE: bar_arena_triger (the NEW/gladiator machine) is deliberately NOT
-    -- parked. Unlike the OLD arena it is purely info+timer driven (no
-    -- actor-in-zone / afraid-timeout that diverges on the peer), so it runs in
-    -- lockstep on the peer off the synced bar_arena_fight_N — letting the peer
-    -- self-run its own teleport-in + gear-swap + exit (vanilla, per-player).
-    -- Parking it (early #1 attempt) broke that: the peer kept its inventory and
-    -- never teleported out, because the gear-swap (bar_arena_teleport) and exit
-    -- (bar_arena_teleport_2) are machine-driven. The gear-swap *correctness* is
-    -- handled elsewhere, NOT by parking: #2b (gear conflation) by making the arena
-    -- gear boxes per-actor local in C++ (xrr_is_arena_gear_box in xrr_container_sync),
-    -- and #2a (no match loadout) by the loadout re-spawn below. The MLR totalizator
-    -- stays parked for now (separate, untested).
+    -- db.actor_inside_zones via net_spawn callbacks (scheme-independent).
+    -- bar_arena_triger (NEW/gladiator machine) is also NOT parked: it's purely
+    -- info+timer driven (no actor-in-zone/afraid-timeout that diverges on peer),
+    -- so it runs in lockstep off the synced bar_arena_fight_N — letting the peer
+    -- self-run its teleport-in + gear-swap + exit (vanilla, per-player). Parking
+    -- it broke that (peer kept inventory, never teleported out). Gear-swap
+    -- correctness is handled elsewhere: gear-box conflation by per-actor boxes in
+    -- C++ (xrr_is_arena_gear_box), no-match-loadout by the re-spawn below.
     local ARENA_DRIVER_RESTR = {
         bar_arena_sr               = true,  -- OLD-arena master state machine
         bar_arena_sr_start         = true,  -- entry/buffer stage (timeout driver)
@@ -62,15 +55,12 @@ function apply()
         bar_arena_totalizator      = true,  -- MLR totalizator machine (untested)
         bar_arena_totalizator_remove = true,
     }
-    -- bar_arena_comment_* objects are deliberately NOT parked. One of them runs
-    -- bar_arena_comment_fight_1.ltx, which is the gladiator fight's announcer AND
-    -- its EXIT driver: on the victory-comment sound_end it fires =bar_arena_teleport_2
-    -- (teleport the player out + restore gear). Parking it left the peer stuck in
-    -- the arena after the match. The rest are sound-only crowd commentary
-    -- (bar_arena_comment_death_* → play_sound + clear bar_arena_public_death), which
-    -- is cosmetic on the peer and emits no OLD-arena driving info, so running them
-    -- there is safe. (OLD-arena passivity is enforced by the C++ monster-enemy gate
-    -- + the parked sr quartet, not by these.)
+    -- bar_arena_comment_* are NOT parked. bar_arena_comment_fight_1.ltx is the
+    -- gladiator fight's announcer AND exit driver: on victory-comment sound_end it
+    -- fires =bar_arena_teleport_2 (teleport out + restore gear) — parking it left
+    -- the peer stuck after the match. The rest are sound-only crowd commentary,
+    -- cosmetic on the peer and emitting no OLD-arena driving info. (OLD-arena
+    -- passivity is enforced by the C++ monster-enemy gate + parked sr quartet.)
     local function is_arena_driver_restr(name)
         if not name then return false end
         return ARENA_DRIVER_RESTR[name] == true
@@ -125,18 +115,14 @@ function apply()
         end
     end
 
-    -- Bar gladiator arena match loadout (issue #2a). The peer self-runs the
-    -- vanilla bar_arena_teleport, which spawns the match gear via
-    -- alife_create(section, ..., AC_ID). On a client that path errors
-    -- ("alife():object(id) invalid id specified" — clients can't allocate a-life
-    -- ids), so the peer entered the arena with no match gear. Fix: while
+    -- Bar gladiator arena match loadout. Vanilla bar_arena_teleport spawns match
+    -- gear via alife_create(..., AC_ID); on a client that errors (clients can't
+    -- allocate a-life ids) so the peer entered with no match gear. Fix: while
     -- bar_arena_teleport runs, capture the loadout sections it tries to spawn
-    -- (still delegating to the original so the effect's bookkeeping is unchanged —
-    -- the failed spawn is a harmless no-op), then re-spawn each via the working
-    -- C++ client-spawn xrr_spawn_actor_item (CALifeSimulator__spawn_item2 with the
-    -- real local actor id — the same path that delivers send-to-peer gifts). Uses
-    -- the REAL deployed loadout (captured at runtime, not hardcoded). Peer-only
-    -- (this whole module is client-side); the host's native loadout spawn works.
+    -- (still delegating to the original so its bookkeeping is unchanged — the
+    -- failed spawn is a harmless no-op), then re-spawn each via the working
+    -- C++ client-spawn xrr_spawn_actor_item (same path as send-to-peer gifts).
+    -- Uses the real deployed loadout captured at runtime, not hardcoded.
     if xr_effects and type(xr_effects.bar_arena_teleport) == "function" then
         local _orig_arena_tp = xr_effects.bar_arena_teleport
         local _orig_ac       = _G.alife_create
@@ -384,13 +370,10 @@ function apply()
     -- Artefact spawning: host only.
     function bind_anomaly_zone.anomaly_zone_binder:spawn_artefact_randomly() end
 
-    -- Legacy per-evaluator / state+move-manager / strafe AI gating
-    -- used to sit here; removed 2026-05-30. Mirror NPC AI is severed in C++
-    -- (xrr_is_mirror_npc): CCustomMonster::UpdateCL early-returns (skips AI +
-    -- script callbacks) and CAI_Stalker skips planner/sight/schedule Think, so
-    -- the binder scheme tick never runs on a mirror, so the gating had nothing
-    -- to gate. Verified in combat + heavy fights (0 jitter; no peer
-    -- process_npc_usability CTD where the host hit one). See architecture memory.
+    -- No per-evaluator AI gating here: mirror NPC AI is severed in C++
+    -- (xrr_is_mirror_npc) — CCustomMonster::UpdateCL early-returns and CAI_Stalker
+    -- skips planner/sight/schedule Think, so the binder scheme tick never runs on
+    -- a mirror and there is nothing to gate. See architecture memory.
 
     -- News: suppress ALL dynamic news on peer (host broadcasts via GAME_NEWS RPC).
     function dynamic_news_manager.DynamicNewsManager:TickNews() return true end
@@ -564,11 +547,8 @@ function apply()
     end)
 
     -- Tent-deploy forwarding. Vanilla item_tent.start_timer schedules
-    -- itm_tent_func via level.add_call, which captures the function ref AT
-    -- USE TIME (not at script load), so replacing item_tent.itm_tent_func now
-    -- is safe — the next deploy will pick up our redirect. Replicates the
-    -- vanilla offset (3 m forward from actor) so the tent lands where the
-    -- player intended.
+    -- itm_tent_func via level.add_call, which captures the function ref at USE
+    -- TIME (not script load), so replacing item_tent.itm_tent_func now is safe.
     --
     -- Limitation: vanilla also calls alife_create_item("itm_tent_bag", actor)
     -- so the player can pack the tent up later. On peer that path goes through
@@ -576,20 +556,15 @@ function apply()
     -- pack-up is therefore not supported in this MVP — host can pack up via
     -- their own compression bag, or the tent stays deployed.
     -- Stash-found: host-authoritative. Peer detects the stash via map spots
-    -- (discovered) or xrr_treasure_boxes flag (undiscovered, set by C++ when
-    -- host freshly spawned items via try_spawn_treasure). Notification is NOT
+    -- (discovered) or xrr_treasure_boxes flag (undiscovered). Notification is NOT
     -- fired locally — host fires it and GAME_NEWS auto-replicates to all peers.
-    -- Discovered: spot removal propagates to host via PDA stash sync → xrr_on_stash_cleaned.
-    -- Undiscovered: explicit SendPeerStashCleaned notifies host.
-    --
-    -- Removing the "treasure" spot is the trigger for the host-authoritative
-    -- teardown (C++ map-spot seam → stash_peer_removed → xrr_on_stash_cleaned).
-    -- For a real treasure that's correct: opening it on any take "finds" it.
-    -- A *player-created* stash (section "inv_backpack") must behave like vanilla
-    -- item_backpack instead — the spot persists until the box is empty, then the
-    -- backpack is returned. Removing it on a non-final take tore the whole stash
-    -- down (box released, remaining items lost, bogus "Stash found"), so gate the
-    -- inv_backpack case on is_inv_box_empty().
+    -- Removing the "treasure" spot triggers the host-authoritative teardown (C++
+    -- map-spot seam → stash_peer_removed → xrr_on_stash_cleaned). For a real
+    -- treasure that's correct (opening it "finds" it). A player-created stash
+    -- (section "inv_backpack") must behave like vanilla item_backpack instead —
+    -- the spot persists until the box is empty, then the backpack is returned.
+    -- Removing it on a non-final take tore the whole stash down (items lost,
+    -- bogus "Stash found"), so gate the inv_backpack case on is_inv_box_empty().
     RegisterScriptCallback("actor_on_item_take_from_box", function(box, itm)
         if not box then return end
         if box:section() == "inv_backpack" and not box:is_inv_box_empty() then

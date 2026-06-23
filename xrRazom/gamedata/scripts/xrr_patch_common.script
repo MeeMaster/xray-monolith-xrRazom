@@ -77,12 +77,10 @@ end
 --      passes the proxy. bind_monster/bind_heli IsStalker calls are only for
 --      kill-statistics attribution.
 --
--- On peer the whole patch is harmless: xrr_patch_client.apply() runs after
--- xrr_patch_common.apply() and replaces xr_combat_ignore.is_enemy with
--- RETURN_FALSE. In solo, IsPlayerDummy returns false for every id, so all
--- wrappers fall through to the originals.
--- Resolved once at install — the section name registered in
--- object_factory_register.cpp:260 ("proxy_stalker") becomes clsid.proxy_stalker.
+-- In solo, IsPlayerDummy returns false for every id, so all wrappers fall
+-- through to the originals.
+-- Resolved once at install from clsid.proxy_stalker (registered in
+-- object_factory_register.cpp as "proxy_stalker").
 local PROXY_CLSID = nil
 
 -- Helper: invoke `fn` with `_G.IsStalker` temporarily replaced by a proxy-aware

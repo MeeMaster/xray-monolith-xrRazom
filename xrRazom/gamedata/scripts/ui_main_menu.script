@@ -4,14 +4,10 @@
 
   Module: Main menu override.
 
-  This file replaces Anomaly's main_menu UI. Trimmed down:
-    - Removed the `btn_adst` / `btn_adst2` advertising buttons.
-    - Removed the `GetOurWebsite` dependency on the C++ DLL. Our replacement
-      engine layer does not expose that method.
-
-  If you want to add xrRazom-owned social links later, wire them up via a new
-  button id in the XML overlay and a standard shell-open call here — do not
-  reintroduce the closed-DLL `GetOurWebsite` path.
+  Replaces Anomaly's main_menu UI: dropped the advertising buttons and the
+  `GetOurWebsite` C++ DLL dependency (our engine layer doesn't expose it).
+  Do not reintroduce the closed-DLL `GetOurWebsite` path; add social links via
+  a new XML button id + standard shell-open call instead.
 
   Original authorship chain preserved below for provenance.
 
@@ -23,10 +19,9 @@
 ]]
 
 -- Persisted MCM player name, read straight from the backing store
--- (axr_options.ltx [mcm] xrrazom/player_name). ui_mcm.get is unreliable at the
--- cold-start menu — the option base may not be gathered yet and get() asserts if
--- called mid-gathering — but the raw store is loaded far earlier. Empty/missing
--- → "" (C++ SetNickName coerces "" → "Player").
+-- (axr_options.ltx [mcm] xrrazom/player_name). ui_mcm.get asserts if called
+-- mid-gathering at the cold-start menu; the raw store is loaded far earlier.
+-- Empty/missing → "" (C++ SetNickName coerces "" → "Player").
 local function xrr_mcm_player_name()
     if axr_main and axr_main.config then
         return axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
@@ -133,9 +128,8 @@ function main_menu:OnButton_mcm_clicked()
     self.mcm_dlg:Reset_last_opt()
 end
 
--- "Original Games" — opens the official STALKER store page (where to buy the
--- original GSC titles). Vanilla Anomaly behaviour, restored via the intact engine
--- binding (game.open_originals_link → ShellExecute).
+-- "Original Games" — opens the official STALKER store page. Vanilla Anomaly
+-- behaviour via the intact engine binding (game.open_originals_link → ShellExecute).
 function main_menu:OnButton_originals_clicked()
     game.open_originals_link()
 end

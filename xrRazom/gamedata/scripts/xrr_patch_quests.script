@@ -9,7 +9,7 @@
   (available list, accept, skip, reward, fetch-item tracking) and the
   story-quest delegation dispatch table.
 
-  Sibling files (extracted from here):
+  Sibling files:
     xrr_patch_task_guards.script         — task-functor peer guards (runs first)
     xrr_quest_serialize.script           — pstor / quest-var wire format
     xrr_quest_reward.script              — reward INI parser + broadcast
@@ -66,9 +66,7 @@ _G.xrr_peer_fetch_counts = _G.xrr_peer_fetch_counts or {}
 -- `pass` marks sections owned by a presence status functor ("actor holds the
 -- item(s) → stage 1"); the host's check_task team pass consumes it. watch-only
 -- sections feed the xr_conditions.actor_has_item* wraps and the bespoke
--- recover_mutant_data wrap. This replaces the old per-family detectors
--- (active_fetch_sections / active_quest_sections) whose hardcoded section
--- sources let whole task families slip through silently.
+-- recover_mutant_data wrap.
 local watched_sections = {}
 local task_watch = {}
 
@@ -84,11 +82,7 @@ _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
 -- ═══════════════════════════════════════════════════════════════
 
 -- Target position at last broadcast, per task — feeds the drift re-broadcast
--- in the check_task wrap. The TASK_UPDATE wire snapshot (write_task_shadow_meta)
--- is one-shot; peers outside the target's online bubble anchor their marker on
--- a static shadow at that snapshot, so a target that keeps moving while
--- offline needs a position-driven re-send (stage/target-id never change for
--- pure movement, so no other broadcast would fire).
+-- in the check_task wrap (see there for why a position-driven re-send is needed).
 local _target_pos_sent = {}
 
 local function broadcast_task(task_id)
@@ -218,7 +212,7 @@ local PASS_FUNCTORS = {
 --   (d) actor_has_item* tokens inside the raw target / condlist_N condlists
 --       (watch-only; the xr_conditions wraps consume the reported counts)
 -- Any task using a standard "actor has item X" idiom is picked up without a
--- bespoke patch — the gap that let drx_sl_retrieve tasks slip through.
+-- bespoke patch.
 local function task_watch_entry(tid)
     local ini = task_manager.task_ini
     if not (ini and ini:section_exist(tid) and db.actor) then return nil end
@@ -456,16 +450,14 @@ function apply()
     -- (1) generate_available_tasks — host runs vanilla; peer rebuilds the working
     --     list from the host-provided full snapshot (cached in OnQuestListResponse),
     --     dropping any task already in task_info. This is the peer's stand-in for the
-    --     vanilla regeneration that the "Is there any work?" dialog ACTION triggers
-    --     (dialogs.generate_available_tasks → here), which the peer previously no-op'd:
-    --       • re-asking after walking the list to the end re-walks it instead of
-    --         answering "don't have anything else" until the dialog is reopened;
-    --       • a task accepted earlier in the same conversation — now in task_info,
-    --         whether the peer accepted it or it arrived via the shared-journal
-    --         OnPlayerTask broadcast — is filtered out so it can't be offered twice.
-    --     The list stays host-authoritative: it's only refreshed from the wire on
-    --     dialog (re)open (GUI_on_show → SendQuestListRequest). This rebuild is a pure
-    --     local filter over the last cached snapshot, mirroring vanilla's task_info skip.
+    --     vanilla regeneration the "Is there any work?" dialog action triggers, so:
+    --       • re-asking after walking the list to the end answers "don't have
+    --         anything else" instead of re-walking it;
+    --       • a task accepted earlier in the same conversation (now in task_info,
+    --         whether peer-accepted or arrived via the OnPlayerTask broadcast) is
+    --         filtered out so it can't be offered twice.
+    --     The list stays host-authoritative: refreshed from the wire only on
+    --     dialog (re)open (GUI_on_show → SendQuestListRequest). Pure local filter.
     axr_task_manager.generate_available_tasks = function(npc, is_sim)
         if XrrIsHost() then return _orig_gen_tasks(npc, is_sim) end
         if not npc then return end
@@ -1290,10 +1282,9 @@ function OnQuestListRequest(sender_conn, npc_host_id)
     local msg_n = 0
     for _, tid in ipairs(avail) do
         -- capture_offer_message runs the task's on_job_descr AND/OR its fetch_func
-        -- (driving the same host-side setup — target pick / save_var / fetch-var
-        -- creation — the inline runs used to do) and records the rendered iconed
-        -- preview so the peer can replay it. It owns trigger_fetch_func now, so we
-        -- don't call it separately here.
+        -- (driving the host-side setup — target pick / save_var / fetch-var
+        -- creation) and records the rendered iconed preview so the peer can replay
+        -- it. It owns trigger_fetch_func, so we don't call it separately here.
         local m = capture_offer_message(tid)
         if m then msgs[tid] = m; msg_n = msg_n + 1 end
         xrr_quest_serialize.collect_task_variables(tid, vars)
@@ -1372,14 +1363,6 @@ function OnQuestAccept(sender_conn, task_id, npc_host_id, fetch_sec, fetch_count
         printf("[xrRazom][quest] OnQuestAccept SKIP already active task=%s", task_id)
         return
     end
-
-    -- DRX side effects: when peer sends a real task_id (not a pseudo-id like
-    -- __drx_sl), host needs to mirror the side effects vanilla drx_sl_give_sl_task
-    -- would apply on the actor (pstor / info portion / giver count). The
-    -- pseudo-id path runs vanilla on host directly, so no mirror is needed.
-    -- Today peer's DRX give-task overrides use the pseudo-id path, so this
-    -- block is effectively a no-op — but leave the hook in case third-party
-    -- mods route DRX accepts through the real-id path.
 
     -- Adopt the peer's chosen fetch item: pre-seed the <tid>_fetch var so the
     -- setup_fetch_task wrap (apply()) takes it instead of re-rolling, keeping the

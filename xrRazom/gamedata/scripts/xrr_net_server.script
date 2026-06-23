@@ -25,7 +25,7 @@ end
 -- each mirror is online.
 
 -- Called by DLL on the host when a new client's HELLO is accepted.
--- Stripped to tip + level message only — heavy sync deferred to OnClientReady.
+-- Heavy sync is deferred to OnClientReady.
 function OnPlayerConnected(player_netid, nickname)
     log("[xrRazom][Server] Player connected: " .. tostring(nickname) .. " id=" .. tostring(player_netid))
     if player_netid == XrrNet():GetMySNETID() then return end
@@ -64,7 +64,7 @@ end
 -- lvid/gvid are the peer's navigation vertex IDs, needed to correctly place the proxy NPC.
 -- weapon_section and active_slot are the peer's current weapon for initial sync.
 function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapon_section, active_slot, is_returning, nickname)
-    -- Dedup is now handled in C++: handle_client_ready only calls Lua when
+    -- Dedup handled in C++: handle_client_ready only calls Lua when
     -- sync_join_all returns true (m_ready_peers cleared per level transition).
     log("[xrRazom][Server] Client ready: id=" .. tostring(player_netid)
         .. " visual=" .. tostring(visual) .. " faction=" .. tostring(faction)
@@ -225,9 +225,6 @@ function OnPeerStashDeploy(section, x, y, z, lvid, gvid, hint, spot_type, item_s
         .. " pos=(" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z) .. ")")
 end
 
--- Runtime A-Life delta callbacks moved to C++:
---   game_object_on_net_spawn → xrr_on_object_net_spawn (CGameObject::net_Spawn hook)
---   npc_on_death_callback    → xrr_on_entity_die       (CEntityAlive::Die hook)
 -- Quest / NPC-PDA / achievement reward stashes funnel their (late) content
 -- through treasure_manager.set_random_stash. By the time it runs the target
 -- invbox is usually already online (spawn_local / nearby PDA-target boxes), so

@@ -73,10 +73,10 @@ function apply()
     end
 
     -- Yantar ecolog target functor — host-authoritative.
-    -- This replaces (rather than wraps) the function installed by
+    -- Replaces (rather than wraps) the function installed by
     -- xrr_patch_task_guards.wrap_task_functors(); the peer branch below
     -- reproduces the wrap's fallback (tsk.current_target) without the
-    -- xrr_synced_task_targets check, matching pre-extraction behavior.
+    -- xrr_synced_task_targets check.
     task_functor.yan_ecolog_semenov_task_target_1 = function(task_id, field, p, tsk)
         if not (db.actor and tsk) then return end
         if not XrrIsHost() then return tsk.current_target end

@@ -20,9 +20,8 @@
 -- FETCH REWARD MATH
 -- ═══════════════════════════════════════════════════════════════
 -- Compute the fetch-item reward money for a task (0 if not applicable).
--- Each call rolls math.random — the peer broadcast and the host-side
--- credit intentionally use independent rolls (preserved from pre-extraction
--- behavior; the two players will see different fetch-reward amounts).
+-- Each call rolls math.random — the peer broadcast and the host-side credit
+-- intentionally use independent rolls (the two players see different amounts).
 function calc_fetch_money(task_id)
     local raw_oc = task_manager.task_ini:r_string_ex(task_id, "on_complete")
     if not raw_oc then return 0 end
