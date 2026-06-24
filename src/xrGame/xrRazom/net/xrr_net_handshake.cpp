@@ -57,7 +57,10 @@
 //  26: new HOST_FACTION_SET (0x91) — host → peer command for the DRX faction-change
 //      task (drx_sl_change_factions): the host-delegated cf-task's on_complete ran on
 //      the host actor; host now suppresses its own change and commands the owning peer.
-static constexpr u8 XRR_PROTOCOL_VERSION = 26;
+//  27: new RF_BIND (0x92) — host → peers RF-receiver (item_radio) frequency tables, so
+//      the same stash/quest target reads the same frequency on host and peer instead of
+//      each machine rolling its own RNG.
+static constexpr u8 XRR_PROTOCOL_VERSION = 27;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

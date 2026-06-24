@@ -583,6 +583,9 @@ static void lua_alife_send_pda_info(XrrAlifeFacade*, pcstr blob, u32 blob_len)
 static void lua_alife_send_pda_action(XrrAlifeFacade*, u32 host_item_id, u8 msg_index, u8 action_type)
 { M()->rpc_pda_action(host_item_id, msg_index, action_type); }
 
+static void lua_alife_send_rf_bind(XrrAlifeFacade*, pcstr blob, u32 blob_len)
+{ M()->rpc_rf_bind(blob ? blob : "", blob_len); }
+
 // ─── XrrWorld wrappers ───────────────────────────────────────────────
 static void lua_world_send_interact(XrrWorldFacade*, u16 obj_id, u8 type, bool state)
 { M()->rpc_interact(obj_id, type, state); }
@@ -832,7 +835,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendRankingRequest",       &lua_alife_send_ranking_request)
             .def("SendRankingResponse",      &lua_alife_send_ranking_response)
             .def("SendPdaInfo",              &lua_alife_send_pda_info)
-            .def("SendPdaAction",            &lua_alife_send_pda_action),
+            .def("SendPdaAction",            &lua_alife_send_pda_action)
+            .def("SendRfBind",               &lua_alife_send_rf_bind),
 
         // ── XrrWorld() — world state sync RPCs ───────────────────────
         class_<XrrWorldFacade>("XrrWorldType")

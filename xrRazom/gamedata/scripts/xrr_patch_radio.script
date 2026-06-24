@@ -1,0 +1,303 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Module: RF receiver (item_radio "detector_radio") — host-authoritative
+  frequency tables.
+
+  The RF receiver is a pure client-side SENSOR: each player scans their own
+  online world and mixes white-noise↔signal locally (item_radio.actor_on_update).
+  Nothing about that needs syncing. The ONLY thing that breaks co-op is WHICH
+  source carries WHICH frequency:
+    • Auto stashes — item_radio.actor_on_first_update assigns a random frequency
+      (get_random_freq) to a 1-in-5 subset of treasure caches. Independent RNG on
+      each machine → the same physical stash reads a different frequency.
+    • Quest targets — item_radio.add_target(id, freq, dist) is called host-only
+      (the spawn is host-gated), so the peer never registers the target at all.
+
+  Fix: the HOST owns RF_stashes / RF_targets; the peer applies whatever the host
+  sends and never trusts its own roll. A bulk RF_BIND at join REPLACEs the peer's
+  tables; mid-game add_target / add_stash send a single-entry delta. Object ids are
+  host-canonical on the wire — the peer resolves each to its local id via
+  XrrAlife():GetLocalItemIDByHostID (all.spawn stashes are identity, runtime quest
+  targets get a mirror-mapped id).
+
+  Called once from xrr_callbacks.on_game_start via apply(). The peer entry point
+  on_rf_bind is bridged from C++ through xrr_net_client.OnRfBind.
+]]
+
+local UNMAPPED = 65535  -- xrr_host_to_local_item_id sentinel (0xFFFF = no mapping)
+
+-- ============================================================
+-- BINARY BLOB HELPERS  (same layout as xrr_patch_pda)
+-- ============================================================
+local function blob_w_u8(t, v)  t[#t+1] = string.char(v % 256) end
+local function blob_w_u16(t, v)
+    v = math.floor(v)
+    t[#t+1] = string.char(v % 256, math.floor(v / 256) % 256)
+end
+local function blob_w_u32(t, v)
+    v = math.floor(v)
+    t[#t+1] = string.char(v % 256, math.floor(v / 256) % 256,
+                          math.floor(v / 65536) % 256, math.floor(v / 16777216) % 256)
+end
+local function blob_w_str(t, s)
+    s = s or ""
+    blob_w_u16(t, #s)
+    if #s > 0 then t[#t+1] = s end
+end
+
+local _bp, _bd = 1, ""
+local function blob_r_init(data) _bd = data; _bp = 1 end
+local function blob_r_u8()
+    local v = string.byte(_bd, _bp); _bp = _bp + 1; return v
+end
+local function blob_r_u16()
+    local lo, hi = string.byte(_bd, _bp), string.byte(_bd, _bp + 1)
+    _bp = _bp + 2; return lo + hi * 256
+end
+local function blob_r_u32()
+    local b1, b2, b3, b4 = string.byte(_bd, _bp, _bp + 3)
+    _bp = _bp + 4; return b1 + b2 * 256 + b3 * 65536 + b4 * 16777216
+end
+local function blob_r_str()
+    local len = blob_r_u16()
+    if len == 0 then return "" end
+    local s = string.sub(_bd, _bp, _bp + len - 1)
+    _bp = _bp + len; return s
+end
+
+-- ============================================================
+-- PACK
+-- ============================================================
+-- stashes : { [level_name] = { [id] = freq } }   (nil = none)
+-- targets : { [id] = { freq = f, dist = d } }     (nil = none)
+-- removes : { host_id, ... }  target host ids to drop on the peer  (nil = none)
+local function pack_rf(is_bulk, stashes, targets, removes)
+    local t = {}
+    blob_w_u8(t, is_bulk and 1 or 0)
+
+    -- stashes, grouped by level
+    local levels = {}
+    if stashes then
+        for lvl in pairs(stashes) do levels[#levels + 1] = lvl end
+    end
+    blob_w_u8(t, #levels)
+    for _, lvl in ipairs(levels) do
+        blob_w_str(t, lvl)
+        local ids = stashes[lvl]
+        local cnt = 0
+        for _ in pairs(ids) do cnt = cnt + 1 end
+        blob_w_u16(t, cnt)
+        for id, freq in pairs(ids) do
+            blob_w_u32(t, id)
+            blob_w_u16(t, freq)
+        end
+    end
+
+    -- targets
+    local tids = {}
+    if targets then
+        for id in pairs(targets) do tids[#tids + 1] = id end
+    end
+    blob_w_u16(t, #tids)
+    for _, id in ipairs(tids) do
+        local v = targets[id]
+        blob_w_u32(t, id)
+        blob_w_u16(t, v.freq or 0)
+        blob_w_u16(t, v.dist or 200)
+    end
+
+    -- target removals (host ids)
+    removes = removes or {}
+    blob_w_u16(t, #removes)
+    for _, id in ipairs(removes) do
+        blob_w_u32(t, id)
+    end
+
+    return table.concat(t)
+end
+
+local function broadcast(blob)
+    local a = XrrAlife and XrrAlife()
+    if a then a:SendRfBind(blob, #blob) end
+end
+
+-- ============================================================
+-- HOST: outbound
+-- ============================================================
+-- Full table to all peers — sent at each join (xrr_net_server.OnClientReady).
+-- REPLACE semantics, so re-sending to peers that already have it is idempotent.
+function broadcast_bulk()
+    if not (item_radio and XrrIsHosted and XrrIsHosted()) then return end
+    broadcast(pack_rf(true, item_radio.RF_stashes, item_radio.RF_targets))
+end
+
+-- Keep the peer's target set mirroring the host's by diffing the host's own
+-- authoritative RF_targets and broadcasting whatever vanished. Two cases feed the
+-- diff:
+--   1. Vanilla clears it directly (turn-in remove_item → server_entity_on_unregister,
+--      explicit clear_target, validate_RF_targets).
+--   2. A player TAKES the target item. On a peer pickup the host re-parents the alife
+--      item into the peer proxy's inventory (parent_id ~= 65535) instead of
+--      unregistering it, so vanilla never clears RF_targets and the diff would miss
+--      it — and the carrier sits at distance 0, beeping forever. So first sweep any
+--      target whose item is no longer lying in the world (carried, or destroyed) and
+--      clear it; parent_id is a CSE field, valid whether the item is online or not.
+-- (Adds still go out immediately via the add_target / add_stash overrides + the
+-- join bulk.) Runs only when hosting with peers, so solo play is untouched.
+local _prev_targets = {}
+local function host_diff_removals()
+    if not item_radio then return end
+
+    local gone = {}
+    for host_id in pairs(item_radio.RF_targets) do
+        local se = alife_object(host_id)
+        if (not se) or (se.parent_id ~= 65535) then gone[#gone + 1] = host_id end
+    end
+    for _, host_id in ipairs(gone) do
+        item_radio.clear_target(host_id)
+    end
+
+    local cur = {}
+    for id in pairs(item_radio.RF_targets) do cur[id] = true end
+    local removed = {}
+    for id in pairs(_prev_targets) do
+        if not cur[id] then removed[#removed + 1] = id end
+    end
+    _prev_targets = cur
+    if #removed > 0 then
+        broadcast(pack_rf(false, nil, nil, removed))
+    end
+end
+
+-- ============================================================
+-- PEER: inbound + target reconcile
+-- ============================================================
+-- Stashes are all.spawn objects (host id == peer local id), so they key into
+-- RF_stashes directly. Quest TARGETS are runtime alife_create'd on the host: the
+-- peer's mirror carries a different local id, and the mirror usually does NOT exist
+-- yet when the binding arrives (a quest target onlines on the peer only once the
+-- peer nears it). So targets are parked by HOST id in _pending and reconciled to a
+-- local id on a throttled poll until the mirror appears — re-keyed if the mirror's
+-- local id changes across an offline/online cycle. (item_radio's own
+-- server_entity_on_unregister clears RF_targets when a mirror offlines.)
+local _pending = {}   -- [host_id] = { freq, dist }
+local _applied = {}   -- [host_id] = local_id currently written into RF_targets
+local _recon_tg = 0
+
+-- host id → peer local id, or nil if not (yet) mirrored. all.spawn objects are
+-- unmapped (returns UNMAPPED) but identity-resident; the caller decides whether to
+-- fall back to the host id (stashes) or wait (targets).
+local function resolve_local(host_id)
+    local a = XrrAlife and XrrAlife()
+    local lid = a and a:GetLocalItemIDByHostID(host_id)
+    if (not lid) or (lid == UNMAPPED) then return nil end
+    return lid
+end
+
+local function reconcile_targets()
+    if not item_radio then return end
+    for host_id, v in pairs(_pending) do
+        local lid = resolve_local(host_id)
+        if lid and _applied[host_id] ~= lid then
+            local prev = _applied[host_id]
+            if prev then item_radio.RF_targets[prev] = nil end
+            item_radio.RF_targets[lid] = { freq = v.freq, dist = v.dist }
+            _applied[host_id] = lid
+        end
+    end
+end
+
+function on_rf_bind(blob)
+    if not item_radio then return end
+    if XrrIsHost and XrrIsHost() then return end  -- host owns the tables
+
+    blob_r_init(blob)
+    local is_bulk = blob_r_u8()
+    if is_bulk == 1 then
+        item_radio.RF_stashes = {}
+        item_radio.RF_targets = {}
+        _pending = {}
+        _applied = {}
+    end
+
+    -- Stashes (all.spawn identity; honour a mirror map entry if one exists).
+    local level_count = blob_r_u8()
+    for _ = 1, level_count do
+        local lvl = blob_r_str()
+        local cnt = blob_r_u16()
+        item_radio.RF_stashes[lvl] = item_radio.RF_stashes[lvl] or {}
+        local bucket = item_radio.RF_stashes[lvl]
+        for _ = 1, cnt do
+            local id   = blob_r_u32()
+            local freq = blob_r_u16()
+            bucket[resolve_local(id) or id] = freq
+        end
+    end
+
+    -- Targets (runtime; parked by host id, reconciled to a local id as it appears).
+    local tcount = blob_r_u16()
+    for _ = 1, tcount do
+        local id   = blob_r_u32()
+        local freq = blob_r_u16()
+        local dist = blob_r_u16()
+        _pending[id] = { freq = freq, dist = dist }
+    end
+
+    -- Target removals — drop from _pending (so the reconcile poll can't revive it)
+    -- and clear whatever local id it was bound to.
+    local rcount = blob_r_u16()
+    for _ = 1, rcount do
+        local host_id = blob_r_u32()
+        _pending[host_id] = nil
+        local lid = _applied[host_id]
+        if lid then item_radio.RF_targets[lid] = nil end
+        _applied[host_id] = nil
+    end
+
+    reconcile_targets()
+end
+
+-- ============================================================
+-- APPLY (host-side delta hooks + peer reconcile poll)
+-- ============================================================
+function apply()
+    if not item_radio then return end
+
+    -- HOST: a quest registered an RF target → push the delta. Read the values back
+    -- from the table so we forward whatever item_radio actually stored (it defaults
+    -- nil freq/dist internally).
+    local _orig_add_target = item_radio.add_target
+    item_radio.add_target = function(id, freq, dist)
+        _orig_add_target(id, freq, dist)
+        if XrrIsHosted and XrrIsHosted() then
+            local v = item_radio.RF_targets[id]
+            if v then broadcast(pack_rf(false, nil, { [id] = v })) end
+        end
+    end
+
+    -- HOST: a quest registered an RF stash → push the delta.
+    local _orig_add_stash = item_radio.add_stash
+    item_radio.add_stash = function(lvl, id, freq)
+        _orig_add_stash(lvl, id, freq)
+        if XrrIsHosted and XrrIsHosted() and lvl
+           and item_radio.RF_stashes[lvl] and item_radio.RF_stashes[lvl][id] then
+            broadcast(pack_rf(false, { [lvl] = { [id] = item_radio.RF_stashes[lvl][id] } }, nil))
+        end
+    end
+
+    -- Throttled tick:
+    --   HOST — broadcast target removals by diffing RF_targets.
+    --   PEER — keep parked quest targets bound to their mirror's current local id.
+    RegisterScriptCallback("actor_on_update", function()
+        local tg = time_global()
+        if tg < _recon_tg then return end
+        _recon_tg = tg + 2000
+        if XrrIsHost and XrrIsHost() then
+            if XrrIsHosted and XrrIsHosted() then host_diff_removals() end
+        elseif next(_pending) then
+            reconcile_targets()
+        end
+    end)
+end

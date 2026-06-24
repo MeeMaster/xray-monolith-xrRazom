@@ -600,6 +600,25 @@ enum class XrrMsgType : u8
     // same path a self-initiated change uses — no separate persist here.
     // Payload: str community (bare).
     HOST_FACTION_SET      = 0x91,
+
+    // RF_BIND — host → all peers: the RF-receiver (item_radio "detector_radio")
+    // frequency tables. The device itself is a pure client-side sensor — each
+    // player scans their own world and mixes white-noise↔signal locally — but the
+    // per-SOURCE frequency is assigned host-side (random for the auto-selected
+    // stash set built in item_radio.actor_on_first_update; designer-fixed for quest
+    // targets via add_target). Without this each peer's item_radio rolls its own
+    // RNG, so the SAME physical stash/target reads a different frequency host vs
+    // peer. Host-authoritative single source of truth: the host owns RF_stashes /
+    // RF_targets, the peer never builds its own (a bulk REPLACE wipes any it rolled).
+    // Opaque Lua blob — xrr_patch_radio packs/unpacks and resolves host→local ids
+    // via XrrAlife():GetLocalItemIDByHostID (all.spawn stashes are identity; runtime
+    // quest targets get a mirror-mapped local id). Leading u8 is_bulk: 1 = REPLACE
+    // peer tables (join snapshot, sent from OnClientReady), 0 = append one delta
+    // (mid-game add_target / add_stash). The blob also carries a target-removal list:
+    // the host diffs its own RF_targets and broadcasts whatever vanished (pickup /
+    // turn-in / clear_target) so the peer's target set always mirrors the host's.
+    // Payload: opaque blob (see xrr_patch_radio.pack_rf).
+    RF_BIND               = 0x92,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

@@ -330,6 +330,9 @@ function on_game_start()
     -- [HOOK 1d] PDA rankings + NPC PDA messages sync.
     xrr_patch_pda.apply()
 
+    -- [HOOK 1d-radio] RF receiver (item_radio) host-authoritative frequency tables.
+    xrr_patch_radio.apply()
+
     -- [HOOK 1e-teleport] Intra-level quest/dialog actor teleport — wrap
     -- xr_effects.teleport_actor so a triggered teleport drags nearby teammates.
     xrr_patch_teleport.apply()

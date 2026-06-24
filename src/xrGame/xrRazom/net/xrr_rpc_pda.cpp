@@ -384,6 +384,17 @@ static void handle_pda_action(lua_State* L, XrrReader& rd,
     xrr_lua_call_safe(L, "OnPdaAction", 4);
 }
 
+// host → peer: RF-receiver frequency table. Opaque blob — xrr_patch_radio unpacks
+// it (host→local id resolution + table fill); C++ just hands the bytes to Lua.
+static void handle_rf_bind(lua_State* L, XrrReader& rd)
+{
+    size_t blob_len = rd.end - rd.p;
+    const char* blob = reinterpret_cast<const char*>(rd.p);
+    rd.p = rd.end;
+    lua_pushlstring(L, blob, blob_len);
+    xrr_lua_call_safe(L, "OnRfBind", 1);
+}
+
 // ── Dispatcher ───────────────────────────────────────────────────────────────
 
 bool xrr_dispatch_pda_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
@@ -407,6 +418,7 @@ bool xrr_dispatch_pda_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::RANKING_RESPONSE:     handle_ranking_response(L, rd); return true;
     case XrrMsgType::PDA_INFO:             handle_pda_info(L, rd); return true;
     case XrrMsgType::PDA_ACTION:           handle_pda_action(L, rd, sender); return true;
+    case XrrMsgType::RF_BIND:              handle_rf_bind(L, rd); return true;
     default: return false;
     }
 }

@@ -493,6 +493,15 @@ void XrrNetManager::rpc_pda_action(u32 host_item_id, u8 msg_index, u8 action_typ
     send_to_host_reliable(XrrMsgType::PDA_ACTION, w.buf);
 }
 
+// host → all peers: opaque RF-receiver frequency-table blob (see RF_BIND).
+void XrrNetManager::rpc_rf_bind(const char* blob, size_t blob_len)
+{
+    XrrWriter w;
+    const auto* b = reinterpret_cast<const u8*>(blob);
+    w.buf.insert(w.buf.end(), b, b + blob_len);
+    send_rpc_all(XrrMsgType::RF_BIND, w.buf);
+}
+
 void XrrNetManager::rpc_emission_psy(bool is_psy, bool active, u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s)
 {
     // Trailing inited_time anchor: the peer set()s it verbatim and lets its own

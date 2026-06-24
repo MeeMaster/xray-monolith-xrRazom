@@ -1222,9 +1222,16 @@ function OnPdaInfo(blob)
     end
 end
 
+function OnRfBind(blob)
+    if xrr_patch_radio and xrr_patch_radio.on_rf_bind then
+        xrr_patch_radio.on_rf_bind(blob)
+    end
+end
+
 _G.OnStatIncrement   = OnStatIncrement
 _G.OnRankingResponse = OnRankingResponse
 _G.OnPdaInfo         = OnPdaInfo
+_G.OnRfBind          = OnRfBind
 
 -- Stats persistence: publish to _G so C++ lua_getglobal finds OnPeerStatsRestore and
 -- so xrr_callbacks can register the reporter via a bare cross-file ref. (Functions

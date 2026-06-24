@@ -113,6 +113,17 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
         return true
     end)
 
+    -- RF receiver: push the host's authoritative RF frequency tables (item_radio
+    -- RF_stashes / RF_targets). REPLACE bulk, so it overwrites whatever the peer's
+    -- own item_radio rolled at first-update. Broadcasts to all peers (idempotent).
+    local rf_key = "Sync_RF_" .. tostring(player_netid)
+    CreateTimeEvent(0, rf_key, 2, function()
+        if xrr_patch_radio and xrr_patch_radio.broadcast_bulk then
+            xrr_patch_radio.broadcast_bulk()
+        end
+        return true
+    end)
+
     -- Replay currently tracked planted mines so peer's local _mines table mirrors
     -- the host's (vanilla proximity/timer trigger logic then runs on peer too).
     if xrr_patch_mines and xrr_patch_mines.replay_to_peer then
