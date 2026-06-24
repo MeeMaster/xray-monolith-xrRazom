@@ -63,9 +63,8 @@ function apply()
             { 19.012723922729, 1.1766533851624, 112.65353393555, 472104, 5144 },
         }
         local r = locs[math.random(#locs)]
-        alife_create_awaite(function(se_obj)
-            if se_obj then item_radio.add_target(se_obj.id, 171, 75) end
-        end, "stitch_decoder", vector():set(r[1], r[2], r[3]), r[4], r[5])
+        local se_obj = alife_create("stitch_decoder", vector():set(r[1], r[2], r[3]), r[4], r[5])
+        if se_obj then item_radio.add_target(se_obj.id, 171, 75) end
     end
 
     xr_effects.spawn_contact_lost_pda = function()
