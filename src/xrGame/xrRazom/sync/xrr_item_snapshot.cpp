@@ -12,7 +12,20 @@
 #include "GameObject.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
+#include "alife_object_registry.h"
 #include "inventory_upgrade_manager.h"
+#include "xrServer_Objects_ALife_Items.h"
+
+// Fetch the server CSE for an item id as a CSE_ALifeInventoryItem, or nullptr.
+// The CSE — not the online client object — is what STATE_Write serializes on
+// save and what carries across a transition, so it owns upgrade persistence.
+static CSE_ALifeInventoryItem* xrr_cse_inventory_item(u16 id)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return nullptr;
+    CSE_Abstract* abs = alife->objects().object(id, true);
+    return abs ? abs->cast_inventory_item() : nullptr;
+}
 
 void XrrItemSnapshot::write(XrrWriter& w) const
 {
@@ -207,6 +220,23 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
             shared_str upg(upg_str.c_str());
             if (!itm->has_upgrade(upg))
                 umgr.upgrade_install(*itm, upg, true);
+        }
+
+        // upgrade_install(loading=true) only touches the CLIENT CInventoryItem —
+        // it skips the GE_INSTALL_UPGRADE event that normally also records the
+        // upgrade on the server CSE (CSE_ALifeInventoryItem::m_upgrades). But the
+        // CSE is the only thing serialized on save / carried across a transition
+        // (STATE_Write), so without this the item visibly keeps its upgrades at
+        // runtime yet loses them on the next save-load / level change. Mirror the
+        // client's final upgrade list onto the CSE so persistence matches what
+        // the player sees.
+        if (CSE_ALifeInventoryItem* ii = xrr_cse_inventory_item(static_cast<u16>(go.ID())))
+        {
+            const CInventoryItem::Upgrades_type& cur = itm->upgardes();
+            ii->m_upgrades.clear();
+            ii->m_upgrades.reserve(cur.size());
+            for (const shared_str& u : cur)
+                ii->m_upgrades.push_back(u);
         }
     }
 }

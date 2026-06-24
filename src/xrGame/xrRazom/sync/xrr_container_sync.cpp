@@ -508,7 +508,16 @@ static CSE_Abstract* spawn_item_with_snapshot(CALifeSimulator* alife,
     {
         if (!se) return;
         if (CSE_ALifeInventoryItem* ii = se->cast_inventory_item())
+        {
             ii->m_fCondition = snap.condition;
+            // Upgrades persist only via the CSE (STATE_Write); bake them in so the
+            // freshly-spawned client picks them up in net_Spawn_install_upgrades and
+            // a save before the deferred apply still keeps them. See apply_to.
+            ii->m_upgrades.clear();
+            ii->m_upgrades.reserve(snap.upgrades.size());
+            for (const xr_string& u : snap.upgrades)
+                ii->m_upgrades.push_back(shared_str(u.c_str()));
+        }
         if (CSE_ALifeItemAmmo* ammo = se->cast_item_ammo())
             ammo->a_elapsed = static_cast<u16>(snap.ammo_count);
         else if (CSE_ALifeItemWeapon* wpn = se->cast_item_weapon())
