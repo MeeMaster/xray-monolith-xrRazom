@@ -270,6 +270,15 @@ void XrrNetManager::set_game_loaded(bool loaded)
     }
 }
 
+void XrrNetManager::finish_local_join(lua_State* L)
+{
+    if (m_game_loaded) return;
+    Msg("[xrRazom] finish_local_join: level ready, actor live — opening dispatch gate "
+        "(queue=%u)", (u32)m_rpc.queue_size());
+    set_game_loaded(true);                            // authoritative gate flip (C++)
+    if (L) xrr_lua_call_safe(L, "XrrFinishJoin", 0);  // cosmetics: RestoreSettings + peer HUD
+}
+
 void XrrNetManager::set_max_players(int n)            { m_max_players = n; }
 void XrrNetManager::set_friendly_fire(bool enabled)
 {
@@ -570,6 +579,19 @@ void XrrNetManager::update(lua_State* L)
 
     pull_inbound_messages();
     m_rpc.dispatch_pending_join(L);
+
+    // Peer-side reliable join completion. on_local_actor_net_spawned latched this for
+    // the (guarded, new-level) local actor; flip the dispatch gate the first frame the
+    // level is ready, instead of relying on the Lua actor_on_first_update callback that
+    // a host-driven new-game load race can skip. bReady (NOT getVisible) is the
+    // predicate: it is true behind the cross-level load-screen hold, so the gate opens
+    // there and mirror drain can release the hold — getVisible() would deadlock it.
+    if (m_join_finish_pending && !m_is_host && m_client.is_connected()
+        && g_pGameLevel && g_pGameLevel->bReady && Actor())
+    {
+        m_join_finish_pending = false;
+        finish_local_join(L);
+    }
 
     if (m_game_loaded)
     {
@@ -1171,6 +1193,7 @@ void XrrNetManager::end_session()
     // Level-transition load-screen hold + host broadcast-settle state.
     m_pending_world_sync   = false;
     m_join_bulk_received   = false;
+    m_join_finish_pending  = false;
     m_host_post_transition = false;
     m_broadcast_resume_at  = 0;
     m_deferred_client_ready.clear();

@@ -61,6 +61,7 @@ void XrrNetManager::reset_level_state()
     // (on_host_level_change manages them).
     m_pending_world_sync = false;
     m_join_bulk_received = false;
+    m_join_finish_pending = false;   // re-latched by the new level's actor net_Spawn
 }
 
 // ── Host-initiated level transition ──────────────────────────────────────────

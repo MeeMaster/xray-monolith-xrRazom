@@ -35,18 +35,30 @@ local function on_game_load()
     end
 end
 
-local function actor_on_first_update()
-    -- _G prefix is required: bare `GameLoaded` would write to xrr_callbacks's
-    -- module env, leaving xrr_core's _G.GameLoaded at false. RestoreSettings
-    -- (defined in xrr_core) then reads false and short-circuits before
-    -- pushing settings to the DLL.
+-- Idempotent join finalization (cosmetics). The peer's gate flip (SetGameLoaded) is
+-- C++-driven from XrrNetManager::update once the level is ready — a host-driven
+-- new-game load race can skip actor_on_first_update, so finish_local_join calls this
+-- for the peer. Host/solo flip the gate in actor_on_first_update below. _G.GameLoaded
+-- guards against running the cosmetics twice.
+function XrrFinishJoin()
+    -- _G prefix is required: bare `GameLoaded` would write to xrr_callbacks's module
+    -- env, leaving xrr_core's _G.GameLoaded at false. RestoreSettings (defined in
+    -- xrr_core) then reads false and short-circuits before pushing settings to the DLL.
+    if _G.GameLoaded then return end
     _G.GameLoaded = true
-
-    XrrNet():SetGameLoaded(true)
     RestoreSettings()
+    xrr_peer_hud.activate_hud()   -- peer health HUD: slim list above the companion HUD
+end
+_G.XrrFinishJoin = XrrFinishJoin
 
-    -- Peer health HUD: slim list above the companion HUD.
-    xrr_peer_hud.activate_hud()
+local function actor_on_first_update()
+    -- Gate flip: host/solo flip it here (a normal local load is reliable); the peer's
+    -- gate is C++-driven (see XrrFinishJoin). For the peer, finish_local_join has
+    -- already run XrrFinishJoin, so the call below no-ops on _G.GameLoaded.
+    if not XrrIsConnected() then
+        XrrNet():SetGameLoaded(true)
+    end
+    XrrFinishJoin()
 
     -- CLIENT_READY is sent from engine CActor::net_Spawn, not here: firing at
     -- level-load completion gives the host's bulk a wider RTT window to arrive
