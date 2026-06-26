@@ -73,6 +73,18 @@ public:
     void join_host_lan(pcstr addr_port);
     void connect(pcstr input);
 
+    // Picks Steam P2P vs LAN and starts hosting in one call — collapses the
+    // DLL->Lua->DLL transport-selection round-trip the MCM auto-host block used
+    // to do. want_steam is MCM intent only; falls back to LAN when the Steam
+    // transport isn't actually up. Fires OnConnected(true) on the cached Lua
+    // state (same as the old manual xrr_net_client.OnConnected(true) call) so
+    // Lua's tip dialog still appears. Returns 0=failed, 1=LAN, 2=Steam so the
+    // caller can show the right "started" tip without re-deriving the decision.
+    int start_host_auto(u16 port, bool want_steam);
+
+    // Mirrors MCM host-session config from Lua. See m_host_auto_enabled.
+    void set_host_auto_config(bool enabled, bool want_steam, u16 port);
+
     // Graceful teardown of the current session.
     // Peer: closes connection to host (GNS signals close immediately vs TCP timeout).
     // Host: closes listen socket so no new peers connect.
@@ -640,6 +652,18 @@ private:
     // Peer-side: armed by on_local_actor_net_spawned, consumed in update() to flip
     // m_game_loaded once g_pGameLevel->bReady. See finish_local_join.
     bool                m_join_finish_pending{ false };
+
+    // MCM auto-host config, mirrored from Lua via set_host_auto_config() (pushed
+    // unconditionally at module load + every RestoreSettings, like SetNickName —
+    // NOT gated on GameLoaded). update() reads these to fire start_host_auto()
+    // itself once g_pGameLevel->bReady, instead of relying on Lua's
+    // actor_on_first_update callback to both decide and trigger hosting.
+    bool                m_host_auto_enabled{ false };
+    bool                m_host_auto_steam{ false };
+    u16                 m_host_auto_port{ 27015 };
+    // One-shot latch so a failed auto-start (e.g. no transport) doesn't retry
+    // every tick. Reset in end_session() so the next session can auto-host again.
+    bool                m_host_auto_attempted{ false };
 
     // Host-side post-transition broadcast settle. m_host_post_transition is set
     // in on_host_level_change (distinguishes a transition from an initial join);

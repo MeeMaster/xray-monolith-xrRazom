@@ -280,6 +280,12 @@ void XrrNetManager::finish_local_join(lua_State* L)
 }
 
 void XrrNetManager::set_max_players(int n)            { m_max_players = n; }
+void XrrNetManager::set_host_auto_config(bool enabled, bool want_steam, u16 port)
+{
+    m_host_auto_enabled = enabled;
+    m_host_auto_steam   = want_steam;
+    m_host_auto_port    = port;
+}
 void XrrNetManager::set_friendly_fire(bool enabled)
 {
     if (m_friendly_fire == enabled) return;
@@ -591,6 +597,26 @@ void XrrNetManager::update(lua_State* L)
     {
         m_join_finish_pending = false;
         finish_local_join(L);
+    }
+
+    // Host auto-start: fire once the level is ready, off the engine tick rather
+    // than Lua's actor_on_first_update — that callback can be skipped by a
+    // load race (same class of bug fixed for m_game_loaded/finish_local_join
+    // above), which would otherwise leave hosting silently off. m_host_auto_*
+    // config is mirrored from MCM unconditionally (see set_host_auto_config),
+    // so this gate depends only on engine state, not on any Lua callback firing.
+    if (m_host_auto_enabled && !m_host_auto_attempted && !m_is_host && !m_client.is_connected()
+        && g_pGameLevel && g_pGameLevel->bReady && Actor()
+        && 0 != xr_strcmp("fake_start", Level().name().c_str()))
+    {
+        m_host_auto_attempted = true;
+        int mode = start_host_auto(m_host_auto_port, m_host_auto_steam);
+        if (L)
+        {
+            lua_pushinteger(L, mode);
+            lua_pushinteger(L, m_host_auto_port);
+            xrr_lua_call_safe(L, "OnHostAutoStarted", 2);
+        }
     }
 
     if (m_game_loaded)
@@ -1105,6 +1131,41 @@ void XrrNetManager::join_host_lan(pcstr addr_port)
         f->SetRichPresence("status", "In an xrRazom co-op session (LAN)");
 }
 
+int XrrNetManager::start_host_auto(u16 port, bool want_steam)
+{
+    // want_steam is intent only: Steam P2P hosting needs the Steam transport to
+    // actually be up. When Steam isn't running (standalone GNS), fall back to LAN
+    // hosting and log once — otherwise start_host(0) silently no-ops on has_p2p()
+    // and the host never opens a socket.
+    const bool steam_host = want_steam && xrr::transport::has_p2p();
+    if (steam_host)
+    {
+        // Steam P2P uses virtual_port (a Steam-internal logical channel, NOT a UDP
+        // port). join_host()'s overlay-join drain connects on virtual_port=0 by
+        // default — the two MUST match. Passing the LAN UDP port here made the
+        // host listen on virtual_port 27015 while peers targeted 0, so rendezvous
+        // silently failed with generic timeout (end_reason 5003) and no transport
+        // was ever selected.
+        start_host(0);
+    }
+    else
+    {
+        if (want_steam)
+            Msg("![xrRazom] Steam host requested but Steam not available — launching LAN host on port %u", port);
+        start_host_lan(port);
+    }
+
+    lua_State* L = ai().script_engine().lua();
+    if (L)
+    {
+        lua_pushboolean(L, true);
+        xrr_lua_call_safe(L, "OnConnected", 1);
+    }
+
+    if (!m_is_host) return 0;
+    return steam_host ? 2 : 1;
+}
+
 void XrrNetManager::destroy_session_mirrors()
 {
     if (!m_mirrors.client_ids().empty())
@@ -1194,6 +1255,7 @@ void XrrNetManager::end_session()
     m_pending_world_sync   = false;
     m_join_bulk_received   = false;
     m_join_finish_pending  = false;
+    m_host_auto_attempted  = false;  // re-arm: next session/level may auto-host again
     m_host_post_transition = false;
     m_broadcast_resume_at  = 0;
     m_deferred_client_ready.clear();

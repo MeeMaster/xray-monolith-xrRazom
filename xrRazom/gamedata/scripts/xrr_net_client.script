@@ -64,6 +64,24 @@ function OnConnected(state)
     end
 end
 
+-- Called by the DLL right after a host-auto-start attempt (XrrNetManager::update,
+-- MCM "host_session"). mode: 0=failed, 1=LAN, 2=Steam — matches StartHostAuto's
+-- return value, so the deferred tip text doesn't have to re-derive the decision.
+function OnHostAutoStarted(mode, port)
+    -- Defer tip: fires during intro animation so PDA suppresses it immediately.
+    CreateTimeEvent("xrr", "xrr_host_notify", 5, function()
+        if not (db.actor and db.actor:alive()) then return true end
+        if mode == 2 then
+            news_manager.send_tip(db.actor, "xrRazom: Steam co-op hosting active\nFriends can join via the Steam overlay", nil, nil, 10000)
+        elseif mode == 1 then
+            news_manager.send_tip(db.actor, "xrRazom: LAN server started on port " .. tostring(port), nil, nil, 10000)
+        else
+            news_manager.send_tip(db.actor, "xrRazom: failed to start server", nil, nil, 10000)
+        end
+        return true
+    end)
+end
+
 function OnPlayerConnected(player_netid, nickname)
     log("[xrRazom] Player connected: " .. tostring(nickname) .. " id=" .. tostring(player_netid))
     if db.actor then
@@ -980,6 +998,7 @@ end
 -- OnClientReady is only meaningful on the host — export a no-op here so the DLL
 -- doesn't error if it fires before xrr_net_server has exported its version.
 _G.OnConnected              = OnConnected
+_G.OnHostAutoStarted        = OnHostAutoStarted
 _G.OnLoadLevel              = OnLoadLevel
 _G.OnClientReady            = function() end
 _G.OnPlayerChangedLevel     = OnPlayerChangedLevel

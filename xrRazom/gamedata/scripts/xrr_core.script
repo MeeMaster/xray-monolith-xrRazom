@@ -111,6 +111,12 @@ _G.HostEnabled      = _mcm("host_session",      false)
 _G.HostSteam        = _mcm("host_steam",        true)
 _G.HostPort         = _mcm("host_lan_port",     27015)
 
+-- Push host-auto-start config to the DLL immediately (like SetNickName below) —
+-- NOT gated on GameLoaded. update() (XrrNetManager::update, C++) reads this to
+-- trigger StartHostAuto itself off the engine tick once the level is ready,
+-- instead of depending on Lua's actor_on_first_update to both decide and fire.
+XrrNet():SetHostAutoConfig(HostEnabled, HostSteam, HostPort)
+
 -- Re-reads MCM globals only. DLL setters are called separately by actor_on_first_update
 -- so they only run after the game is fully loaded. Registered as on_option_change handler.
 function _G.RestoreSettings()
@@ -129,6 +135,7 @@ function _G.RestoreSettings()
     HostSteam        = _mcm("host_steam",        true)
     HostPort         = _mcm("host_lan_port",     27015)
     XrrNet():SetNickName(xrr_mcm_player_name())  -- empty coerces to "Player" in C++
+    XrrNet():SetHostAutoConfig(HostEnabled, HostSteam, HostPort)  -- see module-load call above
     if not GameLoaded then return end
     XrrNet():SetMaxPlayers(MaxPlayers)
     XrrNet():SetFriendFire(FriendlyFire)

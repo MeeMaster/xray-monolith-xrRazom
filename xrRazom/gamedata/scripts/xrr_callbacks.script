@@ -74,48 +74,12 @@ local function actor_on_first_update()
         return true
     end)
 
-    -- Auto-start host session when configured in MCM and no session is active.
-    -- Skip fake_start: that level immediately transitions and kills the GNS socket.
-    if HostEnabled and not XrrIsHosted() and not XrrIsConnected()
-        and level and level.present() and level.name() ~= "fake_start" then
-        local port = HostPort or 27015
-        -- HostSteam is intent only: Steam P2P hosting needs the Steam transport to
-        -- actually be up. When Steam isn't running (standalone GNS), fall back to LAN
-        -- hosting and log once — otherwise StartHost(0) silently no-ops on the engine's
-        -- has_p2p() guard and the host never opens a socket.
-        local steam_host = HostSteam and XrrNet():IsSteamMode()
-        if steam_host then
-            -- Steam P2P uses virtual_port (a Steam-internal logical channel, NOT a UDP port).
-            -- The peer's overlay-join drain (xrr_net_manager.cpp join_host default arg)
-            -- connects on virtual_port=0. The two MUST match — Steam's rendezvous service
-            -- pairs listener and caller by (steamID, virtual_port) tuple. Passing the LAN
-            -- UDP port here (27015) made the host listen on virtual_port 27015 while peers
-            -- targeted 0, so rendezvous silently failed with generic timeout (end_reason
-            -- 5003) — no transport was ever selected.
-            pcall(function() XrrNet():StartHost(0) end)
-        else
-            if HostSteam then
-                printf("![xrRazom] Steam host requested but Steam not available — launching LAN host on port %s", tostring(port))
-            end
-            pcall(function() XrrNet():StartHostLAN(port) end)
-        end
-
-        -- Defer tip: fires during intro animation so PDA suppresses it immediately.
-        CreateTimeEvent("xrr", "xrr_host_notify", 5, function()
-            if not (db.actor and db.actor:alive()) then return true end
-            if XrrIsHosted() then
-                local msg = steam_host
-                    and "xrRazom: Steam co-op hosting active\nFriends can join via the Steam overlay"
-                    or  ("xrRazom: LAN server started on port " .. tostring(port))
-                news_manager.send_tip(db.actor, msg, nil, nil, 10000)
-            else
-                news_manager.send_tip(db.actor, "xrRazom: failed to start server", nil, nil, 10000)
-            end
-            return true
-        end)
-
-        xrr_net_client.OnConnected(true)
-    end
+    -- Host auto-start (MCM "host_session") is no longer triggered here: it's
+    -- driven from XrrNetManager::update() (C++) off the engine tick — see
+    -- m_host_auto_enabled in xrr_net_manager.h. actor_on_first_update can be
+    -- skipped by a load race, so the decision-and-fire logic moved to a path
+    -- that depends only on engine state, not a Lua callback. Lua's role is now
+    -- just reacting to the result — see OnHostAutoStarted in xrr_net_client.script.
 end
 
 -- Co-op chat opens via the kXRR_CHAT game binding (Options -> Controls), handled
