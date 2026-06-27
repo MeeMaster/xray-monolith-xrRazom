@@ -118,18 +118,21 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
     local tm = task_manager.get_task_manager()
     if not tm then return end
 
-    -- Drift-only update? Same target id, same stage, no forced state — the
-    -- host re-sent purely because the target's position moved (drift
-    -- re-broadcast in xrr_patch_quests). The shadow recreate below makes the
-    -- resolver return a NEW peer-local id, which trips vanilla check_task's
-    -- task_updated → "Mission updated" pop. A marker sliding along the map
-    -- isn't news — mute it via the restore-silence window. Genuine stage /
-    -- state / retarget updates still pop normally.
+    -- Same-stage update? Mute the "Mission updated" burst. A target id change at
+    -- the SAME stage isn't a new objective — only the marker is moving/resolving:
+    --   • drift re-broadcast (target position moved),
+    --   • the squad→member anchor reshuffling as members spawn (commander_id is
+    --     the lowest-id live member, so it changes while a squad streams in),
+    --   • the resolver swapping shadow → mirror as the target comes online.
+    -- Each trips vanilla check_task's task_updated → one pop per transition, so a
+    -- single acquisition can fire 5-6 times while the target settles. Arm the
+    -- restore-silence window on every in-progress, same-stage update (including
+    -- the initial acquisition, where the task doesn't exist locally yet → tsk0
+    -- nil). A genuine stage advance (stage differs) or forced state is left to
+    -- pop normally.
     do
-        local prev = _G.xrr_synced_task_targets and _G.xrr_synced_task_targets[task_id]
         local tsk0 = tm.task_info[task_id]
-        if tsk0 and task_state == 0 and tsk0.stage == task_stage
-           and type(prev) == "table" and prev.host_id == task_mid then
+        if task_state == 0 and (not tsk0 or tsk0.stage == task_stage) then
             arm_task_restore_silence(task_id)
         end
     end

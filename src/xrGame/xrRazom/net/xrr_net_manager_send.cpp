@@ -179,14 +179,17 @@ void XrrNetManager::rpc_door_state(u16 obj_id, pcstr section)
 
 void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id)
 {
+    // Squad targets resolve to a mirrorable member (see resolve_task_marker_anchor);
+    // a plain NPC / item target passes through unchanged.
+    const u32 anchor = XrrJoinSync::resolve_task_marker_anchor(target_id);
     XrrWriter w;
     w.w_u64(get_my_snetid());
     w.w_str(task);
     w.w_u32(giver_id);
     w.w_u16(stage);
     w.w_u8(0);  // state=0 means "in progress / newly acquired"
-    w.w_u32(target_id);  // host's current_target; 0 = no target
-    XrrJoinSync::write_task_shadow_meta(w, target_id);
+    w.w_u32(anchor);  // peer-mirrorable anchor for host's current_target; 0 = no target
+    XrrJoinSync::write_task_shadow_meta(w, anchor);
     send_rpc_all(XrrMsgType::TASK_UPDATE, w.buf);
 }
 

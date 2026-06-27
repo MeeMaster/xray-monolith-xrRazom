@@ -199,13 +199,16 @@ void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
                                                   : static_cast<u32>(lua_tointeger(L, -1));
                 lua_pop(L, 1);
 
+                // Squad targets resolve to a mirrorable member so the peer can
+                // anchor the marker on the mirror / a single-creature shadow.
+                const u32 anchor = resolve_task_marker_anchor(target_id);
                 pstor_write_lua_str(w, task_id, id_len);
                 w.w_u32(giver_id);
                 w.w_u16(stage);
-                w.w_u32(target_id);
-                write_task_shadow_meta(w, target_id);
-                Msg("[xrRazom] SyncJoinTasks: task=%.*s giver=%u stage=%u target=%u",
-                    static_cast<int>(id_len), task_id, giver_id, stage, target_id);
+                w.w_u32(anchor);
+                write_task_shadow_meta(w, anchor);
+                Msg("[xrRazom] SyncJoinTasks: task=%.*s giver=%u stage=%u target=%u anchor=%u",
+                    static_cast<int>(id_len), task_id, giver_id, stage, target_id, anchor);
                 ++count;
             }
         }
@@ -454,6 +457,24 @@ void stash_spots(HSteamNetConnection conn, u64 netid, lua_State* /*L*/)
 }
 
 // ── Task shadow-spawn metadata (shared by JOIN_TASK_BULK + TASK_UPDATE) ──────
+
+u32 resolve_task_marker_anchor(u32 target_id)
+{
+    if (target_id == 0) return target_id;
+    if (!ai().get_alife()) return target_id;
+    CSE_ALifeDynamicObject* se = ai().alife().objects().object(
+        static_cast<u16>(target_id), true);
+    if (!se) return target_id;
+    CSE_ALifeOnlineOfflineGroup* grp = se->cast_online_offline_group();
+    if (!grp) return target_id;
+    const u16 cid = grp->commander_id();           // 0xffff when the squad is empty
+    if (cid != u16(-1) && ai().alife().objects().object(cid, true))
+    {
+        Msg("[xrRazom] task target squad %u -> member anchor %u", target_id, cid);
+        return static_cast<u32>(cid);
+    }
+    return target_id;  // empty/invalid squad — keep legacy behaviour
+}
 
 void write_task_shadow_meta(XrrWriter& w, u32 target_id)
 {

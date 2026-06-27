@@ -45,4 +45,15 @@ namespace XrrJoinSync
     // OnPlayerTask can spawn an offline anchor for off-level story NPCs that
     // can't exist on peer due to suppressed smart-terrain respawns.
     void write_task_shadow_meta(XrrWriter& w, u32 target_id);
+
+    // Maps a task target id to a peer-mirrorable anchor id. A target that is an
+    // online_offline_group (squad) can't anchor a peer map spot: the mirror
+    // registry indexes individual NPCs, never group ids, so the squad id never
+    // resolves to a mirror and the marker falls back to shadow-spawning the
+    // whole squad section (wrong granularity, stale). Resolve the squad to its
+    // commander (lowest-id live member — the same anchor warfare faction spots
+    // use) so the peer binds the marker to the already-mirrored member when the
+    // squad is online, or shadow-spawns a single creature when offline. Non-
+    // squad targets (NPCs, items) pass through unchanged. Host-side only.
+    u32 resolve_task_marker_anchor(u32 target_id);
 }
