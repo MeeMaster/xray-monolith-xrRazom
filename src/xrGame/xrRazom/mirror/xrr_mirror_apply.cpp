@@ -53,6 +53,7 @@ void xrr_clear_monster_ability_state()
 #include "ai/monsters/burer/burer.h"
 #include "ai/monsters/controller/controller.h"
 #include "ai/monsters/controller/controller_psy_hit.h"
+#include "ai/monsters/poltergeist/poltergeist.h"
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "../Include/xrRender/animation_motion.h"
 #include "../sync/xrr_mirror_map.h"
@@ -835,6 +836,18 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         {
             mon->XFORM().translate_over(pos);
             mon->spatial_move();
+
+            // Poltergeist's visible distortion is a CParticlesObject re-anchored to
+            // the body only in CPoltergeist::UpdateCL (ability()->update_frame()),
+            // which is gated by processing_enabled(). An out-of-processing-range
+            // mirror keeps tracking the host via the XFORM push above (body stays
+            // ray-pickable) but the particle freezes — the only visible artifact,
+            // since the poltergeist mesh is invisible. Re-anchor it here, in the
+            // always-running apply path, so the distortion follows the streamed
+            // body at packet rate regardless of UpdateCL gating. On-camera, UpdateCL
+            // still runs and smooths it — both just SetXFORM the same transform.
+            if (auto* polter = smart_cast<CPoltergeist*>(mon))
+                polter->ability()->update_frame();
         }
 
         // Install upper-body bone callbacks so the mirror tilts its spine when
