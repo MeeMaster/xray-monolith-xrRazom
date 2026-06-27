@@ -1154,9 +1154,10 @@ function xrr_collect_condition_blob()
     -- Hunger indicator). The db.actor.satiety property was reading 1.0/nil here, which
     -- defaulted hunger to full and never captured the real level.
     local sat = 1.0
+    local cond = nil
     if db.actor then
         local act = db.actor:cast_Actor()
-        local cond = act and act:conditions()
+        cond = act and act:conditions()
         if cond then sat = cond:GetSatiety() end
     end
 
@@ -1172,8 +1173,30 @@ function xrr_collect_condition_blob()
         if t.sleep then sleep = t.sleep.last_sleep or 0 end
     end
 
-    return string.format("sat:%.3f;drink:%d;sleep:%d",
+    local base = string.format("sat:%.3f;drink:%d;sleep:%d",
         sat, math.floor(drink + 0.5), math.floor(sleep + 0.5))
+
+    -- Active consumable boosters (CActorCondition::m_booster_influences) — the
+    -- time-limited effects food/meds/drugs apply (hp/power/radiation restore, max
+    -- weight, immunities/protections). The fresh new-game actor (transition/rejoin)
+    -- starts with none, so persist them in the same round-trip as hunger/thirst/sleep.
+    -- Each entry is "type,remaining_time,value"; entries joined by '|'. Restored
+    -- verbatim via ApplyBooster (see OnPeerConditionRestore), mirroring vanilla
+    -- CActorCondition::load. Remaining time is captured as-is (≤ one push stale),
+    -- matching vanilla save/load semantics.
+    local boosts = {}
+    if cond then
+        cond:BoosterForEach(function(btype, btime, bvalue)
+            if btime and btime > 0 then
+                boosts[#boosts + 1] = string.format("%d,%.2f,%.4f", btype, btime, bvalue)
+            end
+        end)
+    end
+    if #boosts > 0 then
+        base = base .. ";boost:" .. table.concat(boosts, "|")
+    end
+
+    return base
 end
 
 -- C++ host→peer RESTORE on spawn. SET satiety + the thirst/sleep levels (never the
@@ -1206,6 +1229,31 @@ function OnPeerConditionRestore(blob)
         end
         CreateTimeEvent("xrr_cond_satiety", "reapply_1", 1, reapply)
         CreateTimeEvent("xrr_cond_satiety", "reapply_3", 3, reapply)
+    end
+
+    -- Consumable boosters: rebuild each saved booster onto the recreated actor.
+    -- ApplyBooster faithfully reinstates type/value/remaining-time (the same path
+    -- vanilla CActorCondition::load uses: store in m_booster_influences + BoostParameters,
+    -- then UpdateBoosters decays it normally). reinit() does NOT clear boosters, so a
+    -- single apply at spawn is enough (no deferred reapply like satiety). Empty sect =
+    -- no use-sound on restore.
+    local bstr = blob:match("boost:([^;]*)")
+    if bstr and bstr ~= "" and db.actor then
+        local cond = db.actor:cast_Actor()
+        cond = cond and cond:conditions()
+        if cond then
+            for entry in bstr:gmatch("[^|]+") do
+                local t, tm, v = entry:match("(%-?%d+),([%-%d%.]+),([%-%d%.]+)")
+                t, tm, v = tonumber(t), tonumber(tm), tonumber(v)
+                if t and tm and v and tm > 0 and v > 0 then
+                    local B = SBooster()
+                    B.m_type      = t
+                    B.fBoostTime  = tm
+                    B.fBoostValue = v
+                    cond:ApplyBooster(B, "")
+                end
+            end
+        end
     end
 end
 

@@ -114,11 +114,13 @@ struct PeerPlayerData
     xr_string  stats_blob;
 
     // Opaque peer-authored survival-condition blob: engine satiety (hunger) +
-    // Lua last_drink (thirst) + last_sleep (sleepiness). Faithful restore on
-    // rejoin/transition — the fresh new-game actor resets these to defaults, so
-    // without this the peer returns hunger/thirst/sleep at zero. Format is the
-    // Lua collector's private contract (xrr_collect_condition_blob /
-    // OnPeerConditionRestore). Empty until the peer first reports.
+    // Lua last_drink (thirst) + last_sleep (sleepiness) + active consumable boosters
+    // (CActorCondition::m_booster_influences — the timed food/med/drug effects).
+    // Faithful restore on rejoin/transition — the fresh new-game actor resets all of
+    // these to defaults, so without this the peer returns hunger/thirst/sleep at zero
+    // and loses any in-progress booster. Format is the Lua collector's private contract
+    // (xrr_collect_condition_blob / OnPeerConditionRestore). Empty until the peer first
+    // reports.
     xr_string  condition_blob;
 
     // Relation snapshot (persists across reconnect / level transition)
