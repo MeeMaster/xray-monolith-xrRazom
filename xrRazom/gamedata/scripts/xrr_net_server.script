@@ -143,16 +143,11 @@ function OnPlayerDisconnected(player_netid, nickname)
         news_manager.send_tip(db.actor, name .. " left the session", nil, "nano", 10000)
     end
     -- NPC lock cleanup handled by C++ xrr_npc_lock_release_all(conn).
-    -- Peer fetch counts cleanup: drop only this peer's contributions
-    -- ([task][section][sender_netid] = count; see xrr_patch_quests), so other
-    -- peers' reported quest-item holdings survive the disconnect.
-    if _G.xrr_peer_fetch_counts then
-        local key = tostring(player_netid)
-        for _, sections in pairs(_G.xrr_peer_fetch_counts) do
-            for _, by_sender in pairs(sections) do
-                by_sender[key] = nil
-            end
-        end
+    -- Party inventory cleanup: drop only this peer's histogram
+    -- (_G.xrr_party_items[netid][section] = count; see xrr_patch_quests), so
+    -- other peers' reported quest-item holdings survive the disconnect.
+    if _G.xrr_party_items then
+        _G.xrr_party_items[tostring(player_netid)] = nil
     end
 end
 
