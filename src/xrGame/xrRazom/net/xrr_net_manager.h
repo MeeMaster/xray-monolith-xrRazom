@@ -407,13 +407,6 @@ public:
 
     // Called every game tick from xrEngine update — drains RPC queue, dispatches to Lua
     void update(lua_State* L);
-
-    // Peer-side reliable join completion: flips m_game_loaded (opening the dispatch
-    // gate) the first frame the level is ready, driven from update() rather than the
-    // Lua actor_on_first_update callback, which a host-driven new-game load race can
-    // skip. Latched by on_local_actor_net_spawned (correct, guarded new-level actor);
-    // consumed once g_pGameLevel->bReady. See m_join_finish_pending.
-    void finish_local_join(lua_State* L);
     void tick();  // Lua-callable: uses m_L cached from last update() call
 
     // Layer 3: replicate NPC play_cycle / add_animation to peer mirrors.
@@ -648,10 +641,6 @@ private:
     // Peer-side level-transition load-screen hold. See set_pending_world_sync.
     bool                m_pending_world_sync{ false };
     bool                m_join_bulk_received{ false };
-
-    // Peer-side: armed by on_local_actor_net_spawned, consumed in update() to flip
-    // m_game_loaded once g_pGameLevel->bReady. See finish_local_join.
-    bool                m_join_finish_pending{ false };
 
     // MCM auto-host config, mirrored from Lua via set_host_auto_config() (pushed
     // unconditionally at module load + every RestoreSettings, like SetNickName —

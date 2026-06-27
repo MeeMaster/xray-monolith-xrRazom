@@ -153,12 +153,6 @@ void XrrNetManager::on_local_actor_net_spawned()
     send_client_ready(visual_pc ? visual_pc : "", faction_pc,
                       pos.x, pos.y, pos.z, lvid, gvid);
 
-    // Arm reliable join completion: the connected + !has_pending_join guards above mean
-    // this is the correct (new-level) actor, matching actor_on_first_update's
-    // edge-triggered semantics. update() flips m_game_loaded once the level is ready —
-    // independent of whether the Lua actor_on_first_update callback fires.
-    m_join_finish_pending = true;
-
     Msg("[xrRazom] on_local_actor_net_spawned: CLIENT_READY sent  game_loaded=%d  auto_rejoin=%d",
         (int)m_game_loaded, (int)m_pending_auto_rejoin);
 }

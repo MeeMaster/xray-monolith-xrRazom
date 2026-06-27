@@ -270,15 +270,6 @@ void XrrNetManager::set_game_loaded(bool loaded)
     }
 }
 
-void XrrNetManager::finish_local_join(lua_State* L)
-{
-    if (m_game_loaded) return;
-    Msg("[xrRazom] finish_local_join: level ready, actor live — opening dispatch gate "
-        "(queue=%u)", (u32)m_rpc.queue_size());
-    set_game_loaded(true);                            // authoritative gate flip (C++)
-    if (L) xrr_lua_call_safe(L, "XrrFinishJoin", 0);  // cosmetics: RestoreSettings + peer HUD
-}
-
 void XrrNetManager::set_max_players(int n)            { m_max_players = n; }
 void XrrNetManager::set_host_auto_config(bool enabled, bool want_steam, u16 port)
 {
@@ -586,25 +577,20 @@ void XrrNetManager::update(lua_State* L)
     pull_inbound_messages();
     m_rpc.dispatch_pending_join(L);
 
-    // Peer-side reliable join completion. on_local_actor_net_spawned latched this for
-    // the (guarded, new-level) local actor; flip the dispatch gate the first frame the
-    // level is ready, instead of relying on the Lua actor_on_first_update callback that
-    // a host-driven new-game load race can skip. bReady (NOT getVisible) is the
-    // predicate: it is true behind the cross-level load-screen hold, so the gate opens
-    // there and mirror drain can release the hold — getVisible() would deadlock it.
-    if (m_join_finish_pending && !m_is_host && m_client.is_connected()
-        && g_pGameLevel && g_pGameLevel->bReady && Actor())
-    {
-        m_join_finish_pending = false;
-        finish_local_join(L);
-    }
+    // Peer-side dispatch gate (m_game_loaded) is Lua-driven: flipped from
+    // xrr_callbacks.actor_on_first_update once the actor binder's first update runs.
+    // It deliberately follows the binder coming alive rather than racing ahead of it
+    // from C++ — opening it early (on bReady) ran Phase B during the actor load window
+    // and left the peer binder un-scheduled (actor_on_update never fired → consume
+    // lock). See the [peer consume lock / binder stall] note.
 
     // Host auto-start: fire once the level is ready, off the engine tick rather
-    // than Lua's actor_on_first_update — that callback can be skipped by a
-    // load race (same class of bug fixed for m_game_loaded/finish_local_join
-    // above), which would otherwise leave hosting silently off. m_host_auto_*
-    // config is mirrored from MCM unconditionally (see set_host_auto_config),
-    // so this gate depends only on engine state, not on any Lua callback firing.
+    // than Lua's actor_on_first_update — that callback can be skipped by a load race,
+    // which would otherwise leave hosting silently off. m_host_auto_* config is
+    // mirrored from MCM unconditionally (see set_host_auto_config), so this gate
+    // depends only on engine state, not on any Lua callback firing. (Unlike the peer
+    // dispatch gate, host auto-start spawns nothing into the actor's load window, so
+    // it is safe to drive from the engine tick.)
     if (m_host_auto_enabled && !m_host_auto_attempted && !m_is_host && !m_client.is_connected()
         && g_pGameLevel && g_pGameLevel->bReady && Actor()
         && 0 != xr_strcmp("fake_start", Level().name().c_str()))
@@ -1254,7 +1240,6 @@ void XrrNetManager::end_session()
     // Level-transition load-screen hold + host broadcast-settle state.
     m_pending_world_sync   = false;
     m_join_bulk_received   = false;
-    m_join_finish_pending  = false;
     m_host_auto_attempted  = false;  // re-arm: next session/level may auto-host again
     m_host_post_transition = false;
     m_broadcast_resume_at  = 0;

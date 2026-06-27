@@ -35,35 +35,21 @@ local function on_game_load()
     end
 end
 
--- Idempotent join finalization (cosmetics). The peer's gate flip (SetGameLoaded) is
--- C++-driven from XrrNetManager::update once the level is ready — a host-driven
--- new-game load race can skip actor_on_first_update, so finish_local_join calls this
--- for the peer. Host/solo flip the gate in actor_on_first_update below. _G.GameLoaded
--- guards against running the cosmetics twice.
-function XrrFinishJoin()
+local function actor_on_first_update()
+    -- Flip the dispatch gate here, from the actor's vanilla first-update, for ALL
+    -- roles (host/solo/peer). This deliberately FOLLOWS the actor binder coming alive
+    -- rather than racing ahead of it from C++: opening the gate early (on bReady) ran
+    -- the peer's Phase-B restore/reconcile/mirror-spawns during the actor load window
+    -- and left the binder un-scheduled (actor_on_update stopped firing → EA consume
+    -- hung with the movement-lock stuck). See the [peer consume lock] memory note.
+    --
     -- _G prefix is required: bare `GameLoaded` would write to xrr_callbacks's module
     -- env, leaving xrr_core's _G.GameLoaded at false. RestoreSettings (defined in
     -- xrr_core) then reads false and short-circuits before pushing settings to the DLL.
-    if _G.GameLoaded then return end
     _G.GameLoaded = true
+    XrrNet():SetGameLoaded(true)
     RestoreSettings()
     xrr_peer_hud.activate_hud()   -- peer health HUD: slim list above the companion HUD
-end
-_G.XrrFinishJoin = XrrFinishJoin
-
-local function actor_on_first_update()
-    -- Gate flip: host/solo flip it here (a normal local load is reliable); the peer's
-    -- gate is C++-driven (see XrrFinishJoin). For the peer, finish_local_join has
-    -- already run XrrFinishJoin, so the call below no-ops on _G.GameLoaded.
-    if not XrrIsConnected() then
-        XrrNet():SetGameLoaded(true)
-    end
-    XrrFinishJoin()
-
-    -- CLIENT_READY is sent from engine CActor::net_Spawn, not here: firing at
-    -- level-load completion gives the host's bulk a wider RTT window to arrive
-    -- (covers the press-any-key pause and long-load slack). fake_start and
-    -- HasPendingJoin guards live alongside the send in C++.
 
     -- Deferred: set_character_name triggers ALife serialization which re-enters Lua.
     CreateTimeEvent(0, "xrr_set_charname", 0, function()
@@ -73,18 +59,7 @@ local function actor_on_first_update()
         end
         return true
     end)
-
-    -- Host auto-start (MCM "host_session") is no longer triggered here: it's
-    -- driven from XrrNetManager::update() (C++) off the engine tick — see
-    -- m_host_auto_enabled in xrr_net_manager.h. actor_on_first_update can be
-    -- skipped by a load race, so the decision-and-fire logic moved to a path
-    -- that depends only on engine state, not a Lua callback. Lua's role is now
-    -- just reacting to the result — see OnHostAutoStarted in xrr_net_client.script.
 end
-
--- Co-op chat opens via the kXRR_CHAT game binding (Options -> Controls), handled
--- in the engine (ActorInput -> xrr_chat_toggle_input -> _G.xrr_open_chat); no
--- Lua key hook needed here.
 
 local function actor_on_item_take(item)
 end
@@ -247,9 +222,6 @@ function on_game_start()
     -- [HOOK 1] Common patches — vanilla-script tweaks shared by host and client.
     xrr_patch_common.apply()
 
-    -- [HOOK 1b] Full game patches — re-enable when xrr_patch_game.script is promoted (Sprint B).
-    -- xrr_patch_game.apply()
-
     -- [HOOK 1b-world] Activatable objects — campfire, door, button, instruments sync.
     xrr_patch_activatables.apply()
 
@@ -264,8 +236,7 @@ function on_game_start()
     -- [HOOK 1b-inventory] "Send to <peer>" RMB entries in the Tronex UIInventory.
     xrr_patch_inventory.apply()
 
-    -- [HOOK 1b-currency] Rebrand the " RU" money suffix on vanilla screens we
-    -- don't ship as overrides (utils_ui / ui_companion_inv / inventory_upgrades).
+    -- [HOOK 1b-currency] Rebrand the money suffix
     xrr_patch_currency.apply()
 
     -- [HOOK 1a] Client simulation patches. Runs after the world patches so its
