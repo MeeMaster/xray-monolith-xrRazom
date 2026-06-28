@@ -591,17 +591,30 @@ void XrrNetManager::update(lua_State* L)
     // depends only on engine state, not on any Lua callback firing. (Unlike the peer
     // dispatch gate, host auto-start spawns nothing into the actor's load window, so
     // it is safe to drive from the engine tick.)
-    if (m_host_auto_enabled && !m_host_auto_attempted && !m_is_host && !m_client.is_connected()
+    //
+    // The m_host_auto_attempted latch is a once-per-world-entry DECISION window, not
+    // a once-per-successful-host latch. It is consumed the first ready frame whether
+    // or not we host (e.g. a connected peer skips hosting but still consumes it), and
+    // re-armed only on a fresh local-actor net_Spawn (on_local_actor_net_spawned) —
+    // NOT in end_session. This mirrors the original Lua actor_on_first_update, which
+    // evaluated `not XrrIsHosted() and not XrrIsConnected()` exactly once and never
+    // again. Without this, a mid-game disconnect (end_session, same actor, no
+    // net_Spawn) re-armed the latch and a peer who had just left a session would
+    // auto-host on port 27015 — then its own reconnect timed out against that socket.
+    if (!m_host_auto_attempted
         && g_pGameLevel && g_pGameLevel->bReady && Actor()
         && 0 != xr_strcmp("fake_start", Level().name().c_str()))
     {
-        m_host_auto_attempted = true;
-        int mode = start_host_auto(m_host_auto_port, m_host_auto_steam);
-        if (L)
+        m_host_auto_attempted = true;   // decision window for this world-entry consumed
+        if (m_host_auto_enabled && !m_is_host && !m_client.is_connected())
         {
-            lua_pushinteger(L, mode);
-            lua_pushinteger(L, m_host_auto_port);
-            xrr_lua_call_safe(L, "OnHostAutoStarted", 2);
+            int mode = start_host_auto(m_host_auto_port, m_host_auto_steam);
+            if (L)
+            {
+                lua_pushinteger(L, mode);
+                lua_pushinteger(L, m_host_auto_port);
+                xrr_lua_call_safe(L, "OnHostAutoStarted", 2);
+            }
         }
     }
 
@@ -1240,7 +1253,6 @@ void XrrNetManager::end_session()
     // Level-transition load-screen hold + host broadcast-settle state.
     m_pending_world_sync   = false;
     m_join_bulk_received   = false;
-    m_host_auto_attempted  = false;  // re-arm: next session/level may auto-host again
     m_host_post_transition = false;
     m_broadcast_resume_at  = 0;
     m_deferred_client_ready.clear();

@@ -657,8 +657,12 @@ private:
     bool                m_host_auto_enabled{ false };
     bool                m_host_auto_steam{ false };
     u16                 m_host_auto_port{ 27015 };
-    // One-shot latch so a failed auto-start (e.g. no transport) doesn't retry
-    // every tick. Reset in end_session() so the next session can auto-host again.
+    // Once-per-world-entry decision latch: consumed the first ready frame in
+    // update() whether or not we host, so a failed auto-start doesn't retry every
+    // tick AND a connected peer that skips hosting still closes the window. Re-armed
+    // only on a fresh local-actor net_Spawn (on_local_actor_net_spawned), NOT in
+    // end_session — a mid-game disconnect must not re-host (a peer that just left a
+    // session would otherwise grab port 27015 and time out its own reconnect).
     bool                m_host_auto_attempted{ false };
 
     // Host-side post-transition broadcast settle. m_host_post_transition is set

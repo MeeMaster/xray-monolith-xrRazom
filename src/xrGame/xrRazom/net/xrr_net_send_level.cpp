@@ -137,6 +137,15 @@ void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
 
 void XrrNetManager::on_local_actor_net_spawned()
 {
+    // Re-arm the host auto-start decision window for this fresh world-entry. Fires
+    // for every local-player net_Spawn (new game, save load, level transition) —
+    // the legitimate points at which auto-host should be re-evaluated — but NOT on
+    // a mid-game disconnect (end_session leaves the existing actor in place, no
+    // net_Spawn), so a peer that just left a session no longer re-hosts on 27015 and
+    // blocks its own reconnect. Runs before the not-connected early return below so
+    // it also re-arms a fresh solo/host actor.
+    m_host_auto_attempted = false;
+
     if (!m_client.is_connected())  return;  // solo or host — nothing to send
     if (has_pending_join())        return;  // pending level change; defer until that level fires net_Spawn
 
