@@ -120,6 +120,16 @@ public:
 private:
     void apply_fire(u8 flags);
 
+    // True while the engine is mid slot-switch (Activate to a different slot): the
+    // outgoing weapon is hiding and the incoming one is not yet shown. The strap /
+    // reload puppets must NOT raw-SetState the active item during this window — doing
+    // so pins the outgoing weapon in eShowing/eHiding so CInventory::Update never sees
+    // it hide, stalling the switch (rapid select/deselect + swap → proxy stuck on the
+    // old weapon until the gesture deadline). On the proxy a plain holster is
+    // strapped_mode (same slot), not a slot change, so this is false for it — it only
+    // fires on a real weapon swap. See update_strap_transition.
+    bool weapon_switch_in_flight() const;
+
     // Per-tick advance of the strap holster/draw gesture (called from shedule_Update):
     // re-asserts the gesture state, then on completion slings/draws the weapon.
     void update_strap_transition();

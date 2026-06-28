@@ -247,6 +247,17 @@ void CProxyStalker::apply_fire(u8 flags)
     if (m_anim_deadline_ms > 0 && (m_anim_flags & 0x02))
         return;
 
+    // Mid slot-switch: ActiveItem is the OUTGOING weapon (hiding). Puppeting fire/reload
+    // state on it (raw SetState) re-pins it and stalls the switch — same wedge as the
+    // strap puppet. Skip this tick; the settled weapon picks up the host's fire/reload
+    // edges after the switch completes. Keep m_last_fire_flags aligned so the switch's
+    // completion doesn't replay a spurious edge.
+    if (weapon_switch_in_flight())
+    {
+        m_last_fire_flags = flags;
+        return;
+    }
+
     auto* mgr = XrrNetManager::get();
     if (!mgr) return;
 
@@ -341,6 +352,10 @@ void CProxyStalker::apply_weapon_state(u8 weapon_state, u8 substate)
 {
     if (weapon_state != CWeapon::eReload) return;  // reload puppet only (see above)
 
+    // Same wedge as the strap puppet: don't raw-SetState the active item while a slot
+    // switch is in flight, or eReload pins the outgoing weapon and stalls the hide.
+    if (weapon_switch_in_flight()) return;
+
     CWeapon* w = smart_cast<CWeapon*>(inventory().ActiveItem());
     if (!w) return;
 
@@ -358,6 +373,11 @@ void CProxyStalker::apply_weapon_state(u8 weapon_state, u8 substate)
 static const u32 XRR_STRAP_HOLSTER_MS = 700;  // hand → (holster gesture) → back
 static const u32 XRR_STRAP_DRAW_MS    = 600;  // back → (draw gesture) → hand
 
+bool CProxyStalker::weapon_switch_in_flight() const
+{
+    return inventory().GetActiveSlot() != inventory().GetNextActiveSlot();
+}
+
 void CProxyStalker::apply_strap_transition(bool want_strapped)
 {
     CWeapon* w = smart_cast<CWeapon*>(inventory().ActiveItem());
@@ -366,6 +386,13 @@ void CProxyStalker::apply_strap_transition(bool want_strapped)
         m_strap_anim_kind = 0;
         return;
     }
+
+    // Mid slot-switch: the active item is the OUTGOING weapon (hiding). Starting a
+    // holster/draw gesture on it would re-pin it and stall the switch — defer. The
+    // strap state is re-evaluated against the settled weapon on a later PLAYER_STATE
+    // (the slot change + the ~480 ms AI_FLAGS heartbeat both re-call this).
+    if (weapon_switch_in_flight())
+        return;
 
     // Non-strappable weapon: never sling (would THROW3 in weapon_bones). Keep in hand.
     if (want_strapped && !w->can_be_strapped())
@@ -411,6 +438,22 @@ void CProxyStalker::update_strap_transition()
     CWeapon* w = smart_cast<CWeapon*>(inventory().ActiveItem());
     if (!w)
     {
+        m_strap_anim_kind = 0;
+        return;
+    }
+
+    // A real slot switch (Activate to a different slot) is in flight: the engine owns
+    // hide-then-show of the outgoing weapon. Stand down — release the gesture state to
+    // eIdle ONCE so CInventory::Update's deactivate path can start the hide, then cancel
+    // the gesture (kind=0 → subsequent ticks early-return at the top, never re-pinning
+    // it). Re-asserting eShowing/eHiding here every tick is exactly what keeps the
+    // outgoing weapon un-hidden and wedges the switch (rapid select/deselect + swap →
+    // "stuck weapon"). The settled strap state is re-driven from FLAG_STRAPPED once the
+    // switch completes.
+    if (weapon_switch_in_flight())
+    {
+        if (w->GetState() == CWeapon::eHiding || w->GetState() == CWeapon::eShowing)
+            w->SetState(CWeapon::eIdle);
         m_strap_anim_kind = 0;
         return;
     }
