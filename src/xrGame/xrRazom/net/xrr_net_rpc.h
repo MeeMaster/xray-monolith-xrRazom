@@ -619,6 +619,20 @@ enum class XrrMsgType : u8
     // turn-in / clear_target) so the peer's target set always mirrors the host's.
     // Payload: opaque blob (see xrr_patch_radio.pack_rf).
     RF_BIND               = 0x92,
+
+    // WORLD_HUD_TIMER — host → all peers (cosmetic): mirror a vanilla sr_timer
+    // on-screen countdown onto the peers' HUD. The sr_timer scheme (sr_timer.script)
+    // renders its countdown via get_hud():AddCustomStatic only on the machine whose
+    // restrictor enters the sr_timer section — that is host-only for any
+    // host-authoritative restrictor (e.g. the lostzone_oa heli-decode event,
+    // zat_a2_sr_light :: sr_timer@decryption), so the peer never sees the timer even
+    // when the peer is the one who tripped the trigger. The host wraps
+    // sr_timer.set_scheme (start) / action_timer:deactivate (stop) and broadcasts
+    // here; the peer (OnHudTimer) runs a standalone HUD countdown for `value_ms`,
+    // purely visual — it drives NO state (completion still arrives via the synced
+    // info portion). action 1 = start, 0 = stop. type 0 = inc, 1 = dec.
+    // Payload: u8 action, str timer_id, str string_id, u8 type, u32 value_ms.
+    WORLD_HUD_TIMER       = 0x93,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

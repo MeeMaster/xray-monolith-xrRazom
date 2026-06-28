@@ -285,6 +285,110 @@ local function patch_arena_reward_all()
     wrap_reward("new_arena_give_reward")
 end
 
+-- Make actor zone-presence conditions team-aware on the host. Vanilla
+-- xr_conditions.actor_in_zone / actor_inside_zone test db.actor only, so a
+-- host-authoritative restrictor state machine triggered by "actor reaches a
+-- point" never fires when only a PEER stands in the trigger zone — the host's
+-- actor isn't there. The lostzone_oa heli-decode event is the reported case:
+-- zat_a2_sr_light's
+--   on_info = {=actor_in_zone(zat_b100_heli_2_cat) +operation_afterglow
+--              =actor_has_item(decryption_radio)} sr_timer@decryption ...
+-- The actor_has_item half is already team-aware (xrr_patch_quests.script); this
+-- closes the actor_in_zone half. OR in any alive peer proxy's geometric position
+-- so any player entering the zone advances the shared world state.
+-- Host-gated via XrrIsHosted(): solo and peer paths fall through to vanilla
+-- untouched (no proxies → the loop is empty, result is the original bool).
+-- Both functors resolve the zone the same way vanilla actor_in_zone does
+-- (db.zone_by_name), so a restrictor that isn't registered there is a no-op.
+local function alive_proxies()
+    local out = {}
+    local players = XrrPlayers()
+    if not players then return out end
+    for i = 1, players:GetPeerCount() do
+        local cid = players:GetPeerLocalIdAt(i)
+        if cid and cid > 0 and cid ~= 65535 then
+            local obj = level.object_by_id(cid)
+            if obj and obj:alive() then out[#out + 1] = obj end
+        end
+    end
+    return out
+end
+
+local function any_proxy_in_named_zone(name)
+    local zone = name and db.zone_by_name[name]
+    if not zone then return false end
+    local proxies = alive_proxies()
+    for i = 1, #proxies do
+        if zone:inside(proxies[i]:position()) then return true end
+    end
+    return false
+end
+
+local function patch_actor_in_zone_team()
+    if not xr_conditions then
+        log("[xrRazom][zone] INSTALL FAILED: xr_conditions module missing")
+        return
+    end
+    local function team_wrap(fname)
+        local orig = xr_conditions[fname]
+        if type(orig) ~= "function" then
+            log("[xrRazom][zone] INSTALL WARNING: xr_conditions." .. fname .. " missing")
+            return
+        end
+        xr_conditions[fname] = function(actor, npc, p)
+            if orig(actor, npc, p) then return true end
+            if XrrIsHosted() and p then
+                for i = 1, #p do
+                    if any_proxy_in_named_zone(p[i]) then return true end
+                end
+            end
+            return false
+        end
+    end
+    team_wrap("actor_in_zone")
+    team_wrap("actor_inside_zone")
+end
+
+-- Mirror vanilla sr_timer on-screen countdowns onto peers (cosmetic). The
+-- sr_timer scheme renders its HUD static only on the machine whose restrictor
+-- enters the sr_timer section — host-only for a host-authoritative restrictor
+-- (e.g. the lostzone_oa heli decode, zat_a2_sr_light :: sr_timer@decryption), so
+-- the peer never sees the timer. Broadcast the start (set_scheme) and stop
+-- (action_timer:deactivate) over WORLD_HUD_TIMER; the peer's OnHudTimer
+-- (xrr_net_client) replays a standalone countdown. Host-gated; drives no state on
+-- either side (completion still flows through the synced info portion). Generic —
+-- every sr_timer event is mirrored, not just this quest.
+local function patch_sr_timer_broadcast()
+    if not sr_timer then
+        log("[xrRazom][zone] INSTALL WARNING: sr_timer module missing — peers won't see HUD timers")
+        return
+    end
+    local orig_set = sr_timer.set_scheme
+    if type(orig_set) == "function" then
+        sr_timer.set_scheme = function(obj, ini, scheme, section, gulag_name)
+            orig_set(obj, ini, scheme, section, gulag_name)
+            if XrrIsHosted() and ini and ini:section_exist(section) then
+                local ttype       = ini:r_string_ex(section, "type") or "inc"
+                local start_value = ini:r_float_ex(section, "start_value") or 0
+                local timer_id    = ini:r_string_ex(section, "timer_id") or "hud_timer"
+                local str         = ini:r_string_ex(section, "string") or ""
+                XrrWorld():SendHudTimer(1, timer_id, str,
+                    ttype == "dec" and 1 or 0, math.floor(start_value))
+            end
+        end
+    end
+    local cls = sr_timer.action_timer
+    if cls and type(cls.deactivate) == "function" then
+        local orig_deact = cls.deactivate
+        function cls:deactivate(delta)
+            if XrrIsHosted() and self.st then
+                XrrWorld():SendHudTimer(0, self.st.timer_id or "hud_timer", "", 0, 0)
+            end
+            return orig_deact(self, delta)
+        end
+    end
+end
+
 function apply()
     PROXY_CLSID = clsid and clsid.proxy_stalker
     patch_death_manager_proxy_guard()
@@ -294,4 +398,6 @@ function apply()
     patch_anomaly_before_activate_proxy_bypass()
     patch_heli_kill_attribution()
     patch_arena_reward_all()
+    patch_actor_in_zone_team()
+    patch_sr_timer_broadcast()
 end

@@ -594,6 +594,10 @@ public:
     // Host → one peer: warfare auto-capture screen message (see WARFARE_TIP).
     void    rpc_warfare_tip(u64 target_netid, pcstr text);
 
+    // Cosmetic sr_timer HUD mirror — host → all peers (see WORLD_HUD_TIMER).
+    void    rpc_hud_timer(u8 action, pcstr timer_id, pcstr string_id,
+                          u8 type, u32 value_ms);
+
     // Peer → host: faction/loadout selection from the new-game menu (PEER_CHARACTER_SELECT).
     // items carry only section + count; the host builds the authoritative PeerPlayerData.
     void    send_character_select(pcstr faction, u32 money,

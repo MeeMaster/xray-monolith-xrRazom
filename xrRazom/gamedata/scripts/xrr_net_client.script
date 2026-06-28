@@ -306,6 +306,69 @@ function OnPlaySound(sound_name, position, np_id)
     snd:play_no_feedback(anchor, 0, 0, pos, 1.0, 1.0)
 end
 
+-- Cosmetic sr_timer HUD mirror (WORLD_HUD_TIMER). The host broadcasts when its
+-- restrictor enters/leaves an sr_timer section (xrr_patch_common); the peer renders
+-- a standalone HUD countdown so it sees the same on-screen timer (e.g. the
+-- lostzone_oa heli decode). Purely visual — drives no state; the authoritative
+-- completion still arrives via the synced info portion. action: 1 = start, 0 = stop.
+-- type: 0 = inc, 1 = dec. Mirrors sr_timer.action_timer:update formatting.
+local _hud_timers = {}  -- [timer_id] = { type, value_ms, start_tg, has_text }
+
+local function _hud_timer_fmt(value_ms)
+    if value_ms < 0 then value_ms = 0 end
+    local hours   = math.floor(value_ms / 3600000)
+    local minutes = math.floor(value_ms / 60000 - hours * 60)
+    local seconds = math.floor(value_ms / 1000 - hours * 3600 - minutes * 60)
+    return tostring(hours) .. ":" .. sr_timer.time2str(minutes) .. ":" .. sr_timer.time2str(seconds)
+end
+
+local function _hud_timer_remove(timer_id)
+    local t = _hud_timers[timer_id]
+    if not t then return end
+    _hud_timers[timer_id] = nil
+    local hud = get_hud()
+    if hud then
+        hud:RemoveCustomStatic(timer_id)
+        if t.has_text then hud:RemoveCustomStatic("hud_timer_text") end
+    end
+end
+
+function OnHudTimer(action, timer_id, string_id, type, value_ms)
+    if not timer_id or timer_id == "" then return end
+    local hud = get_hud()
+    if not hud then return end
+
+    if action == 0 then
+        _hud_timer_remove(timer_id)
+        return
+    end
+
+    -- (re)start: clear any prior instance first
+    _hud_timer_remove(timer_id)
+    hud:AddCustomStatic(timer_id, true)
+    local wnd = hud:GetCustomStatic(timer_id):wnd()
+    local has_text = string_id ~= nil and string_id ~= ""
+    if has_text then
+        hud:AddCustomStatic("hud_timer_text", true)
+        hud:GetCustomStatic("hud_timer_text"):wnd():TextControl():SetTextST(string_id)
+    end
+
+    local t = { type = type, value_ms = value_ms, start_tg = time_global(), has_text = has_text }
+    _hud_timers[timer_id] = t
+    wnd:TextControl():SetTextST(_hud_timer_fmt(value_ms))
+
+    CreateTimeEvent("xrr_hud_timer", timer_id, 0, function()
+        local cur = _hud_timers[timer_id]
+        if cur ~= t then return true end  -- removed or superseded → stop
+        local nn = time_global() - cur.start_tg
+        local v = (cur.type == 1) and (cur.value_ms - nn) or (cur.value_ms + nn)
+        local s = hud:GetCustomStatic(timer_id)
+        if not s then _hud_timers[timer_id] = nil; return true end
+        s:wnd():TextControl():SetTextST(_hud_timer_fmt(v))
+        return false  -- keep ticking until a stop arrives
+    end)
+end
+
 -- Called by DLL on LOAD_LEVEL (0x02): reconnect or in-game zone transition.
 -- No faction UI — peer already has a character.
 -- For initial join, DLL sends SHOW_START (0x01) which calls ShowFactionUI directly.
@@ -1013,6 +1076,7 @@ _G.OnPlayerInteracted       = OnPlayerInteracted
 _G.OnPlayerOpenDoorSection  = OnPlayerOpenDoorSection
 _G.OnPlayerSwitchButton     = OnPlayerSwitchButton
 _G.OnPlaySound              = OnPlaySound
+_G.OnHudTimer               = OnHudTimer
 _G.OnJoinTask               = OnJoinTask
 _G.OnJoinPreComplete        = OnJoinPreComplete
 _G.XrrTaskRestoreSilenceTick = XrrTaskRestoreSilenceTick

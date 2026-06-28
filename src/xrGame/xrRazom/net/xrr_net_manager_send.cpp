@@ -1453,6 +1453,19 @@ void XrrNetManager::rpc_game_news(pcstr caption, pcstr text, pcstr texture,
     send_rpc_all(XrrMsgType::GAME_NEWS, w.buf);
 }
 
+void XrrNetManager::rpc_hud_timer(u8 action, pcstr timer_id, pcstr string_id,
+                                  u8 type, u32 value_ms)
+{
+    if (!is_host()) return;
+    XrrWriter w;
+    w.w_u8(action);
+    w.w_str(timer_id ? timer_id : "");
+    w.w_str(string_id ? string_id : "");
+    w.w_u8(type);
+    w.w_u32(value_ms);
+    send_rpc_all(XrrMsgType::WORLD_HUD_TIMER, w.buf);
+}
+
 void XrrNetManager::rpc_warfare_tip(u64 target_netid, pcstr text)
 {
     if (!is_host()) return;

@@ -102,6 +102,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::JOIN_STASH_SPOTS:      return "JOIN_STASH";
     case XrrMsgType::PEER_STASH_DEPLOY:     return "PEER_STASH";
     case XrrMsgType::GAME_NEWS:             return "GAME_NEWS";
+    case XrrMsgType::WORLD_HUD_TIMER:       return "HUD_TIMER";
     case XrrMsgType::MONSTER_ABILITY_EFFECT:return "MONST_ABIL";
     case XrrMsgType::JOIN_INTERACTABLES:    return "JOIN_INTER";
     case XrrMsgType::DOOR_STATE:            return "DOOR_STATE";

@@ -612,6 +612,11 @@ static void lua_world_send_time_changed(XrrWorldFacade*)
 static void lua_world_send_weather_changed(XrrWorldFacade*, bool changed)
 { M()->rpc_weather_changed(changed); }
 
+static void lua_world_send_hud_timer(XrrWorldFacade*, u8 action, pcstr timer_id,
+                                     pcstr string_id, u8 type, u32 value_ms)
+{ M()->rpc_hud_timer(action, timer_id ? timer_id : "", string_id ? string_id : "",
+                     type, value_ms); }
+
 static void lua_world_send_peer_stash_deploy(XrrWorldFacade*, pcstr section,
     float x, float y, float z, u32 lvid, u16 gvid, pcstr hint, pcstr spot_type, pcstr item_section)
 { XrrPdaSync::send_peer_stash_deploy(section, x, y, z, lvid, gvid, hint, spot_type, item_section); }
@@ -850,6 +855,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendPulseAnomaly",         &lua_world_send_pulse_anomaly)
             .def("SendTimeChanged",          &lua_world_send_time_changed)
             .def("SendWeatherChanged",       &lua_world_send_weather_changed)
+            .def("SendHudTimer",             &lua_world_send_hud_timer)
             .def("SendPeerStashDeploy",      &lua_world_send_peer_stash_deploy)
             .def("SendPeerStashCleaned",     &lua_world_send_peer_stash_cleaned)
             .def("BroadcastContainerContents", &lua_world_broadcast_container)

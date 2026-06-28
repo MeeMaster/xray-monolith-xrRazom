@@ -186,6 +186,23 @@ static void handle_game_news(XrrReader& rd)
                           static_cast<int>(type), s_sound.c_str());
 }
 
+static void handle_hud_timer(lua_State* L, XrrReader& rd)
+{
+    u8         action    = rd.r_u8();
+    XrrStrView timer_id  = rd.r_str();
+    XrrStrView string_id = rd.r_str();
+    u8         type      = rd.r_u8();
+    u32        value_ms  = rd.r_u32();
+    if (!rd.good()) return;
+
+    lua_pushnumber(L, action);
+    lua_pushlstring(L, timer_id.ptr, timer_id.len);
+    lua_pushlstring(L, string_id.ptr, string_id.len);
+    lua_pushnumber(L, type);
+    lua_pushnumber(L, value_ms);
+    xrr_lua_call_safe(L, "OnHudTimer", 5);
+}
+
 static void handle_warfare_tip(lua_State* L, XrrReader& rd)
 {
     XrrStrView text = rd.r_str();
@@ -370,6 +387,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::WEATHER_SYNC:      handle_weather_sync(L, rd); return true;
     case XrrMsgType::EMISSION_SYNC_WITH: handle_emission_sync_with(L, rd); return true;
     case XrrMsgType::GAME_NEWS:         handle_game_news(rd); return true;
+    case XrrMsgType::WORLD_HUD_TIMER:   handle_hud_timer(L, rd); return true;
     case XrrMsgType::WARFARE_TIP:       handle_warfare_tip(L, rd); return true;
     case XrrMsgType::ANOMALY_ZONES_SYNC: handle_anomaly_zones_sync(L, rd); return true;
     case XrrMsgType::PULSE_ANOMALY:      handle_pulse_anomaly(L, rd, sender); return true;
