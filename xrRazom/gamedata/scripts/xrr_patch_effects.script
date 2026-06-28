@@ -105,6 +105,24 @@ local function relay_window()
     return scene_active() or talking()
 end
 
+-- Per-player UI camera effectors: item/weapon swap tilt (actor_effects
+-- Update_ItemSwap / weapon lower-raise → camera_effects\switch\*), gasmask swipe
+-- (camera_effects\weapon\*), headlamp toggle (camera_effects\headlamp\*). These
+-- are local cosmetic feedback tied to the local player's own actions and must
+-- NEVER relay — otherwise the host swapping a weapon tilts the peer's camera
+-- whenever a scene window happens to be open. Scripted scene shakes come through
+-- the Tier-1 xr_effects wraps, not these direct level.* calls, so excluding them
+-- here costs nothing.
+local LOCAL_CAM_DIRS = { "\\switch\\", "\\weapon\\", "\\headlamp\\" }
+local function is_local_cam(anm)
+    if not anm then return false end
+    local s = tostring(anm)
+    for i = 1, #LOCAL_CAM_DIRS do
+        if s:find(LOCAL_CAM_DIRS[i], 1, true) then return true end
+    end
+    return false
+end
+
 local function send_fx(kind, name, id, loop, param)
     if XrrWorld() then
         XrrWorld():SendWorldEffector(kind, name or "", id or 0,
@@ -253,7 +271,9 @@ local function apply_level_hooks()
         _add_cam(...)
         if XrrIsHosted() and not _in_wrap and relay_window() then
             local anm, id, looped, cb, fov = ...
-            send_fx(K_CAM, anm, id, looped, fov or 0)
+            if not is_local_cam(anm) then
+                send_fx(K_CAM, anm, id, looped, fov or 0)
+            end
         end
     end
 
