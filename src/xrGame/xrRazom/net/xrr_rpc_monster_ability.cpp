@@ -17,6 +17,7 @@
 #include "ai/monsters/controller/controller_psy_hit_effector.h"
 #include "ai/monsters/burer/burer.h"
 #include "ai/monsters/bloodsucker/bloodsucker.h"
+#include "ai/monsters/poltergeist/poltergeist.h"
 #include "ai/monsters/bloodsucker/bloodsucker_vampire_effector.h"
 #include "ai/monsters/ai_monster_utils.h"
 #include "ai/monsters/ai_monster_effector.h"
@@ -72,6 +73,15 @@ void xrr_broadcast_monster_ability_effect(u32 source_host_id,
     w.w_f32(dir_z);
 
     mgr->send_rpc_all(XrrMsgType::MONSTER_ABILITY_EFFECT, w.buf);
+}
+
+// Host → specific peer: poltergeist per-peer detection factor.  Thin wrapper over
+// the proxy-routed sender; carries the 0..1 factor in param1.  Called from
+// CPoltergeist::update_detection on the host.
+void xrr_send_polter_detection(u16 source_host_id, u16 proxy_host_id, float factor)
+{
+    xrr_send_monster_ability_effect(u32(proxy_host_id), u32(source_host_id),
+                                    ME_POLTER_DETECT, 0, factor, 0.f, 0.f, 0.f);
 }
 
 // ── Peer-side state ─────────────────────────────────────────────────────────
@@ -504,6 +514,24 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
             CParticlesObject* ps = CParticlesObject::Create(death_particle, TRUE);
             ps->SetXFORM(xf);
             ps->Play(false);
+        }
+        break;
+    }
+
+    case ME_POLTER_DETECT:
+    {
+        // Host-authoritative per-peer detection factor for this poltergeist.  Store it
+        // on the mirror; its update_detection (mirror branch) applies the screen tint +
+        // radar visibility to THIS peer's local actor using the same vanilla machinery
+        // the host uses for itself.  Single source of truth — the mirror never
+        // self-accumulates detection (it's AI-gated, so it would otherwise be wrong).
+        XrrNetManager* mgr = XrrNetManager::get();
+        if (mgr)
+        {
+            u16 mirror_id = mgr->mirrors().client_id_by_uid(source_uid);
+            CObject* src = (mirror_id != u16(-1)) ? Level().Objects.net_Find(mirror_id) : nullptr;
+            if (CPoltergeist* polter = smart_cast<CPoltergeist*>(src))
+                polter->xrr_set_detection_factor(param1);
         }
         break;
     }

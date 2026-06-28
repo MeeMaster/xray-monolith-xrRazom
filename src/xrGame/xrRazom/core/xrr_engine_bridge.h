@@ -107,6 +107,12 @@ void xrr_on_missile_destroy(u16 local_id);
 void xrr_on_vampire_start(u16 target_id, u16 source_id);
 void xrr_on_vampire_end(u16 target_id, u16 source_id);
 
+// Host → specific peer: send a poltergeist's per-peer detection factor (0..1) so the
+// peer drives its OWN screen tint / radar visibility from its OWN proximity, computed
+// authoritatively on the host. source_host_id = the poltergeist; proxy_host_id = the
+// peer's avatar proxy. No-op outside an active session / if proxy isn't a player dummy.
+void xrr_send_polter_detection(u16 source_host_id, u16 proxy_host_id, float factor);
+
 class CEntityAlive;
 // Find the nearest alive player-dummy proxy within max_dist of the given position.
 // Returns nullptr if no session or no proxy in range. Used by monster AI to

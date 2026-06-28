@@ -158,12 +158,23 @@ void CPoltergeist::Load(LPCSTR section)
 	m_last_threat_id = u16(-1);
 	m_last_proxy_pos.set(0, 0, 0);
 
+	m_det_local = 0.f;
+	m_det_proxy = 0.f;
+	m_pp_factor = 0.f;
+	m_det_proxy_sent_id = u16(-1);
+	m_det_proxy_sent_factor = -1.f;
+	m_det_proxy_sent_time = 0;
+
 	PostLoad(section);
 }
 
 float CPoltergeist::get_post_process_factor() const
 {
-	float factor = m_current_detection_level / m_detection_success_level;
+	// Drives the attached PP effector's strength each frame. m_pp_factor is the
+	// local-observer factor: on the host it's the host-actor-only detection, on a
+	// peer mirror it's the value synced from the host (xrr_set_detection_factor).
+	// This is what decouples the host's screen from a peer's proximity.
+	float factor = m_pp_factor;
 	clamp(factor, 0.f, 1.f);
 	return factor;
 }
@@ -186,9 +197,27 @@ void CPoltergeist::remove_pp_effector()
 
 void CPoltergeist::update_detection()
 {
+	// PEER mirror: detection is host-authoritative. The factor arrives via
+	// ME_POLTER_DETECT (xrr_set_detection_factor) and we apply it to the local actor's
+	// screen/radar with the same machinery the host uses for itself. We must NOT
+	// self-accumulate here — a mirror is AI-gated (it never aggros or takes the Hit()
+	// max-out), so its own detection would be wrong: the "host got the tint, peer
+	// didn't" bug. m_current_detection_level is irrelevant on the peer (AI is host-side).
+	if (xrr_is_mirror_npc(ID()))
+	{
+		apply_local_detection_effect(m_pp_factor);
+		return;
+	}
+
 	if (!check_work_condition())
 	{
 		remove_pp_effector();
+		m_det_local = 0.f;
+		m_det_proxy = 0.f;
+		m_pp_factor = 0.f;
+		m_last_threat_id = u16(-1);
+		SetActorVisibility(ID(), 0.f);
+		send_proxy_detection();   // clear the tint on whichever peer we were feeding
 		return;
 	}
 
@@ -206,7 +235,9 @@ void CPoltergeist::update_detection()
 		float const speed_fac  = get_detection_speed_factor();
 		Fvector const self_pos = Position();
 
-		// Actor contribution
+		// Host actor contribution → m_det_local (drives the HOST's OWN screen/radar)
+		// AND the AI level. m_current_detection_level is fed exactly as before, so
+		// detected_enemy() / aggro behaviour is unchanged.
 		if (Actor() && Actor()->g_Alive())
 		{
 			Fvector const actor_pos = Actor()->Position();
@@ -218,12 +249,16 @@ void CPoltergeist::update_detection()
 				float const raw_s = m_last_actor_pos.distance_to(actor_pos) / time_passed_sec;
 				float const spd   = powf(1.f + raw_s, speed_fac) - 1.f;
 				float const psy   = Actor()->conditions().GetHitImmunity(ALife::eHitTypeTelepatic);
-				m_current_detection_level += time_passed_sec * 0.03f * psy * rfac * spd;
+				float const add   = time_passed_sec * 0.03f * psy * rfac * spd;
+				m_current_detection_level += add;
+				m_det_local               += add;
 			}
 			m_last_actor_pos = actor_pos;
 		}
 
-		// Peer proxy contribution (closest proxy only)
+		// Peer proxy contribution (closest proxy only) → m_det_proxy (streamed to that
+		// peer) AND the AI level. Nearest-only matches the existing AI model; with 3+
+		// players only the closest peer gets the tint, an accepted limitation.
 		CEntityAlive* proxy = xrr_find_nearest_proxy(self_pos, far_range);
 		if (proxy)
 		{
@@ -240,16 +275,20 @@ void CPoltergeist::update_detection()
 				{
 					last = proxy_pos;
 					m_last_threat_id = pid;
+					m_det_proxy = 0.f;   // start fresh for a newly-closest peer
 				}
 				float const raw_s = last.distance_to(proxy_pos) / time_passed_sec;
 				float const spd   = powf(1.f + raw_s, speed_fac) - 1.f;
-				m_current_detection_level += time_passed_sec * 0.03f * rfac * spd;
+				float const add   = time_passed_sec * 0.03f * rfac * spd;
+				m_current_detection_level += add;
+				m_det_proxy               += add;
 				last = proxy_pos;
 			}
 		}
 		else
 		{
 			m_last_threat_id = u16(-1);
+			m_det_proxy = 0.f;
 		}
 	}
 	else if (time_passed_sec >= 2.f)
@@ -257,18 +296,44 @@ void CPoltergeist::update_detection()
 		if (Actor() && Actor()->g_Alive())
 			m_last_actor_pos = Actor()->Position();
 		m_last_threat_id = u16(-1);
+		m_det_proxy = 0.f;
 	}
 
-	m_current_detection_level -= time_passed_sec * get_detection_loose_speed();
-	m_current_detection_level = (m_current_detection_level < 0) ? 0.f : m_current_detection_level;
+	float const decay = time_passed_sec * get_detection_loose_speed();
 
-	if (m_current_detection_level > m_detection_max_level)
-		m_current_detection_level = m_detection_max_level;
+	m_current_detection_level -= decay;
+	if (m_current_detection_level < 0.f) m_current_detection_level = 0.f;
+	if (m_current_detection_level > m_detection_max_level) m_current_detection_level = m_detection_max_level;
 
-	SetActorVisibility(ID(), get_post_process_factor());
+	m_det_local -= decay;
+	if (m_det_local < 0.f) m_det_local = 0.f;
+	if (m_det_local > m_detection_max_level) m_det_local = m_detection_max_level;
+
+	m_det_proxy -= decay;
+	if (m_det_proxy < 0.f) m_det_proxy = 0.f;
+	if (m_det_proxy > m_detection_max_level) m_det_proxy = m_detection_max_level;
+
+	// Host's OWN screen/radar, from the host-actor-only level (no proxy leak).
+	m_pp_factor = m_det_local / m_detection_success_level;
+	clamp(m_pp_factor, 0.f, 1.f);
+	apply_local_detection_effect(m_pp_factor);
+
+	// Stream the nearest proxy its own factor so that peer drives its own effect.
+	send_proxy_detection();
+}
+
+// Apply the local-observer detection effect (PP screen tint + radar visibility) from
+// a 0..1 factor. Shared by the host path (host-actor level) and the peer-mirror path
+// (host-synced factor). The PP effector pulls its strength each frame from
+// get_post_process_factor() == m_pp_factor, so callers must set m_pp_factor first.
+void CPoltergeist::apply_local_detection_effect(float factor)
+{
+	clamp(factor, 0.f, 1.f);
+
+	SetActorVisibility(ID(), factor);
 
 	if (Actor() && Actor()->g_Alive() &&
-		m_current_detection_level > 0.01f && m_detection_pp_effector_name && m_detection_pp_effector_name[0])
+		factor > 0.001f && m_detection_pp_effector_name && m_detection_pp_effector_name[0])
 	{
 		if (!m_detection_pp_type_index)
 		{
@@ -284,6 +349,41 @@ void CPoltergeist::update_detection()
 	{
 		RemoveEffector(Actor(), m_detection_pp_type_index);
 		m_detection_pp_type_index = 0;
+	}
+}
+
+// Host → nearest peer proxy: stream that peer its own detection factor (throttled to
+// ≤10 Hz, on meaningful change). On a peer / single-player / peerless host the send is
+// a no-op (xrr_is_host() false, or player_dummy_peer_netid resolves to nothing).
+void CPoltergeist::send_proxy_detection()
+{
+	if (!xrr_is_host()) return;
+
+	u16   pid    = m_last_threat_id;
+	float factor = (pid != u16(-1)) ? (m_det_proxy / m_detection_success_level) : 0.f;
+	clamp(factor, 0.f, 1.f);
+
+	// Nearest proxy changed (or cleared): clear the tint on the peer we were feeding.
+	if (m_det_proxy_sent_id != u16(-1) && m_det_proxy_sent_id != pid)
+	{
+		xrr_send_polter_detection(ID(), m_det_proxy_sent_id, 0.f);
+		m_det_proxy_sent_id     = u16(-1);
+		m_det_proxy_sent_factor = -1.f;
+	}
+
+	if (pid == u16(-1)) return;
+
+	u32  const now        = Device.dwTimeGlobal;
+	bool const big_change = _abs(factor - m_det_proxy_sent_factor) > 0.02f;
+	bool const zero_edge  = (factor <= 0.001f && m_det_proxy_sent_factor > 0.001f);
+	bool const min_iv     = (now - m_det_proxy_sent_time) >= 100;   // ≤ 10 Hz
+
+	if ((big_change && min_iv) || zero_edge)
+	{
+		xrr_send_polter_detection(ID(), pid, factor);
+		m_det_proxy_sent_id     = pid;
+		m_det_proxy_sent_factor = factor;
+		m_det_proxy_sent_time   = now;
 	}
 }
 
@@ -473,6 +573,7 @@ void CPoltergeist::Hit(SHit* pHDS)
 	if (pHDS->who == Actor())
 	{
 		m_current_detection_level = m_detection_max_level;
+		m_det_local               = m_detection_max_level;   // keep the local hit-flash
 	}
 
 	inherited::Hit(pHDS);

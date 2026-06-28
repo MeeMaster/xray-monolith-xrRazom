@@ -49,6 +49,20 @@ class CPoltergeist : public CBaseMonster,
 	float m_detection_success_level;
 	float m_detection_max_level;
 
+	// xrRazom — per-observer detection so each player feels the screen tint from
+	// their OWN proximity (the old single m_current_detection_level conflated host
+	// actor + peer proxy + AI aggro into one scalar applied to the host's screen).
+	//  m_det_local  : host-actor-only level — drives the HOST's own screen/radar.
+	//  m_det_proxy  : nearest peer-proxy level — sent to that peer (host-authoritative).
+	//  m_pp_factor  : 0..1 factor the local screen effect reads (host: m_det_local/
+	//                 success; peer mirror: the value synced from the host).
+	float m_det_local;
+	float m_det_proxy;
+	float m_pp_factor;
+	u16   m_det_proxy_sent_id;
+	float m_det_proxy_sent_factor;
+	u32   m_det_proxy_sent_time;
+
 public:
 	bool m_detect_without_sight;
 
@@ -91,6 +105,14 @@ public:
 
 
 	IC bool is_hidden() { return state_invisible; }
+
+	// xrRazom — peer mirror: store + apply the host-authoritative detection factor
+	// (0..1). Applied HERE (RPC-dispatch context, always runs) rather than relying on
+	// the mirror's UpdateCL/update_detection, which is processing-gated and unreliable
+	// on the peer (same trap the particle fix avoided). Once added, the PP camera
+	// effector reads get_post_process_factor() each frame in the camera loop, so the
+	// tint animates smoothly between the ~10 Hz factor updates without needing UpdateCL.
+	void xrr_set_detection_factor(float f) { m_pp_factor = f; apply_local_detection_effect(f); }
 
 
 	// Poltergeist ability
@@ -142,6 +164,11 @@ private:
 	float get_detection_speed_factor();
 	float get_detection_success_level();
 	float xr_stdcall get_post_process_factor() const;
+
+	// xrRazom — apply the local-observer screen tint + radar visibility from `factor`
+	// (shared by host and peer-mirror paths); send the nearest proxy its own factor.
+	void apply_local_detection_effect(float factor);
+	void send_proxy_detection();
 
 public:
 #ifdef DEBUG
