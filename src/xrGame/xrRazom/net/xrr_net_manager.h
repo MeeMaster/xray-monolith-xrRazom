@@ -598,6 +598,9 @@ public:
     void    rpc_hud_timer(u8 action, pcstr timer_id, pcstr string_id,
                           u8 type, u32 value_ms);
 
+    // Cosmetic effector mirror — host → all peers (see WORLD_EFFECTOR).
+    void    rpc_world_effector(u8 kind, pcstr name, u16 id, u8 loop, float param);
+
     // Peer → host: faction/loadout selection from the new-game menu (PEER_CHARACTER_SELECT).
     // items carry only section + count; the host builds the authoritative PeerPlayerData.
     void    send_character_select(pcstr faction, u32 money,

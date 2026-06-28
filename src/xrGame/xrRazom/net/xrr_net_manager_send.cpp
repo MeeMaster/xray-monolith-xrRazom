@@ -1466,6 +1466,18 @@ void XrrNetManager::rpc_hud_timer(u8 action, pcstr timer_id, pcstr string_id,
     send_rpc_all(XrrMsgType::WORLD_HUD_TIMER, w.buf);
 }
 
+void XrrNetManager::rpc_world_effector(u8 kind, pcstr name, u16 id, u8 loop, float param)
+{
+    if (!is_host()) return;
+    XrrWriter w;
+    w.w_u8(kind);
+    w.w_str(name ? name : "");
+    w.w_u16(id);
+    w.w_u8(loop);
+    w.w_f32(param);
+    send_rpc_all(XrrMsgType::WORLD_EFFECTOR, w.buf);
+}
+
 void XrrNetManager::rpc_warfare_tip(u64 target_netid, pcstr text)
 {
     if (!is_host()) return;

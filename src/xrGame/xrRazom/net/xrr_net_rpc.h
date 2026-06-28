@@ -633,6 +633,25 @@ enum class XrrMsgType : u8
     // info portion). action 1 = start, 0 = stop. type 0 = inc, 1 = dec.
     // Payload: u8 action, str timer_id, str string_id, u8 type, u32 value_ms.
     WORLD_HUD_TIMER       = 0x93,
+
+    // WORLD_EFFECTOR — host → all peers (cosmetic): mirror a scripted camera /
+    // post-process / complex effector, a 2D actor sound, or an actor particle stop.
+    // The xr_effects.script condlist effects (run_cam_effector, run_postprocess,
+    // play_sound_on_actor, the lab/quest shakes & fades, …) act on the local
+    // machine's db.actor / level only — they fire on the machine whose
+    // host-authoritative condlist runs them (host-only), so a peer in the same
+    // scripted scene sees and hears nothing. The host wraps those xr_effects entry
+    // points (xrr_patch_effects) and broadcasts here; the peer (OnWorldEffector)
+    // replays the same level.* primitive. Purely visual/audible — drives NO state
+    // (quest completion still flows through the synced info portion). Same pattern
+    // as WORLD_HUD_TIMER, one layer out. Generic — every wrapped effect is mirrored.
+    // kind: 0 stop_cam, 1 cam, 2 pp, 3 remove_pp, 4 complex, 5 remove_complex,
+    //       6 sound2d_on_actor, 7 stop_particle, 8 set_pp_effector_factor.
+    // The handler (handle_world_effector) is kind-agnostic — it forwards
+    // kind/name/id/loop/param to Lua OnWorldEffector, so new kinds are Lua-only.
+    // Payload: u8 kind, str name, u16 id, u8 loop, f32 param (fov for cam / factor
+    //          for kind 8, else 0).
+    WORLD_EFFECTOR        = 0x94,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

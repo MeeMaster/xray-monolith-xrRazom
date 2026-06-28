@@ -1,0 +1,388 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Module: Effector Mirror — host → peers cosmetic relay (WORLD_EFFECTOR).
+
+  Two tiers, because two kinds of effector live on the same engine primitives:
+
+  TIER 1 — DISCRETE WORLD EFFECTS (always relayed).
+    xr_effects.script condlist effects (sr_cutscene shakes, scripted fades, 2D
+    actor sounds, lab/quest gluks). These are host-authoritative WORLD events:
+    they should always reach the peer, in any context (no dialog required). We
+    wrap the xr_effects entry points and broadcast unconditionally — same as the
+    sr_timer WORLD_HUD_TIMER mirror.
+
+  TIER 2 — PER-PLAYER PSY / DISORIENTATION VISUALS (scene-gated relay).
+    arszi_psy (psy-health blur/alcohol/snd_shock), sr_deimos (fear zone),
+    sr_psy_antenna, etc. emit blur.ppe / alcohol.ppe / set_pp_effector_factor
+    DIRECTLY via level.* — they never pass through xr_effects. These are normally
+    PER-PLAYER (each player's own psy) and MUST stay local: you don't want the
+    host's psy-zone blur on the peer's screen. But scripted cinematic scenes (the
+    Chernobog "Mortal Sin" confrontation) drain the host's psy to disorient them,
+    and the peer in the same scene should see it too. We catch these by hooking
+    the level.* effector primitives, and relay them ONLY while the host is in a
+    dialog (db.actor:is_talking()) — the scene gate. Outside a dialog, normal
+    per-player psy stays local.
+
+  DEDUP. A Tier-1 effect's orig() calls a level.* primitive too, so the Tier-2
+  hook would double it. Guarded by `_in_wrap`: while an xr_effects wrap runs its
+  original, the level hooks suppress their broadcast (Tier 1 already sent it).
+
+  REMOVES are relayed ungated (self-heal: a psy effect added during a dialog but
+  removed after it still clears on the peer). Safe because the peer applies every
+  relayed effector in an OFFSET id-space (id + RELAY_ID_OFFSET), so a stray remove
+  can never touch a peer-LOCAL effector id (sleep fade id 10, the peer's own
+  arszi 5600-5609, HUD statics, …).
+
+  Hooked at the xr_effects.* / level.* level, NOT broadcast from inside the psy
+  scripts — keeps the model engine-aligned and addon-agnostic.
+]]
+
+-- WORLD_EFFECTOR kinds — must match the C++ comment in xrr_net_rpc.h and the
+-- generic forwarder in xrr_rpc_world.cpp (handle_world_effector). The C++ side is
+-- kind-agnostic (forwards kind/name/id/loop/param), so kind 8 needs no rebuild.
+local K_STOPCAM    = 0
+local K_CAM        = 1
+local K_PP         = 2
+local K_RMPP       = 3
+local K_COMPLEX    = 4
+local K_RMCOMPLEX  = 5
+local K_SND        = 6
+local K_PARTICLE   = 7
+local K_SETFACTOR  = 8   -- set_pp_effector_factor(id, factor)
+
+-- Peer applies relayed effectors in a separate id-space so they can never
+-- collide with a peer-local effector handle.
+local RELAY_ID_OFFSET = 30000
+
+-- Set true while an xr_effects whitelist wrap runs its original, so the level.*
+-- hooks don't double-broadcast what Tier 1 already sent.
+local _in_wrap = false
+
+-- set_pp_effector_factor throttle (it's a per-frame call).
+local FACTOR_MIN_DELTA = 0.02
+local FACTOR_MIN_MS    = 150
+local _factor_last     = {}   -- [id] = { v = factor, t = time_global }
+
+local function talking()
+    local a = db.actor
+    return a and a:is_talking()
+end
+
+-- Cinematic psy/disorientation scenes where the host's OWN psy is drained by
+-- host-authoritative quest logic — so the effects fire on the HOST regardless of
+-- which player is in the dialog (observed: peer talks to Chernobog, host gets the
+-- wobble/tint). These info portions are synced, so the host sees them as soon as
+-- either player's dialog progression sets them. Gate the Tier-2 relay on them so
+-- the host mirrors its psy visuals to peers for the duration of the scene.
+-- Extend this list for any future scripted psy cutscene.
+-- Each entry: { start = portion that opens the window, stop = portion that closes
+-- it (optional — omit for "active once set"). Window = has(start) and not has(stop).
+local SCENE_PORTIONS = {
+    -- Greh / Sabaoth ("Sin Grandmaster") confrontation, katacomb_hospital.
+    -- Dialog kat_greh_sabaoth_mortal_sin is gated has_info(kat_greh_sabaoth_call)
+    -- and gives kat_greh_sabaoth_mortal_sin at the end (→ fade + gimlet_teleport).
+    { start = "kat_greh_sabaoth_call", stop = "kat_greh_sabaoth_mortal_sin" },
+    -- Mortal Sin decisive-blow finale.
+    { start = "ms_decisive_blow" },
+}
+
+local function scene_active()
+    for i = 1, #SCENE_PORTIONS do
+        local s = SCENE_PORTIONS[i]
+        if has_alife_info(s.start) and not (s.stop and has_alife_info(s.stop)) then
+            return true
+        end
+    end
+    return false
+end
+
+-- Tier-2 relay window: open while a scripted psy scene is active OR the host is
+-- in a dialog. The scene gate covers the host-authoritative case (peer talks,
+-- host suffers); is_talking covers a host-driven psy cutscene.
+local function relay_window()
+    return scene_active() or talking()
+end
+
+local function send_fx(kind, name, id, loop, param)
+    if XrrWorld() then
+        XrrWorld():SendWorldEffector(kind, name or "", id or 0,
+                                     loop and 1 or 0, param or 0)
+    end
+end
+
+-- Tier 1 broadcast: discrete world effect, always relayed (host only).
+local function bcast(kind, name, id, loop, param)
+    if XrrIsHosted() then send_fx(kind, name, id, loop, param) end
+end
+
+-- Run an xr_effects original with the dedup guard raised.
+local function run_orig(orig, a, b, c)
+    _in_wrap = true
+    local ok, err = pcall(orig, a, b, c)
+    _in_wrap = false
+    if not ok then printf("[xrRazom][effects] orig error: %s", tostring(err)) end
+end
+
+-- ============================================================
+-- TIER 1 — xr_effects entry-point wraps (always relay)
+-- ============================================================
+local function apply_xr_effects_wraps()
+    if not xr_effects then
+        log("[xrRazom][effects] INSTALL FAILED: xr_effects module missing")
+        return
+    end
+
+    local _run_cam = xr_effects.run_cam_effector
+    xr_effects.run_cam_effector = function(actor, npc, p)
+        run_orig(_run_cam, actor, npc, p)
+        if p and p[1] then
+            local num = 1000 + math.random(100)
+            if p[2] and type(p[2]) == "number" and p[2] > 0 then num = p[2] end
+            bcast(K_CAM, p[1], num, p[3] == "true", 0)
+        end
+    end
+
+    local _run_cam_g = xr_effects.run_cam_effector_global
+    xr_effects.run_cam_effector_global = function(actor, npc, p)
+        run_orig(_run_cam_g, actor, npc, p)
+        if p and p[1] then
+            local num = 1000 + math.random(100)
+            if p[2] and type(p[2]) == "number" and p[2] > 0 then num = p[2] end
+            local fov = device().fov
+            if p[3] ~= nil and type(p[3]) == "number" then fov = p[3] end
+            bcast(K_CAM, p[1], num, false, fov)
+        end
+    end
+
+    local _stop_cam = xr_effects.stop_cam_effector
+    xr_effects.stop_cam_effector = function(actor, npc, p)
+        run_orig(_stop_cam, actor, npc, p)
+        if p and p[1] and type(p[1]) == "number" and p[1] > 0 then
+            bcast(K_STOPCAM, "", p[1], false, 0)
+        end
+    end
+
+    local _run_pp = xr_effects.run_postprocess
+    xr_effects.run_postprocess = function(actor, npc, p)
+        run_orig(_run_pp, actor, npc, p)
+        if p and p[1] and ini_sys:section_exist(p[1]) then
+            local num = 2000 + math.random(100)
+            if p[2] and type(p[2]) == "number" and p[2] > 0 then num = p[2] end
+            bcast(K_COMPLEX, p[1], num, false, 0)
+        end
+    end
+
+    local _stop_pp = xr_effects.stop_postprocess
+    xr_effects.stop_postprocess = function(actor, npc, p)
+        run_orig(_stop_pp, actor, npc, p)
+        if p and p[1] and type(p[1]) == "number" and p[1] > 0 then
+            bcast(K_RMCOMPLEX, "", p[1], false, 0)
+        end
+    end
+
+    -- 2D scripted sound on the actor (raw sound_object — not an NPC bark, so the
+    -- CSoundPlayer SOUND hook never sees it).
+    local _snd_actor = xr_effects.play_sound_on_actor
+    xr_effects.play_sound_on_actor = function(actor, obj, p)
+        run_orig(_snd_actor, actor, obj, p)
+        if p and p[1] then bcast(K_SND, p[1], 0, false, 0) end
+    end
+
+    -- Quest cinematic black-screen fades.
+    local _create_sts = xr_effects.create_special_task_squad
+    xr_effects.create_special_task_squad = function(actor, npc, p)
+        run_orig(_create_sts, actor, npc, p)
+        bcast(K_PP, "black.ppe", 1500, false, 0)
+    end
+
+    local _remove_sts = xr_effects.remove_special_task_squad
+    xr_effects.remove_special_task_squad = function(actor, npc, p)
+        run_orig(_remove_sts, actor, npc, p)
+        bcast(K_PP, "black.ppe", 1313, false, 0)
+    end
+
+    -- Lab / Sarcofag shakes + psy blackout sounds (affect sounds bypass SOUND hook).
+    local _aes = xr_effects.aes_earthshake
+    xr_effects.aes_earthshake = function(npc)
+        run_orig(_aes, npc)
+        bcast(K_CAM, "earthquake", 1974, false, 0)
+        bcast(K_SND, "ambient\\earthquake", 0, false, 0)
+    end
+
+    local _yan = xr_effects.yan_gluk
+    xr_effects.yan_gluk = function(actor, npc)
+        run_orig(_yan, actor, npc)
+        bcast(K_CAM, "earthquake", 1974, false, 0)
+        bcast(K_SND, "affects\\psy_blackout_l", 0, false, 0)
+        bcast(K_SND, "affects\\psy_blackout_r", 0, false, 0)
+    end
+
+    local _x18 = xr_effects.x18_gluk
+    xr_effects.x18_gluk = function(actor, npc)
+        run_orig(_x18, actor, npc)
+        bcast(K_PP,  "blink.ppe", 234, false, 0)
+        bcast(K_CAM, "earthquake", 1974, false, 0)
+        bcast(K_SND, "affects\\tinnitus3a", 0, false, 0)
+        bcast(K_SND, "affects\\psy_blackout_l", 0, false, 0)
+        bcast(K_SND, "affects\\psy_blackout_r", 0, false, 0)
+    end
+
+    local _warlab = xr_effects.warlab_stop_particle
+    xr_effects.warlab_stop_particle = function(actor, npc, p)
+        run_orig(_warlab, actor, npc, p)
+        bcast(K_PARTICLE, "anomaly2\\control_monolit_holo|link", 0, false, 0)
+    end
+end
+
+-- ============================================================
+-- TIER 2 — level.* primitive hooks (scene-gated; psy pipe)
+-- ============================================================
+-- Adds + factor relay only while the host is in a dialog; removes relay always
+-- (self-heal). All suppressed while a Tier-1 wrap runs (_in_wrap).
+local function apply_level_hooks()
+    local function strip_anm(anm)
+        return (tostring(anm):match("([^\\/]+)%.anm$")) or tostring(anm)
+    end
+
+    -- Hooks forward args verbatim (...) to the original so luabind arity matching
+    -- is never disturbed (e.g. add_cam_effector with or without the fov arg).
+    local _add_cam = level.add_cam_effector
+    level.add_cam_effector = function(...)
+        _add_cam(...)
+        if XrrIsHosted() and not _in_wrap and relay_window() then
+            local anm, id, looped, cb, fov = ...
+            send_fx(K_CAM, anm, id, looped, fov or 0)
+        end
+    end
+
+    local _rem_cam = level.remove_cam_effector
+    level.remove_cam_effector = function(...)
+        _rem_cam(...)
+        if XrrIsHosted() and not _in_wrap then
+            local id = ...
+            send_fx(K_STOPCAM, "", id, false, 0)
+        end
+    end
+
+    local _add_pp = level.add_pp_effector
+    level.add_pp_effector = function(...)
+        _add_pp(...)
+        if XrrIsHosted() and not _in_wrap and relay_window() then
+            local name, id, looped = ...
+            send_fx(K_PP, name, id, looped, 0)
+        end
+    end
+
+    local _rem_pp = level.remove_pp_effector
+    level.remove_pp_effector = function(...)
+        _rem_pp(...)
+        if XrrIsHosted() and not _in_wrap then
+            local id = ...
+            send_fx(K_RMPP, "", id, false, 0)
+        end
+    end
+
+    local _add_cx = level.add_complex_effector
+    level.add_complex_effector = function(...)
+        _add_cx(...)
+        if XrrIsHosted() and not _in_wrap and relay_window() then
+            local name, id = ...
+            send_fx(K_COMPLEX, name, id, false, 0)
+        end
+    end
+
+    local _rem_cx = level.remove_complex_effector
+    level.remove_complex_effector = function(...)
+        _rem_cx(...)
+        if XrrIsHosted() and not _in_wrap then
+            local id = ...
+            send_fx(K_RMCOMPLEX, "", id, false, 0)
+        end
+    end
+
+    local _set_factor = level.set_pp_effector_factor
+    level.set_pp_effector_factor = function(...)
+        _set_factor(...)
+        if XrrIsHosted() and not _in_wrap and relay_window() then
+            local id, factor = ...
+            local now  = time_global()
+            local prev = _factor_last[id]
+            if (not prev)
+               or (math.abs(prev.v - factor) > FACTOR_MIN_DELTA)
+               or (now - prev.t > FACTOR_MIN_MS) then
+                _factor_last[id] = { v = factor, t = now }
+                send_fx(K_SETFACTOR, "", id, false, factor)
+            end
+        end
+    end
+end
+
+function apply()
+    apply_xr_effects_wraps()
+    apply_level_hooks()
+end
+
+-- ============================================================
+-- PEER RECEIVE HANDLER (C++ handle_world_effector → OnWorldEffector)
+-- ============================================================
+-- Replays with the SAME level.* primitive in an OFFSET id-space. No callback on
+-- cam effectors (the host's callback pokes scheme signals that only exist there).
+function OnWorldEffector(kind, name, id, loop, param)
+    if not db.actor then return end
+    local rid = (id or 0) + RELAY_ID_OFFSET
+
+    if kind == K_STOPCAM then
+        level.remove_cam_effector(rid)
+
+    elseif kind == K_CAM then
+        if not name or name == "" then return end
+        local path
+        if name:find("%.anm$") or name:find("[\\/]") then
+            path = name                                   -- full path (level-hook origin)
+        else
+            path = "camera_effects\\" .. name .. ".anm"   -- bare name (xr_effects origin)
+        end
+        -- Pass fov VERBATIM. cam_fov ~= 0 makes the engine set
+        -- m_bAbsolutePositioning=true (camera jumps to the anim's absolute world
+        -- coords); the host sends 0 for relative wobbles, so 0 must stay 0.
+        -- Substituting device().fov here was what flung the peer camera away.
+        level.add_cam_effector(path, rid, loop == 1, "", param or 0)
+
+    elseif kind == K_PP then
+        if name and name ~= "" then level.add_pp_effector(name, rid, loop == 1) end
+
+    elseif kind == K_RMPP then
+        level.remove_pp_effector(rid)
+
+    elseif kind == K_COMPLEX then
+        if name and name ~= "" then level.add_complex_effector(name, rid) end
+
+    elseif kind == K_RMCOMPLEX then
+        level.remove_complex_effector(rid)
+
+    elseif kind == K_SETFACTOR then
+        level.set_pp_effector_factor(rid, param or 0)
+
+    elseif kind == K_SND then
+        if name and name ~= "" then
+            local snd = sound_object(name)
+            if snd then snd:play(db.actor, 0, sound_object.s2d) end
+        end
+
+    elseif kind == K_PARTICLE then
+        if name and name ~= "" then
+            local particle, bone = name, "link"
+            local sep = name:find("|", 1, true)
+            if sep then
+                particle = name:sub(1, sep - 1)
+                bone     = name:sub(sep + 1)
+            end
+            db.actor:stop_particles(particle, bone)
+        end
+    end
+end
+
+-- Export to _G so the C++ dispatch (handle_world_effector) can find the handler.
+_G.OnWorldEffector = OnWorldEffector

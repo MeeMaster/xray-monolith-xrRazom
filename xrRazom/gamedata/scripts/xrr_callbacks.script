@@ -253,6 +253,10 @@ function on_game_start()
     -- [HOOK 1b-weather] Weather / time / emission sync (host broadcasts, peer suppresses autonomous).
     xrr_patch_weather.apply()
 
+    -- [HOOK 1b-effects] Cosmetic effector mirror — host broadcasts scripted cam/pp/
+    -- complex effectors, 2D actor sounds, particle stops (WORLD_EFFECTOR); peer replays.
+    xrr_patch_effects.apply()
+
     -- [HOOK 1c-guards] Peer-side host-guards for vanilla task functor tables.
     -- Must run before xrr_patch_quests.apply().
     xrr_patch_task_guards.apply()
