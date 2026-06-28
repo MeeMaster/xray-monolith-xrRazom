@@ -17,6 +17,7 @@
 #include "alife_object_registry.h"
 #include "Inventory.h"
 #include "Weapon.h"
+#include "PDA.h"
 #include "InventoryOwner.h"
 #include "CustomMonster.h"
 #include "ai/monsters/basemonster/base_monster.h"
@@ -359,8 +360,22 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
             pcstr visual_name = a->cNameVisual().c_str();
             pcstr weapon_sec  = "";
             u8    active_slot = static_cast<u8>(a->inventory().GetActiveSlot());
-            if (PIItem item = a->inventory().ActiveItem())
-                weapon_sec = item->object().cNameSect().c_str();
+            PIItem active     = a->inventory().ActiveItem();
+            // PDA (equipped or looted) must NOT enter the proxy weapon channel:
+            // a stalker can't hold a PDA as a weapon (CanPutInSlot false), so the
+            // joiner's ensure_weapon would spawn a stuck CPda in the proxy's weapon
+            // hand that blocks all further weapon/anim changes (see 88676ef7). The
+            // PDA pose flows through the detector channel instead (send_full →
+            // PLAYER_EQUIPPED detector_sec → XrrDeviceTorso::ePDA). Detect by class,
+            // not slot — a looted PDA is ActiveItem() outside PDA_SLOT. This is the
+            // join-snapshot counterpart of the four runtime sites in xrr_player_sync.cpp.
+            if (smart_cast<CPda*>(active))
+            {
+                active      = nullptr;
+                active_slot = NO_ACTIVE_SLOT;
+            }
+            if (active)
+                weapon_sec = active->object().cNameSect().c_str();
 
             // Use the host's own nickname rather than the actor CSE's
             // m_character_name — the latter is the actor section's default
