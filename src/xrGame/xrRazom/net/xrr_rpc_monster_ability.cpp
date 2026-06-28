@@ -487,6 +487,12 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
     case ME_POLTER_DEATH:
     {
         LPCSTR death_particle = nullptr;
+        // pos is the host's authoritative death location (m_current_position +
+        // target_height, packed by CPolterSpecialAbility::on_die). Use it as-is — the
+        // mirror is only consulted for the particle SECTION, never the position. An
+        // invisible poltergeist tracks m_current_position separately from its streamed
+        // Position(), so deriving the spot from src->Position() put the blood burst
+        // somewhere other than where the peer actually killed it.
         Fvector pos = { param1, dir_x, dir_y };
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
@@ -498,8 +504,6 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
                 LPCSTR sect = src->cNameSect().c_str();
                 if (pSettings->line_exist(sect, "Particles_Death"))
                     death_particle = pSettings->r_string(sect, "Particles_Death");
-                pos = src->Position();
-                pos.y += 1.f;
             }
         }
 
