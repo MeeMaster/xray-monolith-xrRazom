@@ -61,6 +61,11 @@ xrRazom/tools/_*.png
 3rd party mods/FDDA/*
 !3rd party mods/FDDA/README.md
 #
+# xrMPE Animations (Anomaly-GAMMA VOL1.2) — keep only the README.
+# ~95 MB of another author's redistributable OMF anim banks; payload stays on disk.
+3rd party mods/xrMPE Animations (Anomaly-GAMMA VOL1.2)/*
+!3rd party mods/xrMPE Animations (Anomaly-GAMMA VOL1.2)/README.md
+#
 # UA localization — keep the README + our patched ui_options.script (adds "ukr"
 # to the language dropdown); ignore the verbatim translations/textures/voices.
 3rd party mods/UA localization/gamedata/*

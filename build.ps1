@@ -37,6 +37,17 @@
     artifact). Off by default. Skipped under -SkipGamedata. Note: this sets the
     game language to ukr via localization.ltx.
 
+.PARAMETER XrMPE
+    Also pack the optional third-party "xrMPE Animations (Anomaly-GAMMA VOL1.2)"
+    third-person actor/NPC animation overhaul ("3rd party mods\xrMPE Animations
+    (Anomaly-GAMMA VOL1.2)\gamedata") into db/mods\12_xrmpe_anims_gamedata.db0 in
+    each install (and the -Zip artifact). Off by default. Skipped under
+    -SkipGamedata. NOTE: this is a GLOBAL change — its OMF banks override base
+    stalker/NPC animation for the real player and every NPC (the engine also still
+    globs our modded_stalker_animations\*.omf on top), and its mod_system LTX
+    retunes movement/weapon-pos game-wide (changes the co-op config fingerprint, so
+    deploy to both installs — which this does). Evaluation/cosmetic only.
+
 .EXAMPLE
     .\build.ps1
     .\build.ps1 -Config DX11
@@ -46,6 +57,7 @@
     .\build.ps1 -Zip
     .\build.ps1 -FDDA
     .\build.ps1 -SkipBuild -FDDA -UA
+    .\build.ps1 -SkipBuild -XrMPE
 #>
 param(
     [string] $Config          = "DX11-AVX",
@@ -56,7 +68,8 @@ param(
     [switch] $Force,
     [switch] $Zip,
     [switch] $FDDA,
-    [switch] $UA
+    [switch] $UA,
+    [switch] $XrMPE
 )
 
 Set-StrictMode -Version Latest
@@ -76,6 +89,7 @@ $ThirdPartyMods = Join-Path $Root "3rd party mods"
 $McmGamedata = Join-Path $ThirdPartyMods "MCM\gamedata"
 $FddaGamedata = Join-Path $ThirdPartyMods "FDDA\gamedata"
 $UaGamedata  = Join-Path $ThirdPartyMods "UA localization\gamedata"
+$XrmpeGamedata = Join-Path $ThirdPartyMods "xrMPE Animations (Anomaly-GAMMA VOL1.2)\gamedata"
 $XrrBinDir   = Join-Path $Root "xrRazom\bin"
 
 $PeerBin     = "D:\Games\Anomaly xrRazom Peer\bin"
@@ -90,6 +104,7 @@ $GameMods    = "D:\Games\Anomaly xrRazom\db\mods"
 $PeerMods    = "D:\Games\Anomaly xrRazom Peer\db\mods"
 $FddaDbName  = "10_fdda_gamedata.db0"
 $UaDbName    = "11_ua_localization_gamedata.db0"
+$XrmpeDbName = "12_xrmpe_anims_gamedata.db0"
 
 $MSBuild = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe"
 if (-not (Test-Path $MSBuild)) {
@@ -312,12 +327,13 @@ function Pack-OptionalMod([string]$modName, [string]$modGamedata, [string]$dbFil
 }
 
 if ($SkipGamedata) {
-    if ($FDDA -or $UA) {
+    if ($FDDA -or $UA -or $XrMPE) {
         Write-Host "  Skipping optional-mod pack (-SkipGamedata); existing db/mods kept." -ForegroundColor DarkYellow
     }
 } else {
-    if ($FDDA) { Pack-OptionalMod "FDDA cosmetic mod" $FddaGamedata $FddaDbName }
-    if ($UA)   { Pack-OptionalMod "UA localization"   $UaGamedata   $UaDbName }
+    if ($FDDA)  { Pack-OptionalMod "FDDA cosmetic mod"        $FddaGamedata  $FddaDbName }
+    if ($UA)    { Pack-OptionalMod "UA localization"          $UaGamedata    $UaDbName }
+    if ($XrMPE) { Pack-OptionalMod "xrMPE GAMMA animations"   $XrmpeGamedata $XrmpeDbName }
 }
 
 # ── Deploy OMF animations ────────────────────────────────────────────────────
@@ -405,8 +421,9 @@ if ($Zip) {
     # Optional third-party mods — packed db/mods archives (reuse what the deploy
     # step just produced in the host install; may be stale under -SkipGamedata).
     foreach ($opt in @(
-            @{ On = $FDDA; Db = $FddaDbName },
-            @{ On = $UA;   Db = $UaDbName })) {
+            @{ On = $FDDA;  Db = $FddaDbName },
+            @{ On = $UA;    Db = $UaDbName },
+            @{ On = $XrMPE; Db = $XrmpeDbName })) {
         if ($opt.On) {
             $src = Join-Path $GameMods $opt.Db
             if (Test-Path $src) {
