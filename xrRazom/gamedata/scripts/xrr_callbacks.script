@@ -152,104 +152,51 @@ local function heli_sync_proxy_targets()
     end
 end
 
--- Wraps actor_binder:update with a two-pass first-update gate. Pass 1 sends
--- CLIENT_READY (via bind_stalker_ext.actor_on_first_update) without letting the
--- inline first-update body run; pass 2 lets the original update run when
--- _G.XrrJoinSyncReady is true. Solo/host bypass; 5s timeout fallback.
-local _orig_actor_binder_update = nil
-
--- The dispatch-gate flip (GameLoaded / C++ m_game_loaded) normally rides
--- bind_stalker_ext.actor_on_first_update → SendScriptCallback. But that vanilla chain
--- (axr_main.make_callback) runs every registered callback directly, in nondeterministic
--- pairs() hash order, with NO error isolation. So if another mod's first-update callback
--- throws before ours — observed: actor_effects.stop_hud_motion → player_hud::StopScriptAnim
--- "invalid script_anim_part 255" — the batch aborts and our flip is skipped. The throw
--- propagates out of bind_stalker:update (bind_stalker.script:218, which nils bCheckStart
--- BEFORE calling actor_on_first_update, so first-update is single-shot and never re-fires).
--- Stranded gate = peer Phase-B never runs ("empty world" / actor-update-skip) and host
--- never serves CLIENT_READY ("session up but can't be joined", and the unprocessed inbound
--- queue piles up → the host stutter). Hash order is why it's rare.
+-- The dispatch-gate flip (GameLoaded / C++ m_game_loaded) rides the vanilla actor
+-- first-update: bind_stalker:update calls bind_stalker_ext.actor_on_first_update (bind_stalker
+-- line 218), which fan-outs SendScriptCallback("actor_on_first_update") to every registered
+-- callback — directly, in nondeterministic pairs() order, with NO pcall isolation. So another
+-- mod's first-update callback throwing (observed: actor_effects.stop_hud_motion →
+-- player_hud::StopScriptAnim "invalid script_anim_part 255") aborts the batch: our registered
+-- flip is skipped AND the throw propagates back out of bind_stalker:218, so the rest of the
+-- vanilla first-update body (give_info_portion, pda.fill_primary_objects, activate_slot,
+-- afterFirstUpdate=true at bind_stalker 220-230) is skipped too. first-update is single-shot
+-- (bCheckStart niled at :216 before the call), so the gate strands forever: a peer never runs
+-- Phase-B ("empty world"), a host never serves CLIENT_READY (inbound piles up → stutter).
+-- Hash order is why it's rare — and it strands the HOST's own world-entry too, before any peer
+-- connects, which is the host face of the bug.
 --
--- Guarded flip: runs actor_on_first_update once. It sets the gate before any throwable
--- side-effect, so a later RestoreSettings/activate_hud error can't re-close it.
-local function xrr_ensure_first_update()
-    if not _G.GameLoaded then
-        actor_on_first_update()
-    end
-end
+-- We can't fix this by overriding actor_binder:update: that's a luabind-bound binder method the
+-- engine resolves at instance-bind time, so a class-table swap (even with the right accessor)
+-- never reaches the live binder — proven inert in capture (override "installed", yet the
+-- wrapper provably never ran). bind_stalker_ext.actor_on_first_update is a plain module
+-- function, looked up by field at call time (bind_stalker:218), so replacing the field DOES
+-- intercept — the same monkey-patch mechanism every xrr_patch_*.script relies on.
+--
+-- The guard wraps that call in pcall: the chain throw can no longer escape (so bind_stalker:218
+-- returns and the vanilla first-update body completes — this also resolves the deferred
+-- half-run-body issue), and after the chain we force the flip if our registered callback was
+-- skipped. Called from inside the binder's first update, so the flip still FOLLOWS the binder
+-- coming alive (the 182726bc lesson — no early C++ force-open). actor_on_first_update sets the
+-- gate as its first act and is idempotent, so on the normal path (chain reached our callback)
+-- the not-GameLoaded guard makes the force-flip a no-op — it never double-runs. Unconditional
+-- (not session-gated): the host must flip at its OWN first-update, before any peer connects, so
+-- we cannot gate on XrrIsHosted/XrrIsConnected. On a non-throwing chain this is byte-identical
+-- to vanilla; it only changes the already-broken throwing path, hardening it the way the
+-- vanilla body intended.
+local _orig_first_update = nil
 
--- Run a binder-update call that may fire that fragile chain, then ALWAYS open the gate —
--- even when the call throws. This must pcall rather than just place the flip after the
--- call, for two reasons: (1) a propagating throw skips the flip on this tick, and (2) an
--- error escaping the binder update can stop the engine from scheduling further updates
--- (the consume-lock failure mode), so there is no reliable "next tick" to recover on —
--- which is exactly how the host stayed stranded while the peer happened to get a clean
--- retry. pcall keeps the throw inside the wrapper (binder stays scheduled) and lets the
--- gate open on the SAME tick. This wrapper is xrRazom-owned and runs every tick the binder
--- updates, so the flip still FOLLOWS the binder coming alive (the 182726bc lesson) — it
--- does not race ahead from C++. The error is re-logged so the underlying StopScriptAnim
--- bug stays visible (it also aborts vanilla's own first-update body — separate fix).
-local function xrr_run_binder_update(fn, self, delta)
-    local ok, err = pcall(fn, self, delta)
+local function xrr_first_update_guard(binder, delta)
+    local ok, err = pcall(_orig_first_update, binder, delta)
     if not ok then
-        printe("![xrRazom] binder update raised (gate opened via fallback): %s", tostring(err))
+        printe("![xrRazom] actor_on_first_update chain aborted (gate force-flipped): %s", tostring(err))
     end
-    -- pcall the flip too: actor_on_first_update sets the gate FIRST, but its later
-    -- side-effects (RestoreSettings/activate_hud) must not escape the binder update either.
-    local ok2, err2 = pcall(xrr_ensure_first_update)
-    if not ok2 then
-        printe("![xrRazom] gate-flip raised (gate already set first): %s", tostring(err2))
-    end
-end
-
-local function xrr_patched_actor_update(self, delta)
-    -- Keep the silent-task-restore window fresh while the join gate is closed.
-    -- The restore gives ran during the held load screen, but check_task (which
-    -- emits the "Mission updated" settling burst) only ticks once the level
-    -- resumes — an arbitrary press-any-key dwell later. Re-stamping here means
-    -- the window only counts down after the gate opens. See arm_task_restore_
-    -- silence in xrr_net_client.script.
-    if not _G.XrrJoinSyncReady and _G.XrrTaskRestoreSilenceTick then
-        _G.XrrTaskRestoreSilenceTick()
-    end
-
-    -- Solo / host: open gate immediately so vanilla flow runs in this tick.
-    if not _G.XrrJoinSyncReady then
-        if (not (XrrIsHosted() or XrrIsConnected())) or XrrIsHost() then
-            _G.XrrJoinSyncReady = true
+    if not _G.GameLoaded then
+        local ok2, err2 = pcall(actor_on_first_update)
+        if not ok2 then
+            printe("![xrRazom] forced gate-flip raised: %s", tostring(err2))
         end
     end
-
-    if self.bCheckStart and not _G.XrrJoinSyncReady then
-        -- Pass 1: fire xrr_callbacks (sends CLIENT_READY) once, start deadline.
-        if not self._xrr_pass1_done then
-            xrr_run_binder_update(bind_stalker_ext.actor_on_first_update, self, delta)
-            self._xrr_pass1_done    = true
-            self._xrr_gate_deadline = time_global() + 5000
-        end
-
-        -- Timeout fallback: late JOIN_PRE_COMPLETE will re-run fill_primary_objects.
-        if time_global() > (self._xrr_gate_deadline or 0) then
-            log("[xrRazom] join sync gate timed out — forcing open")
-            _G.XrrJoinSyncReady = true
-        end
-
-        if not _G.XrrJoinSyncReady then
-            -- Suppress _orig's bCheckStart block this tick. Per-tick managers
-            -- (task/weather/sound/items) below it still run — they're
-            -- sync-independent and tick safely on a fresh peer.
-            self.bCheckStart = nil
-            _orig_actor_binder_update(self, delta)
-            self.bCheckStart = true
-            return
-        end
-    end
-
-    -- Gate open: if bCheckStart is still true, pass 2 fires inline inside _orig
-    -- (fill_primary_objects sees full info portions). bind_stalker_ext fires a
-    -- second time here — idempotent (GameLoaded set twice, CLIENT_READY drops
-    -- via host's m_ready_peers guard, RestoreSettings is a settings push).
-    xrr_run_binder_update(_orig_actor_binder_update, self, delta)
 end
 
 function on_game_start()
@@ -359,12 +306,18 @@ function on_game_start()
     xrr_net_server.on_game_start()
     xrr_achievement_sync.on_game_start()
 
-    -- [HOOK 3a] First-update gate: defer fill_primary_objects + give_info_portion
-    -- until the host's Phase A bulk lands (info portions, tasks, map spots,
-    -- faction spots), signalled by JOIN_PRE_COMPLETE → _G.XrrJoinSyncReady.
-    if actor_binder and actor_binder.update then
-        _orig_actor_binder_update = actor_binder.update
-        actor_binder.update       = xrr_patched_actor_update
+    -- [HOOK 3a] Wrap bind_stalker_ext.actor_on_first_update so a throwing first-update
+    -- callback can't strand the dispatch-gate flip (see xrr_first_update_guard). It's a plain
+    -- module function called by field at bind_stalker:218, so the patch actually intercepts —
+    -- unlike a class-method override of actor_binder:update, which luabind never routes through.
+    -- Guard with _orig_first_update so a second on_game_start in the same Lua VM can't double-
+    -- wrap; a new_game restarts the VM (this local resets) so a fresh session re-installs.
+    if bind_stalker_ext and bind_stalker_ext.actor_on_first_update and not _orig_first_update then
+        _orig_first_update                      = bind_stalker_ext.actor_on_first_update
+        bind_stalker_ext.actor_on_first_update  = xrr_first_update_guard
+        log("[xrRazom] actor_on_first_update chain guard installed (gate-flip backstop active)")
+    elseif not bind_stalker_ext or not bind_stalker_ext.actor_on_first_update then
+        printe("![xrRazom] actor_on_first_update chain guard FAILED — bind_stalker_ext.actor_on_first_update missing")
     end
 
     -- [HOOK 4] Core Anomaly callbacks.
