@@ -31,11 +31,11 @@ end
 -- Two pieces: a membership set (which tasks to mute) and a global expiry. The
 -- expiry can't simply count from give-time — the restore gives run while the
 -- join load / press-any-key screen is still up, but check_task (and thus the
--- burst) only runs once the level resumes, an arbitrary dwell later. So the
--- actor-binder wrapper re-stamps the expiry every tick while the join gate is
--- closed (XrrTaskRestoreSilenceTick); the window therefore only begins counting
--- down once the gate opens and gameplay actually resumes. Short window is then
--- enough to cover the few settling cycles; genuine host updates later still pop.
+-- burst) only runs once the level resumes, an arbitrary dwell later. So
+-- actor_on_first_update re-anchors the expiry once, at gameplay-resume
+-- (XrrTaskRestoreSilenceTick); the window therefore only begins counting down
+-- from resume. Short window is then enough to cover the few settling cycles;
+-- genuine host updates later still pop.
 local TASK_RESTORE_SILENCE_MS = 8000
 local function arm_task_restore_silence(task_id)
     _G.xrr_silent_restore_tasks = _G.xrr_silent_restore_tasks or {}
@@ -43,7 +43,7 @@ local function arm_task_restore_silence(task_id)
     _G.xrr_task_restore_silence_until = time_global() + TASK_RESTORE_SILENCE_MS
 end
 
--- Called each closed-gate tick by the actor-binder wrapper (xrr_callbacks).
+-- Called once at gameplay-resume by actor_on_first_update (xrr_callbacks).
 function XrrTaskRestoreSilenceTick()
     if _G.xrr_silent_restore_tasks and next(_G.xrr_silent_restore_tasks) then
         _G.xrr_task_restore_silence_until = time_global() + TASK_RESTORE_SILENCE_MS
@@ -382,16 +382,13 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
     -- relation edits, goodwill reset, MLR routes) — all host-synced state we must not
     -- regenerate locally. So we deliberately write nothing here; the host owns the
     -- character (initial join via PEER_CHARACTER_SELECT, reconnect via PeerDb).
-    -- Re-close the first-update gate so the new level's actor_binder waits for
-    -- the host's Phase A bulk before running fill_primary_objects.
-    -- XRR-TODO(level-transition-sync): host does not re-run sync_join_all on
-    -- LOAD_LEVEL, so no JOIN_PRE_COMPLETE follows. The gate sits closed for the
-    -- full 5 s timeout before opening, and fill_primary_objects then runs against
-    -- whatever info-portion state happens to exist. When tackling level
-    -- transitions, either trigger a Phase-A re-run on the host after the peer's
-    -- post-transition CLIENT_READY, or reset the timeout window to a shorter
-    -- value for transitions vs initial join. Search: XRR-TODO(level-transition-sync)
-    _G.XrrJoinSyncReady = false
+    -- XRR-TODO(level-transition-sync): on a level transition the host does not
+    -- re-run sync_join_all, so no JOIN_PRE_COMPLETE follows and OnJoinPreComplete's
+    -- idempotent fill_primary_objects re-run never fires — the peer's post-transition
+    -- first-update builds objectives against whatever info-portion state happens to
+    -- exist at that moment. When tackling level transitions, trigger a Phase-A re-run
+    -- on the host after the peer's post-transition CLIENT_READY.
+    -- Search: XRR-TODO(level-transition-sync)
     -- Release shadow NPCs on the level we're entering — their snapshot went
     -- stale while we were away, and the new level's task bulk re-seeds fresh
     -- meta from which xrr_resolve_synced_target re-creates on demand.
@@ -720,14 +717,15 @@ end
 -- xrr_rpc_join.cpp::handle_join_map_spots / handle_join_faction_spots →
 -- XrrPdaSync::recv_join_*.
 
--- End of Phase A bulk. Opens the peer's first-update gate so
--- actor_binder:update can run pass 2 against fully-populated info portions
--- and map state. If the gate was already forced open by the 5s timeout,
--- re-run pda.fill_primary_objects so late info portions get their landmarks
--- (idempotent: level.map_has_object_spot guards duplicate adds).
+-- End of Phase A bulk. The peer's vanilla first-update runs fill_primary_objects
+-- on its own; but if first-update already ran before this bulk landed
+-- (afterFirstUpdate), the info portions / map spots just delivered are missing
+-- their landmarks, so re-run fill_primary_objects now (idempotent:
+-- level.map_has_object_spot guards duplicate adds). This idempotent re-run — not
+-- a deferral gate — is what keeps join PDA/objectives correct regardless of
+-- whether Phase A finished before or after first-update.
 function OnJoinPreComplete()
     local late = (db.actor and db.actor.afterFirstUpdate) and true or false
-    _G.XrrJoinSyncReady = true
     if late and pda and pda.fill_primary_objects then
         pda.fill_primary_objects()
     end

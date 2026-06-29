@@ -51,6 +51,14 @@ local function actor_on_first_update()
     RestoreSettings()
     xrr_peer_hud.activate_hud()   -- peer health HUD: slim list above the companion HUD
 
+    -- Re-anchor the join task-restore mute window to gameplay-resume (now). The
+    -- restore gives ran during the load screen, but the "Mission updated" burst
+    -- only fires once the level resumes — i.e. here, at first-update — so the
+    -- silence window must start counting from this point, not from give-time, or
+    -- a long press-any-key dwell drains it before the burst. No-op when nothing is
+    -- queued (host / no restore). See arm_task_restore_silence in xrr_net_client.
+    if _G.XrrTaskRestoreSilenceTick then _G.XrrTaskRestoreSilenceTick() end
+
     -- Deferred: set_character_name triggers ALife serialization which re-enters Lua.
     CreateTimeEvent(0, "xrr_set_charname", 0, function()
         local se_actor = alife():actor()

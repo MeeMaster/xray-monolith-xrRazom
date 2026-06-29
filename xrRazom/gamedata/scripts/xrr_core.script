@@ -65,7 +65,6 @@ _G.xrr_session_cleanup = function()
     local gm = XrrNet and XrrNet()
     if gm then gm:SetGameLoaded(false) end
     _G.GameLoaded     = false
-    _G.XrrJoinSyncReady = false
     _G.xrr_synced_task_targets = nil
     _G.xrr_shadow_dedup = nil
     _G.xrr_weather_forced = nil
