@@ -60,13 +60,18 @@ extern bool b_shniaganeed_pp;
 
 CMainMenu* MainMenu() { return (CMainMenu*)g_pGamePersistent->m_pMainMenu; };
 
-// seqFrame must be re-added because Activate() removes it for single-player menus;
-// without this the game freezes while the host stays in the menu after first peer joins.
+// Called when the first peer joins while the host is sitting in the menu.
+// Only the timer needs restoring: Activate() paused it ("mm_activate2") but for a
+// host is_session_active() is always true, so the `!xrr_active` guard in Activate()
+// already SKIPPED removing g_pGameLevel from seqFrame — it is still registered once.
+// Do NOT Add() it again: CRegistrator::Add unconditionally push_backs, so a second
+// Add double-registers the level and CLevel::OnFrame runs twice per frame. The bullet
+// manager then queues duplicate EVENT_REMOVE events and double-pops m_Bullets with a
+// stale index -> out-of-bounds ref_sound _dec -> CTD (only repro'd from the menu).
 void xrr_net_unpause_for_multiplayer()
 {
     auto* mm = static_cast<CMainMenu*>(g_pGamePersistent->m_pMainMenu);
     if (!mm || !mm->IsActive() || !g_pGameLevel) return;
-    Device.seqFrame.Add(g_pGameLevel);
     Device.Pause(FALSE, TRUE, FALSE, "xrr_peer_connected");
 }
 //----------------------------------------------------------------------------------
