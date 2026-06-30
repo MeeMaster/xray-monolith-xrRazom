@@ -857,8 +857,18 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         // contribution is used).
         xrr_install_player_lean(obj);
 
-        // Apply health directly (for HUD indicators)
-        if (mask & AI_HEALTH)
+        // Apply health directly (for HUD indicators). Guard on g_Alive(): the
+        // reliable NPC_DIED already ran Die() → SetfHealth(-1) and built the
+        // corpse, but THIS bulk packet is unreliable, and a copy captured
+        // pre-death (positive health) can arrive AFTER it. Unguarded,
+        // SetfHealth(health) writes that stale value back — g_Alive() is just
+        // GetfHealth()>0, so the visually-dead ragdoll reports alive again. The
+        // host has already pruned this NPC from the broadcast set, so nothing
+        // ever corrects it (e.g. a dead karlik keeps reading alive() and so its
+        // peer-side phantom spawner never stops). Host death is final; never
+        // raise a corpse's health. A genuinely-live mirror is g_Alive()==true
+        // here, so its normal health stream is unaffected.
+        if ((mask & AI_HEALTH) && mon->g_Alive())
             mon->SetfHealth(health);
 
         // Apply entity-specific flags

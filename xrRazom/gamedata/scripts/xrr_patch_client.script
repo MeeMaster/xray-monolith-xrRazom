@@ -524,8 +524,20 @@ function apply()
         return v
     end
 
+    -- Throttle to vanilla's 5000ms phantom cadence. CreateTimeEvent re-fires this
+    -- callback EVERY FRAME once the 5s delay elapses (it returns false, so it's
+    -- never removed). dynamic_phantom_count reads phantom_registry, which only
+    -- increments in DynamicPhantom:__init when the async-spawned phantom goes
+    -- online (several frames later). Without this gate the count stays stale for
+    -- the whole spawn-to-online window, so the <=2 guard passes every frame and we
+    -- queue dozens of phantoms. Vanilla monster_on_update avoids this with the same
+    -- per-NPC 5000ms throttle (st.__phantom_check).
+    local _phantom_next = 0
     CreateTimeEvent("xrr", "xrr_peer_phantoms", 5, function()
         if not db.actor then return false end
+        local tg = time_global()
+        if tg < _phantom_next then return false end
+        _phantom_next = tg + 5000
         level.iterate_nearest(db.actor:position(), 30, function(obj)
             local cls = obj:clsid()
             if not (IsMonster(nil, cls) or IsStalker(nil, cls)) then return false end
