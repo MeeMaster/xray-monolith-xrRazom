@@ -72,6 +72,14 @@ static void   lua_SendAchievementEarned(XrrNetManager* m, pcstr name)
 static bool   lua_IsApplyingRemoteAchievement(XrrNetManager* m)
                                                   { return m->m_applying_remote_achievement; }
 
+// True while a synced info portion is being applied to the local actor (set by
+// the info-portion receive handler's InfoPortionApplyScope). Lets the Lua
+// actor_on_info_callback hook tell an info this client ORIGINATED (local dialog/
+// action) from one received over the wire — used to attribute restrictor-given
+// quest items to the player who triggered them (xrr_patch_quest_story_effects).
+static bool   lua_IsApplyingRemoteInfo(XrrNetManager* m)
+                                                  { return m->m_applying_remote_info_portion; }
+
 // Route discovery sync — locally-originated open.  xrr_patch_routes.script's
 // txr_routes.open_route wrapper calls this after the route was applied locally.
 // No reflexive guard: the inbound apply path calls the saved original
@@ -761,6 +769,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("PendingJoinFaction",       &XrrNetManager::pending_join_faction)
             .def("SendAchievementEarned",       &lua_SendAchievementEarned)
             .def("IsApplyingRemoteAchievement", &lua_IsApplyingRemoteAchievement)
+            .def("IsApplyingRemoteInfo",        &lua_IsApplyingRemoteInfo)
             .def("SendRouteOpened",             &lua_SendRouteOpened)
             .def("SendEncyclopediaUnlocked",    &lua_SendEncyclopediaUnlocked)
             .def("SetLocalStatsBlob",           &XrrNetManager::set_local_stats_blob)

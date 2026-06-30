@@ -278,6 +278,10 @@ function on_game_start()
     -- [HOOK 1c-spawns] Host-only guards on xr_effects.spawn_* + mlr_utils.spawn_item.
     xrr_patch_quest_spawns.apply()
 
+    -- [HOOK 1c-story-fx] Peer guard: suppress condlist-fired actor rewards / task
+    -- state / relations (story restrictors fast-forwarding host info on join).
+    xrr_patch_quest_story_effects.apply()
+
     -- [HOOK 1c-story] Yantar/MLR story-quest dialogs + target functor.
     xrr_patch_quest_story_dialogs.apply()
 
