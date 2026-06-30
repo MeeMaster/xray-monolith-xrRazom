@@ -57,6 +57,7 @@ local _orig_eva_evaluate      = nil
 local _orig_act_execute       = nil
 local _orig_actor_is_safemode = nil
 local _orig_actor_has_weapon  = nil
+local _orig_process_npc_usability = nil
 
 -- Same set the vanilla evaluator uses to suppress gtfo during animpoints.
 local good_acts = { [xr_actions_id.animpoint_action + 1] = true }
@@ -486,6 +487,25 @@ function xrr_on_peer_npc_talk(npc_id)
     end
 end
 
+-- ── Defensive: NPC usability during a co-op level transition ───────────────
+--
+-- A peer-requested transition injects M_CHANGE_LEVEL on the host at an
+-- arbitrary tick (xrr_net_level_change.cpp::handle_peer_level_request) — it can
+-- land while the host is mid-dialog and an NPC's motivator binder is still
+-- scheduled. The engine tears down db.storage[id] during the transition, but
+-- the binder gets one more update() → xr_meet.process_npc_usability indexes the
+-- now-nil storage (db.storage[npc:id()].meet at line 749) and the host CTDs.
+-- Vanilla never hits this: a SP transition lands on a clean actor-dialog
+-- boundary. In an active co-op session, skip usability for an NPC whose storage
+-- is already gone (it is being torn down — usability is moot). Solo / no-session
+-- falls through to the saved vanilla original, byte-identical.
+local function process_npc_usability(npc)
+    if (XrrIsHosted() or XrrIsConnected()) and not db.storage[npc:id()] then
+        return
+    end
+    return _orig_process_npc_usability(npc)
+end
+
 -- ── Lifecycle ───────────────────────────────────────────────────────────────
 
 -- Installed from xrr_callbacks.on_game_start.
@@ -514,6 +534,11 @@ function apply()
 
     _orig_actor_has_weapon = xr_conditions.actor_has_weapon
     xr_conditions.actor_has_weapon = patched_actor_has_weapon
+
+    if xr_meet.process_npc_usability then
+        _orig_process_npc_usability = xr_meet.process_npc_usability
+        xr_meet.process_npc_usability = process_npc_usability
+    end
 
     log("[xrRazom] meet sync: NPC greet/threat reactions extended to peer proxies")
 end
