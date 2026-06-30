@@ -80,6 +80,17 @@ end
 local function actor_on_item_use(item)
     if not item then return end
     if not (XrrIsHosted() or XrrIsConnected()) then return end
+    -- FDDA (Food/Drug/Drinks Animations) cancels the real engine use in its
+    -- itms_manager.actor_on_item_before_use wrapper (flags.ret_value=false) and
+    -- instead consumes the item from a later time event (eat_my_obj), which calls
+    -- db.actor:eat(real_item) THEN db.actor:eat(items_anm_dummy) — the dummy a
+    -- hidden food item it eats only to swallow the default use-sound. Both eats
+    -- route through CInventory::Eat → eUseObject → actor_on_item_use, and the
+    -- dummy fires LAST. The dummy is kind=i_food with a dev_kolbasa visual, so it
+    -- classifies as IsFood ("xrr_use_eat") and force-attaches the kolbasa prop,
+    -- clobbering the real item's anim on the proxy (every consumable looked like
+    -- eating a sausage). It is never a real player action — skip it.
+    if item:section() == "items_anm_dummy" then return end
     local motion, dur
     if IsTablets(item) then
         motion, dur = "xrr_use_tablets", 2.0
