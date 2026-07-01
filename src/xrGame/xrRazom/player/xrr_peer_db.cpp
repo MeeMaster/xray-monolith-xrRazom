@@ -1,7 +1,6 @@
 #include "stdafx.h"
 #include "xrr_peer_db.h"
 #include "../net/xrr_net_rpc.h"  // AiStateMask
-#include <algorithm>
 #include <cctype>
 
 xr_string XrrPeerDb::to_lower(const xr_string& s)
@@ -229,17 +228,15 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 // v7 (2026-06-05): per-peer record gains stats_blob (PDA game_statistics counts).
 // v8 (2026-06-21): per-item record gains gl_grenades (underbarrel GL packed byte);
 //                  per-peer record gains condition_blob (satiety/thirst/sleep).
-// v9 (2026-06-22): SAME byte layout as v8 — version is purely a one-time migration
-//                  marker. An earlier build applied a synthetic -2000 community-goodwill
-//                  penalty per proxy kill (vanilla never does — sympathy=0), flooring
-//                  the proxy at -3000 and baking it into relation_community. On a pre-v9
-//                  load we scrub the NEGATIVE community-goodwill entries (the only thing
-//                  that bug could produce), keeping legitimately quest-earned positive
-//                  goodwill, then re-save as v9.
-// TEMP MIGRATION: v7 + v8 sidecars are still accepted on load (v8 fields default to
-// 0 / empty for v7; v9 == v8 layout) so in-progress co-op test saves keep loading
-// instead of being refused — they re-save as v9.  Remove the v7/v8 acceptance branch in
-// load() once all test saves have been re-saved.  Versions < 7 are still refused.
+// v9 (2026-06-22): SAME byte layout as v8. relation_community is a POSITIVE-only overlay
+//                  (enemy hostility is community_to_community's job, not this overlay).
+//                  save() persists only >0 and restore_proxy_relations applies only >0, so
+//                  any negative baked by an older build — or by a rare storyline event that
+//                  drove the overlay to the -3000 "enemy" clamp — is inert and drops on the
+//                  next save. (v9 shipped a one-time load-time scrub for this; superseded by
+//                  the save/restore guards, no load scrub needed.) No layout change.
+// load() accepts the current version only; older sidecars are refused (pre-publish, no
+// legacy saves to preserve). Bump on any layout change.
 static const u32 XRR_PEERS_VERSION = 9;
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
@@ -345,10 +342,18 @@ void XrrPeerDb::save(pcstr save_name) const
         // v3: reputation, rank, relation snapshot
         w->w_s32(pd.reputation);
         w->w_s32(pd.rank);
-        u16 comm_count = static_cast<u16>(pd.relation_community.size());
+        // Persist POSITIVE (quest-earned) community goodwill only — the proxy's
+        // per-actor overlay is never negative (enemy hostility comes from
+        // community_to_community, not this overlay). This is the universal write
+        // guard: it also covers peers not connected at save time, whose
+        // relation_community came straight from load() and was never re-snapshotted.
+        u16 comm_count = 0;
+        for (const auto& cg : pd.relation_community)
+            if (cg.goodwill > 0) ++comm_count;
         w->w_u16(comm_count);
         for (const auto& cg : pd.relation_community)
         {
+            if (cg.goodwill <= 0) continue;
             w->w_u8(cg.community_index);
             w->w_s32(cg.goodwill);
         }
@@ -403,12 +408,9 @@ void XrrPeerDb::load(pcstr save_name)
     }
 
     u32 version = r->r_u32();
-    // TEMP MIGRATION: accept v7 + v8 alongside the current v9 so in-progress co-op test
-    // saves keep loading across the bump (v8 fields default when reading a v7 record;
-    // v9 shares v8's byte layout — see the version-history comment above).
-    if (version != 7 && version != 8 && version != XRR_PEERS_VERSION)
+    if (version != XRR_PEERS_VERSION)
     {
-        Msg("! [xrRazom][PeerDb] '%s' version %u not in {7,8,%u}, skipping", full_path, version, XRR_PEERS_VERSION);
+        Msg("! [xrRazom][PeerDb] '%s' version %u != %u, skipping", full_path, version, XRR_PEERS_VERSION);
         FS.r_close(r);
         return;
     }
@@ -487,9 +489,7 @@ void XrrPeerDb::load(pcstr save_name)
                 if (se_len)
                     r->r(item.se_data_blob.data(), se_len);
             }
-            // v8: underbarrel GL packed byte (default 0 for v7 records).
-            if (version >= 8)
-                item.gl_grenades = r->r_u8();
+            item.gl_grenades = r->r_u8();
             u32 key = item.peer_item_id;
             pd.inventory[key] = std::move(item);
         }
@@ -507,23 +507,10 @@ void XrrPeerDb::load(pcstr save_name)
             pd.relation_community.push_back(cg);
         }
 
-        // v9 one-time migration: scrub the synthetic -2000-per-kill corruption (see the
-        // version-history comment). The bug only ever drove community goodwill negative,
-        // so drop the negative entries while keeping legit quest-earned positive goodwill.
-        // Self-heals the live proxy + the peer's local actor on the next proxy (re)spawn
-        // (restore_proxy_relations → xrr_send_relation_sync absolute-SETs the clean value).
-        if (version < 9 && !pd.relation_community.empty())
-        {
-            const size_t before = pd.relation_community.size();
-            pd.relation_community.erase(
-                std::remove_if(pd.relation_community.begin(), pd.relation_community.end(),
-                               [](const PeerCommunityGoodwill& cg) { return cg.goodwill < 0; }),
-                pd.relation_community.end());
-            const size_t dropped = before - pd.relation_community.size();
-            if (dropped)
-                Msg("[xrRazom][PeerDb] v9 migration: nick=%s dropped %u negative community-goodwill entr%s",
-                    pd.nickname.c_str(), static_cast<u32>(dropped), dropped == 1 ? "y" : "ies");
-        }
+        // Negatives in a legacy sidecar are inert: restore_proxy_relations skips them
+        // (never applied to the live proxy) and save() persists only >0, so a corrupted
+        // save heals on its next write. The proxy's per-actor overlay is never negative
+        // (enemy hostility is community_to_community's job); see save()/restore.
         u16 pers_count = r->r_u16();
         pd.relation_personal.reserve(pers_count);
         for (u16 pi = 0; pi < pers_count; ++pi)
@@ -537,9 +524,7 @@ void XrrPeerDb::load(pcstr save_name)
         // v7: PDA game_statistics counts blob (opaque, peer-authored).
         r->r_stringZ(pd.stats_blob);
 
-        // v8: survival-condition blob (default empty for v7 records).
-        if (version >= 8)
-            r->r_stringZ(pd.condition_blob);
+        r->r_stringZ(pd.condition_blob);  // survival-condition blob
 
         xr_string key = to_lower(pd.nickname);
         m_db[key] = std::move(pd);

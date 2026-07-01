@@ -51,7 +51,12 @@ void xrr_send_relation_sync(u16 proxy_id)
         for (auto it = proxy_rel->communities.begin();
              it != proxy_rel->communities.end() && comm_count < 255; ++it)
         {
-            if (it->second.Goodwill() != 0)
+            // Positive (quest-earned) goodwill only — never push a negative overlay to
+            // the peer's actor. Enemy hostility comes from community_to_community, and
+            // a negative overlay is the goodwill-overpenalty corruption we must not
+            // propagate (a disguised peer would read as hostile to a faction the host
+            // stays neutral to).
+            if (it->second.Goodwill() > 0)
             {
                 w.w_u8(static_cast<u8>(it->first));
                 w.w_s32(it->second.Goodwill());

@@ -448,7 +448,12 @@ static void snapshot_proxy_relations(u16 proxy_id, PeerPlayerData& pd)
     {
         for (auto it = proxy_rel->communities.begin(); it != proxy_rel->communities.end(); ++it)
         {
-            if (it->second.Goodwill() != 0)
+            // Capture POSITIVE (quest-earned) goodwill only. The proxy's per-actor
+            // community-goodwill overlay is never negative: enemy hostility is
+            // community_to_community's job (the -2000 base matrix), not this overlay —
+            // mirroring the host actor, whose overlay sits at 0 for enemy factions.
+            // (Persist is also guarded in XrrPeerDb::save for peers not re-snapshotted.)
+            if (it->second.Goodwill() > 0)
             {
                 PeerCommunityGoodwill cg;
                 cg.community_index = static_cast<u8>(it->first);
@@ -492,9 +497,13 @@ static void snapshot_proxy_relations(u16 proxy_id, PeerPlayerData& pd)
 
 static void restore_proxy_relations(u16 new_proxy_id, const PeerPlayerData& pd)
 {
-    // 1. Restore community goodwill toward the new proxy ID.
+    // 1. Restore community goodwill toward the new proxy ID. Skip any negative entry
+    //    left in a legacy (pre-clamp) sidecar so a fresh proxy comes up matching the
+    //    host's own state (enemy factions at 0, hostility from community_to_community).
+    //    Combined with the snapshot >0 guard, this self-heals existing corrupted saves.
     for (const auto& cg : pd.relation_community)
     {
+        if (cg.goodwill <= 0) continue;
         RELATION_REGISTRY().SetCommunityGoodwill(
             static_cast<CHARACTER_COMMUNITY_INDEX>(cg.community_index),
             new_proxy_id, cg.goodwill);
