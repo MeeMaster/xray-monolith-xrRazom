@@ -394,6 +394,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
             const u16  wp_idx  = rd.r_u16();
             const float fxz    = rd.r_f32();
             const float fy     = rd.r_f32();
+            if (!rd.good()) break;   // truncated packet — don't replay zeroed entries
 
             const u16 local_id = xrr_host_to_local_item_id(host_id);
             if (local_id == u16(-1)) continue;

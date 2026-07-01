@@ -772,28 +772,18 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     // poll_equipped only emits on change. Without this, a peer joining with
     // any of those already non-default would never broadcast the initial state.
     {
-        pcstr     visual_pc = actor->cNameVisual().c_str();
-        xr_string visual    = visual_pc ? visual_pc : "";
-
-        xr_string outfit_sec;
-        if (PIItem outfit = actor->inventory().ItemFromSlot(OUTFIT_SLOT))
-            outfit_sec = outfit->object().cNameSect().c_str();
-
         // Same resolution as poll_equipped: the in-hand weapon/grenade, or the
         // slung weapon when holstered / holding a PDA (so a join-while-holstered
         // shows the weapon on the back immediately, not weaponless). PDAs are
         // filtered out by resolve (their pose flows through detector_sec).
+        // visual/armor are read live inside send_equipped.
         xr_string       weapon_sec;
         ProxyWeaponView wv          = resolve_proxy_weapon(actor);
         u8              active_slot = wv.slot;
         if (wv.item)
             weapon_sec = wv.item->object().cNameSect().c_str();
 
-        xrr_player_sync_send_equipped(mgr,
-                                      visual.c_str(),
-                                      outfit_sec.c_str(),
-                                      weapon_sec.c_str(),
-                                      active_slot);
+        xrr_player_sync_send_equipped(mgr, weapon_sec.c_str(), active_slot);
     }
 }
 
@@ -847,10 +837,22 @@ static xr_string read_active_detector_section(CActor* actor)
 // ── PLAYER_EQUIPPED send (visual/armor/weapon/slot + addon state) ──────────────
 
 void xrr_player_sync_send_equipped(XrrNetManager* mgr,
-                                   pcstr visual, pcstr armor_section,
                                    pcstr weapon_section, u8 slot)
 {
     if (!mgr || !mgr->is_session_active()) return;
+    if (!g_pGameLevel) return;
+    // No resolvable actor (cutscene SetViewEntity) → skip the send entirely.
+    // Sending blanks here is what used to wipe the host's PeerDb gear.
+    CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
+    if (!actor) return;
+
+    // visual/armor are read live (like helmet/detector/torch below) so a
+    // light-only change (torch/fire-mode/GL/addon) never ships stale blanks.
+    pcstr     visual_pc = actor->cNameVisual().c_str();
+    xr_string visual    = visual_pc ? visual_pc : "";
+    xr_string armor_sec;
+    if (PIItem outfit = actor->inventory().ItemFromSlot(OUTFIT_SLOT))
+        armor_sec = outfit->object().cNameSect().c_str();
 
     u8 addon_state = 0;
     u8 fire_mode_index = 0;
@@ -862,35 +864,25 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     // resolve to the same proxy bone-mounted light. Constant section avoids
     // respawn churn when the actor toggles between the two.
     xr_string torch_sec = "device_torch";
-    if (g_pGameLevel)
+    if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(actor->inventory().ActiveItem()))
     {
-        if (CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity()))
-        {
-            if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(actor->inventory().ActiveItem()))
-            {
-                addon_state     = wpn->GetAddonsState();
-                fire_mode_index = static_cast<u8>(wpn->GetFireModeIndex());
-                if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
-                    gl_mode = gl->GetGrenadeLauncherMode() ? 1 : 0;
-            }
-            detector_sec = read_active_detector_section(actor);
-            if (xrr_actor_torch_on(actor))
-                torch_on = 1;
-        }
+        addon_state     = wpn->GetAddonsState();
+        fire_mode_index = static_cast<u8>(wpn->GetFireModeIndex());
+        if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
+            gl_mode = gl->GetGrenadeLauncherMode() ? 1 : 0;
     }
+    detector_sec = read_active_detector_section(actor);
+    if (xrr_actor_torch_on(actor))
+        torch_on = 1;
 
     xr_string helmet_sec;
-    if (g_pGameLevel)
-    {
-        if (CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity()))
-            if (PIItem helm = actor->inventory().ItemFromSlot(HELMET_SLOT))
-                helmet_sec = helm->object().cNameSect().c_str();
-    }
+    if (PIItem helm = actor->inventory().ItemFromSlot(HELMET_SLOT))
+        helmet_sec = helm->object().cNameSect().c_str();
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());
-    w.w_str(visual ? visual : "");
-    w.w_str(armor_section ? armor_section : "");
+    w.w_str(visual.c_str());
+    w.w_str(armor_sec.c_str());
     w.w_str(weapon_section ? weapon_section : "");
     w.w_u8(slot);
     w.w_u8(addon_state);
@@ -899,11 +891,7 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     w.w_u8(gl_mode);
     w.w_u8(torch_on);
     w.w_str(torch_sec.c_str());
-    u32 money = 0;
-    if (g_pGameLevel)
-        if (CActor* a = smart_cast<CActor*>(Level().CurrentViewEntity()))
-            money = a->get_money();
-    w.w_u32(money);
+    w.w_u32(actor->get_money());
     w.w_str(helmet_sec.c_str());
 
     if (mgr->is_host())
@@ -1028,21 +1016,11 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         && !fire_mode_changed && !gl_mode_changed && !torch_changed)
         return;
 
-    bool only_light_change = !visual_changed && !outfit_changed && !helmet_changed
-                          && !weapon_changed && !slot_changed && !detector_changed
-                          && (addon_changed || torch_changed || fire_mode_changed || gl_mode_changed);
-    if (only_light_change)
-    {
-        xrr_player_sync_send_equipped(mgr, "", "", weapon_sec.c_str(), slot);
-    }
-    else
-    {
-        xrr_player_sync_send_equipped(mgr,
-                                      visual.c_str(),
-                                      outfit_sec.c_str(),
-                                      weapon_sec.c_str(),
-                                      slot);
-    }
+    // send_equipped reads visual/armor live from the actor, so a light-only
+    // change (torch/addon/fire-mode/GL) carries the SAME worn gear as any
+    // other change — the old only_light_change ""/"" fast path wiped the
+    // host's PeerDb outfit on every torch toggle.
+    xrr_player_sync_send_equipped(mgr, weapon_sec.c_str(), slot);
 
     st.last_visual           = visual;
     st.last_outfit_sec       = outfit_sec;

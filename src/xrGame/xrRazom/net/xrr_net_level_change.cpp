@@ -61,6 +61,13 @@ void XrrNetManager::reset_level_state()
     // (on_host_level_change manages them).
     m_pending_world_sync = false;
     m_join_bulk_received = false;
+    m_join_complete      = false;   // peer must wait for the NEW level's JOIN_PRE_COMPLETE
+
+    // Deferred CLIENT_READYs reference the OLD level's world — replaying them
+    // after a transition/save-load would sync a peer against stale state.
+    m_deferred_client_ready.clear();
+    // Pending death-drops key on local ids that the transition recycles.
+    m_pending_death_drop.clear();
 }
 
 // ── Host-initiated level transition ──────────────────────────────────────────
@@ -322,6 +329,7 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
     m_ai_broadcast.reset();
     m_phys_broadcast.reset();
     xrr_player_sync_reset();
+    m_broadcast_resume_at = 0;   // drop any stale post-transition settle deadline
     set_game_loaded(true);   // keeps dispatch gate open
 
     // ── 7. Reload PeerDb from sidecar, preserving live connection state ──────
@@ -373,7 +381,16 @@ void XrrNetManager::handle_peer_level_request(u16 gvid, u32 lvid,
 {
     if (!m_is_host) return;
 
+    // Wire-controlled gvid — bounds-check before vertex() (same guard as
+    // apply_teleport_filtered) or a malformed packet OOB-reads the graph.
+    if (gvid >= ai().game_graph().header().vertex_count())
+    {
+        Msg("! [xrRazom] PEER_LEVEL_REQUEST: invalid gvid=%u (vertex_count=%u) — dropped",
+            (u32)gvid, (u32)ai().game_graph().header().vertex_count());
+        return;
+    }
     const CGameGraph::CVertex* gv = ai().game_graph().vertex(gvid);
+    if (!gv) return;
     LPCSTR level_name = *ai().game_graph().header().level(gv->level_id()).name();
     Msg("[xrRazom] Received PEER_LEVEL_REQUEST: level=%s gvid=%u lvid=%u — injecting M_CHANGE_LEVEL.",
         level_name, (u32)gvid, lvid);

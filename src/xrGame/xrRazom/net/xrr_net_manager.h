@@ -691,7 +691,12 @@ private:
     Fvector             m_last_tp_dest{};          // dedup: last applied teleport destination
     u32                 m_last_tp_ms{ 0 };         // dedup: time_global() of last applied teleport
     u64                 m_lan_id{ 0 };   // random per-instance ID — unique per process, used as peer identity
-    xr_string           m_nickname;      // cached at construction — safe to read from poll thread
+    xr_string           m_nickname;      // main-thread only (SetNickName reassigns on MCM RestoreSettings)
+    // Fixed-buffer snapshot of m_nickname for the poll thread's HELLO send —
+    // written under m_pending_disc_mutex in set_nickname, read under the same
+    // mutex in poll_loop. The xr_string itself must never cross threads (UAF
+    // window on reassignment).
+    char                m_nickname_hello[64]{};
     XrrPlayerManager    m_players;
     XrrPeerDb           m_peer_db;
     XrrServer           m_server;
@@ -717,6 +722,12 @@ public:
     // Player-sync state — outbound delta baseline + addon-poll baseline. Defined in
     // xrr_player_sync.h. Owned here so reset is tied to session lifecycle (end_session).
     XrrPlayerSyncState m_player_sync;
+
+    // Peer-side rate cap for INV_ITEM_OP condition mutates, keyed by item id
+    // (see xrr_on_item_condition_set in xrr_net_manager_send.cpp). Member — not
+    // function-static — so end_session clears it: a recycled id must not inherit
+    // the old session's baseline (suppressed sends + unbounded growth).
+    std::unordered_map<u16, float> m_item_condition_sent;
 
     bool has_pending_restore() const { return m_pending_restore.has_pending(); }
 
@@ -806,8 +817,12 @@ private:
     // the normal connect()/join_host() path.
     std::atomic<u64>   m_pending_join_steam64{ 0 };
 
+    // Guards the poll-thread → main-thread handoff queues below + m_nickname_hello.
+    // The GNS callback stashes only raw conn handles; conn→netid resolution and
+    // all GNS accept/poll-group calls happen on the main thread (drain_*).
     std::mutex         m_pending_disc_mutex;
-    xr_vector<u64>     m_pending_disconnects;
+    xr_vector<u32>     m_pending_disconnects;   // conn handles, resolved in drain_pending_disconnects
+    xr_vector<u32>     m_pending_accepts;       // incoming conns awaiting AcceptConnection (host)
     bool               m_had_peers{ false };
 
     // Error message that survives Lua VM restart (disconnect). Set when session
@@ -822,6 +837,7 @@ private:
     void                     poll_loop();
 
     void drain_pending_disconnects(lua_State* L);
+    void drain_pending_accepts();
     void pull_inbound_messages();
     void destroy_session_mirrors();
 

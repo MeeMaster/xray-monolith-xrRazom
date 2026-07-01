@@ -108,29 +108,33 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
     PeerPlayerData* pd = find(nickname);
     if (!pd) return;
 
+    // [0]-guards throughout: an empty string on the wire means "sender couldn't
+    // resolve the field", never "unequipped" — applying it marked the worn item
+    // rucked and blanked the section, corrupting the sidecar (the torch-toggle
+    // outfit-wipe bug). Unequips are tracked by INV_ITEM_OP slot/place mutates.
     if (visual && visual[0])  pd->visual         = visual;
 
-    if (armor)
+    if (armor && armor[0])
     {
         patch_inv_place(pd->inventory, armor, 7 /*OUTFIT_SLOT*/, pd->armor_section.c_str());
         pd->armor_section = armor;
     }
-    if (helmet)
+    if (helmet && helmet[0])
     {
         patch_inv_place(pd->inventory, helmet, 12 /*HELMET_SLOT*/, pd->helmet_section.c_str());
         pd->helmet_section = helmet;
     }
-    if (detector)
+    if (detector && detector[0])
     {
         patch_inv_place(pd->inventory, detector, 9 /*DETECTOR_SLOT*/, pd->detector_section.c_str());
         pd->detector_section = detector;
     }
-    if (torch)
+    if (torch && torch[0])
     {
         patch_inv_place(pd->inventory, torch, 10 /*TORCH_SLOT*/, pd->torch_section.c_str());
         pd->torch_section = torch;
     }
-    if (weapon)               pd->weapon_section  = weapon;
+    if (weapon && weapon[0])  pd->weapon_section  = weapon;
 
     pd->active_slot = slot;
     pd->addon_state = addon;

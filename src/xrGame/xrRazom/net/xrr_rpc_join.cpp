@@ -332,6 +332,12 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     const bool same_level  = was_in_game && g_pGameLevel
                              && level_str == Level().name().c_str();
 
+    // Clear the ChangeLevel ack — OnLoadLevel's cross-level branch sets it back
+    // right after issuing ChangeLevel. Read below to decide whether the
+    // transition gates stay armed (a swallowed Lua throw must not strand them).
+    lua_pushnil(L);
+    lua_setglobal(L, "XrrChangeLevelIssued");
+
     lua_pushlstring(L, level_name.ptr, level_name.len);
     lua_pushnumber(L, static_cast<lua_Number>(lvid));
     lua_pushnumber(L, static_cast<lua_Number>(gvid));
@@ -380,12 +386,32 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         }
         else if (was_in_game && !same_level)
         {
-            // In-game cross-level transition: OnLoadLevel(Lua) issued ChangeLevel.
-            // Arm the load-screen hold so the new level's "Press Any Key" screen
-            // waits until the host's full bulk + mirror spawns land. reset_level_state
+            // In-game cross-level transition: OnLoadLevel(Lua) issued ChangeLevel —
+            // confirmed via the XrrChangeLevelIssued ack (set right after the
+            // ChangeLevel call, nil'd by us before the pcall). Only then arm the
+            // load-screen hold so the new level's "Press Any Key" screen waits
+            // until the host's full bulk + mirror spawns land. reset_level_state
             // above already cleared m_join_bulk_received, so the gate starts closed.
-            mgr->set_pending_world_sync(true);
-            Msg("[xrRazom] LOAD_LEVEL | cross-level transition — load-screen hold armed");
+            lua_getglobal(L, "XrrChangeLevelIssued");
+            const bool change_level_issued = lua_toboolean(L, -1) != 0;
+            lua_pop(L, 1);
+            if (change_level_issued)
+            {
+                mgr->set_pending_world_sync(true);
+                Msg("[xrRazom] LOAD_LEVEL | cross-level transition — load-screen hold armed");
+            }
+            else
+            {
+                // OnLoadLevel threw (or never ran) before reaching ChangeLevel.
+                // Roll back the pre-armed gates — leaving them set strands the
+                // peer: next genuine level-changer transitions it ALONE,
+                // CLIENT_READY is suppressed, PLAYER_STATE frozen.
+                mgr->set_host_directed_level_change(false);
+                mgr->clear_pending_join();
+                Msg("! [xrRazom] LOAD_LEVEL | OnLoadLevel did NOT issue ChangeLevel — "
+                    "transition gates rolled back (peer stays on %s)",
+                    g_pGameLevel ? Level().name().c_str() : "<no level>");
+            }
         }
     }
 }
@@ -917,6 +943,7 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
             Fvector pos, angles;
             pos.x    = rd.r_f32(); pos.y    = rd.r_f32(); pos.z    = rd.r_f32();
             angles.x = rd.r_f32(); angles.y = rd.r_f32(); angles.z = rd.r_f32();
+            if (!rd.good()) return true;
             if (auto* mgr = XrrNetManager::get())
                 mgr->handle_peer_level_request(gvid, lvid, pos, angles);
         }

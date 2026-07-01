@@ -158,10 +158,13 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr);
 // Force-send full PLAYER_STATE snapshot to a specific peer (join-time).
 void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid);
 
-// Send PLAYER_EQUIPPED with current addon state (read internally from the local actor).
-// Routes via the host (broadcast to peers) or to-host (peers only). Lua entrypoint.
+// Send PLAYER_EQUIPPED. visual/armor/helmet/detector/torch/addon state are read
+// live from the local actor — callers supply only the resolved weapon view
+// (resolve_proxy_weapon output), which they may have race-guarded. Never sends
+// when the actor can't be resolved (cutscene view-entity swap) — a blank
+// visual/armor on the wire wipes the host's PeerDb gear.
+// Routes via the host (broadcast to peers) or to-host (peers only).
 void xrr_player_sync_send_equipped(XrrNetManager* mgr,
-                                   pcstr visual, pcstr armor_section,
                                    pcstr weapon_section, u8 slot);
 
 // Peer-side: periodic full inventory snapshot to host (30 s heartbeat).

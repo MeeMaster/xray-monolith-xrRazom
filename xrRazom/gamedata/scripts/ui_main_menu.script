@@ -236,9 +236,12 @@ function main_menu:Update()
         -- connect() edge-sets this; polling here keeps both join paths on one
         -- reliable lifecycle (self is always valid in Update, unlike the
         -- main_menu.INSTANCE / m_L callback paths).
+        -- No ClearPendingError() here: a fast reject (fingerprint mismatch) can land
+        -- in gm:Update() above, in the SAME tick — clearing now would eat the real
+        -- reason before the loss-fallback below reads it. Stale errors don't linger:
+        -- every PendingError consumer below clears after reading.
         if gm:ConsumeShowConnecting() and not self.xrr_connecting then
             self.xrr_connecting = true
-            gm:ClearPendingError()
             self.xrr_msg_box:InitMessageBox("msg_box_xrr_connecting")
             self.xrr_msg_box:SetText(game.translate_string("ui_xrr_connecting"))
             self.xrr_msg_box:ShowDialog(true)
@@ -260,7 +263,7 @@ function main_menu:Update()
             if err and err ~= "" then
                 gm:ClearPendingError()
                 self.xrr_msg_box:InitMessageBox("message_box_ok")
-                self.xrr_msg_box:SetText(err)
+                self.xrr_msg_box:SetText(game.translate_string(err))
                 self.xrr_msg_box:ShowDialog(true)
                 self.mbox_mode = 0
             end
@@ -377,8 +380,10 @@ function main_menu:OnXrrConnectFailed(reason)
     self.xrr_connecting = false
     self.mbox_mode = 0
     self.xrr_msg_box:HideDialog()
+    -- Reason may be a string-table token (host reject: ui_xrr_mods_mismatch /
+    -- ui_xrr_version_mismatch) — translate; free text passes through unchanged.
     local text = reason and reason ~= ""
-        and reason or game.translate_string("ui_xrr_connection_failed")
+        and game.translate_string(reason) or game.translate_string("ui_xrr_connection_failed")
     self.xrr_msg_box:InitMessageBox("message_box_ok")
     self.xrr_msg_box:SetText(text)
     self.xrr_msg_box:ShowDialog(true)

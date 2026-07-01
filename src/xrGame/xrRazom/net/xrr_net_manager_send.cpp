@@ -1380,17 +1380,17 @@ void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)
     if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
     if (!xrr_actor_owned_item(item_id)) return;
 
-    static std::unordered_map<u16, float> s_last_sent_condition;
+    auto& last_sent = mgr->m_item_condition_sent;   // session-scoped, cleared in end_session
     const float CONDITION_DELTA_THRESHOLD = 0.01f;
 
-    auto it = s_last_sent_condition.find(item_id);
-    if (it != s_last_sent_condition.end())
+    auto it = last_sent.find(item_id);
+    if (it != last_sent.end())
     {
         float delta = new_condition - it->second;
         if (delta < 0.f) delta = -delta;
         if (delta < CONDITION_DELTA_THRESHOLD) return;
     }
-    s_last_sent_condition[item_id] = new_condition;
+    last_sent[item_id] = new_condition;
 
     mgr->rpc_inv_item_mutate_condition(static_cast<u32>(item_id), new_condition);
 

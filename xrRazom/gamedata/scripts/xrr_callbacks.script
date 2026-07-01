@@ -24,7 +24,11 @@ local function on_game_load()
     -- Peer faction fix: axr_main.config write in OnLoadLevel doesn't survive the
     -- new_game() Lua VM restart. Use the C++ pending_join faction (survives restart)
     -- to apply the correct community and default_faction.
-    if comm == "actor" and XrrNet() then
+    -- XrrIsConnected gate: the pending faction is only meaningful mid-join; a SOLO
+    -- new game must never inherit it (end_session also clears it now, this is belt).
+    -- NOT cleared after apply — OnJoinPreComplete's xrr_reconstruct_drx_state still
+    -- reads PendingJoinFaction later in the same join.
+    if comm == "actor" and XrrIsConnected and XrrIsConnected() then
         local pf = XrrNet():PendingJoinFaction()
         if pf and pf ~= "" then
             local bare = pf:match("^actor_(.+)") or pf

@@ -324,6 +324,9 @@ void XrrRpcDispatcher::flush()
     std::lock_guard<std::mutex> lk(m_mutex);
     std::queue<XrrRawMessage> empty;
     std::swap(m_queue, empty);
+    // Budget-deferred messages are session state too — without this they replay
+    // into the NEXT session (stale conns, recycled ids, wrong-level positions).
+    m_deferred.clear();
 }
 
 // ── Outbound ──────────────────────────────────────────────────────────────────

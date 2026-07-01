@@ -15,6 +15,21 @@
 	<string id="ui_xrr_disassemble_take_first">
 		<text>Move the item to your inventory before disassembling it.</text>
 	</string>
+	<string id="ui_xrr_mods_mismatch">
+		<text>Your mods don't match the host's. Both players must run the same modpack.</text>
+	</string>
+	<string id="ui_xrr_version_mismatch">
+		<text>Your xrRazom version doesn't match the host's. Both players must run the same version.</text>
+	</string>
+	<string id="ui_xrr_connection_lost">
+		<text>Connection to host was lost</text>
+	</string>
+	<string id="ui_xrr_host_ended_session">
+		<text>Host ended the session</text>
+	</string>
+	<string id="ui_xrr_no_save_data">
+		<text>Host loaded a save without your character data</text>
+	</string>
 	<string id="ui_xrr_invalid_address">
 		<text>Invalid server address</text>
 	</string>

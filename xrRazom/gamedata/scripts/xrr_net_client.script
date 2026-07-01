@@ -437,6 +437,11 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
             JoinTargetLevel = nil; JoinTargetLvid = nil; JoinTargetGvid = nil
             JoinTargetX = nil; JoinTargetY = nil; JoinTargetZ = nil
             ChangeLevel(p, l, g, VEC_ZERO)
+            -- Ack for C++ handle_load_level: the transition gates stay armed only
+            -- when ChangeLevel was actually reached — a throw earlier in this
+            -- function (e.g. the shadow-release loop) must not strand them.
+            -- C++ nils this before the OnLoadLevel call and reads it back after.
+            _G.XrrChangeLevelIssued = true
         end
     end
 end
@@ -962,9 +967,9 @@ end
 
 local function OnSessionReset(reason)
     reason = reason or 0
-    local msg = "Host ended the session"
+    local msg = game.translate_string("ui_xrr_host_ended_session")
     if reason == 1 then
-        msg = "Host loaded a save without your character data"
+        msg = game.translate_string("ui_xrr_no_save_data")
     end
     log("[xrRazom] OnSessionReset — reason=" .. tostring(reason) .. " msg=" .. msg)
 
@@ -1002,7 +1007,9 @@ local function OnSessionLost(reason)
 
     -- C++ already set m_pending_error before firing this callback; passing the
     -- same (or fallback) text just guarantees the menu watchdog has something.
-    local lost_msg = (reason and reason ~= "") and reason
+    -- reason may be a string-table token (host reject / connection-lost) —
+    -- translate; free text passes through translate_string unchanged.
+    local lost_msg = (reason and reason ~= "") and game.translate_string(reason)
         or game.translate_string("ui_xrr_connection_failed")
     if close_faction_screen(lost_msg) then
         log("[xrRazom] OnSessionLost — closed faction screen, error queued for menu")
@@ -1022,7 +1029,8 @@ local function OnSessionLost(reason)
             mm:OnXrrConnectFailed(reason)
         else
             local text = (reason and reason ~= "")
-                and reason or game.translate_string("ui_xrr_connection_failed")
+                and game.translate_string(reason)
+                or game.translate_string("ui_xrr_connection_failed")
             mm.xrr_msg_box:InitMessageBox("message_box_ok")
             mm.xrr_msg_box:SetText(text)
             mm.xrr_msg_box:ShowDialog(true)

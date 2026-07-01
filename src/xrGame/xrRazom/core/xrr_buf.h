@@ -69,7 +69,9 @@ struct XrrReader
     s32 r_s32() { return static_cast<s32>(r_u32()); }
     s16 r_i16() { return static_cast<s16>(r_u16()); }
     XrrStrView r_str_raw(u32 len) {
-        if (!ok || p + len > end) { ok = false; return {"", 0}; }
+        // len is wire-controlled u32: `p + len` can wrap the pointer on Win32,
+        // defeating the bound — compare against the remaining size instead.
+        if (!ok || len > size_t(end - p)) { ok = false; return {"", 0}; }
         XrrStrView sv{ reinterpret_cast<const char*>(p), static_cast<u16>(len) };
         p += len;
         return sv;
