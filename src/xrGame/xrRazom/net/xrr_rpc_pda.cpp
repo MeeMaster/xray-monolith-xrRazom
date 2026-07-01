@@ -309,26 +309,6 @@ static void handle_quest_reward(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnQuestReward", 4);
 }
 
-static void handle_quest_fetch_update(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
-{
-    XrrStrView task_id = rd.r_str();
-    XrrStrView section = rd.r_str();
-    u16        count   = rd.r_u16();
-    // Resolve sender conn → peer netid so Lua can key per-peer holdings with the
-    // same id OnPlayerDisconnected receives (per-sender cleanup on disconnect).
-    u64 netid = 0;
-    if (auto* mgr = XrrNetManager::get())
-        netid = mgr->get_player_manager()->netid_by_conn(sender);
-    Msg("[xrRazom][Quest] QUEST_FETCH_UPDATE task=%.*s section=%.*s count=%u netid=%llu",
-        (int)task_id.len, task_id.ptr, (int)section.len, section.ptr, count,
-        static_cast<unsigned long long>(netid));
-    xrr_lua_push_u64_str(L, netid);   // steam64 → string (precision)
-    lua_pushlstring(L, task_id.ptr, task_id.len);
-    lua_pushlstring(L, section.ptr, section.len);
-    lua_pushnumber(L, count);
-    xrr_lua_call_safe(L, "OnQuestFetchUpdate", 4);
-}
-
 // ── PDA statistics / rankings / NPC messages ────────────────────────────────
 
 static void handle_stat_increment(lua_State* L, XrrReader& rd)
@@ -412,7 +392,6 @@ bool xrr_dispatch_pda_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::QUEST_ACCEPT:         handle_quest_accept(L, rd, sender); return true;
     case XrrMsgType::QUEST_SKIP:           handle_quest_skip(L, rd, sender); return true;
     case XrrMsgType::QUEST_REWARD:         handle_quest_reward(L, rd); return true;
-    case XrrMsgType::QUEST_FETCH_UPDATE:   handle_quest_fetch_update(L, rd, sender); return true;
     case XrrMsgType::STAT_INCREMENT:       handle_stat_increment(L, rd); return true;
     case XrrMsgType::RANKING_REQUEST:      handle_ranking_request(L, rd, sender); return true;
     case XrrMsgType::RANKING_RESPONSE:     handle_ranking_response(L, rd); return true;

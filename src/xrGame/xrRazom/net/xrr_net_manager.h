@@ -249,7 +249,6 @@ public:
     void rpc_quest_skip(u32 npc_host_id);
     void rpc_quest_reward(pcstr task_id, s32 money,
                           pcstr items_blob, pcstr gw_blob);
-    void rpc_quest_fetch_update(pcstr task_id, pcstr section, u16 count);
 
     // PDA statistics / rankings / NPC messages RPCs
     void rpc_stat_increment(u64 target_netid, pcstr key, u8 count, s16 rank_delta, s16 rep_delta);

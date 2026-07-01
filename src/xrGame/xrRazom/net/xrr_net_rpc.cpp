@@ -154,7 +154,6 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::QUEST_ACCEPT:                 return "Q_ACCEPT";
     case XrrMsgType::QUEST_SKIP:                   return "Q_SKIP";
     case XrrMsgType::QUEST_REWARD:                 return "Q_REWARD";
-    case XrrMsgType::QUEST_FETCH_UPDATE:           return "Q_FETCH";
     case XrrMsgType::RELATION_SYNC:                return "REL_SYNC";
     case XrrMsgType::PEER_PROGRESS:                return "PEER_PROG";
     case XrrMsgType::PEER_STATS:                   return "PEER_STAT";

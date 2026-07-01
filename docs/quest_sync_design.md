@@ -172,7 +172,7 @@ Peer's alife is crippled (smart-terrain respawn NOPed). Quest targets may be off
 ### 8. Fetch item tracking across players
 
 **Trap**: host's `actor_has_fetch_item` only checks host's inventory. Peer's items don't count.
-**Fix**: peer sends `QUEST_FETCH_UPDATE` on item_take/drop. Host stores in `_G.xrr_peer_fetch_counts`. Patched functor adds both counts.
+**Fix (current)**: the host reads party fetch counts straight from `peer_db` via `XrrAlife():PartyItemCount(section)` — `peer_db` already mirrors every peer's full inventory (unfiltered `PLAYER_INVENTORY` + `INV_ITEM_OP` deltas), so the patched functor just adds host + peer counts. **Superseded (proto ≤27)**: a dedicated `QUEST_FETCH_UPDATE` channel had the peer push a section→count histogram into `_G.xrr_party_items`; retired in proto 28 as a redundant second source of truth.
 
 ### 9. Double reward prevention
 
@@ -195,7 +195,7 @@ Peer's alife is crippled (smart-terrain respawn NOPed). Quest targets may be off
 | `QUEST_ACCEPT` (0x5C) | peer → host | `task_id: str`, `npc_host_id: u32` |
 | `QUEST_SKIP` (0x5D) | peer → host | `npc_host_id: u32` |
 | `QUEST_REWARD` (0x5E) | host → all | `task_id: str`, `money: s32`, `items_blob: str`, `gw_blob: str` |
-| `QUEST_FETCH_UPDATE` (0x5F) | peer → host | `task_id: str`, `section: str`, `count: u16` |
+| ~~`QUEST_FETCH_UPDATE`~~ (retired proto 28) | — | replaced by host-side `XrrAlife():PartyItemCount()` read over `peer_db` |
 | `FORCED_TASK` (existing) | both → all | `netid: u64`, `task_id: str`, `state: u8` |
 
 State codes for FORCED_TASK: `1` = fail, `2` = complete.

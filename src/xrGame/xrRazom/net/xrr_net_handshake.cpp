@@ -60,7 +60,11 @@
 //  27: new RF_BIND (0x92) — host → peers RF-receiver (item_radio) frequency tables, so
 //      the same stash/quest target reads the same frequency on host and peer instead of
 //      each machine rolling its own RNG.
-static constexpr u8 XRR_PROTOCOL_VERSION = 27;
+//  28: QUEST_FETCH_UPDATE (0x2B) retired — the peer no longer pushes a fetch-item
+//      histogram; the host reads party fetch counts directly from peer_db (which
+//      already mirrors every peer's full inventory) via XrrAlife():PartyItemCount().
+//      Slot 0x2B left reserved.
+static constexpr u8 XRR_PROTOCOL_VERSION = 28;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

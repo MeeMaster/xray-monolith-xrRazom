@@ -52,26 +52,17 @@ _G.xrr_task_offer_msgs = _G.xrr_task_offer_msgs or {}
 -- any work?" re-walks the list and an accepted task isn't offered a second time.
 _G.xrr_quest_avail_full = _G.xrr_quest_avail_full or {}
 
--- Host-side: each peer's full inventory histogram, keyed by SECTION (not by
--- task). A peer reports its holdings of every section it carries, independent of
--- which tasks watch them — so the host sees a peer's quest items even when the
--- peer never learned a task's fetch section (host-accepted or join-bulk tasks
--- the peer never browsed never teach it). One source of truth for "what the
--- party carries"; the host folds it into completion at the read points below.
---   _G.xrr_party_items[sender_netid][section] = count
--- Written by OnQuestFetchUpdate; the sender key is the peer's netid decimal
--- string (same id OnPlayerDisconnected gets, so disconnect cleanup is exact).
-_G.xrr_party_items = _G.xrr_party_items or {}
-
 -- HOST-side per-task quest-item schema, derived from each active task's ini by
 -- rebuild_watch_sets() (see task_watch_entry):
 --   task_watch[task_id] = { watch = {[sec]=true}, pass = {[sec]=need} or nil }
 -- `pass` marks sections owned by a presence status functor ("actor holds the
 -- item(s) → stage 1"); the host's check_task team pass consumes it, combining
--- the host's own inventory with the party histogram (_G.xrr_party_items).
--- The PEER no longer derives a watch set for reporting — it reports its whole
--- inventory by section unconditionally (report_full_inventory + take/drop
--- deltas), since it cannot reliably know which sections a task watches.
+-- the host's own inventory with the party's holdings. The party count comes
+-- straight from the C++ peer_db via XrrAlife():PartyItemCount() (see
+-- party_item_count below): peer_db already mirrors every peer's FULL inventory
+-- (unfiltered PLAYER_INVENTORY + INV_ITEM_OP deltas, quest items included), so
+-- there is no separate histogram for the peer to push and no section the host
+-- can't count — it reads whatever section a task actually watches, on demand.
 local task_watch = {}
 
 local temp_npc_entry = nil
@@ -118,17 +109,17 @@ function get_personal_item_count(section)
     return count
 end
 
--- HOST: Σ of all peers' reported holdings of `sec` (party inventory histogram).
--- Task-independent — a section is a section, whoever in the party carries it.
--- Each peer reports exactly one count per section (keyed by netid+section), so a
--- plain sum is correct: no double-counting to defend against any more.
+-- HOST: Σ of all connected peers' holdings of `sec`, read straight from the C++
+-- peer_db (XrrAlife():PartyItemCount). peer_db already mirrors every peer's full
+-- inventory (unfiltered PLAYER_INVENTORY snapshot + INV_ITEM_OP take/drop deltas,
+-- quest items included), so the host counts party fetch items directly instead of
+-- the peer pushing a duplicate histogram. Task-independent — a section is a
+-- section, whoever carries it. Counts one per item instance, matching
+-- get_personal_item_count for every non-multiuse fetch section. Returns 0 off the
+-- host (peer_db is host-only), which is fine: every caller is host-gated.
 local function party_item_count(sec)
     if not sec then return 0 end
-    local sum = 0
-    for _, sections in pairs(_G.xrr_party_items or {}) do
-        sum = sum + (sections[sec] or 0)
-    end
-    return sum
+    return XrrAlife():PartyItemCount(sec)
 end
 
 -- Back-compat shims for the existing call sites (check_task team-pass,
@@ -314,30 +305,6 @@ function xrr_strip_quest_items_on_complete(task_id)
 end
 _G.xrr_strip_quest_items_on_complete = xrr_strip_quest_items_on_complete
 
--- PEER: report the actor's FULL inventory histogram (section → count) to the
--- host. Deliberately NOT gated on any task's watched-section set: the peer can't
--- reliably know which sections a task cares about — the fetch section is learned
--- only by browsing the trader's offer, so a host-accepted or join-bulk task
--- never teaches it, and the peer that already holds the items therefore reported
--- nothing and the objective stayed at 0. Reporting everything and letting the
--- host (which DOES hold the authoritative <tid>_fetch) fold in the relevant
--- sections closes that gap once and for all. Sent after join / level load
--- (actor_on_first_update); per-section deltas follow on take/drop.
-local function report_full_inventory()
-    if XrrIsHost() or not XrrIsConnected() or not db.actor then return end
-    local counts = {}
-    db.actor:iterate_inventory(function(_, item)
-        local sec = item:section()
-        local multiuse = IsItem("multiuse", sec)
-        counts[sec] = (counts[sec] or 0) + (multiuse and item:get_remaining_uses() or 1)
-    end, db.actor)
-    local n = 0
-    for sec, count in pairs(counts) do
-        XrrAlife():SendQuestFetchUpdate("", sec, count)
-        n = n + 1
-    end
-    printf("[xrRazom][quest] report_full_inventory -> %s sections reported", tostring(n))
-end
 
 -- HOST: render a task's iconed offer preview and capture its strings so they
 -- can be shipped to the peer (the peer can't re-derive them — bounty needs the
@@ -533,10 +500,9 @@ function apply()
         end
         rebuild_watch_sets()
         if XrrIsClient() then
-            -- Peer holdings are reported by section independently of tasks
-            -- (report_full_inventory on first_update + per-section deltas on
-            -- take/drop), so no per-task report is needed here. The block below
-            -- is purely the peer's local "needs: <item>" talk-message display.
+            -- Peer holdings need no per-task report: the host reads them straight
+            -- from peer_db (party_item_count). The block below is purely the peer's
+            -- local "needs: <item>" talk-message display.
             local fetch_sec = utils_data.load_var(db.actor, task_id .. "_fetch")
             if fetch_sec then
                 local count = utils_data.load_var(db.actor, task_id .. "_fetch_count") or 1
@@ -621,8 +587,8 @@ function apply()
         if not XrrIsHosted() then return end
 
         -- Team stage pass: presence status functors only see the HOST's
-        -- inventory (db.actor:object / fetch count); peers' holdings live in
-        -- _G.xrr_party_items. If peers contribute and combined host+peer
+        -- inventory (db.actor:object / fetch count); peers' holdings come from
+        -- peer_db (party_item_count). If peers contribute and combined host+peer
         -- counts satisfy every pass section, raise stage 0→1 exactly as the
         -- functor would have. Raised AFTER the orig call (the functor resets
         -- stage to 0 each tick while the host lacks the items); that sticks
@@ -1004,9 +970,9 @@ function apply()
     end
 
     -- (9a) actor_has_item — vanilla checks db.actor only. Peers' inventory holdings
-    --     are reported via SendQuestFetchUpdate and live in _G.xrr_party_items.
-    --     Wrap so quest status functors and task condlists that ask "does the actor
-    --     have section X?" see items picked up by any participant.
+    --     come from peer_db (xrr_peer_item_count → party_item_count). Wrap so quest
+    --     status functors and task condlists that ask "does the actor have section
+    --     X?" see items picked up by any participant.
     xr_conditions.actor_has_item = function(actor, npc, p)
         if not (p and p[1]) then return false end
         if actor and actor:object(p[1]) then return true end
@@ -1048,9 +1014,9 @@ function apply()
     --      device.parent_id == 0 (host actor owns it) for completion, item-gone
     --      for fail. When a PEER recovers the device, the host destroys its world
     --      copy (peer pickup → PLAYER_ITEM_PICKUP → GE_DESTROY) and the vanilla
-    --      fail_condition fires → instant fail. The peer reports holding the
-    --      device through the same SendQuestFetchUpdate channel (recover_section_for
-    --      → watch-only entry in task_watch), landing in _G.xrr_party_items. Wrap so:
+    --      fail_condition fires → instant fail. The device shows up in peer_db when
+    --      the peer picks it up (INV_ITEM_OP ADD), so peer_task_section_count sees it
+    --      (recover_section_for adds the device to the host's task_watch). Wrap so:
     --        • a peer holding the device completes the task (stage 2), and
     --        • on a co-op host the stage>0 "item gone" fail is HELD (swallowed),
     --          because it almost always means a peer grabbed it and the holdings
@@ -1193,40 +1159,15 @@ function on_game_start()
         end
     end)
 
-    -- (B) Peer inventory reporting: on any item take/drop, report the changed
-    --     section's new count to the host. Task-independent (sentinel task_id
-    --     ""); the host folds the count into whichever active tasks watch the
-    --     section (see party_item_count). Reporting every changed section — not
-    --     just ones some locally-known task watches — is the whole fix: the peer
-    --     can't be trusted to know a task's fetch section, so it reports all.
-    local function on_fetch_item_changed(item)
-        if XrrIsHost() or not XrrIsConnected() or not item then return end
-        local sec = item:section()
-        local count = get_personal_item_count(sec)
-        XrrAlife():SendQuestFetchUpdate("", sec, count)
-    end
-
-    RegisterScriptCallback("actor_on_item_take", function(item)
-        on_fetch_item_changed(item)
-    end)
-    RegisterScriptCallback("actor_on_item_drop", function(item)
-        on_fetch_item_changed(item)
-    end)
-
-    -- (B') On join / level load: rebuild the host's watch sets for tasks already
-    --      active at load time (give_task / QUEST_LIST_RESPONSE rebuilds only
-    --      cover newly given tasks, but the host's team-pass needs task_watch for
-    --      pre-existing ones too), and have the peer dump its full inventory
-    --      histogram so the host knows what items the peer is already carrying
-    --      before any take/drop event fires.
+    -- On join / level load: rebuild the host's watch sets for tasks already active
+    -- at load time (give_task / QUEST_LIST_RESPONSE rebuilds only cover newly given
+    -- tasks, but the host's team-pass needs task_watch for pre-existing ones too).
     RegisterScriptCallback("actor_on_first_update", function()
         rebuild_watch_sets()
-        report_full_inventory()
     end)
 
     -- (C) Cleanup on session end.
     xrr_register_cleanup(function()
-        _G.xrr_party_items = {}
         _G.xrr_task_offer_msgs = {}
         _G.xrr_quest_avail_full = {}
         _G.xrr_silent_restore_tasks = {}
@@ -1443,23 +1384,6 @@ function OnQuestReward(task_id, money, items_str, gw_str)
     end
 end
 
--- HOST: a peer reported its holdings of one inventory section. task_id is the
--- legacy wire field, now unused — reporting is task-independent. sender_netid is
--- the peer's netid decimal string (resolved C++-side from the connection) — the
--- same key OnPlayerDisconnected gets, so its cleanup drops exactly this peer's
--- contributions. Drop the entry at count 0 so a fully-dropped section stops
--- contributing instead of lingering as a stale positive.
-function OnQuestFetchUpdate(sender_netid, task_id, section, count)
-    if not XrrIsHost() then return end
-    printf("[xrRazom][quest] OnQuestFetchUpdate peer=%s sec=%s count=%s",
-        tostring(sender_netid), tostring(section), tostring(count))
-    _G.xrr_party_items = _G.xrr_party_items or {}
-    local key = tostring(sender_netid)
-    local t = _G.xrr_party_items
-    t[key] = t[key] or {}
-    t[key][section] = (count and count > 0) and count or nil
-end
-
 -- ═══════════════════════════════════════════════════════════════
 -- EXPORTS
 -- ═══════════════════════════════════════════════════════════════
@@ -1469,4 +1393,3 @@ _G.OnQuestListResponse   = OnQuestListResponse
 _G.OnQuestAccept         = OnQuestAccept
 _G.OnQuestSkip           = OnQuestSkip
 _G.OnQuestReward         = OnQuestReward
-_G.OnQuestFetchUpdate    = OnQuestFetchUpdate

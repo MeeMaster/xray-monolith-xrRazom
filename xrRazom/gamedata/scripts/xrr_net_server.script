@@ -142,13 +142,6 @@ function OnPlayerDisconnected(player_netid, nickname)
         local name = (nickname and nickname ~= "") and nickname or ("peer " .. tostring(player_netid))
         news_manager.send_tip(db.actor, name .. " left the session", nil, "nano", 10000)
     end
-    -- NPC lock cleanup handled by C++ xrr_npc_lock_release_all(conn).
-    -- Party inventory cleanup: drop only this peer's histogram
-    -- (_G.xrr_party_items[netid][section] = count; see xrr_patch_quests), so
-    -- other peers' reported quest-item holdings survive the disconnect.
-    if _G.xrr_party_items then
-        _G.xrr_party_items[tostring(player_netid)] = nil
-    end
 end
 
 -- Peer requests the host to release an alife entity it owns. Wired by

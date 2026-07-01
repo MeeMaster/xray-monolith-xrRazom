@@ -85,7 +85,10 @@ enum class XrrMsgType : u8
     QUEST_ACCEPT           = 0x28,  // peer → host: accept a task by ID (+ chosen fetch sec/count)
     QUEST_SKIP             = 0x29,  // peer → host: decline current task offer
     QUEST_REWARD           = 0x2A,  // host → all peers: reward distribution on completion
-    QUEST_FETCH_UPDATE     = 0x2B,  // peer → host: fetch-item count changed for a quest
+    // 0x2B RETIRED — was QUEST_FETCH_UPDATE (peer → host fetch-item histogram).
+    // The host now reads party fetch counts directly from peer_db via
+    // XrrAlife():PartyItemCount(); slot left reserved so later wire values don't
+    // shift. Do not reuse without a protocol bump.
 
     // --- Player sync ---
     PLAYER_STATE           = 0x2C,  // player position/state delta stream

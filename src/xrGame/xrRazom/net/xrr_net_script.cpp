@@ -565,8 +565,28 @@ static void lua_alife_send_quest_reward(XrrAlifeFacade*, pcstr task_id, s32 mone
                                         pcstr items_blob, pcstr gw_blob)
 { M()->rpc_quest_reward(task_id, money, items_blob, gw_blob); }
 
-static void lua_alife_send_quest_fetch_update(XrrAlifeFacade*, pcstr task_id, pcstr section, u16 count)
-{ M()->rpc_quest_fetch_update(task_id, section, count); }
+// HOST: Σ of all CONNECTED peers' holdings of `section`, read straight from the
+// C++ peer_db. peer_db already mirrors every peer's FULL inventory (unfiltered
+// PLAYER_INVENTORY snapshot + INV_ITEM_OP take/drop deltas, quest items included),
+// so the host counts party fetch items directly instead of the peer pushing a
+// duplicate histogram over the (now-retired) QUEST_FETCH_UPDATE channel. Counts
+// one per item instance — matches Lua get_personal_item_count for every
+// non-multiuse fetch section (ammo included: both count 1 per box). Returns 0 off
+// the host (peer_db is host-only) and for callers that pass an empty section.
+static u32 lua_alife_party_item_count(XrrAlifeFacade*, pcstr section)
+{
+    XrrNetManager* m = M();
+    if (!section || !section[0] || !m || !m->is_host()) return 0;
+    u32 total = 0;
+    for (const auto& kv : m->peer_db())
+    {
+        const PeerPlayerData& pd = kv.second;
+        if (!pd.connected) continue;
+        for (const auto& item_kv : pd.inventory)
+            if (xr_strcmp(item_kv.second.section.c_str(), section) == 0) ++total;
+    }
+    return total;
+}
 
 static void lua_alife_send_stat_increment(XrrAlifeFacade*, pcstr netid_str, pcstr key, u8 count, s16 rank, s16 rep)
 { M()->rpc_stat_increment(xrr_str_to_u64(netid_str), key, count, rank, rep); }
@@ -849,7 +869,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendQuestSkip",            &lua_alife_send_quest_skip)
             .def("SendFactionSet",           &lua_alife_send_faction_set)
             .def("SendQuestReward",          &lua_alife_send_quest_reward)
-            .def("SendQuestFetchUpdate",     &lua_alife_send_quest_fetch_update)
+            .def("PartyItemCount",           &lua_alife_party_item_count)
             .def("SendStatIncrement",        &lua_alife_send_stat_increment)
             .def("SendStatIncrementAll",     &lua_alife_send_stat_increment_all)
             .def("SendRankingRequest",       &lua_alife_send_ranking_request)
