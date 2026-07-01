@@ -157,18 +157,9 @@ _G.XrrIsHost      = function()
 end
 _G.XrrIsClient    = function() return not XrrIsHost() end
 
-_G.connect = function(input)
-    XrrNet():Connect(tostring(input):match("^%s*(.-)%s*$"))
-end
-
 -- ============================================================
 -- TYPE HELPERS
 -- ============================================================
-_G.IsActor = function(o, c)
-    c = c or (o and o:clsid())
-    return c == clsid.actor or c == clsid.script_actor
-end
-
 _G.IsSquad = function(o, c)
     c = c or (o and o:clsid())
     return c == clsid.online_offline_group or c == clsid.online_offline_group_s
@@ -295,24 +286,6 @@ _G.alife_create = function(sec, pos, lid, gid, id, state)
     return se_obj
 end
 
--- Release bypassing squad checks (force remove).
-_G.alife_release_full = function(se_obj, msg)
-    if not se_obj then
-        callstack()
-        printe("!ERROR: alife_release_full | no server object!")
-        return
-    end
-    if type(se_obj.id) == "function" then
-        se_obj = alife_object(se_obj:id())
-    end
-    if msg then
-        printf("~ alife_release_full [%s] (%s) | %s", se_obj:section_name(), se_obj.id, msg)
-    end
-    alife_record(se_obj, false)
-    alife():release_local(se_obj, true)
-    return true
-end
-
 -- Standard release that handles squads and non-squad objects.
 _G.alife_release = function(se_obj, msg)
     if se_obj and type(se_obj.id) == "function" then
@@ -359,7 +332,6 @@ _G.alife_release_client = function(se_obj, msg)
 end
 
 _G.alife_release_id          = function(id, msg) return alife_release(alife_object(id), msg) end
-_G.alife_release_full_id     = function(id, msg) return alife_release_full(alife_object(id), msg) end
 _G.alife_release_client_id   = function(id, msg) return alife_release_client(alife_object(id), msg) end
 
 -- Returns db.storage[db.actor:id()].pstor (the actor's persistent script storage).

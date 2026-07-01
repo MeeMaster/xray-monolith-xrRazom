@@ -382,13 +382,6 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
     -- relation edits, goodwill reset, MLR routes) — all host-synced state we must not
     -- regenerate locally. So we deliberately write nothing here; the host owns the
     -- character (initial join via PEER_CHARACTER_SELECT, reconnect via PeerDb).
-    -- XRR-TODO(level-transition-sync): on a level transition the host does not
-    -- re-run sync_join_all, so no JOIN_PRE_COMPLETE follows and OnJoinPreComplete's
-    -- idempotent fill_primary_objects re-run never fires — the peer's post-transition
-    -- first-update builds objectives against whatever info-portion state happens to
-    -- exist at that moment. When tackling level transitions, trigger a Phase-A re-run
-    -- on the host after the peer's post-transition CLIENT_READY.
-    -- Search: XRR-TODO(level-transition-sync)
     -- Release shadow NPCs on the level we're entering — their snapshot went
     -- stale while we were away, and the new level's task bulk re-seeds fresh
     -- meta from which xrr_resolve_synced_target re-creates on demand.
@@ -551,13 +544,6 @@ end
 function xrr_resolve_synced_target(task_id)
     local synced = _G.xrr_synced_task_targets and _G.xrr_synced_task_targets[task_id]
     if not synced then return nil end
-
-    -- Legacy form: just a peer-local id (pre-table-refactor). Honour it
-    -- until a fresh broadcast overwrites the entry.
-    if type(synced) == "number" then
-        if synced > 0 and alife_object(synced) then return synced end
-        return nil
-    end
 
     if type(synced) ~= "table" or not synced.host_id then return nil end
 

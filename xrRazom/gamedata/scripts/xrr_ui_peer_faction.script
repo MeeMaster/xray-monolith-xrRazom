@@ -7,10 +7,6 @@
 
 local ini_itm = ini_file("items\\settings\\new_game_loadouts.ltx")
 
-local faction_no_story = {
-    ["zombied"] = true,
-}
-
 local passwords = {
     ["renegade"] = "19_18_49_18_34_30_32_18",
     ["greh"]     = "34_19_18_35",

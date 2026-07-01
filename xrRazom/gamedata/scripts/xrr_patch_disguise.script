@@ -33,8 +33,7 @@
   get_default_comm, set_msg) and vanilla's tuning (plugins\disguise.ltx + MCM); only the
   per-NPC loop is ported (vanilla's is local + db.actor-bound).
 
-  Deferred to a follow-up: ally-exemption (host player + companions seeing through a
-  teammate's disguise); the fancy dynamic_news exposed tip (needs the exposing NPC's
+  Deferred to a follow-up: the fancy dynamic_news exposed tip (needs the exposing NPC's
   name/icon, resolvable peer-side via the mirror sync-uid). A minor deviation: the peer's
   post-expose re-disguise block is anybody_see only (mirror perception, which works), not
   anybody_remember (host-side memory) — so a peer can re-disguise the instant it breaks LOS,

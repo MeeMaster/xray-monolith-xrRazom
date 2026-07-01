@@ -41,22 +41,6 @@ local _orig_meet_random_honcho   = xr_effects and xr_effects.drx_sl_meet_random_
 local _orig_decrease_sl_count    = xr_effects and xr_effects.drx_sl_decrease_sl_tasks_count
 
 -- ═══════════════════════════════════════════════════════════════
--- PEER-LOCAL FILLER FILTER
--- ═══════════════════════════════════════════════════════════════
--- Some DRX task IDs are placeholders given by the peer's vanilla DRX state
--- machine in reaction to a real accept — e.g. drx_sl_<honcho>_default_task
--- is auto-given alongside every meet_task and auto-completes when the next
--- real task is accepted. The host's own DRX machinery creates the same
--- placeholder locally, so a peer→host round-trip is wasted work: it spawns a
--- SendQuestAccept → broadcast_quest_reward → SendForcedTaskState loop.
--- xrr_patch_quests give_task override consults this before SendQuestAccept.
-
-function is_peer_local_filler(task_id)
-    if not task_id then return false end
-    return task_id:match("^drx_sl_.+_default_task$") ~= nil
-end
-
--- ═══════════════════════════════════════════════════════════════
 -- PEER PSTOR RECONSTRUCTION
 -- ═══════════════════════════════════════════════════════════════
 -- When host broadcasts a DRX task, peer needs matching pstor state

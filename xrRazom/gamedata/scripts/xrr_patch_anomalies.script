@@ -307,9 +307,7 @@ local function on_dyn_anomaly(section, x, y, z, lvid, gvid, enabled)
     printf("[xrRazom][AnomalySync] PEER dyn SPAWN section=%s pos=%s id=%s enabled=%s",
         section, pk, se_obj.id, enabled)
 
-    dyn_ano_pending[#dyn_ano_pending + 1] = { id = se_obj.id, enabled = enabled }
-    ResetTimeEvent(0, "xrr_dyn_ano_apply", 2)
-    CreateTimeEvent(0, "xrr_dyn_ano_apply", 2, apply_dyn_pending)
+    queue_dyn_state(se_obj.id, enabled)
 end
 
 -- ============================================================

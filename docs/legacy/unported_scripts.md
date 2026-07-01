@@ -38,16 +38,18 @@ technical requirement. If skipped, Anomaly's default task set still works.
 | `tasks_guide.script` | 677 | SadBlackFox | Guide/courier task framework. Escort or lead NPC targets around levels. |
 | `tasks_measure.script` | 562 | Tronex (2019) | Anomaly-measurement task type — scan anomalies with a detector. Uses scan modes 1–5. |
 | `tasks_multifetch.script` | 396 | (author unknown) | Bulk fetch-multiple-items task type with `multifetch_*_functor` suite. |
-| `tasks_pump_station_defense.script` | 489 | (author unknown) | Jupiter pump station defense mission — wave-based squad attacks. |
+| `tasks_pump_station_defense.script` | 489 | (author unknown) | Jupiter pump station defense mission — wave-based squad attacks. **✅ Shipped** — promoted into `xrRazom/gamedata/scripts/` (host-guarded override of the vanilla script). |
 | `tasks_recover_item_on_corpse.script` | 189 | (author unknown) | Loot-corpse task type. Utility helpers for number/string splits on cache strings. |
 | `tasks_recover_mutant_data.script` | 90 | (author unknown) | Monster-data collection task. Scans mutants, filters out night/zombied/special variants. |
-| `tasks_stash.script` | 142 | Tronex (2019) | Stash-hunt task with pre-accept location info and `drx_sl_quest_stash_bonus` pick. |
+| `tasks_stash.script` | 142 | Tronex (2019) | Stash-hunt task with pre-accept location info and `drx_sl_quest_stash_bonus` pick. **✅ Shipped** — promoted into `xrRazom/gamedata/scripts/` (host-guarded override of the vanilla script). |
 | `tasks_veh_destroy.script` | 148 | (author unknown) | Vehicle-destruction task with pos + dir spawn via `veh_destroy_sf/tf/df` functors. |
 
-**Decision:** currently skipped. Revisit as a content-inclusion bundle during Phase 3
-(product / polish). Shipping requires also including the matching `task_manager.ltx`
-definitions, NPC dialogs, and localization strings from the Enemy mod — not just
-the scripts.
+**Decision:** 14 of these 16 are currently skipped — revisit as a content-inclusion
+bundle during Phase 3 (product / polish); shipping requires also including the matching
+`task_manager.ltx` definitions, NPC dialogs, and localization strings from the Enemy mod,
+not just the scripts. **Exceptions — already shipped:** `tasks_pump_station_defense.script`
+and `tasks_stash.script` were promoted into `xrRazom/gamedata/scripts/` (they override the
+vanilla task scripts) and carry host-only (`XrrIsHost()`) guards — they are live, not skipped.
 
 ---
 
@@ -135,15 +137,16 @@ install.
 
 | Category | Count | xrRazom action |
 | --- | --- | --- |
-| Task-content (single-player quest types) | 16 | Skipped; content decision |
+| Task-content (single-player quest types) | 16 | 14 skipped (content decision); 2 shipped (pump-station defense, stash) |
 | MCM framework / helpers | 3 | Skipped; rely on user's base install |
 | Russian-language-specific | 1 | Skipped permanently |
 | STogether radio finder | 1 | Skipped; revisit if frequency quests are added |
 | STogether tent item | 1 | Skipped; content decision |
 | STogether MCM schema | 1 | Already ported as `xrr_mcm.script` |
 
-**Total not-shipped:** 22 files from Enemy mod's `gamedata/scripts/` are intentionally
-absent from xrRazom. None of them gate the MP layer. All are either content bundles
+**Total not-shipped:** 20 files from Enemy mod's `gamedata/scripts/` are intentionally
+absent from xrRazom (the 2 promoted task scripts — pump-station defense and stash — are
+shipped). None of them gate the MP layer. All are either content bundles
 (quests, items), ecosystem helpers the user already has, or minor utilities whose
 absence is harmless.
 
