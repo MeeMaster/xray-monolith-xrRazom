@@ -36,6 +36,10 @@ local function on_game_load()
 end
 
 local function actor_on_first_update()
+    -- Idempotent: the guard calls this FIRST (before the chain), and it's also still
+    -- registered IN the chain — whichever reaches it first wins, the other no-ops (so
+    -- RestoreSettings/activate_hud don't double-run).
+    if _G.GameLoaded then return end
     -- Flip the dispatch gate here, from the actor's vanilla first-update, for ALL
     -- roles (host/solo/peer). This deliberately FOLLOWS the actor binder coming alive
     -- rather than racing ahead of it from C++: opening the gate early (on bReady) ran
@@ -57,7 +61,8 @@ local function actor_on_first_update()
     -- silence window must start counting from this point, not from give-time, or
     -- a long press-any-key dwell drains it before the burst. No-op when nothing is
     -- queued (host / no restore). See arm_task_restore_silence in xrr_net_client.
-    if _G.XrrTaskRestoreSilenceTick then _G.XrrTaskRestoreSilenceTick() end
+    -- TEMP DISABLED (observing the "Mission updated" burst without the re-anchor):
+    -- if _G.XrrTaskRestoreSilenceTick then _G.XrrTaskRestoreSilenceTick() end
 
     -- Deferred: set_character_name triggers ALife serialization which re-enters Lua.
     CreateTimeEvent(0, "xrr_set_charname", 0, function()
@@ -67,9 +72,6 @@ local function actor_on_first_update()
         end
         return true
     end)
-end
-
-local function actor_on_item_take(item)
 end
 
 local function actor_on_sleep(hour)
@@ -171,50 +173,36 @@ local function heli_sync_proxy_targets()
     end
 end
 
--- The dispatch-gate flip (GameLoaded / C++ m_game_loaded) rides the vanilla actor
--- first-update: bind_stalker:update calls bind_stalker_ext.actor_on_first_update (bind_stalker
--- line 218), which fan-outs SendScriptCallback("actor_on_first_update") to every registered
--- callback — directly, in nondeterministic pairs() order, with NO pcall isolation. So another
--- mod's first-update callback throwing (observed: actor_effects.stop_hud_motion →
--- player_hud::StopScriptAnim "invalid script_anim_part 255") aborts the batch: our registered
--- flip is skipped AND the throw propagates back out of bind_stalker:218, so the rest of the
--- vanilla first-update body (give_info_portion, pda.fill_primary_objects, activate_slot,
--- afterFirstUpdate=true at bind_stalker 220-230) is skipped too. first-update is single-shot
--- (bCheckStart niled at :216 before the call), so the gate strands forever: a peer never runs
--- Phase-B ("empty world"), a host never serves CLIENT_READY (inbound piles up → stutter).
--- Hash order is why it's rare — and it strands the HOST's own world-entry too, before any peer
--- connects, which is the host face of the bug.
+-- xrRazom OWNS bind_stalker_ext.actor_on_first_update — a plain module fn, field-looked-up at
+-- bind_stalker:218, so the patch genuinely intercepts (unlike an actor_binder:update class-method
+-- swap, which luabind never routes through the live binder — proven inert in capture). The vanilla
+-- first-update fans this out via SendScriptCallback → make_callback to every registered callback
+-- with NO pcall isolation, in nondeterministic order. We PROVED a third-party callback can
+-- hard-abort that chain: FDDA's ea_prefetcher first-update stalled then escaped with a
+-- Lua-UNCATCHABLE error (our pcall never returned), taking down every
+-- later callback + the vanilla body, stranding our gate (peer "empty world"; host inbound pile-up).
+-- The root is fixed in ea_prefetcher itself; THIS guard is in-depth insurance for the next such mod.
 --
--- We can't fix this by overriding actor_binder:update: that's a luabind-bound binder method the
--- engine resolves at instance-bind time, so a class-table swap (even with the right accessor)
--- never reaches the live binder — proven inert in capture (override "installed", yet the
--- wrapper provably never ran). bind_stalker_ext.actor_on_first_update is a plain module
--- function, looked up by field at call time (bind_stalker:218), so replacing the field DOES
--- intercept — the same monkey-patch mechanism every xrr_patch_*.script relies on.
---
--- The guard wraps that call in pcall: the chain throw can no longer escape (so bind_stalker:218
--- returns and the vanilla first-update body completes — this also resolves the deferred
--- half-run-body issue), and after the chain we force the flip if our registered callback was
--- skipped. Called from inside the binder's first update, so the flip still FOLLOWS the binder
--- coming alive (the 182726bc lesson — no early C++ force-open). actor_on_first_update sets the
--- gate as its first act and is idempotent, so on the normal path (chain reached our callback)
--- the not-GameLoaded guard makes the force-flip a no-op — it never double-runs. Unconditional
--- (not session-gated): the host must flip at its OWN first-update, before any peer connects, so
--- we cannot gate on XrrIsHosted/XrrIsConnected. On a non-throwing chain this is byte-identical
--- to vanilla; it only changes the already-broken throwing path, hardening it the way the
--- vanilla body intended.
+-- Since the abort can be hard (not a Lua error), pcall-ing the chain can't save the gate — it
+-- didn't. So flip the gate FIRST, before running the chain: then however the chain dies (Lua error
+-- OR hard escape), the gate is already open. We run from inside the binder's first update
+-- (bind_stalker:218), binder alive and past object_binder.update, so the flip still FOLLOWS the
+-- binder — the 182726bc danger was flipping EARLY from C++ before the binder was scheduled; this is
+-- not that. actor_on_first_update early-returns if GameLoaded is set, so the still-registered chain
+-- callback can't double-run it. The pcall around the chain stays: it contains a Lua-CATCHABLE abort
+-- so the vanilla body can still complete; a hard escape just propagates (the misbehaving mod's
+-- problem), but our gate is already safe above it.
 local _orig_first_update = nil
 
 local function xrr_first_update_guard(binder, delta)
+    -- flip FIRST, before the throwable chain (see comment above this function)
+    if not _G.GameLoaded then
+        local okf, errf = pcall(actor_on_first_update)
+        if not okf then printe("![xrRazom] gate-flip raised: %s", tostring(errf)) end
+    end
     local ok, err = pcall(_orig_first_update, binder, delta)
     if not ok then
-        printe("![xrRazom] actor_on_first_update chain aborted (gate force-flipped): %s", tostring(err))
-    end
-    if not _G.GameLoaded then
-        local ok2, err2 = pcall(actor_on_first_update)
-        if not ok2 then
-            printe("![xrRazom] forced gate-flip raised: %s", tostring(err2))
-        end
+        printe("![xrRazom] actor_on_first_update chain raised: %s", tostring(err))
     end
 end
 
@@ -324,10 +312,12 @@ function on_game_start()
     -- overlay on xr_meet; outputs ride existing sound/anim replication.
     xrr_patch_meet.apply()
 
-    -- [HOOK 2] Per-module on_game_start registrations.
-    xrr_patch_quests.on_game_start()
-    xrr_net_server.on_game_start()
-    xrr_achievement_sync.on_game_start()
+    -- [HOOK 2] NOTE: xrr_patch_quests / xrr_net_server / xrr_achievement_sync each
+    -- define an on_game_start() that Anomaly's framework already auto-dispatches once
+    -- per world-entry (the same dispatch that invokes THIS on_game_start). Do NOT
+    -- re-call them here — it runs each twice, double-registering their callbacks. For
+    -- xrr_patch_quests (anonymous take/drop/first_update closures, no dedup) that meant
+    -- every QUEST_FETCH_UPDATE and report_full_inventory fired twice on join.
 
     -- [HOOK 3a] Wrap bind_stalker_ext.actor_on_first_update so a throwing first-update
     -- callback can't strand the dispatch-gate flip (see xrr_first_update_guard). It's a plain
@@ -346,7 +336,6 @@ function on_game_start()
     -- [HOOK 4] Core Anomaly callbacks.
     RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
     RegisterScriptCallback("on_game_load",          on_game_load)
-    RegisterScriptCallback("actor_on_item_take",    actor_on_item_take)
     RegisterScriptCallback("actor_on_item_use",     actor_on_item_use)
     RegisterScriptCallback("actor_on_interaction",  actor_on_interaction)
     RegisterScriptCallback("actor_on_sleep",        actor_on_sleep)
