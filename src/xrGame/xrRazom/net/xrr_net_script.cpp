@@ -588,6 +588,33 @@ static u32 lua_alife_party_item_count(XrrAlifeFacade*, pcstr section)
     return total;
 }
 
+// HOST: distribute a fetch turn-in's remaining consume across peers. The host has
+// already removed its own share; `count` is what's left to pull from the party.
+// Walk connected peers and, for each holding `section`, send it a
+// PARTY_ITEM_CONSUME for exactly its slice (capped at what peer_db says it holds),
+// host-first until `count` is satisfied — so a peer's spare copy of a non-unique
+// item is never over-removed. peer_db drives the per-peer counts (same store
+// PartyItemCount reads). No-op off the host / empty section / zero count.
+static void lua_alife_consume_party_items(XrrAlifeFacade*, pcstr section, u16 count)
+{
+    XrrNetManager* m = M();
+    if (!section || !section[0] || !m || !m->is_host() || count == 0) return;
+    u16 remaining = count;
+    for (const auto& kv : m->peer_db())
+    {
+        if (remaining == 0) break;
+        const PeerPlayerData& pd = kv.second;
+        if (!pd.connected) continue;
+        u16 have = 0;
+        for (const auto& item_kv : pd.inventory)
+            if (xr_strcmp(item_kv.second.section.c_str(), section) == 0) ++have;
+        if (have == 0) continue;
+        const u16 take = have < remaining ? have : remaining;
+        m->rpc_party_item_consume(pd.netid, section, take);
+        remaining -= take;
+    }
+}
+
 static void lua_alife_send_stat_increment(XrrAlifeFacade*, pcstr netid_str, pcstr key, u8 count, s16 rank, s16 rep)
 { M()->rpc_stat_increment(xrr_str_to_u64(netid_str), key, count, rank, rep); }
 
@@ -870,6 +897,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendFactionSet",           &lua_alife_send_faction_set)
             .def("SendQuestReward",          &lua_alife_send_quest_reward)
             .def("PartyItemCount",           &lua_alife_party_item_count)
+            .def("ConsumePartyItems",        &lua_alife_consume_party_items)
             .def("SendStatIncrement",        &lua_alife_send_stat_increment)
             .def("SendStatIncrementAll",     &lua_alife_send_stat_increment_all)
             .def("SendRankingRequest",       &lua_alife_send_ranking_request)

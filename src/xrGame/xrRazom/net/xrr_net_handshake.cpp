@@ -64,7 +64,12 @@
 //      histogram; the host reads party fetch counts directly from peer_db (which
 //      already mirrors every peer's full inventory) via XrrAlife():PartyItemCount().
 //      Slot 0x2B left reserved.
-static constexpr u8 XRR_PROTOCOL_VERSION = 28;
+//  29: new PARTY_ITEM_CONSUME (0x95) — host → peer host-authoritative fetch turn-in
+//      removal: when the host completes a <tid>_fetch task, it consumes its own
+//      share (vanilla) then instructs each peer to remove exactly its slice of the
+//      remainder (computed from peer_db), fixing peer-held fetch items surviving a
+//      host turn-in without over-removing a peer's spare copy of a non-unique item.
+static constexpr u8 XRR_PROTOCOL_VERSION = 29;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

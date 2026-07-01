@@ -694,8 +694,40 @@ function apply()
             -- Expose the completing task id so the DRX cf-task redirect (the
             -- drx_sl_change_factions wrap in xrr_patch_quest_drx) can tell whether this
             -- on_complete belongs to a peer-delegated faction-change task.
-            _G.xrr_completing_task_id = tsk:get_id()
+            local id = tsk:get_id()
+            _G.xrr_completing_task_id = id
+
+            -- Party fetch consume: the task's on_complete removal (fetch_reward_and_remove /
+            -- remove_item / …) strips only the HOST's share of each watched fetch section,
+            -- so peers who supplied part (or all) of the count keep their copies. Have the
+            -- host consume the REMAINDER from peers via peer_db (ConsumePartyItems).
+            --   We snapshot the host's holdings BEFORE _orig_task_callback and assume the
+            -- vanilla effect removes the host's share = min(holdings, need). We do NOT diff
+            -- "after": fetch_reward_and_remove defers its removal a frame, so an after-read
+            -- here still sees the items (host_removed=0) and the peer would wrongly lose the
+            -- whole count. min(before, need) is exact for these effects and host-first, so a
+            -- peer's spare copy of a non-unique item is never over-removed. Needs come from
+            -- task_watch[].pass (fetch_count for actor_has_fetch_item; the drx_sl_retrieve
+            -- item list). Host-with-peers, completions only.
+            local watch = (state == task.completed) and XrrIsHosted() and task_watch[id]
+            local pass  = watch and watch.pass
+            local before
+            if pass then
+                before = {}
+                for sec in pairs(pass) do before[sec] = get_personal_item_count(sec) end
+            end
             _orig_task_callback(tsk, state)
+            if before then
+                for sec, need in pairs(pass) do
+                    local host_share = math.min(before[sec], need)
+                    local remainder  = need - host_share
+                    if remainder > 0 then
+                        printf("[xrRazom][quest] party consume id=%s sec=%s need=%s host_share=%s peers_remove=%s",
+                            id, sec, tostring(need), tostring(host_share), tostring(remainder))
+                        XrrAlife():ConsumePartyItems(sec, remainder)
+                    end
+                end
+            end
             _G.xrr_completing_task_id = nil
         end
     end
@@ -1384,6 +1416,23 @@ function OnQuestReward(task_id, money, items_str, gw_str)
     end
 end
 
+-- PEER: host-authoritative fetch-item consume. The host completed a <tid>_fetch
+-- task and computed how many of `section` THIS peer must hand in (its slice of the
+-- remainder after the host removed its own share); strip exactly that many from the
+-- actor. Instance-based (matches the host's peer_db count); no-op on the host.
+function OnPartyItemConsume(section, count)
+    if XrrIsHost() or not db.actor or not section or section == "" then return end
+    local n = tonumber(count) or 0
+    if n <= 0 then return end
+    local ids = {}
+    db.actor:iterate_inventory(function(_, item)
+        if item:section() == section and #ids < n then ids[#ids + 1] = item:id() end
+    end, db.actor)
+    for i = 1, #ids do alife_release_id(ids[i]) end
+    printf("[xrRazom][quest] OnPartyItemConsume sec=%s asked=%s removed=%s",
+        tostring(section), tostring(n), tostring(#ids))
+end
+
 -- ═══════════════════════════════════════════════════════════════
 -- EXPORTS
 -- ═══════════════════════════════════════════════════════════════
@@ -1393,3 +1442,4 @@ _G.OnQuestListResponse   = OnQuestListResponse
 _G.OnQuestAccept         = OnQuestAccept
 _G.OnQuestSkip           = OnQuestSkip
 _G.OnQuestReward         = OnQuestReward
+_G.OnPartyItemConsume    = OnPartyItemConsume

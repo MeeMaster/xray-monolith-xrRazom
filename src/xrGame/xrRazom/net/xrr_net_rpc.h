@@ -655,6 +655,15 @@ enum class XrrMsgType : u8
     // Payload: u8 kind, str name, u16 id, u8 loop, f32 param (fov for cam / factor
     //          for kind 8, else 0).
     WORLD_EFFECTOR        = 0x94,
+
+    // PARTY_ITEM_CONSUME — host → one peer: consume `count` items of `section`
+    // from that peer's inventory. Host-authoritative fetch turn-in: when the host
+    // completes a <tid>_fetch task, the vanilla removal only strips the host's own
+    // share; the host then distributes the remainder across peers by what peer_db
+    // says each holds (XrrAlife():ConsumePartyItems), sending each its exact slice
+    // so a peer's spare copy of a non-unique item is never wrongly taken.
+    // Payload: str section, u16 count.
+    PARTY_ITEM_CONSUME    = 0x95,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

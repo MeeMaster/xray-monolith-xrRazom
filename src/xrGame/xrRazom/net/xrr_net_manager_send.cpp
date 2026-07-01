@@ -259,6 +259,15 @@ void XrrNetManager::rpc_quest_reward(pcstr task_id, s32 money,
     xrr_proxy_apply_quest_goodwill(gw_blob);
 }
 
+void XrrNetManager::rpc_party_item_consume(u64 target_netid, pcstr section, u16 count)
+{
+    if (!is_host()) return;
+    XrrWriter w;
+    w.w_str(section ? section : "");
+    w.w_u16(count);
+    send_rpc_to(target_netid, XrrMsgType::PARTY_ITEM_CONSUME, w.buf);
+}
+
 // ── PDA statistics / rankings / NPC messages ────────────────────────────────
 
 void XrrNetManager::rpc_stat_increment(u64 target_netid, pcstr key, u8 count,
