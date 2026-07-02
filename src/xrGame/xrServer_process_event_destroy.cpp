@@ -65,6 +65,25 @@ void xrServer::Process_event_destroy(NET_Packet& P, ClientID sender, u32 time, u
 			Process_event_destroy(P, sender, time, *e_dest->children.begin(), pEventPack);
 	};
 
+	// xrRazom: append an event to the pack, flushing FIRST when it would push
+	// the pack past the 16 KB NET_Packet buffer. A destroy cascade over an
+	// entity with hundreds of children (700-item stash) used to overrun the
+	// buffer via the unchecked w() (VERIFY compiled out in release), corrupting
+	// the local queue — surfacing later as a NET_Event::import crash in
+	// ClientReceive. Byte-identical whenever the pack never nears the cap;
+	// the receiver treats each M_EVENT_PACK independently, so an early flush
+	// preserves event order and semantics exactly.
+	auto append_packed = [&](NET_Packet& src)
+	{
+		if (pEventPack->B.count + src.B.count + 1 >= NET_PacketSizeLimit - 8)
+		{
+			SendBroadcast(BroadcastCID, *pEventPack, MODE);
+			pEventPack->w_begin(M_EVENT_PACK);
+		}
+		pEventPack->w_u8(u8(src.B.count));
+		pEventPack->w(&src.B.data, src.B.count);
+	};
+
 	if (0xffff == parent_id && NULL == pEventPack)
 	{
 		SendBroadcast(BroadcastCID, P, MODE);
@@ -80,14 +99,12 @@ void xrServer::Process_event_destroy(NET_Packet& P, ClientID sender, u32 time, u
 
 			if (!pEventPack) pEventPack = &P2;
 
-			pEventPack->w_u8(u8(tmpP.B.count));
-			pEventPack->w(&tmpP.B.data, tmpP.B.count);
+			append_packed(tmpP);   // xrRazom (was: raw w_u8 + w, no overflow check)
 		};
 
 		game->u_EventGen(tmpP, GE_DESTROY, id_dest);
 
-		pEventPack->w_u8(u8(tmpP.B.count));
-		pEventPack->w(&tmpP.B.data, tmpP.B.count);
+		append_packed(tmpP);       // xrRazom (was: raw w_u8 + w, no overflow check)
 	};
 
 	if (NULL == pEPack && NULL != pEventPack)

@@ -32,10 +32,18 @@ void xrr_tick_container_refresh();
 void xrr_tick_pending_item_props();
 void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap);
 
-// Container reconciliation — called from handle_container_contents.
-// is_corpse=true iterates CInventoryOwner::inventory() and syncs money +
-// death_dropped flag; is_corpse=false iterates CInventoryBox::m_items.
-void xrr_reconcile_container(u16 host_id, u16 item_count, XrrReader& rd,
+// CONTAINER_CONTENTS chunk reassembly — called from handle_container_contents
+// once per inbound chunk. Parses item_count snapshots into the per-container
+// pending buffer; on the final chunk (wire_kind bit 0x08) reads the corpse
+// money tail, runs xrr_reconcile_container over the accumulated set and
+// returns the total item count. Returns -1 while more chunks are pending.
+s32 xrr_container_contents_chunk(u16 host_id, bool is_corpse, bool last_chunk,
+                                 u16 item_count, XrrReader& rd);
+
+// Container reconciliation — called from xrr_container_contents_chunk on the
+// final chunk. is_corpse=true iterates CInventoryOwner::inventory() and syncs
+// money + death_dropped flag; is_corpse=false iterates CInventoryBox::m_items.
+void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items,
                              bool is_corpse, u32 money);
 
 // Single-item container delta — called from handle_container_delta.

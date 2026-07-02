@@ -320,6 +320,9 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
                 proxy->apply_equipped(visual.c_str(), weapon.c_str(), active_slot,
                                       addon_state, fire_mode_index, gl_mode,
                                       detector.c_str(), torch_sec.c_str(), torch_on);
+            else
+                Msg("![xrRazom] PLAYER_EQUIPPED: id %u (peer %llu) resolved to non-proxy '%s' — dropped",
+                    client_id, sender_netid, obj->cNameSect().c_str());
         }
         else
         {
@@ -500,11 +503,23 @@ static void handle_player_grenade_link(XrrReader& rd)
     const u32 peer_local_id    = rd.r_u32();
     if (!rd.good()) return;
 
+    if (!g_pGameLevel) return;
+
+    // Validate BEFORE recording: peer_local_id must still be our own in-flight
+    // grenade (CMissile). It may have exploded (id freed / recycled) before the
+    // LINK round-tripped — recording an unvalidated id would feed an arbitrary
+    // object into the mirror_map / kinematic pipeline.
+    CObject* obj = Level().Objects.net_Find(u16(peer_local_id));
+    CMissile* missile = obj ? smart_cast<CMissile*>(obj) : nullptr;
+    if (!missile)
+    {
+        Msg("![xrRazom] PLAYER_GRENADE_LINK: local id %u is not a live grenade — link dropped",
+            peer_local_id);
+        return;
+    }
+
     xrr_mirror_map_record(host_grenade_id, u16(peer_local_id));
 
-    if (!g_pGameLevel) return;
-    CObject* obj = Level().Objects.net_Find(u16(peer_local_id));
-    if (!obj) return;
     CGameObject* go = smart_cast<CGameObject*>(obj);
     if (!go) return;
     CPhysicsShellHolder* psh = go->cast_physics_shell_holder();

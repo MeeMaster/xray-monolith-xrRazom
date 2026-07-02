@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_mirror_registry.h"
+#include "xrr_mirror_apply.h"   // xrr_erase_monster_ability_state
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../player/xrr_player_lean.h"
@@ -167,6 +168,7 @@ void MirrorRegistry::remove_client(u16 client_id)
     m_last_flags.erase(client_id);
     m_last_body_state.erase(client_id);
     m_last_mental_state.erase(client_id);
+    xrr_erase_monster_ability_state(client_id);
 }
 
 void MirrorRegistry::remove(u32 host_id)
@@ -225,6 +227,7 @@ void MirrorRegistry::move_to_dead(u32 host_id)
     m_last_flags.erase(client_id);
     m_last_body_state.erase(client_id);
     m_last_mental_state.erase(client_id);
+    xrr_erase_monster_ability_state(client_id);
     m_host_to_client.erase(it);
 
     m_dead_host_to_client[host_id] = client_id;
@@ -286,6 +289,7 @@ void MirrorRegistry::clear()
     m_last_flags.clear();
     m_last_body_state.clear();
     m_last_mental_state.clear();
+    xrr_clear_monster_ability_state();
     m_weapons.clear();
     m_detector_sections.clear();
     m_torches.clear();

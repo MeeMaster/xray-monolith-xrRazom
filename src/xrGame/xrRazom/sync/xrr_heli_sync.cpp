@@ -387,9 +387,14 @@ void xrr_handle_peer_heli_hit(XrrReader& rd)
     CHelicopter* target = smart_cast<CHelicopter*>(Level().Objects.net_Find(target_id));
     if (!target) return;
 
+    // No CurrentEntity() fallback: that misattributes the peer's hit to the
+    // HOST actor (faction reprisals, kill stats). Offline proxy → drop the hit.
     CObject* attacker = Level().Objects.net_Find(static_cast<u16>(attacker_host_id));
-    if (!attacker) attacker = Level().CurrentEntity();
-    if (!attacker) return;
+    if (!attacker)
+    {
+        Msg("![xrRazom] PEER_HELI_HIT: proxy %u not online — hit dropped", attacker_host_id);
+        return;
+    }
 
     Fvector bone_pos; bone_pos.set(0.f, 0.f, 0.f);
     SHit hit(power, dir, attacker, bone_id, bone_pos,

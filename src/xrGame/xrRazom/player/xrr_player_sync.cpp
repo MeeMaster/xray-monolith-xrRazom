@@ -43,7 +43,7 @@ static const u32  SEND_PERIOD_MS  = XRR_PLAYER_SYNC_PERIOD_MS;
 static const u32  HEARTBEAT_TICKS = 8;
 static const float POS_THRESH     = 0.05f; // 5 cm
 static const float YAW_THRESH     = 0.035f; // ~2 deg in radians
-static const float HEALTH_THRESH  = 1.0f;
+static const float HEALTH_THRESH  = 0.01f;  // normalized 0..1 health (1.0f made the delta unreachable)
 static const float RADIATION_THRESH = 0.05f;
 
 // State baseline lives on XrrNetManager::m_player_sync so end_session / level reload
@@ -465,8 +465,10 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     if (st.send_accum_ms >= SEND_PERIOD_MS)
         st.send_accum_ms -= SEND_PERIOD_MS;
 
-    // Get local actor
-    CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
+    // Get local actor. Actor(), NOT CurrentViewEntity(): a script SetViewEntity
+    // (cutscene camera) nulls the cast and used to fire a spurious reliable
+    // PLAYER_DIED (no revive counterpart) while also freezing the state stream.
+    CActor* actor = Actor();
     bool is_alive = actor && actor->g_Alive();
 
     if (!is_alive)

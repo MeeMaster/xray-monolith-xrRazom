@@ -19,6 +19,7 @@ static xr_set<u16> s_destroyed_ids;
 void xrr_destroyed_add(u16 object_id)   { s_destroyed_ids.insert(object_id); }
 bool xrr_is_destroyed(u16 object_id)    { return s_destroyed_ids.count(object_id) > 0; }
 void xrr_destroyed_clear()              { s_destroyed_ids.clear(); }
+void xrr_destroyed_prune(u16 object_id) { s_destroyed_ids.erase(object_id); }
 
 // ── Peer explosion flag ─────────────────────────────────────────────────────
 
@@ -125,9 +126,14 @@ void xrr_handle_peer_destroyable_hit(XrrReader& rd)
     CGameObject* target = smart_cast<CGameObject*>(Level().Objects.net_Find(target_id));
     if (!target) return;
 
+    // No CurrentEntity() fallback: that misattributes the peer's hit to the
+    // HOST actor (faction reprisals, kill stats). Offline proxy → drop the hit.
     CObject* attacker = Level().Objects.net_Find(static_cast<u16>(attacker_host_id));
-    if (!attacker) attacker = Level().CurrentEntity();
-    if (!attacker) return;
+    if (!attacker)
+    {
+        Msg("![xrRazom] PEER_DESTROYABLE_HIT: proxy %u not online — hit dropped", attacker_host_id);
+        return;
+    }
 
     Fvector bone_pos; bone_pos.set(0.f, 0.f, 0.f);
     SHit hit(power, dir, attacker, bone_id, bone_pos,

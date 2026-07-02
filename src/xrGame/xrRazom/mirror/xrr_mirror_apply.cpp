@@ -25,6 +25,12 @@ void xrr_clear_monster_ability_state()
     s_last_ability.clear();
     s_shield_particle_time.clear();
 }
+
+void xrr_erase_monster_ability_state(u16 client_id)
+{
+    s_last_ability.erase(client_id);
+    s_shield_particle_time.erase(client_id);
+}
 #include "CustomMonster.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai/stalker/ai_stalker_impl.h"

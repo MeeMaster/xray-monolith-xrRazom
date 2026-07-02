@@ -89,11 +89,15 @@ void xrr_mirror_map_release_all()
 CObject* xrr_resolve_host_id(u16 host_id)
 {
     if (!g_pGameLevel) return nullptr;
-    CObject* obj = Level().Objects.net_Find(host_id);
-    if (obj) return obj;
+    // Map-first: host and peer id pools overlap, so a mapped mirror means the
+    // host's id refers to that runtime object — an identity net_Find first
+    // would hit an unrelated local object at the same id (feeds PHYS_STATE_BULK,
+    // DESTROYABLE_DESTROY, EXPLOSIVE_EXPLODE, telekinesis). Same order as
+    // artifact_sync's resolve_artifact_id.
     const u16 local_id = xrr_host_to_local_item_id(host_id);
-    if (local_id == u16(-1)) return nullptr;
-    return Level().Objects.net_Find(local_id);
+    if (local_id != u16(-1))
+        return Level().Objects.net_Find(local_id);
+    return Level().Objects.net_Find(host_id);
 }
 
 u16 xrr_wire_id_from_local(u16 local_id)

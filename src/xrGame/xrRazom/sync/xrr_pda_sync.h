@@ -2,6 +2,7 @@
 #include <steam/steamnetworkingtypes.h>
 
 struct XrrWriter;
+struct JoinBulkChunker;
 
 // PDA marker / map-spot sync (host ↔ peers).
 //
@@ -59,10 +60,10 @@ namespace XrrPdaSync
     void recv_join_sterrain        (pcstr spot_type, u32 srv_id, pcstr hint);
 
     // Host: append the host's currently-tracked sterrain spots to the
-    // shared JOIN_MAP_SPOTS writer. Caller is the writer in xrr_join_sync.cpp
+    // shared JOIN_MAP_SPOTS chunker. Caller is xrr_join_sync.cpp
     // role_markers() — sterrain entries ride the same wire message as role
     // markers; receiver dispatches per-entry by spot family.
-    void append_sterrain_to_join_bulk(XrrWriter& w, u16& count);
+    void append_sterrain_to_join_bulk(JoinBulkChunker& c);
 
     // ── Role marker family (mirror-translated story-NPC location spots) ──────
     // ui_pda2_trader_location, ui_pda2_mechanic_location, etc — placed by
@@ -74,7 +75,7 @@ namespace XrrPdaSync
     void recv_delta_role_add   (u32 srv_id, pcstr spot_type);
     void recv_delta_role_remove(u32 srv_id, pcstr spot_type);
     void recv_join_role_marker (pcstr spot_type, u32 srv_id);
-    void append_role_to_join_bulk(XrrWriter& w, u16& count);
+    void append_role_to_join_bulk(JoinBulkChunker& c);
 
     // Death hook — called from xrr_alife_send.cpp xrr_on_entity_die for both
     // host and peer. Cleans peer-side role_tracked entries and removes the

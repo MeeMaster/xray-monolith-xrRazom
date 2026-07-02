@@ -3,6 +3,8 @@
 #include "xrr_pda_sync.h"
 #include "xrr_pda_detail.h"
 #include "xrr_container_sync.h"
+#include "xrr_entity_release.h"
+#include "xrr_join_chunk.h"   // JoinBulkChunker (XRR_BULK_CHUNK_BYTES flush)
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
@@ -204,8 +206,11 @@ namespace
                 // force-destroying it cascades a GE_DESTROY over every child
                 // that overflows the M_EVENT_PACK buffer and crashes.
                 const bool is_deployed = (item_section && *item_section);
+                // xrr_release_entity, not xrr_force_destroy_object: deployed
+                // stash boxes spawn OFFLINE, and force_destroy no-ops without a
+                // live CObject — leaking the CSE, which onlines a ghost box later.
                 if (is_deployed)
-                    xrr_force_destroy_object(anchor_id);
+                    xrr_release_entity(anchor_id);
                 Msg("[xrRazom][PDA] apply_stash_remove: %s host=%u anchor=%u spot=%s",
                     is_deployed ? "removed+released" : "marker removed (box kept)",
                     host_id, anchor_id, spot);
@@ -227,7 +232,7 @@ namespace
 
             if (item_section && *item_section)
             {
-                xrr_force_destroy_object(local_id);
+                xrr_release_entity(local_id);   // offline-safe (see apply loop above)
                 Msg("[xrRazom][PDA] apply_stash_remove: initiator destroyed host=%u local=%u spot=%s",
                     host_id, local_id, spot);
 
@@ -325,7 +330,7 @@ void recv_delta_stash_remove(u32 host_id, pcstr spot, pcstr item_section)
         // Only destroy player-deployed stashes (backpack/tent). World stash
         // boxes are permanent level objects and must not be destroyed.
         if (!bp_section.empty())
-            xrr_force_destroy_object(uid);
+            xrr_release_entity(uid);   // offline-safe (deployed box may be out of the host's bubble)
 
         auto it = s_host_known.find(host_id);
         if (it != s_host_known.end())
@@ -393,39 +398,29 @@ void emit_stash_join_bulk(HSteamNetConnection conn, u64 netid)
     if (!mgr || !mgr->is_host()) return;
     host_discovery_sweep();
 
-    XrrWriter w;
-    const size_t count_offset = w.buf.size();
-    w.w_u16(0);
-    u16 count = 0;
-
+    JoinBulkChunker c(conn, XrrMsgType::JOIN_STASH_SPOTS);
     for (const auto& kv : s_host_known)
     {
         const u32 host_id = kv.first;
         for (const auto& sv : kv.second)
         {
             const StashMeta& meta = sv.second;
-            w.w_u32(host_id);
-            w.w_str(sv.first.c_str());
-            w.w_str(meta.section.c_str());
-            w.w_f32(meta.x);
-            w.w_f32(meta.y);
-            w.w_f32(meta.z);
-            w.w_u32(meta.lvid);
-            w.w_u16(meta.gvid);
-            w.w_str(meta.hint.c_str());
-            ++count;
+            c.next_entry();
+            c.w.w_u32(host_id);
+            c.w.w_str(sv.first.c_str());
+            c.w.w_str(meta.section.c_str());
+            c.w.w_f32(meta.x);
+            c.w.w_f32(meta.y);
+            c.w.w_f32(meta.z);
+            c.w.w_u32(meta.lvid);
+            c.w.w_u16(meta.gvid);
+            c.w.w_str(meta.hint.c_str());
         }
     }
 
-    if (count == 0)
-    {
-        Msg("[xrRazom][PDA] SyncJoinStashSpots: 0 stashes -> peer %llu", netid);
-        return;
-    }
-
-    pstor_patch_u16(w.buf, count_offset, count);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_STASH_SPOTS, w.buf);
-    Msg("[xrRazom][PDA] SyncJoinStashSpots: %u stashes -> peer %llu", count, netid);
+    const u32 total = c.finish();
+    Msg("[xrRazom][PDA] SyncJoinStashSpots: %u stashes (%u chunks) -> peer %llu",
+        total, c.chunks(), netid);
 }
 
 // ── Detail hooks (called by coordinator) ────────────────────────────────────

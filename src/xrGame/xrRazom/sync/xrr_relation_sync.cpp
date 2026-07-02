@@ -43,7 +43,7 @@ void xrr_send_relation_sync(u16 proxy_id)
     XrrWriter w;
 
     u8 comm_count = 0;
-    u8 count_pos = static_cast<u8>(w.buf.size());
+    const size_t count_pos = w.buf.size();
     w.w_u8(0); // placeholder
 
     if (proxy_rel)

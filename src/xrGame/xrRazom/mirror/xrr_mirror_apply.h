@@ -24,3 +24,9 @@ void xrr_apply_npc_shots(XrrReader& rd);
 
 // Clear per-session monster ability edge-detection state.
 void xrr_clear_monster_ability_state();
+
+// Erase one mirror's ability edge-detection state. Called from the
+// MirrorRegistry teardown paths (remove_client / move_to_dead) so a recycled
+// client_id can't inherit a stale ability edge (misfired StopParticles on a
+// fresh CBurer).
+void xrr_erase_monster_ability_state(u16 client_id);

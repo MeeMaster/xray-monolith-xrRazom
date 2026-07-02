@@ -7,6 +7,7 @@
 #include "xrr_container_sync.h"
 #include "xrr_world_items.h"
 #include "xrr_world_objects.h"
+#include "xrr_destroyable_sync.h"  // xrr_destroyed_prune (id-recycle guard)
 #include "xrr_sync_uid.h"          // never-recycled NPC identity (lifecycle wire key)
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
@@ -203,6 +204,13 @@ void xrr_on_npc_prop_attach(u16 owner_id, pcstr section, bool attached)
 void xrr_on_object_net_spawn(CGameObject* obj)
 {
     if (!obj) return;
+
+    // A spawn on an id present in the destroyed-objects set means the engine
+    // recycled that id — the set entry no longer describes this object. Prune
+    // before any session gating so the stale entry can't reach a late joiner's
+    // JOIN_DESTROYED_OBJECTS replay. (Destroyed DestroyablePhysicsObjects and
+    // exploded explosives release their CSE, freeing the id for re-mint.)
+    xrr_destroyed_prune(obj->ID());
 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;

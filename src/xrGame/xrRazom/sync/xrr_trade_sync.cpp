@@ -4,6 +4,7 @@
 #include "xrr_item_snapshot.h"
 #include "xrr_npc_lock.h"
 #include "xrr_container_sync.h"
+#include "../ai/xrr_ai_broadcast.h"   // XRR_BULK_CHUNK_BYTES
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "Level.h"
@@ -117,24 +118,53 @@ void xrr_send_trader_stock(HSteamNetConnection peer, u32 npc_host_id)
         return;
     }
 
+    // Chunked emit (XRR_BULK_CHUNK_BYTES flush) — a big trader stock in one
+    // buffer is the same 16KB class as CONTAINER_CONTENTS. Wire per chunk:
+    // [npc_host_id:u32][money:u32][flags:u8 bit0=last][count:u16][snapshots].
+    // Receiver accumulates until the last-chunk flag (reconcile is destructive
+    // and needs the complete set) — see xrr_receive_trader_stock.
+    const u32 money = owner->get_money();
+
     XrrWriter w;
-    w.w_u32(npc_host_id);
-    w.w_u32(owner->get_money());
+    u16 chunk_count = 0;
+    u32 total = 0;
+    u32 chunks = 0;
+    size_t flags_pos = 0, count_pos = 0;
 
-    u16 count = 0;
-    size_t count_pos = w.buf.size();
-    w.w_u16(0); // placeholder
+    auto begin_chunk = [&]() {
+        w.buf.clear();
+        w.w_u32(npc_host_id);
+        w.w_u32(money);
+        flags_pos = w.buf.size();
+        w.w_u8(0);              // flags placeholder (bit0 = last chunk)
+        count_pos = w.buf.size();
+        w.w_u16(0);             // count placeholder
+        chunk_count = 0;
+    };
+    auto flush_chunk = [&](bool last) {
+        if (last)
+            w.buf[flags_pos] |= 0x01;
+        memcpy(&w.buf[count_pos], &chunk_count, sizeof(u16));
+        mgr->send_rpc_to_conn(peer, XrrMsgType::TRADER_STOCK_RESP, w.buf);
+        ++chunks;
+    };
 
+    begin_chunk();
     for (PIItem item : owner->inventory().m_all)
     {
         if (!item || item->IsInvalid()) continue;  // skip getDestroy / drop-in-progress
+        if (w.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
+        {
+            flush_chunk(false);
+            begin_chunk();
+        }
         XrrItemSnapshot::from_item(item).write(w);
-        ++count;
+        ++chunk_count;
+        ++total;
     }
+    flush_chunk(true);
 
-    memcpy(&w.buf[count_pos], &count, sizeof(u16));
-
-    mgr->send_rpc_to_conn(peer, XrrMsgType::TRADER_STOCK_RESP, w.buf);
+    Msg("[xrRazom] send_trader_stock: npc=%u items=%u chunks=%u", npc_host_id, total, chunks);
 }
 
 // ── Single-item detach + destroy ────────────────────────────────────────────
@@ -354,25 +384,35 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
 
 // ── Peer: receive trader stock ──────────────────────────────────────────────
 
-void xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui)
+// Chunk reassembly buffer, keyed by npc_host_id (see xrr_send_trader_stock).
+static xr_map<u32, xr_vector<XrrItemSnapshot>> s_stock_chunks;
+
+bool xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui)
 {
-    if (!g_pGameLevel) return;
+    if (!g_pGameLevel) return false;
 
     u32 npc_host_id   = rd.r_u32();
     u32 trader_money  = rd.r_u32();
+    u8  flags         = rd.r_u8();
     u16 item_count    = rd.r_u16();
-    if (!rd.good()) return;
+    if (!rd.good()) return false;
 
-    // Parse host items
-    xr_vector<XrrItemSnapshot> host_items;
-    host_items.reserve(item_count);
-
+    // Accumulate this chunk; reconcile only on the final one (bit0) — the
+    // reconcile below is destructive and needs the complete stock.
+    xr_vector<XrrItemSnapshot>& pending = s_stock_chunks[npc_host_id];
     for (u16 i = 0; i < item_count; ++i)
     {
         XrrItemSnapshot s;
         if (!s.read(rd)) break;
-        host_items.push_back(std::move(s));
+        pending.push_back(std::move(s));
     }
+    if (!(flags & 0x01))
+        return false;
+
+    xr_vector<XrrItemSnapshot> host_items;
+    host_items.swap(pending);
+    s_stock_chunks.erase(npc_host_id);
+    const u16 total = static_cast<u16>(host_items.size());
 
     // Translate host_id → local_id
     XrrNetManager* mgr = XrrNetManager::get();
@@ -394,15 +434,15 @@ void xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui)
         pending.items   = std::move(host_items);
         s_pending_stocks.push_back(std::move(pending));
         Msg("[xrRazom] receive_trader_stock: NPC %u not found, queued (%u items)",
-            npc_host_id, item_count);
-        return;
+            npc_host_id, total);
+        return true;
     }
 
     CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj);
     if (!owner)
     {
         Msg("![xrRazom] receive_trader_stock: not CInventoryOwner id=%u", local_id);
-        return;
+        return true;
     }
 
     reconcile_trader_inventory(owner, cont_obj, host_items, trader_money, local_id);
@@ -412,7 +452,8 @@ void xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui)
         xrr_schedule_trade_open(local_id);
 
     Msg("[xrRazom] receive_trader_stock: npc=%u items=%u money=%u open_ui=%d",
-        local_id, item_count, trader_money, (int)open_trade_ui);
+        local_id, total, trader_money, (int)open_trade_ui);
+    return true;
 }
 
 // ── Host: broadcast trade delta ─────────────────────────────────────────────
@@ -904,6 +945,7 @@ void xrr_trade_sync_clear()
     s_stock_pending      = false;
     s_pending_stocks.clear();
     s_synced_traders.clear();
+    s_stock_chunks.clear();
     s_restock_snapshots.clear();
     s_pending_restocks.clear();
 }

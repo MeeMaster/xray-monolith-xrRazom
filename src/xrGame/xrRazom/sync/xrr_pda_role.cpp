@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "xrr_pda_sync.h"
 #include "xrr_pda_detail.h"
+#include "xrr_join_chunk.h"   // JoinBulkChunker
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "Level.h"
@@ -217,7 +218,7 @@ void recv_join_role_marker(pcstr spot_type, u32 srv_id)
     apply_add_local(srv_id, spot_type);
 }
 
-void append_role_to_join_bulk(XrrWriter& w, u16& count)
+void append_role_to_join_bulk(JoinBulkChunker& c)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return;
@@ -228,10 +229,10 @@ void append_role_to_join_bulk(XrrWriter& w, u16& count)
         const u16 id = kv.first;
         for (const auto& spot : kv.second)
         {
-            w.w_str(spot.c_str());
-            w.w_u32(static_cast<u32>(id));
-            w.w_str("");  // hint — role markers carry none; field kept uniform with sterrain entries
-            ++count;
+            c.next_entry();
+            c.w.w_str(spot.c_str());
+            c.w.w_u32(static_cast<u32>(id));
+            c.w.w_str("");  // hint — role markers carry none; field kept uniform with sterrain entries
         }
     }
 }
