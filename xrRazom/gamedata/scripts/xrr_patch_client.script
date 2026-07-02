@@ -510,6 +510,7 @@ function apply()
     -- skip shedule_Update (CCustomMonster early-return for mirrors), so
     -- monster_on_update never fires. Use a periodic spatial query instead.
     local _phantom_sec_cache = {}
+    xrr_register_cleanup(function() _phantom_sec_cache = {} end)  -- ids are per-session
     local function _phantom_section(npc)
         local id = npc:id()
         local v = _phantom_sec_cache[id]

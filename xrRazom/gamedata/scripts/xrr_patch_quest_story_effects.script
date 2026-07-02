@@ -196,6 +196,18 @@ local function crate_should_fire()
     return false
 end
 
+-- Throttled logger for the pcall shields below: a throw inside a wrapped
+-- xr_effects would abort the whole restrictor condlist eval, possibly
+-- divergently host vs peer — fail open (skip the effect, eval continues).
+local _next_err_tg = 0
+local function log_effect_err(name, err)
+    local tg = time_global()
+    if tg < _next_err_tg then return end
+    _next_err_tg = tg + 5000
+    printf("![xrRazom] patch_quest_story_effects: effect '%s' error (fail-open): %s",
+        tostring(name), tostring(err))
+end
+
 function apply()
     if not _G.xrr_qse_info_hook then
         RegisterScriptCallback("actor_on_info_callback", on_actor_info)
@@ -227,10 +239,17 @@ function apply()
         if orig then
             local capture = REWARD_CAPTURE[name]
             xr_effects[name] = function(actor, npc, p)
+                if not (XrrIsClient() or XrrIsHosted()) then
+                    return orig(actor, npc, p)  -- solo: vanilla verbatim (incl. throw semantics)
+                end
                 if XrrIsClient() and _G.xrr_in_condlist_effects then
                     return
                 end
-                orig(actor, npc, p)
+                local ok, err = pcall(orig, actor, npc, p)
+                if not ok then
+                    log_effect_err(name, err)
+                    return  -- effect didn't run on host: don't broadcast a reward
+                end
                 if capture and XrrIsHosted() and _G.xrr_in_condlist_effects
                    and not _G.xrr_completing_task_id then
                     local money, items, gw = capture(p or {})
@@ -254,11 +273,14 @@ function apply()
         local orig = xr_effects[name]
         if orig then
             xr_effects[name] = function(actor, npc, p)
-                if (XrrIsClient() or XrrIsHosted()) and _G.xrr_in_condlist_effects
-                   and not crate_should_fire() then
+                if not (XrrIsClient() or XrrIsHosted()) then
+                    return orig(actor, npc, p)  -- solo: vanilla verbatim (incl. throw semantics)
+                end
+                if _G.xrr_in_condlist_effects and not crate_should_fire() then
                     return
                 end
-                orig(actor, npc, p)
+                local ok, err = pcall(orig, actor, npc, p)
+                if not ok then log_effect_err(name, err) end
             end
             crate_wrapped = crate_wrapped + 1
         end

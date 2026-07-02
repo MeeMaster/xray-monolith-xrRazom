@@ -424,9 +424,12 @@ local function act_execute(self)
         elseif self.a.stage == 1 then
             state_mgr.set_state(npc, "rush")
 
+            -- nil-guard squad like the evaluator above (:358) — squad can dissolve
+            -- between ticks; fall back to the NPC's own vertex.
             local squad = get_object_squad(npc)
-            local commander = squad:commander_id() and level.object_by_id(squad:commander_id())
-            self.a.vertex_id = get_vertex(commander) or npc:level_vertex_id()
+            local commander = squad and squad:commander_id()
+                and level.object_by_id(squad:commander_id())
+            self.a.vertex_id = (commander and get_vertex(commander)) or npc:level_vertex_id()
             self.a.vertex_id = utils_obj.send_to_nearest_accessible_vertex(npc, self.a.vertex_id, "xr_meet")
 
             self.a.dtimer = time_global() + 3000

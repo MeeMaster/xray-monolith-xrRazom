@@ -1,0 +1,39 @@
+Wave 4 (review Stage 6): Lua hardening + PeerDb world-lifetime fix
+
+Stage 6 — Lua fixes (xrRazom/gamedata/scripts):
+- pump_station: f_stage[0] early-return off-host (belt-and-suspenders per
+  decision 0.3 — the peer crash path is proven unreachable)
+- pcall shields, fail-open + throttled [xrRazom] logging:
+  disguise_update -> disguise_update_impl; quest_story_effects BOTH orig()
+  wrappers (reward + crate-family; host skips reward broadcast on throw;
+  explicit solo passthrough keeps vanilla throw semantics)
+- activatables: standard _applied one-shot guard (double-apply on quick-load)
+- drx owner table: _G.xrr_cf_task_owner reset in apply() + session cleanup
+- weather: psi-storm join-bulk collector guard aligned with the PSI_CLASS
+  resolver; host/peer dream_callback deduped via shared local_nap_dream()
+- net_server: OnEntityDespawnRequest / OnPeerStashDeploy gate on XrrIsHosted()
+  (XrrIsHost() is true in solo; handlers unreachable without a session)
+- LOW set: meet squad+commander nil-guard chain; ui_main_menu gm:Connect
+  pcall surfacing the real error via PendingError; anomalies pending-retry
+  120s wall-clock TTL + shared arm_retry helper (host dyn wrapper keeps
+  indefinite retry by design); phantom section cache cleanup hook.
+  mcm_player_name dedupe attempted and REVERTED (broke cold-start peer join:
+  xrr_core not loaded at menu) — all three copies stay, marked deliberate.
+
+PeerDb sidecar = single source of truth (C++ — fixes autosave sidecar loss):
+- Root cause: end_session() cleared PeerDb while the world lived on, so a
+  post-co-op solo autosave hit has_any_character()==false and wrote (or
+  deleted) no sidecar -> hosting from that autosave mis-routed the joiner
+  to the faction screen despite the world containing his progress.
+- New xrr_on_alife_load bridge seam at the end of CALifeUpdateManager::load
+  (single funnel: save load AND new_game) -> XrrNetManager::on_alife_load:
+  clear PeerDb -> re-read .xrr_peers (save loads only) -> re-bind live peer
+  connections. PeerDb lifetime == world lifetime; sessions never touch it.
+- end_session() PeerDb clear removed; both start_host* fallback reloads
+  removed (redundant); on_host_save_load peerless + step-7 paths now call
+  on_alife_load (peers_to_keep rebind folded in, behaviour-identical).
+- Disk mutation stays exclusively in xrr_on_alife_save at save creation.
+
+No wire changes, no protocol bump. Decision log:
+docs/codebase_review_2026-07_wave4_questions.md (Q1-Q7); test plan:
+docs/codebase_review_2026-07_wave4_testplan.md.

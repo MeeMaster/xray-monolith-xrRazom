@@ -196,6 +196,13 @@ function apply()
 
     _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
 
+    -- cf-task owner map: entries are removed only on the redirect-success path
+    -- below; abandoned/failed tasks and disconnected peers would leak stale
+    -- task->conn attributions into the next session. Reset per game start and
+    -- on session end.
+    _G.xrr_cf_task_owner = {}
+    xrr_register_cleanup(function() _G.xrr_cf_task_owner = {} end)
+
     -- (0) Peer-route DRX xr_effects to host via pseudo-ids. These vanilla
     --     effects read/write actor pstor and A-Life-derived honcho state —
     --     broken on peer (mirror NPCs blind to section_logic, is_alive).

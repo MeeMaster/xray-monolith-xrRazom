@@ -289,8 +289,7 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
         // level registries (destroyed ids etc.) from the previous world would
         // likewise leak into the next joiner's join bulk.
         reset_level_state();
-        m_peer_db.clear();
-        m_peer_db.load(save_name);
+        on_alife_load(save_name, /*loaded_from_save=*/true);
         Msg("[xrRazom] on_host_save_load: no peers — PeerDb refreshed from '%s' (%s)",
             save_name, m_peer_db.empty() ? "no sidecar/empty" : "entries loaded");
         return;
@@ -341,7 +340,6 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
 
     // ── 3. Notify each peer ──────────────────────────────────────────────────
 
-    xr_vector<u64> peers_to_keep;
     int peer_idx = 0;
 
     for (const auto& peer : m_players.peers())
@@ -373,7 +371,6 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
             send_load_level(peer.netid, level_name, best_lvid, best_gvid,
                             spawn_pos.x, spawn_pos.y, spawn_pos.z,
                             faction, pd, /*authoritative_replace=*/true);
-            peers_to_keep.push_back(peer.netid);
             ++peer_idx;
 
             Msg("[xrRazom] on_host_save_load: LOAD_LEVEL sent to '%s' (netid=%llu) with %u inv items",
@@ -434,20 +431,40 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
     set_game_loaded(true);   // keeps dispatch gate open
 
     // ── 7. Reload PeerDb from sidecar, preserving live connection state ──────
+    // Canonical world-reload (re-run by the xrr_on_alife_load seam once the
+    // engine finishes loading — idempotent: same sidecar, same rebind).
 
+    on_alife_load(save_name, /*loaded_from_save=*/true);
+
+    Msg("[xrRazom] on_host_save_load: state reset complete for save '%s'.", save_name);
+}
+
+// ── PeerDb world seam ────────────────────────────────────────────────────────
+// THE single PeerDb (re)load point: called from CALifeUpdateManager::load via
+// the xrr_on_alife_load bridge for every world creation (save load or new
+// game), and from on_host_save_load step 7 above. The .xrr_peers sidecar is
+// the single source of truth: PeerDb always mirrors the world, is mutated on
+// disk only at save creation (xrr_on_alife_save), and is never touched by
+// session start/end.
+
+void XrrNetManager::on_alife_load(pcstr game_name, bool loaded_from_save)
+{
     m_peer_db.clear();
-    m_peer_db.load(save_name);
-    for (u64 netid : peers_to_keep)
+    if (loaded_from_save && game_name && game_name[0])
+        m_peer_db.load(game_name);
+
+    // Re-bind live connections to their sidecar entries. Peers without an
+    // entry (pending joiners, SESSION_RESET targets) simply don't match —
+    // sidecars only carry has_character peers. No-op in solo / on peers.
+    for (const auto& peer : m_players.peers())
     {
-        xr_string nick = m_players.peer_nickname(netid);
+        xr_string nick = m_players.peer_nickname(peer.netid);
         if (PeerPlayerData* pd = m_peer_db.find(nick.c_str()))
         {
-            pd->netid     = netid;
+            pd->netid     = peer.netid;
             pd->connected = true;
         }
     }
-
-    Msg("[xrRazom] on_host_save_load: state reset complete for save '%s'.", save_name);
 }
 
 // ── Peer-initiated level transition ─────────────────────────────────────────

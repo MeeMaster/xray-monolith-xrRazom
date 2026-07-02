@@ -464,6 +464,13 @@ public:
     // sends SESSION_RESET (reason=1) to peers without data, and resets state.
     void    on_host_save_load(pcstr save_name);
 
+    // PeerDb world seam — THE single (re)load point. Clears PeerDb, re-reads
+    // the .xrr_peers sidecar (save loads only), re-binds live peer connections.
+    // Called from CALifeUpdateManager::load via the xrr_on_alife_load bridge
+    // on every world creation, and from on_host_save_load. Sidecar = single
+    // source of truth; PeerDb lifetime == world lifetime (never session).
+    void    on_alife_load(pcstr game_name, bool loaded_from_save);
+
     // Peer-side: send PEER_LEVEL_REQUEST to host when the peer enters a level
     // changer. Suppresses local transition — host will respond with LOAD_LEVEL.
     void    send_peer_level_request(u16 gvid, u32 lvid,

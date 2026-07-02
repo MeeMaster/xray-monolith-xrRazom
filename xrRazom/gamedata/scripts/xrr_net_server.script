@@ -149,7 +149,7 @@ end
 -- crafts/repairs at a workshop. Host releases from its alife; mirror sync
 -- propagates the removal back to peers.
 function OnEntityDespawnRequest(server_id)
-    if not XrrIsHost() then return end
+    if not XrrIsHosted() then return end  -- host-side peer-request handler (XrrIsHost is true in solo)
     if not server_id or server_id == 0 or server_id == 65535 then return end
     local se = alife_object(server_id)
     if se then alife_release(se) end
@@ -186,7 +186,7 @@ end
 -- alife item, places the requested map spot, and the C++ XrrPdaSync Lua-seam
 -- hook broadcasts STASH_ADD to all peers (including the requester).
 function OnPeerStashDeploy(section, x, y, z, lvid, gvid, hint, spot_type, item_section)
-    if not XrrIsHost() then return end
+    if not XrrIsHosted() then return end  -- host-side peer-request handler (XrrIsHost is true in solo)
     if not (section and section ~= "") then
         log("[xrRazom] OnPeerStashDeploy: empty section, ignoring")
         return

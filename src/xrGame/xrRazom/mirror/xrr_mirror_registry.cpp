@@ -477,6 +477,15 @@ void xrr_on_alife_save(const char* save_name)
     mgr->peer_db().save(save_name);
 }
 
+void xrr_on_alife_load(const char* game_name, bool loaded_from_save)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+    // Sidecar = single source of truth: PeerDb always mirrors the world that
+    // was just created. See XrrNetManager::on_alife_load / bridge contract.
+    mgr->on_alife_load(game_name, loaded_from_save);
+}
+
 // Peer-side hard invariant for the alife switch-online path (Stage E of the NPC
 // lifecycle rework). See xrr_engine_bridge.h for the full contract. Block the
 // peer's own native creatures/squads from going online; allow host-driven mirrors

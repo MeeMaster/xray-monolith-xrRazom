@@ -798,6 +798,14 @@ void xrr_broadcast_game_saved(const char* save_name);
 // not hosting / no manager.
 void xrr_on_alife_save(const char* save_name);
 
+// Called from CALifeUpdateManager::load after the world exists (both branches:
+// successful save load AND new_game). Counterpart of xrr_on_alife_save — the
+// .xrr_peers sidecar is the SINGLE SOURCE OF TRUTH for peer data: PeerDb is
+// cleared and (for save loads) re-read from the sidecar here, and is mutated
+// on disk only by xrr_on_alife_save at save creation. PeerDb lifetime == world
+// lifetime; session start/end must not touch it. No-op without a manager.
+void xrr_on_alife_load(const char* game_name, bool loaded_from_save);
+
 // Peer-side: send PEER_LOAD_LAST_SAVE_REQUEST to host (called from CCC_LoadLastSave).
 void xrr_send_peer_load_last_save_request();
 

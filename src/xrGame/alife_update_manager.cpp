@@ -306,11 +306,16 @@ void CALifeUpdateManager::load(LPCSTR game_name, bool no_assert, bool new_only)
 
 	xr_strcpy(g_last_saved_game, game_name);
 
-	if (new_only || !CALifeStorageManager::load(game_name))
+	const bool xrr_loaded_from_save = !new_only && CALifeStorageManager::load(game_name);  // xrRazom
+	if (!xrr_loaded_from_save)
 	{
 		R_ASSERT3(new_only || no_assert && xr_strlen(game_name), "Cannot find the specified saved game ", game_name);
 		new_game(game_name);
 	}
+
+	// xrRazom: PeerDb follows the world — clear + re-read the .xrr_peers sidecar
+	// (single source of truth; covers save loads AND new games). No-op when inactive.
+	xrr_on_alife_load(game_name, xrr_loaded_from_save);
 
 	if (g_pGameLevel)
 		Level().OnAlifeSimulatorLoaded();

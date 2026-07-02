@@ -262,6 +262,10 @@ function clean_corpses()
 end
 		
 f_stage[0] = function(tsk,task_id)
+	-- xrRazom: belt-and-suspenders host gate. Peers can't normally reach this
+	-- (HOST_ONLY functor wrap + check_task nulling status_functor), but if they
+	-- ever did, spawn_and_set returns nil off-host -> M.guards[nil] crash below.
+	if not XrrIsHost() then return end
 	if not M.init then
 		-- db.actor:give_info_portion('pump_station_defense_task_smart_reserved')
 		M.init = true

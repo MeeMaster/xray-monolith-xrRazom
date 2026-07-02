@@ -1120,8 +1120,8 @@ void XrrNetManager::start_host(u16 virtual_port)
         virtual_port, listen_ok ? "OK" : "FAILED", (u32)m_server.socket());
     XrrPdaSync::on_session_start(true);
 
-    if (m_peer_db.empty() && g_last_saved_game[0])
-        m_peer_db.load(g_last_saved_game);
+    // PeerDb needs no load here: it follows the world (xrr_on_alife_load seam),
+    // and session start/end never touches it — sidecar is the source of truth.
 
     if (auto* f = SteamFriends())
     {
@@ -1168,8 +1168,7 @@ void XrrNetManager::start_host_lan(u16 port)
         port, ok ? "OK" : "FAILED", m_server.socket());
     XrrPdaSync::on_session_start(true);
 
-    if (m_peer_db.empty() && g_last_saved_game[0])
-        m_peer_db.load(g_last_saved_game);
+    // PeerDb: loaded by the xrr_on_alife_load world seam — see start_host note.
 
     // LAN endpoints aren't routable through Steam overlay → no "connect" key.
     if (auto* f = SteamFriends())
@@ -1355,8 +1354,10 @@ void XrrNetManager::end_session()
     // Player manager — clears peers, ready-peers, and ID translation table.
     m_players.reset();
 
-    // Peer persistence DB — wipe all saved peer state for this session.
-    m_peer_db.clear();
+    // PeerDb is deliberately NOT cleared here: its lifetime is the WORLD, not
+    // the session (cleared/reloaded by the xrr_on_alife_load seam). Clearing it
+    // on session end made post-co-op solo autosaves write no sidecar — losing
+    // peer data the world still contained.
 
     // Player dummy tracking — wipe host↔client ID maps.
     clear_player_dummy_maps();
