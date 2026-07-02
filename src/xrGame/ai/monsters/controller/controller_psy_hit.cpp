@@ -13,11 +13,7 @@
 #include "../../../level_debug.h"
 #include "../../../ActorCondition.h"
 #include "../../../HudManager.h"
-#include "../../../xrRazom/ai/xrr_ai_flags.h"
-#include "../../../xrRazom/net/xrr_rpc_monster_ability.h"
-#include "../../../xrRazom/net/xrr_net_manager.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"
-#include "../../../xrRazom/player/xrr_player_manager.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 void CControllerPsyHit::load(LPCSTR section)
 {
@@ -77,15 +73,16 @@ bool CControllerPsyHit::check_start_conditions()
 		return true;
 	}
 
-	XrrNetManager* mgr = XrrNetManager::get();
-	if (mgr && mgr->is_host())
+	// xrRazom: extend the tube-target scan to peer proxies (host side only —
+	// on a peer the dummy registry holds the HOST's avatar, which a mirror
+	// controller must never target locally).
+	if (xrr_is_host())
 	{
-		const auto& peers = mgr->get_player_manager()->peers();
-		for (const auto& p : peers)
+		u16 dummy_ids[16];
+		const u32 dummy_count = xrr_player_dummy_ids(dummy_ids, 16);
+		for (u32 i = 0; i < dummy_count; ++i)
 		{
-			u32 hid = mgr->player_dummy_host_id(p.netid);
-			if (hid == 0) continue;
-			CObject* obj = Level().Objects.net_Find(u16(hid));
+			CObject* obj = Level().Objects.net_Find(dummy_ids[i]);
 			if (!obj) continue;
 			CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
 			if (!ea || !ea->g_Alive()) continue;

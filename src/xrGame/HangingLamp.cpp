@@ -12,8 +12,7 @@
 #include "game_object_space.h"
 #include "script_callback_ex.h"
 #include "script_game_object.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
-#include "xrRazom/net/xrr_net_manager.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 //////////////////////////////////////////////////////////////////////
 // Construction/Destruction
 //////////////////////////////////////////////////////////////////////
@@ -478,14 +477,8 @@ void CHangingLamp::Hit(SHit* pHDS)
 	// jiggle above, then forwards the hit to the host and suppresses the local
 	// health/turn-off — the host owns the lit state and broadcasts the kill back
 	// via DESTROYABLE_DESTROY. Mirrors CDestroyablePhysicsObject::Hit.
-	{
-		XrrNetManager* mgr = XrrNetManager::get();
-		if (mgr && mgr->is_session_active() && !mgr->is_host())
-		{
-			xrr_send_peer_destroyable_hit(ID(), *pHDS);
-			return;
-		}
-	}
+	if (xrr_send_peer_destroyable_hit(ID(), *pHDS))
+		return;
 
 	if (pHDS->boneID == light_bone)fHealth = 0.f;
 	else fHealth -= pHDS->damage() * 100.f;

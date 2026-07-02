@@ -10,7 +10,7 @@
 #include "CameraFirstEye.h"
 
 #include "ActorEffector.h"
-#include "xrRazom/net/xrr_net_manager.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 #include "../xrphysics/iPHWorld.h"
 #include "../xrphysics/actorcameracollision.h"
@@ -719,14 +719,11 @@ BOOL CActor::net_Spawn(CSE_Abstract* DC)
 	//Alun: In theory it will call SwitchNightVision 'true' when outfit or helmet spawn and moved to slot if m_bNightVisionOn is true
 	m_bNightVisionOn = !!m_trader_flags.test(CSE_ALifeTraderAbstract::eTraderFlagNightVisionActive);
 
-	// Gate on local-player flag — matches the g_actor assignment at line ~531.
+	// xrRazom: gate on local-player flag — matches the g_actor assignment at line ~531.
 	// In Anomaly this is always the case (no remote-player CActor instances),
 	// but the explicit gate keeps the contract tight.
 	if (E->s_flags.test(M_SPAWN_OBJECT_LOCAL) && E->s_flags.is(M_SPAWN_OBJECT_ASPLAYER))
-	{
-		if (XrrNetManager* mgr = XrrNetManager::get())
-			mgr->on_local_actor_net_spawned();
-	}
+		xrr_on_local_actor_net_spawned();
 
 	return TRUE;
 }

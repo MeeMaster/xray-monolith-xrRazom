@@ -911,6 +911,25 @@ void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_d
 
 // ── Outbound sends ──────────────────────────────────────────────────────────
 
+// Engine-bridge (CUIGameSP::StartCarBody): self-gating peer-side wrapper so
+// the UI file carries no session logic. Keeps the corpse diagnostic that used
+// to live inline at the call site.
+void xrr_request_container_open(u16 container_local_id, bool is_corpse)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+
+    if (is_corpse)
+    {
+        CObject* obj = g_pGameLevel ? Level().Objects.net_Find(container_local_id) : nullptr;
+        CEntityAlive* ea = obj ? smart_cast<CEntityAlive*>(obj) : nullptr;
+        Msg("[xrRazom] StartCarBody(corpse): other_id=%u alive=%d",
+            container_local_id, ea ? (ea->g_Alive() ? 1 : 0) : -1);
+    }
+
+    xrr_request_container_contents(container_local_id, is_corpse ? 1 : 0);
+}
+
 void xrr_request_container_contents(u16 id, u8 kind)
 {
     Msg("[xrRazom] request_container_contents ENTER: id=%u kind=%u", id, kind);

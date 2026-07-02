@@ -16,7 +16,7 @@
 #include "../xrEngine/IGame_Persistent.h"
 
 #include "artefact_activation.h"
-#include "xrRazom/sync/xrr_artifact_sync.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 #include "ai_space.h"
 #include "patrol_path.h"
@@ -99,13 +99,13 @@ BOOL CArtefact::net_Spawn(CSE_Abstract* DC)
 	o_render_frame = 0;
 	SetState(eHidden);
 
-	xrr_artifact_register(ID());
+	xrr_artifact_register(ID());  // xrRazom
 	return result;
 }
 
 void CArtefact::net_Destroy()
 {
-	xrr_artifact_unregister(ID());
+	xrr_artifact_unregister(ID());  // xrRazom
 
 	inherited::net_Destroy();
 
@@ -552,7 +552,7 @@ void SArtefactDetectorsSupport::SetVisible(bool b)
 	if (b == !!m_parent->getVisible()) return;
 
 	if (b)
-		xrr_on_artifact_revealed(m_parent->ID());
+		xrr_on_artifact_revealed(m_parent->ID());  // xrRazom
 
 	if (b)
 		m_parent->StartLights();
@@ -629,7 +629,7 @@ void SArtefactDetectorsSupport::UpdateOnFrame()
 
 	if (m_parent->getVisible() && m_parent->GetAfRank() != 0 && m_switchVisTime + 5000 < Device.dwTimeGlobal)
 	{
-		if (!xrr_is_remote_reveal(m_parent->ID()))
+		if (!xrr_is_remote_reveal(m_parent->ID()))  // xrRazom: peer detector pins reveal
 			SetVisible(false);
 	}
 

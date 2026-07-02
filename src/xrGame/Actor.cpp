@@ -31,8 +31,7 @@
 #include "../xrEngine/xr_input.h"
 //
 #include "Actor.h"
-#include "xrRazom/net/xrr_net_manager.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 #include "ActorAnimation.h"
 #include "actor_anim_defs.h"
 #include "HudItem.h"
@@ -1129,8 +1128,7 @@ float CActor::currentFOV()
 
 void CActor::UpdateCL()
 {
-	if (auto* nm = XrrNetManager::get())
-		nm->update(ai().script_engine().lua());
+	xrr_tick(ai().script_engine().lua());  // xrRazom: main-thread dispatch pump
 
 	if (g_Alive() && Level().CurrentViewEntity() == this)
 	{

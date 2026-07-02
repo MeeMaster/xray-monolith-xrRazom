@@ -11,9 +11,8 @@
 #include "ai_monster_squad_manager.h"
 #include "../../Actor.h"
 #include "../../actor_memory.h"
-#include "../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 #include "../../Level.h"
-#include "../../xrRazom/net/xrr_net_manager.h"
 
 CMonsterEnemyMemory::CMonsterEnemyMemory()
 {
@@ -133,12 +132,12 @@ void CMonsterEnemyMemory::update()
 	// mutants sense and chase proxies through walls. Once seen, the proxy persists in
 	// EnemyMemory exactly like the actor (remove_non_actual ages it out), so the
 	// brief chase-to-last-known-position behaviour is preserved.
-	XrrNetManager* xrr_mgr = XrrNetManager::get();
-	if (xrr_mgr)
 	{
-		for (u32 host_id : xrr_mgr->player_dummy_host_ids())
+		u16 dummy_ids[16];
+		const u32 dummy_count = xrr_player_dummy_ids(dummy_ids, 16);
+		for (u32 i = 0; i < dummy_count; ++i)
 		{
-			CObject* obj = Level().Objects.net_Find(u16(host_id));
+			CObject* obj = Level().Objects.net_Find(dummy_ids[i]);
 			if (!obj) continue;
 			CEntityAlive* proxy = smart_cast<CEntityAlive*>(obj);
 			if (!proxy || !proxy->g_Alive()) continue;

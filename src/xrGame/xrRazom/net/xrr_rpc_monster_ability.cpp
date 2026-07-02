@@ -61,7 +61,9 @@ void xrr_broadcast_monster_ability_effect(u32 source_host_id,
                                           float dir_x, float dir_y, float dir_z)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr) return;
+    // Session gate: SOLO must not mint uid-map entries for every poltergeist
+    // flame/death (same class as the script-anim / control-edge senders).
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
 
     XrrWriter w;
     w.w_u32(xrr_uid_for_host_id(source_host_id));   // never-recycled monster identity

@@ -38,39 +38,6 @@ static const u8 FLAG_MONSTER_VIS_NONE    = 0x10;  // no_visibility (fully cloake
 static const u8 FLAG_MONSTER_JUMP        = 0x20;  // CControlJump active (airborne jump attack)
 static const u8 FLAG_MONSTER_JUMP_GROUND = 0x40;  // CControlJump in ground/landing phase
 
-// Monster ability enum — occupies the `slot` byte for monsters in the AI_FLAGS field.
-// Monsters don't use inventory slots (always 0xFF), so we repurpose that byte.
-// Mutually exclusive: a monster runs one special ability at a time.
-enum MonsterAbility : u8
-{
-    MA_NONE               = 0x00,
-    MA_BURER_SHIELD       = 0x01,
-    MA_BURER_GRAVI_PREP   = 0x02,
-    MA_BURER_GRAVI_FIRE   = 0x03,
-    MA_CONTROLLER_PSY_0   = 0x04,  // prepare
-    MA_CONTROLLER_PSY_1   = 0x05,  // start (death_glide_start)
-    MA_CONTROLLER_PSY_2   = 0x06,  // pull (hit)
-    MA_CONTROLLER_PSY_3   = 0x07,  // end (death_glide_end)
-    // Direct SetCurAnim(eAnimThreaten) growl/howl by bloodsucker, dog,
-    // pseudodog, flesh — NOT the CControlThreaten com (that's MONSTER_THREATEN_*
-    // since 2026-05-26 and never sets eAnimThreaten as cur_anim).  Detected
-    // host-side by cur_anim polling; replicated peer-side via
-    // set_override_animation(eAnimThreaten).
-    MA_THREATEN_ANIM      = 0x08,
-    MA_BLOODSUCKER_VAMPIRE = 0x09,
-    MA_BURER_ANTIAIM      = 0x0A,
-    MA_RUN_ATTACK         = 0x0B,  // eControlRunAttack lunge (bloodsucker, boar, pseudogigant)
-    MA_ROTATION_JUMP_L    = 0x0C,  // eControlRotationJump dodge left
-    MA_ROTATION_JUMP_R    = 0x0D,  // eControlRotationJump dodge right
-    MA_GIGANT_STOMP       = 0x0E,  // eControlThreaten ground stomp (pseudogigant)
-    MA_POLTER_FLAME       = 0x0F,  // poltergeist flame thrower active
-    MA_BURER_TELE         = 0x10,  // burer telekinesis active (hold phase)
-    MA_POLTER_TELE        = 0x11,  // poltergeist telekinesis active
-    // CStateMonsterAttackOnRun fires set_override_animation(eAnimAttackOnRun{L|R})
-    // from update_attack() when in good_attack_angle + good_attack_dist range.
-    // Host's override polled in derive_monster_ability; peer replicates via
-    // set_override_animation in apply_monster_ability — same shape as
-    // MA_THREATEN_ANIM.
-    MA_ATTACK_ON_RUN_L    = 0x12,  // attack-on-run swing leftward
-    MA_ATTACK_ON_RUN_R    = 0x13,  // attack-on-run swing rightward
-};
+// MonsterAbility (the monster `slot`-byte enum) lives in
+// core/xrr_engine_bridge.h — the engine-side ability state machines write it
+// into CBaseMonster::xrr_ability, so it is part of the engine bridge contract.

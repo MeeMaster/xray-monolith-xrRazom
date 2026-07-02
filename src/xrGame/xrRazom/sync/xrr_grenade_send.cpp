@@ -84,7 +84,7 @@ void xrr_send_player_grenade_throw(pcstr section, u32 grenade_id,
 void xrr_send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr) return;
+    if (!mgr || !mgr->is_session_active()) return;  // session gate — no solo work
     if (mgr->mirrors().is_mirror(u16(thrower_id))) return;  // skip mirrors
     CObject* obj = Level().Objects.net_Find(thrower_id);
     CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);

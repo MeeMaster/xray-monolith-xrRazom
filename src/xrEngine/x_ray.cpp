@@ -8,8 +8,8 @@
 #include "stdafx.h"
 #include "igame_level.h"
 #include "igame_persistent.h"
-#include "xrRazom/net/xrr_net_init.h"
-#include "xrRazom/net/xrr_steam.h"
+#include "xrRazom/net/xrr_net_init.h"  // xrRazom: decl-only boot header (deliberate non-bridge include)
+#include "xrRazom/net/xrr_steam.h"     // xrRazom: decl-only boot header (deliberate non-bridge include)
 
 #include "dedicated_server_only.h"
 #include "no_single.h"

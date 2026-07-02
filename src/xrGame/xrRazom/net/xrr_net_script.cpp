@@ -775,6 +775,14 @@ static void lua_net_send_teleport_request(XrrNetManager* mgr,
 }
 
 // ═══════════════════════════════════════════════════════════════════════
+
+// Engine-bridge: single luabind registration entry point so
+// script_engine_export.cpp needs no xrRazom internals.
+void xrr_script_register(lua_State* L)
+{
+    XrrNetManager::script_register(L);
+}
+
 void XrrNetManager::script_register(lua_State* L)
 {
     module(L)

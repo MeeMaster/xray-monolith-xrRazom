@@ -29,14 +29,17 @@ bool xrr_is_peer_explosion() { return s_peer_explosion_in_progress; }
 
 // ── Bridge: peer → host hit forward ─────────────────────────────────────────
 
-void xrr_send_peer_destroyable_hit(u16 target_id, const SHit& hit)
+bool xrr_send_peer_destroyable_hit(u16 target_id, const SHit& hit)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || mgr->is_host() || !mgr->is_session_active()) return;
+    if (!mgr || mgr->is_host() || !mgr->is_session_active()) return false;
 
-    if (!g_pGameLevel) return;
+    // From here on the hit is "handled" — the caller suppresses its local
+    // damage path unconditionally in a peer session (exactly what the old
+    // inline call-site guards did), even when the forward below is dropped.
+    if (!g_pGameLevel) return true;
     CObject* local_actor = Level().CurrentEntity();
-    if (!local_actor || hit.who != local_actor) return;
+    if (!local_actor || hit.who != local_actor) return true;
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());
@@ -50,6 +53,7 @@ void xrr_send_peer_destroyable_hit(u16 target_id, const SHit& hit)
     w.w_f32(hit.impulse);
 
     mgr->send_to_host_reliable(XrrMsgType::PEER_DESTROYABLE_HIT, w.buf);
+    return true;
 }
 
 // ── Bridge: host broadcasts destruction ─────────────────────────────────────

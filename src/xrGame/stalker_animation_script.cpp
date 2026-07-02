@@ -13,8 +13,7 @@
 #include "game_object_space.h"
 #include "script_callback_ex.h"
 #include "ai_space.h"
-#include "xrRazom/net/xrr_net_manager.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 void CStalkerAnimationManager::script_play_callback(CBlend* blend)
 {
@@ -73,11 +72,9 @@ void CStalkerAnimationManager::add_script_animation(LPCSTR animation, bool hand_
 	transform.setXYZ(rotation);
 	transform.c = position;
 	m_script_animations.push_back(CStalkerAnimationScript(motion, hand_usage, true, &transform, local_animation));
-	// Transform not sent — peer mirrors lack world-position context; plain add_anim suffices.
-	if (XrrNetManager* nm = XrrNetManager::get())
-		if (nm->is_host())
-			if (!xrr_is_mirror_npc(object().ID()) && !xrr_is_player_dummy(object().ID()))
-				nm->send_npc_script_anim(object().ID(), animation, 0x01u | (hand_usage ? 0x02u : 0u));
+	// xrRazom: transform not sent — peer mirrors lack world-position context;
+	// plain add_anim suffices. Self-gating (host + session, mirrors filtered).
+	xrr_send_npc_script_anim(object().ID(), animation, 0x01u | (hand_usage ? 0x02u : 0u));
 }
 
 void CStalkerAnimationManager::add_script_animation(LPCSTR animation, bool hand_usage, bool use_movement_controller)
@@ -91,15 +88,9 @@ void CStalkerAnimationManager::add_script_animation(LPCSTR animation, bool hand_
 	}
 
 	m_script_animations.push_back(CStalkerAnimationScript(motion, hand_usage, use_movement_controller));
-	if (XrrNetManager* nm = XrrNetManager::get())
-		if (nm->is_host())
-			if (!xrr_is_mirror_npc(object().ID()) && !xrr_is_player_dummy(object().ID()))
-			{
-				const u8 flags = 0x01u
-				               | (hand_usage              ? 0x02u : 0u)
-				               | (use_movement_controller ? 0x04u : 0u);
-				nm->send_npc_script_anim(object().ID(), animation, flags);
-			}
+	// xrRazom: self-gating (host + session, mirrors filtered)
+	xrr_send_npc_script_anim(object().ID(), animation,
+	                         0x01u | (hand_usage ? 0x02u : 0u) | (use_movement_controller ? 0x04u : 0u));
 }
 
 const CStalkerAnimationScript& CStalkerAnimationManager::assign_script_animation()

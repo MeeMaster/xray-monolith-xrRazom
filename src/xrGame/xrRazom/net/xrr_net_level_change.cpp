@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_engine_bridge.h"
 #include "../player/xrr_player_sync.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_npc_lock.h"
@@ -18,6 +19,10 @@
 #include "game_graph.h"
 #include "Level.h"
 #include "saved_game_wrapper.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
+#include "alife_graph_registry.h"
+#include "xrServer_Objects_ALife_Monsters.h"  // CSE_ALifeCreatureActor
 #include <cmath>
 
 // ── Per-level sync cache clear ───────────────────────────────────────────────
@@ -41,6 +46,85 @@ void XrrNetManager::clear_level_sync_state()
     xrr_heli_sync_reset();          // drops heli registry + snapshots + pending events
     xrr_sync_uid_reset();           // host-side NPC sync-uid pairs (no-op on peer)
     xrr_tags_clear();               // co-op ping tags (host ids + spot coords are per-level)
+}
+
+// ── Engine bridge: level-transition intercept ────────────────────────────────
+// Called from CALifeUpdateManager::change_level. Returns true when the caller
+// must abort the local transition (peer forwarded the request to the host).
+
+bool xrr_intercept_level_change(u16 gvid, u32 lvid,
+                                const Fvector& pos, const Fvector& angles)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return false;
+
+    // Peer: forward request to host instead of transitioning locally.
+    // Skip when host_directed_level_change — that means we're executing a
+    // transition triggered by LOAD_LEVEL from the host, not a local level
+    // changer contact.
+    if (!mgr->is_host() && mgr->is_session_active()
+        && !mgr->host_directed_level_change())
+    {
+        mgr->send_peer_level_request(gvid, lvid, pos, angles);
+        return true;
+    }
+    mgr->set_host_directed_level_change(false);
+    // Host: broadcast LOAD_LEVEL to all peers. target_angles drives the
+    // heading-aware forward fan that places peers clear of the reciprocal
+    // changer (away from a mid-load bounce).
+    mgr->on_host_level_change(gvid, lvid, pos, angles);
+    return false;
+}
+
+// ── Engine bridge: join-flow actor start-level override ─────────────────────
+// Body moved out of Level_start.cpp (engine file keeps one bridge call).
+// When a pending join target is armed, move the actor's alife start vertex/
+// position to the host-directed level before SLS_Default populates the world.
+
+void xrr_override_actor_level()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->has_pending_join()) return;
+    if (!ai().get_alife()) return;
+
+    CSE_ALifeDynamicObject* obj = ai().alife().objects().object(0, true);
+    if (!obj) return;
+    CSE_ALifeCreatureActor* actor = smart_cast<CSE_ALifeCreatureActor*>(obj);
+    if (!actor) return;
+
+    u32   gvid = mgr->pending_join_gvid();
+    u32   lvid = mgr->pending_join_lvid();
+    float x    = mgr->pending_join_x();
+    float y    = mgr->pending_join_y();
+    float z    = mgr->pending_join_z();
+
+    GameGraph::_GRAPH_ID old_gvid = actor->m_tGraphID;
+    GameGraph::_GRAPH_ID new_gvid = static_cast<GameGraph::_GRAPH_ID>(gvid);
+
+    CALifeGraphRegistry& graph = const_cast<CALifeGraphRegistry&>(ai().alife().graph());
+
+    // Move actor from fake_start vertex to target level vertex in the graph registry.
+    // Without this, setup_current_level() won't find the actor when populating the
+    // new m_level — the actor stays offline and never net_Spawns.
+    graph.remove(actor, old_gvid);
+    actor->m_tGraphID = new_gvid;
+    actor->m_tNodeID  = lvid;
+    actor->o_Position.set(x, y, z);
+    graph.reinitialize_level(ai().alife().objects());
+    graph.add(actor, new_gvid);
+
+    Msg("[xrRazom] Actor start level overridden: gvid=%u lvid=%u pos=(%.1f,%.1f,%.1f)",
+        gvid, lvid, x, y, z);
+
+    mgr->clear_pending_join();
+
+    // The LOAD_LEVEL handler set host_directed_level_change to suppress
+    // re-forwarding the peer's responding ChangeLevel. The pre-game / rejoin boot
+    // places the actor by graph-move above instead of ChangeLevel, so the only
+    // reset (in CALifeUpdateManager::change_level) never fires and the flag would
+    // stay stuck true — making the peer's first real level-changer contact
+    // transition locally instead of forwarding PEER_LEVEL_REQUEST to the host.
+    mgr->set_host_directed_level_change(false);
 }
 
 void XrrNetManager::reset_level_state()
@@ -189,11 +273,28 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
 
 void XrrNetManager::on_host_save_load(pcstr save_name)
 {
-    if (!m_is_host || m_players.peers().empty())
+    if (!m_is_host)
         return;
 
     if (!save_name || !save_name[0])
         return;
+
+    if (m_players.peers().empty())
+    {
+        // Hosting with nobody connected, but the world is switching saves —
+        // PeerDb and the per-level registries must follow it anyway. Without
+        // this, load A (with sidecar) → load B (without: clears PeerDb) →
+        // load A again left PeerDb empty, so the next joiner failed
+        // HasPeerData and was mis-routed to the faction screen; stale
+        // level registries (destroyed ids etc.) from the previous world would
+        // likewise leak into the next joiner's join bulk.
+        reset_level_state();
+        m_peer_db.clear();
+        m_peer_db.load(save_name);
+        Msg("[xrRazom] on_host_save_load: no peers — PeerDb refreshed from '%s' (%s)",
+            save_name, m_peer_db.empty() ? "no sidecar/empty" : "entries loaded");
+        return;
+    }
 
     // ── 1. Load the target save's sidecar into a temporary PeerDb ────────────
 

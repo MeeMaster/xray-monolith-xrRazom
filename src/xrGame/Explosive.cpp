@@ -8,8 +8,7 @@
 
 #include "../xrphysics/PhysicsShell.h"
 #include "entity.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrr_is_mirror_npc, xrr_on_explosive_exploded
-#include "xrRazom/sync/xrr_destroyable_sync.h"  // xrr_is_peer_explosion
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_is_mirror_npc, xrr_on_explosive_exploded, xrr_is_peer_explosion
 //#include "PSObject.h"
 #include "ParticlesObject.h"
 

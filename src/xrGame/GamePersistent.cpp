@@ -18,8 +18,7 @@
 #include "ActorEffector.h"
 #include "actor.h"
 #include "spectator.h"
-#include "xrRazom/net/xrr_net_manager.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 #include "UI/UItextureMaster.h"
 
@@ -863,8 +862,7 @@ static BOOL bEntryFlag = TRUE;
 
 void CGamePersistent::OnAppActivate()
 {
-	auto* xrr = XrrNetManager::get();
-	if (xrr && xrr->is_session_active())
+	if (xrr_session_active())  // xrRazom: never pause-toggle a live co-op session
 	{
 		bEntryFlag = TRUE;
 		return;
@@ -885,8 +883,7 @@ void CGamePersistent::OnAppDeactivate()
 {
 	if (!bEntryFlag) return;
 
-	auto* xrr = XrrNetManager::get();
-	if (xrr && xrr->is_session_active())
+	if (xrr_session_active())  // xrRazom: never pause-toggle a live co-op session
 	{
 		bEntryFlag = FALSE;
 		return;
@@ -971,8 +968,7 @@ void CGamePersistent::LoadTitle(bool change_tip, shared_str map_name)
 
 bool CGamePersistent::CanBePaused()
 {
-	auto* xrr = XrrNetManager::get();
-	if (xrr && xrr->has_active_peers()) return false;
+	if (xrr_has_active_peers()) return false;  // xrRazom
 	return IsGameTypeSingle() || (g_pGameLevel && Level().IsDemoPlay());
 }
 

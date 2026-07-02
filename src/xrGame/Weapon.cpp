@@ -1173,7 +1173,7 @@ void CWeapon::OnEvent(NET_Packet& P, u16 type)
 			P.r_u8(m_flagsAddOnState);
 			InitAddons();
 			UpdateAddonsVisibility();
-			xrr_on_weapon_addon_change(ID(), m_flagsAddOnState);
+			xrr_on_weapon_addon_change(ID(), m_flagsAddOnState);  // xrRazom
 		}
 		break;
 

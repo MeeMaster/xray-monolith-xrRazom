@@ -18,7 +18,7 @@
 
 #include "x_ray.h"
 #include "discord\discord.h"
-#include "xrRazom/net/xrr_steam.h"
+#include "xrRazom/net/xrr_steam.h"  // xrRazom: decl-only boot header (deliberate non-bridge include)
 #include "render.h"
 #include <chrono>
 

@@ -12,7 +12,7 @@
 #include "stalker_animation_script.h"
 #include "ai_monster_space.h"
 #include "graph_engine_space.h"
-#include "xrRazom/mirror/xrr_device_torso.h"
+#include "xrRazom/mirror/xrr_device_torso.h"  // xrRazom: self-contained value-member struct (deliberate non-bridge include)
 
 class CMotionDef;
 class CBlend;

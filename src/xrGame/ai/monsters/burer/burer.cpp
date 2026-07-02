@@ -15,10 +15,7 @@
 #include "../control_movement_base.h"
 #include "burer_fast_gravi.h"
 #include "../anti_aim_ability.h"
-#include "../../../xrRazom/ai/xrr_ai_flags.h"
-#include "../../../xrRazom/net/xrr_rpc_monster_ability.h"
-#include "../../../xrRazom/net/xrr_net_manager.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 #include "../../../Inventory.h"
 #include "../../../ActorCondition.h"
@@ -360,10 +357,10 @@ void CBurer::UpdateGraviObject()
 				HitEntity(m_gravi_object.enemy, m_gravi.hit_power, m_gravi.impulse_to_enemy, impulse_dir,
 				          ALife::eHitTypeStrike, false);
 
-				if (auto* mgr = XrrNetManager::get())
+				// xrRazom (same dummy predicate as StartGraviPrepare below)
 				{
 					const CObject* eo = smart_cast<const CObject*>(m_gravi_object.enemy);
-					if (eo && mgr->is_player_dummy(eo->ID()))
+					if (eo && xrr_is_player_dummy(eo->ID()))
 					{
 						xrr_send_monster_ability_effect(
 							eo->ID(), ID(), ME_GRAVI_HIT, 255,

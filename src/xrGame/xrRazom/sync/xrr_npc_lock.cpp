@@ -150,6 +150,27 @@ void xrr_send_npc_unlock(u32 npc_host_id)
         mgr->send_to_host_reliable(XrrMsgType::NPC_UNLOCK, w.buf);
 }
 
+// Engine-bridge (CUITalkWnd): release the NPC interaction lock when the talk
+// dialog closes. Host releases + broadcasts; peer sends the unlock for its
+// pending lock. Self-gating so the UI file carries no session logic.
+void xrr_on_talk_dialog_closed(u16 npc_local_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+
+    if (mgr->is_host())
+    {
+        xrr_npc_lock_release(npc_local_id);
+        xrr_npc_busy_remove(npc_local_id);
+        xrr_send_npc_unlock(static_cast<u32>(npc_local_id));
+    }
+    else if (xrr_pending_npc_lock_host_id() != 0)
+    {
+        xrr_send_npc_unlock(xrr_pending_npc_lock_host_id());
+        xrr_clear_pending_npc_lock();
+    }
+}
+
 // ── Bridge functions for actor_communication.cpp ──────────────────────────
 
 XrrTalkResult xrr_talk_peer_request(u16 npc_local_id)

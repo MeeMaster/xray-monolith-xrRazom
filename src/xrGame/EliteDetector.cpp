@@ -1,7 +1,7 @@
 #include "stdafx.h"
 #include "EliteDetector.h"
 #include "player_hud.h"
-#include "xrRazom/sync/xrr_artifact_sync.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 #include "../Include/xrRender/UIRender.h"
 #include "ui/UIXmlInit.h"
 #include "ui/xrUIXmlParser.h"
@@ -60,7 +60,7 @@ void CEliteDetector::UpdateAf()
 			if (d < m_fAfVisRadius)
 			{
 				pAf->SwitchVisibility(true);
-				xrr_reveal_keepalive(pAf->ID());
+				xrr_reveal_keepalive(pAf->ID());  // xrRazom
 			}
 		}
 	}
@@ -263,7 +263,7 @@ void CScientificDetector::UpdateWork()
 			if (d < m_fAfVisRadius)
 			{
 				pAf->SwitchVisibility(true);
-				xrr_reveal_keepalive(pAf->ID());
+				xrr_reveal_keepalive(pAf->ID());  // xrRazom
 			}
 		}
 	}

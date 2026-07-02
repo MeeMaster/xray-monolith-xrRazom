@@ -420,6 +420,63 @@ bool xrr_session_active()
     return mgr && mgr->is_session_active();
 }
 
+bool xrr_has_active_peers()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    return mgr && mgr->has_active_peers();
+}
+
+u32 xrr_player_dummy_ids(u16* out, u32 cap)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return 0;
+    u32 n = 0;
+    for (u32 host_id : mgr->player_dummy_host_ids())
+    {
+        if (n >= cap) break;
+        out[n++] = u16(host_id);
+    }
+    return n;
+}
+
+void xrr_mirror_forget(u16 local_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+    u32 hid = mgr->mirrors().host_id(local_id);
+    if (hid != 0) mgr->mirrors().remove(hid);
+}
+
+void xrr_send_entity_released(u16 host_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (mgr && mgr->is_session_active() && mgr->is_host())
+        mgr->rpc_entity_released(host_id);
+}
+
+void xrr_tick(lua_State* L)
+{
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        mgr->update(L);
+}
+
+void xrr_on_local_actor_net_spawned()
+{
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        mgr->on_local_actor_net_spawned();
+}
+
+void xrr_on_alife_save(const char* save_name)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+    // Refresh live proxies' reputation/rank/goodwill into PeerDb so this save
+    // persists current values, not the stale snapshot from the last peer
+    // disconnect. Both calls no-op when not hosting / no peers connected.
+    mgr->snapshot_all_proxy_relations();
+    mgr->peer_db().save(save_name);
+}
+
 // Peer-side hard invariant for the alife switch-online path (Stage E of the NPC
 // lifecycle rework). See xrr_engine_bridge.h for the full contract. Block the
 // peer's own native creatures/squads from going online; allow host-driven mirrors

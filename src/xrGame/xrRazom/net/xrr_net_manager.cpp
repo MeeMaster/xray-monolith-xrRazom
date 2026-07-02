@@ -52,8 +52,7 @@
 
 XrrNetManager* XrrNetManager::s_instance = nullptr;
 
-// Defined in MainMenu.cpp — restores seqFrame/pause if menu was open before first peer.
-extern void xrr_net_unpause_for_multiplayer();
+// xrr_net_unpause_for_multiplayer: declared in xrr_engine_bridge.h, defined in MainMenu.cpp.
 extern string_path g_last_saved_game;
 void xrr_tick_pending_news();
 

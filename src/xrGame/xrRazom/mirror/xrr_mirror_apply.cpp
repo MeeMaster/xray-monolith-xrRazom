@@ -1051,7 +1051,9 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
 void xrr_send_monster_control_edge(u16 host_id, u8 action, u8 arg)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
+    // Session gate (not just is_host): SOLO must not mint uid-map entries for
+    // every mutant jump/psy/threaten edge (is_host() is true in solo).
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
     XrrWriter w;
     w.w_u32(xrr_uid_for_host_id(host_id));   // was u16 host_id; uid is u32 (reader matches)
     w.w_u8(action);
