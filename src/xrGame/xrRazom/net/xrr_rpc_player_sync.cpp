@@ -162,11 +162,11 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     CProxyStalker* proxy = resolve_proxy(mgr, sender_netid, "PLAYER_STATE");
     if (!proxy || !proxy->g_Alive()) return;
 
-    // Proxy is always invulnerable to local damage — its health mirrors the
-    // peer's authoritative value (carried in the NET deque below, never applied
-    // via SetfHealth). Re-assert idempotently in case a local script cleared it.
-    // set_invulnerable_direct: the regular setter now blocks local writes on
-    // player-dummy proxies (host-authoritative flag — see CCustomMonster::invulnerable).
+    // Proxy is always invulnerable to local damage — its health is host-
+    // authoritative (applied via SetfHealth below). Re-assert idempotently in case
+    // a local script cleared it. set_invulnerable_direct: the regular setter now
+    // blocks local writes on player-dummy proxies (host-authoritative flag — see
+    // CCustomMonster::invulnerable).
     proxy->set_invulnerable_direct(true);
 
     u32 local_ts = Level().timeServer();
@@ -174,6 +174,16 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
         local_ts = proxy->NET.back().dwTimeStamp + 1;
 
     apply_net_update(proxy, mask, pos, body_yaw, torso_yaw, torso_pitch, torso_roll, health, local_ts);
+
+    // Single source of truth for proxy health: drive the entity condition from the
+    // replicated value so every GetfHealth() consumer (HUD roster, engine) sees live
+    // damage instead of spawn-time max. NPC mirrors do the same (xrr_mirror_apply.cpp).
+    // Clamp strictly >0: the proxy is a Local() CAI_Stalker, so the per-frame
+    // `Local() && !g_Alive()` auto-kill (entity_alive.cpp) would locally KillEntity it
+    // if a streamed 0 landed here — invulnerable() gates Hit(), NOT SetfHealth. Death
+    // stays exclusively on the reliable PLAYER_DIED edge (apply_death).
+    if ((mask & AI_HEALTH) && proxy->g_Alive())
+        proxy->SetfHealth(_max(health, EPS));
 
     if (have_vel)
         proxy->apply_remote_velocity(vel);

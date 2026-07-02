@@ -621,6 +621,18 @@ public:
     // Cosmetic effector mirror — host → all peers (see WORLD_EFFECTOR).
     void    rpc_world_effector(u8 kind, pcstr name, u16 id, u8 loop, float param);
 
+    // Mines sync — peer→host plant forward (PEER_MINE_PLANT); host→all / host→one
+    // per-mine metadata broadcast (MINE_SYNC). Self-gating (no-op on the wrong side).
+    void    rpc_peer_mine_plant(pcstr section, u8 mode, u8 delay,
+                                float x, float y, float z, u32 lvid, u16 gvid);
+    void    rpc_mine_sync(u32 server_id, float exp_time, u8 mode);
+    void    rpc_mine_sync_to(u64 netid, u32 server_id, float exp_time, u8 mode);
+
+    // Sleep coordination — peer→host request (SLEEP_REQUEST), host→all begin
+    // (SLEEP_BEGIN). Self-gating.
+    void    rpc_sleep_request(u8 hours);
+    void    rpc_sleep_begin(u8 hours);
+
     // Peer → host: faction/loadout selection from the new-game menu (PEER_CHARACTER_SELECT).
     // items carry only section + count; the host builds the authoritative PeerPlayerData.
     void    send_character_select(pcstr faction, u32 money,

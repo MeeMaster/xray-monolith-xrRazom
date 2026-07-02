@@ -1388,6 +1388,60 @@ void XrrNetManager::rpc_world_effector(u8 kind, pcstr name, u16 id, u8 loop, flo
     send_rpc_all(XrrMsgType::WORLD_EFFECTOR, w.buf);
 }
 
+// ── Mines sync (txr_mines.plant_bomb forwarding + per-mine metadata broadcast) ──
+
+void XrrNetManager::rpc_peer_mine_plant(pcstr section, u8 mode, u8 delay,
+                                        float x, float y, float z, u32 lvid, u16 gvid)
+{
+    if (is_host()) return;   // peer-only forward to the host authority
+    XrrWriter w;
+    w.w_str(section ? section : "");
+    w.w_u8(mode);
+    w.w_u8(delay);
+    w.w_f32(x); w.w_f32(y); w.w_f32(z);
+    w.w_u32(lvid);
+    w.w_u16(gvid);
+    send_to_host_reliable(XrrMsgType::PEER_MINE_PLANT, w.buf);
+}
+
+void XrrNetManager::rpc_mine_sync(u32 server_id, float exp_time, u8 mode)
+{
+    if (!is_host()) return;
+    XrrWriter w;
+    w.w_u32(server_id);
+    w.w_f32(exp_time);
+    w.w_u8(mode);
+    send_rpc_all(XrrMsgType::MINE_SYNC, w.buf);
+}
+
+void XrrNetManager::rpc_mine_sync_to(u64 netid, u32 server_id, float exp_time, u8 mode)
+{
+    if (!is_host()) return;
+    XrrWriter w;
+    w.w_u32(server_id);
+    w.w_f32(exp_time);
+    w.w_u8(mode);
+    send_rpc_to(netid, XrrMsgType::MINE_SYNC, w.buf);
+}
+
+// ── Sleep coordination (5m proximity gate + host-authoritative time skip) ──
+
+void XrrNetManager::rpc_sleep_request(u8 hours)
+{
+    if (is_host()) return;   // peer-only request to the host authority
+    XrrWriter w;
+    w.w_u8(hours);
+    send_to_host_reliable(XrrMsgType::SLEEP_REQUEST, w.buf);
+}
+
+void XrrNetManager::rpc_sleep_begin(u8 hours)
+{
+    if (!is_host()) return;
+    XrrWriter w;
+    w.w_u8(hours);
+    send_rpc_all(XrrMsgType::SLEEP_BEGIN, w.buf);
+}
+
 void XrrNetManager::rpc_warfare_tip(u64 target_netid, pcstr text)
 {
     if (!is_host()) return;

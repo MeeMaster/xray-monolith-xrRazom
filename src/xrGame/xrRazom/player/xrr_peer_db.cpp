@@ -234,7 +234,7 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 //                  per-peer record gains condition_blob (satiety/thirst/sleep).
 // v9 (2026-06-22): SAME byte layout as v8. relation_community is a POSITIVE-only overlay
 //                  (enemy hostility is community_to_community's job, not this overlay).
-//                  save() persists only >0 and restore_proxy_relations applies only >0, so
+//                  save() persists only >0 and xrr_restore_proxy_relations applies only >0, so
 //                  any negative baked by an older build — or by a rare storyline event that
 //                  drove the overlay to the -3000 "enemy" clamp — is inert and drops on the
 //                  next save. (v9 shipped a one-time load-time scrub for this; superseded by
@@ -511,7 +511,7 @@ void XrrPeerDb::load(pcstr save_name)
             pd.relation_community.push_back(cg);
         }
 
-        // Negatives in a legacy sidecar are inert: restore_proxy_relations skips them
+        // Negatives in a legacy sidecar are inert: xrr_restore_proxy_relations skips them
         // (never applied to the live proxy) and save() persists only >0, so a corrupted
         // save heals on its next write. The proxy's per-actor overlay is never negative
         // (enemy hostility is community_to_community's job); see save()/restore.

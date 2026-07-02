@@ -126,6 +126,18 @@ static xr_vector<DeferredOnline> s_deferred_online;
 static u32 s_postload_frames = 0;
 static constexpr u32 POSTLOAD_SETTLE_FRAMES = 120;  // ~2s past precache before onlining
 
+// ── Dynamically-planted explosives (host) ─────────────────────────────────
+// Level-static explosive props (barrels/gas) are excluded from the world-item
+// channel below (peers already own them from all.spawn → ID-dup). Runtime-planted
+// mines are alife_create'd and absent from the peer's all.spawn, so they MUST sync
+// like any ground item. The host tags each planted mine id here at plant time;
+// is_ground_item_se then lets tagged ids through the spawn / join-bulk path so the
+// peer spawns the _blow + records a mirror_map entry — otherwise EXPLOSIVE_EXPLODE
+// can't resolve the id and the blast is invisible (regression from 351885b5).
+static xr_set<u16> s_planted_explosives;
+
+void xrr_mark_planted_explosive(u16 id) { s_planted_explosives.insert(id); }
+
 void xrr_world_items_update()
 {
     u32 now = Device.dwFrame;
@@ -254,6 +266,7 @@ void xrr_world_items_clear()
     s_pending_peer_destroys.clear();
     s_deferred_online.clear();
     s_postload_frames = 0;
+    s_planted_explosives.clear();
 }
 
 void xrr_world_items_reset_maps()
@@ -265,6 +278,7 @@ void xrr_world_items_reset_maps()
     s_pending_peer_destroys.clear();
     s_deferred_online.clear();
     s_postload_frames = 0;
+    s_planted_explosives.clear();
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -273,13 +287,17 @@ static bool is_ground_item_se(CSE_Abstract* se)
 {
     if (!se || se->ID_Parent != u16(-1)) return false;
     if (!smart_cast<CSE_ALifeItem*>(se)) return false;
-    // Explosive props (barrels / fuelcans / gas balloons) are world-resident,
-    // never pickupable, and synced via the dedicated explosive-auth channel
-    // (JOIN_EXPLOSIVES_AUTH at join/transition; DESTROYABLE_DESTROY /
-    // EXPLOSIVE_EXPLODE / PHYS_STATE_BULK at runtime).  Excluding them here
-    // stops the world-item channel from creating identical-ID duplicates on
-    // peers that already loaded them from their own all.spawn.
-    if (smart_cast<CSE_ALifeItemExplosive*>(se)) return false;
+    // Level-static explosive props (barrels / fuelcans / gas balloons) are
+    // world-resident, never pickupable, and synced via the dedicated explosive-auth
+    // channel (JOIN_EXPLOSIVES_AUTH at join/transition; DESTROYABLE_DESTROY /
+    // EXPLOSIVE_EXPLODE / PHYS_STATE_BULK at runtime). Excluding them here stops the
+    // world-item channel from creating identical-ID duplicates on peers that already
+    // loaded them from their own all.spawn. EXCEPTION: a runtime-planted mine is
+    // alife_create'd (absent from the peer's all.spawn) and tagged in
+    // s_planted_explosives — it must sync like any ground item so the peer spawns the
+    // _blow + gets a mirror_map entry (else EXPLOSIVE_EXPLODE can't resolve it).
+    if (smart_cast<CSE_ALifeItemExplosive*>(se))
+        return s_planted_explosives.count(se->ID) != 0;
     return true;
 }
 
@@ -926,6 +944,11 @@ void xrr_send_join_explosives_auth(HSteamNetConnection conn, u64 netid)
         CSE_Abstract* se = kv.second;
         if (!se || se->ID_Parent != u16(-1)) continue;
         if (!smart_cast<CSE_ALifeItemExplosive*>(se)) continue;
+        // Runtime-planted mines are world-item-managed (spawned + reconciled via the
+        // world-item channel with a mirror_map remap), not level-static all.spawn
+        // props — leave them out of the auth set so the peer doesn't treat them as
+        // identity-mapped and release its (differently-ID'd) mirror.
+        if (s_planted_explosives.count(se->ID)) continue;
         ids_buf.w_u16(static_cast<u16>(se->ID));
         ++count;
     }
@@ -963,6 +986,10 @@ void xrr_handle_join_explosives_auth(XrrReader& rd)
         if (!se || se->ID_Parent != u16(-1)) continue;
         if (!smart_cast<CSE_ALifeItemExplosive*>(se)) continue;
         const u16 id = static_cast<u16>(se->ID);
+        // World-item mirrors (dynamically-planted mines) are managed by the world-item
+        // channel, not this auth pass — a mirror_map entry means the local id is a
+        // remap of a host id, so it would never match host_set. Skip, don't release.
+        if (xrr_local_to_host_item_id(id) != 0) continue;
         if (host_set.count(id)) continue;
         to_release.push_back(id);
     }

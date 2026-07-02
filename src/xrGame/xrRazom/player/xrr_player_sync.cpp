@@ -726,7 +726,10 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     if (!mgr) return;
     if (!mgr->is_session_active()) return;
 
-    CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
+    // Actor(), not CurrentViewEntity(): a scripted SetViewEntity/cutscene active at
+    // the join instant would otherwise cast to null (snapshot silently skipped) or a
+    // non-actor. Matches the tick sender's convention (Wave-2 death-edge fix).
+    CActor* actor = Actor();
     if (!actor) return;
 
     XrrPlayerStateWire ws;

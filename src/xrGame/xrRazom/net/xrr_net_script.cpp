@@ -19,6 +19,7 @@
 #include "../sync/xrr_send_to_peer.h"     // xrr_spawn_section_into_actor (arena loadout)
 #include "../sync/xrr_chat.h"             // co-op text chat send / input-open flag
 #include "../sync/xrr_relation_sync.h"    // disguise v2: host-side proxy accessors / expose
+#include "../sync/xrr_world_items.h"      // xrr_mark_planted_explosive (mine sync)
 #include "ai_space.h"
 #include "level_graph.h"
 #include "game_level_cross_table.h"
@@ -320,15 +321,10 @@ static const char* lua_players_get_peer_nickname_at(XrrPlayersFacade* f, u32 idx
 
 static float lua_players_get_peer_health_at(XrrPlayersFacade* f, u32 idx_1based)
 {
-    // PLAYER_STATE → apply_net_update writes to proxy->NET.back().fHealth but
-    // never calls SetfHealth on the CProxyStalker, so p->GetfHealth() stays
-    // pinned at spawn-time max forever (NPC mirrors get an explicit SetfHealth
-    // for this exact reason at xrr_mirror_apply.cpp:694-696, but the player
-    // proxy path doesn't). Read the freshest sample directly out of the net
-    // deque so the HUD reflects replicated damage.
+    // Proxy health is host-authoritative on the entity condition (SetfHealth in
+    // handle_player_state), so GetfHealth() is the single source of truth.
     CProxyStalker* p = resolve_proxy_at_index(f, idx_1based);
-    if (!p || !p->g_Alive()) return 0.f;
-    return p->NET.empty() ? p->GetfHealth() : p->NET.back().fHealth;
+    return (p && p->g_Alive()) ? p->GetfHealth() : 0.f;
 }
 
 static void lua_players_send_load_level(XrrPlayersFacade*, pcstr netid_str, pcstr level,
@@ -533,9 +529,8 @@ static void lua_alife_send_forced_task_state(XrrAlifeFacade*, pcstr task_id, u8 
 static void lua_alife_send_quest_list_request(XrrAlifeFacade*, u32 npc_host_id)
 { M()->rpc_quest_list_request(npc_host_id); }
 
-static void lua_alife_send_quest_list_response(XrrAlifeFacade*, double conn_d, u32 npc_host_id, pcstr blob)
+static void lua_alife_send_quest_list_response(XrrAlifeFacade*, u32 conn, u32 npc_host_id, pcstr blob)
 {
-    HSteamNetConnection conn = static_cast<HSteamNetConnection>(conn_d);
     size_t len = blob ? strlen(blob) : 0;
     M()->rpc_quest_list_response(conn, npc_host_id, blob, len);
 }
@@ -556,7 +551,7 @@ static void lua_alife_send_quest_skip(XrrAlifeFacade*, u32 npc_host_id)
 // connection handle) to change its TRUE faction locally. Used by the DRX cf-task
 // redirect so the host's own actor stays unchanged. Host-only (rpc no-ops otherwise).
 static void lua_alife_send_faction_set(XrrAlifeFacade*, u32 conn, pcstr community)
-{ M()->rpc_host_faction_set(static_cast<HSteamNetConnection>(conn), community ? community : ""); }
+{ M()->rpc_host_faction_set(conn, community ? community : ""); }
 
 static void lua_alife_send_quest_reward(XrrAlifeFacade*, pcstr task_id, s32 money,
                                         pcstr items_blob, pcstr gw_blob)
@@ -621,11 +616,8 @@ static void lua_alife_send_stat_increment_all(XrrAlifeFacade*, pcstr key, u8 cou
 static void lua_alife_send_ranking_request(XrrAlifeFacade*, u32 actor_rank)
 { M()->rpc_ranking_request(actor_rank); }
 
-static void lua_alife_send_ranking_response(XrrAlifeFacade*, double conn_d, pcstr blob, u32 blob_len)
-{
-    HSteamNetConnection conn = static_cast<HSteamNetConnection>(conn_d);
-    M()->rpc_ranking_response(conn, blob ? blob : "", blob_len);
-}
+static void lua_alife_send_ranking_response(XrrAlifeFacade*, u32 conn, pcstr blob, u32 blob_len)
+{ M()->rpc_ranking_response(conn, blob ? blob : "", blob_len); }
 
 static void lua_alife_send_pda_info(XrrAlifeFacade*, pcstr blob, u32 blob_len)
 {
@@ -680,41 +672,19 @@ static void lua_world_send_peer_stash_deploy(XrrWorldFacade*, pcstr section,
 // ── Mines sync (txr_mines.plant_bomb forwarding + per-mine metadata broadcast) ──
 static void lua_world_send_peer_mine_plant(XrrWorldFacade*, pcstr section, u8 mode, u8 delay,
                                            float x, float y, float z, u32 lvid, u16 gvid)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || mgr->is_host()) return;
-    XrrWriter w;
-    w.w_str(section ? section : "");
-    w.w_u8(mode);
-    w.w_u8(delay);
-    w.w_f32(x); w.w_f32(y); w.w_f32(z);
-    w.w_u32(lvid);
-    w.w_u16(gvid);
-    mgr->send_to_host_reliable(XrrMsgType::PEER_MINE_PLANT, w.buf);
-}
+{ M()->rpc_peer_mine_plant(section, mode, delay, x, y, z, lvid, gvid); }
 
 static void lua_world_send_mine_sync(XrrWorldFacade*, u32 server_id, float exp_time, u8 mode)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
-    XrrWriter w;
-    w.w_u32(server_id);
-    w.w_f32(exp_time);
-    w.w_u8(mode);
-    mgr->send_rpc_all(XrrMsgType::MINE_SYNC, w.buf);
-}
+{ M()->rpc_mine_sync(server_id, exp_time, mode); }
 
 static void lua_world_send_mine_sync_to(XrrWorldFacade*, pcstr netid_str,
                                         u32 server_id, float exp_time, u8 mode)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
-    XrrWriter w;
-    w.w_u32(server_id);
-    w.w_f32(exp_time);
-    w.w_u8(mode);
-    mgr->send_rpc_to(xrr_str_to_u64(netid_str), XrrMsgType::MINE_SYNC, w.buf);
-}
+{ M()->rpc_mine_sync_to(xrr_str_to_u64(netid_str), server_id, exp_time, mode); }
+
+// Host: tag a just-planted mine so its _blow entity syncs through the world-item
+// channel (level-static explosives stay excluded). Called before the mine onlines.
+static void lua_world_mark_planted_explosive(XrrWorldFacade*, u32 id)
+{ xrr_mark_planted_explosive(static_cast<u16>(id)); }
 
 static void lua_world_broadcast_container(XrrWorldFacade*, u16 id, u8 kind)
 { xrr_broadcast_container_contents(id, kind); }
@@ -724,22 +694,10 @@ static void lua_world_send_peer_stash_cleaned(XrrWorldFacade*, u32 host_id)
 
 // ── Sleep coordination (5m proximity gate + host-authoritative time skip) ──
 static void lua_world_send_sleep_request(XrrWorldFacade*, u8 hours)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || mgr->is_host()) return;
-    XrrWriter w;
-    w.w_u8(hours);
-    mgr->send_to_host_reliable(XrrMsgType::SLEEP_REQUEST, w.buf);
-}
+{ M()->rpc_sleep_request(hours); }
 
 static void lua_world_broadcast_sleep_begin(XrrWorldFacade*, u8 hours)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
-    XrrWriter w;
-    w.w_u8(hours);
-    mgr->send_rpc_all(XrrMsgType::SLEEP_BEGIN, w.buf);
-}
+{ M()->rpc_sleep_begin(hours); }
 
 // ── Teleport sync (intra-level quest/dialog actor teleport) ──
 // Patched xr_effects.teleport_actor resolves dest/heading from the patrol path,
@@ -929,6 +887,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendPeerMinePlant",        &lua_world_send_peer_mine_plant)
             .def("SendMineSync",             &lua_world_send_mine_sync)
             .def("SendMineSyncTo",           &lua_world_send_mine_sync_to)
+            .def("MarkPlantedExplosive",     &lua_world_mark_planted_explosive)
             .def("SendSleepRequest",         &lua_world_send_sleep_request)
             .def("BroadcastSleepBegin",      &lua_world_broadcast_sleep_begin),
 

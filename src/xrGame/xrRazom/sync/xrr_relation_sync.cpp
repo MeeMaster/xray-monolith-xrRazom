@@ -43,6 +43,98 @@ static PeerPlayerData* peer_data_for_conn(XrrNetManager* mgr, HSteamNetConnectio
     return mgr->peer_db().find(nick.c_str());
 }
 
+// ── Host-side: snapshot / restore a proxy's relations across its lifetime ─────
+// Persisted into PeerPlayerData on release/save and re-applied on the recreated
+// proxy on spawn, so a peer's earned goodwill survives level transitions and saves.
+
+void xrr_snapshot_proxy_relations(u16 proxy_id, PeerPlayerData& pd)
+{
+    pd.relation_community.clear();
+    pd.relation_personal.clear();
+
+    // 1. Community goodwill toward the proxy (stored in proxy's own RELATION_DATA).
+    const RELATION_DATA* proxy_rel =
+        RELATION_REGISTRY::relation_registry().registry().objects_ptr(proxy_id);
+    if (proxy_rel)
+    {
+        for (auto it = proxy_rel->communities.begin(); it != proxy_rel->communities.end(); ++it)
+        {
+            // Capture POSITIVE (quest-earned) goodwill only. The proxy's per-actor
+            // community-goodwill overlay is never negative: enemy hostility is
+            // community_to_community's job (the -2000 base matrix), not this overlay —
+            // mirroring the host actor, whose overlay sits at 0 for enemy factions.
+            // (Persist is also guarded in XrrPeerDb::save for peers not re-snapshotted.)
+            if (it->second.Goodwill() > 0)
+            {
+                PeerCommunityGoodwill cg;
+                cg.community_index = static_cast<u8>(it->first);
+                cg.goodwill        = it->second.Goodwill();
+                pd.relation_community.push_back(cg);
+            }
+        }
+    }
+
+    // 2. Personal goodwill FROM NPCs toward the proxy.
+    const u32 n = Level().Objects.o_count();
+    for (u32 i = 0; i < n; ++i)
+    {
+        CObject* o = Level().Objects.o_get_by_iterator(i);
+        if (!o) continue;
+        CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
+        if (!st || st->ID() == proxy_id || st->is_proxy_player()) continue;
+
+        const RELATION_DATA* rel =
+            RELATION_REGISTRY::relation_registry().registry().objects_ptr(st->ID());
+        if (!rel) continue;
+        auto pit = rel->personal.find(proxy_id);
+        if (pit != rel->personal.end() && pit->second.Goodwill() != 0)
+        {
+            PeerRelationEntry entry;
+            entry.npc_id   = st->ID();
+            entry.goodwill = pit->second.Goodwill();
+            pd.relation_personal.push_back(entry);
+            if (pd.relation_personal.size() >= 128) break;
+        }
+    }
+
+    // Reputation/rank are NOT snapshotted here — they are peer-authored and kept
+    // current in PeerDb by the PEER_PROGRESS report handler. The proxy only holds
+    // a seed value, which could lag the peer's live total or drift from the engine
+    // combat cascade, so reading it back would persist a stale number.
+
+    Msg("[xrRazom] snapshot_proxy_relations id=%u: community=%u personal=%u",
+        proxy_id, pd.relation_community.size(), pd.relation_personal.size());
+}
+
+void xrr_restore_proxy_relations(u16 new_proxy_id, const PeerPlayerData& pd)
+{
+    // 1. Restore community goodwill toward the new proxy ID. Skip any negative entry
+    //    left in a legacy (pre-clamp) sidecar so a fresh proxy comes up matching the
+    //    host's own state (enemy factions at 0, hostility from community_to_community).
+    //    Combined with the snapshot >0 guard, this self-heals existing corrupted saves.
+    for (const auto& cg : pd.relation_community)
+    {
+        if (cg.goodwill <= 0) continue;
+        RELATION_REGISTRY().SetCommunityGoodwill(
+            static_cast<CHARACTER_COMMUNITY_INDEX>(cg.community_index),
+            new_proxy_id, cg.goodwill);
+    }
+
+    // 2. Restore personal goodwill from NPCs that are still online.
+    u32 restored = 0;
+    for (const auto& pe : pd.relation_personal)
+    {
+        CObject* npc = Level().Objects.net_Find(pe.npc_id);
+        if (npc)
+        {
+            RELATION_REGISTRY().SetGoodwill(pe.npc_id, new_proxy_id, pe.goodwill);
+            ++restored;
+        }
+    }
+    Msg("[xrRazom] restore_proxy_relations id=%u: community=%u personal=%u/%u",
+        new_proxy_id, pd.relation_community.size(), restored, pd.relation_personal.size());
+}
+
 // ── Host-side: send relation state to the owning peer ────────────────────────
 
 void xrr_send_relation_sync(u16 proxy_id)

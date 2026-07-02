@@ -21,10 +21,7 @@
 #include "InventoryOwner.h"
 #include "CustomMonster.h"
 #include "ai/monsters/basemonster/base_monster.h"
-#include "relation_registry.h"
-#include "alife_registry_wrappers.h"
-#include "relation_registry_defs.h"
-#include "../sync/xrr_relation_sync.h"
+#include "../sync/xrr_relation_sync.h"  // xrr_snapshot/restore_proxy_relations
 #include "ai/monsters/control_animation_base.h"
 #include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "ai/crow/ai_crow.h"
@@ -426,96 +423,6 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
     Msg("[xrRazom][Server] EmitJoinSync: inventory for %u stalkers → peer %llu", inv_count, peer_netid);
 }
 
-// ── Relation snapshot helpers ────────────────────────────────────────────────
-
-static void snapshot_proxy_relations(u16 proxy_id, PeerPlayerData& pd)
-{
-    pd.relation_community.clear();
-    pd.relation_personal.clear();
-
-    // 1. Community goodwill toward the proxy (stored in proxy's own RELATION_DATA).
-    const RELATION_DATA* proxy_rel =
-        RELATION_REGISTRY::relation_registry().registry().objects_ptr(proxy_id);
-    if (proxy_rel)
-    {
-        for (auto it = proxy_rel->communities.begin(); it != proxy_rel->communities.end(); ++it)
-        {
-            // Capture POSITIVE (quest-earned) goodwill only. The proxy's per-actor
-            // community-goodwill overlay is never negative: enemy hostility is
-            // community_to_community's job (the -2000 base matrix), not this overlay —
-            // mirroring the host actor, whose overlay sits at 0 for enemy factions.
-            // (Persist is also guarded in XrrPeerDb::save for peers not re-snapshotted.)
-            if (it->second.Goodwill() > 0)
-            {
-                PeerCommunityGoodwill cg;
-                cg.community_index = static_cast<u8>(it->first);
-                cg.goodwill        = it->second.Goodwill();
-                pd.relation_community.push_back(cg);
-            }
-        }
-    }
-
-    // 2. Personal goodwill FROM NPCs toward the proxy.
-    const u32 n = Level().Objects.o_count();
-    for (u32 i = 0; i < n; ++i)
-    {
-        CObject* o = Level().Objects.o_get_by_iterator(i);
-        if (!o) continue;
-        CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
-        if (!st || st->ID() == proxy_id || st->is_proxy_player()) continue;
-
-        const RELATION_DATA* rel =
-            RELATION_REGISTRY::relation_registry().registry().objects_ptr(st->ID());
-        if (!rel) continue;
-        auto pit = rel->personal.find(proxy_id);
-        if (pit != rel->personal.end() && pit->second.Goodwill() != 0)
-        {
-            PeerRelationEntry entry;
-            entry.npc_id   = st->ID();
-            entry.goodwill = pit->second.Goodwill();
-            pd.relation_personal.push_back(entry);
-            if (pd.relation_personal.size() >= 128) break;
-        }
-    }
-
-    // Reputation/rank are NOT snapshotted here — they are peer-authored and kept
-    // current in PeerDb by the PEER_PROGRESS report handler. The proxy only holds
-    // a seed value, which could lag the peer's live total or drift from the engine
-    // combat cascade, so reading it back would persist a stale number.
-
-    Msg("[xrRazom] snapshot_proxy_relations id=%u: community=%u personal=%u",
-        proxy_id, pd.relation_community.size(), pd.relation_personal.size());
-}
-
-static void restore_proxy_relations(u16 new_proxy_id, const PeerPlayerData& pd)
-{
-    // 1. Restore community goodwill toward the new proxy ID. Skip any negative entry
-    //    left in a legacy (pre-clamp) sidecar so a fresh proxy comes up matching the
-    //    host's own state (enemy factions at 0, hostility from community_to_community).
-    //    Combined with the snapshot >0 guard, this self-heals existing corrupted saves.
-    for (const auto& cg : pd.relation_community)
-    {
-        if (cg.goodwill <= 0) continue;
-        RELATION_REGISTRY().SetCommunityGoodwill(
-            static_cast<CHARACTER_COMMUNITY_INDEX>(cg.community_index),
-            new_proxy_id, cg.goodwill);
-    }
-
-    // 2. Restore personal goodwill from NPCs that are still online.
-    u32 restored = 0;
-    for (const auto& pe : pd.relation_personal)
-    {
-        CObject* npc = Level().Objects.net_Find(pe.npc_id);
-        if (npc)
-        {
-            RELATION_REGISTRY().SetGoodwill(pe.npc_id, new_proxy_id, pe.goodwill);
-            ++restored;
-        }
-    }
-    Msg("[xrRazom] restore_proxy_relations id=%u: community=%u personal=%u/%u",
-        new_proxy_id, pd.relation_community.size(), restored, pd.relation_personal.size());
-}
-
 // ── Peer proxy lifecycle (host side) ──────────────────────────────────────────
 // Spawn: creates the server entity, sets nickname/visual on the CSE before it
 // goes online, registers it as a player dummy, queues the initial weapon, and
@@ -614,7 +521,7 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
 
     // Restore persisted community/personal relations for the new proxy ID.
     if (pd)
-        restore_proxy_relations(proxy_id, *pd);
+        xrr_restore_proxy_relations(proxy_id, *pd);
 
     // Re-assert a still-active disguise onto the freshly-spawned proxy. disguise_faction
     // is runtime-only (never serialized — the proxy spawns from the TRUE `faction` above),
@@ -670,7 +577,7 @@ void XrrNetManager::release_peer_proxy(u64 peer_netid)
     xr_string nick = get_player_manager()->peer_nickname(peer_netid);
     PeerPlayerData* pd = m_peer_db.find(nick.c_str());
     if (pd && g_pGameLevel)
-        snapshot_proxy_relations(static_cast<u16>(host_id), *pd);
+        xrr_snapshot_proxy_relations(static_cast<u16>(host_id), *pd);
     else
         Msg("![xrRazom] release_peer_proxy: cannot snapshot relations — nick='%s' pd=%p level=%p",
             nick.c_str(), pd, g_pGameLevel);
@@ -712,6 +619,6 @@ void XrrNetManager::snapshot_all_proxy_relations()
         if (host_id == 0) continue;
         PeerPlayerData* pd = m_peer_db.find(peer.nickname.c_str());
         if (pd)
-            snapshot_proxy_relations(static_cast<u16>(host_id), *pd);
+            xrr_snapshot_proxy_relations(static_cast<u16>(host_id), *pd);
     }
 }
