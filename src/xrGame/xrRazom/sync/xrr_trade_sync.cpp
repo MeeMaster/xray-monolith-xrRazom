@@ -4,6 +4,7 @@
 #include "xrr_item_snapshot.h"
 #include "xrr_npc_lock.h"
 #include "xrr_container_sync.h"
+#include "../ai/xrr_ai_broadcast.h"   // XRR_BULK_CHUNK_BYTES
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "Level.h"
@@ -117,24 +118,80 @@ void xrr_send_trader_stock(HSteamNetConnection peer, u32 npc_host_id)
         return;
     }
 
+    // Chunked emit (XRR_BULK_CHUNK_BYTES flush) — a big trader stock in one
+    // buffer is the same 16KB class as CONTAINER_CONTENTS. Wire per chunk:
+    // [npc_host_id:u32][money:u32][flags:u8 bit0=last][count:u16][snapshots].
+    // Receiver accumulates until the last-chunk flag (reconcile is destructive
+    // and needs the complete set) — see xrr_receive_trader_stock.
+    const u32 money = owner->get_money();
+
     XrrWriter w;
-    w.w_u32(npc_host_id);
-    w.w_u32(owner->get_money());
+    u16 chunk_count = 0;
+    u32 total = 0;
+    u32 chunks = 0;
+    size_t flags_pos = 0, count_pos = 0;
 
-    u16 count = 0;
-    size_t count_pos = w.buf.size();
-    w.w_u16(0); // placeholder
+    auto begin_chunk = [&]() {
+        w.buf.clear();
+        w.w_u32(npc_host_id);
+        w.w_u32(money);
+        flags_pos = w.buf.size();
+        w.w_u8(0);              // flags placeholder (bit0 = last chunk)
+        count_pos = w.buf.size();
+        w.w_u16(0);             // count placeholder
+        chunk_count = 0;
+    };
+    auto flush_chunk = [&](bool last) {
+        if (last)
+            w.buf[flags_pos] |= 0x01;
+        memcpy(&w.buf[count_pos], &chunk_count, sizeof(u16));
+        mgr->send_rpc_to_conn(peer, XrrMsgType::TRADER_STOCK_RESP, w.buf);
+        ++chunks;
+    };
 
-    for (PIItem item : owner->inventory().m_all)
+    // RUCK only — the trade UI (ui_inventory.script ParseInventory → iterate_ruck)
+    // lists exactly the trader's ruck; slotted (equipped/personal) weapons and
+    // belt items are not tradeable and must not reach the peer as stock. The
+    // mirror's own equipped weapon is managed by the mirror-weapon stream, not
+    // by trade sync.
+    begin_chunk();
+    for (PIItem item : owner->inventory().m_ruck)
     {
         if (!item || item->IsInvalid()) continue;  // skip getDestroy / drop-in-progress
+        if (w.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
+        {
+            flush_chunk(false);
+            begin_chunk();
+        }
         XrrItemSnapshot::from_item(item).write(w);
-        ++count;
+        ++chunk_count;
+        ++total;
     }
+    flush_chunk(true);
 
-    memcpy(&w.buf[count_pos], &count, sizeof(u16));
+    Msg("[xrRazom] send_trader_stock: npc=%u items=%u chunks=%u", npc_host_id, total, chunks);
+}
 
-    mgr->send_rpc_to_conn(peer, XrrMsgType::TRADER_STOCK_RESP, w.buf);
+// "Same item" condition tolerances. Two deliberately DIFFERENT values — kept
+// as-is by decision (2026-07-02): unifying would change matching at the
+// boundary. MATCH = live-object match for delta/buy (find_tradable_item);
+// STOCK = cached peer-side stock bookkeeping (TRADER_DELTA remove).
+static constexpr float XRR_TRADE_COND_TOL_MATCH = 0.01f;
+static constexpr float XRR_TRADE_COND_TOL_STOCK = 0.02f;
+
+// Defensive slot teardown before destruction — shared by the single-item and
+// bulk destroy paths. A freed-but-still-slotted weapon is a UAF for the AI
+// best-weapon evaluator (ffGetTheBestWeapon -> ItemFromSlot ->
+// GetSuitableAmmoTotal on freed memory); the manual container filters only
+// scrub m_all/m_ruck/m_belt, never m_slots. DropItem is the engine's own slot
+// teardown (nulls m_slots[CurrSlot()] + removes from m_all + m_pInventory).
+static void drop_slot_before_destroy(CInventoryOwner* owner, CObject* obj)
+{
+    CInventoryItem* inv = smart_cast<CInventoryItem*>(obj);
+    if (inv && inv->m_pInventory == &owner->inventory()
+            && inv->CurrPlace() == eItemPlaceSlot   // DropItem switch needs this (NODEFAULT)
+            && owner->inventory().InSlot(inv))
+        owner->inventory().DropItem(&inv->object(), true, true);   // CGameObject*, not raw CObject*
 }
 
 // ── Single-item detach + destroy ────────────────────────────────────────────
@@ -155,16 +212,7 @@ static void detach_and_destroy_item(CInventoryOwner* owner, PIItem item)
         if (active->object().ID() == id)
             owner->inventory().SetActiveSlot(NO_ACTIVE_SLOT);
 
-    // A slotted item must leave m_slots before destruction — the manual filter
-    // below only scrubs m_all/m_ruck/m_belt, so a freed-but-slotted weapon
-    // dangles for the AI best-weapon evaluator (ffGetTheBestWeapon ->
-    // ItemFromSlot -> GetSuitableAmmoTotal = UAF). DropItem is the engine's slot
-    // teardown (nulls m_slots[CurrSlot()] + removes from m_all + m_pInventory).
-    if (CInventoryItem* inv = smart_cast<CInventoryItem*>(obj))
-        if (inv->m_pInventory == &owner->inventory()
-                && inv->CurrPlace() == eItemPlaceSlot   // DropItem switch needs this (NODEFAULT)
-                && owner->inventory().InSlot(inv))
-            owner->inventory().DropItem(&item->object(), true, true);
+    drop_slot_before_destroy(owner, obj);
 
     auto filter = [id](TIItemContainer& c) {
         c.erase(std::remove_if(c.begin(), c.end(), [id](PIItem it) {
@@ -194,7 +242,7 @@ static PIItem find_tradable_item(CInventoryOwner* owner, const XrrItemSnapshot& 
         CObject& io = item->object();
         if (io.getDestroy()) continue;
         if (xr_strcmp(io.cNameSect().c_str(), snap.section.c_str()) != 0) continue;
-        if (_abs(item->GetCondition() - snap.condition) > 0.01f) continue;
+        if (_abs(item->GetCondition() - snap.condition) > XRR_TRADE_COND_TOL_MATCH) continue;
         return item;
     }
     return nullptr;
@@ -211,22 +259,19 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
     // in-place — avoids the massive entity churn on ChangeLevel reconnects
     // where the peer already has the trader's full stock from a previous sync.
 
-    // 1. Build section → object-IDs from existing inventory.
-    //    Skip the NPC's active (equipped) weapon — its section might collide with
-    //    a trade-stock item, causing the diff to "keep" the peer's default weapon
-    //    instead of replacing it with the host's. We always destroy it and let the
-    //    host's version be spawned fresh.
-    u16 active_item_id = u16(-1);
-    if (PIItem active = owner->inventory().ActiveItem())
-        active_item_id = active->object().ID();
-
+    // 1. Build section → object-IDs from the existing RUCK. The host list is
+    //    ruck-only (see xrr_send_trader_stock) so the local scan must match:
+    //    slotted items (the mirror's equipped weapon — owned by the mirror-
+    //    weapon stream) and belt items are outside trade-sync scope and are
+    //    never counted, kept, or destroyed here. This also removes the old
+    //    section-collision hazard between the equipped weapon and same-section
+    //    stock items.
     std::unordered_map<std::string, xr_vector<u16>> local_by_sec;
-    for (auto it = owner->inventory().m_all.begin();
-         it != owner->inventory().m_all.end(); ++it)
+    for (auto it = owner->inventory().m_ruck.begin();
+         it != owner->inventory().m_ruck.end(); ++it)
     {
         PIItem item = *it;
         if (!item || item->IsInvalid()) continue;   // skip getDestroy / drop-in-progress
-        if (item->object().ID() == active_item_id) continue;
         local_by_sec[item->object().cNameSect().c_str()].push_back(item->object().ID());
     }
 
@@ -260,38 +305,19 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
         for (u32 i = keep; i < static_cast<u32>(kv.second.size()); ++i)
             to_destroy.push_back(kv.second[i]);
     }
-    if (active_item_id != u16(-1))
-        to_destroy.push_back(active_item_id);
 
     // 4. Destroy excess — detach from inventory containers + parent BEFORE
     //    queueing GE_DESTROY to avoid the O(n²) DropItem → CalcTotalWeight
     //    cascade on large inventories.
     if (!to_destroy.empty())
     {
-        if (active_item_id != u16(-1))
-            owner->inventory().SetActiveSlot(NO_ACTIVE_SLOT);
-
-        // Slotted items (the active weapon and any equipped weapon in the kill
-        // set) MUST leave their slot before destruction. The fast manual filter
-        // below only scrubs m_all/m_ruck/m_belt — it does not touch the m_slots
-        // array, so a freed-but-still-slotted weapon leaves a dangling pointer
-        // that the AI best-weapon evaluator dereferences every frame
-        // (CPersonalWeaponTypeFunction::ffGetTheBestWeapon -> ItemFromSlot ->
-        // CWeapon::GetSuitableAmmoTotal on freed memory = UAF crash). DropItem is
-        // the engine's own slot teardown: it nulls m_slots[CurrSlot()], removes
-        // from m_all and clears m_pInventory. We run it only for slotted items
-        // (a handful), so the bulk ruck/belt stock keeps the fast path and avoids
-        // the O(n^2) CalcTotalWeight cascade. SetActiveSlot(NO_ACTIVE_SLOT) above
-        // means DropItem's active-slot Activate() branch is skipped here.
+        // Defensive slot teardown: the kill set is built from m_ruck so nothing
+        // here should be slotted — but if an item somehow is, it MUST leave its
+        // slot before destruction (see drop_slot_before_destroy).
         for (size_t i = 0; i < to_destroy.size(); ++i)
         {
             CObject* obj = Level().Objects.net_Find(to_destroy[i]);
-            if (!obj) continue;
-            CInventoryItem* inv = smart_cast<CInventoryItem*>(obj);
-            if (inv && inv->m_pInventory == &owner->inventory()
-                    && inv->CurrPlace() == eItemPlaceSlot   // DropItem switch needs this (NODEFAULT)
-                    && owner->inventory().InSlot(inv))
-                owner->inventory().DropItem(&inv->object(), true, true);
+            if (obj) drop_slot_before_destroy(owner, obj);
         }
 
         // Build a set for O(1) lookup, then filter each container in one pass.
@@ -354,25 +380,35 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
 
 // ── Peer: receive trader stock ──────────────────────────────────────────────
 
-void xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui)
+// Chunk reassembly buffer, keyed by npc_host_id (see xrr_send_trader_stock).
+static xr_map<u32, xr_vector<XrrItemSnapshot>> s_stock_chunks;
+
+bool xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui)
 {
-    if (!g_pGameLevel) return;
+    if (!g_pGameLevel) return false;
 
     u32 npc_host_id   = rd.r_u32();
     u32 trader_money  = rd.r_u32();
+    u8  flags         = rd.r_u8();
     u16 item_count    = rd.r_u16();
-    if (!rd.good()) return;
+    if (!rd.good()) return false;
 
-    // Parse host items
-    xr_vector<XrrItemSnapshot> host_items;
-    host_items.reserve(item_count);
-
+    // Accumulate this chunk; reconcile only on the final one (bit0) — the
+    // reconcile below is destructive and needs the complete stock.
+    xr_vector<XrrItemSnapshot>& pending = s_stock_chunks[npc_host_id];
     for (u16 i = 0; i < item_count; ++i)
     {
         XrrItemSnapshot s;
         if (!s.read(rd)) break;
-        host_items.push_back(std::move(s));
+        pending.push_back(std::move(s));
     }
+    if (!(flags & 0x01))
+        return false;
+
+    xr_vector<XrrItemSnapshot> host_items;
+    host_items.swap(pending);
+    s_stock_chunks.erase(npc_host_id);
+    const u16 total = static_cast<u16>(host_items.size());
 
     // Translate host_id → local_id
     XrrNetManager* mgr = XrrNetManager::get();
@@ -394,15 +430,15 @@ void xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui)
         pending.items   = std::move(host_items);
         s_pending_stocks.push_back(std::move(pending));
         Msg("[xrRazom] receive_trader_stock: NPC %u not found, queued (%u items)",
-            npc_host_id, item_count);
-        return;
+            npc_host_id, total);
+        return true;
     }
 
     CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj);
     if (!owner)
     {
         Msg("![xrRazom] receive_trader_stock: not CInventoryOwner id=%u", local_id);
-        return;
+        return true;
     }
 
     reconcile_trader_inventory(owner, cont_obj, host_items, trader_money, local_id);
@@ -412,7 +448,8 @@ void xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui)
         xrr_schedule_trade_open(local_id);
 
     Msg("[xrRazom] receive_trader_stock: npc=%u items=%u money=%u open_ui=%d",
-        local_id, item_count, trader_money, (int)open_trade_ui);
+        local_id, total, trader_money, (int)open_trade_ui);
+    return true;
 }
 
 // ── Host: broadcast trade delta ─────────────────────────────────────────────
@@ -546,7 +583,7 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& s
                 for (size_t j = 0; j < ps.items.size(); ++j)
                 {
                     if (ps.items[j].section == snap.section &&
-                        _abs(ps.items[j].condition - snap.condition) < 0.02f)
+                        _abs(ps.items[j].condition - snap.condition) < XRR_TRADE_COND_TOL_STOCK)
                     {
                         ps.items.erase(ps.items.begin() + j);
                         break;
@@ -745,6 +782,75 @@ struct PendingRestockDiff
 static xr_vector<PendingRestockDiff> s_pending_restocks;
 static constexpr u32 RESTOCK_DIFF_DELAY_MS = 800;
 
+// Engine-bridge (UIActorMenuTrade.cpp): two-phase traded-item capture.
+// The UI loop snapshots each item BEFORE TransferItems mutates it, then
+// commit routes the set after the transfer. Capture is gated by
+// xrr_trade_sync_active() so solo trades do no extra work.
+
+static xr_vector<XrrItemSnapshot> s_trade_capture;
+
+bool xrr_trade_sync_active()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    return mgr && mgr->is_session_active();
+}
+
+void xrr_trade_capture_item(CInventoryItem* item)
+{
+    if (!item || !xrr_trade_sync_active()) return;
+    s_trade_capture.push_back(XrrItemSnapshot::from_item(item));
+}
+
+void xrr_trade_commit(bool buying, u16 partner_npc_local_id)
+{
+    if (s_trade_capture.empty()) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active())
+    {
+        s_trade_capture.clear();
+        return;
+    }
+
+    if (mgr->is_host())
+    {
+        const u32 npc_host_id = partner_npc_local_id;   // host: local id == host id
+        for (const auto& snap : s_trade_capture)
+            xrr_host_broadcast_trade_delta(npc_host_id, buying, snap);
+    }
+    else
+    {
+        const u32 npc_host_id = xrr_pending_npc_lock_host_id();
+        for (const auto& snap : s_trade_capture)
+        {
+            if (buying) xrr_send_trader_buy(npc_host_id, snap);
+            else        xrr_send_trader_sell(npc_host_id, snap);
+        }
+    }
+    s_trade_capture.clear();
+}
+
+// Engine-bridge (CUIGameSP::StartTrade): self-gating peer-side first-trade
+// stock request so the UI file carries no session logic. Returns true when a
+// request was just sent — the caller defers opening the trade UI (the stock
+// response reopens it via the open-pending flag).
+bool xrr_trade_request_stock_if_needed(u16 npc_local_id)
+{
+    if (xrr_trade_is_open_pending()) return false;   // response-driven reopen in flight
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return false;
+
+    u32 host_id = mgr->mirrors().host_id(npc_local_id);
+    if (host_id == 0)
+        host_id = npc_local_id;
+    if (xrr_trade_is_synced(host_id)) return false;  // deltas keep it current
+
+    xrr_trade_set_stock_pending(true);
+    xrr_request_trader_stock(npc_local_id);
+    return true;
+}
+
 void xrr_host_restock_snapshot(u16 npc_id)
 {
     if (!g_pGameLevel) return;
@@ -904,6 +1010,7 @@ void xrr_trade_sync_clear()
     s_stock_pending      = false;
     s_pending_stocks.clear();
     s_synced_traders.clear();
+    s_stock_chunks.clear();
     s_restock_snapshots.clear();
     s_pending_restocks.clear();
 }

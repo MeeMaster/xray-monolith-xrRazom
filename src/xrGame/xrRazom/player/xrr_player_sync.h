@@ -56,7 +56,8 @@ struct XrrPlayerSyncState
                                    // On holster the proxy slings THIS weapon (strap in place,
                                    // no switch/draw) — see resolve_proxy_weapon.
     u32     tick_count  { 0 };
-    u32     send_accum_ms { 0 };      // 50 Hz send-rate accumulator (Device.dwTimeDelta sum)
+    u32     send_accum_ms { 0 };      // send-rate accumulator (Device.dwTimeDelta sum,
+                                      // gated at XRR_PLAYER_SYNC_PERIOD_MS ≈ 17 Hz)
     bool    baseline_valid{ false };  // first send forces full snapshot
 
     // Equipment-poll baseline (PLAYER_EQUIPPED). Single C++ poller covers all
@@ -84,9 +85,6 @@ struct XrrPlayerSyncState
     // by post-restore (XrrPendingRestore) and by the REQUEST_INVENTORY
     // handler. No periodic heartbeat — INV_ITEM_OP carries live changes.
     bool inv_force_send{ true };  // initial join: fires the first snapshot
-
-    // (Player bullet fire moved off PLAYER_STATE to the reliable ACTOR_SHOTS
-    // channel — the old shot_delta ammo-snapshot baseline fields were removed.)
 
     // Weapon state-machine baseline (PLAYER_STATE, AI_WEAPON_STATE bit). Drives
     // the proxy's reload-animation puppet: the proxy holds the host's reload
@@ -158,13 +156,17 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr);
 // Force-send full PLAYER_STATE snapshot to a specific peer (join-time).
 void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid);
 
-// Send PLAYER_EQUIPPED with current addon state (read internally from the local actor).
-// Routes via the host (broadcast to peers) or to-host (peers only). Lua entrypoint.
+// Send PLAYER_EQUIPPED. visual/armor/helmet/detector/torch/addon state are read
+// live from the local actor — callers supply only the resolved weapon view
+// (resolve_proxy_weapon output), which they may have race-guarded. Never sends
+// when the actor can't be resolved (cutscene view-entity swap) — a blank
+// visual/armor on the wire wipes the host's PeerDb gear.
+// Routes via the host (broadcast to peers) or to-host (peers only).
 void xrr_player_sync_send_equipped(XrrNetManager* mgr,
-                                   pcstr visual, pcstr armor_section,
                                    pcstr weapon_section, u8 slot);
 
-// Peer-side: periodic full inventory snapshot to host (30 s heartbeat).
+// Peer-side: full inventory snapshot to host. Recovery/rekey only — fires when
+// inv_force_send is armed (post-restore, REQUEST_INVENTORY); no periodic heartbeat.
 void xrr_player_inventory_tick(XrrNetManager* mgr);
 
 // Peer-side: drain deferred per-item parts (se_object) resyncs queued by a

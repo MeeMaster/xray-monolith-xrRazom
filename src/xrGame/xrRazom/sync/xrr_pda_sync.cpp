@@ -91,11 +91,6 @@ void on_lua_spot_removed(u16 id, pcstr spot_type)
     }
 }
 
-void on_lua_spot_removed_all(u16 id)
-{
-    if (tl_in_remote_apply) return;
-}
-
 // ── Entity death ────────────────────────────────────────────────────────────
 
 void on_entity_died(u16 local_id)
@@ -274,3 +269,11 @@ void send_peer_stash_deploy(pcstr section, float x, float y, float z,
 }
 
 }  // namespace XrrPdaSync
+
+// ── Engine-bridge shims (level_script.cpp map-spot Lua seams) ────────────────
+
+void xrr_on_lua_spot_added(u16 id, pcstr spot_type, pcstr hint, bool serializable)
+{ XrrPdaSync::on_lua_spot_added(id, spot_type, hint, serializable); }
+
+void xrr_on_lua_spot_removed(u16 id, pcstr spot_type)
+{ XrrPdaSync::on_lua_spot_removed(id, spot_type); }

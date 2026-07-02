@@ -377,6 +377,9 @@
     <ClInclude Include="sync\xrr_join_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
+    <ClInclude Include="sync\xrr_lua_string_list.h">
+      <Filter>sync</Filter>
+    </ClInclude>
     <ClInclude Include="sync\xrr_online_bulk.h">
       <Filter>sync</Filter>
     </ClInclude>

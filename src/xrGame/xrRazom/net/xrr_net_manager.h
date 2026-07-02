@@ -464,6 +464,13 @@ public:
     // sends SESSION_RESET (reason=1) to peers without data, and resets state.
     void    on_host_save_load(pcstr save_name);
 
+    // PeerDb world seam — THE single (re)load point. Clears PeerDb, re-reads
+    // the .xrr_peers sidecar (save loads only), re-binds live peer connections.
+    // Called from CALifeUpdateManager::load via the xrr_on_alife_load bridge
+    // on every world creation, and from on_host_save_load. Sidecar = single
+    // source of truth; PeerDb lifetime == world lifetime (never session).
+    void    on_alife_load(pcstr game_name, bool loaded_from_save);
+
     // Peer-side: send PEER_LEVEL_REQUEST to host when the peer enters a level
     // changer. Suppresses local transition — host will respond with LOAD_LEVEL.
     void    send_peer_level_request(u16 gvid, u32 lvid,
@@ -586,6 +593,18 @@ public:
     // Generalisation of relay_player_state_to_all_except used by host-fanout
     // RPCs that re-broadcast peer-originated deltas (e.g. PDA spot deltas).
     void    send_rpc_all_except(HSteamNetConnection exclude, XrrMsgType type, const xr_vector<u8>& payload);
+    // Raw reliable relay of a full inbound packet (type byte included) to every
+    // peer except `exclude`. Reliable twin of relay_player_state_to_all_except;
+    // shared by the player-sync handlers and the INTERACT/DOOR_STATE dispatcher.
+    void    relay_raw_reliable_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet);
+    // Reliable "up or fan out": host broadcasts to all peers, peer sends to host.
+    // The canonical routing for symmetric any-originator events.
+    void    send_up_or_fanout(XrrMsgType type, const xr_vector<u8>& payload);
+    // Any↔any event routing: host re-broadcasts to every peer except the
+    // originator (Invalid = locally originated → degenerates to all); peer
+    // sends its only connection (the host).
+    void    route_any_to_any(XrrMsgType type, const xr_vector<u8>& payload,
+                             HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
 
     // PDA notification broadcast — host → all peers.
     void    rpc_game_news(pcstr caption, pcstr text, pcstr texture,
@@ -601,6 +620,18 @@ public:
 
     // Cosmetic effector mirror — host → all peers (see WORLD_EFFECTOR).
     void    rpc_world_effector(u8 kind, pcstr name, u16 id, u8 loop, float param);
+
+    // Mines sync — peer→host plant forward (PEER_MINE_PLANT); host→all / host→one
+    // per-mine metadata broadcast (MINE_SYNC). Self-gating (no-op on the wrong side).
+    void    rpc_peer_mine_plant(pcstr section, u8 mode, u8 delay,
+                                float x, float y, float z, u32 lvid, u16 gvid);
+    void    rpc_mine_sync(u32 server_id, float exp_time, u8 mode);
+    void    rpc_mine_sync_to(u64 netid, u32 server_id, float exp_time, u8 mode);
+
+    // Sleep coordination — peer→host request (SLEEP_REQUEST), host→all begin
+    // (SLEEP_BEGIN). Self-gating.
+    void    rpc_sleep_request(u8 hours);
+    void    rpc_sleep_begin(u8 hours);
 
     // Peer → host: faction/loadout selection from the new-game menu (PEER_CHARACTER_SELECT).
     // items carry only section + count; the host builds the authoritative PeerPlayerData.
@@ -691,7 +722,12 @@ private:
     Fvector             m_last_tp_dest{};          // dedup: last applied teleport destination
     u32                 m_last_tp_ms{ 0 };         // dedup: time_global() of last applied teleport
     u64                 m_lan_id{ 0 };   // random per-instance ID — unique per process, used as peer identity
-    xr_string           m_nickname;      // cached at construction — safe to read from poll thread
+    xr_string           m_nickname;      // main-thread only (SetNickName reassigns on MCM RestoreSettings)
+    // Fixed-buffer snapshot of m_nickname for the poll thread's HELLO send —
+    // written under m_pending_disc_mutex in set_nickname, read under the same
+    // mutex in poll_loop. The xr_string itself must never cross threads (UAF
+    // window on reassignment).
+    char                m_nickname_hello[64]{};
     XrrPlayerManager    m_players;
     XrrPeerDb           m_peer_db;
     XrrServer           m_server;
@@ -717,6 +753,12 @@ public:
     // Player-sync state — outbound delta baseline + addon-poll baseline. Defined in
     // xrr_player_sync.h. Owned here so reset is tied to session lifecycle (end_session).
     XrrPlayerSyncState m_player_sync;
+
+    // Peer-side rate cap for INV_ITEM_OP condition mutates, keyed by item id
+    // (see xrr_on_item_condition_set in xrr_net_manager_send.cpp). Member — not
+    // function-static — so end_session clears it: a recycled id must not inherit
+    // the old session's baseline (suppressed sends + unbounded growth).
+    std::unordered_map<u16, float> m_item_condition_sent;
 
     bool has_pending_restore() const { return m_pending_restore.has_pending(); }
 
@@ -806,8 +848,12 @@ private:
     // the normal connect()/join_host() path.
     std::atomic<u64>   m_pending_join_steam64{ 0 };
 
+    // Guards the poll-thread → main-thread handoff queues below + m_nickname_hello.
+    // The GNS callback stashes only raw conn handles; conn→netid resolution and
+    // all GNS accept/poll-group calls happen on the main thread (drain_*).
     std::mutex         m_pending_disc_mutex;
-    xr_vector<u64>     m_pending_disconnects;
+    xr_vector<u32>     m_pending_disconnects;   // conn handles, resolved in drain_pending_disconnects
+    xr_vector<u32>     m_pending_accepts;       // incoming conns awaiting AcceptConnection (host)
     bool               m_had_peers{ false };
 
     // Error message that survives Lua VM restart (disconnect). Set when session
@@ -822,6 +868,7 @@ private:
     void                     poll_loop();
 
     void drain_pending_disconnects(lua_State* L);
+    void drain_pending_accepts();
     void pull_inbound_messages();
     void destroy_session_mirrors();
 

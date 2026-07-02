@@ -4,7 +4,7 @@
 #include "../Include/xrRender/Kinematics.h"
 #include "../xrEngine/LightAnimLibrary.h"
 #include "player_hud.h"
-#include "xrRazom/sync/xrr_artifact_sync.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 CSimpleDetector::CSimpleDetector(void)
 {
@@ -55,7 +55,7 @@ void CSimpleDetector::UpdateAf()
 			if (d < m_fAfVisRadius)
 			{
 				pAf->SwitchVisibility(true);
-				xrr_reveal_keepalive(pAf->ID());
+				xrr_reveal_keepalive(pAf->ID());  // xrRazom
 			}
 		}
 	}
@@ -82,7 +82,7 @@ void CSimpleDetector::UpdateAf()
 	{
 		af_info.snd_time = 0;
 		HUD_SOUND_ITEM::PlaySound(item_type->detect_snds, Fvector().set(0, 0, 0), this, true, false);
-		xrr_on_detector_beep();
+		xrr_on_detector_beep();  // xrRazom
 		ui().Flash(true, fRelPow);
 		if (item_type->detect_snds.m_activeSnd)
 			item_type->detect_snds.m_activeSnd->snd.set_frequency(snd_freq);

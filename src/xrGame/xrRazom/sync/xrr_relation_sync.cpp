@@ -26,6 +26,115 @@
 #include "../../xrEngine/xr_object_list.h"  // Level().Objects walk
 #include "xrr_sync_uid.h"                    // xrr_uid_for_host_id (stable wire key for mirror NPCs)
 
+// ── Helper: resolve an inbound sender connection to its PeerDb record ────────
+// Shared host-side scaffold of every peer-authored report handler:
+// conn → netid → nickname → PeerPlayerData. Returns nullptr when the sender
+// is unknown OR has no PeerDb record; out_netid (optional) is 0 only in the
+// unknown-sender case, letting callers that also need the netid distinguish.
+static PeerPlayerData* peer_data_for_conn(XrrNetManager* mgr, HSteamNetConnection conn,
+                                          u64* out_netid = nullptr)
+{
+    if (out_netid) *out_netid = 0;
+    if (!mgr) return nullptr;
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(conn);
+    if (netid == 0) return nullptr;
+    if (out_netid) *out_netid = netid;
+    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
+    return mgr->peer_db().find(nick.c_str());
+}
+
+// ── Host-side: snapshot / restore a proxy's relations across its lifetime ─────
+// Persisted into PeerPlayerData on release/save and re-applied on the recreated
+// proxy on spawn, so a peer's earned goodwill survives level transitions and saves.
+
+void xrr_snapshot_proxy_relations(u16 proxy_id, PeerPlayerData& pd)
+{
+    pd.relation_community.clear();
+    pd.relation_personal.clear();
+
+    // 1. Community goodwill toward the proxy (stored in proxy's own RELATION_DATA).
+    const RELATION_DATA* proxy_rel =
+        RELATION_REGISTRY::relation_registry().registry().objects_ptr(proxy_id);
+    if (proxy_rel)
+    {
+        for (auto it = proxy_rel->communities.begin(); it != proxy_rel->communities.end(); ++it)
+        {
+            // Capture POSITIVE (quest-earned) goodwill only. The proxy's per-actor
+            // community-goodwill overlay is never negative: enemy hostility is
+            // community_to_community's job (the -2000 base matrix), not this overlay —
+            // mirroring the host actor, whose overlay sits at 0 for enemy factions.
+            // (Persist is also guarded in XrrPeerDb::save for peers not re-snapshotted.)
+            if (it->second.Goodwill() > 0)
+            {
+                PeerCommunityGoodwill cg;
+                cg.community_index = static_cast<u8>(it->first);
+                cg.goodwill        = it->second.Goodwill();
+                pd.relation_community.push_back(cg);
+            }
+        }
+    }
+
+    // 2. Personal goodwill FROM NPCs toward the proxy.
+    const u32 n = Level().Objects.o_count();
+    for (u32 i = 0; i < n; ++i)
+    {
+        CObject* o = Level().Objects.o_get_by_iterator(i);
+        if (!o) continue;
+        CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
+        if (!st || st->ID() == proxy_id || st->is_proxy_player()) continue;
+
+        const RELATION_DATA* rel =
+            RELATION_REGISTRY::relation_registry().registry().objects_ptr(st->ID());
+        if (!rel) continue;
+        auto pit = rel->personal.find(proxy_id);
+        if (pit != rel->personal.end() && pit->second.Goodwill() != 0)
+        {
+            PeerRelationEntry entry;
+            entry.npc_id   = st->ID();
+            entry.goodwill = pit->second.Goodwill();
+            pd.relation_personal.push_back(entry);
+            if (pd.relation_personal.size() >= 128) break;
+        }
+    }
+
+    // Reputation/rank are NOT snapshotted here — they are peer-authored and kept
+    // current in PeerDb by the PEER_PROGRESS report handler. The proxy only holds
+    // a seed value, which could lag the peer's live total or drift from the engine
+    // combat cascade, so reading it back would persist a stale number.
+
+    Msg("[xrRazom] snapshot_proxy_relations id=%u: community=%u personal=%u",
+        proxy_id, pd.relation_community.size(), pd.relation_personal.size());
+}
+
+void xrr_restore_proxy_relations(u16 new_proxy_id, const PeerPlayerData& pd)
+{
+    // 1. Restore community goodwill toward the new proxy ID. Skip any negative entry
+    //    left in a legacy (pre-clamp) sidecar so a fresh proxy comes up matching the
+    //    host's own state (enemy factions at 0, hostility from community_to_community).
+    //    Combined with the snapshot >0 guard, this self-heals existing corrupted saves.
+    for (const auto& cg : pd.relation_community)
+    {
+        if (cg.goodwill <= 0) continue;
+        RELATION_REGISTRY().SetCommunityGoodwill(
+            static_cast<CHARACTER_COMMUNITY_INDEX>(cg.community_index),
+            new_proxy_id, cg.goodwill);
+    }
+
+    // 2. Restore personal goodwill from NPCs that are still online.
+    u32 restored = 0;
+    for (const auto& pe : pd.relation_personal)
+    {
+        CObject* npc = Level().Objects.net_Find(pe.npc_id);
+        if (npc)
+        {
+            RELATION_REGISTRY().SetGoodwill(pe.npc_id, new_proxy_id, pe.goodwill);
+            ++restored;
+        }
+    }
+    Msg("[xrRazom] restore_proxy_relations id=%u: community=%u personal=%u/%u",
+        new_proxy_id, pd.relation_community.size(), restored, pd.relation_personal.size());
+}
+
 // ── Host-side: send relation state to the owning peer ────────────────────────
 
 void xrr_send_relation_sync(u16 proxy_id)
@@ -43,7 +152,7 @@ void xrr_send_relation_sync(u16 proxy_id)
     XrrWriter w;
 
     u8 comm_count = 0;
-    u8 count_pos = static_cast<u8>(w.buf.size());
+    const size_t count_pos = w.buf.size();
     w.w_u8(0); // placeholder
 
     if (proxy_rel)
@@ -234,15 +343,13 @@ void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender)
         // / rejoin seed) and mirror onto the proxy so AI strength + the pre-save
         // snapshot match. PeerDb is written ONLY here — single writer, no race with
         // the host→peer delta forward (which the peer echoes back through this path).
-        const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
-        if (netid == 0) return;
-
-        const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
-        if (PeerPlayerData* pd = mgr->peer_db().find(nick.c_str()))
+        u64 netid = 0;
+        if (PeerPlayerData* pd = peer_data_for_conn(mgr, sender, &netid))
         {
             pd->rank       = rank;
             pd->reputation = rep;
         }
+        if (netid == 0) return;
 
         const u32 proxy_id = mgr->player_dummy_host_id(netid);
         if (proxy_id != 0)
@@ -296,10 +403,7 @@ void xrr_handle_peer_stats(XrrReader& rd, HSteamNetConnection sender, lua_State*
         // Report from a peer: persist the opaque blob into PeerDb (single writer,
         // same discipline as PEER_PROGRESS). Restored verbatim on the peer's next
         // spawn; the format is the Lua collector's private contract.
-        const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
-        if (netid == 0) return;
-        const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
-        if (PeerPlayerData* pd = mgr->peer_db().find(nick.c_str()))
+        if (PeerPlayerData* pd = peer_data_for_conn(mgr, sender))
             pd->stats_blob.assign(blob.ptr, blob.len);
         return;
     }
@@ -328,10 +432,7 @@ void xrr_handle_peer_condition(XrrReader& rd, HSteamNetConnection sender, lua_St
         // Report from a peer: persist the opaque blob into PeerDb (single writer).
         // Restored verbatim on the peer's next spawn; the format is the Lua
         // collector's private contract.
-        const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
-        if (netid == 0) return;
-        const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
-        if (PeerPlayerData* pd = mgr->peer_db().find(nick.c_str()))
+        if (PeerPlayerData* pd = peer_data_for_conn(mgr, sender))
             pd->condition_blob.assign(blob.ptr, blob.len);
         return;
     }
@@ -386,15 +487,15 @@ void xrr_handle_peer_disguise(XrrReader& rd, HSteamNetConnection sender)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return;
 
-    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    u64 netid = 0;
+    PeerPlayerData* pd = peer_data_for_conn(mgr, sender, &netid);
     if (netid == 0) return;
 
     const xr_string bare(comm.ptr, comm.len);
 
     // Record runtime-only — NEVER write pd->faction (the persisted true faction).
     // Empty disguise_faction == not disguised; re-applied on the proxy's next spawn.
-    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
-    if (PeerPlayerData* pd = mgr->peer_db().find(nick.c_str()))
+    if (pd)
         pd->disguise_faction = is_disguised ? bare : xr_string();
 
     // Apply onto the live proxy so the host-run NPCs around the peer re-evaluate it.
@@ -422,14 +523,12 @@ void xrr_handle_peer_faction_change(XrrReader& rd, HSteamNetConnection sender)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return;
 
-    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    u64 netid = 0;
+    PeerPlayerData* pd = peer_data_for_conn(mgr, sender, &netid);
     if (netid == 0) return;
 
     const xr_string bare(comm.ptr, comm.len);
     if (bare.empty()) return;
-
-    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
-    PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
     if (!pd) return;
 
     if (pd->faction == bare) return;     // idempotent — peer seeds + may resend the same value
@@ -483,10 +582,7 @@ void xrr_handle_peer_disguise_input(XrrReader& rd, HSteamNetConnection sender)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return;
 
-    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
-    if (netid == 0) return;
-    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
-    if (PeerPlayerData* pd = mgr->peer_db().find(nick.c_str()))
+    if (PeerPlayerData* pd = peer_data_for_conn(mgr, sender))
     {
         pd->disguise_item_factor = item_factor;
         pd->disguise_spike       = spike;

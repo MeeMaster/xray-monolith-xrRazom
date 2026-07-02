@@ -41,6 +41,49 @@ local _orig_meet_random_honcho   = xr_effects and xr_effects.drx_sl_meet_random_
 local _orig_decrease_sl_count    = xr_effects and xr_effects.drx_sl_decrease_sl_tasks_count
 
 -- ═══════════════════════════════════════════════════════════════
+-- DRX GAME-START GATE HYGIENE
+-- ═══════════════════════════════════════════════════════════════
+-- Symptom: a party mid-questline can walk up to its faction's start honcho
+-- (Loner → Sidorovich) and re-open the one-time "begin questline" dialog
+-- (drx_sl_<honcho>_game_start_dialog_1), spawning a spurious "Meet <honcho>"
+-- task (+ a bogus task-count decrement). Seen both on a fresh joiner AND on the
+-- host itself.
+--
+-- Root cause: the game-start dialog is gated by drx_sl_start_game_<honcho> and
+-- clears it via <disable_info> — which runs on whoever is TALKING. When a peer
+-- starts/advances the questline the meet-gen is delegated to the host
+-- (__drx_meet_random) but the <disable_info> fires on the PEER's actor, so the
+-- host's own copy is left set. It then persists in the host's save and the join
+-- info-portion bulk (xrr_join_sync.cpp) hands it to every future joiner.
+--
+-- Fix at the source: clear the gate on the host whenever the host's questline
+-- ADVANCES, no matter who triggered it. run_host_meet_gen funnels both host
+-- meet-gen entry points — the direct host branch of the drx_sl_meet_random_honcho
+-- wrap and the __drx_meet_random delegation handler — so a delegated start clears
+-- the host's gate just like a host-side one. This fires exactly when vanilla's own
+-- <disable_info> would (as the questline advances), so a genuinely fresh game
+-- keeps its gate until the initial meet is actually taken — the dialog stays
+-- available. NB: don't strip the gate pre-emptively (e.g. at join / session load)
+-- — the host legitimately holds it before the first meet, and bidirectional info
+-- sync would propagate that strip back and kill the initial meet for everyone.
+local function disable_all_start_game_gates()
+    local main = axr_task_manager and axr_task_manager.drx_sl_main_honcho_table
+    if not main then return end
+    for _, honcho in pairs(main) do
+        local info = "drx_sl_start_game_" .. honcho
+        if has_alife_info(info) then
+            disable_info(info)
+            printf("[xrRazom][quest] disable_all_start_game_gates: disabled stale %s", info)
+        end
+    end
+end
+
+local function run_host_meet_gen()
+    if _orig_meet_random_honcho then _orig_meet_random_honcho(db.actor, nil, nil) end
+    disable_all_start_game_gates()
+end
+
+-- ═══════════════════════════════════════════════════════════════
 -- PEER PSTOR RECONSTRUCTION
 -- ═══════════════════════════════════════════════════════════════
 -- When host broadcasts a DRX task, peer needs matching pstor state
@@ -153,6 +196,13 @@ function apply()
 
     _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
 
+    -- cf-task owner map: entries are removed only on the redirect-success path
+    -- below; abandoned/failed tasks and disconnected peers would leak stale
+    -- task->conn attributions into the next session. Reset per game start and
+    -- on session end.
+    _G.xrr_cf_task_owner = {}
+    xrr_register_cleanup(function() _G.xrr_cf_task_owner = {} end)
+
     -- (0) Peer-route DRX xr_effects to host via pseudo-ids. These vanilla
     --     effects read/write actor pstor and A-Life-derived honcho state —
     --     broken on peer (mirror NPCs blind to section_logic, is_alive).
@@ -168,7 +218,7 @@ function apply()
     --     flag is false there and the route fires.
     if xr_effects and type(xr_effects.drx_sl_meet_random_honcho) == "function" then
         xr_effects.drx_sl_meet_random_honcho = function(actor, npc, p)
-            if XrrIsHost() then return _orig_meet_random_honcho(actor, npc, p) end
+            if XrrIsHost() then return run_host_meet_gen() end
             if _G.xrr_host_driven_task_effect then
                 printf("[xrRazom][quest] drx_sl_meet_random_honcho PEER: host-driven task effect, skip (host owns meet-gen)")
                 return
@@ -337,7 +387,7 @@ function apply()
     _G.xrr_story_quest_handlers["__drx_meet_random"] = function(npc_host_id)
         if _orig_meet_random_honcho then
             printf("[xrRazom][quest] __drx_meet_random HOST -> running vanilla")
-            _orig_meet_random_honcho(db.actor, nil, nil)
+            run_host_meet_gen()
         end
     end
     _G.xrr_story_quest_handlers["__drx_decrease"] = function(npc_host_id)

@@ -4,6 +4,7 @@
 
 class XrrReader;
 struct lua_State;
+struct PeerPlayerData;
 
 // Host-side: send the proxy's community goodwill to the owning peer (goodwill is
 // host-authoritative — combat cascade + quest rewards land on the proxy).
@@ -11,6 +12,13 @@ void xrr_send_relation_sync(u16 proxy_id);
 
 // Peer-side: apply community goodwill to local actor. No longer carries rank/rep.
 void xrr_handle_relation_sync(XrrReader& rd);
+
+// Host-side: capture a proxy's per-actor community-goodwill overlay + NPCs' personal
+// goodwill toward it into PeerPlayerData (on release / save), and re-apply it onto a
+// freshly-spawned proxy id (on spawn). Rank/rep are NOT snapshotted here — PEER_PROGRESS
+// owns those in PeerDb. Both are host-only relation-registry operations.
+void xrr_snapshot_proxy_relations(u16 proxy_id, PeerPlayerData& pd);
+void xrr_restore_proxy_relations(u16 new_proxy_id, const PeerPlayerData& pd);
 
 // Apply a quest-reward community-goodwill blob ("comm:delta,comm:delta") onto
 // every connected peer's proxy (the canonical goodwill store) and push each down.

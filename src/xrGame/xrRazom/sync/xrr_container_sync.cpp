@@ -4,6 +4,7 @@
 #include "xrr_entity_release.h"
 #include "xrr_item_snapshot.h"
 #include "xrr_pda_sync.h"
+#include "../ai/xrr_ai_broadcast.h"   // XRR_BULK_CHUNK_BYTES
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
@@ -33,12 +34,22 @@
 
 static xr_map<u16, u32> s_suppressed_items;  // item_id → timestamp
 
-static bool is_container_side(CObject* obj)
+// Container classification — the wire `kind` byte: 0 = inv_box, 1 = corpse,
+// 0xFF = not a container. One derivation shared by the suppression seam and
+// xrr_notify_container_move (which used to re-derive it inline).
+static u8 classify_container(CObject* obj)
 {
     if (smart_cast<CInventoryBox*>(obj))
-        return true;
+        return 0;
     CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
-    return ea && !ea->g_Alive();
+    if (ea && !ea->g_Alive())
+        return 1;
+    return 0xFF;
+}
+
+static bool is_container_side(CObject* obj)
+{
+    return classify_container(obj) != 0xFF;
 }
 
 // Bar gladiator arena gear boxes (bar_arena_inventory_box / _box_2) are story
@@ -132,45 +143,19 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     if (!from_obj || !to_obj)
         return;
 
-    // Classify sides — one must be a container, the other the actor.
+    // Classify sides — one must be a container, the other the actor. Box beats
+    // corpse, `from` beats `to` (same precedence the old inline derivation had).
+    const u8 from_kind = classify_container(from_obj);
+    const u8 to_kind   = classify_container(to_obj);
+
     u8  kind          = 0xFF;
     u32 container_id  = 0;
     u8  action        = 0;   // 0 = TAKE, 1 = PUT
 
-    CInventoryBox* from_box = smart_cast<CInventoryBox*>(from_obj);
-    CInventoryBox* to_box   = smart_cast<CInventoryBox*>(to_obj);
-
-    if (from_box)
-    {
-        kind         = 0;   // inv_box
-        container_id = from_id;
-        action       = 0;   // TAKE from box
-    }
-    else if (to_box)
-    {
-        kind         = 0;
-        container_id = to_id;
-        action       = 1;   // PUT into box
-    }
-    else
-    {
-        // Check for dead NPC (corpse)
-        CEntityAlive* from_ea = smart_cast<CEntityAlive*>(from_obj);
-        CEntityAlive* to_ea   = smart_cast<CEntityAlive*>(to_obj);
-
-        if (from_ea && !from_ea->g_Alive())
-        {
-            kind         = 1;   // corpse
-            container_id = from_id;
-            action       = 0;   // TAKE from corpse
-        }
-        else if (to_ea && !to_ea->g_Alive())
-        {
-            kind         = 1;
-            container_id = to_id;
-            action       = 1;   // PUT into corpse
-        }
-    }
+    if      (from_kind == 0) { kind = 0; container_id = from_id; action = 0; }  // TAKE from box
+    else if (to_kind   == 0) { kind = 0; container_id = to_id;   action = 1; }  // PUT into box
+    else if (from_kind == 1) { kind = 1; container_id = from_id; action = 0; }  // TAKE from corpse
+    else if (to_kind   == 1) { kind = 1; container_id = to_id;   action = 1; }  // PUT into corpse
 
     if (kind == 0xFF)
         return;
@@ -205,10 +190,7 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     w.w_u32(host_id);
     XrrItemSnapshot::from_item(itm).write(w);
 
-    if (mgr->is_host())
-        mgr->send_rpc_all(XrrMsgType::CONTAINER_DELTA, w.buf);
-    else
-        mgr->send_to_host_reliable(XrrMsgType::CONTAINER_DELTA, w.buf);
+    mgr->send_up_or_fanout(XrrMsgType::CONTAINER_DELTA, w.buf);
 }
 
 // ── Deferred UI refresh ─────────────────────────────────────────────────────
@@ -497,10 +479,10 @@ static void container_release_item(u16 item_id)
 // CSE before Spawn_Write. apply_se_data_to_cse (parts blob) and the deferred
 // apply_to (remaining_uses / upgrades) still run on top; their condition/addon
 // writes become no-ops since the values now already match.
-static CSE_Abstract* spawn_item_with_snapshot(CALifeSimulator* alife,
-                                              const XrrItemSnapshot& snap,
-                                              const Fvector& pos, u32 lvid, u16 gvid,
-                                              u16 parent_id)
+CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
+                                           const XrrItemSnapshot& snap,
+                                           const Fvector& pos, u32 lvid, u16 gvid,
+                                           u16 parent_id)
 {
     if (!alife) return nullptr;
 
@@ -525,6 +507,12 @@ static CSE_Abstract* spawn_item_with_snapshot(CALifeSimulator* alife,
             wpn->a_elapsed = static_cast<u16>(snap.ammo_elapsed);
             wpn->ammo_type = snap.ammo_type;
             wpn->m_addon_flags.assign(snap.addon_state);
+            // NOTE: the underbarrel GL round (snap.gl_grenades) is deliberately NOT
+            // baked here. net_Spawn's SP branch sets iAmmoElapsed2 but never fills
+            // m_magazine2, and GetCanonicalMagazines (the from_item capture) reads
+            // m_magazine2.size() in normal mode — so it would still capture 0. The
+            // deferred apply_to reconciles the live GL post-online; the loaded-round
+            // count surviving a rejoin is a separate, wider limitation.
         }
     };
 
@@ -562,8 +550,45 @@ static CSE_Abstract* spawn_item_with_snapshot(CALifeSimulator* alife,
     return alife->server().Process_spawn(packet, clientID);
 }
 
+// ── CONTAINER_CONTENTS chunk reassembly (peer-side) ─────────────────────────
+// The host emits container contents in XRR_BULK_CHUNK_BYTES-bounded chunks
+// (see xrr_send_container_contents); reconciliation is destructive (releases
+// surplus peer items) so it must only run over the COMPLETE set — accumulate
+// here until the final chunk (wire_kind bit 0x08) arrives.
+
+namespace {
+    xr_map<u16, xr_vector<XrrItemSnapshot>> s_pending_contents;
+}
+
+s32 xrr_container_contents_chunk(u16 host_id, bool is_corpse, bool last_chunk,
+                                 u16 item_count, XrrReader& rd)
+{
+    xr_vector<XrrItemSnapshot>& pending = s_pending_contents[host_id];
+    for (u16 i = 0; i < item_count; ++i)
+    {
+        XrrItemSnapshot s;
+        if (!s.read(rd)) break;
+        if (s.section.empty()) continue;          // placeholder slot (null box item)
+        pending.push_back(std::move(s));
+    }
+
+    if (!last_chunk)
+        return -1;
+
+    u32 money = 0;
+    if (is_corpse && rd.good() && (rd.end - rd.p) >= 4)
+        money = rd.r_u32();
+
+    xr_vector<XrrItemSnapshot> items;
+    items.swap(pending);
+    s_pending_contents.erase(host_id);
+
+    xrr_reconcile_container(host_id, items, is_corpse, money);
+    return static_cast<s32>(items.size());
+}
+
 // ── Container reconciliation (C++ fast-path) ────────────────────────────────
-// Called from handle_container_contents. Reads N item snapshots from the wire,
+// Called from xrr_container_contents_chunk with the reassembled snapshot set,
 // builds a section→local-ids map from the local container, and reconciles:
 //   - matched pairs → snap.apply_to (covers condition/ammo/uses/addon/upgrades)
 //   - surplus host items → spawn + defer apply
@@ -602,24 +627,9 @@ void collect_peer_ids_by_section(CObject* cont_obj, bool is_corpse,
 
 } // namespace
 
-void xrr_reconcile_container(u16 host_id, u16 item_count, XrrReader& rd,
+void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items,
                              bool is_corpse, u32 money)
 {
-    // --- Parse host snapshots from the wire ---
-    xr_vector<XrrItemSnapshot> host_items;
-    host_items.reserve(item_count);
-
-    for (u16 i = 0; i < item_count; ++i)
-    {
-        XrrItemSnapshot s;
-        if (!s.read(rd)) break;
-        if (s.section.empty()) continue;          // legacy placeholder slot
-        host_items.push_back(std::move(s));
-    }
-
-    if (is_corpse && rd.good() && (rd.end - rd.p) >= 4)
-        money = rd.r_u32();
-
     // --- Translate host ID → local ID ---
     XrrNetManager* mgr = XrrNetManager::get();
     u16 local_id = host_id;
@@ -690,8 +700,8 @@ void xrr_reconcile_container(u16 host_id, u16 item_count, XrrReader& rd,
         for (u32 i = keep_count; i < static_cast<u32>(host_entries.size()); ++i)
         {
             CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-            CSE_Abstract* se = spawn_item_with_snapshot(alife, *host_entries[i],
-                                                        pos, lvid, gvid, local_id);
+            CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, *host_entries[i],
+                                                            pos, lvid, gvid, local_id);
             if (se)
             {
                 ++spawned;
@@ -818,7 +828,7 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
         u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
 
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-        CSE_Abstract* se = spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, local_cont_id);
+        CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, local_cont_id);
         if (se)
         {
             xrr_defer_item_props(se->ID, snap);
@@ -884,9 +894,28 @@ static constexpr u32 BOX_PUSH_HARDCAP_MS  = 4000;  // never starve a pending pus
 
 void xrr_mark_container_synced(u16 box_id)    { s_synced_containers.insert(box_id); }
 bool xrr_is_container_synced(u16 box_id)      { return s_synced_containers.count(box_id) > 0; }
-void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_pending_box_loot.clear(); s_pending_release.clear(); s_box_push_dirty.clear(); s_box_loot_activity.clear(); }
+void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_pending_box_loot.clear(); s_pending_release.clear(); s_box_push_dirty.clear(); s_box_loot_activity.clear(); s_pending_contents.clear(); }
 
 // ── Outbound sends ──────────────────────────────────────────────────────────
+
+// Engine-bridge (CUIGameSP::StartCarBody): self-gating peer-side wrapper so
+// the UI file carries no session logic. Keeps the corpse diagnostic that used
+// to live inline at the call site.
+void xrr_request_container_open(u16 container_local_id, bool is_corpse)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+
+    if (is_corpse)
+    {
+        CObject* obj = g_pGameLevel ? Level().Objects.net_Find(container_local_id) : nullptr;
+        CEntityAlive* ea = obj ? smart_cast<CEntityAlive*>(obj) : nullptr;
+        Msg("[xrRazom] StartCarBody(corpse): other_id=%u alive=%d",
+            container_local_id, ea ? (ea->g_Alive() ? 1 : 0) : -1);
+    }
+
+    xrr_request_container_contents(container_local_id, is_corpse ? 1 : 0);
+}
 
 void xrr_request_container_contents(u16 id, u8 kind)
 {
@@ -938,14 +967,45 @@ void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind,
     }
 
     // Bit 1 of the kind byte carries the treasure flag so the peer can fire
-    // the "Stash found" notification on first take.
+    // the "Stash found" notification on first take. Bit 3 (0x08) marks the
+    // FINAL chunk — contents are emitted in XRR_BULK_CHUNK_BYTES-bounded chunks
+    // (a 700-item stash in one buffer is the historical STASH_REMOVE CTD class);
+    // the corpse money tail rides only the final chunk. Reassembly:
+    // xrr_container_contents_chunk.
     const u8 wire_kind = kind | (is_treasure ? 0x02 : 0x00) | (solicited ? 0x04 : 0x00);
 
     XrrWriter w;
-    w.w_u16(id);
-    w.w_u8(wire_kind);
+    u16 chunk_count = 0;
+    u32 total = 0;
+    u32 chunks = 0;
+    const size_t count_offset = 3;   // [id:u16][wire_kind:u8][count:u16]
 
-    u16 sent_count = 0;
+    auto begin_chunk = [&]() {
+        w.buf.clear();
+        w.w_u16(id);
+        w.w_u8(wire_kind);
+        w.w_u16(0);              // count placeholder
+        chunk_count = 0;
+    };
+    auto flush_chunk = [&](bool last) {
+        if (last)
+            w.buf[2] |= 0x08;    // final-chunk bit in the wire_kind byte
+        memcpy(w.buf.data() + count_offset, &chunk_count, 2);
+        XrrRpcDispatcher::send_reliable(peer_conn, XrrMsgType::CONTAINER_CONTENTS, w.buf);
+        ++chunks;
+    };
+    auto emit_snapshot = [&](const XrrItemSnapshot& snap) {
+        if (w.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
+        {
+            flush_chunk(false);
+            begin_chunk();
+        }
+        snap.write(w);
+        ++chunk_count;
+        ++total;
+    };
+
+    begin_chunk();
 
     if (kind == 0)
     {
@@ -955,16 +1015,15 @@ void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind,
             Msg("![xrRazom] send_container_contents: not a box id=%u", id);
             return;
         }
-        sent_count = static_cast<u16>(box->m_items.size());
-        w.w_u16(sent_count);
         for (u16 item_id : box->m_items)
         {
             CObject* itm_obj = Level().Objects.net_Find(item_id);
             CInventoryItem* itm = itm_obj ? smart_cast<CInventoryItem*>(itm_obj) : nullptr;
             // from_item(nullptr) writes a default snapshot (empty section);
-            // peer's reconcile_container skips empty-section slots.
-            XrrItemSnapshot::from_item(itm).write(w);
+            // peer's chunk parse skips empty-section slots.
+            emit_snapshot(XrrItemSnapshot::from_item(itm));
         }
+        flush_chunk(true);
     }
     else
     {
@@ -975,21 +1034,16 @@ void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind,
             return;
         }
         for (PIItem item : owner->inventory().m_all)
-            if (item && !item->IsInvalid()) ++sent_count;
-
-        w.w_u16(sent_count);
-        for (PIItem item : owner->inventory().m_all)
         {
             if (!item || item->IsInvalid()) continue;
-            XrrItemSnapshot::from_item(item).write(w);
+            emit_snapshot(XrrItemSnapshot::from_item(item));
         }
-        w.w_u32(static_cast<u32>(owner->get_money()));
+        w.w_u32(static_cast<u32>(owner->get_money()));   // final chunk only
+        flush_chunk(true);
     }
 
-    Msg("[xrRazom] send_container_contents: id=%u kind=%u solicited=%d items=%u",
-        id, kind, solicited ? 1 : 0, static_cast<u32>(sent_count));
-
-    XrrRpcDispatcher::send_reliable(peer_conn, XrrMsgType::CONTAINER_CONTENTS, w.buf);
+    Msg("[xrRazom] send_container_contents: id=%u kind=%u solicited=%d items=%u chunks=%u",
+        id, kind, solicited ? 1 : 0, total, chunks);
 }
 
 void xrr_broadcast_container_contents(u16 id, u8 kind)

@@ -10,8 +10,7 @@
 #include "stdafx.h"
 #include "../../script_game_object.h"
 #include "ExplosiveItem.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
-#include "xrRazom/net/xrr_net_manager.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 
 CExplosiveItem::CExplosiveItem(void)
@@ -51,14 +50,8 @@ void CExplosiveItem::Hit(SHit* pHDS)
 
 	// xrRazom: peer suppresses condition damage, forwards hit to host.
 	// Condition stays at 1.0 so CDelayedActionFuse never triggers on peer.
-	{
-		XrrNetManager* mgr = XrrNetManager::get();
-		if (mgr && mgr->is_session_active() && !mgr->is_host())
-		{
-			xrr_send_peer_destroyable_hit(ID(), *pHDS);
-			return;
-		}
-	}
+	if (xrr_send_peer_destroyable_hit(ID(), *pHDS))
+		return;
 
 	inherited::Hit(pHDS);
 	VERIFY(pHDS->who);

@@ -23,11 +23,9 @@ static constexpr float IMPULSE_STRENGTH   = 20.f;  // correction impulse scalar 
 static u32 s_pos_accum = 0;
 
 // Live artifact ID registry — populated from CArtefact::net_Spawn, pruned from
-// net_Destroy.  Replaces the per-tick Level().Objects scan that previously
-// found host-side artifacts via smart_cast on every object.  Picked-up
-// artifacts stay in the set; the emit-time H_Parent()/CanBeInvisible() filter
-// in xrr_artifact_pos_host_tick handles transient ineligibility, and stale
-// IDs are lazy-GC'd when net_Find returns null.
+// net_Destroy. Picked-up artifacts stay in the set; the emit-time
+// H_Parent()/CanBeInvisible() filter in xrr_artifact_pos_host_tick handles
+// transient ineligibility, and stale IDs are lazy-GC'd when net_Find is null.
 static std::unordered_set<u16> s_known_artifacts;
 
 void xrr_artifact_register(u16 local_id)
@@ -79,7 +77,12 @@ static bool      s_beep_loaded = false;
 static void ensure_beep_sound()
 {
     if (s_beep_loaded) return;
-    s_beep_snd.create("detectors\\da-2_beep", st_Effect, sg_SourceType);
+    // detectors\art_beep1 = the af_sound_* beep Anomaly's own detectors play
+    // (items_devices.ltx). The old "detectors\da-2_beep" is a CoP-only asset
+    // that does not exist in Anomaly's DBs ("Can't find sound" → silent T13).
+    s_beep_snd.create("detectors\\art_beep1", st_Effect, sg_SourceType);
+    if (!s_beep_snd._handle())
+        Msg("![xrRazom] DETECTOR_BEEP: sound 'detectors\\art_beep1' failed to load — remote beeps will be silent");
     s_beep_loaded = true;
 }
 
@@ -240,10 +243,7 @@ void xrr_on_artifact_revealed(u16 local_id)
     XrrWriter w;
     w.w_u32(host_id);
 
-    if (mgr->is_host())
-        mgr->send_rpc_all(XrrMsgType::ARTIFACT_REVEAL, w.buf);
-    else
-        mgr->send_to_host_reliable(XrrMsgType::ARTIFACT_REVEAL, w.buf);
+    mgr->send_up_or_fanout(XrrMsgType::ARTIFACT_REVEAL, w.buf);
 }
 
 void xrr_handle_artifact_reveal(XrrReader& rd)
@@ -320,7 +320,11 @@ void xrr_on_detector_beep()
     if (now - s_last_beep_send < BEEP_MIN_INTERVAL_MS) return;
     s_last_beep_send = now;
 
-    XrrWriter w;  // empty payload — sender identity from connection
+    // Sender netid in the payload: the receiver must resolve THIS player's
+    // proxy — "first online dummy" plays the beep at the wrong proxy with
+    // 2+ peers. Same identity convention as the PLAYER_* family.
+    XrrWriter w;
+    w.w_u64(mgr->get_my_snetid());
 
     if (mgr->is_host())
         mgr->send_rpc_all_unreliable(XrrMsgType::DETECTOR_BEEP, w.buf);
@@ -328,30 +332,45 @@ void xrr_on_detector_beep()
         mgr->send_to_host_unreliable(XrrMsgType::DETECTOR_BEEP, w.buf);
 }
 
-void xrr_handle_detector_beep(XrrReader& /*rd*/)
+void xrr_handle_detector_beep(XrrReader& rd)
 {
     if (!g_pGameLevel) return;
+
+    const u64 sender_netid = rd.r_u64();
+    if (!rd.good()) return;
 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
-    Fvector proxy_pos;
-    bool found = false;
-
-    // Iterate local proxy IDs — host_ids carries the host's local entity IDs
-    // and never resolves via Level().Objects.net_Find on a peer. Same pattern
-    // as XrrNetManager::any_peer_proxy_beyond.
-    for (u16 cid : mgr->player_dummy_client_ids())
+    // Host fan-out: relay to the other peers so they hear each other's
+    // detectors. Payload already carries the sender netid — same shape on
+    // every hop, no re-stamp needed.
+    if (mgr->is_host())
     {
-        CObject* dummy = Level().Objects.net_Find(cid);
-        if (dummy)
+        XrrWriter relay;
+        relay.w_u64(sender_netid);
+        for (const auto& p : mgr->get_player_manager()->peers())
         {
-            proxy_pos = dummy->Position();
-            found = true;
-            break;
+            if (p.netid == sender_netid) continue;
+            XrrRpcDispatcher::send_unreliable(p.conn, XrrMsgType::DETECTOR_BEEP, relay.buf);
         }
     }
-    if (!found) return;
+
+    // Resolve the sender's own proxy (host-side proxy id on the host, local
+    // dummy mirror id on a peer).
+    const u16 cid = mgr->player_dummy_client_id(sender_netid);
+    if (cid == u16(-1))
+    {
+        Msg("![xrRazom] DETECTOR_BEEP: no dummy mapping for netid=%llu", sender_netid);
+        return;
+    }
+    CObject* dummy = Level().Objects.net_Find(cid);
+    if (!dummy)
+    {
+        Msg("![xrRazom] DETECTOR_BEEP: dummy %u offline (netid=%llu)", cid, sender_netid);
+        return;
+    }
+    const Fvector proxy_pos = dummy->Position();
 
     CObject* actor = Level().CurrentEntity();
     if (!actor) return;

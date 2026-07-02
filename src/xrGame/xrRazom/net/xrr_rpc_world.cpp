@@ -9,10 +9,89 @@
 #include "alife_time_manager.h"
 #include "Actor.h"
 #include "ActorCondition.h"
+#include "game_news.h"
+#include "script_engine.h"
 #include <steam/isteamnetworkingsockets.h>
 
+// ── Deferred GAME_NEWS broadcast ─────────────────────────────────────────────
+// (moved out of script_game_object_inventory_owner.cpp — engine file keeps one
+// bridge call, xrr_queue_game_news). Vanilla Lua calls set_sound_play and
+// give_game_news in inconsistent order (send_tip: sound first; send_treasure:
+// news first). We queue the broadcast and flush once per tick
+// (xrr_tick_pending_news ← XrrNetManager::update) so the sound is always
+// attached regardless of order.
+
+static xr_string s_pending_news_sound;
+void xrr_set_news_sound(LPCSTR sound) { s_pending_news_sound = sound ? sound : ""; }
+
+struct PendingNewsBroadcast {
+    xr_string caption, text, texture;
+    u32 delay, show_time;
+    u8  type;
+};
+static xr_vector<PendingNewsBroadcast> s_pending_news;
+
+void xrr_tick_pending_news()
+{
+    if (s_pending_news.empty()) { s_pending_news_sound.clear(); return; }
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) { s_pending_news.clear(); s_pending_news_sound.clear(); return; }
+
+    for (auto& n : s_pending_news)
+    {
+        mgr->rpc_game_news(n.caption.c_str(), n.text.c_str(), n.texture.c_str(),
+                           n.delay, n.show_time, n.type, s_pending_news_sound.c_str());
+        s_pending_news_sound.clear();
+    }
+    s_pending_news.clear();
+}
+
+// Engine-bridge (_give_news): queue a host→peers GAME_NEWS broadcast.
+// No-op on peer / solo / when the MCM news-broadcast toggle is off.
+void xrr_queue_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,
+                         int delay, int show_time, int type)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active() || !mgr->news_broadcast())
+        return;
+
+    PendingNewsBroadcast nb;
+    nb.caption   = caption;
+    nb.text      = text;
+    nb.texture   = texture_name;
+    nb.delay     = static_cast<u32>(delay);
+    nb.show_time = static_cast<u32>(show_time);
+    nb.type      = static_cast<u8>(type);
+    s_pending_news.push_back(nb);
+}
+
 void xrr_receive_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,
-                           int delay, int show_time, int type, LPCSTR sound = "");
+                           int delay, int show_time, int type, LPCSTR sound)
+{
+    CActor* act = Actor();
+    if (!act) return;
+    if (!texture_name || !*texture_name) return;
+
+    GAME_NEWS_DATA nd;
+    nd.m_type       = static_cast<GAME_NEWS_DATA::eNewsType>(type);
+    nd.news_caption = caption;
+    nd.news_text    = text;
+    nd.texture_name = texture_name;
+    if (show_time != 0)
+        nd.show_time = show_time;
+
+    if (delay == 0)
+        act->AddGameNews(nd);
+    else
+        act->AddGameNews_deffered(nd, delay);
+
+    if (sound && *sound)
+    {
+        luabind::functor<void> fn;
+        if (ai().script_engine().functor("xr_sound.set_sound_play", fn))
+            fn(act->ID(), sound);
+    }
+}
 
 // ── World / gameplay message handlers ────────────────────────────────────────
 
@@ -370,15 +449,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         {
             auto* mgr = XrrNetManager::get();
             if (mgr && mgr->is_host())
-            {
-                for (const auto& peer : mgr->get_player_manager()->peers())
-                {
-                    if (peer.conn == sender) continue;
-                    SteamNetworkingSockets()->SendMessageToConnection(
-                        peer.conn, raw.data(), static_cast<u32>(raw.size()),
-                        k_nSteamNetworkingSend_Reliable, nullptr);
-                }
-            }
+                mgr->relay_raw_reliable_except(sender, raw);
         }
         return true;
     case XrrMsgType::DOOR_STATE:
@@ -386,15 +457,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         {
             auto* mgr = XrrNetManager::get();
             if (mgr && mgr->is_host())
-            {
-                for (const auto& peer : mgr->get_player_manager()->peers())
-                {
-                    if (peer.conn == sender) continue;
-                    SteamNetworkingSockets()->SendMessageToConnection(
-                        peer.conn, raw.data(), static_cast<u32>(raw.size()),
-                        k_nSteamNetworkingSend_Reliable, nullptr);
-                }
-            }
+                mgr->relay_raw_reliable_except(sender, raw);
         }
         return true;
     case XrrMsgType::SOUND:             handle_sound(L, rd); return true;

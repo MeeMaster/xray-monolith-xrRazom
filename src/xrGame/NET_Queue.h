@@ -14,9 +14,14 @@ public:
 	u16 destination;
 	xr_vector<u8> data;
 public:
-	void import(NET_Packet& P)
+	// Returns false when the packet is corrupt (dropped, must not be queued).
+	// xrRazom: was void — see the corrupt-packet guard below.
+	bool import(NET_Packet& P)
 	{
 		data.clear();
+		timestamp = 0;
+		type = 0;
+		destination = 0;
 		P.r_begin(ID); //VERIFY(M_EVENT==ID);
 		switch (ID)
 		{
@@ -43,9 +48,28 @@ public:
 			break;
 		default:
 			{
+				// xrRazom: release-visible trace for the VERIFY(0)-only path — an
+				// unknown ID here means the local queue handed us a mis-framed
+				// packet (M_EVENT_PACK truncation and the like). Never queue it:
+				// type/destination would be garbage.
+				Msg("! [xrRazom] NET_Event::import UNKNOWN ID=%u B.count=%u", ID, P.B.count);
 				VERIFY(0);
+				return false;
 			}
-			break;
+		}
+
+		// xrRazom: corrupt-packet guard. For every well-formed packet
+		// B.count <= NET_PacketSizeLimit by construction and r_pos (max header =
+		// 10 bytes, M_EVENT) <= B.count, so this branch is never taken in the
+		// non-corrupt case. Without it a bad B.count underflows r_elapsed() to
+		// ~4G — resize() succeeds on a 64-bit box and the copy below reads past
+		// the 16 KB buffer (AV), or implication() later overruns the destination
+		// packet. Drop just this event; siblings are validated independently.
+		if (P.B.count > NET_PacketSizeLimit || P.r_pos > P.B.count)
+		{
+			Msg("! [xrRazom] NET_Event::import DROP corrupt packet: ID=%u type=%u dest=%u B.count=%u r_pos=%u",
+				ID, type, destination, P.B.count, P.r_pos);
+			return false;
 		}
 
 		u32 size = P.r_elapsed();
@@ -54,6 +78,7 @@ public:
 			data.resize(size);
 			P.r(&*data.begin(), size);
 		}
+		return true;
 	}
 
 	void export_(NET_Packet& P)
@@ -86,7 +111,8 @@ public:
 	IC void insert(NET_Packet& P)
 	{
 		NET_Event E;
-		E.import(P);
+		if (!E.import(P))   // xrRazom: corrupt packet — dropped, never queued
+			return;
 		//		queue.insert	(E);
 		queue.push_back(E);
 		/*

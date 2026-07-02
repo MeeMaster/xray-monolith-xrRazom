@@ -20,9 +20,7 @@
 #include "script_hit.h"
 #include "pch_script.h"
 #include "../../script_game_object.h"
-#include "../../../xrRazom/net/xrr_rpc_monster_ability.h"
-#include "../../../xrRazom/net/xrr_net_manager.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 // demonized: Flag for damaging NPCs and other objects by the stomp attack
 BOOL pseudogiantCanDamageObjects = 1;

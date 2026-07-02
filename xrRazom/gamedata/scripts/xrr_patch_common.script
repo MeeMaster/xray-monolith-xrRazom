@@ -238,14 +238,9 @@ local function patch_heli_kill_attribution()
     end
 end
 
--- NOTE (Bar arena, OLD monster fights): the arena monster is community-hostile
--- to all players (the actor too), so its walk-in passivity isn't relation-based —
--- it just never acquires the player held behind the closed arena door. The mobile
--- peer proxy WAS getting perceived and chased out of the pit, so the monster never
--- reached its waypoint and the fight never started. Fixed in C++: the monster
--- enemy gates (CMonsterEnemyManager::is_enemy + CEnemyManager::useful) suppress
--- proxy acquisition while xrr_arena_walkin_active() (bar_arena_spawn_monstr set,
--- bar_arena_monstr_ready not). No Lua hook needed.
+-- NOTE (Bar arena, OLD monster fights): proxy acquisition during the monster's
+-- walk-in is suppressed in C++ (CMonsterEnemyManager::is_enemy +
+-- CEnemyManager::useful gate on xrr_arena_walkin_active()). No Lua hook needed.
 
 -- Bar arena reward for ALL players. Both arena rewards are money-only:
 -- dialogs_bar.arena_give_reward (OLD monster) and new_arena_give_reward (NEW

@@ -17,9 +17,11 @@ void xrr_send_trader_sell(u32 npc_host_id, const XrrItemSnapshot& snap);
 // send to the requesting peer.
 void xrr_send_trader_stock(HSteamNetConnection peer, u32 npc_host_id);
 
-// Peer-side: receives TRADER_STOCK_RESP — reconciles items into the local NPC's
-// CInventory. If open_trade_ui is true, schedules the deferred trade UI open.
-void xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui = true);
+// Peer-side: consumes one TRADER_STOCK_RESP chunk; on the final chunk (flags
+// bit0) reconciles the reassembled stock into the local NPC's CInventory and
+// returns true (false while more chunks are pending). open_trade_ui is
+// honoured only on the final chunk.
+bool xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui = true);
 
 // Peer-side: applies a single item add/remove delta to the local NPC's inventory.
 void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& snap,

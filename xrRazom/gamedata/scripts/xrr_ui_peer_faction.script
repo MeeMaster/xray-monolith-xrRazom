@@ -17,6 +17,10 @@ local char_cache = ""
 -- Persisted MCM player name, read straight from the backing store
 -- (axr_options.ltx [mcm] xrrazom/player_name). ui_mcm.get isn't reliable in all
 -- menu states; the raw store is. Empty/missing → "" (caller coerces to "Player").
+-- DELIBERATE duplicate of _G.xrr_mcm_player_name (xrr_core.script), same as
+-- ui_main_menu: this dialog is constructed at the main menu mid-join, where
+-- xrr_core is NOT guaranteed loaded (delegating to the global broke peer join,
+-- 2026-07-02 — Wave 4 Q2 revert). Do not dedupe to the global.
 local function xrr_mcm_player_name()
     if axr_main and axr_main.config then
         return axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""

@@ -56,7 +56,7 @@ void XrrPendingRestore::clear()
 
 bool XrrPendingRestore::has_pending() const
 {
-    return !m_inventory.empty() || m_money > 0
+    return !m_inventory.empty() || m_money > 0 || m_has_quickslots
         || m_equip_frames > 0 || m_holster_frames > 0;
 }
 
@@ -68,10 +68,31 @@ void XrrPendingRestore::tick(XrrPlayerSyncState& sync_state)
         try_deferred_equip(sync_state);
 }
 
+void XrrPendingRestore::apply_quickslots()
+{
+    for (int i = 0; i < 4; ++i)
+    {
+        xr_strcpy(ACTOR_DEFS::g_quick_use_slots[i],
+                   sizeof(ACTOR_DEFS::g_quick_use_slots[i]),
+                   m_quickslots[i].c_str());
+        m_quickslots[i].clear();
+    }
+    m_has_quickslots = false;
+    Msg("[xrRazom] Quickslots restored: [%s] [%s] [%s] [%s]",
+        ACTOR_DEFS::g_quick_use_slots[0], ACTOR_DEFS::g_quick_use_slots[1],
+        ACTOR_DEFS::g_quick_use_slots[2], ACTOR_DEFS::g_quick_use_slots[3]);
+}
+
 void XrrPendingRestore::try_restore()
 {
     if (m_inventory.empty() && m_money == 0)
+    {
+        // Quickslots-only restore (inventory kept across the transition, layout
+        // shipped alone) used to strand here forever — apply before bailing.
+        if (m_has_quickslots)
+            apply_quickslots();
         return;
+    }
 
     CActor* actor = Actor();
     if (!actor || !actor->g_Alive()) return;
@@ -113,9 +134,8 @@ void XrrPendingRestore::try_restore()
             continue;
         }
 
+        // Spawn_Write below w_begin()s the packet itself — no manual header.
         NET_Packet packet;
-        packet.w_begin(M_SPAWN);
-        packet.w_stringZ(item.section.c_str());
 
         CSE_Abstract* tmp = alife->spawn_item(
             item.section.c_str(), pos, lvid, gvid, parent_id, false);
@@ -246,19 +266,7 @@ void XrrPendingRestore::try_restore()
     m_money = 0;
 
     if (m_has_quickslots)
-    {
-        for (int i = 0; i < 4; ++i)
-        {
-            xr_strcpy(ACTOR_DEFS::g_quick_use_slots[i],
-                       sizeof(ACTOR_DEFS::g_quick_use_slots[i]),
-                       m_quickslots[i].c_str());
-            m_quickslots[i].clear();
-        }
-        m_has_quickslots = false;
-        Msg("[xrRazom] Quickslots restored: [%s] [%s] [%s] [%s]",
-            ACTOR_DEFS::g_quick_use_slots[0], ACTOR_DEFS::g_quick_use_slots[1],
-            ACTOR_DEFS::g_quick_use_slots[2], ACTOR_DEFS::g_quick_use_slots[3]);
-    }
+        apply_quickslots();
 
     m_equip_frames = 3;
 }

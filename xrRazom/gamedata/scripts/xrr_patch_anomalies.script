@@ -112,13 +112,35 @@ local function try_zone_layer(zone_id, layer_num)
     return false
 end
 
+-- ---- pending-retry shared bits ----
+-- Single retry-arm for the 2s appliers (was 4 duplicated two-liners).
+local function arm_retry(name, fn)
+    ResetTimeEvent(0, name, 2)
+    CreateTimeEvent(0, name, 2, fn)
+end
+
+-- TTL for the peer-side pending queues: the target binder/object may never
+-- appear (e.g. released on the host before the peer applied it) — without a
+-- bound those queues retry forever. Entries are stamped at queue time and
+-- dropped with a log once expired. (The HOST dyn retry wrapper is exempt:
+-- zones near a camping actor stay skipped indefinitely by design.)
+local PENDING_TTL_MS = 120000
+
+local function pending_expired(entry, what)
+    if time_global() - (entry.tg or 0) <= PENDING_TTL_MS then return false end
+    printf("![xrRazom][AnomalySync] PEER %s pending entry expired after %ss, dropped (id=%s)",
+        what, PENDING_TTL_MS / 1000, tostring(entry.zone_id or entry.id))
+    return true
+end
+
 local zl_pending = {}
 
 local function apply_zl_pending()
     local remaining = {}
     local count = 0
     for _, entry in ipairs(zl_pending) do
-        if not try_zone_layer(entry.zone_id, entry.layer) then
+        if not try_zone_layer(entry.zone_id, entry.layer)
+            and not pending_expired(entry, "zone-layer") then
             count = count + 1
             remaining[count] = entry
         end
@@ -137,9 +159,8 @@ local function on_anomaly_zone_layer(zone_id, layer_num)
     if try_zone_layer(zone_id, layer_num) then return end
 
     -- Binder not spawned yet — queue and retry (same pattern as dyn/path pending).
-    zl_pending[#zl_pending + 1] = { zone_id = zone_id, layer = layer_num }
-    ResetTimeEvent(0, "xrr_zone_layer_apply", 2)
-    CreateTimeEvent(0, "xrr_zone_layer_apply", 2, apply_zl_pending)
+    zl_pending[#zl_pending + 1] = { zone_id = zone_id, layer = layer_num, tg = time_global() }
+    arm_retry("xrr_zone_layer_apply", apply_zl_pending)
 end
 
 local DYN_CHUNK_SIZE = 20
@@ -157,7 +178,7 @@ local function apply_dyn_pending()
                     obj:disable_anomaly()
                 end
                 applied = applied + 1
-            else
+            elseif not pending_expired(entry, "dyn-anomaly") then
                 count = count + 1
                 remaining[count] = entry
             end
@@ -230,9 +251,8 @@ local function claim_existing_dyn(pk, section)
 end
 
 local function queue_dyn_state(id, enabled)
-    dyn_ano_pending[#dyn_ano_pending + 1] = { id = id, enabled = enabled }
-    ResetTimeEvent(0, "xrr_dyn_ano_apply", 2)
-    CreateTimeEvent(0, "xrr_dyn_ano_apply", 2, apply_dyn_pending)
+    dyn_ano_pending[#dyn_ano_pending + 1] = { id = id, enabled = enabled, tg = time_global() }
+    arm_retry("xrr_dyn_ano_apply", apply_dyn_pending)
 end
 
 local function on_dyn_anomaly(section, x, y, z, lvid, gvid, enabled)
@@ -379,7 +399,7 @@ local function apply_af_path_pending()
                 bind_anomaly_zone.artefact_points_by_id[entry.id] = entry.wp
                 bind_anomaly_zone.parent_zones_by_artefact_id[entry.id] = make_zone_stub(fxz, fy)
             end
-        else
+        elseif not pending_expired(entry, "artifact-path") then
             count = count + 1
             remaining[count] = entry
         end
@@ -410,10 +430,9 @@ local function on_artifact_path(local_id, path_name, waypoint_idx, force_xz, for
 
     af_path_pending[#af_path_pending + 1] = {
         id = local_id, path = path_name, wp = waypoint_idx,
-        fxz = force_xz, fy = force_y
+        fxz = force_xz, fy = force_y, tg = time_global()
     }
-    ResetTimeEvent(0, "xrr_af_path_apply", 2)
-    CreateTimeEvent(0, "xrr_af_path_apply", 2, apply_af_path_pending)
+    arm_retry("xrr_af_path_apply", apply_af_path_pending)
 end
 
 -- ============================================================
@@ -467,8 +486,7 @@ local function host_dyn_update_wrapper()
                 skipped)
         end
         host_dyn_last_skipped = skipped
-        ResetTimeEvent(0, "xrr_host_dyn_retry", 2)
-        CreateTimeEvent(0, "xrr_host_dyn_retry", 2, host_dyn_update_wrapper)
+        arm_retry("xrr_host_dyn_retry", host_dyn_update_wrapper)  -- no TTL: near-actor skip is indefinite by design
     else
         host_dyn_last_skipped = -1
     end

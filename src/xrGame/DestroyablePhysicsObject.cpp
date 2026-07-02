@@ -13,8 +13,7 @@
 #include "script_callback_ex.h"
 #include "script_game_object.h"
 #include "../xrphysics/PhysicsShell.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
-#include "xrRazom/net/xrr_net_manager.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 #ifdef DEBUG
 #include "../xrphysics/IPHWorld.h"
 //#include "PHWorld.h"
@@ -96,15 +95,13 @@ void CDestroyablePhysicsObject::Hit(SHit* pHDS)
 	//	inherited::Hit(P,dir,who,element,p_in_object_space,impulse,hit_type);
 	inherited::Hit(&HDS);
 
-	// xrRazom: peer suppresses health damage, forwards hit to host
-	{
-		XrrNetManager* mgr = XrrNetManager::get();
-		if (mgr && mgr->is_session_active() && !mgr->is_host())
-		{
-			xrr_send_peer_destroyable_hit(ID(), *pHDS);
-			return;
-		}
-	}
+	// xrRazom: peer suppresses health damage, forwards hit to host. INTENTIONALLY
+	// placed AFTER the eHit callback / AffectHit / HitScale / inherited::Hit above:
+	// the peer keeps the local physics reaction (object jiggles on impact) and the
+	// host's authoritative phys sync corrects the pose; only health/death is
+	// suppressed. Do not hoist this guard above the side effects.
+	if (xrr_send_peer_destroyable_hit(ID(), *pHDS))
+		return;
 
 	m_fHealth -= HDS.power;
 	if (m_fHealth <= 0.f)

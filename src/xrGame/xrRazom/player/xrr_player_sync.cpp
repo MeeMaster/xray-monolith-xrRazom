@@ -8,7 +8,8 @@
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
-#include "../sync/xrr_item_se_data.h"  // xrr_capture_item_se_blob
+#include "../sync/xrr_item_se_data.h"  // xrr_write_se_blob_field
+#include "../sync/xrr_item_snapshot.h" // XrrItemSnapshot::from_item (canonical capture)
 #include "Actor.h"
 #include "actor_defs.h"
 #include "CharacterPhysicsSupport.h"
@@ -43,7 +44,7 @@ static const u32  SEND_PERIOD_MS  = XRR_PLAYER_SYNC_PERIOD_MS;
 static const u32  HEARTBEAT_TICKS = 8;
 static const float POS_THRESH     = 0.05f; // 5 cm
 static const float YAW_THRESH     = 0.035f; // ~2 deg in radians
-static const float HEALTH_THRESH  = 1.0f;
+static const float HEALTH_THRESH  = 0.01f;  // normalized 0..1 health (1.0f made the delta unreachable)
 static const float RADIATION_THRESH = 0.05f;
 
 // State baseline lives on XrrNetManager::m_player_sync so end_session / level reload
@@ -441,6 +442,80 @@ static void push_detection_tick(CActor* actor, XrrNetManager* mgr,
     }
 }
 
+// ── Shared PLAYER_STATE wire serializer ───────────────────────────────────────
+// Single writer for the per-tick sender AND the join-time send_full so the two
+// can never drift again (send_full used to re-implement this by hand and had
+// already diverged on the velocity source). Writes snetid + mask, then each
+// mask-gated field in canonical wire order — symmetric with the reader in
+// xrr_rpc_player_sync.cpp (handle_player_state).
+struct XrrPlayerStateWire
+{
+    Fvector pos{ 0, 0, 0 };
+    Fvector vel{ 0, 0, 0 };
+    float   body_yaw{ 0 }, torso_yaw{ 0 }, torso_pitch{ 0 }, torso_roll{ 0 };
+    float   health{ 0 }, radiation{ 0 };
+    u8      flags{ 0 }, slot{ 0 }, vtier{ 0 };
+    u32     mstate{ 0 };
+    u8      weapon_state{ 0 }, weapon_substate{ 0 };
+    Fvector     phys_prev_pos{ 0, 0, 0 };
+    Fvector     phys_lin_vel{ 0, 0, 0 };
+    Fquaternion phys_quat{};
+};
+
+static void write_player_state(XrrWriter& w, u64 snetid, u16 mask, const XrrPlayerStateWire& s)
+{
+    w.w_u64(snetid);
+    w.w_u16(mask);
+
+    if (mask & AI_POS)
+    {
+        w.w_f32(s.pos.x);
+        w.w_f32(s.pos.y);
+        w.w_f32(s.pos.z);
+    }
+    if (mask & AI_YAW)
+        w.w_f32(s.body_yaw);
+    if (mask & AI_AIM)
+    {
+        w.w_f32(s.torso_yaw);
+        w.w_f32(s.torso_pitch);
+    }
+    if (mask & AI_HEALTH)
+        w.w_f32(s.health);
+    if (mask & AI_FLAGS)
+    {
+        w.w_u8(s.flags);
+        w.w_u8(s.slot);
+        w.w_u8(s.vtier);
+        w.w_u32(s.mstate);   // PLAYER_STATE-only slice extension (see AiStateMask::AI_FLAGS)
+    }
+    if (mask & AI_WEAPON_STATE)
+    {
+        w.w_u8(s.weapon_state);
+        w.w_u8(s.weapon_substate);
+    }
+    if (mask & PLAYER_RADIATION)
+        w.w_f32(s.radiation);
+    if (mask & PLAYER_LEAN)
+        w.w_f32(s.torso_roll);
+    if (mask & PLAYER_VEL)
+    {
+        w.w_f32(s.vel.x);
+        w.w_f32(s.vel.y);
+        w.w_f32(s.vel.z);
+    }
+    // PLAYER_PHYS slice: previous position + body linear velocity + quaternion.
+    // Consumed by CRemotePhysSync::on_net_physic to build an SPHNetState that
+    // feeds the host's predicted-state pipeline. Position field reuses AI_POS
+    // (only prev_pos + lin_vel + quat ship here).
+    if (mask & PLAYER_PHYS)
+    {
+        w.w_f32(s.phys_prev_pos.x); w.w_f32(s.phys_prev_pos.y); w.w_f32(s.phys_prev_pos.z);
+        w.w_f32(s.phys_lin_vel.x);  w.w_f32(s.phys_lin_vel.y);  w.w_f32(s.phys_lin_vel.z);
+        w.w_f32(s.phys_quat.x);     w.w_f32(s.phys_quat.y);     w.w_f32(s.phys_quat.z);     w.w_f32(s.phys_quat.w);
+    }
+}
+
 // ── Main tick: read actor state and send PLAYER_STATE ──────────────────────────
 
 void xrr_player_sync_tick(XrrNetManager* mgr)
@@ -465,8 +540,10 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     if (st.send_accum_ms >= SEND_PERIOD_MS)
         st.send_accum_ms -= SEND_PERIOD_MS;
 
-    // Get local actor
-    CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
+    // Get local actor. Actor(), NOT CurrentViewEntity(): a script SetViewEntity
+    // (cutscene camera) nulls the cast and used to fire a spurious reliable
+    // PLAYER_DIED (no revive counterpart) while also freezing the state stream.
+    CActor* actor = Actor();
     bool is_alive = actor && actor->g_Alive();
 
     if (!is_alive)
@@ -478,10 +555,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
             st.last_alive = false;
             XrrWriter w;
             w.w_u64(mgr->get_my_snetid());
-            if (mgr->is_host())
-                mgr->send_rpc_all(XrrMsgType::PLAYER_DIED, w.buf);
-            else
-                mgr->send_to_host_reliable(XrrMsgType::PLAYER_DIED, w.buf);
+            mgr->send_up_or_fanout(XrrMsgType::PLAYER_DIED, w.buf);
         }
         st.afk_ms = 0;
         st.push_targets.clear();
@@ -584,70 +658,38 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
 
     if (mask == 0) return; // Nothing changed
 
-    // Serialize.
-    XrrWriter w;
-    w.w_u64(mgr->get_my_snetid());
-    w.w_u16(mask);
-
-    if (mask & AI_POS)
-    {
-        w.w_f32(pos.x);
-        w.w_f32(pos.y);
-        w.w_f32(pos.z);
-    }
-    if (mask & AI_YAW)
-        w.w_f32(body_yaw);
-    if (mask & AI_AIM)
-    {
-        w.w_f32(torso_yaw);
-        w.w_f32(torso_pitch);
-    }
-    if (mask & AI_HEALTH)
-        w.w_f32(health);
-    if (mask & AI_FLAGS)
-    {
-        w.w_u8(flags);
-        w.w_u8(slot);
-        w.w_u8(vtier);
-        w.w_u32(mstate);   // PLAYER_STATE-only slice extension (see AiStateMask::AI_FLAGS)
-    }
-    if (mask & AI_WEAPON_STATE)
-    {
-        w.w_u8(weapon_state);
-        w.w_u8(weapon_substate);
-    }
-    if (mask & PLAYER_RADIATION)
-        w.w_f32(radiation);
-    if (mask & PLAYER_LEAN)
-        w.w_f32(torso_roll);
-    if (mask & PLAYER_VEL)
-    {
-        w.w_f32(vel.x);
-        w.w_f32(vel.y);
-        w.w_f32(vel.z);
-    }
-    // PLAYER_PHYS slice: previous position + body linear velocity + quaternion.
-    // Consumed by CRemotePhysSync::on_net_physic to build an SPHNetState that
-    // feeds the host's predicted-state pipeline.  Position field reuses AI_POS
-    // (we only ship prev_pos + lin_vel + quat here).
-    Fvector     phys_lin_vel{ 0, 0, 0 };
-    Fquaternion phys_quat;   phys_quat.x = phys_quat.y = phys_quat.z = 0.f; phys_quat.w = 1.f;
-    Fvector     phys_prev_pos = st.phys_baseline_valid ? st.prev_phys_pos : pos;
+    // Serialize via the shared writer (see write_player_state above).
+    XrrPlayerStateWire ws;
+    ws.pos             = pos;
+    ws.vel             = vel;
+    ws.body_yaw        = body_yaw;
+    ws.torso_yaw       = torso_yaw;
+    ws.torso_pitch     = torso_pitch;
+    ws.torso_roll      = torso_roll;
+    ws.health          = health;
+    ws.radiation       = radiation;
+    ws.flags           = flags;
+    ws.slot            = slot;
+    ws.vtier           = vtier;
+    ws.mstate          = mstate;
+    ws.weapon_state    = weapon_state;
+    ws.weapon_substate = weapon_substate;
+    ws.phys_prev_pos   = st.phys_baseline_valid ? st.prev_phys_pos : pos;
+    ws.phys_quat.x = ws.phys_quat.y = ws.phys_quat.z = 0.f; ws.phys_quat.w = 1.f;
     if (mask & PLAYER_PHYS)
     {
         if (CPHSynchronize* sync = actor->PHGetSyncItem(0))
         {
             SPHNetState s;
             sync->get_State(s);
-            phys_lin_vel = s.linear_vel;
-            phys_quat    = s.quaternion;
+            ws.phys_lin_vel = s.linear_vel;
+            ws.phys_quat    = s.quaternion;
         }
-        w.w_f32(phys_prev_pos.x); w.w_f32(phys_prev_pos.y); w.w_f32(phys_prev_pos.z);
-        w.w_f32(phys_lin_vel.x);  w.w_f32(phys_lin_vel.y);  w.w_f32(phys_lin_vel.z);
-        w.w_f32(phys_quat.x);     w.w_f32(phys_quat.y);     w.w_f32(phys_quat.z);     w.w_f32(phys_quat.w);
     }
 
-    // Send
+    XrrWriter w;
+    write_player_state(w, mgr->get_my_snetid(), mask, ws);
+
     if (mgr->is_host())
     {
         mgr->send_rpc_all_unreliable(XrrMsgType::PLAYER_STATE, w.buf);
@@ -684,52 +726,41 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     if (!mgr) return;
     if (!mgr->is_session_active()) return;
 
-    CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
+    // Actor(), not CurrentViewEntity(): a scripted SetViewEntity/cutscene active at
+    // the join instant would otherwise cast to null (snapshot silently skipped) or a
+    // non-actor. Matches the tick sender's convention (Wave-2 death-edge fix).
+    CActor* actor = Actor();
     if (!actor) return;
 
-    Fvector pos = actor->Position();
-    Fvector vel { 0, 0, 0 };
-    actor->character_physics_support()->movement()->GetCharacterVelocity(vel);
+    XrrPlayerStateWire ws;
+    ws.pos = actor->Position();
+    // Same source as the tick sender (GetMovementSpeed = commanded acceleration,
+    // see the Path C comment there). send_full used to read GetCharacterVelocity
+    // here — a semantic divergence on the same wire field, fixed by sharing the
+    // sampler with the tick's convention.
+    ws.vel = actor->GetMovementSpeed();
 
-    float body_yaw = derive_body_yaw(actor);
+    ws.body_yaw = derive_body_yaw(actor);
 
     // Get torso orientation from active camera
     CCameraBase* cam = actor->cam_Active();
-    float torso_yaw = cam ? cam->yaw : body_yaw;
-    float torso_pitch = cam ? cam->pitch : 0.f;
-    float torso_roll = actor->Orientation().roll;
+    ws.torso_yaw   = cam ? cam->yaw : ws.body_yaw;
+    ws.torso_pitch = cam ? cam->pitch : 0.f;
+    ws.torso_roll  = actor->Orientation().roll;
 
-    float health = actor->GetfHealth();
-    float radiation = actor->g_Radiation();
-    u8 flags = derive_player_flags(actor);
-    u8 slot = static_cast<u8>(actor->inventory().GetActiveSlot());
+    ws.health    = actor->GetfHealth();
+    ws.radiation = actor->g_Radiation();
+    ws.flags     = derive_player_flags(actor);
+    ws.slot      = static_cast<u8>(actor->inventory().GetActiveSlot());
     // send_full ships at session-join; no time history yet, so use last known
     // vtier verbatim (typically 0 = Stand for a just-joined peer).
-    u8 vtier = mgr->m_player_sync.vtier;
-    u32 mstate = actor->MovingState();
+    ws.vtier  = mgr->m_player_sync.vtier;
+    ws.mstate = actor->MovingState();
 
-    u16 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN | PLAYER_VEL;
+    const u16 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN | PLAYER_VEL;
 
     XrrWriter w;
-    w.w_u64(mgr->get_my_snetid());
-    w.w_u16(mask);
-
-    w.w_f32(pos.x);
-    w.w_f32(pos.y);
-    w.w_f32(pos.z);
-    w.w_f32(body_yaw);
-    w.w_f32(torso_yaw);
-    w.w_f32(torso_pitch);
-    w.w_f32(health);
-    w.w_u8(flags);
-    w.w_u8(slot);
-    w.w_u8(vtier);
-    w.w_u32(mstate);   // PLAYER_STATE-only AI_FLAGS slice extension
-    w.w_f32(radiation);
-    w.w_f32(torso_roll);
-    w.w_f32(vel.x);
-    w.w_f32(vel.y);
-    w.w_f32(vel.z);
+    write_player_state(w, mgr->get_my_snetid(), mask, ws);
 
     if (mgr->is_host())
     {
@@ -772,28 +803,18 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     // poll_equipped only emits on change. Without this, a peer joining with
     // any of those already non-default would never broadcast the initial state.
     {
-        pcstr     visual_pc = actor->cNameVisual().c_str();
-        xr_string visual    = visual_pc ? visual_pc : "";
-
-        xr_string outfit_sec;
-        if (PIItem outfit = actor->inventory().ItemFromSlot(OUTFIT_SLOT))
-            outfit_sec = outfit->object().cNameSect().c_str();
-
         // Same resolution as poll_equipped: the in-hand weapon/grenade, or the
         // slung weapon when holstered / holding a PDA (so a join-while-holstered
         // shows the weapon on the back immediately, not weaponless). PDAs are
         // filtered out by resolve (their pose flows through detector_sec).
+        // visual/armor are read live inside send_equipped.
         xr_string       weapon_sec;
         ProxyWeaponView wv          = resolve_proxy_weapon(actor);
         u8              active_slot = wv.slot;
         if (wv.item)
             weapon_sec = wv.item->object().cNameSect().c_str();
 
-        xrr_player_sync_send_equipped(mgr,
-                                      visual.c_str(),
-                                      outfit_sec.c_str(),
-                                      weapon_sec.c_str(),
-                                      active_slot);
+        xrr_player_sync_send_equipped(mgr, weapon_sec.c_str(), active_slot);
     }
 }
 
@@ -847,10 +868,22 @@ static xr_string read_active_detector_section(CActor* actor)
 // ── PLAYER_EQUIPPED send (visual/armor/weapon/slot + addon state) ──────────────
 
 void xrr_player_sync_send_equipped(XrrNetManager* mgr,
-                                   pcstr visual, pcstr armor_section,
                                    pcstr weapon_section, u8 slot)
 {
     if (!mgr || !mgr->is_session_active()) return;
+    if (!g_pGameLevel) return;
+    // No resolvable actor (cutscene SetViewEntity) → skip the send entirely.
+    // Sending blanks here is what used to wipe the host's PeerDb gear.
+    CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
+    if (!actor) return;
+
+    // visual/armor are read live (like helmet/detector/torch below) so a
+    // light-only change (torch/fire-mode/GL/addon) never ships stale blanks.
+    pcstr     visual_pc = actor->cNameVisual().c_str();
+    xr_string visual    = visual_pc ? visual_pc : "";
+    xr_string armor_sec;
+    if (PIItem outfit = actor->inventory().ItemFromSlot(OUTFIT_SLOT))
+        armor_sec = outfit->object().cNameSect().c_str();
 
     u8 addon_state = 0;
     u8 fire_mode_index = 0;
@@ -862,35 +895,25 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     // resolve to the same proxy bone-mounted light. Constant section avoids
     // respawn churn when the actor toggles between the two.
     xr_string torch_sec = "device_torch";
-    if (g_pGameLevel)
+    if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(actor->inventory().ActiveItem()))
     {
-        if (CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity()))
-        {
-            if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(actor->inventory().ActiveItem()))
-            {
-                addon_state     = wpn->GetAddonsState();
-                fire_mode_index = static_cast<u8>(wpn->GetFireModeIndex());
-                if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
-                    gl_mode = gl->GetGrenadeLauncherMode() ? 1 : 0;
-            }
-            detector_sec = read_active_detector_section(actor);
-            if (xrr_actor_torch_on(actor))
-                torch_on = 1;
-        }
+        addon_state     = wpn->GetAddonsState();
+        fire_mode_index = static_cast<u8>(wpn->GetFireModeIndex());
+        if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
+            gl_mode = gl->GetGrenadeLauncherMode() ? 1 : 0;
     }
+    detector_sec = read_active_detector_section(actor);
+    if (xrr_actor_torch_on(actor))
+        torch_on = 1;
 
     xr_string helmet_sec;
-    if (g_pGameLevel)
-    {
-        if (CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity()))
-            if (PIItem helm = actor->inventory().ItemFromSlot(HELMET_SLOT))
-                helmet_sec = helm->object().cNameSect().c_str();
-    }
+    if (PIItem helm = actor->inventory().ItemFromSlot(HELMET_SLOT))
+        helmet_sec = helm->object().cNameSect().c_str();
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());
-    w.w_str(visual ? visual : "");
-    w.w_str(armor_section ? armor_section : "");
+    w.w_str(visual.c_str());
+    w.w_str(armor_sec.c_str());
     w.w_str(weapon_section ? weapon_section : "");
     w.w_u8(slot);
     w.w_u8(addon_state);
@@ -899,17 +922,10 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     w.w_u8(gl_mode);
     w.w_u8(torch_on);
     w.w_str(torch_sec.c_str());
-    u32 money = 0;
-    if (g_pGameLevel)
-        if (CActor* a = smart_cast<CActor*>(Level().CurrentViewEntity()))
-            money = a->get_money();
-    w.w_u32(money);
+    w.w_u32(actor->get_money());
     w.w_str(helmet_sec.c_str());
 
-    if (mgr->is_host())
-        mgr->send_rpc_all(XrrMsgType::PLAYER_EQUIPPED, w.buf);
-    else
-        mgr->send_to_host_reliable(XrrMsgType::PLAYER_EQUIPPED, w.buf);
+    mgr->send_up_or_fanout(XrrMsgType::PLAYER_EQUIPPED, w.buf);
 }
 
 // ── Per-tick equipment poll ───────────────────────────────────────────────────
@@ -1028,21 +1044,11 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         && !fire_mode_changed && !gl_mode_changed && !torch_changed)
         return;
 
-    bool only_light_change = !visual_changed && !outfit_changed && !helmet_changed
-                          && !weapon_changed && !slot_changed && !detector_changed
-                          && (addon_changed || torch_changed || fire_mode_changed || gl_mode_changed);
-    if (only_light_change)
-    {
-        xrr_player_sync_send_equipped(mgr, "", "", weapon_sec.c_str(), slot);
-    }
-    else
-    {
-        xrr_player_sync_send_equipped(mgr,
-                                      visual.c_str(),
-                                      outfit_sec.c_str(),
-                                      weapon_sec.c_str(),
-                                      slot);
-    }
+    // send_equipped reads visual/armor live from the actor, so a light-only
+    // change (torch/addon/fire-mode/GL) carries the SAME worn gear as any
+    // other change — the old only_light_change ""/"" fast path wiped the
+    // host's PeerDb outfit on every torch toggle.
+    xrr_player_sync_send_equipped(mgr, weapon_sec.c_str(), slot);
 
     st.last_visual           = visual;
     st.last_outfit_sec       = outfit_sec;
@@ -1083,61 +1089,37 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
         pcstr sec = pi->object().cNameSect().c_str();
         if (!sec || !sec[0]) continue;
 
+        // Canonical capture — XrrItemSnapshot::from_item owns the per-field
+        // semantics (incl. the GL/primary magazine swap re-read and the
+        // se_object blob). Only the wire ORDER here is PLAYER_INVENTORY-
+        // specific (v4 layout: id + count + slot/place inline), so fields are
+        // written manually from the snapshot.
+        const XrrItemSnapshot snap = XrrItemSnapshot::from_item(pi);
+        const bool is_ammo = smart_cast<CWeaponAmmo*>(&pi->object()) != nullptr;
+        const u16  count   = is_ammo ? snap.ammo_count : u16(1);
+        const u8   slot    = static_cast<u8>(std::min(pi->CurrSlot(), u16(0xFE)));
+        const u8   place   = static_cast<u8>(pi->CurrPlace());
+
         w.w_u32(static_cast<u32>(pi->object().ID()));   // v4: peer-side stable key
         w.w_str(sec);
-
-        u16 count        = 1;
-        float condition  = pi->GetCondition();
-        u16 ammo_elapsed = 0;
-        u8  ammo_type    = 0;
-        u8  gl_grenades  = 0;
-        u8  addon_state  = 0;
-        u8  slot         = static_cast<u8>(std::min(pi->CurrSlot(), u16(0xFE)));
-        u8  remaining_uses = 0;
-
-        if (CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&pi->object()))
-        {
-            count = ammo->m_boxCurr;
-        }
-        else if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(&pi->object()))
-        {
-            ammo_elapsed = static_cast<u16>(wpn->GetAmmoElapsed());
-            ammo_type    = wpn->GetAmmoType();
-            addon_state  = wpn->GetAddonsState();
-            // Underbarrel GL: re-read both magazines mode-independently (the GL/primary
-            // swap in grenade mode makes the GetAmmoElapsed above the GL, not primary).
-            if (CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
-            {
-                u16 pc; u8 pt, gc, gt;
-                glw->GetCanonicalMagazines(pc, pt, gc, gt);
-                ammo_elapsed = pc;
-                ammo_type    = pt;
-                gl_grenades  = static_cast<u8>(((gt & 0x3) << 6) | (gc & 0x3F));
-            }
-        }
-        if (CEatableItem* eat = smart_cast<CEatableItem*>(&pi->object()))
-            remaining_uses = eat->GetRemainingUses();
-
-        u8 place = static_cast<u8>(pi->CurrPlace());
-
         w.w_u16(count);
-        w.w_f32(condition);
-        w.w_u16(ammo_elapsed);
-        w.w_u8(ammo_type);
-        w.w_u8(gl_grenades);
-        w.w_u8(addon_state);
+        w.w_f32(snap.condition);
+        w.w_u16(snap.ammo_elapsed);
+        w.w_u8(snap.ammo_type);
+        w.w_u8(snap.gl_grenades);
+        w.w_u8(snap.addon_state);
         w.w_u8(slot);
         w.w_u8(place);
-        w.w_u8(remaining_uses);    // v4
-        const CInventoryItem::Upgrades_type& upgs = pi->upgardes();
-        u8 upg_count = upgs.size() < 255 ? static_cast<u8>(upgs.size()) : u8(255);
+        w.w_u8(snap.remaining_uses);    // v4
+        const u8 upg_count = snap.upgrades.size() < 255
+            ? static_cast<u8>(snap.upgrades.size()) : u8(255);
         w.w_u8(upg_count);
         for (u8 ui = 0; ui < upg_count; ++ui)
-            w.w_str(upgs[ui].c_str());
+            w.w_str(snap.upgrades[ui].c_str());
 
         // Per-item Lua se_object blob (parts/PDA-info/…). The recovery snapshot
         // wipes + rebuilds host PeerDb, so it must carry it or it'd be lost.
-        xrr_write_se_blob_field(w, xrr_capture_item_se_blob(static_cast<u16>(pi->object().ID())));
+        xrr_write_se_blob_field(w, snap.se_data_blob);
         ++item_count;
     }
 

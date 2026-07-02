@@ -34,7 +34,13 @@ function _G.xrr_apply_join_door_state(obj_id, section)
     end
 end
 
+local _applied = false
+
 function apply()
+    -- One-shot guard (standard pattern, see xrr_patch_currency): a re-apply
+    -- would double-register the actor_on_update pollers + cleanup hook.
+    if _applied then return end
+    _applied = true
 
     -- ---- CAMPFIRE SYNC ----
     -- Suppression set: player-initiated changes send immediately and skip the poller.

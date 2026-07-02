@@ -45,15 +45,7 @@
 static void relay_reliable_to_others(XrrNetManager* mgr, HSteamNetConnection sender,
                                      const xr_vector<u8>& raw)
 {
-    for (const auto& peer : mgr->get_player_manager()->peers())
-    {
-        if (peer.conn == sender) continue;
-        SteamNetworkingSockets()->SendMessageToConnection(
-            peer.conn,
-            raw.data(), raw.size(),
-            k_nSteamNetworkingSend_Reliable,
-            nullptr);
-    }
+    mgr->relay_raw_reliable_except(sender, raw);
 }
 
 static CProxyStalker* resolve_proxy(XrrNetManager* mgr, u64 sender_netid, const char* tag)
@@ -170,11 +162,11 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     CProxyStalker* proxy = resolve_proxy(mgr, sender_netid, "PLAYER_STATE");
     if (!proxy || !proxy->g_Alive()) return;
 
-    // Proxy is always invulnerable to local damage — its health mirrors the
-    // peer's authoritative value (carried in the NET deque below, never applied
-    // via SetfHealth). Re-assert idempotently in case a local script cleared it.
-    // set_invulnerable_direct: the regular setter now blocks local writes on
-    // player-dummy proxies (host-authoritative flag — see CCustomMonster::invulnerable).
+    // Proxy is always invulnerable to local damage — its health is host-
+    // authoritative (applied via SetfHealth below). Re-assert idempotently in case
+    // a local script cleared it. set_invulnerable_direct: the regular setter now
+    // blocks local writes on player-dummy proxies (host-authoritative flag — see
+    // CCustomMonster::invulnerable).
     proxy->set_invulnerable_direct(true);
 
     u32 local_ts = Level().timeServer();
@@ -182,6 +174,16 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
         local_ts = proxy->NET.back().dwTimeStamp + 1;
 
     apply_net_update(proxy, mask, pos, body_yaw, torso_yaw, torso_pitch, torso_roll, health, local_ts);
+
+    // Single source of truth for proxy health: drive the entity condition from the
+    // replicated value so every GetfHealth() consumer (HUD roster, engine) sees live
+    // damage instead of spawn-time max. NPC mirrors do the same (xrr_mirror_apply.cpp).
+    // Clamp strictly >0: the proxy is a Local() CAI_Stalker, so the per-frame
+    // `Local() && !g_Alive()` auto-kill (entity_alive.cpp) would locally KillEntity it
+    // if a streamed 0 landed here — invulnerable() gates Hit(), NOT SetfHealth. Death
+    // stays exclusively on the reliable PLAYER_DIED edge (apply_death).
+    if ((mask & AI_HEALTH) && proxy->g_Alive())
+        proxy->SetfHealth(_max(health, EPS));
 
     if (have_vel)
         proxy->apply_remote_velocity(vel);
@@ -193,15 +195,11 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     {
         SPHNetState state{};
         state.position           = pos;
-        // Match vanilla MP (Actor_Network.cpp:476) and xrRazom's PHYS_STATE_BULK
-        // convention: collapse previous_position to position on receive.  The
-        // wire's phys_prev_pos is a PLAYER_STATE-tick-old sample (~60ms), but
-        // CPHCharacter::set_State writes previous_position into body-interpolation
-        // slot 0, and CalculateInterpolationParams divides (pos - prev_pos) by
-        // fixed_step (~16ms) — feeding the 60ms delta in inflates the spline
-        // tangent ~3.75x and, combined with the m_radius Y offset added by
-        // CPHSimpleCharacter::get_State, lets ODE briefly sink the proxy body
-        // into terrain before contact resolution pulls it back out.
+        // Match vanilla MP (Actor_Network.cpp:476) and PHYS_STATE_BULK:
+        // collapse previous_position to position on receive. INVARIANT: never
+        // feed the ~60ms-old wire phys_prev_pos here — set_State's body
+        // interpolation divides (pos - prev_pos) by fixed_step (~16ms), so the
+        // inflated tangent lets ODE sink the proxy into terrain.
         state.previous_position  = pos;
         state.linear_vel         = phys_lin_vel;
         state.quaternion         = phys_quat;
@@ -320,6 +318,9 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
                 proxy->apply_equipped(visual.c_str(), weapon.c_str(), active_slot,
                                       addon_state, fire_mode_index, gl_mode,
                                       detector.c_str(), torch_sec.c_str(), torch_on);
+            else
+                Msg("![xrRazom] PLAYER_EQUIPPED: id %u (peer %llu) resolved to non-proxy '%s' — dropped",
+                    client_id, sender_netid, obj->cNameSect().c_str());
         }
         else
         {
@@ -378,9 +379,7 @@ static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sende
     if (!proxy) return;
 
     char sec_buf[128];
-    size_t sec_len = std::min(static_cast<size_t>(section.len), size_t(127));
-    std::memcpy(sec_buf, section.ptr, sec_len);
-    sec_buf[sec_len] = '\0';
+    xrr_copy_strview(sec_buf, section);
 
     const Fvector origin{ox, oy, oz};
     const Fvector velocity{vx, vy, vz};
@@ -500,11 +499,23 @@ static void handle_player_grenade_link(XrrReader& rd)
     const u32 peer_local_id    = rd.r_u32();
     if (!rd.good()) return;
 
+    if (!g_pGameLevel) return;
+
+    // Validate BEFORE recording: peer_local_id must still be our own in-flight
+    // grenade (CMissile). It may have exploded (id freed / recycled) before the
+    // LINK round-tripped — recording an unvalidated id would feed an arbitrary
+    // object into the mirror_map / kinematic pipeline.
+    CObject* obj = Level().Objects.net_Find(u16(peer_local_id));
+    CMissile* missile = obj ? smart_cast<CMissile*>(obj) : nullptr;
+    if (!missile)
+    {
+        Msg("![xrRazom] PLAYER_GRENADE_LINK: local id %u is not a live grenade — link dropped",
+            peer_local_id);
+        return;
+    }
+
     xrr_mirror_map_record(host_grenade_id, u16(peer_local_id));
 
-    if (!g_pGameLevel) return;
-    CObject* obj = Level().Objects.net_Find(u16(peer_local_id));
-    if (!obj) return;
     CGameObject* go = smart_cast<CGameObject*>(obj);
     if (!go) return;
     CPhysicsShellHolder* psh = go->cast_physics_shell_holder();
@@ -558,9 +569,7 @@ static void handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
     u32   peer_local_id = rd.r_u32();
 
     char sec_buf[128];
-    size_t sec_len = std::min(static_cast<size_t>(section_sv.len), size_t(127));
-    std::memcpy(sec_buf, section_sv.ptr, sec_len);
-    sec_buf[sec_len] = '\0';
+    xrr_copy_strview(sec_buf, section_sv);
 
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (alife)
@@ -608,9 +617,7 @@ static void handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
     if (!alife) return;
 
     char sec_buf[128];
-    size_t sec_len = std::min(static_cast<size_t>(section_sv.len), size_t(127));
-    std::memcpy(sec_buf, section_sv.ptr, sec_len);
-    sec_buf[sec_len] = '\0';
+    xrr_copy_strview(sec_buf, section_sv);
 
     CSE_ALifeDynamicObject* best = nullptr;
 
@@ -885,13 +892,10 @@ static void handle_peer_anim(lua_State* L, XrrReader& rd, HSteamNetConnection se
     if (!proxy || !proxy->g_Alive()) return;
 
     char motion_buf[128];
-    size_t motion_len = std::min(static_cast<size_t>(motion.len), size_t(127));
-    std::memcpy(motion_buf, motion.ptr, motion_len);
-    motion_buf[motion_len] = '\0';
+    xrr_copy_strview(motion_buf, motion);
 
-    char item_buf[128] = {};
-    size_t item_len = std::min(static_cast<size_t>(item_sv.len), size_t(127));
-    std::memcpy(item_buf, item_sv.ptr, item_len);
+    char item_buf[128];
+    xrr_copy_strview(item_buf, item_sv);
 
     proxy->play_peer_anim(motion_buf, flags, duration, item_buf);
 

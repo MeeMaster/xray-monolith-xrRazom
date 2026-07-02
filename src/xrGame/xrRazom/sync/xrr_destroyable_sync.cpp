@@ -19,6 +19,7 @@ static xr_set<u16> s_destroyed_ids;
 void xrr_destroyed_add(u16 object_id)   { s_destroyed_ids.insert(object_id); }
 bool xrr_is_destroyed(u16 object_id)    { return s_destroyed_ids.count(object_id) > 0; }
 void xrr_destroyed_clear()              { s_destroyed_ids.clear(); }
+void xrr_destroyed_prune(u16 object_id) { s_destroyed_ids.erase(object_id); }
 
 // ── Peer explosion flag ─────────────────────────────────────────────────────
 
@@ -28,14 +29,17 @@ bool xrr_is_peer_explosion() { return s_peer_explosion_in_progress; }
 
 // ── Bridge: peer → host hit forward ─────────────────────────────────────────
 
-void xrr_send_peer_destroyable_hit(u16 target_id, const SHit& hit)
+bool xrr_send_peer_destroyable_hit(u16 target_id, const SHit& hit)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || mgr->is_host() || !mgr->is_session_active()) return;
+    if (!mgr || mgr->is_host() || !mgr->is_session_active()) return false;
 
-    if (!g_pGameLevel) return;
+    // From here on the hit is "handled" — the caller suppresses its local
+    // damage path unconditionally in a peer session (exactly what the old
+    // inline call-site guards did), even when the forward below is dropped.
+    if (!g_pGameLevel) return true;
     CObject* local_actor = Level().CurrentEntity();
-    if (!local_actor || hit.who != local_actor) return;
+    if (!local_actor || hit.who != local_actor) return true;
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());
@@ -49,6 +53,7 @@ void xrr_send_peer_destroyable_hit(u16 target_id, const SHit& hit)
     w.w_f32(hit.impulse);
 
     mgr->send_to_host_reliable(XrrMsgType::PEER_DESTROYABLE_HIT, w.buf);
+    return true;
 }
 
 // ── Bridge: host broadcasts destruction ─────────────────────────────────────
@@ -125,9 +130,14 @@ void xrr_handle_peer_destroyable_hit(XrrReader& rd)
     CGameObject* target = smart_cast<CGameObject*>(Level().Objects.net_Find(target_id));
     if (!target) return;
 
+    // No CurrentEntity() fallback: that misattributes the peer's hit to the
+    // HOST actor (faction reprisals, kill stats). Offline proxy → drop the hit.
     CObject* attacker = Level().Objects.net_Find(static_cast<u16>(attacker_host_id));
-    if (!attacker) attacker = Level().CurrentEntity();
-    if (!attacker) return;
+    if (!attacker)
+    {
+        Msg("![xrRazom] PEER_DESTROYABLE_HIT: proxy %u not online — hit dropped", attacker_host_id);
+        return;
+    }
 
     Fvector bone_pos; bone_pos.set(0.f, 0.f, 0.f);
     SHit hit(power, dir, attacker, bone_id, bone_pos,

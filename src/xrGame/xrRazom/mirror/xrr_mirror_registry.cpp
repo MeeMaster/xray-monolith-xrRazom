@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_mirror_registry.h"
+#include "xrr_mirror_apply.h"   // xrr_erase_monster_ability_state
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../player/xrr_player_lean.h"
@@ -167,6 +168,7 @@ void MirrorRegistry::remove_client(u16 client_id)
     m_last_flags.erase(client_id);
     m_last_body_state.erase(client_id);
     m_last_mental_state.erase(client_id);
+    xrr_erase_monster_ability_state(client_id);
 }
 
 void MirrorRegistry::remove(u32 host_id)
@@ -225,6 +227,7 @@ void MirrorRegistry::move_to_dead(u32 host_id)
     m_last_flags.erase(client_id);
     m_last_body_state.erase(client_id);
     m_last_mental_state.erase(client_id);
+    xrr_erase_monster_ability_state(client_id);
     m_host_to_client.erase(it);
 
     m_dead_host_to_client[host_id] = client_id;
@@ -286,6 +289,7 @@ void MirrorRegistry::clear()
     m_last_flags.clear();
     m_last_body_state.clear();
     m_last_mental_state.clear();
+    xrr_clear_monster_ability_state();
     m_weapons.clear();
     m_detector_sections.clear();
     m_torches.clear();
@@ -414,6 +418,72 @@ bool xrr_session_active()
 {
     XrrNetManager* mgr = XrrNetManager::get();
     return mgr && mgr->is_session_active();
+}
+
+bool xrr_has_active_peers()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    return mgr && mgr->has_active_peers();
+}
+
+u32 xrr_player_dummy_ids(u16* out, u32 cap)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return 0;
+    u32 n = 0;
+    for (u32 host_id : mgr->player_dummy_host_ids())
+    {
+        if (n >= cap) break;
+        out[n++] = u16(host_id);
+    }
+    return n;
+}
+
+void xrr_mirror_forget(u16 local_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+    u32 hid = mgr->mirrors().host_id(local_id);
+    if (hid != 0) mgr->mirrors().remove(hid);
+}
+
+void xrr_send_entity_released(u16 host_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (mgr && mgr->is_session_active() && mgr->is_host())
+        mgr->rpc_entity_released(host_id);
+}
+
+void xrr_tick(lua_State* L)
+{
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        mgr->update(L);
+}
+
+void xrr_on_local_actor_net_spawned()
+{
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        mgr->on_local_actor_net_spawned();
+}
+
+void xrr_on_alife_save(const char* save_name)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+    // Refresh live proxies' reputation/rank/goodwill into PeerDb so this save
+    // persists current values, not the stale snapshot from the last peer
+    // disconnect. Both calls no-op when not hosting / no peers connected.
+    mgr->snapshot_all_proxy_relations();
+    mgr->peer_db().save(save_name);
+}
+
+void xrr_on_alife_load(const char* game_name, bool loaded_from_save)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+    // Sidecar = single source of truth: PeerDb always mirrors the world that
+    // was just created. See XrrNetManager::on_alife_load / bridge contract.
+    mgr->on_alife_load(game_name, loaded_from_save);
 }
 
 // Peer-side hard invariant for the alife switch-online path (Stage E of the NPC

@@ -7,6 +7,10 @@ struct XrrReader;
 void xrr_destroyed_add(u16 object_id);
 bool xrr_is_destroyed(u16 object_id);
 void xrr_destroyed_clear();
+// Id recycled by a new spawn — drop the stale join-replay entry (see
+// xrr_on_object_net_spawn) so a late joiner never force-destroys the
+// unrelated object the id was re-minted to.
+void xrr_destroyed_prune(u16 object_id);
 
 // ── Peer explosion flag ─────────────────────────────────────────────────────
 // True while xrr_handle_explosive_explode is executing Explode() on the peer.

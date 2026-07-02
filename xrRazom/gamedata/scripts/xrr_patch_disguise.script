@@ -473,7 +473,7 @@ local function host_own_disguise_poll()
 end
 
 -- actor_on_update entry (registered from xrr_callbacks.on_game_start). Self-throttled.
-local function disguise_update()
+local function disguise_update_impl()
     if not db.actor then return end
     if XrrIsConnected() then          -- peer
         install_hud_override()        -- one-time: feed the vanilla bar from the synced meter
@@ -485,6 +485,22 @@ local function disguise_update()
         if not host_cfg_loaded then refresh_host_config() end
         host_own_disguise_poll()      -- cosmetic: host's own disguise -> peers' host mirror
         host_eval(tg)
+    end
+end
+
+-- pcall shield: host_eval/eval_proxy deref best_enemy/character_community chains
+-- that a broken NPC/companion mod can nil out mid-tick (same failure class as
+-- the shipped gate-strand bug). Fail open — skip this tick, vanilla disguise
+-- keeps running; log throttled (actor_on_update is per-frame).
+local next_err_tg = 0
+local function disguise_update()
+    local ok, err = pcall(disguise_update_impl)
+    if not ok then
+        local tg = time_global()
+        if tg >= next_err_tg then
+            next_err_tg = tg + 5000
+            printf("![xrRazom] disguise_update error (skipped this tick): %s", tostring(err))
+        end
     end
 end
 

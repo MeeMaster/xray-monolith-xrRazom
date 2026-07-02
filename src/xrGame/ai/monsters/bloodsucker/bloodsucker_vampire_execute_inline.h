@@ -4,8 +4,7 @@
 #include "../../../actor.h"
 #include "../../../../xrEngine/CameraBase.h"
 #include "../../../HudManager.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"
-#include "../../../xrRazom/ai/xrr_ai_flags.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 #define TEMPLATE_SPECIALIZATION template <\
 	typename _Object\

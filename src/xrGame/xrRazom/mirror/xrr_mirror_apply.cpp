@@ -25,6 +25,12 @@ void xrr_clear_monster_ability_state()
     s_last_ability.clear();
     s_shield_particle_time.clear();
 }
+
+void xrr_erase_monster_ability_state(u16 client_id)
+{
+    s_last_ability.erase(client_id);
+    s_shield_particle_time.erase(client_id);
+}
 #include "CustomMonster.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai/stalker/ai_stalker_impl.h"
@@ -99,10 +105,9 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
     if ((mask & (AI_POS | AI_YAW | AI_AIM | PLAYER_LEAN)) && (mask & AI_POS || !mon->NET.empty()))
     {
         // Build the new sample. Fields not in mask fall back to NET.back()
-        // when available, otherwise to the monster's current live state — the
-        // empty-deque guard matters because some upstream sites historically
-        // cleared NET, and CAI_Stalker::net_Export asserts !NET.empty() so we
-        // can't afford even a transient empty window.
+        // when available, otherwise to the monster's current live state.
+        // INVARIANT: NET must never be empty, even transiently —
+        // CAI_Stalker::net_Export asserts !NET.empty() on the autosave thread.
         const bool has_prev = !mon->NET.empty();
         CCustomMonster::net_update N;
         N.dwTimeStamp   = timestamp_ms;
@@ -201,13 +206,11 @@ void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 /*slot*/, u16 /*client_id
 // The engine's state_Fire fires AT MOST ONE shell per frame (the loop sets
 // fShotTimeCounter positive on its first iteration, breaking its own `< 0`
 // guard), paced by the weapon's fOneShotTime. Reliable NPC_SHOTS preserves the
-// exact shell COUNT and order but not the per-frame TIMING — arrivals bunch under
-// network jitter and get dispatched several-per-tick. So we must NOT restart the
-// burst per shell: a CMD_STOP + SetQueueSize(N) reset discards any shell already
-// queued but not yet emitted, collapsing every bunched arrival to one shot (the
-// "10 fired → 6 replayed" bug). Instead, extend the in-flight queue — m_iShotNum
-// keeps counting toward the larger m_iQueueSize and state_Fire keeps firing at the
-// weapon's own rate until it catches up, then idles. No reset, no loss.
+// exact shell COUNT and order but not the per-frame TIMING — arrivals bunch
+// under network jitter. INVARIANT: never restart an in-flight burst (a
+// CMD_STOP + SetQueueSize(N) reset drops queued-but-unemitted shells); extend
+// the queue instead — state_Fire keeps firing at the weapon's own rate until
+// it catches up, then idles.
 //
 // Shared by both mirror NPCs (NPC_SHOTS) and player proxies (ACTOR_SHOTS) — a
 // CProxyStalker is a CAI_Stalker, so the same replay drives both. One source of
@@ -492,35 +495,10 @@ static bool apply_monster_ability(CBaseMonster* bm, u8 ability, u8 prev_ability,
     case MA_BLOODSUCKER_VAMPIRE:
         bm->anim().set_override_animation(eAnimCapturePrepare, 1);
         break;
-    // MA_CONTROLLER_PSY_0..3 cases removed — controller psy-hit now syncs via
-    // vanilla CControllerPsyHit on the mirror (MONSTER_CONTROL_EDGE / MCE_PSY_HIT_*).
-    // The xrr_ability byte still cycles 0..3 on host (CControllerPsyHit::on_event
-    // updates it as each stage starts) and is broadcast, but the visual is
-    // driven by the mirror's own com running through eventAnimationEnd —
-    // PlayCycle would clobber the captured eControlAnimation slot.
-    // See xrr_handle_monster_control_edge (MCE_PSY_HIT_*) in this file.
-    // MA_RUN_ATTACK case removed — eControlRunAttack rarely activates in
-    // practice (its check_start_conditions are very strict).  What visually
-    // looks like "attack while running" comes through
-    // CStateMonsterAttackOnRun -> set_override_animation(eAnimAttackOnRun{L|R})
-    // which is replicated via MA_ATTACK_ON_RUN_L/R above.  Enum value retained
-    // in xrr_ai_flags.h for wire-format backward compat but no longer emitted
-    // or consumed.
-    // MA_ROTATION_JUMP_L/R cases removed — rotation jumps now sync via vanilla
-    // CControlRotationJump on the mirror (MONSTER_CONTROL_EDGE / MCE_ROT_JUMP_*).
-    // See xrr_handle_monster_control_edge (MCE_ROT_JUMP_*) in this file.
-    // MA_GIGANT_STOMP case removed — threaten/stomp now syncs via vanilla
-    // CControlThreaten on the mirror (MONSTER_CONTROL_EDGE / MCE_THREATEN_*).  Per-monster
-    // animation correctness too: the old PlayCycle hardcoded "stand_kick_0"
-    // (pseudogigant-specific) which silently broke snork (its threaten anim
-    // is "stand_threaten_0" — wrong motion ID on snork's skeleton, PlayCycle
-    // no-op).  The vanilla com pulls m_threaten_anim from the mirror's own
-    // com_man, populated by each monster's init.
-    // Sound effect: host's on_threaten_execute fires its monster-specific
-    // sound (pseudogigant stomp explosion etc.) which the standard NPC sound
-    // replication carries to peer — no need for the ad-hoc playback the old
-    // case had.
-    // See xrr_handle_monster_control_edge (MCE_THREATEN_*) in this file.
+    // MA_CONTROLLER_PSY_*, MA_RUN_ATTACK, MA_ROTATION_JUMP_L/R and
+    // MA_GIGANT_STOMP have no cases here: those control-state visuals sync via
+    // MONSTER_CONTROL_EDGE (see xrr_handle_monster_control_edge below). Enum
+    // values retained in xrr_ai_flags.h for wire-format compat.
     case MA_POLTER_FLAME:
         break;
     case MA_BURER_TELE:
@@ -638,6 +616,21 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
 }
 
 // -----------------------------------------------------------------------------
+// Helper: resolve a wire sync-uid to the mirror's live local CObject.
+// Shared scaffold of every reliable mirror-edge handler: uid → client_id via
+// the registry (never-recycled, survives host-id reuse) → net_Find. Returns
+// nullptr when the mirror isn't mapped or isn't online — callers drop the
+// message (host is authoritative; the mirror catches up once it exists).
+// -----------------------------------------------------------------------------
+static CObject* xrr_resolve_mirror_obj(XrrNetManager* mgr, u32 sync_uid)
+{
+    if (!mgr || !g_pGameLevel) return nullptr;
+    const u16 client_id = mgr->mirrors().client_id_by_uid(sync_uid);
+    if (client_id == u16(-1)) return nullptr;
+    return Level().Objects.net_Find(client_id);
+}
+
+// -----------------------------------------------------------------------------
 // Reliable edge handler for STALKER_PLANNER_EDGE (host → all).  Drives the
 // mirror's Layer 2 torso animation override (CStalkerAnimationManager::
 // set_mirror_planner_state) within one RTT of the host's planner transition
@@ -651,13 +644,7 @@ void xrr_handle_stalker_planner_edge(XrrReader& rd)
     u8  planner_state = rd.r_u8();
     if (!rd.good()) return;
 
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
-
-    u16 client_id = mgr->mirrors().client_id_by_uid(sync_uid);
-    if (client_id == u16(-1)) return;
-
-    CObject* obj = Level().Objects.net_Find(client_id);
+    CObject* obj = xrr_resolve_mirror_obj(XrrNetManager::get(), sync_uid);
     if (!obj) return;
 
     CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
@@ -815,22 +802,14 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, 0.f, health,
                          Level().timeServer());
 
-        // Keep the mirror TRANSFORM tracking the stream even when the engine has the
-        // object dormant. UpdateCL — which is what applies the NET deque to the XFORM
-        // (CCustomMonster::UpdateCL: XFORM().translate_over(NET_Last.p_pos)) — is
-        // skipped for any object whose processing_enabled() is false (off the peer's
-        // camera; xr_object_list.cpp SingleUpdate). A mirror that spawns OUT of the
-        // peer's view and whose host entity then walks elsewhere never gets UpdateCL,
-        // so its XFORM freezes at the spawn point while the NET deque (fed just above)
-        // keeps advancing — the snork stranded at the corridor mouth while the host
-        // fought it across the room (confirmed 2026-06-17 via the position probe:
-        // mirror frozen ~50 s at spawn while streamed pos crossed the room). Push the
-        // latest streamed position straight to the XFORM + spatial DB here, in the
-        // apply path (which always runs — it's the RPC dispatch, not engine UpdateCL),
-        // so the mirror follows the host regardless of dormancy. That also relocates
-        // it into the peer's processing range, re-enabling UpdateCL, which then drives
-        // the smooth lerp and overwrites this within the same frame when active — no
-        // jitter (apply runs before object UpdateCL). Guarded like the engine's own
+        // Keep the mirror TRANSFORM tracking the stream even when the engine has
+        // the object dormant: UpdateCL (which applies the NET deque to the XFORM)
+        // is skipped when processing_enabled() is false, so an off-camera mirror
+        // would freeze at its spawn point while the deque advances. Push the
+        // streamed position straight to the XFORM + spatial DB here in the apply
+        // path (always runs), which also relocates the mirror back into
+        // processing range; on-camera, UpdateCL overwrites this same-frame with
+        // the smooth lerp — no jitter. Guarded like the engine's own
         // translate_over (alive + not anim-movement-controlled, which owns the XFORM).
         if ((mask & AI_POS) && mon->g_Alive() && !mon->animation_movement_controlled())
         {
@@ -877,7 +856,9 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
             if (auto* st = smart_cast<CAI_Stalker*>(mon))
                 apply_stalker_flags(mgr, st, flags, slot, vtier, client_id);
             else if (auto* bm = smart_cast<CBaseMonster*>(mon))
-                apply_monster_flags(mgr, bm, flags, slot, vtier, client_id);
+                // For monsters the wire "slot" byte carries the ability code
+                // (monsters have no weapon slots) — see extract_monster_state.
+                apply_monster_flags(mgr, bm, flags, /*ability=*/slot, vtier, client_id);
         }
 
         // Planner state now driven by reliable STALKER_PLANNER_EDGE
@@ -940,10 +921,7 @@ void xrr_apply_npc_shots(XrrReader& rd)
         // Mirror not spawned yet (unmapped) → drop. Host is authoritative; a
         // missed shell is purely cosmetic and the mirror catches up on the next
         // burst once it exists.
-        u16 client_id = mgr->mirrors().client_id_by_uid(sync_uid);
-        if (client_id == u16(-1)) continue;
-
-        CObject* obj = Level().Objects.net_Find(client_id);
+        CObject* obj = xrr_resolve_mirror_obj(mgr, sync_uid);
         if (!obj) continue;
 
         CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
@@ -968,11 +946,9 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
     char anim_name[256] = {};
     if (name_len > 0) rd.r_raw(anim_name, name_len);
 
-    u16 client_id = mgr->mirrors().client_id_by_uid(sync_uid);
-    if (client_id == u16(-1)) return;
-
-    CObject* obj = Level().Objects.net_Find(client_id);
+    CObject* obj = xrr_resolve_mirror_obj(mgr, sync_uid);
     if (!obj) return;
+    const u16 client_id = static_cast<u16>(obj->ID());
 
     CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
     if (!st || !st->g_Alive()) return;
@@ -1045,7 +1021,9 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
 void xrr_send_monster_control_edge(u16 host_id, u8 action, u8 arg)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
+    // Session gate (not just is_host): SOLO must not mint uid-map entries for
+    // every mutant jump/psy/threaten edge (is_host() is true in solo).
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
     XrrWriter w;
     w.w_u32(xrr_uid_for_host_id(host_id));   // was u16 host_id; uid is u32 (reader matches)
     w.w_u8(action);
@@ -1076,11 +1054,7 @@ void xrr_handle_monster_control_edge(XrrReader& rd)
     const u8  arg      = rd.r_u8();
     if (!rd.good()) return;
 
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
-    const u16 client_id = mgr->mirrors().client_id_by_uid(sync_uid);
-    if (client_id == u16(-1)) return;
-    CObject* obj = Level().Objects.net_Find(client_id);
+    CObject* obj = xrr_resolve_mirror_obj(XrrNetManager::get(), sync_uid);
     if (!obj) return;
 
     switch (action)

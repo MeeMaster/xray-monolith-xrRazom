@@ -126,6 +126,16 @@ void CLevel::ClientReceive()
 				while (!P->r_eof())
 				{
 					tmpP.B.count = P->r_u8();
+					// xrRazom: truncated pack guard — a mis-framed/overflowed pack
+					// (see xrServer_process_event_destroy) would otherwise read past
+					// B.count (unchecked r() in release) and manufacture a corrupt
+					// inner event. Never taken for a well-formed pack.
+					if (tmpP.B.count > P->r_elapsed())
+					{
+						Msg("! [xrRazom] M_EVENT_PACK truncated: inner count=%u elapsed=%u — rest of pack dropped",
+							tmpP.B.count, P->r_elapsed());
+						break;
+					}
 					P->r(&tmpP.B.data, tmpP.B.count);
 					tmpP.timeReceive = P->timeReceive;
 

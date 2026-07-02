@@ -16,6 +16,7 @@
 #include "../core/xrr_lua_call.h"
 #include "xrr_pstor_serialize.h"
 #include "xrr_pda_sync.h"
+#include "xrr_join_chunk.h"   // JoinBulkChunker (XRR_BULK_CHUNK_BYTES flush)
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_time_manager.h"
@@ -69,32 +70,26 @@ void info_portions(HSteamNetConnection conn, u64 netid)
             names.push_back(p.c_str());
     if (names.empty()) return;
 
-    XrrWriter w;
-    w.w_u16(static_cast<u16>(names.size()));
+    JoinBulkChunker c(conn, XrrMsgType::JOIN_INFO_PORTIONS);
     for (const char* n : names)
-        w.w_str(n);
-
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_INFO_PORTIONS, w.buf);
-    Msg("[xrRazom] SyncJoinInfoPortions: %u portions → peer %llu",
-        static_cast<unsigned>(names.size()), netid);
+    {
+        c.next_entry();
+        c.w.w_str(n);
+    }
+    const u32 total = c.finish();
+    Msg("[xrRazom] SyncJoinInfoPortions: %u portions (%u chunks) → peer %llu",
+        total, c.chunks(), netid);
 }
 
 // ── Actor pstor ───────────────────────────────────────────────────────────────
 
 void actor_pstor(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
-    lua_getglobal(L, "xrr_get_actor_pstor");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
-    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinActorPstor: xrr_get_actor_pstor()"))
+    if (!xrr_lua_collect_table(L, "xrr_get_actor_pstor", "SyncJoinActorPstor: xrr_get_actor_pstor()"))
         return;
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
     // stack: pstor_table
 
-    XrrWriter w;
-    const size_t count_offset = w.buf.size();
-    w.w_u16(0);
-
-    u16 count = 0;
+    JoinBulkChunker c(conn, XrrMsgType::JOIN_ACTOR_PSTOR);
     lua_pushnil(L);
     while (lua_next(L, -2) != 0)
     {
@@ -107,9 +102,9 @@ void actor_pstor(HSteamNetConnection conn, u64 netid, lua_State* L)
             if (!pstor_strip_key(key, klen) &&
                 vt != LUA_TFUNCTION && vt != LUA_TUSERDATA && vt != LUA_TTHREAD)
             {
-                pstor_write_lua_str(w, key, klen);
-                pstor_write_value(w, L, -1, 3);
-                ++count;
+                c.next_entry();
+                pstor_write_lua_str(c.w, key, klen);
+                pstor_write_value(c.w, L, -1, 3);
             }
         }
         lua_pop(L, 1);
@@ -117,11 +112,10 @@ void actor_pstor(HSteamNetConnection conn, u64 netid, lua_State* L)
 
     lua_pop(L, 1);  // pstor_table
 
-    if (count == 0) return;
-
-    pstor_patch_u16(w.buf, count_offset, count);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_ACTOR_PSTOR, w.buf);
-    Msg("[xrRazom] SyncJoinActorPstor: %u entries → peer %llu", count, netid);
+    const u32 total = c.finish();
+    if (total == 0) return;
+    Msg("[xrRazom] SyncJoinActorPstor: %u entries (%u chunks) → peer %llu",
+        total, c.chunks(), netid);
 }
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────
@@ -159,11 +153,7 @@ void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
     }
     // stack: module, tm, task_info
 
-    XrrWriter w;
-    const size_t count_offset = w.buf.size();
-    w.w_u16(0);
-
-    u16 count = 0;
+    JoinBulkChunker c(conn, XrrMsgType::JOIN_TASK_BULK);
     lua_pushnil(L);
     while (lua_next(L, -2) != 0)
     {
@@ -202,14 +192,14 @@ void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
                 // Squad targets resolve to a mirrorable member so the peer can
                 // anchor the marker on the mirror / a single-creature shadow.
                 const u32 anchor = resolve_task_marker_anchor(target_id);
-                pstor_write_lua_str(w, task_id, id_len);
-                w.w_u32(giver_id);
-                w.w_u16(stage);
-                w.w_u32(anchor);
-                write_task_shadow_meta(w, anchor);
+                c.next_entry();
+                pstor_write_lua_str(c.w, task_id, id_len);
+                c.w.w_u32(giver_id);
+                c.w.w_u16(stage);
+                c.w.w_u32(anchor);
+                write_task_shadow_meta(c.w, anchor);
                 Msg("[xrRazom] SyncJoinTasks: task=%.*s giver=%u stage=%u target=%u anchor=%u",
                     static_cast<int>(id_len), task_id, giver_id, stage, target_id, anchor);
-                ++count;
             }
         }
         lua_pop(L, 1);  // pop value; keep key for next lua_next
@@ -217,11 +207,9 @@ void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
 
     lua_pop(L, 3);  // task_info, tm, module
 
-    if (count == 0) return;
-
-    pstor_patch_u16(w.buf, count_offset, count);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_TASK_BULK, w.buf);
-    Msg("[xrRazom] SyncJoinTasks: %u tasks → peer %llu", count, netid);
+    const u32 total = c.finish();
+    if (total == 0) return;
+    Msg("[xrRazom] SyncJoinTasks: %u tasks (%u chunks) → peer %llu", total, c.chunks(), netid);
 }
 
 // ── Difficulty ────────────────────────────────────────────────────────────────
@@ -277,11 +265,7 @@ void entities(HSteamNetConnection conn, u64 netid, lua_State* L)
     if (!lua_istable(L, -1)) { lua_pop(L, 3); return; }
     // stack: module, state, se_save_var
 
-    XrrWriter w;
-    const size_t count_offset = w.buf.size();
-    w.w_u16(0);
-
-    u16 count = 0;
+    JoinBulkChunker c(conn, XrrMsgType::JOIN_ENTITIES_BULK);
     lua_pushnil(L);
     while (lua_next(L, -2) != 0)
     {
@@ -312,10 +296,10 @@ void entities(HSteamNetConnection conn, u64 netid, lua_State* L)
                 }
                 if (i > 0)
                 {
-                    w.w_u32(id);
-                    w.w_u8(kind);
-                    w.w_u8(1);  // flags bit 0 = looted
-                    ++count;
+                    c.next_entry();
+                    c.w.w_u32(id);
+                    c.w.w_u8(kind);
+                    c.w.w_u8(1);  // flags bit 0 = looted
                 }
             }
         }
@@ -324,11 +308,10 @@ void entities(HSteamNetConnection conn, u64 netid, lua_State* L)
 
     lua_pop(L, 3);  // se_save_var, state, module
 
-    if (count == 0) return;
-
-    pstor_patch_u16(w.buf, count_offset, count);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_ENTITIES_BULK, w.buf);
-    Msg("[xrRazom] SyncJoinEntities: %u entities → peer %llu", count, netid);
+    const u32 total = c.finish();
+    if (total == 0) return;
+    Msg("[xrRazom] SyncJoinEntities: %u entities (%u chunks) → peer %llu",
+        total, c.chunks(), netid);
 }
 
 // ── Emission ──────────────────────────────────────────────────────────────────
@@ -342,11 +325,9 @@ void entities(HSteamNetConnection conn, u64 netid, lua_State* L)
 //   [8..14] psi  : active(1/0), Y, M, D, h, mi, s
 void emission(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
-    lua_getglobal(L, "xrr_collect_emission_state");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
-    if (!xrr_lua_pcall(L, 0, 1, "XrrJoinSync::emission: xrr_collect_emission_state()"))
+    if (!xrr_lua_collect_table(L, "xrr_collect_emission_state",
+                               "XrrJoinSync::emission: xrr_collect_emission_state()"))
         return;
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
 
     auto num = [&](int i) -> u32 {
         lua_rawgeti(L, -1, i);                       // table stays at -2 while value at -1
@@ -420,23 +401,13 @@ void role_markers(HSteamNetConnection conn, u64 netid, lua_State* L)
     (void)L;
     Msg("[xrRazom][PDA] SyncJoinRoleMarkers: enter peer=%llu", netid);
 
-    XrrWriter w;
-    const size_t count_offset = w.buf.size();
-    w.w_u16(0);
-    u16 count = 0;
+    JoinBulkChunker c(conn, XrrMsgType::JOIN_MAP_SPOTS);
+    XrrPdaSync::append_role_to_join_bulk(c);
+    XrrPdaSync::append_sterrain_to_join_bulk(c);
+    const u32 total = c.finish();
 
-    XrrPdaSync::append_role_to_join_bulk(w, count);
-    const u16 role_count = count;
-    XrrPdaSync::append_sterrain_to_join_bulk(w, count);
-    const u16 sterrain_count = static_cast<u16>(count - role_count);
-
-    if (count == 0)
-    { Msg("[xrRazom][PDA] SyncJoinRoleMarkers: 0 markers / 0 sterrain → peer %llu", netid); return; }
-
-    pstor_patch_u16(w.buf, count_offset, count);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_MAP_SPOTS, w.buf);
-    Msg("[xrRazom][PDA] SyncJoinRoleMarkers: roles=%u sterrain=%u → peer %llu",
-        role_count, sterrain_count, netid);
+    Msg("[xrRazom][PDA] SyncJoinRoleMarkers: %u spots (%u chunks) → peer %llu",
+        total, c.chunks(), netid);
 }
 
 // ── Faction-squad spots (warfare friendly squads on host's level) ────────────
@@ -514,19 +485,14 @@ void write_task_shadow_meta(XrrWriter& w, u32 target_id)
 
 void interactables(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
-    lua_getglobal(L, "xrr_collect_interactable_states");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
-    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinInteractables: xrr_collect_interactable_states()"))
+    if (!xrr_lua_collect_table(L, "xrr_collect_interactable_states",
+                               "SyncJoinInteractables: xrr_collect_interactable_states()"))
         return;
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
 
     const int len = static_cast<int>(lua_objlen(L, -1));
-    const int count = len / 3;
-    if (count == 0) { lua_pop(L, 1); return; }
+    if (len < 3) { lua_pop(L, 1); return; }
 
-    XrrWriter w;
-    w.w_u16(static_cast<u16>(count));
-
+    JoinBulkChunker c(conn, XrrMsgType::JOIN_INTERACTABLES);
     for (int i = 1; i <= len; i += 3)
     {
         lua_rawgeti(L, -1, i);
@@ -537,8 +503,9 @@ void interactables(HSteamNetConnection conn, u64 netid, lua_State* L)
         const u8 type = static_cast<u8>(lua_tointeger(L, -1));
         lua_pop(L, 1);
 
-        w.w_u16(obj_id);
-        w.w_u8(type);
+        c.next_entry();
+        c.w.w_u16(obj_id);
+        c.w.w_u8(type);
 
         lua_rawgeti(L, -1, i + 2);
         if (type == 1)
@@ -550,32 +517,31 @@ void interactables(HSteamNetConnection conn, u64 netid, lua_State* L)
             size_t sect_len = 0;
             const char* sect = lua_tolstring(L, -1, &sect_len);
             const u16 wire_len = sect_len > 65535 ? 65535 : static_cast<u16>(sect_len);
-            w.w_u16(wire_len);
-            if (sect && wire_len) w.w_raw(sect, wire_len);
+            c.w.w_u16(wire_len);
+            if (sect && wire_len) c.w.w_raw(sect, wire_len);
         }
         else
         {
             // Campfires (type 0): on/off bool.
-            w.w_bool(lua_toboolean(L, -1) != 0);
+            c.w.w_bool(lua_toboolean(L, -1) != 0);
         }
         lua_pop(L, 1);
     }
 
     lua_pop(L, 1);  // result table
 
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_INTERACTABLES, w.buf);
-    Msg("[xrRazom] SyncJoinInteractables: %d entries -> peer %llu", count, netid);
+    const u32 total = c.finish();
+    Msg("[xrRazom] SyncJoinInteractables: %u entries (%u chunks) -> peer %llu",
+        total, c.chunks(), netid);
 }
 
 // ── Anomaly zones (zone layers + dynamic anomalies) ─────────────────────────
 
 void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
-    lua_getglobal(L, "xrr_collect_anomaly_zone_states");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
-    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinAnomalyZones: xrr_collect_anomaly_zone_states()"))
+    if (!xrr_lua_collect_table(L, "xrr_collect_anomaly_zone_states",
+                               "SyncJoinAnomalyZones: xrr_collect_anomaly_zone_states()"))
         return;
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
 
     // Flat table layout:
     // [1]  = zone_layer_count
@@ -589,9 +555,23 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
     const u16 zone_count = static_cast<u16>(lua_tointeger(L, -1));
     lua_pop(L, 1);
 
+    // Chunked emit. The message carries two sections — [zone_count][zones]
+    // [dyn_count][dyns] — and the receiver applies each entry independently,
+    // so we ship zone-only chunks ([n][zones][0]) followed by dyn-only chunks
+    // ([0][n][dyns]); every chunk is a complete, well-formed message.
     XrrWriter w;
-    w.w_u16(zone_count);
+    u16 chunk_cnt = 0;
+    u32 zone_chunks = 0, dyn_chunks = 0;
 
+    auto begin_zone_chunk = [&]() { w.buf.clear(); w.w_u16(0); chunk_cnt = 0; };
+    auto flush_zone_chunk = [&]() {
+        std::memcpy(w.buf.data(), &chunk_cnt, 2);
+        w.w_u16(0);   // dyn_count = 0 in zone-only chunks
+        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
+        ++zone_chunks;
+    };
+
+    begin_zone_chunk();
     for (u16 i = 0; i < zone_count; ++i)
     {
         lua_rawgeti(L, -1, idx++);
@@ -602,18 +582,43 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
         const u8 layer = static_cast<u8>(lua_tointeger(L, -1));
         lua_pop(L, 1);
 
+        if (w.buf.size() > XRR_BULK_CHUNK_BYTES - 16)
+        {
+            flush_zone_chunk();
+            begin_zone_chunk();
+        }
         w.w_u16(zone_id);
         w.w_u8(layer);
+        ++chunk_cnt;
     }
+    if (chunk_cnt > 0)
+        flush_zone_chunk();
 
     lua_rawgeti(L, -1, idx++);
     const u16 dyn_count = static_cast<u16>(lua_tointeger(L, -1));
     lua_pop(L, 1);
 
-    w.w_u16(dyn_count);
+    auto begin_dyn_chunk = [&]() {
+        w.buf.clear();
+        w.w_u16(0);   // zone_count = 0 in dyn-only chunks
+        w.w_u16(0);   // dyn count placeholder
+        chunk_cnt = 0;
+    };
+    auto flush_dyn_chunk = [&]() {
+        std::memcpy(w.buf.data() + 2, &chunk_cnt, 2);
+        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
+        ++dyn_chunks;
+    };
 
+    begin_dyn_chunk();
     for (u16 i = 0; i < dyn_count; ++i)
     {
+        if (w.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
+        {
+            flush_dyn_chunk();
+            begin_dyn_chunk();
+        }
+
         lua_rawgeti(L, -1, idx++);
         const char* section = lua_tostring(L, -1);
         w.w_str(section ? section : "");
@@ -625,13 +630,15 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
         lua_rawgeti(L, -1, idx++); w.w_u32(static_cast<u32>(lua_tointeger(L, -1))); lua_pop(L, 1);
         lua_rawgeti(L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(L, -1))); lua_pop(L, 1);
         lua_rawgeti(L, -1, idx++); w.w_u8(static_cast<u8>(lua_tointeger(L, -1)));   lua_pop(L, 1);
+        ++chunk_cnt;
     }
+    if (chunk_cnt > 0)
+        flush_dyn_chunk();
 
     lua_pop(L, 1);  // result table
 
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
-    Msg("[xrRazom] SyncJoinAnomalyZones: %d zones, %d dyn -> peer %llu",
-        zone_count, dyn_count, netid);
+    Msg("[xrRazom] SyncJoinAnomalyZones: %d zones (%u chunks), %d dyn (%u chunks) -> peer %llu",
+        zone_count, zone_chunks, dyn_count, dyn_chunks, netid);
 }
 
 // ── Containers ───────────────────────────────────────────────────────────────
@@ -736,11 +743,9 @@ void telekinesis_objects(HSteamNetConnection conn, u64 netid)
 
 void artifact_paths(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
-    lua_getglobal(L, "xrr_collect_artifact_paths");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
-    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinArtifactPaths: xrr_collect_artifact_paths()"))
+    if (!xrr_lua_collect_table(L, "xrr_collect_artifact_paths",
+                               "SyncJoinArtifactPaths: xrr_collect_artifact_paths()"))
         return;
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
 
     int idx = 1;
 
@@ -748,36 +753,36 @@ void artifact_paths(HSteamNetConnection conn, u64 netid, lua_State* L)
     const u16 count = static_cast<u16>(lua_tointeger(L, -1));
     lua_pop(L, 1);
 
-    XrrWriter w;
-    w.w_u16(count);
-
+    JoinBulkChunker c(conn, XrrMsgType::JOIN_ARTIFACT_PATHS);
     for (u16 i = 0; i < count; ++i)
     {
+        c.next_entry();
+
         lua_rawgeti(L, -1, idx++);
-        w.w_u32(static_cast<u32>(lua_tointeger(L, -1)));   // host_id
+        c.w.w_u32(static_cast<u32>(lua_tointeger(L, -1)));   // host_id
         lua_pop(L, 1);
 
         lua_rawgeti(L, -1, idx++);
         const char* path = lua_tostring(L, -1);
-        w.w_str(path ? path : "");                          // path_name
+        c.w.w_str(path ? path : "");                          // path_name
         lua_pop(L, 1);
 
         lua_rawgeti(L, -1, idx++);
-        w.w_u16(static_cast<u16>(lua_tointeger(L, -1)));   // waypoint_idx
+        c.w.w_u16(static_cast<u16>(lua_tointeger(L, -1)));   // waypoint_idx
         lua_pop(L, 1);
 
         lua_rawgeti(L, -1, idx++);
-        w.w_f32(static_cast<float>(lua_tonumber(L, -1)));  // force_xz
+        c.w.w_f32(static_cast<float>(lua_tonumber(L, -1)));  // force_xz
         lua_pop(L, 1);
 
         lua_rawgeti(L, -1, idx++);
-        w.w_f32(static_cast<float>(lua_tonumber(L, -1)));  // force_y
+        c.w.w_f32(static_cast<float>(lua_tonumber(L, -1)));  // force_y
         lua_pop(L, 1);
     }
 
     lua_pop(L, 1);  // result table
 
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_ARTIFACT_PATHS, w.buf);
+    c.finish();
 }
 
 // ── Torrid zone (walking anomaly) animation time ────────────────────────────
@@ -789,11 +794,7 @@ void torrid_zones(HSteamNetConnection conn, u64 netid)
     CObjectList& list = Level().Objects;
     const u32 n = list.o_count();
 
-    XrrWriter w;
-    w.w_u16(0);  // placeholder
-    const size_t count_off = w.buf.size() - 2;
-
-    u16 count = 0;
+    JoinBulkChunker c(conn, XrrMsgType::JOIN_TORRID_ZONES);
     for (u32 i = 0; i < n; ++i)
     {
         CObject* obj = list.o_get_by_iterator(i);
@@ -808,17 +809,16 @@ void torrid_zones(HSteamNetConnection conn, u64 netid)
         const SAnimParams& p = anim->anim_param();
         const u8 flags = anim->IsPlaying() ? 1u : 0u;
 
-        w.w_u16(static_cast<u16>(obj->ID()));
-        w.w_f32(p.t_current);
-        w.w_u8(flags);
-        ++count;
+        c.next_entry();
+        c.w.w_u16(static_cast<u16>(obj->ID()));
+        c.w.w_f32(p.t_current);
+        c.w.w_u8(flags);
     }
 
-    if (count == 0) return;
-
-    memcpy(w.buf.data() + count_off, &count, 2);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_TORRID_ZONES, w.buf);
-    Msg("[xrRazom] SyncJoinTorridZones: %u zones -> peer %llu", count, netid);
+    const u32 total = c.finish();
+    if (total == 0) return;
+    Msg("[xrRazom] SyncJoinTorridZones: %u zones (%u chunks) -> peer %llu",
+        total, c.chunks(), netid);
 }
 
 // ── Achievements (host-authoritative unlock set) ────────────────────────────

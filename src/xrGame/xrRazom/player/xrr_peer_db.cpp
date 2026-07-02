@@ -108,29 +108,33 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
     PeerPlayerData* pd = find(nickname);
     if (!pd) return;
 
+    // [0]-guards throughout: an empty string on the wire means "sender couldn't
+    // resolve the field", never "unequipped" — applying it marked the worn item
+    // rucked and blanked the section, corrupting the sidecar (the torch-toggle
+    // outfit-wipe bug). Unequips are tracked by INV_ITEM_OP slot/place mutates.
     if (visual && visual[0])  pd->visual         = visual;
 
-    if (armor)
+    if (armor && armor[0])
     {
         patch_inv_place(pd->inventory, armor, 7 /*OUTFIT_SLOT*/, pd->armor_section.c_str());
         pd->armor_section = armor;
     }
-    if (helmet)
+    if (helmet && helmet[0])
     {
         patch_inv_place(pd->inventory, helmet, 12 /*HELMET_SLOT*/, pd->helmet_section.c_str());
         pd->helmet_section = helmet;
     }
-    if (detector)
+    if (detector && detector[0])
     {
         patch_inv_place(pd->inventory, detector, 9 /*DETECTOR_SLOT*/, pd->detector_section.c_str());
         pd->detector_section = detector;
     }
-    if (torch)
+    if (torch && torch[0])
     {
         patch_inv_place(pd->inventory, torch, 10 /*TORCH_SLOT*/, pd->torch_section.c_str());
         pd->torch_section = torch;
     }
-    if (weapon)               pd->weapon_section  = weapon;
+    if (weapon && weapon[0])  pd->weapon_section  = weapon;
 
     pd->active_slot = slot;
     pd->addon_state = addon;
@@ -230,7 +234,7 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 //                  per-peer record gains condition_blob (satiety/thirst/sleep).
 // v9 (2026-06-22): SAME byte layout as v8. relation_community is a POSITIVE-only overlay
 //                  (enemy hostility is community_to_community's job, not this overlay).
-//                  save() persists only >0 and restore_proxy_relations applies only >0, so
+//                  save() persists only >0 and xrr_restore_proxy_relations applies only >0, so
 //                  any negative baked by an older build — or by a rare storyline event that
 //                  drove the overlay to the -3000 "enemy" clamp — is inert and drops on the
 //                  next save. (v9 shipped a one-time load-time scrub for this; superseded by
@@ -507,7 +511,7 @@ void XrrPeerDb::load(pcstr save_name)
             pd.relation_community.push_back(cg);
         }
 
-        // Negatives in a legacy sidecar are inert: restore_proxy_relations skips them
+        // Negatives in a legacy sidecar are inert: xrr_restore_proxy_relations skips them
         // (never applied to the live proxy) and save() persists only >0, so a corrupted
         // save heals on its next write. The proxy's per-actor overlay is never negative
         // (enemy hostility is community_to_community's job); see save()/restore.

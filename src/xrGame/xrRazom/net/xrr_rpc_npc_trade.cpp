@@ -70,8 +70,10 @@ static void handle_container_request(lua_State* L, XrrReader& rd, HSteamNetConne
                                    /*kind=*/0, /*poll=*/is_treasure);
 }
 
-// Peer receives full container contents from host.
-// Both kind==0 (box) and kind==1 (corpse) are handled entirely in C++.
+// Peer receives container contents from host, in XRR_BULK_CHUNK_BYTES-bounded
+// chunks; wire_kind bit 0x08 marks the final chunk (see
+// xrr_send_container_contents). Both kind==0 (box) and kind==1 (corpse) are
+// handled entirely in C++.
 static void handle_container_contents(lua_State* L, XrrReader& rd)
 {
     if (!g_pGameLevel) return;
@@ -81,20 +83,23 @@ static void handle_container_contents(lua_State* L, XrrReader& rd)
     const u8  kind       = raw_kind & 0x01;
     const bool is_treasure = (raw_kind & 0x02) != 0;
     const bool solicited   = (raw_kind & 0x04) != 0;
+    const bool last_chunk  = (raw_kind & 0x08) != 0;
     const u16 item_count = rd.r_u16();
 
-    Msg("[xrRazom] handle_container_contents: id=%u kind=%u items=%u solicited=%d",
-        id, kind, item_count, solicited ? 1 : 0);
+    Msg("[xrRazom] handle_container_contents: id=%u kind=%u items=%u solicited=%d last=%d",
+        id, kind, item_count, solicited ? 1 : 0, last_chunk ? 1 : 0);
 
-    xrr_reconcile_container(id, item_count, rd, /*is_corpse=*/kind == 1, /*money=*/0);
+    const s32 total = xrr_container_contents_chunk(id, /*is_corpse=*/kind == 1,
+                                                   last_chunk, item_count, rd);
+    if (total < 0) return;   // more chunks pending — reconcile runs on the final one
 
     // Don't latch an empty box as synced — a content treasure that arrived empty
     // (lost a materialization race) must stay re-requestable on the next open.
     // Corpses (kind==1) keep the original behavior.
-    if (solicited && (kind == 1 || item_count > 0))
+    if (solicited && (kind == 1 || total > 0))
         xrr_mark_container_synced(id);
 
-    if (is_treasure && item_count > 0)
+    if (is_treasure && total > 0)
     {
         lua_pushnumber(L, id);
         xrr_lua_call_safe(L, "xrr_on_treasure_box_received", 1);
@@ -391,10 +396,11 @@ static void handle_trader_stock(lua_State* /*L*/, XrrReader& rd, HSteamNetConnec
 
 static void handle_trader_stock_resp(lua_State* /*L*/, XrrReader& rd)
 {
-    bool open_ui = xrr_trade_is_stock_pending();
-    if (open_ui)
+    // Chunked: consume the pending-UI flag only once the FINAL chunk has been
+    // reconciled (xrr_receive_trader_stock returns true) — clearing it on the
+    // first chunk would lose the trade-window open.
+    if (xrr_receive_trader_stock(rd, xrr_trade_is_stock_pending()))
         xrr_trade_set_stock_pending(false);
-    xrr_receive_trader_stock(rd, open_ui);
 }
 
 static void handle_trader_buy(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)

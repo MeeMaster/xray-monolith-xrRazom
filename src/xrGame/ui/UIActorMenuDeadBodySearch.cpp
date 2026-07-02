@@ -17,11 +17,11 @@
 #include "../InventoryBox.h"
 #include "../string_table.h"
 #include "../ai/monsters/BaseMonster/base_monster.h"
-#include "../xrRazom/sync/xrr_container_sync.h"
+#include "../xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 void move_item_from_to(u16 from_id, u16 to_id, u16 what_id)
 {
-	xrr_suppress_if_container(from_id, to_id, what_id);
+	xrr_suppress_if_container(from_id, to_id, what_id);  // xrRazom
 
 	NET_Packet P;
 	CGameObject::u_EventGen(P, GE_TRADE_SELL, from_id);
@@ -33,7 +33,7 @@ void move_item_from_to(u16 from_id, u16 to_id, u16 what_id)
 	P.w_u16(what_id);
 	CGameObject::u_EventSend(P);
 
-	xrr_notify_container_move(from_id, to_id, what_id);
+	xrr_notify_container_move(from_id, to_id, what_id);  // xrRazom
 }
 
 bool move_item_check(PIItem itm, CInventoryOwner* from, CInventoryOwner* to, bool weight_check)

@@ -112,9 +112,6 @@ void CProxyStalker::UpdateCL()
 {
     // CAI_Stalker handles animation / sight / look; the predicted-state
     // pipeline owns physics drive entirely via PH_B/I/A_CrPr + make_interpolation.
-    // (Pre-fix this override did not exist and the per-frame drive lived in
-    // CAI_Stalker::UpdateCL's xrr_is_player_dummy gate.  See plan
-    // implement-this-approach-compressed-sparrow.md.)
     inherited::UpdateCL();
     if (m_phys_sync.active())
     {

@@ -439,7 +439,7 @@ void CShootingObject::RenderLight()
 
 bool CShootingObject::SendHitAllowed(CObject* pUser)
 {
-	// Mirror NPC bullets must not deal damage — only visual effects.
+	// xrRazom: mirror NPC bullets must not deal damage — only visual effects.
 	// This prevents double-damage when host NPC fires at an enemy.
 	if (pUser && xrr_is_mirror_npc(pUser->ID()))
 		return false;

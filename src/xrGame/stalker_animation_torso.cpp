@@ -415,28 +415,6 @@ MotionID CStalkerAnimationManager::assign_torso_animation()
 	{
 		const bool is_strapped = strapped();
 
-		// Named-NPC trace: logs which torso branch runs for Fanatic on the peer.
-		// Throttled — once per ~60 frames.  Prints strapped() result, raw
-		// strapped_mode, and whether we're a mirror.
-		// if (xrr_is_mirror_npc(object().ID()))
-		// {
-		// 	auto* io = smart_cast<CInventoryOwner*>(&object());
-		// 	const char* nm = io ? io->Name() : "";
-		// 	if (nm && std::strstr(nm, "Fanatic"))
-		// 	{
-		// 		static u32 s_last = 0;
-		// 		if (Device.dwFrame - s_last > 60)
-		// 		{
-		// 			s_last = Device.dwFrame;
-		// 			Msg("[xrRazom][AI-trace][TORSO %s id=%u] mirror=1 strapped()=%d "
-		// 			    "raw_mode=%d -> %s",
-		// 			    nm, object().ID(), (int)is_strapped,
-		// 			    (int)m_weapon->strapped_mode(),
-		// 			    is_strapped ? "no_object_animation" : "weapon_animation");
-		// 		}
-		// 	}
-		// }
-
 		if (!is_strapped)
 			return (weapon_animation(object_slot(), body_state));
 

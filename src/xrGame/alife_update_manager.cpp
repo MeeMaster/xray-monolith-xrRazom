@@ -22,7 +22,7 @@
 #include "restriction_space.h"
 #include "profiler.h"
 #include "mt_config.h"
-#include "xrRazom/net/xrr_net_manager.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 using namespace ALife;
 #ifdef	ENGINE_LUA_ALIFE_UPDAGE_MANAGER_CALLBACKS
@@ -169,6 +169,8 @@ bool CALifeUpdateManager::change_level(NET_Packet& net_packet)
 #endif
 
 	// xrRazom: intercept level transitions for connected co-op sessions.
+	// Peer forwards the request to the host (true return → abort local
+	// transition); host broadcasts LOAD_LEVEL and proceeds. No-op in solo.
 	{
 		u32 saved_r = net_packet.r_pos;
 		GameGraph::_GRAPH_ID target_gvid;
@@ -181,25 +183,8 @@ bool CALifeUpdateManager::change_level(NET_Packet& net_packet)
 		net_packet.r_vec3(target_angles);
 		net_packet.r_pos = saved_r;
 
-		if (XrrNetManager* mgr = XrrNetManager::get())
-		{
-			// Peer: forward request to host instead of transitioning locally.
-			// Skip when host_directed_level_change — that means we're
-			// executing a transition triggered by LOAD_LEVEL from the host,
-			// not a local level changer contact.
-			if (!mgr->is_host() && mgr->is_session_active()
-			    && !mgr->host_directed_level_change())
-			{
-				mgr->send_peer_level_request(target_gvid, target_lvid,
-				                             target_pos, target_angles);
-				return false;
-			}
-			mgr->set_host_directed_level_change(false);
-			// Host: broadcast LOAD_LEVEL to all peers. target_angles drives the
-			// heading-aware forward fan that places peers clear of the reciprocal
-			// changer (away from a mid-load bounce).
-			mgr->on_host_level_change(target_gvid, target_lvid, target_pos, target_angles);
-		}
+		if (xrr_intercept_level_change(target_gvid, target_lvid, target_pos, target_angles))
+			return false;
 	}
 
 	//	prepare_objects_for_save		();
@@ -321,11 +306,16 @@ void CALifeUpdateManager::load(LPCSTR game_name, bool no_assert, bool new_only)
 
 	xr_strcpy(g_last_saved_game, game_name);
 
-	if (new_only || !CALifeStorageManager::load(game_name))
+	const bool xrr_loaded_from_save = !new_only && CALifeStorageManager::load(game_name);  // xrRazom
+	if (!xrr_loaded_from_save)
 	{
 		R_ASSERT3(new_only || no_assert && xr_strlen(game_name), "Cannot find the specified saved game ", game_name);
 		new_game(game_name);
 	}
+
+	// xrRazom: PeerDb follows the world — clear + re-read the .xrr_peers sidecar
+	// (single source of truth; covers save loads AND new games). No-op when inactive.
+	xrr_on_alife_load(game_name, xrr_loaded_from_save);
 
 	if (g_pGameLevel)
 		Level().OnAlifeSimulatorLoaded();

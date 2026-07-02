@@ -29,7 +29,7 @@
 #	include "ai/monsters/chimera/chimera.h"
 #	include "ai/monsters/dog/dog.h"
 #	include "ai/stalker/ai_stalker.h"
-#	include "xrRazom/player/xrr_proxy_stalker.h"
+#	include "xrRazom/player/xrr_proxy_stalker.h"  // xrRazom: deliberate non-bridge include — the factory ADD() below instantiates the client class, which requires the complete type (same as every sibling include here)
 #	include "ai/monsters/bloodsucker/bloodsucker.h"
 #	include "ai/monsters/boar/boar.h"
 #	include "ai/monsters/pseudodog/pseudodog.h"
@@ -257,7 +257,7 @@ void CObjectFactory::register_classes()
 	ADD(CChimera, CSE_ALifeMonsterBase, CLSID_AI_CHIMERA, "chimera");
 	ADD(CAI_Dog, CSE_ALifeMonsterBase, CLSID_AI_DOG_RED, "dog_red");
 	ADD(CAI_Stalker, CSE_ALifeHumanStalker, CLSID_AI_STALKER, "stalker");
-	ADD(CProxyStalker, CSE_ALifeHumanStalker, CLSID_AI_PROXY_STALKER, "proxy_stalker");
+	ADD(CProxyStalker, CSE_ALifeHumanStalker, CLSID_AI_PROXY_STALKER, "proxy_stalker");  // xrRazom
 	ADD(CAI_Bloodsucker, CSE_ALifeMonsterBase, CLSID_AI_BLOODSUCKER, "bloodsucker");
 	ADD(CAI_Boar, CSE_ALifeMonsterBase, CLSID_AI_BOAR, "boar");
 	ADD(CAI_PseudoDog, CSE_ALifeMonsterBase, CLSID_AI_DOG_BLACK, "dog_black");

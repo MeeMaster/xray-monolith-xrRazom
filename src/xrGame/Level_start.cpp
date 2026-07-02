@@ -13,11 +13,7 @@
 #include "string_table.h"
 #include "UIGameCustom.h"
 #include "ui/UICDkey.h"
-#include "xrRazom/net/xrr_net_manager.h"
-#include "ai_space.h"
-#include "alife_simulator.h"
-#include "alife_object_registry.h"
-#include "alife_graph_registry.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 int g_cl_save_demo = 0;
 extern XRCORE_API bool g_allow_heap_min;
@@ -155,52 +151,6 @@ bool CLevel::net_start1()
 	return true;
 }
 
-static void xrr_override_actor_level()
-{
-	XrrNetManager* mgr = XrrNetManager::get();
-	if (!mgr || !mgr->has_pending_join()) return;
-	if (!ai().get_alife()) return;
-
-	CSE_ALifeDynamicObject* obj = ai().alife().objects().object(0, true);
-	if (!obj) return;
-	CSE_ALifeCreatureActor* actor = smart_cast<CSE_ALifeCreatureActor*>(obj);
-	if (!actor) return;
-
-	u32   gvid = mgr->pending_join_gvid();
-	u32   lvid = mgr->pending_join_lvid();
-	float x    = mgr->pending_join_x();
-	float y    = mgr->pending_join_y();
-	float z    = mgr->pending_join_z();
-
-	GameGraph::_GRAPH_ID old_gvid = actor->m_tGraphID;
-	GameGraph::_GRAPH_ID new_gvid = static_cast<GameGraph::_GRAPH_ID>(gvid);
-
-	CALifeGraphRegistry& graph = const_cast<CALifeGraphRegistry&>(ai().alife().graph());
-
-	// Move actor from fake_start vertex to target level vertex in the graph registry.
-	// Without this, setup_current_level() won't find the actor when populating the
-	// new m_level — the actor stays offline and never net_Spawns.
-	graph.remove(actor, old_gvid);
-	actor->m_tGraphID = new_gvid;
-	actor->m_tNodeID  = lvid;
-	actor->o_Position.set(x, y, z);
-	graph.reinitialize_level(ai().alife().objects());
-	graph.add(actor, new_gvid);
-
-	Msg("[xrRazom] Actor start level overridden: gvid=%u lvid=%u pos=(%.1f,%.1f,%.1f)",
-		gvid, lvid, x, y, z);
-
-	mgr->clear_pending_join();
-
-	// The LOAD_LEVEL handler set host_directed_level_change to suppress
-	// re-forwarding the peer's responding ChangeLevel. The pre-game / rejoin boot
-	// places the actor by graph-move above instead of ChangeLevel, so the only
-	// reset (in CALifeUpdateManager::change_level) never fires and the flag would
-	// stay stuck true — making the peer's first real level-changer contact
-	// transition locally instead of forwarding PEER_LEVEL_REQUEST to the host.
-	mgr->set_host_directed_level_change(false);
-}
-
 bool CLevel::net_start2()
 {
 	if (net_start_result_total && m_caServerOptions.size())
@@ -212,7 +162,7 @@ bool CLevel::net_start2()
 			Msg("! Failed to start server.");
 			return true;
 		}
-		xrr_override_actor_level();
+		xrr_override_actor_level();  // xrRazom: join-flow actor start-level override
 		Server->SLS_Default();
 		map_data.m_name = Server->level_name(m_caServerOptions);
 		if (!g_dedicated_server)

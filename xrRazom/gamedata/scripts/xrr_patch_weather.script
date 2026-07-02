@@ -68,6 +68,22 @@ end
 -- "now − elapsed" subtraction would wrap on the second underflow. The END is
 -- never synced — the peer's own timer drives it so the afterglow FX plays out.
 
+-- Shared "local nap" dream body (host forced-nap + peer sleep): vanilla
+-- dream_callback minus level.change_game_time — cam effector, stamina restore,
+-- actor_on_sleep. The world clock is host-owned and advanced elsewhere
+-- (host: vanilla path; peer: OnTimeChanged from the host's dream_callback2).
+local function local_nap_dream()
+    local GUI = ui_sleep_dialog.GUI
+    if GUI and GUI.forced then
+        level.add_cam_effector("camera_effects\\surge_01.anm", 10, false, "ui_sleep_dialog.dream_callback2")
+    else
+        level.add_cam_effector("camera_effects\\sleep.anm", 10, false, "ui_sleep_dialog.dream_callback2")
+    end
+    local hours = (GUI and (GUI.forced or (GUI.time_track and GUI.time_track:GetIValue()))) or 0
+    if db.actor then db.actor.power = 1 end
+    SendScriptCallback("actor_on_sleep", hours)
+end
+
 -- Normal (non-surge) time factor, read from config like surge_manager does. The
 -- peer can't capture it at apply time (its clock is already at surge rate during
 -- join) and the host's game_time_factor isn't on the wire, so reconstruct it from
@@ -103,7 +119,9 @@ function xrr_collect_emission_state()
         end
     end
     pack(surge_manager.get_surge_manager(), 1)
-    pack(psi_storm_manager and psi_storm_manager.get_psi_storm_manager(), 8)
+    -- Gate on PSI_CLASS (not just module existence) like the resolver above:
+    -- a module without a recognized manager class has no usable get_ accessor.
+    pack(PSI_CLASS and psi_storm_manager.get_psi_storm_manager(), 8)
     return out
 end
 
@@ -332,15 +350,7 @@ local function apply_host()
             return _orig_dream_cb()
         end
         _xrr_host_local_nap = false
-        local GUI = ui_sleep_dialog.GUI
-        if GUI and GUI.forced then
-            level.add_cam_effector("camera_effects\\surge_01.anm", 10, false, "ui_sleep_dialog.dream_callback2")
-        else
-            level.add_cam_effector("camera_effects\\sleep.anm", 10, false, "ui_sleep_dialog.dream_callback2")
-        end
-        local hours = (GUI and (GUI.forced or (GUI.time_track and GUI.time_track:GetIValue()))) or 0
-        if db.actor then db.actor.power = 1 end
-        SendScriptCallback("actor_on_sleep", hours)
+        local_nap_dream()
     end
 
     -- Wrap OnButtonSleep:
@@ -513,19 +523,7 @@ local function apply_peer()
     -- the world clock; OnTimeChanged from the host-side dream_callback2 wrap
     -- applies the new time during the faded window). Keep stamina restore and
     -- the actor_on_sleep callback — those are local-actor concerns.
-    ui_sleep_dialog.dream_callback = function()
-        local GUI = ui_sleep_dialog.GUI
-        if GUI and GUI.forced then
-            level.add_cam_effector("camera_effects\\surge_01.anm", 10, false, "ui_sleep_dialog.dream_callback2")
-        else
-            level.add_cam_effector("camera_effects\\sleep.anm", 10, false, "ui_sleep_dialog.dream_callback2")
-        end
-        local hours = (GUI and (GUI.forced or (GUI.time_track and GUI.time_track:GetIValue()))) or 0
-        if db.actor then
-            db.actor.power = 1
-        end
-        SendScriptCallback("actor_on_sleep", hours)
-    end
+    ui_sleep_dialog.dream_callback = local_nap_dream
 end
 
 -- ============================================================

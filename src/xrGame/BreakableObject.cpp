@@ -1,8 +1,7 @@
 #include "stdafx.h"
 #include "BreakableObject.h"
 #include "xrserver_objects_alife.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
-#include "xrRazom/net/xrr_net_manager.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 #include "../xrphysics/IPHStaticGeomShell.h"
 #include "../xrphysics/PhysicsShell.h"
 //#include "../xrphysics/extendedgeom.h"
@@ -85,14 +84,8 @@ void CBreakableObject::enable_notificate()
 void CBreakableObject::Hit(SHit* pHDS)
 {
 	// xrRazom: peer suppresses break check, forwards hit to host
-	{
-		XrrNetManager* mgr = XrrNetManager::get();
-		if (mgr && mgr->is_session_active() && !mgr->is_host())
-		{
-			xrr_send_peer_destroyable_hit(ID(), *pHDS);
-			return;
-		}
-	}
+	if (xrr_send_peer_destroyable_hit(ID(), *pHDS))
+		return;
 
 	CheckHitBreak(pHDS->damage(), pHDS->hit_type);
 	if (m_pPhysicsShell)

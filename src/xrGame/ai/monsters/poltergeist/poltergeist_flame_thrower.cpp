@@ -9,8 +9,7 @@
 #include "../../../actor.h"
 #include "../../../actorEffector.h"
 #include "../ai_monster_effector.h"
-#include "../../../xrRazom/core/xrr_engine_bridge.h"
-#include "../../../xrRazom/net/xrr_rpc_monster_ability.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 CPolterFlame::CPolterFlame(CPoltergeist* polter) : inherited(polter)
 {

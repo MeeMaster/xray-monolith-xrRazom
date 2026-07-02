@@ -25,7 +25,7 @@
 #pragma comment(lib, "shell32.lib")
 
 #include "object_broker.h"
-#include "xrRazom/net/xrr_net_manager.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 #include "account_manager.h"
 #include "login_manager.h"
@@ -198,9 +198,9 @@ void CMainMenu::Activate(bool bActivate)
 		(m_screenshotFrame == Device.dwFrame + 1))
 		return;
 
-	auto* xrr = XrrNetManager::get();
-	bool b_is_single = IsGameTypeSingle() && !(xrr && xrr->has_active_peers());
-	bool xrr_active  = xrr && xrr->is_session_active();
+	// xrRazom
+	bool b_is_single = IsGameTypeSingle() && !xrr_has_active_peers();
+	bool xrr_active  = xrr_session_active();
 
 	if (g_dedicated_server && bActivate) return;
 
@@ -523,9 +523,7 @@ void CMainMenu::OnFrame()
 		m_Flags.set(flGameSaveScreenshot,FALSE);
 		::Render->Screenshot(IRender_interface::SM_FOR_GAMESAVE, m_screenshot_name);
 
-		auto* xrr_of = XrrNetManager::get();
-		bool xrr_active_of = xrr_of && xrr_of->is_session_active();
-		if (g_pGameLevel && m_Flags.test(flActive) && !xrr_active_of)
+		if (g_pGameLevel && m_Flags.test(flActive) && !xrr_session_active())  // xrRazom
 		{
 			Device.seqFrame.Remove(g_pGameLevel);
 			Device.seqRender.Remove(g_pGameLevel);
@@ -578,9 +576,7 @@ void CMainMenu::Screenshot(IRender_interface::ScreenshotMode mode, LPCSTR name)
 		// the engine can render one frame for the save thumbnail, then remove it again in
 		// OnFrame(). In xrRazom, Level is never removed (game must keep running for peers),
 		// so skip the Add — otherwise Level ends up in seqFrame twice.
-		auto* xrr_ss = XrrNetManager::get();
-		bool xrr_active_ss = xrr_ss && xrr_ss->is_session_active();
-		if (g_pGameLevel && m_Flags.test(flActive) && !xrr_active_ss)
+		if (g_pGameLevel && m_Flags.test(flActive) && !xrr_session_active())  // xrRazom
 		{
 			Device.seqFrame.Add(g_pGameLevel);
 			Device.seqRender.Add(g_pGameLevel);

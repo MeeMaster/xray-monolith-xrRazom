@@ -46,17 +46,6 @@ public:
     bool is_item_frozen(u16 id) const { return m_frozen_items.count(id) != 0; }
     bool is_body_disabled(u16 id) const { return m_body_disabled.count(id) != 0; }
 
-    // Most-recent local-kick timestamp for an object, or 0 if we've never
-    // kicked it locally.  The bulk handler reads this to skip drift
-    // corrections during the kick→host round-trip window — otherwise the
-    // 75 Hz bulk stream fights the freshly-kicked local state and the
-    // box "tumbles" instead of cleanly translating.
-    u32 last_local_kick_ms(u16 id) const
-    {
-        auto it = m_push_debounce.find(id);
-        return it != m_push_debounce.end() ? it->second : 0;
-    }
-
     // Peer-side snapshot buffering for kinematic interpolation.  The bulk
     // handler pushes incoming broadcasts here; apply_kinematic_interp
     // (called from on_peer_tick every frame) reads two snapshots and lerps
@@ -68,13 +57,11 @@ public:
     void reset();
 
 private:
-    void detect_contact_push(XrrNetManager* mgr, u32 dt_ms);
     void freeze_settled_items();
     void apply_kinematic_interp();   // peer-side per-frame interpolation
 
     xr_hash_map<u16, PhysSyncEntry>  m_tracked;
     xr_hash_map<u16, Fvector>        m_settled;   // id → position when settled
-    xr_hash_map<u16, u32>            m_push_debounce;  // id → last push timestamp
     xr_set<u16>                      m_frozen_items;    // items made immovable
     xr_set<u16>                      m_freeze_candidates; // items with active physics to check for settle
     xr_hash_map<u16, KinObjectState> m_kin_snapshots;   // peer-side: last 2 broadcasts per object
@@ -85,8 +72,6 @@ private:
     u32 m_scan_accum{ 0 };         // drives 1 Hz proximity scan
     u32 m_freeze_accum{ 0 };
     u32 m_cursor{ 0 };             // round-robin index for amortized emit
-    Fvector m_local_prev_pos{ 0.f, 0.f, 0.f };  // local actor's position last tick (contact-push detect)
-    bool    m_local_prev_valid{ false };
 };
 
 // ── Bridge functions (called from engine code) ─────────────────────────────

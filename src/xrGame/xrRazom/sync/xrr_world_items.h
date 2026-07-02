@@ -25,6 +25,11 @@ void xrr_on_world_item_destroy(u16 item_id);
 // online (covers alife():create, crate loot, etc.). Broadcasts WORLD_ITEM_SPAWN.
 void xrr_on_world_item_online(u16 item_id);
 
+// Host-side: tag a runtime-planted explosive (mine _blow) so it syncs through the
+// world-item channel despite the level-static explosive exclusion in is_ground_item_se.
+// Called from the mine-plant flow right after alife_create (before the mine onlines).
+void xrr_mark_planted_explosive(u16 id);
+
 // Host-side join bulk: sends all online ground items to a joining peer.
 void xrr_send_join_world_items(u32 conn_as_u32, u64 netid);
 

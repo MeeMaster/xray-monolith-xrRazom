@@ -46,7 +46,7 @@ public:
                         u16 field_mask, const PeerInventoryItem& diff);
 
     // ── Lifecycle ──────────────────────────────────────────────────────────
-    void clear();  // end_session wipe
+    void clear();  // world-load seam only — PeerDb lifetime == world lifetime, not session
 
     // Iteration (for level-change broadcast, etc.)
     using Map = std::unordered_map<xr_string, PeerPlayerData>;

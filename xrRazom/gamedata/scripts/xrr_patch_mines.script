@@ -44,6 +44,12 @@ local function host_create_planted_mine(section, mode, delay, pos, lvid, gvid)
     local se = alife_create(planted_section, pos, lvid, gvid)
     if not se then return end
 
+    -- Tag the _blow so it syncs to peers through the world-item channel. Dynamic
+    -- explosives are excluded there by default (barrel-dupe guard); without this the
+    -- mine is invisible on the peer and EXPLOSIVE_EXPLODE can't resolve its id. Must
+    -- run before the mine onlines (broadcast reads the tag), so do it right here.
+    XrrWorld():MarkPlantedExplosive(se.id)
+
     local time_factor = level.get_time_factor()
     local now         = tss()
     local exp_time    = now + (delay or FUSE_TIME) * time_factor

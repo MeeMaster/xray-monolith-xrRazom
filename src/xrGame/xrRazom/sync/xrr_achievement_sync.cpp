@@ -5,6 +5,7 @@
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+#include "xrr_lua_string_list.h"
 
 namespace
 {
@@ -30,52 +31,19 @@ namespace XrrAchievementSync
 
 void emit_join_bulk(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
-    lua_getglobal(L, "xrr_collect_achievements_unlocked");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
-    if (!xrr_lua_pcall(L, 0, 1, "JoinAchievements: collector")) return;
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
-
-    const int n = static_cast<int>(lua_objlen(L, -1));
-    if (n <= 0) { lua_pop(L, 1); return; }
-
-    XrrWriter w;
-    w.w_u16(static_cast<u16>(n));
-    for (int i = 1; i <= n; ++i)
-    {
-        lua_rawgeti(L, -1, i);
-        size_t len = 0;
-        const char* s = lua_tolstring(L, -1, &len);
-        // w_str expects pcstr (null-terminated) — but lua_tolstring is NUL-terminated
-        // by Lua's own contract.  Use raw writer to keep the actual byte length.
-        const u16 wlen = static_cast<u16>(len);
-        w.w_u16(wlen);
-        if (wlen) w.w_raw(s, wlen);
-        lua_pop(L, 1);
-    }
-    lua_pop(L, 1);  // result table
-
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_ACHIEVEMENTS, w.buf);
-    Msg("[xrRazom] SyncJoinAchievements: %d names → peer %llu", n, netid);
+    const int n = xrr_emit_lua_string_list(conn, XrrMsgType::JOIN_ACHIEVEMENTS, L,
+                                           "xrr_collect_achievements_unlocked",
+                                           "JoinAchievements: collector");
+    if (n > 0)
+        Msg("[xrRazom] SyncJoinAchievements: %d names → peer %llu", n, netid);
 }
 
 void handle_join_bulk(XrrReader& rd, lua_State* L)
 {
-    const u16 count = rd.r_u16();
-    if (count == 0) return;
-
-    lua_createtable(L, count, 0);
-    for (u16 i = 0; i < count && rd.good(); ++i)
-    {
-        XrrStrView name = rd.r_str();
-        lua_pushlstring(L, name.ptr, name.len);
-        lua_rawseti(L, -2, i + 1);
-    }
-    // stack: array
-
     // Apply silently — bit-flip only, no news / rank / Bucket 2.
-    if (!xrr_lua_call_safe(L, "OnAchievementBulk", 1))
-        Msg("![xrRazom] OnAchievementBulk Lua call failed (handler missing?)");
-    else
+    const u16 count = xrr_apply_lua_string_list(rd, L, "OnAchievementBulk",
+                                                /*skip_when_empty=*/true);
+    if (count)
         Msg("[xrRazom] OnAchievementBulk: applied %u names", count);
 }
 
@@ -115,9 +83,7 @@ void handle_earned(XrrReader& rd, lua_State* L, HSteamNetConnection sender)
         for (const auto& n : names)
         {
             char buf[256];
-            const size_t copy_len = (n.len < sizeof(buf) - 1) ? n.len : (sizeof(buf) - 1);
-            std::memcpy(buf, n.ptr, copy_len);
-            buf[copy_len] = '\0';
+            xrr_copy_strview(buf, n);
             mgr->rpc_achievement_earned(buf, sender);
         }
     }

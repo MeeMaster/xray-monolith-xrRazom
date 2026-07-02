@@ -22,6 +22,8 @@
 -- (axr_options.ltx [mcm] xrrazom/player_name). ui_mcm.get asserts if called
 -- mid-gathering at the cold-start menu; the raw store is loaded far earlier.
 -- Empty/missing → "" (C++ SetNickName coerces "" → "Player").
+-- DELIBERATE duplicate of _G.xrr_mcm_player_name (xrr_core.script): xrr_core
+-- isn't guaranteed loaded at the cold-start menu, so this file keeps its own.
 local function xrr_mcm_player_name()
     if axr_main and axr_main.config then
         return axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
@@ -236,9 +238,12 @@ function main_menu:Update()
         -- connect() edge-sets this; polling here keeps both join paths on one
         -- reliable lifecycle (self is always valid in Update, unlike the
         -- main_menu.INSTANCE / m_L callback paths).
+        -- No ClearPendingError() here: a fast reject (fingerprint mismatch) can land
+        -- in gm:Update() above, in the SAME tick — clearing now would eat the real
+        -- reason before the loss-fallback below reads it. Stale errors don't linger:
+        -- every PendingError consumer below clears after reading.
         if gm:ConsumeShowConnecting() and not self.xrr_connecting then
             self.xrr_connecting = true
-            gm:ClearPendingError()
             self.xrr_msg_box:InitMessageBox("msg_box_xrr_connecting")
             self.xrr_msg_box:SetText(game.translate_string("ui_xrr_connecting"))
             self.xrr_msg_box:ShowDialog(true)
@@ -260,7 +265,7 @@ function main_menu:Update()
             if err and err ~= "" then
                 gm:ClearPendingError()
                 self.xrr_msg_box:InitMessageBox("message_box_ok")
-                self.xrr_msg_box:SetText(err)
+                self.xrr_msg_box:SetText(game.translate_string(err))
                 self.xrr_msg_box:ShowDialog(true)
                 self.mbox_mode = 0
             end
@@ -340,8 +345,17 @@ function main_menu:OnMsgYes()
         if input == "" then input = "127.0.0.1" end
         local gm = XrrNet()
         gm:SetNickName(xrr_mcm_player_name())  -- empty coerces to "Player" in C++
-        gm:Connect(input)
+        local ok, err = pcall(gm.Connect, gm, input)
         self.message_box:Show(false)
+        if not ok then
+            -- A throw here used to leave the menu with no dialog and a
+            -- half-armed connect ("stuck connecting box"). Surface it via the
+            -- PendingError watchdog in Update (same path as session-loss errors).
+            printf("![xrRazom] Connect threw: %s", tostring(err))
+            gm:SetPendingError(tostring(err))
+            self.mbox_mode = 0
+            return
+        end
 
         if not gm:IsConnected() then
             self.xrr_msg_box:InitMessageBox("message_box_ok")
@@ -377,8 +391,10 @@ function main_menu:OnXrrConnectFailed(reason)
     self.xrr_connecting = false
     self.mbox_mode = 0
     self.xrr_msg_box:HideDialog()
+    -- Reason may be a string-table token (host reject: ui_xrr_mods_mismatch /
+    -- ui_xrr_version_mismatch) — translate; free text passes through unchanged.
     local text = reason and reason ~= ""
-        and reason or game.translate_string("ui_xrr_connection_failed")
+        and game.translate_string(reason) or game.translate_string("ui_xrr_connection_failed")
     self.xrr_msg_box:InitMessageBox("message_box_ok")
     self.xrr_msg_box:SetText(text)
     self.xrr_msg_box:ShowDialog(true)

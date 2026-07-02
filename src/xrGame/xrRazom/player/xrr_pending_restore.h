@@ -25,6 +25,7 @@ public:
 private:
     void try_restore();
     void try_deferred_equip(XrrPlayerSyncState& sync_state);
+    void apply_quickslots();
 
     xr_vector<PeerInventoryItem> m_inventory;
     u32       m_money{ 0 };

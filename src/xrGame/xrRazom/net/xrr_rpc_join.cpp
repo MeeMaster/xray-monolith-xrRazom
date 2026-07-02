@@ -104,9 +104,7 @@ handle_info_portion_payload(XrrReader& rd, lua_State* L,
         for (const auto& n : names)
         {
             char buf[256];
-            const size_t copy_len = (n.len < sizeof(buf) - 1) ? n.len : (sizeof(buf) - 1);
-            std::memcpy(buf, n.ptr, copy_len);
-            buf[copy_len] = '\0';
+            xrr_copy_strview(buf, n);
             if (is_disable)
                 mgr->rpc_info_portion_disabled(buf, sender);
             else
@@ -332,6 +330,12 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     const bool same_level  = was_in_game && g_pGameLevel
                              && level_str == Level().name().c_str();
 
+    // Clear the ChangeLevel ack — OnLoadLevel's cross-level branch sets it back
+    // right after issuing ChangeLevel. Read below to decide whether the
+    // transition gates stay armed (a swallowed Lua throw must not strand them).
+    lua_pushnil(L);
+    lua_setglobal(L, "XrrChangeLevelIssued");
+
     lua_pushlstring(L, level_name.ptr, level_name.len);
     lua_pushnumber(L, static_cast<lua_Number>(lvid));
     lua_pushnumber(L, static_cast<lua_Number>(gvid));
@@ -380,12 +384,32 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         }
         else if (was_in_game && !same_level)
         {
-            // In-game cross-level transition: OnLoadLevel(Lua) issued ChangeLevel.
-            // Arm the load-screen hold so the new level's "Press Any Key" screen
-            // waits until the host's full bulk + mirror spawns land. reset_level_state
+            // In-game cross-level transition: OnLoadLevel(Lua) issued ChangeLevel —
+            // confirmed via the XrrChangeLevelIssued ack (set right after the
+            // ChangeLevel call, nil'd by us before the pcall). Only then arm the
+            // load-screen hold so the new level's "Press Any Key" screen waits
+            // until the host's full bulk + mirror spawns land. reset_level_state
             // above already cleared m_join_bulk_received, so the gate starts closed.
-            mgr->set_pending_world_sync(true);
-            Msg("[xrRazom] LOAD_LEVEL | cross-level transition — load-screen hold armed");
+            lua_getglobal(L, "XrrChangeLevelIssued");
+            const bool change_level_issued = lua_toboolean(L, -1) != 0;
+            lua_pop(L, 1);
+            if (change_level_issued)
+            {
+                mgr->set_pending_world_sync(true);
+                Msg("[xrRazom] LOAD_LEVEL | cross-level transition — load-screen hold armed");
+            }
+            else
+            {
+                // OnLoadLevel threw (or never ran) before reaching ChangeLevel.
+                // Roll back the pre-armed gates — leaving them set strands the
+                // peer: next genuine level-changer transitions it ALONE,
+                // CLIENT_READY is suppressed, PLAYER_STATE frozen.
+                mgr->set_host_directed_level_change(false);
+                mgr->clear_pending_join();
+                Msg("! [xrRazom] LOAD_LEVEL | OnLoadLevel did NOT issue ChangeLevel — "
+                    "transition gates rolled back (peer stays on %s)",
+                    g_pGameLevel ? Level().name().c_str() : "<no level>");
+            }
         }
     }
 }
@@ -577,12 +601,8 @@ static void handle_join_map_spots(lua_State* L, XrrReader& rd)
         XrrStrView spot_type = rd.r_str();
         u32        server_id = rd.r_u32();
         XrrStrView hint      = rd.r_str();
-        const size_t copy_len = (spot_type.len < sizeof(spot_buf) - 1) ? spot_type.len : sizeof(spot_buf) - 1;
-        std::memcpy(spot_buf, spot_type.ptr, copy_len);
-        spot_buf[copy_len] = '\0';
-        const size_t hint_len = (hint.len < sizeof(hint_buf) - 1) ? hint.len : sizeof(hint_buf) - 1;
-        std::memcpy(hint_buf, hint.ptr, hint_len);
-        hint_buf[hint_len] = '\0';
+        xrr_copy_strview(spot_buf, spot_type);
+        xrr_copy_strview(hint_buf, hint);
         if (XrrPdaSync::is_sterrain_spot(spot_buf))
             XrrPdaSync::recv_join_sterrain(spot_buf, server_id, hint_buf);
         else if (XrrPdaSync::is_role_spot(spot_buf))
@@ -622,13 +642,9 @@ static void handle_join_stash_spots(lua_State* /*L*/, XrrReader& rd)
         u32        lvid    = rd.r_u32();
         u16        gvid    = rd.r_u16();
         XrrStrView hint    = rd.r_str();
-        auto copy_sv = [](char* dst, size_t cap, XrrStrView sv) {
-            const size_t n = (sv.len < cap - 1) ? sv.len : cap - 1;
-            std::memcpy(dst, sv.ptr, n); dst[n] = '\0';
-        };
-        copy_sv(spot_buf, sizeof(spot_buf), spot);
-        copy_sv(sec_buf,  sizeof(sec_buf),  section);
-        copy_sv(hint_buf, sizeof(hint_buf), hint);
+        xrr_copy_strview(spot_buf, spot);
+        xrr_copy_strview(sec_buf,  section);
+        xrr_copy_strview(hint_buf, hint);
         XrrPdaSync::recv_join_stash_spot(host_id, spot_buf, sec_buf, x, y, z, lvid, gvid, hint_buf);
     }
 }
@@ -917,6 +933,7 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
             Fvector pos, angles;
             pos.x    = rd.r_f32(); pos.y    = rd.r_f32(); pos.z    = rd.r_f32();
             angles.x = rd.r_f32(); angles.y = rd.r_f32(); angles.z = rd.r_f32();
+            if (!rd.good()) return true;
             if (auto* mgr = XrrNetManager::get())
                 mgr->handle_peer_level_request(gvid, lvid, pos, angles);
         }

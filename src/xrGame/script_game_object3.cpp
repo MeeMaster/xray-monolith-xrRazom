@@ -55,9 +55,7 @@
 
 #include "Torch.h"
 #include "Flashlight.h"
-#include "xrRazom/net/xrr_net_manager.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
-#include "xrRazom/sync/xrr_trade_sync.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 namespace MemorySpace
 {
@@ -465,11 +463,9 @@ void CScriptGameObject::clear_animations()
 	}
 	stalker->animation().clear_script_animations();
 
-	// Layer 3: broadcast clear to peer mirrors for host-owned stalkers.
-	if (XrrNetManager* nm = XrrNetManager::get())
-		if (nm->is_host())
-			if (!xrr_is_mirror_npc(stalker->ID()))
-				nm->send_npc_script_anim_clear(stalker->ID());
+	// xrRazom: Layer 3 — broadcast clear to peer mirrors for host-owned stalkers
+	// (self-gating: host + active session, mirrors filtered inside).
+	xrr_send_npc_script_anim_clear(stalker->ID());
 }
 
 int CScriptGameObject::animation_count() const

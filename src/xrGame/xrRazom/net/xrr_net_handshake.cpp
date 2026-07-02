@@ -69,7 +69,15 @@
 //      share (vanilla) then instructs each peer to remove exactly its slice of the
 //      remainder (computed from peer_db), fixing peer-held fetch items surviving a
 //      host turn-in without over-removing a peer's spare copy of a non-unique item.
-static constexpr u8 XRR_PROTOCOL_VERSION = 29;
+//  30: Wave-2 chunking + beep identity — CONTAINER_CONTENTS chunked (wire_kind bit
+//      0x08 = final chunk; corpse money rides the final chunk only);
+//      TRADER_STOCK_RESP chunked (new flags byte after money, bit0 = final chunk);
+//      join bulks (TASK/ENTITIES/INTERACTABLES/INFO_PORTIONS/ACTOR_PSTOR/
+//      ARTIFACT_PATHS/TORRID_ZONES/STASH_SPOTS/MAP_SPOTS/ANOMALY_ZONES_SYNC)
+//      emitted as multiple self-contained [count][entries] chunks;
+//      DETECTOR_BEEP payload gains u64 sender_netid (correct proxy with 2+ peers)
+//      + host fan-out so peers hear each other's detectors.
+static constexpr u8 XRR_PROTOCOL_VERSION = 30;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,
@@ -147,19 +155,21 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         SteamNetworkingSockets()->CloseConnection(conn, 0, "bad hello", false);
         return;
     }
+    // Close reasons are string-table TOKENS, not prose — the reason crosses the
+    // wire raw, so the PEER translates it (game.translate_string in the menu
+    // display paths). Free-text reasons pass through translate_string unchanged.
     if (proto_ver != XRR_PROTOCOL_VERSION)
     {
         Msg("[xrRazom] HELLO rejected: protocol version mismatch (got %u, want %u)",
             proto_ver, XRR_PROTOCOL_VERSION);
-        SteamNetworkingSockets()->CloseConnection(conn, 0, "version mismatch", false);
+        SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_version_mismatch", false);
         return;
     }
     if (cfg_hash != xrr_local_config_fingerprint())
     {
         Msg("[xrRazom] HELLO rejected: config mismatch (peer=%08x host=%08x)",
             cfg_hash, xrr_local_config_fingerprint());
-        SteamNetworkingSockets()->CloseConnection(conn, 0,
-            "Your mods don't match the host's. Both players must run the same modpack.", false);
+        SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_mods_mismatch", false);
         return;
     }
 

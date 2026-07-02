@@ -7,6 +7,7 @@
 #include "xrr_container_sync.h"
 #include "xrr_world_items.h"
 #include "xrr_world_objects.h"
+#include "xrr_destroyable_sync.h"  // xrr_destroyed_prune (id-recycle guard)
 #include "xrr_sync_uid.h"          // never-recycled NPC identity (lifecycle wire key)
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
@@ -153,6 +154,28 @@ void XrrNetManager::send_npc_script_anim_clear(u32 host_id)
     send_rpc_all(XrrMsgType::ALIFE_NPC_SCRIPT_ANIM, w.buf);
 }
 
+// Engine-bridge: self-gating wrappers for the script-anim senders. Gated on
+// host + active session so SOLO play never mints uid-map entries
+// (xrr_uid_for_host_id inserts into the never-recycled s_host_to_uid map on
+// first use). Mirror/dummy filtering lives here so call sites carry no
+// session logic.
+
+void xrr_send_npc_script_anim(u16 npc_id, pcstr anim, u8 flags)
+{
+    XrrNetManager* nm = XrrNetManager::get();
+    if (!nm || !nm->is_host() || !nm->is_session_active()) return;
+    if (xrr_is_mirror_npc(npc_id)) return;   // covers player dummies (subset)
+    nm->send_npc_script_anim(static_cast<u32>(npc_id), anim, flags);
+}
+
+void xrr_send_npc_script_anim_clear(u16 npc_id)
+{
+    XrrNetManager* nm = XrrNetManager::get();
+    if (!nm || !nm->is_host() || !nm->is_session_active()) return;
+    if (xrr_is_mirror_npc(npc_id)) return;
+    nm->send_npc_script_anim_clear(static_cast<u32>(npc_id));
+}
+
 // Reuses the ALIFE_NPC_SCRIPT_ANIM wire shape with sentinel flags so the
 // peer's existing reader path handles prop attach/detach via the same dispatch
 // branch as regular script anims.  flags=0xFE = attach prop, 0xFD = detach prop;
@@ -180,7 +203,9 @@ void xrr_on_npc_prop_attach(u16 owner_id, pcstr section, bool attached)
 {
     if (!section || !section[0]) return;
     XrrNetManager* nm = XrrNetManager::get();
-    if (!nm || !nm->is_host()) return;
+    // Session gate (not just is_host): SOLO must not mint uid-map entries for
+    // every campfire prop — see xrr_send_npc_script_anim above.
+    if (!nm || !nm->is_host() || !nm->is_session_active()) return;
     if (xrr_is_mirror_npc(owner_id) || xrr_is_player_dummy(owner_id)) return;
 
     // Resolve owner — must be an online stalker NPC (not actor, not monster
@@ -203,6 +228,13 @@ void xrr_on_npc_prop_attach(u16 owner_id, pcstr section, bool attached)
 void xrr_on_object_net_spawn(CGameObject* obj)
 {
     if (!obj) return;
+
+    // A spawn on an id present in the destroyed-objects set means the engine
+    // recycled that id — the set entry no longer describes this object. Prune
+    // before any session gating so the stale entry can't reach a late joiner's
+    // JOIN_DESTROYED_OBJECTS replay. (Destroyed DestroyablePhysicsObjects and
+    // exploded explosives release their CSE, freeing the id for re-mint.)
+    xrr_destroyed_prune(obj->ID());
 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;

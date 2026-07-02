@@ -34,6 +34,20 @@ inline bool xrr_lua_pcall(lua_State* L, int nargs, int nresults, const char* ctx
     return false;
 }
 
+// Call a zero-arg global collector function and leave its table result on the
+// stack. Returns true with the table at -1; returns false with the stack
+// balanced when the function is missing, throws, or returns a non-table.
+// Shared scaffold of every "Lua collector → wire" emitter (join_sync bulks,
+// anomaly/artifact-path sync, achievement/route/encyclopedia join bulks).
+inline bool xrr_lua_collect_table(lua_State* L, const char* collector_fn, const char* err_tag)
+{
+    lua_getglobal(L, collector_fn);
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return false; }
+    if (!xrr_lua_pcall(L, 0, 1, err_tag)) return false;
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return false; }
+    return true;
+}
+
 // Push args first, then call fn by name. Handles not-found and pcall errors.
 // "Function not in _G" is silent (returns false) — many callbacks are optional.
 // For required callbacks, check the return value and log at the call site.
