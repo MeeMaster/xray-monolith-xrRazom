@@ -43,8 +43,8 @@ struct PendingSlotActivate {
 // An ALIFE_NPC_WEAPON_CHANGE can outrun the mirror it targets: ALIFE_ONLINE_BULK
 // only *queues* the spawn, so neither the uid↔client mapping (registered in
 // drain_pending_mirror_spawns) nor the CObject (online in the setup pass) exists
-// for several ticks. A change dispatched in that window used to be dropped — keyed
-// on the never-recycled sync-uid and held here until both are ready. Latest wins.
+// for several ticks. Changes dispatched in that window are keyed on the
+// never-recycled sync-uid and held here until both are ready. Latest wins.
 struct PendingWeaponChange {
     u32       sync_uid{ 0 };
     u8        slot{ 0 };

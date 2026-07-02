@@ -374,12 +374,8 @@ void xrr_handle_world_object_spawn(XrrReader& rd)
     if (!rd.good()) return;
 
     char sec_buf[128], vis_buf[256];
-    const size_t sec_len = section.len < 127 ? section.len : 127u;
-    std::memcpy(sec_buf, section.ptr, sec_len);
-    sec_buf[sec_len] = '\0';
-    const size_t vis_len = visual.len < 255 ? visual.len : 255u;
-    std::memcpy(vis_buf, visual.ptr, vis_len);
-    vis_buf[vis_len] = '\0';
+    xrr_copy_strview(sec_buf, section);
+    xrr_copy_strview(vis_buf, visual);
 
     // Recycled-id staleness guard (mirrors the world-item spawn path): honour
     // an existing mapping only while the mapped local SE still wears the wire
@@ -409,9 +405,7 @@ void xrr_handle_world_object_remove(XrrReader& rd)
     if (!rd.good()) return;
 
     char sec_buf[128];
-    const size_t sec_len = wire_sec.len < 127 ? static_cast<size_t>(wire_sec.len) : 127u;
-    std::memcpy(sec_buf, wire_sec.ptr, sec_len);
-    sec_buf[sec_len] = '\0';
+    xrr_copy_strview(sec_buf, wire_sec);
 
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;

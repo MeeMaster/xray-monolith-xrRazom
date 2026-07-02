@@ -329,11 +329,8 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 EBodyState body = (entry.flags & FLAG_CROUCH) ? eBodyStateCrouch : eBodyStateStand;
 
                 // entry.movement_type is the raw EMovementType enum value the host
-                // wrote in derive_stalker_initial_state (xrr_peer_proxy.cpp): Walk=0,
-                // Run=1, Stand=2. The previous "vtier" decoding here mismapped every
-                // case (Walk→Stand, Run→Walk, Stand→Run) and was only invisible
-                // because CAI_Stalker::UpdateCL used to override movement_type every
-                // frame from NET position deltas.
+                // wrote in derive_stalker_initial_state (xrr_peer_proxy.cpp):
+                // Walk=0, Run=1, Stand=2 — NOT a vtier; do not remap.
                 EMovementType mtype = static_cast<EMovementType>(entry.movement_type);
                 if (mtype != eMovementTypeWalk && mtype != eMovementTypeRun
                     && mtype != eMovementTypeStand)

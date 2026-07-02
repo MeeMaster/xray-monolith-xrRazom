@@ -251,7 +251,7 @@ enum class XrrMsgType : u8
     //   combat state.  Payload: u16 count, then per heli
     //     { u16 id, f32 px,py,pz, f32 qx,qy,qz,qw, u8 flags,
     //       [if flags&0x2: f32 enemy_x, enemy_y, enemy_z] }
-    //   flags: bit0 = dead, bit1 = has_enemy.  Peer interpolates pose at now-100ms
+    //   flags: bit0 = dead, bit1 = has_enemy, bit2 = flaming.  Peer interpolates pose at now-100ms
     //   and, when has_enemy, feeds enemy_pos into the mirror's m_enemy + runs
     //   UpdateWeapons so MGun fire-trail/tracers + rockets are produced by the
     //   heli's own code (local FX + local damage to the peer).

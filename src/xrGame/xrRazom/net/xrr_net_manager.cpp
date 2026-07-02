@@ -1085,6 +1085,19 @@ void XrrNetManager::relay_player_state_to_all_except(HSteamNetConnection exclude
     }
 }
 
+void XrrNetManager::relay_raw_reliable_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet)
+{
+    for (const auto& peer : m_players.peers())
+    {
+        if (peer.conn == exclude) continue;
+        SteamNetworkingSockets()->SendMessageToConnection(
+            peer.conn,
+            full_raw_packet.data(), full_raw_packet.size(),
+            k_nSteamNetworkingSend_Reliable,
+            nullptr);
+    }
+}
+
 void XrrNetManager::send_rpc_all_except(HSteamNetConnection exclude, XrrMsgType type, const xr_vector<u8>& payload)
 {
     if (m_players.peers().empty()) return;

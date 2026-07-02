@@ -91,11 +91,6 @@ void on_lua_spot_removed(u16 id, pcstr spot_type)
     }
 }
 
-void on_lua_spot_removed_all(u16 id)
-{
-    if (tl_in_remote_apply) return;
-}
-
 // ── Entity death ────────────────────────────────────────────────────────────
 
 void on_entity_died(u16 local_id)
@@ -282,6 +277,3 @@ void xrr_on_lua_spot_added(u16 id, pcstr spot_type, pcstr hint, bool serializabl
 
 void xrr_on_lua_spot_removed(u16 id, pcstr spot_type)
 { XrrPdaSync::on_lua_spot_removed(id, spot_type); }
-
-void xrr_on_lua_spot_removed_all(u16 id)
-{ XrrPdaSync::on_lua_spot_removed_all(id); }

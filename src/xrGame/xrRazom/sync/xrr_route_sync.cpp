@@ -122,10 +122,8 @@ void handle_opened(XrrReader& rd, lua_State* L, HSteamNetConnection sender)
         for (const auto& pr : pairs)
         {
             char a[64], b[64];
-            const size_t la = (pr.a.len < sizeof(a) - 1) ? pr.a.len : sizeof(a) - 1;
-            const size_t lb = (pr.b.len < sizeof(b) - 1) ? pr.b.len : sizeof(b) - 1;
-            std::memcpy(a, pr.a.ptr, la); a[la] = '\0';
-            std::memcpy(b, pr.b.ptr, lb); b[lb] = '\0';
+            xrr_copy_strview(a, pr.a);
+            xrr_copy_strview(b, pr.b);
             mgr->rpc_route_opened(a, b, sender);
         }
     }

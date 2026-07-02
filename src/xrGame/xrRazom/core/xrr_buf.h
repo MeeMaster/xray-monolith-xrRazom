@@ -40,6 +40,18 @@ struct XrrWriter
 
 struct XrrStrView { const char* ptr; u16 len; };
 
+// Copy a wire string view into a fixed stack buffer, truncating to the buffer
+// capacity and always NUL-terminating. Replaces the hand-rolled
+// min(len, N-1) + memcpy + '\0' idiom in the RPC handlers.
+template <size_t N>
+inline void xrr_copy_strview(char (&dst)[N], const XrrStrView& sv)
+{
+    static_assert(N > 0, "destination buffer must have room for the NUL");
+    const size_t n = sv.len < N - 1 ? sv.len : N - 1;
+    std::memcpy(dst, sv.ptr, n);
+    dst[n] = '\0';
+}
+
 struct XrrReader
 {
     const u8* p;

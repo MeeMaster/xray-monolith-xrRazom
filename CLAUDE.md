@@ -85,7 +85,7 @@ void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit&);
 
 **Never use `Local()` / `Remote()` flags to detect xrRazom mirrors** — those gate dormant vanilla MP paths. Use `xrr_is_mirror_npc(id)` / `xrr_is_player_dummy(id)` instead.
 
-Key engine files that call xrRazom: `Level_start.cpp`, `Level_Bullet_Manager.cpp`, `Actor.cpp`, `Actor_Network.cpp`, `CustomMonster.cpp`, `entity_alive.cpp`, `alife_update_manager.cpp`, `alife_storage_manager.cpp`, `CGameObject::net_Spawn`, `CEntityAlive::Die`, `CSoundPlayer::play()`.
+Key engine files that call xrRazom: `Level_start.cpp`, `Actor.cpp`, `Actor_Network.cpp`, `CustomMonster.cpp`, `entity_alive.cpp`, `alife_update_manager.cpp`, `alife_storage_manager.cpp`, `CGameObject::net_Spawn`, `CEntityAlive::Die`, `CSoundPlayer::play()`.
 
 ---
 
@@ -127,7 +127,7 @@ Never use `lua_pushnumber(L, (lua_Number)netid)` or take a `double netid` parame
 
 `xrRazom/gamedata/scripts/` — `ls` for the full set. Anchors:
 
-- `xrr_core.script` — init, module registration; caches `_G.GameManager = XrrNet()`.
+- `xrr_core.script` — init, module registration.
 - `xrr_callbacks.script` — lifecycle callbacks (`actor_on_first_update`, etc.).
 - `xrr_net_client.script` / `xrr_net_server.script` — peer-side / host-side RPC handlers.
 - `xrr_binder_player.script` — `CProxyStalker` Lua binder.
@@ -147,7 +147,7 @@ Never use `lua_pushnumber(L, (lua_Number)netid)` or take a `double netid` parame
 | `XrrAlife()` | `XrrAlifeType` | facade → `XrrNetManager` | Entity lifecycle, ID mapping, tasks |
 | `XrrWorld()` | `XrrWorldType` | facade → sync modules | Weather, anomalies, interactables, containers |
 
-`_G.GameManager = XrrNet()` — cached at module-load in `xrr_core.script` for session-level calls.
+There is no `_G.GameManager` global — scripts call `XrrNet()` (and the other accessors) directly.
 
 **DLL → Lua → DLL round-trips are forbidden.** If C++ fires a Lua callback and that callback's only work is to call back into C++ (XrrNet / XrrPlayers / engine methods), that is a loop — move the logic to C++.
 
@@ -157,7 +157,7 @@ Never use `lua_pushnumber(L, (lua_Number)netid)` or take a `double netid` parame
 
 ## Runtime topology
 
-- `XrrNetManager::instance()` — singleton; Lua sees it as `XrrNet()` (session/config only) and `_G.GameManager`.
+- `XrrNetManager::instance()` — singleton; Lua sees it as `XrrNet()` (session/config only).
 - `XrrNetManager::is_host()` — true on the server-side process. `IsGameTypeSingle()` is always true in Anomaly; ignore it entirely.
 - The GNS poll thread calls `enqueue()` on the inbound queue. `dispatch_pending()` drains it on the main game tick (`XrrNetManager::update`).
 - Join is two-phase: Phase A = host sends bulk snapshots; `JOIN_PRE_COMPLETE` closes Phase A and opens the peer's first-update gate. Phase B = real-time delta stream begins.

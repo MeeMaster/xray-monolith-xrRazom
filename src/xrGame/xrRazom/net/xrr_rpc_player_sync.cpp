@@ -45,15 +45,7 @@
 static void relay_reliable_to_others(XrrNetManager* mgr, HSteamNetConnection sender,
                                      const xr_vector<u8>& raw)
 {
-    for (const auto& peer : mgr->get_player_manager()->peers())
-    {
-        if (peer.conn == sender) continue;
-        SteamNetworkingSockets()->SendMessageToConnection(
-            peer.conn,
-            raw.data(), raw.size(),
-            k_nSteamNetworkingSend_Reliable,
-            nullptr);
-    }
+    mgr->relay_raw_reliable_except(sender, raw);
 }
 
 static CProxyStalker* resolve_proxy(XrrNetManager* mgr, u64 sender_netid, const char* tag)
@@ -193,15 +185,11 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     {
         SPHNetState state{};
         state.position           = pos;
-        // Match vanilla MP (Actor_Network.cpp:476) and xrRazom's PHYS_STATE_BULK
-        // convention: collapse previous_position to position on receive.  The
-        // wire's phys_prev_pos is a PLAYER_STATE-tick-old sample (~60ms), but
-        // CPHCharacter::set_State writes previous_position into body-interpolation
-        // slot 0, and CalculateInterpolationParams divides (pos - prev_pos) by
-        // fixed_step (~16ms) — feeding the 60ms delta in inflates the spline
-        // tangent ~3.75x and, combined with the m_radius Y offset added by
-        // CPHSimpleCharacter::get_State, lets ODE briefly sink the proxy body
-        // into terrain before contact resolution pulls it back out.
+        // Match vanilla MP (Actor_Network.cpp:476) and PHYS_STATE_BULK:
+        // collapse previous_position to position on receive. INVARIANT: never
+        // feed the ~60ms-old wire phys_prev_pos here — set_State's body
+        // interpolation divides (pos - prev_pos) by fixed_step (~16ms), so the
+        // inflated tangent lets ODE sink the proxy into terrain.
         state.previous_position  = pos;
         state.linear_vel         = phys_lin_vel;
         state.quaternion         = phys_quat;
@@ -381,9 +369,7 @@ static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sende
     if (!proxy) return;
 
     char sec_buf[128];
-    size_t sec_len = std::min(static_cast<size_t>(section.len), size_t(127));
-    std::memcpy(sec_buf, section.ptr, sec_len);
-    sec_buf[sec_len] = '\0';
+    xrr_copy_strview(sec_buf, section);
 
     const Fvector origin{ox, oy, oz};
     const Fvector velocity{vx, vy, vz};
@@ -573,9 +559,7 @@ static void handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
     u32   peer_local_id = rd.r_u32();
 
     char sec_buf[128];
-    size_t sec_len = std::min(static_cast<size_t>(section_sv.len), size_t(127));
-    std::memcpy(sec_buf, section_sv.ptr, sec_len);
-    sec_buf[sec_len] = '\0';
+    xrr_copy_strview(sec_buf, section_sv);
 
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (alife)
@@ -623,9 +607,7 @@ static void handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
     if (!alife) return;
 
     char sec_buf[128];
-    size_t sec_len = std::min(static_cast<size_t>(section_sv.len), size_t(127));
-    std::memcpy(sec_buf, section_sv.ptr, sec_len);
-    sec_buf[sec_len] = '\0';
+    xrr_copy_strview(sec_buf, section_sv);
 
     CSE_ALifeDynamicObject* best = nullptr;
 
@@ -900,13 +882,10 @@ static void handle_peer_anim(lua_State* L, XrrReader& rd, HSteamNetConnection se
     if (!proxy || !proxy->g_Alive()) return;
 
     char motion_buf[128];
-    size_t motion_len = std::min(static_cast<size_t>(motion.len), size_t(127));
-    std::memcpy(motion_buf, motion.ptr, motion_len);
-    motion_buf[motion_len] = '\0';
+    xrr_copy_strview(motion_buf, motion);
 
-    char item_buf[128] = {};
-    size_t item_len = std::min(static_cast<size_t>(item_sv.len), size_t(127));
-    std::memcpy(item_buf, item_sv.ptr, item_len);
+    char item_buf[128];
+    xrr_copy_strview(item_buf, item_sv);
 
     proxy->play_peer_anim(motion_buf, flags, duration, item_buf);
 

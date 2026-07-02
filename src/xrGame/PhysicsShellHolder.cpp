@@ -158,13 +158,13 @@ void CPhysicsShellHolder::PHHit(SHit& H)
 		const bool is_phys_prop = !smart_cast<CEntity*>(this) && !smart_cast<CInventoryItem*>(this);
 		const bool is_strike    = (H.type() == ALife::eHitTypeStrike);
 
-		// xrr (PHASE-1 PIVOT): host-authoritative kinematic for prop sync.
+		// xrRazom: host-authoritative kinematic prop sync.
 		//   - On HOST: character/proxy contact with active prop body fires
 		//     PHHit Strike → local applyHit drives the prop via ODE.  This
-		//     is the primary push mechanism now that detect_contact_push
-		//     kicks are disabled.  Without this local apply, the proxy can
-		//     only push via ODE contact-joint penetration resolution (weak,
-		//     no momentum transfer through the Strike notification).
+		//     is the primary push mechanism.  Without this local apply, the
+		//     proxy can only push via ODE contact-joint penetration
+		//     resolution (weak, no momentum transfer through the Strike
+		//     notification).
 		//   - On PEER: prop body is Disable()d by push_kinematic_snapshot →
 		//     applyHit queues forces that never integrate.  Harmless no-op.
 		// We keep the WIRE REPLICATION gate to avoid 75 Hz PHYS_IMPULSE spam

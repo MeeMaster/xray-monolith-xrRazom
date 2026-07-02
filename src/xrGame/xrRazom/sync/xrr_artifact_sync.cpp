@@ -23,11 +23,9 @@ static constexpr float IMPULSE_STRENGTH   = 20.f;  // correction impulse scalar 
 static u32 s_pos_accum = 0;
 
 // Live artifact ID registry — populated from CArtefact::net_Spawn, pruned from
-// net_Destroy.  Replaces the per-tick Level().Objects scan that previously
-// found host-side artifacts via smart_cast on every object.  Picked-up
-// artifacts stay in the set; the emit-time H_Parent()/CanBeInvisible() filter
-// in xrr_artifact_pos_host_tick handles transient ineligibility, and stale
-// IDs are lazy-GC'd when net_Find returns null.
+// net_Destroy. Picked-up artifacts stay in the set; the emit-time
+// H_Parent()/CanBeInvisible() filter in xrr_artifact_pos_host_tick handles
+// transient ineligibility, and stale IDs are lazy-GC'd when net_Find is null.
 static std::unordered_set<u16> s_known_artifacts;
 
 void xrr_artifact_register(u16 local_id)
@@ -245,10 +243,7 @@ void xrr_on_artifact_revealed(u16 local_id)
     XrrWriter w;
     w.w_u32(host_id);
 
-    if (mgr->is_host())
-        mgr->send_rpc_all(XrrMsgType::ARTIFACT_REVEAL, w.buf);
-    else
-        mgr->send_to_host_reliable(XrrMsgType::ARTIFACT_REVEAL, w.buf);
+    mgr->send_up_or_fanout(XrrMsgType::ARTIFACT_REVEAL, w.buf);
 }
 
 void xrr_handle_artifact_reveal(XrrReader& rd)

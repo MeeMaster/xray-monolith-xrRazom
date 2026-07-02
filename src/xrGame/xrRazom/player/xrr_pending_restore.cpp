@@ -134,9 +134,8 @@ void XrrPendingRestore::try_restore()
             continue;
         }
 
+        // Spawn_Write below w_begin()s the packet itself — no manual header.
         NET_Packet packet;
-        packet.w_begin(M_SPAWN);
-        packet.w_stringZ(item.section.c_str());
 
         CSE_Abstract* tmp = alife->spawn_item(
             item.section.c_str(), pos, lvid, gvid, parent_id, false);

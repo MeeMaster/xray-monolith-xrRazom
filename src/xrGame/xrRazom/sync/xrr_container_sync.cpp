@@ -34,12 +34,22 @@
 
 static xr_map<u16, u32> s_suppressed_items;  // item_id → timestamp
 
-static bool is_container_side(CObject* obj)
+// Container classification — the wire `kind` byte: 0 = inv_box, 1 = corpse,
+// 0xFF = not a container. One derivation shared by the suppression seam and
+// xrr_notify_container_move (which used to re-derive it inline).
+static u8 classify_container(CObject* obj)
 {
     if (smart_cast<CInventoryBox*>(obj))
-        return true;
+        return 0;
     CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
-    return ea && !ea->g_Alive();
+    if (ea && !ea->g_Alive())
+        return 1;
+    return 0xFF;
+}
+
+static bool is_container_side(CObject* obj)
+{
+    return classify_container(obj) != 0xFF;
 }
 
 // Bar gladiator arena gear boxes (bar_arena_inventory_box / _box_2) are story
@@ -133,45 +143,19 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     if (!from_obj || !to_obj)
         return;
 
-    // Classify sides — one must be a container, the other the actor.
+    // Classify sides — one must be a container, the other the actor. Box beats
+    // corpse, `from` beats `to` (same precedence the old inline derivation had).
+    const u8 from_kind = classify_container(from_obj);
+    const u8 to_kind   = classify_container(to_obj);
+
     u8  kind          = 0xFF;
     u32 container_id  = 0;
     u8  action        = 0;   // 0 = TAKE, 1 = PUT
 
-    CInventoryBox* from_box = smart_cast<CInventoryBox*>(from_obj);
-    CInventoryBox* to_box   = smart_cast<CInventoryBox*>(to_obj);
-
-    if (from_box)
-    {
-        kind         = 0;   // inv_box
-        container_id = from_id;
-        action       = 0;   // TAKE from box
-    }
-    else if (to_box)
-    {
-        kind         = 0;
-        container_id = to_id;
-        action       = 1;   // PUT into box
-    }
-    else
-    {
-        // Check for dead NPC (corpse)
-        CEntityAlive* from_ea = smart_cast<CEntityAlive*>(from_obj);
-        CEntityAlive* to_ea   = smart_cast<CEntityAlive*>(to_obj);
-
-        if (from_ea && !from_ea->g_Alive())
-        {
-            kind         = 1;   // corpse
-            container_id = from_id;
-            action       = 0;   // TAKE from corpse
-        }
-        else if (to_ea && !to_ea->g_Alive())
-        {
-            kind         = 1;
-            container_id = to_id;
-            action       = 1;   // PUT into corpse
-        }
-    }
+    if      (from_kind == 0) { kind = 0; container_id = from_id; action = 0; }  // TAKE from box
+    else if (to_kind   == 0) { kind = 0; container_id = to_id;   action = 1; }  // PUT into box
+    else if (from_kind == 1) { kind = 1; container_id = from_id; action = 0; }  // TAKE from corpse
+    else if (to_kind   == 1) { kind = 1; container_id = to_id;   action = 1; }  // PUT into corpse
 
     if (kind == 0xFF)
         return;
@@ -206,10 +190,7 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     w.w_u32(host_id);
     XrrItemSnapshot::from_item(itm).write(w);
 
-    if (mgr->is_host())
-        mgr->send_rpc_all(XrrMsgType::CONTAINER_DELTA, w.buf);
-    else
-        mgr->send_to_host_reliable(XrrMsgType::CONTAINER_DELTA, w.buf);
+    mgr->send_up_or_fanout(XrrMsgType::CONTAINER_DELTA, w.buf);
 }
 
 // ── Deferred UI refresh ─────────────────────────────────────────────────────
@@ -498,10 +479,10 @@ static void container_release_item(u16 item_id)
 // CSE before Spawn_Write. apply_se_data_to_cse (parts blob) and the deferred
 // apply_to (remaining_uses / upgrades) still run on top; their condition/addon
 // writes become no-ops since the values now already match.
-static CSE_Abstract* spawn_item_with_snapshot(CALifeSimulator* alife,
-                                              const XrrItemSnapshot& snap,
-                                              const Fvector& pos, u32 lvid, u16 gvid,
-                                              u16 parent_id)
+CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
+                                           const XrrItemSnapshot& snap,
+                                           const Fvector& pos, u32 lvid, u16 gvid,
+                                           u16 parent_id)
 {
     if (!alife) return nullptr;
 
@@ -526,6 +507,12 @@ static CSE_Abstract* spawn_item_with_snapshot(CALifeSimulator* alife,
             wpn->a_elapsed = static_cast<u16>(snap.ammo_elapsed);
             wpn->ammo_type = snap.ammo_type;
             wpn->m_addon_flags.assign(snap.addon_state);
+            // NOTE: the underbarrel GL round (snap.gl_grenades) is deliberately NOT
+            // baked here. net_Spawn's SP branch sets iAmmoElapsed2 but never fills
+            // m_magazine2, and GetCanonicalMagazines (the from_item capture) reads
+            // m_magazine2.size() in normal mode — so it would still capture 0. The
+            // deferred apply_to reconciles the live GL post-online; the loaded-round
+            // count surviving a rejoin is a separate, wider limitation.
         }
     };
 
@@ -713,8 +700,8 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
         for (u32 i = keep_count; i < static_cast<u32>(host_entries.size()); ++i)
         {
             CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-            CSE_Abstract* se = spawn_item_with_snapshot(alife, *host_entries[i],
-                                                        pos, lvid, gvid, local_id);
+            CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, *host_entries[i],
+                                                            pos, lvid, gvid, local_id);
             if (se)
             {
                 ++spawned;
@@ -841,7 +828,7 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
         u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
 
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-        CSE_Abstract* se = spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, local_cont_id);
+        CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, local_cont_id);
         if (se)
         {
             xrr_defer_item_props(se->ID, snap);

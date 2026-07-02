@@ -47,6 +47,9 @@ void xrr_handle_stalker_planner_edge(XrrReader& rd);
 
 #if XRR_RPC_STATS
 
+// ROT WARNING: this table is compiled only under XRR_RPC_STATS 1, so it drifts
+// silently as XrrMsgType grows — when enabling stats, diff it against the enum
+// in xrr_net_rpc.h first (missing entries fall through to the hex default).
 static const char* xrr_msg_type_name(u8 t)
 {
     switch (static_cast<XrrMsgType>(t))

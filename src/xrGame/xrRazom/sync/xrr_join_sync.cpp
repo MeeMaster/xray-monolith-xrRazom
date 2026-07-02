@@ -85,11 +85,8 @@ void info_portions(HSteamNetConnection conn, u64 netid)
 
 void actor_pstor(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
-    lua_getglobal(L, "xrr_get_actor_pstor");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
-    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinActorPstor: xrr_get_actor_pstor()"))
+    if (!xrr_lua_collect_table(L, "xrr_get_actor_pstor", "SyncJoinActorPstor: xrr_get_actor_pstor()"))
         return;
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
     // stack: pstor_table
 
     JoinBulkChunker c(conn, XrrMsgType::JOIN_ACTOR_PSTOR);
@@ -328,11 +325,9 @@ void entities(HSteamNetConnection conn, u64 netid, lua_State* L)
 //   [8..14] psi  : active(1/0), Y, M, D, h, mi, s
 void emission(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
-    lua_getglobal(L, "xrr_collect_emission_state");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
-    if (!xrr_lua_pcall(L, 0, 1, "XrrJoinSync::emission: xrr_collect_emission_state()"))
+    if (!xrr_lua_collect_table(L, "xrr_collect_emission_state",
+                               "XrrJoinSync::emission: xrr_collect_emission_state()"))
         return;
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
 
     auto num = [&](int i) -> u32 {
         lua_rawgeti(L, -1, i);                       // table stays at -2 while value at -1
@@ -490,11 +485,9 @@ void write_task_shadow_meta(XrrWriter& w, u32 target_id)
 
 void interactables(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
-    lua_getglobal(L, "xrr_collect_interactable_states");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
-    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinInteractables: xrr_collect_interactable_states()"))
+    if (!xrr_lua_collect_table(L, "xrr_collect_interactable_states",
+                               "SyncJoinInteractables: xrr_collect_interactable_states()"))
         return;
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
 
     const int len = static_cast<int>(lua_objlen(L, -1));
     if (len < 3) { lua_pop(L, 1); return; }
@@ -546,11 +539,9 @@ void interactables(HSteamNetConnection conn, u64 netid, lua_State* L)
 
 void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
-    lua_getglobal(L, "xrr_collect_anomaly_zone_states");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
-    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinAnomalyZones: xrr_collect_anomaly_zone_states()"))
+    if (!xrr_lua_collect_table(L, "xrr_collect_anomaly_zone_states",
+                               "SyncJoinAnomalyZones: xrr_collect_anomaly_zone_states()"))
         return;
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
 
     // Flat table layout:
     // [1]  = zone_layer_count
@@ -752,11 +743,9 @@ void telekinesis_objects(HSteamNetConnection conn, u64 netid)
 
 void artifact_paths(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
-    lua_getglobal(L, "xrr_collect_artifact_paths");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
-    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinArtifactPaths: xrr_collect_artifact_paths()"))
+    if (!xrr_lua_collect_table(L, "xrr_collect_artifact_paths",
+                               "SyncJoinArtifactPaths: xrr_collect_artifact_paths()"))
         return;
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
 
     int idx = 1;
 

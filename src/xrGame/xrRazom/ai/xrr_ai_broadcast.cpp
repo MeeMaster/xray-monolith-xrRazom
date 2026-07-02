@@ -171,16 +171,10 @@ static u8 derive_monster_ability(CBaseMonster* m)
     if (m->xrr_ability != MA_NONE)
         return m->xrr_ability;
 
-    // All 3rd-level controls that used to map to MA_xxx ability bytes are now
-    // synced via vanilla-com-on-mirror, carried on MONSTER_CONTROL_EDGE:
-    //   eControlJump          → MCE_JUMP_BEGIN
-    //   eControlRotationJump  → MCE_ROT_JUMP_BEGIN
-    //   eControlThreaten      → MCE_THREATEN_BEGIN
-    //   eComCustom1 (psy_hit) → MCE_PSY_HIT_BEGIN
-    // eControlRunAttack rarely fires in practice; the real attack-while-running
-    // animation is CStateMonsterAttackOnRun → MA_ATTACK_ON_RUN_L/R override-poll
-    // (below).  All rising-edge detection for these coms lives in
-    // extract_and_dispatch_global via AiSentState::last_xrr_action.
+    // 3rd-level controls (jump / rotation-jump / threaten / psy-hit) sync via
+    // vanilla-com-on-mirror, carried on MONSTER_CONTROL_EDGE — rising-edge
+    // detection lives in extract_and_dispatch_global (last_xrr_action). The
+    // ability byte only carries the poll-detected overrides below.
 
     // Inspectable abilities detected by polling.
     if (auto* burer = smart_cast<CBurer*>(m))
@@ -869,11 +863,8 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
             prev.last_weapon_section = cur.weapon_section;
         }
 
-        // Bullet fire is no longer derived here from an ammo-elapsed delta — every
-        // shell is sourced directly from the host's CWeaponMagazined::OnShot and
-        // shipped on the reliable, un-gated NPC_SHOTS channel (see xrr_on_weapon_shot
-        // / XrrAiBroadcast::flush_npc_shots). That removes the sampling/aliasing
-        // that under-fired discrete weapons on the view-gated bulk stream.
+        // Bullet fire ships per-shell on the reliable NPC_SHOTS channel
+        // (xrr_on_weapon_shot → flush_npc_shots), never on this bulk stream.
     }
 }
 

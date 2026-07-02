@@ -32,7 +32,7 @@ void xrr_mark_send_to_peer_transfer(u16 item_id);
 bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap);
 
 // Spawn a fresh default item of `section` into the local actor's inventory via
-// the same working client-spawn (CALifeSimulator__spawn_item2 with the real
+// the same working client-spawn (xrr_spawn_item_with_snapshot with the real
 // actor id). The Bar gladiator arena uses this to deliver the match loadout on
 // the PEER: the vanilla bar_arena_teleport loadout uses alife_create(...,AC_ID),
 // which errors on a client ("alife():object invalid id specified" — clients

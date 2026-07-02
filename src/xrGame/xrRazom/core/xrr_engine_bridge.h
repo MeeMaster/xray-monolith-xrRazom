@@ -306,8 +306,7 @@ void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete);
 // PeerDb drops the item immediately — alife_release bypasses
 // CActor::OnItemDrop, so without this workshop ingredient consumption,
 // depleted toolkits, degrade-to-zero, and attached scopes leave ghost
-// entries until the snapshot heartbeat catches up. Gates Commit 6
-// (workshop hack removal).
+// entries until the snapshot heartbeat catches up.
 // No-op on host, outside an active session, or for non-actor items.
 void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id);
 
@@ -716,10 +715,10 @@ void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id);
 // Map-spot Lua seams (level_script.cpp luabind wrappers) — called BEFORE/AFTER
 // the wrapper touches CMapManager so xrRazom replicates PDA spot placement.
 // Re-entrancy guarded internally (remote applies don't echo back to the wire);
-// no-ops outside an active session.
+// no-ops outside an active session. map_remove_object_spot_all is deliberately
+// NOT replicated (decision 2026-07-02) — no known co-op consumer.
 void xrr_on_lua_spot_added(u16 id, pcstr spot_type, pcstr hint, bool serializable);
 void xrr_on_lua_spot_removed(u16 id, pcstr spot_type);
-void xrr_on_lua_spot_removed_all(u16 id);
 
 // Called from _give_news (script_game_object_inventory_owner.cpp): queue a
 // host→peers GAME_NEWS broadcast, flushed once per tick so the Lua-registered

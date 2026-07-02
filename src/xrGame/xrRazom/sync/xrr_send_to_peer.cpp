@@ -9,11 +9,6 @@
 #include "alife_simulator.h"
 #include "ai_object_location.h"
 
-extern CSE_Abstract* CALifeSimulator__spawn_item2(
-    CALifeSimulator* self, LPCSTR section, const Fvector& position,
-    u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id,
-    ALife::_OBJECT_ID id_parent);
-
 // ── In-flight transfer suppression ──────────────────────────────────────────
 // Mirrors xrr_is_trade_transfer in xrr_trade_sync.cpp.  The actor's
 // OnItemDrop bridge fires during local destruction of the gifted item; the
@@ -61,8 +56,15 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
     const u16      gvid = go->ai_location().game_vertex_id();
     const u16      parent_id = static_cast<u16>(actor_obj->ID());
 
-    CSE_Abstract* se = CALifeSimulator__spawn_item2(
-        alife, snap.section.c_str(), pos, lvid, gvid, parent_id);
+    // Bake the snapshot into the spawn packet (condition/ammo/addon_state/GL/
+    // upgrades) so the item materialises fully-formed. A plain spawn would come
+    // online at the section default, and the actor's OnItemTake fires from_item →
+    // INV_ITEM_OP ADD *before* the deferred apply_to runs — recording the default
+    // into the host's PeerDb. The live weapon still gets corrected by apply_to,
+    // but the peer's next rejoin restores the (default) PeerDb entry, so a gifted
+    // modified weapon reverts to its section default (attachments + upgrades lost).
+    // Same race the container/corpse loot path already bakes around.
+    CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, parent_id);
 
     if (!se)
     {
@@ -71,11 +73,18 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
         return false;
     }
 
-    // Defer apply: server entity exists now, but the CInventoryItem online
-    // object materialises a few ticks later.  xrr_tick_pending_item_props
-    // polls and calls snap.apply_to when net_Find resolves.  xrr_defer_item_props
-    // also applies snap's per-item se_object blob (parts/PDA-info/…) to the CSE
-    // immediately, before the item's Lua binder runs.
+    // Mark the freshly-spawned id so the actor's OnItemTake treats it as an
+    // in-flight gift (xrr_on_actor_item_take) — skip the world-item PICKUP channel
+    // (there is no ground item to destroy; an unmapped host_id=0 would trip the
+    // host's position/section search-and-destroy) and emit only the INV_ITEM_OP
+    // ADD, which now carries the baked-correct state.
+    xrr_mark_send_to_peer_transfer(static_cast<u16>(se->ID));
+
+    // Defer apply: server entity exists now, but the CInventoryItem online object
+    // materialises a few ticks later. xrr_tick_pending_item_props polls and calls
+    // snap.apply_to when net_Find resolves (post-online safety net on top of the
+    // bake). xrr_defer_item_props also applies snap's per-item se_object blob
+    // (parts/PDA-info/…) to the CSE immediately, before the item's Lua binder runs.
     xrr_defer_item_props(se->ID, snap);
     return true;
 }

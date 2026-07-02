@@ -438,7 +438,6 @@ void map_remove_object_spot(u16 id, LPCSTR spot_type)
 void map_remove_all_object_spots(u16 id)
 {
 	Level().MapManager().RemoveAllMapLocationsById(id);
-	xrr_on_lua_spot_removed_all(id);  // xrRazom
 }
 
 CUIStatic* map_get_spot_static(u16 id, LPCSTR spot_type)

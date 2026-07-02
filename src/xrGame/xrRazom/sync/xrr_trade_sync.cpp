@@ -172,6 +172,28 @@ void xrr_send_trader_stock(HSteamNetConnection peer, u32 npc_host_id)
     Msg("[xrRazom] send_trader_stock: npc=%u items=%u chunks=%u", npc_host_id, total, chunks);
 }
 
+// "Same item" condition tolerances. Two deliberately DIFFERENT values — kept
+// as-is by decision (2026-07-02): unifying would change matching at the
+// boundary. MATCH = live-object match for delta/buy (find_tradable_item);
+// STOCK = cached peer-side stock bookkeeping (TRADER_DELTA remove).
+static constexpr float XRR_TRADE_COND_TOL_MATCH = 0.01f;
+static constexpr float XRR_TRADE_COND_TOL_STOCK = 0.02f;
+
+// Defensive slot teardown before destruction — shared by the single-item and
+// bulk destroy paths. A freed-but-still-slotted weapon is a UAF for the AI
+// best-weapon evaluator (ffGetTheBestWeapon -> ItemFromSlot ->
+// GetSuitableAmmoTotal on freed memory); the manual container filters only
+// scrub m_all/m_ruck/m_belt, never m_slots. DropItem is the engine's own slot
+// teardown (nulls m_slots[CurrSlot()] + removes from m_all + m_pInventory).
+static void drop_slot_before_destroy(CInventoryOwner* owner, CObject* obj)
+{
+    CInventoryItem* inv = smart_cast<CInventoryItem*>(obj);
+    if (inv && inv->m_pInventory == &owner->inventory()
+            && inv->CurrPlace() == eItemPlaceSlot   // DropItem switch needs this (NODEFAULT)
+            && owner->inventory().InSlot(inv))
+        owner->inventory().DropItem(&inv->object(), true, true);   // CGameObject*, not raw CObject*
+}
+
 // ── Single-item detach + destroy ────────────────────────────────────────────
 // Removes one item from the owner's inventory containers + parent BEFORE
 // queueing its (async) destruction. Without the synchronous detach the item
@@ -190,16 +212,7 @@ static void detach_and_destroy_item(CInventoryOwner* owner, PIItem item)
         if (active->object().ID() == id)
             owner->inventory().SetActiveSlot(NO_ACTIVE_SLOT);
 
-    // A slotted item must leave m_slots before destruction — the manual filter
-    // below only scrubs m_all/m_ruck/m_belt, so a freed-but-slotted weapon
-    // dangles for the AI best-weapon evaluator (ffGetTheBestWeapon ->
-    // ItemFromSlot -> GetSuitableAmmoTotal = UAF). DropItem is the engine's slot
-    // teardown (nulls m_slots[CurrSlot()] + removes from m_all + m_pInventory).
-    if (CInventoryItem* inv = smart_cast<CInventoryItem*>(obj))
-        if (inv->m_pInventory == &owner->inventory()
-                && inv->CurrPlace() == eItemPlaceSlot   // DropItem switch needs this (NODEFAULT)
-                && owner->inventory().InSlot(inv))
-            owner->inventory().DropItem(&item->object(), true, true);
+    drop_slot_before_destroy(owner, obj);
 
     auto filter = [id](TIItemContainer& c) {
         c.erase(std::remove_if(c.begin(), c.end(), [id](PIItem it) {
@@ -229,7 +242,7 @@ static PIItem find_tradable_item(CInventoryOwner* owner, const XrrItemSnapshot& 
         CObject& io = item->object();
         if (io.getDestroy()) continue;
         if (xr_strcmp(io.cNameSect().c_str(), snap.section.c_str()) != 0) continue;
-        if (_abs(item->GetCondition() - snap.condition) > 0.01f) continue;
+        if (_abs(item->GetCondition() - snap.condition) > XRR_TRADE_COND_TOL_MATCH) continue;
         return item;
     }
     return nullptr;
@@ -300,20 +313,11 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
     {
         // Defensive slot teardown: the kill set is built from m_ruck so nothing
         // here should be slotted — but if an item somehow is, it MUST leave its
-        // slot before destruction (the fast manual filter below only scrubs
-        // m_all/m_ruck/m_belt, not m_slots — a freed-but-still-slotted weapon
-        // is a UAF for the AI best-weapon evaluator: ffGetTheBestWeapon ->
-        // ItemFromSlot -> GetSuitableAmmoTotal on freed memory). DropItem is
-        // the engine's own slot teardown.
+        // slot before destruction (see drop_slot_before_destroy).
         for (size_t i = 0; i < to_destroy.size(); ++i)
         {
             CObject* obj = Level().Objects.net_Find(to_destroy[i]);
-            if (!obj) continue;
-            CInventoryItem* inv = smart_cast<CInventoryItem*>(obj);
-            if (inv && inv->m_pInventory == &owner->inventory()
-                    && inv->CurrPlace() == eItemPlaceSlot   // DropItem switch needs this (NODEFAULT)
-                    && owner->inventory().InSlot(inv))
-                owner->inventory().DropItem(&inv->object(), true, true);
+            if (obj) drop_slot_before_destroy(owner, obj);
         }
 
         // Build a set for O(1) lookup, then filter each container in one pass.
@@ -579,7 +583,7 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& s
                 for (size_t j = 0; j < ps.items.size(); ++j)
                 {
                     if (ps.items[j].section == snap.section &&
-                        _abs(ps.items[j].condition - snap.condition) < 0.02f)
+                        _abs(ps.items[j].condition - snap.condition) < XRR_TRADE_COND_TOL_STOCK)
                     {
                         ps.items.erase(ps.items.begin() + j);
                         break;

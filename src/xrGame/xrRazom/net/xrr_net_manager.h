@@ -593,6 +593,18 @@ public:
     // Generalisation of relay_player_state_to_all_except used by host-fanout
     // RPCs that re-broadcast peer-originated deltas (e.g. PDA spot deltas).
     void    send_rpc_all_except(HSteamNetConnection exclude, XrrMsgType type, const xr_vector<u8>& payload);
+    // Raw reliable relay of a full inbound packet (type byte included) to every
+    // peer except `exclude`. Reliable twin of relay_player_state_to_all_except;
+    // shared by the player-sync handlers and the INTERACT/DOOR_STATE dispatcher.
+    void    relay_raw_reliable_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet);
+    // Reliable "up or fan out": host broadcasts to all peers, peer sends to host.
+    // The canonical routing for symmetric any-originator events.
+    void    send_up_or_fanout(XrrMsgType type, const xr_vector<u8>& payload);
+    // Any↔any event routing: host re-broadcasts to every peer except the
+    // originator (Invalid = locally originated → degenerates to all); peer
+    // sends its only connection (the host).
+    void    route_any_to_any(XrrMsgType type, const xr_vector<u8>& payload,
+                             HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
 
     // PDA notification broadcast — host → all peers.
     void    rpc_game_news(pcstr caption, pcstr text, pcstr texture,

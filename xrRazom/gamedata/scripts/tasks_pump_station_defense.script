@@ -106,18 +106,6 @@ function xr_conditions.pump_station_defense_task_precondition()
 	-- skip checks if debugging
 	if _DEBUG then return true end
 	
-	-- check nobody is/is going there
-	-- nevermind
-	-- local sm = SIMBOARD.smarts_by_names['mar_smart_terrain_5_8']
-	-- local id = sm.id
-	-- local sim = alife()
-	-- for sid in pairs(SIMBOARD.squads) do
-		-- local squad = sim:object(sid)
-		-- if squad and squad.assigned_target_id == id then
-			-- -- printf('squad %s has assigned pump station', squad:name())
-			-- return false
-		-- end
-	-- end
 	-- available only after 14 days
 	return math.floor((game.get_game_time():diffSec(level.get_start_time())) / (60*60*24)) >= 14
 end
@@ -137,7 +125,6 @@ function xr_conditions.pump_station_defense_task_need_end_talk()
 	return M.stage and M.stage > 3
 end
 function xr_conditions.pump_station_defense_task_commander_replaced()
-	-- printf('pump_station_defense_task_commander_replaced: %s, stage %s',M.commader_replaced and M.commader_replaced, M.stage and M.stage)
 	return M.stage and M.stage > 3 and M.commader_replaced
 end
 

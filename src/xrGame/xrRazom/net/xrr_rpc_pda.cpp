@@ -98,9 +98,7 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         XrrStrView spot   = rd.r_str();
         Msg("[xrRazom][PDA] MAP_SPOT_DELTA ROLE_ADD srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
         char spot_buf[128];
-        const size_t copy_len = (spot.len < sizeof(spot_buf) - 1) ? spot.len : sizeof(spot_buf) - 1;
-        std::memcpy(spot_buf, spot.ptr, copy_len);
-        spot_buf[copy_len] = '\0';
+        xrr_copy_strview(spot_buf, spot);
         XrrPdaSync::recv_delta_role_add(srv_id, spot_buf);
         break;
     }
@@ -110,9 +108,7 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         XrrStrView spot   = rd.r_str();
         Msg("[xrRazom][PDA] MAP_SPOT_DELTA ROLE_REMOVE srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
         char spot_buf[128];
-        const size_t copy_len = (spot.len < sizeof(spot_buf) - 1) ? spot.len : sizeof(spot_buf) - 1;
-        std::memcpy(spot_buf, spot.ptr, copy_len);
-        spot_buf[copy_len] = '\0';
+        xrr_copy_strview(spot_buf, spot);
         XrrPdaSync::recv_delta_role_remove(srv_id, spot_buf);
         break;
     }
@@ -139,13 +135,9 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         XrrStrView hint   = rd.r_str();
         Msg("[xrRazom][PDA] MAP_SPOT_DELTA STERRAIN_ADD srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
         char spot_buf[128];
-        const size_t copy_len = (spot.len < sizeof(spot_buf) - 1) ? spot.len : sizeof(spot_buf) - 1;
-        std::memcpy(spot_buf, spot.ptr, copy_len);
-        spot_buf[copy_len] = '\0';
+        xrr_copy_strview(spot_buf, spot);
         char hint_buf[512];
-        const size_t hint_len = (hint.len < sizeof(hint_buf) - 1) ? hint.len : sizeof(hint_buf) - 1;
-        std::memcpy(hint_buf, hint.ptr, hint_len);
-        hint_buf[hint_len] = '\0';
+        xrr_copy_strview(hint_buf, hint);
         XrrPdaSync::recv_delta_sterrain_add(srv_id, spot_buf, hint_buf);
         break;
     }
@@ -155,9 +147,7 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         XrrStrView spot   = rd.r_str();
         Msg("[xrRazom][PDA] MAP_SPOT_DELTA STERRAIN_REMOVE srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
         char spot_buf[128];
-        const size_t copy_len = (spot.len < sizeof(spot_buf) - 1) ? spot.len : sizeof(spot_buf) - 1;
-        std::memcpy(spot_buf, spot.ptr, copy_len);
-        spot_buf[copy_len] = '\0';
+        xrr_copy_strview(spot_buf, spot);
         XrrPdaSync::recv_delta_sterrain_remove(srv_id, spot_buf);
         break;
     }
@@ -176,13 +166,9 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
             srv_id, (int)spot.len, spot.ptr, (int)section.len, section.ptr,
             (int)hint.len, hint.ptr);
         char spot_buf[128], sec_buf[128], hint_buf[256];
-        auto copy_sv = [](char* dst, size_t cap, XrrStrView sv) {
-            const size_t n = (sv.len < cap - 1) ? sv.len : cap - 1;
-            std::memcpy(dst, sv.ptr, n); dst[n] = '\0';
-        };
-        copy_sv(spot_buf, sizeof(spot_buf), spot);
-        copy_sv(sec_buf,  sizeof(sec_buf),  section);
-        copy_sv(hint_buf, sizeof(hint_buf), hint);
+        xrr_copy_strview(spot_buf, spot);
+        xrr_copy_strview(sec_buf,  section);
+        xrr_copy_strview(hint_buf, hint);
         XrrPdaSync::recv_delta_stash_add(srv_id, spot_buf, sec_buf, x, y, z, lvid, gvid, hint_buf);
         break;
     }
@@ -194,13 +180,9 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         Msg("[xrRazom][PDA] MAP_SPOT_DELTA STASH_REMOVE srv=%u spot=%.*s item=%.*s",
             srv_id, (int)spot.len, spot.ptr, (int)item_section.len, item_section.ptr);
         char spot_buf[128];
-        size_t copy_len = (spot.len < sizeof(spot_buf) - 1) ? spot.len : sizeof(spot_buf) - 1;
-        std::memcpy(spot_buf, spot.ptr, copy_len);
-        spot_buf[copy_len] = '\0';
+        xrr_copy_strview(spot_buf, spot);
         char item_buf[128];
-        copy_len = (item_section.len < sizeof(item_buf) - 1) ? item_section.len : sizeof(item_buf) - 1;
-        std::memcpy(item_buf, item_section.ptr, copy_len);
-        item_buf[copy_len] = '\0';
+        xrr_copy_strview(item_buf, item_section);
         XrrPdaSync::recv_delta_stash_remove(srv_id, spot_buf, item_buf);
         break;
     }

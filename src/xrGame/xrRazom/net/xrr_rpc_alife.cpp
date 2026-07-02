@@ -293,9 +293,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         }
 
         char sec_buf[128];
-        size_t sec_len = std::min(static_cast<size_t>(section.len), size_t(127));
-        std::memcpy(sec_buf, section.ptr, sec_len);
-        sec_buf[sec_len] = '\0';
+        xrr_copy_strview(sec_buf, section);
 
         // Use origin + velocity sent by host — no need to recompute on peer.
         PendingPeerGrenade e;
@@ -400,9 +398,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
             if (local_id == u16(-1)) continue;
 
             char path_buf[256];
-            size_t plen = std::min(static_cast<size_t>(path.len), size_t(255));
-            std::memcpy(path_buf, path.ptr, plen);
-            path_buf[plen] = '\0';
+            xrr_copy_strview(path_buf, path);
 
             lua_getglobal(L, "OnArtifactPath");
             if (lua_isfunction(L, -1))

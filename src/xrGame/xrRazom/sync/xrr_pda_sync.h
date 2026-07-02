@@ -26,7 +26,6 @@ namespace XrrPdaSync
     // these hooks short-circuit and don't echo the placement back to the wire.
     void on_lua_spot_added       (u16 id, pcstr spot_type, pcstr hint, bool serializable);
     void on_lua_spot_removed     (u16 id, pcstr spot_type);
-    void on_lua_spot_removed_all (u16 id);
 
     // RAII scope guard — set/clear the per-thread "applying remote delta" flag
     // used by the Lua-seam hooks above. Stack-only; cheap.

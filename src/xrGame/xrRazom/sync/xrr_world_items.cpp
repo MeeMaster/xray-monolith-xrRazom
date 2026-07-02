@@ -716,33 +716,55 @@ static bool try_link_existing_world_item(u32 host_item_id, const char* section,
     return true;
 }
 
-void xrr_handle_world_item_spawn(XrrReader& rd)
+// Shared wire layout of a world-item record — used verbatim by
+// WORLD_ITEM_SPAWN and each JOIN_WORLD_ITEMS entry. The trailing per-item
+// se_object blob is NOT part of this struct: callers drain it themselves via
+// xrr_read_item_se_data once the local id is resolved.
+struct XrrWorldItemWire
 {
-    u32 host_item_id   = rd.r_u32();
-    XrrStrView section = rd.r_str();
-    float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
-    u32   lvid         = rd.r_u32();
-    u16   gvid         = rd.r_u16();
-    float condition    = rd.r_f32();
-    u16   ammo_elapsed = rd.r_u16();
-    u8    ammo_type    = rd.r_u8();
-    u8    addon_state  = rd.r_u8();
-    u32   source_npc   = rd.r_u32();
+    u32   host_item_id;
+    char  sec_buf[128];
+    float x, y, z;
+    u32   lvid;
+    u16   gvid;
+    float condition;
+    u16   ammo_elapsed;
+    u8    ammo_type;
+    u8    addon_state;
+    u32   source_npc;
     xr_vector<xr_string> upgrades;
+};
+
+static void read_world_item_wire(XrrReader& rd, XrrWorldItemWire& e)
+{
+    e.host_item_id = rd.r_u32();
+    XrrStrView section = rd.r_str();
+    e.x = rd.r_f32(); e.y = rd.r_f32(); e.z = rd.r_f32();
+    e.lvid         = rd.r_u32();
+    e.gvid         = rd.r_u16();
+    e.condition    = rd.r_f32();
+    e.ammo_elapsed = rd.r_u16();
+    e.ammo_type    = rd.r_u8();
+    e.addon_state  = rd.r_u8();
+    e.source_npc   = rd.r_u32();
     if (rd.good())
     {
         u8 upg_count = rd.r_u8();
         for (u8 ui = 0; ui < upg_count && rd.good(); ++ui)
         {
             XrrStrView sv = rd.r_str();
-            upgrades.emplace_back(sv.ptr, sv.len);
+            e.upgrades.emplace_back(sv.ptr, sv.len);
         }
     }
+    xrr_copy_strview(e.sec_buf, section);
+}
 
-    char sec_buf[128];
-    size_t sec_len = std::min(static_cast<size_t>(section.len), size_t(127));
-    std::memcpy(sec_buf, section.ptr, sec_len);
-    sec_buf[sec_len] = '\0';
+void xrr_handle_world_item_spawn(XrrReader& rd)
+{
+    XrrWorldItemWire e;
+    read_world_item_wire(rd, e);
+    const u32 host_item_id = e.host_item_id;
+    const char* sec_buf    = e.sec_buf;
 
     // Recycled-id staleness guard: honour an existing mapping only while the
     // mapped local SE still wears the wire section. A lingering mapping can
@@ -768,12 +790,13 @@ void xrr_handle_world_item_spawn(XrrReader& rd)
     }
     if (local_id == u16(-1))
     {
-        if (try_link_existing_world_item(host_item_id, sec_buf, condition,
-                                         ammo_elapsed, ammo_type, addon_state))
+        if (try_link_existing_world_item(host_item_id, sec_buf, e.condition,
+                                         e.ammo_elapsed, e.ammo_type, e.addon_state))
             local_id = static_cast<u16>(host_item_id);               // all.spawn identity-link
         else
-            local_id = spawn_ground_item(host_item_id, sec_buf, x, y, z, lvid, gvid,
-                                         condition, ammo_elapsed, ammo_type, addon_state, source_npc, upgrades);
+            local_id = spawn_ground_item(host_item_id, sec_buf, e.x, e.y, e.z, e.lvid, e.gvid,
+                                         e.condition, e.ammo_elapsed, e.ammo_type, e.addon_state,
+                                         e.source_npc, e.upgrades);
     }
 
     // Always drain the trailing per-item se_object blob (applies when valid).
@@ -787,9 +810,7 @@ void xrr_handle_world_item_remove(XrrReader& rd)
     if (!rd.good()) return;
 
     char sec_buf[128];
-    const size_t sec_len = wire_sec.len < 127 ? static_cast<size_t>(wire_sec.len) : 127u;
-    std::memcpy(sec_buf, wire_sec.ptr, sec_len);
-    sec_buf[sec_len] = '\0';
+    xrr_copy_strview(sec_buf, wire_sec);
 
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
@@ -855,43 +876,23 @@ void xrr_handle_join_world_items(XrrReader& rd)
 
     for (u16 i = 0; i < count; ++i)
     {
-        u32 host_item_id   = rd.r_u32();
-        XrrStrView section = rd.r_str();
-        float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
-        u32   lvid         = rd.r_u32();
-        u16   gvid         = rd.r_u16();
-        float condition    = rd.r_f32();
-        u16   ammo_elapsed = rd.r_u16();
-        u8    ammo_type    = rd.r_u8();
-        u8    addon_state  = rd.r_u8();
-        u32   source_npc   = rd.r_u32();
-        xr_vector<xr_string> upgrades;
-        if (rd.good())
-        {
-            u8 upg_count = rd.r_u8();
-            for (u8 ui = 0; ui < upg_count && rd.good(); ++ui)
-            {
-                XrrStrView sv = rd.r_str();
-                upgrades.emplace_back(sv.ptr, sv.len);
-            }
-        }
-
-        char sec_buf[128];
-        size_t sec_len = section.len < 127 ? section.len : size_t(127);
-        std::memcpy(sec_buf, section.ptr, sec_len);
-        sec_buf[sec_len] = '\0';
+        XrrWorldItemWire e;
+        read_world_item_wire(rd, e);
+        const u32 host_item_id = e.host_item_id;
+        const char* sec_buf    = e.sec_buf;
 
         u16 local_id;
         if (xrr_mirror_map_has_host(host_item_id))
             local_id = xrr_host_to_local_item_id(host_item_id);
-        else if (try_link_existing_world_item(host_item_id, sec_buf, condition,
-                                              ammo_elapsed, ammo_type, addon_state))
+        else if (try_link_existing_world_item(host_item_id, sec_buf, e.condition,
+                                              e.ammo_elapsed, e.ammo_type, e.addon_state))
             local_id = static_cast<u16>(host_item_id);
         else
             // Defer add_online until the peer is past the load screen — a CObject
             // created during precache is never registered by the renderer.
-            local_id = spawn_ground_item(host_item_id, sec_buf, x, y, z, lvid, gvid,
-                                         condition, ammo_elapsed, ammo_type, addon_state, source_npc, upgrades,
+            local_id = spawn_ground_item(host_item_id, sec_buf, e.x, e.y, e.z, e.lvid, e.gvid,
+                                         e.condition, e.ammo_elapsed, e.ammo_type, e.addon_state,
+                                         e.source_npc, e.upgrades,
                                          /*defer_online=*/true);
 
         // Always drain the trailing blob so the bulk stream stays aligned.

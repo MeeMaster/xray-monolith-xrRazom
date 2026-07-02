@@ -122,9 +122,6 @@ void CRemotePhysSync::ph_b_crpr()
 
     // Always-remote branch — proxy is never the local actor.  Vanilla
     // CActor::PH_B_CrPr (Actor_Network.cpp:986-1006) for the non-Local
-    // case.
-    // Always-remote branch — proxy is never the local actor.  Vanilla
-    // CActor::PH_B_CrPr (Actor_Network.cpp:986-1006) for the non-Local
     // case.  set_State is unconditional in vanilla — periodic teleport
     // is how it keeps the remote-actor body synced to peer's reported
     // state, with the predicted-state curve providing smoothing between.

@@ -4,16 +4,6 @@
 #include <cstring>
 #include <unordered_map>
 
-inline bool xrr_is_synced_inventory_item(pcstr sec)
-{
-    if (!sec || !sec[0]) return false;
-    auto starts = [&](pcstr p) { return std::strncmp(sec, p, std::strlen(p)) == 0; };
-    return starts("wpn_")     || starts("grenade_")
-        || starts("outfit_")  || starts("helm_")
-        || starts("detector_")|| starts("af_")
-        || starts("ammo_");
-}
-
 struct PeerInventoryItem
 {
     u32       peer_item_id{ 0 }; // peer-side CGameObject::ID() — stable key on this peer

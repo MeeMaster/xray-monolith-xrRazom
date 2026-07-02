@@ -169,12 +169,9 @@ static u32 lua_players_peer_count(XrrPlayersFacade*)
     return static_cast<u32>(M()->player_dummy_host_ids().size());
 }
 
-// Out-of-range sentinel.  host_id == 0 is a VALID id on peer side — the host
-// actor's stable AC_ID is 0, and the peer's dummy registry stores it as-is
-// (see [xrRazom][Client] PlayerDummySpawn: owner_netid=… host=0 in the log).
-// Using 0 as a "not found" sentinel here previously caused GetPeerNetidAt to
-// return "" for the host-actor entry on the peer, hiding the only candidate
-// the "Send To" submenu had to offer.
+// Out-of-range sentinel. INVARIANT: host_id == 0 is a VALID id on the peer
+// side (the host actor's stable AC_ID is 0, stored as-is in the dummy
+// registry) — never use 0 as "not found" here.
 static constexpr u32 INVALID_HOST_ID = 0xFFFFFFFFu;
 
 static u32 lua_players_peer_host_id_at(XrrPlayersFacade*, u32 idx_1based)

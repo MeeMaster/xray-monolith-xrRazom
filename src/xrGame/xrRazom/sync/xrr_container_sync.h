@@ -1,11 +1,14 @@
 #pragma once
 
 #include "xrCore/_stl_extensions.h"
+#include "xrCore/_vector3d.h"
 #include <steam/steam_api_common.h>
 #include <steam/isteamnetworkingsockets.h>
 
 struct XrrReader;
 struct XrrItemSnapshot;
+class  CSE_Abstract;
+class  CALifeSimulator;
 
 // Called from move_item_from_to BEFORE engine events are sent.
 // If from/to is a container, marks item_id so that the OnItemDrop / OnItemTake
@@ -31,6 +34,18 @@ void xrr_tick_container_refresh();
 // online. The snapshot is moved into the queue.
 void xrr_tick_pending_item_props();
 void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap);
+
+// Spawn an item with its snapshot state (condition / ammo / addon_state / GL /
+// upgrades) baked into the spawn packet, so the online object materialises
+// fully-formed — before any OnItemTake→from_item capture reads it. Online parent
+// → Process_spawn; no/offline parent → fields set on the CSE for a later
+// net_Spawn. Returns the server entity, or nullptr on failure. The deferred
+// apply_to (via xrr_defer_item_props) still runs on top as the post-online
+// safety net; its writes become no-ops once the baked values already match.
+CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
+                                           const XrrItemSnapshot& snap,
+                                           const Fvector& pos, u32 lvid, u16 gvid,
+                                           u16 parent_id);
 
 // CONTAINER_CONTENTS chunk reassembly — called from handle_container_contents
 // once per inbound chunk. Parses item_count snapshots into the per-container

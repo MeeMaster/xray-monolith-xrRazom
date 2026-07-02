@@ -449,15 +449,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         {
             auto* mgr = XrrNetManager::get();
             if (mgr && mgr->is_host())
-            {
-                for (const auto& peer : mgr->get_player_manager()->peers())
-                {
-                    if (peer.conn == sender) continue;
-                    SteamNetworkingSockets()->SendMessageToConnection(
-                        peer.conn, raw.data(), static_cast<u32>(raw.size()),
-                        k_nSteamNetworkingSend_Reliable, nullptr);
-                }
-            }
+                mgr->relay_raw_reliable_except(sender, raw);
         }
         return true;
     case XrrMsgType::DOOR_STATE:
@@ -465,15 +457,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         {
             auto* mgr = XrrNetManager::get();
             if (mgr && mgr->is_host())
-            {
-                for (const auto& peer : mgr->get_player_manager()->peers())
-                {
-                    if (peer.conn == sender) continue;
-                    SteamNetworkingSockets()->SendMessageToConnection(
-                        peer.conn, raw.data(), static_cast<u32>(raw.size()),
-                        k_nSteamNetworkingSend_Reliable, nullptr);
-                }
-            }
+                mgr->relay_raw_reliable_except(sender, raw);
         }
         return true;
     case XrrMsgType::SOUND:             handle_sound(L, rd); return true;

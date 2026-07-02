@@ -177,9 +177,6 @@ function OnPeerQuicksaveRequest()
     exec_console_cmd("save " .. (user_name() or "") .. " - quicksave_" .. inc)
 end
 
--- OnPeerNpcKilled promoted to C++ — PEER_NPC_KILLED handler in xrr_rpc_alife.cpp
--- now calls Die(killer) directly without a Lua round-trip.
-
 -- Peer requests host to deploy a placeable on its behalf. Fired by peer's
 -- xrr_patch_client when the actor deploys an itm_actor_backpack (stash) or
 -- an itm_tent — peer's local alife():create is blocked. Host creates the

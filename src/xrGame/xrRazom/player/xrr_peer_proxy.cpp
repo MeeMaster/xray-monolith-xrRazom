@@ -83,12 +83,6 @@ pcstr proxy_section_for_faction(pcstr faction)
     return PROXY_SECTION_FALLBACK;
 }
 
-// Inventory section filter: delegates to shared inline in xrr_peer_data.h.
-bool is_synced_inventory_item(pcstr sec)
-{
-    return xrr_is_synced_inventory_item(sec);
-}
-
 // Stalker initial AI state for ALIFE_ONLINE_BULK. State stream corrects within ~33ms,
 // so accuracy here only matters for the first frame of pose rendering on the peer.
 void derive_stalker_initial_state(CAI_Stalker* s, u8& body, u8& mental, u8& movement, u8& flags)
@@ -123,7 +117,7 @@ static void derive_monster_initial_flags(CBaseMonster* m, u8& flags)
 
 // Builds an ALIFE_NPC_INVENTORY payload: u16 count, then `count` XrrItemSnapshot
 // blobs. Returns true if any items were written.
-bool serialize_inventory_to_payload(CInventoryOwner* owner, xr_vector<u8>& out, bool filter)
+bool serialize_inventory_to_payload(CInventoryOwner* owner, xr_vector<u8>& out)
 {
     out.clear();
     if (!owner) return false;
@@ -136,8 +130,6 @@ bool serialize_inventory_to_payload(CInventoryOwner* owner, xr_vector<u8>& out, 
     for (PIItem item : owner->inventory().m_all)
     {
         if (!item) continue;
-        pcstr sec = item->object().cNameSect().c_str();
-        if (filter && !is_synced_inventory_item(sec)) continue;
         XrrItemSnapshot::from_item(item).write(w);
         ++count;
     }
@@ -157,7 +149,7 @@ bool serialize_inventory_to_payload(CInventoryOwner* owner, xr_vector<u8>& out, 
 static constexpr float OVERLAP_DIST  = 1.5f;
 static constexpr float OFFSET_DIST   = 2.0f;
 
-static Fvector find_free_spawn_pos(const Fvector& wanted, u32 lvid)
+static Fvector find_free_spawn_pos(const Fvector& wanted)
 {
     CObject* actor = Level().CurrentEntity();
     if (!actor) return wanted;
@@ -423,7 +415,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
         if (std::strncmp(o->cNameSect().c_str(), "stalker_xrr_proxy", 17) == 0) continue;
 
         xr_vector<u8> payload;
-        if (!serialize_inventory_to_payload(static_cast<CInventoryOwner*>(st), payload, false))
+        if (!serialize_inventory_to_payload(static_cast<CInventoryOwner*>(st), payload))
             continue;
 
         // client_id is unknown to the host (peer assigns it on receive); send 0
@@ -542,7 +534,7 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     pcstr proxy_section = proxy_section_for_faction(faction);
 
     Fvector pos; pos.set(x, y, z);
-    pos = find_free_spawn_pos(pos, lvid);
+    pos = find_free_spawn_pos(pos);
     lvid = ai().level_graph().vertex_id(pos);
     CSE_Abstract* se = alife->spawn_item(proxy_section, pos, lvid, gvid, ALife::_OBJECT_ID(-1));
     if (!se)

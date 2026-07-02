@@ -46,10 +46,7 @@ void XrrNetManager::flush_actor_shots()
     XrrWriter w;
     w.w_u64(get_my_snetid());
     w.w_u8(shells);
-    if (is_host())
-        send_rpc_all(XrrMsgType::ACTOR_SHOTS, w.buf);
-    else
-        send_to_host_reliable(XrrMsgType::ACTOR_SHOTS, w.buf);
+    send_up_or_fanout(XrrMsgType::ACTOR_SHOTS, w.buf);
 }
 
 // ── Internal send helpers ─────────────────────────────────────────────────────
@@ -100,6 +97,30 @@ void XrrNetManager::send_rpc_to_conn_unreliable(HSteamNetConnection conn, XrrMsg
     m_rpc.send_unreliable(conn, type, payload);
 }
 
+// Reliable "up or fan out": host broadcasts to all peers, peer sends to host
+// (which relays where a relay path exists). Canonical routing for symmetric
+// any-originator events.
+void XrrNetManager::send_up_or_fanout(XrrMsgType type, const xr_vector<u8>& payload)
+{
+    if (m_is_host)
+        send_rpc_all(type, payload);
+    else
+        send_to_host_reliable(type, payload);
+}
+
+// Any↔any event routing: host re-broadcasts to every peer except the
+// originator — locally-originated calls pass Invalid, which matches no peer
+// and degenerates to send_rpc_all. A peer's only connection is the host, so
+// the originator is irrelevant on that side.
+void XrrNetManager::route_any_to_any(XrrMsgType type, const xr_vector<u8>& payload,
+                                     HSteamNetConnection originator)
+{
+    if (m_is_host)
+        send_rpc_all_except(originator, type, payload);
+    else if (m_client.is_connected())
+        m_rpc.send_reliable(m_client.connection(), type, payload);
+}
+
 // ── NPC_HIT_PEER: host relays NPC hit on player proxy → owning peer ──────────
 
 void XrrNetManager::relay_npc_hit_to_peer(u32 attacker_host_id, u32 proxy_host_id,
@@ -130,10 +151,7 @@ void XrrNetManager::send_peer_anim(pcstr motion, u8 flags, float duration, pcstr
     w.w_f32(duration);
     w.w_str(sound ? sound : "");
     w.w_str(item_section ? item_section : "");
-    if (m_is_host)
-        send_rpc_all(XrrMsgType::PEER_ANIM, w.buf);
-    else
-        send_to_host_reliable(XrrMsgType::PEER_ANIM, w.buf);
+    send_up_or_fanout(XrrMsgType::PEER_ANIM, w.buf);
 }
 
 void XrrNetManager::rpc_peer_anim(pcstr motion, float duration, pcstr sound)
@@ -157,10 +175,7 @@ void XrrNetManager::rpc_interact(u16 obj_id, u8 type, bool state)
     w.w_u32(obj_id);
     w.w_u8(type);
     w.w_bool(state);
-    if (m_is_host)
-        send_rpc_all(XrrMsgType::INTERACT, w.buf);
-    else
-        send_to_host_reliable(XrrMsgType::INTERACT, w.buf);
+    send_up_or_fanout(XrrMsgType::INTERACT, w.buf);
 }
 
 // Runtime door state — carries the active xr_logic section name (not a bool); the
@@ -171,10 +186,7 @@ void XrrNetManager::rpc_door_state(u16 obj_id, pcstr section)
     XrrWriter w;
     w.w_u32(obj_id);
     w.w_str(section ? section : "");
-    if (m_is_host)
-        send_rpc_all(XrrMsgType::DOOR_STATE, w.buf);
-    else
-        send_to_host_reliable(XrrMsgType::DOOR_STATE, w.buf);
+    send_up_or_fanout(XrrMsgType::DOOR_STATE, w.buf);
 }
 
 void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id)
@@ -199,10 +211,7 @@ void XrrNetManager::rpc_forced_task_state(pcstr task_id, u8 state)
     w.w_u64(get_my_snetid());
     w.w_str(task_id);
     w.w_u8(state);
-    if (m_is_host)
-        send_rpc_all(XrrMsgType::FORCED_TASK, w.buf);
-    else
-        send_to_host_reliable(XrrMsgType::FORCED_TASK, w.buf);
+    send_up_or_fanout(XrrMsgType::FORCED_TASK, w.buf);
 }
 
 // ── Quest sync sends ────────────────────────────────────────────────────────
@@ -526,11 +535,9 @@ void XrrNetManager::rpc_anomaly_zones_sync()
 {
     if (!m_is_host || !m_L || m_players.peers().empty()) return;
 
-    lua_getglobal(m_L, "xrr_collect_anomaly_zone_states");
-    if (!lua_isfunction(m_L, -1)) { lua_pop(m_L, 1); return; }
-    if (!xrr_lua_pcall(m_L, 0, 1, "rpc_anomaly_zones_sync: xrr_collect_anomaly_zone_states()"))
+    if (!xrr_lua_collect_table(m_L, "xrr_collect_anomaly_zone_states",
+                               "rpc_anomaly_zones_sync: xrr_collect_anomaly_zone_states()"))
         return;
-    if (!lua_istable(m_L, -1)) { lua_pop(m_L, 1); return; }
 
     int idx = 1;
 
@@ -583,11 +590,9 @@ void XrrNetManager::rpc_artifact_paths_sync()
 {
     if (!m_is_host || !m_L || m_players.peers().empty()) return;
 
-    lua_getglobal(m_L, "xrr_collect_artifact_paths");
-    if (!lua_isfunction(m_L, -1)) { lua_pop(m_L, 1); return; }
-    if (!xrr_lua_pcall(m_L, 0, 1, "rpc_artifact_paths_sync: xrr_collect_artifact_paths()"))
+    if (!xrr_lua_collect_table(m_L, "xrr_collect_artifact_paths",
+                               "rpc_artifact_paths_sync: xrr_collect_artifact_paths()"))
         return;
-    if (!lua_istable(m_L, -1)) { lua_pop(m_L, 1); return; }
 
     int idx = 1;
 
@@ -677,18 +682,7 @@ void XrrNetManager::rpc_info_portion(pcstr name, HSteamNetConnection originator)
     XrrWriter w;
     w.w_u16(1);
     w.w_str(name);
-    if (m_is_host)
-    {
-        // Broadcast to every peer except the originator. When locally
-        // originated (originator == k_HSteamNetConnection_Invalid), the
-        // exclude matches no peer and the call is equivalent to send_rpc_all.
-        send_rpc_all_except(originator, XrrMsgType::JOIN_INFO_PORTIONS, w.buf);
-    }
-    else if (m_client.is_connected())
-    {
-        // Peer's only connection is the host. Originator irrelevant here.
-        m_rpc.send_reliable(m_client.connection(), XrrMsgType::JOIN_INFO_PORTIONS, w.buf);
-    }
+    route_any_to_any(XrrMsgType::JOIN_INFO_PORTIONS, w.buf, originator);
 }
 
 void XrrNetManager::rpc_info_portion_disabled(pcstr name, HSteamNetConnection originator)
@@ -700,14 +694,7 @@ void XrrNetManager::rpc_info_portion_disabled(pcstr name, HSteamNetConnection or
     XrrWriter w;
     w.w_u16(1);
     w.w_str(name);
-    if (m_is_host)
-    {
-        send_rpc_all_except(originator, XrrMsgType::INFO_PORTION_DISABLE, w.buf);
-    }
-    else if (m_client.is_connected())
-    {
-        m_rpc.send_reliable(m_client.connection(), XrrMsgType::INFO_PORTION_DISABLE, w.buf);
-    }
+    route_any_to_any(XrrMsgType::INFO_PORTION_DISABLE, w.buf, originator);
 }
 
 void xrr_on_actor_info_portion(const char* info_id)
@@ -729,17 +716,7 @@ void XrrNetManager::rpc_achievement_earned(pcstr name, HSteamNetConnection origi
     XrrWriter w;
     w.w_u16(1);
     w.w_str(name);
-    if (m_is_host)
-    {
-        // Broadcast to every peer except the originator.  Locally-originated
-        // calls pass Invalid; that matches no peer and degenerates to all.
-        send_rpc_all_except(originator, XrrMsgType::ACHIEVEMENT_EARNED, w.buf);
-    }
-    else if (m_client.is_connected())
-    {
-        // Peer's only connection is the host.  Originator irrelevant.
-        m_rpc.send_reliable(m_client.connection(), XrrMsgType::ACHIEVEMENT_EARNED, w.buf);
-    }
+    route_any_to_any(XrrMsgType::ACHIEVEMENT_EARNED, w.buf, originator);
 }
 
 void XrrNetManager::rpc_route_opened(pcstr map1, pcstr map2, HSteamNetConnection originator)
@@ -749,17 +726,7 @@ void XrrNetManager::rpc_route_opened(pcstr map1, pcstr map2, HSteamNetConnection
     w.w_u16(1);          // count
     w.w_str(map1);
     w.w_str(map2);
-    if (m_is_host)
-    {
-        // Broadcast to every peer except the originator.  Locally-originated
-        // calls pass Invalid; that matches no peer and degenerates to all.
-        send_rpc_all_except(originator, XrrMsgType::ROUTE_OPENED, w.buf);
-    }
-    else if (m_client.is_connected())
-    {
-        // Peer's only connection is the host.  Originator irrelevant.
-        m_rpc.send_reliable(m_client.connection(), XrrMsgType::ROUTE_OPENED, w.buf);
-    }
+    route_any_to_any(XrrMsgType::ROUTE_OPENED, w.buf, originator);
 }
 
 void XrrNetManager::rpc_encyclopedia_unlocked(pcstr section, HSteamNetConnection originator)
@@ -768,17 +735,7 @@ void XrrNetManager::rpc_encyclopedia_unlocked(pcstr section, HSteamNetConnection
     XrrWriter w;
     w.w_u16(1);          // count
     w.w_str(section);
-    if (m_is_host)
-    {
-        // Broadcast to every peer except the originator.  Locally-originated
-        // calls pass Invalid; that matches no peer and degenerates to all.
-        send_rpc_all_except(originator, XrrMsgType::ENCYCLOPEDIA_UNLOCKED, w.buf);
-    }
-    else if (m_client.is_connected())
-    {
-        // Peer's only connection is the host.  Originator irrelevant.
-        m_rpc.send_reliable(m_client.connection(), XrrMsgType::ENCYCLOPEDIA_UNLOCKED, w.buf);
-    }
+    route_any_to_any(XrrMsgType::ENCYCLOPEDIA_UNLOCKED, w.buf, originator);
 }
 
 void XrrNetManager::rpc_pulse_anomaly(pcstr level, float x, float y, float z,
@@ -790,51 +747,21 @@ void XrrNetManager::rpc_pulse_anomaly(pcstr level, float x, float y, float z,
     w.w_f32(x);
     w.w_f32(y);
     w.w_f32(z);
-    if (m_is_host)
-    {
-        // Broadcast to every peer except the originator.  Locally-generated
-        // calls pass Invalid; that matches no peer and degenerates to all.
-        send_rpc_all_except(originator, XrrMsgType::PULSE_ANOMALY, w.buf);
-    }
-    else if (m_client.is_connected())
-    {
-        // Peer's only connection is the host.  Originator irrelevant.
-        m_rpc.send_reliable(m_client.connection(), XrrMsgType::PULSE_ANOMALY, w.buf);
-    }
+    route_any_to_any(XrrMsgType::PULSE_ANOMALY, w.buf, originator);
 }
 
 void XrrNetManager::rpc_player_tag(const xr_vector<u8>& payload,
                                    HSteamNetConnection originator)
 {
     if (payload.empty()) return;
-    if (m_is_host)
-    {
-        // Broadcast to every peer except the originator.  Locally-generated
-        // calls pass Invalid; that matches no peer and degenerates to all.
-        send_rpc_all_except(originator, XrrMsgType::PLAYER_TAG, payload);
-    }
-    else if (m_client.is_connected())
-    {
-        // Peer's only connection is the host.  Originator irrelevant.
-        m_rpc.send_reliable(m_client.connection(), XrrMsgType::PLAYER_TAG, payload);
-    }
+    route_any_to_any(XrrMsgType::PLAYER_TAG, payload, originator);
 }
 
 void XrrNetManager::rpc_player_chat(const xr_vector<u8>& payload,
                                     HSteamNetConnection originator)
 {
     if (payload.empty()) return;
-    if (m_is_host)
-    {
-        // Broadcast to every peer except the originator.  Locally-generated
-        // calls pass Invalid; that matches no peer and degenerates to all.
-        send_rpc_all_except(originator, XrrMsgType::PLAYER_CHAT, payload);
-    }
-    else if (m_client.is_connected())
-    {
-        // Peer's only connection is the host.  Originator irrelevant.
-        m_rpc.send_reliable(m_client.connection(), XrrMsgType::PLAYER_CHAT, payload);
-    }
+    route_any_to_any(XrrMsgType::PLAYER_CHAT, payload, originator);
 }
 
 void XrrNetManager::rpc_player_item_drop(pcstr section, float x, float y, float z,
@@ -851,10 +778,7 @@ void XrrNetManager::rpc_player_item_drop(pcstr section, float x, float y, float 
     // Per-item Lua se_object data (parts/PDA-info/…) of the dropped item, so the
     // host's materialised world copy keeps it and re-broadcasts it to peers.
     xrr_write_item_se_data(w, static_cast<u16>(peer_local_id));
-    if (m_is_host)
-        send_rpc_all(XrrMsgType::PLAYER_ITEM_DROP, w.buf);
-    else
-        send_to_host_reliable(XrrMsgType::PLAYER_ITEM_DROP, w.buf);
+    send_up_or_fanout(XrrMsgType::PLAYER_ITEM_DROP, w.buf);
 }
 
 void XrrNetManager::rpc_player_item_pickup(pcstr section, float x, float y, float z,
@@ -864,10 +788,7 @@ void XrrNetManager::rpc_player_item_pickup(pcstr section, float x, float y, floa
     w.w_str(section);
     w.w_f32(x); w.w_f32(y); w.w_f32(z);
     w.w_u32(host_item_id);
-    if (m_is_host)
-        send_rpc_all(XrrMsgType::PLAYER_ITEM_PICKUP, w.buf);
-    else
-        send_to_host_reliable(XrrMsgType::PLAYER_ITEM_PICKUP, w.buf);
+    send_up_or_fanout(XrrMsgType::PLAYER_ITEM_PICKUP, w.buf);
 }
 
 void XrrNetManager::request_entity_despawn(u16 se_id)
@@ -886,6 +807,19 @@ void XrrNetManager::request_entity_despawn(u16 se_id)
 static bool xrr_inv_send_ready(XrrNetManager* mgr)
 {
     return mgr && mgr->is_session_active() && !mgr->is_host();
+}
+
+// Shared MUTATE prologue: gate on the peer-side send guard, then write the
+// fixed header { op=2, peer_item_id, field mask }. Returns false when the
+// caller should bail (host / no session). Field payload order must follow
+// ascending mask-bit order — see handle_inv_item_op.
+static bool xrr_begin_inv_mutate(XrrNetManager* mgr, XrrWriter& w, u32 peer_item_id, u16 mask)
+{
+    if (!xrr_inv_send_ready(mgr)) return false;
+    w.w_u8(2);                  // op = MUTATE
+    w.w_u32(peer_item_id);
+    w.w_u16(mask);
+    return true;
 }
 
 void XrrNetManager::rpc_inv_item_add(u32 peer_item_id, const XrrItemSnapshot& snap,
@@ -912,35 +846,25 @@ void XrrNetManager::rpc_inv_item_remove(u32 peer_item_id)
 
 void XrrNetManager::rpc_inv_item_mutate_condition(u32 peer_item_id, float condition)
 {
-    if (!xrr_inv_send_ready(this)) return;
     XrrWriter w;
-    w.w_u8(2);                  // op = MUTATE
-    w.w_u32(peer_item_id);
-    w.w_u16(INV_F_CONDITION);
+    if (!xrr_begin_inv_mutate(this, w, peer_item_id, INV_F_CONDITION)) return;
     w.w_f32(condition);
     send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
 }
 
 void XrrNetManager::rpc_inv_item_mutate_count(u32 peer_item_id, u16 count)
 {
-    if (!xrr_inv_send_ready(this)) return;
     XrrWriter w;
-    w.w_u8(2);
-    w.w_u32(peer_item_id);
-    w.w_u16(INV_F_COUNT);
+    if (!xrr_begin_inv_mutate(this, w, peer_item_id, INV_F_COUNT)) return;
     w.w_u16(count);
     send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
 }
 
 void XrrNetManager::rpc_inv_item_mutate_ammo(u32 peer_item_id, u16 ammo_elapsed, u8 ammo_type)
 {
-    if (!xrr_inv_send_ready(this)) return;
     XrrWriter w;
-    w.w_u8(2);
-    w.w_u32(peer_item_id);
-    w.w_u16(INV_F_AMMO_ELAPSED | INV_F_AMMO_TYPE);
-    // Fields are read back in ascending mask-bit order: AMMO_ELAPSED (0x04) then
-    // AMMO_TYPE (0x100). Keep the writes in that order — see handle_inv_item_op.
+    if (!xrr_begin_inv_mutate(this, w, peer_item_id, INV_F_AMMO_ELAPSED | INV_F_AMMO_TYPE)) return;
+    // Ascending mask-bit order: AMMO_ELAPSED (0x04) then AMMO_TYPE (0x100).
     w.w_u16(ammo_elapsed);
     w.w_u8(ammo_type);
     send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
@@ -948,33 +872,24 @@ void XrrNetManager::rpc_inv_item_mutate_ammo(u32 peer_item_id, u16 ammo_elapsed,
 
 void XrrNetManager::rpc_inv_item_mutate_gl(u32 peer_item_id, u8 gl_grenades)
 {
-    if (!xrr_inv_send_ready(this)) return;
     XrrWriter w;
-    w.w_u8(2);                  // op = MUTATE
-    w.w_u32(peer_item_id);
-    w.w_u16(INV_F_GL_GRENADES);
+    if (!xrr_begin_inv_mutate(this, w, peer_item_id, INV_F_GL_GRENADES)) return;
     w.w_u8(gl_grenades);        // underbarrel GL packed byte (type<<6 | count)
     send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
 }
 
 void XrrNetManager::rpc_inv_item_mutate_addon_state(u32 peer_item_id, u8 addon_state)
 {
-    if (!xrr_inv_send_ready(this)) return;
     XrrWriter w;
-    w.w_u8(2);
-    w.w_u32(peer_item_id);
-    w.w_u16(INV_F_ADDON_STATE);
+    if (!xrr_begin_inv_mutate(this, w, peer_item_id, INV_F_ADDON_STATE)) return;
     w.w_u8(addon_state);
     send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
 }
 
 void XrrNetManager::rpc_inv_item_mutate_slot_place(u32 peer_item_id, u8 slot, u8 place)
 {
-    if (!xrr_inv_send_ready(this)) return;
     XrrWriter w;
-    w.w_u8(2);
-    w.w_u32(peer_item_id);
-    w.w_u16(INV_F_SLOT | INV_F_PLACE);
+    if (!xrr_begin_inv_mutate(this, w, peer_item_id, INV_F_SLOT | INV_F_PLACE)) return;
     w.w_u8(slot);
     w.w_u8(place);
     send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
@@ -982,11 +897,8 @@ void XrrNetManager::rpc_inv_item_mutate_slot_place(u32 peer_item_id, u8 slot, u8
 
 void XrrNetManager::rpc_inv_item_mutate_remaining_uses(u32 peer_item_id, u8 remaining_uses)
 {
-    if (!xrr_inv_send_ready(this)) return;
     XrrWriter w;
-    w.w_u8(2);
-    w.w_u32(peer_item_id);
-    w.w_u16(INV_F_REMAINING_USES);
+    if (!xrr_begin_inv_mutate(this, w, peer_item_id, INV_F_REMAINING_USES)) return;
     w.w_u8(remaining_uses);
     send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
 }
@@ -994,11 +906,8 @@ void XrrNetManager::rpc_inv_item_mutate_remaining_uses(u32 peer_item_id, u8 rema
 void XrrNetManager::rpc_inv_item_mutate_upgrades(u32 peer_item_id,
                                                  const xr_vector<xr_string>& upgrades)
 {
-    if (!xrr_inv_send_ready(this)) return;
     XrrWriter w;
-    w.w_u8(2);
-    w.w_u32(peer_item_id);
-    w.w_u16(INV_F_UPGRADES);
+    if (!xrr_begin_inv_mutate(this, w, peer_item_id, INV_F_UPGRADES)) return;
     const u8 n = upgrades.size() < 255 ? static_cast<u8>(upgrades.size()) : u8(255);
     w.w_u8(n);
     for (u8 i = 0; i < n; ++i)
@@ -1008,11 +917,9 @@ void XrrNetManager::rpc_inv_item_mutate_upgrades(u32 peer_item_id,
 
 void XrrNetManager::rpc_inv_item_mutate_se(u32 peer_item_id, const xr_vector<u8>& se_blob)
 {
-    if (!xrr_inv_send_ready(this)) return;
     XrrWriter w;
-    w.w_u8(2);                  // op = MUTATE
-    w.w_u32(peer_item_id);
-    w.w_u16(INV_F_SE_DATA);     // se_object blob only — read LAST in handle_inv_item_op
+    // se_object blob only — read LAST in handle_inv_item_op.
+    if (!xrr_begin_inv_mutate(this, w, peer_item_id, INV_F_SE_DATA)) return;
     xrr_write_se_blob_field(w, se_blob);
     send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
 }
@@ -1125,13 +1032,16 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     const u16 obj_id       = item->object().ID();
     const u32 peer_item_id = static_cast<u32>(obj_id);
 
-    // Trader transfer (live NPC → actor) or container transfer (box / corpse →
-    // actor): see comment in the drop bridge. Skip the world-item-release
-    // channel (no real ground item to destroy — the trade / CONTAINER_DELTA
-    // channel handled the source side), but emit INV_ITEM_OP ADD so host's
-    // PeerDb gains the entry — otherwise items looted from a box/corpse never
-    // reach PeerDb and vanish on the peer's next rejoin.
-    if (xrr_is_trade_transfer(obj_id) || xrr_is_container_transfer(obj_id))
+    // Trader transfer (live NPC → actor), container transfer (box / corpse →
+    // actor), or "Send To" gift (peer spawned the item straight into inventory):
+    // see comment in the drop bridge. Skip the world-item-release channel (no real
+    // ground item to destroy — the trade / CONTAINER_DELTA / PEER_GIVE_ITEM channel
+    // handled the source side), but emit INV_ITEM_OP ADD so host's PeerDb gains the
+    // entry — otherwise items looted from a box/corpse or gifted never reach PeerDb
+    // and vanish on the peer's next rejoin. The gift item is baked on spawn
+    // (xrr_spawn_item_with_snapshot), so from_item here reads its full real state.
+    if (xrr_is_trade_transfer(obj_id) || xrr_is_container_transfer(obj_id)
+        || xrr_is_send_to_peer_transfer(obj_id))
     {
         const XrrItemSnapshot snap = XrrItemSnapshot::from_item(item);
         const u8 slot  = static_cast<u8>(std::min(item->CurrSlot(), u16(0xFE)));

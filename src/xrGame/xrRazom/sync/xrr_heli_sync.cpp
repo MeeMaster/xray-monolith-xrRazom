@@ -424,15 +424,11 @@ void xrr_handle_heli_spawn(XrrReader& rd)
     if (xrr_mirror_map_has_host(host_id)) return;
     if (Level().Objects.net_Find(host_id)) return;
 
-    auto copy_sv = [](const XrrStrView& sv, char* buf, size_t cap) {
-        const size_t n = sv.len < cap - 1 ? sv.len : cap - 1;
-        std::memcpy(buf, sv.ptr, n); buf[n] = '\0';
-    };
     char section[128], visual[256], anim[128], snd[128];
-    copy_sv(section_v, section, sizeof(section));
-    copy_sv(visual_v,  visual,  sizeof(visual));
-    copy_sv(anim_v,    anim,    sizeof(anim));
-    copy_sv(snd_v,     snd,     sizeof(snd));
+    xrr_copy_strview(section, section_v);
+    xrr_copy_strview(visual,  visual_v);
+    xrr_copy_strview(anim,    anim_v);
+    xrr_copy_strview(snd,     snd_v);
 
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return;
