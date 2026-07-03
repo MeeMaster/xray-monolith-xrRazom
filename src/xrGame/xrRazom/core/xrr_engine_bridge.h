@@ -271,6 +271,16 @@ void xrr_on_actor_item_take(CInventoryItem* item);
 // No-op when there are no active peers.
 void xrr_on_actor_item_drop(CInventoryItem* item);
 
+// Called from CInventory::Eat, right after the Actor()->callback(eUseObject)
+// dispatch — the sole engine emitter of the actor_on_item_use script callback.
+// The LOCAL actor just consumed an eatable item (Eat gates on
+// Actor()->m_inventory == this). Classifies the section by its config "kind"
+// field + name and fans the matching torso-use animation (eat/drink/medkit/…)
+// out to every peer's proxy of this player. Replaces the Lua actor_on_item_use
+// handler (xrr_callbacks.script) and its IsFood/IsTablets/… helpers
+// (xrr_core.script). Self-gating: no-op outside an active xrRazom session.
+void xrr_on_actor_item_use(pcstr section);
+
 // Called from CWeapon::OnEvent(GE_ADDON_CHANGE) after the weapon's
 // m_flagsAddOnState bitfield (scope/silencer/GL) is updated. Safety net
 // for hypothetical MP / network-driven addon changes — Anomaly never

@@ -165,58 +165,9 @@ _G.IsSquad = function(o, c)
     return c == clsid.online_offline_group or c == clsid.online_offline_group_s
 end
 
-local function _section_of(o)
-    return type(o) ~= "string"
-        and (o.section_name and o:section_name() or o.section and o:section())
-        or o
-end
-
-_G.IsFood = function(o)
-    local s = _section_of(o)
-    local k = ini_sys:r_string(s, "kind")
-    return (k == "i_food" or k == "i_mutant_cooked") and not string.find(s, "cigar") or false
-end
-
-_G.IsMedical = function(o)
-    return ini_sys:r_string(_section_of(o), "kind") == "i_medical"
-end
-
-_G.IsMedKit = function(o)
-    local s = _section_of(o)
-    return ini_sys:r_string(s, "kind") == "i_medical" and string.match(s, "medkit") ~= nil
-end
-
-_G.IsTablets = function(o)
-    local s = _section_of(o)
-    if ini_sys:r_string(s, "kind") ~= "i_medical" then return false end
-    return string.match(s, "drug_") or s == "antirad_kalium" or s == "yadylin" or s == "akvatab"
-end
-
-_G.IsBandages = function(o)
-    local s = _section_of(o)
-    if ini_sys:r_string(s, "kind") ~= "i_medical" then return false end
-    return string.find(s, "bandage") or string.find(s, "jgut")
-end
-
-_G.IsDrugs = function(o)
-    local s = _section_of(o)
-    if ini_sys:r_string(s, "kind") ~= "i_medical" then return false end
-    local drugs = { "glucose", "morphine", "analgetic", "rebirth", "adrenaline", "stimpack", "salicidic" }
-    for _, t in ipairs(drugs) do
-        if string.match(s, t) then return true end
-    end
-    return false
-end
-
-_G.IsDrink = function(o)
-    return ini_sys:r_string(_section_of(o), "kind") == "i_drink"
-end
-
-_G.IsCigar = function(o)
-    local s = _section_of(o)
-    local k = ini_sys:r_string(s, "kind")
-    return (k == "i_food" or k == "i_drink") and string.find(s, "cigar")
-end
+-- Consumable classifiers (IsFood/IsTablets/IsDrink/IsCigar/IsDrugs/IsBandages/
+-- IsMedKit/IsMedical) moved to C++ (xrr_player_sync.cpp xrr_on_actor_item_use)
+-- together with their only caller, the actor_on_item_use peer-anim mirror.
 
 -- ============================================================
 -- ALIFE HELPERS

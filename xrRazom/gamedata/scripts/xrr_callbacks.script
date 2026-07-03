@@ -83,42 +83,10 @@ local function actor_on_sleep(hour)
     XrrPlayers():SendPeerAnim("sleep_idle_0", 1.6, "")
 end
 
-local function actor_on_item_use(item)
-    if not item then return end
-    if not (XrrIsHosted() or XrrIsConnected()) then return end
-    -- FDDA (Food/Drug/Drinks Animations) cancels the real engine use in its
-    -- itms_manager.actor_on_item_before_use wrapper (flags.ret_value=false) and
-    -- instead consumes the item from a later time event (eat_my_obj), which calls
-    -- db.actor:eat(real_item) THEN db.actor:eat(items_anm_dummy) — the dummy a
-    -- hidden food item it eats only to swallow the default use-sound. Both eats
-    -- route through CInventory::Eat → eUseObject → actor_on_item_use, and the
-    -- dummy fires LAST. The dummy is kind=i_food with a dev_kolbasa visual, so it
-    -- classifies as IsFood ("xrr_use_eat") and force-attaches the kolbasa prop,
-    -- clobbering the real item's anim on the proxy (every consumable looked like
-    -- eating a sausage). It is never a real player action — skip it.
-    if item:section() == "items_anm_dummy" then return end
-    local motion, dur
-    if IsTablets(item) then
-        motion, dur = "xrr_use_tablets", 2.0
-    elseif IsDrink(item) then
-        motion, dur = "xrr_use_drink", 2.0
-    elseif IsFood(item) then
-        motion, dur = "xrr_use_eat", 2.0
-    elseif IsCigar(item) then
-        motion, dur = "xrr_use_smoke", 3.0
-    elseif IsDrugs(item) then
-        motion, dur = "xrr_use_drug", 3.5
-    elseif IsBandages(item) then
-        motion, dur = "xrr_use_bandage", 4.0
-    elseif IsMedKit(item) then
-        motion, dur = "xrr_use_medkit", 5.0
-    elseif IsMedical(item) then
-        motion, dur = "xrr_use_drug", 3.5
-    end
-    if motion then
-        XrrPlayers():SendPeerAnimItem(motion, dur, "", item:section())
-    end
-end
+-- actor_on_item_use is handled entirely in C++ now (xrr_on_actor_item_use,
+-- called from CInventory::Eat; classifier + FDDA items_anm_dummy skip ported to
+-- xrr_player_sync.cpp). The Lua handler + its IsFood/IsTablets/… helpers were
+-- removed with it.
 
 local function actor_on_interaction(temp, _, section)
     if not (XrrIsHosted() or XrrIsConnected()) then return end
@@ -340,7 +308,6 @@ function on_game_start()
     -- [HOOK 4] Core Anomaly callbacks.
     RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
     RegisterScriptCallback("on_game_load",          on_game_load)
-    RegisterScriptCallback("actor_on_item_use",     actor_on_item_use)
     RegisterScriptCallback("actor_on_interaction",  actor_on_interaction)
     RegisterScriptCallback("actor_on_sleep",        actor_on_sleep)
 
