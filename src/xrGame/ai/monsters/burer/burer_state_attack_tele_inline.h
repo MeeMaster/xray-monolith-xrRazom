@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../../level.h"
+#include "Artefact.h"
 #include "xrRazom/core/xrr_engine_bridge.h"
 
 #define GOOD_DISTANCE_FOR_TELE	15.f
@@ -219,7 +220,13 @@ void CStateBurerAttackTele<Object>::FindFreeObjects(xr_vector<CObject*>& tpObjec
 			(obj == object) ||
 			object->CTelekinesis::is_active_object(obj) ||
 			!obj->m_pPhysicsShell->get_ApplyByGravity() ||
-			itm)
+			// xrRazom: vanilla predicate is (itm && itm->IsQuestItem()); in an
+			// active co-op session artefacts are additionally excluded — they ride
+			// their own sync channel and is_physics_prop keeps them off
+			// PHYS_STATE_BULK, so a grabbed artefact's flight would never
+			// replicate to peers.
+			(itm && (itm->IsQuestItem()
+			         || (xrr_session_active() && smart_cast<CArtefact*>(obj)))))
 			continue;
 
 		tele_objects.push_back(obj);
