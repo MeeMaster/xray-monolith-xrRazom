@@ -112,7 +112,10 @@ Per [`README-modded-exes.md`](../README-modded-exes.md), the **MT-TEST** build
 - A **Task Manager**, optionally on a second thread (`mt_task_manager`)
 - Optional parallel `CreateTimeEvent` / `AddUniqueCall` (`mt_level_call`,
   off by default)
-- Idle-time parallel Lua GC during the render window
+- Idle-time parallel Lua GC during the render window — **note: this piece was
+  already backported into this (non-MT) tree and is on by default**
+  (`psLua_ParallelGC = TRUE`, [`device.cpp:211`](../src/xrEngine/device.cpp);
+  changelog: "Ported new GC procedure from MT branch")
 
 Claimed result: **"30 %–50 % performance increase, higher if you were CPU bound
 before."** This is the realistic, evidence-backed ceiling for a *bolt-on* MT
@@ -258,7 +261,8 @@ threads" unsafe. Ranked by how fundamentally they block.
   serialize all scripted update anyway *and* tax GC — no speedup. Per-thread
   states would shard `_G`, every module, and the entire object↔Lua binding
   registry — that is the pattern xrRazom's own cross-script globals rely on
-  (`_G.GameManager`, `_G.MyName`), so it would break the mod ecosystem wholesale.
+  (e.g. `_G.GameLoaded`, `_G.xrr_open_chat`, `_G.JoinTargetLevel`), so it would
+  break the mod ecosystem wholesale.
 - The MT branch's own concurrency: it pushes ALife `update()` onto the secondary
   thread under `mtALife`, and ALife calls into Lua on the *same* state the main
   thread drives — a **live race** they manage with guards, not a solved problem
@@ -292,11 +296,11 @@ Anomaly — is worked out in the companion
 
 - All ray/box queries funnel through `CObjectSpace`'s single `xrc` collider +
   `r_temp` / `r_spatial` scratch, author-tagged **`// MT: dangerous`**
-  ([`xr_area.h:30`](../src/xrGame/xr_area.h)), serialized by one
+  ([`xr_area.h:30`](../src/xrCDB/xr_area.h)), serialized by one
   `CObjectSpace::Lock` ([`xr_area_raypick.cpp:213`](../src/xrCDB/xr_area_raypick.cpp)).
   (Note: `BoxQuery` mutates `xrc` *without* taking the lock —
-  [`xr_area_query.cpp:9`](../src/xrGame/xr_area_query.cpp) — an existing latent
-  hazard.)
+  [`xr_area_query.cpp:9`](../src/xrCDB/xr_area_query.cpp), zero `Lock`
+  references in the whole file — an existing latent hazard.)
 - **The geometry itself is immutable after build** (`CDB::MODEL` trees,
   [`xrCDB.h:61`](../src/xrCDB/xrCDB.h)); `CDB::COLLIDER` is already a
   self-contained per-instance object. So concurrent raycasts against the shared
@@ -467,7 +471,9 @@ with it in ways that don't exist in vanilla, and they dominate the decision.
 ## 10. Recommendation
 
 A staged position, lowest-risk first. This is a recommendation, not a plan to
-execute now — the goal here was the feasibility assessment.
+execute now — the goal here was the feasibility assessment. The staged
+implementation plan derived from this study lives in
+[`plans/multithreading/00_overview.md`](plans/multithreading/00_overview.md).
 
 1. **Do not write a from-scratch MT layer for the simulation/AI path.** The wall
    (§5.1) is real, the ceiling on the NPC-heavy case is low (§8), and the

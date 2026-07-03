@@ -246,7 +246,8 @@ tree:**
 
 1. **Shared `_G` world.** Anomaly AI is built on one global namespace —
    `db.storage`, `_G` registries, smart-terrain/`gulag` tables, the project's own
-   `_G.GameManager`/`_G.MyName` convention. Isolated VMs share none of it. Every
+   `_G.*` cross-script convention (`_G.GameLoaded`, `_G.xrr_open_chat`, …).
+   Isolated VMs share none of it. Every
    actor would need its own copy or a message protocol for what is today a direct
    global read.
 2. **NPCs are not independent during a tick.** Updating NPC A reads **and mutates
