@@ -30,6 +30,14 @@ struct KinObjectState
     Fvector     curr_pos;
     Fquaternion curr_quat;
     bool        has_prev;    // true once two broadcasts have arrived
+
+    // Last transform actually written via sync->set_State.  apply_kinematic_interp
+    // compares the freshly interpolated transform against this and skips the
+    // per-frame set_State/XFORM churn when it's within epsilon (Option C — kills
+    // the no-op teleport that slides a rider standing on a settled prop).
+    Fvector     applied_pos;
+    Fquaternion applied_quat;
+    bool        has_applied;
 };
 
 class XrrPhysBroadcast

@@ -340,6 +340,17 @@ void XrrPhysBroadcast::mark_interesting(u16 object_id)
 
 static constexpr u32 INTERP_DELAY_MS = 100;
 
+// Option C (no-op churn skip): when the freshly interpolated transform is
+// within this epsilon of the one we last wrote, skip the set_State/XFORM
+// re-apply.  On a settled host box prev==curr snapshots so the lerp is
+// bit-stable and every frame is a no-op teleport — exactly what slides a
+// rider standing on it (each teleport moves the surface under feet the
+// disabled body can't carry).  2 mm / ~0.7deg is below perceptible motion but
+// well above float/quantization noise, so a genuinely moving prop still
+// applies every frame.
+static constexpr float KIN_NOOP_POS_EPS_SQ = 0.002f * 0.002f;  // 2 mm
+static constexpr float KIN_NOOP_QUAT_DOT   = 0.99998f;         // ~0.7 deg
+
 void XrrPhysBroadcast::push_kinematic_snapshot(u16 id, const Fvector& pos,
                                                 const Fquaternion& quat,
                                                 CPhysicsShell* shell)
@@ -441,6 +452,28 @@ void XrrPhysBroadcast::apply_kinematic_interp()
             lin_vel.div(dt_s);
         }
 
+        // ── Δ of this frame's interpolated transform vs the last we WROTE ──
+        // Drives Option C's no-op skip below.
+        float dpos_sq = 0.f;
+        float qdot    = 1.f;
+        if (s.has_applied)
+        {
+            dpos_sq = s.applied_pos.distance_to_sqr(pos);
+            qdot = s.applied_quat.x * quat.x + s.applied_quat.y * quat.y
+                 + s.applied_quat.z * quat.z + s.applied_quat.w * quat.w;
+            if (qdot < 0.f) qdot = -qdot;
+        }
+        const bool within_eps =
+            s.has_applied && dpos_sq < KIN_NOOP_POS_EPS_SQ && qdot > KIN_NOOP_QUAT_DOT;
+
+        // Option C (strict win): the interpolated transform hasn't meaningfully
+        // moved since we last wrote it — skip the set_State/XFORM re-apply so a
+        // settled prop stops teleporting under a rider's feet every frame.  The
+        // body is disabled, so nothing else perturbs it between our writes; the
+        // last-written transform stays valid.
+        if (within_eps)
+            continue;
+
         SPHNetState state;
         state.position           = pos;
         state.previous_position  = pos;
@@ -461,6 +494,12 @@ void XrrPhysBroadcast::apply_kinematic_interp()
         Fmatrix bone_xform;
         shell->InterpolateGlobalTransform(&bone_xform);
         psh->XFORM().set(bone_xform);
+
+        // Record what we actually wrote — Option C compares against this next
+        // frame to decide whether the re-apply is a no-op.
+        s.applied_pos  = pos;
+        s.applied_quat = quat;
+        s.has_applied  = true;
     }
 }
 
