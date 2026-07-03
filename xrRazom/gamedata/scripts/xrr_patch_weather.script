@@ -35,6 +35,48 @@ local function _xrr_arm_sleep_guard()
     _xrr_sleep_guard_until = time_global() + SLEEP_GUARD_MS
 end
 
+-- ── Peer co-op sleep drain-rate fix ─────────────────────────────────────────
+-- Satiety/health/power drain rates are gated by CActorCondition::IsSleeping() ==
+-- HasInfo("actor_is_sleeping") (satiety_v is 3.3× satiety_v_sleep). The host
+-- advances its clock INSIDE the vanilla sleep fade, so the condition tick that
+-- consumes the multi-hour jump sees actor_is_sleeping set → SLEEP rates. On the
+-- peer the jump arrives async via OnTimeChanged, and the tick that consumes it
+-- lands AFTER dream_callback2 cleared actor_is_sleeping → AWAKE rates, so hunger
+-- craters (white→red). Fix: on a coordinated sleep keep actor_is_sleeping set
+-- until BOTH the fade ended and the jump was applied, then hold a few more
+-- seconds so the consuming tick runs at the SLEEP rate, matching the host.
+local _xrr_psleep_hold      = false
+local _xrr_psleep_jump_done = false
+local _xrr_psleep_fade_done = false
+
+local function _xrr_psleep_release_check()
+    if not _xrr_psleep_hold then return end
+    if db.actor then db.actor:give_info_portion("actor_is_sleeping") end
+    if not (_xrr_psleep_jump_done and _xrr_psleep_fade_done) then return end
+    -- Both halves done: hold across the (post-fade) condition tick that consumes
+    -- the jump, then release. Observed consume lag ≈1.4s after fade end; 3s covers it.
+    CreateTimeEvent("xrr_psleep", "release", 3, function()
+        if db.actor then disable_info("actor_is_sleeping") end
+        _xrr_psleep_hold = false
+        return true
+    end)
+end
+
+-- Arm at the start of a peer coordinated-sleep fade (OnSleepBegin). The safety
+-- release guarantees the flag can't stick if the host's OnTimeChanged never lands.
+local function _xrr_psleep_arm()
+    _xrr_psleep_hold      = true
+    _xrr_psleep_jump_done = false
+    _xrr_psleep_fade_done = false
+    CreateTimeEvent("xrr_psleep", "safety", 20, function()
+        if _xrr_psleep_hold then
+            if db.actor then disable_info("actor_is_sleeping") end
+            _xrr_psleep_hold = false
+        end
+        return true
+    end)
+end
+
 local _orig_surge_start  = surge_manager.CSurgeManager.start
 local _orig_surge_stop   = surge_manager.CSurgeManager.end_surge
 local _orig_surge_update = surge_manager.CSurgeManager.update
@@ -524,6 +566,16 @@ local function apply_peer()
     -- applies the new time during the faded window). Keep stamina restore and
     -- the actor_on_sleep callback — those are local-actor concerns.
     ui_sleep_dialog.dream_callback = local_nap_dream
+
+    -- Override dream_callback2 on peer: vanilla runs (re-enable UI/sound, disable
+    -- infos), then mark the fade as ended for the drain-rate fix. Vanilla clears
+    -- actor_is_sleeping here; _xrr_psleep_release_check re-sets it until the host's
+    -- clock jump has been applied+consumed, so satiety drains at the SLEEP rate.
+    ui_sleep_dialog.dream_callback2 = function()
+        _orig_dream2()
+        _xrr_psleep_fade_done = true
+        _xrr_psleep_release_check()
+    end
 end
 
 -- ============================================================
@@ -537,7 +589,17 @@ function OnTimeChanged(delta_sec, host_tf)
         local rem   = delta_sec - days * 86400
         local hours = math.floor(rem / 3600)
         local mins  = math.floor((rem - hours * 3600) / 60)
+        -- Ensure the peer is flagged as sleeping across a sleep clock jump so the
+        -- condition tick that consumes it drains at the SLEEP rate (see the Peer
+        -- co-op sleep drain-rate fix above). No-op for non-sleep syncs (hold false).
+        if _xrr_psleep_hold and db.actor then
+            db.actor:give_info_portion("actor_is_sleeping")
+        end
         level.change_game_time(days, hours, mins)
+        if _xrr_psleep_hold then
+            _xrr_psleep_jump_done = true
+            _xrr_psleep_release_check()
+        end
     end
     if host_tf then
         level.set_time_factor(host_tf)
@@ -623,6 +685,7 @@ function OnSleepBegin(hours)
     end
     ui_sleep_dialog.GUI.forced = hours
     _xrr_arm_sleep_guard()
+    _xrr_psleep_arm()
     _orig_sleep_btn(ui_sleep_dialog.GUI)
 end
 
