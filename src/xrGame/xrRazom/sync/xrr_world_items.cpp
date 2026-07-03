@@ -465,6 +465,12 @@ void xrr_on_world_item_taken(u16 item_id)
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
     if (!g_pGameLevel) return;
 
+    // Purge phys-sync state unconditionally: pickup doesn't destroy the object,
+    // so without this a taken item leaves a stale m_settled entry behind and a
+    // re-drop within SETTLED_DISPLACED range of the old resting spot would never
+    // be re-tracked (peer would then miss the drop's physics playback).
+    mgr->phys_broadcast().on_object_destroyed(item_id);
+
     // Never announced (spawn was suppressed) → never remove. A REMOVE for an
     // id no peer mapped is poison: each peer's identity fallback resolves it
     // against its own id space. Sender-scoped entries (sender_conn != 0) are

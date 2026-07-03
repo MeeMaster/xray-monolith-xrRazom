@@ -152,9 +152,6 @@ void CPhysicsShellHolder::PHHit(SHit& H)
 {
 	if (H.phys_impulse() > 0)
 	{
-		if (xrr_is_item_frozen(this->ID()))
-			return;
-
 		const bool is_phys_prop = !smart_cast<CEntity*>(this) && !smart_cast<CInventoryItem*>(this);
 		const bool is_strike    = (H.type() == ALife::eHitTypeStrike);
 

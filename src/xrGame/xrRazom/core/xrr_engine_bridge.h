@@ -687,10 +687,6 @@ void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,
                          const Fvector& dir, float impulse, u16 bone_id);
 void xrr_mark_phys_explosion(const Fvector& center, float radius);
 
-// Returns true when the given item has been frozen (made immovable) by xrRazom
-// physics sync. Frozen items must not receive physics impulses.
-bool xrr_is_item_frozen(u16 id);
-
 // Predicate: is this prop's body managed as a peer-side kinematic mirror
 // (host-authoritative, replicated via PHYS_STATE_BULK)? Used by
 // CPHCollisionDamageReceiver to suppress local collision damage on mirror

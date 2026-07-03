@@ -10,6 +10,7 @@ struct PhysSyncEntry
     u32     last_sent_frame;        // host frame counter — drives distance-band skip
     u32     last_changed_ms;        // Device.dwTimeGlobal — drives SETTLE_MS
     u32     last_settled_emit_ms;   // Device.dwTimeGlobal — throttles settled keep-alive
+    u8      settled_emit_count;     // actual settled-pose writes (post amort-cap) — items retire after N
     Fvector last_sent_pos;
     Fvector last_scan_pos;
     float   last_sent_qx, last_sent_qy, last_sent_qz, last_sent_qw;
@@ -49,9 +50,7 @@ public:
     void on_peer_tick(u32 dt_ms, XrrNetManager* mgr);
     void mark_interesting(u16 object_id);
     void mark_explosion_area(const Fvector& center, float radius);
-    void add_freeze_candidate(u16 object_id);
     void on_object_destroyed(u16 id);
-    bool is_item_frozen(u16 id) const { return m_frozen_items.count(id) != 0; }
     bool is_body_disabled(u16 id) const { return m_body_disabled.count(id) != 0; }
 
     // Peer-side snapshot buffering for kinematic interpolation.  The bulk
@@ -65,20 +64,16 @@ public:
     void reset();
 
 private:
-    void freeze_settled_items();
     void apply_kinematic_interp();   // peer-side per-frame interpolation
 
     xr_hash_map<u16, PhysSyncEntry>  m_tracked;
     xr_hash_map<u16, Fvector>        m_settled;   // id → position when settled
-    xr_set<u16>                      m_frozen_items;    // items made immovable
-    xr_set<u16>                      m_freeze_candidates; // items with active physics to check for settle
     xr_hash_map<u16, KinObjectState> m_kin_snapshots;   // peer-side: last 2 broadcasts per object
     xr_set<u16>                      m_body_disabled;   // peer-side: shells we've Disabled (one-shot)
     u32 m_tick{ 0 };               // 60 Hz tick counter (drives distance-band skip)
     u32 m_emit_accum{ 0 };         // gates the broadcast loop at EMIT_PERIOD_MS
     u32 m_housekeep_accum{ 0 };    // drives 10 Hz settle/change detection
     u32 m_scan_accum{ 0 };         // drives 1 Hz proximity scan
-    u32 m_freeze_accum{ 0 };
     u32 m_cursor{ 0 };             // round-robin index for amortized emit
 };
 
@@ -88,7 +83,6 @@ void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,
                          const Fvector& dir, float impulse, u16 bone_id);
 void xrr_mark_phys_explosion(const Fvector& center, float radius);
 void xrr_physics_sync_reset();
-bool xrr_is_item_frozen(u16 id);
 
 // Install a proxy-side contact callback that wakes the prop's ODE body so
 // post-sleep contacts integrate.  Momentum transfer itself is left to the
