@@ -46,6 +46,26 @@ Reference material:
 topology, safety mechanisms, fragility ranking). Read alongside Stage 3/4;
 its §4 feeds Spike 1.5 and the Stage 3 ordering.
 
+## Branching model (decided 2026-07-03)
+
+**All work branches from `develop`; MT material is ported in — never the
+reverse** (i.e., do not rebase/merge xrRazom onto the upstream MT branch).
+Evidence: 75 of the 135 engine files carrying xrRazom injections are also
+modified by the MT branch — including every load-bearing one (`device.cpp`,
+`CustomMonster.cpp`, `GameObject.cpp`, `Level.cpp`, `Level_start.cpp`,
+`Actor_Network.cpp`, `GamePersistent.cpp`). Building on their branch would
+mean: (a) a ~75-file conflict merge concentrated exactly in the files where
+behaviour matters; (b) inheriting the full 1000-file MT footprint wholesale —
+with `mt_Scheduler` ON by default — under an authoritative co-op host,
+inverting the plan's selective, cvar-gated risk model; (c) re-paying that
+merge on every upstream MT sync, forever; (d) developing all future xrRazom
+features against a baseline that no co-op session has ever been stabilized
+on. Porting from `develop` keeps each MT piece a reviewable diff, keeps the
+"byte-identical when off" story provable, and keeps the tested co-op baseline
+as the ground truth. Mechanics: one spike = one branch off `develop` (rule 4);
+the blobless-clone recipe in the Stage 3 file is the porting source; Stage 1
+work needs no MT material at all and lands directly.
+
 ## Cross-cutting rules (apply to every stage)
 
 1. **Profile first, always.** No optimization lands without a Stage-0 harness

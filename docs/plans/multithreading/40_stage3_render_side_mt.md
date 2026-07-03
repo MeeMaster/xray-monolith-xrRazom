@@ -80,6 +80,44 @@ OUT (explicitly rejected for this stage, revisit only via Stage 4+):
 - Feel/Vision MT — Stage 4's subject.
 - `mt_level_call` (parallel `CreateTimeEvent`/`AddUniqueCall`) — touches Lua.
 
+## Porting mechanics & upstreaming discipline (decided 2026-07-03)
+
+**Port by final tree diff, never by cherry-picking commits.** The MT branch's
+~2000 commits contain dead ends, reverts, and fix-of-fix chains; the end
+state already folds in every crash fix. Per piece:
+
+```
+git diff wpo-base mt-tip -- <piece files> > piece.patch
+git apply -3 piece.patch        # on the spike branch off develop
+```
+
+The 75-file xrRazom↔MT overlap is an aggregate number — per piece the
+conflict surface is a handful of files (texture loading touches
+`ResourceManager*`, which xrRazom doesn't modify at all; HOM is two files).
+
+**Keep the history separable for upstream contribution.** If we ever PR our
+improvements back to `themrdemonized/xray-monolith`, the PR is built by
+applying our fix commits onto *their* MT tip — so the import method is
+irrelevant to them, but commit hygiene on our side is everything:
+
+1. **Port commits** — pure import of upstream code, no local changes,
+   message citing the source: "ported from
+   themrdemonized/all-in-one-vs2022-wpo-mt @ 29181062, files …". This is
+   attribution + rebase bookkeeping in one.
+2. **Fix commits on top** — the upstream-worthy improvements (the `lua_pcall`
+   owner-thread assertion, atomic `isRendering`/`LuaGCDone`, bone-data
+   guarding, …) as separate commits touching only the ported subsystem, with
+   **no xrRazom-specific code mixed in**.
+3. **xrRazom integration commits** — `xrr_mt_allowed` gating, session
+   force-off, injection-audit adjustments — kept apart from both.
+
+An upstream PR then = branch from their MT tip + apply category-2 commits
+(they apply nearly clean, since the ported files started as their files).
+The failure mode to avoid: entangling fixes with port-conflict resolutions or
+xrRazom guards, which would force hand-extraction later. Note the fixes we
+must write anyway (per the review doc §4) address exactly the branch's
+documented crash class — the natural contribution loop.
+
 ## Method, per piece
 
 1. Locate the piece in the upstream MT branch — the `themrdemonized` remote
