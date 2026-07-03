@@ -23,6 +23,27 @@ bool xrr_is_mirror_npc(u16 id);
 // must apply only to remote-player avatars, not generic NPC mirrors.
 bool xrr_is_player_dummy(u16 id);
 
+// Returns true when the given local entity id is a peer-side mirror CORPSE (a
+// mirror NPC that has died — no longer xrr_is_mirror_npc, but still uid-mapped).
+// Used in CAI_Stalker::Hit / CBaseMonster::Hit to relay a peer's shot on a dead
+// body to the host (which shoves the authoritative ragdoll; the reaction streams
+// back via CORPSE_POSE). False outside an active session, so vanilla is untouched.
+bool xrr_is_mirror_corpse(u16 id);
+
+class CPhysicsShellHolder;
+// Called from CActor's use handler (ActorInput.cpp) when the actor PHCaptures an
+// object to drag it. On a PEER dragging a mirror CORPSE, relays the grab to the
+// host (whose proxy PHCaptures the authoritative ragdoll) and returns true so the
+// caller SKIPS the local capture — the peer's mirror is host-authoritative playback,
+// so a local capture would just fight the CORPSE_POSE stream. Returns false for the
+// host, non-corpse objects, or outside a session → caller does the normal capture.
+bool xrr_corpse_drag_capture(CPhysicsShellHolder* obj, u16 element);
+
+// Called from the same use handler on any release/use-press. If this peer was
+// drag-relaying a corpse, relays the release (host proxy PHReleases) and returns
+// true. No-op (false) otherwise. Pairs with xrr_corpse_drag_capture as the toggle.
+bool xrr_corpse_drag_release();
+
 // True on the host while a Bar-arena monster fight is in its walk-in phase
 // (the local actor has bar_arena_spawn_monstr but not yet bar_arena_monstr_ready).
 // The arena monster is community-hostile to ALL players (the trace showed

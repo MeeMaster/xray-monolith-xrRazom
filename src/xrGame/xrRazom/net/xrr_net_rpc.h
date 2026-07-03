@@ -664,6 +664,33 @@ enum class XrrMsgType : u8
     // so a peer's spare copy of a non-unique item is never wrongly taken.
     // Payload: str section, u16 count.
     PARTY_ITEM_CONSUME    = 0x95,
+
+    // CORPSE_POSE — host → peers (unreliable, ~30 Hz, awake-only): per-element
+    // ragdoll pose stream for a dead NPC, so corpses rest in the same place on
+    // every machine and react to pushes/shots/grenades (which resolve on the
+    // host and echo back through this stream). Streamed only while the ragdoll
+    // is awake (ODE object active); one final SETTLED frame is sent when it
+    // sleeps, then the corpse is dormant (zero traffic) until re-disturbed.
+    // The peer replays onto a frozen (set_State enabled=false) mirror shell —
+    // the vanilla SaveNetState/RestoreNetState bone-state model — so it is pure
+    // host-authoritative playback, never a second simulation. Corpses key on the
+    // never-recycled sync-uid (peer resolves via client_id_by_uid, which persists
+    // across the mirror's death). Peer bullet reactions ride the PEER_NPC_HIT
+    // corpse branch (dead target → shove host ragdoll, skip damage/goodwill).
+    // Payload: u32 server_ms, u16 corpse_count, then per corpse
+    //   { u32 uid, u8 flags (bit0 SETTLED), u8 elem_count,
+    //     elem_count × { f32 px,py,pz, q8 qx,qy,qz,qw } }.
+    CORPSE_POSE           = 0x96,
+
+    // CORPSE_DRAG — peer → host (reliable): the peer grabbed/released a corpse via
+    // the physics-capture drag (LSHIFT+use on a ph_capture_visuals body). The peer's
+    // mirror corpse is host-authoritative playback, so it can't drag it locally; it
+    // relays the intent and the host makes that peer's PROXY PHCapture/PHRelease the
+    // authoritative ragdoll — the proxy then drags it as it follows the peer, and the
+    // motion streams back via CORPSE_POSE. Corpse keyed on sync-uid; element is the
+    // captured bone. action: 1 = grab, 0 = release.
+    // Payload: u64 sender_netid, u32 uid, u8 action, u16 element.
+    CORPSE_DRAG           = 0x97,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

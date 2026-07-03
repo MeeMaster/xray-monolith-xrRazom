@@ -83,7 +83,15 @@ protected:
 
 	bool b_in_touch_resrtrictor;
 	float m_current_object_radius;
+	// xrRazom: opt-in dead-body (ragdoll) collision for a non-actor character.
+	// The engine's dead-body gate (PHObject.cpp CollideDynamics, g_dead_body_collision
+	// == actor_only) lets only the ACTOR collide with corpses; a peer's proxy stalker
+	// is a CPHAICharacter and is excluded, so it walks through corpses. Setting this on
+	// the proxy re-enables that collision for it alone, leaving vanilla NPCs untouched.
+	bool m_collide_dead_bodies{ false };
 public:
+	void SetCollideDeadBodies(bool v) { m_collide_dead_bodies = v; }
+	bool CollideDeadBodies() const { return m_collide_dead_bodies; }
 	virtual ECastType CastType() { return CPHObject::tpCharacter; }
 	virtual CPHActorCharacter* CastActorCharacter() { return NULL; }
 	virtual CPHAICharacter* CastAICharacter() { return NULL; }

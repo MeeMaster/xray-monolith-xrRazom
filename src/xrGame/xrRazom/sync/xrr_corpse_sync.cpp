@@ -1,0 +1,442 @@
+#include "stdafx.h"
+#include "pch_script.h"
+#include "xrr_corpse_sync.h"
+#include "xrr_sync_uid.h"                 // xrr_uid_for_host_id / xrr_host_id_for_uid
+#include "../net/xrr_net_manager.h"
+#include "../net/xrr_net_rpc.h"
+#include "../core/xrr_buf.h"              // XrrWriter / XrrReader
+#include "../core/xrr_engine_bridge.h"   // xrr_is_mirror_corpse (drag relay gate)
+#include "../ai/xrr_ai_broadcast.h"      // XRR_BULK_CHUNK_BYTES
+#include "Level.h"
+#include "../../xrEngine/xr_object_list.h"
+#include "GameObject.h"
+#include "entity_alive.h"
+#include "PhysicsShellHolder.h"
+#include "CharacterPhysicsSupport.h"     // proxy movement() for PHCapture drag
+#include "PHMovementControl.h"           // PHCaptureObject / PHReleaseObject
+#include "../../xrphysics/PhysicsShell.h"
+#include "../../xrServerEntities/PHSynchronize.h"
+
+// ── Wire constants ──────────────────────────────────────────────────────────
+
+static constexpr u8    CORPSE_FLAG_SETTLED = 0x01;  // final frame — peer snaps, stays frozen
+
+static constexpr u32   EMIT_PERIOD_MS  = 33;        // ~30 Hz awake stream cap
+static constexpr u32   SCAN_PERIOD_MS  = 1000;      // 1 Hz corpse discovery
+static constexpr float POS_DELTA_SQ    = 0.03f * 0.03f;   // 3 cm root-delta gate
+static constexpr float QUAT_DOT_THR    = 0.9998f;         // ~2 degrees
+static constexpr float CULL_RANGE_SQ   = 100.f * 100.f;   // drop far corpses (scan re-adds)
+static constexpr float SCAN_RANGE_SQ   = 60.f  * 60.f;
+
+static constexpr u16   MAX_ELEMS       = 64;        // sanity cap on skeleton size
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+
+static bool gather_players(XrrNetManager* mgr, xr_vector<Fvector>& out)
+{
+    CObject* actor = Level().CurrentEntity();
+    if (!actor) return false;
+    out.clear();
+    out.push_back(actor->Position());
+    for (u32 hid : mgr->player_dummy_host_ids())
+        if (CObject* d = Level().Objects.net_Find(static_cast<u16>(hid)))
+            out.push_back(d->Position());
+    return true;
+}
+
+static float nearest_player_sq(const Fvector& p, const xr_vector<Fvector>& players)
+{
+    float best = FLT_MAX;
+    for (const Fvector& pp : players)
+    {
+        const float d = pp.distance_to_sqr(p);
+        if (d < best) best = d;
+    }
+    return best;
+}
+
+// A dead NPC whose ragdoll shell is live.  Player-dummy proxies are excluded —
+// their death is driven by PLAYER_DIED, not this channel.
+static CEntityAlive* corpse_at(XrrNetManager* mgr, u16 host_id, CPhysicsShell** out_shell,
+                               CPhysicsShellHolder** out_psh)
+{
+    if (mgr->is_player_dummy_local(host_id)) return nullptr;
+    CObject* obj = Level().Objects.net_Find(host_id);
+    CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
+    if (!ea || ea->g_Alive()) return nullptr;
+    CPhysicsShellHolder* psh = ea->cast_physics_shell_holder();
+    CPhysicsShell* shell = psh ? psh->PPhysicsShell() : nullptr;
+    if (!shell || !shell->isActive()) return nullptr;
+    if (psh->PHGetSyncItemsNumber() == 0) return nullptr;
+    if (out_shell) *out_shell = shell;
+    if (out_psh)   *out_psh   = psh;
+    return ea;
+}
+
+// ── XrrCorpseBroadcast ──────────────────────────────────────────────────────
+
+void XrrCorpseBroadcast::register_corpse(u16 host_id)
+{
+    if (m_corpses.count(host_id)) return;
+    CorpseEntry e{};
+    e.uid = xrr_uid_for_host_id(host_id);
+    m_corpses[host_id] = e;
+}
+
+void XrrCorpseBroadcast::on_object_removed(u16 host_id)
+{
+    m_corpses.erase(host_id);
+}
+
+void XrrCorpseBroadcast::reset()
+{
+    m_corpses.clear();
+    m_emit_accum = 0;
+    m_scan_accum = 0;
+    m_peer_drag_uid = 0;
+}
+
+void XrrCorpseBroadcast::scan_for_corpses(XrrNetManager* mgr)
+{
+    if (!g_pGameLevel) return;
+    xr_vector<Fvector> players;
+    if (!gather_players(mgr, players)) return;
+
+    CObjectList& list = Level().Objects;
+    const u32 n = list.o_count();
+    for (u32 i = 0; i < n; ++i)
+    {
+        CObject* obj = list.o_get_by_iterator(i);
+        if (!obj) continue;
+        const u16 id = static_cast<u16>(obj->ID());
+        if (m_corpses.count(id)) continue;
+        if (nearest_player_sq(obj->Position(), players) > SCAN_RANGE_SQ) continue;
+        if (!corpse_at(mgr, id, nullptr, nullptr)) continue;
+        register_corpse(id);
+    }
+}
+
+void XrrCorpseBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
+{
+    if (!g_pGameLevel) return;
+
+    // 1 Hz discovery: pick up corpses that existed before a peer joined, plus a
+    // safety net for any the death hook missed.
+    m_scan_accum += dt_ms;
+    if (m_scan_accum >= SCAN_PERIOD_MS)
+    {
+        m_scan_accum -= SCAN_PERIOD_MS;
+        scan_for_corpses(mgr);
+    }
+
+    if (m_corpses.empty()) return;
+
+    // 30 Hz emit cap on the awake stream.
+    m_emit_accum += dt_ms;
+    if (m_emit_accum < EMIT_PERIOD_MS) return;
+    m_emit_accum -= EMIT_PERIOD_MS;
+
+    xr_vector<Fvector> players;
+    if (!gather_players(mgr, players)) return;
+
+    const u32 now = Device.dwTimeGlobal;
+
+    XrrWriter w;
+    w.w_u32(now);
+    size_t count_off = w.buf.size();
+    w.w_u16(0);
+    u16 count = 0;
+
+    xr_vector<u16> to_erase;
+    xr_vector<SPHNetState> states;
+
+    for (auto& kv : m_corpses)
+    {
+        const u16 host_id = kv.first;
+        CorpseEntry& e = kv.second;
+
+        CPhysicsShellHolder* psh = nullptr;
+        CEntityAlive* ea = corpse_at(mgr, host_id, nullptr, &psh);
+        if (!ea) { to_erase.push_back(host_id); continue; }
+
+        // Distance cull — far corpses stop streaming (scan re-adds on return).
+        if (nearest_player_sq(ea->Position(), players) > CULL_RANGE_SQ)
+        {
+            to_erase.push_back(host_id);
+            continue;
+        }
+
+        const u16 ne = psh->PHGetSyncItemsNumber();
+        if (ne == 0 || ne > MAX_ELEMS) { to_erase.push_back(host_id); continue; }
+
+        // Collect every element's state up front — one get_State pass drives both
+        // the awake/settle decision (any body enabled) and, if we emit, the wire.
+        // Cheap enough to run each tick even for dormant near corpses so a re-wake
+        // (host push / shot / grenade) resumes streaming within one tick.
+        states.clear();
+        states.reserve(ne);
+        bool awake = false;
+        for (u16 i = 0; i < ne; ++i)
+        {
+            SPHNetState st;
+            if (CPHSynchronize* s = psh->PHGetSyncItem(i))
+            {
+                s->get_State(st);
+                if (st.enabled) awake = true;
+            }
+            states.push_back(st);
+        }
+
+        bool emit = false;
+        bool settled_flag = false;
+
+        if (awake)
+        {
+            // Root (element 0) delta gate — skip re-sends of a barely-moving pose.
+            const SPHNetState& root = states[0];
+            float dpos = e.last_root_pos.distance_to_sqr(root.position);
+            float qdot = e.last_root_quat.x * root.quaternion.x
+                       + e.last_root_quat.y * root.quaternion.y
+                       + e.last_root_quat.z * root.quaternion.z
+                       + e.last_root_quat.w * root.quaternion.w;
+            if (qdot < 0.f) qdot = -qdot;
+
+            e.awake_prev   = true;
+            e.settled_sent = false;
+            if (e.last_emit_ms == 0 || dpos > POS_DELTA_SQ || qdot < QUAT_DOT_THR)
+            {
+                emit = true;
+                e.last_root_pos  = root.position;
+                e.last_root_quat = root.quaternion;
+            }
+        }
+        else
+        {
+            // Settling edge — one final authoritative frame, then dormant.
+            if (e.awake_prev && !e.settled_sent)
+            {
+                emit = true;
+                settled_flag   = true;
+                e.settled_sent = true;
+            }
+            e.awake_prev = false;
+        }
+
+        if (!emit) continue;
+
+        // Chunk flush — keep each datagram under the MTU-safe cap.
+        const size_t entry_bytes = 6 + static_cast<size_t>(ne) * 16;
+        if (count > 0 && w.buf.size() + entry_bytes > XRR_BULK_CHUNK_BYTES)
+        {
+            memcpy(w.buf.data() + count_off, &count, 2);
+            mgr->send_rpc_all_unreliable(XrrMsgType::CORPSE_POSE, w.buf);
+            w.buf.clear();
+            w.w_u32(now);
+            count_off = w.buf.size();
+            w.w_u16(0);
+            count = 0;
+        }
+
+        w.w_u32(e.uid);
+        w.w_u8(settled_flag ? CORPSE_FLAG_SETTLED : 0u);
+        w.w_u8(static_cast<u8>(ne));
+        for (const SPHNetState& st : states)
+        {
+            w.w_f32(st.position.x);
+            w.w_f32(st.position.y);
+            w.w_f32(st.position.z);
+            w.w_float_q8(st.quaternion.x, -1.f, 1.f);
+            w.w_float_q8(st.quaternion.y, -1.f, 1.f);
+            w.w_float_q8(st.quaternion.z, -1.f, 1.f);
+            w.w_float_q8(st.quaternion.w, -1.f, 1.f);
+        }
+        ++count;
+        e.last_emit_ms = now;
+    }
+
+    for (u16 id : to_erase)
+        m_corpses.erase(id);
+
+    if (count > 0)
+    {
+        memcpy(w.buf.data() + count_off, &count, 2);
+        mgr->send_rpc_all_unreliable(XrrMsgType::CORPSE_POSE, w.buf);
+    }
+}
+
+// ── Peer handler: apply streamed corpse pose ────────────────────────────────
+//
+// Vanilla CPHSkeleton::RestoreNetState pattern: set each element's saved state
+// and refresh the render XFORM.  set_State(enabled=false) DISABLES each body
+// (PHElementNetState.cpp), so the mirror ragdoll is frozen at the host pose and
+// holds it between broadcasts — no local ODE fights the playback, and after the
+// SETTLED frame it stays put with zero further traffic.  A re-wake on the host
+// resumes the stream and the frozen mirror snaps to each new pose.
+
+void xrr_handle_corpse_pose(XrrReader& rd)
+{
+    if (!g_pGameLevel) return;
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    const u32 server_ms = rd.r_u32(); (void)server_ms;
+    const u16 count = rd.r_u16();
+
+    for (u16 c = 0; c < count; ++c)
+    {
+        const u32 uid = rd.r_u32();
+        const u8  flags = rd.r_u8();      (void)flags;
+        const u16 ne = rd.r_u8();
+
+        // Read the whole entry FIRST so the reader stays aligned even when the
+        // corpse can't be resolved/applied on this peer.
+        if (ne > MAX_ELEMS) { rd.ok = false; return; }
+        Fvector     epos[MAX_ELEMS];
+        Fquaternion equat[MAX_ELEMS];
+        for (u16 i = 0; i < ne; ++i)
+        {
+            epos[i].x = rd.r_f32();
+            epos[i].y = rd.r_f32();
+            epos[i].z = rd.r_f32();
+            equat[i].x = rd.r_float_q8(-1.f, 1.f);
+            equat[i].y = rd.r_float_q8(-1.f, 1.f);
+            equat[i].z = rd.r_float_q8(-1.f, 1.f);
+            equat[i].w = rd.r_float_q8(-1.f, 1.f);
+        }
+        if (!rd.good()) return;
+
+        // Recycle-safe resolve: the uid map persists across the mirror's death.
+        const u16 client_id = mgr->mirrors().client_id_by_uid(uid);
+        if (client_id == u16(-1)) continue;
+
+        CObject* obj = Level().Objects.net_Find(client_id);
+        CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
+        if (!ea) continue;
+        CPhysicsShellHolder* psh = ea->cast_physics_shell_holder();
+        CPhysicsShell* shell = psh ? psh->PPhysicsShell() : nullptr;
+        if (!shell || !shell->isActive()) continue;
+
+        // Skeleton-count guard — mirrors RestoreNetState's saved-bones check.
+        // Also protects the ordering race where a CORPSE_POSE outruns the mirror's
+        // NPC_DIED ragdoll (still a live character = single sync item).
+        if (psh->PHGetSyncItemsNumber() != ne) continue;
+
+        for (u16 i = 0; i < ne; ++i)
+        {
+            CPHSynchronize* s = psh->PHGetSyncItem(i);
+            if (!s) continue;
+            SPHNetState st;
+            st.position            = epos[i];
+            st.previous_position   = epos[i];
+            st.quaternion          = equat[i];
+            st.previous_quaternion = equat[i];
+            st.linear_vel.set(0.f, 0.f, 0.f);
+            st.angular_vel.set(0.f, 0.f, 0.f);
+            st.force.set(0.f, 0.f, 0.f);
+            st.torque.set(0.f, 0.f, 0.f);
+            st.enabled = false;   // freeze — host is the only authority for this ragdoll
+            s->set_State(st);
+        }
+
+        if (shell->isFullActive())
+            shell->GetGlobalTransformDynamic(&psh->XFORM());
+    }
+}
+
+// ── Reset ───────────────────────────────────────────────────────────────────
+
+void xrr_corpse_sync_reset()
+{
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        mgr->corpse_broadcast().reset();
+}
+
+// ── Corpse drag (peer relay → host proxy PHCapture) ─────────────────────────
+//
+// The peer's mirror corpse is host-authoritative playback, so the peer can't drag
+// it locally. Instead the peer relays its grab/release, and the host makes that
+// peer's PROXY PHCapture/PHRelease the authoritative ragdoll. The proxy drags it as
+// it follows the peer, and the motion streams back to everyone via CORPSE_POSE.
+
+bool xrr_corpse_drag_capture(CPhysicsShellHolder* obj, u16 element)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host() || !mgr->is_session_active()) return false;
+    if (!obj) return false;
+
+    const u16 cid = static_cast<u16>(obj->ID());
+    if (!xrr_is_mirror_corpse(cid)) return false;      // not a corpse mirror → native capture
+
+    const u32 uid = mgr->mirrors().uid_of_client(cid);
+    if (uid == 0) return false;
+
+    mgr->corpse_broadcast().set_peer_drag(uid);        // remember for the release toggle
+
+    XrrWriter w;
+    w.w_u64(mgr->get_my_snetid());
+    w.w_u32(uid);
+    w.w_u8(1);                                          // grab
+    w.w_u16(element);
+    mgr->send_to_host_reliable(XrrMsgType::CORPSE_DRAG, w.buf);
+    return true;                                        // caller skips the local capture
+}
+
+bool xrr_corpse_drag_release()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host() || !mgr->is_session_active()) return false;
+
+    const u32 uid = mgr->corpse_broadcast().peer_drag_uid();
+    if (uid == 0) return false;                         // wasn't drag-relaying a corpse
+
+    mgr->corpse_broadcast().clear_peer_drag();
+
+    XrrWriter w;
+    w.w_u64(mgr->get_my_snetid());
+    w.w_u32(uid);
+    w.w_u8(0);                                          // release
+    w.w_u16(0);
+    mgr->send_to_host_reliable(XrrMsgType::CORPSE_DRAG, w.buf);
+    return true;
+}
+
+// Host: apply a peer's corpse-drag relay by capturing/releasing the authoritative
+// ragdoll with that peer's proxy movement control.
+void xrr_handle_corpse_drag(XrrReader& rd)
+{
+    const u64 sender  = rd.r_u64();
+    const u32 uid     = rd.r_u32();
+    const u8  action  = rd.r_u8();
+    const u16 element = rd.r_u16();
+    if (!rd.good()) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !g_pGameLevel) return;
+
+    const u32 proxy_hid = mgr->player_dummy_host_id(sender);
+    if (proxy_hid == 0) return;
+    CEntityAlive* proxy = smart_cast<CEntityAlive*>(Level().Objects.net_Find(static_cast<u16>(proxy_hid)));
+    if (!proxy) return;
+    CCharacterPhysicsSupport* cps = proxy->character_physics_support();
+    CPHMovementControl* mc = cps ? cps->movement() : nullptr;
+    if (!mc || !mc->CharacterExist()) return;
+
+    if (action == 0)   // release
+    {
+        if (mc->PHCapture())
+            mc->PHReleaseObject();
+        return;
+    }
+
+    // Grab — resolve the authoritative corpse and PHCapture it with the proxy.
+    const u32 corpse_hid = xrr_host_id_for_uid(uid);
+    if (corpse_hid == 0) return;
+    CEntityAlive* corpse = smart_cast<CEntityAlive*>(Level().Objects.net_Find(static_cast<u16>(corpse_hid)));
+    if (!corpse || corpse->g_Alive()) return;
+    CPhysicsShellHolder* cpsh = corpse->cast_physics_shell_holder();
+    if (!cpsh || !cpsh->PPhysicsShell() || !cpsh->PPhysicsShell()->isActive()) return;
+
+    if (mc->PHCapture())
+        mc->PHReleaseObject();          // drop any prior capture first
+    mc->PHCaptureObject(cpsh, element);
+}

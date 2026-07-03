@@ -275,7 +275,10 @@ void CAI_Stalker::Hit(SHit* pHDS)
 	// this in CBaseMonster::Hit; this makes stalkers symmetric. Player dummies are a
 	// subset of xrr_is_mirror_npc and reach here via CProxyStalker::Hit → inherited;
 	// exclude them so their dedicated before-gate PvP relay path stays unchanged.
-	if (xrr_is_mirror_npc(ID()) && !xrr_is_player_dummy(ID()))
+	// xrRazom: mirror corpses (dead mirror NPCs) also relay — the peer shot a dead
+	// body, so the host shoves its authoritative ragdoll and CORPSE_POSE streams the
+	// reaction back. xrr_is_mirror_npc is false for a corpse, hence the extra test.
+	if ((xrr_is_mirror_npc(ID()) || xrr_is_mirror_corpse(ID())) && !xrr_is_player_dummy(ID()))
 	{
 		xrr_send_peer_npc_hit(ID(), *pHDS);
 		return;

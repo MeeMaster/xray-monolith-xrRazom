@@ -77,7 +77,14 @@
 //      emitted as multiple self-contained [count][entries] chunks;
 //      DETECTOR_BEEP payload gains u64 sender_netid (correct proxy with 2+ peers)
 //      + host fan-out so peers hear each other's detectors.
-static constexpr u8 XRR_PROTOCOL_VERSION = 30;
+//  31: new CORPSE_POSE (0x96) — host-authoritative awake-only ragdoll pose stream
+//      so NPC corpses rest in the same place on every machine and react to
+//      pushes/shots/grenades; PEER_NPC_HIT gains a dead-target branch (shove the
+//      host corpse ragdoll instead of applying damage) for peer bullet reactions.
+//  32: new CORPSE_DRAG (0x97) — peer → host corpse-drag relay: the peer's PHCapture
+//      grab/release of a mirror corpse makes the host proxy PHCapture/PHRelease the
+//      authoritative ragdoll, which drags as the proxy follows and streams back.
+static constexpr u8 XRR_PROTOCOL_VERSION = 32;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

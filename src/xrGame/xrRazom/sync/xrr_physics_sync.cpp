@@ -550,7 +550,22 @@ static void proxy_contact_log_cb(bool& /*do_colide*/, bool bo1, dContact& c,
     if (!other_gd || !other_gd->ph_ref_object) return;
     CObject* other = Level().Objects.net_Find(other_gd->ph_ref_object->ObjectID());
     if (!other) return;
-    if (!is_physics_prop(other)) return;
+
+    // Two wakeable targets: physics props, and corpse ragdolls the proxy can now
+    // collide with (SetCollideDeadBodies on the proxy character re-enables the
+    // engine's dead-body gate for it). The proxy's custom object-contact callback
+    // replaced the engine default that auto-wakes a settled dynamic body, so we do
+    // the wake here — otherwise the proxy contacts a sleeping corpse but the push
+    // never integrates (corpse stays put → CORPSE_POSE never re-streams).
+    const u16  oid     = static_cast<u16>(other->ID());
+    const bool is_prop = is_physics_prop(other);
+    bool is_corpse = false;
+    if (!is_prop)
+    {
+        XrrNetManager* cmgr = XrrNetManager::get();
+        is_corpse = cmgr && cmgr->corpse_broadcast().is_tracked(oid);
+    }
+    if (!is_prop && !is_corpse) return;
 
     dGeomID our_geom   = bo1 ? c.geom.g1 : c.geom.g2;
     dGeomID other_geom = bo1 ? c.geom.g2 : c.geom.g1;
@@ -568,12 +583,14 @@ static void proxy_contact_log_cb(bool& /*do_colide*/, bool bo1, dContact& c,
     //     NearCallback uses when it auto-wakes a settled prop via
     //     obj2->EnableObject(obj1).  More thorough than our manual
     //     activate+enable pair.
-    const u16 prop_id = static_cast<u16>(other->ID());
-
-    if (g_proxy_autodisable_off.find(prop_id) == g_proxy_autodisable_off.end())
+    //
+    // Corpses SKIP the permanent auto-disable-off (props keep it): the corpse
+    // stream needs ODE to re-sleep the ragdoll after the push so it can emit its
+    // one SETTLED frame and go dormant. We wake it only while contact continues.
+    if (is_prop && g_proxy_autodisable_off.find(oid) == g_proxy_autodisable_off.end())
     {
         dBodySetAutoDisableFlag(other_body, 0);
-        g_proxy_autodisable_off.insert(prop_id);
+        g_proxy_autodisable_off.insert(oid);
     }
     CPhysicsShell* shell = nullptr;
     if (CGameObject* go = smart_cast<CGameObject*>(other))

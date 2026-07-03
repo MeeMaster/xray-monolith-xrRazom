@@ -43,6 +43,7 @@ void XrrNetManager::clear_level_sync_state()
     xrr_world_items_reset_maps();   // clears shared mirror map (no entity release)
     xrr_world_objects_reset_maps(); // drops world-object accumulator + fixup queue
     xrr_physics_sync_reset();
+    xrr_corpse_sync_reset();        // drops tracked corpses (host) — re-scanned after transition
     xrr_heli_sync_reset();          // drops heli registry + snapshots + pending events
     xrr_sync_uid_reset();           // host-side NPC sync-uid pairs (no-op on peer)
     xrr_tags_clear();               // co-op ping tags (host ids + spot coords are per-level)
@@ -251,6 +252,7 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     m_game_loaded = false;
     m_ai_broadcast.reset();
     m_phys_broadcast.reset();
+    m_corpse_broadcast.reset();
     xrr_player_sync_reset();
 
     // Mark a transition in progress so set_game_loaded(true) arms the broadcast
@@ -426,6 +428,7 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
 
     m_ai_broadcast.reset();
     m_phys_broadcast.reset();
+    m_corpse_broadcast.reset();
     xrr_player_sync_reset();
     m_broadcast_resume_at = 0;   // drop any stale post-transition settle deadline
     set_game_loaded(true);   // keeps dispatch gate open

@@ -470,7 +470,10 @@ void CBaseMonster::Die(CObject* who)
 
 void CBaseMonster::Hit(SHit* pHDS)
 {
-	if (xrr_is_mirror_npc(ID()))
+	// xrRazom: mirror corpses (dead mirror monsters) also relay a peer's shot so the
+	// host shoves the authoritative ragdoll (CORPSE_POSE streams the reaction back).
+	// xrr_is_mirror_npc is false for a corpse, hence the extra test.
+	if (xrr_is_mirror_npc(ID()) || xrr_is_mirror_corpse(ID()))
 	{
 		xrr_send_peer_npc_hit(ID(), *pHDS);
 		return;
