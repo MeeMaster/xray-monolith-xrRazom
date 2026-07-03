@@ -11,6 +11,12 @@ Harvest the upstream xray-monolith MT branch's render/asset-side wins — the
 the scheduler, or Lua. This tree is the non-MT branch, so each piece is a
 **port** (cherry-pick + adapt), not a flag flip.
 
+> **Deep-dive follow-up:** the full code-level architecture review of the MT
+> branch (frame topology, safety mechanisms, fragility assessment, port
+> consequences) is in
+> [`80_upstream_mt_architecture_review.md`](80_upstream_mt_architecture_review.md).
+> Its §4 refines this stage's scope — read it before starting any piece.
+
 ## Upstream reconnaissance (verified 2026-07-03, blobless clone)
 
 - Branch: `themrdemonized/all-in-one-vs2022-wpo-mt`, tip `29181062` — a merge
@@ -90,11 +96,24 @@ OUT (explicitly rejected for this stage, revisit only via Stage 4+):
 5. Measure with the Stage-0 harness — general-play scene AND the NPC-choke
    scene (expect the latter to barely move; that's per-design, not failure).
 
-## Suggested order
+## Suggested order (refined by code inspection, 2026-07-03)
 
-Loading (1) → HOM (2) → grass (3) → bones (5) → particles (4) → Lua GC (6).
-Rationale: ascending lifetime-hazard surface; loading is load-time only, GC
-touches the VM.
+Loading (1) → HOM (2) → grass (3) → particles (4) → bones (5) last; Lua GC
+(6) needs no port. Separability verified at code level:
+
+- **Texture loading is fully self-contained**: its own dedicated
+  `textures_load_tasks` task group + a `creationGuard` critical section in
+  `ResourceManager_Resources.cpp` — needs only the `xr_task_group` typedef,
+  none of the frame-thread scaffold. Confirmed cheapest entry point. (CFORM
+  MT build was not located in `xrCDB.cpp` — find where it actually lives
+  before counting it as part of piece 1.)
+- **HOM is the best-engineered corner of the branch**: proper
+  `std::atomic` acquire/release on `MT_frame_rendered` (fixing the base
+  tree's `volatile u32`), a critical-section render guard, gated behind
+  `R2FLAG_EXP_MT_CALC`, and hooked only via `seqParallelRender` — needs the
+  `PreRenderPostTransformsThread` dispatch but nothing else. Second-cheapest.
+- **Bones is the worst** (review doc §3.3) — mutates sector state and bone
+  data from a worker with no guard; deliberately last.
 
 ## Exit review
 

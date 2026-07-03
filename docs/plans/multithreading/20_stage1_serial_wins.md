@@ -72,7 +72,18 @@ updates for small/distant models. The culling half is serial-safe and
 adoptable without the threading half. Port it standalone, cvar-gated
 (visual-quality trade).
 
-### Spike 1.5 — GC / JIT hygiene pass
+### Spike 1.5 — Port upstream's scheduler rework (serial mode)
+
+Discovered in the MT-branch code review
+([`80_upstream_mt_architecture_review.md`](80_upstream_mt_architecture_review.md)
+§4): upstream rewrote `CSheduler::ProcessStep` — batch collection (default
+256, `SchedulerBatchSize` cvar), an adaptive time budget
+(`psShedulerTarget` feedback loop), and a k-vs-n heap-reinsertion heuristic.
+With `mt_Scheduler` off this improved path still runs serially on the main
+thread — it is a pure serial-side win, portable without any threading
+scaffold. Overlaps with Spike 1.3 (tuning): port this first, then tune.
+
+### Spike 1.6 — GC / JIT hygiene pass
 
 - Verify hot AI paths stay JIT-compiled (LuaJIT `jit.dump` on the choke
   scenario; look for trace aborts in `xr_logic` / state manager inner loops).

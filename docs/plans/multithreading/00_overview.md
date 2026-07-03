@@ -40,6 +40,12 @@ Dependencies are strict downward: no stage starts before its gate. Stages 1 and
 2 are independent of each other and can interleave. Stages 4–6 may reasonably
 **never happen** — each stage's exit review decides whether the next is worth it.
 
+Reference material:
+[`80_upstream_mt_architecture_review.md`](80_upstream_mt_architecture_review.md)
+— code-level review of how the upstream MT branch actually works (frame
+topology, safety mechanisms, fragility ranking). Read alongside Stage 3/4;
+its §4 feeds Spike 1.5 and the Stage 3 ordering.
+
 ## Cross-cutting rules (apply to every stage)
 
 1. **Profile first, always.** No optimization lands without a Stage-0 harness
