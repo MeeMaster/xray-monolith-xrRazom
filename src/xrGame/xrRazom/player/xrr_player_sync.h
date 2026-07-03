@@ -144,6 +144,17 @@ struct XrrPlayerSyncState
 class CActor;
 u8 derive_player_flags(CActor* actor);
 
+// Resolve the weapon the local actor's proxy should show (resolve_proxy_weapon):
+// the in-hand weapon/grenade, the incoming weapon mid-switch, or — when
+// holstered — the last-held strappable weapon (slung on the back). PDAs are
+// filtered out (their pose flows through the detector channel). Fills
+// weapon_sec/slot and returns true when a weapon should be shown; leaves
+// weapon_sec empty and slot = NO_ACTIVE_SLOT (0) otherwise. Every channel that
+// ships the actor's weapon (PLAYER_EQUIPPED poll, join-time send_full, the
+// join-bulk dummy entry) MUST use this same resolution — a channel reading
+// ActiveItem() raw diverges from the poll baseline and the change never sends.
+bool xrr_resolve_proxy_weapon_view(CActor* actor, xr_string& weapon_sec, u8& slot);
+
 // Per-tick send: read local actor state, send PLAYER_STATE delta if changed.
 void xrr_player_sync_tick(XrrNetManager* mgr);
 

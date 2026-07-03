@@ -461,6 +461,7 @@ void xrr_on_alife_entity_release(class CSE_Abstract* se)
     if (mgr->is_player_dummy_local(id)) return;   // proxy teardown owns dummy release
 
     mgr->ai_broadcast().prune_entity(static_cast<u32>(id));
+    mgr->corpse_broadcast().on_object_removed(static_cast<u16>(id));  // stop streaming a released corpse
     mgr->rpc_entity_released(static_cast<u32>(id));   // writes the uid before we drop it
     xrr_release_uid_for_host_id(static_cast<u32>(id));
 }
@@ -523,6 +524,13 @@ void xrr_on_entity_die(CGameObject* victim)
         }
 
         mgr->rpc_npc_died(victim->ID());
+
+        // Start streaming the corpse's ragdoll so peers see the same fall and
+        // resting pose, and reactions (push/shot/grenade) echo back. Tolerant of
+        // the ragdoll shell not being active yet — the tick re-validates and the
+        // 1 Hz scan is the safety net. Player-dummy proxies are filtered inside
+        // the corpse channel (their death is PLAYER_DIED).
+        mgr->corpse_broadcast().register_corpse(victim->ID());
         return;
     }
 

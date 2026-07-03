@@ -539,6 +539,10 @@ void CActor::ActorUse()
 	if (character_physics_support()->movement()->PHCapture())
 		character_physics_support()->movement()->PHReleaseObject();
 
+	// xrRazom: if this peer was drag-relaying a mirror corpse, tell the host's proxy
+	// to release it (the peer has no local capture to toggle). No-op on host / solo.
+	xrr_corpse_drag_release();
+
 
 	if (m_pUsableObject && NULL == m_pObjectWeLookingAt->cast_inventory_item())
 	{
@@ -577,8 +581,20 @@ void CActor::ActorUse()
 
 			if (b_allow && !character_physics_support()->movement()->PHCapture())
 			{
-				character_physics_support()->movement()->PHCaptureObject(object, element);
-				bCaptured = true;
+				// xrRazom: a peer grabbing a mirror corpse relays the drag to the host
+				// (whose proxy PHCaptures the authoritative ragdoll) and skips the local
+				// capture — the mirror is host-authoritative CORPSE_POSE playback, so a
+				// local capture would only fight the stream. Returns false on host / for
+				// non-corpse objects → normal capture below.
+				if (xrr_corpse_drag_capture(object, element))
+				{
+					bCaptured = true;
+				}
+				else
+				{
+					character_physics_support()->movement()->PHCaptureObject(object, element);
+					bCaptured = true;
+				}
 			}
 		}
 		else

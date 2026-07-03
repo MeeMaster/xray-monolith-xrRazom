@@ -20,6 +20,7 @@
 #include "CustomMonster.h"                  // invulnerable() / set_invulnerable_direct() on the host target
 #include "CustomZone.h"                     // anomaly-hit filter in xrr_relay_npc_hit_to_peer
 #include "ai/stalker/ai_stalker.h"          // CAI_Stalker — classify kill as stalker vs monster
+#include "../../xrphysics/PhysicsShell.h"   // CPhysicsShell::applyHit — corpse-shot ragdoll shove
 
 // ── PEER_NPC_HIT host-side handler ───────────────────────────────────────────
 // Called from xrr_dispatch_alife_msg when the host receives a PEER_NPC_HIT from
@@ -65,7 +66,23 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
     if (target_host_id == 0) return;
     CObject* target_raw = Level().Objects.net_Find(static_cast<u16>(target_host_id));
     CEntityAlive* target = smart_cast<CEntityAlive*>(target_raw);
-    if (!target || !target->g_Alive()) return;
+    if (!target) return;
+
+    // Corpse branch: the peer shot a dead body. The host owns the ragdoll, so we
+    // shove it here and let CORPSE_POSE stream the reaction back. Pure physics —
+    // no damage / goodwill / kill-credit (it's already dead). Keeps the live-NPC
+    // path below byte-for-byte unchanged.
+    if (!target->g_Alive())
+    {
+        if (CPhysicsShell* shell = target->PPhysicsShell())
+            if (shell->isActive())
+            {
+                const u16 elem = (bone_id == u16(-1)) ? 0 : bone_id;
+                Fvector zero; zero.set(0.f, 0.f, 0.f);
+                shell->applyHit(zero, dir, impulse, elem, ALife::eHitTypeStrike);
+            }
+        return;
+    }
 
     // Resolve attacker game object.
     CObject* attacker = Level().Objects.net_Find(static_cast<u16>(attacker_host_id));
@@ -323,8 +340,14 @@ void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host() || !mgr->is_session_active()) return;
 
-    // Must be a mirror NPC — not a player dummy (those are peer avatars, not NPCs).
-    if (!mgr->mirrors().is_mirror(target_client_id)) return;
+    // Must be a mirror NPC or a mirror corpse (dead-table) — not a player dummy
+    // (those are peer avatars, not NPCs). A corpse is no longer in is_mirror() after
+    // move_to_dead, but its uid mapping persists — so a shot on a dead body still
+    // relays to the host, which shoves the authoritative ragdoll (CORPSE_POSE echoes
+    // the reaction back). uid_of_client is non-zero for both live and dead mirrors.
+    const bool live_mirror = mgr->mirrors().is_mirror(target_client_id);
+    const bool dead_corpse = !live_mirror && mgr->mirrors().uid_of_client(target_client_id) != 0;
+    if (!live_mirror && !dead_corpse) return;
     if (mgr->is_player_dummy_local(target_client_id)) return;
 
     // Attacker must be the local actor (not another NPC or an explosion).

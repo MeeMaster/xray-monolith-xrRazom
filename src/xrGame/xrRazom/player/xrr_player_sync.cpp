@@ -8,6 +8,7 @@
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+#include "../core/xrr_engine_bridge.h"  // xrr_on_actor_item_use declaration
 #include "../sync/xrr_item_se_data.h"  // xrr_write_se_blob_field
 #include "../sync/xrr_item_snapshot.h" // XrrItemSnapshot::from_item (canonical capture)
 #include "Actor.h"
@@ -201,6 +202,23 @@ static ProxyWeaponView resolve_proxy_weapon(CActor* actor)
         }
     }
     return v;  // nothing slingable → no weapon shown (fists), no switch/draw
+}
+
+// Exported wrapper — see xrr_player_sync.h. Keeps resolve_proxy_weapon static
+// (ProxyWeaponView stays file-local) while letting the join-bulk dummy entry
+// use the exact same resolution as the PLAYER_EQUIPPED poll baseline.
+bool xrr_resolve_proxy_weapon_view(CActor* actor, xr_string& weapon_sec, u8& slot)
+{
+    weapon_sec.clear();
+    slot = NO_ACTIVE_SLOT;
+    if (!actor) return false;
+
+    ProxyWeaponView wv = resolve_proxy_weapon(actor);
+    if (!wv.item) return false;
+
+    weapon_sec = wv.item->object().cNameSect().c_str();
+    slot       = wv.slot;
+    return true;
 }
 
 // ── Helper: derive flags from actor state ──────────────────────────────────────
@@ -1187,4 +1205,88 @@ void xrr_player_quickslots_poll(XrrNetManager* mgr)
     }
 
     mgr->send_to_host_reliable(XrrMsgType::PLAYER_QUICKSLOTS, w.buf);
+}
+
+// ── Engine bridge: local actor consumed an item → mirror as a peer animation ──
+// Called from CInventory::Eat, right after the Actor()->callback(eUseObject)
+// dispatch — the sole engine emitter of the actor_on_item_use script callback.
+// Fires for the LOCAL actor only (Eat gates on Actor()->m_inventory == this),
+// on both host and peer; rpc_peer_anim_item fans the played torso animation out
+// to every peer's proxy of this player (byte-identical to the former Lua
+// XrrPlayers():SendPeerAnimItem path).
+//
+// Verbatim promotion of the former Lua actor_on_item_use handler
+// (xrr_callbacks.script) plus its IsFood/IsTablets/… classifier helpers
+// (xrr_core.script) — both single-use for this feature and now deleted. The
+// classification reads the config "kind" field + section-name substrings; each
+// substring is metacharacter-free, so strstr faithfully ports Lua's
+// string.find/match. The if/else order is load-bearing and matches the Lua
+// chain exactly: IsTablets precedes the other i_medical branches, IsDrink
+// precedes IsCigar (so an i_drink cigar mirrors as a drink — a pre-existing
+// quirk, kept intact), and the bare i_medical branch is the catch-all last.
+void xrr_on_actor_item_use(pcstr section)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    // == Lua gate (XrrIsHosted() or XrrIsConnected()); no-op solo → vanilla unchanged.
+    if (!mgr || !mgr->is_session_active()) return;
+    if (!section || !section[0]) return;
+
+    // FDDA (Food/Drug/Drinks Animations) eats a hidden "items_anm_dummy" food
+    // item after the real one only to swallow the default use-sound; that eat
+    // routes through CInventory::Eat too and, being kind=i_food, would mirror as
+    // eating a sausage on top of every consumable. Never a real player action.
+    if (0 == xr_strcmp(section, "items_anm_dummy")) return;
+
+    // Guard line_exist: every CEatableItem defines "kind", but r_string asserts
+    // on a missing line — the Lua r_string would have errored here instead.
+    if (!pSettings->line_exist(section, "kind")) return;
+    pcstr kind = pSettings->r_string(section, "kind");
+    if (!kind) return;
+
+    auto has = [section](pcstr sub) { return strstr(section, sub) != nullptr; };
+    auto isk = [kind](pcstr k)      { return 0 == xr_strcmp(kind, k); };
+    auto iss = [section](pcstr s)   { return 0 == xr_strcmp(section, s); };
+
+    const bool medical = isk("i_medical");
+    const bool cigar   = has("cigar");
+
+    pcstr motion = nullptr;
+    float dur    = 0.f;
+
+    if (medical && (has("drug_") || iss("antirad_kalium") || iss("yadylin") || iss("akvatab")))
+    {                                                               // IsTablets
+        motion = "xrr_use_tablets"; dur = 2.0f;
+    }
+    else if (isk("i_drink"))                                         // IsDrink (matches i_drink cigars too)
+    {
+        motion = "xrr_use_drink"; dur = 2.0f;
+    }
+    else if ((isk("i_food") || isk("i_mutant_cooked")) && !cigar)   // IsFood
+    {
+        motion = "xrr_use_eat"; dur = 2.0f;
+    }
+    else if ((isk("i_food") || isk("i_drink")) && cigar)            // IsCigar (i_drink already claimed above)
+    {
+        motion = "xrr_use_smoke"; dur = 3.0f;
+    }
+    else if (medical && (has("glucose") || has("morphine") || has("analgetic")
+             || has("rebirth") || has("adrenaline") || has("stimpack") || has("salicidic")))
+    {                                                               // IsDrugs
+        motion = "xrr_use_drug"; dur = 3.5f;
+    }
+    else if (medical && (has("bandage") || has("jgut")))            // IsBandages
+    {
+        motion = "xrr_use_bandage"; dur = 4.0f;
+    }
+    else if (medical && has("medkit"))                              // IsMedKit
+    {
+        motion = "xrr_use_medkit"; dur = 5.0f;
+    }
+    else if (medical)                                               // IsMedical (catch-all)
+    {
+        motion = "xrr_use_drug"; dur = 3.5f;
+    }
+
+    if (motion)
+        mgr->rpc_peer_anim_item(motion, dur, "", section);
 }

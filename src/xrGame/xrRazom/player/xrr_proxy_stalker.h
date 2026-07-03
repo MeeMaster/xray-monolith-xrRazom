@@ -18,6 +18,11 @@ public:
     CProxyStalker();
     ~CProxyStalker() override;
 
+    // Swaps the etStalker CPHAICharacter for the vanilla-MP remote-actor body
+    // (CPHActorCharacter) right after CAI_Stalker::_construct allocates it —
+    // see xrr_AllocateMpActorCharacter in PHMovementControl.cpp.
+    DLL_Pure* _construct() override;
+
     BOOL net_Spawn(CSE_Abstract* DC) override;
     void Hit(SHit* pHDS) override;
     bool is_proxy_player() const override { return true; }

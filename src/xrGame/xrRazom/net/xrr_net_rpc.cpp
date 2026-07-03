@@ -5,6 +5,7 @@
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_physics_sync.h"
+#include "../sync/xrr_corpse_sync.h"
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_telekinesis_sync.h"
 #include "../sync/xrr_relation_sync.h"
@@ -136,6 +137,8 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::JOIN_DESTROYED_OBJECTS: return "JOIN_DESTR";
     case XrrMsgType::PHYS_STATE_BULK:       return "PHYS_BULK";
     case XrrMsgType::PHYS_IMPULSE:          return "PHYS_IMP";
+    case XrrMsgType::CORPSE_POSE:           return "CORPSE_POSE";
+    case XrrMsgType::CORPSE_DRAG:           return "CORPSE_DRAG";
     case XrrMsgType::JOIN_PHYS_OBJECTS:     return "JOIN_PHYS";
     case XrrMsgType::JOIN_ARTIFACT_PATHS:   return "JOIN_ART_P";
     case XrrMsgType::ARTIFACT_POS:          return "ART_POS";
@@ -622,6 +625,8 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::EXPLOSIVE_EXPLODE:      xrr_handle_explosive_explode(rd); break;
     case XrrMsgType::PHYS_STATE_BULK:        xrr_handle_phys_state_bulk(rd); break;
     case XrrMsgType::PHYS_IMPULSE:           xrr_handle_phys_impulse(rd, sender); break;
+    case XrrMsgType::CORPSE_POSE:            xrr_handle_corpse_pose(rd); break;
+    case XrrMsgType::CORPSE_DRAG:            xrr_handle_corpse_drag(rd); break;
     case XrrMsgType::TELE_GRAB:              xrr_handle_tele_grab(rd); break;
     case XrrMsgType::TELE_RELEASE:           xrr_handle_tele_release(rd); break;
     case XrrMsgType::PEER_QUICKSAVE_REQUEST:      handle_peer_quicksave_request(L); break;

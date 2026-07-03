@@ -148,7 +148,11 @@ void CPHObject::CollideDynamics()
 		{
 			CPHCharacter* achar = smart_cast<CPHCharacter*>(this);
 
-			if (g_dead_body_collision == 2 || (g_dead_body_collision == 1 && achar && achar->CastActorCharacter()))
+			// xrRazom: a proxy stalker with SetCollideDeadBodies(true) collides with
+			// corpses like the actor (so a peer's avatar can push a dead body on the
+			// host); vanilla NPCs keep m_collide_dead_bodies=false and are unaffected.
+			if (g_dead_body_collision == 2 || (g_dead_body_collision == 1 && achar && achar->CastActorCharacter())
+				|| (achar && achar->CollideDeadBodies()))
 			{
 				if (obj2->collide_class_bits().test(CPHCollideValidator::cbNCClassCharacter))
 					obj2->collide_class_bits().set(CPHCollideValidator::cbNCClassCharacter, FALSE);

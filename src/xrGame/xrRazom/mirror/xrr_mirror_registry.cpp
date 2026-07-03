@@ -396,6 +396,19 @@ bool xrr_is_player_dummy(u16 id)
     return mgr && mgr->is_player_dummy_local(id);
 }
 
+// A peer-side mirror that has died (move_to_dead cleared it from the live set but
+// its uid mapping persists). Used by CAI_Stalker::Hit / CBaseMonster::Hit to relay
+// a peer's shot on a CORPSE to the host (which shoves the authoritative ragdoll;
+// CORPSE_POSE streams the reaction back). Distinct from xrr_is_mirror_npc, which is
+// false for corpses. No-op (false) outside an active session, so vanilla is untouched.
+bool xrr_is_mirror_corpse(u16 id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return false;
+    MirrorRegistry& m = mgr->mirrors();
+    return !m.is_mirror(id) && m.uid_of_client(id) != 0;
+}
+
 bool xrr_friendly_fire()
 {
     XrrNetManager* mgr = XrrNetManager::get();

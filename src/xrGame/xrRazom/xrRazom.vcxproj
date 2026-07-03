@@ -376,6 +376,7 @@
     <ClCompile Include="sync\xrr_destroyable_sync.cpp" />
     <ClCompile Include="sync\xrr_heli_sync.cpp" />
     <ClCompile Include="sync\xrr_physics_sync.cpp" />
+    <ClCompile Include="sync\xrr_corpse_sync.cpp" />
     <ClCompile Include="sync\xrr_telekinesis_sync.cpp" />
     <ClCompile Include="sync\xrr_relation_sync.cpp" />
     <ClCompile Include="sync\xrr_artifact_sync.cpp" />
@@ -410,6 +411,7 @@
     <ClInclude Include="sync\xrr_destroyable_sync.h" />
     <ClInclude Include="sync\xrr_heli_sync.h" />
     <ClInclude Include="sync\xrr_physics_sync.h" />
+    <ClInclude Include="sync\xrr_corpse_sync.h" />
     <ClInclude Include="sync\xrr_telekinesis_sync.h" />
     <ClInclude Include="sync\xrr_relation_sync.h" />
     <ClInclude Include="sync\xrr_artifact_sync.h" />

@@ -86,10 +86,6 @@ static u32 phys_skip_for_dist_sq(float dist_sq)
     return PHYS_SKIP_VERY_FAR;
 }
 
-// ── Item freeze constants ─────────────────────────────────────────────────
-
-static constexpr u32   FREEZE_SCAN_MS       = 1000;  // 1 Hz scan for settled items
-
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 static bool is_physics_prop(CObject* obj)
@@ -97,24 +93,19 @@ static bool is_physics_prop(CObject* obj)
     CGameObject* go = smart_cast<CGameObject*>(obj);
     if (!go) return false;
     if (smart_cast<CEntity*>(obj)) return false;
-    // CInventoryItem covers actual pickupables (food, weapons, ammo) AND
-    // CExplosiveItem (barrels / fuelcans) AND CMissile (held grenades).
-    // - Excluded: generic pickupables (they ride the world-item channel).
-    // - Included: CExplosiveItem (kicks/explosion-shoves replicate to peers),
-    //             CMissile with an active shell (a thrown grenade — held
-    //             grenades have no active shell so they're filtered below).
-    // - Artefacts: smart_cast<CExplosiveItem*> + smart_cast<CMissile*> both
-    //              fail, so they're implicitly excluded — handled by their
-    //              own sync channel.
-    if (smart_cast<CInventoryItem*>(obj)
-        && !smart_cast<CExplosiveItem*>(obj)
-        && !smart_cast<CMissile*>(obj))
-        return false;
+    // Generic world items (dropped weapons / ammo / food) ride this kinematic
+    // sync now: while in motion they replicate via PHYS_STATE_BULK exactly like
+    // barrels / crates, and the host drops them from tracking on settle (see
+    // on_host_tick) so resting loot costs nothing.  CExplosiveItem (barrels /
+    // fuelcans) and thrown CMissile grenades still pass too.  Artefacts are the
+    // one CInventoryItem class excluded — they own their own sync channel, so a
+    // dropped / thrown artefact must NOT leak onto this one.
+    if (smart_cast<CArtefact*>(obj)) return false;
     CPhysicsShellHolder* psh = go->cast_physics_shell_holder();
     if (!psh || !psh->PPhysicsShell()) return false;
-    // Filter out held missiles (in-hand grenade) — they have no active shell
-    // even after the cast above succeeds, because shell activation happens
-    // only on the flying m_fake_missile after Throw().
+    // Active shell only.  Items carried in an inventory have no shell, and a
+    // held grenade's shell activates only on the thrown m_fake_missile — so
+    // this leaves just free-standing world objects.
     if (!psh->PPhysicsShell()->isActive()) return false;
     if (psh->PHGetSyncItemsNumber() == 0) return false;
     // Doors run a deterministic xr_logic state machine that BOTH host and peer
@@ -132,6 +123,20 @@ static bool is_physics_prop(CObject* obj)
             return false;
     }
     return true;
+}
+
+// A loose pickupable (dropped weapon / ammo / food) — the items that used to be
+// frozen-on-settle and now ride the kinematic physics sync while in motion.
+// Distinguished from barrels (CExplosiveItem), thrown grenades (CMissile) and
+// crates / debris (CPhysicObject — not a CInventoryItem): those keep the settled
+// keep-alive because players stand on / interact with them.  Artefacts never
+// reach here (is_physics_prop excludes them).  Used by on_host_tick to drop a
+// settled loose item from m_tracked instead of keep-alive'ing it forever.
+static bool is_generic_world_item(CObject* obj)
+{
+    return smart_cast<CInventoryItem*>(obj)
+        && !smart_cast<CExplosiveItem*>(obj)
+        && !smart_cast<CMissile*>(obj);
 }
 
 static float dist_sq_to_nearest_player(const Fvector& pos,
@@ -306,7 +311,6 @@ static bool read_phys_entry(XrrReader& rd, u16& out_id, SPHNetState& st)
 void XrrPhysBroadcast::mark_interesting(u16 object_id)
 {
     m_settled.erase(object_id);
-    m_frozen_items.erase(object_id);
 
     if (m_tracked.count(object_id)) return;
 
@@ -319,15 +323,6 @@ void XrrPhysBroadcast::mark_interesting(u16 object_id)
     e.last_sent_qw = 1.f;
     e.grace_expire  = 0;
     m_tracked[object_id] = e;
-
-    CObject* obj = g_pGameLevel ? Level().Objects.net_Find(object_id) : nullptr;
-    // Freeze settled props for performance, but never freeze explosives —
-    // they must stay interactive so a kick / shot after settling still
-    // works.  Artefacts excluded as before (separate sync channel).
-    if (obj && smart_cast<CInventoryItem*>(obj)
-        && !smart_cast<CArtefact*>(obj)
-        && !smart_cast<CExplosiveItem*>(obj))
-        add_freeze_candidate(object_id);
 }
 
 // ── Snapshot interpolation (peer-side kinematic prop sync) ────────────────
@@ -339,6 +334,24 @@ void XrrPhysBroadcast::mark_interesting(u16 object_id)
 // no longer produce single-frame teleports.
 
 static constexpr u32 INTERP_DELAY_MS = 100;
+
+// Tracks props that have already had ODE auto-disable cleared by the
+// proxy contact callback, so the dBodySetAutoDisableFlag call is one-shot
+// per prop.  Cleared on reset / on_object_destroyed / the kinematic-interp
+// pickup purge so level transitions and item churn don't leave stale IDs
+// blocking the one-shot.
+static xr_set<u16> g_proxy_autodisable_off;
+
+// Option C (no-op churn skip): when the freshly interpolated transform is
+// within this epsilon of the one we last wrote, skip the set_State/XFORM
+// re-apply.  On a settled host box prev==curr snapshots so the lerp is
+// bit-stable and every frame is a no-op teleport — exactly what slides a
+// rider standing on it (each teleport moves the surface under feet the
+// disabled body can't carry).  2 mm / ~0.7deg is below perceptible motion but
+// well above float/quantization noise, so a genuinely moving prop still
+// applies every frame.
+static constexpr float KIN_NOOP_POS_EPS_SQ = 0.002f * 0.002f;  // 2 mm
+static constexpr float KIN_NOOP_QUAT_DOT   = 0.99998f;         // ~0.7 deg
 
 void XrrPhysBroadcast::push_kinematic_snapshot(u16 id, const Fvector& pos,
                                                 const Fquaternion& quat,
@@ -380,10 +393,31 @@ void XrrPhysBroadcast::apply_kinematic_interp()
     if (now_ms <= INTERP_DELAY_MS) return;
     const u32 render_ms = now_ms - INTERP_DELAY_MS;
 
-    for (auto& kv : m_kin_snapshots)
+    for (auto it = m_kin_snapshots.begin(); it != m_kin_snapshots.end(); )
     {
-        const u16 id = kv.first;
-        KinObjectState& s = kv.second;
+        const u16 id = it->first;
+        KinObjectState& s = it->second;
+
+        // Self-heal on pickup: snapshots are only ever pushed for objects that
+        // passed is_physics_prop, so failing it now means the object was picked
+        // up (shell destroyed on inventory attach) or despawned without the
+        // destroy hook firing.  Purge the kinematic state — a stale
+        // m_body_disabled entry would defeat push_kinematic_snapshot's one-shot
+        // Disable() on re-drop and wrongly flag the locally-simulated item as a
+        // host-driven kinematic prop (xrr_is_peer_kinematic_prop).  Critical now
+        // that loose world items — which churn through pickup constantly — ride
+        // this channel.  If the host streams the object again, the state is
+        // rebuilt from scratch by the bulk handler.
+        CObject* obj = Level().Objects.net_Find(id);
+        if (!obj || !is_physics_prop(obj))
+        {
+            m_body_disabled.erase(id);
+            g_proxy_autodisable_off.erase(id);
+            it = m_kin_snapshots.erase(it);
+            continue;
+        }
+        ++it;
+
         if (!s.has_prev) continue;  // need 2 snapshots to interpolate
 
         // Compute lerp t in [0, 1]
@@ -402,10 +436,7 @@ void XrrPhysBroadcast::apply_kinematic_interp()
         Fquaternion quat;
         quat.slerp(s.prev_quat, s.curr_quat, t);
 
-        // Resolve object + shell
-        CObject* obj = Level().Objects.net_Find(id);
-        if (!obj || !is_physics_prop(obj)) continue;
-
+        // Resolve shell (obj already validated by the purge check above)
         CGameObject* go = smart_cast<CGameObject*>(obj);
         if (!go) continue;
         CPhysicsShellHolder* psh = go->cast_physics_shell_holder();
@@ -441,6 +472,28 @@ void XrrPhysBroadcast::apply_kinematic_interp()
             lin_vel.div(dt_s);
         }
 
+        // ── Δ of this frame's interpolated transform vs the last we WROTE ──
+        // Drives Option C's no-op skip below.
+        float dpos_sq = 0.f;
+        float qdot    = 1.f;
+        if (s.has_applied)
+        {
+            dpos_sq = s.applied_pos.distance_to_sqr(pos);
+            qdot = s.applied_quat.x * quat.x + s.applied_quat.y * quat.y
+                 + s.applied_quat.z * quat.z + s.applied_quat.w * quat.w;
+            if (qdot < 0.f) qdot = -qdot;
+        }
+        const bool within_eps =
+            s.has_applied && dpos_sq < KIN_NOOP_POS_EPS_SQ && qdot > KIN_NOOP_QUAT_DOT;
+
+        // Option C (strict win): the interpolated transform hasn't meaningfully
+        // moved since we last wrote it — skip the set_State/XFORM re-apply so a
+        // settled prop stops teleporting under a rider's feet every frame.  The
+        // body is disabled, so nothing else perturbs it between our writes; the
+        // last-written transform stays valid.
+        if (within_eps)
+            continue;
+
         SPHNetState state;
         state.position           = pos;
         state.previous_position  = pos;
@@ -461,6 +514,12 @@ void XrrPhysBroadcast::apply_kinematic_interp()
         Fmatrix bone_xform;
         shell->InterpolateGlobalTransform(&bone_xform);
         psh->XFORM().set(bone_xform);
+
+        // Record what we actually wrote — Option C compares against this next
+        // frame to decide whether the re-apply is a no-op.
+        s.applied_pos  = pos;
+        s.applied_quat = quat;
+        s.has_applied  = true;
     }
 }
 
@@ -478,34 +537,22 @@ void XrrPhysBroadcast::mark_explosion_area(const Fvector& center, float radius)
         if (center.distance_to_sqr(obj->Position()) > r_sq) continue;
 
         if (is_physics_prop(obj))
-        {
             mark_interesting(obj->ID());
-        }
-        else if (smart_cast<CInventoryItem*>(obj) && !smart_cast<CArtefact*>(obj))
-        {
-            add_freeze_candidate(obj->ID());
-        }
     }
 }
-
-void XrrPhysBroadcast::add_freeze_candidate(u16 object_id)
-{
-    if (m_frozen_items.count(object_id)) return;
-    m_freeze_candidates.insert(object_id);
-}
-
-// Tracks props that have already had ODE auto-disable cleared by the
-// proxy contact callback, so the dBodySetAutoDisableFlag call is one-shot
-// per prop.  Cleared on reset / on_object_destroyed so level transitions
-// don't leave stale IDs blocking the one-shot.
-static xr_set<u16> g_proxy_autodisable_off;
 
 void XrrPhysBroadcast::on_object_destroyed(u16 id)
 {
     m_tracked.erase(id);
     m_settled.erase(id);
-    m_frozen_items.erase(id);
-    m_freeze_candidates.erase(id);
+    // Peer-side kinematic state MUST be purged here too — u16 ids recycle, so a
+    // stale m_body_disabled entry would (a) wrongly flag a later object as a
+    // host-authoritative kinematic prop (suppressing its collision damage via
+    // xrr_is_peer_kinematic_prop) and (b) defeat push_kinematic_snapshot's
+    // one-shot Disable() guard for the reused id.  Critical now that loose world
+    // items — which churn constantly through pickup — ride this channel.
+    m_kin_snapshots.erase(id);
+    m_body_disabled.erase(id);
     g_proxy_autodisable_off.erase(id);
 }
 
@@ -513,8 +560,6 @@ void XrrPhysBroadcast::reset()
 {
     m_tracked.clear();
     m_settled.clear();
-    m_frozen_items.clear();
-    m_freeze_candidates.clear();
     m_kin_snapshots.clear();
     m_body_disabled.clear();
     g_proxy_autodisable_off.clear();
@@ -522,16 +567,7 @@ void XrrPhysBroadcast::reset()
     m_emit_accum = 0;
     m_housekeep_accum = 0;
     m_scan_accum = 0;
-    m_freeze_accum = 0;
     m_cursor = 0;
-}
-
-// ── Item freeze: make settled CInventoryItem non-interactive ──────────────
-
-static void frozen_item_contact_cb(bool& do_colide, bool bo1, dContact& c,
-                                    SGameMtl* material_1, SGameMtl* material_2)
-{
-    do_colide = false;
 }
 
 // When the proxy's character body contacts a physics prop, wake the prop's
@@ -550,7 +586,22 @@ static void proxy_contact_log_cb(bool& /*do_colide*/, bool bo1, dContact& c,
     if (!other_gd || !other_gd->ph_ref_object) return;
     CObject* other = Level().Objects.net_Find(other_gd->ph_ref_object->ObjectID());
     if (!other) return;
-    if (!is_physics_prop(other)) return;
+
+    // Two wakeable targets: physics props, and corpse ragdolls the proxy can now
+    // collide with (SetCollideDeadBodies on the proxy character re-enables the
+    // engine's dead-body gate for it). The proxy's custom object-contact callback
+    // replaced the engine default that auto-wakes a settled dynamic body, so we do
+    // the wake here — otherwise the proxy contacts a sleeping corpse but the push
+    // never integrates (corpse stays put → CORPSE_POSE never re-streams).
+    const u16  oid     = static_cast<u16>(other->ID());
+    const bool is_prop = is_physics_prop(other);
+    bool is_corpse = false;
+    if (!is_prop)
+    {
+        XrrNetManager* cmgr = XrrNetManager::get();
+        is_corpse = cmgr && cmgr->corpse_broadcast().is_tracked(oid);
+    }
+    if (!is_prop && !is_corpse) return;
 
     dGeomID our_geom   = bo1 ? c.geom.g1 : c.geom.g2;
     dGeomID other_geom = bo1 ? c.geom.g2 : c.geom.g1;
@@ -568,12 +619,14 @@ static void proxy_contact_log_cb(bool& /*do_colide*/, bool bo1, dContact& c,
     //     NearCallback uses when it auto-wakes a settled prop via
     //     obj2->EnableObject(obj1).  More thorough than our manual
     //     activate+enable pair.
-    const u16 prop_id = static_cast<u16>(other->ID());
-
-    if (g_proxy_autodisable_off.find(prop_id) == g_proxy_autodisable_off.end())
+    //
+    // Corpses SKIP the permanent auto-disable-off (props keep it): the corpse
+    // stream needs ODE to re-sleep the ragdoll after the push so it can emit its
+    // one SETTLED frame and go dormant. We wake it only while contact continues.
+    if (is_prop && g_proxy_autodisable_off.find(oid) == g_proxy_autodisable_off.end())
     {
         dBodySetAutoDisableFlag(other_body, 0);
-        g_proxy_autodisable_off.insert(prop_id);
+        g_proxy_autodisable_off.insert(oid);
     }
     CPhysicsShell* shell = nullptr;
     if (CGameObject* go = smart_cast<CGameObject*>(other))
@@ -614,57 +667,6 @@ bool xrr_is_peer_kinematic_prop(u16 id)
     return mgr->phys_broadcast().is_body_disabled(id);
 }
 
-void XrrPhysBroadcast::freeze_settled_items()
-{
-    if (!g_pGameLevel) return;
-    if (m_freeze_candidates.empty()) return;
-
-    for (auto it = m_freeze_candidates.begin(); it != m_freeze_candidates.end(); )
-    {
-        const u16 id = *it;
-        CObject* obj = Level().Objects.net_Find(id);
-        if (!obj)
-        {
-            it = m_freeze_candidates.erase(it);
-            continue;
-        }
-
-        CGameObject* go = smart_cast<CGameObject*>(obj);
-        if (!go) { it = m_freeze_candidates.erase(it); continue; }
-
-        CPhysicsShellHolder* psh = go->cast_physics_shell_holder();
-        if (!psh) { it = m_freeze_candidates.erase(it); continue; }
-
-        CPhysicsShell* shell = psh->PPhysicsShell();
-        if (!shell || !shell->isActive())
-        {
-            it = m_freeze_candidates.erase(it);
-            continue;
-        }
-
-        if (psh->PHGetSyncItemsNumber() == 0) { ++it; continue; }
-
-        CPHSynchronize* sync = psh->PHGetSyncItem(0);
-        if (!sync) { ++it; continue; }
-
-        SPHNetState st;
-        sync->get_State(st);
-        if (st.enabled) { ++it; continue; }
-
-        const u16 ne = shell->get_ElementsNumber();
-        for (u16 e = 0; e < ne; ++e)
-        {
-            CPhysicsElement* elem = shell->get_ElementByStoreOrder(e);
-            if (!elem) continue;
-            elem->set_ObjectContactCallback(frozen_item_contact_cb);
-            elem->set_ApplyByGravity(false);
-        }
-        shell->Disable();
-        m_frozen_items.insert(id);
-        it = m_freeze_candidates.erase(it);
-    }
-}
-
 // ── Host tick: contact-push kicks + per-frame state broadcast ─────────────
 //
 // Two responsibilities:
@@ -678,13 +680,6 @@ void XrrPhysBroadcast::freeze_settled_items()
 // Settle/change detection runs at 10 Hz, proximity scan at 1 Hz.
 void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 {
-    m_freeze_accum += dt_ms;
-    if (m_freeze_accum >= FREEZE_SCAN_MS)
-    {
-        m_freeze_accum -= FREEZE_SCAN_MS;
-        freeze_settled_items();
-    }
-
     if (!g_pGameLevel) return;
 
     // 60 Hz cap on the broadcast loop.  m_tick advances at this rate, so
@@ -827,21 +822,53 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 
         if (is_settled)
         {
-            // Keep-alive throttle — drop everything but the periodic re-send.
-            // Tighter cadence when a character is near (≤3 m): the prop could
-            // be the target of an imminent push/jump, so we want it sub-cm
-            // aligned at the moment of interaction.  Far-away settled props
-            // tick at the cheap 3 s cadence.
-            static constexpr u32 SETTLED_REBROADCAST_FAR_MS  = 3000;
-            static constexpr u32 SETTLED_REBROADCAST_NEAR_MS = 500;
-            const u32 interval = is_character_near(obj, 3.f, players)
-                ? SETTLED_REBROADCAST_NEAR_MS
-                : SETTLED_REBROADCAST_FAR_MS;
-            if (entry.last_settled_emit_ms != 0
-                && now - entry.last_settled_emit_ms < interval)
-                continue;
-            entry.last_settled_emit_ms = now;
-            // Fall through and emit the (unchanged) state; skip delta gate.
+            if (is_generic_world_item(obj))
+            {
+                // Loose loot doesn't need the drift-correction keep-alive props
+                // get — nobody stands on a dropped can, and the world-item
+                // channel already owns its spawn placement.  So once it settles,
+                // emit the final resting pose a few times (the stream is
+                // unreliable and the amortized-emit cap can skip a write, so a
+                // single send could be lost right when a blast settles a swarm
+                // of items), then drop it from tracking.  This is the
+                // freeze-on-settle replacement: a settled item then costs
+                // nothing, stays pickable, and rests at the host pose.  The
+                // 1 Hz scan re-adds it only if it's displaced >
+                // SETTLED_DISPLACED_SQ again (kicked / caught in a blast).
+                // settled_emit_count is bumped in the emit loop below — only
+                // writes that actually shipped count toward retirement.
+                static constexpr u8  SETTLED_ITEM_FINAL_EMITS = 3;
+                static constexpr u32 SETTLED_ITEM_REEMIT_MS   = 500;
+                if (entry.settled_emit_count >= SETTLED_ITEM_FINAL_EMITS)
+                {
+                    to_erase.push_back(id);
+                    continue;
+                }
+                if (entry.last_settled_emit_ms != 0
+                    && now - entry.last_settled_emit_ms < SETTLED_ITEM_REEMIT_MS)
+                    continue;
+                entry.last_settled_emit_ms = now;
+                // Fall through: emit the (unchanged) resting pose; skip delta gate.
+            }
+            else
+            {
+                // Barrels / crates / thrown grenades: keep-alive throttle — drop
+                // everything but the periodic re-send.  Tighter cadence when a
+                // character is near (≤3 m): the prop could be the target of an
+                // imminent push/jump, so we want it sub-cm aligned at the moment
+                // of interaction.  Far-away settled props tick at the cheap 3 s
+                // cadence.
+                static constexpr u32 SETTLED_REBROADCAST_FAR_MS  = 3000;
+                static constexpr u32 SETTLED_REBROADCAST_NEAR_MS = 500;
+                const u32 interval = is_character_near(obj, 3.f, players)
+                    ? SETTLED_REBROADCAST_NEAR_MS
+                    : SETTLED_REBROADCAST_FAR_MS;
+                if (entry.last_settled_emit_ms != 0
+                    && now - entry.last_settled_emit_ms < interval)
+                    continue;
+                entry.last_settled_emit_ms = now;
+                // Fall through and emit the (unchanged) state; skip delta gate.
+            }
         }
         else
         {
@@ -856,9 +883,10 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             if (pos_d_sq < POS_DELTA_SQ && qdot > QUAT_DOT_THRESHOLD)
                 continue;
 
-            // Object is active again — clear the settled emit timestamp so
-            // a future re-settle starts the keep-alive cycle fresh.
+            // Object is active again — clear the settled emit state so a
+            // future re-settle starts the keep-alive / retire cycle fresh.
             entry.last_settled_emit_ms = 0;
+            entry.settled_emit_count   = 0;
         }
 
         eligible.push_back({ id, &entry, st, is_settled });
@@ -910,6 +938,12 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         ++count;
         ++emitted;
 
+        // Count only settled-pose writes that actually shipped — the filter
+        // loop can't know whether the amort cap will skip this entry, and the
+        // item-retire path above requires SETTLED_ITEM_FINAL_EMITS real sends.
+        if (e.settled && e.entry->settled_emit_count < 255)
+            ++e.entry->settled_emit_count;
+
         e.entry->last_sent_frame = m_tick;
         e.entry->last_sent_pos   = e.st.position;
         e.entry->last_sent_qx    = e.st.quaternion.x;
@@ -931,13 +965,6 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 
 void XrrPhysBroadcast::on_peer_tick(u32 dt_ms, XrrNetManager* mgr)
 {
-    m_freeze_accum += dt_ms;
-    if (m_freeze_accum >= FREEZE_SCAN_MS)
-    {
-        m_freeze_accum -= FREEZE_SCAN_MS;
-        freeze_settled_items();
-    }
-
     // Host-authoritative kinematic: apply_kinematic_interp drives all prop
     // bodies on the peer from the host-broadcast snapshot stream in
     // m_kin_snapshots. Bodies are one-shot-Disabled by push_kinematic_snapshot
@@ -1086,15 +1113,6 @@ void xrr_mark_phys_explosion(const Fvector& center, float radius)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return;
     mgr->phys_broadcast().mark_explosion_area(center, radius);
-}
-
-// ── Query: is this item frozen? ────────────────────────────────────────────
-
-bool xrr_is_item_frozen(u16 id)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr) return false;
-    return mgr->phys_broadcast().is_item_frozen(id);
 }
 
 // ── Reset (level transition) ───────────────────────────────────────────────

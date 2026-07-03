@@ -276,6 +276,7 @@ void XrrNetManager::set_game_loaded(bool loaded)
         clear_pending_join();
         m_ai_broadcast.reset();   // drop cached state so first tick after load does a full send
         m_phys_broadcast.reset(); // drop tracked physics objects
+        m_corpse_broadcast.reset(); // drop tracked corpses
         xrr_player_sync_reset();  // reset baseline so next tick sends a full heartbeat, not a delta
     }
 }
@@ -751,6 +752,7 @@ void XrrNetManager::update(lua_State* L)
     {
         m_ai_broadcast.on_host_tick(Device.dwTimeDelta, this);
         m_phys_broadcast.on_host_tick(Device.dwTimeDelta, this);
+        m_corpse_broadcast.on_host_tick(Device.dwTimeDelta, this);
         xrr_artifact_pos_host_tick(Device.dwTimeDelta, this);
         xrr_heli_host_tick(Device.dwTimeDelta, this);
     }
@@ -1358,6 +1360,7 @@ void XrrNetManager::end_session()
     xrr_trade_sync_clear();
     xrr_destroyed_clear();
     xrr_physics_sync_reset();
+    xrr_corpse_sync_reset();
     xrr_heli_sync_reset();
     XrrPdaSync::on_session_end();
     xrr_nameplates_reset();

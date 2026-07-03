@@ -13,6 +13,7 @@
 #include "../sync/xrr_online_bulk.h"
 #include "../player/xrr_player_sync.h"  // XrrPlayerSyncState (m_player_sync)
 #include "../sync/xrr_physics_sync.h"  // XrrPhysBroadcast (m_phys_broadcast)
+#include "../sync/xrr_corpse_sync.h"   // XrrCorpseBroadcast (m_corpse_broadcast)
 #include "xrr_transport.h"           // transport accessors + Steam interface types
 #include <steam/isteamfriends.h>     // GameRichPresenceJoinRequested_t (Steam-mode only)
 #include <atomic>
@@ -735,6 +736,7 @@ private:
     XrrRpcDispatcher    m_rpc;
     XrrAiBroadcast      m_ai_broadcast;
     XrrPhysBroadcast    m_phys_broadcast;
+    XrrCorpseBroadcast  m_corpse_broadcast;
     HSteamNetPollGroup  m_poll_group{ k_HSteamNetPollGroup_Invalid };
 
     u32                 m_pending_actor_shots{ 0 };  // local actor shells since last flush (ACTOR_SHOTS)
@@ -766,6 +768,10 @@ public:
     // 10 Hz; peer impulses and explosion blasts register objects into the tracked set.
     XrrPhysBroadcast&       phys_broadcast()       { return m_phys_broadcast; }
     const XrrPhysBroadcast& phys_broadcast() const { return m_phys_broadcast; }
+
+    // Corpse ragdoll sync — host-authoritative, awake-only per-element pose stream.
+    XrrCorpseBroadcast&       corpse_broadcast()       { return m_corpse_broadcast; }
+    const XrrCorpseBroadcast& corpse_broadcast() const { return m_corpse_broadcast; }
 
     XrrAiBroadcast&         ai_broadcast()         { return m_ai_broadcast; }
 

@@ -38,6 +38,20 @@ CProxyStalker::CProxyStalker()
 {
 }
 
+DLL_Pure* CProxyStalker::_construct()
+{
+    // MP remote-actor body. CAI_Stalker::_construct allocates a CPHAICharacter
+    // (etStalker), but the proxy runs the vanilla-MP remote-actor drive
+    // (CRemotePhysSync), whose anti-launch guards live in CPHActorCharacter —
+    // without them mutant rams / items spawning inside the capsule rocket the
+    // proxy meters upward (clamb-jump + unclamped depenetration force). Swap
+    // here, before net_Spawn's CreateCharacterSafe creates the ODE body.
+    // See CPHMovementControl::xrr_AllocateMpActorCharacter.
+    DLL_Pure* result = inherited::_construct();
+    character_physics_support()->movement()->xrr_AllocateMpActorCharacter();
+    return result;
+}
+
 CProxyStalker::~CProxyStalker()
 {
     xr_delete(m_actor_anim);
@@ -69,7 +83,16 @@ BOOL CProxyStalker::net_Spawn(CSE_Abstract* DC)
     DisableTalk();
     DisableTrade();
     // Diagnostic: log proxy↔prop contacts (read-only — no force or wake).
-    xrr_install_proxy_contact_logger(character_physics_support()->movement());
+    if (CPHMovementControl* mc = character_physics_support()->movement())
+    {
+        xrr_install_proxy_contact_logger(mc);
+        // Let this proxy collide with corpses like the actor does — the engine's
+        // dead-body gate (g_dead_body_collision == actor_only) otherwise excludes
+        // AI characters, so the peer's avatar would walk through dead bodies on the
+        // host and never disturb the ragdoll (→ CORPSE_POSE never re-streams).
+        if (CPHCharacter* ch = mc->PHCharacter())
+            ch->SetCollideDeadBodies(true);
+    }
 
     // Body animation driver (ported CActor::g_SetAnimation). SActorMotions is
     // built lazily on the first drive() from the proxy's current visual.
@@ -163,6 +186,17 @@ void CProxyStalker::shedule_Update(u32 DT)
             UpdateInventoryOwner(DT);
         STOP_PROFILE
     }
+
+    // The proxy skips CAI_Stalker's m_pPhysics_support->in_shedule_Update (it runs its
+    // own network-driven physics drive) — but that call is ALSO the only place a
+    // RELEASED PHCapture gets torn down (movement in_shedule_Update → phcapture_destroy
+    // once the capture reaches Failed()/cstFree). Without it, a corpse-drag capture
+    // lingers after release and every later PHCaptureObject early-returns on the
+    // non-null m_capture (drag works once, then never again). Run just the movement's
+    // capture-cleanup tick here; it early-returns when there is no capture.
+    if (CCharacterPhysicsSupport* cps = character_physics_support())
+        if (CPHMovementControl* mc = cps->movement())
+            mc->in_shedule_Update(DT);
 }
 
 void CProxyStalker::OnItemTake(CInventoryItem* item)

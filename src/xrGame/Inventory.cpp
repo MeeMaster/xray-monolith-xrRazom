@@ -1155,6 +1155,12 @@ bool CInventory::Eat(PIItem pIItem)
 		if (IsGameTypeSingle())
 			Actor()->callback(GameObject::eUseObject)((smart_cast<CGameObject*>(pIItem))->lua_game_object());
 
+		// xrRazom: mirror the local actor's consumable use to peers as a played
+		// torso animation. Self-gating free function (no-op outside a session),
+		// so vanilla / single-player is byte-for-byte unchanged. This is the sole
+		// engine emitter of the actor_on_item_use script callback it replaces.
+		xrr_on_actor_item_use(pItemToEat->object().cNameSect().c_str());
+
 		if (pItemToEat->IsUsingCondition() && pItemToEat->GetRemainingUses() < 1 && pItemToEat->CanDelete())
 			CurrentGameUI()->GetActorMenu().RefreshCurrentItemCell();
 

@@ -23,6 +23,27 @@ bool xrr_is_mirror_npc(u16 id);
 // must apply only to remote-player avatars, not generic NPC mirrors.
 bool xrr_is_player_dummy(u16 id);
 
+// Returns true when the given local entity id is a peer-side mirror CORPSE (a
+// mirror NPC that has died — no longer xrr_is_mirror_npc, but still uid-mapped).
+// Used in CAI_Stalker::Hit / CBaseMonster::Hit to relay a peer's shot on a dead
+// body to the host (which shoves the authoritative ragdoll; the reaction streams
+// back via CORPSE_POSE). False outside an active session, so vanilla is untouched.
+bool xrr_is_mirror_corpse(u16 id);
+
+class CPhysicsShellHolder;
+// Called from CActor's use handler (ActorInput.cpp) when the actor PHCaptures an
+// object to drag it. On a PEER dragging a mirror CORPSE, relays the grab to the
+// host (whose proxy PHCaptures the authoritative ragdoll) and returns true so the
+// caller SKIPS the local capture — the peer's mirror is host-authoritative playback,
+// so a local capture would just fight the CORPSE_POSE stream. Returns false for the
+// host, non-corpse objects, or outside a session → caller does the normal capture.
+bool xrr_corpse_drag_capture(CPhysicsShellHolder* obj, u16 element);
+
+// Called from the same use handler on any release/use-press. If this peer was
+// drag-relaying a corpse, relays the release (host proxy PHReleases) and returns
+// true. No-op (false) otherwise. Pairs with xrr_corpse_drag_capture as the toggle.
+bool xrr_corpse_drag_release();
+
 // True on the host while a Bar-arena monster fight is in its walk-in phase
 // (the local actor has bar_arena_spawn_monstr but not yet bar_arena_monstr_ready).
 // The arena monster is community-hostile to ALL players (the trace showed
@@ -249,6 +270,16 @@ void xrr_on_actor_item_take(CInventoryItem* item);
 // Sends PLAYER_ITEM_DROP to peers so they can spawn the item on their ground.
 // No-op when there are no active peers.
 void xrr_on_actor_item_drop(CInventoryItem* item);
+
+// Called from CInventory::Eat, right after the Actor()->callback(eUseObject)
+// dispatch — the sole engine emitter of the actor_on_item_use script callback.
+// The LOCAL actor just consumed an eatable item (Eat gates on
+// Actor()->m_inventory == this). Classifies the section by its config "kind"
+// field + name and fans the matching torso-use animation (eat/drink/medkit/…)
+// out to every peer's proxy of this player. Replaces the Lua actor_on_item_use
+// handler (xrr_callbacks.script) and its IsFood/IsTablets/… helpers
+// (xrr_core.script). Self-gating: no-op outside an active xrRazom session.
+void xrr_on_actor_item_use(pcstr section);
 
 // Called from CWeapon::OnEvent(GE_ADDON_CHANGE) after the weapon's
 // m_flagsAddOnState bitfield (scope/silencer/GL) is updated. Safety net
@@ -655,10 +686,6 @@ void xrr_send_monster_threaten_end(u16 host_id);
 void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,
                          const Fvector& dir, float impulse, u16 bone_id);
 void xrr_mark_phys_explosion(const Fvector& center, float radius);
-
-// Returns true when the given item has been frozen (made immovable) by xrRazom
-// physics sync. Frozen items must not receive physics impulses.
-bool xrr_is_item_frozen(u16 id);
 
 // Predicate: is this prop's body managed as a peer-side kinematic mirror
 // (host-authoritative, replicated via PHYS_STATE_BULK)? Used by
