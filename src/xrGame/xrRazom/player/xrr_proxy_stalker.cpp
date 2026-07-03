@@ -38,6 +38,20 @@ CProxyStalker::CProxyStalker()
 {
 }
 
+DLL_Pure* CProxyStalker::_construct()
+{
+    // MP remote-actor body. CAI_Stalker::_construct allocates a CPHAICharacter
+    // (etStalker), but the proxy runs the vanilla-MP remote-actor drive
+    // (CRemotePhysSync), whose anti-launch guards live in CPHActorCharacter —
+    // without them mutant rams / items spawning inside the capsule rocket the
+    // proxy meters upward (clamb-jump + unclamped depenetration force). Swap
+    // here, before net_Spawn's CreateCharacterSafe creates the ODE body.
+    // See CPHMovementControl::xrr_AllocateMpActorCharacter.
+    DLL_Pure* result = inherited::_construct();
+    character_physics_support()->movement()->xrr_AllocateMpActorCharacter();
+    return result;
+}
+
 CProxyStalker::~CProxyStalker()
 {
     xr_delete(m_actor_anim);
