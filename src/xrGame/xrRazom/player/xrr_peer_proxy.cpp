@@ -17,7 +17,6 @@
 #include "alife_object_registry.h"
 #include "Inventory.h"
 #include "Weapon.h"
-#include "PDA.h"
 #include "InventoryOwner.h"
 #include "CustomMonster.h"
 #include "ai/monsters/basemonster/base_monster.h"
@@ -347,24 +346,19 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
             const u16      gvid = a->ai_location().game_vertex_id();
 
             pcstr visual_name = a->cNameVisual().c_str();
-            pcstr weapon_sec  = "";
-            u8    active_slot = static_cast<u8>(a->inventory().GetActiveSlot());
-            PIItem active     = a->inventory().ActiveItem();
-            // PDA (equipped or looted) must NOT enter the proxy weapon channel:
-            // a stalker can't hold a PDA as a weapon (CanPutInSlot false), so the
-            // joiner's ensure_weapon would spawn a stuck CPda in the proxy's weapon
-            // hand that blocks all further weapon/anim changes (see 88676ef7). The
-            // PDA pose flows through the detector channel instead (send_full →
-            // PLAYER_EQUIPPED detector_sec → XrrDeviceTorso::ePDA). Detect by class,
-            // not slot — a looted PDA is ActiveItem() outside PDA_SLOT. This is the
-            // join-snapshot counterpart of the four runtime sites in xrr_player_sync.cpp.
-            if (smart_cast<CPda*>(active))
-            {
-                active      = nullptr;
-                active_slot = NO_ACTIVE_SLOT;
-            }
-            if (active)
-                weapon_sec = active->object().cNameSect().c_str();
+            // Weapon via the SAME resolution the PLAYER_EQUIPPED poll baseline
+            // uses (resolve_proxy_weapon): in-hand weapon/grenade, incoming
+            // weapon mid-switch, or — when holstered — the last-held strappable
+            // weapon slung on the back. PDA filtering lives inside the resolver
+            // (its pose flows through the detector channel; see 88676ef7).
+            // Reading ActiveItem() raw here shipped a weaponless entry on a
+            // join-while-holstered, while the host's poll baseline already held
+            // the slung weapon — so the host's later re-draw of that same
+            // weapon changed nothing in the poll and no PLAYER_EQUIPPED fired:
+            // the joiner's host-dummy stood empty-handed until a real switch.
+            xr_string weapon_sec;
+            u8        active_slot = NO_ACTIVE_SLOT;
+            xrr_resolve_proxy_weapon_view(a, weapon_sec, active_slot);
 
             // Use the host's own nickname rather than the actor CSE's
             // m_character_name — the latter is the actor section's default
@@ -382,7 +376,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
 
             m_online_bulk.add_entity(a->ID(), proxy_section_for_faction(host_faction),
                                      pos.x, pos.y, pos.z, gvid, lvid, /*alive=*/1,
-                                     weapon_sec, active_slot,
+                                     weapon_sec.c_str(), active_slot,
                                      visual_name, char_name,
                                      /*body*/1, /*mental*/1, /*movement*/2,
                                      host_flags, PLANNER_PLAYER_DUMMY,

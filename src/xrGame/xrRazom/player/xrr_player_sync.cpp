@@ -204,6 +204,23 @@ static ProxyWeaponView resolve_proxy_weapon(CActor* actor)
     return v;  // nothing slingable → no weapon shown (fists), no switch/draw
 }
 
+// Exported wrapper — see xrr_player_sync.h. Keeps resolve_proxy_weapon static
+// (ProxyWeaponView stays file-local) while letting the join-bulk dummy entry
+// use the exact same resolution as the PLAYER_EQUIPPED poll baseline.
+bool xrr_resolve_proxy_weapon_view(CActor* actor, xr_string& weapon_sec, u8& slot)
+{
+    weapon_sec.clear();
+    slot = NO_ACTIVE_SLOT;
+    if (!actor) return false;
+
+    ProxyWeaponView wv = resolve_proxy_weapon(actor);
+    if (!wv.item) return false;
+
+    weapon_sec = wv.item->object().cNameSect().c_str();
+    slot       = wv.slot;
+    return true;
+}
+
 // ── Helper: derive flags from actor state ──────────────────────────────────────
 
 u8 derive_player_flags(CActor* actor)
