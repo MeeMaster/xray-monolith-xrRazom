@@ -165,7 +165,9 @@ bool CLevel::net_start2()
 			Msg("! Failed to start server.");
 			return true;
 		}
-		xrr_override_actor_level();  // xrRazom: join-flow actor start-level override
+		// xrRazom: the peer's join-target level seed now happens earlier, in
+		// CALifeGraphRegistry::update() (before the level geometry load), via
+		// xrr_relocate_join_actor — no net_start2 override needed here.
 		Server->SLS_Default();
 		map_data.m_name = Server->level_name(m_caServerOptions);
 		if (!g_dedicated_server)

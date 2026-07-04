@@ -80,8 +80,6 @@ public:
 	IC void set_process_time(const float& process_time);
 	IC CSE_ALifeCreatureActor* actor() const;
 	IC const GRAPH_REGISTRY& objects() const;
-	void reinitialize_level();
-	void reinitialize_level(const CALifeObjectRegistry& registry);
 	template <typename F>
 	IC void iterate_objects(GameGraph::_GRAPH_ID game_vertex_id, const F& f);
 };

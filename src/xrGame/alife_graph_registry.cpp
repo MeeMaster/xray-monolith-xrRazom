@@ -11,6 +11,7 @@
 #include "../xrEngine/x_ray.h"
 #include "alife_object_registry.h"
 #include "level.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_relocate_join_actor
 
 using namespace ALife;
 
@@ -61,7 +62,14 @@ void CALifeGraphRegistry::update(CSE_ALifeDynamicObject* object)
 	}
 
 	if (m_actor && !m_level)
+	{
+		// xrRazom: seed the peer's actor onto the host-directed join level BEFORE
+		// setup_current_level() reads its graph vertex to stream geometry, so the
+		// single (bReady-latched) load targets the real level directly — matching
+		// solo new_game. No-op without a pending join (solo/host boot unchanged).
+		xrr_relocate_join_actor(m_actor);
 		setup_current_level();
+	}
 
 	CSE_ALifeInventoryItem* item = smart_cast<CSE_ALifeInventoryItem*>(object);
 	if (!item || !item->attached())
@@ -107,31 +115,6 @@ void CALifeGraphRegistry::setup_current_level()
 	int id = pApp->Level_ID(*(*I).second.name(), "1.0", true);
 	VERIFY3(id >= 0, "Level is corrupted or doesn't exist", *(*I).second.name());
 	ai().load(*(*I).second.name());
-}
-
-void CALifeGraphRegistry::reinitialize_level()
-{
-	if (!m_actor) return;
-	xr_delete(m_level);
-	setup_current_level();
-}
-
-void CALifeGraphRegistry::reinitialize_level(const CALifeObjectRegistry& registry)
-{
-	if (!m_actor) return;
-	xr_delete(m_level);
-	setup_current_level();
-
-	// Objects with used_ai_locations()=false (physic_object, hanging_lamp,
-	// breakable_object) are never stored in m_objects[gvid], so
-	// setup_current_level() missed them. Add them from the full registry.
-	const auto& all = registry.objects();
-	for (auto it = all.begin(); it != all.end(); ++it)
-	{
-		CSE_ALifeDynamicObject* obj = it->second;
-		if (!obj->used_ai_locations() && !obj->m_bOnline)
-			level().add(obj);
-	}
 }
 
 void CALifeGraphRegistry::attach(CSE_Abstract& object, CSE_ALifeInventoryItem* item,

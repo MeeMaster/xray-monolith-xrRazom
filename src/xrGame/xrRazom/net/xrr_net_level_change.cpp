@@ -77,55 +77,49 @@ bool xrr_intercept_level_change(u16 gvid, u32 lvid,
     return false;
 }
 
-// ── Engine bridge: join-flow actor start-level override ─────────────────────
-// Body moved out of Level_start.cpp (engine file keeps one bridge call).
-// When a pending join target is armed, move the actor's alife start vertex/
-// position to the host-directed level before SLS_Default populates the world.
-
-void xrr_override_actor_level()
+// ── Engine bridge: join-flow actor start-level seed ─────────────────────────
+// Called from CALifeGraphRegistry::update() the instant the peer's actor CSE
+// first registers — BEFORE setup_current_level() reads its graph vertex to
+// stream the level. When a pending join target is armed, seed the actor's alife
+// start vertex / level-node / position to the host-directed level HERE, so the
+// single (idempotent, CLevel::bReady-latched) setup_current_level() load streams
+// the target level directly — exactly like a solo new_game.
+//
+// This replaces the old net_start2 xrr_override_actor_level(): that relocated
+// the actor AFTER new_game had already loaded fake_start and latched bReady, so
+// its second Level().Load(target) silently no-opped and the peer was stranded on
+// fake_start. (The regression appeared when the upstream MT engine folded
+// Level().Load into setup_current_level().) Seeding before the first/only load
+// avoids the double load entirely — no graph remove/reinitialize/add is needed,
+// because update()'s own add() (immediately after this) registers the actor onto
+// the seeded vertex.
+//
+// No-op / false without a pending join, so solo and host-local boots stay
+// byte-identical to vanilla.
+bool xrr_relocate_join_actor(CSE_ALifeCreatureActor* actor)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->has_pending_join()) return;
-    if (!ai().get_alife()) return;
+    if (!mgr || !mgr->has_pending_join()) return false;
+    if (!actor) return false;
 
-    CSE_ALifeDynamicObject* obj = ai().alife().objects().object(0, true);
-    if (!obj) return;
-    CSE_ALifeCreatureActor* actor = smart_cast<CSE_ALifeCreatureActor*>(obj);
-    if (!actor) return;
+    actor->m_tGraphID = static_cast<GameGraph::_GRAPH_ID>(mgr->pending_join_gvid());
+    actor->m_tNodeID  = mgr->pending_join_lvid();
+    actor->o_Position.set(mgr->pending_join_x(), mgr->pending_join_y(), mgr->pending_join_z());
 
-    u32   gvid = mgr->pending_join_gvid();
-    u32   lvid = mgr->pending_join_lvid();
-    float x    = mgr->pending_join_x();
-    float y    = mgr->pending_join_y();
-    float z    = mgr->pending_join_z();
-
-    GameGraph::_GRAPH_ID old_gvid = actor->m_tGraphID;
-    GameGraph::_GRAPH_ID new_gvid = static_cast<GameGraph::_GRAPH_ID>(gvid);
-
-    CALifeGraphRegistry& graph = const_cast<CALifeGraphRegistry&>(ai().alife().graph());
-
-    // Move actor from fake_start vertex to target level vertex in the graph registry.
-    // Without this, setup_current_level() won't find the actor when populating the
-    // new m_level — the actor stays offline and never net_Spawns.
-    graph.remove(actor, old_gvid);
-    actor->m_tGraphID = new_gvid;
-    actor->m_tNodeID  = lvid;
-    actor->o_Position.set(x, y, z);
-    graph.reinitialize_level(ai().alife().objects());
-    graph.add(actor, new_gvid);
-
-    Msg("[xrRazom] Actor start level overridden: gvid=%u lvid=%u pos=(%.1f,%.1f,%.1f)",
-        gvid, lvid, x, y, z);
+    Msg("[xrRazom] Actor start level seeded to join target: gvid=%u lvid=%u pos=(%.1f,%.1f,%.1f)",
+        mgr->pending_join_gvid(), mgr->pending_join_lvid(),
+        mgr->pending_join_x(), mgr->pending_join_y(), mgr->pending_join_z());
 
     mgr->clear_pending_join();
 
     // The LOAD_LEVEL handler set host_directed_level_change to suppress
     // re-forwarding the peer's responding ChangeLevel. The pre-game / rejoin boot
-    // places the actor by graph-move above instead of ChangeLevel, so the only
+    // seeds the actor by graph-vertex here instead of ChangeLevel, so the only
     // reset (in CALifeUpdateManager::change_level) never fires and the flag would
     // stay stuck true — making the peer's first real level-changer contact
     // transition locally instead of forwarding PEER_LEVEL_REQUEST to the host.
     mgr->set_host_directed_level_change(false);
+    return true;
 }
 
 void XrrNetManager::reset_level_state()

@@ -586,11 +586,16 @@ void xrr_script_register(lua_State* L);
 bool xrr_intercept_level_change(u16 gvid, u32 lvid,
                                 const Fvector& pos, const Fvector& angles);
 
-// Join-flow world override: when a pending join target is armed, moves the
-// actor's alife start vertex/position to the host-directed level before
-// SLS_Default populates the world. Called once from CLevel::net_start2
-// (Level_start.cpp). No-op without a pending join.
-void xrr_override_actor_level();
+class CSE_ALifeCreatureActor;
+// Join-flow actor start-level seed: when a pending join target is armed, moves
+// the actor's alife start vertex / level-node / position to the host-directed
+// level. Called from CALifeGraphRegistry::update() the instant the peer's actor
+// CSE first registers — BEFORE setup_current_level() reads that vertex to stream
+// the level geometry — so the single (CLevel::bReady-latched) load targets the
+// real level directly, exactly like a solo new_game. Returns true if it
+// relocated the actor (pending join consumed). No-op / false without a pending
+// join, so solo and host-local boots stay byte-identical to vanilla.
+bool xrr_relocate_join_actor(CSE_ALifeCreatureActor* actor);
 
 // Monster ability enum — occupies the `slot` byte for monsters in the AI_FLAGS
 // wire field (monsters don't use inventory slots, so that byte is repurposed).

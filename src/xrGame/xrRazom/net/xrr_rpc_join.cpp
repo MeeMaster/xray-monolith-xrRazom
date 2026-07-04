@@ -356,7 +356,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             // autosave — the peer's autosave captures stale xrRazom state that
             // crashes on reload). After engine restart, main_menu:Update sees
             // ConsumePendingAutoRejoin() and calls StartGame → fresh new game →
-            // xrr_override_actor_level moves actor using pending_join data.
+            // xrr_relocate_join_actor seeds the actor's start level from pending_join.
             mgr->set_game_loaded(false);          // reset baselines
             mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);  // re-set
             mgr->set_host_directed_level_change(true);

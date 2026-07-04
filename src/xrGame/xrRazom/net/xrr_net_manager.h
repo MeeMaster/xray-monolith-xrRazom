@@ -389,7 +389,8 @@ public:
     void clear_pending_restore() { m_pending_restore.clear(); }
 
     // Pending join target — survives Lua VM restart (set on SHOW_START/LOAD_LEVEL receive).
-    // Consumed by xrr_override_actor_level() in Level_start.cpp (net_start2 hook).
+    // Consumed by xrr_relocate_join_actor() from CALifeGraphRegistry::update()
+    // (seeds the actor's start vertex before the first level-geometry load).
     void   set_pending_join(pcstr level, u32 lvid, u32 gvid, float x, float y, float z)
                             { m_pending_join.set(level, lvid, gvid, x, y, z); }
     void   clear_pending_join()    { m_pending_join.clear(); }
