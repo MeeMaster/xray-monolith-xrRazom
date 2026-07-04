@@ -4,6 +4,8 @@
 #include "xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_perf_stats.h"  // dispatch counters (docs/plans/perf/10)
+#include "../core/xrr_engine_bridge.h"  // g_xrr_perf_probe cvar (docs/plans/perf/70)
+#include "xrr_perf_probe.h"          // xrr_probe_note_inbound() — per-frame inbound tap
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_corpse_sync.h"
@@ -718,7 +720,13 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         local.pop();
     }
 
-    if (msgs.empty()) return;
+    if (msgs.empty())
+    {
+        // Note a zero inbound frame so a later unrelated stutter isn't mis-attributed
+        // to a stale flood record. (Piece 1b, docs/plans/perf/70.)
+        if (g_xrr_perf_probe) xrr_probe_note_inbound(0, "", 0);
+        return;
+    }
 
     if (g_xrr_rpc_stats)
         for (const auto& m : msgs)
@@ -727,6 +735,32 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
                 s_rpc_stats.by_type[m.data[0]].count++;
                 s_rpc_stats.by_type[m.data[0]].bytes += (u32)m.data.size();
             }
+
+    // Perf-probe inbound tap (Piece 1b): tally this frame's inbound BEFORE dispatch
+    // clears msgs[].data. The formatted top-2 types + total are handed to the probe
+    // at the END of dispatch (below) together with the final deferred count, so a
+    // [xrr-stutter] line can name the flood (e.g. the join INV_ITEM_OP burst).
+    char      probe_inb_desc[96] = {0};
+    const u32 probe_inb_total    = (u32)msgs.size();
+    if (g_xrr_perf_probe)
+    {
+        static u32 tally[256];   // main-thread only; re-zeroed each use
+        memset(tally, 0, sizeof(tally));
+        for (const auto& m : msgs)
+            if (!m.data.empty()) ++tally[m.data[0]];
+        int a = -1, b = -1;      // indices of the two busiest types
+        for (int t = 0; t < 256; ++t)
+        {
+            if (!tally[t]) continue;
+            if (a < 0 || tally[t] > tally[a]) { b = a; a = t; }
+            else if (b < 0 || tally[t] > tally[b]) { b = t; }
+        }
+        int pos = 0;
+        if (a >= 0) pos += xr_sprintf(probe_inb_desc + pos, sizeof(probe_inb_desc) - pos,
+                                      "%s:%u", xrr_msg_type_name((u8)a), tally[a]);
+        if (b >= 0)        xr_sprintf(probe_inb_desc + pos, sizeof(probe_inb_desc) - pos,
+                                      " %s:%u", xrr_msg_type_name((u8)b), tally[b]);
+    }
 
     static const u8 PS_TYPE = static_cast<u8>(XrrMsgType::PLAYER_STATE);
     static const u8 AI_BULK = static_cast<u8>(XrrMsgType::ALIFE_NPC_STATE_BULK);
@@ -839,6 +873,12 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         if (GetTickCount() - s_rpc_stats.last_log_time >= 5000)
             s_rpc_stats.log_and_reset();
     }
+
+    // Perf-probe inbound tap (Piece 1b): hand the pre-tallied top-types + total and
+    // the final per-frame deferred count to the probe. m_deferred was cleared at the
+    // top of this call, so its size now == messages deferred THIS frame.
+    if (g_xrr_perf_probe)
+        xrr_probe_note_inbound(probe_inb_total, probe_inb_desc, (u32)m_deferred.size());
 }
 
 void XrrRpcDispatcher::dispatch_one(lua_State* L, HSteamNetConnection sender,

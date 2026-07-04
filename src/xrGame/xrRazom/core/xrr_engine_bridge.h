@@ -215,6 +215,14 @@ void xrr_stat_sched_bubble_hit();
 // xrr_net_rpc.cpp; off = a per-message branch check only.
 extern int g_xrr_rpc_stats;
 
+// Console cvars for the perf probe (docs/plans/perf/70). Defined in
+// xrr_perf_probe.cpp, registered in console_commands.cpp.
+//   xrr_perf_probe       0/1     — frame-stutter detection + [xrr-frame]/[xrr-stutter]
+//   xrr_perf_stutter_ms  0..1000 — absolute stutter threshold ms (0 = relative-only)
+// Off = a single cvar compare in xrr_probe_frame() (called from XrrNetManager::update).
+extern int g_xrr_perf_probe;
+extern int g_xrr_perf_stutter_ms;
+
 // Called from CDestroyablePhysicsObject::Hit / CExplosiveItem::Hit /
 // CBreakableObject::Hit / CHangingLamp::Hit when a destroyable world object is
 // damaged. Self-gating: returns true ("handled") on a connected peer with an

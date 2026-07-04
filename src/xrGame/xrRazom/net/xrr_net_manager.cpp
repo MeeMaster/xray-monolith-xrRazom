@@ -3,6 +3,7 @@
 #include "xrr_net_manager.h"
 #include "xrr_net_handshake.h"
 #include "xrr_net_rpc.h"
+#include "xrr_perf_probe.h"   // xrr_probe_frame() — per-tick stutter/timer probe (docs/plans/perf/70)
 #include "xrr_net_health.h"
 #include "xrr_transport.h"  // single-point transport (Steam SDK or standalone GNS)
 #include "../core/xrr_engine_bridge.h"
@@ -561,6 +562,13 @@ void XrrNetManager::refresh_sched_peer_views()
 
 void XrrNetManager::update(lua_State* L)
 {
+    // Perf probe (docs/plans/perf/70): first thing every tick. Off (default) it
+    // is a single cvar compare + return, so the SP path is byte-identical. This
+    // is update()'s single call site (CActor::UpdateCL -> xrr_tick -> update),
+    // and dwFrame keys the frame boundary — robust to update() being skipped on
+    // paused frames.
+    xrr_probe_frame();
+
     if (!m_L && L) m_L = L;
 
     drain_pending_accepts();
