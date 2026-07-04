@@ -14,9 +14,17 @@ the "audited and fine" list (things deliberately NOT planned).
 | 3 | [`30_scan_registries.md`](30_scan_registries.md) | Kill/absorb the two 1 Hz full object-list scans (physics, corpse) | removes periodic ms spike | Plan 1 counters confirm spike |
 | 4 | [`40_broadcast_micro.md`](40_broadcast_micro.md) | Hot-path caches in AI broadcast + phys tracked walk | steady µs→ms | Plan 1 zones confirm share |
 | 5 | [`50_sender_hygiene.md`](50_sender_hygiene.md) | `poll_equipped` throttle, peerless-host sender gating | steady µs | none (trivial, self-evident) |
-| 6 | [`60_peer_visibility_crow.md`](60_peer_visibility_crow.md) | Peer reports its real render-visibility; host crows exactly that (∪ core sphere) instead of the wedge+raytest | smaller crow set → less host UpdateCL + zero host ray cost | **post-batch:** ship batch + prove `xrr_crow_occl` first |
+| 6 | [`60_peer_visibility_crow.md`](60_peer_visibility_crow.md) | Peer reports its real render-visibility; host crows exactly that (∪ core sphere) instead of the wedge+raytest | smaller crow set → less host UpdateCL + zero host ray cost | **DROPPED** (measured worse — see below) |
+| 7 | [`70_perf_probe.md`](70_perf_probe.md) | **Reuse `rs_stats`** (frame/FPS/render + **live `aiThink`** — the NPC-think cost, already measured); build only the missing **stutter/hitch detector** + optional xrRazom phase lines via `pureStats` | the standing instrument; `rs_stats` answers think cost NOW | design done; run `rs_stats` first, then build stutter detector |
 
-Plan 6 is a **proposed successor**, not part of the 2026-07-04 batch: it
+Plan 6 was **built, measured, and DROPPED** (2026-07): the peer's `hom_frame` is
+a frustum+HOM "submitted to render" signal, not on-screen visibility, so it
+over-crowed through non-HOM interior walls (measured ~2× the wedge, itself
+already ~vanilla). Reverted in the cleanup; the crow lever is second-order (it
+drives UpdateCL, the minor slice; NPC *think* dominates). Focus moved to steady
+polls + the perf-probe tooling (Plan 7) to locate the real sustained cost.
+
+Plan 6 was a **proposed successor**, not part of the 2026-07-04 batch: it
 replaces Plan 2's host-side visibility approximation (wedge + `xrr_crow_occl`)
 with the peer's actual HOM/frustum result, shipped over a new peer→host message.
 It is the one plan that changes the wire (new feature → protocol bump).
