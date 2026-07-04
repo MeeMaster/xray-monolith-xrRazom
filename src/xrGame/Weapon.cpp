@@ -1228,12 +1228,13 @@ BOOL CWeapon::AlwaysTheCrow()
 	// receives ~1 NPC_SHOTS/s and the host barely deals damage. make-me-crow only force-
 	// crows the stalker body (CAI_Stalker::AlwaysTheCrow), not the gun it holds. Close
 	// the gap: keep the weapon full-rate while its owner sits inside any peer's bubble.
-	// Test the OWNER's position (already force-crowed → fresh every frame), not the
+	// Test the OWNER's membership (already force-crowed → fresh every frame), not the
 	// weapon's own XFORM, which only refreshes when the host actually renders the NPC.
-	// Host-only; xrr_peer_wants_crow returns false on peer / single-player / peerless
-	// host, so the vanilla path is byte-for-byte unchanged when no session is active.
+	// Host-only; xrr_peer_wants_crow_id is false on peer / single-player / peerless
+	// host (empty crow set), so the vanilla path is byte-for-byte unchanged when no
+	// session is active.
 	if (CObject* owner = H_Parent())
-		if (xrr_peer_wants_crow(owner->Position()))
+		if (xrr_peer_wants_crow_id(static_cast<u16>(owner->ID())))
 			return TRUE;
 	return inherited::AlwaysTheCrow();
 }

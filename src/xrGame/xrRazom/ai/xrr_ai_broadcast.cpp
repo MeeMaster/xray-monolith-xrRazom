@@ -8,6 +8,7 @@
 #include "../core/xrr_engine_bridge.h"   // xrr_send_monster_control_edge
 #include "../sync/xrr_pstor_serialize.h"  // pstor_patch_u16
 #include "../sync/xrr_sync_uid.h"          // xrr_uid_for_host_id — never-recycled NPC identity
+#include "../core/xrr_perf_stats.h"        // always-on workload counters (docs/plans/perf/10)
 #include "../player/xrr_proxy_stalker.h"    // CProxyStalker::is_scoped() — scope tier
 
 #include "CustomMonster.h"
@@ -48,11 +49,6 @@ static const char* XRR_TRACE_NPC_NAME = "";
 
 // Monster locomotion trace — set true to log monster broadcast/apply data.
 static const bool XRR_TRACE_MONSTER_LOCO = false;
-
-// AI-broadcast perf probe — set true to log the ~1 Hz [ai-probe] line (scan/extract
-// cost + crow/near NPC counts) from on_host_tick. Off by default; flip to true and
-// rebuild to diagnose the peer-turn host-FPS investigation. See [[investigation]].
-static const bool XRR_PROBE_AI_PERF = false;
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -297,7 +293,8 @@ struct AiEntityState
     bool    torch_on     { false };  // stalker head-torch deployed + lit (AI_TORCH)
 };
 
-static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_id, u32 tick)
+static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_id, u32 tick,
+                                  AiSentState& sent)
 {
     out.scripted = s->bfScriptAnimation() || s->animation_movement_controlled();
     out.flags    = derive_flags_stalker(s);
@@ -329,13 +326,41 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
 
     // Head-torch on/off. NPCs carry no default torch — sr_light creates+switches
     // device_torch on them at night (attach → CObjectHandler::switch_torch(true)),
-    // so torch_active() is true exactly when it's deployed and lit. Scan m_all for
-    // the CTorch (NVG shares TORCH_SLOT, so smart_cast on the item, not the slot).
-    for (CInventoryItem* it : s->inventory().m_all)
+    // so torch_active() is true exactly when it's deployed and lit. NVG shares
+    // TORCH_SLOT, so the test is smart_cast on the item, not the slot.
+    //
+    // The CTorch item id is cached in AiSentState (plan 4B): resolve by id and
+    // re-validate (still a CTorch, still parented to this stalker); the m_all
+    // smart_cast walk runs only when the cache is empty, at most once per
+    // HEARTBEAT_TICKS — a dusk-attached torch is picked up within ~2.5 s
+    // (cosmetic light-cone latency, self-healed by the wire heartbeat anyway).
+    bool torch_scan = false;
+    if (sent.torch_item_id != 0)
     {
-        if (CTorch* t = smart_cast<CTorch*>(it))
+        CObject* to = Level().Objects.net_Find(sent.torch_item_id);
+        CTorch*  t  = to ? smart_cast<CTorch*>(to) : nullptr;
+        if (t && t->H_Parent() == s)
+            out.torch_on = t->torch_active();
+        else
         {
-            if (t->torch_active()) { out.torch_on = true; break; }
+            sent.torch_item_id = 0;      // detached / released / id recycled
+            torch_scan = true;
+        }
+    }
+    else if (tick >= sent.torch_next_rescan)
+        torch_scan = true;
+
+    if (torch_scan)
+    {
+        sent.torch_next_rescan = tick + HEARTBEAT_TICKS;
+        for (CInventoryItem* it : s->inventory().m_all)
+        {
+            if (CTorch* t = smart_cast<CTorch*>(it))
+            {
+                sent.torch_item_id = static_cast<u16>(t->ID());
+                out.torch_on = t->torch_active();
+                break;
+            }
         }
     }
 
@@ -442,6 +467,22 @@ void XrrAiBroadcast::reset()
     m_cursor = 0;
 }
 
+// Classify one object into `nc`, once per entity lifetime. nc.obj records the
+// exact pointer the verdict was made for — callers re-validate by pointer
+// equality against a fresh net_Find before trusting nc.mon (see NpcClass).
+static void classify_npc(CObject* obj, NpcClass& nc)
+{
+    nc.obj        = obj;
+    nc.mon        = nullptr;
+    nc.is_stalker = false;
+    nc.is_proxy   = false;
+    if (CAI_Stalker* s = smart_cast<CAI_Stalker*>(obj))        { nc.mon = s;  nc.is_stalker = true; }
+    else if (CBaseMonster* bm = smart_cast<CBaseMonster*>(obj)) { nc.mon = bm; }
+    if (nc.mon)
+        nc.is_proxy = std::strncmp(nc.mon->cNameSect().c_str(), "stalker_xrr_proxy", 17) == 0;
+    nc.classified = true;
+}
+
 void XrrAiBroadcast::backfill_alive_npcs(XrrNetManager* mgr)
 {
     if (!g_pGameLevel) return;
@@ -455,8 +496,12 @@ void XrrAiBroadcast::backfill_alive_npcs(XrrNetManager* mgr)
         if (mgr->is_player_dummy_local(static_cast<u16>(obj->ID()))) continue;
         if (!smart_cast<CAI_Stalker*>(obj) && !smart_cast<CBaseMonster*>(obj))
             continue;
-        if (m_alive_npcs.insert(static_cast<u32>(obj->ID())).second)
+        NpcClass& nc = m_alive_npcs[static_cast<u32>(obj->ID())];
+        if (!nc.classified)
+        {
+            classify_npc(obj, nc);
             ++added;
+        }
     }
     Msg("[xrRazom][ai-bcast] backfill seeded %u alive NPCs", added);
 }
@@ -478,7 +523,7 @@ void XrrAiBroadcast::prune_peer(u64 netid)
 
 void XrrAiBroadcast::add_alive_npc(u32 host_id)
 {
-    m_alive_npcs.insert(host_id);
+    m_alive_npcs[host_id];  // insert unclassified — the scan classifies on first visit
 }
 
 // ── Per-shell shot replication (reliable NPC_SHOTS) ─────────────────────────────
@@ -714,6 +759,12 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
                                                  CCustomMonster* mon, bool is_stalker,
                                                  AiEntityState& cur)
 {
+    // Entity-global baseline (edges / torch cache / weapon-change). Fetched
+    // BEFORE extraction because extract_stalker_state reads/writes the torch
+    // cache on it. is_new_entity must be sampled before the operator[] insert.
+    const bool is_new_entity = (m_sent.find(host_id) == m_sent.end());
+    AiSentState& prev = m_sent[host_id];
+
     // ── Extract current state — the EXPENSIVE pass, done ONCE per entity per tick.
     // Peer-independent; every due peer reuses this in the per-peer delta below.
     cur.health       = mon->GetfHealth();
@@ -723,7 +774,7 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
     if (is_stalker)
     {
         CAI_Stalker* s = static_cast<CAI_Stalker*>(mon);
-        extract_stalker_state(s, cur, host_id, m_tick);
+        extract_stalker_state(s, cur, host_id, m_tick, prev);
     }
     else
     {
@@ -774,10 +825,6 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
             }
         }
     }
-
-    // Entity-global baseline (edges / shot-delta / weapon-change). NOT per-peer.
-    const bool is_new_entity = (m_sent.find(host_id) == m_sent.end());
-    AiSentState& prev = m_sent[host_id];
 
     // ── Reliable rising-edge dispatch — fired ONCE per entity, broadcast to ALL
     // peers (NOT view-gated).  Tracked through prev.last_xrr_action so chain
@@ -904,23 +951,10 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     m_accum -= period;
     ++m_tick;
 
-    // ── Probe (throttled ~1 Hz): time the scan + extract and count how many NPCs
-    // fall inside a peer's engine crow-wedge (xrr_peer_wants_crow — the same gate
-    // AlwaysTheCrow uses, so the count IS the per-frame UpdateCL load the peer's
-    // facing drives). Zero cost on non-probe ticks; samples one broadcast tick per
-    // ~second, enough to read a sustained turn-induced load. TEMPORARY diagnostic.
-    static u32 s_probe_accum_ms = 0;
-    bool probe_now = false;
-    if (XRR_PROBE_AI_PERF)
-    {
-        s_probe_accum_ms += period;
-        if (s_probe_accum_ms >= 1000) { s_probe_accum_ms = 0; probe_now = true; }
-    }
-    CTimerBase probe_timer;
-    if (probe_now) probe_timer.Start();
-    u32 probe_scan_us = 0;
-    u32 probe_crow    = 0;
-    u32 probe_near    = 0;
+    // A.5 scan cost feeds the always-on counters (two QPC reads per broadcast
+    // tick — noise). Successor of the removed XRR_PROBE_AI_PERF probe.
+    CTimerBase scan_timer;
+    scan_timer.Start();
 
     // ── Phase A: per-tick transmit list — one entry per READY peer (position +
     // facing, its own writer + entry count). The host actor is NOT a viewer here:
@@ -958,45 +992,44 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     // ── Phase A.5: scan the alive-NPC registry. Prune stale ids; mark a live NPC
     // eligible if it's due for >=1 peer (per-peer relevance + throttle). Keeps the
     // amortization budget focused on entities some peer actually needs to see.
-    struct NpcEntry { u32 host_id; CCustomMonster* mon; bool is_stalker; };
+    // Classification (smart_casts + proxy strncmp) is cached in NpcClass and only
+    // re-run when the net_Find pointer changes (id recycled / object recreated).
+    // due_mask/geom_mask (bit i = tx[i]) carry the per-peer relevance verdicts to
+    // Phase C so relevance_skip runs once per (NPC, peer) per tick, not twice.
+    VERIFY(tx.size() <= 32);  // masks are u32 — peers are single digits in practice
+    struct NpcEntry { u32 host_id; CCustomMonster* mon; bool is_stalker;
+                      u32 due_mask; u32 geom_mask; };
     xr_vector<NpcEntry> eligible;
     eligible.reserve(m_alive_npcs.size());
 
     xr_vector<u32> to_prune;
     u32 npc_count = 0;
 
-    for (u32 host_id : m_alive_npcs)
+    for (auto& kv : m_alive_npcs)
     {
+        const u32 host_id = kv.first;
+        NpcClass& nc = kv.second;
+
         CObject* obj = Level().Objects.net_Find(static_cast<u16>(host_id));
         if (!obj) { to_prune.push_back(host_id); continue; }
         if (!obj->Local()) continue;
         if (mgr->is_player_dummy_local(static_cast<u16>(host_id))) continue;
 
-        CCustomMonster* mon = nullptr;
-        bool is_stalker = false;
-        if (CAI_Stalker* s = smart_cast<CAI_Stalker*>(obj))        { mon = s;  is_stalker = true; }
-        else if (CBaseMonster* bm = smart_cast<CBaseMonster*>(obj)) { mon = bm; }
-        if (!mon) { to_prune.push_back(host_id); continue; }
-        if (std::strncmp(mon->cNameSect().c_str(), "stalker_xrr_proxy", 17) == 0) continue;
+        if (!nc.classified || nc.obj != obj)
+            classify_npc(obj, nc);
+        if (!nc.mon) { to_prune.push_back(host_id); continue; }
+        if (nc.is_proxy) continue;
+        CCustomMonster* mon = nc.mon;
         if (!mon->g_Alive() || mon->NET.empty()) continue;
 
         ++npc_count;
 
         const Fvector npc_pos = mon->Position();
-        if (probe_now)
-        {
-            if (xrr_peer_wants_crow(npc_pos)) ++probe_crow;
-            // Sanity: is this NPC within the crow radius (100 m, matches
-            // XRR_PEER_CROW_RADIUS_SQ) of any peer at all, regardless of facing?
-            // near>0 with crow==0 means nearby NPCs sit outside the forward wedge —
-            // i.e. turning toward them is what would light up crow.
-            for (const PeerTx& t : tx)
-                if (npc_pos.distance_to_sqr(t.pos) <= 100.f * 100.f) { ++probe_near; break; }
-        }
         auto eit = m_peer_sent.find(host_id);
-        bool any_due = false;
-        for (const PeerTx& t : tx)
+        u32 due_mask = 0, geom_mask = 0;
+        for (size_t pi = 0; pi < tx.size(); ++pi)
         {
+            const PeerTx& t = tx[pi];
             const PeerSentState* ps = nullptr;
             if (eit != m_peer_sent.end())
             {
@@ -1006,25 +1039,26 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             bool geom_in = false;
             const u32 skip = relevance_skip(npc_pos, t.pos, t.fwd, t.scoped, m_tick,
                                             ps ? ps->last_in_tick : 0u, geom_in);
-            if (ps == nullptr || (m_tick - ps->last_sent_tick >= skip)) { any_due = true; break; }
+            if (geom_in) geom_mask |= (1u << pi);
+            if (ps == nullptr || (m_tick - ps->last_sent_tick >= skip))
+                due_mask |= (1u << pi);
         }
-        if (any_due)
-            eligible.push_back({ host_id, mon, is_stalker });
+        if (due_mask)
+            eligible.push_back({ host_id, mon, nc.is_stalker, due_mask, geom_mask });
     }
 
     for (u32 h : to_prune)
         m_alive_npcs.erase(h);
 
     m_npc_count = npc_count;
-    if (probe_now) probe_scan_us = u32(probe_timer.GetElapsed_sec() * 1000000.f);
-    if (eligible.empty())
     {
-        if (probe_now)
-            Msg("[xrRazom][ai-probe] npc=%u eligible=0 crow=%u near=%u peers=%u "
-                "scan=%u us (nothing due) period=%u ms",
-                m_npc_count, probe_crow, probe_near, peer_count, probe_scan_us, period);
-        return;
+        XrrPerfStats& st = xrr_stats();
+        st.bcast_npc      = npc_count;
+        st.bcast_eligible = static_cast<u32>(eligible.size());
+        st.bcast_scan_us  = u32(scan_timer.GetElapsed_sec() * 1000000.f);
     }
+    if (eligible.empty())
+        return;
 
     // ── Phase B + C: amortized over `eligible` (round-robin cursor). Extract +
     // edge-dispatch ONCE per entity (B), then for each peer it's due for, compute
@@ -1046,19 +1080,17 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         const u32 sync_uid = xrr_uid_for_host_id(e.host_id);
 
         auto& peer_map = m_peer_sent[e.host_id];
-        for (PeerTx& t : tx)
+        for (size_t pi = 0; pi < tx.size(); ++pi)
         {
-            // Per-peer relevance + throttle (recomputed — cheap; <=AMORT_CAP×peers/tick).
-            const PeerSentState* pprev = nullptr;
-            { auto j = peer_map.find(t.netid); if (j != peer_map.end()) pprev = &j->second; }
-            bool geom_in = false;
-            const u32 skip = relevance_skip(cur.pos, t.pos, t.fwd, t.scoped, m_tick,
-                                            pprev ? pprev->last_in_tick : 0u, geom_in);
-            const bool is_new = (pprev == nullptr);
-            if (!is_new && (m_tick - pprev->last_sent_tick < skip)) continue;  // not due this peer
+            PeerTx& t = tx[pi];
+            // Per-peer relevance + throttle: verdicts carried from Phase A.5 via
+            // due/geom masks (nothing that feeds relevance_skip mutates between
+            // the phases within one tick — keep it that way).
+            if (!(e.due_mask & (1u << pi))) continue;         // not due this peer
+            const bool is_new = (peer_map.find(t.netid) == peer_map.end());
 
             PeerSentState& ps = peer_map[t.netid];           // create-on-miss → is_new full mask
-            if (geom_in) ps.last_in_tick = m_tick;
+            if (e.geom_mask & (1u << pi)) ps.last_in_tick = m_tick;
 
             u16 mask = compute_delta_mask(cur, ps, is_new, e.is_stalker);
             if (mask == 0)
@@ -1087,12 +1119,5 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         mgr->send_rpc_to_conn_unreliable(t.conn, XrrMsgType::ALIFE_NPC_STATE_BULK, t.w.buf);
     }
 
-    if (probe_now)
-    {
-        const u32 total_us = u32(probe_timer.GetElapsed_sec() * 1000000.f);
-        Msg("[xrRazom][ai-probe] npc=%u eligible=%u emitted=%u crow=%u near=%u peers=%u "
-            "scan=%u us extract=%u us total=%u us period=%u ms",
-            m_npc_count, total, emitted, probe_crow, probe_near, peer_count,
-            probe_scan_us, total_us - probe_scan_us, total_us, period);
-    }
+    xrr_stats().bcast_emitted = emitted;
 }

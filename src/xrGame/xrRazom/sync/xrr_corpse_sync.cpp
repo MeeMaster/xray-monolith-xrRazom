@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_corpse_sync.h"
 #include "xrr_sync_uid.h"                 // xrr_uid_for_host_id / xrr_host_id_for_uid
+#include "../core/xrr_perf_stats.h"       // scan counters + MISSED soak (plan 3)
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"              // XrrWriter / XrrReader
@@ -86,14 +87,17 @@ void XrrCorpseBroadcast::register_corpse(u16 host_id)
 void XrrCorpseBroadcast::on_object_removed(u16 host_id)
 {
     m_corpses.erase(host_id);
+    m_culled.erase(host_id);   // id may recycle — don't let it mask a MISSED
 }
 
 void XrrCorpseBroadcast::reset()
 {
     m_corpses.clear();
+    m_culled.clear();
     m_emit_accum = 0;
     m_scan_accum = 0;
     m_peer_drag_uid = 0;
+    m_first_tick_ms = 0;
 }
 
 void XrrCorpseBroadcast::scan_for_corpses(XrrNetManager* mgr)
@@ -104,6 +108,7 @@ void XrrCorpseBroadcast::scan_for_corpses(XrrNetManager* mgr)
 
     CObjectList& list = Level().Objects;
     const u32 n = list.o_count();
+    xrr_stats().corpse_scan_visited += n;
     for (u32 i = 0; i < n; ++i)
     {
         CObject* obj = list.o_get_by_iterator(i);
@@ -112,13 +117,30 @@ void XrrCorpseBroadcast::scan_for_corpses(XrrNetManager* mgr)
         if (m_corpses.count(id)) continue;
         if (nearest_player_sq(obj->Position(), players) > SCAN_RANGE_SQ) continue;
         if (!corpse_at(mgr, id, nullptr, nullptr)) continue;
+
+        // Plan-3 soak: steady-state corpses should ALL arrive via the death
+        // hook (register_corpse from xrr_on_entity_die) or the re-approach of
+        // a distance-culled entry (m_culled — by-design, not logged). A scan
+        // discovery past the backfill window that is NEITHER is a gap in the
+        // death-hook model — log it so the scan can eventually be demoted to
+        // join/transition one-shots (docs/plans/perf/30).
+        if (m_first_tick_ms != 0 && Device.dwTimeGlobal - m_first_tick_ms > 60000
+            && m_culled.count(id) == 0)
+            Msg("[xrr-corpse-scan] MISSED id=%u sect=%s (past backfill window)",
+                id, obj->cNameSect().c_str());
+        m_culled.erase(id);
+
         register_corpse(id);
+        ++xrr_stats().corpse_scan_added;
     }
 }
 
 void XrrCorpseBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 {
     if (!g_pGameLevel) return;
+
+    if (m_first_tick_ms == 0)
+        m_first_tick_ms = Device.dwTimeGlobal;   // scan-soak backfill anchor (plan 3)
 
     // 1 Hz discovery: pick up corpses that existed before a peer joined, plus a
     // safety net for any the death hook missed.
@@ -162,6 +184,7 @@ void XrrCorpseBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         // Distance cull — far corpses stop streaming (scan re-adds on return).
         if (nearest_player_sq(ea->Position(), players) > CULL_RANGE_SQ)
         {
+            m_culled.insert(host_id);   // by-design re-add path, not a MISSED case
             to_erase.push_back(host_id);
             continue;
         }

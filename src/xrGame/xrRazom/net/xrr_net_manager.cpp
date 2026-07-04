@@ -7,6 +7,7 @@
 #include "xrr_transport.h"  // single-point transport (Steam SDK or standalone GNS)
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_lua_call.h"
+#include "../core/xrr_perf_stats.h"   // always-on workload counters (docs/plans/perf/10)
 #include "../player/xrr_player_sync.h"
 #include "../player/xrr_player_lean.h"
 #include "../player/xrr_proxy_stalker.h"  // CProxyStalker::is_scoped() — scope crow tier
@@ -552,6 +553,7 @@ void XrrNetManager::refresh_sched_peer_views()
         // (xrr_peer_wants_crow) so distant scoped targets are simulated per-frame.
         CProxyStalker* px = smart_cast<CProxyStalker*>(dummy);
         v.scoped = px && px->is_scoped();
+        v.hid    = hid;   // stable per-peer key for the occlusion cache (plan 2 C)
 
         m_sched_peer_views.push_back(v);
     }
@@ -713,7 +715,11 @@ void XrrNetManager::update(lua_State* L)
         m_mirrors.drain_pending_torch_switches();
         m_mirrors.drain_pending_grenades();
         m_npc_inv_queue.drain(m_mirrors);
-        xrr_player_sync_poll_equipped(this);
+        // Peerless-host gate (plan 5): a solo player with MCM auto-host on is
+        // "in session" from world entry — don't run the equipment poll for
+        // receivers that don't exist. Join re-seeds via send_full/send_equipped.
+        if (!m_is_host || !m_players.peers().empty())
+            xrr_player_sync_poll_equipped(this);
         xrr_player_quickslots_poll(this);
         poll_peer_progress();
         xrr_tick_gravi_waves();
@@ -735,13 +741,22 @@ void XrrNetManager::update(lua_State* L)
     // Refresh the per-frame peer-proxy view cache (position + facing) that feeds the
     // scheduler's peer-aware hooks: the AI-think bubble (CCustomMonster::shedule_Scale
     // via xrr_nearest_peer_dist_sq) and the per-frame UpdateCL crow wedge
-    // (AlwaysTheCrow via xrr_peer_wants_crow). Deliberately independent of the
+    // (AlwaysTheCrow via xrr_peer_wants_crow_id). Deliberately independent of the
     // broadcast settle gate below — NPC scheduling must track peers even mid
-    // level-transition.
+    // level-transition. The crow SET is derived from the views (plan 2 Stage A):
+    // one geometry pass per frame over the broadcast's NPC registry, instead of
+    // per-call wedge math in every AlwaysTheCrow — and the single place where
+    // the per-peer cap (xrr_crow_cap) can act.
     if (m_is_host && m_game_loaded && !m_players.peers().empty())
+    {
         refresh_sched_peer_views();
+        xrr_crow_set_rebuild();
+    }
     else
+    {
         m_sched_peer_views.clear();
+        xrr_crow_set_clear();
+    }
 
     // Host AI/physics/artifact broadcast — gated by the post-transition settle so
     // the host doesn't snapshot entities mid-placement on a fresh level and race
@@ -774,13 +789,23 @@ void XrrNetManager::update(lua_State* L)
     // peer in the host's view before the host has finished placing the world.
     // m_pending_world_sync is always false on host/solo, so this only affects a
     // held peer.
-    if (m_game_loaded && !m_pending_world_sync && (m_is_host || m_client.is_connected()))
+    // Peerless-host gate (plan 5): skip actor-state sampling/serialization when
+    // hosting with zero peers (send_rpc_all would be a no-op loop anyway). The
+    // alive→dead PLAYER_DIED edge is safe to skip too — no receiver existed to
+    // miss it; a later joiner learns alive/dead state from the join snapshot
+    // (xrr_player_sync_send_full + restore path).
+    if (m_game_loaded && !m_pending_world_sync
+        && (m_is_host ? !m_players.peers().empty() : m_client.is_connected()))
         xrr_player_sync_tick(this);
 
     // Actor (player) per-shell fire flush — every tick (full rate), NOT the ~17Hz
     // PLAYER_STATE cadence: discrete shells must reach proxies promptly. Reliable +
     // coalesced; clears the accumulator each tick so it never backlogs. Counterpart
     // to flush_npc_shots above.
+    // NOT peer-gated on the host (unlike the two senders above): the flush also
+    // CLEARS the shell accumulator — skipping it while peerless would bank
+    // shells and burst-replay them on the first peer's join. The peerless cost
+    // is a no-op fanout; leave it.
     if (m_game_loaded && (m_is_host || m_client.is_connected()))
         flush_actor_shots();
 
@@ -793,6 +818,9 @@ void XrrNetManager::update(lua_State* L)
     XrrPdaSync::update();
 
     update_connection_health();
+
+    if (is_session_active())
+        xrr_stats_maybe_log(Device.dwTimeGlobal);
 
     bool has_peers = !m_players.peers().empty();
     if (m_is_host && !m_had_peers && has_peers)

@@ -2509,6 +2509,13 @@ void CCC_RegisterCommands()
 	CMD3(CCC_Mask, "ai_dbg_lua", &psAI_Flags, aiLua);
 #endif // MASTER_GOLD
 
+	// xrRazom: per-peer cap on force-crowed NPCs (0 = off). Core sphere and the
+	// scoped sightline are exempt — see g_xrr_crow_cap in xrr_engine_bridge.h.
+	CMD4(CCC_Integer, "xrr_crow_cap", &g_xrr_crow_cap, 0, 64);
+	// xrRazom: occlusion-aware crow wedge (0 = off) — AI-vision transparency ray,
+	// fences/glass don't occlude. See g_xrr_crow_occl in xrr_engine_bridge.h.
+	CMD4(CCC_Integer, "xrr_crow_occl", &g_xrr_crow_occl, 0, 1);
+
     // Moved lua_gcstep outside of DEBUG to allow for easier experimentation.
 	CMD4(CCC_Integer, "lua_gcstep", &psLUA_GCSTEP, 1, 1000);
 

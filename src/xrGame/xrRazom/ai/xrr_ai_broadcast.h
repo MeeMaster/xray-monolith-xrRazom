@@ -94,6 +94,29 @@ struct AiSentState
     u8        planner_state   { u8(-1) }; // STALKER_PLANNER_EDGE rising-edge baseline (u8(-1)=unknown)
     u8        last_xrr_action { 0 };      // CBaseMonster::xrr_action — monster control-edge baseline
     xr_string last_weapon_section;        // weapon-change detection baseline
+    // Torch cache: id of this stalker's CTorch inventory item (0 = none found).
+    // Replaces the per-tick smart_cast walk over inventory().m_all. Resolved by
+    // net_Find + re-validated (still a CTorch, still parented to this stalker);
+    // while empty, re-scanned only every HEARTBEAT_TICKS — sr_light attaching a
+    // torch at dusk is seen within ~2.5 s (AI_TORCH is a cosmetic light cone).
+    u16       torch_item_id     { 0 };
+    u32       torch_next_rescan { 0 };
+};
+
+class CObject;
+
+// Per-entity classification, resolved ONCE per entity lifetime (audit plan 4A).
+// `obj` is the raw pointer the classification was made for: it is NEVER
+// dereferenced directly — each tick the fresh net_Find result is compared
+// against it, and on mismatch (id recycled / object recreated) the entry is
+// re-classified. Only after that pointer-equality check may `mon` be used.
+struct NpcClass
+{
+    CObject*              obj        { nullptr };
+    class CCustomMonster* mon        { nullptr };  // null after classify → not stalker/monster
+    bool                  is_stalker { false };
+    bool                  is_proxy   { false };    // "stalker_xrr_proxy" section
+    bool                  classified { false };
 };
 
 // Defined in xrr_ai_broadcast.cpp — the per-tick extracted state for one entity,
@@ -142,6 +165,11 @@ public:
     // are discrete edge events, not throttled state). No-op when nothing fired.
     void flush_npc_shots(class XrrNetManager* mgr);
 
+    // Read-only view of the alive-NPC registry (host_id → cached classification).
+    // Consumed by the per-frame crow-set rebuild (xrr_crow_set_rebuild) so the
+    // sim-side bubble iterates the same population the broadcast tracks.
+    const xr_hash_map<u32, NpcClass>& alive_npcs() const { return m_alive_npcs; }
+
 private:
     u32 target_period_ms(u32 npc_count, u32 peer_count) const;
 
@@ -162,7 +190,8 @@ private:
     xr_hash_map<u32, AiSentState>  m_sent;
     // Per-(entity, peer) delta baselines, keyed m_peer_sent[host_id][peer-netid].
     xr_hash_map<u32, xr_hash_map<u64, PeerSentState>> m_peer_sent;
-    std::unordered_set<u32>        m_alive_npcs;
+    // Alive-NPC registry with once-per-lifetime classification (see NpcClass).
+    xr_hash_map<u32, NpcClass>     m_alive_npcs;
     // Per-NPC shells fired since the last flush_npc_shots (host_id → count).
     // Filled by note_npc_shot from the per-shell OnShot hook, drained each tick.
     xr_hash_map<u32, u32>          m_pending_shots;

@@ -4,9 +4,14 @@
 #include "xrr_mirror_apply.h"   // xrr_erase_monster_ability_state
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../core/xrr_perf_stats.h"   // crow_forced / sched_bubble counters
+#include "../ai/xrr_ai_broadcast.h"   // alive-NPC registry — crow-set population
 #include "../player/xrr_player_lean.h"
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_sync_uid.h"
+#include "../../xrEngine/xr_object_list.h"  // net_Find — crow-set rebuild
+#include "../../xrEngine/gamemtllib.h"      // fVisTransparencyFactor — occlusion wedge
+#include <algorithm>                  // nth_element — xrr_crow_cap
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -637,41 +642,237 @@ static const float XRR_PEER_CROW_COS2      = 0.117f;   // ~140 deg wedge — see
 static const float XRR_PEER_SCOPE_CROW_RADIUS_SQ = 600.f * 600.f;
 static const float XRR_PEER_SCOPE_CROW_COS2      = 0.933f;   // cos(15 deg)^2 → ~30 deg wedge
 
-bool xrr_peer_wants_crow(const Fvector& pos)
+// ── Per-frame crow set (plan 2 Stage A/B) ────────────────────────────────────
+// The old xrr_peer_wants_crow(pos) was a PULL test: every AlwaysTheCrow call
+// redid the peer loop + wedge math, and nothing had a global view of how many
+// NPCs were being force-crowed. Inverted: one geometry pass per frame
+// (xrr_crow_set_rebuild, from XrrNetManager::update) classifies the broadcast's
+// alive-NPC registry against each PeerView and fills a membership set;
+// AlwaysTheCrow becomes an O(1) id lookup. Same per-(NPC, peer) geometry as
+// before — verbatim in crow_classify — so with the cap off the set is exactly
+// the population the old test answered true for.
+
+enum class CrowVerdict : u8 { None, Core, Wedge, Scope };
+
+static CrowVerdict crow_classify(const Fvector& pos, const XrrNetManager::PeerView& v,
+                                 float& out_d_sq)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return false;
+    Fvector to;
+    to.sub(pos, v.pos);
+    const float d_sq = to.square_magnitude();
+    out_d_sq = d_sq;
+    if (d_sq < XRR_PEER_CROW_CORE_SQ) return CrowVerdict::Core;  // close: any angle
 
-    const xr_vector<XrrNetManager::PeerView>& pv = mgr->sched_peer_views();
-    for (const XrrNetManager::PeerView& v : pv)
+    const bool within_normal = (d_sq <= XRR_PEER_CROW_RADIUS_SQ);
+    const bool within_scope  = (v.scoped && d_sq <= XRR_PEER_SCOPE_CROW_RADIUS_SQ);
+    if (!within_normal && !within_scope) return CrowVerdict::None;  // beyond all reach
+
+    // Unknown facing → can't form a wedge; fall back to the sphere, but only within
+    // the normal radius (never omnidirectionally crow the long scope range).
+    if (v.fwd.x == 0.f && v.fwd.z == 0.f)
+        return within_normal ? CrowVerdict::Wedge : CrowVerdict::None;
+
+    // Horizontal wedge test, sqrt-free. fwd is unit-length in XZ, so
+    // dot == horiz_dist * cos(angle); compare squared against cos2 * horiz_sq.
+    const float dot = to.x * v.fwd.x + to.z * v.fwd.z;
+    if (dot <= 0.f) return CrowVerdict::None;                      // behind the peer
+    const float horiz_sq = to.x * to.x + to.z * to.z;
+
+    // Normal ~140 deg wedge — bounded to the 100 m reach.
+    if (within_normal && dot * dot >= XRR_PEER_CROW_COS2 * horiz_sq)
+        return CrowVerdict::Wedge;
+    // Scope tier: thin ~30 deg sightline extended to the scope reach.
+    if (within_scope && dot * dot >= XRR_PEER_SCOPE_CROW_COS2 * horiz_sq)
+        return CrowVerdict::Scope;
+    return CrowVerdict::None;
+}
+
+namespace {
+    std::unordered_set<u16> s_crow_set;
+}
+
+// Console "xrr_crow_cap" (0 = off): per-peer cap on NORMAL-wedge crows — the K
+// nearest are kept. Core-sphere (melee range) and scoped-sightline (300 m+
+// zoomed combat) members are EXEMPT and never counted against K, so capping
+// can never degrade close-quarters or long-range-scope fidelity (plan 2 B).
+int g_xrr_crow_cap = 0;
+
+// Console "xrr_crow_occl" (0 = off): occlusion-aware wedge (plan 2 Stage C).
+// Vanilla only crows a 30–100 m NPC that was recently RENDERED (hom_frame in
+// CObject::UpdateCL) — HOM occluders are designer-authored solids, so fences /
+// gratings / glass / bushes never occlude. Our wedge can't query HOM from the
+// peer's viewpoint, so it uses the AI-VISION primitive instead: a RayQuery
+// whose callback multiplies per-hit SGameMtl::fVisTransparencyFactor until the
+// accumulated visibility drops below a threshold (the exact mechanism stalker
+// perception uses — see feel_vision_callback / ray_query_callback). Static
+// geometry only; see-through materials are flagged transparent in mtl configs,
+// so the fence case matches vanilla by the same data vanilla AI uses.
+// Applies to NORMAL-wedge candidates only; core sphere and scoped sightline
+// are exempt (a scope should track a target ducking behind cover).
+int g_xrr_crow_occl = 0;
+
+// Visibility threshold: matches the stalker-vision default order
+// (visual_memory_manager transparency_threshold ≈ 0.25; HUD pick uses 0.34).
+static const float XRR_OCCL_VIS_THR   = 0.25f;
+static const u32   XRR_OCCL_TTL_MS    = 500;  // re-test cadence per (peer, NPC)
+static const u32   XRR_OCCL_GRACE_MS  = 700;  // stay crowed this long past last visible verdict
+static const u32   XRR_OCCL_RAY_BUDGET = 8;   // max rays per frame (rebuild)
+
+namespace {
+
+struct OcclRay { float vis; };
+
+BOOL xrr_occl_ray_cb(collide::rq_result& result, LPVOID params)
+{
+    OcclRay* p = static_cast<OcclRay*>(params);
+    if (result.O) return TRUE;  // rqtStatic — dynamic hits shouldn't occur; ignore
+    CDB::TRI* T = Level().ObjectSpace.GetStaticTris() + result.element;
+    p->vis *= GMLib.GetMaterialByIdx(T->material)->fVisTransparencyFactor;
+    return p->vis > XRR_OCCL_VIS_THR;  // keep tracing while still see-through
+}
+
+bool xrr_occl_ray_visible(const Fvector& eye, const Fvector& target)
+{
+    Fvector d;
+    d.sub(target, eye);
+    const float range = d.magnitude();
+    if (range < EPS_L) return true;
+    d.div(range);
+
+    OcclRay p{ 1.f };
+    collide::ray_defs RD(eye, d, range, CDB::OPT_CULL, collide::rqtStatic);
+    static collide::rq_results s_rqr;  // reused scratch — main thread only
+    s_rqr.r_clear();
+    Level().ObjectSpace.RayQuery(s_rqr, RD, xrr_occl_ray_cb, &p, nullptr, nullptr);
+    return p.vis > XRR_OCCL_VIS_THR;
+}
+
+// Per-(peer hid, NPC id) verdict cache. Key = (peer_hid << 16) | npc_id — both
+// are u16-range engine ids. Entries re-test every TTL under the shared per-
+// frame ray budget; an NPC stays crow-eligible until GRACE has elapsed since
+// its last visible verdict (brief doorframe occlusion doesn't strobe). Never-
+// tested candidates are visible by construction (never under-simulate first).
+// Recycled ids can inherit a ≤TTL-stale verdict — self-heals on the next test.
+struct OcclEntry { u32 next_test_ms; u32 last_visible_ms; };
+std::unordered_map<u32, OcclEntry> s_occl_cache;
+
+// True → candidate counts as visible (crow-eligible) for this peer.
+bool xrr_occl_check(u32 peer_hid, u16 npc_id, const Fvector& peer_pos,
+                    const Fvector& npc_pos, u32 now, u32& ray_budget)
+{
+    const u32 key = (peer_hid << 16) | npc_id;
+    OcclEntry& e = s_occl_cache[key];
+    if (e.last_visible_ms == 0) e.last_visible_ms = now;  // fresh entry → visible
+
+    if (now >= e.next_test_ms && ray_budget > 0)
     {
-        Fvector to;
-        to.sub(pos, v.pos);
-        const float d_sq = to.square_magnitude();
-        if (d_sq < XRR_PEER_CROW_CORE_SQ) return true;   // close: crow from any angle
-
-        const bool within_normal = (d_sq <= XRR_PEER_CROW_RADIUS_SQ);
-        const bool within_scope  = (v.scoped && d_sq <= XRR_PEER_SCOPE_CROW_RADIUS_SQ);
-        if (!within_normal && !within_scope) continue;   // beyond all reach for this peer
-
-        // Unknown facing → can't form a wedge; fall back to the sphere, but only within
-        // the normal radius (never omnidirectionally crow the long scope range).
-        if (v.fwd.x == 0.f && v.fwd.z == 0.f)
-        {
-            if (within_normal) return true;
-            continue;
-        }
-
-        // Horizontal wedge test, sqrt-free. fwd is unit-length in XZ, so
-        // dot == horiz_dist * cos(angle); compare squared against cos2 * horiz_sq.
-        const float dot = to.x * v.fwd.x + to.z * v.fwd.z;
-        if (dot <= 0.f) continue;                          // behind the peer
-        const float horiz_sq = to.x * to.x + to.z * to.z;
-
-        // Normal ~140 deg wedge — bounded to the 100 m reach.
-        if (within_normal && dot * dot >= XRR_PEER_CROW_COS2 * horiz_sq) return true;
-        // Scope tier: thin ~30 deg sightline extended to the scope reach.
-        if (within_scope  && dot * dot >= XRR_PEER_SCOPE_CROW_COS2 * horiz_sq) return true;
+        --ray_budget;
+        ++xrr_stats().occl_rays;
+        e.next_test_ms = now + XRR_OCCL_TTL_MS;
+        Fvector eye = peer_pos;  eye.y    += 1.6f;  // proxy position is at feet
+        Fvector tgt = npc_pos;   tgt.y    += 0.9f;  // chest-ish; low monsters just read visible more often
+        if (xrr_occl_ray_visible(eye, tgt))
+            e.last_visible_ms = now;
     }
-    return false;
+    return now - e.last_visible_ms <= XRR_OCCL_GRACE_MS;
+}
+
+} // namespace
+
+void xrr_crow_set_clear()
+{
+    if (!s_crow_set.empty()) s_crow_set.clear();
+    if (!s_occl_cache.empty()) s_occl_cache.clear();
+}
+
+void xrr_crow_set_rebuild()
+{
+    s_crow_set.clear();
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !g_pGameLevel) return;
+    const xr_vector<XrrNetManager::PeerView>& pv = mgr->sched_peer_views();
+    if (pv.empty()) return;
+
+    // Player dummies are ALWAYS members: a peer's own proxy sits at that peer's
+    // position (dist 0 < core), so the old position test force-crowed every
+    // dummy whenever peers existed. Keeps proxy locomotion + prop contact
+    // physics full-rate; their held weapons crow through owner-id membership.
+    for (u32 hid : mgr->player_dummy_host_ids())
+        s_crow_set.insert(static_cast<u16>(hid));
+
+    struct Cand { float d_sq; u16 id; };
+    static xr_vector<xr_vector<Cand>> s_wedge;   // per-peer cap candidates (reused, main-thread only)
+    const size_t np      = pv.size();
+    const bool   cap_on  = g_xrr_crow_cap > 0;
+    const bool   occl_on = g_xrr_crow_occl > 0;
+    const u32    now     = Device.dwTimeGlobal;
+    u32          ray_budget = XRR_OCCL_RAY_BUDGET;
+    u32          occl_hidden = 0;
+    if (cap_on)
+    {
+        s_wedge.resize(np);
+        for (auto& w : s_wedge) w.clear();
+    }
+    // Hygiene: the occlusion cache accumulates (peer, NPC) pairs; entries for
+    // dead/recycled ids are 12 bytes each, so just flush when it grows silly.
+    if (occl_on && s_occl_cache.size() > 8192) s_occl_cache.clear();
+
+    for (const auto& kv : mgr->ai_broadcast().alive_npcs())
+    {
+        const u16 id = static_cast<u16>(kv.first);
+        if (s_crow_set.count(id)) continue;
+        CObject* obj = Level().Objects.net_Find(id);
+        if (!obj) continue;
+        const Fvector pos = obj->Position();
+
+        for (size_t i = 0; i < np; ++i)
+        {
+            float d_sq;
+            const CrowVerdict cv = crow_classify(pos, pv[i], d_sq);
+            if (cv == CrowVerdict::None) continue;
+            // Occlusion filter (Stage C) — NORMAL wedge only; core sphere and
+            // scoped sightline bypass. Runs BEFORE the cap so K slots go to
+            // NPCs this peer can actually see.
+            if (cv == CrowVerdict::Wedge && occl_on
+                && !xrr_occl_check(pv[i].hid, id, pv[i].pos, pos, now, ray_budget))
+            {
+                ++occl_hidden;
+                continue;   // occluded for this peer — try the next peer
+            }
+            if (cv == CrowVerdict::Wedge && cap_on)
+            {
+                s_wedge[i].push_back({ d_sq, id });
+                continue;   // may still be core/scope for another peer
+            }
+            s_crow_set.insert(id);   // core / scope / visible uncapped wedge
+            break;
+        }
+    }
+
+    if (cap_on)
+    {
+        const size_t K = static_cast<size_t>(g_xrr_crow_cap);
+        for (auto& w : s_wedge)
+        {
+            if (w.size() > K)
+                std::nth_element(w.begin(), w.begin() + K, w.end(),
+                                 [](const Cand& a, const Cand& b) { return a.d_sq < b.d_sq; });
+            const size_t take = w.size() < K ? w.size() : K;
+            for (size_t j = 0; j < take; ++j)
+                s_crow_set.insert(w[j].id);
+        }
+    }
+
+    xrr_stats().crow_forced = static_cast<u32>(s_crow_set.size());
+    xrr_stats().occl_hidden = occl_hidden;
+}
+
+bool xrr_peer_wants_crow_id(u16 id)
+{
+    return !s_crow_set.empty() && s_crow_set.count(id) != 0;
+}
+
+void xrr_stat_sched_bubble_hit()
+{
+    ++xrr_stats().sched_bubble_hits;
 }

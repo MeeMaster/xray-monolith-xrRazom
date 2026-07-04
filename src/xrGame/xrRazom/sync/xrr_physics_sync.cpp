@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_physics_sync.h"
 #include "xrr_telekinesis_sync.h"
+#include "../core/xrr_perf_stats.h"
 #include "xrr_world_items.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
@@ -706,44 +707,63 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     const bool do_housekeep = m_housekeep_accum >= HOUSEKEEP_PERIOD_MS;
     if (do_housekeep) m_housekeep_accum -= HOUSEKEEP_PERIOD_MS;
 
-    // 1 Hz proximity scan: discover newly-interesting objects nearby.
+    // Proximity discovery: amortized cursor over Level().Objects (plan 3).
+    // Was a full o_count() walk once per second — thousands of objects and
+    // their smart_cast chains landing in ONE frame. Now a chunk per 60 Hz emit
+    // tick (a full pass still completes in well under the old 1 s latency),
+    // and the tests run cheapest-first so the distance cull rejects the far
+    // majority before any dynamic_cast. Objects missed by list churn mid-pass
+    // are caught on the next pass — same discovery SLA as before.
+    {
+        CObjectList& list = Level().Objects;
+        const u32 n = list.o_count();
+        if (n > 0)
+        {
+            const float scan_sq = SCAN_RANGE * SCAN_RANGE;
+            const CALifeSimulator* alife = ai().get_alife();
+
+            u32 chunk = n / 48 + 1;          // full pass in <48 ticks (~0.8 s)
+            if (chunk < 64) chunk = 64;      // small levels: just finish fast
+            if (chunk > n)  chunk = n;
+            xrr_stats().phys_scan_visited += chunk;
+
+            for (u32 c = 0; c < chunk; ++c)
+            {
+                if (m_scan_cursor >= n) m_scan_cursor = 0;
+                CObject* obj = list.o_get_by_iterator(m_scan_cursor++);
+                if (!obj) continue;
+                const u16 id = static_cast<u16>(obj->ID());
+                if (m_tracked.count(id)) continue;
+                if (dist_sq_to_nearest_player(obj->Position(), players) > scan_sq) continue;
+
+                // Re-check settled objects: did they move from where they settled?
+                auto sit = m_settled.find(id);
+                if (sit != m_settled.end())
+                {
+                    if (obj->Position().distance_to_sqr(sit->second) < SETTLED_DISPLACED_SQ)
+                        continue;
+                }
+                else if (alife)
+                {
+                    CSE_Abstract* se = alife->objects().object(id, true);
+                    if (se && obj->Position().distance_to_sqr(se->o_Position) < DISPLACED_SQ)
+                        continue;
+                }
+
+                if (!is_physics_prop(obj)) continue;   // cast chain LAST (plan 3)
+
+                mark_interesting(id);
+                ++xrr_stats().phys_scan_added;
+            }
+        }
+    }
+
+    // 1 Hz: telekinesis-grabbed props stay eagerly tracked (was part of the
+    // old scan block; keeps its own cadence).
     m_scan_accum += dt_ms;
     if (m_scan_accum >= SCAN_PERIOD_MS)
     {
         m_scan_accum -= SCAN_PERIOD_MS;
-
-        CObjectList& list = Level().Objects;
-        const u32 n = list.o_count();
-        const float scan_sq = SCAN_RANGE * SCAN_RANGE;
-
-        const CALifeSimulator* alife = ai().get_alife();
-
-        for (u32 i = 0; i < n; ++i)
-        {
-            CObject* obj = list.o_get_by_iterator(i);
-            if (!obj) continue;
-            if (m_tracked.count(obj->ID())) continue;
-            if (!is_physics_prop(obj)) continue;
-
-            if (dist_sq_to_nearest_player(obj->Position(), players) > scan_sq) continue;
-
-            // Re-check settled objects: did they move from where they settled?
-            auto sit = m_settled.find(obj->ID());
-            if (sit != m_settled.end())
-            {
-                if (obj->Position().distance_to_sqr(sit->second) < SETTLED_DISPLACED_SQ)
-                    continue;
-            }
-            else if (alife)
-            {
-                CSE_Abstract* se = alife->objects().object(obj->ID(), true);
-                if (se && obj->Position().distance_to_sqr(se->o_Position) < DISPLACED_SQ)
-                    continue;
-            }
-
-            mark_interesting(obj->ID());
-        }
-
         xrr_tele_mark_grabbed_interesting(mgr);
     }
 
@@ -761,13 +781,21 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         PhysSyncEntry& entry = kv.second;
 
         CObject* obj = Level().Objects.net_Find(id);
-        if (!obj || !is_physics_prop(obj))
-        {
-            to_erase.push_back(id);
-            continue;
-        }
+        if (!obj) { to_erase.push_back(id); continue; }
 
-        CPhysicsShellHolder* psh = smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
+        // Classification cache (plan 4D): the immutable cast chain re-runs only
+        // when the pointer changed (id recycled / object recreated); the dynamic
+        // part — shell present + active + sync item — is verified every tick,
+        // matching the old is_physics_prop-per-tick gate.
+        if (obj != entry.obj)
+        {
+            if (!is_physics_prop(obj)) { to_erase.push_back(id); continue; }
+            entry.obj = obj;
+            entry.psh = smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
+        }
+        CPhysicsShellHolder* psh = entry.psh;
+        CPhysicsShell* shell_chk = psh ? psh->PPhysicsShell() : nullptr;
+        if (!shell_chk || !shell_chk->isActive()) { to_erase.push_back(id); continue; }
         CPHSynchronize* sync = psh->PHGetSyncItem(0);
         if (!sync) { to_erase.push_back(id); continue; }
 

@@ -3,6 +3,7 @@
 #include "../core/xrr_lua_call.h"
 #include "xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_perf_stats.h"  // dispatch counters (docs/plans/perf/10)
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_corpse_sync.h"
@@ -839,6 +840,7 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
 #if XRR_RPC_STATS
                     s_rpc_stats.by_type[msgs[j].data[0]].deferred++;
 #endif
+                    ++xrr_stats().dispatch_deferred;
                     m_deferred.push_back(std::move(msgs[j]));
                 }
             }
@@ -848,6 +850,7 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
 
         dispatch_one(L, msg.sender, msg.data);
     }
+    xrr_stats().dispatch_msgs += static_cast<u32>(msgs.size());
 
 #if XRR_RPC_STATS
     s_rpc_stats.total_frames++;

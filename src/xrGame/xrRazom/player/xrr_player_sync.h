@@ -71,6 +71,9 @@ struct XrrPlayerSyncState
     xr_string last_detector_sec;  // "" = no detector showing
     u8        last_slot { 0xFF };  // 0xFF = uninitialized; first valid poll forces a send
     bool      equipped_baseline_valid { false };
+    // Equipment changes at human speed — poll at 4 Hz, not per frame (plan 5).
+    // 250 ms also matches the async slot/ActiveItem race guard inside the poll.
+    u32       equipped_next_poll_ms { 0 };
     // One-shot: peer fires send_full to host once after receiving host's first
     // PLAYER_STATE. The host's reliable send_full arrives only after host's
     // mirror for the peer is registered, so this guarantees host's dispatcher

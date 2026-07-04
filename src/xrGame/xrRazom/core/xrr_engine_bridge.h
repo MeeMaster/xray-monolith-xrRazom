@@ -178,10 +178,10 @@ float xrr_nearest_peer_dist_sq(const Fvector& pos);
 // net_Find / no Lua), so it's cheap to call from the scheduled switch check.
 float xrr_nearest_actor_distance(const Fvector& obj_pos, float host_actor_dist);
 
-// True when `pos` is inside the per-peer "always-update" crow radius (host-side
-// only). An NPC satisfying this is forced to stay an engine "crow" so its
-// per-frame UpdateCL — the actual locomotion / animation root-motion integration
-// — runs every frame regardless of the host camera frustum. Vanilla only keeps an
+// True when this object id is in the per-frame peer crow set (host-side only).
+// An NPC satisfying this is forced to stay an engine "crow" so its per-frame
+// UpdateCL — the actual locomotion / animation root-motion integration — runs
+// every frame regardless of the host camera frustum. Vanilla only keeps an
 // object a full-framerate crow while it's rendered (in the host's view cone) or
 // within CROW_RADIUS of the host camera; otherwise UpdateCL drops to the
 // distance-scaled schedule rate. That strands a swarm near a remote peer but
@@ -189,7 +189,45 @@ float xrr_nearest_actor_distance(const Fvector& obj_pos, float host_actor_dist);
 // until the host happens to look toward it. This mirrors the CROW_RADIUS proximity
 // rule, measured from peers instead of the host camera. False on peer /
 // single-player / peerless host (vanilla behaviour preserved).
-bool xrr_peer_wants_crow(const Fvector& pos);
+//
+// The set itself is rebuilt once per frame (xrr_crow_set_rebuild, called from
+// XrrNetManager::update): every registered NPC is classified against each
+// peer's core sphere / view wedge / scope sightline — the same geometry the
+// old per-call position test ran, hoisted to one pass so a per-peer cap can
+// act on it. For a CWeapon, pass the OWNER's id (the weapon crows with its
+// holder). Player-dummy ids are always members while peers exist.
+bool xrr_peer_wants_crow_id(u16 id);
+
+// Per-peer cap on force-crowed NPCs (console cvar "xrr_crow_cap", 0 = off =
+// current behaviour). When > 0, only the K nearest NPCs inside a peer's
+// NORMAL view wedge are crowed for that peer. The 25 m core sphere and the
+// scoped sightline (long-range zoomed combat, 300 m+) are EXEMPT — they are
+// always crowed, never counted against K. NPCs dropped by the cap fall back
+// to vanilla crow rules + schedule-rate UpdateCL; the broadcast keeps
+// streaming them at band rate regardless.
+extern int g_xrr_crow_cap;
+
+// Occlusion-aware wedge (console cvar "xrr_crow_occl", 0 = off = current
+// behaviour). When on, NORMAL-wedge candidates are additionally tested with
+// the AI-vision transparency ray (SGameMtl::fVisTransparencyFactor
+// accumulation — the same primitive stalker perception uses), amortized under
+// a small per-frame ray budget with a per-(peer, NPC) TTL cache. Occluded
+// NPCs fall back to vanilla crow rules, matching vanilla's "rendered → crow"
+// semantics: fences/gratings/glass are transparent materials and do NOT
+// occlude. Core sphere and scoped sightline are exempt.
+extern int g_xrr_crow_occl;
+
+// Rebuild / clear the crow set. Host-side, once per frame from
+// XrrNetManager::update — rebuild right after refresh_sched_peer_views (the
+// set is derived from the same PeerView cache), clear whenever the views are
+// cleared. Implemented in xrr_mirror_registry.cpp.
+void xrr_crow_set_rebuild();
+void xrr_crow_set_clear();
+
+// Perf counter shim (xrr_perf_stats.h): CCustomMonster::shedule_Scale calls
+// this when the peer bubble beat the host-camera distance — engine files see
+// only this free function, not the stats header.
+void xrr_stat_sched_bubble_hit();
 
 // Called from CDestroyablePhysicsObject::Hit / CExplosiveItem::Hit /
 // CBreakableObject::Hit / CHangingLamp::Hit when a destroyable world object is

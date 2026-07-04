@@ -9,6 +9,7 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"  // xrr_on_actor_item_use declaration
+#include "../core/xrr_perf_stats.h"     // equipped-poll counter (plan 5)
 #include "../sync/xrr_item_se_data.h"  // xrr_write_se_blob_field
 #include "../sync/xrr_item_snapshot.h" // XrrItemSnapshot::from_item (canonical capture)
 #include "Actor.h"
@@ -955,6 +956,19 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
 {
     if (!mgr || !mgr->is_session_active()) return;
     if (!g_pGameLevel) return;  // session may be active before/after a level
+
+    // 4 Hz throttle (plan 5): the poll builds half a dozen section strings and
+    // runs several smart_casts — per-frame was pure waste for changes that
+    // happen at human speed. Poll-based = last-state-wins, so the throttle
+    // changes detection latency (≤250 ms, imperceptible on a REMOTE avatar),
+    // never correctness.
+    {
+        auto& stt = mgr->m_player_sync;
+        const u32 now = Device.dwTimeGlobal;
+        if (now < stt.equipped_next_poll_ms) return;
+        stt.equipped_next_poll_ms = now + 250;
+        ++xrr_stats().equipped_polls;
+    }
 
     // Suppress during inventory restore — sending empty state would wipe host PeerDb.
     if (mgr->has_pending_restore()) return;
