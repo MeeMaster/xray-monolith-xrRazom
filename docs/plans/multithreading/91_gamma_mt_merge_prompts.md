@@ -4,10 +4,16 @@ Companion to [`90_gamma_mt_merge_strategy.md`](90_gamma_mt_merge_strategy.md).
 One prompt per session, in order. Each stage ends with in-game verification by
 the user before its merge commit — do not chain stages in one session.
 
-Facts revalidated 2026-07-04: `develop` tip `8d7abee3`; fork point `591b6f2b`;
-MT delta adds 32 new `src/` files (incl. `src/xrEngine/EngineThreading.cpp`);
-both merge ranges touch many `.vcxproj`/`.filters` + luabind; latest tag
-`2026.6.28` (GAMMA ships `2026.5.15` — we target latest, decided in 90 §8).
+Facts revalidated 2026-07-04: fork point `591b6f2b`; MT delta adds 32 new
+`src/` files (incl. `src/xrEngine/EngineThreading.cpp`); both merge ranges
+touch many `.vcxproj`/`.filters` + luabind; latest tag `2026.6.28` (GAMMA
+ships `2026.5.15` — we target latest, decided in 90 §8).
+
+Topology (revised 2026-07-04): M1 = `wpo` catch-up **into `develop`** first;
+`develop-gamma` is then created from the updated `develop` and carries only
+the MT delta (M2).
+
+Progress: Stage 0 ✅ completed 2026-07-04. Next: Stage 1 (M1).
 
 ---
 
@@ -45,14 +51,14 @@ no branch creation.
 Do not build. Do not commit anything except the new 92_* doc (ask first).
 ```
 
-## Stage 1 — M1: catch-up merge of `wpo` (non-MT)
+## Stage 1 — M1: catch-up merge of `wpo` into `develop`
 
 ```
 Read docs/plans/multithreading/90_gamma_mt_merge_strategy.md §3–5 and
 docs/plans/multithreading/92_merge_conflict_map.md §M1 (conflict inventory
 from Stage 0). Execute merge M1:
 
-1. git switch -c develop-gamma develop
+1. git switch -c merge/wpo-catchup develop
 2. git merge themrdemonized/all-in-one-vs2022-wpo   (do NOT commit yet)
 3. Resolve conflicts per the M1 inventory. Rules:
    - Our engine edits are guarded xrr blocks / xrr_engine_bridge.h call
@@ -69,24 +75,28 @@ from Stage 0). Execute merge M1:
    merge (their side never touches those paths).
 5. Stop. I build with .\build.ps1 and smoke-test (solo + host/peer session)
    myself. Only after I confirm in-game do you commit the merge, message:
-   "merge(upstream): catch up all-in-one-vs2022-wpo to <sha> (M1, doc 90)".
+   "merge(upstream): catch up all-in-one-vs2022-wpo to <sha> (M1, doc 90)",
+   then: git switch develop && git merge --ff-only merge/wpo-catchup
 
 Never run build.ps1 or MSBuild yourself. If a conflict resolution is
 ambiguous, stop and ask — do not guess.
 ```
 
-## Stage 2 — M2: MT merge (latest tag)
+## Stage 2 — M2: MT merge (latest tag) on new `develop-gamma`
 
 ```
-Prereq: M1 committed on develop-gamma and verified in-game. Read
+Prereq: M1 merged into develop and verified in-game. Read
 docs/plans/multithreading/90_gamma_mt_merge_strategy.md §5–6,
 92_merge_conflict_map.md §M2, and ALL of
 docs/plans/multithreading/80_upstream_mt_architecture_review.md — it maps the
 MT branch's frame orchestration, thread bodies, and fragile spots; you need
 it to resolve device.cpp / xrSheduler.cpp / xr_object_list.cpp / Level.cpp.
 
-1. On develop-gamma: git merge <latest-tag>   (recorded in Stage 0; do NOT
-   commit yet)
+1. git switch -c develop-gamma develop   (develop already contains M1)
+   git merge <latest-tag>   (recorded in Stage 0; do NOT commit yet)
+   Note: since M1 landed after Stage 0, refresh the M2 inventory first:
+   git merge-tree --write-tree develop <latest-tag> — conflicts already
+   resolved by M1 will have dropped out; update 92_merge_conflict_map.md §M2.
 2. Resolve per the M2 inventory, same rules as Stage 1. Extra care:
    - device.cpp / xrSheduler.cpp / xr_object_list.cpp / Level.cpp /
      GamePersistent.cpp are restructured (doc 80 §1 + appendix). Take their

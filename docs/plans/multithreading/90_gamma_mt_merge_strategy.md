@@ -61,12 +61,15 @@ worse than A in both update directions. **Rejected.**
 drift" conflicts from "MT restructure" conflicts, each independently testable
 in-game:
 
-1. Merge `themrdemonized/all-in-one-vs2022-wpo` → 39-file overlap. Result is
-   a *non-MT* exe with current modded-exes features — testable against
-   existing xrRazom sessions, and GAMMA-compat step 1 done.
-2. Then merge `themrdemonized/all-in-one-vs2022-wpo-mt` (pin the release tag,
-   e.g. `2026.6.28`) → conflicts concentrated in the 92-file MT intersection,
-   with step-1 noise already gone.
+1. Merge `themrdemonized/all-in-one-vs2022-wpo` **into `develop` itself** →
+   39-file overlap. `develop` needs these modded-exes updates for GAMMA compat
+   regardless of MT, and the result is a *non-MT* exe testable against
+   existing xrRazom sessions. Do the merge on a short-lived branch, verify
+   in-game, then fast-forward `develop`.
+2. Then create `develop-gamma` from the updated `develop` and merge
+   `themrdemonized/all-in-one-vs2022-wpo-mt` (latest release tag) → conflicts
+   concentrated in the 92-file MT intersection, with step-1 noise already
+   resolved on `develop`.
 
 This is also exactly the maintenance model themrdemonized uses for `wpo-mt`
 itself (recurring merges of `wpo`), so we inherit a topology known to work.
@@ -74,19 +77,22 @@ itself (recurring merges of `wpo`), so we inherit a topology known to work.
 ## 4. Branch topology
 
 ```
-develop ──────────────●──────●────────▶   (our mainline, unchanged)
-                       \      \  (merge develop, repeatedly)
-develop-gamma ──────────M1─────M2──●──▶   (new long-lived integration branch)
-                       /      /
-themrdemonized/wpo ───┘      /  M1 = catch-up merge (wpo tip)
-themrdemonized/wpo-mt ──────┘   M2 = MT merge (tag 2026.6.28)
+themrdemonized/wpo ────┐
+develop ───────────────M1──●──●───────▶   (mainline, now current with wpo)
+                            \  \  (merge develop, repeatedly)
+develop-gamma                ●──M2──●─▶   (new long-lived MT integration branch)
+                                /
+themrdemonized/wpo-mt ─────────┘   M1 = wpo catch-up INTO develop
+                                   M2 = MT merge (latest tag) on develop-gamma
 ```
 
-- `develop` stays the vanilla-lineage mainline; feature work continues there.
-- `develop-gamma` is a **merge-only** integration branch. No feature
-  development on it — features go to `develop`, then merge across. This keeps
-  every future merge trivial (shared recent base) and keeps `develop`
-  shippable without MT.
+- `develop` stays the non-MT mainline, now tracking `wpo`; feature work
+  continues there.
+- `develop-gamma` is created from the *updated* `develop` and is
+  **merge-only**: it carries exactly one delta — MT. No feature development
+  on it — features go to `develop`, then merge across. This keeps every
+  future merge trivial (shared recent base) and keeps `develop` shippable
+  without MT.
 
 **Ongoing update flows:**
 
@@ -95,6 +101,10 @@ themrdemonized/wpo-mt ──────┘   M2 = MT merge (tag 2026.6.28)
   MT-rewritten files.
 - *Fresh MT releases:* `git fetch themrdemonized && git merge <new-tag>` on
   `develop-gamma`. Incremental — only their new commits since M2.
+- *Fresh `wpo` (non-MT) releases:* periodically merge `wpo` into `develop`
+  (repeat of M1, small) so `develop` doesn't drift behind the baseline again.
+  MT tags embed current `wpo`, so `develop-gamma` gets them via M2-style
+  merges either way.
 - *Optional later:* if `develop-gamma` proves stable for months, decide then
   whether to fold it into `develop` (make MT lineage the mainline). Not now.
 
@@ -106,16 +116,18 @@ git fetch themrdemonized
 git merge-tree --write-tree --name-only develop themrdemonized/all-in-one-vs2022-wpo
 git merge-tree --write-tree --name-only develop themrdemonized/all-in-one-vs2022-wpo-mt
 
-# 1. Integration branch + catch-up merge
-git switch -c develop-gamma develop
+# 1. M1: wpo catch-up into develop (via short-lived branch)
+git switch -c merge/wpo-catchup develop
 git merge themrdemonized/all-in-one-vs2022-wpo      # M1: resolve ~39 files
-# build, smoke-test host+peer session, THEN commit the merge
+# build, smoke-test host+peer session, THEN commit the merge, then:
+git switch develop && git merge --ff-only merge/wpo-catchup
 
-# 2. MT merge (after M1 verified in-game) — use the LATEST release tag at merge
-#    time, not GAMMA's shipped cut (2026.6.28 as of writing; check
-#    `git ls-remote --tags themrdemonized` first)
+# 2. M2: create develop-gamma from updated develop, merge MT — use the LATEST
+#    release tag at merge time, not GAMMA's shipped cut (2026.6.28 as of
+#    writing; check `git ls-remote --tags themrdemonized` first)
+git switch -c develop-gamma develop
 git merge <latest-tag>                               # M2: resolve ~92 files
-# build, smoke-test, verify solo + xrRazom session
+# build, smoke-test, verify solo + xrRazom session, THEN commit
 ```
 
 Conflict-resolution defaults: for engine files where our change is a guarded
