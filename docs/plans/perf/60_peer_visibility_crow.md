@@ -237,4 +237,40 @@ per-peer fallback proven under a peer hitch, default flipped ON; the wedge +
 
 ## Results
 
-*(fill after implementation + real-peer A/B)*
+### Baseline — wedge-only crow load (2026-07-04, branch `perf/peer-visibility-crow`)
+
+Scenario: save right after the guide transition to Rostok → run with the peer
+from the entrance to the bar entrance → 360° spin → run down into the bar →
+settle with no NPC in direct visibility. Host `[xrr-stats]` (10 s snapshots,
+`xrr_crow_occl 0` = raw occlusion-blind wedge):
+
+| Time | phase (inferred) | crow | **wedge** | core | scope | dummy | sched/10s |
+|---|---|---|---|---|---|---|---|
+| 17:05:38 | just loaded, bubble inactive | 0 | 0 | 0 | 0 | 0 | 0 |
+| 17:05:48 | running to bar | 7 | 6 | 0 | 0 | 1 | 554 |
+| 17:05:58 | nearing entrance | 10 | 3 | 6 | 0 | 1 | 759 |
+| 17:06:08 | **360 at entrance** | 16 | **13** | 2 | 0 | 1 | 1148 |
+| 17:06:18 | post-spin | 8 | 5 | 2 | 0 | 1 | 1030 |
+| 17:06:28 | descending in | 12 | 4 | 7 | 0 | 1 | 1152 |
+| 17:06:38 | inside bar (dense) | 15 | 6 | 8 | 0 | 1 | 1225 |
+| 17:06:48 | **settled, none in direct view** | 10 | **6** | 3 | 0 | 1 | 1245 |
+
+**Findings.** (1) The headline: settled with *no NPC in direct visibility*, the
+wedge still force-crows **6 NPCs** through the bar walls (occlusion-blind) — the
+exact population this plan deletes; peer-reported visibility should report ∅
+there, dropping wedge→0 while core=3 + dummy=1 stay. (2) The 360 spike hits
+`wedge=13` (81 % of the crow set) — the turning case. (3) Wedge is 40–80 % of the
+crow set across the run. (4) `scope=0` throughout (no scoped combat). (5)
+`sched` (the *think* bubble, omnidirectional) runs ~100–125 hits/s **continuously
+even when settled with nothing visible** — untouched by the crow work, the bigger
+untapped lever (Stage E / Plan 2's separate concern).
+
+Caveat: 10 s snapshots are instantaneous, not window-maxima — the true 360 spike
+likely exceeded 13. A `crowpk=` window-max was added to `[xrr-stats]` after this
+capture to close that gap on the comparison run.
+
+### After Plan 6
+
+*(fill after implementation + real-peer A/B — re-run the identical scenario under
+`xrr_crow_source 1` and compare the `wedge` column; settled/occluded rows should
+collapse toward 0.)*

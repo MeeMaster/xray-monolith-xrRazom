@@ -788,6 +788,7 @@ void xrr_crow_set_clear()
     XrrPerfStats& st = xrr_stats();
     st.crow_forced = st.occl_hidden = 0;
     st.crow_core = st.crow_wedge = st.crow_scope = st.crow_dummy = 0;
+    st.crow_peak = st.crow_wedge_peak = 0;
 }
 
 void xrr_crow_set_rebuild()
@@ -882,6 +883,8 @@ void xrr_crow_set_rebuild()
     st.crow_wedge  = n_wedge;
     st.crow_scope  = n_scope;
     st.crow_dummy  = n_dummy;
+    if (st.crow_forced > st.crow_peak)      st.crow_peak = st.crow_forced;
+    if (n_wedge        > st.crow_wedge_peak) st.crow_wedge_peak = n_wedge;
 }
 
 bool xrr_peer_wants_crow_id(u16 id)

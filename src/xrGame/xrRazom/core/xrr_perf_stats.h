@@ -25,6 +25,10 @@ struct XrrPerfStats
     u32 crow_wedge         = 0;
     u32 crow_scope         = 0;
     u32 crow_dummy         = 0;
+    // window-max of crow_forced / crow_wedge (accum: reset by the log). Catches a
+    // brief turning spike that the 10 s snapshot fields would miss between samples.
+    u32 crow_peak          = 0;
+    u32 crow_wedge_peak    = 0;
     // accum: shedule_Scale calls where the peer bubble beat the host camera
     u32 sched_bubble_hits  = 0;
 
@@ -71,16 +75,17 @@ inline void xrr_stats_maybe_log(u32 now_ms)
     const bool first = (s.next_log_ms == 0);
     s.next_log_ms = now_ms + 10000;
     if (first) return;  // skip the partial first window
-    Msg("[xrr-stats] crow=%u(core=%u wedge=%u scope=%u dummy=%u -%u occl) sched=%u "
+    Msg("[xrr-stats] crow=%u(core=%u wedge=%u scope=%u dummy=%u -%u occl) crowpk=%u/%u sched=%u "
         "bcast=%u/%u/%u scan_us=%u "
         "phys_scan=%u/%u corpse_scan=%u/%u disp=%u/%u eq_polls=%u occl_rays=%u",
         s.crow_forced, s.crow_core, s.crow_wedge, s.crow_scope, s.crow_dummy,
-        s.occl_hidden, s.sched_bubble_hits,
+        s.occl_hidden, s.crow_peak, s.crow_wedge_peak, s.sched_bubble_hits,
         s.bcast_npc, s.bcast_eligible, s.bcast_emitted, s.bcast_scan_us,
         s.phys_scan_visited, s.phys_scan_added,
         s.corpse_scan_visited, s.corpse_scan_added,
         s.dispatch_msgs, s.dispatch_deferred, s.equipped_polls, s.occl_rays);
     s.sched_bubble_hits = 0;
+    s.crow_peak = s.crow_wedge_peak = 0;
     s.phys_scan_visited = s.phys_scan_added = 0;
     s.corpse_scan_visited = s.corpse_scan_added = 0;
     s.dispatch_msgs = s.dispatch_deferred = 0;
