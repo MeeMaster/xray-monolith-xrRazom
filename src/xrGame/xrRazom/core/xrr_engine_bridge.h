@@ -229,6 +229,18 @@ void xrr_crow_set_clear();
 // only this free function, not the stats header.
 void xrr_stat_sched_bubble_hit();
 
+// Crow source (console cvar "xrr_crow_source", 0 = wedge + occl = current, 1 =
+// peer-reported render visibility). When 1, the host crows the union of each
+// peer's PEER_VISIBLE_SET (the NPCs that peer's own renderer actually drew) plus
+// a host-computed core sphere, instead of the occlusion-blind view wedge — the
+// most vanilla-accurate visibility, computed on the peer for free. Falls back to
+// the wedge per-peer while a peer's visibility stream is stale (plan 6).
+extern int g_xrr_crow_source;
+
+// Build + send this peer's PEER_VISIBLE_SET to the host (peer-side, once per
+// PLAYER_STATE tick ~17 Hz). No-op on the host. Impl in xrr_mirror_registry.cpp.
+void xrr_send_peer_visible_set(class XrrNetManager* mgr);
+
 // Called from CDestroyablePhysicsObject::Hit / CExplosiveItem::Hit /
 // CBreakableObject::Hit / CHangingLamp::Hit when a destroyable world object is
 // damaged. Self-gating: returns true ("handled") on a connected peer with an

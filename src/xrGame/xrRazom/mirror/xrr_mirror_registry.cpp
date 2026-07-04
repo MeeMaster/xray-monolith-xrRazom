@@ -3,6 +3,8 @@
 #include "xrr_mirror_registry.h"
 #include "xrr_mirror_apply.h"   // xrr_erase_monster_ability_state
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_net_rpc.h"       // XrrMsgType::PEER_VISIBLE_SET (plan 6 send)
+#include "../core/xrr_buf.h"          // XrrWriter — PEER_VISIBLE_SET payload
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_perf_stats.h"   // crow_forced / sched_bubble counters
 #include "../ai/xrr_ai_broadcast.h"   // alive-NPC registry — crow-set population
@@ -11,6 +13,7 @@
 #include "../sync/xrr_sync_uid.h"
 #include "../../xrEngine/xr_object_list.h"  // net_Find — crow-set rebuild
 #include "../../xrEngine/gamemtllib.h"      // fVisTransparencyFactor — occlusion wedge
+#include "../../xrEngine/vis_common.h"      // vis_data::hom_frame — peer render-visibility
 #include <algorithm>                  // nth_element — xrr_crow_cap
 #include "ai_space.h"
 #include "alife_simulator.h"
@@ -779,15 +782,91 @@ bool xrr_occl_check(u32 peer_hid, u16 npc_id, const Fvector& peer_pos,
 
 } // namespace
 
+// ── Peer-reported render visibility (plan 6) ─────────────────────────────────
+// The peer's own renderer already computes real frustum + HOM visibility of the
+// host's NPCs (its local mirror clones). Instead of the host approximating that
+// with the occlusion-blind wedge, the peer reports the host-ids it actually drew
+// this frame and the host crows exactly those (∪ a host-computed core sphere).
+// This transports the peer's real HOM result — it does not reconstruct it.
+// Peer→host only; the host consumes it under xrr_crow_source=1, else the wedge
+// path is byte-for-byte untouched.
+
+int g_xrr_crow_source = 0;
+
+static const u32   XRR_VIS_GRACE_MS    = 700;  // per-id: crow this long after last seen in a set
+static const u32   XRR_VIS_STALE_MS    = 500;  // per-peer: no set for this long → wedge fallback
+static const u32   XRR_VIS_RENDER_TOL  = 3;    // "drawn within N frames" recency tolerance
+static const float XRR_VIS_MAX_DIST_SQ = 200.f * 200.f;  // don't crow far background NPCs
+
+namespace {
+    // host_id → time (ms) this id last appeared in a set, for per-id grace.
+    struct PeerVisState { u32 last_recv_ms = 0; std::unordered_map<u16, u32> vis; };
+    std::unordered_map<u32, PeerVisState> s_peer_vis;   // keyed by proxy host-id (== PeerView.hid)
+}
+
+void xrr_peer_visible_set_receive(u32 peer_hid, const u16* ids, u32 count)
+{
+    const u32 now = Device.dwTimeGlobal;
+    PeerVisState& p = s_peer_vis[peer_hid];
+    p.last_recv_ms = now;
+    for (u32 i = 0; i < count; ++i)
+        p.vis[ids[i]] = now;
+    // Bound the per-peer map: drop ids not seen within the grace window.
+    if (p.vis.size() > 256)
+        for (auto it = p.vis.begin(); it != p.vis.end(); )
+        {
+            if (now - it->second > XRR_VIS_GRACE_MS) it = p.vis.erase(it);
+            else ++it;
+        }
+}
+
+// Peer-side producer: collect the host-ids of mirrors the peer's own renderer
+// drew this frame. renderable_Render stamps hom_frame = dwFrame on a real draw
+// (a PAST frame during the logic phase this runs in); HOM-culled objects keep a
+// FUTURE re-test stamp (>= dwFrame). So "drawn recently" = hom_frame in the
+// recent past window. (Flag choice hom_frame vs accept_frame — confirm in-game
+// against a known wall; plan 6 Stage A.)
+static void xrr_build_peer_visible_set(XrrNetManager* mgr, xr_vector<u16>& out)
+{
+    out.clear();
+    if (!mgr || !g_pGameLevel) return;
+    CActor* actor = Actor();
+    const u32 frame = Device.dwFrame;
+    for (u16 local_id : mgr->mirrors().client_ids())
+    {
+        CObject* obj = Level().Objects.net_Find(local_id);
+        if (!obj || !obj->Visual()) continue;
+        const u32 hf = obj->Visual()->getVisData().hom_frame;
+        if (hf >= frame || hf + XRR_VIS_RENDER_TOL < frame) continue;   // not drawn recently
+        if (actor && actor->Position().distance_to_sqr(obj->Position()) > XRR_VIS_MAX_DIST_SQ)
+            continue;
+        const u32 host = mgr->mirrors().host_id(local_id);
+        if (host) out.push_back(static_cast<u16>(host));
+    }
+}
+
+void xrr_send_peer_visible_set(XrrNetManager* mgr)
+{
+    if (!mgr || mgr->is_host()) return;   // peer → host only
+    static xr_vector<u16> ids;            // reused, main-thread send
+    xrr_build_peer_visible_set(mgr, ids);
+    XrrWriter w;
+    w.w_u64(mgr->get_my_snetid());
+    w.w_u16(static_cast<u16>(ids.size()));
+    for (u16 h : ids) w.w_u16(h);
+    mgr->send_to_host_unreliable(XrrMsgType::PEER_VISIBLE_SET, w.buf);
+}
+
 void xrr_crow_set_clear()
 {
     if (!s_crow_set.empty()) s_crow_set.clear();
     if (!s_occl_cache.empty()) s_occl_cache.clear();
+    if (!s_peer_vis.empty()) s_peer_vis.clear();   // drop peer visibility on teardown
     // Zero the crow snapshots so the [xrr-stats] line reads 0 while peerless
     // instead of a stale count from the last window that had peers (review nit).
     XrrPerfStats& st = xrr_stats();
     st.crow_forced = st.occl_hidden = 0;
-    st.crow_core = st.crow_wedge = st.crow_scope = st.crow_dummy = 0;
+    st.crow_core = st.crow_wedge = st.crow_scope = st.crow_peer = st.crow_dummy = 0;
     st.crow_peak = st.crow_wedge_peak = 0;
 }
 
@@ -808,7 +887,7 @@ void xrr_crow_set_rebuild()
     const u32 n_dummy = static_cast<u32>(s_crow_set.size());  // every member so far is a dummy
 
     struct Cand { float d_sq; u16 id; };
-    u32 n_core = 0, n_wedge = 0, n_scope = 0;   // per-tier crow counts (plan 6 baseline)
+    u32 n_core = 0, n_wedge = 0, n_scope = 0, n_peer = 0;   // per-tier crow counts (plan 6)
     static xr_vector<xr_vector<Cand>> s_wedge;   // per-peer cap candidates (reused, main-thread only)
     const size_t np      = pv.size();
     const bool   cap_on  = g_xrr_crow_cap > 0;
@@ -825,6 +904,20 @@ void xrr_crow_set_rebuild()
     // dead/recycled ids are 12 bytes each, so just flush when it grows silly.
     if (occl_on && s_occl_cache.size() > 8192) s_occl_cache.clear();
 
+    // Peer-source (plan 6): per peer, is its visibility stream fresh? If so, crow
+    // that peer's reported ids (∪ the host-computed core sphere) instead of the
+    // wedge; if stale (join / hitch) fall back to the wedge for THAT peer only.
+    const bool peer_src = g_xrr_crow_source > 0;
+    static xr_vector<const PeerVisState*> s_peer_use;   // reused, main-thread only
+    s_peer_use.assign(np, nullptr);
+    if (peer_src)
+        for (size_t i = 0; i < np; ++i)
+        {
+            auto it = s_peer_vis.find(pv[i].hid);
+            if (it != s_peer_vis.end() && (now - it->second.last_recv_ms) <= XRR_VIS_STALE_MS)
+                s_peer_use[i] = &it->second;
+        }
+
     for (const auto& kv : mgr->ai_broadcast().alive_npcs())
     {
         const u16 id = static_cast<u16>(kv.first);
@@ -837,6 +930,25 @@ void xrr_crow_set_rebuild()
         {
             float d_sq;
             const CrowVerdict cv = crow_classify(pos, pv[i], d_sq);
+
+            if (s_peer_use[i])   // peer-source, fresh: host core sphere ∪ peer-reported
+            {
+                bool vis = (cv == CrowVerdict::Core);   // close bubble always (host-computed)
+                if (!vis)
+                {
+                    auto pit = s_peer_use[i]->vis.find(id);
+                    vis = (pit != s_peer_use[i]->vis.end())
+                          && (now - pit->second <= XRR_VIS_GRACE_MS);
+                }
+                if (!vis) continue;   // not close and not peer-visible → try the next peer
+                if (s_crow_set.insert(id).second)
+                {
+                    if (cv == CrowVerdict::Core) ++n_core; else ++n_peer;
+                }
+                break;
+            }
+
+            // Wedge mode (global wedge source, or this peer's stream is stale → fallback)
             if (cv == CrowVerdict::None) continue;
             // Occlusion filter (Stage C) — NORMAL wedge only; core sphere and
             // scoped sightline bypass. Runs BEFORE the cap so K slots go to
@@ -882,9 +994,11 @@ void xrr_crow_set_rebuild()
     st.crow_core   = n_core;
     st.crow_wedge  = n_wedge;
     st.crow_scope  = n_scope;
+    st.crow_peer   = n_peer;
     st.crow_dummy  = n_dummy;
-    if (st.crow_forced > st.crow_peak)      st.crow_peak = st.crow_forced;
-    if (n_wedge        > st.crow_wedge_peak) st.crow_wedge_peak = n_wedge;
+    const u32 replaceable = n_wedge + n_peer;   // the "variable" tier in whichever mode
+    if (st.crow_forced > st.crow_peak)       st.crow_peak = st.crow_forced;
+    if (replaceable    > st.crow_wedge_peak) st.crow_wedge_peak = replaceable;
 }
 
 bool xrr_peer_wants_crow_id(u16 id)

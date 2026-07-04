@@ -84,7 +84,9 @@
 //  32: new CORPSE_DRAG (0x97) — peer → host corpse-drag relay: the peer's PHCapture
 //      grab/release of a mirror corpse makes the host proxy PHCapture/PHRelease the
 //      authoritative ragdoll, which drags as the proxy follows and streams back.
-static constexpr u8 XRR_PROTOCOL_VERSION = 32;
+//  33: new PEER_VISIBLE_SET (0x98) — peer → host render-visibility report for the
+//      xrr_crow_source=1 crow model (plan 6). Additive; host ignores it when 0.
+static constexpr u8 XRR_PROTOCOL_VERSION = 33;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

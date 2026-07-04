@@ -718,6 +718,11 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
         mgr->send_to_host_unreliable(XrrMsgType::PLAYER_STATE, w.buf);
     }
 
+    // Peer visibility report (plan 6): alongside PLAYER_STATE, the peer sends the
+    // host-ids its own renderer actually drew this frame, so the host can crow
+    // exactly what the peer sees under xrr_crow_source=1. No-op on the host.
+    xrr_send_peer_visible_set(mgr);
+
     // Update baseline
     st.prev_phys_pos = pos;
     st.phys_baseline_valid = true;

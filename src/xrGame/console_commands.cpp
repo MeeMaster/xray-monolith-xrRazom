@@ -2515,6 +2515,9 @@ void CCC_RegisterCommands()
 	// xrRazom: occlusion-aware crow wedge (0 = off) — AI-vision transparency ray,
 	// fences/glass don't occlude. See g_xrr_crow_occl in xrr_engine_bridge.h.
 	CMD4(CCC_Integer, "xrr_crow_occl", &g_xrr_crow_occl, 0, 1);
+	// xrRazom: crow source (0 = wedge+occl, 1 = peer-reported render visibility).
+	// See g_xrr_crow_source in xrr_engine_bridge.h (plan 6).
+	CMD4(CCC_Integer, "xrr_crow_source", &g_xrr_crow_source, 0, 1);
 
     // Moved lua_gcstep outside of DEBUG to allow for easier experimentation.
 	CMD4(CCC_Integer, "lua_gcstep", &psLUA_GCSTEP, 1, 1000);
