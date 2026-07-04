@@ -78,6 +78,10 @@ function main_menu:InitControls()
     _ver:TextControl():SetText(game.translate_string("ui_st_game_version") .. flavor_name
         .. (DEV_DEBUG and " (Debug mode - Press F1 for help)" or ""))
 
+    local _disc = xml:InitStatic("static_disclaimer", self)
+    _disc:TextControl():SetTextColor(GetARGB(223, 223, 223, 223))
+    _disc:TextControl():SetText(game.translate_string("ui_mm_disclaimer"))
+
     -- Message Window
     self.msg_wnd = xml:InitFrame("msg_wnd:background", self)
     self.msg_wnd:SetAutoDelete(false)
