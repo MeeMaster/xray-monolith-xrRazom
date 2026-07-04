@@ -1765,7 +1765,7 @@ BOOL CAI_Stalker::AlwaysTheCrow()
 		return TRUE;
 	// xrRazom: full-framerate UpdateCL for stalkers near a peer (see
 	// CCustomMonster::AlwaysTheCrow). Host-only; no-op on peer / single-player.
-	return xrr_peer_wants_crow(Position()) ? TRUE : FALSE;
+	return xrr_peer_wants_crow_id(static_cast<u16>(ID())) ? TRUE : FALSE;
 }
 
 smart_cover::cover const* CAI_Stalker::get_current_smart_cover()

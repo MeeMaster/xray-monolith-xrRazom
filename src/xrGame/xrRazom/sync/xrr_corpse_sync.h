@@ -1,6 +1,7 @@
 #pragma once
 #include "xrCore/xrCore.h"
 #include <unordered_map>
+#include <unordered_set>
 
 struct XrrReader;
 class  XrrNetManager;
@@ -69,8 +70,13 @@ private:
     // dropped when the entity is gone, alive again, or has no active shell.
     std::unordered_map<u16, CorpseEntry> m_corpses;
     u32 m_emit_accum{ 0 };
-    u32 m_scan_accum{ 0 };
+    u32 m_scan_cursor{ 0 };     // amortized corpse-discovery cursor over Level().Objects
     u32 m_peer_drag_uid{ 0 };   // peer-side: corpse currently being drag-relayed
+    u32 m_first_tick_ms{ 0 };   // first on_host_tick after reset — scan-soak baseline
+                                // (plan 3: MISSED lines only after the 60 s backfill window)
+    // Corpses dropped by the distance cull: their scan re-add on approach is
+    // by-design, not a death-hook gap — excluded from the MISSED soak log.
+    std::unordered_set<u16> m_culled;
 
     void scan_for_corpses(XrrNetManager* mgr);
 };

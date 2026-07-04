@@ -15,6 +15,14 @@ struct PhysSyncEntry
     Fvector last_scan_pos;
     float   last_sent_qx, last_sent_qy, last_sent_qz, last_sent_qw;
     u32     grace_expire;
+
+    // Classification cache (audit plan 4D): the immutable is_physics_prop cast
+    // chain is re-run only when the fresh net_Find pointer differs from `obj`
+    // (id recycled). NEVER dereference obj/psh without that pointer-equality
+    // check passing first; the dynamic part (shell present + active + sync
+    // item) is still verified every tick.
+    class CObject*             obj { nullptr };
+    class CPhysicsShellHolder* psh { nullptr };
 };
 
 // Peer-side per-object snapshot state for kinematic interpolation.  We hold
@@ -73,8 +81,9 @@ private:
     u32 m_tick{ 0 };               // 60 Hz tick counter (drives distance-band skip)
     u32 m_emit_accum{ 0 };         // gates the broadcast loop at EMIT_PERIOD_MS
     u32 m_housekeep_accum{ 0 };    // drives 10 Hz settle/change detection
-    u32 m_scan_accum{ 0 };         // drives 1 Hz proximity scan
+    u32 m_scan_accum{ 0 };         // drives the 1 Hz telekinesis-grab poll
     u32 m_cursor{ 0 };             // round-robin index for amortized emit
+    u32 m_scan_cursor{ 0 };        // amortized discovery cursor over Level().Objects
 };
 
 // ── Bridge functions (called from engine code) ─────────────────────────────

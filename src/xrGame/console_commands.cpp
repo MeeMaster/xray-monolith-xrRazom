@@ -2509,6 +2509,16 @@ void CCC_RegisterCommands()
 	CMD3(CCC_Mask, "ai_dbg_lua", &psAI_Flags, aiLua);
 #endif // MASTER_GOLD
 
+	// xrRazom: periodic 5 s RPC volume dump per message type (0 = off). See
+	// g_xrr_rpc_stats in xrr_net_rpc.cpp.
+	CMD4(CCC_Integer, "xrr_rpc_stats", &g_xrr_rpc_stats, 0, 1);
+
+	// xrRazom: perf probe (docs/plans/perf/70) — frame-stutter detection +
+	// windowed engine-timer capture (the latter needs rs_stats 1). 0 = off.
+	// See g_xrr_perf_probe in xrr_perf_probe.cpp.
+	CMD4(CCC_Integer, "xrr_perf_probe", &g_xrr_perf_probe, 0, 1);
+	CMD4(CCC_Integer, "xrr_perf_stutter_ms", &g_xrr_perf_stutter_ms, 0, 1000);
+
     // Moved lua_gcstep outside of DEBUG to allow for easier experimentation.
 	CMD4(CCC_Integer, "lua_gcstep", &psLUA_GCSTEP, 1, 1000);
 

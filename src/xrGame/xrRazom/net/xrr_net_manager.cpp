@@ -3,10 +3,12 @@
 #include "xrr_net_manager.h"
 #include "xrr_net_handshake.h"
 #include "xrr_net_rpc.h"
+#include "xrr_perf_probe.h"   // xrr_probe_frame() — per-tick stutter/timer probe (docs/plans/perf/70)
 #include "xrr_net_health.h"
 #include "xrr_transport.h"  // single-point transport (Steam SDK or standalone GNS)
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_lua_call.h"
+#include "../core/xrr_perf_stats.h"   // always-on workload counters (docs/plans/perf/10)
 #include "../player/xrr_player_sync.h"
 #include "../player/xrr_player_lean.h"
 #include "../player/xrr_proxy_stalker.h"  // CProxyStalker::is_scoped() — scope crow tier
@@ -552,6 +554,7 @@ void XrrNetManager::refresh_sched_peer_views()
         // (xrr_peer_wants_crow) so distant scoped targets are simulated per-frame.
         CProxyStalker* px = smart_cast<CProxyStalker*>(dummy);
         v.scoped = px && px->is_scoped();
+        v.hid    = hid;   // stable per-peer key for the occlusion cache (plan 2 C)
 
         m_sched_peer_views.push_back(v);
     }
@@ -559,6 +562,13 @@ void XrrNetManager::refresh_sched_peer_views()
 
 void XrrNetManager::update(lua_State* L)
 {
+    // Perf probe (docs/plans/perf/70): first thing every tick. Off (default) it
+    // is a single cvar compare + return, so the SP path is byte-identical. This
+    // is update()'s single call site (CActor::UpdateCL -> xrr_tick -> update),
+    // and dwFrame keys the frame boundary — robust to update() being skipped on
+    // paused frames.
+    xrr_probe_frame();
+
     if (!m_L && L) m_L = L;
 
     drain_pending_accepts();
@@ -629,8 +639,10 @@ void XrrNetManager::update(lua_State* L)
         return;
     }
 
+    xrr_probe_zone_begin(XPZ_DISPATCH);
     pull_inbound_messages();
     m_rpc.dispatch_pending_join(L);
+    xrr_probe_zone_end(XPZ_DISPATCH);
 
     // Peer-side dispatch gate (m_game_loaded) is Lua-driven: flipped from
     // xrr_callbacks.actor_on_first_update once the actor binder's first update runs.
@@ -701,7 +713,10 @@ void XrrNetManager::update(lua_State* L)
         }
 
         m_pending_restore.tick(m_player_sync);
+        xrr_probe_zone_begin(XPZ_DISPATCH);
         m_rpc.dispatch_pending(L);
+        xrr_probe_zone_end(XPZ_DISPATCH);
+        xrr_probe_zone_begin(XPZ_DRAINS);
         m_mirrors.drain_pending_mirror_spawns(
             m_online_bulk.inbound_source_netid(),
             [this](u64 n, u32 h, u16 c) { register_player_dummy(n, h, c); });
@@ -713,7 +728,13 @@ void XrrNetManager::update(lua_State* L)
         m_mirrors.drain_pending_torch_switches();
         m_mirrors.drain_pending_grenades();
         m_npc_inv_queue.drain(m_mirrors);
-        xrr_player_sync_poll_equipped(this);
+        xrr_probe_zone_end(XPZ_DRAINS);
+        xrr_probe_zone_begin(XPZ_POLLS);
+        // Peerless-host gate (plan 5): a solo player with MCM auto-host on is
+        // "in session" from world entry — don't run the equipment poll for
+        // receivers that don't exist. Join re-seeds via send_full/send_equipped.
+        if (!m_is_host || !m_players.peers().empty())
+            xrr_player_sync_poll_equipped(this);
         xrr_player_quickslots_poll(this);
         poll_peer_progress();
         xrr_tick_gravi_waves();
@@ -730,18 +751,29 @@ void XrrNetManager::update(lua_State* L)
         xrr_tick_trade_open();
         xrr_tick_pending_trader_stock();
         xrr_tick_restock_diffs();
+        xrr_probe_zone_end(XPZ_POLLS);
     }
 
     // Refresh the per-frame peer-proxy view cache (position + facing) that feeds the
     // scheduler's peer-aware hooks: the AI-think bubble (CCustomMonster::shedule_Scale
     // via xrr_nearest_peer_dist_sq) and the per-frame UpdateCL crow wedge
-    // (AlwaysTheCrow via xrr_peer_wants_crow). Deliberately independent of the
+    // (AlwaysTheCrow via xrr_peer_wants_crow_id). Deliberately independent of the
     // broadcast settle gate below — NPC scheduling must track peers even mid
-    // level-transition.
+    // level-transition. The crow SET is derived from the views (plan 2 Stage A):
+    // one geometry pass per frame over the broadcast's NPC registry, instead of
+    // per-call wedge math in every AlwaysTheCrow.
     if (m_is_host && m_game_loaded && !m_players.peers().empty())
+    {
+        xrr_probe_zone_begin(XPZ_CROW);
         refresh_sched_peer_views();
+        xrr_crow_set_rebuild();
+        xrr_probe_zone_end(XPZ_CROW);
+    }
     else
+    {
         m_sched_peer_views.clear();
+        xrr_crow_set_clear();
+    }
 
     // Host AI/physics/artifact broadcast — gated by the post-transition settle so
     // the host doesn't snapshot entities mid-placement on a fresh level and race
@@ -750,11 +782,13 @@ void XrrNetManager::update(lua_State* L)
     if (m_is_host && m_game_loaded && !m_players.peers().empty()
         && Device.dwTimeGlobal >= m_broadcast_resume_at)
     {
+        xrr_probe_zone_begin(XPZ_BROADCAST);
         m_ai_broadcast.on_host_tick(Device.dwTimeDelta, this);
         m_phys_broadcast.on_host_tick(Device.dwTimeDelta, this);
         m_corpse_broadcast.on_host_tick(Device.dwTimeDelta, this);
         xrr_artifact_pos_host_tick(Device.dwTimeDelta, this);
         xrr_heli_host_tick(Device.dwTimeDelta, this);
+        xrr_probe_zone_end(XPZ_BROADCAST);
     }
 
     // NPC shot replication: drained every tick, deliberately outside the broadcast
@@ -763,10 +797,18 @@ void XrrNetManager::update(lua_State* L)
     // settle and dump a backlog when the gate reopens. Mirrors not yet spawned on a
     // peer resolve to no client on receipt and are skipped — safe to flush anytime.
     if (m_is_host && m_game_loaded && !m_players.peers().empty())
+    {
+        xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         m_ai_broadcast.flush_npc_shots(this);
+        xrr_probe_zone_end(XPZ_PLAYER_SYNC);
+    }
 
     if (!m_is_host && m_game_loaded && m_client.is_connected())
+    {
+        xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         m_phys_broadcast.on_peer_tick(Device.dwTimeDelta, this);
+        xrr_probe_zone_end(XPZ_PLAYER_SYNC);
+    }
 
     // PLAYER_STATE: suppressed on the peer while the level-transition load-screen
     // hold is armed. The sim runs behind the held load screen (so the bulk applies)
@@ -774,25 +816,48 @@ void XrrNetManager::update(lua_State* L)
     // peer in the host's view before the host has finished placing the world.
     // m_pending_world_sync is always false on host/solo, so this only affects a
     // held peer.
-    if (m_game_loaded && !m_pending_world_sync && (m_is_host || m_client.is_connected()))
+    // Peerless-host gate (plan 5): skip actor-state sampling/serialization when
+    // hosting with zero peers (send_rpc_all would be a no-op loop anyway). The
+    // alive→dead PLAYER_DIED edge is safe to skip too — no receiver existed to
+    // miss it; a later joiner learns alive/dead state from the join snapshot
+    // (xrr_player_sync_send_full + restore path).
+    if (m_game_loaded && !m_pending_world_sync
+        && (m_is_host ? !m_players.peers().empty() : m_client.is_connected()))
+    {
+        xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         xrr_player_sync_tick(this);
+        xrr_probe_zone_end(XPZ_PLAYER_SYNC);
+    }
 
     // Actor (player) per-shell fire flush — every tick (full rate), NOT the ~17Hz
     // PLAYER_STATE cadence: discrete shells must reach proxies promptly. Reliable +
     // coalesced; clears the accumulator each tick so it never backlogs. Counterpart
     // to flush_npc_shots above.
+    // NOT peer-gated on the host (unlike the two senders above): the flush also
+    // CLEARS the shell accumulator — skipping it while peerless would bank
+    // shells and burst-replay them on the first peer's join. The peerless cost
+    // is a no-op fanout; leave it.
     if (m_game_loaded && (m_is_host || m_client.is_connected()))
+    {
+        xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         flush_actor_shots();
+        xrr_probe_zone_end(XPZ_PLAYER_SYNC);
+    }
 
     if (m_game_loaded && !m_is_host && m_client.is_connected())
     {
+        xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         xrr_player_inventory_tick(this);
         xrr_tick_pending_parts_resync();
+        xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
 
     XrrPdaSync::update();
 
     update_connection_health();
+
+    if (is_session_active())
+        xrr_stats_maybe_log(Device.dwTimeGlobal);
 
     bool has_peers = !m_players.peers().empty();
     if (m_is_host && !m_had_peers && has_peers)

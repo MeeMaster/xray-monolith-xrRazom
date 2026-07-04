@@ -329,7 +329,7 @@ BOOL CCustomMonster::AlwaysTheCrow()
     // Off-frustum NPCs near a remote peer otherwise integrate locomotion only at the
     // distance-scaled schedule rate (a few Hz), which the peer sees as stutter. Force
     // the crow flag inside a peer bubble so the host advances their motion every frame.
-    if (xrr_peer_wants_crow(Position()))
+    if (xrr_peer_wants_crow_id(static_cast<u16>(ID())))
         return TRUE;
     return inherited::AlwaysTheCrow();
 }
@@ -347,7 +347,10 @@ float CCustomMonster::shedule_Scale()
     float nearest_sq = Device.vCameraPosition.distance_to_sqr(Position());
     const float peer_sq = xrr_nearest_peer_dist_sq(Position());
     if (peer_sq >= 0.f && peer_sq < nearest_sq)
+    {
         nearest_sq = peer_sq;
+        xrr_stat_sched_bubble_hit();  // xrRazom perf counter — peer bubble won
+    }
     return _sqrt(nearest_sq) / 200.f;
 }
 

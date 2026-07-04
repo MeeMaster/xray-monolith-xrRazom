@@ -4,9 +4,13 @@
 #include "xrr_mirror_apply.h"   // xrr_erase_monster_ability_state
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../core/xrr_perf_stats.h"   // crow_forced / sched_bubble counters
+#include "../ai/xrr_ai_broadcast.h"   // alive-NPC registry — crow-set population
 #include "../player/xrr_player_lean.h"
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_sync_uid.h"
+#include "../../xrEngine/xr_object_list.h"  // net_Find — crow-set rebuild
+#include "../../xrEngine/vis_common.h"      // vis_data::hom_frame — peer render-visibility
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -637,41 +641,135 @@ static const float XRR_PEER_CROW_COS2      = 0.117f;   // ~140 deg wedge — see
 static const float XRR_PEER_SCOPE_CROW_RADIUS_SQ = 600.f * 600.f;
 static const float XRR_PEER_SCOPE_CROW_COS2      = 0.933f;   // cos(15 deg)^2 → ~30 deg wedge
 
-bool xrr_peer_wants_crow(const Fvector& pos)
+// ── Per-frame crow set (plan 2 Stage A/B) ────────────────────────────────────
+// The old xrr_peer_wants_crow(pos) was a PULL test: every AlwaysTheCrow call
+// redid the peer loop + wedge math, and nothing had a global view of how many
+// NPCs were being force-crowed. Inverted: one geometry pass per frame
+// (xrr_crow_set_rebuild, from XrrNetManager::update) classifies the broadcast's
+// alive-NPC registry against each PeerView and fills a membership set;
+// AlwaysTheCrow becomes an O(1) id lookup. Same per-(NPC, peer) geometry as
+// before — verbatim in crow_classify — so the set is exactly the population
+// the old per-call test answered true for.
+
+enum class CrowVerdict : u8 { None, Core, Wedge, Scope };
+
+static CrowVerdict crow_classify(const Fvector& pos, const XrrNetManager::PeerView& v)
 {
+    Fvector to;
+    to.sub(pos, v.pos);
+    const float d_sq = to.square_magnitude();
+    if (d_sq < XRR_PEER_CROW_CORE_SQ) return CrowVerdict::Core;  // close: any angle
+
+    const bool within_normal = (d_sq <= XRR_PEER_CROW_RADIUS_SQ);
+    const bool within_scope  = (v.scoped && d_sq <= XRR_PEER_SCOPE_CROW_RADIUS_SQ);
+    if (!within_normal && !within_scope) return CrowVerdict::None;  // beyond all reach
+
+    // Unknown facing → can't form a wedge; fall back to the sphere, but only within
+    // the normal radius (never omnidirectionally crow the long scope range).
+    if (v.fwd.x == 0.f && v.fwd.z == 0.f)
+        return within_normal ? CrowVerdict::Wedge : CrowVerdict::None;
+
+    // Horizontal wedge test, sqrt-free. fwd is unit-length in XZ, so
+    // dot == horiz_dist * cos(angle); compare squared against cos2 * horiz_sq.
+    const float dot = to.x * v.fwd.x + to.z * v.fwd.z;
+    if (dot <= 0.f) return CrowVerdict::None;                      // behind the peer
+    const float horiz_sq = to.x * to.x + to.z * to.z;
+
+    // Normal ~140 deg wedge — bounded to the 100 m reach.
+    if (within_normal && dot * dot >= XRR_PEER_CROW_COS2 * horiz_sq)
+        return CrowVerdict::Wedge;
+    // Scope tier: thin ~30 deg sightline extended to the scope reach.
+    if (within_scope && dot * dot >= XRR_PEER_SCOPE_CROW_COS2 * horiz_sq)
+        return CrowVerdict::Scope;
+    return CrowVerdict::None;
+}
+
+namespace {
+    std::unordered_set<u16> s_crow_set;
+}
+
+void xrr_crow_set_clear()
+{
+    if (!s_crow_set.empty()) s_crow_set.clear();
+    // Zero the crow snapshots so the [xrr-stats] line reads 0 while peerless
+    // instead of a stale count from the last window that had peers (review nit).
+    XrrPerfStats& st = xrr_stats();
+    st.crow_forced = 0;
+    st.crow_core = st.crow_wedge = st.crow_scope = st.crow_dummy = 0;
+    st.crow_vanilla = 0;
+    st.crow_peak = st.crow_wedge_peak = 0;
+}
+
+void xrr_crow_set_rebuild()
+{
+    s_crow_set.clear();
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return false;
-
+    if (!mgr || !mgr->is_host() || !g_pGameLevel) return;
     const xr_vector<XrrNetManager::PeerView>& pv = mgr->sched_peer_views();
-    for (const XrrNetManager::PeerView& v : pv)
+    if (pv.empty()) return;
+
+    // Player dummies are ALWAYS members: a peer's own proxy sits at that peer's
+    // position (dist 0 < core), so the old position test force-crowed every
+    // dummy whenever peers existed. Keeps proxy locomotion + prop contact
+    // physics full-rate; their held weapons crow through owner-id membership.
+    for (u32 hid : mgr->player_dummy_host_ids())
+        s_crow_set.insert(static_cast<u16>(hid));
+    const u32 n_dummy = static_cast<u32>(s_crow_set.size());  // every member so far is a dummy
+
+    u32 n_core = 0, n_wedge = 0, n_scope = 0;   // per-tier crow counts
+    u32 n_vanilla = 0;                          // reference: vanilla host-camera crows
+    const size_t np = pv.size();
+
+    for (const auto& kv : mgr->ai_broadcast().alive_npcs())
     {
-        Fvector to;
-        to.sub(pos, v.pos);
-        const float d_sq = to.square_magnitude();
-        if (d_sq < XRR_PEER_CROW_CORE_SQ) return true;   // close: crow from any angle
+        const u16 id = static_cast<u16>(kv.first);
+        if (s_crow_set.count(id)) continue;
+        CObject* obj = Level().Objects.net_Find(id);
+        if (!obj) continue;
+        const Fvector pos = obj->Position();
 
-        const bool within_normal = (d_sq <= XRR_PEER_CROW_RADIUS_SQ);
-        const bool within_scope  = (v.scoped && d_sq <= XRR_PEER_SCOPE_CROW_RADIUS_SQ);
-        if (!within_normal && !within_scope) continue;   // beyond all reach for this peer
-
-        // Unknown facing → can't form a wedge; fall back to the sphere, but only within
-        // the normal radius (never omnidirectionally crow the long scope range).
-        if (v.fwd.x == 0.f && v.fwd.z == 0.f)
+        // Vanilla reference (observation only — never touches the crow set): would
+        // the HOST's own stock rules crow this NPC? camera < 30 m, or host-rendered
+        // within 60 m (CROW_RADIUS / CROW_RADIUS2, xr_object.cpp). Lets us read the
+        // co-op crow load against what vanilla-solo force-crows from the host view.
         {
-            if (within_normal) return true;
-            continue;
+            const float cam_sq = Device.vCameraPosition.distance_to_sqr(pos);
+            if (cam_sq < 30.f * 30.f
+                || (obj->Visual() && obj->Visual()->getVisData().hom_frame + 2 > Device.dwFrame
+                    && cam_sq < 60.f * 60.f))
+                ++n_vanilla;
         }
 
-        // Horizontal wedge test, sqrt-free. fwd is unit-length in XZ, so
-        // dot == horiz_dist * cos(angle); compare squared against cos2 * horiz_sq.
-        const float dot = to.x * v.fwd.x + to.z * v.fwd.z;
-        if (dot <= 0.f) continue;                          // behind the peer
-        const float horiz_sq = to.x * to.x + to.z * to.z;
+        for (size_t i = 0; i < np; ++i)
+        {
+            const CrowVerdict cv = crow_classify(pos, pv[i]);
+            if (cv == CrowVerdict::None) continue;
 
-        // Normal ~140 deg wedge — bounded to the 100 m reach.
-        if (within_normal && dot * dot >= XRR_PEER_CROW_COS2 * horiz_sq) return true;
-        // Scope tier: thin ~30 deg sightline extended to the scope reach.
-        if (within_scope  && dot * dot >= XRR_PEER_SCOPE_CROW_COS2 * horiz_sq) return true;
+            s_crow_set.insert(id);
+            if      (cv == CrowVerdict::Core)  ++n_core;
+            else if (cv == CrowVerdict::Scope) ++n_scope;
+            else                               ++n_wedge;
+            break;
+        }
     }
-    return false;
+
+    XrrPerfStats& st = xrr_stats();
+    st.crow_forced = static_cast<u32>(s_crow_set.size());
+    st.crow_core   = n_core;
+    st.crow_wedge  = n_wedge;
+    st.crow_scope  = n_scope;
+    st.crow_vanilla = n_vanilla;
+    st.crow_dummy  = n_dummy;
+    if (st.crow_forced > st.crow_peak)       st.crow_peak = st.crow_forced;
+    if (n_wedge        > st.crow_wedge_peak) st.crow_wedge_peak = n_wedge;
+}
+
+bool xrr_peer_wants_crow_id(u16 id)
+{
+    return !s_crow_set.empty() && s_crow_set.count(id) != 0;
+}
+
+void xrr_stat_sched_bubble_hit()
+{
+    ++xrr_stats().sched_bubble_hits;
 }

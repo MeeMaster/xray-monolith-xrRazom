@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_corpse_sync.h"
 #include "xrr_sync_uid.h"                 // xrr_uid_for_host_id / xrr_host_id_for_uid
+#include "../core/xrr_perf_stats.h"       // scan counters + MISSED soak (plan 3)
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"              // XrrWriter / XrrReader
@@ -22,7 +23,10 @@
 static constexpr u8    CORPSE_FLAG_SETTLED = 0x01;  // final frame — peer snaps, stays frozen
 
 static constexpr u32   EMIT_PERIOD_MS  = 33;        // ~30 Hz awake stream cap
-static constexpr u32   SCAN_PERIOD_MS  = 1000;      // 1 Hz corpse discovery
+// Corpse discovery is amortized: a slice of Level().Objects per host tick,
+// cursor-wrapped (see scan_for_corpses) — a full pass completes in <48 ticks
+// (~0.8 s, within the old 1 Hz latency), replacing the 1 Hz full-o_count() walk
+// that spiked over ~thousands of objects in a single frame.
 static constexpr float POS_DELTA_SQ    = 0.03f * 0.03f;   // 3 cm root-delta gate
 static constexpr float QUAT_DOT_THR    = 0.9998f;         // ~2 degrees
 static constexpr float CULL_RANGE_SQ   = 100.f * 100.f;   // drop far corpses (scan re-adds)
@@ -86,14 +90,17 @@ void XrrCorpseBroadcast::register_corpse(u16 host_id)
 void XrrCorpseBroadcast::on_object_removed(u16 host_id)
 {
     m_corpses.erase(host_id);
+    m_culled.erase(host_id);   // id may recycle — don't let it mask a MISSED
 }
 
 void XrrCorpseBroadcast::reset()
 {
     m_corpses.clear();
+    m_culled.clear();
     m_emit_accum = 0;
-    m_scan_accum = 0;
+    m_scan_cursor = 0;
     m_peer_drag_uid = 0;
+    m_first_tick_ms = 0;
 }
 
 void XrrCorpseBroadcast::scan_for_corpses(XrrNetManager* mgr)
@@ -104,15 +111,40 @@ void XrrCorpseBroadcast::scan_for_corpses(XrrNetManager* mgr)
 
     CObjectList& list = Level().Objects;
     const u32 n = list.o_count();
-    for (u32 i = 0; i < n; ++i)
+    if (n == 0) return;
+
+    // Amortized: a chunk of the object list per tick, cursor-wrapped — full pass
+    // in <48 ticks (~0.8 s), no 1 Hz full-list spike. An object shifted by list
+    // churn mid-pass is caught the next pass (discovery SLA is "within ~1 s").
+    u32 chunk = n / 48 + 1;
+    if (chunk < 64) chunk = 64;
+    if (chunk > n)  chunk = n;
+    xrr_stats().corpse_scan_visited += chunk;
+
+    for (u32 c = 0; c < chunk; ++c)
     {
-        CObject* obj = list.o_get_by_iterator(i);
+        if (m_scan_cursor >= n) m_scan_cursor = 0;
+        CObject* obj = list.o_get_by_iterator(m_scan_cursor++);
         if (!obj) continue;
         const u16 id = static_cast<u16>(obj->ID());
         if (m_corpses.count(id)) continue;
         if (nearest_player_sq(obj->Position(), players) > SCAN_RANGE_SQ) continue;
         if (!corpse_at(mgr, id, nullptr, nullptr)) continue;
+
+        // Plan-3 soak: steady-state corpses should ALL arrive via the death
+        // hook (register_corpse from xrr_on_entity_die) or the re-approach of
+        // a distance-culled entry (m_culled — by-design, not logged). A scan
+        // discovery past the backfill window that is NEITHER is a gap in the
+        // death-hook model — log it so the scan can eventually be demoted to
+        // join/transition one-shots (docs/plans/perf/30).
+        if (m_first_tick_ms != 0 && Device.dwTimeGlobal - m_first_tick_ms > 60000
+            && m_culled.count(id) == 0)
+            Msg("[xrr-corpse-scan] MISSED id=%u sect=%s (past backfill window)",
+                id, obj->cNameSect().c_str());
+        m_culled.erase(id);
+
         register_corpse(id);
+        ++xrr_stats().corpse_scan_added;
     }
 }
 
@@ -120,14 +152,13 @@ void XrrCorpseBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 {
     if (!g_pGameLevel) return;
 
-    // 1 Hz discovery: pick up corpses that existed before a peer joined, plus a
-    // safety net for any the death hook missed.
-    m_scan_accum += dt_ms;
-    if (m_scan_accum >= SCAN_PERIOD_MS)
-    {
-        m_scan_accum -= SCAN_PERIOD_MS;
-        scan_for_corpses(mgr);
-    }
+    if (m_first_tick_ms == 0)
+        m_first_tick_ms = Device.dwTimeGlobal;   // scan-soak backfill anchor (plan 3)
+
+    // Discovery: pick up corpses that existed before a peer joined, plus a safety
+    // net for any the death hook missed. Amortized across ticks (see
+    // scan_for_corpses) — no longer a 1 Hz full-object-list spike.
+    scan_for_corpses(mgr);
 
     if (m_corpses.empty()) return;
 
@@ -162,6 +193,7 @@ void XrrCorpseBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         // Distance cull — far corpses stop streaming (scan re-adds on return).
         if (nearest_player_sq(ea->Position(), players) > CULL_RANGE_SQ)
         {
+            m_culled.insert(host_id);   // by-design re-add path, not a MISSED case
             to_erase.push_back(host_id);
             continue;
         }
