@@ -210,6 +210,11 @@ void xrr_crow_set_clear();
 // only this free function, not the stats header.
 void xrr_stat_sched_bubble_hit();
 
+// Console cvar "xrr_rpc_stats" (0 = off): when on, inbound + outbound RPC volume
+// is accumulated per XrrMsgType and dumped to the log every 5 s. Defined in
+// xrr_net_rpc.cpp; off = a per-message branch check only.
+extern int g_xrr_rpc_stats;
+
 // Called from CDestroyablePhysicsObject::Hit / CExplosiveItem::Hit /
 // CBreakableObject::Hit / CHangingLamp::Hit when a destroyable world object is
 // damaged. Self-gating: returns true ("handled") on a connected peer with an

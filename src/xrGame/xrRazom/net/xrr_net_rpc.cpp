@@ -39,19 +39,15 @@ void xrr_handle_monster_control_edge(XrrReader& rd);
 void xrr_handle_stalker_planner_edge(XrrReader& rd);
 
 // ── RPC stats logging ─────────────────────────────────────────────────────────
-// Set to 1 to enable periodic 5-second RPC stats dump to log (debug only).
-#define XRR_RPC_STATS 0
-#if XRR_RPC_STATS
-#define XRR_RPC_STATS_ONLY(x) x
-#else
-#define XRR_RPC_STATS_ONLY(x)
-#endif
+// Runtime-toggled by console cvar "xrr_rpc_stats" (0 = off). When on, inbound +
+// outbound RPC volume is accumulated per XrrMsgType and dumped to the log every
+// 5 s ([xrRazom][RPC-stats] inbound / [RPC-out] outbound). Off costs only a
+// per-message branch check. Declared extern in xrr_engine_bridge.h for the cvar.
+int g_xrr_rpc_stats = 0;
 
-#if XRR_RPC_STATS
-
-// ROT WARNING: this table is compiled only under XRR_RPC_STATS 1, so it drifts
-// silently as XrrMsgType grows — when enabling stats, diff it against the enum
-// in xrr_net_rpc.h first (missing entries fall through to the hex default).
+// ROT WARNING: this name table drifts silently as XrrMsgType grows — when a
+// message is missing, diff it against the enum in xrr_net_rpc.h (unmapped types
+// fall through to the "UNKNOWN" default).
 static const char* xrr_msg_type_name(u8 t)
 {
     switch (static_cast<XrrMsgType>(t))
@@ -301,8 +297,6 @@ struct XrrRpcOutStats
 
 static XrrRpcOutStats s_rpc_out_stats = {};
 
-#endif // XRR_RPC_STATS
-
 // ── Wire helpers ──────────────────────────────────────────────────────────────
 
 static xr_vector<u8> make_packet(XrrMsgType type, const xr_vector<u8>& payload)
@@ -343,16 +337,12 @@ void XrrRpcDispatcher::send_reliable(HSteamNetConnection conn,
                                      const xr_vector<u8>& payload)
 {
     if (conn == k_HSteamNetConnection_Invalid) return;
-#if XRR_RPC_STATS
-    s_rpc_out_stats.record(type, (u32)payload.size(), 1);
-#endif
+    if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, (u32)payload.size(), 1);
     auto pkt = make_packet(type, payload);
     SteamNetworkingSockets()->SendMessageToConnection(
         conn, pkt.data(), static_cast<u32>(pkt.size()),
         k_nSteamNetworkingSend_Reliable, nullptr);
-#if XRR_RPC_STATS
-    s_rpc_out_stats.maybe_log();
-#endif
+    if (g_xrr_rpc_stats) s_rpc_out_stats.maybe_log();
 }
 
 void XrrRpcDispatcher::send_unreliable(HSteamNetConnection conn,
@@ -360,16 +350,12 @@ void XrrRpcDispatcher::send_unreliable(HSteamNetConnection conn,
                                        const xr_vector<u8>& payload)
 {
     if (conn == k_HSteamNetConnection_Invalid) return;
-#if XRR_RPC_STATS
-    s_rpc_out_stats.record(type, (u32)payload.size(), 1);
-#endif
+    if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, (u32)payload.size(), 1);
     auto pkt = make_packet(type, payload);
     SteamNetworkingSockets()->SendMessageToConnection(
         conn, pkt.data(), static_cast<u32>(pkt.size()),
         k_nSteamNetworkingSend_Unreliable, nullptr);
-#if XRR_RPC_STATS
-    s_rpc_out_stats.maybe_log();
-#endif
+    if (g_xrr_rpc_stats) s_rpc_out_stats.maybe_log();
 }
 
 void XrrRpcDispatcher::broadcast_reliable(const xr_vector<HSteamNetConnection>& peers,
@@ -385,9 +371,7 @@ void XrrRpcDispatcher::broadcast_unreliable(const xr_vector<HSteamNetConnection>
                                              const xr_vector<u8>& payload)
 {
     if (peers.empty()) return;
-#if XRR_RPC_STATS
-    s_rpc_out_stats.record(type, (u32)payload.size(), (u32)peers.size());
-#endif
+    if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, (u32)payload.size(), (u32)peers.size());
     auto pkt = make_packet(type, payload);
     for (auto conn : peers)
     {
@@ -396,9 +380,7 @@ void XrrRpcDispatcher::broadcast_unreliable(const xr_vector<HSteamNetConnection>
                 conn, pkt.data(), static_cast<u32>(pkt.size()),
                 k_nSteamNetworkingSend_Unreliable, nullptr);
     }
-#if XRR_RPC_STATS
-    s_rpc_out_stats.maybe_log();
-#endif
+    if (g_xrr_rpc_stats) s_rpc_out_stats.maybe_log();
 }
 
 // ── Peer-delegated save/load handlers ─────────────────────────────────────────
@@ -738,14 +720,13 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
 
     if (msgs.empty()) return;
 
-#if XRR_RPC_STATS
-    for (const auto& m : msgs)
-        if (!m.data.empty())
-        {
-            s_rpc_stats.by_type[m.data[0]].count++;
-            s_rpc_stats.by_type[m.data[0]].bytes += (u32)m.data.size();
-        }
-#endif
+    if (g_xrr_rpc_stats)
+        for (const auto& m : msgs)
+            if (!m.data.empty())
+            {
+                s_rpc_stats.by_type[m.data[0]].count++;
+                s_rpc_stats.by_type[m.data[0]].bytes += (u32)m.data.size();
+            }
 
     static const u8 PS_TYPE = static_cast<u8>(XrrMsgType::PLAYER_STATE);
     static const u8 AI_BULK = static_cast<u8>(XrrMsgType::ALIFE_NPC_STATE_BULK);
@@ -762,24 +743,23 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         if (!msgs[i].data.empty() && msgs[i].data[0] == AI_BULK)
             last_ai[msgs[i].sender] = i;
 
-#if XRR_RPC_STATS
-    for (size_t i = 0; i < msgs.size(); ++i)
-    {
-        if (msgs[i].data.empty()) continue;
-        if (msgs[i].data[0] == PS_TYPE)
+    if (g_xrr_rpc_stats)
+        for (size_t i = 0; i < msgs.size(); ++i)
         {
-            auto it = last_ps.find(msgs[i].sender);
-            if (it != last_ps.end() && it->second != i)
-                s_rpc_stats.by_type[PS_TYPE].coalesced++;
+            if (msgs[i].data.empty()) continue;
+            if (msgs[i].data[0] == PS_TYPE)
+            {
+                auto it = last_ps.find(msgs[i].sender);
+                if (it != last_ps.end() && it->second != i)
+                    s_rpc_stats.by_type[PS_TYPE].coalesced++;
+            }
+            else if (msgs[i].data[0] == AI_BULK)
+            {
+                auto it = last_ai.find(msgs[i].sender);
+                if (it != last_ai.end() && it->second != i)
+                    s_rpc_stats.by_type[AI_BULK].coalesced++;
+            }
         }
-        else if (msgs[i].data[0] == AI_BULK)
-        {
-            auto it = last_ai.find(msgs[i].sender);
-            if (it != last_ai.end() && it->second != i)
-                s_rpc_stats.by_type[AI_BULK].coalesced++;
-        }
-    }
-#endif
 
     // Pass 3: dispatch — PLAYER_STATE first (always), then everything else
     // within a time budget.
@@ -817,7 +797,7 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     // 3b. Everything else — time-budgeted.
     // NOTE: Device.dwTimeGlobal is updated once per frame — useless for
     // intra-frame budgeting.  GetTickCount() gives real wall-clock ms.
-    XRR_RPC_STATS_ONLY(bool did_defer = false);
+    bool did_defer = false;
     const DWORD t0 = GetTickCount();
     for (size_t i = 0; i < msgs.size(); ++i)
     {
@@ -837,14 +817,12 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
             {
                 if (!msgs[j].data.empty())
                 {
-#if XRR_RPC_STATS
-                    s_rpc_stats.by_type[msgs[j].data[0]].deferred++;
-#endif
+                    if (g_xrr_rpc_stats) s_rpc_stats.by_type[msgs[j].data[0]].deferred++;
                     ++xrr_stats().dispatch_deferred;
                     m_deferred.push_back(std::move(msgs[j]));
                 }
             }
-            XRR_RPC_STATS_ONLY(did_defer = true);
+            did_defer = true;
             break;
         }
 
@@ -852,14 +830,15 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     }
     xrr_stats().dispatch_msgs += static_cast<u32>(msgs.size());
 
-#if XRR_RPC_STATS
-    s_rpc_stats.total_frames++;
-    if (did_defer) s_rpc_stats.frames_with_deferrals++;
-    if (s_rpc_stats.last_log_time == 0)
-        s_rpc_stats.last_log_time = GetTickCount();
-    if (GetTickCount() - s_rpc_stats.last_log_time >= 5000)
-        s_rpc_stats.log_and_reset();
-#endif
+    if (g_xrr_rpc_stats)
+    {
+        s_rpc_stats.total_frames++;
+        if (did_defer) s_rpc_stats.frames_with_deferrals++;
+        if (s_rpc_stats.last_log_time == 0)
+            s_rpc_stats.last_log_time = GetTickCount();
+        if (GetTickCount() - s_rpc_stats.last_log_time >= 5000)
+            s_rpc_stats.log_and_reset();
+    }
 }
 
 void XrrRpcDispatcher::dispatch_one(lua_State* L, HSteamNetConnection sender,
