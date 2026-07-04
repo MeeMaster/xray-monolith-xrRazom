@@ -783,6 +783,11 @@ void xrr_crow_set_clear()
 {
     if (!s_crow_set.empty()) s_crow_set.clear();
     if (!s_occl_cache.empty()) s_occl_cache.clear();
+    // Zero the crow snapshots so the [xrr-stats] line reads 0 while peerless
+    // instead of a stale count from the last window that had peers (review nit).
+    XrrPerfStats& st = xrr_stats();
+    st.crow_forced = st.occl_hidden = 0;
+    st.crow_core = st.crow_wedge = st.crow_scope = st.crow_dummy = 0;
 }
 
 void xrr_crow_set_rebuild()
@@ -799,8 +804,10 @@ void xrr_crow_set_rebuild()
     // physics full-rate; their held weapons crow through owner-id membership.
     for (u32 hid : mgr->player_dummy_host_ids())
         s_crow_set.insert(static_cast<u16>(hid));
+    const u32 n_dummy = static_cast<u32>(s_crow_set.size());  // every member so far is a dummy
 
     struct Cand { float d_sq; u16 id; };
+    u32 n_core = 0, n_wedge = 0, n_scope = 0;   // per-tier crow counts (plan 6 baseline)
     static xr_vector<xr_vector<Cand>> s_wedge;   // per-peer cap candidates (reused, main-thread only)
     const size_t np      = pv.size();
     const bool   cap_on  = g_xrr_crow_cap > 0;
@@ -844,7 +851,12 @@ void xrr_crow_set_rebuild()
                 s_wedge[i].push_back({ d_sq, id });
                 continue;   // may still be core/scope for another peer
             }
-            s_crow_set.insert(id);   // core / scope / visible uncapped wedge
+            if (s_crow_set.insert(id).second)   // core / scope / visible uncapped wedge
+            {
+                if      (cv == CrowVerdict::Core)  ++n_core;
+                else if (cv == CrowVerdict::Scope) ++n_scope;
+                else                               ++n_wedge;
+            }
             break;
         }
     }
@@ -859,12 +871,17 @@ void xrr_crow_set_rebuild()
                                  [](const Cand& a, const Cand& b) { return a.d_sq < b.d_sq; });
             const size_t take = w.size() < K ? w.size() : K;
             for (size_t j = 0; j < take; ++j)
-                s_crow_set.insert(w[j].id);
+                if (s_crow_set.insert(w[j].id).second) ++n_wedge;
         }
     }
 
-    xrr_stats().crow_forced = static_cast<u32>(s_crow_set.size());
-    xrr_stats().occl_hidden = occl_hidden;
+    XrrPerfStats& st = xrr_stats();
+    st.crow_forced = static_cast<u32>(s_crow_set.size());
+    st.occl_hidden = occl_hidden;
+    st.crow_core   = n_core;
+    st.crow_wedge  = n_wedge;
+    st.crow_scope  = n_scope;
+    st.crow_dummy  = n_dummy;
 }
 
 bool xrr_peer_wants_crow_id(u16 id)

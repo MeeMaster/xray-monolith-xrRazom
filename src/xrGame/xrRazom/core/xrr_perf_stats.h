@@ -15,6 +15,16 @@ struct XrrPerfStats
 {
     // snapshot: force-crowed NPCs this frame (crow set size, plan 2 Stage A)
     u32 crow_forced        = 0;
+    // snapshot: crow-set members by winning verdict tier (plan 6 baseline).
+    // crow_wedge is the population that peer-reported visibility will REPLACE;
+    // crow_core + crow_dummy stay under the plan (host-computed close bubble +
+    // player proxies). Sum = crow_forced. An NPC is tagged by the tier of the
+    // first peer that crowed it (break-on-first-hit), so with multiple peers the
+    // core/wedge split is approximate; with one peer it is exact.
+    u32 crow_core          = 0;
+    u32 crow_wedge         = 0;
+    u32 crow_scope         = 0;
+    u32 crow_dummy         = 0;
     // accum: shedule_Scale calls where the peer bubble beat the host camera
     u32 sched_bubble_hits  = 0;
 
@@ -61,9 +71,11 @@ inline void xrr_stats_maybe_log(u32 now_ms)
     const bool first = (s.next_log_ms == 0);
     s.next_log_ms = now_ms + 10000;
     if (first) return;  // skip the partial first window
-    Msg("[xrr-stats] crow=%u(-%u occl) sched=%u bcast=%u/%u/%u scan_us=%u "
+    Msg("[xrr-stats] crow=%u(core=%u wedge=%u scope=%u dummy=%u -%u occl) sched=%u "
+        "bcast=%u/%u/%u scan_us=%u "
         "phys_scan=%u/%u corpse_scan=%u/%u disp=%u/%u eq_polls=%u occl_rays=%u",
-        s.crow_forced, s.occl_hidden, s.sched_bubble_hits,
+        s.crow_forced, s.crow_core, s.crow_wedge, s.crow_scope, s.crow_dummy,
+        s.occl_hidden, s.sched_bubble_hits,
         s.bcast_npc, s.bcast_eligible, s.bcast_emitted, s.bcast_scan_us,
         s.phys_scan_visited, s.phys_scan_added,
         s.corpse_scan_visited, s.corpse_scan_added,
