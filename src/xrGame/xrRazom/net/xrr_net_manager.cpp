@@ -639,8 +639,10 @@ void XrrNetManager::update(lua_State* L)
         return;
     }
 
+    xrr_probe_zone_begin(XPZ_DISPATCH);
     pull_inbound_messages();
     m_rpc.dispatch_pending_join(L);
+    xrr_probe_zone_end(XPZ_DISPATCH);
 
     // Peer-side dispatch gate (m_game_loaded) is Lua-driven: flipped from
     // xrr_callbacks.actor_on_first_update once the actor binder's first update runs.
@@ -711,7 +713,10 @@ void XrrNetManager::update(lua_State* L)
         }
 
         m_pending_restore.tick(m_player_sync);
+        xrr_probe_zone_begin(XPZ_DISPATCH);
         m_rpc.dispatch_pending(L);
+        xrr_probe_zone_end(XPZ_DISPATCH);
+        xrr_probe_zone_begin(XPZ_DRAINS);
         m_mirrors.drain_pending_mirror_spawns(
             m_online_bulk.inbound_source_netid(),
             [this](u64 n, u32 h, u16 c) { register_player_dummy(n, h, c); });
@@ -723,6 +728,8 @@ void XrrNetManager::update(lua_State* L)
         m_mirrors.drain_pending_torch_switches();
         m_mirrors.drain_pending_grenades();
         m_npc_inv_queue.drain(m_mirrors);
+        xrr_probe_zone_end(XPZ_DRAINS);
+        xrr_probe_zone_begin(XPZ_POLLS);
         // Peerless-host gate (plan 5): a solo player with MCM auto-host on is
         // "in session" from world entry — don't run the equipment poll for
         // receivers that don't exist. Join re-seeds via send_full/send_equipped.
@@ -744,6 +751,7 @@ void XrrNetManager::update(lua_State* L)
         xrr_tick_trade_open();
         xrr_tick_pending_trader_stock();
         xrr_tick_restock_diffs();
+        xrr_probe_zone_end(XPZ_POLLS);
     }
 
     // Refresh the per-frame peer-proxy view cache (position + facing) that feeds the
@@ -756,8 +764,10 @@ void XrrNetManager::update(lua_State* L)
     // per-call wedge math in every AlwaysTheCrow.
     if (m_is_host && m_game_loaded && !m_players.peers().empty())
     {
+        xrr_probe_zone_begin(XPZ_CROW);
         refresh_sched_peer_views();
         xrr_crow_set_rebuild();
+        xrr_probe_zone_end(XPZ_CROW);
     }
     else
     {
@@ -772,11 +782,13 @@ void XrrNetManager::update(lua_State* L)
     if (m_is_host && m_game_loaded && !m_players.peers().empty()
         && Device.dwTimeGlobal >= m_broadcast_resume_at)
     {
+        xrr_probe_zone_begin(XPZ_BROADCAST);
         m_ai_broadcast.on_host_tick(Device.dwTimeDelta, this);
         m_phys_broadcast.on_host_tick(Device.dwTimeDelta, this);
         m_corpse_broadcast.on_host_tick(Device.dwTimeDelta, this);
         xrr_artifact_pos_host_tick(Device.dwTimeDelta, this);
         xrr_heli_host_tick(Device.dwTimeDelta, this);
+        xrr_probe_zone_end(XPZ_BROADCAST);
     }
 
     // NPC shot replication: drained every tick, deliberately outside the broadcast
@@ -785,10 +797,18 @@ void XrrNetManager::update(lua_State* L)
     // settle and dump a backlog when the gate reopens. Mirrors not yet spawned on a
     // peer resolve to no client on receipt and are skipped — safe to flush anytime.
     if (m_is_host && m_game_loaded && !m_players.peers().empty())
+    {
+        xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         m_ai_broadcast.flush_npc_shots(this);
+        xrr_probe_zone_end(XPZ_PLAYER_SYNC);
+    }
 
     if (!m_is_host && m_game_loaded && m_client.is_connected())
+    {
+        xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         m_phys_broadcast.on_peer_tick(Device.dwTimeDelta, this);
+        xrr_probe_zone_end(XPZ_PLAYER_SYNC);
+    }
 
     // PLAYER_STATE: suppressed on the peer while the level-transition load-screen
     // hold is armed. The sim runs behind the held load screen (so the bulk applies)
@@ -803,7 +823,11 @@ void XrrNetManager::update(lua_State* L)
     // (xrr_player_sync_send_full + restore path).
     if (m_game_loaded && !m_pending_world_sync
         && (m_is_host ? !m_players.peers().empty() : m_client.is_connected()))
+    {
+        xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         xrr_player_sync_tick(this);
+        xrr_probe_zone_end(XPZ_PLAYER_SYNC);
+    }
 
     // Actor (player) per-shell fire flush — every tick (full rate), NOT the ~17Hz
     // PLAYER_STATE cadence: discrete shells must reach proxies promptly. Reliable +
@@ -814,12 +838,18 @@ void XrrNetManager::update(lua_State* L)
     // shells and burst-replay them on the first peer's join. The peerless cost
     // is a no-op fanout; leave it.
     if (m_game_loaded && (m_is_host || m_client.is_connected()))
+    {
+        xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         flush_actor_shots();
+        xrr_probe_zone_end(XPZ_PLAYER_SYNC);
+    }
 
     if (m_game_loaded && !m_is_host && m_client.is_connected())
     {
+        xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         xrr_player_inventory_tick(this);
         xrr_tick_pending_parts_resync();
+        xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
 
     XrrPdaSync::update();

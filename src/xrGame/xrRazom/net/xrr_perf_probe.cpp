@@ -20,8 +20,8 @@ namespace
 constexpr u32   HIST_N         = 512;    // 1 ms buckets 0..511; LOAD_FRAME_MS < HIST_N so no clamping
 constexpr u32   LOAD_FRAME_MS  = 500;    // dt above this = level load / streaming stall, NOT a gameplay
                                          //   stutter: logged distinctly, kept OUT of the window stats
-constexpr u32   SETTLE_FRAMES  = 120;    // after a discontinuity, frames to skip engine-timer sampling
-                                         //   (let CStatTimer.result decay past the load spike first)
+constexpr float FRESH_MARGIN   = 5.f;    // an engine timer's .result is stale (decay tail) if it exceeds
+                                         //   dt by more than this — skip it (see the freshness guard)
 constexpr u32   JUMP_MS        = 15;     // frame-to-frame rise that counts as a hitch
 constexpr u32   STUTTER_GAP_MS = 250;    // min wall-clock between [xrr-stutter] log lines
 constexpr u32   WINDOW_MS      = 10000;  // [xrr-frame] report cadence
@@ -55,7 +55,6 @@ struct ProbeState
     u32 prev_dt             = 0;   // previous frame's dt (for the jump test)
     u32 base_median         = 0;   // cached rolling median (ms); sticky across window resets
     u32 frames_since_recalc = 0;
-    u32 settle_frames       = 0;   // >0 = skip engine-timer sampling (envelope settling after a discontinuity)
 
     // Window histogram + scalars (reset each report). Serves the [xrr-frame] line.
     u32  hist[HIST_N] = {0};
@@ -71,6 +70,13 @@ struct ProbeState
     u32 rsstat_frames = 0;
     Acc ai_ms, ai_cnt, eng, ucl, shed, rend;
 
+    // Piece 3: per-tick phase zones. zone_start/zone_accum are live QPC state (per
+    // frame); zone[] holds the windowed mean/max; zone_frames = frames folded.
+    u64 zone_start[XPZ_COUNT] = {0};
+    u64 zone_accum[XPZ_COUNT] = {0};
+    Acc zone[XPZ_COUNT];
+    u32 zone_frames = 0;
+
     // Stutter-log rate limiter.
     u32 last_stutter_log_ms = 0;
 
@@ -84,8 +90,9 @@ ProbeState g_probe;
 
 // Percentile (ms) from the 1 ms-bucket histogram. Returns the bucket whose
 // cumulative count first exceeds pct*total; buckets are ms, so the return is ms.
-// Frames >= HIST_N ms clamp into the top bucket (catastrophic hitches read as
-// "255" — good enough; they still count as a stutter).
+// Only normal-frame dt enters the histogram (load frames > LOAD_FRAME_MS are
+// filtered out), and LOAD_FRAME_MS < HIST_N, so nothing ever clamps into the top
+// bucket — the percentiles are exact.
 u32 hist_percentile(const u32* h, u32 total, float pct)
 {
     if (total == 0) return 0;
@@ -111,8 +118,12 @@ void window_reset(u32 now_ms)
     s.win_start_ms = now_ms;
     s.rsstat_frames = 0;
     s.ai_ms = s.ai_cnt = s.eng = s.ucl = s.shed = s.rend = Acc{};
-    // base_median is intentionally NOT reset — it stays warm across window
-    // boundaries so the stutter test keeps a sane threshold right after a report.
+    for (int z = 0; z < XPZ_COUNT; ++z) s.zone[z] = Acc{};
+    s.zone_frames = 0;
+    // zone_start/zone_accum are per-frame (rolled+cleared every frame in
+    // xrr_probe_frame), so they are intentionally left alone here. base_median is
+    // likewise NOT reset — it stays warm across window boundaries so the stutter
+    // test keeps a sane threshold right after a report.
 }
 
 void emit_window_report()
@@ -124,23 +135,35 @@ void emit_window_report()
     // 1%-low fps ≈ 1000 / (99th-percentile frame time). One number the eye can read.
     const float low1 = p99 ? (1000.f / float(p99)) : 0.f;
 
+    // xrRazom per-tick phase zones (Piece 3) — mean/max ms, our own QPC timing (no
+    // rs_stats needed). These are real per-frame measurements (not an envelope), so
+    // mean is meaningful. Zero on solo / peerless-host (the phases are gated off).
+    char zbuf[512];
+    xr_sprintf(zbuf, "xrr: disp=%.2f/%.2f drain=%.2f/%.2f poll=%.2f/%.2f crow=%.2f/%.2f "
+                     "bcast=%.2f/%.2f psync=%.2f/%.2f",
+               s.zone[XPZ_DISPATCH].mean(),  s.zone[XPZ_DISPATCH].mx,
+               s.zone[XPZ_DRAINS].mean(),    s.zone[XPZ_DRAINS].mx,
+               s.zone[XPZ_POLLS].mean(),     s.zone[XPZ_POLLS].mx,
+               s.zone[XPZ_CROW].mean(),      s.zone[XPZ_CROW].mx,
+               s.zone[XPZ_BROADCAST].mean(), s.zone[XPZ_BROADCAST].mx,
+               s.zone[XPZ_PLAYER_SYNC].mean(), s.zone[XPZ_PLAYER_SYNC].mx);
+
     // aiThink is avg/peak — avg is the co-op-vs-solo think-cost metric. The engine
-    // phase timers are min/max ("typical/peak"): CStatTimer.result is a max-hold /
-    // slow-decay envelope, so its MEAN is inflated by the decay tail after a spike;
-    // min (the envelope trough during a calm stretch) ≈ the true steady cost, max ≈
-    // the worst frame. Sampling is settle-gated so a load spike can't leak in. The
-    // rs_stats(Nf) count = frames actually sampled (< win_count after a settle).
+    // phase timers are min/max ("typical/peak"). CStatTimer.result is a max-hold /
+    // slow-decay envelope; a per-metric freshness guard (result <= dt) drops the
+    // stale decay tail after a load, so min ≈ the true steady cost and max ≈ the
+    // worst REAL frame. rs_stats(Nf) = frames rs_stats was on this window.
     if (s.rsstat_frames > 0)
-        Msg("[xrr-frame] win=%uf dt: min=%u mean=%.1f median=%u p99=%u max=%u 1%%low=%.0ffps stutters=%u | "
+        Msg("[xrr-frame] win=%uf dt: min=%u mean=%.1f median=%u p99=%u max=%u 1%%low=%.0ffps stutters=%u | %s | "
             "rs_stats(%uf): aiThink=%.1f/%.1fms(n~%.0f) engineTOTAL=%.1f/%.1f updateCL=%.1f/%.1f "
             "sheduler=%.1f/%.1f render=%.1f/%.1f",
-            s.win_count, s.win_min, mean, med, p99, s.win_max, low1, s.win_stutters,
+            s.win_count, s.win_min, mean, med, p99, s.win_max, low1, s.win_stutters, zbuf,
             s.rsstat_frames,
             s.ai_ms.mean(), s.ai_ms.mx, s.ai_cnt.mean(),
             s.eng.mn, s.eng.mx, s.ucl.mn, s.ucl.mx, s.shed.mn, s.shed.mx, s.rend.mn, s.rend.mx);
     else
-        Msg("[xrr-frame] win=%uf dt: min=%u mean=%.1f median=%u p99=%u max=%u 1%%low=%.0ffps stutters=%u | rs_stats off",
-            s.win_count, s.win_min, mean, med, p99, s.win_max, low1, s.win_stutters);
+        Msg("[xrr-frame] win=%uf dt: min=%u mean=%.1f median=%u p99=%u max=%u 1%%low=%.0ffps stutters=%u | %s | rs_stats off",
+            s.win_count, s.win_min, mean, med, p99, s.win_max, low1, s.win_stutters, zbuf);
 }
 } // namespace
 
@@ -152,6 +175,20 @@ void xrr_probe_note_inbound(u32 total, const char* top_desc, u32 deferred)
     xr_sprintf(s.inb_desc, "%s", top_desc ? top_desc : "");
 }
 
+// Piece-3 phase zones. Off = one cvar compare; on = a QPC read. Ticks accumulate
+// into zone_accum for the current frame; xrr_probe_frame rolls + folds them.
+void xrr_probe_zone_begin(int zone)
+{
+    if (g_xrr_perf_probe && zone >= 0 && zone < XPZ_COUNT)
+        g_probe.zone_start[zone] = CPU::QPC();
+}
+
+void xrr_probe_zone_end(int zone)
+{
+    if (g_xrr_perf_probe && zone >= 0 && zone < XPZ_COUNT)
+        g_probe.zone_accum[zone] += CPU::QPC() - g_probe.zone_start[zone];
+}
+
 void xrr_probe_frame()
 {
     if (!g_xrr_perf_probe) return;               // off-path: one cvar compare + return
@@ -159,6 +196,17 @@ void xrr_probe_frame()
     ProbeState& s = g_probe;
     const u32 frame = Device.dwFrame;
     if (frame == s.last_frame) return;           // same frame / defensive
+
+    // Roll LAST frame's phase-zone accumulators → ms and clear for this frame. Done
+    // every frame (before the suppression returns below) so accum never carries
+    // across; folded into the window on normal frames only (suppressed frames
+    // return early, so a load frame's own phase work is never folded).
+    float zone_ms[XPZ_COUNT];
+    for (int z = 0; z < XPZ_COUNT; ++z)
+    {
+        zone_ms[z] = float(double(s.zone_accum[z]) * 1000.0 / double(CPU::qpc_freq));
+        s.zone_accum[z] = 0;
+    }
 
     const u32  dt       = Device.dwTimeDelta;    // raw per-frame ms (device.cpp:722), NOT fTimeDelta
     const u32  gap      = frame - s.last_frame;  // frames since our last tick
@@ -185,8 +233,8 @@ void xrr_probe_frame()
         // Real discontinuity (level load / menu / probe re-enable / catastrophic
         // stall — normal play never skips update() nor exceeds LOAD_FRAME_MS). Log
         // the stall if it was one big frame (so a 2 s hitch is still visible), then
-        // drop the partial window and let the engine timers settle — but keep this
-        // frame OUT of the histogram so it can't pin median/p99.
+        // drop the partial window and start fresh — but keep this frame OUT of the
+        // histogram so it can't pin median/p99.
         if (load_frame && (Device.dwTimeGlobal - s.last_stutter_log_ms >= STUTTER_GAP_MS))
         {
             s.last_stutter_log_ms = Device.dwTimeGlobal;
@@ -195,8 +243,7 @@ void xrr_probe_frame()
         }
         s.prev_dt = dt;   // seed prev_dt so the NEXT real frame's jump test can't false-fire off the gap
         window_reset(Device.dwTimeGlobal);
-        s.win_started   = false;
-        s.settle_frames = SETTLE_FRAMES;
+        s.win_started = false;
         return;
     }
 
@@ -265,25 +312,28 @@ void xrr_probe_frame()
     // per-frame series. AI_Think.count is likewise partial-for-this-frame here,
     // hence reported as "n~" (approximate population), not an exact count.
     //
-    // Settle gate: for SETTLE_FRAMES after a discontinuity we skip sampling so the
-    // max-hold .result envelope has decayed past the load spike (otherwise it leaks
-    // a fake ~500 ms into the phase min/max). dt-based stutter detection above is
-    // unaffected — it runs every frame from dwTimeDelta.
-    if (s.settle_frames > 0)
-    {
-        --s.settle_frames;
-    }
-    else if (psDeviceFlags.test(rsStatistic) && Device.Statistic)
+    // Freshness guard: every engine timer is a subset of the frame, so a fresh
+    // .result is <= dt. A .result far above dt is a stale max-hold envelope still
+    // decaying from a past spike (a level load decays ~1%/frame → hundreds of
+    // frames to fall back); skip it PER METRIC so it can't inflate the window
+    // min/max. This never drops a real value (those are always <= dt); only the
+    // decay tail. dt-based stutter detection above runs every frame regardless.
+    if (psDeviceFlags.test(rsStatistic) && Device.Statistic)
     {
         const CStats& st = *Device.Statistic;
         ++s.rsstat_frames;
-        s.ai_ms.add(st.AI_Think.result);
-        s.ai_cnt.add(float(st.AI_Think.count));
-        s.eng.add(st.EngineTOTAL.result);
-        s.ucl.add(st.UpdateClient.result);
-        s.shed.add(st.Sheduler.result);
-        s.rend.add(st.RenderTOTAL.result);
+        const float fresh = float(dt) + FRESH_MARGIN;
+        if (st.AI_Think.result     <= fresh) { s.ai_ms.add(st.AI_Think.result);
+                                               s.ai_cnt.add(float(st.AI_Think.count)); }
+        if (st.EngineTOTAL.result  <= fresh)   s.eng.add(st.EngineTOTAL.result);
+        if (st.UpdateClient.result <= fresh)   s.ucl.add(st.UpdateClient.result);
+        if (st.Sheduler.result     <= fresh)   s.shed.add(st.Sheduler.result);
+        if (st.RenderTOTAL.result  <= fresh)   s.rend.add(st.RenderTOTAL.result);
     }
+    // Phase zones are real per-frame measurements (not an envelope) — fold every
+    // normal frame; a transition spike in a zone is real attribution, not noise.
+    for (int z = 0; z < XPZ_COUNT; ++z) s.zone[z].add(zone_ms[z]);
+    ++s.zone_frames;
 
     s.prev_dt = dt;
 

@@ -33,3 +33,26 @@ void xrr_probe_frame();
 // so the previous frame's inbound is the correct attribution for the stutter just
 // detected — which is why this is a plain overwrite, not a queue.
 void xrr_probe_note_inbound(u32 total, const char* top_desc, u32 deferred);
+
+// ── Piece 3: xrRazom per-tick phase zones ────────────────────────────────────
+// Bracket an update() phase with begin(zone) ... end(zone). Their accumulated ms
+// per frame are folded into a window and surfaced in the [xrr-frame] line as
+// mean/max ms per zone — the log equivalent of the rs_stats overlay, no UI. Own
+// QPC timing (always-on, independent of rs_stats); both are a cvar compare + a
+// QPC read when on, and a single cvar compare when off. A zone may be bracketed
+// more than once per tick (its ms accumulate). SAFE with begin/end rather than
+// RAII here because update() has no early return between any phase's begin and
+// end (the only early returns are before the first zone).
+enum XrrProbeZoneId
+{
+    XPZ_DISPATCH = 0,   // pull_inbound + dispatch_pending (inbound RPC → handlers)
+    XPZ_DRAINS,         // mirror spawn/setup/weapon/slot/torch/grenade/npc-inv drains
+    XPZ_POLLS,          // equip/quickslot/progress polls + world/container/trade ticks
+    XPZ_CROW,           // peer-view refresh + crow-set rebuild
+    XPZ_BROADCAST,      // host ai/phys/corpse/artifact/heli on_host_tick
+    XPZ_PLAYER_SYNC,    // player-state tick + shot flushes + peer phys/inventory ticks
+    XPZ_COUNT
+};
+
+void xrr_probe_zone_begin(int zone);
+void xrr_probe_zone_end(int zone);
