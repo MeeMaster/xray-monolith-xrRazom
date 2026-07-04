@@ -469,13 +469,13 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
 
         if (prep_particle)
         {
-            CParticlesObject* ps = CParticlesObject::Create(prep_particle, TRUE);
+            CParticlesObject* ps = Particles::Details::Create(prep_particle, TRUE).get();
             ps->SetXFORM(xf);
             ps->Play(false);
         }
         if (fire_particle)
         {
-            CParticlesObject* ps = CParticlesObject::Create(fire_particle, FALSE);
+            CParticlesObject* ps = Particles::Details::Create(fire_particle, FALSE).get();
             ps->SetXFORM(xf);
             ps->Play(false);
             TimedParticle tp;
@@ -517,7 +517,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
             Fvector::generate_orthonormal_basis_normalized(xf.k, xf.j, xf.i);
             xf.translate_over(pos);
 
-            CParticlesObject* ps = CParticlesObject::Create(death_particle, TRUE);
+            CParticlesObject* ps = Particles::Details::Create(death_particle, TRUE).get();
             ps->SetXFORM(xf);
             ps->Play(false);
         }
@@ -575,7 +575,7 @@ void xrr_tick_gravi_waves()
             xf.k.set(ws.dir);
             Fvector::generate_orthonormal_basis_normalized(xf.k, xf.j, xf.i);
             xf.translate_over(p);
-            CParticlesObject* ps = CParticlesObject::Create(*ws.particle, TRUE);
+            CParticlesObject* ps = Particles::Details::Create(*ws.particle, TRUE).get();
             ps->SetXFORM(xf);
             ps->Play(false);
             ws.next_particle_dist += ws.step;
@@ -591,7 +591,7 @@ void xrr_tick_gravi_waves()
     {
         if (now >= s_timed_particles[j].destroy_time)
         {
-            CParticlesObject::Destroy(s_timed_particles[j].ps);
+            Particles::Details::Destroy(s_timed_particles[j].ps);
             s_timed_particles.erase(s_timed_particles.begin() + j);
         }
     }
@@ -603,7 +603,7 @@ void xrr_cleanup_monster_ability_effects()
     cleanup_vampire();
     s_active_waves.clear();
     for (auto& tp : s_timed_particles)
-        CParticlesObject::Destroy(tp.ps);
+        Particles::Details::Destroy(tp.ps);
     s_timed_particles.clear();
     xrr_tele_cleanup_peer_effects();
 }

@@ -128,7 +128,10 @@ void CPolterFlame::select_state(SFlameElement* elem, EFlameState state)
 		elem->particles_object = m_object->PlayParticles(m_particles_fire, elem->position, elem->target_dir,FALSE);
 		break;
 	case eStop:
-		if (elem->particles_object) CParticlesObject::Destroy(elem->particles_object);
+		// stop fire particles
+		if (elem->particles_object) Particles::Details::Destroy(elem->particles_object);
+
+		// start finish particles
 		m_object->PlayParticles(m_particles_stop, elem->position, elem->target_dir,TRUE);
 		break;
 	}
@@ -263,7 +266,7 @@ void CPolterFlame::on_destroy()
 	for (; I != E; ++I)
 	{
 		if ((*I)->sound._feedback()) (*I)->sound.stop();
-		if ((*I)->particles_object) CParticlesObject::Destroy((*I)->particles_object);
+		if ((*I)->particles_object) Particles::Details::Destroy((*I)->particles_object);
 
 		xr_delete((*I));
 	}

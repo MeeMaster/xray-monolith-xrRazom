@@ -124,6 +124,51 @@ with identical hunks (README, engine.sln, telekinesis, psy_hit,
 enemy_manager) and are resolved at M1 — only genuinely new conflicts listed
 here, plus M2-specific extras in Actor.cpp.
 
+### ⟳ Refresh — post-M1 (2026-07-04, Stage 2)
+
+Re-measured `git merge-tree --write-tree develop@fe8c12ed × wpo-mt@29181062`
+now that M1 has landed on `develop`. **Actual conflicted set = 18 files**
+(the pre-M1 §M2 estimate of 22 dropped 4 that M1 already resolved and now
+auto-merge): `enemy_manager.cpp`, `poltergeist_telekinesis.cpp`, `README.md`,
+and `src/engine.sln` no longer conflict. The 18:
+
+| File | Class | §M2 entry |
+|---|---|---|
+| `src/engine-vs2022.sln` | **rm** (keep deleted) | #2 |
+| `src/xrEngine/xrEngine.vcxproj` | **union** | #4 |
+| `src/xrEngine/device.cpp` | ⚠ **MANUAL** (placement) | #9 |
+| `src/xrEngine/xr_object_list.cpp` | theirs | #10 |
+| `src/xrGame/Actor.cpp` | both/theirs (multi-hunk) | #5/#11 |
+| `src/xrGame/GamePersistent.cpp` | theirs | #12 |
+| `src/xrGame/Inventory.cpp` | theirs | #13 |
+| `src/xrGame/InventoryOwner.cpp` | both (include) | #14 |
+| `src/xrGame/Missile.cpp` | theirs | #15 |
+| `src/xrGame/ParticlesPlayer.cpp` | theirs + null-check | #16 |
+| `src/xrGame/Weapon.h` | both | #17 |
+| `controller_psy_hit.cpp` | ⚠ **MANUAL** | #6 |
+| `poltergeist_ability.cpp` | both | #18 |
+| `poltergeist_flame_thrower.cpp` | theirs | #19 |
+| `alife_graph_registry.cpp` | both (include) | #20 |
+| `map_manager.cpp` | both (light check) | #21 |
+| `stalker_animation_manager_update.cpp` | both (include) | #22 |
+| `src/xrGame/xrGame.vcxproj` | union | #23 |
+
+**Flagged-by-Stage-2 files that AUTO-MERGED (textual) → need *semantic*
+verification, not conflict resolution:**
+- `Level.cpp` — 3 xrr hooks (bridge include, `xrr_render_nameplates()`,
+  `xrr_render_net_health()`, all render-side). Auto-merged; verify their MT
+  restructure didn't move our render hooks off the main render path.
+- `CustomMonster.cpp` — 10 xrr edits incl. the `xrr_is_mirror_npc(ID())`
+  brain-suppression guards + crow/peer-bubble. Auto-merged; verify guards stay
+  on the **serial** `shedule_Update` path, not inside their `feel_vision`
+  worker fan-out.
+- `xrSheduler.cpp` — **0 xrr insertions** (we never hooked it). Not in the
+  conflict/auto-merge list; takes theirs wholesale. Stage-2's "relocate call
+  sites" note is a **no-op here** — nothing of ours to relocate.
+- `GamePersistent.cpp` **does** conflict (#12) but only on the param-system
+  line; its 5 xrr hunks auto-merge — the RT-scheduler half (doc 80 §1) is not
+  where we hooked.
+
 ### 9. ⚠ `src/xrEngine/device.cpp` — 1 hunk — MANUAL (placement)
 Ours: `thread_spawn(mt_SteamCallbackThread, ...)` in `CRenderDevice::Run()`
 (the thread body itself is our xrr addition earlier in the file and

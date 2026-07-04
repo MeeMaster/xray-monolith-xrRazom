@@ -28,6 +28,7 @@
 #include "Bolt.h"
 #include "string_table.h"
 #include "xrRazom/core/xrr_engine_bridge.h"
+#include "map_manager.h"
 
 CInventoryOwner::CInventoryOwner()
 {
@@ -173,6 +174,8 @@ void CInventoryOwner::net_Destroy()
 
 	inventory().Clear();
 	inventory().SetActiveSlot(NO_ACTIVE_SLOT);
+
+	Level().MapManager().RemoveRelationLocation(this);
 }
 
 void CInventoryOwner::save(NET_Packet& output_packet)
@@ -324,12 +327,12 @@ bool CInventoryOwner::IsTrading()
 }
 
 //==============
-void CInventoryOwner::renderable_Render()
+void CInventoryOwner::renderable_Render		(IDSGraphManager* DM)
 {
 	if (inventory().ActiveItem())
-		inventory().ActiveItem()->renderable_Render();
+		inventory().ActiveItem()->renderable_Render(DM);
 
-	CAttachmentOwner::renderable_Render();
+	CAttachmentOwner::renderable_Render(DM);
 }
 
 void CInventoryOwner::OnItemTake(CInventoryItem* inventory_item)
