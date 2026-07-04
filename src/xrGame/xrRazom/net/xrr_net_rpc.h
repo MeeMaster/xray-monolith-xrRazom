@@ -691,14 +691,6 @@ enum class XrrMsgType : u8
     // captured bone. action: 1 = grab, 0 = release.
     // Payload: u64 sender_netid, u32 uid, u8 action, u16 element.
     CORPSE_DRAG           = 0x97,
-
-    // PEER_VISIBLE_SET — peer → host (unreliable, ~17 Hz): the host-ids of the
-    // NPCs the PEER's own renderer actually drew this frame (its real frustum +
-    // HOM), mapped mirror→host. The host force-crows exactly this set (∪ its
-    // host-computed core sphere) when xrr_crow_source=1 — replacing the
-    // occlusion-blind view wedge with the peer's real visibility (plan 6).
-    // Payload: u64 sender_netid, u16 count, count × u16 host_id.
-    PEER_VISIBLE_SET      = 0x98,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

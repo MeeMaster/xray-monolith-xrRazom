@@ -1023,28 +1023,6 @@ static void handle_player_chat(XrrReader& rd, HSteamNetConnection sender,
 
 // ── Dispatch ─────────────────────────────────────────────────────────────────
 
-// PEER_VISIBLE_SET (peer → host): the host-ids the peer's own renderer drew this
-// frame. Stored per-peer (keyed by the proxy host-id) and consumed by the crow
-// set under xrr_crow_source=1 (plan 6). Payload: u64 sender_netid, u16 count,
-// count × u16 host_id.
-static void handle_peer_visible_set(XrrReader& rd)
-{
-    const u64 sender_netid = rd.r_u64();
-    const u16 count        = rd.r_u16();
-    if (count > 4096) return;   // sanity — realistic sets are a few dozen ids
-    static xr_vector<u16> ids;  // reused — main-thread dispatch
-    ids.clear();
-    ids.reserve(count);
-    for (u16 i = 0; i < count; ++i) ids.push_back(rd.r_u16());
-    if (!rd.good()) return;     // truncated → drop (self-heals next tick)
-
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;              // peer → host only
-    const u32 hid = mgr->player_dummy_host_id(sender_netid);
-    if (!hid) return;                                  // unknown peer / proxy not registered yet
-    xrr_peer_visible_set_receive(hid, ids.data(), static_cast<u32>(ids.size()));
-}
-
 bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                                   HSteamNetConnection sender, const xr_vector<u8>& raw)
 {
@@ -1066,7 +1044,6 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::ACTOR_SHOTS:           handle_actor_shots(rd, sender, raw);     return true;
     case XrrMsgType::PLAYER_TAG:            handle_player_tag(rd, sender, raw);      return true;
     case XrrMsgType::PLAYER_CHAT:           handle_player_chat(rd, sender, raw);     return true;
-    case XrrMsgType::PEER_VISIBLE_SET:      handle_peer_visible_set(rd);             return true;
     default:                                return false;
     }
 }

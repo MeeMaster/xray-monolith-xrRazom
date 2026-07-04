@@ -745,8 +745,7 @@ void XrrNetManager::update(lua_State* L)
     // broadcast settle gate below — NPC scheduling must track peers even mid
     // level-transition. The crow SET is derived from the views (plan 2 Stage A):
     // one geometry pass per frame over the broadcast's NPC registry, instead of
-    // per-call wedge math in every AlwaysTheCrow — and the single place where
-    // the per-peer cap (xrr_crow_cap) can act.
+    // per-call wedge math in every AlwaysTheCrow.
     if (m_is_host && m_game_loaded && !m_players.peers().empty())
     {
         refresh_sched_peer_views();

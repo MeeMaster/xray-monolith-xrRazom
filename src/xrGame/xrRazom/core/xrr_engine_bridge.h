@@ -198,25 +198,6 @@ float xrr_nearest_actor_distance(const Fvector& obj_pos, float host_actor_dist);
 // holder). Player-dummy ids are always members while peers exist.
 bool xrr_peer_wants_crow_id(u16 id);
 
-// Per-peer cap on force-crowed NPCs (console cvar "xrr_crow_cap", 0 = off =
-// current behaviour). When > 0, only the K nearest NPCs inside a peer's
-// NORMAL view wedge are crowed for that peer. The 25 m core sphere and the
-// scoped sightline (long-range zoomed combat, 300 m+) are EXEMPT — they are
-// always crowed, never counted against K. NPCs dropped by the cap fall back
-// to vanilla crow rules + schedule-rate UpdateCL; the broadcast keeps
-// streaming them at band rate regardless.
-extern int g_xrr_crow_cap;
-
-// Occlusion-aware wedge (console cvar "xrr_crow_occl", 0 = off = current
-// behaviour). When on, NORMAL-wedge candidates are additionally tested with
-// the AI-vision transparency ray (SGameMtl::fVisTransparencyFactor
-// accumulation — the same primitive stalker perception uses), amortized under
-// a small per-frame ray budget with a per-(peer, NPC) TTL cache. Occluded
-// NPCs fall back to vanilla crow rules, matching vanilla's "rendered → crow"
-// semantics: fences/gratings/glass are transparent materials and do NOT
-// occlude. Core sphere and scoped sightline are exempt.
-extern int g_xrr_crow_occl;
-
 // Rebuild / clear the crow set. Host-side, once per frame from
 // XrrNetManager::update — rebuild right after refresh_sched_peer_views (the
 // set is derived from the same PeerView cache), clear whenever the views are
@@ -228,18 +209,6 @@ void xrr_crow_set_clear();
 // this when the peer bubble beat the host-camera distance — engine files see
 // only this free function, not the stats header.
 void xrr_stat_sched_bubble_hit();
-
-// Crow source (console cvar "xrr_crow_source", 0 = wedge + occl = current, 1 =
-// peer-reported render visibility). When 1, the host crows the union of each
-// peer's PEER_VISIBLE_SET (the NPCs that peer's own renderer actually drew) plus
-// a host-computed core sphere, instead of the occlusion-blind view wedge — the
-// most vanilla-accurate visibility, computed on the peer for free. Falls back to
-// the wedge per-peer while a peer's visibility stream is stale (plan 6).
-extern int g_xrr_crow_source;
-
-// Build + send this peer's PEER_VISIBLE_SET to the host (peer-side, once per
-// PLAYER_STATE tick ~17 Hz). No-op on the host. Impl in xrr_mirror_registry.cpp.
-void xrr_send_peer_visible_set(class XrrNetManager* mgr);
 
 // Called from CDestroyablePhysicsObject::Hit / CExplosiveItem::Hit /
 // CBreakableObject::Hit / CHangingLamp::Hit when a destroyable world object is

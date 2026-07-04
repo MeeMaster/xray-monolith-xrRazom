@@ -7,11 +7,6 @@
 
 class CAI_Stalker;
 
-// Host-side: store a peer's inbound PEER_VISIBLE_SET (host-ids the peer rendered
-// this frame), keyed by that peer's proxy host-id. Consumed by xrr_crow_set_rebuild
-// under xrr_crow_source=1. Impl in xrr_mirror_registry.cpp (plan 6).
-void xrr_peer_visible_set_receive(u32 peer_hid, const u16* ids, u32 count);
-
 // ── Pending-action queue entries ─────────────────────────────────────────────
 // All previously private nested types of XrrNetManager. Lifted to namespace
 // scope here so external TUs (xrr_rpc_alife.cpp, xrr_rpc_player_sync.cpp)
