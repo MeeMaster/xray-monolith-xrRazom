@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "pch_script.h"          // Lua API (warfare bridge reads _G.WARFARE set)
 #include "xrr_squad_sync.h"
 #include "xrr_pda_sync.h"        // RemoteApplyScope, role_spot_on_srv
 #include "xrr_join_chunk.h"      // JoinBulkChunker
@@ -6,6 +7,8 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_lua_call.h"  // xrr_lua_collect_table
+#include "script_engine.h"       // ai().script_engine().lua()
 #include "Level.h"
 #include "map_manager.h"
 #include "map_location.h"
@@ -25,6 +28,7 @@
 #include "string_table.h"
 #include <cstring>
 #include <unordered_map>
+#include <unordered_set>
 #include <string>
 
 // Squad registry sync — see xrr_squad_sync.h and
@@ -121,6 +125,7 @@ namespace
     }
 
     constexpr int FACTION_ENEMIES_THRESHOLD = -1000;
+    constexpr int FACTION_FRIENDS_THRESHOLD =  1000;
 
     bool factions_enemy_of(pcstr a, pcstr b)
     {
@@ -129,6 +134,17 @@ namespace
         CHARACTER_COMMUNITY ca; ca.set(a);
         CHARACTER_COMMUNITY cb; cb.set(b);
         return RELATION_REGISTRY().GetCommunityRelation(ca.index(), cb.index()) <= FACTION_ENEMIES_THRESHOLD;
+    }
+
+    // Mirrors vanilla game_relations.is_factions_friends (>= FRIENDS) plus the
+    // warfare `actor_faction == faction` shortcut (same faction = friend).
+    bool factions_friend_of(pcstr a, pcstr b)
+    {
+        if (!a || !b || std::strcmp(a, "none") == 0 || std::strcmp(b, "none") == 0) return false;
+        if (std::strcmp(a, b) == 0) return true;
+        CHARACTER_COMMUNITY ca; ca.set(a);
+        CHARACTER_COMMUNITY cb; cb.set(b);
+        return RELATION_REGISTRY().GetCommunityRelation(ca.index(), cb.index()) >= FACTION_FRIENDS_THRESHOLD;
     }
 
     // PDA tier: 0 = none/basic (no squad spots), 2 = own faction, 3 = non-enemy.
@@ -154,7 +170,8 @@ namespace
         u8      fac_id;
         u16     gvid;
         Fvector pos;
-        u32     upsert_tick;  // scan tick of last appearance / comm / fac change
+        bool    warfare;      // registered_with_warfare → peer uses campaign-map render
+        u32     upsert_tick;  // scan tick of last appearance / comm / fac / warfare change
         u32     move_tick;    // scan tick of last gvid / pos change
     };
 
@@ -165,7 +182,31 @@ namespace
     u32                                s_tick = 0;  // increments per scan
     u32                                s_last_scan_ms = 0;
 
-    struct CurSquad { u32 squad; u32 comm; u8 fac; u16 gvid; Fvector pos; };
+    struct CurSquad { u32 squad; u32 comm; u8 fac; u16 gvid; Fvector pos; bool warfare; };
+
+    // Host: pull the set of squad server-ids registered with the warfare system
+    // (Lua-only sim_squad_warfare state) via the xrr_patch_warfare bridge. Empty
+    // when warfare is off. One bulk data query per scan — not a per-squad Lua
+    // round-trip, and not a DLL→Lua→DLL loop (pure read).
+    void read_warfare_squad_set(std::unordered_set<u32>& out)
+    {
+        out.clear();
+        lua_State* L = ai().script_engine().lua();
+        if (!L) return;
+        if (!xrr_lua_collect_table(L, "xrr_collect_warfare_squads", "SQD warfare-set"))
+            return;
+        int idx = 1;
+        lua_rawgeti(L, -1, idx++);
+        const int n = static_cast<int>(lua_tointeger(L, -1));
+        lua_pop(L, 1);
+        for (int i = 0; i < n; ++i)
+        {
+            lua_rawgeti(L, -1, idx++);
+            out.insert(static_cast<u32>(lua_tointeger(L, -1)));
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);   // the collector's table
+    }
 
     // Snapshot every live stalker squad from the host's a-life. Monster /
     // zombied squads are skipped — vanilla never renders them outside the
@@ -174,6 +215,9 @@ namespace
     {
         out.clear();
         if (!ai().get_alife()) return;
+
+        static std::unordered_set<u32> warfare_ids;
+        read_warfare_squad_set(warfare_ids);
 
         const auto& objects = ai().alife().objects().objects();
         for (const auto& kv : objects)
@@ -208,14 +252,18 @@ namespace
             if (!valid_gvid(anchor->m_tGraphID)) continue;
 
             CurSquad cs;
-            cs.squad = static_cast<u32>(squad->ID);
-            cs.comm  = static_cast<u32>(comm);
-            cs.fac   = fac_id;
-            cs.gvid  = anchor->m_tGraphID;
-            cs.pos   = anchor->o_Position;
+            cs.squad    = static_cast<u32>(squad->ID);
+            cs.comm     = static_cast<u32>(comm);
+            cs.fac      = fac_id;
+            cs.gvid     = anchor->m_tGraphID;
+            cs.pos      = anchor->o_Position;
+            cs.warfare  = warfare_ids.count(cs.squad) != 0;
             out.push_back(cs);
         }
     }
+
+    // UPSERT flags byte (bit0 = registered_with_warfare).
+    constexpr u8 UPF_WARFARE = 0x01;
 
     void w_upsert_entry(XrrWriter& w, u32 squad, const HostSquad& e)
     {
@@ -224,6 +272,7 @@ namespace
         w.w_u8(e.fac_id);
         w.w_u16(e.gvid);
         w.w_f32(e.pos.x); w.w_f32(e.pos.y); w.w_f32(e.pos.z);
+        w.w_u8(e.warfare ? UPF_WARFARE : 0);
     }
 
     void send_delta_batch(u8 sub, u16 count, const XrrWriter& body,
@@ -276,19 +325,21 @@ namespace
             auto it = s_host.find(c.squad);
             if (it == s_host.end())
             {
-                HostSquad e{ c.comm, c.fac, c.gvid, c.pos, s_tick, s_tick };
+                HostSquad e{ c.comm, c.fac, c.gvid, c.pos, c.warfare, s_tick, s_tick };
                 w_upsert_entry(upserts, c.squad, e); ++n_upsert;
                 s_host.emplace(c.squad, e);
                 continue;
             }
 
             HostSquad& e = it->second;
-            const bool identity_changed = (e.comm_srv != c.comm) || (e.fac_id != c.fac);
+            const bool identity_changed = (e.comm_srv != c.comm) || (e.fac_id != c.fac)
+                                       || (e.warfare != c.warfare);
             const bool moved = (e.gvid != c.gvid)
                             || (e.pos.distance_to_sqr(c.pos) > MOVE_THRESHOLD_SQ);
             if (!identity_changed && !moved) continue;
 
             e.comm_srv = c.comm; e.fac_id = c.fac; e.gvid = c.gvid; e.pos = c.pos;
+            e.warfare = c.warfare;
             if (identity_changed)
             {
                 e.upsert_tick = e.move_tick = s_tick;
@@ -340,6 +391,7 @@ namespace
         u8      fac_id;
         u16     gvid;
         Fvector pos;
+        bool    warfare = false;        // registered_with_warfare → campaign-map render
         std::string spot;               // spot type currently shown ("" = none)
         u16     anchor_id = u16(-1);    // local object id the spot sits on
         u16     beacon_id = u16(-1);    // materialized beacon (may be parked)
@@ -375,10 +427,15 @@ namespace
     }
 
     // Keep a live beacon's se-object at the squad's synced graph position.
-    // Same-level moves go through teleport_object (graph-registry-aware);
-    // a squad that left the beacon's level gets the beacon released — the
-    // level gate hides its spot anyway, and a fresh beacon materializes if
-    // the squad ever walks back in.
+    // Written DIRECTLY (o_Position + m_tGraphID) rather than via teleport_object
+    // so the beacon can FOLLOW a squad across levels: CMapLocation renders an
+    // offline object from draw_level_position() (== o_Position) on the level
+    // named by m_tGraphID, so a warfare squad on another level shows on the
+    // global map's other-level rect. The beacon never onlines / never saves, so
+    // the graph-registry bookkeeping teleport_object would do is irrelevant, and
+    // m_tNodeID (unused for map draw) is left as spawned. Non-warfare squads
+    // never reach a cross-level position — render() releases their beacon the
+    // moment they go off-level.
     void update_beacon_position(PeerSquad& e)
     {
         if (e.beacon_id == u16(-1)) return;
@@ -388,14 +445,19 @@ namespace
             se = smart_cast<CSE_ALifeDynamicObject*>(abs);
         if (!se) { e.beacon_id = u16(-1); return; }
 
-        if (level_id_of(se->m_tGraphID) != level_id_of(e.gvid))
+        // A non-warfare squad renders only on the actor's level, so once it
+        // leaves the beacon's level release immediately — otherwise the beacon
+        // (and its spot) would drag onto the new level until the next render
+        // tick. Warfare beacons instead FOLLOW the squad anywhere (whole-map
+        // campaign view), so they fall through to the position write below.
+        if (!e.warfare && level_id_of(se->m_tGraphID) != level_id_of(e.gvid))
         {
             release_beacon(e);
             return;
         }
         if (se->m_tGraphID == e.gvid && se->o_Position.similar(e.pos, 0.5f)) return;
-        const_cast<CALifeSimulator*>(ai().get_alife())
-            ->teleport_object(e.beacon_id, e.gvid, 0, e.pos);
+        se->m_tGraphID = e.gvid;
+        se->o_Position = e.pos;
     }
 
     u16 ensure_beacon(PeerSquad& e)
@@ -429,13 +491,14 @@ namespace
         return e.beacon_id;
     }
 
-    void apply_upsert(u32 squad, u32 comm, u8 fac, u16 gvid, const Fvector& pos)
+    void apply_upsert(u32 squad, u32 comm, u8 fac, u16 gvid, const Fvector& pos, bool warfare)
     {
         PeerSquad& e = s_reg[squad];
         e.comm_srv = comm;
         e.fac_id   = fac;
         e.gvid     = gvid;
         e.pos      = pos;
+        e.warfare  = warfare;
         update_beacon_position(e);
     }
 
@@ -457,9 +520,75 @@ namespace
         s_reg.erase(it);
     }
 
-    // Vanilla sim_squad_scripted:show(), transliterated with peer-local
-    // inputs: same level, PDA-2 → own community, PDA-3 → non-enemy,
-    // suppressed while the commander carries a role marker.
+    float dist_xz_sq(const Fvector& a, const Fvector& b)
+    {
+        const float dx = a.x - b.x, dz = a.z - b.z;
+        return dx * dx + dz * dz;
+    }
+
+    // Peer's OWN warfare map-display options (per-install ui_options — each
+    // player's own fog-of-war / hide preference, not synced), via the
+    // xrr_patch_warfare bridge. fog_dist arrives as a radius → returned squared.
+    // Absent (warfare not loaded) → whole-map + show-all fallback.
+    void read_warfare_opts(bool& fog, float& fog_dist_sq, bool& hide_unfriendly)
+    {
+        fog = false; fog_dist_sq = 0.f; hide_unfriendly = false;
+        lua_State* L = ai().script_engine().lua();
+        if (!L) return;
+        if (!xrr_lua_collect_table(L, "xrr_get_warfare_display_opts", "SQD warfare-opts"))
+            return;
+        lua_rawgeti(L, -1, 1); fog = lua_tonumber(L, -1) != 0; lua_pop(L, 1);
+        lua_rawgeti(L, -1, 2); { const float d = static_cast<float>(lua_tonumber(L, -1));
+                                 fog_dist_sq = d * d; } lua_pop(L, 1);
+        lua_rawgeti(L, -1, 3); hide_unfriendly = lua_tonumber(L, -1) != 0; lua_pop(L, 1);
+        lua_pop(L, 1);   // options table
+    }
+
+    // Warfare campaign-map visibility for a registered squad — transliterated
+    // from sim_squad_warfare's show() override. NO PDA gate; uses this peer's
+    // own options. fog off → whole map (show unless hidden by hide_unfriendly);
+    // fog on → visible when near the actor OR near an actor-faction squad on the
+    // target's level; enemies hidden when hide_unfriendly. Relation checks use
+    // vanilla's (squad, actor) argument order — community_relation is a
+    // directional matrix, so the order matters for asymmetric factions.
+    bool warfare_visible(const PeerSquad& e, pcstr fac, pcstr my_comm,
+                         const Fvector& actor_pos, u32 my_level,
+                         bool fog, float fog_dist_sq, bool hide_unfriendly)
+    {
+        const bool is_friend = factions_friend_of(fac, my_comm);
+        const bool is_enemy  = factions_enemy_of(fac, my_comm);
+        const u32  s_level   = level_id_of(e.gvid);
+
+        if (!fog)
+            return is_friend || !hide_unfriendly;   // whole map
+
+        bool vis = (s_level == my_level) && (dist_xz_sq(e.pos, actor_pos) < fog_dist_sq);
+        if (!vis)
+        {
+            // Friendly intel: an actor-faction squad on the target's level near
+            // it reveals it (vanilla scans squads_by_level[level] over every
+            // actor-faction group, registered or not — and the target itself is
+            // in that set, so an actor-faction squad self-reveals at distance 0).
+            for (const auto& kv : s_reg)
+            {
+                const PeerSquad& f = kv.second;
+                if (!valid_gvid(f.gvid)) continue;
+                if (level_id_of(f.gvid) != s_level) continue;
+                if (std::strcmp(faction_id_to_name(f.fac_id), my_comm) != 0) continue;
+                if (dist_xz_sq(f.pos, e.pos) < fog_dist_sq) { vis = true; break; }
+            }
+        }
+        if (is_enemy && hide_unfriendly) vis = false;
+        return vis;
+    }
+
+    // Peer render of the squad registry. Two display models, per squad:
+    //  - warfare-registered (e.warfare): the sim_squad_warfare campaign-map view
+    //    (whole-map / fog-of-war, no PDA gate, this peer's own options); may
+    //    render cross-level via a beacon that follows the squad anywhere.
+    //  - otherwise: vanilla sim_squad_scripted:show() — same level, PDA-2 → own
+    //    community, PDA-3 → non-enemy.
+    // Both suppress while the commander carries a role marker.
     void render()
     {
         XrrNetManager* mgr = XrrNetManager::get();
@@ -475,18 +604,35 @@ namespace
         const shared_str my_comm_ss = actor->CharacterInfo().Community().id();
         pcstr my_comm = strip_actor_prefix(my_comm_ss.size() ? *my_comm_ss : "stalker");
 
+        const Fvector actor_pos = actor->Position();
+
+        // Warfare options are read at most once per render tick, and only if the
+        // registry actually holds a warfare-registered squad.
+        bool  wf_read = false, wf_fog = false, wf_hide = false;
+        float wf_fog_dist_sq = 0.f;
+
         for (auto& kv : s_reg)
         {
             PeerSquad& e = kv.second;
             pcstr fac = faction_id_to_name(e.fac_id);
 
             std::string target;
-            if (tier >= 2 && valid_gvid(e.gvid) && level_id_of(e.gvid) == my_level
-                && !XrrPdaSync::role_spot_on_srv(e.comm_srv))
+            if (valid_gvid(e.gvid) && !XrrPdaSync::role_spot_on_srv(e.comm_srv))
             {
-                const bool same_comm = std::strcmp(my_comm, fac) == 0;
-                if ((tier == 2 && same_comm) ||
-                    (tier == 3 && !factions_enemy_of(my_comm, fac)))
+                bool show = false;
+                if (e.warfare)
+                {
+                    if (!wf_read) { read_warfare_opts(wf_fog, wf_fog_dist_sq, wf_hide); wf_read = true; }
+                    show = warfare_visible(e, fac, my_comm, actor_pos, my_level,
+                                           wf_fog, wf_fog_dist_sq, wf_hide);
+                }
+                else if (tier >= 2 && level_id_of(e.gvid) == my_level)
+                {
+                    const bool same_comm = std::strcmp(my_comm, fac) == 0;
+                    show = (tier == 2 && same_comm) ||
+                           (tier == 3 && !factions_enemy_of(my_comm, fac));
+                }
+                if (show)
                     target = spot_for_faction(fac);
             }
 
@@ -666,7 +812,8 @@ void recv_join_chunk(XrrReader& rd)
         const u16 gvid  = rd.r_u16();
         Fvector pos;
         pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32();
-        apply_upsert(squad, comm, fac, gvid, pos);
+        const u8 flags = rd.r_u8();
+        apply_upsert(squad, comm, fac, gvid, pos, (flags & UPF_WARFARE) != 0);
     }
     Msg("[xrRazom][SQD] join chunk: %u squads (%u tracked)", count, (u32)s_reg.size());
 }
@@ -690,7 +837,8 @@ void recv_delta(XrrReader& rd)
             const u16 gvid  = rd.r_u16();
             Fvector pos;
             pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32();
-            apply_upsert(squad, comm, fac, gvid, pos);
+            const u8 flags = rd.r_u8();
+            apply_upsert(squad, comm, fac, gvid, pos, (flags & UPF_WARFARE) != 0);
             break;
         }
         case SUB_MOVE:

@@ -93,7 +93,11 @@
 //      peers see every same-level squad's PDA mark with fresh off-bubble positions;
 //      replaces the retired faction-spot pipeline (JOIN_FACTION_SPOTS + MAP_SPOT_DELTA
 //      FACTION_* handlers dropped, codes reserved).
-static constexpr u8 XRR_PROTOCOL_VERSION = 34;
+//  35: SQUAD_REGISTRY / JOIN_SQUAD_REGISTRY UPSERT entry gains a trailing u8 flags
+//      byte (bit0 = registered_with_warfare) so peers render warfare-registered
+//      squads with the campaign-map rules (whole-map / fog-of-war, no PDA gate,
+//      per-peer warfare options) instead of the normal same-level PDA display.
+static constexpr u8 XRR_PROTOCOL_VERSION = 35;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,
