@@ -23,6 +23,17 @@ bool xrr_is_mirror_npc(u16 id);
 // must apply only to remote-player avatars, not generic NPC mirrors.
 bool xrr_is_player_dummy(u16 id);
 
+// Personal-goodwill fallback for player-dummy proxies, called from
+// RELATION_REGISTRY::GetGoodwill when no explicit from→to entry exists. Quest
+// scripts force-set NPC personal goodwill toward the ACTOR only (ForceSetGoodwill
+// bakes in a community-cancelling offset — e.g. +2000 makes ISG neutral to the
+// actor in Operation Afterglow); without this fallback those NPCs stay
+// community-hostile to peer proxies. Returns true and fills `goodwill` with the
+// NPC's stored goodwill toward the actor when `to` is a player dummy that has no
+// entry of its own (an explicit npc→proxy entry always wins — per-peer combat
+// aggro is untouched). False outside a session, so vanilla is byte-identical.
+bool xrr_proxy_goodwill_fallback(u16 from, u16 to, int& goodwill);
+
 // Returns true when the given local entity id is a peer-side mirror CORPSE (a
 // mirror NPC that has died — no longer xrr_is_mirror_npc, but still uid-mapped).
 // Used in CAI_Stalker::Hit / CBaseMonster::Hit to relay a peer's shot on a dead
