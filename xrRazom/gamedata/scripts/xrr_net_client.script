@@ -558,6 +558,17 @@ function xrr_resolve_synced_target(task_id)
         return live
     end
 
+    -- Squad-registry anchor (Phase 2): the host re-anchors squad targets to
+    -- the commander srv id, which for an off-bubble commander resolves
+    -- neither as mirror nor item — but the squad registry tracks that squad
+    -- live (MOVE deltas at ~2 s). Anchor the task spot on its registry
+    -- anchor (commander mirror or beacon) instead of a frozen shadow.
+    local sq = XrrAlife():SquadAnchor(synced.host_id)
+    if sq and sq ~= 65535 and alife_object(sq) then
+        release_superseded_shadow(synced.host_id, sq)
+        return sq
+    end
+
     local sec = synced.shadow_section
     if sec and sec ~= "" then
         if synced.create_block_until and time_global() < synced.create_block_until then

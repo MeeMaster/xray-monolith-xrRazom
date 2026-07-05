@@ -395,10 +395,25 @@ namespace
         std::string spot;               // spot type currently shown ("" = none)
         u16     anchor_id = u16(-1);    // local object id the spot sits on
         u16     beacon_id = u16(-1);    // materialized beacon (may be parked)
+        u32     task_ref_ms = 0;        // last anchor_for_host_id hit (task riding the anchor)
     };
 
-    std::unordered_map<u32, PeerSquad> s_reg;   // squad_srv → registry entry
+    std::unordered_map<u32, PeerSquad> s_reg;           // squad_srv → registry entry
+    std::unordered_map<u32, u32>       s_comm_to_squad; // comm_srv → squad_srv (reverse index)
     u32 s_last_render_ms = 0;
+
+    // A task spot is riding this squad's anchor: keep the beacon alive even
+    // when the squad *mark* is not shown. The stamp refreshes on every
+    // anchor_for_host_id hit (vanilla check_task re-resolves every few
+    // seconds), so the window only lapses once the task completes / retargets
+    // — then the next render tick releases the beacon (bounded, self-healing,
+    // same shape as the shadow dedup sweep).
+    constexpr u32 TASK_REF_GRACE_MS = 12000;
+
+    bool task_referenced(const PeerSquad& e)
+    {
+        return e.task_ref_ms != 0 && Device.dwTimeGlobal - e.task_ref_ms <= TASK_REF_GRACE_MS;
+    }
 
     void hide_spot(PeerSquad& e)
     {
@@ -450,7 +465,11 @@ namespace
         // (and its spot) would drag onto the new level until the next render
         // tick. Warfare beacons instead FOLLOW the squad anywhere (whole-map
         // campaign view), so they fall through to the position write below.
-        if (!e.warfare && level_id_of(se->m_tGraphID) != level_id_of(e.gvid))
+        // A TASK-referenced beacon also follows cross-level: the vanilla task
+        // spot anchored on it must keep tracking the squad (CMapLocation
+        // renders other-level spots natively); the squad *mark* stays hidden
+        // off-level regardless — render() computes its own show decision.
+        if (!e.warfare && !task_referenced(e) && level_id_of(se->m_tGraphID) != level_id_of(e.gvid))
         {
             release_beacon(e);
             return;
@@ -493,6 +512,17 @@ namespace
 
     void apply_upsert(u32 squad, u32 comm, u8 fac, u16 gvid, const Fvector& pos, bool warfare)
     {
+        // Reverse index: drop a stale comm→squad mapping when the commander
+        // changed (death/replacement UPSERT), then record the current one.
+        auto old = s_reg.find(squad);
+        if (old != s_reg.end() && old->second.comm_srv != comm)
+        {
+            auto r = s_comm_to_squad.find(old->second.comm_srv);
+            if (r != s_comm_to_squad.end() && r->second == squad)
+                s_comm_to_squad.erase(r);
+        }
+        s_comm_to_squad[comm] = squad;
+
         PeerSquad& e = s_reg[squad];
         e.comm_srv = comm;
         e.fac_id   = fac;
@@ -515,6 +545,9 @@ namespace
     {
         auto it = s_reg.find(squad);
         if (it == s_reg.end()) return;
+        auto r = s_comm_to_squad.find(it->second.comm_srv);
+        if (r != s_comm_to_squad.end() && r->second == squad)
+            s_comm_to_squad.erase(r);
         hide_spot(it->second);
         release_beacon(it->second);
         s_reg.erase(it);
@@ -665,7 +698,15 @@ namespace
                 // ensure_beacon if the squad renders again. A beacon PARKED
                 // under a live mirror is NOT released (target is non-empty
                 // there), so bubble-edge flicker still avoids spawn/release churn.
-                release_beacon(e);
+                //
+                // EXCEPT while a task spot rides this squad's anchor
+                // (anchor_for_host_id stamped it within the grace window):
+                // the vanilla task spot — owned by check_task, not by this
+                // render loop — sits on the beacon and must keep tracking.
+                // Once the task reference lapses AND the mark is not shown,
+                // the next render tick releases it here.
+                if (!task_referenced(e))
+                    release_beacon(e);
                 continue;
             }
 
@@ -715,6 +756,7 @@ void clear()
         release_beacon(kv.second);
     }
     s_reg.clear();
+    s_comm_to_squad.clear();
     s_last_render_ms = 0;
 
     s_host.clear();
@@ -858,6 +900,57 @@ void recv_delta(XrrReader& rd)
             return;
         }
     }
+}
+
+u16 anchor_for_host_id(u32 host_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host() || !ai().get_alife()) return u16(-1);
+
+    // host_id is either the squad's own srv id or its commander's (the host's
+    // resolve_task_marker_anchor re-anchors squad targets to the commander).
+    auto it = s_reg.find(host_id);
+    if (it == s_reg.end())
+    {
+        auto r = s_comm_to_squad.find(host_id);
+        if (r == s_comm_to_squad.end()) return u16(-1);
+        it = s_reg.find(r->second);
+        if (it == s_reg.end()) return u16(-1);
+    }
+    PeerSquad& e = it->second;
+
+    // Same anchor resolution as render(): live commander mirror when one
+    // exists, on-demand beacon otherwise. Deliberately independent of the
+    // squad-mark show decision — a task may need a beacon for a squad whose
+    // mark is hidden (enemy target, PDA tier, hide_unfriendly).
+    u16 anchor = u16(-1);
+    const u16 mid = mgr->mirrors().client_id(e.comm_srv);
+    if (mid != u16(-1) && g_pGameLevel && Level().Objects.net_Find(mid))
+        anchor = mid;
+    else
+        anchor = ensure_beacon(e);
+
+    if (anchor != u16(-1))
+    {
+        // Log the first hit and each re-acquire after a lapse — not the
+        // steady-state re-stamp every check_task tick.
+        if (!task_referenced(e))
+            Msg("[xrRazom][SQD] task anchor host=%u -> squad %u anchor %u",
+                host_id, it->first, u32(anchor));
+        e.task_ref_ms = Device.dwTimeGlobal;
+    }
+    return anchor;
+}
+
+bool host_id_is_squad(u32 host_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return false;
+    if (s_host.count(host_id)) return true;
+    // Linear scan is fine: called only from the task drift path (>5 s apart).
+    for (const auto& kv : s_host)
+        if (kv.second.comm_srv == host_id) return true;
+    return false;
 }
 
 void invalidate_local_anchors()

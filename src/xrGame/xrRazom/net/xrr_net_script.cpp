@@ -20,6 +20,7 @@
 #include "../sync/xrr_chat.h"             // co-op text chat send / input-open flag
 #include "../sync/xrr_relation_sync.h"    // disguise v2: host-side proxy accessors / expose
 #include "../sync/xrr_world_items.h"      // xrr_mark_planted_explosive (mine sync)
+#include "../sync/xrr_squad_sync.h"       // squad-registry task anchor (Phase 2)
 #include "ai_space.h"
 #include "level_graph.h"
 #include "game_level_cross_table.h"
@@ -500,6 +501,18 @@ static u16 lua_alife_local_by_server(XrrAlifeFacade*, u16 server_id)
 static u16 lua_alife_local_item_by_host(XrrAlifeFacade*, u32 host_id)
 { return xrr_host_to_local_item_id(host_id); }
 
+// Peer-side: squad-registry task anchor (Phase 2). host_id = squad srv id or
+// its commander's srv id → local anchor (commander mirror or on-demand
+// beacon); 0xFFFF when not a registry squad. Stamps a task-reference time so
+// render() keeps the beacon alive while a task rides it.
+static u16 lua_alife_squad_anchor(XrrAlifeFacade*, u32 host_id)
+{ return XrrSquadSync::anchor_for_host_id(host_id); }
+
+// Host-side: is this srv id a tracked squad (or its commander)? Gates the
+// task drift re-broadcast — squad targets are tracked via the registry.
+static bool lua_alife_host_id_is_squad(XrrAlifeFacade*, u32 host_id)
+{ return XrrSquadSync::host_id_is_squad(host_id); }
+
 static void lua_alife_peer_npc_killed(XrrAlifeFacade*, u32 host_id)
 { M()->rpc_peer_npc_killed(host_id); }
 
@@ -848,6 +861,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("GetServerIDByLocalID",  &lua_alife_server_to_local)
             .def("GetLocalIDByServerID",  &lua_alife_local_by_server)
             .def("GetLocalItemIDByHostID", &lua_alife_local_item_by_host)
+            .def("SquadAnchor",           &lua_alife_squad_anchor)
+            .def("HostIdIsSquad",         &lua_alife_host_id_is_squad)
             .def("PinShadow",             &lua_alife_pin_shadow)
             .def("SendPeerNpcKilled",     &lua_alife_peer_npc_killed)
             .def("SendGetTask",              &lua_alife_send_get_task)

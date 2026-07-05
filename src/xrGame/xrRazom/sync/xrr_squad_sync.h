@@ -48,4 +48,19 @@ namespace XrrSquadSync
     // beacon + map spot) is being torn down; drop local anchor state but KEEP
     // the registry entries (delta-only resync after transition).
     void invalidate_local_anchors();
+
+    // Peer: task-anchor lookup (Phase 2 — quest markers on squads). Given a
+    // host-space server id that is either a registry squad's srv id or its
+    // commander's srv id, returns the local anchor id for that squad — the
+    // commander's mirror when online, otherwise an on-demand beacon — and
+    // stamps a task-reference time on the squad so render()'s not-shown path
+    // keeps the beacon alive while a task rides it. Returns u16(-1) when
+    // host_id is not a registry squad (caller falls through to the shadow
+    // chain). Host-side: always u16(-1).
+    u16 anchor_for_host_id(u32 host_id);
+
+    // Host: true when host_id is a tracked squad's srv id or its commander's
+    // srv id. Used by the task drift-rebroadcast gate (squad targets are
+    // tracked peer-side through the registry, so drift sends are redundant).
+    bool host_id_is_squad(u32 host_id);
 }
