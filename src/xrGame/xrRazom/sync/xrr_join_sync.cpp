@@ -410,15 +410,6 @@ void role_markers(HSteamNetConnection conn, u64 netid, lua_State* L)
         total, c.chunks(), netid);
 }
 
-// ── Faction-squad spots (warfare friendly squads on host's level) ────────────
-
-// Delegates to C++ XrrPdaSync — collector + dedup state moved to
-// src/xrGame/xrRazom/sync/xrr_pda_sync.cpp emit_faction_join_bulk.
-void faction_spots(HSteamNetConnection conn, u64 netid, lua_State* /*L*/)
-{
-    XrrPdaSync::emit_faction_join_bulk(conn, netid);
-}
-
 // ── Stash spots ──────────────────────────────────────────────────────────────
 
 // Delegates to C++ XrrPdaSync — collector + discovery state moved there.

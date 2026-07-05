@@ -15,6 +15,8 @@
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "script_engine.h"
 
+#include "xrRazom/core/xrr_engine_bridge.h" // xrRazom: proxy personal-goodwill fallback
+
 
 //////////////////////////////////////////////////////////////////////////
 
@@ -143,6 +145,17 @@ CHARACTER_GOODWILL RELATION_REGISTRY::GetGoodwill(u16 from, u16 to) const
 			return relation.Goodwill();
 		}
 	}
+
+	// xrRazom: player-dummy proxies inherit the actor's personal relations — quest
+	// scripts force-set NPC goodwill toward the actor only, so without this fallback
+	// story NPCs made neutral/friendly to the actor stay community-hostile to peer
+	// proxies. An explicit from→to entry (above) always wins. No-op outside a session.
+	{
+		int xrr_gw;
+		if (xrr_proxy_goodwill_fallback(from, to, xrr_gw))
+			return xrr_gw;
+	}
+
 	//если отношение еще не задано, то возвращаем нейтральное
 	return NEUTRAL_GOODWILL;
 }

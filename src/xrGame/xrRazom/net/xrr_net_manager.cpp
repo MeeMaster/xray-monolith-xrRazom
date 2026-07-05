@@ -13,6 +13,7 @@
 #include "../player/xrr_player_lean.h"
 #include "../player/xrr_proxy_stalker.h"  // CProxyStalker::is_scoped() — scope crow tier
 #include "../sync/xrr_pda_sync.h"
+#include "../sync/xrr_squad_sync.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_world_items.h"
@@ -438,6 +439,7 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
 
         release_peer_proxy(netid);
         m_ai_broadcast.prune_peer(netid);   // drop this peer's per-entity AI baselines
+        XrrSquadSync::on_peer_disconnected(netid);  // forget squad bulk-sent tick (fresh full snapshot on reconnect)
         m_peer_db.mark_disconnected(nick.c_str());
         m_players.remove_peer(netid);
 
@@ -853,6 +855,7 @@ void XrrNetManager::update(lua_State* L)
     }
 
     XrrPdaSync::update();
+    XrrSquadSync::update();
 
     update_connection_health();
 
@@ -1428,6 +1431,7 @@ void XrrNetManager::end_session()
     xrr_corpse_sync_reset();
     xrr_heli_sync_reset();
     XrrPdaSync::on_session_end();
+    XrrSquadSync::clear();
     xrr_nameplates_reset();
     xrr_tags_clear();
     xrr_chat_clear();          // global chat history — only end_session clears it

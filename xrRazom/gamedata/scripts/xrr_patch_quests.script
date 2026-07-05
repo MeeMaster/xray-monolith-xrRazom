@@ -639,8 +639,17 @@ function apply()
                     _target_pos_sent[self.id] = { pos = vector():set(se.position), t = time_global() }
                 elseif time_global() - sent.t > 5000
                        and se.position:distance_to_sqr(sent.pos) > 2500 then
-                    printf("[xrRazom][quest] check_task target DRIFT id=%s -> rebroadcast", self.id)
-                    broadcast_task(self.id)
+                    if XrrAlife():HostIdIsSquad(self.current_target) then
+                        -- Squad target: peers track it through the squad
+                        -- registry (Phase 2) — the drift re-broadcast is
+                        -- redundant traffic. Refresh the baseline so this
+                        -- branch stays quiet until the next 50 m of travel.
+                        sent.pos = vector():set(se.position)
+                        sent.t = time_global()
+                    else
+                        printf("[xrRazom][quest] check_task target DRIFT id=%s -> rebroadcast", self.id)
+                        broadcast_task(self.id)
+                    end
                 end
             end
         end

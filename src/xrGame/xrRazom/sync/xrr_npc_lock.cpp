@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "xrr_npc_lock.h"
+#include "xrr_trade_sync.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
@@ -168,6 +169,14 @@ void xrr_on_talk_dialog_closed(u16 npc_local_id)
     {
         xrr_send_npc_unlock(xrr_pending_npc_lock_host_id());
         xrr_clear_pending_npc_lock();
+
+        // A stock request may still be in flight (host defers the response
+        // behind a buy_supplies restock). The peer just left the conversation
+        // — a late response must not pop the trade window open mid-walk.
+        // Clearing the pending flag makes it reconcile silently (open_ui=false
+        // in handle_trader_stock_resp) and mark the trader synced, so the next
+        // talk+trade opens instantly with correct stock.
+        xrr_trade_set_stock_pending(false);
     }
 }
 

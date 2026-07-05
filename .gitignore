@@ -6,6 +6,7 @@
 .claude/settings.local.json
 .claude/settings.json
 .claude/worktrees
+.claude/memory
 
 # exclude binaries and temporary files
 _build/

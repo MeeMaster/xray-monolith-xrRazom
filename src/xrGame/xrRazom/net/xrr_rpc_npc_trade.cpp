@@ -379,7 +379,7 @@ static void handle_npc_unlock(lua_State* /*L*/, XrrReader& rd, HSteamNetConnecti
 
 // ── Trader sync handlers ─────────────────────────────────────────────────────
 
-static void handle_trader_stock(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
+static void handle_trader_stock(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
     u32 npc_host_id = rd.r_u32();
     auto* mgr = XrrNetManager::get();
@@ -388,6 +388,25 @@ static void handle_trader_stock(lua_State* /*L*/, XrrReader& rd, HSteamNetConnec
     if (!xrr_npc_lock_is_held_by(npc_host_id, sender))
     {
         Msg("![xrRazom] handle_trader_stock: peer does not hold lock for npc=%u", npc_host_id);
+        return;
+    }
+
+    // Refresh the trader's stock the way vanilla does for the host actor
+    // (trade_manager.update → buy_supplies, self-gated on resupply_time).
+    // Vanilla's only trigger is host-actor proximity / dialog, so a trader far
+    // from the host actor never restocked and its ruck held only the natural
+    // loadout ammo — the peer's trade window came up near-empty.
+    lua_pushnumber(L, npc_host_id);
+    xrr_lua_call_safe(L, "xrr_prepare_trader_stock", 1);
+
+    // If buy_supplies just spawned items they materialize in CInventory a few
+    // frames from now — park the response on the restock-diff tick so the
+    // peer's first stock is complete (the diff excludes this peer; everyone
+    // else still gets TRADER_DELTA).
+    if (xrr_host_restock_pending(static_cast<u16>(npc_host_id)))
+    {
+        xrr_host_defer_stock_send(static_cast<u16>(npc_host_id), sender);
+        Msg("[xrRazom] handle_trader_stock: npc=%u restocking, response deferred", npc_host_id);
         return;
     }
 

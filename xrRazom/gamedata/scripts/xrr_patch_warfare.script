@@ -119,6 +119,48 @@ local function process_manual_capture_mp(smart)
     end
 end
 
+-- ── Squad-registry warfare bridge (read by C++ XrrSquadSync) ─────────────────
+-- Warfare replaces sim_squad_scripted:show() with a campaign-map display for
+-- squads registered_with_warfare (whole-map / fog-of-war, no PDA gate). That
+-- flag is Lua-only state the C++ host scan can't see, so the host reads the
+-- registered set here once per scan and tags those squads on the wire; peers
+-- then render them with the warfare rules instead of the normal same-level PDA
+-- display. Off warfare, _G.WARFARE is false and the set is empty → C++ tags
+-- nothing → every squad keeps the normal path (host/peer already match).
+
+-- Host → C++: registered warfare squad server-ids as a count-first array
+-- ({ n, id1, ..., idn }) — matches the xrr_lua_collect_table read convention on
+-- the C++ side (reads out[1] as the count, then the ids).
+function xrr_collect_warfare_squads()
+    local out = { 0 }
+    if _G.WARFARE and warfare and warfare.registered_squads then
+        local n = 0
+        for _faction, tbl in pairs(warfare.registered_squads) do
+            for id, _tgt in pairs(tbl) do
+                n = n + 1
+                out[n + 1] = id
+            end
+        end
+        out[1] = n
+    end
+    return out
+end
+
+-- Peer → C++: this install's own warfare map-display options (per-install
+-- ui_options — each player's own fog-of-war / hide preference, not synced).
+-- Returns { fog_of_war 0/1, fog_of_war_distance, hide_unfriendly 0/1 } or nil
+-- when warfare options aren't loaded (C++ then defaults to whole-map + show-all).
+function xrr_get_warfare_display_opts()
+    local o = warfare_options and warfare_options.options
+    if not (o) then return nil end
+    return { o.fog_of_war and 1 or 0,
+             tonumber(o.fog_of_war_distance) or 0,
+             o.hide_unfriendly_squads and 1 or 0 }
+end
+
+_G.xrr_collect_warfare_squads   = xrr_collect_warfare_squads
+_G.xrr_get_warfare_display_opts = xrr_get_warfare_display_opts
+
 function apply()
     if not (smart_terrain_warfare and smart_terrain_warfare.process_manual_capture) then
         log("[xrRazom] xrr_patch_warfare: smart_terrain_warfare missing — skipped")

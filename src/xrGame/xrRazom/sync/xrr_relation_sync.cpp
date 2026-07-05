@@ -4,6 +4,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_engine_bridge.h"      // xrr_is_player_dummy / xrr_proxy_goodwill_fallback
 #include "../core/xrr_lua_call.h"
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_peer_db.h"
@@ -135,6 +136,29 @@ void xrr_restore_proxy_relations(u16 new_proxy_id, const PeerPlayerData& pd)
         new_proxy_id, pd.relation_community.size(), restored, pd.relation_personal.size());
 }
 
+// ── Personal-goodwill fallback: a proxy inherits the actor's quest relations ──
+// Bridge function, called from RELATION_REGISTRY::GetGoodwill when no explicit
+// from→to personal entry exists (see xrr_engine_bridge.h for the full rationale).
+// Reads the raw registry map — never calls GetGoodwill — so there is no recursion.
+
+bool xrr_proxy_goodwill_fallback(u16 from, u16 to, int& goodwill)
+{
+    if (!xrr_is_player_dummy(to)) return false;
+
+    CActor* actor = Actor();
+    if (!actor || from == actor->ID()) return false;
+
+    const RELATION_DATA* rel =
+        RELATION_REGISTRY::relation_registry().registry().objects_ptr(from);
+    if (!rel) return false;
+
+    auto it = rel->personal.find(actor->ID());
+    if (it == rel->personal.end()) return false;
+
+    goodwill = it->second.Goodwill();
+    return true;
+}
+
 // ── Host-side: send relation state to the owning peer ────────────────────────
 
 void xrr_send_relation_sync(u16 proxy_id)
@@ -199,16 +223,17 @@ void xrr_send_relation_sync(u16 proxy_id)
             CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
             if (!st || st->ID() == proxy_id || st->is_proxy_player()) continue;
 
-            const RELATION_DATA* npc_rel =
-                RELATION_REGISTRY::relation_registry().registry().objects_ptr(st->ID());
-            if (!npc_rel) continue;
-            auto pit = npc_rel->personal.find(proxy_id);
-            if (pit == npc_rel->personal.end() || pit->second.Goodwill() == 0) continue;
+            // Effective goodwill (GetGoodwill), not the raw map entry — so the
+            // actor-inherited fallback (xrr_proxy_goodwill_fallback) reaches the
+            // peer too: quest NPCs force-set neutral to the actor show a neutral
+            // crosshair over the peer's mirrors, matching the host's behaviour.
+            const CHARACTER_GOODWILL gw = RELATION_REGISTRY().GetGoodwill(st->ID(), proxy_id);
+            if (gw == 0) continue;
 
             const u32 uid = xrr_uid_for_host_id(st->ID());
             if (uid == 0) continue;
             w.w_u32(uid);
-            w.w_s32(pit->second.Goodwill());
+            w.w_s32(gw);
             ++pers_count;
         }
     }

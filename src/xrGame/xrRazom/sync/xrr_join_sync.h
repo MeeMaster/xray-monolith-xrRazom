@@ -18,7 +18,6 @@ namespace XrrJoinSync
     void time_sync    (HSteamNetConnection conn, u64 netid);
     void weather_sync (HSteamNetConnection conn, u64 netid);
     void role_markers (HSteamNetConnection conn, u64 netid, lua_State* L);
-    void faction_spots(HSteamNetConnection conn, u64 netid, lua_State* L);
     void stash_spots  (HSteamNetConnection conn, u64 netid, lua_State* L);
     void interactables(HSteamNetConnection conn, u64 netid, lua_State* L);
     void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L);

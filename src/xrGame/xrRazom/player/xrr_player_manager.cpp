@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_player_manager.h"
 #include "../sync/xrr_join_sync.h"
+#include "../sync/xrr_squad_sync.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include <algorithm>
@@ -116,7 +117,6 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::tasks        (conn, netid, L);
     XrrJoinSync::actor_pstor  (conn, netid, L);
     XrrJoinSync::role_markers (conn, netid, L);
-    XrrJoinSync::faction_spots(conn, netid, L);
 
     // Gate-open sentinel: empty payload, marks end of Phase A.
     Msg("[xrRazom] HOST: sending JOIN_PRE_COMPLETE to peer %llu", netid);
@@ -133,6 +133,10 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     // reconstruct inited_time = now − elapsed and resume a mid-surge in phase.
     XrrJoinSync::emission     (conn, netid, L);
     XrrJoinSync::stash_spots    (conn, netid, L);
+    // Squad registry: full snapshot on first join, delta-only catch-up on a
+    // level-transition re-join (Phase B — peer-local state, doesn't feed the
+    // first-update gate; replaces the retired faction_spots emit).
+    XrrSquadSync::emit_join_bulk(conn, netid);
     XrrJoinSync::interactables  (conn, netid, L);
     XrrJoinSync::anomaly_zones  (conn, netid, L);
     XrrJoinSync::torrid_zones   (conn, netid);
