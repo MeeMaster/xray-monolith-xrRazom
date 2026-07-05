@@ -86,5 +86,15 @@ void xrr_host_restock_schedule(u16 npc_id);
 // and broadcasts TRADER_DELTA for any new items.
 void xrr_tick_restock_diffs();
 
+// True if a restock diff is scheduled for this NPC (buy_supplies just spawned
+// items that haven't materialized in CInventory yet).
+bool xrr_host_restock_pending(u16 npc_id);
+
+// Defer the TRADER_STOCK_RESP for this NPC until its restock diff processes.
+// The diff broadcast excludes `requester` — it receives the complete stock
+// instead (delta + full-stock to the same peer would double-spawn: the peer's
+// reconcile can't see delta items still materializing in its mirror).
+void xrr_host_defer_stock_send(u16 npc_id, HSteamNetConnection requester);
+
 // ── Cleanup ──────────────────────────────────────────────────────────────────
 void xrr_trade_sync_clear();

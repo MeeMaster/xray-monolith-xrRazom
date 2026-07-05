@@ -350,6 +350,21 @@ function xrr_is_treasure_box(box_id)
         and treasure_manager.caches[box_id] == true) or false
 end
 
+-- Host: vanilla-equivalent stock refresh before serving a peer's TRADER_STOCK
+-- request (handle_trader_stock, xrr_rpc_npc_trade.cpp). Vanilla only restocks
+-- a trader near the HOST actor (npc_on_update proximity / dialog flow), so a
+-- trader hundreds of metres from the host never ran buy_supplies and the peer
+-- got just the natural loadout ammo. trade_manager.update self-gates on
+-- resupply_time — a no-op when stock is fresh. Any spawns route through the
+-- buy_supplies restock hook, which defers the stock response until the items
+-- materialize (xrr_host_restock_* in xrr_trade_sync.cpp).
+function xrr_prepare_trader_stock(npc_id)
+    local npc = level.object_by_id(npc_id)
+    if npc and IsStalker(npc) and npc:alive() then
+        trade_manager.update(npc, false)
+    end
+end
+
 -- ============================================================
 -- PDA RANKINGS / NPC MESSAGES (host handlers)
 -- ============================================================
@@ -376,5 +391,6 @@ _G.OnPeerQuicksaveRequest   = OnPeerQuicksaveRequest
 _G.xrr_on_stash_cleaned     = xrr_on_stash_cleaned
 _G.xrr_ensure_box_loot      = xrr_ensure_box_loot
 _G.xrr_is_treasure_box      = xrr_is_treasure_box
+_G.xrr_prepare_trader_stock = xrr_prepare_trader_stock
 _G.OnRankingRequest          = OnRankingRequest
 _G.OnPdaAction               = OnPdaAction
