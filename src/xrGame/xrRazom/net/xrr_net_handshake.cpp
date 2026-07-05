@@ -88,7 +88,12 @@
 //      per-install display language + font_prefix (localization.ltx), not addon
 //      content, so an English host and a Russian peer no longer hash differently
 //      and hard-reject each other as a spurious mod mismatch.
-static constexpr u8 XRR_PROTOCOL_VERSION = 33;
+//  34: new SQUAD_REGISTRY (0x98) / JOIN_SQUAD_REGISTRY (0x99) — host-authoritative
+//      squad registry sync (UPSERT/MOVE/REMOVE deltas + chunked join snapshot) so
+//      peers see every same-level squad's PDA mark with fresh off-bubble positions;
+//      replaces the retired faction-spot pipeline (JOIN_FACTION_SPOTS + MAP_SPOT_DELTA
+//      FACTION_* handlers dropped, codes reserved).
+static constexpr u8 XRR_PROTOCOL_VERSION = 34;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

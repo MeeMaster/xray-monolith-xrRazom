@@ -100,6 +100,8 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::PLAYER_ITEM_DROP:      return "PL_ITEM_DR";
     case XrrMsgType::PLAYER_ITEM_PICKUP:    return "PL_ITEM_PU";
     case XrrMsgType::MAP_SPOT_DELTA:        return "MAP_SPOT_D";
+    case XrrMsgType::SQUAD_REGISTRY:        return "SQUAD_REG";
+    case XrrMsgType::JOIN_SQUAD_REGISTRY:   return "JOIN_SQD_R";
     case XrrMsgType::JOIN_FACTION_SPOTS:    return "JOIN_FAC_S";
     case XrrMsgType::JOIN_PRE_COMPLETE:     return "JOIN_PRE_C";
     case XrrMsgType::JOIN_STASH_SPOTS:      return "JOIN_STASH";

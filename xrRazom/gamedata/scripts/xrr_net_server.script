@@ -96,9 +96,10 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
     -- [DEFERRED Phase 5.6] Ongoing tasks (axr_task_manager.ongoing_tasks) —
     -- replace with typed ONGOING_TASK_SYNC message once C++ writer is added.
 
-    -- Map spots are now shipped by the C++ XrrJoinSync::role_markers /
-    -- faction_spots writers from sync_join_all; mid-session deltas go through
-    -- MAP_SPOT_DELTA. No Lua-level join trigger is needed.
+    -- Map spots are now shipped by the C++ XrrJoinSync::role_markers writer
+    -- from sync_join_all; mid-session deltas go through MAP_SPOT_DELTA. Faction/
+    -- warfare squad marks are host-authoritative via the squad registry
+    -- (XrrSquadSync::emit_join_bulk + SQUAD_REGISTRY). No Lua join trigger needed.
 
     -- Stash/backpack sync — active but a no-op until xrr_patch_items is loaded.
     -- treasure_manager.sync_all_stashes is injected by xrr_patch_items.script; the guard

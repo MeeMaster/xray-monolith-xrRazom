@@ -385,8 +385,8 @@
     <ClCompile Include="sync\xrr_pda_sync.cpp" />
     <ClCompile Include="sync\xrr_pda_sterrain.cpp" />
     <ClCompile Include="sync\xrr_pda_role.cpp" />
-    <ClCompile Include="sync\xrr_pda_faction.cpp" />
     <ClCompile Include="sync\xrr_pda_stash.cpp" />
+    <ClCompile Include="sync\xrr_squad_sync.cpp" />
     <ClCompile Include="sync\xrr_pstor_serialize.cpp" />
     <ClCompile Include="sync\xrr_sound_send.cpp" />
     <ClCompile Include="sync\xrr_npc_lock.cpp" />
@@ -419,6 +419,7 @@
     <ClInclude Include="sync\xrr_artifact_sync.h" />
     <ClInclude Include="sync\xrr_pda_sync.h" />
     <ClInclude Include="sync\xrr_pda_detail.h" />
+    <ClInclude Include="sync\xrr_squad_sync.h" />
     <ClInclude Include="sync\xrr_pstor_serialize.h" />
     <ClInclude Include="sync\xrr_pstor_types.h" />
     <ClInclude Include="sync\xrr_npc_lock.h" />

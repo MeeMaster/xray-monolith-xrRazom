@@ -12,6 +12,7 @@
 #include "../sync/xrr_achievement_sync.h"
 #include "../sync/xrr_route_sync.h"
 #include "../sync/xrr_encyclopedia_sync.h"
+#include "../sync/xrr_squad_sync.h"
 #include "Level.h"
 #include "actor_defs.h"
 #include "Actor.h"
@@ -323,6 +324,10 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         }
     }
     XrrPdaSync::invalidate_stale_stash_anchors();
+    // Squad registry: drop local anchors/beacons/spots (they die with the old
+    // level's a-life + map manager) but KEEP the registry entries — the host
+    // resyncs it delta-only via the emit_join_bulk catch-up path on re-ready.
+    XrrSquadSync::invalidate_local_anchors();
 
     // Snapshot before Lua call — OnLoadLevel calls SetGameLoaded(false) which
     // clears the flag, so we can't rely on is_game_loaded() afterwards.
@@ -612,20 +617,6 @@ static void handle_join_map_spots(lua_State* L, XrrReader& rd)
     }
 }
 
-static void handle_join_faction_spots(lua_State* /*L*/, XrrReader& rd)
-{
-    u16 count = rd.r_u16();
-    Msg("[xrRazom][PDA] JOIN_FACTION_SPOTS recv: count=%u", count);
-    XrrPdaSync::recv_join_faction_begin();
-    for (u16 i = 0; i < count; ++i)
-    {
-        u32 squad_srv = rd.r_u32();
-        u32 comm_srv  = rd.r_u32();
-        u8  fac_id    = rd.r_u8();
-        XrrPdaSync::recv_join_faction_spot(squad_srv, comm_srv, fac_id);
-    }
-}
-
 static void handle_join_stash_spots(lua_State* /*L*/, XrrReader& rd)
 {
     u16 count = rd.r_u16();
@@ -874,8 +865,8 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         handle_join_map_spots(L, rd);
         return true;
 
-    case XrrMsgType::JOIN_FACTION_SPOTS:
-        handle_join_faction_spots(L, rd);
+    case XrrMsgType::JOIN_SQUAD_REGISTRY:
+        XrrSquadSync::recv_join_chunk(rd);
         return true;
 
     case XrrMsgType::JOIN_STASH_SPOTS:

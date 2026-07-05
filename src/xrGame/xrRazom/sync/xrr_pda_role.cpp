@@ -197,6 +197,15 @@ bool is_role_spot(pcstr spot_type)
     return false;
 }
 
+bool role_spot_on_srv(u32 srv_id)
+{
+    // Peer-side: s_tracked holds only srv ids with at least one live role
+    // marker (apply_remove_local erases the entry once its last spot is gone),
+    // so mere presence answers "is a role marker on this commander". Empty on
+    // the host, which never populates s_tracked — returns false there.
+    return s_tracked.find(srv_id) != s_tracked.end();
+}
+
 void recv_delta_role_add(u32 srv_id, pcstr spot_type)
 {
     XrrNetManager* mgr = XrrNetManager::get();

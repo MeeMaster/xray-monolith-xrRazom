@@ -704,9 +704,10 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
     end
 end
 
--- Join map-spot dispatch (sterrain, role markers, faction spots) is in C++:
--- xrr_rpc_join.cpp::handle_join_map_spots / handle_join_faction_spots →
--- XrrPdaSync::recv_join_*.
+-- Join map-spot dispatch (sterrain, role markers) is in C++:
+-- xrr_rpc_join.cpp::handle_join_map_spots → XrrPdaSync::recv_join_*.
+-- Faction/warfare squad marks are host-authoritative and ride the squad
+-- registry instead (JOIN_SQUAD_REGISTRY → XrrSquadSync::recv_join_chunk).
 
 -- End of Phase A bulk. The peer's vanilla first-update runs fill_primary_objects
 -- on its own; but if first-update already ran before this bulk landed
