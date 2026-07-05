@@ -1834,6 +1834,17 @@ BOOL CWeapon::CheckForMisfire()
 {
 	if (OnClient()) return FALSE;
 
+	// xrRazom: peer proxies (host side) and mirror NPCs (peer side) replay
+	// their owner's shots verbatim — misfire is decided on the owning machine.
+	// Rolling it here (or running the rank-keyed jam script for a profile-less
+	// clone) both desyncs and crashes. Never misfire for a replayed weapon.
+	if (CObject* parent = H_Parent())
+	{
+		const u16 pid = parent->ID();
+		if (xrr_is_player_dummy(pid) || xrr_is_mirror_npc(pid))
+			return FALSE;
+	}
+
 	float rnd = ::Random.randF(0.f, 1.f);
 	float mp = GetConditionMisfireProbability();
 	if (rnd < mp)
