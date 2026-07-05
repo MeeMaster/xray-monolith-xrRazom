@@ -36,6 +36,19 @@ static bool s_trade_open_pending = false;
 static bool s_stock_pending      = false;
 static xr_set<u32> s_synced_traders;
 
+// Peer: when the last TRADER_STOCK request went out; gates re-requests while a
+// response is in flight (see xrr_trade_request_stock_if_needed).
+static u32 s_stock_request_sent_ms = 0;
+static constexpr u32 STOCK_REQUEST_RETRY_MS = 5000;
+
+// Peer: host_id → time of the last full-stock reconcile. A second
+// TRADER_STOCK_RESP inside this window is NOT reconciled: the first
+// reconcile's spawns are still materializing (alife create lags CInventory by
+// frames), so a re-reconcile can't see them and would spawn the whole stock
+// again. Deltas keep the stock current; a genuine re-sync is never this close.
+static xr_map<u32, u32> s_last_stock_reconcile;
+static constexpr u32 STOCK_RECONCILE_COOLDOWN_MS = 3000;
+
 void xrr_trade_set_open_pending(bool v)  { s_trade_open_pending = v; }
 bool xrr_trade_is_open_pending()         { return s_trade_open_pending; }
 void xrr_trade_set_stock_pending(bool v) { s_stock_pending = v; }
@@ -441,7 +454,25 @@ bool xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui)
         return true;
     }
 
-    reconcile_trader_inventory(owner, cont_obj, host_items, trader_money, local_id);
+    // Duplicate-response guard: skip the destructive reconcile if one just ran
+    // for this trader (crossing responses from a request retry / dialog
+    // close-reopen race). Money + synced + UI-open still apply.
+    auto lit = s_last_stock_reconcile.find(npc_host_id);
+    const bool reconcile_on_cooldown =
+        lit != s_last_stock_reconcile.end() &&
+        Device.dwTimeGlobal - lit->second < STOCK_RECONCILE_COOLDOWN_MS;
+
+    if (reconcile_on_cooldown)
+    {
+        owner->set_money(trader_money, false);
+        Msg("[xrRazom] receive_trader_stock: npc=%u duplicate response, reconcile skipped",
+            local_id);
+    }
+    else
+    {
+        s_last_stock_reconcile[npc_host_id] = Device.dwTimeGlobal;
+        reconcile_trader_inventory(owner, cont_obj, host_items, trader_money, local_id);
+    }
     s_synced_traders.insert(npc_host_id);
 
     if (open_trade_ui)
@@ -659,6 +690,7 @@ void xrr_tick_pending_trader_stock()
         CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj);
         if (!owner) { ++i; continue; }
 
+        s_last_stock_reconcile[ps.host_id] = Device.dwTimeGlobal;
         reconcile_trader_inventory(owner, obj, ps.items, ps.money, local_id);
         s_synced_traders.insert(ps.host_id);
         Msg("[xrRazom] pending_trader_stock: applied host=%u local=%u items=%u",
@@ -782,6 +814,23 @@ struct PendingRestockDiff
 static xr_vector<PendingRestockDiff> s_pending_restocks;
 static constexpr u32 RESTOCK_DIFF_DELAY_MS = 800;
 
+// npc_id → peer awaiting a deferred TRADER_STOCK_RESP: its stock request
+// triggered (or raced) a buy_supplies restock, so the response waits for the
+// restock diff tick where the new items have materialized in CInventory.
+static xr_map<u16, HSteamNetConnection> s_deferred_stock_requests;
+
+bool xrr_host_restock_pending(u16 npc_id)
+{
+    for (size_t i = 0; i < s_pending_restocks.size(); ++i)
+        if (s_pending_restocks[i].npc_id == npc_id) return true;
+    return false;
+}
+
+void xrr_host_defer_stock_send(u16 npc_id, HSteamNetConnection requester)
+{
+    s_deferred_stock_requests[npc_id] = requester;
+}
+
 // Engine-bridge (UIActorMenuTrade.cpp): two-phase traded-item capture.
 // The UI loop snapshots each item BEFORE TransferItems mutates it, then
 // commit routes the set after the transfer. Capture is gated by
@@ -846,7 +895,18 @@ bool xrr_trade_request_stock_if_needed(u16 npc_local_id)
         host_id = npc_local_id;
     if (xrr_trade_is_synced(host_id)) return false;  // deltas keep it current
 
+    // In-flight gate: the response can lag (host may defer it behind a
+    // buy_supplies restock), and trade-button spam must not send duplicate
+    // requests — two responses crossing the spawn-materialization window
+    // double-spawn the entire stock (see the reconcile cooldown in
+    // xrr_receive_trader_stock). Keep the UI deferred; re-request only if the
+    // response looks lost.
+    if (xrr_trade_is_stock_pending() &&
+        Device.dwTimeGlobal - s_stock_request_sent_ms < STOCK_REQUEST_RETRY_MS)
+        return true;
+
     xrr_trade_set_stock_pending(true);
+    s_stock_request_sent_ms = Device.dwTimeGlobal;
     xrr_request_trader_stock(npc_local_id);
     return true;
 }
@@ -924,13 +984,28 @@ void xrr_tick_restock_diffs()
         u16 npc_id = s_pending_restocks[i].npc_id;
         s_pending_restocks.erase(s_pending_restocks.begin() + i);
 
+        // A peer's stock request may be parked on this diff (see
+        // handle_trader_stock) — flush it on EVERY exit path so the peer's
+        // trade UI never hangs on stock_pending.
+        HSteamNetConnection requester = k_HSteamNetConnection_Invalid;
+        auto rq = s_deferred_stock_requests.find(npc_id);
+        if (rq != s_deferred_stock_requests.end())
+        {
+            requester = rq->second;
+            s_deferred_stock_requests.erase(rq);
+        }
+        auto flush_deferred_stock = [&]() {
+            if (requester != k_HSteamNetConnection_Invalid)
+                xrr_send_trader_stock(requester, npc_id);
+        };
+
         auto snap_it = s_restock_snapshots.find(npc_id);
-        if (snap_it == s_restock_snapshots.end()) continue;
+        if (snap_it == s_restock_snapshots.end()) { flush_deferred_stock(); continue; }
 
         CObject* obj = Level().Objects.net_Find(npc_id);
-        if (!obj) { s_restock_snapshots.erase(snap_it); continue; }
+        if (!obj) { s_restock_snapshots.erase(snap_it); flush_deferred_stock(); continue; }
         CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj);
-        if (!owner) { s_restock_snapshots.erase(snap_it); continue; }
+        if (!owner) { s_restock_snapshots.erase(snap_it); flush_deferred_stock(); continue; }
 
         xr_set<u16> old_ids;
         for (size_t j = 0; j < snap_it->second.item_ids.size(); ++j)
@@ -942,13 +1017,16 @@ void xrr_tick_restock_diffs()
             if (!item) continue;
             if (old_ids.count(item->object().ID())) continue;
 
+            // Exclude the deferred-stock requester: it gets the complete
+            // stock below, and a delta on top would double-spawn on its side.
             broadcast_trade_delta_impl(npc_id, false,
                                        XrrItemSnapshot::from_item(item),
-                                       k_HSteamNetConnection_Invalid);
+                                       requester);
             ++deltas;
         }
 
         s_restock_snapshots.erase(snap_it);
+        flush_deferred_stock();
         if (deltas)
             Msg("[xrRazom] restock_diff: npc=%u new_items=%u", npc_id, deltas);
     }
@@ -1008,9 +1086,12 @@ void xrr_trade_sync_clear()
     s_pending_trade_time = 0;
     s_trade_open_pending       = false;
     s_stock_pending      = false;
+    s_stock_request_sent_ms = 0;
     s_pending_stocks.clear();
     s_synced_traders.clear();
+    s_last_stock_reconcile.clear();
     s_stock_chunks.clear();
     s_restock_snapshots.clear();
     s_pending_restocks.clear();
+    s_deferred_stock_requests.clear();
 }

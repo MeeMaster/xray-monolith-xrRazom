@@ -260,10 +260,10 @@
     <ClCompile Include="sync\xrr_pda_role.cpp">
       <Filter>sync</Filter>
     </ClCompile>
-    <ClCompile Include="sync\xrr_pda_faction.cpp">
+    <ClCompile Include="sync\xrr_pda_stash.cpp">
       <Filter>sync</Filter>
     </ClCompile>
-    <ClCompile Include="sync\xrr_pda_stash.cpp">
+    <ClCompile Include="sync\xrr_squad_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
     <ClCompile Include="sync\xrr_pstor_serialize.cpp">
@@ -390,6 +390,9 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_pda_sync.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_squad_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_pda_detail.h">

@@ -691,6 +691,26 @@ enum class XrrMsgType : u8
     // captured bone. action: 1 = grab, 0 = release.
     // Payload: u64 sender_netid, u32 uid, u8 action, u16 element.
     CORPSE_DRAG           = 0x97,
+
+    // --- Squad registry (Map/PDA domain) ---
+    // Host-authoritative mirror of every stalker squad (id, faction, commander,
+    // graph position) on all peers. Replaces the retired host-perspective
+    // faction-spot pipeline (JOIN_FACTION_SPOTS + MAP_SPOT_DELTA FACTION_*).
+    // The host scan-diffs its a-life squad set every ~2 s and broadcasts
+    // UPSERT/MOVE/REMOVE deltas; each peer renders vanilla-parity squad map
+    // spots from its own registry copy. See docs/plans/xrr_squad_registry_sync.md.
+
+    // SQUAD_REGISTRY — host → peers (reliable): squad delta. Leading u8 sub:
+    //   sub=1 UPSERT: u16 count × { u32 squad, u32 comm, u8 fac, u16 gvid, f32 x,y,z }
+    //   sub=2 MOVE:   u16 count × { u32 squad, u16 gvid, f32 x,y,z }
+    //   sub=3 REMOVE: u16 count × { u32 squad }
+    SQUAD_REGISTRY        = 0x98,
+
+    // JOIN_SQUAD_REGISTRY — host → joining peer (chunked): full squad snapshot,
+    // one [u16 count] × UPSERT-entry chunk per message. Sent once per connected
+    // peer; a level-transition re-join gets a delta-only catch-up on
+    // SQUAD_REGISTRY instead (the peer's registry survives transitions).
+    JOIN_SQUAD_REGISTRY   = 0x99,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

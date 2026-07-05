@@ -35,7 +35,6 @@ void on_session_end()
 {
     detail::sterrain_clear();
     detail::role_clear();
-    detail::faction_clear();
     detail::stash_clear();
     Msg("[xrRazom][PDA] session end");
 }
@@ -49,7 +48,6 @@ void update()
 
     const u32 now = Device.dwTimeGlobal;
     detail::role_tick(now);
-    detail::faction_tick(now);
 }
 
 // ── Lua-seam hooks ──────────────────────────────────────────────────────────
@@ -65,7 +63,6 @@ void on_lua_spot_added(u16 id, pcstr spot_type, pcstr hint, bool serializable)
     {
         if (is_sterrain_spot(spot_type)) { detail::sterrain_host_added(id, spot_type, hint); return; }
         if (is_role_spot(spot_type))     { detail::role_host_added(id, spot_type);     return; }
-        if (is_faction_spot(spot_type))  { detail::faction_host_added(id, spot_type);  return; }
         if (is_stash_spot(spot_type))    { detail::stash_host_added(id, spot_type, hint); return; }
     }
 }
@@ -81,7 +78,6 @@ void on_lua_spot_removed(u16 id, pcstr spot_type)
     {
         if (is_sterrain_spot(spot_type)) { detail::sterrain_host_removed(id, spot_type); return; }
         if (is_role_spot(spot_type))     { detail::role_host_removed(id, spot_type);     return; }
-        if (is_faction_spot(spot_type))  { detail::faction_host_removed(id, spot_type);  return; }
         if (is_stash_spot(spot_type))    { detail::stash_host_removed(id, spot_type);    return; }
     }
 
@@ -95,17 +91,13 @@ void on_lua_spot_removed(u16 id, pcstr spot_type)
 
 void on_entity_died(u16 local_id)
 {
+    // Peer-only: clean the dead mirror's role markers. The host has no
+    // per-family death hook anymore (faction squad death now surfaces as an
+    // ordinary REMOVE diff from XrrSquadSync::host_scan).
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active()) return;
-
-    if (mgr->is_host())
-    {
-        detail::faction_host_entity_died(local_id);
-        return;
-    }
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
 
     detail::role_peer_entity_died(local_id);
-    detail::faction_peer_entity_died(local_id);
 }
 
 // ── Outbound sends ─────────────────────────────────────────────────────────
@@ -115,8 +107,8 @@ void on_entity_died(u16 local_id)
 namespace {
     constexpr u8 ACT_ROLE_ADD        = 0x01;
     constexpr u8 ACT_ROLE_REMOVE     = 0x02;
-    constexpr u8 ACT_FACTION_ADD     = 0x03;
-    constexpr u8 ACT_FACTION_REMOVE  = 0x04;
+    // 0x03 / 0x04 RETIRED (faction add/remove) — squad marks moved to the
+    // host-authoritative SQUAD_REGISTRY channel; codes reserved, no sender.
     constexpr u8 ACT_STERRAIN_ADD    = 0x05;
     constexpr u8 ACT_STERRAIN_REMOVE = 0x06;
     constexpr u8 ACT_STASH_ADD       = 0x07;
@@ -170,30 +162,6 @@ void send_role_remove(u32 server_id, pcstr spot_type)
     w.w_u8(ACT_ROLE_REMOVE);
     w.w_u32(server_id);
     w.w_str(spot_type ? spot_type : "");
-    mgr->send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
-}
-
-void send_faction_add(u32 squad_srv, u32 commander_srv, u8 faction_id)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
-    Msg("[xrRazom][PDA] send FACTION_ADD squad=%u comm=%u fac=%u", squad_srv, commander_srv, faction_id);
-    XrrWriter w;
-    w.w_u8(ACT_FACTION_ADD);
-    w.w_u32(squad_srv);
-    w.w_u32(commander_srv);
-    w.w_u8(faction_id);
-    mgr->send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
-}
-
-void send_faction_remove(u32 squad_srv)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
-    Msg("[xrRazom][PDA] send FACTION_REMOVE squad=%u", squad_srv);
-    XrrWriter w;
-    w.w_u8(ACT_FACTION_REMOVE);
-    w.w_u32(squad_srv);
     mgr->send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
 }
 

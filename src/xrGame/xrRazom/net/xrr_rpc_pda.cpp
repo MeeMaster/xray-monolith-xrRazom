@@ -5,6 +5,7 @@
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_pda_sync.h"
+#include "../sync/xrr_squad_sync.h"
 #include "../player/xrr_player_manager.h"
 
 // ── PDA / task message handlers ──────────────────────────────────────────────
@@ -70,6 +71,9 @@ enum MapSpotDeltaAction : u8
 {
     MAP_SPOT_ROLE_ADD        = 0x01,
     MAP_SPOT_ROLE_REMOVE     = 0x02,
+    // 0x03 / 0x04 RETIRED — were MAP_SPOT_FACTION_ADD / _REMOVE. Squad marks
+    // moved to the host-authoritative SQUAD_REGISTRY channel. Codes left
+    // reserved so the remaining sterrain/stash values don't shift; no handler.
     MAP_SPOT_FACTION_ADD     = 0x03,
     MAP_SPOT_FACTION_REMOVE  = 0x04,
     // Smart-terrain warfare circles. Peer applies with the host's server id
@@ -110,22 +114,6 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         char spot_buf[128];
         xrr_copy_strview(spot_buf, spot);
         XrrPdaSync::recv_delta_role_remove(srv_id, spot_buf);
-        break;
-    }
-    case MAP_SPOT_FACTION_ADD:
-    {
-        u32 squad_srv = rd.r_u32();
-        u32 comm_srv  = rd.r_u32();
-        u8  fac_id    = rd.r_u8();
-        Msg("[xrRazom][PDA] MAP_SPOT_DELTA FACTION_ADD squad=%u comm=%u fac=%u", squad_srv, comm_srv, fac_id);
-        XrrPdaSync::recv_delta_faction_add(squad_srv, comm_srv, fac_id);
-        break;
-    }
-    case MAP_SPOT_FACTION_REMOVE:
-    {
-        u32 squad_srv = rd.r_u32();
-        Msg("[xrRazom][PDA] MAP_SPOT_DELTA FACTION_REMOVE squad=%u", squad_srv);
-        XrrPdaSync::recv_delta_faction_remove(squad_srv);
         break;
     }
     case MAP_SPOT_STERRAIN_ADD:
@@ -381,6 +369,7 @@ bool xrr_dispatch_pda_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::FORCED_TASK:          handle_forced_task(L, rd); return true;
     case XrrMsgType::TASK_SYNC_WITH:       handle_task_sync_with(L, rd); return true;
     case XrrMsgType::MAP_SPOT_DELTA:       handle_map_spot_delta(L, rd); return true;
+    case XrrMsgType::SQUAD_REGISTRY:       XrrSquadSync::recv_delta(rd); return true;
     case XrrMsgType::PEER_STASH_DEPLOY:    handle_peer_stash_deploy(L, rd, sender); return true;
     case XrrMsgType::QUEST_LIST_REQUEST:   handle_quest_list_request(L, rd, sender); return true;
     case XrrMsgType::QUEST_LIST_RESPONSE:  handle_quest_list_response(L, rd); return true;

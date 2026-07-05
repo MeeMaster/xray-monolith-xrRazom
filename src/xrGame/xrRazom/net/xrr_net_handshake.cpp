@@ -84,7 +84,20 @@
 //  32: new CORPSE_DRAG (0x97) — peer → host corpse-drag relay: the peer's PHCapture
 //      grab/release of a mirror corpse makes the host proxy PHCapture/PHRelease the
 //      authoritative ragdoll, which drags as the proxy follows and streams back.
-static constexpr u8 XRR_PROTOCOL_VERSION = 32;
+//  33: [string_table] skipped in config fingerprint — the section holds the
+//      per-install display language + font_prefix (localization.ltx), not addon
+//      content, so an English host and a Russian peer no longer hash differently
+//      and hard-reject each other as a spurious mod mismatch.
+//  34: new SQUAD_REGISTRY (0x98) / JOIN_SQUAD_REGISTRY (0x99) — host-authoritative
+//      squad registry sync (UPSERT/MOVE/REMOVE deltas + chunked join snapshot) so
+//      peers see every same-level squad's PDA mark with fresh off-bubble positions;
+//      replaces the retired faction-spot pipeline (JOIN_FACTION_SPOTS + MAP_SPOT_DELTA
+//      FACTION_* handlers dropped, codes reserved).
+//  35: SQUAD_REGISTRY / JOIN_SQUAD_REGISTRY UPSERT entry gains a trailing u8 flags
+//      byte (bit0 = registered_with_warfare) so peers render warfare-registered
+//      squads with the campaign-map rules (whole-map / fog-of-war, no PDA gate,
+//      per-peer warfare options) instead of the normal same-level PDA display.
+static constexpr u8 XRR_PROTOCOL_VERSION = 35;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,
@@ -92,6 +105,14 @@ static constexpr u8 XRR_PROTOCOL_VERSION = 32;
 // engine init. sections() is already sorted deterministically (by section name,
 // then by key within a section), so iteration order matches across machines.
 // Provenance metadata (filename/depth/insertionIndex) is intentionally excluded.
+//
+// [string_table] is skipped: it holds the display language + font_prefix (from
+// localization.ltx), which the player picks per-install and has nothing to do
+// with addon/spawn determinism. The translated text itself lives in
+// configs/text/<lang>/*.xml (loaded by CStringTable, not pSettings), so this is
+// the only language-varying section in the merged config. Without the skip, an
+// English host and a Russian peer would hash differently and hard-reject each
+// other as a mod mismatch.
 static u32 xrr_local_config_fingerprint()
 {
     static bool s_done = false;
@@ -105,6 +126,8 @@ static u32 xrr_local_config_fingerprint()
         for (const CInifile::Sect& sect : pSettings->sections())
         {
             pcstr sn = sect.Name.c_str();
+            if (sn && xr_strcmp(sn, "string_table") == 0)
+                continue;
             if (sn)
                 crc = crc32(sn, (u32)xr_strlen(sn), crc);
             for (const CInifile::Item& item : sect.Data)

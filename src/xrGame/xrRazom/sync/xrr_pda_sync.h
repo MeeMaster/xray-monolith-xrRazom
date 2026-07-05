@@ -76,6 +76,13 @@ namespace XrrPdaSync
     void recv_join_role_marker (pcstr spot_type, u32 srv_id);
     void append_role_to_join_bulk(JoinBulkChunker& c);
 
+    // Peer-side query: does the story NPC / squad commander with this server id
+    // currently carry a role marker on the peer's map? The squad registry
+    // render (xrr_squad_sync) calls it to suppress a squad's faction spot while
+    // its commander is a trader/mechanic/etc — matching vanilla
+    // sim_squad_scripted:show() show_disabled. Always false on the host.
+    bool role_spot_on_srv(u32 srv_id);
+
     // Death hook — called from xrr_alife_send.cpp xrr_on_entity_die for both
     // host and peer. Cleans peer-side role_tracked entries and removes the
     // markers from the local PDA. No-op on host (engine cleans itself up).
@@ -116,8 +123,6 @@ namespace XrrPdaSync
     void send_sterrain_remove(u32 server_id, pcstr spot_type);
     void send_role_add       (u32 server_id, pcstr spot_type);
     void send_role_remove    (u32 server_id, pcstr spot_type);
-    void send_faction_add    (u32 squad_srv, u32 commander_srv, u8 faction_id);
-    void send_faction_remove (u32 squad_srv);
     void send_stash_add      (u32 server_id, pcstr spot_type, pcstr section,
                               float x, float y, float z, u32 lvid, u16 gvid,
                               pcstr hint);
@@ -127,17 +132,8 @@ namespace XrrPdaSync
                                 u32 lvid, u16 gvid, pcstr hint,
                                 pcstr spot_type, pcstr item_section);
 
-    // ── Faction spot family (squad-anchored, PDA-tier-gated render) ──────────
-    // warfare_<faction>_spot — placed by smart_terrain_warfare.script on the
-    // squad's CSE_ALifeOnlineOfflineGroup id. Peer-side rendering filters
-    // by PDA tier (tier 2 = friends, tier 3 = friends + neutrals) and
-    // faction relations, and suppresses the spot if a role marker already
-    // occupies the squad commander.
-
-    bool is_faction_spot(pcstr spot_type);
-    void recv_delta_faction_add   (u32 squad_srv, u32 comm_srv, u8 fac_id);
-    void recv_delta_faction_remove(u32 squad_srv);
-    void recv_join_faction_begin();
-    void recv_join_faction_spot   (u32 squad_srv, u32 comm_srv, u8 fac_id);
-    void emit_faction_join_bulk   (HSteamNetConnection conn, u64 netid);
+    // Faction/warfare squad marks are no longer a PDA-spot family: they are
+    // host-authoritative and live in the squad registry (sync/xrr_squad_sync.*,
+    // SQUAD_REGISTRY / JOIN_SQUAD_REGISTRY). The old is_faction_spot /
+    // recv_*_faction / emit_faction_join_bulk API was retired with that move.
 }
