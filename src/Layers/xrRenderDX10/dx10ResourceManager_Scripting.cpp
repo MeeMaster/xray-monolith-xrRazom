@@ -468,6 +468,10 @@ void CResourceManager::LS_Unload()
 
 BOOL CResourceManager::_lua_HasShader(LPCSTR s_shader)
 {
+	// LSVM is a single unsynchronized lua_State shared by every shader-creating thread
+	// (main-thread ALife load vs the parallel level_load task). Serialize entry exactly
+	// like the xrRender variant of this file does - see ResourceManager_Scripting.cpp.
+	xrCriticalSectionGuard guard(creationGuard);
 	string256 undercorated;
 	for (int i = 0, l = xr_strlen(s_shader) + 1; i < l; i++)
 		undercorated[i] = ('\\' == s_shader[i]) ? '_' : s_shader[i];
@@ -482,6 +486,7 @@ BOOL CResourceManager::_lua_HasShader(LPCSTR s_shader)
 
 Shader* CResourceManager::_lua_Create(LPCSTR d_shader, LPCSTR s_textures)
 {
+	xrCriticalSectionGuard guard(creationGuard);
 	CBlender_Compile C;
 	Shader S;
 
