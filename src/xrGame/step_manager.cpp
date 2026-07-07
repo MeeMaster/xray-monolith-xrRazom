@@ -9,6 +9,7 @@
 #include "IKLimbsController.h"
 #include "GameObject.h"
 #include "../../xrServerEntities/script_engine.h"
+#include "xrRazom/core/xrr_engine_bridge.h"   // xrRazom: xrr_nearest_peer_dist_sq — footstep audibility near peers
 
 #ifdef	DEBUG
 BOOL debug_step_info = FALSE;
@@ -164,6 +165,18 @@ void CStepManager::update(bool b_hud_view)
 
 		float dist = m_object->Position().distance_to(Device.vCameraPosition);
 		bool b_play = dist < 50.0f; //meters
+
+		// xrRazom: footsteps are the AI's movement hearing — m_step_sound.play_next
+		// below owns the sound that feeds the AI event queue, so this camera-only
+		// gate leaves every NPC (and the peer's proxy) near a far-from-host peer
+		// MOVEMENT-DEAF: no step is ever emitted for their sound memory (doc-104 A1).
+		// Extend the audibility bubble to the nearest peer; xrr_nearest_peer_dist_sq
+		// returns -1 outside an active host session, so vanilla is unchanged.
+		if (!b_play)
+		{
+			const float peer_sq = xrr_nearest_peer_dist_sq(m_object->Position());
+			b_play = (peer_sq >= 0.f) && (peer_sq < 50.0f * 50.0f);
+		}
 
 		// получить параметры шага
 		SStepParam& step = m_step_info.params;
