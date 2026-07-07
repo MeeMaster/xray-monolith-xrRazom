@@ -234,6 +234,25 @@ extern int g_xrr_rpc_stats;
 extern int g_xrr_perf_probe;
 extern int g_xrr_perf_stutter_ms;
 
+// One active peer's view anchor: proxy position, body-yaw forward (unit-length
+// in XZ; zero when facing is unknown) and whether the peer is currently aiming
+// through a scope/binoculars. Mirrors XrrNetManager::PeerView field-for-field.
+struct XrrPeerAnchor { Fvector pos; Fvector fwd; bool scoped; };
+
+// Fills `out` with up to `max_count` active peer anchors; returns the count
+// written. Host-only (0 elsewhere — a peer's own local render pass already has
+// its own camera near its mirrors, no help needed; matches the host-only gate on
+// xrr_nearest_peer_dist_sq). For engine passes that anchor purely to the HOST
+// camera and have no other peer-awareness — currently: XRay::Engine::
+// CalculateBonesThread (EngineThreading.cpp), whose g_SpatialSpace->q_sphere query
+// is centered on Device.vCameraPosition_saved with no peer term at all, so an NPC
+// near a remote peer gets ZERO bone-matrix updates every frame (frozen eye/aim
+// bones, stale IK-driven root motion) regardless of think-rate/crow status — a
+// doc-108 finding, distinct from the retracted OPTIMIZE_CALCULATE_BONES LOD.
+// fwd/scoped drive the scoped long-range sightline tier there (doc-109).
+// Implemented in xrr_mirror_registry.cpp (reuses the same sched_peer_views cache).
+u32 xrr_peer_anchors(XrrPeerAnchor* out, u32 max_count);
+
 // Called from CDestroyablePhysicsObject::Hit / CExplosiveItem::Hit /
 // CBreakableObject::Hit / CHangingLamp::Hit when a destroyable world object is
 // damaged. Self-gating: returns true ("handled") on a connected peer with an

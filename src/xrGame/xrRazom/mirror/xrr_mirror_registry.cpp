@@ -603,6 +603,23 @@ float xrr_nearest_peer_dist_sq(const Fvector& pos)
     return best;
 }
 
+u32 xrr_peer_anchors(XrrPeerAnchor* out, u32 max_count)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return 0;   // host-only, matches xrr_nearest_peer_dist_sq
+
+    const xr_vector<XrrNetManager::PeerView>& pv = mgr->sched_peer_views();
+    u32 n = 0;
+    for (size_t i = 0; i < pv.size() && n < max_count; ++i)
+    {
+        out[n].pos    = pv[i].pos;
+        out[n].fwd    = pv[i].fwd;
+        out[n].scoped = pv[i].scoped;
+        ++n;
+    }
+    return n;
+}
+
 float xrr_nearest_actor_distance(const Fvector& obj_pos, float host_actor_dist)
 {
     // -1 on a peer / single-player / peerless host → vanilla path untouched.
