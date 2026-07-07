@@ -1330,7 +1330,6 @@ void CPHMovementControl::UpdateObjectBox(CPHCharacter* ach)
 	plane_k.set(pObject->XFORM().k.x, pObject->XFORM().k.z);
 	float R = _abs(poses_dir.dotproduct(plane_i) * cbox.x) + _abs(poses_dir.dotproduct(plane_k) * cbox.z);
 	R *= poses_dir.dotproduct(plane_cam);
-	CollisionDamageInfo()->Reinit();
 	Calculate(Fvector().set(0, 0, 0), Fvector().set(1, 0, 0), 0, 0, 0, 0);
 	m_character->SetObjectRadius(R);
 	ach->ChooseRestrictionType(rtStalker, 1.f, m_character);

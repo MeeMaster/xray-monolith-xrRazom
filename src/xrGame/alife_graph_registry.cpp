@@ -9,7 +9,6 @@
 #include "stdafx.h"
 #include "alife_graph_registry.h"
 #include "../xrEngine/x_ray.h"
-#include "alife_object_registry.h"
 #include "level.h"
 #include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_relocate_join_actor
 

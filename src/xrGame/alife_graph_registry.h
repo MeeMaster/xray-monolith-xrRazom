@@ -12,7 +12,6 @@
 #include "alife_level_registry.h"
 
 class CSE_ALifeCreatureActor;
-class CALifeObjectRegistry;
 
 class CALifeGraphRegistry
 {
