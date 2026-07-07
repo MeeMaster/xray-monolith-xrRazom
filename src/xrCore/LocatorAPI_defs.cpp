@@ -63,17 +63,25 @@ FS_Path::~FS_Path()
 
 void FS_Path::_set(LPCSTR add)
 {
+	// xrRazom MT hardening (doc 102): $level$ is rebound here during level load while
+	// parallel texture/level tasks concurrently read m_Path via _update. xr_free NULLs
+	// the member before the new string is published, so a concurrent reader crashes in
+	// strconcat (host CTD 2026-07-07 15:25). Publish the new string first and
+	// intentionally leak the old one (~bytes per level change) - freeing it under a
+	// live reader would just turn the NULL deref into a use-after-free.
 	// m_Add
 	R_ASSERT(add);
-	xr_free(m_Add);
+	LPSTR add_old = m_Add;
 	m_Add = xr_strlwr(xr_strdup(add));
+	(void)add_old;
 
 	// m_Path
 	string_path temp;
 	strconcat(sizeof(temp), temp, m_Root, m_Add);
 	if (temp[xr_strlen(temp) - 1] != '\\') xr_strcat(temp, "\\");
-	xr_free(m_Path);
+	LPSTR path_old = m_Path;
 	m_Path = xr_strlwr(xr_strdup(temp));
+	(void)path_old;
 }
 
 void FS_Path::_set_root(LPCSTR root)
