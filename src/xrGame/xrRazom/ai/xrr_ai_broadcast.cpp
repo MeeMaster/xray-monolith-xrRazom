@@ -961,7 +961,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     // transmission relevance is per receiving peer, and the host never receives
     // this stream. fwd is the proxy body facing flattened to XZ (camera-yaw proxy);
     // zero when degenerate (relevance then treats it as in-cone, never under-sends).
-    struct PeerTx { u64 netid; HSteamNetConnection conn; Fvector pos; Fvector fwd; bool scoped; XrrWriter w; u16 count; };
+    struct PeerTx { u64 netid; HSteamNetConnection conn; u32 proxy_hid; Fvector pos; Fvector fwd; bool scoped; XrrWriter w; u16 count; };
     xr_vector<PeerTx> tx;
     tx.reserve(peer_count);
     for (const auto& p : pm->peers())
@@ -976,6 +976,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         PeerTx& t = tx.back();
         t.netid = p.netid;
         t.conn  = p.conn;
+        t.proxy_hid = hid;   // this receiver's own avatar — AIM_TARGET_SELF substitution
         t.pos   = dummy->Position();
         Fvector dir = dummy->Direction(); dir.y = 0.f;
         const float dm = dir.magnitude();
@@ -1092,20 +1093,41 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             PeerSentState& ps = peer_map[t.netid];           // create-on-miss → is_new full mask
             if (e.geom_mask & (1u << pi)) ps.last_in_tick = m_tick;
 
+            // Per-receiver aim-target substitution (doc-100 §9.3.1a): when this NPC
+            // is aiming at THIS receiver's own avatar, ship XRR_AIM_TARGET_SELF —
+            // the raw proxy id resolves to nothing on that peer (no mirror of self),
+            // which silently dropped per-frame aim tracking exactly for NPCs
+            // engaging the peer. Other receivers still get the raw id (their dummy
+            // registry resolves it). cur is shared across peers, so mutate + restore
+            // on every exit path; the substituted value also lands in update_cache,
+            // keeping next tick's delta compare consistent per peer.
+            const u16 saved_aim = cur.aim_target_host_id;
+            if (saved_aim != 0xFFFF && static_cast<u32>(saved_aim) == t.proxy_hid)
+                cur.aim_target_host_id = XRR_AIM_TARGET_SELF;
+
             u16 mask = compute_delta_mask(cur, ps, is_new, e.is_stalker);
             if (mask == 0)
             {
-                if (m_tick - ps.last_sent_tick < HEARTBEAT_TICKS) continue;  // per-peer heartbeat
+                if (m_tick - ps.last_sent_tick < HEARTBEAT_TICKS)
+                {
+                    cur.aim_target_host_id = saved_aim;
+                    continue;                                    // per-peer heartbeat
+                }
                 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS;
                 if (e.is_stalker) mask |= AI_TORCH;  // self-heal a dropped torch on/off edge
             }
 
             // Single-chunk-per-peer invariant (the coalescer drops earlier chunks).
             // Guaranteed by the static_assert in the header; belt-and-suspenders stop.
-            if (t.w.buf.size() + XRR_MAX_ENTRY_BYTES > XRR_BULK_CHUNK_BYTES) continue;
+            if (t.w.buf.size() + XRR_MAX_ENTRY_BYTES > XRR_BULK_CHUNK_BYTES)
+            {
+                cur.aim_target_host_id = saved_aim;
+                continue;
+            }
 
             write_state_wire(t.w, sync_uid, mask, cur);
             update_cache(ps, cur, m_tick);
+            cur.aim_target_host_id = saved_aim;
             ++t.count;
         }
     }

@@ -797,6 +797,17 @@ enum AiStateMask : u16
                                // control; only head/aim is overridden.
 };
 
+// AI_AIM_TARGET sentinel: the aim target is the RECEIVING peer's own avatar.
+// A peer has no local object for its own proxy (the join bulk skips it — no
+// mirror of yourself — and it is never in the local dummy registry), so the raw
+// proxy host id is unresolvable exactly when an NPC aims at that peer, and the
+// mirror fell back to bulk-rate wire angles instead of per-frame tracking
+// (doc-100 §9.3.1a). The host substitutes this value per receiver in the bulk
+// writer; xrr_resolve_aim_target maps it to the local Actor(). Older peers that
+// don't know the sentinel fail resolve and keep the previous wire-angle
+// fallback, so the change is degradation-safe. 0xFFFF stays "no object target".
+constexpr u16 XRR_AIM_TARGET_SELF = 0xFFFE;
+
 struct XrrRawMessage
 {
     HSteamNetConnection     sender;
