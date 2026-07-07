@@ -44,6 +44,7 @@ void xrr_erase_monster_ability_state(u16 client_id)
 #include "WeaponKnife.h"
 #include "Missile.h"
 #include "xr_level_controller.h"
+#include "Actor.h"                    // Actor() — XRR_AIM_TARGET_SELF resolve
 #include "../xrServerEntities/inventory_space.h"
 #include "Level.h"
 #include "ai_space.h"                 // ai().get_alife() — reposition offline mirror CSEs
@@ -696,8 +697,13 @@ static void apply_weapon_state_sync(CCustomMonster* mon, u8 weapon_state, u8 wea
 //
 // Used by CAI_Stalker::UpdateCL's per-frame aim override to convert
 // AI_AIM_TARGET host ids into live local objects for SetPointLookAngles.
-// Logs once per (host_id, mirror) at WARN when nothing resolves, so mapping
-// gaps surface without spam.
+// Does NOT log on failure (called per frame — spam-prone); a failed resolve
+// silently falls back to wire angles at the caller.
+//
+// The receiving peer's OWN proxy resolves through none of the registries (the
+// join bulk skips it — no mirror of self — and it is never registered locally),
+// so the host substitutes XRR_AIM_TARGET_SELF per receiver in the bulk writer
+// and step 0 below maps it to the local actor (doc-100 §9.3.1a).
 // -----------------------------------------------------------------------------
 CObject* xrr_resolve_aim_target(u16 host_id)
 {
@@ -705,6 +711,12 @@ CObject* xrr_resolve_aim_target(u16 host_id)
 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return nullptr;
+
+    // 0) SELF sentinel — the host says this NPC is aiming at THIS peer's avatar
+    //    (per-receiver substitution in the bulk writer, see XRR_AIM_TARGET_SELF
+    //    in xrr_net_rpc.h). The local actor IS that avatar on this side.
+    if (host_id == XRR_AIM_TARGET_SELF)
+        return Actor();
 
     // 1) NPC mirror registry — most aim targets are other NPCs the host is shooting.
     u16 cid = mgr->mirrors().client_id(host_id);
