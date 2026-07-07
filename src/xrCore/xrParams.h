@@ -94,6 +94,7 @@ enum class ECoreParams : u8
 	savescreenshots,
 	lua_studio,
 	clear_cs_constants,
+	full_dumps,			// xrRazom: crash minidumps include full memory (multi-GB, heap inspectable)
 
     //.peak volumetrics
     volumetric1,

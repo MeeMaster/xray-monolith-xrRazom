@@ -733,7 +733,12 @@ void save_mini_dump (_EXCEPTION_POINTERS* pExceptionInfo)
                 ExInfo.ClientPointers = NULL;
 
                 // write the dump
-                MINIDUMP_TYPE dump_flags = MINIDUMP_TYPE(MiniDumpNormal | MiniDumpFilterMemory | MiniDumpScanMemory );
+                // xrRazom diagnostics: -full_dumps writes a full-memory dump (multi-GB, heap
+                // inspectable). Default stays the small filtered dump - cdb still walks every
+                // thread's stack from it (doc 102 par.9.2).
+                MINIDUMP_TYPE dump_flags = Core.ParamsData.test(ECoreParams::full_dumps)
+                    ? MINIDUMP_TYPE(MiniDumpNormal | MiniDumpScanMemory | MiniDumpWithFullMemory | MiniDumpWithThreadInfo)
+                    : MINIDUMP_TYPE(MiniDumpNormal | MiniDumpFilterMemory | MiniDumpScanMemory);
 
                 BOOL bOK = pDump( GetCurrentProcess(), GetCurrentProcessId(), hFile, dump_flags, &ExInfo, NULL, NULL );
                 if (bOK)

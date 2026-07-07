@@ -283,7 +283,11 @@ LONG WINAPI UnhandledFilter(struct _EXCEPTION_POINTERS* pExceptionInfo)
 				ExInfo.ClientPointers = NULL;
 
 				// write the dump
-				MINIDUMP_TYPE dump_flags = MINIDUMP_TYPE(MiniDumpNormal | MiniDumpFilterMemory | MiniDumpScanMemory);
+				// xrRazom diagnostics: -full_dumps writes a full-memory dump (multi-GB, heap
+				// inspectable); default = small filtered dump, still stack-walkable via cdb.
+				MINIDUMP_TYPE dump_flags = Core.ParamsData.test(ECoreParams::full_dumps)
+					? MINIDUMP_TYPE(MiniDumpNormal | MiniDumpScanMemory | MiniDumpWithFullMemory | MiniDumpWithThreadInfo)
+					: MINIDUMP_TYPE(MiniDumpNormal | MiniDumpFilterMemory | MiniDumpScanMemory);
 
 				BOOL bOK = pDump(GetCurrentProcess(), GetCurrentProcessId(), hFile, dump_flags, &ExInfo, NULL, NULL);
 				if (bOK)
