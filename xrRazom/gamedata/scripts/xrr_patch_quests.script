@@ -1174,7 +1174,15 @@ function apply()
                 _G.xrr_silent_restore_tasks[id] = nil  -- window passed; let real updates pop
             end
         end
-        return _orig_nm_send_task(actor, type, tsk)
+        -- xrRazom: quest-news pops (new/updated/complete/fail/reversed) are
+        -- generated locally on every process by the native quest manager off the
+        -- synced task state, so the host must NOT also broadcast them as
+        -- GAME_NEWS — that double-notifies the peer. Suppress the broadcast around
+        -- the local pop (no-op on peer; only the host ever broadcasts).
+        local mgr = XrrNet()
+        if mgr then mgr:SetNewsBroadcast(false) end
+        _orig_nm_send_task(actor, type, tsk)
+        if mgr then mgr:SetNewsBroadcast(true) end
     end
     local _orig_set_fade_msg = actor_menu.set_fade_msg
     actor_menu.set_fade_msg = function(...)
