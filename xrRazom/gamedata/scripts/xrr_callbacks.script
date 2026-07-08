@@ -252,6 +252,12 @@ function on_game_start()
     -- dialog actions to host via the SendQuestAccept pseudo-id channel).
     xrr_patch_companions.apply()
 
+    -- [HOOK 1c-wounded] Help-wounded dialog actions (medkit/bandage) — peer
+    -- forwards to host via the same pseudo-id channel; relation lands on the
+    -- acting peer's proxy. Dialog VISIBILITY rides the NPC-pstor snapshot on
+    -- the dialog-lock grant + the is_wounded pstor fallback (xrr_patch_client).
+    xrr_patch_wounded.apply()
+
     -- [HOOK 1d] PDA rankings + NPC PDA messages sync.
     xrr_patch_pda.apply()
 

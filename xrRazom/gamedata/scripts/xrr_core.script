@@ -293,6 +293,22 @@ _G.xrr_get_actor_pstor = function()
     return st and st.pstor
 end
 
+-- HOST: NPC pstor for the dialog-lock-grant snapshot (C++ write_npc_pstor_blob,
+-- xrr_rpc_npc_trade.cpp). Peer-side dialog preconditions read pstor vars the
+-- mirror's severed AI never writes (wounded_state, victim_surrender, mod flags).
+_G.xrr_get_npc_pstor = function(id)
+    local st = db.storage and db.storage[id]
+    return st and st.pstor
+end
+
+-- PEER: install one snapshot var into the local mirror's pstor (C++
+-- handle_npc_lock_result). save_var itself skips objects without db.storage
+-- (mirror binder not registered) with a log warning.
+_G.xrr_install_npc_pstor_var = function(id, key, value)
+    local obj = level and level.object_by_id(id)
+    if obj then save_var(obj, key, value) end
+end
+
 -- ============================================================
 -- BOOT
 -- ============================================================

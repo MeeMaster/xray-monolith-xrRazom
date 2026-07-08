@@ -437,6 +437,25 @@ function apply()
 
     -- Wounded / patrol evaluators: host drives NPC combat decisions.
     function xr_wounded.evaluator_wound:evaluate()       return false end
+
+    -- Wounded dialog gate: the wounded scheme never instantiates on a mirror
+    -- (AI severed in C++), so vanilla is_wounded — which reads the live scheme
+    -- instance — is always false here and the peer got the ordinary dialog on
+    -- a wounded NPC. The host's wound manager saves its state into pstor every
+    -- update (xr_wounded Cwound_manager:update), and the NPC pstor snapshot
+    -- rides the dialog-lock grant (NPC_LOCK_RESULT), so read that. Host
+    -- semantics preserved: any state string other than "nil" = wounded.
+    local function pstor_wounded_state(npc_id)
+        local st = db.storage[npc_id]
+        local s = st and st.pstor and st.pstor.wounded_state
+        return s ~= nil and tostring(s) or "nil"
+    end
+    function xr_wounded.is_wounded(npc)
+        return npc ~= nil and pstor_wounded_state(npc:id()) ~= "nil"
+    end
+    function xr_wounded.is_heavy_wounded_by_id(npc_id)
+        return pstor_wounded_state(npc_id) ~= "nil"
+    end
     function xr_patrol.evaluator_patrol_end:evaluate()   return false end
     function xr_patrol.evaluator_patrol_comm:evaluate()  return false end
     function xr_patrol.action_patrol:execute()           action_base.execute(self) end

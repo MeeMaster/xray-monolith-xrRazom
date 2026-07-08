@@ -205,6 +205,18 @@ static u32 lua_players_peer_local_id_at(XrrPlayersFacade* f, u32 idx_1based)
     return (cid == u16(-1)) ? 0 : static_cast<u32>(cid);
 }
 
+// conn → the peer's proxy local id (host-side). Used by host dialog-delegation
+// handlers (xrr_patch_wounded __help_wounded*) to aim NPC relation changes at
+// the ACTING peer's proxy instead of the host actor. Returns 0 if unresolved.
+static u32 lua_players_peer_local_id_by_conn(XrrPlayersFacade*, u32 conn)
+{
+    const XrrPlayerManager* pm = M()->get_player_manager();
+    const u64 netid = pm ? pm->netid_by_conn(static_cast<HSteamNetConnection>(conn)) : 0;
+    if (netid == 0) return 0;
+    const u16 cid = M()->player_dummy_client_id(netid);
+    return (cid == u16(-1)) ? 0 : static_cast<u32>(cid);
+}
+
 // Peer weapon-posture queries for the xr_meet patch (xrr_patch_meet.script).
 // Host NPCs evaluating greet / "lower your weapon" reactions against a peer
 // proxy need the PEER's synced posture, not the host actor's:
@@ -847,6 +859,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("GetPeerCount",                 &lua_players_peer_count)
             .def("GetPeerNetidAt",               &lua_players_peer_netid_at)
             .def("GetPeerLocalIdAt",             &lua_players_peer_local_id_at)
+            .def("GetPeerLocalIdByConn",         &lua_players_peer_local_id_by_conn)
             .def("GetPeerNicknameAt",            &lua_players_get_peer_nickname_at)
             .def("GetPeerHealthAt",              &lua_players_get_peer_health_at)
             .def("SendGiveItem",                 &lua_players_send_give_item)

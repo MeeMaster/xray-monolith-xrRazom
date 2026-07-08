@@ -178,7 +178,7 @@ enum class XrrMsgType : u8
 
     // --- NPC interaction (lock / trade / relations) ---
     NPC_LOCK              = 0x4A,  // peer → host: request exclusive dialog with NPC
-    NPC_LOCK_RESULT       = 0x4B,  // host → peer: grant/deny
+    NPC_LOCK_RESULT       = 0x4B,  // host → peer: grant/deny (+ NPC pstor snapshot on grant, proto 36)
     NPC_UNLOCK            = 0x4C,  // peer → host → all: release NPC dialog lock
     TRADER_STOCK          = 0x4D,  // peer → host: request trader inventory
     TRADER_STOCK_RESP     = 0x4E,  // host → peer: full NPC inventory snapshot

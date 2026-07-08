@@ -97,7 +97,11 @@
 //      byte (bit0 = registered_with_warfare) so peers render warfare-registered
 //      squads with the campaign-map rules (whole-map / fog-of-war, no PDA gate,
 //      per-peer warfare options) instead of the normal same-level PDA display.
-static constexpr u8 XRR_PROTOCOL_VERSION = 35;
+//  36: NPC_LOCK_RESULT grant gains a trailing NPC pstor snapshot (u16 count +
+//      key/value entries) so peer-side dialog preconditions (wounded_state,
+//      victim_surrender, mod save_var flags) match the host before the talk
+//      window builds its phrase list.
+static constexpr u8 XRR_PROTOCOL_VERSION = 36;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

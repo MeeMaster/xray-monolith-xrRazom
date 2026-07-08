@@ -5,6 +5,7 @@
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_npc_lock.h"
+#include "../sync/xrr_pstor_serialize.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_item_snapshot.h"
@@ -192,6 +193,50 @@ static bool host_can_peer_talk(u32 npc_host_id, HSteamNetConnection sender)
     return true;
 }
 
+// NPC pstor snapshot appended to the lock grant (u16 count + count × [key,
+// value]). The peer's mirror never runs binder schemes (AI severed in C++), so
+// pstor-based dialog preconditions — wounded_state (wound manager), victim_
+// surrender, arbitrary mod save_var flags — are blind there. Snapshotting the
+// host's pstor at grant time, before the peer builds its phrase list, covers
+// the whole class with one message and no per-tick traffic. Same serializer +
+// strip list as JOIN_ACTOR_PSTOR (xrr_join_sync.cpp::actor_pstor).
+static void write_npc_pstor_blob(lua_State* L, u32 npc_host_id, XrrWriter& w)
+{
+    const size_t count_off = w.buf.size();
+    w.w_u16(0);
+    u16 count = 0;
+
+    lua_getglobal(L, "xrr_get_npc_pstor");
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
+    lua_pushnumber(L, npc_host_id);
+    if (!xrr_lua_pcall(L, 1, 1, "NpcLock: xrr_get_npc_pstor()")) return;
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
+
+    lua_pushnil(L);
+    while (lua_next(L, -2) != 0)
+    {
+        // Strict LUA_TSTRING check (not lua_isstring): lua_tolstring on a
+        // numeric key would convert it in place and corrupt lua_next.
+        if (lua_type(L, -2) == LUA_TSTRING)
+        {
+            size_t klen = 0;
+            const char* key = lua_tolstring(L, -2, &klen);
+            const int vt = lua_type(L, -1);
+            if (!pstor_strip_key(key, klen) &&
+                vt != LUA_TFUNCTION && vt != LUA_TUSERDATA && vt != LUA_TTHREAD)
+            {
+                pstor_write_lua_str(w, key, klen);
+                pstor_write_value(w, L, -1, 3);
+                ++count;
+            }
+        }
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);  // pstor table
+
+    pstor_patch_u16(w.buf, count_off, count);
+}
+
 static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
     u32 npc_host_id = rd.r_u32();
@@ -222,6 +267,8 @@ static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sen
         XrrWriter wr;
         wr.w_u32(npc_host_id);
         wr.w_u8(granted ? 1 : 0);
+        if (granted)
+            write_npc_pstor_blob(L, npc_host_id, wr);
         mgr->send_rpc_to_conn(sender, XrrMsgType::NPC_LOCK_RESULT, wr.buf);
 
         if (granted)
@@ -290,6 +337,42 @@ static void handle_npc_lock_result(lua_State* L, XrrReader& rd)
 
     if (result == 1)
     {
+        // Install the NPC pstor snapshot appended to the grant (see
+        // write_npc_pstor_blob) into the local mirror's storage BEFORE resuming
+        // the dialog, so the phrase list is built against the host's state
+        // (wounded_state, victim_surrender, mod save_var flags).
+        if (rd.good())
+        {
+            u16 lid = static_cast<u16>(npc_host_id);
+            u16 cid = mgr->mirrors().client_id(npc_host_id);
+            if (cid != u16(-1))
+                lid = cid;
+
+            const XrrPlayerManager* ids = mgr->get_player_manager();
+            const u16 count = rd.r_u16();
+            u16 applied = 0;
+            for (u16 i = 0; rd.good() && i < count; ++i)
+            {
+                XrrStrView key = rd.r_str();
+                pstor_read_value(rd, L, ids);              // pushes value
+                lua_getglobal(L, "xrr_install_npc_pstor_var");
+                if (lua_isfunction(L, -1))
+                {
+                    lua_pushnumber(L, lid);
+                    lua_pushlstring(L, key.ptr, key.len);
+                    lua_pushvalue(L, -4);                  // value copy
+                    if (xrr_lua_pcall(L, 3, 0, "xrr_install_npc_pstor_var"))
+                        ++applied;
+                }
+                else
+                    lua_pop(L, 1);                         // non-function global
+                lua_pop(L, 1);                             // value
+            }
+            if (count)
+                Msg("[xrRazom] NPC_LOCK_RESULT: npc pstor snapshot %u/%u vars -> local_id=%u",
+                    applied, count, lid);
+        }
+
         // Lock granted — resume the pending dialog.
         if (g_pGameLevel)
         {
