@@ -32,8 +32,39 @@ namespace
         "treasure_searched",
         "treasure_all",
         "treasure_all_opened",
+        // Deployed tents / sleeping bags. The stash system owns these end to end:
+        // it materializes the peer's bed by POSITION (resolve_or_spawn_stash_anchor
+        // → offline spawn, onlined by peer proximity), which is what the deployer
+        // needs — a bed deployed far from the OTHER player still appears for the
+        // player standing on it. World-object sync (online-only on the host) can't
+        // cover that far case, so beds are excluded from it (xrr_is_world_object_se)
+        // to avoid the double-spawn; see that filter for the counterpart rationale.
         "ui_pda2_actor_sleep_location",
     };
+
+    // ui_pda2_actor_sleep_location is shared by two very different things: the
+    // DEPLOYED beds we own here (ph_sleepbag / ph_tent) AND ~14 vanilla static
+    // safe-house / bunker sleep zones (space_restrictors added by pda.script).
+    // The stash channel must handle ONLY the beds — a static zone already exists
+    // identically on both sides, and syncing it makes the peer try to materialize
+    // a phantom anchor (its section isn't an inventory box, so it can't identity-
+    // link) and stamp a duplicate marker. Gate the sleep family by section.
+    bool is_bed_section(pcstr sec)
+    {
+        return sec && (0 == std::strcmp(sec, "ph_sleepbag")
+                    || 0 == std::strcmp(sec, "ph_tent"));
+    }
+
+    // True when `spot` is the sleep-location type but `id` is NOT a deployed bed
+    // (i.e. a static sleep zone). Such (spot,id) pairs stay out of the stash sync.
+    bool sleep_spot_on_nonbed(pcstr spot, u16 id)
+    {
+        if (!spot || 0 != std::strcmp(spot, "ui_pda2_actor_sleep_location"))
+            return false;
+        const CALifeSimulator* alife = ai().get_alife();
+        CSE_Abstract* se = alife ? alife->objects().object(id, true) : nullptr;
+        return !(se && is_bed_section(se->s_name.c_str()));
+    }
 
     struct StashMeta
     {
@@ -205,7 +236,15 @@ namespace
                 // here. A world stash can also hold hundreds of items, and
                 // force-destroying it cascades a GE_DESTROY over every child
                 // that overflows the M_EVENT_PACK buffer and crashes.
-                const bool is_deployed = (item_section && *item_section);
+                //
+                // Deployed sleeping bags / tents are the exception that always
+                // destroys: they're physical props, not loot boxes, and the
+                // host-side pack-up removes ONLY the sleep-location map spot
+                // (engine auto-cleanup of the released bed never fires our seam),
+                // relying on this to drop the peer's bed anchor. The spot type is
+                // unambiguous, so no item_section is needed on the wire.
+                const bool is_sleep = spot && 0 == std::strcmp(spot, "ui_pda2_actor_sleep_location");
+                const bool is_deployed = is_sleep || (item_section && *item_section);
                 // xrr_release_entity, not xrr_force_destroy_object: deployed
                 // stash boxes spawn OFFLINE, and force_destroy no-ops without a
                 // live CObject — leaking the CSE, which onlines a ghost box later.
@@ -261,6 +300,10 @@ namespace
             const u16 id = se->ID;
             for (const char* spot : TREASURE_SPOTS)
             {
+                // Skip vanilla static sleep zones — only deployed beds sync.
+                if (!is_bed_section(se->s_name.c_str())
+                    && 0 == std::strcmp(spot, "ui_pda2_actor_sleep_location"))
+                    continue;
                 const shared_str spot_ss(spot);
                 if (Level().MapManager().HasMapLocation(spot_ss, id))
                 {
@@ -437,6 +480,10 @@ namespace detail
 
     void stash_host_added(u16 id, pcstr spot_type, pcstr hint)
     {
+        // Static safe-house sleep zones share the sleep-location spot type but are
+        // not deployed beds — keep them out of the stash channel (see is_bed_section).
+        if (sleep_spot_on_nonbed(spot_type, id)) return;
+
         const u32 uid = static_cast<u32>(id);
         auto& slots = s_host_known[uid];
         if (slots.count(spot_type)) return;

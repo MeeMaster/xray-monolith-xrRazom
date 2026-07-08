@@ -501,6 +501,15 @@ static u16 lua_alife_local_by_server(XrrAlifeFacade*, u16 server_id)
 static u16 lua_alife_local_item_by_host(XrrAlifeFacade*, u32 host_id)
 { return xrr_host_to_local_item_id(host_id); }
 
+// Peer-side: translate a local stash-anchor id (a deployed sleeping-bag / tent
+// bed the stash channel materialized) back to its host server id, so the peer
+// can forward a pack-up despawn to the host. Stash anchors live in the stash
+// channel's s_tracked map, not the world-item mirror map — GetServerIDByLocalID
+// (player proxies) and GetLocalItemIDByHostID (world items) both miss them.
+// Returns 0 when the id isn't a tracked stash anchor.
+static u32 lua_alife_stash_host_id(XrrAlifeFacade*, u32 local_id)
+{ return XrrPdaSync::stash_host_id(static_cast<u16>(local_id)); }
+
 // Peer-side: squad-registry task anchor (Phase 2). host_id = squad srv id or
 // its commander's srv id → local anchor (commander mirror or on-demand
 // beacon); 0xFFFF when not a registry squad. Stamps a task-reference time so
@@ -861,6 +870,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("GetServerIDByLocalID",  &lua_alife_server_to_local)
             .def("GetLocalIDByServerID",  &lua_alife_local_by_server)
             .def("GetLocalItemIDByHostID", &lua_alife_local_item_by_host)
+            .def("StashHostId",           &lua_alife_stash_host_id)
             .def("SquadAnchor",           &lua_alife_squad_anchor)
             .def("HostIdIsSquad",         &lua_alife_host_id_is_squad)
             .def("PinShadow",             &lua_alife_pin_shadow)

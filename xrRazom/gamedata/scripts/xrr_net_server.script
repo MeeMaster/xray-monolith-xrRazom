@@ -153,7 +153,23 @@ function OnEntityDespawnRequest(server_id)
     if not XrrIsHosted() then return end  -- host-side peer-request handler (XrrIsHost is true in solo)
     if not server_id or server_id == 0 or server_id == 65535 then return end
     local se = alife_object(server_id)
-    if se then alife_release(se) end
+    if not se then return end
+    -- Deployed sleeping-bag / tent pack-up forwarded by a peer. The prop is
+    -- stash-owned (excluded from world-object sync), so removing the map spot
+    -- through the Lua binding fires the stash-removal seam → STASH_REMOVE →
+    -- every peer drops its prop anchor + marker. Do this BEFORE the release
+    -- (engine auto-cleanup of the released prop's spot never fires our seam).
+    -- The peer already swapped its own pack-up bag for the deployable locally.
+    local sec = se:section_name()
+    if sec == "ph_sleepbag" or sec == "ph_tent" then
+        level.map_remove_object_spot(server_id, "ui_pda2_actor_sleep_location")
+        if sec == "ph_sleepbag" and item_tent and item_tent.get_spawned_sleepbags then
+            item_tent.get_spawned_sleepbags()[server_id] = nil
+        elseif sec == "ph_tent" and item_tent and item_tent.get_spawned_tents then
+            item_tent.get_spawned_tents()[server_id] = nil
+        end
+    end
+    alife_release(se)
 end
 
 function OnPeerQuicksaveRequest()
@@ -388,6 +404,11 @@ _G.OnPlayerDisconnected     = OnPlayerDisconnected
 _G.OnClientReady            = OnClientReady
 _G.IsUsedStorage            = IsUsedStorage
 _G.OnPeerStashDeploy        = OnPeerStashDeploy
+-- Missing since the workshop-sync commit that introduced it: xrr_lua_call_safe
+-- resolves handlers via lua_getglobal and silently no-ops when absent, so every
+-- peer DESPAWN_REQUEST (workshop ingredient release, sleeping-bag pack-up) was
+-- dropped on the host without a trace.
+_G.OnEntityDespawnRequest   = OnEntityDespawnRequest
 _G.OnPeerQuicksaveRequest   = OnPeerQuicksaveRequest
 _G.xrr_on_stash_cleaned     = xrr_on_stash_cleaned
 _G.xrr_ensure_box_loot      = xrr_ensure_box_loot

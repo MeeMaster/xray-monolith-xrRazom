@@ -27,6 +27,19 @@ extern CSE_Abstract* CALifeSimulator__spawn_item2(
 
 // ── Filter ─────────────────────────────────────────────────────────────────
 
+// Deployed sleep placeables (sleeping bag / tent). These are owned end to end by
+// the stash channel (XrrPdaSync), which replicates them by POSITION off their
+// ui_pda2_actor_sleep_location map spot — the deployer sees their own bed even
+// when the other player is far away and the host's copy is therefore offline.
+// World-object sync is online-only, so it can neither cover that far case nor be
+// allowed to also mirror them (that produced two beds for one deploy). Excluding
+// them here keeps a single owner across every path this filter gates (online
+// broadcast, join auth walk, remove/release guard).
+static bool xrr_is_sleep_deployable_section(pcstr sec)
+{
+    return sec && (0 == xr_strcmp(sec, "ph_sleepbag") || 0 == xr_strcmp(sec, "ph_tent"));
+}
+
 bool xrr_is_world_object_se(CSE_Abstract* se)
 {
     if (!se || se->ID_Parent != u16(-1)) return false;
@@ -34,6 +47,7 @@ bool xrr_is_world_object_se(CSE_Abstract* se)
     if (smart_cast<CSE_ALifeItem*>(se)) return false;              // items have their own channel
     if (smart_cast<CSE_ALifeCreatureAbstract*>(se)) return false;  // NPCs / monsters
     if (smart_cast<CSE_ALifeHelicopter*>(se)) return false;        // helis: own channel (xrr_heli_sync)
+    if (xrr_is_sleep_deployable_section(se->s_name.c_str())) return false;  // stash channel owns beds
     return true;
 }
 

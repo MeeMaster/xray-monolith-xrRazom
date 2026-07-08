@@ -10,6 +10,11 @@ local NOP         = function() end
 local RETURN_TRUE  = function() return true end
 local RETURN_FALSE = function() return false end
 
+-- Sentinel id handed to vanilla item_tent when the peer's blocked alife_create
+-- intercept forwards a sleeping-bag deploy to the host (see apply()). u16(-1) is
+-- the engine's invalid-object id, so no real map spot ever collides with it.
+local XRR_SLEEPBAG_STUB_ID = 65535
+
 local _old_item_parts_evaluate = item_parts.evaluate_parts
 local _old_item_parts_func_disassembly = item_parts.func_disassembly
 
@@ -96,9 +101,49 @@ function apply()
 
     -- Block all alife spawning on the client side.
     _G.alife_create = function(sec, pos, lid, gid, id, state)
+        -- Peer sleeping-bag deploy forwarding. item_tent.actor_on_item_use runs
+        -- the placeable-sleepbag branch INLINE (the tent branch defers to the
+        -- overridable itm_tent_func — see below; the sleepbag branch does not, so
+        -- there's no clean Lua override point). That branch does
+        -- alife_create("ph_sleepbag") then reads se_obj.id — but client alife
+        -- create is blocked here, so se_obj is nil and vanilla CTDs. Forward the
+        -- deploy to the host: OnPeerStashDeploy spawns the real bed + sleep spot,
+        -- and the stash channel (STASH_ADD) materializes the peer's bed anchor by
+        -- position (works even when the host is far and its copy stays offline).
+        -- Hand item_tent a stub so its follow-up lines stay harmless: the local
+        -- sleep marker it adds is dropped by the map_add_object_spot_ser wrap
+        -- below, and spawned_sleepbags[stub] is a peer-local no-op entry.
+        -- The item transform needs NO help from us: the engine consumes the used
+        -- itm_sleepbag itself (booster remove_after_use default), and vanilla's
+        -- follow-up alife_create_item("compression_bag", db.actor) works on the
+        -- peer — actor-parented creates spawn locally and reach the host via the
+        -- delta-inventory take hook, same as workshop crafting. (An earlier
+        -- version also gave a compression_bag by hand here — that was the peer's
+        -- "x2 compression bags" dupe.)
+        if not id and sec == "ph_sleepbag" and db.actor and XrrWorld then
+            local p = pos or db.actor:position()
+            XrrWorld():SendPeerStashDeploy(sec, p.x, p.y, p.z,
+                lid or db.actor:level_vertex_id(), gid or db.actor:game_vertex_id(),
+                ui_item.get_sec_name("itm_sleepbag"), "ui_pda2_actor_sleep_location", "")
+            return { id = XRR_SLEEPBAG_STUB_ID }
+        end
         if id or (sec and string.match(sec, "level_changer")) then
             return xrr_alife_create_orig(alife(), sec, pos, lid, gid, id, state)
         end
+    end
+
+    -- Swallow the one bogus local sleep-marker add. item_tent's inline sleepbag
+    -- branch calls level.map_add_object_spot_ser(se_obj.id, ...) on the stub the
+    -- alife_create intercept above returns; drop exactly that (id == stub) so no
+    -- dangling marker lingers on a non-existent object. Gate on the STUB ID, not
+    -- the spot type — vanilla safe-house / bunker sleep zones share the
+    -- ui_pda2_actor_sleep_location type and must still draw on the peer. The real
+    -- deployed-bed marker arrives over the stash channel, which writes through
+    -- MapManager directly (not this Lua binding), so it is unaffected either way.
+    local _xrr_orig_map_add_ser = level.map_add_object_spot_ser
+    level.map_add_object_spot_ser = function(spot_id, spot, text)
+        if spot_id == XRR_SLEEPBAG_STUB_ID then return end
+        return _xrr_orig_map_add_ser(spot_id, spot, text)
     end
 
     if alife() then
@@ -563,11 +608,11 @@ function apply()
     -- itm_tent_func via level.add_call, which captures the function ref at USE
     -- TIME (not script load), so replacing item_tent.itm_tent_func now is safe.
     --
-    -- Limitation: vanilla also calls alife_create_item("itm_tent_bag", actor)
-    -- so the player can pack the tent up later. On peer that path goes through
-    -- alife():create which is blocked, so the bag isn't delivered. Peer-side
-    -- pack-up is therefore not supported in this MVP — host can pack up via
-    -- their own compression bag, or the tent stays deployed.
+    -- The itm_tent_bag give mirrors vanilla's own tail line and works on the
+    -- peer — actor-parented alife_create_item spawns locally and reaches the
+    -- host via the delta-inventory take hook (same finding as the sleepbag's
+    -- compression_bag). Peer pack-up with that bag is wired in xrr_patch_common
+    -- (patch_sleepbag_packup), forwarding the despawn to the host.
     -- Stash-found: host-authoritative. Peer detects the stash via map spots
     -- (discovered) or xrr_treasure_boxes flag (undiscovered). Notification is NOT
     -- fired locally — host fires it and GAME_NEWS auto-replicates to all peers.
@@ -623,6 +668,7 @@ function apply()
                 actor:game_vertex_id(),
                 ui_item.get_sec_name(sec),
                 "ui_pda2_actor_sleep_location", "")
+            alife_create_item("itm_tent_bag", actor)   -- pack-up bag, as vanilla
         end
     end
 end

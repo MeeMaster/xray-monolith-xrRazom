@@ -384,6 +384,112 @@ local function patch_sr_timer_broadcast()
     end
 end
 
+-- Sleeping-bag / tent pack-up (compression_bag → itm_sleepbag, itm_tent_bag →
+-- itm_tent), host-authoritative. Deployed props (ph_sleepbag / ph_tent) are owned
+-- by the stash channel and excluded from world-object sync, so their teardown
+-- must ride the stash map-spot-removal seam. Vanilla alife_release()s the prop
+-- WITHOUT removing its map spot through the Lua binding (the engine auto-cleans
+-- it), so the seam never fires and every peer keeps a stranded prop anchor —
+-- that was "host packed up, peer still sees it" for both prop kinds. Host
+-- reimplements the pack-up with the spot removal first; peer forwards the
+-- despawn to the host (its prop is a host-owned stash anchor it must not
+-- release locally) and swaps the pack-up item for the deployable itself.
+local function patch_sleepbag_packup()
+    if not (item_tent and item_tent.use_compression_bag) then return end
+    local SLEEP_SPOT = "ui_pda2_actor_sleep_location"
+
+    local function nearest_deployed(section, dist)
+        local found
+        level.iterate_nearest(db.actor:position(), dist, function(o)
+            if o and o:section() == section then found = o; return true end
+            return false
+        end)
+        return found
+    end
+
+    -- Peer: forward the despawn; the host removes the map spot, whose
+    -- STASH_REMOVE echo drops the anchor + marker on every peer (including this
+    -- one). Swap the used pack-up item for the deployable locally.
+    local function peer_packup(prop, used_obj, give_section)
+        local host_id = XrrAlife():StashHostId(prop:id())
+        if not host_id or host_id == 0 then return end  -- untracked prop: don't half-swap
+        XrrAlife():RequestEntityDespawn(host_id)
+        if xrr_spawn_actor_item then xrr_spawn_actor_item(give_section) end
+        if used_obj then alife_release_id(used_obj:id()) end   -- consume the bag
+    end
+
+    -- Host with peers: reimplement the pack-up for ONE specific prop so the prop
+    -- we remove the marker for (→ seam → STASH_REMOVE → peers drop that anchor)
+    -- is exactly the prop we release. Delegating to vanilla instead lets it
+    -- release a DIFFERENT prop (pairs-order pick) when two are in range —
+    -- orphaning one on the host and stranding the other on peers.
+    -- map_remove_object_spot fires the stash-removal seam (self-gates: send is
+    -- has_active_peers). Solo host keeps the untouched vanilla path.
+    local function host_packup(prop_id, used_obj, give_section, tracking_tbl)
+        level.map_remove_object_spot(prop_id, SLEEP_SPOT)
+        local se = alife_object(prop_id)
+        if se then alife_release(se) end
+        alife_create_item(give_section, db.actor)            -- return the deployable
+        if used_obj then
+            local su = alife_object(used_obj:id())
+            if su then alife_release(su) end                 -- consume the bag
+        end
+        if tracking_tbl then tracking_tbl[prop_id] = nil end
+    end
+
+    local _orig_comp = item_tent.use_compression_bag
+    function item_tent.use_compression_bag(obj_c, dist)
+        if not db.actor then return end
+        if XrrIsClient() then
+            local bed = nearest_deployed("ph_sleepbag", dist or 1.5)
+            if bed then peer_packup(bed, obj_c, "itm_sleepbag") end
+            return
+        end
+        if XrrIsHosted() then
+            local bed = nearest_deployed("ph_sleepbag", dist or 1.5)
+            if not bed then return end
+            host_packup(bed:id(), obj_c, "itm_sleepbag",
+                item_tent.get_spawned_sleepbags and item_tent.get_spawned_sleepbags())
+            return
+        end
+        _orig_comp(obj_c, dist)
+    end
+
+    -- Peer gate: vanilla's actor_on_item_use only starts the itm_tent_bag timer
+    -- when get_nearby_tent finds a tent in spawned_tents — a table the peer never
+    -- populates (its deploys are forwarded to the host, and the tent it sees is a
+    -- stash-materialized anchor). Scan for the physical prop instead so both the
+    -- gate and the pack-up below can see it. Host keeps the vanilla table lookup.
+    local _orig_nearby_tent = item_tent.get_nearby_tent
+    function item_tent.get_nearby_tent(dist, result)
+        if not (XrrIsClient() and db.actor) then return _orig_nearby_tent(dist, result) end
+        local tent = nearest_deployed("ph_tent", dist or 3.5)
+        if not tent then return nil end
+        return (result == true) and tent:id() or true
+    end
+
+    -- Vanilla start_timer resolves itm_tent_bag_func from the module env at use
+    -- time, so this override is picked up by the deferred level.add_call.
+    local _orig_tent_bag = item_tent.itm_tent_bag_func
+    function item_tent.itm_tent_bag_func()
+        if not db.actor then return end
+        local bag = db.actor:object("itm_tent_bag")
+        if XrrIsClient() then
+            local tent = nearest_deployed("ph_tent", 3.5)
+            if tent then peer_packup(tent, bag, "itm_tent") end
+            return
+        end
+        if XrrIsHosted() then
+            local id = item_tent.get_nearby_tent(3.5, true)
+            if not id then return end
+            host_packup(id, bag, "itm_tent",
+                item_tent.get_spawned_tents and item_tent.get_spawned_tents())
+            return
+        end
+        _orig_tent_bag()
+    end
+end
+
 function apply()
     PROXY_CLSID = clsid and clsid.proxy_stalker
     patch_death_manager_proxy_guard()
@@ -395,4 +501,5 @@ function apply()
     patch_arena_reward_all()
     patch_actor_in_zone_team()
     patch_sr_timer_broadcast()
+    patch_sleepbag_packup()
 end
