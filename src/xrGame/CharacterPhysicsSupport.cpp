@@ -986,6 +986,34 @@ void CCharacterPhysicsSupport::RemoveActiveWeaponCollision()
 	bone_fix_clear();
 }
 
+// xrRazom: AddActiveWeaponCollision grafts the active weapon's geoms into this
+// corpse's ragdoll shell with ph_ref_object = the weapon. Vanilla removes them
+// via on_child_shell_activate when the dropped weapon's own shell activates —
+// but a co-op mirror weapon can be destroyed without ever activating a shell
+// (container reconcile release / orphan force-destroy), leaving the corpse
+// shell colliding through geoms that reference freed memory (physics-thread
+// UAF in play_object). Destroy-only strip: delete the geoms and clear state.
+// No velocity/transform hand-back — the dying weapon has no shell to receive it.
+void CCharacterPhysicsSupport::ForgetActiveWeaponCollision(const CObject* O)
+{
+	if (!m_active_item_obj || static_cast<const CObject*>(m_active_item_obj) != O)
+		return;
+
+	xr_vector<CODEGeom*>::iterator ii = m_weapon_geoms.begin(), ee = m_weapon_geoms.end();
+	for (; ii != ee; ++ii)
+	{
+		CODEGeom* g = (*ii);
+		if (m_weapon_attach_bone)
+			m_weapon_attach_bone->remove_geom(g);
+		g->destroy();
+		xr_delete(g);
+	}
+	m_weapon_geoms.clear();
+	m_weapon_attach_bone = 0;
+	m_active_item_obj = 0;
+	bone_fix_clear();
+}
+
 void CCharacterPhysicsSupport::bone_fix_clear()
 {
 	xr_vector<anim_bone_fix*>::iterator i = m_weapon_bone_fixes.begin(), e = m_weapon_bone_fixes.end();
