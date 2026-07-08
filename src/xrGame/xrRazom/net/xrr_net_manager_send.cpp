@@ -673,12 +673,41 @@ bool XrrNetManager::is_ui_state_info_portion(pcstr name)
     return name && name[0] == 'u' && name[1] == 'i' && name[2] == '_';
 }
 
+// True when the PEER is applying a condlist section that runs a host-only spawn
+// effect (create_squad, …) whose section also sets a self-latch +info. The
+// story-effects layer raises _G.xrr_suppress_condlist_info_sync the moment such an
+// effect fires inside pick_section (with save/restore for re-entrancy); the info
+// sync runs synchronously from within give_info_portion, so the flag is current
+// here.
+//
+// Such a latch info (e.g. +rogue_respawn) is the re-fire guard for a host-only
+// effect the HOST re-derives and runs itself (its gating condition — e.g.
+// +pri_a18_rogue_inside — is info-gated, set by the host's own rogue brain). If the
+// peer synced the latch back, its near-actor (fast) restrictor would close the
+// host's `-info` gate before the host's distance-throttled restrictor spawned —
+// which is exactly why War Within's rogue never respawned (pri_a16_sr_light
+// on_info6). Suppressing ONLY these sections' infos leaves every other peer
+// condlist info syncing normally: that peer→host sync is the backdoor that carries
+// peer-only-reachable world state to host restrictors that are NOT peer-aware, so
+// we must not drop it wholesale. Peer-only — the host always propagates its own
+// condlist infos to peers (host→peer authority), hence the is_host() gate.
+static bool xrr_peer_suppress_condlist_info()
+{
+    lua_State* L = ai().script_engine().lua();
+    if (!L) return false;
+    lua_getglobal(L, "xrr_suppress_condlist_info_sync");
+    const bool v = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    return v;
+}
+
 void XrrNetManager::rpc_info_portion(pcstr name, HSteamNetConnection originator)
 {
     if (m_applying_remote_info_portion) return;  // reflexive guard
     if (!name || !*name) return;
     if (is_ui_state_info_portion(name)) return;  // local UI state, never sync
     if (is_blocked_info_portion(name)) return;
+    if (!is_host() && xrr_peer_suppress_condlist_info()) return;  // host re-derives + sets this latch itself
     XrrWriter w;
     w.w_u16(1);
     w.w_str(name);
@@ -691,6 +720,7 @@ void XrrNetManager::rpc_info_portion_disabled(pcstr name, HSteamNetConnection or
     if (!name || !*name) return;
     if (is_ui_state_info_portion(name)) return;  // local UI state, never sync
     if (is_blocked_info_portion(name)) return;
+    if (!is_host() && xrr_peer_suppress_condlist_info()) return;  // host re-derives + sets this latch itself
     XrrWriter w;
     w.w_u16(1);
     w.w_str(name);

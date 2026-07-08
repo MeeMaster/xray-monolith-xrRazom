@@ -227,16 +227,44 @@ function apply()
         if not (XrrIsClient() or XrrIsHosted()) then
             return _orig_pick(obj, npc, condlist)
         end
-        local prev_in, prev_cl, prev_px =
-            _G.xrr_in_condlist_effects, _G.xrr_current_condlist, _G.xrr_condlist_proximity
+        local prev_in, prev_cl, prev_px, prev_sup =
+            _G.xrr_in_condlist_effects, _G.xrr_current_condlist,
+            _G.xrr_condlist_proximity, _G.xrr_suppress_condlist_info_sync
         _G.xrr_in_condlist_effects = true
         _G.xrr_current_condlist = condlist
         _G.xrr_condlist_proximity = false
+        _G.xrr_suppress_condlist_info_sync = false
         local section = _orig_pick(obj, npc, condlist)
         _G.xrr_in_condlist_effects = prev_in
         _G.xrr_current_condlist = prev_cl
         _G.xrr_condlist_proximity = prev_px
+        _G.xrr_suppress_condlist_info_sync = prev_sup
         return section
+    end
+
+    -- Host-only world-spawn effects are no-ops on the peer (utils_obj.create_squad /
+    -- sim_board:create_squad NOP'd), but their condlist section still applies a
+    -- self-latch +info (e.g. +rogue_respawn) that gates the spawn's re-fire. If that
+    -- latch synced peer→host, the peer's near-actor (fast) restrictor would close the
+    -- host's `-info` gate before the host's distance-throttled restrictor ran the REAL
+    -- spawn — which is why War Within's rogue never respawned (pri_a16_sr_light
+    -- on_info6: {+pri_a18_rogue_inside -rogue_respawn} %=create_squad(...) +rogue_respawn%).
+    -- When the effect fires on the peer inside a condlist, raise the suppress flag so
+    -- THIS section's info-sets don't sync (C++ rpc_info_portion reads it). The host
+    -- re-derives the info-gated condition (+pri_a18_rogue_inside, set by its own rogue
+    -- brain), spawns, and sets the latch itself — then syncs it back. Scoped to the
+    -- section that actually spawns, so every other peer info transition keeps its
+    -- normal peer→host sync (the backdoor for host restrictors that aren't peer-aware).
+    -- The effect precedes the +info in the on_info6 idiom, so the flag is set in time.
+    -- create_squad is the confirmed case; siblings can be added here as they surface.
+    local _of_create_squad = xr_effects.create_squad
+    if _of_create_squad then
+        xr_effects.create_squad = function(actor, npc, p)
+            if XrrIsClient() and _G.xrr_in_condlist_effects then
+                _G.xrr_suppress_condlist_info_sync = true
+            end
+            return _of_create_squad(actor, npc, p)
+        end
     end
 
     -- Proximity-functor wraps: record when an actor-position gate passes inside a
