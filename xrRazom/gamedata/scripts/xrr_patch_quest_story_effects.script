@@ -267,6 +267,36 @@ function apply()
         end
     end
 
+    -- (1b) Story PDA news flavor (give_game_news + pda_task sound). A fresh peer's
+    -- restrictors re-walk their chain from the initial section (peer join =
+    -- new_game), and any timer- or info-gated news effect along the way re-fires —
+    -- spamming notifications for story beats already long past (Degtyarev on Jupiter
+    -- via yanov_invitation, Strelok in Pripyat via pripyat_strelok_message, …). Drop
+    -- them on the peer in condlist context UNLESS the firing section is a spatial
+    -- trigger the player actually reached (xrr_condlist_proximity) — exactly the
+    -- give_task rule, so a beat the peer walks into (rogue/stitch) still shows its
+    -- flavor, while a replayed/host-driven announcement is suppressed (its task, if
+    -- any, still arrives via the give_task broadcast). Dialog-driven news is not
+    -- condlist context, so it still shows. Host/solo: passthrough.
+    local STORY_NEWS = {
+        "intercepted_transmission", "yanov_invitation", "yanov_invitation2",
+        "gen_stitch_message",
+        "pripyat_strelok_message", "pripyat_strelok_message2", "pripyat_rogue_message",
+        "pripyat_stitch_message", "pripyat_degtyarev_message", "pripyat_unisg_message",
+    }
+    for _, ename in ipairs(STORY_NEWS) do
+        local of_news = xr_effects[ename]
+        if of_news then
+            xr_effects[ename] = function(actor, npc, p)
+                if XrrIsClient() and _G.xrr_in_condlist_effects
+                   and not _G.xrr_condlist_proximity then
+                    return  -- replayed past-beat notification on a fresh peer; drop
+                end
+                return of_news(actor, npc, p)
+            end
+        end
+    end
+
     -- Proximity-functor wraps: record when an actor-position gate passes inside a
     -- condlist eval. These are the ONLY conditions that make a story give_task a
     -- genuine "a player physically reached here" trigger (vs a chained/info-gated
