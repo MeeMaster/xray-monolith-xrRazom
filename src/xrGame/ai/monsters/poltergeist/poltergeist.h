@@ -356,6 +356,12 @@ public:
 	virtual void update_schedule();
 	virtual void update_frame();
 
+	// xrRazom — peer needs this to attach an equivalent collision-hit callback
+	// to its own local copy of a thrown item: mirror AI is suppressed
+	// (CPoltergeist::shedule_Update), so tele_fire_objects() never runs on the
+	// peer to set one up naturally. See xrr_telekinesis_sync.cpp.
+	float collision_damage_fraction() const { return m_pmt_object_collision_damage; }
+
 private:
 	void tele_find_objects(xr_vector<CObject*>& objects, const Fvector& pos);
 	bool tele_raise_objects();

@@ -16,7 +16,9 @@
 #include "ai/monsters/telekinesis.h"
 #include "ai/monsters/basemonster/base_monster.h"
 #include "ai/monsters/burer/burer.h"
+#include "ai/monsters/poltergeist/poltergeist.h"
 #include "ParticlesPlayer.h"
+#include "../../xrphysics/icolisiondamageinfo.h"
 
 // ── Host-side state ───────────────────────────────────────────────────────
 
@@ -181,6 +183,73 @@ void xrr_tele_mark_grabbed_interesting(XrrNetManager* mgr)
 
 // ── Peer handlers ─────────────────────────────────────────────────────────
 
+// Both mirror their respective monster's own file-local SCollisionHitCallback
+// (poltergeist_telekinesis.cpp / burer_state_attack_tele.h). Host attaches its
+// own copy on the real prop right before firing it; on the peer the object is
+// never grabbed/fired through the real AI (mirror schedule is cut — see
+// CPoltergeist::shedule_Update / base_monster.cpp), so the real attach site
+// never runs there and set_collision_hit_callback() is never called on the
+// peer's copy of the item. The peer's own local physics still detects a
+// genuine contact against the peer's own actor (Local()-gated
+// CActor::g_Physics) — attach the same overrides here, using data already
+// sent at grab time (TelePeerEntry), so no protocol change is needed.
+
+// Poltergeist: overrides both the health-loss fraction and the initiator.
+// Without it, damage falls through to the generic velocity-threshold
+// fallback, which is near-zero for the slow arc a poltergeist throws with —
+// net effect: no damage on peer.
+struct PeerPoltergeistCollisionCallback : public ICollisionHitCallback
+{
+    CObject* m_initiator;
+    float    m_damage_fraction;
+    bool     m_done = false;
+
+    PeerPoltergeistCollisionCallback(CObject* initiator, float damage_fraction)
+        : m_initiator(initiator), m_damage_fraction(damage_fraction)
+    {}
+
+    void call(CObject*& obj, float min_cs, float max_cs, float& cs, float& hl,
+              ICollisionDamageInfo* di) override
+    {
+        (void)max_cs;
+        if (m_done) return;
+        m_done = true;
+
+        obj = nullptr;
+        if (cs > min_cs * 0.5f)
+        {
+            hl  = m_damage_fraction;
+            obj = m_initiator;
+        }
+        di->SetInitiated();
+    }
+};
+
+// Burer: attribution only — it never overrides hl, so damage itself already
+// flows through the generic velocity-threshold fallback on peer today. Without
+// this, a burer-thrown prop that lands on a peer deals damage but is not
+// attributed to the burer (wrong/no initiator).
+struct PeerBurerCollisionCallback : public ICollisionHitCallback
+{
+    CObject* m_initiator;
+    bool     m_done = false;
+
+    PeerBurerCollisionCallback(CObject* initiator) : m_initiator(initiator) {}
+
+    void call(CObject*& obj, float min_cs, float /*max_cs*/, float& cs, float& /*hl*/,
+              ICollisionDamageInfo* di) override
+    {
+        if (m_done) return;
+        m_done = true;
+
+        obj = nullptr;
+        if (cs > min_cs * 0.5f)
+            obj = m_initiator;
+
+        di->SetInitiated();
+    }
+};
+
 static void peer_stop_effects(u16 local_id, const TelePeerEntry& entry)
 {
     if (!entry.effects_active) return;
@@ -253,7 +322,6 @@ void xrr_handle_tele_release(XrrReader& rd)
 {
     u16 object_id = rd.r_u16();
     u8  fire_mode = rd.r_u8();
-    (void)fire_mode;
 
     if (!rd.good()) return;
 
@@ -265,6 +333,31 @@ void xrr_handle_tele_release(XrrReader& rd)
     auto it = s_peer_grabs.find(object_id);
     if (it != s_peer_grabs.end())
     {
+        // Real throw (not a passive drop): attach the same collision-hit
+        // callback override the host attaches at its own fire site — see
+        // PeerPoltergeistCollisionCallback / PeerBurerCollisionCallback above.
+        if (fire_mode == 1)
+        {
+            CObject* mon = Level().Objects.net_Find(it->second.monster_mirror_id);
+            CPhysicsShellHolder* psh = resolve_psh(object_id);
+
+            if (it->second.monster_type == 1)   // poltergeist
+            {
+                CPoltergeist* polter = mon ? smart_cast<CPoltergeist*>(mon) : nullptr;
+                CPolterTele* tele = polter ? smart_cast<CPolterTele*>(polter->ability()) : nullptr;
+                if (tele && psh)
+                {
+                    psh->set_collision_hit_callback(
+                        xr_new<PeerPoltergeistCollisionCallback>(polter, tele->collision_damage_fraction()));
+                }
+            }
+            else if (it->second.monster_type == 0)   // burer
+            {
+                if (mon && psh)
+                    psh->set_collision_hit_callback(xr_new<PeerBurerCollisionCallback>(mon));
+            }
+        }
+
         peer_stop_effects(object_id, it->second);
         s_peer_grabs.erase(it);
     }
