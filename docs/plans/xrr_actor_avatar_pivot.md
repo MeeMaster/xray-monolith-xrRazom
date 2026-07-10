@@ -1,16 +1,17 @@
 # Actor Avatar Pivot — CProxyStalker → CActor-derived peer avatar
 
-Branch: `actor-avatar-pivot` (off develop @ 9ef34e960).
-Status: **FEATURE-COMPLETE (2026-07-10).** All stages below shipped and
-user-tested through Stage 4 (`CProxyStalker` unhooked) plus the post-Stage-4
-gap sweeps (weapon-state edge consolidation proto 37/38, throw + GL-toggle
-edges, RPG-7/RG-6/SSRS launcher aim, head torch, spine/shoulder pitch-bend
-gate). Remaining work is the pre-merge housekeeping pass
-(`docs/plans/xrr_premerge_pass_prompt.md`) and the merge to `develop` itself.
-See `.claude/memory/project_peer_actor_proxy.md` for the authoritative
-rollup. Historical per-stage notes below are kept as the implementation
-record; `xrr_actor_avatar_pivot_handoff.md` (same folder) is an obsolete
-mid-loop snapshot — do not use it as current state.
+Branch: `actor-avatar-pivot` (off develop @ 9ef34e960), **MERGED to `develop`
+@ `b0f4ca522` via PR #14 (2026-07-10, rebase-merge).**
+Status: **SHIPPED.** All stages below shipped and user-tested through Stage 4
+(`CProxyStalker` unhooked) plus the post-Stage-4 gap sweeps (weapon-state edge
+consolidation proto 37/38, throw + GL-toggle edges, RPG-7/RG-6/SSRS launcher
+aim, head torch, spine/shoulder pitch-bend gate) and the pre-merge housekeeping
+pass (`docs/plans/xrr_premerge_pass_prompt.md`). `develop` is now the enum/
+proto baseline (`WPN_STATE_EDGE 0x9A`, proto 38) — the "diverged branch" split
+in MEMORY.md is retired. See `.claude/memory/project_peer_actor_proxy.md` for
+the authoritative rollup. Historical per-stage notes below are kept as the
+implementation record; `xrr_actor_avatar_pivot_handoff.md` (same folder) is an
+obsolete mid-loop snapshot — do not use it as current state.
 
 ## Stage 1 implementation notes (2026-07-08)
 
