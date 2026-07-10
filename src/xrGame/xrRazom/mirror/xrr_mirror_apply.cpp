@@ -18,12 +18,34 @@ static const bool XRR_TRACE_MONSTER_APPLY = false;
 namespace {
     std::unordered_map<u16, u8>  s_last_ability;
     std::unordered_map<u16, u32> s_shield_particle_time;
+
+    // Sender-timeline mapping for ALIFE_NPC_STATE_BULK. The bulk header carries the
+    // host's timeServer() at sample time; NET deque entries are stamped as
+    // host_ms + offset, where offset is a windowed-min estimate of
+    // (peer timeServer − host_ms). This keeps inter-sample dt equal to the TRUE
+    // host send spacing instead of baking receive jitter + peer frame quantization
+    // into the interp timeline (the engine lerps the deque over a fixed 50 ms
+    // window — at NEAR-band 16 ms spacing, a few ms of receive jitter was a large
+    // relative timing error and fed the per-frame two-sample velocity derives).
+    //
+    // Min-tracking snaps DOWN instantly on any faster arrival (can't beat the true
+    // minimum path delay); a slow upward creep (1 ms/s) tracks clock drift the
+    // other way. Only differences of the two clocks are ever used — no clock sync.
+    struct BulkTimeline
+    {
+        bool valid       { false };
+        s64  offset_ms   { 0 };   // min-tracked (peer timeServer − host_ms)
+        u32  last_tick   { 0 };   // wire-tick ordering guard (unreliable = reorderable)
+        u32  last_creep  { 0 };   // peer time of the last +1 ms drift step
+    };
+    BulkTimeline s_bulk_tl;
 }
 
 void xrr_clear_monster_ability_state()
 {
     s_last_ability.clear();
     s_shield_particle_time.clear();
+    s_bulk_tl = {};   // session boundary — next session re-baselines the timeline
 }
 
 void xrr_erase_monster_ability_state(u16 client_id)
@@ -110,6 +132,14 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
         // INVARIANT: NET must never be empty, even transiently —
         // CAI_Stalker::net_Export asserts !NET.empty() on the autosave thread.
         const bool has_prev = !mon->NET.empty();
+
+        // Per-deque monotonicity clamp: a min-snap of the sender-timeline offset
+        // (s_bulk_tl) can move a new stamp behind the previous sample when the
+        // snap exceeds the send spacing. The engine's bracket search assumes
+        // sorted timestamps — nudge forward instead of pushing a backwards entry.
+        if (has_prev && timestamp_ms <= mon->NET.back().dwTimeStamp)
+            timestamp_ms = mon->NET.back().dwTimeStamp + 1;
+
         CCustomMonster::net_update N;
         N.dwTimeStamp   = timestamp_ms;
         N.p_pos         = (mask & AI_POS)    ? pos          : (has_prev ? mon->NET.back().p_pos          : mon->Position());
@@ -763,8 +793,52 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return;  // level gone (main-menu path) — discard
 
-    [[maybe_unused]] u32 server_tick = rd.r_u32();
-    u16 count = rd.r_u16();
+    u32 server_tick = rd.r_u32();
+    u32 host_ms     = rd.r_u32();   // host sample clock (sender timeline, see s_bulk_tl)
+    u16 count       = rd.r_u16();
+
+    // Wire-tick ordering guard: the bulk rides an unreliable channel, so packets can
+    // arrive reordered. Applying an older tick after a newer one would push stale
+    // positions and non-monotonic timestamps into the NET deques — drop it whole.
+    // A huge backward jump (host tick counter reset, e.g. XrrAiBroadcast::reset on
+    // level transition) is accepted rather than dropped; only last_tick re-anchors
+    // here — the clock offset stays valid (host timeServer doesn't reset with the
+    // tick), and true session boundaries reset all of s_bulk_tl via
+    // xrr_clear_monster_ability_state.
+    if (s_bulk_tl.valid)
+    {
+        const u32 last = s_bulk_tl.last_tick;
+        if (server_tick == last) return;                          // duplicate
+        if (server_tick < last && last - server_tick < 10000) return;  // reordered stale
+    }
+    s_bulk_tl.last_tick = server_tick;
+
+    // Map the host sample clock onto the peer timeline (min + creep, see s_bulk_tl).
+    const u32 now_ms = Level().timeServer();
+    const s64 raw    = s64(now_ms) - s64(host_ms);
+    if (!s_bulk_tl.valid)
+    {
+        s_bulk_tl.valid      = true;
+        s_bulk_tl.offset_ms  = raw;
+        s_bulk_tl.last_creep = now_ms;
+    }
+    else if (raw < s_bulk_tl.offset_ms)
+        s_bulk_tl.offset_ms = raw;
+    else if (raw - s_bulk_tl.offset_ms > 3000)
+    {
+        // Host clock stalled (pause / long hitch) or a multi-second outage: the
+        // 1 ms/s creep would leave stamps seconds in the past (permanent
+        // extrapolation-hold). Rebaseline hard; min-tracking re-tightens on the
+        // next normally-paced packets.
+        s_bulk_tl.offset_ms  = raw;
+        s_bulk_tl.last_creep = now_ms;
+    }
+    else if (now_ms - s_bulk_tl.last_creep >= 1000)
+    {
+        ++s_bulk_tl.offset_ms;
+        s_bulk_tl.last_creep = now_ms;
+    }
+    const u32 stamp_ms = static_cast<u32>(s64(host_ms) + s_bulk_tl.offset_ms);
 
     for (u16 i = 0; i < count; ++i)
     {
@@ -827,23 +901,30 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);
         if (!mon) continue;
 
-        // Apply NET deque update for interpolation. AI broadcast is already 20 Hz
-        // throttled at the sender, so receive-time stamping is acceptable here;
-        // PLAYER_STATE uses an explicit translated send-time instead.
+        // Apply NET deque update for interpolation, stamped on the mapped sender
+        // timeline (stamp_ms) so inter-sample dt is the true host send spacing.
         // NPCs don't lean — pass roll=0; PLAYER_LEAN is never set in AI broadcast.
         apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, 0.f, health,
-                         Level().timeServer());
+                         stamp_ms);
 
-        // Keep the mirror TRANSFORM tracking the stream even when the engine has
-        // the object dormant: UpdateCL (which applies the NET deque to the XFORM)
-        // is skipped when processing_enabled() is false, so an off-camera mirror
+        // Keep the mirror TRANSFORM tracking the stream when the engine has the
+        // object DORMANT: UpdateCL (which applies the NET deque to the XFORM) is
+        // skipped when processing_enabled() is false, so an off-camera mirror
         // would freeze at its spawn point while the deque advances. Push the
         // streamed position straight to the XFORM + spatial DB here in the apply
-        // path (always runs), which also relocates the mirror back into
-        // processing range; on-camera, UpdateCL overwrites this same-frame with
-        // the smooth lerp — no jitter. Guarded like the engine's own
-        // translate_over (alive + not anim-movement-controlled, which owns the XFORM).
-        if ((mask & AI_POS) && mon->g_Alive() && !mon->animation_movement_controlled())
+        // path, which also relocates the mirror back into processing range.
+        //
+        // DORMANT-ONLY: for a processed (on-camera) mirror this raw push is the
+        // NEWEST packet position — ~interp-latency AHEAD of the smoothed
+        // NET_Last. The dispatch pump runs inside CActor::UpdateCL, so any
+        // mirror whose UpdateCL ran earlier in the same frame would RENDER that
+        // raw position for one frame and snap back to the smooth lerp on the
+        // next — a per-packet one-frame forward/back micro-twitch. Processed
+        // mirrors are driven exclusively by UpdateCL's bracket interpolation.
+        // Guarded like the engine's own translate_over (alive + not
+        // anim-movement-controlled, which owns the XFORM).
+        if ((mask & AI_POS) && mon->g_Alive() && !mon->animation_movement_controlled()
+            && !mon->processing_enabled())
         {
             mon->XFORM().translate_over(pos);
             mon->spatial_move();

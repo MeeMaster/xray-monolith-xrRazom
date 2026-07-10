@@ -969,6 +969,10 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     struct PeerTx { u64 netid; HSteamNetConnection conn; u32 proxy_hid; Fvector pos; Fvector fwd; bool scoped; XrrWriter w; u16 count; };
     xr_vector<PeerTx> tx;
     tx.reserve(peer_count);
+    // Host sample clock, captured once per broadcast tick. The peer maps its NET
+    // deque timestamps onto this timeline (xrr_apply_npc_state_bulk) so network
+    // jitter / frame quantization at the receiver doesn't distort inter-sample dt.
+    const u32 host_ms = Level().timeServer();
     for (const auto& p : pm->peers())
     {
         if (!pm->is_ready(p.netid)) continue;
@@ -989,6 +993,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         t.fwd   = dir;
         t.scoped = xrr_dummy_is_scoped(dummy);
         t.w.w_u32(m_tick);
+        t.w.w_u32(host_ms);                                    // sender timeline (see above)
         t.w.w_u16(0);                                          // entry count patched in Phase D
         t.count = 0;
     }
@@ -1141,7 +1146,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     for (PeerTx& t : tx)
     {
         if (t.count == 0) continue;
-        pstor_patch_u16(t.w.buf, 4, t.count);
+        pstor_patch_u16(t.w.buf, 8, t.count);   // count sits after u32 tick + u32 host_ms
         mgr->send_rpc_to_conn_unreliable(t.conn, XrrMsgType::ALIFE_NPC_STATE_BULK, t.w.buf);
     }
 

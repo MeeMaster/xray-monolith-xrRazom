@@ -524,8 +524,19 @@ void CCustomMonster::UpdateCL()
 			net_update& N = NET.back();
 			if ((dwTime > N.dwTimeStamp) || (NET.size() < 2))
 			{
-				// BAD.	extrapolation
-				NET_Last = N;
+				// xrRazom: on a BRIEF buffer underrun a mirror HOLDS the previous
+				// interpolated NET_Last instead of snapping to the newest sample —
+				// the snap renders ~NET_Latency ahead of the interp point, then
+				// rubber-bands BACKWARD when interpolation resumes on the next
+				// packet (a one-frame micro-twitch). Long gaps (stream stalled)
+				// fall through to the vanilla snap so the mirror can't freeze
+				// behind. Vanilla path (non-mirror) is byte-for-byte unchanged.
+				if (!xrr_is_mirror_npc(ID()) || NET.size() < 2
+					|| dwTime > N.dwTimeStamp + 150)
+				{
+					// BAD.	extrapolation
+					NET_Last = N;
+				}
 			}
 			else
 			{

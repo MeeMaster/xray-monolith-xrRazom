@@ -115,7 +115,12 @@
 //      repurposed as the post-flip gl_mode absolute. Wire shape unchanged, but a
 //      37 install would misread a missile edge as a weapon reload (the two state
 //      enums collide numerically) and misapply eSwitch toggles — hard-reject.
-static constexpr u8 XRR_PROTOCOL_VERSION = 38;
+//  39: ALIFE_NPC_STATE_BULK header gains u32 host_ms (host timeServer() at sample
+//      time) between the tick and the entry count. The peer stamps mirror NET
+//      deque samples on this sender timeline (windowed-min offset mapping) instead
+//      of receive time, removing network jitter / frame quantization from the
+//      interpolation timeline; the wire tick doubles as a reorder guard.
+static constexpr u8 XRR_PROTOCOL_VERSION = 39;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

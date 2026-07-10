@@ -1110,8 +1110,28 @@ void CAI_Stalker::UpdateCL()
 					                    ? cur.p_pos.distance_to(prev.p_pos) * 1000.f / float(dt_ms)
 					                    : 0.f;
 					const bool speed_stopped = speed < 0.2f;
-					if (stale || speed_stopped)
+
+					// Debounce the speed-based downgrade: a single stopped reading
+					// (noisy sample pair, waypoint turn arc, first pair after an
+					// idle heartbeat) must persist before flipping the gait to
+					// Stand — the flip restarts the walk cycle (same-leg stumble).
+					// `stale` stays immediate: the stream died, hold means slide.
+					static const u32 STOP_DEBOUNCE_MS = 150;
+					if (speed_stopped)
+					{
+						if (m_xrr_stop_since == 0)
+							m_xrr_stop_since = Device.dwTimeGlobal;
+					}
+					else
+						m_xrr_stop_since = 0;
+					const bool stop_held = m_xrr_stop_since != 0
+						&& Device.dwTimeGlobal - m_xrr_stop_since >= STOP_DEBOUNCE_MS;
+
+					if (stale || stop_held)
+					{
 						movement().set_movement_type(MonsterSpace::eMovementTypeStand);
+						m_xrr_stop_since = 0;   // consumed — the next walk starts clean
+					}
 				}
 			}
 

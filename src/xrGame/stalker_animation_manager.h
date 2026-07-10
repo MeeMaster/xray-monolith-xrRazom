@@ -87,6 +87,13 @@ private:
 private:
 	u32     m_mirror_planner_state;  // AI_PLANNER_STATE network override for mirrors; u32(-1) = none
 	u8      m_mirror_airborne;       // 0=ground, 1=jump_begin, 2=falling, 3=landing; set by mirror apply
+	// xrRazom mirror gait continuity: last normalized phase of the legs MOVE cycle
+	// (+ wall time it was recorded). Vanilla's phase carry-over in
+	// CStalkerAnimationPair::play is lost whenever a transition routes through the
+	// idle anim (m_target_speed zeroed, standing() pos=0.5), so a brief
+	// walk→stand→walk flip replants the same foot. <0 = no phase recorded.
+	float   m_mirror_gait_phase;
+	u32     m_mirror_gait_phase_time;
 
 public:
 	typedef fastdelegate::FastDelegate<MotionID (bool&)> AnimationSelector;
@@ -184,6 +191,7 @@ private:
 	IC void play_head();
 	IC void play_torso();
 	void play_legs();
+	void mirror_gait_continuity(bool anim_changed);  // xrRazom: see m_mirror_gait_phase
 	void update_impl();
 
 private:

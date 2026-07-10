@@ -773,11 +773,30 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         if (!msgs[i].data.empty() && msgs[i].data[0] == PS_TYPE)
             last_ps[msgs[i].sender] = i;
 
-    // Pass 2: coalesce AI_BULK — keep only last per sender.
-    std::unordered_map<HSteamNetConnection, size_t> last_ai;
-    for (size_t i = 0; i < msgs.size(); ++i)
-        if (!msgs[i].data.empty() && msgs[i].data[0] == AI_BULK)
-            last_ai[msgs[i].sender] = i;
+    // Pass 2: thin AI_BULK — keep the last XRR_AI_BULK_KEEP per sender, drop older.
+    // Was keep-only-last, which discarded a whole DISTINCT broadcast tick whenever
+    // two landed in one peer frame (host 16 ms tick vs 16.7 ms peer frame = periodic
+    // beat) and punched holes in the NPC sample timeline. Each surviving packet is
+    // stamped on the sender timeline at apply (xrr_apply_npc_state_bulk), so bunched
+    // arrivals land correctly spaced. The cap bounds post-hitch backlog work; the
+    // apply-side wire-tick guard keeps ordering sane across the drop.
+    static const u32 XRR_AI_BULK_KEEP = 4;
+    {
+        std::unordered_map<HSteamNetConnection, u32> ai_total, ai_seen;
+        for (const auto& m : msgs)
+            if (!m.data.empty() && m.data[0] == AI_BULK)
+                ++ai_total[m.sender];
+        for (auto& m : msgs)
+        {
+            if (m.data.empty() || m.data[0] != AI_BULK) continue;
+            const u32 idx = ai_seen[m.sender]++;
+            if (ai_total[m.sender] - idx > XRR_AI_BULK_KEEP)
+            {
+                if (g_xrr_rpc_stats) s_rpc_stats.by_type[AI_BULK].coalesced++;
+                m.data.clear();
+            }
+        }
+    }
 
     if (g_xrr_rpc_stats)
         for (size_t i = 0; i < msgs.size(); ++i)
@@ -788,12 +807,6 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
                 auto it = last_ps.find(msgs[i].sender);
                 if (it != last_ps.end() && it->second != i)
                     s_rpc_stats.by_type[PS_TYPE].coalesced++;
-            }
-            else if (msgs[i].data[0] == AI_BULK)
-            {
-                auto it = last_ai.find(msgs[i].sender);
-                if (it != last_ai.end() && it->second != i)
-                    s_rpc_stats.by_type[AI_BULK].coalesced++;
             }
         }
 
@@ -839,13 +852,6 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     {
         auto& msg = msgs[i];
         if (msg.data.empty()) continue;
-
-        if (msg.data[0] == AI_BULK)
-        {
-            auto it = last_ai.find(msg.sender);
-            if (it != last_ai.end() && it->second != i)
-                continue;
-        }
 
         if (GetTickCount() - t0 >= DISPATCH_BUDGET_MS)
         {
