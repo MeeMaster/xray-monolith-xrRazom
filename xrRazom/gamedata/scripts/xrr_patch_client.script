@@ -690,4 +690,29 @@ function apply()
             alife_create_item("itm_tent_bag", actor)   -- pack-up bag, as vanilla
         end
     end
+
+    -- itms_manager.use_place ("Place" inventory action — jup_b32_scanner_device):
+    -- vanilla releases the inventory item then alife_create's the world object
+    -- locally and sets se_obj.angle — but world spawns are host-authoritative on
+    -- the peer (alife():create returns nil here), so vanilla CTD'd dereferencing
+    -- nil. Forward through the stash-deploy channel with the __no_spot sentinel;
+    -- the host creates the object and world-item sync brings it back to every
+    -- peer. Facing angle can't ride the channel — cosmetic, dropped.
+    if itms_manager and itms_manager.use_place then
+        function itms_manager.use_place(obj)
+            local p = obj and obj:parent()
+            if not (db.actor and p and p:id() == AC_ID) then return end
+            local section = obj:section()
+            alife_release_id(obj:id())
+            local pos = db.actor:position()
+            pos:add(device().cam_dir:mul(1.2))
+            pos.y = db.actor:position().y + 1
+            printf("[xrRazom] use_place peer-forward: %s", section)
+            XrrWorld():SendPeerStashDeploy(section,
+                pos.x, pos.y, pos.z,
+                db.actor:level_vertex_id(),
+                db.actor:game_vertex_id(),
+                "", "__no_spot", "")
+        end
+    end
 end

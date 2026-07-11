@@ -212,6 +212,13 @@ function OnPeerStashDeploy(section, x, y, z, lvid, gvid, hint, spot_type, item_s
         log("[xrRazom] OnPeerStashDeploy: alife():create failed section=" .. tostring(section))
         return
     end
+    -- "__no_spot": plain world placement (peer itms_manager.use_place — the
+    -- jup_b32 anomaly scanner). No map spot, no stash/tent bookkeeping.
+    if spot_type == "__no_spot" then
+        log("[xrRazom] OnPeerStashDeploy: placed srv=" .. tostring(se_obj.id)
+            .. " section=" .. tostring(section) .. " (no spot)")
+        return
+    end
     local txt = (hint and hint ~= "") and hint
         or strformat(game.translate_string("st_itm_stash_of_character"),
                      db.actor and db.actor:character_name() or "")

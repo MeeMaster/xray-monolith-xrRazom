@@ -174,6 +174,105 @@ local function recover_section_for(task_id)
     return "recover_mutant_data_device"
 end
 
+-- The "Recover item from corpse" family (tasks_recover_item_on_corpse: Sidorovich
+-- shipment / Petrenko / Sakharov × 6 locations) has the same shape as
+-- recover_mutant_data: the spawned container is tracked BY ALIFE ID and the host
+-- status functor fails the task the moment that id stops existing. Returns the
+-- task's candidate item sections (`item_section` is a comma list — only one of
+-- them is actually spawned), or nil if this isn't a RIOC task.
+local function rioc_sections_for(task_id)
+    local ini = task_manager.task_ini
+    if not (ini and ini:section_exist(task_id)) then return nil end
+    if ini:r_string_ex(task_id, "status_functor") ~= "recover_item_on_corpse_status_functor" then
+        return nil
+    end
+    local raw = ini:r_string_ex(task_id, "item_section")
+    if not raw then return nil end
+    local secs = {}
+    for sec in raw:gmatch("[^,%s]+") do
+        if ini_sys:section_exist(sec) then secs[#secs + 1] = sec end
+    end
+    return #secs > 0 and secs or nil
+end
+
+-- Extract `fname(a:b:c)` args from a raw ini line (on_job_descr effect strings,
+-- precondition condlists). Returns an array of the colon-separated args or nil.
+local function parse_effect_args(str, fname)
+    if not str then return nil end
+    local args = str:match(fname .. "%(([^%)]*)%)")
+    if not args then return nil end
+    local out = {}
+    for a in args:gmatch("[^:%s]+") do out[#out + 1] = a end
+    return out
+end
+
+-- Item sections for the delivery / measure / fate / chimera-scan sim-task
+-- families, derived from the task's ini schema (works on peers too, where the
+-- host-side pstor var holding the picked section is absent). All of these
+-- track their quest item by alife id host-side — same class as RIOC above.
+local function delivery_sections_for(task_id)
+    local ini = task_manager.task_ini
+    if not (ini and ini:section_exist(task_id)) then return nil end
+    if ini:r_string_ex(task_id, "status_functor") ~= "delivery_task" then return nil end
+    local a = parse_effect_args(ini:r_string_ex(task_id, "on_job_descr"), "on_init_delivery_task")
+    if not a then return nil end
+    local secs = {}
+    for i = 4, #a do  -- params 4+: the candidate package sections
+        if ini_sys:section_exist(a[i]) then secs[#secs + 1] = a[i] end
+    end
+    return #secs > 0 and secs or nil
+end
+
+local function measure_section_for(task_id)
+    local ini = task_manager.task_ini
+    if not (ini and ini:section_exist(task_id)) then return nil end
+    if ini:r_string_ex(task_id, "status_functor") ~= "measure_task" then return nil end
+    local a = parse_effect_args(ini:r_string_ex(task_id, "precondition"), "validate_measure_task")
+    local sec = a and a[4]  -- param 4: the measuring-device section
+    return (sec and ini_sys:section_exist(sec)) and sec or nil
+end
+
+local function fate_sections_for(task_id)
+    local ini = task_manager.task_ini
+    if not (ini and ini:section_exist(task_id)) then return nil end
+    if ini:r_string_ex(task_id, "status_functor") ~= "fate_task" then return nil end
+    local a = parse_effect_args(ini:r_string_ex(task_id, "on_job_descr"), "on_init_fate_task")
+    if not a then return nil end
+    local secs = {}
+    for i = 2, 3 do  -- param 2: tool (detector_radio), param 3: find (broken_pda)
+        if a[i] and ini_sys:section_exist(a[i]) then secs[#secs + 1] = a[i] end
+    end
+    return #secs > 0 and secs or nil
+end
+
+local function chimera_section_for(task_id)
+    local ini = task_manager.task_ini
+    if not (ini and ini:section_exist(task_id)) then return nil end
+    if ini:r_string_ex(task_id, "status_functor") ~= "chimera_scan_status" then return nil end
+    return "chimera_scan_device"
+end
+
+-- Re-anchor a pstor-var-tracked quest item id onto the instance the HOST
+-- actually holds. Every host→peer→host transfer destroys and respawns the
+-- item, so the var's saved id goes stale and every has_item_by_id check —
+-- stage flow, measure's active-detector match, turn-in preconditions,
+-- remove_quest_item — silently stops matching. Only fires when the recorded
+-- id no longer resolves at all; a live world instance (e.g. dropped on the
+-- ground) keeps untouched vanilla semantics.
+local function reanchor_task_item(task_id, var, id_key, sec_key)
+    local sec = var[sec_key]
+    if not sec then return end
+    local id = var[id_key]
+    if id and alife_object(id) then return end
+    local held = db.actor:object(sec)
+    if held then
+        var[id_key] = held:id()
+        save_var(db.actor, task_id, var)
+        printf("[xrRazom][quest] %s reanchor %s -> %s (%s)",
+            tostring(task_id), id_key, tostring(held:id()), sec)
+    end
+end
+
 -- Presence status functors: "actor holds the watched item(s) → tsk.stage = 1".
 -- Tasks driven by one of these get a `pass` watch the host's check_task team
 -- pass can satisfy from combined host+peer holdings. Anything not listed keeps
@@ -260,13 +359,18 @@ local function rebuild_watch_sets()
     end
 end
 
--- PEER: strip quest items the HOST's completion effects couldn't reach. Two
--- families need it, both resolving with no peer turn-in dialog (so the
--- set_task_completed → remove_peer_fetch_items strip never fires):
+-- PEER: strip quest items the HOST's completion effects couldn't reach. The
+-- families below all remove their item by means that can't see a peer-held
+-- copy (so the set_task_completed → remove_peer_fetch_items strip, which only
+-- covers `<tid>_fetch` sections, never fires for them):
 --   • recover_mutant_data: SP alife_releases the device on completion
 --     (recover_mutant_data_unset → M[tid].item_id); when the PEER recovered it
 --     the host's world copy was already GE_DESTROY'd on pickup, so only the
 --     peer's inventory copy remains.
+--   • recover_item_on_corpse (RIOC): cleanup_recover_item_on_corpse releases
+--     by alife id — same story, the host copy died on peer pickup.
+--   • delivery / measure / fate / chimera-scan sim tasks: remove_delivery_item /
+--     remove_quest_item / remove_scanner all consume by alife id — same story.
 --   • on_complete `=remove_item(sec[:amt])` (drx_sl_retrieve family): vanilla
 --     removes from the host actor's inventory; a peer-held copy survives.
 -- Hooked on the completion signal that DOES reach the peer — called from
@@ -277,6 +381,25 @@ function xrr_strip_quest_items_on_complete(task_id)
     local strip = {}  -- [sec] = max items to remove
     local rsec = recover_section_for(task_id)
     if rsec then strip[rsec] = 1 end
+    local rioc_secs = rioc_sections_for(task_id)
+    if rioc_secs then
+        for i = 1, #rioc_secs do strip[rioc_secs[i]] = 1 end
+    end
+    -- delivery / measure / fate / chimera-scan: their completion effects
+    -- (remove_delivery_item / remove_quest_item / remove_scanner) consume by
+    -- alife id on the host — blind to a peer-held copy.
+    local dsecs = delivery_sections_for(task_id)
+    if dsecs then
+        for i = 1, #dsecs do strip[dsecs[i]] = 1 end
+    end
+    local msec = measure_section_for(task_id)
+    if msec then strip[msec] = 1 end
+    local fsecs = fate_sections_for(task_id)
+    if fsecs then
+        for i = 1, #fsecs do strip[fsecs[i]] = 1 end
+    end
+    local csec = chimera_section_for(task_id)
+    if csec then strip[csec] = 1 end
     local ini = task_manager.task_ini
     if ini and ini:section_exist(task_id) then
         local oc = ini:r_string_ex(task_id, "on_complete")
@@ -1085,6 +1208,318 @@ function apply()
                 return ret
             end
             return _orig_rmd(tsk, task_id)
+        end
+    end
+
+    -- (9c) recover_item_on_corpse (RIOC — "Recover Sidorovich's shipment" family)
+    --      — same shape as (9b): the container is tracked by alife id and the
+    --      functor returns "fail" at BOTH stages as soon as that id is gone. A
+    --      peer looting the corpse destroys the host-side copy (CONTAINER_DELTA
+    --      TAKE → container_release_item), so without this wrap the task fails
+    --      right after the peer picks the shipment up — and the on_fail cleanup
+    --      releases the corpse + critters under the peer. Wrap so:
+    --        • a peer holding one of the task's item sections (peer_db holdings)
+    --          raises/keeps stage 1 (= stage_complete; normal turn-in dialog at
+    --          the giver stays the completion path), skipping the vanilla
+    --          id_exists check that can no longer succeed, and
+    --        • an "item gone" fail is HELD (swallowed) on the co-op host — it
+    --          almost always means a player just grabbed it and the holdings
+    --          update can land a tick after the pickup destroyed the host copy.
+    --          Same trade-off as (9b): with peers connected, a genuinely
+    --          destroyed item parks the task instead of failing it.
+    --      Outermost layer over the HOST_ONLY guard (peer→nil), like (9b).
+    if task_status_functor and task_status_functor.recover_item_on_corpse_status_functor then
+        local _orig_rioc = task_status_functor.recover_item_on_corpse_status_functor
+        task_status_functor.recover_item_on_corpse_status_functor = function(tsk, task_id)
+            if XrrIsClient() or not XrrIsHosted() then return _orig_rioc(tsk, task_id) end
+            local secs = tsk and rioc_sections_for(task_id)
+            if secs then
+                for i = 1, #secs do
+                    if party_item_count(secs[i]) > 0 then
+                        if tsk.stage ~= 1 then
+                            printf("[xrRazom][quest] rioc TEAM id=%s -> peer holds %s, stage=1",
+                                tostring(task_id), secs[i])
+                            tsk.stage = 1
+                        end
+                        return
+                    end
+                end
+            end
+            local ret = _orig_rioc(tsk, task_id)
+            if ret == "fail" then
+                printf("[xrRazom][quest] rioc HOLD id=%s -> item gone, awaiting peer holdings",
+                    tostring(task_id))
+                return
+            end
+            return ret
+        end
+    end
+
+    -- (9d) delivery_task ("Deliver the package") — the package is spawned into
+    --      the HOST's inventory at accept and tracked by alife id; moving it to
+    --      a peer (trade / send-to / drop+pickup) destroys the host copy →
+    --      stage bounces to 0 → id-gone "fail". Wrap: re-anchor the id when the
+    --      host holds a fresh instance (round-trips respawn the item under a
+    --      new id), keep the legitimate target-died fail, HOLD the item-caused
+    --      one, and count a peer holding the package for the stage-0→1 advance.
+    --      Turn-in stays at the target NPC: dialogs.actor_has_package is made
+    --      team-aware below, so the HOST can hand over while a peer carries.
+    --      (A peer cannot run that dialog line — its precondition matches the
+    --      target by host-side alife id — known limitation, host talks.)
+    if task_status_functor and task_status_functor.delivery_task then
+        local _orig_delivery = task_status_functor.delivery_task
+        task_status_functor.delivery_task = function(tsk, task_id)
+            if XrrIsClient() or not XrrIsHosted() then return _orig_delivery(tsk, task_id) end
+            local var = db.actor and load_var(db.actor, task_id)
+            if not (var and tsk) then return _orig_delivery(tsk, task_id) end
+            reanchor_task_item(task_id, var, "item_1_id", "item_1_sec")
+            local prev_stage = tsk.stage
+            local ret = _orig_delivery(tsk, task_id)
+            if ret == "fail" then
+                -- Target vanished/dead is a legitimate fail — recompute the
+                -- vanilla condition and pass it through.
+                local se_target = var.target_id and alife_object(var.target_id)
+                local target = se_target and db.storage[var.target_id] and db.storage[var.target_id].object
+                if (not se_target) or (target and not target:alive()) then return "fail" end
+                printf("[xrRazom][quest] delivery HOLD id=%s -> package gone, awaiting peer holdings",
+                    tostring(task_id))
+                ret = nil
+            end
+            if tsk.stage == 0 and var.item_1_sec and party_item_count(var.item_1_sec) > 0 then
+                if prev_stage ~= 1 then  -- orig re-bounces 1->0 every tick while a peer carries; log transitions only
+                    printf("[xrRazom][quest] delivery TEAM id=%s -> peer holds %s, stage=1",
+                        tostring(task_id), var.item_1_sec)
+                end
+                tsk.stage = 1
+            end
+            return ret
+        end
+    end
+
+    -- (9d') dialogs.actor_has_package — the delivery turn-in precondition
+    --      checks the package by alife id in the HOST inventory. Accept a
+    --      peer-held package for the task whose target is the talking NPC, so
+    --      the host can complete the handover while a teammate is the courier.
+    if dialogs and dialogs.actor_has_package then
+        local _orig_ahp = dialogs.actor_has_package
+        dialogs.actor_has_package = function(actor, npc, p)
+            if _orig_ahp(actor, npc, p) then return true end
+            if XrrIsClient() or not XrrIsHosted() then return false end
+            local tm_ = task_manager.get_task_manager()
+            if not (tm_ and npc) then return false end
+            for tid in pairs(tm_.task_info) do
+                if delivery_sections_for(tid) then
+                    local var = load_var(db.actor, tid)
+                    if var and var.target_id == npc:id() and var.item_1_sec
+                       and party_item_count(var.item_1_sec) > 0 then
+                        return true
+                    end
+                end
+            end
+            return false
+        end
+    end
+
+    -- (9e) measure_task ("Anomalous measurements") — same give-and-track-by-id
+    --      scheme as delivery (only "fail" source in the functor is the id-gone
+    --      check; giver death rides condlist_0 and is untouched). Re-anchor
+    --      heals a device round-trip — important here, because the measurement
+    --      itself only starts when the HOST's active detector matches the
+    --      recorded id, so a healed id makes the vanilla flow work again.
+    --      While a peer carries the device the task parks at stage 1 (marker on
+    --      the anomaly); the measurement minigame is host-only — the device
+    --      must come back to the host's hands. Known limitation.
+    if task_status_functor and task_status_functor.measure_task then
+        local _orig_measure = task_status_functor.measure_task
+        task_status_functor.measure_task = function(tsk, task_id)
+            if XrrIsClient() or not XrrIsHosted() then return _orig_measure(tsk, task_id) end
+            local var = db.actor and load_var(db.actor, task_id)
+            if not (var and tsk) then return _orig_measure(tsk, task_id) end
+            reanchor_task_item(task_id, var, "item_1_id", "item_1_sec")
+            local prev_stage = tsk.stage
+            local ret = _orig_measure(tsk, task_id)
+            if ret == "fail" then
+                printf("[xrRazom][quest] measure HOLD id=%s -> device gone, awaiting peer holdings",
+                    tostring(task_id))
+                ret = nil
+            end
+            if tsk.stage == 0 and var.item_1_sec and party_item_count(var.item_1_sec) > 0 then
+                tsk.stage = has_alife_info(task_id .. "_measurment_finished") and 3 or 1
+                if prev_stage ~= tsk.stage then  -- orig re-bounces to 0 every tick while a peer carries; log transitions only
+                    printf("[xrRazom][quest] measure TEAM id=%s -> peer holds %s, stage=%s",
+                        tostring(task_id), var.item_1_sec, tostring(tsk.stage))
+                end
+            end
+            return ret
+        end
+    end
+
+    -- (9f) fate_task ("Find the missing squad") — the found item (broken_pda)
+    --      sits in a dead-squad corpse the players are sent to search: a peer
+    --      looting it is the intended flow, and it destroys the host copy
+    --      before the vanilla stage-2 pickup detection (host has_item_by_id)
+    --      can grant `<tid>_target_found` — without which the task never
+    --      resolves. Wrap: grant the flag when any player holds the pda,
+    --      re-anchor a peer→host handoff, HOLD the stage-3 id-gone fail, treat
+    --      a peer-held pda as stage 4 (return to giver, generic turn-in dialog
+    --      — peer-capable), and count a peer-held detector_radio for the
+    --      stage-0 advance. Caveat (same as 9b): holdings match by section, so
+    --      a second concurrent fate task could cross-match a teammate's pda
+    --      from the other task — rare, and it only skips the search, never
+    --      fails anything.
+    if task_status_functor and task_status_functor.fate_task then
+        local _orig_fate = task_status_functor.fate_task
+        task_status_functor.fate_task = function(tsk, task_id)
+            if XrrIsClient() or not XrrIsHosted() then return _orig_fate(tsk, task_id) end
+            local var = db.actor and load_var(db.actor, task_id)
+            if not (var and tsk) then return _orig_fate(tsk, task_id) end
+            reanchor_task_item(task_id, var, "item_2_id", "item_2_sec")
+            local flag_1 = has_alife_info(task_id .. "_dead_spawned")
+            local flag_2 = has_alife_info(task_id .. "_target_found")
+            local peer1 = var.item_1_sec and party_item_count(var.item_1_sec) > 0
+            local peer2 = var.item_2_sec and party_item_count(var.item_2_sec) > 0
+            local host2 = var.item_2_id
+                and utils_item.has_item_by_id(nil, var.item_2_id, var.item_2_sec)
+            if flag_1 and (not flag_2) and (peer2 or host2) then
+                printf("[xrRazom][quest] fate TEAM id=%s -> %s recovered, target found",
+                    tostring(task_id), tostring(var.item_2_sec))
+                db.actor:give_info_portion(task_id .. "_target_found")
+                flag_2 = true
+            end
+            local ret = _orig_fate(tsk, task_id)
+            if ret == "fail" then
+                printf("[xrRazom][quest] fate HOLD id=%s -> item gone, awaiting peer holdings",
+                    tostring(task_id))
+                ret = nil
+            end
+            -- pda with a peer is not "lost": retrieve (3) → return to giver (4)
+            if tsk.stage == 3 and peer2
+               and not (var.item_2_id and utils_item.has_item_by_id(nil, var.item_2_id, var.item_2_sec)) then
+                tsk.stage = 4
+            end
+            -- detector with a peer counts for the stage-0 advance (vanilla
+            -- requires it in the HOST's hands to progress at all)
+            if tsk.stage == 0 and peer1
+               and not (var.item_1_sec and db.actor:object(var.item_1_sec)) then
+                if flag_2 then
+                    tsk.stage = (peer2 or (var.item_2_id
+                        and utils_item.has_item_by_id(nil, var.item_2_id, var.item_2_sec))) and 4 or 3
+                else
+                    tsk.stage = (var.map == level.name()) and 2 or 1
+                end
+            end
+            return ret
+        end
+    end
+
+    -- (9g) anomaly_scanner_task_status (Jupiter/Yantar "place the scanner") —
+    --      no fail path, but every transition keys on the HOST: holds scanner
+    --      (0→1), within 5 m of the field (1→2), scanner left HIS inventory
+    --      while near (2→3). Post-correct with team semantics: peer-held
+    --      scanner advances/keeps the stage, and proximity accepts any player
+    --      (host actor or peer proxy — xrr_patch_meet.nearest_player_dist_sqr).
+    --      The anomaly position is captured from the stage-1 target (the
+    --      functor stops exposing it at stage 2); until a stage-1 tick has run
+    --      after load, the corrections stay dormant and vanilla host-side
+    --      behavior applies.
+    if task_status_functor and task_status_functor.anomaly_scanner_task_status then
+        local _orig_scan = task_status_functor.anomaly_scanner_task_status
+        local _scan_anom_pos = {}  -- task_id → last known anomaly position
+        task_status_functor.anomaly_scanner_task_status = function(tsk, task_id)
+            if XrrIsClient() or not XrrIsHosted() then return _orig_scan(tsk, task_id) end
+            if not (tsk and db.actor) then return _orig_scan(tsk, task_id) end
+            local prev_stage = tsk.stage
+            local ret = _orig_scan(tsk, task_id)
+            local scanner = "jup_b32_scanner_device"
+            local host_holds = db.actor:object(scanner) ~= nil
+            local peer_holds = party_item_count(scanner) > 0
+            -- Vanilla reads "host near + scanner not in HOST inventory" as
+            -- "placed" — false when a PEER still carries it. Revert that.
+            if prev_stage == 2 and tsk.stage == 3 and (host_holds or peer_holds) then
+                tsk.stage = 2
+            end
+            if tsk.stage == 1 then
+                local se_t = tsk.current_target and alife_object(tsk.current_target)
+                if se_t then _scan_anom_pos[task_id] = vector():set(se_t.position) end
+            end
+            local pos = _scan_anom_pos[task_id]
+            local near_any = pos
+                and xrr_patch_meet.nearest_player_dist_sqr(pos) <= 25 or false
+            if tsk.stage == 0 and peer_holds then
+                printf("[xrRazom][quest] scanner TEAM id=%s -> peer holds scanner, stage=1",
+                    tostring(task_id))
+                tsk.stage = 1
+            end
+            if tsk.stage == 1 and near_any then
+                tsk.stage = 2
+            end
+            if tsk.stage == 2 and near_any and not (host_holds or peer_holds) then
+                printf("[xrRazom][quest] scanner TEAM id=%s -> scanner placed, stage=3",
+                    tostring(task_id))
+                disable_info("jup_b32_scanner_can_place")
+                tsk.stage = 3
+            end
+            return ret
+        end
+    end
+
+    -- (9h) chimera_scan (Sakharov) — the scan accumulates only while the
+    --      scanner has parent_id == 0 (HOST actor) and the HOST is within 20 m
+    --      of the chimera; a peer carrying the scanner parks the task at
+    --      stage 1 ("get the scanner back") forever. Wrap the module's has_id /
+    --      in_range seams (internal calls resolve through the module env):
+    --      party-held scanner counts as "with the party", range accepts any
+    --      player. Approximation: "somebody holds it" + "somebody is in range"
+    --      may be two different players — contrived in practice, and solo
+    --      behavior is untouched. has_id is scanner-only in this module.
+    if tasks_chimera_scan and tasks_chimera_scan.has_id then
+        local _orig_chim_hasid = tasks_chimera_scan.has_id
+        tasks_chimera_scan.has_id = function(id)
+            if _orig_chim_hasid(id) then return true end
+            if XrrIsClient() or not XrrIsHosted() then return false end
+            return party_item_count("chimera_scan_device") > 0
+        end
+    end
+    if tasks_chimera_scan and tasks_chimera_scan.in_range then
+        local _orig_chim_inrange = tasks_chimera_scan.in_range
+        tasks_chimera_scan.in_range = function(chid)
+            if _orig_chim_inrange(chid) then return true end
+            if XrrIsClient() or not XrrIsHosted() then return false end
+            local o = chid and level.object_by_id(chid)
+            return (o and xrr_patch_meet.nearest_player_dist_sqr(o:position()) < 400)
+                and true or false
+        end
+    end
+
+    -- (9i) agr_u bandit boss docs — the story docs case
+    --      (main_story_1_quest_case, story-id-unique) is checked by section in
+    --      the HOST inventory for both the task stages and the dialog
+    --      preconditions; a peer carrying it stalls the quest. Team-aware
+    --      holdings (the module's internal calls, incl.
+    --      actor_dont_has_agr_u_docs, resolve through the module env), and the
+    --      hand-over consumes the peer's copy when the host doesn't hold one.
+    if dialogs_agr_u and dialogs_agr_u.actor_has_agr_u_docs then
+        local _orig_agr_docs = dialogs_agr_u.actor_has_agr_u_docs
+        dialogs_agr_u.actor_has_agr_u_docs = function(a, b)
+            if _orig_agr_docs(a, b) then return true end
+            if XrrIsClient() or not XrrIsHosted() then return false end
+            return party_item_count("main_story_1_quest_case") > 0
+        end
+    end
+    if dialogs_agr_u and dialogs_agr_u.take_agr_u_docs then
+        local _orig_agr_take = dialogs_agr_u.take_agr_u_docs
+        dialogs_agr_u.take_agr_u_docs = function(a, b)
+            if XrrIsHosted() and db.actor
+               and not db.actor:object("main_story_1_quest_case")
+               and party_item_count("main_story_1_quest_case") > 0 then
+                printf("[xrRazom][quest] agr_u docs handed over from a peer's inventory")
+                XrrAlife():ConsumePartyItems("main_story_1_quest_case", 1)
+                -- vanilla relocate puts the case in the boss's inventory — keep parity
+                local npc = dialogs.who_is_npc(a, b)
+                if npc then alife_create_item("main_story_1_quest_case", npc) end
+                return
+            end
+            return _orig_agr_take(a, b)
         end
     end
 
