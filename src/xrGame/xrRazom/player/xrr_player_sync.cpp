@@ -130,23 +130,23 @@ static float derive_body_yaw(CActor* actor)
     return atan2f(dir.x, dir.z);
 }
 
-// ── Helper: resolve the weapon the proxy should show ─────────────────────────
-// The proxy is a CAI_Stalker, which slings its ACTIVE weapon via strapped_mode
-// (object_handler.cpp weapon_bones: strapped → strap_bone0/1 = back). Three cases:
+// ── Helper: resolve the weapon the avatar should show ─────────────────────────
+// The avatar slings its ACTIVE weapon via strapped_mode (object_handler.cpp
+// weapon_bones: strapped → strap_bone0/1 = back). Three cases:
 //
 //   1. Weapon/grenade in hand → shown in hand (PDA/detector pose flows via
 //      XrrDeviceTorso instead). Remember the slot as the last-held.
 //   2. Mid weapon-switch → ActiveItem is briefly null while the next weapon is
 //      drawn, but GetNextActiveSlot stays set for the whole switch. Show the
-//      INCOMING weapon in hand — NEVER sling here, or the proxy does a spurious
+//      INCOMING weapon in hand — NEVER sling here, or the avatar does a spurious
 //      strap/draw "dance" of a different weapon before the switch lands.
 //   3. Genuinely holstered (no pending switch) → sling the LAST weapon held. The
-//      proxy already has that weapon active, so it straps IN PLACE (no switch, no
+//      avatar already has that weapon active, so it straps IN PLACE (no switch, no
 //      draw). If the last-held can't be strapped (pistol/knife) nothing is shown —
 //      we never switch to a *different* weapon just to sling it (that was the dance).
 //
 // can_be_strapped() is mandatory: weapon_bones THROW3s on a non-strappable weapon.
-struct ProxyWeaponView { CInventoryItem* item = nullptr; u8 slot = NO_ACTIVE_SLOT; bool strapped = false; };
+struct AvatarWeaponView { CInventoryItem* item = nullptr; u8 slot = NO_ACTIVE_SLOT; bool strapped = false; };
 
 static void remember_inhand_slot(u8 slot)
 {
@@ -154,9 +154,9 @@ static void remember_inhand_slot(u8 slot)
         mgr->m_player_sync.last_inhand_slot = slot;
 }
 
-static ProxyWeaponView resolve_proxy_weapon(CActor* actor)
+static AvatarWeaponView resolve_avatar_weapon(CActor* actor)
 {
-    ProxyWeaponView v;
+    AvatarWeaponView v;
     CInventory& inv = actor->inventory();
 
     // 1) In-hand weapon/grenade.
@@ -205,16 +205,16 @@ static ProxyWeaponView resolve_proxy_weapon(CActor* actor)
     return v;  // nothing slingable → no weapon shown (fists), no switch/draw
 }
 
-// Exported wrapper — see xrr_player_sync.h. Keeps resolve_proxy_weapon static
-// (ProxyWeaponView stays file-local) while letting the join-bulk dummy entry
+// Exported wrapper — see xrr_player_sync.h. Keeps resolve_avatar_weapon static
+// (AvatarWeaponView stays file-local) while letting the join-bulk dummy entry
 // use the exact same resolution as the PLAYER_EQUIPPED poll baseline.
-bool xrr_resolve_proxy_weapon_view(CActor* actor, xr_string& weapon_sec, u8& slot)
+bool xrr_resolve_avatar_weapon_view(CActor* actor, xr_string& weapon_sec, u8& slot)
 {
     weapon_sec.clear();
     slot = NO_ACTIVE_SLOT;
     if (!actor) return false;
 
-    ProxyWeaponView wv = resolve_proxy_weapon(actor);
+    AvatarWeaponView wv = resolve_avatar_weapon(actor);
     if (!wv.item) return false;
 
     weapon_sec = wv.item->object().cNameSect().c_str();
@@ -283,9 +283,9 @@ u8 derive_player_flags(CActor* actor)
 
     // Weapon slung on the back: holstered (or a PDA/detector in hand) while the
     // last-held weapon is strappable. On the receiver, FLAG_STRAPPED drives the
-    // proxy's apply_strap_transition (holster gesture, then sling) and the body
+    // avatar's apply_strap_transition (holster gesture, then sling) and the body
     // driver shows the relaxed torso. Replaces the actor's never-set strapped_mode().
-    if (resolve_proxy_weapon(actor).strapped)
+    if (resolve_avatar_weapon(actor).strapped)
         flags |= FLAG_STRAPPED;
 
     return flags;
@@ -829,9 +829,9 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
         // shows the weapon on the back immediately, not weaponless). PDAs are
         // filtered out by resolve (their pose flows through detector_sec).
         // visual/armor are read live inside send_equipped.
-        xr_string       weapon_sec;
-        ProxyWeaponView wv          = resolve_proxy_weapon(actor);
-        u8              active_slot = wv.slot;
+        xr_string        weapon_sec;
+        AvatarWeaponView wv          = resolve_avatar_weapon(actor);
+        u8               active_slot = wv.slot;
         if (wv.item)
             weapon_sec = wv.item->object().cNameSect().c_str();
 
@@ -994,10 +994,10 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
 
     // The weapon channel shows the in-hand weapon/grenade, OR — when the peer is
     // holstered or holding a PDA/detector — the weapon slung on the back (see
-    // resolve_proxy_weapon). The PDA's own left-hand pose still flows through
+    // resolve_avatar_weapon). The PDA's own left-hand pose still flows through
     // detector_sec → XrrDeviceTorso::ePDA independently. A stalker can't hold a
     // PDA as a weapon, so PDAs are never routed here (resolve filters them out).
-    ProxyWeaponView wv = resolve_proxy_weapon(actor);
+    AvatarWeaponView wv = resolve_avatar_weapon(actor);
     CInventoryItem* witem = wv.item;
     u8              slot  = wv.slot;
 

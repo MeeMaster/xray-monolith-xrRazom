@@ -337,7 +337,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
 
             pcstr visual_name = a->cNameVisual().c_str();
             // Weapon via the SAME resolution the PLAYER_EQUIPPED poll baseline
-            // uses (resolve_proxy_weapon): in-hand weapon/grenade, incoming
+            // uses (resolve_avatar_weapon): in-hand weapon/grenade, incoming
             // weapon mid-switch, or — when holstered — the last-held strappable
             // weapon slung on the back. PDA filtering lives inside the resolver
             // (its pose flows through the detector channel; see 88676ef7).
@@ -348,7 +348,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
             // the joiner's host-dummy stood empty-handed until a real switch.
             xr_string weapon_sec;
             u8        active_slot = NO_ACTIVE_SLOT;
-            xrr_resolve_proxy_weapon_view(a, weapon_sec, active_slot);
+            xrr_resolve_avatar_weapon_view(a, weapon_sec, active_slot);
 
             // Use the host's own nickname rather than the actor CSE's
             // m_character_name — the latter is the actor section's default

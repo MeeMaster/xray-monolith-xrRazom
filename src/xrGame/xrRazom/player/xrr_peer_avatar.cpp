@@ -132,7 +132,7 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
         mstate_wishful = mstate_real = mstate_bits;
 
         // Weapon-strapped (the actor holstered to fists while the last-held
-        // weapon is strappable — resolve_proxy_weapon case 3). Drives both the
+        // weapon is strappable — resolve_avatar_weapon case 3). Drives both the
         // deactivate carve-out below and the back-sling visual further down.
         const bool want_strap = (flags & FLAG_STRAPPED) != 0;
 
@@ -149,7 +149,7 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
         // so it can sling on the back (strapped_mode + g_WeaponBones below) — the
         // mirror-NPC model exactly (a mirror keeps its weapon active in-slot and
         // slings via strapped_mode). PLAYER_EQUIPPED keeps the item in its last-held
-        // slot (resolve_proxy_weapon case 3 sends that slot, not 0); skip the
+        // slot (resolve_avatar_weapon case 3 sends that slot, not 0); skip the
         // deactivate so the per-tick STATE stream doesn't clobber it back to fists.
         if (!want_strap && inventory().GetActiveSlot() != u16(active_slot))
             inventory().Activate(active_slot);

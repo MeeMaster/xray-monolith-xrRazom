@@ -51,8 +51,8 @@ struct XrrPlayerSyncState
     u32     mstate      { 0 };     // full actor Moving() bitfield — drives the proxy's
                                    // ported g_SetAnimation body selector (legs/torso/head)
     u8      last_inhand_slot { 0 };// slot of the last weapon held in hand (0 = NO_ACTIVE_SLOT).
-                                   // On holster the proxy slings THIS weapon (strap in place,
-                                   // no switch/draw) — see resolve_proxy_weapon.
+                                   // On holster the avatar slings THIS weapon (strap in place,
+                                   // no switch/draw) — see resolve_avatar_weapon.
     u32     tick_count  { 0 };
     u32     send_accum_ms { 0 };      // send-rate accumulator (Device.dwTimeDelta sum,
                                       // gated at XRR_PLAYER_SYNC_PERIOD_MS ≈ 17 Hz)
@@ -137,7 +137,7 @@ struct XrrPlayerSyncState
 class CActor;
 u8 derive_player_flags(CActor* actor);
 
-// Resolve the weapon the local actor's proxy should show (resolve_proxy_weapon):
+// Resolve the weapon the local actor's avatar should show (resolve_avatar_weapon):
 // the in-hand weapon/grenade, the incoming weapon mid-switch, or — when
 // holstered — the last-held strappable weapon (slung on the back). PDAs are
 // filtered out (their pose flows through the detector channel). Fills
@@ -146,7 +146,7 @@ u8 derive_player_flags(CActor* actor);
 // ships the actor's weapon (PLAYER_EQUIPPED poll, join-time send_full, the
 // join-bulk dummy entry) MUST use this same resolution — a channel reading
 // ActiveItem() raw diverges from the poll baseline and the change never sends.
-bool xrr_resolve_proxy_weapon_view(CActor* actor, xr_string& weapon_sec, u8& slot);
+bool xrr_resolve_avatar_weapon_view(CActor* actor, xr_string& weapon_sec, u8& slot);
 
 // Per-tick send: read local actor state, send PLAYER_STATE delta if changed.
 void xrr_player_sync_tick(XrrNetManager* mgr);
@@ -162,7 +162,7 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid);
 
 // Send PLAYER_EQUIPPED. visual/armor/helmet/detector/torch/addon state are read
 // live from the local actor — callers supply only the resolved weapon view
-// (resolve_proxy_weapon output), which they may have race-guarded. Never sends
+// (resolve_avatar_weapon output), which they may have race-guarded. Never sends
 // when the actor can't be resolved (cutscene view-entity swap) — a blank
 // visual/armor on the wire wipes the host's PeerDb gear.
 // Routes via the host (broadcast to peers) or to-host (peers only).
