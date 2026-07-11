@@ -28,25 +28,35 @@ end
 -- functors resolve nil→value (shadow targets spawn, synced targets land).
 -- Consumed in xrr_patch_quests.script's news_manager.send_task wrap.
 --
--- Two pieces: a membership set (which tasks to mute) and a global expiry. The
--- expiry can't simply count from give-time — the restore gives run while the
--- join load / press-any-key screen is still up, but check_task (and thus the
--- burst) only runs once the level resumes, an arbitrary dwell later. So
--- actor_on_first_update re-anchors the expiry once, at gameplay-resume
--- (XrrTaskRestoreSilenceTick); the window therefore only begins counting down
--- from resume. Short window is then enough to cover the few settling cycles;
--- genuine host updates later still pop.
+-- The set maps task_id → per-task mute deadline (time_global ms). Per-task,
+-- NOT a shared expiry: with one shared deadline, any task's drift re-broadcast
+-- re-stamped it and extended the mute for every other marked task, so genuine
+-- "Mission updated" pops were eaten session-wide while any target kept moving.
 local TASK_RESTORE_SILENCE_MS = 8000
 local function arm_task_restore_silence(task_id)
     _G.xrr_silent_restore_tasks = _G.xrr_silent_restore_tasks or {}
-    _G.xrr_silent_restore_tasks[tostring(task_id)] = true
-    _G.xrr_task_restore_silence_until = time_global() + TASK_RESTORE_SILENCE_MS
+    _G.xrr_silent_restore_tasks[tostring(task_id)] = time_global() + TASK_RESTORE_SILENCE_MS
 end
 
--- Called once at gameplay-resume by actor_on_first_update (xrr_callbacks).
+-- A genuine, player-facing task event (stage advance / forced state) must pop
+-- even if a settling window is still open for the task — armed by an earlier
+-- drift re-broadcast, or by the acquisition itself for quick give→advance
+-- chains. Drop the mark so the check_task pop this event triggers isn't eaten.
+local function clear_task_restore_silence(task_id)
+    if _G.xrr_silent_restore_tasks then
+        _G.xrr_silent_restore_tasks[tostring(task_id)] = nil
+    end
+end
+
+-- Called once at gameplay-resume by actor_on_first_update (xrr_callbacks;
+-- currently TEMP-disabled there). Re-stamps every marked task's deadline so
+-- the window counts from resume, not give-time.
 function XrrTaskRestoreSilenceTick()
-    if _G.xrr_silent_restore_tasks and next(_G.xrr_silent_restore_tasks) then
-        _G.xrr_task_restore_silence_until = time_global() + TASK_RESTORE_SILENCE_MS
+    local set = _G.xrr_silent_restore_tasks
+    if not set then return end
+    local deadline = time_global() + TASK_RESTORE_SILENCE_MS
+    for id in pairs(set) do
+        set[id] = deadline
     end
 end
 
@@ -134,6 +144,10 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
         local tsk0 = tm.task_info[task_id]
         if task_state == 0 and (not tsk0 or tsk0.stage == task_stage) then
             arm_task_restore_silence(task_id)
+        else
+            -- Genuine stage advance or forced state: real news. A still-open
+            -- settling window would mute the pop — drop the mark first.
+            clear_task_restore_silence(task_id)
         end
     end
 

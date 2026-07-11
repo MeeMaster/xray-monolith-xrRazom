@@ -1586,25 +1586,25 @@ function apply()
     --
     --      The "new" pop is fully covered by the transient flag (it fires
     --      synchronously inside give_task), so only "updated" needs the window:
-    --      restored tasks go into a membership set (_G.xrr_silent_restore_tasks)
-    --      with a shared expiry (_G.xrr_task_restore_silence_until), both seeded in
-    --      xrr_net_client.script. The wrap mutes "updated" for a marked task while
-    --      the expiry is in the future, then drops it from the set so genuine
-    --      host-driven updates later in the session still pop (shared journal).
-    --      The expiry is re-stamped every closed-gate tick (XrrTaskRestoreSilence
-    --      Tick) so the window starts only when gameplay resumes, surviving an
-    --      arbitrarily long load / press-any-key dwell. OnPlayerTask marks only
-    --      drift-only updates (same target id + stage, no forced state — pure
-    --      marker movement from the drift re-broadcast); a host accepting a
-    --      quest or advancing a stage mid-session still pops normally.
+    --      restored tasks go into _G.xrr_silent_restore_tasks, a map of
+    --      task_id → per-task mute deadline, seeded in xrr_net_client.script.
+    --      The wrap mutes "updated" for a marked task while its deadline is in
+    --      the future, then drops it from the set so genuine host-driven
+    --      updates later in the session still pop (shared journal). OnPlayerTask
+    --      arms the window only for in-progress same-stage updates (marker
+    --      movement: drift re-broadcast, squad-anchor reshuffle, shadow→mirror
+    --      resolver swaps) and explicitly CLEARS it on a stage advance or
+    --      forced state, so real news arriving inside an open window — the
+    --      main "Mission updated sometimes missing" failure mode — pops.
     local _orig_nm_send_task = news_manager.send_task
     news_manager.send_task = function(actor, type, tsk)
         if _G.xrr_restoring_tasks then return end
         if type == "updated" and tsk and _G.xrr_silent_restore_tasks then
             local id = tsk.get_id and tsk:get_id()
-            if id and _G.xrr_silent_restore_tasks[id] then
-                if time_global() < (_G.xrr_task_restore_silence_until or 0) then
-                    return  -- within the post-restore settling window: mute
+            local deadline = id and _G.xrr_silent_restore_tasks[id]
+            if deadline then
+                if time_global() < deadline then
+                    return  -- within this task's settling window: mute
                 end
                 _G.xrr_silent_restore_tasks[id] = nil  -- window passed; let real updates pop
             end
@@ -1655,7 +1655,6 @@ function on_game_start()
         _G.xrr_task_offer_msgs = {}
         _G.xrr_quest_avail_full = {}
         _G.xrr_silent_restore_tasks = {}
-        _G.xrr_task_restore_silence_until = 0
         task_watch = {}
         temp_npc_entry = nil
         _target_pos_sent = {}
