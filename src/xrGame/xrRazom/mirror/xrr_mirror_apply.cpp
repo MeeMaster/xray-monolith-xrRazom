@@ -1100,6 +1100,16 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
 
     if (is_add_anim)
     {
+        // Dormant mirror (processing disabled → UpdateCL skipped) never runs
+        // animation().update(), so queued clips never start and never pop, while
+        // the host's idle chain keeps re-adding one clip per cycle — the queue
+        // is pure backlog the mirror would visibly chew through clip-by-clip on
+        // wake (stuck sitting while sliding). Nothing is playing, so the latest
+        // add IS the host's current truth: replace, don't append. The clear
+        // broadcasts nothing here — the sender inside is host-gated.
+        if (!st->processing_enabled())
+            st->animation().clear_script_animations();
+
         st->animation().add_script_animation(anim_name, mix_in_or_hand, use_movement_ctrl);
         if (trace)
             Msg("[xrRazom][AI-trace][PEER SCRIPT_ANIM add %s id=%u] anim=%s hand=%d move_ctrl=%d",

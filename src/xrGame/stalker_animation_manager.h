@@ -213,7 +213,7 @@ public:
 	void add_script_animation(LPCSTR animation, bool hand_usage = false, bool use_movement_controller = false);
 	void add_script_animation(LPCSTR animation, bool hand_usage, Fvector position, Fvector rotation,
 	                          bool local_animation);
-	IC void clear_script_animations();
+	void clear_script_animations(); // xrRazom: out-of-line — broadcasts the clear to peer mirrors (stalker_animation_script.cpp)
 	IC void pop_script_animation();
 	IC const SCRIPT_ANIMATIONS& script_animations() const;
 	IC void special_danger_move(const bool& value);
