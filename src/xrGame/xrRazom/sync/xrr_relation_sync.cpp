@@ -354,7 +354,7 @@ void xrr_sync_actor_se_progress(s32 rank, s32 rep)
 
 // ── PEER_PROGRESS: peer-authored rank/rep, host-persisted ────────────────────
 
-void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender)
+void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_State* L)
 {
     const s32 rank = rd.r_s32();
     const s32 rep  = rd.r_s32();
@@ -412,6 +412,13 @@ void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender)
     iown->SetReputation(rep);
     xrr_sync_actor_se_progress(rank, rep);  // keep PDA leaderboard current
     mgr->seed_peer_progress_baseline(rank, rep);
+
+    // Re-sync game_statistics' notification baseline (actual_rank/actual_rept) to the
+    // restored values. The peer never loads a save, so the Lua baseline stays at the
+    // new-game default (0/0); without this, the first rank/rep increment of the session
+    // sees tier(restored) > tier(0) and pops a spurious "your rank/reputation has
+    // improved" PDA news.
+    if (L) xrr_lua_call_safe(L, "OnPeerProgressRestore", 0);
 }
 
 // ── PEER_STATS: peer-authored PDA game_statistics counts, host-persisted ─────

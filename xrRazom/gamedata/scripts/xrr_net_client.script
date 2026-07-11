@@ -1185,6 +1185,21 @@ function OnPeerStatsRestore(blob)
     end
 end
 
+-- C++ host→peer PEER_PROGRESS restore just SetRank/SetReputation'd the recreated actor.
+-- Re-sync game_statistics' notification baseline (actor_miscellaneous.actual_rank/
+-- actual_rept) to the restored values — the peer never loads a save, so the baseline
+-- sits at the new-game default (0/0) and the first rank/rep increment of the session
+-- would pop a spurious "your rank/reputation has improved" PDA news. The vanilla
+-- suppress arg exists exactly for this silent re-baseline. create_relations_tables()
+-- is an idempotent guard: the restore can land before on_game_start ran it, and the
+-- check functions index rank_table/rept_table unguarded.
+function OnPeerProgressRestore()
+    if not (game_statistics and db.actor) then return end
+    game_statistics.create_relations_tables()
+    game_statistics.check_for_rank_change(true)
+    game_statistics.check_for_reputation_change(true)
+end
+
 -- Peer-side periodic push: serialize + hand to C++, which gates + sends. Throttled to
 -- ~1 s. Peers only (IsConnected() is the peer predicate; host/solo skip in both Lua and
 -- C++). Registered as actor_on_update in xrr_callbacks.
@@ -1376,6 +1391,7 @@ _G.OnRfBind          = OnRfBind
 -- defined this late in the file land in the xrr_net_client namespace, not _G, until
 -- re-exported here — same as the three above.)
 _G.OnPeerStatsRestore      = OnPeerStatsRestore
+_G.OnPeerProgressRestore   = OnPeerProgressRestore
 _G.xrr_stats_report_update = xrr_stats_report_update
 _G.xrr_stats_report_flush  = xrr_stats_report_flush
 

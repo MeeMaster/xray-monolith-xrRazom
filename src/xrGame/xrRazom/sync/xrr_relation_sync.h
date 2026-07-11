@@ -26,7 +26,7 @@ void xrr_proxy_apply_quest_goodwill(pcstr gw_blob);
 
 // PEER_PROGRESS: peer-authored rank/rep. peer→host report (persist into PeerDb +
 // mirror onto proxy) or host→peer restore (seed the recreated actor on spawn).
-void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender);
+void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_State* L);
 
 // PEER_STATS: peer-authored PDA game_statistics counts. peer→host report (persist the
 // opaque blob into PeerDb) or host→peer restore (apply onto game_statistics on spawn —
