@@ -8,6 +8,7 @@
 
 #include "../control_animation_base.h"
 #include "../control_movement_base.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"   // xrRazom: fake-death edge relay
 
 #ifdef _DEBUG
 #include <dinput.h>
@@ -162,7 +163,11 @@ void CZombie::Hit(SHit* pHDS)
 
 	if (!g_Alive()) return;
 
-	if ((pHDS->hit_type == ALife::eHitTypeFireWound) && (Device.dwFrame != last_hit_frame))
+	// xrRazom: mirror zombies never self-trigger fake death — the host relays
+	// BEGIN/END via MONSTER_CONTROL_EDGE (a local trigger would desync variant
+	// and timing once mirror health sync crosses the threshold).
+	if ((pHDS->hit_type == ALife::eHitTypeFireWound) && (Device.dwFrame != last_hit_frame)
+		&& !xrr_is_mirror_npc(ID()))
 	{
 		if (!com_man().ta_is_active() && (time_resurrect + TIME_RESURRECT_RESTORE < Device.dwTimeGlobal) && (
 			conditions().GetHealth() < health_death_threshold))
@@ -174,6 +179,11 @@ void CZombie::Hit(SHit* pHDS)
 				com_man().ta_activate(anim_triple_death[active_triple_idx]);
 				move().stop();
 				time_dead_start = Device.dwTimeGlobal;
+
+				// xrRazom: relay the fall to peer mirrors (only if the triple
+				// animation actually started — ta_activate gates internally)
+				if (com_man().ta_is_active())
+					xrr_send_zombie_fake_death_begin(ID(), active_triple_idx);
 
 				if (fake_death_left == 0) fake_death_left = 1;
 				fake_death_left--;
@@ -198,6 +208,8 @@ void CZombie::shedule_Update(u32 dt)
 			com_man().ta_pointbreak();
 
 			time_resurrect = Device.dwTimeGlobal;
+
+			xrr_send_zombie_fake_death_end(ID());   // xrRazom: relay stand-up
 		}
 	}
 }
@@ -207,8 +219,18 @@ bool CZombie::fake_death_fall_down()
 {
 	if (com_man().ta_is_active()) return false;
 
-	com_man().ta_activate(anim_triple_death[u8(Random.randI(FAKE_DEATH_TYPES_COUNT))]);
+	// xrRazom: mirrors never self-trigger fake death (host relays BEGIN/END);
+	// this is Lua-exposed, so a peer-side script call must no-op here.
+	if (xrr_is_mirror_npc(ID())) return false;
+
+	const u8 idx = u8(Random.randI(FAKE_DEATH_TYPES_COUNT));
+	com_man().ta_activate(anim_triple_death[idx]);
 	move().stop();
+
+	// xrRazom: relay the fall to peer mirrors (only if the triple animation
+	// actually started — ta_activate gates internally)
+	if (com_man().ta_is_active())
+		xrr_send_zombie_fake_death_begin(ID(), idx);
 
 	return true;
 }
@@ -228,6 +250,8 @@ void CZombie::fake_death_stand_up()
 	if (!active) return;
 
 	com_man().ta_pointbreak();
+
+	xrr_send_zombie_fake_death_end(ID());   // xrRazom: relay stand-up
 }
 
 

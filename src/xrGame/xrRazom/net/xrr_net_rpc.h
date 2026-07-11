@@ -775,19 +775,21 @@ enum InvFieldMask : u16
                                     // bit value — no message ever combines GL + SE_DATA.
 };
 
-// Action codes for MONSTER_CONTROL_EDGE (the `action` byte).  Only JUMP_BEGIN
-// and ROT_JUMP_BEGIN carry a meaningful `arg`; the rest send arg=0.
+// Action codes for MONSTER_CONTROL_EDGE (the `action` byte).  Only JUMP_BEGIN,
+// ROT_JUMP_BEGIN and FAKE_DEATH_BEGIN carry a meaningful `arg`; the rest send arg=0.
 enum MonsterControlEdge : u8
 {
-    MCE_JUMP_BEGIN     = 0,  // arg = entry_state (cur<<4)|prev (EStateAnimJump)
-    MCE_JUMP_GROUND    = 1,  // arg unused
-    MCE_JUMP_END       = 2,  // arg unused
-    MCE_ROT_JUMP_BEGIN = 3,  // arg = flags: bit0 right, bit1 eStopAtOnce, bit2 eRotateOnce
-    MCE_ROT_JUMP_END   = 4,  // arg unused
-    MCE_PSY_HIT_BEGIN  = 5,  // arg unused
-    MCE_PSY_HIT_END    = 6,  // arg unused
-    MCE_THREATEN_BEGIN = 7,  // arg unused
-    MCE_THREATEN_END   = 8,  // arg unused
+    MCE_JUMP_BEGIN       = 0,  // arg = entry_state (cur<<4)|prev (EStateAnimJump)
+    MCE_JUMP_GROUND      = 1,  // arg unused
+    MCE_JUMP_END         = 2,  // arg unused
+    MCE_ROT_JUMP_BEGIN   = 3,  // arg = flags: bit0 right, bit1 eStopAtOnce, bit2 eRotateOnce
+    MCE_ROT_JUMP_END     = 4,  // arg unused
+    MCE_PSY_HIT_BEGIN    = 5,  // arg unused
+    MCE_PSY_HIT_END      = 6,  // arg unused
+    MCE_THREATEN_BEGIN   = 7,  // arg unused
+    MCE_THREATEN_END     = 8,  // arg unused
+    MCE_FAKE_DEATH_BEGIN = 9,  // arg = zombie anim_triple_death variant index (0..3)
+    MCE_FAKE_DEATH_END   = 10, // arg unused
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.

@@ -83,6 +83,7 @@ void xrr_erase_monster_ability_state(u16 client_id)
 #include "ai/monsters/controller/controller.h"
 #include "ai/monsters/controller/controller_psy_hit.h"
 #include "ai/monsters/poltergeist/poltergeist.h"
+#include "ai/monsters/zombie/zombie.h"
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "../Include/xrRender/animation_motion.h"
 #include "../sync/xrr_mirror_map.h"
@@ -1151,6 +1152,8 @@ void xrr_send_monster_jump_end         (u16 id) { xrr_send_monster_control_edge(
 void xrr_send_monster_rotation_jump_end(u16 id) { xrr_send_monster_control_edge(id, MCE_ROT_JUMP_END); }
 void xrr_send_monster_psy_hit_end      (u16 id) { xrr_send_monster_control_edge(id, MCE_PSY_HIT_END); }
 void xrr_send_monster_threaten_end     (u16 id) { xrr_send_monster_control_edge(id, MCE_THREATEN_END); }
+void xrr_send_zombie_fake_death_begin  (u16 id, u8 triple_idx) { xrr_send_monster_control_edge(id, MCE_FAKE_DEATH_BEGIN, triple_idx); }
+void xrr_send_zombie_fake_death_end    (u16 id) { xrr_send_monster_control_edge(id, MCE_FAKE_DEATH_END); }
 
 // Peer-side replay.  Resolve the mirror once (MirrorRegistry sync-uid → client_id,
 // same as ALIFE_NPC_STATE_BULK apply), then per-action smart_cast + capturer
@@ -1246,6 +1249,26 @@ void xrr_handle_monster_control_edge(XrrReader& rd)
         if (!jc_thr) return;
         if (bm->control().get_capturer(ControlCom::eControlAnimation) != jc_thr) return;
         jc_thr->notify_end();
+        break;
+    }
+    case MCE_FAKE_DEATH_BEGIN:
+    {
+        CZombie* zombie = smart_cast<CZombie*>(obj);
+        if (!zombie) return;
+        // Vanilla ta_activate keeps its own check_start_conditions gate (no-op if
+        // the animation control is captured — same single-miss policy as above).
+        // No move().stop(): mirror position is host-streamed, movement AI is cut.
+        zombie->com_man().ta_activate(
+            zombie->anim_triple_death[arg % FAKE_DEATH_TYPES_COUNT]);
+        break;
+    }
+    case MCE_FAKE_DEATH_END:
+    {
+        CZombie* zombie = smart_cast<CZombie*>(obj);
+        if (!zombie) return;
+        // fake_death_stand_up()'s internal ta_is_active(anim_triple_death[i])
+        // scan is the capturer guard for this edge.
+        zombie->fake_death_stand_up();
         break;
     }
     default:

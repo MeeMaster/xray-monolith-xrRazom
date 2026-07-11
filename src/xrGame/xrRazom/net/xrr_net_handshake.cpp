@@ -120,7 +120,10 @@
 //      deque samples on this sender timeline (windowed-min offset mapping) instead
 //      of receive time, removing network jitter / frame quantization from the
 //      interpolation timeline; the wire tick doubles as a reorder guard.
-static constexpr u8 XRR_PROTOCOL_VERSION = 39;
+//  40: MONSTER_CONTROL_EDGE gains MCE_FAKE_DEATH_BEGIN/END (zombie knockdown
+//      fall + stand-up relay). Payload shape unchanged — a 39 install would
+//      just log unknown-action, but bump per any-wire-change rule.
+static constexpr u8 XRR_PROTOCOL_VERSION = 40;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

@@ -738,6 +738,15 @@ void xrr_send_monster_psy_hit_end(u16 host_id);
 // on_release).
 void xrr_send_monster_threaten_end(u16 host_id);
 
+// Zombie fake-death (knockdown) broadcasts — host-only.  Called from
+// CZombie::Hit / fake_death_fall_down after a confirmed ta_activate (BEGIN,
+// triple_idx = the chosen anim_triple_death variant so the mirror plays the
+// same fall), and from the two ta_pointbreak sites (shedule_Update timer +
+// fake_death_stand_up) for END.  Peer replays via the mirror's own triple-
+// animation control so eventAnimationEnd drives the twitch/stand-up sequence.
+void xrr_send_zombie_fake_death_begin(u16 host_id, u8 triple_idx);
+void xrr_send_zombie_fake_death_end(u16 host_id);
+
 // Physics sync hooks — replicate impulse events bidirectionally and mark
 // explosion blast areas for physics tracking. No-op outside an active session.
 void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,
