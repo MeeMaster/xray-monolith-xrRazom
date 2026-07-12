@@ -58,6 +58,10 @@ XrrNetManager* XrrNetManager::s_instance = nullptr;
 extern string_path g_last_saved_game;
 void xrr_tick_pending_news();
 
+// Defined in xrr_relation_sync.cpp — host disguise-v2 suspicion evaluator
+// (self-throttled ~4 Hz, no-op off host / without peers / before config push).
+void xrr_disguise_host_tick();
+
 // Defined in xrr_alife_send.cpp. Runs Lua xrr_corpse_finalize (create_release_item
 // + actor_on_loot_money) then schedules the deferred corpse broadcast. Called by
 // XrrNetManager::tick_pending_death_drops when a 1.5 s fallback fires.
@@ -745,6 +749,7 @@ void XrrNetManager::update(lua_State* L)
         xrr_tick_deferred_corpse_broadcast();
         tick_pending_death_drops();
         xrr_tick_pending_news();
+        xrr_disguise_host_tick();
         xrr_tick_pending_item_props();
         xrr_world_items_update();
         xrr_npc_lock_tick();

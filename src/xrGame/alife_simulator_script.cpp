@@ -609,6 +609,54 @@ xr_vector<u16>& get_children(const CALifeSimulator *self, CSE_Abstract *object)
 	return object->children;
 }
 
+// xrRazom: client-side alife-spawn gate. On a connected peer every Lua-facing
+// alife():create / alife():register is blocked — the host owns world spawning.
+// Replaces the old Lua monkey-patch on alife().create (load-order-racy, and
+// bypassed via a fragile save/swap/restore of the bound method). The gate is
+// armed from xrr_patch_client.apply and is inert otherwise, so solo and host
+// behaviour is byte-identical. Legitimate peer-side spawns use the ungated
+// xrr_create_direct alias below, or the workshop's scoped bypass window
+// (xrr_set_client_alife_create_bypass). create_ammo is deliberately NOT gated
+// — the old Lua patch never covered it (peer ammo spawns ride the delta-
+// inventory take hook).
+//
+// Actor-parented spawns (id_parent == 0, the local actor) are EXEMPT: the peer
+// owns its own inventory — delta-inventory reporting syncs an item created
+// inside the actor to the host exactly like a pickup — and blocking them broke
+// battle-tested itms_manager paths that spawn straight into the actor (bolt
+// replenish on load, debug spawn-to-inventory, sleepbag pack-up return). The
+// gate blocks only what the host owns: world spawns and other-parented spawns.
+static CSE_ALifeDynamicObject* xrr_gated_create(CALifeSimulator* self, ALife::_SPAWN_ID spawn_id)
+{
+	if (xrr_client_alife_create_blocked("create")) return nullptr;
+	return CALifeSimulator__create(self, spawn_id);
+}
+
+static CSE_Abstract* xrr_gated_spawn_item(CALifeSimulator* self, LPCSTR section, const Fvector& position, u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id)
+{
+	if (xrr_client_alife_create_blocked(section)) return nullptr;
+	return CALifeSimulator__spawn_item(self, section, position, level_vertex_id, game_vertex_id);
+}
+
+static CSE_Abstract* xrr_gated_spawn_item2(CALifeSimulator* self, LPCSTR section, const Fvector& position, u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id, ALife::_OBJECT_ID id_parent)
+{
+	if (id_parent != 0 && xrr_client_alife_create_blocked(section)) return nullptr;
+	return CALifeSimulator__spawn_item2(self, section, position, level_vertex_id, game_vertex_id, id_parent);
+}
+
+static CSE_Abstract* xrr_gated_spawn_item3(CALifeSimulator* self, LPCSTR section, const Fvector& position, u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id, ALife::_OBJECT_ID id_parent, bool reg)
+{
+	if (id_parent != 0 && xrr_client_alife_create_blocked(section)) return nullptr;
+	return CALifeSimulator__spawn_item3(self, section, position, level_vertex_id, game_vertex_id, id_parent, reg);
+}
+
+static CSE_Abstract* xrr_gated_register(CALifeSimulator* self, CSE_Abstract* object)
+{
+	const bool actor_parented = object && object->ID_Parent == 0;
+	if (!actor_parented && xrr_client_alife_create_blocked("register")) return nullptr;
+	return reprocess_spawn(self, object);
+}
+
 #pragma optimize("s",on)
 void CALifeSimulator::script_register(lua_State* L)
 {
@@ -640,10 +688,16 @@ void CALifeSimulator::script_register(lua_State* L)
 		.def("remove_in_restriction", &remove_in_restriction)
 		.def("remove_out_restriction", &remove_out_restriction)
 		.def("remove_all_restrictions", &CALifeSimulator::remove_all_restrictions)
-		.def("create", &CALifeSimulator__create)
-		.def("create", &CALifeSimulator__spawn_item2)
-		.def("create", &CALifeSimulator__spawn_item)
-		.def("create", &CALifeSimulator__spawn_item3)
+		// xrRazom: create/register go through the peer-session gate (see the
+		// xrr_gated_* wrappers above); xrr_create_direct is the ungated alias.
+		.def("create", &xrr_gated_create)
+		.def("create", &xrr_gated_spawn_item2)
+		.def("create", &xrr_gated_spawn_item)
+		.def("create", &xrr_gated_spawn_item3)
+		.def("xrr_create_direct", &CALifeSimulator__create)
+		.def("xrr_create_direct", &CALifeSimulator__spawn_item2)
+		.def("xrr_create_direct", &CALifeSimulator__spawn_item)
+		.def("xrr_create_direct", &CALifeSimulator__spawn_item3)
 		.def("create_ammo", &CALifeSimulator__spawn_ammo)
 		.def("release", &CALifeSimulator__release)
 		.def("spawn_id", &CALifeSimulator__spawn_id)
@@ -659,7 +713,7 @@ void CALifeSimulator::script_register(lua_State* L)
 		.def("teleport_object", &teleport_object)
 		.def("iterate_info", &IterateInfo)
 		.def("clone_weapon", &try_to_clone_object)
-		.def("register", &reprocess_spawn)
+		.def("register", &xrr_gated_register) // xrRazom: peer-session gate
 		.def("set_objects_per_update", &set_objects_per_update)
 		.def("set_process_time", &set_process_time)
 		.def("force_update", &force_update)

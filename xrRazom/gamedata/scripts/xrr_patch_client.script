@@ -128,7 +128,7 @@ function apply()
             return { id = XRR_SLEEPBAG_STUB_ID }
         end
         if id or (sec and string.match(sec, "level_changer")) then
-            return xrr_alife_create_orig(alife(), sec, pos, lid, gid, id, state)
+            return alife():xrr_create_direct(sec, pos, lid, gid, id, state)
         end
     end
 
@@ -146,19 +146,13 @@ function apply()
         return _xrr_orig_map_add_ser(spot_id, spot, text)
     end
 
-    if alife() then
-        -- Save the original luabind-bound create before override so
-        -- xrr_create_shadow_npc can bypass the block for sync'd story NPCs
-        -- that need a peer-side anchor (off-level respawn-driven NPCs that
-        -- can never spawn naturally on peer because smart-terrain respawns
-        -- are NOPed below).
-        _G.xrr_alife_create_orig = alife().create
-        alife().register = function() callstack() log("!XRR: alife():register blocked on client") end
-        alife().create   = function(self, ...)
-            callstack()
-            log("!XRR: alife():create blocked on client")
-        end
-    end
+    -- Arm the C++ alife-spawn gate (alife_simulator_script.cpp): from here on,
+    -- every Lua-facing alife():create / alife():register on this peer is
+    -- blocked at the binding — no monkey-patch, no load-order race. The few
+    -- legitimate peer-side spawns use alife():xrr_create_direct (ungated
+    -- alias) or the workshop's XrrNet():SetClientCreateBypass window.
+    XrrNet():SetClientCreateGate(true)
+    xrr_register_cleanup(function() XrrNet():SetClientCreateGate(false) end)
 
     -- Bar gladiator arena match loadout. Vanilla bar_arena_teleport spawns match
     -- gear via alife_create(..., AC_ID); on a client that errors (clients can't

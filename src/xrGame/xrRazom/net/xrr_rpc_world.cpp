@@ -46,6 +46,24 @@ void xrr_tick_pending_news()
     s_pending_news.clear();
 }
 
+// ── Campfire toggle seam ─────────────────────────────────────────────────────
+// Engine-bridge — called from CZoneCampfire::turn_on_script/turn_off_script,
+// the single choke point every campfire toggle funnels through (player
+// matches, NPC schemes, smart_terrain mass turn-off, bind_campfire's internal
+// state machine). Replaces the old 1s Lua poller in xrr_patch_activatables.
+// Peers apply idempotently in OnPlayerInteracted, so the extra copy an
+// originating peer gets back (dispatch relay + this seam) is harmless.
+
+void xrr_on_campfire_toggle(u16 campfire_id, bool turned_on)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr)                     return;
+    if (!mgr->is_host())          return;
+    if (!mgr->has_active_peers()) return;
+
+    mgr->rpc_interact(campfire_id, /*type=*/0, turned_on);
+}
+
 // Engine-bridge (_give_news): queue a host→peers GAME_NEWS broadcast.
 // No-op on peer / solo / when the MCM news-broadcast toggle is off.
 void xrr_queue_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,

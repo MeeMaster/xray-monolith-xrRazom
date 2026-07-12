@@ -509,6 +509,13 @@ void xrr_on_crow_die(CGameObject* crow);
 // No-op on peer, outside an active session, or when there are no peers.
 void xrr_on_npc_sound_play(pcstr sound_name, float x, float y, float z, u16 object_id);
 
+// Called from CZoneCampfire::turn_on_script/turn_off_script — the single choke
+// point every campfire toggle funnels through (player matches, NPC schemes,
+// smart_terrain mass turn-off, bind_campfire's internal state machine).
+// On host: broadcasts INTERACT (type 0) so peers mirror the flame instantly.
+// No-op on peer, outside an active session, or when there are no peers.
+void xrr_on_campfire_toggle(u16 campfire_id, bool turned_on);
+
 // World item sync hooks — called from server event processing to detect ground
 // item state changes. Each hook is a no-op on peer or outside an active session.
 void xrr_on_world_item_reject (u16 item_id, u16 parent_id);
@@ -841,6 +848,21 @@ void xrr_talk_release_pending();
 
 // Returns true when this machine is a connected peer (not host, not solo).
 bool xrr_is_peer_session();
+
+// Client-side alife-spawn gate (alife_simulator_script.cpp). While armed and a
+// peer session is active, Lua-facing alife():create / alife():register is
+// blocked — the host owns world spawning. Actor-parented spawns (id_parent ==
+// 0) are exempt at the binding: the peer owns its own inventory (delta-
+// inventory reporting syncs them like pickups), and itms_manager spawns
+// straight into the actor (bolt replenish, debug spawn-to-inventory, sleepbag
+// pack-up return). Armed from xrr_patch_client.apply (same activation point as
+// the old Lua monkey-patch it replaces); the bypass is a scoped allow-window
+// for the few legitimate non-actor peer-side spawns (workshop craft results).
+// Ungated Lua alias: alife():xrr_create_direct(...).
+// Solo and host behaviour untouched — blocked() is false outside a peer session.
+bool xrr_client_alife_create_blocked(const char* what);
+void xrr_set_client_alife_create_gate(bool armed);
+void xrr_set_client_alife_create_bypass(bool allow);
 
 // Defined in MainMenu.cpp; called from XrrNetManager::update when the first
 // peer joins while the host is sitting in the main menu. Un-pauses the device

@@ -92,15 +92,6 @@ function OnHostAutoStarted(mode, port)
     end)
 end
 
-function OnPlayerConnected(player_netid, nickname)
-    log("[xrRazom] Player connected: " .. tostring(nickname) .. " id=" .. tostring(player_netid))
-    if db.actor then
-        send_tip_local(db.actor,
-            "Player " .. tostring(nickname) .. " connected to level: " .. tostring(level.name()),
-            nil, "nano", 20000)
-    end
-end
-
 function OnPlayerChangedLevel(player_netid, se_obj, nickname)
     if not se_obj then return end
     log("[xrRazom] Player changing level: " .. tostring(nickname))
@@ -653,8 +644,8 @@ end
 -- anchor a map spot. Used when the target NPC isn't in peer's alife —
 -- typically a respawn-driven story NPC like Mangun whose bar_visitors smart
 -- terrain stays inert on peer (xrr_patch_client NOPs smart-terrain respawn),
--- or any host entity outside the online bubble. Bypasses the alife():create
--- Lua block via the original method saved in xrr_patch_client.apply.
+-- or any host entity outside the online bubble. Bypasses the C++ alife-spawn
+-- gate via the ungated alife():xrr_create_direct alias.
 --
 -- Pinned via XrrAlife():PinShadow — can_switch_online(false) so the peer's
 -- engine a-life never onlines the shadow (a ghost entity next to, or instead
@@ -671,10 +662,7 @@ end
 function xrr_create_shadow_npc(host_id, section, x, y, z, lvid, gvid)
     if not section or section == "" then return nil end
     if not host_id or host_id <= 0 then return nil end
-    if not _G.xrr_alife_create_orig then
-        log("[xrRazom][shadow] no _orig_alife_create — patch_client not applied?")
-        return nil
-    end
+    if not alife() then return nil end
     _G.xrr_shadow_dedup = _G.xrr_shadow_dedup or {}
     local pos = vector():set(x or 0, y or 0, z or 0)
     local existing = _G.xrr_shadow_dedup[host_id]
@@ -687,7 +675,8 @@ function xrr_create_shadow_npc(host_id, section, x, y, z, lvid, gvid)
         _G.xrr_shadow_dedup[host_id] = nil
         if se then release_shadow(existing) end
     end
-    local ok, se = pcall(_G.xrr_alife_create_orig, alife(), section, pos, lvid or 0, gvid or 0)
+    local sim = alife()
+    local ok, se = pcall(sim.xrr_create_direct, sim, section, pos, lvid or 0, gvid or 0)
     if not ok or not se then
         log("[xrRazom][shadow] create failed section=" .. tostring(section)
             .. " err=" .. tostring(se))
@@ -1128,8 +1117,8 @@ local function OnSessionLost(reason)
 end
 
 -- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
--- OnPlayerConnected is intentionally NOT exported here: xrr_net_server exports it and
--- is loaded after this file (alphabetically later), so the server version wins in _G.
+-- OnPlayerConnected lives in xrr_net_server only (host-side handshake callback;
+-- peers hear about joins via the host's OnClientReady broadcast instead).
 -- OnClientReady is only meaningful on the host — export a no-op here so the DLL
 -- doesn't error if it fires before xrr_net_server has exported its version.
 _G.OnConnected              = OnConnected

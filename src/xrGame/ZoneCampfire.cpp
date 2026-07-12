@@ -3,6 +3,7 @@
 #include "ParticlesObject.h"
 #include "GamePersistent.h"
 #include "../xrEngine/LightAnimLibrary.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 /*
 CZoneCampfire* g_zone = NULL;
@@ -77,6 +78,7 @@ void CZoneCampfire::turn_on_script()
 		m_turn_time = Device.dwTimeGlobal + OVL_TIME;
 		m_turned_on = true;
 		GoEnabledState();
+		xrr_on_campfire_toggle(ID(), true); // xrRazom: host broadcasts flame state to peers
 	}
 }
 
@@ -87,6 +89,7 @@ void CZoneCampfire::turn_off_script()
 		m_turn_time = Device.dwTimeGlobal + OVL_TIME;
 		m_turned_on = false;
 		GoDisabledState();
+		xrr_on_campfire_toggle(ID(), false); // xrRazom: host broadcasts flame state to peers
 	}
 }
 

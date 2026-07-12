@@ -26,6 +26,11 @@
 #include "ai/stalker/ai_stalker.h"          // CAI_Stalker (personal-goodwill walk)
 #include "../../xrEngine/xr_object_list.h"  // Level().Objects walk
 #include "xrr_sync_uid.h"                    // xrr_uid_for_host_id (stable wire key for mirror NPCs)
+#include "memory_manager.h"                  // disguise v2 evaluator: NPC vision + enemy pick
+#include "visual_memory_manager.h"
+#include "enemy_manager.h"
+#include "script_engine.h"                   // ai().script_engine().lua() — expose-penalty callout
+#include "character_info.h"                  // CCharacterInfo::Community() (NPC community read)
 
 // ── Helper: resolve an inbound sender connection to its PeerDb record ────────
 // Shared host-side scaffold of every peer-authored report handler:
@@ -708,6 +713,391 @@ void xrr_send_disguise_suspicion(u16 proxy_id, u8 suspicion)
     const u64 netid = mgr->player_dummy_peer_netid(proxy_id);
     if (netid != 0)
         mgr->rpc_disguise_suspicion(netid, suspicion);
+}
+
+// ── Disguise v2 host suspicion evaluator ──────────────────────────────────────
+// Promoted from the Lua host branch of xrr_patch_disguise (heavy sync belongs in
+// C++): a ~4 Hz O(disguised proxies × online stalkers) loop with per-NPC engine
+// crossings that Lua paid for one binding call at a time, plus fragile deref
+// chains that needed a pcall shield. Inputs (PeerPlayerData disguise fields) and
+// outputs (xrr_expose_proxy / xrr_send_disguise_suspicion) were already C++ —
+// only the middle moves. The faction-matrix penalty stays Lua
+// (XrrDisguiseExposePenalty): game_relations' tables have no C++ representation.
+//
+// Timing note: the Lua port measured stay/memory in game-seconds and divided by
+// the time factor everywhere, which cancels to real seconds — so this port
+// tracks Device.dwTimeGlobal (real ms) directly and drops time_factor.
+
+namespace
+{
+    struct DisguiseHostCfg
+    {
+        bool  loaded             = false;   // set by the Lua config push
+        float break_point        = 90.f;
+        float usual_memory_limit = 10.f;
+        float enemy_memory_limit = 30.f;
+        float memory_multi       = 10.f;
+        bool  distance_en        = true;  float distance_factor  = 5.f;
+        bool  stay_time_en       = true;  float stay_time_factor = 20.f;
+        bool  speed_en           = true;  float speed_factor     = 1.f;
+        float awareness[6]       = { 1.f, 1.f, 1.f, 1.1f, 1.2f, 1.3f };
+    };
+    DisguiseHostCfg s_dcfg;
+
+    constexpr float XRR_DISGUISE_SUSP_COOL = 5.f;     // per-tick meter cooldown
+    constexpr int   XRR_DISGUISE_ALLY_GW   = 1000;    // ally-exemption pin
+    constexpr int   XRR_FACTION_ENEMIES    = -1000;   // game_relations.ENEMIES
+
+    struct DisguiseNpcEntry
+    {
+        bool  is_enem    = false;
+        float awareness  = 1.f;
+        u32   memo_ms    = 0;    // memory window (multiplied ×memory_multi on expose)
+        u32   first_seen = 0;
+        u32   last_seen  = 0;
+    };
+
+    struct DisguiseProxyMem
+    {
+        xr_map<u16, DisguiseNpcEntry> npcs;
+        float   highest_value = 0.f;
+        u16     highest_id    = u16(-1);
+        bool    has_old_pos   = false;
+        Fvector old_pos       = {};
+        u32     last_tg       = 0;
+        s32     last_sent     = -1;
+        bool    allies_pinned = false;
+    };
+
+    xr_map<u16, DisguiseProxyMem> s_disguise_mem;
+    u32 s_disguise_next_tg = 0;
+
+    // vanilla game_relations.is_factions_enemies
+    bool disg_factions_enemies(pcstr a, pcstr b)
+    {
+        if (!a || !a[0] || !b || !b[0]) return false;
+        if (std::strcmp(a, "none") == 0 || std::strcmp(b, "none") == 0) return false;
+        CHARACTER_COMMUNITY ca; ca.set(a);
+        CHARACTER_COMMUNITY cb; cb.set(b);
+        if (ca.index() < 0 || cb.index() < 0) return false;
+        return RELATION_REGISTRY().GetCommunityRelation(ca.index(), cb.index()) <= XRR_FACTION_ENEMIES;
+    }
+
+    // vanilla gameplay_disguise.get_npc_awareness — first "_N" substring wins
+    float disg_npc_awareness(pcstr sec)
+    {
+        if (!sec) return 1.f;
+        static const char* keys[6] = { "_0", "_1", "_2", "_3", "_4", "_5" };
+        for (int i = 0; i < 6; ++i)
+            if (std::strstr(sec, keys[i])) return s_dcfg.awareness[i];
+        return 1.f;
+    }
+
+    float disg_exam_distance(const Fvector& proxy_pos, const Fvector& npc_pos)
+    {
+        if (!s_dcfg.distance_en) return 1.f;
+        float d = proxy_pos.distance_to(npc_pos);
+        if (d < 1.f) d = 1.f;
+        return (d < s_dcfg.distance_factor) ? (s_dcfg.distance_factor / d) : 1.f;
+    }
+
+    float disg_exam_stay_time(u32 first_ms, u32 last_ms)
+    {
+        if (!s_dcfg.stay_time_en) return 1.f;
+        const float stay = float(last_ms - first_ms) / 1000.f;
+        return (stay > s_dcfg.stay_time_factor) ? (stay / s_dcfg.stay_time_factor) : 1.f;
+    }
+
+    float disg_exam_speed(float speed_mps)
+    {
+        if (!s_dcfg.speed_en) return 1.f;
+        const float s = (speed_mps > 1.f && speed_mps < 10.f) ? std::floor(speed_mps) : 1.f;
+        return ((9.f + s) / 10.f) * s_dcfg.speed_factor;
+    }
+
+    s32 disg_calc_suspicion(CAI_Stalker* npc, u16 proxy_id, float awareness,
+                            float item_factor, float spike, float stay, float dist, float speed)
+    {
+        const CEntityAlive* be = npc->memory().enemy().selected();
+        const float discount = (be && be->ID() != proxy_id) ? 50.f : 0.f;
+        float susp = awareness * (stay * dist * speed) * item_factor + spike - discount;
+        if (susp < 1.f)   susp = 1.f;
+        if (susp > 100.f) susp = 100.f;
+        return static_cast<s32>(std::floor(susp));
+    }
+
+    void disg_expire_memory(DisguiseProxyMem& mem, u32 now_ms)
+    {
+        for (auto it = mem.npcs.begin(); it != mem.npcs.end(); )
+        {
+            if (now_ms - it->second.last_seen > it->second.memo_ms)
+            {
+                if (it->first == mem.highest_id)
+                {
+                    mem.highest_value = 0.f;
+                    mem.highest_id    = u16(-1);
+                }
+                it = mem.npcs.erase(it);
+            }
+            else
+                ++it;
+        }
+        if (mem.highest_value < 0.f)   mem.highest_value = 0.f;
+        if (mem.highest_value > 100.f) mem.highest_value = 100.f;
+        if (mem.highest_value == 0.f)  mem.highest_id = u16(-1);
+    }
+
+    // Feed the owning peer's vanilla disguise bar with the host-computed meter (on change).
+    void disg_push_suspicion(u16 proxy_id, DisguiseProxyMem& mem)
+    {
+        const s32 v = static_cast<s32>(std::floor(mem.highest_value));
+        if (v != mem.last_sent)
+        {
+            mem.last_sent = v;
+            xrr_send_disguise_suspicion(proxy_id, static_cast<u8>(v));
+        }
+    }
+
+    // Ally-exemption revert: unpin the host actor's + companions' forced goodwill
+    // once the proxy is no longer disguised, letting the true (friendly) community
+    // govern again.
+    void disg_unpin_allies(XrrNetManager* mgr, u16 proxy_id, DisguiseProxyMem& mem)
+    {
+        if (!mem.allies_pinned) return;
+        mem.allies_pinned = false;
+        if (!Level().Objects.net_Find(proxy_id)) return;   // proxy already gone
+
+        if (CActor* a = Actor())
+            RELATION_REGISTRY().SetGoodwill(a->ID(), proxy_id, 0);
+
+        const u32 n = Level().Objects.o_count();
+        for (u32 i = 0; i < n; ++i)
+        {
+            CObject* o = Level().Objects.o_get_by_iterator(i);
+            if (!o || mgr->is_player_dummy_local(static_cast<u16>(o->ID()))) continue;
+            CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
+            if (!st || !st->g_Alive()) continue;
+            CInventoryOwner* io = smart_cast<CInventoryOwner*>(o);
+            if (io && io->HasInfo("npcx_is_companion"))
+                RELATION_REGISTRY().SetGoodwill(st->ID(), proxy_id, 0);
+        }
+    }
+
+    // Faction-matrix relation/goodwill hits live in Lua (game_relations tables);
+    // returns the reputation hit xrr_expose_proxy forwards to the owning peer.
+    s32 disg_lua_expose_penalty(pcstr comm, pcstr true_faction, bool is_enem)
+    {
+        lua_State* L = ai().script_engine().lua();
+        if (!L) return 0;
+        lua_getglobal(L, "XrrDisguiseExposePenalty");
+        if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return 0; }
+        lua_pushstring(L, comm ? comm : "");
+        lua_pushstring(L, true_faction ? true_faction : "");
+        lua_pushboolean(L, is_enem ? 1 : 0);
+        if (!xrr_lua_pcall(L, 3, 1, "XrrDisguiseExposePenalty")) return 0;
+        const s32 rep_hit = static_cast<s32>(lua_tonumber(L, -1));
+        lua_pop(L, 1);
+        return rep_hit;
+    }
+
+    void disg_host_expose(u16 proxy_id, pcstr comm, bool is_enem, pcstr true_faction,
+                          DisguiseProxyMem& mem)
+    {
+        const s32 rep_hit = disg_lua_expose_penalty(comm, true_faction, is_enem);
+
+        // Long-term memory: keep watchers remembering this proxy (re-disguise stays
+        // exposed while remembered — the evaluator re-fires expose immediately if
+        // still seen). Capped at 24h: repeated exposes multiply ×memory_multi each
+        // time and would overflow u32 (UB on the float→u32 cast) in a long session.
+        for (auto& kv : mem.npcs)
+        {
+            const float grown = kv.second.memo_ms * s_dcfg.memory_multi;
+            kv.second.memo_ms = (grown > 86400000.f) ? 86400000u : static_cast<u32>(grown);
+        }
+        mem.highest_value = 0.f;
+        mem.highest_id    = u16(-1);
+        disg_push_suspicion(proxy_id, mem);   // drop the peer's bar to empty on exposure
+
+        // Revert the proxy community + tell the owning peer to run the local half.
+        xrr_expose_proxy(proxy_id, is_enem ? 1 : 0, rep_hit, comm);
+        Msg("[xrRazom] disguise expose: proxy=%u caught-by-comm=%s is_enem=%d rep_hit=%d",
+            static_cast<u32>(proxy_id), comm ? comm : "", is_enem ? 1 : 0, rep_hit);
+    }
+
+    void disg_cool_and_expire(XrrNetManager* mgr, u16 proxy_id, DisguiseProxyMem& mem, u32 now_ms)
+    {
+        mem.highest_value -= XRR_DISGUISE_SUSP_COOL;
+        if (mem.highest_value < 0.f) mem.highest_value = 0.f;
+        disg_expire_memory(mem, now_ms);
+        disg_push_suspicion(proxy_id, mem);
+        disg_unpin_allies(mgr, proxy_id, mem);   // proxy no longer disguised
+        if (mem.highest_value == 0.f && mem.npcs.empty())
+            s_disguise_mem.erase(proxy_id);      // mem dangles — caller must not touch it
+    }
+
+    void disg_eval_proxy(XrrNetManager* mgr, u16 proxy_id, pcstr disg, u32 tg)
+    {
+        CObject*      po  = Level().Objects.net_Find(proxy_id);
+        CGameObject*  pgo = po ? smart_cast<CGameObject*>(po) : nullptr;
+        CEntityAlive* pea = po ? smart_cast<CEntityAlive*>(po) : nullptr;
+        if (!pgo || !pea || !pea->g_Alive())
+        {
+            s_disguise_mem.erase(proxy_id);
+            return;
+        }
+
+        DisguiseProxyMem& mem = s_disguise_mem[proxy_id];
+        const Fvector proxy_pos = po->Position();
+
+        // speed: derive from the proxy's own movement (host owns the proxy transform)
+        const float dt = mem.last_tg ? float(tg - mem.last_tg) / 1000.f : 0.f;
+        float speed_mps = 1.f;
+        if (mem.has_old_pos && dt > 0.f)
+            speed_mps = proxy_pos.distance_to(mem.old_pos) / dt;
+        mem.old_pos     = proxy_pos;
+        mem.has_old_pos = true;
+        mem.last_tg     = tg;
+
+        // Ally-exemption: the host player sees through the disguise (companions are
+        // pinned in the loop below). Marked before any early expose return so the
+        // revert path always unpins.
+        if (CActor* a = Actor())
+            RELATION_REGISTRY().ForceSetGoodwill(a->ID(), proxy_id, XRR_DISGUISE_ALLY_GW);
+        mem.allies_pinned = true;
+
+        pcstr       true_faction = xrr_proxy_true_faction(proxy_id);
+        const float item_factor  = static_cast<float>(xrr_proxy_disguise_item_factor(proxy_id));
+        const float spike        = static_cast<float>(xrr_proxy_disguise_spike(proxy_id));
+
+        const u32 n = Level().Objects.o_count();
+        for (u32 i = 0; i < n; ++i)
+        {
+            CObject* o = Level().Objects.o_get_by_iterator(i);
+            if (!o) continue;
+            const u16 id = static_cast<u16>(o->ID());
+            if (mgr->is_player_dummy_local(id)) continue;   // skip all proxies (incl. self)
+            CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
+            if (!st || !st->g_Alive()) continue;
+            CInventoryOwner* io = smart_cast<CInventoryOwner*>(o);
+            if (!io) continue;
+
+            if (io->HasInfo("npcx_is_companion"))
+            {
+                // Ally-exemption: a companion sees through the disguise (friendly
+                // regardless of community, even before it has LOS) and never builds
+                // suspicion.
+                RELATION_REGISTRY().ForceSetGoodwill(id, proxy_id, XRR_DISGUISE_ALLY_GW);
+                continue;
+            }
+            if (!st->memory().visual().visible_now(pgo)) continue;
+
+            pcstr comm = io->CharacterInfo().Community().id().c_str();
+
+            auto it = mem.npcs.find(id);
+            if (it == mem.npcs.end())
+            {
+                DisguiseNpcEntry e;
+                e.is_enem = disg_factions_enemies(true_faction, comm);
+                const float limit = e.is_enem ? s_dcfg.enemy_memory_limit
+                                              : s_dcfg.usual_memory_limit;
+                e.memo_ms   = static_cast<u32>(limit * 1000.f * ::Random.randF(0.8f, 1.2f));
+                e.awareness = disg_npc_awareness(st->cNameSect().c_str());
+                e.first_seen = tg;
+                it = mem.npcs.emplace(id, e).first;
+            }
+            DisguiseNpcEntry& e = it->second;
+            e.last_seen = tg;
+
+            // Only suspicious if the NPC isn't already a natural enemy of the disguise.
+            if (!disg_factions_enemies(disg, comm))
+            {
+                const float stay  = disg_exam_stay_time(e.first_seen, e.last_seen);
+                const float dist  = disg_exam_distance(proxy_pos, o->Position());
+                const float speed = disg_exam_speed(speed_mps);
+                const s32   susp  = disg_calc_suspicion(st, proxy_id, e.awareness,
+                                                        item_factor, spike, stay, dist, speed);
+
+                if (float(susp) > mem.highest_value)
+                {
+                    mem.highest_value = float(susp);
+                    mem.highest_id    = id;
+                }
+                else if (id == mem.highest_id && float(susp) < mem.highest_value)
+                    mem.highest_value -= XRR_DISGUISE_SUSP_COOL;
+
+                if (mem.highest_value > s_dcfg.break_point)
+                {
+                    disg_host_expose(proxy_id, comm, e.is_enem, true_faction, mem);
+                    return;
+                }
+            }
+        }
+
+        disg_expire_memory(mem, tg);
+        disg_push_suspicion(proxy_id, mem);
+    }
+} // namespace
+
+void xrr_disguise_set_cfg(float break_point, float usual_memory_limit,
+                          float enemy_memory_limit, float memory_multi)
+{
+    s_dcfg.break_point        = break_point;
+    s_dcfg.usual_memory_limit = usual_memory_limit;
+    s_dcfg.enemy_memory_limit = enemy_memory_limit;
+    s_dcfg.memory_multi       = memory_multi;
+    s_dcfg.loaded             = true;
+}
+
+void xrr_disguise_set_factors(bool distance_en, float distance_factor,
+                              bool stay_time_en, float stay_time_factor,
+                              bool speed_en, float speed_factor)
+{
+    s_dcfg.distance_en      = distance_en;
+    s_dcfg.distance_factor  = distance_factor;
+    s_dcfg.stay_time_en     = stay_time_en;
+    s_dcfg.stay_time_factor = stay_time_factor;
+    s_dcfg.speed_en         = speed_en;
+    s_dcfg.speed_factor     = speed_factor;
+}
+
+void xrr_disguise_set_awareness(float a0, float a1, float a2, float a3, float a4, float a5)
+{
+    s_dcfg.awareness[0] = a0; s_dcfg.awareness[1] = a1; s_dcfg.awareness[2] = a2;
+    s_dcfg.awareness[3] = a3; s_dcfg.awareness[4] = a4; s_dcfg.awareness[5] = a5;
+}
+
+void xrr_disguise_host_tick()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    if (!mgr->has_active_peers())
+    {
+        // Session drained — drop stale per-proxy memory (proxies are released with
+        // their peers; alive-checks would clear entries lazily, this is just tidy).
+        if (!s_disguise_mem.empty()) s_disguise_mem.clear();
+        return;
+    }
+    if (!s_dcfg.loaded) return;   // Lua pushes the config on its first host tick
+    if (!g_pGameLevel) return;
+
+    const u32 tg = Device.dwTimeGlobal;
+    if (tg < s_disguise_next_tg) return;
+    s_disguise_next_tg = tg + 250;   // ~4 Hz; suspicion accumulates via stay_time, not poll rate
+
+    for (u32 hid : mgr->player_dummy_host_ids())
+    {
+        if (hid == 0xFFFFFFFFu) continue;
+        const u16 proxy_id = static_cast<u16>(hid);
+        pcstr disg = xrr_proxy_disguise_faction(hid);
+        if (disg && disg[0])
+            disg_eval_proxy(mgr, proxy_id, disg, tg);
+        else
+        {
+            auto it = s_disguise_mem.find(proxy_id);
+            if (it != s_disguise_mem.end())
+                disg_cool_and_expire(mgr, proxy_id, it->second, tg);
+        }
+    }
 }
 
 void xrr_handle_disguise_mirror(XrrReader& rd)

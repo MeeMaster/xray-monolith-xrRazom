@@ -465,32 +465,27 @@ static void lua_players_report_disguise(XrrPlayersFacade*, pcstr community, bool
 static void lua_players_report_faction_change(XrrPlayersFacade*, pcstr community)
 { M()->rpc_peer_faction_change(community ? community : ""); }
 
-// Disguise v2 — actor-owned suspicion inputs (peer→host) + host-side proxy accessors
-// and exposure trigger used by the host suspicion evaluator (xrr_patch_disguise host
-// branch). The getters resolve PeerPlayerData from a proxy's host-side object id.
+// Disguise v2 — actor-owned suspicion inputs (peer→host). The host-side
+// evaluator that consumes them is C++ (xrr_disguise_host_tick); its proxy
+// accessors and exposure trigger are plain functions, not Lua bindings.
 static void lua_players_report_disguise_input(XrrPlayersFacade*, u32 item_factor, u32 spike)
 { M()->rpc_peer_disguise_input(static_cast<u8>(item_factor), static_cast<u8>(spike)); }
 
-static const char* lua_players_proxy_disguise_faction(XrrPlayersFacade*, u32 proxy_id)
-{ return xrr_proxy_disguise_faction(proxy_id); }
+// Disguise v2 config push — the C++ evaluator's tuning lives in MCM (ui_options)
+// and plugins\disguise.ltx, both Lua-read; xrr_patch_disguise pushes it on the
+// first host tick and on option change. SetDisguiseCfg arms the evaluator.
+static void lua_players_set_disguise_cfg(XrrPlayersFacade*, float break_point,
+                                         float usual_mem, float enemy_mem, float memory_multi)
+{ xrr_disguise_set_cfg(break_point, usual_mem, enemy_mem, memory_multi); }
 
-static const char* lua_players_proxy_true_faction(XrrPlayersFacade*, u32 proxy_id)
-{ return xrr_proxy_true_faction(proxy_id); }
+static void lua_players_set_disguise_factors(XrrPlayersFacade*, bool dist_en, float dist_f,
+                                             bool stay_en, float stay_f,
+                                             bool speed_en, float speed_f)
+{ xrr_disguise_set_factors(dist_en, dist_f, stay_en, stay_f, speed_en, speed_f); }
 
-static u32 lua_players_proxy_disguise_item_factor(XrrPlayersFacade*, u32 proxy_id)
-{ return xrr_proxy_disguise_item_factor(proxy_id); }
-
-static u32 lua_players_proxy_disguise_spike(XrrPlayersFacade*, u32 proxy_id)
-{ return xrr_proxy_disguise_spike(proxy_id); }
-
-static void lua_players_expose_proxy(XrrPlayersFacade*, u32 proxy_id, bool is_enem,
-                                     s32 rep_hit, pcstr npc_community)
-{ xrr_expose_proxy(static_cast<u16>(proxy_id), is_enem ? 1 : 0, rep_hit,
-                   npc_community ? npc_community : ""); }
-
-// Host pushes a proxy's suspicion meter to its owning peer (Lua evaluator sends on change).
-static void lua_players_send_disguise_suspicion(XrrPlayersFacade*, u32 proxy_id, u32 suspicion)
-{ xrr_send_disguise_suspicion(static_cast<u16>(proxy_id), static_cast<u8>(suspicion)); }
+static void lua_players_set_disguise_awareness(XrrPlayersFacade*, float a0, float a1, float a2,
+                                               float a3, float a4, float a5)
+{ xrr_disguise_set_awareness(a0, a1, a2, a3, a4, a5); }
 
 // Peer reads the host-computed suspicion meter for its proxy (feeds the vanilla bar).
 static u32 lua_players_disguise_suspicion(XrrPlayersFacade*)
@@ -782,6 +777,17 @@ static void lua_net_send_teleport_request(XrrNetManager* mgr,
     mgr->send_teleport_request(dest, has_dir ? heading : 0.f, has_dir, origin, (u16)gvid);
 }
 
+// Client-side alife-spawn gate (impl in xrr_mirror_registry.cpp, consumed by
+// the gated create/register bindings in alife_simulator_script.cpp).
+void xrr_set_client_alife_create_gate(bool armed);
+void xrr_set_client_alife_create_bypass(bool allow);
+
+static void lua_net_set_client_create_gate(XrrNetManager*, bool armed)
+{ xrr_set_client_alife_create_gate(armed); }
+
+static void lua_net_set_client_create_bypass(XrrNetManager*, bool allow)
+{ xrr_set_client_alife_create_bypass(allow); }
+
 // ═══════════════════════════════════════════════════════════════════════
 
 // Engine-bridge: single luabind registration entry point so
@@ -831,6 +837,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("PendingError",             &XrrNetManager::pending_error)
             .def("ClearPendingError",        &XrrNetManager::clear_pending_error)
             .def("BlockInfoPortion",         &XrrNetManager::block_info_portion)
+            .def("SetClientCreateGate",      &lua_net_set_client_create_gate)
+            .def("SetClientCreateBypass",    &lua_net_set_client_create_bypass)
             .def("PendingJoinFaction",       &XrrNetManager::pending_join_faction)
             .def("SendAchievementEarned",       &lua_SendAchievementEarned)
             .def("IsApplyingRemoteAchievement", &lua_IsApplyingRemoteAchievement)
@@ -864,19 +872,14 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SetChatInputOpen",             &lua_players_set_chat_input_open)
             .def("ReportDisguise",               &lua_players_report_disguise)
             .def("ReportFactionChange",          &lua_players_report_faction_change)
-            // Disguise v2 — host-authoritative suspicion / exposure
+            // Disguise v2 — host-authoritative suspicion / exposure (evaluator is C++;
+            // Lua reports peer inputs, pushes tuning, and reads the synced meter)
             .def("ReportDisguiseInput",          &lua_players_report_disguise_input)
-            .def("ProxyDisguiseFaction",         &lua_players_proxy_disguise_faction)
-            .def("ProxyTrueFaction",             &lua_players_proxy_true_faction)
-            .def("ProxyDisguiseItemFactor",      &lua_players_proxy_disguise_item_factor)
-            .def("ProxyDisguiseSpike",           &lua_players_proxy_disguise_spike)
-            .def("ExposeProxy",                  &lua_players_expose_proxy)
-            .def("SendDisguiseSuspicion",        &lua_players_send_disguise_suspicion)
             .def("DisguiseSuspicion",            &lua_players_disguise_suspicion)
+            .def("SetDisguiseCfg",               &lua_players_set_disguise_cfg)
+            .def("SetDisguiseFactors",           &lua_players_set_disguise_factors)
+            .def("SetDisguiseAwareness",         &lua_players_set_disguise_awareness)
             .def("BroadcastMyDisguise",          &lua_players_broadcast_my_disguise)
-            // Proxy host-id enumeration (host-side) — the disguise evaluator keys all
-            // its per-proxy accessors on host_id (= the proxy's object id on the host).
-            .def("GetPeerHostIdAt",              &lua_players_peer_host_id_at)
             // "Send To" inventory submenu (Tronex UIInventory monkey-patch)
             .def("GetPeerCount",                 &lua_players_peer_count)
             .def("GetPeerNetidAt",               &lua_players_peer_netid_at)
