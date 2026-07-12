@@ -43,6 +43,23 @@
 		<text>%s sent you an item!</text>
 	</string>
 
+	<!-- Mid-session rename (PLAYER_NAME_CHANGE) -->
+	<string id="st_xrr_renamed">
+		<text>%s is now known as %s</text>
+	</string>
+	<string id="st_xrr_name_taken_active">
+		<text>Name '%s' is already taken by another player</text>
+	</string>
+	<string id="st_xrr_name_taken_host">
+		<text>Name '%s' is already taken by the host</text>
+	</string>
+	<string id="st_xrr_name_taken_offline">
+		<text>Name '%s' belongs to an offline player of this world</text>
+	</string>
+	<string id="st_xrr_name_invalid">
+		<text>Invalid player name '%s'</text>
+	</string>
+
 	<!-- In-game currency unit (suffix after money amounts) -->
 	<string id="st_xrr_currency">
 		<text>UAH</text>

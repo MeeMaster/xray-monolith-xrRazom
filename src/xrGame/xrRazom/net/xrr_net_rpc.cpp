@@ -17,6 +17,7 @@
 #include "../sync/xrr_achievement_sync.h"
 #include "../sync/xrr_route_sync.h"
 #include "../sync/xrr_encyclopedia_sync.h"
+#include "../sync/xrr_rename_sync.h"
 #include "xrr_net_manager.h"
 #include "UIGameCustom.h"
 #include "string_table.h"
@@ -199,6 +200,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::HELI_REMOVE:                  return "HELI_RMV";
     case XrrMsgType::PARTY_ITEM_CONSUME:           return "PARTY_CONS";
     case XrrMsgType::TRANSITION_PENDING:           return "TRANS_PEND";
+    case XrrMsgType::PLAYER_NAME_CHANGE:           return "NAME_CHG";
     default:                                       return "UNKNOWN";
     }
 }
@@ -631,6 +633,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_CONDITION:              xrr_handle_peer_condition(rd, sender, L); break;
     case XrrMsgType::PEER_DISGUISE:               xrr_handle_peer_disguise(rd, sender); break;
     case XrrMsgType::PEER_FACTION_CHANGE:         xrr_handle_peer_faction_change(rd, sender); break;
+    case XrrMsgType::PLAYER_NAME_CHANGE:          xrr_handle_player_name_change(L, rd, sender); break;
     case XrrMsgType::HOST_FACTION_SET:            xrr_handle_host_faction_set(rd, L); break;
     case XrrMsgType::PEER_DISGUISE_INPUT:         xrr_handle_peer_disguise_input(rd, sender); break;
     case XrrMsgType::DISGUISE_EXPOSE:             xrr_handle_disguise_expose(rd, L); break;

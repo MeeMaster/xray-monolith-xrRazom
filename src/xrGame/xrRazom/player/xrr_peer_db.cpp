@@ -57,6 +57,32 @@ void XrrPeerDb::mark_disconnected(pcstr nickname)
     pd->proxy_host_id = 0;
 }
 
+bool XrrPeerDb::rename(pcstr old_nickname, pcstr new_nickname)
+{
+    if (!old_nickname || !old_nickname[0] || !new_nickname || !new_nickname[0])
+        return false;
+
+    const xr_string old_key = to_lower(xr_string(old_nickname));
+    const xr_string new_key = to_lower(xr_string(new_nickname));
+
+    auto it = m_db.find(old_key);
+    if (it == m_db.end()) return false;
+
+    if (old_key == new_key)  // case-only: key unchanged, refresh display casing
+    {
+        it->second.nickname = new_nickname;
+        return true;
+    }
+
+    if (m_db.count(new_key) > 0) return false;  // caller validates; never clobber
+
+    auto node  = m_db.extract(it);  // moves the payload, no copy
+    node.key() = new_key;
+    auto res   = m_db.insert(std::move(node));
+    res.position->second.nickname = new_nickname;
+    return true;
+}
+
 // ── Write-through ────────────────────────────────────────────────────────────
 
 void XrrPeerDb::capture_player_state(pcstr nickname, u16 mask,

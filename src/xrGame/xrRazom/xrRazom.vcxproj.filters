@@ -307,6 +307,12 @@
     <ClCompile Include="sync\xrr_relation_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_rename_sync.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClInclude Include="sync\xrr_rename_sync.h">
+      <Filter>sync</Filter>
+    </ClInclude>
     <ClInclude Include="sync\xrr_npc_lock.h">
       <Filter>sync</Filter>
     </ClInclude>

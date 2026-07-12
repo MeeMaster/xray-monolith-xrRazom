@@ -18,6 +18,7 @@
 #include "../sync/xrr_entity_release.h"  // xrr_release_entity (online-safe teardown)
 #include "../sync/xrr_send_to_peer.h"     // xrr_spawn_section_into_actor (arena loadout)
 #include "../sync/xrr_chat.h"             // co-op text chat send / input-open flag
+#include "../sync/xrr_rename_sync.h"      // mid-session rename request (PLAYER_NAME_CHANGE)
 #include "../sync/xrr_relation_sync.h"    // disguise v2: host-side proxy accessors / expose
 #include "../sync/xrr_world_items.h"      // xrr_mark_planted_explosive (mine sync)
 #include "../sync/xrr_squad_sync.h"       // squad-registry task anchor (Phase 2)
@@ -432,6 +433,19 @@ static void lua_players_send_transition_pending(XrrPlayersFacade*)
 static void lua_players_force_send_inventory(XrrPlayersFacade*)
 { xrr_player_inventory_send_now(M()); }
 
+// Mid-session rename — MCM watcher (xrr_core.RestoreSettings) routes a changed
+// player_name here while a session is active, instead of raw SetNickName (which
+// would silently orphan the peer_db identity keyed on the nick). Host validates
+// + applies locally; peer sends REQUEST. Result fires OnNameChanged /
+// OnNameRejected.
+static void lua_net_request_name_change(XrrNetManager*, pcstr name)
+{ xrr_request_name_change(name ? name : ""); }
+
+// Wrapper: is_join_complete() is noexcept, which C++17 bakes into the member-
+// pointer type — old luabind's deduction won't take it.
+static bool lua_net_is_join_complete(XrrNetManager* mgr)
+{ return mgr && mgr->is_join_complete(); }
+
 // Co-op text chat — Lua input box (xrr_chat.script) hands the submitted line
 // here; C++ owns the echo, transmission and overlay (no inbound Lua callback).
 static void lua_players_send_chat(XrrPlayersFacade*, pcstr text)
@@ -789,6 +803,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("IsSteamMode",              &lua_IsSteamMode)
             .def("GetNickName",              &XrrNetManager::get_nickname)
             .def("SetNickName",              &XrrNetManager::set_nickname)
+            .def("RequestNameChange",        &lua_net_request_name_change)
+            .def("IsJoinComplete",           &lua_net_is_join_complete)
             .def("GetMySNETID",              &lua_GetMySNETID)
             .def("StartHost",                &XrrNetManager::start_host)
             .def("StartHostLAN",             &XrrNetManager::start_host_lan)

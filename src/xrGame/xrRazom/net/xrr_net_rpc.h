@@ -769,6 +769,48 @@ enum class XrrMsgType : u8
     // peers (route_any_to_any) and fades itself; the accepter keeps its native
     // treatment and never receives its own notice back.
     TRANSITION_PENDING    = 0x9B,
+
+    // --- Mid-game player rename ---
+
+    // PLAYER_NAME_CHANGE — mid-session display-name change. Nickname is the
+    // PRIMARY KEY of a peer's persisted identity (XrrPeerDb is keyed on the
+    // lowercase nick — loadout/relations/conditions ride on it), so a rename is
+    // host-validated and applied atomically: identity re-key (XrrPeerDb::rename)
+    // + routing (XrrPlayerManager::PeerInfo.nickname) + display (live
+    // CInventoryOwner::ChangeName + CSE m_character_name refresh) + NOTIFY
+    // broadcast. Validation is STRICTER than the HELLO join check: it also
+    // rejects offline peer_db entries (renaming into one would absorb someone
+    // else's persisted identity); a case-only self-rename (alice → Alice) skips
+    // the collision check but still runs the full apply. The host applies its
+    // own rename directly (no self-send) and broadcasts NOTIFY with its own
+    // netid. See docs/plans/xrr_player_rename.md. Leading sub-action u8
+    // (XrrNameChangeSub):
+    //   0x00 REQUEST  peer → host : str new_name
+    //   0x01 NOTIFY   host → all  : u64 netid, str old_name, str new_name
+    //   0x02 REJECT   host → one  : u8 reason (XrrNameChangeReason), str attempted_name
+    // All reliable. NOTIFY carries old_name so the "X is now Y" notice never
+    // races the display refresh; the renamed player itself applies SetNickName
+    // + MCM write-back on its own NOTIFY (is_self).
+    PLAYER_NAME_CHANGE    = 0x9C,
+};
+
+// Sub-action byte for PLAYER_NAME_CHANGE.
+enum XrrNameChangeSub : u8
+{
+    XRR_NAME_REQUEST = 0x00,  // peer → host
+    XRR_NAME_NOTIFY  = 0x01,  // host → all
+    XRR_NAME_REJECT  = 0x02,  // host → requester
+};
+
+// REJECT reason codes (cross into Lua as plain numbers — keep in step with the
+// REJECT_REASON_STR table in xrr_net_client.script).
+enum XrrNameChangeReason : u8
+{
+    XRR_NAME_TAKEN_ACTIVE  = 0,  // an active peer already uses the name
+    XRR_NAME_TAKEN_HOST    = 1,  // the host uses the name
+    XRR_NAME_TAKEN_OFFLINE = 2,  // an offline peer_db entry owns the name
+    XRR_NAME_INVALID       = 3,  // empty after sanitize
+    XRR_NAME_OK            = 0xFF,  // internal: validation passed (never on the wire)
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

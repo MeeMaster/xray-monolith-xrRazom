@@ -228,7 +228,15 @@ function main_menu:Update()
         -- name changed in MCM while at the menu would otherwise never reach
         -- m_nickname before HELLO. Applying it here, right before the drain,
         -- guarantees the HELLO carries the latest saved name. Empty → "Player".
-        gm:SetNickName(xrr_mcm_player_name())
+        -- SESSION-GATED: mid-session the name is a host-validated identity
+        -- (PLAYER_NAME_CHANGE). This Update runs every frame the ESC menu is
+        -- open, so an ungated refresh overwrites the applied name with the
+        -- just-typed MCM value before the host answers — which corrupts
+        -- m_nickname on reject AND makes OnNameRejected's store revert
+        -- (write-back of GetNickName()) re-write the rejected name.
+        if not (gm:IsListening() or gm:IsConnected()) then
+            gm:SetNickName(xrr_mcm_player_name())
+        end
         gm:Update()
         -- Auto-rejoin after same-level reload disconnect.
         -- C++ sets the flag before the deferred disconnect; after engine restart
@@ -348,7 +356,9 @@ function main_menu:OnMsgYes()
         input = (input and input:match("^%s*(.-)%s*$")) or ""
         if input == "" then input = "127.0.0.1" end
         local gm = XrrNet()
-        gm:SetNickName(xrr_mcm_player_name())  -- empty coerces to "Player" in C++
+        if not (gm:IsListening() or gm:IsConnected()) then  -- session-gated, same as Update
+            gm:SetNickName(xrr_mcm_player_name())  -- empty coerces to "Player" in C++
+        end
         local ok, err = pcall(gm.Connect, gm, input)
         self.message_box:Show(false)
         if not ok then

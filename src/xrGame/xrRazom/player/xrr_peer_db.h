@@ -18,6 +18,13 @@ public:
     // Mark disconnected (connected=false, proxy_host_id=0).  Does NOT erase.
     void                  mark_disconnected(pcstr nickname);
 
+    // Re-key an entry under a new nickname, preserving the whole payload
+    // (mid-session rename, PLAYER_NAME_CHANGE). Case-only renames keep the key
+    // and just refresh the display-cased nickname field. Returns false when no
+    // entry exists under old_nickname. The caller owns collision validation —
+    // an existing entry under the new key is NOT overwritten (returns false).
+    bool                  rename(pcstr old_nickname, pcstr new_nickname);
+
     // ── Write-through from RPC handlers ────────────────────────────────────
     void capture_player_state(pcstr nickname, u16 mask,
                               const Fvector& pos, float yaw, float aim_yaw,

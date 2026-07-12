@@ -43,6 +43,23 @@
 		<text>%s передав вам предмет!</text>
 	</string>
 
+	<!-- Mid-session rename (PLAYER_NAME_CHANGE) -->
+	<string id="st_xrr_renamed">
+		<text>%s тепер відомий як %s</text>
+	</string>
+	<string id="st_xrr_name_taken_active">
+		<text>Ім'я '%s' вже зайняте іншим гравцем</text>
+	</string>
+	<string id="st_xrr_name_taken_host">
+		<text>Ім'я '%s' вже зайняте хостом</text>
+	</string>
+	<string id="st_xrr_name_taken_offline">
+		<text>Ім'я '%s' належить гравцю цього світу, який зараз офлайн</text>
+	</string>
+	<string id="st_xrr_name_invalid">
+		<text>Неприпустиме ім'я гравця '%s'</text>
+	</string>
+
 	<!-- In-game currency unit (suffix after money amounts) -->
 	<string id="st_xrr_currency">
 		<text>UAH</text>

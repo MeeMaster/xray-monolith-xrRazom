@@ -288,6 +288,11 @@ public:
     // HOST_FACTION_SET — host → one peer (conn): command that peer to set its TRUE
     // faction locally (DRX cf-task redirect). Host-only; sent to the owning peer's conn.
     void rpc_host_faction_set(HSteamNetConnection conn, pcstr community);
+    // PLAYER_NAME_CHANGE — mid-session host-validated rename (see xrr_rename_sync.h).
+    void rpc_request_name_change(pcstr new_name);                                // peer → host (sub REQUEST)
+    void rpc_broadcast_name_change(u64 netid, pcstr old_name, pcstr new_name);   // host → all  (sub NOTIFY)
+    void rpc_send_name_change_reject(HSteamNetConnection conn, u8 reason,
+                                     pcstr attempted);                           // host → one  (sub REJECT)
     // PEER_DISGUISE_INPUT — peer → host (v2): actor-owned suspicion inputs, reported
     // periodically while disguised. Peer-only; no-op on host / off session.
     void rpc_peer_disguise_input(u8 item_factor, u8 spike);
@@ -410,6 +415,10 @@ public:
     // Called every game tick from xrEngine update — drains RPC queue, dispatches to Lua
     void update(lua_State* L);
     void tick();  // Lua-callable: uses m_L cached from last update() call
+
+    // Cached Lua state from update() — for DLL-fired callbacks outside the RPC
+    // dispatch path (host-local rename result). Null until the first update tick.
+    lua_State* lua_state() const { return m_L; }
 
     // Layer 3: replicate NPC play_cycle / add_animation to peer mirrors.
     void send_npc_script_anim(u32 host_id, LPCSTR anim, u8 flags);

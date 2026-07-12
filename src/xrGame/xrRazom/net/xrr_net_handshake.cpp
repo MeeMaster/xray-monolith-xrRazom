@@ -126,7 +126,9 @@
 //  41: new TRANSITION_PENDING (0x9B) — any↔any accept-time notice that a level
 //      transition is pending; every other player fades + input-locks until its
 //      own LOAD_LEVEL reload (15s timeout backstop). Empty payload.
-static constexpr u8 XRR_PROTOCOL_VERSION = 41;
+//  42: new PLAYER_NAME_CHANGE (0x9C) — mid-session host-validated rename
+//      (sub-action u8: REQUEST peer→host / NOTIFY host→all / REJECT host→one).
+static constexpr u8 XRR_PROTOCOL_VERSION = 42;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

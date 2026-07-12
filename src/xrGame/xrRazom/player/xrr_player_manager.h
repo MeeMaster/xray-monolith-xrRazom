@@ -16,6 +16,9 @@ public:
     // Called by XrrNetManager on connect/disconnect
     void      add_peer     (u64 netid, HSteamNetConnection conn, pcstr nickname);
     void      remove_peer  (u64 netid);
+    // Mid-session rename (PLAYER_NAME_CHANGE) — host-side routing update only;
+    // XrrPeerDb::rename re-keys the identity separately.
+    void      rename_peer  (u64 netid, pcstr new_nickname);
     xr_string peer_nickname(u64 netid) const;  // returns "" if not found
     xr_string peer_nickname_by_conn(HSteamNetConnection conn) const;
     u64       netid_by_conn(HSteamNetConnection conn) const;  // returns 0 if not found
