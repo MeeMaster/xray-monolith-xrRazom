@@ -194,6 +194,8 @@ protected:
     // xrr_torso_pitch_active). False (arms stay neutral regardless of
     // camera pitch) unless the peer is holding a weapon/missile AND isn't in
     // safemode — mirrors xrr_device_torso_motion's eMentalStateDanger check.
+    // Lowered (unzoomed) binoculars also stay neutral, matching the relaxed
+    // legs/torso they get from g_SetAnimation's xrr_binoc_lowered gate.
     bool xrr_torso_pitch_active() override;
 
     // Weapon bone selection. CActor::g_WeaponBones (Actor_Weapon.cpp:130) always

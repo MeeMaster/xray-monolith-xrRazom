@@ -7,6 +7,7 @@
 #include "Weapon.h"                      // xrr_set_zoom_state (avatar zoom pose)
 #include "WeaponMagazined.h"             // CWeaponMagazined: IsTriStateReload, xrr_play_reload_sound
 #include "WeaponMagazinedWGrenade.h"     // SetGrenadeLauncherMode (GL mode sync)
+#include "WeaponBinoculars.h"            // lowered-binoc non-combat pose gate
 #include "Missile.h"                     // throw / wind-up state puppet
 #include "HudItem.h"                     // animation_slot for the device torso selector
 #include "actor_anim_defs.h"             // STorsoWpn moving-state indices
@@ -631,6 +632,11 @@ bool CXrrPeerAvatar::xrr_torso_pitch_active()
     CInventoryItem* active = inventory().ActiveItem();
     CWeapon*        w      = smart_cast<CWeapon*>(active);
     if (w && w->strapped_mode())
+        return false;
+    // Lowered binoculars pose as non-combat (relaxed legs + lowered slot-13
+    // torso — g_SetAnimation's xrr_binoc_lowered gate): keep the spine neutral
+    // like PDA/weaponless. Zoomed glassing re-enables the pitch bend.
+    if (w && !w->IsZoomed() && smart_cast<CWeaponBinoculars*>(w))
         return false;
     return (w || smart_cast<CMissile*>(active)) && !m_bSafemode;
 }
