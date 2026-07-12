@@ -35,6 +35,12 @@ public:
 	}; //enum	enum_page_id
 	void SetPage(enum_page_id page_id, LPCSTR xml_file, LPCSTR xml_path);
 	void ShowPage(enum_page_id page_id);
+	// xrRazom: grey out + deactivate a menu button by window name (searched on
+	// every page list). Used by ui_main_menu.script to disable Save/Load on a
+	// connected peer — saves live host-side and the console commands are
+	// intentionally blocked; this makes the block visible instead of silent.
+	// Inert unless called, so vanilla behaviour is unchanged.
+	void SetButtonDisabled(LPCSTR name, bool disabled);
 protected:
 	typedef enum
 	{
@@ -52,6 +58,7 @@ protected:
 	void ProcessEvent(EVENT ev);
 
 	bool IsButton(CUIWindow* st);
+	bool IsButtonDisabled(CUIWindow* st) const;
 	void CreateList(xr_vector<CUITextWnd*>& lst, CUIXml& xml_doc, LPCSTR path);
 	void ShowMain();
 	void ShowNewGame();
@@ -72,6 +79,11 @@ protected:
 	xr_vector<CUITextWnd*> m_buttons;
 	xr_vector<CUITextWnd*> m_buttons_new;
 	xr_vector<CUITextWnd*> m_buttons_new_network;
+
+	// xrRazom: disabled (greyed, click-inert) buttons → their original text
+	// colour. Keyed on the live wnd; SetPage erases entries before it deletes
+	// a list so a recreated button can't alias a stale pointer.
+	xr_map<CUIWindow*, u32> m_disabled_btns;
 
 	int m_selected_btn;
 	enum_page_id m_page;

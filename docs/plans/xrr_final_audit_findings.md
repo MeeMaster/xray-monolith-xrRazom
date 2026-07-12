@@ -423,4 +423,15 @@ XrrMsgType, protocol stays 42. NOT built / NOT in-game tested yet.
 Cleanup done: dead `OnPlayerConnected` deleted from xrr_net_client.script.
 
 Not implemented: #4 OnLoadLevel dedup (low, "opportunistic or skip");
-peer-menu Save/Load grey-out UX task; radio byte-blob encoder cleanup.
+radio byte-blob encoder cleanup.
+
+**UX task DONE (2026-07-12, uncommitted, NOT built/tested):** peer pause-menu
+Save/Load grey-out. New engine method `CUIMMShniaga::SetButtonDisabled(name,
+disabled)` (UIMMShniaga.cpp/.h) greys a menu button by window name and
+`OnBtnClick` swallows clicks on a disabled one (covers mouse + keyboard Enter);
+disabled set keyed on the live wnd, cleared in `SetPage` before the list is
+deleted (no stale-pointer alias). Bound as `shniaga:SetButtonDisabled` in
+UIWindow_script.cpp. ui_main_menu.script (xrRazom override) calls it for
+`btn_save` + `btn_load` when `XrrIsClient() and level.present()`. "Last save"
+(`btn_lastsave`) stays active — it already delegates load_last_save to the
+host. Vanilla/host/solo untouched (method inert unless called).

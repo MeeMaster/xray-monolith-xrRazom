@@ -62,6 +62,15 @@ function main_menu:InitControls()
     xml:InitStatic("background", self)
     self.shniaga = xml:InitMMShniaga("shniaga_wnd", self)
 
+    -- A peer can't save/load from the pause menu — saves live host-side and
+    -- the console commands are intentionally blocked (design decision). Grey
+    -- the entries so the block is visible instead of a silent dead click.
+    -- "Last save" stays active: it delegates load_last_save to the host.
+    if XrrIsClient and XrrIsClient() and level.present() then
+        self.shniaga:SetButtonDisabled("btn_save", true)
+        self.shniaga:SetButtonDisabled("btn_load", true)
+    end
+
     self.message_box = CUIMessageBoxEx()
     self:Register(self.message_box, "msg_box")
 
