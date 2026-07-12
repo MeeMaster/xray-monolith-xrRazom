@@ -24,15 +24,115 @@ end
 -- directly into the host's level via the C++ engine hook.
 -- Guard: XrrIsClient() (connected peer) + GameLoaded still false (our
 -- xrr_callbacks.actor_on_first_update hasn't run yet, which sets it true).
+--
+-- The wrap is also the accept-time seam for TRANSITION_PENDING: every scripted
+-- travel path (fast travel, guides, mlr/warfare teleports — the anim variant
+-- delays 3s behind sleep_fade before even sending M_CHANGE_LEVEL) funnels
+-- through _G.ChangeLevel, so notifying here fades + input-locks everyone ELSE
+-- for the whole window until their LOAD_LEVEL reload. The host-directed
+-- ChangeLevel a peer runs on LOAD_LEVEL sets XrrSuppressTransitionNotice —
+-- everyone is already reloading, nothing left to announce.
 local function patch_change_level_guard()
     local orig = ChangeLevel
     _G.ChangeLevel = function(pos, lvid, gvid, angle, anim)
+        local suppress = _G.XrrSuppressTransitionNotice
+        _G.XrrSuppressTransitionNotice = nil
         if XrrIsClient() and not _G.GameLoaded then
             log("[xrRazom] Suppressed vanilla ChangeLevel during co-op join")
             return
         end
+        if not suppress and (XrrIsHosted() or XrrIsClient()) then
+            log("[xrRazom] transition accept — sending TRANSITION_PENDING notice")
+            XrrPlayers():SendTransitionPending()
+        end
         return orig(pos, lvid, gvid, angle, anim)
     end
+end
+
+-- ── Map-edge transition accept seam ──────────────────────────────────────────
+-- A manual map-edge transition never touches _G.ChangeLevel at accept time:
+-- ui_sr_teleport's Yes-click (OnMsgOk) fades the accepter (sleep_fade 1313),
+-- then 3s later travel() autosaves and drops the actor into the ENGINE level
+-- changer, whose M_CHANGE_LEVEL reaches seam C only at that final moment —
+-- simultaneously with LOAD_LEVEL, far too late for anyone else to see a fade.
+-- Notify at the Yes-click instead, mirroring seam A's accept-time semantics;
+-- the C++ dedup latch then makes seam C skip the duplicate.
+--
+-- The same dialog also serves SAME-LEVEL sr_teleports (e.g. mar_teleport_to_base)
+-- that never produce a LOAD_LEVEL — a notice there would strand everyone else in
+-- the timeout fade. Gate on txr_routes.routes membership: every cross-level
+-- map-edge section is enumerated there (routes[from][to] = {sections}),
+-- same-level teleports are not.
+--
+-- The notice goes out before orig() runs; a route section missing its
+-- position/path would no-op vanilla-side and strand the others until the 15s
+-- timeout. Every shipped route section carries a path — accepted as a latent
+-- broken-content edge, not guarded.
+local map_edge_sections = nil
+local function is_map_edge_route(name)
+    if not map_edge_sections then
+        map_edge_sections = {}
+        local routes = txr_routes and txr_routes.routes
+        if type(routes) == "table" then
+            for _, dests in pairs(routes) do
+                for _, sections in pairs(dests) do
+                    for i = 1, #sections do
+                        map_edge_sections[sections[i]] = true
+                    end
+                end
+            end
+        end
+    end
+    return map_edge_sections[name] == true
+end
+
+local function patch_sr_teleport_transition_notice()
+    local cls = ui_sr_teleport and ui_sr_teleport.msg_box_ui
+    if not cls or type(cls.OnMsgOk) ~= "function" then
+        log("[xrRazom] sr_teleport notice: ui_sr_teleport.msg_box_ui missing — skipped")
+        return
+    end
+    local orig = cls.OnMsgOk
+    cls.OnMsgOk = function(self)
+        if (XrrIsHosted() or XrrIsClient()) and self.name and is_map_edge_route(self.name) then
+            log("[xrRazom] map-edge transition accept — sending TRANSITION_PENDING notice")
+            XrrPlayers():SendTransitionPending()
+        end
+        return orig(self)
+    end
+end
+
+-- ── TRANSITION_PENDING receive: fade + input-lock until our own reload ───────
+-- Another player accepted a level transition; between that accept and our
+-- LOAD_LEVEL landing (wire hop + the host's blocking cross-level autosave) this
+-- machine is live and could mutate state mid-snapshot (trade, dialogs, pickups).
+-- Mirror vanilla's own pre-travel hygiene (_g.ChangeLevel anim path) and hold
+-- input. Released naturally by our own reload (level teardown wipes the pp
+-- effector, bind_stalker re-enables input on actor net_spawn, fresh Lua VM
+-- clears the flag); the time event is the backstop for a transition that never
+-- completes (host dropped the request) — CreateTimeEvent is real-time and does
+-- not persist through saves, so it cannot leak into the reloaded session.
+local transition_fade_on = false
+function OnTransitionPending()
+    if transition_fade_on then return end
+    if not (db and db.actor) then return end
+    transition_fade_on = true
+    log("[xrRazom] transition pending — fade + input lock applied")
+    hide_hud_all()
+    if db.actor:is_talking() then
+        db.actor:stop_talk()
+    end
+    level.add_pp_effector("sleep_fade.ppe", 1313, false)  -- vanilla travel fade id
+    level.disable_input()
+    CreateTimeEvent("xrr_transition_fade", "timeout", 15, function()
+        transition_fade_on = false
+        if db.actor then
+            log("[xrRazom] transition fade timeout — released (no reload arrived)")
+            level.remove_pp_effector(1313)
+            level.enable_input()
+        end
+        return true
+    end)
 end
 
 -- Capture PDA sounds for GAME_NEWS broadcast. Vanilla news functions call
@@ -497,6 +597,7 @@ function apply()
     AVATAR_CLSID = clsid and clsid.xrr_avatar
     patch_death_manager_proxy_guard()
     patch_change_level_guard()
+    patch_sr_teleport_transition_notice()
     patch_news_sound_broadcast()
     patch_combat_ignore_proxy_bypass()
     patch_anomaly_before_activate_proxy_bypass()
@@ -506,3 +607,6 @@ function apply()
     patch_sr_timer_broadcast()
     patch_sleepbag_packup()
 end
+
+-- C++ dispatch (TRANSITION_PENDING → xrr_lua_call_safe) resolves via _G.
+_G.OnTransitionPending = OnTransitionPending

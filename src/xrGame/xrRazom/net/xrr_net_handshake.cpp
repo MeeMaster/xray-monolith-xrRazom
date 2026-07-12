@@ -123,7 +123,10 @@
 //  40: MONSTER_CONTROL_EDGE gains MCE_FAKE_DEATH_BEGIN/END (zombie knockdown
 //      fall + stand-up relay). Payload shape unchanged — a 39 install would
 //      just log unknown-action, but bump per any-wire-change rule.
-static constexpr u8 XRR_PROTOCOL_VERSION = 40;
+//  41: new TRANSITION_PENDING (0x9B) — any↔any accept-time notice that a level
+//      transition is pending; every other player fades + input-locks until its
+//      own LOAD_LEVEL reload (15s timeout backstop). Empty payload.
+static constexpr u8 XRR_PROTOCOL_VERSION = 41;
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,

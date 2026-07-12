@@ -450,6 +450,10 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
             local l, g = JoinTargetLvid, JoinTargetGvid
             JoinTargetLevel = nil; JoinTargetLvid = nil; JoinTargetGvid = nil
             JoinTargetX = nil; JoinTargetY = nil; JoinTargetZ = nil
+            -- Host-directed transition: everyone is already reloading — don't
+            -- announce TRANSITION_PENDING from the wrap (xrr_patch_common
+            -- consumes the flag first thing).
+            _G.XrrSuppressTransitionNotice = true
             ChangeLevel(p, l, g, VEC_ZERO)
             -- Ack for C++ handle_load_level: the transition gates stay armed only
             -- when ChangeLevel was actually reached — a throw earlier in this

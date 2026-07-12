@@ -1561,6 +1561,17 @@ void XrrNetManager::send_peer_load_last_save_request()
     send_to_host_reliable(XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST, xr_vector<u8>{});
 }
 
+// TRANSITION_PENDING — accept-time "a level transition is coming" notice.
+// Empty payload; routing is the whole message (host: fan out except the
+// originator, peer: up to the host, which relays + fades itself).
+void XrrNetManager::notify_transition_pending(HSteamNetConnection originator)
+{
+    route_any_to_any(XrrMsgType::TRANSITION_PENDING, xr_vector<u8>{}, originator);
+    // Latch so on_host_level_change's seam C skips re-notifying for a transition
+    // whose accept-time seam (A: Lua wrap / B: PEER_LEVEL_REQUEST) already fired.
+    m_transition_notice_sent = true;
+}
+
 void XrrNetManager::broadcast_game_saved(pcstr save_name)
 {
     if (!m_is_host) return;

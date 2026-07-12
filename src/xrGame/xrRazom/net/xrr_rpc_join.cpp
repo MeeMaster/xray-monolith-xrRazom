@@ -926,7 +926,38 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
             angles.x = rd.r_f32(); angles.y = rd.r_f32(); angles.z = rd.r_f32();
             if (!rd.good()) return true;
             if (auto* mgr = XrrNetManager::get())
-                mgr->handle_peer_level_request(gvid, lvid, pos, angles);
+            {
+                if (mgr->handle_peer_level_request(gvid, lvid, pos, angles))
+                {
+                    // Seam B: fade + input-lock the OTHER players until LOAD_LEVEL
+                    // lands — the other peers plus the host itself. Fires for
+                    // EVERY accepted peer request: for Lua-seamed accepts
+                    // (ChangeLevel wrap / ui_sr_teleport OnMsgOk) this duplicates
+                    // the accept-time notice ~3s later — harmless, receivers
+                    // early-out on transition_fade_on — and it is the ONLY seam
+                    // for a peer's silent/engine changers (no Lua runs there).
+                    // EXCLUDE the requester: it gets its LOAD_LEVEL back within a
+                    // few ms and reloads immediately, so a notice sent to it lands
+                    // AFTER it has already arrived in the new level -> a spurious
+                    // stuck fade that only the 15s timeout clears.
+                    mgr->notify_transition_pending(sender);
+                    xrr_lua_call_safe(L, "OnTransitionPending", 0);
+                }
+            }
+        }
+        return true;
+
+    case XrrMsgType::TRANSITION_PENDING:
+        {
+            if (auto* mgr = XrrNetManager::get())
+            {
+                // Peer-accepted transition notice: fan out to the other peers
+                // (the originator keeps its native accept treatment), then
+                // fade + input-lock this machine too.
+                if (mgr->is_host())
+                    mgr->notify_transition_pending(sender);
+                xrr_lua_call_safe(L, "OnTransitionPending", 0);
+            }
         }
         return true;
 

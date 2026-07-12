@@ -479,8 +479,15 @@ public:
 
     // Host-side: handle incoming PEER_LEVEL_REQUEST by injecting M_CHANGE_LEVEL
     // into the local engine pipeline (triggers on_host_level_change naturally).
-    void    handle_peer_level_request(u16 gvid, u32 lvid,
+    // Returns true when the request was accepted (M_CHANGE_LEVEL injected).
+    bool    handle_peer_level_request(u16 gvid, u32 lvid,
                                       const Fvector& pos, const Fvector& angles);
+
+    // TRANSITION_PENDING accept-time notice: host fans to every peer except
+    // `originator` (Invalid = locally accepted → all peers); a peer sends up to
+    // the host, which relays and fades itself. Receivers run Lua
+    // OnTransitionPending (fade + input lock).
+    void    notify_transition_pending(HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
 
     // ── Intra-level teleport sync (PEER_TELEPORT_REQUEST / TELEPORT_ALL) ──────
     // Host: build TELEPORT_ALL from the local actor (origin = own pre-teleport
@@ -668,6 +675,14 @@ private:
     // after the intercept is skipped. Prevents the peer from re-intercepting
     // the host-directed transition as a new level-changer request.
     bool                m_host_directed_level_change{ false };
+    // Dedup latch for the TRANSITION_PENDING fade notice. Set by
+    // notify_transition_pending() (seam A: Lua ChangeLevel wrap; seam A2:
+    // ui_sr_teleport OnMsgOk wrap for manual map-edge accepts; seam B:
+    // PEER_LEVEL_REQUEST backstop — all accept-time). Consumed + cleared in
+    // on_host_level_change() so seam C there only fires for host-initiated
+    // transitions that reached NO earlier seam (silent engine changers /
+    // change_level_now).
+    bool                m_transition_notice_sent{ false };
     u32                 m_peer_save_load_cooldown_ms{ 0 };
 
     XrrPendingJoin      m_pending_join;

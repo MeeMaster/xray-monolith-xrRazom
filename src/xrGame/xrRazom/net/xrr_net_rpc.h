@@ -750,6 +750,25 @@ enum class XrrMsgType : u8
     // edge for it. Payload: u64 sender_netid, u8 S, u8 sub_state, u8 ammo_type,
     // u8 ammo_elapsed(&0xff), u8 set_next_ammoType_on_reload.
     WPN_STATE_EDGE        = 0x9A,
+
+    // --- Level-transition pending notice ---
+
+    // TRANSITION_PENDING — any↔any (reliable, empty payload): a player accepted a
+    // level transition; everyone ELSE fades out + input-locks (Lua
+    // OnTransitionPending: sleep_fade.ppe + level.disable_input, 15s real-time
+    // timeout backstop) for the window between the accept and their own
+    // LOAD_LEVEL reload (anim-travel 3s delay + peer→host hop + the host's
+    // blocking cross-level autosave). Sent at accept time from the Lua wraps in
+    // xrr_patch_common (_G.ChangeLevel for scripted travel; ui_sr_teleport
+    // OnMsgOk for manual map-edge accepts), whenever the host accepts a
+    // PEER_LEVEL_REQUEST (fires for EVERY accepted request — a harmless
+    // duplicate of the Lua-seam notice for peer travel, receivers early-out on
+    // transition_fade_on; the only seam for a peer's silent/engine changers),
+    // and from on_host_level_change when no earlier seam latched (host silent
+    // changers / change_level_now). Host relays a peer's notice to the other
+    // peers (route_any_to_any) and fades itself; the accepter keeps its native
+    // treatment and never receives its own notice back.
+    TRANSITION_PENDING    = 0x9B,
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

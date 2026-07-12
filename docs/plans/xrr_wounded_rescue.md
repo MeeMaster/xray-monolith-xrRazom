@@ -3,7 +3,7 @@
 Status: **APPROVED 2026-07-11 — all §7 questions answered (decisions inlined
 below), ready for Stage 0.**
 Branch: TBD (off `develop`; at approval time proto 40, next free XrrMsgType
-slot 0x9B — re-verify both at the source before starting).
+slot 0x9B now TAKEN by TRANSITION_PENDING — use the next free slot and re-verify both at the source before starting).
 
 ## 1. Feature summary (requirements)
 
@@ -75,7 +75,7 @@ the local actor body **and** all avatars with zero code.
 **Replication template = `WPN_STATE_EDGE`.** Reliable, any-originator,
 host-relays-to-others (`xrr_net_manager_send.cpp:57-71,124-130`;
 `xrr_rpc_player_sync.cpp:993-999`), with join-seed absolutes. One new message
-`WOUNDED_STATE = 0x9B` with a leading sub-action byte covers
+`WOUNDED_STATE` (slot: next free, 0x9B taken) with a leading sub-action byte covers
 enter/exit/rescue-request/rescue-result.
 
 **Rescue arbitration = owner grants, first request wins.** Simpler than the
@@ -148,7 +148,7 @@ All engine edits guarded through `xrr_engine_bridge.h` predicates /
 
 ## 5. Wire protocol
 
-`WOUNDED_STATE = 0x9B` (reliable), leading `u8 sub`:
+`WOUNDED_STATE` (slot: next free, 0x9B taken) (reliable), leading `u8 sub`:
 
 | sub | dir | payload | effect |
 |---|---|---|---|
@@ -262,7 +262,7 @@ constants) + minimal guarded engine seams:
   behaviour untouched with the gate off.
 
 ### Stage 2 — Replication
-- `WOUNDED_STATE 0x9B` ENTER/EXIT (writer/reader/Lua handler), proto bump.
+- `WOUNDED_STATE` (next-free slot) ENTER/EXIT (writer/reader/Lua handler), proto bump.
 - Avatar wounded flag + crawl anims driven by streamed mstate; host
   wounded-set + join-seed; cleanup at `release_player_dummy`
   (`xrr_net_manager.cpp:1070-1087`) and level-transition rejoin.

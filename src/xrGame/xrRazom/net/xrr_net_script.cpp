@@ -424,6 +424,11 @@ static void lua_players_send_quicksave_req(XrrPlayersFacade*)
 static void lua_players_send_load_last_save_req(XrrPlayersFacade*)
 { M()->send_peer_load_last_save_request(); }
 
+// Accept-time transition notice from the _G.ChangeLevel wrap (xrr_patch_common):
+// host → all peers, peer → host (which relays to the others + fades itself).
+static void lua_players_send_transition_pending(XrrPlayersFacade*)
+{ M()->notify_transition_pending(); }
+
 static void lua_players_force_send_inventory(XrrPlayersFacade*)
 { xrr_player_inventory_send_now(M()); }
 
@@ -837,6 +842,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendCharacterSelect",          &lua_players_send_character_select)
             .def("SendPeerQuicksaveRequest",     &lua_players_send_quicksave_req)
             .def("SendPeerLoadLastSaveRequest",  &lua_players_send_load_last_save_req)
+            .def("SendTransitionPending",        &lua_players_send_transition_pending)
             .def("ForceSendInventorySnapshot",   &lua_players_force_send_inventory)
             .def("SendChat",                     &lua_players_send_chat)
             .def("SetChatInputOpen",             &lua_players_set_chat_input_open)
