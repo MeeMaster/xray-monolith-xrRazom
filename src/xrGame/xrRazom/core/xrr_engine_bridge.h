@@ -583,6 +583,12 @@ void xrr_send_peer_heli_hit(u16 id, const SHit& hit);
 void xrr_on_heli_death(CHelicopter* heli, const Fvector& lin_vel, const Fvector& ang_vel);
 void xrr_on_heli_explode(CHelicopter* heli);
 
+// Mod release version display string (e.g. "1.0"). Canonical constant lives
+// in xrr_net_handshake.cpp (XRR_MOD_VERSION), next to the wire-protocol
+// version — the two are independent (this one never gates compatibility).
+// Used to brand the main-menu/loading-screen version line (string_table.cpp).
+pcstr xrr_mod_version();
+
 // Returns true when this machine is the session host (or no session is active).
 // False when this machine is a connected peer.
 bool xrr_is_host();

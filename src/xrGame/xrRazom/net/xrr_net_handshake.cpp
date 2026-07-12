@@ -130,6 +130,18 @@
 //      (sub-action u8: REQUEST peer→host / NOTIFY host→all / REJECT host→one).
 static constexpr u8 XRR_PROTOCOL_VERSION = 42;
 
+// Mod release version (semver-ish display string). Independent of
+// XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag
+// shown in the main-menu/loading-screen brand (string_table.cpp) and sent
+// over HELLO as mod_ver (currently informational only; the peer doesn't
+// reject on it — proto_ver + config fingerprint already gate compatibility).
+static constexpr pcstr XRR_MOD_VERSION = "1.0";
+
+pcstr xrr_mod_version()
+{
+    return XRR_MOD_VERSION;
+}
+
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,
 // which silently desyncs spawns. Computed once — pSettings is immutable after
@@ -182,7 +194,7 @@ void xrr_send_hello(HSteamNetConnection conn, u64 snetid, pcstr nickname)
 {
     XrrWriter w;
     w.w_u8(XRR_PROTOCOL_VERSION);
-    w.w_str("0.1.0");       // mod_version
+    w.w_str(XRR_MOD_VERSION);  // mod_version
     w.w_u32(0);             // capabilities (reserved)
     w.w_u64(snetid);
     w.w_str(nickname);
