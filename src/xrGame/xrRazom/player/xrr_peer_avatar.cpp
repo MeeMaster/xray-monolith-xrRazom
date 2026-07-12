@@ -41,6 +41,14 @@ BOOL CXrrPeerAvatar::net_Spawn(CSE_Abstract* DC)
     Level().MapManager().RemoveMapLocation("actor_location", ID());
     Level().MapManager().RemoveMapLocation("actor_location_p", ID());
 
+    // Kick an initial idle cycle so the avatar never renders the bind pose:
+    // the remote branch of shedule_Update only calls g_SetAnimation once
+    // NET.size() (first PLAYER_STATE packet), leaving a brief T-pose window
+    // after spawn. Vanilla precedent: CActor::ChangeVisual runs the same
+    // g_SetAnimation(mstate_real) right after a visual swap. mstate_real is 0
+    // here → standing idle (relaxed empty-hand set, no active item yet).
+    g_SetAnimation(mstate_real);
+
     return TRUE;
 }
 
