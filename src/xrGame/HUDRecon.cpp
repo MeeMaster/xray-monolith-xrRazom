@@ -30,6 +30,7 @@
 #include "inventory.h"
 
 #include <ai/monsters/poltergeist/poltergeist.h>
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 u32 C_DEFAULT D3DCOLOR_RGBA(0xff, 0xff, 0xff, 0x80);
 u32 C_ON_ENEMY D3DCOLOR_RGBA(0xff, 0, 0, 0x80);
@@ -103,6 +104,9 @@ void CHUDRecon::Update(const SPickParam& pp)
 
 					if (our_inv_owner && others_inv_owner)
 					{
+						if (xrr_is_player_dummy(EA->ID())) // xrRazom: another player's avatar always reads friendly
+							color = C_ON_FRIEND;
+						else
 						switch (RELATION_REGISTRY().GetRelationType(others_inv_owner, our_inv_owner))
 						{
 						case ALife::eRelationTypeEnemy:
