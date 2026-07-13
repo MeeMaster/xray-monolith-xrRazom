@@ -537,6 +537,11 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     if (pd)
         rpc_peer_condition_restore(peer_netid, pd->condition_blob.c_str());
 
+    // Seed the party-HUD portrait source from the persisted outfit — the live
+    // PLAYER_EQUIPPED that would otherwise populate it only fires on change.
+    if (pd)
+        set_player_dummy_armor(peer_netid, pd->armor_section.c_str());
+
     // Push host's current actor state immediately — peer renders the host avatar
     // at the correct pose without waiting for the ~2s heartbeat.
     xrr_player_sync_send_full(this, peer_netid);
