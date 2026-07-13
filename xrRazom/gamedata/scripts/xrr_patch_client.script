@@ -563,6 +563,88 @@ function apply()
         end
     end
 
+    -- Quick Release System (itm_actor_backpack) forwarding. Vanilla
+    -- item_backpack.actor_on_item_use calls alife_create("inv_backpack"),
+    -- which the client create-block above nils, so the whole use silently
+    -- no-ops (the vanilla handler stays registered and harmless: its
+    -- "no backpack" message still fires, its deploy branch is dead). Register
+    -- a parallel handler that mirrors vanilla through the shipped stash
+    -- channel, same as the UICreateStash override above:
+    --   1. forward the deploy to host (creates box + treasure spot, records
+    --      the backpack section for return, broadcasts STASH_ADD),
+    --   2. release the slot-13 backpack locally,
+    --   3. wait for the STASH_ADD anchor box to come online at the deploy
+    --      spot, then run vanilla's non-combat item transfer into it — each
+    --      transfer_item fires the CONTAINER_DELTA PUT seam, filling the
+    --      host box exactly like a manual deposit.
+    local qr_keep_items = utils_data.collect_section(
+        ini_file("items\\settings\\backpack_stash.ltx"),
+        "actor_backpack_keep_items", true)
+    local qr_seq = 0
+    RegisterScriptCallback("actor_on_item_use", function(obj)
+        if not (obj and obj:section() == "itm_actor_backpack") then return end
+        local actor = db.actor
+        if not actor then return end
+        local backpack = actor:item_in_slot(13)
+        if not backpack then return end  -- vanilla handler shows the message
+        local b_id = backpack:id()
+
+        local pos = vector():set(actor:position())
+        -- Older stashes stacked on this spot must not swallow the transfer:
+        -- remember them so the poll below only accepts the fresh anchor.
+        local known = {}
+        level.iterate_nearest(pos, 2, function(o)
+            if o and o:section() == "inv_backpack" then known[o:id()] = true end
+            return false
+        end)
+
+        XrrWorld():SendPeerStashDeploy("inv_backpack",
+            pos.x, pos.y, pos.z,
+            actor:level_vertex_id(), actor:game_vertex_id(),
+            strformat(game.translate_string("st_itm_stash_of_character"),
+                      actor:character_name()),
+            "treasure", backpack:section())
+        actor_menu.set_msg(1, game.translate_string("st_stash_created"), 4)
+        alife_release_id(b_id)
+
+        qr_seq = qr_seq + 1
+        local my_seq = qr_seq
+        local attempts = 0
+        CreateTimeEvent("xrr_qr_backpack", my_seq, 0.25, function()
+            local box
+            level.iterate_nearest(pos, 2, function(o)
+                if o and o:section() == "inv_backpack" and not known[o:id()] then
+                    box = o
+                    return true
+                end
+                return false
+            end)
+            if not box then
+                attempts = attempts + 1
+                if attempts > 60 then  -- ~15 s: give up, items stay with the actor
+                    log("[xrRazom] quick-release: stash anchor never onlined, items kept")
+                    return true
+                end
+                ResetTimeEvent("xrr_qr_backpack", my_seq, 0.25)
+                return false
+            end
+            -- Vanilla item_backpack transfer filter, verbatim (reuses its
+            -- module-level is_ammo_for_wpn / is_in_slot helpers).
+            db.actor:iterate_inventory(function(temp, item)
+                if (item and item:id() ~= b_id and qr_keep_items[item:section()] == nil) then
+                    if (IsAmmo(item) ~= true) or (item_backpack.is_ammo_for_wpn(item:section()) ~= true) then
+                        if (ini_sys:r_bool_ex(item:section(), "quest_item", false) == false) then
+                            if (db.actor:is_on_belt(item) == false and item_backpack.is_in_slot(item) == false) then
+                                db.actor:transfer_item(item, box)
+                            end
+                        end
+                    end
+                end
+            end)
+            return true
+        end)
+    end)
+
     -- Psy phantoms on peer: mirror monsters with can_spawn_phantom=true
     -- spawn local hallucination entities near the peer actor. Mirror NPCs
     -- skip shedule_Update (CCustomMonster early-return for mirrors), so
