@@ -344,7 +344,6 @@ function OnPlayerSwitchButton(player_netid, button_id, state)
 end
 
 function OnPlaySound(sound_name, position, np_id)
-    local obj = np_id ~= 65535 and level.object_by_id(np_id)
     if not getFS():exist("$game_sounds$", sound_name .. ".ogg") then
         return
     end
@@ -352,8 +351,15 @@ function OnPlaySound(sound_name, position, np_id)
     if not snd then
         return
     end
-    local anchor = obj or db.actor
-    if not anchor then return end
+    -- np_id is the HOST's object id — resolve it to the local mirror. When no
+    -- mirror exists, play with no owner (nil): an owned sound fires a local
+    -- AI-hearing event attributed to the owner, and anchoring to db.actor made
+    -- the peer's own HUD noise meter spike on every replicated NPC bark.
+    local anchor = nil
+    local mirror_id = XrrMirrors():ClientIdIncludingDead(np_id)
+    if mirror_id ~= 65535 then
+        anchor = level.object_by_id(mirror_id)
+    end
     local pos = vector():set(position.x, position.y, position.z)
     snd:play_no_feedback(anchor, 0, 0, pos, 1.0, 1.0)
 end
