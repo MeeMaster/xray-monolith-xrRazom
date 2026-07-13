@@ -153,7 +153,14 @@ void CSoundPlayer::update_playing_sounds()
 		if ((*I).m_sound->_feedback())
 			(*I).m_sound->_feedback()->set_position(compute_sound_point(*I));
 		else if (!(*I).started() && (Device.dwTimeGlobal >= (*I).m_start_time))
-			(*I).play_at_pos(m_object, compute_sound_point(*I));
+		{
+			Fvector snd_pos = compute_sound_point(*I);
+			(*I).play_at_pos(m_object, snd_pos);
+			// xrRazom: delayed-start sounds replicate here, at actual start.
+			if (xrr_session_active())
+				xrr_on_npc_sound_play((*I).m_sound->_handle()->file_name(),
+				                      snd_pos.x, snd_pos.y, snd_pos.z, m_object->ID());
+		}
 	}
 }
 
@@ -244,13 +251,6 @@ void CSoundPlayer::play(u32 internal_type, u32 max_start_time, u32 min_start_tim
 	string256 name;
 	xr_sprintf(name, "%s%s%i", *sound.m_sound_player_prefix, *sound.m_sound_prefix, (random_id + 1));
 	//Msg("Sound name \"%s\"", name);
-	// xrRazom: skip the bone-position math when no session can consume it
-	// (the bridge call itself is a no-op then anyway).
-	if (xrr_session_active())
-	{
-		Fvector snd_pos = compute_sound_point(m_playing_sounds.back());
-		xrr_on_npc_sound_play(name, snd_pos.x, snd_pos.y, snd_pos.z, m_object->ID());
-	}
 	::luabind::functor<void> funct;
 	if (ai().script_engine().functor("_G.CAI_Stalker_OnPhraseCallback", funct))
 	{
@@ -259,7 +259,16 @@ void CSoundPlayer::play(u32 internal_type, u32 max_start_time, u32 min_start_tim
 			funct(name, g_obj->lua_game_object());
 	};
 	if (Device.dwTimeGlobal >= m_playing_sounds.back().m_start_time)
-		m_playing_sounds.back().play_at_pos(m_object, compute_sound_point(m_playing_sounds.back()));
+	{
+		Fvector snd_pos = compute_sound_point(m_playing_sounds.back());
+		m_playing_sounds.back().play_at_pos(m_object, snd_pos);
+		// xrRazom: replicate at actual start (not schedule time), with the exact
+		// resolved source name instead of the reconstructed callback string.
+		// Deferred-start sounds replicate from update_playing_sounds instead.
+		if (xrr_session_active())
+			xrr_on_npc_sound_play(m_playing_sounds.back().m_sound->_handle()->file_name(),
+			                      snd_pos.x, snd_pos.y, snd_pos.z, m_object->ID());
+	}
 }
 
 IC Fvector CSoundPlayer::compute_sound_point(const CSoundSingle& sound)
