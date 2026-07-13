@@ -33,6 +33,9 @@
 	<string id="ui_xrr_invalid_address">
 		<text>Невірна адреса сервера</text>
 	</string>
+	<string id="ui_xrr_diff_host_owned">
+		<text>Складність геймплею та прогресії — правила сесії, їх задає хост.</text>
+	</string>
 	<string id="st_xrr_sleep_peers_far">
 		<text>Усі гравці мають бути в межах 4 метрів, щоб лягти спати.</text>
 	</string>

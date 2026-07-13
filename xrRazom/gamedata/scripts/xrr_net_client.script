@@ -840,14 +840,21 @@ end
 
 function OnJoinDifficulty(diff_game_tbl, diff_eco_tbl, trader_cond)
     if not game_difficulties then return end
+    -- Apply through xrr_patch_difficulty's from-host bypass: the peer-side
+    -- setter gate (difficulty = host-owned session rules) must not eat the
+    -- host's own values. Fallback = raw setters (patch not installed).
+    local set_game = (xrr_patch_difficulty and xrr_patch_difficulty.set_game_factor_from_host)
+                     or game_difficulties.set_game_factor
+    local set_eco  = (xrr_patch_difficulty and xrr_patch_difficulty.set_eco_factor_from_host)
+                     or game_difficulties.set_eco_factor
     if type(diff_game_tbl) == "table" then
         for k, v in pairs(diff_game_tbl) do
-            game_difficulties.set_game_factor(k, v)
+            set_game(k, v)
         end
     end
     if type(diff_eco_tbl) == "table" then
         for k, v in pairs(diff_eco_tbl) do
-            game_difficulties.set_eco_factor(k, v)
+            set_eco(k, v)
         end
     end
     -- "Minimum item condition for sale" lives on the alife state, not in diff_eco.

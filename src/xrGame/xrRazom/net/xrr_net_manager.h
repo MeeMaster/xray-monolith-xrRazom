@@ -678,6 +678,11 @@ public:
     void    set_news_broadcast(bool enabled) { m_news_broadcast = enabled; }
     bool    news_broadcast() const           { return m_news_broadcast; }
 
+    // Host mid-game difficulty re-push: re-sends the JOIN_DIFFICULTY blob to
+    // every ready peer. Lua-callable (XrrNet():ResyncDifficulty(), debounced
+    // in xrr_patch_difficulty). No-op on peer / solo / no lua state.
+    void    resync_difficulty();
+
     ~XrrNetManager(); // public: luabind_delete.h requires accessible dtor
 
 private:

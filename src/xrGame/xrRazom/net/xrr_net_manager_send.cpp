@@ -70,6 +70,20 @@ void xrr_send_local_weapon_state_edge(u8 S, u8 sub_state, u8 ammo_type,
     mgr->send_up_or_fanout(XrrMsgType::WPN_STATE_EDGE, w.buf);
 }
 
+// ── Difficulty re-push (mid-game host settings change) ───────────────────────
+// Gameplay/economy difficulty is a session rule: the peer's options sections are
+// blocked by xrr_patch_difficulty, so the host's values are the only source.
+// Re-sends the JOIN_DIFFICULTY blob (whole diff_game/diff_eco tables + trader
+// condition override) to every ready peer — the peer applies it through the
+// same OnJoinDifficulty handler the join bulk uses.
+void XrrNetManager::resync_difficulty()
+{
+    if (!m_is_host || !is_session_active() || !m_L) return;
+    for (const auto& p : m_players.peers())
+        if (m_players.is_ready(p.netid))
+            XrrJoinSync::difficulty(p.conn, p.netid, m_L);
+}
+
 // ── Internal send helpers ─────────────────────────────────────────────────────
 
 void XrrNetManager::send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload)
