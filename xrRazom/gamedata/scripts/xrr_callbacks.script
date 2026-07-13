@@ -268,6 +268,11 @@ function on_game_start()
     -- xr_effects.teleport_actor so a triggered teleport drags nearby teammates.
     xrr_patch_teleport.apply()
 
+    -- [HOOK 1e-fasttravel] PDA fast travel / Quick Release backpack travel —
+    -- suppress the vanilla change_game_time on solo travel in a co-op session
+    -- (world clock is host-owned; only coordinated sleep advances it).
+    xrr_patch_fasttravel.apply()
+
     -- [HOOK 1f-routes] Level-transition route accessibility — wrap
     -- txr_routes.open_route so route opens propagate, and sync the
     -- "Accessible zone" (opened_routes) flag at join. Closes "Unknown path".
