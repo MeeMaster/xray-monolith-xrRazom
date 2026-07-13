@@ -23,6 +23,14 @@ bool xrr_is_mirror_npc(u16 id);
 // must apply only to remote-player avatars, not generic NPC mirrors.
 bool xrr_is_player_dummy(u16 id);
 
+// Called from CLevel::net_Stop right after remove_objects() has destroyed every
+// live CObject. Drops the mirror + player-dummy id registrations — deferred to
+// this point because the two predicates above must keep gating UpdateCL/
+// shedule_Update for the whole remaining lifetime of the mirror objects
+// (un-gating a live mirror runs its never-driven vanilla brain → CTD during the
+// remove_objects update pump). No-op when xrRazom is inactive.
+void xrr_on_level_objects_removed();
+
 // Personal-goodwill fallback for player-dummy proxies, called from
 // RELATION_REGISTRY::GetGoodwill when no explicit from→to entry exists. Quest
 // scripts force-set NPC personal goodwill toward the ACTOR only (ForceSetGoodwill

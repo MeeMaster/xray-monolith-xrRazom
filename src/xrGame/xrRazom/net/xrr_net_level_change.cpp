@@ -28,7 +28,7 @@
 // ── Per-level sync cache clear ───────────────────────────────────────────────
 // Reusable between on_host_level_change (host) and handle_load_level (peer).
 // Does NOT touch mirrors, dummy maps, or broadcast state — callers handle
-// those separately (m_mirrors.clear, clear_player_dummy_maps, etc.).
+// those separately (m_mirrors.begin_level_teardown, on_level_objects_removed).
 
 void XrrNetManager::clear_level_sync_state()
 {
@@ -133,10 +133,19 @@ void XrrNetManager::reset_level_state()
     // Mirror NPCs are not collected for deferred release: they spawn
     // flCanSave=FALSE (never serialized, so the cross-level autosave reload
     // resurrects none) and the engine's net_Stop/Unload destroys the live
-    // CObjects for free. m_mirrors.clear() just drops the peer-side registry +
-    // detaches tracked weapons/torches/props.
-    m_mirrors.clear();
-    clear_player_dummy_maps();
+    // CObjects for free.
+    //
+    // Two-phase mirror teardown: release tracked weapons/torches/props NOW
+    // (needs the live level), but keep the mirror + player-dummy id maps until
+    // the objects are actually destroyed. Emptying them here un-gates
+    // xrr_is_mirror_npc()/xrr_is_player_dummy() while the mirror CObjects are
+    // still alive — every UpdateCL until destruction (frames during the
+    // transition autosave + the Objects.Update pump inside net_Stop's
+    // remove_objects) then runs the full vanilla brain on an AI that was never
+    // driven, which CTDs (freed m_active_elems in CControl_Manager::
+    // update_frame, slex dump 2026-07-13). Phase 2 = on_level_objects_removed(),
+    // called from CLevel::net_Stop after remove_objects.
+    m_mirrors.begin_level_teardown();
     clear_level_sync_state();
     clear_pending_restore();
 
@@ -159,6 +168,28 @@ void XrrNetManager::reset_level_state()
     // clearing on every level reset keeps a stale peer latch from suppressing
     // the first seam C after a re-host.
     m_transition_notice_sent = false;
+}
+
+// ── Level teardown, phase 2 ──────────────────────────────────────────────────
+// Bridge target for xrr_on_level_objects_removed(): CLevel::net_Stop calls it
+// right after remove_objects() has destroyed every live CObject — only now is
+// it safe to drop the mirror + player-dummy id maps that gate
+// xrr_is_mirror_npc()/xrr_is_player_dummy() (see reset_level_state). Runs on
+// EVERY net_Stop (transition, save load, quit to menu): with no objects left
+// the registries must be empty regardless of which path tore the level down.
+// clear() is idempotent, and its weapon/torch/prop release loops no-op here —
+// begin_level_teardown already drained them, or the entities are gone and
+// release_weapon's alife guards skip them.
+
+void XrrNetManager::on_level_objects_removed()
+{
+    const size_t mirrors = m_mirrors.client_ids().size();
+    const size_t dummies = m_dummies.client_ids().size();
+    m_mirrors.clear();
+    clear_player_dummy_maps();
+    if (mirrors || dummies)
+        Msg("[xrRazom] level objects removed — dropped %u mirror + %u dummy registrations",
+            (u32)mirrors, (u32)dummies);
 }
 
 // ── Host-initiated level transition ──────────────────────────────────────────

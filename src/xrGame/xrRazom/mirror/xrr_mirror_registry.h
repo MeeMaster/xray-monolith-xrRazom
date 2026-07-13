@@ -144,6 +144,16 @@ public:
     void remove(u32 host_id);            // legacy host-id teardown (Lua / un-migrated callers)
     void remove_by_uid(u32 sync_uid);    // uid-native teardown (ENTITY_RELEASED) — survives host-id recycling
     void move_to_dead(u32 host_id);
+    // Phase 1 of level teardown, called while mirror CObjects are still ALIVE
+    // (LOAD_LEVEL receipt / host level change): releases weapon/torch/prop alife
+    // entities (needs the live level) and drops the deferred-action queues so no
+    // new mirrors materialize mid-teardown — but KEEPS every id map. The ids must
+    // stay registered until the engine destroys the objects: xrr_is_mirror_npc()
+    // gates UpdateCL/shedule_Update, and un-gating a live mirror runs the vanilla
+    // brain on an AI that was never driven → freed-memory CTD in net_Stop's
+    // remove_objects update pump. Phase 2 = clear(), fired by
+    // xrr_on_level_objects_removed() after remove_objects has destroyed them.
+    void begin_level_teardown();
     void clear();
     u16  client_id(u32 host_id) const;
     u32  host_id(u16 client_id) const;

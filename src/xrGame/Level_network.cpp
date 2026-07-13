@@ -19,6 +19,7 @@
 #include "UI/UIGameTutorial.h"
 #include "ui/UIPdaWnd.h"
 #include "../xrNetServer/NET_AuthCheck.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 #include "../xrphysics/physicscommon.h"
 extern ENGINE_API bool g_dedicated_server;
@@ -150,6 +151,10 @@ void CLevel::net_Stop()
 		SaveDemoInfo();
 
 	remove_objects();
+
+	// xrRazom: all live CObjects (incl. mirror NPCs / player proxies) are gone —
+	// safe to drop the id registrations that gated their UpdateCL until now.
+	xrr_on_level_objects_removed();
 
 	//WARNING ! remove_objects() uses this flag, so position of this line must e here ..
 	game_configured = FALSE;

@@ -560,11 +560,17 @@ public:
     // dialog uniformly for manual-IP and Steam-overlay joins.
     bool    consume_show_connecting()        { bool v = m_pending_show_connecting; m_pending_show_connecting = false; return v; }
 
-    // Full level-state teardown: clears mirror registry + dummy ID maps +
-    // per-level sync caches + pending restore. Mirrors and proxies need no
-    // explicit release — they spawn flCanSave=FALSE (never serialized) and the
-    // engine's net_Stop/Unload destroys the live CObjects for free.
+    // Level-state teardown, phase 1: releases mirror attachments + clears
+    // per-level sync caches + pending restore. The mirror/dummy ID maps are
+    // deliberately KEPT — xrr_is_mirror_npc()/xrr_is_player_dummy() must stay
+    // true for live mirror CObjects until the engine destroys them, or their
+    // un-gated vanilla UpdateCL crashes during teardown. Phase 2 below drops
+    // the maps once the objects are gone.
     void    reset_level_state();
+
+    // Level-state teardown, phase 2: called via the xrr_on_level_objects_removed
+    // bridge from CLevel::net_Stop, after remove_objects() destroyed all CObjects.
+    void    on_level_objects_removed();
 
     // Low-level pieces — prefer reset_level_state() unless only a subset is needed.
     void    clear_level_sync_state();

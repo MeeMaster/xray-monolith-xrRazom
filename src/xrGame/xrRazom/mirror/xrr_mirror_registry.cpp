@@ -237,14 +237,14 @@ void MirrorRegistry::move_to_dead(u32 host_id)
     m_dead_host_to_client[host_id] = client_id;
 }
 
-void MirrorRegistry::clear()
+void MirrorRegistry::begin_level_teardown()
 {
-    // Release all mirror weapon alife entities before clearing the registry.
-    // A bare clear() discards IDs without releasing, leaving weapon items live and
-    // parented to their stalker when level teardown fires setDestroy — that causes
-    // "incorrect destroy sequence" errors and a crash during level unload.
-    // This teardown path always runs while the level is still up (disconnect fires
-    // before level destruction), so release_weapon's alife guards succeed.
+    // Release all mirror weapon alife entities while the level is still up.
+    // A bare map clear discards IDs without releasing, leaving weapon items live
+    // and parented to their stalker when level teardown fires setDestroy — that
+    // causes "incorrect destroy sequence" errors and a crash during level unload.
+    // This runs at LOAD_LEVEL receipt / host change_level, before disconnect, so
+    // release_weapon's alife guards succeed.
     {
         xr_vector<u16> clients;
         clients.reserve(m_weapons.size());
@@ -254,8 +254,7 @@ void MirrorRegistry::clear()
             release_weapon(cid);
     }
 
-    // Release all mirror torches before clearing — same alife-release reasoning
-    // as mirror weapons above.
+    // Release all mirror torches — same alife-release reasoning as weapons above.
     {
         xr_vector<u16> clients;
         clients.reserve(m_torches.size());
@@ -281,6 +280,27 @@ void MirrorRegistry::clear()
     // serialized, so the autosave reload resurrects none) and the engine's
     // net_Stop/Unload destroys the live CObjects for free on quit/transition.
 
+    // Drop the deferred-action queues so no new mirror spawns/setups/equips
+    // materialize between now and object destruction.
+    m_pending_slot_activations.clear();
+    m_pending_weapon_changes.clear();
+    m_pending_torch_switches.clear();
+    m_pending_spawns.clear();
+    m_pending_setups.clear();
+    m_pending_grenades.clear();
+    m_pending_dead.clear();
+    m_pending_released.clear();
+    m_deferred_equipped.clear();
+
+    // The id maps are intentionally KEPT (see header comment): live mirror
+    // CObjects must stay xrr_is_mirror_npc()==true until remove_objects destroys
+    // them, or their un-gated vanilla UpdateCL brain crashes during teardown.
+}
+
+void MirrorRegistry::clear()
+{
+    begin_level_teardown();
+
     for (u16 cid : m_client_ids)
         xrr_invalidate_mirror_lean(cid);
 
@@ -299,15 +319,7 @@ void MirrorRegistry::clear()
     m_torches.clear();
     m_props.clear();
     m_actor_goodwill.clear();
-    m_pending_slot_activations.clear();
-    m_pending_weapon_changes.clear();
-    m_pending_torch_switches.clear();
-    m_pending_spawns.clear();
-    m_pending_setups.clear();
-    m_pending_grenades.clear();
-    m_pending_dead.clear();
-    m_pending_released.clear();
-    m_deferred_equipped.clear();
+    // (pending queues already dropped by begin_level_teardown above)
 }
 
 u16 MirrorRegistry::client_id(u32 host_id) const
@@ -398,6 +410,12 @@ bool xrr_is_player_dummy(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     return mgr && mgr->is_player_dummy_local(id);
+}
+
+void xrr_on_level_objects_removed()
+{
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        mgr->on_level_objects_removed();
 }
 
 // A peer-side mirror that has died (move_to_dead cleared it from the live set but
