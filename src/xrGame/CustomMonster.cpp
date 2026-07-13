@@ -548,6 +548,14 @@ void CCustomMonster::UpdateCL()
 				{
 					if ((NET[id].dwTimeStamp <= dwTime) && (dwTime <= NET[id + 1].dwTimeStamp)) select = id;
 				}
+				// xrRazom: render pointer older than the whole deque (stamp
+				// timeline ahead of the render clock — e.g. a timeServer()
+				// step at level load). Vanilla silently leaves NET_Last
+				// untouched, which for a fresh mirror is a zeroed default —
+				// translate_over below would pin it to the ORIGIN. Render the
+				// oldest sample instead. Vanilla path unchanged.
+				if (select < 0 && xrr_is_mirror_npc(ID()))
+					NET_Last = NET.front();
 				if (select >= 0)
 				{
 					// Interpolate state

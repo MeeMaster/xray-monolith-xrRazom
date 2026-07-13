@@ -134,12 +134,41 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
         // CAI_Stalker::net_Export asserts !NET.empty() on the autosave thread.
         const bool has_prev = !mon->NET.empty();
 
+        // Match the engine's render-side lag = NET_Latency (50 ms) so the
+        // oldest compressed entry sits at the current render pointer; bracket
+        // selection succeeds at packet receipt and slide starts immediately.
+        static const u32 COMPRESS_WINDOW_MS = 110;
+
         // Per-deque monotonicity clamp: a min-snap of the sender-timeline offset
         // (s_bulk_tl) can move a new stamp behind the previous sample when the
         // snap exceeds the send spacing. The engine's bracket search assumes
         // sorted timestamps — nudge forward instead of pushing a backwards entry.
+        //
+        // A LARGE backward step is a different animal: the peer's
+        // Level().timeServer() stepped backward (net_TimeDelta re-sync right
+        // after a level-load reconnect), so every stamp already in the deque is
+        // a FUTURE value on the new clock. Nudging would chain each later
+        // sample onto that dead timeline (+1 ms per packet, forever above the
+        // render pointer) — the engine bracket never selects, NET_Last keeps
+        // its zeroed default, and UpdateCL pins the mirror to the ORIGIN
+        // (2026-07-13 ros invisible-mirror regression). Min-snap jitter is tens
+        // of ms; anything past TIMELINE_RESET_MS is a discontinuity — rewrite
+        // the deque stamps onto the new timeline (positions kept, compress-
+        // window style, same shape as the temporal_jump path below).
+        static const u32 TIMELINE_RESET_MS = 3000;
         if (has_prev && timestamp_ms <= mon->NET.back().dwTimeStamp)
-            timestamp_ms = mon->NET.back().dwTimeStamp + 1;
+        {
+            if (mon->NET.back().dwTimeStamp - timestamp_ms > TIMELINE_RESET_MS)
+            {
+                const u32 base_ts = (timestamp_ms > COMPRESS_WINDOW_MS)
+                    ? timestamp_ms - COMPRESS_WINDOW_MS : 0;
+                const size_t n = mon->NET.size();
+                for (size_t i = 0; i < n; ++i)
+                    mon->NET[i].dwTimeStamp = base_ts + static_cast<u32>(i);
+            }
+            else
+                timestamp_ms = mon->NET.back().dwTimeStamp + 1;
+        }
 
         CCustomMonster::net_update N;
         N.dwTimeStamp   = timestamp_ms;
@@ -167,10 +196,6 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
         // empty window is a crash race.
         static const float TELEPORT_THRESH_M    = 1.f;
         static const u32   TIME_GAP_THRESH_MS   = 200;
-        // Match the engine's render-side lag = NET_Latency (50 ms) so the
-        // oldest compressed entry sits at the current render pointer; bracket
-        // selection succeeds at packet receipt and slide starts immediately.
-        static const u32   COMPRESS_WINDOW_MS   = 110;
         const bool fresh_proxy = mon->NET.size() == 2
             && mon->NET[0].p_pos.distance_to(mon->NET[1].p_pos) < 0.001f;
         const bool spatial_jump = has_prev && (mask & AI_POS)
@@ -924,8 +949,24 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         // mirrors are driven exclusively by UpdateCL's bracket interpolation.
         // Guarded like the engine's own translate_over (alive + not
         // anim-movement-controlled, which owns the XFORM).
+        //
+        // STALE-UpdateCL fallback (2026-07-13 ros regression, round 2): the
+        // dormant-only gate assumed "processing_enabled() ⇒ UpdateCL drives the
+        // XFORM". Probe-disproven — mirrors spawned around a level transition
+        // can sit with proc=1, healthy NET brackets, and an UpdateCL that never
+        // runs (scheduled-but-not-processed: shedule_Update trims their deque
+        // while the XFORM stays at the zeroed/spawn transform — polter pinned
+        // at the origin for 3+ min). m_dwCurrentTime is stamped on every
+        // mirror UpdateCL pass (the shedule_Update stamp is below the mirror
+        // early-return), so a stale stamp = UpdateCL is NOT driving this
+        // object — push from the apply path, exactly like dormancy. Healthy
+        // processed mirrors have a frame-fresh stamp and keep the
+        // no-micro-twitch behaviour.
+        const u32  now_dev = Device.dwTimeGlobal;
+        const bool updatecl_stale = (now_dev < mon->m_dwCurrentTime)          // garbage/unset stamp
+            || (now_dev - mon->m_dwCurrentTime > 500);
         if ((mask & AI_POS) && mon->g_Alive() && !mon->animation_movement_controlled()
-            && !mon->processing_enabled())
+            && (!mon->processing_enabled() || updatecl_stale))
         {
             mon->XFORM().translate_over(pos);
             mon->spatial_move();
