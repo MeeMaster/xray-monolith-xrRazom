@@ -22,6 +22,7 @@
 #include "../sync/xrr_relation_sync.h"    // disguise v2: host-side proxy accessors / expose
 #include "../sync/xrr_world_items.h"      // xrr_mark_planted_explosive (mine sync)
 #include "../sync/xrr_squad_sync.h"       // squad-registry task anchor (Phase 2)
+#include "../sync/xrr_news_i18n.h"        // Pack/UnpackI18nText (locale-portable text blobs)
 #include "ai_space.h"
 #include "level_graph.h"
 #include "game_level_cross_table.h"
@@ -65,6 +66,64 @@ static void   lua_SetTagDuration(XrrNetManager*, int sec) { xrr_tags_set_duratio
 // Push the MCM chat-sound toggle into xrr_chat.cpp (cached; read on the inbound
 // chat path on the main thread).
 static void   lua_SetChatSound(XrrNetManager*, bool on) { xrr_chat_set_sound(on); }
+
+// Locale-portable text blobs for Lua-owned channels (e.g. the task-offer
+// preview table inside the quest-list blob): the HOST packs a composed string
+// into decompiled xrr_news_i18n parts (hex, marker-prefixed) right after the
+// vanilla composition ran — the translation journal is still fresh — and the
+// PEER unpacks at display time, rebuilding in its own locale. Unpack passes
+// anything without the marker through unchanged, so plain strings stay valid.
+static const char* XRR_I18N_PFX = "XRRI18N1:";
+
+static const char* lua_net_pack_i18n_text(XrrNetManager*, pcstr text)
+{
+    static xr_string out;
+    xr_vector<XrrNewsPart> parts;
+    XrrNewsI18n::decompile(text ? text : "", parts);
+    XrrWriter w;
+    XrrNewsI18n::write_parts(w, parts);
+    out = XRR_I18N_PFX;
+    char hx[3];
+    for (const u8 b : w.buf)
+    {
+        std::snprintf(hx, sizeof(hx), "%02x", b);
+        out += hx;
+    }
+    return out.c_str();
+}
+
+static int xrr_hex_nibble(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static const char* lua_net_unpack_i18n_text(XrrNetManager*, pcstr blob)
+{
+    static xr_string out;
+    out = blob ? blob : "";
+    const size_t pfx = std::strlen(XRR_I18N_PFX);
+    if (out.size() < pfx || 0 != std::strncmp(out.c_str(), XRR_I18N_PFX, pfx))
+        return out.c_str();  // not a packed blob — passthrough
+
+    xr_vector<u8> bytes;
+    bytes.reserve((out.size() - pfx) / 2);
+    for (size_t i = pfx; i + 1 < out.size(); i += 2)
+    {
+        const int hi = xrr_hex_nibble(out[i]);
+        const int lo = xrr_hex_nibble(out[i + 1]);
+        if (hi < 0 || lo < 0) return out.c_str();  // corrupt — passthrough
+        bytes.push_back(static_cast<u8>((hi << 4) | lo));
+    }
+    XrrReader rd(bytes.data(), bytes.size());
+    xr_vector<XrrNewsPart> parts;
+    if (!XrrNewsI18n::read_parts(rd, parts))
+        return out.c_str();
+    out = XrrNewsI18n::rebuild(parts);
+    return out.c_str();
+}
 
 // Achievement sync — locally-originated earn.  Lua's
 // actor_on_achievement_earned hook (registered in xrr_callbacks.script) calls
@@ -853,6 +912,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SetTagDuration",           &lua_SetTagDuration)
             .def("SetChatSound",             &lua_SetChatSound)
             .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)
+            .def("PackI18nText",             &lua_net_pack_i18n_text)
+            .def("UnpackI18nText",           &lua_net_unpack_i18n_text)
             .def("ResyncDifficulty",         &XrrNetManager::resync_difficulty)
             .def("SetTeleportRadius",        &XrrNetManager::set_teleport_radius)
             .def("SendTeleportAll",          &lua_net_send_teleport_all)

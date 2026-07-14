@@ -513,6 +513,19 @@ local function capture_offer_message(task_id)
     if not ok then
         printf("[xrRazom][quest] capture_offer_message ERROR task=%s: %s", task_id, tostring(err))
     end
+
+    -- Pack the rendered strings into locale-portable blobs while the
+    -- translation journal is still fresh (the vanilla composition just ran
+    -- inside this capture window). The peer unpacks at replay
+    -- (peer_task_text) and the "Location: …" / bounty-target preview
+    -- resolves in ITS locale instead of arriving as host-language text.
+    if captured then
+        local mgr = XrrNet and XrrNet()
+        if mgr and mgr.PackI18nText then
+            captured.caption = mgr:PackI18nText(captured.caption)
+            captured.text    = mgr:PackI18nText(captured.text)
+        end
+    end
     return captured
 end
 
@@ -913,7 +926,17 @@ function apply()
         if m then
             CreateTimeEvent(0, "xrr_task_offer_msg", 0, function()
                 if db.actor then
-                    db.actor:give_talk_message2(m.caption, m.text, m.icon, m.templ)
+                    -- Captured strings arrive as locale-portable blobs
+                    -- (PackI18nText, host capture window) — unpack rebuilds
+                    -- them in THIS machine's locale. Plain strings pass
+                    -- through unchanged.
+                    local cap, txt = m.caption, m.text
+                    local mgr = XrrNet and XrrNet()
+                    if mgr and mgr.UnpackI18nText then
+                        cap = mgr:UnpackI18nText(cap)
+                        txt = mgr:UnpackI18nText(txt)
+                    end
+                    db.actor:give_talk_message2(cap, txt, m.icon, m.templ)
                 end
                 return true
             end)
