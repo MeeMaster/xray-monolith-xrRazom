@@ -135,7 +135,13 @@
 //      lists (translation-journal decompile, sync/xrr_news_i18n.h) so each
 //      peer rebuilds the notification in its own locale; literal fallback
 //      spans keep the old behavior for unmatched content.
-static constexpr u8 XRR_PROTOCOL_VERSION = 44;
+//  45: map-spot hints travel as xrr_news_i18n parts instead of flat text:
+//      MAP_SPOT_DELTA STASH_ADD + STERRAIN_ADD, JOIN_STASH_SPOTS and
+//      JOIN_MAP_SPOTS entries (role entries write an empty parts list). The
+//      stash capture also reads the RAW map-location hint (GetHintRaw), so
+//      plain string-ID hints keep localizing via the peer's display-time
+//      GetHint.
+static constexpr u8 XRR_PROTOCOL_VERSION = 45;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag

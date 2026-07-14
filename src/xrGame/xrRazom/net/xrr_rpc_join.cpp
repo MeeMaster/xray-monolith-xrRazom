@@ -7,6 +7,7 @@
 #include "../sync/xrr_pstor_serialize.h"
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_pda_sync.h"
+#include "../sync/xrr_news_i18n.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_achievement_sync.h"
@@ -600,16 +601,16 @@ static void handle_join_map_spots(lua_State* L, XrrReader& rd)
     // in C++ XrrPdaSync; the Lua OnJoinMapSpot forwarder is dead.
     (void)L;
     char spot_buf[128];
-    char hint_buf[512];
     for (u16 i = 0; i < count; ++i)
     {
         XrrStrView spot_type = rd.r_str();
         u32        server_id = rd.r_u32();
-        XrrStrView hint      = rd.r_str();
+        xr_vector<XrrNewsPart> hint_parts;
+        if (!XrrNewsI18n::read_parts(rd, hint_parts)) break;
+        const xr_string hint = XrrNewsI18n::rebuild(hint_parts);  // this locale
         xrr_copy_strview(spot_buf, spot_type);
-        xrr_copy_strview(hint_buf, hint);
         if (XrrPdaSync::is_sterrain_spot(spot_buf))
-            XrrPdaSync::recv_join_sterrain(spot_buf, server_id, hint_buf);
+            XrrPdaSync::recv_join_sterrain(spot_buf, server_id, hint.c_str());
         else if (XrrPdaSync::is_role_spot(spot_buf))
             XrrPdaSync::recv_join_role_marker(spot_buf, server_id);
         else
@@ -621,7 +622,7 @@ static void handle_join_stash_spots(lua_State* /*L*/, XrrReader& rd)
 {
     u16 count = rd.r_u16();
     Msg("[xrRazom][PDA] JOIN_STASH_SPOTS recv: count=%u", count);
-    char spot_buf[128], sec_buf[128], hint_buf[256];
+    char spot_buf[128], sec_buf[128];
     for (u16 i = 0; i < count; ++i)
     {
         u32        host_id = rd.r_u32();
@@ -632,11 +633,12 @@ static void handle_join_stash_spots(lua_State* /*L*/, XrrReader& rd)
         float      z       = rd.r_f32();
         u32        lvid    = rd.r_u32();
         u16        gvid    = rd.r_u16();
-        XrrStrView hint    = rd.r_str();
+        xr_vector<XrrNewsPart> hint_parts;
+        if (!XrrNewsI18n::read_parts(rd, hint_parts)) break;
+        const xr_string hint = XrrNewsI18n::rebuild(hint_parts);  // this locale
         xrr_copy_strview(spot_buf, spot);
         xrr_copy_strview(sec_buf,  section);
-        xrr_copy_strview(hint_buf, hint);
-        XrrPdaSync::recv_join_stash_spot(host_id, spot_buf, sec_buf, x, y, z, lvid, gvid, hint_buf);
+        XrrPdaSync::recv_join_stash_spot(host_id, spot_buf, sec_buf, x, y, z, lvid, gvid, hint.c_str());
     }
 }
 

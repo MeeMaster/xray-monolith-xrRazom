@@ -37,7 +37,8 @@ enum class XrrMsgType : u8
     JOIN_TASK_BULK         = 0x0C,
     JOIN_MAP_SPOTS         = 0x0D,
     JOIN_FACTION_SPOTS     = 0x0E,  // host → joining peer: bulk friendly-squad faction-spot list
-    JOIN_STASH_SPOTS       = 0x0F,  // host → joining peer: bulk treasure spots with shadow meta
+    JOIN_STASH_SPOTS       = 0x0F,  // host → joining peer: bulk treasure spots with shadow meta.
+                                    // Hints ride as xrr_news_i18n parts (peer-locale rebuild, proto 45).
     JOIN_INFO_PORTIONS     = 0x10,  // host → joining peer: bulk give of all set info portions (paired with INFO_PORTION_DISABLE)
     JOIN_INTERACTABLES     = 0x11,  // host → joining peer: bulk campfire/door state
     JOIN_WORLD_ITEMS       = 0x12,  // host → joining peer: bulk of all online ground items
@@ -188,7 +189,9 @@ enum class XrrMsgType : u8
     RELATION_SYNC         = 0x52,  // host → peer: community goodwill + rep/rank after cascade
 
     // --- Map / PDA / notifications ---
-    MAP_SPOT_DELTA        = 0x53,  // host → peers: real-time role/faction spot add/remove
+    MAP_SPOT_DELTA        = 0x53,  // host → peers: real-time role/sterrain/stash spot add/remove.
+                                   // STERRAIN_ADD + STASH_ADD hints ride as xrr_news_i18n parts
+                                   // (peer-locale rebuild, proto 45).
     GAME_NEWS             = 0x54,  // host → peers: PDA notification. Caption/text ride as string-table
                                    // parts lists (sync/xrr_news_i18n.h) rebuilt in the peer's locale;
                                    // + texture, delay, showtime, type, sound (proto 44).

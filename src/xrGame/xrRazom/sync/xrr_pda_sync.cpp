@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "xrr_pda_sync.h"
 #include "xrr_pda_detail.h"
+#include "xrr_news_i18n.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 
@@ -123,17 +124,18 @@ namespace {
     constexpr u8 ACT_STASH_REMOVE    = 0x08;
 }
 
-void send_sterrain_add(u32 server_id, pcstr spot_type, pcstr hint)
+void send_sterrain_add(u32 server_id, pcstr spot_type,
+                       const xr_vector<XrrNewsPart>& hint_parts)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
-    Msg("[xrRazom][PDA] send STERRAIN_ADD srv=%u spot=%s hint=%s",
-        server_id, spot_type ? spot_type : "", hint ? hint : "");
+    Msg("[xrRazom][PDA] send STERRAIN_ADD srv=%u spot=%s hint_parts=%u",
+        server_id, spot_type ? spot_type : "", (u32)hint_parts.size());
     XrrWriter w;
     w.w_u8(ACT_STERRAIN_ADD);
     w.w_u32(server_id);
     w.w_str(spot_type ? spot_type : "");
-    w.w_str(hint ? hint : "");
+    XrrNewsI18n::write_parts(w, hint_parts);
     mgr->send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
 }
 
@@ -175,12 +177,13 @@ void send_role_remove(u32 server_id, pcstr spot_type)
 
 void send_stash_add(u32 server_id, pcstr spot_type, pcstr section,
                     float x, float y, float z, u32 lvid, u16 gvid,
-                    pcstr hint)
+                    const xr_vector<XrrNewsPart>& hint_parts)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
-    Msg("[xrRazom][PDA] send STASH_ADD srv=%u spot=%s section=%s hint=%s",
-        server_id, spot_type ? spot_type : "", section ? section : "", hint ? hint : "");
+    Msg("[xrRazom][PDA] send STASH_ADD srv=%u spot=%s section=%s hint_parts=%u",
+        server_id, spot_type ? spot_type : "", section ? section : "",
+        (u32)hint_parts.size());
     XrrWriter w;
     w.w_u8(ACT_STASH_ADD);
     w.w_u32(server_id);
@@ -191,7 +194,7 @@ void send_stash_add(u32 server_id, pcstr spot_type, pcstr section,
     w.w_f32(z);
     w.w_u32(lvid);
     w.w_u16(gvid);
-    w.w_str(hint ? hint : "");
+    XrrNewsI18n::write_parts(w, hint_parts);
     mgr->send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
 }
 

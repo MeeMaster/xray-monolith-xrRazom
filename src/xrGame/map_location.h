@@ -80,6 +80,7 @@ public:
 
 	IC bool HintEnabled() { return !!m_flags.test(eHintEnabled); }
 	LPCSTR GetHint();
+	LPCSTR GetHintRaw();  // xrRazom: untranslated m_hint (co-op spot sync)
 	void SetHint(const shared_str& hint);
 	CComplexMapSpot* complex_spot() { return m_complex_spot; }
 	const CMapSpot* LevelMapSpot() { return m_level_spot; }

@@ -3,6 +3,7 @@
 
 struct XrrWriter;
 struct JoinBulkChunker;
+struct XrrNewsPart;   // sync/xrr_news_i18n.h — locale-ref parts (stash hints)
 
 // PDA marker / map-spot sync (host ↔ peers).
 //
@@ -125,13 +126,16 @@ namespace XrrPdaSync
     // ── Outbound sends (host → peers, peer → host) ────────────────────────────
     // Moved from XrrNetManager — the PDA domain owns the wire format.
 
-    void send_sterrain_add   (u32 server_id, pcstr spot_type, pcstr hint);
+    void send_sterrain_add   (u32 server_id, pcstr spot_type,
+                              const xr_vector<XrrNewsPart>& hint_parts);
     void send_sterrain_remove(u32 server_id, pcstr spot_type);
     void send_role_add       (u32 server_id, pcstr spot_type);
     void send_role_remove    (u32 server_id, pcstr spot_type);
+    // hint travels as XrrNewsI18n parts (raw IDs / journal refs / literal
+    // fallback) so the peer rebuilds the stash label in its own locale.
     void send_stash_add      (u32 server_id, pcstr spot_type, pcstr section,
                               float x, float y, float z, u32 lvid, u16 gvid,
-                              pcstr hint);
+                              const xr_vector<XrrNewsPart>& hint_parts);
     void send_stash_remove   (u32 server_id, pcstr spot_type, pcstr item_section = nullptr);
     void send_peer_stash_remove(u32 host_id, pcstr spot_type);
     void send_peer_stash_deploy(pcstr section, float x, float y, float z,

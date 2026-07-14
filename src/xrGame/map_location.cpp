@@ -644,6 +644,17 @@ LPCSTR CMapLocation::GetHint()
 	return CStringTable().translate(m_hint).c_str();
 };
 
+// xrRazom: raw stored hint (no display-time translation) — co-op spot sync
+// sends this so each peer's own GetHint() resolves it in its locale.
+LPCSTR CMapLocation::GetHintRaw()
+{
+	if (!HintEnabled())
+	{
+		return NULL;
+	}
+	return m_hint.c_str();
+};
+
 CMapSpotPointer* CMapLocation::GetSpotPointer(CMapSpot* sp)
 {
 	R_ASSERT(sp);

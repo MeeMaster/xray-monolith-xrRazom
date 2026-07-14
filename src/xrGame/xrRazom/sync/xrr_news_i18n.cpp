@@ -50,6 +50,40 @@ constexpr size_t MIN_NAME_LEN      = 4;    // min translated length for matching
 std::unordered_map<std::string, std::string> s_name_map;
 xrCriticalSection                            s_name_lock;
 
+// ── Reverse string-table index ───────────────────────────────────────────────
+// translated text → id over the ENTIRE string table, for the exact-segment
+// pass: hints composed before the journal existed (pre-session stashes from a
+// loaded save, load-time-cached templates) can't be recovered by recency, but
+// their segments between color codes / line breaks are whole table entries —
+// exact-equality lookups, zero substring risk. Built lazily on the host while
+// decompiling; rebuilt if the table changes (language reload). Main-thread
+// only (decompile runs on the dispatch tick).
+
+std::unordered_map<std::string, std::string> s_reverse;
+shared_str s_reverse_lang;
+size_t     s_reverse_size = 0;
+
+void ensure_reverse_index()
+{
+    STRING_TABLE_DATA* d = CStringTable::getPData();
+    if (!d) return;
+    if (!s_reverse.empty() && s_reverse_lang == d->m_sLanguage &&
+        s_reverse_size == d->m_StringTable.size())
+        return;
+
+    s_reverse.clear();
+    s_reverse.reserve(d->m_StringTable.size());
+    for (const auto& kv : d->m_StringTable)
+    {
+        if (kv.second.size() < MIN_PLAIN_LEN) continue;
+        // Duplicated translations: first id wins (map iteration is id-sorted,
+        // so the pick is deterministic); any of them renders the same text.
+        s_reverse.emplace(kv.second.c_str(), kv.first.c_str());
+    }
+    s_reverse_lang = d->m_sLanguage;
+    s_reverse_size = d->m_StringTable.size();
+}
+
 // ── Template tokenizing ──────────────────────────────────────────────────────
 // chunks = n+1 fixed strings around n placeholders; names[i] = "" for %s
 // (positional, _g.strformat) or the key for $key (utils_data.parse_string_keys).
@@ -176,6 +210,62 @@ bool match_template(const xr_string& S, size_t b, size_t e, const TplTokens& t,
     return boundary_ok(S, mb, me, !t.chunks[0].empty(), !t.chunks.back().empty());
 }
 
+// ── Glue/segment splitting (exact-segment reverse-index pass) ────────────────
+// Glue = color codes "%c[...]", the literal 2-char "\n" Lua composers embed,
+// real newlines, and edge spaces. Content between glues is looked up verbatim.
+
+struct Seg { bool glue; xr_string text; };
+
+bool is_glue_at(const xr_string& s, size_t i, size_t& glue_len)
+{
+    if (s[i] == '\n' || s[i] == '\r') { glue_len = 1; return true; }
+    if (s[i] == '\\' && i + 1 < s.size() && s[i + 1] == 'n') { glue_len = 2; return true; }
+    if (s[i] == '%' && i + 2 < s.size() && s[i + 1] == 'c' && s[i + 2] == '[')
+    {
+        const size_t close = s.find(']', i + 3);
+        if (close != xr_string::npos && close - i <= 24) { glue_len = close - i + 1; return true; }
+    }
+    return false;
+}
+
+void segment_split(const xr_string& s, xr_vector<Seg>& out)
+{
+    auto push = [&out](bool glue, xr_string&& t) {
+        if (t.empty()) return;
+        if (!out.empty() && out.back().glue == glue) { out.back().text += t; return; }
+        out.push_back({glue, std::move(t)});
+    };
+    auto flush_content = [&push](xr_string& cur) {
+        if (cur.empty()) return;
+        const size_t b = cur.find_first_not_of(' ');
+        if (b == xr_string::npos) { push(true, std::move(cur)); }
+        else
+        {
+            const size_t e = cur.find_last_not_of(' ');
+            push(true,  cur.substr(0, b));
+            push(false, cur.substr(b, e - b + 1));
+            push(true,  cur.substr(e + 1));
+        }
+        cur.clear();
+    };
+
+    xr_string cur;
+    size_t i = 0;
+    while (i < s.size())
+    {
+        size_t gl = 0;
+        if (is_glue_at(s, i, gl))
+        {
+            flush_content(cur);
+            push(true, s.substr(i, gl));
+            i += gl;
+        }
+        else
+            cur += s[i++];
+    }
+    flush_content(cur);
+}
+
 struct Candidate
 {
     shared_str id;
@@ -238,8 +328,12 @@ void collect_candidates(xr_vector<Candidate>& out)
 
 void xrr_note_translation(const shared_str& str_id, const shared_str& value)
 {
+    // Record while HOSTING, peers or not: spots/news composed before the first
+    // peer joins still need their pieces journaled for the join-bulk capture.
+    // (No news_broadcast gate either — that flag toggles during suppress
+    // windows, and recording is side-effect free.)
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host() || !mgr->has_active_peers() || !mgr->news_broadcast())
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active())
         return;
     if (value.size() < MIN_PLAIN_LEN) return;
     if (value == str_id)  return;  // untranslated / self-mapping entry
@@ -387,6 +481,61 @@ void decompile(pcstr s, xr_vector<XrrNewsPart>& out)
             out.erase(out.begin() + pi);
             out.insert(out.begin() + pi, repl.begin(), repl.end());
             // Don't advance — same rationale as the template loop.
+        }
+    }
+
+    // Segment pass: exact reverse-table lookups on the remaining literals.
+    // Catches text whose pieces were translated before the journal existed
+    // (pre-session stash hints from a loaded save, load-time-cached
+    // templates): split on color codes / line breaks, look each segment up
+    // verbatim — exact equality only, so no substring false positives.
+    ensure_reverse_index();
+    if (!s_reverse.empty())
+    {
+        for (size_t pi = 0; pi < out.size(); ++pi)
+        {
+            if (out[pi].kind != 0 || out[pi].text.size() < MIN_PLAIN_LEN) continue;
+
+            xr_vector<Seg> segs;
+            segment_split(out[pi].text, segs);
+
+            xr_vector<XrrNewsPart> repl;
+            size_t hits = 0;
+            for (auto& sg : segs)
+            {
+                bool matched = false;
+                if (!sg.glue && sg.text.size() >= MIN_PLAIN_LEN)
+                {
+                    const auto it = s_reverse.find(std::string(sg.text.c_str()));
+                    if (it != s_reverse.end())
+                    {
+                        XrrNewsPart r;
+                        r.kind = 1;
+                        r.id   = it->second.c_str();
+                        r.text = sg.text;
+                        repl.push_back(std::move(r));
+                        ++hits;
+                        matched = true;
+                    }
+                }
+                if (!matched)
+                {
+                    if (!repl.empty() && repl.back().kind == 0)
+                        repl.back().text += sg.text;   // merge adjacent literals
+                    else
+                    {
+                        XrrNewsPart l;
+                        l.kind = 0;
+                        l.text = sg.text;
+                        repl.push_back(std::move(l));
+                    }
+                }
+            }
+            if (hits == 0) continue;
+            if (out.size() - 1 + repl.size() > MAX_PARTS + 8) continue;  // wire cap
+            out.erase(out.begin() + pi);
+            out.insert(out.begin() + pi, repl.begin(), repl.end());
+            pi += repl.size() - 1;
         }
     }
 

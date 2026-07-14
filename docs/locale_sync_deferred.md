@@ -75,9 +75,15 @@ need a per-domain semantic sync.
   cheaply next time that blob format is touched.
 - **PDA_INFO blob** (NPC PDA messages): contact name / topic titles composed
   host-side.
-- **Generated stash hints** (STASH channel of MAP_SPOT_DELTA): hint text is
-  composed by the treasure code host-side. Could ship the stash section +
-  compose peer-side if anyone notices.
+- **Peer-deployed stash labels** (PEER_STASH_DEPLOY, peer → host): the label
+  is composed on the deploying peer ("Stash of <nick>" or free text typed in
+  the deploy UI) and travels literal, so other players see it in the
+  deployer's locale — effectively player-label semantics. Localizing it would
+  need the peer-side journal + a parts payload on the deploy message.
+  (Host-side stash/sterrain/fast-travel hints themselves now travel as
+  xrr_news_i18n parts — proto 45; hints composed before the session started
+  and backfilled by the join discovery sweep stay literal, since the journal
+  didn't exist when they were composed.)
 - **HOST_GAME_SAVED / chat / player names**: user content, correctly literal
   forever — not localization targets.
 
