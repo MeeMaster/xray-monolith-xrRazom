@@ -1570,11 +1570,11 @@ void XrrNetManager::rpc_sleep_begin(u8 hours)
     send_rpc_all(XrrMsgType::SLEEP_BEGIN, w.buf);
 }
 
-void XrrNetManager::rpc_warfare_tip(u64 target_netid, pcstr text)
+void XrrNetManager::rpc_warfare_tip(u64 target_netid, pcstr smart_name)
 {
     if (!is_host()) return;
     XrrWriter w;
-    w.w_str(text ? text : "");
+    w.w_str(smart_name ? smart_name : "");
     send_rpc_to(target_netid, XrrMsgType::WARFARE_TIP, w.buf);
 }
 

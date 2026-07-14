@@ -402,9 +402,10 @@ enum class XrrMsgType : u8
     // (actor_menu.set_msg) on the peer who walked into a capturable base. The
     // capture sim is host-only (smart_terrain_warfare.smart_terrain_on_update is
     // NOP on the peer), so the host detects peer proximity in the multi-actor
-    // process_manual_capture override (xrr_patch_warfare) and pushes the
-    // already-resolved message text to the in-range peer here.
-    // Payload: str text.
+    // process_manual_capture override (xrr_patch_warfare) and pushes the smart's
+    // raw name to the in-range peer, which composes/translates the message in
+    // its own locale (OnWarfareTip, xrr_net_client).
+    // Payload: str smart_name.
     WARFARE_TIP           = 0x82,
 
     // PEER_CHARACTER_SELECT — peer → host (pre-game, from the faction/loadout menu).

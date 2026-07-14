@@ -1182,11 +1182,15 @@ _G.xrr_on_npc_lock_denied = function()
 end
 
 -- Warfare auto-capture screen message, pushed by the host (WARFARE_TIP) when this
--- peer walks into a capturable base. Text is already resolved host-side.
-_G.OnWarfareTip = function(text)
-    if db.actor and actor_menu and actor_menu.set_msg then
-        actor_menu.set_msg(1, text, 3)
-    end
+-- peer walks into a capturable base. Carries the smart's raw name; the message is
+-- composed here (same two lines as xrr_patch_warfare.announce_capture's host path)
+-- so it resolves in this peer's locale.
+_G.OnWarfareTip = function(smart_name)
+    if not (db.actor and actor_menu and actor_menu.set_msg) then return end
+    local stw  = smart_terrain_warfare
+    local name = (stw and stw.translate_smart_name(smart_name)) or smart_name
+    actor_menu.set_msg(1, string.format(game.translate_string("st_wrfr_smrt_auto_capture"),
+                                        tostring(name)), 3)
 end
 
 -- ============================================================

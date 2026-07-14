@@ -128,7 +128,10 @@
 //      own LOAD_LEVEL reload (15s timeout backstop). Empty payload.
 //  42: new PLAYER_NAME_CHANGE (0x9C) — mid-session host-validated rename
 //      (sub-action u8: REQUEST peer→host / NOTIFY host→all / REJECT host→one).
-static constexpr u8 XRR_PROTOCOL_VERSION = 42;
+//  43: WARFARE_TIP semantic change — payload carries the smart's raw name
+//      (peer composes/translates the capture message in its own locale)
+//      instead of host-resolved display text.
+static constexpr u8 XRR_PROTOCOL_VERSION = 43;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag

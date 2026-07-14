@@ -638,8 +638,8 @@ public:
                           u32 delay, u32 show_time, u8 type,
                           pcstr sound = "");
 
-    // Host → one peer: warfare auto-capture screen message (see WARFARE_TIP).
-    void    rpc_warfare_tip(u64 target_netid, pcstr text);
+    // Host → one peer: warfare auto-capture smart name (see WARFARE_TIP).
+    void    rpc_warfare_tip(u64 target_netid, pcstr smart_name);
 
     // Cosmetic sr_timer HUD mirror — host → all peers (see WORLD_HUD_TIMER).
     void    rpc_hud_timer(u8 action, pcstr timer_id, pcstr string_id,
