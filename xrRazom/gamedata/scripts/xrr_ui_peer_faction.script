@@ -129,8 +129,7 @@ function UIPeerFaction:InitUI()
     -- this screen. Render it as static text so it can't be edited; cap_name_hint
     -- points the user to MCM to change it.
     self.character_name = xml:InitTextWnd("main_dialog:input_name", self.dialog)
-    local pname = xrr_mcm_player_name()
-    self.character_name:SetText(pname ~= "" and pname or "Player")
+    self:RefreshPlayerName()
     xml:InitStatic("main_dialog:cap_name_hint", self.dialog)
 
     self.text_relations   = xml:InitTextWnd("main_dialog:text_relations", self.dialog)
@@ -185,6 +184,16 @@ function UIPeerFaction:InitUI()
     self:UpdateAll()
 
     self.hint_wnd = utils_ui.UIHint(self)
+end
+
+-- Re-read the MCM nickname into the name label. Called at construction AND every
+-- time the dialog is shown (ShowFactionUI), because the dialog is cached/reused: if
+-- the peer cancels, edits xrrazom/player_name in MCM, and reconnects, the stale name
+-- read at __init would otherwise linger on the faction screen.
+function UIPeerFaction:RefreshPlayerName()
+    if not self.character_name then return end
+    local pname = xrr_mcm_player_name()
+    self.character_name:SetText(pname ~= "" and pname or "Player")
 end
 
 function UIPeerFaction:InitCallbacks()
