@@ -189,7 +189,9 @@ enum class XrrMsgType : u8
 
     // --- Map / PDA / notifications ---
     MAP_SPOT_DELTA        = 0x53,  // host → peers: real-time role/faction spot add/remove
-    GAME_NEWS             = 0x54,  // host → peers: PDA notification (caption, text, texture, delay, showtime, type)
+    GAME_NEWS             = 0x54,  // host → peers: PDA notification. Caption/text ride as string-table
+                                   // parts lists (sync/xrr_news_i18n.h) rebuilt in the peer's locale;
+                                   // + texture, delay, showtime, type, sound (proto 44).
     STAT_INCREMENT        = 0x55,  // host → peer(s): increment a game_statistics counter
     RANKING_REQUEST       = 0x56,  // peer → host: request ranking list (carries actor rank)
     RANKING_RESPONSE      = 0x57,  // host → peer: top-N ranking entries (opaque Lua blob)

@@ -232,6 +232,9 @@
     <ClCompile Include="sync\xrr_online_bulk.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_news_i18n.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_pda_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -374,6 +377,9 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_online_bulk.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_news_i18n.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_pda_sync.h">

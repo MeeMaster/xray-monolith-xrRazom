@@ -13,6 +13,7 @@
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_relation_sync.h"
+#include "../sync/xrr_news_i18n.h"
 #include "Level.h"
 #include "ai_space.h"
 #include "game_graph.h"
@@ -1476,13 +1477,16 @@ void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id)
 
 // ── PDA notification broadcast ───────────────────────────────────────────────
 
-void XrrNetManager::rpc_game_news(pcstr caption, pcstr text, pcstr texture,
+void XrrNetManager::rpc_game_news(const xr_vector<XrrNewsPart>& caption_parts,
+                                  const xr_vector<XrrNewsPart>& text_parts,
+                                  pcstr texture,
                                   u32 delay, u32 show_time, u8 type,
                                   pcstr sound)
 {
+    if (!is_host()) return;
     XrrWriter w;
-    w.w_str(caption);
-    w.w_str(text);
+    XrrNewsI18n::write_parts(w, caption_parts);
+    XrrNewsI18n::write_parts(w, text_parts);
     w.w_str(texture);
     w.w_u32(delay);
     w.w_u32(show_time);

@@ -25,6 +25,7 @@
 struct lua_State;
 struct XrrItemSnapshot;  // sync/xrr_item_snapshot.h — INV_ITEM_OP ADD payload
 struct XrrReader;        // core/xrr_buf.h — handle_teleport_request payload reader
+struct XrrNewsPart;      // sync/xrr_news_i18n.h — GAME_NEWS locale-ref parts
 
 // Facade exposed to Lua as XrrNet().
 // Owns all networking subsystems. Lifetime matches the engine session.
@@ -633,8 +634,12 @@ public:
     void    route_any_to_any(XrrMsgType type, const xr_vector<u8>& payload,
                              HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
 
-    // PDA notification broadcast — host → all peers.
-    void    rpc_game_news(pcstr caption, pcstr text, pcstr texture,
+    // PDA notification broadcast — host → all peers. Caption/text travel as
+    // string-table parts lists so peers rebuild them in their own locale
+    // (sync/xrr_news_i18n.h).
+    void    rpc_game_news(const xr_vector<XrrNewsPart>& caption_parts,
+                          const xr_vector<XrrNewsPart>& text_parts,
+                          pcstr texture,
                           u32 delay, u32 show_time, u8 type,
                           pcstr sound = "");
 

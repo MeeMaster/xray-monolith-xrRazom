@@ -46,14 +46,29 @@ every warfare update), and re-fire the peer rebuild. Only worth doing together
 with the count-struct extension above — without it there is nothing dynamic in
 the peer hint to refresh.
 
-## Deferred host-locale strings (Class D — composed with host-only data)
+## PDA news: translation journal — known literal-fallback cases
 
-These still arrive in the host's language on a mixed-locale peer. Each needs a
-per-domain semantic sync (ship raw args, recompose on peer); payoff is cosmetic.
+GAME_NEWS caption/text now travel as string-table parts (translation journal +
+send-time decompile, `sync/xrr_news_i18n.h`), so surge warnings, dynamic
+stalker news, DRX storyline messages and relation notices rebuild in the
+peer's locale. The mechanism degrades to the host-rendered literal span —
+i.e., exactly the old behavior — in these cases:
 
-- **Fully-composed dynamic news** (random NPC chatter, `dynamic_news_helper`
-  beyond the plain-ID tip path): text is built from NPC names, factions,
-  locations at compose time. Would need the full arg tuple per template.
+- **Templates translated once at script load** into a Lua local (the journal
+  only records while hosting with peers, and the ring holds recent entries):
+  the composed text no longer matches anything journaled. Fix, if a concrete
+  offender shows up: pre-warm by re-translating the offender's IDs, or grow
+  the ring.
+- **Post-translation transforms**: upper-casing, truncation, substring
+  surgery on the translated text break the exact-match anchor.
+- **Adjacent placeholders** (`"%s%s"`) are ambiguous and deliberately never
+  matched.
+
+## Deferred host-locale strings (composed with host-only data)
+
+These still arrive in the host's language on a mixed-locale peer; each would
+need a per-domain semantic sync.
+
 - **PDA ranking blob** (`xrr_patch_pda.script` pack_ranking_response): `name`
   is the vanilla ranking list's display name (partly generated fiction — not
   recoverable from an ID); `rank_name` / `rep_name` could be sent as string IDs
@@ -69,5 +84,7 @@ per-domain semantic sync (ship raw args, recompose on peer); payoff is cosmetic.
 ## Reference
 
 Full staged plan and rationale: memory
-`project_locale_independent_strings.md`; wire classification in the 2026-07-14
-investigation (GAME_NEWS ID capture = stage 3 on this branch).
+`project_locale_independent_strings.md`. The earlier stage-3 design
+(GAME_TIP_ID tip-argument forwarding) was built, found too narrow in-game
+(pre-composed surge / dynamic news never reach a tip function as a bare ID),
+and stripped before commit in favor of the journal mechanism.

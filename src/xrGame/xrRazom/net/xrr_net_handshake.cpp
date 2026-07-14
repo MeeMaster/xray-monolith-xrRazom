@@ -131,7 +131,11 @@
 //  43: WARFARE_TIP semantic change — payload carries the smart's raw name
 //      (peer composes/translates the capture message in its own locale)
 //      instead of host-resolved display text.
-static constexpr u8 XRR_PROTOCOL_VERSION = 43;
+//  44: GAME_NEWS payload change — caption/text travel as string-table parts
+//      lists (translation-journal decompile, sync/xrr_news_i18n.h) so each
+//      peer rebuilds the notification in its own locale; literal fallback
+//      spans keep the old behavior for unmatched content.
+static constexpr u8 XRR_PROTOCOL_VERSION = 44;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag
