@@ -15,6 +15,9 @@
     (3) Host-side after-hook for setup_bounty_task — copies target_id onto
         task_info[task_id].current_target so the universal wrap's peer
         fallback can return the host-selected target.
+    (4) Peer rebuild of tasks_top_10 title/descr text from synced data
+        (ranking cache + synced task stage/anchor) — the vanilla renderer
+        reads a host-only pstor id list the peer can't resolve.
 
   Apply order: xrr_patch_task_guards.apply() runs from xrr_callbacks
   on_game_start BEFORE xrr_patch_quests.apply().
@@ -157,6 +160,65 @@ local function install_host_after_hooks()
 end
 
 -- ═══════════════════════════════════════════════════════════════
+-- TOP-10 TASK TEXT (peer rebuild)
+-- ═══════════════════════════════════════════════════════════════
+-- tasks_top_10.top_10_task_text renders "Toppers: #N. <name>" from a pstor
+-- list of 10 alife ids (setup_top_10_task) + alife_object lookups. The synced
+-- copy of that list carries HOST ids (xrr_quest_serialize remaps only the
+-- named target_id/item_2_id/squad_id fields, and ranked stalkers are mostly
+-- offline → no mirror to remap to anyway), so every lookup fails and both
+-- title and description collapse to st_task_info_awaiting. The peer already
+-- has everything the strings need ($num/$name/$comm/$map in both locales):
+--   num       = 10 - tsk.stage          (stage synced with the task)
+--   name/comm = ranking cache entry num (RANKING_RESPONSE, prefetched at join)
+--   map       = synced target anchor    (same anchor the map spot uses)
+
+local function install_top10_text_rebuild()
+    if type(tasks_top_10) ~= "table"
+       or type(tasks_top_10.top_10_task_text) ~= "function" then return end
+    local orig = tasks_top_10.top_10_task_text
+    local last_stage
+    tasks_top_10.top_10_task_text = function(txt, task_id, field, p, tsk)
+        if XrrIsHost() then return orig(txt, task_id, field, p, tsk) end
+        if not (tsk and tsk.stage) then return "" end
+        if tsk.stage >= 10 then return game.translate_string(txt .. "_finish") end
+
+        -- A stage advance means a target died and the board may have shifted:
+        -- refresh the cache (async host request, 5 s cooldown inside).
+        if last_stage ~= tsk.stage then
+            last_stage = tsk.stage
+            pda.calculate_rankings()
+        end
+
+        local num = 10 - tsk.stage
+        local e = xrr_patch_pda and xrr_patch_pda.get_ranking_entry
+                  and xrr_patch_pda.get_ranking_entry(num)
+        if not (e and e.name and e.name ~= "") then
+            pda.calculate_rankings()
+            return game.translate_string("st_task_info_awaiting")
+        end
+
+        local comm_str = game.translate_string("st_dyn_news_comm_" .. tostring(e.comm) .. "_1")
+        local map_str = ""
+        local meta = _G.xrr_synced_task_targets and _G.xrr_synced_task_targets[task_id]
+        local gvid = meta and meta.shadow_gvid
+        if not (gvid and gvid > 0) then
+            local se = tsk.current_target and alife_object(tsk.current_target)
+            gvid = se and se.m_game_vertex_id
+        end
+        if gvid and gvid > 0 then
+            local ok, level_name = pcall(function()
+                return alife():level_name(game_graph():vertex(gvid):level_id())
+            end)
+            if ok and level_name then map_str = game.translate_string(level_name) end
+        end
+
+        return utils_data.parse_string_keys(game.translate_string(txt),
+            { ["num"] = num, ["name"] = e.name, ["comm"] = comm_str, ["map"] = map_str })
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════════
 -- MAIN PATCH — apply()
 -- ═══════════════════════════════════════════════════════════════
 
@@ -165,4 +227,5 @@ function apply()
     apply_host_only_guards()
     wrap_task_functors()
     install_host_after_hooks()
+    install_top10_text_rebuild()
 end
