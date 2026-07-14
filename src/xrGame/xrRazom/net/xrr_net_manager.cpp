@@ -29,6 +29,7 @@
 #include "../sync/xrr_chat.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "xrr_rpc_monster_ability.h"
+#include "../../xrEngine/defines.h"  // psDeviceFlags2 / rsAlwaysActive — co-op alt-tab guard
 #include "Level.h"
 #include "Actor.h"
 #include "InventoryOwner.h"
@@ -1188,6 +1189,33 @@ bool XrrNetManager::is_join_complete() const noexcept
 
 // ── Hosting / joining ─────────────────────────────────────────────────────────
 
+// Alt-tab safety: without g_always_active the engine pauses on focus loss
+// (device.cpp OnWM_Activate) — an alt-tabbed host/peer freezes its side of the
+// session. Force the flag on while a co-op session runs; restore the user's
+// own setting in end_session. Note: the flag has no effect in exclusive
+// fullscreen (g_screenmode == 2) — that limitation is the engine's, not ours.
+static bool s_xrr_always_active_forced = false;
+static BOOL s_xrr_always_active_prev   = FALSE;
+
+static void xrr_force_always_active()
+{
+    if (s_xrr_always_active_forced) return;
+    s_xrr_always_active_prev   = psDeviceFlags2.test(rsAlwaysActive);
+    s_xrr_always_active_forced = true;
+    if (!s_xrr_always_active_prev)
+    {
+        psDeviceFlags2.set(rsAlwaysActive, TRUE);
+        Msg("[xrRazom] g_always_active forced on for the co-op session");
+    }
+}
+
+static void xrr_restore_always_active()
+{
+    if (!s_xrr_always_active_forced) return;
+    s_xrr_always_active_forced = false;
+    psDeviceFlags2.set(rsAlwaysActive, s_xrr_always_active_prev);
+}
+
 void XrrNetManager::start_host(u16 virtual_port)
 {
     if (!xrr::transport::has_p2p())
@@ -1202,6 +1230,7 @@ void XrrNetManager::start_host(u16 virtual_port)
     Msg("[xrRazom] Listen socket on virtual port %u: %s (handle=%u)",
         virtual_port, listen_ok ? "OK" : "FAILED", (u32)m_server.socket());
     XrrPdaSync::on_session_start(true);
+    xrr_force_always_active();
 
     // PeerDb needs no load here: it follows the world (xrr_on_alife_load seam),
     // and session start/end never touches it — sidecar is the source of truth.
@@ -1231,6 +1260,7 @@ void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
     Msg("[xrRazom] Connecting to host steam64=%llu port=%u: %s (handle=%u)",
         host_steam64, virtual_port, ok ? "OK" : "FAILED", m_client.connection());
     XrrPdaSync::on_session_start(false);
+    xrr_force_always_active();
 
     if (auto* f = SteamFriends())
         f->SetRichPresence("status", "In an xrRazom co-op session");
@@ -1250,6 +1280,7 @@ void XrrNetManager::start_host_lan(u16 port)
     Msg("[xrRazom] LAN listen socket on port %u: %s (handle=%u)",
         port, ok ? "OK" : "FAILED", m_server.socket());
     XrrPdaSync::on_session_start(true);
+    xrr_force_always_active();
 
     // PeerDb: loaded by the xrr_on_alife_load world seam — see start_host note.
 
@@ -1272,6 +1303,7 @@ void XrrNetManager::join_host_lan(pcstr addr_port)
     Msg("[xrRazom] Connecting to LAN host at %s: %s (handle=%u)",
         addr_port, ok ? "OK" : "FAILED", m_client.connection());
     XrrPdaSync::on_session_start(false);
+    xrr_force_always_active();
 
     if (auto* f = SteamFriends())
         f->SetRichPresence("status", "In an xrRazom co-op session (LAN)");
@@ -1388,6 +1420,7 @@ void XrrNetManager::end_session()
 
     destroy_session_mirrors();
     xrr_clear_monster_ability_state();
+    xrr_restore_always_active();
     clear_pending_join();
     clear_pending_faction();   // else a later SOLO new game inherits the co-op faction
     m_is_host       = false;
