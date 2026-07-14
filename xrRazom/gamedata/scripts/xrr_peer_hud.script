@@ -4,10 +4,11 @@
   Vanilla companion-list UX adopted wholesale: each slot is built from the SAME
   ui_hud.xml "companion_list:slot" template nodes axr_companions uses (portrait,
   dark backing, distance) so the party panel is pixel-identical to the companion
-  column — including any HUD-mod restyle. Our additions: a nameplate overlay,
-  a gradient health bar (vanilla's is always-red), and portraits derived from
-  the peer's equipped outfit (character_portrait, the vanilla outfit_portrait
-  mechanism) with a faction fallback.
+  column (health bar included — same companion_list:slot:health node, already
+  a green→amber→red gradient) — including any HUD-mod restyle. Our additions:
+  a nameplate overlay and portraits derived from the peer's equipped outfit
+  (character_portrait, the vanilla outfit_portrait mechanism) with a faction
+  fallback.
 
   Anchored top-right in pixel space (constant right margin at any resolution).
   While a session is active the vanilla companion column is shifted to sit left
@@ -104,15 +105,18 @@ function UIPeerList:InitControls()
 
     for i = 1, MAX_SLOTS do
         local s = {}
-        -- vanilla companion slot pieces (shared ui_hud.xml template)
-        s.base       = hud_xml:InitStatic ("companion_list:slot",            self.dialog)
-        s.background = hud_xml:InitStatic ("companion_list:slot:background", s.base)
-        s.icon       = hud_xml:InitStatic ("companion_list:slot:icon",       s.base)
-        s.distance   = hud_xml:InitTextWnd("companion_list:slot:distance",   s.base)
-        -- our pieces: gradient health bar + shaded nameplate tag
-        s.hp      = xml:InitProgressBar("peer_list:health",       s.base)
-        s.name_bg = xml:InitStatic     ("peer_list:nameplate_bg", s.base)
-        s.name    = xml:InitTextWnd    ("peer_list:nameplate",    s.base)
+        -- vanilla companion slot pieces (shared ui_hud.xml template). The
+        -- health bar is the vanilla companion_list:slot:health node too, so the
+        -- party bar is pixel-identical to the companion bar: same dark track,
+        -- same texture, same green→amber→red gradient (and any HUD-mod restyle).
+        s.base       = hud_xml:InitStatic     ("companion_list:slot",            self.dialog)
+        s.background = hud_xml:InitStatic     ("companion_list:slot:background", s.base)
+        s.icon       = hud_xml:InitStatic     ("companion_list:slot:icon",       s.base)
+        s.distance   = hud_xml:InitTextWnd    ("companion_list:slot:distance",   s.base)
+        s.hp         = hud_xml:InitProgressBar("companion_list:slot:health",     s.base)
+        -- our pieces: shaded nameplate tag
+        s.name_bg = xml:InitStatic ("peer_list:nameplate_bg", s.base)
+        s.name    = xml:InitTextWnd("peer_list:nameplate",    s.base)
         -- vanilla faction marker (same companion_list:slot:team_role node):
         -- a minimap dot in the top-right corner tinted by faction, over a
         -- black drop-shadow. Shadow created first so it draws behind.
@@ -124,6 +128,9 @@ function UIPeerList:InitControls()
         end
 
         s.distance:SetFont(GetFontSmall())
+        -- Distance hidden for now (nameplate uses the portrait-bottom strip it
+        -- occupied); the Update() code that fills it is kept intact.
+        s.distance:Show(false)
         -- Same device-independent font as the companion text so the name keeps
         -- a constant on-screen size across resolutions; the XML letterica font
         -- is atlas-scaled (steps/drifts with resolution) so we override it.
