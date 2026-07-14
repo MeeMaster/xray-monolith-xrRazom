@@ -21,6 +21,15 @@ local MCM_PATH   = "xrrazom"
 -- ============================================================
 printf("[xrRazom] xrr_core loaded; XrrNet=%s", tostring(XrrNet()))
 
+-- Meaningful player-name cap. MCM's string "input" type has no length limit
+-- (only numeric val=2 clamps min/max), so we enforce one on read. Every
+-- effective path funnels through xrr_mcm_player_name (module-load SetNickName,
+-- RestoreSettings' no-session SetNickName AND its in-session rename request), so
+-- capping here bounds them all; C++ sanitize_player_name still hard-caps at 63
+-- (the HELLO wire buffer). Keep this in sync with the two DELIBERATE duplicate
+-- readers in ui_main_menu.script and xrr_ui_peer_faction.script.
+_G.XRR_PLAYER_NAME_MAX = 24
+
 -- Persisted MCM player name, read straight from the backing store
 -- (axr_options.ltx [mcm] xrrazom/player_name). ui_mcm.get is unreliable this
 -- early — the option base may not be gathered yet and get() asserts if called
@@ -29,7 +38,8 @@ printf("[xrRazom] xrr_core loaded; XrrNet=%s", tostring(XrrNet()))
 -- too, since xrr_core isn't guaranteed loaded at the cold-start menu.
 _G.xrr_mcm_player_name = function()
     if axr_main and axr_main.config then
-        return axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
+        local n = axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
+        return n:sub(1, XRR_PLAYER_NAME_MAX)
     end
     return ""
 end

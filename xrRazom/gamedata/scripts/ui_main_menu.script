@@ -24,9 +24,11 @@
 -- Empty/missing → "" (C++ SetNickName coerces "" → "Player").
 -- DELIBERATE duplicate of _G.xrr_mcm_player_name (xrr_core.script): xrr_core
 -- isn't guaranteed loaded at the cold-start menu, so this file keeps its own.
+-- Same 24-char cap (falls back to the literal when xrr_core hasn't set the global).
 local function xrr_mcm_player_name()
     if axr_main and axr_main.config then
-        return axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
+        local n = axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
+        return n:sub(1, _G.XRR_PLAYER_NAME_MAX or 24)
     end
     return ""
 end

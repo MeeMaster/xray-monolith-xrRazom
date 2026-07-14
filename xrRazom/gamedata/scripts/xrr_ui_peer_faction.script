@@ -21,9 +21,11 @@ local char_cache = ""
 -- ui_main_menu: this dialog is constructed at the main menu mid-join, where
 -- xrr_core is NOT guaranteed loaded (delegating to the global broke peer join,
 -- 2026-07-02 — Wave 4 Q2 revert). Do not dedupe to the global.
+-- Same 24-char cap (falls back to the literal when xrr_core hasn't set the global).
 local function xrr_mcm_player_name()
     if axr_main and axr_main.config then
-        return axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
+        local n = axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
+        return n:sub(1, _G.XRR_PLAYER_NAME_MAX or 24)
     end
     return ""
 end

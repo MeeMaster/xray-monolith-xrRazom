@@ -135,6 +135,9 @@ function UIPeerList:InitControls()
         -- a constant on-screen size across resolutions; the XML letterica font
         -- is atlas-scaled (steps/drifts with resolution) so we override it.
         s.name:SetFont(GetFontSmall())
+        -- Truncate with an ellipsis when the name is wider than the caption
+        -- (the MCM cap is 24 chars; the caption fits far fewer at portrait width).
+        s.name:SetEllipsis(true)
 
         -- Texture (leader star for the host, dot otherwise) and colour are set
         -- per-peer in Update. Here we only fix the shadow: offset +1,+2, black.
