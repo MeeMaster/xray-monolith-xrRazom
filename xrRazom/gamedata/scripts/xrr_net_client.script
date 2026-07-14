@@ -1193,6 +1193,60 @@ _G.OnWarfareTip = function(smart_name)
                                         tostring(name)), 3)
 end
 
+-- Warfare base circle spots (STERRAIN channel) arrive with a hint composed in
+-- the HOST's locale. Rebuild the durable part locally — smart name, owning
+-- faction (encoded in the spot type: circle_dolg / circle_empty / ...), and
+-- base/resource/territory/lair type — from this machine's own string table.
+-- Count/timer lines are intentionally dropped: they are add-time snapshots
+-- that go stale immediately (hint changes are not seamed). Skeleton and \n
+-- escaping mirror smart_terrain_warfare.get_*_info. On any failure the
+-- host-locale hint set by C++ stays.
+_G.OnWarfareSpotApplied = function(id, spot_type)
+    local ok, hint = pcall(function()
+        local se = alife_object(id)
+        if not se then return nil end
+
+        local faction = string.sub(spot_type, 8)  -- strip "circle_"
+        local stw  = smart_terrain_warfare
+        local name = stw and stw.translate_smart_name(se:name())
+        if not name or name == "" then name = se:name() end
+
+        if not se.props and simulation_objects and simulation_objects.get_props then
+            simulation_objects.get_props(se)
+        end
+
+        local clr_o  = utils_xml.get_color("d_orange")
+        local clr_gr = utils_xml.get_color("ui_gray_1")
+        local clr_w  = utils_xml.get_color("white")
+
+        local t = clr_o .. name .. " \\n"
+        t = t .. clr_o .. "................................\\n " .. clr_gr
+        if faction ~= "empty" and faction ~= "target" then
+            t = t .. " \n" .. clr_gr .. game.translate_string("st_wrfr_prop_faction")
+                  .. ": " .. clr_w .. game.translate_string(faction) .. "\\n"
+        end
+        local p = se.props
+        if p then
+            if (p.base or 0) > 0 then
+                t = t .. " \\n" .. clr_gr .. game.translate_string("st_wrfr_prop_base") .. " \\n"
+            end
+            if (p.resource or 0) > 0 then
+                t = t .. " \\n" .. clr_gr .. game.translate_string("st_wrfr_prop_resource") .. " \\n"
+            end
+            if (p.territory or 0) > 0 then
+                t = t .. " \\n" .. clr_gr .. game.translate_string("st_wrfr_prop_territory") .. " \\n"
+            end
+            if (p.lair or 0) > 0 then
+                t = t .. " \\n" .. clr_gr .. game.translate_string("st_wrfr_prop_lair") .. " \\n"
+            end
+        end
+        return t
+    end)
+    if ok and hint then
+        level.map_change_spot_hint(id, spot_type, hint)
+    end
+end
+
 -- ============================================================
 -- PDA STATISTICS / RANKINGS / NPC MESSAGES
 -- ============================================================

@@ -4,6 +4,7 @@
 #include "xrr_join_chunk.h"   // JoinBulkChunker
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_lua_call.h"
 #include "Level.h"
 #include "map_manager.h"
 #include "map_location.h"
@@ -59,6 +60,22 @@ namespace
         CMapLocation* ml = Level().MapManager().AddMapLocation(spot_ss, id);
         if (ml && hint && *hint)
             ml->SetHint(hint);
+
+        // Warfare base circles: the host hint is composed host-locale text.
+        // Let peer Lua rebuild it from local data (smart name / props / the
+        // faction encoded in the spot type) in the peer's own language. The
+        // host hint set above stays as the fallback if Lua doesn't rebuild.
+        if (ml && std::strncmp(spot_type, "circle_", 7) == 0)
+        {
+            XrrNetManager* mgr = XrrNetManager::get();
+            lua_State* L = mgr ? mgr->lua_state() : nullptr;
+            if (L)
+            {
+                lua_pushnumber(L, id);
+                lua_pushstring(L, spot_type);
+                xrr_lua_call_safe(L, "OnWarfareSpotApplied", 2);
+            }
+        }
     }
 
     void apply_remove_local(u16 id, pcstr spot_type)
