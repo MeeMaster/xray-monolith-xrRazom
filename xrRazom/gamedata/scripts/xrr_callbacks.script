@@ -26,8 +26,8 @@ local function on_game_load()
     -- to apply the correct community and default_faction.
     -- XrrIsConnected gate: the pending faction is only meaningful mid-join; a SOLO
     -- new game must never inherit it (end_session also clears it now, this is belt).
-    -- NOT cleared after apply — OnJoinPreComplete's xrr_reconstruct_drx_state still
-    -- reads PendingJoinFaction later in the same join.
+    -- NOT cleared after apply — the C++ join flow owns pending_join's lifetime
+    -- (end_session clears it); Lua only reads it here.
     if comm == "actor" and XrrIsConnected and XrrIsConnected() then
         local pf = XrrNet():PendingJoinFaction()
         if pf and pf ~= "" then

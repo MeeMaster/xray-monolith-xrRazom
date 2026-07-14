@@ -21,9 +21,7 @@
         peer's section_logic is empty. Cosmetic only; the actual task that
         lands in the journal comes from the host via (3).
     (5) Story-handler registrations for __drx_sl / __drx_cf / __drx_mc.
-    (6) Post-join freeplay info-portion strip
-        (xrr_reconstruct_drx_state, called from OnJoinPreComplete).
-    (7) Peer-route xr_effects.drx_sl_meet_random_honcho and
+    (6) Peer-route xr_effects.drx_sl_meet_random_honcho and
         xr_effects.drx_sl_decrease_sl_tasks_count to host via pseudo-ids
         (__drx_meet_random / __drx_decrease). Same A-Life-blind / pstor-fork
         problem as the dialog generators — host runs vanilla, broadcasts.
@@ -149,43 +147,18 @@ function xrr_drx_on_task_complete(task_id)
     end
 end
 
--- ═══════════════════════════════════════════════════════════════
--- POST-JOIN FREEPLAY INFO-PORTION STRIP
--- ═══════════════════════════════════════════════════════════════
--- Peer's new_game runs ui_mm_faction_select which — without a config
--- story_mode flag — takes the freeplay branch, giving story_mode_disabled
--- plus all psi-off / faction-spawn info portions. JoinInfoPortions ADDS
--- host portions but never removes the peer's stale freeplay ones.
--- When the host runs story mode we must strip the entire freeplay set so
--- the peer's info-portion state matches the host's.
-
-local freeplay_info_portions = {
-    "story_mode_disabled",
-    "yan_labx16_switcher_1_off",
-    "yan_labx16_switcher_2_off",
-    "yan_labx16_switcher_3_off",
-    "yan_labx16_switcher_primary_off",
-    "bar_deactivate_radar_done",
-    "warlab_deactivate_generators_done",
-    "mortal_sin",
-    "isg_entered_the_zone",
-}
-
-function xrr_reconstruct_drx_state()
-    if not XrrIsClient() then return end
-    if not has_alife_info("story_mode_disabled") then return end
-    local honcho = utils_data.load_var(db.actor, "drx_sl_current_honcho", "")
-    local pf = XrrNet() and XrrNet():PendingJoinFaction() or ""
-    if honcho ~= "" or pf ~= "" then
-        for _, info in ipairs(freeplay_info_portions) do
-            if has_alife_info(info) then
-                disable_info(info)
-            end
-        end
-        printf("[xrRazom][quest] xrr_reconstruct_drx_state: stripped freeplay info portions (honcho=%s pf=%s)",
-            honcho, pf)
-    end
-end
+-- NB: a join-time strip used to live here (xrr_reconstruct_drx_state,
+-- called from OnJoinPreComplete): it disabled the whole freeplay info-portion
+-- set (story_mode_disabled + psi-off gates + mortal_sin/isg) on the peer at
+-- every join with a pending faction. Its premise — "the peer's new_game
+-- self-gives the freeplay set via vanilla ui_mm_faction_select" — went stale
+-- when the join flow stopped writing new_game_faction (peer runs no vanilla
+-- character setup), so it only ever removed what the host's join bulk had just
+-- delivered, and the bidirectional info-portion sync echoed the disables back
+-- onto the HOST's save: warfare/freeplay saves lost story_mode_disabled
+-- (→ IsStoryMode() true → spurious DRX "meet honcho" PDA news on both sides)
+-- and the psi-off gates (→ Miracle Machine / Brain Scorcher / Generators
+-- re-armed). Deleted 2026-07-14; do not reintroduce a pre-emptive join strip.
 
 -- ═══════════════════════════════════════════════════════════════
 -- MAIN PATCH — apply()

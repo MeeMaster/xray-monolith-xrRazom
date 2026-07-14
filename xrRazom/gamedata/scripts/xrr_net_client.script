@@ -792,9 +792,6 @@ function OnJoinPreComplete()
     if late and pda and pda.fill_primary_objects then
         pda.fill_primary_objects()
     end
-    if xrr_patch_quest_drx and xrr_patch_quest_drx.xrr_reconstruct_drx_state then
-        xrr_patch_quest_drx.xrr_reconstruct_drx_state()
-    end
     -- Deferred shadow sweep: Phase B delivers mirrors after this point.
     -- Wait for them to register, then release any shadow whose target now
     -- resolves to a live mirror (shadow became redundant).
