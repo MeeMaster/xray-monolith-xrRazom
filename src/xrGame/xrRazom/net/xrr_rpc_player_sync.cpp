@@ -258,6 +258,10 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
     auto* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return;
 
+    // Outfit section retained per netid on every side (host + fan-out
+    // receivers) — feeds the party-HUD portrait (GetPeerOutfitAt).
+    mgr->set_player_dummy_armor(sender_netid, armor.c_str());
+
     u16 client_id = mgr->player_dummy_client_id(sender_netid);
     if (client_id != u16(-1))
     {

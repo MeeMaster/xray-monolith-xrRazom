@@ -587,6 +587,8 @@ public:
     const std::unordered_set<u32>& player_dummy_host_ids()   const { return m_dummies.host_ids(); }
     const std::unordered_set<u16>& player_dummy_client_ids() const { return m_dummies.client_ids(); }
     const std::unordered_map<u64, u16>& player_dummy_netid_to_client() const { return m_dummies.netid_to_client(); }
+    void      set_player_dummy_armor(u64 netid, pcstr sec) { m_dummies.set_armor(netid, sec); }
+    xr_string player_dummy_armor(u64 netid)          const { return m_dummies.armor(netid); }
 
     // Per-frame snapshot of a connected peer's avatar: world position + facing
     // (XZ-normalized; a stand-in for the peer's camera yaw). Read by the object

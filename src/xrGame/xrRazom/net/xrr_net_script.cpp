@@ -186,6 +186,16 @@ static u32 lua_players_peer_host_id_at(XrrPlayersFacade*, u32 idx_1based)
     return *it;
 }
 
+// True when the party-list entry at idx is the session host. On a peer the
+// host's dummy is registered with the host_id==0 sentinel ("register dummy …
+// host=0"); guests always carry a nonzero proxy id, and on the host's own
+// screen no entry is the host (it lists guests only). Feeds the party-HUD
+// leader-star marker.
+static bool lua_players_is_peer_host_at(XrrPlayersFacade* f, u32 idx_1based)
+{
+    return lua_players_peer_host_id_at(f, idx_1based) == 0;
+}
+
 static const char* lua_players_peer_netid_at(XrrPlayersFacade* f, u32 idx_1based)
 {
     static char buf[32];
@@ -339,6 +349,23 @@ static float lua_players_get_peer_health_at(XrrPlayersFacade* f, u32 idx_1based)
     // in handle_player_state), so GetfHealth() is the single source of truth.
     CEntityAlive* p = resolve_dummy_at_index(f, idx_1based);
     return (p && p->g_Alive()) ? p->GetfHealth() : 0.f;
+}
+
+// Equipped outfit section (dummy-registry armor map, fed by PLAYER_EQUIPPED +
+// the host-side PeerDb seed at proxy spawn). "" when unknown — the party HUD
+// then falls back to the faction portrait.
+static const char* lua_players_get_peer_outfit_at(XrrPlayersFacade* f, u32 idx_1based)
+{
+    static char buf[64];
+    buf[0] = '\0';
+    const u32 host_id = lua_players_peer_host_id_at(f, idx_1based);
+    if (host_id == INVALID_HOST_ID) return buf;
+    const u64 netid = M()->player_dummy_peer_netid(host_id);
+    if (netid == 0) return buf;
+    xr_string sec = M()->player_dummy_armor(netid);
+    if (!sec.empty())
+        strncpy_s(buf, sizeof(buf), sec.c_str(), _TRUNCATE);
+    return buf;
 }
 
 static void lua_players_send_load_level(XrrPlayersFacade*, pcstr netid_str, pcstr level,
@@ -888,6 +915,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("GetPeerLocalIdByConn",         &lua_players_peer_local_id_by_conn)
             .def("GetPeerNicknameAt",            &lua_players_get_peer_nickname_at)
             .def("GetPeerHealthAt",              &lua_players_get_peer_health_at)
+            .def("GetPeerOutfitAt",              &lua_players_get_peer_outfit_at)
+            .def("IsPeerHostAt",                 &lua_players_is_peer_host_at)
             .def("SendGiveItem",                 &lua_players_send_give_item)
             // NPC-reaction (xr_meet) peer posture queries (xrr_patch_meet)
             .def("IsProxySafemode",              &lua_players_proxy_safemode)

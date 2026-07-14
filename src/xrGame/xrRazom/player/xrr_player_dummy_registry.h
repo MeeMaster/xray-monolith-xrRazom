@@ -33,6 +33,12 @@ public:
     void    register_proxy_weapon(u16 proxy_id, u8 slot, pcstr section);
     bool    consume_proxy_weapon(u16 proxy_id, u8& out_slot, xr_string& out_section);
 
+    // UI metadata: the peer's equipped outfit section (PLAYER_EQUIPPED armor
+    // field). Keyed by netid so it survives the avatar going offline during
+    // transitions/join — feeds the party-HUD portrait (GetPeerOutfitAt).
+    void      set_armor(u64 peer_netid, pcstr section) { m_armor[peer_netid] = section ? section : ""; }
+    xr_string armor(u64 peer_netid) const;
+
 private:
     std::unordered_set<u32>              m_host_ids;
     std::unordered_set<u16>              m_client_ids;
@@ -40,4 +46,5 @@ private:
     std::unordered_map<u64, u16>         m_netid_to_client;
     std::unordered_map<u32, u16>         m_host_to_client;  // host_id → client_id (mirror-side aim lookup)
     std::unordered_map<u16, ProxySpawnWeapon> m_proxy_weapons;
+    std::unordered_map<u64, xr_string>        m_armor;
 };
