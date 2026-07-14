@@ -39,6 +39,14 @@ void on_session_end()
     Msg("[xrRazom][PDA] session end");
 }
 
+void on_world_reload()
+{
+    detail::sterrain_clear();
+    detail::role_clear();
+    detail::stash_clear();
+    Msg("[xrRazom][PDA] world reload — spot tracking cleared");
+}
+
 // ── Per-tick ────────────────────────────────────────────────────────────────
 
 void update()

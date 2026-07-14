@@ -15,6 +15,12 @@ namespace XrrPdaSync
     void on_session_start(bool as_host);
     void on_session_end();
 
+    // Host world replaced under a live session (in-game save load). All spot
+    // bookkeeping keys alife ids of the world being discarded — stale entries
+    // would ride the next join bulk and attach to arbitrary objects in the
+    // new world. The loaded world's own spots repopulate via the Lua add seam.
+    void on_world_reload();
+
     // Per-frame tick — called from XrrNetManager::update().
     // Future home of: faction-render decision, retry queues (pending role /
     // faction resolves), host-side per-frame add/remove flush.

@@ -23,6 +23,11 @@ private:
 	_LEVEL_ID m_level_id;
 	shared_str m_level_name;
 	float m_actor_health;
+	// xrRazom: actor's saved location — co-op uses it to anchor peer spawns
+	// at the host's load-in spot on in-game save load.
+	GameGraph::_GRAPH_ID m_actor_graph_id;
+	u32 m_actor_node_id;
+	Fvector m_actor_position;
 
 public:
 	CSavedGameWrapper(LPCSTR saved_game_name);
@@ -34,6 +39,9 @@ public:
 	inline const _LEVEL_ID& level_id() const;
 	inline LPCSTR level_name() const;
 	inline const float& actor_health() const;
+	inline const GameGraph::_GRAPH_ID& actor_graph_id() const;	// xrRazom
+	inline const u32& actor_node_id() const;					// xrRazom
+	inline const Fvector& actor_position() const;				// xrRazom
 DECLARE_SCRIPT_REGISTER_FUNCTION
 };
 
