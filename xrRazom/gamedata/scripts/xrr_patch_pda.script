@@ -410,6 +410,13 @@ function apply()
     end
 end
 
+-- Read accessor for the synced ranking cache (peer side). entry[index] is the
+-- stalker at live leaderboard position `index` — used by xrr_patch_task_guards'
+-- top-10 task text rebuild for the target's name/comm.
+function get_ranking_entry(index)
+    return _ranking_cache[index]
+end
+
 -- ============================================================
 -- CALLBACKS FROM C++ (called via _G globals in xrr_net_client/server)
 -- ============================================================

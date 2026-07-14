@@ -842,6 +842,20 @@ void xrr_queue_game_news(const char* caption, const char* text,
                          const char* texture_name,
                          int delay, int show_time, int type);
 
+// Called from CStringTable::translate (string_table.cpp) on every successful
+// lookup: journals (id → raw translated template) so a queued GAME_NEWS can be
+// decompiled into string-table refs and rebuilt in each peer's locale
+// (sync/xrr_news_i18n). No-op unless hosting with active peers.
+void xrr_note_translation(const shared_str& str_id, const shared_str& value);
+
+// Called from TranslateName (xrServer_Objects_ALife_Monsters.cpp): records
+// (translated display name → raw name key, i.e. a string ID or "first:lname"
+// pair) into a persistent map. NPC names translate at LOAD time — long before
+// any news composes — so they need this map rather than the recent-translation
+// ring. Lets GAME_NEWS sender names / name args rebuild per-locale via the
+// receiver's own TranslateName (sync/xrr_news_i18n).
+void xrr_note_name_translation(const char* raw_key, const char* translated);
+
 // ── NPC talk/trade lock bridge ──────────────────────────────────────────────
 
 enum XrrTalkResult { XRR_TALK_PROCEED, XRR_TALK_BLOCKED, XRR_TALK_REQUEST_SENT };

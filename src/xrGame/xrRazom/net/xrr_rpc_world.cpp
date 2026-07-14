@@ -11,6 +11,7 @@
 #include "ActorCondition.h"
 #include "game_news.h"
 #include "script_engine.h"
+#include "../sync/xrr_news_i18n.h"
 #include <steam/isteamnetworkingsockets.h>
 
 // ── Deferred GAME_NEWS broadcast ─────────────────────────────────────────────
@@ -25,7 +26,11 @@ static xr_string s_pending_news_sound;
 void xrr_set_news_sound(LPCSTR sound) { s_pending_news_sound = sound ? sound : ""; }
 
 struct PendingNewsBroadcast {
-    xr_string caption, text, texture;
+    // Caption/text are decompiled into string-table parts at QUEUE time —
+    // synchronously with the Lua composition, while the translation journal
+    // is fresh (see sync/xrr_news_i18n.h). Peers rebuild in their own locale.
+    xr_vector<XrrNewsPart> caption_parts, text_parts;
+    xr_string texture;
     u32 delay, show_time;
     u8  type;
 };
@@ -39,7 +44,7 @@ void xrr_tick_pending_news()
 
     for (auto& n : s_pending_news)
     {
-        mgr->rpc_game_news(n.caption.c_str(), n.text.c_str(), n.texture.c_str(),
+        mgr->rpc_game_news(n.caption_parts, n.text_parts, n.texture.c_str(),
                            n.delay, n.show_time, n.type, s_pending_news_sound.c_str());
         s_pending_news_sound.clear();
     }
@@ -74,13 +79,13 @@ void xrr_queue_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,
         return;
 
     PendingNewsBroadcast nb;
-    nb.caption   = caption;
-    nb.text      = text;
+    XrrNewsI18n::decompile(caption, nb.caption_parts);
+    XrrNewsI18n::decompile(text,    nb.text_parts);
     nb.texture   = texture_name;
     nb.delay     = static_cast<u32>(delay);
     nb.show_time = static_cast<u32>(show_time);
     nb.type      = static_cast<u8>(type);
-    s_pending_news.push_back(nb);
+    s_pending_news.push_back(std::move(nb));
 }
 
 void xrr_receive_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,
@@ -265,16 +270,20 @@ static void handle_emission_sync_with(lua_State* L, XrrReader& rd)
 
 static void handle_game_news(XrrReader& rd)
 {
-    XrrStrView caption   = rd.r_str();
-    XrrStrView text      = rd.r_str();
+    xr_vector<XrrNewsPart> caption_parts, text_parts;
+    if (!XrrNewsI18n::read_parts(rd, caption_parts)) return;
+    if (!XrrNewsI18n::read_parts(rd, text_parts))    return;
     XrrStrView texture   = rd.r_str();
     u32        delay     = rd.r_u32();
     u32        show_time = rd.r_u32();
     u8         type      = rd.r_u8();
     XrrStrView sound     = rd.good() ? rd.r_str() : XrrStrView{};
+    if (!rd.good()) return;
 
-    xr_string s_caption(caption.ptr, caption.len);
-    xr_string s_text   (text.ptr,    text.len);
+    // Rebuild in THIS machine's locale; unmatched parts carry the
+    // host-rendered text, so the worst case equals the old literal payload.
+    const xr_string s_caption = XrrNewsI18n::rebuild(caption_parts);
+    const xr_string s_text    = XrrNewsI18n::rebuild(text_parts);
     xr_string s_texture(texture.ptr, texture.len);
     xr_string s_sound  (sound.ptr,   sound.len);
 

@@ -34,8 +34,10 @@
     Also pack the optional third-party Ukrainian localization
     ("3rd party mods\UA localization\gamedata") into
     db/mods\11_ua_localization_gamedata.db0 in each install (and the -Zip
-    artifact). Off by default. Skipped under -SkipGamedata. Note: this sets the
-    game language to ukr via localization.ltx.
+    artifact). Off by default. Skipped under -SkipGamedata. Ships the Ukrainian
+    text/ukr string tables only; it does NOT change the installed game language
+    (the localization.ltx override that forced ukr has been removed, so the
+    base game's own language selection stays authoritative).
 
 .PARAMETER XrMPE
     Also pack the optional third-party "xrMPE Animations (Anomaly-GAMMA VOL1.2)"

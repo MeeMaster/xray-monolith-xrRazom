@@ -302,9 +302,9 @@ static const char* lua_players_nearest_in_range_xz(XrrPlayersFacade*, float x, f
     return buf;
 }
 
-static void lua_players_send_warfare_tip(XrrPlayersFacade*, pcstr netid_str, pcstr text)
+static void lua_players_send_warfare_tip(XrrPlayersFacade*, pcstr netid_str, pcstr smart_name)
 {
-    M()->rpc_warfare_tip(xrr_str_to_u64(netid_str), text);
+    M()->rpc_warfare_tip(xrr_str_to_u64(netid_str), smart_name);
 }
 
 static pcstr lua_players_get_peer_faction(XrrPlayersFacade*, pcstr nickname)

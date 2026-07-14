@@ -164,7 +164,7 @@
 		<text>Максимум гравців</text>
 	</string>
 	<string id="ui_mcm_xrrazom_max_players_desc">
-		<text>Максимальна кількість гравців у вашій сесії, разом із вами.</text>
+		<text>Максимальна кількість інших гравців, які можуть приєднатися до вашої сесії.</text>
 	</string>
 	<string id="ui_mcm_xrrazom_sync_teleport">
 		<text>Синхронізувати телепорти квестів</text>

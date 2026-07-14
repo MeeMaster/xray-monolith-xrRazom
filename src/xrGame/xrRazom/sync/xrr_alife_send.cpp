@@ -271,7 +271,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
                     {
                         CSE_Abstract* se = alife->objects().object(dummy_id, true);
                         if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
-                            char_name = trader->m_character_name.c_str();
+                            char_name = trader->m_character_name_str.c_str();
                     }
                     const Fvector& pos = obj->Position();
                     mgr->rpc_alife_entity_online(
@@ -368,8 +368,11 @@ void xrr_on_object_net_spawn(CGameObject* obj)
         if (const CALifeSimulator* alife = ai().get_alife())
         {
             CSE_Abstract* se = alife->objects().object(host_id, true);
+            // Raw name key (string ID / "first:lname" pair), NOT the translated
+            // m_character_name — the mirror-spawn apply TranslateName()s it, so
+            // each peer resolves the name in its own locale.
             if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
-                char_name = trader->m_character_name.c_str();
+                char_name = trader->m_character_name_str.c_str();
         }
     }
     else if (auto* bm = smart_cast<CBaseMonster*>(obj))

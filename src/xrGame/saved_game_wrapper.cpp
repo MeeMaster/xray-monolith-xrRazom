@@ -65,6 +65,12 @@ CSavedGameWrapper::CSavedGameWrapper(LPCSTR saved_game_name)
 	saved_game_full_name(saved_game_name, file_name);
 	R_ASSERT3(FS.exist(file_name), "There is no saved game ", file_name);
 
+	// xrRazom: defaults for the actor-location fields (overwritten below once
+	// the actor object parses; early-return paths keep these sentinels).
+	m_actor_graph_id = GameGraph::_GRAPH_ID(-1);
+	m_actor_node_id = u32(-1);
+	m_actor_position.set(0.f, 0.f, 0.f);
+
 	IReader* stream = FS.r_open(file_name);
 	if (!valid_saved_game(*stream))
 	{
@@ -100,6 +106,11 @@ CSavedGameWrapper::CSavedGameWrapper(LPCSTR saved_game_name)
 		VERIFY(actor);
 
 		m_actor_health = actor->get_health();
+
+		// xrRazom: keep the actor's saved location (spawn anchor for co-op peers).
+		m_actor_graph_id = object->m_tGraphID;
+		m_actor_node_id = object->m_tNodeID;
+		m_actor_position = object->o_Position;
 
 		IReader* chunk = reader.open_chunk(SPAWN_CHUNK_DATA);
 		R_ASSERT2(chunk, "Spawn version mismatch - REBUILD SPAWN!");

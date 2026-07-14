@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_pda_sync.h"
 #include "xrr_pda_detail.h"
+#include "xrr_news_i18n.h"
 #include "xrr_container_sync.h"
 #include "xrr_entity_release.h"
 #include "xrr_join_chunk.h"   // JoinBulkChunker (XRR_BULK_CHUNK_BYTES flush)
@@ -72,7 +73,10 @@ namespace
         float x = 0.f, y = 0.f, z = 0.f;
         u32   lvid = 0;
         u16   gvid = 0;
-        std::string hint;
+        // Locale-ref parts (xrr_news_i18n): raw ID hints stay IDs, composed
+        // hints decompile against the translation journal, everything else is
+        // literal fallback — the peer rebuilds the label in its own locale.
+        xr_vector<XrrNewsPart> hint_parts;
     };
     std::unordered_map<u32, std::unordered_map<std::string, StashMeta>> s_host_known;
     bool s_host_scanned = false;
@@ -85,23 +89,33 @@ namespace
     std::unordered_map<u32, u16> s_pending_removal;
 
     // The stash's display name ("Cracked tree log") lives on the host's
-    // CMapLocation hint — that is exactly what the host renders on hover. The
-    // Lua call that set it varies: create_random_stash passes the name as the
-    // spot text (caught by our live seam), but a quest set_random_stash re-uses
-    // an already-named spot and passes nothing, and host_discovery_sweep never
-    // saw the original add at all. Reading the live hint straight off the
-    // authoritative map location is the one source of truth that always matches
-    // the host display, so peers stop falling back to the bare section name
-    // ("inventory_box"). Caller copies into std::string immediately — GetHint()
-    // hands back a translated, transient buffer.
-    std::string read_live_spot_hint(u16 id, pcstr spot)
+    // CMapLocation hint. The Lua call that set it varies: create_random_stash
+    // passes the name as the spot text (caught by our live seam), but a quest
+    // set_random_stash re-uses an already-named spot and passes nothing, and
+    // host_discovery_sweep never saw the original add at all. Reading the live
+    // hint straight off the authoritative map location is the one source of
+    // truth that always matches the host display. GetHintRaw (NOT GetHint):
+    // the raw m_hint keeps plain string-ID hints as IDs, which the peer's own
+    // display-time GetHint() then translates natively.
+    std::string read_live_spot_hint_raw(u16 id, pcstr spot)
     {
         if (!spot || !*spot) return std::string();
         const shared_str spot_ss(spot);
         if (CMapLocation* ml = Level().MapManager().GetMapLocation(spot_ss, id))
-            if (LPCSTR h = ml->GetHint())
+            if (LPCSTR h = ml->GetHintRaw())
                 return std::string(h);
         return std::string();
+    }
+
+    // Decompile a stash hint into locale-ref parts. seam_hint is what the Lua
+    // add passed (composed moments ago — the translation journal is fresh);
+    // when empty, fall back to the raw live hint off the map location.
+    void capture_hint_parts(u16 id, pcstr spot, pcstr seam_hint,
+                            xr_vector<XrrNewsPart>& out)
+    {
+        std::string src = (seam_hint && *seam_hint) ? seam_hint
+                                                    : read_live_spot_hint_raw(id, spot);
+        XrrNewsI18n::decompile(src.c_str(), out);
     }
 
     // ── Anchor resolution / box materialization ─────────────────────────────
@@ -315,7 +329,9 @@ namespace
                         meta.x = se->o_Position.x; meta.y = se->o_Position.y; meta.z = se->o_Position.z;
                         meta.lvid = se->m_tNodeID;
                         meta.gvid = se->m_tGraphID;
-                        meta.hint = read_live_spot_hint(id, spot);   // authoritative host display name
+                        // Raw live hint: ID hints localize on the peer; text
+                        // composed before the journal existed stays literal.
+                        capture_hint_parts(id, spot, nullptr, meta.hint_parts);
                         slots.emplace(spot, std::move(meta));
                         ++found;
                     }
@@ -457,7 +473,7 @@ void emit_stash_join_bulk(HSteamNetConnection conn, u64 netid)
             c.w.w_f32(meta.z);
             c.w.w_u32(meta.lvid);
             c.w.w_u16(meta.gvid);
-            c.w.w_str(meta.hint.c_str());
+            XrrNewsI18n::write_parts(c.w, meta.hint_parts);
         }
     }
 
@@ -501,15 +517,13 @@ namespace detail
             meta.lvid = se->m_tNodeID;
             meta.gvid = se->m_tGraphID;
         }
-        meta.hint = hint ? hint : "";
-        // Quest stashes re-use an already-named spot and pass no text; pull the
-        // name the host actually shows so the peer doesn't fall back to section.
-        if (meta.hint.empty())
-            meta.hint = read_live_spot_hint(id, spot_type);
+        // Quest stashes re-use an already-named spot and pass no text —
+        // capture_hint_parts falls back to the raw live hint in that case.
+        capture_hint_parts(id, spot_type, hint, meta.hint_parts);
 
         send_stash_add(uid, spot_type, meta.section.c_str(),
                        meta.x, meta.y, meta.z, meta.lvid, meta.gvid,
-                       meta.hint.c_str());
+                       meta.hint_parts);
         slots.emplace(spot_type, std::move(meta));
     }
 

@@ -233,7 +233,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
             {
                 CSE_Abstract* se = alife->objects().object(host_id, true);
                 if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
-                    char_name = trader->m_character_name.c_str();
+                    char_name = trader->m_character_name_str.c_str();
             }
 
             const Fvector& pos  = go->Position();
@@ -306,8 +306,11 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
             if (const CALifeSimulator* alife = ai().get_alife())
             {
                 CSE_Abstract* se = alife->objects().object(host_id, true);
+                // Raw name key (string ID / "first:lname" pair), NOT the translated
+                // m_character_name — the mirror-spawn apply TranslateName()s it, so
+                // each peer resolves the name in its own locale.
                 if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
-                    char_name = trader->m_character_name.c_str();
+                    char_name = trader->m_character_name_str.c_str();
             }
 
             derive_stalker_initial_state(st, body_state, mental_state, movement_type, flags);

@@ -15,6 +15,7 @@
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_sync_uid.h"
 #include "../sync/xrr_tag_sync.h"
+#include "../sync/xrr_pda_sync.h"
 #include "ai_space.h"
 #include "game_graph.h"
 #include "Level.h"
@@ -356,6 +357,7 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
         // level registries (destroyed ids etc.) from the previous world would
         // likewise leak into the next joiner's join bulk.
         reset_level_state();
+        XrrPdaSync::on_world_reload();   // spot ids die with the world (join-bulk leak otherwise)
         on_alife_load(save_name, /*loaded_from_save=*/true);
         Msg("[xrRazom] on_host_save_load: no peers — PeerDb refreshed from '%s' (%s)",
             save_name, m_peer_db.empty() ? "no sidecar/empty" : "entries loaded");
@@ -378,11 +380,21 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
     CSavedGameWrapper wrapper(save_name);
     LPCSTR level_name = wrapper.level_name();
 
-    // Find a game graph vertex on that level for gvid/lvid + fallback spawn pos.
+    // Anchor gvid/lvid + fallback spawn pos on the ACTOR's saved location —
+    // that is exactly where the host loads in, so a peer without a usable
+    // saved position lands next to the host. (Scanning for just any vertex on
+    // the level can pick a point outside the playable area, past the map-edge
+    // restrictors.) The wrapper's actor fields come from the same parse that
+    // produced level_name, so they're valid whenever level_name resolved.
     const CGameGraph::SLevel& lvl = ai().game_graph().header().level(level_name);
-    GameGraph::_GRAPH_ID best_gvid = GameGraph::_GRAPH_ID(-1);
-    Fvector fallback_pos{ 0, 0, 0 };
+    GameGraph::_GRAPH_ID best_gvid   = wrapper.actor_graph_id();
+    u32                  best_lvid   = wrapper.actor_node_id();
+    Fvector              fallback_pos = wrapper.actor_position();
+    if (best_gvid >= ai().game_graph().header().vertex_count()
+        || ai().game_graph().vertex(best_gvid)->level_id() != lvl.id())
     {
+        // Degenerate save header — old behaviour: first vertex on the level.
+        best_gvid = GameGraph::_GRAPH_ID(-1);
         GameGraph::_GRAPH_ID n = ai().game_graph().header().vertex_count();
         for (GameGraph::_GRAPH_ID i = 0; i < n; ++i)
         {
@@ -393,13 +405,13 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
                 break;
             }
         }
+        if (best_gvid == GameGraph::_GRAPH_ID(-1))
+        {
+            Msg("! [xrRazom] on_host_save_load: no game vertex found for level '%s'", level_name);
+            return;
+        }
+        best_lvid = ai().game_graph().vertex(best_gvid)->level_vertex_id();
     }
-    if (best_gvid == GameGraph::_GRAPH_ID(-1))
-    {
-        Msg("! [xrRazom] on_host_save_load: no game vertex found for level '%s'", level_name);
-        return;
-    }
-    u32 best_lvid = ai().game_graph().vertex(best_gvid)->level_vertex_id();
 
     Msg("[xrRazom] on_host_save_load: save='%s' level='%s' gvid=%u lvid=%u  peers=%u  sidecar_entries=%s",
         save_name, level_name, (u32)best_gvid, best_lvid,
@@ -418,8 +430,18 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
         {
             pcstr faction = pd->faction.empty() ? "" : pd->faction.c_str();
 
-            // Use the peer's saved position if available, otherwise fallback.
-            Fvector spawn_pos = (pd->last_pos.magnitude() > 0.1f) ? pd->last_pos : fallback_pos;
+            // Use the peer's saved position only when it was captured on the
+            // level this save loads into. Sidecar entries carry over across
+            // re-saves for peers not connected at save time, so last_pos can
+            // belong to a different level entirely — those coords would strand
+            // the peer at a nonsense spot (the join/manual-transition paths
+            // already guard on last_level; this path must too).
+            const bool saved_pos_valid = pd->last_level == level_name
+                                      && pd->last_pos.magnitude() > 0.1f;
+            Fvector spawn_pos = saved_pos_valid ? pd->last_pos : fallback_pos;
+            if (!saved_pos_valid)
+                Msg("[xrRazom] on_host_save_load: '%s' saved pos unusable (last_level='%s', loading '%s') — spawning at host save position",
+                    nick.c_str(), pd->last_level.c_str(), level_name);
 
             // Slight XZ spread for multiple peers, kept tight (0.5 m) so a peer
             // whose saved spot sits near a level changer isn't pushed across its
@@ -478,6 +500,14 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
     // ── 4. Clear level-specific tracking state ───────────────────────────────
 
     reset_level_state();
+
+    // Spot-sync bookkeeping is keyed on alife ids of the world being discarded;
+    // clear_level_sync_state deliberately skips it (spots span level transitions
+    // within one world), but a save load replaces the world. Left stale, the
+    // old world's entries ride the re-run join bulk (step 5 → CLIENT_READY →
+    // append_*_to_join_bulk) and attach to arbitrary objects in the new world.
+    // The loaded world's own spots repopulate through the Lua add seam.
+    XrrPdaSync::on_world_reload();
 
     // ── 5. Allow sync_join_all to re-run on CLIENT_READY after reload ────────
 

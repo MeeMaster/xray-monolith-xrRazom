@@ -251,7 +251,13 @@ STRING_VALUE CStringTable::translate(const STRING_ID& str_id) const
 	VERIFY(pData);
 
 	if (pData->m_StringTable.find(str_id) != pData->m_StringTable.end())
-		return pData->m_StringTable[str_id];
+	{
+		STRING_VALUE res = pData->m_StringTable[str_id];
+		// xrRazom: journal recent translations so co-op news broadcasts can be
+		// rebuilt in each peer's locale (no-op unless hosting with peers).
+		xrr_note_translation(str_id, res);
+		return res;
+	}
 	else
 		return str_id;
 }

@@ -5,6 +5,7 @@
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_pda_sync.h"
+#include "../sync/xrr_news_i18n.h"
 #include "../sync/xrr_squad_sync.h"
 #include "../player/xrr_player_manager.h"
 
@@ -120,13 +121,13 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
     {
         u32        srv_id = rd.r_u32();
         XrrStrView spot   = rd.r_str();
-        XrrStrView hint   = rd.r_str();
+        xr_vector<XrrNewsPart> hint_parts;
+        if (!XrrNewsI18n::read_parts(rd, hint_parts)) break;
+        const xr_string hint = XrrNewsI18n::rebuild(hint_parts);  // this locale
         Msg("[xrRazom][PDA] MAP_SPOT_DELTA STERRAIN_ADD srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
         char spot_buf[128];
         xrr_copy_strview(spot_buf, spot);
-        char hint_buf[512];
-        xrr_copy_strview(hint_buf, hint);
-        XrrPdaSync::recv_delta_sterrain_add(srv_id, spot_buf, hint_buf);
+        XrrPdaSync::recv_delta_sterrain_add(srv_id, spot_buf, hint.c_str());
         break;
     }
     case MAP_SPOT_STERRAIN_REMOVE:
@@ -149,15 +150,16 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         float      z       = rd.r_f32();
         u32        lvid    = rd.r_u32();
         u16        gvid    = rd.r_u16();
-        XrrStrView hint    = rd.r_str();
-        Msg("[xrRazom][PDA] MAP_SPOT_DELTA STASH_ADD srv=%u spot=%.*s section=%.*s hint=%.*s",
-            srv_id, (int)spot.len, spot.ptr, (int)section.len, section.ptr,
-            (int)hint.len, hint.ptr);
-        char spot_buf[128], sec_buf[128], hint_buf[256];
+        xr_vector<XrrNewsPart> hint_parts;
+        if (!XrrNewsI18n::read_parts(rd, hint_parts)) break;
+        // Rebuild in this machine's locale; unmatched parts carry host text.
+        const xr_string hint = XrrNewsI18n::rebuild(hint_parts);
+        Msg("[xrRazom][PDA] MAP_SPOT_DELTA STASH_ADD srv=%u spot=%.*s section=%.*s hint=%s",
+            srv_id, (int)spot.len, spot.ptr, (int)section.len, section.ptr, hint.c_str());
+        char spot_buf[128], sec_buf[128];
         xrr_copy_strview(spot_buf, spot);
         xrr_copy_strview(sec_buf,  section);
-        xrr_copy_strview(hint_buf, hint);
-        XrrPdaSync::recv_delta_stash_add(srv_id, spot_buf, sec_buf, x, y, z, lvid, gvid, hint_buf);
+        XrrPdaSync::recv_delta_stash_add(srv_id, spot_buf, sec_buf, x, y, z, lvid, gvid, hint.c_str());
         break;
     }
     case MAP_SPOT_STASH_REMOVE:

@@ -37,7 +37,8 @@ enum class XrrMsgType : u8
     JOIN_TASK_BULK         = 0x0C,
     JOIN_MAP_SPOTS         = 0x0D,
     JOIN_FACTION_SPOTS     = 0x0E,  // host → joining peer: bulk friendly-squad faction-spot list
-    JOIN_STASH_SPOTS       = 0x0F,  // host → joining peer: bulk treasure spots with shadow meta
+    JOIN_STASH_SPOTS       = 0x0F,  // host → joining peer: bulk treasure spots with shadow meta.
+                                    // Hints ride as xrr_news_i18n parts (peer-locale rebuild, proto 45).
     JOIN_INFO_PORTIONS     = 0x10,  // host → joining peer: bulk give of all set info portions (paired with INFO_PORTION_DISABLE)
     JOIN_INTERACTABLES     = 0x11,  // host → joining peer: bulk campfire/door state
     JOIN_WORLD_ITEMS       = 0x12,  // host → joining peer: bulk of all online ground items
@@ -188,8 +189,12 @@ enum class XrrMsgType : u8
     RELATION_SYNC         = 0x52,  // host → peer: community goodwill + rep/rank after cascade
 
     // --- Map / PDA / notifications ---
-    MAP_SPOT_DELTA        = 0x53,  // host → peers: real-time role/faction spot add/remove
-    GAME_NEWS             = 0x54,  // host → peers: PDA notification (caption, text, texture, delay, showtime, type)
+    MAP_SPOT_DELTA        = 0x53,  // host → peers: real-time role/sterrain/stash spot add/remove.
+                                   // STERRAIN_ADD + STASH_ADD hints ride as xrr_news_i18n parts
+                                   // (peer-locale rebuild, proto 45).
+    GAME_NEWS             = 0x54,  // host → peers: PDA notification. Caption/text ride as string-table
+                                   // parts lists (sync/xrr_news_i18n.h) rebuilt in the peer's locale;
+                                   // + texture, delay, showtime, type, sound (proto 44).
     STAT_INCREMENT        = 0x55,  // host → peer(s): increment a game_statistics counter
     RANKING_REQUEST       = 0x56,  // peer → host: request ranking list (carries actor rank)
     RANKING_RESPONSE      = 0x57,  // host → peer: top-N ranking entries (opaque Lua blob)
@@ -402,9 +407,10 @@ enum class XrrMsgType : u8
     // (actor_menu.set_msg) on the peer who walked into a capturable base. The
     // capture sim is host-only (smart_terrain_warfare.smart_terrain_on_update is
     // NOP on the peer), so the host detects peer proximity in the multi-actor
-    // process_manual_capture override (xrr_patch_warfare) and pushes the
-    // already-resolved message text to the in-range peer here.
-    // Payload: str text.
+    // process_manual_capture override (xrr_patch_warfare) and pushes the smart's
+    // raw name to the in-range peer, which composes/translates the message in
+    // its own locale (OnWarfareTip, xrr_net_client).
+    // Payload: str smart_name.
     WARFARE_TIP           = 0x82,
 
     // PEER_CHARACTER_SELECT — peer → host (pre-game, from the faction/loadout menu).

@@ -241,7 +241,7 @@ void append_role_to_join_bulk(JoinBulkChunker& c)
             c.next_entry();
             c.w.w_str(spot.c_str());
             c.w.w_u32(static_cast<u32>(id));
-            c.w.w_str("");  // hint — role markers carry none; field kept uniform with sterrain entries
+            c.w.w_u8(0);  // hint — empty parts list; field kept uniform with sterrain entries
         }
     }
 }

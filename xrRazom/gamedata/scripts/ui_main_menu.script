@@ -470,6 +470,9 @@ function main_menu:ShowFactionUI()
         if self.peer_faction_dlg == nil then
             self.peer_faction_dlg = xrr_ui_peer_faction.UIPeerFaction(self)
         end
+        -- Cached dialog: re-read the MCM nickname so a name changed in MCM between a
+        -- cancelled join and this reconnect shows up (idempotent on a fresh dialog).
+        self.peer_faction_dlg:RefreshPlayerName()
         self.peer_faction_dlg:ShowDialog(true)
     else
         if self.new_game_dlg == nil then

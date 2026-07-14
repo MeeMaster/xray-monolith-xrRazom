@@ -128,7 +128,20 @@
 //      own LOAD_LEVEL reload (15s timeout backstop). Empty payload.
 //  42: new PLAYER_NAME_CHANGE (0x9C) — mid-session host-validated rename
 //      (sub-action u8: REQUEST peer→host / NOTIFY host→all / REJECT host→one).
-static constexpr u8 XRR_PROTOCOL_VERSION = 42;
+//  43: WARFARE_TIP semantic change — payload carries the smart's raw name
+//      (peer composes/translates the capture message in its own locale)
+//      instead of host-resolved display text.
+//  44: GAME_NEWS payload change — caption/text travel as string-table parts
+//      lists (translation-journal decompile, sync/xrr_news_i18n.h) so each
+//      peer rebuilds the notification in its own locale; literal fallback
+//      spans keep the old behavior for unmatched content.
+//  45: map-spot hints travel as xrr_news_i18n parts instead of flat text:
+//      MAP_SPOT_DELTA STASH_ADD + STERRAIN_ADD, JOIN_STASH_SPOTS and
+//      JOIN_MAP_SPOTS entries (role entries write an empty parts list). The
+//      stash capture also reads the RAW map-location hint (GetHintRaw), so
+//      plain string-ID hints keep localizing via the peer's display-time
+//      GetHint.
+static constexpr u8 XRR_PROTOCOL_VERSION = 45;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag
@@ -259,9 +272,9 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         }
     }
 
-    // max_players is the total slot count including the host, so peers cap at max-1.
+    // max_players is the peer slot count (the host is not counted), so peers cap at max.
     const int cap = mgr.max_players();
-    if (cap > 0 && static_cast<int>(players.peers().size()) >= cap - 1)
+    if (cap > 0 && static_cast<int>(players.peers().size()) >= cap)
     {
         Msg("[xrRazom] HELLO rejected: session full (%d peers, max_players=%d)",
             (int)players.peers().size(), cap);

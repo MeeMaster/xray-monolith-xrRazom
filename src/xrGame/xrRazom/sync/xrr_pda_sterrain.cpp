@@ -1,9 +1,11 @@
 #include "stdafx.h"
 #include "xrr_pda_sync.h"
 #include "xrr_pda_detail.h"
+#include "xrr_news_i18n.h"
 #include "xrr_join_chunk.h"   // JoinBulkChunker
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_lua_call.h"
 #include "Level.h"
 #include "map_manager.h"
 #include "map_location.h"
@@ -27,15 +29,22 @@ namespace
         "primary_object",  "fast_travel",
     };
 
-    // spot_type → hint string. The hint is the resolved (already-translated)
-    // text the host passed to map_add_object_spot — for warfare circles this is
-    // get_warfare_info() (smart name / territory / owner / capture countdown).
-    // Captured at add time; live map_change_spot_hint updates are not seamed yet.
-    std::unordered_map<u16, std::unordered_map<std::string, std::string>> s_host_known;
+    // spot_type → hint parts (xrr_news_i18n). The hint the host passed to
+    // map_add_object_spot is decompiled at capture time — synchronously with
+    // its composition, so the translation journal still holds the pieces
+    // (fast_travel: translate(level).." "..translate(name); warfare circles:
+    // get_*_info() — those get peer-rebuilt again by OnWarfareSpotApplied
+    // anyway). Captured at add time; live map_change_spot_hint updates are
+    // not seamed yet.
+    std::unordered_map<u16, std::unordered_map<std::string, xr_vector<XrrNewsPart>>> s_host_known;
 
-    bool host_remember(u16 id, pcstr spot, pcstr hint)
+    bool host_remember(u16 id, pcstr spot, pcstr hint, xr_vector<XrrNewsPart>& parts_out)
     {
-        return s_host_known[id].emplace(spot, hint ? hint : "").second;
+        auto& slot = s_host_known[id];
+        if (slot.count(spot)) return false;
+        XrrNewsI18n::decompile(hint ? hint : "", parts_out);
+        slot.emplace(spot, parts_out);
+        return true;
     }
 
     bool host_forget(u16 id, pcstr spot)
@@ -59,6 +68,22 @@ namespace
         CMapLocation* ml = Level().MapManager().AddMapLocation(spot_ss, id);
         if (ml && hint && *hint)
             ml->SetHint(hint);
+
+        // Warfare base circles: the host hint is composed host-locale text.
+        // Let peer Lua rebuild it from local data (smart name / props / the
+        // faction encoded in the spot type) in the peer's own language. The
+        // host hint set above stays as the fallback if Lua doesn't rebuild.
+        if (ml && std::strncmp(spot_type, "circle_", 7) == 0)
+        {
+            XrrNetManager* mgr = XrrNetManager::get();
+            lua_State* L = mgr ? mgr->lua_state() : nullptr;
+            if (L)
+            {
+                lua_pushnumber(L, id);
+                lua_pushstring(L, spot_type);
+                xrr_lua_call_safe(L, "OnWarfareSpotApplied", 2);
+            }
+        }
     }
 
     void apply_remove_local(u16 id, pcstr spot_type)
@@ -114,7 +139,7 @@ void append_sterrain_to_join_bulk(JoinBulkChunker& c)
             c.next_entry();
             c.w.w_str(spot.first.c_str());
             c.w.w_u32(static_cast<u32>(id));
-            c.w.w_str(spot.second.c_str());
+            XrrNewsI18n::write_parts(c.w, spot.second);
         }
     }
 }
@@ -130,8 +155,9 @@ namespace detail
 
     void sterrain_host_added(u16 id, pcstr spot_type, pcstr hint)
     {
-        if (host_remember(id, spot_type, hint))
-            send_sterrain_add(id, spot_type, hint);
+        xr_vector<XrrNewsPart> parts;
+        if (host_remember(id, spot_type, hint, parts))
+            send_sterrain_add(id, spot_type, parts);
     }
 
     void sterrain_host_removed(u16 id, pcstr spot_type)

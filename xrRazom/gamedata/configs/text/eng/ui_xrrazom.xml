@@ -164,7 +164,7 @@
 		<text>Max players</text>
 	</string>
 	<string id="ui_mcm_xrrazom_max_players_desc">
-		<text>Maximum number of players in your hosted session, including yourself.</text>
+		<text>Maximum number of other players who can join your hosted session.</text>
 	</string>
 	<string id="ui_mcm_xrrazom_sync_teleport">
 		<text>Sync quest teleports</text>
