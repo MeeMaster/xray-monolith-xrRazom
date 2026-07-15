@@ -99,7 +99,13 @@ struct PendingMirrorSetup {
 // Deferred PLAYER_EQUIPPED for a player dummy whose CObject isn't online yet.
 // Keyed by sender netid because the player_dummy mapping (netid→client_id) may
 // not exist when PLAYER_EQUIPPED is dispatched (same-tick as ALIFE_ONLINE_BULK).
+// Carries the FULL snapshot: after a level transition the spawn-time visual is
+// the naked default, so dropping visual/weapon/slot here left the avatar
+// unarmored until the sender's next live equip change.
 struct DeferredPlayerEquipped {
+    xr_string visual;
+    xr_string weapon_sec;
+    u8        active_slot{ 0 };
     xr_string torch_sec;
     u8        torch_on{ 0 };
     xr_string detector_sec;
@@ -256,9 +262,14 @@ public:
 
     // Store PLAYER_EQUIPPED state for a player dummy whose CObject/mapping isn't
     // ready yet. Keyed by sender netid; consumed in drain_pending_mirror_setups.
-    void defer_player_equipped(u64 sender_netid, pcstr torch_sec, u8 torch_on,
+    void defer_player_equipped(u64 sender_netid, pcstr visual, pcstr weapon_sec,
+                               u8 active_slot, pcstr torch_sec, u8 torch_on,
                                pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode);
     const DeferredPlayerEquipped* take_deferred_equipped(u64 netid);
+    // Drop a stale deferral once a newer PLAYER_EQUIPPED live-applies — without
+    // this, the setup drain running later in the same tick replays the OLDER
+    // deferred snapshot on top of the live one.
+    void clear_deferred_equipped(u64 netid) { m_deferred_equipped.erase(netid); }
 
 private:
     // Shared teardown body for remove()/remove_by_uid() — destroys mirror children,

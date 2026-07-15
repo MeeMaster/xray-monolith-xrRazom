@@ -1043,7 +1043,10 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     xr_string torch_sec = "device_torch";
 
     // First valid poll seeds the baseline without sending — actor spawn already
-    // pushes initial state through xrr_player_sync_send_full.
+    // pushes initial state through xrr_player_sync_send_full. A pending
+    // equipped_force_send (post-restore) falls through to the send below:
+    // send_full's snapshot predates the restore, so seeding silently here
+    // would leave the pre-restore (naked) state as the last one on the wire.
     if (!st.equipped_baseline_valid)
     {
         st.last_visual           = visual;
@@ -1057,7 +1060,8 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         st.last_torch_on         = torch_on;
         st.last_torch_sec        = torch_sec;
         st.equipped_baseline_valid = true;
-        return;
+        if (!st.equipped_force_send)
+            return;
     }
 
     bool visual_changed     = (st.last_visual           != visual);
@@ -1076,10 +1080,12 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     // per-equip gl_mode absolute retired to avoid two channels for one event. The
     // current gl_mode is still WRITTEN into every equip snapshot send_equipped
     // builds (join-seed + reconcile absolute); it just no longer triggers one.
-    if (!visual_changed && !outfit_changed && !helmet_changed && !weapon_changed
+    if (!st.equipped_force_send
+        && !visual_changed && !outfit_changed && !helmet_changed && !weapon_changed
         && !slot_changed && !addon_changed && !detector_changed
         && !fire_mode_changed && !torch_changed)
         return;
+    st.equipped_force_send = false;
 
     // send_equipped reads visual/armor live from the actor, so a light-only
     // change (torch/addon/fire-mode/GL) carries the SAME worn gear as any

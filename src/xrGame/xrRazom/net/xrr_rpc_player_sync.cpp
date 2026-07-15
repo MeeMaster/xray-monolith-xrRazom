@@ -267,6 +267,11 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
     {
         if (CObject* obj = Level().Objects.net_Find(client_id))
         {
+            // This message supersedes any deferral queued while the avatar was
+            // still offline — drop it, or the setup drain (which runs after RPC
+            // dispatch in the same tick) replays the older snapshot on top.
+            mgr->mirrors().clear_deferred_equipped(sender_netid);
+
             // Visual + active weapon/addons + fire/GL mode + detector/binoc/PDA
             // (mesh attach + PDA device pose) + mirror head torch.
             if (CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(obj))
@@ -282,6 +287,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
         else
         {
             mgr->mirrors().defer_player_equipped(sender_netid,
+                visual.c_str(), weapon.c_str(), active_slot,
                 torch_sec.c_str(), torch_on, detector.c_str(),
                 addon_state, fire_mode_index, gl_mode);
         }
@@ -289,6 +295,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
     else if (!mgr->is_host())
     {
         mgr->mirrors().defer_player_equipped(sender_netid,
+            visual.c_str(), weapon.c_str(), active_slot,
             torch_sec.c_str(), torch_on, detector.c_str(),
             addon_state, fire_mode_index, gl_mode);
     }

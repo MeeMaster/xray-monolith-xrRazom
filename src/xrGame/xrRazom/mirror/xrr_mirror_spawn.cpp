@@ -267,6 +267,11 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 if (Device.dwTimeGlobal > entry.deadline_ms)
                 {
                     Msg("![xrRazom][Client] MirrorSetup timeout: client=%u", entry.client_id);
+                    // A deferral is bound to the spawn window it arrived in —
+                    // stranding it would make a later re-setup for the same
+                    // netid apply this stale snapshot over its fresh entry.
+                    if (entry.planner_state == 254 && entry.netid != 0)
+                        m_deferred_equipped.erase(entry.netid);
                     return true;
                 }
                 return false;  // keep waiting
@@ -304,6 +309,13 @@ void MirrorRegistry::drain_pending_mirror_setups()
             if (entry.planner_state == 254)
                 release_weapon(entry.client_id);
 
+            // A PLAYER_EQUIPPED that arrived before this dummy came online is
+            // fresher than the spawn entry — when one is queued, it supplies the
+            // weapon (and everything else) below instead of entry.weap_sec.
+            const DeferredPlayerEquipped* deferred =
+                (entry.planner_state == 254 && entry.netid != 0)
+                    ? take_deferred_equipped(entry.netid) : nullptr;
+
             // Torch: same early-PLAYER_EQUIPPED reasoning. Player dummies (254) get torch
             // from PLAYER_EQUIPPED only — releasing would destroy what send_full created.
             if (entry.planner_state != 254)
@@ -316,7 +328,7 @@ void MirrorRegistry::drain_pending_mirror_setups()
             // Equip the host's drawn weapon. ensure_weapon now ACTIVATES the matching item
             // already in the inventory (the snapshot's), and only fallback-spawns for
             // runtime NPCs that get no snapshot — it no longer re-spawns/destroys per setup.
-            if (!entry.weap_sec.empty() && entry.weap_slot > 0)
+            if (!entry.weap_sec.empty() && entry.weap_slot > 0 && !deferred)
                 ensure_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str());
 
             // Apply initial AI state for stalkers
@@ -441,40 +453,28 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 }
             }
 
-            // Apply deferred PLAYER_EQUIPPED state for player dummies — torch,
-            // detector, addon/fire-mode/GL that arrived before CObject was ready.
-            if (entry.planner_state == 254 && entry.netid != 0)
+            // Apply deferred PLAYER_EQUIPPED for player dummies through the SAME
+            // apply_equipped the live handler calls — visual swap, weapon channel,
+            // detector/PDA pose, torch, fire/GL mode. The old piecemeal replay here
+            // dropped the visual (and used the stale spawn-entry weapon), so an
+            // equip that landed in the spawn window left the avatar unarmored
+            // until the sender's next equip change.
+            if (deferred)
             {
-                if (const DeferredPlayerEquipped* d = take_deferred_equipped(entry.netid))
-                {
-                    ensure_torch(entry.client_id, d->torch_sec.c_str(),
-                                 d->torch_on != 0);
-                    ensure_detector(entry.client_id, d->detector_sec.c_str());
-
-                    // Avatar PDA pose flag (live channel sets it in
-                    // apply_equipped; the deferred path must too, or a player
-                    // browsing the PDA at join shows the relaxed stance).
-                    if (CXrrPeerAvatar* av = smart_cast<CXrrPeerAvatar*>(obj))
-                        av->note_detector_section(d->detector_sec.c_str());
-                    ensure_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str(),
-                                  d->addon_state);
-
-                    // CInventoryOwner-level: the actor-class peer avatar
-                    // takes the same deferred fire/GL mode. GL mode is
-                    // what makes the ACTOR_SHOTS replay's Action(kWPN_FIRE)
-                    // resolve to LaunchGrenade (PerformSwitchGL also attaches
-                    // the underbarrel rocket).
-                    if (CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj))
-                    {
-                        if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(io->inventory().ActiveItem()))
-                        {
-                            w->SetFireMode(static_cast<int>(d->fire_mode));
-                            if (CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(w))
-                                glw->SetGrenadeLauncherMode(d->gl_mode != 0);
-                        }
-                    }
-                    m_deferred_equipped.erase(entry.netid);
-                }
+                if (CXrrPeerAvatar* av = smart_cast<CXrrPeerAvatar*>(obj))
+                    av->apply_equipped(deferred->visual.c_str(),
+                                       deferred->weapon_sec.c_str(),
+                                       deferred->active_slot,
+                                       deferred->addon_state,
+                                       deferred->fire_mode,
+                                       deferred->gl_mode,
+                                       deferred->detector_sec.c_str(),
+                                       deferred->torch_sec.c_str(),
+                                       deferred->torch_on);
+                else
+                    Msg("![xrRazom][Client] deferred PLAYER_EQUIPPED: client=%u is not an avatar — dropped",
+                        entry.client_id);
+                m_deferred_equipped.erase(entry.netid);
             }
 
             // Replay any host-pushed mirror→actor relation (RELATION_SYNC personal
@@ -494,10 +494,14 @@ void MirrorRegistry::drain_pending_mirror_setups()
 // Keyed by sender netid: the player_dummy mapping (netid→client_id) may not
 // exist yet when PLAYER_EQUIPPED is dispatched (same tick as ALIFE_ONLINE_BULK).
 
-void MirrorRegistry::defer_player_equipped(u64 sender_netid, pcstr torch_sec, u8 torch_on,
+void MirrorRegistry::defer_player_equipped(u64 sender_netid, pcstr visual, pcstr weapon_sec,
+                                           u8 active_slot, pcstr torch_sec, u8 torch_on,
                                            pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode)
 {
     DeferredPlayerEquipped d;
+    d.visual       = visual ? visual : "";
+    d.weapon_sec   = weapon_sec ? weapon_sec : "";
+    d.active_slot  = active_slot;
     d.torch_sec    = torch_sec ? torch_sec : "";
     d.torch_on     = torch_on;
     d.detector_sec = detector ? detector : "";
@@ -505,8 +509,9 @@ void MirrorRegistry::defer_player_equipped(u64 sender_netid, pcstr torch_sec, u8
     d.fire_mode    = fire_mode;
     d.gl_mode      = gl_mode;
     m_deferred_equipped[sender_netid] = std::move(d);
-    Msg("[xrRazom][Client] defer_player_equipped: netid=%llu torch=%s(%u)",
-        sender_netid, torch_sec ? torch_sec : "", (unsigned)torch_on);
+    Msg("[xrRazom][Client] defer_player_equipped: netid=%llu visual=%s weapon=%s torch=%s(%u)",
+        sender_netid, visual ? visual : "", weapon_sec ? weapon_sec : "",
+        torch_sec ? torch_sec : "", (unsigned)torch_on);
 }
 
 const DeferredPlayerEquipped* MirrorRegistry::take_deferred_equipped(u64 netid)

@@ -69,6 +69,13 @@ struct XrrPlayerSyncState
     xr_string last_detector_sec;  // "" = no detector showing
     u8        last_slot { 0xFF };  // 0xFF = uninitialized; first valid poll forces a send
     bool      equipped_baseline_valid { false };
+    // One-shot: post-restore resend (XrrPendingRestore sets it when the holster
+    // window ends). The equip poll is suppressed for the whole restore, so when
+    // the baseline seeds AFTER the restore it seeds the already-dressed state and
+    // the no-change early-out would swallow the equip — while the only snapshot
+    // ever sent (send_full's, fired pre-restore) carried the naked spawn visual.
+    // Forcing one send after every restore guarantees the dressed state ships.
+    bool      equipped_force_send { false };
     // Equipment changes at human speed — poll at 4 Hz, not per frame (plan 5).
     // 250 ms also matches the async slot/ActiveItem race guard inside the poll.
     u32       equipped_next_poll_ms { 0 };
