@@ -691,6 +691,29 @@ void CXrrPeerAvatar::g_WeaponBones(int& L, int& R1, int& R2)
     inherited::g_WeaponBones(L, R1, R2);
 }
 
+void CXrrPeerAvatar::g_fireParams(const CHudItem* /*pHudItem*/, Fvector& P, Fvector& D)
+{
+    // CActor::g_fireParams fills P/D from g_player_hud / HUD().GetPick() — the
+    // LOCAL player's first-person pick globals. On a remote avatar body that
+    // made every replayed ACTOR_SHOTS shell FireTrace from the OBSERVER's own
+    // camera ray. Use the held weapon's world-space fire bone instead
+    // (UpdateFireDependencies' 3rd-person branch — the same origin the muzzle
+    // flash/sound already use, and what CAI_Stalker::g_fireParams gives mirror
+    // NPCs). The body tracks the sender's synced torso yaw/pitch, so the
+    // barrel direction follows the real aim; bullets are visual-only anyway
+    // (SendHitAllowed strips their damage).
+    if (CWeapon* w = smart_cast<CWeapon*>(inventory().ActiveItem()))
+    {
+        P = w->get_LastFP();
+        D = w->get_LastFD();
+        if (!fis_zero(D.square_magnitude()))
+            return;
+    }
+    // Defensive fallback (replay raced a slot switch): body transform.
+    P = Position();
+    D = Direction();
+}
+
 // ── Strapped-weapon holster/draw gesture (proxy parity) ──────────────────────
 // Vanilla CObjectActionStrapping animates first, then slings (sets strapped at
 // the torso anim's end). Mirror that: on the FLAG_STRAPPED edge drive the

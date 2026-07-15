@@ -207,6 +207,15 @@ protected:
     // (Weapon.cpp:214, inventory_item.cpp:1301, Missile, CharacterPhysicsSupport).
     void g_WeaponBones(int& L, int& R1, int& R2) override;
 
+    // Fire origin for replayed ACTOR_SHOTS shells. CActor::g_fireParams
+    // (Actor_Weapon.cpp:114) reads g_player_hud / HUD().GetPick() — the LOCAL
+    // player's first-person pick globals — so the avatar's bullets spawned on
+    // the OBSERVER's own camera ray (phantom tracers/ricochets past every
+    // player's head, wherever the shooter was). Return the weapon's world-space
+    // fire bone instead — the same source CAI_Stalker::g_fireParams gives
+    // mirror NPCs.
+    void g_fireParams(const CHudItem* pHudItem, Fvector& P, Fvector& D) override;
+
 private:
     // Animated holster/draw gesture for the strapped weapon (proxy parity —
     // CProxyStalker::apply_strap_transition/update_strap_transition). On the
