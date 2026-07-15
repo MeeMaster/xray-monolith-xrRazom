@@ -39,6 +39,12 @@ public:
     void      set_armor(u64 peer_netid, pcstr section) { m_armor[peer_netid] = section ? section : ""; }
     xr_string armor(u64 peer_netid) const;
 
+    // UI metadata: a player's current bare community (DISGUISE_MIRROR join seed +
+    // live changes). Peer-side substitute for PeerDb (host-only) — feeds the
+    // party-HUD faction colour (GetPeerFactionAt). Same netid keying as armor.
+    void      set_community(u64 peer_netid, pcstr bare) { m_community[peer_netid] = bare ? bare : ""; }
+    xr_string community(u64 peer_netid) const;
+
 private:
     std::unordered_set<u32>              m_host_ids;
     std::unordered_set<u16>              m_client_ids;
@@ -47,4 +53,5 @@ private:
     std::unordered_map<u32, u16>         m_host_to_client;  // host_id → client_id (mirror-side aim lookup)
     std::unordered_map<u16, ProxySpawnWeapon> m_proxy_weapons;
     std::unordered_map<u64, xr_string>        m_armor;
+    std::unordered_map<u64, xr_string>        m_community;
 };

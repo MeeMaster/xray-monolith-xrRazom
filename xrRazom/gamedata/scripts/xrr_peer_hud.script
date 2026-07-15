@@ -164,21 +164,23 @@ function UIPeerList:InitControls()
 end
 
 -- Peer faction as a bare community key (strips the actor_ profile prefix);
--- keys both the portrait fallback and the faction marker colour.
-function UIPeerList:ResolveFaction(nick)
-    local fac = XrrPlayers():GetPeerFaction(nick) or ""
+-- keys both the portrait fallback and the faction marker colour. Index-based:
+-- GetPeerFactionAt works on both sides (host: PeerDb; peers: the community
+-- retained from DISGUISE_MIRROR — the nick-keyed GetPeerFaction is host-only).
+function UIPeerList:ResolveFaction(i)
+    local fac = XrrPlayers():GetPeerFactionAt(i) or ""
     return (string.gsub(fac, "^actor_", ""))
 end
 
 -- Portrait: equipped outfit's character_portrait (vanilla outfit_portrait
 -- mechanism) → faction profile portrait → neutral.
-function UIPeerList:ResolvePortrait(i, nick)
+function UIPeerList:ResolvePortrait(i)
     local outfit = XrrPlayers():GetPeerOutfitAt(i)
     if outfit ~= "" and ini_sys:section_exist(outfit) then
         local icon = ini_sys:r_string_ex(outfit, "character_portrait")
         if icon and icon ~= "" then return icon end
     end
-    return FACTION_ICON[self:ResolveFaction(nick)] or DEFAULT_ICON
+    return FACTION_ICON[self:ResolveFaction(i)] or DEFAULT_ICON
 end
 
 -- Shift the vanilla companion column so it sits left of the party panel while
@@ -233,7 +235,7 @@ function UIPeerList:Update(force)
             local s  = self.slots[shown]
             local hp = clamp(XrrPlayers():GetPeerHealthAt(i), 0, 1)
 
-            local icon = self:ResolvePortrait(i, nick)
+            local icon = self:ResolvePortrait(i)
             if s._icon ~= icon then
                 s.icon:InitTexture(icon)
                 s._icon = icon
@@ -253,7 +255,7 @@ function UIPeerList:Update(force)
                 s.role_shadow:InitTexture(mark)
                 s._mark = mark
             end
-            s.role:SetTextureColor(self.clr_list[self:ResolveFaction(nick)] or self.clr_list.def)
+            s.role:SetTextureColor(self.clr_list[self:ResolveFaction(i)] or self.clr_list.def)
 
             -- Distance to the peer's avatar; blank when it isn't online here
             -- (other level / mid-transition).

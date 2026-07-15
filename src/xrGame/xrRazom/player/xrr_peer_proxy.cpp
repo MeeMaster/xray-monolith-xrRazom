@@ -248,6 +248,14 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
                                      /*flags*/0, PLANNER_PLAYER_DUMMY,
                                      /*invulnerable*/0, owner_netid);
             ++bulk_count;
+
+            // Seed this player's community (faction colour) to the joiner: the
+            // avatar spawns from the neutral xrr_avatar section and the change-
+            // driven DISGUISE_MIRROR broadcast never re-fires for a late joiner.
+            // The live proxy community already reflects an active disguise.
+            pcstr comm = *iown->CharacterInfo().Community().id();
+            if (comm && std::strncmp(comm, "actor_", 6) == 0) comm += 6;
+            rpc_disguise_mirror_to(peer_netid, owner_netid, comm);
             continue;
         }
 
@@ -375,6 +383,13 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
                                      host_flags, PLANNER_PLAYER_DUMMY,
                                      /*invulnerable*/0, /*owner_netid*/get_my_snetid());
             ++bulk_count;
+
+            // Seed the host's own community to the joiner (same rationale as the
+            // per-dummy seed above — the host_own_disguise_poll broadcast only
+            // fires on change, so a late joiner never receives it).
+            pcstr host_comm = host_faction;
+            if (host_comm && std::strncmp(host_comm, "actor_", 6) == 0) host_comm += 6;
+            rpc_disguise_mirror_to(peer_netid, get_my_snetid(), host_comm);
         }
     }
 

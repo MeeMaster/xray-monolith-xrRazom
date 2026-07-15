@@ -547,6 +547,21 @@ void XrrNetManager::rpc_disguise_mirror(u64 player_netid, pcstr community)
     }
 }
 
+// Targeted variant — one peer, same wire shape. Join-time seed (emit_join_sync_to):
+// the joiner's avatar mirrors spawn from the neutral xrr_avatar section and the
+// broadcast mirror only fires on change, so without this a joiner never learns the
+// current community of the players already in the session (white party-HUD marker).
+void XrrNetManager::rpc_disguise_mirror_to(u64 to_netid, u64 player_netid, pcstr community)
+{
+    if (!is_host()) return;
+    if (!community || !community[0]) return;
+
+    XrrWriter w;
+    w.w_u64(player_netid);
+    w.w_str(community);
+    send_rpc_to(to_netid, XrrMsgType::DISGUISE_MIRROR, w.buf);
+}
+
 void XrrNetManager::rpc_broadcast_my_disguise(pcstr community)
 {
     if (!is_host()) return;

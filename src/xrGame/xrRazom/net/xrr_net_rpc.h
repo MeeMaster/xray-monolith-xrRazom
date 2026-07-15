@@ -579,7 +579,11 @@ enum class XrrMsgType : u8
     // all peers except the player it describes (a client never mirrors its own disguise;
     // its own actor community is swapped locally by vanilla). Cosmetic only — the
     // receiver's player mirror has no live AI, so this just drives faction colour /
-    // nameplate / crosshair tint.
+    // nameplate / crosshair tint. Also sent TARGETED to a joining peer
+    // (rpc_disguise_mirror_to, emit_join_sync_to) seeding every present player's current
+    // community — the broadcast only fires on change, so a late joiner would otherwise
+    // never learn it (white party-HUD marker). Receiver retains it per netid
+    // (XrrPlayerDummyRegistry::set_community → GetPeerFactionAt) besides the entity apply.
     // Payload: u64 player_netid, str community (bare).
     DISGUISE_MIRROR       = 0x8F,
 

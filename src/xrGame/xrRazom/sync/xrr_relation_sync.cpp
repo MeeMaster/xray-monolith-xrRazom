@@ -1108,13 +1108,20 @@ void xrr_handle_disguise_mirror(XrrReader& rd)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;   // host→peer only
 
+    const xr_string bare(comm.ptr, comm.len);
+    if (bare.empty()) return;
+
+    // Retain per netid regardless of whether the local avatar copy exists yet —
+    // the join seed (rpc_disguise_mirror_to) can land before the ALIFE bulk
+    // avatars spawn, and the party HUD reads this map (GetPeerFactionAt), not
+    // the entity, so it also survives the avatar going offline on a transition.
+    mgr->set_player_dummy_community(player_netid, bare.c_str());
+
     // Map the player's netid to this client's local copy of that player (the
     // peer avatar). u16(-1) = not mirrored here; never our own actor.
     const u16 local_id = mgr->player_dummy_client_id(player_netid);
     if (local_id == u16(-1)) return;
     if (CActor* a = Actor(); a && a->ID() == local_id) return;
 
-    const xr_string bare(comm.ptr, comm.len);
-    if (!bare.empty())
-        xrr_apply_disguise_community(local_id, bare.c_str());
+    xrr_apply_disguise_community(local_id, bare.c_str());
 }

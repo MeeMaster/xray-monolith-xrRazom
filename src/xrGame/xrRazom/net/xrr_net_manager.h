@@ -307,6 +307,10 @@ public:
     // disguise community onto every OTHER client's local copy. Sent to all peers except
     // player_netid (a client never mirrors its own disguise). Host-only.
     void rpc_disguise_mirror(u64 player_netid, pcstr community);
+    // Targeted DISGUISE_MIRROR — same payload, sent to ONE peer. Join seed: tells a
+    // joining peer the current community of every already-present player (host +
+    // other peers), which the broadcast variant only carries on change. Host-only.
+    void rpc_disguise_mirror_to(u64 to_netid, u64 player_netid, pcstr community);
     // Broadcast the host's OWN disguise community to all peers (player_netid = host snetid).
     void rpc_broadcast_my_disguise(pcstr community);
     void rpc_ranking_request(u32 actor_rank);
@@ -590,6 +594,8 @@ public:
     const std::unordered_map<u64, u16>& player_dummy_netid_to_client() const { return m_dummies.netid_to_client(); }
     void      set_player_dummy_armor(u64 netid, pcstr sec) { m_dummies.set_armor(netid, sec); }
     xr_string player_dummy_armor(u64 netid)          const { return m_dummies.armor(netid); }
+    void      set_player_dummy_community(u64 netid, pcstr bare) { m_dummies.set_community(netid, bare); }
+    xr_string player_dummy_community(u64 netid)      const { return m_dummies.community(netid); }
 
     // Per-frame snapshot of a connected peer's avatar: world position + facing
     // (XZ-normalized; a stand-in for the peer's camera yaw). Read by the object

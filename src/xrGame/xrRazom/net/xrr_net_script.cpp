@@ -427,6 +427,36 @@ static const char* lua_players_get_peer_outfit_at(XrrPlayersFacade* f, u32 idx_1
     return buf;
 }
 
+// Bare community for the party-list entry at idx — feeds the faction marker
+// colour. Host: PeerDb true faction (same source as GetPeerFaction — PeerDb is
+// authoritative there). Peers have no PeerDb; they read the dummy-registry
+// community retained from DISGUISE_MIRROR (join seed + live changes), keyed by
+// netid so it survives the avatar going offline during a transition.
+static const char* lua_players_get_peer_faction_at(XrrPlayersFacade* f, u32 idx_1based)
+{
+    static char buf[64];
+    buf[0] = '\0';
+    const u32 host_id = lua_players_peer_host_id_at(f, idx_1based);
+    if (host_id == INVALID_HOST_ID) return buf;
+    const u64 netid = M()->player_dummy_peer_netid(host_id);
+    if (netid == 0) return buf;
+
+    if (M()->is_host())
+    {
+        const XrrPlayerManager* pm = M()->get_player_manager();
+        const xr_string nick = pm ? pm->peer_nickname(netid) : xr_string();
+        const PeerPlayerData* pd = nick.empty() ? nullptr : M()->peer_db().find(nick.c_str());
+        if (pd && !pd->faction.empty())
+            strncpy_s(buf, sizeof(buf), pd->faction.c_str(), _TRUNCATE);
+        return buf;
+    }
+
+    xr_string comm = M()->player_dummy_community(netid);
+    if (!comm.empty())
+        strncpy_s(buf, sizeof(buf), comm.c_str(), _TRUNCATE);
+    return buf;
+}
+
 static void lua_players_send_load_level(XrrPlayersFacade*, pcstr netid_str, pcstr level,
     u32 lvid, u32 gvid, float x, float y, float z, pcstr faction)
 {
@@ -947,6 +977,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("HasPeerData",                  &lua_players_has_peer_data)
             .def("AnyPeerBeyond",                &lua_players_any_peer_beyond)
             .def("GetPeerFaction",               &lua_players_get_peer_faction)
+            .def("GetPeerFactionAt",             &lua_players_get_peer_faction_at)
             .def("SendLoadLevel",                &lua_players_send_load_level)
             .def("SendShowStart",                &lua_players_send_show_start)
             .def("SendPeerAnim",                 &lua_players_send_peer_anim)
