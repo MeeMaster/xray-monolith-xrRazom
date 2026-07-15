@@ -25,6 +25,7 @@
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "GamePersistent.h"
+#include "GametaskManager.h"
 #include "Level.h"
 #include "InventoryBox.h"
 #include "../../xrEngine/xr_object_list.h"
@@ -161,16 +162,21 @@ void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
         // lua_getfield traverses luabind __index on userdata.
         if (lua_isstring(L, -2) && (lua_istable(L, -1) || lua_isuserdata(L, -1)))
         {
-            // Only sync tasks with .t set (mirrors the Lua-side `if tma.t then` filter).
-            lua_getfield(L, -1, "t");
-            const bool has_t = !lua_isnil(L, -1);
-            lua_pop(L, 1);
+            size_t id_len = 0;
+            const char* task_id = lua_tolstring(L, -2, &id_len);
 
-            if (has_t)
+            // Only sync tasks live in the actor's PDA — queried from the ENGINE
+            // task registry, not the Lua entry's .t. The two are equivalent once
+            // check_task rebinds .t (get_task(id,true) == HasGameTask(id,true)),
+            // but after a host save-load load_state restores task_info with
+            // .t = nil until the actor binder's first tick; a peer CLIENT_READY
+            // processed in that window saw every task filtered out and joined
+            // with an empty PDA quest list. The engine registry is restored
+            // synchronously by the load itself, so it is correct from the first
+            // frame. Repeat-timeout ghost entries (Lua record, no engine task)
+            // are still skipped, matching the old .t semantics.
+            if (task_id && Level().GameTaskManager().HasGameTask(task_id, true))
             {
-                size_t id_len = 0;
-                const char* task_id = lua_tolstring(L, -2, &id_len);
-
                 lua_getfield(L, -1, "task_giver_id");
                 u32 giver_id = lua_isnil(L, -1) ? 65535u
                                                  : static_cast<u32>(lua_tointeger(L, -1));
@@ -208,7 +214,13 @@ void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
     lua_pop(L, 3);  // task_info, tm, module
 
     const u32 total = c.finish();
-    if (total == 0) return;
+    if (total == 0)
+    {
+        // Zero can be legitimate (host really has no active tasks) but was also
+        // the silent signature of the .t-filter join race — keep it visible.
+        Msg("[xrRazom] SyncJoinTasks: 0 tasks synced → peer %llu", netid);
+        return;
+    }
     Msg("[xrRazom] SyncJoinTasks: %u tasks (%u chunks) → peer %llu", total, c.chunks(), netid);
 }
 
