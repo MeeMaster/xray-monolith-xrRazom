@@ -3,6 +3,13 @@
 
 class XrrSendChannel;
 
+// Body yaw of a live object in rotateY convention (the same convention the AI
+// bulk ships in AI_YAW). getHPB heading is the negated rotateY angle for every
+// class we mirror — stalker XFORM is rotateY(m_body.current.yaw), monsters and
+// the actor likewise. Used by every ALIFE_ENTITY_ONLINE / ALIFE_ONLINE_BULK
+// writer so mirrors spawn already facing the host's heading.
+float xrr_spawn_body_yaw(class CObject* o);
+
 // ALIFE_ONLINE_BULK accumulator.
 // Send-side: caller calls begin(target_netid), add_entity(...) per online entity,
 // flush() to send the final chunk. Mid-flushes happen automatically when the
@@ -19,7 +26,7 @@ public:
     // Send-side
     void begin(u64 target_netid);
     void add_entity(u32 host_id, pcstr section,
-                    float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
+                    float x, float y, float z, float yaw, u16 gvid, u32 lvid, u8 alive,
                     pcstr weapon_section, u8 active_slot,
                     pcstr visual_name, pcstr character_name,
                     u8 body_state, u8 mental_state, u8 movement_type,

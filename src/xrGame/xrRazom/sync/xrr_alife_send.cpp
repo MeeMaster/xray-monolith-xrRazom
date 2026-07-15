@@ -40,7 +40,7 @@ extern bool g_xrr_trace_prop_sync;
 // sync/xrr_online_bulk.{h,cpp}.
 
 void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
-                                             float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
+                                             float x, float y, float z, float yaw, u16 gvid, u32 lvid, u8 alive,
                                              pcstr weapon_section, u8 active_slot,
                                              pcstr visual_name, pcstr character_name,
                                              u8 body_state, u8 mental_state, u8 movement_type,
@@ -52,6 +52,7 @@ void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
     w.w_u32(xrr_uid_for_host_id(host_id));   // never-recycled identity (peer keys mirror map on this)
     w.w_str(section);
     w.w_f32(x); w.w_f32(y); w.w_f32(z);
+    w.w_f32(yaw);   // body yaw, rotateY convention (same as the AI bulk's AI_YAW)
     w.w_u16(gvid);
     w.w_u32(lvid);
     w.w_u8(alive);
@@ -276,7 +277,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
                     const Fvector& pos = obj->Position();
                     mgr->rpc_alife_entity_online(
                         dummy_id, obj->cNameSect().c_str(),
-                        pos.x, pos.y, pos.z,
+                        pos.x, pos.y, pos.z, xrr_spawn_body_yaw(obj),
                         obj->ai_location().game_vertex_id(),
                         obj->ai_location().level_vertex_id(),
                         /*alive=*/1,
@@ -311,7 +312,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
             gvid = a->ai_location().game_vertex_id();
         }
         mgr->rpc_alife_entity_online(obj->ID(), obj->cNameSect().c_str(),
-                                     pos.x, pos.y, pos.z,
+                                     pos.x, pos.y, pos.z, xrr_spawn_body_yaw(obj),
                                      gvid, lvid, /*alive=*/1,
                                      "", 0, "", "", 0, 0, 0, 0, 0);
         return;
@@ -390,7 +391,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     }
 
     mgr->rpc_alife_entity_online(host_id, section_name,
-                                 pos.x, pos.y, pos.z,
+                                 pos.x, pos.y, pos.z, xrr_spawn_body_yaw(mon),
                                  gvid, lvid, /*alive=*/1,
                                  weapon_sec, active_slot,
                                  visual_name, char_name,

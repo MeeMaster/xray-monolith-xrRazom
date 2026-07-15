@@ -64,6 +64,7 @@ struct PendingMirrorSpawn {
     u32       sync_uid{ 0 };        // never-recycled host identity (see xrr_sync_uid.h); 0 = legacy/none
     xr_string section;
     float     x{ 0.f }, y{ 0.f }, z{ 0.f };
+    float     yaw{ 0.f };           // body yaw, rotateY convention (same as the AI bulk's AI_YAW)
     u16       gvid{ 0 };
     u32       lvid{ 0 };
     u8        alive{ 0 };

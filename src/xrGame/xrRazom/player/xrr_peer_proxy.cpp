@@ -241,7 +241,8 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
             const u16      gvid = go->ai_location().game_vertex_id();
 
             m_online_bulk.add_entity(host_id, section,
-                                     pos.x, pos.y, pos.z, gvid, lvid, /*alive=*/1,
+                                     pos.x, pos.y, pos.z, xrr_spawn_body_yaw(go),
+                                     gvid, lvid, /*alive=*/1,
                                      weapon_sec, active_slot,
                                      visual_name, char_name,
                                      /*body*/1, /*mental*/1, /*movement*/2,
@@ -274,7 +275,8 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
                 gvid = a->ai_location().game_vertex_id();
             }
             m_online_bulk.add_entity(o->ID(), o->cNameSect().c_str(),
-                                     pos.x, pos.y, pos.z, gvid, lvid, alive,
+                                     pos.x, pos.y, pos.z, xrr_spawn_body_yaw(o),
+                                     gvid, lvid, alive,
                                      "", 0, "", "", 0, 0, 0, 0, 0);
             ++bulk_count;
             continue;
@@ -329,7 +331,8 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
         }
 
         m_online_bulk.add_entity(host_id, section,
-                                 pos.x, pos.y, pos.z, gvid, lvid, alive,
+                                 pos.x, pos.y, pos.z, xrr_spawn_body_yaw(mon),
+                                 gvid, lvid, alive,
                                  weapon_sec, active_slot,
                                  visual_name, char_name,
                                  body_state, mental_state, movement_type, flags, planner_state,
@@ -376,7 +379,8 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
             u8 host_flags = derive_player_flags(a);
 
             m_online_bulk.add_entity(a->ID(), proxy_section_for_faction(host_faction),
-                                     pos.x, pos.y, pos.z, gvid, lvid, /*alive=*/1,
+                                     pos.x, pos.y, pos.z, xrr_spawn_body_yaw(a),
+                                     gvid, lvid, /*alive=*/1,
                                      weapon_sec.c_str(), active_slot,
                                      visual_name, char_name,
                                      /*body*/1, /*mental*/1, /*movement*/2,

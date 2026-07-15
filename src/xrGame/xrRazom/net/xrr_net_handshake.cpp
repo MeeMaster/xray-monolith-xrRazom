@@ -141,7 +141,10 @@
 //      stash capture also reads the RAW map-location hint (GetHintRaw), so
 //      plain string-ID hints keep localizing via the peer's display-time
 //      GetHint.
-static constexpr u8 XRR_PROTOCOL_VERSION = 45;
+//  46: ALIFE_ENTITY_ONLINE + ALIFE_ONLINE_BULK entries gain f32 body yaw
+//      (rotateY convention, after the position triple) so mirrors spawn
+//      already facing the host's heading instead of the world default.
+static constexpr u8 XRR_PROTOCOL_VERSION = 46;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag

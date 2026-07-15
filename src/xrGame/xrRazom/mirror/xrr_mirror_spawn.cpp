@@ -143,6 +143,18 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                 return true;
             }
 
+            // Facing: spawn_item leaves the CSE angle zeroed, so every mirror came
+            // up facing the world default until the first AI bulk — and a mirror
+            // whose UpdateCL never runs (dormant / post-transition scheduled-but-
+            // not-processed limbo) kept that wrong heading indefinitely. entry.yaw
+            // is rotateY-convention body yaw; the engine stores the NEGATED value:
+            // o_Angle.y feeds the spawn XFORM via setXYZ (heading = -rotateY yaw)
+            // and o_torso.yaw seeds m_body + the NET deque, which
+            // CCustomMonster::net_Spawn negates back (o_model = -o_torso.yaw).
+            se->o_Angle.y = -entry.yaw;
+            if (auto* cr = smart_cast<CSE_ALifeCreatureAbstract*>(se))
+                cr->o_torso.yaw = -entry.yaw;
+
             // Mirror/proxy entities are re-synced from the host on every level —
             // they must never persist into the peer's autosave. Clearing flCanSave
             // on the (parentless) mirror excludes it AND its child subtree (mirror

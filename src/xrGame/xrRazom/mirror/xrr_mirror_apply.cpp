@@ -968,6 +968,15 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         if ((mask & AI_POS) && mon->g_Alive() && !mon->animation_movement_controlled()
             && (!mon->processing_enabled() || updatecl_stale))
         {
+            // Facing too: UpdateCL is the ONLY other place body yaw reaches the
+            // XFORM (rotateY(NET_Last.o_model)), so a mirror stuck in this state
+            // — dormant, or the scheduled-but-not-processed post-transition limbo
+            // — kept its spawn-time heading forever. Most visible on standing
+            // NPCs: position never changes, so the frozen rotation is the whole
+            // artifact. rotateY rebuilds the rotation block; translate_over
+            // restores position after (same order as CCustomMonster::UpdateCL).
+            if (mask & AI_YAW)
+                mon->XFORM().rotateY(body_yaw);
             mon->XFORM().translate_over(pos);
             mon->spatial_move();
 
