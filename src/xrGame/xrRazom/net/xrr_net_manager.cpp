@@ -288,6 +288,40 @@ void XrrNetManager::set_game_loaded(bool loaded)
     }
 }
 
+// ── Host delegated-load main-menu block ───────────────────────────────────────
+// See xrr_engine_bridge.h for the full rationale. A dead host can press Space
+// mid-load to open the main menu; the load's Lua-VM reset then frees the menu's
+// scripted page under a live input-stack pointer -> teardown crash. This flag
+// suppresses CMainMenu::Activate(true) on the host for the duration of a
+// peer-delegated load_last_save. Armed in the RPC handler, cleared in
+// CGamePersistent::game_loaded once the loaded game is up. The time deadline is
+// a stuck-flag safety net for the case a load never completes (e.g. no save on
+// disk), so the host can never end up permanently unable to open its menu.
+static bool s_host_menu_block       = false;
+static u32  s_host_menu_block_until = 0;   // Device.dwTimeGlobal ms deadline
+
+void xrr_arm_host_menu_block()
+{
+    s_host_menu_block       = true;
+    s_host_menu_block_until = Device.dwTimeGlobal + 30000; // 30s safety net
+}
+
+void xrr_clear_host_menu_block()
+{
+    s_host_menu_block = false;
+}
+
+bool xrr_host_menu_blocked()
+{
+    if (!s_host_menu_block) return false;
+    if (Device.dwTimeGlobal > s_host_menu_block_until)   // safety expiry
+    {
+        s_host_menu_block = false;
+        return false;
+    }
+    return true;
+}
+
 void XrrNetManager::set_max_players(int n)            { m_max_players = n; }
 void XrrNetManager::set_host_auto_config(bool enabled, bool want_steam, u16 port)
 {

@@ -204,6 +204,14 @@ void CMainMenu::Activate(bool bActivate)
 
 	if (g_dedicated_server && bActivate) return;
 
+	// xrRazom: suppress opening the menu on the host while a peer-delegated
+	// load_last_save is in flight. A dead host pressing Space mid-load would
+	// create the scripted menu page against the doomed Lua VM; the load's reset
+	// frees it and leaves a dangling receiver the game_loaded intro sequencer
+	// walks into -> crash. Deactivation (bActivate==false) still runs. Inert
+	// (flag never armed) outside a host delegated load, so vanilla path is unchanged.
+	if (bActivate && xrr_host_menu_blocked()) return;
+
 	//Discord
 	discord_gameinfo.mainmenu = bActivate;
 

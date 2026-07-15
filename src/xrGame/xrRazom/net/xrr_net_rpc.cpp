@@ -425,10 +425,13 @@ static void handle_peer_load_last_save_request(lua_State* L)
     auto* mgr = XrrNetManager::get();
     if (!check_peer_save_load_allowed(L, mgr, "PEER_LOAD_LAST_SAVE_REQUEST")) return;
     Msg("[xrRazom] PEER_LOAD_LAST_SAVE_REQUEST accepted — executing load_last_save");
-    // Dismiss the menu before loading, mirroring the local main_menu:LoadLastSave() order.
-    // If the host is dead its menu is open (on the input stack); loading with it still active
-    // leaves a dangling CUIDialogWnd in the holder that the load's spawns reuse -> teardown AV.
-    // No-op when no menu is open (host alive).
+    // Arm the menu block for the whole load: a dead host can press Space mid-load to
+    // open the main menu (CMainMenu::Activate), whose scripted page the Lua-VM reset
+    // then frees under a live input-stack pointer -> the game_loaded intro sequencer
+    // walks into it and crashes. The block suppresses menu-open until game_loaded.
+    // Close any menu already open now (page still valid, before the VM reset) so an
+    // already-open menu can't ride the load either — no-op when none is open.
+    xrr_arm_host_menu_block();
     Console->Execute("main_menu off");
     Console->Execute("load_last_save");
 }

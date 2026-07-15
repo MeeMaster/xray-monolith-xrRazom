@@ -951,6 +951,18 @@ void xrr_on_alife_load(const char* game_name, bool loaded_from_save);
 // Peer-side: send PEER_LOAD_LAST_SAVE_REQUEST to host (called from CCC_LoadLastSave).
 void xrr_send_peer_load_last_save_request();
 
+// Host delegated-load main-menu suppression. A peer-delegated load_last_save
+// resets the host Lua VM over ~seconds; if the (dead) host opens its main menu
+// mid-load (Space -> CMainMenu::Activate), the scripted page is created against
+// the doomed VM, freed by the reset, and left dangling in the menu's input
+// stack -> the game_loaded intro sequencer walks into it and crashes. While the
+// block is armed, CMainMenu::Activate(true) is a no-op on the host (close still
+// runs). Armed in the RPC handler, cleared in CGamePersistent::game_loaded; a
+// time deadline auto-expires it if a load never completes. See xrr_net_manager.cpp.
+void xrr_arm_host_menu_block();
+void xrr_clear_host_menu_block();
+bool xrr_host_menu_blocked();
+
 // Telekinesis sync hooks — called from burer/poltergeist telekinesis code.
 // No-op when not hosting or no peers connected.
 void xrr_tele_on_activate  (u16 monster_id, u16 object_id, u8 monster_type, float target_height);
