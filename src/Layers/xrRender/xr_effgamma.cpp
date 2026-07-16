@@ -9,9 +9,13 @@ void CGammaControl::Update()
 	{
 		DXGI_GAMMA_CONTROL_CAPABILITIES GC;
 		DXGI_GAMMA_CONTROL G;
-		IDXGIOutput* pOutput;
+		IDXGIOutput* pOutput = nullptr;
 
-		CHK_DX(HW.m_pSwapChain->GetContainingOutput(&pOutput));
+		// xrRazom: GetContainingOutput fails with DXGI_ERROR_UNSUPPORTED when the window
+		// sits on a monitor not owned by the device's adapter (hybrid-graphics laptops,
+		// cross-adapter present). Skip hardware gamma instead of dereferencing null.
+		if (FAILED(HW.m_pSwapChain->GetContainingOutput(&pOutput)) || !pOutput)
+			return;
 		HRESULT hr = pOutput->GetGammaControlCapabilities(&GC);
 		if (SUCCEEDED(hr))
 		{
