@@ -975,8 +975,13 @@ void XrrNetManager::update_connection_health()
     if (m_is_host)
     {
         // Labelled per peer so the on-screen line names the affected player.
+        // Only watch peers that completed the join bundle (is_ready): before
+        // CLIENT_READY the peer is in the faction/loadout menu or loading the
+        // level — its link legitimately carries nothing but keepalives, which
+        // would trip the recv-silence stall ("NO RESPONSE"). is_ready is also
+        // cleared on reconnect/level change, covering those quiet phases too.
         for (const auto& p : m_players.peers())
-            if (p.conn != k_HSteamNetConnection_Invalid)
+            if (p.conn != k_HSteamNetConnection_Invalid && m_players.is_ready(p.netid))
                 conns.push_back({ p.conn, p.nickname.c_str() });
     }
     else if (m_client.is_connected())
