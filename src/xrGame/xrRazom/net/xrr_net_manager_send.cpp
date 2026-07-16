@@ -200,6 +200,15 @@ void XrrNetManager::rpc_peer_anim_item(pcstr motion, float duration, pcstr sound
     send_peer_anim(motion, 0x01u | 0x02u, duration, sound, item);
 }
 
+// Flag 0x10: the clip is authored full-body but must play as a torso-only
+// overlay (play_use_anim would otherwise route it to the full-body override,
+// freezing the legs). For stock stalker_animation.omf consumable clips —
+// currently the stoya_kurit_in2 smoking drag.
+void XrrNetManager::rpc_peer_anim_torso_item(pcstr motion, float duration, pcstr sound, pcstr item)
+{
+    send_peer_anim(motion, 0x01u | 0x02u | 0x10u, duration, sound, item);
+}
+
 void XrrNetManager::rpc_peer_anim_loop_item(pcstr motion, float duration, pcstr sound, pcstr item)
 {
     send_peer_anim(motion, 0x01u | 0x02u | 0x04u, duration, sound, item);

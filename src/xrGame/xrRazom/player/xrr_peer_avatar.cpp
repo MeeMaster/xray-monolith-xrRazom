@@ -931,10 +931,15 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
     if (!m.valid()) return;
 
     // Route by the motion's authored bone_or_part, exactly like
-    // CProxyStalker::play_peer_anim did.
+    // CProxyStalker::play_peer_anim did. Wire flag 0x10 overrides: the sender
+    // picked a full-body-authored stock clip (e.g. stoya_kurit_in2 smoking)
+    // that must still play as a torso overlay so the legs keep locomoting.
+    const bool force_torso = (flags & 0x10) != 0;
     bool full_body = true;
     if (CMotionDef* md = ka->LL_GetMotionDef(m))
         full_body = (md->bone_or_part != XRR_TORSO_PART);
+    if (force_torso)
+        full_body = false;
 
     if (full_body)
     {
@@ -970,7 +975,12 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
         // AnimTorsoPlayCallBack clears the flag.
         m_bAnimTorsoPlayed    = TRUE;
         m_current_torso       = m;
-        m_current_torso_blend = ka->PlayCycle(m, TRUE, AnimTorsoPlayCallBack, this);
+        m_current_torso_blend = force_torso
+            // Partition override for the full-body-authored clip. Explicit
+            // speed 1.f — this overload's default (0) MULTIPLIES the def
+            // speed, which would freeze the clip on frame 0.
+            ? ka->PlayCycle(XRR_TORSO_PART, m, TRUE, AnimTorsoPlayCallBack, this, 0, 1.f)
+            : ka->PlayCycle(m, TRUE, AnimTorsoPlayCallBack, this);
 
         // Duration-based release (the clips are looped, the blend end
         // callback never fires for them — see UpdateCL). Small pad so a

@@ -1244,10 +1244,12 @@ void xrr_player_quickslots_poll(XrrNetManager* mgr)
 // (xrr_core.script) — both single-use for this feature and now deleted. The
 // classification reads the config "kind" field + section-name substrings; each
 // substring is metacharacter-free, so strstr faithfully ports Lua's
-// string.find/match. The if/else order is load-bearing and matches the Lua
-// chain exactly: IsTablets precedes the other i_medical branches, IsDrink
-// precedes IsCigar (so an i_drink cigar mirrors as a drink — a pre-existing
-// quirk, kept intact), and the bare i_medical branch is the catch-all last.
+// string.find/match. The if/else order is load-bearing: IsTablets precedes
+// the other i_medical branches, and the bare i_medical branch is the
+// catch-all last. ONE deliberate departure from the Lua chain: IsCigar now
+// precedes IsDrink — every vanilla smokable (cigar*, cigarettes*) is
+// kind=i_drink, so the ported drink-first order meant the smoke anim never
+// actually played.
 void xrr_on_actor_item_use(pcstr section)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -1276,22 +1278,27 @@ void xrr_on_actor_item_use(pcstr section)
 
     pcstr motion = nullptr;
     float dur    = 0.f;
+    bool  stock_torso = false;   // full-body-authored stock clip → wire flag 0x10 (torso-only)
 
     if (medical && (has("drug_") || iss("antirad_kalium") || iss("yadylin") || iss("akvatab")))
     {                                                               // IsTablets
         motion = "xrr_use_tablets"; dur = 2.0f;
     }
-    else if (isk("i_drink"))                                         // IsDrink (matches i_drink cigars too)
+    else if ((isk("i_food") || isk("i_drink")) && cigar)            // IsCigar — must precede IsDrink:
+    {                                                               // every vanilla smokable is kind=i_drink
+        // Stock stalker smoking drag (stalker_animation.omf): authored
+        // full-body + StopAtEnd, 199 frames ≈ 6.6 s @30fps. Forced onto the
+        // torso partition on the receiver (flag 0x10) so the legs keep
+        // locomoting; duration matches the clip so the hold releases with it.
+        motion = "stoya_kurit_in2"; dur = 6.6f; stock_torso = true;
+    }
+    else if (isk("i_drink"))                                         // IsDrink
     {
         motion = "xrr_use_drink"; dur = 2.0f;
     }
-    else if ((isk("i_food") || isk("i_mutant_cooked")) && !cigar)   // IsFood
+    else if (isk("i_food") || isk("i_mutant_cooked"))               // IsFood (cigars already claimed)
     {
         motion = "xrr_use_eat"; dur = 2.0f;
-    }
-    else if ((isk("i_food") || isk("i_drink")) && cigar)            // IsCigar (i_drink already claimed above)
-    {
-        motion = "xrr_use_smoke"; dur = 3.0f;
     }
     else if (medical && (has("glucose") || has("morphine") || has("analgetic")
              || has("rebirth") || has("adrenaline") || has("stimpack") || has("salicidic")))
@@ -1311,6 +1318,9 @@ void xrr_on_actor_item_use(pcstr section)
         motion = "xrr_use_drug"; dur = 3.5f;
     }
 
-    if (motion)
+    if (!motion) return;
+    if (stock_torso)
+        mgr->rpc_peer_anim_torso_item(motion, dur, "", section);
+    else
         mgr->rpc_peer_anim_item(motion, dur, "", section);
 }

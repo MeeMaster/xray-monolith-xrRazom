@@ -144,7 +144,10 @@
 //  46: ALIFE_ENTITY_ONLINE + ALIFE_ONLINE_BULK entries gain f32 body yaw
 //      (rotateY convention, after the position triple) so mirrors spawn
 //      already facing the host's heading instead of the world default.
-static constexpr u8 XRR_PROTOCOL_VERSION = 46;
+//  47: PEER_ANIM flags gain bit 0x10 (play a full-body-authored clip as a
+//      torso-only overlay) — consumable smoke now mirrors as the stock
+//      stoya_kurit_in2 drag instead of xrr_use_smoke.
+static constexpr u8 XRR_PROTOCOL_VERSION = 47;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag
