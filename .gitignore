@@ -2,6 +2,7 @@
 .*
 !.gitignore
 !.gitattributes
+!.github
 !.claude
 .claude/settings.local.json
 .claude/settings.json
