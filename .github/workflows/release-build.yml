@@ -30,6 +30,16 @@ on:
           - DX8-AVX
           - DX8
           - All
+      name:
+        description: Build name (optional; default = date + short SHA)
+        type: string
+        required: false
+        default: ""
+  # Tag builds: push a v* tag and the tag name becomes the build name; the
+  # zip is additionally attached to a GitHub Release for that tag.
+  push:
+    tags:
+      - "v*"
 
 # contents:write because draft releases are only visible to tokens with
 # push-level access; contents:read cannot see "DB Assets" while it is a draft.
@@ -59,6 +69,23 @@ jobs:
         with:
           submodules: recursive
 
+      # Build name precedence: git tag > manual "name" input > date + short SHA.
+      # Config comes from the input on manual runs; tag pushes have no inputs
+      # and build the default DX11-AVX.
+      - name: Resolve build name and config
+        id: meta
+        shell: pwsh
+        run: |
+          $label = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" }
+                   elseif ("${{ inputs.name }}")           { "${{ inputs.name }}" }
+                   else { (Get-Date -Format "yyyyMMdd") + "-" + "${{ github.sha }}".Substring(0, 7) }
+          $label = $label -replace '[^\w.\-]', '_'   # keep it filename-safe
+          $config = "${{ inputs.config }}"
+          if (-not $config) { $config = "DX11-AVX" }
+          Write-Host "label=$label config=$config"
+          "label=$label"   >> $env:GITHUB_OUTPUT
+          "config=$config" >> $env:GITHUB_OUTPUT
+
       - name: Download DB Assets payloads
         shell: pwsh
         env:
@@ -82,16 +109,35 @@ jobs:
       - name: Build and stage zip
         shell: pwsh
         run: |
-          if ("${{ inputs.config }}" -eq "All") {
-              .\build.ps1 -NoDeploy -Zip -All
+          $label  = "${{ steps.meta.outputs.label }}"
+          $config = "${{ steps.meta.outputs.config }}"
+          if ($config -eq "All") {
+              .\build.ps1 -NoDeploy -Zip -All -ZipLabel $label
           } else {
-              .\build.ps1 -NoDeploy -Zip -Config "${{ inputs.config }}"
+              .\build.ps1 -NoDeploy -Zip -Config $config -ZipLabel $label
           }
 
       - name: Upload release zip
         uses: actions/upload-artifact@v4
         with:
-          name: xrRazom-${{ inputs.config }}
+          name: xrRazom-${{ steps.meta.outputs.config }}-${{ steps.meta.outputs.label }}
           path: _build/xrRazom-*.zip
           if-no-files-found: error
           retention-days: 14
+
+      # Tag builds also publish the zip on a GitHub Release for that tag
+      # (created if missing, zip replaced if re-run).
+      - name: Attach zip to tag release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $zip = (Get-ChildItem "_build\xrRazom-*.zip" | Select-Object -First 1).FullName
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -ne 0) {
+              gh release create $env:TAG $zip --title $env:TAG --generate-notes
+          } else {
+              gh release upload $env:TAG $zip --clobber
+          }

@@ -39,6 +39,11 @@
     (the localization.ltx override that forced ukr has been removed, so the
     base game's own language selection stays authoritative).
 
+.PARAMETER ZipLabel
+    Optional label for the -Zip artifact name: xrRazom-<Config>-<ZipLabel>.zip.
+    Defaults to a yyyyMMdd-HHmmss timestamp when omitted. CI passes the git tag
+    or the manually entered build name here.
+
 .PARAMETER NoDeploy
     CI mode: skip every deploy to the local test installs (exes, Steam/GNS
     runtime, MCM + scripts, OMF). The engine gamedata db0 is packed into
@@ -82,7 +87,8 @@ param(
     [switch] $FDDA,
     [switch] $UA,
     [switch] $XrMPE,
-    [switch] $NoDeploy
+    [switch] $NoDeploy,
+    [string] $ZipLabel = ""
 )
 
 Set-StrictMode -Version Latest
@@ -387,9 +393,9 @@ if ((Test-Path $OmfSrc) -and (-not $NoDeploy)) {
 # ── Zip artifacts ────────────────────────────────────────────────────────────
 
 if ($Zip) {
-    $ts       = Get-Date -Format "yyyyMMdd-HHmmss"
+    $label    = if ($ZipLabel) { $ZipLabel } else { Get-Date -Format "yyyyMMdd-HHmmss" }
     $cfgTag   = if ($All) { "all" } else { $Config }
-    $zipName  = "xrRazom-$cfgTag-$ts.zip"
+    $zipName  = "xrRazom-$cfgTag-$label.zip"
     $zipDir   = if ($NoDeploy) { Join-Path $Root "_build" } else { Split-Path $Root -Parent }
     $zipOut   = Join-Path $zipDir $zipName
     $stage    = Join-Path $Root "_build\_zip"
