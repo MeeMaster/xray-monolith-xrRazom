@@ -4,28 +4,14 @@
 
   Module: Warfare Patches — multi-actor auto-capture.
 
-  Vanilla warfare auto-capture (smart_terrain_warfare.process_manual_capture) is
-  keyed entirely on the single local actor: proximity is measured to
-  alife():actor().position, and the "Autocapturing <base>" message is a local
-  actor_menu.set_msg. The capture sim runs host-only (the peer NOPs
-  smart_terrain_warfare.smart_terrain_on_update in xrr_patch_client), so a peer
-  standing on an unowned base does nothing — no message, no capture.
-
-  This override (host-side) makes the proximity multi-actor: the host actor AND
-  every connected peer proxy can start / sustain a capture. The capture itself is
-  unchanged — it still spawns a warfare.actor_faction squad, i.e. the host's
-  (shared) faction, regardless of who triggered it. The "Autocapturing" message
-  is routed to whoever triggered: the host sees it locally; a peer receives it
-  over WARFARE_TIP (XrrPlayers:SendWarfareTip) and shows it via its own set_msg.
-
-  When there are no peers (single-player or host-solo) the override falls straight
-  back to the vanilla function, so baseline behaviour is unchanged.
+  Host-side override of smart_terrain_warfare.process_manual_capture: vanilla
+  keys auto-capture on the single local actor; here the host actor AND every
+  peer proxy can start/sustain a capture. With no peers it falls back to vanilla.
 ]]
 
 local _orig = nil
 
--- Find the nearest player (host actor or any peer proxy) within max_dist (XZ) of
--- a world position. Returns nil / "host" / "<netid>" (see NearestPlayerInRangeXZ).
+-- Nearest player (host actor or peer proxy) within max_dist (XZ): nil / "host" / "<netid>".
 local function trigger_near(pos, max_dist)
     local players = XrrPlayers()
     if not players then return nil end
@@ -48,15 +34,13 @@ local function announce_capture(who, smart_obj)
     end
 end
 
--- Multi-actor reimplementation of smart_terrain_warfare.process_manual_capture.
--- Structure mirrors vanilla 1:1; only the two actor-distance checks and the
--- message routing differ.
+-- Mirrors vanilla process_manual_capture 1:1; only the two actor-distance
+-- checks and the message routing differ.
 local function process_manual_capture_mp(smart)
     local stw     = smart_terrain_warfare
     local players = XrrPlayers()
 
-    -- Diverge from vanilla only on a host that actually has peers. Otherwise the
-    -- single-actor original is correct and host-solo / SP stays byte-for-byte.
+    -- Diverge only on a host with peers; host-solo / SP stays vanilla.
     if not (XrrIsHost and XrrIsHost() and players and players:GetPeerCount() > 0) then
         return _orig(smart)
     end
@@ -98,8 +82,7 @@ local function process_manual_capture_mp(smart)
 
             if (diff >= opts.auto_capture_wait_time) then
                 stw.manual_point = nil
-                -- Shared faction: capture always resolves to the host's faction
-                -- (warfare.actor_faction on the host), whoever stood on the base.
+                -- Capture always resolves to the host's (shared) faction, whoever triggered it.
                 local targeting = stw.squad_count(smart, warfare.actor_faction)
                 if (targeting < smart.max_population) then
                     local section = faction_expansions.get_spawn_section(
@@ -122,17 +105,12 @@ local function process_manual_capture_mp(smart)
 end
 
 -- ── Squad-registry warfare bridge (read by C++ XrrSquadSync) ─────────────────
--- Warfare replaces sim_squad_scripted:show() with a campaign-map display for
--- squads registered_with_warfare (whole-map / fog-of-war, no PDA gate). That
--- flag is Lua-only state the C++ host scan can't see, so the host reads the
--- registered set here once per scan and tags those squads on the wire; peers
--- then render them with the warfare rules instead of the normal same-level PDA
--- display. Off warfare, _G.WARFARE is false and the set is empty → C++ tags
--- nothing → every squad keeps the normal path (host/peer already match).
+-- Warfare's registered_with_warfare flag (whole-map display, no PDA gate) is
+-- Lua-only state; the host reads the registered set here per scan and tags
+-- those squads on the wire so peers render them with warfare rules.
 
 -- Host → C++: registered warfare squad server-ids as a count-first array
--- ({ n, id1, ..., idn }) — matches the xrr_lua_collect_table read convention on
--- the C++ side (reads out[1] as the count, then the ids).
+-- ({ n, id1, ..., idn }) — the xrr_lua_collect_table read convention.
 function xrr_collect_warfare_squads()
     local out = { 0 }
     if _G.WARFARE and warfare and warfare.registered_squads then
@@ -148,10 +126,9 @@ function xrr_collect_warfare_squads()
     return out
 end
 
--- Peer → C++: this install's own warfare map-display options (per-install
--- ui_options — each player's own fog-of-war / hide preference, not synced).
--- Returns { fog_of_war 0/1, fog_of_war_distance, hide_unfriendly 0/1 } or nil
--- when warfare options aren't loaded (C++ then defaults to whole-map + show-all).
+-- Peer → C++: this install's own warfare map-display options (not synced).
+-- { fog_of_war 0/1, fog_of_war_distance, hide_unfriendly 0/1 } or nil (C++
+-- then defaults to whole-map + show-all).
 function xrr_get_warfare_display_opts()
     local o = warfare_options and warfare_options.options
     if not (o) then return nil end
@@ -168,8 +145,7 @@ function apply()
         log("[xrRazom] xrr_patch_warfare: smart_terrain_warfare missing — skipped")
         return
     end
-    -- Guard against a double-install capturing our own override as _orig (which
-    -- would make the no-peer fallback recurse forever).
+    -- A double-install would capture our own override as _orig and recurse.
     if smart_terrain_warfare.process_manual_capture == process_manual_capture_mp then return end
     _orig = smart_terrain_warfare.process_manual_capture
     smart_terrain_warfare.process_manual_capture = process_manual_capture_mp

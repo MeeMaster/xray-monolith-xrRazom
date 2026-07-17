@@ -1,47 +1,13 @@
 --[[
   xrRazom — Disguise sync (v1 + v2)
 
-  v1 (peer faction → proxy). Vanilla gameplay_disguise.script swaps the LOCAL actor's
-  character_community when a faction outfit is equipped. The equip gate (anybody_see /
-  anybody_remember) runs against engine-populated mirror perception — Exec_Visibility +
-  memory().update DO run for mirror NPCs on a peer — so the peer's local disguise DECISION
-  is sound. But hostility toward a peer is decided by the HOST's NPCs against the peer's
-  PROXY, whose community the peer's local swap never touches. So we poll the local actor's
-  community and report changes to the host (PEER_DISGUISE); the host re-applies it onto the
-  proxy (xrr_apply_disguise_community).
-
-  v2 (host-authoritative suspicion / exposure). The vanilla suspicion machinery
-  (npc_on_update → calculate_npc_suspicion → expose_actor) is dead for a peer: a mirror
-  NPC's Lua binder (npc_on_update) never ticks (CScriptBinder::shedule_Update is gated off
-  for mirrors). So the HOST evaluates vanilla's suspicion formula against each disguised
-  proxy, using its REAL NPCs' vision. The formula's inputs split by data ownership:
-
-      suspicion = awareness × (stay_time × distance × speed) × item_factor + spike − discount
-                  └──────────────── HOST owns ────────────────┘   └─ PEER owns ─┘   └ HOST ┘
-
-  The peer reports the actor-owned half — item_factor (100 − weighted-avg of vanilla's six
-  examinate_* values, computed with the peer's own MCM weights) and spike (sudden-action
-  bump) — via PEER_DISGUISE_INPUT (~1 Hz while disguised). The host derives speed from the
-  proxy's own movement and owns awareness / distance / stay_time / best_enemy, so it runs
-  the per-NPC formula locally and, when highest suspicion > break_point, exposes: it reverts
-  the proxy community + applies the host-authoritative faction-matrix relation/goodwill hits
-  (game_relations, exactly as vanilla expose_actor) + multiplies its per-proxy memory ×10,
-  then sends DISGUISE_EXPOSE so the peer runs the LOCAL half of expose_actor (revert its own
-  community, personal reputation hit, exposed banner).
-
-  Both ends reuse vanilla gameplay_disguise (examinate_*, set_comm, get_default_comm,
-  set_msg) and vanilla's tuning (plugins\disguise.ltx + MCM). The host's per-NPC loop is
-  ported to C++ (xrr_disguise_host_tick in sync/xrr_relation_sync.cpp, ticked from
-  XrrNetManager::update — vanilla's is local + db.actor-bound); this script pushes the
-  tuning to it (refresh_host_config) and keeps the Lua-only faction-matrix expose penalty
-  (XrrDisguiseExposePenalty, called back from C++ on break_point).
-
-  Deferred to a follow-up: the fancy dynamic_news exposed tip (needs the exposing NPC's
-  name/icon, resolvable peer-side via the mirror sync-uid). A minor deviation: the peer's
-  post-expose re-disguise block is anybody_see only (mirror perception, which works), not
-  anybody_remember (host-side memory) — so a peer can re-disguise the instant it breaks LOS,
-  slightly sooner than vanilla's memory window. The host re-exposes immediately if a watcher
-  still sees it (memory ×10 keeps suspicion past break_point).
+  v1: peer reports its disguise community (PEER_DISGUISE); host re-applies it onto the
+  peer's proxy, since host NPCs judge hostility against the proxy, not the peer's actor.
+  v2: peer reports the suspicion formula inputs (item_factor, spike) via
+  PEER_DISGUISE_INPUT; the host's C++ evaluator (xrr_disguise_host_tick,
+  sync/xrr_relation_sync.cpp) runs vanilla's per-NPC suspicion formula, applies faction
+  penalties on break_point, and sends DISGUISE_EXPOSE for the peer to run the local half
+  of vanilla expose_actor.
 ]]
 
 ----------------------------------------------------------------------
@@ -49,14 +15,12 @@
 ----------------------------------------------------------------------
 
 local last_sent_comm = nil
-local last_sent_true = nil   -- last reported TRUE faction (PEER_FACTION_CHANGE); see peer_report
+local last_sent_true = nil   -- last reported TRUE faction (PEER_FACTION_CHANGE)
 local next_peer_tg   = 0
 local peer_spike     = 0   -- re-tracked locally (vanilla's gameplay_disguise spike is a file-local)
 
--- The itm_factor half of vanilla calculate_npc_suspicion: 100 − weighted average of the six
--- examinate_* values (each already gated to 0 by its own MCM enable), divided by the count
--- of enabled factors. Reuses vanilla's examinate_* verbatim (they read the peer's real actor
--- and cache into gameplay_disguise's own state) + the peer's own MCM multipliers.
+-- itm_factor half of vanilla calculate_npc_suspicion: 100 − weighted average of the
+-- six examinate_* values, using the peer's own MCM multipliers.
 local function compute_item_factor()
     local gd = gameplay_disguise
     if not gd then return 100 end
@@ -103,9 +67,8 @@ local function peer_report()
     end
     peer_spike = 0   -- vanilla resets spike every actor-update window
 
-    -- TRUE faction change (faction-leader task/dialog → set_actor_true_community). Read the
-    -- vanilla "default" community (NOT the live character_community, which a disguise swaps);
-    -- a permanent change persists host-side (PeerPlayerData::faction) via PEER_FACTION_CHANGE.
+    -- TRUE faction change: read the vanilla "default" community, NOT the live one a
+    -- disguise swaps; persists host-side via PEER_FACTION_CHANGE.
     local true_comm = get_actor_true_community and get_actor_true_community()
     if true_comm and true_comm ~= "" then
         if last_sent_true == nil then
@@ -117,13 +80,8 @@ local function peer_report()
     end
 end
 
--- HOST_FACTION_SET (host → peer): apply a host-commanded TRUE-faction change. The DRX
--- faction-change task is host-delegated, so its on_complete drx_sl_change_factions ran on
--- the host; the host suppressed its own change and redirected it here. Set the true faction
--- via vanilla update_default (sets the stored "default" community + the live community when
--- not disguised) — NOT the full set_actor_true_community, which would also recycle DRX
--- questlines locally (host-owned on a peer). The peer's faction poll (peer_report) then
--- reports the change so the host persists it + applies the proxy + mirrors to other peers.
+-- HOST_FACTION_SET (host → peer): applies via vanilla update_default, NOT
+-- set_actor_true_community, which would also recycle host-owned DRX questlines locally.
 function OnHostFactionSet(community)
     if XrrIsHost() then return end
     if not (community and community ~= "" and db.actor) then return end
@@ -150,11 +108,9 @@ function OnDisguiseExpose(is_enem, rep_hit, npc_community)
     last_sent_comm = nil   -- force an immediate community re-report so host + peer agree
 end
 
--- Peer disguise bar. Vanilla hud_update reads the script-local highest_suspicion,
--- which never moves on a peer (mirror NPCs don't run npc_on_update), so the bar
--- would sit empty. Override it to read the host-synced meter — but ONLY for a peer
--- in a session; solo and host's own disguise fall through to vanilla. Faithful copy
--- of vanilla's bar_disguise drawing + slide.
+-- Peer disguise bar: vanilla hud_update reads a script-local highest_suspicion that
+-- never moves on a peer (mirror NPCs don't run npc_on_update), so feed it from the
+-- host-synced meter instead. Solo and host fall through to vanilla.
 local hud_override_installed = false
 local orig_hud_update        = nil
 local hb_tmr, hb_val         = 0, 1
@@ -213,11 +169,8 @@ end
 ----------------------------------------------------------------------
 -- Host side: config push + expose penalty (the evaluator itself is C++)
 ----------------------------------------------------------------------
--- The per-NPC suspicion loop was promoted to xrr_disguise_host_tick
--- (sync/xrr_relation_sync.cpp), ticked from XrrNetManager::update. Lua keeps
--- the two halves that have no engine representation: reading the tuning (MCM
--- via ui_options + plugins\disguise.ltx) and the faction-matrix expose
--- penalty (game_relations tables are Lua-only).
+-- Lua keeps only what has no engine representation: reading the tuning
+-- (MCM + plugins\disguise.ltx) and the game_relations expose penalty.
 
 -- Penalty tuning (mirrors vanilla gameplay_disguise locals); loaded lazily +
 -- on option change.
@@ -254,11 +207,8 @@ local function refresh_host_config()
     host_cfg_loaded = true
 end
 
--- Called by the C++ evaluator on break_point (xrr_lua_pcall, fail-safe to 0).
--- Faction-matrix relation/goodwill hits — host-authoritative, exactly as
--- vanilla expose_actor. Only a non-enemy NPC catching a real disguise carries
--- a penalty (enemy factions were hostile anyway). Returns the reputation hit
--- the C++ side forwards to the owning peer via DISGUISE_EXPOSE.
+-- Called by the C++ evaluator on break_point (xrr_lua_pcall, fail-safe to 0). Applies
+-- vanilla expose_actor's relation/goodwill hits; returns the reputation hit for DISGUISE_EXPOSE.
 function XrrDisguiseExposePenalty(comm, true_faction, is_enem)
     if is_enem or comm == true_faction then return 0 end
     if (ui_options.get("alife/general/dynamic_relations") == true)
@@ -275,9 +225,8 @@ end
 -- Dispatch + callback registration
 ----------------------------------------------------------------------
 
--- Multi-peer cosmetic: broadcast the HOST's own disguise community to peers so their local
--- copy of the host shows the disguise faction (the host's own NPCs react natively, so this
--- is display-only). On change, like the peer poller; reverts carry the true community.
+-- Cosmetic: broadcast the host's own disguise community so peers' local copy of the
+-- host shows the disguise faction (host NPCs react natively; display-only).
 local last_host_comm = nil
 local function host_own_disguise_poll()
     local cur = character_community(db.actor)
@@ -288,15 +237,13 @@ local function host_own_disguise_poll()
     end
 end
 
--- actor_on_update entry (registered from xrr_callbacks.on_game_start). Self-throttled.
--- The heavy host work (per-NPC suspicion loop) runs in C++ from
--- XrrNetManager::update; here the host only pushes its config once and polls
--- its own cosmetic disguise broadcast.
+-- actor_on_update entry (registered from xrr_callbacks.on_game_start). Self-throttled;
+-- the heavy per-NPC suspicion loop runs in C++ from XrrNetManager::update.
 local next_host_tg = 0
 local function disguise_update_impl()
     if not db.actor then return end
     if XrrIsConnected() then          -- peer
-        install_hud_override()        -- one-time: feed the vanilla bar from the synced meter
+        install_hud_override()        -- one-time
         peer_report()
     elseif XrrIsHosted() then         -- host with peers
         local tg = time_global()
@@ -307,10 +254,8 @@ local function disguise_update_impl()
     end
 end
 
--- pcall shield: peer_report/examinate_* deref vanilla chains that a broken
--- NPC/companion mod can nil out mid-tick (same failure class as the shipped
--- gate-strand bug). Fail open — skip this tick, vanilla disguise keeps
--- running; log throttled (actor_on_update is per-frame).
+-- pcall shield: peer_report/examinate_* deref vanilla chains a broken mod can nil
+-- out mid-tick. Fail open (vanilla disguise keeps running); log throttled (per-frame).
 local next_err_tg = 0
 local function disguise_update()
     local ok, err = pcall(disguise_update_impl)
@@ -323,7 +268,6 @@ local function disguise_update()
     end
 end
 
--- Peer spike tracking (vanilla's gameplay_disguise spike is a file-local we can't read).
 local function on_item_drop(_)   peer_spike = 15 end
 local function on_weapon_zoom(_) peer_spike = 30 end
 

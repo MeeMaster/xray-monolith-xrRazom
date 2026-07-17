@@ -17,13 +17,6 @@ local function has_peer_file(peer_netid)
     return XrrPlayers():HasPeerData(nick)
 end
 
--- Join-time bulk + per-peer proxy stalker lifecycle live entirely on the C++ side:
---   XrrNetManager::emit_join_sync_to     — entity bulk + inventory packets
---   XrrNetManager::spawn_peer_proxy      — alife create + nickname/visual/weapon + sync full
---   XrrNetManager::release_peer_proxy    — alife release + entity-released broadcast
--- Inventory packets are queued on the peer side (drain_pending_inventories) until
--- each mirror is online.
-
 -- Called by DLL on the host when a new client's HELLO is accepted.
 -- Heavy sync is deferred to OnClientReady.
 function OnPlayerConnected(player_netid, nickname)
@@ -32,10 +25,8 @@ function OnPlayerConnected(player_netid, nickname)
 
     player_nicknames[player_netid] = nickname
 
-    -- No send_tip here: peer is pre-game (not yet on any level).
-    -- give_game_news called during UpdateCL → MapManager::Update iteration can
-    -- invalidate the locations vector → double-update assert crash.
-    -- The "joined" tip fires in OnClientReady once the peer is actually in-game.
+    -- No send_tip here: give_game_news for a pre-game peer can run inside
+    -- MapManager::Update iteration and crash. The "joined" tip fires in OnClientReady.
 
     if level.present() and level.name() ~= "fake_start" and db.actor then
         local pos = db.actor:position()
@@ -93,18 +84,9 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
             x, y, z, lvid, gvid)
     end
 
-    -- [DEFERRED Phase 5.6] Ongoing tasks (axr_task_manager.ongoing_tasks) —
-    -- replace with typed ONGOING_TASK_SYNC message once C++ writer is added.
 
-    -- Map spots are now shipped by the C++ XrrJoinSync::role_markers writer
-    -- from sync_join_all; mid-session deltas go through MAP_SPOT_DELTA. Faction/
-    -- warfare squad marks are host-authoritative via the squad registry
-    -- (XrrSquadSync::emit_join_bulk + SQUAD_REGISTRY). No Lua join trigger needed.
-
-    -- Stash/backpack sync — active but a no-op until xrr_patch_items is loaded.
-    -- treasure_manager.sync_all_stashes is injected by xrr_patch_items.script; the guard
-    -- below keeps this safe when it is absent. [Phase 5.6] replace internal RPC() calls
-    -- inside sync_all_stashes with a typed STASH_BULK message.
+    -- Stash/backpack sync: sync_all_stashes is injected by xrr_patch_items.script;
+    -- the guard below no-ops when it is absent.
     local stash_key = "Sync_Stashes_" .. tostring(player_netid)
     CreateTimeEvent(0, stash_key, 1, function()
         if treasure_manager and treasure_manager.sync_all_stashes then
@@ -114,9 +96,8 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
         return true
     end)
 
-    -- RF receiver: push the host's authoritative RF frequency tables (item_radio
-    -- RF_stashes / RF_targets). REPLACE bulk, so it overwrites whatever the peer's
-    -- own item_radio rolled at first-update. Broadcasts to all peers (idempotent).
+    -- RF receiver: push the host's authoritative RF frequency tables. REPLACE bulk,
+    -- so it overwrites whatever the peer's own item_radio rolled at first-update.
     local rf_key = "Sync_RF_" .. tostring(player_netid)
     CreateTimeEvent(0, rf_key, 2, function()
         if xrr_patch_radio and xrr_patch_radio.broadcast_bulk then
@@ -154,12 +135,9 @@ function OnEntityDespawnRequest(server_id)
     if not server_id or server_id == 0 or server_id == 65535 then return end
     local se = alife_object(server_id)
     if not se then return end
-    -- Deployed sleeping-bag / tent pack-up forwarded by a peer. The prop is
-    -- stash-owned (excluded from world-object sync), so removing the map spot
-    -- through the Lua binding fires the stash-removal seam → STASH_REMOVE →
-    -- every peer drops its prop anchor + marker. Do this BEFORE the release
-    -- (engine auto-cleanup of the released prop's spot never fires our seam).
-    -- The peer already swapped its own pack-up bag for the deployable locally.
+    -- Sleeping-bag / tent pack-up: the prop is stash-owned, so remove the map spot
+    -- via the Lua binding BEFORE the release — that fires the stash-removal seam
+    -- (STASH_REMOVE); engine auto-cleanup of a released prop's spot never does.
     local sec = se:section_name()
     if sec == "ph_sleepbag" or sec == "ph_tent" then
         level.map_remove_object_spot(server_id, "ui_pda2_actor_sleep_location")
@@ -194,11 +172,9 @@ function OnPeerQuicksaveRequest()
     exec_console_cmd("save " .. (user_name() or "") .. " - quicksave_" .. inc)
 end
 
--- Peer requests host to deploy a placeable on its behalf. Fired by peer's
--- xrr_patch_client when the actor deploys an itm_actor_backpack (stash) or
--- an itm_tent — peer's local alife():create is blocked. Host creates the
--- alife item, places the requested map spot, and the C++ XrrPdaSync Lua-seam
--- hook broadcasts STASH_ADD to all peers (including the requester).
+-- Peer requests host to deploy a placeable (backpack stash / tent) on its behalf —
+-- the peer's local alife():create is blocked. Host creates the alife item and map
+-- spot; the XrrPdaSync Lua-seam hook broadcasts STASH_ADD to all peers.
 function OnPeerStashDeploy(section, x, y, z, lvid, gvid, hint, spot_type, item_section)
     if not XrrIsHosted() then return end  -- host-side peer-request handler (XrrIsHost is true in solo)
     if not (section and section ~= "") then
@@ -245,18 +221,10 @@ function OnPeerStashDeploy(section, x, y, z, lvid, gvid, hint, spot_type, item_s
         .. " pos=(" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z) .. ")")
 end
 
--- Quest / NPC-PDA / achievement reward stashes funnel their (late) content
--- through treasure_manager.set_random_stash. By the time it runs the target
--- invbox is usually already online (spawn_local / nearby PDA-target boxes), so
--- the C++ box-online eager pass has long since fired against an empty cache.
--- Re-run the idempotent eager spawn right after the content lands so the loot
--- exists immediately; the items entering the box fire InventoryBox.cpp's
--- xrr_on_box_item_added hook, which broadcasts the contents to peers next tick.
--- Net effect: a peer-first open now behaves exactly like a host-first open.
---
--- Host-only at call time: try_spawn_treasure is NOPed on peers, and
--- xrr_patch_pda's received-stash handler also calls set_random_stash peer-side
--- (to draw the map hint) where it must NOT spawn anything locally.
+-- Reward stashes assign their content late via set_random_stash, usually after the
+-- target invbox is already online (the C++ box-online eager pass saw an empty cache).
+-- Re-run the eager spawn right after content lands so a peer-first open finds loot.
+-- Host-gated: peers also call set_random_stash (map hint only) and must not spawn.
 local _xrr_set_random_stash_wrapped = false
 local function xrr_wrap_set_random_stash()
     if _xrr_set_random_stash_wrapped then return end
@@ -302,11 +270,9 @@ function xrr_on_stash_cleaned(host_id)
     if treasure_manager and treasure_manager.caches then
         treasure_manager.caches[host_id] = nil
     end
-    -- Host-authoritative "Stash found" — show locally on host; the news hook
-    -- auto-broadcasts GAME_NEWS to peers. Only fire it for *real* treasures.
-    -- A player-created stash returns a non-empty backpack section; looting your
-    -- own stash must not count as "Stash found" (matches vanilla item_backpack,
-    -- which never fires the treasure news on its empty-box teardown).
+    -- Host-authoritative "Stash found" — show locally; the news hook broadcasts
+    -- GAME_NEWS to peers. Only for real treasures: a player-created stash returns
+    -- a non-empty backpack section and must not count.
     if section == "" then
         game_statistics.increment_statistic("stashes_found")
         news_manager.send_treasure(1)
@@ -338,23 +304,12 @@ function IsUsedStorage(npc)
 end
 
 -- Returns true if items were freshly spawned (caller must defer the send).
---
--- The spawn gate is treasure_manager.caches[id], NOT the loot_dropped se_save_var:
---   * caches[id] == "<sections>"  -> content planned, not yet spawned (spawn now)
---   * caches[id] == true          -> already spawned (try_spawn_treasure flips it
---                                    to true BEFORE the spawn loop, so re-entry is
---                                    a no-op — no duplicate loot)
---   * caches[id] == false / nil   -> empty or already looted
---
--- caches is persisted via treasure_manager.save_state, so this recovers a box
--- whose content was assigned in a PRIOR session but never spawned. Quest / NPC-PDA
--- "coordinate" reward stashes (purple map icon) assign their content late, via
--- set_random_stash, often AFTER the box is already online; the old loot_dropped
--- gate had two failure modes for them: (a) an empty box-online eager pass baked
--- loot_dropped=true, and (b) that flag persisted into the save, so even a fixed
--- session stayed blocked on load. The content then only ever materialised when
--- the HOST physically opened the box (physic_object_on_use_callback bypasses
--- loot_dropped), leaving a peer-first open empty. Gating on caches sidesteps both.
+-- Gate on treasure_manager.caches[id], NOT the loot_dropped se_save_var:
+--   * "<sections>" -> content planned, not yet spawned (spawn now)
+--   * true         -> already spawned (flipped before the spawn loop; re-entry no-op)
+--   * false / nil  -> empty or already looted
+-- caches is persisted, so this also recovers a box whose content was assigned in a
+-- prior session (late set_random_stash reward stashes) but never spawned.
 function xrr_ensure_box_loot(box_id)
     local box = level.object_by_id(box_id)
     if not box or not IsInvbox(box) then return false end
@@ -364,24 +319,18 @@ function xrr_ensure_box_loot(box_id)
     return true
 end
 
--- Host: true if this box is a treasure that has/had content (caches[id]==true
--- after generation). Lets the CONTAINER_CONTENTS is_treasure bit be sourced from
--- caches-state instead of "freshly spawned", so eager-gen keeps the peer's
--- host-authoritative "Stash found" path working. Empty boxes (caches==false)
--- return false -> no spurious notification.
+-- Host: true if this box is a treasure that has/had content (caches[id]==true after
+-- generation). Sources the CONTAINER_CONTENTS is_treasure bit, so eager-gen keeps
+-- the peer's host-authoritative "Stash found" path working.
 function xrr_is_treasure_box(box_id)
     return (treasure_manager and treasure_manager.caches
         and treasure_manager.caches[box_id] == true) or false
 end
 
--- Host: vanilla-equivalent stock refresh before serving a peer's TRADER_STOCK
--- request (handle_trader_stock, xrr_rpc_npc_trade.cpp). Vanilla only restocks
--- a trader near the HOST actor (npc_on_update proximity / dialog flow), so a
--- trader hundreds of metres from the host never ran buy_supplies and the peer
--- got just the natural loadout ammo. trade_manager.update self-gates on
--- resupply_time — a no-op when stock is fresh. Any spawns route through the
--- buy_supplies restock hook, which defers the stock response until the items
--- materialize (xrr_host_restock_* in xrr_trade_sync.cpp).
+-- Host: refresh stock before serving a peer's TRADER_STOCK request — vanilla only
+-- restocks traders near the HOST actor, so a distant trader never ran buy_supplies.
+-- trade_manager.update self-gates on resupply_time; restock spawns defer the stock
+-- response until the items materialize (xrr_trade_sync.cpp).
 function xrr_prepare_trader_stock(npc_id)
     local npc = level.object_by_id(npc_id)
     if npc and IsStalker(npc) and npc:alive() then
@@ -411,10 +360,6 @@ _G.OnPlayerDisconnected     = OnPlayerDisconnected
 _G.OnClientReady            = OnClientReady
 _G.IsUsedStorage            = IsUsedStorage
 _G.OnPeerStashDeploy        = OnPeerStashDeploy
--- Missing since the workshop-sync commit that introduced it: xrr_lua_call_safe
--- resolves handlers via lua_getglobal and silently no-ops when absent, so every
--- peer DESPAWN_REQUEST (workshop ingredient release, sleeping-bag pack-up) was
--- dropped on the host without a trace.
 _G.OnEntityDespawnRequest   = OnEntityDespawnRequest
 _G.OnPeerQuicksaveRequest   = OnPeerQuicksaveRequest
 _G.xrr_on_stash_cleaned     = xrr_on_stash_cleaned

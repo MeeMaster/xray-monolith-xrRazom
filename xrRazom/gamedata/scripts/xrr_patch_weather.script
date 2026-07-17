@@ -3,27 +3,18 @@
   Разом нас багато. (Together we are many.)
 
   Module: Weather / Time / Emission / Sleep Sync
-  Host-side: wraps surge/psi-storm start/stop to broadcast state changes.
-  Host-side: wraps sleep callback to broadcast time + weather after sleeping.
-  Host-side: gates sleep on peer proximity (5m), broadcasts SLEEP_BEGIN so peers fade.
-  Peer-side: suppresses autonomous weather selection (host is authoritative).
-  Peer-side: routes sleep through host (SLEEP_REQUEST), skips local time skip,
-             overrides dream_callback to keep stamina restore but drop change_game_time.
+  Host is authoritative: broadcasts surge/psi state, time and weather changes,
+  and coordinates sleep. Peers suppress autonomous weather/emission selection
+  and route sleep through the host.
 ]]
 
 local SLEEP_RADIUS = 4.0
 
--- Set by the host OnButtonSleep `forced` branch: marks a private survival nap
--- (recover locally, do NOT skip the shared world clock). Cleared when the host's
--- dream_callback override consumes it.
+-- Set by the host's forced-nap branch: private recovery, doesn't advance the shared clock.
 local _xrr_host_local_nap = false
 
--- Real-time re-entrancy guard for the sleep fade: block a second overlapping
--- trigger within this window. Deliberately NOT the actor_is_sleeping info
--- portion — vanilla dream_callback2 autosaves BEFORE clearing it, so a save
--- made mid-fade bakes actor_is_sleeping=true and it never clears on load, which
--- would wrongly block sleep forever after such a load. A local resets to 0 on
--- VM reload (save/load reinitialises Lua), so a stuck-portion can't poison it.
+-- Real-time re-entrancy guard for the sleep fade. Not the actor_is_sleeping
+-- info portion: a mid-fade autosave would bake it in and block sleep forever after load.
 local SLEEP_GUARD_MS        = 10000
 local _xrr_sleep_guard_until = 0
 
@@ -36,15 +27,9 @@ local function _xrr_arm_sleep_guard()
 end
 
 -- ── Peer co-op sleep drain-rate fix ─────────────────────────────────────────
--- Satiety/health/power drain rates are gated by CActorCondition::IsSleeping() ==
--- HasInfo("actor_is_sleeping") (satiety_v is 3.3× satiety_v_sleep). The host
--- advances its clock INSIDE the vanilla sleep fade, so the condition tick that
--- consumes the multi-hour jump sees actor_is_sleeping set → SLEEP rates. On the
--- peer the jump arrives async via OnTimeChanged, and the tick that consumes it
--- lands AFTER dream_callback2 cleared actor_is_sleeping → AWAKE rates, so hunger
--- craters (white→red). Fix: on a coordinated sleep keep actor_is_sleeping set
--- until BOTH the fade ended and the jump was applied, then hold a few more
--- seconds so the consuming tick runs at the SLEEP rate, matching the host.
+-- Drain rates are SLEEP-rate only while actor_is_sleeping is set, but the host's
+-- clock jump reaches the peer async (OnTimeChanged) after vanilla clears the flag —
+-- hold it until both the fade ended and the jump was consumed.
 local _xrr_psleep_hold      = false
 local _xrr_psleep_jump_done = false
 local _xrr_psleep_fade_done = false
@@ -53,8 +38,7 @@ local function _xrr_psleep_release_check()
     if not _xrr_psleep_hold then return end
     if db.actor then db.actor:give_info_portion("actor_is_sleeping") end
     if not (_xrr_psleep_jump_done and _xrr_psleep_fade_done) then return end
-    -- Both halves done: hold across the (post-fade) condition tick that consumes
-    -- the jump, then release. Observed consume lag ≈1.4s after fade end; 3s covers it.
+    -- Hold across the post-fade condition tick that consumes the jump (~1.4s lag; 3s covers it).
     CreateTimeEvent("xrr_psleep", "release", 3, function()
         if db.actor then disable_info("actor_is_sleeping") end
         _xrr_psleep_hold = false
@@ -62,8 +46,8 @@ local function _xrr_psleep_release_check()
     end)
 end
 
--- Arm at the start of a peer coordinated-sleep fade (OnSleepBegin). The safety
--- release guarantees the flag can't stick if the host's OnTimeChanged never lands.
+-- Armed at the start of a peer coordinated-sleep fade; the safety release
+-- keeps the flag from sticking if OnTimeChanged never lands.
 local function _xrr_psleep_arm()
     _xrr_psleep_hold      = true
     _xrr_psleep_jump_done = false
@@ -98,22 +82,13 @@ end
 -- ============================================================
 -- EMISSION (surge / psi-storm) STATE SYNC
 -- ============================================================
--- A surge/psi-storm is a pure function of one anchor: inited_time. Every stage
--- (begin / siren / impact / quakes / waves / end at diff_sec >= duration) is
--- gated on
---     diff_sec = ceil(game_time:diffSec(inited_time) / level.get_time_factor())
--- so replicating the host's inited_time onto the peer makes its own (unblocked)
--- update loop resume the surge at exactly the host's phase — the same mechanism
--- vanilla save/load uses. We send the host's inited_time components verbatim
--- (Y/M/D/h/mi/s); the peer set()s them directly. Components, not an elapsed
--- offset: the engine's generate_time() takes only unsigned fields, so a
--- "now − elapsed" subtraction would wrap on the second underflow. The END is
+-- Replicating the host's inited_time anchor resumes the peer's update loop at the
+-- host's exact phase (same mechanism as vanilla save/load). Wire carries Y/M/D/h/mi/s,
+-- not an elapsed offset, since generate_time() only takes unsigned fields. END is
 -- never synced — the peer's own timer drives it so the afterglow FX plays out.
 
 -- Shared "local nap" dream body (host forced-nap + peer sleep): vanilla
--- dream_callback minus level.change_game_time — cam effector, stamina restore,
--- actor_on_sleep. The world clock is host-owned and advanced elsewhere
--- (host: vanilla path; peer: OnTimeChanged from the host's dream_callback2).
+-- dream_callback minus level.change_game_time — the world clock is host-owned.
 local function local_nap_dream()
     local GUI = ui_sleep_dialog.GUI
     if GUI and GUI.forced then
@@ -126,14 +101,12 @@ local function local_nap_dream()
     SendScriptCallback("actor_on_sleep", hours)
 end
 
--- Normal (non-surge) time factor, read from config like surge_manager does. The
--- peer can't capture it at apply time (its clock is already at surge rate during
--- join) and the host's game_time_factor isn't on the wire, so reconstruct it from
--- the fingerprint-matched alife.ltx. Restored by the peer's own end_surge.
+-- Normal (non-surge) time factor from alife.ltx: the peer can't capture it at
+-- apply time (its clock may already run at surge rate during join).
 local NORMAL_TF = ini_file("alife.ltx"):r_float_ex("alife", "time_factor") or 6
 
--- Host send: ship the manager's running state + inited_time anchor. start()/
--- end_surge self-skip on invalid levels, so trust mgr.started for `active`.
+-- Host send: start()/end_surge self-skip on invalid levels, so trust
+-- mgr.started for `active`.
 local function send_emission_state(is_psy, mgr)
     if mgr and mgr.started and mgr.inited_time then
         local Y, M, D, h, mi, s, ms = 0, 0, 0, 0, 0, 0, 0
@@ -161,21 +134,18 @@ function xrr_collect_emission_state()
         end
     end
     pack(surge_manager.get_surge_manager(), 1)
-    -- Gate on PSI_CLASS (not just module existence) like the resolver above:
-    -- a module without a recognized manager class has no usable get_ accessor.
+    -- Gate on PSI_CLASS: the module can exist without a recognized manager class.
     pack(PSI_CLASS and psi_storm_manager.get_psi_storm_manager(), 8)
     return out
 end
 
--- Peer-side: resume a surge/psi to the host's anchor. Reuses vanilla start() for
--- all setup, then overwrites inited_time with the host's so the local update loop
--- replays from the host's current phase. active=false is a deliberate no-op (the
--- peer's timer owns the end). Idempotent: a duplicate on a running surge re-anchors.
+-- Peer-side: vanilla start(), then overwrite inited_time with the host's anchor.
+-- active=false is a no-op (the peer's timer owns the end); a duplicate on a
+-- running surge just re-anchors.
 local function xrr_apply_emission(mgr, active, Y, M, D, h, mi, s)
     if not mgr or not active then return end
-    -- Force _state_loaded so the peer's update() override (which calls
-    -- initialize() — resetting started=false — whenever _state_loaded is false)
-    -- can't wipe the surge we are about to start on its next tick.
+    -- Force _state_loaded so the peer's update() override (re-initialize()
+    -- while it's false) can't wipe the surge on its next tick.
     if not mgr._state_loaded then
         mgr:initialize()
         mgr._state_loaded = true
@@ -184,28 +154,23 @@ local function xrr_apply_emission(mgr, active, Y, M, D, h, mi, s)
         mgr:start(true, true)
         if not mgr.started then return end  -- start() self-skipped (invalid level / option off)
     end
-    -- inited_time = host's exact anchor. Same components → same CTime, so the
-    -- peer's diff_sec matches the host's.
     if Y and Y > 0 then
         local t = game.get_game_time()
         t:set(Y, M, D, h, mi, s, 0)
         mgr.inited_time = t
     end
-    -- vanilla start() captured game_time_factor = current factor (already the
-    -- surge rate during join) — fix it so the peer's end_surge restores normal.
+    -- vanilla start() captured the current factor (already surge rate during
+    -- join) — fix it so the peer's end_surge restores normal.
     mgr.game_time_factor = NORMAL_TF
 end
 
 -- ============================================================
 -- ANABIOTIC (co-op emission ride-out)
 -- ============================================================
--- Vanilla anabiotic skips ~40 min of world clock to fast-forward through an
--- emission. In a session that desyncs the shared clock, so we strip the time
--- skip / surge-end / forced-weather and instead let anabiotic_in_process (the
--- info portion that flips the surge `survive` condlist to "true") persist until
--- the emission actually ends — the actor rides it out immune in real time.
--- Fade, sound mute, psy reset, and the in-combat use block are vanilla code
--- paths we don't touch. _orig captured in apply_anabiotic (after all scripts load).
+-- Vanilla anabiotic skips ~40 min of world clock, desyncing the shared clock.
+-- Instead strip the time skip / surge-end / forced-weather and let
+-- anabiotic_in_process persist until the emission ends — the actor rides it
+-- out immune in real time. _orig captured in apply_anabiotic (after all scripts load).
 local _orig_ana_cb, _orig_ana_cb2
 
 local _ana_active      = false
@@ -225,10 +190,8 @@ local function _ana_emission_active()
     return false
 end
 
--- Clears anabiotic_in_process once the emission the actor is riding out ends.
--- Latches on having seen an active emission so a pop during the warning phase
--- doesn't clear early; grace covers "popped with nothing incoming"; the cap is
--- a safety net. Runs per-process (host + peer each own their surge manager).
+-- Clears anabiotic_in_process once the emission ends; latches on having seen it
+-- active so a pop during the warning phase doesn't clear early.
 local function _ana_poll()
     local tg = time_global()
     if tg < _ana_next_check then return end
@@ -247,22 +210,16 @@ local function _ana_poll()
             _ana_seen_surge = false
         end
     elseif _ana_in_session() and has_alife_info("anabiotic_in_process") then
-        -- Flag present but we never popped anabiotic locally (_ana_active is set
-        -- at use). Runtime give/disable is blocked, so this can only have arrived
-        -- via the join-bulk info-portion snapshot — strip it so a peer joining
-        -- mid-host-anabiotic doesn't inherit permanent immunity. disable_info is
-        -- also block-listed, so this clear stays local (no echo to the host).
+        -- Flag without a local pop can only come from the join-bulk snapshot —
+        -- strip it so a joining peer doesn't inherit permanent immunity
+        -- (disable_info is block-listed, so the clear stays local).
         disable_info("anabiotic_in_process")
     end
 end
 
--- The surge `survive` condlist only blocks the lethal HP wave. Psi-storm psy
--- damage flows through arszi_psy.actor_on_before_hit (type 4 / Telepatic),
--- which drains actor_psy_health and never checks anabiotic_in_process. Vanilla
--- dodged it by time-skipping past the storm; riding it out exposes every tick.
--- Neutralise psy hits while the flag is held. Order-independent vs arszi's own
--- handler: zero the power (no drain if we run first) AND restore psy-health (undo
--- the drain if we run after) — arszi resets psy to full on anabiotic use anyway.
+-- The surge `survive` condlist only blocks the HP wave; psi-storm psy damage
+-- flows through arszi_psy.actor_on_before_hit and never checks the flag, so
+-- zero the power and restore psy-health directly.
 local function _ana_before_hit(s_hit)
     if not _ana_in_session() then return end
     if not s_hit or s_hit.type ~= 4 then return end   -- 4 == Telepatic (matches arszi_psy)
@@ -273,10 +230,9 @@ local function _ana_before_hit(s_hit)
     end
 end
 
--- Arms the ride-out tracker the instant anabiotic is used (same dispatch that
--- sets anabiotic_in_process), so a locally-popped flag is unambiguous: _ana_active
--- true means "ours", false-with-flag means "arrived via join-bulk sync" (the poll
--- strips those). Arming at use — not in anabiotic_callback — also covers the fade-in.
+-- Arm the ride-out tracker at item use: _ana_active distinguishes a local pop
+-- from a join-bulk-synced flag, and arming here (not in anabiotic_callback) also
+-- covers the fade-in.
 local function _ana_on_item_use(item)
     if not _ana_in_session() then return end
     if not item or item:section() ~= "drug_anabiotic" then return end
@@ -295,30 +251,22 @@ local function apply_anabiotic()
         return
     end
 
-    -- anabiotic_in_process is a per-actor transient flag (emission immunity for
-    -- the user only). Without this it would replicate via the info-portion give/
-    -- disable sync and make the OTHER player immune too. Blocked on both send
-    -- paths, per-process — call on host and peer alike.
+    -- anabiotic_in_process is per-actor; unblocked it would replicate via the
+    -- info-portion sync and make the OTHER player immune too.
     if XrrNet() and XrrNet().BlockInfoPortion then
         XrrNet():BlockInfoPortion("anabiotic_in_process")
     end
 
-    -- Fires when the fade-in finishes. Co-op: drop the time skip / surge-end /
-    -- weather change; just play the vanilla fade-out (brief blackout) and arm
-    -- the ride-out tracker. anabiotic_in_process was already set on use and
-    -- keeps the actor immune via the surge `survive` condlist until _ana_poll
-    -- clears it at emission end.
+    -- Fires when the fade-in finishes. Co-op: drop the vanilla time skip /
+    -- surge-end / weather change; just play the fade-out.
     bind_stalker_ext.anabiotic_callback = function()
         if not _ana_in_session() then return _orig_ana_cb() end
-        -- Ride-out tracker is armed at item-use (_ana_on_item_use), which also
-        -- covers this fade-in window. Here we only drop the vanilla time skip /
-        -- surge-end / weather change and play the fade-out.
         level.add_cam_effector("camera_effects\\surge_01.anm", 10, false,
             "bind_stalker_ext.anabiotic_callback2")
     end
 
-    -- Fires when the fade-out finishes. Co-op: restore UI + sound but DON'T
-    -- clear anabiotic_in_process — _ana_poll owns clearing it at emission end.
+    -- Fires when the fade-out finishes. Restore UI + sound but DON'T clear
+    -- anabiotic_in_process — _ana_poll owns clearing it at emission end.
     bind_stalker_ext.anabiotic_callback2 = function()
         if not _ana_in_session() then return _orig_ana_cb2() end
         xr_effects.enable_ui(db.actor, nil)
@@ -347,8 +295,7 @@ end
 local function apply_host()
     function surge_manager.CSurgeManager:start(manual, force)
         _orig_surge_start(self, manual, force)
-        -- send_emission_state reads self.started, so a host start() that
-        -- self-skipped (invalid level) correctly broadcasts active=false.
+        -- A self-skipped start() (invalid level) broadcasts active=false via mgr.started.
         send_emission_state(false, self)
         return true
     end
@@ -380,13 +327,9 @@ local function apply_host()
         return true
     end
 
-    -- Host dream_callback override: only the forced/survival nap path diverges
-    -- from vanilla. A private nap recovers locally (stamina + actor_on_sleep)
-    -- but must NOT advance the shared world clock — the host owns the clock and
-    -- one player's exhaustion can't fast-forward everyone's time (this mirrors
-    -- the peer's dream_callback, which never calls change_game_time). Voluntary/
-    -- coordinated sleep leaves the flag false and falls through to vanilla
-    -- (which advances the clock; dream_callback2 then broadcasts the new time).
+    -- Forced/survival nap recovers locally but must not advance the shared clock
+    -- (one player's exhaustion can't fast-forward everyone's time). Voluntary
+    -- sleep falls through to vanilla.
     ui_sleep_dialog.dream_callback = function()
         if not _xrr_host_local_nap then
             return _orig_dream_cb()
@@ -395,15 +338,9 @@ local function apply_host()
         local_nap_dream()
     end
 
-    -- Wrap OnButtonSleep:
-    --   * Forced sleep (GUI.forced ~= nil — survival exhaustion / consumables):
-    --     a PRIVATE local recovery nap. Run the vanilla fade only; do NOT
-    --     broadcast SLEEP_BEGIN and (via the dream_callback override above) do
-    --     NOT skip the shared clock. A host eating high-sleepiness food must not
-    --     fade every peer / skip the world clock.
-    --   * Voluntary sleep: gate on peer proximity (5m), broadcast SLEEP_BEGIN so
-    --     peers fade in lockstep, then run vanilla (fade + clock skip + the
-    --     dream_callback2 time/weather broadcast).
+    -- Forced sleep = private nap: no SLEEP_BEGIN, no shared-clock skip. Voluntary
+    -- sleep gates on peer proximity, broadcasts SLEEP_BEGIN so peers fade in
+    -- lockstep, then runs vanilla.
     function ui_sleep_dialog.UISleep:OnButtonSleep()
         local forced = self.forced or (ui_sleep_dialog.GUI and ui_sleep_dialog.GUI.forced)
         if forced then
@@ -427,12 +364,8 @@ local function apply_host()
         _orig_sleep_btn(self)
     end
 
-    -- Broadcast weather to peers whenever select_weather runs (hourly transitions,
-    -- forced post-emission change, sleep, etc.). This is the single source of truth.
-    -- The forced bit must mirror what the host's engine actually did: vanilla's
-    -- forced_weather_change_on_time_change flips `now` to true INSIDE select_weather
-    -- (after our argument was captured), so read it before calling through —
-    -- otherwise the host snaps while telling peers it blended.
+    -- Read the forced bit BEFORE calling through: vanilla flips `now` to true
+    -- inside select_weather — otherwise the host snaps while telling peers it blended.
     local WM = level_weathers.WeatherManager
     if WM then
         local _orig_select = WM.select_weather
@@ -446,15 +379,12 @@ local function apply_host()
     end
 end
 
--- Host-side helper used by OnPeerSleepRequest: runs the same flow as if the
--- host pressed Sleep itself with `hours` forced, but skips the proximity
--- gate (already validated by the requesting peer) and the BroadcastSleepBegin
--- (the caller already sent it). Calls the captured _orig_sleep_btn directly
--- to bypass the OnButtonSleep wrap.
+-- Used by OnPeerSleepRequest. Proximity was already validated by the requester
+-- and SLEEP_BEGIN already sent, so call _orig_sleep_btn directly, bypassing the
+-- OnButtonSleep wrap.
 local function _xrr_host_sleep_now(hours)
     if not db.actor then return end
-    -- Re-entrancy guard: don't stack a second coordinated sleep on a fade still
-    -- in flight.
+    -- Don't stack a second coordinated sleep on a fade still in flight.
     if _xrr_sleep_in_progress() then
         printf("[xrRazom][Sleep] HOST already sleeping — coalesced duplicate coordinated sleep")
         return
@@ -472,18 +402,16 @@ end
 -- PEER PATCHES
 -- ============================================================
 local function apply_peer()
-    -- Block autonomous surge/psi-storm START on peer — host initiates via EMISSION.
-    -- END is NOT blocked: the peer's own timer drives the full lifecycle (weather FX,
-    -- waves, afterglow). Host's EMISSION(false) acts as a safety-net correction.
+    -- Block autonomous surge/psi START on peer — host initiates via EMISSION.
+    -- END is not blocked: the peer's own timer drives the full lifecycle.
     function surge_manager.CSurgeManager:start(manual, force)
         if not force then return true end
         _orig_surge_start(self, manual, force)
         return true
     end
 
-    -- Peer skips fake_start so actor_binder:load() never runs, which means
-    -- surge/psi _state_loaded is never set. Without it, every update() tick
-    -- re-calls initialize() which resets started=false, killing any emission.
+    -- Peer skips fake_start, so _state_loaded is never set; without this every
+    -- update() tick re-calls initialize() (started=false), killing any emission.
     function surge_manager.CSurgeManager:update()
         if not self._state_loaded then
             self:initialize()
@@ -510,11 +438,9 @@ local function apply_peer()
         end
     end
 
-    -- Suppress autonomous weather cycle on peer.
-    -- Host sends WEATHER_SYNC which triggers forced re-selection.
-    -- Cannot call get_weather_manager() here — ALife isn't alive yet during on_game_start.
-    -- Patch the class method directly; the instance inherits it when created later.
-    -- Allow the first call through (initializes levelWeather etc.), block after that.
+    -- Suppress autonomous weather cycle on peer (host WEATHER_SYNC drives it).
+    -- Patched here because get_weather_manager() isn't available yet during
+    -- on_game_start; first call passes through to initialize levelWeather.
     local WM = level_weathers.WeatherManager
     if WM then
         local _orig_select = WM.select_weather
@@ -532,12 +458,8 @@ local function apply_peer()
         end
     end
 
-    -- Wrap OnButtonSleep on peer:
-    --   * Forced sleep (status_sleep/status_thirst): local recovery nap — run
-    --     vanilla flow; the dream_callback override below skips the time skip.
-    --     No proximity gate, no SendSleepRequest.
-    --   * Voluntary sleep: gate on 5m, close dialog, ask host to coordinate.
-    --     Peer waits for host's SLEEP_BEGIN before fading.
+    -- Forced sleep: local recovery nap. Voluntary sleep: gate on proximity,
+    -- close the dialog, send SLEEP_REQUEST and wait for the host's SLEEP_BEGIN.
     function ui_sleep_dialog.UISleep:OnButtonSleep()
         local forced = self.forced or (ui_sleep_dialog.GUI and ui_sleep_dialog.GUI.forced)
         if forced then
@@ -561,16 +483,13 @@ local function apply_peer()
         XrrWorld():SendSleepRequest(hours)
     end
 
-    -- Override dream_callback on peer: skip level.change_game_time (host owns
-    -- the world clock; OnTimeChanged from the host-side dream_callback2 wrap
-    -- applies the new time during the faded window). Keep stamina restore and
-    -- the actor_on_sleep callback — those are local-actor concerns.
+    -- Skip level.change_game_time (host owns the clock; OnTimeChanged applies
+    -- it during the fade). Stamina restore and actor_on_sleep stay local.
     ui_sleep_dialog.dream_callback = local_nap_dream
 
-    -- Override dream_callback2 on peer: vanilla runs (re-enable UI/sound, disable
-    -- infos), then mark the fade as ended for the drain-rate fix. Vanilla clears
-    -- actor_is_sleeping here; _xrr_psleep_release_check re-sets it until the host's
-    -- clock jump has been applied+consumed, so satiety drains at the SLEEP rate.
+    -- Mark the fade ended for the drain-rate fix: vanilla clears
+    -- actor_is_sleeping here; _xrr_psleep_release_check re-holds it until the
+    -- host's clock jump has been applied and consumed.
     ui_sleep_dialog.dream_callback2 = function()
         _orig_dream2()
         _xrr_psleep_fade_done = true
@@ -589,9 +508,9 @@ function OnTimeChanged(delta_sec, host_tf)
         local rem   = delta_sec - days * 86400
         local hours = math.floor(rem / 3600)
         local mins  = math.floor((rem - hours * 3600) / 60)
-        -- Ensure the peer is flagged as sleeping across a sleep clock jump so the
-        -- condition tick that consumes it drains at the SLEEP rate (see the Peer
-        -- co-op sleep drain-rate fix above). No-op for non-sleep syncs (hold false).
+        -- Flag the peer as sleeping across the clock jump so the condition tick
+        -- that consumes it drains at the SLEEP rate (drain-rate fix above).
+        -- No-op for non-sleep syncs (hold false).
         if _xrr_psleep_hold and db.actor then
             db.actor:give_info_portion("actor_is_sleeping")
         end
@@ -613,13 +532,10 @@ function OnWeatherChanged(forced, weather_name)
         if psi_storm_manager and psi_storm_manager.is_started() then return end
     end
     if weather_name and weather_name ~= "" then
-        -- Honor the host's forced/deferred semantics. Hourly transitions arrive
-        -- deferred: the engine keeps the current blend pair and folds the new
-        -- file in at the next env-section boundary — the same game-time boundary
-        -- the host crosses (clock is synced), so everyone blends in lockstep.
-        -- Do NOT force here: that snaps peers instantly while the host eases over,
-        -- leaving the host visibly behind for up to two game hours. Join sync and
-        -- sleep/post-emission changes still arrive forced.
+        -- Honor the host's forced/deferred semantics. Deferred hourly transitions
+        -- fold in at the same env-section boundary the host crosses (clock is
+        -- synced), so everyone blends in lockstep — forcing here would snap
+        -- peers ahead of the host's own blend.
         level.set_weather(weather_name, forced and true or false)
     else
         _G.xrr_weather_forced = true
@@ -636,7 +552,7 @@ function OnEmissionPsy(is_psy, active, Y, M, D, h, mi, s)
         local ps = psi_storm_manager and psi_storm_manager.get_psi_storm_manager()
         xrr_apply_emission(ps, active, Y, M, D, h, mi, s)
         -- active=false is a no-op: the peer's own timer drives finish() naturally,
-        -- preserving the afterglow weather_fx. Host's EMISSION(false) is a safety net.
+        -- preserving the afterglow weather_fx.
     else
         local sm = surge_manager.get_surge_manager()
         xrr_apply_emission(sm, active, Y, M, D, h, mi, s)
@@ -644,20 +560,17 @@ function OnEmissionPsy(is_psy, active, Y, M, D, h, mi, s)
 end
 
 -- Join-time variant: carries the host's surge anchor so a mid-surge joiner
--- resumes at the host's phase. Ignores netid (it's "for us" by definition).
+-- resumes at the host's phase. netid is unused ("for us" by definition).
 function OnEmissionPsyTarget(netid, is_psy, active, Y, M, D, h, mi, s)
     OnEmissionPsy(is_psy, active, Y, M, D, h, mi, s)
 end
 
--- Host-side handler: a peer asked to sleep. Peer already validated proximity
--- from its own view, so don't re-gate here — broadcast SLEEP_BEGIN so all
--- peers (including the requester) fade, then run the host's local sleep
--- chain (advances world clock and triggers SendTimeChanged via the
--- dream_callback2 wrap).
+-- Host-side handler: a peer asked to sleep. Proximity was already validated by
+-- the requester, so broadcast SLEEP_BEGIN so all peers fade, then run the
+-- host's local sleep chain.
 function OnPeerSleepRequest(hours)
-    -- Coalesce: if a sleep is already in flight on the host, ignore the request
-    -- rather than broadcast a second SLEEP_BEGIN (which would double-fade every
-    -- peer). The requester can retry once the current fade clears.
+    -- Coalesce: ignore if a sleep is already in flight rather than broadcast a
+    -- second SLEEP_BEGIN (would double-fade every peer).
     if _xrr_sleep_in_progress() then
         printf("[xrRazom][Sleep] HOST recv SLEEP_REQUEST hours=%s but already sleeping — ignored", hours)
         return
@@ -667,14 +580,13 @@ function OnPeerSleepRequest(hours)
     _xrr_host_sleep_now(hours)
 end
 
--- Peer-side handler: host has begun a coordinated sleep. Play fade FX
--- locally without a dialog. Vanilla dream_callback (overridden on peer to
--- skip change_game_time) chains into dream_callback2 which restores UI/sound.
--- World clock change arrives via OnTimeChanged during the faded window.
+-- Peer-side handler: host has begun a coordinated sleep. Play fade FX locally
+-- without a dialog; world clock change arrives via OnTimeChanged during the
+-- faded window.
 function OnSleepBegin(hours)
     if not db.actor then return end
-    -- Re-entrancy guard: if we're already mid-fade (own forced nap or a prior
-    -- SLEEP_BEGIN still running), don't start a second overlapping fade.
+    -- Re-entrancy guard against an overlapping fade (own forced nap or a prior
+    -- SLEEP_BEGIN still running).
     if _xrr_sleep_in_progress() then
         printf("[xrRazom][Sleep] PEER recv SLEEP_BEGIN hours=%s but already sleeping — coalesced", hours)
         return

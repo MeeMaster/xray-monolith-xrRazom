@@ -2,26 +2,10 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Help-wounded dialog actions, delegated peer → host.
-
-  The peer SEES the wounded dialog via the NPC pstor snapshot that rides the
-  dialog-lock grant (NPC_LOCK_RESULT, xrr_rpc_npc_trade.cpp) plus the
-  xr_wounded.is_wounded pstor fallback in xrr_patch_client.script. The heal
-  actions themselves mutate host-authoritative state — the wound manager's
-  medkit unlock (what makes the NPC eat the medkit and get up), the medkit
-  spawned inside the NPC, and the NPC→player relation — so a peer forwards
-  them through the SendQuestAccept pseudo-id channel (same mechanism as
-  xrr_patch_companions / the DRX story dialogs) and only consumes the item
-  from its OWN inventory locally (peer-authoritative side).
-
-  Relation targeting: vanilla aims set_relation at db.actor. On the host
-  handler that would befriend the NPC to the HOST for a peer's good deed, so
-  the handler resolves the acting peer's proxy via _G.xrr_quest_accept_conn
-  (exposed by OnQuestAccept) → XrrPlayers():GetPeerLocalIdByConn and aims the
-  relation change there; RELATION_SYNC carries it back to the peer.
-
-  The "wounded_helped" statistic is incremented on the PEER (it's the peer's
-  deed); the host handler deliberately skips it.
+  Help-wounded dialog actions, delegated peer → host: the heal effects
+  (medkit unlock, item spawn, NPC relation) are host-authoritative, so a
+  peer forwards them via SendQuestAccept and only consumes its own item
+  locally.
 ]]
 
 local MEDKITS = { "medkit", "medkit_army", "medkit_scientic" }
@@ -37,8 +21,7 @@ local function acting_peer_proxy()
 end
 
 -- HOST: vanilla dialogs.transfer_medkit body against the real NPC, relation
--- aimed at the acting peer's proxy. (The actor→NPC medkit transfer half
--- happened on the peer; here the NPC just gets its usable medkit_script.)
+-- aimed at the acting peer's proxy (item consumption already happened on the peer).
 local function host_help_medkit(npc_host_id)
     local npc = npc_host_id and level.object_by_id(npc_host_id)
     if not npc or not npc:alive() then
@@ -87,9 +70,8 @@ function apply()
     -- PEER: forward the dialog actions to the host.
     if XrrIsHost() then return end
 
-    -- Consume ONE item of the first matching section from the peer's own
-    -- inventory (nil target = release; the NPC-side item is spawned by the
-    -- host handler). Mirrors the vanilla search order.
+    -- Consume one item of the first matching section from the peer's own
+    -- inventory; mirrors vanilla's search order.
     local function consume_own(sections)
         for i = 1, #sections do
             if db.actor:object(sections[i]) then
@@ -116,9 +98,7 @@ function apply()
     end
 
     dialogs.transfer_medkit = peer_transfer_medkit
-    -- Same host effects minus the statistic in vanilla; keep the peer/host
-    -- split identical to the medkit path (statistic parity with vanilla is
-    -- "medkit yes, hip no").
+    -- No statistic bump here, matching vanilla parity (medkit only, not hip-transfer).
     dialogs.transfer_medkit_to_hip = function(first_speaker, second_speaker)
         consume_own(MEDKITS)
         forward("__help_wounded")

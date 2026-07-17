@@ -4,48 +4,36 @@
 
   Fast-travel / backpack-travel time-advance suppression (co-op).
 
-  The world clock is host-owned; only *coordinated* actions (sleep) move it
-  (see xrr_patch_weather — peer suppresses its own change_game_time and applies
-  the host's jump via OnTimeChanged). PDA fast travel (game_fast_travel) and
-  Quick Release backpack travel (game_backpack_travel) are solo, uncoordinated
-  actions that in vanilla advance the shared clock via level.change_game_time
-  inside their map_spot_menu_property_clicked handler. In a session that jump is
-  never broadcast, so the traveller's clock silently diverges from the host's:
-  mid-level fast travel (set_actor_position) never resyncs; only cross-level
-  self-heals through the load's join-phase time_sync.
+  The world clock is host-owned and only advances via coordinated actions
+  (see xrr_patch_weather). PDA fast travel and Quick Release backpack travel
+  are solo actions that in vanilla advance the shared clock directly and
+  uncoordinated, so the traveller's clock silently diverges from the host's.
 
-  Fix (user-chosen "Option B"): force the vanilla `notime` / `bp_notime` flag ON
-  whenever a co-op relationship exists, so the ENTIRE time-forward block (world
-  clock + forced weather change + surge/psi time_forwarded flags) is skipped.
-  This is a vanilla-supported configuration (gameplay/fast_travel/time), not new
-  behaviour — fast travel simply costs no time in a co-op session. Host and peer
-  alike; mid- and cross-level alike (uniform).
+  Fix: force the vanilla `notime` / `bp_notime` flags true whenever a co-op
+  relationship exists, so fast travel costs no time — a vanilla-supported
+  configuration (gameplay/fast_travel/time), applied uniformly host/peer and
+  mid-/cross-level.
 
-  Mechanism: pda.property_box_clicked is resolved BY NAME per click in the
-  engine (UIMapWnd.cpp: script_engine().functor("pda.property_box_clicked")),
-  so replacing the module field is picked up on the next click. Every map-spot
-  property click funnels through it. We wrap it and, when a session is active,
-  force the two travel flags true right before the vanilla handler reads them —
-  immune to settings-callback ordering and to when the session started.
+  pda.property_box_clicked is resolved by name per click by the engine
+  (UIMapWnd.cpp), so replacing the module field is picked up on the next
+  click; we wrap it and force the flags right before the vanilla handler
+  reads them.
 
-  Both target scripts keep `notime` / `bp_notime` as a file-local upvalue shared
-  between their global update_settings() and their local click handler, so
-  setting it on update_settings updates the cell the handler reads. Name-based
-  lookup survives local reordering; a renamed/removed local logs once and
-  no-ops (fast travel would advance time in co-op again — graceful, no crash).
+  `notime` / `bp_notime` are file-local upvalues shared between each script's
+  update_settings() and its click handler, patched via debug.setupvalue
+  matched by name — survives local reordering; a renamed/removed local logs
+  once and no-ops (fast travel would advance time again, no crash).
 
-  Edge: if a host stops hosting and keeps playing solo in the same VM without a
-  reload, the flags stay forced until the next on_option_change / on_game_load
-  re-runs vanilla update_settings (benign; self-heals).
+  Edge: if a host stops hosting and keeps playing solo without a reload, the
+  flags stay forced until the next update_settings call (benign, self-heals).
 ]]
 
 local _installed = false
 local _orig_property_box_clicked = nil
 local _warned = {}
 
--- Force a shared file-local upvalue (matched by name) to `true` on a vanilla
--- closure. Returns false if the debug lib is unavailable or the name isn't an
--- upvalue of fn.
+-- Sets a file-local upvalue (matched by name) to true. Returns false if the
+-- debug lib is unavailable or fn has no such upvalue.
 local function force_flag_true(fn, name)
     if not (debug and debug.getupvalue and debug.setupvalue) then return false end
     if type(fn) ~= "function" then return false end
@@ -62,8 +50,7 @@ local function force_flag_true(fn, name)
     return false
 end
 
--- (module global name, its notime-style flag upvalue). game_backpack_travel is
--- the Quick Release System addon and may be absent — guarded below.
+-- game_backpack_travel is the Quick Release System addon and may be absent.
 local FLAG_TARGETS = {
     { mod = "game_fast_travel",     flag = "notime"    },
     { mod = "game_backpack_travel", flag = "bp_notime" },
@@ -83,16 +70,14 @@ local function suppress_travel_time()
 end
 
 local function property_box_clicked_wrapper(property_ui)
-    -- Only when a real co-op relationship exists (host-with-peers or connected
-    -- peer); a lone host / solo game keeps exact vanilla time-advance.
+    -- Only suppress when a real co-op relationship exists; solo keeps vanilla behaviour.
     if XrrIsHosted and (XrrIsHosted() or (XrrIsConnected and XrrIsConnected())) then
         suppress_travel_time()
     end
     return _orig_property_box_clicked(property_ui)
 end
 
--- Installed from xrr_callbacks.on_game_start. pda loads before us, so the
--- capture here is safe (same base-loads-first assumption as the other patches).
+-- Installed from xrr_callbacks.on_game_start; pda loads before us.
 function apply()
     if _installed then return end
     if not (pda and type(pda.property_box_clicked) == "function") then

@@ -3,20 +3,10 @@
   Module: Inventory Patch — adds a "Send to <Nickname>" entry per nearby peer
           to the Tronex UIInventory RMB context menu.
 
-  Background: Anomaly ships with a full Lua replacement for the vanilla
-  inventory UI (scripts/ui_inventory.script, "Inventory simulation"). It builds
-  the context menu from `self.properties`, completely bypassing the C++
-  CUIActorMenu::ActivatePropertiesBox path. To extend it we monkey-patch
-  `UIInventory:InitProperties` and inject our own properties on first call.
-
-  Each "send_to_N" slot is an independent entry. N goes 1..MAX_SEND_TO_SLOTS.
-  On each menu open we cache up to N candidates (in-range peers); each slot
-  resolves to a cached candidate via its index. Slots beyond the candidate
-  count return false from precondition and never appear in the menu.
-
-  Wire side is the C++ PEER_GIVE_ITEM RPC + send_peer_give_item — see
-  src/xrGame/xrRazom/net/xrr_net_manager_send.cpp.  C++ logs every send /
-  receive / relay; no per-RMB chatter here.
+  Anomaly's Lua inventory (scripts/ui_inventory.script) builds the context menu
+  from `self.properties`, bypassing C++ CUIActorMenu entirely — so we monkey-patch
+  UIInventory:InitProperties. Wire side: PEER_GIVE_ITEM RPC in
+  src/xrGame/xrRazom/net/xrr_net_manager_send.cpp.
 ]]
 
 local MAX_SEND_TO_SLOTS = 8
@@ -44,9 +34,7 @@ local function refresh_slot_cache()
         local netid = XrrPlayers():GetPeerNetidAt(i)
         local cid   = XrrPlayers():GetPeerLocalIdAt(i)
 
-        -- netid is a u64-as-string ("" on out-of-range, "0" theoretically possible
-        -- if a peer registers with snetid=0 — neither is a valid send target).
-        -- cid==0 means net_Find won't resolve.
+        -- netid "" or "0" and cid<=0 mark an invalid/unresolvable peer slot.
         if netid and netid ~= "" and netid ~= "0" and cid and cid > 0 then
             local proxy = level.object_by_id(cid)
             if proxy then
@@ -70,22 +58,12 @@ function apply()
 
     local UIInv = ui_inventory.UIInventory
 
-    -- "Send to" prefix — looked up once at apply().  The game.translate_string
-    -- result is cached as `_send_to_prefix` because Name_SendTo runs once per
-    -- candidate per menu open and the lookup is non-trivial.
+    -- Cached once here since Name_SendTo runs per candidate per menu open.
     local _send_to_prefix = game.translate_string("st_send_to") .. " "
 
     -- ── Methods used by the property entries ──────────────────────────────
-    -- All three are invoked by UIInventory:InitProperties — see the vanilla
-    -- iterator in scripts/ui_inventory.script:711-764.
-    --
-    -- Signatures from the call sites:
-    --   precondition1 : (self, obj_game_object, bag, fn_name, i)
-    --   name_func     : (self, item_id_u16,   bag, fn_name, i)
-    --   action        : (self, item_id_u16,   bag, fn_name, i)
-    --     (action is invoked from UICellProperties:OnListItemDbClicked via
-    --      self.owner[item.func](self.owner, unpack(item.params)) — params
-    --      are built as {id, bag, unpack(props.action)} at line 759.)
+    -- Invoked by UIInventory:InitProperties's vanilla iterator (ui_inventory.script:711-764).
+    -- precondition1 gets the game object; name_func/action get the item id.
 
     function UIInv:xrr_Cond_SendTo(obj, bag, fn_name, i)
         return _slot_cache[i] ~= nil
@@ -105,8 +83,7 @@ function apply()
     end
 
     -- ── InitProperties wrapper ────────────────────────────────────────────
-    -- Refresh the per-open cache, install slot properties once per instance,
-    -- then delegate to the vanilla iterator.
+    -- Refresh cache, install slot properties once per instance, delegate to vanilla.
     local _orig_InitProperties = UIInv.InitProperties
     function UIInv:InitProperties(obj, bag)
         refresh_slot_cache()

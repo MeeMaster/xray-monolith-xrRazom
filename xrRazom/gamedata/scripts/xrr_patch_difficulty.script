@@ -2,49 +2,19 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Gameplay / economy difficulty = session rules (host-owned).
-
-  The host ships the whole diff_game / diff_eco tables (+ the standalone
-  trader_buy_condition_override scalar) to peers via JOIN_DIFFICULTY at every
-  join and level transition (xrr_join_sync.cpp difficulty()). This module
-  closes the two remaining holes:
-
-  HOST — mid-session change push. All options-menu difficulty edits funnel
-  through game_difficulties.set_game_factor / set_eco_factor; the trader
-  condition slider writes the alife state directly but every options Apply
-  fires the on_option_change script callback. Any of those marks a dirty
-  flag; the debounced flush (one Apply = one burst of setter calls) calls
-  XrrNet():ResyncDifficulty(), which re-sends the same JOIN_DIFFICULTY blob
-  to every ready peer. Peers apply it through the existing OnJoinDifficulty
-  handler. No new message type, no protocol change.
-
-  PEER — visible but locked. While connected, both vanilla difficulty
-  sections ("Gameplay diff." / "Progression diff.") stay visible so the peer
-  can see the session rules in effect, but are read-only: a notice line is
-  injected at the top, the preset combo is hidden, and every control is
-  disabled after vanilla builds it. The setters themselves are also gated,
-  so MCM copies, console calls or other addons can't desync the session
-  either. OnJoinDifficulty bypasses the gate through set_*_factor_from_host
-  (captured vanilla originals).
-
-  MCM note: ui_mcm's UI_MCM tree does not contain the vanilla difficulty
-  groups (its trader_cond helper is dead code inherited from the ui_options
-  fork), so ui_options.UIOptions is the only UI surface to block.
-
-  Solo / no-session behaviour is byte-for-byte vanilla: every gate checks the
-  live session state, and the UI wrap restores the original precondition when
-  no session is active.
+  Difficulty (diff_game / diff_eco + trader condition) is host-owned session
+  state: the host re-pushes JOIN_DIFFICULTY to peers on any local change, and
+  the vanilla difficulty UI is locked read-only on connected peers.
 ]]
 
 local _installed = false
 
--- Vanilla setters, captured at module load (base scripts load before xrRazom).
--- Used by the wrappers and by the from-host bypass.
+-- Vanilla setters captured at module load (base scripts load before xrRazom).
 local orig_set_game = game_difficulties and game_difficulties.set_game_factor
 local orig_set_eco  = game_difficulties and game_difficulties.set_eco_factor
 
--- Host: pending re-push after a local settings change. One options Apply fires
--- one setter per changed factor plus on_option_change — debounce to one send.
+-- One options Apply fires one setter per changed factor plus on_option_change —
+-- debounce to a single send.
 local _dirty_at = nil
 local FLUSH_DELAY_MS = 250
 
@@ -82,9 +52,8 @@ local function wrapped_set_eco(key, val)
     if is_session_host() then mark_dirty() end
 end
 
--- Fires once per options/MCM Apply. Covers the trader condition slider (which
--- writes the alife state directly, no setter) — and everything else, which is
--- fine: the blob is ~100 bytes and Apply is a rare user action.
+-- Fires once per options/MCM Apply; covers the trader condition slider,
+-- which writes the alife state directly (no setter).
 local function on_option_change()
     if is_session_host() then mark_dirty() end
 end
@@ -99,18 +68,8 @@ local function actor_on_update()
     end
 end
 
--- UI lock: while a peer session is active, the two vanilla difficulty
--- sections stay VISIBLE (the peer sees the session rules the host pushed)
--- but read-only: a notice line is injected at the top, the preset combo is
--- hidden (a preset click writes opt_temp for the whole panel → Apply leak),
--- and every built control is disabled after vanilla renders it —
--- CUIWindow::Enable(false) gates both mouse and keyboard dispatch
--- (UIWindow.cpp iterates children behind IsEnabled()). With no interaction
--- possible, opt_temp never gets entries for these panels, so Apply fires no
--- functors (On_Accept iterates opt_temp) and Default caches nothing (these
--- entries have no `def`, and CacheValue drops nil). That fence also covers
--- the trader condition slider, whose functor writes the alife state
--- directly, bypassing the gated setters.
+-- Peer UI lock: panels stay visible but read-only. Disabled controls never
+-- populate opt_temp (so Apply/Default no-op); presets hidden since a click fills opt_temp for the whole panel. ui_options only — ui_mcm lacks these groups.
 local LOCK_NOTE = { id = "xrr_host_owned_note", type = "desc",
                     text = "ui_xrr_diff_host_owned", clr = { 255, 200, 75, 75 } }
 
@@ -119,8 +78,7 @@ local function disable_ctl(c)
     if t == "userdata" then
         if c.Enable then c:Enable(false) end
     elseif t == "table" then
-        -- _Track entries are {ctrl=..., txt=..., path=..., opt=..., value=...};
-        -- recurse and let the type checks skip the strings/numbers.
+        -- _Track entries are tables of controls plus strings; recurse.
         for _, sub in pairs(c) do disable_ctl(sub) end
     end
 end
@@ -152,9 +110,8 @@ local function wrap_reset_opt()
         if not lock then
             return orig_reset(self, curr_tree, path, flags)
         end
-        -- Render with the notice injected and presets stripped; always restore
-        -- the tree afterwards (Callback_Tree deep-copies it into
-        -- last_curr_tree, and the original is shared with solo play).
+        -- Inject the notice and strip presets for this render only; the tree
+        -- is shared with solo play, so always restore it afterwards.
         local saved_presets = curr_tree.presets
         curr_tree.presets = nil
         table.insert(curr_tree.gr, 1, LOCK_NOTE)

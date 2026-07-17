@@ -2,16 +2,12 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Yantar + MLR story-quest dialog and target-functor patches.
-
-  Each entry is a one-off override of a vanilla story-quest callback —
-  the peer side delegates to the host via the __yan_* / __mlr_* pseudo
-  quest IDs registered in _G.xrr_story_quest_handlers (consumed by
-  OnQuestAccept in xrr_patch_quests.script).
-
-  Apply order: runs from xrr_callbacks on_game_start after
-  xrr_patch_quests.apply(). The handler table is initialised lazily
-  (`or {}`) in both modules so apply order is not load-bearing.
+  Yantar + MLR story-quest dialog and target-functor patches. Each entry
+  overrides a vanilla story-quest callback; the peer side delegates to the
+  host via __yan_* / __mlr_* pseudo quest IDs in _G.xrr_story_quest_handlers
+  (consumed by OnQuestAccept in xrr_patch_quests.script). Runs from
+  xrr_callbacks on_game_start; load order vs. xrr_patch_quests.apply() is
+  not load-bearing since the handler table lazy-inits in both modules.
 ]]
 
 function apply()
@@ -72,11 +68,9 @@ function apply()
         end
     end
 
-    -- Yantar ecolog target functor — host-authoritative.
-    -- Replaces (rather than wraps) the function installed by
-    -- xrr_patch_task_guards.wrap_task_functors(); the peer branch below
-    -- reproduces the wrap's fallback (tsk.current_target) without the
-    -- xrr_synced_task_targets check.
+    -- Yantar ecolog target functor — host-authoritative; replaces (not wraps) the
+    -- xrr_patch_task_guards.wrap_task_functors() override, so the peer branch here
+    -- skips the xrr_synced_task_targets check that wrap normally applies.
     task_functor.yan_ecolog_semenov_task_target_1 = function(task_id, field, p, tsk)
         if not (db.actor and tsk) then return end
         if not XrrIsHost() then return tsk.current_target end

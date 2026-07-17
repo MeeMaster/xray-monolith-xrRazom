@@ -10,46 +10,18 @@ local NOP         = function() end
 local RETURN_TRUE  = function() return true end
 local RETURN_FALSE = function() return false end
 
--- Sentinel id handed to vanilla item_tent when the peer's blocked alife_create
--- intercept forwards a sleeping-bag deploy to the host (see apply()). u16(-1) is
--- the engine's invalid-object id, so no real map spot ever collides with it.
+-- Sentinel id handed to item_tent when a peer sleeping-bag deploy is forwarded
+-- to the host; u16(-1) is the engine's invalid-object id, so it never collides.
 local XRR_SLEEPBAG_STUB_ID = 65535
 
 local _old_item_parts_evaluate = item_parts.evaluate_parts
 local _old_item_parts_func_disassembly = item_parts.func_disassembly
 
 function apply()
-    -- Bar arena: the whole arena is vanilla single-player logic (static
-    -- restrictors driving a state machine over bar_arena_* info portions),
-    -- coupled across machines ONLY by the bidirectional info-portion sync. The
-    -- peer loads the same Bar level with its own copies of every arena object,
-    -- so without this both the host AND the peer run the SAME arena state
-    -- machine in parallel, toggling the shared bar_arena_* flags at different
-    -- times. The peer's copy corrupts the host: its buffer-stage restrictor hits
-    -- its timeout / mis-sequences (the peer's local actor isn't in the peer's
-    -- local arena zones), emits a bar_arena_* transition that syncs to the host
-    -- and stalls/resets the host's run — so the monster never becomes "ready",
-    -- "fight begin" never fires, and the forward door never opens. The arena
-    -- must be host-authoritative; the peer is a passive participant (walks in
-    -- through the host-synced doors, shoots the mirrored monster). So park the
-    -- DRIVER restrictors on the peer: skip their scheme tick so they neither run
-    -- timers nor emit/clear bar_arena_* infos.
-    --
-    -- Object names are from the live Bar level (host log), NOT the c:\tmp
-    -- vanilla reference (this install has no bar_arena_spam / bar_dolg_megafone;
-    -- the buffer/airlock/fight sequence lives on the bar_arena_sr/_start/_shluz/
-    -- _fight quartet). Deliberately NOT parked: the doors (physic_objects, must
-    -- stay reactive to host-synced bar_arena_door_N_open) and utility zones
-    -- (bar_arena_waiter[_out], _restrictor, _locator, _surge_hide* — surge-hide
-    -- must keep protecting the peer). Detection zones still populate
-    -- db.actor_inside_zones via net_spawn callbacks (scheme-independent).
-    -- bar_arena_triger (NEW/gladiator machine) is also NOT parked: it's purely
-    -- info+timer driven (no actor-in-zone/afraid-timeout that diverges on peer),
-    -- so it runs in lockstep off the synced bar_arena_fight_N — letting the peer
-    -- self-run its teleport-in + gear-swap + exit (vanilla, per-player). Parking
-    -- it broke that (peer kept inventory, never teleported out). Gear-swap
-    -- correctness is handled elsewhere: gear-box conflation by per-actor boxes in
-    -- C++ (xrr_is_arena_gear_box), no-match-loadout by the re-spawn below.
+    -- Bar arena is host-authoritative; a second state machine running on the peer
+    -- would emit divergent transitions. Park the DRIVER restrictors below (skip
+    -- their scheme tick). Doors/utility zones and bar_arena_triger stay live —
+    -- they must keep reacting to host-synced infos / self-run the peer's exit.
     local ARENA_DRIVER_RESTR = {
         bar_arena_sr               = true,  -- OLD-arena master state machine
         bar_arena_sr_start         = true,  -- entry/buffer stage (timeout driver)
@@ -60,22 +32,13 @@ function apply()
         bar_arena_totalizator      = true,  -- MLR totalizator machine (untested)
         bar_arena_totalizator_remove = true,
     }
-    -- bar_arena_comment_* are NOT parked. bar_arena_comment_fight_1.ltx is the
-    -- gladiator fight's announcer AND exit driver: on victory-comment sound_end it
-    -- fires =bar_arena_teleport_2 (teleport out + restore gear) — parking it left
-    -- the peer stuck after the match. The rest are sound-only crowd commentary,
-    -- cosmetic on the peer and emitting no OLD-arena driving info. (OLD-arena
-    -- passivity is enforced by the C++ monster-enemy gate + parked sr quartet.)
+    -- bar_arena_comment_* stay live: comment_fight_1 drives the gladiator exit
+    -- (teleport + gear restore on victory); the rest are cosmetic.
     local function is_arena_driver_restr(name)
         if not name then return false end
         return ARENA_DRIVER_RESTR[name] == true
     end
 
-    -- Force fresh custom-data init for physics objects and restrictors.
-    -- The peer's new-game flow loads the same level twice (faction start →
-    -- host redirect). The second load's save/load cycle leaves self.loaded=true
-    -- with empty saved state, so xr_logic.initialize_obj skips custom data and
-    -- all schemes stay nil. Clearing self.loaded forces the fresh-data path.
     local _orig_phys_update = bind_physic_object.generic_physics_binder.update
     bind_physic_object.generic_physics_binder.update = function(self, delta)
         if not self.initialized and db.actor then
@@ -101,25 +64,9 @@ function apply()
 
     -- Block all alife spawning on the client side.
     _G.alife_create = function(sec, pos, lid, gid, id, state)
-        -- Peer sleeping-bag deploy forwarding. item_tent.actor_on_item_use runs
-        -- the placeable-sleepbag branch INLINE (the tent branch defers to the
-        -- overridable itm_tent_func — see below; the sleepbag branch does not, so
-        -- there's no clean Lua override point). That branch does
-        -- alife_create("ph_sleepbag") then reads se_obj.id — but client alife
-        -- create is blocked here, so se_obj is nil and vanilla CTDs. Forward the
-        -- deploy to the host: OnPeerStashDeploy spawns the real bed + sleep spot,
-        -- and the stash channel (STASH_ADD) materializes the peer's bed anchor by
-        -- position (works even when the host is far and its copy stays offline).
-        -- Hand item_tent a stub so its follow-up lines stay harmless: the local
-        -- sleep marker it adds is dropped by the map_add_object_spot_ser wrap
-        -- below, and spawned_sleepbags[stub] is a peer-local no-op entry.
-        -- The item transform needs NO help from us: the engine consumes the used
-        -- itm_sleepbag itself (booster remove_after_use default), and vanilla's
-        -- follow-up alife_create_item("compression_bag", db.actor) works on the
-        -- peer — actor-parented creates spawn locally and reach the host via the
-        -- delta-inventory take hook, same as workshop crafting. (An earlier
-        -- version also gave a compression_bag by hand here — that was the peer's
-        -- "x2 compression bags" dupe.)
+        -- item_tent's sleepbag branch runs inline and dereferences se_obj.id,
+        -- which is nil under this block (CTD). Forward to host with a stub id;
+        -- the local sleep-marker add is dropped by the wrap below.
         if not id and sec == "ph_sleepbag" and db.actor and XrrWorld then
             local p = pos or db.actor:position()
             XrrWorld():SendPeerStashDeploy(sec, p.x, p.y, p.z,
@@ -132,36 +79,23 @@ function apply()
         end
     end
 
-    -- Swallow the one bogus local sleep-marker add. item_tent's inline sleepbag
-    -- branch calls level.map_add_object_spot_ser(se_obj.id, ...) on the stub the
-    -- alife_create intercept above returns; drop exactly that (id == stub) so no
-    -- dangling marker lingers on a non-existent object. Gate on the STUB ID, not
-    -- the spot type — vanilla safe-house / bunker sleep zones share the
-    -- ui_pda2_actor_sleep_location type and must still draw on the peer. The real
-    -- deployed-bed marker arrives over the stash channel, which writes through
-    -- MapManager directly (not this Lua binding), so it is unaffected either way.
+    -- Drop the sleep-marker add for the stub id only — vanilla sleep zones share
+    -- the same spot type and must still draw normally.
     local _xrr_orig_map_add_ser = level.map_add_object_spot_ser
     level.map_add_object_spot_ser = function(spot_id, spot, text)
         if spot_id == XRR_SLEEPBAG_STUB_ID then return end
         return _xrr_orig_map_add_ser(spot_id, spot, text)
     end
 
-    -- Arm the C++ alife-spawn gate (alife_simulator_script.cpp): from here on,
-    -- every Lua-facing alife():create / alife():register on this peer is
-    -- blocked at the binding — no monkey-patch, no load-order race. The few
-    -- legitimate peer-side spawns use alife():xrr_create_direct (ungated
-    -- alias) or the workshop's XrrNet():SetClientCreateBypass window.
+    -- Arm the C++ alife-spawn gate: every Lua-facing alife():create / register
+    -- on this peer is blocked at the binding. Legit peer spawns use
+    -- xrr_create_direct or SetClientCreateBypass.
     XrrNet():SetClientCreateGate(true)
     xrr_register_cleanup(function() XrrNet():SetClientCreateGate(false) end)
 
-    -- Bar gladiator arena match loadout. Vanilla bar_arena_teleport spawns match
-    -- gear via alife_create(..., AC_ID); on a client that errors (clients can't
-    -- allocate a-life ids) so the peer entered with no match gear. Fix: while
-    -- bar_arena_teleport runs, capture the loadout sections it tries to spawn
-    -- (still delegating to the original so its bookkeeping is unchanged — the
-    -- failed spawn is a harmless no-op), then re-spawn each via the working
-    -- C++ client-spawn xrr_spawn_actor_item (same path as send-to-peer gifts).
-    -- Uses the real deployed loadout captured at runtime, not hardcoded.
+    -- Bar gladiator loadout: vanilla bar_arena_teleport spawns gear via
+    -- alife_create, a no-op on a client. Capture the sections it tries to spawn
+    -- and re-spawn each via the C++ client-spawn xrr_spawn_actor_item.
     if xr_effects and type(xr_effects.bar_arena_teleport) == "function" then
         local _orig_arena_tp = xr_effects.bar_arena_teleport
         local _orig_ac       = _G.alife_create
@@ -198,15 +132,8 @@ function apply()
         end
     end
 
-    -- Disassembly is host-authoritative for loot the peer doesn't own. The
-    -- evaluate_parts override above never writes part-conditions for items still
-    -- inside a corpse/container, so vanilla disassembly_weapon/_outfit hit
-    -- `pairs(nil)` and CTD. Even with that guarded, disassembling host-owned loot
-    -- locally would desync (peer-corpse loses the item + gains parts the host
-    -- never sees, reverted on the next container reconcile / exploitable as a
-    -- dupe). Require the player to take the item into their own inventory first;
-    -- once actor-owned, vanilla disassembly works and the delta-inventory seams
-    -- sync the release + parts to the host.
+    -- Host-authoritative: container items lack part-conditions (vanilla CTDs on
+    -- pairs(nil)); require taking the item into inventory first to avoid desync.
     item_parts.func_disassembly = function(obj, obj_d)
         local parent = obj and obj:parent()
         if parent and parent:id() ~= AC_ID then
@@ -226,53 +153,31 @@ function apply()
     death_manager.set_weapon_drop_condition = NOP
     death_manager.keep_item              = RETURN_FALSE
     treasure_manager.try_spawn_treasure  = NOP
-    -- Treasure roll: treasure_manager.on_game_load runs on BOTH machines with
-    -- independent math.random, so host and peer otherwise roll DIFFERENT stash
-    -- contents + different unmarked-stash sets (the mismatched debug-PDA marks).
-    -- Stash loot is host-authoritative (eager-gen + container sync) and
-    -- try_spawn_treasure is already NOPed above, so the peer's roll is pure
-    -- divergence. NOP the roll entry on_game_load calls; the deterministic
-    -- invbox scan still builds `caches` (all false), which is harmless. apply()
-    -- runs at on_game_start (XrrIsClient, connected from menu) before
-    -- on_game_load fires, so the NOP is in place for the peer's first roll.
+    -- Stash loot rolls with an independent math.random per machine; it's
+    -- host-authoritative, so the peer's roll is pure divergence.
     treasure_manager.create_random_stash = NOP
-    -- Random NPC weapon loadout: peer mirrors get their weapon from host sync
-    -- (ensure_weapon), so the peer's independent random roll is always wrong and
-    -- pure churn. NOP the callee (on_creation is captured by se_stalker_on_spawn).
+    -- Mirror NPC weapons come from host sync (ensure_weapon); the peer's
+    -- independent random loadout roll is pure churn.
     xrs_rnd_npc_loadout.create_item_on_npc = NOP
-    -- New-game starting-gear damage: itms_manager.new_game_equippment clamps every
-    -- weapon/outfit/helmet/device to a random 75-85% condition ~4s after first
-    -- update, gated by the start_equippment_handled info. A peer's inventory is
-    -- host-restored, and a fresh reconnect (start...new) resets that info, so it
-    -- would clobber the just-restored gear down to 75-85% -- confirmed firing on the
-    -- peer (the "repaired gear reverts / poor loot gets repaired after rejoin"
-    -- report). Suppress for peers; set the info so the gate also stops rescheduling.
+    -- new_game_equippment randomizes gear condition on new game; a peer's
+    -- inventory is host-restored, so suppress it and mark the info handled.
     itms_manager.new_game_equippment = function()
         if not has_alife_info("start_equippment_handled") then
             give_info("start_equippment_handled")
         end
         printf("[xrRazom] new_game_equippment suppressed for peer (inventory is host-restored)")
-        -- consume the delay_new_game_autosave time event (vanilla returns true too);
-        -- without this the event re-fires the stub every tick for the whole session
+        -- must return true to consume the delay_new_game_autosave time event,
+        -- or it re-fires every tick for the session
         return true
     end
-    -- start_equippment_handled is per-character new-game bookkeeping — keep it off
-    -- the wire so the give_info above (and the host's own marker) never crosses to
-    -- the other machine and mis-gates its new-game damage. Reuses the existing
-    -- info-portion block list (same as esc_skip_angry / barrier_defense_*).
+    -- Per-character new-game bookkeeping — keep it off the wire so neither
+    -- machine mis-gates the other's new-game damage.
     XrrNet():BlockInfoPortion("start_equippment_handled")
-    -- Box/crate loot: host-side eDeath spawns the drops; peer's DESTROYABLE_DESTROY
-    -- handler also fires eDeath locally, which would re-run spawn_items. alife():create
-    -- is blocked above, but sim:create_ammo isn't — so ammo would duplicate on peer.
+    -- Host-side eDeath spawns box loot; the peer's own DESTROYABLE_DESTROY handler
+    -- also fires eDeath and would duplicate ammo (create_ammo isn't gated above).
     function xr_box.ph_item_box:spawn_items() end
-    -- Vanilla bug: reset_all_relations uses factions_table_all which has a
-    -- different column order than game_relations.ltx [communities_relations].
-    -- This cross-assigns c2c values (e.g. stalker→actor_stalker gets -2000
-    -- instead of 0). In vanilla, fake_start masks this: the C++ table is
-    -- corrupted on fake_start but reinitialized during level transition.
-    -- With direct level load (no fake_start) there's no second transition,
-    -- so the corruption persists. The C++ table from init_game_globals is
-    -- already correct — just prevent Lua from overwriting it.
+    -- Vanilla bug: reset_all_relations uses factions_table_all whose column order
+    -- mismatches game_relations.ltx. The C++ table is already correct; don't overwrite it.
     game_relations.reset_all_relations   = function() end
     guaranteed_loot.check                = NOP
     guaranteed_loot.npc_on_use           = NOP
@@ -306,16 +211,9 @@ function apply()
     -- Tasks: client can't fail tasks directly.
     function task_manager.CRandomTask:task_fail() end
 
-    -- tasks_defense (Barrier defense event): all its state lives in mdata
-    -- (load_state). A fresh-join peer never loads a .scoc, so the script-local
-    -- MDATA stays nil while synced host state (the barrier task via quest
-    -- sync, or barrier_defense_* infos before they were block-listed) takes
-    -- the "state exists" paths — nil-index fatal in actor_on_first_update /
-    -- barrier_defense_target_functor (2026-06-10 join crash). Seed the
-    -- new-game default so every MDATA path is safe, and kill the peer's own
-    -- announce/expiry roll — the event is host-owned, and a local announce
-    -- would enable the Lukash start dialog whose SIMBOARD:create_squad is
-    -- NOPed below (nil-index on sq.id).
+    -- tasks_defense state lives in mdata, never loaded on a fresh-join peer
+    -- (nil-index fatal). Seed the default and disable the peer's own announce
+    -- roll — it's host-owned, and would open a dialog whose create_squad is NOPed below.
     tasks_defense.load_state({})
     UnregisterScriptCallback("actor_on_first_update", tasks_defense.actor_on_first_update)
     tasks_defense.actor_on_first_update = NOP
@@ -363,11 +261,6 @@ function apply()
     sim_squad_bounty.on_game_start = NOP
     tasks_chimera_scan.spawn_on_squad_member = NOP
 
-    -- Sleep dream_callback override lives in xrr_patch_weather.script (apply_peer),
-    -- which runs after this script and owns the peer sleep flow (skips the shared
-    -- clock skip, keeps stamina restore + actor_on_sleep). No override here — a
-    -- second one was dead code (immediately overwritten) and a second source of
-    -- truth for one engine callback.
 
     -- Stop respawns on client.
     alife_storage_manager.get_state().stop_respawns = true
@@ -393,10 +286,6 @@ function apply()
     function sim_squad_scripted.sim_squad_scripted:remove_squad() end
     function sim_squad_scripted.sim_squad_scripted:sim_available() end
 
-    -- Companions: recruit/dismiss delegation lives in xrr_patch_companions.script
-    -- (runs host + peer; peer forwards dialog actions to host via the
-    -- SendQuestAccept "__companion_add"/"__companion_remove" pseudo-id channel).
-
     -- Spy tasks: disabled on client.
     xr_conditions.validate_spy_task       = RETURN_FALSE
     task_status_functor.spy_task_status_functor = NOP
@@ -408,11 +297,6 @@ function apply()
 
     -- Artefact spawning: host only.
     function bind_anomaly_zone.anomaly_zone_binder:spawn_artefact_randomly() end
-
-    -- No per-evaluator AI gating here: mirror NPC AI is severed in C++
-    -- (xrr_is_mirror_npc) — CCustomMonster::UpdateCL early-returns and CAI_Stalker
-    -- skips planner/sight/schedule Think, so the binder scheme tick never runs on
-    -- a mirror and there is nothing to gate. See architecture memory.
 
     -- News: suppress ALL dynamic news on peer (host broadcasts via GAME_NEWS RPC).
     function dynamic_news_manager.DynamicNewsManager:TickNews() return true end
@@ -432,13 +316,8 @@ function apply()
     -- Wounded / patrol evaluators: host drives NPC combat decisions.
     function xr_wounded.evaluator_wound:evaluate()       return false end
 
-    -- Wounded dialog gate: the wounded scheme never instantiates on a mirror
-    -- (AI severed in C++), so vanilla is_wounded — which reads the live scheme
-    -- instance — is always false here and the peer got the ordinary dialog on
-    -- a wounded NPC. The host's wound manager saves its state into pstor every
-    -- update (xr_wounded Cwound_manager:update), and the NPC pstor snapshot
-    -- rides the dialog-lock grant (NPC_LOCK_RESULT), so read that. Host
-    -- semantics preserved: any state string other than "nil" = wounded.
+    -- Wounded scheme never instantiates on a mirror, so vanilla is_wounded is
+    -- always false; host wound state rides the NPC pstor snapshot instead.
     local function pstor_wounded_state(npc_id)
         local st = db.storage[npc_id]
         local s = st and st.pstor and st.pstor.wounded_state
@@ -532,15 +411,9 @@ function apply()
     -- Combat ignore: client never evaluates enemy status.
     xr_combat_ignore.is_enemy = RETURN_FALSE
 
-    -- Backpack-deploy forwarding. The actual deploy path used by vanilla is
-    -- the UICreateStash dialog (right-click → Create stash → enter name → OK):
-    -- UICreateStash:OnAccept calls alife_create("inv_backpack", ...) which
-    -- returns nil under the alife_create block above, so the dialog silently
-    -- closes without spawning anything. We override OnAccept to:
-    --   1. forward the deploy request to host (host creates + broadcasts spot),
-    --   2. consume the backpack from peer's inventory,
-    --   3. show the "stash created" message locally for snappy UX.
-    -- The marker arrives back via the standard MAP_SPOT_DELTA STASH_ADD path.
+    -- UICreateStash:OnAccept's alife_create("inv_backpack") returns nil under the
+    -- block above; forward the deploy to the host instead (marker returns via
+    -- the standard MAP_SPOT_DELTA STASH_ADD path).
     if item_backpack and item_backpack.UICreateStash then
         function item_backpack.UICreateStash:OnAccept()
             local actor = db.actor
@@ -556,27 +429,15 @@ function apply()
                 actor:game_vertex_id(),
                 hint, "treasure", self.section or "")
             actor_menu.set_msg(1, game.translate_string("st_stash_created"), 4)
-            -- Consume the backpack item that triggered the dialog.
             -- self.id was set in UICreateStash:Reset(obj) at dialog open.
             if self.id then alife_release_id(self.id) end
             self:Close()
         end
     end
 
-    -- Quick Release System (itm_actor_backpack) forwarding. Vanilla
-    -- item_backpack.actor_on_item_use calls alife_create("inv_backpack"),
-    -- which the client create-block above nils, so the whole use silently
-    -- no-ops (the vanilla handler stays registered and harmless: its
-    -- "no backpack" message still fires, its deploy branch is dead). Register
-    -- a parallel handler that mirrors vanilla through the shipped stash
-    -- channel, same as the UICreateStash override above:
-    --   1. forward the deploy to host (creates box + treasure spot, records
-    --      the backpack section for return, broadcasts STASH_ADD),
-    --   2. release the slot-13 backpack locally,
-    --   3. wait for the STASH_ADD anchor box to come online at the deploy
-    --      spot, then run vanilla's non-combat item transfer into it — each
-    --      transfer_item fires the CONTAINER_DELTA PUT seam, filling the
-    --      host box exactly like a manual deposit.
+    -- Quick Release (itm_actor_backpack): vanilla's own handler no-ops since
+    -- alife_create is nil'ed above. Forward the deploy, release the backpack
+    -- locally, then run vanilla's item transfer once the STASH_ADD anchor onlines.
     local qr_keep_items = utils_data.collect_section(
         ini_file("items\\settings\\backpack_stash.ltx"),
         "actor_backpack_keep_items", true)
@@ -645,10 +506,8 @@ function apply()
         end)
     end)
 
-    -- Psy phantoms on peer: mirror monsters with can_spawn_phantom=true
-    -- spawn local hallucination entities near the peer actor. Mirror NPCs
-    -- skip shedule_Update (CCustomMonster early-return for mirrors), so
-    -- monster_on_update never fires. Use a periodic spatial query instead.
+    -- Psy phantoms: mirrors skip shedule_Update (CCustomMonster early-return),
+    -- so monster_on_update never fires; use a periodic spatial query instead.
     local _phantom_sec_cache = {}
     xrr_register_cleanup(function() _phantom_sec_cache = {} end)  -- ids are per-session
     local function _phantom_section(npc)
@@ -665,14 +524,9 @@ function apply()
         return v
     end
 
-    -- Throttle to vanilla's 5000ms phantom cadence. CreateTimeEvent re-fires this
-    -- callback EVERY FRAME once the 5s delay elapses (it returns false, so it's
-    -- never removed). dynamic_phantom_count reads phantom_registry, which only
-    -- increments in DynamicPhantom:__init when the async-spawned phantom goes
-    -- online (several frames later). Without this gate the count stays stale for
-    -- the whole spawn-to-online window, so the <=2 guard passes every frame and we
-    -- queue dozens of phantoms. Vanilla monster_on_update avoids this with the same
-    -- per-NPC 5000ms throttle (st.__phantom_check).
+    -- Throttle to vanilla's 5000ms cadence: CreateTimeEvent re-fires every frame
+    -- once elapsed, and the phantom count updates only async, so ungated the
+    -- <=2 guard would queue dozens per tick.
     local _phantom_next = 0
     CreateTimeEvent("xrr", "xrr_peer_phantoms", 5, function()
         if not db.actor then return false end
@@ -699,25 +553,13 @@ function apply()
         return false
     end)
 
-    -- Tent-deploy forwarding. Vanilla item_tent.start_timer schedules
-    -- itm_tent_func via level.add_call, which captures the function ref at USE
-    -- TIME (not script load), so replacing item_tent.itm_tent_func now is safe.
-    --
-    -- The itm_tent_bag give mirrors vanilla's own tail line and works on the
-    -- peer — actor-parented alife_create_item spawns locally and reaches the
-    -- host via the delta-inventory take hook (same finding as the sleepbag's
-    -- compression_bag). Peer pack-up with that bag is wired in xrr_patch_common
-    -- (patch_sleepbag_packup), forwarding the despawn to the host.
-    -- Stash-found: host-authoritative. Peer detects the stash via map spots
-    -- (discovered) or xrr_treasure_boxes flag (undiscovered). Notification is NOT
-    -- fired locally — host fires it and GAME_NEWS auto-replicates to all peers.
-    -- Removing the "treasure" spot triggers the host-authoritative teardown (C++
-    -- map-spot seam → stash_peer_removed → xrr_on_stash_cleaned). For a real
-    -- treasure that's correct (opening it "finds" it). A player-created stash
-    -- (section "inv_backpack") must behave like vanilla item_backpack instead —
-    -- the spot persists until the box is empty, then the backpack is returned.
-    -- Removing it on a non-final take tore the whole stash down (items lost,
-    -- bogus "Stash found"), so gate the inv_backpack case on is_inv_box_empty().
+    -- item_tent.start_timer captures itm_tent_func via level.add_call at use
+    -- time, so overriding it here is safe; itm_tent_bag give works via the
+    -- actor-parented delta-inventory path (peer pack-up in xrr_patch_common).
+
+    -- Stash-found is host-authoritative (host fires GAME_NEWS). Player stashes
+    -- (inv_backpack) must persist until empty, unlike real treasure spots — gate
+    -- removal on is_inv_box_empty() to avoid tearing the stash down early.
     RegisterScriptCallback("actor_on_item_take_from_box", function(box, itm)
         if not box then return end
         if box:section() == "inv_backpack" and not box:is_inv_box_empty() then
@@ -739,12 +581,8 @@ function apply()
         end
     end)
 
-    -- Player-stash teardown is host-authoritative on the peer. When the box is
-    -- emptied, vanilla item_backpack.actor_on_item_take_from_box would
-    -- alife_release() the host-owned box locally (CSE free + id recycle under a
-    -- live CObject — a known crash class) and double-tear-down against the host's
-    -- own force_destroy broadcast. Cancel it here; the handler above forwards the
-    -- empty-box event to the host, which runs the real teardown + backpack return.
+    -- Cancel vanilla's local alife_release of the host-owned box (CSE free under
+    -- a live CObject — a known crash class); the host runs the real teardown.
     RegisterScriptCallback("actor_on_stash_remove", function(data)
         if data then data.cancel = true end
     end)
@@ -767,13 +605,9 @@ function apply()
         end
     end
 
-    -- itms_manager.use_place ("Place" inventory action — jup_b32_scanner_device):
-    -- vanilla releases the inventory item then alife_create's the world object
-    -- locally and sets se_obj.angle — but world spawns are host-authoritative on
-    -- the peer (alife():create returns nil here), so vanilla CTD'd dereferencing
-    -- nil. Forward through the stash-deploy channel with the __no_spot sentinel;
-    -- the host creates the object and world-item sync brings it back to every
-    -- peer. Facing angle can't ride the channel — cosmetic, dropped.
+    -- use_place ("Place" action, e.g. jup_b32_scanner_device): vanilla's local
+    -- alife_create returns nil here and CTDs. Forward via the stash-deploy
+    -- channel with the __no_spot sentinel; facing angle is dropped (cosmetic).
     if itms_manager and itms_manager.use_place then
         function itms_manager.use_place(obj)
             local p = obj and obj:parent()

@@ -1,27 +1,15 @@
 --[[ xrRazom: currency-unit patch (RU -> st_xrr_currency)
 
-  Money is a plain integer in the engine; the unit suffix was only ever a raw
-  " RU" string literal concatenated at each display site (there is NO C++ choke
-  point -- the engine never formats the unit, the only C++ money-format is the
-  dormant MP deathmatch buy menu).
+  Money is a plain engine integer; the " RU" unit is a literal string
+  concatenated at each display site, with no C++ formatting choke point to
+  intercept. Every site is monkey-patched here instead of overriding the
+  affected vanilla/Tronex files wholesale.
 
-  xrRazom ships no copies of the affected vanilla/Tronex scripts (ui_inventory,
-  pda, utils_ui, ui_companion_inv, inventory_upgrades, ui_mm_faction_select),
-  so every site is handled here by monkey-patch -- no full-file override, no
-  merge burden against Anomaly updates.
-
-  Pattern: let the vanilla function run, then rewrite the " RU" it produced --
-  on a string field, on a widget (GetText/SetText), or on its return value.
-  Re-stamping is idempotent: once rebranded the string has no " RU" left, so a
-  per-frame Update re-applies cleanly.
-
-  Timing split: in-game screens are patched from apply() on game start; the
-  new-game faction screen lives at the main menu (before any game loads) and is
-  patched from apply_menu(), called by main_menu:__init().
+  rebrand()/restamp() let the vanilla function run, then rewrite the " RU" it
+  produced. Idempotent, so a per-frame Update re-applies safely.
 ]]
 
--- Replace the bare " RU" suffix with the configured unit. Guards non-strings so
--- it is safe to drop onto any return value / widget readout / table field.
+-- Safe to apply to any return value / widget readout / table field; non-strings pass through.
 local function rebrand(s)
 	if type(s) ~= "string" then return s end
 	return (s:gsub(" RU", " " .. xrr_currency.suffix()))
@@ -98,9 +86,9 @@ function apply()
 		end
 	end
 
-	-- inventory_upgrades: functors that *return* a string carrying " RU"
-	-- (engine resolves these by name from the module table at call time, so a
-	--  table-field swap is honoured -- same mechanism xrr_patch_inventory uses).
+	-- inventory_upgrades: functors that return a string carrying " RU". Engine
+	-- resolves these by name from the module table at call time, so a
+	-- table-field swap is honoured (same mechanism as xrr_patch_inventory).
 	if inventory_upgrades then
 		if inventory_upgrades.prereq_functor_a then
 			local _orig = inventory_upgrades.prereq_functor_a

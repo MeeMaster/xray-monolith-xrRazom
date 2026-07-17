@@ -2,46 +2,9 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Shared PDA encyclopedia: craft recipes / manuals (notes) + articles.
-
-  Craft & cooking recipes are gated on encyclopedia NOTES: reading a manual
-  (item_recipe.func_recipe) fires actor_on_interaction →
-  ui_pda_encyclopedia_tab.unlock_note("encyclopedia__notes_<sec>"), and the
-  workshop/cooking UIs re-check is_unlocked_note live on every open
-  (ui_workshop.script:1727, item_cooking.script:310) — so an unlocked recipe
-  appears with no extra refresh plumbing.  Articles (mutants/anomalies/items/
-  factions/...) unlock the same way via unlock_article.  Both persist only in
-  m_data.game_statistics.actor_notes/actor_articles (the host's .scoc save
-  sidecar); a joining peer starts with fresh m_data, so without this sync a
-  manual read by anyone is neither shared nor restored on rejoin.
-
-  Model — monkey-patch + host-authoritative fan-out (clone of
-  xrr_patch_routes):
-    apply() wraps ui_pda_encyclopedia_tab.unlock_note + unlock_article.  A
-    genuine local unlock applies via the original (we call it first), and is
-    announced on the wire (SendEncyclopediaUnlocked) only when the original
-    returned true — a new unlock; already-known sections are a silent no-op.
-    Inbound sections (bulk + delta) apply via the SAVED originals — never the
-    wrappers — so they never re-announce.  That structural rule makes the
-    path loop-free with no guard flag (C++ side does host re-broadcast to all
-    peers except sender).  Host persistence is free: a peer's unlock runs the
-    host's vanilla unlock fn, and the host's save_state marshals it.
-
-  Notification policy:
-    * notes delta (recipes/letters — rare, meaningful): vanilla PDA-note
-      indicator + sound on recipients ("a teammate learned something").
-    * articles delta (chatty — fires on every first-time item pickup, mutant
-      loot, anomaly contact, dialog...): applied silently.
-    * join bulk: everything silent — no notification/UI cascade for a late
-      joiner.
-  The vanilla unlock fns have no silent flag, so "silent" = stubbing
-  actor_menu.set_notification AND ui_pda_encyclopedia_tab.set_article for the
-  synchronous duration of the apply (set_article would otherwise re-init the
-  PDA encyclopedia UI + select the article once per bulk entry).
-
-  Known bypass (accepted): the debug console unlock_all_notes/
-  unlock_all_articles write the module-local tables directly and never reach
-  the wrappers — debug-only, not synced.
+  Shared PDA encyclopedia: syncs note (recipe/manual) and article unlocks by
+  wrapping ui_pda_encyclopedia_tab.unlock_note / unlock_article with a
+  host-authoritative fan-out (same pattern as xrr_patch_routes).
 ]]
 
 -- Saved vanilla unlock fns, captured in apply().
@@ -52,9 +15,8 @@ local function is_note(section)
     return string.find(section, "encyclopedia__notes", 1, true) ~= nil
 end
 
--- Run fn with the unlock side effects muted: no HUD pda-note indicator and
--- no per-entry PDA UI re-init/article-select.  Lua is single-threaded, so
--- the stub window is invisible to everything but the wrapped call.
+-- Run fn with unlock side effects muted. The vanilla unlock fns have no
+-- silent flag; unstubbed, set_article would re-init the PDA UI per entry.
 local function silently(fn)
     local enc                = ui_pda_encyclopedia_tab
     local saved_notify       = actor_menu.set_notification
@@ -69,7 +31,8 @@ local function silently(fn)
     end
 end
 
--- Apply one inbound section via the saved originals (never the wrappers).
+-- Apply one inbound section via the saved originals — never the wrappers —
+-- so inbound applies never re-announce (loop-free without a guard flag).
 -- Returns the original's result (true = newly unlocked).
 local function apply_section(section, silent)
     if is_note(section) then
@@ -87,10 +50,9 @@ local function apply_section(section, silent)
     return res
 end
 
--- Wrapped unlock fns: apply locally (vanilla), then announce a NEW unlock.
--- Internal ui_pda_encyclopedia_tab callers (create_interaction — the funnel
--- for every unlock source) and external module-table callers all route
--- through here, because the script's module env IS the published table.
+-- Wrapped unlock fns: apply via vanilla first, announce only a NEW unlock.
+-- Internal ui_pda_encyclopedia_tab callers reach the wrappers too — the
+-- script's module env IS the published table.
 local function announce(section)
     if section and XrrNet() and (XrrIsHosted() or XrrIsConnected()) then
         XrrNet():SendEncyclopediaUnlocked(tostring(section))
@@ -111,10 +73,8 @@ end
 
 -- ── C++ → Lua handlers ───────────────────────────────────────────────────
 
--- Mid-game delta receive (host re-broadcast or peer-origin via host).
--- Notes keep the vanilla PDA-note notification; articles apply silently.
--- A section unknown on this install (mode-filtered article) is a safe no-op
--- — the vanilla fn returns false for sections outside its locked table.
+-- Mid-game delta receive. Notes keep the vanilla PDA-note notification;
+-- articles apply silently. Unknown (mode-filtered) sections are a safe no-op.
 function OnEncyclopediaUnlocked(section)
     if not (section and section ~= "") then return end
     local res = apply_section(section, false)
@@ -140,15 +100,10 @@ end
 
 -- ── Host-side collector for the JOIN_ENCYCLOPEDIA bulk ───────────────────
 
--- Returns a flat array of unlocked section strings (notes + articles).
--- unlocked_notes/unlocked_articles are ui_pda_encyclopedia_tab module-locals
--- with no enumerator, so walk the same source parse_categories uses
--- (plugins\encyclopedia.ltx: [encyclopedia] lists categories, each category
--- section lists its articles) and filter through the public is_unlocked_*
--- predicates.  Default-unlocked (unlocked=1) sections come back true on the
--- peer too, so including them just no-ops there.  Mode-disabled sections are
--- absent from both locked and unlocked tables → predicate false → skipped.
--- Consumed by XrrEncyclopediaSync::emit_join_bulk.
+-- Returns a flat array of unlocked section strings (notes + articles) for
+-- XrrEncyclopediaSync::emit_join_bulk. The unlocked tables are module-locals
+-- with no enumerator, so walk plugins\encyclopedia.ltx and filter through
+-- the public is_unlocked_* predicates.
 function xrr_collect_encyclopedia()
     local out = {}
     local enc = ui_pda_encyclopedia_tab
@@ -183,9 +138,8 @@ end
 
 -- ── Lifecycle ─────────────────────────────────────────────────────────────
 
--- Installed from xrr_callbacks.on_game_start.  ui_pda_encyclopedia_tab loads
--- at script-load, so the module-load capture here is safe (same pattern as
--- xrr_patch_routes).
+-- Installed from xrr_callbacks.on_game_start; ui_pda_encyclopedia_tab is
+-- already loaded by then.
 function apply()
     local enc = ui_pda_encyclopedia_tab
     if not (enc and type(enc.unlock_note) == "function"

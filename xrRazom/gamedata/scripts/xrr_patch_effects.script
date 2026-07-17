@@ -3,53 +3,12 @@
   Разом нас багато. (Together we are many.)
 
   Module: Effector Mirror — host → peers cosmetic relay (WORLD_EFFECTOR).
-
-  Two tiers, because two kinds of effector live on the same engine primitives:
-
-  TIER 1 — DISCRETE WORLD EFFECTS (always relayed).
-    xr_effects.script condlist effects (sr_cutscene shakes, scripted fades, 2D
-    actor sounds, lab/quest gluks). These are host-authoritative WORLD events:
-    they should always reach the peer, in any context (no dialog required). We
-    wrap the xr_effects entry points and broadcast unconditionally — same as the
-    sr_timer WORLD_HUD_TIMER mirror.
-
-  TIER 2 — SCRIPTED SCENE DISORIENTATION (whitelisted, scene-gated relay).
-    Some scenes drain the host's psy host-authoritatively (the Greh/Sabaoth
-    "Mortal Sin" psi attack: task_status_functor applies psi.ppe + fatigue.anm),
-    so the effect fires on the HOST regardless of which player drives the dialog,
-    and the peer in the same scene should see it. These emit DIRECTLY via level.*
-    (never through xr_effects). But the SAME sections are also per-player: psi.ppe
-    is what sr_psy_antenna psy zones (pri_a25) apply, the vanilla psy pipe uses
-    blur/alcohol/snd_shock, etc. — and those MUST stay local (you don't want the
-    host's psy-zone tint on the peer's screen).
-
-    Two filters, both required, because name/id alone can't tell scene from local:
-      * WHITELIST (PP_SYNC / CAM_SYNC): relay only the known disorientation
-        sections; every per-player UI / zone effector is simply never listed.
-      * SCENE GATE (scene_active): relay only while the scene's OWN info portions
-        are active (kat_greh_sabaoth_psi … psi_end/conversion/death). So a psy
-        zone's psi.ppe, or a tired host's effect, never relays — it can only fire
-        outside the scene window. No is_talking branch (too loose).
-    NO cam/complex broad relay: every per-player cam (weapon swap, headlamp, …)
-    and scripted shake is handled by Tier-1 / surge / sleep, not here.
-
-  DEDUP. A Tier-1 effect's orig() calls a level.* primitive too, so a Tier-2 hook
-  would double it. Guarded by `_in_wrap`: while an xr_effects wrap runs its
-  original, the level hooks suppress their broadcast (Tier 1 already sent it). A
-  re-add of an already-relayed id is dropped (psi.ppe re-adds every tick).
-
-  The peer applies every relayed effector in an OFFSET id-space (id +
-  RELAY_ID_OFFSET) so a relayed effect or its remove can never touch a peer-LOCAL
-  effector id (sleep fade id 10, arszi 5600-5609, HUD statics). factor + remove
-  follow only ids we actually relayed (tracked in _relayed_pp / _relayed_cam).
-
-  Hooked at the xr_effects.* / level.* level, NOT broadcast from inside the psy
-  scripts — keeps the model engine-aligned and addon-agnostic.
+  Tier 1: xr_effects entry-point wraps, always relayed (discrete world events).
+  Tier 2: level.* primitive hooks, whitelist + scene-gated (scripted psy scenes).
 ]]
 
--- WORLD_EFFECTOR kinds — must match the C++ comment in xrr_net_rpc.h and the
--- generic forwarder in xrr_rpc_world.cpp (handle_world_effector). The C++ side is
--- kind-agnostic (forwards kind/name/id/loop/param), so kind 8 needs no rebuild.
+-- WORLD_EFFECTOR kinds — must match handle_world_effector in xrr_rpc_world.cpp
+-- (the C++ side forwards kind/name/id/loop/param kind-agnostically).
 local K_STOPCAM    = 0
 local K_CAM        = 1
 local K_PP         = 2
@@ -64,8 +23,8 @@ local K_SETFACTOR  = 8   -- set_pp_effector_factor(id, factor)
 -- collide with a peer-local effector handle.
 local RELAY_ID_OFFSET = 30000
 
--- Set true while an xr_effects whitelist wrap runs its original, so the level.*
--- hooks don't double-broadcast what Tier 1 already sent.
+-- Raised while a Tier-1 wrap runs its original, so the level.* hooks don't
+-- double-broadcast what Tier 1 already sent.
 local _in_wrap = false
 
 -- set_pp_effector_factor throttle (it's a per-frame call).
@@ -73,24 +32,14 @@ local FACTOR_MIN_DELTA = 0.02
 local FACTOR_MIN_MS    = 150
 local _factor_last     = {}   -- [id] = { v = factor, t = time_global }
 
--- Scripted psy scenes whose host-authoritative quest logic drains the host's OWN
--- psy — so the effects fire on the HOST regardless of which player drives the
--- dialog (observed: peer talks, host gets the wobble/tint). The info portions are
--- synced, so the host sees them as soon as either player's progression sets them.
---
--- Bracket each scene PRECISELY. PP_SYNC sections (psi.ppe) are reused by ordinary
--- per-player psy zones (pri_a25 sr_psy_antenna also does add_pp_effector("psi.ppe"))
--- and fatigue.anm is the same call vanilla/other paths could reuse — so a loose
--- window (a whole questline, or "while talking") would mirror a tired/psy-zone
--- host's local tint to the peer. Gate strictly on the effect's own info portions.
---
--- Each entry: { start = portion that opens the window, stops = { closing portions } }.
--- Window = has(start) and none of stops.
+-- Scripted psy scenes whose quest logic applies effects on the HOST regardless of
+-- which player drives the dialog. Gate each scene strictly on its OWN info
+-- portions: the whitelisted sections are reused by per-player psy zones, so a
+-- loose window would mirror a local tint to the peer.
+-- Each entry: { start = opening portion, stops = { closing portions } };
+-- window = has(start) and none of stops.
 local SCENE_PORTIONS = {
-    -- Greh / Sabaoth psi attack (task_status_functor lttz_ms_hospital_assault
-    -- stage 3-4): psi gives kat_greh_sabaoth_psi → applies psi.ppe + fatigue.anm,
-    -- gives kat_greh_sabaoth_psi_attack, re-applies psi.ppe each tick until it ends
-    -- (psi_end / psi_conversion / psi_death) or the scene resolves (mortal_sin).
+    -- Greh / Sabaoth "Mortal Sin" psi attack (psi.ppe + fatigue.anm).
     { start = "kat_greh_sabaoth_psi",
       stops = { "kat_greh_sabaoth_psi_end", "kat_greh_sabaoth_psi_conversion",
                 "kat_greh_sabaoth_psi_death", "kat_greh_sabaoth_mortal_sin" } },
@@ -112,25 +61,15 @@ local function scene_active()
     return false
 end
 
--- Tier-2 relay window: ONLY while a scripted psy scene is active. No is_talking
--- branch — a host who is merely in a dialog (or in a per-player psy zone while
--- talking) must not mirror its local psy tint to the peer.
+-- Tier-2 relay window: only while a scripted psy scene is active. Deliberately no
+-- is_talking branch — a host merely in a dialog must not mirror local psy tint.
 local function relay_window()
     return scene_active()
 end
 
--- WHITELIST, not blacklist. Tier-2 relays only effectors known to be scripted
--- scene disorientation; everything else stays local. This is the inverse of
--- chasing per-player sources: almost every direct level.add_cam/pp_effector is
--- per-player UI feedback (weapon/item swap, headlamp, gasmask, medkit, melee,
--- radiation, bloody, health-damage, helmet) or already covered by a dedicated
--- path (surge cams via emission sync, sleep fade via SLEEP_BEGIN, scripted shakes
--- via the Tier-1 xr_effects wraps). Only the scene psy/disorientation effectors
--- below are relayable, and only while a scene window is open.
---
--- Sections confirmed from the Sabaoth (Mortal Sin) scene: psi.ppe (tint) +
--- camera_effects\fatigue.anm (disorientation wobble). The others are the vanilla
--- psy pipe (arszi_psy / actor_effects), kept for scenes that use them.
+-- WHITELIST, not blacklist: relay only known scene-disorientation effectors.
+-- Everything else (per-player UI feedback, surge/sleep/scripted-shake effects
+-- covered by dedicated paths) stays local by never being listed.
 local PP_SYNC = {
     ["psi.ppe"]       = true,   -- Sabaoth / Mortal Sin disorientation tint
     ["blur.ppe"]      = true,
@@ -139,8 +78,8 @@ local PP_SYNC = {
     ["deimos2.ppe"]   = true,
     ["snd_shock.ppe"] = true,
 }
--- Disorientation CAMERA effectors, matched by bare anm name. These are NOT the
--- per-player UI cams (switch/weapon/headlamp) — those are never whitelisted.
+-- Disorientation camera effectors, matched by bare anm name (per-player UI cams
+-- are never whitelisted).
 local CAM_SYNC = {
     ["fatigue"] = true,         -- Sabaoth / Mortal Sin disorientation wobble
 }
@@ -149,9 +88,8 @@ local function cam_whitelisted(anm)
     return CAM_SYNC[bare] == true
 end
 
--- ids of effectors we actually relayed (whitelist hit), so a re-add doesn't spam
--- the wire and the per-frame factor / the remove follow the same effector and
--- nothing else. Cleared on remove.
+-- ids actually relayed: re-adds don't spam the wire, and factor / remove follow
+-- only relayed effectors. Cleared on remove.
 local _relayed_pp  = {}
 local _relayed_cam = {}
 
@@ -232,8 +170,7 @@ local function apply_xr_effects_wraps()
         end
     end
 
-    -- 2D scripted sound on the actor (raw sound_object — not an NPC bark, so the
-    -- CSoundPlayer SOUND hook never sees it).
+    -- Raw sound_object on the actor — the CSoundPlayer SOUND hook never sees it.
     local _snd_actor = xr_effects.play_sound_on_actor
     xr_effects.play_sound_on_actor = function(actor, obj, p)
         run_orig(_snd_actor, actor, obj, p)
@@ -289,16 +226,9 @@ end
 -- ============================================================
 -- TIER 2 — level.* primitive hooks (scene-gated; psy pipe)
 -- ============================================================
--- Relays ONLY whitelisted scene disorientation effectors — psy post-process
--- (PP_SYNC) and the disorientation cam (CAM_SYNC) — scene-gated. No complex relay,
--- and no per-player cam (switch/weapon/headlamp etc. are never whitelisted); those
--- and the scripted shakes are covered by Tier-1 / surge / sleep. Hooks forward
--- args verbatim (...) so luabind arity matching is never disturbed. Suppressed
--- while a Tier-1 wrap runs (_in_wrap). A re-add of an already-relayed id is
--- dropped; factor and remove follow only ids we relayed (self-heal), nothing else.
+-- Hooks forward args verbatim (...) so luabind arity matching is never disturbed.
+-- Suppressed while a Tier-1 wrap runs (_in_wrap).
 local function apply_level_hooks()
-    -- Whitelisted disorientation cam (CAM_SYNC, e.g. fatigue.anm). Relay only
-    -- these; every other direct cam is per-player UI / Tier-1 / dedicated sync.
     local _add_cam = level.add_cam_effector
     level.add_cam_effector = function(...)
         _add_cam(...)
@@ -391,10 +321,8 @@ function OnWorldEffector(kind, name, id, loop, param)
         else
             path = "camera_effects\\" .. name .. ".anm"   -- bare name (xr_effects origin)
         end
-        -- Pass fov VERBATIM. cam_fov ~= 0 makes the engine set
-        -- m_bAbsolutePositioning=true (camera jumps to the anim's absolute world
-        -- coords); the host sends 0 for relative wobbles, so 0 must stay 0.
-        -- Substituting device().fov here was what flung the peer camera away.
+        -- Pass fov verbatim: cam_fov ~= 0 makes the engine use absolute positioning
+        -- (camera jumps to the anim's world coords); host sends 0 for relative wobbles.
         level.add_cam_effector(path, rid, loop == 1, "", param or 0)
 
     elseif kind == K_PP then

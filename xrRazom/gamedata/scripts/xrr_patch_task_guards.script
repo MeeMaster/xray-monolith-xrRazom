@@ -2,22 +2,11 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Peer-side host-guards for vanilla task functor tables.
-  Replaces ~16 wholesale tasks_*.script overrides whose only purpose was
-  to insert `if not XrrIsHost() then return ... end` at the top of
-  registered functor callbacks.
-
-  Owns:
+  Peer-side host-guards for vanilla task functor tables:
     (1) Allowlist wrap for xr_conditions / xr_effects / task_status_functor
     (2) Universal task_functor target-field wrap with no-override fallback
-        (relocated from xrr_patch_quests.script; covers every target functor
-        including ones added by future updates or other mods)
-    (3) Host-side after-hook for setup_bounty_task — copies target_id onto
-        task_info[task_id].current_target so the universal wrap's peer
-        fallback can return the host-selected target.
+    (3) Host-side after-hook for setup_bounty_task
     (4) Peer rebuild of tasks_top_10 title/descr text from synced data
-        (ranking cache + synced task stage/anchor) — the vanilla renderer
-        reads a host-only pstor id list the peer can't resolve.
 
   Apply order: xrr_patch_task_guards.apply() runs from xrr_callbacks
   on_game_start BEFORE xrr_patch_quests.apply().
@@ -84,12 +73,8 @@ end
 -- ═══════════════════════════════════════════════════════════════
 -- UNIVERSAL TARGET FUNCTOR WRAP
 -- ═══════════════════════════════════════════════════════════════
--- No-override fallback: on peer with no synced override, return
--- tsk.current_target or tsk.task_giver_id INSTEAD of falling through to
--- vanilla. Vanilla target functors read host-side caches (bounty_cache,
--- cache_info, DATA[task_id], _m[task_id]) that are empty on peer and would
--- crash. This removes the need for per-task XrrIsHost guards inside every
--- target functor.
+-- Peer fallback: vanilla target functors read host-side caches that are
+-- empty on the peer; return tsk.current_target / task_giver_id instead.
 
 local _functors_wrapped = false
 
@@ -101,28 +86,20 @@ local function wrap_task_functors()
         if type(v) == "function" then originals[k] = v end
     end
     for k, orig in pairs(originals) do
-        -- Forward ALL args (vararg tail), not just the first four: some functors
-        -- take extra positional params beyond (task_id, field, p, tsk) — e.g.
-        -- multifetch_task_descr_functor(tid, _, __, t, ondescr). Dropping the 5th
-        -- arg made it see ondescr=nil and then deref t.stage on a nil t, throwing
-        -- (which silently killed the "collect badges" offer preview).
+        -- Forward the full vararg tail: some functors take extra positional
+        -- params beyond (task_id, field, p, tsk).
         task_functor[k] = function(task_id, field, p, tsk, ...)
             if field == "target" and not XrrIsHost() then
-                -- xrr_resolve_synced_target re-resolves on every call:
-                -- mirror > direct host_id > existing shadow. After a level
-                -- transition that brings the real entity online, the wrap
-                -- automatically switches from shadow id to mirror id — no
-                -- explicit refetch on transition required.
+                -- Re-resolved on every call (mirror > direct host_id > shadow),
+                -- so a level transition switches shadow id to mirror id automatically.
                 local resolved = xrr_net_client and
                                  xrr_net_client.xrr_resolve_synced_target and
                                  xrr_net_client.xrr_resolve_synced_target(task_id)
                 if resolved and resolved > 0 then
                     return resolved
                 end
-                -- Fall back to the previous good (cached by vanilla check_task
-                -- as self.current_target) so the spot stays at the last
-                -- known position during a transient resolution gap rather
-                -- than flickering off via remove_map_locations.
+                -- Keep the last known target during a transient resolution gap
+                -- so the map spot doesn't flicker off.
                 if tsk then return tsk.current_target or tsk.task_giver_id end
                 return nil
             end
@@ -134,16 +111,12 @@ end
 -- ═══════════════════════════════════════════════════════════════
 -- HOST-SIDE AFTER-HOOKS
 -- ═══════════════════════════════════════════════════════════════
--- For functors that need both a peer guard AND a host-side post-step.
--- Wrap order: this runs AFTER apply_host_only_guards, so the resulting
--- onion is peer-guard(host-after-hook(orig)). On peer the outer guard
--- short-circuits; on host both layers run.
+-- Runs AFTER apply_host_only_guards — resulting onion is
+-- peer-guard(host-after-hook(orig)); on peer the outer guard short-circuits.
 
 local function install_host_after_hooks()
-    -- setup_bounty_task: vanilla saves target_id via save_var only.
-    -- xrRazom additionally copies target_id onto task_info[task_id].current_target
-    -- so the peer fallback in wrap_task_functors can return the host-selected
-    -- target without a separate RPC.
+    -- setup_bounty_task: also copy target_id onto task_info[task_id].current_target
+    -- so the peer fallback in wrap_task_functors can return the host-selected target.
     local _orig_bounty = xr_effects.setup_bounty_task
     if type(_orig_bounty) == "function" then
         xr_effects.setup_bounty_task = function(actor, npc, p)
@@ -162,16 +135,9 @@ end
 -- ═══════════════════════════════════════════════════════════════
 -- TOP-10 TASK TEXT (peer rebuild)
 -- ═══════════════════════════════════════════════════════════════
--- tasks_top_10.top_10_task_text renders "Toppers: #N. <name>" from a pstor
--- list of 10 alife ids (setup_top_10_task) + alife_object lookups. The synced
--- copy of that list carries HOST ids (xrr_quest_serialize remaps only the
--- named target_id/item_2_id/squad_id fields, and ranked stalkers are mostly
--- offline → no mirror to remap to anyway), so every lookup fails and both
--- title and description collapse to st_task_info_awaiting. The peer already
--- has everything the strings need ($num/$name/$comm/$map in both locales):
---   num       = 10 - tsk.stage          (stage synced with the task)
---   name/comm = ranking cache entry num (RANKING_RESPONSE, prefetched at join)
---   map       = synced target anchor    (same anchor the map spot uses)
+-- Vanilla top_10_task_text reads a pstor list of host alife ids the peer
+-- can't resolve, collapsing title/descr to st_task_info_awaiting. Rebuild
+-- the text from synced task stage + ranking cache + synced target anchor.
 
 local function install_top10_text_rebuild()
     if type(tasks_top_10) ~= "table"

@@ -4,27 +4,12 @@
 
   Module: Main menu override.
 
-  Replaces Anomaly's main_menu UI: dropped the advertising buttons and the
-  `GetOurWebsite` C++ DLL dependency (our engine layer doesn't expose it).
-  Do not reintroduce the closed-DLL `GetOurWebsite` path; add social links via
-  a new XML button id + standard shell-open call instead.
-
-  Original authorship chain preserved below for provenance.
-
-    File:        UI_MAIN_MENU.SCRIPT
-    Description: Load Dialog for STALKER
-    Created:     28.10.2004   (GSC Game World)
-    Modified:    2018/7/17, 2019/10/28 — Tronex
-                 2026-04-17 xrRazom — stripped social buttons
+  Based on UI_MAIN_MENU.SCRIPT (GSC Game World, 2004; Tronex, 2018/2019).
 ]]
 
--- Persisted MCM player name, read straight from the backing store
--- (axr_options.ltx [mcm] xrrazom/player_name). ui_mcm.get asserts if called
--- mid-gathering at the cold-start menu; the raw store is loaded far earlier.
--- Empty/missing → "" (C++ SetNickName coerces "" → "Player").
--- DELIBERATE duplicate of _G.xrr_mcm_player_name (xrr_core.script): xrr_core
--- isn't guaranteed loaded at the cold-start menu, so this file keeps its own.
--- Same 24-char cap (falls back to the literal when xrr_core hasn't set the global).
+-- Persisted MCM player name, read from the raw store: ui_mcm.get asserts at the
+-- cold-start menu. Deliberate duplicate of _G.xrr_mcm_player_name — xrr_core
+-- isn't guaranteed loaded here. Empty → C++ SetNickName coerces to "Player".
 local function xrr_mcm_player_name()
     if axr_main and axr_main.config then
         local n = axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
@@ -64,10 +49,8 @@ function main_menu:InitControls()
     xml:InitStatic("background", self)
     self.shniaga = xml:InitMMShniaga("shniaga_wnd", self)
 
-    -- A peer can't save/load from the pause menu — saves live host-side and
-    -- the console commands are intentionally blocked (design decision). Grey
-    -- the entries so the block is visible instead of a silent dead click.
-    -- "Last save" stays active: it delegates load_last_save to the host.
+    -- Peer saves live host-side and the console commands are blocked — grey the
+    -- entries. "Last save" stays active: it delegates load_last_save to the host.
     if XrrIsClient and XrrIsClient() and level.present() then
         self.shniaga:SetButtonDisabled("btn_save", true)
         self.shniaga:SetButtonDisabled("btn_load", true)
@@ -145,8 +128,7 @@ function main_menu:OnButton_mcm_clicked()
     self.mcm_dlg:Reset_last_opt()
 end
 
--- "Original Games" — opens the official STALKER store page. Vanilla Anomaly
--- behaviour via the intact engine binding (game.open_originals_link → ShellExecute).
+-- "Original Games" — official STALKER store page (vanilla engine binding).
 function main_menu:OnButton_originals_clicked()
     game.open_originals_link()
 end
@@ -233,38 +215,25 @@ function main_menu:Update()
     CUIScriptWnd.Update(self)
     local gm = XrrNet and XrrNet()
     if gm then
-        -- Refresh the nickname from the MCM store BEFORE draining any pending
-        -- connect. gm:Update() can fire a cold-start/overlay Steam join → HELLO,
-        -- and the menu has no on_option_change hook (that's in-game only), so a
-        -- name changed in MCM while at the menu would otherwise never reach
-        -- m_nickname before HELLO. Applying it here, right before the drain,
-        -- guarantees the HELLO carries the latest saved name. Empty → "Player".
-        -- SESSION-GATED: mid-session the name is a host-validated identity
-        -- (PLAYER_NAME_CHANGE). This Update runs every frame the ESC menu is
-        -- open, so an ungated refresh overwrites the applied name with the
-        -- just-typed MCM value before the host answers — which corrupts
-        -- m_nickname on reject AND makes OnNameRejected's store revert
-        -- (write-back of GetNickName()) re-write the rejected name.
+        -- Refresh the nickname from the MCM store before gm:Update() drains any
+        -- pending connect, so the HELLO carries the latest saved name (the menu
+        -- has no on_option_change hook). Session-gated: mid-session the name is
+        -- a host-validated identity (PLAYER_NAME_CHANGE), and this per-frame
+        -- refresh would clobber it before the host answers.
         if not (gm:IsListening() or gm:IsConnected()) then
             gm:SetNickName(xrr_mcm_player_name())
         end
         gm:Update()
-        -- Auto-rejoin after same-level reload disconnect.
-        -- C++ sets the flag before the deferred disconnect; after engine restart
-        -- we land here at the main menu with the GNS connection still alive.
+        -- Auto-rejoin after same-level reload disconnect: C++ sets the flag
+        -- before the deferred disconnect; the GNS connection is still alive.
         if not level.present() and gm:ConsumePendingAutoRejoin() then
             self:StartGame()
         end
 
-        -- Raise the "Connecting..." dialog for any client connect in flight,
-        -- however it was initiated (manual IP entry or Steam overlay). C++
-        -- connect() edge-sets this; polling here keeps both join paths on one
-        -- reliable lifecycle (self is always valid in Update, unlike the
-        -- main_menu.INSTANCE / m_L callback paths).
-        -- No ClearPendingError() here: a fast reject (fingerprint mismatch) can land
-        -- in gm:Update() above, in the SAME tick — clearing now would eat the real
-        -- reason before the loss-fallback below reads it. Stale errors don't linger:
-        -- every PendingError consumer below clears after reading.
+        -- Raise the "Connecting..." dialog for any connect in flight (manual IP
+        -- or Steam overlay) — C++ connect() edge-sets this. No ClearPendingError()
+        -- here: a fast reject can land in gm:Update() this same tick, and the
+        -- loss-fallback below must still read the reason.
         if gm:ConsumeShowConnecting() and not self.xrr_connecting then
             self.xrr_connecting = true
             self.xrr_msg_box:InitMessageBox("msg_box_xrr_connecting")
@@ -273,9 +242,8 @@ function main_menu:Update()
             self.mbox_mode = 5
         end
 
-        -- Fallback: detect session lost while "Connecting..." dialog is shown.
-        -- C++ end_session() clears the connection; if the Lua OnSessionLost
-        -- callback didn't fire, the dialog stays up. Poll and dismiss here.
+        -- Fallback: session lost while "Connecting..." is up and the Lua
+        -- OnSessionLost callback didn't fire — poll and dismiss.
         if self.xrr_connecting and not gm:IsConnected() then
             local reason = gm:PendingError()
             gm:ClearPendingError()
@@ -373,9 +341,8 @@ function main_menu:OnMsgYes()
         local ok, err = pcall(gm.Connect, gm, input)
         self.message_box:Show(false)
         if not ok then
-            -- A throw here used to leave the menu with no dialog and a
-            -- half-armed connect ("stuck connecting box"). Surface it via the
-            -- PendingError watchdog in Update (same path as session-loss errors).
+            -- Surface the throw via the PendingError watchdog in Update; an
+            -- unhandled throw leaves the menu with a half-armed connect.
             printf("![xrRazom] Connect threw: %s", tostring(err))
             gm:SetPendingError(tostring(err))
             self.mbox_mode = 0
@@ -390,8 +357,8 @@ function main_menu:OnMsgYes()
             return
         end
 
-        -- Connect is in flight; main_menu:Update raises the "Connecting..."
-        -- dialog from the ConsumeShowConnecting edge signal (shared with Steam).
+        -- Connect in flight; Update raises the "Connecting..." dialog from the
+        -- ConsumeShowConnecting edge signal.
         self.mbox_mode = 0
         return
     end
@@ -425,10 +392,8 @@ function main_menu:OnXrrConnectFailed(reason)
     self.xrr_msg_box:ShowDialog(true)
 end
 
--- Graceful net teardown before engine disconnect/quit.
--- On peer: sends GNS close to host so the host cleans up immediately (vs TCP timeout).
--- On host: closes listen socket so new peers can't connect during the tear-down window.
--- Idempotent — safe to call when no session is active.
+-- Graceful net teardown before engine disconnect/quit; idempotent. Peer: GNS
+-- close so the host cleans up immediately. Host: closes the listen socket.
 local function xrr_end_session_safe()
     local gm = XrrNet and XrrNet()
     if gm and gm.EndSession then
@@ -470,8 +435,7 @@ function main_menu:ShowFactionUI()
         if self.peer_faction_dlg == nil then
             self.peer_faction_dlg = xrr_ui_peer_faction.UIPeerFaction(self)
         end
-        -- Cached dialog: re-read the MCM nickname so a name changed in MCM between a
-        -- cancelled join and this reconnect shows up (idempotent on a fresh dialog).
+        -- Re-read the MCM nickname: it may have changed since the dialog was cached.
         self.peer_faction_dlg:RefreshPlayerName()
         self.peer_faction_dlg:ShowDialog(true)
     else

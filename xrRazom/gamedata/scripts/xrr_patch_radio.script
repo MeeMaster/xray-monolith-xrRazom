@@ -3,26 +3,13 @@
   Разом нас багато. (Together we are many.)
 
   Module: RF receiver (item_radio "detector_radio") — host-authoritative
-  frequency tables.
+  frequency tables. Without sync each machine rolls its own random stash
+  frequencies and host-gated quest targets never register on the peer. The host
+  owns RF_stashes / RF_targets; peers apply a bulk RF_BIND at join (REPLACE)
+  plus mid-game deltas, resolving host-canonical wire ids to local ids via
+  XrrAlife():GetLocalItemIDByHostID.
 
-  The RF receiver is a pure client-side SENSOR: each player scans their own
-  online world and mixes white-noise↔signal locally (item_radio.actor_on_update).
-  Nothing about that needs syncing. The ONLY thing that breaks co-op is WHICH
-  source carries WHICH frequency:
-    • Auto stashes — item_radio.actor_on_first_update assigns a random frequency
-      (get_random_freq) to a 1-in-5 subset of treasure caches. Independent RNG on
-      each machine → the same physical stash reads a different frequency.
-    • Quest targets — item_radio.add_target(id, freq, dist) is called host-only
-      (the spawn is host-gated), so the peer never registers the target at all.
-
-  Fix: the HOST owns RF_stashes / RF_targets; the peer applies whatever the host
-  sends and never trusts its own roll. A bulk RF_BIND at join REPLACEs the peer's
-  tables; mid-game add_target / add_stash send a single-entry delta. Object ids are
-  host-canonical on the wire — the peer resolves each to its local id via
-  XrrAlife():GetLocalItemIDByHostID (all.spawn stashes are identity, runtime quest
-  targets get a mirror-mapped id).
-
-  Called once from xrr_callbacks.on_game_start via apply(). The peer entry point
+  Wired from xrr_callbacks.on_game_start via apply(); the peer entry point
   on_rf_bind is bridged from C++ through xrr_net_client.OnRfBind.
 ]]
 
@@ -133,19 +120,10 @@ function broadcast_bulk()
     broadcast(pack_rf(true, item_radio.RF_stashes, item_radio.RF_targets))
 end
 
--- Keep the peer's target set mirroring the host's by diffing the host's own
--- authoritative RF_targets and broadcasting whatever vanished. Two cases feed the
--- diff:
---   1. Vanilla clears it directly (turn-in remove_item → server_entity_on_unregister,
---      explicit clear_target, validate_RF_targets).
---   2. A player TAKES the target item. On a peer pickup the host re-parents the alife
---      item into the peer proxy's inventory (parent_id ~= 65535) instead of
---      unregistering it, so vanilla never clears RF_targets and the diff would miss
---      it — and the carrier sits at distance 0, beeping forever. So first sweep any
---      target whose item is no longer lying in the world (carried, or destroyed) and
---      clear it; parent_id is a CSE field, valid whether the item is online or not.
--- (Adds still go out immediately via the add_target / add_stash overrides + the
--- join bulk.) Runs only when hosting with peers, so solo play is untouched.
+-- Broadcast target removals by diffing the host's authoritative RF_targets.
+-- Sweep carried/destroyed targets first: a peer pickup re-parents the alife item
+-- (parent_id ~= 65535) instead of unregistering it, so vanilla never clears the
+-- entry. parent_id is a CSE field, valid whether the item is online or not.
 local _prev_targets = {}
 local function host_diff_removals()
     if not item_radio then return end
@@ -174,21 +152,17 @@ end
 -- ============================================================
 -- PEER: inbound + target reconcile
 -- ============================================================
--- Stashes are all.spawn objects (host id == peer local id), so they key into
--- RF_stashes directly. Quest TARGETS are runtime alife_create'd on the host: the
--- peer's mirror carries a different local id, and the mirror usually does NOT exist
--- yet when the binding arrives (a quest target onlines on the peer only once the
--- peer nears it). So targets are parked by HOST id in _pending and reconciled to a
--- local id on a throttled poll until the mirror appears — re-keyed if the mirror's
--- local id changes across an offline/online cycle. (item_radio's own
--- server_entity_on_unregister clears RF_targets when a mirror offlines.)
+-- Stashes are all.spawn objects (host id == peer local id). Quest targets are
+-- runtime-spawned: the peer's mirror has a different local id and may not exist
+-- yet when the binding arrives, so targets park in _pending by host id and a
+-- throttled poll binds them — re-keyed if the local id changes across an
+-- offline/online cycle.
 local _pending = {}   -- [host_id] = { freq, dist }
 local _applied = {}   -- [host_id] = local_id currently written into RF_targets
 local _recon_tg = 0
 
 -- host id → peer local id, or nil if not (yet) mirrored. all.spawn objects are
--- unmapped (returns UNMAPPED) but identity-resident; the caller decides whether to
--- fall back to the host id (stashes) or wait (targets).
+-- unmapped but identity-resident; caller falls back to host id (stashes) or waits (targets).
 local function resolve_local(host_id)
     local a = XrrAlife and XrrAlife()
     local lid = a and a:GetLocalItemIDByHostID(host_id)
@@ -265,9 +239,8 @@ end
 function apply()
     if not item_radio then return end
 
-    -- HOST: a quest registered an RF target → push the delta. Read the values back
-    -- from the table so we forward whatever item_radio actually stored (it defaults
-    -- nil freq/dist internally).
+    -- HOST: a quest registered an RF target → push the delta. Read back from the
+    -- table to forward what item_radio actually stored (it defaults nil freq/dist).
     local _orig_add_target = item_radio.add_target
     item_radio.add_target = function(id, freq, dist)
         _orig_add_target(id, freq, dist)

@@ -7,21 +7,17 @@
   xrr_patch_quests.script (task_callback complete branch).
 
   Parses task INI into wire-friendly money / items / goodwill triples
-  for QUEST_REWARD. Sources:
-    (1) reward_money / reward_item / reward_goodwill condlist fields
-    (2) on_complete effects:
-        - reward_random_money(min:max)
-        - reward_random_money_by_dist(min:max)
-        - complete_task_inc_goodwill(delta:community)
-        - fetch_reward_and_remove(var:multiplier)
+  for QUEST_REWARD, from reward_money/reward_item/reward_goodwill condlists
+  and on_complete effects (reward_random_money, reward_random_money_by_dist,
+  complete_task_inc_goodwill, fetch_reward_and_remove).
 ]]
 
 -- ═══════════════════════════════════════════════════════════════
 -- FETCH REWARD MATH
 -- ═══════════════════════════════════════════════════════════════
 -- Compute the fetch-item reward money for a task (0 if not applicable).
--- Each call rolls math.random — the peer broadcast and the host-side credit
--- intentionally use independent rolls (the two players see different amounts).
+-- Rolls math.random independently per call — broadcast and host-side credit
+-- deliberately see different amounts.
 function calc_fetch_money(task_id)
     local raw_oc = task_manager.task_ini:r_string_ex(task_id, "on_complete")
     if not raw_oc then return 0 end

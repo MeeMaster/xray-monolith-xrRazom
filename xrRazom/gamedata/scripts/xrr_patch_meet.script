@@ -2,51 +2,11 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  NPC meet reactions for peer proxies (host-side).
-
-  Vanilla xr_meet.Cmeet_manager hardwires every check to db.actor: the greet /
-  bye voice lines, the "lower your weapon" threat reaction (threat_na +
-  meet_stop/meet_hide_weapon), the step-aside (gtfo) shuffle and the squad
-  commander_threat stance all measure distance/visibility against the host
-  actor only — so host NPCs silently ignore peer proxies standing in their
-  face.
-
-  Model — host-only overlay on the vanilla meet scheme; all outputs ride
-  existing replication:
-    * voice lines  → xr_sound → npc:play_sound() → CSoundPlayer::play() hook
-                     (xrr_sound_send.cpp) → peers hear them on their mirror
-    * threat_na    → state_mgr → ALIFE_NPC_STATE_BULK anim/rotation sync
-    * AI cadence   → peer sim bubble already keeps NPC think-rate full near peers
-
-  Patches:
-    * Cmeet_manager:update        — vanilla pass first (host actor + all the
-      dialog/use/abuse/trade logic, untouched), then a peer overlay: per-peer
-      hello/bye flags + focus selection (nearest player in meet range drives
-      current_distance, so the meet action triggers for peers too).
-    * Cmeet_manager:update_state  — when the focus is a peer, evaluate the
-      anim/victim/far_snd condlists with the PEER as the actor argument
-      (xr_logic.pick_section_from_condlist forwards it to xr_conditions
-      functions) and aim look_object at the proxy.
-    * Cmeet_manager:set_start_distance — per-peer "already in range at scheme
-      init → don't greet" flag seeding, mirroring the vanilla actor path.
-    * evaluator_contact:evaluate  — gtfo bump + commander_threat react to any
-      player (host actor or proxy), not just db.actor.
-    * action_meet_wait:execute    — gtfo exit distance + commander_threat
-      look target use the nearest player.
-    * xr_conditions.actor_is_safemode / actor_has_weapon — when the actor
-      argument is a peer proxy, read the PEER's synced posture
-      (XrrPlayers():IsProxySafemode / IsProxyWeaponStrapped) instead of the
-      host actor's globals. The proxy keeps a strapped weapon as its active
-      item, so active_item() alone would misreport "gun in hand".
-
-  after_first_meet for peers: vanilla sets it only in notify_on_use (host
-  actor dialog). A peer dialog goes through the NPC_LOCK channel instead, so
-  handle_npc_lock (xrr_rpc_npc_trade.cpp) calls _G.xrr_on_peer_npc_talk on a
-  granted lock — without it, an armed neutral peer would keep getting the
-  "lower your weapon" reaction forever after already talking to the NPC.
-
-  Self-gates to host-with-peers; every entry point falls back to the saved
-  vanilla original otherwise (solo / peer / empty session = byte-identical).
+  NPC meet reactions for peer proxies (host-side). Vanilla xr_meet hardwires
+  every check (greet/bye lines, threat_na, gtfo, commander_threat) to db.actor,
+  so host NPCs ignore peers; this overlay extends them to peer proxies.
+  Self-gates to host-with-peers; otherwise every entry point falls back to the
+  saved vanilla original.
 ]]
 
 -- Saved vanilla originals, captured in apply().
@@ -85,8 +45,7 @@ local function alive_proxies()
 end
 
 -- Squared distance from pos to the nearest player (host actor or proxy).
--- Module-level (not local): reused cross-script by xrr_patch_anomalies'
--- host_dyn_update_wrapper for its near-a-player defer-enable guard.
+-- Module-level (not local): reused cross-script by xrr_patch_anomalies.
 function nearest_player_dist_sqr(pos)
     local best = db.actor and db.actor:alive()
         and db.actor:position():distance_to_sqr(pos) or math.huge
@@ -154,14 +113,12 @@ local function mm_update(self)
         return _orig_mm_update(self)
     end
 
-    -- Pre-check the same 500ms throttle the original uses so the overlay runs
-    -- on the same cadence (the original re-checks with the same tg and passes).
+    -- Pre-check the original's 500ms throttle so the overlay runs on the same cadence.
     local tg = time_global()
     if self.__stimer and tg < self.__stimer then return end
 
-    -- Vanilla pass: host-actor sounds/current_distance + the whole dialog /
-    -- use / abuse / trade block (db.actor-only by design — peer dialog has its
-    -- own NPC_LOCK delegation path).
+    -- Vanilla pass: host-actor sounds/current_distance + dialog/use/abuse/trade
+    -- (db.actor-only by design — peer dialog has its own NPC_LOCK delegation path).
     _orig_mm_update(self)
 
     local npc = self.npc
@@ -426,8 +383,7 @@ local function act_execute(self)
         elseif self.a.stage == 1 then
             state_mgr.set_state(npc, "rush")
 
-            -- nil-guard squad like the evaluator above (:358) — squad can dissolve
-            -- between ticks; fall back to the NPC's own vertex.
+            -- Squad can dissolve between ticks; fall back to the NPC's own vertex.
             local squad = get_object_squad(npc)
             local commander = squad and squad:commander_id()
                 and level.object_by_id(squad:commander_id())
@@ -482,9 +438,8 @@ end
 
 -- ── C++ → Lua: peer dialog counts as first meet ────────────────────────────
 
--- Called from handle_npc_lock (xrr_rpc_npc_trade.cpp) on the host when a peer
--- is granted the dialog lock on an NPC. Mirrors xr_meet.notify_on_use's
--- storage.after_first_meet so the threat reaction clears after a first talk.
+-- Called from handle_npc_lock (xrr_rpc_npc_trade.cpp) when a peer is granted the
+-- NPC dialog lock; mirrors xr_meet.notify_on_use so the threat reaction clears.
 function xrr_on_peer_npc_talk(npc_id)
     local st = db.storage[npc_id]
     if st then
@@ -493,17 +448,9 @@ function xrr_on_peer_npc_talk(npc_id)
 end
 
 -- ── Defensive: NPC usability during a co-op level transition ───────────────
---
--- A peer-requested transition injects M_CHANGE_LEVEL on the host at an
--- arbitrary tick (xrr_net_level_change.cpp::handle_peer_level_request) — it can
--- land while the host is mid-dialog and an NPC's motivator binder is still
--- scheduled. The engine tears down db.storage[id] during the transition, but
--- the binder gets one more update() → xr_meet.process_npc_usability indexes the
--- now-nil storage (db.storage[npc:id()].meet at line 749) and the host CTDs.
--- Vanilla never hits this: a SP transition lands on a clean actor-dialog
--- boundary. In an active co-op session, skip usability for an NPC whose storage
--- is already gone (it is being torn down — usability is moot). Solo / no-session
--- falls through to the saved vanilla original, byte-identical.
+-- A peer-requested M_CHANGE_LEVEL can land mid-dialog: the transition tears down
+-- db.storage[id] while the NPC binder gets one more update, and the vanilla
+-- function then indexes nil storage and CTDs. Skip when storage is already gone.
 local function process_npc_usability(npc)
     if (XrrIsHosted() or XrrIsConnected()) and not db.storage[npc:id()] then
         return
