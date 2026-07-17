@@ -580,7 +580,7 @@ void MirrorRegistry::drain_pending_grenades()
             CMissile* missile = smart_cast<CMissile*>(obj);
             if (missile)
             {
-                missile->peer_activate_throw(e.pos, e.vel);
+                missile->peer_activate_throw(e.pos, e.vel, e.initiator_id);
                 // Attribute the explosion to the mirror stalker so
                 // CExplosive::Explode's xrr_is_mirror_npc(Initiator()) gate
                 // suppresses frag bullets + blast-wave hits. Without an

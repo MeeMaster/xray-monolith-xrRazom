@@ -852,8 +852,15 @@ void CMissile::activate_physic_shell()
 
 // xrRazom: peer-side grenade activation — bypasses animation state machine
 // Called from XrrNetManager::drain_pending_grenades after spawn completes.
-void CMissile::peer_activate_throw(const Fvector& pos, const Fvector& vel)
+void CMissile::peer_activate_throw(const Fvector& pos, const Fvector& vel, u16 initiator_id)
 {
+	// The throw origin is camera-derived (head height) — inside the thrower's
+	// physics capsule. Vanilla activate_physic_shell exempts the thrower via
+	// ExitContactCallback data; without it ODE resolves the spawn penetration
+	// against the thrower's body and deflects the grenade off its aimed arc.
+	CPhysicsShellHolder* thrower =
+		smart_cast<CPhysicsShellHolder*>(Level().Objects.net_Find(initiator_id));
+
 	// CPhysicItem::net_Spawn calls setup_physic_shell() for world items (ID_Parent=0xffff),
 	// which creates a zero-velocity shell before we can activate with throw velocity.
 	// Destroy it so we can create the throw shell below.
@@ -875,7 +882,7 @@ void CMissile::peer_activate_throw(const Fvector& pos, const Fvector& vel)
 	m_pPhysicsShell->Activate(xform, vel, Fvector{0,0,0});
 	m_pPhysicsShell->SetAllGeomTraced();
 	m_pPhysicsShell->add_ObjectContactCallback(ExitContactCallback);
-	m_pPhysicsShell->set_CallbackData(nullptr);
+	m_pPhysicsShell->set_CallbackData(thrower);
 	m_pPhysicsShell->SetAirResistance(0.f, 0.f);
 	m_pPhysicsShell->set_DynamicScales(1.f, 1.f);
 

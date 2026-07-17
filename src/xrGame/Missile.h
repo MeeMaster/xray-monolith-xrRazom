@@ -98,7 +98,7 @@ public:
 	Fvector const& throw_point_offset() const { return m_vThrowPoint; }
 	virtual void activate_physic_shell();
 	// xrRazom: peer-side grenade activation (called from drain_pending_grenades)
-	void peer_activate_throw(const Fvector& pos, const Fvector& vel);
+	void peer_activate_throw(const Fvector& pos, const Fvector& vel, u16 initiator_id);
 	virtual void setup_physic_shell();
 	virtual void create_physic_shell();
 	IC void set_destroy_time(u32 delta_destroy_time) { m_dwDestroyTime = delta_destroy_time + Device.dwTimeGlobal; }
