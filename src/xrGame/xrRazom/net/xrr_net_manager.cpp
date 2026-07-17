@@ -724,7 +724,16 @@ void XrrNetManager::update(lua_State* L)
         }
     }
 
-    if (m_game_loaded)
+    // In-session tick gate. m_game_loaded alone is not enough: on a same-level
+    // reload a late actor_on_first_update can re-raise the flag after OnLoadLevel
+    // already tore the level down, and the menu keeps ticking us with the GNS link
+    // alive (auto-rejoin) — so every in-session gate below must also see a live
+    // level, or the ticks dereference a dead Level()/Actor() (2026-07-17 dual-peer
+    // CTD in poll_peer_progress). Read-side only: the flag itself is left intact
+    // for the QuickLoad-reconnect logic that depends on it staying raised.
+    const bool game_live = m_game_loaded && g_pGameLevel;
+
+    if (game_live)
     {
         // Host post-transition settle: replay CLIENT_READY packets that were held
         // while the freshly-loaded level placed its entities (see dispatch_typed).
@@ -802,7 +811,7 @@ void XrrNetManager::update(lua_State* L)
     // level-transition. The crow SET is derived from the views (plan 2 Stage A):
     // one geometry pass per frame over the broadcast's NPC registry, instead of
     // per-call wedge math in every AlwaysTheCrow.
-    if (m_is_host && m_game_loaded && !m_players.peers().empty())
+    if (m_is_host && game_live && !m_players.peers().empty())
     {
         xrr_probe_zone_begin(XPZ_CROW);
         refresh_sched_peer_views();
@@ -819,7 +828,7 @@ void XrrNetManager::update(lua_State* L)
     // the host doesn't snapshot entities mid-placement on a fresh level and race
     // its own engine. m_broadcast_resume_at is 0 outside transitions (gate always
     // open) and in the past once the settle elapsed (gate re-opens permanently).
-    if (m_is_host && m_game_loaded && !m_players.peers().empty()
+    if (m_is_host && game_live && !m_players.peers().empty()
         && Device.dwTimeGlobal >= m_broadcast_resume_at)
     {
         xrr_probe_zone_begin(XPZ_BROADCAST);
@@ -836,14 +845,14 @@ void XrrNetManager::update(lua_State* L)
     // throttled state stream), so it must not stall through a level-transition
     // settle and dump a backlog when the gate reopens. Mirrors not yet spawned on a
     // peer resolve to no client on receipt and are skipped — safe to flush anytime.
-    if (m_is_host && m_game_loaded && !m_players.peers().empty())
+    if (m_is_host && game_live && !m_players.peers().empty())
     {
         xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         m_ai_broadcast.flush_npc_shots(this);
         xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
 
-    if (!m_is_host && m_game_loaded && m_client.is_connected())
+    if (!m_is_host && game_live && m_client.is_connected())
     {
         xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         m_phys_broadcast.on_peer_tick(Device.dwTimeDelta, this);
@@ -861,7 +870,7 @@ void XrrNetManager::update(lua_State* L)
     // alive→dead PLAYER_DIED edge is safe to skip too — no receiver existed to
     // miss it; a later joiner learns alive/dead state from the join snapshot
     // (xrr_player_sync_send_full + restore path).
-    if (m_game_loaded && !m_pending_world_sync
+    if (game_live && !m_pending_world_sync
         && (m_is_host ? !m_players.peers().empty() : m_client.is_connected()))
     {
         xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
@@ -877,14 +886,14 @@ void XrrNetManager::update(lua_State* L)
     // CLEARS the shell accumulator — skipping it while peerless would bank
     // shells and burst-replay them on the first peer's join. The peerless cost
     // is a no-op fanout; leave it.
-    if (m_game_loaded && (m_is_host || m_client.is_connected()))
+    if (game_live && (m_is_host || m_client.is_connected()))
     {
         xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         flush_actor_shots();
         xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
 
-    if (m_game_loaded && !m_is_host && m_client.is_connected())
+    if (game_live && !m_is_host && m_client.is_connected())
     {
         xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         xrr_player_inventory_tick(this);
@@ -966,8 +975,11 @@ void XrrNetManager::update_connection_health()
     // Only watch links during a loaded session: the inbound-silence trigger
     // assumes the remote streams continuously (player state / AI bulk), which
     // is only true in-game. Join/load phases have legitimate quiet gaps and
-    // the on-screen warning can't usefully render there anyway.
-    if (!m_game_loaded)
+    // the on-screen warning can't usefully render there anyway. Level check for
+    // the same-level-reload window where m_game_loaded stays raised at the menu
+    // (see the game_live gate in update()) — the host legitimately goes quiet
+    // toward a menu peer there.
+    if (!m_game_loaded || !g_pGameLevel)
     {
         xrr::nethealth::evaluate(conns);  // empty → clears state + indicator
         return;
