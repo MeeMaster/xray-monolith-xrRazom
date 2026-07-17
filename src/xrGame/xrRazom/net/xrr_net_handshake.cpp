@@ -151,7 +151,12 @@
 //      swing edges (knife-only sender allowlist in CWeapon::SwitchState);
 //      the avatar replays them through its knife's native machine so peer
 //      stabs animate in third person (light vs heavy attack clips).
-static constexpr u8 XRR_PROTOCOL_VERSION = 48;
+//  49: new DISGUISE_RESTORE (0x92) — host → one peer at proxy (re)spawn:
+//      re-apply a persisted disguise onto the recreated actor and ARM the
+//      peer's disguise reporter (always sent; empty = not disguised).
+//      Inserted at the end of the disguise section, shifting RF_BIND..
+//      PLAYER_NAME_CHANGE up by one (0x93..0x9D).
+static constexpr u8 XRR_PROTOCOL_VERSION = 49;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag

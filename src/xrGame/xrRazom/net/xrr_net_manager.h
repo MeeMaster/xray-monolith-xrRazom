@@ -314,6 +314,10 @@ public:
     void rpc_disguise_mirror_to(u64 to_netid, u64 player_netid, pcstr community);
     // Broadcast the host's OWN disguise community to all peers (player_netid = host snetid).
     void rpc_broadcast_my_disguise(pcstr community);
+    // DISGUISE_RESTORE — host → one peer: seed/arm the peer's disguise state at (re)spawn.
+    // ALWAYS sent from spawn_peer_proxy (empty community = not disguised) — an empty
+    // restore still ARMS the peer's disguise reporter. Host-only.
+    void rpc_disguise_restore(u64 peer_netid, pcstr community);
     void rpc_ranking_request(u32 actor_rank);
     void rpc_ranking_response(HSteamNetConnection conn, const char* blob, size_t blob_len);
     void rpc_pda_info(const char* blob, size_t blob_len);

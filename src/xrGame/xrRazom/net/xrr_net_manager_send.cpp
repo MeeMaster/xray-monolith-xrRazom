@@ -577,6 +577,19 @@ void XrrNetManager::rpc_broadcast_my_disguise(pcstr community)
     rpc_disguise_mirror(get_my_snetid(), community);
 }
 
+// DISGUISE_RESTORE — seed/arm the owning peer's disguise state at (re)spawn. Always
+// sent (empty = not disguised): the peer's PEER_DISGUISE reporter stays DISARMED
+// until this arrives, so its first report can't race ahead with the stale
+// "true faction, undisguised" state and wipe a restored disguise off the proxy.
+void XrrNetManager::rpc_disguise_restore(u64 peer_netid, pcstr community)
+{
+    if (!is_host()) return;
+
+    XrrWriter w;
+    w.w_str(community ? community : "");
+    send_rpc_to(peer_netid, XrrMsgType::DISGUISE_RESTORE, w.buf);
+}
+
 void XrrNetManager::rpc_ranking_request(u32 actor_rank)
 {
     XrrWriter w;

@@ -45,22 +45,27 @@ struct PeerPlayerData
     xr_string  faction;            // TRUE faction — set at character-select / join,
                                    // persisted (sidecar). The proxy spawns from this.
 
-    // Runtime-only disguise override (PEER_DISGUISE). Bare community the peer is
+    // Active disguise override (PEER_DISGUISE). Bare community the peer is
     // currently disguised as (e.g. "dolg"); empty = not disguised. Re-applied onto
-    // the proxy on (re)spawn. DELIBERATELY NOT serialized in xrr_peer_db — the save
-    // sidecar must keep `faction` as the real one, so a disguise can never bake in as
-    // the peer's true faction. Cleared by an un-disguise/revert report (community ==
-    // true faction).
+    // the proxy on (re)spawn and pushed back to the owning peer via DISGUISE_RESTORE.
+    // Serialized (sidecar v10) as a SEPARATE field — `faction` stays the true one,
+    // so a disguise can never bake in as the peer's true faction. Cleared by an
+    // un-disguise/revert report (community == true faction) and on expose.
     xr_string  disguise_faction;
 
     // Runtime-only disguise suspicion inputs (PEER_DISGUISE_INPUT, v2). The peer
     // reports the actor-owned half of vanilla's suspicion formula while disguised;
     // the host's evaluator (xrr_patch_disguise host branch) reads these per proxy.
-    // NOT serialized (same rationale as disguise_faction). disguise_item_factor is
-    // 100 − weighted-average of the six examinate_* values; disguise_spike is the
-    // transient sudden-action bump (0/15/30).
+    // NOT serialized — re-reported at 1 Hz. disguise_item_factor is 100 − weighted-
+    // average of the six examinate_* values; disguise_spike is the transient
+    // sudden-action bump (0/15/30). disguise_input_seen gates the host evaluator:
+    // false until the first PEER_DISGUISE_INPUT of the current proxy incarnation,
+    // so a restored disguise can't be judged on the stale default item_factor (100
+    // = max equipment suspicion → insta-expose right after a save-load). Cleared
+    // at proxy spawn (spawn_peer_proxy).
     u8         disguise_item_factor{ 100 };
     u8         disguise_spike{ 0 };
+    bool       disguise_input_seen{ false };
 
     // Equipment (from PLAYER_EQUIPPED)
     xr_string  visual;

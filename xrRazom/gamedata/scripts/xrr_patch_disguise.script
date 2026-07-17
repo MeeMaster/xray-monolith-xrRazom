@@ -8,6 +8,9 @@
   sync/xrr_relation_sync.cpp) runs vanilla's per-NPC suspicion formula, applies faction
   penalties on break_point, and sends DISGUISE_EXPOSE for the peer to run the local half
   of vanilla expose_actor.
+  Restore: the host persists the disguise (PeerDb sidecar) and pushes it back at proxy
+  (re)spawn via DISGUISE_RESTORE (OnDisguiseRestore below), so a disguise survives level
+  transitions and save-loads; the report poll stays disarmed until that restore arrives.
 ]]
 
 ----------------------------------------------------------------------
@@ -18,6 +21,31 @@ local last_sent_comm = nil
 local last_sent_true = nil   -- last reported TRUE faction (PEER_FACTION_CHANGE)
 local next_peer_tg   = 0
 local peer_spike     = 0   -- re-tracked locally (vanilla's gameplay_disguise spike is a file-local)
+
+-- DISGUISE_RESTORE arming: a peer rejoin is a fresh new_game seeded with the TRUE
+-- faction, so the reporter stays DISARMED until the host's restore arrives — else the
+-- first poll would report "true faction, undisguised" and wipe a restored disguise
+-- off the proxy. pending_restore holds the restored bare community ("" = none) until
+-- the actor-update tick applies it: set_comm derives is_disguised from default_comm,
+-- which vanilla seeds only on actor_on_first_update, so applying straight from the
+-- RPC handler could run too early.
+local reporter_armed  = false
+local pending_restore = nil
+
+local function apply_pending_restore()
+    if pending_restore == nil then return end
+    local comm = pending_restore
+    pending_restore = nil
+    reporter_armed  = true
+    local gd = gameplay_disguise
+    if comm ~= "" and gd and gd.set_comm then
+        gd.set_comm(comm)                    -- live community + is_disguised re-derived
+        last_sent_comm = "actor_" .. comm    -- host already holds this state; no echo report
+        printf("[xrRazom][disguise] restored disguise as %s", comm)
+    else
+        last_sent_comm = character_community(db.actor)  -- arm without an initial echo
+    end
+end
 
 -- itm_factor half of vanilla calculate_npc_suspicion: 100 − weighted average of the
 -- six examinate_* values, using the peer's own MCM multipliers.
@@ -92,6 +120,14 @@ function OnHostFactionSet(community)
         db.actor:set_character_community("actor_" .. community, 0, 0)
     end
     printf("[xrRazom][faction] OnHostFactionSet -> %s", community)
+end
+
+-- DISGUISE_RESTORE (host → peer): seed the local disguise state at (re)spawn and arm
+-- the reporter. Always sent (empty = not disguised); applied on the next actor-update
+-- tick (see apply_pending_restore).
+function OnDisguiseRestore(community)
+    if XrrIsHost() then return end
+    pending_restore = community or ""
 end
 
 -- DISGUISE_EXPOSE (host → peer): run the LOCAL half of vanilla expose_actor.
@@ -244,7 +280,8 @@ local function disguise_update_impl()
     if not db.actor then return end
     if XrrIsConnected() then          -- peer
         install_hud_override()        -- one-time
-        peer_report()
+        apply_pending_restore()
+        if reporter_armed then peer_report() end
     elseif XrrIsHosted() then         -- host with peers
         local tg = time_global()
         if tg < next_host_tg then return end
@@ -281,5 +318,6 @@ _G.xrr_disguise_on_item_drop      = on_item_drop
 _G.xrr_disguise_on_weapon_zoom    = on_weapon_zoom
 _G.xrr_disguise_on_option_change  = on_option_change
 _G.OnDisguiseExpose               = OnDisguiseExpose
+_G.OnDisguiseRestore              = OnDisguiseRestore
 _G.OnHostFactionSet               = OnHostFactionSet
 _G.XrrDisguiseExposePenalty       = XrrDisguiseExposePenalty

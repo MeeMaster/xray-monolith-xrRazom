@@ -265,9 +265,15 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 //                  drove the overlay to the -3000 "enemy" clamp — is inert and drops on the
 //                  next save. (v9 shipped a one-time load-time scrub for this; superseded by
 //                  the save/restore guards, no load scrub needed.) No layout change.
-// load() accepts the current version only; older sidecars are refused (pre-publish, no
-// legacy saves to preserve). Bump on any layout change.
-static const u32 XRR_PEERS_VERSION = 9;
+// v10 (2026-07-17): per-peer record gains disguise_faction (bare community the peer is
+//                  disguised as; empty = not disguised) appended as the LAST per-peer
+//                  field, so a v9 record reads as a strict prefix. Kept SEPARATE from
+//                  `faction` so a disguise can never bake in as the true faction.
+// load() accepts the current version and migrates v9 (per-peer layout is a strict
+// prefix — disguise_faction defaults to empty; the next save writes v10). Anything
+// older is refused (pre-publish, no legacy saves to preserve).
+static const u32 XRR_PEERS_VERSION        = 10;
+static const u32 XRR_PEERS_VERSION_MIN    = 9;   // oldest load()-migratable sidecar
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
 bool XrrPeerDb::has_any_character() const
@@ -400,6 +406,10 @@ void XrrPeerDb::save(pcstr save_name) const
 
         // v8: survival-condition blob (satiety/thirst/sleep, opaque, peer-authored).
         w->w_stringZ(pd.condition_blob.c_str());
+
+        // v10: active disguise (bare community, empty = none). NEVER folded into
+        // `faction` above — that stays the true one.
+        w->w_stringZ(pd.disguise_faction.c_str());
     }
 
     FS.w_close(w);
@@ -438,12 +448,16 @@ void XrrPeerDb::load(pcstr save_name)
     }
 
     u32 version = r->r_u32();
-    if (version != XRR_PEERS_VERSION)
+    if (version < XRR_PEERS_VERSION_MIN || version > XRR_PEERS_VERSION)
     {
-        Msg("! [xrRazom][PeerDb] '%s' version %u != %u, skipping", full_path, version, XRR_PEERS_VERSION);
+        Msg("! [xrRazom][PeerDb] '%s' version %u outside [%u..%u], skipping",
+            full_path, version, XRR_PEERS_VERSION_MIN, XRR_PEERS_VERSION);
         FS.r_close(r);
         return;
     }
+    if (version != XRR_PEERS_VERSION)
+        Msg("[xrRazom][PeerDb] '%s' version %u — migrating to %u on next save",
+            full_path, version, XRR_PEERS_VERSION);
 
     u32 count = r->r_u32();
     if (count > 256)
@@ -555,6 +569,11 @@ void XrrPeerDb::load(pcstr save_name)
         r->r_stringZ(pd.stats_blob);
 
         r->r_stringZ(pd.condition_blob);  // survival-condition blob
+
+        // v10: active disguise (bare community, empty = none). A v9 record ends
+        // here — disguise_faction stays default-empty (not disguised).
+        if (version >= 10)
+            r->r_stringZ(pd.disguise_faction);
 
         xr_string key = to_lower(pd.nickname);
         m_db[key] = std::move(pd);

@@ -623,6 +623,7 @@ void xrr_handle_peer_disguise_input(XrrReader& rd, HSteamNetConnection sender)
     {
         pd->disguise_item_factor = item_factor;
         pd->disguise_spike       = spike;
+        pd->disguise_input_seen  = true;   // evaluator gate: fresh inputs for this proxy incarnation
     }
 }
 
@@ -640,6 +641,16 @@ void xrr_handle_disguise_expose(XrrReader& rd, lua_State* L)
     lua_pushinteger(L, rep_hit);
     lua_pushlstring(L, comm.ptr, comm.len);
     xrr_lua_call_safe(L, "OnDisguiseExpose", 3);
+}
+
+// Peer-side: seed/arm the local disguise state at (re)spawn. Lua owns the apply
+// (gameplay_disguise.set_comm + the reporter arm live there); like DISGUISE_EXPOSE
+// this is a pure host→peer command — the callback does not call back into C++.
+void xrr_handle_disguise_restore(XrrReader& rd, lua_State* L)
+{
+    XrrStrView comm = rd.r_str();
+    lua_pushlstring(L, comm.ptr, comm.len);
+    xrr_lua_call_safe(L, "OnDisguiseRestore", 1);
 }
 
 const char* xrr_proxy_disguise_faction(u32 proxy_id)
@@ -1090,7 +1101,15 @@ void xrr_disguise_host_tick()
         const u16 proxy_id = static_cast<u16>(hid);
         pcstr disg = xrr_proxy_disguise_faction(hid);
         if (disg && disg[0])
+        {
+            // Hold evaluation until the peer's first PEER_DISGUISE_INPUT of this
+            // proxy incarnation (~1 s after spawn): a restored disguise would
+            // otherwise be judged on the load-time default item_factor (100 =
+            // max equipment suspicion) and could insta-expose right at rejoin.
+            PeerPlayerData* pd = peer_data_for_proxy(hid);
+            if (pd && !pd->disguise_input_seen) continue;
             disg_eval_proxy(mgr, proxy_id, disg, tg);
+        }
         else
         {
             auto it = s_disguise_mem.find(proxy_id);

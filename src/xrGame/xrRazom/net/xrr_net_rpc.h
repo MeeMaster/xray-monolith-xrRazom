@@ -524,9 +524,10 @@ enum class XrrMsgType : u8
     // own (mirror, AI-suppressed) NPCs — treat the disguised peer correctly.
     //   The carried community is the one to APPLY right now: the disguise faction
     //   while disguised, the true faction when reverting/exposed — so the host just
-    //   applies whatever arrives (no separate revert message). Stored host-side as a
-    //   RUNTIME-ONLY PeerPlayerData::disguise_faction (NEVER serialized — the save
-    //   sidecar keeps the true `faction`, so a disguise can't bake in as the real one).
+    //   applies whatever arrives (no separate revert message). Stored host-side as
+    //   PeerPlayerData::disguise_faction — a SEPARATE field from the true `faction`
+    //   (so a disguise can't bake in as the real one), serialized since sidecar v10
+    //   and pushed back at proxy (re)spawn via DISGUISE_RESTORE.
     //   v1 is peer→host→proxy only; the host's own disguise works natively, and
     //   multi-peer mirror cosmetics + peer-side suspicion/exposure are deferred to v2.
     // Payload: u8 is_disguised, str community (bare, e.g. "dolg"; no "actor_" prefix).
@@ -614,6 +615,22 @@ enum class XrrMsgType : u8
     // Payload: str community (bare).
     HOST_FACTION_SET      = 0x91,
 
+    // DISGUISE_RESTORE — host → one peer: seed/arm the peer's disguise state at
+    // (re)spawn. Sent from spawn_peer_proxy next to the other per-peer restores,
+    // ALWAYS — the disguise community when PeerPlayerData::disguise_faction is
+    // set (persisted, sidecar v10), empty when not disguised. A peer rejoin is a
+    // fresh new_game (community re-seeded from the TRUE faction, vanilla
+    // gameplay_disguise state gone), so without this a disguise never survives a
+    // level transition or a host save-load. The peer (OnDisguiseRestore) applies
+    // a non-empty community via vanilla gameplay_disguise.set_comm (live community
+    // + is_disguised re-derived) and — empty or not — ARMS its PEER_DISGUISE
+    // reporter, which stays disarmed until then (same arm-on-restore discipline as
+    // PEER_STATS/PEER_CONDITION): the peer's first report can therefore never race
+    // ahead with the stale "true faction, undisguised" state and wipe the restored
+    // disguise off the proxy.
+    // Payload: str community (bare, e.g. "dolg"; empty = not disguised).
+    DISGUISE_RESTORE      = 0x92,
+
     // RF_BIND — host → all peers: the RF-receiver (item_radio "detector_radio")
     // frequency tables. The device itself is a pure client-side sensor — each
     // player scans their own world and mixes white-noise↔signal locally — but the
@@ -631,7 +648,7 @@ enum class XrrMsgType : u8
     // the host diffs its own RF_targets and broadcasts whatever vanished (pickup /
     // turn-in / clear_target) so the peer's target set always mirrors the host's.
     // Payload: opaque blob (see xrr_patch_radio.pack_rf).
-    RF_BIND               = 0x92,
+    RF_BIND               = 0x93,
 
     // WORLD_HUD_TIMER — host → all peers (cosmetic): mirror a vanilla sr_timer
     // on-screen countdown onto the peers' HUD. The sr_timer scheme (sr_timer.script)
@@ -645,7 +662,7 @@ enum class XrrMsgType : u8
     // purely visual — it drives NO state (completion still arrives via the synced
     // info portion). action 1 = start, 0 = stop. type 0 = inc, 1 = dec.
     // Payload: u8 action, str timer_id, str string_id, u8 type, u32 value_ms.
-    WORLD_HUD_TIMER       = 0x93,
+    WORLD_HUD_TIMER       = 0x94,
 
     // WORLD_EFFECTOR — host → all peers (cosmetic): mirror a scripted camera /
     // post-process / complex effector, a 2D actor sound, or an actor particle stop.
@@ -664,7 +681,7 @@ enum class XrrMsgType : u8
     // kind/name/id/loop/param to Lua OnWorldEffector, so new kinds are Lua-only.
     // Payload: u8 kind, str name, u16 id, u8 loop, f32 param (fov for cam / factor
     //          for kind 8, else 0).
-    WORLD_EFFECTOR        = 0x94,
+    WORLD_EFFECTOR        = 0x95,
 
     // PARTY_ITEM_CONSUME — host → one peer: consume `count` items of `section`
     // from that peer's inventory. Host-authoritative fetch turn-in: when the host
@@ -673,7 +690,7 @@ enum class XrrMsgType : u8
     // says each holds (XrrAlife():ConsumePartyItems), sending each its exact slice
     // so a peer's spare copy of a non-unique item is never wrongly taken.
     // Payload: str section, u16 count.
-    PARTY_ITEM_CONSUME    = 0x95,
+    PARTY_ITEM_CONSUME    = 0x96,
 
     // CORPSE_POSE — host → peers (unreliable, ~30 Hz, awake-only): per-element
     // ragdoll pose stream for a dead NPC, so corpses rest in the same place on
@@ -690,7 +707,7 @@ enum class XrrMsgType : u8
     // Payload: u32 server_ms, u16 corpse_count, then per corpse
     //   { u32 uid, u8 flags (bit0 SETTLED), u8 elem_count,
     //     elem_count × { f32 px,py,pz, q8 qx,qy,qz,qw } }.
-    CORPSE_POSE           = 0x96,
+    CORPSE_POSE           = 0x97,
 
     // CORPSE_DRAG — peer → host (reliable): the peer grabbed/released a corpse via
     // the physics-capture drag (LSHIFT+use on a ph_capture_visuals body). The peer's
@@ -700,7 +717,7 @@ enum class XrrMsgType : u8
     // motion streams back via CORPSE_POSE. Corpse keyed on sync-uid; element is the
     // captured bone. action: 1 = grab, 0 = release.
     // Payload: u64 sender_netid, u32 uid, u8 action, u16 element.
-    CORPSE_DRAG           = 0x97,
+    CORPSE_DRAG           = 0x98,
 
     // --- Squad registry (Map/PDA domain) ---
     // Host-authoritative mirror of every stalker squad (id, faction, commander,
@@ -714,13 +731,13 @@ enum class XrrMsgType : u8
     //   sub=1 UPSERT: u16 count × { u32 squad, u32 comm, u8 fac, u16 gvid, f32 x,y,z }
     //   sub=2 MOVE:   u16 count × { u32 squad, u16 gvid, f32 x,y,z }
     //   sub=3 REMOVE: u16 count × { u32 squad }
-    SQUAD_REGISTRY        = 0x98,
+    SQUAD_REGISTRY        = 0x99,
 
     // JOIN_SQUAD_REGISTRY — host → joining peer (chunked): full squad snapshot,
     // one [u16 count] × UPSERT-entry chunk per message. Sent once per connected
     // peer; a level-transition re-join gets a delta-only catch-up on
     // SQUAD_REGISTRY instead (the peer's registry survives transitions).
-    JOIN_SQUAD_REGISTRY   = 0x99,
+    JOIN_SQUAD_REGISTRY   = 0x9A,
 
     // --- Player weapon-state edge ---
     // WPN_STATE_EDGE — any↔any (reliable, ordered): one SwitchState edge for the
@@ -764,7 +781,7 @@ enum class XrrMsgType : u8
     // GNS lane) so the equip that draws a weapon can't be overtaken by a state
     // edge for it. Payload: u64 sender_netid, u8 S, u8 sub_state, u8 ammo_type,
     // u8 ammo_elapsed(&0xff), u8 set_next_ammoType_on_reload.
-    WPN_STATE_EDGE        = 0x9A,
+    WPN_STATE_EDGE        = 0x9B,
 
     // --- Level-transition pending notice ---
 
@@ -783,7 +800,7 @@ enum class XrrMsgType : u8
     // changers / change_level_now). Host relays a peer's notice to the other
     // peers (route_any_to_any) and fades itself; the accepter keeps its native
     // treatment and never receives its own notice back.
-    TRANSITION_PENDING    = 0x9B,
+    TRANSITION_PENDING    = 0x9C,
 
     // --- Mid-game player rename ---
 
@@ -806,7 +823,7 @@ enum class XrrMsgType : u8
     // All reliable. NOTIFY carries old_name so the "X is now Y" notice never
     // races the display refresh; the renamed player itself applies SetNickName
     // + MCM write-back on its own NOTIFY (is_self).
-    PLAYER_NAME_CHANGE    = 0x9C,
+    PLAYER_NAME_CHANGE    = 0x9D,
 };
 
 // Sub-action byte for PLAYER_NAME_CHANGE.

@@ -75,6 +75,11 @@ void xrr_handle_peer_disguise_input(XrrReader& rd, HSteamNetConnection sender);
 // payload to the Lua peer (OnDisguiseExpose) to run the local half of expose_actor.
 void xrr_handle_disguise_expose(XrrReader& rd, lua_State* L);
 
+// DISGUISE_RESTORE (peer-side): seed/arm the local disguise state at (re)spawn.
+// Hands the bare community ("" = not disguised) to Lua (OnDisguiseRestore), which
+// re-applies a non-empty one via vanilla set_comm and arms the disguise reporter.
+void xrr_handle_disguise_restore(XrrReader& rd, lua_State* L);
+
 // Host-side accessors for the Lua suspicion evaluator (xrr_patch_disguise host
 // branch). All resolve PeerPlayerData from a proxy's host-side object id.
 //   *_faction      — bare community ("" if not disguised / unknown)
