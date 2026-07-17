@@ -31,17 +31,16 @@ static void handle_container_request(lua_State* L, XrrReader& rd, HSteamNetConne
         xrr_lua_call_safe(L, "xrr_ensure_corpse_loot", 1);
         // Defer: create_release_item spawns items via alife():create()
         // which needs a server update tick to materialize in inventory.
-        xrr_schedule_deferred_box_send(sender, id, false, true, /*kind=*/1);
+        xrr_schedule_deferred_box_send(sender, id, /*solicited=*/true, /*kind=*/1);
         return;
     }
 
     // Box (kind==0): treasure is normally pre-generated when the box comes online
     // (eager box loot). Call xrr_ensure_box_loot anyway as an idempotent fallback
-    // (no-op once generated). Derive is_treasure from caches-state — NOT from
-    // "freshly spawned" (eager-gen makes that false) — so the peer still gets the
-    // treasure flag that drives the host-authoritative "Stash found" path. Content
-    // treasures use a poll-send so a just-generated stash is never serialized empty;
-    // empty boxes (is_treasure=false) send immediately.
+    // (no-op once generated). The treasure wire bit itself is derived inside
+    // xrr_send_container_contents; here caches-state only picks the send mode:
+    // content treasures use a poll-send so a just-generated stash is never
+    // serialized empty; empty boxes send immediately.
     auto call_box_predicate = [&](const char* fn_name) -> bool
     {
         bool result = false;
@@ -67,7 +66,7 @@ static void handle_container_request(lua_State* L, XrrReader& rd, HSteamNetConne
 
     call_box_predicate("xrr_ensure_box_loot");                        // idempotent fallback
     const bool is_treasure = call_box_predicate("xrr_is_treasure_box");
-    xrr_schedule_deferred_box_send(sender, id, is_treasure, /*solicited=*/true,
+    xrr_schedule_deferred_box_send(sender, id, /*solicited=*/true,
                                    /*kind=*/0, /*poll=*/is_treasure);
 }
 

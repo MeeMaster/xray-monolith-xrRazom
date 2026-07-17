@@ -270,15 +270,19 @@ function xrr_on_stash_cleaned(host_id)
         local bags = item_tent.get_spawned_sleepbags and item_tent.get_spawned_sleepbags()
         if bags then bags[host_id] = nil end
     end
-    -- Clear caches so the host's vanilla actor_on_item_take_from_box
-    -- won't fire a duplicate notification.
+    -- Vanilla-aligned gate (caches[id] == true = generated, unfound treasure):
+    -- dedupes a second peer's clean of the same box and keeps tent/sleepbag
+    -- cleans (never in caches) from counting as stash finds. Clear the entry so
+    -- the host's own actor_on_item_take_from_box won't fire a duplicate.
+    local was_treasure = false
     if treasure_manager and treasure_manager.caches then
+        was_treasure = treasure_manager.caches[host_id] == true
         treasure_manager.caches[host_id] = nil
     end
     -- Host-authoritative "Stash found" — show locally; the news hook broadcasts
     -- GAME_NEWS to peers. Only for real treasures: a player-created stash returns
     -- a non-empty backpack section and must not count.
-    if section == "" then
+    if section == "" and was_treasure then
         game_statistics.increment_statistic("stashes_found")
         news_manager.send_treasure(1)
     end
