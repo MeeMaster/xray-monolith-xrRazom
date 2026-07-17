@@ -34,6 +34,7 @@
 #include "ActorNightVision.h"
 #include "HUDManager.h"
 #include "WeaponMagazinedWGrenade.h"
+#include "WeaponKnife.h" // xrRazom: knife eFire/eFire2 melee edge relay (WPN_STATE_EDGE)
 #include "../xrEngine/GameMtlLib.h"
 #include "../Layers/xrRender/xrRender_console.h"
 #include "pch_script.h"
@@ -2233,9 +2234,12 @@ void CWeapon::SwitchState(u32 S)
 	// sent an edge. The toggle relays from CWeaponMagazinedWGrenade::
 	// OnStateSwitch's SwitchMode() SUCCESS branch instead, the point where the
 	// flip actually happens, carrying the post-flip mode as an absolute.
-	// eFire/eFire2 stay on ACTOR_SHOTS; eAim* stay flag-only
-	// (xrr_set_zoom_state); draw/holster ride PLAYER_EQUIPPED's slot. Gated
-	// ParentIsLocalActor + active-item so it never fires for NPC / mirror /
+	// eFire/eFire2 stay on ACTOR_SHOTS — EXCEPT the knife: its melee swings
+	// never reach CShootingObject::FireStart (no OnShot, nothing feeds
+	// ACTOR_SHOTS), and light-vs-heavy picks different third-person clips
+	// (all_attack_0/1), so knife eFire/eFire2 relay from here. eAim* stay
+	// flag-only (xrr_set_zoom_state); draw/holster ride PLAYER_EQUIPPED's slot.
+	// Gated ParentIsLocalActor + active-item so it never fires for NPC / mirror /
 	// peer-avatar weapons (those are receivers); the bridge no-ops outside a
 	// session (solo = byte-for-byte vanilla).
 	{
@@ -2246,6 +2250,8 @@ void CWeapon::SwitchState(u32 S)
 		case eReload:
 		case eBore:    relay_edge = true;                         break;
 		case eIdle:    relay_edge = (cur == eReload);             break;
+		case eFire:
+		case eFire2:   relay_edge = smart_cast<CWeaponKnife*>(this) != nullptr; break;
 		default:       relay_edge = false;                        break;
 		}
 		if (relay_edge && ParentIsLocalActor() &&

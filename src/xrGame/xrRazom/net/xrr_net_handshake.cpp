@@ -147,7 +147,11 @@
 //  47: PEER_ANIM flags gain bit 0x10 (play a full-body-authored clip as a
 //      torso-only overlay) — consumable smoke now mirrors as the stock
 //      stoya_kurit_in2 drag instead of xrr_use_smoke.
-static constexpr u8 XRR_PROTOCOL_VERSION = 47;
+//  48: WPN_STATE_EDGE additionally carries the knife's eFire/eFire2 melee
+//      swing edges (knife-only sender allowlist in CWeapon::SwitchState);
+//      the avatar replays them through its knife's native machine so peer
+//      stabs animate in third person (light vs heavy attack clips).
+static constexpr u8 XRR_PROTOCOL_VERSION = 48;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag

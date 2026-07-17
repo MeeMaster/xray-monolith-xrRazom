@@ -739,7 +739,12 @@ enum class XrrMsgType : u8
     // receiver converges idempotently (native SwitchMode when idle, silent
     // SetGrenadeLauncherMode fallback when busy). EXCLUDES eFire/eFire2
     // (ACTOR_SHOTS is the per-shell source of truth) and eAim*
-    // (xrr_set_zoom_state flag-only).
+    // (xrr_set_zoom_state flag-only) — with ONE exception: the KNIFE's
+    // eFire/eFire2 melee swings DO relay (proto 48), because a knife never
+    // reaches CShootingObject::FireStart (no OnShot → nothing feeds
+    // ACTOR_SHOTS) and light-vs-heavy picks different third-person clips;
+    // the avatar replays them through its knife's native machine, damage-less
+    // (SendHitAllowed gates non-local actors).
     // CMissile::SwitchState additionally relays the held grenade/bolt's
     // eThrowStart/eThrow edges with sub_state = XRR_WSE_SUB_MISSILE — CMissile
     // and CWeapon extend the same base enum, so the sentinel disambiguates the

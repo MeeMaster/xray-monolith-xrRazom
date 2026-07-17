@@ -81,7 +81,9 @@ public:
     // (aux carries the sender's post-flip m_bGrenadeMode: native SwitchMode
     // when idle for sound+anim, silent SetGrenadeLauncherMode fallback so a
     // busy avatar never stays on the wrong barrel); eBore → OnStateSwitch
-    // (idle fidget). CMissile edges (substate == XRR_WSE_SUB_MISSILE, checked
+    // (idle fidget); eFire/eFire2 (knife-only on the sender) → the knife's
+    // native attack machine (damage-less swing — SendHitAllowed gates
+    // non-local actors). CMissile edges (substate == XRR_WSE_SUB_MISSILE, checked
     // first — the two enums collide numerically) replay eThrowStart/eThrow
     // through the held missile's native machine so the wind-up and swing start
     // when the sender's did; the projectile spawn stays on

@@ -7,6 +7,7 @@
 #include "Weapon.h"                      // xrr_set_zoom_state (avatar zoom pose)
 #include "WeaponMagazined.h"             // CWeaponMagazined: IsTriStateReload, xrr_play_reload_sound
 #include "WeaponMagazinedWGrenade.h"     // SetGrenadeLauncherMode (GL mode sync)
+#include "WeaponKnife.h"                 // knife melee swing edge replay
 #include "WeaponBinoculars.h"            // lowered-binoc non-combat pose gate
 #include "Missile.h"                     // throw / wind-up state puppet
 #include "HudItem.h"                     // animation_slot for the device torso selector
@@ -510,6 +511,32 @@ void CXrrPeerAvatar::apply_weapon_edge(u8 weapon_state, u8 substate, u8 aux)
         // non-HUD motion path (sndBore is HUD-gated → silent off-HUD) and
         // auto-advances to idle on OnAnimationEnd. Free once the channel exists.
         static_cast<CHudItem*>(w)->OnStateSwitch(CWeapon::eBore, w->GetState());
+        break;
+
+    case CWeapon::eFire:
+    case CWeapon::eFire2:
+        // Knife melee swing (eFire = light, eFire2 = heavy) — the only weapon
+        // whose fire edges relay (sender allowlist in CWeapon::SwitchState);
+        // ranged fire stays on the per-shell ACTOR_SHOTS replay, which a knife
+        // never feeds (no OnShot). Drive the knife's native machine:
+        // switch2_Attacking plays anm_attack/anm_attack2 through the non-HUD
+        // motion path, g_SetAnimation reads GetState() → the all_attack_0/1
+        // body clips, and OnAnimationEnd returns to eIdle on its own (both
+        // sides measure the same HUD motion length — the missile-throw model).
+        // The mark-driven KnifeStrike is damage-less here: SendHitAllowed is
+        // false for a CActor that isn't CurrentControlEntity, so MakeShot is
+        // swing sound + visual only; the real hit rides the hit-relay channel
+        // (exactly the ACTOR_SHOTS bullet model). Normalize a still-running
+        // previous swing first so switch2_Attacking's pending gate can't
+        // swallow a back-to-back stab arriving under jitter compression.
+        if (smart_cast<CWeaponKnife*>(w))
+        {
+            CHudItem* hi = static_cast<CHudItem*>(w);
+            const u32 cur = w->GetState();
+            if (cur == CWeapon::eFire || cur == CWeapon::eFire2)
+                hi->OnStateSwitch(CWeapon::eIdle, cur);
+            hi->OnStateSwitch(weapon_state, w->GetState());
+        }
         break;
     }
 }
