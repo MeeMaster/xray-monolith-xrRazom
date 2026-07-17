@@ -118,6 +118,11 @@ function OnPlayerDisconnected(player_netid, nickname)
     local was_ready = player_ready[player_netid]
     player_nicknames[player_netid] = nil
     player_ready[player_netid] = nil
+    -- Drop the released proxy from the heli-combat target set NOW — the
+    -- throttled poll in xrr_callbacks races the next heli AI tick.
+    if xrr_callbacks and xrr_callbacks.heli_purge_proxy_targets then
+        xrr_callbacks.heli_purge_proxy_targets()
+    end
     -- Proxy release is done in C++ before this callback fires (relation snapshot needs peer_nickname).
     -- Only show tip if peer made it in-game; pre-game disconnects are silent.
     if was_ready and db.actor then

@@ -76,6 +76,22 @@ end
 -- is_enemy (patched in xrr_patch_common) still gates actual hostility.
 local _heli_proxy_ids = {}
 local _heli_proxy_t   = 0
+
+-- Drop tracked proxies not in `seen` so the heli scan never dereferences a
+-- released object (heli_combat.find_valid_target calls :alive() on
+-- db.storage[id].object).
+local function heli_drop_stale(seen)
+    for cid in pairs(_heli_proxy_ids) do
+        if not seen[cid] then
+            for j = #db.heli_enemies, 1, -1 do
+                if db.heli_enemies[j] == cid then table.remove(db.heli_enemies, j) end
+            end
+            db.storage[cid] = nil
+            _heli_proxy_ids[cid] = nil
+        end
+    end
+end
+
 local function heli_sync_proxy_targets()
     if not XrrIsHosted() then return end
     local now = time_global()
@@ -99,17 +115,23 @@ local function heli_sync_proxy_targets()
         end
     end
 
-    -- Drop proxies that went away (disconnect / level change) so the heli scan
-    -- never dereferences a released object.
-    for cid in pairs(_heli_proxy_ids) do
-        if not seen[cid] then
-            for j = #db.heli_enemies, 1, -1 do
-                if db.heli_enemies[j] == cid then table.remove(db.heli_enemies, j) end
-            end
-            db.storage[cid] = nil
-            _heli_proxy_ids[cid] = nil
-        end
+    heli_drop_stale(seen)
+end
+
+-- Called from OnPlayerDisconnected: the released proxy must leave
+-- db.heli_enemies before the next heli AI tick — the 1.5s poll above loses
+-- that race ("you are trying to use a destroyed object" from find_valid_target).
+-- C++ releases the dummy before the Lua callback fires, so the departed peer is
+-- already absent from the registry here.
+function heli_purge_proxy_targets()
+    if not next(_heli_proxy_ids) then return end
+    local players = XrrPlayers()
+    local seen = {}
+    for i = 1, players:GetPeerCount() do
+        local cid = players:GetPeerLocalIdAt(i)
+        if cid and cid > 0 and cid ~= 65535 then seen[cid] = true end
     end
+    heli_drop_stale(seen)
 end
 
 -- Guard around bind_stalker_ext.actor_on_first_update — a plain module fn field-looked-up
