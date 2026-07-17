@@ -530,11 +530,26 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
         xrr_restore_proxy_relations(proxy_id, *pd);
 
     // Re-assert a still-active disguise onto the freshly-spawned proxy. disguise_faction
-    // is runtime-only (never serialized — the proxy spawns from the TRUE `faction` above),
-    // so a host save/load comes back un-disguised; a mid-session proxy recreate (level
-    // transition) or a PEER_DISGUISE that arrived before the proxy existed is covered here.
+    // is runtime-only (never serialized), so a host save/load comes back un-disguised; a
+    // mid-session proxy recreate (level transition) or a PEER_DISGUISE that arrived before
+    // the proxy existed is covered here.
     if (pd && !pd->disguise_faction.empty())
         xrr_apply_disguise_community(proxy_id, pd->disguise_faction.c_str());
+    else
+    {
+        // No disguise: assert the TRUE faction. The xrr_avatar section is faction-
+        // neutral (character_profile actor_stalker), so an un-communitied proxy reads
+        // as Loner to the host's target UI and relation checks. The peer's first
+        // PEER_DISGUISE report corrects it ~1s later — unless that report raced ahead
+        // of the proxy spawn, which left the proxy stuck as Loner until the peer's
+        // next community change. Prefer the persisted faction (PEER_FACTION_CHANGE
+        // keeps it current); fall back to the CLIENT_READY-supplied one.
+        pcstr true_faction = (pd && !pd->faction.empty()) ? pd->faction.c_str() : faction;
+        if (true_faction && std::strncmp(true_faction, "actor_", 6) == 0)
+            true_faction += 6;
+        if (true_faction && true_faction[0])
+            xrr_apply_disguise_community(proxy_id, true_faction);
+    }
 
     // Sync current community goodwill to the peer so its faction UI is correct.
     xrr_send_relation_sync(proxy_id);

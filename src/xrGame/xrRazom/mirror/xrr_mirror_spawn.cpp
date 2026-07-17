@@ -29,6 +29,7 @@
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_mirror_map.h"
 #include "../sync/xrr_physics_sync.h"
+#include "../sync/xrr_relation_sync.h"  // xrr_apply_disguise_community
 #include "../net/xrr_net_manager.h"
 #include "../../xrphysics/PhysicsShell.h"
 #include "../../xrServerEntities/PHSynchronize.h"
@@ -487,6 +488,22 @@ void MirrorRegistry::drain_pending_mirror_setups()
                     Msg("![xrRazom][Client] deferred PLAYER_EQUIPPED: client=%u is not an avatar — dropped",
                         entry.client_id);
                 m_deferred_equipped.erase(entry.netid);
+            }
+
+            // Community: the avatar spawns from the faction-neutral xrr_avatar section
+            // (actor_stalker → reads as Loner on any target UI), and the DISGUISE_MIRROR
+            // carrying the real community usually lands BEFORE this entity exists (the
+            // join seed is even sent ahead of the bulk flush), so that handler's entity
+            // apply misses and only the netid-keyed registry copy (the party-HUD source)
+            // is set. Apply the retained community here, where net_Find has resolved.
+            if (entry.planner_state == 254 && entry.netid != 0)
+            {
+                if (XrrNetManager* mgr = XrrNetManager::get())
+                {
+                    const xr_string comm = mgr->player_dummy_community(entry.netid);
+                    if (!comm.empty())
+                        xrr_apply_disguise_community(entry.client_id, comm.c_str());
+                }
             }
 
             // Replay any host-pushed mirror→actor relation (RELATION_SYNC personal
