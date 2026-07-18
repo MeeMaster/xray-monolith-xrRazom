@@ -43,14 +43,36 @@ Solution: `src/engine.sln`, project: `src/xrGame/xrRazom/xrRazom.vcxproj`.
 
 Deploy targets: `D:\Games\Anomaly xrRazom\` (host) and `D:\Games\Anomaly xrRazom Peer\` (Sandboxie peer base install).
 
+**GAMMA test environment (develop-gamma):** `.\build_gamma.ps1` — same switch philosophy (`-SkipBuild` for script-only; `-SkipFlatten` for fast iteration; `-UA`/`-XrMPE` optional MO2 mods; `-Zip` release artifact). Host = the real GAMMA install (MO2 `D:\GAMMA`, gamePath `D:\Anomaly`): exes + loose companion gamedata go into `D:\Anomaly`, xrRazom's gamedata becomes the single top-priority MO2 mod "xrRazom Co-op". Peer = `D:\Games\Anomaly GAMMA Peer`, a hardlink-flattened materialization of the MO2 VFS merge, launched under Sandboxie without MO2 (usvfs crashes inside Sandboxie). Full model in the script header. The manual-build rule applies to this script too.
+
 **Script edits:** always edit `xrRazom/gamedata/scripts/` in the repo. Never touch `D:/Games/.../gamedata` directly — `build.ps1 -SkipBuild` copies them.
 
 ## Logs
 
 - **Host:** `D:\Games\Anomaly xrRazom\appdata\logs\xray_riabk.log`
 - **Peer (Sandboxie — canonical):** `C:\Sandbox\riabk\AnomalyClient\drive\D\Games\Anomaly xrRazom Peer\appdata\logs\xray_riabk.log`
+- **GAMMA host:** `D:\Anomaly\appdata\logs\xray_riabk.log`
+- **GAMMA peer (Sandboxie):** `C:\Sandbox\riabk\AnomalyClient\drive\D\Games\Anomaly GAMMA Peer\appdata\logs\xray_riabk.log`
 
 Sandboxie redirects the peer's writes into the box, so `D:\Games\Anomaly xrRazom Peer\appdata\logs\` is the *unsandboxed* install — **stale, do not read it**. The on-disk log fully flushes only on clean exit; while the game is running, the most recent lines stay buffered. Use the `log-errors` / `log-events` skills (host) and the `peer-session-triager` agent (host + peer together).
+
+---
+
+## GAMMA mod-issue triage (develop-gamma)
+
+GAMMA co-op runs against ~577 active mods; we have no full map of what can break where. **Every mod-related problem goes through explicit triage — never jump straight to a fix:**
+
+1. **Investigate the issue.** Find the actual root cause first: host + peer logs, the offending mod's source under `D:\GAMMA\mods\<name>\`, our hook surface (`docs/gamma/HOOK_SURFACE.md`). Prior inventory and verdicts: `docs/gamma/INVESTIGATION_RESULTS.md`, `docs/gamma/BLOCKER_PLAN.md`. Name the mod and the mechanism before classifying anything.
+
+2. **Classify it** — dedicated mod patch, or a general xrRazom gap in mod support?
+   - **Mod-specific:** the mod does something only it does; patching it locally is the whole fix.
+   - **General gap:** a *class* of mod behaviour we don't handle (exemplar: B4 — peer-side `alife():release` sweeps from `actor_on_update`; one structural guard covers every mod in the class). If several mods could trigger the same failure, it's a gap — prefer the structural fix over per-mod patches. This is the align-with-vanilla principle applied to mod support.
+
+3. **Fix per class:**
+   - **(a) Mod patch** → `xrr_patch_*.script` / config override; lives on `develop-gamma` only.
+   - **(b) Gap fix** → a clean, self-contained, **cherry-pickable commit** intended for later transfer to `develop`. Keep it free of gamma-only entanglement — no MT code, no mod patches, nothing branch-specific mixed into the same commit — and mark it as a develop candidate in the commit message.
+
+**MT issues are a separate category.** `develop-gamma` also carries the multithreading engine changes; failures originating there (races, tick-ordering, MT-only crashes) are **not** mod-compat issues — they are investigated and fixed on `develop-gamma` only and are never cherry-picked to `develop`. When it's unclear whether a failure is MT-origin or mod-origin, resolving that question is part of step 1 — say which it is and why before fixing.
 
 ---
 
