@@ -29,6 +29,8 @@ RemovedDummy XrrPlayerDummyRegistry::remove(u64 peer_netid)
         m_client_ids.erase(r.client_id);
         m_netid_to_client.erase(it_c);
     }
+    m_armor.erase(peer_netid);
+    m_community.erase(peer_netid);
     return r;
 }
 
@@ -40,6 +42,20 @@ void XrrPlayerDummyRegistry::clear()
     m_netid_to_client.clear();
     m_host_to_client.clear();
     m_proxy_weapons.clear();
+    m_armor.clear();
+    m_community.clear();
+}
+
+xr_string XrrPlayerDummyRegistry::armor(u64 peer_netid) const
+{
+    auto it = m_armor.find(peer_netid);
+    return (it != m_armor.end()) ? it->second : xr_string();
+}
+
+xr_string XrrPlayerDummyRegistry::community(u64 peer_netid) const
+{
+    auto it = m_community.find(peer_netid);
+    return (it != m_community.end()) ? it->second : xr_string();
 }
 
 u16 XrrPlayerDummyRegistry::client_id(u64 netid) const

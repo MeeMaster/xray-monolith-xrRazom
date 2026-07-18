@@ -7,7 +7,7 @@
 #include "../core/xrr_lua_call.h"   // xrr_str_to_u64
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_player_sync.h"
-#include "../player/xrr_proxy_stalker.h"
+#include "../player/xrr_peer_avatar.h"
 #include "Level.h"
 #include "Actor.h"
 #include "InventoryOwner.h"
@@ -18,9 +18,11 @@
 #include "../sync/xrr_entity_release.h"  // xrr_release_entity (online-safe teardown)
 #include "../sync/xrr_send_to_peer.h"     // xrr_spawn_section_into_actor (arena loadout)
 #include "../sync/xrr_chat.h"             // co-op text chat send / input-open flag
+#include "../sync/xrr_rename_sync.h"      // mid-session rename request (PLAYER_NAME_CHANGE)
 #include "../sync/xrr_relation_sync.h"    // disguise v2: host-side proxy accessors / expose
 #include "../sync/xrr_world_items.h"      // xrr_mark_planted_explosive (mine sync)
 #include "../sync/xrr_squad_sync.h"       // squad-registry task anchor (Phase 2)
+#include "../sync/xrr_news_i18n.h"        // Pack/UnpackI18nText (locale-portable text blobs)
 #include "ai_space.h"
 #include "level_graph.h"
 #include "game_level_cross_table.h"
@@ -64,6 +66,64 @@ static void   lua_SetTagDuration(XrrNetManager*, int sec) { xrr_tags_set_duratio
 // Push the MCM chat-sound toggle into xrr_chat.cpp (cached; read on the inbound
 // chat path on the main thread).
 static void   lua_SetChatSound(XrrNetManager*, bool on) { xrr_chat_set_sound(on); }
+
+// Locale-portable text blobs for Lua-owned channels (e.g. the task-offer
+// preview table inside the quest-list blob): the HOST packs a composed string
+// into decompiled xrr_news_i18n parts (hex, marker-prefixed) right after the
+// vanilla composition ran — the translation journal is still fresh — and the
+// PEER unpacks at display time, rebuilding in its own locale. Unpack passes
+// anything without the marker through unchanged, so plain strings stay valid.
+static const char* XRR_I18N_PFX = "XRRI18N1:";
+
+static const char* lua_net_pack_i18n_text(XrrNetManager*, pcstr text)
+{
+    static xr_string out;
+    xr_vector<XrrNewsPart> parts;
+    XrrNewsI18n::decompile(text ? text : "", parts);
+    XrrWriter w;
+    XrrNewsI18n::write_parts(w, parts);
+    out = XRR_I18N_PFX;
+    char hx[3];
+    for (const u8 b : w.buf)
+    {
+        std::snprintf(hx, sizeof(hx), "%02x", b);
+        out += hx;
+    }
+    return out.c_str();
+}
+
+static int xrr_hex_nibble(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static const char* lua_net_unpack_i18n_text(XrrNetManager*, pcstr blob)
+{
+    static xr_string out;
+    out = blob ? blob : "";
+    const size_t pfx = std::strlen(XRR_I18N_PFX);
+    if (out.size() < pfx || 0 != std::strncmp(out.c_str(), XRR_I18N_PFX, pfx))
+        return out.c_str();  // not a packed blob — passthrough
+
+    xr_vector<u8> bytes;
+    bytes.reserve((out.size() - pfx) / 2);
+    for (size_t i = pfx; i + 1 < out.size(); i += 2)
+    {
+        const int hi = xrr_hex_nibble(out[i]);
+        const int lo = xrr_hex_nibble(out[i + 1]);
+        if (hi < 0 || lo < 0) return out.c_str();  // corrupt — passthrough
+        bytes.push_back(static_cast<u8>((hi << 4) | lo));
+    }
+    XrrReader rd(bytes.data(), bytes.size());
+    xr_vector<XrrNewsPart> parts;
+    if (!XrrNewsI18n::read_parts(rd, parts))
+        return out.c_str();
+    out = XrrNewsI18n::rebuild(parts);
+    return out.c_str();
+}
 
 // Achievement sync — locally-originated earn.  Lua's
 // actor_on_achievement_earned hook (registered in xrr_callbacks.script) calls
@@ -185,6 +245,16 @@ static u32 lua_players_peer_host_id_at(XrrPlayersFacade*, u32 idx_1based)
     return *it;
 }
 
+// True when the party-list entry at idx is the session host. On a peer the
+// host's dummy is registered with the host_id==0 sentinel ("register dummy …
+// host=0"); guests always carry a nonzero proxy id, and on the host's own
+// screen no entry is the host (it lists guests only). Feeds the party-HUD
+// leader-star marker.
+static bool lua_players_is_peer_host_at(XrrPlayersFacade* f, u32 idx_1based)
+{
+    return lua_players_peer_host_id_at(f, idx_1based) == 0;
+}
+
 static const char* lua_players_peer_netid_at(XrrPlayersFacade* f, u32 idx_1based)
 {
     static char buf[32];
@@ -205,30 +275,41 @@ static u32 lua_players_peer_local_id_at(XrrPlayersFacade* f, u32 idx_1based)
     return (cid == u16(-1)) ? 0 : static_cast<u32>(cid);
 }
 
-// Peer weapon-posture queries for the xr_meet patch (xrr_patch_meet.script).
-// Host NPCs evaluating greet / "lower your weapon" reactions against a peer
-// proxy need the PEER's synced posture, not the host actor's:
-//   safemode  — weapon lowered (B key), synced FLAG_SAFE
-//   strapped  — weapon slung on back, synced FLAG_STRAPPED (the proxy keeps the
-//               strapped weapon as its active item, so active_item() alone
-//               misreports "weapon in hand")
-static CProxyStalker* find_proxy(u32 local_id)
+// conn → the peer's proxy local id (host-side). Used by host dialog-delegation
+// handlers (xrr_patch_wounded __help_wounded*) to aim NPC relation changes at
+// the ACTING peer's proxy instead of the host actor. Returns 0 if unresolved.
+static u32 lua_players_peer_local_id_by_conn(XrrPlayersFacade*, u32 conn)
 {
-    if (!g_pGameLevel) return nullptr;
-    CObject* obj = Level().Objects.net_Find(static_cast<u16>(local_id));
-    return smart_cast<CProxyStalker*>(obj);
+    const XrrPlayerManager* pm = M()->get_player_manager();
+    const u64 netid = pm ? pm->netid_by_conn(static_cast<HSteamNetConnection>(conn)) : 0;
+    if (netid == 0) return 0;
+    const u16 cid = M()->player_dummy_client_id(netid);
+    return (cid == u16(-1)) ? 0 : static_cast<u32>(cid);
 }
 
+// Peer weapon-posture queries for the xr_meet patch (xrr_patch_meet.script).
+// Host NPCs evaluating greet / "lower your weapon" reactions against a peer
+// dummy need the PEER's synced posture, not the host actor's:
+//   safemode  — weapon lowered (B key), synced FLAG_SAFE
+//   strapped  — weapon slung on back, synced FLAG_STRAPPED (the dummy keeps the
+//               strapped weapon as its active item, so active_item() alone
+//               misreports "weapon in hand")
 static bool lua_players_proxy_safemode(XrrPlayersFacade*, u32 local_id)
 {
-    CProxyStalker* p = find_proxy(local_id);
-    return p && p->xrr_safemode();
+    if (!g_pGameLevel) return false;
+    CObject* obj = Level().Objects.net_Find(static_cast<u16>(local_id));
+    // CActor::is_safemode() covers CXrrPeerAvatar natively (it IS a CActor —
+    // the wire write already goes through the same m_bSafemode member).
+    auto* actor = smart_cast<CActor*>(obj);
+    return actor && actor->is_safemode();
 }
 
 static bool lua_players_proxy_strapped(XrrPlayersFacade*, u32 local_id)
 {
-    CProxyStalker* p = find_proxy(local_id);
-    return p && p->xrr_weapon_strapped();
+    if (!g_pGameLevel) return false;
+    CObject* obj = Level().Objects.net_Find(static_cast<u16>(local_id));
+    auto* avatar = smart_cast<CXrrPeerAvatar*>(obj);
+    return avatar && avatar->xrr_weapon_strapped();
 }
 
 static void lua_players_send_give_item(XrrPlayersFacade*, pcstr target_netid_str,
@@ -280,9 +361,9 @@ static const char* lua_players_nearest_in_range_xz(XrrPlayersFacade*, float x, f
     return buf;
 }
 
-static void lua_players_send_warfare_tip(XrrPlayersFacade*, pcstr netid_str, pcstr text)
+static void lua_players_send_warfare_tip(XrrPlayersFacade*, pcstr netid_str, pcstr smart_name)
 {
-    M()->rpc_warfare_tip(xrr_str_to_u64(netid_str), text);
+    M()->rpc_warfare_tip(xrr_str_to_u64(netid_str), smart_name);
 }
 
 static pcstr lua_players_get_peer_faction(XrrPlayersFacade*, pcstr nickname)
@@ -291,26 +372,27 @@ static pcstr lua_players_get_peer_faction(XrrPlayersFacade*, pcstr nickname)
     return (pd && !pd->faction.empty()) ? pd->faction.c_str() : "";
 }
 
-// HUD enumeration — sources data from the local CProxyStalker entity, not
-// PeerDb. XrrPlayerManager::peers() is host-only (xrr_player_sync.cpp:334-336)
+// HUD enumeration — sources data from the local avatar entity, not PeerDb.
+// XrrPlayerManager::peers() is host-only (xrr_player_sync.cpp:334-336)
 // and PeerDb writes also only happen host-side (xrr_rpc_player_sync.cpp:229),
 // so any nickname/health lookup keyed by PeerDb returns empty on peers. The
-// proxy entity, by contrast, exists symmetrically on both sides with
-// CInventoryOwner::m_game_name populated at spawn.
-static CProxyStalker* resolve_proxy_at_index(XrrPlayersFacade* f, u32 idx_1based)
+// avatar entity, by contrast, exists symmetrically on both sides with
+// CInventoryOwner::m_game_name populated at spawn. CEntityAlive-level so any
+// CXrrPeerAvatar resolves.
+static CEntityAlive* resolve_dummy_at_index(XrrPlayersFacade* f, u32 idx_1based)
 {
     const u32 host_id = lua_players_peer_host_id_at(f, idx_1based);
     if (host_id == INVALID_HOST_ID) return nullptr;
     const u16 cid = M()->player_dummy_client_id_from_host(host_id);
     if (cid == u16(-1) || !g_pGameLevel) return nullptr;
-    return smart_cast<CProxyStalker*>(Level().Objects.net_Find(cid));
+    return smart_cast<CEntityAlive*>(Level().Objects.net_Find(cid));
 }
 
 static const char* lua_players_get_peer_nickname_at(XrrPlayersFacade* f, u32 idx_1based)
 {
     static char buf[64];
     buf[0] = '\0';
-    CProxyStalker* p = resolve_proxy_at_index(f, idx_1based);
+    CEntityAlive* p = resolve_dummy_at_index(f, idx_1based);
     if (!p) return buf;
     CInventoryOwner* inv = smart_cast<CInventoryOwner*>(p);
     if (!inv) return buf;
@@ -322,10 +404,57 @@ static const char* lua_players_get_peer_nickname_at(XrrPlayersFacade* f, u32 idx
 
 static float lua_players_get_peer_health_at(XrrPlayersFacade* f, u32 idx_1based)
 {
-    // Proxy health is host-authoritative on the entity condition (SetfHealth in
-    // handle_player_state), so GetfHealth() is the single source of truth.
-    CProxyStalker* p = resolve_proxy_at_index(f, idx_1based);
+    // Avatar health is owner-authoritative on the entity condition (SetfHealth
+    // in handle_player_state), so GetfHealth() is the single source of truth.
+    CEntityAlive* p = resolve_dummy_at_index(f, idx_1based);
     return (p && p->g_Alive()) ? p->GetfHealth() : 0.f;
+}
+
+// Equipped outfit section (dummy-registry armor map, fed by PLAYER_EQUIPPED +
+// the host-side PeerDb seed at proxy spawn). "" when unknown — the party HUD
+// then falls back to the faction portrait.
+static const char* lua_players_get_peer_outfit_at(XrrPlayersFacade* f, u32 idx_1based)
+{
+    static char buf[64];
+    buf[0] = '\0';
+    const u32 host_id = lua_players_peer_host_id_at(f, idx_1based);
+    if (host_id == INVALID_HOST_ID) return buf;
+    const u64 netid = M()->player_dummy_peer_netid(host_id);
+    if (netid == 0) return buf;
+    xr_string sec = M()->player_dummy_armor(netid);
+    if (!sec.empty())
+        strncpy_s(buf, sizeof(buf), sec.c_str(), _TRUNCATE);
+    return buf;
+}
+
+// Bare community for the party-list entry at idx — feeds the faction marker
+// colour. Host: PeerDb true faction (same source as GetPeerFaction — PeerDb is
+// authoritative there). Peers have no PeerDb; they read the dummy-registry
+// community retained from DISGUISE_MIRROR (join seed + live changes), keyed by
+// netid so it survives the avatar going offline during a transition.
+static const char* lua_players_get_peer_faction_at(XrrPlayersFacade* f, u32 idx_1based)
+{
+    static char buf[64];
+    buf[0] = '\0';
+    const u32 host_id = lua_players_peer_host_id_at(f, idx_1based);
+    if (host_id == INVALID_HOST_ID) return buf;
+    const u64 netid = M()->player_dummy_peer_netid(host_id);
+    if (netid == 0) return buf;
+
+    if (M()->is_host())
+    {
+        const XrrPlayerManager* pm = M()->get_player_manager();
+        const xr_string nick = pm ? pm->peer_nickname(netid) : xr_string();
+        const PeerPlayerData* pd = nick.empty() ? nullptr : M()->peer_db().find(nick.c_str());
+        if (pd && !pd->faction.empty())
+            strncpy_s(buf, sizeof(buf), pd->faction.c_str(), _TRUNCATE);
+        return buf;
+    }
+
+    xr_string comm = M()->player_dummy_community(netid);
+    if (!comm.empty())
+        strncpy_s(buf, sizeof(buf), comm.c_str(), _TRUNCATE);
+    return buf;
 }
 
 static void lua_players_send_load_level(XrrPlayersFacade*, pcstr netid_str, pcstr level,
@@ -412,8 +541,26 @@ static void lua_players_send_quicksave_req(XrrPlayersFacade*)
 static void lua_players_send_load_last_save_req(XrrPlayersFacade*)
 { M()->send_peer_load_last_save_request(); }
 
+// Accept-time transition notice from the _G.ChangeLevel wrap (xrr_patch_common):
+// host → all peers, peer → host (which relays to the others + fades itself).
+static void lua_players_send_transition_pending(XrrPlayersFacade*)
+{ M()->notify_transition_pending(); }
+
 static void lua_players_force_send_inventory(XrrPlayersFacade*)
 { xrr_player_inventory_send_now(M()); }
+
+// Mid-session rename — MCM watcher (xrr_core.RestoreSettings) routes a changed
+// player_name here while a session is active, instead of raw SetNickName (which
+// would silently orphan the peer_db identity keyed on the nick). Host validates
+// + applies locally; peer sends REQUEST. Result fires OnNameChanged /
+// OnNameRejected.
+static void lua_net_request_name_change(XrrNetManager*, pcstr name)
+{ xrr_request_name_change(name ? name : ""); }
+
+// Wrapper: is_join_complete() is noexcept, which C++17 bakes into the member-
+// pointer type — old luabind's deduction won't take it.
+static bool lua_net_is_join_complete(XrrNetManager* mgr)
+{ return mgr && mgr->is_join_complete(); }
 
 // Co-op text chat — Lua input box (xrr_chat.script) hands the submitted line
 // here; C++ owns the echo, transmission and overlay (no inbound Lua callback).
@@ -434,32 +581,27 @@ static void lua_players_report_disguise(XrrPlayersFacade*, pcstr community, bool
 static void lua_players_report_faction_change(XrrPlayersFacade*, pcstr community)
 { M()->rpc_peer_faction_change(community ? community : ""); }
 
-// Disguise v2 — actor-owned suspicion inputs (peer→host) + host-side proxy accessors
-// and exposure trigger used by the host suspicion evaluator (xrr_patch_disguise host
-// branch). The getters resolve PeerPlayerData from a proxy's host-side object id.
+// Disguise v2 — actor-owned suspicion inputs (peer→host). The host-side
+// evaluator that consumes them is C++ (xrr_disguise_host_tick); its proxy
+// accessors and exposure trigger are plain functions, not Lua bindings.
 static void lua_players_report_disguise_input(XrrPlayersFacade*, u32 item_factor, u32 spike)
 { M()->rpc_peer_disguise_input(static_cast<u8>(item_factor), static_cast<u8>(spike)); }
 
-static const char* lua_players_proxy_disguise_faction(XrrPlayersFacade*, u32 proxy_id)
-{ return xrr_proxy_disguise_faction(proxy_id); }
+// Disguise v2 config push — the C++ evaluator's tuning lives in MCM (ui_options)
+// and plugins\disguise.ltx, both Lua-read; xrr_patch_disguise pushes it on the
+// first host tick and on option change. SetDisguiseCfg arms the evaluator.
+static void lua_players_set_disguise_cfg(XrrPlayersFacade*, float break_point,
+                                         float usual_mem, float enemy_mem, float memory_multi)
+{ xrr_disguise_set_cfg(break_point, usual_mem, enemy_mem, memory_multi); }
 
-static const char* lua_players_proxy_true_faction(XrrPlayersFacade*, u32 proxy_id)
-{ return xrr_proxy_true_faction(proxy_id); }
+static void lua_players_set_disguise_factors(XrrPlayersFacade*, bool dist_en, float dist_f,
+                                             bool stay_en, float stay_f,
+                                             bool speed_en, float speed_f)
+{ xrr_disguise_set_factors(dist_en, dist_f, stay_en, stay_f, speed_en, speed_f); }
 
-static u32 lua_players_proxy_disguise_item_factor(XrrPlayersFacade*, u32 proxy_id)
-{ return xrr_proxy_disguise_item_factor(proxy_id); }
-
-static u32 lua_players_proxy_disguise_spike(XrrPlayersFacade*, u32 proxy_id)
-{ return xrr_proxy_disguise_spike(proxy_id); }
-
-static void lua_players_expose_proxy(XrrPlayersFacade*, u32 proxy_id, bool is_enem,
-                                     s32 rep_hit, pcstr npc_community)
-{ xrr_expose_proxy(static_cast<u16>(proxy_id), is_enem ? 1 : 0, rep_hit,
-                   npc_community ? npc_community : ""); }
-
-// Host pushes a proxy's suspicion meter to its owning peer (Lua evaluator sends on change).
-static void lua_players_send_disguise_suspicion(XrrPlayersFacade*, u32 proxy_id, u32 suspicion)
-{ xrr_send_disguise_suspicion(static_cast<u16>(proxy_id), static_cast<u8>(suspicion)); }
+static void lua_players_set_disguise_awareness(XrrPlayersFacade*, float a0, float a1, float a2,
+                                               float a3, float a4, float a5)
+{ xrr_disguise_set_awareness(a0, a1, a2, a3, a4, a5); }
 
 // Peer reads the host-computed suspicion meter for its proxy (feeds the vanilla bar).
 static u32 lua_players_disguise_suspicion(XrrPlayersFacade*)
@@ -500,6 +642,15 @@ static u16 lua_alife_local_by_server(XrrAlifeFacade*, u16 server_id)
 // "Recover the tracking device" device) anchors on the peer's local copy.
 static u16 lua_alife_local_item_by_host(XrrAlifeFacade*, u32 host_id)
 { return xrr_host_to_local_item_id(host_id); }
+
+// Peer-side: translate a local stash-anchor id (a deployed sleeping-bag / tent
+// bed the stash channel materialized) back to its host server id, so the peer
+// can forward a pack-up despawn to the host. Stash anchors live in the stash
+// channel's s_tracked map, not the world-item mirror map — GetServerIDByLocalID
+// (player proxies) and GetLocalItemIDByHostID (world items) both miss them.
+// Returns 0 when the id isn't a tracked stash anchor.
+static u32 lua_alife_stash_host_id(XrrAlifeFacade*, u32 local_id)
+{ return XrrPdaSync::stash_host_id(static_cast<u16>(local_id)); }
 
 // Peer-side: squad-registry task anchor (Phase 2). host_id = squad srv id or
 // its commander's srv id → local anchor (commander mirror or on-demand
@@ -742,6 +893,17 @@ static void lua_net_send_teleport_request(XrrNetManager* mgr,
     mgr->send_teleport_request(dest, has_dir ? heading : 0.f, has_dir, origin, (u16)gvid);
 }
 
+// Client-side alife-spawn gate (impl in xrr_mirror_registry.cpp, consumed by
+// the gated create/register bindings in alife_simulator_script.cpp).
+void xrr_set_client_alife_create_gate(bool armed);
+void xrr_set_client_alife_create_bypass(bool allow);
+
+static void lua_net_set_client_create_gate(XrrNetManager*, bool armed)
+{ xrr_set_client_alife_create_gate(armed); }
+
+static void lua_net_set_client_create_bypass(XrrNetManager*, bool allow)
+{ xrr_set_client_alife_create_bypass(allow); }
+
 // ═══════════════════════════════════════════════════════════════════════
 
 // Engine-bridge: single luabind registration entry point so
@@ -763,6 +925,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("IsSteamMode",              &lua_IsSteamMode)
             .def("GetNickName",              &XrrNetManager::get_nickname)
             .def("SetNickName",              &XrrNetManager::set_nickname)
+            .def("RequestNameChange",        &lua_net_request_name_change)
+            .def("IsJoinComplete",           &lua_net_is_join_complete)
             .def("GetMySNETID",              &lua_GetMySNETID)
             .def("StartHost",                &XrrNetManager::start_host)
             .def("StartHostLAN",             &XrrNetManager::start_host_lan)
@@ -778,6 +942,9 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SetTagDuration",           &lua_SetTagDuration)
             .def("SetChatSound",             &lua_SetChatSound)
             .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)
+            .def("PackI18nText",             &lua_net_pack_i18n_text)
+            .def("UnpackI18nText",           &lua_net_unpack_i18n_text)
+            .def("ResyncDifficulty",         &XrrNetManager::resync_difficulty)
             .def("SetTeleportRadius",        &XrrNetManager::set_teleport_radius)
             .def("SendTeleportAll",          &lua_net_send_teleport_all)
             .def("SendTeleportRequest",      &lua_net_send_teleport_request)
@@ -789,6 +956,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("PendingError",             &XrrNetManager::pending_error)
             .def("ClearPendingError",        &XrrNetManager::clear_pending_error)
             .def("BlockInfoPortion",         &XrrNetManager::block_info_portion)
+            .def("SetClientCreateGate",      &lua_net_set_client_create_gate)
+            .def("SetClientCreateBypass",    &lua_net_set_client_create_bypass)
             .def("PendingJoinFaction",       &XrrNetManager::pending_join_faction)
             .def("SendAchievementEarned",       &lua_SendAchievementEarned)
             .def("IsApplyingRemoteAchievement", &lua_IsApplyingRemoteAchievement)
@@ -808,6 +977,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("HasPeerData",                  &lua_players_has_peer_data)
             .def("AnyPeerBeyond",                &lua_players_any_peer_beyond)
             .def("GetPeerFaction",               &lua_players_get_peer_faction)
+            .def("GetPeerFactionAt",             &lua_players_get_peer_faction_at)
             .def("SendLoadLevel",                &lua_players_send_load_level)
             .def("SendShowStart",                &lua_players_send_show_start)
             .def("SendPeerAnim",                 &lua_players_send_peer_anim)
@@ -816,30 +986,29 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendCharacterSelect",          &lua_players_send_character_select)
             .def("SendPeerQuicksaveRequest",     &lua_players_send_quicksave_req)
             .def("SendPeerLoadLastSaveRequest",  &lua_players_send_load_last_save_req)
+            .def("SendTransitionPending",        &lua_players_send_transition_pending)
             .def("ForceSendInventorySnapshot",   &lua_players_force_send_inventory)
             .def("SendChat",                     &lua_players_send_chat)
             .def("SetChatInputOpen",             &lua_players_set_chat_input_open)
             .def("ReportDisguise",               &lua_players_report_disguise)
             .def("ReportFactionChange",          &lua_players_report_faction_change)
-            // Disguise v2 — host-authoritative suspicion / exposure
+            // Disguise v2 — host-authoritative suspicion / exposure (evaluator is C++;
+            // Lua reports peer inputs, pushes tuning, and reads the synced meter)
             .def("ReportDisguiseInput",          &lua_players_report_disguise_input)
-            .def("ProxyDisguiseFaction",         &lua_players_proxy_disguise_faction)
-            .def("ProxyTrueFaction",             &lua_players_proxy_true_faction)
-            .def("ProxyDisguiseItemFactor",      &lua_players_proxy_disguise_item_factor)
-            .def("ProxyDisguiseSpike",           &lua_players_proxy_disguise_spike)
-            .def("ExposeProxy",                  &lua_players_expose_proxy)
-            .def("SendDisguiseSuspicion",        &lua_players_send_disguise_suspicion)
             .def("DisguiseSuspicion",            &lua_players_disguise_suspicion)
+            .def("SetDisguiseCfg",               &lua_players_set_disguise_cfg)
+            .def("SetDisguiseFactors",           &lua_players_set_disguise_factors)
+            .def("SetDisguiseAwareness",         &lua_players_set_disguise_awareness)
             .def("BroadcastMyDisguise",          &lua_players_broadcast_my_disguise)
-            // Proxy host-id enumeration (host-side) — the disguise evaluator keys all
-            // its per-proxy accessors on host_id (= the proxy's object id on the host).
-            .def("GetPeerHostIdAt",              &lua_players_peer_host_id_at)
             // "Send To" inventory submenu (Tronex UIInventory monkey-patch)
             .def("GetPeerCount",                 &lua_players_peer_count)
             .def("GetPeerNetidAt",               &lua_players_peer_netid_at)
             .def("GetPeerLocalIdAt",             &lua_players_peer_local_id_at)
+            .def("GetPeerLocalIdByConn",         &lua_players_peer_local_id_by_conn)
             .def("GetPeerNicknameAt",            &lua_players_get_peer_nickname_at)
             .def("GetPeerHealthAt",              &lua_players_get_peer_health_at)
+            .def("GetPeerOutfitAt",              &lua_players_get_peer_outfit_at)
+            .def("IsPeerHostAt",                 &lua_players_is_peer_host_at)
             .def("SendGiveItem",                 &lua_players_send_give_item)
             // NPC-reaction (xr_meet) peer posture queries (xrr_patch_meet)
             .def("IsProxySafemode",              &lua_players_proxy_safemode)
@@ -861,6 +1030,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("GetServerIDByLocalID",  &lua_alife_server_to_local)
             .def("GetLocalIDByServerID",  &lua_alife_local_by_server)
             .def("GetLocalItemIDByHostID", &lua_alife_local_item_by_host)
+            .def("StashHostId",           &lua_alife_stash_host_id)
             .def("SquadAnchor",           &lua_alife_squad_anchor)
             .def("HostIdIsSquad",         &lua_alife_host_id_is_squad)
             .def("PinShadow",             &lua_alife_pin_shadow)

@@ -26,7 +26,7 @@ void xrr_proxy_apply_quest_goodwill(pcstr gw_blob);
 
 // PEER_PROGRESS: peer-authored rank/rep. peer→host report (persist into PeerDb +
 // mirror onto proxy) or host→peer restore (seed the recreated actor on spawn).
-void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender);
+void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_State* L);
 
 // PEER_STATS: peer-authored PDA game_statistics counts. peer→host report (persist the
 // opaque blob into PeerDb) or host→peer restore (apply onto game_statistics on spawn —
@@ -75,6 +75,11 @@ void xrr_handle_peer_disguise_input(XrrReader& rd, HSteamNetConnection sender);
 // payload to the Lua peer (OnDisguiseExpose) to run the local half of expose_actor.
 void xrr_handle_disguise_expose(XrrReader& rd, lua_State* L);
 
+// DISGUISE_RESTORE (peer-side): seed/arm the local disguise state at (re)spawn.
+// Hands the bare community ("" = not disguised) to Lua (OnDisguiseRestore), which
+// re-applies a non-empty one via vanilla set_comm and arms the disguise reporter.
+void xrr_handle_disguise_restore(XrrReader& rd, lua_State* L);
+
 // Host-side accessors for the Lua suspicion evaluator (xrr_patch_disguise host
 // branch). All resolve PeerPlayerData from a proxy's host-side object id.
 //   *_faction      — bare community ("" if not disguised / unknown)
@@ -103,3 +108,25 @@ void xrr_send_disguise_suspicion(u16 proxy_id, u8 suspicion);
 // DISGUISE_MIRROR (peer-side): apply player <netid>'s disguise community onto this
 // client's local copy of that player (cosmetic — faction colour / nameplate / crosshair).
 void xrr_handle_disguise_mirror(XrrReader& rd);
+
+// ── Disguise v2 host suspicion evaluator (promoted from xrr_patch_disguise) ───
+// Config setters, pushed from Lua refresh_host_config — the values live in MCM
+// (ui_options) and plugins\disguise.ltx, both Lua-read; C++ only stores them.
+// set_cfg marks the config loaded; the tick no-ops until it arrives.
+void xrr_disguise_set_cfg(float break_point, float usual_memory_limit,
+                          float enemy_memory_limit, float memory_multi);
+void xrr_disguise_set_factors(bool distance_en, float distance_factor,
+                              bool stay_time_en, float stay_time_factor,
+                              bool speed_en, float speed_factor);
+void xrr_disguise_set_awareness(float a0, float a1, float a2,
+                                float a3, float a4, float a5);
+
+// Host per-tick evaluator (self-throttled to ~4 Hz), called from
+// XrrNetManager::update. For every disguised proxy it runs vanilla's
+// calculate_npc_suspicion against each online stalker that sees it, keeps the
+// per-proxy per-NPC suspicion memory, pins ally goodwill (host actor +
+// companions see through a teammate's disguise), and on break_point calls the
+// Lua penalty half (XrrDisguiseExposePenalty — faction-matrix hits are
+// game_relations Lua) before xrr_expose_proxy. No-op off host, without peers,
+// or before the config push.
+void xrr_disguise_host_tick();

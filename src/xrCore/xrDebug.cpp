@@ -285,7 +285,7 @@ LONG WINAPI UnhandledFilter(struct _EXCEPTION_POINTERS* pExceptionInfo)
 				// write the dump
 				// xrRazom diagnostics: -full_dumps writes a full-memory dump (multi-GB, heap
 				// inspectable); default = small filtered dump, still stack-walkable via cdb.
-				MINIDUMP_TYPE dump_flags = Core.ParamsData.test(ECoreParams::full_dumps)
+				MINIDUMP_TYPE dump_flags = strstr(Core.Params, "-full_dumps")
 					? MINIDUMP_TYPE(MiniDumpNormal | MiniDumpScanMemory | MiniDumpWithFullMemory | MiniDumpWithThreadInfo)
 					: MINIDUMP_TYPE(MiniDumpNormal | MiniDumpFilterMemory | MiniDumpScanMemory);
 

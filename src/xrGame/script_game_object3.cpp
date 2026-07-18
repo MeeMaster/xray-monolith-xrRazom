@@ -463,11 +463,10 @@ void CScriptGameObject::clear_animations()
 		                                make_string("CGameObject [%s]: cannot access class member clear_animations!", object().cNameSect().c_str()).c_str());
 		return;
 	}
+	// xrRazom: peer-mirror clear broadcast now rides clear_script_animations()
+	// itself (stalker_animation_script.cpp) — the single seam covering this
+	// path plus the C++ planner/holder clears.
 	stalker->animation().clear_script_animations();
-
-	// xrRazom: Layer 3 — broadcast clear to peer mirrors for host-owned stalkers
-	// (self-gating: host + active session, mirrors filtered inside).
-	xrr_send_npc_script_anim_clear(stalker->ID());
 }
 
 int CScriptGameObject::animation_count() const

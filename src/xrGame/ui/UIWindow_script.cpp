@@ -245,7 +245,8 @@ void CUIWindow::script_register(lua_State* L)
 		]
 		.def("SetVisibleMagnifier", &CUIMMShniaga::SetVisibleMagnifier)
 		.def("SetPage", &CUIMMShniaga::SetPage)
-		.def("ShowPage", &CUIMMShniaga::ShowPage),
+		.def("ShowPage", &CUIMMShniaga::ShowPage)
+		.def("SetButtonDisabled", &CUIMMShniaga::SetButtonDisabled), // xrRazom
 
 
 		class_<CUIScrollView, CUIWindow>("CUIScrollView")

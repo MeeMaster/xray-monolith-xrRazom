@@ -22,13 +22,8 @@ local _ranking_place = 9999
 local _ranking_count = 0
 local _ranking_last_request = 0
 local RANKING_COOLDOWN_MS = 5000
--- The engine (UIRankingsCoC::Update) only queries set_name/set_description when a row
--- is first added to the scroll list; once shown it's never re-read. So the actor's
--- forced-slot row freezes at whatever it was at first render — which is before the
--- host ranking reply (place=9999) and often before the rank restore (Rookie 15). The
--- only refresh lever is can_show: returning false removes the row, true re-adds it
--- and re-queries. _forced_dirty toggles a one-frame removal whenever new data lands so
--- the actor row re-renders with the current place + live rank.
+-- UIRankingsCoC queries set_name/set_description only when a row is (re)added; the sole
+-- refresh lever is can_show. _forced_dirty drops the actor row for one frame so it re-renders.
 local _ranking_got_reply = false
 local _forced_dirty = false
 
@@ -291,10 +286,8 @@ function apply()
     pda.coc_rankings_can_show = function(index)
         if XrrIsHost() then return _orig_coc_can_show(index) end
         if index == pda.get_rankings_array_size() + 1 then
-            -- Actor's own forced-slot row. Don't show it until the host reply landed
-            -- (otherwise it freezes at place=9999 / pre-restore rank). When fresh data
-            -- arrives, return false for one frame so the engine drops the stale row and
-            -- re-adds it (re-querying set_name/description with the current values).
+            -- Actor's forced-slot row: hide until the host reply lands; after new data,
+            -- go false for one frame so the engine drops and re-queries the row.
             if not _ranking_got_reply then return false end
             if _forced_dirty then _forced_dirty = false return false end
             return true
@@ -410,6 +403,11 @@ function apply()
     end
 end
 
+-- Peer-side ranking cache accessor; xrr_patch_task_guards uses it for top-10 task text.
+function get_ranking_entry(index)
+    return _ranking_cache[index]
+end
+
 -- ============================================================
 -- CALLBACKS FROM C++ (called via _G globals in xrr_net_client/server)
 -- ============================================================
@@ -443,14 +441,9 @@ function on_ranking_request(conn, actor_rank)
         end
     end
 
-    -- Compute the peer's EXACT place across the full ranked stalker set, not just
-    -- the max_top entries packed for display. Counting only the visible slice pinned
-    -- a sub-top peer at max_top+1 (e.g. 101). This mirrors vanilla calculate_rankings'
-    -- own filter (IsStalker, alive, not zombied/trader, no story id) so the peer's
-    -- placement matches what a single-player actor at this rank would see. The host
-    -- actor competes too (vanilla adds it as t[0]); sim:object(i) starts at 1 and
-    -- excludes it, so count it explicitly. The peer's proxy carries its mirrored rank
-    -- (== actor_rank), so the strict > test never counts the peer against itself.
+    -- Peer's exact place over the full stalker set (same filter as vanilla calculate_rankings),
+    -- not just the packed top slice. sim:object(i) skips the host actor, so count it explicitly;
+    -- the peer's proxy carries actor_rank, so the strict > test never counts the peer itself.
     local place = 1
     if db.actor and db.actor:character_rank() > actor_rank then place = place + 1 end
     for i = 1, 65534 do

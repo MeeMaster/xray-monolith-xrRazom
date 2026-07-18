@@ -6,6 +6,7 @@
 #include <unordered_set>
 
 class CAI_Stalker;
+class CInventoryOwner;
 
 // ── Pending-action queue entries ─────────────────────────────────────────────
 // All previously private nested types of XrrNetManager. Lifted to namespace
@@ -63,6 +64,7 @@ struct PendingMirrorSpawn {
     u32       sync_uid{ 0 };        // never-recycled host identity (see xrr_sync_uid.h); 0 = legacy/none
     xr_string section;
     float     x{ 0.f }, y{ 0.f }, z{ 0.f };
+    float     yaw{ 0.f };           // body yaw, rotateY convention (same as the AI bulk's AI_YAW)
     u16       gvid{ 0 };
     u32       lvid{ 0 };
     u8        alive{ 0 };
@@ -98,7 +100,13 @@ struct PendingMirrorSetup {
 // Deferred PLAYER_EQUIPPED for a player dummy whose CObject isn't online yet.
 // Keyed by sender netid because the player_dummy mapping (netid→client_id) may
 // not exist when PLAYER_EQUIPPED is dispatched (same-tick as ALIFE_ONLINE_BULK).
+// Carries the FULL snapshot: after a level transition the spawn-time visual is
+// the naked default, so dropping visual/weapon/slot here left the avatar
+// unarmored until the sender's next live equip change.
 struct DeferredPlayerEquipped {
+    xr_string visual;
+    xr_string weapon_sec;
+    u8        active_slot{ 0 };
     xr_string torch_sec;
     u8        torch_on{ 0 };
     xr_string detector_sec;
@@ -143,6 +151,16 @@ public:
     void remove(u32 host_id);            // legacy host-id teardown (Lua / un-migrated callers)
     void remove_by_uid(u32 sync_uid);    // uid-native teardown (ENTITY_RELEASED) — survives host-id recycling
     void move_to_dead(u32 host_id);
+    // Phase 1 of level teardown, called while mirror CObjects are still ALIVE
+    // (LOAD_LEVEL receipt / host level change): releases weapon/torch/prop alife
+    // entities (needs the live level) and drops the deferred-action queues so no
+    // new mirrors materialize mid-teardown — but KEEPS every id map. The ids must
+    // stay registered until the engine destroys the objects: xrr_is_mirror_npc()
+    // gates UpdateCL/shedule_Update, and un-gating a live mirror runs the vanilla
+    // brain on an AI that was never driven → freed-memory CTD in net_Stop's
+    // remove_objects update pump. Phase 2 = clear(), fired by
+    // xrr_on_level_objects_removed() after remove_objects has destroyed them.
+    void begin_level_teardown();
     void clear();
     u16  client_id(u32 host_id) const;
     u32  host_id(u16 client_id) const;
@@ -155,7 +173,8 @@ public:
     // ── Mirror weapon (peer-side; xrr_mirror_weapon.cpp) ────────────────────
     // force=true tops the magazine to full regardless of current count — used on
     // the host's reload edge so the mirror enters each burst as full as the host.
-    void refill_weapon(CAI_Stalker* st, bool force = false);
+    // CInventoryOwner: shared by stalker mirrors/proxies AND actor-class avatars.
+    void refill_weapon(CInventoryOwner* st, bool force = false);
     // Vanilla-aligned weapon equip: makes `section` the active weapon in `slot` using an
     // item ALREADY in the NPC's inventory (placed by the ALIFE_NPC_INVENTORY snapshot, or
     // a fallback spawn for runtime NPCs that get no snapshot). Never destroys the previous
@@ -244,9 +263,14 @@ public:
 
     // Store PLAYER_EQUIPPED state for a player dummy whose CObject/mapping isn't
     // ready yet. Keyed by sender netid; consumed in drain_pending_mirror_setups.
-    void defer_player_equipped(u64 sender_netid, pcstr torch_sec, u8 torch_on,
+    void defer_player_equipped(u64 sender_netid, pcstr visual, pcstr weapon_sec,
+                               u8 active_slot, pcstr torch_sec, u8 torch_on,
                                pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode);
     const DeferredPlayerEquipped* take_deferred_equipped(u64 netid);
+    // Drop a stale deferral once a newer PLAYER_EQUIPPED live-applies — without
+    // this, the setup drain running later in the same tick replays the OLDER
+    // deferred snapshot on top of the live one.
+    void clear_deferred_equipped(u64 netid) { m_deferred_equipped.erase(netid); }
 
 private:
     // Shared teardown body for remove()/remove_by_uid() — destroys mirror children,

@@ -13,6 +13,7 @@
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_relation_sync.h"
+#include "../sync/xrr_news_i18n.h"
 #include "Level.h"
 #include "ai_space.h"
 #include "game_graph.h"
@@ -47,6 +48,41 @@ void XrrNetManager::flush_actor_shots()
     w.w_u64(get_my_snetid());
     w.w_u8(shells);
     send_up_or_fanout(XrrMsgType::ACTOR_SHOTS, w.buf);
+}
+
+// Engine-bridge sender for the consolidated weapon-state edge. The caller
+// (CWeapon::SwitchState) has already applied the ParentIsLocalActor + active-item
+// + allowlist gate, so this just wraps the wire + routing. Reliable + ordered
+// (send_up_or_fanout → the same reliable GNS channel PLAYER_EQUIPPED rides, so
+// the equip that draws a weapon and a state edge for it can't reorder).
+void xrr_send_local_weapon_state_edge(u8 S, u8 sub_state, u8 ammo_type,
+                                      u8 ammo_elapsed, u8 set_next)
+{
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+
+    XrrWriter w;
+    w.w_u64(mgr->get_my_snetid());
+    w.w_u8(S);
+    w.w_u8(sub_state);
+    w.w_u8(ammo_type);
+    w.w_u8(ammo_elapsed);
+    w.w_u8(set_next);
+    mgr->send_up_or_fanout(XrrMsgType::WPN_STATE_EDGE, w.buf);
+}
+
+// ── Difficulty re-push (mid-game host settings change) ───────────────────────
+// Gameplay/economy difficulty is a session rule: the peer's options sections are
+// blocked by xrr_patch_difficulty, so the host's values are the only source.
+// Re-sends the JOIN_DIFFICULTY blob (whole diff_game/diff_eco tables + trader
+// condition override) to every ready peer — the peer applies it through the
+// same OnJoinDifficulty handler the join bulk uses.
+void XrrNetManager::resync_difficulty()
+{
+    if (!m_is_host || !is_session_active() || !m_L) return;
+    for (const auto& p : m_players.peers())
+        if (m_players.is_ready(p.netid))
+            XrrJoinSync::difficulty(p.conn, p.netid, m_L);
 }
 
 // ── Internal send helpers ─────────────────────────────────────────────────────
@@ -162,6 +198,15 @@ void XrrNetManager::rpc_peer_anim(pcstr motion, float duration, pcstr sound)
 void XrrNetManager::rpc_peer_anim_item(pcstr motion, float duration, pcstr sound, pcstr item)
 {
     send_peer_anim(motion, 0x01u | 0x02u, duration, sound, item);
+}
+
+// Flag 0x10: the clip is authored full-body but must play as a torso-only
+// overlay (play_use_anim would otherwise route it to the full-body override,
+// freezing the legs). For stock stalker_animation.omf consumable clips —
+// currently the stoya_kurit_in2 smoking drag.
+void XrrNetManager::rpc_peer_anim_torso_item(pcstr motion, float duration, pcstr sound, pcstr item)
+{
+    send_peer_anim(motion, 0x01u | 0x02u | 0x10u, duration, sound, item);
 }
 
 void XrrNetManager::rpc_peer_anim_loop_item(pcstr motion, float duration, pcstr sound, pcstr item)
@@ -399,6 +444,51 @@ void XrrNetManager::rpc_host_faction_set(HSteamNetConnection conn, pcstr communi
     send_rpc_to_conn(conn, XrrMsgType::HOST_FACTION_SET, w.buf);
 }
 
+// ── PLAYER_NAME_CHANGE — mid-session host-validated rename ───────────────────
+// Reader + validation/apply logic live in xrr_rename_sync.cpp.
+
+// Peer asks the host to validate + apply a rename. The host applies its own
+// rename directly (xrr_request_name_change routes it), never through this.
+void XrrNetManager::rpc_request_name_change(pcstr new_name)
+{
+    if (is_host() || !m_client.is_connected()) return;
+
+    XrrWriter w;
+    w.w_u8(XRR_NAME_REQUEST);
+    w.w_str(new_name ? new_name : "");
+    send_to_host_reliable(XrrMsgType::PLAYER_NAME_CHANGE, w.buf);
+}
+
+// Host broadcasts an accepted rename to every ready peer — including the renamed
+// one, which applies SetNickName + MCM write-back off its own NOTIFY (is_self).
+// Not-yet-ready peers are skipped safely: their join bulk / avatar spawn is built
+// from the already re-keyed PeerDb + PeerInfo and carries the new name.
+void XrrNetManager::rpc_broadcast_name_change(u64 netid, pcstr old_name, pcstr new_name)
+{
+    if (!is_host()) return;
+
+    XrrWriter w;
+    w.w_u8(XRR_NAME_NOTIFY);
+    w.w_u64(netid);
+    w.w_str(old_name ? old_name : "");
+    w.w_str(new_name ? new_name : "");
+    send_rpc_all(XrrMsgType::PLAYER_NAME_CHANGE, w.buf);
+}
+
+// Host rejects the requester's rename — targeted, carries the attempted name for
+// the localized notice (reason codes: XrrNameChangeReason).
+void XrrNetManager::rpc_send_name_change_reject(HSteamNetConnection conn, u8 reason,
+                                                pcstr attempted)
+{
+    if (!is_host()) return;
+
+    XrrWriter w;
+    w.w_u8(XRR_NAME_REJECT);
+    w.w_u8(reason);
+    w.w_str(attempted ? attempted : "");
+    send_rpc_to_conn(conn, XrrMsgType::PLAYER_NAME_CHANGE, w.buf);
+}
+
 // PEER_DISGUISE_INPUT — peer reports the actor-owned half of the suspicion formula
 // (item_factor + spike) while disguised, so the host can evaluate suspicion against
 // the proxy. Unreliable: dropping one ~2 Hz sample only delays suspicion a tick.
@@ -466,10 +556,38 @@ void XrrNetManager::rpc_disguise_mirror(u64 player_netid, pcstr community)
     }
 }
 
+// Targeted variant — one peer, same wire shape. Join-time seed (emit_join_sync_to):
+// the joiner's avatar mirrors spawn from the neutral xrr_avatar section and the
+// broadcast mirror only fires on change, so without this a joiner never learns the
+// current community of the players already in the session (white party-HUD marker).
+void XrrNetManager::rpc_disguise_mirror_to(u64 to_netid, u64 player_netid, pcstr community)
+{
+    if (!is_host()) return;
+    if (!community || !community[0]) return;
+
+    XrrWriter w;
+    w.w_u64(player_netid);
+    w.w_str(community);
+    send_rpc_to(to_netid, XrrMsgType::DISGUISE_MIRROR, w.buf);
+}
+
 void XrrNetManager::rpc_broadcast_my_disguise(pcstr community)
 {
     if (!is_host()) return;
     rpc_disguise_mirror(get_my_snetid(), community);
+}
+
+// DISGUISE_RESTORE — seed/arm the owning peer's disguise state at (re)spawn. Always
+// sent (empty = not disguised): the peer's PEER_DISGUISE reporter stays DISARMED
+// until this arrives, so its first report can't race ahead with the stale
+// "true faction, undisguised" state and wipe a restored disguise off the proxy.
+void XrrNetManager::rpc_disguise_restore(u64 peer_netid, pcstr community)
+{
+    if (!is_host()) return;
+
+    XrrWriter w;
+    w.w_str(community ? community : "");
+    send_rpc_to(peer_netid, XrrMsgType::DISGUISE_RESTORE, w.buf);
 }
 
 void XrrNetManager::rpc_ranking_request(u32 actor_rank)
@@ -673,12 +791,41 @@ bool XrrNetManager::is_ui_state_info_portion(pcstr name)
     return name && name[0] == 'u' && name[1] == 'i' && name[2] == '_';
 }
 
+// True when the PEER is applying a condlist section that runs a host-only spawn
+// effect (create_squad, …) whose section also sets a self-latch +info. The
+// story-effects layer raises _G.xrr_suppress_condlist_info_sync the moment such an
+// effect fires inside pick_section (with save/restore for re-entrancy); the info
+// sync runs synchronously from within give_info_portion, so the flag is current
+// here.
+//
+// Such a latch info (e.g. +rogue_respawn) is the re-fire guard for a host-only
+// effect the HOST re-derives and runs itself (its gating condition — e.g.
+// +pri_a18_rogue_inside — is info-gated, set by the host's own rogue brain). If the
+// peer synced the latch back, its near-actor (fast) restrictor would close the
+// host's `-info` gate before the host's distance-throttled restrictor spawned —
+// which is exactly why War Within's rogue never respawned (pri_a16_sr_light
+// on_info6). Suppressing ONLY these sections' infos leaves every other peer
+// condlist info syncing normally: that peer→host sync is the backdoor that carries
+// peer-only-reachable world state to host restrictors that are NOT peer-aware, so
+// we must not drop it wholesale. Peer-only — the host always propagates its own
+// condlist infos to peers (host→peer authority), hence the is_host() gate.
+static bool xrr_peer_suppress_condlist_info()
+{
+    lua_State* L = ai().script_engine().lua();
+    if (!L) return false;
+    lua_getglobal(L, "xrr_suppress_condlist_info_sync");
+    const bool v = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    return v;
+}
+
 void XrrNetManager::rpc_info_portion(pcstr name, HSteamNetConnection originator)
 {
     if (m_applying_remote_info_portion) return;  // reflexive guard
     if (!name || !*name) return;
     if (is_ui_state_info_portion(name)) return;  // local UI state, never sync
     if (is_blocked_info_portion(name)) return;
+    if (!is_host() && xrr_peer_suppress_condlist_info()) return;  // host re-derives + sets this latch itself
     XrrWriter w;
     w.w_u16(1);
     w.w_str(name);
@@ -691,6 +838,7 @@ void XrrNetManager::rpc_info_portion_disabled(pcstr name, HSteamNetConnection or
     if (!name || !*name) return;
     if (is_ui_state_info_portion(name)) return;  // local UI state, never sync
     if (is_blocked_info_portion(name)) return;
+    if (!is_host() && xrr_peer_suppress_condlist_info()) return;  // host re-derives + sets this latch itself
     XrrWriter w;
     w.w_u16(1);
     w.w_str(name);
@@ -937,6 +1085,15 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     CObject* actor = Level().CurrentEntity();
     if (!actor) return;
 
+    // xrRazom: PeerDb tracks ONLY the local player's inventory. CActor::OnItemDrop
+    // fires for a peer avatar too (CXrrPeerAvatar is a CActor, no override), so an
+    // avatar drop would mis-attribute an INV_ITEM_OP REMOVE to the peer's PeerDb
+    // (unknown-pid drift-recovery storm). Skip only a KNOWN non-actor owner — at
+    // drop time H_Parent may already be cleared, and a null owner must still fall
+    // through so a legit local drop is never suppressed.
+    if (CObject* parent = item->object().H_Parent())
+        if (Actor() && parent->ID() != Actor()->ID()) return;
+
     pcstr section = item->object().cNameSect().c_str();
     if (!section || !section[0]) return;
 
@@ -1028,6 +1185,15 @@ void xrr_on_actor_item_take(CInventoryItem* item)
 
     pcstr section = item->object().cNameSect().c_str();
     if (!section || !section[0]) return;
+
+    // xrRazom: PeerDb tracks ONLY the local player's inventory. CXrrPeerAvatar is
+    // a CActor and does NOT override OnItemTake, so CActor::OnItemTake fires for a
+    // peer avatar too — without this owner check the avatar's fallback-spawned
+    // weapon/detector is mis-attributed here as the local peer's item, poisoning
+    // PeerDb and duplicating the host's gear into the peer's inventory on every
+    // rejoin. Same owner guard the mutation bridges use (xrr_actor_owned_item).
+    CObject* parent = item->object().H_Parent();
+    if (!parent || !Actor() || parent->ID() != Actor()->ID()) return;
 
     const u16 obj_id       = item->object().ID();
     const u32 peer_item_id = static_cast<u32>(obj_id);
@@ -1348,13 +1514,16 @@ void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id)
 
 // ── PDA notification broadcast ───────────────────────────────────────────────
 
-void XrrNetManager::rpc_game_news(pcstr caption, pcstr text, pcstr texture,
+void XrrNetManager::rpc_game_news(const xr_vector<XrrNewsPart>& caption_parts,
+                                  const xr_vector<XrrNewsPart>& text_parts,
+                                  pcstr texture,
                                   u32 delay, u32 show_time, u8 type,
                                   pcstr sound)
 {
+    if (!is_host()) return;
     XrrWriter w;
-    w.w_str(caption);
-    w.w_str(text);
+    XrrNewsI18n::write_parts(w, caption_parts);
+    XrrNewsI18n::write_parts(w, text_parts);
     w.w_str(texture);
     w.w_u32(delay);
     w.w_u32(show_time);
@@ -1442,11 +1611,11 @@ void XrrNetManager::rpc_sleep_begin(u8 hours)
     send_rpc_all(XrrMsgType::SLEEP_BEGIN, w.buf);
 }
 
-void XrrNetManager::rpc_warfare_tip(u64 target_netid, pcstr text)
+void XrrNetManager::rpc_warfare_tip(u64 target_netid, pcstr smart_name)
 {
     if (!is_host()) return;
     XrrWriter w;
-    w.w_str(text ? text : "");
+    w.w_str(smart_name ? smart_name : "");
     send_rpc_to(target_netid, XrrMsgType::WARFARE_TIP, w.buf);
 }
 
@@ -1490,6 +1659,17 @@ void XrrNetManager::send_peer_quicksave_request()
 void XrrNetManager::send_peer_load_last_save_request()
 {
     send_to_host_reliable(XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST, xr_vector<u8>{});
+}
+
+// TRANSITION_PENDING — accept-time "a level transition is coming" notice.
+// Empty payload; routing is the whole message (host: fan out except the
+// originator, peer: up to the host, which relays + fades itself).
+void XrrNetManager::notify_transition_pending(HSteamNetConnection originator)
+{
+    route_any_to_any(XrrMsgType::TRANSITION_PENDING, xr_vector<u8>{}, originator);
+    // Latch so on_host_level_change's seam C skips re-notifying for a transition
+    // whose accept-time seam (A: Lua wrap / B: PEER_LEVEL_REQUEST) already fired.
+    m_transition_notice_sent = true;
 }
 
 void XrrNetManager::broadcast_game_saved(pcstr save_name)

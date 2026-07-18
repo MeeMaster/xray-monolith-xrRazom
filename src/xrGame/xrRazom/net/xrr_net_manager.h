@@ -25,6 +25,7 @@
 struct lua_State;
 struct XrrItemSnapshot;  // sync/xrr_item_snapshot.h — INV_ITEM_OP ADD payload
 struct XrrReader;        // core/xrr_buf.h — handle_teleport_request payload reader
+struct XrrNewsPart;      // sync/xrr_news_i18n.h — GAME_NEWS locale-ref parts
 
 // Facade exposed to Lua as XrrNet().
 // Owns all networking subsystems. Lifetime matches the engine session.
@@ -116,6 +117,7 @@ public:
     void send_peer_anim(pcstr motion, u8 flags, float duration, pcstr sound, pcstr item_section);
     void rpc_peer_anim(pcstr motion, float duration, pcstr sound);
     void rpc_peer_anim_item(pcstr motion, float duration, pcstr sound, pcstr item);
+    void rpc_peer_anim_torso_item(pcstr motion, float duration, pcstr sound, pcstr item);
     void rpc_peer_anim_loop_item(pcstr motion, float duration, pcstr sound, pcstr item);
     void rpc_interact(u16 obj_id, u8 type, bool state);
     void rpc_door_state(u16 obj_id, pcstr section);
@@ -288,6 +290,11 @@ public:
     // HOST_FACTION_SET — host → one peer (conn): command that peer to set its TRUE
     // faction locally (DRX cf-task redirect). Host-only; sent to the owning peer's conn.
     void rpc_host_faction_set(HSteamNetConnection conn, pcstr community);
+    // PLAYER_NAME_CHANGE — mid-session host-validated rename (see xrr_rename_sync.h).
+    void rpc_request_name_change(pcstr new_name);                                // peer → host (sub REQUEST)
+    void rpc_broadcast_name_change(u64 netid, pcstr old_name, pcstr new_name);   // host → all  (sub NOTIFY)
+    void rpc_send_name_change_reject(HSteamNetConnection conn, u8 reason,
+                                     pcstr attempted);                           // host → one  (sub REJECT)
     // PEER_DISGUISE_INPUT — peer → host (v2): actor-owned suspicion inputs, reported
     // periodically while disguised. Peer-only; no-op on host / off session.
     void rpc_peer_disguise_input(u8 item_factor, u8 spike);
@@ -301,8 +308,16 @@ public:
     // disguise community onto every OTHER client's local copy. Sent to all peers except
     // player_netid (a client never mirrors its own disguise). Host-only.
     void rpc_disguise_mirror(u64 player_netid, pcstr community);
+    // Targeted DISGUISE_MIRROR — same payload, sent to ONE peer. Join seed: tells a
+    // joining peer the current community of every already-present player (host +
+    // other peers), which the broadcast variant only carries on change. Host-only.
+    void rpc_disguise_mirror_to(u64 to_netid, u64 player_netid, pcstr community);
     // Broadcast the host's OWN disguise community to all peers (player_netid = host snetid).
     void rpc_broadcast_my_disguise(pcstr community);
+    // DISGUISE_RESTORE — host → one peer: seed/arm the peer's disguise state at (re)spawn.
+    // ALWAYS sent from spawn_peer_proxy (empty community = not disguised) — an empty
+    // restore still ARMS the peer's disguise reporter. Host-only.
+    void rpc_disguise_restore(u64 peer_netid, pcstr community);
     void rpc_ranking_request(u32 actor_rank);
     void rpc_ranking_response(HSteamNetConnection conn, const char* blob, size_t blob_len);
     void rpc_pda_info(const char* blob, size_t blob_len);
@@ -316,7 +331,7 @@ public:
 
     // A-Life entity mirroring — runtime delta
     void rpc_alife_entity_online(u32 host_id, pcstr section,
-                                 float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
+                                 float x, float y, float z, float yaw, u16 gvid, u32 lvid, u8 alive,
                                  pcstr weapon_section, u8 active_slot,
                                  pcstr visual_name, pcstr character_name,
                                  u8 body_state, u8 mental_state, u8 movement_type,
@@ -412,6 +427,10 @@ public:
     void update(lua_State* L);
     void tick();  // Lua-callable: uses m_L cached from last update() call
 
+    // Cached Lua state from update() — for DLL-fired callbacks outside the RPC
+    // dispatch path (host-local rename result). Null until the first update tick.
+    lua_State* lua_state() const { return m_L; }
+
     // Layer 3: replicate NPC play_cycle / add_animation to peer mirrors.
     void send_npc_script_anim(u32 host_id, LPCSTR anim, u8 flags);
     void send_npc_script_anim_clear(u32 host_id);
@@ -480,8 +499,15 @@ public:
 
     // Host-side: handle incoming PEER_LEVEL_REQUEST by injecting M_CHANGE_LEVEL
     // into the local engine pipeline (triggers on_host_level_change naturally).
-    void    handle_peer_level_request(u16 gvid, u32 lvid,
+    // Returns true when the request was accepted (M_CHANGE_LEVEL injected).
+    bool    handle_peer_level_request(u16 gvid, u32 lvid,
                                       const Fvector& pos, const Fvector& angles);
+
+    // TRANSITION_PENDING accept-time notice: host fans to every peer except
+    // `originator` (Invalid = locally accepted → all peers); a peer sends up to
+    // the host, which relays and fades itself. Receivers run Lua
+    // OnTransitionPending (fade + input lock).
+    void    notify_transition_pending(HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
 
     // ── Intra-level teleport sync (PEER_TELEPORT_REQUEST / TELEPORT_ALL) ──────
     // Host: build TELEPORT_ALL from the local actor (origin = own pre-teleport
@@ -545,11 +571,17 @@ public:
     // dialog uniformly for manual-IP and Steam-overlay joins.
     bool    consume_show_connecting()        { bool v = m_pending_show_connecting; m_pending_show_connecting = false; return v; }
 
-    // Full level-state teardown: clears mirror registry + dummy ID maps +
-    // per-level sync caches + pending restore. Mirrors and proxies need no
-    // explicit release — they spawn flCanSave=FALSE (never serialized) and the
-    // engine's net_Stop/Unload destroys the live CObjects for free.
+    // Level-state teardown, phase 1: releases mirror attachments + clears
+    // per-level sync caches + pending restore. The mirror/dummy ID maps are
+    // deliberately KEPT — xrr_is_mirror_npc()/xrr_is_player_dummy() must stay
+    // true for live mirror CObjects until the engine destroys them, or their
+    // un-gated vanilla UpdateCL crashes during teardown. Phase 2 below drops
+    // the maps once the objects are gone.
     void    reset_level_state();
+
+    // Level-state teardown, phase 2: called via the xrr_on_level_objects_removed
+    // bridge from CLevel::net_Stop, after remove_objects() destroyed all CObjects.
+    void    on_level_objects_removed();
 
     // Low-level pieces — prefer reset_level_state() unless only a subset is needed.
     void    clear_level_sync_state();
@@ -566,6 +598,10 @@ public:
     const std::unordered_set<u32>& player_dummy_host_ids()   const { return m_dummies.host_ids(); }
     const std::unordered_set<u16>& player_dummy_client_ids() const { return m_dummies.client_ids(); }
     const std::unordered_map<u64, u16>& player_dummy_netid_to_client() const { return m_dummies.netid_to_client(); }
+    void      set_player_dummy_armor(u64 netid, pcstr sec) { m_dummies.set_armor(netid, sec); }
+    xr_string player_dummy_armor(u64 netid)          const { return m_dummies.armor(netid); }
+    void      set_player_dummy_community(u64 netid, pcstr bare) { m_dummies.set_community(netid, bare); }
+    xr_string player_dummy_community(u64 netid)      const { return m_dummies.community(netid); }
 
     // Per-frame snapshot of a connected peer's avatar: world position + facing
     // (XZ-normalized; a stand-in for the peer's camera yaw). Read by the object
@@ -610,13 +646,17 @@ public:
     void    route_any_to_any(XrrMsgType type, const xr_vector<u8>& payload,
                              HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
 
-    // PDA notification broadcast — host → all peers.
-    void    rpc_game_news(pcstr caption, pcstr text, pcstr texture,
+    // PDA notification broadcast — host → all peers. Caption/text travel as
+    // string-table parts lists so peers rebuild them in their own locale
+    // (sync/xrr_news_i18n.h).
+    void    rpc_game_news(const xr_vector<XrrNewsPart>& caption_parts,
+                          const xr_vector<XrrNewsPart>& text_parts,
+                          pcstr texture,
                           u32 delay, u32 show_time, u8 type,
                           pcstr sound = "");
 
-    // Host → one peer: warfare auto-capture screen message (see WARFARE_TIP).
-    void    rpc_warfare_tip(u64 target_netid, pcstr text);
+    // Host → one peer: warfare auto-capture smart name (see WARFARE_TIP).
+    void    rpc_warfare_tip(u64 target_netid, pcstr smart_name);
 
     // Cosmetic sr_timer HUD mirror — host → all peers (see WORLD_HUD_TIMER).
     void    rpc_hud_timer(u8 action, pcstr timer_id, pcstr string_id,
@@ -657,6 +697,11 @@ public:
     void    set_news_broadcast(bool enabled) { m_news_broadcast = enabled; }
     bool    news_broadcast() const           { return m_news_broadcast; }
 
+    // Host mid-game difficulty re-push: re-sends the JOIN_DIFFICULTY blob to
+    // every ready peer. Lua-callable (XrrNet():ResyncDifficulty(), debounced
+    // in xrr_patch_difficulty). No-op on peer / solo / no lua state.
+    void    resync_difficulty();
+
     ~XrrNetManager(); // public: luabind_delete.h requires accessible dtor
 
 private:
@@ -669,6 +714,14 @@ private:
     // after the intercept is skipped. Prevents the peer from re-intercepting
     // the host-directed transition as a new level-changer request.
     bool                m_host_directed_level_change{ false };
+    // Dedup latch for the TRANSITION_PENDING fade notice. Set by
+    // notify_transition_pending() (seam A: Lua ChangeLevel wrap; seam A2:
+    // ui_sr_teleport OnMsgOk wrap for manual map-edge accepts; seam B:
+    // PEER_LEVEL_REQUEST backstop — all accept-time). Consumed + cleared in
+    // on_host_level_change() so seam C there only fires for host-initiated
+    // transitions that reached NO earlier seam (silent engine changers /
+    // change_level_now).
+    bool                m_transition_notice_sent{ false };
     u32                 m_peer_save_load_cooldown_ms{ 0 };
 
     XrrPendingJoin      m_pending_join;

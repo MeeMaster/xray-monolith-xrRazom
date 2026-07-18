@@ -6,21 +6,9 @@
   UIWorkshopCraft:Craft, UIWorkshopRepair:Repair, UICook:OnCook and
   UIRepair:OnRepair.
 
-  Vanilla flows mutate the local alife directly: actor-owned ingredients
-  get alife_release()'d, multi-use tools get utils_item.discharge()'d,
-  and the crafted result is created via alife_create_item(). On peer the
-  alife():create block prevents the result spawn, so each override:
-    1. Releases actor-owned ingredients locally (peer's own alife).
-    2. Asks host to release NPC-trader-owned ingredients via
-       XrrAlife():RequestEntityDespawn (server-id-translated).
-    3. Spawns the crafted/cooked result locally by temporarily lifting
-       the alife():create block via xrr_alife_create_orig.
-
-  Host's XrrPeerDb tracking of the consumption is handled entirely by the
-  engine-bridge seams introduced with the delta inventory architecture:
-  alife_release fires the CALifeSimulator__release hook (REMOVE), and
-  utils_item.discharge → CScriptGameObject::SetRemainingUses fires the
-  MUTATE(REMAINING_USES) hook. No deferred PLAYER_INVENTORY snapshot needed.
+  On peer, alife_create_item is blocked by the client-create gate, so each
+  override releases consumed ingredients (locally if actor-owned, via host
+  request if NPC-owned) and lifts the gate to spawn the crafted result.
 ]]
 
 -- Vanilla constants (locals in their own scripts — copy here).
@@ -32,17 +20,13 @@ local _orig_workshop_repair = ui_workshop.UIWorkshopRepair.Repair
 local _orig_cook            = item_cooking.UICook.OnCook
 local _orig_field_repair    = item_repair.UIRepair.OnRepair
 
--- Run a function with peer's alife():create block temporarily lifted so
--- vanilla alife_create_item can spawn the crafted result. Restored even
--- on error so a stray exception can't leave the engine unblocked.
+-- Lift the peer's C++ alife-spawn gate so vanilla alife_create_item can spawn
+-- the result; pcall guarantees the gate is restored even on error.
 local function with_create_bypass(fn, ...)
     if XrrIsHost() then return fn(...) end
-    local sim = alife()
-    if not (sim and xrr_alife_create_orig) then return fn(...) end
-    local blocked = sim.create
-    sim.create = xrr_alife_create_orig
+    XrrNet():SetClientCreateBypass(true)
     local ok, err = pcall(fn, ...)
-    sim.create = blocked
+    XrrNet():SetClientCreateBypass(false)
     if not ok then printe("[xrr_patch_workshop] create bypass failed: %s", tostring(err)) end
 end
 

@@ -285,34 +285,6 @@ extended-dump flags), `xrDebug.cpp` (same flags, debug-config handler — kept f
 - Watch load-time regression: the lock serializes script-shader compiles across threads;
   expected negligible (the generic renderer always ran this way).
 
-## 10. 2026-07-07 15:25 — next crash down the ladder: FS_Path `$level$` rebind race
-
-With the LSVM race fixed (§9 verified in-game), the same save-load window produced a
-**new, different** crash family — one dump, host, quickload of `quicksave_18`:
-
-- Faulting thread = ConcRT texture worker:
-  `CTexture::Load → CRender::texture_load (dx10Texture.cpp:374) →
-  FS.exist(fn, "$level$", fname, ".dds") → CLocatorAPI::update_path →
-  FS_Path::_update → strconcat(dest, m_Path, …)` with **`m_Path == NULL`** (`rcx=0`).
-- The log shows the ALife save load completing at the same instant → same PPL window.
-- Writer: `CApplication::Level_Set` (`x_ray.cpp:1739`) —
-  `FS.get_path("$level$")->_set(...)` — which runs inside `IGame_Level::Load`, i.e. on
-  the **PPL worker**, while texture tasks read `$level$` concurrently.
-- Mechanism: `FS_Path::_set` did `xr_free(m_Path)` (xr_free NULLs the member) **before**
-  publishing the rebuilt string — a reader in that window dereferences NULL. This is
-  **upstream MT's own latent race**: `LocatorAPI_defs.cpp` is byte-identical to the
-  upstream MT tip; not a dirty-merge artifact, not caused by §9's fixes. It simply
-  became visible once the far-more-probable LSVM crash stopped killing the process
-  first (doc-80 §3 "harden as crashes surface").
-
-**Fix (implemented, awaiting build+test):** `FS_Path::_set` now publishes the new
-`m_Add`/`m_Path` strings first and intentionally leaks the old ones (~80 bytes per
-level change) — freeing under a live reader would just convert the NULL deref into a
-use-after-free. x64 aligned pointer stores are atomic, so readers see either the old or
-the new valid string. Single-threaded behaviour unchanged. `_set_root` has the same
-pattern but only startup-time + dormant-MP callers — left vanilla (minimalism); revisit
-if it ever shows up in a dump. Sole live `_set` caller audited: `x_ray.cpp:1739`.
-
 ## Appendix — reusable analysis snippet
 ```
 SYM="/c/Program Files/LLVM/bin/llvm-symbolizer.exe"

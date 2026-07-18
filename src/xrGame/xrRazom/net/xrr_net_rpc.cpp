@@ -17,6 +17,7 @@
 #include "../sync/xrr_achievement_sync.h"
 #include "../sync/xrr_route_sync.h"
 #include "../sync/xrr_encyclopedia_sync.h"
+#include "../sync/xrr_rename_sync.h"
 #include "xrr_net_manager.h"
 #include "UIGameCustom.h"
 #include "string_table.h"
@@ -171,6 +172,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::DISGUISE_EXPOSE:              return "DISG_EXPOSE";
     case XrrMsgType::DISGUISE_SUSPICION:           return "DISG_SUSP";
     case XrrMsgType::DISGUISE_MIRROR:              return "DISG_MIRROR";
+    case XrrMsgType::DISGUISE_RESTORE:             return "DISG_RESTORE";
     case XrrMsgType::WARFARE_TIP:                  return "WARFARE_TIP";
     case XrrMsgType::PEER_MINE_PLANT:              return "MINE_PLANT";
     case XrrMsgType::MINE_SYNC:                    return "MINE_SYNC";
@@ -198,6 +200,8 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::HELI_SPAWN:                   return "HELI_SPWN";
     case XrrMsgType::HELI_REMOVE:                  return "HELI_RMV";
     case XrrMsgType::PARTY_ITEM_CONSUME:           return "PARTY_CONS";
+    case XrrMsgType::TRANSITION_PENDING:           return "TRANS_PEND";
+    case XrrMsgType::PLAYER_NAME_CHANGE:           return "NAME_CHG";
     default:                                       return "UNKNOWN";
     }
 }
@@ -422,6 +426,14 @@ static void handle_peer_load_last_save_request(lua_State* L)
     auto* mgr = XrrNetManager::get();
     if (!check_peer_save_load_allowed(L, mgr, "PEER_LOAD_LAST_SAVE_REQUEST")) return;
     Msg("[xrRazom] PEER_LOAD_LAST_SAVE_REQUEST accepted — executing load_last_save");
+    // Arm the menu block for the whole load: a dead host can press Space mid-load to
+    // open the main menu (CMainMenu::Activate), whose scripted page the Lua-VM reset
+    // then frees under a live input-stack pointer -> the game_loaded intro sequencer
+    // walks into it and crashes. The block suppresses menu-open until game_loaded.
+    // Close any menu already open now (page still valid, before the VM reset) so an
+    // already-open menu can't ride the load either — no-op when none is open.
+    xrr_arm_host_menu_block();
+    Console->Execute("main_menu off");
     Console->Execute("load_last_save");
 }
 
@@ -620,16 +632,18 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST: handle_peer_load_last_save_request(L); break;
     case XrrMsgType::HOST_GAME_SAVED:             handle_host_game_saved(rd); break;
     case XrrMsgType::RELATION_SYNC:               xrr_handle_relation_sync(rd); break;
-    case XrrMsgType::PEER_PROGRESS:               xrr_handle_peer_progress(rd, sender); break;
+    case XrrMsgType::PEER_PROGRESS:               xrr_handle_peer_progress(rd, sender, L); break;
     case XrrMsgType::PEER_STATS:                  xrr_handle_peer_stats(rd, sender, L); break;
     case XrrMsgType::PEER_CONDITION:              xrr_handle_peer_condition(rd, sender, L); break;
     case XrrMsgType::PEER_DISGUISE:               xrr_handle_peer_disguise(rd, sender); break;
     case XrrMsgType::PEER_FACTION_CHANGE:         xrr_handle_peer_faction_change(rd, sender); break;
+    case XrrMsgType::PLAYER_NAME_CHANGE:          xrr_handle_player_name_change(L, rd, sender); break;
     case XrrMsgType::HOST_FACTION_SET:            xrr_handle_host_faction_set(rd, L); break;
     case XrrMsgType::PEER_DISGUISE_INPUT:         xrr_handle_peer_disguise_input(rd, sender); break;
     case XrrMsgType::DISGUISE_EXPOSE:             xrr_handle_disguise_expose(rd, L); break;
     case XrrMsgType::DISGUISE_SUSPICION:          xrr_handle_disguise_suspicion(rd); break;
     case XrrMsgType::DISGUISE_MIRROR:             xrr_handle_disguise_mirror(rd); break;
+    case XrrMsgType::DISGUISE_RESTORE:            xrr_handle_disguise_restore(rd, L); break;
     case XrrMsgType::SLEEP_REQUEST:               handle_peer_sleep_request(L, rd); break;
     case XrrMsgType::SLEEP_BEGIN:                 handle_sleep_begin(L, rd); break;
     case XrrMsgType::PEER_GIVE_ITEM:              handle_peer_give_item(L, rd); break;
@@ -773,11 +787,30 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         if (!msgs[i].data.empty() && msgs[i].data[0] == PS_TYPE)
             last_ps[msgs[i].sender] = i;
 
-    // Pass 2: coalesce AI_BULK — keep only last per sender.
-    std::unordered_map<HSteamNetConnection, size_t> last_ai;
-    for (size_t i = 0; i < msgs.size(); ++i)
-        if (!msgs[i].data.empty() && msgs[i].data[0] == AI_BULK)
-            last_ai[msgs[i].sender] = i;
+    // Pass 2: thin AI_BULK — keep the last XRR_AI_BULK_KEEP per sender, drop older.
+    // Was keep-only-last, which discarded a whole DISTINCT broadcast tick whenever
+    // two landed in one peer frame (host 16 ms tick vs 16.7 ms peer frame = periodic
+    // beat) and punched holes in the NPC sample timeline. Each surviving packet is
+    // stamped on the sender timeline at apply (xrr_apply_npc_state_bulk), so bunched
+    // arrivals land correctly spaced. The cap bounds post-hitch backlog work; the
+    // apply-side wire-tick guard keeps ordering sane across the drop.
+    static const u32 XRR_AI_BULK_KEEP = 4;
+    {
+        std::unordered_map<HSteamNetConnection, u32> ai_total, ai_seen;
+        for (const auto& m : msgs)
+            if (!m.data.empty() && m.data[0] == AI_BULK)
+                ++ai_total[m.sender];
+        for (auto& m : msgs)
+        {
+            if (m.data.empty() || m.data[0] != AI_BULK) continue;
+            const u32 idx = ai_seen[m.sender]++;
+            if (ai_total[m.sender] - idx > XRR_AI_BULK_KEEP)
+            {
+                if (g_xrr_rpc_stats) s_rpc_stats.by_type[AI_BULK].coalesced++;
+                m.data.clear();
+            }
+        }
+    }
 
     if (g_xrr_rpc_stats)
         for (size_t i = 0; i < msgs.size(); ++i)
@@ -788,12 +821,6 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
                 auto it = last_ps.find(msgs[i].sender);
                 if (it != last_ps.end() && it->second != i)
                     s_rpc_stats.by_type[PS_TYPE].coalesced++;
-            }
-            else if (msgs[i].data[0] == AI_BULK)
-            {
-                auto it = last_ai.find(msgs[i].sender);
-                if (it != last_ai.end() && it->second != i)
-                    s_rpc_stats.by_type[AI_BULK].coalesced++;
             }
         }
 
@@ -839,13 +866,6 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     {
         auto& msg = msgs[i];
         if (msg.data.empty()) continue;
-
-        if (msg.data[0] == AI_BULK)
-        {
-            auto it = last_ai.find(msg.sender);
-            if (it != last_ai.end() && it->second != i)
-                continue;
-        }
 
         if (GetTickCount() - t0 >= DISPATCH_BUDGET_MS)
         {

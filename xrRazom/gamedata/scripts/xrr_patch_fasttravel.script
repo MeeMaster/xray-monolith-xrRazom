@@ -1,0 +1,91 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Fast-travel / backpack-travel time-advance suppression (co-op).
+
+  The world clock is host-owned and only advances via coordinated actions
+  (see xrr_patch_weather). PDA fast travel and Quick Release backpack travel
+  are solo actions that in vanilla advance the shared clock directly and
+  uncoordinated, so the traveller's clock silently diverges from the host's.
+
+  Fix: force the vanilla `notime` / `bp_notime` flags true whenever a co-op
+  relationship exists, so fast travel costs no time — a vanilla-supported
+  configuration (gameplay/fast_travel/time), applied uniformly host/peer and
+  mid-/cross-level.
+
+  pda.property_box_clicked is resolved by name per click by the engine
+  (UIMapWnd.cpp), so replacing the module field is picked up on the next
+  click; we wrap it and force the flags right before the vanilla handler
+  reads them.
+
+  `notime` / `bp_notime` are file-local upvalues shared between each script's
+  update_settings() and its click handler, patched via debug.setupvalue
+  matched by name — survives local reordering; a renamed/removed local logs
+  once and no-ops (fast travel would advance time again, no crash).
+
+  Edge: if a host stops hosting and keeps playing solo without a reload, the
+  flags stay forced until the next update_settings call (benign, self-heals).
+]]
+
+local _installed = false
+local _orig_property_box_clicked = nil
+local _warned = {}
+
+-- Sets a file-local upvalue (matched by name) to true. Returns false if the
+-- debug lib is unavailable or fn has no such upvalue.
+local function force_flag_true(fn, name)
+    if not (debug and debug.getupvalue and debug.setupvalue) then return false end
+    if type(fn) ~= "function" then return false end
+    local i = 1
+    while true do
+        local uv = debug.getupvalue(fn, i)
+        if uv == nil then break end
+        if uv == name then
+            debug.setupvalue(fn, i, true)
+            return true
+        end
+        i = i + 1
+    end
+    return false
+end
+
+-- game_backpack_travel is the Quick Release System addon and may be absent.
+local FLAG_TARGETS = {
+    { mod = "game_fast_travel",     flag = "notime"    },
+    { mod = "game_backpack_travel", flag = "bp_notime" },
+}
+
+local function suppress_travel_time()
+    for _, t in ipairs(FLAG_TARGETS) do
+        local m = _G[t.mod]
+        if m and type(m.update_settings) == "function" then
+            if not force_flag_true(m.update_settings, t.flag) and not _warned[t.mod] then
+                _warned[t.mod] = true
+                log(string.format("[xrRazom] fast-travel: '%s' upvalue not found in %s.update_settings"
+                    .. " — time-advance not suppressed", t.flag, t.mod))
+            end
+        end
+    end
+end
+
+local function property_box_clicked_wrapper(property_ui)
+    -- Only suppress when a real co-op relationship exists; solo keeps vanilla behaviour.
+    if XrrIsHosted and (XrrIsHosted() or (XrrIsConnected and XrrIsConnected())) then
+        suppress_travel_time()
+    end
+    return _orig_property_box_clicked(property_ui)
+end
+
+-- Installed from xrr_callbacks.on_game_start; pda loads before us.
+function apply()
+    if _installed then return end
+    if not (pda and type(pda.property_box_clicked) == "function") then
+        log("[xrRazom] fast-travel: pda.property_box_clicked missing — skipped")
+        return
+    end
+    _orig_property_box_clicked = pda.property_box_clicked
+    pda.property_box_clicked = property_box_clicked_wrapper
+    _installed = true
+    log("[xrRazom] fast-travel: wrapped pda.property_box_clicked (co-op time-advance suppressed)")
+end

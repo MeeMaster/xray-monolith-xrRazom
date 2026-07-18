@@ -15,6 +15,7 @@
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_sync_uid.h"
 #include "../sync/xrr_tag_sync.h"
+#include "../sync/xrr_pda_sync.h"
 #include "ai_space.h"
 #include "game_graph.h"
 #include "Level.h"
@@ -28,7 +29,7 @@
 // ── Per-level sync cache clear ───────────────────────────────────────────────
 // Reusable between on_host_level_change (host) and handle_load_level (peer).
 // Does NOT touch mirrors, dummy maps, or broadcast state — callers handle
-// those separately (m_mirrors.clear, clear_player_dummy_maps, etc.).
+// those separately (m_mirrors.begin_level_teardown, on_level_objects_removed).
 
 void XrrNetManager::clear_level_sync_state()
 {
@@ -127,10 +128,19 @@ void XrrNetManager::reset_level_state()
     // Mirror NPCs are not collected for deferred release: they spawn
     // flCanSave=FALSE (never serialized, so the cross-level autosave reload
     // resurrects none) and the engine's net_Stop/Unload destroys the live
-    // CObjects for free. m_mirrors.clear() just drops the peer-side registry +
-    // detaches tracked weapons/torches/props.
-    m_mirrors.clear();
-    clear_player_dummy_maps();
+    // CObjects for free.
+    //
+    // Two-phase mirror teardown: release tracked weapons/torches/props NOW
+    // (needs the live level), but keep the mirror + player-dummy id maps until
+    // the objects are actually destroyed. Emptying them here un-gates
+    // xrr_is_mirror_npc()/xrr_is_player_dummy() while the mirror CObjects are
+    // still alive — every UpdateCL until destruction (frames during the
+    // transition autosave + the Objects.Update pump inside net_Stop's
+    // remove_objects) then runs the full vanilla brain on an AI that was never
+    // driven, which CTDs (freed m_active_elems in CControl_Manager::
+    // update_frame, slex dump 2026-07-13). Phase 2 = on_level_objects_removed(),
+    // called from CLevel::net_Stop after remove_objects.
+    m_mirrors.begin_level_teardown();
     clear_level_sync_state();
     clear_pending_restore();
 
@@ -147,6 +157,34 @@ void XrrNetManager::reset_level_state()
     m_deferred_client_ready.clear();
     // Pending death-drops key on local ids that the transition recycles.
     m_pending_death_drop.clear();
+
+    // Clear the TRANSITION_PENDING dedup latch. A peer sets it in
+    // notify_transition_pending() but never consumes it (seam C is host-only);
+    // clearing on every level reset keeps a stale peer latch from suppressing
+    // the first seam C after a re-host.
+    m_transition_notice_sent = false;
+}
+
+// ── Level teardown, phase 2 ──────────────────────────────────────────────────
+// Bridge target for xrr_on_level_objects_removed(): CLevel::net_Stop calls it
+// right after remove_objects() has destroyed every live CObject — only now is
+// it safe to drop the mirror + player-dummy id maps that gate
+// xrr_is_mirror_npc()/xrr_is_player_dummy() (see reset_level_state). Runs on
+// EVERY net_Stop (transition, save load, quit to menu): with no objects left
+// the registries must be empty regardless of which path tore the level down.
+// clear() is idempotent, and its weapon/torch/prop release loops no-op here —
+// begin_level_teardown already drained them, or the entities are gone and
+// release_weapon's alife guards skip them.
+
+void XrrNetManager::on_level_objects_removed()
+{
+    const size_t mirrors = m_mirrors.client_ids().size();
+    const size_t dummies = m_dummies.client_ids().size();
+    m_mirrors.clear();
+    clear_player_dummy_maps();
+    if (mirrors || dummies)
+        Msg("[xrRazom] level objects removed — dropped %u mirror + %u dummy registrations",
+            (u32)mirrors, (u32)dummies);
 }
 
 // ── Host-initiated level transition ──────────────────────────────────────────
@@ -158,6 +196,12 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
                                          const Fvector& target_pos,
                                          const Fvector& target_angles)
 {
+    // Consume the accept-time notice latch (seams A/B) for this transition,
+    // whether or not we have peers — a stale latch must not survive into the
+    // next transition's dedup check.
+    const bool notice_already_sent = m_transition_notice_sent;
+    m_transition_notice_sent = false;
+
     if (!m_is_host || m_players.peers().empty())
         return;
 
@@ -167,6 +211,28 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
 
     Msg("[xrRazom] Host level change -> %s.  Broadcasting LOAD_LEVEL to %u peers.",
         level_name, (u32)m_players.peers().size());
+
+    // ── Seam C: fade notice for host-initiated transitions with no earlier seam.
+    // Direct change_level_now() and silent engine changers send M_CHANGE_LEVEL
+    // without touching any Lua accept seam (A: _G.ChangeLevel wrap; A2: the
+    // ui_sr_teleport OnMsgOk wrap covering manual map-edge accepts, which fire
+    // 3s + autosave BEFORE the drop-waypoint teleport reaches the engine
+    // changer), and being host-initiated they never produce a
+    // PEER_LEVEL_REQUEST (seam B). This is the one host choke point they all
+    // reach, so notify peers here when no earlier seam did. Peers fade +
+    // input-lock; the visible fade lasts until their own LOAD_LEVEL reload
+    // begins (bounded by the peer's own transition autosave). Skipped when
+    // already notified (seams A/A2 latch at accept time; peer-initiated is
+    // covered by seam B) so no double-send.
+    if (!notice_already_sent)
+    {
+        Msg("[xrRazom] transition pending (seam C: host-initiated, no Lua wrap) "
+            "-> notifying %u peers", (u32)m_players.peers().size());
+        notify_transition_pending();
+        // Our own send re-latched; clear it so the NEXT transition's dedup
+        // starts clean (this transition is already being announced).
+        m_transition_notice_sent = false;
+    }
 
     // A same-level ChangeLevel (e.g. a debug PDA teleport the engine promotes
     // to a transition) re-spawns the peer's actor EMPTY.  A cross-level change
@@ -285,6 +351,7 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
         // level registries (destroyed ids etc.) from the previous world would
         // likewise leak into the next joiner's join bulk.
         reset_level_state();
+        XrrPdaSync::on_world_reload();   // spot ids die with the world (join-bulk leak otherwise)
         on_alife_load(save_name, /*loaded_from_save=*/true);
         Msg("[xrRazom] on_host_save_load: no peers — PeerDb refreshed from '%s' (%s)",
             save_name, m_peer_db.empty() ? "no sidecar/empty" : "entries loaded");
@@ -307,11 +374,21 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
     CSavedGameWrapper wrapper(save_name);
     LPCSTR level_name = wrapper.level_name();
 
-    // Find a game graph vertex on that level for gvid/lvid + fallback spawn pos.
+    // Anchor gvid/lvid + fallback spawn pos on the ACTOR's saved location —
+    // that is exactly where the host loads in, so a peer without a usable
+    // saved position lands next to the host. (Scanning for just any vertex on
+    // the level can pick a point outside the playable area, past the map-edge
+    // restrictors.) The wrapper's actor fields come from the same parse that
+    // produced level_name, so they're valid whenever level_name resolved.
     const CGameGraph::SLevel& lvl = ai().game_graph().header().level(level_name);
-    GameGraph::_GRAPH_ID best_gvid = GameGraph::_GRAPH_ID(-1);
-    Fvector fallback_pos{ 0, 0, 0 };
+    GameGraph::_GRAPH_ID best_gvid   = wrapper.actor_graph_id();
+    u32                  best_lvid   = wrapper.actor_node_id();
+    Fvector              fallback_pos = wrapper.actor_position();
+    if (best_gvid >= ai().game_graph().header().vertex_count()
+        || ai().game_graph().vertex(best_gvid)->level_id() != lvl.id())
     {
+        // Degenerate save header — old behaviour: first vertex on the level.
+        best_gvid = GameGraph::_GRAPH_ID(-1);
         GameGraph::_GRAPH_ID n = ai().game_graph().header().vertex_count();
         for (GameGraph::_GRAPH_ID i = 0; i < n; ++i)
         {
@@ -322,13 +399,13 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
                 break;
             }
         }
+        if (best_gvid == GameGraph::_GRAPH_ID(-1))
+        {
+            Msg("! [xrRazom] on_host_save_load: no game vertex found for level '%s'", level_name);
+            return;
+        }
+        best_lvid = ai().game_graph().vertex(best_gvid)->level_vertex_id();
     }
-    if (best_gvid == GameGraph::_GRAPH_ID(-1))
-    {
-        Msg("! [xrRazom] on_host_save_load: no game vertex found for level '%s'", level_name);
-        return;
-    }
-    u32 best_lvid = ai().game_graph().vertex(best_gvid)->level_vertex_id();
 
     Msg("[xrRazom] on_host_save_load: save='%s' level='%s' gvid=%u lvid=%u  peers=%u  sidecar_entries=%s",
         save_name, level_name, (u32)best_gvid, best_lvid,
@@ -347,8 +424,18 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
         {
             pcstr faction = pd->faction.empty() ? "" : pd->faction.c_str();
 
-            // Use the peer's saved position if available, otherwise fallback.
-            Fvector spawn_pos = (pd->last_pos.magnitude() > 0.1f) ? pd->last_pos : fallback_pos;
+            // Use the peer's saved position only when it was captured on the
+            // level this save loads into. Sidecar entries carry over across
+            // re-saves for peers not connected at save time, so last_pos can
+            // belong to a different level entirely — those coords would strand
+            // the peer at a nonsense spot (the join/manual-transition paths
+            // already guard on last_level; this path must too).
+            const bool saved_pos_valid = pd->last_level == level_name
+                                      && pd->last_pos.magnitude() > 0.1f;
+            Fvector spawn_pos = saved_pos_valid ? pd->last_pos : fallback_pos;
+            if (!saved_pos_valid)
+                Msg("[xrRazom] on_host_save_load: '%s' saved pos unusable (last_level='%s', loading '%s') — spawning at host save position",
+                    nick.c_str(), pd->last_level.c_str(), level_name);
 
             // Slight XZ spread for multiple peers, kept tight (0.5 m) so a peer
             // whose saved spot sits near a level changer isn't pushed across its
@@ -407,6 +494,14 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
     // ── 4. Clear level-specific tracking state ───────────────────────────────
 
     reset_level_state();
+
+    // Spot-sync bookkeeping is keyed on alife ids of the world being discarded;
+    // clear_level_sync_state deliberately skips it (spots span level transitions
+    // within one world), but a save load replaces the world. Left stale, the
+    // old world's entries ride the re-run join bulk (step 5 → CLIENT_READY →
+    // append_*_to_join_bulk) and attach to arbitrary objects in the new world.
+    // The loaded world's own spots repopulate through the Lua add seam.
+    XrrPdaSync::on_world_reload();
 
     // ── 5. Allow sync_join_all to re-run on CLIENT_READY after reload ────────
 
@@ -491,10 +586,10 @@ void XrrNetManager::send_peer_level_request(u16 gvid, u32 lvid,
 // Host-side: inject M_CHANGE_LEVEL into the local engine pipeline so the
 // existing on_host_level_change hook fires naturally.
 
-void XrrNetManager::handle_peer_level_request(u16 gvid, u32 lvid,
+bool XrrNetManager::handle_peer_level_request(u16 gvid, u32 lvid,
                                                const Fvector& pos, const Fvector& angles)
 {
-    if (!m_is_host) return;
+    if (!m_is_host) return false;
 
     // Wire-controlled gvid — bounds-check before vertex() (same guard as
     // apply_teleport_filtered) or a malformed packet OOB-reads the graph.
@@ -502,10 +597,10 @@ void XrrNetManager::handle_peer_level_request(u16 gvid, u32 lvid,
     {
         Msg("! [xrRazom] PEER_LEVEL_REQUEST: invalid gvid=%u (vertex_count=%u) — dropped",
             (u32)gvid, (u32)ai().game_graph().header().vertex_count());
-        return;
+        return false;
     }
     const CGameGraph::CVertex* gv = ai().game_graph().vertex(gvid);
-    if (!gv) return;
+    if (!gv) return false;
     LPCSTR level_name = *ai().game_graph().header().level(gv->level_id()).name();
     Msg("[xrRazom] Received PEER_LEVEL_REQUEST: level=%s gvid=%u lvid=%u — injecting M_CHANGE_LEVEL.",
         level_name, (u32)gvid, lvid);
@@ -518,4 +613,5 @@ void XrrNetManager::handle_peer_level_request(u16 gvid, u32 lvid,
     p.w_vec3(pos);
     p.w_vec3(angles);
     Level().Send(p, net_flags(TRUE));
+    return true;
 }

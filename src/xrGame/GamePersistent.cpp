@@ -505,8 +505,32 @@ void CGamePersistent::game_loaded()
 	if (xrr_should_hold_load())
 		return;
 
+	// xrRazom: the loaded game is up (new Lua VM live) — release the host
+	// delegated-load menu block armed for a peer's load_last_save. A menu opened
+	// from here on is backed by the current VM and is safe; keeping the block
+	// past this point would just leave the host unable to open its menu. No-op
+	// when the flag was never armed.
+	xrr_clear_host_menu_block();
+
 	if (Device.dwPrecacheFrame <= 2)
 	{
+		// xrRazom: a co-op-directed reload (another player's transition -> LOAD_LEVEL,
+		// or a peer-delegated save load) can begin while this machine still sits on the
+		// PREVIOUS level's "Press Any Key" sequencer. Vanilla cannot reach that state —
+		// the prompt grabs input, so no local action can start another load (hence the
+		// VERIFY(NULL == m_intro) below). Left alive, the stale sequencer leaks when
+		// m_intro is overwritten and its pulsing prompt renders in seqRender forever.
+		// Dismiss it like a keypress would, but with the destroy event unbound:
+		// update_game_loaded()'s start_game_intro() belongs to a dismissed CURRENT
+		// load, not this stale one.
+		if (m_intro && xrr_session_active())
+		{
+			m_intro->m_on_destroy_event.clear();
+			m_intro->Stop();
+			xr_delete(m_intro);
+			Msg("[xrRazom] stale press-any-key sequencer dismissed (co-op reload struck while prompt was up)");
+		}
+
 		if (g_pGameLevel &&
 			g_pGameLevel->bReady &&
 			(allow_intro() && psDeviceFlags2.test(rsKeypress)) &&

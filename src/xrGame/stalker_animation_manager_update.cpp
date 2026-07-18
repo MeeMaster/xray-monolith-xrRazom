@@ -190,6 +190,41 @@ IC void CStalkerAnimationManager::play_torso()
 	torso().play(m_skeleton_animated, torso_play_callback, false, false);
 }
 
+// xrRazom: mirror gait continuity. Vanilla carries the walk-cycle phase across
+// move-anim swaps (CStalkerAnimationPair::play, continue_interrupted_animation),
+// but the carry is lost whenever a transition routes through the idle anim —
+// legs_no_move_animation zeroes m_target_speed and standing() hard-sets pos=0.5 —
+// so a brief walk→stand→walk flip (waypoint pause, wire vtier flap) restarts the
+// gait and the mirror replants the same foot. Record the move cycle's normalized
+// phase every moving frame; when a move anim (re)starts within the freshness
+// window, resume at the recorded phase. Mirror-only (host legs are untouched).
+void CStalkerAnimationManager::mirror_gait_continuity(bool anim_changed)
+{
+	static const u32 GAIT_PHASE_FRESH_MS = 1000;
+
+	CBlend* b = legs().blend();
+	if (!b || fis_zero(b->timeTotal))
+		return;
+
+	// Airborne overrides play jump/fall/land from in_place — not a gait cycle.
+	const bool moving = !standing() && (m_mirror_airborne == 0);
+	if (!moving)
+		return;   // phase stays frozen through the stop, ready for the resume
+
+	if (anim_changed
+		&& m_mirror_gait_phase >= 0.f
+		&& Device.dwTimeGlobal - m_mirror_gait_phase_time <= GAIT_PHASE_FRESH_MS)
+	{
+		// Covers move→move swaps too (walk→run, direction change): the recorded
+		// phase equals what vanilla's own carry would apply, so this is idempotent
+		// there and only changes behavior for the through-idle case.
+		b->timeCurrent = m_mirror_gait_phase * b->timeTotal;
+	}
+
+	m_mirror_gait_phase      = fmod(b->timeCurrent, b->timeTotal) / b->timeTotal;
+	m_mirror_gait_phase_time = Device.dwTimeGlobal;
+}
+
 void CStalkerAnimationManager::play_legs()
 {
 	float speed = 0.f;
@@ -203,6 +238,11 @@ void CStalkerAnimationManager::play_legs()
 	}
 
 	legs().play(m_skeleton_animated, legs_play_callback, false, false, !fis_zero(m_target_speed));
+
+	// xrRazom: mirror-only gait continuity (animation() returns true when the
+	// assigned anim is UNCHANGED, so "changed" is the negation).
+	if (xrr_is_mirror_npc(object().ID()))
+		mirror_gait_continuity(!result);
 
 	if (result && legs().blend())
 	{
@@ -232,13 +272,6 @@ void CStalkerAnimationManager::update_impl()
 #endif
 
 	if (play_script())
-		return;
-
-	// xrRazom: player-proxy avatars drive the body with a ported
-	// CActor::g_SetAnimation (legs/torso/head from the synced mstate) instead of
-	// the stalker movement-manager selection. Layered under PEER_ANIM above and
-	// over the stalker path below. Returns false (no-op) for every other stalker.
-	if (xrr_proxy_drive_body_anim(&object()))
 		return;
 
 	if (play_global())

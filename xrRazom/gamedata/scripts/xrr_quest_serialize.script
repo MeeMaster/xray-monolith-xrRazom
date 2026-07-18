@@ -5,20 +5,6 @@
   Pstor / quest-variable serialization helpers.
   Pure data-transformation utilities — no monkeypatching, no apply().
   Owned by xrr_patch_quests.script (QUEST_LIST_REQUEST/RESPONSE wire format).
-
-  Wire format for the QUEST_LIST_RESPONSE blob (sections joined by \3, ETX):
-    "avail_ids \3 ongoing_ids \3 var_blob \3 msg_blob"
-  where
-    - avail_ids / ongoing_ids are comma-separated task ids,
-    - var_blob is newline-separated "key\ttype\tvalue" triples
-      (types s/n/b/t for string/number/boolean/table; tables go through
-      utils_data.write_to_ini_str),
-    - msg_blob is newline-separated "task_id\tcaption\ttext\ticon\ttempl"
-      records — the host-rendered iconed task-offer preview replayed on the
-      peer (see xrr_patch_quests capture_offer_message / peer_task_text).
-  \3 is used as the top-level separator (instead of the old "|") because var
-  values and rendered message text can legitimately contain "|"; control char
-  \3 never appears in task ids, pstor values, or UI strings.
 ]]
 
 -- ═══════════════════════════════════════════════════════════════
@@ -117,9 +103,8 @@ end
 -- OFFER-MESSAGE BLOB (host-rendered iconed task previews)
 -- ═══════════════════════════════════════════════════════════════
 -- msgs: { [task_id] = { caption, text, icon, templ }, ... }
--- Fields are tab-separated, records newline-separated. Translated UI strings
--- use a literal "\n" (backslash-n) for line breaks — never a real newline or
--- tab — so these delimiters are collision-free.
+-- Tab/newline-separated; safe because translated UI strings use a literal
+-- "\n" for line breaks, never a real newline or tab.
 
 function serialize_quest_msgs(msgs)
     if not msgs or not next(msgs) then return "" end
@@ -154,6 +139,7 @@ end
 -- COMBINED QUEST DATA BLOB
 -- ═══════════════════════════════════════════════════════════════
 
+-- \3 (ETX) separates sections since var/message text may contain "|".
 function serialize_quest_data(available, ongoing, vars, msgs)
     return table.concat({
         table.concat(available or {}, ","),

@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<string_table>
+	<string id="ui_xrr_connect">
+		<text>Подключиться к сессии</text>
+	</string>
+	<string id="ui_xrr_server_ip">
+		<text>Server IP:Port</text>
+	</string>
+	<string id="ui_xrr_connecting">
+		<text>Подключение...</text>
+	</string>
+	<string id="ui_xrr_connection_failed">
+		<text>Не удалось подключиться</text>
+	</string>
+	<string id="ui_xrr_disassemble_take_first">
+		<text>Сначала переложите предмет в свой инвентарь, чтобы разобрать его.</text>
+	</string>
+	<string id="ui_xrr_mods_mismatch">
+		<text>Ваши моды не совпадают с модами хоста. Оба игрока должны использовать одинаковый модпак.</text>
+	</string>
+	<string id="ui_xrr_version_mismatch">
+		<text>Версия xrRazom не совпадает с версией хоста. Оба игрока должны использовать одинаковую версию.</text>
+	</string>
+	<string id="ui_xrr_connection_lost">
+		<text>Соединение с хостом потеряно</text>
+	</string>
+	<string id="ui_xrr_host_ended_session">
+		<text>Хост завершил сессию</text>
+	</string>
+	<string id="ui_xrr_no_save_data">
+		<text>Хост загрузил сохранение без данных вашего персонажа</text>
+	</string>
+	<string id="ui_xrr_invalid_address">
+		<text>Неверный адрес сервера</text>
+	</string>
+	<string id="ui_xrr_diff_host_owned">
+		<text>Сложность геймплея и прогрессии — правила сессии, их задаёт хост.</text>
+	</string>
+	<string id="st_xrr_sleep_peers_far">
+		<text>Все игроки должны быть в пределах 4 метров, чтобы лечь спать.</text>
+	</string>
+	<string id="st_send_to">
+		<text>Передать</text>
+	</string>
+	<string id="st_xrr_gift_received">
+		<text>%s передал вам предмет!</text>
+	</string>
+
+	<!-- Mid-session rename (PLAYER_NAME_CHANGE) -->
+	<string id="st_xrr_renamed">
+		<text>%s теперь известен как %s</text>
+	</string>
+	<string id="st_xrr_name_taken_active">
+		<text>Имя '%s' уже занято другим игроком</text>
+	</string>
+	<string id="st_xrr_name_taken_host">
+		<text>Имя '%s' уже занято хостом</text>
+	</string>
+	<string id="st_xrr_name_taken_offline">
+		<text>Имя '%s' принадлежит игроку этого мира, который сейчас офлайн</text>
+	</string>
+	<string id="st_xrr_name_invalid">
+		<text>Недопустимое имя игрока '%s'</text>
+	</string>
+
+	<!-- In-game currency unit (suffix after money amounts) -->
+	<string id="st_xrr_currency">
+		<text>UAH</text>
+	</string>
+
+	<!-- Keybinding (Controls options screen) -->
+	<string id="kb_grp_xrrazom">
+		<text>xrRazom Co-op</text>
+	</string>
+	<string id="kb_xrr_tag">
+		<text>Поставить / убрать метку</text>
+	</string>
+	<string id="kb_xrr_chat">
+		<text>Открыть кооп-чат</text>
+	</string>
+
+	<!-- Peer faction screen -->
+	<string id="ui_xrr_name_mcm_hint">
+		<text>Меняется в MCM</text>
+	</string>
+	<string id="ui_xrr_coop_options">
+		<text>Настройки кооператива</text>
+	</string>
+
+	<!-- MCM: category + banner -->
+	<string id="ui_mcm_menu_xrrazom">
+		<text>xrRazom Co-op</text>
+	</string>
+	<string id="ui_mcm_xrrazom_banner">
+		<text>xrRazom - кооператив для STALKER Anomaly</text>
+	</string>
+
+	<!-- MCM: player identity -->
+	<string id="ui_mcm_xrrazom_player_name">
+		<text>Имя игрока</text>
+	</string>
+	<string id="ui_mcm_xrrazom_player_name_desc">
+		<text>Никнейм, который видят другие игроки. Оставьте пустым, чтобы использовать имя по умолчанию - «Player».</text>
+	</string>
+
+	<!-- MCM: player visibility -->
+	<string id="ui_mcm_xrrazom_show_marks">
+		<text>Показывать метки игроков на КПК</text>
+	</string>
+	<string id="ui_mcm_xrrazom_show_marks_desc">
+		<text>Рисовать отметку на карте КПК для каждого подключённого игрока.</text>
+	</string>
+	<string id="ui_mcm_xrrazom_show_name">
+		<text>Показывать никнеймы игроков</text>
+	</string>
+	<string id="ui_mcm_xrrazom_show_name_desc">
+		<text>Отображать никнейм игрока над его аватаром в мире.</text>
+	</string>
+	<string id="ui_mcm_xrrazom_show_players_hp">
+		<text>Показывать индикаторы здоровья других игроков</text>
+	</string>
+	<string id="ui_mcm_xrrazom_show_players_hp_desc">
+		<text>Отображать список подключённых игроков с тонкой полосой здоровья в правом верхнем углу HUD.</text>
+	</string>
+	<string id="ui_mcm_xrrazom_show_net_health">
+		<text>Показывать предупреждения о соединении</text>
+	</string>
+	<string id="ui_mcm_xrrazom_show_net_health_desc">
+		<text>Экранное предупреждение при ухудшении соединения (высокая задержка, потеря пакетов или отсутствие ответа). Диагностика пишется в лог, даже когда выключено.</text>
+	</string>
+	<string id="ui_mcm_xrrazom_tag_duration">
+		<text>Время жизни метки (с)</text>
+	</string>
+	<string id="ui_mcm_xrrazom_tag_duration_desc">
+		<text>Сколько времени ваша метка видна всем игрокам. 0 = пока вы её не замените или не уберёте. Клавиша метки назначается в Настройки -> Управление (xrRazom Co-op).</text>
+	</string>
+	<string id="ui_mcm_xrrazom_chat_enable">
+		<text>Текстовый чат</text>
+	</string>
+	<string id="ui_mcm_xrrazom_chat_enable_desc">
+		<text>Включить игровой кооп-чат. Назначьте клавишу чата в Настройки -> Управление (xrRazom Co-op) и нажмите её, чтобы открыть поле ввода. Сообщения появляются внизу слева у всех участников сессии.</text>
+	</string>
+	<string id="ui_mcm_xrrazom_chat_sound">
+		<text>Звук чата</text>
+	</string>
+	<string id="ui_mcm_xrrazom_chat_sound_desc">
+		<text>Проигрывать короткий сигнал, когда приходит сообщение от другого игрока (никогда для собственных). Громкость зависит от настройки громкости эффектов в игре.</text>
+	</string>
+
+	<!-- MCM: session rules -->
+	<string id="ui_mcm_xrrazom_friendly_fire">
+		<text>Дружественный огонь</text>
+	</string>
+	<string id="ui_mcm_xrrazom_friendly_fire_desc">
+		<text>Разрешить игрокам наносить урон друг другу. Если выключено, попадания между игроками игнорируются.</text>
+	</string>
+	<string id="ui_mcm_xrrazom_allow_peer_save_load">
+		<text>Разрешить игрокам сохранять/загружать</text>
+	</string>
+	<string id="ui_mcm_xrrazom_allow_peer_save_load_desc">
+		<text>Разрешить подключённым игрокам запрашивать быстрое сохранение и загрузку последнего сохранения на хосте.</text>
+	</string>
+	<string id="ui_mcm_xrrazom_max_players">
+		<text>Максимум игроков</text>
+	</string>
+	<string id="ui_mcm_xrrazom_max_players_desc">
+		<text>Максимальное количество других игроков, которые могут присоединиться к вашей сессии.</text>
+	</string>
+	<string id="ui_mcm_xrrazom_sync_teleport">
+		<text>Синхронизировать телепорты квестов</text>
+	</string>
+	<string id="ui_mcm_xrrazom_sync_teleport_desc">
+		<text>Когда квест или диалог телепортирует вас, перенести и напарников рядом в ту же точку. Выключите, чтобы телепорт оставался локальным (как в ваниле).</text>
+	</string>
+	<string id="ui_mcm_xrrazom_teleport_radius">
+		<text>Радиус телепорта напарников (м)</text>
+	</string>
+	<string id="ui_mcm_xrrazom_teleport_radius_desc">
+		<text>Напарники в пределах этого расстояния от вас (когда вы запускаете телепорт) телепортируются вместе с вами. 0 = все на вашей локации. Учитывается настройка инициатора.</text>
+	</string>
+
+	<!-- MCM: hosting -->
+	<string id="ui_mcm_xrrazom_host_session">
+		<text>Хостить сессию при запуске игры</text>
+	</string>
+	<string id="ui_mcm_xrrazom_host_session_desc">
+		<text>Автоматически открывать кооперативную сессию при загрузке игры. Необходимо, чтобы другие игроки могли подключаться к вам.</text>
+	</string>
+	<string id="ui_mcm_xrrazom_host_steam">
+		<text>Хостить через Steam ID (P2P)</text>
+	</string>
+	<string id="ui_mcm_xrrazom_host_steam_desc">
+		<text>Позволяет другим игрокам подключаться по Steam ID вместо IP-адреса - поддерживает обход NAT и приглашения через Friends. Выключите для прямого LAN/IP-хостинга через порт ниже (библиотека Steam всё равно используется автоматически, если запущен Steam).</text>
+	</string>
+	<string id="ui_mcm_xrrazom_host_lan_port">
+		<text>LAN-порт</text>
+	</string>
+	<string id="ui_mcm_xrrazom_host_lan_port_desc">
+		<text>UDP-порт для прямых LAN/IP-подключений. Используется только когда сеть Steam выключена.</text>
+	</string>
+</string_table>

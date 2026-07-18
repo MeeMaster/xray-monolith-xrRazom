@@ -263,7 +263,6 @@ struct DeferredBoxSend
     u16                 box_id;
     u32                 deadline;
     u8                  kind;
-    bool                is_treasure;
     bool                solicited;
     bool                poll;        // send as soon as box->m_items is non-empty (or at deadline)
 };
@@ -271,13 +270,13 @@ struct DeferredBoxSend
 static xr_vector<DeferredBoxSend> s_deferred_box_sends;
 static xr_set<u16>                s_pending_box_loot;   // boxes queued for eager loot gen
 
-void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id, bool is_treasure, bool solicited, u8 kind, bool poll)
+void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id, bool solicited, u8 kind, bool poll)
 {
     // Treasure boxes poll until their freshly-generated loot materializes (capped
     // by BOX_POLL_DEADLINE_MS); corpses / empty boxes use the short fixed delay.
     const u32 delay = poll ? BOX_POLL_DEADLINE_MS
                            : ((kind == 1) ? CORPSE_SEND_DELAY_MS : BOX_SPAWN_DELAY_MS);
-    s_deferred_box_sends.push_back({peer_conn, box_id, Device.dwTimeGlobal + delay, kind, is_treasure, solicited, poll});
+    s_deferred_box_sends.push_back({peer_conn, box_id, Device.dwTimeGlobal + delay, kind, solicited, poll});
 }
 
 void xrr_tick_deferred_box_send()
@@ -299,7 +298,7 @@ void xrr_tick_deferred_box_send()
         }
         if (ready)
         {
-            xrr_send_container_contents(it->conn, it->box_id, it->kind, it->is_treasure, it->solicited);
+            xrr_send_container_contents(it->conn, it->box_id, it->kind, it->solicited);
             it = s_deferred_box_sends.erase(it);
         }
         else
@@ -955,7 +954,7 @@ void xrr_request_container_contents(u16 id, u8 kind)
     mgr->send_to_host_reliable(XrrMsgType::CONTAINER_REQUEST, w.buf);
 }
 
-void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind, bool is_treasure, bool solicited)
+void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind, bool solicited)
 {
     if (!g_pGameLevel) return;
 
@@ -964,6 +963,17 @@ void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind,
     {
         Msg("![xrRazom] send_container_contents: object not found id=%u kind=%u", id, kind);
         return;
+    }
+
+    // Derived here (not caller-passed) so every send path — solicited response,
+    // join sweep, content push — carries the flag; the join sweep dropping it
+    // was why a peer's stash take never fired "Stash found" on the host.
+    bool is_treasure = false;
+    if (kind == 0)
+    {
+        luabind::functor<bool> fn;
+        if (ai().script_engine().functor("xrr_is_treasure_box", fn))
+            is_treasure = fn(id);
     }
 
     // Bit 1 of the kind byte carries the treasure flag so the peer can fire

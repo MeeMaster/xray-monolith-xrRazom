@@ -37,7 +37,8 @@ enum class XrrMsgType : u8
     JOIN_TASK_BULK         = 0x0C,
     JOIN_MAP_SPOTS         = 0x0D,
     JOIN_FACTION_SPOTS     = 0x0E,  // host → joining peer: bulk friendly-squad faction-spot list
-    JOIN_STASH_SPOTS       = 0x0F,  // host → joining peer: bulk treasure spots with shadow meta
+    JOIN_STASH_SPOTS       = 0x0F,  // host → joining peer: bulk treasure spots with shadow meta.
+                                    // Hints ride as xrr_news_i18n parts (peer-locale rebuild, proto 45).
     JOIN_INFO_PORTIONS     = 0x10,  // host → joining peer: bulk give of all set info portions (paired with INFO_PORTION_DISABLE)
     JOIN_INTERACTABLES     = 0x11,  // host → joining peer: bulk campfire/door state
     JOIN_WORLD_ITEMS       = 0x12,  // host → joining peer: bulk of all online ground items
@@ -178,7 +179,7 @@ enum class XrrMsgType : u8
 
     // --- NPC interaction (lock / trade / relations) ---
     NPC_LOCK              = 0x4A,  // peer → host: request exclusive dialog with NPC
-    NPC_LOCK_RESULT       = 0x4B,  // host → peer: grant/deny
+    NPC_LOCK_RESULT       = 0x4B,  // host → peer: grant/deny (+ NPC pstor snapshot on grant, proto 36)
     NPC_UNLOCK            = 0x4C,  // peer → host → all: release NPC dialog lock
     TRADER_STOCK          = 0x4D,  // peer → host: request trader inventory
     TRADER_STOCK_RESP     = 0x4E,  // host → peer: full NPC inventory snapshot
@@ -188,8 +189,12 @@ enum class XrrMsgType : u8
     RELATION_SYNC         = 0x52,  // host → peer: community goodwill + rep/rank after cascade
 
     // --- Map / PDA / notifications ---
-    MAP_SPOT_DELTA        = 0x53,  // host → peers: real-time role/faction spot add/remove
-    GAME_NEWS             = 0x54,  // host → peers: PDA notification (caption, text, texture, delay, showtime, type)
+    MAP_SPOT_DELTA        = 0x53,  // host → peers: real-time role/sterrain/stash spot add/remove.
+                                   // STERRAIN_ADD + STASH_ADD hints ride as xrr_news_i18n parts
+                                   // (peer-locale rebuild, proto 45).
+    GAME_NEWS             = 0x54,  // host → peers: PDA notification. Caption/text ride as string-table
+                                   // parts lists (sync/xrr_news_i18n.h) rebuilt in the peer's locale;
+                                   // + texture, delay, showtime, type, sound (proto 44).
     STAT_INCREMENT        = 0x55,  // host → peer(s): increment a game_statistics counter
     RANKING_REQUEST       = 0x56,  // peer → host: request ranking list (carries actor rank)
     RANKING_RESPONSE      = 0x57,  // host → peer: top-N ranking entries (opaque Lua blob)
@@ -348,10 +353,10 @@ enum class XrrMsgType : u8
     // shell count for ONE actor (the local player), sourced from the same
     // CWeaponMagazined::OnShot chokepoint (xrr_on_weapon_shot → note_actor_shot).
     // Routing mirrors PLAYER_STATE: peer → host (host relays to the other peers),
-    // host → all. Receiver resolves the sender's CProxyStalker (resolve_proxy) and
-    // replays the exact count via the shared fire_mirror_shells — the SAME path
-    // mirror NPCs use. Replaces the lossy shot_delta on PLAYER_STATE's PLAYER_SHOTS
-    // bit + CProxyStalker's rising-credit reconstruction (one source of truth).
+    // host → all. Receiver resolves the sender's dummy (resolve_dummy_object)
+    // and replays the exact count via the shared fire_mirror_shells — the SAME
+    // path mirror NPCs use. Replaces the lossy shot_delta that PLAYER_STATE's
+    // PLAYER_SHOTS bit used to carry (one source of truth).
     // Payload: u64 sender_netid, u8 shells.
     ACTOR_SHOTS           = 0x7E,
 
@@ -402,9 +407,10 @@ enum class XrrMsgType : u8
     // (actor_menu.set_msg) on the peer who walked into a capturable base. The
     // capture sim is host-only (smart_terrain_warfare.smart_terrain_on_update is
     // NOP on the peer), so the host detects peer proximity in the multi-actor
-    // process_manual_capture override (xrr_patch_warfare) and pushes the
-    // already-resolved message text to the in-range peer here.
-    // Payload: str text.
+    // process_manual_capture override (xrr_patch_warfare) and pushes the smart's
+    // raw name to the in-range peer, which composes/translates the message in
+    // its own locale (OnWarfareTip, xrr_net_client).
+    // Payload: str smart_name.
     WARFARE_TIP           = 0x82,
 
     // PEER_CHARACTER_SELECT — peer → host (pre-game, from the faction/loadout menu).
@@ -518,9 +524,10 @@ enum class XrrMsgType : u8
     // own (mirror, AI-suppressed) NPCs — treat the disguised peer correctly.
     //   The carried community is the one to APPLY right now: the disguise faction
     //   while disguised, the true faction when reverting/exposed — so the host just
-    //   applies whatever arrives (no separate revert message). Stored host-side as a
-    //   RUNTIME-ONLY PeerPlayerData::disguise_faction (NEVER serialized — the save
-    //   sidecar keeps the true `faction`, so a disguise can't bake in as the real one).
+    //   applies whatever arrives (no separate revert message). Stored host-side as
+    //   PeerPlayerData::disguise_faction — a SEPARATE field from the true `faction`
+    //   (so a disguise can't bake in as the real one), serialized since sidecar v10
+    //   and pushed back at proxy (re)spawn via DISGUISE_RESTORE.
     //   v1 is peer→host→proxy only; the host's own disguise works natively, and
     //   multi-peer mirror cosmetics + peer-side suspicion/exposure are deferred to v2.
     // Payload: u8 is_disguised, str community (bare, e.g. "dolg"; no "actor_" prefix).
@@ -573,7 +580,11 @@ enum class XrrMsgType : u8
     // all peers except the player it describes (a client never mirrors its own disguise;
     // its own actor community is swapped locally by vanilla). Cosmetic only — the
     // receiver's player mirror has no live AI, so this just drives faction colour /
-    // nameplate / crosshair tint.
+    // nameplate / crosshair tint. Also sent TARGETED to a joining peer
+    // (rpc_disguise_mirror_to, emit_join_sync_to) seeding every present player's current
+    // community — the broadcast only fires on change, so a late joiner would otherwise
+    // never learn it (white party-HUD marker). Receiver retains it per netid
+    // (XrrPlayerDummyRegistry::set_community → GetPeerFactionAt) besides the entity apply.
     // Payload: u64 player_netid, str community (bare).
     DISGUISE_MIRROR       = 0x8F,
 
@@ -604,6 +615,22 @@ enum class XrrMsgType : u8
     // Payload: str community (bare).
     HOST_FACTION_SET      = 0x91,
 
+    // DISGUISE_RESTORE — host → one peer: seed/arm the peer's disguise state at
+    // (re)spawn. Sent from spawn_peer_proxy next to the other per-peer restores,
+    // ALWAYS — the disguise community when PeerPlayerData::disguise_faction is
+    // set (persisted, sidecar v10), empty when not disguised. A peer rejoin is a
+    // fresh new_game (community re-seeded from the TRUE faction, vanilla
+    // gameplay_disguise state gone), so without this a disguise never survives a
+    // level transition or a host save-load. The peer (OnDisguiseRestore) applies
+    // a non-empty community via vanilla gameplay_disguise.set_comm (live community
+    // + is_disguised re-derived) and — empty or not — ARMS its PEER_DISGUISE
+    // reporter, which stays disarmed until then (same arm-on-restore discipline as
+    // PEER_STATS/PEER_CONDITION): the peer's first report can therefore never race
+    // ahead with the stale "true faction, undisguised" state and wipe the restored
+    // disguise off the proxy.
+    // Payload: str community (bare, e.g. "dolg"; empty = not disguised).
+    DISGUISE_RESTORE      = 0x92,
+
     // RF_BIND — host → all peers: the RF-receiver (item_radio "detector_radio")
     // frequency tables. The device itself is a pure client-side sensor — each
     // player scans their own world and mixes white-noise↔signal locally — but the
@@ -621,7 +648,7 @@ enum class XrrMsgType : u8
     // the host diffs its own RF_targets and broadcasts whatever vanished (pickup /
     // turn-in / clear_target) so the peer's target set always mirrors the host's.
     // Payload: opaque blob (see xrr_patch_radio.pack_rf).
-    RF_BIND               = 0x92,
+    RF_BIND               = 0x93,
 
     // WORLD_HUD_TIMER — host → all peers (cosmetic): mirror a vanilla sr_timer
     // on-screen countdown onto the peers' HUD. The sr_timer scheme (sr_timer.script)
@@ -635,7 +662,7 @@ enum class XrrMsgType : u8
     // purely visual — it drives NO state (completion still arrives via the synced
     // info portion). action 1 = start, 0 = stop. type 0 = inc, 1 = dec.
     // Payload: u8 action, str timer_id, str string_id, u8 type, u32 value_ms.
-    WORLD_HUD_TIMER       = 0x93,
+    WORLD_HUD_TIMER       = 0x94,
 
     // WORLD_EFFECTOR — host → all peers (cosmetic): mirror a scripted camera /
     // post-process / complex effector, a 2D actor sound, or an actor particle stop.
@@ -654,7 +681,7 @@ enum class XrrMsgType : u8
     // kind/name/id/loop/param to Lua OnWorldEffector, so new kinds are Lua-only.
     // Payload: u8 kind, str name, u16 id, u8 loop, f32 param (fov for cam / factor
     //          for kind 8, else 0).
-    WORLD_EFFECTOR        = 0x94,
+    WORLD_EFFECTOR        = 0x95,
 
     // PARTY_ITEM_CONSUME — host → one peer: consume `count` items of `section`
     // from that peer's inventory. Host-authoritative fetch turn-in: when the host
@@ -663,7 +690,7 @@ enum class XrrMsgType : u8
     // says each holds (XrrAlife():ConsumePartyItems), sending each its exact slice
     // so a peer's spare copy of a non-unique item is never wrongly taken.
     // Payload: str section, u16 count.
-    PARTY_ITEM_CONSUME    = 0x95,
+    PARTY_ITEM_CONSUME    = 0x96,
 
     // CORPSE_POSE — host → peers (unreliable, ~30 Hz, awake-only): per-element
     // ragdoll pose stream for a dead NPC, so corpses rest in the same place on
@@ -680,7 +707,7 @@ enum class XrrMsgType : u8
     // Payload: u32 server_ms, u16 corpse_count, then per corpse
     //   { u32 uid, u8 flags (bit0 SETTLED), u8 elem_count,
     //     elem_count × { f32 px,py,pz, q8 qx,qy,qz,qw } }.
-    CORPSE_POSE           = 0x96,
+    CORPSE_POSE           = 0x97,
 
     // CORPSE_DRAG — peer → host (reliable): the peer grabbed/released a corpse via
     // the physics-capture drag (LSHIFT+use on a ph_capture_visuals body). The peer's
@@ -690,7 +717,7 @@ enum class XrrMsgType : u8
     // motion streams back via CORPSE_POSE. Corpse keyed on sync-uid; element is the
     // captured bone. action: 1 = grab, 0 = release.
     // Payload: u64 sender_netid, u32 uid, u8 action, u16 element.
-    CORPSE_DRAG           = 0x97,
+    CORPSE_DRAG           = 0x98,
 
     // --- Squad registry (Map/PDA domain) ---
     // Host-authoritative mirror of every stalker squad (id, faction, commander,
@@ -704,13 +731,118 @@ enum class XrrMsgType : u8
     //   sub=1 UPSERT: u16 count × { u32 squad, u32 comm, u8 fac, u16 gvid, f32 x,y,z }
     //   sub=2 MOVE:   u16 count × { u32 squad, u16 gvid, f32 x,y,z }
     //   sub=3 REMOVE: u16 count × { u32 squad }
-    SQUAD_REGISTRY        = 0x98,
+    SQUAD_REGISTRY        = 0x99,
 
     // JOIN_SQUAD_REGISTRY — host → joining peer (chunked): full squad snapshot,
     // one [u16 count] × UPSERT-entry chunk per message. Sent once per connected
     // peer; a level-transition re-join gets a delta-only catch-up on
     // SQUAD_REGISTRY instead (the peer's registry survives transitions).
-    JOIN_SQUAD_REGISTRY   = 0x99,
+    JOIN_SQUAD_REGISTRY   = 0x9A,
+
+    // --- Player weapon-state edge ---
+    // WPN_STATE_EDGE — any↔any (reliable, ordered): one SwitchState edge for the
+    // LOCAL player's held item, carrying vanilla's GE_WPN_STATE_CHANGE 5-byte
+    // payload. Consolidated replacement for the per-tick AI_WEAPON_STATE
+    // reload delta (PLAYER_STATE) and the per-equip gl_mode absolute
+    // (PLAYER_EQUIPPED) — both of those retire from the steady-state stream into
+    // join-seed absolutes (send_full weapon_state + apply_equipped/deferred-drain
+    // gl_mode); live reload/GL-toggle/bore now ride this ONE edge. Allowlist
+    // (sender side, CWeapon::SwitchState): eReload, eBore, and the leave-reload
+    // eIdle release. eSwitch (GL toggle) relays from CWeaponMagazinedWGrenade::
+    // OnStateSwitch's SwitchMode() SUCCESS branch instead — the point where the
+    // flip actually happens (SwitchState-time cur==eIdle sampling raced the
+    // deferred GE self-echo and dropped post-fire toggles) — with the ammo_type
+    // byte repurposed to carry the POST-flip m_bGrenadeMode as an absolute; the
+    // receiver converges idempotently (native SwitchMode when idle, silent
+    // SetGrenadeLauncherMode fallback when busy). EXCLUDES eFire/eFire2
+    // (ACTOR_SHOTS is the per-shell source of truth) and eAim*
+    // (xrr_set_zoom_state flag-only) — with ONE exception: the KNIFE's
+    // eFire/eFire2 melee swings DO relay (proto 48), because a knife never
+    // reaches CShootingObject::FireStart (no OnShot → nothing feeds
+    // ACTOR_SHOTS) and light-vs-heavy picks different third-person clips;
+    // the avatar replays them through its knife's native machine, damage-less
+    // (SendHitAllowed gates non-local actors).
+    // CMissile::SwitchState additionally relays the held grenade/bolt's
+    // eThrowStart/eThrow edges with sub_state = XRR_WSE_SUB_MISSILE — CMissile
+    // and CWeapon extend the same base enum, so the sentinel disambiguates the
+    // colliding state values (eThrowStart==eFire, eThrow==eReload); the avatar
+    // replays them through its missile's native machine, and the projectile
+    // spawn stays on PLAYER_GRENADE_THROW (same ordered lane, sent at the
+    // release motion-mark — by then the avatar is already mid-swing). Scope
+    // is the PLAYER's held item only — mirror-NPC weapon state stays on
+    // ALIFE_NPC_STATE_BULK's AI_WEAPON_STATE (separate writer/reader), untouched.
+    // Routing mirrors ACTOR_SHOTS: peer→host (host relays to the other peers via
+    // relay_reliable_to_others), host→all. Receiver resolves the sender's avatar
+    // (resolve_dummy_object) and applies via OnStateSwitch (CXrrPeerAvatar::
+    // apply_weapon_edge) — the SAME receive machinery the reload/gl_mode receive
+    // fixes installed; only the trigger moved here. RELIABLE + ORDERED is
+    // load-bearing: an edge is loss-intolerant (unlike the old absolute deltas),
+    // and it shares PLAYER_EQUIPPED's reliable channel (send_up_or_fanout, default
+    // GNS lane) so the equip that draws a weapon can't be overtaken by a state
+    // edge for it. Payload: u64 sender_netid, u8 S, u8 sub_state, u8 ammo_type,
+    // u8 ammo_elapsed(&0xff), u8 set_next_ammoType_on_reload.
+    WPN_STATE_EDGE        = 0x9B,
+
+    // --- Level-transition pending notice ---
+
+    // TRANSITION_PENDING — any↔any (reliable, empty payload): a player accepted a
+    // level transition; everyone ELSE fades out + input-locks (Lua
+    // OnTransitionPending: sleep_fade.ppe + level.disable_input, 15s real-time
+    // timeout backstop) for the window between the accept and their own
+    // LOAD_LEVEL reload (anim-travel 3s delay + peer→host hop + the host's
+    // blocking cross-level autosave). Sent at accept time from the Lua wraps in
+    // xrr_patch_common (_G.ChangeLevel for scripted travel; ui_sr_teleport
+    // OnMsgOk for manual map-edge accepts), whenever the host accepts a
+    // PEER_LEVEL_REQUEST (fires for EVERY accepted request — a harmless
+    // duplicate of the Lua-seam notice for peer travel, receivers early-out on
+    // transition_fade_on; the only seam for a peer's silent/engine changers),
+    // and from on_host_level_change when no earlier seam latched (host silent
+    // changers / change_level_now). Host relays a peer's notice to the other
+    // peers (route_any_to_any) and fades itself; the accepter keeps its native
+    // treatment and never receives its own notice back.
+    TRANSITION_PENDING    = 0x9C,
+
+    // --- Mid-game player rename ---
+
+    // PLAYER_NAME_CHANGE — mid-session display-name change. Nickname is the
+    // PRIMARY KEY of a peer's persisted identity (XrrPeerDb is keyed on the
+    // lowercase nick — loadout/relations/conditions ride on it), so a rename is
+    // host-validated and applied atomically: identity re-key (XrrPeerDb::rename)
+    // + routing (XrrPlayerManager::PeerInfo.nickname) + display (live
+    // CInventoryOwner::ChangeName + CSE m_character_name refresh) + NOTIFY
+    // broadcast. Validation is STRICTER than the HELLO join check: it also
+    // rejects offline peer_db entries (renaming into one would absorb someone
+    // else's persisted identity); a case-only self-rename (alice → Alice) skips
+    // the collision check but still runs the full apply. The host applies its
+    // own rename directly (no self-send) and broadcasts NOTIFY with its own
+    // netid. See docs/plans/xrr_player_rename.md. Leading sub-action u8
+    // (XrrNameChangeSub):
+    //   0x00 REQUEST  peer → host : str new_name
+    //   0x01 NOTIFY   host → all  : u64 netid, str old_name, str new_name
+    //   0x02 REJECT   host → one  : u8 reason (XrrNameChangeReason), str attempted_name
+    // All reliable. NOTIFY carries old_name so the "X is now Y" notice never
+    // races the display refresh; the renamed player itself applies SetNickName
+    // + MCM write-back on its own NOTIFY (is_self).
+    PLAYER_NAME_CHANGE    = 0x9D,
+};
+
+// Sub-action byte for PLAYER_NAME_CHANGE.
+enum XrrNameChangeSub : u8
+{
+    XRR_NAME_REQUEST = 0x00,  // peer → host
+    XRR_NAME_NOTIFY  = 0x01,  // host → all
+    XRR_NAME_REJECT  = 0x02,  // host → requester
+};
+
+// REJECT reason codes (cross into Lua as plain numbers — keep in step with the
+// REJECT_REASON_STR table in xrr_net_client.script).
+enum XrrNameChangeReason : u8
+{
+    XRR_NAME_TAKEN_ACTIVE  = 0,  // an active peer already uses the name
+    XRR_NAME_TAKEN_HOST    = 1,  // the host uses the name
+    XRR_NAME_TAKEN_OFFLINE = 2,  // an offline peer_db entry owns the name
+    XRR_NAME_INVALID       = 3,  // empty after sanitize
+    XRR_NAME_OK            = 0xFF,  // internal: validation passed (never on the wire)
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.
@@ -736,19 +868,21 @@ enum InvFieldMask : u16
                                     // bit value — no message ever combines GL + SE_DATA.
 };
 
-// Action codes for MONSTER_CONTROL_EDGE (the `action` byte).  Only JUMP_BEGIN
-// and ROT_JUMP_BEGIN carry a meaningful `arg`; the rest send arg=0.
+// Action codes for MONSTER_CONTROL_EDGE (the `action` byte).  Only JUMP_BEGIN,
+// ROT_JUMP_BEGIN and FAKE_DEATH_BEGIN carry a meaningful `arg`; the rest send arg=0.
 enum MonsterControlEdge : u8
 {
-    MCE_JUMP_BEGIN     = 0,  // arg = entry_state (cur<<4)|prev (EStateAnimJump)
-    MCE_JUMP_GROUND    = 1,  // arg unused
-    MCE_JUMP_END       = 2,  // arg unused
-    MCE_ROT_JUMP_BEGIN = 3,  // arg = flags: bit0 right, bit1 eStopAtOnce, bit2 eRotateOnce
-    MCE_ROT_JUMP_END   = 4,  // arg unused
-    MCE_PSY_HIT_BEGIN  = 5,  // arg unused
-    MCE_PSY_HIT_END    = 6,  // arg unused
-    MCE_THREATEN_BEGIN = 7,  // arg unused
-    MCE_THREATEN_END   = 8,  // arg unused
+    MCE_JUMP_BEGIN       = 0,  // arg = entry_state (cur<<4)|prev (EStateAnimJump)
+    MCE_JUMP_GROUND      = 1,  // arg unused
+    MCE_JUMP_END         = 2,  // arg unused
+    MCE_ROT_JUMP_BEGIN   = 3,  // arg = flags: bit0 right, bit1 eStopAtOnce, bit2 eRotateOnce
+    MCE_ROT_JUMP_END     = 4,  // arg unused
+    MCE_PSY_HIT_BEGIN    = 5,  // arg unused
+    MCE_PSY_HIT_END      = 6,  // arg unused
+    MCE_THREATEN_BEGIN   = 7,  // arg unused
+    MCE_THREATEN_END     = 8,  // arg unused
+    MCE_FAKE_DEATH_BEGIN = 9,  // arg = zombie anim_triple_death variant index (0..3)
+    MCE_FAKE_DEATH_END   = 10, // arg unused
 };
 
 // Delta-mask bits for ALIFE_NPC_STATE_BULK entries.
@@ -788,7 +922,8 @@ enum AiStateMask : u16
                                // Fvector f32×3 — wire field name kept for legacy; semantic is accel)
     PLAYER_PHYS      = 0x4000, // player-specific: full SPHNetState slice for the predicted-state
                                // pipeline — previous_position (f32×3) + linear_vel (f32×3) +
-                               // quaternion (f32×4).  Consumed by CRemotePhysSync.
+                               // quaternion (f32×4).  Consumed by CXrrPeerAvatar::apply_player_state's
+                               // net_update_A (CActorMP's native NET_A/CrPr pipeline).
     AI_AIM_TARGET    = 0x8000, // stalker-only: u16 host_id of CSightAction target object
                                // (sentinel 0xFFFF = clear).  Sent on edge only (target
                                // changed or cleared).  Peer overrides head yaw/pitch

@@ -9,7 +9,7 @@
 #include "../sync/xrr_pstor_serialize.h"  // pstor_patch_u16
 #include "../sync/xrr_sync_uid.h"          // xrr_uid_for_host_id — never-recycled NPC identity
 #include "../core/xrr_perf_stats.h"        // always-on workload counters (docs/plans/perf/10)
-#include "../player/xrr_proxy_stalker.h"    // CProxyStalker::is_scoped() — scope tier
+#include "../mirror/xrr_mirror_helpers.h"  // xrr_dummy_is_scoped — scope tier
 
 #include "CustomMonster.h"
 #include "ai/stalker/ai_stalker.h"
@@ -567,9 +567,14 @@ void xrr_on_weapon_shot(CGameObject* parent)
     if (!mgr || !mgr->is_session_active()) return;
 
     // Local actor (the player): own per-shell fire → ACTOR_SHOTS.
-    if (smart_cast<CActor*>(parent))
+    // IDENTITY test, not class: the peer AVATAR is a CActor too, and its
+    // replayed shells re-enter this hook — the old class test rebroadcast
+    // them as our own shots, the other side replayed those, and the echo
+    // sustained itself as continuous fire on every player dummy.
+    if (CActor* pA = smart_cast<CActor*>(parent))
     {
-        mgr->note_actor_shot();
+        if (pA == Actor())
+            mgr->note_actor_shot();
         return;
     }
 
@@ -964,6 +969,10 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     struct PeerTx { u64 netid; HSteamNetConnection conn; u32 proxy_hid; Fvector pos; Fvector fwd; bool scoped; XrrWriter w; u16 count; };
     xr_vector<PeerTx> tx;
     tx.reserve(peer_count);
+    // Host sample clock, captured once per broadcast tick. The peer maps its NET
+    // deque timestamps onto this timeline (xrr_apply_npc_state_bulk) so network
+    // jitter / frame quantization at the receiver doesn't distort inter-sample dt.
+    const u32 host_ms = Level().timeServer();
     for (const auto& p : pm->peers())
     {
         if (!pm->is_ready(p.netid)) continue;
@@ -982,9 +991,9 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         const float dm = dir.magnitude();
         if (dm > EPS_S) dir.div(dm); else dir.set(0.f, 0.f, 0.f);
         t.fwd   = dir;
-        CProxyStalker* px = smart_cast<CProxyStalker*>(dummy);
-        t.scoped = px && px->is_scoped();
+        t.scoped = xrr_dummy_is_scoped(dummy);
         t.w.w_u32(m_tick);
+        t.w.w_u32(host_ms);                                    // sender timeline (see above)
         t.w.w_u16(0);                                          // entry count patched in Phase D
         t.count = 0;
     }
@@ -1137,7 +1146,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     for (PeerTx& t : tx)
     {
         if (t.count == 0) continue;
-        pstor_patch_u16(t.w.buf, 4, t.count);
+        pstor_patch_u16(t.w.buf, 8, t.count);   // count sits after u32 tick + u32 host_ms
         mgr->send_rpc_to_conn_unreliable(t.conn, XrrMsgType::ALIFE_NPC_STATE_BULK, t.w.buf);
     }
 

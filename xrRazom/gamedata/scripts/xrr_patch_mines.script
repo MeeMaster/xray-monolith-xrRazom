@@ -32,8 +32,8 @@ local function tss()
 end
 
 -- Host-side: alife_create the planted explosive, register it in _mines, and
--- broadcast MINE_SYNC to every peer. Used by both the host's local plant_bomb
--- path and the peer-forwarded OnPeerMinePlant callback.
+-- broadcast MINE_SYNC. Shared by the host's local plant_bomb path and the
+-- peer-forwarded OnPeerMinePlant callback.
 local function host_create_planted_mine(section, mode, delay, pos, lvid, gvid)
     local planted_section = EXPLOSIVE_SECTION_LOOKUP[section]
     if not planted_section then
@@ -44,18 +44,16 @@ local function host_create_planted_mine(section, mode, delay, pos, lvid, gvid)
     local se = alife_create(planted_section, pos, lvid, gvid)
     if not se then return end
 
-    -- Tag the _blow so it syncs to peers through the world-item channel. Dynamic
-    -- explosives are excluded there by default (barrel-dupe guard); without this the
-    -- mine is invisible on the peer and EXPLOSIVE_EXPLODE can't resolve its id. Must
-    -- run before the mine onlines (broadcast reads the tag), so do it right here.
+    -- Tag as a planted explosive so it syncs via the world-item channel (dynamic
+    -- explosives are excluded there by default). Must run before the mine onlines.
     XrrWorld():MarkPlantedExplosive(se.id)
 
     local time_factor = level.get_time_factor()
     local now         = tss()
     local exp_time    = now + (delay or FUSE_TIME) * time_factor
 
-    -- Witnesses: NPCs that saw the actor plant the mine. Gates faction-relation
-    -- attribution in vanilla's npc_on_before_hit. Host-only — peer doesn't track.
+    -- Witnesses: NPCs that saw the plant, gating faction-relation attribution in
+    -- vanilla's npc_on_before_hit. Host-only — peer doesn't track.
     local witnesses = {}
     for i in pairs(db.OnlineStalkers) do
         local id  = db.OnlineStalkers[i]
@@ -91,8 +89,7 @@ function apply()
         local lvid = db.actor:level_vertex_id()
         local gvid = db.actor:game_vertex_id()
 
-        -- Vanilla consumes the source inventory item before planting. Same on peer:
-        -- matches the PEER_STASH_DEPLOY pattern (xrr_patch_client.script:353).
+        -- Vanilla releases the source item before planting; peer mirrors that here too.
         alife_release(obj)
 
         if XrrIsHost() then
@@ -103,9 +100,8 @@ function apply()
         end
     end
 
-    -- Vanilla mine_killer runs `alife_release_id` on every world mine/ied/ied_rpg
-    -- on first actor_on_update tick after load. Host-only — peer must not race the
-    -- alife sync by issuing parallel releases.
+    -- Vanilla mine_killer releases every world mine/ied/ied_rpg on the first
+    -- actor_on_update tick after load. Host-only — peer must not race alife sync.
     local vanilla_mine_killer = txr_mines.mine_killer
     if vanilla_mine_killer then
         txr_mines.mine_killer = function()
@@ -123,8 +119,7 @@ function _G.OnPeerMinePlant(section, mode, delay, x, y, z, lvid, gvid)
 end
 
 -- Peer callback (fired by C++ handle_mine_sync). Keyed by server_id — relies on
--- alife replication keeping the _blow entity's id aligned between host and peer
--- (true for passive alife entities with no proxy/mirror remap).
+-- alife replication keeping the id aligned between host and peer.
 function _G.OnMineSync(server_id, exp_time, mode)
     if XrrIsHost() then return end
     if not txr_mines then return end

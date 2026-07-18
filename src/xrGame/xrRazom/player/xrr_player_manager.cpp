@@ -26,6 +26,13 @@ void XrrPlayerManager::remove_peer(u64 netid)
         m_ready_peers.erase(rit);
 }
 
+void XrrPlayerManager::rename_peer(u64 netid, pcstr new_nickname)
+{
+    if (!new_nickname || !new_nickname[0]) return;
+    for (auto& p : m_peers)
+        if (p.netid == netid) { p.nickname = new_nickname; return; }
+}
+
 xr_string XrrPlayerManager::peer_nickname(u64 netid) const
 {
     for (const auto& p : m_peers)

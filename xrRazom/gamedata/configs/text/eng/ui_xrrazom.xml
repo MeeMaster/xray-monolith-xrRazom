@@ -33,6 +33,9 @@
 	<string id="ui_xrr_invalid_address">
 		<text>Invalid server address</text>
 	</string>
+	<string id="ui_xrr_diff_host_owned">
+		<text>Gameplay and progression difficulty are session rules set by the host.</text>
+	</string>
 	<string id="st_xrr_sleep_peers_far">
 		<text>All players must be within 4 meters to sleep.</text>
 	</string>
@@ -41,6 +44,23 @@
 	</string>
 	<string id="st_xrr_gift_received">
 		<text>%s sent you an item!</text>
+	</string>
+
+	<!-- Mid-session rename (PLAYER_NAME_CHANGE) -->
+	<string id="st_xrr_renamed">
+		<text>%s is now known as %s</text>
+	</string>
+	<string id="st_xrr_name_taken_active">
+		<text>Name '%s' is already taken by another player</text>
+	</string>
+	<string id="st_xrr_name_taken_host">
+		<text>Name '%s' is already taken by the host</text>
+	</string>
+	<string id="st_xrr_name_taken_offline">
+		<text>Name '%s' belongs to an offline player of this world</text>
+	</string>
+	<string id="st_xrr_name_invalid">
+		<text>Invalid player name '%s'</text>
 	</string>
 
 	<!-- In-game currency unit (suffix after money amounts) -->
@@ -72,7 +92,7 @@
 		<text>xrRazom Co-op</text>
 	</string>
 	<string id="ui_mcm_xrrazom_banner">
-		<text>xrRazom — STALKER Anomaly Co-op</text>
+		<text>xrRazom - STALKER Anomaly Co-op</text>
 	</string>
 
 	<!-- MCM: player identity -->
@@ -80,24 +100,24 @@
 		<text>Player name</text>
 	</string>
 	<string id="ui_mcm_xrrazom_player_name_desc">
-		<text>Nickname shown to other peers. Leave empty to use your Steam name.</text>
+		<text>Nickname shown to other players. Leave empty to use the default name, "Player".</text>
 	</string>
 
 	<!-- MCM: player visibility -->
 	<string id="ui_mcm_xrrazom_show_marks">
-		<text>Show peer markers on PDA map</text>
+		<text>Show player markers on PDA map</text>
 	</string>
 	<string id="ui_mcm_xrrazom_show_marks_desc">
-		<text>Draw a map spot for every connected peer on your PDA.</text>
+		<text>Draw a map spot for every connected player on your PDA.</text>
 	</string>
 	<string id="ui_mcm_xrrazom_show_name">
-		<text>Show peer nameplates</text>
+		<text>Show player nameplates</text>
 	</string>
 	<string id="ui_mcm_xrrazom_show_name_desc">
-		<text>Display each peer's nickname floating above their avatar in the world.</text>
+		<text>Display each player's nickname floating above their avatar in the world.</text>
 	</string>
 	<string id="ui_mcm_xrrazom_show_players_hp">
-		<text>Show other players' HUD</text>
+		<text>Show other players' health bars</text>
 	</string>
 	<string id="ui_mcm_xrrazom_show_players_hp_desc">
 		<text>Display a list of connected players with a thin health bar in the top-right of the HUD.</text>
@@ -132,19 +152,19 @@
 		<text>Friendly fire</text>
 	</string>
 	<string id="ui_mcm_xrrazom_friendly_fire_desc">
-		<text>Allow peers to damage each other. When disabled, peer-on-peer hits are suppressed.</text>
+		<text>Allow players to damage each other. When disabled, player-on-player hits are suppressed.</text>
 	</string>
 	<string id="ui_mcm_xrrazom_allow_peer_save_load">
-		<text>Allow peer save/load</text>
+		<text>Allow player save/load</text>
 	</string>
 	<string id="ui_mcm_xrrazom_allow_peer_save_load_desc">
-		<text>Allow connected peers to request quicksave and load-last-save on the host.</text>
+		<text>Allow connected players to request quicksave and load-last-save on the host.</text>
 	</string>
 	<string id="ui_mcm_xrrazom_max_players">
 		<text>Max players</text>
 	</string>
 	<string id="ui_mcm_xrrazom_max_players_desc">
-		<text>Maximum number of players in your hosted session, including yourself.</text>
+		<text>Maximum number of other players who can join your hosted session.</text>
 	</string>
 	<string id="ui_mcm_xrrazom_sync_teleport">
 		<text>Sync quest teleports</text>
@@ -164,13 +184,13 @@
 		<text>Host session on game start</text>
 	</string>
 	<string id="ui_mcm_xrrazom_host_session_desc">
-		<text>Automatically open a co-op session when you load into the game. Required for peers to be able to connect to you.</text>
+		<text>Automatically open a co-op session when you load into the game. Required for other players to be able to connect to you.</text>
 	</string>
 	<string id="ui_mcm_xrrazom_host_steam">
-		<text>Use Steam networking</text>
+		<text>Host via Steam ID (P2P)</text>
 	</string>
 	<string id="ui_mcm_xrrazom_host_steam_desc">
-		<text>Route the session through Steam (P2P, SDR, Friends). Disable for direct LAN/IP hosting via the port below.</text>
+		<text>Let other players connect to you via your Steam ID instead of an IP address -- supports NAT traversal and Friends overlay invites. Disable for direct LAN/IP hosting via the port below (Steam's networking library is still used automatically whenever Steam is running).</text>
 	</string>
 	<string id="ui_mcm_xrrazom_host_lan_port">
 		<text>LAN port</text>

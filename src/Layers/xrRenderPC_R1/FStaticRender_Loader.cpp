@@ -145,6 +145,15 @@ void CRender::level_Unload()
 	}
 	Visuals.clear_and_free();
 
+	// xrRazom: drop dsgraph LOD entries that still point at the visuals freed above.
+	// CMainMenu::OnRender calls Render->Render() even after the level is destroyed,
+	// and R1 (unlike R2..R4, which sanity-clear mapLOD and guard Render on
+	// g_pGameLevel) would walk the stale FLOD pointers in r_dsgraph_render_lods -> CTD
+	// on quit/disconnect from in-game.
+	lstLODs.clear();
+	lstLODgroups.clear();
+	mapLOD.clear();
+
 	//*** SWI
 	for (I = 0; I < SWIs.size(); I++)xr_free(SWIs[I].sw);
 	SWIs.clear();

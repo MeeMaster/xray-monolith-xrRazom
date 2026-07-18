@@ -1,12 +1,7 @@
 -- xrr_patch_anomalies.script
--- Anomaly zone layer sync + dynamic anomaly sync between host and peer.
--- Host-authoritative: host sends state at join time and after each emission.
---
--- Zone layers:  level-baked anomaly zones with multiple layers select random
---               cur_layer at init. We override peer's choice with host's value.
--- Dynamic anomalies: spawned by bind_anomaly_field on host only (peer NOPs).
---               We replicate them to peer with host-chosen section + state.
---               Position serves as the shared key (deterministic from config).
+-- Anomaly sync between host and peer: zone layers, dynamic anomalies, artifact
+-- patrol paths, pulse strikes. Host-authoritative: state is sent at join time
+-- and after each emission. Dynamic anomalies key on position (deterministic).
 
 local dyn_pos_to_id = {}   -- "x,y,z" -> local alife id (peer-side)
 local dyn_ano_pending = {} -- deferred enable/disable: {id=, enabled=}
@@ -79,9 +74,8 @@ end
 -- PEER: handlers — called per-entry from C++ RPC reader
 -- ============================================================
 
--- Returns true when the zone was handled (applied / no change / not multi-layer),
--- false when its binder isn't in db.anomaly_by_name yet — the join bulk is
--- dispatched while the peer is still loading, so binders can spawn after us.
+-- Returns false when the binder isn't in db.anomaly_by_name yet — the join
+-- bulk arrives while the peer is still loading, so binders can spawn after us.
 local function try_zone_layer(zone_id, layer_num)
     local anomalies = db.anomaly_by_name
     if not anomalies then return false end
@@ -113,17 +107,14 @@ local function try_zone_layer(zone_id, layer_num)
 end
 
 -- ---- pending-retry shared bits ----
--- Single retry-arm for the 2s appliers (was 4 duplicated two-liners).
 local function arm_retry(name, fn)
     ResetTimeEvent(0, name, 2)
     CreateTimeEvent(0, name, 2, fn)
 end
 
--- TTL for the peer-side pending queues: the target binder/object may never
--- appear (e.g. released on the host before the peer applied it) — without a
--- bound those queues retry forever. Entries are stamped at queue time and
--- dropped with a log once expired. (The HOST dyn retry wrapper is exempt:
--- zones near a camping actor stay skipped indefinitely by design.)
+-- Peer pending queues are TTL-bounded: the target may never appear (e.g.
+-- released on the host first). HOST dyn retry is exempt — near-player skips
+-- are indefinite by design.
 local PENDING_TTL_MS = 120000
 
 local function pending_expired(entry, what)
@@ -158,7 +149,7 @@ local function on_anomaly_zone_layer(zone_id, layer_num)
 
     if try_zone_layer(zone_id, layer_num) then return end
 
-    -- Binder not spawned yet — queue and retry (same pattern as dyn/path pending).
+    -- Binder not spawned yet — queue and retry.
     zl_pending[#zl_pending + 1] = { zone_id = zone_id, layer = layer_num, tg = time_global() }
     arm_retry("xrr_zone_layer_apply", apply_zl_pending)
 end
@@ -194,12 +185,9 @@ local function apply_dyn_pending()
     return true  -- done
 end
 
--- dyn_pos_to_id dies with every level-change script reload, but the zones we
--- minted on earlier visits PERSIST in our alife — fresh-spawning each incoming
--- batch therefore stacked a full duplicate set per level revisit, and the stale
--- copies resurrect with engine-default state (the "ghost anomaly the host doesn't
--- have" desync). Rebuild the pos→id mapping from alife once per level load so
--- batches reuse the existing zone object.
+-- dyn_pos_to_id dies with every level-change script reload but the spawned
+-- zones persist in alife — rebuild the pos→id map from alife once per level
+-- load so incoming batches reuse existing zones instead of stacking duplicates.
 -- dyn_scan[pos_key] = { {id=, sec=}, ... } — candidates, possibly stacked dups.
 local dyn_scan = nil
 
@@ -299,7 +287,7 @@ local function on_dyn_anomaly(section, x, y, z, lvid, gvid, enabled)
 
     if not alife() then return end
     local pos = vector():set(x, y, z)
-    local se_obj = xrr_alife_create_orig(alife(), section, pos, lvid, gvid)
+    local se_obj = alife():xrr_create_direct(section, pos, lvid, gvid)
     if not se_obj then
         printf("[xrRazom][AnomalySync] PEER dyn SPAWN FAILED section=%s pos=%s", section, pk)
         return
@@ -438,13 +426,10 @@ end
 -- ============================================================
 -- HOST: dyn_anomalies_update retry wrapper
 -- ============================================================
--- Vanilla dyn_anomalies_update pushes the dyn_anomalies table into the engine
--- only once per refresh, silently skipping zones within 15m of the actor
--- ("close to player, no process") and zones whose CObject hasn't registered
--- yet. In SP nobody notices; in co-op the peer applies the table eagerly, so
--- every host-side skip is a lasting visible host-vs-peer divergence. During a
--- session, re-run the applier every 2s until every zone actually received its
--- table state. Outside a session the saved vanilla function runs unchanged.
+-- Vanilla dyn_anomalies_update runs once per refresh and silently skips zones
+-- within 15m of the actor or not yet online — in co-op each skip is a lasting
+-- host-vs-peer divergence, so during a session re-run every 2s until all zones
+-- received their table state. Outside a session vanilla runs unchanged.
 local _orig_dyn_update = nil
 local _orig_dyn_refresh = nil
 local host_dyn_applied = {}      -- [id] = true once table state reached the engine
@@ -462,12 +447,14 @@ local function host_dyn_update_wrapper()
     local t = bind_anomaly_field.dyn_anomalies[lvl]
     if not t then return true end
 
-    local actor_pos = db.actor:position()
+    -- Nearest PLAYER (host actor or any peer avatar), not just db.actor —
+    -- the 15m safety window must protect peers too (returns squared distance).
+    local safe_dist_sqr = DYN_SAFE_DIST * DYN_SAFE_DIST
     local skipped = 0
     for id, state in pairs(t) do
         if not host_dyn_applied[id] then
             local obj = level.object_by_id(id)
-            if obj and actor_pos:distance_to(obj:position()) > DYN_SAFE_DIST then
+            if obj and xrr_patch_meet.nearest_player_dist_sqr(obj:position()) > safe_dist_sqr then
                 obj:enable_anomaly()
                 if state == false then
                     obj:disable_anomaly()
@@ -482,7 +469,7 @@ local function host_dyn_update_wrapper()
 
     if skipped > 0 then
         if skipped ~= host_dyn_last_skipped then
-            printf("[xrRazom][AnomalySync] HOST dyn update: %s zone(s) skipped (near actor / not online), retrying",
+            printf("[xrRazom][AnomalySync] HOST dyn update: %s zone(s) skipped (near a player / not online), retrying",
                 skipped)
         end
         host_dyn_last_skipped = skipped
@@ -562,26 +549,14 @@ end
 -- ============================================================
 -- PULSE ANOMALY ("The Pulse") — sky-thunderbolt strike sync
 -- ============================================================
--- bind_anomaly_field's "The Pulse" (an electro-psy thunderbolt that forms in the
--- sky and discharges into the ground) is rolled per-machine around the LOCAL
--- actor with independent RNG / weather / 2-min timer, and applied purely locally:
--- a particle, a script light, a sound, and a direct db.actor:hit() — no alife
--- entity exists, so none of the snapshot syncs (zone layers / dynamic / patrol)
--- ever picked it up.  Co-located players therefore each saw their own private
--- thunderbolts and never the other's.
+-- Vanilla's "Pulse" thunderbolt is rolled and played purely locally (no alife
+-- entity), so co-located players each see private strikes. During a session we
+-- own pulse_anomaly_update: each machine rolls its own pulses with vanilla
+-- gating and broadcasts the strike position; local and remote strikes replay
+-- through the same do_pulse. Outside a session vanilla runs unchanged.
 --
--- Symmetric model: while a session is active we OWN pulse_anomaly_update (the
--- override below).  Each machine still rolls its own pulses with the SAME gating
--- as vanilla, plays them via the shared do_pulse, and broadcasts the chosen
--- strike position.  Recipients replay through the SAME do_pulse — one playback
--- path for local + remote — gated on their own current level and the per-hit
--- distance checks (so each player is hurt only if THEY are near the bolt).
--- Outside a session the override delegates to the saved vanilla function, so
--- single-player is byte-for-byte unchanged.
---
--- The tuning table and the playback are copied from bind_anomaly_field
--- (lines 285-469) because the originals are file-locals, unreachable from here.
--- Keep them in sync if the base mod retunes the pulse.
+-- Tuning + playback are copied from bind_anomaly_field (file-locals,
+-- unreachable from here) — keep in sync if the base mod retunes the pulse.
 
 local _orig_pulse_update = nil
 
@@ -714,10 +689,9 @@ local function pa_light_dim()
     return true
 end
 
--- Shared playback (bind_anomaly_field.script:444-468): particle now, then sound /
--- hit / light-dim on the vanilla schedule.  Used by both local generation and
--- remote replay.  Unique event suffixes keep overlapping pulses (multiple peers
--- within ~12 s) from colliding in CreateTimeEvent's (id,name) dedup.
+-- Shared playback for local + remote strikes (bind_anomaly_field.script:444-468).
+-- Unique event suffixes keep overlapping pulses from colliding in CreateTimeEvent's
+-- (id,name) dedup.
 local function do_pulse(particle_pos)
     pa_ensure_assets()
     pa_pfx:play_at_pos(particle_pos)
@@ -742,9 +716,9 @@ end
 local pa_first = true
 local pa_tg    = 0
 
--- Reimplemented bind_anomaly_field.script:412-469 so we can broadcast the chosen
--- strike position (vanilla never exposes it).  Active only during a session;
--- otherwise delegates to the saved vanilla function (SP behaviour unchanged).
+-- Reimplements bind_anomaly_field.script:412-469 so the chosen strike position
+-- can be broadcast (vanilla never exposes it). Session-only; otherwise delegates
+-- to the saved vanilla function.
 local function pulse_update_wrapper()
     if not (XrrNet() and (XrrIsHosted() or XrrIsConnected())) then
         if _orig_pulse_update then return _orig_pulse_update() end
@@ -771,11 +745,8 @@ local function pulse_update_wrapper()
     local wthr = level_weathers.get_weather_manager():get_curr_weather()
     local weather_chance = PA_chance[wthr] or 1
 
-    -- Symmetric generation means every machine rolls independently, so N
-    -- co-located players would see ~N× the pulse density.  Divide each player's
-    -- per-roll chance by the participant count (peers + self) so the COMBINED
-    -- rate stays ≈ the solo rate when players are together.  Spread out, each
-    -- still gets chance/N near them — reduced but nonzero.
+    -- Every machine rolls independently — divide per-roll chance by the
+    -- participant count so the combined rate stays ≈ solo when co-located.
     local participants = (XrrPlayers() and XrrPlayers():GetPeerCount() or 0) + 1
     if (math.random(100) > (weather_chance * lvl_factor / participants)) then return end
 
@@ -790,8 +761,8 @@ local function pulse_update_wrapper()
     emit_pulse(particle_pos)
 end
 
--- Remote strike: replay only if we're on the same level (the position lives in
--- that level's world space).  Proximity / immunity gating happens inside pa_hit.
+-- Remote strike: replay only on the same level (position is level-local).
+-- Proximity / immunity gating happens inside pa_hit.
 local function on_pulse_anomaly(level_name, x, y, z)
     if not db.actor then return end
     if level.name() ~= level_name then return end
@@ -812,9 +783,8 @@ function apply()
     bind_anomaly_zone.anomaly_zone_binder.net_spawn = patched_az_net_spawn
 
     -- Take over pulse generation so strikes can be broadcast.
-    -- bind_anomaly_field.pulse_anomaly_update is module-global; vanilla's local
-    -- actor_on_update calls it by name, so this override is picked up (same
-    -- technique as the anomaly_zone_binder.net_spawn wrap above).
+    -- pulse_anomaly_update is module-global and vanilla calls it by name,
+    -- so this override is picked up.
     if bind_anomaly_field and type(bind_anomaly_field.pulse_anomaly_update) == "function" then
         _orig_pulse_update = bind_anomaly_field.pulse_anomaly_update
         bind_anomaly_field.pulse_anomaly_update = pulse_update_wrapper
@@ -823,8 +793,7 @@ function apply()
         printf("[xrRazom][AnomalySync] pulse: bind_anomaly_field.pulse_anomaly_update missing — pulse sync skipped")
     end
 
-    -- Host dyn-anomaly applier with skip-retry (session-gated inside the wrapper;
-    -- xrr_patch_client NOPs these on the peer regardless of patch order).
+    -- Session-gated inside the wrapper; xrr_patch_client NOPs these on the peer.
     if bind_anomaly_field and type(bind_anomaly_field.dyn_anomalies_update) == "function" then
         _orig_dyn_update = bind_anomaly_field.dyn_anomalies_update
         bind_anomaly_field.dyn_anomalies_update = host_dyn_update_wrapper

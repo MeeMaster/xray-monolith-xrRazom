@@ -3,44 +3,9 @@
   Разом нас багато. (Together we are many.)
 
   Host-authoritative storyline rewards + quest-item attribution (condlist-driven).
-
-  Storyline progression in Anomaly is driven by xr_logic state machines on space-
-  restrictors / smart-terrains. Each transition's `%=effect%` runs through ONE choke
-  point — xr_logic.pick_section_from_condlist → xr_effects[name](obj,npc,p). Some of
-  those effects pay the player or hand out quest items directly, bypassing the task
-  system (the task INI is empty — e.g. lostzone Operation Afterglow keeps its money /
-  rep / delivery case in jup_b25_tell_story_control's restrictor, not the task).
-
-  Three co-op behaviours, all here:
-
-  (1) NO JOIN REPLAY. A peer join is a fresh new_game, so these restrictors respawn at
-      their initial state and, with the host's info bulk-synced, re-walk the chain —
-      re-firing rewards. → Suppress the reward/economy effects on the peer in condlist
-      context (it never self-grants). Join-synced infos are remote, so quest-item gives
-      (3) also self-suppress.
-
-  (2) SHARED REWARDS. Money / faction-rep / reward-items are broadcast host→peer through
-      the existing QUEST_REWARD path so every peer receives them (SendQuestReward →
-      OnQuestReward). Gated on `not _G.xrr_completing_task_id` so task on_complete rewards
-      (already broadcast by xrr_quest_reward) aren't double-paid.
-
-  (3) QUEST ITEMS → THE TRIGGERER. A delivery case / key item is NOT a shared reward — it
-      goes to the single player who triggered that quest stage, not everyone and not
-      always the host. CRATE_FAMILY effects fire only on the client that locally-
-      ORIGINATED the transition's gating info (the player whose dialog/action set it).
-      Origin is tracked via actor_on_info_callback + XrrNet():IsApplyingRemoteInfo():
-      an info counts as locally-originated only when set OUTSIDE condlist context (a real
-      dialog/action) and NOT applied from the wire — which excludes restrictor-set chained
-      infos (both clients re-derive those) and sync-applied infos.
-
-  Whoever triggers, the host's restrictor still fires on the synced info (its actor-zone
-  checks are team-aware — patch_actor_in_zone_team, commit 75ffae1e); rewards broadcast to
-  all, the quest item lands on the originator. Tasks already sync (give_task broadcast +
-  SendForcedTaskState).
-
-  Host/solo: every wrap is a passthrough when no session, so baseline play is byte-for-
-  byte unchanged. World-entity spawns (xr_effects.spawn_*) are host-guarded in
-  xrr_patch_quest_spawns, not here.
+  Wraps xr_effects fired from restrictor condlists: suppress reward/economy effects on
+  the peer (a peer join replays restrictor chains), broadcast host rewards to all peers,
+  and route quest-mechanic items to the single player who triggered the stage.
 
   Sibling files:
     xrr_patch_quests.script        — task sync, give_reward peer-guard, OnQuestReward
@@ -105,8 +70,7 @@ local function gw_from(delta, communities)
 end
 
 -- Per-effect host→peer reward capture → (money, items_blob, gw_blob) for SendQuestReward.
--- RANDOM money/item re-roll independently per player (the established calc_fetch_money
--- "two players see different amounts" precedent).
+-- RANDOM money/item re-roll independently per player (intentional).
 local REWARD_CAPTURE = {
     reward_money = function(p)
         return math.floor((tonumber(p[1]) or 500) * eco_rewards()), "", ""
@@ -168,12 +132,10 @@ local function on_actor_info(obj, info_id)
     _G.xrr_local_origin_info[key] = true            -- this client's dialog/action
 end
 
--- Decide whether a quest-mechanic item give/take fires on THIS client, by inspecting the
--- +info gates of the condlist currently being evaluated (stashed by the pick_section wrap):
---   • this client's dialog originated a gate            → fire (the triggerer holds it)
---   • host AND no gate was peer-originated (remote)      → fire (host fallback: chained /
---                                                          host-restrictor-set, no peer drove it)
---   • otherwise (a peer originated it, or it's historical)→ suppress
+-- Decide whether a quest-mechanic item give/take fires on THIS client, from the +info
+-- gates of the condlist being evaluated (stashed by the pick_section wrap): fire if this
+-- client's dialog originated a gate, or on the host when no gate was peer-originated
+-- (chained / host-restrictor-set); otherwise suppress.
 local function crate_should_fire()
     local cl = _G.xrr_current_condlist
     if not cl then return true end                  -- direct dialog action, not a condlist
@@ -214,25 +176,88 @@ function apply()
         _G.xrr_qse_info_hook = true
     end
 
-    -- (1) Mark condlist-effect context + stash the live condlist (so a crate effect can
-    --     resolve its gating info's originator). Save/restore handles re-entrancy.
-    --     Passthrough off the peer/host so solo is unchanged.
+    -- (1) Mark condlist-effect context + stash the live condlist (crate effects resolve
+    --     their gating info's originator from it). Save/restore handles re-entrancy;
+    --     solo is a passthrough. xrr_condlist_proximity is reset per call and set by the
+    --     proximity-functor wraps below — it gates the peer give_task forward (§2) to
+    --     spatial triggers the player actually reached, not join-replay re-fires.
     local _orig_pick = xr_logic.pick_section_from_condlist
     xr_logic.pick_section_from_condlist = function(obj, npc, condlist)
         if not (XrrIsClient() or XrrIsHosted()) then
             return _orig_pick(obj, npc, condlist)
         end
-        local prev_in, prev_cl = _G.xrr_in_condlist_effects, _G.xrr_current_condlist
+        local prev_in, prev_cl, prev_px, prev_sup =
+            _G.xrr_in_condlist_effects, _G.xrr_current_condlist,
+            _G.xrr_condlist_proximity, _G.xrr_suppress_condlist_info_sync
         _G.xrr_in_condlist_effects = true
         _G.xrr_current_condlist = condlist
+        _G.xrr_condlist_proximity = false
+        _G.xrr_suppress_condlist_info_sync = false
         local section = _orig_pick(obj, npc, condlist)
         _G.xrr_in_condlist_effects = prev_in
         _G.xrr_current_condlist = prev_cl
+        _G.xrr_condlist_proximity = prev_px
+        _G.xrr_suppress_condlist_info_sync = prev_sup
         return section
     end
 
+    -- create_squad is NOP'd on the peer, but its condlist section still sets a self-latch
+    -- +info gating the spawn's re-fire. That latch must NOT sync peer→host, or the peer's
+    -- faster restrictor closes the host's `-info` gate before the host runs the real
+    -- spawn. Suppress this section's info sync on the peer (C++ rpc_info_portion reads
+    -- the flag); the host re-derives, spawns, sets the latch itself and syncs it back.
+    -- Scoped to the spawning section only, so other peer→host info sync is unaffected.
+    local _of_create_squad = xr_effects.create_squad
+    if _of_create_squad then
+        xr_effects.create_squad = function(actor, npc, p)
+            if XrrIsClient() and _G.xrr_in_condlist_effects then
+                _G.xrr_suppress_condlist_info_sync = true
+            end
+            return _of_create_squad(actor, npc, p)
+        end
+    end
+
+    -- (1b) Story PDA news flavor. A fresh peer's restrictors replay their chain
+    -- (join = new_game), re-firing news for story beats long past. Drop on the peer
+    -- in condlist context unless the section is a spatial trigger the player reached
+    -- (xrr_condlist_proximity); dialog-driven news is unaffected. Host/solo: passthrough.
+    local STORY_NEWS = {
+        "intercepted_transmission", "yanov_invitation", "yanov_invitation2",
+        "gen_stitch_message",
+        "pripyat_strelok_message", "pripyat_strelok_message2", "pripyat_rogue_message",
+        "pripyat_stitch_message", "pripyat_degtyarev_message", "pripyat_unisg_message",
+    }
+    for _, ename in ipairs(STORY_NEWS) do
+        local of_news = xr_effects[ename]
+        if of_news then
+            xr_effects[ename] = function(actor, npc, p)
+                if XrrIsClient() and _G.xrr_in_condlist_effects
+                   and not _G.xrr_condlist_proximity then
+                    return  -- replayed past-beat notification on a fresh peer; drop
+                end
+                return of_news(actor, npc, p)
+            end
+        end
+    end
+
+    -- Proximity-functor wraps: record when an actor-position gate passes inside a
+    -- condlist eval — the only sign a give_task was physically reached rather than
+    -- replayed on catch-up. Flag set on the FINAL result so it composes with the
+    -- host-side team-aware wrap (patch_actor_in_zone_team) regardless of wrap order.
+    for _, fname in ipairs({ "actor_near_smart", "actor_in_zone", "actor_inside_zone" }) do
+        local of = xr_conditions[fname]
+        if of then
+            xr_conditions[fname] = function(actor, npc, p)
+                local r = of(actor, npc, p)
+                if r and _G.xrr_in_condlist_effects then _G.xrr_condlist_proximity = true end
+                return r
+            end
+        end
+    end
+
     -- (2) Reward/economy effects: suppress on peer; on host, after paying the host,
-    --     broadcast the reward subset to every peer.
+    --     broadcast the reward subset to every peer. Gated on xrr_completing_task_id
+    --     so task on_complete rewards (broadcast by xrr_quest_reward) aren't double-paid.
     local wrapped, with_broadcast = 0, 0
     for _, name in ipairs(SUPPRESS_ON_PEER) do
         local orig = xr_effects[name]
@@ -243,6 +268,18 @@ function apply()
                     return orig(actor, npc, p)  -- solo: vanilla verbatim (incl. throw semantics)
                 end
                 if XrrIsClient() and _G.xrr_in_condlist_effects then
+                    -- A give_task the peer reached by physically entering a spatial
+                    -- trigger must be forwarded: the peer's restrictor fires first and
+                    -- its +info sync closes the host's `-info` gate before the host's
+                    -- network-lagged proxy check can fire, so the host never gives it.
+                    -- Forward via QUEST_ACCEPT (65535 = no giver NPC; OnQuestAccept
+                    -- dup-guards). Proximity-gated only: info-gated gives are join-replay,
+                    -- and forwarding one re-gives a task the host already completed.
+                    if name == "give_task" and p and p[1] and _G.xrr_condlist_proximity then
+                        printf("[xrRazom][quest] give_task(proximity) PEER -> forward SendQuestAccept task=%s",
+                            tostring(p[1]))
+                        XrrAlife():SendQuestAccept(p[1], 65535)
+                    end
                     return
                 end
                 local ok, err = pcall(orig, actor, npc, p)

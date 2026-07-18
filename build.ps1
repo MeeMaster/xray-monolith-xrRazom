@@ -34,8 +34,27 @@
     Also pack the optional third-party Ukrainian localization
     ("3rd party mods\UA localization\gamedata") into
     db/mods\11_ua_localization_gamedata.db0 in each install (and the -Zip
-    artifact). Off by default. Skipped under -SkipGamedata. Note: this sets the
-    game language to ukr via localization.ltx.
+    artifact). Off by default. Skipped under -SkipGamedata. Ships the Ukrainian
+    text/ukr string tables only; it does NOT change the installed game language
+    (the localization.ltx override that forced ukr has been removed, so the
+    base game's own language selection stays authoritative).
+
+.PARAMETER ZipLabel
+    Optional label for the -Zip artifact name: xrRazom-<Config>-<ZipLabel>.zip.
+    Defaults to a yyyyMMdd-HHmmss timestamp when omitted. CI passes the git tag
+    or the manually entered build name here.
+
+.PARAMETER NoDeploy
+    Release mode: skip every deploy to the local test installs (exes, Steam/GNS
+    runtime, MCM + scripts, OMF). The engine gamedata db0 is packed into
+    _build\_db\ instead of the install's db/mods, and the three third-party
+    mod db0s (FDDA / UA / xrMPE) are always packed there too, fresh from
+    "3rd party mods\" sources — no -FDDA/-UA/-XrMPE switches needed
+    (-SkipGamedata skips all packing and the zip reuses whatever _build\_db
+    already holds). The -Zip stage takes every .db0 found in _build\_db\.
+    Under -NoDeploy the zip also lands in _build\ (not the repo's parent
+    folder) and missing networking DLLs are a hard error instead of a
+    silent skip.
 
 .PARAMETER XrMPE
     Also pack the optional third-party "xrMPE Animations (Anomaly-GAMMA VOL1.2)"
@@ -58,6 +77,7 @@
     .\build.ps1 -FDDA
     .\build.ps1 -SkipBuild -FDDA -UA
     .\build.ps1 -SkipBuild -XrMPE
+    .\build.ps1 -NoDeploy -Zip
 #>
 param(
     [string] $Config          = "DX11-AVX",
@@ -69,7 +89,9 @@ param(
     [switch] $Zip,
     [switch] $FDDA,
     [switch] $UA,
-    [switch] $XrMPE
+    [switch] $XrMPE,
+    [switch] $NoDeploy,
+    [string] $ZipLabel = ""
 )
 
 Set-StrictMode -Version Latest
@@ -110,6 +132,14 @@ $MSBuild = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBui
 if (-not (Test-Path $MSBuild)) {
     # VS full install path
     $MSBuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe"
+}
+if (-not (Test-Path $MSBuild)) {
+    # Any other VS edition (e.g. Enterprise on GitHub-hosted runners) via vswhere
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        $found = & $vswhere -latest -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
+        if ($found) { $MSBuild = $found }
+    }
 }
 
 # Config → exe name mapping
@@ -173,6 +203,10 @@ function Deploy-Exe([string]$cfg, [string]$binPath) {
     Copy-Item $src $dest -Force
 }
 
+if ($NoDeploy) {
+    Write-Host "`nSkipping test-environment deploy (-NoDeploy)" -ForegroundColor DarkYellow
+} else {
+
 Write-Host "`nDeploying to test environment ..." -ForegroundColor Cyan
 
 # Exes
@@ -204,12 +238,16 @@ if ($SkipSteamDeploy) {
     }
 }
 
+} # end -NoDeploy gate
+
 # ── Pack engine gamedata ──────────────────────────────────────────────────────
 
 $Compressor   = Join-Path $Root "compressor"
 $CompStaging  = Join-Path $Compressor "gamedata"
 $CompressedDb = Join-Path $Compressor "gamedata.db0"
-$DbOut        = "D:\Games\Anomaly xrRazom\db\mods\00_modded_exes_gamedata.db0"
+$LocalDbDir   = Join-Path $Root "_build\_db"
+$DbOut        = if ($NoDeploy) { Join-Path $LocalDbDir "00_modded_exes_gamedata.db0" }
+                else           { "D:\Games\Anomaly xrRazom\db\mods\00_modded_exes_gamedata.db0" }
 
 if ($SkipGamedata) {
     Write-Host "  Skipping engine gamedata pack (-SkipGamedata)" -ForegroundColor DarkYellow
@@ -230,8 +268,10 @@ if ($SkipGamedata) {
         Pop-Location
     }
 
+    $dbOutDir = Split-Path $DbOut -Parent
+    if (-not (Test-Path $dbOutDir)) { New-Item -Path $dbOutDir -ItemType Directory -Force | Out-Null }
     Move-Item $CompressedDb $DbOut -Force
-    Copy-Item $DbOut $PeerDbOut -Force
+    if (-not $NoDeploy) { Copy-Item $DbOut $PeerDbOut -Force }
     Remove-Item $CompStaging -Recurse -Force
 
     Write-Host "  -> $DbOut" -ForegroundColor Gray
@@ -287,8 +327,10 @@ function Deploy-Gamedata-To([string]$gameData, [string]$scriptsDir) {
     Write-Host "  [$label] $($xrrScripts.Count) xrRazom scripts deployed ($pruned pruned)." -ForegroundColor Gray
 }
 
-Deploy-Gamedata-To $GameData $GameScripts
-Deploy-Gamedata-To $PeerData $PeerScripts
+if (-not $NoDeploy) {
+    Deploy-Gamedata-To $GameData $GameScripts
+    Deploy-Gamedata-To $PeerData $PeerScripts
+}
 
 # ── Pack optional third-party mods into db/mods ──────────────────────────────
 # Opt-in only. Instead of deploying ~thousands of loose files, each mod's
@@ -316,11 +358,11 @@ function Pack-OptionalMod([string]$modName, [string]$modGamedata, [string]$dbFil
     $packed = Join-Path $Compressor "gamedata.db0"
     if (-not (Test-Path $packed)) { throw "xrCompress produced no .db0 for $modName" }
 
-    foreach ($mods in @($GameMods, $PeerMods)) {
+    $dbTargets = if ($NoDeploy) { @($LocalDbDir) } else { @($GameMods, $PeerMods) }
+    foreach ($mods in $dbTargets) {
         if (-not (Test-Path $mods)) { New-Item -Path $mods -ItemType Directory -Force | Out-Null }
         Copy-Item $packed (Join-Path $mods $dbFileName) -Force
-        $inst = Split-Path (Split-Path $mods -Parent) -Parent | Split-Path -Leaf
-        Write-Host "  [$inst] -> db/mods/$dbFileName" -ForegroundColor Gray
+        Write-Host "  -> $(Join-Path $mods $dbFileName)" -ForegroundColor Gray
     }
     Remove-Item $packed -Force
     Remove-Item $staging -Recurse -Force
@@ -331,15 +373,17 @@ if ($SkipGamedata) {
         Write-Host "  Skipping optional-mod pack (-SkipGamedata); existing db/mods kept." -ForegroundColor DarkYellow
     }
 } else {
-    if ($FDDA)  { Pack-OptionalMod "FDDA cosmetic mod"        $FddaGamedata  $FddaDbName }
-    if ($UA)    { Pack-OptionalMod "UA localization"          $UaGamedata    $UaDbName }
-    if ($XrMPE) { Pack-OptionalMod "xrMPE GAMMA animations"   $XrmpeGamedata $XrmpeDbName }
+    # -NoDeploy release zips always carry the full third-party set, packed
+    # fresh from "3rd party mods\" sources; deploy builds keep them opt-in.
+    if ($FDDA  -or $NoDeploy) { Pack-OptionalMod "FDDA cosmetic mod"        $FddaGamedata  $FddaDbName }
+    if ($UA    -or $NoDeploy) { Pack-OptionalMod "UA localization"          $UaGamedata    $UaDbName }
+    if ($XrMPE -or $NoDeploy) { Pack-OptionalMod "xrMPE GAMMA animations"   $XrmpeGamedata $XrmpeDbName }
 }
 
 # ── Deploy OMF animations ────────────────────────────────────────────────────
 
 $OmfSrc = Join-Path $Root "xrRazom\gamedata\meshes\actors\modded_stalker_animations"
-if (Test-Path $OmfSrc) {
+if ((Test-Path $OmfSrc) -and (-not $NoDeploy)) {
     foreach ($gd in @($GameData, $PeerData)) {
         $OmfDst = Join-Path $gd "meshes\actors\modded_stalker_animations"
         if (-not (Test-Path $OmfDst)) {
@@ -354,10 +398,11 @@ if (Test-Path $OmfSrc) {
 # ── Zip artifacts ────────────────────────────────────────────────────────────
 
 if ($Zip) {
-    $ts       = Get-Date -Format "yyyyMMdd-HHmmss"
+    $label    = if ($ZipLabel) { $ZipLabel } else { Get-Date -Format "yyyyMMdd-HHmmss" }
     $cfgTag   = if ($All) { "all" } else { $Config }
-    $zipName  = "xrRazom-$cfgTag-$ts.zip"
-    $zipOut   = Join-Path (Split-Path $Root -Parent) $zipName
+    $zipName  = "xrRazom-$cfgTag-$label.zip"
+    $zipDir   = if ($NoDeploy) { Join-Path $Root "_build" } else { Split-Path $Root -Parent }
+    $zipOut   = Join-Path $zipDir $zipName
     $stage    = Join-Path $Root "_build\_zip"
     $stageBin = Join-Path $stage "bin"
     $stageGd  = Join-Path $stage "gamedata"
@@ -387,7 +432,14 @@ if ($Zip) {
     # Always included in the zip, independent of -SkipSteamDeploy.
     foreach ($f in @("steam_api64.dll","steam_appid.txt","GameNetworkingSockets.dll")) {
         $s = Join-Path $XrrBinDir $f
-        if (Test-Path $s) { Copy-Item $s $stageBin -Force }
+        if (Test-Path $s) {
+            Copy-Item $s $stageBin -Force
+        } elseif ($NoDeploy) {
+            # CI must not ship a zip without the networking runtime
+            throw "Networking runtime missing from ${XrrBinDir}: $f"
+        } else {
+            Write-Host "  WARNING: $f not found in $XrrBinDir - zip will lack it." -ForegroundColor Yellow
+        }
     }
 
     # MCM gamedata (scripts + configs + textures)
@@ -418,28 +470,41 @@ if ($Zip) {
         Copy-Item (Join-Path $OmfSrc "*") $OmfStage -Force
     }
 
-    # Optional third-party mods — packed db/mods archives (reuse what the deploy
-    # step just produced in the host install; may be stale under -SkipGamedata).
-    foreach ($opt in @(
-            @{ On = $FDDA;  Db = $FddaDbName },
-            @{ On = $UA;    Db = $UaDbName },
-            @{ On = $XrMPE; Db = $XrmpeDbName })) {
-        if ($opt.On) {
-            $src = Join-Path $GameMods $opt.Db
-            if (Test-Path $src) {
-                Write-Host "  Staging $($opt.Db) ..." -ForegroundColor Gray
-                Copy-Item $src (Join-Path $stageDb $opt.Db) -Force
-            } else {
-                Write-Host "  WARNING: packed $($opt.Db) not found - run without -SkipGamedata first." -ForegroundColor Yellow
+    if ($NoDeploy) {
+        # Take every .db0 staged in _build\_db this run (engine gamedata + the
+        # third-party mod db0s packed fresh from "3rd party mods\" sources).
+        $dbs = @(Get-ChildItem (Join-Path $LocalDbDir "*.db0") -ErrorAction SilentlyContinue)
+        if ($dbs.Count -eq 0) {
+            Write-Host "  WARNING: no .db0 files in $LocalDbDir - zip will lack db/mods." -ForegroundColor Yellow
+        }
+        foreach ($db in $dbs) {
+            Write-Host "  Staging $($db.Name) ..." -ForegroundColor Gray
+            Copy-Item $db.FullName (Join-Path $stageDb $db.Name) -Force
+        }
+    } else {
+        # Optional third-party mods — packed db/mods archives (reuse what the deploy
+        # step just produced in the host install; may be stale under -SkipGamedata).
+        foreach ($opt in @(
+                @{ On = $FDDA;  Db = $FddaDbName },
+                @{ On = $UA;    Db = $UaDbName },
+                @{ On = $XrMPE; Db = $XrmpeDbName })) {
+            if ($opt.On) {
+                $src = Join-Path $GameMods $opt.Db
+                if (Test-Path $src) {
+                    Write-Host "  Staging $($opt.Db) ..." -ForegroundColor Gray
+                    Copy-Item $src (Join-Path $stageDb $opt.Db) -Force
+                } else {
+                    Write-Host "  WARNING: packed $($opt.Db) not found - run without -SkipGamedata first." -ForegroundColor Yellow
+                }
             }
         }
-    }
 
-    # Engine gamedata DB - from the last successful pack (may be stale if -SkipGamedata)
-    if (Test-Path $DbOut) {
-        Copy-Item $DbOut (Join-Path $stageDb "00_modded_exes_gamedata.db0") -Force
-    } else {
-        Write-Host "  WARNING: no $DbOut on disk - zip will lack engine gamedata DB." -ForegroundColor Yellow
+        # Engine gamedata DB - from the last successful pack (may be stale if -SkipGamedata)
+        if (Test-Path $DbOut) {
+            Copy-Item $DbOut (Join-Path $stageDb "00_modded_exes_gamedata.db0") -Force
+        } else {
+            Write-Host "  WARNING: no $DbOut on disk - zip will lack engine gamedata DB." -ForegroundColor Yellow
+        }
     }
 
     Write-Host "  Compressing -> $zipOut" -ForegroundColor Gray

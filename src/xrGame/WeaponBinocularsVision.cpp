@@ -14,6 +14,7 @@
 #include "game_cl_base.h"
 #include "AI/Monsters/BaseMonster/base_monster.h"
 #include "../xrEngine/igame_persistent.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 #define RECT_SIZE	11
 
@@ -178,7 +179,9 @@ void SBinocVisibleObj::Update()
 
 				if (our_inv_owner && others_inv_owner && !monster)
 				{
-					if (IsGameTypeSingle())
+					if (xrr_is_player_dummy(m_object->ID())) // xrRazom: another player's avatar always reads friendly
+						clr = C_ON_FRIEND;
+					else if (IsGameTypeSingle())
 					{
 						switch (RELATION_REGISTRY().GetRelationType(others_inv_owner, our_inv_owner))
 						{

@@ -2,7 +2,7 @@
 #include "pch_script.h"
 #include "xrr_mirror_apply.h"
 #include "xrr_mirror_helpers.h"
-#include "../player/xrr_player_lean.h"
+#include "xrr_mirror_lean.h"
 #include "../ai/xrr_ai_flags.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
@@ -18,12 +18,34 @@ static const bool XRR_TRACE_MONSTER_APPLY = false;
 namespace {
     std::unordered_map<u16, u8>  s_last_ability;
     std::unordered_map<u16, u32> s_shield_particle_time;
+
+    // Sender-timeline mapping for ALIFE_NPC_STATE_BULK. The bulk header carries the
+    // host's timeServer() at sample time; NET deque entries are stamped as
+    // host_ms + offset, where offset is a windowed-min estimate of
+    // (peer timeServer − host_ms). This keeps inter-sample dt equal to the TRUE
+    // host send spacing instead of baking receive jitter + peer frame quantization
+    // into the interp timeline (the engine lerps the deque over a fixed 50 ms
+    // window — at NEAR-band 16 ms spacing, a few ms of receive jitter was a large
+    // relative timing error and fed the per-frame two-sample velocity derives).
+    //
+    // Min-tracking snaps DOWN instantly on any faster arrival (can't beat the true
+    // minimum path delay); a slow upward creep (1 ms/s) tracks clock drift the
+    // other way. Only differences of the two clocks are ever used — no clock sync.
+    struct BulkTimeline
+    {
+        bool valid       { false };
+        s64  offset_ms   { 0 };   // min-tracked (peer timeServer − host_ms)
+        u32  last_tick   { 0 };   // wire-tick ordering guard (unreliable = reorderable)
+        u32  last_creep  { 0 };   // peer time of the last +1 ms drift step
+    };
+    BulkTimeline s_bulk_tl;
 }
 
 void xrr_clear_monster_ability_state()
 {
     s_last_ability.clear();
     s_shield_particle_time.clear();
+    s_bulk_tl = {};   // session boundary — next session re-baselines the timeline
 }
 
 void xrr_erase_monster_ability_state(u16 client_id)
@@ -61,6 +83,7 @@ void xrr_erase_monster_ability_state(u16 client_id)
 #include "ai/monsters/controller/controller.h"
 #include "ai/monsters/controller/controller_psy_hit.h"
 #include "ai/monsters/poltergeist/poltergeist.h"
+#include "ai/monsters/zombie/zombie.h"
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "../Include/xrRender/animation_motion.h"
 #include "../sync/xrr_mirror_map.h"
@@ -110,6 +133,43 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
         // INVARIANT: NET must never be empty, even transiently —
         // CAI_Stalker::net_Export asserts !NET.empty() on the autosave thread.
         const bool has_prev = !mon->NET.empty();
+
+        // Match the engine's render-side lag = NET_Latency (50 ms) so the
+        // oldest compressed entry sits at the current render pointer; bracket
+        // selection succeeds at packet receipt and slide starts immediately.
+        static const u32 COMPRESS_WINDOW_MS = 110;
+
+        // Per-deque monotonicity clamp: a min-snap of the sender-timeline offset
+        // (s_bulk_tl) can move a new stamp behind the previous sample when the
+        // snap exceeds the send spacing. The engine's bracket search assumes
+        // sorted timestamps — nudge forward instead of pushing a backwards entry.
+        //
+        // A LARGE backward step is a different animal: the peer's
+        // Level().timeServer() stepped backward (net_TimeDelta re-sync right
+        // after a level-load reconnect), so every stamp already in the deque is
+        // a FUTURE value on the new clock. Nudging would chain each later
+        // sample onto that dead timeline (+1 ms per packet, forever above the
+        // render pointer) — the engine bracket never selects, NET_Last keeps
+        // its zeroed default, and UpdateCL pins the mirror to the ORIGIN
+        // (2026-07-13 ros invisible-mirror regression). Min-snap jitter is tens
+        // of ms; anything past TIMELINE_RESET_MS is a discontinuity — rewrite
+        // the deque stamps onto the new timeline (positions kept, compress-
+        // window style, same shape as the temporal_jump path below).
+        static const u32 TIMELINE_RESET_MS = 3000;
+        if (has_prev && timestamp_ms <= mon->NET.back().dwTimeStamp)
+        {
+            if (mon->NET.back().dwTimeStamp - timestamp_ms > TIMELINE_RESET_MS)
+            {
+                const u32 base_ts = (timestamp_ms > COMPRESS_WINDOW_MS)
+                    ? timestamp_ms - COMPRESS_WINDOW_MS : 0;
+                const size_t n = mon->NET.size();
+                for (size_t i = 0; i < n; ++i)
+                    mon->NET[i].dwTimeStamp = base_ts + static_cast<u32>(i);
+            }
+            else
+                timestamp_ms = mon->NET.back().dwTimeStamp + 1;
+        }
+
         CCustomMonster::net_update N;
         N.dwTimeStamp   = timestamp_ms;
         N.p_pos         = (mask & AI_POS)    ? pos          : (has_prev ? mon->NET.back().p_pos          : mon->Position());
@@ -136,10 +196,6 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
         // empty window is a crash race.
         static const float TELEPORT_THRESH_M    = 1.f;
         static const u32   TIME_GAP_THRESH_MS   = 200;
-        // Match the engine's render-side lag = NET_Latency (50 ms) so the
-        // oldest compressed entry sits at the current render pointer; bracket
-        // selection succeeds at packet receipt and slide starts immediately.
-        static const u32   COMPRESS_WINDOW_MS   = 110;
         const bool fresh_proxy = mon->NET.size() == 2
             && mon->NET[0].p_pos.distance_to(mon->NET[1].p_pos) < 0.001f;
         const bool spatial_jump = has_prev && (mask & AI_POS)
@@ -213,15 +269,25 @@ void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 /*slot*/, u16 /*client_id
 // the queue instead — state_Fire keeps firing at the weapon's own rate until
 // it catches up, then idles.
 //
-// Shared by both mirror NPCs (NPC_SHOTS) and player proxies (ACTOR_SHOTS) — a
-// CProxyStalker is a CAI_Stalker, so the same replay drives both. One source of
-// truth (declared in xrr_mirror_helpers.h).
+// Shared by mirror NPCs (NPC_SHOTS), player proxies AND actor-class peer
+// avatars (ACTOR_SHOTS) — CInventoryOwner covers everything used, and for an
+// avatar the vanilla non-control-actor gate in SendHitAllowed keeps the replay
+// bullets damage-free just like the mirror-NPC gate does for stalkers. One
+// source of truth (declared in xrr_mirror_helpers.h).
 // -----------------------------------------------------------------------------
-void fire_mirror_shells(XrrNetManager* mgr, CAI_Stalker* st, u8 shells)
+void fire_mirror_shells(XrrNetManager* mgr, CInventoryOwner* st, u8 shells)
 {
     if (shells == 0) return;
     CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(st->inventory().ActiveItem());
     if (!w) return;  // knife / missile / no weapon — those never emit OnShot on the host
+
+    // Underbarrel GL rides this same channel, no special case: the WPN_STATE_EDGE
+    // eSwitch absolute put the dummy's weapon in grenade mode (join-seed:
+    // apply_equipped's gl_mode), the refill
+    // below fills the (swapped-in) GL magazine + re-attaches the rocket, and
+    // Action(kWPN_FIRE) resolves to a REAL local LaunchGrenade — the grenade
+    // flies and explodes here, damage-gated at CExplosive::Explode by the
+    // mirror-initiator gates (frag suppression + target-aware blast).
 
     // Force the magazine to full each shell: the GOAP reload top-up is dead on
     // mirrors and state_Fire halts on an empty magazine, so a backlog built up by
@@ -246,6 +312,16 @@ void fire_mirror_shells(XrrNetManager* mgr, CAI_Stalker* st, u8 shells)
         w->SetQueueSize(static_cast<int>(shells));
         st->inventory().Action(kWPN_FIRE, CMD_START);
     }
+}
+
+// One source of truth for both call sites (xrr_ai_broadcast.cpp's scope
+// tier, xrr_net_manager.cpp's crow-bubble extension).
+bool xrr_dummy_is_scoped(CObject* dummy)
+{
+    auto* iown = smart_cast<CInventoryOwner*>(dummy);
+    if (!iown) return false;
+    auto* w = smart_cast<CWeapon*>(iown->inventory().ActiveItem());
+    return w && w->IsZoomed();
 }
 
 // -----------------------------------------------------------------------------
@@ -743,8 +819,52 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return;  // level gone (main-menu path) — discard
 
-    [[maybe_unused]] u32 server_tick = rd.r_u32();
-    u16 count = rd.r_u16();
+    u32 server_tick = rd.r_u32();
+    u32 host_ms     = rd.r_u32();   // host sample clock (sender timeline, see s_bulk_tl)
+    u16 count       = rd.r_u16();
+
+    // Wire-tick ordering guard: the bulk rides an unreliable channel, so packets can
+    // arrive reordered. Applying an older tick after a newer one would push stale
+    // positions and non-monotonic timestamps into the NET deques — drop it whole.
+    // A huge backward jump (host tick counter reset, e.g. XrrAiBroadcast::reset on
+    // level transition) is accepted rather than dropped; only last_tick re-anchors
+    // here — the clock offset stays valid (host timeServer doesn't reset with the
+    // tick), and true session boundaries reset all of s_bulk_tl via
+    // xrr_clear_monster_ability_state.
+    if (s_bulk_tl.valid)
+    {
+        const u32 last = s_bulk_tl.last_tick;
+        if (server_tick == last) return;                          // duplicate
+        if (server_tick < last && last - server_tick < 10000) return;  // reordered stale
+    }
+    s_bulk_tl.last_tick = server_tick;
+
+    // Map the host sample clock onto the peer timeline (min + creep, see s_bulk_tl).
+    const u32 now_ms = Level().timeServer();
+    const s64 raw    = s64(now_ms) - s64(host_ms);
+    if (!s_bulk_tl.valid)
+    {
+        s_bulk_tl.valid      = true;
+        s_bulk_tl.offset_ms  = raw;
+        s_bulk_tl.last_creep = now_ms;
+    }
+    else if (raw < s_bulk_tl.offset_ms)
+        s_bulk_tl.offset_ms = raw;
+    else if (raw - s_bulk_tl.offset_ms > 3000)
+    {
+        // Host clock stalled (pause / long hitch) or a multi-second outage: the
+        // 1 ms/s creep would leave stamps seconds in the past (permanent
+        // extrapolation-hold). Rebaseline hard; min-tracking re-tightens on the
+        // next normally-paced packets.
+        s_bulk_tl.offset_ms  = raw;
+        s_bulk_tl.last_creep = now_ms;
+    }
+    else if (now_ms - s_bulk_tl.last_creep >= 1000)
+    {
+        ++s_bulk_tl.offset_ms;
+        s_bulk_tl.last_creep = now_ms;
+    }
+    const u32 stamp_ms = static_cast<u32>(s64(host_ms) + s_bulk_tl.offset_ms);
 
     for (u16 i = 0; i < count; ++i)
     {
@@ -807,24 +927,56 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);
         if (!mon) continue;
 
-        // Apply NET deque update for interpolation. AI broadcast is already 20 Hz
-        // throttled at the sender, so receive-time stamping is acceptable here;
-        // PLAYER_STATE uses an explicit translated send-time instead.
+        // Apply NET deque update for interpolation, stamped on the mapped sender
+        // timeline (stamp_ms) so inter-sample dt is the true host send spacing.
         // NPCs don't lean — pass roll=0; PLAYER_LEAN is never set in AI broadcast.
         apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, 0.f, health,
-                         Level().timeServer());
+                         stamp_ms);
 
-        // Keep the mirror TRANSFORM tracking the stream even when the engine has
-        // the object dormant: UpdateCL (which applies the NET deque to the XFORM)
-        // is skipped when processing_enabled() is false, so an off-camera mirror
+        // Keep the mirror TRANSFORM tracking the stream when the engine has the
+        // object DORMANT: UpdateCL (which applies the NET deque to the XFORM) is
+        // skipped when processing_enabled() is false, so an off-camera mirror
         // would freeze at its spawn point while the deque advances. Push the
         // streamed position straight to the XFORM + spatial DB here in the apply
-        // path (always runs), which also relocates the mirror back into
-        // processing range; on-camera, UpdateCL overwrites this same-frame with
-        // the smooth lerp — no jitter. Guarded like the engine's own
-        // translate_over (alive + not anim-movement-controlled, which owns the XFORM).
-        if ((mask & AI_POS) && mon->g_Alive() && !mon->animation_movement_controlled())
+        // path, which also relocates the mirror back into processing range.
+        //
+        // DORMANT-ONLY: for a processed (on-camera) mirror this raw push is the
+        // NEWEST packet position — ~interp-latency AHEAD of the smoothed
+        // NET_Last. The dispatch pump runs inside CActor::UpdateCL, so any
+        // mirror whose UpdateCL ran earlier in the same frame would RENDER that
+        // raw position for one frame and snap back to the smooth lerp on the
+        // next — a per-packet one-frame forward/back micro-twitch. Processed
+        // mirrors are driven exclusively by UpdateCL's bracket interpolation.
+        // Guarded like the engine's own translate_over (alive + not
+        // anim-movement-controlled, which owns the XFORM).
+        //
+        // STALE-UpdateCL fallback (2026-07-13 ros regression, round 2): the
+        // dormant-only gate assumed "processing_enabled() ⇒ UpdateCL drives the
+        // XFORM". Probe-disproven — mirrors spawned around a level transition
+        // can sit with proc=1, healthy NET brackets, and an UpdateCL that never
+        // runs (scheduled-but-not-processed: shedule_Update trims their deque
+        // while the XFORM stays at the zeroed/spawn transform — polter pinned
+        // at the origin for 3+ min). m_dwCurrentTime is stamped on every
+        // mirror UpdateCL pass (the shedule_Update stamp is below the mirror
+        // early-return), so a stale stamp = UpdateCL is NOT driving this
+        // object — push from the apply path, exactly like dormancy. Healthy
+        // processed mirrors have a frame-fresh stamp and keep the
+        // no-micro-twitch behaviour.
+        const u32  now_dev = Device.dwTimeGlobal;
+        const bool updatecl_stale = (now_dev < mon->m_dwCurrentTime)          // garbage/unset stamp
+            || (now_dev - mon->m_dwCurrentTime > 500);
+        if ((mask & AI_POS) && mon->g_Alive() && !mon->animation_movement_controlled()
+            && (!mon->processing_enabled() || updatecl_stale))
         {
+            // Facing too: UpdateCL is the ONLY other place body yaw reaches the
+            // XFORM (rotateY(NET_Last.o_model)), so a mirror stuck in this state
+            // — dormant, or the scheduled-but-not-processed post-transition limbo
+            // — kept its spawn-time heading forever. Most visible on standing
+            // NPCs: position never changes, so the frozen rotation is the whole
+            // artifact. rotateY rebuilds the rotation block; translate_over
+            // restores position after (same order as CCustomMonster::UpdateCL).
+            if (mask & AI_YAW)
+                mon->XFORM().rotateY(body_yaw);
             mon->XFORM().translate_over(pos);
             mon->spatial_move();
 
@@ -841,12 +993,10 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
                 polter->ability()->update_frame();
         }
 
-        // Install upper-body bone callbacks so the mirror tilts its spine when
-        // aiming in danger state instead of only rotating its head. Idempotent
-        // and self-heals once kinematics is loaded; same callbacks used for
-        // player dummies (lean is always 0 here, only the danger-state pitch
-        // contribution is used).
-        xrr_install_player_lean(obj);
+        // Install upper-body bone callbacks so the mirror's spine rolls with
+        // its NET_Last.o_torso.roll (Q/E lean data) instead of staying rigid.
+        // Idempotent and self-heals once kinematics is loaded.
+        xrr_install_mirror_lean(obj);
 
         // Apply health directly (for HUD indicators). Guard on g_Alive(): the
         // reliable NPC_DIED already ran Die() → SetfHealth(-1) and built the
@@ -1000,6 +1150,16 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
 
     if (is_add_anim)
     {
+        // Dormant mirror (processing disabled → UpdateCL skipped) never runs
+        // animation().update(), so queued clips never start and never pop, while
+        // the host's idle chain keeps re-adding one clip per cycle — the queue
+        // is pure backlog the mirror would visibly chew through clip-by-clip on
+        // wake (stuck sitting while sliding). Nothing is playing, so the latest
+        // add IS the host's current truth: replace, don't append. The clear
+        // broadcasts nothing here — the sender inside is host-gated.
+        if (!st->processing_enabled())
+            st->animation().clear_script_animations();
+
         st->animation().add_script_animation(anim_name, mix_in_or_hand, use_movement_ctrl);
         if (trace)
             Msg("[xrRazom][AI-trace][PEER SCRIPT_ANIM add %s id=%u] anim=%s hand=%d move_ctrl=%d",
@@ -1052,6 +1212,8 @@ void xrr_send_monster_jump_end         (u16 id) { xrr_send_monster_control_edge(
 void xrr_send_monster_rotation_jump_end(u16 id) { xrr_send_monster_control_edge(id, MCE_ROT_JUMP_END); }
 void xrr_send_monster_psy_hit_end      (u16 id) { xrr_send_monster_control_edge(id, MCE_PSY_HIT_END); }
 void xrr_send_monster_threaten_end     (u16 id) { xrr_send_monster_control_edge(id, MCE_THREATEN_END); }
+void xrr_send_zombie_fake_death_begin  (u16 id, u8 triple_idx) { xrr_send_monster_control_edge(id, MCE_FAKE_DEATH_BEGIN, triple_idx); }
+void xrr_send_zombie_fake_death_end    (u16 id) { xrr_send_monster_control_edge(id, MCE_FAKE_DEATH_END); }
 
 // Peer-side replay.  Resolve the mirror once (MirrorRegistry sync-uid → client_id,
 // same as ALIFE_NPC_STATE_BULK apply), then per-action smart_cast + capturer
@@ -1147,6 +1309,26 @@ void xrr_handle_monster_control_edge(XrrReader& rd)
         if (!jc_thr) return;
         if (bm->control().get_capturer(ControlCom::eControlAnimation) != jc_thr) return;
         jc_thr->notify_end();
+        break;
+    }
+    case MCE_FAKE_DEATH_BEGIN:
+    {
+        CZombie* zombie = smart_cast<CZombie*>(obj);
+        if (!zombie) return;
+        // Vanilla ta_activate keeps its own check_start_conditions gate (no-op if
+        // the animation control is captured — same single-miss policy as above).
+        // No move().stop(): mirror position is host-streamed, movement AI is cut.
+        zombie->com_man().ta_activate(
+            zombie->anim_triple_death[arg % FAKE_DEATH_TYPES_COUNT]);
+        break;
+    }
+    case MCE_FAKE_DEATH_END:
+    {
+        CZombie* zombie = smart_cast<CZombie*>(obj);
+        if (!zombie) return;
+        // fake_death_stand_up()'s internal ta_is_active(anim_triple_death[i])
+        // scan is the capturer guard for this edge.
+        zombie->fake_death_stand_up();
         break;
     }
     default:

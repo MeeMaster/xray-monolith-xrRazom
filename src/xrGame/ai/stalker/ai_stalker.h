@@ -275,11 +275,6 @@ public:
 	void DropItemSendMessage(CObject* O);
 	bool bfCheckForNodeVisibility(u32 dwNodeID, bool bIfRyPick = false);
 	virtual ALife::ERelationType tfGetRelationType(const CEntityAlive* tpEntityAlive) const;
-	virtual bool is_proxy_player() const { return false; }
-	// CProxyStalker overrides to expose its remote-velocity sample.  Default
-	// returns false → callers fall back to NET-sample-delta derivation.  Used
-	// by the velocity-feed block in UpdateCL.
-	virtual bool get_remote_velocity(Fvector& /*out*/) const { return false; }
 	virtual const SRotation Orientation() const;
 	virtual const MonsterSpace::SBoneRotation& head_orientation() const;
 
@@ -898,6 +893,12 @@ public:
 	// control.  Field is harmless on host (host code never reads it).
 public:
 	u16 m_xrr_aim_target_host_id { 0xFFFF };
+
+	// xrRazom: mirror-only — wall time (Device.dwTimeGlobal) the two-sample wire
+	// speed first read "stopped"; 0 = moving. UpdateCL's fast-stop downgrade fires
+	// only after the reading persists, so one noisy sample can't flip the gait to
+	// Stand (the same-leg stumble trigger). Harmless on host (never read there).
+	u32 m_xrr_stop_since { 0 };
 
 public:
 DECLARE_SCRIPT_REGISTER_FUNCTION

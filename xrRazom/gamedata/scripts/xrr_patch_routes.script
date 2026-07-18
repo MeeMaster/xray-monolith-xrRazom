@@ -2,39 +2,15 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Level-transition route accessibility sync.
-
-  The vanilla ui_sr_teleport gate (ui_sr_teleport.script:25-31) blocks a
-  transition unless ONE of:
-    * alife_storage_manager.get_state().opened_routes == true  -- the
-      "Accessible zone" new-game modifier (unlocks every route), OR
-    * txr_routes.scan_route(name)        -- the player's faction default routes
-      (resolved locally per-machine — no sync needed), OR
-    * mlr_utils.load_var("routes_"..name) -- an individually-discovered route.
-
-  The flag and per-route discovery are otherwise host-only state, so a joining
-  peer hits "Unknown path".  We sync both:
-
-    * opened_routes flag — carried in the JOIN_ROUTES bulk at join (host→peer).
-    * per-route discovery — bulk at join PLUS any↔any mid-game deltas.
-
-  Model — monkey-patch + host-authoritative fan-out:
-    apply() wraps txr_routes.open_route.  A genuine local open applies via the
-    saved original then announces it on the wire (SendRouteOpened).  Inbound
-    routes (bulk + delta) apply via the SAVED original — never the wrapper — so
-    they never re-announce.  That structural rule makes the path loop-free with
-    no guard flag (C++ side does host re-broadcast to all peers except sender).
-
-  Mid-game deltas show the vanilla "New path discovered" notification + sound on
-  recipients; the join bulk applies silently.
+  Level-transition route accessibility sync: the opened_routes flag and
+  per-route discovery are host-only state, so a joining peer hits
+  "Unknown path".  Synced via a JOIN_ROUTES bulk at join + any↔any deltas.
 ]]
 
 -- Saved vanilla txr_routes.open_route, captured in apply().
 local _orig_open_route = nil
 
--- Wrapped txr_routes.open_route: apply locally (vanilla), then announce.
--- Internal txr_routes callers (open_route_and_money_* guide dialogs) and
--- external callers (xrr_patch_pda, dialogs_lostzone) all route through here.
+-- Wrapped txr_routes.open_route: apply via the original, then announce.
 local function open_route_wrapper(map1, map2, no_msg)
     _orig_open_route(map1, map2, no_msg)
     if map1 and map2 and XrrNet() and (XrrIsHosted() or XrrIsConnected()) then
@@ -44,11 +20,8 @@ end
 
 -- ── C++ → Lua handlers ───────────────────────────────────────────────────
 
--- Mid-game delta receive (host re-broadcast or peer-origin via host).  Apply
--- through the SAVED original (no re-announce) with no_msg=false so the player
--- gets the vanilla "New path discovered" notification + route_opened sound.
--- Vanilla open_route only notifies when it actually adds a new spot, so an
--- already-open route is a silent no-op.
+-- Mid-game delta receive.  Applies via the SAVED original — never the
+-- wrapper — so inbound routes never re-announce (loop-free without a guard).
 function OnRouteOpened(map1, map2)
     if not (_orig_open_route and map1 and map2) then return end
     _orig_open_route(map1, map2, false)
@@ -56,10 +29,8 @@ function OnRouteOpened(map1, map2)
         .. tostring(map1) .. " <-> " .. tostring(map2))
 end
 
--- Open every connected route locally and silently (no broadcast, no
--- notification) — mirrors txr_routes' unlock_all_routes debug.  Route topology
--- is static and identical on both machines, so the peer derives the full set
--- itself rather than shipping it on the wire.
+-- Open every connected route locally + silently.  Route topology is static
+-- and identical on both machines, so the peer derives the set itself.
 local function open_all_routes_local()
     if not (_orig_open_route and txr_routes) then return 0 end
     local couples = txr_routes.list_map(false, true, true) or {}
@@ -74,15 +45,9 @@ local function open_all_routes_local()
     return n
 end
 
--- Phase B bulk receive, peer side.  Two cases:
---   opened == true  ("Accessible zone"): set the flag AND open every route so
---     the PDA map spots appear.  Setting the flag alone is not enough — the
---     per-restrictor spot-add (se_zones.script se_restrictor:on_register, gated
---     on opened_routes) already ran at the peer's game load when the flag was
---     still nil, so no spots exist.  Opening every route now adds them via
---     level.map_add_object_spot_ser, matching the host's fully-opened state.
---   opened == false: open only the host's individually-discovered routes.
--- Both apply silently (no notification cascade for a late joiner).
+-- Join bulk receive, peer side.  For opened==true the flag alone adds no PDA
+-- spots (se_restrictor:on_register already ran with the flag unset), so open
+-- every route as well.  All applies are silent (late joiner).
 function OnRouteBulk(opened, route_pairs)
     if opened then
         alife_storage_manager.get_state().opened_routes = true
@@ -108,11 +73,8 @@ end
 
 -- ── Host-side collector for the JOIN_ROUTES bulk ─────────────────────────
 
--- Returns { opened_routes = <bool>, routes = { {map1,map2}, ... } }.
--- When opened_routes is true every route is already open, so the route list is
--- left empty (the peer's flag covers it).  Otherwise enumerate every connected
--- map couple and include the discovered ones.  Consumed by
--- XrrRouteSync::emit_join_bulk.
+-- Returns { opened_routes = <bool>, routes = { {map1,map2}, ... } } for
+-- XrrRouteSync::emit_join_bulk.  When the flag is true the list stays empty.
 function xrr_collect_open_routes()
     local st  = alife_storage_manager.get_state()
     local out = { opened_routes = (st.opened_routes == true), routes = {} }
@@ -135,8 +97,7 @@ end
 
 -- ── Lifecycle ─────────────────────────────────────────────────────────────
 
--- Installed from xrr_callbacks.on_game_start.  txr_routes loads at script-load,
--- so the module-load capture here is safe (same pattern as xrr_patch_teleport).
+-- Installed from xrr_callbacks.on_game_start.
 function apply()
     if not (txr_routes and type(txr_routes.open_route) == "function") then
         log("[xrRazom] route sync: txr_routes.open_route missing — skipped")

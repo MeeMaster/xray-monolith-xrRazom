@@ -11,6 +11,7 @@
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "object_broker.h"
 #include "alife_human_brain.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 
 #ifndef AI_COMPILER
@@ -126,6 +127,9 @@ xr_string TranslateName(LPCSTR nameStr)
 	if (!strstr(nameStr, ":lname_"))
 	{
 		ret = (*CStringTable().translate(nameStr));
+		// xrRazom: record display-name → raw-key so co-op news broadcasts can
+		// rebuild sender names in each peer's locale (sync/xrr_news_i18n).
+		xrr_note_name_translation(nameStr, ret.c_str());
 		return ret;
 	}
 
@@ -142,6 +146,8 @@ xr_string TranslateName(LPCSTR nameStr)
 	ret += " ";
 	ret += (*CStringTable().translate(lname));
 
+	// xrRazom: same recording for generated "first:lname" pair names.
+	xrr_note_name_translation(nameStr, ret.c_str());
 	return ret;
 }
 

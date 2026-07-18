@@ -97,7 +97,78 @@
 //      byte (bit0 = registered_with_warfare) so peers render warfare-registered
 //      squads with the campaign-map rules (whole-map / fog-of-war, no PDA gate,
 //      per-peer warfare options) instead of the normal same-level PDA display.
-static constexpr u8 XRR_PROTOCOL_VERSION = 35;
+//  36: NPC_LOCK_RESULT grant gains a trailing NPC pstor snapshot (u16 count +
+//      key/value entries) so peer-side dialog preconditions (wounded_state,
+//      victim_surrender, mod save_var flags) match the host before the talk
+//      window builds its phrase list.
+//  37: new WPN_STATE_EDGE (0x9A) — one reliable, ordered CWeapon::SwitchState edge
+//      for the player's held weapon (reload / GL-toggle / bore) replaces the
+//      per-tick AI_WEAPON_STATE reload delta on PLAYER_STATE and the per-equip
+//      gl_mode absolute on PLAYER_EQUIPPED; both retire into join-seed absolutes
+//      (send_full now sets AI_WEAPON_STATE, gl_mode stays in the equip snapshot).
+//  38: WPN_STATE_EDGE additionally carries the held grenade/bolt's eThrowStart /
+//      eThrow edges (sub_state = XRR_WSE_SUB_MISSILE sentinel, CMissile::SwitchState
+//      relay) so the avatar's throw wind-up + swing start when the sender's do;
+//      the FLAG_RELOAD missile-eReady repurpose retires from PLAYER_STATE. Also
+//      fixes the GL toggle: eSwitch now relays from the SwitchMode() success
+//      branch (not SwitchState's raced idle sample) with the ammo_type byte
+//      repurposed as the post-flip gl_mode absolute. Wire shape unchanged, but a
+//      37 install would misread a missile edge as a weapon reload (the two state
+//      enums collide numerically) and misapply eSwitch toggles — hard-reject.
+//  39: ALIFE_NPC_STATE_BULK header gains u32 host_ms (host timeServer() at sample
+//      time) between the tick and the entry count. The peer stamps mirror NET
+//      deque samples on this sender timeline (windowed-min offset mapping) instead
+//      of receive time, removing network jitter / frame quantization from the
+//      interpolation timeline; the wire tick doubles as a reorder guard.
+//  40: MONSTER_CONTROL_EDGE gains MCE_FAKE_DEATH_BEGIN/END (zombie knockdown
+//      fall + stand-up relay). Payload shape unchanged — a 39 install would
+//      just log unknown-action, but bump per any-wire-change rule.
+//  41: new TRANSITION_PENDING (0x9B) — any↔any accept-time notice that a level
+//      transition is pending; every other player fades + input-locks until its
+//      own LOAD_LEVEL reload (15s timeout backstop). Empty payload.
+//  42: new PLAYER_NAME_CHANGE (0x9C) — mid-session host-validated rename
+//      (sub-action u8: REQUEST peer→host / NOTIFY host→all / REJECT host→one).
+//  43: WARFARE_TIP semantic change — payload carries the smart's raw name
+//      (peer composes/translates the capture message in its own locale)
+//      instead of host-resolved display text.
+//  44: GAME_NEWS payload change — caption/text travel as string-table parts
+//      lists (translation-journal decompile, sync/xrr_news_i18n.h) so each
+//      peer rebuilds the notification in its own locale; literal fallback
+//      spans keep the old behavior for unmatched content.
+//  45: map-spot hints travel as xrr_news_i18n parts instead of flat text:
+//      MAP_SPOT_DELTA STASH_ADD + STERRAIN_ADD, JOIN_STASH_SPOTS and
+//      JOIN_MAP_SPOTS entries (role entries write an empty parts list). The
+//      stash capture also reads the RAW map-location hint (GetHintRaw), so
+//      plain string-ID hints keep localizing via the peer's display-time
+//      GetHint.
+//  46: ALIFE_ENTITY_ONLINE + ALIFE_ONLINE_BULK entries gain f32 body yaw
+//      (rotateY convention, after the position triple) so mirrors spawn
+//      already facing the host's heading instead of the world default.
+//  47: PEER_ANIM flags gain bit 0x10 (play a full-body-authored clip as a
+//      torso-only overlay) — consumable smoke now mirrors as the stock
+//      stoya_kurit_in2 drag instead of xrr_use_smoke.
+//  48: WPN_STATE_EDGE additionally carries the knife's eFire/eFire2 melee
+//      swing edges (knife-only sender allowlist in CWeapon::SwitchState);
+//      the avatar replays them through its knife's native machine so peer
+//      stabs animate in third person (light vs heavy attack clips).
+//  49: new DISGUISE_RESTORE (0x92) — host → one peer at proxy (re)spawn:
+//      re-apply a persisted disguise onto the recreated actor and ARM the
+//      peer's disguise reporter (always sent; empty = not disguised).
+//      Inserted at the end of the disguise section, shifting RF_BIND..
+//      PLAYER_NAME_CHANGE up by one (0x93..0x9D).
+static constexpr u8 XRR_PROTOCOL_VERSION = 49;
+
+// Mod release version (semver-ish display string). Independent of
+// XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag
+// shown in the main-menu/loading-screen brand (string_table.cpp) and sent
+// over HELLO as mod_ver (currently informational only; the peer doesn't
+// reject on it — proto_ver + config fingerprint already gate compatibility).
+static constexpr pcstr XRR_MOD_VERSION = "1.0";
+
+pcstr xrr_mod_version()
+{
+    return XRR_MOD_VERSION;
+}
 
 // CRC32 over the entire merged config (pSettings). Host and peer each compute
 // their own; a difference means the two installs run different addon configs,
@@ -151,7 +222,7 @@ void xrr_send_hello(HSteamNetConnection conn, u64 snetid, pcstr nickname)
 {
     XrrWriter w;
     w.w_u8(XRR_PROTOCOL_VERSION);
-    w.w_str("0.1.0");       // mod_version
+    w.w_str(XRR_MOD_VERSION);  // mod_version
     w.w_u32(0);             // capabilities (reserved)
     w.w_u64(snetid);
     w.w_str(nickname);
@@ -216,9 +287,9 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         }
     }
 
-    // max_players is the total slot count including the host, so peers cap at max-1.
+    // max_players is the peer slot count (the host is not counted), so peers cap at max.
     const int cap = mgr.max_players();
-    if (cap > 0 && static_cast<int>(players.peers().size()) >= cap - 1)
+    if (cap > 0 && static_cast<int>(players.peers().size()) >= cap)
     {
         Msg("[xrRazom] HELLO rejected: session full (%d peers, max_players=%d)",
             (int)players.peers().size(), cap);

@@ -21,13 +21,9 @@ local function on_game_load()
             .. " money=" .. tostring(m))
     end
 
-    -- Peer faction fix: axr_main.config write in OnLoadLevel doesn't survive the
-    -- new_game() Lua VM restart. Use the C++ pending_join faction (survives restart)
-    -- to apply the correct community and default_faction.
-    -- XrrIsConnected gate: the pending faction is only meaningful mid-join; a SOLO
-    -- new game must never inherit it (end_session also clears it now, this is belt).
-    -- NOT cleared after apply — OnJoinPreComplete's xrr_reconstruct_drx_state still
-    -- reads PendingJoinFaction later in the same join.
+    -- Peer faction fix: axr_main.config writes don't survive the new_game() Lua VM
+    -- restart, so apply the C++ pending_join faction instead. Connected-only — a solo
+    -- new game must never inherit it. C++ owns pending_join's lifetime; Lua only reads.
     if comm == "actor" and XrrIsConnected and XrrIsConnected() then
         local pf = XrrNet():PendingJoinFaction()
         if pf and pf ~= "" then
@@ -40,33 +36,17 @@ local function on_game_load()
 end
 
 local function actor_on_first_update()
-    -- Idempotent: the guard calls this FIRST (before the chain), and it's also still
-    -- registered IN the chain — whichever reaches it first wins, the other no-ops (so
-    -- RestoreSettings/activate_hud don't double-run).
+    -- Idempotent: called both by the guard and from the callback chain; first one wins.
     if _G.GameLoaded then return end
-    -- Flip the dispatch gate here, from the actor's vanilla first-update, for ALL
-    -- roles (host/solo/peer). This deliberately FOLLOWS the actor binder coming alive
-    -- rather than racing ahead of it from C++: opening the gate early (on bReady) ran
-    -- the peer's Phase-B restore/reconcile/mirror-spawns during the actor load window
-    -- and left the binder un-scheduled (actor_on_update stopped firing → EA consume
-    -- hung with the movement-lock stuck). See the [peer consume lock] memory note.
-    --
-    -- _G prefix is required: bare `GameLoaded` would write to xrr_callbacks's module
-    -- env, leaving xrr_core's _G.GameLoaded at false. RestoreSettings (defined in
-    -- xrr_core) then reads false and short-circuits before pushing settings to the DLL.
+    -- The dispatch-gate flip must FOLLOW the actor binder's first update — flipping
+    -- earlier from C++ runs the peer's Phase-B work during the load window and leaves
+    -- the binder un-scheduled.
+    -- _G prefix required: a bare write lands in this module's env, not xrr_core's global.
     _G.GameLoaded = true
     XrrNet():SetGameLoaded(true)
     RestoreSettings()
     xrr_peer_hud.activate_hud()   -- peer health HUD: slim list above the companion HUD
 
-    -- Re-anchor the join task-restore mute window to gameplay-resume (now). The
-    -- restore gives ran during the load screen, but the "Mission updated" burst
-    -- only fires once the level resumes — i.e. here, at first-update — so the
-    -- silence window must start counting from this point, not from give-time, or
-    -- a long press-any-key dwell drains it before the burst. No-op when nothing is
-    -- queued (host / no restore). See arm_task_restore_silence in xrr_net_client.
-    -- TEMP DISABLED (observing the "Mission updated" burst without the re-anchor):
-    -- if _G.XrrTaskRestoreSilenceTick then _G.XrrTaskRestoreSilenceTick() end
 
     -- Deferred: set_character_name triggers ALife serialization which re-enters Lua.
     CreateTimeEvent(0, "xrr_set_charname", 0, function()
@@ -83,11 +63,6 @@ local function actor_on_sleep(hour)
     XrrPlayers():SendPeerAnim("sleep_idle_0", 1.6, "")
 end
 
--- actor_on_item_use is handled entirely in C++ now (xrr_on_actor_item_use,
--- called from CInventory::Eat; classifier + FDDA items_anm_dummy skip ported to
--- xrr_player_sync.cpp). The Lua handler + its IsFood/IsTablets/… helpers were
--- removed with it.
-
 local function actor_on_interaction(temp, _, section)
     if not (XrrIsHosted() or XrrIsConnected()) then return end
     if temp == "mutants" then
@@ -95,20 +70,28 @@ local function actor_on_interaction(temp, _, section)
     end
 end
 
--- Host-side: make peer proxies visible to the helicopter combat AI.
---
--- heli_combat:find_valid_target / heli_binder:on_hit both resolve targets through
--- db.storage[id].object and only scan ids present in db.heli_enemies. The proxy
--- (CProxyStalker) has no Lua binder, so it never gets a db.storage entry and is
--- never in db.heli_enemies — which is why a hostile heli ignores the peer and
--- doesn't react when the peer shoots it (bind_heli.script:214 bails when
--- db.storage[enemy_id].object is nil). We mirror what db.add_obj/db.add_enemy do
--- for a normal NPC: a minimal { object = <proxy> } storage entry (all real
--- db.storage iterations nil-check .object, so this is safe) + heli_enemies
--- membership. is_enemy (patched in xrr_patch_common) still gates actual hostility.
--- Host-only: heli combat runs only on the host; the peer's heli is a dumb mirror.
+-- Host-side: make peer proxies targetable by the helicopter combat AI. CProxyStalker
+-- has no Lua binder, so it never enters db.storage / db.heli_enemies — the only places
+-- heli combat resolves targets from. Mimic db.add_obj/db.add_enemy for each proxy;
+-- is_enemy (patched in xrr_patch_common) still gates actual hostility.
 local _heli_proxy_ids = {}
 local _heli_proxy_t   = 0
+
+-- Drop tracked proxies not in `seen` so the heli scan never dereferences a
+-- released object (heli_combat.find_valid_target calls :alive() on
+-- db.storage[id].object).
+local function heli_drop_stale(seen)
+    for cid in pairs(_heli_proxy_ids) do
+        if not seen[cid] then
+            for j = #db.heli_enemies, 1, -1 do
+                if db.heli_enemies[j] == cid then table.remove(db.heli_enemies, j) end
+            end
+            db.storage[cid] = nil
+            _heli_proxy_ids[cid] = nil
+        end
+    end
+end
+
 local function heli_sync_proxy_targets()
     if not XrrIsHosted() then return end
     local now = time_global()
@@ -132,42 +115,34 @@ local function heli_sync_proxy_targets()
         end
     end
 
-    -- Drop proxies that went away (disconnect / level change) so the heli scan
-    -- never dereferences a released object.
-    for cid in pairs(_heli_proxy_ids) do
-        if not seen[cid] then
-            for j = #db.heli_enemies, 1, -1 do
-                if db.heli_enemies[j] == cid then table.remove(db.heli_enemies, j) end
-            end
-            db.storage[cid] = nil
-            _heli_proxy_ids[cid] = nil
-        end
-    end
+    heli_drop_stale(seen)
 end
 
--- xrRazom OWNS bind_stalker_ext.actor_on_first_update — a plain module fn, field-looked-up at
--- bind_stalker:218, so the patch genuinely intercepts (unlike an actor_binder:update class-method
--- swap, which luabind never routes through the live binder — proven inert in capture). The vanilla
--- first-update fans this out via SendScriptCallback → make_callback to every registered callback
--- with NO pcall isolation, in nondeterministic order. We PROVED a third-party callback can
--- hard-abort that chain: FDDA's ea_prefetcher first-update stalled then escaped with a
--- Lua-UNCATCHABLE error (our pcall never returned), taking down every
--- later callback + the vanilla body, stranding our gate (peer "empty world"; host inbound pile-up).
--- The root is fixed in ea_prefetcher itself; THIS guard is in-depth insurance for the next such mod.
---
--- Since the abort can be hard (not a Lua error), pcall-ing the chain can't save the gate — it
--- didn't. So flip the gate FIRST, before running the chain: then however the chain dies (Lua error
--- OR hard escape), the gate is already open. We run from inside the binder's first update
--- (bind_stalker:218), binder alive and past object_binder.update, so the flip still FOLLOWS the
--- binder — the 182726bc danger was flipping EARLY from C++ before the binder was scheduled; this is
--- not that. actor_on_first_update early-returns if GameLoaded is set, so the still-registered chain
--- callback can't double-run it. The pcall around the chain stays: it contains a Lua-CATCHABLE abort
--- so the vanilla body can still complete; a hard escape just propagates (the misbehaving mod's
--- problem), but our gate is already safe above it.
+-- Called from OnPlayerDisconnected: the released proxy must leave
+-- db.heli_enemies before the next heli AI tick — the 1.5s poll above loses
+-- that race ("you are trying to use a destroyed object" from find_valid_target).
+-- C++ releases the dummy before the Lua callback fires, so the departed peer is
+-- already absent from the registry here.
+function heli_purge_proxy_targets()
+    if not next(_heli_proxy_ids) then return end
+    local players = XrrPlayers()
+    local seen = {}
+    for i = 1, players:GetPeerCount() do
+        local cid = players:GetPeerLocalIdAt(i)
+        if cid and cid > 0 and cid ~= 65535 then seen[cid] = true end
+    end
+    heli_drop_stale(seen)
+end
+
+-- Guard around bind_stalker_ext.actor_on_first_update — a plain module fn field-looked-up
+-- at bind_stalker:218, so the patch genuinely intercepts (a class-method override of
+-- actor_binder:update would not). The vanilla first-update chain runs callbacks with no
+-- pcall isolation, and a third-party callback can abort it in a way pcall cannot catch —
+-- so the dispatch gate is flipped FIRST, before the chain runs.
 local _orig_first_update = nil
 
 local function xrr_first_update_guard(binder, delta)
-    -- flip FIRST, before the throwable chain (see comment above this function)
+    -- flip FIRST, before the throwable chain
     if not _G.GameLoaded then
         local okf, errf = pcall(actor_on_first_update)
         if not okf then printe("![xrRazom] gate-flip raised: %s", tostring(errf)) end
@@ -252,6 +227,12 @@ function on_game_start()
     -- dialog actions to host via the SendQuestAccept pseudo-id channel).
     xrr_patch_companions.apply()
 
+    -- [HOOK 1c-wounded] Help-wounded dialog actions (medkit/bandage) — peer
+    -- forwards to host via the same pseudo-id channel; relation lands on the
+    -- acting peer's proxy. Dialog VISIBILITY rides the NPC-pstor snapshot on
+    -- the dialog-lock grant + the is_wounded pstor fallback (xrr_patch_client).
+    xrr_patch_wounded.apply()
+
     -- [HOOK 1d] PDA rankings + NPC PDA messages sync.
     xrr_patch_pda.apply()
 
@@ -261,6 +242,16 @@ function on_game_start()
     -- [HOOK 1e-teleport] Intra-level quest/dialog actor teleport — wrap
     -- xr_effects.teleport_actor so a triggered teleport drags nearby teammates.
     xrr_patch_teleport.apply()
+
+    -- [HOOK 1e-fasttravel] PDA fast travel / Quick Release backpack travel —
+    -- suppress the vanilla change_game_time on solo travel in a co-op session
+    -- (world clock is host-owned; only coordinated sleep advances it).
+    xrr_patch_fasttravel.apply()
+
+    -- [HOOK 1e-difficulty] Gameplay/economy difficulty = session rules —
+    -- host re-pushes JOIN_DIFFICULTY on mid-session settings change; peer's
+    -- vanilla difficulty options sections are hidden and setters gated.
+    xrr_patch_difficulty.apply()
 
     -- [HOOK 1f-routes] Level-transition route accessibility — wrap
     -- txr_routes.open_route so route opens propagate, and sync the
@@ -284,19 +275,9 @@ function on_game_start()
     -- overlay on xr_meet; outputs ride existing sound/anim replication.
     xrr_patch_meet.apply()
 
-    -- [HOOK 2] NOTE: xrr_patch_quests / xrr_net_server / xrr_achievement_sync each
-    -- define an on_game_start() that Anomaly's framework already auto-dispatches once
-    -- per world-entry (the same dispatch that invokes THIS on_game_start). Do NOT
-    -- re-call them here — it runs each twice, double-registering their callbacks. For
-    -- xrr_patch_quests (anonymous take/drop/first_update closures, no dedup) that meant
-    -- every QUEST_FETCH_UPDATE and report_full_inventory fired twice on join.
-
-    -- [HOOK 3a] Wrap bind_stalker_ext.actor_on_first_update so a throwing first-update
-    -- callback can't strand the dispatch-gate flip (see xrr_first_update_guard). It's a plain
-    -- module function called by field at bind_stalker:218, so the patch actually intercepts —
-    -- unlike a class-method override of actor_binder:update, which luabind never routes through.
-    -- Guard with _orig_first_update so a second on_game_start in the same Lua VM can't double-
-    -- wrap; a new_game restarts the VM (this local resets) so a fresh session re-installs.
+    -- [HOOK 3a] Install the first-update chain guard (see xrr_first_update_guard).
+    -- _orig_first_update prevents a double-wrap on a repeated on_game_start; new_game
+    -- restarts the Lua VM (resetting the local), so a fresh session re-installs.
     if bind_stalker_ext and bind_stalker_ext.actor_on_first_update and not _orig_first_update then
         _orig_first_update                      = bind_stalker_ext.actor_on_first_update
         bind_stalker_ext.actor_on_first_update  = xrr_first_update_guard
@@ -314,21 +295,17 @@ function on_game_start()
     -- Heli combat needs peer proxies in db.storage + db.heli_enemies; refresh
     -- them off the actor update tick (handler self-throttles).
     RegisterScriptCallback("actor_on_update",       heli_sync_proxy_targets)
-    -- Peer PDA statistics persistence: serialize game_statistics counts and hand them
-    -- to C++ (PEER_STATS) ~1 s (handler self-throttles + peer-only), plus a final flush
-    -- before each level transition so the last increment is captured pre-teardown.
+    -- Peer PDA statistics persistence: throttled push to C++ (PEER_STATS) + a final
+    -- flush before each level transition so the last increment survives teardown.
     RegisterScriptCallback("actor_on_update",       xrr_stats_report_update)
     RegisterScriptCallback("on_level_changing",     xrr_stats_report_flush)
     -- Peer survival-condition persistence (hunger/thirst/sleep): same shape as stats —
     -- ~5 s throttled push (values decay slowly) + pre-transition flush (PEER_CONDITION).
     RegisterScriptCallback("actor_on_update",       xrr_condition_report_update)
     RegisterScriptCallback("on_level_changing",     xrr_condition_report_flush)
-    -- Disguise sync (community → proxy + host-authoritative suspicion/exposure).
-    -- One actor_on_update entry branches peer (report community + suspicion inputs
-    -- while disguised) vs host (evaluate suspicion against each disguised proxy).
-    -- Self-throttled, session-gated; vanilla gameplay_disguise still runs locally
-    -- for the equip gate/HUD. The peer re-tracks the suspicion spike (vanilla's is
-    -- file-local) off item-drop / weapon-zoom; host re-reads tuning on option change.
+    -- Disguise sync (community → proxy + host-authoritative suspicion). The update
+    -- handler branches peer vs host; vanilla gameplay_disguise still runs locally for
+    -- the equip gate/HUD. Peer re-tracks the suspicion spike (vanilla's is file-local).
     RegisterScriptCallback("actor_on_update",        xrr_disguise_report_update)
     RegisterScriptCallback("actor_on_item_drop",     xrr_disguise_on_item_drop)
     RegisterScriptCallback("actor_on_weapon_zoom_in", xrr_disguise_on_weapon_zoom)

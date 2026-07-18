@@ -10,8 +10,7 @@
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_perf_stats.h"   // always-on workload counters (docs/plans/perf/10)
 #include "../player/xrr_player_sync.h"
-#include "../player/xrr_player_lean.h"
-#include "../player/xrr_proxy_stalker.h"  // CProxyStalker::is_scoped() — scope crow tier
+#include "../mirror/xrr_mirror_helpers.h"  // xrr_dummy_is_scoped — scope crow tier
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_squad_sync.h"
 #include "../sync/xrr_container_sync.h"
@@ -30,6 +29,7 @@
 #include "../sync/xrr_chat.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "xrr_rpc_monster_ability.h"
+#include "../../xrEngine/defines.h"  // psDeviceFlags2 / rsAlwaysActive — co-op alt-tab guard
 #include "Level.h"
 #include "Actor.h"
 #include "InventoryOwner.h"
@@ -58,6 +58,10 @@ XrrNetManager* XrrNetManager::s_instance = nullptr;
 // xrr_net_unpause_for_multiplayer: declared in xrr_engine_bridge.h, defined in MainMenu.cpp.
 extern string_path g_last_saved_game;
 void xrr_tick_pending_news();
+
+// Defined in xrr_relation_sync.cpp — host disguise-v2 suspicion evaluator
+// (self-throttled ~4 Hz, no-op off host / without peers / before config push).
+void xrr_disguise_host_tick();
 
 // Defined in xrr_alife_send.cpp. Runs Lua xrr_corpse_finalize (create_release_item
 // + actor_on_loot_money) then schedules the deferred corpse broadcast. Called by
@@ -284,6 +288,40 @@ void XrrNetManager::set_game_loaded(bool loaded)
     }
 }
 
+// ── Host delegated-load main-menu block ───────────────────────────────────────
+// See xrr_engine_bridge.h for the full rationale. A dead host can press Space
+// mid-load to open the main menu; the load's Lua-VM reset then frees the menu's
+// scripted page under a live input-stack pointer -> teardown crash. This flag
+// suppresses CMainMenu::Activate(true) on the host for the duration of a
+// peer-delegated load_last_save. Armed in the RPC handler, cleared in
+// CGamePersistent::game_loaded once the loaded game is up. The time deadline is
+// a stuck-flag safety net for the case a load never completes (e.g. no save on
+// disk), so the host can never end up permanently unable to open its menu.
+static bool s_host_menu_block       = false;
+static u32  s_host_menu_block_until = 0;   // Device.dwTimeGlobal ms deadline
+
+void xrr_arm_host_menu_block()
+{
+    s_host_menu_block       = true;
+    s_host_menu_block_until = Device.dwTimeGlobal + 30000; // 30s safety net
+}
+
+void xrr_clear_host_menu_block()
+{
+    s_host_menu_block = false;
+}
+
+bool xrr_host_menu_blocked()
+{
+    if (!s_host_menu_block) return false;
+    if (Device.dwTimeGlobal > s_host_menu_block_until)   // safety expiry
+    {
+        s_host_menu_block = false;
+        return false;
+    }
+    return true;
+}
+
 void XrrNetManager::set_max_players(int n)            { m_max_players = n; }
 void XrrNetManager::set_host_auto_config(bool enabled, bool want_steam, u16 port)
 {
@@ -298,9 +336,9 @@ void XrrNetManager::set_friendly_fire(bool enabled)
     Msg("[xrRazom] friendly_fire = %s", enabled ? "on" : "off");
 
     // FF gates only whether player→player hits are relayed as authoritative damage
-    // to the target peer (see CProxyStalker::Hit / xrr_relay_npc_hit_to_peer). Proxies
-    // stay permanently invulnerable to local damage either way, so there is nothing
-    // to re-apply on the spawned avatars here.
+    // to the target peer (see CXrrPeerAvatar::Hit / xrr_relay_npc_hit_to_peer).
+    // Avatars stay permanently invulnerable to local damage either way, so there
+    // is nothing to re-apply on the spawned avatars here.
 }
 static pcstr xrr_lookup_dummy_name(u16 client_id)
 {
@@ -554,8 +592,7 @@ void XrrNetManager::refresh_sched_peer_views()
 
         // Scoped/ADS/glassing peer → host extends the crow bubble down its sightline
         // (xrr_peer_wants_crow) so distant scoped targets are simulated per-frame.
-        CProxyStalker* px = smart_cast<CProxyStalker*>(dummy);
-        v.scoped = px && px->is_scoped();
+        v.scoped = xrr_dummy_is_scoped(dummy);
         v.hid    = hid;   // stable per-peer key for the occlusion cache (plan 2 C)
 
         m_sched_peer_views.push_back(v);
@@ -687,7 +724,16 @@ void XrrNetManager::update(lua_State* L)
         }
     }
 
-    if (m_game_loaded)
+    // In-session tick gate. m_game_loaded alone is not enough: on a same-level
+    // reload a late actor_on_first_update can re-raise the flag after OnLoadLevel
+    // already tore the level down, and the menu keeps ticking us with the GNS link
+    // alive (auto-rejoin) — so every in-session gate below must also see a live
+    // level, or the ticks dereference a dead Level()/Actor() (2026-07-17 dual-peer
+    // CTD in poll_peer_progress). Read-side only: the flag itself is left intact
+    // for the QuickLoad-reconnect logic that depends on it staying raised.
+    const bool game_live = m_game_loaded && g_pGameLevel;
+
+    if (game_live)
     {
         // Host post-transition settle: replay CLIENT_READY packets that were held
         // while the freshly-loaded level placed its entities (see dispatch_typed).
@@ -747,6 +793,7 @@ void XrrNetManager::update(lua_State* L)
         xrr_tick_deferred_corpse_broadcast();
         tick_pending_death_drops();
         xrr_tick_pending_news();
+        xrr_disguise_host_tick();
         xrr_tick_pending_item_props();
         xrr_world_items_update();
         xrr_npc_lock_tick();
@@ -764,7 +811,7 @@ void XrrNetManager::update(lua_State* L)
     // level-transition. The crow SET is derived from the views (plan 2 Stage A):
     // one geometry pass per frame over the broadcast's NPC registry, instead of
     // per-call wedge math in every AlwaysTheCrow.
-    if (m_is_host && m_game_loaded && !m_players.peers().empty())
+    if (m_is_host && game_live && !m_players.peers().empty())
     {
         xrr_probe_zone_begin(XPZ_CROW);
         refresh_sched_peer_views();
@@ -781,7 +828,7 @@ void XrrNetManager::update(lua_State* L)
     // the host doesn't snapshot entities mid-placement on a fresh level and race
     // its own engine. m_broadcast_resume_at is 0 outside transitions (gate always
     // open) and in the past once the settle elapsed (gate re-opens permanently).
-    if (m_is_host && m_game_loaded && !m_players.peers().empty()
+    if (m_is_host && game_live && !m_players.peers().empty()
         && Device.dwTimeGlobal >= m_broadcast_resume_at)
     {
         xrr_probe_zone_begin(XPZ_BROADCAST);
@@ -798,14 +845,14 @@ void XrrNetManager::update(lua_State* L)
     // throttled state stream), so it must not stall through a level-transition
     // settle and dump a backlog when the gate reopens. Mirrors not yet spawned on a
     // peer resolve to no client on receipt and are skipped — safe to flush anytime.
-    if (m_is_host && m_game_loaded && !m_players.peers().empty())
+    if (m_is_host && game_live && !m_players.peers().empty())
     {
         xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         m_ai_broadcast.flush_npc_shots(this);
         xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
 
-    if (!m_is_host && m_game_loaded && m_client.is_connected())
+    if (!m_is_host && game_live && m_client.is_connected())
     {
         xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         m_phys_broadcast.on_peer_tick(Device.dwTimeDelta, this);
@@ -823,7 +870,7 @@ void XrrNetManager::update(lua_State* L)
     // alive→dead PLAYER_DIED edge is safe to skip too — no receiver existed to
     // miss it; a later joiner learns alive/dead state from the join snapshot
     // (xrr_player_sync_send_full + restore path).
-    if (m_game_loaded && !m_pending_world_sync
+    if (game_live && !m_pending_world_sync
         && (m_is_host ? !m_players.peers().empty() : m_client.is_connected()))
     {
         xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
@@ -839,14 +886,14 @@ void XrrNetManager::update(lua_State* L)
     // CLEARS the shell accumulator — skipping it while peerless would bank
     // shells and burst-replay them on the first peer's join. The peerless cost
     // is a no-op fanout; leave it.
-    if (m_game_loaded && (m_is_host || m_client.is_connected()))
+    if (game_live && (m_is_host || m_client.is_connected()))
     {
         xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         flush_actor_shots();
         xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
 
-    if (m_game_loaded && !m_is_host && m_client.is_connected())
+    if (game_live && !m_is_host && m_client.is_connected())
     {
         xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         xrr_player_inventory_tick(this);
@@ -928,8 +975,11 @@ void XrrNetManager::update_connection_health()
     // Only watch links during a loaded session: the inbound-silence trigger
     // assumes the remote streams continuously (player state / AI bulk), which
     // is only true in-game. Join/load phases have legitimate quiet gaps and
-    // the on-screen warning can't usefully render there anyway.
-    if (!m_game_loaded)
+    // the on-screen warning can't usefully render there anyway. Level check for
+    // the same-level-reload window where m_game_loaded stays raised at the menu
+    // (see the game_live gate in update()) — the host legitimately goes quiet
+    // toward a menu peer there.
+    if (!m_game_loaded || !g_pGameLevel)
     {
         xrr::nethealth::evaluate(conns);  // empty → clears state + indicator
         return;
@@ -937,8 +987,13 @@ void XrrNetManager::update_connection_health()
     if (m_is_host)
     {
         // Labelled per peer so the on-screen line names the affected player.
+        // Only watch peers that completed the join bundle (is_ready): before
+        // CLIENT_READY the peer is in the faction/loadout menu or loading the
+        // level — its link legitimately carries nothing but keepalives, which
+        // would trip the recv-silence stall ("NO RESPONSE"). is_ready is also
+        // cleared on reconnect/level change, covering those quiet phases too.
         for (const auto& p : m_players.peers())
-            if (p.conn != k_HSteamNetConnection_Invalid)
+            if (p.conn != k_HSteamNetConnection_Invalid && m_players.is_ready(p.netid))
                 conns.push_back({ p.conn, p.nickname.c_str() });
     }
     else if (m_client.is_connected())
@@ -1048,14 +1103,11 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
 {
     m_dummies.add(peer_netid, host_id, client_id);
 
-    // Player dummies (proxies) are mirror-registry members for AI suppression /
-    // NET interp, but carry no sync-uid: their lifecycle is proxy spawn/teardown
+    // Player dummies are mirror-registry members for AI suppression / NET
+    // interp, but carry no sync-uid: their lifecycle is avatar spawn/teardown
     // (release_player_dummy → remove by host id), never ENTITY_RELEASED. uid=0.
     m_mirrors.add(0, host_id, client_id);
     m_players.register_id(static_cast<u16>(host_id), client_id);
-
-    if (g_pGameLevel)
-        xrr_install_player_lean(Level().Objects.net_Find(client_id));
 
     // Guard the marker on owner existence — see set_draw_player_marks. The proxy
     // se_object is normally live here (the mirror spawn that triggered this drain
@@ -1188,6 +1240,33 @@ bool XrrNetManager::is_join_complete() const noexcept
 
 // ── Hosting / joining ─────────────────────────────────────────────────────────
 
+// Alt-tab safety: without g_always_active the engine pauses on focus loss
+// (device.cpp OnWM_Activate) — an alt-tabbed host/peer freezes its side of the
+// session. Force the flag on while a co-op session runs; restore the user's
+// own setting in end_session. Note: the flag has no effect in exclusive
+// fullscreen (g_screenmode == 2) — that limitation is the engine's, not ours.
+static bool s_xrr_always_active_forced = false;
+static BOOL s_xrr_always_active_prev   = FALSE;
+
+static void xrr_force_always_active()
+{
+    if (s_xrr_always_active_forced) return;
+    s_xrr_always_active_prev   = psDeviceFlags2.test(rsAlwaysActive);
+    s_xrr_always_active_forced = true;
+    if (!s_xrr_always_active_prev)
+    {
+        psDeviceFlags2.set(rsAlwaysActive, TRUE);
+        Msg("[xrRazom] g_always_active forced on for the co-op session");
+    }
+}
+
+static void xrr_restore_always_active()
+{
+    if (!s_xrr_always_active_forced) return;
+    s_xrr_always_active_forced = false;
+    psDeviceFlags2.set(rsAlwaysActive, s_xrr_always_active_prev);
+}
+
 void XrrNetManager::start_host(u16 virtual_port)
 {
     if (!xrr::transport::has_p2p())
@@ -1202,6 +1281,7 @@ void XrrNetManager::start_host(u16 virtual_port)
     Msg("[xrRazom] Listen socket on virtual port %u: %s (handle=%u)",
         virtual_port, listen_ok ? "OK" : "FAILED", (u32)m_server.socket());
     XrrPdaSync::on_session_start(true);
+    xrr_force_always_active();
 
     // PeerDb needs no load here: it follows the world (xrr_on_alife_load seam),
     // and session start/end never touches it — sidecar is the source of truth.
@@ -1231,6 +1311,7 @@ void XrrNetManager::join_host(u64 host_steam64, u16 virtual_port)
     Msg("[xrRazom] Connecting to host steam64=%llu port=%u: %s (handle=%u)",
         host_steam64, virtual_port, ok ? "OK" : "FAILED", m_client.connection());
     XrrPdaSync::on_session_start(false);
+    xrr_force_always_active();
 
     if (auto* f = SteamFriends())
         f->SetRichPresence("status", "In an xrRazom co-op session");
@@ -1250,6 +1331,7 @@ void XrrNetManager::start_host_lan(u16 port)
     Msg("[xrRazom] LAN listen socket on port %u: %s (handle=%u)",
         port, ok ? "OK" : "FAILED", m_server.socket());
     XrrPdaSync::on_session_start(true);
+    xrr_force_always_active();
 
     // PeerDb: loaded by the xrr_on_alife_load world seam — see start_host note.
 
@@ -1272,6 +1354,7 @@ void XrrNetManager::join_host_lan(pcstr addr_port)
     Msg("[xrRazom] Connecting to LAN host at %s: %s (handle=%u)",
         addr_port, ok ? "OK" : "FAILED", m_client.connection());
     XrrPdaSync::on_session_start(false);
+    xrr_force_always_active();
 
     if (auto* f = SteamFriends())
         f->SetRichPresence("status", "In an xrRazom co-op session (LAN)");
@@ -1388,6 +1471,7 @@ void XrrNetManager::end_session()
 
     destroy_session_mirrors();
     xrr_clear_monster_ability_state();
+    xrr_restore_always_active();
     clear_pending_join();
     clear_pending_faction();   // else a later SOLO new game inherits the co-op faction
     m_is_host       = false;

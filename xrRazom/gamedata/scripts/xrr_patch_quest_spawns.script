@@ -2,17 +2,9 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Host-only spawn effects for story / fetch quests.
-
-  Every xr_effects.spawn_* entry and mlr_utils.spawn_item is a vanilla
-  effect that creates an entity via alife_create — it must run only on
-  the host (the entity then replicates to peers via normal alife sync).
-  Peer-side execution would create duplicate entities only the peer can see.
-
-  Apply order: runs from xrr_callbacks on_game_start after
-  xrr_patch_quests.apply(); ordering is not load-bearing here — the
-  overrides are simple table reassignments and these effects fire much
-  later during gameplay.
+  Host-only spawn effects for story / fetch quests: wraps xr_effects.spawn_*
+  and mlr_utils.spawn_item so alife_create runs only on the host, since a
+  peer running it would create a duplicate entity only that peer can see.
 ]]
 
 function apply()

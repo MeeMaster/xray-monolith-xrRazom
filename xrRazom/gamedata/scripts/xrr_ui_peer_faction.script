@@ -1,9 +1,7 @@
 -- xrr_ui_peer_faction.script
--- Simplified faction select for peers joining a co-op session.
--- Keeps: faction, name, inventory/loadout. Removes: options, difficulty,
--- economy, map, portrait, randomize.
--- Layout: ui_mm_xrr_peer_faction.xml (our own trimmed copy of vanilla
--- ui_mm_faction_select.xml).
+-- Simplified faction select for peers joining a co-op session: faction, name,
+-- and inventory/loadout only. Layout: ui_mm_xrr_peer_faction.xml (our own
+-- trimmed copy of vanilla ui_mm_faction_select.xml).
 
 local ini_itm = ini_file("items\\settings\\new_game_loadouts.ltx")
 
@@ -14,23 +12,19 @@ local passwords = {
 }
 local char_cache = ""
 
--- Persisted MCM player name, read straight from the backing store
--- (axr_options.ltx [mcm] xrrazom/player_name). ui_mcm.get isn't reliable in all
--- menu states; the raw store is. Empty/missing → "" (caller coerces to "Player").
--- DELIBERATE duplicate of _G.xrr_mcm_player_name (xrr_core.script), same as
--- ui_main_menu: this dialog is constructed at the main menu mid-join, where
--- xrr_core is NOT guaranteed loaded (delegating to the global broke peer join,
--- 2026-07-02 — Wave 4 Q2 revert). Do not dedupe to the global.
+-- Persisted MCM player name, read from the raw store (axr_options.ltx [mcm]);
+-- ui_mcm.get is unreliable in some menu states. Deliberate duplicate of
+-- _G.xrr_mcm_player_name: xrr_core is not guaranteed loaded when this dialog is
+-- constructed at the main menu mid-join — do not dedupe to the global.
 local function xrr_mcm_player_name()
     if axr_main and axr_main.config then
-        return axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
+        local n = axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
+        return n:sub(1, _G.XRR_PLAYER_NAME_MAX or 24)
     end
     return ""
 end
 
--- Read a boolean MCM option straight from the backing store (axr_options.ltx [mcm]).
--- Same reason as xrr_mcm_player_name: ui_mcm.get is unreliable at the menu.
--- r_value(section, key, typ=1 → bool, default).
+-- Boolean MCM option from the raw store; ui_mcm.get is unreliable at the menu.
 local function xrr_mcm_bool(key, default)
     if axr_main and axr_main.config then
         return axr_main.config:r_value("mcm", "xrrazom/" .. key, 1, default)
@@ -38,8 +32,7 @@ local function xrr_mcm_bool(key, default)
     return default
 end
 
--- xrRazom co-op option toggles shown on this screen (key → default). These mirror
--- the MCM options and are persisted back to the MCM store on Start.
+-- Co-op option toggles (key → default), persisted back to the MCM store on Start.
 local COOP_OPTS = {
     { key = "show_marks",      def = true  },
     { key = "show_name",       def = true  },
@@ -104,8 +97,7 @@ end
 function UIPeerFaction:InitUI()
     local xml = CScriptXmlInit()
     self.xml = xml
-    -- Own copy (xrRazom/gamedata/configs/ui), trimmed to peer-relevant widgets.
-    -- Vanilla ui_mm_faction_select.xml is left untouched.
+    -- Own trimmed copy; vanilla ui_mm_faction_select.xml is left untouched.
     xml:ParseFile("ui_mm_xrr_peer_faction.xml")
 
     xml:InitStatic("background", self)
@@ -122,13 +114,10 @@ function UIPeerFaction:InitUI()
     self.scroll_desc:AddWindow(self.text_descr, true)
     self.text_descr:SetAutoDelete(false)
 
-    -- Name is display-only: the nickname is owned by MCM (xrrazom/player_name) and
-    -- applied at game start (set_character_name in actor_on_first_update), not from
-    -- this screen. Render it as static text so it can't be edited; cap_name_hint
-    -- points the user to MCM to change it.
+    -- Name is display-only: it is owned by MCM (xrrazom/player_name) and applied
+    -- at game start; cap_name_hint points the user to MCM to change it.
     self.character_name = xml:InitTextWnd("main_dialog:input_name", self.dialog)
-    local pname = xrr_mcm_player_name()
-    self.character_name:SetText(pname ~= "" and pname or "Player")
+    self:RefreshPlayerName()
     xml:InitStatic("main_dialog:cap_name_hint", self.dialog)
 
     self.text_relations   = xml:InitTextWnd("main_dialog:text_relations", self.dialog)
@@ -165,9 +154,8 @@ function UIPeerFaction:InitUI()
     self.ck_reset = xml:Init3tButton("main_dialog:check_reset", self.dialog)
     self:Register(self.ck_reset, "check_reset")
 
-    -- Co-op option toggles (bottom panel), initialised from the MCM store and
-    -- persisted back on Start. CUICheckButton auto-toggles on click, so no
-    -- per-box callback is needed — we read GetCheck() at Start.
+    -- Co-op option toggles. CUICheckButton auto-toggles on click, so no per-box
+    -- callback is needed — GetCheck() is read at Start.
     xml:InitStatic("main_dialog:cap_coop_opts", self.dialog)
     self.opt_checks = {}
     for _, o in ipairs(COOP_OPTS) do
@@ -185,6 +173,15 @@ function UIPeerFaction:InitUI()
     self.hint_wnd = utils_ui.UIHint(self)
 end
 
+-- Re-read the MCM nickname into the name label. Called on every show, not just at
+-- construction: the dialog is cached/reused, so a name edited in MCM between
+-- connects would otherwise go stale.
+function UIPeerFaction:RefreshPlayerName()
+    if not self.character_name then return end
+    local pname = xrr_mcm_player_name()
+    self.character_name:SetText(pname ~= "" and pname or "Player")
+end
+
 function UIPeerFaction:InitCallbacks()
     self:AddCallback("btn_start",   ui_events.BUTTON_CLICKED, self.OnStartGame,      self)
     self:AddCallback("btn_back",    ui_events.BUTTON_CLICKED, self.OnQuit,            self)
@@ -195,11 +192,9 @@ end
 function UIPeerFaction:Update()
     CUIScriptWnd.Update(self)
 
-    -- Pump the network here. While this dialog is shown the main menu is hidden, so
-    -- main_menu:Update (the only pre-game message pump — XrrNetManager::tick is driven
-    -- solely by Lua gm:Update at the menu) does NOT run. Without this the host's
-    -- LOAD_LEVEL reply to our PEER_CHARACTER_SELECT sits in the inbound queue
-    -- undispatched and the peer never boots. Idempotent — the queue drains once.
+    -- Pump the network: while this dialog is shown, main_menu:Update (the only
+    -- pre-game message pump) does not run, so without this the host's LOAD_LEVEL
+    -- reply would sit undispatched and the peer would never boot.
     local gm = XrrNet and XrrNet()
     if gm then gm:Update() end
 
@@ -465,10 +460,9 @@ function UIPeerFaction:OnQuit()
     self:CloseToMenu()
 end
 
--- Close back to the owning main menu without touching the session. Used by OnQuit
--- and by the session-reset/lost path in xrr_net_client (there the connection is
--- already being torn down by C++). Clears `submitted` so the cached dialog
--- (ShowFactionUI reuses peer_faction_dlg) can submit again on a later reconnect.
+-- Close back to the owning main menu without touching the session (also used by
+-- the session-reset/lost path in xrr_net_client). Clears `submitted` so the
+-- cached dialog can submit again on a later reconnect.
 function UIPeerFaction:CloseToMenu()
     self.submitted = nil
     self.owner:ShowDialog(true)
@@ -477,12 +471,9 @@ function UIPeerFaction:CloseToMenu()
     self:Show(false)
 end
 
--- Expand the chosen inventory cells into a flat "section:count,section:count,..."
--- item list for PEER_CHARACTER_SELECT. Mirrors ui_mm_faction_select.on_game_load's
--- loadout loop: each item ships as one entry (stacks expanded), and every weapon
--- gets its starting ammo added (ammo_type_per_wpn / ammo_count from
--- new_game_loadouts.ltx, falling back to a box or two by box_size). The host turns
--- this into the authoritative PeerPlayerData inventory.
+-- Expand the chosen inventory cells into a flat "section:count,..." list for
+-- PEER_CHARACTER_SELECT. Mirrors ui_mm_faction_select.on_game_load: stacks are
+-- expanded and each weapon gets its starting ammo from new_game_loadouts.ltx.
 function UIPeerFaction:BuildLoadoutItems()
     local entries = {}          -- ordered list of "section:count" strings
     local ammo_to_spawn = {}    -- ammo_section -> total rounds
@@ -530,12 +521,8 @@ function UIPeerFaction:BuildLoadoutItems()
 end
 
 -- Hand the selection to the host instead of starting a local single-player game.
--- The host builds our authoritative character (faction + money + inventory) and
--- replies with LOAD_LEVEL, which boots us into the session (xrr_net_client.OnLoadLevel
--- → C++ try_start_game) at the host's position. The actor community is applied from
--- the host-supplied faction in xrr_callbacks.on_game_load (PendingJoinFaction), so no
--- new_game_* config / vanilla on_game_load character setup runs on the peer. The
--- character name comes from MCM (set_character_name in actor_on_first_update).
+-- The host builds our authoritative character and replies with LOAD_LEVEL; no
+-- vanilla on_game_load character setup runs on the peer.
 function UIPeerFaction:OnStartGame()
     if not self.access then return end
     if self.submitted then return end   -- already handed off; waiting for LOAD_LEVEL
@@ -557,9 +544,8 @@ function UIPeerFaction:OnStartGame()
     XrrPlayers():SendCharacterSelect(faction, money, items_str)
 end
 
--- Persist the co-op option toggles to the MCM store (axr_options.ltx [mcm]) so the
--- game reads them on boot (xrr_core._mcm → ui_mcm.get loads from this store on the
--- fresh VM).
+-- Persist the co-op option toggles to the MCM store so the fresh VM reads them
+-- on boot.
 function UIPeerFaction:SaveCoopOptions()
     if not (axr_main and axr_main.config and self.opt_checks) then return end
     for key, ck in pairs(self.opt_checks) do

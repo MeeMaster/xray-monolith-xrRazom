@@ -91,7 +91,7 @@ public:
         | StackWalker::StackWalkOptions::RetrieveLine
         | StackWalker::StackWalkOptions::SymBuildPath
     ) {}
-protected:    
+protected:
     virtual void OnOutput(LPCSTR szText) {
         std::string s = szText;
         std::string sLowered = s;
@@ -250,7 +250,7 @@ void xrDebug::backend(const char* expression, const char* description, const cha
 {
     // we save first
     crash_saving::save();
-    
+
 	static xrCriticalSection CS
 #ifdef PROFILE_CRITICAL_SECTIONS
         (MUTEX_PROFILE_ID(xrDebug::backend))
@@ -736,7 +736,7 @@ void save_mini_dump (_EXCEPTION_POINTERS* pExceptionInfo)
                 // xrRazom diagnostics: -full_dumps writes a full-memory dump (multi-GB, heap
                 // inspectable). Default stays the small filtered dump - cdb still walks every
                 // thread's stack from it (doc 102 par.9.2).
-                MINIDUMP_TYPE dump_flags = Core.ParamsData.test(ECoreParams::full_dumps)
+                MINIDUMP_TYPE dump_flags = strstr(Core.Params, "-full_dumps")
                     ? MINIDUMP_TYPE(MiniDumpNormal | MiniDumpScanMemory | MiniDumpWithFullMemory | MiniDumpWithThreadInfo)
                     : MINIDUMP_TYPE(MiniDumpNormal | MiniDumpFilterMemory | MiniDumpScanMemory);
 

@@ -4,35 +4,29 @@
 
   Intra-level quest/dialog actor-teleport sync.
 
-  Cross-level transitions are already synced in C++ (LOAD_LEVEL /
-  PEER_LEVEL_REQUEST). This patch covers the OTHER teleport: the vanilla
-  xr_effects.teleport_actor(actor, npc, p) effect that quests fire via LTX
-  on_info = %=teleport_actor(walk_path:look_path)%. Without sync, only the
-  triggering player moves; teammates are left behind.
+  Cross-level transitions are synced in C++ (LOAD_LEVEL / PEER_LEVEL_REQUEST).
+  This patch covers the vanilla xr_effects.teleport_actor(actor, npc, p) effect
+  fired by quests via LTX on_info = %=teleport_actor(walk_path:look_path)%;
+  without sync only the triggering player moves.
 
-  Model — suppress & host-authoritative single-source:
-    The wrapper resolves the destination from the patrol path (deterministic on
-    every client) but does NOT move the local actor. It routes the move through
-    the host (SendTeleportAll on host, SendTeleportRequest on peer). The host
-    emits one authoritative TELEPORT_ALL; every machine applies it via
-    OnTeleportApply iff C++ apply_teleport_filtered passes the level + radius +
-    dedup gate. Radius is the initiator's MCM value, carried in the wire.
+  Host-authoritative: the wrapper resolves the destination locally but does not
+  move the actor itself — it routes the move through the host (SendTeleportAll /
+  SendTeleportRequest), which broadcasts one TELEPORT_ALL applied by every
+  machine via OnTeleportApply, gated in C++ by apply_teleport_filtered
+  (level + radius + dedup). Radius is the initiator's MCM value, on the wire.
 
   Scope: actor teleports only. NPC/squad teleports and sr_teleport (random
-  anomaly zones) are intentionally untouched — see the implementation plan.
+  anomaly zones) are intentionally untouched.
 ]]
 
 local _orig_teleport_actor = nil
 
--- Sentinel heading meaning "no look path" — keeps the SendTeleport* luabind
--- arity at the proven 9 (no separate bool arg). Must match XRR_TP_NO_DIR in
--- xrr_net_script.cpp.
+-- Sentinel heading for "no look path" (avoids a separate bool arg on the
+-- SendTeleport* luabind call). Must match XRR_TP_NO_DIR in xrr_net_script.cpp.
 local TP_NO_DIR = 1.0e10
 
--- Resolve the vanilla teleport_actor destination + heading WITHOUT moving the
--- actor. Mirrors vanilla: dest = patrol(p[1]):point(0); heading present iff a
--- look path p[2] is given. pcall-guarded so a bad path name falls back to the
--- original effect (which would error the same way) instead of half-applying.
+-- pcall-guarded: a bad path name falls back to the original effect instead of
+-- half-applying.
 local function resolve_dest(p)
     return pcall(function()
         local point = patrol(p[1])

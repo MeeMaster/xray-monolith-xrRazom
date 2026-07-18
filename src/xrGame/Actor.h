@@ -302,6 +302,30 @@ protected:
 	BOOL m_bAnimTorsoPlayed;
 	static void AnimTorsoPlayCallBack(CBlend* B);
 
+	// xrRazom: peer-avatar override — torso motion while the observed player
+	// holds a detector/PDA in hands (device-overlay clips à la
+	// norm_torso_<slot>+detector_* / norm_torso_pda_*; XrrDeviceTorso is the
+	// selector). Invalid MotionID = no device / clip absent → g_SetAnimation
+	// keeps its vanilla selection. Always invalid for the real player.
+	virtual MotionID xrr_device_torso_motion(u32 /*mstate_rl*/, u32 /*moving_idx*/) { return MotionID(); }
+
+	// xrRazom: peer-avatar full-body scripted gesture override (guitar/
+	// harmonica/eat/sleep/... — motions authored for the WHOLE skeleton, not
+	// just the torso). When valid, g_SetAnimation plays it on all three parts
+	// (legs/torso/head) — the exact mechanism vanilla already uses for
+	// missile-throw states (M_torso = M_legs = M_head = TW->all_attack_X).
+	// Invalid = no override -> vanilla per-part selection runs untouched.
+	// Always invalid for the real player.
+	virtual MotionID xrr_full_body_motion() { return MotionID(); }
+
+	// xrRazom: peer-avatar spine/shoulder pitch-bend gate (proxy parity —
+	// the retired CProxyStalker's stalker skeleton only tracked aim pitch in
+	// the "danger" mental state; relaxed/unarmed peers kept a neutral spine
+	// regardless of camera pitch). CActor's native Spin1Callback/
+	// ShoulderCallback (ActorAnimation.cpp) have no such gate. Always true
+	// for the real player — vanilla third-person pitch-bend untouched.
+	virtual bool xrr_torso_pitch_active() { return true; }
+
 	// Rotation
 	SRotation r_torso;
 	float r_torso_tgt_roll;

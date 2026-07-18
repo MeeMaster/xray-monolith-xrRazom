@@ -29,10 +29,11 @@
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_mirror_map.h"
 #include "../sync/xrr_physics_sync.h"
+#include "../sync/xrr_relation_sync.h"  // xrr_apply_disguise_community
 #include "../net/xrr_net_manager.h"
 #include "../../xrphysics/PhysicsShell.h"
 #include "../../xrServerEntities/PHSynchronize.h"
-#include "../player/xrr_proxy_stalker.h"
+#include "../player/xrr_peer_avatar.h"
 #include "WeaponMagazined.h"
 #include "WeaponMagazinedWGrenade.h"
 #include <algorithm>
@@ -142,6 +143,18 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                 Msg("![xrRazom][Client] MirrorSpawn failed: host=%u sec=%s", entry.host_id, entry.section.c_str());
                 return true;
             }
+
+            // Facing: spawn_item leaves the CSE angle zeroed, so every mirror came
+            // up facing the world default until the first AI bulk — and a mirror
+            // whose UpdateCL never runs (dormant / post-transition scheduled-but-
+            // not-processed limbo) kept that wrong heading indefinitely. entry.yaw
+            // is rotateY-convention body yaw; the engine stores the NEGATED value:
+            // o_Angle.y feeds the spawn XFORM via setXYZ (heading = -rotateY yaw)
+            // and o_torso.yaw seeds m_body + the NET deque, which
+            // CCustomMonster::net_Spawn negates back (o_model = -o_torso.yaw).
+            se->o_Angle.y = -entry.yaw;
+            if (auto* cr = smart_cast<CSE_ALifeCreatureAbstract*>(se))
+                cr->o_torso.yaw = -entry.yaw;
 
             // Mirror/proxy entities are re-synced from the host on every level —
             // they must never persist into the peer's autosave. Clearing flCanSave
@@ -267,6 +280,11 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 if (Device.dwTimeGlobal > entry.deadline_ms)
                 {
                     Msg("![xrRazom][Client] MirrorSetup timeout: client=%u", entry.client_id);
+                    // A deferral is bound to the spawn window it arrived in —
+                    // stranding it would make a later re-setup for the same
+                    // netid apply this stale snapshot over its fresh entry.
+                    if (entry.planner_state == 254 && entry.netid != 0)
+                        m_deferred_equipped.erase(entry.netid);
                     return true;
                 }
                 return false;  // keep waiting
@@ -304,6 +322,13 @@ void MirrorRegistry::drain_pending_mirror_setups()
             if (entry.planner_state == 254)
                 release_weapon(entry.client_id);
 
+            // A PLAYER_EQUIPPED that arrived before this dummy came online is
+            // fresher than the spawn entry — when one is queued, it supplies the
+            // weapon (and everything else) below instead of entry.weap_sec.
+            const DeferredPlayerEquipped* deferred =
+                (entry.planner_state == 254 && entry.netid != 0)
+                    ? take_deferred_equipped(entry.netid) : nullptr;
+
             // Torch: same early-PLAYER_EQUIPPED reasoning. Player dummies (254) get torch
             // from PLAYER_EQUIPPED only — releasing would destroy what send_full created.
             if (entry.planner_state != 254)
@@ -316,7 +341,7 @@ void MirrorRegistry::drain_pending_mirror_setups()
             // Equip the host's drawn weapon. ensure_weapon now ACTIVATES the matching item
             // already in the inventory (the snapshot's), and only fallback-spawns for
             // runtime NPCs that get no snapshot — it no longer re-spawns/destroys per setup.
-            if (!entry.weap_sec.empty() && entry.weap_slot > 0)
+            if (!entry.weap_sec.empty() && entry.weap_slot > 0 && !deferred)
                 ensure_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str());
 
             // Apply initial AI state for stalkers
@@ -441,28 +466,43 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 }
             }
 
-            // Apply deferred PLAYER_EQUIPPED state for player dummies — torch,
-            // detector, addon/fire-mode/GL that arrived before CObject was ready.
+            // Apply deferred PLAYER_EQUIPPED for player dummies through the SAME
+            // apply_equipped the live handler calls — visual swap, weapon channel,
+            // detector/PDA pose, torch, fire/GL mode. The old piecemeal replay here
+            // dropped the visual (and used the stale spawn-entry weapon), so an
+            // equip that landed in the spawn window left the avatar unarmored
+            // until the sender's next equip change.
+            if (deferred)
+            {
+                if (CXrrPeerAvatar* av = smart_cast<CXrrPeerAvatar*>(obj))
+                    av->apply_equipped(deferred->visual.c_str(),
+                                       deferred->weapon_sec.c_str(),
+                                       deferred->active_slot,
+                                       deferred->addon_state,
+                                       deferred->fire_mode,
+                                       deferred->gl_mode,
+                                       deferred->detector_sec.c_str(),
+                                       deferred->torch_sec.c_str(),
+                                       deferred->torch_on);
+                else
+                    Msg("![xrRazom][Client] deferred PLAYER_EQUIPPED: client=%u is not an avatar — dropped",
+                        entry.client_id);
+                m_deferred_equipped.erase(entry.netid);
+            }
+
+            // Community: the avatar spawns from the faction-neutral xrr_avatar section
+            // (actor_stalker → reads as Loner on any target UI), and the DISGUISE_MIRROR
+            // carrying the real community usually lands BEFORE this entity exists (the
+            // join seed is even sent ahead of the bulk flush), so that handler's entity
+            // apply misses and only the netid-keyed registry copy (the party-HUD source)
+            // is set. Apply the retained community here, where net_Find has resolved.
             if (entry.planner_state == 254 && entry.netid != 0)
             {
-                if (const DeferredPlayerEquipped* d = take_deferred_equipped(entry.netid))
+                if (XrrNetManager* mgr = XrrNetManager::get())
                 {
-                    ensure_torch(entry.client_id, d->torch_sec.c_str(),
-                                 d->torch_on != 0);
-                    ensure_detector(entry.client_id, d->detector_sec.c_str());
-                    ensure_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str(),
-                                  d->addon_state);
-
-                    if (CProxyStalker* proxy = smart_cast<CProxyStalker*>(obj))
-                    {
-                        if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(proxy->inventory().ActiveItem()))
-                        {
-                            w->SetFireMode(static_cast<int>(d->fire_mode));
-                            if (CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(w))
-                                glw->SetGrenadeLauncherMode(d->gl_mode != 0);
-                        }
-                    }
-                    m_deferred_equipped.erase(entry.netid);
+                    const xr_string comm = mgr->player_dummy_community(entry.netid);
+                    if (!comm.empty())
+                        xrr_apply_disguise_community(entry.client_id, comm.c_str());
                 }
             }
 
@@ -483,10 +523,14 @@ void MirrorRegistry::drain_pending_mirror_setups()
 // Keyed by sender netid: the player_dummy mapping (netid→client_id) may not
 // exist yet when PLAYER_EQUIPPED is dispatched (same tick as ALIFE_ONLINE_BULK).
 
-void MirrorRegistry::defer_player_equipped(u64 sender_netid, pcstr torch_sec, u8 torch_on,
+void MirrorRegistry::defer_player_equipped(u64 sender_netid, pcstr visual, pcstr weapon_sec,
+                                           u8 active_slot, pcstr torch_sec, u8 torch_on,
                                            pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode)
 {
     DeferredPlayerEquipped d;
+    d.visual       = visual ? visual : "";
+    d.weapon_sec   = weapon_sec ? weapon_sec : "";
+    d.active_slot  = active_slot;
     d.torch_sec    = torch_sec ? torch_sec : "";
     d.torch_on     = torch_on;
     d.detector_sec = detector ? detector : "";
@@ -494,8 +538,9 @@ void MirrorRegistry::defer_player_equipped(u64 sender_netid, pcstr torch_sec, u8
     d.fire_mode    = fire_mode;
     d.gl_mode      = gl_mode;
     m_deferred_equipped[sender_netid] = std::move(d);
-    Msg("[xrRazom][Client] defer_player_equipped: netid=%llu torch=%s(%u)",
-        sender_netid, torch_sec ? torch_sec : "", (unsigned)torch_on);
+    Msg("[xrRazom][Client] defer_player_equipped: netid=%llu visual=%s weapon=%s torch=%s(%u)",
+        sender_netid, visual ? visual : "", weapon_sec ? weapon_sec : "",
+        torch_sec ? torch_sec : "", (unsigned)torch_on);
 }
 
 const DeferredPlayerEquipped* MirrorRegistry::take_deferred_equipped(u64 netid)
@@ -552,7 +597,7 @@ void MirrorRegistry::drain_pending_grenades()
             CMissile* missile = smart_cast<CMissile*>(obj);
             if (missile)
             {
-                missile->peer_activate_throw(e.pos, e.vel);
+                missile->peer_activate_throw(e.pos, e.vel, e.initiator_id);
                 // Attribute the explosion to the mirror stalker so
                 // CExplosive::Explode's xrr_is_mirror_npc(Initiator()) gate
                 // suppresses frag bullets + blast-wave hits. Without an

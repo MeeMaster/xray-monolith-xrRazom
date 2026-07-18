@@ -4,24 +4,11 @@
 
   Companion recruit / dismiss delegation (peer + host).
 
-  axr_companions is host-authoritative — companion squads, SIMBOARD assignment
-  and the follow/combat AI all live on the host. So on a peer the dialog actions
-  that recruit or dismiss a companion must run on the HOST, not locally.
-
-  Mechanism (reuses the generic peer→host dialog-delegation channel, same as the
-  DRX / Yantar story dialogs): the peer sends a pseudo-id ("__companion_add" /
-  "__companion_remove") via XrrAlife():SendQuestAccept; the host's OnQuestAccept
-  (xrr_patch_quests.script) dispatches it through _G.xrr_story_quest_handlers to
-  run vanilla become_actor_companion / remove_companions_from_squad on its own
-  A-Life. The target NPC is identified by xrr_pending_npc_lock_host_id() — the
-  host id of the NPC the peer is currently talking to (the lock is set on talk
-  start; companion_squads is empty on the peer, so only the dialog actions reach
-  these forwarders).
-
-  Behaviour note: the host runs the recruit with its own db.actor, so a
-  peer-recruited companion joins the HOST's squad / follows the host (there is
-  no per-peer squad). A peer-following companion would need a separate
-  squad-ownership feature.
+  axr_companions is host-authoritative, so on a peer the recruit/dismiss dialog
+  actions forward to the host over the peer→host dialog-delegation channel
+  (pseudo-id via XrrAlife():SendQuestAccept -> xrr_story_quest_handlers in
+  xrr_patch_quests.script) instead of running locally. Recruited companions
+  always join the HOST's squad — there is no per-peer squad.
 ]]
 
 local NOP = function() end
@@ -34,16 +21,13 @@ function apply()
         return
     end
 
-    -- Vanilla originals, captured before the peer branch reassigns the table
-    -- fields. The host handlers close over these locals, so they always reach
-    -- vanilla even on a peer (where they are registered but never fired —
-    -- OnQuestAccept is host-only).
+    -- Captured before the peer branch reassigns these fields, so the host
+    -- handlers below always close over vanilla.
     local _orig_become = dialogs_axr_companion.become_actor_companion
     local _orig_remove = dialogs_axr_companion.remove_companions_from_squad
 
-    -- HOST: delegation handlers (consumed by OnQuestAccept). npc_host_id is the
-    -- host's local id for the NPC the peer talked to; run vanilla with the
-    -- host's actor.
+    -- HOST: consumed by OnQuestAccept; npc_host_id is the host-local id of the
+    -- NPC the peer talked to.
     _G.xrr_story_quest_handlers["__companion_add"] = function(npc_host_id)
         local npc = npc_host_id and level.object_by_id(npc_host_id)
         if not npc then
@@ -80,9 +64,7 @@ function apply()
     dialogs_axr_companion.remove_companions_from_squad = function() forward("__companion_remove") end
 
     -- Squad-mutation entry points + content-mod dialog aliases route through the
-    -- same forwarders. (companion_squads is empty on the peer, so the internal
-    -- add/remove_to_actor_squad loops never fire here — these reassignments are
-    -- belt-and-suspenders for any direct dialog-driven call.)
+    -- same forwarders; companion_squads is empty on the peer already.
     axr_companions.add_to_actor_squad      = dialogs_axr_companion.become_actor_companion
     axr_companions.remove_from_actor_squad = dialogs_axr_companion.remove_companions_from_squad
     axr_companions.companion_add_waypoints    = NOP

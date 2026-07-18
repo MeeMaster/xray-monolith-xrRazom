@@ -44,6 +44,32 @@ retunes movement/weapon-pos game-wide. It also shifts the co-op config fingerpri
 so it must be deployed to **both** installs — which the switch does. This is *not*
 the curated-proxy approach below; it's the fast way to evaluate before curating.
 
+## ⚠️ Local patch: slot-4 (RPG) torso clips reverted to vanilla
+
+**Fixed + verified in-game 2026-07-10.** The pack re-authors the 58
+`(dmg_)norm/cr_torso_4_*` clips (animation_slot 4 = RPG-7), holding the launcher
+at chest height like a rifle instead of shouldered — and its `_wpn_pos.ltx`
+doesn't cover the RPG (the FOMOD flags weapon positions as "not yet optimized").
+Why the weapon follows the hands at all: `CWeapon::UpdateXForm` pins the weapon
+to `bip01_r_finger1` and aims it along the right→left finger axis
+(`weapon_bone0/1/2` in m_stalker.ltx / actor.ltx) — an OMF carries no attachment
+data, so wrong hand poses = wrong weapon placement, and no IK exists to snap
+hands back onto the grips.
+
+Our `stalker_animation.omf` was therefore patched in-place with
+`D:\Playground\prison\xRazom-anims\patch_xrmpe_rpg_slot4.py` (needs its sibling
+`extract_omf.py`; vanilla donor bank at
+`C:\tmp\stock_omf\meshes\actors\stalker_animation.omf`): all 58 slot-4 clips
+replaced by the vanilla versions (byte-identical graft; bone partitions of both
+banks are identical). `stalker_animation_new.omf` also carries reworked torso_4
+clips but **no stalker/hero visual references that bank** (checked all extracted
+actor OGFs + engine source), so it is untouched.
+
+- Pre-patch original: `stalker_animation.omf.orig-prepatch` (mod root, kept out
+  of `gamedata/` so `Pack-OptionalMod` doesn't bundle it).
+- **If you ever re-extract the FOMOD payload, re-run the patch script**, then
+  repack with `.\build.ps1 -SkipBuild -XrMPE`.
+
 ## What's in the package
 
 `gamedata/meshes/actors/` — third-person 47-bone stalker-skeleton motion banks:

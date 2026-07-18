@@ -6,16 +6,48 @@
 ; (norm_torso_pda_idle_1, norm_torso_0+detector_idle_1, etc.).
 
 ![device_pda_1]
-xrr_hand_offset_pos = 0.14, 0.001, 0.02
-xrr_hand_offset_rot = -74.6, 6.1, -97.5
+xrr_hand_offset_pos = 0.150, -0.019, 0.090
+xrr_hand_offset_rot = -17.304, -177.247, -45.934
 
 ![device_pda_2]
-xrr_hand_offset_pos = 0.14, 0.001, 0.02
-xrr_hand_offset_rot = -74.6, 6.1, -97.5
+xrr_hand_offset_pos = 0.150, -0.019, 0.090
+xrr_hand_offset_rot = -17.304, -177.247, -45.934
 
 ![device_pda_3]
-xrr_hand_offset_pos = 0.14, 0.001, 0.02
-xrr_hand_offset_rot = -74.6, 6.1, -97.5
+xrr_hand_offset_pos = 0.150, -0.019, 0.090
+xrr_hand_offset_rot = -17.304, -177.247, -45.934
+
+; ── Handheld detectors ──────────────────────────────────────────────────────
+; One shared in-hand offset for the whole detector family (Echo/Bear/Veles/
+; Svarog/anomaly/Geiger/RF receiver), tuned live via dbg_adjust_attachable_item.
+
+![detector_simple]
+xrr_hand_offset_pos = 0.110, -0.019, 0.000
+xrr_hand_offset_rot = -97.575, -45.436, -114.706
+
+![detector_advanced]
+xrr_hand_offset_pos = 0.110, -0.019, 0.000
+xrr_hand_offset_rot = -97.575, -45.436, -114.706
+
+![detector_elite]
+xrr_hand_offset_pos = 0.110, -0.019, 0.000
+xrr_hand_offset_rot = -97.575, -45.436, -114.706
+
+![detector_scientific]
+xrr_hand_offset_pos = 0.110, -0.019, 0.000
+xrr_hand_offset_rot = -97.575, -45.436, -114.706
+
+![detector_anomaly]
+xrr_hand_offset_pos = 0.110, -0.019, 0.000
+xrr_hand_offset_rot = -97.575, -45.436, -114.706
+
+![detector_geiger]
+xrr_hand_offset_pos = 0.110, -0.019, 0.000
+xrr_hand_offset_rot = -97.575, -45.436, -114.706
+
+![detector_radio]
+xrr_hand_offset_pos = 0.110, -0.019, 0.000
+xrr_hand_offset_rot = -97.575, -45.436, -114.706
 
 ; ── Binoculars ──────────────────────────────────────────────────────────────
 ; Binoculars are armed as a real CWeapon on the proxy (ensure_weapon), so the
@@ -29,9 +61,7 @@ xrr_hand_offset_rot = -74.6, 6.1, -97.5
 ; translated in the already-rotated frame (so position axes are post-rotation).
 
 ![wpn_binoc]
-position					= -0.08 , -0.05 , 0.05
-orientation					= 30 , -90, 70
+position					= -0.100, 0.000, 0.040
+orientation					= 145.730, -67.081, -162.811
 attach_angle_offset			= 3.080506,-1.493053,-1.202040   ;radians Angle*PI/180
 attach_position_offset		= 0.080000,0.021273,0.100000
-position_new_anm            = -0.092,0.037,0.040
-orientation_new_anm         = 122,-64,171      ;degrees

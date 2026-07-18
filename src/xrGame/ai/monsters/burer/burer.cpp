@@ -442,7 +442,10 @@ void CBurer::StartGraviPrepare()
 	if (!enemy) return;
 
 	CActor* pA = const_cast<CActor *>(smart_cast<const CActor*>(enemy));
-	if (pA)
+	// xrRazom: identity, not just type — a peer avatar passes the CActor cast
+	// too, but its warning particle must go over the wire (else-if below), not
+	// onto the host's local render of the avatar.
+	if (pA && pA == Actor())
 	{
 		pA->CParticlesPlayer::StartParticles(particle_gravi_prepare,
 		                                     Fvector().set(0.0f, 0.1f, 0.0f),
@@ -585,4 +588,18 @@ bool actor_is_reloading_weapon()
 	}
 
 	return false;
+}
+
+// xrRazom: peer-avatar counterpart of actor_is_reloading_weapon (see burer.h)
+bool xrr_dummy_is_reloading_weapon(const CEntityAlive* enemy)
+{
+	if (!enemy || !xrr_is_player_dummy(enemy->ID()))
+		return false;
+
+	CActor* pA = const_cast<CActor*>(smart_cast<const CActor*>(enemy));
+	if (!pA)
+		return false;
+
+	CWeapon* const w = smart_cast<CWeapon*>(pA->inventory().ActiveItem());
+	return w && w->GetState() == CWeapon::eReload;
 }

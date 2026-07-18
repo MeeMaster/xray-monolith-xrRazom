@@ -8,21 +8,18 @@ class XrrNetManager;
 
 // Sender's PLAYER_STATE send-rate cap.
 //
-// Matched to the predicted-state curve duration on the receiver side
-// (CRemotePhysSync::calculate_interpolation_params at xrr_remote_phys_sync.cpp:222):
-//   ConstTime ~= (fixed_step - FrameTime) * 1000 + GetInterpolationSteps() * fixed_step * 1000
-//             ~= 64 ms at default GetInterpolationSteps()=3.
-// A 60 ms send period lets each curve complete before the next sample
-// restarts it. With shorter periods (e.g. 20 ms = 50 Hz) the curve is
-// restarted ~3x mid-traversal -- each restart sets IStart at body's
-// current mid-curve velocity and refits SP1/SP2 tangents with the
-// lV0 > TotalLen/3 clamp engaging hard, producing SpeedVector
-// discontinuities that the stalker animation pipeline (which reads
-// movement.speed(direction) from PHMovementControl) renders as visible
-// locomotion-clip flicker.
+// Historical tuning basis (proxy era, retired at the Stage-4 unhook):
+// matched to CRemotePhysSync's predicted-state curve duration
+// (ConstTime ~= (fixed_step - FrameTime) * 1000 + GetInterpolationSteps()
+// * fixed_step * 1000 ~= 64 ms at default GetInterpolationSteps()=3) so a
+// 60 ms send period let each curve complete before the next sample
+// restarted it — shorter periods produced visible locomotion-clip flicker
+// via SpeedVector discontinuities. The avatar's native CrPr prediction
+// (CActorMP) may have different timing characteristics; this cadence has
+// NOT been re-derived for it and is left unchanged pending measurement.
 //
-// Trade-off: ~40 ms more input-to-visual latency on peers vs the prior
-// 20 ms regime. Matches vanilla MP's 10-15 Hz cadence in spirit.
+// Trade-off: ~40 ms more input-to-visual latency on peers vs a 20 ms
+// regime. Matches vanilla MP's 10-15 Hz cadence in spirit.
 static const u32 XRR_PLAYER_SYNC_PERIOD_MS = 60;  // ~17 Hz
 
 // Local actor's last-broadcast snapshot. Owned by XrrNetManager::m_player_sync so it's
@@ -36,9 +33,10 @@ struct XrrPlayerSyncState
 
     // PLAYER_PHYS payload: previous position (for SPHNetState.previous_position),
     // full 3D linear velocity (SPHNetState.linear_vel), quaternion (body rotation).
-    // Cached one tick back so the host's predicted-state pipeline gets a
+    // Cached one tick back so the receiver's predicted-state pipeline gets a
     // (position, previous_position) pair to derive instantaneous velocity from
-    // when linear_vel is zero (see CRemotePhysSync::calculate_interpolation_params).
+    // when linear_vel is zero. Consumed by CXrrPeerAvatar::apply_player_state's
+    // net_update_A (CActorMP's native NET_A/CrPr pipeline).
     Fvector prev_phys_pos {0, 0, 0};
     bool    phys_baseline_valid { false };
     float   body_yaw    { 0 };
@@ -53,8 +51,8 @@ struct XrrPlayerSyncState
     u32     mstate      { 0 };     // full actor Moving() bitfield — drives the proxy's
                                    // ported g_SetAnimation body selector (legs/torso/head)
     u8      last_inhand_slot { 0 };// slot of the last weapon held in hand (0 = NO_ACTIVE_SLOT).
-                                   // On holster the proxy slings THIS weapon (strap in place,
-                                   // no switch/draw) — see resolve_proxy_weapon.
+                                   // On holster the avatar slings THIS weapon (strap in place,
+                                   // no switch/draw) — see resolve_avatar_weapon.
     u32     tick_count  { 0 };
     u32     send_accum_ms { 0 };      // send-rate accumulator (Device.dwTimeDelta sum,
                                       // gated at XRR_PLAYER_SYNC_PERIOD_MS ≈ 17 Hz)
@@ -71,6 +69,13 @@ struct XrrPlayerSyncState
     xr_string last_detector_sec;  // "" = no detector showing
     u8        last_slot { 0xFF };  // 0xFF = uninitialized; first valid poll forces a send
     bool      equipped_baseline_valid { false };
+    // One-shot: post-restore resend (XrrPendingRestore sets it when the holster
+    // window ends). The equip poll is suppressed for the whole restore, so when
+    // the baseline seeds AFTER the restore it seeds the already-dressed state and
+    // the no-change early-out would swallow the equip — while the only snapshot
+    // ever sent (send_full's, fired pre-restore) carried the naked spawn visual.
+    // Forcing one send after every restore guarantees the dressed state ships.
+    bool      equipped_force_send { false };
     // Equipment changes at human speed — poll at 4 Hz, not per frame (plan 5).
     // 250 ms also matches the async slot/ActiveItem race guard inside the poll.
     u32       equipped_next_poll_ms { 0 };
@@ -89,23 +94,15 @@ struct XrrPlayerSyncState
     // handler. No periodic heartbeat — INV_ITEM_OP carries live changes.
     bool inv_force_send{ true };  // initial join: fires the first snapshot
 
-    // Weapon state-machine baseline (PLAYER_STATE, AI_WEAPON_STATE bit). Drives
-    // the proxy's reload-animation puppet: the proxy holds the host's reload
-    // substate so multi-phase (shotgun) reloads match the real reload's length
-    // instead of running the proxy weapon's own (mistimed) reload machine.
-    u8        prev_weapon_state { 0 };
-    u8        prev_weapon_substate { 0 };
+    // (Weapon state-machine baseline retired: reload/GL-toggle/bore moved off the
+    // PLAYER_STATE AI_WEAPON_STATE delta and the PLAYER_EQUIPPED gl_mode absolute
+    // onto the reliable WPN_STATE_EDGE. The active weapon's current state is now
+    // sampled live in send_full for the join seed; no per-tick baseline needed.)
 
     // Fire mode index for the active magazined weapon. Sent in PLAYER_EQUIPPED so
     // the proxy weapon gets SetFireMode() to match the peer's current mode.
     // -1 = uninitialized; forces a send on the first valid poll.
     s8        last_fire_mode_index { -1 };
-
-    // Underbarrel-GL mode for the active CWeaponMagazinedWGrenade. Sent in
-    // PLAYER_EQUIPPED so the proxy weapon enters GL mode (visual grenade
-    // attached, mag swap) and the proxy's fire path emits the GL effects
-    // instead of a regular bullet shot.
-    bool      last_gl_mode { false };
 
     // Slot-10 torch (device_torch and variants). Sent in PLAYER_EQUIPPED so the
     // proxy stalker spawns/toggles a matching CTorch — gives the peer-side view
@@ -147,7 +144,7 @@ struct XrrPlayerSyncState
 class CActor;
 u8 derive_player_flags(CActor* actor);
 
-// Resolve the weapon the local actor's proxy should show (resolve_proxy_weapon):
+// Resolve the weapon the local actor's avatar should show (resolve_avatar_weapon):
 // the in-hand weapon/grenade, the incoming weapon mid-switch, or — when
 // holstered — the last-held strappable weapon (slung on the back). PDAs are
 // filtered out (their pose flows through the detector channel). Fills
@@ -156,7 +153,7 @@ u8 derive_player_flags(CActor* actor);
 // ships the actor's weapon (PLAYER_EQUIPPED poll, join-time send_full, the
 // join-bulk dummy entry) MUST use this same resolution — a channel reading
 // ActiveItem() raw diverges from the poll baseline and the change never sends.
-bool xrr_resolve_proxy_weapon_view(CActor* actor, xr_string& weapon_sec, u8& slot);
+bool xrr_resolve_avatar_weapon_view(CActor* actor, xr_string& weapon_sec, u8& slot);
 
 // Per-tick send: read local actor state, send PLAYER_STATE delta if changed.
 void xrr_player_sync_tick(XrrNetManager* mgr);
@@ -172,7 +169,7 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid);
 
 // Send PLAYER_EQUIPPED. visual/armor/helmet/detector/torch/addon state are read
 // live from the local actor — callers supply only the resolved weapon view
-// (resolve_proxy_weapon output), which they may have race-guarded. Never sends
+// (resolve_avatar_weapon output), which they may have race-guarded. Never sends
 // when the actor can't be resolved (cutscene view-entity swap) — a blank
 // visual/armor on the wire wipes the host's PeerDb gear.
 // Routes via the host (broadcast to peers) or to-host (peers only).

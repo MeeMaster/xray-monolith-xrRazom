@@ -32,6 +32,7 @@ static void read_mirror_spawn_entry(XrrReader& rd, PendingMirrorSpawn& e)
     e.sync_uid = rd.r_u32();      // never-recycled identity (keys the mirror map)
     XrrStrView sec = rd.r_str();  e.section.assign(sec.ptr, sec.len);
     e.x = rd.r_f32(); e.y = rd.r_f32(); e.z = rd.r_f32();
+    e.yaw = rd.r_f32();
     e.gvid = rd.r_u16();
     e.lvid = rd.r_u32();
     e.alive = rd.r_u8();
@@ -51,7 +52,7 @@ static void read_mirror_spawn_entry(XrrReader& rd, PendingMirrorSpawn& e)
 static void skip_mirror_spawn_entry(XrrReader& rd)
 {
     rd.r_u32(); rd.r_u32(); rd.r_str();   // host_id, sync_uid, section
-    rd.r_f32(); rd.r_f32(); rd.r_f32();
+    rd.r_f32(); rd.r_f32(); rd.r_f32(); rd.r_f32();   // x, y, z, yaw
     rd.r_u16(); rd.r_u32(); rd.r_u8();
     rd.r_str(); rd.r_u8();
     rd.r_str(); rd.r_str();

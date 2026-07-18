@@ -332,7 +332,7 @@ void CMissile::State(u32 state, u32 old_state)
 	{
 	case eShowing:
 		{
-			if (ParentIsActor()) g_player_hud->attach_item(this);
+			if (ParentIsLocalActor()) g_player_hud->attach_item(this);  // xrRazom: not for peer avatars
 			SetPending(TRUE);
 			PlayHUDMotion("anm_show", FALSE, this, GetState(), 1.f, 0.f, false);
 
@@ -421,6 +421,32 @@ void CMissile::State(u32 state, u32 old_state)
 				} break;
 		*/
 	}
+}
+
+// xrRazom: fan the LOCAL player's throw edges (wind-up begin / swing begin) out
+// to remote avatars on the reliable, ordered WPN_STATE_EDGE channel — the same
+// consolidation CWeapon::SwitchState applies for reload/GL/bore. CWeapon
+// overrides SwitchState wholesale, so this override sees only missile-family
+// items (grenades, bolts). The receiving avatar replays its own native machine
+// (CXrrPeerAvatar::apply_weapon_edge) so wind-up and swing start when the
+// sender's do — not when PLAYER_GRENADE_THROW lands (that message fires at the
+// release motion-mark, mid-swing, and stays the projectile-spawn authority).
+// eReady is NOT relayed: the avatar's own OnAnimationEnd(eThrowStart) advances
+// to the hold, mirroring the sender's timeline. sub_state carries the
+// XRR_WSE_SUB_MISSILE sentinel: CMissile and CWeapon extend the same base state
+// enum (eThrowStart/eThrow == eFire/eReload numerically), so an edge racing an
+// in-flight item switch must be droppable, never misread as a reload.
+// ParentIsLocalActor excludes avatars/mirrors (they are receivers); the bridge
+// send no-ops outside a session — solo behavior is unchanged.
+void CMissile::SwitchState(u32 S)
+{
+	if ((S == eThrowStart || S == eThrow) && ParentIsLocalActor())
+	{
+		CActor* actor = smart_cast<CActor*>(H_Parent());
+		if (actor && actor->inventory().ActiveItem() == this)
+			xrr_send_local_weapon_state_edge(u8(S), XRR_WSE_SUB_MISSILE, 0, 0, 0);
+	}
+	inherited::SwitchState(S);
 }
 
 void CMissile::OnStateSwitch(u32 S, u32 oldState)
@@ -849,8 +875,15 @@ void CMissile::activate_physic_shell()
 
 // xrRazom: peer-side grenade activation — bypasses animation state machine
 // Called from XrrNetManager::drain_pending_grenades after spawn completes.
-void CMissile::peer_activate_throw(const Fvector& pos, const Fvector& vel)
+void CMissile::peer_activate_throw(const Fvector& pos, const Fvector& vel, u16 initiator_id)
 {
+	// The throw origin is camera-derived (head height) — inside the thrower's
+	// physics capsule. Vanilla activate_physic_shell exempts the thrower via
+	// ExitContactCallback data; without it ODE resolves the spawn penetration
+	// against the thrower's body and deflects the grenade off its aimed arc.
+	CPhysicsShellHolder* thrower =
+		smart_cast<CPhysicsShellHolder*>(Level().Objects.net_Find(initiator_id));
+
 	// CPhysicItem::net_Spawn calls setup_physic_shell() for world items (ID_Parent=0xffff),
 	// which creates a zero-velocity shell before we can activate with throw velocity.
 	// Destroy it so we can create the throw shell below.
@@ -872,7 +905,7 @@ void CMissile::peer_activate_throw(const Fvector& pos, const Fvector& vel)
 	m_pPhysicsShell->Activate(xform, vel, Fvector{0,0,0});
 	m_pPhysicsShell->SetAllGeomTraced();
 	m_pPhysicsShell->add_ObjectContactCallback(ExitContactCallback);
-	m_pPhysicsShell->set_CallbackData(nullptr);
+	m_pPhysicsShell->set_CallbackData(thrower);
 	m_pPhysicsShell->SetAirResistance(0.f, 0.f);
 	m_pPhysicsShell->set_DynamicScales(1.f, 1.f);
 

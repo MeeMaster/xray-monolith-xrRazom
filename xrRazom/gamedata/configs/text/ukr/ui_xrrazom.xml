@@ -33,6 +33,9 @@
 	<string id="ui_xrr_invalid_address">
 		<text>Невірна адреса сервера</text>
 	</string>
+	<string id="ui_xrr_diff_host_owned">
+		<text>Складність геймплею та прогресії — правила сесії, їх задає хост.</text>
+	</string>
 	<string id="st_xrr_sleep_peers_far">
 		<text>Усі гравці мають бути в межах 4 метрів, щоб лягти спати.</text>
 	</string>
@@ -41,6 +44,23 @@
 	</string>
 	<string id="st_xrr_gift_received">
 		<text>%s передав вам предмет!</text>
+	</string>
+
+	<!-- Mid-session rename (PLAYER_NAME_CHANGE) -->
+	<string id="st_xrr_renamed">
+		<text>%s тепер відомий як %s</text>
+	</string>
+	<string id="st_xrr_name_taken_active">
+		<text>Ім'я '%s' вже зайняте іншим гравцем</text>
+	</string>
+	<string id="st_xrr_name_taken_host">
+		<text>Ім'я '%s' вже зайняте хостом</text>
+	</string>
+	<string id="st_xrr_name_taken_offline">
+		<text>Ім'я '%s' належить гравцю цього світу, який зараз офлайн</text>
+	</string>
+	<string id="st_xrr_name_invalid">
+		<text>Неприпустиме ім'я гравця '%s'</text>
 	</string>
 
 	<!-- In-game currency unit (suffix after money amounts) -->
@@ -72,7 +92,7 @@
 		<text>xrRazom Co-op</text>
 	</string>
 	<string id="ui_mcm_xrrazom_banner">
-		<text>xrRazom — кооператив для STALKER Anomaly</text>
+		<text>xrRazom - кооператив для STALKER Anomaly</text>
 	</string>
 
 	<!-- MCM: player identity -->
@@ -80,21 +100,21 @@
 		<text>Ім'я гравця</text>
 	</string>
 	<string id="ui_mcm_xrrazom_player_name_desc">
-		<text>Нікнейм, який бачать інші піри. Залиште порожнім, щоб використати ім'я зі Steam.</text>
+		<text>Нікнейм, який бачать інші гравці. Залиште порожнім, щоб використати ім'я за замовчуванням - «Player».</text>
 	</string>
 
 	<!-- MCM: player visibility -->
 	<string id="ui_mcm_xrrazom_show_marks">
-		<text>Показувати мітки пірів на КПК</text>
+		<text>Показувати мітки гравців на КПК</text>
 	</string>
 	<string id="ui_mcm_xrrazom_show_marks_desc">
-		<text>Малювати позначку на мапі КПК для кожного підключеного піра.</text>
+		<text>Малювати позначку на мапі КПК для кожного підключеного гравця.</text>
 	</string>
 	<string id="ui_mcm_xrrazom_show_name">
-		<text>Показувати нікнейми пірів</text>
+		<text>Показувати нікнейми гравців</text>
 	</string>
 	<string id="ui_mcm_xrrazom_show_name_desc">
-		<text>Відображати нікнейм піра над його аватаром у світі.</text>
+		<text>Відображати нікнейм гравця над його аватаром у світі.</text>
 	</string>
 	<string id="ui_mcm_xrrazom_show_players_hp">
 		<text>Показувати індикатори здоров'я інших гравців</text>
@@ -132,19 +152,19 @@
 		<text>Дружній вогонь</text>
 	</string>
 	<string id="ui_mcm_xrrazom_friendly_fire_desc">
-		<text>Дозволити пірам завдавати шкоди одне одному. Якщо вимкнено, влучання між пірами ігноруються.</text>
+		<text>Дозволити гравцям завдавати шкоди одне одному. Якщо вимкнено, влучання між гравцями ігноруються.</text>
 	</string>
 	<string id="ui_mcm_xrrazom_allow_peer_save_load">
-		<text>Дозволити пірам зберігати/завантажувати</text>
+		<text>Дозволити гравцям зберігати/завантажувати</text>
 	</string>
 	<string id="ui_mcm_xrrazom_allow_peer_save_load_desc">
-		<text>Дозволити підключеним пірам надсилати запити на швидке збереження та завантаження останнього збереження на хості.</text>
+		<text>Дозволити підключеним гравцям надсилати запити на швидке збереження та завантаження останнього збереження на хості.</text>
 	</string>
 	<string id="ui_mcm_xrrazom_max_players">
 		<text>Максимум гравців</text>
 	</string>
 	<string id="ui_mcm_xrrazom_max_players_desc">
-		<text>Максимальна кількість гравців у вашій сесії, разом із вами.</text>
+		<text>Максимальна кількість інших гравців, які можуть приєднатися до вашої сесії.</text>
 	</string>
 	<string id="ui_mcm_xrrazom_sync_teleport">
 		<text>Синхронізувати телепорти квестів</text>
@@ -164,13 +184,13 @@
 		<text>Хостити сесію при запуску гри</text>
 	</string>
 	<string id="ui_mcm_xrrazom_host_session_desc">
-		<text>Автоматично відкривати кооперативну сесію при завантаженні гри. Необхідно, щоб піри могли підключатися до вас.</text>
+		<text>Автоматично відкривати кооперативну сесію при завантаженні гри. Необхідно, щоб інші гравці могли підключатися до вас.</text>
 	</string>
 	<string id="ui_mcm_xrrazom_host_steam">
-		<text>Використовувати мережу Steam</text>
+		<text>Хостити через Steam ID (P2P)</text>
 	</string>
 	<string id="ui_mcm_xrrazom_host_steam_desc">
-		<text>Спрямовувати сесію через Steam (P2P, SDR, Friends). Вимкніть для прямого LAN/IP-хостингу через порт нижче.</text>
+		<text>Дозволяє іншим гравцям підключатися за Steam ID замість IP-адреси - підтримує обхід NAT та запрошення через Friends. Вимкніть для прямого LAN/IP-хостингу через порт нижче (бібліотека Steam все одно використовується автоматично, якщо запущено Steam).</text>
 	</string>
 	<string id="ui_mcm_xrrazom_host_lan_port">
 		<text>LAN-порт</text>

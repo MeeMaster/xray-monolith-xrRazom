@@ -1,0 +1,143 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Difficulty (diff_game / diff_eco + trader condition) is host-owned session
+  state: the host re-pushes JOIN_DIFFICULTY to peers on any local change, and
+  the vanilla difficulty UI is locked read-only on connected peers.
+]]
+
+local _installed = false
+
+-- Vanilla setters captured at module load (base scripts load before xrRazom).
+local orig_set_game = game_difficulties and game_difficulties.set_game_factor
+local orig_set_eco  = game_difficulties and game_difficulties.set_eco_factor
+
+-- One options Apply fires one setter per changed factor plus on_option_change —
+-- debounce to a single send.
+local _dirty_at = nil
+local FLUSH_DELAY_MS = 250
+
+local function is_session_peer()
+    return XrrIsConnected and XrrIsConnected()
+end
+
+local function is_session_host()
+    return XrrIsHosted and XrrIsHosted()
+end
+
+local function mark_dirty()
+    _dirty_at = time_global()
+end
+
+-- From-host bypass for xrr_net_client.OnJoinDifficulty: the peer-side setter
+-- gate below must not eat the host's own values.
+function set_game_factor_from_host(key, val)
+    if orig_set_game then orig_set_game(key, val) end
+end
+
+function set_eco_factor_from_host(key, val)
+    if orig_set_eco then orig_set_eco(key, val) end
+end
+
+local function wrapped_set_game(key, val)
+    if is_session_peer() then return end  -- host-owned: drop peer-local writes
+    orig_set_game(key, val)
+    if is_session_host() then mark_dirty() end
+end
+
+local function wrapped_set_eco(key, val)
+    if is_session_peer() then return end
+    orig_set_eco(key, val)
+    if is_session_host() then mark_dirty() end
+end
+
+-- Fires once per options/MCM Apply; covers the trader condition slider,
+-- which writes the alife state directly (no setter).
+local function on_option_change()
+    if is_session_host() then mark_dirty() end
+end
+
+local function actor_on_update()
+    if not _dirty_at then return end
+    if time_global() - _dirty_at < FLUSH_DELAY_MS then return end
+    _dirty_at = nil
+    if is_session_host() then
+        XrrNet():ResyncDifficulty()
+        log("[xrRazom] difficulty: host settings changed — re-pushed to peers")
+    end
+end
+
+-- Peer UI lock: panels stay visible but read-only. Disabled controls never
+-- populate opt_temp (so Apply/Default no-op); presets hidden since a click fills opt_temp for the whole panel. ui_options only — ui_mcm lacks these groups.
+local LOCK_NOTE = { id = "xrr_host_owned_note", type = "desc",
+                    text = "ui_xrr_diff_host_owned", clr = { 255, 200, 75, 75 } }
+
+local function disable_ctl(c)
+    local t = type(c)
+    if t == "userdata" then
+        if c.Enable then c:Enable(false) end
+    elseif t == "table" then
+        -- _Track entries are tables of controls plus strings; recurse.
+        for _, sub in pairs(c) do disable_ctl(sub) end
+    end
+end
+
+-- The control registries are emptied at the top of every Reset_opt, so after
+-- it returns they hold exactly the just-rendered panel's controls.
+local CTL_REGISTRIES = { "_Track", "_Check", "_List", "_Input", "_Radio" }
+
+local function lock_panel_controls(dlg)
+    for _, name in ipairs(CTL_REGISTRIES) do
+        local reg = dlg[name]
+        if type(reg) == "table" then
+            for _, c in pairs(reg) do disable_ctl(c) end
+        end
+    end
+end
+
+local function wrap_reset_opt()
+    local UIO = ui_options and ui_options.UIOptions
+    if not (UIO and UIO.Reset_opt) then
+        log("[xrRazom] difficulty: ui_options.UIOptions.Reset_opt missing — peer UI lock skipped")
+        return
+    end
+    local orig_reset = UIO.Reset_opt
+    UIO.Reset_opt = function(self, curr_tree, path, flags)
+        local lock = curr_tree
+            and (curr_tree.id == "gameplay_diff" or curr_tree.id == "economy_diff")
+            and is_session_peer()
+        if not lock then
+            return orig_reset(self, curr_tree, path, flags)
+        end
+        -- Inject the notice and strip presets for this render only; the tree
+        -- is shared with solo play, so always restore it afterwards.
+        local saved_presets = curr_tree.presets
+        curr_tree.presets = nil
+        table.insert(curr_tree.gr, 1, LOCK_NOTE)
+        local ok, err = pcall(orig_reset, self, curr_tree, path, flags)
+        if curr_tree.gr[1] == LOCK_NOTE then table.remove(curr_tree.gr, 1) end
+        curr_tree.presets = saved_presets
+        if not ok then
+            log("[xrRazom] difficulty: Reset_opt failed on locked panel: " .. tostring(err))
+            return
+        end
+        lock_panel_controls(self)
+    end
+end
+
+-- Installed from xrr_callbacks.on_game_start.
+function apply()
+    if _installed then return end
+    if not (orig_set_game and orig_set_eco) then
+        log("[xrRazom] difficulty: game_difficulties setters missing — patch skipped")
+        return
+    end
+    game_difficulties.set_game_factor = wrapped_set_game
+    game_difficulties.set_eco_factor  = wrapped_set_eco
+    wrap_reset_opt()
+    RegisterScriptCallback("on_option_change", on_option_change)
+    RegisterScriptCallback("actor_on_update", actor_on_update)
+    _installed = true
+    log("[xrRazom] difficulty: session-rule patch installed (host push + peer block)")
+end

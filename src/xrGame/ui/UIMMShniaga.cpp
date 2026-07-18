@@ -175,11 +175,41 @@ void CUIMMShniaga::SetPage(enum_page_id page_id, LPCSTR xml_file, LPCSTR xml_pat
 		}
 		break;
 	}; //switch (page_id)
+	for (CUITextWnd* st : *lst) // xrRazom: drop disabled-state before the wnds die
+		m_disabled_btns.erase(st);
 	delete_data(*lst);
 
 	CUIXml tmp_xml;
 	tmp_xml.Load(CONFIG_PATH, UI_PATH, xml_file);
 	CreateList(*lst, tmp_xml, xml_path);
+}
+
+// xrRazom: grey out + deactivate a menu button by window name. See the header
+// comment; OnBtnClick swallows clicks on a disabled button.
+void CUIMMShniaga::SetButtonDisabled(LPCSTR name, bool disabled)
+{
+	xr_vector<CUITextWnd*>* lists[] = { &m_buttons, &m_buttons_new, &m_buttons_new_network };
+	for (auto* lst : lists)
+		for (CUITextWnd* st : *lst)
+		{
+			if (0 != xr_strcmp(name, st->WindowName())) continue;
+			auto it = m_disabled_btns.find(st);
+			if (disabled && it == m_disabled_btns.end())
+			{
+				m_disabled_btns[st] = st->GetTextColor();
+				st->SetTextColor(color_argb(255, 100, 100, 100));
+			}
+			else if (!disabled && it != m_disabled_btns.end())
+			{
+				st->SetTextColor(it->second);
+				m_disabled_btns.erase(it);
+			}
+		}
+}
+
+bool CUIMMShniaga::IsButtonDisabled(CUIWindow* st) const
+{
+	return m_disabled_btns.find(st) != m_disabled_btns.end();
 }
 
 void CUIMMShniaga::ShowPage(enum_page_id page_id)
@@ -356,6 +386,8 @@ bool CUIMMShniaga::OnMouseAction(float x, float y, EUIMessages mouse_action)
 
 void CUIMMShniaga::OnBtnClick()
 {
+	if (IsButtonDisabled(m_selected)) // xrRazom: greyed button — swallow the click
+		return;
 	if (0 == xr_strcmp("btn_new_game", m_selected->WindowName()))
 		ShowNewGame();
 	else if (0 == xr_strcmp("btn_new_back", m_selected->WindowName()))

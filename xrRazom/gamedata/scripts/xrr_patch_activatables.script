@@ -7,14 +7,8 @@
 ]]
 
 -- Join-time door sections whose binder hadn't bound yet at JOIN_INTERACTABLES
--- arrival.  Drained by door_replay_poll (registered in apply()).  Necessary
--- because doors are alife-streamed: far-level doors aren't online when Phase B
--- fires on the peer, and OnJoinInteractable would otherwise silently drop them.
---
--- We sync the xr_logic active section (e.g. "ph_door@open") rather than just
--- the physics state.  The bool-only sync lost to on_actor_in_zone transitions
--- (Sidorovich bunker): peer's actor zone-fires a switch back to @near (closed)
--- on the next door update tick, undoing our open_door() call.
+-- arrival: doors are alife-streamed, so far-level doors aren't online when
+-- Phase B fires on the peer.  Drained by door_replay_poll.
 local pending_door_states = {}
 
 local function try_apply_door_state(obj_id, section)
@@ -37,22 +31,22 @@ end
 local _applied = false
 
 function apply()
-    -- One-shot guard (standard pattern, see xrr_patch_currency): a re-apply
-    -- would double-register the actor_on_update pollers + cleanup hook.
+    -- One-shot: a re-apply would double-register the actor_on_update poller.
     if _applied then return end
     _applied = true
 
     -- ---- CAMPFIRE SYNC ----
-    -- Suppression set: player-initiated changes send immediately and skip the poller.
-    local cf_suppress = {}
+    -- Host-side broadcasting lives in C++ (xrr_on_campfire_toggle, ZoneCampfire.cpp);
+    -- Lua keeps only the peer→host toggle request.
 
     bind_campfire.campfire_go_off = function(cf, obj)
         cf = cf or get_nearby_campfire(2, true)
         if cf and cf:is_on() then
             actor_effects.play_item_fx("matches_script")
             cf:turn_off()
-            cf_suppress[obj:id()] = true
-            XrrWorld():SendInteract(obj:id(), 0, false)
+            if not XrrIsHost() then
+                XrrWorld():SendInteract(obj:id(), 0, false)
+            end
         end
     end
 
@@ -63,8 +57,9 @@ function apply()
             actor_effects.play_item_fx("matches_script")
             xr_sound.set_sound_play(AC_ID, "inv_matches")
             cf:turn_on()
-            cf_suppress[obj:id()] = true
-            XrrWorld():SendInteract(obj:id(), 0, true)
+            if not XrrIsHost() then
+                XrrWorld():SendInteract(obj:id(), 0, true)
+            end
         else
             actor_effects.play_item_fx("matches_script")
             actor_menu.set_msg(1, game.translate_string("st_fail"), 3)
@@ -94,37 +89,8 @@ function apply()
         end
     end
 
-    -- ---- CAMPFIRE STATE POLLER (host-only, catches NPC / smart-terrain / any path) ----
-    -- campfire_binder:update() isn't reliably called by the engine for zone objects,
-    -- so we poll from actor_on_update with a 1-second throttle.
-    local cf_prev_state = {}
-    local cf_next_check = 0
-    local function campfire_poll()
-        if not XrrIsHost() then return end
-        local tg = time_global()
-        if tg < cf_next_check then return end
-        cf_next_check = tg + 1000
-        for id, binder in pairs(bind_campfire.campfires_all) do
-            if binder and binder.campfire then
-                local on = binder.campfire:is_on()
-                if cf_suppress[id] then
-                    cf_suppress[id] = nil
-                    cf_prev_state[id] = on
-                else
-                    local prev = cf_prev_state[id]
-                    if prev ~= nil and prev ~= on then
-                        XrrWorld():SendInteract(id, 0, on)
-                    end
-                    cf_prev_state[id] = on
-                end
-            end
-        end
-    end
-    RegisterScriptCallback("actor_on_update", campfire_poll)
-
     -- ---- DOOR JOIN-STATE REPLAY ----
-    -- Drains pending_door_states whose binder has finally come online.
-    -- Cheap when empty; the inner check costs one table lookup.
+    -- Drains pending_door_states once binders come online.
     local function door_replay_poll()
         for id, state in pairs(pending_door_states) do
             if try_apply_door_state(id, state) then
@@ -135,9 +101,6 @@ function apply()
     RegisterScriptCallback("actor_on_update", door_replay_poll)
 
     xrr_register_cleanup(function()
-        cf_suppress = {}
-        cf_prev_state = {}
-        cf_next_check = 0
         pending_door_states = {}
     end)
 
@@ -176,10 +139,9 @@ function apply()
     end
 
     -- ---- DOOR ----
-    -- Sync the xr_logic active section (e.g. "ph_door@open"), not a bool: the peer
-    -- re-runs switch_to_section so st.closed/active_section stay authoritative and the
-    -- physics never welds shut out-of-band (the "door stuck until you hit it" bug).
-    -- Mirrors the join-time door path (xrr_apply_join_door_state).
+    -- Sync the xr_logic active section, not a bool: a bool-only sync loses to
+    -- zone-driven section switches (on_actor_in_zone) that re-close the door on
+    -- the next update tick.  Same path as join-time xrr_apply_join_door_state.
     function ph_door.action_door:use_callback(door, actor)
         if not self.object then return end
         if self.st.locked and self.st.snd_open_start then

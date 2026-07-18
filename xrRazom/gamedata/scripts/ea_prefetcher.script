@@ -1,36 +1,12 @@
 -- ───────────────────────────────────────────────────────────────────────────
--- xrRazom override of FDDA's ea_prefetcher.script (promoted 2026-07-04).
+-- xrRazom override of FDDA's ea_prefetcher.script. Deploys loose to
+-- gamedata/scripts/ and shadows FDDA's packed copy (loose files win over db/
+-- archives in LocatorAPI).
 --
--- This is now OUR tracked, always-deployed override, not an in-place edit of the
--- gitignored FDDA payload. FDDA ships packed in db/mods/10_fdda_gamedata.db0; this
--- file deploys LOOSE to gamedata/scripts/, and loose files win over db/ archives in
--- LocatorAPI, so this copy shadows FDDA's original of the same name. The pristine
--- FDDA original is kept in ../../3rd party mods/FDDA/_original_backup/.
---
--- Why we override it (the FDDA bug):
--- The stock ea_prefetcher ran its whole warm-up SYNCHRONOUSLY inside actor_on_first_update:
--- ~57 live-HUD game.play_hud_motion/game.stop_hud_motion calls, no error isolation. When a
--- play_hud_motion stalled/threw hard (Lua-UNCATCHABLE) on some item, it aborted the whole
--- first-update callback batch (make_callback runs callbacks with no pcall) → froze the frame,
--- skipped the vanilla first-update body (set_objects_per_update etc.), and stranded xrRazom's
--- dispatch gate (peer "empty world"). Hit host and peer independently. So the warm-up must run
--- OFF the first-update chain.
---
--- v1 of this patch throttled the warm-up a-few-per-frame via a re-firing time event. That NEVER
--- TERMINATED in a capture: a play_hud_motion hard-escape kept the closure from ever reaching its
--- `return true` (pcall can't catch it), and/or the event fired sparsely — so it ran
--- play_hud_motion/stop_hud_motion EVERY frame for the whole session, leaving the HUD in a
--- perpetual script-anim state that locked out inventory + weapon-switch (movement + menu still
--- worked). So: SINGLE-SHOT. A done-flag is set BEFORE the risky loop, so even if an item
--- hard-escapes mid-batch the event is removed on its next fire instead of lingering/thrashing;
--- a skipped tail just warms lazily on first use. Delayed a few seconds so it runs after the
--- level's alife online-switch settles (that contention was the multi-second freeze).
---
--- Absent-FDDA guard (new for the promotion): as OUR script it now loads on EVERY build,
--- including default (no -FDDA) ones where FDDA's ea_snd_prefetch.ltx / ea_anm_prefetch.ltx are
--- absent. ini_file() on a missing file is safe (empty inifile, no throw), but line_count() on a
--- missing section calls the engine's THROW3 — UNCATCHABLE by pcall → hard crash. So we gate on
--- section_exist (a plain bool, no throw): no FDDA data → clean no-op.
+-- The stock warm-up ran synchronously inside actor_on_first_update; a hard
+-- failure in game.play_hud_motion (uncatchable by pcall) aborted the whole
+-- first-update callback batch. Here the warm-up runs single-shot, delayed off
+-- the first-update chain until the level's alife online-switch settles.
 -- ───────────────────────────────────────────────────────────────────────────
 
 local WARM_DELAY_S = 5
@@ -43,7 +19,7 @@ end
 
 local function warm_sounds()
 	local ini = ini_file("items\\items\\ea_snd_prefetch.ltx")
-	if not ini:section_exist("ea_sounds_list") then return end -- FDDA not installed
+	if not ini:section_exist("ea_sounds_list") then return end -- no FDDA; line_count() on a missing section throws uncatchably
 	local n = ini:line_count("ea_sounds_list")
 	for i = 0, n - 1 do
 		local _, _, value = ini:r_line("ea_sounds_list", i, "", "")
@@ -75,9 +51,8 @@ function actor_on_first_update()
 	_ea_prefetch_scheduled = true
 	-- Off the first-update chain, run ONCE, after the load contention settles.
 	CreateTimeEvent("ea_prefetch", "ea_warm", WARM_DELAY_S, function()
-		-- Set the done-flag BEFORE the risky work: if warm_anim hard-escapes mid-batch, the
-		-- event fires again next frame, this guard trips, and we remove it — no re-run, no
-		-- every-frame HUD thrash. This is the whole point of the single-shot rewrite.
+		-- Done-flag set BEFORE the risky work: if warm_anim hard-escapes mid-batch
+		-- (pcall can't catch it), the next fire trips this guard and removes the event.
 		if _ea_warm_ran then return true end
 		_ea_warm_ran = true
 

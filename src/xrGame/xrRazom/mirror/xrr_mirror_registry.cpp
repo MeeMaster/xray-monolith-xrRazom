@@ -6,7 +6,7 @@
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_perf_stats.h"   // crow_forced / sched_bubble counters
 #include "../ai/xrr_ai_broadcast.h"   // alive-NPC registry — crow-set population
-#include "../player/xrr_player_lean.h"
+#include "xrr_mirror_lean.h"
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_sync_uid.h"
 #include "../../xrEngine/xr_object_list.h"  // net_Find — crow-set rebuild
@@ -137,7 +137,7 @@ void MirrorRegistry::remove_client(u16 client_id)
         }
     }
 
-    xrr_invalidate_player_lean(client_id);
+    xrr_invalidate_mirror_lean(client_id);
 
     m_client_ids.erase(client_id);
 
@@ -225,7 +225,7 @@ void MirrorRegistry::move_to_dead(u32 host_id)
     // xrr_on_entity_die must see is_mirror()==false during Die() so it doesn't misreport
     // the peer as the killer. Keep the id mapping in the dead table so corpse container
     // sync can still translate host->client ids (client_id_including_dead).
-    xrr_invalidate_player_lean(client_id);
+    xrr_invalidate_mirror_lean(client_id);
     m_client_ids.erase(client_id);
     m_client_to_host.erase(client_id);
     m_last_flags.erase(client_id);
@@ -237,14 +237,14 @@ void MirrorRegistry::move_to_dead(u32 host_id)
     m_dead_host_to_client[host_id] = client_id;
 }
 
-void MirrorRegistry::clear()
+void MirrorRegistry::begin_level_teardown()
 {
-    // Release all mirror weapon alife entities before clearing the registry.
-    // A bare clear() discards IDs without releasing, leaving weapon items live and
-    // parented to their stalker when level teardown fires setDestroy — that causes
-    // "incorrect destroy sequence" errors and a crash during level unload.
-    // This teardown path always runs while the level is still up (disconnect fires
-    // before level destruction), so release_weapon's alife guards succeed.
+    // Release all mirror weapon alife entities while the level is still up.
+    // A bare map clear discards IDs without releasing, leaving weapon items live
+    // and parented to their stalker when level teardown fires setDestroy — that
+    // causes "incorrect destroy sequence" errors and a crash during level unload.
+    // This runs at LOAD_LEVEL receipt / host change_level, before disconnect, so
+    // release_weapon's alife guards succeed.
     {
         xr_vector<u16> clients;
         clients.reserve(m_weapons.size());
@@ -254,8 +254,7 @@ void MirrorRegistry::clear()
             release_weapon(cid);
     }
 
-    // Release all mirror torches before clearing — same alife-release reasoning
-    // as mirror weapons above.
+    // Release all mirror torches — same alife-release reasoning as weapons above.
     {
         xr_vector<u16> clients;
         clients.reserve(m_torches.size());
@@ -281,8 +280,29 @@ void MirrorRegistry::clear()
     // serialized, so the autosave reload resurrects none) and the engine's
     // net_Stop/Unload destroys the live CObjects for free on quit/transition.
 
+    // Drop the deferred-action queues so no new mirror spawns/setups/equips
+    // materialize between now and object destruction.
+    m_pending_slot_activations.clear();
+    m_pending_weapon_changes.clear();
+    m_pending_torch_switches.clear();
+    m_pending_spawns.clear();
+    m_pending_setups.clear();
+    m_pending_grenades.clear();
+    m_pending_dead.clear();
+    m_pending_released.clear();
+    m_deferred_equipped.clear();
+
+    // The id maps are intentionally KEPT (see header comment): live mirror
+    // CObjects must stay xrr_is_mirror_npc()==true until remove_objects destroys
+    // them, or their un-gated vanilla UpdateCL brain crashes during teardown.
+}
+
+void MirrorRegistry::clear()
+{
+    begin_level_teardown();
+
     for (u16 cid : m_client_ids)
-        xrr_invalidate_player_lean(cid);
+        xrr_invalidate_mirror_lean(cid);
 
     m_client_ids.clear();
     m_uid_to_client.clear();
@@ -299,15 +319,7 @@ void MirrorRegistry::clear()
     m_torches.clear();
     m_props.clear();
     m_actor_goodwill.clear();
-    m_pending_slot_activations.clear();
-    m_pending_weapon_changes.clear();
-    m_pending_torch_switches.clear();
-    m_pending_spawns.clear();
-    m_pending_setups.clear();
-    m_pending_grenades.clear();
-    m_pending_dead.clear();
-    m_pending_released.clear();
-    m_deferred_equipped.clear();
+    // (pending queues already dropped by begin_level_teardown above)
 }
 
 u16 MirrorRegistry::client_id(u32 host_id) const
@@ -400,6 +412,12 @@ bool xrr_is_player_dummy(u16 id)
     return mgr && mgr->is_player_dummy_local(id);
 }
 
+void xrr_on_level_objects_removed()
+{
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        mgr->on_level_objects_removed();
+}
+
 // A peer-side mirror that has died (move_to_dead cleared it from the live set but
 // its uid mapping persists). Used by CAI_Stalker::Hit / CBaseMonster::Hit to relay
 // a peer's shot on a CORPSE to the host (which shoves the authoritative ragdoll;
@@ -429,6 +447,34 @@ bool xrr_is_peer_session()
 {
     XrrNetManager* mgr = XrrNetManager::get();
     return mgr && mgr->is_session_active() && !mgr->is_host();
+}
+
+// ── Client-side alife-spawn gate ─────────────────────────────────────────────
+// Backs the gated create/register bindings in alife_simulator_script.cpp.
+// Armed from xrr_patch_client.apply (Lua), bypassed for the workshop's scoped
+// craft window. Inert outside a peer session, so a stale armed flag from an
+// earlier session (VM restarts don't reset DLL statics) cannot affect solo or
+// host play.
+static bool s_client_create_gate   = false;
+static bool s_client_create_bypass = false;
+
+void xrr_set_client_alife_create_gate(bool armed)
+{
+    s_client_create_gate   = armed;
+    s_client_create_bypass = false;
+}
+
+void xrr_set_client_alife_create_bypass(bool allow)
+{
+    s_client_create_bypass = allow;
+}
+
+bool xrr_client_alife_create_blocked(const char* what)
+{
+    if (!s_client_create_gate || s_client_create_bypass) return false;
+    if (!xrr_is_peer_session())                          return false;
+    Msg("!XRR: alife():%s blocked on client", what ? what : "create");
+    return true;
 }
 
 bool xrr_session_active()

@@ -19,9 +19,6 @@
     <Filter Include="mirror">
       <UniqueIdentifier>{F6A7B8C9-D0E1-2345-F012-456789012345}</UniqueIdentifier>
     </Filter>
-    <Filter Include="physics">
-      <UniqueIdentifier>{A7B8C9D0-E1F2-3456-0123-567890123456}</UniqueIdentifier>
-    </Filter>
     <Filter Include="ui">
       <UniqueIdentifier>{B8C9D0E1-F2A3-4567-1234-678901234567}</UniqueIdentifier>
     </Filter>
@@ -138,22 +135,13 @@
     <ClCompile Include="player\xrr_player_manager.cpp">
       <Filter>player</Filter>
     </ClCompile>
-    <ClCompile Include="player\xrr_proxy_stalker.cpp">
-      <Filter>player</Filter>
-    </ClCompile>
-    <ClCompile Include="player\xrr_proxy_anim.cpp">
-      <Filter>player</Filter>
-    </ClCompile>
-    <ClCompile Include="player\xrr_peer_anim.cpp">
+    <ClCompile Include="player\xrr_peer_avatar.cpp">
       <Filter>player</Filter>
     </ClCompile>
     <ClInclude Include="player\xrr_player_manager.h">
       <Filter>player</Filter>
     </ClInclude>
-    <ClInclude Include="player\xrr_proxy_stalker.h">
-      <Filter>player</Filter>
-    </ClInclude>
-    <ClInclude Include="player\xrr_proxy_anim.h">
+    <ClInclude Include="player\xrr_peer_avatar.h">
       <Filter>player</Filter>
     </ClInclude>
     <!-- ai/ -->
@@ -174,6 +162,9 @@
       <Filter>mirror</Filter>
     </ClCompile>
     <ClCompile Include="mirror\xrr_mirror_detector.cpp">
+      <Filter>mirror</Filter>
+    </ClCompile>
+    <ClCompile Include="mirror\xrr_mirror_lean.cpp">
       <Filter>mirror</Filter>
     </ClCompile>
     <ClCompile Include="mirror\xrr_mirror_registry.cpp">
@@ -215,28 +206,18 @@
     <ClInclude Include="mirror\xrr_mirror_helpers.h">
       <Filter>mirror</Filter>
     </ClInclude>
+    <ClInclude Include="mirror\xrr_mirror_lean.h">
+      <Filter>mirror</Filter>
+    </ClInclude>
     <ClInclude Include="mirror\xrr_mirror_registry.h">
       <Filter>mirror</Filter>
     </ClInclude>
     <!-- player/ (sync) -->
-    <ClCompile Include="player\xrr_player_lean.cpp">
-      <Filter>player</Filter>
-    </ClCompile>
     <ClCompile Include="player\xrr_player_sync.cpp">
       <Filter>player</Filter>
     </ClCompile>
-    <ClInclude Include="player\xrr_player_lean.h">
-      <Filter>player</Filter>
-    </ClInclude>
     <ClInclude Include="player\xrr_player_sync.h">
       <Filter>player</Filter>
-    </ClInclude>
-    <!-- physics/ -->
-    <ClCompile Include="physics\xrr_remote_phys_sync.cpp">
-      <Filter>physics</Filter>
-    </ClCompile>
-    <ClInclude Include="physics\xrr_remote_phys_sync.h">
-      <Filter>physics</Filter>
     </ClInclude>
     <!-- sync/ -->
     <ClCompile Include="sync\xrr_alife_send.cpp">
@@ -249,6 +230,9 @@
       <Filter>sync</Filter>
     </ClCompile>
     <ClCompile Include="sync\xrr_online_bulk.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_news_i18n.cpp">
       <Filter>sync</Filter>
     </ClCompile>
     <ClCompile Include="sync\xrr_pda_sync.cpp">
@@ -326,6 +310,12 @@
     <ClCompile Include="sync\xrr_relation_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_rename_sync.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClInclude Include="sync\xrr_rename_sync.h">
+      <Filter>sync</Filter>
+    </ClInclude>
     <ClInclude Include="sync\xrr_npc_lock.h">
       <Filter>sync</Filter>
     </ClInclude>
@@ -387,6 +377,9 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_online_bulk.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_news_i18n.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_pda_sync.h">

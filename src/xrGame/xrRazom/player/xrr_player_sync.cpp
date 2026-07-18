@@ -1,7 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_player_sync.h"
-#include "xrr_proxy_stalker.h"
+#include "entity_alive.h"
 #include "../mirror/xrr_mirror_helpers.h"
 #include "../ai/xrr_ai_flags.h"
 #include "../net/xrr_net_manager.h"
@@ -130,23 +130,23 @@ static float derive_body_yaw(CActor* actor)
     return atan2f(dir.x, dir.z);
 }
 
-// ── Helper: resolve the weapon the proxy should show ─────────────────────────
-// The proxy is a CAI_Stalker, which slings its ACTIVE weapon via strapped_mode
-// (object_handler.cpp weapon_bones: strapped → strap_bone0/1 = back). Three cases:
+// ── Helper: resolve the weapon the avatar should show ─────────────────────────
+// The avatar slings its ACTIVE weapon via strapped_mode (object_handler.cpp
+// weapon_bones: strapped → strap_bone0/1 = back). Three cases:
 //
 //   1. Weapon/grenade in hand → shown in hand (PDA/detector pose flows via
 //      XrrDeviceTorso instead). Remember the slot as the last-held.
 //   2. Mid weapon-switch → ActiveItem is briefly null while the next weapon is
 //      drawn, but GetNextActiveSlot stays set for the whole switch. Show the
-//      INCOMING weapon in hand — NEVER sling here, or the proxy does a spurious
+//      INCOMING weapon in hand — NEVER sling here, or the avatar does a spurious
 //      strap/draw "dance" of a different weapon before the switch lands.
 //   3. Genuinely holstered (no pending switch) → sling the LAST weapon held. The
-//      proxy already has that weapon active, so it straps IN PLACE (no switch, no
+//      avatar already has that weapon active, so it straps IN PLACE (no switch, no
 //      draw). If the last-held can't be strapped (pistol/knife) nothing is shown —
 //      we never switch to a *different* weapon just to sling it (that was the dance).
 //
 // can_be_strapped() is mandatory: weapon_bones THROW3s on a non-strappable weapon.
-struct ProxyWeaponView { CInventoryItem* item = nullptr; u8 slot = NO_ACTIVE_SLOT; bool strapped = false; };
+struct AvatarWeaponView { CInventoryItem* item = nullptr; u8 slot = NO_ACTIVE_SLOT; bool strapped = false; };
 
 static void remember_inhand_slot(u8 slot)
 {
@@ -154,9 +154,9 @@ static void remember_inhand_slot(u8 slot)
         mgr->m_player_sync.last_inhand_slot = slot;
 }
 
-static ProxyWeaponView resolve_proxy_weapon(CActor* actor)
+static AvatarWeaponView resolve_avatar_weapon(CActor* actor)
 {
-    ProxyWeaponView v;
+    AvatarWeaponView v;
     CInventory& inv = actor->inventory();
 
     // 1) In-hand weapon/grenade.
@@ -205,16 +205,16 @@ static ProxyWeaponView resolve_proxy_weapon(CActor* actor)
     return v;  // nothing slingable → no weapon shown (fists), no switch/draw
 }
 
-// Exported wrapper — see xrr_player_sync.h. Keeps resolve_proxy_weapon static
-// (ProxyWeaponView stays file-local) while letting the join-bulk dummy entry
+// Exported wrapper — see xrr_player_sync.h. Keeps resolve_avatar_weapon static
+// (AvatarWeaponView stays file-local) while letting the join-bulk dummy entry
 // use the exact same resolution as the PLAYER_EQUIPPED poll baseline.
-bool xrr_resolve_proxy_weapon_view(CActor* actor, xr_string& weapon_sec, u8& slot)
+bool xrr_resolve_avatar_weapon_view(CActor* actor, xr_string& weapon_sec, u8& slot)
 {
     weapon_sec.clear();
     slot = NO_ACTIVE_SLOT;
     if (!actor) return false;
 
-    ProxyWeaponView wv = resolve_proxy_weapon(actor);
+    AvatarWeaponView wv = resolve_avatar_weapon(actor);
     if (!wv.item) return false;
 
     weapon_sec = wv.item->object().cNameSect().c_str();
@@ -265,15 +265,13 @@ u8 derive_player_flags(CActor* actor)
                 flags |= FLAG_AIM;           // scoped/RMB-aimed → proxy shows aim_0 pose
         }
     }
-    else if (CMissile* m = smart_cast<CMissile*>(active))
+    else if (smart_cast<CMissile*>(active))
     {
-        // Grenade in hand. Repurpose FLAG_RELOAD as "charging" (eReady) —
-        // the proxy's apply_firing_state mirrors it through OnStateSwitch.
-        // Plain CWeapon::eReload doesn't apply to missiles, so this bit is
-        // otherwise unused here. Only flag the held charge state; instant-
-        // throw transitions are too brief and would race PLAYER_GRENADE_THROW.
-        if (m->GetState() == CMissile::eReady)
-            flags |= FLAG_RELOAD;
+        // Grenade/bolt in hand — ready pose. Wind-up/swing state no longer
+        // rides this sampled stream: CMissile::SwitchState relays the
+        // eThrowStart/eThrow edges on the reliable, ordered WPN_STATE_EDGE
+        // (XRR_WSE_SUB_MISSILE sentinel), which the avatar replays through its
+        // own native missile machine in real time.
         flags |= FLAG_MENTAL_LO;
     }
     else if (active)
@@ -285,9 +283,9 @@ u8 derive_player_flags(CActor* actor)
 
     // Weapon slung on the back: holstered (or a PDA/detector in hand) while the
     // last-held weapon is strappable. On the receiver, FLAG_STRAPPED drives the
-    // proxy's apply_strap_transition (holster gesture, then sling) and the body
+    // avatar's apply_strap_transition (holster gesture, then sling) and the body
     // driver shows the relaxed torso. Replaces the actor's never-set strapped_mode().
-    if (resolve_proxy_weapon(actor).strapped)
+    if (resolve_avatar_weapon(actor).strapped)
         flags |= FLAG_STRAPPED;
 
     return flags;
@@ -303,8 +301,11 @@ static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heart
     const Fvector& pos, const Fvector& vel, float body_yaw, float torso_yaw, float torso_pitch,
     float torso_roll, float health, float radiation, u8 flags, u8 slot, u8 vtier, u32 mstate)
 {
+    // AI_WEAPON_STATE retired from the steady-state stream (heartbeat included) —
+    // live reload edges ride the reliable WPN_STATE_EDGE now; the current reload
+    // state is re-seeded on late join by xrr_player_sync_send_full's absolute.
     if (is_heartbeat || !st.baseline_valid)
-        return AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | AI_WEAPON_STATE
+        return AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS
              | PLAYER_RADIATION | PLAYER_LEAN | PLAYER_VEL | PLAYER_PHYS;
 
     u16 mask = 0;
@@ -414,10 +415,10 @@ static void push_detection_tick(CActor* actor, XrrNetManager* mgr,
         const u16 client_id    = kv.second;
 
         CObject* obj = Level().Objects.net_Find(client_id);
-        CProxyStalker* proxy = smart_cast<CProxyStalker*>(obj);
-        if (!proxy || !proxy->g_Alive()) continue;
+        CEntityAlive* dummy = smart_cast<CEntityAlive*>(obj);
+        if (!dummy || !dummy->g_Alive()) continue;
 
-        const Fvector ppos = proxy->Position();
+        const Fvector ppos = dummy->Position();
         Fvector delta;  delta.sub(ppos, apos);
         if (std::fabsf(delta.y) > PUSH_DY_MAX) continue;
 
@@ -524,9 +525,9 @@ static void write_player_state(XrrWriter& w, u64 snetid, u16 mask, const XrrPlay
         w.w_f32(s.vel.z);
     }
     // PLAYER_PHYS slice: previous position + body linear velocity + quaternion.
-    // Consumed by CRemotePhysSync::on_net_physic to build an SPHNetState that
-    // feeds the host's predicted-state pipeline. Position field reuses AI_POS
-    // (only prev_pos + lin_vel + quat ship here).
+    // Consumed by CXrrPeerAvatar::apply_player_state's net_update_A (CActorMP's
+    // native NET_A/CrPr pipeline). Position field reuses AI_POS (only prev_pos +
+    // lin_vel + quat ship here).
     if (mask & PLAYER_PHYS)
     {
         w.w_f32(s.phys_prev_pos.x); w.w_f32(s.phys_prev_pos.y); w.w_f32(s.phys_prev_pos.z);
@@ -652,16 +653,10 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     // crouch, sprint, and airborne bits the 2-bit vtier collapses away.
     u32 mstate = actor->MovingState();
 
-    // Weapon state-machine sample for the proxy reload puppet (AI_WEAPON_STATE).
-    // Carries GetState()+GetReloadState() so the proxy can hold the host's reload
-    // phase/substate (matches multi-phase shotgun reload length) instead of
-    // running its own mistimed reload machine.
-    u8 weapon_state = 0, weapon_substate = 0;
-    if (CWeapon* aw = smart_cast<CWeapon*>(actor->inventory().ActiveItem()))
-    {
-        weapon_state    = static_cast<u8>(aw->GetState() & 0xFF);
-        weapon_substate = static_cast<u8>(aw->GetReloadState() & 0xFF);
-    }
+    // Weapon state-machine (reload/GL-toggle/bore) no longer rides this per-tick
+    // stream — it moved to the reliable, ordered WPN_STATE_EDGE (fired from
+    // CWeapon::SwitchState). The current reload state is still carried as a
+    // one-shot join-seed absolute by xrr_player_sync_send_full for late join.
 
     // Compute delta mask
     st.tick_count++;
@@ -669,11 +664,6 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     u16 mask = compute_player_delta_mask(st, is_heartbeat, pos, vel, body_yaw, torso_yaw,
                                          torso_pitch, torso_roll, health, radiation,
                                          flags, slot, vtier, mstate);
-
-    // Weapon state/substate change → ship it (delta-gated, so on the wire only
-    // during reloads / state transitions).
-    if (weapon_state != st.prev_weapon_state || weapon_substate != st.prev_weapon_substate)
-        mask |= AI_WEAPON_STATE;
 
     if (mask == 0) return; // Nothing changed
 
@@ -691,8 +681,9 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     ws.slot            = slot;
     ws.vtier           = vtier;
     ws.mstate          = mstate;
-    ws.weapon_state    = weapon_state;
-    ws.weapon_substate = weapon_substate;
+    // ws.weapon_state / weapon_substate stay 0 here (steady-state never sets
+    // AI_WEAPON_STATE now, so write_player_state skips them) — only send_full's
+    // join-seed absolute populates them.
     ws.phys_prev_pos   = st.phys_baseline_valid ? st.prev_phys_pos : pos;
     ws.phys_quat.x = ws.phys_quat.y = ws.phys_quat.z = 0.f; ws.phys_quat.w = 1.f;
     if (mask & PLAYER_PHYS)
@@ -733,8 +724,6 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     st.slot = slot;
     st.vtier = vtier;
     st.mstate = mstate;
-    st.prev_weapon_state = weapon_state;
-    st.prev_weapon_substate = weapon_substate;
     st.baseline_valid = true;
 }
 
@@ -776,7 +765,20 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     ws.vtier  = mgr->m_player_sync.vtier;
     ws.mstate = actor->MovingState();
 
-    const u16 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | PLAYER_RADIATION | PLAYER_LEAN | PLAYER_VEL;
+    // Weapon-state join-seed absolute: the steady-state stream no longer carries
+    // AI_WEAPON_STATE (it moved to the reliable WPN_STATE_EDGE), so a peer joining
+    // while this actor is mid-reload / in a non-idle weapon state needs the current
+    // GetState()+GetReloadState() here as a one-shot. The receiver applies it via
+    // apply_weapon_state; a non-reload state is a harmless no-op on the fresh avatar.
+    ws.weapon_state = ws.weapon_substate = 0;
+    if (CWeapon* aw = smart_cast<CWeapon*>(actor->inventory().ActiveItem()))
+    {
+        ws.weapon_state    = static_cast<u8>(aw->GetState() & 0xFF);
+        ws.weapon_substate = static_cast<u8>(aw->GetReloadState() & 0xFF);
+    }
+
+    const u16 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS | AI_WEAPON_STATE
+                   | PLAYER_RADIATION | PLAYER_LEAN | PLAYER_VEL;
 
     XrrWriter w;
     write_player_state(w, mgr->get_my_snetid(), mask, ws);
@@ -827,9 +829,9 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
         // shows the weapon on the back immediately, not weaponless). PDAs are
         // filtered out by resolve (their pose flows through detector_sec).
         // visual/armor are read live inside send_equipped.
-        xr_string       weapon_sec;
-        ProxyWeaponView wv          = resolve_proxy_weapon(actor);
-        u8              active_slot = wv.slot;
+        xr_string        weapon_sec;
+        AvatarWeaponView wv          = resolve_avatar_weapon(actor);
+        u8               active_slot = wv.slot;
         if (wv.item)
             weapon_sec = wv.item->object().cNameSect().c_str();
 
@@ -992,17 +994,19 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
 
     // The weapon channel shows the in-hand weapon/grenade, OR — when the peer is
     // holstered or holding a PDA/detector — the weapon slung on the back (see
-    // resolve_proxy_weapon). The PDA's own left-hand pose still flows through
+    // resolve_avatar_weapon). The PDA's own left-hand pose still flows through
     // detector_sec → XrrDeviceTorso::ePDA independently. A stalker can't hold a
     // PDA as a weapon, so PDAs are never routed here (resolve filters them out).
-    ProxyWeaponView wv = resolve_proxy_weapon(actor);
+    AvatarWeaponView wv = resolve_avatar_weapon(actor);
     CInventoryItem* witem = wv.item;
     u8              slot  = wv.slot;
 
     xr_string weapon_sec;
     u8        addon_state = 0;
     s8        fire_mode_index = 0;
-    bool      gl_mode = false;
+    // gl_mode is intentionally not polled here — a pure GL toggle rides
+    // WPN_STATE_EDGE, not a PLAYER_EQUIPPED resend. send_equipped still reads the
+    // live gl_mode into every snapshot it sends (join-seed + reconcile absolute).
     if (witem)
     {
         weapon_sec = witem->object().cNameSect().c_str();
@@ -1023,8 +1027,6 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         {
             addon_state = wpn->GetAddonsState();
             fire_mode_index = static_cast<s8>(wpn->GetFireModeIndex());
-            if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
-                gl_mode = gl->GetGrenadeLauncherMode();
         }
         else if (CWeapon* wpn = smart_cast<CWeapon*>(witem))
         {
@@ -1041,7 +1043,10 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     xr_string torch_sec = "device_torch";
 
     // First valid poll seeds the baseline without sending — actor spawn already
-    // pushes initial state through xrr_player_sync_send_full.
+    // pushes initial state through xrr_player_sync_send_full. A pending
+    // equipped_force_send (post-restore) falls through to the send below:
+    // send_full's snapshot predates the restore, so seeding silently here
+    // would leave the pre-restore (naked) state as the last one on the wire.
     if (!st.equipped_baseline_valid)
     {
         st.last_visual           = visual;
@@ -1052,11 +1057,11 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         st.last_addon_state      = addon_state;
         st.last_detector_sec     = detector_sec;
         st.last_fire_mode_index  = fire_mode_index;
-        st.last_gl_mode          = gl_mode;
         st.last_torch_on         = torch_on;
         st.last_torch_sec        = torch_sec;
         st.equipped_baseline_valid = true;
-        return;
+        if (!st.equipped_force_send)
+            return;
     }
 
     bool visual_changed     = (st.last_visual           != visual);
@@ -1067,14 +1072,20 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     bool addon_changed      = (st.last_addon_state      != addon_state);
     bool detector_changed   = (st.last_detector_sec     != detector_sec);
     bool fire_mode_changed  = (st.last_fire_mode_index  != fire_mode_index);
-    bool gl_mode_changed    = (st.last_gl_mode          != gl_mode);
     bool torch_changed      = (st.last_torch_on         != torch_on)
                            || (st.last_torch_sec        != torch_sec);
 
-    if (!visual_changed && !outfit_changed && !helmet_changed && !weapon_changed
+    // gl_mode is deliberately NOT a send trigger: a pure GL toggle rides the
+    // reliable WPN_STATE_EDGE (eSwitch) now, not a PLAYER_EQUIPPED resend — that
+    // per-equip gl_mode absolute retired to avoid two channels for one event. The
+    // current gl_mode is still WRITTEN into every equip snapshot send_equipped
+    // builds (join-seed + reconcile absolute); it just no longer triggers one.
+    if (!st.equipped_force_send
+        && !visual_changed && !outfit_changed && !helmet_changed && !weapon_changed
         && !slot_changed && !addon_changed && !detector_changed
-        && !fire_mode_changed && !gl_mode_changed && !torch_changed)
+        && !fire_mode_changed && !torch_changed)
         return;
+    st.equipped_force_send = false;
 
     // send_equipped reads visual/armor live from the actor, so a light-only
     // change (torch/addon/fire-mode/GL) carries the SAME worn gear as any
@@ -1090,7 +1101,6 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     st.last_addon_state      = addon_state;
     st.last_detector_sec     = detector_sec;
     st.last_fire_mode_index  = fire_mode_index;
-    st.last_gl_mode          = gl_mode;
     st.last_torch_on         = torch_on;
     st.last_torch_sec        = torch_sec;
 }
@@ -1234,10 +1244,12 @@ void xrr_player_quickslots_poll(XrrNetManager* mgr)
 // (xrr_core.script) — both single-use for this feature and now deleted. The
 // classification reads the config "kind" field + section-name substrings; each
 // substring is metacharacter-free, so strstr faithfully ports Lua's
-// string.find/match. The if/else order is load-bearing and matches the Lua
-// chain exactly: IsTablets precedes the other i_medical branches, IsDrink
-// precedes IsCigar (so an i_drink cigar mirrors as a drink — a pre-existing
-// quirk, kept intact), and the bare i_medical branch is the catch-all last.
+// string.find/match. The if/else order is load-bearing: IsTablets precedes
+// the other i_medical branches, and the bare i_medical branch is the
+// catch-all last. ONE deliberate departure from the Lua chain: IsCigar now
+// precedes IsDrink — every vanilla smokable (cigar*, cigarettes*) is
+// kind=i_drink, so the ported drink-first order meant the smoke anim never
+// actually played.
 void xrr_on_actor_item_use(pcstr section)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -1266,22 +1278,27 @@ void xrr_on_actor_item_use(pcstr section)
 
     pcstr motion = nullptr;
     float dur    = 0.f;
+    bool  stock_torso = false;   // full-body-authored stock clip → wire flag 0x10 (torso-only)
 
     if (medical && (has("drug_") || iss("antirad_kalium") || iss("yadylin") || iss("akvatab")))
     {                                                               // IsTablets
         motion = "xrr_use_tablets"; dur = 2.0f;
     }
-    else if (isk("i_drink"))                                         // IsDrink (matches i_drink cigars too)
+    else if ((isk("i_food") || isk("i_drink")) && cigar)            // IsCigar — must precede IsDrink:
+    {                                                               // every vanilla smokable is kind=i_drink
+        // Stock stalker smoking drag (stalker_animation.omf): authored
+        // full-body + StopAtEnd, 199 frames ≈ 6.6 s @30fps. Forced onto the
+        // torso partition on the receiver (flag 0x10) so the legs keep
+        // locomoting; duration matches the clip so the hold releases with it.
+        motion = "stoya_kurit_in2"; dur = 6.6f; stock_torso = true;
+    }
+    else if (isk("i_drink"))                                         // IsDrink
     {
         motion = "xrr_use_drink"; dur = 2.0f;
     }
-    else if ((isk("i_food") || isk("i_mutant_cooked")) && !cigar)   // IsFood
+    else if (isk("i_food") || isk("i_mutant_cooked"))               // IsFood (cigars already claimed)
     {
         motion = "xrr_use_eat"; dur = 2.0f;
-    }
-    else if ((isk("i_food") || isk("i_drink")) && cigar)            // IsCigar (i_drink already claimed above)
-    {
-        motion = "xrr_use_smoke"; dur = 3.0f;
     }
     else if (medical && (has("glucose") || has("morphine") || has("analgetic")
              || has("rebirth") || has("adrenaline") || has("stimpack") || has("salicidic")))
@@ -1301,6 +1318,9 @@ void xrr_on_actor_item_use(pcstr section)
         motion = "xrr_use_drug"; dur = 3.5f;
     }
 
-    if (motion)
+    if (!motion) return;
+    if (stock_torso)
+        mgr->rpc_peer_anim_torso_item(motion, dur, "", section);
+    else
         mgr->rpc_peer_anim_item(motion, dur, "", section);
 }

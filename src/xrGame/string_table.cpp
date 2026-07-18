@@ -6,6 +6,7 @@
 #include "..\..\xrEngine\x_ray.h"
 #include "MainMenu.h"
 #include "UIGameCustom.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 #include <regex>
 
 STRING_TABLE_DATA* CStringTable::pData = NULL;
@@ -88,9 +89,11 @@ void CStringTable::Init()
 	ReparseKeyBindings();
 
 	// xrRazom: brand the engine version line (main-menu footer, "ui_st_game_version")
-	// and the loading-screen title ("ls_header") with the co-op build's name. By now
-	// DXML has already appended "Modded Exes, <ver>" to ui_st_game_version, so our tag
-	// trails it. Cosmetic and unconditional — branding the build is the mod's identity.
+	// and the loading-screen title ("ls_header") with the co-op build's name + version.
+	// By now DXML has already appended "Modded Exes, <ver>" to ui_st_game_version, so
+	// our tag trails it. Cosmetic and unconditional — branding the build is the mod's
+	// identity. Version comes from xrr_mod_version() (XRR_MOD_VERSION in
+	// xrr_net_handshake.cpp) — the single source of truth, also sent over HELLO.
 	{
 		const LPCSTR brand_keys[] = { "ui_st_game_version", "ls_header" };
 		for (LPCSTR key : brand_keys)
@@ -102,7 +105,7 @@ void CStringTable::Init()
 			if (cur && strstr(cur, "xrRazom"))
 				continue; // idempotent across reloads
 			string512 tmp;
-			xr_sprintf(tmp, "%s - xrRazom", cur ? cur : "");
+			xr_sprintf(tmp, "%s - xrRazom v%s", cur ? cur : "", xrr_mod_version());
 			it->second = tmp;
 		}
 	}
@@ -248,7 +251,13 @@ STRING_VALUE CStringTable::translate(const STRING_ID& str_id) const
 	VERIFY(pData);
 
 	if (pData->m_StringTable.find(str_id) != pData->m_StringTable.end())
-		return pData->m_StringTable[str_id];
+	{
+		STRING_VALUE res = pData->m_StringTable[str_id];
+		// xrRazom: journal recent translations so co-op news broadcasts can be
+		// rebuilt in each peer's locale (no-op unless hosting with peers).
+		xrr_note_translation(str_id, res);
+		return res;
+	}
 	else
 		return str_id;
 }

@@ -1,9 +1,6 @@
 local M = {}
 
--- change this to true for:
-	-- ignore mission precondition
-	-- print how many attakers there will be
-	-- make attackers die as soon they spawn for
+-- _DEBUG: skip the mission precondition, log the attacker count, attackers die on spawn
 local _DEBUG = false
 
 function on_game_start()
@@ -103,10 +100,8 @@ function xr_conditions.no_guns(a,b)
 end
 
 function xr_conditions.pump_station_defense_task_precondition()
-	-- skip checks if debugging
 	if _DEBUG then return true end
-	
-	-- available only after 14 days
+
 	return math.floor((game.get_game_time():diffSec(level.get_start_time())) / (60*60*24)) >= 14
 end
 function xr_conditions.pump_station_defense_task_commander_inv_condition()
@@ -249,9 +244,7 @@ function clean_corpses()
 end
 		
 f_stage[0] = function(tsk,task_id)
-	-- xrRazom: belt-and-suspenders host gate. Peers can't normally reach this
-	-- (HOST_ONLY functor wrap + check_task nulling status_functor), but if they
-	-- ever did, spawn_and_set returns nil off-host -> M.guards[nil] crash below.
+	-- xrRazom: host gate — spawn_and_set returns nil off-host, so a peer reaching this would crash on M.guards[nil]
 	if not XrrIsHost() then return end
 	if not M.init then
 		-- db.actor:give_info_portion('pump_station_defense_task_smart_reserved')
@@ -347,7 +340,6 @@ f_stage[0] = function(tsk,task_id)
 		local se = M.trigger_id and alife_object(M.trigger_id)
 		if not se then return end
 		clean_corpses()
-		--alife_create_item('ammo_7.62x54_7h1', se)
 		alife_create_item('ammo_7.62x54_7h1', se, { ammo = 3 })
 		local mosin = alife_create('wpn_mosin',se.position,se.m_level_vertex_id,se.m_game_vertex_id,se.id,false)
 		local data = utils_stpk.get_weapon_data(mosin)

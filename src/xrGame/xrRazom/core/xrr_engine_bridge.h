@@ -23,6 +23,14 @@ bool xrr_is_mirror_npc(u16 id);
 // must apply only to remote-player avatars, not generic NPC mirrors.
 bool xrr_is_player_dummy(u16 id);
 
+// Called from CLevel::net_Stop right after remove_objects() has destroyed every
+// live CObject. Drops the mirror + player-dummy id registrations — deferred to
+// this point because the two predicates above must keep gating UpdateCL/
+// shedule_Update for the whole remaining lifetime of the mirror objects
+// (un-gating a live mirror runs its never-driven vanilla brain → CTD during the
+// remove_objects update pump). No-op when xrRazom is inactive.
+void xrr_on_level_objects_removed();
+
 // Personal-goodwill fallback for player-dummy proxies, called from
 // RELATION_REGISTRY::GetGoodwill when no explicit from→to entry exists. Quest
 // scripts force-set NPC personal goodwill toward the ACTOR only (ForceSetGoodwill
@@ -66,16 +74,6 @@ bool xrr_corpse_drag_release();
 // players are engaged. False off-host / solo / outside the window. Cheap (<=2
 // actor info-portion lookups, only ever reached for a player-dummy target).
 bool xrr_arena_walkin_active();
-
-class CAI_Stalker;
-
-// Called from CStalkerAnimationManager::update_impl, between the PEER_ANIM
-// (play_script) layer and the stalker global/split body path. For a player-proxy
-// (CProxyStalker) it drives the body with the ported CActor::g_SetAnimation
-// (legs/torso/head from the synced mstate) and returns true so the stalker body
-// selection is skipped. Returns false for every other stalker (NPC mirrors and
-// host-owned NPCs keep their normal path unchanged).
-bool xrr_proxy_drive_body_anim(CAI_Stalker* stalker);
 
 // Returns true when the friendly-fire / PvP MCM toggle is on. When true, player
 // dummies are NOT marked invulnerable to peer-local damage — peer's bullets and
@@ -169,8 +167,8 @@ void xrr_mirror_forget(u16 local_id);
 // client-only objects with no CSE). No-op on peer / solo / no session.
 void xrr_send_entity_released(u16 host_id);
 
-// Returns the squared distance from `pos` to the nearest connected peer's avatar
-// (CProxyStalker), or -1.f when there is nothing to add — i.e. on a peer process,
+// Returns the squared distance from `pos` to the nearest connected peer's
+// avatar, or -1.f when there is nothing to add — i.e. on a peer process,
 // in single-player, or on a host with no peers. Reads a per-frame cache refreshed
 // in XrrNetManager::update (no net_Find / no Lua), so it's cheap to call once per
 // scheduled NPC. Used by CCustomMonster::shedule_Scale to extend the engine's
@@ -475,6 +473,28 @@ class CGameObject;
 // No-op outside a session, or for proxies / mirrors / non-stalker non-actor parents.
 void xrr_on_weapon_shot(CGameObject* parent);
 
+// Called from CWeapon::SwitchState and CMissile::SwitchState for the LOCAL
+// player's own active item (the caller applies the ParentIsLocalActor +
+// active-item + allowlist gate, so this fires only for reload / GL-toggle /
+// bore / leave-reload transitions on the player's held weapon, or the
+// eThrowStart / eThrow edges of a held grenade/bolt — never NPC/mirror/
+// peer-avatar items). Fans the state edge out to remote machines' avatars as
+// reliable, ordered WPN_STATE_EDGE (send_up_or_fanout: peer→host→peers /
+// host→all), carrying vanilla's GE_WPN_STATE_CHANGE 5-byte payload. The vanilla
+// same-process GE_WPN_STATE_CHANGE self-echo still drives the sender's own
+// OnStateSwitch; this is the extra remote fan-out. No-op outside an active
+// session (solo = byte-for-byte vanilla).
+void xrr_send_local_weapon_state_edge(u8 S, u8 sub_state, u8 ammo_type,
+                                      u8 ammo_elapsed, u8 set_next);
+
+// WPN_STATE_EDGE sub_state sentinel marking a CMissile (grenade/bolt) edge.
+// CMissile and CWeapon extend the same base state enum, so their state values
+// collide numerically (eThrowStart==eFire, eThrow==eReload); the receiver
+// branches on this sentinel FIRST so an edge racing an in-flight item switch is
+// dropped instead of misread as the other family's state. Real CWeapon reload
+// substates are small (eSubstateReloadBegin..End) — 0xFF can't collide.
+constexpr u8 XRR_WSE_SUB_MISSILE = 0xFF;
+
 // Called from CGameObject::net_Spawn after the engine brings the object online.
 // On the host, broadcasts ALIFE_ENTITY_ONLINE for stalkers/monsters so peers can
 // mirror them. Filters out the actor, peer-proxy stalkers, and proxies with a
@@ -515,6 +535,13 @@ void xrr_on_crow_die(CGameObject* crow);
 // mirror entities produce audible voice lines and monster sounds.
 // No-op on peer, outside an active session, or when there are no peers.
 void xrr_on_npc_sound_play(pcstr sound_name, float x, float y, float z, u16 object_id);
+
+// Called from CZoneCampfire::turn_on_script/turn_off_script — the single choke
+// point every campfire toggle funnels through (player matches, NPC schemes,
+// smart_terrain mass turn-off, bind_campfire's internal state machine).
+// On host: broadcasts INTERACT (type 0) so peers mirror the flame instantly.
+// No-op on peer, outside an active session, or when there are no peers.
+void xrr_on_campfire_toggle(u16 campfire_id, bool turned_on);
 
 // World item sync hooks — called from server event processing to detect ground
 // item state changes. Each hook is a no-op on peer or outside an active session.
@@ -582,6 +609,12 @@ void xrr_send_peer_heli_hit(u16 id, const SHit& hit);
 // No-op on peer or outside a session.
 void xrr_on_heli_death(CHelicopter* heli, const Fvector& lin_vel, const Fvector& ang_vel);
 void xrr_on_heli_explode(CHelicopter* heli);
+
+// Mod release version display string (e.g. "1.0"). Canonical constant lives
+// in xrr_net_handshake.cpp (XRR_MOD_VERSION), next to the wire-protocol
+// version — the two are independent (this one never gates compatibility).
+// Used to brand the main-menu/loading-screen version line (string_table.cpp).
+pcstr xrr_mod_version();
 
 // Returns true when this machine is the session host (or no session is active).
 // False when this machine is a connected peer.
@@ -685,6 +718,8 @@ enum MonsterEffectType : u8
     ME_POLTER_FLAME      = 0x0B,  // poltergeist flame: create flame particles at position
     ME_POLTER_DEATH      = 0x0C,  // poltergeist death: play death particles at position
     ME_POLTER_DETECT     = 0x0D,  // poltergeist detection: per-peer screen tint factor (param1=0..1)
+    ME_CONTROL_HIT       = 0x0E,  // controller melee psy-shock: camera shake + PPE + head sound on peer
+    ME_CONTROL_POWER_HIT = 0x0F,  // controller melee stamina drain (param1=stamina_hit); peer applies PowerHit + disarm-on-exhaust
 };
 
 // Host → specific peer: send a monster ability effect to the peer owning the
@@ -747,6 +782,15 @@ void xrr_send_monster_psy_hit_end(u16 host_id);
 // exits via the same engine event chain (eventThreatenEnd → release →
 // on_release).
 void xrr_send_monster_threaten_end(u16 host_id);
+
+// Zombie fake-death (knockdown) broadcasts — host-only.  Called from
+// CZombie::Hit / fake_death_fall_down after a confirmed ta_activate (BEGIN,
+// triple_idx = the chosen anim_triple_death variant so the mirror plays the
+// same fall), and from the two ta_pointbreak sites (shedule_Update timer +
+// fake_death_stand_up) for END.  Peer replays via the mirror's own triple-
+// animation control so eventAnimationEnd drives the twitch/stand-up sequence.
+void xrr_send_zombie_fake_death_begin(u16 host_id, u8 triple_idx);
+void xrr_send_zombie_fake_death_end(u16 host_id);
 
 // Physics sync hooks — replicate impulse events bidirectionally and mark
 // explosion blast areas for physics tracking. No-op outside an active session.
@@ -822,6 +866,20 @@ void xrr_queue_game_news(const char* caption, const char* text,
                          const char* texture_name,
                          int delay, int show_time, int type);
 
+// Called from CStringTable::translate (string_table.cpp) on every successful
+// lookup: journals (id → raw translated template) so a queued GAME_NEWS can be
+// decompiled into string-table refs and rebuilt in each peer's locale
+// (sync/xrr_news_i18n). No-op unless hosting with active peers.
+void xrr_note_translation(const shared_str& str_id, const shared_str& value);
+
+// Called from TranslateName (xrServer_Objects_ALife_Monsters.cpp): records
+// (translated display name → raw name key, i.e. a string ID or "first:lname"
+// pair) into a persistent map. NPC names translate at LOAD time — long before
+// any news composes — so they need this map rather than the recent-translation
+// ring. Lets GAME_NEWS sender names / name args rebuild per-locale via the
+// receiver's own TranslateName (sync/xrr_news_i18n).
+void xrr_note_name_translation(const char* raw_key, const char* translated);
+
 // ── NPC talk/trade lock bridge ──────────────────────────────────────────────
 
 enum XrrTalkResult { XRR_TALK_PROCEED, XRR_TALK_BLOCKED, XRR_TALK_REQUEST_SENT };
@@ -842,6 +900,21 @@ void xrr_talk_release_pending();
 
 // Returns true when this machine is a connected peer (not host, not solo).
 bool xrr_is_peer_session();
+
+// Client-side alife-spawn gate (alife_simulator_script.cpp). While armed and a
+// peer session is active, Lua-facing alife():create / alife():register is
+// blocked — the host owns world spawning. Actor-parented spawns (id_parent ==
+// 0) are exempt at the binding: the peer owns its own inventory (delta-
+// inventory reporting syncs them like pickups), and itms_manager spawns
+// straight into the actor (bolt replenish, debug spawn-to-inventory, sleepbag
+// pack-up return). Armed from xrr_patch_client.apply (same activation point as
+// the old Lua monkey-patch it replaces); the bypass is a scoped allow-window
+// for the few legitimate non-actor peer-side spawns (workshop craft results).
+// Ungated Lua alias: alife():xrr_create_direct(...).
+// Solo and host behaviour untouched — blocked() is false outside a peer session.
+bool xrr_client_alife_create_blocked(const char* what);
+void xrr_set_client_alife_create_gate(bool armed);
+void xrr_set_client_alife_create_bypass(bool allow);
 
 // Defined in MainMenu.cpp; called from XrrNetManager::update when the first
 // peer joins while the host is sitting in the main menu. Un-pauses the device
@@ -902,6 +975,18 @@ void xrr_on_alife_load(const char* game_name, bool loaded_from_save);
 // Peer-side: send PEER_LOAD_LAST_SAVE_REQUEST to host (called from CCC_LoadLastSave).
 void xrr_send_peer_load_last_save_request();
 
+// Host delegated-load main-menu suppression. A peer-delegated load_last_save
+// resets the host Lua VM over ~seconds; if the (dead) host opens its main menu
+// mid-load (Space -> CMainMenu::Activate), the scripted page is created against
+// the doomed VM, freed by the reset, and left dangling in the menu's input
+// stack -> the game_loaded intro sequencer walks into it and crashes. While the
+// block is armed, CMainMenu::Activate(true) is a no-op on the host (close still
+// runs). Armed in the RPC handler, cleared in CGamePersistent::game_loaded; a
+// time deadline auto-expires it if a load never completes. See xrr_net_manager.cpp.
+void xrr_arm_host_menu_block();
+void xrr_clear_host_menu_block();
+bool xrr_host_menu_blocked();
+
 // Telekinesis sync hooks — called from burer/poltergeist telekinesis code.
 // No-op when not hosting or no peers connected.
 void xrr_tele_on_activate  (u16 monster_id, u16 object_id, u8 monster_type, float target_height);
@@ -947,7 +1032,7 @@ void xrr_host_restock_schedule(u16 npc_id);
 // Resolve a host_id (peer's authoritative entity id) to the local CObject
 // that mirrors / represents it on this machine.  Tries (in order):
 //   1. NPC mirror registry (CAI_Stalker / CBaseMonster mirrors)
-//   2. Player dummy registry (CProxyStalker — the remote player's avatar)
+//   2. Player dummy registry (the remote peer's avatar)
 //   3. Identity fallback (Level().Objects.net_Find(host_id))
 // Returns nullptr if none resolves.  Used by the mirror-side per-frame aim
 // override (CAI_Stalker::UpdateCL) to convert AI_AIM_TARGET host ids into
@@ -957,7 +1042,7 @@ CObject* xrr_resolve_aim_target(u16 host_id);
 
 // ── Player-proxy nameplate render ───────────────────────────────────────────
 //
-// Draw nameplates over all live CProxyStalker peers (icon + nickname +
+// Draw nameplates over all live peer avatars (icon + nickname +
 // distance). Called from CLevel::OnRender immediately after Game().OnRender()
 // — the slot is post-physics and pre-RT-swap so the head-bone projection
 // matches the same Device.mFullTransform the world was drawn with. Moving

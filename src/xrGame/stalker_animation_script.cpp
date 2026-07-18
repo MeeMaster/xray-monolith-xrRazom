@@ -93,6 +93,24 @@ void CStalkerAnimationManager::add_script_animation(LPCSTR animation, bool hand_
 	                         0x01u | (hand_usage ? 0x02u : 0u) | (use_movement_controller ? 0x04u : 0u));
 }
 
+void CStalkerAnimationManager::clear_script_animations()
+{
+	// xrRazom: broadcast the clear to peer mirrors from the single true seam.
+	// Planner action transitions (CStalkerActionBase::initialize/finalize) and
+	// attach_Holder clear this queue directly in C++, bypassing the Lua
+	// CScriptGameObject::clear_animations path — without a broadcast here the
+	// mirror keeps replaying its last script anim (campfire sit) while AI_BULK
+	// slides its position. Gated on non-empty so the common empty clear (every
+	// planner transition on every NPC) sends nothing. The sender is self-gating
+	// (host + active session, mirrors filtered), so this is a no-op on peers,
+	// in solo, and for mirror stalkers.
+	if (!m_script_animations.empty())
+		xrr_send_npc_script_anim_clear(object().ID());
+
+	m_script_animations.clear();
+	script().reset();
+}
+
 const CStalkerAnimationScript& CStalkerAnimationManager::assign_script_animation()
 {
 	VERIFY(!script_animations().empty());

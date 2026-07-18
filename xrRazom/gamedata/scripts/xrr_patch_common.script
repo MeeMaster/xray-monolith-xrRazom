@@ -6,10 +6,9 @@
   Applied once by xrr_callbacks.on_game_start, regardless of role.
 ]]
 
--- Guard death_manager from crashing on player-dummy proxies.
--- When a proxy dies, decide_items_to_keep → set_weapon_drop_condition looks up
--- weapon_drop_condition[rank] where rank is nil for the proxy profile → crash.
--- Skip processing entirely: proxy weapons are runtime-only and must not be looted.
+-- Guard death_manager against player-dummy proxies: decide_items_to_keep →
+-- set_weapon_drop_condition indexes weapon_drop_condition[rank] with a nil rank
+-- for the proxy profile → crash. Proxy weapons are runtime-only, never lootable.
 local function patch_death_manager_proxy_guard()
     local orig = death_manager.decide_items_to_keep
     death_manager.decide_items_to_keep = function(npc, npc_id, npc_name)
@@ -18,21 +17,99 @@ local function patch_death_manager_proxy_guard()
     end
 end
 
--- Suppress the vanilla ChangeLevel that ui_mm_faction_select fires during
--- actor_on_first_update. That callback reads the faction start location from
--- config and transitions the actor there — but the peer already loaded
--- directly into the host's level via the C++ engine hook.
--- Guard: XrrIsClient() (connected peer) + GameLoaded still false (our
--- xrr_callbacks.actor_on_first_update hasn't run yet, which sets it true).
+-- Suppress the vanilla ChangeLevel that ui_mm_faction_select fires on a joining
+-- peer's actor_on_first_update — the peer already loaded into the host's level
+-- (guard holds until xrr_callbacks sets GameLoaded).
+-- Also the accept-time seam for TRANSITION_PENDING: every scripted travel path
+-- funnels through _G.ChangeLevel, so notifying here fades + input-locks everyone
+-- else until their LOAD_LEVEL reload. The host-directed ChangeLevel a peer runs
+-- on LOAD_LEVEL sets XrrSuppressTransitionNotice — everyone is already reloading.
 local function patch_change_level_guard()
     local orig = ChangeLevel
     _G.ChangeLevel = function(pos, lvid, gvid, angle, anim)
+        local suppress = _G.XrrSuppressTransitionNotice
+        _G.XrrSuppressTransitionNotice = nil
         if XrrIsClient() and not _G.GameLoaded then
             log("[xrRazom] Suppressed vanilla ChangeLevel during co-op join")
             return
         end
+        if not suppress and (XrrIsHosted() or XrrIsClient()) then
+            log("[xrRazom] transition accept — sending TRANSITION_PENDING notice")
+            XrrPlayers():SendTransitionPending()
+        end
         return orig(pos, lvid, gvid, angle, anim)
     end
+end
+
+-- ── Map-edge transition accept seam ──────────────────────────────────────────
+-- A manual map-edge transition reaches _G.ChangeLevel only at the final engine
+-- M_CHANGE_LEVEL — simultaneous with LOAD_LEVEL, too late for anyone else to
+-- see a fade. Notify at ui_sr_teleport's Yes-click instead; the C++ dedup latch
+-- skips the duplicate at the ChangeLevel seam.
+-- The same dialog also serves SAME-LEVEL sr_teleports that never produce a
+-- LOAD_LEVEL (a notice would strand everyone in the timeout fade), so gate on
+-- txr_routes.routes membership: only cross-level map-edge sections appear there.
+local map_edge_sections = nil
+local function is_map_edge_route(name)
+    if not map_edge_sections then
+        map_edge_sections = {}
+        local routes = txr_routes and txr_routes.routes
+        if type(routes) == "table" then
+            for _, dests in pairs(routes) do
+                for _, sections in pairs(dests) do
+                    for i = 1, #sections do
+                        map_edge_sections[sections[i]] = true
+                    end
+                end
+            end
+        end
+    end
+    return map_edge_sections[name] == true
+end
+
+local function patch_sr_teleport_transition_notice()
+    local cls = ui_sr_teleport and ui_sr_teleport.msg_box_ui
+    if not cls or type(cls.OnMsgOk) ~= "function" then
+        log("[xrRazom] sr_teleport notice: ui_sr_teleport.msg_box_ui missing — skipped")
+        return
+    end
+    local orig = cls.OnMsgOk
+    cls.OnMsgOk = function(self)
+        if (XrrIsHosted() or XrrIsClient()) and self.name and is_map_edge_route(self.name) then
+            log("[xrRazom] map-edge transition accept — sending TRANSITION_PENDING notice")
+            XrrPlayers():SendTransitionPending()
+        end
+        return orig(self)
+    end
+end
+
+-- ── TRANSITION_PENDING receive: fade + input-lock until our own reload ───────
+-- Another player accepted a level transition; until our LOAD_LEVEL lands this
+-- machine could mutate state mid-snapshot, so fade + hold input. Our own reload
+-- releases everything naturally; the time event is the backstop for a transition
+-- that never completes (CreateTimeEvent is real-time and doesn't persist through
+-- saves, so it cannot leak into the reloaded session).
+local transition_fade_on = false
+function OnTransitionPending()
+    if transition_fade_on then return end
+    if not (db and db.actor) then return end
+    transition_fade_on = true
+    log("[xrRazom] transition pending — fade + input lock applied")
+    hide_hud_all()
+    if db.actor:is_talking() then
+        db.actor:stop_talk()
+    end
+    level.add_pp_effector("sleep_fade.ppe", 1313, false)  -- vanilla travel fade id
+    level.disable_input()
+    CreateTimeEvent("xrr_transition_fade", "timeout", 15, function()
+        transition_fade_on = false
+        if db.actor then
+            log("[xrRazom] transition fade timeout — released (no reload arrived)")
+            level.remove_pp_effector(1313)
+            level.enable_input()
+        end
+        return true
+    end)
 end
 
 -- Capture PDA sounds for GAME_NEWS broadcast. Vanilla news functions call
@@ -49,48 +126,26 @@ local function patch_news_sound_broadcast()
     end
 end
 
--- Extend the vanilla AI to treat peer-proxy attackers like Actor attackers.
--- Four sites are patched, all keyed off XrrPlayers():IsPlayerDummy(id):
---
---   1. xr_combat_ignore.ignore_enemy_by_overrides — return false for proxies,
---      so the typical {!actor_enemy} true, false combat_ignore condlist that
---      rejects non-Actor enemies stops gating the proxy.
---
---   2. xr_combat_ignore.is_enemy — return alive+alive+(relation>=2) for proxies,
---      skipping the full vanilla filter chain. The Actor's AC_ID fast-path at
---      line 129 of the vanilla is broken by _g.load_var's `or defval` idiom
---      (false reads back as the default), so we can't rely on it; we trust the
---      relation cascade from CEntityAlive::Hit instead.
---
---   3. xr_danger.evaluator_danger:evaluate — wrap with a scoped IsStalker swap
---      so xr_danger.is_danger sees CLSID_AI_PROXY_STALKER as a stalker. The
---      swap is restored before returning, keeping every other vanilla code
---      path (dynamic_news_manager, smart_terrain, condition condlists, etc.)
---      blind to proxies — a global IsStalker patch crashed those iterations.
---
---   4. heli_combat:is_enemy — same scoped IsStalker swap. heli_combat.script:79
---      rejects non-(stalker|monster) candidates before reaching the
---      heli_enemy_flag/community/distance checks. Without this patch hostile
---      helicopters would ignore proxies entirely. Monster perception itself
---      doesn't need a patch — monsters don't register set_enemy_callback,
---      they use pure C++ enemy manager (visibility + relation), which already
---      passes the proxy. bind_monster/bind_heli IsStalker calls are only for
---      kill-statistics attribution.
---
--- In solo, IsPlayerDummy returns false for every id, so all wrappers fall
--- through to the originals.
--- Resolved once at install from clsid.proxy_stalker (registered in
--- object_factory_register.cpp as "proxy_stalker").
-local PROXY_CLSID = nil
+-- Extend the vanilla AI to treat the peer avatar like an Actor attacker. Four
+-- sites, all keyed off XrrPlayers():IsPlayerDummy(id) (false everywhere in solo,
+-- so all wrappers fall through to the originals):
+--   1. xr_combat_ignore.ignore_enemy_by_overrides
+--   2. xr_combat_ignore.is_enemy 
+--   3. xr_danger.evaluator_danger:evaluate 
+--   4. heli_combat:is_enemy
 
--- Helper: invoke `fn` with `_G.IsStalker` temporarily replaced by a proxy-aware
--- version. pcall ensures the global pointer is always restored, even on vanilla
--- error, so other code never sees the swap. Returns (ok, result_or_error).
+-- CXrrPeerAvatar is CActor-derived in C++ but a DISTINCT script clsid from
+-- clsid.actor, so vanilla IsStalker's hardcoded clsid list never recognizes it
+-- — hence the swap.
+local AVATAR_CLSID = nil
+
+-- Run `fn` with `_G.IsStalker` temporarily avatar-aware; pcall guarantees the
+-- global is restored even on error. Returns (ok, result_or_error).
 local function call_with_proxy_isstalker(fn, ...)
     local vanilla_IsStalker = _G.IsStalker
     _G.IsStalker = function(o, c)
         if not c and o then c = o:clsid() end
-        if c and PROXY_CLSID and c == PROXY_CLSID then return true end
+        if c and AVATAR_CLSID and c == AVATAR_CLSID then return true end
         return vanilla_IsStalker(o, c)
     end
     local ok, result = pcall(fn, ...)
@@ -104,8 +159,8 @@ local function patch_combat_ignore_proxy_bypass()
         return
     end
 
-    if not PROXY_CLSID then
-        log("[xrRazom][combat] INSTALL WARNING: clsid.proxy_stalker not exposed; scoped IsStalker swaps will be a no-op")
+    if not AVATAR_CLSID then
+        log("[xrRazom][combat] INSTALL WARNING: clsid.xrr_avatar not exposed; scoped IsStalker swaps will be a no-op")
     end
 
     -- 1. ignore_enemy_by_overrides — never ignore a proxy.
@@ -145,14 +200,9 @@ local function patch_combat_ignore_proxy_bypass()
         end
     end
 
-    -- 4. heli_combat:is_enemy — see comment block above. The scoped swap unblocks
-    -- the IsStalker filter; the rest of vanilla is_enemy (community/heli_enemy_flag
-    -- /safe_zone) handles the proxy naturally because bind_heli.script:232 already
-    -- sets db.storage[proxy_id].heli_enemy_flag when the proxy attacks the heli.
-    -- Anomaly sandboxes each script into a module table, so the *class* lives at
-    -- heli_combat.heli_combat (cf. bind_heli.script:55
-    -- `heli_combat.heli_combat(self.object, ...)`), NOT heli_combat.is_enemy. We
-    -- wrap the class method so every heli_combat instance picks it up via metatable.
+    -- 4. heli_combat:is_enemy — see comment block above. Anomaly sandboxes each
+    -- script into a module table, so the *class* lives at heli_combat.heli_combat;
+    -- wrapping the class method covers every instance via metatable.
     local heli_cls = heli_combat and heli_combat.heli_combat
     if heli_cls and heli_cls.is_enemy then
         local orig_heli_is_enemy = heli_cls.is_enemy
@@ -172,11 +222,10 @@ local function patch_combat_ignore_proxy_bypass()
     end
 end
 
--- Make anomaly zones treat the player proxy as a stalker so they activate when
--- the remote player walks through. Vanilla bind_anomaly_field.anomaly_on_before_activate
--- (called per-tick via _G.CCustomZone_BeforeActivateCallback) sets ret_value=false
--- for anything that is not IsStalker/IsMonster/bolt — the proxy clsid is none of
--- those, so without the scoped swap the zone is silently ignored and never awakes.
+-- Make anomaly zones treat the peer avatar as a stalker so they activate when
+-- the remote player walks through. anomaly_on_before_activate rejects anything
+-- that is not IsStalker/IsMonster/bolt — the avatar clsid is none of those, so
+-- without the scoped swap the zone never wakes.
 local function patch_anomaly_before_activate_proxy_bypass()
     local orig = _G.CCustomZone_BeforeActivateCallback
     if not orig then
@@ -197,13 +246,9 @@ local function patch_anomaly_before_activate_proxy_bypass()
 end
 
 -- "Down to Earth" achievement for peer heli kills. Vanilla heli_binder:on_hit
--- (bind_heli.script:245) credits only AC_ID (host) or an NPC via IsStalker — a
--- player proxy is neither, so a peer who downs a heli gets no helicopters_downed
--- / helicopters_downed2 stat and never unlocks the achievement. Wrap on_hit and
--- route the stat to the killing peer (SendStatIncrement → peer's OnStatIncrement
--- → game_statistics → achievement check), mirroring the NPC-kill attribution in
--- xrr_net_client. on_hit only fires on the host (the peer's mirror heli suppresses
--- Hit), so this is implicitly host-only.
+-- credits only AC_ID (host) or an IsStalker NPC — a player proxy is neither.
+-- Route the helicopters_downed stats to the killing peer via SendStatIncrement.
+-- on_hit fires only on the host (the peer's mirror heli suppresses Hit).
 local function patch_heli_kill_attribution()
     local heli_b = bind_heli and bind_heli.heli_binder
     if not (heli_b and heli_b.on_hit) then
@@ -238,18 +283,13 @@ local function patch_heli_kill_attribution()
     end
 end
 
--- NOTE (Bar arena, OLD monster fights): proxy acquisition during the monster's
--- walk-in is suppressed in C++ (CMonsterEnemyManager::is_enemy +
--- CEnemyManager::useful gate on xrr_arena_walkin_active()). No Lua hook needed.
+-- NOTE (Bar arena monster fights): proxy acquisition during the monster's
+-- walk-in is suppressed in C++ (xrr_arena_walkin_active gate) — no Lua hook.
 
--- Bar arena reward for ALL players. Both arena rewards are money-only:
--- dialogs_bar.arena_give_reward (OLD monster) and new_arena_give_reward (NEW
--- gladiator) relocate money to whoever talks to Arnie (the host). In co-op both
--- players fought, so each peer should be paid the same. Capture the amount the
--- host receives (via dialogs.relocate_money_to_actor) and broadcast it on the
--- existing quest-reward channel (OnQuestReward → db.actor:give_money on each
--- peer). Host-only broadcast; solo/peer never reach the broadcast (the peer
--- doesn't talk to Arnie, and XrrIsHost gates it).
+-- Pay the Bar arena reward to ALL players. Both arena reward dialogs relocate
+-- money only to whoever talks to Arnie (the host); capture the amount via
+-- dialogs.relocate_money_to_actor and broadcast it on the quest-reward channel
+-- (OnQuestReward → db.actor:give_money on each peer). Host-gated.
 local function patch_arena_reward_all()
     if not (dialogs and dialogs_bar) then return end
 
@@ -282,19 +322,9 @@ end
 
 -- Make actor zone-presence conditions team-aware on the host. Vanilla
 -- xr_conditions.actor_in_zone / actor_inside_zone test db.actor only, so a
--- host-authoritative restrictor state machine triggered by "actor reaches a
--- point" never fires when only a PEER stands in the trigger zone — the host's
--- actor isn't there. The lostzone_oa heli-decode event is the reported case:
--- zat_a2_sr_light's
---   on_info = {=actor_in_zone(zat_b100_heli_2_cat) +operation_afterglow
---              =actor_has_item(decryption_radio)} sr_timer@decryption ...
--- The actor_has_item half is already team-aware (xrr_patch_quests.script); this
--- closes the actor_in_zone half. OR in any alive peer proxy's geometric position
--- so any player entering the zone advances the shared world state.
--- Host-gated via XrrIsHosted(): solo and peer paths fall through to vanilla
--- untouched (no proxies → the loop is empty, result is the original bool).
--- Both functors resolve the zone the same way vanilla actor_in_zone does
--- (db.zone_by_name), so a restrictor that isn't registered there is a no-op.
+-- host-authoritative restrictor triggered by "actor reaches a point" never
+-- fires when only a PEER stands in the zone. OR in any alive peer proxy's
+-- position. Host-gated via XrrIsHosted(); solo/peer fall through to vanilla.
 local function alive_proxies()
     local out = {}
     local players = XrrPlayers()
@@ -344,15 +374,11 @@ local function patch_actor_in_zone_team()
     team_wrap("actor_inside_zone")
 end
 
--- Mirror vanilla sr_timer on-screen countdowns onto peers (cosmetic). The
--- sr_timer scheme renders its HUD static only on the machine whose restrictor
--- enters the sr_timer section — host-only for a host-authoritative restrictor
--- (e.g. the lostzone_oa heli decode, zat_a2_sr_light :: sr_timer@decryption), so
--- the peer never sees the timer. Broadcast the start (set_scheme) and stop
--- (action_timer:deactivate) over WORLD_HUD_TIMER; the peer's OnHudTimer
--- (xrr_net_client) replays a standalone countdown. Host-gated; drives no state on
--- either side (completion still flows through the synced info portion). Generic —
--- every sr_timer event is mirrored, not just this quest.
+-- Mirror vanilla sr_timer on-screen countdowns onto peers (cosmetic). The HUD
+-- static renders only on the machine whose restrictor enters the sr_timer
+-- section — host-only for a host-authoritative restrictor. Broadcast start/stop
+-- over WORLD_HUD_TIMER; the peer replays a standalone countdown. Host-gated;
+-- drives no state (completion still flows through the synced info portion).
 local function patch_sr_timer_broadcast()
     if not sr_timer then
         log("[xrRazom][zone] INSTALL WARNING: sr_timer module missing — peers won't see HUD timers")
@@ -384,10 +410,109 @@ local function patch_sr_timer_broadcast()
     end
 end
 
+-- Sleeping-bag / tent pack-up (compression_bag → itm_sleepbag, itm_tent_bag →
+-- itm_tent), host-authoritative. Deployed props (ph_sleepbag / ph_tent) are
+-- stash-channel-owned and excluded from world-object sync, so teardown must ride
+-- the stash map-spot-removal seam — but vanilla alife_release()s the prop without
+-- removing its map spot through the Lua binding, so the seam never fires and
+-- peers keep a stranded anchor. Host reimplements the pack-up with the spot
+-- removal first; peer forwards the despawn to the host (its prop is a host-owned
+-- anchor it must not release locally) and swaps the pack-up item locally.
+local function patch_sleepbag_packup()
+    if not (item_tent and item_tent.use_compression_bag) then return end
+    local SLEEP_SPOT = "ui_pda2_actor_sleep_location"
+
+    local function nearest_deployed(section, dist)
+        local found
+        level.iterate_nearest(db.actor:position(), dist, function(o)
+            if o and o:section() == section then found = o; return true end
+            return false
+        end)
+        return found
+    end
+
+    -- Peer: forward the despawn; the host's spot removal echoes STASH_REMOVE to
+    -- every peer, dropping the anchor + marker. Swap the pack-up item locally.
+    local function peer_packup(prop, used_obj, give_section)
+        local host_id = XrrAlife():StashHostId(prop:id())
+        if not host_id or host_id == 0 then return end  -- untracked prop: don't half-swap
+        XrrAlife():RequestEntityDespawn(host_id)
+        if xrr_spawn_actor_item then xrr_spawn_actor_item(give_section) end
+        if used_obj then alife_release_id(used_obj:id()) end   -- consume the bag
+    end
+
+    -- Host with peers: reimplement the pack-up for ONE specific prop so the spot
+    -- we remove (→ STASH_REMOVE → peers drop that anchor) is exactly the prop we
+    -- release — vanilla's pairs-order pick can release a DIFFERENT prop when two
+    -- are in range. Solo host keeps the untouched vanilla path.
+    local function host_packup(prop_id, used_obj, give_section, tracking_tbl)
+        level.map_remove_object_spot(prop_id, SLEEP_SPOT)
+        local se = alife_object(prop_id)
+        if se then alife_release(se) end
+        alife_create_item(give_section, db.actor)            -- return the deployable
+        if used_obj then
+            local su = alife_object(used_obj:id())
+            if su then alife_release(su) end                 -- consume the bag
+        end
+        if tracking_tbl then tracking_tbl[prop_id] = nil end
+    end
+
+    local _orig_comp = item_tent.use_compression_bag
+    function item_tent.use_compression_bag(obj_c, dist)
+        if not db.actor then return end
+        if XrrIsClient() then
+            local bed = nearest_deployed("ph_sleepbag", dist or 1.5)
+            if bed then peer_packup(bed, obj_c, "itm_sleepbag") end
+            return
+        end
+        if XrrIsHosted() then
+            local bed = nearest_deployed("ph_sleepbag", dist or 1.5)
+            if not bed then return end
+            host_packup(bed:id(), obj_c, "itm_sleepbag",
+                item_tent.get_spawned_sleepbags and item_tent.get_spawned_sleepbags())
+            return
+        end
+        _orig_comp(obj_c, dist)
+    end
+
+    -- Peer gate: vanilla actor_on_item_use only starts the itm_tent_bag timer
+    -- when get_nearby_tent finds a tent in spawned_tents — a table the peer never
+    -- populates. Scan for the physical prop instead; host keeps the table lookup.
+    local _orig_nearby_tent = item_tent.get_nearby_tent
+    function item_tent.get_nearby_tent(dist, result)
+        if not (XrrIsClient() and db.actor) then return _orig_nearby_tent(dist, result) end
+        local tent = nearest_deployed("ph_tent", dist or 3.5)
+        if not tent then return nil end
+        return (result == true) and tent:id() or true
+    end
+
+    -- Vanilla start_timer resolves itm_tent_bag_func from the module env at use
+    -- time, so this override is picked up by the deferred level.add_call.
+    local _orig_tent_bag = item_tent.itm_tent_bag_func
+    function item_tent.itm_tent_bag_func()
+        if not db.actor then return end
+        local bag = db.actor:object("itm_tent_bag")
+        if XrrIsClient() then
+            local tent = nearest_deployed("ph_tent", 3.5)
+            if tent then peer_packup(tent, bag, "itm_tent") end
+            return
+        end
+        if XrrIsHosted() then
+            local id = item_tent.get_nearby_tent(3.5, true)
+            if not id then return end
+            host_packup(id, bag, "itm_tent",
+                item_tent.get_spawned_tents and item_tent.get_spawned_tents())
+            return
+        end
+        _orig_tent_bag()
+    end
+end
+
 function apply()
-    PROXY_CLSID = clsid and clsid.proxy_stalker
+    AVATAR_CLSID = clsid and clsid.xrr_avatar
     patch_death_manager_proxy_guard()
     patch_change_level_guard()
+    patch_sr_teleport_transition_notice()
     patch_news_sound_broadcast()
     patch_combat_ignore_proxy_bypass()
     patch_anomaly_before_activate_proxy_bypass()
@@ -395,4 +520,8 @@ function apply()
     patch_arena_reward_all()
     patch_actor_in_zone_team()
     patch_sr_timer_broadcast()
+    patch_sleepbag_packup()
 end
+
+-- C++ dispatch (TRANSITION_PENDING → xrr_lua_call_safe) resolves via _G.
+_G.OnTransitionPending = OnTransitionPending

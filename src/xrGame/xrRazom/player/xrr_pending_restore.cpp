@@ -308,6 +308,11 @@ void XrrPendingRestore::try_deferred_equip(XrrPlayerSyncState& sync_state)
             // CGameObject::IDs assigned by Process_spawn — pre-restore IDs
             // are stale once try_restore re-creates the inventory.
             sync_state.inv_force_send = true;
+            // And one PLAYER_EQUIPPED: the equip poll was suppressed for the
+            // whole restore, and the only snapshot sent so far (send_full's)
+            // predates it — without a forced resend the dressed visual never
+            // ships when the poll baseline seeds after the restore.
+            sync_state.equipped_force_send = true;
         }
     }
 

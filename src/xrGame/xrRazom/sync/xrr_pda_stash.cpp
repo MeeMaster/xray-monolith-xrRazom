@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_pda_sync.h"
 #include "xrr_pda_detail.h"
+#include "xrr_news_i18n.h"
 #include "xrr_container_sync.h"
 #include "xrr_entity_release.h"
 #include "xrr_join_chunk.h"   // JoinBulkChunker (XRR_BULK_CHUNK_BYTES flush)
@@ -32,8 +33,39 @@ namespace
         "treasure_searched",
         "treasure_all",
         "treasure_all_opened",
+        // Deployed tents / sleeping bags. The stash system owns these end to end:
+        // it materializes the peer's bed by POSITION (resolve_or_spawn_stash_anchor
+        // → offline spawn, onlined by peer proximity), which is what the deployer
+        // needs — a bed deployed far from the OTHER player still appears for the
+        // player standing on it. World-object sync (online-only on the host) can't
+        // cover that far case, so beds are excluded from it (xrr_is_world_object_se)
+        // to avoid the double-spawn; see that filter for the counterpart rationale.
         "ui_pda2_actor_sleep_location",
     };
+
+    // ui_pda2_actor_sleep_location is shared by two very different things: the
+    // DEPLOYED beds we own here (ph_sleepbag / ph_tent) AND ~14 vanilla static
+    // safe-house / bunker sleep zones (space_restrictors added by pda.script).
+    // The stash channel must handle ONLY the beds — a static zone already exists
+    // identically on both sides, and syncing it makes the peer try to materialize
+    // a phantom anchor (its section isn't an inventory box, so it can't identity-
+    // link) and stamp a duplicate marker. Gate the sleep family by section.
+    bool is_bed_section(pcstr sec)
+    {
+        return sec && (0 == std::strcmp(sec, "ph_sleepbag")
+                    || 0 == std::strcmp(sec, "ph_tent"));
+    }
+
+    // True when `spot` is the sleep-location type but `id` is NOT a deployed bed
+    // (i.e. a static sleep zone). Such (spot,id) pairs stay out of the stash sync.
+    bool sleep_spot_on_nonbed(pcstr spot, u16 id)
+    {
+        if (!spot || 0 != std::strcmp(spot, "ui_pda2_actor_sleep_location"))
+            return false;
+        const CALifeSimulator* alife = ai().get_alife();
+        CSE_Abstract* se = alife ? alife->objects().object(id, true) : nullptr;
+        return !(se && is_bed_section(se->s_name.c_str()));
+    }
 
     struct StashMeta
     {
@@ -41,7 +73,10 @@ namespace
         float x = 0.f, y = 0.f, z = 0.f;
         u32   lvid = 0;
         u16   gvid = 0;
-        std::string hint;
+        // Locale-ref parts (xrr_news_i18n): raw ID hints stay IDs, composed
+        // hints decompile against the translation journal, everything else is
+        // literal fallback — the peer rebuilds the label in its own locale.
+        xr_vector<XrrNewsPart> hint_parts;
     };
     std::unordered_map<u32, std::unordered_map<std::string, StashMeta>> s_host_known;
     bool s_host_scanned = false;
@@ -54,23 +89,33 @@ namespace
     std::unordered_map<u32, u16> s_pending_removal;
 
     // The stash's display name ("Cracked tree log") lives on the host's
-    // CMapLocation hint — that is exactly what the host renders on hover. The
-    // Lua call that set it varies: create_random_stash passes the name as the
-    // spot text (caught by our live seam), but a quest set_random_stash re-uses
-    // an already-named spot and passes nothing, and host_discovery_sweep never
-    // saw the original add at all. Reading the live hint straight off the
-    // authoritative map location is the one source of truth that always matches
-    // the host display, so peers stop falling back to the bare section name
-    // ("inventory_box"). Caller copies into std::string immediately — GetHint()
-    // hands back a translated, transient buffer.
-    std::string read_live_spot_hint(u16 id, pcstr spot)
+    // CMapLocation hint. The Lua call that set it varies: create_random_stash
+    // passes the name as the spot text (caught by our live seam), but a quest
+    // set_random_stash re-uses an already-named spot and passes nothing, and
+    // host_discovery_sweep never saw the original add at all. Reading the live
+    // hint straight off the authoritative map location is the one source of
+    // truth that always matches the host display. GetHintRaw (NOT GetHint):
+    // the raw m_hint keeps plain string-ID hints as IDs, which the peer's own
+    // display-time GetHint() then translates natively.
+    std::string read_live_spot_hint_raw(u16 id, pcstr spot)
     {
         if (!spot || !*spot) return std::string();
         const shared_str spot_ss(spot);
         if (CMapLocation* ml = Level().MapManager().GetMapLocation(spot_ss, id))
-            if (LPCSTR h = ml->GetHint())
+            if (LPCSTR h = ml->GetHintRaw())
                 return std::string(h);
         return std::string();
+    }
+
+    // Decompile a stash hint into locale-ref parts. seam_hint is what the Lua
+    // add passed (composed moments ago — the translation journal is fresh);
+    // when empty, fall back to the raw live hint off the map location.
+    void capture_hint_parts(u16 id, pcstr spot, pcstr seam_hint,
+                            xr_vector<XrrNewsPart>& out)
+    {
+        std::string src = (seam_hint && *seam_hint) ? seam_hint
+                                                    : read_live_spot_hint_raw(id, spot);
+        XrrNewsI18n::decompile(src.c_str(), out);
     }
 
     // ── Anchor resolution / box materialization ─────────────────────────────
@@ -205,7 +250,15 @@ namespace
                 // here. A world stash can also hold hundreds of items, and
                 // force-destroying it cascades a GE_DESTROY over every child
                 // that overflows the M_EVENT_PACK buffer and crashes.
-                const bool is_deployed = (item_section && *item_section);
+                //
+                // Deployed sleeping bags / tents are the exception that always
+                // destroys: they're physical props, not loot boxes, and the
+                // host-side pack-up removes ONLY the sleep-location map spot
+                // (engine auto-cleanup of the released bed never fires our seam),
+                // relying on this to drop the peer's bed anchor. The spot type is
+                // unambiguous, so no item_section is needed on the wire.
+                const bool is_sleep = spot && 0 == std::strcmp(spot, "ui_pda2_actor_sleep_location");
+                const bool is_deployed = is_sleep || (item_section && *item_section);
                 // xrr_release_entity, not xrr_force_destroy_object: deployed
                 // stash boxes spawn OFFLINE, and force_destroy no-ops without a
                 // live CObject — leaking the CSE, which onlines a ghost box later.
@@ -261,6 +314,10 @@ namespace
             const u16 id = se->ID;
             for (const char* spot : TREASURE_SPOTS)
             {
+                // Skip vanilla static sleep zones — only deployed beds sync.
+                if (!is_bed_section(se->s_name.c_str())
+                    && 0 == std::strcmp(spot, "ui_pda2_actor_sleep_location"))
+                    continue;
                 const shared_str spot_ss(spot);
                 if (Level().MapManager().HasMapLocation(spot_ss, id))
                 {
@@ -272,7 +329,9 @@ namespace
                         meta.x = se->o_Position.x; meta.y = se->o_Position.y; meta.z = se->o_Position.z;
                         meta.lvid = se->m_tNodeID;
                         meta.gvid = se->m_tGraphID;
-                        meta.hint = read_live_spot_hint(id, spot);   // authoritative host display name
+                        // Raw live hint: ID hints localize on the peer; text
+                        // composed before the journal existed stays literal.
+                        capture_hint_parts(id, spot, nullptr, meta.hint_parts);
                         slots.emplace(spot, std::move(meta));
                         ++found;
                     }
@@ -414,7 +473,7 @@ void emit_stash_join_bulk(HSteamNetConnection conn, u64 netid)
             c.w.w_f32(meta.z);
             c.w.w_u32(meta.lvid);
             c.w.w_u16(meta.gvid);
-            c.w.w_str(meta.hint.c_str());
+            XrrNewsI18n::write_parts(c.w, meta.hint_parts);
         }
     }
 
@@ -437,6 +496,10 @@ namespace detail
 
     void stash_host_added(u16 id, pcstr spot_type, pcstr hint)
     {
+        // Static safe-house sleep zones share the sleep-location spot type but are
+        // not deployed beds — keep them out of the stash channel (see is_bed_section).
+        if (sleep_spot_on_nonbed(spot_type, id)) return;
+
         const u32 uid = static_cast<u32>(id);
         auto& slots = s_host_known[uid];
         if (slots.count(spot_type)) return;
@@ -454,15 +517,13 @@ namespace detail
             meta.lvid = se->m_tNodeID;
             meta.gvid = se->m_tGraphID;
         }
-        meta.hint = hint ? hint : "";
-        // Quest stashes re-use an already-named spot and pass no text; pull the
-        // name the host actually shows so the peer doesn't fall back to section.
-        if (meta.hint.empty())
-            meta.hint = read_live_spot_hint(id, spot_type);
+        // Quest stashes re-use an already-named spot and pass no text —
+        // capture_hint_parts falls back to the raw live hint in that case.
+        capture_hint_parts(id, spot_type, hint, meta.hint_parts);
 
         send_stash_add(uid, spot_type, meta.section.c_str(),
                        meta.x, meta.y, meta.z, meta.lvid, meta.gvid,
-                       meta.hint.c_str());
+                       meta.hint_parts);
         slots.emplace(spot_type, std::move(meta));
     }
 

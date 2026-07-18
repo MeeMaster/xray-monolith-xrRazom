@@ -27,3 +27,19 @@ inline const float& CSavedGameWrapper::actor_health() const
 {
 	return (m_actor_health);
 }
+
+// xrRazom
+inline const GameGraph::_GRAPH_ID& CSavedGameWrapper::actor_graph_id() const
+{
+	return (m_actor_graph_id);
+}
+
+inline const u32& CSavedGameWrapper::actor_node_id() const
+{
+	return (m_actor_node_id);
+}
+
+inline const Fvector& CSavedGameWrapper::actor_position() const
+{
+	return (m_actor_position);
+}

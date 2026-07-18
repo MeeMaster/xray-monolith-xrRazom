@@ -157,7 +157,7 @@ Peer's alife is crippled (smart-terrain respawn NOPed). Quest targets may be off
 ### 5. `story_mode_disabled` info portion on peer
 
 **Trap**: MCM defaults + join info sync gives peer `story_mode_disabled`. DRX condlists see it → block storyline.
-**Fix**: `xrr_reconstruct_drx_state()` at `OnJoinPreComplete` removes it if peer has an active DRX honcho or pending faction.
+**Fix (retired)**: a join-time strip (`xrr_reconstruct_drx_state()` at `OnJoinPreComplete`) removed it when the peer had a pending faction. Once the join flow stopped writing `new_game_faction` (peer runs no vanilla character setup), the only source of `story_mode_disabled` on the peer became the host's own join bulk — so the strip only ever fired on freeplay/warfare hosts, and the bidirectional disable sync echoed the strip onto the host's save (spurious DRX honcho PDA news + psi gates re-armed). The strip is deleted with no replacement; do not reintroduce a pre-emptive join strip.
 
 ### 6. Pstor variables not reaching peer
 

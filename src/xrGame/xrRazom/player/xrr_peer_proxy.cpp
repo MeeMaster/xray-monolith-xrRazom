@@ -45,38 +45,20 @@ namespace {
 constexpr u8    PLANNER_PLAYER_DUMMY  = 254;  // marker so peer treats this as player avatar
 constexpr u8    PLANNER_NPC           = 255;  // generic NPC (real planner state filled by AI broadcast)
 
-// Per-faction proxy sections, defined in
-// xrRazom/gamedata/configs/mod_system_xrr_proxy.ltx (DLTX overlay).
-// Each variant inherits sim_default_stalker_0 with character_profile = actor_<faction>
-// so the proxy spawns with the peer's truthful community (`actor_<faction>`) and
-// empty <supplies>. The unsuffixed fallback uses character_profile=default
-// (community = stalker) for peers whose faction is unknown / pre-select.
-constexpr pcstr PROXY_SECTION_FALLBACK = "stalker_xrr_proxy";
+// Actor-avatar pivot (docs/plans/xrr_actor_avatar_pivot.md): CActor-derived
+// avatar section — the only spawn path since the Stage-4 unhook (per-faction
+// avatar community is a separate, still-open Stage 2 concern).
+constexpr pcstr AVATAR_SECTION = "xrr_avatar";
 
-// Whitelist mirrors xrr_proxy LTX variants. Returns a pcstr backed by a thread-unsafe
-// static buffer — fine because all callers run on the host's main game thread. Faction
-// names match ui_mm_faction_select.script's table_faction keys (without "actor_" prefix).
-pcstr proxy_section_for_faction(pcstr faction)
+// Stage 4 unhook: this used to branch on the [xrrazom] avatar_use_actor_class
+// coexistence switch, falling back to a per-faction stalker_xrr_proxy_*
+// whitelist when it was off. CProxyStalker is being retired in this same
+// series of commits, so there is no fallback left to pick — the parameter
+// stays for call-site compatibility (a real per-faction avatar community is
+// still a Stage-2 TODO, at which point this stops being a constant).
+pcstr proxy_section_for_faction(pcstr /*faction*/)
 {
-    if (!faction || !faction[0]) return PROXY_SECTION_FALLBACK;
-
-    // Accept db.actor:character_community() ("actor_stalker") and the bare key ("stalker").
-    if (std::strncmp(faction, "actor_", 6) == 0) faction += 6;
-
-    static const char* const k_known[] = {
-        "stalker", "bandit", "dolg", "freedom", "csky", "ecolog",
-        "army", "monolith", "renegade", "killer", "greh", "isg", "zombied"
-    };
-    for (const char* k : k_known)
-    {
-        if (std::strcmp(faction, k) == 0)
-        {
-            static char s_buf[64];
-            std::snprintf(s_buf, sizeof(s_buf), "stalker_xrr_proxy_%s", k);
-            return s_buf;
-        }
-    }
-    return PROXY_SECTION_FALLBACK;
+    return AVATAR_SECTION;
 }
 
 // Stalker initial AI state for ALIFE_ONLINE_BULK. State stream corrects within ~33ms,
@@ -211,6 +193,74 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
     {
         CObject* o = list.o_get_by_iterator(i);
         if (!o) continue;
+
+        const u16 host_id = o->ID();
+        pcstr     section = o->cNameSect().c_str();
+
+        // Player-dummy proxy entries (other peers' avatars) — handled BEFORE the
+        // class gates below: under avatar_use_actor_class the dummy is
+        // CActor-derived (CXrrPeerAvatar), which the CActor skip / CCustomMonster
+        // gate would silently drop from the bulk. is_player_dummy is ID-based so
+        // it identifies both avatar classes; the section checks catch a dummy
+        // whose registration hasn't landed yet. Emit with PLANNER_PLAYER_DUMMY +
+        // owner_netid so the joining peer registers each dummy under the correct
+        // peer netid.
+        const bool is_dummy =
+            is_player_dummy(host_id) ||
+            std::strncmp(section, "stalker_xrr_proxy", 17) == 0 ||
+            std::strcmp(section, AVATAR_SECTION) == 0;
+
+        if (is_dummy)
+        {
+            // Skip the joining peer's own proxy — the peer doesn't need a mirror
+            // of itself. Other peer proxies still need to be emitted.
+            if (static_cast<u32>(host_id) == joining_proxy_id) continue;
+
+            const u64 owner_netid = player_dummy_peer_netid(host_id);
+            if (owner_netid == 0) continue;  // not registered yet — skip
+
+            CGameObject*     go   = smart_cast<CGameObject*>(o);
+            CInventoryOwner* iown = smart_cast<CInventoryOwner*>(o);
+            if (!go || !iown) continue;
+
+            pcstr weapon_sec  = "";
+            if (PIItem item = iown->inventory().ActiveItem())
+                weapon_sec = item->object().cNameSect().c_str();
+            const u8 active_slot = static_cast<u8>(iown->inventory().GetActiveSlot());
+            pcstr visual_name = o->cNameVisual().c_str();
+            pcstr char_name = "";
+            if (const CALifeSimulator* alife = ai().get_alife())
+            {
+                CSE_Abstract* se = alife->objects().object(host_id, true);
+                if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
+                    char_name = trader->m_character_name_str.c_str();
+            }
+
+            const Fvector& pos  = go->Position();
+            const u32      lvid = go->ai_location().level_vertex_id();
+            const u16      gvid = go->ai_location().game_vertex_id();
+
+            m_online_bulk.add_entity(host_id, section,
+                                     pos.x, pos.y, pos.z, xrr_spawn_body_yaw(go),
+                                     gvid, lvid, /*alive=*/1,
+                                     weapon_sec, active_slot,
+                                     visual_name, char_name,
+                                     /*body*/1, /*mental*/1, /*movement*/2,
+                                     /*flags*/0, PLANNER_PLAYER_DUMMY,
+                                     /*invulnerable*/0, owner_netid);
+            ++bulk_count;
+
+            // Seed this player's community (faction colour) to the joiner: the
+            // avatar spawns from the neutral xrr_avatar section and the change-
+            // driven DISGUISE_MIRROR broadcast never re-fires for a late joiner.
+            // The live proxy community already reflects an active disguise.
+            pcstr comm = *iown->CharacterInfo().Community().id();
+            if (comm && std::strncmp(comm, "actor_", 6) == 0) comm += 6;
+            rpc_disguise_mirror_to(peer_netid, owner_netid, comm);
+            continue;
+        }
+
+        // The host's own actor (never a dummy — dummies handled above).
         if (smart_cast<CActor*>(o)) continue;
 
         if (CAI_Crow* crow = smart_cast<CAI_Crow*>(o))
@@ -225,7 +275,8 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
                 gvid = a->ai_location().game_vertex_id();
             }
             m_online_bulk.add_entity(o->ID(), o->cNameSect().c_str(),
-                                     pos.x, pos.y, pos.z, gvid, lvid, alive,
+                                     pos.x, pos.y, pos.z, xrr_spawn_body_yaw(o),
+                                     gvid, lvid, alive,
                                      "", 0, "", "", 0, 0, 0, 0, 0);
             ++bulk_count;
             continue;
@@ -233,57 +284,6 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
 
         CCustomMonster* mon = smart_cast<CCustomMonster*>(o);
         if (!mon) continue;
-
-        const u16 host_id = o->ID();
-
-        // Skip the joining peer's own proxy — the peer doesn't need a mirror
-        // of itself. Other peer proxies still need to be emitted.
-        if (static_cast<u32>(host_id) == joining_proxy_id) continue;
-
-        pcstr section = o->cNameSect().c_str();
-
-        // Player-dummy proxy entries (other peers' avatars). Emit with
-        // PLANNER_PLAYER_DUMMY + owner_netid so the joining peer registers
-        // each dummy under the correct peer netid.
-        const bool is_other_dummy =
-            is_player_dummy(host_id) ||
-            std::strncmp(section, "stalker_xrr_proxy", 17) == 0;
-
-        if (is_other_dummy)
-        {
-            const u64 owner_netid = player_dummy_peer_netid(host_id);
-            if (owner_netid == 0) continue;  // not registered yet — skip
-
-            CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
-            if (!st) continue;
-
-            pcstr weapon_sec  = "";
-            if (PIItem item = st->inventory().ActiveItem())
-                weapon_sec = item->object().cNameSect().c_str();
-            const u8 active_slot = static_cast<u8>(st->inventory().GetActiveSlot());
-            pcstr visual_name = o->cNameVisual().c_str();
-            pcstr char_name = "";
-            if (const CALifeSimulator* alife = ai().get_alife())
-            {
-                CSE_Abstract* se = alife->objects().object(host_id, true);
-                if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
-                    char_name = trader->m_character_name.c_str();
-            }
-
-            const Fvector& pos  = mon->Position();
-            const u32      lvid = mon->ai_location().level_vertex_id();
-            const u16      gvid = mon->ai_location().game_vertex_id();
-
-            m_online_bulk.add_entity(host_id, section,
-                                     pos.x, pos.y, pos.z, gvid, lvid, /*alive=*/1,
-                                     weapon_sec, active_slot,
-                                     visual_name, char_name,
-                                     /*body*/1, /*mental*/1, /*movement*/2,
-                                     /*flags*/0, PLANNER_PLAYER_DUMMY,
-                                     /*invulnerable*/0, owner_netid);
-            ++bulk_count;
-            continue;
-        }
 
         const Fvector& pos     = mon->Position();
         const u32      lvid    = mon->ai_location().level_vertex_id();
@@ -316,8 +316,11 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
             if (const CALifeSimulator* alife = ai().get_alife())
             {
                 CSE_Abstract* se = alife->objects().object(host_id, true);
+                // Raw name key (string ID / "first:lname" pair), NOT the translated
+                // m_character_name — the mirror-spawn apply TranslateName()s it, so
+                // each peer resolves the name in its own locale.
                 if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
-                    char_name = trader->m_character_name.c_str();
+                    char_name = trader->m_character_name_str.c_str();
             }
 
             derive_stalker_initial_state(st, body_state, mental_state, movement_type, flags);
@@ -328,7 +331,8 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
         }
 
         m_online_bulk.add_entity(host_id, section,
-                                 pos.x, pos.y, pos.z, gvid, lvid, alive,
+                                 pos.x, pos.y, pos.z, xrr_spawn_body_yaw(mon),
+                                 gvid, lvid, alive,
                                  weapon_sec, active_slot,
                                  visual_name, char_name,
                                  body_state, mental_state, movement_type, flags, planner_state,
@@ -347,7 +351,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
 
             pcstr visual_name = a->cNameVisual().c_str();
             // Weapon via the SAME resolution the PLAYER_EQUIPPED poll baseline
-            // uses (resolve_proxy_weapon): in-hand weapon/grenade, incoming
+            // uses (resolve_avatar_weapon): in-hand weapon/grenade, incoming
             // weapon mid-switch, or — when holstered — the last-held strappable
             // weapon slung on the back. PDA filtering lives inside the resolver
             // (its pose flows through the detector channel; see 88676ef7).
@@ -358,7 +362,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
             // the joiner's host-dummy stood empty-handed until a real switch.
             xr_string weapon_sec;
             u8        active_slot = NO_ACTIVE_SLOT;
-            xrr_resolve_proxy_weapon_view(a, weapon_sec, active_slot);
+            xrr_resolve_avatar_weapon_view(a, weapon_sec, active_slot);
 
             // Use the host's own nickname rather than the actor CSE's
             // m_character_name — the latter is the actor section's default
@@ -375,13 +379,21 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
             u8 host_flags = derive_player_flags(a);
 
             m_online_bulk.add_entity(a->ID(), proxy_section_for_faction(host_faction),
-                                     pos.x, pos.y, pos.z, gvid, lvid, /*alive=*/1,
+                                     pos.x, pos.y, pos.z, xrr_spawn_body_yaw(a),
+                                     gvid, lvid, /*alive=*/1,
                                      weapon_sec.c_str(), active_slot,
                                      visual_name, char_name,
                                      /*body*/1, /*mental*/1, /*movement*/2,
                                      host_flags, PLANNER_PLAYER_DUMMY,
                                      /*invulnerable*/0, /*owner_netid*/get_my_snetid());
             ++bulk_count;
+
+            // Seed the host's own community to the joiner (same rationale as the
+            // per-dummy seed above — the host_own_disguise_poll broadcast only
+            // fires on change, so a late joiner never receives it).
+            pcstr host_comm = host_faction;
+            if (host_comm && std::strncmp(host_comm, "actor_", 6) == 0) host_comm += 6;
+            rpc_disguise_mirror_to(peer_netid, get_my_snetid(), host_comm);
         }
     }
 
@@ -483,10 +495,10 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
         register_proxy_spawn_weapon(proxy_id, active_slot, weapon_section);
 
     // Force online immediately — on revisited levels the alife update loop has
-    // 100+ entities queued for switch_online from the level load burst.  The proxy
+    // 100+ entities queued for switch_online from the level load burst.  The avatar
     // would sit behind them for several seconds, dropping every PLAYER_STATE packet
     // in the meantime. Calling switch_online here triggers Process_spawn in the
-    // same frame, so the CProxyStalker CObject exists before the next RPC dispatch.
+    // same frame, so the CObject exists before the next RPC dispatch.
     if (auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
         alife->switch_online(dyn);
 
@@ -518,11 +530,49 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
         xrr_restore_proxy_relations(proxy_id, *pd);
 
     // Re-assert a still-active disguise onto the freshly-spawned proxy. disguise_faction
-    // is runtime-only (never serialized — the proxy spawns from the TRUE `faction` above),
-    // so a host save/load comes back un-disguised; a mid-session proxy recreate (level
-    // transition) or a PEER_DISGUISE that arrived before the proxy existed is covered here.
+    // persists (sidecar v10), so this covers a host save/load, a mid-session proxy
+    // recreate (level transition) and a PEER_DISGUISE that arrived before the proxy
+    // existed alike.
+    pcstr applied_comm = "";
     if (pd && !pd->disguise_faction.empty())
-        xrr_apply_disguise_community(proxy_id, pd->disguise_faction.c_str());
+        applied_comm = pd->disguise_faction.c_str();
+    else
+    {
+        // No disguise: assert the TRUE faction. The xrr_avatar section is faction-
+        // neutral (character_profile actor_stalker), so an un-communitied proxy reads
+        // as Loner to the host's target UI and relation checks. Prefer the persisted
+        // faction (PEER_FACTION_CHANGE keeps it current); fall back to the
+        // CLIENT_READY-supplied one.
+        pcstr true_faction = (pd && !pd->faction.empty()) ? pd->faction.c_str() : faction;
+        if (true_faction && std::strncmp(true_faction, "actor_", 6) == 0)
+            true_faction += 6;
+        if (true_faction) applied_comm = true_faction;
+    }
+    if (applied_comm[0])
+    {
+        xrr_apply_disguise_community(proxy_id, applied_comm);
+        // Mirror it to the OTHER peers' local copies of this player right away. Their
+        // avatar copy respawns from the neutral section, and the on-change rebroadcast
+        // the owner's first PEER_DISGUISE report used to provide is gone — the
+        // DISGUISE_RESTORE arming seeds the reporter so no echo report fires.
+        rpc_disguise_mirror(peer_netid, applied_comm);
+    }
+
+    // Push the disguise back onto the peer's recreated actor: a peer rejoin is a
+    // fresh new_game seeded with the TRUE faction, so without this the local half
+    // of the disguise (live community + gameplay_disguise is_disguised) never
+    // survives a transition or save-load. Always send — even empty — so the peer
+    // ARMS its PEER_DISGUISE reporter (disarmed until this arrives, keeping its
+    // first report from wiping the just-restored proxy community above).
+    rpc_disguise_restore(peer_netid,
+                         pd ? pd->disguise_faction.c_str() : "");
+
+    // The suspicion inputs the evaluator holds are from the previous proxy
+    // incarnation (or the load-time default item_factor=100 = max equipment
+    // suspicion). Gate the evaluator off this proxy until the peer's first fresh
+    // PEER_DISGUISE_INPUT report of this incarnation.
+    if (pd)
+        pd->disguise_input_seen = false;
 
     // Sync current community goodwill to the peer so its faction UI is correct.
     xrr_send_relation_sync(proxy_id);
@@ -546,6 +596,11 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     // reporter (set_local_condition_blob stays disarmed until this RESTORE seeds it).
     if (pd)
         rpc_peer_condition_restore(peer_netid, pd->condition_blob.c_str());
+
+    // Seed the party-HUD portrait source from the persisted outfit — the live
+    // PLAYER_EQUIPPED that would otherwise populate it only fires on change.
+    if (pd)
+        set_player_dummy_armor(peer_netid, pd->armor_section.c_str());
 
     // Push host's current actor state immediately — peer renders the host avatar
     // at the correct pose without waiting for the ~2s heartbeat.

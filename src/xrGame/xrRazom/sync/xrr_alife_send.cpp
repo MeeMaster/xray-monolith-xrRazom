@@ -40,7 +40,7 @@ extern bool g_xrr_trace_prop_sync;
 // sync/xrr_online_bulk.{h,cpp}.
 
 void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
-                                             float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
+                                             float x, float y, float z, float yaw, u16 gvid, u32 lvid, u8 alive,
                                              pcstr weapon_section, u8 active_slot,
                                              pcstr visual_name, pcstr character_name,
                                              u8 body_state, u8 mental_state, u8 movement_type,
@@ -52,6 +52,7 @@ void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
     w.w_u32(xrr_uid_for_host_id(host_id));   // never-recycled identity (peer keys mirror map on this)
     w.w_str(section);
     w.w_f32(x); w.w_f32(y); w.w_f32(z);
+    w.w_f32(yaw);   // body yaw, rotateY convention (same as the AI bulk's AI_YAW)
     w.w_u16(gvid);
     w.w_u32(lvid);
     w.w_u8(alive);
@@ -239,6 +240,64 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
 
+    // Player-dummy proxy came online on host — handled BEFORE the CActor bail
+    // and the CCustomMonster routing below: under avatar_use_actor_class the
+    // dummy is CActor-derived (CXrrPeerAvatar), which the actor check would
+    // silently drop (peers would never spawn the avatar's mirror) and the
+    // non-monster branch would misroute into the world-item channels.
+    // Broadcast ALIFE_ENTITY_ONLINE with PLANNER_PLAYER_DUMMY + owner_netid so
+    // each peer spawns a mirror keyed to the correct peer. The receiving peer
+    // skips entries whose owner_netid matches its own snetid (self-mirror guard).
+    {
+        const u16 dummy_id = obj->ID();
+        const bool is_dummy =
+            mgr->is_player_dummy(dummy_id) ||
+            std::strncmp(obj->cNameSect().c_str(), "stalker_xrr_proxy", 17) == 0 ||
+            std::strcmp(obj->cNameSect().c_str(), "xrr_avatar") == 0;
+
+        if (is_dummy)
+        {
+            const u64 owner_netid = mgr->player_dummy_peer_netid(dummy_id);
+            if (owner_netid != 0)
+            {
+                if (auto* iown = smart_cast<CInventoryOwner*>(obj))
+                {
+                    pcstr weapon_sec  = "";
+                    if (PIItem item = iown->inventory().ActiveItem())
+                        weapon_sec = item->object().cNameSect().c_str();
+                    const u8 active_slot = static_cast<u8>(iown->inventory().GetActiveSlot());
+                    pcstr visual_name = obj->cNameVisual().c_str();
+                    pcstr char_name   = "";
+                    if (const CALifeSimulator* alife = ai().get_alife())
+                    {
+                        CSE_Abstract* se = alife->objects().object(dummy_id, true);
+                        if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
+                            char_name = trader->m_character_name_str.c_str();
+                    }
+                    const Fvector& pos = obj->Position();
+                    mgr->rpc_alife_entity_online(
+                        dummy_id, obj->cNameSect().c_str(),
+                        pos.x, pos.y, pos.z, xrr_spawn_body_yaw(obj),
+                        obj->ai_location().game_vertex_id(),
+                        obj->ai_location().level_vertex_id(),
+                        /*alive=*/1,
+                        weapon_sec, active_slot,
+                        visual_name, char_name,
+                        /*body*/1, /*mental*/1, /*movement*/2,
+                        /*flags*/0, /*planner_state*/254,
+                        /*invulnerable*/0, owner_netid);
+                }
+            }
+
+            // Queued initial weapon equip (formerly Path 1 — preserved).
+            u8        qslot = 0;
+            xr_string qsec;
+            if (mgr->consume_proxy_spawn_weapon(dummy_id, qslot, qsec))
+                mgr->mirrors().ensure_weapon(dummy_id, qslot, qsec.c_str());
+            return;
+        }
+    }
+
     if (smart_cast<CActor*>(obj)) return;
 
     // Crows: CEntity, not CCustomMonster — broadcast as entity, not world item.
@@ -253,7 +312,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
             gvid = a->ai_location().game_vertex_id();
         }
         mgr->rpc_alife_entity_online(obj->ID(), obj->cNameSect().c_str(),
-                                     pos.x, pos.y, pos.z,
+                                     pos.x, pos.y, pos.z, xrr_spawn_body_yaw(obj),
                                      gvid, lvid, /*alive=*/1,
                                      "", 0, "", "", 0, 0, 0, 0, 0);
         return;
@@ -279,56 +338,6 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);
 
     const u16 host_id = obj->ID();
-
-    const bool is_dummy =
-        mgr->is_player_dummy(host_id) ||
-        std::strncmp(obj->cNameSect().c_str(), "stalker_xrr_proxy", 17) == 0;
-
-    if (is_dummy)
-    {
-        // Player-dummy proxy came online on host. Broadcast ALIFE_ENTITY_ONLINE
-        // with PLANNER_PLAYER_DUMMY + owner_netid so each peer spawns a mirror
-        // keyed to the correct peer. The receiving peer skips entries whose
-        // owner_netid matches its own snetid (self-mirror guard).
-        const u64 owner_netid = mgr->player_dummy_peer_netid(host_id);
-        if (owner_netid != 0)
-        {
-            if (CAI_Stalker* stalker = smart_cast<CAI_Stalker*>(obj))
-            {
-                pcstr weapon_sec  = "";
-                if (PIItem item = stalker->inventory().ActiveItem())
-                    weapon_sec = item->object().cNameSect().c_str();
-                const u8 active_slot = static_cast<u8>(stalker->inventory().GetActiveSlot());
-                pcstr visual_name = obj->cNameVisual().c_str();
-                pcstr char_name   = "";
-                if (const CALifeSimulator* alife = ai().get_alife())
-                {
-                    CSE_Abstract* se = alife->objects().object(host_id, true);
-                    if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
-                        char_name = trader->m_character_name.c_str();
-                }
-                const Fvector& pos = obj->Position();
-                mgr->rpc_alife_entity_online(
-                    host_id, obj->cNameSect().c_str(),
-                    pos.x, pos.y, pos.z,
-                    stalker->ai_location().game_vertex_id(),
-                    stalker->ai_location().level_vertex_id(),
-                    /*alive=*/1,
-                    weapon_sec, active_slot,
-                    visual_name, char_name,
-                    /*body*/1, /*mental*/1, /*movement*/2,
-                    /*flags*/0, /*planner_state*/254,
-                    /*invulnerable*/0, owner_netid);
-            }
-        }
-
-        // Queued initial weapon equip (formerly Path 1 — preserved).
-        u8        qslot = 0;
-        xr_string qsec;
-        if (mgr->consume_proxy_spawn_weapon(host_id, qslot, qsec))
-            mgr->mirrors().ensure_weapon(host_id, qslot, qsec.c_str());
-        return;
-    }
 
     // Register host-local NPCs (stalkers + monsters) into the AI broadcast
     // scan registry.  Replaces the per-tick Level().Objects walk in
@@ -360,8 +369,11 @@ void xrr_on_object_net_spawn(CGameObject* obj)
         if (const CALifeSimulator* alife = ai().get_alife())
         {
             CSE_Abstract* se = alife->objects().object(host_id, true);
+            // Raw name key (string ID / "first:lname" pair), NOT the translated
+            // m_character_name — the mirror-spawn apply TranslateName()s it, so
+            // each peer resolves the name in its own locale.
             if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
-                char_name = trader->m_character_name.c_str();
+                char_name = trader->m_character_name_str.c_str();
         }
     }
     else if (auto* bm = smart_cast<CBaseMonster*>(obj))
@@ -379,7 +391,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     }
 
     mgr->rpc_alife_entity_online(host_id, section_name,
-                                 pos.x, pos.y, pos.z,
+                                 pos.x, pos.y, pos.z, xrr_spawn_body_yaw(mon),
                                  gvid, lvid, /*alive=*/1,
                                  weapon_sec, active_slot,
                                  visual_name, char_name,

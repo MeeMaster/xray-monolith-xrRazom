@@ -4,6 +4,33 @@
 #include "../net/xrr_send_channel.h"
 #include "xrr_pstor_serialize.h"  // pstor_patch_u16
 #include "xrr_sync_uid.h"          // xrr_uid_for_host_id — never-recycled NPC identity
+#include "../../xrEngine/xr_object.h"
+#include "CustomMonster.h"
+#include "movement_manager.h"
+
+float xrr_spawn_body_yaw(CObject* o)
+{
+    // Prefer the movement manager's heading over the XFORM: the XFORM is stale
+    // between net_Spawn (setXYZ(o_Angle) — the STATE angle, which the engine
+    // never refreshes during play) and the object's first UpdateCL rotate. That
+    // window is LIVE on a host save-load — CLIENT_READY is processed with no
+    // settle delay, so the join snapshot read pre-first-frame XFORMs and every
+    // mirror spawned facing the save's stale o_Angle; a mirror that then went
+    // anim-controlled (scripted base NPCs) never takes wire rotation and stuck
+    // that way. m_body.current.yaw is seeded from the save's o_torso in
+    // CCustomMonster::net_Spawn, so it is correct from the very first frame,
+    // and equals the XFORM heading once settled (stalker UpdateCL rotateY and
+    // monster CControlDirection both derive the XFORM from it). It also stays
+    // correct for host NPCs that are online but never processed (dormant),
+    // whose XFORM no settle window would ever fix.
+    if (auto* mon = smart_cast<CCustomMonster*>(o))
+        return mon->movement().m_body.current.yaw;
+    // Actor / avatar / crow: XFORM heading (the actor's o_Angle is kept in
+    // sync with o_torso by the engine, so its spawn XFORM is already right).
+    float h, p, b;
+    o->XFORM().getHPB(h, p, b);
+    return -h;   // getHPB heading = -rotateY angle (see header note)
+}
 
 void OnlineBulkAccumulator::begin(u64 target_netid)
 {
@@ -15,7 +42,7 @@ void OnlineBulkAccumulator::begin(u64 target_netid)
 }
 
 void OnlineBulkAccumulator::add_entity(u32 host_id, pcstr section,
-                                       float x, float y, float z, u16 gvid, u32 lvid, u8 alive,
+                                       float x, float y, float z, float yaw, u16 gvid, u32 lvid, u8 alive,
                                        pcstr weapon_section, u8 active_slot,
                                        pcstr visual_name, pcstr character_name,
                                        u8 body_state, u8 mental_state, u8 movement_type,
@@ -28,6 +55,7 @@ void OnlineBulkAccumulator::add_entity(u32 host_id, pcstr section,
     m_writer.w_f32(x);
     m_writer.w_f32(y);
     m_writer.w_f32(z);
+    m_writer.w_f32(yaw);   // body yaw, rotateY convention (same as the AI bulk's AI_YAW)
     m_writer.w_u16(gvid);
     m_writer.w_u32(lvid);
     m_writer.w_u8(alive);

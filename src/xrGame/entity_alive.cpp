@@ -327,7 +327,7 @@ void CEntityAlive::Hit(SHit* pHDS)
 	// here, but CEntityAlive::Hit is only reached when CCustomMonster::Hit's
 	// invulnerable() gate passes — so a stale-invulnerable mirror swallowed the relay.
 	// It now fires BEFORE the gate in CAI_Stalker::Hit / CBaseMonster::Hit (mirror
-	// branch), matching the player-dummy PvP relays in CProxyStalker::Hit.
+	// branch), matching the player-dummy PvP relays in CXrrPeerAvatar::Hit.
 }
 
 void CEntityAlive::OnEvent(NET_Packet& P, u16 type)
@@ -764,6 +764,16 @@ void CEntityAlive::net_Relcase(CObject* object)
 {
 	inherited::net_Relcase(object);
 	conditions().remove_links(object);
+
+	// xrRazom: if the dying object is this corpse's grafted active weapon
+	// (AddActiveWeaponCollision) whose shell never activated, strip its geoms
+	// from our ragdoll shell — they hold ph_ref_object = the weapon and would
+	// dangle after the destroy (physics-thread UAF in play_object).
+	if (xrr_session_active())
+	{
+		if (CCharacterPhysicsSupport* cs = character_physics_support())
+			cs->ForgetActiveWeaponCollision(object);
+	}
 }
 
 Fvector CEntityAlive::predict_position(const float& time_to_check) const

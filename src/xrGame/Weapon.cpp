@@ -33,6 +33,7 @@
 #include "ActorNightVision.h"
 #include "HUDManager.h"
 #include "WeaponMagazinedWGrenade.h"
+#include "WeaponKnife.h" // xrRazom: knife eFire/eFire2 melee edge relay (WPN_STATE_EDGE)
 #include "../xrEngine/GameMtlLib.h"
 #include "../Layers/xrRender/xrRender_console.h"
 #include "pch_script.h"
@@ -1271,7 +1272,7 @@ void CWeapon::OnH_B_Independent(bool just_before_destroy)
 	m_zoom_params.m_bIsZoomModeNow = false;
 	UpdateXForm();
 
-	if (ParentIsActor())
+	if (ParentIsLocalActor())  // xrRazom: peer avatar's draw must not clear the LOCAL player's safemode
 		Actor()->set_safemode(false);
 }
 
@@ -2221,6 +2222,50 @@ void CWeapon::SwitchState(u32 S)
 #endif // #ifndef MASTER_GOLD
 
 	SetNextState(S);
+
+	// xrRazom: additionally fan the LOCAL player's own weapon-state edge out to
+	// remote machines' avatars (reliable, ordered WPN_STATE_EDGE). The vanilla
+	// same-process GE_WPN_STATE_CHANGE self-echo below still drives our own
+	// OnStateSwitch (HUD reload etc.); this is the extra remote fan-out that the
+	// avatar receives via CXrrPeerAvatar::apply_weapon_edge → OnStateSwitch.
+	// Read GetState()/IsPending() BEFORE the transition is applied on the receive
+	// side (SetNextState only set m_nextState; SetState runs later in OnStateSwitch).
+	// Allowlist: eReload / eBore, plus the leave-reload eIdle release.
+	// eSwitch (GL toggle) does NOT relay from here: sampling cur==eIdle at
+	// SwitchState time raced the deferred GE self-echo — a toggle pressed right
+	// after firing flipped locally (state idle again by dispatch time) but never
+	// sent an edge. The toggle relays from CWeaponMagazinedWGrenade::
+	// OnStateSwitch's SwitchMode() SUCCESS branch instead, the point where the
+	// flip actually happens, carrying the post-flip mode as an absolute.
+	// eFire/eFire2 stay on ACTOR_SHOTS — EXCEPT the knife: its melee swings
+	// never reach CShootingObject::FireStart (no OnShot, nothing feeds
+	// ACTOR_SHOTS), and light-vs-heavy picks different third-person clips
+	// (all_attack_0/1), so knife eFire/eFire2 relay from here. eAim* stay
+	// flag-only (xrr_set_zoom_state); draw/holster ride PLAYER_EQUIPPED's slot.
+	// Gated ParentIsLocalActor + active-item so it never fires for NPC / mirror /
+	// peer-avatar weapons (those are receivers); the bridge no-ops outside a
+	// session (solo = byte-for-byte vanilla).
+	{
+		const u32 cur = GetState();   // state being left
+		bool relay_edge;
+		switch (S)
+		{
+		case eReload:
+		case eBore:    relay_edge = true;                         break;
+		case eIdle:    relay_edge = (cur == eReload);             break;
+		case eFire:
+		case eFire2:   relay_edge = smart_cast<CWeaponKnife*>(this) != nullptr; break;
+		default:       relay_edge = false;                        break;
+		}
+		if (relay_edge && ParentIsLocalActor() &&
+		    smart_cast<CActor*>(H_Parent())->inventory().ActiveItem() == this)
+		{
+			xrr_send_local_weapon_state_edge(u8(S), u8(m_sub_state), m_ammoType,
+			                                 u8(iAmmoElapsed & 0xff),
+			                                 m_set_next_ammoType_on_reload);
+		}
+	}
+
 	if (CHudItem::object().Local() && !CHudItem::object().getDestroy() && m_pInventory && OnServer())
 	{
 		// !!! Just single entry for given state !!!
@@ -3230,7 +3275,10 @@ void CWeapon::OnStateSwitch(u32 S, u32 oldState)
 		}
 	}
 
-	if (ParentIsActor() && smart_cast<CActor*>(H_Parent())->inventory().ActiveItem() == this && GetState() != eIdle)
+	// xrRazom: ParentIsLocalActor, not ParentIsActor — Actor() is the LOCAL player.
+	// A peer avatar's weapon entering a non-idle state (reload replay now routes
+	// through OnStateSwitch) must not clear the OBSERVER's own safemode.
+	if (ParentIsLocalActor() && smart_cast<CActor*>(H_Parent())->inventory().ActiveItem() == this && GetState() != eIdle)
 		Actor()->set_safemode(false);
 }
 
@@ -3364,7 +3412,9 @@ float CWeapon::GetSecondVPFov() const
 
 void CWeapon::UpdateSecondVP()
 {
-	if (!(ParentIsActor() && (m_pInventory != NULL) && (m_pInventory->ActiveItem() == this)))
+	// xrRazom: ParentIsLocalActor — a scoped weapon in a peer avatar's hands
+	// must not drive the LOCAL player's global second viewport.
+	if (!(ParentIsLocalActor() && (m_pInventory != NULL) && (m_pInventory->ActiveItem() == this)))
 		return;
 
 	CActor* pActor = smart_cast<CActor*>(H_Parent());

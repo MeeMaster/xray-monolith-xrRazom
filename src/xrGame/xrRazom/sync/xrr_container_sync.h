@@ -76,12 +76,14 @@ void xrr_force_destroy_object(u16 id);
 void xrr_request_container_contents(u16 id, u8 kind = 0);
 
 // Host → peer: serialize container and send to one peer.
-// is_treasure: set when box content was freshly spawned by try_spawn_treasure
-// (peer uses this to fire the "Stash found" notification on first take).
+// The treasure wire bit (peer fires the host-authoritative "Stash found" on
+// first take) is derived here from treasure_manager.caches via the Lua
+// xrr_is_treasure_box predicate — every send path (solicited response, join
+// sweep, content push) carries it, not just the solicited one.
 // solicited: set when this is a response to a CONTAINER_REQUEST (peer marks
 // the container as synced and won't re-request on open).
 void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind = 0,
-                                 bool is_treasure = false, bool solicited = false);
+                                 bool solicited = false);
 
 // Host → all peers: broadcast container contents.
 void xrr_broadcast_container_contents(u16 id, u8 kind = 0);
@@ -92,7 +94,7 @@ void xrr_broadcast_container_contents(u16 id, u8 kind = 0);
 // poll=true: send as soon as box->m_items is non-empty (or at a hard deadline) —
 // used for treasure boxes so a freshly-generated stash is never serialized empty.
 void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id,
-                                    bool is_treasure = false, bool solicited = false,
+                                    bool solicited = false,
                                     u8 kind = 0, bool poll = false);
 void xrr_tick_deferred_box_send();
 
