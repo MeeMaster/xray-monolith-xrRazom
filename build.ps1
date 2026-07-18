@@ -45,13 +45,16 @@
     or the manually entered build name here.
 
 .PARAMETER NoDeploy
-    CI mode: skip every deploy to the local test installs (exes, Steam/GNS
+    Release mode: skip every deploy to the local test installs (exes, Steam/GNS
     runtime, MCM + scripts, OMF). The engine gamedata db0 is packed into
-    _build\_db\ instead of the install's db/mods, and the -Zip stage takes
-    every .db0 found in _build\_db\ (CI pre-populates it with the packed
-    third-party mod db0s downloaded from the "DB Assets" release). Under
-    -NoDeploy the zip also lands in _build\ (not the repo's parent folder)
-    and missing networking DLLs are a hard error instead of a silent skip.
+    _build\_db\ instead of the install's db/mods, and the three third-party
+    mod db0s (FDDA / UA / xrMPE) are always packed there too, fresh from
+    "3rd party mods\" sources — no -FDDA/-UA/-XrMPE switches needed
+    (-SkipGamedata skips all packing and the zip reuses whatever _build\_db
+    already holds). The -Zip stage takes every .db0 found in _build\_db\.
+    Under -NoDeploy the zip also lands in _build\ (not the repo's parent
+    folder) and missing networking DLLs are a hard error instead of a
+    silent skip.
 
 .PARAMETER XrMPE
     Also pack the optional third-party "xrMPE Animations (Anomaly-GAMMA VOL1.2)"
@@ -370,9 +373,11 @@ if ($SkipGamedata) {
         Write-Host "  Skipping optional-mod pack (-SkipGamedata); existing db/mods kept." -ForegroundColor DarkYellow
     }
 } else {
-    if ($FDDA)  { Pack-OptionalMod "FDDA cosmetic mod"        $FddaGamedata  $FddaDbName }
-    if ($UA)    { Pack-OptionalMod "UA localization"          $UaGamedata    $UaDbName }
-    if ($XrMPE) { Pack-OptionalMod "xrMPE GAMMA animations"   $XrmpeGamedata $XrmpeDbName }
+    # -NoDeploy release zips always carry the full third-party set, packed
+    # fresh from "3rd party mods\" sources; deploy builds keep them opt-in.
+    if ($FDDA  -or $NoDeploy) { Pack-OptionalMod "FDDA cosmetic mod"        $FddaGamedata  $FddaDbName }
+    if ($UA    -or $NoDeploy) { Pack-OptionalMod "UA localization"          $UaGamedata    $UaDbName }
+    if ($XrMPE -or $NoDeploy) { Pack-OptionalMod "xrMPE GAMMA animations"   $XrmpeGamedata $XrmpeDbName }
 }
 
 # ── Deploy OMF animations ────────────────────────────────────────────────────
@@ -466,8 +471,8 @@ if ($Zip) {
     }
 
     if ($NoDeploy) {
-        # CI: take every .db0 staged in _build\_db (engine gamedata packed above
-        # + third-party mod db0s the workflow downloaded from the DB Assets release).
+        # Take every .db0 staged in _build\_db this run (engine gamedata + the
+        # third-party mod db0s packed fresh from "3rd party mods\" sources).
         $dbs = @(Get-ChildItem (Join-Path $LocalDbDir "*.db0") -ErrorAction SilentlyContinue)
         if ($dbs.Count -eq 0) {
             Write-Host "  WARNING: no .db0 files in $LocalDbDir - zip will lack db/mods." -ForegroundColor Yellow
