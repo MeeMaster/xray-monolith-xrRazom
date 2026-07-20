@@ -489,6 +489,28 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
         }
     }
 
+    // Seed the community on the CSE — MUST happen before switch_online, like rep/rank
+    // above, so CharacterInfo().Init picks it up during net_Spawn. The xrr_avatar
+    // section is faction-neutral (character_profile actor_stalker), so an un-seeded
+    // proxy reads as Loner to the host's target UI and relation checks. A live-entity
+    // apply from this call stack always misses: the client CObject spawns via the
+    // game-event queue, later this frame. Priority: still-active disguise (sidecar
+    // v10 — covers save/load, transition and an early PEER_DISGUISE alike), then the
+    // persisted true faction (PEER_FACTION_CHANGE keeps it current), then the
+    // CLIENT_READY-supplied one.
+    pcstr applied_comm = "";
+    if (pd && !pd->disguise_faction.empty())
+        applied_comm = pd->disguise_faction.c_str();
+    else
+    {
+        pcstr true_faction = (pd && !pd->faction.empty()) ? pd->faction.c_str() : faction;
+        if (true_faction && std::strncmp(true_faction, "actor_", 6) == 0)
+            true_faction += 6;
+        if (true_faction) applied_comm = true_faction;
+    }
+    if (applied_comm[0])
+        xrr_seed_cse_community(se, applied_comm);
+
     register_player_dummy(peer_netid, proxy_id, proxy_id);
 
     if (weapon_section && weapon_section[0] && active_slot > 0)
@@ -529,34 +551,13 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     if (pd)
         xrr_restore_proxy_relations(proxy_id, *pd);
 
-    // Re-assert a still-active disguise onto the freshly-spawned proxy. disguise_faction
-    // persists (sidecar v10), so this covers a host save/load, a mid-session proxy
-    // recreate (level transition) and a PEER_DISGUISE that arrived before the proxy
-    // existed alike.
-    pcstr applied_comm = "";
-    if (pd && !pd->disguise_faction.empty())
-        applied_comm = pd->disguise_faction.c_str();
-    else
-    {
-        // No disguise: assert the TRUE faction. The xrr_avatar section is faction-
-        // neutral (character_profile actor_stalker), so an un-communitied proxy reads
-        // as Loner to the host's target UI and relation checks. Prefer the persisted
-        // faction (PEER_FACTION_CHANGE keeps it current); fall back to the
-        // CLIENT_READY-supplied one.
-        pcstr true_faction = (pd && !pd->faction.empty()) ? pd->faction.c_str() : faction;
-        if (true_faction && std::strncmp(true_faction, "actor_", 6) == 0)
-            true_faction += 6;
-        if (true_faction) applied_comm = true_faction;
-    }
+    // Mirror the seeded community (disguise or true faction) to the OTHER peers'
+    // local copies of this player right away. Their avatar copy respawns from the
+    // neutral section, and the on-change rebroadcast the owner's first PEER_DISGUISE
+    // report used to provide is gone — the DISGUISE_RESTORE arming seeds the
+    // reporter so no echo report fires.
     if (applied_comm[0])
-    {
-        xrr_apply_disguise_community(proxy_id, applied_comm);
-        // Mirror it to the OTHER peers' local copies of this player right away. Their
-        // avatar copy respawns from the neutral section, and the on-change rebroadcast
-        // the owner's first PEER_DISGUISE report used to provide is gone — the
-        // DISGUISE_RESTORE arming seeds the reporter so no echo report fires.
         rpc_disguise_mirror(peer_netid, applied_comm);
-    }
 
     // Push the disguise back onto the peer's recreated actor: a peer rejoin is a
     // fresh new_game seeded with the TRUE faction, so without this the local half
@@ -606,8 +607,9 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     // at the correct pose without waiting for the ~2s heartbeat.
     xrr_player_sync_send_full(this, peer_netid);
 
-    Msg("[xrRazom][Server] Spawned peer proxy id=%u nick=%s section=%s for peer %llu",
-        proxy_id, nickname ? nickname : "?", proxy_section, peer_netid);
+    Msg("[xrRazom][Server] Spawned peer proxy id=%u nick=%s section=%s comm=%s for peer %llu",
+        proxy_id, nickname ? nickname : "?", proxy_section,
+        applied_comm[0] ? applied_comm : "(none)", peer_netid);
 }
 
 void XrrNetManager::release_peer_proxy(u64 peer_netid)

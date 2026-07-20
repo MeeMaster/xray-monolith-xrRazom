@@ -514,6 +514,32 @@ void xrr_apply_disguise_community(u16 obj_id, pcstr bare_community)
     ent->ChangeTeam(community.team(), ent->g_Squad(), ent->g_Group());
 }
 
+// Spawn-time counterpart of xrr_apply_disguise_community, for a proxy CSE that is
+// not online yet. The client CObject is created asynchronously (switch_online routes
+// the spawn through the game-event queue), so a live-entity apply from the spawn call
+// stack always misses. Seeding m_community_index before switch_online lets
+// CharacterInfo().Init pick the community up natively during net_Spawn
+// (InitSpecificCharacter only falls back to the profile community when the index is
+// unset); s_team feeds CEntity::net_Spawn's id_Team the same value ChangeTeam applies.
+void xrr_seed_cse_community(CSE_Abstract* se, pcstr bare_community)
+{
+    if (!se || !bare_community || !bare_community[0]) return;
+
+    auto* trader   = smart_cast<CSE_ALifeTraderAbstract*>(se);
+    auto* creature = smart_cast<CSE_ALifeCreatureAbstract*>(se);
+    if (!trader || !creature) return;
+
+    string128 full;
+    strconcat(sizeof(full), full, "actor_", bare_community);
+
+    CHARACTER_COMMUNITY community;
+    community.set(full);
+    if (community.index() < 0) return;
+
+    trader->m_community_index = community.index();
+    creature->s_team          = community.team();
+}
+
 // Host-side handler. v1 is peer→host only (rpc_peer_disguise_report no-ops on the
 // host), so this is only reached on the host with a peer `sender`.
 void xrr_handle_peer_disguise(XrrReader& rd, HSteamNetConnection sender)

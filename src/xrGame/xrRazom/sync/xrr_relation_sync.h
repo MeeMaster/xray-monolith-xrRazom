@@ -5,6 +5,7 @@
 class XrrReader;
 struct lua_State;
 struct PeerPlayerData;
+class CSE_Abstract;
 
 // Host-side: send the proxy's community goodwill to the owning peer (goodwill is
 // host-authoritative — combat cascade + quest rewards land on the proxy).
@@ -47,11 +48,17 @@ void xrr_sync_actor_se_progress(s32 rank, s32 rep);
 // and record it as a RUNTIME-ONLY PeerPlayerData::disguise_faction (never persisted).
 void xrr_handle_peer_disguise(XrrReader& rd, HSteamNetConnection sender);
 
-// Apply a bare disguise community (e.g. "dolg") onto an online proxy/dummy object,
+// Apply a bare disguise community (e.g. "dolg") onto an ONLINE proxy/dummy object,
 // the C++ equivalent of CScriptGameObject::SetCharacterCommunity("actor_<comm>").
-// Used on (re)spawn to re-assert a still-active disguise. No-op if the object isn't
-// online or isn't an inventory-owner entity.
+// Mid-session changes only (PEER_DISGUISE / faction change / expose) — no-op if the
+// object isn't online; for a freshly-spawned proxy use xrr_seed_cse_community below.
 void xrr_apply_disguise_community(u16 obj_id, pcstr bare_community);
+
+// Spawn-time counterpart for a proxy CSE that is NOT online yet: seed the community
+// (m_community_index + matching s_team) on the server entity before switch_online so
+// CharacterInfo().Init applies it natively during net_Spawn. A live-entity apply from
+// the spawn call stack always misses — the client CObject is created asynchronously.
+void xrr_seed_cse_community(CSE_Abstract* se, pcstr bare_community);
 
 // PEER_FACTION_CHANGE (host-side): a peer reported a permanent TRUE-faction change
 // (vanilla set_actor_true_community). Writes the PERSISTED PeerPlayerData::faction and,
