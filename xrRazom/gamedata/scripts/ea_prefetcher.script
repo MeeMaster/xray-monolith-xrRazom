@@ -3,67 +3,11 @@
 -- gamedata/scripts/ and shadows FDDA's packed copy (loose files win over db/
 -- archives in LocatorAPI).
 --
--- The stock warm-up ran synchronously inside actor_on_first_update; a hard
--- failure in game.play_hud_motion (uncatchable by pcall) aborted the whole
--- first-update callback batch. Here the warm-up runs single-shot, delayed off
--- the first-update chain until the level's alife online-switch settles.
+-- The HUD sound/anim warm-up is disabled entirely: per FDDA's author
+-- (Feel_Fried), modern systems don't need the prefetch, and the stock warm-up
+-- could hard-crash the actor_on_first_update chain (game.play_hud_motion
+-- failures escape pcall). Inert when FDDA is absent.
 -- ───────────────────────────────────────────────────────────────────────────
 
-local WARM_DELAY_S = 5
-local _ea_prefetch_scheduled = false
-local _ea_warm_ran = false
-
 function on_game_start()
-	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
-end
-
-local function warm_sounds()
-	local ini = ini_file("items\\items\\ea_snd_prefetch.ltx")
-	if not ini:section_exist("ea_sounds_list") then return end -- no FDDA; line_count() on a missing section throws uncatchably
-	local n = ini:line_count("ea_sounds_list")
-	for i = 0, n - 1 do
-		local _, _, value = ini:r_line("ea_sounds_list", i, "", "")
-		if not pcall(level.prefetch_sound, value) then
-			printf("![ea_prefetcher] sound prefetch failed: %s", tostring(value))
-		end
-	end
-end
-
-local function read_anim_queue()
-	local ini = ini_file("items\\items\\ea_anm_prefetch.ltx")
-	if not ini:section_exist("ea_anims_list") then return {} end -- FDDA not installed
-	local n = ini:line_count("ea_anims_list")
-	local q = {}
-	for i = 0, n - 1 do
-		local _, _, value = ini:r_line("ea_anims_list", i, "", "")
-		q[#q + 1] = value
-	end
-	return q
-end
-
-local function warm_anim(value)
-	game.play_hud_motion(2, value, "anm_ea_show", false, 1)
-	game.stop_hud_motion()
-end
-
-function actor_on_first_update()
-	if _ea_prefetch_scheduled then return end
-	_ea_prefetch_scheduled = true
-	-- Off the first-update chain, run ONCE, after the load contention settles.
-	CreateTimeEvent("ea_prefetch", "ea_warm", WARM_DELAY_S, function()
-		-- Done-flag set BEFORE the risky work: if warm_anim hard-escapes mid-batch
-		-- (pcall can't catch it), the next fire trips this guard and removes the event.
-		if _ea_warm_ran then return true end
-		_ea_warm_ran = true
-
-		warm_sounds()
-		local queue = read_anim_queue()
-		for i = 1, #queue do
-			if not pcall(warm_anim, queue[i]) then
-				printf("![ea_prefetcher] anim warm failed: %s", tostring(queue[i]))
-			end
-		end
-		printf("[ea_prefetcher] HUD anim cache warmed (%s sections)", tostring(#queue))
-		return true
-	end)
 end
