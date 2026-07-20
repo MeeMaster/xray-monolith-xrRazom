@@ -65,6 +65,40 @@ namespace
             g_lan_id_loaded = true;
         }
     }
+
+    pcstr steam_init_result_name(ESteamAPIInitResult r)
+    {
+        switch (r)
+        {
+            case k_ESteamAPIInitResult_OK:              return "OK";
+            case k_ESteamAPIInitResult_FailedGeneric:   return "FailedGeneric";
+            case k_ESteamAPIInitResult_NoSteamClient:   return "NoSteamClient";
+            case k_ESteamAPIInitResult_VersionMismatch: return "VersionMismatch";
+        }
+        return "Unknown";
+    }
+
+    // Steamworks resolves steam_appid.txt relative to the *current working
+    // directory*, not the exe folder — a shortcut with the wrong "Start in",
+    // MO2 or a debugger launch silently breaks Steam mode. Log both so the
+    // failure is diagnosable from the log alone.
+    void log_steam_appid_context()
+    {
+        string_path cwd{};
+        GetCurrentDirectoryA(sizeof(cwd), cwd);
+
+        string_path appid{};
+        xr_strcpy(appid, cwd);
+        xr_strcat(appid, "\\steam_appid.txt");
+
+        char env[32]{};
+        const DWORD env_len = GetEnvironmentVariableA("SteamAppId", env, sizeof(env));
+
+        Msg("[xrRazom] steam init context: cwd=\"%s\" steam_appid.txt=%s SteamAppId=%s",
+            cwd,
+            GetFileAttributesA(appid) != INVALID_FILE_ATTRIBUTES ? "found" : "MISSING",
+            env_len ? env : "(unset)");
+    }
 }
 
 namespace xrr::transport
@@ -74,14 +108,18 @@ bool init()
 {
     if (g_mode != Mode::None) return true;
 
-    if (SteamAPI_Init())
+    SteamErrMsg               steam_err{};
+    const ESteamAPIInitResult steam_res = SteamAPI_InitEx(&steam_err);
+    if (steam_res == k_ESteamAPIInitResult_OK)
     {
         g_mode = Mode::Steam;
         Msg("[xrRazom] transport=Steam (steam_api64.dll, full P2P/SDR/Friends)");
         return true;
     }
 
-    Msg("[xrRazom] SteamAPI_Init failed — falling back to standalone GameNetworkingSockets");
+    Msg("[xrRazom] SteamAPI_Init failed (%s): %s", steam_init_result_name(steam_res), steam_err);
+    log_steam_appid_context();
+    Msg("[xrRazom] falling back to standalone GameNetworkingSockets");
 
     SteamNetworkingErrMsg err{};
     if (!GameNetworkingSockets_Init(nullptr, err))
