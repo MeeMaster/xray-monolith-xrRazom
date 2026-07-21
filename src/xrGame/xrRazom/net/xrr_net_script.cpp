@@ -5,6 +5,7 @@
 #include "xrr_steam.h"              // xrr_steam_ready (transport==Steam predicate)
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"   // xrr_str_to_u64
+#include "../core/xrr_engine_bridge.h"  // xrr_nameplates_set_show, xrr_set_peer_dialog_active
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_player_sync.h"
 #include "../player/xrr_peer_avatar.h"
@@ -690,6 +691,12 @@ static void lua_alife_send_get_task(XrrAlifeFacade*, pcstr task, u32 giver_id, u
 static void lua_alife_send_forced_task_state(XrrAlifeFacade*, pcstr task_id, u8 state)
 { M()->rpc_forced_task_state(task_id, state); }
 
+// Armed alongside temp_npc_entry in xrr_patch_quests.script, so the vanilla task
+// generators' db.actor:is_talking() guard agrees with the GetTalkingNpc shim it
+// guards. See xrr_engine_bridge.h.
+static void lua_alife_set_peer_dialog_active(XrrAlifeFacade*, bool on)
+{ xrr_set_peer_dialog_active(on); }
+
 static void lua_alife_send_quest_list_request(XrrAlifeFacade*, u32 npc_host_id)
 { M()->rpc_quest_list_request(npc_host_id); }
 
@@ -1038,6 +1045,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendPeerNpcKilled",     &lua_alife_peer_npc_killed)
             .def("SendGetTask",              &lua_alife_send_get_task)
             .def("SendForcedTaskState",      &lua_alife_send_forced_task_state)
+            .def("SetPeerDialogActive",      &lua_alife_set_peer_dialog_active)
             .def("SendQuestListRequest",     &lua_alife_send_quest_list_request)
             .def("SendQuestListResponse",    &lua_alife_send_quest_list_response)
             .def("SendQuestAccept",          &lua_alife_send_quest_accept)

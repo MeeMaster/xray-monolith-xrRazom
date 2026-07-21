@@ -159,6 +159,12 @@ bool CScriptGameObject::IsTalking()
 {
 	CInventoryOwner* pInventoryOwner = smart_cast<CInventoryOwner*>(&object());
 	if (!pInventoryOwner) return false;
+	// xrRazom: while the host runs task generation / give on behalf of a peer's
+	// dialog, its own actor isn't talking — but the vanilla generators guard on
+	// this before calling mob_trade.GetTalkingNpc(), which is already shimmed to
+	// the peer's NPC. Report the actor as talking for that window so the guard
+	// agrees with the shim. Actor only, and only inside that window.
+	if (xrr_peer_dialog_active() && smart_cast<CActor*>(&object())) return true;
 	return pInventoryOwner->IsTalking();
 }
 

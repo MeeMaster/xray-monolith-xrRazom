@@ -963,6 +963,20 @@ void xrr_arm_host_menu_block();
 void xrr_clear_host_menu_block();
 bool xrr_host_menu_blocked();
 
+// Host-services-peer-dialog window. When a peer talks to an NPC, the host runs the
+// vanilla task generation / give on its behalf while its OWN actor is not in a
+// dialog. xrr_patch_quests.script already shims mob_trade.GetTalkingNpc() to the
+// peer's NPC (temp_npc_entry), but the vanilla generators guard on
+// db.actor:is_talking() BEFORE calling it (tasks_fate.script:128,
+// tasks_measure.script:186) and abort — leaving the task's generated pstor var
+// unwritten, so its title functor renders an empty name on both sides. While this
+// is armed, CScriptGameObject::IsTalking() reports true for the actor so the guard
+// agrees with the shim it guards. Set/cleared from Lua alongside temp_npc_entry
+// (XrrAlife():SetPeerDialogActive) — the window is one synchronous RPC handler,
+// never spanning a frame. See xrr_net_manager.cpp.
+void xrr_set_peer_dialog_active(bool on);
+bool xrr_peer_dialog_active();
+
 // Telekinesis sync hooks — called from burer/poltergeist telekinesis code.
 // No-op when not hosting or no peers connected.
 void xrr_tele_on_activate  (u16 monster_id, u16 object_id, u8 monster_type, float target_height);

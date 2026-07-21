@@ -53,6 +53,19 @@ local task_watch = {}
 
 local temp_npc_entry = nil
 
+-- HOST: the "I am servicing a peer's dialog" window. Drives BOTH the
+-- mob_trade.GetTalkingNpc shim below AND the engine-side db.actor:is_talking()
+-- override (xrr_set_peer_dialog_active). The vanilla task generators guard on
+-- is_talking() and only then call GetTalkingNpc() (tasks_fate.script:128,
+-- tasks_measure.script:186) — shimming just the latter left the guard failing,
+-- so the task's generated pstor var was never written and its title functor
+-- rendered an empty name on host AND peer. Always assign through this helper so
+-- the two can't drift apart again.
+local function set_peer_dialog_npc(entry)
+    temp_npc_entry = entry
+    XrrAlife():SetPeerDialogActive(entry ~= nil)
+end
+
 -- Story-quest pseudo-id dispatch table: modules register peer→host delegation
 -- handlers (e.g. __drx_sl); consumed by OnQuestAccept. Lazy so apply order doesn't matter.
 _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
@@ -1497,7 +1510,7 @@ function on_game_start()
         _G.xrr_quest_avail_full = {}
         _G.xrr_silent_restore_tasks = {}
         task_watch = {}
-        temp_npc_entry = nil
+        set_peer_dialog_npc(nil)
         _target_pos_sent = {}
     end)
 end
@@ -1521,42 +1534,52 @@ function OnQuestListRequest(sender_conn, npc_host_id)
         return
     end
 
-    temp_npc_entry = { id = npc_host_id, busy = true, netid = sender_conn }
+    set_peer_dialog_npc({ id = npc_host_id, busy = true, netid = sender_conn })
 
-    axr_task_manager.available_tasks[npc_host_id] = nil
-    axr_task_manager.clear_skipped_tasks()
-    local section = npc:section()
-    local is_sim  = string.find(section, "sim_") or string.find(section, "simulation_")
-    printf("[xrRazom][quest] OnQuestListRequest generating npc=%s sec=%s is_sim=%s",
-        npc:name(), section, tostring(is_sim))
-    axr_task_manager.generate_available_tasks(npc, is_sim)
-    if axr_task_manager.generate_ongoing_tasks then
-        axr_task_manager.generate_ongoing_tasks(npc, is_sim)
+    -- pcall-guarded: generation runs arbitrary vanilla condlists and on_init
+    -- effects, and a throw must not leak the dialog window — that would leave the
+    -- host's actor reporting is_talking() true indefinitely. Same guard as the
+    -- give path in OnQuestAccept.
+    local ok, err = pcall(function()
+        axr_task_manager.available_tasks[npc_host_id] = nil
+        axr_task_manager.clear_skipped_tasks()
+        local section = npc:section()
+        local is_sim  = string.find(section, "sim_") or string.find(section, "simulation_")
+        printf("[xrRazom][quest] OnQuestListRequest generating npc=%s sec=%s is_sim=%s",
+            npc:name(), section, tostring(is_sim))
+        axr_task_manager.generate_available_tasks(npc, is_sim)
+        if axr_task_manager.generate_ongoing_tasks then
+            axr_task_manager.generate_ongoing_tasks(npc, is_sim)
+        end
+
+        local avail = axr_task_manager.available_tasks[npc_host_id] or {}
+        local ong   = axr_task_manager.ongoing_tasks
+                      and axr_task_manager.ongoing_tasks[npc_host_id] or {}
+        printf("[xrRazom][quest] OnQuestListRequest result: available=%s ongoing=%s",
+            tostring(#avail), tostring(#ong))
+
+        local vars = {}
+        local msgs = {}
+        local msg_n = 0
+        for _, tid in ipairs(avail) do
+            -- Also drives the host-side fetch setup (owns trigger_fetch_func), so
+            -- it isn't called separately here.
+            local m = capture_offer_message(tid)
+            if m then msgs[tid] = m; msg_n = msg_n + 1 end
+            xrr_quest_serialize.collect_task_variables(tid, vars)
+        end
+
+        local blob = xrr_quest_serialize.serialize_quest_data(avail, ong, vars, msgs)
+        printf("[xrRazom][quest] OnQuestListRequest -> SendResponse blob=%s tasks=[%s] msgs=%s",
+            tostring(#blob), table.concat(avail, ","), tostring(msg_n))
+
+        XrrAlife():SendQuestListResponse(sender_conn, npc_host_id, blob)
+    end)
+    set_peer_dialog_npc(nil)
+    if not ok then
+        printf("[xrRazom][quest] OnQuestListRequest ERROR npc=%s: %s",
+            tostring(npc_host_id), tostring(err))
     end
-
-    local avail = axr_task_manager.available_tasks[npc_host_id] or {}
-    local ong   = axr_task_manager.ongoing_tasks
-                  and axr_task_manager.ongoing_tasks[npc_host_id] or {}
-    printf("[xrRazom][quest] OnQuestListRequest result: available=%s ongoing=%s",
-        tostring(#avail), tostring(#ong))
-
-    local vars = {}
-    local msgs = {}
-    local msg_n = 0
-    for _, tid in ipairs(avail) do
-        -- Also drives the host-side fetch setup (owns trigger_fetch_func), so
-        -- it isn't called separately here.
-        local m = capture_offer_message(tid)
-        if m then msgs[tid] = m; msg_n = msg_n + 1 end
-        xrr_quest_serialize.collect_task_variables(tid, vars)
-    end
-
-    local blob = xrr_quest_serialize.serialize_quest_data(avail, ong, vars, msgs)
-    printf("[xrRazom][quest] OnQuestListRequest -> SendResponse blob=%s tasks=[%s] msgs=%s",
-        tostring(#blob), table.concat(avail, ","), tostring(msg_n))
-
-    XrrAlife():SendQuestListResponse(sender_conn, npc_host_id, blob)
-    temp_npc_entry = nil
 end
 
 -- PEER: host sends back the available + ongoing task list + pstor vars.
@@ -1643,11 +1666,11 @@ function OnQuestAccept(sender_conn, task_id, npc_host_id, fetch_sec, fetch_count
     -- the stale temp_npc_entry.
     printf("[xrRazom][quest] OnQuestAccept -> give_task(%s, %s)",
         task_id, tostring(npc_host_id < 65535 and npc_host_id or nil))
-    temp_npc_entry = { id = npc_host_id, busy = true, netid = sender_conn }
+    set_peer_dialog_npc({ id = npc_host_id, busy = true, netid = sender_conn })
     local ok, err = pcall(function()
         tm_:give_task(task_id, npc_host_id < 65535 and npc_host_id or nil)
     end)
-    temp_npc_entry = nil
+    set_peer_dialog_npc(nil)
     if not ok then
         printf("[xrRazom][quest] OnQuestAccept give_task ERROR task=%s: %s", task_id, tostring(err))
     end

@@ -322,6 +322,15 @@ bool xrr_host_menu_blocked()
     return true;
 }
 
+// Host-services-peer-dialog window — see xrr_engine_bridge.h for the rationale.
+// Plain bool, no safety deadline: unlike the menu block this is armed and cleared
+// inside a single synchronous Lua callback (pcall-guarded on the give path), so it
+// cannot survive the frame it was set in.
+static bool s_peer_dialog_active = false;
+
+void xrr_set_peer_dialog_active(bool on) { s_peer_dialog_active = on; }
+bool xrr_peer_dialog_active()            { return s_peer_dialog_active; }
+
 void XrrNetManager::set_max_players(int n)            { m_max_players = n; }
 void XrrNetManager::set_host_auto_config(bool enabled, bool want_steam, u16 port)
 {
