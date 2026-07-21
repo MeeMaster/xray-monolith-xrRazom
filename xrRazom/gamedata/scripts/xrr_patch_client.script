@@ -208,8 +208,18 @@ function apply()
         printf("-[xrRazom] %s despawned via client", name)
     end
 
-    -- Tasks: client can't fail tasks directly.
-    function task_manager.CRandomTask:task_fail() end
+    -- Tasks: fail is host-authoritative. Honor ONLY the forced status set by
+    -- OnForcedTaskState or the local set_task_failed/set_task_cancelled wraps
+    -- (which also notify the host); locally-derived condlist fails are
+    -- ignored — the host broadcasts when it actually fails the task.
+    function task_manager.CRandomTask:task_fail(p1)
+        if db.actor == nil or device().precache_frame > 1 then return false end
+        local tsk = self.task_info[p1]
+        if not tsk or tsk.forced_status ~= "fail" then return false end
+        tsk.forced_status = nil
+        tsk.last_check_task = "fail"
+        return true
+    end
 
     -- tasks_defense state lives in mdata, never loaded on a fresh-join peer
     -- (nil-index fatal). Seed the default and disable the peer's own announce

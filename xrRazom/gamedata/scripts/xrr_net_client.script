@@ -201,15 +201,14 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
 
     -- Update host-authoritative fields. Map-spot placement/updates are handled by vanilla
     -- check_task via the task_functor wrap → resolver chain — no explicit spot code needed here.
+    -- NOTE: the wire task_state here is 0 = "in progress / newly acquired" (rpc_get_task) —
+    -- do NOT compare it against the engine task.* enums: task.fail == 0, so a state map
+    -- here forced-failed every synced task once the peer's task_fail honored forced_status.
+    -- Complete/fail/cancel travel exclusively via FORCED_TASK (OnForcedTaskState).
     local tsk = tm.task_info[task_id]
     if tsk then
         tsk.stage         = task_stage
         tsk.task_giver_id = task_giver
-        if task_state == task.completed then
-            tsk.forced_status = "complete"
-        elseif task_state == task.fail then
-            tsk.forced_status = "fail"
-        end
     end
     xrr_patch_quest_drx.xrr_drx_task_received(task_id)
 end
@@ -236,15 +235,25 @@ function OnTaskSyncWith(netid, task_id, giver_id, stage)
     xrr_patch_quest_drx.xrr_drx_task_received(task_id)
 end
 
+-- task_state: 1 = fail, 2 = complete, 3 = cancelled (fail + cancelled_by_actor:
+-- runs on_cancel instead of on_fail and counts the tasks_cancelled stat).
 function OnForcedTaskState(player_netid, task_id, task_state)
-    local status_str = task_state == 2 and "complete" or task_state == 1 and "fail" or task_state
-    printf("[xrRazom] OnForcedTaskState player=%s task=%s state=%s host=%s",
-        player_netid, task_id, tostring(status_str), tostring(XrrIsHost()))
+    local status_str = task_state == 2 and "complete"
+        or (task_state == 1 or task_state == 3) and "fail" or task_state
+    printf("[xrRazom] OnForcedTaskState player=%s task=%s state=%s cancelled=%s host=%s",
+        player_netid, task_id, tostring(status_str), tostring(task_state == 3),
+        tostring(XrrIsHost()))
     local tm  = task_manager.get_task_manager()
     local tsk = tm and tm.task_info[task_id]
     if not tsk then return end
     tsk.forced_status = status_str
+    tsk.cancelled_by_actor = (task_state == 3) or nil
     if XrrIsHost() then
+        -- Relay on receipt. The host's own task_callback re-broadcasts once its
+        -- engine consumes forced_status (its guard can't tell a peer-forced state
+        -- was already relayed) — receivers drop the duplicate: non-repeat tasks
+        -- lose their task_info entry, repeat-task handlers are idempotent. Keep
+        -- any future OnForcedTaskState side effect idempotent too.
         XrrAlife():SendForcedTaskState(task_id, task_state)
         return
     end
