@@ -678,6 +678,12 @@ function apply()
 
     -- (4b) task_callback — broadcast rewards + forced state to peers when engine completes/fails a task.
     task_manager.task_callback = function(tsk, state)
+        -- Host: the rtask whose reward (completed) or penalty (fail) broadcasts
+        -- AFTER the replay below — the wrapped xr_effects
+        -- (xrr_patch_quest_story_effects) accumulate their contributions into
+        -- xrr_quest_reward while _orig_task_callback replays on_complete/on_fail,
+        -- so the QUEST_REWARD payload is only complete once the replay has run.
+        local reward_task, reward_fetch, penalty_task
         if XrrIsHosted() then
             local tm_ = task_manager.get_task_manager()
             local id  = tsk:get_id()
@@ -685,7 +691,10 @@ function apply()
                 local rtask = tm_ and tm_.task_info[id]
                 if rtask then
                     printf("[xrRazom][quest] task_callback COMPLETE id=%s -> broadcasting reward + state", id)
-                    xrr_quest_reward.broadcast(rtask)
+                    reward_task = rtask
+                    -- Peers' fetch share, rolled pre-replay (on_complete often
+                    -- pstor_resets the fetch var); independent of the host roll.
+                    reward_fetch = xrr_quest_reward.calc_fetch_money(id)
                     if not rtask.forced_status then
                         XrrAlife():SendForcedTaskState(id, 2)
                     end
@@ -697,9 +706,14 @@ function apply()
                 end
             elseif state == task.fail then
                 local rtask = tm_ and tm_.task_info[id]
-                if rtask and not rtask.forced_status then
-                    printf("[xrRazom][quest] task_callback FAIL id=%s -> broadcasting state", id)
-                    XrrAlife():SendForcedTaskState(id, 1)
+                if rtask then
+                    -- Penalties captured during the on_fail replay broadcast
+                    -- below (broadcast_fail no-ops when nothing accumulates).
+                    penalty_task = rtask
+                    if not rtask.forced_status then
+                        printf("[xrRazom][quest] task_callback FAIL id=%s -> broadcasting state", id)
+                        XrrAlife():SendForcedTaskState(id, 1)
+                    end
                 end
             end
         end
@@ -722,6 +736,7 @@ function apply()
             -- on_complete belongs to a peer-delegated faction-change task.
             local id = tsk:get_id()
             _G.xrr_completing_task_id = id
+            if reward_task or penalty_task then xrr_quest_reward.accum_reset() end
 
             -- Party fetch consume: on_complete removal (fetch_reward_and_remove /
             -- remove_item / ...) strips only the HOST's share of each watched fetch
@@ -736,7 +751,18 @@ function apply()
                 before = {}
                 for sec in pairs(pass) do before[sec] = get_personal_item_count(sec) end
             end
-            _orig_task_callback(tsk, state)
+            if reward_task or penalty_task then
+                -- Hosted completion/fail: a throw inside an on_complete/on_fail
+                -- effect must not cost the peers their QUEST_REWARD (whatever
+                -- was captured before the throw still broadcasts below). Solo
+                -- keeps vanilla throw semantics via the raw call.
+                local ok, err = pcall(_orig_task_callback, tsk, state)
+                if not ok then
+                    printf("![xrRazom][quest] task_callback HOST _orig error: %s", tostring(err))
+                end
+            else
+                _orig_task_callback(tsk, state)
+            end
             if before then
                 for sec, need in pairs(pass) do
                     local host_share = math.min(before[sec], need)
@@ -749,6 +775,11 @@ function apply()
                 end
             end
             _G.xrr_completing_task_id = nil
+            if reward_task then
+                xrr_quest_reward.broadcast(reward_task, reward_fetch)
+            elseif penalty_task then
+                xrr_quest_reward.broadcast_fail(id)
+            end
         end
     end
 
@@ -1621,7 +1652,9 @@ function OnQuestSkip(sender_conn, npc_host_id)
 end
 
 -- PEER: host broadcasts reward on quest completion.
--- items_str: "section1,section2,..."
+-- items_str: "section1,section2,..." — an "@effect:arg1:arg2" entry is a relayed
+--            xr_effects call (pool re-roll / stat change; see relay_call in
+--            xrr_patch_quest_story_effects): run the vanilla effect locally.
 -- gw_str:    "community1:delta1,community2:delta2,..."
 function OnQuestReward(task_id, money, items_str, gw_str)
     if XrrIsHost() then return end
@@ -1633,7 +1666,18 @@ function OnQuestReward(task_id, money, items_str, gw_str)
     end
     if items_str and items_str ~= "" then
         for section in items_str:gmatch("[^,]+") do
-            if section ~= "" then
+            local eff = section:match("^@([%w_]+)")
+            if eff then
+                local fn = xr_effects[eff]
+                if fn then
+                    local args = {}
+                    for a in section:gmatch(":([^:]+)") do args[#args + 1] = a end
+                    local ok, err = pcall(fn, db.actor, nil, args)
+                    if not ok then
+                        printf("![xrRazom][quest] OnQuestReward @%s error: %s", eff, tostring(err))
+                    end
+                end
+            elseif section ~= "" then
                 alife_create_item(section, db.actor)
                 news_manager.relocate_item(db.actor, "in", section)
             end
