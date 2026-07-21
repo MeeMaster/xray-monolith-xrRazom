@@ -21,7 +21,7 @@
     Skip copying steam_api64.dll + steam_appid.txt to the install bins.
 
 .PARAMETER Zip
-    Also produce xrRazom-<Config>-<timestamp>.zip in the repo's parent folder,
+    Also produce xrRazom-<Config>-<commit>.zip in the repo's parent folder,
     containing the full deployable set (bin/ + gamedata/ + db/mods/). Runs
     alongside the regular deploy.
 
@@ -41,8 +41,9 @@
 
 .PARAMETER ZipLabel
     Optional label for the -Zip artifact name: xrRazom-<Config>-<ZipLabel>.zip.
-    Defaults to a yyyyMMdd-HHmmss timestamp when omitted. CI passes the git tag
-    or the manually entered build name here.
+    Defaults to the short hash of the current HEAD commit when omitted (falling
+    back to a yyyyMMdd-HHmmss timestamp outside a git checkout). CI passes the
+    git tag or the manually entered build name here.
 
 .PARAMETER NoDeploy
     Release mode: skip every deploy to the local test installs (exes, Steam/GNS
@@ -398,7 +399,14 @@ if ((Test-Path $OmfSrc) -and (-not $NoDeploy)) {
 # ── Zip artifacts ────────────────────────────────────────────────────────────
 
 if ($Zip) {
-    $label    = if ($ZipLabel) { $ZipLabel } else { Get-Date -Format "yyyyMMdd-HHmmss" }
+    if ($ZipLabel) {
+        $label = $ZipLabel
+    } else {
+        $label = (& git -C $Root rev-parse --short HEAD 2>$null)
+        if ($LASTEXITCODE -ne 0 -or -not $label) {
+            $label = Get-Date -Format "yyyyMMdd-HHmmss"   # not a git checkout
+        }
+    }
     $cfgTag   = if ($All) { "all" } else { $Config }
     $zipName  = "xrRazom-$cfgTag-$label.zip"
     $zipDir   = if ($NoDeploy) { Join-Path $Root "_build" } else { Split-Path $Root -Parent }
