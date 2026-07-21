@@ -19,6 +19,8 @@
 #include "ai_space.h"
 #include "game_graph.h"
 #include "Level.h"
+#include "UIGameCustom.h"
+#include "ui/UIDialogWnd.h"
 #include "saved_game_wrapper.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -71,6 +73,26 @@ bool xrr_intercept_level_change(u16 gvid, u32 lvid,
         return true;
     }
     mgr->set_host_directed_level_change(false);
+
+    // Co-op suppresses pause (CGamePersistent::CanBePaused), so a REMOTE-
+    // initiated transition can land while a dialog is still shown here — the
+    // level-changer confirm, inventory, etc. Vanilla never unloads with a live
+    // dialog: teardown skips StopMenu, leaking the global UI cursor 'shown'
+    // state into the next level (pointer stays visible until an inventory
+    // open/close rebalances it). Restore the invariant: close shown dialogs
+    // before the reload starts.
+    if (mgr->is_session_active() && CurrentGameUI())
+    {
+        for (int i = 0; i < 8; ++i)
+        {
+            CUIDialogWnd* top = CurrentGameUI()->TopInputReceiver();
+            if (!top) break;
+            top->HideDialog();
+            if (CurrentGameUI()->TopInputReceiver() == top)
+                break;  // dialog refused to hide — don't spin
+        }
+    }
+
     // Host: broadcast LOAD_LEVEL to all peers. target_angles drives the
     // heading-aware forward fan that places peers clear of the reciprocal
     // changer (away from a mid-load bounce).
