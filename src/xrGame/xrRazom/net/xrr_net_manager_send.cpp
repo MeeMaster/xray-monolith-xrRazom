@@ -27,6 +27,8 @@
 #include "PhysicsShellHolder.h"
 #include "ai_object_location.h"
 #include "Actor.h"
+#include "UIGameSP.h"        // xrr_infoportion_diag_event: talk-menu-shown check
+#include "ui/UITalkWnd.h"    // xrr_infoportion_diag_event: talk-menu-shown check
 #include <steam/isteamnetworkingsockets.h>
 #include "eatable_item.h"
 #include "WeaponAmmo.h"
@@ -806,12 +808,22 @@ void XrrNetManager::rpc_weather_changed(bool changed)
 
 // Transient "UI window open/closed" info portions the engine fires on every
 // PDA/talk/inventory/trade/car-body open+close. Vanilla reserves the entire
-// "ui_" info-portion namespace for these (configs/gameplay/info_portions.xml),
-// so the prefix is a safe, complete and future-proof discriminator. They are
-// local UI state — never synced (would close peers' trade/container windows).
+// "ui_" info-portion namespace for these (configs/gameplay/info_portions.xml).
+// actor_menu.script fires an equivalent script-level family WITHOUT the ui_
+// prefix on every actor-menu mode change, so those five are matched by name.
+// All of them are local UI state — never synced: replicated, they poke the
+// other player's open talk window on every toggle (NeedUpdateQuestions rebuild
+// eats in-flight option clicks) and leak phantom window state into
+// actor_menu.inventory_opened() on the other machine.
 bool XrrNetManager::is_ui_state_info_portion(pcstr name)
 {
-    return name && name[0] == 'u' && name[1] == 'i' && name[2] == '_';
+    if (!name) return false;
+    if (name[0] == 'u' && name[1] == 'i' && name[2] == '_') return true;
+    return 0 == xr_strcmp(name, "inventory_wnd_open") ||
+           0 == xr_strcmp(name, "trade_wnd_open")     ||
+           0 == xr_strcmp(name, "upgrade_wnd_open")   ||
+           0 == xr_strcmp(name, "body_search_wnd_open") ||
+           0 == xr_strcmp(name, "dialog_wnd_open");
 }
 
 // True when the PEER is applying a condlist section that runs a host-only spawn
@@ -842,6 +854,75 @@ static bool xrr_peer_suppress_condlist_info()
     return v;
 }
 
+// ── Info-portion channel diagnostics (see decl in xrr_net_manager.h) ─────────
+// Bounded output by construction: per-name 10s logging window (3 lines, 10 when
+// the talk window is open — those arrivals are the click-breaking ones), excess
+// collapsed into one summary line on the next event after rollover; oscillation
+// warning at >=4 events per name in 5s, muted 60s per name after firing.
+namespace
+{
+    struct InfoPDiagRec
+    {
+        u32 win_start      = 0;  // 10s logging window
+        u16 win_events     = 0;
+        u16 win_logged     = 0;
+        u32 osc_start      = 0;  // 5s oscillation window
+        u16 osc_events     = 0;
+        u32 osc_mute_until = 0;
+    };
+
+    bool infop_talk_menu_shown()
+    {
+        CUIGameSP* ui = smart_cast<CUIGameSP*>(CurrentGameUI());
+        return ui && ui->TalkMenu && ui->TalkMenu->IsShown();
+    }
+}
+
+void xrr_infoportion_diag_event(pcstr name, bool inbound, bool is_disable)
+{
+    // Co-op sessions only — the outbound hook also fires in solo play, where
+    // nothing reaches the wire and the log lines would be pure noise.
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->has_active_peers()) return;
+
+    static xr_map<shared_str, InfoPDiagRec> s_records;
+
+    const u32 now  = Device.dwTimeGlobal;
+    const bool talk = infop_talk_menu_shown();
+    InfoPDiagRec& r = s_records[shared_str(name)];
+
+    if (now - r.win_start > 10000)
+    {
+        if (r.win_events > r.win_logged)
+            Msg("[xrRazom] InfoP %s: +%u more in last 10s (log rate-limited)",
+                name, u32(r.win_events - r.win_logged));
+        r.win_start  = now;
+        r.win_events = 0;
+        r.win_logged = 0;
+    }
+    ++r.win_events;
+    if (r.win_logged < (talk ? u16(10) : u16(3)))
+    {
+        ++r.win_logged;
+        Msg("[xrRazom] InfoP %s %c%s%s", inbound ? "recv" : "send",
+            is_disable ? '-' : '+', name, talk ? " [talk-open]" : "");
+    }
+
+    if (now - r.osc_start > 5000)
+    {
+        r.osc_start  = now;
+        r.osc_events = 0;
+    }
+    ++r.osc_events;
+    if (r.osc_events >= 4 && now >= r.osc_mute_until)
+    {
+        Msg("! [xrRazom] INFO-PORTION OSCILLATION: %s - %u events in 5s; "
+            "dialog-click-breaking churn, candidate for BlockInfoPortion or state alignment",
+            name, u32(r.osc_events));
+        r.osc_mute_until = now + 60000;
+    }
+}
+
 void XrrNetManager::rpc_info_portion(pcstr name, HSteamNetConnection originator)
 {
     if (m_applying_remote_info_portion) return;  // reflexive guard
@@ -849,6 +930,8 @@ void XrrNetManager::rpc_info_portion(pcstr name, HSteamNetConnection originator)
     if (is_ui_state_info_portion(name)) return;  // local UI state, never sync
     if (is_blocked_info_portion(name)) return;
     if (!is_host() && xrr_peer_suppress_condlist_info()) return;  // host re-derives + sets this latch itself
+    if (originator == k_HSteamNetConnection_Invalid)  // locally originated (not host relay)
+        xrr_infoportion_diag_event(name, /*inbound=*/false, /*is_disable=*/false);
     XrrWriter w;
     w.w_u16(1);
     w.w_str(name);
@@ -862,6 +945,8 @@ void XrrNetManager::rpc_info_portion_disabled(pcstr name, HSteamNetConnection or
     if (is_ui_state_info_portion(name)) return;  // local UI state, never sync
     if (is_blocked_info_portion(name)) return;
     if (!is_host() && xrr_peer_suppress_condlist_info()) return;  // host re-derives + sets this latch itself
+    if (originator == k_HSteamNetConnection_Invalid)  // locally originated (not host relay)
+        xrr_infoportion_diag_event(name, /*inbound=*/false, /*is_disable=*/true);
     XrrWriter w;
     w.w_u16(1);
     w.w_str(name);

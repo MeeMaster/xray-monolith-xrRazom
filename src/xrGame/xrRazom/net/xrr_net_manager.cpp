@@ -1095,6 +1095,9 @@ void XrrNetManager::tick()
 
 void XrrNetManager::block_info_portion(pcstr name)
 {
+    // Callers register from on_game_start, which re-fires on every load in the
+    // same process — dedup so the list doesn't grow unboundedly.
+    if (is_blocked_info_portion(name)) return;
     m_blocked_info_portions.emplace_back(name);
 }
 

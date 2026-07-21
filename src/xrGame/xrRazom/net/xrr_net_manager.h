@@ -138,14 +138,17 @@ public:
                           HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
     void rpc_info_portion_disabled(pcstr name,
                                    HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
-    // True for the engine's transient "in-game UI is open/closed" info portions
-    // (ui_pda, ui_pda_hide, ui_talk*, ui_inventory*, ui_trade*, ui_car_body*, ...).
-    // The engine fires these via InventoryUtilities::SendInfoToActor every time the
-    // actor opens/closes the PDA, talk, inventory, trade or car-body window — they
-    // are purely LOCAL UI state, never quest/story state, and vanilla reserves the
-    // whole "ui_" info-portion namespace for them (see configs/gameplay/info_portions.xml).
-    // Syncing them corrupts a peer's UI state and force-closes their open
-    // trade/mechanic/container windows, so all info-portion send paths skip them.
+    // True for transient "in-game UI is open/closed" info portions: the engine's
+    // ui_* namespace (ui_pda, ui_talk*, ui_inventory*, ui_trade*, ui_car_body*, ...,
+    // fired via InventoryUtilities::SendInfoToActor — vanilla reserves the whole
+    // prefix, see configs/gameplay/info_portions.xml) plus actor_menu.script's
+    // script-level window flags (inventory/trade/upgrade/body_search/dialog
+    // _wnd_open) which carry the same semantics without the prefix. All are
+    // purely LOCAL UI state, never quest/story state. Syncing them corrupts a
+    // peer's UI state, force-closes their open trade/mechanic/container windows,
+    // and each replicated toggle rebuilds the other player's open talk-dialog
+    // question list, eating in-flight option clicks — so all info-portion send
+    // paths (delta + join bulk) skip them.
     static bool is_ui_state_info_portion(pcstr name);
     // Single achievement delta.  originator: connection that sent the change
     // to us (or Invalid when locally originated).  On host: broadcasts to all
@@ -964,3 +967,14 @@ public:
 private:
     static XrrNetManager* s_instance;
 };
+
+// ── Info-portion channel diagnostics ─────────────────────────────────────────
+// Permanent, rate-limited tracing of actor info-portion sync traffic. Every
+// give/disable applied while the local talk window is open rebuilds the dialog
+// question list and silently breaks in-flight option clicks (see the
+// esc_skip_angry precedent in xrr_patch_quests.script), so any tester log must
+// be able to name a churning portion after the fact. Fed by the outbound
+// senders (xrr_net_manager_send.cpp, locally-originated only) and the receive
+// handler (xrr_rpc_join.cpp, single deltas only). inbound = arrived from the
+// wire; is_disable = disable delta (vs give).
+void xrr_infoportion_diag_event(pcstr name, bool inbound, bool is_disable);

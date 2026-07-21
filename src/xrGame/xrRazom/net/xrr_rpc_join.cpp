@@ -97,6 +97,15 @@ handle_info_portion_payload(XrrReader& rd, lua_State* L,
     if (has_method) lua_pop(L, 1);                       // method
     lua_pop(L, 1);                                       // actor or nil
 
+    // Diagnostics: single deltas only — the join bulk (count>1) already logs a
+    // batch line below and can't be dialog-breaking churn.
+    if (count == 1 && !names.empty())
+    {
+        char diag_buf[256];
+        xrr_copy_strview(diag_buf, names[0]);
+        xrr_infoportion_diag_event(diag_buf, /*inbound=*/true, is_disable);
+    }
+
     // Host fan-out: re-broadcast each name to peers, attributing the originator
     // so the originating peer is skipped. Peers never re-broadcast (they have
     // only one connection — the host). Skip when sender is invalid: that path
