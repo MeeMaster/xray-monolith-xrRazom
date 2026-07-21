@@ -156,7 +156,12 @@
 //      peer's disguise reporter (always sent; empty = not disguised).
 //      Inserted at the end of the disguise section, shifting RF_BIND..
 //      PLAYER_NAME_CHANGE up by one (0x93..0x9D).
-static constexpr u8 XRR_PROTOCOL_VERSION = 49;
+//  50: TRADER_STOCK_RESP chunk header gains the trader's trade cfg path
+//      (str, after money) — the peer applies it to its mirror via
+//      trade_manager.trade_init before opening the trade UI, so buy-category
+//      gates and prices match the host's real trader profile instead of the
+//      mirror's trade_generic fallback (no logic on mirrors).
+static constexpr u8 XRR_PROTOCOL_VERSION = 50;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag

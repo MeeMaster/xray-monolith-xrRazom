@@ -182,7 +182,7 @@ enum class XrrMsgType : u8
     NPC_LOCK_RESULT       = 0x4B,  // host → peer: grant/deny (+ NPC pstor snapshot on grant, proto 36)
     NPC_UNLOCK            = 0x4C,  // peer → host → all: release NPC dialog lock
     TRADER_STOCK          = 0x4D,  // peer → host: request trader inventory
-    TRADER_STOCK_RESP     = 0x4E,  // host → peer: full NPC inventory snapshot
+    TRADER_STOCK_RESP     = 0x4E,  // host → peer: full NPC inventory snapshot + trade cfg path (proto 50)
     TRADER_BUY            = 0x4F,  // peer → host: peer bought item from NPC
     TRADER_SELL           = 0x50,  // peer → host: peer sold item to NPC
     TRADER_DELTA          = 0x51,  // host → all: item added/removed from trader

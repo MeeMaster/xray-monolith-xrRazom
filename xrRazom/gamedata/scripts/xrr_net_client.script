@@ -801,6 +801,28 @@ end
 -- ── Container sync ──────────────────────────────────────────────────────────
 -- NPC inventory sync lives in C++ (xrr_npc_inventory.cpp, drain_pending_inventories).
 
+-- ── Trader trade profile (rides TRADER_STOCK_RESP, proto 50) ────────────────
+-- Mirror NPCs never run xr_logic, so their trade_manager entry defaults to
+-- trade_generic.ltx — wrong buy-category gates and wrong prices (bug: barman
+-- accepted weapons and paid 45 for bread the host sells for 157). The host
+-- sends the trader's real cfg with the stock; apply it before the trade UI
+-- opens and remember it so a later local trade_init (mirror logic
+-- re-configure on re-online) can't clobber it back to generic — see the
+-- trade_manager.trade_init wrap in xrr_patch_client.
+_G.XrrTraderProfiles = {}
+xrr_register_cleanup(function() _G.XrrTraderProfiles = {} end)  -- local ids are per-session
+function xrr_apply_trader_profile(npc_id, cfg)
+    if not cfg or cfg == "" then return end
+    local npc = level.object_by_id(npc_id)
+    if not npc then return end
+    XrrTraderProfiles[npc_id] = cfg
+    trade_manager.trade_init(npc, cfg)
+    -- Wrapped in xrr_patch_client: seeds resupply_time so buy_supplies never
+    -- rolls on the peer; runs setup_buy_sell_conditions with the new cfg.
+    trade_manager.update(npc, false)
+    printf("[xrRazom][Client] trader profile applied: id=%s cfg=%s", npc_id, cfg)
+end
+
 -- Returns the Anomaly Lua UI instance if it's currently showing the given box.
 local function get_active_box_ui(box_id)
     local gui = ui_inventory and ui_inventory.GUI
@@ -1037,6 +1059,7 @@ _G.OnSessionReset            = OnSessionReset
 _G.OnSessionLost             = OnSessionLost
 _G.on_container_ui_refresh   = on_container_ui_refresh
 _G.xrr_ensure_corpse_loot    = xrr_ensure_corpse_loot
+_G.xrr_apply_trader_profile  = xrr_apply_trader_profile
 _G.xrr_corpse_finalize       = xrr_corpse_finalize
 _G.xrr_on_host_npc_death     = xrr_on_host_npc_death
 _G.xrr_give_actor_item       = function(section)

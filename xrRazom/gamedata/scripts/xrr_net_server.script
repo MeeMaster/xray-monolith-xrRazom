@@ -347,6 +347,14 @@ function xrr_prepare_trader_stock(npc_id)
     end
 end
 
+-- Host: the trader's live trade cfg path (items\trade\*.ltx), sent to the peer
+-- inside TRADER_STOCK_RESP. Peer mirrors never run xr_logic, so without this
+-- they price/gate the trade off the trade_generic fallback (wrong buy
+-- categories + wrong prices). "" = no profile known (peer keeps its fallback).
+function xrr_get_trader_cfg(npc_id)
+    return trade_manager.get_trade_profile(npc_id, "cfg_ltx") or ""
+end
+
 -- ============================================================
 -- PDA RANKINGS / NPC MESSAGES (host handlers)
 -- ============================================================
@@ -375,5 +383,6 @@ _G.xrr_on_stash_cleaned     = xrr_on_stash_cleaned
 _G.xrr_ensure_box_loot      = xrr_ensure_box_loot
 _G.xrr_is_treasure_box      = xrr_is_treasure_box
 _G.xrr_prepare_trader_stock = xrr_prepare_trader_stock
+_G.xrr_get_trader_cfg       = xrr_get_trader_cfg
 _G.OnRankingRequest          = OnRankingRequest
 _G.OnPdaAction               = OnPdaAction

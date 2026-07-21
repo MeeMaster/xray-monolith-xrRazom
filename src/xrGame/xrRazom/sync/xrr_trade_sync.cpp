@@ -7,6 +7,7 @@
 #include "../ai/xrr_ai_broadcast.h"   // XRR_BULK_CHUNK_BYTES
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_lua_call.h"
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "Inventory_item.h"
@@ -61,6 +62,7 @@ struct PendingTraderStock
 {
     u32                        host_id;
     u32                        money;
+    xr_string                  cfg;      // trader's trade cfg path ("" = none sent)
     xr_vector<XrrItemSnapshot> items;
 };
 
@@ -133,10 +135,34 @@ void xrr_send_trader_stock(HSteamNetConnection peer, u32 npc_host_id)
 
     // Chunked emit (XRR_BULK_CHUNK_BYTES flush) — a big trader stock in one
     // buffer is the same 16KB class as CONTAINER_CONTENTS. Wire per chunk:
-    // [npc_host_id:u32][money:u32][flags:u8 bit0=last][count:u16][snapshots].
+    // [npc_host_id:u32][money:u32][cfg:str][flags:u8 bit0=last][count:u16][snapshots].
     // Receiver accumulates until the last-chunk flag (reconcile is destructive
     // and needs the complete set) — see xrr_receive_trader_stock.
     const u32 money = owner->get_money();
+
+    // The trader's live trade cfg path (items\trade\*.ltx, proto 50). The peer
+    // applies it to its mirror before pricing: mirrors never run xr_logic, so
+    // without this their trade profile falls back to trade_generic.ltx — wrong
+    // buy-category gates AND wrong prices (e.g. barman buy discount 0.35 vs
+    // generic 0.1). Empty when the host's trade_manager has no entry yet — the
+    // peer then keeps its local fallback.
+    xr_string cfg;
+    if (lua_State* L = mgr->lua_state())
+    {
+        lua_getglobal(L, "xrr_get_trader_cfg");
+        if (lua_isfunction(L, -1))
+        {
+            lua_pushnumber(L, npc_host_id);
+            if (xrr_lua_pcall(L, 1, 1, "xrr_get_trader_cfg"))
+            {
+                if (lua_isstring(L, -1))
+                    cfg = lua_tostring(L, -1);
+                lua_pop(L, 1);
+            }
+        }
+        else
+            lua_pop(L, 1);
+    }
 
     XrrWriter w;
     u16 chunk_count = 0;
@@ -148,6 +174,7 @@ void xrr_send_trader_stock(HSteamNetConnection peer, u32 npc_host_id)
         w.buf.clear();
         w.w_u32(npc_host_id);
         w.w_u32(money);
+        w.w_str(cfg.c_str());
         flags_pos = w.buf.size();
         w.w_u8(0);              // flags placeholder (bit0 = last chunk)
         count_pos = w.buf.size();
@@ -393,6 +420,22 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
 
 // ── Peer: receive trader stock ──────────────────────────────────────────────
 
+// Hand the host-sent trade cfg to Lua (xrr_apply_trader_profile →
+// trade_manager.trade_init + update on the mirror), so the peer's trade UI
+// prices and buy-category gates match the host's real trader profile instead
+// of the mirror's trade_generic fallback. Empty cfg = host had no profile;
+// keep the local fallback.
+static void apply_trader_profile(u16 local_id, const char* cfg, size_t len)
+{
+    if (!cfg || len == 0) return;
+    XrrNetManager* mgr = XrrNetManager::get();
+    lua_State* L = mgr ? mgr->lua_state() : nullptr;
+    if (!L) return;
+    lua_pushnumber(L, local_id);
+    lua_pushlstring(L, cfg, len);
+    xrr_lua_call_safe(L, "xrr_apply_trader_profile", 2);
+}
+
 // Chunk reassembly buffer, keyed by npc_host_id (see xrr_send_trader_stock).
 static xr_map<u32, xr_vector<XrrItemSnapshot>> s_stock_chunks;
 
@@ -402,6 +445,7 @@ bool xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui)
 
     u32 npc_host_id   = rd.r_u32();
     u32 trader_money  = rd.r_u32();
+    XrrStrView cfg    = rd.r_str();   // trade cfg path (proto 50)
     u8  flags         = rd.r_u8();
     u16 item_count    = rd.r_u16();
     if (!rd.good()) return false;
@@ -440,6 +484,7 @@ bool xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui)
         PendingTraderStock pending;
         pending.host_id = npc_host_id;
         pending.money   = trader_money;
+        pending.cfg.assign(cfg.ptr, cfg.len);
         pending.items   = std::move(host_items);
         s_pending_stocks.push_back(std::move(pending));
         Msg("[xrRazom] receive_trader_stock: NPC %u not found, queued (%u items)",
@@ -453,6 +498,10 @@ bool xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui)
         Msg("![xrRazom] receive_trader_stock: not CInventoryOwner id=%u", local_id);
         return true;
     }
+
+    // Apply the host's trade profile before the UI opens (idempotent — a
+    // duplicate response re-runs trade_init, which no-ops on the same cfg).
+    apply_trader_profile(local_id, cfg.ptr, cfg.len);
 
     // Duplicate-response guard: skip the destructive reconcile if one just ran
     // for this trader (crossing responses from a request retry / dialog
@@ -690,6 +739,7 @@ void xrr_tick_pending_trader_stock()
         CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj);
         if (!owner) { ++i; continue; }
 
+        apply_trader_profile(local_id, ps.cfg.c_str(), ps.cfg.size());
         s_last_stock_reconcile[ps.host_id] = Device.dwTimeGlobal;
         reconcile_trader_inventory(owner, obj, ps.items, ps.money, local_id);
         s_synced_traders.insert(ps.host_id);

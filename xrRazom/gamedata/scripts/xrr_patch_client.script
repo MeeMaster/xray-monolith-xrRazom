@@ -199,6 +199,16 @@ function apply()
         _orig_trade_update(npc, false)
     end
 
+    -- Trader trade profile: the host-sent cfg (xrr_apply_trader_profile,
+    -- rides TRADER_STOCK_RESP) wins over any local logic-derived trade_init —
+    -- mirrors have no logic, so their local init is always the trade_generic
+    -- fallback, which would reset the correct buy-rules/prices on re-online.
+    local _orig_trade_init = trade_manager.trade_init
+    trade_manager.trade_init = function(npc, cfg)
+        local forced = npc and XrrTraderProfiles and XrrTraderProfiles[npc:id()]
+        return _orig_trade_init(npc, forced or cfg)
+    end
+
     -- Debug launcher: use client-aware despawn.
     ui_debug_launcher.release_obj = function()
         local obj = level.get_target_obj()
