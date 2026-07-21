@@ -14,6 +14,8 @@
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_relation_sync.h"
 #include "../sync/xrr_news_i18n.h"
+#include "../sync/xrr_pstor_serialize.h"
+#include "../sync/xrr_pstor_types.h"
 #include "Level.h"
 #include "ai_space.h"
 #include "game_graph.h"
@@ -234,6 +236,26 @@ void XrrNetManager::rpc_door_state(u16 obj_id, pcstr section)
     send_up_or_fanout(XrrMsgType::DOOR_STATE, w.buf);
 }
 
+// Dynamic tasks keep their generated parameters (radio frequency, target map, item
+// sections) in the actor pstor under the task_id key — written host-side by the
+// task's on_init effect while the offer is built. The peer's give_task replays the
+// task but never runs that effect, so its title/description functors
+// (task_functor.general_fate_name & friends) find no var and render an EMPTY name.
+// Ship the host's entry with the task; this is the same data JOIN_ACTOR_PSTOR
+// carries, which is why a rejoin used to be the only cure.
+static void write_task_pstor_var(XrrWriter& w, pcstr task_id)
+{
+    lua_State* L = task_id ? ai().script_engine().lua() : nullptr;
+    if (!L || !xrr_lua_collect_table(L, "xrr_get_actor_pstor", nullptr))
+    {
+        w.w_u8(PSTOR_NIL);
+        return;
+    }
+    lua_getfield(L, -1, task_id);
+    pstor_write_value(w, L, -1, 3);
+    lua_pop(L, 2);              // value, pstor table
+}
+
 void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id)
 {
     // Squad targets resolve to a mirrorable member (see resolve_task_marker_anchor);
@@ -247,6 +269,7 @@ void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target
     w.w_u8(0);  // state=0 means "in progress / newly acquired"
     w.w_u32(anchor);  // peer-mirrorable anchor for host's current_target; 0 = no target
     XrrJoinSync::write_task_shadow_meta(w, anchor);
+    write_task_pstor_var(w, task);
     send_rpc_all(XrrMsgType::TASK_UPDATE, w.buf);
 }
 

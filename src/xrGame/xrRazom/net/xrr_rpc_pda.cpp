@@ -8,8 +8,38 @@
 #include "../sync/xrr_news_i18n.h"
 #include "../sync/xrr_squad_sync.h"
 #include "../player/xrr_player_manager.h"
+#include "../sync/xrr_pstor_serialize.h"
 
 // ── PDA / task message handlers ──────────────────────────────────────────────
+
+// Installs the host's actor-pstor entry for this task (see write_task_pstor_var in
+// xrr_net_manager_send.cpp). Must land before OnPlayerTask runs give_task, so the
+// task's name/description functors have their generated parameters on first render.
+static void apply_task_pstor_var(lua_State* L, const XrrStrView& task_id, XrrReader& rd)
+{
+    const XrrPlayerManager* ids = nullptr;
+    if (auto* mgr = XrrNetManager::get())
+        ids = mgr->get_player_manager();
+
+    pstor_read_value(rd, L, ids);   // pushes value
+    if (lua_isnil(L, -1)) { lua_pop(L, 1); return; }
+
+    lua_getglobal(L, "save_var");
+    lua_getglobal(L, "db");
+    lua_getfield(L, -1, "actor");
+    lua_remove(L, -2);              // stack: value, save_var, db.actor
+    if (lua_isfunction(L, -2) && !lua_isnil(L, -1))
+    {
+        lua_pushlstring(L, task_id.ptr, task_id.len);
+        lua_pushvalue(L, -4);       // value copy
+        if (xrr_lua_pcall(L, 3, 0, "TaskUpdate: save_var(task var)"))
+            Msg("[xrRazom][quest] TaskUpdate: applied pstor var for %.*s",
+                int(task_id.len), task_id.ptr);
+        lua_pop(L, 1);              // value
+    }
+    else
+        lua_pop(L, 3);              // db.actor, save_var, value
+}
 
 static void handle_task_update(lua_State* L, XrrReader& rd)
 {
@@ -25,6 +55,8 @@ static void handle_task_update(lua_State* L, XrrReader& rd)
     float      shadow_z    = rd.r_f32();
     u32        shadow_lvid = rd.r_u32();
     u16        shadow_gvid = rd.r_u16();
+
+    apply_task_pstor_var(L, task_id, rd);
 
     xrr_lua_push_u64_str(L, netid);   // steam64 → string (precision)
     lua_pushlstring(L, task_id.ptr, task_id.len);

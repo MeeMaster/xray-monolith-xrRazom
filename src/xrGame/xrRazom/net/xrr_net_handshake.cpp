@@ -164,7 +164,12 @@
 //  51: SHOW_START gains a trailing u8 eco_tier (host's Progression-difficulty
 //      economy tier, 1 = easiest) so the peer faction/loadout dialog shows the
 //      host session's point budget and item availability instead of tier 1.
-static constexpr u8 XRR_PROTOCOL_VERSION = 51;
+//  52: TASK_UPDATE gains a trailing pstor value (same typed encoding as
+//      JOIN_ACTOR_PSTOR) — the host's actor-pstor entry keyed by task_id,
+//      i.e. the parameters a dynamic task's on_init effect generated (radio
+//      frequency, target map, item sections). The peer never runs on_init, so
+//      without it the task's title/descr functors render an empty name.
+static constexpr u8 XRR_PROTOCOL_VERSION = 52;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag
