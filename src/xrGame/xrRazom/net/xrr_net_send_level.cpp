@@ -84,7 +84,7 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
 
 void XrrNetManager::send_show_start(u64 peer_netid, pcstr level_name,
                                     u32 lvid, u32 gvid,
-                                    float x, float y, float z, u8 game_mode_flags)
+                                    float x, float y, float z, u8 game_mode_flags, u8 eco_tier)
 {
     XrrWriter w;
     w.w_str(level_name);
@@ -94,9 +94,10 @@ void XrrNetManager::send_show_start(u64 peer_netid, pcstr level_name,
     w.w_f32(y);
     w.w_f32(z);
     w.w_u8(game_mode_flags);
+    w.w_u8(eco_tier);
     send_rpc_to(peer_netid, XrrMsgType::SHOW_START, w.buf);
-    Msg("[xrRazom] Sent SHOW_START to peer %llu: level=%s game_mode_flags=0x%02X",
-        peer_netid, level_name, game_mode_flags);
+    Msg("[xrRazom] Sent SHOW_START to peer %llu: level=%s game_mode_flags=0x%02X eco_tier=%u",
+        peer_netid, level_name, game_mode_flags, eco_tier);
 }
 
 void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,

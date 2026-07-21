@@ -24,6 +24,16 @@ local function xrr_mcm_player_name()
     return ""
 end
 
+-- Host's Progression-difficulty (economy) tier, delivered on the SHOW_START that
+-- opened this dialog (set in C++ before ShowFactionUI fires, so it's always
+-- current here). Drives the loadout point budget and item availability, same as
+-- eco_idxs in vanilla ui_mm_faction_select. Fallback 1 = easiest.
+local function host_eco_tier()
+    local gm = XrrNet and XrrNet()
+    local tier = gm and gm.HostEcoTier and gm:HostEcoTier() or 1
+    return tostring(math.floor(tier))
+end
+
 -- Boolean MCM option from the raw store; ui_mcm.get is unreliable at the menu.
 local function xrr_mcm_bool(key, default)
     if axr_main and axr_main.config then
@@ -63,7 +73,7 @@ function UIPeerFaction:__init(owner) super()
 
     self.selected_faction = "stalker"
     self.selected_money   = nil
-    self.points_left      = ini_itm:r_float_ex("points", "total_points_eco_1") or 1000
+    self.points_left      = ini_itm:r_float_ex("points", "total_points_eco_" .. host_eco_tier()) or 1000
     self.points_used      = 0
     self.access           = true
 
@@ -295,7 +305,7 @@ function UIPeerFaction:LoadFaction(faction)
 end
 
 function UIPeerFaction:LoadLoadout()
-    local eco_idxs = "1"
+    local eco_idxs = host_eco_tier()
     self.points_used = 0
     self.points_left = ini_itm:r_float_ex("points", "total_points_eco_" .. eco_idxs) or 1000
     self.text_points_used:SetText(tostring(self.points_used))

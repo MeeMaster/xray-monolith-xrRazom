@@ -382,8 +382,9 @@ public:
                          const PeerPlayerData* pd = nullptr,
                          bool authoritative_replace = false);
     // game_mode_flags: bit 0 = story_mode, bit 1 = warfare
+    // eco_tier: host's Progression-difficulty (economy) tier, 1 = easiest
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
-                         float x, float y, float z, u8 game_mode_flags);
+                         float x, float y, float z, u8 game_mode_flags, u8 eco_tier);
     void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z, u32 lvid, u32 gvid);
 
     // Engine hook called from CActor::net_Spawn (local actor only). Sends
@@ -417,6 +418,12 @@ public:
     pcstr  pending_join_faction() const { return m_pending_faction.c_str(); }
     void   set_pending_faction(pcstr f) { m_pending_faction = f ? f : ""; }
     void   clear_pending_faction()      { m_pending_faction.clear(); }
+
+    // Host's Progression-difficulty (economy) tier, delivered on SHOW_START so the
+    // peer faction/loadout dialog shows the host session's point budget and item
+    // availability. 1 = easiest (also the pre-SHOW_START default). Lua: XrrNet():HostEcoTier().
+    u8     host_eco_tier() const     { return m_host_eco_tier; }
+    void   set_host_eco_tier(u8 t)   { m_host_eco_tier = t ? t : u8(1); }
 
     // ID translation — delegates to XrrPlayerManager
     u16 get_local_id_by_server_id(u16 server_id) const;
@@ -726,6 +733,7 @@ private:
     XrrPendingJoin      m_pending_join;
     XrrPendingRestore   m_pending_restore;
     xr_string           m_pending_faction;
+    u8                  m_host_eco_tier{ 1 };
 
     bool                m_is_lan{ false };
     int                 m_max_players{ 4 };

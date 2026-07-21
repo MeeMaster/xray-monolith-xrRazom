@@ -161,7 +161,10 @@
 //      trade_manager.trade_init before opening the trade UI, so buy-category
 //      gates and prices match the host's real trader profile instead of the
 //      mirror's trade_generic fallback (no logic on mirrors).
-static constexpr u8 XRR_PROTOCOL_VERSION = 50;
+//  51: SHOW_START gains a trailing u8 eco_tier (host's Progression-difficulty
+//      economy tier, 1 = easiest) so the peer faction/loadout dialog shows the
+//      host session's point budget and item availability instead of tier 1.
+static constexpr u8 XRR_PROTOCOL_VERSION = 51;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag

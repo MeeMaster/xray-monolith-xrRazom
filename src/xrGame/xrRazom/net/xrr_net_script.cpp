@@ -493,9 +493,9 @@ static void lua_players_send_load_level(XrrPlayersFacade*, pcstr netid_str, pcst
 }
 
 static void lua_players_send_show_start(XrrPlayersFacade*, pcstr netid_str, pcstr level,
-    u32 lvid, u32 gvid, float x, float y, float z, u8 game_mode_flags)
+    u32 lvid, u32 gvid, float x, float y, float z, u8 game_mode_flags, u8 eco_tier)
 {
-    M()->send_show_start(xrr_str_to_u64(netid_str), level, lvid, gvid, x, y, z, game_mode_flags);
+    M()->send_show_start(xrr_str_to_u64(netid_str), level, lvid, gvid, x, y, z, game_mode_flags, eco_tier);
 }
 
 static void lua_players_send_peer_anim(XrrPlayersFacade*, pcstr motion, float duration, pcstr sound)
@@ -959,6 +959,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SetClientCreateGate",      &lua_net_set_client_create_gate)
             .def("SetClientCreateBypass",    &lua_net_set_client_create_bypass)
             .def("PendingJoinFaction",       &XrrNetManager::pending_join_faction)
+            .def("HostEcoTier",              &XrrNetManager::host_eco_tier)
             .def("SendAchievementEarned",       &lua_SendAchievementEarned)
             .def("IsApplyingRemoteAchievement", &lua_IsApplyingRemoteAchievement)
             .def("IsApplyingRemoteInfo",        &lua_IsApplyingRemoteInfo)

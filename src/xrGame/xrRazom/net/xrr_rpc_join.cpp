@@ -468,13 +468,20 @@ static void handle_show_start(lua_State* L, XrrReader& rd)
     float      y          = rd.r_f32();
     float      z          = rd.r_f32();
     u8         game_flags = rd.good() ? rd.r_u8() : u8(0);
+    u8         eco_tier   = rd.good() ? rd.r_u8() : u8(0);
+    if (!eco_tier) eco_tier = 1;    // byte absent or zero → easiest tier
 
-    Msg("[xrRazom] SHOW_START | target=%.*s lvid=%u gvid=%u game_mode_flags=0x%02X",
-        (int)level_name.len, level_name.ptr, lvid, gvid, game_flags);
+    Msg("[xrRazom] SHOW_START | target=%.*s lvid=%u gvid=%u game_mode_flags=0x%02X eco_tier=%u",
+        (int)level_name.len, level_name.ptr, lvid, gvid, game_flags, eco_tier);
 
     xr_string level_str(level_name.ptr, level_name.len);
     if (auto* mgr = XrrNetManager::get())
+    {
         mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
+        // Must land before try_show_faction_ui below: the peer loadout dialog reads
+        // it (XrrNet():HostEcoTier()) while constructing.
+        mgr->set_host_eco_tier(eco_tier);
+    }
 
     write_game_mode_config(L, game_flags);
     try_show_faction_ui(L);

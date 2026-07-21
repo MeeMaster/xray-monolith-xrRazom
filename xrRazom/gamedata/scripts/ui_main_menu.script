@@ -437,6 +437,9 @@ function main_menu:ShowFactionUI()
         end
         -- Re-read the MCM nickname: it may have changed since the dialog was cached.
         self.peer_faction_dlg:RefreshPlayerName()
+        -- Rebuild the loadout view: the cached dialog may hold a previous host's
+        -- Progression-difficulty tier (point budget / item availability).
+        self.peer_faction_dlg:UpdateAll()
         self.peer_faction_dlg:ShowDialog(true)
     else
         if self.new_game_dlg == nil then

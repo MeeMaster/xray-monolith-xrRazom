@@ -43,9 +43,12 @@ function OnPlayerConnected(player_netid, nickname)
             local flags = 0
             if not has_alife_info("story_mode_disabled") then flags = flags + 1 end
             if alife_storage_manager.get_state().enable_warfare_mode then flags = flags + 2 end
+            -- Progression-difficulty (economy) tier: drives the loadout point
+            -- budget and item availability in the peer's faction dialog.
+            local eco_tier = math.floor(tonumber(game_difficulties.get_eco_factor("type")) or 1)
             XrrPlayers():SendShowStart(player_netid, level.name(),
                 db.actor:level_vertex_id(), db.actor:game_vertex_id(),
-                pos.x, pos.y, pos.z, flags)
+                pos.x, pos.y, pos.z, flags, eco_tier)
         end
     end
 end
