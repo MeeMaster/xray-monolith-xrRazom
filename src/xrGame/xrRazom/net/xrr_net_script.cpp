@@ -688,6 +688,12 @@ static void lua_alife_pin_shadow(XrrAlifeFacade*, u16 se_id)
 static void lua_alife_send_get_task(XrrAlifeFacade*, pcstr task, u32 giver_id, u16 stage, u32 target_id)
 { M()->rpc_get_task(task, giver_id, stage, target_id); }
 
+// Host-side: broadcast the assault-task "Unknown enemy" red spot state
+// (TASK_ENEMY_SPOT). Called from the functor after-hook in
+// xrr_patch_task_guards.script — edge sends + 5 s keepalive while shown.
+static void lua_alife_send_task_enemy_spot(XrrAlifeFacade*, pcstr task_id, bool show, u32 squad_srv_id)
+{ M()->rpc_task_enemy_spot(task_id, show, squad_srv_id); }
+
 static void lua_alife_send_forced_task_state(XrrAlifeFacade*, pcstr task_id, u8 state)
 { M()->rpc_forced_task_state(task_id, state); }
 
@@ -1044,6 +1050,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("PinShadow",             &lua_alife_pin_shadow)
             .def("SendPeerNpcKilled",     &lua_alife_peer_npc_killed)
             .def("SendGetTask",              &lua_alife_send_get_task)
+            .def("SendTaskEnemySpot",        &lua_alife_send_task_enemy_spot)
             .def("SendForcedTaskState",      &lua_alife_send_forced_task_state)
             .def("SetPeerDialogActive",      &lua_alife_set_peer_dialog_active)
             .def("SendQuestListRequest",     &lua_alife_send_quest_list_request)

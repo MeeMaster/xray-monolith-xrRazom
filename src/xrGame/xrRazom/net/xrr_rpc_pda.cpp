@@ -73,6 +73,43 @@ static void handle_task_update(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnPlayerTask", 12);
 }
 
+// Assault-task "Unknown enemy" red spot (TASK_ENEMY_SPOT). show==0 carries only
+// the task id; show==1 adds anchor + shadow meta (same shape as TASK_UPDATE's
+// target tail). Lua OnTaskEnemySpot stores the meta; a peer-side render loop
+// resolves the anchor and maintains the level map spot with a keepalive TTL.
+static void handle_task_enemy_spot(lua_State* L, XrrReader& rd)
+{
+    u8         show    = rd.r_u8();
+    XrrStrView task_id = rd.r_str();
+
+    if (!show)
+    {
+        lua_pushlstring(L, task_id.ptr, task_id.len);
+        lua_pushboolean(L, 0);
+        xrr_lua_call_safe(L, "OnTaskEnemySpot", 2);
+        return;
+    }
+
+    u32        anchor_id   = rd.r_u32();
+    XrrStrView shadow_sec  = rd.r_str();
+    float      shadow_x    = rd.r_f32();
+    float      shadow_y    = rd.r_f32();
+    float      shadow_z    = rd.r_f32();
+    u32        shadow_lvid = rd.r_u32();
+    u16        shadow_gvid = rd.r_u16();
+
+    lua_pushlstring(L, task_id.ptr, task_id.len);
+    lua_pushboolean(L, 1);
+    lua_pushnumber(L, anchor_id);
+    lua_pushlstring(L, shadow_sec.ptr, shadow_sec.len);
+    lua_pushnumber(L, shadow_x);
+    lua_pushnumber(L, shadow_y);
+    lua_pushnumber(L, shadow_z);
+    lua_pushnumber(L, shadow_lvid);
+    lua_pushnumber(L, shadow_gvid);
+    xrr_lua_call_safe(L, "OnTaskEnemySpot", 9);
+}
+
 static void handle_forced_task(lua_State* L, XrrReader& rd)
 {
     u64        netid   = rd.r_u64();
@@ -400,6 +437,7 @@ bool xrr_dispatch_pda_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     switch (type)
     {
     case XrrMsgType::TASK_UPDATE:          handle_task_update(L, rd); return true;
+    case XrrMsgType::TASK_ENEMY_SPOT:      handle_task_enemy_spot(L, rd); return true;
     case XrrMsgType::FORCED_TASK:          handle_forced_task(L, rd); return true;
     case XrrMsgType::TASK_SYNC_WITH:       handle_task_sync_with(L, rd); return true;
     case XrrMsgType::MAP_SPOT_DELTA:       handle_map_spot_delta(L, rd); return true;

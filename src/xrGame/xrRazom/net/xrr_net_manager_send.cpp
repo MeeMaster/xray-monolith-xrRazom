@@ -275,6 +275,23 @@ void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target
     send_rpc_all(XrrMsgType::TASK_UPDATE, w.buf);
 }
 
+// Assault-task "Unknown enemy" red spot (see TASK_ENEMY_SPOT in xrr_net_rpc.h).
+// squad_srv_id is the enemy squad's srv id; resolved to a mirrorable member
+// (commander) exactly like task targets so the peer anchor chain applies.
+void XrrNetManager::rpc_task_enemy_spot(pcstr task_id, bool show, u32 squad_srv_id)
+{
+    XrrWriter w;
+    w.w_u8(show ? 1 : 0);
+    w.w_str(task_id ? task_id : "");
+    if (show)
+    {
+        const u32 anchor = XrrJoinSync::resolve_task_marker_anchor(squad_srv_id);
+        w.w_u32(anchor);
+        XrrJoinSync::write_task_shadow_meta(w, anchor);
+    }
+    send_rpc_all(XrrMsgType::TASK_ENEMY_SPOT, w.buf);
+}
+
 void XrrNetManager::rpc_forced_task_state(pcstr task_id, u8 state)
 {
     XrrWriter w;

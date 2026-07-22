@@ -70,6 +70,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::TIME_SYNC:             return "TIME_SYNC";
     case XrrMsgType::WEATHER_SYNC:          return "WEATHER_SYNC";
     case XrrMsgType::TASK_UPDATE:           return "TASK_UPDATE";
+    case XrrMsgType::TASK_ENEMY_SPOT:       return "TASK_ENEMY_SP";
     case XrrMsgType::TASK_SYNC_WITH:        return "TASK_SYNC_W";
     case XrrMsgType::EMISSION_SYNC_WITH:    return "EMISSION_SW";
     case XrrMsgType::FORCED_TASK:           return "FORCED_TASK";

@@ -173,7 +173,9 @@
 //      ammo/uses; the se blob moves inside the snapshot) instead of bare
 //      section+condition, and the host spawns it CSE-baked — a peer-dropped
 //      modified weapon no longer reverts to naked on the host (save-load).
-static constexpr u8 XRR_PROTOCOL_VERSION = 53;
+//  54: new TASK_ENEMY_SPOT (0x9E) — assault-task "Unknown enemy" red squad
+//      spot relayed host → peers (edge + 5 s keepalive, peer-side 15 s TTL).
+static constexpr u8 XRR_PROTOCOL_VERSION = 54;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag

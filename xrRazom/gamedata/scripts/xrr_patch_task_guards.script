@@ -133,6 +133,73 @@ local function install_host_after_hooks()
 end
 
 -- ═══════════════════════════════════════════════════════════════
+-- ASSAULT "UNKNOWN ENEMY" RED SPOT → PEERS
+-- ═══════════════════════════════════════════════════════════════
+-- Vanilla assault_task_target_functor pins a red_location "Unknown enemy"
+-- spot on the enemy squad while it is >50 m from the target smart
+-- (tasks_assault.script) — host-only code, since the universal wrap above
+-- short-circuits the functor body on peers. Observe the spot state after the
+-- functor runs and relay it (TASK_ENEMY_SPOT): edge sends + 5 s keepalive
+-- while shown. Peers expire entries 15 s after the last keepalive, so task
+-- end / squad death / host quit need no explicit cleanup message (squad death
+-- also hides via the edge below: alife_object(squad_id) goes nil → hide).
+--
+-- smart_control_task_target_functor has the same spot code but its
+-- cache_info.smart_id read is broken in vanilla (entries are keyed by
+-- task_id, the plain fields are never set), so that path never executes —
+-- not hooked.
+
+local _enemy_spot_sent = {}   -- task_id -> { squad_id, t } (last show sent)
+
+local function enemy_spot_tick(task_id)
+    local actor = db.actor
+    local var = actor and load_var(actor, task_id)
+    local sent = _enemy_spot_sent[task_id]
+    -- The assault status functor clears var.squad_id at the top of every ~3 s
+    -- re-scan and re-sets it later, while the host's map spot persists through
+    -- the window — fall back to the last-sent squad so the peer doesn't
+    -- hide/show flicker. The spot itself is the visibility source of truth.
+    local squad_id = (var and var.squad_id) or (sent and sent.squad_id)
+    local shown = squad_id and alife_object(squad_id) ~= nil
+        and level.map_has_object_spot(squad_id, "red_location") == 1
+    if shown then
+        if not sent or sent.squad_id ~= squad_id
+           or time_global() - sent.t > 5000 then
+            if not sent then
+                printf("[xrRazom][quest] enemy spot SHOW task=%s squad=%s",
+                    task_id, tostring(squad_id))
+            end
+            XrrAlife():SendTaskEnemySpot(task_id, true, squad_id)
+            _enemy_spot_sent[task_id] = { squad_id = squad_id, t = time_global() }
+        end
+    elseif sent then
+        printf("[xrRazom][quest] enemy spot HIDE task=%s", task_id)
+        XrrAlife():SendTaskEnemySpot(task_id, false, 0)
+        _enemy_spot_sent[task_id] = nil
+    end
+end
+
+local _enemy_relay_installed = false
+
+local function install_enemy_spot_relay()
+    if _enemy_relay_installed then return end
+    _enemy_relay_installed = true
+    local inner = task_functor.assault_task_target_functor
+    if type(inner) ~= "function" then return end
+    task_functor.assault_task_target_functor = function(task_id, field, p, tsk, ...)
+        local r = inner(task_id, field, p, tsk, ...)
+        if field == "target" and XrrIsHosted() then
+            local ok, err = pcall(enemy_spot_tick, task_id)
+            if not ok then
+                printf("[xrRazom][quest] enemy_spot_tick error task=%s err=%s",
+                    tostring(task_id), tostring(err))
+            end
+        end
+        return r
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════════
 -- TOP-10 TASK TEXT (peer rebuild)
 -- ═══════════════════════════════════════════════════════════════
 -- Vanilla top_10_task_text reads a pstor list of host alife ids the peer
@@ -190,8 +257,10 @@ end
 
 function apply()
     log("[xrRazom] Patching task functors with peer-side host-guards")
+    _enemy_spot_sent = {}   -- stale entries from a previous session would send a spurious hide
     apply_host_only_guards()
     wrap_task_functors()
     install_host_after_hooks()
+    install_enemy_spot_relay()
     install_top10_text_rebuild()
 end

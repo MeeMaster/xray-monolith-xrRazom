@@ -722,6 +722,136 @@ function xrr_release_redundant_shadows()
     -- so stale refs can't accumulate, and pruning could clobber an entry whose mirror just landed.
 end
 
+-- ── Assault-task "Unknown enemy" red squad spot (TASK_ENEMY_SPOT) ────────────
+-- Host relays the vanilla red_location spot the assault target functor pins on
+-- the enemy squad (host-only code — the functor wrap short-circuits on peers):
+-- show edge + 5 s keepalive while shown, hide edge. Meta lands here; a 1 s
+-- loop resolves the squad anchor through the same chain as task targets
+-- (mirror → squad registry → shadow; mutant squads are NOT in the registry,
+-- so the shadow path is the common case) and expires entries 15 s after the
+-- last keepalive — covers a missed hide, task end (host functor stops ticking
+-- → keepalives stop) and host quit with no explicit cleanup message.
+-- A peer level transition resets the script env; the next keepalive reseeds.
+
+local ENEMY_SPOT      = "red_location"
+local ENEMY_SPOT_HINT = "st_ui_pda_task_unknown_enemy"
+local ENEMY_SPOT_TTL  = 15000
+
+local _enemy_spots   = {}     -- task_id -> { host_id, shadow_*, last_seen, local_id }
+local _enemy_loop_on = false
+
+local function enemy_spot_remove(st)
+    if st.local_id and level.map_has_object_spot(st.local_id, ENEMY_SPOT) == 1 then
+        level.map_remove_object_spot(st.local_id, ENEMY_SPOT)
+    end
+    st.local_id = nil
+end
+
+-- Same chain as xrr_resolve_synced_target, operating on an enemy-spot entry.
+local function enemy_spot_resolve(st)
+    local live = resolve_live_target(st.host_id, st.shadow_section)
+    if live then
+        release_superseded_shadow(st.host_id, live)
+        return live
+    end
+    local sq = XrrAlife():SquadAnchor(st.host_id)
+    if sq and sq ~= 65535 and alife_object(sq) then
+        release_superseded_shadow(st.host_id, sq)
+        return sq
+    end
+    local sec = st.shadow_section
+    if sec and sec ~= "" then
+        if st.create_block_until and time_global() < st.create_block_until then
+            return nil
+        end
+        local id = xrr_create_shadow_npc(st.host_id, sec,
+                                         st.shadow_x, st.shadow_y, st.shadow_z,
+                                         st.shadow_lvid, st.shadow_gvid)
+        if id then return id end
+        st.create_block_until = time_global() + 10000
+    end
+    return nil
+end
+
+local function ensure_enemy_spot_loop()
+    if _enemy_loop_on then return end
+    _enemy_loop_on = true
+    CreateTimeEvent("xrr", "xrr_enemy_spot_loop", 1, function()
+        -- Disconnected (or became host) or nothing left — clean up and stop.
+        if not XrrIsConnected() or not next(_enemy_spots) then
+            for tid, st in pairs(_enemy_spots) do
+                enemy_spot_remove(st)
+                _enemy_spots[tid] = nil
+            end
+            _enemy_loop_on = false
+            return true
+        end
+        local now = time_global()
+        local tm = task_manager.get_task_manager()
+        for task_id, st in pairs(_enemy_spots) do
+            if now - st.last_seen > ENEMY_SPOT_TTL
+               or not (tm and tm.task_info[task_id]) then
+                enemy_spot_remove(st)
+                _enemy_spots[task_id] = nil
+            else
+                local id = enemy_spot_resolve(st)
+                if id ~= st.local_id then
+                    enemy_spot_remove(st)
+                    if id then
+                        -- map_has guard: two tasks on the same squad share one
+                        -- anchor — don't stack a duplicate spot on it.
+                        if level.map_has_object_spot(id, ENEMY_SPOT) == 0 then
+                            level.map_add_object_spot(id, ENEMY_SPOT, ENEMY_SPOT_HINT)
+                        end
+                        st.local_id = id
+                    end
+                end
+            end
+        end
+        ResetTimeEvent("xrr", "xrr_enemy_spot_loop", 1)
+        return false
+    end)
+end
+
+function OnTaskEnemySpot(task_id, show, anchor_id, sec, x, y, z, lvid, gvid)
+    if not show then
+        local st = _enemy_spots[task_id]
+        if st then
+            enemy_spot_remove(st)
+            _enemy_spots[task_id] = nil
+        end
+        return
+    end
+    local st = _enemy_spots[task_id]
+    if st and st.host_id == anchor_id then
+        st.last_seen = time_global()
+        -- Refresh shadow coords only on a real move (>50 m): every 5 s
+        -- keepalive carries the live position, and updating unconditionally
+        -- would churn the shadow through its 2 m recreate check.
+        local dx = (x or 0) - (st.shadow_x or 0)
+        local dy = (y or 0) - (st.shadow_y or 0)
+        local dz = (z or 0) - (st.shadow_z or 0)
+        if dx * dx + dy * dy + dz * dz > 2500 then
+            st.shadow_section = sec
+            st.shadow_x, st.shadow_y, st.shadow_z = x, y, z
+            st.shadow_lvid, st.shadow_gvid = lvid, gvid
+            st.create_block_until = nil
+        end
+    else
+        -- New task or anchor re-pointed (commander died) — keep local_id so
+        -- the loop removes the old spot before placing the new one.
+        _enemy_spots[task_id] = {
+            host_id        = anchor_id,
+            shadow_section = sec,
+            shadow_x       = x, shadow_y = y, shadow_z = z,
+            shadow_lvid    = lvid, shadow_gvid = gvid,
+            last_seen      = time_global(),
+            local_id       = st and st.local_id or nil,
+        }
+    end
+    ensure_enemy_spot_loop()
+end
+
 -- Mid-session map-spot deltas (role / faction / sterrain) dispatch in C++:
 -- xrr_net_rpc.cpp handle_map_spot_delta → XrrPdaSync::recv_delta_*.
 -- Stash messages route directly to XrrPdaSync::recv_* (xrr_rpc_join.cpp,
@@ -1048,6 +1178,7 @@ _G.OnPlayerSwitchButton     = OnPlayerSwitchButton
 _G.OnPlaySound              = OnPlaySound
 _G.OnHudTimer               = OnHudTimer
 _G.OnJoinTask               = OnJoinTask
+_G.OnTaskEnemySpot          = OnTaskEnemySpot
 _G.OnJoinPreComplete        = OnJoinPreComplete
 _G.XrrTaskRestoreSilenceTick = XrrTaskRestoreSilenceTick
 _G.xrr_resolve_anchor_for_pda = xrr_resolve_anchor_for_pda

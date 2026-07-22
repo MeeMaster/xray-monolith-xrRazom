@@ -826,6 +826,24 @@ enum class XrrMsgType : u8
     // races the display refresh; the renamed player itself applies SetNickName
     // + MCM write-back on its own NOTIFY (is_self).
     PLAYER_NAME_CHANGE    = 0x9D,
+
+    // --- Assault-task enemy squad spot ---
+
+    // TASK_ENEMY_SPOT — host → all peers (reliable): the red "Unknown enemy"
+    // map spot vanilla assault/smart-control target functors pin on the enemy
+    // squad while it is >50 m from the target smart (tasks_assault.script /
+    // tasks_smart_control.script — host-only code paths; the peer functor wrap
+    // short-circuits before them). Host edge-detects the spot in the functor
+    // after-hook (xrr_patch_task_guards) and keepalives every 5 s while shown;
+    // peers resolve the anchor via the task-target chain (mirror → squad
+    // registry → shadow — mutant squads are NOT in the squad registry, so the
+    // shadow path is the common case) and expire the spot 15 s after the last
+    // keepalive (covers missed hides, task end, host quit — no explicit
+    // cleanup message needed). Payload: u8 show, str task_id; show==1 adds
+    // u32 anchor_id (squad commander srv id via resolve_task_marker_anchor)
+    // + shadow meta (write_task_shadow_meta: str section, f32 x/y/z,
+    // u32 lvid, u16 gvid).
+    TASK_ENEMY_SPOT       = 0x9E,
 };
 
 // Sub-action byte for PLAYER_NAME_CHANGE.
