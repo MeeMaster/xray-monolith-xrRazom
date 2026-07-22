@@ -110,7 +110,10 @@ struct PeerPlayerData
 
     // Opaque peer-authored survival-condition blob: engine satiety (hunger) +
     // Lua last_drink (thirst) + last_sleep (sleepiness) + active consumable boosters
-    // (CActorCondition::m_booster_influences — the timed food/med/drug effects).
+    // (CActorCondition::m_booster_influences — the timed food/med/drug effects) +
+    // vitals (health/radiation) + open wounds (bleeding). The PLAYER_STATE-derived
+    // health/radiation fields above stay the live-HUD view; THIS blob is the
+    // restore-authoritative copy.
     // Faithful restore on rejoin/transition — the fresh new-game actor resets all of
     // these to defaults, so without this the peer returns hunger/thirst/sleep at zero
     // and loses any in-progress booster. Format is the Lua collector's private contract

@@ -1238,7 +1238,7 @@ function xrr_stats_report_flush()
     mgr:SetLocalStatsBlob(xrr_collect_stats_blob())
 end
 
--- ── Survival-condition persistence (hunger / thirst / sleep) ─────────────────
+-- ── Survival-condition persistence (hunger / thirst / sleep / vitals) ────────
 -- Mirrors the stats round-trip: peer serializes its live condition, C++ gates +
 -- sends (PEER_CONDITION), host persists in PeerDb, restores on (re)spawn. The fresh
 -- new-game actor (transition / rejoin) resets these to defaults, so without restore
@@ -1289,6 +1289,30 @@ function xrr_collect_condition_blob()
     end
     if #boosts > 0 then
         base = base .. ";boost:" .. table.concat(boosts, "|")
+    end
+
+    -- Vitals: health + accumulated radiation. The fresh new-game actor on
+    -- rejoin/transition resets both (radiation → 0, HP → full), which both loses
+    -- the radiation state and heals radiation/combat damage for free on save-load.
+    if db.actor then
+        base = base .. string.format(";hp:%.3f;rad:%.3f",
+            clamp(db.actor.health, 0, 1), clamp(db.actor.radiation, 0, 1))
+    end
+
+    -- Open wounds (bleeding). Per-wound "bone,total_size" — bleeding speed is
+    -- driven by TotalSize() alone (hit type only picks the blood VFX), so the
+    -- aggregate size restored as a generic wound-type hit is gameplay-faithful.
+    local wounds = {}
+    if cond then
+        cond:WoundForEach(function(w)
+            local sz = w:TotalSize()
+            if sz and sz > 0.001 then
+                wounds[#wounds + 1] = string.format("%d,%.3f", w:GetBoneNum(), sz)
+            end
+        end)
+    end
+    if #wounds > 0 then
+        base = base .. ";wnd:" .. table.concat(wounds, "|")
     end
 
     return base
@@ -1346,6 +1370,45 @@ function OnPeerConditionRestore(blob)
                 end
             end
         end
+    end
+
+    -- Vitals + wounds. Same reinit() race as satiety (CActorCondition::reinit()
+    -- on the fresh actor resets health/radiation/wounds and can land just after
+    -- this restore) → apply now and re-apply on the same 1s/3s deferred schedule.
+    -- The wound rebuild is idempotent (ClearWounds + exact AddHit sizes), so a
+    -- re-apply can't double the bleeding.
+    local hp  = tonumber(blob:match("hp:([%d%.]+)"))
+    local rad = tonumber(blob:match("rad:([%d%.]+)"))
+    local wnd = blob:match("wnd:([^;]*)")
+    if hp or rad or wnd then
+        local function apply_vitals()
+            if not db.actor then return true end
+            -- Floor HP at 1% — never insta-kill a joining peer off a stale blob.
+            if hp  then db.actor.health    = clamp(hp, 0.01, 1) end
+            if rad then db.actor.radiation = clamp(rad, 0, 1) end
+            if wnd and wnd ~= "" then
+                local act  = db.actor:cast_Actor()
+                local cnd  = act and act:conditions()
+                if cnd then
+                    cnd:ClearWounds()
+                    for entry in wnd:gmatch("[^|]+") do
+                        local bone, sz = entry:match("(%d+),([%d%.]+)")
+                        bone, sz = tonumber(bone), tonumber(sz)
+                        if bone and sz and sz > 0 then
+                            -- AddWound randomizes its own initial hit → open the
+                            -- wound at size 0, then AddHit the exact saved size.
+                            if bone >= 64 then bone = 0 end -- engine bone cap
+                            local w = cnd:AddWound(0, hit.wound, bone)
+                            if w then w:AddHit(sz, hit.wound) end
+                        end
+                    end
+                end
+            end
+            return true
+        end
+        apply_vitals()
+        CreateTimeEvent("xrr_cond_vitals", "reapply_1", 1, apply_vitals)
+        CreateTimeEvent("xrr_cond_vitals", "reapply_3", 3, apply_vitals)
     end
 end
 
