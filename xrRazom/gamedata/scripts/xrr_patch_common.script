@@ -126,6 +126,31 @@ local function patch_news_sound_broadcast()
     end
 end
 
+-- Money/item relocate popups are PERSONAL news ("Received 5000 UAH", "Item
+-- received"), not world news: every process already shows its own copy locally
+-- (host via the vanilla payout, peers via OnQuestReward). Without this wrap the
+-- host's copy also rides the give_game_news auto-broadcast (GAME_NEWS) whenever
+-- the host isn't in a dialog — quest auto-completes, deferred fetch payments —
+-- so peers saw the host's reward notification on top of their own.
+local function patch_relocate_news_local_only()
+    local function wrap(name)
+        local orig = news_manager[name]
+        if type(orig) ~= "function" then
+            log("[xrRazom][news] INSTALL WARNING: news_manager." .. name .. " missing")
+            return
+        end
+        news_manager[name] = function(...)
+            local mgr = XrrNet()
+            if mgr then mgr:SetNewsBroadcast(false) end
+            local r = orig(...)
+            if mgr then mgr:SetNewsBroadcast(true) end
+            return r
+        end
+    end
+    wrap("relocate_money")
+    wrap("relocate_item")
+end
+
 -- Extend the vanilla AI to treat the peer avatar like an Actor attacker. Four
 -- sites, all keyed off XrrPlayers():IsPlayerDummy(id) (false everywhere in solo,
 -- so all wrappers fall through to the originals):
@@ -514,6 +539,7 @@ function apply()
     patch_change_level_guard()
     patch_sr_teleport_transition_notice()
     patch_news_sound_broadcast()
+    patch_relocate_news_local_only()
     patch_combat_ignore_proxy_bypass()
     patch_anomaly_before_activate_proxy_bypass()
     patch_heli_kill_attribution()
