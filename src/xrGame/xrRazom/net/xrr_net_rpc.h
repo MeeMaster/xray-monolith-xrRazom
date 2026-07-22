@@ -108,6 +108,8 @@ enum class XrrMsgType : u8
     // Payload: u32 host_grenade_id, u32 peer_local_grenade_id.
     PLAYER_GRENADE_LINK    = 0x31,
 
+    // Payload: f32 x,y,z, u32 lvid, u16 gvid, u32 peer_local_id, XrrItemSnapshot
+    // (full state incl. se blob — host bakes it into the spawned world-item CSE).
     PLAYER_ITEM_DROP       = 0x32,  // player dropped an item on the ground
     PLAYER_ITEM_PICKUP     = 0x33,  // player picked up an item
     PLAYER_INVENTORY       = 0x34,  // peer → host: full inventory snapshot (recovery + on-demand)

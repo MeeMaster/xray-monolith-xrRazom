@@ -169,7 +169,11 @@
 //      i.e. the parameters a dynamic task's on_init effect generated (radio
 //      frequency, target map, item sections). The peer never runs on_init, so
 //      without it the task's title/descr functors render an empty name.
-static constexpr u8 XRR_PROTOCOL_VERSION = 52;
+//  53: PLAYER_ITEM_DROP carries the full XrrItemSnapshot (addons/upgrades/
+//      ammo/uses; the se blob moves inside the snapshot) instead of bare
+//      section+condition, and the host spawns it CSE-baked — a peer-dropped
+//      modified weapon no longer reverts to naked on the host (save-load).
+static constexpr u8 XRR_PROTOCOL_VERSION = 53;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag

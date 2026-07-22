@@ -22,11 +22,6 @@
 
 static constexpr u32 INVENTORY_QUEUE_TIMEOUT_MS = 5000;
 
-extern CSE_Abstract* CALifeSimulator__spawn_item2(
-    CALifeSimulator* self, LPCSTR section, const Fvector& position,
-    u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id,
-    ALife::_OBJECT_ID id_parent);
-
 void XrrNetManager::send_npc_inventory(u64 peer_netid, u32 host_id, u16 client_id,
                                        const xr_vector<u8>& payload)
 {
@@ -102,8 +97,10 @@ static void apply_inventory_payload(CObject* obj, u16 client_id, const xr_vector
         // avoids a second, unattached torch fighting the registry-owned one.
         if (std::strcmp(snap.section.c_str(), "device_torch") == 0) continue;
 
-        CSE_Abstract* se = CALifeSimulator__spawn_item2(
-            alife, snap.section.c_str(), pos, lvid, gvid, client_id);
+        // Baked spawn (unified with the container/corpse path): the snapshot's
+        // condition/addons/upgrades ride the spawn packet onto the CSE instead
+        // of waiting for the deferred apply.
+        CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, client_id);
         if (se)
             xrr_defer_item_props(se->ID, std::move(snap));
     }

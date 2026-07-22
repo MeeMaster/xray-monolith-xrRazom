@@ -26,12 +26,6 @@
 #include <algorithm>
 #include <unordered_map>
 
-// ── Extern: alife spawn helper ──────────────────────────────────────────────
-extern CSE_Abstract* CALifeSimulator__spawn_item2(
-    CALifeSimulator* self, LPCSTR section, const Fvector& position,
-    u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id,
-    ALife::_OBJECT_ID id_parent);
-
 // ── Open-pending flag ───────────────────────────────────────────────────────
 static bool s_trade_open_pending = false;
 static bool s_stock_pending      = false;
@@ -396,9 +390,9 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
     {
         const XrrItemSnapshot& he = *to_spawn[i];
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-        CSE_Abstract* se = alife
-            ? CALifeSimulator__spawn_item2(alife, he.section.c_str(), pos, lvid, gvid, local_id)
-            : nullptr;
+        // Baked spawn (unified with the container/corpse path): CSE carries the
+        // snapshot fields from birth; the deferred apply is the post-online net.
+        CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, he, pos, lvid, gvid, local_id);
         if (se)
         {
             xrr_defer_item_props(se->ID, he);
@@ -617,11 +611,12 @@ void xrr_host_process_sell(u32 npc_host_id, const XrrItemSnapshot& snap,
     u16     gvid = go->ai_location().game_vertex_id();
 
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-    CSE_Abstract* se = alife
-        ? CALifeSimulator__spawn_item2(alife, snap.section.c_str(), pos, lvid, gvid,
-                                       static_cast<u16>(npc_host_id))
-        : nullptr;
-
+    // Baked spawn: trader NPC inventories persist in the host save, so the
+    // sold item's condition/addons/upgrades must be on the CSE at spawn — the
+    // deferred apply_to alone leaves the CSE at section defaults (naked after
+    // a save in the apply window / in the CSE-reading stock rebroadcast).
+    CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
+                                                    static_cast<u16>(npc_host_id));
     if (!se)
     {
         Msg("![xrRazom] host_process_sell: spawn FAILED sec=%s npc=%u",
@@ -699,9 +694,8 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& s
         u16     gvid = go->ai_location().game_vertex_id();
 
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-        CSE_Abstract* se = alife
-            ? CALifeSimulator__spawn_item2(alife, snap.section.c_str(), pos, lvid, gvid, local_id)
-            : nullptr;
+        // Baked spawn (unified with the container/corpse path).
+        CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, local_id);
         if (se)
             xrr_defer_item_props(se->ID, snap);
     }

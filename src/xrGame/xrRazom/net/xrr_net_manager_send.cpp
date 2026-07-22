@@ -1020,20 +1020,20 @@ void XrrNetManager::rpc_player_chat(const xr_vector<u8>& payload,
     route_any_to_any(XrrMsgType::PLAYER_CHAT, payload, originator);
 }
 
-void XrrNetManager::rpc_player_item_drop(pcstr section, float x, float y, float z,
-                                          u32 lvid, u16 gvid, float condition,
-                                          u32 peer_local_id)
+void XrrNetManager::rpc_player_item_drop(const XrrItemSnapshot& snap, float x, float y,
+                                          float z, u32 lvid, u16 gvid, u32 peer_local_id)
 {
     XrrWriter w;
-    w.w_str(section);
     w.w_f32(x); w.w_f32(y); w.w_f32(z);
     w.w_u32(lvid);
     w.w_u16(gvid);
-    w.w_f32(condition);
     w.w_u32(peer_local_id);
-    // Per-item Lua se_object data (parts/PDA-info/…) of the dropped item, so the
-    // host's materialised world copy keeps it and re-broadcasts it to peers.
-    xrr_write_item_se_data(w, static_cast<u16>(peer_local_id));
+    // Full item snapshot LAST (variable length). Carries section, condition,
+    // addons, upgrades, ammo AND the per-item se_object blob (from_item captured
+    // it), so the host's materialised world copy is CSE-baked fully-formed —
+    // a bare section+condition wire made every peer-dropped item revert to its
+    // section default on the host (naked weapon after save-load).
+    snap.write(w);
     send_up_or_fanout(XrrMsgType::PLAYER_ITEM_DROP, w.buf);
 }
 
@@ -1268,13 +1268,14 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     CGameObject* go = smart_cast<CGameObject*>(actor);
     u32 lvid = go ? go->ai_location().level_vertex_id() : 0;
     u16 gvid = go ? go->ai_location().game_vertex_id() : 0;
-    float condition = item->GetCondition();
 
     // World-item channel: host materializes the alife item so other peers see it.
+    // Full snapshot — the host bakes it into the spawned CSE, so a dropped
+    // modified weapon keeps addons/upgrades/ammo through a host save-load.
     // Passing peer_item_id lets host echo WORLD_ITEM_LINK_LOCAL so this peer can
     // record host_id ↔ peer_local_id and resolve later WORLD_ITEM_REMOVE for it.
-    mgr->rpc_player_item_drop(section, pos.x, pos.y, pos.z, lvid, gvid, condition,
-                              peer_item_id);
+    mgr->rpc_player_item_drop(XrrItemSnapshot::from_item(item), pos.x, pos.y, pos.z,
+                              lvid, gvid, peer_item_id);
 
     // Delta-inventory channel: host updates PeerDb entry for this peer.
     mgr->rpc_inv_item_remove(peer_item_id);

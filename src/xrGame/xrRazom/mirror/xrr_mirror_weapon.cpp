@@ -4,6 +4,8 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_entity_release.h"
+#include "../sync/xrr_item_snapshot.h"   // XrrItemSnapshot (baked fallback spawn)
+#include "../sync/xrr_container_sync.h"  // xrr_spawn_item_with_snapshot, xrr_defer_item_props
 #include "ai/stalker/ai_stalker.h"
 #include "Inventory.h"
 #include "inventory_item.h"
@@ -168,39 +170,72 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
     CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!a) return;
 
-    const xr_string section = wit->second.section;   // copy: spawn may rehash m_weapons
-    const Fvector&  pos  = owner->Position();
-    u32             lvid = owner->ai_location().level_vertex_id();
-    u16             gvid = owner->ai_location().game_vertex_id();
+    // Desired weapon as a snapshot (copies section: spawn may rehash m_weapons).
+    // Baseline is all the equip channels carry — section + addon bitfield.
+    XrrItemSnapshot snap;
+    snap.section     = wit->second.section.c_str();
+    snap.addon_state = wit->second.addon_state;
 
-    NET_Packet packet;
-    packet.w_begin(M_SPAWN);
-    packet.w_stringZ(section.c_str());
-
-    CSE_Abstract* item = a->spawn_item(section.c_str(), pos, lvid, gvid, client_id, false);
-    if (!item)
+    // Host avatar: enrich from PeerDb. INV_ITEM_OP already mirrors the peer's
+    // full item state (condition/upgrades/ammo/se blob), so the physical weapon
+    // the avatar carries — and leaves as corpse loot when the peer dies — must
+    // match the peer's real one, not a section default. Section match is the
+    // same uniqueness assumption reconcile_active_weapon relies on; prefer the
+    // slotted copy if the peer somehow carries duplicates.
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (mgr && mgr->is_host())
     {
-        Msg("![xrRazom][Client] mirror weapon fallback spawn_item(%s) failed for client=%u", section.c_str(), client_id);
-        return;
+        for (const auto& kv : mgr->peer_db())
+        {
+            const PeerPlayerData& pd = kv.second;
+            if (pd.proxy_host_id != client_id) continue;
+            const PeerInventoryItem* best = nullptr;
+            for (const auto& iv : pd.inventory)
+            {
+                const PeerInventoryItem& it = iv.second;
+                if (it.section != snap.section) continue;
+                if (!best || (it.place == 1 && best->place != 1))
+                    best = &it;
+            }
+            if (best)
+            {
+                snap.condition      = best->condition;
+                snap.ammo_count     = best->count;
+                snap.ammo_elapsed   = best->ammo_elapsed;
+                snap.ammo_type      = best->ammo_type;
+                snap.gl_grenades    = best->gl_grenades;
+                snap.remaining_uses = best->remaining_uses;
+                snap.upgrades       = best->upgrades;
+                snap.se_data_blob   = best->se_data_blob;
+                // addon_state stays the live equip-channel value (fresher edge).
+            }
+            break;
+        }
     }
 
-    item->Spawn_Write(packet, FALSE);
-    a->server().FreeID(item->ID, 0);
-    F_entity_Destroy(item);
+    const Fvector& pos  = owner->Position();
+    u32            lvid = owner->ai_location().level_vertex_id();
+    u16            gvid = owner->ai_location().game_vertex_id();
 
-    ClientID clientID;
-    clientID.set(0xffff);
-    u16 dummy;
-    packet.r_begin(dummy);
-    VERIFY(dummy == M_SPAWN);
-    CSE_Abstract* se = a->server().Process_spawn(packet, clientID);
+    // Baked spawn — same online-parent packet dance as before, plus the snapshot
+    // fields written to the CSE, so the weapon materialises AND persists
+    // fully-formed. The old naked spawn left the CSE at section defaults: a
+    // weapon looted off a dead avatar reverted to naked on the host's save-load.
+    CSE_Abstract* se = xrr_spawn_item_with_snapshot(a, snap, pos, lvid, gvid, client_id);
     if (!se)
     {
-        Msg("![xrRazom][Client] mirror weapon fallback Process_spawn failed for client=%u", client_id);
+        Msg("![xrRazom][Client] mirror weapon fallback spawn(%s) failed for client=%u",
+            snap.section.c_str(), client_id);
         return;
     }
+
+    // Post-online apply for the client-only fields (magazine fill, GL round,
+    // uses, upgrade install) + the se blob onto the CSE. Near-no-op for the
+    // minimal (non-host) snapshot.
+    xrr_defer_item_props(se->ID, snap);
+
     Msg("[xrRazom][Client] mirror weapon fallback spawned %s -> id=%u parent=%u",
-        section.c_str(), se->ID, client_id);
+        snap.section.c_str(), se->ID, client_id);
 }
 
 void MirrorRegistry::queue_arm(u16 client_id)

@@ -13,6 +13,7 @@
 #include "../sync/xrr_chat.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_item_se_data.h"
+#include "../sync/xrr_container_sync.h"  // xrr_spawn_item_with_snapshot, xrr_defer_item_props
 #include "../sync/xrr_mirror_map.h"
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_physics_sync.h"
@@ -523,49 +524,48 @@ static void handle_player_died(XrrReader& rd, HSteamNetConnection sender,
 // Post-delta-arch: pure world-item-spawn channel.  PeerDb tracking moved to
 // INV_ITEM_OP REMOVE (handle_inv_item_op).  Kept because the host alife needs
 // to materialize the dropped item so the rest of the lobby can see and pick
-// it up — INV_ITEM_OP carries no position/condition for that spawn.
+// it up — INV_ITEM_OP carries no position for that spawn.
+//
+// Carries the full XrrItemSnapshot (proto 53): the spawned world item is
+// permanent host alife, so its addons/upgrades/ammo must land on the CSE —
+// the old section+condition wire made every peer-dropped item materialise at
+// its section default (naked weapon after the host picked it up + saved).
 
 static void handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
 {
-    XrrStrView section_sv = rd.r_str();
     float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
     u32   lvid          = rd.r_u32();
     u16   gvid          = rd.r_u16();
-    float condition     = rd.r_f32();
     u32   peer_local_id = rd.r_u32();
+    if (!rd.good()) return;
 
-    char sec_buf[128];
-    xrr_copy_strview(sec_buf, section_sv);
+    XrrItemSnapshot snap;
+    if (!snap.read(rd) || snap.section.empty()) return;
 
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-    if (alife)
-    {
-        Fvector pos{x, y, z};
+    if (!alife) return;
 
-        CSE_Abstract* se = alife->spawn_item(sec_buf, pos, lvid, gvid, u16(-1));
-        if (se)
-        {
-            CSE_ALifeInventoryItem* inv = smart_cast<CSE_ALifeInventoryItem*>(se);
-            if (inv)
-                inv->m_fCondition = condition;
+    Fvector pos{x, y, z};
 
-            // Apply the dropper's per-item se_object blob to the CSE now (before
-            // it comes online + the host re-broadcasts via write_item_fields), so
-            // parts/PDA-info/… survive the peer→host→peer hop.
-            xrr_read_item_se_data(rd, static_cast<u16>(se->ID));
+    // Baked spawn: condition/addons/upgrades/ammo are on the CSE before the
+    // item onlines (persists a host save-load; the WORLD_ITEM re-broadcast to
+    // other peers reads correct fields). The deferred apply covers the
+    // client-only fields (remaining_uses, GL round) and re-applies the
+    // se_object blob (parts/PDA-info/…) to the CSE.
+    CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, u16(-1));
+    if (!se) return;
+    xrr_defer_item_props(se->ID, snap);
 
-            xrr_suppress_world_item(se->ID, static_cast<u32>(sender));
+    xrr_suppress_world_item(se->ID, static_cast<u32>(sender));
 
-            // Echo the host-assigned ID back to the dropper so it can map
-            // host_id → peer_local_id in its world-items tracking and resolve
-            // a later WORLD_ITEM_REMOVE for this same item (e.g. host picks
-            // up the peer-dropped item).
-            XrrWriter link;
-            link.w_u32(static_cast<u32>(se->ID));
-            link.w_u32(peer_local_id);
-            XrrRpcDispatcher::send_reliable(sender, XrrMsgType::WORLD_ITEM_LINK_LOCAL, link.buf);
-        }
-    }
+    // Echo the host-assigned ID back to the dropper so it can map
+    // host_id → peer_local_id in its world-items tracking and resolve
+    // a later WORLD_ITEM_REMOVE for this same item (e.g. host picks
+    // up the peer-dropped item).
+    XrrWriter link;
+    link.w_u32(static_cast<u32>(se->ID));
+    link.w_u32(peer_local_id);
+    XrrRpcDispatcher::send_reliable(sender, XrrMsgType::WORLD_ITEM_LINK_LOCAL, link.buf);
 }
 
 // ── PLAYER_ITEM_PICKUP ───────────────────────────────────────────────────────
