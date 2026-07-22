@@ -16,6 +16,22 @@ local function try_apply_door_state(obj_id, section)
     local to = db.storage[obj_id]
     if not to or not to.ph_door or not to.ini then return false end
     if to.active_section == section then return true end
+    -- Wire section is the SENDER's condlist result, evaluated against ITS
+    -- local info state. Two poison values must never reach switch_to_section
+    -- on our authoritative copy:
+    --   "nil"  — activate_by_section treats the literal string as "deactivate
+    --            scheme"; a save before the next interaction bakes the door
+    --            permanently logic-less (same grave as the save-window bug).
+    --   a section our ini doesn't have — activate_by_section only warns, then
+    --            writes the bogus name into active_section with default-value
+    --            schemes.
+    -- Drop them; the door keeps its current (valid) section and self-heals on
+    -- the next interaction.
+    if section == "nil" or not to.ini:section_exist(section) then
+        printf("![xrRazom] door_state REJECTED: id=%s section=%s (deactivation or unknown section)",
+            obj_id, section)
+        return true
+    end
     local npc = level.object_by_id(obj_id)
     if not npc then return false end
     xr_logic.switch_to_section(npc, to.ini, section)
