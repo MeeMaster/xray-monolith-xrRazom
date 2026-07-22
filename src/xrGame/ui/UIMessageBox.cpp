@@ -4,6 +4,7 @@
 #include "UI3tButton.h"
 #include "UIEditBox.h"
 #include "../string_table.h"
+#include "../xrRazom/core/xrr_engine_bridge.h"
 
 CUIMessageBox::CUIMessageBox()
 {
@@ -57,7 +58,7 @@ void CUIMessageBox::InitMessageBox(LPCSTR box_template)
 {
 	Clear();
 	CUIXml uiXml;
-	uiXml.Load(CONFIG_PATH, UI_PATH, "message_box.xml");
+	uiXml.Load(CONFIG_PATH, UI_PATH, xrr_message_box_xml_file(box_template));
 	CUIXmlInit xml_init;
 
 	string512 str;

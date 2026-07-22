@@ -1084,3 +1084,17 @@ void xrr_render_chat();
 // active session, so the vanilla key path is unchanged (unbound by default).
 void xrr_chat_toggle_input();
 
+// Called from CUIMessageBox::InitMessageBox before it loads the box-template
+// XML. Vanilla always loads "message_box.xml" (which the engine's own
+// resolution-aware lookup — ui_core::get_xml_name — silently redirects to
+// message_box_16.xml/_21.xml for widescreen). That single vanilla filename is
+// also the conventional place many UI mods add their own dialogs; a loose
+// gamedata install has no per-file layering, so whichever mod's copy lands on
+// disk last wins the WHOLE file and the other mod's boxes silently vanish.
+// For xrRazom's own box_template names (prefix "msg_box_xrr_") this returns a
+// uniquely-named xrRazom-only file instead, so xrRazom never needs to
+// vendor/replace vanilla's message_box(.xml|_16.xml) and can't collide with
+// another mod's copy of it. Returns "message_box.xml" unchanged for every
+// other template, so vanilla behavior is byte-for-byte identical.
+LPCSTR xrr_message_box_xml_file(LPCSTR box_template);
+

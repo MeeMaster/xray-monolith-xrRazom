@@ -134,7 +134,7 @@ function main_menu:OnButton_originals_clicked()
 end
 
 function main_menu:OnButton_multiplayer_clicked()
-    self.message_box:InitMessageBox("message_box_direct_ip")
+    self.message_box:InitMessageBox("msg_box_xrr_direct_ip")
     self.message_box:ShowDialog(true)
     self.mbox_mode = 4
 end

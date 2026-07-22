@@ -430,6 +430,7 @@
     <ClCompile Include="ui\xrr_nameplates.cpp" />
     <ClCompile Include="ui\xrr_tag_render.cpp" />
     <ClCompile Include="ui\xrr_chat_render.cpp" />
+    <ClCompile Include="ui\xrr_message_box_bridge.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)xrNetServer\xrNetServer.vcxproj">
