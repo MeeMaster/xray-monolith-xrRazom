@@ -235,6 +235,31 @@ local function crate_should_fire()
     return false
 end
 
+-- Host fetch-pay mute. On a hosted task completion the explicit full-value
+-- grant in xrr_patch_quests.task_callback is the host's single payment, but
+-- vanilla fetch_reward_and_remove must still run for its deferred item removal
+-- + hand-over news — and that same 1s timer pays the host AGAIN for its local
+-- items via xr_effects.reward_random_money (outside condlist context). Armed
+-- by the fetch_reward_and_remove wrap during the completion replay, consumed
+-- by the reward_random_money wrap. Expiring: the timer's early "no fetch item
+-- found" return (host holds none of the items) would otherwise leak the arm.
+local _fetch_mute = { count = 0, expires = 0 }
+local _frar_wrapped = false
+local function arm_fetch_pay_mute()
+    local now = time_global()
+    if now > _fetch_mute.expires then _fetch_mute.count = 0 end
+    _fetch_mute.count = _fetch_mute.count + 1
+    _fetch_mute.expires = now + 3000
+end
+local function consume_fetch_pay_mute()
+    if _fetch_mute.count > 0 and time_global() <= _fetch_mute.expires then
+        _fetch_mute.count = _fetch_mute.count - 1
+        return true
+    end
+    _fetch_mute.count = 0
+    return false
+end
+
 -- Throttled logger for the pcall shields below: a throw inside a wrapped
 -- xr_effects would abort the whole restrictor condlist eval, possibly
 -- divergently host vs peer — fail open (skip the effect, eval continues).
@@ -359,6 +384,16 @@ function apply()
                     end
                     return
                 end
+                -- Fetch-pay mute: the vanilla fetch_reward_and_remove deferred
+                -- timer pays the host through this effect outside condlist
+                -- context; task_callback's grant already paid the full value.
+                -- Condlist-fired reward_random_money (a real on_complete /
+                -- restrictor reward) never consumes the arm.
+                if name == "reward_random_money" and not _G.xrr_in_condlist_effects
+                   and consume_fetch_pay_mute() then
+                    printf("[xrRazom][quest] fetch vanilla pay muted (task_callback grant is the payment)")
+                    return
+                end
                 -- Nested-wrap guard: several reward effects call other wrapped
                 -- effects internally (complete_task_inc_goodwill →
                 -- inc_faction_goodwill_to_actor, =script(...) → reward_random_money).
@@ -389,6 +424,24 @@ function apply()
             end
             wrapped = wrapped + 1
             if capture then with_broadcast = with_broadcast + 1 end
+        end
+    end
+
+    -- (2b) fetch_reward_and_remove (vanilla tasks_fetch): arm the fetch-pay
+    -- mute when it runs inside a hosted completion replay — exactly the case
+    -- where task_callback pays the explicit full-value grant. Its deferred
+    -- item removal + news still run untouched; solo/peer are passthrough.
+    -- Once-guarded: a re-apply() double-wrap would double-arm the mute count.
+    if not _frar_wrapped then
+        local _orig_frar = xr_effects.fetch_reward_and_remove
+        if _orig_frar then
+            _frar_wrapped = true
+            xr_effects.fetch_reward_and_remove = function(actor, npc, p)
+                if XrrIsHosted() and _G.xrr_completing_task_id then
+                    arm_fetch_pay_mute()
+                end
+                return _orig_frar(actor, npc, p)
+            end
         end
     end
 

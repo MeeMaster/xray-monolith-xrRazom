@@ -11,7 +11,10 @@
      give_reward, invisible to xr_effects wraps).
   2. calc_fetch_money() — fetch_reward_and_remove pays via a 1s-deferred
      CreateTimeEvent, outside the capture window; the caller rolls the peers'
-     share pre-replay and passes it into broadcast().
+     share pre-replay and passes it into broadcast(). The HOST's payment is a
+     separate calc_fetch_money roll granted in task_callback; the vanilla
+     timer's own pay is muted there (fetch-pay mute in
+     xrr_patch_quest_story_effects) so the host isn't paid twice.
   3. The accumulator below — every other on_complete reward effect
      (reward_money/reward_item/reward_random_*, goodwill, nested =script(...)
      wrappers). The xr_effects wraps in xrr_patch_quest_story_effects call
@@ -45,14 +48,19 @@ end
 function calc_fetch_money(task_id)
     local raw_oc = task_manager.task_ini:r_string_ex(task_id, "on_complete")
     if not raw_oc then return 0 end
-    local fetch_var = raw_oc:match("fetch_reward_and_remove%(([^:%)]+)")
+    -- Optional 2nd arg = cost multiplier, e.g. fetch_reward_and_remove(var:1.25)
+    local fetch_var, fetch_mult = raw_oc:match("fetch_reward_and_remove%(([^:%)]+):?([%d%.]*)")
     if not fetch_var then return 0 end
     local sec = utils_data.load_var(db.actor, fetch_var)
     local count = utils_data.load_var(db.actor, task_id .. "_fetch_count") or 1
     if not (sec and ini_sys:section_exist(sec)) then return 0 end
     local multi = game_difficulties.get_eco_factor("rewards") or 1
     local cost = ini_sys:r_float_ex(sec, "cost") or 500
-    local total = cost * count * multi
+    -- Mirrors the vanilla timer's cost * count * mult (±10%), with the eco
+    -- factor vanilla applies later inside reward_random_money. Condition² and
+    -- the artefact progression factor are deliberately not modeled (fetch
+    -- sections are patches/parts; condition ≈ 1).
+    local total = cost * count * multi * (tonumber(fetch_mult) or 1)
     local delta_r = math.floor(total * 0.1)
     return math.random(math.floor(total - delta_r), math.floor(total + delta_r))
 end

@@ -120,22 +120,6 @@ local function peer_task_section_count(_task_id, sec) return party_item_count(se
 local function xrr_peer_item_count(sec)               return party_item_count(sec) end
 
 
-local function remove_peer_fetch_items(task_id)
-    local sec = utils_data.load_var(db.actor, task_id .. "_fetch")
-    if not sec then return end
-    local count = utils_data.load_var(db.actor, task_id .. "_fetch_count") or 1
-    local removed = 0
-    db.actor:iterate_inventory(function(owner, item)
-        if removed >= count then return end
-        if item:section() == sec then
-            alife_release_id(item:id())
-            removed = removed + 1
-        end
-    end, db.actor)
-    printf("[xrRazom][quest] remove_peer_fetch_items task=%s sec=%s removed=%s/%s",
-        task_id, sec, tostring(removed), tostring(count))
-end
-
 -- DRX stash tasks declare their quest-item type via on_job_descr, e.g.
 --   on_job_descr = %=drx_sl_create_quest_stash(<task_id>:3)%
 -- Returns the matching `drx_sl_quest_item_<typ>` section, or nil.
@@ -816,8 +800,12 @@ function apply()
         if XrrIsConnected() then
             XrrAlife():SendForcedTaskState(task_id, 2)
             if not XrrIsHost() then
+                -- Fetch items are NOT stripped here: the host's task_callback
+                -- computes every player's exact slice and commands this peer
+                -- via PARTY_ITEM_CONSUME. A local strip would race ahead of it
+                -- (peer_db drains to 0 → host sends nothing) and eat up to the
+                -- FULL task count instead of this peer's share.
                 self.task_info[task_id].on_complete = nil
-                remove_peer_fetch_items(task_id)
             end
         end
     end
