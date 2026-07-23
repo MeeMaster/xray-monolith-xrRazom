@@ -177,7 +177,11 @@
 //      spot relayed host → peers (edge + 5 s keepalive, peer-side 15 s TTL).
 //  55: CONTAINER_DELTA action 2 (DETACH_ADDON) — peer asks host to detach a
 //      weapon addon inside a box/corpse (payload: typ byte + weapon snapshot).
-static constexpr u8 XRR_PROTOCOL_VERSION = 55;
+//  56: PDA_STASH_REVEAL (0x59, repurposed from the never-sent PDA_ACTION) —
+//      peer read a stash message in a looted NPC PDA; payload is now
+//      u32 box id + spot-type + hint strings so the host can assign the
+//      authoritative stash content and broadcast the marker.
+static constexpr u8 XRR_PROTOCOL_VERSION = 56;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag

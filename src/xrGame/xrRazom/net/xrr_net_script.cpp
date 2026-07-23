@@ -801,8 +801,8 @@ static void lua_alife_send_pda_info(XrrAlifeFacade*, pcstr blob, u32 blob_len)
     M()->rpc_pda_info(blob ? blob : "", blob_len);
 }
 
-static void lua_alife_send_pda_action(XrrAlifeFacade*, u32 host_item_id, u8 msg_index, u8 action_type)
-{ M()->rpc_pda_action(host_item_id, msg_index, action_type); }
+static void lua_alife_send_pda_stash_reveal(XrrAlifeFacade*, u32 box_id, pcstr spot_type, pcstr hint)
+{ M()->rpc_pda_stash_reveal(box_id, spot_type, hint); }
 
 static void lua_alife_send_rf_bind(XrrAlifeFacade*, pcstr blob, u32 blob_len)
 { M()->rpc_rf_bind(blob ? blob : "", blob_len); }
@@ -1072,7 +1072,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendRankingRequest",       &lua_alife_send_ranking_request)
             .def("SendRankingResponse",      &lua_alife_send_ranking_response)
             .def("SendPdaInfo",              &lua_alife_send_pda_info)
-            .def("SendPdaAction",            &lua_alife_send_pda_action)
+            .def("SendPdaStashReveal",       &lua_alife_send_pda_stash_reveal)
             .def("SendRfBind",               &lua_alife_send_rf_bind),
 
         // ── XrrWorld() — world state sync RPCs ───────────────────────

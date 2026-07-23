@@ -325,7 +325,7 @@ public:
     void rpc_ranking_request(u32 actor_rank);
     void rpc_ranking_response(HSteamNetConnection conn, const char* blob, size_t blob_len);
     void rpc_pda_info(const char* blob, size_t blob_len);
-    void rpc_pda_action(u32 host_item_id, u8 msg_index, u8 action_type);
+    void rpc_pda_stash_reveal(u32 box_id, pcstr spot_type, pcstr hint);
     void rpc_rf_bind(const char* blob, size_t blob_len);
 
     // ALIFE_ONLINE_BULK accumulator — join-time bulk send (host) +

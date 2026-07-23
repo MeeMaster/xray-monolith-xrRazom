@@ -379,9 +379,9 @@ function OnRankingRequest(conn, actor_rank)
     end
 end
 
-function OnPdaAction(conn, host_item_id, msg_index, action_type)
-    if xrr_patch_pda and xrr_patch_pda.on_pda_action then
-        xrr_patch_pda.on_pda_action(conn, host_item_id, msg_index, action_type)
+function OnPdaStashReveal(box_id, spot_type, hint)
+    if xrr_patch_pda and xrr_patch_pda.on_pda_stash_reveal then
+        xrr_patch_pda.on_pda_stash_reveal(box_id, spot_type, hint)
     end
 end
 
@@ -399,5 +399,5 @@ _G.xrr_is_treasure_box      = xrr_is_treasure_box
 _G.xrr_prepare_trader_stock = xrr_prepare_trader_stock
 _G.xrr_get_trader_cfg       = xrr_get_trader_cfg
 _G.OnRankingRequest          = OnRankingRequest
-_G.OnPdaAction               = OnPdaAction
+_G.OnPdaStashReveal          = OnPdaStashReveal
 _G.xrr_host_on_container_detach = xrr_host_on_container_detach

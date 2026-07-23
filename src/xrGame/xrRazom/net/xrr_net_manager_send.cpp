@@ -657,13 +657,17 @@ void XrrNetManager::rpc_pda_info(const char* blob, size_t blob_len)
     send_rpc_all(XrrMsgType::PDA_INFO, w.buf);
 }
 
-void XrrNetManager::rpc_pda_action(u32 host_item_id, u8 msg_index, u8 action_type)
+// peer → host: a looted NPC PDA revealed stash `box_id` (static all.spawn
+// invbox — identity id on both machines). Host assigns the authoritative
+// content and places its own map spot, which the stash channel then
+// broadcasts to every peer.
+void XrrNetManager::rpc_pda_stash_reveal(u32 box_id, pcstr spot_type, pcstr hint)
 {
     XrrWriter w;
-    w.w_u32(host_item_id);
-    w.w_u8(msg_index);
-    w.w_u8(action_type);
-    send_to_host_reliable(XrrMsgType::PDA_ACTION, w.buf);
+    w.w_u32(box_id);
+    w.w_str(spot_type ? spot_type : "");
+    w.w_str(hint ? hint : "");
+    send_to_host_reliable(XrrMsgType::PDA_STASH_REVEAL, w.buf);
 }
 
 // host → all peers: opaque RF-receiver frequency-table blob (see RF_BIND).

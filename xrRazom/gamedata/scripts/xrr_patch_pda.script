@@ -32,6 +32,8 @@ local _forced_dirty = false
 -- ============================================================
 local _orig_register_pda = ui_pda_npc_tab and ui_pda_npc_tab.register_pda
 local _orig_use_view     = ui_pda_npc_tab and ui_pda_npc_tab.use_view
+local _orig_on_select_msg = ui_pda_npc_tab and ui_pda_npc_tab.pda_npc_tab
+    and ui_pda_npc_tab.pda_npc_tab.OnSelectMessage
 
 local _pda_cache = {} -- [host_item_id] = info table
 
@@ -401,6 +403,44 @@ function apply()
             _orig_use_view(obj)
         end
     end
+
+    -- Peer: relay a PDA stash reveal to the host. The vanilla reveal in
+    -- OnSelectMessage runs locally unchanged (map marker + a content roll the
+    -- peer discards — box contents are host-authoritative), but without the
+    -- relay the HOST never assigns content to the box, so the stash the peer
+    -- travels to is empty and invisible to everyone else. msg.stash is a
+    -- static all.spawn invbox id — identical in both alife worlds.
+    if ui_pda_npc_tab and ui_pda_npc_tab.pda_npc_tab and _orig_on_select_msg then
+        ui_pda_npc_tab.pda_npc_tab.OnSelectMessage = function(self)
+            if not XrrIsConnected() then return _orig_on_select_msg(self) end
+            -- Capture before the original: it flips stash_read.
+            local msg
+            if self.message_list and self.message_list:GetSize() > 0 then
+                local item = self.message_list:GetSelectedItem()
+                local indx = item and item.indx
+                local m = indx and self.msg and self.msg[indx]
+                if m and m.stash and not m.stash_read then msg = m end
+            end
+            _orig_on_select_msg(self)
+            if not (msg and msg.stash_read) then return end
+            -- Relay only if the local reveal actually placed a marker (an
+            -- empty content roll places none — nothing to share). The spot
+            -- type rides along so the host marker matches the local one.
+            local spot_type
+            if level.map_has_object_spot(msg.stash, "treasure_searched") ~= 0 then
+                spot_type = "treasure_searched"
+            elseif level.map_has_object_spot(msg.stash, "treasure") ~= 0 then
+                spot_type = "treasure"
+            end
+            if not spot_type then return end
+            local hint = "%c[255,255,160,0]" .. game.translate_string(msg.topic_title or "")
+                      .. "\\n%c[default]\\n%c[160,100,100,200]"
+                      .. game.translate_string("st_stash_of") .. " "
+                      .. (self.contact and self.contact.name or "")
+            local a = XrrAlife()
+            if a then a:SendPdaStashReveal(msg.stash, spot_type, hint) end
+        end
+    end
 end
 
 -- Peer-side ranking cache accessor; xrr_patch_task_guards uses it for top-10 task text.
@@ -485,29 +525,32 @@ function on_pda_info(blob)
     end
 end
 
-function on_pda_action(conn, host_item_id, msg_index, action_type)
+-- Host: a peer read a stash message in a looted NPC PDA and revealed box_id.
+-- The peer already ran the vanilla reveal locally (its own marker + a content
+-- roll it discards); here the host assigns the authoritative content. The
+-- map-spot add inside set_random_stash fires the C++ stash seam, which
+-- broadcasts the marker to every peer (the initiator dedupes — its spot
+-- already exists). The wrapped set_random_stash (xrr_net_server) then
+-- eager-spawns the loot so a peer-first open finds it.
+function on_pda_stash_reveal(box_id, spot_type, hint)
     if not XrrIsHost() then return end
-    local info = _pda_cache[host_item_id] or se_load_var(host_item_id, nil, "info")
-    if not (info and info.msg and info.msg[msg_index]) then return end
-    local msg = info.msg[msg_index]
-
-    if action_type == 0 and msg.stash and not msg.stash_read then
-        local hint = "%c[255,255,160,0]" .. game.translate_string(msg.topic_title or "")
-                  .. "\\n%c[default]\\n%c[160,100,100,200]"
-                  .. game.translate_string("st_stash_of") .. " " .. (info.contact and info.contact.name or "")
-        treasure_manager.set_random_stash(nil, hint, nil, msg.stash)
-        msg.stash_read = true
-    elseif action_type == 1 and msg.route and not msg.route_read then
-        txr_routes.open_route(msg.route[1], msg.route[2])
-        msg.route_read = true
+    if not (treasure_manager and treasure_manager.caches) then return end
+    -- false = known treasure box, not yet generated. Anything else (already
+    -- generated / looted / unknown id) rejects the reveal — dedupes two PDAs
+    -- pointing at the same box and guards garbage wire ids.
+    if treasure_manager.caches[box_id] ~= false then
+        log("[xrRazom][PDA] stash reveal rejected: box=" .. tostring(box_id)
+            .. " state=" .. tostring(treasure_manager.caches[box_id]))
+        return
     end
-
-    _pda_cache[host_item_id] = info
-    se_save_var(host_item_id, nil, "info", info)
-
-    local a = XrrAlife()
-    if a then
-        local updated_blob = pack_pda_info(host_item_id, info)
-        a:SendPdaInfo(updated_blob, #updated_blob)
-    end
+    if not (spot_type and spot_type ~= "") then spot_type = "treasure" end
+    -- Suppress the GAME_NEWS echo: the initiating peer already showed its own
+    -- "stash location received" news; the host keeps its local copy only.
+    local mgr = XrrNet()
+    if mgr then mgr:SetNewsBroadcast(false) end
+    local ret = treasure_manager.set_random_stash(spot_type, hint, nil, box_id)
+    if mgr then mgr:SetNewsBroadcast(true) end
+    log("[xrRazom][PDA] stash reveal: box=" .. tostring(box_id)
+        .. " spot=" .. tostring(spot_type)
+        .. " content=" .. (ret and "assigned" or "EMPTY"))
 end

@@ -201,7 +201,9 @@ enum class XrrMsgType : u8
     RANKING_REQUEST       = 0x56,  // peer → host: request ranking list (carries actor rank)
     RANKING_RESPONSE      = 0x57,  // host → peer: top-N ranking entries (opaque Lua blob)
     PDA_INFO              = 0x58,  // host → all: NPC PDA generated info blob
-    PDA_ACTION            = 0x59,  // peer → host: stash/route/rf reveal request
+    PDA_STASH_REVEAL      = 0x59,  // peer → host: stash reveal from a looted NPC PDA
+                                   // (box id + spot type + hint; proto 56 — replaced
+                                   // the never-wired PDA_ACTION form in the same slot)
 
     // --- Containers / world items / world objects / interactables ---
     INTERACT              = 0x5A,  // door/campfire/button activate (paired with JOIN_INTERACTABLES)

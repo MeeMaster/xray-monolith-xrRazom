@@ -405,17 +405,20 @@ static void handle_pda_info(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnPdaInfo", 1);
 }
 
-static void handle_pda_action(lua_State* L, XrrReader& rd,
-                              HSteamNetConnection sender)
+// peer → host: stash reveal from a looted NPC PDA. box_id is a static
+// all.spawn invbox id (identity on both machines); the handler validates it
+// against treasure_manager.caches before assigning content.
+static void handle_pda_stash_reveal(lua_State* L, XrrReader& rd)
 {
-    u32 host_item_id = rd.r_u32();
-    u8  msg_index    = rd.r_u8();
-    u8  action_type  = rd.r_u8();
-    lua_pushnumber(L, static_cast<lua_Number>(sender));
-    lua_pushnumber(L, host_item_id);
-    lua_pushnumber(L, msg_index);
-    lua_pushnumber(L, action_type);
-    xrr_lua_call_safe(L, "OnPdaAction", 4);
+    u32        box_id    = rd.r_u32();
+    XrrStrView spot_type = rd.r_str();
+    XrrStrView hint      = rd.r_str();
+    lua_pushnumber(L, box_id);
+    lua_pushlstring(L, spot_type.ptr, spot_type.len);
+    lua_pushlstring(L, hint.ptr, hint.len);
+    Msg("[xrRazom][PDA] PDA_STASH_REVEAL box=%u spot=%.*s",
+        box_id, (int)spot_type.len, spot_type.ptr);
+    xrr_lua_call_safe(L, "OnPdaStashReveal", 3);
 }
 
 // host → peer: RF-receiver frequency table. Opaque blob — xrr_patch_radio unpacks
@@ -453,7 +456,7 @@ bool xrr_dispatch_pda_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::RANKING_REQUEST:      handle_ranking_request(L, rd, sender); return true;
     case XrrMsgType::RANKING_RESPONSE:     handle_ranking_response(L, rd); return true;
     case XrrMsgType::PDA_INFO:             handle_pda_info(L, rd); return true;
-    case XrrMsgType::PDA_ACTION:           handle_pda_action(L, rd, sender); return true;
+    case XrrMsgType::PDA_STASH_REVEAL:     handle_pda_stash_reveal(L, rd); return true;
     case XrrMsgType::RF_BIND:              handle_rf_bind(L, rd); return true;
     default: return false;
     }
