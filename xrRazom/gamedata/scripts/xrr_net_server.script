@@ -358,6 +358,17 @@ function xrr_get_trader_cfg(npc_id)
     return trade_manager.get_trade_profile(npc_id, "cfg_ltx") or ""
 end
 
+-- Host: peer asked to detach an addon from a weapon inside a box/corpse
+-- (CONTAINER_DELTA action 2 — xrr_host_container_detach_addon resolved the
+-- weapon id). Run the untouched vanilla detach; the spawns land in the
+-- container and the content push carries the result back to every peer.
+function xrr_host_on_container_detach(item_id, typ)
+    local obj = level.object_by_id(item_id)
+    if obj then
+        utils_item.detach_addon(obj, nil, typ)
+    end
+end
+
 -- ============================================================
 -- PDA RANKINGS / NPC MESSAGES (host handlers)
 -- ============================================================
@@ -389,3 +400,4 @@ _G.xrr_prepare_trader_stock = xrr_prepare_trader_stock
 _G.xrr_get_trader_cfg       = xrr_get_trader_cfg
 _G.OnRankingRequest          = OnRankingRequest
 _G.OnPdaAction               = OnPdaAction
+_G.xrr_host_on_container_detach = xrr_host_on_container_detach

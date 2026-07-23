@@ -866,6 +866,11 @@ static void lua_world_mark_planted_explosive(XrrWorldFacade*, u32 id)
 static void lua_world_broadcast_container(XrrWorldFacade*, u16 id, u8 kind)
 { xrr_broadcast_container_contents(id, kind); }
 
+// Peer → host: detach a weapon addon inside a box/corpse (xrr_patch_client
+// wrap of utils_item.detach_addon). typ: 0=scope, 1=sil, 2=gl.
+static void lua_world_send_container_detach(XrrWorldFacade*, u16 cont_id, u16 wpn_id, u8 typ)
+{ xrr_send_container_detach_addon(cont_id, wpn_id, typ); }
+
 static void lua_world_send_peer_stash_cleaned(XrrWorldFacade*, u32 host_id)
 { XrrPdaSync::send_peer_stash_remove(host_id, "treasure"); }
 
@@ -1085,6 +1090,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendPeerStashDeploy",      &lua_world_send_peer_stash_deploy)
             .def("SendPeerStashCleaned",     &lua_world_send_peer_stash_cleaned)
             .def("BroadcastContainerContents", &lua_world_broadcast_container)
+            .def("SendContainerDetach",      &lua_world_send_container_detach)
             .def("SendPeerMinePlant",        &lua_world_send_peer_mine_plant)
             .def("SendMineSync",             &lua_world_send_mine_sync)
             .def("SendMineSyncTo",           &lua_world_send_mine_sync_to)

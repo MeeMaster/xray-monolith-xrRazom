@@ -106,11 +106,26 @@ static void handle_container_contents(lua_State* L, XrrReader& rd)
     }
 }
 
-static void handle_container_delta(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
+static void handle_container_delta(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
     const u8  action  = rd.r_u8();
     const u8  kind    = rd.r_u8();
     const u32 cont_id = rd.r_u32();
+
+    // Action 2 — DETACH_ADDON: peer → host request, never relayed. The host
+    // runs the vanilla detach; the result reaches every peer through the
+    // container content push, not through this message.
+    if (action == 2)
+    {
+        const u8 typ = rd.r_u8();
+        XrrItemSnapshot snap;
+        if (!snap.read(rd)) return;
+        auto* mgr = XrrNetManager::get();
+        if (mgr && mgr->is_host())
+            xrr_host_container_detach_addon(L, sender, kind, static_cast<u16>(cont_id), typ, snap);
+        return;
+    }
+
     XrrItemSnapshot snap;
     if (!snap.read(rd)) return;
 

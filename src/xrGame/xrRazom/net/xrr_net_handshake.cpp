@@ -175,7 +175,9 @@
 //      modified weapon no longer reverts to naked on the host (save-load).
 //  54: new TASK_ENEMY_SPOT (0x9E) — assault-task "Unknown enemy" red squad
 //      spot relayed host → peers (edge + 5 s keepalive, peer-side 15 s TTL).
-static constexpr u8 XRR_PROTOCOL_VERSION = 54;
+//  55: CONTAINER_DELTA action 2 (DETACH_ADDON) — peer asks host to detach a
+//      weapon addon inside a box/corpse (payload: typ byte + weapon snapshot).
+static constexpr u8 XRR_PROTOCOL_VERSION = 55;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag

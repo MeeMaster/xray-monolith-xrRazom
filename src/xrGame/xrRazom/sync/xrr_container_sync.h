@@ -7,6 +7,7 @@
 
 struct XrrReader;
 struct XrrItemSnapshot;
+struct lua_State;
 class  CSE_Abstract;
 class  CALifeSimulator;
 
@@ -66,6 +67,27 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
 // kind: 0=inventory box, 1=corpse.
 void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
                                const XrrItemSnapshot& snap);
+
+// ── Container addon detach (CONTAINER_DELTA action 2) ───────────────────────
+// A peer cannot detach a weapon addon inside a box/corpse locally: the detach
+// path needs alife spawns (the scope item, plus the section-swap weapon clone)
+// that the client alife-spawn gate blocks for non-actor parents.
+
+// Peer → host: forward the detach intent. typ: 0=scope, 1=sil, 2=gl. The
+// container id is mapped local→host the same way xrr_notify_container_move
+// does; the weapon travels as a snapshot (container items have no id map).
+void xrr_send_container_detach_addon(u16 cont_local_id, u16 wpn_local_id, u8 typ);
+
+// Host: find the matching weapon (same section+condition matcher as TAKE) and
+// run the untouched vanilla detach via Lua (_G.xrr_host_on_container_detach →
+// utils_item.detach_addon). The resulting spawns land in the container, so the
+// box dirty-push rebroadcasts boxes automatically (fast-tracked past the
+// loot-quiet deferral); corpses get an explicit deferred broadcast. On any
+// failure the requesting peer gets a corrective contents send — it released
+// its weapon copy optimistically and must be restored.
+void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
+                                     u8 kind, u16 cont_id,
+                                     u8 typ, const XrrItemSnapshot& snap);
 
 // Force-destroy a game_object via GE_DESTROY when its alife entity is gone.
 void xrr_force_destroy_object(u16 id);

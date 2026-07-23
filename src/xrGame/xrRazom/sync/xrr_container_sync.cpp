@@ -8,6 +8,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_lua_call.h"
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "InventoryBox.h"
@@ -756,6 +757,49 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
 // TAKE: find first item matching section + condition, release it.
 // PUT:  spawn item in container, defer property application.
 
+// Shared matcher — first live container item whose section matches the
+// snapshot and whose condition is within 2%. Used by TAKE and by the host
+// side of the addon-detach request (both resolve a peer-named item without
+// an id map).
+static u16 find_matching_container_item(CObject* cont_obj, u8 kind,
+                                        const XrrItemSnapshot& snap)
+{
+    const CALifeSimulator* alife_ro = ai().get_alife();
+    auto matches = [&](u16 id) -> bool {
+        CObject* obj = Level().Objects.net_Find(id);
+        CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
+        if (!itm) return false;
+        // Skip items already mid-teardown so a same-section burst ("Take All"
+        // on a stash of duplicates) selects distinct objects instead of
+        // re-selecting one whose async destroy is already queued — see the
+        // pending-release guard comment above (InventoryBox.cpp:70 CTD).
+        if (obj->getDestroy())                                 return false;
+        if (is_pending_release(id))                            return false;
+        if (alife_ro && !alife_ro->objects().object(id, true)) return false;  // CSE already freed
+        if (xr_strcmp(itm->object().cNameSect().c_str(), snap.section.c_str()) != 0)
+            return false;
+        float diff = itm->GetCondition() - snap.condition;
+        if (diff < 0) diff = -diff;
+        return diff < 0.02f;
+    };
+
+    if (kind == 0)
+    {
+        CInventoryBox* box = smart_cast<CInventoryBox*>(cont_obj);
+        if (!box) return u16(-1);
+        for (u16 id : box->m_items)
+            if (matches(id)) return id;
+    }
+    else
+    {
+        CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj);
+        if (!owner) return u16(-1);
+        for (PIItem item : owner->inventory().m_all)
+            if (item && matches(item->object().ID())) return item->object().ID();
+    }
+    return u16(-1);
+}
+
 void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
                                const XrrItemSnapshot& snap)
 {
@@ -766,51 +810,9 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
         return;
     }
 
-    const CALifeSimulator* alife_ro = ai().get_alife();
-    auto find_matching_id = [&](auto&& iterate_ids) -> u16 {
-        u16 found = u16(-1);
-        iterate_ids([&](u16 id) -> bool {
-            CObject* obj = Level().Objects.net_Find(id);
-            CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
-            if (!itm) return false;
-            // Skip items already mid-teardown so a same-section burst ("Take All"
-            // on a stash of duplicates) selects distinct objects instead of
-            // re-selecting one whose async destroy is already queued — see the
-            // pending-release guard comment above (InventoryBox.cpp:70 CTD).
-            if (obj->getDestroy())                                 return false;
-            if (is_pending_release(id))                            return false;
-            if (alife_ro && !alife_ro->objects().object(id, true)) return false;  // CSE already freed
-            if (xr_strcmp(itm->object().cNameSect().c_str(), snap.section.c_str()) != 0)
-                return false;
-            float diff = itm->GetCondition() - snap.condition;
-            if (diff < 0) diff = -diff;
-            if (diff < 0.02f) { found = id; return true; }
-            return false;
-        });
-        return found;
-    };
-
     if (action == 0) // TAKE
     {
-        u16 found_id = u16(-1);
-        if (kind == 0)
-        {
-            CInventoryBox* box = smart_cast<CInventoryBox*>(cont_obj);
-            if (!box) return;
-            found_id = find_matching_id([&](auto&& visit) {
-                for (u16 id : box->m_items) if (visit(id)) break;
-            });
-        }
-        else
-        {
-            CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj);
-            if (!owner) return;
-            found_id = find_matching_id([&](auto&& visit) {
-                for (PIItem item : owner->inventory().m_all)
-                    if (item && visit(item->object().ID())) break;
-            });
-        }
-
+        const u16 found_id = find_matching_container_item(cont_obj, kind, snap);
         if (found_id != u16(-1))
         {
             // Mark BEFORE releasing so the next delta in the same burst can't
@@ -837,6 +839,139 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
             s_suppressed_items[se->ID] = Device.dwTimeGlobal;
         }
     }
+}
+
+// ── Container addon detach (CONTAINER_DELTA action 2) ───────────────────────
+
+void xrr_send_container_detach_addon(u16 cont_local_id, u16 wpn_local_id, u8 typ)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host())
+        return;
+
+    CObject* cont_obj = Level().Objects.net_Find(cont_local_id);
+    const u8 kind = cont_obj ? classify_container(cont_obj) : u8(0xFF);
+    if (kind == 0xFF)
+    {
+        Msg("[xrRazom] container_detach: id=%u is not a container", cont_local_id);
+        return;
+    }
+
+    CObject* wpn_obj = Level().Objects.net_Find(wpn_local_id);
+    CInventoryItem* itm = wpn_obj ? smart_cast<CInventoryItem*>(wpn_obj) : nullptr;
+    if (!itm)
+        return;
+
+    // Multiclick guard: the first click already forwarded this detach and
+    // queued the local release below — drop repeats on the dying object.
+    if (wpn_obj->getDestroy() || is_pending_release(wpn_local_id))
+        return;
+
+    // Same local→host container-id mapping as xrr_notify_container_move.
+    u32 host_id = cont_local_id;
+    if (kind == 1)
+    {
+        const u32 hid = mgr->mirrors().host_id_including_dead(cont_local_id);
+        if (hid != 0) host_id = hid;
+    }
+    else
+    {
+        const u32 hid = XrrPdaSync::stash_host_id(cont_local_id);
+        if (hid != 0) host_id = hid;
+    }
+
+    XrrWriter w;
+    w.w_u8(2);            // action 2 = DETACH_ADDON
+    w.w_u8(kind);
+    w.w_u32(host_id);
+    w.w_u8(typ);
+    XrrItemSnapshot::from_item(itm).write(w);
+    mgr->send_up_or_fanout(XrrMsgType::CONTAINER_DELTA, w.buf);
+
+    // Optimistic local removal — the pre-detach weapon must not stay takeable
+    // while the host round-trips: a take of the ghost can't match host-side
+    // post-detach (the section swapped), so it would dupe. Same optimistic-
+    // mutation model the take path uses; if the host fails to match, its
+    // corrective contents send restores the weapon.
+    mark_pending_release(wpn_local_id);
+    container_release_item(wpn_local_id);
+    xrr_schedule_container_refresh(cont_local_id);
+}
+
+// Boxes with a host-executed addon detach in flight. The detach releases the
+// old weapon, which fires xrr_on_box_item_removed — without this window that
+// stamps the box "actively looted" and defers the result push by the quiet
+// interval, which is exactly the delay that kept the peer's stale weapon
+// interactable. Removals inside the window skip the loot-activity stamp;
+// a genuinely concurrent take of another item in the same box during the
+// detach round-trip is far rarer than the detach itself.
+static xr_map<u16, u32> s_recent_detach_boxes;
+static constexpr u32 DETACH_WINDOW_MS = 1500;
+
+static bool in_detach_window(u16 box_id)
+{
+    auto it = s_recent_detach_boxes.find(box_id);
+    if (it == s_recent_detach_boxes.end())
+        return false;
+    if (Device.dwTimeGlobal - it->second >= DETACH_WINDOW_MS)
+    {
+        s_recent_detach_boxes.erase(it);
+        return false;
+    }
+    return true;
+}
+
+void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
+                                     u8 kind, u16 cont_id,
+                                     u8 typ, const XrrItemSnapshot& snap)
+{
+    CObject* cont_obj = Level().Objects.net_Find(cont_id);
+    if (!cont_obj)
+    {
+        Msg("[xrRazom] container_detach: container not found id=%u", cont_id);
+        return;
+    }
+
+    // The peer released its weapon copy optimistically on click — every early
+    // exit below must send it the real contents back, or the weapon stays
+    // missing on its side. Deferred (not immediate) so a duplicate request
+    // arriving right behind a successful one serializes the settled post-
+    // detach box, not the mid-swap state.
+    const u16 wpn_id = find_matching_container_item(cont_obj, kind, snap);
+    static const char* const typ_names[] = { "scope", "sil", "gl" };
+
+    if (wpn_id == u16(-1) || typ > 2)
+    {
+        Msg("[xrRazom] container_detach: no match for [%s] typ=%u in id=%u — corrective send",
+            snap.section.c_str(), typ, cont_id);
+        xrr_schedule_deferred_box_send(sender, cont_id, false, kind, false);
+        return;
+    }
+
+    lua_pushnumber(L, wpn_id);
+    lua_pushstring(L, typ_names[typ]);
+    if (!xrr_lua_call_safe(L, "xrr_host_on_container_detach", 2))
+    {
+        Msg("[xrRazom] container_detach: xrr_host_on_container_detach missing/failed");
+        xrr_schedule_deferred_box_send(sender, cont_id, false, kind, false);
+        return;
+    }
+
+    // Boxes rebroadcast themselves: the detached addon and the section-swapped
+    // weapon clone enter the box through CInventoryBox::OnEvent, which marks it
+    // dirty (xrr_on_box_item_added) for the debounced content push — kept quick
+    // by the detach window above. Corpses have no such hook — schedule the
+    // deferred broadcast explicitly.
+    if (kind == 0)
+        s_recent_detach_boxes[cont_id] = Device.dwTimeGlobal;
+    else
+        xrr_schedule_corpse_broadcast(cont_id);
+
+    // The HOST's own open container UI: peers refresh through reconcile, but
+    // this mutation never crossed the host's UI — without this the host keeps
+    // showing the stale scoped weapon (dead icon) until reopen. Same refresh
+    // the host already gets when a peer takes an item (handle_container_delta).
+    xrr_schedule_container_refresh(cont_id);
 }
 
 // ── Deferred corpse broadcast (host-side) ───────────────────────────────────
@@ -893,7 +1028,7 @@ static constexpr u32 BOX_PUSH_HARDCAP_MS  = 4000;  // never starve a pending pus
 
 void xrr_mark_container_synced(u16 box_id)    { s_synced_containers.insert(box_id); }
 bool xrr_is_container_synced(u16 box_id)      { return s_synced_containers.count(box_id) > 0; }
-void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_pending_box_loot.clear(); s_pending_release.clear(); s_box_push_dirty.clear(); s_box_loot_activity.clear(); s_pending_contents.clear(); }
+void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_pending_box_loot.clear(); s_pending_release.clear(); s_box_push_dirty.clear(); s_box_loot_activity.clear(); s_pending_contents.clear(); s_recent_detach_boxes.clear(); }
 
 // ── Outbound sends ──────────────────────────────────────────────────────────
 
@@ -1098,6 +1233,9 @@ void xrr_on_box_item_removed(u16 box_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
+    // A host-executed addon detach removes the old weapon itself — that must
+    // not read as "peer is looting" and quiet-defer the result push.
+    if (in_detach_window(box_id)) return;
     s_box_loot_activity[box_id] = Device.dwTimeGlobal;
 }
 

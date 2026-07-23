@@ -16,6 +16,7 @@ local XRR_SLEEPBAG_STUB_ID = 65535
 
 local _old_item_parts_evaluate = item_parts.evaluate_parts
 local _old_item_parts_func_disassembly = item_parts.func_disassembly
+local _old_utils_item_detach_addon = utils_item.detach_addon
 
 function apply()
     -- Bar arena is host-authoritative; a second state machine running on the peer
@@ -130,6 +131,25 @@ function apply()
         then
             return _old_item_parts_evaluate(obj)
         end
+    end
+
+    -- Host-authoritative: detaching an addon from a weapon inside a box/corpse
+    -- needs alife spawns the client gate blocks — the detached addon parents to
+    -- the CONTAINER, and section-swap weapons (wpn_x_acog → wpn_x) clone through
+    -- alife():register; both return nil on the peer (alife_clone_weapon CTD).
+    -- Forward the intent to the host instead; the container content push brings
+    -- the result back. Actor-inventory detach stays local (actor-parented
+    -- spawns are exempt from the gate).
+    utils_item.detach_addon = function(wpn, addon, typ, ignore)
+        local parent = wpn and wpn:parent()
+        if parent and parent:id() ~= AC_ID then
+            local typ_code = (typ == "scope" and 0) or (typ == "sil" and 1) or (typ == "gl" and 2)
+            if typ_code then
+                XrrWorld():SendContainerDetach(parent:id(), wpn:id(), typ_code)
+            end
+            return
+        end
+        return _old_utils_item_detach_addon(wpn, addon, typ, ignore)
     end
 
     -- Host-authoritative: container items lack part-conditions (vanilla CTDs on
