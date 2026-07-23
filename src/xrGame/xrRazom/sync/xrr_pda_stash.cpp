@@ -194,9 +194,19 @@ namespace
             // the map location died with the old world. The spot itself must
             // still be placed for the dedupe to hold; otherwise fall through
             // and re-place it from this (join-bulk) add.
-            if (ai().get_alife() && ai().alife().objects().object(existing->second, true)
-                && Level().MapManager().HasMapLocation(spot_ss, existing->second))
+            CSE_Abstract* anchor_se = ai().get_alife()
+                ? ai().alife().objects().object(existing->second, true)
+                : nullptr;
+            if (anchor_se && Level().MapManager().HasMapLocation(spot_ss, existing->second))
+            {
+                // Case-3 diagnostics: this early-return is the only branch that
+                // can swallow an add with a STALE anchor (tracked id recycled by
+                // an unrelated object after a world reload) — the logged section
+                // exposes that instantly (a recycled slot won't be a stash box).
+                Msg("[xrRazom][PDA] apply_stash_add: dedupe host=%u spot=%s anchor=%u sec=%s",
+                    host_id, spot, existing->second, anchor_se->s_name.c_str());
                 return;
+            }
         }
 
         bool spawned_fresh = false;
@@ -230,6 +240,14 @@ namespace
             }
             Msg("[xrRazom][PDA] apply_stash_add: placed host=%u anchor=%u spot=%s label=%s",
                 host_id, anchor_id, spot, label);
+        }
+        else
+        {
+            // Anchor resolved and its spot already exists — benign idempotent
+            // re-add. Logged so a bulk entry with NO apply_stash_add line at all
+            // reads unambiguously as "never processed".
+            Msg("[xrRazom][PDA] apply_stash_add: refresh host=%u anchor=%u spot=%s fresh=%d",
+                host_id, anchor_id, spot, spawned_fresh ? 1 : 0);
         }
         slots[spot] = anchor_id;
     }
@@ -434,7 +452,13 @@ void invalidate_stale_stash_anchors()
         for (auto sit = it->second.begin(); sit != it->second.end(); )
         {
             if (!ai().get_alife() || !ai().alife().objects().object(sit->second, true))
+            {
+                // Case-3 diagnostics: pair with the later apply_stash_add line —
+                // a "pruned" with no matching re-add afterwards is the lost stash.
+                Msg("[xrRazom][PDA] stash anchor pruned: host=%u spot=%s anchor=%u",
+                    it->first, sit->first.c_str(), sit->second);
                 sit = it->second.erase(sit);
+            }
             else
                 ++sit;
         }
