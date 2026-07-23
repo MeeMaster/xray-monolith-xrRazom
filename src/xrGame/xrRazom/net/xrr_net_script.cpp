@@ -866,6 +866,14 @@ static void lua_world_mark_planted_explosive(XrrWorldFacade*, u32 id)
 static void lua_world_broadcast_container(XrrWorldFacade*, u16 id, u8 kind)
 { xrr_broadcast_container_contents(id, kind); }
 
+// Peer → host: solicit authoritative container contents on open. Anomaly's
+// ui_inventory opens inventory boxes straight from physic_object_on_use_callback
+// — never through CUIGameSP::StartCarBody, where the engine-side request hook
+// lives — so the Lua open seam calls in here. Self-gates (session active, not
+// host) and debounces via the synced-container TTL.
+static void lua_world_request_container(XrrWorldFacade*, u16 id, u8 kind)
+{ xrr_request_container_open(id, kind == 1); }
+
 // Peer → host: detach a weapon addon inside a box/corpse (xrr_patch_client
 // wrap of utils_item.detach_addon). typ: 0=scope, 1=sil, 2=gl.
 static void lua_world_send_container_detach(XrrWorldFacade*, u16 cont_id, u16 wpn_id, u8 typ)
@@ -1100,6 +1108,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendPeerStashDeploy",      &lua_world_send_peer_stash_deploy)
             .def("SendPeerStashCleaned",     &lua_world_send_peer_stash_cleaned)
             .def("BroadcastContainerContents", &lua_world_broadcast_container)
+            .def("RequestContainerContents", &lua_world_request_container)
             .def("SendContainerDetach",      &lua_world_send_container_detach)
             .def("SendPeerMinePlant",        &lua_world_send_peer_mine_plant)
             .def("SendMineSync",             &lua_world_send_mine_sync)
