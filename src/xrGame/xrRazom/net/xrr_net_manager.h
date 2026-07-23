@@ -732,6 +732,17 @@ private:
     // transitions that reached NO earlier seam (silent engine changers /
     // change_level_now).
     bool                m_transition_notice_sent{ false };
+    // A host level change is injected and not yet live. Guards
+    // handle_peer_level_request so only ONE changer request is acted on per
+    // transition: set at inject time (catches a second peer hitting the same
+    // changer in the same dispatch batch) and in on_host_level_change (the
+    // host's own direct changer). A request that instead sat in the inbound
+    // queue THROUGH the transition load is dropped separately by purging the
+    // queue in set_game_loaded — the queue survives the load and drains only
+    // after the gate reopens, which re-ran a transition the group already made
+    // (double load screen for everyone, 2026-07-22 incident). Cleared when the
+    // new level goes live.
+    bool                m_level_change_in_flight{ false };
     u32                 m_peer_save_load_cooldown_ms{ 0 };
 
     XrrPendingJoin      m_pending_join;

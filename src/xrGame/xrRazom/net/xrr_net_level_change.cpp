@@ -346,8 +346,9 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     // Mark a transition in progress so set_game_loaded(true) arms the broadcast
     // settle when the host's new level goes live (distinguishes transition from
     // initial join). Close the gate now; set_game_loaded re-arms the deadline.
-    m_host_post_transition = true;
-    m_broadcast_resume_at  = 0;
+    m_host_post_transition  = true;
+    m_level_change_in_flight = true;   // drop further changer requests until live
+    m_broadcast_resume_at   = 0;
 
     Msg("[xrRazom] Host level change: broadcast done, state reset for %s.", level_name);
 }
@@ -619,6 +620,18 @@ bool XrrNetManager::handle_peer_level_request(u16 gvid, u32 lvid,
 {
     if (!m_is_host) return false;
 
+    // A change is already injected and not yet live — drop extra changer
+    // requests until it completes. Catches a second peer hitting the same
+    // changer in the same dispatch batch (before on_host_level_change flips
+    // the gate). A request that instead sat in the queue THROUGH the load is
+    // dropped earlier by the queue purge in set_game_loaded. One transition
+    // per changer contact.
+    if (m_level_change_in_flight)
+    {
+        Msg("[xrRazom] PEER_LEVEL_REQUEST: level change already in flight — dropped");
+        return false;
+    }
+
     // Wire-controlled gvid — bounds-check before vertex() (same guard as
     // apply_teleport_filtered) or a malformed packet OOB-reads the graph.
     if (gvid >= ai().game_graph().header().vertex_count())
@@ -630,6 +643,7 @@ bool XrrNetManager::handle_peer_level_request(u16 gvid, u32 lvid,
     const CGameGraph::CVertex* gv = ai().game_graph().vertex(gvid);
     if (!gv) return false;
     LPCSTR level_name = *ai().game_graph().header().level(gv->level_id()).name();
+
     Msg("[xrRazom] Received PEER_LEVEL_REQUEST: level=%s gvid=%u lvid=%u — injecting M_CHANGE_LEVEL.",
         level_name, (u32)gvid, lvid);
 
@@ -641,5 +655,10 @@ bool XrrNetManager::handle_peer_level_request(u16 gvid, u32 lvid,
     p.w_vec3(pos);
     p.w_vec3(angles);
     Level().Send(p, net_flags(TRUE));
+
+    // Close the in-flight gate now — on_host_level_change won't run until the
+    // engine processes this M_CHANGE_LEVEL next frame, so a second request in
+    // this same dispatch batch would otherwise inject a duplicate transition.
+    m_level_change_in_flight = true;
     return true;
 }

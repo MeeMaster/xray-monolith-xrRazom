@@ -276,6 +276,15 @@ void XrrNetManager::set_game_loaded(bool loaded)
             m_host_post_transition = false;
             Msg("[xrRazom] HOST: post-transition broadcast settle armed (+%u ms)",
                 XRR_TRANSITION_SETTLE_MS);
+
+            // The inbound queue survives the transition load (dispatch is gated
+            // off while game_loaded is false) and drains now that the gate is
+            // reopening. Any PEER_LEVEL_REQUEST still queued references the level
+            // we just left — acting on it re-runs a transition the group already
+            // made (double load screen, 2026-07-22 incident). Drop them before
+            // the first post-transition dispatch, and reopen the in-flight gate.
+            m_rpc.purge_type(XrrMsgType::PEER_LEVEL_REQUEST);
+            m_level_change_in_flight = false;
         }
     }
     if (!loaded)
@@ -1509,10 +1518,11 @@ void XrrNetManager::end_session()
     m_last_sent_condition_blob.clear();
     m_pending_actor_shots = 0;   // drop any un-flushed local-actor shells (ACTOR_SHOTS)
     // Level-transition load-screen hold + host broadcast-settle state.
-    m_pending_world_sync   = false;
-    m_join_bulk_received   = false;
-    m_host_post_transition = false;
-    m_broadcast_resume_at  = 0;
+    m_pending_world_sync    = false;
+    m_join_bulk_received    = false;
+    m_host_post_transition  = false;
+    m_level_change_in_flight = false;
+    m_broadcast_resume_at   = 0;
     m_deferred_client_ready.clear();
     clear_pending_restore();
     xrr_clear_synced_containers();

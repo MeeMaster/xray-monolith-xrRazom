@@ -982,6 +982,10 @@ public:
     // game-loaded gate so the peer can join from the main menu.
     void dispatch_pending_join(lua_State* L);
     void flush();
+    // Drop every queued (and budget-deferred) message of one type. Used to
+    // discard level-scoped requests (PEER_LEVEL_REQUEST) that a host transition
+    // made stale but that survived the load in the inbound queue.
+    void purge_type(XrrMsgType type);
     u32  queue_size() const { std::lock_guard<std::mutex> lk(m_mutex); return (u32)m_queue.size() + (u32)m_deferred.size(); }
 
     // Called from dispatch_pending — exposed for XrrNetManager to call directly for HELLO

@@ -339,6 +339,33 @@ void XrrRpcDispatcher::flush()
     m_deferred.clear();
 }
 
+void XrrRpcDispatcher::purge_type(XrrMsgType type)
+{
+    const u8 want = static_cast<u8>(type);   // data[0] is the prepended type byte
+    std::lock_guard<std::mutex> lk(m_mutex);
+
+    // std::queue has no erase — rebuild keeping everything except `want`.
+    u32 dropped = 0;
+    std::queue<XrrRawMessage> kept;
+    while (!m_queue.empty())
+    {
+        XrrRawMessage& m = m_queue.front();
+        if (!m.data.empty() && m.data[0] == want) ++dropped;
+        else kept.push(std::move(m));
+        m_queue.pop();
+    }
+    std::swap(m_queue, kept);
+
+    for (auto it = m_deferred.begin(); it != m_deferred.end(); )
+    {
+        if (!it->data.empty() && it->data[0] == want) { ++dropped; it = m_deferred.erase(it); }
+        else ++it;
+    }
+
+    if (dropped)
+        Msg("[xrRazom][RPC] purged %u queued %s message(s)", dropped, xrr_msg_type_name(want));
+}
+
 // ── Outbound ──────────────────────────────────────────────────────────────────
 
 void XrrRpcDispatcher::send_reliable(HSteamNetConnection conn,
