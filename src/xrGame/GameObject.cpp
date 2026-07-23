@@ -998,6 +998,15 @@ BOOL CGameObject::TestServerFlag(u32 Flag) const
 	return (m_server_flags.test(Flag));
 }
 
+// xrRazom: m_server_flags is a copy of the SE's flags captured in net_Spawn.
+// World-item mirrors clear flCanSave on their SE (save-path exclusion), which
+// this capture would leak into live consumers (CGrenade::Useful) —
+// xrr_on_object_net_spawn repairs the cached bit through this setter.
+void CGameObject::SetServerFlag(u32 Flag, BOOL value)
+{
+	m_server_flags.set(Flag, value);
+}
+
 void CGameObject::add_visual_callback(visual_callback* callback)
 {
 	if (!smart_cast<IKinematics*>(Visual())) return;

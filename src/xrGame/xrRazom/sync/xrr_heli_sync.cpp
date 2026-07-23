@@ -436,6 +436,16 @@ void xrr_handle_heli_spawn(XrrReader& rd)
     CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1));
     if (!se) { Msg("![xrRazom][heli] mint failed: spawn_item(%s) returned null", section); return; }
 
+    // Host-authoritative mirror — never serialize into the peer's local save
+    // (matches mirror/proxy/world-object/stash/ground-item flCanSave policy).
+    // The mirror map is session-local and cleared before the cross-level
+    // transition autosave, so a saved copy resurrects untracked as a ghost
+    // heli next to the host's re-mint. Cleared after spawn_item so the
+    // create() path never sees FALSE; no live m_server_flags consumer exists
+    // for helis (unlike grenades), so no cache repair is needed.
+    if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+        ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+
     if (CSE_Visual* v = smart_cast<CSE_Visual*>(se))
         if (visual[0]) v->set_visual(visual);
 

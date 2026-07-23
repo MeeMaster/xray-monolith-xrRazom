@@ -23,6 +23,7 @@
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "alife_time_manager.h"
+#include "xrServer_Objects_ALife.h"  // CSE_ALifeObject::flCanSave (ground-drop save exclusion)
 #include "inventory_item.h"
 #include "PhysicsShellHolder.h"
 #include "ai_object_location.h"
@@ -1286,6 +1287,19 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     u32 lvid = go ? go->ai_location().level_vertex_id() : 0;
     u16 gvid = go ? go->ai_location().game_vertex_id() : 0;
 
+    // Once on the ground the item is host-authoritative: the host spawns its own
+    // copy below and re-sends it (JOIN_WORLD_ITEMS / WORLD_ITEM_SPAWN) after
+    // every transition / rejoin. Exclude the local copy from the peer's saves —
+    // otherwise the cross-level transition autosave resurrects it alongside the
+    // host's re-send (ground-item dupe on return). The live CObject's cached
+    // m_server_flags copy is untouched (no respawn happens here), so grenade
+    // Useful()/pickup behaviour is unchanged; xrr_on_actor_item_take restores
+    // the SE flag if this peer picks the item back up.
+    if (const CALifeSimulator* alife = ai().get_alife())
+        if (CSE_Abstract* se = alife->objects().object(obj_id, true))
+            if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+                ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+
     // World-item channel: host materializes the alife item so other peers see it.
     // Full snapshot — the host bakes it into the spawned CSE, so a dropped
     // modified weapon keeps addons/upgrades/ammo through a host save-load.
@@ -1323,6 +1337,17 @@ void xrr_on_actor_item_take(CInventoryItem* item)
 
     const u16 obj_id       = item->object().ID();
     const u32 peer_item_id = static_cast<u32>(obj_id);
+
+    // Entering the actor's inventory: make the SE saveable again. Ground-item
+    // mirrors and re-picked own drops carry flCanSave=FALSE from the world-item
+    // channel (host-authoritative while on the ground); left FALSE, the item
+    // would silently vanish from the peer's own saves (inventory children are
+    // can_save-filtered too). No-op for items that never went through the
+    // ground channel.
+    if (const CALifeSimulator* alife = ai().get_alife())
+        if (CSE_Abstract* se = alife->objects().object(obj_id, true))
+            if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+                ao->m_flags.set(CSE_ALifeObject::flCanSave, TRUE);
 
     // Trader transfer (live NPC → actor), container transfer (box / corpse →
     // actor), or "Send To" gift (peer spawned the item straight into inventory):

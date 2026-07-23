@@ -630,6 +630,20 @@ static u16 spawn_ground_item(u32 host_item_id, const char* section,
         am->a_elapsed = ammo_elapsed;
     }
 
+    // Host-authoritative ground mirror — never serialize into the peer's local
+    // save (matches mirror/proxy/world-object/stash flCanSave policy). It is
+    // re-synced via JOIN_WORLD_ITEMS / WORLD_ITEM_SPAWN every session; a saved
+    // copy resurrects untracked (the mirror map is session-local and cleared
+    // before the transition autosave) and duplicates the host's re-send when
+    // the players return to the level. The live CObject's cached m_server_flags
+    // copy is repaired back to TRUE in xrr_on_object_net_spawn so the one live
+    // flCanSave consumer (CGrenade::Useful → pickup gating + grenade-danger
+    // checks in Actor_Feel) keeps vanilla behaviour; the save writer reads the
+    // SE, not that cache. xrr_on_actor_item_take restores the SE flag when the
+    // peer picks the item up into its inventory.
+    if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+        ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+
     xrr_mirror_map_record(host_item_id, se->ID);
 
     CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);

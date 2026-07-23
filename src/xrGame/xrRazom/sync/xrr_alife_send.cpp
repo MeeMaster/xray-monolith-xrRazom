@@ -8,6 +8,7 @@
 #include "xrr_world_items.h"
 #include "xrr_world_objects.h"
 #include "xrr_destroyable_sync.h"  // xrr_destroyed_prune (id-recycle guard)
+#include "xrr_mirror_map.h"        // xrr_local_to_host_item_id (flCanSave cache repair)
 #include "xrr_sync_uid.h"          // never-recycled NPC identity (lifecycle wire key)
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
@@ -238,7 +239,20 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     xrr_destroyed_prune(obj->ID());
 
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+    if (!mgr || !mgr->is_session_active()) return;
+
+    // Peer: world-item / world-object mirrors spawn with flCanSave=FALSE on the
+    // SE (save-path exclusion, see spawn_ground_item), but net_Spawn just copied
+    // that into the CObject's m_server_flags cache — whose flCanSave bit
+    // CGrenade::Useful reads live (Actor_Feel pickup gating + grenade-danger
+    // reactions). Repair the cached bit so ground mirrors behave exactly like
+    // vanilla items; the save writer reads the SE, never this cache. Fires on
+    // the initial spawn and on every later offline→online cycle. No-op for
+    // identity-linked all.spawn items (their SE flag stays TRUE).
+    if (!mgr->is_host() && xrr_local_to_host_item_id(obj->ID()) != 0)
+        obj->SetServerFlag(CSE_ALifeObject::flCanSave, TRUE);
+
+    if (!mgr->is_host()) return;
 
     // Player-dummy proxy came online on host — handled BEFORE the CActor bail
     // and the CCustomMonster routing below: under avatar_use_actor_class the

@@ -171,6 +171,7 @@ public:
 
 	virtual BOOL UsedAI_Locations();
 	BOOL TestServerFlag(u32 Flag) const;
+	void SetServerFlag(u32 Flag, BOOL value); // xrRazom: repair the cached SE-flags copy (see xrr_on_object_net_spawn)
 	virtual bool can_validate_position_on_spawn() { return true; }
 #ifdef DEBUG
 	virtual void			OnRender			();
