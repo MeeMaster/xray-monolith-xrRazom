@@ -121,6 +121,7 @@ function OnPlayerDisconnected(player_netid, nickname)
     local was_ready = player_ready[player_netid]
     player_nicknames[player_netid] = nil
     player_ready[player_netid] = nil
+    xrr_release_mutant_loot_locks(player_netid)
     -- Drop the released proxy from the heli-combat target set NOW — the
     -- throttled poll in xrr_callbacks races the next heli AI tick.
     if xrr_callbacks and xrr_callbacks.heli_purge_proxy_targets then
@@ -255,8 +256,10 @@ function on_game_start()
     xrr_register_cleanup(function()
         player_nicknames = {}
         player_ready = {}
+        xrr_reset_mutant_loot_locks()
     end)
     xrr_wrap_set_random_stash()
+    xrr_wrap_mutant_loot_host()
 end
 
 function xrr_on_stash_cleaned(host_id)
@@ -370,6 +373,143 @@ function xrr_host_on_container_detach(item_id, typ)
 end
 
 -- ============================================================
+-- MUTANT LOOT (host-authoritative virtual loot)
+-- ============================================================
+-- Mutant-part loot never exists as items in the corpse: vanilla ui_mutant_loot
+-- rolls a per-client table lazily at UI open (cached in the object's pstor
+-- "loot") and gates re-looting on the per-object se_save_var "looted" flag —
+-- which vanilla also sets at UI OPEN as a lock against concurrent NPC looting.
+-- This block extends that open-lock over the wire: a peer's REQUEST takes it,
+-- the host rolls once (host RNG), CLOSE writes the remainder back. See
+-- docs/plans/xrr_mutant_loot_sync.md.
+
+-- host_id -> owner peer netid (string) while that peer has the loot UI open.
+local mutant_loot_locks = {}
+
+local ini_mutant_loot = ini_file("items\\settings\\mutant_loot.ltx")
+local MUTANT_LOOT_DECAY = ini_mutant_loot:r_float_ex("mutant_loot_mod", "decay_time") or 7200
+
+-- Peer wants to open a mutant corpse. Returns verdict (+ loot table when 0):
+--   0 = ok, table follows   1 = nothing to loot   2 = decayed   3 = in use
+function OnMutantLootRequest(host_id, peer_netid)
+    if not XrrIsHosted() then return 1 end
+    local obj = level.object_by_id(host_id)
+    if not obj then return 1 end
+    local name = obj:name()
+
+    local owner = mutant_loot_locks[host_id]
+    if owner == peer_netid then
+        -- Re-open by the lock owner (double press / lost STATE): idempotent.
+        return 0, load_var(obj, "loot", {})
+    end
+    if owner then return 3 end
+    -- Flag may be boolean true (player-UI path) or string "true" (NPC path).
+    if se_load_var(host_id, name, "looted") then return 1 end
+
+    local st = db.storage[host_id]
+    if st and st.death_time
+       and game.get_game_time():diffSec(st.death_time) > MUTANT_LOOT_DECAY then
+        se_save_var(host_id, name, "looted", true)
+        xr_corpse_detection.set_valuable_loot(host_id, false)
+        return 2
+    end
+
+    -- Vanilla open-lock (monster_on_actor_use_callback does the same locally).
+    se_save_var(host_id, name, "looted", true)
+    xr_corpse_detection.set_valuable_loot(host_id, false)
+
+    -- Roll once, exactly like UIMutantLoot:FillList — but pass the corpse as
+    -- npc so the host actor doesn't collect the peer's guide-article unlock.
+    local loot = load_var(obj, "loot", nil)
+    if not loot then
+        loot = {}
+        ui_mutant_loot.loot_mutant(obj:section(), obj:clsid(), loot, obj, true, obj)
+        save_var(obj, "loot", loot)
+    end
+    if is_empty(loot) then
+        -- Nothing rolled: terminal — flag stays set, no lock to hold.
+        XrrWorld():SendMutantLootedEdge(host_id, true)
+        return 1
+    end
+
+    mutant_loot_locks[host_id] = peer_netid
+    return 0, loot
+end
+
+-- Peer closed the loot UI: write the remaining table back, release the lock.
+function OnMutantLootClose(host_id, more_loot, tbl, peer_netid)
+    if not XrrIsHosted() then return end
+    if mutant_loot_locks[host_id] ~= peer_netid then
+        log("[xrRazom][Server] stale MUTANT_LOOT close id=" .. tostring(host_id))
+        return
+    end
+    mutant_loot_locks[host_id] = nil
+    local obj = level.object_by_id(host_id)
+    if not obj then return end
+    save_var(obj, "loot", tbl or {})
+    se_save_var(host_id, obj:name(), "looted", not more_loot)
+    xr_corpse_detection.set_valuable_loot(host_id, more_loot and true or false)
+    XrrWorld():SendMutantLootedEdge(host_id, not more_loot)
+end
+
+-- Disconnect while the loot UI was open: release the lock so the corpse isn't
+-- wedged. Whatever the peer already claimed is in its own (persisted) inventory.
+function xrr_release_mutant_loot_locks(peer_netid)
+    for corpse_id, owner in pairs(mutant_loot_locks) do
+        if owner == peer_netid then
+            mutant_loot_locks[corpse_id] = nil
+            local obj = level.object_by_id(corpse_id)
+            if obj then
+                se_save_var(corpse_id, obj:name(), "looted", false)
+                xr_corpse_detection.set_valuable_loot(corpse_id, true)
+                XrrWorld():SendMutantLootedEdge(corpse_id, false)
+            end
+        end
+    end
+end
+
+-- Session cleanup: drop all open-locks. Module-scope (NOT local) — it is
+-- called from on_game_start's cleanup closure, which is defined ABOVE this
+-- section; a `local` here would not be in scope there and the name would
+-- resolve to a nil global at call time.
+function xrr_reset_mutant_loot_locks()
+    mutant_loot_locks = {}
+end
+
+-- Host-local looting must reach the peers' looted flags too. Installed once at
+-- game start; runtime-gated on XrrIsHosted, so solo/peer behaviour is untouched.
+-- Module-scope for the same call-site-above reason as the reset function.
+local _mutant_loot_wrapped = false
+function xrr_wrap_mutant_loot_host()
+    if _mutant_loot_wrapped then return end
+    if not (ui_mutant_loot and ui_mutant_loot.UIMutantLoot) then return end
+    _mutant_loot_wrapped = true
+
+    -- Host player closed the mutant-loot UI: broadcast the flag edge (true =
+    -- fully looted; false = loot left, clears a transient deny on peers).
+    local _orig_set_state = ui_mutant_loot.UIMutantLoot.SetMutantState
+    ui_mutant_loot.UIMutantLoot.SetMutantState = function(self, is_more_loot, obj_mutant)
+        _orig_set_state(self, is_more_loot, obj_mutant)
+        if not XrrIsHosted() then return end
+        local obj = obj_mutant or level.object_by_id(self.id)
+        if obj then
+            local looted = se_load_var(obj:id(), obj:name(), "looted") and true or false
+            XrrWorld():SendMutantLootedEdge(obj:id(), looted)
+        end
+    end
+
+    -- Host NPC field-dressed a mutant (xr_corpse_detection.get_all_from_corpse:
+    -- real spawn call, npc ~= actor; the caller flips "looted" right after).
+    local _orig_loot_mutant = ui_mutant_loot.loot_mutant
+    ui_mutant_loot.loot_mutant = function(section, cls, loot_table, npc, dont_create, victim)
+        _orig_loot_mutant(section, cls, loot_table, npc, dont_create, victim)
+        if XrrIsHosted() and victim and npc and not dont_create and npc:id() ~= AC_ID then
+            XrrWorld():SendMutantLootedEdge(victim:id(), true)
+        end
+    end
+end
+
+-- ============================================================
 -- PDA RANKINGS / NPC MESSAGES (host handlers)
 -- ============================================================
 
@@ -400,4 +540,6 @@ _G.xrr_prepare_trader_stock = xrr_prepare_trader_stock
 _G.xrr_get_trader_cfg       = xrr_get_trader_cfg
 _G.OnRankingRequest          = OnRankingRequest
 _G.OnPdaStashReveal          = OnPdaStashReveal
+_G.OnMutantLootRequest       = OnMutantLootRequest
+_G.OnMutantLootClose         = OnMutantLootClose
 _G.xrr_host_on_container_detach = xrr_host_on_container_detach

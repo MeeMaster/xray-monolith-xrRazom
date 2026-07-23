@@ -1054,6 +1054,31 @@ function xrr_ensure_corpse_loot(npc_id)
 end
 
 -- ============================================================
+-- MUTANT LOOT (peer side — see docs/plans/xrr_mutant_loot_sync.md)
+-- ============================================================
+
+-- Host replied to our MUTANT_LOOT REQUEST. UI/pstor work lives in
+-- xrr_patch_client (it owns the ui_mutant_loot wraps and the _orig refs).
+function OnMutantLootState(local_id, verdict, tbl)
+    if xrr_patch_client and xrr_patch_client.on_mutant_loot_state then
+        xrr_patch_client.on_mutant_loot_state(local_id, verdict, tbl)
+    end
+end
+
+-- Host's looted-flag edge (host player / host NPC looted the corpse, or a
+-- close/disconnect left loot behind): mirror the flag so the local use-callback
+-- gates exactly like vanilla. Peer NPCs never loot (evaluator stubbed), so
+-- set_valuable_loot bookkeeping is not needed here.
+function OnMutantLootedEdge(local_id, looted)
+    local obj = level.object_by_id(local_id)
+    if not obj then return end
+    se_save_var(local_id, obj:name(), "looted", looted and true or false)
+end
+
+_G.OnMutantLootState  = OnMutantLootState
+_G.OnMutantLootedEdge = OnMutantLootedEdge
+
+-- ============================================================
 -- SESSION LIFECYCLE
 -- ============================================================
 

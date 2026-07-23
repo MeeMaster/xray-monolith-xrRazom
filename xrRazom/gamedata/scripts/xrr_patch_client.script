@@ -18,6 +18,13 @@ local _old_item_parts_evaluate = item_parts.evaluate_parts
 local _old_item_parts_func_disassembly = item_parts.func_disassembly
 local _old_utils_item_detach_addon = utils_item.detach_addon
 
+-- Mutant-corpse loot (docs/plans/xrr_mutant_loot_sync.md): originals + the
+-- host-mediated UI session state shared between the apply() wraps and
+-- on_mutant_loot_state below.
+local _mutant_orig_start = nil
+local _mutant_remote_id  = nil   -- local corpse id while a host-mediated loot UI is up
+local _mutant_close_tbl  = nil   -- staged for xrr_get_mutant_close_table (C++ CLOSE writer)
+
 function apply()
     -- Bar arena is host-authoritative; a second state machine running on the peer
     -- would emit divergent transitions. Park the DRIVER restrictors below (skip
@@ -665,4 +672,75 @@ function apply()
                 "", "__no_spot", "")
         end
     end
+
+    -- Mutant-corpse loot: ask the host for the authoritative rolled table
+    -- instead of rolling locally (docs/plans/xrr_mutant_loot_sync.md). The UI,
+    -- knife wear, huntkit bonus and the actor-parented item spawns all stay
+    -- vanilla — only the table source and the looted flag are host-owned.
+    -- Crows and corpses without a host mapping fall through to vanilla.
+    _mutant_orig_start = ui_mutant_loot.start
+    ui_mutant_loot.start = function(obj, ...)
+        if not obj then return _mutant_orig_start(obj, ...) end
+        local id = obj:id()
+        if not XrrWorld():SendMutantLootRequest(id) then
+            return _mutant_orig_start(obj, ...)   -- crow / peer-local corpse
+        end
+        -- Deferred open: STATE opens the UI. Undo the local open-lock
+        -- monster_on_actor_use_callback just set — the host verdict decides.
+        se_save_var(id, obj:name(), "looted", false)
+    end
+
+    -- UI closed: write the remaining table back to the host, release its lock.
+    -- Only for host-mediated sessions (_mutant_remote_id); a crow's local UI
+    -- session must not send.
+    local _orig_mutant_set_state = ui_mutant_loot.UIMutantLoot.SetMutantState
+    ui_mutant_loot.UIMutantLoot.SetMutantState = function(self, is_more_loot, obj_mutant)
+        _orig_mutant_set_state(self, is_more_loot, obj_mutant)
+        local obj = obj_mutant or level.object_by_id(self.id)
+        if not (obj and obj:id() == _mutant_remote_id) then return end
+        _mutant_remote_id = nil
+        local more = is_more_loot
+        if more == nil then more = not is_empty(self.loot) end
+        _mutant_close_tbl = self.loot or {}
+        XrrWorld():SendMutantLootClose(obj:id(), more and true or false)
+    end
 end
+
+-- Host replied to our MUTANT_LOOT REQUEST (routed via xrr_net_client).
+function on_mutant_loot_state(local_id, verdict, tbl)
+    local obj = level.object_by_id(local_id)
+    if not obj then return end
+    if verdict == 0 then
+        -- Authoritative table → local pstor cache; FillList finds it and never
+        -- rolls. Local flag mirrors the vanilla open-lock while the UI is up.
+        save_var(obj, "loot", tbl or {})
+        se_save_var(local_id, obj:name(), "looted", true)
+        _mutant_remote_id = local_id
+        _mutant_orig_start(obj, local_id, obj:section(), obj:clsid())
+        if not (ui_mutant_loot.GUI and ui_mutant_loot.GUI:IsShown()) then
+            -- UI didn't open (another loot window up / empty-table edge):
+            -- release the host lock right away so the corpse isn't wedged.
+            _mutant_remote_id = nil
+            local more = not is_empty(tbl or {})
+            se_save_var(local_id, obj:name(), "looted", not more)
+            _mutant_close_tbl = tbl or {}
+            XrrWorld():SendMutantLootClose(local_id, more)
+        end
+    elseif verdict == 1 then      -- nothing to loot (already looted / empty roll)
+        se_save_var(local_id, obj:name(), "looted", true)
+        actor_menu.set_msg(1, "st_body_useless", 3)
+    elseif verdict == 2 then      -- decayed
+        se_save_var(local_id, obj:name(), "looted", true)
+        actor_menu.set_msg(1, game.translate_string("st_body_decayed"), 4)
+    elseif verdict == 3 then      -- someone else has the UI open — retry later
+        actor_menu.set_msg(1, game.translate_string("st_xrr_mutant_body_busy"), 3)
+    end
+end
+
+-- C++ CLOSE writer pulls (and clears) the staged remaining-loot table.
+function xrr_get_mutant_close_table()
+    local t = _mutant_close_tbl
+    _mutant_close_tbl = nil
+    return t
+end
+_G.xrr_get_mutant_close_table = xrr_get_mutant_close_table

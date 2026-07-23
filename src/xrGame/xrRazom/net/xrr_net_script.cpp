@@ -881,6 +881,16 @@ static void lua_world_send_sleep_request(XrrWorldFacade*, u8 hours)
 static void lua_world_broadcast_sleep_begin(XrrWorldFacade*, u8 hours)
 { M()->rpc_sleep_begin(hours); }
 
+// ── Mutant-corpse loot (host-authoritative virtual loot; MUTANT_LOOT) ──
+static bool lua_world_send_mutant_loot_request(XrrWorldFacade*, u32 local_corpse_id)
+{ return M()->rpc_mutant_loot_request(static_cast<u16>(local_corpse_id)); }
+
+static void lua_world_send_mutant_loot_close(XrrWorldFacade*, u32 local_corpse_id, bool more_loot)
+{ M()->rpc_mutant_loot_close(static_cast<u16>(local_corpse_id), more_loot); }
+
+static void lua_world_send_mutant_looted_edge(XrrWorldFacade*, u32 host_corpse_id, bool looted)
+{ M()->rpc_mutant_looted_edge(static_cast<u16>(host_corpse_id), looted); }
+
 // ── Teleport sync (intra-level quest/dialog actor teleport) ──
 // Patched xr_effects.teleport_actor resolves dest/heading from the patrol path,
 // reads origin = current actor pos + gvid, then routes here. The local actor is
@@ -1096,7 +1106,10 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendMineSyncTo",           &lua_world_send_mine_sync_to)
             .def("MarkPlantedExplosive",     &lua_world_mark_planted_explosive)
             .def("SendSleepRequest",         &lua_world_send_sleep_request)
-            .def("BroadcastSleepBegin",      &lua_world_broadcast_sleep_begin),
+            .def("BroadcastSleepBegin",      &lua_world_broadcast_sleep_begin)
+            .def("SendMutantLootRequest",    &lua_world_send_mutant_loot_request)
+            .def("SendMutantLootClose",      &lua_world_send_mutant_loot_close)
+            .def("SendMutantLootedEdge",     &lua_world_send_mutant_looted_edge),
 
         // ── Global accessors ─────────────────────────────────────────
         def("XrrNet",     &lua_XrrNet),

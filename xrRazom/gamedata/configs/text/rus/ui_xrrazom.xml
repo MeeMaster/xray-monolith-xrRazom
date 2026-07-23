@@ -198,4 +198,7 @@
 	<string id="ui_mcm_xrrazom_host_lan_port_desc">
 		<text>UDP-порт для прямых LAN/IP-подключений. Используется только когда сеть Steam выключена.</text>
 	</string>
+	<string id="st_xrr_mutant_body_busy">
+		<text>Кто-то уже разделывает эту тушу</text>
+	</string>
 </string_table>

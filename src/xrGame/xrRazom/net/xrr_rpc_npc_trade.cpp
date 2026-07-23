@@ -554,6 +554,101 @@ static void handle_trader_delta(lua_State* /*L*/, XrrReader& rd)
     xrr_apply_trader_delta(npc_host_id, action, snap, new_money);
 }
 
+// ── MUTANT_LOOT — host-authoritative mutant-corpse loot ──────────────────────
+// Wire spec in xrr_net_rpc.h. Host logic lives in Lua (xrr_net_server.script:
+// OnMutantLootRequest/OnMutantLootClose — it drives vanilla ui_mutant_loot
+// state); peer logic in xrr_net_client/xrr_patch_client. This handler only
+// marshals ids (host↔local mapping, same policy as container sync) and the
+// pstor loot-table blob.
+static void handle_mutant_loot(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+{
+    const u8 sub = rd.r_u8();
+    auto* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    switch (sub)
+    {
+    case XRR_MLOOT_REQUEST:   // host: take lock + roll, reply STATE to sender
+    {
+        if (!mgr->is_host()) return;
+        const u16 host_id = rd.r_u16();
+        const u64 netid   = mgr->get_player_manager()->netid_by_conn(sender);
+
+        lua_getglobal(L, "OnMutantLootRequest");
+        if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
+        lua_pushnumber(L, host_id);
+        xrr_lua_push_u64_str(L, netid);
+        if (lua_pcall(L, 2, 2, 0) != 0)
+        {
+            Msg("[xrRazom] Lua error in OnMutantLootRequest: %s", lua_tostring(L, -1));
+            lua_pop(L, 1);
+            return;
+        }
+        // stack: verdict (number), loot table (or nil)
+        const u8 verdict = static_cast<u8>(lua_tonumber(L, -2));
+        XrrWriter w;
+        w.w_u8(XRR_MLOOT_STATE);
+        w.w_u16(host_id);
+        w.w_u8(verdict);
+        if (verdict == 0)
+            pstor_write_value(w, L, -1, 3);
+        lua_pop(L, 2);
+        mgr->send_rpc_to_conn(sender, XrrMsgType::MUTANT_LOOT, w.buf);
+        return;
+    }
+    case XRR_MLOOT_STATE:     // peer: verdict + table for our pending open
+    {
+        if (mgr->is_host()) return;
+        const u16 host_id = rd.r_u16();
+        const u8  verdict = rd.r_u8();
+        const u16 local_id = mgr->mirrors().client_id_including_dead(host_id);
+        if (local_id == u16(-1))
+        {
+            Msg("![xrRazom] MUTANT_LOOT state: no local mirror for host_id=%u", host_id);
+            return;
+        }
+        lua_pushnumber(L, local_id);
+        lua_pushnumber(L, verdict);
+        int nargs = 2;
+        if (verdict == 0)
+        {
+            pstor_read_value(rd, L);
+            ++nargs;
+        }
+        xrr_lua_call_safe(L, "OnMutantLootState", nargs);
+        return;
+    }
+    case XRR_MLOOT_CLOSE:     // host: write remaining table back, release lock
+    {
+        if (!mgr->is_host()) return;
+        const u16 host_id = rd.r_u16();
+        const u8  more    = rd.r_u8();
+        const u64 netid   = mgr->get_player_manager()->netid_by_conn(sender);
+        lua_pushnumber(L, host_id);
+        lua_pushboolean(L, more != 0);
+        pstor_read_value(rd, L);   // remaining loot table (or nil)
+        xrr_lua_push_u64_str(L, netid);
+        xrr_lua_call_safe(L, "OnMutantLootClose", 4);
+        return;
+    }
+    case XRR_MLOOT_LOOTED:    // peer: mirror the host's looted-flag edge
+    {
+        if (mgr->is_host()) return;
+        const u16 host_id = rd.r_u16();
+        const u8  looted  = rd.r_u8();
+        const u16 local_id = mgr->mirrors().client_id_including_dead(host_id);
+        if (local_id == u16(-1)) return;   // corpse not mirrored here (e.g. released)
+        lua_pushnumber(L, local_id);
+        lua_pushboolean(L, looted != 0);
+        xrr_lua_call_safe(L, "OnMutantLootedEdge", 2);
+        return;
+    }
+    default:
+        Msg("![xrRazom] MUTANT_LOOT: unknown sub-action %u", sub);
+        return;
+    }
+}
+
 // ── Dispatcher ───────────────────────────────────────────────────────────────
 
 bool xrr_dispatch_npc_trade_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
@@ -561,6 +656,7 @@ bool xrr_dispatch_npc_trade_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
 {
     switch (type)
     {
+    case XrrMsgType::MUTANT_LOOT:        handle_mutant_loot(L, rd, sender); return true;
     case XrrMsgType::CONTAINER_REQUEST:  handle_container_request(L, rd, sender); return true;
     case XrrMsgType::CONTAINER_CONTENTS: handle_container_contents(L, rd); return true;
     case XrrMsgType::CONTAINER_DELTA:    handle_container_delta(L, rd, sender); return true;
