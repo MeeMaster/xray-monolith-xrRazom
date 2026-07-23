@@ -26,6 +26,8 @@ local _mutant_remote_id  = nil   -- local corpse id while a host-mediated loot U
 local _mutant_close_tbl  = nil   -- staged for xrr_get_mutant_close_table (C++ CLOSE writer)
 local _mutant_ea_wait    = nil   -- corpse id whose STATE must wait for the FDDA
                                  -- enhanced_animations skinning-anim re-entry
+local _mutant_ea_local   = nil   -- corpse id whose EA re-entry is a vanilla-local
+                                 -- session (crow / unmapped corpse)
 
 function apply()
     -- Bar arena is host-authoritative; a second state machine running on the peer
@@ -695,16 +697,35 @@ function apply()
         local ea = _G.enhanced_animations
 
         if ea and ea.ea_flag then
-            -- EA anim-end re-entry: open now. The authoritative table landed in
-            -- the pstor cache during the animation (STATE); if it didn't (slow
-            -- RTT / EA-abort rerun), FillList falls back to a local roll and
-            -- the CLOSE writeback reconciles the host to whatever we rolled.
+            -- EA anim-end re-entry: must reach the real start synchronously
+            -- (EA indexes ui_mutant_loot.GUI right after this call).
+            if _mutant_ea_local == id then
+                _mutant_ea_local = nil
+                return _mutant_orig_start(obj, ...)   -- crow/local: pure vanilla
+            end
+            -- Host-authoritative corpse. This path BYPASSES the use-callback's
+            -- looted gate, so re-assert it: locked/looted → let FillList's own
+            -- pstor "looted" check show the useless message; otherwise open
+            -- from the cache and NEVER roll locally (empty list if a verdict
+            -- raced — the next use press re-requests).
+            if se_load_var(id, obj:name(), "looted") then
+                save_var(obj, "looted", true)
+                return _mutant_orig_start(obj, ...)
+            end
+            if load_var(obj, "loot", nil) == nil then
+                save_var(obj, "loot", {})
+            end
             _mutant_remote_id = id
             return _mutant_orig_start(obj, ...)
         end
 
         if not XrrWorld():SendMutantLootRequest(id) then
-            return _mutant_orig_start(obj, ...)   -- crow / peer-local corpse
+            -- Crow / peer-local corpse: pure vanilla — but remember the id so
+            -- an EA anim-end re-entry stays vanilla too (may roll locally).
+            if ea and ea.enable_animations and ea.mutant_loot_mod then
+                _mutant_ea_local = id
+            end
+            return _mutant_orig_start(obj, ...)
         end
         -- Deferred open: STATE decides. Undo the local open-lock
         -- monster_on_actor_use_callback just set — the host verdict decides.
@@ -741,8 +762,9 @@ function on_mutant_loot_state(local_id, verdict, tbl)
 
     if verdict == 0 then
         -- Authoritative table → local pstor cache; FillList finds it and never
-        -- rolls.
+        -- rolls. Clear the pstor looted mirror a previous denial may have set.
         save_var(obj, "loot", tbl or {})
+        save_var(obj, "looted", nil)
         if ea_wait then
             -- EA skinning anim in progress: its anim-end re-entry opens the UI
             -- from the cache. Keep the local flag CLEAR so an EA abort
@@ -764,10 +786,12 @@ function on_mutant_loot_state(local_id, verdict, tbl)
             XrrWorld():SendMutantLootClose(local_id, more)
         end
     elseif verdict == 1 or verdict == 2 then
-        -- Cache an EMPTY table too: any later open path (EA anim-end re-entry,
-        -- other mods calling start directly) finds it and shows "useless"
-        -- instead of rolling locally.
+        -- Mirror the denial into BOTH gates: the se flag (use-callback) and
+        -- the pstor looted var (FillList — covers EA's anim-end direct start
+        -- and any mod calling start directly), plus an empty cache for good
+        -- measure. No path may roll locally.
         save_var(obj, "loot", {})
+        save_var(obj, "looted", true)
         se_save_var(local_id, obj:name(), "looted", true)
         if verdict == 1 then      -- nothing to loot (already looted / empty roll)
             actor_menu.set_msg(1, "st_body_useless", 3)
@@ -776,9 +800,9 @@ function on_mutant_loot_state(local_id, verdict, tbl)
         end
     elseif verdict == 3 then      -- someone else has the UI open — retry later
         if ea_wait then
-            -- Transient empty cache so the EA re-entry shows "useless" instead
-            -- of rolling; the next use press re-requests and overwrites it.
-            save_var(obj, "loot", {})
+            -- Transient pstor gate so the EA re-entry shows "useless" instead
+            -- of rolling; cleared by the next granted STATE or a false edge.
+            save_var(obj, "looted", true)
         end
         actor_menu.set_msg(1, game.translate_string("st_xrr_mutant_body_busy"), 3)
     end

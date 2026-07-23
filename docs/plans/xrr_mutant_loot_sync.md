@@ -9,6 +9,23 @@ transient deny on peers). Deferred cosmetic gap: the mutant guide-article
 unlock doesn't fire for peers (host rolls with the corpse as npc precisely so
 the host isn't credited either).
 
+Open-edge symmetry (post-test fix #3, uncommitted): the host's own open-lock
+(use-callback sets looted=true at F-press) was never broadcast, so peers were
+only gated lazily via a denied REQUEST — and EA's anim-end direct start
+bypasses the use-callback gate entirely. Now: a host-side ui_mutant_loot.start
+wrap broadcasts LOOTED_EDGE(true) at open (and SetMutantState broadcasts the
+final state at close, as before); peers mirror every edge into BOTH gates —
+the se flag (use-callback) and the pstor "looted" var (FillList's own check,
+which EA's bypass still honors). The peer's EA re-entry branch re-asserts the
+gate and never rolls locally (empty list if a verdict raced); crow/unmapped
+EA sessions are tracked (_mutant_ea_local) and stay pure vanilla. The host's
+REQUEST grant also sets its own pstor mirror, closing the reverse hole (host
+EA direct-start opening a peer-held table). Residual: host save taken while a
+peer held a loot lock persists looted=true for that corpse (one corpse
+unlootable after loading that save); EA with take_item_anim=off never opens
+any loot UI (vanilla-EA behavior) and can leave the host-side lock held until
+the peer disconnects.
+
 FDDA enhanced_animations composition (post-test fix, uncommitted): EA also
 wraps `ui_mutant_loot.start` — swallows the callback's call, plays the skinning
 anim, then re-enters start with `ea_flag` set and indexes `ui_mutant_loot.GUI`

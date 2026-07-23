@@ -1065,14 +1065,17 @@ function OnMutantLootState(local_id, verdict, tbl)
     end
 end
 
--- Host's looted-flag edge (host player / host NPC looted the corpse, or a
--- close/disconnect left loot behind): mirror the flag so the local use-callback
--- gates exactly like vanilla. Peer NPCs never loot (evaluator stubbed), so
--- set_valuable_loot bookkeeping is not needed here.
+-- Host's looted-flag edge (host player opened/looted the corpse, host NPC
+-- field-dressed it, or a close/disconnect left loot behind): mirror the flag
+-- so the local use-callback gates exactly like vanilla. Also mirror into the
+-- pstor "looted" var — FillList checks it, which gates the FDDA EA anim-end
+-- direct start too (it bypasses the use-callback's flag check). Peer NPCs
+-- never loot (evaluator stubbed), so no set_valuable_loot bookkeeping.
 function OnMutantLootedEdge(local_id, looted)
     local obj = level.object_by_id(local_id)
     if not obj then return end
     se_save_var(local_id, obj:name(), "looted", looted and true or false)
+    save_var(obj, "looted", looted and true or nil)
 end
 
 _G.OnMutantLootState  = OnMutantLootState

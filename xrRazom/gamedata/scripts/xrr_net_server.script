@@ -403,6 +403,10 @@ function OnMutantLootRequest(host_id, peer_netid)
         return 0, load_var(obj, "loot", {})
     end
     if owner then return 3 end
+    -- Host player's loot UI is up for this corpse right now (open-edge
+    -- broadcast may still be in flight): "in use", not "nothing to loot".
+    local gui = ui_mutant_loot.GUI
+    if gui and gui:IsShown() and gui.id == host_id then return 3 end
     -- Flag may be boolean true (player-UI path) or string "true" (NPC path).
     if se_load_var(host_id, name, "looted") then return 1 end
 
@@ -415,7 +419,11 @@ function OnMutantLootRequest(host_id, peer_netid)
     end
 
     -- Vanilla open-lock (monster_on_actor_use_callback does the same locally).
+    -- Also mirror into the pstor "looted" var: FillList checks it, so the
+    -- host's own EA-anim direct start (which bypasses the use-callback's gate)
+    -- shows "useless" instead of opening the peer-held table.
     se_save_var(host_id, name, "looted", true)
+    save_var(obj, "looted", true)
     xr_corpse_detection.set_valuable_loot(host_id, false)
 
     -- Roll once, exactly like UIMutantLoot:FillList — but pass the corpse as
@@ -448,6 +456,11 @@ function OnMutantLootClose(host_id, more_loot, tbl, peer_netid)
     if not obj then return end
     save_var(obj, "loot", tbl or {})
     se_save_var(host_id, obj:name(), "looted", not more_loot)
+    if more_loot then
+        save_var(obj, "looted", nil)
+    else
+        save_var(obj, "looted", true)
+    end
     xr_corpse_detection.set_valuable_loot(host_id, more_loot and true or false)
     XrrWorld():SendMutantLootedEdge(host_id, not more_loot)
 end
@@ -461,6 +474,7 @@ function xrr_release_mutant_loot_locks(peer_netid)
             local obj = level.object_by_id(corpse_id)
             if obj then
                 se_save_var(corpse_id, obj:name(), "looted", false)
+                save_var(obj, "looted", nil)
                 xr_corpse_detection.set_valuable_loot(corpse_id, true)
                 XrrWorld():SendMutantLootedEdge(corpse_id, false)
             end
@@ -484,6 +498,21 @@ function xrr_wrap_mutant_loot_host()
     if _mutant_loot_wrapped then return end
     if not (ui_mutant_loot and ui_mutant_loot.UIMutantLoot) then return end
     _mutant_loot_wrapped = true
+
+    -- Host player OPENED the mutant-loot flow: the vanilla use-callback just
+    -- set the looted=true open-lock, but only locally — broadcast the edge so
+    -- peers are gated immediately (their use-callback goes silent), not only
+    -- lazily via a denied request. With EA animations this fires at the
+    -- F-press (EA swallows this call and re-enters later — a harmless
+    -- duplicate edge).
+    local _orig_start = ui_mutant_loot.start
+    ui_mutant_loot.start = function(obj, ...)
+        if XrrIsHosted() and obj
+           and se_load_var(obj:id(), obj:name(), "looted") then
+            XrrWorld():SendMutantLootedEdge(obj:id(), true)
+        end
+        return _orig_start(obj, ...)
+    end
 
     -- Host player closed the mutant-loot UI: broadcast the flag edge (true =
     -- fully looted; false = loot left, clears a transient deny on peers).
