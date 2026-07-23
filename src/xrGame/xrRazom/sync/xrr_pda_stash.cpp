@@ -181,11 +181,21 @@ namespace
     {
         if (!spot || !*spot) return;
 
+        const shared_str spot_ss(spot);
+
         auto& slots = s_tracked[host_id];
         auto existing = slots.find(spot);
         if (existing != slots.end())
         {
-            if (ai().get_alife() && ai().alife().objects().object(existing->second, true))
+            // Anchor existence alone can't validate the entry: a same-level
+            // fresh rejoin (host save/load) keeps the session — s_tracked is
+            // never cleared — and an identity-linked static box keeps its
+            // all.spawn id in the NEW world, so the stale entry resolves while
+            // the map location died with the old world. The spot itself must
+            // still be placed for the dedupe to hold; otherwise fall through
+            // and re-place it from this (join-bulk) add.
+            if (ai().get_alife() && ai().alife().objects().object(existing->second, true)
+                && Level().MapManager().HasMapLocation(spot_ss, existing->second))
                 return;
         }
 
@@ -197,7 +207,6 @@ namespace
             return;
         }
 
-        const shared_str spot_ss(spot);
         if (!Level().MapManager().HasMapLocation(spot_ss, anchor_id))
         {
             pcstr label = (hint && *hint) ? hint : "";
