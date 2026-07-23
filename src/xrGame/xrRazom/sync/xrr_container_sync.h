@@ -32,9 +32,12 @@ void xrr_tick_container_refresh();
 
 // Deferred item property queue — applies the snapshot (condition/ammo/uses/
 // addon_state/upgrades) to a newly spawned item once its game_object comes
-// online. The snapshot is moved into the queue.
+// online. The snapshot is moved into the queue. container_id (when the spawn
+// targets a box/corpse) lets xrr_reconcile_container count the in-flight spawn
+// as already present, so back-to-back CONTENTS for the same container don't
+// double-spawn its items.
 void xrr_tick_pending_item_props();
-void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap);
+void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id = u16(-1));
 
 // Spawn an item with its snapshot state (condition / ammo / addon_state / GL /
 // upgrades) baked into the spawn packet, so the online object materialises

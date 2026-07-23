@@ -70,6 +70,19 @@ local function actor_on_interaction(temp, _, section)
     end
 end
 
+-- Peer box-open contents request. Anomaly's ui_inventory opens inventory boxes
+-- straight from this callback (start("loot", obj)) — the engine path through
+-- CUIGameSP::StartCarBody, which carries the C++ request hook, never runs for
+-- boxes. Without this the peer loots its local, possibly stale, copy. Same
+-- who-guard as ui_inventory ("sometimes who isn't passed" — no who, no UI, no
+-- request needed). C++ self-gates host/session and TTL-debounces reopens.
+local function physic_object_on_use(obj, who)
+    if not XrrIsConnected() then return end
+    if who and who:id() == AC_ID and IsInvbox(obj) then
+        XrrWorld():RequestContainerContents(obj:id(), 0)
+    end
+end
+
 -- Host-side: make peer proxies targetable by the helicopter combat AI. CProxyStalker
 -- has no Lua binder, so it never enters db.storage / db.heli_enemies — the only places
 -- heli combat resolves targets from. Mimic db.add_obj/db.add_enemy for each proxy;
@@ -365,6 +378,9 @@ function on_game_start()
     RegisterScriptCallback("on_game_load",          on_game_load)
     RegisterScriptCallback("actor_on_interaction",  actor_on_interaction)
     RegisterScriptCallback("actor_on_sleep",        actor_on_sleep)
+    -- Peer solicits authoritative box contents on open (ui_inventory bypasses
+    -- the engine StartCarBody hook for boxes — see physic_object_on_use).
+    RegisterScriptCallback("physic_object_on_use_callback", physic_object_on_use)
 
     -- Heli combat needs peer proxies in db.storage + db.heli_enemies; refresh
     -- them off the actor update tick (handler self-throttles).

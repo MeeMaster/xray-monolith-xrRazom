@@ -407,13 +407,14 @@ void xrr_force_destroy_object(u16 id)
 struct PendingItemProps
 {
     u16             item_id;
+    u16             container_id;   // u16(-1) unless spawned into a box/corpse
     u32             deadline;
     XrrItemSnapshot snap;
 };
 
 static xr_vector<PendingItemProps> s_pending_props;
 
-void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap)
+void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id)
 {
     // Per-item Lua se_object blob (parts/PDA-info/disguise/…): apply to the CSE
     // now, before the online object materialises + its binder runs. The deferred
@@ -422,9 +423,10 @@ void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap)
     snap.apply_se_data_to_cse(item_id);
 
     PendingItemProps p;
-    p.item_id  = item_id;
-    p.deadline = Device.dwTimeGlobal + 2000;
-    p.snap     = std::move(snap);
+    p.item_id      = item_id;
+    p.container_id = container_id;
+    p.deadline     = Device.dwTimeGlobal + 2000;
+    p.snap         = std::move(snap);
     s_pending_props.push_back(std::move(p));
 }
 
@@ -665,6 +667,27 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
     xr_map<xr_string, xr_vector<u16>> peer_map;
     collect_peer_ids_by_section(cont_obj, is_corpse, peer_map);
 
+    // In-flight spawns for this container (queued by a previous reconcile /
+    // delta PUT, not yet attached to m_items) count as present — otherwise two
+    // CONTENTS for the same box drained back-to-back (a dirty broadcast queued
+    // behind a join + the join sweep itself) double-spawn every item: the
+    // second reconcile sees an empty box and spawns the full list again.
+    // Appended AFTER live ids so matched pairs consume live items first.
+    xr_set<u16> pending_ids;
+    {
+        xr_set<u16> live_ids;
+        for (const auto& pm : peer_map)
+            for (u16 id : pm.second)
+                live_ids.insert(id);
+        for (PendingItemProps& p : s_pending_props)
+        {
+            if (p.container_id != local_id) continue;
+            if (live_ids.count(p.item_id)) continue;
+            peer_map[p.snap.section].push_back(p.item_id);
+            pending_ids.insert(p.item_id);
+        }
+    }
+
     // --- Group host snapshots by section so we can pair them per section ---
     xr_map<xr_string, xr_vector<XrrItemSnapshot*>> host_map;
     for (XrrItemSnapshot& s : host_items)
@@ -687,11 +710,20 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
         const u32 peer_count = peer_ids ? static_cast<u32>(peer_ids->size()) : 0;
         const u32 keep_count = std::min(static_cast<u32>(host_entries.size()), peer_count);
 
-        // Matched pairs — apply snapshot in-place.
+        // Matched pairs — apply snapshot in-place. A pending (not yet attached)
+        // item can't be applied to; refresh its queued snapshot instead so the
+        // deferred apply lands the newest host values.
         for (u32 i = 0; i < keep_count; ++i)
         {
             ++kept;
-            CObject* obj = Level().Objects.net_Find((*peer_ids)[i]);
+            const u16 peer_id = (*peer_ids)[i];
+            if (pending_ids.count(peer_id))
+            {
+                for (PendingItemProps& p : s_pending_props)
+                    if (p.item_id == peer_id) { p.snap = *host_entries[i]; break; }
+                continue;
+            }
+            CObject* obj = Level().Objects.net_Find(peer_id);
             if (CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr)
                 host_entries[i]->apply_to(itm);
         }
@@ -705,15 +737,19 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
             if (se)
             {
                 ++spawned;
-                xrr_defer_item_props(se->ID, std::move(*host_entries[i]));
+                xrr_defer_item_props(se->ID, std::move(*host_entries[i]), local_id);
             }
         }
 
-        // Surplus peer items — release.
+        // Surplus peer items — release. Never release a pending id: its client
+        // spawn is still in flight (async-destroy-reselection CTD class). A
+        // genuinely-surplus pending item self-heals on the next reconcile once
+        // it has materialized as a live surplus.
         if (peer_ids)
         {
             for (u32 i = keep_count; i < peer_count; ++i)
             {
+                if (pending_ids.count((*peer_ids)[i])) continue;
                 container_release_item((*peer_ids)[i]);
                 ++released;
             }
@@ -721,11 +757,12 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
         }
     }
 
-    // Peer-only sections — release everything.
+    // Peer-only sections — release everything (except in-flight spawns, above).
     for (auto& pm : peer_map)
     {
         for (u16 id : pm.second)
         {
+            if (pending_ids.count(id)) continue;
             container_release_item(id);
             ++released;
         }
@@ -749,8 +786,9 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
 
     xrr_schedule_container_refresh(local_id);
 
-    Msg("[xrRazom] reconcile_container: corpse=%d id=%u kept=%u spawned=%u released=%u money=%u",
-        is_corpse ? 1 : 0, local_id, kept, spawned, released, is_corpse ? money : 0);
+    Msg("[xrRazom] reconcile_container: corpse=%d id=%u kept=%u spawned=%u released=%u pending=%u money=%u",
+        is_corpse ? 1 : 0, local_id, kept, spawned, released,
+        static_cast<u32>(pending_ids.size()), is_corpse ? money : 0);
 }
 
 // ── Single-item container delta (C++ fast-path) ────────────────────────────
@@ -832,7 +870,7 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
         CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, local_cont_id);
         if (se)
         {
-            xrr_defer_item_props(se->ID, snap);
+            xrr_defer_item_props(se->ID, snap, local_cont_id);
             // This item entered the box via a tracked CONTAINER_DELTA PUT (already
             // broadcast to peers). Mark it so the GE_OWNERSHIP_TAKE that fires when
             // it materializes doesn't trigger a redundant full-contents push.
@@ -1011,8 +1049,14 @@ void xrr_tick_deferred_corpse_broadcast()
 }
 
 // ── Synced-container tracking (peer-side) ───────────────────────────────────
-
-static xr_set<u16> s_synced_containers;
+// TTL debounce, not a permanent latch: a permanent flag turned any missed
+// update (delta/push arriving while the peer's box was offline) into permanent
+// divergence — the open-time re-request, the only self-heal, stayed blocked
+// for the rest of the level. Now "synced" only suppresses re-requests briefly
+// after a solicited reply (rapid reopen spam); every later open re-pulls the
+// host's authoritative contents.
+static constexpr u32 CONTAINER_SYNC_TTL_MS = 5000;
+static xr_map<u16, u32> s_synced_containers;   // wire id → solicited-reply time
 
 // Host-side: boxes that gained an item and owe peers a content broadcast.
 // soft_due debounces an online-attach burst (box onlines, N baked children
@@ -1026,8 +1070,15 @@ static constexpr u32 BOX_PUSH_DEBOUNCE_MS = 150;   // collapse an online-attach 
 static constexpr u32 BOX_PUSH_QUIET_MS    = 600;   // let in-flight loot takes settle first
 static constexpr u32 BOX_PUSH_HARDCAP_MS  = 4000;  // never starve a pending push
 
-void xrr_mark_container_synced(u16 box_id)    { s_synced_containers.insert(box_id); }
-bool xrr_is_container_synced(u16 box_id)      { return s_synced_containers.count(box_id) > 0; }
+void xrr_mark_container_synced(u16 box_id)    { s_synced_containers[box_id] = Device.dwTimeGlobal; }
+bool xrr_is_container_synced(u16 box_id)
+{
+    auto it = s_synced_containers.find(box_id);
+    if (it == s_synced_containers.end()) return false;
+    if (Device.dwTimeGlobal - it->second < CONTAINER_SYNC_TTL_MS) return true;
+    s_synced_containers.erase(it);
+    return false;
+}
 void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_pending_box_loot.clear(); s_pending_release.clear(); s_box_push_dirty.clear(); s_box_loot_activity.clear(); s_pending_contents.clear(); s_recent_detach_boxes.clear(); }
 
 // ── Outbound sends ──────────────────────────────────────────────────────────
@@ -1087,6 +1138,12 @@ void xrr_request_container_contents(u16 id, u8 kind)
     w.w_u16(wire_id);
     w.w_u8(kind);
     mgr->send_to_host_reliable(XrrMsgType::CONTAINER_REQUEST, w.buf);
+
+    // Start the TTL at request time, not only on the reply: a single open can
+    // reach this through both the engine StartCarBody hook and the Lua
+    // physic_object_on_use seam (narrow ui_inventory no-op window) — the second
+    // call must not send a duplicate request. The solicited reply refreshes it.
+    xrr_mark_container_synced(wire_id);
 }
 
 void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind, bool solicited)
