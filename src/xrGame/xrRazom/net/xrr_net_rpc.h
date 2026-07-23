@@ -846,6 +846,25 @@ enum class XrrMsgType : u8
     // + shadow meta (write_task_shadow_meta: str section, f32 x/y/z,
     // u32 lvid, u16 gvid).
     TASK_ENEMY_SPOT       = 0x9E,
+
+    // --- Mutant-corpse loot (butchering) ---
+
+    // MUTANT_LOOT — host-authoritative virtual mutant-part loot (see
+    // docs/plans/xrr_mutant_loot_sync.md). Mutant loot never exists as items in
+    // the corpse: vanilla rolls a per-client table lazily at UI open and spawns
+    // straight into the looter. This channel extends vanilla's own open-lock
+    // (looted=true at open, written back at close) across the wire so the roll
+    // happens ONCE, on the host. All reliable. Leading sub-action u8
+    // (XrrMutantLootSub):
+    //   0x00 REQUEST peer → host : u16 host_id — take the open-lock, roll if uncached
+    //   0x01 STATE   host → one  : u16 host_id, u8 verdict (0 ok / 1 nothing /
+    //                              2 decayed / 3 in use), pstor loot table iff ok
+    //   0x02 CLOSE   peer → host : u16 host_id, u8 more_loot, pstor remaining table
+    //   0x03 LOOTED  host → all  : u16 host_id, u8 looted — flag edge (host player
+    //                              or host NPC looted, or a close/disconnect
+    //                              cleared a transient deny on the peers)
+    // Loot tables ride the generic pstor serializer ({[sec]={count=n}}).
+    MUTANT_LOOT           = 0x9F,
 };
 
 // Sub-action byte for PLAYER_NAME_CHANGE.
@@ -865,6 +884,15 @@ enum XrrNameChangeReason : u8
     XRR_NAME_TAKEN_OFFLINE = 2,  // an offline peer_db entry owns the name
     XRR_NAME_INVALID       = 3,  // empty after sanitize
     XRR_NAME_OK            = 0xFF,  // internal: validation passed (never on the wire)
+};
+
+// Sub-action byte for MUTANT_LOOT.
+enum XrrMutantLootSub : u8
+{
+    XRR_MLOOT_REQUEST = 0x00,  // peer → host
+    XRR_MLOOT_STATE   = 0x01,  // host → requesting peer
+    XRR_MLOOT_CLOSE   = 0x02,  // peer → host
+    XRR_MLOOT_LOOTED  = 0x03,  // host → all peers
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

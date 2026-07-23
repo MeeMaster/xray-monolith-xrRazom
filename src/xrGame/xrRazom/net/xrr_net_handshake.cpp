@@ -181,7 +181,9 @@
 //      peer read a stash message in a looted NPC PDA; payload is now
 //      u32 box id + spot-type + hint strings so the host can assign the
 //      authoritative stash content and broadcast the marker.
-static constexpr u8 XRR_PROTOCOL_VERSION = 56;
+//  57: new MUTANT_LOOT (0x9F) — host-authoritative mutant-corpse loot
+//      (sub-actions REQUEST/STATE/CLOSE/LOOTED; pstor-blob loot tables).
+static constexpr u8 XRR_PROTOCOL_VERSION = 57;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.0" tag
