@@ -9,6 +9,15 @@ transient deny on peers). Deferred cosmetic gap: the mutant guide-article
 unlock doesn't fire for peers (host rolls with the corpse as npc precisely so
 the host isn't credited either).
 
+FDDA enhanced_animations composition (post-test fix, uncommitted): EA also
+wraps `ui_mutant_loot.start` — swallows the callback's call, plays the skinning
+anim, then re-enters start with `ea_flag` set and indexes `ui_mutant_loot.GUI`
+right after, so a deferred open nil-crashed there. The peer wrap now passes
+EA's re-entry through synchronously (cache landed during the anim; missing
+cache degrades to a local roll reconciled by CLOSE) and, on the initial call in
+EA mode, only caches on STATE instead of opening mid-anim. Denied verdicts
+cache an empty table so any later open path shows "useless" instead of rolling.
+
 ## How vanilla works (verified)
 
 Mutant corpse loot is **entirely virtual** — no items ever exist inside the corpse,

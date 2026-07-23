@@ -24,6 +24,8 @@ local _old_utils_item_detach_addon = utils_item.detach_addon
 local _mutant_orig_start = nil
 local _mutant_remote_id  = nil   -- local corpse id while a host-mediated loot UI is up
 local _mutant_close_tbl  = nil   -- staged for xrr_get_mutant_close_table (C++ CLOSE writer)
+local _mutant_ea_wait    = nil   -- corpse id whose STATE must wait for the FDDA
+                                 -- enhanced_animations skinning-anim re-entry
 
 function apply()
     -- Bar arena is host-authoritative; a second state machine running on the peer
@@ -678,16 +680,40 @@ function apply()
     -- knife wear, huntkit bonus and the actor-parented item spawns all stay
     -- vanilla — only the table source and the looted flag are host-owned.
     -- Crows and corpses without a host mapping fall through to vanilla.
+    -- NOTE on FDDA enhanced_animations composition: EA wraps ui_mutant_loot.start
+    -- at module load (we wrap over it, so _mutant_orig_start = EA's wrap). With
+    -- animations on, EA swallows the use-callback's start, plays the skinning
+    -- anim, then stop_my_monster_anim re-enters start with ea_flag set and
+    -- indexes ui_mutant_loot.GUI RIGHT AFTER the call — so the re-entry must
+    -- reach the real start synchronously (deferring it = nil GUI = CTD).
+    -- EA's gate vars (ea_flag, enable_animations, mutant_loot_mod) are
+    -- module-scope, so we can mirror its own activation check.
     _mutant_orig_start = ui_mutant_loot.start
     ui_mutant_loot.start = function(obj, ...)
         if not obj then return _mutant_orig_start(obj, ...) end
         local id = obj:id()
+        local ea = _G.enhanced_animations
+
+        if ea and ea.ea_flag then
+            -- EA anim-end re-entry: open now. The authoritative table landed in
+            -- the pstor cache during the animation (STATE); if it didn't (slow
+            -- RTT / EA-abort rerun), FillList falls back to a local roll and
+            -- the CLOSE writeback reconciles the host to whatever we rolled.
+            _mutant_remote_id = id
+            return _mutant_orig_start(obj, ...)
+        end
+
         if not XrrWorld():SendMutantLootRequest(id) then
             return _mutant_orig_start(obj, ...)   -- crow / peer-local corpse
         end
-        -- Deferred open: STATE opens the UI. Undo the local open-lock
+        -- Deferred open: STATE decides. Undo the local open-lock
         -- monster_on_actor_use_callback just set — the host verdict decides.
         se_save_var(id, obj:name(), "looted", false)
+        -- With EA animations on, EA re-enters start at anim end; STATE must
+        -- only cache the table, not open the UI mid-animation.
+        if ea and ea.enable_animations and ea.mutant_loot_mod then
+            _mutant_ea_wait = id
+        end
     end
 
     -- UI closed: write the remaining table back to the host, release its lock.
@@ -709,12 +735,23 @@ end
 -- Host replied to our MUTANT_LOOT REQUEST (routed via xrr_net_client).
 function on_mutant_loot_state(local_id, verdict, tbl)
     local obj = level.object_by_id(local_id)
+    local ea_wait = (_mutant_ea_wait == local_id)
+    _mutant_ea_wait = nil
     if not obj then return end
+
     if verdict == 0 then
         -- Authoritative table → local pstor cache; FillList finds it and never
-        -- rolls. Local flag mirrors the vanilla open-lock while the UI is up.
+        -- rolls.
         save_var(obj, "loot", tbl or {})
+        if ea_wait then
+            -- EA skinning anim in progress: its anim-end re-entry opens the UI
+            -- from the cache. Keep the local flag CLEAR so an EA abort
+            -- (take_item_anim off) self-heals on the next use press
+            -- (re-request is idempotent for the lock owner).
+            return
+        end
         se_save_var(local_id, obj:name(), "looted", true)
+        if _mutant_remote_id == local_id then return end   -- UI already up (EA fallback raced)
         _mutant_remote_id = local_id
         _mutant_orig_start(obj, local_id, obj:section(), obj:clsid())
         if not (ui_mutant_loot.GUI and ui_mutant_loot.GUI:IsShown()) then
@@ -726,13 +763,23 @@ function on_mutant_loot_state(local_id, verdict, tbl)
             _mutant_close_tbl = tbl or {}
             XrrWorld():SendMutantLootClose(local_id, more)
         end
-    elseif verdict == 1 then      -- nothing to loot (already looted / empty roll)
+    elseif verdict == 1 or verdict == 2 then
+        -- Cache an EMPTY table too: any later open path (EA anim-end re-entry,
+        -- other mods calling start directly) finds it and shows "useless"
+        -- instead of rolling locally.
+        save_var(obj, "loot", {})
         se_save_var(local_id, obj:name(), "looted", true)
-        actor_menu.set_msg(1, "st_body_useless", 3)
-    elseif verdict == 2 then      -- decayed
-        se_save_var(local_id, obj:name(), "looted", true)
-        actor_menu.set_msg(1, game.translate_string("st_body_decayed"), 4)
+        if verdict == 1 then      -- nothing to loot (already looted / empty roll)
+            actor_menu.set_msg(1, "st_body_useless", 3)
+        else                      -- decayed
+            actor_menu.set_msg(1, game.translate_string("st_body_decayed"), 4)
+        end
     elseif verdict == 3 then      -- someone else has the UI open — retry later
+        if ea_wait then
+            -- Transient empty cache so the EA re-entry shows "useless" instead
+            -- of rolling; the next use press re-requests and overwrites it.
+            save_var(obj, "loot", {})
+        end
         actor_menu.set_msg(1, game.translate_string("st_xrr_mutant_body_busy"), 3)
     end
 end
