@@ -1,0 +1,69 @@
+---
+description: Summarize commits since a given ref (tag/hash) into player-facing release notes — plain, non-technical bullets grouped by area (same areas as /tester-changelog). The public version of /tester-changelog.
+---
+
+Produce **release notes for players** covering the commits in this release. Plain language, short bullets, no jargon — this is what ships next to the download, not the tester brief. $ARGUMENTS says where the range starts (and may name the version or a target language).
+
+## Step 1 — Resolve the commit range
+
+Parse $ARGUMENTS:
+
+- A tag or commit hash (`v1.0`, `573df799b`) → range is `<ref>..HEAD` on the current branch.
+- "last N commits" → `HEAD~N..HEAD`.
+- A branch name → `<branch>..HEAD`.
+- A version number for the *heading* (`v1.1`) may appear alongside the range — use it as the title; it does not change the range.
+- Anything else (dates, a language request like "in Russian") → interpret it and state your interpretation in one line before the notes.
+- **Empty** → default range to the latest release tag: `git tag --list 'v*' --sort=-v:refname | head -1` (upstream date tags like `2026.6.28` are NOT releases — ignore them). If no `v*` tag exists, ask. For the heading version, read `XRR_MOD_VERSION` from the working tree (`src/xrGame/xrRazom/net/xrr_net_handshake.cpp`).
+
+Verify the ref resolves (`git rev-parse <ref>`) before proceeding; if it doesn't, say so and stop.
+
+## Step 2 — Gather the material
+
+```bash
+git log --format='=== %h %s%n%b' <range> | cat
+```
+
+Commit bodies explain the symptom and the fix — that's your source. Never open diffs to add detail; if a message is too terse to state a player-visible effect, that change probably has none — drop it (see Step 3).
+
+Detect a **compatibility bump** the same way as the tester changelog: grep subjects/bodies for `proto NN` (take the highest) and cross-check `git diff <range> -- src/xrGame/xrRazom/net/xrr_net_handshake.cpp` for `XRR_PROTOCOL_VERSION`; likewise the peer sidecar version if `.xrr_peers` / `xrr_peer_db` was touched. This only decides whether the "everyone updates together" line appears — it is not itself a bullet.
+
+## Step 3 — Write for players, not testers
+
+Hard rules:
+
+- **Drop anything invisible to a player.** Diagnostics, logging, refactors, build tooling, guards against crashes that never shipped, internal-only hardening — cut them entirely. There is no "under the hood" section here. When in doubt whether a player would ever notice, leave it out.
+- **One outcome per bullet, one line.** State the result in the player's world, not the symptom→fix story. "Trader prices now match between host and peer." — not a paragraph, no repro, no test hint.
+- **No internals, ever.** No file/function/class names, no message-slot hex, no commit hashes, no "host/peer" plumbing terms beyond what a player already thinks in (they know "host" and "peer"/"friend").
+- **Merge related commits.** Several commits on one feature or one bug = one bullet describing the finished result.
+- **Mark brand-new features with a `**New:**` prefix** on the bullet, so a whole new capability still stands out inside its area. Everything else (fixes, improvements) is a plain bullet — do not label it.
+- **Keep concrete, human specifics** (a task name, a weapon, a place) when they make a bullet vivid — but keep it short.
+- **Plain, warm, honest tone.** No hype, no "epic". Don't claim a fix you can't see in the messages.
+- English by default; translate only if $ARGUMENTS asks.
+
+## Step 4 — Output structure
+
+Group by **area** (the same kind of area headings as `/tester-changelog`), not by change-type. Pick the areas that fit the actual release from a player's vocabulary — e.g. Quests, rewards & trading / Looting & inventory / Joining & your character / World & saved games / Interface & controls / Crashes fixed. Don't force this exact set.
+
+```
+# xrRazom <version>
+
+<Optional one-line intro only if the release has a theme — otherwise omit.>
+
+**Everyone in a co-op session must update to this version.**   ← ONLY if proto/sidecar bumped
+
+## <Area>
+- Plain one-line outcome bullet.
+- **New:** brand-new feature bullet (only when it's genuinely new).
+
+## <Area>
+- …
+```
+
+Grouping rules:
+
+- **2–6 area headings**, ordered by how much a player would care (biggest gameplay area first). Order bullets within an area the same way.
+- A dedicated **Crashes fixed** area at the end is fine and reassuring when there are several stability fixes — one short line each.
+- **Omit an area** that has nothing in it; don't invent filler.
+- If the whole release is tiny (1–3 items), drop the area headings and give a single short bullet list.
+
+Output the notes directly in chat. Do not write files, commit, or tag anything.
