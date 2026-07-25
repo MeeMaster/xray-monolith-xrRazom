@@ -879,6 +879,12 @@ static void lua_world_request_container(XrrWorldFacade*, u16 id, u8 kind)
 static void lua_world_send_container_detach(XrrWorldFacade*, u16 cont_id, u16 wpn_id, u8 typ)
 { xrr_send_container_detach_addon(cont_id, wpn_id, typ); }
 
+// Peer → host: unload a weapon inside a box/corpse (xrr_patch_client wrap of
+// ui_inventory Action_Unload). Clears the local magazine without spawning ammo;
+// the host's authoritative unload pushes the ammo back.
+static void lua_world_send_container_unload(XrrWorldFacade*, u16 cont_id, u16 wpn_id)
+{ xrr_send_container_unload(cont_id, wpn_id); }
+
 static void lua_world_send_peer_stash_cleaned(XrrWorldFacade*, u32 host_id)
 { XrrPdaSync::send_peer_stash_remove(host_id, "treasure"); }
 
@@ -1110,6 +1116,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("BroadcastContainerContents", &lua_world_broadcast_container)
             .def("RequestContainerContents", &lua_world_request_container)
             .def("SendContainerDetach",      &lua_world_send_container_detach)
+            .def("SendContainerUnload",      &lua_world_send_container_unload)
             .def("SendPeerMinePlant",        &lua_world_send_peer_mine_plant)
             .def("SendMineSync",             &lua_world_send_mine_sync)
             .def("SendMineSyncTo",           &lua_world_send_mine_sync_to)

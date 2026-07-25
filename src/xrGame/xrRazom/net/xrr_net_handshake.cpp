@@ -186,7 +186,9 @@
 //  58: PEER_ACTOR_HIT gains a u64 target_netid after sender_netid, so the host
 //      routes friendly fire to the victim (its own actor or another peer)
 //      instead of always absorbing it itself.
-static constexpr u8 XRR_PROTOCOL_VERSION = 58;
+//  59: CONTAINER_DELTA gains action 3 (UNLOAD_WEAPON) — peer → host request to
+//      unload a weapon inside a box/corpse (was a peer-local ammo dupe).
+static constexpr u8 XRR_PROTOCOL_VERSION = 59;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.1" tag

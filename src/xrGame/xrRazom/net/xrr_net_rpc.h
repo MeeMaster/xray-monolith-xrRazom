@@ -209,7 +209,7 @@ enum class XrrMsgType : u8
     INTERACT              = 0x5A,  // door/campfire/button activate (paired with JOIN_INTERACTABLES)
     CONTAINER_REQUEST     = 0x5B,  // peer → host: request full box contents on open
     CONTAINER_CONTENTS    = 0x5C,  // host → peer: full inventory box item list
-    CONTAINER_DELTA       = 0x5D,  // any → host → all: item taken/put from box or corpse; action 2 = peer → host addon-detach request (not relayed)
+    CONTAINER_DELTA       = 0x5D,  // any → host → all: item taken/put from box or corpse; action 2 = peer → host addon-detach, action 3 = peer → host weapon-unload (both not relayed)
     WORLD_ITEM_SPAWN      = 0x5E,  // host → peers: ground item appeared (drop, spawn, online)
     WORLD_ITEM_REMOVE     = 0x5F,  // host → peers: ground item disappeared (pickup, destroy, offline)
 

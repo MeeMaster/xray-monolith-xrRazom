@@ -92,6 +92,25 @@ void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
                                      u8 kind, u16 cont_id,
                                      u8 typ, const XrrItemSnapshot& snap);
 
+// ── Container weapon unload (CONTAINER_DELTA action 3) ──────────────────────
+// A peer unloading a weapon inside a box/corpse spawns the ammo locally only
+// (CWeapon::SpawnAmmo is a local-server spawn) — the host never hears about it,
+// so the weapon stays loaded host-side: ammo dupe.
+
+// Peer → host: forward the unload intent (weapon travels as a snapshot), then
+// optimistically clear the local magazine WITHOUT spawning ammo — the host's
+// authoritative unload puts the ammo in the container and the content push
+// delivers it back.
+void xrr_send_container_unload(u16 cont_local_id, u16 wpn_local_id);
+
+// Host: find the matching weapon (same matcher as TAKE/detach) and unload it
+// with ammo spawn. Boxes rebroadcast via the ammo-add dirty push; corpses may
+// merge the rounds into an existing part-filled ammo box (no add event), so
+// they get an explicit deferred broadcast. On no-match the requesting peer
+// gets a corrective contents send (it cleared its magazine optimistically).
+void xrr_host_container_unload(HSteamNetConnection sender, u8 kind, u16 cont_id,
+                               const XrrItemSnapshot& snap);
+
 // Force-destroy a game_object via GE_DESTROY when its alife entity is gone.
 void xrr_force_destroy_object(u16 id);
 

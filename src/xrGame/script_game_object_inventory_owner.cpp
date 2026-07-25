@@ -403,6 +403,7 @@ void CScriptGameObject::UnloadMagazine(bool bKeepAmmo)
 		return;
 
 	weapon_magazined->UnloadMagazine(bKeepAmmo);
+	xrr_on_weapon_magazine_unloaded(weapon_magazined);  // xrRazom: host box/corpse unload → push to peers
 }
 
 void CScriptGameObject::ForceUnloadMagazine(bool bKeepAmmo)
@@ -424,6 +425,7 @@ void CScriptGameObject::ForceUnloadMagazine(bool bKeepAmmo)
 	}
 
 	weapon_magazined->UnloadMagazine(bKeepAmmo);
+	xrr_on_weapon_magazine_unloaded(weapon_magazined);  // xrRazom: host box/corpse unload → push to peers
 }
 
 //

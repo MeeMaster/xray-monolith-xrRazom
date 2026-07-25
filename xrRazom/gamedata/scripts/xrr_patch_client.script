@@ -163,6 +163,23 @@ function apply()
         return _old_utils_item_detach_addon(wpn, addon, typ, ignore)
     end
 
+    -- Host-authoritative: unloading a weapon inside a box/corpse spawns the
+    -- ammo through a LOCAL server spawn the host never sees — the weapon stays
+    -- loaded host-side (ammo dupe). Forward the intent instead: C++ clears the
+    -- local magazine without spawning ammo, the host runs the real unload and
+    -- the container content push brings the ammo back. Actor-inventory unload
+    -- stays local (peer inventory is locally owned).
+    local _old_action_unload = ui_inventory.UIInventory.Action_Unload
+    ui_inventory.UIInventory.Action_Unload = function(self, obj, bag)
+        obj = self:CheckItem(obj, "Action_Unload")
+        local parent = obj and obj:parent()
+        if parent and parent:id() ~= AC_ID then
+            XrrWorld():SendContainerUnload(parent:id(), obj:id())
+            return
+        end
+        return _old_action_unload(self, obj, bag)
+    end
+
     -- Host-authoritative: container items lack part-conditions (vanilla CTDs on
     -- pairs(nil)); require taking the item into inventory first to avoid desync.
     item_parts.func_disassembly = function(obj, obj_d)

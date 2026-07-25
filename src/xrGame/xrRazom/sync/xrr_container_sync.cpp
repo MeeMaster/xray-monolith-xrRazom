@@ -13,6 +13,7 @@
 #include "../../xrEngine/xr_object_list.h"
 #include "InventoryBox.h"
 #include "Inventory_item.h"
+#include "WeaponMagazined.h"
 #include "entity_alive.h"
 #include "GameObject.h"
 #include "ai_space.h"
@@ -1012,6 +1013,98 @@ void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
     xrr_schedule_container_refresh(cont_id);
 }
 
+// ── Container weapon unload (CONTAINER_DELTA action 3) ──────────────────────
+
+void xrr_send_container_unload(u16 cont_local_id, u16 wpn_local_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host())
+        return;
+
+    CObject* cont_obj = Level().Objects.net_Find(cont_local_id);
+    const u8 kind = cont_obj ? classify_container(cont_obj) : u8(0xFF);
+    if (kind == 0xFF)
+    {
+        Msg("[xrRazom] container_unload: id=%u is not a container", cont_local_id);
+        return;
+    }
+
+    CObject* wpn_obj = Level().Objects.net_Find(wpn_local_id);
+    CInventoryItem*   itm = wpn_obj ? smart_cast<CInventoryItem*>(wpn_obj) : nullptr;
+    CWeaponMagazined* wm  = wpn_obj ? smart_cast<CWeaponMagazined*>(wpn_obj) : nullptr;
+    if (!itm || !wm)
+        return;
+    if (wpn_obj->getDestroy() || is_pending_release(wpn_local_id))
+        return;
+    if (wm->GetAmmoElapsed() <= 0)
+        return;   // already empty — nothing to forward
+
+    // Same local→host container-id mapping as the detach path.
+    u32 host_id = cont_local_id;
+    if (kind == 1)
+    {
+        const u32 hid = mgr->mirrors().host_id_including_dead(cont_local_id);
+        if (hid != 0) host_id = hid;
+    }
+    else
+    {
+        const u32 hid = XrrPdaSync::stash_host_id(cont_local_id);
+        if (hid != 0) host_id = hid;
+    }
+
+    XrrWriter w;
+    w.w_u8(3);            // action 3 = UNLOAD_WEAPON
+    w.w_u8(kind);
+    w.w_u32(host_id);
+    XrrItemSnapshot::from_item(itm).write(w);   // pre-unload snapshot for matching
+    mgr->send_up_or_fanout(XrrMsgType::CONTAINER_DELTA, w.buf);
+
+    // Optimistic local unload — magazine only, NO ammo spawn: the host runs the
+    // authoritative unload and its content push delivers the ammo. If the host
+    // fails to match, its corrective contents send restores the magazine.
+    wm->UnloadMagazine(false);
+    xrr_schedule_container_refresh(cont_local_id);
+}
+
+// Engine-bridge hook, defined with the box-push statics further down.
+void xrr_on_weapon_magazine_unloaded(CGameObject* wpn);
+
+void xrr_host_container_unload(HSteamNetConnection sender, u8 kind, u16 cont_id,
+                               const XrrItemSnapshot& snap)
+{
+    CObject* cont_obj = Level().Objects.net_Find(cont_id);
+    if (!cont_obj)
+    {
+        Msg("[xrRazom] container_unload: container not found id=%u", cont_id);
+        return;
+    }
+
+    const u16 wpn_id = find_matching_container_item(cont_obj, kind, snap);
+    CObject* wpn_obj = (wpn_id != u16(-1)) ? Level().Objects.net_Find(wpn_id) : nullptr;
+    CWeaponMagazined* wm = wpn_obj ? smart_cast<CWeaponMagazined*>(wpn_obj) : nullptr;
+    if (!wm)
+    {
+        // The peer cleared its magazine optimistically — send it the real
+        // contents back so the weapon state re-converges.
+        Msg("[xrRazom] container_unload: no match for [%s] in id=%u — corrective send",
+            snap.section.c_str(), cont_id);
+        xrr_schedule_deferred_box_send(sender, cont_id, false, kind, false);
+        return;
+    }
+
+    Msg("[xrRazom] container_unload: [%s] id=%u ammo=%d in cont=%u",
+        snap.section.c_str(), wpn_id, wm->GetAmmoElapsed(), cont_id);
+    wm->UnloadMagazine(true);   // ammo lands in the container
+
+    // Same broadcast seam as a host-UI unload: box → debounced dirty push,
+    // corpse → deferred broadcast (corpses have no add hook, and rounds can
+    // merge into an existing part-filled ammo box without any event).
+    xrr_on_weapon_magazine_unloaded(wm);
+
+    // Refresh the host's own open container UI (same as the detach path).
+    xrr_schedule_container_refresh(cont_id);
+}
+
 // ── Deferred corpse broadcast (host-side) ───────────────────────────────────
 // After xrr_ensure_corpse_loot spawns items via alife():create(), we need a
 // server update tick for them to materialize before broadcasting to all peers.
@@ -1294,6 +1387,35 @@ void xrr_on_box_item_removed(u16 box_id)
     // not read as "peer is looting" and quiet-defer the result push.
     if (in_detach_window(box_id)) return;
     s_box_loot_activity[box_id] = Device.dwTimeGlobal;
+}
+
+// Engine hook: the host unloaded a weapon via the UI (CScriptGameObject::
+// [Force]UnloadMagazine). If the weapon sits in a box/corpse, broadcast the
+// container so peers get the emptied weapon + the ammo. The box ammo-spawn add
+// hook above covers most box cases already (marking twice is harmless — same
+// debounced entry); corpses have NO add hook, and their rounds can merge into
+// an existing part-filled ammo box without any event — so this seam is the only
+// coverage for them.
+void xrr_on_weapon_magazine_unloaded(CGameObject* wpn)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active() || !wpn) return;
+
+    CObject* parent = wpn->H_Parent();
+    if (!parent) return;
+    const u8 kind = classify_container(parent);
+    if (kind == 0xFF) return;   // actor / live NPC / not a container
+    const u16 cont_id = static_cast<u16>(parent->ID());
+
+    if (kind == 0)
+    {
+        if (xrr_is_arena_gear_box(cont_id)) return;
+        const u32 now = Device.dwTimeGlobal;
+        s_box_push_dirty.emplace(cont_id, BoxPushPending{ now + BOX_PUSH_DEBOUNCE_MS,
+                                                          now + BOX_PUSH_HARDCAP_MS });
+    }
+    else
+        xrr_schedule_corpse_broadcast(cont_id);
 }
 
 void xrr_tick_box_content_push()

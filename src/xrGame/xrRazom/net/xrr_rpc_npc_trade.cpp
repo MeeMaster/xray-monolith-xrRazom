@@ -126,6 +126,19 @@ static void handle_container_delta(lua_State* L, XrrReader& rd, HSteamNetConnect
         return;
     }
 
+    // Action 3 — UNLOAD_WEAPON: peer → host request, never relayed. The host
+    // runs the vanilla unload (ammo spawns into the container); the result
+    // reaches every peer through the container content push.
+    if (action == 3)
+    {
+        XrrItemSnapshot snap;
+        if (!snap.read(rd)) return;
+        auto* mgr = XrrNetManager::get();
+        if (mgr && mgr->is_host())
+            xrr_host_container_unload(sender, kind, static_cast<u16>(cont_id), snap);
+        return;
+    }
+
     XrrItemSnapshot snap;
     if (!snap.read(rd)) return;
 

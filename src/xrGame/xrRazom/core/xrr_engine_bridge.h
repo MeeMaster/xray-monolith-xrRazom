@@ -502,6 +502,15 @@ void xrr_on_box_item_added(u16 box_id, u16 item_id);
 // takes). No-op off-host / outside a session.
 void xrr_on_box_item_removed(u16 box_id);
 
+// Called from CScriptGameObject::UnloadMagazine / ForceUnloadMagazine after the
+// host unloads a weapon through the UI. When the weapon sits in a box/corpse,
+// schedules a content broadcast so peers see the emptied weapon + the ammo.
+// Boxes are also covered by the ammo-spawn add hook above, but corpses have no
+// add hook at all (the rounds can even merge into an existing part-filled ammo
+// box, firing no event) — this seam covers both. No-op off-host / outside a
+// session / for actor- or NPC-carried weapons.
+void xrr_on_weapon_magazine_unloaded(CGameObject* wpn);
+
 // Called from CEntityAlive::Die for any dying entity.
 // On the host, broadcasts NPC_DIED so peers play death animation + ragdoll
 // on the mirror via CEntityAlive::Die. Filters out the actor (handled by its
