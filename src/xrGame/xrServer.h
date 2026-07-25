@@ -156,6 +156,13 @@ private:
 
 private:
 	id_generator_type m_tID_Generator;
+	// xrRazom (shared ID space): optional window restricting FRESH (0xffff)
+	// allocation to a block range. Deliberately kept outside the generator —
+	// clear_ids() replaces the generator object wholesale, and the window must
+	// survive that. Disarmed by default => PerformIDgen is the vanilla call.
+	bool m_xrr_id_window_armed;
+	u32 m_xrr_id_block_lo;
+	u32 m_xrr_id_block_hi;
 	secure_messaging::seed_generator m_seed_generator;
 
 protected:
@@ -176,8 +183,34 @@ public:
 
 	IC u16 PerformIDgen(u16 ID)
 	{
+		// xrRazom: with no window armed this is byte-for-byte the vanilla call.
+		if (m_xrr_id_window_armed)
+			return (m_tID_Generator.tfGetID(ID, m_xrr_id_block_lo, m_xrr_id_block_hi));
 		return (m_tID_Generator.tfGetID(ID));
 	}
+
+	// ---- xrRazom (shared ID space) -------------------------------------------
+	// Restrict fresh allocation to blocks [block_lo, block_hi). Reserving a
+	// concrete ID (PerformIDgen(id)) is never restricted by this window.
+	IC void xrr_set_id_window(u32 block_lo, u32 block_hi)
+	{
+		m_xrr_id_window_armed = true;
+		m_xrr_id_block_lo = block_lo;
+		m_xrr_id_block_hi = block_hi;
+	}
+
+	IC void xrr_clear_id_window() { m_xrr_id_window_armed = false; }
+	IC bool xrr_id_window_armed() const { return (m_xrr_id_window_armed); }
+
+	// Probe before reserving: PerformIDgen(id) on a taken ID is an R_ASSERT CTD.
+	IC bool xrr_id_is_free(u16 ID) const { return (m_tID_Generator.bIsFree(ID)); }
+
+	IC u32 xrr_id_block_size() const { return (m_tID_Generator.uBlockSize()); }
+	IC u32 xrr_id_block_count() const { return (m_tID_Generator.uBlockCount()); }
+	IC u32 xrr_id_used_count() const { return (m_tID_Generator.uUsedCount()); }
+	IC u32 xrr_id_used_block_top() const { return (m_tID_Generator.uUsedBlockTop()); }
+	IC u32 xrr_id_block_used_count(u32 block) const { return (m_tID_Generator.uBlockUsedCount(block)); }
+	// ---- end xrRazom ----------------------------------------------------------
 
 	IC void FreeID(u16 ID, u32 time)
 	{

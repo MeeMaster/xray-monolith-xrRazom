@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "xrServer.h"
 #include "xrserver_objects.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_note_fresh_id_mint
 
 #ifdef DEBUG
 #	include "xrserver_objects_alife_items.h"
@@ -95,6 +96,7 @@ CSE_Abstract* xrServer::Process_spawn(NET_Packet& P, ClientID sender, BOOL bSpaw
 		{
 			// Clone from Phantom
 			E->ID = PerformIDgen(0xffff);
+			xrr_note_fresh_id_mint(E->ID, E->s_name.c_str());  // xrRazom: peer mint census (no-op solo/host)
 			E->owner = CL; //		= SelectBestClientToMigrateTo	(E);
 			E->s_flags.set(M_SPAWN_OBJECT_PHANTOM,FALSE);
 			entities.insert({ E->ID, E });
@@ -109,7 +111,12 @@ CSE_Abstract* xrServer::Process_spawn(NET_Packet& P, ClientID sender, BOOL bSpaw
 				R_ASSERT(P);
 				E->ID_Parent = P->ID;
 			}
+			// xrRazom: remember whether the packet asked for a fresh ID (mint) or a
+			// concrete one (adoption/re-reserve) — only fresh mints are censused.
+			const bool xrr_was_fresh = (0xffff == E->ID);
 			E->ID = PerformIDgen(E->ID);
+			if (xrr_was_fresh)
+				xrr_note_fresh_id_mint(E->ID, E->s_name.c_str());  // no-op solo/host
 			E->owner = CL;
 			entities.insert({ E->ID, E });
 		}

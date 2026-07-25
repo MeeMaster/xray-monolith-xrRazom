@@ -34,6 +34,12 @@
     <ClInclude Include="core\xrr_gns_version.h">
       <Filter>core</Filter>
     </ClInclude>
+    <ClCompile Include="core\xrr_id_space.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClInclude Include="core\xrr_id_space.h">
+      <Filter>core</Filter>
+    </ClInclude>
     <ClInclude Include="core\xrr_lua_call.h">
       <Filter>core</Filter>
     </ClInclude>

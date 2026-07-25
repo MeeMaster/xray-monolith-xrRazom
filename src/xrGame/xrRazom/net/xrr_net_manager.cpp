@@ -9,6 +9,7 @@
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_perf_stats.h"   // always-on workload counters (docs/plans/perf/10)
+#include "../core/xrr_id_space.h"     // shared-ID-space high-water telemetry (Wave 0)
 #include "../player/xrr_player_sync.h"
 #include "../mirror/xrr_mirror_helpers.h"  // xrr_dummy_is_scoped — scope crow tier
 #include "../sync/xrr_pda_sync.h"
@@ -265,6 +266,13 @@ void XrrNetManager::set_game_loaded(bool loaded)
         u32 money = actor ? actor->get_money() : 0;
         Msg("[xrRazom] set_game_loaded(true): actor money=%u, pending_restore=%s",
             money, m_pending_restore.has_pending() ? "yes" : "no");
+
+        // Peer mint census (Wave 0.5): the local world just finished loading.
+        // Everything counted so far is bootstrap (statics load / autosave
+        // reload), not session minting — close it out and start the segment
+        // that actually sizes the lease pool. No-op on the host.
+        if (!m_is_host)
+            xrr::idspace::reset_mint_stats("bootstrap segment (pre game_loaded)");
 
         // Host post-transition: the new level just went live. Arm the broadcast
         // settle so the AI/physics broadcast and deferred CLIENT_READY wait for
@@ -1303,6 +1311,7 @@ void XrrNetManager::start_host(u16 virtual_port)
         virtual_port, listen_ok ? "OK" : "FAILED", (u32)m_server.socket());
     XrrPdaSync::on_session_start(true);
     xrr_force_always_active();
+    xrr::idspace::log_high_water("host session start (steam)");
 
     // PeerDb needs no load here: it follows the world (xrr_on_alife_load seam),
     // and session start/end never touches it — sidecar is the source of truth.
@@ -1353,6 +1362,7 @@ void XrrNetManager::start_host_lan(u16 port)
         port, ok ? "OK" : "FAILED", m_server.socket());
     XrrPdaSync::on_session_start(true);
     xrr_force_always_active();
+    xrr::idspace::log_high_water("host session start (lan)");
 
     // PeerDb: loaded by the xrr_on_alife_load world seam — see start_host note.
 
@@ -1443,6 +1453,10 @@ void XrrNetManager::end_session()
 {
     Msg("[xrRazom] end_session: is_host=%d is_lan=%d client_connected=%d",
         m_is_host, m_is_lan, m_client.is_connected());
+
+    // Peer mint census (Wave 0.5): flush the final segment while the session
+    // state is still readable. Dump before the is_session_active flags flip.
+    xrr::idspace::dump_mint_stats("session end");
 
     // Drop the connection-health indicator so a stale warning never bleeds into
     // the main menu / next session.

@@ -1,6 +1,12 @@
 # Shared ID space: peer adopts host alife IDs (kill the id-matching layer)
 
-Status: DESIGN DRAFT v2 — not approved, not started.
+Status: DESIGN DRAFT v2 — **Waves 0 + 0.5 shipped 2026-07-25.**
+Both partition schemes were disproven by telemetry: the fixed boundary by the
+host high-water measurement (§3.3.1), the negotiated band by the free-block
+distribution (§3.3.2). Current allocation design: **host-leased ID pool**
+(§3.3.3), sized by the Wave 0.5 peer mint census. Wave 1 is unblocked on the
+measurement side; it needs the lease-flow detail design (grant/refill wire
+shape, released-statics release-broadcast audit) before code.
 Scope: two coupled tracks.
 - **Track A — shared ID space**: peer reserves host IDs for dynamic mirrors
   (the `xrr_mirror_map` domain).
@@ -189,26 +195,115 @@ Vanilla call sites untouched.
 
 Probe+fallback alone is correct but would degrade to mirror_map constantly,
 because peer-local fresh allocs land in the same low region host IDs come
-from. Partition the u16 space:
+from. So peer-local allocation has to be steered away from host IDs somehow.
+**Both partition schemes are measured dead** — §3.3.1 killed the fixed
+boundary, §3.3.2 killed the negotiated band; **§3.3.3 (host-leased pool) is
+the current design.**
 
-- **Boundary `F`** — provisional `0xE000` (57344). Final value fixed after
-  Wave 0 telemetry (host high-water measurement, §8).
-- **Peer floor** (correctness-relevant): while a peer session is active,
-  fresh allocs (`0xffff` path) pick only from blocks `>= F/256`. Requested-ID
-  reservations are unrestricted (host IDs land below F, save re-reserve works
-  anywhere). Note: after Track B, the peer's own gear is host-minted (§4.4),
-  so the peer-local band shrinks to genuinely local objects (beacons,
-  script-spawned visuals) — a few hundred IDs.
-- **Host ceiling** (optimization only, never correctness): while hosting,
-  fresh allocs pick only from blocks `< F/256`. A solo campaign that crossed
-  F before hosting just means occasional fallback hits — the probe covers it.
+~~**Boundary `F`** — provisional `0xE000` (57344), final value fixed after
+Wave 0 telemetry. **Peer floor**: while a peer session is active, fresh allocs
+pick only from blocks `>= F/256`. **Host ceiling**: while hosting, fresh
+allocs pick only from blocks `< F/256`.~~
 
-Implementation shape: floor/ceiling live in `xrServer` next to the generator
-(they must survive `clear_ids()` — the generator object is replaced wholesale
-there), applied per-call in `PerformIDgen`'s fresh path via a bounded
-`min_element` in a `tfGetID(id, block_lo, block_hi)` overload. Both default
-to the full range → **vanilla behavior byte-identical when no xrRazom
-session is active.**
+Implementation shape (**unchanged and still correct** — only the choice of
+bounds moves): the window lives in `xrServer` next to the generator (it must
+survive `clear_ids()` — the generator object is replaced wholesale there),
+applied per-call in `PerformIDgen`'s fresh path via a bounded `min_element` in
+a `tfGetID(id, block_lo, block_hi)` overload. Disarmed by default → **vanilla
+behavior byte-identical when no xrRazom session is active.**
+
+#### 3.3.1 Wave 0 measurement (2026-07-25) — the fixed boundary is dead
+
+Three host samples, logged at session start by `xrr::idspace::log_high_water`:
+
+| Sample | alife live | max_id | ids used | virgin tail |
+|---|---|---|---|---|
+| New game (control) | 21,541 | 21,549 | 21,560 | block 86 / 256 |
+| Long campaign #1 | 34,745 | 65,529 | 34,786 | **block 256 / 256** |
+| Long campaign #2 | 34,726 | 65,485 | 34,794 | **block 256 / 256** |
+
+Findings:
+
+1. **A fresh Anomaly world already costs ~21.5k IDs** (33% of the space) —
+   the alife registry holds every offline object on every level, not just the
+   current one. `max_id ≈ live` confirms a virgin world.
+2. **Both long campaigns have wrapped the entire range.** Every one of the 256
+   blocks holds at least one live ID; `max_id` sits within ~50 of `tMaxValue`.
+   Allocation walks low→high through virgin blocks and then recycles by oldest
+   free-time, so after the wrap **host mints land anywhere in `0..0xFFFE`.**
+3. Live population is a stable ~34.7k on both mature saves (~53% of the space)
+   — an equilibrium, not unbounded growth. So ~47% of the space is free; it is
+   simply no longer contiguous.
+
+Consequence: no *fixed* `F` survives. It would hold on a young save and decay
+as the campaign ages, failing silently by the time a save is worth playing
+co-op on. The problem was never capacity — it is that the free space stops
+being a tail.
+
+The `virgin_tail` metric saturates once wrapped and cannot discriminate
+between mature saves. Past this point the useful metric is the **free-block
+distribution** (see the second and third `[idspace]` log lines).
+
+#### 3.3.2 ~~Replacement: negotiated band~~ — measured dead too (2026-07-25)
+
+The band idea: carve the peer's range out of blocks where the host holds
+*nothing* (the host can promise not to fresh-mint into a range — that is what
+the window does — but cannot promise its existing objects away, because the
+peer must be able to reserve any live host ID to mirror it).
+
+Free-block telemetry answered the feasibility question with the worst case:
+**both mature saves report `free_blocks=0/256`, `longest_free_run=0`.** ~48%
+of the space is free (~31k IDs) but smeared across every block — 110+ blocks
+under 25% occupancy, none empty. No contiguous band, and no block-mask
+variant either: there are no whole free blocks for a mask to name. The whole
+partition family (fixed or negotiated, range or mask) is unviable on a mature
+host, because the generator restricts fresh allocation at block granularity
+and no block is clean.
+
+#### 3.3.3 Replacement: host-leased ID pool (current design)
+
+Reframe: the peer never needed a *region* — it needs a few hundred
+*individual* IDs that are safe on both sides. The host can manufacture
+exactly those, because minting an ID **is** reserving it:
+
+- At join, the peer reports its **virgin frontier** — the block above which
+  its local generator has never allocated (bootstrap statics end ≈ block
+  86–88; everything above is provably untouched locally).
+- The host fresh-mints a pool of N IDs from **its own generator** using the
+  bounded `tfGetID(0xffff, lo, hi)` overload (Wave 0 code, used host-side),
+  restricted to blocks ≥ the peer's frontier. Host blocks up there are ~48%
+  free individually — `min_element` finds free IDs fine; contiguity is not
+  required for individual mints.
+- Each leased ID is then: reserved host-side *by construction* (the generator
+  handed it out — no future host mint can collide) and virgin peer-side
+  (above the frontier). Both-side-safe with no probability involved.
+- The peer reserves the pool locally on receipt (requested path) and draws
+  its genuinely-local session mints from it instead of its generator.
+  Refill by message when low.
+
+Properties: no standing window on either machine (the host plays entirely
+unmodified between lease mints), multi-peer arbitration is free (one
+generator hands out all leases), the probe demotes to an assert/telemetry
+guard, and §1's "one ID space, owned by the server" is restored literally —
+the host's generator becomes the only authority; the peer's degrades to a
+passive bookkeeper of decisions made elsewhere.
+
+Sizing (Wave 0.5 census, one modest co-op session, peer side): 3,973
+post-bootstrap fresh mints / 795 sections, of which the overwhelming majority
+are mirror-driven (per-NPC faction patches, PDAs, NPC ammo/meds, anomaly
+mirrors — all become requested-path host-ID reservations under Track A, not
+pool draws). Identifiably genuinely-local: ~133 `bolt` (actor bolt replenish
+— the actor-parented create-gate exemption) + pending_restore gear ≈ **200–300
+pool draws per session**. A 1,024-ID lease with threshold refill has ample
+margin. Caveat: the mirror/local split is inferred from section semantics;
+Wave 1's mint helper must tag it explicitly.
+
+Named correctness dependency — **released-statics re-mint**: if the host
+frees static `X` and later fresh-mints `X` for a new object, the peer must
+have destroyed its local static `X` when the release was broadcast, or the
+new entity's ID is squatted peer-side. This is the §3.5 ordering invariant
+extended to statics; audit the release broadcast for statics coverage in
+Wave 1. Residual gaps land in probe+fallback until telemetry shows zero.
 
 ### 3.4 Fallback: mirror_map demoted to safety net, then deleted
 
@@ -379,10 +474,13 @@ dangling parent → corrupt save. Therefore:
 
 ## 5. What does NOT change
 
-- **Wave 0–1 wire format.** Track A is peer-local allocation policy — no
-  message changes, no proto bump; old/new versions interop. Track B *does*
-  bump the protocol (INV_ITEM_OP re-key, transfer messages) — one bump, in
-  its wave.
+- **Wave 0/0.5 wire format.** Both are probes and telemetry only — no message
+  changes, no proto bump. **Amended 2026-07-25:** Wave 1 is no longer
+  wire-free. The original claim ("Track A is peer-local allocation policy")
+  died with the fixed boundary — the lease pool (§3.3.3) needs a
+  virgin-frontier report from the peer, a lease grant in the join flow, and a
+  refill message, so Wave 1 carries one proto bump. Track B still bumps once
+  more for its own changes (INV_ITEM_OP re-key, transfer messages).
 - **Sync-uid and MirrorRegistry keying for NPCs.** The uid solves host-side
   ID recycling races that a shared space does not (§3.5). Untouched.
 - **Peer state authority over its own items** (§4.3).
@@ -417,14 +515,33 @@ Peer-local (fresh, floored — never referenced by host-canonical ID on wire):
 
 ## 7. Waves
 
-- **Wave 0 — primitives + telemetry (no behavior change).**
-  `bIsFree` probe; bounded `tfGetID` overload + floor/ceiling plumbing
-  (armed by nothing yet); host high-water logging (max live ID + virgin-tail
-  position at session start) to size `F`. Gate: solo smoke test —
-  byte-identical behavior.
-- **Wave 1 — Track A for non-crossing mirrors.**
-  `xrr_mint_mirror`; route mint sites through it; arm floor/ceiling per
-  §3.6; fallback + loud logs; verify release/spawn ordering invariant.
+- **Wave 0 — primitives + telemetry (no behavior change). DONE 2026-07-25**,
+  smoke-tested (two saves loaded + hosted, clean exit, zero ID-generator
+  asserts, zero fatals). Shipped: `bIsFree` probe; bounded `tfGetID` overload
+  + window plumbing in `xrServer` (armed by nothing); `uBlockUsedCount`
+  per-block primitive; `xrr::idspace::log_high_water` logging live/max_id/used
+  /virgin-tail plus free-block count, longest free run and a block-fill
+  histogram, called from `start_host` / `start_host_lan`.
+  **Result: the fixed boundary `F` is disproven — see §3.3.1.**
+  *Note:* the telemetry only fires on host start, and the auto-host gate
+  requires `!m_is_host`, so sampling a second save needs a **game restart**,
+  not an in-game save load.
+- **Wave 0.5 — free-block distribution + peer mint census. DONE 2026-07-25**,
+  co-op session verified (host census silent, zero asserts/fatals both
+  sides). Shipped: free-block/longest-run/fill-histogram lines in
+  `log_high_water`; `xrr_note_fresh_id_mint` bridge call in the five engine
+  fresh-mint sites (`spawn_item`, group clone, spawn-registry `create`,
+  `Process_spawn` phantom + fresh-packet), peer-session-gated, segmented at
+  `set_game_loaded` (bootstrap vs session), dumped at `end_session`.
+  **Results: negotiated band disproven (zero free blocks, §3.3.2); lease pool
+  sized (§3.3.3 — 3,973 session mints, ~200–300 genuinely local).**
+- **Wave 1 — Track A for non-crossing mirrors.** Needs the lease-flow detail
+  design first: grant/refill wire shape (join flow + a refill message —
+  Track A is **not wire-free**, one proto bump), virgin-frontier report,
+  released-statics release-broadcast audit (§3.3.3). Then:
+  `xrr_mint_mirror`; route mint sites through it; peer local mints draw from
+  the lease pool per §3.6 timing; fallback + loud logs; verify release/spawn
+  ordering invariant.
   **Known accepted leak:** picked-up items still squat host-band IDs
   (§4.1) — logged when the resulting collisions hit the probe; this measures
   Track B's urgency with real numbers. Gate: full co-op session +
@@ -447,9 +564,15 @@ Peer-local (fresh, floored — never referenced by host-canonical ID on wire):
 
 ## 8. Risks / open questions
 
-1. **`F` sizing.** Host virgin-tail consumption on long/GAMMA campaigns is
-   unmeasured. Wave 0 telemetry decides; if hosts routinely exceed ~57k the
-   partition needs rethinking.
+1. ~~**`F` sizing.**~~ **RESOLVED 2026-07-25 twice over.** The fixed boundary
+   fired worse than feared (whole range consumed, §3.3.1), and the negotiated
+   band died on the follow-up measurement (zero entirely-free blocks,
+   §3.3.2). Superseded by the host-leased pool (§3.3.3), which has no
+   free-block requirement. Its own top risks: the **released-statics re-mint
+   dependency** (named in §3.3.3 — needs the Wave 1 release-broadcast audit)
+   and **pool starvation** if a session's local-mint volume outruns refill
+   (census says 200–300 draws vs a 1,024 lease; log at 80% consumption
+   anyway).
 2. **Release/spawn ordering across message classes.** If any mirror mint
    travels unreliable or on a different stream than the release broadcast,
    the probe-fallback masks it — audit and fix the ordering in Wave 1, don't

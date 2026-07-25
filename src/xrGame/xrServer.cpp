@@ -57,6 +57,10 @@ xrClientData::~xrClientData()
 xrServer::xrServer() : IPureServer(Device.GetTimerGlobal(), g_dedicated_server)
 {
 	m_file_transfers = NULL;
+	// xrRazom: ID window disarmed => vanilla fresh allocation (see xrServer.h).
+	m_xrr_id_window_armed = false;
+	m_xrr_id_block_lo = 0;
+	m_xrr_id_block_hi = m_tID_Generator.uBlockCount();
 	m_aDelayedPackets.clear();
 	m_server_logo = NULL;
 	m_server_rules = NULL;

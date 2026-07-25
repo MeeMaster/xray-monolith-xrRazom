@@ -888,6 +888,13 @@ void xrr_talk_release_pending();
 // Returns true when this machine is a connected peer (not host, not solo).
 bool xrr_is_peer_session();
 
+// Shared-ID-space Wave 0.5 telemetry (core/xrr_id_space.cpp): called from the
+// engine's fresh-mint sites (spawn_item / spawn-registry create / Process_spawn)
+// right after PerformIDgen(0xffff) hands out a new ID. Counts + attributes
+// peer-session mints to size the host-leased ID pool; immediate no-op outside
+// a peer session, so solo/host behaviour is unchanged.
+void xrr_note_fresh_id_mint(u16 id, const char* section);
+
 // Client-side alife-spawn gate (alife_simulator_script.cpp). While armed and a
 // peer session is active, Lua-facing alife():create / alife():register is
 // blocked — the host owns world spawning. Actor-parented spawns (id_parent ==
