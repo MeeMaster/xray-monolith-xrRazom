@@ -104,6 +104,36 @@ void xrr::idspace::log_high_water(const char* tag)
 
     Msg("[xrRazom][idspace] %s: block fill: empty=%u 1-25%%=%u 26-75%%=%u 76-99%%=%u full=%u",
         tag, fill_empty, fill_low, fill_mid, fill_high, fill_full);
+
+    log_static_census(tag);
+}
+
+// ── Wave 2 Stage 0.5: static census (dead-statics reconciliation sizing) ─────
+// Host and peer each log their live non-creature spawn-registry count; the
+// host−peer difference across one session ≈ the ghost-static volume the
+// §1.3 reconcile will release. No wire — pure measurement.
+
+void xrr::idspace::log_static_census(const char* tag)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife)
+    {
+        Msg("[xrRazom][idspace] static census (%s): no alife yet", tag);
+        return;
+    }
+    u32 total = 0, statics = 0, creatures = 0;
+    for (const auto& kv : alife->objects().objects())
+    {
+        CSE_ALifeDynamicObject* o = kv.second;
+        if (!o) continue;
+        ++total;
+        if (o->m_tSpawnID == ALife::_SPAWN_ID(-1)) continue;   // runtime mint, not all.spawn
+        if (o->cast_creature_abstract()) { ++creatures; continue; }
+        ++statics;
+    }
+    Msg("[xrRazom][idspace] static census (%s): %u non-creature spawn-registry statics "
+        "(spawn-registry creatures %u, alife total %u)",
+        tag, statics, creatures, total);
 }
 
 // ── Wave 0.5: peer fresh-mint census ─────────────────────────────────────────
@@ -300,6 +330,54 @@ void xrr::idspace::host_free_all_leases()
         host_free_lease(s_host_leases.begin()->first);
 }
 
+// ── Wave 2 Stage 0: possession primitives ────────────────────────────────────
+
+u64 xrr::idspace::host_lease_owner_of(u16 id)
+{
+    for (const auto& kv : s_host_leases)
+        for (u16 lid : kv.second.ids)
+            if (lid == id)
+                return kv.first;
+    return 0;
+}
+
+void xrr::idspace::host_lease_consume(u64 netid, u16 id)
+{
+    auto it = s_host_leases.find(netid);
+    if (it == s_host_leases.end()) return;
+    auto& v = it->second.ids;
+    v.erase(std::remove(v.begin(), v.end(), id), v.end());
+}
+
+u16 xrr::idspace::host_mint_possession_id()
+{
+    xrServer* srv = xrr_server();
+    if (!srv) return u16(-1);
+
+    // Session frontier = max across outstanding leases (peers' bootstrap
+    // frontiers only vary within noise, §7 risk 7 — max is the safe bound).
+    u32 frontier = 0;
+    for (const auto& kv : s_host_leases)
+        frontier = std::max(frontier, kv.second.frontier_block);
+
+    const u32 block_count = srv->xrr_id_block_count();
+    if (frontier > 0 && frontier < block_count)
+    {
+        // Same capacity clamp as host_mint_into_lease — the bounded overload's
+        // R_ASSERT must never fire on a full window.
+        u32 capacity = 0;
+        for (u32 b = frontier; b < block_count; ++b)
+            capacity += srv->xrr_id_block_size() - srv->xrr_id_block_used_count(b);
+        if (capacity > 1)
+            return srv->xrr_idgen_bounded(frontier, block_count);
+        Msg("![xrRazom][possess] possession mint: window >=block %u full — unbounded fresh", frontier);
+    }
+    else if (frontier == 0)
+        Msg("![xrRazom][possess] possession mint with no lease on record — unbounded fresh (peer adopt may fall back)");
+
+    return srv->PerformIDgen(u16(-1));
+}
+
 void xrr::idspace::host_drop_lease_records()
 {
     if (s_host_leases.empty()) return;
@@ -377,6 +455,10 @@ void xrr::idspace::peer_on_world_created(bool loaded_from_save)
 void xrr::idspace::peer_capture_frontier()
 {
     if (!s_frontier_pending) return;
+    // Peer half of the Stage 0.5 static census (host half rides
+    // log_high_water) — fires once per world lineage, the fresh-join case
+    // the reconcile sizing needs.
+    log_static_census("peer world-ready");
     xrServer* srv = xrr_server();
     if (!srv) return;
     s_frontier_block   = srv->xrr_id_used_block_top();

@@ -234,6 +234,13 @@ extern int g_xrr_rpc_stats;
 extern int g_xrr_perf_probe;
 extern int g_xrr_perf_stutter_ms;
 
+// TEMPORARY (Wave 2 Stage 0 — docs/plans/xrr_track_b_possession.md): console
+// commands "xrr_spike_take" / "xrr_spike_drop", registered in
+// console_commands.cpp. Host-session-only possession-transfer spikes on the
+// first peer avatar; defined in sync/xrr_possession.cpp. Removed with Stage 2.
+void xrr_spike_possess_take();
+void xrr_spike_possess_drop();
+
 // Called from CDestroyablePhysicsObject::Hit / CExplosiveItem::Hit /
 // CBreakableObject::Hit / CHangingLamp::Hit when a destroyable world object is
 // damaged. Self-gating: returns true ("handled") on a connected peer with an

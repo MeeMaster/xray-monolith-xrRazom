@@ -549,7 +549,15 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
 
     // Restore persisted community/personal relations for the new proxy ID.
     if (pd)
+    {
         xrr_restore_proxy_relations(proxy_id, *pd);
+        // Record the avatar's entity id on the PeerDb record. Consumers match
+        // on it (spawn_weapon_entity's PeerDb enrichment — the proto-53
+        // corpse-weapon bake); until 2026-07-25 nothing ever wrote it, so that
+        // enrichment silently never fired (found by the Stage-0 spike).
+        // mark_disconnected zeroes it with the rest of the lifecycle fields.
+        pd->proxy_host_id = proxy_id;
+    }
 
     // Mirror the seeded community (disguise or true faction) to the OTHER peers'
     // local copies of this player right away. Their avatar copy respawns from the

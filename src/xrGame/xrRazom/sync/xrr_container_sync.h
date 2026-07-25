@@ -46,10 +46,14 @@ void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id = 
 // net_Spawn. Returns the server entity, or nullptr on failure. The deferred
 // apply_to (via xrr_defer_item_props) still runs on top as the post-online
 // safety net; its writes become no-ops once the baked values already match.
+// xrr_requested_id != 0xffff reserves exactly that id (shared ID space —
+// caller must probe/guarantee it is free; a taken id asserts in the
+// generator). Default keeps every existing call site byte-identical.
 CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
                                            const XrrItemSnapshot& snap,
                                            const Fvector& pos, u32 lvid, u16 gvid,
-                                           u16 parent_id);
+                                           u16 parent_id,
+                                           u16 xrr_requested_id = u16(-1));
 
 // CONTAINER_CONTENTS chunk reassembly — called from handle_container_contents
 // once per inbound chunk. Parses item_count snapshots into the per-container

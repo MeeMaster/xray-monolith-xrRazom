@@ -18,6 +18,12 @@ namespace idspace
     // identifies the call site in the log line.
     void log_high_water(const char* tag);
 
+    // Wave 2 Stage 0.5: live non-creature spawn-registry static count — the
+    // dead-statics reconcile sizing (host−peer difference ≈ ghost volume).
+    // Host half rides log_high_water; peer half fires in
+    // peer_capture_frontier. No wire.
+    void log_static_census(const char* tag);
+
     // ── Wave 0.5: peer fresh-mint census ────────────────────────────────────
     // The lease design assumes the peer's session-time fresh mints are few and
     // funneled. Every fresh (0xffff) PerformIDgen on a peer during a live
@@ -50,6 +56,21 @@ namespace idspace
     // Host side: forget all lease records WITHOUT freeing (the generator was
     // rebuilt from a save — reservations no longer exist). xrr_on_alife_load.
     void host_drop_lease_records();
+
+    // ── Wave 2 Stage 0: possession primitives (xrr_track_b_possession.md) ──
+    // Host side: which peer's lease holds `id`? 0 when no lease contains it.
+    u64 host_lease_owner_of(u16 id);
+
+    // Host side: remove `id` from `netid`'s lease record WITHOUT FreeID — the
+    // caller is converting the reservation into a real entity (promotion).
+    void host_lease_consume(u64 netid, u16 id);
+
+    // Host side: fresh-mint one id destined for peer possession (avatar gear,
+    // adoptable stock). Bounded above the session frontier (max across
+    // outstanding leases) so the peer's adopt probe ~always succeeds; falls
+    // back to an unbounded fresh mint (loud log) when no lease exists or the
+    // window is full. Always returns a live reservation.
+    u16 host_mint_possession_id();
 
     // Peer side: apply an ID_LEASE_GRANT — reserve every granted ID in the
     // local generator (probe-guarded) and add it to the draw pool.

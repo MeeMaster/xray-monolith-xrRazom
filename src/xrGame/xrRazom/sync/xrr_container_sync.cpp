@@ -485,7 +485,8 @@ static void container_release_item(u16 item_id)
 CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
                                            const XrrItemSnapshot& snap,
                                            const Fvector& pos, u32 lvid, u16 gvid,
-                                           u16 parent_id)
+                                           u16 parent_id,
+                                           u16 xrr_requested_id)
 {
     if (!alife) return nullptr;
 
@@ -527,7 +528,8 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
     // fields on the CSE directly; net_Spawn reads them when it later comes online.
     if (parent_id == ALife::_OBJECT_ID(-1) || !parent || !parent->m_bOnline)
     {
-        CSE_Abstract* se = alife->spawn_item(snap.section.c_str(), pos, lvid, gvid, parent_id);
+        CSE_Abstract* se = alife->spawn_item(snap.section.c_str(), pos, lvid, gvid, parent_id,
+                                             true, xrr_requested_id);
         bake(se);
         return se;
     }
@@ -541,8 +543,16 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
     CSE_Abstract* tmp = alife->spawn_item(snap.section.c_str(), pos, lvid, gvid, parent_id, false);
     if (!tmp) return nullptr;
     bake(tmp);
+    // Shared ID space (§3.1 online-parent path): overwrite the packet id with
+    // the requested one — Process_spawn then reserves exactly it (the vanilla
+    // MP client flow; caller probed first). The TEMP id must be the one freed
+    // below regardless: the requested id was never allocated here, and
+    // FreeID'ing it would corrupt the free list.
+    const u16 tmp_id = tmp->ID;
+    if (xrr_requested_id != u16(-1))
+        tmp->ID = xrr_requested_id;
     tmp->Spawn_Write(packet, FALSE);
-    alife->server().FreeID(tmp->ID, 0);
+    alife->server().FreeID(tmp_id, 0);
     F_entity_Destroy(tmp);
 
     ClientID clientID;
