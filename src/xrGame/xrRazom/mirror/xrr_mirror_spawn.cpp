@@ -564,10 +564,17 @@ void MirrorRegistry::drain_pending_grenades()
     auto it = std::remove_if(m_pending_grenades.begin(), m_pending_grenades.end(),
         [this, a](PendingPeerGrenade& e)
         {
-            // Phase 1: spawn the grenade entity
+            // Phase 1: spawn the grenade entity. Wave 1: adopt the host's
+            // grenade id when free locally — PHYS_STATE_BULK / TELE_GRAB then
+            // resolve by identity; on fallback (0xffff → fresh mint) Phase 2's
+            // mirror_map record carries the translation as before. Host-side
+            // entries never reach Phase 1 (entity_id pre-filled by the handler).
             if (e.entity_id == 0)
             {
-                CSE_Abstract* se = a->spawn_item(e.section.c_str(), e.pos, e.lvid, e.gvid, u16(-1), true);
+                const u16 adopt = e.host_grenade_id != 0
+                    ? xrr_adopt_host_id(e.host_grenade_id, e.section.c_str())
+                    : u16(-1);
+                CSE_Abstract* se = a->spawn_item(e.section.c_str(), e.pos, e.lvid, e.gvid, u16(-1), true, adopt);
                 if (!se)
                 {
                     Msg("![xrRazom] PeerGrenade spawn failed: sec=%s", e.section.c_str());

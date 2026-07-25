@@ -5,6 +5,7 @@
 #include "xrr_news_i18n.h"
 #include "xrr_container_sync.h"
 #include "xrr_entity_release.h"
+#include "xrr_mirror_map.h"   // xrr_adopt_host_id (Wave 1 shared ID)
 #include "xrr_join_chunk.h"   // JoinBulkChunker (XRR_BULK_CHUNK_BYTES flush)
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
@@ -154,9 +155,16 @@ namespace
         if (!section || !*section) return u16(-1);
 
         // Materialize a host-only deployable (player stash / tent / sleepbag).
+        // Wave 1: adopt the host's box id when free locally — a replayed add
+        // for an inventory box then identity-links to the existing anchor
+        // (branch above) instead of double-spawning. On fallback (0xffff →
+        // fresh mint) the s_tracked entry carries the translation exactly as
+        // before; this channel resolves through s_tracked, not xrr_mirror_map,
+        // so no map record is added here.
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(alife_ro);
         Fvector pos; pos.set(x, y, z);
-        CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1));
+        const u16 adopt = xrr_adopt_host_id(host_id, section);
+        CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, adopt);
         if (!se)
         {
             Msg("![xrRazom][PDA] stash box spawn failed host=%u sec=%s", host_id, section);

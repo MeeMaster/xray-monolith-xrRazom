@@ -596,28 +596,44 @@ dangling parent → corrupt save. Therefore:
   `spawn_item` default parameter preserves every existing call site;
   avatar-inventory logic is session-gated.
 
-## 6. Mint-site classification (Wave 1 snapshot — re-audit against live code)
+## 6. Mint-site classification (audit COMPLETE 2026-07-25 — every site verified against live code)
 
-Host-mirrored (reserve `host_id`):
+Adoption-routed (`xrr_adopt_host_id` probe → `spawn_item` requested-id passthrough;
+fallback = fresh mint + the channel's existing translation record):
+
+| Site | Object | Resolution path |
+| --- | --- | --- |
+| `xrr_world_items.cpp` `spawn_ground_item` | ground mirrors | mirror_map / net_Find |
+| `xrr_world_objects.cpp` `spawn_world_object` | world-object mirrors | mirror_map / net_Find |
+| `xrr_heli_sync.cpp` heli mint | heli mirror | mirror_map |
+| `xrr_mirror_spawn.cpp` grenade drain Phase 1 | peer mirrors of host-canonical grenades (NPC throws + relayed player throws) | mirror_map — Phase 2 records, `xrr_on_missile_destroy` erases |
+| `xrr_pda_stash.cpp` `resolve_or_spawn_stash_anchor` | deployed stash box / tent / sleepbag anchor | `s_tracked` (channel-local map; identity makes it a pass-through, and a replayed inventory-box add now identity-links instead of double-spawning) |
+
+Audited, NOT routable before Wave 2 (**no host item id on the wire** — adoption
+would require the wire change that is Wave 2's snapshot-id work):
+
+| Site | Object | Why skipped |
+| --- | --- | --- |
+| `xrr_container_sync.cpp` `xrr_spawn_item_with_snapshot` | container / trade / corpse item mints | `XrrItemSnapshot` carries no item id; reconcile is fuzzy section+props matching. Id-keying it IS the Wave 2/3 redesign. |
+| `xrr_mirror_weapon.cpp` `spawn_weapon_entity` | NPC-mirror fallback weapon | equip channels (WEAPON_CHANGE / PLAYER_EQUIPPED) carry section+slot+addons only; the weapon is resolved by section match inside the NPC's inventory, never by wire id |
+| `xrr_npc_inventory.cpp` `apply_inventory_payload` | NPC-mirror inventory | spawns from id-less `XrrItemSnapshot`s (ALIFE_NPC_INVENTORY) |
+| `xrr_mirror_torch.cpp` `ensure_torch` | mirror head-torch | AI_TORCH is a 1-bit toggle (section hardcoded / from equip); no torch item id exists on any channel; resolution via `m_torches[client_id]` |
+
+Not adoption sites at all — **host-side** mints the Wave-1 snapshot misclassified
+(the host generator IS the id authority; `xrr_adopt_host_id` is peer-gated anyway):
 
 | Site | Object |
 | --- | --- |
-| `xrr_spawn_item_with_snapshot` (container_sync) | canonical item mint — containers, trade, corpse loot, send-to-peer, world drops |
-| `xrr_mirror_weapon.cpp:224`, `xrr_npc_inventory.cpp:103` | NPC-mirror-held items |
-| `xrr_mirror_torch.cpp:173` | mirror torch |
-| `xrr_world_items.cpp:612`, `xrr_world_objects.cpp:222` | ground/world mirrors |
-| `xrr_heli_sync.cpp:436` | heli mint |
-| `xrr_pda_stash.cpp:159` | revealed stash content |
-| `xrr_rpc_player_sync.cpp:375,555` | avatar-related mirror items |
-| `xrr_pending_restore.cpp:140` | peer's own gear — **moves here after Track B** (host-minted IDs, §4.4) |
+| `xrr_rpc_player_sync.cpp` `handle_player_grenade_throw` (host path) | host-canonical grenade for a peer throw |
+| `xrr_rpc_player_sync.cpp` `handle_player_item_drop` | host world item for a peer drop |
 
 Peer-local (fresh, pool-drawn per §3.3.4 — never referenced by host-canonical ID on wire):
 
 | Site | Object |
 | --- | --- |
 | `xrr_squad_sync.cpp:494` | local beacon markers |
-| any vanilla/script spawn on the peer | local-only world objects |
-| `xrr_pending_restore.cpp:140` | peer gear — only until Track B lands |
+| any vanilla/script spawn on the peer | local-only world objects; incl. the originator's own thrown grenade — the host id doesn't exist yet at mint time, PLAYER_GRENADE_LINK maps it after |
+| `xrr_pending_restore.cpp:140` | peer gear — **moves to host-minted IDs after Track B** (§4.4) |
 
 ## 7. Waves
 
@@ -666,10 +682,12 @@ Peer-local (fresh, pool-drawn per §3.3.4 — never referenced by host-canonical
   NO item id on the wire** — XrrItemSnapshot is fuzzy-matched by
   section+props, so its mints cannot adopt host IDs without the id-keyed
   reconcile that IS the Wave 2/3 redesign. Container/trade spawns stay on the
-  fuzzy path + mirror_map for now. Also not yet routed (no mint+record
-  pattern; resolution paths need per-site verification): NPC-mirror-held
-  items (mirror_weapon/npc_inventory/torch), pda_stash reveal, player-sync
-  grenades. Original scope line kept below for the gate:
+  fuzzy path + mirror_map for now. **Residual-site audit COMPLETE
+  2026-07-25** (post-gate follow-up, no wire change): grenade mirrors +
+  stash anchors routed; mirror-weapon / npc-inventory / torch confirmed
+  unroutable until Wave 2 (id-less channels); the two rpc_player_sync sites
+  reclassified as host-side mints — full result in §6.
+  Original scope line kept below for the gate:
   `xrr_mint_mirror`; route mint sites through it; lease grant/refill +
   pool draw per §3.3.4/§3.6; fallback + loud logs; verify release/spawn
   ordering invariant.
@@ -677,13 +695,17 @@ Peer-local (fresh, pool-drawn per §3.3.4 — never referenced by host-canonical
   (§4.1) — logged when the resulting collisions hit the probe; this measures
   Track B's urgency with real numbers. Gate: full co-op session +
   transitions + rejoin; fallback hits only from the known pickup leak.
-- **Wave 2 — Track B possession refactor.** The big one; likely splits into
-  its own staged plan when designed in detail: avatar real inventories +
-  transfer flows (pickup/drop first, then container/trade), INV_ITEM_OP
-  re-key (proto bump), refresh-on-transfer-out, `flCanSave` toggling, join
-  gear-restore direction flip, save/load reconciliation. Gate: pickup→drop
-  round-trip preserves host ID end-to-end; peer death corpse lootable with
-  real state; host save during possession loads clean.
+- **Wave 2 — Track B possession refactor.** The big one. **Staged plan
+  DRAFTED 2026-07-25 — see `xrr_track_b_possession.md`** (Stage 0 primitives
+  + engine spikes → Stage 1 avatar inventory + gear-flip + INV_ITEM_OP
+  re-key [the one proto bump] → Stage 2 pickup/drop transfers + LINK_LOCAL
+  deletion → Stage 3 container/corpse id-keying → Stage 4 trade id-keying →
+  Stage 5 glue removal + telemetry). Original scope line: avatar real
+  inventories + transfer flows (pickup/drop first, then container/trade),
+  INV_ITEM_OP re-key (proto bump), refresh-on-transfer-out, `flCanSave`
+  toggling, join gear-restore direction flip, save/load reconciliation.
+  Gate: pickup→drop round-trip preserves host ID end-to-end; peer death
+  corpse lootable with real state; host save during possession loads clean.
 - **Wave 3 — collapse translation call sites.** Per-domain
   `resolve`/`wire_id` calls become direct `net_Find` (helpers as thin
   identity wrappers first). Gate: same test matrix green.
