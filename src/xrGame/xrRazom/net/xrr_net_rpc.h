@@ -877,6 +877,19 @@ enum class XrrMsgType : u8
     // Payload: u16 count + count × (u16 id, sz section). count=1 live; bulk at
     // join replay. Peer verifies the section fingerprint before releasing.
     STATIC_RELEASED       = 0xA2,
+
+    // ── Shared ID space, Wave 2 Stage 0.5 (xrr_track_b_possession.md §1.3) ──
+    // Dead-statics reconciliation: STATIC_RELEASED covers releases from the
+    // session onward; releases from BEFORE any co-op session had no channel,
+    // leaving the peer's fresh world with ghost statics that squat freed host
+    // ids (the deterministic adopt-fallback class). Host → peer at join,
+    // first Phase B emit: bitset of the host's LIVE spawn-registry ids.
+    // Payload: u32 bit_count + ceil(bit_count/8) bitset bytes (bit index =
+    // m_tSpawnID). Peer releases every local non-creature spawn-registry
+    // object whose spawn id has no bit — spawn-id matching, so the two alife
+    // id spaces are never compared. Reliable, ordered before the world
+    // sweeps whose adopts need the freed ids.
+    STATIC_LIVE_SET       = 0xA3,
 };
 
 // Sub-action byte for PLAYER_NAME_CHANGE.

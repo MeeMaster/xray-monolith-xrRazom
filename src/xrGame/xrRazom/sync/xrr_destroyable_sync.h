@@ -28,6 +28,12 @@ void xrr_released_statics_clear();
 void xrr_send_join_released_statics(HSteamNetConnection conn, u64 netid);
 void xrr_handle_static_released(XrrReader& rd);   // peer side
 
+// STATIC_LIVE_SET (Wave 2 Stage 0.5): join-time dead-statics reconciliation —
+// host live spawn-id bitset out, peer ghost-static release in. Defined in
+// xrr_alife_send.cpp next to the STATIC_RELEASED block.
+void xrr_send_static_live_set(HSteamNetConnection conn, u64 netid);
+void xrr_handle_static_live_set(XrrReader& rd);   // peer side
+
 // ── Runtime handlers ────────────────────────────────────────────────────────
 void xrr_handle_peer_destroyable_hit(XrrReader& rd);
 void xrr_handle_destroyable_destroy(XrrReader& rd);

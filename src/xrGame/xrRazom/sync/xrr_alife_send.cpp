@@ -513,6 +513,114 @@ void xrr_send_join_released_statics(HSteamNetConnection conn, u64 netid)
         (u32)s_released_statics.size(), netid);
 }
 
+// ── STATIC_LIVE_SET (Wave 2 Stage 0.5): dead-statics reconciliation ──────────
+// The join-time counterpart of STATIC_RELEASED for PRE-SESSION history: the
+// peer's fresh world carries every all.spawn static, including ones the host
+// released long before any co-op session — ghosts that squat freed host ids
+// (every deterministic adopt-fallback measured so far) and diverge the world
+// state. The host sends the set of live spawn-registry ids as a bitset; the
+// peer releases its non-creature spawn-registry objects that aren't in it.
+// Spawn-id keyed (m_tSpawnID), so the two alife id spaces are never compared
+// and no section fingerprint is needed. Census 2026-07-25: host 17,385 live
+// statics vs peer 18,651 → ~1.27k ghosts, ~2.4 KB bitset.
+
+void xrr_send_static_live_set(HSteamNetConnection conn, u64 netid)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    const auto& objs = alife->objects().objects();
+    u32 max_sid = 0, live = 0;
+    for (const auto& kv : objs)
+    {
+        CSE_ALifeDynamicObject* o = kv.second;
+        if (!o || o->m_tSpawnID == ALife::_SPAWN_ID(-1)) continue;
+        const u32 sid = static_cast<u32>(o->m_tSpawnID);
+        if (sid > max_sid) max_sid = sid;
+        ++live;
+    }
+    if (!live) return;   // degenerate host state — never reconcile against an empty set
+
+    const u32 bit_count = max_sid + 1;
+    xr_vector<u8> bits((bit_count + 7) / 8, 0);
+    for (const auto& kv : objs)
+    {
+        CSE_ALifeDynamicObject* o = kv.second;
+        if (!o || o->m_tSpawnID == ALife::_SPAWN_ID(-1)) continue;
+        const u32 sid = static_cast<u32>(o->m_tSpawnID);
+        bits[sid >> 3] |= static_cast<u8>(1u << (sid & 7));
+    }
+
+    XrrWriter w;
+    w.w_u32(bit_count);
+    w.buf.insert(w.buf.end(), bits.begin(), bits.end());
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::STATIC_LIVE_SET, w.buf);
+    Msg("[xrRazom][idspace] STATIC_LIVE_SET: %u live spawn ids (bitset %u bytes) -> peer %llu",
+        live, static_cast<u32>(bits.size()), netid);
+}
+
+// Peer side. Releases run synchronously in the handler ON PURPOSE: the world
+// sweeps whose adopts need these ids freed (world items/objects, containers,
+// stash) ride the same reliable stream right behind this message and can
+// drain in the same tick — a deferred/rate-limited release would reorder
+// behind them. Volume is census-bounded (~1.3k, overwhelmingly offline →
+// synchronous alife release, cheap; the few online ghosts go through
+// GE_DESTROY and their ids free async — stragglers land in the probe
+// fallback, bounded and logged).
+void xrr_handle_static_live_set(XrrReader& rd)
+{
+    const u32 bit_count  = rd.r_u32();
+    // 64-bit math: bit_count near UINT_MAX would wrap (bit_count+7)/8 to a
+    // tiny byte_count and defeat the length guard (same overflow class
+    // r_str_raw defends against in xrr_buf.h).
+    const u64 byte_count = (static_cast<u64>(bit_count) + 7) / 8;
+    if (!rd.good() || static_cast<u64>(rd.end - rd.p) < byte_count)
+    {
+        Msg("![xrRazom][idspace] STATIC_LIVE_SET: malformed payload — ignored");
+        return;
+    }
+    const u8* bits = rd.p;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    // Collect first — the releases mutate the registry being walked.
+    xr_vector<u16> ghosts;
+    for (const auto& kv : alife->objects().objects())
+    {
+        CSE_ALifeDynamicObject* o = kv.second;
+        if (!o) continue;
+        if (o->m_tSpawnID == ALife::_SPAWN_ID(-1)) continue;   // runtime mint
+        if (o->cast_creature_abstract()) continue;             // creatures: own channels
+        const u32 sid = static_cast<u32>(o->m_tSpawnID);
+        const bool host_has = sid < bit_count
+            && (bits[sid >> 3] & (1u << (sid & 7))) != 0;
+        if (!host_has)
+            ghosts.push_back(static_cast<u16>(o->ID));
+    }
+
+    u32 released = 0;
+    for (u16 id : ghosts)
+    {
+        // Re-validate per release: a ghost parent (box) may already have taken
+        // its ghost children down with it.
+        CSE_Abstract* g = alife->objects().object(id, true);
+        if (!g) continue;
+        // Sample the first releases verbatim — the 430-vs-584 count drift
+        // between two joins of identical worlds (2026-07-25) needs the
+        // composition visible to be explained.
+        if (released < 12)
+            Msg("[xrRazom][idspace]   ghost: id=%u spawn_id=%d %s parent=%u",
+                u32(id), int(g->m_tSpawnID), g->s_name.c_str(), u32(g->ID_Parent));
+        xrr_release_entity(id);
+        ++released;
+    }
+    Msg("[xrRazom][idspace] STATIC_LIVE_SET: released %u ghost statics (%u candidates, host set %u bits)",
+        released, static_cast<u32>(ghosts.size()), bit_count);
+}
+
 // Peer side: destroy the same-ID local copy of a host-released static. The
 // section fingerprint guards against a stale entry (id since recycled locally)
 // killing an unrelated object. Handles online (GE_DESTROY via

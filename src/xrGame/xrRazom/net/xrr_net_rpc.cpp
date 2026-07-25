@@ -140,6 +140,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::ID_LEASE_GRANT:        return "ID_LEASE_G";
     case XrrMsgType::ID_LEASE_REFILL:       return "ID_LEASE_R";
     case XrrMsgType::STATIC_RELEASED:       return "STATIC_REL";
+    case XrrMsgType::STATIC_LIVE_SET:       return "STATIC_SET";
     case XrrMsgType::EXPLOSIVE_EXPLODE:     return "EXPL_EXPL";
     case XrrMsgType::JOIN_DESTROYED_OBJECTS: return "JOIN_DESTR";
     case XrrMsgType::PHYS_STATE_BULK:       return "PHYS_BULK";
@@ -656,6 +657,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::ID_LEASE_GRANT:         xrr_handle_id_lease_grant(rd); break;
     case XrrMsgType::ID_LEASE_REFILL:        xrr_handle_id_lease_refill(rd); break;
     case XrrMsgType::STATIC_RELEASED:        xrr_handle_static_released(rd); break;
+    case XrrMsgType::STATIC_LIVE_SET:        xrr_handle_static_live_set(rd); break;
     case XrrMsgType::EXPLOSIVE_EXPLODE:      xrr_handle_explosive_explode(rd); break;
     case XrrMsgType::PHYS_STATE_BULK:        xrr_handle_phys_state_bulk(rd); break;
     case XrrMsgType::PHYS_IMPULSE:           xrr_handle_phys_impulse(rd, sender); break;

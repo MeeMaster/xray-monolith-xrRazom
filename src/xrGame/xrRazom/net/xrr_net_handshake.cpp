@@ -188,7 +188,14 @@
 //      instead of always absorbing it itself.
 //  59: CONTAINER_DELTA gains action 3 (UNLOAD_WEAPON) — peer → host request to
 //      unload a weapon inside a box/corpse (was a peer-local ammo dupe).
-static constexpr u8 XRR_PROTOCOL_VERSION = 60;
+//  60: shared ID space Wave 1 — CLIENT_READY gains trailing u16 virgin
+//      frontier block; new ID_LEASE_GRANT (0xA0) / ID_LEASE_REFILL (0xA1) /
+//      STATIC_RELEASED (0xA2).
+//  61: Wave 2 (Track B) — single bump for the whole wave, extended across
+//      stages (both installs always run the same build mid-wave). Stage 0.5:
+//      new STATIC_LIVE_SET (0xA3) join-time dead-statics reconciliation
+//      (host live spawn-id bitset; peer releases ghost statics).
+static constexpr u8 XRR_PROTOCOL_VERSION = 61;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.1" tag

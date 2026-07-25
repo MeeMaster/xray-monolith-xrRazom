@@ -733,6 +733,13 @@ void destroyed_objects(HSteamNetConnection conn, u64 netid)
     xrr_send_join_released_statics(conn, netid);   // §3.3.5 (same phase slot)
 }
 
+// ── Dead-statics reconciliation (Wave 2 Stage 0.5) ──────────────────────────
+
+void static_live_set(HSteamNetConnection conn, u64 netid)
+{
+    xrr_send_static_live_set(conn, netid);
+}
+
 void physics_objects(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_physics_objects(conn, netid);

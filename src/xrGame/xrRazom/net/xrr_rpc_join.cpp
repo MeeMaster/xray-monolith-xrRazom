@@ -725,19 +725,30 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     auto* mgr = XrrNetManager::get();
     if (!mgr) return;
 
-    // Idempotent per peer: duplicate CLIENT_READY is silently dropped
-    // by sync_join_all's m_ready_peers guard.  Only proceed to Lua
-    // (proxy spawn, tips) when this is the first CLIENT_READY for the
-    // peer on this level — prevents double-spawn after transitions
-    // (Lua player_ready survives ChangeLevel but C++ m_ready_peers
-    // is cleared in on_host_level_change).
-    if (!mgr->get_player_manager()->sync_join_all(snetid, L))
+    // Idempotent per peer: duplicate CLIENT_READY is silently dropped.
+    // Pre-checked here (not via sync_join_all's return) because the lease
+    // grant must go out FIRST — see below — yet must never re-fire for a
+    // duplicate (the peer's old reservations would survive and mass-drop
+    // the re-granted ids).
+    if (mgr->get_player_manager()->is_ready(snetid))
         return;
 
-    // Shared ID space (Wave 1): first CLIENT_READY for this peer on this level
-    // — supersede any previous lease and grant a fresh pool above the peer's
-    // reported frontier (per-world-entry lifecycle, §3.3.4).
+    // Shared ID space (Wave 1, order fixed 2026-07-26): grant the lease
+    // BEFORE the join drain so it rides the reliable FIFO ahead of every
+    // Phase A/B emit — the peer's drain mints then draw the pool instead of
+    // generator-fresh ids. Granting after the drain (the original order)
+    // left every drain mint pool-less: those pre-grant mints (NPC-inventory
+    // faction patches etc.) deterministically squatted the id region the
+    // host also mints from — the entire "deterministic adopt-fallback"
+    // class, plus the refill-grant drops (diagnosed 2026-07-26).
     xrr::idspace::host_grant_lease(snetid, frontier, 2048);
+
+    // Only proceed to Lua (proxy spawn, tips) when this is the first
+    // CLIENT_READY for the peer on this level — prevents double-spawn after
+    // transitions (Lua player_ready survives ChangeLevel but C++
+    // m_ready_peers is cleared in on_host_level_change).
+    if (!mgr->get_player_manager()->sync_join_all(snetid, L))
+        return;
 
     bool is_returning = false;
     xr_string nick = mgr->get_player_manager()->peer_nickname(snetid);

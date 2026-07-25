@@ -35,9 +35,21 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
     if (!srv->xrr_id_is_free(static_cast<u16>(host_id)))
     {
         // §3.4 fallback, loud by design: measures how often shared identity
-        // cannot be established (pickup leak, release gaps).
-        Msg("![xrRazom][idspace] host_id=%u taken locally (%s) — falling back to mapped mirror",
-            host_id, what ? what : "?");
+        // cannot be established (pickup leak, release gaps). Diagnose the
+        // occupant: an alife entity (section + spawn id tell which class of
+        // squatter), or a bare generator reservation with no entity (lease
+        // pool / free-list oddity) — the two need different fixes.
+        const CALifeSimulator* alife_c = ai().get_alife();
+        CSE_Abstract* occ = alife_c
+            ? alife_c->objects().object(static_cast<u16>(host_id), true)
+            : nullptr;
+        if (occ)
+            Msg("![xrRazom][idspace] host_id=%u taken locally (%s) — occupant %s spawn_id=%d — falling back to mapped mirror",
+                host_id, what ? what : "?", occ->s_name.c_str(),
+                occ->m_tSpawnID == ALife::_SPAWN_ID(-1) ? -1 : int(occ->m_tSpawnID));
+        else
+            Msg("![xrRazom][idspace] host_id=%u taken locally (%s) — reserved, NO entity (lease pool?) — falling back to mapped mirror",
+                host_id, what ? what : "?");
         return u16(-1);
     }
     return static_cast<u16>(host_id);

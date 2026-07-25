@@ -132,6 +132,10 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     // Phase B — streams into a running world after the peer's first-update
     // gate has opened. These touch global tables and alife objects but do not
     // feed first_update.
+    // Dead-statics reconcile FIRST (Wave 2 Stage 0.5): frees the ghost-static
+    // ids before the sweeps below try to adopt into them (same reliable
+    // stream → processed in order; the handler releases synchronously).
+    XrrJoinSync::static_live_set(conn, netid);
     XrrJoinSync::difficulty    (conn, netid, L);
     XrrJoinSync::entities     (conn, netid, L);
     XrrJoinSync::time_sync    (conn, netid);
