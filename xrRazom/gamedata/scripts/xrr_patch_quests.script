@@ -1420,10 +1420,18 @@ function apply()
     -- ═══════════════════════════════════════════════════════════
     -- STORY QUEST DELEGATION (peer → host)
     -- ═══════════════════════════════════════════════════════════
-    XrrNet():BlockInfoPortion("barrier_defense_zombie_finished")
+    -- barrier_defense_*_finished is deliberately NOT blocked: it is the "fight is
+    -- over, go see Lukash" signal, and gating Lukash's outro dialog
+    -- (<has_info> in dialogs_military.xml) is its whole job. Blocked, the peer could
+    -- never hand the task in — see install_barrier_completion_share in
+    -- xrr_patch_task_guards. Safe both ways: the peer never originates it (its
+    -- all_attackers_dead is guarded false), and the host's clean_flags disable
+    -- syncs across to close the peer's outro once someone completes.
+    -- _first_spawn and _announced stay blocked — both are genuinely per-machine
+    -- (the assault latch is armed by the host's own proximity evaluation, and the
+    -- announce roll is host-owned with the peer's actor_on_first_update NOP'd).
     XrrNet():BlockInfoPortion("barrier_defense_zombie_first_spawn")
     XrrNet():BlockInfoPortion("barrier_defense_zombie_announced")
-    XrrNet():BlockInfoPortion("barrier_defense_monolith_finished")
     XrrNet():BlockInfoPortion("barrier_defense_monolith_first_spawn")
     XrrNet():BlockInfoPortion("barrier_defense_monolith_announced")
 
