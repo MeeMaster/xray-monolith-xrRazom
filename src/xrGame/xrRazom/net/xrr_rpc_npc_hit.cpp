@@ -185,13 +185,18 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
 //   u8   hit_type           — ALife::EHitType ordinal
 //   f32  impulse            — physics impulse
 
-// ── PEER_ACTOR_HIT host-side handler (PvP) ────────────────────────────────────
-// Receives the peer's actor → host's player_dummy hit (relayed from the peer's
-// machine). Applies authoritative damage to the host's local actor. No goodwill
-// cascade between players (per design — PvP is intentional friendly fire).
+// ── PEER_ACTOR_HIT handler (PvP) ──────────────────────────────────────────────
+// The shooter is always a peer, so the message always arrives at the host first.
+// The VICTIM, however, is whichever player's avatar the peer shot — the host in a
+// 2-player session, but possibly another peer once there are 3+. The host applies
+// the hit to its own actor only when target_netid is its own; otherwise it forwards
+// the message verbatim to the owning peer, which applies it locally through this
+// same handler. No goodwill cascade between players (per design — PvP is
+// intentional friendly fire).
 //
-// Wire layout (peer → host, reliable):
-//   u64  sender_netid   — peer's Steam netid (informational; host already trusts the relay)
+// Wire layout (peer → host, then optionally host → victim peer, reliable):
+//   u64  sender_netid   — shooter's Steam netid (informational; the relay is trusted)
+//   u64  target_netid   — victim player's Steam netid (host snetid when the host is hit)
 //   f32  power
 //   f32  dir.x/y/z
 //   u16  bone_id
@@ -202,7 +207,8 @@ void xrr_handle_peer_actor_hit(XrrReader& rd)
 {
     if (!g_pGameLevel) return;
 
-    /* sender_netid */ (void)rd.r_u64();
+    const u64 sender_netid = rd.r_u64();
+    const u64 target_netid = rd.r_u64();
     const float power      = rd.r_f32();
     Fvector dir;
     dir.x = rd.r_f32(); dir.y = rd.r_f32(); dir.z = rd.r_f32();
@@ -213,6 +219,25 @@ void xrr_handle_peer_actor_hit(XrrReader& rd)
     // FF gate also on the receive side: paranoid double-check in case the
     // toggle flipped between send and arrival.
     if (!xrr_friendly_fire()) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    // Not aimed at us — forward to the victim peer. Without this the host's own
+    // actor ate every peer-on-peer bullet in a 3+-player session.
+    if (mgr->is_host() && target_netid != mgr->get_my_snetid())
+    {
+        XrrWriter w;
+        w.w_u64(sender_netid);
+        w.w_u64(target_netid);
+        w.w_f32(power);
+        w.w_f32(dir.x); w.w_f32(dir.y); w.w_f32(dir.z);
+        w.w_u16(bone_id);
+        w.w_u8(hit_type_raw);
+        w.w_f32(impulse);
+        mgr->send_rpc_to(target_netid, XrrMsgType::PEER_ACTOR_HIT, w.buf);
+        return;
+    }
 
     CObject* actor = Level().CurrentEntity();
     CEntityAlive* ea = smart_cast<CEntityAlive*>(actor);
@@ -372,20 +397,21 @@ void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit)
 }
 
 // ── PEER_ACTOR_HIT send (peer side, PvP) ──────────────────────────────────────
-// Called from CEntityAlive::Hit alongside xrr_send_peer_npc_hit. Mirror function
-// for player-dummy targets: when the peer's local actor lands a hit on the host's
-// player-dummy on the peer's machine AND FF is on, relays the hit to the host so
-// the host applies authoritative damage to its own actor.
+// Called from CXrrPeerAvatar::Hit alongside xrr_send_peer_npc_hit. Mirror function
+// for player-dummy targets: when the peer's local actor lands a hit on another
+// player's avatar on the peer's machine AND FF is on, relays the hit up to the
+// host, which applies it to its own actor or forwards it to the victim peer.
 
 void xrr_send_peer_actor_hit(u16 target_client_id, const SHit& hit)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host() || !mgr->is_session_active()) return;
 
-    // FF/PvP gate — when off, peer projectiles never propagate to host actor.
+    // FF/PvP gate — when off, peer projectiles never propagate to another player.
     if (!xrr_friendly_fire()) return;
 
-    // Target must be a player dummy on this peer (host's avatar, in our case).
+    // Target must be a player dummy on this peer — the host's avatar, or (3+
+    // players) another peer's.
     if (!mgr->is_player_dummy_local(target_client_id)) return;
 
     // Attacker must be the local actor (not another NPC, not a hit relay).
@@ -393,8 +419,18 @@ void xrr_send_peer_actor_hit(u16 target_client_id, const SHit& hit)
     CObject* local_actor = Level().CurrentEntity();
     if (!local_actor || hit.who != local_actor) return;
 
+    // Which player owns this avatar. The host routes on this: without it every
+    // peer-on-peer hit landed on the host's actor. netid_to_client is the only
+    // peer-side owner map (XrrPlayerManager::peers() is host-only) and holds at
+    // most MaxPlayers entries, so the scan is trivial.
+    u64 target_netid = 0;
+    for (const auto& kv : mgr->player_dummy_netid_to_client())
+        if (kv.second == target_client_id) { target_netid = kv.first; break; }
+    if (target_netid == 0) return;          // unowned avatar — nowhere to route
+
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());          // sender netid → host identifies which peer hit it
+    w.w_u64(target_netid);                  // victim netid → host routes to the right actor
     w.w_f32(hit.power);
     w.w_f32(hit.dir.x); w.w_f32(hit.dir.y); w.w_f32(hit.dir.z);
     w.w_u16(hit.boneID);

@@ -95,7 +95,7 @@ enum class XrrMsgType : u8
     PLAYER_STATE           = 0x2C,  // player position/state delta stream
     PLAYER_EQUIPPED        = 0x2D,  // player armor/weapon change event
     PLAYER_DIED            = 0x2E,  // local actor died — call Die() on proxy
-    PEER_ACTOR_HIT         = 0x2F,  // peer → host: peer hit host's player-dummy (PvP/FF)
+    PEER_ACTOR_HIT         = 0x2F,  // peer → host (→ victim peer): peer hit a player avatar (PvP/FF)
     PLAYER_GRENADE_THROW   = 0x30,  // player grenade throw event
 
     // PLAYER_GRENADE_LINK — after the host spawns its own grenade in response to a

@@ -110,11 +110,13 @@ void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit);
 void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit);
 
 // PvP companion to xrr_send_peer_npc_hit: when the local (peer-side) actor lands a
-// hit on a player-dummy (host as seen from peer), relays PEER_ACTOR_HIT to the host
-// so it applies authoritative damage to its own actor. No-op on host, outside an
-// active session, when target is not a player dummy, when attacker is not the local
-// actor, or when xrr_friendly_fire() is off. No goodwill cascade — PvP doesn't
-// touch faction relations.
+// hit on a player-dummy (the host's avatar, or another peer's in a 3+-player
+// session), relays PEER_ACTOR_HIT to the host, tagged with the victim's netid. The
+// host applies the damage to its own actor when the victim is the host, otherwise
+// forwards the message to the victim peer. No-op on host, outside an active session,
+// when target is not a player dummy, when attacker is not the local actor, or when
+// xrr_friendly_fire() is off. No goodwill cascade — PvP doesn't touch faction
+// relations.
 void xrr_send_peer_actor_hit(u16 target_client_id, const SHit& hit);
 
 // Called from CMissile::Throw when the local actor (player) throws a grenade.

@@ -183,7 +183,10 @@
 //      authoritative stash content and broadcast the marker.
 //  57: new MUTANT_LOOT (0x9F) — host-authoritative mutant-corpse loot
 //      (sub-actions REQUEST/STATE/CLOSE/LOOTED; pstor-blob loot tables).
-static constexpr u8 XRR_PROTOCOL_VERSION = 57;
+//  58: PEER_ACTOR_HIT gains a u64 target_netid after sender_netid, so the host
+//      routes friendly fire to the victim (its own actor or another peer)
+//      instead of always absorbing it itself.
+static constexpr u8 XRR_PROTOCOL_VERSION = 58;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.1" tag
