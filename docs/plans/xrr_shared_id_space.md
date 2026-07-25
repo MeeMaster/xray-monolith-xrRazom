@@ -641,10 +641,35 @@ Peer-local (fresh, pool-drawn per §3.3.4 — never referenced by host-canonical
   `set_game_loaded` (bootstrap vs session), dumped at `end_session`.
   **Results: negotiated band disproven (zero free blocks, §3.3.2); lease pool
   sized (§3.3.3 — 3,973 session mints, ~200–300 genuinely local).**
-- **Wave 1 — Track A for non-crossing mirrors.** Pre-code work DONE
-  2026-07-25: lease-flow detail design (§3.3.4) and the released-statics
-  audit (§3.3.5 — one hole: generic statics releases have no channel; fixed
-  in-wave by `STATIC_RELEASED` + join replay, same proto bump). Scope:
+- **Wave 1 — Track A for non-crossing mirrors. DONE 2026-07-25 (proto 60),
+  gate PASSED** (two co-op sessions: join, container loot, NPC spawn/kill,
+  transition, host save/load; zero CTDs/asserts/starvation both runs).
+  Gate-driven fixes: bootstrap frontier captured once per world lineage
+  (live watermark ratcheted to block 248 on re-entry — autosaved leased-id
+  items inflate it); initial grant 2048 (a mid-drain refill queues behind
+  the drain bulk on the same reliable FIFO — the initial grant alone must
+  cover a full drain, measured 1.2-1.7k); refill deficit-sized at 50%;
+  undrawn pool FreeID'd on clear (same-level rejoin keeps the world alive).
+  Residuals (monitored, bounded by probe): 8 deterministic adopt-fallbacks
+  (peer statics squatting host ids); ~100-360 refill-grant drops after a
+  host QuickLoad (host re-mints ids leased in a prior world-entry that
+  persist in the peer's autosave — §4.1 leak class, Track B shrinks it).**
+  Original implementation summary:** Shipped: lease machinery end-to-end
+  (CLIENT_READY frontier field, ID_LEASE_GRANT/ID_LEASE_REFILL, PerformIDgen
+  pool draw via xrr_lease_draw, reserve-at-grant, starvation logs, lifecycle
+  hooks: grant on CLIENT_READY / free on disconnect / drop on alife load /
+  clear on world unload + session end); STATIC_RELEASED live broadcast +
+  session-scoped fingerprinted join replay; spawn_item requested-ID
+  passthrough; xrr_adopt_host_id probe helper; adoption routed at the
+  mint+record sites: ground items, world objects, heli.
+  **Discovered mismatch (§3.1 premise): the container/trade channel carries
+  NO item id on the wire** — XrrItemSnapshot is fuzzy-matched by
+  section+props, so its mints cannot adopt host IDs without the id-keyed
+  reconcile that IS the Wave 2/3 redesign. Container/trade spawns stay on the
+  fuzzy path + mirror_map for now. Also not yet routed (no mint+record
+  pattern; resolution paths need per-site verification): NPC-mirror-held
+  items (mirror_weapon/npc_inventory/torch), pda_stash reveal, player-sync
+  grenades. Original scope line kept below for the gate:
   `xrr_mint_mirror`; route mint sites through it; lease grant/refill +
   pool draw per §3.3.4/§3.6; fallback + loud logs; verify release/spawn
   ordering invariant.
