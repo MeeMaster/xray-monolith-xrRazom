@@ -305,13 +305,89 @@ new entity's ID is squatted peer-side. This is the §3.5 ordering invariant
 extended to statics; audit the release broadcast for statics coverage in
 Wave 1. Residual gaps land in probe+fallback until telemetry shows zero.
 
+#### 3.3.4 Lease flow — Wave 1 detail design (2026-07-25)
+
+Anchored against the live join flow: `CLIENT_READY` is sent from
+`on_local_actor_net_spawned` (`xrr_net_send_level.cpp:139`) — *after* the
+peer's world bootstrap, so the virgin frontier is known at send time — and it
+re-fires on every world-entry (initial join, cross-level transition, rejoin).
+The lease is therefore **per-world-entry**, not per-session, and needs no
+arm/disarm windows at all: bootstrap runs vanilla, the lease arrives with the
+join handshake that already follows it.
+
+**Wire — one proto bump, three changes:**
+
+1. `CLIENT_READY` gains a trailing `u16 virgin_frontier_block` — the peer's
+   `xrr_id_used_block_top()` at send time (follows the existing trailing
+   `rd.good()` field convention in the reader).
+2. `ID_LEASE_GRANT` (host→peer, reliable): `u16 count` + `count × u16` IDs.
+   Sent from `handle_client_ready` after the `sync_join_all` idempotence gate
+   accepts the peer (so duplicates never double-grant), and again on refill.
+   ~2 KB for the initial 1,024 — noise next to the join bulk.
+3. `ID_LEASE_REFILL` (peer→host, reliable): `u16 wanted`. Sent when the
+   pool drops below the refill threshold (25% of initial).
+
+Slots per convention: appended at the end of the matching enum section in
+`xrr_net_rpc.h` at implementation time; slot numbers are canonical there
+only.
+
+**Host side (`XrrNetManager`, per peer netid):**
+
+- Grant: mint `count` IDs via the Wave 0 bounded overload,
+  `tfGetID(0xffff, frontier_block, 256)`, after clamping `count` to the free
+  capacity actually present in that window (computable from
+  `uBlockUsedCount` — the R_ASSERT overload must never fire on exhaustion;
+  a short grant + loud log degrades gracefully). Record the list.
+- Free: on peer disconnect and on session end, `FreeID` every outstanding
+  leased ID. On a new `CLIENT_READY` from the same peer (transition/rejoin),
+  free the old lease before granting the fresh one.
+- **Host save-load mid-session** (QuickLoad): `clear_ids()` +
+  save re-reserve rebuilds the generator from saved objects only — lease
+  reservations evaporate. Rule: drop all lease records at the
+  `xrr_on_alife_load` seam. Safe because a host QuickLoad forces same-level
+  peer rejoin (disconnect + fresh join) anyway: every reconnecting peer
+  resets its world and obtains a fresh lease through the normal flow.
+
+**Peer side:**
+
+- On grant: reserve **all** granted IDs immediately (requested path, probe
+  first — a taken ID here means the grant raced something and is dropped
+  with a loud log, not asserted). Reserve-at-grant, not at draw: no assert
+  risk at draw time, and world reload naturally clears the reservations
+  along with the generator.
+- Pool storage sits in `xrServer` next to the Wave 0 window fields; the
+  session layer clears it at world unload / session end. A new world-entry
+  gets a new lease; stale pool IDs are never carried across a reload.
+- Draw: in `PerformIDgen`'s fresh path (the same injection point as the
+  window), when a peer session is live and the pool is non-empty, pop an ID
+  and return it directly — it is already reserved, so the generator is not
+  touched. Engine death/release later runs `FreeID(X)` normally; the ID is
+  burned from the lease (not returned to the pool — host still holds it;
+  volumes make reuse pointless).
+- **Starvation** (pool empty — grant still in flight, or a burst): fall back
+  to a vanilla fresh local mint with a loud `![xrRazom][idspace]` log and a
+  counter. These are the only residual collision surface; inbound host-ID
+  collisions against them land in the §3.4 probe+fallback exactly as today.
+  Refill at 25% remaining keeps this rare; census margin (1,024 granted vs
+  200–300 drawn) keeps it near-zero.
+
+**Explicitly unchanged:** mirror mints never touch the pool — `xrr_mint_mirror`
+reserves the wire-carried host ID via the requested path (probe first). The
+pool exists solely for fresh `0xffff` mints on the peer.
+
+**Telemetry/asserts:** log grant/refill/free with counts; warn at 80% pool
+consumption (§8 risk 7); starvation counter in the census dump. Nothing in
+the flow may reach an `R_ASSERT` — every requested reserve is probe-guarded,
+every bounded mint capacity-clamped.
+
 ### 3.4 Fallback: mirror_map demoted to safety net, then deleted
 
 On probe failure:
 
 1. loud log (`![xrRazom][idspace] host_id=%u taken locally by %s — falling
    back to mapped mirror`),
-2. mint fresh (floored) local ID,
+2. mint a fresh local ID (pool draw per §3.3.4; starvation-fallback fresh if
+   the pool is dry),
 3. `xrr_mirror_map_record(host_id, local_id)` — the existing machinery.
 
 `xrr_resolve_host_id` / `xrr_wire_id_from_local` keep their identity-first
@@ -334,27 +410,27 @@ hits across real sessions (§7, Wave 4).
   Not made worse; not fixed here. This is exactly why **sync-uid stays** for
   creatures.
 
-### 3.6 Peer lifecycle timing
+### 3.6 Peer lifecycle timing (lease model — no arming windows)
 
-The floor must NOT be active while the peer's local world populates —
-statics must replay the deterministic low-range numbering identity depends
-on.
+The lease design removed the arm/disarm problem the floor had: the peer's
+world bootstrap runs fully vanilla (statics replay the deterministic
+low-range numbering identity depends on), and the lease attaches to the join
+handshake that already follows it.
 
 - **Initial join:** connect → HELLO/fingerprint → peer loads local new game
-  (`spawn_new_objects`, unfloored, statics 0..N identical to host's original
-  numbering) → world-ready gate → **arm floor** → Phase A drain begins (all
-  mirror mints and gear restore happen after this point).
+  (`spawn_new_objects`, vanilla, statics 0..N identical to host's original
+  numbering) → local actor net_Spawn → `CLIENT_READY` (carrying the virgin
+  frontier) → `ID_LEASE_GRANT` → Phase A drain. Mirror mints reserve host
+  IDs; local mints draw the pool.
 - **Cross-level transition:** local vanilla ChangeLevel (autosave reload).
-  Save-load re-reserves IDs via the *requested* path — unaffected by the
-  floor; mirrors are `flCanSave=FALSE` so their host-range IDs are absent
-  from the autosave and free again on reload. Disarm floor on level unload,
-  re-arm at world-ready, mirrors re-reserve on rejoin drain.
+  Save-load re-reserves IDs via the *requested* path; mirrors are
+  `flCanSave=FALSE` so their host-range IDs are absent from the autosave and
+  free again on reload. The reload wipes the old pool with the generator;
+  the post-load `CLIENT_READY` re-reports the frontier and obtains a fresh
+  lease (host frees the old one).
 - **Same-level rejoin:** disconnect + fresh rejoin — same as initial join.
-- **Peer save loaded solo later:** high-band local IDs re-reserve fine
-  (requested path, floor off, vanilla behavior). Harmless.
-
-Arm/disarm hooks: the existing world-ready/first-update gate and level
-unload / session teardown.
+- **Peer save loaded solo later:** any leased-ID locals in the peer's
+  autosave re-reserve fine (requested path, vanilla behavior). Harmless.
 
 ## 4. Track B — item possession refactor: transfer, don't destroy
 
@@ -486,7 +562,7 @@ dangling parent → corrupt save. Therefore:
 - **Peer state authority over its own items** (§4.3).
 - **PeerDb as cross-session persistence** — its role sharpens; it does not
   grow a competitor.
-- **Vanilla SP.** Floor/ceiling default full-range; probe is additive;
+- **Vanilla SP.** The lease machinery is peer-session-gated; probe is additive;
   `spawn_item` default parameter preserves every existing call site;
   avatar-inventory logic is session-gated.
 
@@ -505,7 +581,7 @@ Host-mirrored (reserve `host_id`):
 | `xrr_rpc_player_sync.cpp:375,555` | avatar-related mirror items |
 | `xrr_pending_restore.cpp:140` | peer's own gear — **moves here after Track B** (host-minted IDs, §4.4) |
 
-Peer-local (fresh, floored — never referenced by host-canonical ID on wire):
+Peer-local (fresh, pool-drawn per §3.3.4 — never referenced by host-canonical ID on wire):
 
 | Site | Object |
 | --- | --- |
@@ -535,12 +611,12 @@ Peer-local (fresh, floored — never referenced by host-canonical ID on wire):
   `set_game_loaded` (bootstrap vs session), dumped at `end_session`.
   **Results: negotiated band disproven (zero free blocks, §3.3.2); lease pool
   sized (§3.3.3 — 3,973 session mints, ~200–300 genuinely local).**
-- **Wave 1 — Track A for non-crossing mirrors.** Needs the lease-flow detail
-  design first: grant/refill wire shape (join flow + a refill message —
-  Track A is **not wire-free**, one proto bump), virgin-frontier report,
-  released-statics release-broadcast audit (§3.3.3). Then:
-  `xrr_mint_mirror`; route mint sites through it; peer local mints draw from
-  the lease pool per §3.6 timing; fallback + loud logs; verify release/spawn
+- **Wave 1 — Track A for non-crossing mirrors.** Lease-flow detail design
+  DONE — §3.3.4 (wire shape, host/peer bookkeeping, starvation policy, one
+  proto bump). Remaining pre-code item: the released-statics
+  release-broadcast audit (§3.3.3). Then:
+  `xrr_mint_mirror`; route mint sites through it; lease grant/refill +
+  pool draw per §3.3.4/§3.6; fallback + loud logs; verify release/spawn
   ordering invariant.
   **Known accepted leak:** picked-up items still squat host-band IDs
   (§4.1) — logged when the resulting collisions hit the probe; this measures
