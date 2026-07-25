@@ -380,6 +380,36 @@ consumption (§8 risk 7); starvation counter in the census dump. Nothing in
 the flow may reach an `R_ASSERT` — every requested reserve is probe-guarded,
 every bounded mint capacity-clamped.
 
+#### 3.3.5 Released-statics audit (2026-07-25) — one hole, one Wave 1 fix
+
+The §3.3.3 dependency: when the host frees an ID, the peer's same-ID local
+copy must die too, or a later host re-mint finds the ID squatted (probe →
+permanent mapped fallback). Coverage by object class, audited against the
+release seam (`CALifeSimulatorBase::release` fires
+`xrr_on_alife_actor_item_release` + `xrr_on_alife_entity_release`,
+`alife_simulator_base.cpp:292/297`):
+
+| Class | Channel | Verdict |
+|---|---|---|
+| Creatures | `ENTITY_RELEASED` (0x3C) — fires for online *and* offline true release; creature-filtered | ✓ covered (and out of Track A scope anyway) |
+| Destroyable statics (destroyables / breakables / lamps / explosives) | `DESTROYABLE_DESTROY` / `EXPLOSIVE_EXPLODE` live + `JOIN_DESTROYED_OBJECTS` replay on every (re)join | ✓ with a known gap: `s_destroyed_ids` is cleared on host level change (`xrr_net_level_change.cpp:44`), so prior levels' destroyed statics are never replayed — peer ghosts on old levels. Freed IDs can re-mint → probe → bounded fallback. Pre-existing; accept + measure. |
+| Ground items | `WORLD_ITEM_REMOVE` (section-fingerprint-guarded) | ✓ for the lease: online-tracked only, but peers hold no offline item mirrors, so nothing squats |
+| Actor-parented items | `xrr_on_alife_actor_item_release` → PeerDb/inventory channels | ✓ |
+| **Generic statics** (inventory boxes, campfires, physic/climable objects, restrictors…) | **none** — the creature filter drops them and no other seam exists | ✗ **the hole**: a host-side script/mod release leaves a peer ghost squatting a freed host ID |
+
+**Wave 1 fix — `STATIC_RELEASED`:** statics are cleanly discriminable at the
+release seam: spawn-registry objects carry `m_tSpawnID != 0xffff`, while
+`spawn_item` dynamics set it to `0xffff` (`alife_simulator_base.cpp:136`).
+In `xrr_on_alife_entity_release`'s file, broadcast `STATIC_RELEASED(id,
+section)` for released non-creature spawn-registry objects; the peer resolves
+the ID directly (identity domain), verifies the section fingerprint (same
+guard the world-item channel uses), and destroys its copy via
+`xrr_release_entity` — freeing the ID. Add a session-scoped released-statics
+list (id + section pairs — *not* per-level like `s_destroyed_ids`, and
+fingerprinted so a stale entry can never kill an unrelated successor) with a
+join-time replay for peers that were absent. Rides the same Wave 1 proto
+bump.
+
 ### 3.4 Fallback: mirror_map demoted to safety net, then deleted
 
 On probe failure:
@@ -611,10 +641,10 @@ Peer-local (fresh, pool-drawn per §3.3.4 — never referenced by host-canonical
   `set_game_loaded` (bootstrap vs session), dumped at `end_session`.
   **Results: negotiated band disproven (zero free blocks, §3.3.2); lease pool
   sized (§3.3.3 — 3,973 session mints, ~200–300 genuinely local).**
-- **Wave 1 — Track A for non-crossing mirrors.** Lease-flow detail design
-  DONE — §3.3.4 (wire shape, host/peer bookkeeping, starvation policy, one
-  proto bump). Remaining pre-code item: the released-statics
-  release-broadcast audit (§3.3.3). Then:
+- **Wave 1 — Track A for non-crossing mirrors.** Pre-code work DONE
+  2026-07-25: lease-flow detail design (§3.3.4) and the released-statics
+  audit (§3.3.5 — one hole: generic statics releases have no channel; fixed
+  in-wave by `STATIC_RELEASED` + join replay, same proto bump). Scope:
   `xrr_mint_mirror`; route mint sites through it; lease grant/refill +
   pool draw per §3.3.4/§3.6; fallback + loud logs; verify release/spawn
   ordering invariant.
