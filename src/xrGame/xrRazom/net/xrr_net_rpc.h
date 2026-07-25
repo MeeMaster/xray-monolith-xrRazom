@@ -865,6 +865,18 @@ enum class XrrMsgType : u8
     //                              cleared a transient deny on the peers)
     // Loot tables ride the generic pstor serializer ({[sec]={count=n}}).
     MUTANT_LOOT           = 0x9F,
+
+    // ── Shared ID space, Wave 1 (docs/plans/xrr_shared_id_space.md §3.3.4/§3.3.5) ──
+    // Host-leased ID pool: the peer's genuinely-local session mints draw from a
+    // pool of IDs the host fresh-minted from its own generator (both-side-safe
+    // by construction). All reliable.
+    ID_LEASE_GRANT        = 0xA0,  // host → peer: u16 count + count × u16 leased IDs (initial grant on CLIENT_READY, or refill)
+    ID_LEASE_REFILL       = 0xA1,  // peer → host: u16 wanted — pool ran low, mint another batch
+    // Generic-statics release channel (closes the §3.3.5 hole: non-creature,
+    // non-destroyable spawn-registry objects released host-side had no channel).
+    // Payload: u16 count + count × (u16 id, sz section). count=1 live; bulk at
+    // join replay. Peer verifies the section fingerprint before releasing.
+    STATIC_RELEASED       = 0xA2,
 };
 
 // Sub-action byte for PLAYER_NAME_CHANGE.

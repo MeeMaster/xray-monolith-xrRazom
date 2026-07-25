@@ -7,6 +7,8 @@
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife.h"
 #include "Level.h"
+#include "xrServer.h"                    // xrr_id_is_free probe (Wave 1 adopt)
+#include "../core/xrr_engine_bridge.h"  // xrr_is_peer_session
 #include "../../xrEngine/xr_object_list.h"
 
 static xr_map<u32, u16> s_host_to_local;
@@ -22,6 +24,23 @@ u32 xrr_local_to_host_item_id(u16 local_id)
 {
     auto it = s_local_to_host.find(local_id);
     return (it != s_local_to_host.end()) ? it->second : 0;
+}
+
+u16 xrr_adopt_host_id(u32 host_id, const char* what)
+{
+    if (!xrr_is_peer_session())      return u16(-1);
+    if (host_id >= u32(u16(-1)))     return u16(-1);
+    xrServer* srv = g_pGameLevel ? Level().Server : nullptr;
+    if (!srv)                        return u16(-1);
+    if (!srv->xrr_id_is_free(static_cast<u16>(host_id)))
+    {
+        // §3.4 fallback, loud by design: measures how often shared identity
+        // cannot be established (pickup leak, release gaps).
+        Msg("![xrRazom][idspace] host_id=%u taken locally (%s) — falling back to mapped mirror",
+            host_id, what ? what : "?");
+        return u16(-1);
+    }
+    return static_cast<u16>(host_id);
 }
 
 void xrr_mirror_map_record(u32 host_id, u16 local_id)

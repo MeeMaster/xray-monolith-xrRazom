@@ -22,6 +22,12 @@
 
 class CSE_Abstract;
 
+// xrRazom (shared ID space, Wave 1): pop one host-leased ID on a connected
+// peer; 0xffff outside a peer session / pool dry. Defined in
+// xrRazom/core/xrr_id_space.cpp; also declared in xrr_engine_bridge.h — a
+// bare declaration here keeps this core header free of xrRazom includes.
+u16 xrr_lease_draw();
+
 const u32 NET_Latency = 50; // time in (ms)
 
 // t-defs
@@ -183,10 +189,28 @@ public:
 
 	IC u16 PerformIDgen(u16 ID)
 	{
+		// xrRazom: on a connected peer, fresh mints draw from the host-leased
+		// ID pool (already reserved locally at grant time — return directly).
+		// xrr_lease_draw() returns 0xffff outside a peer session or when the
+		// pool is dry, falling through to the vanilla path.
+		if (0xffff == ID)
+		{
+			const u16 leased = xrr_lease_draw();
+			if (0xffff != leased)
+				return (leased);
+		}
 		// xrRazom: with no window armed this is byte-for-byte the vanilla call.
 		if (m_xrr_id_window_armed)
 			return (m_tID_Generator.tfGetID(ID, m_xrr_id_block_lo, m_xrr_id_block_hi));
 		return (m_tID_Generator.tfGetID(ID));
+	}
+
+	// xrRazom: fresh mint restricted to blocks [block_lo, block_hi) — used by
+	// the HOST to manufacture lease IDs above the peer's virgin frontier.
+	// Bypasses the lease-draw branch by construction (direct generator call).
+	IC u16 xrr_idgen_bounded(u32 block_lo, u32 block_hi)
+	{
+		return (m_tID_Generator.tfGetID(u16(0xffff), block_lo, block_hi));
 	}
 
 	// ---- xrRazom (shared ID space) -------------------------------------------

@@ -188,7 +188,7 @@
 //      instead of always absorbing it itself.
 //  59: CONTAINER_DELTA gains action 3 (UNLOAD_WEAPON) — peer → host request to
 //      unload a weapon inside a box/corpse (was a peer-local ammo dupe).
-static constexpr u8 XRR_PROTOCOL_VERSION = 59;
+static constexpr u8 XRR_PROTOCOL_VERSION = 60;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.1" tag

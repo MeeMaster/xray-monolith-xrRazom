@@ -7,6 +7,7 @@
 #include "../core/xrr_engine_bridge.h"  // g_xrr_perf_probe cvar (docs/plans/perf/70)
 #include "xrr_perf_probe.h"          // xrr_probe_note_inbound() — per-frame inbound tap
 #include "../sync/xrr_destroyable_sync.h"
+#include "../core/xrr_id_space.h"   // lease grant/refill handlers (Wave 1)
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_corpse_sync.h"
 #include "../sync/xrr_heli_sync.h"
@@ -136,6 +137,9 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::TRADER_DELTA:          return "TRAD_DELTA";
     case XrrMsgType::PEER_DESTROYABLE_HIT:  return "DESTR_HIT";
     case XrrMsgType::DESTROYABLE_DESTROY:   return "DESTR_DEST";
+    case XrrMsgType::ID_LEASE_GRANT:        return "ID_LEASE_G";
+    case XrrMsgType::ID_LEASE_REFILL:       return "ID_LEASE_R";
+    case XrrMsgType::STATIC_RELEASED:       return "STATIC_REL";
     case XrrMsgType::EXPLOSIVE_EXPLODE:     return "EXPL_EXPL";
     case XrrMsgType::JOIN_DESTROYED_OBJECTS: return "JOIN_DESTR";
     case XrrMsgType::PHYS_STATE_BULK:       return "PHYS_BULK";
@@ -649,6 +653,9 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::MONSTER_ABILITY_EFFECT:  xrr_apply_monster_ability_effect(rd); break;
     case XrrMsgType::PEER_DESTROYABLE_HIT:   xrr_handle_peer_destroyable_hit(rd); break;
     case XrrMsgType::DESTROYABLE_DESTROY:    xrr_handle_destroyable_destroy(rd); break;
+    case XrrMsgType::ID_LEASE_GRANT:         xrr_handle_id_lease_grant(rd); break;
+    case XrrMsgType::ID_LEASE_REFILL:        xrr_handle_id_lease_refill(rd); break;
+    case XrrMsgType::STATIC_RELEASED:        xrr_handle_static_released(rd); break;
     case XrrMsgType::EXPLOSIVE_EXPLODE:      xrr_handle_explosive_explode(rd); break;
     case XrrMsgType::PHYS_STATE_BULK:        xrr_handle_phys_state_bulk(rd); break;
     case XrrMsgType::PHYS_IMPULSE:           xrr_handle_phys_impulse(rd, sender); break;

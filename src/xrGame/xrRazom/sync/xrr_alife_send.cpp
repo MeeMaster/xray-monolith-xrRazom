@@ -7,7 +7,8 @@
 #include "xrr_container_sync.h"
 #include "xrr_world_items.h"
 #include "xrr_world_objects.h"
-#include "xrr_destroyable_sync.h"  // xrr_destroyed_prune (id-recycle guard)
+#include "xrr_destroyable_sync.h"  // xrr_destroyed_prune (id-recycle guard); released-statics decls
+#include "xrr_entity_release.h"    // xrr_release_entity (STATIC_RELEASED peer apply)
 #include "xrr_mirror_map.h"        // xrr_local_to_host_item_id (flCanSave cache repair)
 #include "xrr_sync_uid.h"          // never-recycled NPC identity (lifecycle wire key)
 #include "Level.h"
@@ -469,6 +470,81 @@ void xrr_on_alife_npc_offline(u16 id)
 // NOTE: `se` is the CSE_Abstract (server entity) being released — passed instead
 // of just the id so we can test cast_creature_abstract() without a live CObject
 // (the entity may be offline, so net_Find would miss it).
+// ── STATIC_RELEASED (§3.3.5): session-scoped list + broadcast ────────────────
+// Generic statics (non-creature spawn-registry objects: inventory boxes,
+// campfires, physic/climable objects, restrictors, ...) released host-side had
+// no channel — peers kept ghost copies squatting freed host IDs. Entries carry
+// the section as a fingerprint so a stale id can never kill an unrelated
+// successor object on the peer. List is session-scoped for join replay;
+// cleared with the destroyed-objects list (level change / session end).
+
+static xr_vector<std::pair<u16, xr_string>> s_released_statics;
+
+void xrr_released_statics_clear() { s_released_statics.clear(); }
+
+static void xrr_broadcast_static_released(u16 id, pcstr section)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    s_released_statics.emplace_back(id, xr_string(section));
+
+    if (!mgr->has_active_peers()) return;
+    XrrWriter w;
+    w.w_u16(1);
+    w.w_u16(id);
+    w.w_str(section);
+    mgr->send_rpc_all(XrrMsgType::STATIC_RELEASED, w.buf);
+    Msg("[xrRazom][idspace] STATIC_RELEASED: id=%u section=%s", u32(id), section);
+}
+
+void xrr_send_join_released_statics(HSteamNetConnection conn, u64 netid)
+{
+    if (s_released_statics.empty()) return;
+    XrrWriter w;
+    w.w_u16(static_cast<u16>(s_released_statics.size()));
+    for (const auto& e : s_released_statics)
+    {
+        w.w_u16(e.first);
+        w.w_str(e.second.c_str());
+    }
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::STATIC_RELEASED, w.buf);
+    Msg("[xrRazom][idspace] join replay: %u released statics -> peer %llu",
+        (u32)s_released_statics.size(), netid);
+}
+
+// Peer side: destroy the same-ID local copy of a host-released static. The
+// section fingerprint guards against a stale entry (id since recycled locally)
+// killing an unrelated object. Handles online (GE_DESTROY via
+// xrr_release_entity) and offline (direct alife release) copies alike — the
+// peer may be on a different level than the released object.
+void xrr_handle_static_released(XrrReader& rd)
+{
+    const u16 count = rd.r_u16();
+    if (!ai().get_alife()) return;
+
+    u16 applied = 0;
+    for (u16 i = 0; i < count && rd.good(); ++i)
+    {
+        const u16 id = rd.r_u16();
+        XrrStrView section = rd.r_str();
+
+        CSE_Abstract* se = ai().alife().objects().object(id, true);
+        if (!se) continue;   // already gone locally
+        if (0 != std::strncmp(se->s_name.c_str(), section.ptr, section.len)
+            || se->s_name.size() != section.len)
+        {
+            Msg("![xrRazom][idspace] STATIC_RELEASED id=%u section mismatch (local=%s wire=%.*s) — skipped",
+                u32(id), se->s_name.c_str(), (int)section.len, section.ptr);
+            continue;
+        }
+        xrr_release_entity(id);
+        ++applied;
+    }
+    if (count > 1 || applied)
+        Msg("[xrRazom][idspace] STATIC_RELEASED: %u/%u applied", applied, count);
+}
+
 void xrr_on_alife_entity_release(class CSE_Abstract* se)
 {
     if (!se) return;
@@ -479,9 +555,17 @@ void xrr_on_alife_entity_release(class CSE_Abstract* se)
     // (corpse cleanup, scripted despawn) always run with the level up.
     if (!g_pGameLevel) return;
 
-    // Creatures only — items/physics/world objects release through their own
-    // channels. cast_creature_abstract() returns null for everything else.
-    if (!se->cast_creature_abstract()) return;
+    // Creatures only below — items/physics/world objects release through their
+    // own channels... except generic STATICS, which had none (§3.3.5). Statics
+    // are spawn-registry objects (m_tSpawnID != 0xffff; spawn_item dynamics set
+    // 0xffff), discriminated here before the creature filter.
+    if (!se->cast_creature_abstract())
+    {
+        // m_tSpawnID lives on CSE_Abstract (xrServer_Object_Base.h:98).
+        if (se->m_tSpawnID != ALife::_SPAWN_ID(-1))
+            xrr_broadcast_static_released(static_cast<u16>(se->ID), se->s_name.c_str());
+        return;
+    }
 
     const u16 id = static_cast<u16>(se->ID);
     if (mgr->is_player_dummy_local(id)) return;   // proxy teardown owns dummy release

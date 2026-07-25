@@ -20,6 +20,14 @@ bool xrr_is_peer_explosion();
 // ── Join-time bulk ──────────────────────────────────────────────────────────
 void xrr_send_join_destroyed_objects(HSteamNetConnection conn, u64 netid);
 
+// ── Released generic statics (§3.3.5; impl in xrr_alife_send.cpp) ──────────
+// Session-scoped (id, section) list of host-released spawn-registry objects,
+// broadcast live via STATIC_RELEASED and replayed at join. Cleared alongside
+// the destroyed-objects list.
+void xrr_released_statics_clear();
+void xrr_send_join_released_statics(HSteamNetConnection conn, u64 netid);
+void xrr_handle_static_released(XrrReader& rd);   // peer side
+
 // ── Runtime handlers ────────────────────────────────────────────────────────
 void xrr_handle_peer_destroyable_hit(XrrReader& rd);
 void xrr_handle_destroyable_destroy(XrrReader& rd);

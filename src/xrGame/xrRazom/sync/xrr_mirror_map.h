@@ -15,6 +15,13 @@ u16  xrr_host_to_local_item_id(u32 host_id);   // returns 0xFFFF when no mapping
 u32  xrr_local_to_host_item_id(u16 local_id);  // returns 0     when no mapping
 
 void xrr_mirror_map_record    (u32 host_id, u16 local_id);
+
+// Shared ID space (Wave 1, §3.3.4): decide whether a mirror mint can adopt the
+// host's ID outright. Returns host_id when this is a peer session and the ID
+// is free in the local generator (pass it to spawn_item's xrr_requested_id);
+// 0xffff otherwise (mint fresh + keep the mirror_map fallback record). Probes
+// first — the requested-ID path asserts on a taken ID.
+u16 xrr_adopt_host_id(u32 host_id, const char* what);
 void xrr_mirror_map_erase_host(u32 host_id);
 void xrr_mirror_map_erase_local(u16 local_id);
 bool xrr_mirror_map_has_host  (u32 host_id);

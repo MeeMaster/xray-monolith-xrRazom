@@ -5,6 +5,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_perf_stats.h"   // crow_forced / sched_bubble counters
+#include "../core/xrr_id_space.h"     // host_drop_lease_records (Wave 1)
 #include "../ai/xrr_ai_broadcast.h"   // alive-NPC registry — crow-set population
 #include "xrr_mirror_lean.h"
 #include "../sync/xrr_entity_release.h"
@@ -544,6 +545,14 @@ void xrr_on_alife_load(const char* game_name, bool loaded_from_save)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
+    // Wave 1: the generator was just rebuilt from the save — lease
+    // reservations no longer exist. Drop records without freeing; reconnecting
+    // peers re-obtain leases through the normal CLIENT_READY flow.
+    if (mgr->is_host() && mgr->is_session_active())
+        xrr::idspace::host_drop_lease_records();
+    // Wave 1: frontier lineage — only a FRESH new game resets the peer's
+    // bootstrap-frontier capture; save reloads keep it (§3.3.4 ratchet fix).
+    xrr::idspace::peer_on_world_created(loaded_from_save);
     // Sidecar = single source of truth: PeerDb always mirrors the world that
     // was just created. See XrrNetManager::on_alife_load / bridge contract.
     mgr->on_alife_load(game_name, loaded_from_save);

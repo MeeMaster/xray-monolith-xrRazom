@@ -9,6 +9,7 @@
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_news_i18n.h"
 #include "../sync/xrr_destroyable_sync.h"
+#include "../core/xrr_id_space.h"    // host_grant_lease (Wave 1)
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_achievement_sync.h"
 #include "../sync/xrr_route_sync.h"
@@ -718,6 +719,8 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     u8         slot    = rd.r_u8();
     s32        reputation = rd.good() ? rd.r_s32() : 0;
     s32        rank       = rd.good() ? rd.r_s32() : 0;
+    // Wave 1 (proto 60): peer's virgin frontier block for the ID lease.
+    u16        frontier   = rd.good() ? rd.r_u16() : 0;
 
     auto* mgr = XrrNetManager::get();
     if (!mgr) return;
@@ -730,6 +733,11 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     // is cleared in on_host_level_change).
     if (!mgr->get_player_manager()->sync_join_all(snetid, L))
         return;
+
+    // Shared ID space (Wave 1): first CLIENT_READY for this peer on this level
+    // — supersede any previous lease and grant a fresh pool above the peer's
+    // reported frontier (per-world-entry lifecycle, §3.3.4).
+    xrr::idspace::host_grant_lease(snetid, frontier, 2048);
 
     bool is_returning = false;
     xr_string nick = mgr->get_player_manager()->peer_nickname(snetid);

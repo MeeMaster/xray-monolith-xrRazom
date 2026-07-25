@@ -609,7 +609,10 @@ static u16 spawn_ground_item(u32 host_item_id, const char* section,
     if (!alife) return u16(-1);
 
     Fvector pos{x, y, z};
-    CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1));
+    // Wave 1: adopt the host's ID when free locally; 0xffff falls back to a
+    // fresh mint and the mirror_map record below carries the translation.
+    const u16 adopt = xrr_adopt_host_id(host_item_id, section);
+    CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, adopt);
     if (!se) return u16(-1);
 
     if (CSE_ALifeInventoryItem* inv = smart_cast<CSE_ALifeInventoryItem*>(se))

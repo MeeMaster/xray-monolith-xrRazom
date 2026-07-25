@@ -730,6 +730,7 @@ void helis(HSteamNetConnection conn, u64 netid)
 void destroyed_objects(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_destroyed_objects(conn, netid);
+    xrr_send_join_released_statics(conn, netid);   // §3.3.5 (same phase slot)
 }
 
 void physics_objects(HSteamNetConnection conn, u64 netid)

@@ -895,6 +895,12 @@ bool xrr_is_peer_session();
 // a peer session, so solo/host behaviour is unchanged.
 void xrr_note_fresh_id_mint(u16 id, const char* section);
 
+// Shared-ID-space Wave 1 (core/xrr_id_space.cpp): pop one host-leased ID on a
+// connected peer during a live session. 0xffff = inactive/dry, caller falls
+// through to the vanilla fresh mint. Called from xrServer::PerformIDgen (bare
+// declaration there — this header is too heavy for xrServer.h).
+u16 xrr_lease_draw();
+
 // Client-side alife-spawn gate (alife_simulator_script.cpp). While armed and a
 // peer session is active, Lua-facing alife():create / alife():register is
 // blocked — the host owns world spawning. Actor-parented spawns (id_parent ==

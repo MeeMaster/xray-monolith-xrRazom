@@ -31,5 +31,57 @@ namespace idspace
     // Log total mint count + per-section breakdown accumulated since the last
     // reset. No-op when nothing was counted.
     void dump_mint_stats(const char* tag);
+
+    // ── Wave 1: host-leased ID pool (§3.3.4) ────────────────────────────────
+    // Host side: mint `count` IDs from the host generator restricted to blocks
+    // >= frontier_block, record them against `netid`, and send ID_LEASE_GRANT.
+    // Frees any previous lease for the same netid first (per-world-entry
+    // lifecycle). Count is clamped to the free capacity in the window.
+    void host_grant_lease(u64 netid, u32 frontier_block, u32 count);
+
+    // Host side: mint another batch into an existing lease (same frontier).
+    // Ignored when no lease record exists (peer will re-grant via rejoin).
+    void host_refill_lease(u64 netid, u32 count);
+
+    // Host side: FreeID every outstanding leased ID for one peer / all peers.
+    void host_free_lease(u64 netid);
+    void host_free_all_leases();
+
+    // Host side: forget all lease records WITHOUT freeing (the generator was
+    // rebuilt from a save — reservations no longer exist). xrr_on_alife_load.
+    void host_drop_lease_records();
+
+    // Peer side: apply an ID_LEASE_GRANT — reserve every granted ID in the
+    // local generator (probe-guarded) and add it to the draw pool.
+    void peer_apply_lease_grant(const u16* ids, u32 count);
+
+    // Peer side: drop the pool (world unload / session end). Reservations die
+    // with the generator; this only clears the bookkeeping.
+    void peer_clear_lease_pool(const char* reason);
+
+    // Peer's virgin frontier block for the CLIENT_READY report. This is the
+    // ORIGINAL bootstrap frontier, captured once per world lineage — NOT the
+    // live used_block_top, which ratchets upward as leased-id items enter the
+    // peer's autosaves (field finding, 2026-07-25 gate test: entry 2 reported
+    // block 248 instead of 74, squeezing the lease window).
+    u32 peer_virgin_frontier_block();
+
+    // World-lineage hooks for the frontier capture: a FRESH new-game load
+    // (loaded_from_save == false) marks capture-pending; the next
+    // world-ready (set_game_loaded true) captures. Save reloads (transitions)
+    // keep the previously captured value — same world lineage.
+    void peer_on_world_created(bool loaded_from_save);
+    void peer_capture_frontier();
 }
 }
+
+// Bridge for xrServer::PerformIDgen (declared engine-visible in
+// xrr_engine_bridge.h as well): pop one leased ID on a peer during a live
+// session. Returns 0xffff when inactive/empty — caller falls through to the
+// vanilla fresh mint.
+u16 xrr_lease_draw();
+
+// RPC readers (wired in xrr_net_rpc.cpp's dispatch switch).
+struct XrrReader;
+void xrr_handle_id_lease_grant(XrrReader& rd);    // peer
+void xrr_handle_id_lease_refill(XrrReader& rd);   // host

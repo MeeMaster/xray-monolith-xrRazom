@@ -219,7 +219,8 @@ static void spawn_world_object(u32 host_id, const char* section, const char* vis
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return;
 
-    CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1));
+    const u16 adopt = xrr_adopt_host_id(host_id, section);   // Wave 1 shared ID
+    CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, adopt);
     if (!se) return;
 
     if (visual && visual[0])

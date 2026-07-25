@@ -116,8 +116,12 @@ public:
 	            const ALife::_SPAWN_ID& spawn_id);
 	void create(CSE_ALifeObject* object);
 	CSE_Abstract* create(CSE_ALifeGroupAbstract* object, CSE_ALifeDynamicObject* j);
+	// xrRazom (shared ID space): xrr_requested_id != 0xffff reserves exactly
+	// that ID (caller must probe first — a taken ID asserts). Default keeps
+	// every vanilla call site byte-identical.
 	CSE_Abstract* spawn_item(LPCSTR section, const Fvector& position, u32 level_vertex_id,
-	                         GameGraph::_GRAPH_ID game_vertex_id, u16 parent_id, bool registration = true);
+	                         GameGraph::_GRAPH_ID game_vertex_id, u16 parent_id, bool registration = true,
+	                         u16 xrr_requested_id = 0xffff);
 	void append_item_vector(ALife::OBJECT_VECTOR& tObjectVector, ALife::ITEM_P_VECTOR& tItemList);
 	shared_str level_name() const;
 	void on_death(CSE_Abstract* killed, CSE_Abstract* killer);

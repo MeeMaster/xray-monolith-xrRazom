@@ -10,6 +10,10 @@
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife.h"
 
+#include "../net/xrr_net_manager.h"
+#include "../net/xrr_net_rpc.h"
+#include "xrr_buf.h"
+
 #include <algorithm>
 #include <string>
 #include <unordered_map>
@@ -166,4 +170,277 @@ void xrr_note_fresh_id_mint(u16 id, const char* section)
             s_mint_total, u32(id), section ? section : "<null>");
     else if (0 == (s_mint_total % MINT_LOG_EVERY))
         Msg("[xrRazom][idspace][mint] running total: %u", s_mint_total);
+}
+
+// ── Wave 1: host-leased ID pool (§3.3.4) ─────────────────────────────────────
+
+namespace
+{
+    // Host: outstanding leases per peer netid. All IDs here are live
+    // reservations in the host generator until freed/dropped. frontier is
+    // remembered for refills (the peer reports it once per world-entry).
+    struct HostLease
+    {
+        u32 frontier_block = 0;
+        std::vector<u16> ids;
+    };
+    std::unordered_map<u64, HostLease> s_host_leases;
+
+    // Peer: draw pool. Every ID here is already reserved in the local
+    // generator (reserve-at-grant). Popped from the back.
+    std::vector<u16> s_peer_pool;
+    u32 s_peer_pool_granted_total = 0;   // across the current world-entry
+    u32 s_peer_starved_mints = 0;        // fresh mints that ran with a dry pool
+    bool s_peer_refill_in_flight = false;
+
+    // Gate-test finding (2026-07-25): a refill requested DURING the join drain
+    // rides the same reliable FIFO as the drain bulk and cannot arrive until
+    // the drain ends — the initial grant alone must cover a full drain. Both
+    // measured drains drew 1.2-1.7k (container mirrors can't adopt host IDs
+    // yet, so they burn pool). Refills then only serve steady-state.
+    constexpr u32 LEASE_INITIAL = 2048;
+    constexpr u32 REFILL_AT     = LEASE_INITIAL / 2;
+
+    // Original bootstrap frontier (see header). valid==false -> fall back to
+    // the live watermark.
+    u32  s_frontier_block   = 0;
+    bool s_frontier_valid   = false;
+    bool s_frontier_pending = false;
+
+    xrServer* xrr_server()
+    {
+        return g_pGameLevel ? Level().Server : nullptr;
+    }
+}
+
+// Mint `count` IDs above frontier_block into the peer's lease record and send
+// them. Shared by initial grant and refill. Capacity-clamped so the bounded
+// overload's R_ASSERT can never fire.
+static void host_mint_into_lease(u64 netid, HostLease& lease, u32 count)
+{
+    xrServer* srv = xrr_server();
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!srv || !mgr) return;
+
+    const u32 block_count = srv->xrr_id_block_count();
+    const u32 frontier = lease.frontier_block;
+    if (frontier >= block_count)
+    {
+        Msg("![xrRazom][idspace] lease: peer %llu frontier block %u out of range — no lease",
+            netid, frontier);
+        return;
+    }
+
+    u32 capacity = 0;
+    for (u32 b = frontier; b < block_count; ++b)
+        capacity += srv->xrr_id_block_size() - srv->xrr_id_block_used_count(b);
+    if (capacity) --capacity;   // tail block nominally holds one less
+    const u32 n = std::min(count, capacity);
+    if (n < count)
+        Msg("![xrRazom][idspace] lease: window >=block %u has only %u free — short grant (wanted %u)",
+            frontier, capacity, count);
+    if (!n) return;
+
+    lease.ids.reserve(lease.ids.size() + n);
+    XrrWriter w;
+    w.w_u16(static_cast<u16>(n));
+    for (u32 i = 0; i < n; ++i)
+    {
+        const u16 id = srv->xrr_idgen_bounded(frontier, block_count);
+        lease.ids.push_back(id);
+        w.w_u16(id);
+    }
+
+    mgr->send_rpc_to(netid, XrrMsgType::ID_LEASE_GRANT, w.buf);
+    Msg("[xrRazom][idspace] lease: granted %u ids (blocks >= %u) to peer %llu (outstanding %u)",
+        n, frontier, netid, (u32)lease.ids.size());
+}
+
+void xrr::idspace::host_grant_lease(u64 netid, u32 frontier_block, u32 count)
+{
+    // Per-world-entry lifecycle: a re-sent CLIENT_READY (transition/rejoin)
+    // supersedes the old lease.
+    host_free_lease(netid);
+
+    HostLease& lease = s_host_leases[netid];
+    lease.frontier_block = frontier_block;
+    host_mint_into_lease(netid, lease, count);
+    if (lease.ids.empty())
+        s_host_leases.erase(netid);
+}
+
+void xrr::idspace::host_refill_lease(u64 netid, u32 count)
+{
+    auto it = s_host_leases.find(netid);
+    if (it == s_host_leases.end())
+    {
+        // No record: peer state raced a host-side drop (alife load) — the peer
+        // will rejoin and re-grant through the normal flow. Ignore.
+        Msg("![xrRazom][idspace] lease refill from peer %llu with no lease record — ignored", netid);
+        return;
+    }
+    host_mint_into_lease(netid, it->second, count);
+}
+
+void xrr::idspace::host_free_lease(u64 netid)
+{
+    auto it = s_host_leases.find(netid);
+    if (it == s_host_leases.end()) return;
+    xrServer* srv = xrr_server();
+    if (srv)
+        for (u16 id : it->second.ids)
+            srv->FreeID(id, 0);
+    Msg("[xrRazom][idspace] lease: freed %u ids of peer %llu", (u32)it->second.ids.size(), netid);
+    s_host_leases.erase(it);
+}
+
+void xrr::idspace::host_free_all_leases()
+{
+    while (!s_host_leases.empty())
+        host_free_lease(s_host_leases.begin()->first);
+}
+
+void xrr::idspace::host_drop_lease_records()
+{
+    if (s_host_leases.empty()) return;
+    // Generator was rebuilt from a save — the reservations behind these
+    // records no longer exist, so freeing them would corrupt the free-lists.
+    Msg("[xrRazom][idspace] lease: dropping %u peer lease record(s) after alife load",
+        (u32)s_host_leases.size());
+    s_host_leases.clear();
+}
+
+void xrr::idspace::peer_apply_lease_grant(const u16* ids, u32 count)
+{
+    xrServer* srv = xrr_server();
+    if (!srv)
+    {
+        Msg("![xrRazom][idspace] lease grant with no local server — dropped");
+        return;
+    }
+
+    u32 accepted = 0;
+    s_peer_pool.reserve(s_peer_pool.size() + count);
+    for (u32 i = 0; i < count; ++i)
+    {
+        const u16 id = ids[i];
+        // Reserve-at-grant (probe-guarded). A taken ID means the grant raced
+        // something local — drop that ID, never assert.
+        if (!srv->xrr_id_is_free(id))
+        {
+            Msg("![xrRazom][idspace] lease grant: id %u already taken locally — dropped", u32(id));
+            continue;
+        }
+        srv->PerformIDgen(id);
+        s_peer_pool.push_back(id);
+        ++accepted;
+    }
+    s_peer_pool_granted_total += accepted;
+    s_peer_refill_in_flight = false;
+    Msg("[xrRazom][idspace] lease grant: %u/%u ids accepted, pool=%u",
+        accepted, count, (u32)s_peer_pool.size());
+}
+
+void xrr::idspace::peer_clear_lease_pool(const char* reason)
+{
+    if (!s_peer_pool.empty() || s_peer_starved_mints)
+        Msg("[xrRazom][idspace] lease pool cleared (%s): %u undrawn, %u granted total, %u starved mints",
+            reason, (u32)s_peer_pool.size(), s_peer_pool_granted_total, s_peer_starved_mints);
+    // Same-level rejoin keeps the world (and generator) alive: return undrawn
+    // reservations so they don't linger as dead weight and spam
+    // "already taken locally" drops on the next grant. On a world unload the
+    // server is already gone and this loop naturally skips.
+    if (xrServer* srv = xrr_server())
+        for (u16 id : s_peer_pool)
+            srv->FreeID(id, 0);
+    s_peer_pool.clear();
+    s_peer_pool_granted_total = 0;
+    s_peer_starved_mints = 0;
+    s_peer_refill_in_flight = false;
+}
+
+u32 xrr::idspace::peer_virgin_frontier_block()
+{
+    if (s_frontier_valid)
+        return s_frontier_block;
+    xrServer* srv = xrr_server();
+    return srv ? srv->xrr_id_used_block_top() : 0;
+}
+
+void xrr::idspace::peer_on_world_created(bool loaded_from_save)
+{
+    if (loaded_from_save) return;   // transition/QuickLoad reload — same lineage, keep capture
+    s_frontier_pending = true;
+    s_frontier_valid   = false;
+}
+
+void xrr::idspace::peer_capture_frontier()
+{
+    if (!s_frontier_pending) return;
+    xrServer* srv = xrr_server();
+    if (!srv) return;
+    s_frontier_block   = srv->xrr_id_used_block_top();
+    s_frontier_valid   = true;
+    s_frontier_pending = false;
+    Msg("[xrRazom][idspace] bootstrap frontier captured: block %u (id %u)",
+        s_frontier_block, s_frontier_block * srv->xrr_id_block_size());
+}
+
+u16 xrr_lease_draw()
+{
+    if (!xrr_is_peer_session())
+        return 0xffff;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+
+    if (s_peer_pool.empty())
+    {
+        // Starvation: only meaningful once a lease was actually granted this
+        // world-entry (the bootstrap and the pre-grant window run vanilla
+        // fresh mints by design — those are not starvation).
+        if (s_peer_pool_granted_total)
+        {
+            ++s_peer_starved_mints;
+            Msg("![xrRazom][idspace] lease pool DRY — falling back to local fresh mint (starved %u)",
+                s_peer_starved_mints);
+        }
+        return 0xffff;
+    }
+
+    const u16 id = s_peer_pool.back();
+    s_peer_pool.pop_back();
+
+    if (!s_peer_refill_in_flight && s_peer_pool.size() < REFILL_AT && mgr)
+    {
+        s_peer_refill_in_flight = true;
+        const u16 wanted = static_cast<u16>(LEASE_INITIAL - s_peer_pool.size());
+        XrrWriter w;
+        w.w_u64(mgr->get_my_snetid());
+        w.w_u16(wanted);
+        mgr->send_to_host_reliable(XrrMsgType::ID_LEASE_REFILL, w.buf);
+        Msg("[xrRazom][idspace] lease pool low (%u) — refill of %u requested",
+            (u32)s_peer_pool.size(), u32(wanted));
+    }
+    return id;
+}
+
+// ── RPC readers (dispatched from xrr_net_rpc.cpp) ────────────────────────────
+
+void xrr_handle_id_lease_grant(XrrReader& rd)
+{
+    const u16 count = rd.r_u16();
+    xr_vector<u16> ids;
+    ids.reserve(count);
+    for (u16 i = 0; i < count && rd.good(); ++i)
+        ids.push_back(rd.r_u16());
+    if (!ids.empty())
+        xrr::idspace::peer_apply_lease_grant(ids.data(), (u32)ids.size());
+}
+
+void xrr_handle_id_lease_refill(XrrReader& rd)
+{
+    const u64 netid  = rd.r_u64();
+    const u16 wanted = rd.r_u16();
+    if (!rd.good()) return;
+    xrr::idspace::host_refill_lease(netid, wanted);
 }

@@ -257,6 +257,11 @@ void XrrNetManager::set_game_loaded(bool loaded)
 {
     bool was = m_game_loaded;
     m_game_loaded = loaded;
+    // Peer world unload (Wave 1): the generator dies with the world, so the
+    // lease pool's reservations are gone — drop the bookkeeping. A fresh lease
+    // arrives with the next world-entry's CLIENT_READY.
+    if (!loaded && was && !m_is_host)
+        xrr::idspace::peer_clear_lease_pool("world unload");
     Msg("[xrRazom] set_game_loaded(%s)  was=%s  queue=%u  is_host=%d",
         loaded ? "true" : "false", was ? "true" : "false",
         (u32)m_rpc.queue_size(), (int)m_is_host);
@@ -272,7 +277,10 @@ void XrrNetManager::set_game_loaded(bool loaded)
         // reload), not session minting — close it out and start the segment
         // that actually sizes the lease pool. No-op on the host.
         if (!m_is_host)
+        {
             xrr::idspace::reset_mint_stats("bootstrap segment (pre game_loaded)");
+            xrr::idspace::peer_capture_frontier();   // Wave 1: original bootstrap frontier
+        }
 
         // Host post-transition: the new level just went live. Arm the broadcast
         // settle so the AI/physics broadcast and deferred CLIENT_READY wait for
@@ -505,6 +513,7 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
         m_ai_broadcast.prune_peer(netid);   // drop this peer's per-entity AI baselines
         XrrSquadSync::on_peer_disconnected(netid);  // forget squad bulk-sent tick (fresh full snapshot on reconnect)
         m_peer_db.mark_disconnected(nick.c_str());
+        xrr::idspace::host_free_lease(netid);   // return the leaver's ID lease (Wave 1)
         m_players.remove_peer(netid);
 
         // remove_peer above dropped the leaver from the registry, so this only
@@ -1547,6 +1556,9 @@ void XrrNetManager::end_session()
     xrr_npc_lock_clear();
     xrr_trade_sync_clear();
     xrr_destroyed_clear();
+    xrr_released_statics_clear();               // §3.3.5 join-replay list
+    xrr::idspace::host_free_all_leases();       // host: return leased IDs (Wave 1)
+    xrr::idspace::peer_clear_lease_pool("session end");   // peer: drop pool bookkeeping
     xrr_physics_sync_reset();
     xrr_corpse_sync_reset();
     xrr_heli_sync_reset();

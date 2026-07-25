@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_id_space.h"  // peer_virgin_frontier_block (Wave 1 lease)
 #include "../sync/xrr_item_se_data.h"
 #include "Actor.h"
 #include "Inventory.h"
@@ -131,6 +132,10 @@ void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
     w.w_u8(active_slot);
     w.w_s32(inv_owner ? inv_owner->Reputation() : 0);
     w.w_s32(inv_owner ? inv_owner->Rank()       : 0);
+    // Shared ID space (Wave 1): virgin frontier — the block above which this
+    // peer's generator has never allocated. Host mints the ID lease above it.
+    // Known here because CLIENT_READY always follows the world bootstrap.
+    w.w_u16(static_cast<u16>(xrr::idspace::peer_virgin_frontier_block()));
     m_rpc.send_reliable(m_client.connection(), XrrMsgType::CLIENT_READY, w.buf);
     Msg("[xrRazom] ClientReady sent: visual=%s faction=%s pos=(%.1f,%.1f,%.1f) lvid=%u gvid=%u weapon=%s slot=%u",
         visual, faction, x, y, z, lvid, gvid, weapon_section.c_str(), active_slot);
