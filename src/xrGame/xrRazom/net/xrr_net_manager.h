@@ -1012,7 +1012,6 @@ private:
     void drain_pending_disconnects(lua_State* L);
     void drain_pending_accepts();
     void pull_inbound_messages();
-    void destroy_session_mirrors();
 
     static void s_on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info);
     void        on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info);

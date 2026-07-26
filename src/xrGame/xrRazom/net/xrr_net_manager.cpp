@@ -1443,29 +1443,6 @@ int XrrNetManager::start_host_auto(u16 port, bool want_steam)
     return steam_host ? 2 : 1;
 }
 
-void XrrNetManager::destroy_session_mirrors()
-{
-    if (!m_mirrors.client_ids().empty())
-    {
-        const CALifeSimulator* ca = ai().get_alife();
-        u32 destroyed = 0;
-        for (u16 cid : m_mirrors.client_ids())
-        {
-            if (!ca || !ca->objects().object(cid, true)) continue;
-            // online  → single GE_DESTROY: Process_event_destroy recursively
-            //           rejects (detaches) + destroys every inventory child
-            //           before the parent.
-            // offline → alife->release, which also recursively releases children.
-            // (Replaces the hand-rolled online/offline branch + per-child loop.)
-            xrr_release_entity(cid);
-            ++destroyed;
-        }
-        if (destroyed)
-            Msg("[xrRazom] end_session: destroyed %u mirror/proxy entities", destroyed);
-    }
-    m_mirrors.clear();
-}
-
 void XrrNetManager::end_session()
 {
     Msg("[xrRazom] end_session: is_host=%d is_lan=%d client_connected=%d",
@@ -1524,7 +1501,21 @@ void XrrNetManager::end_session()
         m_poll_group = k_HSteamNetPollGroup_Invalid;
     }
 
-    destroy_session_mirrors();
+    // Mirrors and avatar proxies are NOT torn down here, by two arguments.
+    //
+    // Redundant: every path that reaches end_session with a live world kicks the
+    // peer to the main menu a frame or two later (OnSessionLost / OnSessionReset
+    // both end in exec_console_cmd("disconnect"), the quit paths disconnect or
+    // quit outright, the rest have no world), so net_Stop/Unload destroys these
+    // entities — and on_level_objects_removed then drops both registries.
+    //
+    // And actively wrong: it released via xrr_release_entity, whose GE_DESTROY
+    // drains a frame later, while clearing m_mirrors immediately. That is the
+    // exact pattern reset_level_state was restructured to avoid — clearing the
+    // maps un-gates xrr_is_mirror_npc()/xrr_is_player_dummy() while the mirror
+    // CObjects are still alive, so every UpdateCL until destruction runs the full
+    // vanilla brain on an AI that was never driven (CTD, slex 2026-07-13). The
+    // registries must outlive the objects; on_level_objects_removed is phase 2.
     xrr_clear_monster_ability_state();
     xrr_restore_always_active();
     clear_pending_join();
