@@ -415,7 +415,8 @@ struct PendingItemProps
 
 static xr_vector<PendingItemProps> s_pending_props;
 
-void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id)
+void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id,
+                          u32 deadline_ms)
 {
     // Per-item Lua se_object blob (parts/PDA-info/disguise/…): apply to the CSE
     // now, before the online object materialises + its binder runs. The deferred
@@ -426,7 +427,7 @@ void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id)
     PendingItemProps p;
     p.item_id      = item_id;
     p.container_id = container_id;
-    p.deadline     = Device.dwTimeGlobal + 2000;
+    p.deadline     = Device.dwTimeGlobal + deadline_ms;
     p.snap         = std::move(snap);
     s_pending_props.push_back(std::move(p));
 }

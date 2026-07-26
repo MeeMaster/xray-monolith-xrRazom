@@ -8,6 +8,8 @@
 
 class CSE_Abstract;
 struct XrrItemSnapshot;
+struct PeerPlayerData;
+struct PeerInventoryItem;
 
 // Transfer a live online item between parents through the vanilla events the
 // script layer already uses (§1.2):
@@ -33,3 +35,102 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
 // baked; caller still runs xrr_defer_item_props for the post-online fields.
 CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
                                     const Fvector& pos, u32 lvid, u16 gvid);
+
+// ── Stage 1: avatar real inventory + join-gear direction flip (§4.4) ─────────
+
+// Host: record the peer's reported bootstrap frontier block for THIS session.
+// Session-scoped on purpose — it can only be derived from a live peer, and a
+// persisted copy is what let an inflated value (a pre-fix peer counted its
+// adopted gear as its own allocation) ratchet the lease window shut across
+// sessions. Read back by the gear mint, which runs before this join's lease.
+void xrr_note_peer_frontier(u64 netid, u32 frontier_block);
+
+// Host, at LOAD_LEVEL send time: re-key `pd.inventory` onto freshly minted
+// shared ids and hold them as bare generator reservations until the peer's
+// avatar exists. Bounded above the peer's reported bootstrap frontier so the
+// peer's adopt probe succeeds even before its dead-statics reconcile runs.
+// Supersedes (and frees) any un-materialized reservations from a previous
+// LOAD_LEVEL to the same peer. Returns the number of entries re-keyed.
+u32 xrr_mint_peer_gear_ids(u64 netid, PeerPlayerData& pd);
+
+// Host, at CLIENT_READY and BEFORE the lease grant: re-reserve the ids the live
+// possession record holds for this peer's gear. Needed on a cross-level
+// transition, where nothing was minted this join (the peer kept its inventory
+// AND its ids) but the host's generator was rebuilt by its own level load and
+// no longer holds them. Without this the lease grant that follows mints those
+// very ids into the peer's pool — the peer drops them (it still holds the
+// items) and the host then finds them taken when it materialises, losing
+// identity on both sides. No-op when this join already minted a bundle.
+u32 xrr_reserve_recorded_gear_ids(u64 netid);
+
+// Host, at CLIENT_READY once the avatar is online: give the avatar its real
+// inventory — one entity per PeerDb entry, spawned INTO the avatar at the id
+// PeerDb records, flCanSave=FALSE by construction (§4.6).
+// Two id provenances, both handled here:
+//   • reservation from xrr_mint_peer_gear_ids  → FreeID + requested re-reserve
+//     (the promotion dance; synchronous, nothing can interleave)
+//   • no reservation (cross-level transition — the peer kept its inventory and
+//     its ids, so nothing may be re-minted) → the recorded id is probed for
+//     freedom and requested as-is; a taken id falls back to a fresh mint + a
+//     loud log (identity lost for that item, telemetry).
+// Returns the number of entities created.
+u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& pd);
+
+// Host: release any gear reservations this peer never materialized (disconnect
+// before CLIENT_READY, session end). Safe to call for an unknown netid.
+void xrr_drop_gear_reservations(u64 netid);
+void xrr_drop_all_gear_reservations();
+
+// Host: forget the generator RESERVATIONS without freeing them — the generator
+// was just rebuilt from a save, so they no longer exist in it. Freeing them
+// anyway pushes unallocated ids into the block free lists, and vfFreeID's
+// bounds VERIFY compiles out in release: past tBlockSize the write runs off the
+// end of the block's id array and corrupts the heap. Exactly the hazard
+// host_drop_lease_records() exists for on the Wave 1 lease side, and called
+// from the same seam (xrr_on_alife_load).
+// The id↔item records are KEPT: they are what the transition-continuity rule
+// re-reserves from on the next CLIENT_READY.
+void xrr_forget_gear_reservations();
+
+// Host: queue the avatar's inventory materialisation. NOT done inline at
+// CLIENT_READY: spawn_peer_proxy's switch_online only QUEUES the avatar's
+// client object on the game-event queue, so net_Find is still null when
+// handle_client_ready returns. The drain (xrr_tick_possession) waits for the
+// live object, then calls xrr_materialize_avatar_inventory. Also arms the
+// gear-in-flight window immediately, so the weapon-arm drain doesn't
+// fallback-spawn while we wait.
+void xrr_queue_avatar_materialize(u64 netid, u16 avatar_id);
+
+// Host: true while an avatar's freshly materialized inventory is still coming
+// online. Process_spawn queues the client objects as game events, so they reach
+// the avatar's m_all a tick or more after xrr_materialize_avatar_inventory
+// returns — and the weapon-arm drain runs LATER IN THE SAME TICK as the
+// CLIENT_READY that materialized them. Without this window the drain would see
+// an empty inventory and fallback-spawn a second copy of the active weapon on
+// every single join. Mirrors the existing npc_inventory_pending gate the drain
+// uses for snapshot-fed NPC mirrors. Self-expiring.
+bool xrr_avatar_gear_pending(u16 avatar_id);
+
+// Host, INV_ITEM_OP REMOVE: destroy the avatar-held copy of `item_id` IF it is
+// still parented to `avatar_id`. A channel that already re-homed the entity
+// (Stage 2-4 transfers) leaves it parented elsewhere, so this is a no-op there
+// — the reason byte is telemetry, the parent is the decision. Returns true when
+// an entity was destroyed.
+bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason);
+
+// Host, INV_ITEM_OP MUTATE (§4.5 first half): apply the peer's field diff to the
+// avatar-held entity as well as PeerDb, so the host's copy — what a corpse
+// search shows and what a host save serializes — tracks the peer's real item.
+// No-op when the id names nothing parented to `avatar_id`.
+void xrr_mutate_avatar_item(u16 avatar_id, u16 item_id, u16 field_mask,
+                            const PeerInventoryItem& diff);
+
+// Host, §4.1 death settlement: an item was just rejected from `parent_id`.
+// When the parent is a DEAD peer avatar the item may be corpse loot, which must
+// erase its PeerDb entry so the peer's rejoin restore doesn't re-mint it (the
+// corpse-dupe class). The decision is deferred one frame: the same reject fires
+// for the GE_DESTROY cascade that tears an avatar down at rejoin, and there the
+// item does NOT survive and its record must be kept. Called from
+// xrr_on_world_item_reject; drained by xrr_tick_possession.
+void xrr_note_avatar_item_reject(u16 item_id, u16 parent_id);
+void xrr_tick_possession();

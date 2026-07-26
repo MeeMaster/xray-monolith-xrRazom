@@ -3,6 +3,7 @@
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../core/xrr_id_space.h"   // peer_capture_frontier (pre-gear capture)
 #include "../player/xrr_player_sync.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_npc_lock.h"
@@ -149,6 +150,30 @@ void xrr_override_actor_level()
     // stay stuck true — making the peer's first real level-changer contact
     // transition locally instead of forwarding PEER_LEVEL_REQUEST to the host.
     mgr->set_host_directed_level_change(false);
+}
+
+// ── Engine bridge: join-flow peer gear injection (Wave 2 Stage 1) ───────────
+// Runs inside CLevel::net_start2, between the actor start-level override and
+// SLS_Default. See XrrPendingRestore::inject_at_world_create for why this is
+// the only window (the actor's children list is consumed when it goes online).
+
+void xrr_inject_peer_gear()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+
+    // Capture the virgin frontier HERE — unconditionally, bundle or not. This
+    // is the one instant the peer's generator holds exactly its bootstrap
+    // allocation: Connect has loaded all.spawn, SLS_Default hasn't run, and the
+    // gear injection below hasn't reserved a single host-band id yet. The
+    // original capture site (world-ready) counted those adopted ids as the
+    // peer's own allocation, so every session reported a frontier above the
+    // last session's gear and the host's lease window shrank until the pool
+    // starved (measured: block 213 → 250 in one run).
+    xrr::idspace::peer_capture_frontier("peer bootstrap (pre-gear)");
+
+    if (!mgr->has_pending_restore()) return;
+    mgr->pending_restore().inject_at_world_create();
 }
 
 void XrrNetManager::reset_level_state()

@@ -10,6 +10,7 @@
 #include "../sync/xrr_news_i18n.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../core/xrr_id_space.h"    // host_grant_lease (Wave 1)
+#include "../sync/xrr_possession.h"  // xrr_materialize_avatar_inventory (Wave 2 Stage 1)
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_achievement_sync.h"
 #include "../sync/xrr_route_sync.h"
@@ -741,6 +742,21 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     // faction patches etc.) deterministically squatted the id region the
     // host also mints from — the entire "deterministic adopt-fallback"
     // class, plus the refill-grant drops (diagnosed 2026-07-26).
+    // Wave 2 Stage 1: the peer's own frontier, for THIS session only. The gear
+    // mint reads it back at the next LOAD_LEVEL, which runs before that join's
+    // lease exists. Recorded before the grant so a reconnect within one session
+    // is bounded correctly.
+    xrr_note_peer_frontier(snetid, frontier);
+
+    // Before the grant mints anything, take back the ids this peer's gear
+    // already occupies on ITS side. On a cross-level transition nothing was
+    // minted this join, yet the peer still holds its items at the recorded ids
+    // — and the host's generator, rebuilt by its own level load, considers them
+    // free. Granting them would hand the peer ids it cannot use (dropped
+    // peer-side) and cost the avatar its identity when the inventory
+    // materialises. No-op on a fresh join (already reserved).
+    xrr_reserve_recorded_gear_ids(snetid);
+
     xrr::idspace::host_grant_lease(snetid, frontier, 2048);
 
     // Only proceed to Lua (proxy spawn, tips) when this is the first
@@ -802,6 +818,27 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnClientReady", 12);
 
     // Inventory restore moved to LOAD_LEVEL payload — no separate message needed.
+
+    // Wave 2 Stage 1 (§4.4): the avatar exists now (OnClientReady → SpawnPeerProxy
+    // above), so give it its REAL inventory — one host entity per PeerDb entry, at
+    // the ids the peer restored with. Two provenances, both handled inside:
+    // ids minted for this join's LOAD_LEVEL bundle (fresh join / rejoin), and ids
+    // carried over untouched from the previous level (cross-level transition — the
+    // peer kept its items, so nothing is re-minted and identity holds across the
+    // crossing). Corpse loot, MUTATE refresh and death settlement all address this
+    // inventory from here on.
+    // Queued, not immediate: spawn_peer_proxy's switch_online only QUEUES the
+    // avatar's client object on the game-event queue ("later this frame"), so
+    // net_Find is still null right here. The per-tick drain waits for it.
+    if (pd)
+    {
+        const u32 avatar_id = mgr->player_dummy_host_id(snetid);
+        if (avatar_id != 0)
+            xrr_queue_avatar_materialize(snetid, static_cast<u16>(avatar_id));
+        else
+            Msg("![xrRazom][possess] CLIENT_READY: no avatar registered for peer %llu — "
+                "gear stays PeerDb-only this session", snetid);
+    }
 
     // Bulk-complete sentinel: ordered AFTER Phase B (sync_join_all, above) AND the
     // mirror-spawn snapshot (EmitJoinSyncTo, fired inside OnClientReady). The peer

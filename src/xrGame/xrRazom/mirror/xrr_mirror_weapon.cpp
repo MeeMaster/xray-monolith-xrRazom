@@ -6,6 +6,7 @@
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_item_snapshot.h"   // XrrItemSnapshot (baked fallback spawn)
 #include "../sync/xrr_container_sync.h"  // xrr_spawn_item_with_snapshot, xrr_defer_item_props
+#include "../sync/xrr_possession.h"      // xrr_avatar_gear_pending (Wave 2 Stage 1)
 #include "ai/stalker/ai_stalker.h"
 #include "Inventory.h"
 #include "inventory_item.h"
@@ -182,9 +183,36 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
     // match the peer's real one, not a section default. Section match is the
     // same uniqueness assumption reconcile_active_weapon relies on; prefer the
     // slotted copy if the peer somehow carries duplicates.
+    //
+    // Wave 2 Stage 1 DEMOTED this whole branch to a measured fallback: the
+    // avatar now owns a real inventory (xrr_materialize_avatar_inventory), so
+    // reconcile_active_weapon should find the weapon in m_all and never reach
+    // here. Reaching it means the gear materialisation missed this weapon —
+    // the item is still produced (nothing breaks), but the id is NOT shared and
+    // the state is only as good as PeerDb. Stage 5 deletes the branch once the
+    // counter is proven zero.
     XrrNetManager* mgr = XrrNetManager::get();
     if (mgr && mgr->is_host())
     {
+        if (mgr->is_player_dummy(client_id))
+        {
+            // Which leg failed: the weapon never reached the avatar's inventory
+            // (materialisation gap) vs. it is there but activation didn't take
+            // (arm gap). Same probe the drain's timeout diagnostic uses.
+            int in_inv = 0, all_n = 0;
+            if (CInventoryOwner* io = smart_cast<CInventoryOwner*>(owner))
+                for (CInventoryItem* it : io->inventory().m_all)
+                {
+                    if (!it) continue;
+                    ++all_n;
+                    if (0 == xr_strcmp(snap.section.c_str(), it->object().cNameSect().c_str()))
+                        in_inv = 1;
+                }
+            Msg("![xrRazom][possess] FALLBACK weapon spawn for avatar %u (%s) — "
+                "the avatar's real inventory should already hold it (in_inv=%d, m_all=%d)",
+                client_id, snap.section.c_str(), in_inv, all_n);
+        }
+
         for (const auto& kv : mgr->peer_db())
         {
             const PeerPlayerData& pd = kv.second;
@@ -236,6 +264,21 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
 
     Msg("[xrRazom][Client] mirror weapon fallback spawned %s -> id=%u parent=%u",
         snap.section.c_str(), se->ID, client_id);
+}
+
+// True when the desired weapon section is already in this owner's inventory —
+// i.e. the arm is an activation problem, never a materialisation one.
+bool MirrorRegistry::avatar_already_holds_desired(u16 client_id) const
+{
+    auto wit = m_weapons.find(client_id);
+    if (wit == m_weapons.end() || wit->second.section.empty()) return false;
+    if (!g_pGameLevel) return false;
+    CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(client_id));
+    if (!io) return false;
+    for (CInventoryItem* it : io->inventory().m_all)
+        if (it && wit->second.section == it->object().cNameSect().c_str())
+            return true;
+    return false;
 }
 
 void MirrorRegistry::queue_arm(u16 client_id)
@@ -345,7 +388,22 @@ void MirrorRegistry::drain_pending_slot_activations()
             // keep waiting for the ALIFE_NPC_INVENTORY snapshot or fallback-spawn it.
             // Key on the sync-uid (persists across death) — matches the inventory queue.
             const u32  uid             = uid_of_client(e.client_id);
-            const bool snapshot_coming = mgr && mgr->npc_inventory_pending(uid);
+            // Wave 2 Stage 1: a peer avatar's real inventory arrives the same
+            // way an NPC's snapshot does — asynchronously — so it gates the
+            // fallback for exactly the same reason.
+            bool snapshot_coming = (mgr && mgr->npc_inventory_pending(uid))
+                                || xrr_avatar_gear_pending(e.client_id);
+
+            // The avatar OWNS this weapon already — reconcile is just waiting on
+            // the activation, which takes several ticks (Activate() doesn't make
+            // GetActiveSlot() match within the calling frame). Minting here would
+            // hand the avatar a second copy of a weapon it is holding: the exact
+            // destroy/re-mint substitute the possession model exists to delete.
+            // Wait it out; a real arm failure still surfaces via the timeout
+            // diagnostic below.
+            if (!snapshot_coming && mgr && mgr->is_player_dummy(e.client_id)
+                && avatar_already_holds_desired(e.client_id))
+                snapshot_coming = true;
 
             if (!e.spawned && !snapshot_coming)
             {

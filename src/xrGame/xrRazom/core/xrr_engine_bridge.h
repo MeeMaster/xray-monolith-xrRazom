@@ -654,6 +654,14 @@ bool xrr_intercept_level_change(u16 gvid, u32 lvid,
 // (Level_start.cpp). No-op without a pending join.
 void xrr_override_actor_level();
 
+// Join-flow gear injection (Wave 2 Stage 1): spawn a peer's pending gear bundle
+// as OFFLINE server children of its actor, immediately after the override above
+// and BEFORE SLS_Default brings the world online — so the actor materialises
+// already carrying its inventory through the engine's own add_online path
+// (add_online_impl walks `children`), the same way an NPC gets its loadout.
+// No-op without a pending restore, and on host / solo.
+void xrr_inject_peer_gear();
+
 // Monster ability enum — occupies the `slot` byte for monsters in the AI_FLAGS
 // wire field (monsters don't use inventory slots, so that byte is repurposed).
 // Written by the engine-side ability state machines into CBaseMonster::

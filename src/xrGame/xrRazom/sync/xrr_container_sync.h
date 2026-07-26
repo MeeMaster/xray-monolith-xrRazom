@@ -36,8 +36,15 @@ void xrr_tick_container_refresh();
 // targets a box/corpse) lets xrr_reconcile_container count the in-flight spawn
 // as already present, so back-to-back CONTENTS for the same container don't
 // double-spawn its items.
+// deadline_ms bounds how long an entry waits for its object to come online.
+// The 2 s default suits runtime spawns (the object materialises within a frame
+// or two). The world-create gear injection needs far more: it queues before the
+// level is built, and the drain only runs once the game is live — i.e. after the
+// whole load + precache. An expired entry is dropped silently, which would cost
+// the client-only fields (CEatableItem uses, the live GL round).
 void xrr_tick_pending_item_props();
-void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id = u16(-1));
+void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id = u16(-1),
+                          u32 deadline_ms = 2000);
 
 // Spawn an item with its snapshot state (condition / ammo / addon_state / GL /
 // upgrades) baked into the spawn packet, so the online object materialises

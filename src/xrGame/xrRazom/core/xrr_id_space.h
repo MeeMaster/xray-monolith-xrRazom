@@ -57,6 +57,11 @@ namespace idspace
     // rebuilt from a save — reservations no longer exist). xrr_on_alife_load.
     void host_drop_lease_records();
 
+    // Host side: invalidate the cached bootstrap-static watermark (the cold-start
+    // bound for possession mints). It describes ONE world, and a save load
+    // replaces the world — same seam as host_drop_lease_records.
+    void host_reset_static_watermark();
+
     // ── Wave 2 Stage 0: possession primitives (xrr_track_b_possession.md) ──
     // Host side: which peer's lease holds `id`? 0 when no lease contains it.
     u64 host_lease_owner_of(u16 id);
@@ -67,10 +72,12 @@ namespace idspace
 
     // Host side: fresh-mint one id destined for peer possession (avatar gear,
     // adoptable stock). Bounded above the session frontier (max across
-    // outstanding leases) so the peer's adopt probe ~always succeeds; falls
-    // back to an unbounded fresh mint (loud log) when no lease exists or the
-    // window is full. Always returns a live reservation.
-    u16 host_mint_possession_id();
+    // outstanding leases, and `frontier_hint` — the peer's own reported
+    // frontier for this session, since the Stage 1 gear mint runs before this
+    // join's lease exists) so the peer's adopt probe ~always succeeds; falls
+    // back to the host's bootstrap watermark, then to an unbounded fresh mint
+    // (loud log), when no frontier is known. Always returns a live reservation.
+    u16 host_mint_possession_id(u32 frontier_hint = 0);
 
     // Peer side: apply an ID_LEASE_GRANT — reserve every granted ID in the
     // local generator (probe-guarded) and add it to the draw pool.
@@ -92,7 +99,12 @@ namespace idspace
     // world-ready (set_game_loaded true) captures. Save reloads (transitions)
     // keep the previously captured value — same world lineage.
     void peer_on_world_created(bool loaded_from_save);
-    void peer_capture_frontier();
+    // tag names the capture site in the log. MUST be called before any adopted
+    // host id enters the generator — the Wave 2 Stage 1 gear injection reserves
+    // 640 host-band ids at world-create, and capturing after that counted them
+    // as peer-local allocation, ratcheting the reported frontier upward every
+    // session until the host's lease window collapsed into starvation.
+    void peer_capture_frontier(const char* tag = "peer world-ready");
 }
 }
 

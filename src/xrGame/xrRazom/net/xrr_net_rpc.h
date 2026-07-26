@@ -121,7 +121,11 @@ enum class XrrMsgType : u8
     // recovery-only).  Runs alongside PLAYER_ITEM_DROP/PICKUP, which remain the
     // world-item channel (host materializes/destroys the ground item) — this is the
     // separate PeerDb-state channel for the same drop/pickup events.
-    // Payload: u8 op (0=ADD, 1=REMOVE, 2=MUTATE), u32 peer_item_id, then op-specific body.
+    // Payload: u8 op (0=ADD, 1=REMOVE, 2=MUTATE), u32 item_id, then op-specific body.
+    // Wave 2 Stage 1: the key is the SHARED id (§2) — the peer's local
+    // CGameObject::ID(), which is now host-reserved by construction for every
+    // id class (§1.1), so the host can resolve it against the avatar's real
+    // inventory. REMOVE gained a trailing reason byte (XrrInvRemoveReason).
     INV_ITEM_OP            = 0x37,
 
     PEER_ANIM              = 0x38,  // peer animation state (item-use / instruments)
@@ -918,6 +922,19 @@ enum XrrMutantLootSub : u8
     XRR_MLOOT_STATE   = 0x01,  // host → requesting peer
     XRR_MLOOT_CLOSE   = 0x02,  // peer → host
     XRR_MLOOT_LOOTED  = 0x03,  // host → all peers
+};
+
+// Reason byte on INV_ITEM_OP REMOVE (Wave 2 Stage 1, §1.5). Telemetry +
+// settlement input: the host's decision to destroy the avatar-held entity is
+// taken from the entity's PARENT (still this peer's avatar → destroy), not
+// from this byte — a channel that already re-homed the entity (Stage 2-4
+// transfers) leaves it parented elsewhere, so the same test stops destroying
+// with no edit. The byte names WHY the peer's copy went away.
+enum XrrInvRemoveReason : u8
+{
+    XRR_INV_RM_CONSUMED    = 0,  // eatable husk / addon absorbed into a weapon
+    XRR_INV_RM_DEPLETED    = 1,  // emptied ammo box, degraded-to-zero, alife release
+    XRR_INV_RM_TRANSFERRED = 2,  // moved to another owner (drop / container / trade / gift)
 };
 
 // Field-mask bits for INV_ITEM_OP MUTATE payload.

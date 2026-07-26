@@ -4,6 +4,7 @@
 #include "xrr_mirror_map.h"
 #include "xrr_item_se_data.h"
 #include "xrr_entity_release.h"
+#include "xrr_possession.h"     // xrr_note_avatar_item_reject (§4.1 death settlement)
 #include "xrr_world_objects.h"  // chained dispatch for non-item dynamic visuals
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
@@ -419,6 +420,14 @@ void xrr_on_world_item_reject(u16 item_id, u16 parent_id)
         }
         return;
     }
+
+    // §4.1 death settlement: this is the engine's universal "item left parent"
+    // chokepoint (GE_OWNERSHIP_REJECT *and* GE_TRADE_SELL both land in
+    // Process_event_reject), so it catches a host player looting a dead avatar's
+    // corpse through the vanilla transfer_item path — which never goes through
+    // xrr_transfer_item. Note it before the ground-item filter below: the item
+    // is leaving an inventory, not arriving on the ground.
+    xrr_note_avatar_item_reject(item_id, parent_id);
 
     // Host side: defer broadcast by one frame.  NPC death ejects ALL items
     // (ID_Parent=0xffff), then the engine re-parents non-weapon items back

@@ -463,7 +463,9 @@ static void lua_players_send_load_level(XrrPlayersFacade*, pcstr netid_str, pcst
 {
     u64 id = xrr_str_to_u64(netid_str);
     xr_string nick = M()->get_player_manager()->peer_nickname(id);
-    const PeerPlayerData* pd = nick.empty() ? nullptr : M()->peer_db().find(nick.c_str());
+    // Non-const: send_load_level re-keys the inventory onto freshly minted
+    // shared ids as it writes the bundle (Wave 2 Stage 1).
+    PeerPlayerData* pd = nick.empty() ? nullptr : M()->peer_db().find(nick.c_str());
     Msg("[xrRazom] lua_send_load_level: nick=%s pd=%s inv=%u money=%u armor=%s weapon=%s",
         nick.c_str(), pd ? "yes" : "no",
         pd ? (u32)pd->inventory.size() : 0, pd ? pd->money : 0,

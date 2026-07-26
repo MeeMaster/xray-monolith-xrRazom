@@ -3,12 +3,19 @@
 #include "xrr_possession.h"
 #include "xrr_item_snapshot.h"
 #include "xrr_container_sync.h"          // xrr_spawn_item_with_snapshot, xrr_defer_item_props
+#include "xrr_entity_release.h"          // xrr_release_entity (online-safe GE_DESTROY)
 #include "../core/xrr_engine_bridge.h"   // xrr_is_player_dummy, spike declarations
 #include "../core/xrr_id_space.h"        // lease owner/consume, possession mint
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_net_rpc.h"          // InvFieldMask, XrrInvRemoveReason
+#include "../player/xrr_peer_data.h"
+#include "../player/xrr_peer_db.h"
+#include "../player/xrr_player_manager.h"
+#include "ai_object_location.h"
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "GameObject.h"
+#include "entity_alive.h"                // g_Alive() gate on the settlement seam
 #include "Inventory_item.h"
 #include "InventoryOwner.h"
 #include "Inventory.h"
@@ -196,6 +203,458 @@ CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
     Msg("[xrRazom][possess] promoted leased id %u (%s) of peer %llu into a world entity",
         id, snap.section.c_str(), owner);
     return se;
+}
+
+// ── Stage 1: avatar real inventory (§4.4) ────────────────────────────────────
+
+namespace
+{
+    // THE live possession record for one peer, for one session.
+    //
+    // Gear ids are session-scoped by design (§4.4: "nothing needs ID
+    // persistence across sessions, since the peer world resets anyway") — every
+    // join re-mints them. So they live here, in memory, and never on disk: the
+    // sidecar carries item CONTENTS, and its map key is an arbitrary index the
+    // next join overwrites before the bundle is even written.
+    //
+    // The two halves have different lifetimes, and conflating them was a bug:
+    //   inventory — id ↔ item. Survives the HOST's own world reloads (level
+    //               change, quickload), which is exactly what makes the
+    //               transition-continuity rule work. Dies with the session or
+    //               when the peer leaves.
+    //   reserved  — ids marked in the host generator with no entity behind them
+    //               yet. A rebuilt generator has no record of these, so they are
+    //               FORGOTTEN (never freed) at every alife load; freeing them
+    //               into a fresh generator pushes unallocated ids into its block
+    //               free lists and corrupts the heap.
+    struct PeerPossession
+    {
+        std::unordered_map<u32, PeerInventoryItem> inventory;
+        xr_vector<u16>                             reserved;
+        // The peer's own reported bootstrap frontier block for this session
+        // (0 = not reported yet). Deliberately NOT persisted: it can only be
+        // derived from a live peer, and a stale one outliving the process is
+        // what let an inflated value ratchet the lease window shut.
+        u32                                        frontier_block{ 0 };
+    };
+    xr_map<u64, PeerPossession> s_possession;
+
+    // avatar id → deadline while its materialized inventory comes online.
+    // 3 s is the same order as MirrorRegistry's ACTIVATE_TIMEOUT_MS: long
+    // enough for a 600-item spawn burst to drain, short enough that a genuinely
+    // missing weapon still reaches the (now loud) fallback.
+    constexpr u32 GEAR_INFLIGHT_MS = 3000;
+    xr_map<u16, u32> s_gear_inflight;
+
+    XrrItemSnapshot snapshot_of(const PeerInventoryItem& it)
+    {
+        XrrItemSnapshot snap;
+        snap.section        = it.section;
+        snap.condition      = it.condition;
+        snap.ammo_count     = it.count;
+        snap.ammo_elapsed   = it.ammo_elapsed;
+        snap.ammo_type      = it.ammo_type;
+        snap.remaining_uses = it.remaining_uses;
+        snap.addon_state    = it.addon_state;
+        snap.gl_grenades    = it.gl_grenades;
+        snap.upgrades.reserve(it.upgrades.size());
+        for (const auto& upg : it.upgrades)
+            snap.upgrades.emplace_back(upg);
+        snap.se_data_blob   = it.se_data_blob;
+        return snap;
+    }
+
+    // The item's live object, but only when it is still held by `avatar_id`.
+    CInventoryItem* avatar_held_item(u16 avatar_id, u16 item_id)
+    {
+        if (!g_pGameLevel || avatar_id == u16(-1)) return nullptr;
+        CObject* obj = Level().Objects.net_Find(item_id);
+        if (!obj || obj->getDestroy()) return nullptr;
+        CObject* parent = obj->H_Parent();
+        if (!parent || parent->ID() != avatar_id) return nullptr;
+        return smart_cast<CInventoryItem*>(obj);
+    }
+}
+
+void xrr_note_peer_frontier(u64 netid, u32 frontier_block)
+{
+    if (frontier_block) s_possession[netid].frontier_block = frontier_block;
+}
+
+u32 xrr_mint_peer_gear_ids(u64 netid, PeerPlayerData& pd)
+{
+    // A previous LOAD_LEVEL to this peer may still hold reservations (the peer
+    // bounced before CLIENT_READY, or the host re-sent). They are superseded —
+    // dropped BEFORE the guards below, so a mint that bails can't strand them.
+    xrr_drop_gear_reservations(netid);
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return 0;
+    if (!g_pGameLevel || !Level().Server) return 0;
+
+    PeerPossession& rec = s_possession[netid];
+    rec.inventory.clear();
+    rec.inventory.reserve(pd.inventory.size());
+    rec.reserved.reserve(pd.inventory.size());
+
+    for (auto& kv : pd.inventory)
+    {
+        const u16 id = xrr::idspace::host_mint_possession_id(rec.frontier_block);
+        if (id == u16(-1))
+        {
+            Msg("![xrRazom][possess] gear mint: generator gave no id for %s — entry dropped",
+                kv.second.section.c_str());
+            continue;
+        }
+        PeerInventoryItem it = kv.second;
+        it.peer_item_id = id;
+        rec.inventory.emplace(static_cast<u32>(id), std::move(it));
+        rec.reserved.push_back(id);
+    }
+
+    pd.inventory = rec.inventory;
+    Msg("[xrRazom][possess] gear mint: %u shared ids for '%s' (frontier block %u)",
+        (u32)rec.reserved.size(), pd.nickname.c_str(), rec.frontier_block);
+    return static_cast<u32>(rec.reserved.size());
+}
+
+u32 xrr_reserve_recorded_gear_ids(u64 netid)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return 0;
+    if (!g_pGameLevel || !Level().Server) return 0;
+
+    auto it_rec = s_possession.find(netid);
+    if (it_rec == s_possession.end()) return 0;
+    PeerPossession& rec = it_rec->second;
+    if (rec.inventory.empty()) return 0;
+    // This join already minted a bundle — those ids are reserved already.
+    if (!rec.reserved.empty()) return 0;
+
+    u32 taken = 0;
+    rec.reserved.reserve(rec.inventory.size());
+    for (const auto& kv : rec.inventory)
+    {
+        if (kv.first > 0xFFFFu) continue;
+        const u16 id = static_cast<u16>(kv.first);
+        if (!Level().Server->xrr_id_is_free(id)) { ++taken; continue; }
+        Level().Server->PerformIDgen(id);
+        rec.reserved.push_back(id);
+    }
+
+    const u32 n = static_cast<u32>(rec.reserved.size());
+    Msg("[xrRazom][possess] re-reserved %u recorded gear id(s) for peer %llu before the lease "
+        "grant (%u already taken by the reloaded world)", n, netid, taken);
+    return n;
+}
+
+u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& pd)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !g_pGameLevel || !Level().Server) return 0;
+
+    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+    if (!alife) return 0;
+
+    auto rec_it = s_possession.find(netid);
+    if (rec_it == s_possession.end() || rec_it->second.inventory.empty()) return 0;
+    PeerPossession& rec = rec_it->second;
+
+    CObject* avatar = Level().Objects.net_Find(avatar_id);
+    CGameObject* av_go = avatar ? smart_cast<CGameObject*>(avatar) : nullptr;
+    if (!av_go)
+    {
+        Msg("![xrRazom][possess] materialize: avatar %u not online — peer '%s' keeps a cosmetic avatar",
+            avatar_id, pd.nickname.c_str());
+        return 0;
+    }
+
+    // The record is the authority for ids, not PeerDb — PeerDb is rebuilt from
+    // the sidecar by every world load and its keys carry no meaning.
+    pd.inventory = rec.inventory;
+    xr_vector<u16> reserved;
+    reserved.swap(rec.reserved);
+    auto is_reserved = [&reserved](u16 id)
+    {
+        return std::find(reserved.begin(), reserved.end(), id) != reserved.end();
+    };
+
+    const Fvector& pos  = av_go->Position();
+    const u32      lvid = av_go->ai_location().level_vertex_id();
+    const u16      gvid = av_go->ai_location().game_vertex_id();
+
+    u32 made = 0, fallback = 0;
+    std::unordered_map<u32, PeerInventoryItem> rekeyed;
+    rekeyed.reserve(pd.inventory.size());
+
+    for (auto& kv : pd.inventory)
+    {
+        const u16 want = (kv.first <= 0xFFFFu) ? static_cast<u16>(kv.first) : u16(-1);
+        XrrItemSnapshot snap = snapshot_of(kv.second);
+        u16 request = want;
+
+        if (want != u16(-1) && is_reserved(want))
+        {
+            // Our own reservation: hand it back to the generator so the
+            // requested-id spawn below can re-reserve it. Both halves run
+            // synchronously on the host main tick (§1.4).
+            Level().Server->FreeID(want, 0);
+        }
+        else if (want != u16(-1) && !Level().Server->xrr_id_is_free(want))
+        {
+            // Cross-level re-materialize whose recorded id was taken by the
+            // reloaded world. Identity for this item is lost — loud, counted.
+            Msg("![xrRazom][possess] materialize: id %u (%s) taken on host — fresh mint, identity lost",
+                want, snap.section.c_str());
+            request = u16(-1);
+            ++fallback;
+        }
+
+        CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
+                                                        avatar_id, request);
+        if (!se)
+        {
+            Msg("![xrRazom][possess] materialize: spawn(%s) into avatar %u FAILED",
+                snap.section.c_str(), avatar_id);
+            continue;
+        }
+
+        // §4.6: avatar-held items are never serialized — the avatar itself is
+        // flCanSave=FALSE, so a saved child would dangle. PeerDb (sidecar) is
+        // the cross-session record for these.
+        if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+
+        xrr_defer_item_props(se->ID, snap);
+
+        PeerInventoryItem it = kv.second;
+        it.peer_item_id = se->ID;
+        rekeyed.emplace(static_cast<u32>(se->ID), std::move(it));
+        ++made;
+    }
+
+    // Free anything reserved but not consumed above (an entry that vanished
+    // from the record between LOAD_LEVEL and now — e.g. death settlement).
+    for (u16 id : reserved)
+        if (rec.inventory.find(static_cast<u32>(id)) == rec.inventory.end())
+            Level().Server->FreeID(id, 0);
+
+    rec.inventory = rekeyed;      // the record follows the entities
+    pd.inventory.swap(rekeyed);
+    if (made)
+        s_gear_inflight[avatar_id] = Device.dwTimeGlobal + GEAR_INFLIGHT_MS;
+    Msg("[xrRazom][possess] avatar %u ('%s') given a real inventory: %u item(s), %u id fallback(s)",
+        avatar_id, pd.nickname.c_str(), made, fallback);
+    return made;
+}
+
+bool xrr_avatar_gear_pending(u16 avatar_id)
+{
+    auto it = s_gear_inflight.find(avatar_id);
+    if (it == s_gear_inflight.end()) return false;
+    if (Device.dwTimeGlobal >= it->second)
+    {
+        s_gear_inflight.erase(it);
+        return false;
+    }
+    return true;
+}
+
+void xrr_drop_gear_reservations(u64 netid)
+{
+    auto it = s_possession.find(netid);
+    if (it == s_possession.end()) return;
+    PeerPossession& rec = it->second;
+    if (!rec.reserved.empty())
+    {
+        if (g_pGameLevel && Level().Server)
+            for (u16 id : rec.reserved)
+                Level().Server->FreeID(id, 0);
+        Msg("[xrRazom][possess] released %u un-materialized gear reservation(s) of peer %llu",
+            (u32)rec.reserved.size(), netid);
+        rec.reserved.clear();
+    }
+    // The id↔item record goes with them: whatever replaces it is minted fresh.
+    // The peer's reported frontier survives — it describes the peer's world,
+    // not this bundle, and re-deriving it would cost a whole session.
+    rec.inventory.clear();
+}
+
+void xrr_drop_all_gear_reservations()
+{
+    for (auto& kv : s_possession)
+        xrr_drop_gear_reservations(kv.first);
+    s_possession.clear();   // session over — the frontier goes too
+}
+
+void xrr_forget_gear_reservations()
+{
+    u32 n = 0;
+    for (auto& kv : s_possession)
+    {
+        n += static_cast<u32>(kv.second.reserved.size());
+        kv.second.reserved.clear();   // forget ONLY the generator marks
+    }
+    if (n)
+        Msg("[xrRazom][possess] forgetting %u gear reservation(s) after alife load — the rebuilt "
+            "generator never allocated them (id records kept for continuity)", n);
+}
+
+bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason)
+{
+    CInventoryItem* itm = avatar_held_item(avatar_id, item_id);
+    if (!itm) return false;   // already re-homed by another channel, or never ours
+
+    static const char* kReason[] = { "consumed", "depleted", "transferred" };
+    Msg("[xrRazom][possess] avatar %u drops %s(%u) — %s", avatar_id,
+        itm->object().cNameSect().c_str(), item_id,
+        reason < 3 ? kReason[reason] : "?");
+    xrr_release_entity(item_id);
+    return true;
+}
+
+void xrr_mutate_avatar_item(u16 avatar_id, u16 item_id, u16 field_mask,
+                            const PeerInventoryItem& diff)
+{
+    CInventoryItem* itm = avatar_held_item(avatar_id, item_id);
+    if (!itm) return;
+
+    const CALifeSimulator* alife = ai().get_alife();
+    CSE_Abstract* se = alife ? alife->objects().object(item_id, true) : nullptr;
+    if (!se) return;
+
+    // Merge the diff onto the item's current state, then reuse the transfer
+    // helper's refresh: it writes BOTH representations (CSE — what a host save
+    // serializes — and the live object).
+    XrrItemSnapshot snap = XrrItemSnapshot::from_item(itm);
+    if (field_mask & INV_F_CONDITION)      snap.condition      = diff.condition;
+    if (field_mask & INV_F_COUNT)          snap.ammo_count     = diff.count;
+    if (field_mask & INV_F_AMMO_ELAPSED)   snap.ammo_elapsed   = diff.ammo_elapsed;
+    if (field_mask & INV_F_AMMO_TYPE)      snap.ammo_type      = diff.ammo_type;
+    if (field_mask & INV_F_GL_GRENADES)    snap.gl_grenades    = diff.gl_grenades;
+    if (field_mask & INV_F_ADDON_STATE)    snap.addon_state    = diff.addon_state;
+    if (field_mask & INV_F_REMAINING_USES) snap.remaining_uses = diff.remaining_uses;
+    if (field_mask & INV_F_UPGRADES)
+    {
+        snap.upgrades.clear();
+        snap.upgrades.reserve(diff.upgrades.size());
+        for (const auto& upg : diff.upgrades)
+            snap.upgrades.emplace_back(upg);
+    }
+    if (field_mask & INV_F_SE_DATA)        snap.se_data_blob   = diff.se_data_blob;
+
+    // SLOT / PLACE are deliberately NOT applied: the avatar's visible loadout is
+    // owned by the equip channel (PLAYER_EQUIPPED → ensure_weapon →
+    // reconcile_active_weapon), which slots the active item itself.
+    apply_refresh(se, itm, snap);
+}
+
+// ── Deferred materialisation + §4.1 death settlement ────────────────────────
+
+namespace
+{
+    struct PendingSettle { u16 item_id; u64 netid; u32 frame; };
+    xr_vector<PendingSettle> s_pending_settles;
+
+    // Avatars whose inventory is waiting for their client object to exist.
+    struct PendingMaterialize { u64 netid; u16 avatar_id; u32 deadline; };
+    xr_vector<PendingMaterialize> s_pending_materialize;
+
+    // Generous: the avatar's spawn event is processed within a frame or two,
+    // but a join drain can be busy. A miss is loud, not silent.
+    constexpr u32 MATERIALIZE_TIMEOUT_MS = 15000;
+}
+
+void xrr_queue_avatar_materialize(u64 netid, u16 avatar_id)
+{
+    for (auto& e : s_pending_materialize)
+        if (e.netid == netid) { e.avatar_id = avatar_id; e.deadline = Device.dwTimeGlobal + MATERIALIZE_TIMEOUT_MS; return; }
+    s_pending_materialize.push_back({ netid, avatar_id, Device.dwTimeGlobal + MATERIALIZE_TIMEOUT_MS });
+    // Arm the fallback-suppression window NOW, not at materialise time: the
+    // weapon-arm drain runs every tick from here on and would otherwise
+    // fallback-spawn the active weapon while we are still waiting.
+    s_gear_inflight[avatar_id] = Device.dwTimeGlobal + MATERIALIZE_TIMEOUT_MS + GEAR_INFLIGHT_MS;
+}
+
+void xrr_note_avatar_item_reject(u16 item_id, u16 parent_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
+    if (!xrr_is_player_dummy(parent_id)) return;
+
+    // Only a DEAD avatar settles: a live peer moving its own gear is ordinary
+    // possession churn, reported over INV_ITEM_OP by the peer itself.
+    CObject* av = g_pGameLevel ? Level().Objects.net_Find(parent_id) : nullptr;
+    CEntityAlive* alive = av ? smart_cast<CEntityAlive*>(av) : nullptr;
+    if (!alive || alive->g_Alive()) return;
+
+    const u64 netid = mgr->player_dummy_netid(parent_id);
+    if (!netid) return;
+
+    s_pending_settles.push_back({ item_id, netid, Device.dwFrame });
+}
+
+void xrr_tick_possession()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+
+    // ── Deferred avatar materialisation ─────────────────────────────────────
+    if (!s_pending_materialize.empty() && mgr && g_pGameLevel)
+    {
+        auto done = std::remove_if(s_pending_materialize.begin(), s_pending_materialize.end(),
+            [mgr](const PendingMaterialize& p)
+            {
+                CObject* av = Level().Objects.net_Find(p.avatar_id);
+                if (!av || av->getDestroy())
+                {
+                    if (Device.dwTimeGlobal < p.deadline) return false;   // keep waiting
+                    Msg("![xrRazom][possess] materialize: avatar %u never came online — "
+                        "peer keeps a cosmetic avatar this session", p.avatar_id);
+                    return true;
+                }
+                xr_string nick = mgr->get_player_manager()->peer_nickname(p.netid);
+                PeerPlayerData* pd = nick.empty() ? nullptr : mgr->peer_db().find(nick.c_str());
+                if (!pd)
+                {
+                    Msg("![xrRazom][possess] materialize: no PeerDb entry for peer %llu — skipped", p.netid);
+                    return true;
+                }
+                xrr_materialize_avatar_inventory(p.netid, p.avatar_id, *pd);
+                return true;
+            });
+        s_pending_materialize.erase(done, s_pending_materialize.end());
+    }
+
+    // ── Death settlement ────────────────────────────────────────────────────
+    if (s_pending_settles.empty()) return;
+
+    const CALifeSimulator* alife = ai().get_alife();
+
+    auto dead = std::remove_if(s_pending_settles.begin(), s_pending_settles.end(),
+        [&](const PendingSettle& p)
+        {
+            if (p.frame >= Device.dwFrame) return false;   // decide next frame
+            if (!mgr || !alife) return true;
+
+            // Survived the frame → genuinely looted off the corpse. Gone →
+            // this was the rejoin GE_DESTROY cascade tearing the avatar down;
+            // the record stays and the restore re-mints it (§4.1 case 2).
+            if (!alife->objects().object(p.item_id, true))
+                return true;
+
+            xr_string nick = mgr->get_player_manager()->peer_nickname(p.netid);
+            if (nick.empty()) return true;
+            PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
+            if (!pd) return true;
+
+            auto it = pd->inventory.find(static_cast<u32>(p.item_id));
+            if (it == pd->inventory.end()) return true;
+            Msg("[xrRazom][possess] settlement: %s(%u) looted off '%s' corpse — PeerDb entry erased",
+                it->second.section.c_str(), p.item_id, nick.c_str());
+            pd->inventory.erase(it);
+            return true;
+        });
+    s_pending_settles.erase(dead, s_pending_settles.end());
 }
 
 // ── Stage 0 spikes (TEMPORARY — console: xrr_spike_take / xrr_spike_drop) ────

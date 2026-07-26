@@ -203,7 +203,10 @@ public:
     // ADD payload — same wire blob used by container / trader / NPC inventory.
     void rpc_inv_item_add   (u32 peer_item_id, const XrrItemSnapshot& snap,
                              u8 slot, u8 place);
-    void rpc_inv_item_remove(u32 peer_item_id);
+    // reason: XrrInvRemoveReason — why the peer's copy went away. The host
+    // destroys its avatar-held entity when that entity is still parented to the
+    // avatar (§1.5); the byte is telemetry + the settlement input.
+    void rpc_inv_item_remove(u32 peer_item_id, u8 reason);
     // Mutation helpers — one per field (or per logical group).  Each builds a tiny
     // MUTATE payload with the matching mask bit(s) set.  Reload sends two of these
     // (weapon mag+type, then box count).
@@ -385,9 +388,11 @@ public:
     // The bundle is the loaded save's COMPLETE inventory, so the peer drops live
     // items the bundle doesn't contain (stale gear from the session it loaded out
     // of). Normal transitions / joins leave it false (additive reconcile).
+    // pd is non-const: Wave 2 Stage 1 re-keys its inventory map onto freshly
+    // minted shared ids (xrr_mint_peer_gear_ids) as the bundle is written.
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z, pcstr faction,
-                         const PeerPlayerData* pd = nullptr,
+                         PeerPlayerData* pd = nullptr,
                          bool authoritative_replace = false);
     // game_mode_flags: bit 0 = story_mode, bit 1 = warfare
     // eco_tier: host's Progression-difficulty (economy) tier, 1 = easiest
@@ -463,6 +468,8 @@ public:
     bool    is_player_dummy_local(u16 local_id)    const { return m_dummies.is_dummy_local(local_id); }
     u16     player_dummy_client_id(u64 peer_netid) const { return m_dummies.client_id(peer_netid); }
     u32     player_dummy_host_id(u64 peer_netid)   const { return m_dummies.host_id(peer_netid); }
+    // Reverse of the above (avatar entity id → owning peer). 0 when unknown.
+    u64     player_dummy_netid(u32 host_id)        const { return m_dummies.peer_netid(host_id); }
     void    register_proxy_spawn_weapon(u16 proxy_id, u8 slot, pcstr section)
             { m_dummies.register_proxy_weapon(proxy_id, slot, section); }
     bool    consume_proxy_spawn_weapon(u16 proxy_id, u8& out_slot, xr_string& out_section)

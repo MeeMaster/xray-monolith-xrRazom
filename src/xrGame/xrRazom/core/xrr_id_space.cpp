@@ -349,16 +349,63 @@ void xrr::idspace::host_lease_consume(u64 netid, u16 id)
     v.erase(std::remove(v.begin(), v.end(), id), v.end());
 }
 
-u16 xrr::idspace::host_mint_possession_id()
+// Cold-start bound for the gear mint: the host's own bootstrap watermark. Both
+// worlds allocate their spawn-registry statics from the SAME all.spawn in the
+// same order, so the block just above the host's highest live static is the
+// peer's virgin frontier to within the handful of top-range statics the
+// campaign may have destroyed. Only consulted when nothing better is known —
+// i.e. the first join of a peer whose sidecar predates the v11 frontier field.
+// Cached: the walk is O(alife) and the answer can't move within a world.
+static u32 s_static_watermark_cache = 0;
+
+void xrr::idspace::host_reset_static_watermark()
+{
+    s_static_watermark_cache = 0;
+}
+
+static u32 host_static_frontier_block()
+{
+    u32& s_cached = s_static_watermark_cache;
+    if (s_cached) return s_cached;
+
+    const CALifeSimulator* alife = ai().get_alife();
+    xrServer* srv = g_pGameLevel ? Level().Server : nullptr;
+    if (!alife || !srv) return 0;
+
+    u16 top = 0;
+    for (const auto& kv : alife->objects().objects())
+    {
+        CSE_ALifeDynamicObject* o = kv.second;
+        if (!o || o->m_tSpawnID == ALife::_SPAWN_ID(-1)) continue;
+        if (o->ID > top) top = o->ID;
+    }
+    if (!top) return 0;
+
+    // +1 block of margin: a static destroyed at the very top of the bootstrap
+    // range would otherwise pull the bound down INTO the peer's static range,
+    // which is exactly the collision this bound exists to avoid.
+    s_cached = (top / srv->xrr_id_block_size()) + 2;
+    Msg("[xrRazom][idspace] host static watermark: top spawn-registry id %u -> frontier block %u "
+        "(cold-start bound for peer-gear mints)", top, s_cached);
+    return s_cached;
+}
+
+u16 xrr::idspace::host_mint_possession_id(u32 frontier_hint)
 {
     xrServer* srv = xrr_server();
     if (!srv) return u16(-1);
 
     // Session frontier = max across outstanding leases (peers' bootstrap
     // frontiers only vary within noise, §7 risk 7 — max is the safe bound).
-    u32 frontier = 0;
+    // frontier_hint carries a peer's PERSISTED frontier for the one caller that
+    // runs before this join's lease exists (the Stage 1 gear mint at LOAD_LEVEL
+    // time): the frontier is a property of the world lineage, so a value learned
+    // on a previous join is still the right window.
+    u32 frontier = frontier_hint;
     for (const auto& kv : s_host_leases)
         frontier = std::max(frontier, kv.second.frontier_block);
+    if (frontier == 0)
+        frontier = host_static_frontier_block();   // cold start (pre-v11 sidecar)
 
     const u32 block_count = srv->xrr_id_block_count();
     if (frontier > 0 && frontier < block_count)
@@ -373,7 +420,16 @@ u16 xrr::idspace::host_mint_possession_id()
         Msg("![xrRazom][possess] possession mint: window >=block %u full — unbounded fresh", frontier);
     }
     else if (frontier == 0)
-        Msg("![xrRazom][possess] possession mint with no lease on record — unbounded fresh (peer adopt may fall back)");
+    {
+        // Rate-limited: the Stage 1 gear mint calls this once per bundle item,
+        // so an un-frontiered first join would otherwise print hundreds of lines.
+        static u32 s_last_warn_frame = 0;
+        if (s_last_warn_frame != Device.dwFrame)
+        {
+            s_last_warn_frame = Device.dwFrame;
+            Msg("![xrRazom][possess] possession mint with no frontier on record — unbounded fresh (peer adopt may fall back)");
+        }
+    }
 
     return srv->PerformIDgen(u16(-1));
 }
@@ -452,20 +508,20 @@ void xrr::idspace::peer_on_world_created(bool loaded_from_save)
     s_frontier_valid   = false;
 }
 
-void xrr::idspace::peer_capture_frontier()
+void xrr::idspace::peer_capture_frontier(const char* tag)
 {
     if (!s_frontier_pending) return;
     // Peer half of the Stage 0.5 static census (host half rides
     // log_high_water) — fires once per world lineage, the fresh-join case
     // the reconcile sizing needs.
-    log_static_census("peer world-ready");
+    log_static_census(tag);
     xrServer* srv = xrr_server();
     if (!srv) return;
     s_frontier_block   = srv->xrr_id_used_block_top();
     s_frontier_valid   = true;
     s_frontier_pending = false;
-    Msg("[xrRazom][idspace] bootstrap frontier captured: block %u (id %u)",
-        s_frontier_block, s_frontier_block * srv->xrr_id_block_size());
+    Msg("[xrRazom][idspace] bootstrap frontier captured at %s: block %u (id %u)",
+        tag, s_frontier_block, s_frontier_block * srv->xrr_id_block_size());
 }
 
 u16 xrr_lease_draw()

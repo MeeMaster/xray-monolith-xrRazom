@@ -6,6 +6,7 @@
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_perf_stats.h"   // crow_forced / sched_bubble counters
 #include "../core/xrr_id_space.h"     // host_drop_lease_records (Wave 1)
+#include "../sync/xrr_possession.h"   // xrr_forget_gear_reservations (Wave 2 Stage 1)
 #include "../ai/xrr_ai_broadcast.h"   // alive-NPC registry — crow-set population
 #include "xrr_mirror_lean.h"
 #include "../sync/xrr_entity_release.h"
@@ -549,7 +550,15 @@ void xrr_on_alife_load(const char* game_name, bool loaded_from_save)
     // reservations no longer exist. Drop records without freeing; reconnecting
     // peers re-obtain leases through the normal CLIENT_READY flow.
     if (mgr->is_host() && mgr->is_session_active())
+    {
         xrr::idspace::host_drop_lease_records();
+        xrr::idspace::host_reset_static_watermark();   // describes the world that just died
+        // Wave 2 Stage 1: same reasoning, same hazard — gear reservations are
+        // generator marks with no entity behind them, so a rebuilt generator
+        // has no record of them. Freeing them into it corrupts the block free
+        // lists (vfFreeID is unchecked in release). Forget, never free.
+        xrr_forget_gear_reservations();
+    }
     // Wave 1: frontier lineage — only a FRESH new game resets the peer's
     // bootstrap-frontier capture; save reloads keep it (§3.3.4 ratchet fix).
     xrr::idspace::peer_on_world_created(loaded_from_save);

@@ -1174,12 +1174,13 @@ void XrrNetManager::rpc_inv_item_add(u32 peer_item_id, const XrrItemSnapshot& sn
     send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
 }
 
-void XrrNetManager::rpc_inv_item_remove(u32 peer_item_id)
+void XrrNetManager::rpc_inv_item_remove(u32 peer_item_id, u8 reason)
 {
     if (!xrr_inv_send_ready(this)) return;
     XrrWriter w;
     w.w_u8(1);                  // op = REMOVE
     w.w_u32(peer_item_id);
+    w.w_u8(reason);             // XrrInvRemoveReason (Wave 2 Stage 1, §1.5)
     send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
 }
 
@@ -1299,7 +1300,7 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     {
         if (eat->Empty())
         {
-            mgr->rpc_inv_item_remove(peer_item_id);
+            mgr->rpc_inv_item_remove(peer_item_id, XRR_INV_RM_CONSUMED);
             return;
         }
     }
@@ -1316,7 +1317,7 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     {
         if (ammo->m_boxCurr == 0)
         {
-            mgr->rpc_inv_item_remove(peer_item_id);
+            mgr->rpc_inv_item_remove(peer_item_id, XRR_INV_RM_DEPLETED);
             return;
         }
     }
@@ -1332,7 +1333,7 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     // container AND restored to the actor's inventory).
     if (xrr_is_trade_transfer(obj_id) || xrr_is_container_transfer(obj_id))
     {
-        mgr->rpc_inv_item_remove(peer_item_id);
+        mgr->rpc_inv_item_remove(peer_item_id, XRR_INV_RM_TRANSFERRED);
         return;
     }
 
@@ -1343,7 +1344,7 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     // alife-release bridge so host's PeerDb drops the entry.
     if (xrr_is_send_to_peer_transfer(obj_id))
     {
-        mgr->rpc_inv_item_remove(peer_item_id);
+        mgr->rpc_inv_item_remove(peer_item_id, XRR_INV_RM_TRANSFERRED);
         return;
     }
 
@@ -1374,7 +1375,11 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
                               lvid, gvid, peer_item_id);
 
     // Delta-inventory channel: host updates PeerDb entry for this peer.
-    mgr->rpc_inv_item_remove(peer_item_id);
+    // TRANSFERRED — the item became a world item. Stage 2 turns the drop into a
+    // real transfer of the avatar-held entity, at which point the host's REMOVE
+    // handler finds it re-parented and stops destroying it; until then the drop
+    // channel mints its own world copy and the avatar's copy must go.
+    mgr->rpc_inv_item_remove(peer_item_id, XRR_INV_RM_TRANSFERRED);
 }
 
 void xrr_on_actor_item_take(CInventoryItem* item)
@@ -1570,7 +1575,8 @@ void xrr_on_weapon_addon_attached(u16 weapon_id, u8 new_addon_state,
     if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
     if (!xrr_actor_owned_item(weapon_id)) return;
     mgr->rpc_inv_item_mutate_addon_state(static_cast<u32>(weapon_id), new_addon_state);
-    mgr->rpc_inv_item_remove(static_cast<u32>(consumed_item_id));
+    // The addon was absorbed into the weapon's bitfield — the item is gone.
+    mgr->rpc_inv_item_remove(static_cast<u32>(consumed_item_id), XRR_INV_RM_CONSUMED);
 }
 
 // ── Engine-bridge: item upgrade installed (mechanic) ────────────────────────
@@ -1719,7 +1725,9 @@ void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id)
     {
         if (cur == actor_id)
         {
-            mgr->rpc_inv_item_remove(static_cast<u32>(item_id));
+            // Server-side destruction (workshop ingredient, depleted toolkit,
+            // degrade-to-zero, absorbed addon) — the entity genuinely died.
+            mgr->rpc_inv_item_remove(static_cast<u32>(item_id), XRR_INV_RM_DEPLETED);
             return;
         }
         CSE_Abstract* p = ai().alife().objects().object(cur, true);

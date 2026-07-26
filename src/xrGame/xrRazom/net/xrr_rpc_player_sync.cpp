@@ -16,6 +16,7 @@
 #include "../sync/xrr_container_sync.h"  // xrr_spawn_item_with_snapshot, xrr_defer_item_props
 #include "../sync/xrr_mirror_map.h"
 #include "../sync/xrr_entity_release.h"
+#include "../sync/xrr_possession.h"      // avatar-held item destroy / mutate (Wave 2 Stage 1)
 #include "../sync/xrr_physics_sync.h"
 #include "Missile.h"
 #include "PhysicsShellHolder.h"
@@ -702,9 +703,9 @@ static void handle_request_inventory()
 //
 // Wire layout:
 //   u8  op                          // 0=ADD, 1=REMOVE, 2=MUTATE
-//   u32 peer_item_id                // peer-side CGameObject::ID(), opaque to host
+//   u32 item_id                     // Wave 2 Stage 1: the SHARED id
 //   ADD:    XrrItemSnapshot + u8 slot + u8 place
-//   REMOVE: (nothing)
+//   REMOVE: u8 reason (XrrInvRemoveReason)
 //   MUTATE: u16 field_mask + per-bit fields in InvFieldMask order
 static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
 {
@@ -717,6 +718,14 @@ static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
 
     xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
     if (nick.empty()) return;
+
+    // Wave 2 Stage 1: the key is now a shared id, so it resolves against the
+    // sender's avatar inventory. u16(-1) when the peer has no live avatar
+    // (pre-CLIENT_READY) — the entity half is then simply skipped.
+    const u64 sender_netid = mgr->get_player_manager()->netid_by_conn(sender);
+    const u32 avatar_host  = sender_netid ? mgr->player_dummy_host_id(sender_netid) : 0;
+    const u16 avatar_id    = avatar_host ? static_cast<u16>(avatar_host) : u16(-1);
+    const u16 item_id      = (pid <= 0xFFFFu) ? static_cast<u16>(pid) : u16(-1);
 
     switch (op)
     {
@@ -746,8 +755,16 @@ static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
         break;
     }
     case 1:  // REMOVE
+    {
+        const u8 reason = rd.good() ? rd.r_u8() : u8(XRR_INV_RM_TRANSFERRED);
+        // §1.5: the avatar's copy dies iff it is still parented to the avatar.
+        // A channel that already re-homed the entity leaves it elsewhere, and
+        // this becomes a no-op — which is what Stages 2-4 rely on.
+        if (item_id != u16(-1))
+            xrr_destroy_avatar_item(avatar_id, item_id, reason);
         mgr->peer_db().on_item_remove(nick.c_str(), pid);
         break;
+    }
     case 2:  // MUTATE
     {
         const u16 mask = rd.r_u16();
@@ -804,6 +821,11 @@ static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
         }
 
         mgr->peer_db().on_item_mutate(nick.c_str(), pid, mask, diff);
+        // §4.5 (first half): the avatar-held entity is a state MIRROR of the
+        // peer's item — refresh it here so the host's copy (corpse loot, host
+        // save) tracks the real one instead of freezing at join state.
+        if (item_id != u16(-1))
+            xrr_mutate_avatar_item(avatar_id, item_id, mask, diff);
         break;
     }
     default:

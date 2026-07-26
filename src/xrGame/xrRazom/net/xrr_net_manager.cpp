@@ -15,6 +15,7 @@
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_squad_sync.h"
 #include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_possession.h"   // gear reservations + death settlement (Wave 2 Stage 1)
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_world_objects.h"
@@ -514,6 +515,7 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
         XrrSquadSync::on_peer_disconnected(netid);  // forget squad bulk-sent tick (fresh full snapshot on reconnect)
         m_peer_db.mark_disconnected(nick.c_str());
         xrr::idspace::host_free_lease(netid);   // return the leaver's ID lease (Wave 1)
+        xrr_drop_gear_reservations(netid);      // gear ids minted for a join that never landed (Wave 2 Stage 1)
         m_players.remove_peer(netid);
 
         // remove_peer above dropped the leaver from the registry, so this only
@@ -830,6 +832,7 @@ void XrrNetManager::update(lua_State* L)
         xrr_tick_pending_news();
         xrr_disguise_host_tick();
         xrr_tick_pending_item_props();
+        xrr_tick_possession();      // §4.1 death-settlement drain (one-frame deferred)
         xrr_world_items_update();
         xrr_npc_lock_tick();
         xrr_tick_trade_open();
@@ -1558,6 +1561,7 @@ void XrrNetManager::end_session()
     xrr_destroyed_clear();
     xrr_released_statics_clear();               // §3.3.5 join-replay list
     xrr::idspace::host_free_all_leases();       // host: return leased IDs (Wave 1)
+    xrr_drop_all_gear_reservations();           // host: return un-materialized gear IDs (Wave 2 Stage 1)
     xrr::idspace::peer_clear_lease_pool("session end");   // peer: drop pool bookkeeping
     xrr_physics_sync_reset();
     xrr_corpse_sync_reset();

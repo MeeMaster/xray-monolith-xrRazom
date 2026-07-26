@@ -3,6 +3,7 @@
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_id_space.h"  // peer_virgin_frontier_block (Wave 1 lease)
+#include "../sync/xrr_possession.h"   // xrr_mint_peer_gear_ids (Wave 2 Stage 1)
 #include "../sync/xrr_item_se_data.h"
 #include "Actor.h"
 #include "Inventory.h"
@@ -17,10 +18,24 @@
 // Host → peer: tell client which level to load and spawn position.
 // These are sent during the join handshake (Phase 4).
 
+// Wave 2 Stage 1 (§4.4 direction flip): the gear bundle still rides LOAD_LEVEL,
+// but its per-item key is now a HOST-minted shared id instead of the peer's old
+// (meaningless to the host) local object id.
+//
+// Minting here — before the peer's avatar exists — is deliberate. LOAD_LEVEL is
+// the last message that reaches the peer BEFORE its world is built, and the peer
+// needs the ids that early: it injects the bundle as offline CSE children of its
+// actor inside net_start2, so the actor comes online already carrying its gear
+// through the engine's own add_online_impl path (vanilla NPC-loadout mechanism)
+// instead of spawning items into a live actor after first update. The ids are
+// therefore bare generator reservations for the duration of the peer's level
+// load; handle_client_ready materializes the host-side avatar copies at exactly
+// those ids once the avatar spawns, and drop_gear_reservations frees them if the
+// peer never arrives.
 void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
                                     u32 lvid, u32 gvid,
                                     float x, float y, float z, pcstr faction,
-                                    const PeerPlayerData* pd,
+                                    PeerPlayerData* pd,
                                     bool authoritative_replace)
 {
     XrrWriter w;
@@ -36,15 +51,23 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
     // save-load (the bundle is complete) → peer drops stale dragged-in gear.
     w.w_u8(authoritative_replace ? 1 : 0);
 
+    // Re-key PeerDb to freshly minted shared ids (host-side, synchronous — no
+    // wire round-trip). Every bundle entry the peer is about to restore now
+    // names the id its avatar copy will hold on the host.
     u32 inv_count = 0;
     if (pd && !pd->inventory.empty())
+        inv_count = xrr_mint_peer_gear_ids(peer_netid, *pd);
+
+    if (inv_count)
     {
         w.w_u32(pd->money);
         w.w_u16(static_cast<u16>(pd->inventory.size()));
         for (const auto& kv : pd->inventory)
         {
             const PeerInventoryItem& item = kv.second;
-            w.w_u32(item.peer_item_id);     // v4: stable peer-side key
+            // Shared id (§2). u32 on the wire — the field, the PeerDb map key and
+            // the sidecar all stay u32; only the meaning changed.
+            w.w_u32(item.peer_item_id);
             w.w_str(item.section.c_str());
             w.w_u16(item.count);
             w.w_f32(item.condition);
@@ -61,7 +84,6 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
                 w.w_str(item.upgrades[ui].c_str());
             xrr_write_se_blob_field(w, item.se_data_blob);
         }
-        inv_count = static_cast<u32>(pd->inventory.size());
 
         w.w_str(pd->armor_section.c_str());
         w.w_str(pd->weapon_section.c_str());

@@ -290,6 +290,11 @@ private:
     // receive no ALIFE_NPC_INVENTORY snapshot). reconcile_active_weapon activates it once
     // it comes online.
     void spawn_weapon_entity(u16 client_id);
+    // True when the desired weapon is ALREADY in this owner's inventory, i.e. the
+    // arm is waiting on activation (several ticks) rather than on the item. Gates
+    // the fallback for peer avatars, whose real inventory (Wave 2 Stage 1) makes a
+    // fallback mint a literal duplicate of a weapon they are holding.
+    bool avatar_already_holds_desired(u16 client_id) const;
     // Queue/refresh a pending arm for this client (collapses duplicates).
     void queue_arm(u16 client_id);
 
