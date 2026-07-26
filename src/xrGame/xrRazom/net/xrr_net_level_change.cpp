@@ -341,11 +341,12 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
         // Same-level -> actor respawns empty, send the bundle for refill.
         // Cross-level -> engine restores inventory; skip to avoid duplication.
         //
-        // Unlike the save-load path this one is collision-free by construction:
-        // the world it reloads is the autosave written by change_level() a moment
-        // from now, i.e. AFTER these ids are reserved — and a bare reservation
-        // holds the id against every other minter while being flCanSave=FALSE, so
-        // the autosave cannot contain it.
+        // Unlike the save-load path this one needs no deferral: the world it
+        // reloads is the autosave written by change_level() a moment from now,
+        // i.e. AFTER these ids are reserved — and a bare reservation holds the id
+        // against every other minter while being flCanSave=FALSE, so that
+        // autosave cannot contain it. (Only same_level passes `pd` at all, so a
+        // cross-level transition mints nothing here.)
         send_load_level(peer.netid, level_name, target_lvid, target_gvid,
                         peer_pos.x, peer_pos.y, peer_pos.z,
                         faction, same_level ? pd : nullptr);
@@ -400,6 +401,10 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
 
     if (!save_name || !save_name[0])
         return;
+
+    // Before any early return below: a previous save-load that never reached the
+    // alife-load seam must not replay its placement into this world.
+    m_pending_save_load_notify.clear();
 
     if (m_players.peers().empty())
     {
@@ -506,30 +511,25 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
             spawn_pos.x += std::cos(angle) * 0.5f;
             spawn_pos.z += std::sin(angle) * 0.5f;
 
-            // authoritative_replace=true: this is the loaded save's COMPLETE
-            // inventory. The peer arrives still carrying the loadout from the
-            // session we loaded out of (engine ChangeLevel preserves it), so it
-            // must drop anything the bundle doesn't contain — otherwise the two
-            // loadouts union into duplicate gear (see XrrPendingRestore::try_restore).
-            //
-            // The bundle's ids are minted HERE, from the generator of the world
-            // we are leaving, and that is knowingly imperfect: the target save
-            // owns some of them and re-claims them on load (measured 477 of 1758
-            // on a cross-level save-load). Deferring the mint to the alife-load
-            // seam was tried on 2026-07-26 and is WRONG — on a save-load the two
-            // machines load DIFFERENT worlds (host: the target save; peer: its
-            // own autosave), so ids free in one are occupied in the other and the
-            // deferral merely moved every collision onto the peer: 1236
-            // "Object with ID already exists" spawn failures, adopt fallbacks
-            // 171 → 1286, and a peer CTD. There is no single generator that is
-            // correct for both sides; fixing this needs the peer to report the
-            // ids it actually adopted, not a better guess here.
-            send_load_level(peer.netid, level_name, best_lvid, best_gvid,
-                            spawn_pos.x, spawn_pos.y, spawn_pos.z,
-                            faction, pd, /*authoritative_replace=*/true);
+            // DEFERRED to the alife-load seam. send_load_level mints this peer's
+            // gear ids as it writes the bundle, and the generator it would mint
+            // from here belongs to the world we are leaving — the target save
+            // owns some of those ids and re-claims them the moment it loads.
+            // See the header note for why this is safe only together with the
+            // peer's fresh-rejoin path.
+            PendingSaveLoadNotify n;
+            n.netid      = peer.netid;
+            n.nick       = nick;
+            n.level_name = level_name;
+            n.faction    = faction;
+            n.lvid       = best_lvid;
+            n.gvid       = best_gvid;
+            n.pos        = spawn_pos;
+            m_pending_save_load_notify.push_back(std::move(n));
             ++peer_idx;
 
-            Msg("[xrRazom] on_host_save_load: LOAD_LEVEL sent to '%s' (netid=%llu) with %u inv items",
+            Msg("[xrRazom] on_host_save_load: LOAD_LEVEL for '%s' (netid=%llu) deferred to the "
+                "alife-load seam (%u inv items in the target sidecar)",
                 nick.c_str(), peer.netid, (u32)pd->inventory.size());
         }
         else
@@ -629,6 +629,47 @@ void XrrNetManager::on_alife_load(pcstr game_name, bool loaded_from_save)
             pd->netid     = peer.netid;
             pd->connected = true;
         }
+    }
+}
+
+// ── Deferred save-load notify (the second half of on_host_save_load) ─────────
+// Runs from the xrr_on_alife_load seam, AFTER on_alife_load() has re-read the
+// target save's sidecar into m_peer_db — so the PeerPlayerData found here is the
+// same entry on_host_save_load looked at, and the ids minted for its bundle come
+// from the generator of the world that is now actually loaded.
+
+void XrrNetManager::flush_pending_save_load_notify()
+{
+    if (m_pending_save_load_notify.empty()) return;
+
+    // Take the list first: a failure part-way must not leave a half-drained
+    // queue behind for the next world to replay.
+    xr_vector<PendingSaveLoadNotify> pending;
+    pending.swap(m_pending_save_load_notify);
+
+    for (const PendingSaveLoadNotify& n : pending)
+    {
+        PeerPlayerData* pd = m_peer_db.find(n.nick.c_str());
+        if (!pd)
+        {
+            // The sidecar re-read disagrees with the pre-load probe. Leave the
+            // peer waiting rather than send a bundle we cannot key — its
+            // connection is live and its next CLIENT_READY re-enters the join flow.
+            Msg("! [xrRazom] save-load notify: no PeerDb entry for '%s' after the load — "
+                "LOAD_LEVEL skipped", n.nick.c_str());
+            continue;
+        }
+
+        // authoritative_replace=true: this is the loaded save's COMPLETE
+        // inventory, and it is also what routes the peer to its fresh-rejoin
+        // path (handle_load_level's fresh_rejoin) rather than a ChangeLevel.
+        send_load_level(n.netid, n.level_name.c_str(), n.lvid, n.gvid,
+                        n.pos.x, n.pos.y, n.pos.z,
+                        n.faction.c_str(), pd, /*authoritative_replace=*/true);
+
+        Msg("[xrRazom] save-load notify: LOAD_LEVEL sent to '%s' (netid=%llu) with %u inv items "
+            "— minted against the LOADED world", n.nick.c_str(), n.netid,
+            (u32)pd->inventory.size());
     }
 }
 

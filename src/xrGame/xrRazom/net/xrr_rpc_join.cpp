@@ -347,6 +347,26 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     const bool same_level  = was_in_game && g_pGameLevel
                              && level_str == Level().name().c_str();
 
+    // A save-load rejoin takes the fresh path even when the target level differs.
+    //
+    // The cross-level branch is the engine's ChangeLevel, i.e. autosave + reload,
+    // so the peer arrives carrying its ENTIRE previous world — bootstrap statics
+    // plus every id it minted or adopted all session. The host cannot know that
+    // set, so the gear ids it hands us can land on any of it; and the host mints
+    // its bundle bounded above our BOOTSTRAP frontier only
+    // (host_mint_possession_id), which is a guarantee about a fresh world and
+    // nothing else. A fresh rebuild makes that bound true again by construction:
+    // occupancy is exactly all.spawn, which both machines build identically.
+    //
+    // It is also the consistent reading of the message we were just sent:
+    // auth_replace says this bundle IS the loaded save's complete inventory and
+    // we must drop anything it does not list. Resurrecting the rest of a world
+    // the host has just discarded contradicts that.
+    //
+    // auth_replace is set by on_host_save_load and nothing else, so an ordinary
+    // cross-level transition is untouched and keeps the cheap ChangeLevel path.
+    const bool fresh_rejoin = was_in_game && (same_level || auth_replace);
+
     // Clear the ChangeLevel ack — OnLoadLevel's cross-level branch sets it back
     // right after issuing ChangeLevel. Read below to decide whether the
     // transition gates stay armed (a swallowed Lua throw must not strand them).
@@ -363,13 +383,17 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         lua_pushlstring(L, faction.ptr, faction.len);
     else
         lua_pushliteral(L, "");
-    xrr_lua_call_safe(L, "OnLoadLevel", 7);
+    // Lua picks the same branch we do below — it cannot re-derive fresh_rejoin
+    // because auth_replace never reached it.
+    lua_pushboolean(L, fresh_rejoin ? 1 : 0);
+    xrr_lua_call_safe(L, "OnLoadLevel", 8);
 
     if (auto* mgr = XrrNetManager::get())
     {
-        if (same_level)
+        if (fresh_rejoin)
         {
-            // Same-level reload: Lua deferred a disconnect (no ChangeLevel, no
+            // Fresh rejoin (same-level reload, or ANY save load): Lua deferred a
+            // disconnect (no ChangeLevel, no
             // autosave — the peer's autosave captures stale xrRazom state that
             // crashes on reload). After engine restart, main_menu:Update sees
             // ConsumePendingAutoRejoin() and calls StartGame → fresh new game →
@@ -378,7 +402,8 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);  // re-set
             mgr->set_host_directed_level_change(true);
             mgr->set_pending_auto_rejoin(true);
-            Msg("[xrRazom] LOAD_LEVEL | same-level reload — disconnect + fresh rejoin  game_loaded=%d",
+            Msg("[xrRazom] LOAD_LEVEL | %s — disconnect + fresh rejoin  game_loaded=%d",
+                same_level ? "same-level reload" : "save load (cross-level)",
                 (int)mgr->is_game_loaded());
         }
         else if (!was_in_game && !mgr->is_game_loaded())
@@ -399,7 +424,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             else
                 Msg("[xrRazom] LOAD_LEVEL | pre-game boot skipped — auto-rejoin already pending");
         }
-        else if (was_in_game && !same_level)
+        else if (was_in_game && !fresh_rejoin)
         {
             // In-game cross-level transition: OnLoadLevel(Lua) issued ChangeLevel —
             // confirmed via the XrrChangeLevelIssued ack (set right after the

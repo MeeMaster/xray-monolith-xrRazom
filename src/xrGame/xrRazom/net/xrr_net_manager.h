@@ -508,6 +508,33 @@ public:
     // sends SESSION_RESET (reason=1) to peers without data, and resets state.
     void    on_host_save_load(pcstr save_name);
 
+    // A save-load's LOAD_LEVEL is sent from the xrr_on_alife_load seam, not from
+    // on_host_save_load: the gear bundle it carries is minted as it is written,
+    // and minting before the load takes ids from the world we are LEAVING while
+    // the world we are about to load owns some of them (measured 477 of 1758 on
+    // one cross-level save-load, 27% of the peer's inventory losing identity).
+    //
+    // This was tried once before and reverted, because it moved every collision
+    // onto the peer: a cross-level save-load used to reach the peer as an engine
+    // ChangeLevel, so the peer arrived carrying its whole session world and the
+    // host's freshly-minted ids landed inside it (1236 spawn failures, a CTD).
+    // It is correct now only because a save load also takes the peer's fresh
+    // rejoin path (handle_load_level's fresh_rejoin), which makes the peer's
+    // occupancy exactly all.spawn again — the world host_mint_possession_id's
+    // frontier bound is defined against. The two changes are one mechanism and
+    // must not be separated.
+    struct PendingSaveLoadNotify
+    {
+        u64       netid;
+        xr_string nick;
+        xr_string level_name;
+        xr_string faction;
+        u32       lvid;
+        u32       gvid;
+        Fvector   pos;
+    };
+    void    flush_pending_save_load_notify();
+
     // PeerDb world seam — THE single (re)load point. Clears PeerDb, re-reads
     // the .xrr_peers sidecar (save loads only), re-binds live peer connections.
     // Called from CALifeUpdateManager::load via the xrr_on_alife_load bridge
@@ -757,6 +784,12 @@ private:
     // new level goes live.
     bool                m_level_change_in_flight{ false };
     u32                 m_peer_save_load_cooldown_ms{ 0 };
+    // Save-load LOAD_LEVELs waiting for the target world's generator to exist.
+    // Filled by on_host_save_load, drained by flush_pending_save_load_notify at
+    // the xrr_on_alife_load seam. Cleared before every early return in
+    // on_host_save_load so a load that reaches no seam cannot replay a stale
+    // placement into the next world.
+    xr_vector<PendingSaveLoadNotify> m_pending_save_load_notify;
 
     XrrPendingJoin      m_pending_join;
     XrrPendingRestore   m_pending_restore;

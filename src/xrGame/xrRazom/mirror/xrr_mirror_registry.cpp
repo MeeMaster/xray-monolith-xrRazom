@@ -571,6 +571,14 @@ void xrr_on_alife_load(const char* game_name, bool loaded_from_save)
     // Sidecar = single source of truth: PeerDb always mirrors the world that
     // was just created. See XrrNetManager::on_alife_load / bridge contract.
     mgr->on_alife_load(game_name, loaded_from_save);
+
+    // …and only NOW can a save-load's LOAD_LEVEL go out: its gear bundle is
+    // minted as it is written, from THIS world's generator, so the ids it hands
+    // the peer cannot be ones the loaded save already owns. PeerDb was just
+    // re-read from that save's sidecar above, which is the data the bundle is
+    // built from.
+    if (mgr->is_host())
+        mgr->flush_pending_save_load_notify();
 }
 
 // Peer-side hard invariant for the alife switch-online path (Stage E of the NPC

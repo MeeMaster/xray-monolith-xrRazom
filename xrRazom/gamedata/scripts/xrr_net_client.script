@@ -389,7 +389,14 @@ end
 -- Called by DLL on LOAD_LEVEL (0x02): reconnect or in-game zone transition.
 -- No faction UI — peer already has a character.
 -- For initial join, DLL sends SHOW_START (0x01) which calls ShowFactionUI directly.
-function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
+-- fresh_rejoin (C++ handle_load_level): take the disconnect + fresh-start path
+-- instead of ChangeLevel. True for a same-level reload AND for any save load,
+-- including a cross-level one. A save load's bundle is authoritative, and the
+-- host mints its gear ids bounded above our BOOTSTRAP frontier only — a
+-- ChangeLevel would bring our whole session world (and every id in it) into the
+-- new one, so that bound would no longer describe us and the host's ids could
+-- land anywhere. We cannot re-derive this here: auth_replace never reaches Lua.
+function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction, fresh_rejoin)
     log("[xrRazom] OnLoadLevel | target=" .. tostring(level_name) .. " faction=" .. tostring(faction))
     -- Faction/community is set from C++ pending_join faction by xrr_callbacks.on_game_load, not
     -- new_game_faction — that would re-trigger vanilla single-player character setup (DRX,
@@ -428,12 +435,12 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
     -- If already on a real level, trigger the transition immediately.
     -- If pre-game: C++ try_start_game triggers engine boot with direct level load.
     if level.present() then
-        if level.name() == level_name then
-            -- Same-level reload: disconnect + fresh start (no autosave). Don't call
+        if fresh_rejoin then
+            -- Disconnect + fresh start (no autosave). Don't call
             -- SetGameLoaded(false) here — C++ does it after return, then re-sets pending_join for xrr_override_actor_level.
             JoinTargetLevel = nil; JoinTargetLvid = nil; JoinTargetGvid = nil
             JoinTargetX = nil; JoinTargetY = nil; JoinTargetZ = nil
-            log("[xrRazom] OnLoadLevel | same-level reload — disconnect + fresh rejoin")
+            log("[xrRazom] OnLoadLevel | fresh rejoin (same-level reload or save load) — disconnect")
             CreateTimeEvent(0, "xrr_samelevel_reload", 0, function()
                 exec_console_cmd("disconnect")
                 return true
