@@ -2481,20 +2481,6 @@ public:
     }
 };
 
-// xrRazom: TEMPORARY Wave 2 Stage 0 possession spikes (xrr_engine_bridge.h).
-class CCC_XrrSpikePossess : public IConsole_Command
-{
-public:
-    CCC_XrrSpikePossess(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
-    virtual void Execute(LPCSTR /*args*/)
-    {
-        if (0 == xr_strcmp(cName, "xrr_spike_take"))
-            xrr_spike_possess_take();
-        else
-            xrr_spike_possess_drop();
-    }
-};
-
 void CCC_RegisterCommands()
 {
 	//Not needed for a singleplayer-only mod
@@ -2609,10 +2595,6 @@ void CCC_RegisterCommands()
 	// See g_xrr_perf_probe in xrr_perf_probe.cpp.
 	CMD4(CCC_Integer, "xrr_perf_probe", &g_xrr_perf_probe, 0, 1);
 	CMD4(CCC_Integer, "xrr_perf_stutter_ms", &g_xrr_perf_stutter_ms, 0, 1000);
-
-	// xrRazom: TEMPORARY Wave 2 Stage 0 possession spikes (removed with Stage 2).
-	CMD1(CCC_XrrSpikePossess, "xrr_spike_take");
-	CMD1(CCC_XrrSpikePossess, "xrr_spike_drop");
 
     // Moved lua_gcstep outside of DEBUG to allow for easier experimentation.
 	CMD4(CCC_Integer, "lua_gcstep", &psLUA_GCSTEP, 1, 1000);
