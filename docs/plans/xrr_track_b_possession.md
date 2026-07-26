@@ -949,6 +949,374 @@ Gate: buy/sell both directions incl. identical-section different-condition
 weapons (the tolerance matcher's failure class), restock while a peer has
 the trade window open, three-way session (two peers + host) delta exclusion.
 
+#### As built (2026-07-26) — awaiting gate
+
+**The defect was reproduced first, on the unmodified build, with no code.** Peer
+bought `wpn_mk14`(36797) and `wpn_remington700`(36805) from trader mirror 39416,
+then transitioned. Four lines tell the whole story:
+
+- `reconcile_trader: npc=39416 kept=527 destroyed=1 spawned=0` — a *join-time*
+  trader, so its stock already carried host ids via `ALIFE_NPC_INVENTORY`
+  (adopted since `55d811c52`). The buy could have resolved by id.
+- peer: `WorldItemRemove: unmapped host=36797 — identity verified` →
+  `BLOCKED … parent=0 — not a free-standing item`. The host **destroyed its
+  entity** at that id (`detach_and_destroy_item`) and announced it; the peer
+  declined because the item is in its hands. Identity broken at that instant.
+- peer, next world entry: `lease grant: id 36797 already taken locally —
+  dropped` (both ids). The host re-minted the freed ids into the peer's lease
+  pool. **One leaked host-band id per bought item, permanently** — §4.1's leak
+  class, live.
+- host: join `640 item(s), 0 id fallback(s)` → transition `re-reserved 640 …
+  (0 already taken)` → `640 item(s)`. Two items bought in between and the avatar
+  carries **640, not 642**: `xrr_record_avatar_item`'s "avatar physically holds
+  it" guard declined both, silently. Corpse-looting that avatar showed nothing.
+
+So the plan's framing needed one correction: on the `TRADER_*` wire the defect is
+**latent** (nothing consumed the id, so no intent was ever refused *there*). It
+was live on the channels that already consume ids — the possession record, and
+any container/corpse the item later entered.
+
+**The audit corrected the Delete list on 2 of 3 entries** — the same way Stage
+3's was wrong on 2 of 5, and for the same reason:
+
+- **`find_tradable_item` and both condition tolerances SURVIVE** behind the
+  0xFFFF key. A peer still legitimately reports "identity not shared" (its own
+  bolts, any adopt-failed mirror). Deleting them is Stage 5's job, at zero.
+- Correctly deleted: nothing. The pending-stock section surgery became id-keyed
+  but kept a section arm for 0xFFFF.
+- The audit also found a **tenth** mechanism the §0 count of seven missed, and it
+  is **dead code**: `s_trade_capture` / `xrr_trade_capture_item` /
+  `xrr_trade_commit`. `CUIGameSP::StartTrade` returns at UIGameSP.cpp:184 because
+  `ui_inventory.script:62-67 init_mode` sets `flags.ret = true` unconditionally
+  (`enable_feature = true`, :16), and `mmTrade` is set only at UIGameSP.cpp:191 —
+  past that return. The vanilla C++ trade window never opens in Anomaly, so
+  `OnBtnPerformTradeBuy/Sell`, its only callers, are unreachable. The live path is
+  `UIInventory:TMode_Buy/Sell` → `On_Item_Exchange` → `npc:transfer_item` →
+  `CScriptGameObject::TransferItem` → `xrr_notify_trade_transfer`, one item at a
+  time. Left in place (it is not identity glue); flagged for Stage 5.
+
+**Decisions:**
+
+1. **`npc_item_by_id` mirrors `container_item_by_id` exactly**, including the
+   section-before-parent order (an unrelated entity wearing this id is an id
+   collision, not contention, and counting it as contention would poison the
+   number Stage 6 is built against).
+2. **BUY = `xrr_transfer_item(item, buyer's avatar)`** — a trade buy, a container
+   take and a ground pickup are now literally the same call. The `on_host` /
+   `can_move` split is inherited from Stage 3: a buyer whose avatar has not
+   materialised still gets its buy honoured, degraded to the legacy destroy.
+3. **A named id the host cannot honour earns a corrective STOCK send, never a
+   guess.** Same reasoning as the container's corrective contents send: a trade
+   take that silently no-ops is a dupe (the peer already took it locally), where
+   a pickup that no-ops is harmless. This needed a wire affordance — the peer's
+   `STOCK_RECONCILE_COOLDOWN_MS` would have swallowed the correction — so
+   `TRADER_STOCK_RESP`'s `flags` byte gained **bit1 = corrective**, a bit that
+   was provably always zero before. No shape change, no slot, no proto bump.
+4. **SELL: `can_move` gates only the transfer arm.** Promotion needs an id and a
+   parent, not an avatar — and "no avatar" is by definition arm 2's precondition.
+   The first implementation gated the whole block on `can_move` and dropped that
+   case into the fresh-mint fallback, orphaning a shared id with no mirror_map
+   record: the "mint without recording" defect, reintroduced by the very stage
+   that removes it. Caught by the netproto review.
+5. **The host re-stamps the id it actually used** before broadcasting
+   (`broadcast_trade_delta_id`). Because the trade deltas are *built* rather than
+   relayed verbatim, this closes the container channel's residual #1 for free —
+   a third peer adopts the host's id, never a sender's proposal that a promotion
+   renumber invalidated.
+6. **Pass 2 records the translation.** A section match pairs two entities with
+   different ids; without a `xrr_mirror_map_record`, `from_item` reads "no entry"
+   as "identity holds" and the peer names an id the host cannot resolve. Rare in
+   practice — see the trader-class table below — but the failure mode when it
+   fires is the refused-intent dupe.
+
+**Engine facts this stage rested on (each checked at the line, per the method):**
+
+- **`find_tradable_item` needed the CSE parent test** — deferred-state seam #5,
+  third occurrence. It used `getDestroy()` as the "already gone" signal
+  (:277 pre-change), but a bought item is transferred now, and
+  `CInventory::DropItem` erases `m_all` only when the broadcast drains while
+  `Process_event_reject` rewrites `ID_Parent` inline. A multi-item buy is handled
+  in ONE dispatch drain, so the second item would re-select the first.
+- **The destroy scaffolding does not survive the transfer arm.** `GE_TRADE_SELL`
+  → `CAI_Stalker::on_ownership_reject` (ai_stalker_events.cpp:97) →
+  `CInventory::DropItem` (Inventory.cpp:276-338) already clears
+  `m_slots[CurrSlot()]`, calls `Activate(NO_ACTIVE_SLOT, true)` when it was
+  active, erases `m_belt/m_ruck/m_all`, nulls `m_pInventory` and calls
+  `H_SetParent(nullptr, dont_create_shell=true)`. `drop_slot_before_destroy` and
+  the manual container filters exist only because `xrr_force_destroy_object` is
+  async; they stay on the legacy arm only.
+- **Pass 3 spawns BEFORE the surplus release**, matching `xrr_reconcile_container`:
+  GE_DESTROY frees the server id inline but the client object dies a frame later,
+  so releasing first would let an adoption land on a dying id — the
+  ADOPT-OVER-RELEASED class behind the Stage 3 box-2011 CTD.
+- **The peer index must scan `m_all`, the release set must stay `m_ruck`.**
+  Advertised stock is ruck-only (:192), but the join `ALIFE_NPC_INVENTORY` spawns
+  the trader's items with host ids and `CInventory::Take` auto-places them, so a
+  host-ruck stock item can legitimately sit in the mirror's *slot*. A ruck-only
+  index would miss it and pass 3 would spawn a duplicate at a taken id. Matched
+  non-ruck items are counted (`slotted`) and left strictly alone — refreshing or
+  moving them would fight the mirror-weapon stream.
+- **`s_restock_snapshots` is now fingerprinted (id + section).** It stored raw ids
+  and acted `RESTOCK_DIFF_DELAY_MS` later; inside that window a peer's buy frees a
+  host id that `buy_supplies` can immediately re-mint, and the new item would then
+  read as "already there" and never be broadcast. `engine_deferred_id_keyed_queues`
+  applied. (`s_trade_suppressed_items` has the same shape but is *not* exposed:
+  the id it names just moved INTO an inventory and is alive for the whole window.)
+- **Traders are stock-less on the peer, so pass 3 is the dominant path.**
+  `xrr_patch_client.script:340-350` wraps `trade_manager.update` to seed
+  `resupply_time`, so the self-gate never lets `buy_supplies` run, and
+  `xr_logic.create_items`/`spawn_items` are NOP'd. Which pass a trader takes:
+
+  | Trader class | Peer's stock source | Pass |
+  | --- | --- | --- |
+  | `CAI_Trader` statics (Sidorovich) | join `traders()` sweep only — EmitJoinSync Phase 2 filters `CAI_Stalker`, so no inventory payload | trader empty → **pass 3 adopts all** |
+  | Stalker traders (barman, Ashot) | `ALIFE_NPC_INVENTORY` at join + stock resp on first open | **pass 1 by id** |
+  | Mid-session mirror traders | stock resp only | **pass 3 adopts all** |
+
+  Residual autosaved stock self-heals: it was spawned by a previous session's
+  reconcile *at adopted host ids*, so a rejoin pairs it in pass 1 with no churn.
+
+**Latent bug fixed for free:** stock is advertised ruck-only but
+`find_tradable_item` searched `m_all`, so a buy could select the trader's
+*equipped* weapon. Id-keying makes that unreachable; the same class existed in
+`xrr_apply_trader_delta` action 0 against the mirror's equipped weapon.
+
+**Reviews:** netproto-reviewer PASS (0 ERROR; bit1 provably always-zero before,
+set on every chunk, re-stamp is data-only, all five TRADER_* four-point
+symmetric) — its one WARN became decision 4. Adversarial review clean, no
+BUG/RISK. NIT carried to Stage 5: `cse_child_of` / `npc_item_by_id` are
+near-verbatim duplicates of the container pair; §2.1's channel collapse is where
+they merge or delete, so they were left unshared rather than abstracted now.
+
+**Residuals carried forward:**
+
+1. **The `xrr_on_actor_item_take` map erase widens the fallback desync.** On a
+   trade take the seam erases the mirror_map entry (xrr_net_manager_send.cpp:1442)
+   so session-end `release_all` cannot destroy a carried item — but for an
+   *adopt-failed* item that erase also deletes the proof that identity was never
+   shared, so `from_item` reports the local id afterwards. Pre-existing (Stage 3
+   set it for containers); Stage 4 routes more traffic through it. Same family as
+   the Stage 5 MUST-FIX.
+2. **Trader money is unchanged by peer trades** — the host's trader never debits,
+   and the delta broadcast carries the host's stale figure back. Pre-existing,
+   untouched, named here because the gate will see it.
+3. **Three-player delta exclusion is untested**, as on every prior stage.
+
+#### Gate round 1 (2026-07-26) — buy/sell PASS, restock FAILED
+
+Everything id-keyed passed on the first run. `reconcile_trader: npc=41372
+kept=527 spawned=0 spawn_fail=0 fuzzy=0 adopt_fail=0 slotted=0` — every one of a
+527-item stock paired by id. Both directions executed as transfers:
+
+```
+transfer equ_military_pack(33774): parent 19758 -> 74 flCanSave=0     BUY
+transfer wpn_mk14(36797):          parent 19758 -> 74 flCanSave=0     BUY
+transfer kit_hunt(44911):          parent 74 -> 19758 (refreshed) flCanSave=1   SELL
+```
+
+`wpn_mk14(36797)` is the same item that leaked its id in the reproduction run —
+it is now one entity moving between two parents. `0 contended intents`, no
+crashes, no fuzzy, no unresolved.
+
+**Restock failed: the peer kept the old stock and never saw the new.** Root
+cause is not in Stage 4 — it is that our restock sync was built for the wrong
+shape of restock. `buy_supplies` → `CPurchaseList::process` **begins** with
+`owner.sell_useless_items()`, which `DestroyObject()`s the trader's existing ruck
+(purchase_list.cpp:20), and only then spawns the new stock (:68). A restock is a
+**wholesale replacement**. Two consequences, both pre-existing:
+
+- `xrr_tick_restock_diffs` was **add-only** — it broadcast `TRADER_DELTA` action 1
+  for items missing from its snapshot and never action 0 for the destroyed ones,
+  so the peer kept the old stock by construction.
+- `xrr_host_restock_schedule`'s fast check bailed when
+  `se->children.size() <= snapshot_count`, which assumes growth. With
+  destroy-then-respawn that is not guaranteed, and the peer log shows **zero**
+  `apply_trader_delta action=1`, so the resync was most likely swallowed there
+  and nothing was emitted at all.
+
+**Fix (user decision 2026-07-26): a restock is a RESYNC, not a delta stream.**
+The delta machinery is replaced by a full corrective stock resend to exactly the
+peers holding a mirror of that trader (`s_stock_recipients`, populated in
+`xrr_send_trader_stock`, pruned on peer disconnect because connection handles
+recycle). This is strictly better than fixing the diff in place: the id-keyed
+reconcile pairs survivors, adopts the new items and releases the surplus in the
+**spawn-before-destroy** order a delta batch cannot guarantee — a re-minted id in
+a REMOVE-then-ADD batch would be adopted while its old object was still being
+torn down, the ADOPT-OVER-RELEASED class. Deleted with it: the add-only diff, the
+`children.size()` growth check, `RestockSnapshot` and its id+section fingerprint
+(added earlier this stage for a diff that no longer exists), and one of the two
+engine hooks — `xrr_host_restock_snapshot` is gone from `script_game_object3.cpp`
+and from `xrr_engine_bridge.h`. The growth check needed no replacement:
+`trade_manager.update` already returns before `npc:buy_supplies`
+(trade_manager.script:137-154), so reaching the hook means a real restock ran.
+
+**A latent CTD found while wiring that up, fixed in the same change.**
+`get_active_box_ui` (xrr_net_client.script) gates on `gui.mode ~= "loot"`, so the
+trade window never received the debounced UI refresh. Anything that destroys a
+mirror stock item under an open trade window therefore leaves Tronex's cells
+holding freed `PIItem` pointers, and the next click hits a freed object.
+`on_container_ui_refresh` now accepts trade mode and dispatches to
+`TMode_RefreshInventories`; both `reconcile_trader_inventory` and
+`xrr_apply_trader_delta` schedule it. Reuses the container channel's existing
+mechanism rather than adding a parallel one.
+
+**Reachability of that hazard, corrected (user, 2026-07-26).** Not via restock:
+for a stalker trader `trade_manager.update` is called from `xr_motivator.script:426`,
+inside the **`use_callback`** — it fires when someone talks to the NPC, not on a
+timer — and the NPC dialog lock exists to stop the host doing that while a peer
+trades. (`CAI_Trader` statics differ: `bind_trader.script:38` ticks periodically.)
+Players also cannot sleep with the UI open, so the sleep scenario cannot produce
+it at all. **The reachable path is `xrr_apply_trader_delta` action 0** — it has
+always called `detach_and_destroy_item` on the mirror when the *other* player
+buys from the same trader, so the hazard is pre-existing and unrelated to the
+resync; the resync merely made it visible. Gate it that way (peer's window open,
+host buys from the same trader), not by trying to time a restock.
+
+**Residual:** a peer that changes level leaves a stale entry in
+`s_stock_recipients` until the host's own level change clears it, so one wasted
+corrective send can reach a peer whose trader mirror no longer exists. It lands
+in `s_pending_stocks` and is dropped by the peer's next `xrr_trade_sync_clear`.
+
+#### Gate round 2 (2026-07-26) — resync PASS, one defect of mine
+
+Buy and sell are unambiguously working, including in bulk: a 19-item ammo
+purchase executed as 19 transfers in a single frame (`21:00:43.410`) and a
+multi-item sell in the next (`21:00:44.258`), all with correct `flCanSave`.
+Across the whole session: **zero** `host_process_buy: item not found`, zero
+`unresolved`, zero `id collision`, zero `adopt_fail`, `0 contended intents`, no
+crashes. Every trade intent resolved by id.
+
+The restock resync fired exactly as designed:
+
+```
+host  send_trader_stock: npc=19758 items=515 chunks=20 (corrective)
+host  restock_resync: npc=19758 -> 1 peer(s)
+peer  reconcile_trader: kept=472 destroyed=79 spawned=43 fuzzy=471 adopt_fail=0
+```
+
+**But `fuzzy=471` of 515 is a defect in this stage's own pass 2.** A restock
+destroys the host's entities and mints new ones, so every snapshot named an id
+in a range the peer had never seen (50076+ against the peer's 29xxx/30xxx
+mirrors). Pass 1 could pair nothing — correctly — and pass 2 then section-matched
+471 items onto stale mirrors and recorded each as a mirror_map fallback,
+permanently demoting them to `0xFFFF` for every later intent. The stock *content*
+was right; the *identity* was thrown away wholesale, which is the one thing this
+stage exists to prevent.
+
+Root cause is a rule this stage's own audit quoted and then broke: **never chain
+"resolve by id" into "resolve by section"** (Stage 2). A named id the peer cannot
+find means *new entity*, not *find something similar*. Pass 2 is legitimate only
+for `item_id == 0xFFFF`, which is what it was written for — the mistake was
+letting named ids fall into it.
+
+*Fix:* pass 2 skips any snapshot carrying a real id; those go to pass 3, which
+spawns them and adopts the host id. The mirror_map record added to pass 2 in the
+initial build goes with it — for an unnamed item there is no host id to translate
+to, so `from_item` already reports `0xFFFF` by the same path the host used.
+Expected shape next run: a restock reconciles as `kept≈1 spawned≈514
+destroyed≈526 fuzzy=0`, with `adopt_fail` reporting how many of the host's new
+ids the peer could not take (the known inherited-id limitation, a Stage 5 input,
+not a new defect).
+
+**Note for Stage 5:** `xrr_reconcile_container` pass 2 has the identical
+unrestricted shape. It measured `fuzzy=0` because container contents are never
+wholesale-replaced, so it has never been exercised — but the rule violation is
+the same and should be closed there too.
+
+#### Gate round 3 (2026-07-26) — identity PASS; a 3-minute peer freeze that was the DIAGNOSTICS
+
+The pass-2 restriction did exactly what it was supposed to:
+
+```
+peer  reconcile_trader: kept=1 destroyed=529 spawned=499 spawn_fail=0 fuzzy=0 adopt_fail=0
+```
+
+**fuzzy 471 → 0, and `adopt_fail=0`** — every one of the host's 499 freshly minted
+restock ids was free on the peer and adopted. A restock now preserves identity
+end-to-end instead of demoting the whole stock to mirror_map fallbacks.
+
+But the peer froze for ~3 minutes afterwards (host-side marks:
+`restock_resync` 21:12:30 → `MARK_PEER_STILL_IN_FADE_IN` 21:13:29 →
+`MARK_PEER_FINALY_AWOKE` 21:15:18). **Cause: 536 full symbolised stack traces in
+the peer log**, not the entity churn. `xrr_on_alife_entity_release`
+(`xrr_alife_send.cpp:702`) emitted an **uncapped** `LogStackTrace` for every
+released entity whose id had been adopted this world-entry — each one a stack
+walk resolved against a 27 MB PDB.
+
+That tap is XRR_DIAG from the Stage 3 box-2011 investigation, and its own comment
+claimed it "fires only for adopted ids, so it is quiet unless it is the answer".
+That was true when an adopted id meant a container mirror and nothing released
+those in bulk. Stage 4 adopts a trader's entire stock and then legitimately
+releases it on the next restock, so the tap went from silent to 529 walks in one
+frame. It also explains the milder freeze the user reported in round 2, where
+only 79 items were destroyed.
+
+*Fix:* cap it at 4, exactly like the reject tap already does
+(`xrr_world_items.cpp:450`). The one-line `Msg` stays uncapped — it is cheap and
+still names every release. This keeps the instrumentation (which is deliberately
+retained until every stage is done) while removing the pathology; the first few
+stacks are all the tap was ever for.
+
+**Generalisable:** the two XRR_DIAG stack taps were written when the events they
+watch were rare. Every stage that makes an event common must re-check the
+diagnostics attached to it, not just the logic — a diagnostic whose cost scales
+with a newly-bulk operation is a performance defect in the feature that made it
+bulk.
+
+#### Gate round 4 (2026-07-26) — PASS
+
+```
+host  send_trader_stock: npc=19758 items=513 chunks=20 (corrective)
+host  restock_resync: npc=19758 -> 1 peer(s)
+peer  reconcile_trader: kept=1 destroyed=516 spawned=512 spawn_fail=0 fuzzy=0 adopt_fail=0
+host  avatar 148 given a real inventory: 640 item(s), 0 id fallback(s)     [join]
+host  re-reserved 647 recorded gear id(s) … (3 already taken)              [transition]
+host  avatar 11582 given a real inventory: 650 item(s), 3 id fallback(s)
+host  contention telemetry (session end): 0 contended intents
+```
+
+- **Restock preserves identity end-to-end**: a 513-item wholesale replacement
+  reconciled with `fuzzy=0 adopt_fail=0`.
+- **The original defect is closed.** The reproduction run was `640 → 640` with two
+  bought weapons silently dropped from the possession record; it is now
+  `640 → 650`, so trade acquisitions survive a level transition.
+- Stack traces 536 → 8; the ~3-minute peer freeze is gone (user-confirmed).
+- Zero `unresolved`, zero `id collision`, zero `item not found`, zero flCanSave
+  pre-state mismatches, no crashes either side.
+
+**The 3 id fallbacks are the known inherited-id limitation.** 3 of ~10 acquired
+items here, against 9 of 1294 in Stage 3 — and that Stage 3 figure came from a
+take-all of a 1293-item stash, so the class is **any acquired item, not trade
+specifically** (user, 2026-07-26). Trade is simply a second confirmed source, not
+a worse one; the two rates are not comparable at these sample sizes and nothing
+here says trader ids are more exposed than container ids. What Stage 5 needs is
+the mechanism (an acquired item keeps its original low host id, which has no
+frontier protection), which both channels demonstrate equally.
+
+**`xrr_reconcile_container` pass 2 fired twice** (`wpn_val_1p29` host 38979 →
+local 42704, `ammo_7.62x25_p_bad` host 49765 → local 51212, both in container
+40214). It is the same unrestricted shape Stage 4 just fixed in trade, and it is
+no longer measuring zero — closing it is now a live Stage 5 item, not a
+theoretical one.
+
+**The trade-window refresh leg is UNREACHABLE in a two-player session** (user,
+2026-07-26): the NPC lock stops the host opening the same trader while a peer is
+trading with it, which is the same reason the restock-with-window-open case is
+unreachable. So both paths that could destroy a mirror stock item under an open
+trade window need a *third* player, and the refresh ships correct-but-unexercised
+until the three-player session. It is cheap and guards a pre-existing hazard, so
+it stays.
+
+**Still untested:** three-player (remove/spawn exclusion, and the trade-window
+refresh above), as on every prior stage — to be covered in one dedicated session.
+
+**Diagnostics cost, measured for the strip decision:** peer log 31 k lines, of
+which `peer-destroy` 6707, `ADOPTED-ENTITY RELEASED` 558, `census` 69,
+`ADOPT-OVER-RELEASED` 54. The first two answer questions that Stage 3 closed and
+now merely narrate bulk operations; the last two are still detectors. Recommended
+strip scope is those first two only, in a commit of its own with no behaviour
+change in it.
+
 ### Stage 5 — glue removal + measurement (no wire)
 
 **MUST NOT BE SKIPPED — carried from Stage 3's gate (2026-07-26).** The
