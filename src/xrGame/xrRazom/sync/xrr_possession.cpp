@@ -529,6 +529,9 @@ u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& p
     u32 made = 0, fallback = 0;
     std::unordered_map<u32, PeerInventoryItem> rekeyed;
     rekeyed.reserve(pd.inventory.size());
+    // Entries we deliberately do NOT create (their id is owned by the loaded
+    // world). They stay in PeerDb at the peer's own id — see the loop below.
+    std::unordered_map<u32, PeerInventoryItem> unaddressable;
 
     for (auto& kv : pd.inventory)
     {
@@ -545,15 +548,31 @@ u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& p
         }
         else if (want != u16(-1) && !Level().Server->xrr_id_is_free(want))
         {
-            // Cross-level re-materialize whose recorded id was taken by the
-            // reloaded world. Identity for this item is lost — loud, counted.
+            // The recorded id is owned by the world we just loaded. A fresh mint
+            // here used to be the answer, and it was the worst of both worlds:
+            // the host re-keyed its own record to the new id and the peer was
+            // never told (the mirror map is peer-side and empty here), so the
+            // pair desynchronised PERMANENTLY — every later INV_ITEM_OP from the
+            // peer resolved to nothing, so the avatar's copy never updated and
+            // was never destroyed, the entry re-materialised and could collide
+            // again on every subsequent load, and corpse-looting that avatar
+            // handed a real duplicate of a stale item back into the world (a
+            // surface that only exists because Stage 3 opened corpse looting).
+            //
+            // So don't create it. The avatar simply lacks the item, which loses
+            // nothing that was not already lost: the peer still holds it, the
+            // PeerDb entry below still carries it at the id the peer keys by, and
+            // a rejoin re-mints it into a fresh bundle. §4.1 softcore semantics
+            // are unaffected.
             char who[192];
             describe_id_occupant(want, who, sizeof(who));
-            Msg("![xrRazom][possess] materialize: id %u (%s) taken on host — fresh mint, identity lost "
-                "(occupant %s)", want, snap.section.c_str(), who);
-            request = u16(-1);
+            Msg("![xrRazom][possess] materialize: id %u (%s) is owned by the loaded world "
+                "(occupant %s) — NOT materialised; the peer keeps it, the avatar does not",
+                want, snap.section.c_str(), who);
             ++fallback;
             ++s_materialize_lost;
+            unaddressable.emplace(kv.first, kv.second);
+            continue;
         }
 
         CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
@@ -585,11 +604,20 @@ u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& p
         if (rec.inventory.find(static_cast<u32>(id)) == rec.inventory.end())
             Level().Server->FreeID(id, 0);
 
-    rec.inventory = rekeyed;      // the record follows the entities
+    // The RECORD follows the entities — an entry we could not create must not be
+    // re-materialised (or re-collide) on the next load. PeerDb keeps it, at the
+    // peer's own id: the peer still holds the item and still keys every
+    // INV_ITEM_OP by that id, so on_item_add / on_item_remove stay addressable
+    // and a rejoin's xrr_mint_peer_gear_ids re-mints it into a fresh bundle.
+    // A fresh mint can never land on `want` (it was taken), so no key collides.
+    rec.inventory = rekeyed;
+    for (auto& kv : unaddressable)
+        rekeyed.emplace(kv.first, std::move(kv.second));
     pd.inventory.swap(rekeyed);
     if (made)
         s_gear_inflight[avatar_id] = Device.dwTimeGlobal + GEAR_INFLIGHT_MS;
-    Msg("[xrRazom][possess] avatar %u ('%s') given a real inventory: %u item(s), %u id fallback(s)",
+    Msg("[xrRazom][possess] avatar %u ('%s') given a real inventory: %u item(s), "
+        "%u not materialised (id owned by the loaded world, kept in PeerDb)",
         avatar_id, pd.nickname.c_str(), made, fallback);
     return made;
 }
