@@ -893,12 +893,27 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
         }
     }
 
-    // Pass 2 — section+condition fallback for whatever pass 1 could not pair.
-    // Reachable only for a snapshot the host could not name (0xFFFF) or whose
-    // local mirror is gone; every firing is logged because Stage 5 deletes this
-    // once it measures zero.
+    // Pass 2 — section fallback, and ONLY for a snapshot the host could not name.
+    //
+    // A named id pass 1 could not pair means the host's entity is one this peer
+    // has never seen — a NEW entity — not a cue to find something that looks
+    // similar. Letting named ids fall through here is the no-chaining rule
+    // (Stage 2) broken, and it is not theoretical: Stage 4 measured the identical
+    // shape in the trade reconcile demote 471 of 515 items to mirror_map
+    // fallbacks on one restock, and this copy fired 5 times in the Stage 5
+    // measurement session — every one of them mis-pairing a host item onto a
+    // stale local ghost (a mirror NPC's fallback-spawned weapon that the host had
+    // replaced, an ammo box the host had destroyed and re-minted). Pass 2 also
+    // records no mirror_map translation, so each mis-pair left `from_item`
+    // reporting a local id as shared — the refused-intent dupe class.
+    //
+    // Named ids go to pass 3 instead: it spawns them and adopts the host id, and
+    // the stale local copy falls out as surplus and is released. Ordering is
+    // already correct for that — pass 3 spawns BEFORE the surplus release below,
+    // which is the ADOPT-OVER-RELEASED constraint behind the box-2011 CTD.
     for (XrrItemSnapshot* s : unmatched_host)
     {
+        if (s->item_id != u16(-1)) continue;   // named → pass 3, never fuzzy
         u16 want = u16(-1);
         for (u16 id : peer_ids)
         {
