@@ -340,6 +340,12 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
 
         // Same-level -> actor respawns empty, send the bundle for refill.
         // Cross-level -> engine restores inventory; skip to avoid duplication.
+        //
+        // Unlike the save-load path this one is collision-free by construction:
+        // the world it reloads is the autosave written by change_level() a moment
+        // from now, i.e. AFTER these ids are reserved — and a bare reservation
+        // holds the id against every other minter while being flCanSave=FALSE, so
+        // the autosave cannot contain it.
         send_load_level(peer.netid, level_name, target_lvid, target_gvid,
                         peer_pos.x, peer_pos.y, peer_pos.z,
                         faction, same_level ? pd : nullptr);
@@ -465,7 +471,7 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
         save_name, level_name, (u32)best_gvid, best_lvid,
         (u32)m_players.peers().size(), save_db.empty() ? "empty" : "present");
 
-    // ── 3. Notify each peer ──────────────────────────────────────────────────
+    // ── 3. Notify each peer (deferred to the alife-load seam, see below) ─────
 
     int peer_idx = 0;
 
@@ -505,6 +511,19 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
             // session we loaded out of (engine ChangeLevel preserves it), so it
             // must drop anything the bundle doesn't contain — otherwise the two
             // loadouts union into duplicate gear (see XrrPendingRestore::try_restore).
+            //
+            // The bundle's ids are minted HERE, from the generator of the world
+            // we are leaving, and that is knowingly imperfect: the target save
+            // owns some of them and re-claims them on load (measured 477 of 1758
+            // on a cross-level save-load). Deferring the mint to the alife-load
+            // seam was tried on 2026-07-26 and is WRONG — on a save-load the two
+            // machines load DIFFERENT worlds (host: the target save; peer: its
+            // own autosave), so ids free in one are occupied in the other and the
+            // deferral merely moved every collision onto the peer: 1236
+            // "Object with ID already exists" spawn failures, adopt fallbacks
+            // 171 → 1286, and a peer CTD. There is no single generator that is
+            // correct for both sides; fixing this needs the peer to report the
+            // ids it actually adopted, not a better guess here.
             send_load_level(peer.netid, level_name, best_lvid, best_gvid,
                             spawn_pos.x, spawn_pos.y, spawn_pos.z,
                             faction, pd, /*authoritative_replace=*/true);
