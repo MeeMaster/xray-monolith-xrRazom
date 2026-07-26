@@ -1469,6 +1469,9 @@ void XrrNetManager::end_session()
     // Peer mint census (Wave 0.5): flush the final segment while the session
     // state is still readable. Dump before the is_session_active flags flip.
     xrr::idspace::dump_mint_stats("session end");
+    // Stage 6 input (Wave 2 Stage 3): how often did an id-addressed possession
+    // intent lose a race? Always logged, zero included.
+    xrr_dump_possession_telemetry("session end");
 
     // Drop the connection-health indicator so a stale warning never bleeds into
     // the main menu / next session.

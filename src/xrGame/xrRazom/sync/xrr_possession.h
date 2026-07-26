@@ -38,10 +38,25 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
 // the generator says it is free (the peer already holds the item under that id
 // and keys every later INV_ITEM_OP by it, so identity is worth keeping); only a
 // TAKEN id forces a fresh mint. Both off-lease paths log loudly.
-// Spawns a parentless world item at pos; snapshot
-// baked; caller still runs xrr_defer_item_props for the post-online fields.
+// Spawns the item at `pos` under `parent_id` (0xffff = a free-standing world
+// item, the drop case; a container / avatar id for the Stage 3 channels);
+// snapshot baked; caller still runs xrr_defer_item_props for the post-online
+// fields.
 CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
-                                    const Fvector& pos, u32 lvid, u16 gvid);
+                                    const Fvector& pos, u32 lvid, u16 gvid,
+                                    u16 parent_id = u16(-1));
+
+// ── Stage 6 carry-forward: contention telemetry (count, never act) ───────────
+// Every id-addressed possession intent that arrives for an entity which has
+// already moved emits one line here and bumps a counter. Stage 6's gate is
+// meant to be driven by measured frequency rather than a synthetic
+// double-intent, so this must NOT grow into arbitration or a claim registry —
+// the CSE parent IS the claim.
+void xrr_note_possession_contended(const char* channel, u16 item_id, pcstr section,
+                                   u16 want_parent, u16 have_parent);
+
+// Log the counters (0 included — "reported even if zero" is a gate item).
+void xrr_dump_possession_telemetry(const char* tag);
 
 // ── Stage 1: avatar real inventory + join-gear direction flip (§4.4) ─────────
 

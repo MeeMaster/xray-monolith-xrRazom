@@ -9,6 +9,7 @@
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_send_to_peer.h"
+#include "../sync/xrr_possession.h"   // xrr_transfer_item (host-as-giver gift, Stage 3)
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_item_se_data.h"
@@ -1433,6 +1434,13 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     if (xrr_is_trade_transfer(obj_id) || xrr_is_container_transfer(obj_id)
         || xrr_is_send_to_peer_transfer(obj_id))
     {
+        // Same stale-map cleanup the ground-pickup path does below: a container
+        // mirror whose adoption fell back carries a mirror_map entry describing
+        // it as the host's container item. It is in our inventory now, so the
+        // entry is stale — and worse, xrr_mirror_map_release_all() at session
+        // teardown would GE_DESTROY an item the player is carrying.
+        xrr_mirror_map_erase_local(obj_id);
+
         const XrrItemSnapshot snap = XrrItemSnapshot::from_item(item);
         const u8 slot  = static_cast<u8>(std::min(item->CurrSlot(), u16(0xFE)));
         const u8 place = static_cast<u8>(item->CurrPlace());
@@ -1974,23 +1982,20 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
     w.w_str(get_nickname());   // recipient shows "<nick> sent you an item!"
     snap.write(w);   // snapshot carries the per-item se_object blob (from_item)
 
-    // Mark in-flight, then destroy locally.  The alife-release bridge
-    // (xrr_engine_bridge.h:169-179) fires INV_ITEM_OP REMOVE so host's
-    // PeerDb drops the entry.  The OnItemDrop bridge — if it fires during
-    // GE_DESTROY processing — checks xrr_is_send_to_peer_transfer and
-    // skips PLAYER_ITEM_DROP so no ground ghost spawns under the sender.
+    // Mark in-flight so the OnItemDrop bridge — if it fires while the item
+    // leaves our inventory — checks xrr_is_send_to_peer_transfer and skips
+    // PLAYER_ITEM_DROP, so no ground ghost spawns under the sender.
     xrr_mark_send_to_peer_transfer(item_id);
 
-    // online → GE_DESTROY (engine destroys the CObject + frees the id), offline
-    // → release. A raw release on an online item would orphan the live CObject.
-    if (const CALifeSimulator* alife_const = ai().get_alife())
-    {
-        if (alife_const->objects().object(item_id, true))
-            xrr_release_entity(item_id);
-    }
-
-    // Send.  Peer caller routes through host (host either consumes or
-    // forwards).  Host caller routes directly to target.
+    // ── Send BEFORE the local teardown (Wave 2 Stage 3) ──────────────────────
+    // The order used to be destroy-then-send, and under the possession model
+    // that destroys the very entity the gift is supposed to move: our
+    // xrr_release_entity's GE_DESTROY is processed inline (CLevel::Send →
+    // Server->OnMessage, Level_network.cpp:305) → xrr_on_alife_actor_item_release
+    // → INV_ITEM_OP REMOVE, which would reach the host AHEAD of this message and
+    // find the item still parented to our avatar. Sending first makes the host
+    // re-parent it to the recipient, so the REMOVE behind us is the no-op §1.5
+    // intends. Same ordering the Stage 2 drop established (DROP, then REMOVE).
     if (m_is_host)
     {
         // Self-targeting can't happen via the UI (host's own actor isn't in
@@ -2009,8 +2014,37 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
         send_to_host_reliable(XrrMsgType::PEER_GIVE_ITEM, w.buf);
     }
 
-    Msg("[xrRazom][send-to] sent target=%llu sec=%s item=%u",
-        target_netid, snap.section.c_str(), item_id);
+    // ── Local teardown ──────────────────────────────────────────────────────
+    // Host as giver: this IS the shared entity, so hand it to the recipient's
+    // avatar instead of destroying it — same one entity, id intact, which is
+    // what lets the recipient adopt it. Only when that cannot happen (recipient
+    // avatar not live) do we fall back to the destroy the peer path uses.
+    bool moved = false;
+    if (m_is_host)
+    {
+        const u32 avatar_h = player_dummy_host_id(target_netid);
+        if (avatar_h != 0)
+            moved = xrr_transfer_item(item_id, static_cast<u16>(avatar_h),
+                                      nullptr, &snap);
+        if (!moved)
+            Msg("![xrRazom][send-to] gift %s(%u) -> avatar of %llu could not be transferred "
+                "— destroying our copy, recipient spawns its own",
+                snap.section.c_str(), item_id, target_netid);
+    }
+
+    // online → GE_DESTROY (engine destroys the CObject + frees the id), offline
+    // → release. A raw release on an online item would orphan the live CObject.
+    if (!moved)
+    {
+        if (const CALifeSimulator* alife_const = ai().get_alife())
+        {
+            if (alife_const->objects().object(item_id, true))
+                xrr_release_entity(item_id);
+        }
+    }
+
+    Msg("[xrRazom][send-to] sent target=%llu sec=%s item=%u moved=%d",
+        target_netid, snap.section.c_str(), item_id, moved ? 1 : 0);
 }
 
 // ── Intra-level teleport sync (PEER_TELEPORT_REQUEST / TELEPORT_ALL) ─────────

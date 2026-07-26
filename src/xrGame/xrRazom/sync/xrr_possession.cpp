@@ -4,6 +4,7 @@
 #include "xrr_item_snapshot.h"
 #include "xrr_container_sync.h"          // xrr_spawn_item_with_snapshot, xrr_defer_item_props
 #include "xrr_entity_release.h"          // xrr_release_entity (online-safe GE_DESTROY)
+#include "xrr_world_items.h"             // xrr_suppress_world_item (owner→owner transfers)
 #include "../core/xrr_engine_bridge.h"   // xrr_is_player_dummy, spike declarations
 #include "../core/xrr_id_space.h"        // lease owner/consume, possession mint
 #include "../net/xrr_net_manager.h"
@@ -168,6 +169,19 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
         if (cur_parent_id != u16(-1))
         {
             // owner/box → owner (vanilla transfer_item pair).
+            //
+            // The item is momentarily free-standing between the two events, and
+            // Process_event_ownership fires xrr_on_world_item_taken BEFORE it
+            // writes the new parent (xrServer_process_event_ownership.cpp:86),
+            // so the pair would emit a WORLD_ITEM_REMOVE for an item that never
+            // entered the world-item channel. Nobody holds a ground mirror of an
+            // inventory/container item, so suppress it for every peer — the
+            // owning channel (CONTAINER_DELTA, PEER_GIVE_ITEM) is what tells
+            // them. Only this branch: a transfer OUT to the world genuinely
+            // wants its SPAWN broadcast, and a ground pickup genuinely wants the
+            // REMOVE to reach the peers that were not the picker.
+            xrr_suppress_world_item(item_id, 0);
+
             NET_Packet P;
             CGameObject::u_EventGen(P, GE_TRADE_SELL, cur_parent_id);
             P.w_u16(item_id);
@@ -195,7 +209,8 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
 // ── Lease-id promotion (§1.4) ────────────────────────────────────────────────
 
 CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
-                                    const Fvector& pos, u32 lvid, u16 gvid)
+                                    const Fvector& pos, u32 lvid, u16 gvid,
+                                    u16 parent_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return nullptr;
@@ -217,11 +232,11 @@ CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
         {
             Msg("![xrRazom][possess] promote: id %u (%s) in no lease record but free — adopted",
                 id, snap.section.c_str());
-            return xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, u16(-1), id);
+            return xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, parent_id, id);
         }
         Msg("![xrRazom][possess] promote: id %u (%s) in no lease record and TAKEN on host — "
             "fresh mint, identity lost", id, snap.section.c_str());
-        return xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, u16(-1));
+        return xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, parent_id);
     }
 
     // FreeID + immediate requested-path re-reserve: both run synchronously
@@ -229,7 +244,7 @@ CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
     Level().Server->FreeID(id, 0);
     xrr::idspace::host_lease_consume(owner, id);
 
-    CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, u16(-1), id);
+    CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, parent_id, id);
     if (!se)
     {
         Msg("![xrRazom][possess] promote: spawn(%s) at id %u FAILED — id leaked from lease of %llu",
@@ -239,6 +254,43 @@ CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
     Msg("[xrRazom][possess] promoted leased id %u (%s) of peer %llu into a world entity",
         id, snap.section.c_str(), owner);
     return se;
+}
+
+// ── Stage 6 carry-forward: contention telemetry ──────────────────────────────
+// Count the loser, never act on it. Stage 6 builds arbitration against these
+// numbers instead of a synthetic double-intent; until then a late or duplicate
+// intent is a clean no-op, which is rule 5 of §Stage 6 already satisfied.
+
+namespace
+{
+    xr_map<xr_string, u32> s_contended;   // channel → count
+    u32                    s_contended_total{ 0 };
+}
+
+void xrr_note_possession_contended(const char* channel, u16 item_id, pcstr section,
+                                   u16 want_parent, u16 have_parent)
+{
+    ++s_contended_total;
+    ++s_contended[channel ? channel : "?"];
+    Msg("![xrRazom][possess] CONTENDED %s: %s(%u) expected parent %u, has %u — intent dropped "
+        "(loser #%u this session)", channel ? channel : "?",
+        section && *section ? section : "?", item_id, want_parent, have_parent,
+        s_contended_total);
+}
+
+void xrr_dump_possession_telemetry(const char* tag)
+{
+    if (s_contended.empty())
+    {
+        Msg("[xrRazom][possess] contention telemetry (%s): 0 contended intents", tag);
+        return;
+    }
+    Msg("[xrRazom][possess] contention telemetry (%s): %u contended intents",
+        tag, s_contended_total);
+    for (const auto& kv : s_contended)
+        Msg("[xrRazom][possess]   %-16s %u", kv.first.c_str(), kv.second);
+    s_contended.clear();
+    s_contended_total = 0;
 }
 
 // ── Stage 1: avatar real inventory (§4.4) ────────────────────────────────────

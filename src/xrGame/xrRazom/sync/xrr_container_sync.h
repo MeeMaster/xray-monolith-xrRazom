@@ -77,10 +77,21 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
                              bool is_corpse, u32 money);
 
 // Single-item container delta — called from handle_container_delta.
-// action: 0=TAKE (find + release matching item), 1=PUT (spawn item in container).
-// kind: 0=inventory box, 1=corpse.
+// action: 0=TAKE, 1=PUT.  kind: 0=inventory box, 1=corpse.
+//
+// Wave 2 Stage 3: `taker_avatar_id` is the avatar of the peer whose intent this
+// is, and is set ONLY when the HOST applies (u16(-1) on a peer relaying another
+// player's move). With it, a TAKE transfers the entity into that avatar and a
+// PUT transfers it back out — the same one entity, never destroy + re-mint. A
+// peer relay keeps the old release/spawn semantics: the item belongs to another
+// machine's player and the local copy is a mirror.
+// `sender_conn` (0 = none) receives the corrective contents send when a named
+// id cannot be honoured; the fuzzy matcher is reachable only through
+// snap.item_id == 0xFFFF.
 void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
-                               const XrrItemSnapshot& snap);
+                               const XrrItemSnapshot& snap,
+                               u16 taker_avatar_id = u16(-1),
+                               u32 sender_conn = 0);
 
 // ── Container addon detach (CONTAINER_DELTA action 2) ───────────────────────
 // A peer cannot detach a weapon addon inside a box/corpse locally: the detach

@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_send_to_peer.h"
 #include "xrr_container_sync.h"
+#include "xrr_mirror_map.h"      // xrr_adopt_host_id (Wave 2 Stage 3)
 #include "Level.h"
 #include "GameObject.h"
 #include "Actor.h"
@@ -64,7 +65,17 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
     // but the peer's next rejoin restores the (default) PeerDb entry, so a gifted
     // modified weapon reverts to its section default (attachments + upgrades lost).
     // Same race the container/corpse loot path already bakes around.
-    CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, parent_id);
+    //
+    // Wave 2 Stage 3: adopt the shared id the snapshot carries. The host moves
+    // ONE entity from the giver's avatar into ours, and every later INV_ITEM_OP
+    // we send about this item keys on our local object id — so unless the two
+    // agree, the host's copy is a phantom nothing can address. A failed probe
+    // is loud (xrr_adopt_host_id logs the occupant) and degrades to exactly the
+    // pre-Stage-3 behaviour: our own local item, host-side copy untracked until
+    // the avatar is torn down at the next transition.
+    const u16 adopt = xrr_adopt_host_id(snap.item_id, snap.section.c_str());
+    CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
+                                                    parent_id, adopt);
 
     if (!se)
     {
@@ -72,6 +83,9 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
             snap.section.c_str(), parent_id);
         return false;
     }
+    if (snap.item_id != u16(-1) && se->ID != snap.item_id)
+        Msg("![xrRazom][send-to] gift %s: host id %u could not be adopted (local %u) — "
+            "identity not shared for this gift", snap.section.c_str(), snap.item_id, se->ID);
 
     // Mark the freshly-spawned id so the actor's OnItemTake treats it as an
     // in-flight gift (xrr_on_actor_item_take) — skip the world-item PICKUP channel

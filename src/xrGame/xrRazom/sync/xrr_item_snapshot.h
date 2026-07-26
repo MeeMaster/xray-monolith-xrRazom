@@ -20,6 +20,17 @@ class CInventoryItem;
 // m_ammoTypes) — meaningful only alongside ammo_elapsed; 0 otherwise.
 struct XrrItemSnapshot
 {
+    // Wave 2 Stage 3 (§2): the SHARED id of the item this snapshot describes.
+    // 0xFFFF = "identity is not shared for this item" — the reader must fall
+    // back to whatever matching it used before, so consumers can be lit up one
+    // channel at a time (Stage 3 = container/corpse/gift, Stage 4 = trade).
+    //
+    // Populated by from_item, which applies the Stage 2 rule: on the host the
+    // object id IS the shared id; on a peer it is too, EXCEPT when the mirror
+    // map says this local id is a remap of a different host id — that item's
+    // identity was never shared, and naming it would make the host act on an
+    // id the peer will never send again.
+    u16                  item_id        { u16(-1) };
     xr_string            section;
     float                condition      { 1.0f };
     u16                  ammo_count     { 0 };
@@ -40,6 +51,7 @@ struct XrrItemSnapshot
     xr_vector<u8>        se_data_blob;
 
     // Wire layout:
+    //   w_u16(item_id)                                     <- Stage 3
     //   w_str(section) w_f32(condition) w_u16(ammo_count) w_u16(ammo_elapsed)
     //   w_u8(ammo_type) w_u8(remaining_uses) w_u8(addon_state) w_u8(gl_grenades)
     //   w_u8(upg_count) [w_str(upgrade)]*

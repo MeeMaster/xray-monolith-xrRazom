@@ -142,7 +142,9 @@ static void handle_container_delta(lua_State* L, XrrReader& rd, HSteamNetConnect
     XrrItemSnapshot snap;
     if (!snap.read(rd)) return;
 
-    // Host: re-broadcast to all other peers
+    // Host: re-broadcast to all other peers. Relayed verbatim — the snapshot's
+    // shared id (Stage 3) is host-canonical, so every other peer resolves its
+    // own mirror by identity exactly as the host does.
     auto* mgr = XrrNetManager::get();
     if (mgr && mgr->is_host())
     {
@@ -170,7 +172,23 @@ static void handle_container_delta(lua_State* L, XrrReader& rd, HSteamNetConnect
         }
     }
 
-    xrr_apply_container_delta(action, kind, static_cast<u16>(local_cont), snap);
+    // Wave 2 Stage 3: on the HOST a container move is a possession change, so
+    // it needs the avatar of the peer whose intent this is. On a peer this
+    // stays 0xffff — the move belongs to another machine's player and the
+    // local container item is a mirror to release/spawn, not an entity to
+    // re-parent.
+    u16 taker_avatar_id = u16(-1);
+    u32 sender_conn     = 0;
+    if (mgr && mgr->is_host())
+    {
+        const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+        const u32 hid   = netid ? mgr->player_dummy_host_id(netid) : 0;
+        if (hid) taker_avatar_id = static_cast<u16>(hid);
+        sender_conn = static_cast<u32>(sender);
+    }
+
+    xrr_apply_container_delta(action, kind, static_cast<u16>(local_cont), snap,
+                              taker_avatar_id, sender_conn);
 
     xrr_schedule_container_refresh(static_cast<u16>(local_cont));
 }

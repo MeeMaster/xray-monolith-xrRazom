@@ -601,24 +601,46 @@ void xrr_handle_static_live_set(XrrReader& rd)
             ghosts.push_back(static_cast<u16>(o->ID));
     }
 
-    u32 released = 0;
+    u32 released = 0, online_released = 0;
     for (u16 id : ghosts)
     {
         // Re-validate per release: a ghost parent (box) may already have taken
         // its ghost children down with it.
         CSE_Abstract* g = alife->objects().object(id, true);
         if (!g) continue;
-        // Sample the first releases verbatim — the 430-vs-584 count drift
-        // between two joins of identical worlds (2026-07-25) needs the
-        // composition visible to be explained.
-        if (released < 12)
-            Msg("[xrRazom][idspace]   ghost: id=%u spawn_id=%d %s parent=%u",
+
+        // XRR_DIAG (Stage 3, box-2011 CTD): an ONLINE ghost is released through
+        // GE_DESTROY, which frees the id SYNCHRONOUSLY server-side but destroys
+        // the client object only when the broadcast drains a frame later. The
+        // comment above assumed the resulting hazard shows up as a failed adopt
+        // probe; the suspicion is the opposite — the probe succeeds and the
+        // queued destroy lands on whatever adopted the id in the meantime.
+        // These are the ids to cross-reference against the container items that
+        // vanish between the join sweep and the first box open.
+        const bool live = (g_pGameLevel && Level().Objects.net_Find(id) != nullptr);
+        if (live)
+        {
+            ++online_released;
+            if (online_released <= 64)
+                Msg("[xrRazom][idspace]   ghost ONLINE: id=%u spawn_id=%d %s parent=%u",
+                    u32(id), int(g->m_tSpawnID), g->s_name.c_str(), u32(g->ID_Parent));
+        }
+        else if (released - online_released < 8)
+        {
+            // A few offline ones for composition (the 430-vs-584 count drift
+            // between two joins of identical worlds, 2026-07-25).
+            Msg("[xrRazom][idspace]   ghost offline: id=%u spawn_id=%d %s parent=%u",
                 u32(id), int(g->m_tSpawnID), g->s_name.c_str(), u32(g->ID_Parent));
+        }
+
+        xrr_diag_note_released_id(id, live);   // XRR_DIAG: arms the adopt-side tap
         xrr_release_entity(id);
         ++released;
     }
-    Msg("[xrRazom][idspace] STATIC_LIVE_SET: released %u ghost statics (%u candidates, host set %u bits)",
-        released, static_cast<u32>(ghosts.size()), bit_count);
+    Msg("[xrRazom][idspace] STATIC_LIVE_SET: released %u ghost statics "
+        "(%u ONLINE / %u offline, %u candidates, host set %u bits)",
+        released, online_released, released - online_released,
+        static_cast<u32>(ghosts.size()), bit_count);
 }
 
 // Peer side: destroy the same-ID local copy of a host-released static. The
@@ -653,10 +675,34 @@ void xrr_handle_static_released(XrrReader& rd)
         Msg("[xrRazom][idspace] STATIC_RELEASED: %u/%u applied", applied, count);
 }
 
+// XRR_DIAG — the two-argument form. xrDebug.h only declares
+// LogStackTrace(LPCSTR); the definition in xrDebugNew.cpp:111 takes a second
+// `printStack` flag that actually walks the stack, which is the whole point
+// here. Declared locally so the caller below can pass it.
+extern void LogStackTrace(LPCSTR header, bool printStack);
+
 void xrr_on_alife_entity_release(class CSE_Abstract* se)
 {
     if (!se) return;
     XrrNetManager* mgr = XrrNetManager::get();
+
+    // XRR_DIAG (Stage 3, box-2011 CTD) — BEFORE the host gate, because this is
+    // a PEER-side question: who destroys an entity that the peer adopted a host
+    // id for? 12 container items are created by the join sweep and have no CSE
+    // by the first box open, with nothing in the log to say why. This fires
+    // only for adopted ids, so it is quiet unless it is the answer.
+    if (mgr && !mgr->is_host() && mgr->is_session_active())
+    {
+        xr_string adopted_for;
+        if (xrr_diag_is_adopted(static_cast<u16>(se->ID), adopted_for))
+        {
+            Msg("![xrRazom][diag] ADOPTED-ENTITY RELEASED id=%u now=%s adopted_for=%s parent=%u",
+                static_cast<u32>(se->ID), se->s_name.c_str(), adopted_for.c_str(),
+                static_cast<u32>(se->ID_Parent));
+            LogStackTrace("![xrRazom][diag]   release call stack:", true);
+        }
+    }
+
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
     // Guard against a release flood during level-unload teardown (g_pGameLevel
     // goes null first), matching xrr_on_alife_npc_offline. Real in-game releases

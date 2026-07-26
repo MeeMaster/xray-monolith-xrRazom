@@ -14,12 +14,15 @@
 #include "../sync/xrr_telekinesis_sync.h"
 #include "../sync/xrr_relation_sync.h"
 #include "../sync/xrr_send_to_peer.h"
+#include "../sync/xrr_possession.h"   // gift = avatar → avatar transfer (Stage 3)
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_achievement_sync.h"
 #include "../sync/xrr_route_sync.h"
 #include "../sync/xrr_encyclopedia_sync.h"
 #include "../sync/xrr_rename_sync.h"
 #include "xrr_net_manager.h"
+#include "Level.h"           // Level().CurrentEntity() — gift into the host actor
+#include "Actor.h"           // CActor cast for the same
 #include "UIGameCustom.h"
 #include "string_table.h"
 #include "../../../xrEngine/xr_ioconsole.h"
@@ -580,12 +583,74 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
 
     if (mgr->is_host())
     {
+        // ── Wave 2 Stage 3: a gift is an avatar → avatar transfer ────────────
+        // The giver's avatar holds the real entity (Stage 1 gave it a real
+        // inventory), so the host moves that ONE entity to its destination and
+        // the id survives. Destination is the host actor when the host is the
+        // recipient, otherwise the recipient peer's avatar. This must run
+        // BEFORE the giver's INV_ITEM_OP REMOVE arrives — which it does,
+        // because the giver now sends this message before tearing its copy
+        // down (xrr_net_manager_send.cpp send_peer_give_item).
+        const u32 giver_avatar = sender_netid ? mgr->player_dummy_host_id(sender_netid) : 0;
+        const bool host_is_recipient =
+            (target_netid == 0 || target_netid == mgr->get_my_snetid());
+
+        u16 dst = u16(-1);
+        if (host_is_recipient)
+        {
+            CObject* actor = g_pGameLevel ? Level().CurrentEntity() : nullptr;
+            if (actor && smart_cast<CActor*>(actor))
+                dst = static_cast<u16>(actor->ID());
+        }
+        else
+        {
+            const u32 rcv_avatar = mgr->player_dummy_host_id(target_netid);
+            if (rcv_avatar) dst = static_cast<u16>(rcv_avatar);
+        }
+
+        bool moved = false;
+        if (giver_avatar != 0 && dst != u16(-1) && snap.item_id != u16(-1)
+            && xrr_avatar_holds_item(static_cast<u16>(giver_avatar), snap.item_id,
+                                     snap.section.c_str()))
+        {
+            // §4.5: refresh on every transfer OUT of an avatar.
+            moved = xrr_transfer_item(snap.item_id, dst, nullptr, &snap);
+        }
+        if (moved)
+        {
+            // The intent that re-homed the entity owns the record update — the
+            // same split Stage 2 established for pickup (the PICKUP owns the
+            // entity, the ADD owns the record). Leaning on the giver's
+            // INV_ITEM_OP REMOVE instead does not work here: a container PUT or
+            // a ground drop MOVES the peer's item, so OnItemDrop fires and the
+            // REMOVE behind it forgets the entry — but a gift DESTROYS the
+            // peer's copy, and that cleanup never arrives. The record then kept
+            // the gifted-away item and the next transition re-materialised it
+            // into the avatar as a host-side phantom (measured: exactly one
+            // extra entry per gift-away, `1 already taken` → `1 id fallback`).
+            // Idempotent: harmless if a REMOVE does turn up as well.
+            xrr_forget_avatar_item(sender_netid, snap.item_id);
+        }
+        else if (snap.item_id != u16(-1))
+            Msg("![xrRazom][send-to] gift %s(%u) from %llu: no avatar-held entity to transfer "
+                "(giver avatar %u, dst %u) — recipient falls back to a local spawn",
+                snap.section.c_str(), snap.item_id, sender_netid, giver_avatar, dst);
+
         // Host is the recipient when target == 0 (sender-side host-as-host
         // sentinel) OR when target equals the host's own snetid (peer-side
         // takes the host's netid from its dummy registry — see PEER_GIVE_ITEM
         // log line "register dummy peer=<host_snetid> host=0 …").
-        if (target_netid == 0 || target_netid == mgr->get_my_snetid())
+        if (host_is_recipient)
         {
+            // The transfer already put the entity in the host actor's hands;
+            // spawning as well would duplicate it.
+            if (moved)
+            {
+                Msg("[xrRazom][send-to] received target=host from=%llu sec=%s id=%u (transferred)",
+                    sender_netid, snap.section.c_str(), snap.item_id);
+                notify_gift_received(L, sender_nick);
+                return;
+            }
             if (xrr_spawn_gift_into_actor(snap))
             {
                 Msg("[xrRazom][send-to] received target=host from=%llu sec=%s",
@@ -598,15 +663,16 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
         // Forward to the target peer.  Re-serialise the header + snapshot (the
         // snapshot already carries the per-item se_object blob, so the relay
         // round-trips it for free).  sender_nick rides along unchanged so the
-        // recipient peer can name the giver.
+        // recipient peer can name the giver. The snapshot's shared id rides
+        // with it, so the recipient adopts the very id we just transferred.
         XrrWriter w;
         w.w_u64(sender_netid);
         w.w_u64(target_netid);
         w.w_str(sender_nick.c_str());
         snap.write(w);
         mgr->send_rpc_to(target_netid, XrrMsgType::PEER_GIVE_ITEM, w.buf);
-        Msg("[xrRazom][send-to] host relay from=%llu target=%llu sec=%s",
-            sender_netid, target_netid, snap.section.c_str());
+        Msg("[xrRazom][send-to] host relay from=%llu target=%llu sec=%s id=%u moved=%d",
+            sender_netid, target_netid, snap.section.c_str(), snap.item_id, moved ? 1 : 0);
         return;
     }
 

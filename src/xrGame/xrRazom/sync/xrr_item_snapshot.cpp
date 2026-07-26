@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_item_snapshot.h"
 #include "xrr_item_se_data.h"
+#include "xrr_mirror_map.h"          // xrr_local_to_host_item_id (identity test)
 #include "../core/xrr_buf.h"
 #include "Inventory_item.h"
 #include "WeaponAmmo.h"
@@ -29,6 +30,7 @@ static CSE_ALifeInventoryItem* xrr_cse_inventory_item(u16 id)
 
 void XrrItemSnapshot::write(XrrWriter& w) const
 {
+    w.w_u16(item_id);
     w.w_str(section.c_str());
     w.w_f32(condition);
     w.w_u16(ammo_count);
@@ -50,6 +52,7 @@ void XrrItemSnapshot::write(XrrWriter& w) const
 
 bool XrrItemSnapshot::read(XrrReader& r)
 {
+    item_id = r.r_u16();
     XrrStrView sec = r.r_str();
     if (!r.good()) return false;
     section.assign(sec.ptr, sec.len);
@@ -85,6 +88,22 @@ XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm)
     CGameObject& go = itm->object();
     s.section   = go.cNameSect().c_str();
     s.condition = itm->GetCondition();
+
+    // Shared id (Stage 3, §2). Our own object id IS the shared id wherever
+    // identity holds — trivially on the host, and on a peer for every adopted
+    // mirror (recorded N→N) and every item the peer holds under a host-minted
+    // id. A mirror map entry pointing at a DIFFERENT host id is the one case
+    // where it does not: adoption fell back there, so the id means nothing to
+    // the host and naming it would let one item's intent land on another's
+    // entity. The map is empty on the host, so this costs a lookup and nothing
+    // else there. Same rule the Stage 2 pickup seam applies inline.
+    {
+        const u16 own    = static_cast<u16>(go.ID());
+        const u32 mapped = xrr_local_to_host_item_id(own);
+        s.item_id = (mapped != 0 && mapped != static_cast<u32>(own))
+            ? u16(-1)
+            : own;
+    }
 
     if (CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&go))
         s.ammo_count = ammo->m_boxCurr;

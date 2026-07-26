@@ -3,6 +3,8 @@
 #include "xrr_container_sync.h"
 #include "xrr_entity_release.h"
 #include "xrr_item_snapshot.h"
+#include "xrr_mirror_map.h"     // adopt-by-id + fallback record (Wave 2 Stage 3)
+#include "xrr_possession.h"     // transfer / promote / contention telemetry
 #include "xrr_pda_sync.h"
 #include "../ai/xrr_ai_broadcast.h"   // XRR_BULK_CHUNK_BYTES
 #include "../net/xrr_net_manager.h"
@@ -467,6 +469,24 @@ static void container_release_item(u16 item_id)
     xrr_release_entity(item_id);
 }
 
+// True when `item_id`'s SERVER entity is still parented to `cont_id`.
+//
+// Wave 2 Stage 3: a container item is no longer destroyed when a peer takes
+// it — it is transferred into that peer's avatar. `getDestroy()` therefore
+// stops being the "already gone" signal, and the container's own client-side
+// list is a frame behind: Process_event_reject rewrites ID_Parent inline
+// (xrServer_process_event_reject.cpp:76, CLevel::Send → Server->OnMessage,
+// Level_network.cpp:305) while CInventoryBox::m_items is only erased when the
+// broadcast event drains (InventoryBox.cpp:70), and a burst of intents from one
+// peer is handled in a single dispatch drain. So the CSE is the only honest
+// answer here — deferred-state seam #5.
+static bool cse_child_of(u16 item_id, u16 cont_id)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    CSE_Abstract* se = alife ? alife->objects().object(item_id, true) : nullptr;
+    return se && se->ID_Parent == cont_id;
+}
+
 // ── Condition-baked container spawn ─────────────────────────────────────────
 // Spawn a container/corpse item with its condition/ammo/addon written into the
 // spawn packet, so the materialised online object never briefly appears at the
@@ -602,19 +622,66 @@ s32 xrr_container_contents_chunk(u16 host_id, bool is_corpse, bool last_chunk,
 }
 
 // ── Container reconciliation (C++ fast-path) ────────────────────────────────
-// Called from xrr_container_contents_chunk with the reassembled snapshot set,
-// builds a section→local-ids map from the local container, and reconciles:
+// Called from xrr_container_contents_chunk with the reassembled snapshot set.
+//
+// Wave 2 Stage 3: keyed by the SHARED id the snapshot now carries (§2), so a
+// stash of twenty identical ammo boxes pairs exactly instead of by
+// section-and-condition-within-2%. The section+condition pass survives only as
+// the fallback for a snapshot the host could not name (0xFFFF) — which no host
+// writer produces — and is logged when it fires.
 //   - matched pairs → snap.apply_to (covers condition/ammo/uses/addon/upgrades)
-//   - surplus host items → spawn + defer apply
+//   - surplus host items → spawn adopting the host id + defer apply
 //   - surplus peer items → release
 // is_corpse: true iterates CInventoryOwner::inventory(), trailing u32 is money;
 //            false iterates CInventoryBox::m_items, no money tail.
 
 namespace {
 
-void collect_peer_ids_by_section(CObject* cont_obj, bool is_corpse,
-                                 xr_map<xr_string, xr_vector<u16>>& out)
+// ── XRR_DIAG — TEMPORARY Stage 3 diagnostics ────────────────────────────────
+// Investigating the box-2011 CTD: a 1293-item stash reconciled as
+// `kept=1281 spawned=12 released=0`, i.e. 12 peer items were invisible to the
+// census, so they were neither matched nor released and 12 duplicates were
+// spawned. The log cannot currently distinguish which filter dropped them —
+// the pre-Stage-3 section-count pairing would have printed the same numbers.
+// Volume-capped: a join sweep reconciles the same stash from empty and must
+// not print one line per item.
+// REMOVE once the class is identified — and NOT in the same build as the fix.
+constexpr u32 XRR_DIAG_MAX_LINES = 24;
+
+struct CensusSkip { u16 id; const char* why; u16 parent; };
+
+// The container's live item ids, plus (diagnostics) everything the container
+// lists that did NOT qualify, with the reason. The three reasons are the whole
+// question: `no-object` and `not-an-item` are the pre-existing filter,
+// `no-cse` / `other-parent` are the Stage 3 one (deferred-state seam #5 — the
+// client-side list lags a frame behind a transfer, and Stage 3 transfers
+// instead of destroying).
+void collect_peer_item_ids(CObject* cont_obj, bool is_corpse, u16 cont_id,
+                           xr_vector<u16>& out, xr_vector<CensusSkip>& skipped)
 {
+    const CALifeSimulator* alife = ai().get_alife();
+    auto qualify = [&](u16 id, CObject* obj) -> bool
+    {
+        CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
+        if (!itm)
+        {
+            skipped.push_back({ id, obj ? "not-an-item" : "no-object", u16(-1) });
+            return false;
+        }
+        CSE_Abstract* se = alife ? alife->objects().object(id, true) : nullptr;
+        if (!se)
+        {
+            skipped.push_back({ id, "no-cse", u16(-1) });
+            return false;
+        }
+        if (se->ID_Parent != cont_id)
+        {
+            skipped.push_back({ id, "other-parent", se->ID_Parent });
+            return false;
+        }
+        return true;
+    };
+
     if (is_corpse)
     {
         CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj);
@@ -622,7 +689,8 @@ void collect_peer_ids_by_section(CObject* cont_obj, bool is_corpse,
         for (PIItem item : owner->inventory().m_all)
         {
             if (!item) continue;
-            out[item->object().cNameSect().c_str()].push_back(item->object().ID());
+            const u16 id = static_cast<u16>(item->object().ID());
+            if (qualify(id, &item->object())) out.push_back(id);
         }
     }
     else
@@ -630,13 +698,16 @@ void collect_peer_ids_by_section(CObject* cont_obj, bool is_corpse,
         CInventoryBox* box = smart_cast<CInventoryBox*>(cont_obj);
         if (!box) return;
         for (u16 item_id : box->m_items)
-        {
-            CObject* item_obj = Level().Objects.net_Find(item_id);
-            CInventoryItem* itm = item_obj ? smart_cast<CInventoryItem*>(item_obj) : nullptr;
-            if (!itm) continue;
-            out[itm->object().cNameSect().c_str()].push_back(item_id);
-        }
+            if (qualify(item_id, Level().Objects.net_Find(item_id)))
+                out.push_back(item_id);
     }
+}
+
+pcstr section_of(u16 id)
+{
+    CObject* obj = Level().Objects.net_Find(id);
+    CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
+    return itm ? itm->object().cNameSect().c_str() : "";
 }
 
 } // namespace
@@ -675,109 +746,229 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
         return;
     }
 
-    // --- Build peer index: section → list of local item IDs ---
-    xr_map<xr_string, xr_vector<u16>> peer_map;
-    collect_peer_ids_by_section(cont_obj, is_corpse, peer_map);
+    // --- Build the peer index, keyed by local item id ---
+    xr_vector<u16>         peer_ids;
+    xr_vector<CensusSkip>  skipped;      // XRR_DIAG
+    collect_peer_item_ids(cont_obj, is_corpse, local_id, peer_ids, skipped);
+
+    // XRR_DIAG: what the container LISTS vs what the server entity says it
+    // holds vs what qualified. A divergence between `listed` and `cse_children`
+    // is a stale client-side list; a non-empty `skipped` names the class that
+    // is going missing.
+    {
+        u32 listed = 0, cse_kids = 0;
+        if (is_corpse)
+        {
+            if (CInventoryOwner* o = smart_cast<CInventoryOwner*>(cont_obj))
+                listed = static_cast<u32>(o->inventory().m_all.size());
+        }
+        else if (CInventoryBox* b = smart_cast<CInventoryBox*>(cont_obj))
+            listed = static_cast<u32>(b->m_items.size());
+
+        const CALifeSimulator* al = ai().get_alife();
+        if (CSE_Abstract* cse = al ? al->objects().object(local_id, true) : nullptr)
+            cse_kids = static_cast<u32>(cse->children.size());
+
+        Msg("[xrRazom][diag] census id=%u corpse=%d: listed=%u cse_children=%u qualified=%u "
+            "skipped=%u host_sent=%u", local_id, is_corpse ? 1 : 0, listed, cse_kids,
+            static_cast<u32>(peer_ids.size()), static_cast<u32>(skipped.size()),
+            static_cast<u32>(host_items.size()));
+
+        u32 n = 0;
+        for (const CensusSkip& s : skipped)
+        {
+            if (n++ >= XRR_DIAG_MAX_LINES)
+            {
+                Msg("[xrRazom][diag]   (+%u more skipped)",
+                    static_cast<u32>(skipped.size()) - XRR_DIAG_MAX_LINES);
+                break;
+            }
+            Msg("[xrRazom][diag]   skip id=%u why=%-12s parent=%u sec=%s",
+                s.id, s.why, s.parent, section_of(s.id));
+        }
+    }
 
     // In-flight spawns for this container (queued by a previous reconcile /
     // delta PUT, not yet attached to m_items) count as present — otherwise two
     // CONTENTS for the same box drained back-to-back (a dirty broadcast queued
     // behind a join + the join sweep itself) double-spawn every item: the
     // second reconcile sees an empty box and spawns the full list again.
-    // Appended AFTER live ids so matched pairs consume live items first.
+    // This is deferred-state seam #4: the "current contents" capture has to
+    // include our own writes that have not materialised yet.
     xr_set<u16> pending_ids;
     {
         xr_set<u16> live_ids;
-        for (const auto& pm : peer_map)
-            for (u16 id : pm.second)
-                live_ids.insert(id);
+        for (u16 id : peer_ids) live_ids.insert(id);
         for (PendingItemProps& p : s_pending_props)
         {
             if (p.container_id != local_id) continue;
             if (live_ids.count(p.item_id)) continue;
-            peer_map[p.snap.section].push_back(p.item_id);
+            peer_ids.push_back(p.item_id);
             pending_ids.insert(p.item_id);
         }
     }
 
-    // --- Group host snapshots by section so we can pair them per section ---
-    xr_map<xr_string, xr_vector<XrrItemSnapshot*>> host_map;
-    for (XrrItemSnapshot& s : host_items)
-        host_map[s.section].push_back(&s);
+    // Local id → its section, so an id match can be section-verified (an id
+    // alone is only trustworthy while identity holds).
+    xr_map<u16, xr_string> peer_sec;
+    for (u16 id : peer_ids)
+    {
+        if (pending_ids.count(id))
+        {
+            for (const PendingItemProps& p : s_pending_props)
+                if (p.item_id == id) { peer_sec[id] = p.snap.section; break; }
+        }
+        else
+            peer_sec[id] = section_of(id);
+    }
 
     CGameObject* go = smart_cast<CGameObject*>(cont_obj);
     Fvector pos  = cont_obj->Position();
     u32     lvid = go ? go->ai_location().level_vertex_id() : 0;
     u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
 
-    u32 kept = 0, spawned = 0, released = 0;
+    u32 kept = 0, spawned = 0, released = 0, fuzzy = 0, adopt_fail = 0;
 
-    for (auto& hm : host_map)
+    // Pass 1 — pair by SHARED id (identity, or a fallback mirror the map
+    // translates). This is what makes a take-all burst of twenty identical
+    // ammo boxes trivially correct.
+    xr_set<u16>  matched_peer;
+    xr_vector<XrrItemSnapshot*> unmatched_host;
+    unmatched_host.reserve(host_items.size());
+
+    for (XrrItemSnapshot& s : host_items)
     {
-        const xr_string& section = hm.first;
-        xr_vector<XrrItemSnapshot*>& host_entries = hm.second;
-
-        auto peer_it = peer_map.find(section);
-        xr_vector<u16>* peer_ids = (peer_it != peer_map.end()) ? &peer_it->second : nullptr;
-        const u32 peer_count = peer_ids ? static_cast<u32>(peer_ids->size()) : 0;
-        const u32 keep_count = std::min(static_cast<u32>(host_entries.size()), peer_count);
-
-        // Matched pairs — apply snapshot in-place. A pending (not yet attached)
-        // item can't be applied to; refresh its queued snapshot instead so the
-        // deferred apply lands the newest host values.
-        for (u32 i = 0; i < keep_count; ++i)
+        u16 want = u16(-1);
+        if (s.item_id != u16(-1))
         {
-            ++kept;
-            const u16 peer_id = (*peer_ids)[i];
-            if (pending_ids.count(peer_id))
-            {
-                for (PendingItemProps& p : s_pending_props)
-                    if (p.item_id == peer_id) { p.snap = *host_entries[i]; break; }
-                continue;
-            }
-            CObject* obj = Level().Objects.net_Find(peer_id);
-            if (CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr)
-                host_entries[i]->apply_to(itm);
+            const u16 mapped = xrr_host_to_local_item_id(s.item_id);
+            const u16 cand   = (mapped != u16(-1)) ? mapped : s.item_id;
+            auto sec_it = peer_sec.find(cand);
+            if (sec_it != peer_sec.end() && !matched_peer.count(cand)
+                && xr_strcmp(sec_it->second.c_str(), s.section.c_str()) == 0)
+                want = cand;
         }
+        if (want == u16(-1)) { unmatched_host.push_back(&s); continue; }
 
-        // Surplus host items — spawn (condition baked into the packet) + defer apply.
-        for (u32 i = keep_count; i < static_cast<u32>(host_entries.size()); ++i)
+        matched_peer.insert(want);
+        ++kept;
+        if (pending_ids.count(want))
         {
-            CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-            CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, *host_entries[i],
-                                                            pos, lvid, gvid, local_id);
-            if (se)
-            {
-                ++spawned;
-                xrr_defer_item_props(se->ID, std::move(*host_entries[i]), local_id);
-            }
+            // Not attached yet — refresh the queued snapshot so the deferred
+            // apply lands the newest host values.
+            for (PendingItemProps& p : s_pending_props)
+                if (p.item_id == want) { p.snap = s; break; }
+            continue;
         }
+        CObject* obj = Level().Objects.net_Find(want);
+        if (CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr)
+            s.apply_to(itm);
+    }
 
-        // Surplus peer items — release. Never release a pending id: its client
-        // spawn is still in flight (async-destroy-reselection CTD class). A
-        // genuinely-surplus pending item self-heals on the next reconcile once
-        // it has materialized as a live surplus.
-        if (peer_ids)
+    // XRR_DIAG: the entries pass 1 could not pair BY ID. Suppressed when
+    // everything is unmatched (a from-empty join sweep, where it says nothing).
+    // Each line answers "did the peer ever have this id, and where is it now".
+    if (!unmatched_host.empty() && unmatched_host.size() < host_items.size())
+    {
+        Msg("[xrRazom][diag] unmatched-by-id id=%u: %u of %u host entries",
+            local_id, static_cast<u32>(unmatched_host.size()),
+            static_cast<u32>(host_items.size()));
+        u32 n = 0;
+        for (XrrItemSnapshot* s : unmatched_host)
         {
-            for (u32 i = keep_count; i < peer_count; ++i)
+            if (n++ >= XRR_DIAG_MAX_LINES)
             {
-                if (pending_ids.count((*peer_ids)[i])) continue;
-                container_release_item((*peer_ids)[i]);
-                ++released;
+                Msg("[xrRazom][diag]   (+%u more unmatched)",
+                    static_cast<u32>(unmatched_host.size()) - XRR_DIAG_MAX_LINES);
+                break;
             }
-            peer_map.erase(peer_it);
+            const u16 mapped = xrr_host_to_local_item_id(s->item_id);
+            const CALifeSimulator* al = ai().get_alife();
+            CSE_Abstract* se = (al && s->item_id != u16(-1))
+                ? al->objects().object(s->item_id, true) : nullptr;
+            Msg("[xrRazom][diag]   unmatched host_id=%u sec=%s mapped_local=%u "
+                "local_cse=%s local_parent=%u",
+                s->item_id, s->section.c_str(), mapped,
+                se ? se->s_name.c_str() : "<none>", se ? se->ID_Parent : u16(-1));
         }
     }
 
-    // Peer-only sections — release everything (except in-flight spawns, above).
-    for (auto& pm : peer_map)
+    // Pass 2 — section+condition fallback for whatever pass 1 could not pair.
+    // Reachable only for a snapshot the host could not name (0xFFFF) or whose
+    // local mirror is gone; every firing is logged because Stage 5 deletes this
+    // once it measures zero.
+    for (XrrItemSnapshot* s : unmatched_host)
     {
-        for (u16 id : pm.second)
+        u16 want = u16(-1);
+        for (u16 id : peer_ids)
         {
-            if (pending_ids.count(id)) continue;
-            container_release_item(id);
-            ++released;
+            if (matched_peer.count(id)) continue;
+            auto sec_it = peer_sec.find(id);
+            if (sec_it == peer_sec.end()) continue;
+            if (xr_strcmp(sec_it->second.c_str(), s->section.c_str()) != 0) continue;
+            want = id;
+            break;
         }
+        if (want == u16(-1)) continue;
+
+        matched_peer.insert(want);
+        ++kept; ++fuzzy;
+        Msg("![xrRazom][possess] reconcile FUZZY: [%s] host id %u matched local %u in container %u",
+            s->section.c_str(), s->item_id, want, local_id);
+        if (pending_ids.count(want))
+        {
+            for (PendingItemProps& p : s_pending_props)
+                if (p.item_id == want) { p.snap = *s; break; }
+        }
+        else
+        {
+            CObject* obj = Level().Objects.net_Find(want);
+            if (CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr)
+                s->apply_to(itm);
+        }
+        // Consumed either way — pass 3 skips an empty section. Clearing only on
+        // the live branch would have let a pending match spawn a second copy.
+        s->section.clear();
+    }
+
+    // Pass 3 — surplus host items: spawn, adopting the host id so the mirror
+    // shares identity from birth (the §6 "not routable" row becomes routable
+    // here, by design). A failed probe keeps the fresh mint and records the
+    // mirror_map translation, which is what makes from_item report 0xFFFF for
+    // this item later.
+    for (XrrItemSnapshot* s : unmatched_host)
+    {
+        if (s->section.empty()) continue;                    // consumed by pass 2
+        CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+        const u16 adopt = xrr_adopt_host_id(s->item_id, s->section.c_str());
+        if (adopt == u16(-1) && s->item_id != u16(-1)) ++adopt_fail;
+        CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, *s, pos, lvid, gvid,
+                                                        local_id, adopt);
+        if (!se) continue;
+        ++spawned;
+        // XRR_DIAG: the last lines before the box-2011 CTD are these spawns, so
+        // they identify which entity's arrival preceded the crash. Capped —
+        // a from-empty join sweep runs this 1293 times.
+        if (spawned <= XRR_DIAG_MAX_LINES || (adopt != u16(-1) && se->ID != adopt))
+            Msg("[xrRazom][diag]   spawn #%u sec=%s host_id=%u adopt=%u -> got=%u into=%u",
+                spawned, s->section.c_str(), s->item_id, adopt,
+                static_cast<u32>(se->ID), local_id);
+        if (s->item_id != u16(-1) && se->ID != s->item_id)
+            xrr_mirror_map_record(s->item_id, static_cast<u16>(se->ID));
+        xrr_defer_item_props(se->ID, std::move(*s), local_id);
+    }
+
+    // Surplus peer items — release. Never release a pending id: its client
+    // spawn is still in flight (async-destroy-reselection CTD class). A
+    // genuinely-surplus pending item self-heals on the next reconcile once
+    // it has materialized as a live surplus.
+    for (u16 id : peer_ids)
+    {
+        if (matched_peer.count(id)) continue;
+        if (pending_ids.count(id)) continue;
+        xrr_mirror_map_erase_local(id);
+        container_release_item(id);
+        ++released;
     }
 
     // --- Corpse-only tail: money + death_dropped flag ---
@@ -798,23 +989,26 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
 
     xrr_schedule_container_refresh(local_id);
 
-    Msg("[xrRazom] reconcile_container: corpse=%d id=%u kept=%u spawned=%u released=%u pending=%u money=%u",
+    Msg("[xrRazom] reconcile_container: corpse=%d id=%u kept=%u spawned=%u released=%u pending=%u "
+        "fuzzy=%u adopt_fail=%u money=%u",
         is_corpse ? 1 : 0, local_id, kept, spawned, released,
-        static_cast<u32>(pending_ids.size()), is_corpse ? money : 0);
+        static_cast<u32>(pending_ids.size()), fuzzy, adopt_fail, is_corpse ? money : 0);
 }
 
 // ── Single-item container delta (C++ fast-path) ────────────────────────────
-// TAKE: find first item matching section + condition, release it.
-// PUT:  spawn item in container, defer property application.
+// TAKE: transfer the named item into the taking peer's avatar (fallback:
+//       section+condition match + release, pre-Stage-3 semantics).
+// PUT:  transfer the avatar-held item into the container (fallback: spawn).
 
 // Shared matcher — first live container item whose section matches the
-// snapshot and whose condition is within 2%. Used by TAKE and by the host
-// side of the addon-detach request (both resolve a peer-named item without
-// an id map).
+// snapshot and whose condition is within 2%. Stage 3 demotes it to the
+// fallback behind an id of 0xFFFF ("identity not shared for this item"); the
+// detach/unload intents still use it whenever the peer could not name an id.
 static u16 find_matching_container_item(CObject* cont_obj, u8 kind,
                                         const XrrItemSnapshot& snap)
 {
     const CALifeSimulator* alife_ro = ai().get_alife();
+    const u16 cont_id = static_cast<u16>(cont_obj->ID());
     auto matches = [&](u16 id) -> bool {
         CObject* obj = Level().Objects.net_Find(id);
         CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
@@ -826,6 +1020,8 @@ static u16 find_matching_container_item(CObject* cont_obj, u8 kind,
         if (obj->getDestroy())                                 return false;
         if (is_pending_release(id))                            return false;
         if (alife_ro && !alife_ro->objects().object(id, true)) return false;  // CSE already freed
+        // …and skip one already transferred out of this container (see above).
+        if (!cse_child_of(id, cont_id))                        return false;
         if (xr_strcmp(itm->object().cNameSect().c_str(), snap.section.c_str()) != 0)
             return false;
         float diff = itm->GetCondition() - snap.condition;
@@ -850,8 +1046,50 @@ static u16 find_matching_container_item(CObject* cont_obj, u8 kind,
     return u16(-1);
 }
 
+// Stage 3 primary resolve: the item the peer NAMED, inside the container it
+// named. Answered by that id alone — never chained into the position/section
+// matcher (Stage 2's lesson: a named id the host cannot honour means "not my
+// entity", not "find something similar"). Returns u16(-1) and reports the
+// contention when the entity exists but has already moved.
+static u16 container_item_by_id(u16 cont_id, u16 item_id, const char* section,
+                                const char* channel, bool report_contention = true)
+{
+    if (item_id == u16(-1)) return u16(-1);
+
+    const CALifeSimulator* alife = ai().get_alife();
+    CSE_Abstract* se = alife ? alife->objects().object(item_id, true) : nullptr;
+    if (!se) return u16(-1);                       // never had this id
+
+    // Section first, THEN parent. An unrelated entity wearing this id is an id
+    // collision, not contention — counting it as contention would poison the
+    // number Stage 6 is supposed to be built against.
+    if (section && *section && xr_strcmp(se->s_name.c_str(), section) != 0)
+    {
+        Msg("![xrRazom][possess] %s: id %u is %s here, sender says %s — id collision, ignored",
+            channel, item_id, se->s_name.c_str(), section);
+        return u16(-1);
+    }
+
+    if (se->ID_Parent != cont_id)
+    {
+        // The right item, in the wrong place: someone else's intent already
+        // moved it. Count the loser; act on nothing — the CSE parent IS the
+        // claim, and Stage 6 wants the measured frequency. Only the host counts:
+        // it is the only machine where the parent is authoritative.
+        if (report_contention)
+            xrr_note_possession_contended(channel, item_id, se->s_name.c_str(),
+                                          cont_id, se->ID_Parent);
+        return u16(-1);
+    }
+
+    CObject* obj = Level().Objects.net_Find(item_id);
+    if (!obj || obj->getDestroy()) return u16(-1);
+    return item_id;
+}
+
 void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
-                               const XrrItemSnapshot& snap)
+                               const XrrItemSnapshot& snap,
+                               u16 taker_avatar_id, u32 sender_conn)
 {
     CObject* cont_obj = Level().Objects.net_Find(local_cont_id);
     if (!cont_obj)
@@ -860,29 +1098,137 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
         return;
     }
 
+    // Two separate questions, and conflating them hid a case: `on_host` decides
+    // whether this machine owns the entity (so an unresolved named id owes the
+    // sender a corrective send), `can_move` additionally requires the sender's
+    // avatar to exist. A peer that sent CLIENT_READY but whose avatar has not
+    // materialised yet lands on `on_host && !can_move`: the take is still
+    // id-resolved, it just degrades to the pre-Stage-3 destroy.
+    XrrNetManager* net = XrrNetManager::get();
+    const bool on_host  = net && net->is_host();
+    const bool can_move = on_host && taker_avatar_id != u16(-1);
+
+    CGameObject* go = smart_cast<CGameObject*>(cont_obj);
+    Fvector pos  = cont_obj->Position();
+    u32     lvid = go ? go->ai_location().level_vertex_id() : 0;
+    u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
+
     if (action == 0) // TAKE
     {
+        // Resolve the id the sender named, inside the container it named. The
+        // host reads it verbatim (the wire id IS its entity); a peer relaying
+        // someone else's take translates through the mirror map first, for the
+        // items whose adoption fell back.
+        u16 wire = snap.item_id;
+        if (!on_host && wire != u16(-1))
+        {
+            const u16 mapped = xrr_host_to_local_item_id(wire);
+            if (mapped != u16(-1)) wire = mapped;
+        }
+        const u16 id = container_item_by_id(local_cont_id, wire, snap.section.c_str(),
+                                            "container-take", /*report_contention=*/on_host);
+        if (id != u16(-1))
+        {
+            // Possession change — the §2.1 channel collapse made physical: a
+            // container take and a ground pickup are now the same call. Only on
+            // the host, and only for the peer that asked: a relay describes
+            // another machine's player, whose local mirror we simply drop.
+            if (can_move)
+            {
+                if (xrr_transfer_item(id, taker_avatar_id, nullptr, nullptr))
+                    return;
+                Msg("![xrRazom][possess] container-take: %s(%u) -> avatar %u FAILED — "
+                    "legacy destroy, identity lost", snap.section.c_str(), id, taker_avatar_id);
+            }
+            // Mark BEFORE releasing so the next delta in the same burst can't
+            // re-select this id across the async destroy window.
+            mark_pending_release(id);
+            xrr_mirror_map_erase_local(id);
+            container_release_item(id);
+            return;
+        }
+
+        if (on_host && snap.item_id != u16(-1))
+        {
+            // A named id we could not honour. Never fall through to the
+            // section matcher (Stage 2's rule: a named id the host cannot
+            // honour means "not my entity", not "find something similar") —
+            // send the peer the real contents instead, the same recovery
+            // detach and unload already use.
+            Msg("![xrRazom][possess] container-take: id %u (%s) unresolved in container %u — "
+                "corrective send", snap.item_id, snap.section.c_str(), local_cont_id);
+            if (sender_conn)
+                xrr_schedule_deferred_box_send(static_cast<HSteamNetConnection>(sender_conn),
+                                               local_cont_id, false, kind, false);
+            return;
+        }
+
+        // Either the sender told us identity is not shared for this item
+        // (0xFFFF) or we are a peer whose mirror of it never materialised.
+        // Pre-Stage-3 semantics, logged because Stage 5 deletes this at zero.
+        Msg("![xrRazom][possess] container-take FUZZY: [%s] id %u in container %u (on_host=%d)",
+            snap.section.c_str(), snap.item_id, local_cont_id, on_host ? 1 : 0);
         const u16 found_id = find_matching_container_item(cont_obj, kind, snap);
         if (found_id != u16(-1))
         {
-            // Mark BEFORE releasing so the next delta in the same burst can't
-            // re-select this id across the async destroy window.
             mark_pending_release(found_id);
+            xrr_mirror_map_erase_local(found_id);
             container_release_item(found_id);
         }
     }
     else if (action == 1) // PUT
     {
-        CGameObject* go = smart_cast<CGameObject*>(cont_obj);
-        Fvector pos  = cont_obj->Position();
-        u32     lvid = go ? go->ai_location().level_vertex_id() : 0;
-        u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
+        if (can_move && snap.item_id != u16(-1))
+        {
+            // Arm 1: the avatar holds the entity (join gear, a ground pickup, a
+            // previous container take) → transfer it into the container with the
+            // mandatory §4.5 refresh. Mark the id BEFORE the move: the
+            // GE_TRADE_BUY lands in CInventoryBox::OnEvent → xrr_on_box_item_added
+            // (InventoryBox.cpp:45), and this is a tracked delta that the peers
+            // already received — the full-contents push would be redundant.
+            // (The world-item channel's own transient is suppressed inside
+            // xrr_transfer_item, which owns that discipline for every
+            // owner→owner move.)
+            if (xrr_avatar_holds_item(taker_avatar_id, snap.item_id, snap.section.c_str()))
+            {
+                s_suppressed_items[snap.item_id] = Device.dwTimeGlobal;
+                if (xrr_transfer_item(snap.item_id, local_cont_id, nullptr, &snap))
+                    return;
+                Msg("![xrRazom][possess] container-put: %s(%u) avatar %u -> container %u FAILED "
+                    "— falling back to a fresh spawn", snap.section.c_str(), snap.item_id,
+                    taker_avatar_id, local_cont_id);
+                s_suppressed_items.erase(snap.item_id);
+            }
+            else
+            {
+                // Arm 2: no entity behind the id — the peer minted this item
+                // itself from its lease pool (bolt, craft, unload spill). Promote
+                // the reservation into a real entity, parented to the container.
+                CSE_Abstract* se = xrr_promote_leased_id(snap.item_id, snap, pos, lvid, gvid,
+                                                         local_cont_id);
+                if (se)
+                {
+                    xrr_defer_item_props(se->ID, snap, local_cont_id);
+                    s_suppressed_items[se->ID] = Device.dwTimeGlobal;
+                    return;
+                }
+                Msg("![xrRazom][possess] container-put: promote of id %u (%s) FAILED — "
+                    "falling back to a fresh spawn", snap.item_id, snap.section.c_str());
+            }
+        }
 
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-        CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, local_cont_id);
+        // Peer side (and the host's fallback): adopt the id the snapshot names so
+        // the mirror shares identity; a failed probe keeps the old fresh-mint plus
+        // a mirror_map record, which is what makes from_item report 0xFFFF for it.
+        const u16 adopt = xrr_adopt_host_id(snap.item_id, snap.section.c_str());
+        CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
+                                                        local_cont_id, adopt);
         if (se)
         {
             xrr_defer_item_props(se->ID, snap, local_cont_id);
+            if (snap.item_id != u16(-1) && se->ID != snap.item_id)
+                xrr_mirror_map_record(snap.item_id, static_cast<u16>(se->ID));
             // This item entered the box via a tracked CONTAINER_DELTA PUT (already
             // broadcast to peers). Mark it so the GE_OWNERSHIP_TAKE that fires when
             // it materializes doesn't trigger a redundant full-contents push.
@@ -987,7 +1333,14 @@ void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
     // missing on its side. Deferred (not immediate) so a duplicate request
     // arriving right behind a successful one serializes the settled post-
     // detach box, not the mid-swap state.
-    const u16 wpn_id = find_matching_container_item(cont_obj, kind, snap);
+    //
+    // Stage 3: the id resolves the weapon exactly (two identical scoped rifles
+    // in one stash were the tolerance matcher's failure class); the section
+    // matcher is the fallback for an item whose identity is not shared.
+    u16 wpn_id = container_item_by_id(cont_id, snap.item_id, snap.section.c_str(),
+                                      "container-detach");
+    if (wpn_id == u16(-1))
+        wpn_id = find_matching_container_item(cont_obj, kind, snap);
     static const char* const typ_names[] = { "scope", "sil", "gl" };
 
     if (wpn_id == u16(-1) || typ > 2)
@@ -1090,7 +1443,11 @@ void xrr_host_container_unload(HSteamNetConnection sender, u8 kind, u16 cont_id,
         return;
     }
 
-    const u16 wpn_id = find_matching_container_item(cont_obj, kind, snap);
+    // Stage 3: id first (see the detach path), section+condition as fallback.
+    u16 wpn_id = container_item_by_id(cont_id, snap.item_id, snap.section.c_str(),
+                                      "container-unload");
+    if (wpn_id == u16(-1))
+        wpn_id = find_matching_container_item(cont_obj, kind, snap);
     CObject* wpn_obj = (wpn_id != u16(-1)) ? Level().Objects.net_Find(wpn_id) : nullptr;
     CWeaponMagazined* wm = wpn_obj ? smart_cast<CWeaponMagazined*>(wpn_obj) : nullptr;
     if (!wm)
