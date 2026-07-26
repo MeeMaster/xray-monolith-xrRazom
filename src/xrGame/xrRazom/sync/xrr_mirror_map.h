@@ -42,7 +42,6 @@ void xrr_mirror_map_clear     ();
 // online entries, alife->release for offline ones) and clears the map.
 // Safe to call from both world-items and world-objects clear paths — second
 // caller is a no-op because the map is empty.
-void xrr_mirror_map_release_all();
 
 // ── ID translation helpers (canonical bridge between the two address spaces)
 //

@@ -1443,9 +1443,16 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     {
         // Same stale-map cleanup the ground-pickup path does below: a container
         // mirror whose adoption fell back carries a mirror_map entry describing
-        // it as the host's container item. It is in our inventory now, so the
-        // entry is stale — and worse, xrr_mirror_map_release_all() at session
-        // teardown would GE_DESTROY an item the player is carrying.
+        // it as the host's container item, and that entry now describes an item
+        // in our own inventory.
+        //
+        // Its second reason is GONE: session teardown no longer releases what
+        // the map names (xrr_world_items_clear), so nothing here is protecting a
+        // carried item from being destroyed. What remains is a defect — for an
+        // adopt-FAILED item this erase also deletes the proof that identity was
+        // never shared, so XrrItemSnapshot::from_item reports the local id as
+        // shared from here on. Removing the erase is the fix; left in place for
+        // now because it is a behaviour change of its own.
         xrr_mirror_map_erase_local(obj_id);
 
         const XrrItemSnapshot snap = XrrItemSnapshot::from_item(item);

@@ -265,9 +265,24 @@ void xrr_world_items_update()
 
 void xrr_world_items_clear()
 {
-    // Shared map release — also covers non-item world-object mirrors.
-    // Idempotent: second caller (xrr_world_objects_clear) sees empty map.
-    xrr_mirror_map_release_all();
+    // Drop the map; do NOT release what it names.
+    //
+    // This ran only from end_session, and every path that reaches end_session
+    // with a live world kicks the peer to the main menu a frame or two later:
+    // OnSessionLost and OnSessionReset both end in exec_console_cmd("disconnect")
+    // (xrr_net_client.script), both guarded by `if not level.present() then
+    // return end`, and the quit paths disconnect or quit outright. The remaining
+    // entry points (a failed connect dialog, the faction screen) have no world at
+    // all. So the engine's own net_Stop/Unload destroys these entities moments
+    // later — exactly as it already does for mirrors at every level teardown,
+    // where reset_level_state deliberately releases nothing for the same reason.
+    //
+    // Releasing them by hand first was doing the engine's job early, on ids the
+    // player might still be holding — which is why xrr_on_actor_item_take had to
+    // erase a mirror_map entry the moment an item entered the peer's inventory,
+    // and that erase is what destroys the record that the item's identity was
+    // never shared.
+    xrr_mirror_map_clear();
     s_suppress.clear();
     s_pending_fixups.clear();
     s_pending_rejects.clear();

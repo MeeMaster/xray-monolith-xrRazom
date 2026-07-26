@@ -1,7 +1,6 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_mirror_map.h"
-#include "xrr_entity_release.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -121,31 +120,6 @@ void xrr_mirror_map_clear()
     s_host_to_local.clear();
     s_local_to_host.clear();
     s_diag_released.clear();   // XRR_DIAG — per-world-entry, like the map itself
-}
-
-void xrr_mirror_map_release_all()
-{
-    if (s_host_to_local.empty()) return;
-
-    const CALifeSimulator* alife_c = ai().get_alife();
-    if (!alife_c)
-    {
-        xrr_mirror_map_clear();
-        return;
-    }
-    u32 destroyed = 0;
-    for (const auto& kv : s_host_to_local)
-    {
-        const u16 cid = kv.second;
-        if (!alife_c->objects().object(cid, true)) continue;
-        xrr_release_entity(cid);   // online → GE_DESTROY, offline → release
-        ++destroyed;
-    }
-
-    if (destroyed)
-        Msg("[xrRazom] mirror_map_release_all: released %u entries", destroyed);
-
-    xrr_mirror_map_clear();
 }
 
 // ── ID translation ───────────────────────────────────────────────────────

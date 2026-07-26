@@ -44,7 +44,8 @@ void xrr_handle_join_objects_auth  (XrrReader& rd);
 void xrr_world_objects_tick();
 
 // Peer-side: clear partial-receive accumulator state, clear suppress map.
-// Released-entity teardown is handled centrally via xrr_mirror_map_release_all
+// Entity teardown is the engine's: session end kicks the peer to the menu and
+// net_Stop/Unload destroys these mirrors, so this only drops bookkeeping
 // (called by xrr_world_items_clear); this function does NOT touch the map.
 void xrr_world_objects_clear();
 
