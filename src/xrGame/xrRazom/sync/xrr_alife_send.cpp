@@ -699,7 +699,17 @@ void xrr_on_alife_entity_release(class CSE_Abstract* se)
             Msg("![xrRazom][diag] ADOPTED-ENTITY RELEASED id=%u now=%s adopted_for=%s parent=%u",
                 static_cast<u32>(se->ID), se->s_name.c_str(), adopted_for.c_str(),
                 static_cast<u32>(se->ID_Parent));
-            LogStackTrace("![xrRazom][diag]   release call stack:", true);
+            // Capped like the reject tap (xrr_world_items.cpp:450). This was
+            // written when "adopted id" meant a container mirror and nothing
+            // released those in bulk, so an uncapped stack walk was free. Wave 2
+            // Stage 4 adopts a trader's whole stock and then legitimately
+            // releases it on the next restock: 529 releases in one frame became
+            // 529 symbolised walks against a 27 MB PDB and froze the peer for
+            // ~3 minutes (gate round 3). The first few stacks answer "who
+            // releases it", which is all this tap was ever for.
+            static u32 s_diag_release_stacks = 0;
+            if (s_diag_release_stacks++ < 4)
+                LogStackTrace("![xrRazom][diag]   release call stack:", true);
         }
     }
 
