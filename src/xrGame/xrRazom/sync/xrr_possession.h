@@ -114,6 +114,14 @@ void xrr_drop_all_gear_reservations();
 // re-reserves from on the next CLIENT_READY.
 void xrr_forget_gear_reservations();
 
+// Host: re-take every recorded gear id at the alife-load seam — the instant the
+// rebuilt generator exists and before anything else can mint from it. This is
+// where the transition-continuity rule is actually enforced;
+// xrr_reserve_recorded_gear_ids at CLIENT_READY is only a second chance and
+// no-ops after this. Measured: 0 of 5278 ids taken here vs 69 taken by
+// CLIENT_READY, i.e. the whole avoidable class of identity loss.
+void xrr_reserve_gear_ids_at_alife_load();
+
 // Host: queue the avatar's inventory materialisation. NOT done inline at
 // CLIENT_READY: spawn_peer_proxy's switch_online only QUEUES the avatar's
 // client object on the game-event queue, so net_Find is still null when

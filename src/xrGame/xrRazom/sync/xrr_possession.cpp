@@ -263,6 +263,35 @@ namespace
 {
     xr_map<xr_string, u32> s_contended;   // channel → count
     u32                    s_contended_total{ 0 };
+
+    // ── Stage 5 MEASUREMENT (temporary, no behaviour change) ─────────────────
+    // The Stage 4 gate measured 3 identity losses at one transition but could
+    // not say WHO took the id, and that decides the fix: an occupant that is
+    // save-resident (spawn_id != -1, or present the instant the save finishes
+    // loading) cannot be avoided by reserving earlier, while a level-start
+    // runtime mint can. s_gear_taken_* separate exactly those two.
+    u32 s_gear_taken_at_ready{ 0 };   // taken by CLIENT_READY (today's seam)
+    u32 s_gear_taken_at_load { 0 };   // already taken the instant alife load returned
+    u32 s_gear_probed_at_load{ 0 };
+    u32 s_materialize_lost   { 0 };   // items that actually lost identity
+
+    // Name whoever holds `id`, for the two collision reports. Mirrors the
+    // adopt-fallback probe in xrr_mirror_map.cpp: an alife entity (section +
+    // spawn id say which class of squatter) vs. a bare generator reservation.
+    void describe_id_occupant(u16 id, char* out, size_t cap)
+    {
+        const CALifeSimulator* alife = ai().get_alife();
+        CSE_Abstract* occ = alife ? alife->objects().object(id, true) : nullptr;
+        if (!occ)
+        {
+            xr_strcpy(out, cap, "reserved, NO entity (runtime mint or lease pool)");
+            return;
+        }
+        xr_sprintf(out, cap, "%s spawn_id=%d parent=%u",
+                   occ->s_name.c_str(),
+                   occ->m_tSpawnID == ALife::_SPAWN_ID(-1) ? -1 : int(occ->m_tSpawnID),
+                   occ->ID_Parent);
+    }
 }
 
 void xrr_note_possession_contended(const char* channel, u16 item_id, pcstr section,
@@ -278,17 +307,24 @@ void xrr_note_possession_contended(const char* channel, u16 item_id, pcstr secti
 
 void xrr_dump_possession_telemetry(const char* tag)
 {
-    if (s_contended.empty())
-    {
-        Msg("[xrRazom][possess] contention telemetry (%s): 0 contended intents", tag);
-        return;
-    }
     Msg("[xrRazom][possess] contention telemetry (%s): %u contended intents",
         tag, s_contended_total);
     for (const auto& kv : s_contended)
         Msg("[xrRazom][possess]   %-16s %u", kv.first.c_str(), kv.second);
     s_contended.clear();
     s_contended_total = 0;
+
+    // Stage 5 MEASUREMENT. The two "taken" figures are the whole question: if
+    // at-load stays 0 while at-ready climbs, every collision is opened by the
+    // host's own level-start mints and moving the reservation to the alife-load
+    // seam removes the class. If at-load matches at-ready, the occupants are
+    // save-resident and only the materialise fallback can help.
+    Msg("[xrRazom][possess] gear-id census (%s): reserved_at_load=%u taken_at_load=%u "
+        "taken_at_ready=%u not_materialised=%u",
+        tag, s_gear_probed_at_load, s_gear_taken_at_load,
+        s_gear_taken_at_ready, s_materialize_lost);
+    s_gear_taken_at_ready = s_gear_taken_at_load = 0;
+    s_gear_probed_at_load = s_materialize_lost = 0;
 }
 
 // ── Stage 1: avatar real inventory (§4.4) ────────────────────────────────────
@@ -432,7 +468,19 @@ u32 xrr_reserve_recorded_gear_ids(u64 netid)
     {
         if (kv.first > 0xFFFFu) continue;
         const u16 id = static_cast<u16>(kv.first);
-        if (!Level().Server->xrr_id_is_free(id)) { ++taken; continue; }
+        if (!Level().Server->xrr_id_is_free(id))
+        {
+            // Stage 5 MEASUREMENT: name the squatter. Compare against the
+            // at-alife-load probe — anything taken here but free there was
+            // minted by the host's own level start, i.e. avoidable.
+            char who[192];
+            describe_id_occupant(id, who, sizeof(who));
+            Msg("![xrRazom][possess] gear id %u (%s) already taken at CLIENT_READY — occupant %s",
+                id, kv.second.section.c_str(), who);
+            ++taken;
+            ++s_gear_taken_at_ready;
+            continue;
+        }
         Level().Server->PerformIDgen(id);
         rec.reserved.push_back(id);
     }
@@ -499,10 +547,13 @@ u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& p
         {
             // Cross-level re-materialize whose recorded id was taken by the
             // reloaded world. Identity for this item is lost — loud, counted.
-            Msg("![xrRazom][possess] materialize: id %u (%s) taken on host — fresh mint, identity lost",
-                want, snap.section.c_str());
+            char who[192];
+            describe_id_occupant(want, who, sizeof(who));
+            Msg("![xrRazom][possess] materialize: id %u (%s) taken on host — fresh mint, identity lost "
+                "(occupant %s)", want, snap.section.c_str(), who);
             request = u16(-1);
             ++fallback;
+            ++s_materialize_lost;
         }
 
         CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
@@ -593,6 +644,69 @@ void xrr_forget_gear_reservations()
     if (n)
         Msg("[xrRazom][possess] forgetting %u gear reservation(s) after alife load — the rebuilt "
             "generator never allocated them (id records kept for continuity)", n);
+}
+
+// Host: re-take every recorded gear id the instant the new generator exists.
+//
+// This runs from xrr_on_alife_load, i.e. the moment CALifeStorageManager::load
+// returns (alife_update_manager.cpp:318). That is the earliest point at which a
+// reservation can mean anything, and the only point at which it is guaranteed to
+// succeed: every saved object was just re-run through PerformIDgen
+// (alife_storage_manager.cpp:157), so the generator's allocated set is EXACTLY
+// the save's ids, and nothing else has minted yet — Level().OnAlifeSimulatorLoaded()
+// is the next statement. Avatar-held gear is flCanSave=FALSE, so it is never in
+// the save; every recorded id is therefore free here by construction.
+//
+// It used to run at CLIENT_READY instead (xrr_reserve_recorded_gear_ids, still
+// called there as a no-op second chance). Measured across a 7-entry session:
+// 0 of 5278 recorded ids were taken at THIS seam, while 69 had been taken by
+// CLIENT_READY — the host's own level start mints into the free list in between,
+// and every one of those 69 cost an item its identity silently (the host re-keyed
+// its record and the peer was never told). Deferred-state seam #2: a reservation
+// belongs to one generator instance, so it has to be re-made the instant that
+// instance appears, not a join later.
+void xrr_reserve_gear_ids_at_alife_load()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !g_pGameLevel || !Level().Server) return;
+
+    for (auto& rec_kv : s_possession)
+    {
+        PeerPossession& rec = rec_kv.second;
+        if (rec.inventory.empty()) continue;
+        // xrr_forget_gear_reservations() runs immediately before us at this same
+        // seam, so `reserved` is empty and nothing here can double-reserve.
+        if (!rec.reserved.empty()) continue;
+
+        u32 taken = 0;
+        rec.reserved.reserve(rec.inventory.size());
+        for (const auto& kv : rec.inventory)
+        {
+            if (kv.first > 0xFFFFu) continue;
+            const u16 id = static_cast<u16>(kv.first);
+            if (!Level().Server->xrr_id_is_free(id))
+            {
+                // Save-resident: the loaded world legitimately owns this id.
+                // Unavoidable by ordering — the materialise fallback handles it.
+                ++taken;
+                ++s_gear_taken_at_load;
+                if (taken <= 8)
+                {
+                    char who[192];
+                    describe_id_occupant(id, who, sizeof(who));
+                    Msg("![xrRazom][possess] gear id %u (%s) already taken AT ALIFE LOAD — occupant %s",
+                        id, kv.second.section.c_str(), who);
+                }
+                continue;
+            }
+            Level().Server->PerformIDgen(id);
+            rec.reserved.push_back(id);
+            ++s_gear_probed_at_load;
+        }
+        Msg("[xrRazom][possess] gear ids re-taken at alife load: peer %llu — %u reserved, "
+            "%u already owned by the loaded save", rec_kv.first,
+            (u32)rec.reserved.size(), taken);
+    }
 }
 
 void xrr_record_avatar_item(u64 netid, u16 avatar_id, u16 item_id,
