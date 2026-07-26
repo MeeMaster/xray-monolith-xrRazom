@@ -61,7 +61,8 @@ static void apply_refresh(CSE_Abstract* se, CInventoryItem* itm,
 // ── The transfer helper (§1.2) ───────────────────────────────────────────────
 
 bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
-                       const XrrItemSnapshot* refresh)
+                       const XrrItemSnapshot* refresh,
+                       u32 world_lvid, u16 world_gvid)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return false;
@@ -84,8 +85,14 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
         return false;
     }
 
-    CObject* cur_parent = obj->H_Parent();
-    const u16 cur_parent_id = cur_parent ? static_cast<u16>(cur_parent->ID()) : u16(-1);
+    // Parentage comes from the SERVER entity, never from the client object.
+    // Process_event_ownership / _reject rewrite ID_Parent synchronously
+    // (xrServer_process_event_ownership.cpp:88, xrServer_process_event_reject
+    // .cpp:76), but the CObject's H_Parent() only catches up when the broadcast
+    // event is drained from the game-event queue — a frame later. Two possession
+    // messages from one peer arrive in the same dispatch drain, so H_Parent()
+    // here would describe the world as it was before the previous one.
+    const u16 cur_parent_id = se_abs->ID_Parent;
 
     if (cur_parent_id == new_parent)
     {
@@ -116,7 +123,7 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
             Msg("![xrRazom][possess] transfer %u: world destination needs a position", item_id);
             return false;
         }
-        if (!cur_parent)
+        if (cur_parent_id == u16(-1))
         {
             Msg("![xrRazom][possess] transfer %u: already a world item — no-op", item_id);
             return false;
@@ -130,6 +137,25 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
         CGameObject::u_EventGen(PP, GE_CHANGE_POS, item_id);
         PP.w_vec3(*world_pos);
         CGameObject::u_EventSend(PP);
+
+        // Place the SERVER entity too. Both events above are processed
+        // synchronously (CLevel::Send → Server->OnMessage, Level_network.cpp:307),
+        // so by now the engine's detach has copied the PARENT's placement onto the
+        // item (CSE_ALifeDynamicObject::detach, alife_trader_abstract.cpp:138) and
+        // GE_CHANGE_POS has moved only the live physics shell
+        // (inventory_item.cpp:281). Nothing will ever reconcile the two in this
+        // game type: CInventoryItem::net_Export returns immediately under
+        // IsGameTypeSingle (inventory_item.cpp:648) and
+        // CSE_ALifeInventoryItem::UPDATE_Read bails on the resulting zero item
+        // count (xrServer_Objects_ALife_Items.cpp:200) — the o_Position write at
+        // :232 is unreachable. write_item_fields broadcasts exactly these fields,
+        // and a host save serializes them, so they are ours to set.
+        if (CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se_abs))
+        {
+            dyn->o_Position = *world_pos;
+            if (world_lvid != u32(-1)) dyn->m_tNodeID  = world_lvid;
+            if (world_gvid != u16(-1)) dyn->m_tGraphID = world_gvid;
+        }
     }
     else
     {
@@ -139,7 +165,7 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
             Msg("![xrRazom][possess] transfer %u: destination %u not live", item_id, new_parent);
             return false;
         }
-        if (cur_parent)
+        if (cur_parent_id != u16(-1))
         {
             // owner/box → owner (vanilla transfer_item pair).
             NET_Packet P;
@@ -181,10 +207,20 @@ CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
     const u64 owner = xrr::idspace::host_lease_owner_of(id);
     if (!owner)
     {
-        // Desync: the peer named an id we never leased (or a stale record).
-        // Fresh possession mint keeps the item real; the id divergence lands
-        // in the peer's probe+fallback exactly like today — telemetry only.
-        Msg("![xrRazom][possess] promote: id %u in no lease record — fresh mint instead", id);
+        // The peer named an id we never leased: a lease record dropped by a world
+        // reload, or an id the peer minted from its own generator after a starved
+        // draw. Identity is still worth keeping — the peer holds the item under
+        // this id and keys every later INV_ITEM_OP by it — so adopt the id
+        // whenever the generator says it is free. Only a taken id is a genuine
+        // identity loss; both branches stay loud (telemetry for Stage 5).
+        if (Level().Server->xrr_id_is_free(id))
+        {
+            Msg("![xrRazom][possess] promote: id %u (%s) in no lease record but free — adopted",
+                id, snap.section.c_str());
+            return xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, u16(-1), id);
+        }
+        Msg("![xrRazom][possess] promote: id %u (%s) in no lease record and TAKEN on host — "
+            "fresh mint, identity lost", id, snap.section.c_str());
         return xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, u16(-1));
     }
 
@@ -265,13 +301,22 @@ namespace
     }
 
     // The item's live object, but only when it is still held by `avatar_id`.
+    //
+    // "Held by" is decided on the SERVER entity. Process_event_reject clears
+    // ID_Parent synchronously (xrServer_process_event_reject.cpp:76) while the
+    // CObject keeps its H_Parent() until the broadcast event is drained from the
+    // game-event queue a frame later — and a peer's PLAYER_ITEM_DROP and the
+    // INV_ITEM_OP REMOVE behind it are handled in the SAME dispatch drain. Asking
+    // the client object made the REMOVE destroy the very entity the drop had just
+    // transferred to the ground (the item vanished host-side, 2026-07-26).
     CInventoryItem* avatar_held_item(u16 avatar_id, u16 item_id)
     {
         if (!g_pGameLevel || avatar_id == u16(-1)) return nullptr;
+        const CALifeSimulator* alife = ai().get_alife();
+        CSE_Abstract* se = alife ? alife->objects().object(item_id, true) : nullptr;
+        if (!se || se->ID_Parent != avatar_id) return nullptr;
         CObject* obj = Level().Objects.net_Find(item_id);
         if (!obj || obj->getDestroy()) return nullptr;
-        CObject* parent = obj->H_Parent();
-        if (!parent || parent->ID() != avatar_id) return nullptr;
         return smart_cast<CInventoryItem*>(obj);
     }
 }
@@ -498,6 +543,44 @@ void xrr_forget_gear_reservations()
     if (n)
         Msg("[xrRazom][possess] forgetting %u gear reservation(s) after alife load — the rebuilt "
             "generator never allocated them (id records kept for continuity)", n);
+}
+
+void xrr_record_avatar_item(u64 netid, u16 avatar_id, u16 item_id,
+                            const PeerInventoryItem& item)
+{
+    // Only what the avatar physically holds: a container/trade/gift ADD names an
+    // id with no host entity behind it (Stage 3), and recording those would make
+    // the next materialise spawn items the peer got through a channel that hasn't
+    // been migrated yet.
+    if (!avatar_held_item(avatar_id, item_id)) return;
+
+    auto rec_it = s_possession.find(netid);
+    if (rec_it == s_possession.end()) return;
+
+    PeerInventoryItem copy = item;
+    copy.peer_item_id = item_id;
+    rec_it->second.inventory[static_cast<u32>(item_id)] = std::move(copy);
+}
+
+void xrr_forget_avatar_item(u64 netid, u16 item_id)
+{
+    auto rec_it = s_possession.find(netid);
+    if (rec_it == s_possession.end()) return;
+    rec_it->second.inventory.erase(static_cast<u32>(item_id));
+}
+
+bool xrr_avatar_holds_item(u16 avatar_id, u16 item_id, pcstr section)
+{
+    CInventoryItem* itm = avatar_held_item(avatar_id, item_id);
+    if (!itm) return false;
+    if (section && *section && xr_strcmp(itm->object().cNameSect().c_str(), section) != 0)
+    {
+        Msg("![xrRazom][possess] avatar %u holds %s at id %u, not the %s the peer named — "
+            "id diverged, treating as not held", avatar_id,
+            itm->object().cNameSect().c_str(), item_id, section);
+        return false;
+    }
+    return true;
 }
 
 bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason)

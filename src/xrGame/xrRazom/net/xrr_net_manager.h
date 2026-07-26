@@ -190,10 +190,12 @@ public:
     // PLAYER_TAG; payload is pre-built by xrr_chat.cpp.
     void rpc_player_chat(const xr_vector<u8>& payload,
                          HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
+    // Possession intents (Wave 2 Stage 2) — both addressed by the shared id; see
+    // PLAYER_ITEM_DROP / PLAYER_ITEM_PICKUP in xrr_net_rpc.h.
     void rpc_player_item_drop(const XrrItemSnapshot& snap, float x, float y, float z,
-                              u32 lvid, u16 gvid, u32 peer_local_id);
+                              u32 lvid, u16 gvid, u32 shared_id);
     void rpc_player_item_pickup(pcstr section, float x, float y, float z,
-                                u32 host_item_id = 0);
+                                u32 shared_id = 0);
     void request_entity_despawn(u16 se_id);
     void block_info_portion(pcstr name);
     bool is_blocked_info_portion(pcstr name) const;

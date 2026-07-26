@@ -1104,13 +1104,13 @@ void XrrNetManager::rpc_player_chat(const xr_vector<u8>& payload,
 }
 
 void XrrNetManager::rpc_player_item_drop(const XrrItemSnapshot& snap, float x, float y,
-                                          float z, u32 lvid, u16 gvid, u32 peer_local_id)
+                                          float z, u32 lvid, u16 gvid, u32 shared_id)
 {
     XrrWriter w;
     w.w_f32(x); w.w_f32(y); w.w_f32(z);
     w.w_u32(lvid);
     w.w_u16(gvid);
-    w.w_u32(peer_local_id);
+    w.w_u32(shared_id);
     // Full item snapshot LAST (variable length). Carries section, condition,
     // addons, upgrades, ammo AND the per-item se_object blob (from_item captured
     // it), so the host's materialised world copy is CSE-baked fully-formed —
@@ -1121,12 +1121,12 @@ void XrrNetManager::rpc_player_item_drop(const XrrItemSnapshot& snap, float x, f
 }
 
 void XrrNetManager::rpc_player_item_pickup(pcstr section, float x, float y, float z,
-                                            u32 host_item_id)
+                                            u32 shared_id)
 {
     XrrWriter w;
     w.w_str(section);
     w.w_f32(x); w.w_f32(y); w.w_f32(z);
-    w.w_u32(host_item_id);
+    w.w_u32(shared_id);
     send_up_or_fanout(XrrMsgType::PLAYER_ITEM_PICKUP, w.buf);
 }
 
@@ -1366,19 +1366,22 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
             if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
                 ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
 
-    // World-item channel: host materializes the alife item so other peers see it.
-    // Full snapshot — the host bakes it into the spawned CSE, so a dropped
-    // modified weapon keeps addons/upgrades/ammo through a host save-load.
-    // Passing peer_item_id lets host echo WORLD_ITEM_LINK_LOCAL so this peer can
-    // record host_id ↔ peer_local_id and resolve later WORLD_ITEM_REMOVE for it.
+    // World-item channel (Wave 2 Stage 2): the id is the SHARED id, so the host
+    // transfers its avatar-held entity out to the world — or, for an item this
+    // peer minted itself, promotes the leased id into one. The full snapshot is
+    // the §4.5 refresh applied before the move becomes visible (and the spawn
+    // payload on the promotion arm), so a dropped modified weapon keeps
+    // addons/upgrades/ammo through a host save-load. No host→dropper echo is
+    // needed any more: the id never changed, so a later WORLD_ITEM_REMOVE for it
+    // resolves against our own entity through the handler's identity path.
     mgr->rpc_player_item_drop(XrrItemSnapshot::from_item(item), pos.x, pos.y, pos.z,
                               lvid, gvid, peer_item_id);
 
     // Delta-inventory channel: host updates PeerDb entry for this peer.
-    // TRANSFERRED — the item became a world item. Stage 2 turns the drop into a
-    // real transfer of the avatar-held entity, at which point the host's REMOVE
-    // handler finds it re-parented and stops destroying it; until then the drop
-    // channel mints its own world copy and the avatar's copy must go.
+    // TRANSFERRED, and now literally true — PLAYER_ITEM_DROP rides ahead of this
+    // on the same reliable stream, so by the time the host handles the REMOVE the
+    // entity is re-parented to the world and §1.5's parent test makes the destroy
+    // a no-op. Only consumed / depleted still destroy the avatar's copy.
     mgr->rpc_inv_item_remove(peer_item_id, XRR_INV_RM_TRANSFERRED);
 }
 
@@ -1438,10 +1441,32 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     }
 
     const Fvector& pos = item->object().Position();
-    u32 host_id = xrr_local_to_host_item_id(obj_id);
 
-    // World-item channel: host destroys the alife item the peer just picked up.
-    mgr->rpc_player_item_pickup(section, pos.x, pos.y, pos.z, host_id);
+    // Wave 2 Stage 2: the wire key is the SHARED id, and our own object id IS it
+    // — an adopted mirror records N→N, and an item this peer dropped earlier
+    // lives on the host at this very id. A mapping to a DIFFERENT id means
+    // adoption fell back for this mirror, so identity was never shared: send 0
+    // and let the host destroy its copy. Transferring it into the avatar there
+    // would key the entity by an id we will never send again (every later
+    // INV_ITEM_OP uses object().ID()), leaving a phantom in the avatar.
+    const u32 mapped  = xrr_local_to_host_item_id(obj_id);
+    u32       wire_id = static_cast<u32>(obj_id);
+    if (mapped != 0 && mapped != static_cast<u32>(obj_id))
+    {
+        Msg("![xrRazom][possess] pickup: local %u mirrors host %u (adoption fell back) — "
+            "identity not shared for this item", obj_id, mapped);
+        wire_id = 0;
+    }
+
+    // The mirror_map entry described a GROUND mirror; the item is in the actor's
+    // inventory now and its id is its identity. Leaving the entry behind is the
+    // §4.1 stale-map leak — nothing erased it before Stage 2, and a later
+    // WORLD_ITEM_SPAWN reusing that host id would refresh the wrong entity.
+    xrr_mirror_map_erase_local(obj_id);
+
+    // World-item channel: host moves its alife item into this peer's avatar
+    // (identity), or destroys it (fallback).
+    mgr->rpc_player_item_pickup(section, pos.x, pos.y, pos.z, wire_id);
 
     // Delta-inventory channel: host adds the item to PeerDb with full per-item
     // state (condition, magazine, addons, upgrades, uses) plus slot/place.

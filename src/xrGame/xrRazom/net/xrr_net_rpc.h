@@ -108,8 +108,18 @@ enum class XrrMsgType : u8
     // Payload: u32 host_grenade_id, u32 peer_local_grenade_id.
     PLAYER_GRENADE_LINK    = 0x31,
 
-    // Payload: f32 x,y,z, u32 lvid, u16 gvid, u32 peer_local_id, XrrItemSnapshot
-    // (full state incl. se blob — host bakes it into the spawned world-item CSE).
+    // Wave 2 Stage 2: both are possession intents addressed by the SHARED id
+    // (§2) — the peer sends its own CGameObject::ID(), which is host-reserved by
+    // construction for every id class (§1.1). The host moves ONE entity between
+    // the world and the peer's avatar; nothing is minted or destroyed on a
+    // possession change any more.
+    // DROP   payload: f32 x,y,z, u32 lvid, u16 gvid, u32 shared_id,
+    //                 XrrItemSnapshot (the §4.5 refresh applied before the move
+    //                 becomes visible; also the spawn payload when the id names a
+    //                 leased reservation that has to be promoted first).
+    // PICKUP payload: str section, f32 x,y,z, u32 shared_id (0 = the peer knows
+    //                 identity is not shared for this item → host destroys its
+    //                 copy the pre-Stage-2 way; x,y,z then drive the 4 m search).
     PLAYER_ITEM_DROP       = 0x32,  // player dropped an item on the ground
     PLAYER_ITEM_PICKUP     = 0x33,  // player picked up an item
     PLAYER_INVENTORY       = 0x34,  // peer → host: full inventory snapshot (recovery + on-demand)
@@ -118,9 +128,12 @@ enum class XrrMsgType : u8
 
     // INV_ITEM_OP — per-item delta keyed by peer_item_id.  Primary PeerDb-state
     // channel for inventory changes (PLAYER_INVENTORY heartbeat demoted to
-    // recovery-only).  Runs alongside PLAYER_ITEM_DROP/PICKUP, which remain the
-    // world-item channel (host materializes/destroys the ground item) — this is the
-    // separate PeerDb-state channel for the same drop/pickup events.
+    // recovery-only).  Runs alongside PLAYER_ITEM_DROP/PICKUP, which own the
+    // ENTITY half of the same event (host transfers the item between the world
+    // and the avatar) — this is the PeerDb-state half. Both ride the same
+    // reliable stream in that order, so an ADD never has to create an entity the
+    // pickup already moved, and a REMOVE that follows a drop finds the entity
+    // re-parented and leaves it alone (§1.5).
     // Payload: u8 op (0=ADD, 1=REMOVE, 2=MUTATE), u32 item_id, then op-specific body.
     // Wave 2 Stage 1: the key is the SHARED id (§2) — the peer's local
     // CGameObject::ID(), which is now host-reserved by construction for every
@@ -217,12 +230,13 @@ enum class XrrMsgType : u8
     WORLD_ITEM_SPAWN      = 0x5E,  // host → peers: ground item appeared (drop, spawn, online)
     WORLD_ITEM_REMOVE     = 0x5F,  // host → peers: ground item disappeared (pickup, destroy, offline)
 
-    // WORLD_ITEM_LINK_LOCAL — host echoes back the host-assigned alife ID for an
-    // item the dropper just sent via PLAYER_ITEM_DROP, so the dropper can record
-    // host_id ↔ peer_local_id in its world-items tracking maps.  Without this,
-    // host-side WORLD_ITEM_REMOVE for the dropper's item can't resolve to the
-    // dropper's local entity.  Payload: u32 host_id, u32 peer_local_id.
-    WORLD_ITEM_LINK_LOCAL = 0x60,
+    // Retired Wave 2 Stage 2 (was WORLD_ITEM_LINK_LOCAL): the host used to echo
+    // back the id it minted for a peer's drop so the dropper could map
+    // host_id ↔ peer_local_id. A drop is a transfer now — the id never changes,
+    // so the mapping it carried is the identity mapping and a later
+    // WORLD_ITEM_REMOVE resolves through the handler's section-verified identity
+    // path instead. Slot kept in place; nothing is ever renumbered.
+    XRR_RETIRED_0x60      = 0x60,
 
     // WORLD_OBJECT_SPAWN / _REMOVE — non-item dynamic visuals (debris, lamps,
     // generic physic props, vehicles — anything CSE_PHSkeleton-derived that isn't a

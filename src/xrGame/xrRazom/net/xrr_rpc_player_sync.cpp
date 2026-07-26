@@ -522,79 +522,171 @@ static void handle_player_died(XrrReader& rd, HSteamNetConnection sender,
 }
 
 // ── PLAYER_ITEM_DROP ─────────────────────────────────────────────────────────
-// Post-delta-arch: pure world-item-spawn channel.  PeerDb tracking moved to
-// INV_ITEM_OP REMOVE (handle_inv_item_op).  Kept because the host alife needs
-// to materialize the dropped item so the rest of the lobby can see and pick
-// it up — INV_ITEM_OP carries no position for that spawn.
+// Wave 2 Stage 2: a drop is a possession change, not a spawn. The u32 key is
+// the SHARED id (§2) and picks one of two arms:
 //
-// Carries the full XrrItemSnapshot (proto 53): the spawned world item is
-// permanent host alife, so its addons/upgrades/ammo must land on the CSE —
-// the old section+condition wire made every peer-dropped item materialise at
-// its section default (naked weapon after the host picked it up + saved).
+//   • the avatar already holds the entity (join gear, or an item this peer
+//     picked up off the ground) → refresh it from the snapshot (§4.5, mandatory
+//     on every transfer out) and transfer it to the world. The id never changes.
+//   • no entity yet — the peer minted this item itself from its lease pool
+//     (bolt, craft, and every container/trade acquisition until Stage 3) → the
+//     id is a bare host reservation, so promote it into a real entity (§1.4).
+//
+// The snapshot is unchanged from proto 53 and still carries everything the CSE
+// needs (addons/upgrades/ammo/se_object blob) — it is the refresh payload for
+// the first arm and the spawn payload for the second.
+//
+// WORLD_ITEM_SPAWN to the OTHER peers is not sent from here: the transfer arm
+// gets it from the reject hook (xrServer_process_event_reject.cpp:79 →
+// xrr_on_world_item_reject → the one-frame-deferred broadcast) and the
+// promotion arm from the online hook (xrr_on_world_item_online). Both consume
+// the sender-scoped suppression entry registered below to exclude the dropper,
+// who already has the item locally.
 
 static void handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
 {
     float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
-    u32   lvid          = rd.r_u32();
-    u16   gvid          = rd.r_u16();
-    u32   peer_local_id = rd.r_u32();
+    u32   lvid      = rd.r_u32();
+    u16   gvid      = rd.r_u16();
+    u32   shared_id = rd.r_u32();
     if (!rd.good()) return;
 
     XrrItemSnapshot snap;
     if (!snap.read(rd) || snap.section.empty()) return;
 
-    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-    if (!alife) return;
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !ai().get_alife()) return;
 
-    Fvector pos{x, y, z};
+    Fvector   pos{x, y, z};
+    const u16 item_id = (shared_id <= 0xFFFFu) ? static_cast<u16>(shared_id) : u16(-1);
 
-    // Baked spawn: condition/addons/upgrades/ammo are on the CSE before the
-    // item onlines (persists a host save-load; the WORLD_ITEM re-broadcast to
-    // other peers reads correct fields). The deferred apply covers the
-    // client-only fields (remaining_uses, GL round) and re-applies the
-    // se_object blob (parts/PDA-info/…) to the CSE.
-    CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, u16(-1));
+    const u64 netid     = mgr->get_player_manager()->netid_by_conn(sender);
+    const u32 avatar_h  = netid ? mgr->player_dummy_host_id(netid) : 0;
+    const u16 avatar_id = avatar_h ? static_cast<u16>(avatar_h) : u16(-1);
+
+    // ── Arm 1: transfer the avatar-held entity out ──────────────────────────
+    if (item_id != u16(-1) && avatar_id != u16(-1)
+        && xrr_avatar_holds_item(avatar_id, item_id, snap.section.c_str()))
+    {
+        xrr_suppress_world_item(item_id, static_cast<u32>(sender));
+        if (xrr_transfer_item(item_id, u16(-1), &pos, &snap, lvid, gvid))
+            return;
+        // Nothing was moved, so nothing will consume the suppression entry and
+        // no SPAWN goes out. The INV_ITEM_OP REMOVE right behind this message
+        // then finds the item still parented to the avatar and destroys it —
+        // consistent with the peer (which no longer has it), but the dropper's
+        // own local copy is left untracked, exactly like the renumber case below.
+        Msg("![xrRazom][possess] drop: %s(%u) is held by avatar %u but the transfer failed — "
+            "the paired REMOVE will destroy it and the dropper keeps an untracked copy",
+            snap.section.c_str(), item_id, avatar_id);
+        return;
+    }
+
+    // ── Arm 2: promote the peer's own id into a world entity ────────────────
+    // Falls back internally (loud) when the id is neither leased nor free.
+    if (item_id == u16(-1)) return;
+    CSE_Abstract* se = xrr_promote_leased_id(item_id, snap, pos, lvid, gvid);
     if (!se) return;
+
+    // The deferred apply covers the client-only fields (remaining_uses, GL
+    // round) and re-applies the se_object blob (parts/PDA-info/…) to the CSE.
     xrr_defer_item_props(se->ID, snap);
 
-    xrr_suppress_world_item(se->ID, static_cast<u32>(sender));
+    if (se->ID == item_id)
+    {
+        // Identity held — the dropper's own item IS this entity, so it must not
+        // receive the spawn echo.
+        xrr_suppress_world_item(static_cast<u16>(se->ID), static_cast<u32>(sender));
+        return;
+    }
 
-    // Echo the host-assigned ID back to the dropper so it can map
-    // host_id → peer_local_id in its world-items tracking and resolve
-    // a later WORLD_ITEM_REMOVE for this same item (e.g. host picks
-    // up the peer-dropped item).
-    XrrWriter link;
-    link.w_u32(static_cast<u32>(se->ID));
-    link.w_u32(peer_local_id);
-    XrrRpcDispatcher::send_reliable(sender, XrrMsgType::WORLD_ITEM_LINK_LOCAL, link.buf);
+    // §1.4's "the peer re-learns the id via the transfer echo". The id could not
+    // be preserved, so the dropper's local copy is now a phantom nothing can
+    // reach: it has no mirror_map entry, and WORLD_ITEM_LINK_LOCAL — which used
+    // to teach the dropper the host's new id — is gone precisely because this
+    // case is supposed to be extinct. Retire the phantom explicitly and leave the
+    // standing WORLD_ITEM_SPAWN unsuppressed, so the dropper re-adopts the host's
+    // id as an ordinary ground mirror. The REMOVE goes out now, the SPAWN when
+    // the entity onlines, so they arrive in that order.
+    XrrWriter rm;
+    rm.w_u32(static_cast<u32>(item_id));
+    rm.w_str(snap.section.c_str());
+    XrrRpcDispatcher::send_reliable(sender, XrrMsgType::WORLD_ITEM_REMOVE, rm.buf);
+    Msg("![xrRazom][possess] drop: id %u could not be preserved (now %u) — dropper told to "
+        "retire its local %s and re-adopt the host's id", item_id, se->ID, snap.section.c_str());
 }
 
 // ── PLAYER_ITEM_PICKUP ───────────────────────────────────────────────────────
-// Post-delta-arch: pure world-item-release channel.  PeerDb tracking moved to
-// INV_ITEM_OP ADD (handle_inv_item_op).  Kept because the host alife needs to
-// destroy the picked-up item so it disappears for the rest of the lobby.
+// Wave 2 Stage 2: a pickup is a possession change. The u32 key is the SHARED id
+// — the peer sends its own object id, which after Wave 1 adoption IS the host's
+// id (identity mirrors record N→N, and an item this peer dropped earlier lives
+// on the host at exactly that id). 0 means the peer knows identity is not shared
+// for this item (adoption fell back to a remapped mirror) and asks for the old
+// destroy semantics.
+//
+// The two keys are answered by two disjoint mechanisms, never chained:
+//   shared_id != 0 → that id alone. It either names a free-standing item of the
+//                    named section (→ transfer into the avatar, id survives) or
+//                    there is nothing for the host to do.
+//   shared_id == 0 → section + 4 m position search, and the match is DESTROYED,
+//                    never transferred: keying the avatar's inventory by an id
+//                    the peer will never send again would leave a phantom copy.
+// Chaining them was wrong: a named id that the host doesn't have means "not my
+// entity", not "go find something that looks like it" — and the peer names ~640
+// such ids per world entry as its restore refills the actor.
 
 static void handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
 {
     XrrStrView section_sv = rd.r_str();
     float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
-    u32 host_item_id = rd.r_u32();
+    u32 shared_id = rd.r_u32();
+    if (!rd.good()) return;
 
-    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-    if (!alife) return;
+    auto* mgr = XrrNetManager::get();
+    // objects() is protected on the non-const simulator — every lookup here goes
+    // through the const accessor (see the alife-lookup rule in the bridge notes).
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!mgr || !mgr->is_host() || !alife) return;
 
     char sec_buf[128];
     xrr_copy_strview(sec_buf, section_sv);
 
-    CSE_ALifeDynamicObject* best = nullptr;
+    const u64 netid    = mgr->get_player_manager()->netid_by_conn(sender);
+    const u32 avatar_h = netid ? mgr->player_dummy_host_id(netid) : 0;
 
-    if (host_item_id != 0)
+    CSE_ALifeDynamicObject* best = nullptr;
+    bool identity = false;
+
+    if (shared_id != 0 && shared_id <= 0xFFFFu)
     {
-        CSE_Abstract* se = ai().alife().objects().object(host_item_id, true);
-        if (se)
-            best = smart_cast<CSE_ALifeDynamicObject*>(se);
+        // A named id is answered by that id alone — never by the position
+        // search. `CActor::OnItemTake` fires for every item the peer's restore
+        // puts back into its inventory, so ~640 of these arrive per world entry
+        // naming ids the host either hasn't materialised yet or never had at all
+        // (the peer's own bolts sit at its local 3xx ids). Letting those fall
+        // through would scan the whole alife object table per item AND let the
+        // 4 m matcher destroy a bystander ground item of the same section that
+        // the peer happened to spawn next to.
+        CSE_Abstract* se = alife->objects().object(static_cast<u16>(shared_id), true);
+        if (!se)              return;   // host never had this id — nothing to move
+        if (se->ID_Parent != u16(-1)) return;   // already owned (restore sweep, or someone beat us)
+
+        // Same guards the world-item identity link uses
+        // (try_link_existing_world_item): item class + section match.
+        if (!smart_cast<CSE_ALifeItem*>(se)
+            || xr_strcmp(se->s_name.c_str(), sec_buf) != 0)
+        {
+            Msg("![xrRazom][possess] pickup: shared id %u is %s on the host, peer says %s — "
+                "id collision, ignored", shared_id, se->s_name.c_str(), sec_buf);
+            return;
+        }
+        best     = smart_cast<CSE_ALifeDynamicObject*>(se);
+        identity = (best != nullptr);
     }
 
+    // Position matching is now reachable ONLY through shared_id == 0, i.e. the
+    // peer telling us identity is not shared for this item (its mirror adopted a
+    // different id). Stage 5 deletes it once that class measures zero.
     if (!best)
     {
         shared_str target_section(sec_buf);
@@ -623,11 +715,34 @@ static void handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
                 best = obj;
             }
         }
+        if (best)
+            Msg("![xrRazom][possess] pickup FUZZY: %s(%u) matched by position for shared id %u — "
+                "identity NOT shared, host destroys its copy", best->s_name.c_str(), best->ID, shared_id);
     }
 
     if (!best) return;
 
-    xrr_suppress_world_item(best->ID, static_cast<u32>(sender));
+    // The ownership event (transfer arm) and GE_DESTROY (legacy arm) both reach
+    // the same broadcast machinery, and both must skip the picking peer — it
+    // already has the item in its hands.
+    xrr_suppress_world_item(static_cast<u16>(best->ID), static_cast<u32>(sender));
+
+    if (identity)
+    {
+        // The transfer runs through GE_OWNERSHIP_TAKE, and
+        // Process_event_ownership validates BOTH ends against live client
+        // objects (is_object_valid_on_svclient, xrServer_process_event_ownership
+        // .cpp:43/51) — an offline item has none, so it can only be destroyed.
+        if (avatar_h != 0 && best->m_bOnline
+            && xrr_transfer_item(static_cast<u16>(best->ID), static_cast<u16>(avatar_h),
+                                 nullptr, nullptr))
+            return;
+
+        Msg("![xrRazom][possess] pickup: %s(%u) not transferable (avatar=%u online=%d) — "
+            "legacy destroy, identity lost", best->s_name.c_str(), best->ID,
+            avatar_h, best->m_bOnline ? 1 : 0);
+    }
+
     xrr_release_entity(best->ID);   // online → GE_DESTROY, offline → release
 }
 
@@ -752,6 +867,13 @@ static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
         it.slot           = slot;
         it.place          = place;
         mgr->peer_db().on_item_add(nick.c_str(), pid, it);
+        // Stage 2: a ground pickup already moved the entity into the avatar
+        // (PLAYER_ITEM_PICKUP rides just ahead of this on the same reliable
+        // stream). The ENTITY half is done — this is the record half, without
+        // which the item dies with the avatar at the next level transition and
+        // the equip channel fallback-spawns a duplicate of it.
+        if (item_id != u16(-1) && avatar_id != u16(-1))
+            xrr_record_avatar_item(sender_netid, avatar_id, item_id, it);
         break;
     }
     case 1:  // REMOVE
@@ -761,7 +883,13 @@ static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
         // A channel that already re-homed the entity leaves it elsewhere, and
         // this becomes a no-op — which is what Stages 2-4 rely on.
         if (item_id != u16(-1))
+        {
             xrr_destroy_avatar_item(avatar_id, item_id, reason);
+            // Out of the peer's hands either way — destroyed above, or moved
+            // elsewhere by the intent that preceded this (a drop transfer). The
+            // record must not re-materialise it into the next avatar.
+            xrr_forget_avatar_item(sender_netid, item_id);
+        }
         mgr->peer_db().on_item_remove(nick.c_str(), pid);
         break;
     }
@@ -807,6 +935,21 @@ static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
         const bool unknown = pd && pd->inventory.find(pid) == pd->inventory.end();
         if (unknown)
         {
+            // …except that an item ENTERING the inventory is always placed
+            // before its owner is told about it: CInventory::Take runs
+            // Ruck()/Slot()/Belt() — each firing xrr_on_actor_item_place_changed
+            // → MUTATE(SLOT|PLACE) (Inventory.cpp:443/484/548) — and only then
+            // calls m_pOwner->OnItemTake, which is where the ADD that registers
+            // the item is sent. So a SLOT|PLACE-only mutate for an unknown id is
+            // never drift: the ADD is one message behind it on the same reliable
+            // stream and carries slot + place itself, so dropping this loses
+            // nothing at all. Every recovery firing measured so far was this
+            // false positive (two pickups + two restore-sweep items in one
+            // session), each costing a full ~640-item inventory dump — with them
+            // gone, a surviving line below is real evidence worth acting on.
+            if (0 == (mask & ~u16(INV_F_SLOT | INV_F_PLACE)))
+                return;
+
             static std::unordered_map<HSteamNetConnection, u32> s_last_recover_ms;
             const u32 now = Device.dwTimeGlobal;
             u32& last = s_last_recover_ms[sender];
@@ -826,6 +969,33 @@ static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
         // save) tracks the real one instead of freezing at join state.
         if (item_id != u16(-1))
             xrr_mutate_avatar_item(avatar_id, item_id, mask, diff);
+
+        // …and the possession record, which is what re-materialises the avatar
+        // after a CROSS-LEVEL transition — the one path that reuses the record
+        // instead of rebuilding it (send_load_level passes `same_level ? pd :
+        // nullptr`, xrr_net_level_change.cpp:345, so no gear re-mint happens
+        // there). Drift therefore accumulates across every transition until the
+        // next fresh join or same-level rejoin; without this the re-materialised
+        // entities come back at their state as of the last mint.
+        //
+        // PeerDb is the merge engine — it has just applied `diff` under the same
+        // shared id, so copying its entry avoids a third transcription of the
+        // field list. It cannot serve this role at materialise time instead:
+        // PeerDb's lifetime is the WORLD, not the session (xrr_peer_db.h), so a
+        // host level change clears it and rebuilds it from the sidecar, whose
+        // per-item keys are arbitrary indices — which is why Stage 1 made the
+        // record the id authority in the first place.
+        //
+        // Gated on the same "no applicable field" test xrr_mutate_avatar_item
+        // uses: snapshot_of() carries neither SLOT nor PLACE, and the peer's
+        // post-restore equip sweep is 476 of 492 mutates in a measured join.
+        if (item_id != u16(-1) && avatar_id != u16(-1) && pd
+            && (mask & ~u16(INV_F_SLOT | INV_F_PLACE)))
+        {
+            auto pit = pd->inventory.find(pid);
+            if (pit != pd->inventory.end())
+                xrr_record_avatar_item(sender_netid, avatar_id, item_id, pit->second);
+        }
         break;
     }
     default:

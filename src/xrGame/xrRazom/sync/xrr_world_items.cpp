@@ -821,8 +821,8 @@ void xrr_handle_world_item_spawn(XrrReader& rd)
     // point at an OLD mirror when this host id was recycled to a new item
     // (the old item's remove was suppressed or lost) — refreshing that mirror
     // would alias two different items onto one local entity. The orphan is
-    // left in place (cosmetic; never released — it might be a LINK_LOCAL
-    // entry for the peer's own item).
+    // left in place (cosmetic; never released — the local entity may well be a
+    // live item of ours that simply lost its claim on this host id).
     u16 local_id = u16(-1);
     if (xrr_mirror_map_has_host(host_item_id))
     {
@@ -905,19 +905,6 @@ void xrr_handle_world_item_remove(XrrReader& rd)
     }
     Msg("[xrRazom] WorldItemRemove: unmapped host=%u sec=%s — identity verified", host_item_id, sec_buf);
     release_ground_item(static_cast<u16>(host_item_id));
-}
-
-// Host echoes this back to the dropper right after spawning a peer-originated
-// drop, so the dropper records host_id ↔ peer_local_id and a later
-// WORLD_ITEM_REMOVE (e.g. host picks up the dropped item) resolves to the
-// dropper's existing local entity instead of leaving it on the ground.
-void xrr_handle_world_item_link_local(XrrReader& rd)
-{
-    const u32 host_item_id  = rd.r_u32();
-    const u32 peer_local_id = rd.r_u32();
-    if (!rd.good()) return;
-
-    xrr_mirror_map_record(host_item_id, static_cast<u16>(peer_local_id));
 }
 
 void xrr_handle_join_world_items(XrrReader& rd)

@@ -17,21 +17,28 @@ struct PeerInventoryItem;
 //   owner  → owner   GE_TRADE_SELL + GE_TRADE_BUY      (transfer_item)
 //   owner  → world   GE_OWNERSHIP_REJECT + GE_CHANGE_POS (drop_item_and_teleport)
 //
-// new_parent == 0xffff → world; world_pos is then mandatory.
+// new_parent == 0xffff → world; world_pos is then mandatory, and world_lvid /
+// world_gvid place the item in the alife graph (0xffffffff / 0xffff = keep
+// whatever the engine's detach left there — see the CSE-placement note in the
+// implementation; nothing else in single-player will ever correct it).
 // `refresh` (mandatory on any transfer OUT of an avatar per §4.5) is applied
 // to the CSE + live object BEFORE the move becomes visible.
 // Owns the flCanSave discipline (§1.2/§4.6): destination avatar → FALSE, any
 // other destination → TRUE; logs a pre-state mismatch (missed toggle
 // elsewhere) and never returns with the flag off-policy.
 bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
-                       const XrrItemSnapshot* refresh);
+                       const XrrItemSnapshot* refresh,
+                       u32 world_lvid = u32(-1), u16 world_gvid = u16(-1));
 
 // Promotion (§1.4): a pool-drawn peer-local item enters the shared world.
 // `id` is reserved in the host generator via some peer's lease but names no
 // entity — FreeID + immediately re-reserve it through the requested-id spawn
 // (synchronous on the host main tick; nothing can interleave), and consume it
-// from the lease record. Falls back to a fresh possession mint (loud log)
-// when the id is in no lease. Spawns a parentless world item at pos; snapshot
+// from the lease record. An id in NO lease record is still adopted as long as
+// the generator says it is free (the peer already holds the item under that id
+// and keys every later INV_ITEM_OP by it, so identity is worth keeping); only a
+// TAKEN id forces a fresh mint. Both off-lease paths log loudly.
+// Spawns a parentless world item at pos; snapshot
 // baked; caller still runs xrr_defer_item_props for the post-online fields.
 CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
                                     const Fvector& pos, u32 lvid, u16 gvid);
@@ -117,6 +124,31 @@ bool xrr_avatar_gear_pending(u16 avatar_id);
 // — the reason byte is telemetry, the parent is the decision. Returns true when
 // an entity was destroyed.
 bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason);
+
+// Host, INV_ITEM_OP ADD / REMOVE: keep the live possession record in step with
+// what the avatar actually holds.
+//
+// The record — NOT PeerDb — is what re-materialises the avatar across a level
+// transition (PeerDb's keys get rewritten by the peer's own post-restore
+// PLAYER_INVENTORY, which is why Stage 1 made the record the id authority). So
+// an item that entered the avatar through a Stage-2 pickup transfer has to be
+// written here, or it dies with the old avatar and the equip channel
+// fallback-spawns a duplicate. `xrr_record_avatar_item` records only what the
+// avatar physically holds, so container/trade/gift ADDs — which still create no
+// entity until Stage 3 — are correctly ignored.
+void xrr_record_avatar_item(u64 netid, u16 avatar_id, u16 item_id,
+                            const PeerInventoryItem& item);
+void xrr_forget_avatar_item(u64 netid, u16 item_id);
+
+// Host: true when `item_id` names a live entity currently parented to
+// `avatar_id`. The drop seam (Stage 2) uses it to pick its arm — an item the
+// avatar holds is transferred out, anything else is a peer-local id that has to
+// be promoted into an entity first. `section`, when given, additionally requires
+// the held entity to BE that section: an id alone is only trustworthy while
+// identity holds, and a diverged id would otherwise let one item's refresh
+// snapshot be stamped onto an unrelated entity (the pickup seam cross-checks the
+// section for the same reason).
+bool xrr_avatar_holds_item(u16 avatar_id, u16 item_id, pcstr section = nullptr);
 
 // Host, INV_ITEM_OP MUTATE (§4.5 first half): apply the peer's field diff to the
 // avatar-held entity as well as PeerDb, so the host's copy — what a corpse

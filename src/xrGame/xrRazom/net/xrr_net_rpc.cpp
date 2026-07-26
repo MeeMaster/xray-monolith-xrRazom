@@ -121,7 +121,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::CONTAINER_DELTA:       return "CONT_DELTA";
     case XrrMsgType::WORLD_ITEM_SPAWN:      return "W_ITEM_SPW";
     case XrrMsgType::WORLD_ITEM_REMOVE:     return "W_ITEM_REM";
-    case XrrMsgType::WORLD_ITEM_LINK_LOCAL: return "W_ITEM_LNK";
+    case XrrMsgType::XRR_RETIRED_0x60:      return "RETIRED_60";
     case XrrMsgType::PEER_GIVE_ITEM:        return "PEER_GIVE";
     case XrrMsgType::PEER_TELEPORT_REQUEST: return "TP_REQ";
     case XrrMsgType::TELEPORT_ALL:          return "TP_ALL";

@@ -365,9 +365,6 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     case XrrMsgType::WORLD_ITEM_REMOVE:
         xrr_handle_world_item_remove(rd);
         return true;
-    case XrrMsgType::WORLD_ITEM_LINK_LOCAL:
-        xrr_handle_world_item_link_local(rd);
-        return true;
     case XrrMsgType::JOIN_WORLD_ITEMS:
         xrr_handle_join_world_items(rd);
         return true;
