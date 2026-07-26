@@ -516,6 +516,13 @@ bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason)
 void xrr_mutate_avatar_item(u16 avatar_id, u16 item_id, u16 field_mask,
                             const PeerInventoryItem& diff)
 {
+    // SLOT / PLACE are the avatar's ONLY un-applied fields (see below) and they
+    // are also the bulk of the traffic: the peer's post-restore equip sweep
+    // sends one per item — 476 of 492 mutates in a measured join. Skipping them
+    // here avoids a from_item + apply_to round trip per item at the heaviest
+    // moment of the join.
+    if (0 == (field_mask & ~u16(INV_F_SLOT | INV_F_PLACE))) return;
+
     CInventoryItem* itm = avatar_held_item(avatar_id, item_id);
     if (!itm) return;
 

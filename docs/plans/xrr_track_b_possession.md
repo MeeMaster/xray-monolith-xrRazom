@@ -388,10 +388,25 @@ Residuals carried forward: items the peer mints itself mid-session are not in
 the avatar (the INV_ITEM_OP ADD gap — closes in Stage 2/3); ~1.8k lease-grant
 drops per transition entry (Wave 1 ratchet class, harmless at `0 starved`,
 re-measured in Stage 5); one world-item adopt fallback absorbed by mirror_map.
-**MUTATE→avatar refresh is unverified** — silent by design, and unobservable
-while corpse looting is deliberately left closed (user decision 2026-07-26: the
+
+*§4.5 verified separately (2026-07-26, temporary instrumented build):* the
+avatar-held entity tracks the peer's item across all three field families —
+outfit condition chained 0.941 → 0.931 → 0.920 with each mutate's pre-state
+equal to the last one's post-state (so the writes persist on the host entity,
+they are not transient), weapon condition 0.984 → 0.983, 8 × reload
+`AMMO_ELAPSED|AMMO_TYPE`, 2 × `REMAINING_USES`. The same measurement showed
+**476 of 492 mutates were SLOT|PLACE** — the peer's post-restore equip sweep,
+one per item — and those two fields are deliberately not applied to the avatar,
+so the handler now early-outs on a mask with no applicable field instead of
+running a full refresh per item at the busiest moment of the join.
+
+Corpse looting is deliberately left closed (user decision 2026-07-26): the
 avatar corpse holds the real loadout as entities but the loot window stays
-empty, so §4.1 settlement ships unexercised).
+empty, so §4.1 settlement ships correct-but-unexercised. Root cause of the empty
+window is one predicate — `ui_inventory.script:693 IsInvOwner` → `IsStalker`,
+which tests clsid against script_stalker/script_actor/stalker/actor while
+CXrrPeerAvatar registers its own `xrr_avatar` clsid — so opening it later is a
+one-line patch in `xrr_patch_inventory.script` plus re-running that gate leg.
 
 ### Stage 2 — pickup/drop become transfers; LINK_LOCAL dies
 
