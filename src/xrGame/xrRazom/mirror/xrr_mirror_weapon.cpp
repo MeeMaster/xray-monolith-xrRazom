@@ -177,68 +177,31 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
     snap.section     = wit->second.section.c_str();
     snap.addon_state = wit->second.addon_state;
 
-    // Host avatar: enrich from PeerDb. INV_ITEM_OP already mirrors the peer's
-    // full item state (condition/upgrades/ammo/se blob), so the physical weapon
-    // the avatar carries — and leaves as corpse loot when the peer dies — must
-    // match the peer's real one, not a section default. Section match is the
-    // same uniqueness assumption reconcile_active_weapon relies on; prefer the
-    // slotted copy if the peer somehow carries duplicates.
+    // A host-side peer avatar is NEVER fallback-spawned into.
     //
-    // Wave 2 Stage 1 DEMOTED this whole branch to a measured fallback: the
-    // avatar now owns a real inventory (xrr_materialize_avatar_inventory), so
-    // reconcile_active_weapon should find the weapon in m_all and never reach
-    // here. Reaching it means the gear materialisation missed this weapon —
-    // the item is still produced (nothing breaks), but the id is NOT shared and
-    // the state is only as good as PeerDb. Stage 5 deletes the branch once the
-    // counter is proven zero.
+    // Its weapon is a real entity in its real inventory since Wave 2 Stage 1
+    // (xrr_materialize_avatar_inventory), so a mint here would be a second copy
+    // of a weapon the avatar already owns — at an id no peer will ever name, and
+    // with no mirror_map record, which is precisely what makes
+    // XrrItemSnapshot::from_item claim identity it does not have. The branch this
+    // replaces existed to enrich such a copy from PeerDb so corpse loot looked
+    // right; with a real inventory there is nothing to enrich.
+    //
+    // Measured zero before removal: 0 firings across a light session and a heavy
+    // one (1758-item inventory, 7 world entries, heavy weapon switching), against
+    // 331 legitimate fallback spawns for mirror NPCs in the same logs. If the
+    // materialisation genuinely missed the weapon the avatar now shows empty
+    // hands — cosmetic, host-side only, and the arm-timeout diagnostic below
+    // still names it. That is strictly better than a duplicate that lies about
+    // its identity, and it is what lets the materialise fallback drop an
+    // unaddressable item instead of minting one.
     XrrNetManager* mgr = XrrNetManager::get();
-    if (mgr && mgr->is_host())
+    if (mgr && mgr->is_host() && mgr->is_player_dummy(client_id))
     {
-        if (mgr->is_player_dummy(client_id))
-        {
-            // Which leg failed: the weapon never reached the avatar's inventory
-            // (materialisation gap) vs. it is there but activation didn't take
-            // (arm gap). Same probe the drain's timeout diagnostic uses.
-            int in_inv = 0, all_n = 0;
-            if (CInventoryOwner* io = smart_cast<CInventoryOwner*>(owner))
-                for (CInventoryItem* it : io->inventory().m_all)
-                {
-                    if (!it) continue;
-                    ++all_n;
-                    if (0 == xr_strcmp(snap.section.c_str(), it->object().cNameSect().c_str()))
-                        in_inv = 1;
-                }
-            Msg("![xrRazom][possess] FALLBACK weapon spawn for avatar %u (%s) — "
-                "the avatar's real inventory should already hold it (in_inv=%d, m_all=%d)",
-                client_id, snap.section.c_str(), in_inv, all_n);
-        }
-
-        for (const auto& kv : mgr->peer_db())
-        {
-            const PeerPlayerData& pd = kv.second;
-            if (pd.proxy_host_id != client_id) continue;
-            const PeerInventoryItem* best = nullptr;
-            for (const auto& iv : pd.inventory)
-            {
-                const PeerInventoryItem& it = iv.second;
-                if (it.section != snap.section) continue;
-                if (!best || (it.place == 1 && best->place != 1))
-                    best = &it;
-            }
-            if (best)
-            {
-                snap.condition      = best->condition;
-                snap.ammo_count     = best->count;
-                snap.ammo_elapsed   = best->ammo_elapsed;
-                snap.ammo_type      = best->ammo_type;
-                snap.gl_grenades    = best->gl_grenades;
-                snap.remaining_uses = best->remaining_uses;
-                snap.upgrades       = best->upgrades;
-                snap.se_data_blob   = best->se_data_blob;
-                // addon_state stays the live equip-channel value (fresher edge).
-            }
-            break;
-        }
+        Msg("![xrRazom][possess] weapon arm for avatar %u (%s) found no inventory item — "
+            "NOT minting one; the avatar's real inventory is the only source",
+            client_id, snap.section.c_str());
+        return;
     }
 
     const Fvector& pos  = owner->Position();
