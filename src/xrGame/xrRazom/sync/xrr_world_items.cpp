@@ -95,9 +95,6 @@ static xr_vector<PendingFixup> s_pending_fixups;
 static bool is_ground_item_se(CSE_Abstract* se);
 static void broadcast_world_item_spawn(CSE_Abstract* se, u32 source_npc_id);
 
-// XRR_DIAG — the stack-walking form; xrDebug.h only declares the 1-arg one.
-extern void LogStackTrace(LPCSTR header, bool printStack);
-
 // ── Deferred reject broadcast (host) ──────────────────────────────────────
 // NPC death ejects ALL items (ID_Parent=0xffff), then re-parents non-weapon
 // items back to the corpse in the same or next frame.  Broadcasting SPAWN
@@ -252,18 +249,12 @@ void xrr_world_items_update()
                 // xrr_release_entity sends GE_DESTROY when the item is online — a
                 // raw release would orphan the live CObject + recycle its id.
                 //
-                // XRR_DIAG (Stage 3, box-2011 CTD): this queue holds RAW IDS
-                // across frames, and its only guard is the parent test — which
-                // protects against re-parenting, NOT against the id having been
-                // freed and handed to a different entity in the meantime. Print
-                // what each entry actually resolves to at drain time, next to
-                // what was queued, so the two can be compared.
-                Msg("[xrRazom][diag] peer-destroy drain: id=%u queued_frame=%u now=%u -> %s parent=%u %s",
-                    u32(r->local_id), r->frame, now,
-                    se ? se->s_name.c_str() : "<no cse>",
-                    se ? u32(se->ID_Parent) : 0xFFFFu,
-                    (se && se->ID_Parent == u16(-1)) ? "RELEASING" : "skipped");
-
+                // NOTE: this queue holds RAW IDS across frames, and the parent
+                // test guards re-parenting, NOT the id having been freed and
+                // handed to a different entity meanwhile. Bounded here by the
+                // one-frame lifetime; see engine_deferred_id_keyed_queues for the
+                // class and for the fingerprinting the safe_release_manager queue
+                // needed once ids started recycling aggressively.
                 if (se && se->ID_Parent == u16(-1))
                     xrr_release_entity(r->local_id);
             }
@@ -433,23 +424,6 @@ void xrr_on_world_item_reject(u16 item_id, u16 parent_id)
             CObject* actor = Level().CurrentEntity();
             if (!actor || actor->ID() != parent_id)
             {
-                // XRR_DIAG (Stage 3, box-2011 CTD): the queue side. The previous
-                // run settled two things — the id is NOT recycled (same section
-                // at queue and drain) and the rejecting parent is box 2011
-                // itself, i.e. the container we had just spawned these items
-                // into, in the same frame. So the remaining question is only
-                // "who issues that reject", and this stack answers it. Capped:
-                // a join sweep can queue hundreds of legitimate NPC rejects.
-                const CALifeSimulator* al = ai().get_alife();
-                CSE_Abstract* qse = al ? al->objects().object(item_id, true) : nullptr;
-                Msg("[xrRazom][diag] peer-destroy QUEUE: id=%u frame=%u rejected_from=%u sec=%s",
-                    u32(item_id), Device.dwFrame, u32(parent_id),
-                    qse ? qse->s_name.c_str() : "<no cse>");
-
-                static u32 s_diag_reject_stacks = 0;
-                if (s_diag_reject_stacks++ < 4)
-                    LogStackTrace("![xrRazom][diag]   reject call stack:", true);
-
                 s_pending_peer_destroys.push_back({ item_id, {0,0,0}, Device.dwFrame });
             }
         }

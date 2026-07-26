@@ -23,22 +23,16 @@ void xrr_mirror_map_record    (u32 host_id, u16 local_id);
 // first — the requested-ID path asserts on a taken ID.
 u16 xrr_adopt_host_id(u32 host_id, const char* what);
 
-// XRR_DIAG — TEMPORARY (Stage 3, box-2011 CTD). Record an id the peer just
-// released, and whether its client object was still live at the time (an
-// ONLINE release goes through GE_DESTROY: the server frees the id immediately,
-// the client object dies a frame later). xrr_adopt_host_id then reports any
-// adoption that lands on such an id, which is the suspected mechanism behind
-// container items that are created at join and silently gone by first open.
-// Purely observational — it does NOT decline the adoption.
-// REMOVE once the class is settled, and NOT in the same build as the fix.
+// XRR_DIAG (Stage 3, box-2011 CTD). Record an id the peer just released, and
+// whether its client object was still live at the time (an ONLINE release goes
+// through GE_DESTROY: the server frees the id immediately, the client object
+// dies a frame later). xrr_adopt_host_id then reports any adoption that lands on
+// such an id — the mechanism behind container items that are created at join and
+// silently gone by first open, and the ordering constraint every reconcile's
+// spawn-before-destroy pass depends on. Purely observational; it does NOT decline
+// the adoption.
 void xrr_diag_note_released_id(u16 id, bool was_online);
 void xrr_diag_clear_released_ids();
-
-// XRR_DIAG — TEMPORARY. True when `id` was handed out by xrr_adopt_host_id this
-// world-entry. The release tap in xrr_on_alife_entity_release uses it to catch
-// whoever destroys an adopted entity behind our back — the 12 container items
-// that exist at join and are gone by the first box open.
-bool xrr_diag_is_adopted(u16 id, xr_string& sec_out);
 void xrr_mirror_map_erase_host(u32 host_id);
 void xrr_mirror_map_erase_local(u16 local_id);
 bool xrr_mirror_map_has_host  (u32 host_id);

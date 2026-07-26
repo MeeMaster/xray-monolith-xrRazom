@@ -675,43 +675,10 @@ void xrr_handle_static_released(XrrReader& rd)
         Msg("[xrRazom][idspace] STATIC_RELEASED: %u/%u applied", applied, count);
 }
 
-// XRR_DIAG — the two-argument form. xrDebug.h only declares
-// LogStackTrace(LPCSTR); the definition in xrDebugNew.cpp:111 takes a second
-// `printStack` flag that actually walks the stack, which is the whole point
-// here. Declared locally so the caller below can pass it.
-extern void LogStackTrace(LPCSTR header, bool printStack);
-
 void xrr_on_alife_entity_release(class CSE_Abstract* se)
 {
     if (!se) return;
     XrrNetManager* mgr = XrrNetManager::get();
-
-    // XRR_DIAG (Stage 3, box-2011 CTD) — BEFORE the host gate, because this is
-    // a PEER-side question: who destroys an entity that the peer adopted a host
-    // id for? 12 container items are created by the join sweep and have no CSE
-    // by the first box open, with nothing in the log to say why. This fires
-    // only for adopted ids, so it is quiet unless it is the answer.
-    if (mgr && !mgr->is_host() && mgr->is_session_active())
-    {
-        xr_string adopted_for;
-        if (xrr_diag_is_adopted(static_cast<u16>(se->ID), adopted_for))
-        {
-            Msg("![xrRazom][diag] ADOPTED-ENTITY RELEASED id=%u now=%s adopted_for=%s parent=%u",
-                static_cast<u32>(se->ID), se->s_name.c_str(), adopted_for.c_str(),
-                static_cast<u32>(se->ID_Parent));
-            // Capped like the reject tap (xrr_world_items.cpp:450). This was
-            // written when "adopted id" meant a container mirror and nothing
-            // released those in bulk, so an uncapped stack walk was free. Wave 2
-            // Stage 4 adopts a trader's whole stock and then legitimately
-            // releases it on the next restock: 529 releases in one frame became
-            // 529 symbolised walks against a 27 MB PDB and froze the peer for
-            // ~3 minutes (gate round 3). The first few stacks answer "who
-            // releases it", which is all this tap was ever for.
-            static u32 s_diag_release_stacks = 0;
-            if (s_diag_release_stacks++ < 4)
-                LogStackTrace("![xrRazom][diag]   release call stack:", true);
-        }
-    }
 
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
     // Guard against a release flood during level-unload teardown (g_pGameLevel

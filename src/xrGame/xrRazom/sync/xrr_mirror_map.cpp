@@ -22,7 +22,6 @@ static xr_map<u16, u32> s_local_to_host;
 namespace {
     struct DiagReleased { u32 when_ms; bool was_online; };
     xr_map<u16, DiagReleased> s_diag_released;
-    xr_map<u16, xr_string>    s_diag_adopted;   // id → section we adopted it for
 }
 
 void xrr_diag_note_released_id(u16 id, bool was_online)
@@ -30,15 +29,7 @@ void xrr_diag_note_released_id(u16 id, bool was_online)
     s_diag_released[id] = { Device.dwTimeGlobal, was_online };
 }
 
-void xrr_diag_clear_released_ids() { s_diag_released.clear(); s_diag_adopted.clear(); }
-
-bool xrr_diag_is_adopted(u16 id, xr_string& sec_out)
-{
-    auto it = s_diag_adopted.find(id);
-    if (it == s_diag_adopted.end()) return false;
-    sec_out = it->second;
-    return true;
-}
+void xrr_diag_clear_released_ids() { s_diag_released.clear(); }
 
 u16 xrr_host_to_local_item_id(u32 host_id)
 {
@@ -79,12 +70,12 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
         return u16(-1);
     }
 
-    // XRR_DIAG: remember every id we hand out, so the release tap in
-    // xrr_on_alife_entity_release can catch whoever destroys it afterwards.
-    // The ADOPT-OVER-RELEASED note stays because the correlation is total (all
-    // 12 vanishing container items adopted ids the ghost drain had just freed)
-    // even though `was_online=0` killed the queued-destroy explanation.
-    s_diag_adopted[static_cast<u16>(host_id)] = (what ? what : "?");
+    // XRR_DIAG: adopting an id the peer released moments ago is the crash class
+    // behind the Stage 3 box-2011 CTD, and it is the ordering constraint every
+    // reconcile's spawn-before-destroy pass depends on. Kept as a live detector;
+    // the correlation was total (all 12 vanishing container items adopted ids the
+    // ghost drain had just freed) even though `was_online=0` killed the
+    // queued-destroy explanation.
     {
         auto it = s_diag_released.find(static_cast<u16>(host_id));
         if (it != s_diag_released.end())
