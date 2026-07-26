@@ -492,7 +492,13 @@ static void lua_players_send_load_level(XrrPlayersFacade*, pcstr netid_str, pcst
         }
     }
 
-    M()->send_load_level(id, level, lvid, gvid, x, y, z, faction, pd);
+    // Explicit kind rather than the default: this is the returning-peer reconnect
+    // (xrr_net_server.script OnPlayerConnected), where the peer has just booted a
+    // fresh actor with nothing to reconcile away — so the ADDITIVE transition
+    // semantics are correct, and saying so stops the next reader having to
+    // re-derive it from the default parameter.
+    M()->send_load_level(id, level, lvid, gvid, x, y, z, faction, pd,
+                         XRR_LOAD_TRANSITION);
 }
 
 static void lua_players_send_show_start(XrrPlayersFacade*, pcstr netid_str, pcstr level,

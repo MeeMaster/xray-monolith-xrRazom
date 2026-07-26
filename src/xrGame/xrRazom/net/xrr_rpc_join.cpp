@@ -242,11 +242,17 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     float      y          = rd.r_f32();
     float      z          = rd.r_f32();
     XrrStrView faction    = rd.good() ? rd.r_str() : XrrStrView{};
-    // Proto 24: authoritative-replace flag (set only by on_host_save_load). When
-    // true, try_restore drops live items the bundle doesn't contain — the peer
-    // arrives carrying the loadout from the session it loaded OUT of and must not
-    // union it onto the loaded save's gear.
-    const bool auth_replace = rd.good() ? (rd.r_u8() != 0) : false;
+    // XrrLoadKind (xrr_net_rpc.h). SAVE_LOAD means the bundle that follows is
+    // the loaded save's COMPLETE inventory, so try_restore drops live items it
+    // does not list — the peer arrives carrying the loadout from the session it
+    // loaded OUT of and must not union it onto the loaded save's gear.
+    // SAVE_LOAD_DETACH is that same save load's first message: no bundle, sent
+    // the moment the host begins loading so the peer stops playing a world that
+    // is already gone. Both route to the fresh-rejoin path below.
+    const u8 load_kind = rd.good() ? rd.r_u8() : u8(XRR_LOAD_TRANSITION);
+    const bool is_save_load  = (load_kind == XRR_LOAD_SAVE_LOAD)
+                            || (load_kind == XRR_LOAD_SAVE_LOAD_DETACH);
+    const bool auth_replace  = is_save_load;
 
     Msg("[xrRazom] LOAD_LEVEL | target=%.*s lvid=%u gvid=%u faction=%.*s",
         (int)level_name.len, level_name.ptr, lvid, gvid,
@@ -266,7 +272,15 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         // resurrects none and they need no deferred release — the engine's
         // net_Stop/Unload destroys the live CObjects for free.
         mgr->reset_level_state();
-        if (rd.good())
+        // Bytes REMAINING, not rd.good(): good() is `p <= end`, so it is still
+        // true once the last byte is consumed — and a DETACH (or any bundle-less
+        // transition) ends exactly there. Entering on good() ran the whole block
+        // against an exhausted reader and then called set_pending_restore with an
+        // empty inventory AND auth_replace=true. Inert today only because every
+        // consumer bails on the empty inventory before it ever reads the
+        // authoritative flag; one change to that order and a DETACH would wipe
+        // the peer's loadout. Test the shape instead of relying on the no-op.
+        if (rd.p < rd.end)
         {
             u32 money      = rd.r_u32();
             u16 item_count = rd.r_u16();
@@ -316,8 +330,8 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 pending_qs[i].assign(sv.ptr, sv.len);
             }
 
-            Msg("[xrRazom] LOAD_LEVEL carries inventory: %u items, %u money, armor=%s weapon=%s helmet=%s slot=%u auth_replace=%d",
-                item_count, money, armor_sec.c_str(), weapon_sec.c_str(), helmet_sec.c_str(), equip_slot, (int)auth_replace);
+            Msg("[xrRazom] LOAD_LEVEL carries inventory: %u items, %u money, armor=%s weapon=%s helmet=%s slot=%u kind=%u",
+                item_count, money, armor_sec.c_str(), weapon_sec.c_str(), helmet_sec.c_str(), equip_slot, (u32)load_kind);
             Msg("[xrRazom] LOAD_LEVEL quickslots: [%s] [%s] [%s] [%s]",
                 pending_qs[0].c_str(), pending_qs[1].c_str(),
                 pending_qs[2].c_str(), pending_qs[3].c_str());
@@ -347,7 +361,8 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     const bool same_level  = was_in_game && g_pGameLevel
                              && level_str == Level().name().c_str();
 
-    // A save-load rejoin takes the fresh path even when the target level differs.
+    // A save-load rejoin takes the fresh path even when the target level differs
+    // — both its LOAD_LEVELs (DETACH first, then the bundle) say so.
     //
     // The cross-level branch is the engine's ChangeLevel, i.e. autosave + reload,
     // so the peer arrives carrying its ENTIRE previous world — bootstrap statics
@@ -363,9 +378,9 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     // we must drop anything it does not list. Resurrecting the rest of a world
     // the host has just discarded contradicts that.
     //
-    // auth_replace is set by on_host_save_load and nothing else, so an ordinary
+    // Only on_host_save_load sends the save-load kinds, so an ordinary
     // cross-level transition is untouched and keeps the cheap ChangeLevel path.
-    const bool fresh_rejoin = was_in_game && (same_level || auth_replace);
+    const bool fresh_rejoin = was_in_game && (same_level || is_save_load);
 
     // Clear the ChangeLevel ack — OnLoadLevel's cross-level branch sets it back
     // right after issuing ChangeLevel. Read below to decide whether the
@@ -402,6 +417,14 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);  // re-set
             mgr->set_host_directed_level_change(true);
             mgr->set_pending_auto_rejoin(true);
+            // A DETACH is followed by the bundle on a second LOAD_LEVEL that
+            // lands while we are already booting; without this it would re-enter
+            // the pre-game boot branch below (consume_pending_auto_rejoin has
+            // cleared its guard by then) and start a second load. Only the
+            // DETACH arms it — a lone SAVE_LOAD (no detach preceding it) still
+            // has to be able to boot us from the menu.
+            if (load_kind == XRR_LOAD_SAVE_LOAD_DETACH)
+                mgr->set_fresh_rejoin_in_flight(true);
             Msg("[xrRazom] LOAD_LEVEL | %s — disconnect + fresh rejoin  game_loaded=%d",
                 same_level ? "same-level reload" : "save load (cross-level)",
                 (int)mgr->is_game_loaded());
@@ -419,7 +442,10 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             // first level boot is in flight → R_ASSERT(0 == g_pGameLevel). Leave
             // the boot to the pending auto-rejoin; our set_pending_join above
             // already refreshed the target with this LOAD_LEVEL's data.
-            if (!mgr->is_auto_rejoin_pending())
+            if (mgr->fresh_rejoin_in_flight())
+                Msg("[xrRazom] LOAD_LEVEL | gear bundle for a detached rejoin — "
+                    "restore armed, no second boot");
+            else if (!mgr->is_auto_rejoin_pending())
                 try_start_game(L);
             else
                 Msg("[xrRazom] LOAD_LEVEL | pre-game boot skipped — auto-rejoin already pending");
@@ -599,8 +625,11 @@ static void handle_peer_character_select(lua_State* /*L*/, XrrReader& rd)
     u32 lvid = host_actor->ai_location().level_vertex_id();
     u32 gvid = static_cast<u32>(host_actor->ai_location().game_vertex_id());
 
+    // Explicit kind: first-ever character select, so the peer's actor does not
+    // exist yet and this synthetic starting bundle is additive by nature.
     mgr->send_load_level(snetid, Level().name().c_str(), lvid, gvid,
-                         pos.x, pos.y, pos.z, pd.faction.c_str(), &pd);
+                         pos.x, pos.y, pos.z, pd.faction.c_str(), &pd,
+                         XRR_LOAD_TRANSITION);
 
     Msg("[xrRazom] PEER_CHARACTER_SELECT: nick=%s faction=%s money=%u items=%u -> LOAD_LEVEL",
         nick.c_str(), pd.faction.c_str(), money, (u32)pd.inventory.size());

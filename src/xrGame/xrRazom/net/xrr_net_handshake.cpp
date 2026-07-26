@@ -195,7 +195,14 @@
 //      stages (both installs always run the same build mid-wave). Stage 0.5:
 //      new STATIC_LIVE_SET (0xA3) join-time dead-statics reconciliation
 //      (host live spawn-id bitset; peer releases ghost statics).
-static constexpr u8 XRR_PROTOCOL_VERSION = 61;
+//  62: LOAD_LEVEL's authoritative-replace bool becomes XrrLoadKind (u8 enum,
+//      same byte, same position): 0 transition / 1 save-load-with-bundle /
+//      2 save-load detach. A save load now sends TWO LOAD_LEVELs — detach at
+//      once so the peer stops playing a discarded world, bundle when the
+//      host's target world exists (its gear ids are minted from that
+//      generator). An old reader would take kind=2 for the old `true` and boot
+//      twice, so the bump has to reject rather than misparse.
+static constexpr u8 XRR_PROTOCOL_VERSION = 62;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.1" tag

@@ -386,16 +386,16 @@ public:
     MirrorRegistry&       mirrors()       { return m_mirrors; }
     const MirrorRegistry& mirrors() const { return m_mirrors; }
 
-    // authoritative_replace: true only for an in-game save-load (on_host_save_load).
-    // The bundle is the loaded save's COMPLETE inventory, so the peer drops live
-    // items the bundle doesn't contain (stale gear from the session it loaded out
-    // of). Normal transitions / joins leave it false (additive reconcile).
+    // `kind` (XrrLoadKind, xrr_net_rpc.h) tells the peer what this LOAD_LEVEL is
+    // for — an ordinary transition, a save load carrying the gear bundle, or a
+    // save load's detach notice that precedes the bundle. It rides the wire byte
+    // that used to be a bare authoritative-replace bool.
     // pd is non-const: Wave 2 Stage 1 re-keys its inventory map onto freshly
     // minted shared ids (xrr_mint_peer_gear_ids) as the bundle is written.
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z, pcstr faction,
                          PeerPlayerData* pd = nullptr,
-                         bool authoritative_replace = false);
+                         u8 kind = XRR_LOAD_TRANSITION);
     // game_mode_flags: bit 0 = story_mode, bit 1 = warfare
     // eco_tier: host's Progression-difficulty (economy) tier, 1 = easiest
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
@@ -616,6 +616,16 @@ public:
     // auto-rejoin is still queued doesn't queue a second "start server".
     bool    is_auto_rejoin_pending() const   { return m_pending_auto_rejoin; }
 
+    // Peer: a fresh rejoin is between "we left the old world" and "the new one
+    // is live". A save load sends TWO LOAD_LEVELs — a bare one to evict us now,
+    // then the gear bundle once the host's world exists — and the second lands
+    // while we are already booting, where consume_pending_auto_rejoin has
+    // cleared the guard that would otherwise stop handle_load_level booting a
+    // SECOND time. Set when the rejoin is armed, cleared when the world goes
+    // live (set_game_loaded(true)) and on session teardown.
+    void    set_fresh_rejoin_in_flight(bool v) noexcept { m_fresh_rejoin_in_flight = v; }
+    bool    fresh_rejoin_in_flight()     const noexcept { return m_fresh_rejoin_in_flight; }
+
     // Peer-side: set in connect() when a new client connection handle is
     // established. Polled by main_menu:Update to raise the "Connecting..."
     // dialog uniformly for manual-IP and Steam-overlay joins.
@@ -804,6 +814,8 @@ private:
 
     // Peer-side level-transition load-screen hold. See set_pending_world_sync.
     bool                m_pending_world_sync{ false };
+    // See set_fresh_rejoin_in_flight.
+    bool                m_fresh_rejoin_in_flight{ false };
     bool                m_join_bulk_received{ false };
 
     // MCM auto-host config, mirrored from Lua via set_host_auto_config() (pushed

@@ -127,6 +127,13 @@ void XrrNetManager::send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>&
             return;
         }
     }
+    // Unknown netid = the message is DROPPED. Silently, until now — which makes
+    // a genuinely lost payload indistinguishable from a delivered one. It is a
+    // real possibility for anything sent across a peer's own level teardown
+    // (the save-load gear bundle is sent ~3 s after its detach notice), so say
+    // so rather than leaving the next investigation to infer it from absence.
+    Msg("![xrRazom] send_rpc_to: no connected peer %llu — msg 0x%02X dropped (%u bytes)",
+        netid, (u32)static_cast<u8>(type), (u32)payload.size());
 }
 
 void XrrNetManager::send_rpc_to_conn(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload)

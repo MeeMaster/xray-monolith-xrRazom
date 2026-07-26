@@ -918,6 +918,34 @@ enum XrrNameChangeSub : u8
     XRR_NAME_REJECT  = 0x02,  // host → requester
 };
 
+// LOAD_LEVEL's role byte, written straight after `faction` and always present
+// (the inventory block that follows is optional). Widened from a plain
+// authoritative-replace bool at proto 62 so a save load can say which of its TWO
+// LOAD_LEVELs this is: the reader used to have to infer that from "auth was set
+// but no bundle followed", which is exactly the kind of guess a message should
+// not require.
+enum XrrLoadKind : u8
+{
+    // Ordinary transition. Bundle present only on a same-level change; the
+    // peer's restore is ADDITIVE (it keeps what the engine carried over).
+    XRR_LOAD_TRANSITION = 0,
+
+    // Save load, carrying the gear bundle. Authoritative: the bundle IS the
+    // loaded save's complete inventory, so the peer drops anything not in it.
+    // Also routes the peer to its fresh-rejoin path (handle_load_level's
+    // fresh_rejoin) rather than an engine ChangeLevel.
+    XRR_LOAD_SAVE_LOAD = 1,
+
+    // Save load, first of two: "leave your world now, the bundle follows".
+    // Carries no inventory block. It exists because the bundle cannot be minted
+    // until the host's target world is loaded (its ids come from that world's
+    // generator), and waiting for that left the peer playing a world the host
+    // had already discarded for the length of its own load. Same fresh-rejoin
+    // routing as SAVE_LOAD; the bundle arrives on a following SAVE_LOAD while
+    // the peer is already rebuilding.
+    XRR_LOAD_SAVE_LOAD_DETACH = 2,
+};
+
 // REJECT reason codes (cross into Lua as plain numbers — keep in step with the
 // REJECT_REASON_STR table in xrr_net_client.script).
 enum XrrNameChangeReason : u8

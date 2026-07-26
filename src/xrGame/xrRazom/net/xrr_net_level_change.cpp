@@ -511,12 +511,30 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
             spawn_pos.x += std::cos(angle) * 0.5f;
             spawn_pos.z += std::sin(angle) * 0.5f;
 
-            // DEFERRED to the alife-load seam. send_load_level mints this peer's
-            // gear ids as it writes the bundle, and the generator it would mint
-            // from here belongs to the world we are leaving — the target save
-            // owns some of those ids and re-claims them the moment it loads.
-            // See the header note for why this is safe only together with the
-            // peer's fresh-rejoin path.
+            // Two LOAD_LEVELs, and the split is the point.
+            //
+            // This one carries NO bundle (send_load_level writes nothing past
+            // the auth byte when pd is null — the same bare shape
+            // on_host_level_change already sends on a cross-level transition).
+            // It exists to get the peer OUT of its world in this frame: the
+            // DETACH kind fires handle_load_level's fresh_rejoin, so the peer
+            // disconnects and begins its rebuild immediately. Without it the
+            // peer keeps playing a world we have already discarded for the ~3 s
+            // our own load takes — long enough to act on it.
+            //
+            // The bundle follows from the alife-load seam, because
+            // send_load_level MINTS the gear ids as it writes them and the
+            // generator here belongs to the world we are leaving (the target
+            // save owns some of those ids and re-claims them on load). It lands
+            // mid-load and is applied by XrrPendingRestore — at net_start2 if it
+            // beat the actor, otherwise by try_restore after the first update,
+            // which adopts the same ids. The peer sits behind its load image for
+            // all of it (xrr_should_hold_load, GamePersistent.cpp:531) with the
+            // sim ticking, so there is no window where a late bundle is missed.
+            send_load_level(peer.netid, level_name, best_lvid, best_gvid,
+                            spawn_pos.x, spawn_pos.y, spawn_pos.z,
+                            faction, /*pd=*/nullptr, XRR_LOAD_SAVE_LOAD_DETACH);
+
             PendingSaveLoadNotify n;
             n.netid      = peer.netid;
             n.nick       = nick;
@@ -528,8 +546,8 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
             m_pending_save_load_notify.push_back(std::move(n));
             ++peer_idx;
 
-            Msg("[xrRazom] on_host_save_load: LOAD_LEVEL for '%s' (netid=%llu) deferred to the "
-                "alife-load seam (%u inv items in the target sidecar)",
+            Msg("[xrRazom] on_host_save_load: detach LOAD_LEVEL sent to '%s' (netid=%llu) — "
+                "%u-item bundle deferred to the alife-load seam",
                 nick.c_str(), peer.netid, (u32)pd->inventory.size());
         }
         else
@@ -665,7 +683,7 @@ void XrrNetManager::flush_pending_save_load_notify()
         // path (handle_load_level's fresh_rejoin) rather than a ChangeLevel.
         send_load_level(n.netid, n.level_name.c_str(), n.lvid, n.gvid,
                         n.pos.x, n.pos.y, n.pos.z,
-                        n.faction.c_str(), pd, /*authoritative_replace=*/true);
+                        n.faction.c_str(), pd, XRR_LOAD_SAVE_LOAD);
 
         Msg("[xrRazom] save-load notify: LOAD_LEVEL sent to '%s' (netid=%llu) with %u inv items "
             "— minted against the LOADED world", n.nick.c_str(), n.netid,

@@ -283,6 +283,10 @@ void XrrNetManager::set_game_loaded(bool loaded)
             xrr::idspace::peer_capture_frontier();   // Wave 1: original bootstrap frontier
         }
 
+        // The rebuilt world is live — a save load's second LOAD_LEVEL (the gear
+        // bundle) can no longer be mistaken for a fresh boot request.
+        m_fresh_rejoin_in_flight = false;
+
         // Host post-transition: the new level just went live. Arm the broadcast
         // settle so the AI/physics broadcast and deferred CLIENT_READY wait for
         // the engine to finish placing entities. Only set on a transition (via
@@ -1550,6 +1554,7 @@ void XrrNetManager::end_session()
     // Level-transition load-screen hold + host broadcast-settle state.
     m_pending_world_sync    = false;
     m_join_bulk_received    = false;
+    m_fresh_rejoin_in_flight = false;
     m_host_post_transition  = false;
     m_level_change_in_flight = false;
     m_broadcast_resume_at   = 0;

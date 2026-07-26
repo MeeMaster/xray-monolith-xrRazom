@@ -36,7 +36,7 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
                                     u32 lvid, u32 gvid,
                                     float x, float y, float z, pcstr faction,
                                     PeerPlayerData* pd,
-                                    bool authoritative_replace)
+                                    u8 kind)
 {
     XrrWriter w;
     w.w_str(level_name);
@@ -46,10 +46,10 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
     w.w_f32(y);
     w.w_f32(z);
     w.w_str(faction ? faction : "");
-    // Proto 24: authoritative-replace flag, always written right after faction so
-    // the peer reads it even when no inventory block follows. True only on a
-    // save-load (the bundle is complete) → peer drops stale dragged-in gear.
-    w.w_u8(authoritative_replace ? 1 : 0);
+    // XrrLoadKind. Always written right after faction so the peer reads it even
+    // when no inventory block follows — which is precisely how the DETACH kind
+    // is carried. (Proto 24 wrote a bare bool here; widened to the enum at 62.)
+    w.w_u8(kind);
 
     // Re-key PeerDb to freshly minted shared ids (host-side, synchronous — no
     // wire round-trip). Every bundle entry the peer is about to restore now
@@ -95,8 +95,10 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
     }
 
     send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, w.buf);
-    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s faction=%s inv=%u",
-        peer_netid, level_name, faction ? faction : "", inv_count);
+    static const char* kKind[] = { "transition", "save-load", "save-load detach" };
+    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s faction=%s inv=%u kind=%s",
+        peer_netid, level_name, faction ? faction : "", inv_count,
+        kind < 3 ? kKind[kind] : "?");
     if (pd)
         Msg("[xrRazom] LOAD_LEVEL equip: armor=%s weapon=%s helmet=%s slot=%u qs=[%s][%s][%s][%s]",
             pd->armor_section.c_str(), pd->weapon_section.c_str(), pd->helmet_section.c_str(),
