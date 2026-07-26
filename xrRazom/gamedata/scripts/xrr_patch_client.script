@@ -30,6 +30,108 @@ local _mutant_ea_local   = nil   -- corpse id whose EA re-entry is a vanilla-loc
                                  -- session (crow / unmapped corpse)
 
 function apply()
+    -- ── safe_release_manager: fingerprint the deferred-release queue ──────
+    --
+    -- THE BUG (diagnosed 2026-07-26, Wave 2 Stage 3 box-2011 CTD).
+    -- safe_release_manager queues objects for deferred release keyed by RAW ID
+    -- and never validates the id before acting on it, re-resolving it every
+    -- frame in execute_destroy_callback. Two independent systems then remove
+    -- the same objects and race:
+    --
+    --   1. The peer's own new game runs game_setup, which queues every object
+    --      in the [remove_objects] config list for DEFERRED release
+    --      (game_setup.script:419) — mine fields, cars, teapots, fuzz zones.
+    --   2. The host removed those same objects long ago via its own game_setup,
+    --      so they are absent from its live spawn set. STATIC_LIVE_SET therefore
+    --      classifies them as ghosts and we release them IMMEDIATELY, freeing
+    --      their ids.
+    --   3. The container sweep adopts those freed ids for box mirrors.
+    --   4. The still-pending game_setup entries resolve the raw ids, find our
+    --      brand-new items, and switch_offline them (safe_release_manager
+    --      .script:30) → Perform_reject → detached from the box → destroyed by
+    --      the peer-destroy drain a frame later.
+    --
+    -- Twelve items vanished from a 1293-item stash every single run this way.
+    -- Vanilla is safe from it only because nothing in solo recycles ids that
+    -- aggressively; the queue itself has always been unsound.
+    --
+    -- THE FIX: record the section when an id is queued and require it to still
+    -- match before acting — the same fingerprint discipline
+    -- xrr_handle_world_item_remove already uses, for the same reason ("host and
+    -- peer runtime id pools recycle independently"). An id that now resolves to
+    -- a different section, or to nothing, means our object is already gone:
+    -- drop the entry instead of destroying a stranger.
+    --
+    -- Ownership note: `objects_to_release` is file-local to that module, so a
+    -- validating drain means replacing BOTH entry points and holding the table
+    -- here. Vanilla's own callback keeps running and simply finds its table
+    -- empty (nothing writes to it any more), so ordering against its
+    -- actor_on_reinit registration does not matter. AddUniqueCall dedupes by
+    -- function identity (_g.script:451), so registering ours is idempotent —
+    -- and vanilla's own actor_on_reinit re-registration picks up OUR function
+    -- by name after the swap, which is what keeps it alive across level loads.
+    --
+    -- Deliberate divergence: vanilla persists objects_to_release into
+    -- alife_storage_manager state; `pending` here does not. On a peer that
+    -- costs nothing — the world is rebuilt on every join/transition and
+    -- game_setup re-queues its [remove_objects] set from scratch, and the queue
+    -- drains within a few frames of being filled. Persisting it would mean
+    -- carrying section fingerprints through the save format for a queue whose
+    -- entire lifetime is shorter than one world entry.
+    if safe_release_manager and not safe_release_manager._xrr_fingerprinted then
+        local pending = {}   -- id -> section fingerprint at queue time
+
+        safe_release_manager.release = function(se_obj)
+            if not se_obj then return end
+            local ok, sec = pcall(function() return se_obj:section_name() end)
+            pending[se_obj.id] = ok and sec or "?"
+            printf("[xrRazom][srm] queued id=%s sec=%s online=%s",
+                   tostring(se_obj.id), tostring(pending[se_obj.id]),
+                   tostring(se_obj.online))
+        end
+
+        safe_release_manager.execute_destroy_callback = function()
+            if is_empty(pending) then return false end
+            local sim = alife()
+            if not sim then return false end
+
+            for id, want_sec in pairs(pending) do
+                local se_obj = alife_object(id)
+                if not se_obj then
+                    -- Already gone (released by us, or by anything else). The
+                    -- raw id left behind is what used to kill the next owner.
+                    pending[id] = nil
+                else
+                    local ok, sec = pcall(function() return se_obj:section_name() end)
+                    if ok and sec ~= want_sec then
+                        -- The id was recycled: this is somebody else's entity.
+                        printf("[xrRazom][srm] id=%s recycled (%s -> %s) - entry dropped, NOT releasing",
+                               tostring(id), tostring(want_sec), tostring(sec))
+                        pending[id] = nil
+                    elseif se_obj.online then
+                        -- vanilla: prevent it coming online again, force offline
+                        sim:set_switch_online(id, false)
+                        sim:set_switch_offline(id, true)
+                        se_obj:switch_offline()
+                    else
+                        -- vanilla: binder gone → safe to release
+                        local obj = db.storage[id] and db.storage[id].object
+                        if not obj then
+                            alife_record(se_obj, false)
+                            sim:release(se_obj, true)
+                            pending[id] = nil
+                        end
+                    end
+                end
+            end
+            return false
+        end
+
+        AddUniqueCall(safe_release_manager.execute_destroy_callback)
+        safe_release_manager._xrr_fingerprinted = true
+        printf("[xrRazom][srm] deferred-release queue is now id+section fingerprinted")
+    end
+
     -- Bar arena is host-authoritative; a second state machine running on the peer
     -- would emit divergent transitions. Park the DRIVER restrictors below (skip
     -- their scheme tick). Doors/utility zones and bar_arena_triger stay live —
