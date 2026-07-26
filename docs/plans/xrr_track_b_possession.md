@@ -179,8 +179,8 @@ mid-wave builds across machines.
 | Message | Change |
 | --- | --- |
 | `XrrItemSnapshot` | gains leading `u16 item_id` (0xFFFF = none). One struct, all channels inherit it. Written/read symmetrically; every reader tolerates the sentinel so Stages 2–4 can light consumers up one at a time. |
-| `LOAD_LEVEL` | per-item bundle entries gain the host-minted id (via the snapshot field above or an explicit u16 alongside `peer_item_id` — implementer's choice, one of the two dies in Stage 1) |
-| `INV_ITEM_OP` | key semantics: `peer_item_id` → **shared id** (the peer's local id, which is now host-reserved by construction for every class in §1.1). REMOVE gains the reason byte (§1.5). |
+| `LOAD_LEVEL` | **SHIPPED Stage 1:** no shape change — the existing per-item `u32 peer_item_id` is re-pointed to the host-minted shared id. The bundle stays on this message because the peer needs the ids before its world is built (see Stage 1 "As built"). |
+| `INV_ITEM_OP` | **SHIPPED Stage 1:** key semantics `peer_item_id` → **shared id**; writers unchanged (they already sent `object().ID()`). REMOVE gained the trailing reason byte (§1.5). |
 | `PLAYER_ITEM_DROP` | keeps position + snapshot (the §4.5 refresh); `peer_local_id` field becomes the shared id (semantic change; no LINK echo anymore) |
 | `PLAYER_ITEM_PICKUP` | unchanged shape; `host_item_id` becomes mandatory-in-practice (0-fallback path retained, measured, then deleted in Stage 5) |
 | `WORLD_ITEM_LINK_LOCAL` | **deleted** (Stage 2). Enum slot retired in place (renamed `XRR_RETIRED_0x60`), no renumbering. |
@@ -309,9 +309,89 @@ Gate: fresh join, same-level rejoin, cross-level transition — gear restores
 with shared ids both sides (log-verified id equality), avatar visibly armed
 from its inventory without fallback-spawn logs, MUTATE (shoot / damage
 armor) reflects on the host's avatar-held entity, peer-death corpse lootable
-with real state, `.xrr_peers` sidecar round-trips (sidecar version bump —
-inventory keys are now host ids; bump to v11, accept v10 by re-keying on
-first join).
+with real state, `.xrr_peers` sidecar round-trips.
+
+#### As built (2026-07-26) — five decisions that differ from the draft above
+
+1. **The peer's actor is CREATED carrying its gear**, rather than having items
+   spawned into it after first update. `CLevel::net_start2` calls
+   `xrr_override_actor_level()` *before* `Server->SLS_Default()`; at that point
+   the actor CSE exists and is still offline, so `spawn_item(..., parent=actor)`
+   registers each item into `parent->children` and the engine's own
+   `add_online_impl` brings them online with the actor — the same path that
+   gives an NPC its configured loadout. New bridge call `xrr_inject_peer_gear()`
+   sits on that line. This is why the bundle stays on LOAD_LEVEL (below), and it
+   is the §CLAUDE.md alignment rule applied to the restore itself.
+2. **No new message.** The bundle keeps riding LOAD_LEVEL, its per-item `u32`
+   key re-pointed from the peer's local id to the host-minted shared id. The
+   peer needs those ids *before its world is built*, and LOAD_LEVEL is the last
+   message that reaches it in time. The host therefore mints at LOAD_LEVEL send
+   time — bare generator reservations, no entity — and materialises them into
+   the avatar at CLIENT_READY. `XrrMsgType` is untouched; proto stays 61.
+3. **Gear is spawned into the avatar, not `xrr_transfer_item`'d.** There is no
+   live entity to transfer at join; spawn-with-parent IS the vanilla mechanism.
+   The helper stays what §1.2 designed it for — moving entities that exist.
+4. **Death settlement hooks `xrr_on_world_item_reject`, not `xrr_transfer_item`.**
+   Both `GE_OWNERSHIP_REJECT` and `GE_TRADE_SELL` land in
+   `xrServer::Process_event_reject`, so that seam catches a host player looting
+   a corpse through the vanilla `transfer_item` path — which never enters our
+   helper. Deferred one frame: the same reject fires for the GE_DESTROY cascade
+   that tears an avatar down at rejoin, and there the item must NOT settle.
+5. **REMOVE destroys on the entity's PARENT, not on the reason byte.** The byte
+   is carried (telemetry + settlement input) but the decision is "is this entity
+   still parented to the avatar". Correct now, and correct unchanged after
+   Stages 2–4 re-home entities through real transfers.
+
+**Ids are session-scoped, and nothing about them is persisted** (§4.4 said so;
+the first implementation didn't listen). One in-memory record per peer holds
+`inventory` (id ↔ item, survives the HOST's own world reloads — that is what
+makes the transition-continuity rule work) and `reserved` (generator marks,
+*forgotten never freed* at every alife load). The `.xrr_peers` sidecar keeps
+**v10**: its per-item key is an arbitrary index the next join overwrites unread,
+so Stage 1 does not touch the save format at all.
+
+*Gate result (2026-07-26, four sessions):* **PASS.** Peer injects 640/640
+bundle entries as actor children with **0 adopt-fallbacks**; host materialises
+`640 item(s), 0 id fallback(s)` on fresh join and on both cross-level
+transitions (`re-reserved 640 recorded gear id(s) … 0 already taken`); quickload
+round-trips clean (`forgetting 640 gear reservation(s) after alife load — id
+records kept for continuity`); **0 weapon fallback-spawns** across heavy weapon
+switching; lease pool `0 starved mints` on every entry. Shared identity proven
+end-to-end by behaviour: a peer-consumed stimpack resolved on the host as
+`avatar 54480 drops stimpack_army(37670) — consumed`, i.e. the host found the
+peer's id inside its own avatar's inventory.
+
+Four defects were found by the gate and fixed, all worth remembering:
+
+- **Heap corruption → CTD on host quickload.** `vfFreeID` (id_generator.h) has
+  no allocated-check — its `VERIFY`s compile out in release — so freeing a
+  reservation into a *rebuilt* generator appends past `m_tpIDs[tBlockSize]`.
+  Wave 1 already solved this shape with `host_drop_lease_records()`; the gear
+  reservations needed the same forget-don't-free seam.
+- **Materialisation never ran.** `spawn_peer_proxy`'s `switch_online` only
+  QUEUES the avatar's client object, so `net_Find` is null when
+  `handle_client_ready` returns. Deferred to a per-tick drain.
+- **The frontier capture was poisoned by our own injection.**
+  `peer_capture_frontier` read `used_block_top` at world-ready, counting the
+  adopted gear as peer-local allocation: the reported frontier ratcheted 213 →
+  250 across sessions until the lease window collapsed and the pool starved
+  (1110–1565 starved mints). Capture moved to `xrr_inject_peer_gear`, before any
+  adopted id enters the generator; it now reports a stable block 74. The host's
+  own bootstrap-static watermark (block 75) is the cold-start bound and proved
+  accurate to one block.
+- **Fallback weapon spawn = a literal duplicate.** `reconcile_active_weapon`
+  returns false for several ticks after `Activate()` while the switch completes,
+  and the drain read that as "not in inventory". Guarded: never mint when the
+  avatar already holds the section.
+
+Residuals carried forward: items the peer mints itself mid-session are not in
+the avatar (the INV_ITEM_OP ADD gap — closes in Stage 2/3); ~1.8k lease-grant
+drops per transition entry (Wave 1 ratchet class, harmless at `0 starved`,
+re-measured in Stage 5); one world-item adopt fallback absorbed by mirror_map.
+**MUTATE→avatar refresh is unverified** — silent by design, and unobservable
+while corpse looting is deliberately left closed (user decision 2026-07-26: the
+avatar corpse holds the real loadout as entities but the loot window stays
+empty, so §4.1 settlement ships unexercised).
 
 ### Stage 2 — pickup/drop become transfers; LINK_LOCAL dies
 
