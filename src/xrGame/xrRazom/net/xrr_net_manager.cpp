@@ -516,6 +516,7 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
         m_peer_db.mark_disconnected(nick.c_str());
         xrr::idspace::host_free_lease(netid);   // return the leaver's ID lease (Wave 1)
         xrr_drop_gear_reservations(netid);      // gear ids minted for a join that never landed (Wave 2 Stage 1)
+        xrr_trade_forget_peer(conn);            // trader-stock recipients (connection handles recycle)
         m_players.remove_peer(netid);
 
         // remove_peer above dropped the leaver from the registry, so this only

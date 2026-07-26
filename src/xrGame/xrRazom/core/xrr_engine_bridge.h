@@ -1044,11 +1044,12 @@ void xrr_on_npc_prop_attach(u16 owner_id, pcstr section, bool attached);
 void xrr_send_npc_script_anim(u16 npc_id, pcstr anim, u8 flags);
 void xrr_send_npc_script_anim_clear(u16 npc_id);
 
-// Host-side trader restock capture around CInventoryOwner::buy_supplies
-// (CScriptGameObject::buy_supplies): snapshot the trader's pre-restock
-// inventory, then schedule the post-restock diff broadcast shortly after.
-// Both no-op off-host / outside a session.
-void xrr_host_restock_snapshot(u16 npc_id);
+// Host-side trader restock hook, after CInventoryOwner::buy_supplies
+// (CScriptGameObject::buy_supplies). A restock REPLACES the stock — the
+// purchase list destroys the old ruck before spawning the new one — so peers are
+// resynced with a full corrective stock send a moment later, once the spawns
+// have materialized and the destroys have drained. No-ops off-host / outside a
+// session.
 void xrr_host_restock_schedule(u16 npc_id);
 
 // Resolve a host_id (peer's authoritative entity id) to the local CObject

@@ -550,6 +550,19 @@ static void handle_trader_stock_resp(lua_State* /*L*/, XrrReader& rd)
         xrr_trade_set_stock_pending(false);
 }
 
+// Wave 2 Stage 4: the avatar of the peer whose trade intent this is. A trade is
+// a possession change now, so the host needs somewhere to move its entity to —
+// same resolve handle_container_delta does for a container take. u16(-1) when
+// the peer's avatar has not materialised yet: the intent is still honoured, it
+// just degrades to the pre-Stage-4 destroy / spawn.
+static u16 sender_avatar_id(XrrNetManager* mgr, HSteamNetConnection sender)
+{
+    if (!mgr || !mgr->is_host()) return u16(-1);
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    const u32 hid   = netid ? mgr->player_dummy_host_id(netid) : 0;
+    return hid ? static_cast<u16>(hid) : u16(-1);
+}
+
 static void handle_trader_buy(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
 {
     u32 npc_host_id = rd.r_u32();
@@ -560,7 +573,8 @@ static void handle_trader_buy(lua_State* /*L*/, XrrReader& rd, HSteamNetConnecti
     // so xrr_on_actor_item_take emits INV_ITEM_OP ADD with full state.  No
     // direct PeerDb call here — the section-keyed on_trader_buy/sell were
     // retired with the delta-arch rewire.
-    xrr_host_process_buy(npc_host_id, snap, sender);
+    xrr_host_process_buy(npc_host_id, snap, sender,
+                         sender_avatar_id(XrrNetManager::get(), sender));
 }
 
 static void handle_trader_sell(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
@@ -570,7 +584,8 @@ static void handle_trader_sell(lua_State* /*L*/, XrrReader& rd, HSteamNetConnect
     if (!snap.read(rd)) return;
 
     // PeerDb tracking: see handle_trader_buy comment above.
-    xrr_host_process_sell(npc_host_id, snap, sender);
+    xrr_host_process_sell(npc_host_id, snap, sender,
+                          sender_avatar_id(XrrNetManager::get(), sender));
 }
 
 static void handle_trader_delta(lua_State* /*L*/, XrrReader& rd)

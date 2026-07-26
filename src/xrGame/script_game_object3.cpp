@@ -1417,8 +1417,6 @@ void CScriptGameObject::buy_supplies(CScriptIniFile* ini_file, LPCSTR section)
 	if (xrr_is_mirror_npc(object().ID()))
 		return;
 
-	xrr_host_restock_snapshot(object().ID());
-
 	inventory_owner->buy_supplies(
 		*ini_file,
 		section

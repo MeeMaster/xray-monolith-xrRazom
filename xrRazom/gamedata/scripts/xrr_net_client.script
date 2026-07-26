@@ -954,12 +954,17 @@ function xrr_apply_trader_profile(npc_id, cfg)
 end
 
 -- Returns the Anomaly Lua UI instance if it's currently showing the given box.
-local function get_active_box_ui(box_id)
+-- The open inventory window, if it is showing THIS partner (box, corpse or
+-- trader). Trade counts: Wave 2 Stage 4 resyncs a trader's whole stock when it
+-- restocks, and that destroys and respawns mirror items underneath the open
+-- window — leaving Tronex's cells holding freed PIItem pointers until something
+-- refreshes them.
+local function get_active_partner_ui(partner_id)
     local gui = ui_inventory and ui_inventory.GUI
     if not gui or not gui.IsShown or not gui:IsShown() then return nil end
-    if gui.mode ~= "loot" then return nil end
+    if gui.mode ~= "loot" and gui.mode ~= "trade" then return nil end
     local partner = gui.GetPartner and gui:GetPartner()
-    if not partner or partner:id() ~= box_id then return nil end
+    if not partner or partner:id() ~= partner_id then return nil end
     return gui
 end
 
@@ -969,10 +974,14 @@ end
 -- Called from C++ xrr_tick_container_refresh after a 5-frame delay.
 -- Triggers Anomaly's Lua UI incremental refresh (add new / remove gone cells)
 -- instead of the engine's CUIActorMenu which Anomaly doesn't use.
-function on_container_ui_refresh(box_id)
-    local gui = get_active_box_ui(box_id)
+function on_container_ui_refresh(partner_id)
+    local gui = get_active_partner_ui(partner_id)
     if not gui then return end
-    gui:LMode_RefreshInventories()
+    if gui.mode == "trade" then
+        gui:TMode_RefreshInventories()
+    else
+        gui:LMode_RefreshInventories()
+    end
 end
 
 -- Host-side kill attribution stat send, fired at the eDeath instant (independent of
