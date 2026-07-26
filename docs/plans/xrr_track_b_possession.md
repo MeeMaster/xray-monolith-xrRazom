@@ -178,16 +178,17 @@ mid-wave builds across machines.
 
 | Message | Change |
 | --- | --- |
-| `XrrItemSnapshot` | gains leading `u16 item_id` (0xFFFF = none). One struct, all channels inherit it. Written/read symmetrically; every reader tolerates the sentinel so Stages 2–4 can light consumers up one at a time. |
+| `XrrItemSnapshot` | **SHIPPED Stage 3:** gained leading `u16 item_id` (0xFFFF = identity not shared). One struct, all channels inherit it; populated by `from_item` so no writer can drift. Every reader tolerates the sentinel, so consumers light up one channel at a time. Proto stays 61 — the wave's single bump covers it, and both installs always run the same build. |
 | `LOAD_LEVEL` | **SHIPPED Stage 1:** no shape change — the existing per-item `u32 peer_item_id` is re-pointed to the host-minted shared id. The bundle stays on this message because the peer needs the ids before its world is built (see Stage 1 "As built"). |
 | `INV_ITEM_OP` | **SHIPPED Stage 1:** key semantics `peer_item_id` → **shared id**; writers unchanged (they already sent `object().ID()`). REMOVE gained the trailing reason byte (§1.5). |
-| `PLAYER_ITEM_DROP` | keeps position + snapshot (the §4.5 refresh); `peer_local_id` field becomes the shared id (semantic change; no LINK echo anymore) |
-| `PLAYER_ITEM_PICKUP` | unchanged shape; `host_item_id` becomes mandatory-in-practice (0-fallback path retained, measured, then deleted in Stage 5) |
-| `WORLD_ITEM_LINK_LOCAL` | **deleted** (Stage 2). Enum slot retired in place (renamed `XRR_RETIRED_0x60`), no renumbering. |
+| `PLAYER_ITEM_DROP` | **SHIPPED Stage 2:** shape unchanged; the `peer_local_id` field is re-pointed to the shared id. No LINK echo anymore. |
+| `PLAYER_ITEM_PICKUP` | **SHIPPED Stage 2:** shape unchanged; the field is the shared id — the peer sends its OWN object id, and `0` means "identity is not shared for this item, resolve by position and destroy". |
+| `WORLD_ITEM_LINK_LOCAL` | **DELETED Stage 2.** Enum slot retired in place as `XRR_RETIRED_0x60`, no renumbering. |
 | `STATIC_LIVE_SET` (new) | host→peer join bulk: bitset of live spawn-registry ids (§1.3 reconcile). Ships with Stage 0.5. |
-| `CONTAINER_REQUEST/CONTENTS/DELTA` | snapshots carry ids (Stage 3); DELTA actions 0–3 address the item by id, snapshot demoted to refresh payload |
-| `TRADER_STOCK_RESP/BUY/SELL/DELTA` | snapshots carry ids (Stage 4); BUY/SELL address by id |
-| `SEND_ITEM` (gift) | carries the shared id (Stage 3) |
+| `CONTAINER_REQUEST/CONTENTS/DELTA` | **SHIPPED Stage 3:** snapshots carry ids; DELTA actions 0–3 address the item by id, snapshot demoted to refresh payload. CONTAINER_REQUEST itself is unchanged (it names a container, not an item). |
+| `TRADER_STOCK_RESP/BUY/SELL/DELTA` | **Stage 3 WRITES the id** (inherited from the struct) but no reader consumes it — Stage 4 is a reader-only change. |
+| `ALIFE_NPC_INVENTORY` | Same: id written, not read. §6 keeps NPC-mirror inventory snapshot-driven. |
+| `PEER_GIVE_ITEM` (gift) | **SHIPPED Stage 3:** carries the shared id; host transfers avatar → avatar / avatar → host actor, recipient adopts. |
 
 ## 3. Stages
 
@@ -438,6 +439,137 @@ id); other peers see remove/spawn correctly; consumed-item and
 emptied-ammo-box paths destroy the avatar-held entity; no LINK_LOCAL in
 either log; transition + rejoin with a possessed item keeps identity.
 
+#### As built (2026-07-26, commit `e4c9eb336`) — four decisions and three engine corrections
+
+**Decisions that differ from the draft above:**
+
+1. **The pickup wire key is the peer's OWN object id**, not a translated host id.
+   Under the shared-id model those are the same number whenever identity holds,
+   and when they differ the translation is exactly what must NOT be sent: the
+   host would transfer an entity into the avatar under an id the peer will never
+   use again (every later `INV_ITEM_OP` keys by `object().ID()`), leaving a
+   phantom. The peer detects that case from its own mirror map and sends `0`.
+2. **Id resolution and position resolution are disjoint, never chained.** A named
+   id is answered by that id alone — free-standing + item class + section must
+   match, else the host does nothing. The 4 m search is reachable only through
+   `0`, and its match is always destroyed, never transferred. Chaining them (the
+   obvious reading of "fallback") was actively harmful: the peer names ~640 ids
+   the host has not materialised on every world entry as its restore refills the
+   actor, so each one paid a full 34 k-object scan *and* gave the matcher a
+   chance to destroy a bystander ground item of the same section.
+3. **`xrr_promote_leased_id` adopts an unleased-but-free id.** §1.4 only described
+   the leased case and a fresh-mint fallback. A peer item can legitimately hold an
+   id that is free host-side (its own all.spawn copy after a legacy-destroy
+   pickup), and identity there is worth keeping. Only a *taken* id renumbers.
+4. **The renumber case emits the transfer echo §1.4 promised.** When the id cannot
+   be preserved, the host sends the dropper a targeted `WORLD_ITEM_REMOVE` for its
+   stale id and leaves the SPAWN unsuppressed, so it retires the phantom and
+   re-adopts as an ordinary mirror. The first implementation suppressed that echo
+   and would have leaked one untracked local item per renumber.
+
+**Engine corrections — each cost a gate cycle, all the same mistake as Stage 1's
+four (building on what the design asserted rather than what the engine does):**
+
+- **Parentage must be read from the CSE, never `CObject::H_Parent()`.**
+  `Process_event_ownership` / `Process_event_reject` rewrite `ID_Parent`
+  synchronously (`CLevel::Send` → `Server->OnMessage` is inline), but the client
+  object unlinks only when the broadcast event drains from the game-event queue a
+  frame later — and a peer's `PLAYER_ITEM_DROP` and the `INV_ITEM_OP REMOVE`
+  behind it are handled in the SAME dispatch drain. §1.5's parent test asked the
+  lagging side and destroyed the item the drop had just transferred to the ground.
+  This is deferred-state seam #5; recorded in `engine_deferred_state_seams`.
+- **An item's CSE placement is never refreshed in this game type.** `GE_CHANGE_POS`
+  moves only the physics shell; the engine's detach copies the *parent's*
+  placement onto the item; and `CInventoryItem::net_Export` returns immediately
+  under `IsGameTypeSingle`, so `CSE_ALifeInventoryItem::UPDATE_Read`'s
+  `o_Position` write is unreachable. `write_item_fields` broadcasts exactly those
+  fields and a host save serialises them, so `xrr_transfer_item` writes
+  `o_Position` / `m_tNodeID` / `m_tGraphID` itself on the world branch. (Creature
+  CSEs *do* track, which is why the avatar's position was right and its graph
+  vertex was the level-entry one.)
+- **`CInventory::Take` places an item before notifying its owner**, so
+  `MUTATE(SLOT|PLACE)` reaches the host ahead of the ADD that registers the item.
+  Every drift-recovery firing ever measured was that false positive, each costing
+  a full ~640-item inventory dump.
+
+**Two gaps the gate found, fixed in the same commit:**
+
+- **A picked-up item never entered the possession record**, so it died with the
+  avatar at a cross-level transition and the equip channel fallback-spawned a
+  duplicate. The tell was an asymmetry: a *rejoin* kept mid-session acquisitions
+  (that path re-mints from PeerDb) while a *transition* lost them (that path
+  re-reserves from the record — `send_load_level` passes `same_level ? pd :
+  nullptr`, so no gear re-mint happens there). `INV_ITEM_OP` ADD now writes the
+  record, but only when the avatar physically holds an entity at that id, so
+  container/trade/gift ADDs stay ignored until Stage 3; REMOVE erases it.
+- **MUTATE now refreshes the record too**, reusing PeerDb as the merge engine.
+  PeerDb cannot serve that role at materialise time instead: its lifetime is the
+  *world*, so a host level change clears it and rebuilds it from the sidecar under
+  arbitrary per-item keys — which is why Stage 1 made the record the id authority.
+
+*Gate result (four sessions + a control run):* **PASS, except the three-player
+leg.** One id across peer-pickup → peer-drop → host-pickup, with the peer
+resolving the final REMOVE through its section-verified identity path — the job
+LINK_LOCAL used to do, now redundant by construction. A peer-cooked
+`meat_bloodsucker` promoted at its own leased id, then host-picked-up and released
+by identity. Transition while holding picked-up items: `640 − 1 drop + 1 pickup =
+641` re-reserved with `0 already taken`, `0 id fallbacks`, **0 fallback weapon
+spawns**. Zero LINK bytes, zero fuzzy matches, zero renumber echoes, zero
+drift-recovery firings, zero flCanSave mismatches, `0 starved mints`, zero crashes
+either side.
+
+**Residuals carried forward:** the CLIENT_READY→materialise window (below);
+`MirrorRegistry::release_weapon` now destroys a *real* gear entity at teardown and
+broadcasts a REMOVE naming a shared id — structurally blocked by the peer's
+free-standing class guard, fix is a "minted by us" flag, belongs with Stage 5's
+deletion of the avatar fallback branch; the peer's first ~16 mints of every world
+entry are its bolts at local ids 301–682, drawn before the lease grant arrives, so
+those specific ids collide with campaign entities; and throwing a bolt does not
+exercise the drop path at all (`CMissile::Throw` launches `m_fake_missile` through
+the grenade channel and the inventory item never fires `OnItemDrop`).
+
+#### The CLIENT_READY→materialise window — CLOSED, no work needed (re-analysed 2026-07-26)
+
+Feared: a drop landing between the host accepting `CLIENT_READY` and the avatar's
+items existing promotes against a **gear reservation** (an id neither leased nor
+free), so promotion renumbers it — and materialisation then creates the avatar's
+copy as well. One item, two entities.
+
+**That duplicate cannot happen, and the reason is the ADD/REMOVE record write
+added above rather than anything aimed at this window.** In the drain, `REMOVE`
+follows `DROP` and calls `xrr_forget_avatar_item`, erasing the record entry;
+`xrr_tick_possession` runs materialisation *after* `dispatch_pending` in the same
+frame, so it reads a record that no longer lists the item and does not create it,
+and the orphaned reservation is freed by the leftover loop at the end of
+materialise. No interleaving can put materialisation *between* a DROP and its
+REMOVE. If materialisation happened to run first, arm 1 simply finds the entity
+and it is an ordinary transfer.
+
+What actually remains is one degraded case: **identity is lost for that item** —
+it re-enters the world at a fresh id, and the dropper retires its local copy and
+re-adopts through the §1.4 echo. Consistent, self-healing, and loud (`in no lease
+record and TAKEN`), which makes it its own detector: that line appearing right
+after a world entry is the evidence the window is reachable at all.
+
+Reachability is close to nil regardless — the player would have to drop something
+in the fraction of a second between their loading screen releasing and the host
+materialising. **Decision (2026-07-26): build neither fix.** Recorded here because
+the mechanism is non-obvious and the window will look alarming to anyone who finds
+it cold.
+
+The window itself is real and worth understanding, since it bounds anything else
+that assumes "the avatar's inventory exists once the peer is ready". It is not a
+peer-side timing accident: the peer sends `CLIENT_READY` from
+`on_local_actor_net_spawned`, i.e. at actor `net_Spawn` during load, and the
+engine's loading gate then holds its first update — which is where the ~640-item
+restore burst comes from. Meanwhile the host defers that `CLIENT_READY` for
+`XRR_TRANSITION_SETTLE_MS = 750` and then needs a few more frames for the avatar's
+client object (`switch_online` only queues it). Measured: deferred 31.504 →
+replayed 31.743 → materialised 31.807, with the peer's burst at 31.769–31.795. So
+materialisation lands *after* the peer's gate released, by design rather than by
+accident, and no peer-side gate can close it — the window begins at the peer's own
+"I am ready".
+
 ### Stage 3 — container/corpse channel id-keying (+ gift)
 
 The container channel's entities on the host all have ids; the peer's
@@ -477,6 +609,319 @@ identical items (the fuzzy matcher's worst case — now trivially correct by
 id), detach/unload, stash-box flows, gift both directions, zero
 fuzzy-fallback logs in a normal session.
 
+#### As built (2026-07-26) — awaiting gate
+
+**The audit corrected the Delete list on two of five entries** (§3's list above
+was a starting point, not an audit result):
+
+- **`s_pending_release` SURVIVES.** Its comment is right that an id-addressed
+  TAKE cannot re-select, but four other users are untouched by Stage 3: the
+  0xFFFF fuzzy fallback still destroys; the **peer relay** of another player's
+  take still destroys (a third machine's mirror); and the detach + unload paths
+  use it as a peer-side multiclick guard (`xrr_container_sync.cpp` :917/:1048)
+  around their optimistic local release.
+- **`find_matching_container_item` SURVIVES behind the 0xFFFF key** — and needed
+  a new guard, see the engine correction below.
+- Correctly deleted: nothing yet. The tolerance semantics and the fuzzy path
+  stay until their telemetry reads zero (Stage 5), which is the discipline every
+  prior stage used.
+
+**Decisions that differ from the draft above:**
+
+1. **`from_item` populates the id, not the call sites.** The Stage 2 identity
+   rule ("our own object id IS the shared id, except when the mirror map says
+   this local id is a remap") lives in `XrrItemSnapshot::from_item`, so all
+   thirteen writers inherit it and cannot drift apart. The map is empty on the
+   host, so it costs one lookup and nothing else there.
+2. **Every writer sends a real id; consumption is per-stage.** Trade
+   (`TRADER_*`) and NPC-mirror inventory (`ALIFE_NPC_INVENTORY`) now carry ids
+   that no reader acts on. That makes Stage 4 a reader-only change and gives
+   free telemetry meanwhile. `PLAYER_INVENTORY` is untouched — it hand-writes
+   its fields and never calls `write()`.
+3. **The container TAKE keeps a fallback, and it is NOT chained.** Stage 2's
+   "never chain resolve-by-id into resolve-by-position" holds, but a container
+   take that silently no-ops is a dupe (the peer already took it locally), where
+   a pickup that no-ops is harmless. So: a named id is answered by that id alone;
+   when it cannot be honoured the host sends the peer a **corrective contents
+   send** — the recovery detach/unload already own — instead of guessing. The
+   section matcher is reachable only through 0xFFFF. Volumes differ by three
+   orders of magnitude from the pickup case (a deliberate click vs ~640
+   restore-sweep ids per world entry), and the fallback's scan is bounded to one
+   container instead of the 34 k-object table.
+4. **Two booleans, not one.** `on_host` (this machine owns the entity) and
+   `can_move` (…and the sender's avatar exists) are separate. A peer whose
+   avatar has not materialised lands on `on_host && !can_move`: the take is
+   still id-resolved, it just degrades to the pre-Stage-3 destroy instead of
+   being mistaken for a peer relay.
+5. **The gift ordering is inverted.** `send_peer_give_item` used to destroy
+   locally and then send. Under possession that destroys the very entity the
+   gift moves: `xrr_release_entity`'s GE_DESTROY is processed inline
+   (`CLevel::Send` → `Server->OnMessage`, Level_network.cpp:305) →
+   `xrr_on_alife_actor_item_release` → `INV_ITEM_OP REMOVE`, which reaches the
+   host **ahead of** `PEER_GIVE_ITEM` and finds the item still in the giver's
+   avatar. Now it sends first and tears down after — the same ordering Stage 2
+   established for drop, and the reason §1.5's parent test is a no-op here.
+6. **Host-as-giver transfers instead of destroying**, so a host→peer gift is one
+   entity too and the recipient can adopt its id. Falls back to the destroy when
+   the recipient's avatar is not live.
+
+**Engine corrections — the same class as Stage 1's four and Stage 2's three:**
+
+- **`getDestroy()` stopped being the "already gone" signal.** A container item
+  taken by a peer is now transferred, not destroyed, so `find_matching_container_item`
+  would happily re-select an item already sitting in someone's avatar:
+  `CInventoryBox::m_items` is only erased when the broadcast event drains
+  (InventoryBox.cpp:70) while `Process_event_reject` rewrites `ID_Parent`
+  inline (:76), and a burst from one peer is handled in a single dispatch
+  drain. Both the matcher and the reconcile's content capture now test
+  `CSE_Abstract::ID_Parent == container`. Deferred-state seam #5 in a new place.
+- **`GE_TRADE_BUY` routes to `Process_event_ownership`** (xrServer_process_event.cpp:88),
+  which fires `xrr_on_world_item_taken` **before** it writes the new parent
+  (xrServer_process_event_ownership.cpp:86). Between the SELL and the BUY the
+  item is free-standing, so every owner→owner transfer emitted a
+  `WORLD_ITEM_REMOVE` for an item the world-item channel never announced. Peers
+  block it structurally (`release_ground_item`'s free-standing guard) — it was
+  latent, not fatal — but Stage 3 would have fired it on every take, put and
+  gift. `xrr_transfer_item` now suppresses the world-item channel for the
+  duration of its owner→owner branch only: transfer-OUT still wants its SPAWN
+  (Spike B), and a ground pickup still wants the REMOVE to reach the non-picking
+  peers.
+- **`Process_event_ownership` validates BOTH ends on the sv-client**
+  (:43/:51), so a container take needs the box item AND the avatar to be live
+  client objects. The container channel already requires the container online
+  host-side (`xrr_send_container_contents` bails otherwise) and box/corpse items
+  are always online objects, so this adds no new constraint — but it is why the
+  transfer has a legacy-destroy fallback rather than an assert.
+
+**Automatic consequences, worth stating because they are not visible in the diff:**
+
+- A container acquisition now enters the **possession record**. `INV_ITEM_OP` ADD
+  calls `xrr_record_avatar_item` only when the avatar physically holds an entity
+  at that id (Stage 2's guard); the transfer makes that true, so container and
+  gift acquisitions survive a level transition without any new code. Trade ADDs
+  stay ignored until Stage 4, by exactly the same guard.
+- **§4.1 death settlement becomes live.** Corpse loot of a dead avatar is now an
+  id-addressed transfer, so `xrr_note_avatar_item_reject` sees the item survive
+  its frame and erases the PeerDb entry. This is what makes the corpse-dupe
+  window close, and it is untested until this gate.
+
+**Behaviour change flagged explicitly: corpse looting is opened.**
+`UIInventory:IsInvOwner` (ui_inventory.script:693) is wrapped in
+`xrr_patch_inventory.script` to accept a peer avatar. Vanilla `IsStalker`
+(_g.script:2838) tests clsid against script_stalker/script_actor/stalker/actor,
+and `CXrrPeerAvatar` registers its own `xrr_avatar` clsid
+(object_factory_register.cpp:260), so `ParseInventory` returned `{}` and a dead
+peer's corpse came up empty. Scope is exactly the avatar class
+(`XrrPlayers():IsPlayerDummy`), session-gated, everything else answers vanilla.
+
+**Stage 6 carry-forward, implemented:**
+
+- `xrr_note_possession_contended` counts every id-addressed intent that arrives
+  for an entity which already moved; `xrr_dump_possession_telemetry` logs the
+  breakdown at session end, **zero included**. Host-only — it is the only
+  machine where the parent is authoritative. Section is checked before parent so
+  an id collision is not miscounted as contention.
+- No per-channel arbitration was added. `s_pending_release` is unchanged and did
+  not grow a claim.
+- Nothing new makes a peer-side take irreversible. **But the audit found one that
+  already is**: `actor_on_item_take` → `item_weapon.ammo_aggregation`
+  (game_setup.script:533 → item_weapon.script:317) merges same-section ammo
+  boxes one frame after any take, rewriting counts and `alife_release_id`-ing the
+  surplus. It stays *correct* under Stage 3 (the released id's REMOVE destroys
+  the avatar copy, the survivor's MUTATE updates its own), but it means ammo
+  takes cannot be revoked, and ammo is precisely what two peers loot from one
+  stash. `CInventory::Take` itself does **not** merge (Inventory.cpp:129-230) —
+  the engine is clean, the Lua layer is not.
+  **UPDATE (2026-07-26, after Stage 6 was replaced by the routing model): this
+  stops being a blocker.** It only mattered because revocation needed the taken
+  item to still be a distinct removable entity. Under the routing model the peer
+  never takes locally, so `actor_on_item_take` — and the aggregation behind it —
+  only runs once the host has confirmed. Still worth knowing it exists.
+
+**Why the peer RELAY of another player's take still releases instead of
+transferring (asked 2026-07-26).** Under the "one entity everywhere" ideal it
+should transfer, and eventually it will — but there is no destination for it
+today. On peer B, the destination would be B's mirror of peer A's avatar, and
+that mirror's inventory is **snapshot-driven, not delta-driven**: it is populated
+only when someone opens its corpse (`CONTAINER_CONTENTS` →
+`xrr_reconcile_container(is_corpse=true)`, which resolves because
+`register_player_dummy` puts avatars in MirrorRegistry —
+`xrr_net_manager.cpp:1150`). Nothing else on B reads it. Transferring now would
+add a SECOND writer for that inventory alongside the corpse reconcile — the
+two-sources-of-truth smell — and concretely, `CInventory::Take` auto-places
+(Inventory.cpp:150-205), so a transferred weapon can slot itself into the
+mirror's active slot and fight `ensure_weapon`/`reconcile_active_weapon`, which
+is the duplicate-weapon class the Stage 1 gate already caught once.
+The cost of releasing is real but bounded: B frees an id the host still holds, so
+B's id space diverges from the host's (the §4.1 leak class in miniature), bounded
+because B's own mints draw the lease pool above the frontier rather than that
+freed campaign-range id.
+**Trigger to flip it:** §2.1's channel collapse — when the four verb-channels
+become one generic parent-change delta that every machine applies identically,
+the mirror follows the entity by construction, there is one writer again, and
+this release deletes itself. Not before.
+
+**Named residuals (accepted, each self-healing and logged):**
+
+1. **The relay carries the sender's id, not the host's resolved one.**
+   `handle_container_delta` re-broadcasts before it applies, so if a PUT's
+   promotion had to renumber (id taken host-side), a third peer adopts an id the
+   host does not use for that entity. Its next `CONTAINER_CONTENTS` reconcile
+   pairs it through the pass-2 fuzzy fallback and logs it; a TAKE in between
+   earns a corrective send. Expected frequency is zero — Stage 2 measured zero
+   renumber echoes — and relaying after the apply would mean re-serialising the
+   host's outcome, which is Stage 4/5 work.
+2. **Container mirrors enter `xrr_mirror_map` only on adopt failure.** Identity
+   items record nothing. A fallback entry means a later `WORLD_ITEM_SPAWN` for
+   that host id would refresh the peer's *box* item instead of spawning a ground
+   one; the next reconcile corrects it. Entries are erased when the item enters
+   the peer's own inventory, so `xrr_mirror_map_release_all()` at session end can
+   never destroy something the player is carrying.
+3. **A gift whose id the recipient cannot adopt** leaves the host's avatar
+   holding an entity the recipient keys differently — cosmetic until the next
+   transition tears the avatar down. Structurally near-impossible in a 2-player
+   session (both peers' ids come from the one host generator and cannot collide),
+   loud when it happens.
+
+#### Gate round 1 (2026-07-26) — one CTD, one dupe, both root-caused
+
+**CTD on opening a 1293-item stash — NOT a Stage 3 defect, but Stage 3 made it
+reachable.** Six diagnostic cycles; three hypotheses killed by data before the
+right one landed. Chain:
+
+1. The peer's own new game runs `game_setup`, which queues every object in the
+   `[remove_objects]` config list for **deferred** release
+   (game_setup.script:419) — keyed by RAW ID, never validated.
+2. The host removed those same objects long ago via *its* `game_setup`, so they
+   are absent from its live spawn set. `STATIC_LIVE_SET` therefore classifies
+   them as ghosts and releases them **immediately**, freeing their ids.
+3. Stage 3's container sweep adopts those freed ids for box mirrors.
+4. The still-pending `game_setup` entries resolve the raw ids, find the
+   brand-new items, and `switch_offline` them (safe_release_manager.script:30) →
+   `Perform_reject` → detached from the box.
+5. `s_pending_peer_destroys` sees free-standing items next frame and releases
+   them for good. Twelve items vanished from the stash every run; the box then
+   re-spawned them at open and the reject storm hit
+   `m_items.erase(end())` (InventoryBox.cpp:70 — its `VERIFY` compiles out).
+
+**Two independent subsystems removing the same objects, one deferred and keyed
+by an unvalidated id.** Vanilla is safe only because nothing in solo recycles
+ids that aggressively.
+
+*Fix (peer-only, session-only, `xrr_patch_client`):* the deferred queue is now
+id+section fingerprinted — an id that resolves to a different section, or to
+nothing, drops the entry instead of destroying a stranger. Same discipline
+`xrr_handle_world_item_remove` already uses, for the same stated reason.
+Deliberate divergence: `pending` is not persisted into alife_storage_manager
+state (vanilla persists it); on a peer the world is rebuilt every entry and the
+queue drains within frames.
+*Result:* box 2011 reconciles `kept=1293 spawned=0 released=0 fuzzy=0
+adopt_fail=0`, no crash — the container leg passing on its worst-case input.
+
+**Dupe on mirror-NPC corpse loot — a genuine Stage 3 defect.** Stage 3 wrote the
+id onto `ALIFE_NPC_INVENTORY`'s wire but never consumed it, so
+`apply_inventory_payload` kept minting fresh local ids with **no mirror_map
+record** — and "no record" is exactly what `from_item` reads as "identity
+holds". The peer therefore named a local id as shared when looting that NPC's
+corpse (`container-take: id 39857 (bandit_patch) unresolved … corrective send`),
+the host refused it, and the peer kept an item the host still had on the corpse.
+*Fix:* `apply_inventory_payload` adopts the wire id and records the translation
+on a failed probe. The channel stays snapshot-driven (§6) — it just stops
+throwing identity away. Also erases the mirror_map entry when it releases the
+NPC's old items.
+
+**The generalisable rule this produced — check it for every remaining channel:**
+*any channel that mints without recording makes `from_item` lie.* `TRADER_*`
+still has that shape (id written, unconsumed), so Stage 4 inherits it, and until
+then peer-side trade takes can be refused the same way.
+
+**Also observed:** contention telemetry fired correctly and for real
+(`CONTENDED container-take: money_500_600(18211) expected parent 63788, has 74`,
+session-end `1 contended intents`); PUT works
+(`transfer wpn_l96a1m(57088): parent 74 -> 2011 (refreshed) flCanSave=1`); the
+0xFFFF path works (bolts correctly declared not-shared).
+
+**Note for Stage 0.5:** most of the 584 "ghosts" are the `[remove_objects]` set
+— objects the peer's own `game_setup` was going to delete anyway. The reconcile
+substantially re-does vanilla's new-game cleanup. That also explains the
+430-vs-584 count drift recorded there: it is a race between two removers, so the
+split varies per run.
+
+#### Structural limitation surfaced by the gate: minted ids are protected, inherited ids are not
+
+`host_mint_possession_id` mints join gear **above the peer's bootstrap frontier**,
+so those ids are free on that peer *by construction* (§1.3). Every **acquired**
+item — gift, container take, ground pickup — instead keeps its original host id,
+which is typically low (campaign range) and carries no such guarantee. It works
+only because a probe succeeds, which in turn depends on Stage 0.5's reconcile
+having freed that id first.
+
+Two faces, both real:
+
+- **Host-side (measured, gate round 2):** after the host changes level its
+  reloaded world can legitimately own that id again, so
+  `xrr_reserve_recorded_gear_ids` finds it taken and materialise falls back —
+  `re-reserved 643 … (2 already taken)` → `645 item(s), 2 id fallback(s)`, both
+  gifted weapons (`wpn_m98b` 8822, `wpn_bm16` 63790).
+- **Receiver-side (user observation, 2026-07-26):** peer A → peer B puts a host
+  id inside **B's bootstrap static range**, where B may still hold a live static.
+  B's probe fails and identity is never established at all. This is the default
+  shape for any low host id — it only works today because the ghost reconcile
+  runs first. Multi-peer makes it routine rather than incidental.
+
+**Not a Stage 3 defect** — a limitation of the id model that Stage 3 exposed by
+carrying identity further than anything before it. The failure is graceful: loud,
+counted, the item survives, only identity is lost.
+
+**Fixes considered and rejected for now:**
+
+- *Re-key on acquisition to a frontier-protected id* — destroy-and-re-mint under
+  another name, i.e. exactly what Track B exists to delete.
+- *Re-key at the transition fallback* (use `host_mint_possession_id` instead of a
+  plain fresh mint, so an item that loses identity once cannot lose it again) —
+  tidy host-side, but the peer keeps its old local id, so the two diverge and
+  every later `INV_ITEM_OP` phantoms. Needs the §1.4 transfer echo; Stage 5/6.
+- *Reserve the peer's ids before the host's world loads* — impossible;
+  reservations die with their generator (deferred-state seam #2).
+
+**Decision: measure before building.** Stage 5's telemetry gains one number —
+acquired-item identity losses per transition, and (once multi-peer testing
+exists) per peer-to-peer transfer. Build against that, not against this.
+
+*Measured (gate round 4, the extreme case): **9 of 1294 acquired items ≈ 0.7%***
+after taking a whole 1293-item stash and transitioning. All nine were low
+campaign-range ids. Expect the peer-to-peer figure to be materially worse, since
+the receiving peer's bootstrap statics occupy exactly that range.
+
+#### Gate round 4 (2026-07-26) — FULL PASS
+
+Take-all of the 1293-item stash, gift both directions, transition:
+
+- **1295 transfers, zero failures, zero flCanSave pre-state mismatches**
+- box 2011: `kept=1293 spawned=0 released=0 fuzzy=0 adopt_fail=0`
+- peer: fuzzy 0, unresolved 0, crashes 0
+- transition: `re-reserved 1924 (9 already taken)` → `1933 item(s), 9 id fallback(s)`
+- contention telemetry: `0 contended intents`
+- **Arithmetic exact — 640 gear + 1293 taken + 1 gift-in − 1 gift-out = 1933**,
+  which is what proves the gift record leak closed.
+
+Leg 4 is the headline: a take-all burst over a stash of duplicates executed as
+1293 individual id-addressed transfers, with no fuzzy matching, no re-selection,
+and no `CInventoryBox` CTD. That is the exact case the section+condition matcher
+could never get right, and it is now trivially correct by id.
+
+Still untested: three-player remove/spawn (carried residual).
+
+**Trap for Stage 4 and anything later (netproto review, 2026-07-26):** three
+channels hand-roll the same ~12-field item shape instead of routing through
+`XrrItemSnapshot::write()/read()` — `PLAYER_INVENTORY`
+(`xrr_player_sync.cpp:1145` ↔ `xrr_rpc_player_sync.cpp:751`), the `LOAD_LEVEL`
+gear bundle (`xrr_net_send_level.cpp:70` ↔ `xrr_rpc_join.cpp:271`), and the
+PeerDb sidecar (`xrr_peer_db.cpp:361`). All three are internally consistent and
+were correctly left alone by Stage 3, but "just add the field to the struct" does
+NOT cover them: the next field added to `XrrItemSnapshot` has six more
+manually-mirrored sites to remember.
+
 ### Stage 4 — trade id-keying
 
 Same shape as Stage 3 on the trade channel:
@@ -506,6 +951,37 @@ the trade window open, three-way session (two peers + host) delta exclusion.
 
 ### Stage 5 — glue removal + measurement (no wire)
 
+**MUST NOT BE SKIPPED — carried from Stage 3's gate (2026-07-26).** The
+materialise fallback for an inherited id that the host's reloaded world re-took
+is worse than "identity lost, item survives", and the gate measured it at
+**9 of 1294 acquired items (0.7%) on one transition**. What actually happens
+(`xrr_possession.cpp` ~:506-529): the host fresh-mints and **re-keys its own
+record to the new id**, and the peer is never told. The mirror map is NOT
+involved — that is peer-side and empty on the host. So the pair desynchronises
+permanently:
+
+- the peer keeps addressing the item by the OLD id, so `INV_ITEM_OP`
+  MUTATE/REMOVE both resolve to nothing and **no-op forever** — the avatar's copy
+  never updates and is never destroyed;
+- the record holds an entry the peer can never address, so it re-materialises on
+  every later transition and can collide again;
+- **corpse loot of that avatar shows a stale item the peer may no longer own** —
+  looting it duplicates a real item into the world. That surface only exists
+  because Stage 3 opened corpse looting, so it is new.
+
+Two options, in increasing cost:
+
+1. **Don't materialise on collision** (one line): skip the spawn and drop the
+   record entry instead of minting at an unaddressable id. The avatar then simply
+   lacks those items rather than holding stale ones — no dupe surface, nothing
+   lost that was not already lost (the peer keeps its item, PeerDb still carries
+   it, so a rejoin restores it and §4.1 softcore semantics hold). Strictly better
+   than today and needs no new mechanism.
+2. **Re-key AND tell the peer** via a §1.4-style transfer echo — correct, but
+   wire work, and it is the only option that actually preserves identity.
+
+Decide against the measured number; do not let it fall off the list.
+
 - Delete, one by one, each mechanism whose protecting race died, with the
   justification in the commit: pickup 4 m fuzzy fallback, drop legacy mint
   path, `spawn_weapon_entity` avatar branch (+ PeerDb enrichment), the
@@ -518,6 +994,238 @@ the trade window open, three-way session (two peers + host) delta exclusion.
 - Re-audit `xrr_container_sync.cpp` line count vs. the §2.1 claim ("a third
   of the file is channel arbitration") — the melt should be visible and is
   worth recording.
+
+### Stage 6 — peer actions become requests: the vanilla routing model
+
+**Supersedes the original Stage 6 (first-wins arbitration + revocation), user
+decision 2026-07-26.** That design tried to make a speculative local action
+*undoable*. Vanilla never speculates, so it never needs to undo — and the CLAUDE.md
+rule is that a hand-rolled substitute for a mechanism the engine already has is
+the smell, not the cost of the feature. Revocation was the substitute.
+
+#### The rule
+
+**On a peer, an action targeting an item the peer does not own is an intent, not
+an act.** It is forwarded to the host; the host performs the *vanilla* operation
+on its authoritative entity; the peer's world changes only when the result
+arrives on that domain's existing channel.
+
+One predicate decides it, and the codebase has already discovered it three times
+independently — `xrr_patch_client.script`, all three testing `parent:id() ~= AC_ID`:
+
+| Feature | Line | What it does today |
+| --- | --- | --- |
+| `utils_item.detach_addon` | :154 | **forwards** the intent (CONTAINER_DELTA 2), local otherwise |
+| `UIInventory.Action_Unload` | :173 | **forwards** the intent (CONTAINER_DELTA 3), local otherwise |
+| `item_parts.func_disassembly` | :185 | **refuses** — "take it into your inventory first" |
+
+Three features, one predicate, written out three times; and the third one is a
+**capability gap wearing a UX message**, because there was no generic mechanism
+to forward it to. That is §2.1's growth law showing up in a second dimension: not
+"one seam per mutation type in a container", but "one bespoke forward per action
+type a peer can perform on something it does not own". Take/put/pickup/drop are
+the same class — they just do it backwards (act locally, then signal) because the
+peer's own in-process server answers its own request.
+
+The precise line is **ownership, not distance**: an item in the peer's own
+inventory stays fully local (§4.3 — the peer owns the *state* of what it holds;
+only its *possession* is host-owned). Everything else — box, corpse, NPC stock,
+another player's hands — is host-owned and routes.
+
+#### The taxonomy this collapses
+
+| Action | Channel today | Today's shape | Under the model |
+| --- | --- | --- | --- |
+| Ground pickup | `PLAYER_ITEM_PICKUP` | act → signal | intent → apply on answer |
+| Ground drop | `PLAYER_ITEM_DROP` | act → signal | intent → apply on answer |
+| Container/corpse take | `CONTAINER_DELTA` 0 | act → signal | intent → apply on answer |
+| Container/corpse put | `CONTAINER_DELTA` 1 | act → signal | intent → apply on answer |
+| Trade buy / sell | `TRADER_BUY/SELL` | act → signal | intent → apply on answer |
+| Gift | `PEER_GIVE_ITEM` | act → signal | intent → apply on answer |
+| Detach addon in container | `CONTAINER_DELTA` 2 | intent **+ optimistic local mutation + corrective send** | intent → apply on answer |
+| Unload weapon in container | `CONTAINER_DELTA` 3 | intent **+ optimistic local mutation + corrective send** | intent → apply on answer |
+| Disassemble in container | — | **refused** | intent → apply on answer (**feature gap closes**) |
+| Repair / upgrade of a container item | — | untested / likely refused-or-broken | same shape, for free |
+| Any future mutation type | — | one new seam each (§2.1's growth law) | **already covered** |
+
+The last row is the real prize: the growth law stops. A new mutation type on a
+host-owned item costs nothing, because the peer never performs it — it asks, and
+the host runs the untouched vanilla code.
+
+#### The answer channels already exist
+
+Every possession channel already broadcasts its result — and today deliberately
+**excludes the originator**, precisely because the originator already acted:
+`send_rpc_all_except(sender, …)` in `handle_container_delta`, and
+`pop_world_item_exclude` / the sender-scoped `xrr_suppress_world_item` on the
+world-item channel. Under the routing model you simply **stop excluding them**.
+The confirm is the broadcast. No new message type, and a whole suppression layer
+retires with it.
+
+#### What deletes
+
+- Stage 6's revocation machinery — never built, now never needed.
+- The optimistic-local-mutation + corrective-send pair in detach
+  (`mark_pending_release` + `container_release_item` + the failure-path
+  `xrr_schedule_deferred_box_send`) and in unload (`UnloadMagazine(false)` + the
+  same corrective send).
+- `s_pending_release`'s multiclick-guard role: a second click is just a second
+  intent, and the host no-ops it (the CSE parent already moved). Its
+  async-destroy-reselection role dies with the fuzzy destroy paths in Stage 5.
+- The disassembly refusal and its `ui_xrr_disassemble_take_first` string.
+- The sender-exclusion half of the possession suppression layer (above).
+- Peer-side `xrr_suppress_if_container` / `s_suppressed_items`: with no local
+  move there is no local `OnItemDrop`/`OnItemTake` to suppress. The **host** half
+  stays (it still moves its own items).
+
+#### What does NOT change
+
+- Peer authority over the state of items it holds (§4.3). Reload, condition
+  decay, addon changes on its own weapon, consumption — all stay local and ride
+  `INV_ITEM_OP MUTATE`.
+- The host's own actions. The host *is* the server; it acts directly, as now.
+- Solo. Every reroute is peer-session-gated; byte-identical when inactive.
+
+#### Costs and risks, honestly
+
+- **RTT-visible latency on every take, put and loot.** Vanilla budgets a full
+  second of feel-deny for exactly this. A "Take All" burst becomes N round trips
+  unless the intent is batched — batching is probably mandatory, not optional.
+- **Failure UX is "the item didn't move."** Acceptable and self-explanatory for a
+  contested take; needs thought for a *silent* refusal caused by a bug.
+- **Targeted, not general.** The peer's local server does far more than
+  possession; rerouting it wholesale would break everything from grenades to
+  crafting. Only the ownership/trade events for host-owned items move.
+- **Ordering audit.** Every flow that assumes "my take already happened" must be
+  re-checked: `xrr_on_actor_item_take` vs `INV_ITEM_OP` ADD, quest fetch
+  counters, the container UI refresh seams. Most get *more* correct (the ADD now
+  genuinely follows the entity move), but they must be walked.
+- **Harder than vanilla in one specific way:** a vanilla MP client has no local
+  alife, whereas our peer has a full local world whose box/corpse mirrors are
+  local entities — so "the host confirms" must be replayed as a local event
+  against local ids. **Stages 2–4 are the prerequisite that makes that
+  translation trivial**, because they are what make those ids shared. This is why
+  the stage stays last despite being the model everything else should have been
+  built on.
+
+#### Sequencing
+
+Still last, and still gated on Stages 3/4 landing first — but now for a
+*structural* reason rather than a measurement one: the reroute needs the shared
+ids to replay the host's answer locally. The contention telemetry Stage 3 ships
+keeps its value under the new model, measuring how often a take gets refused —
+which becomes a UX question (how often does a player watch an item not move)
+rather than a correctness one.
+
+Gate: two peers taking the same ground item, the same box item and the same
+corpse item within one RTT — the winner gets it, the loser's world simply never
+changed, and neither PeerDb nor the possession record ever held a phantom;
+detach / unload / disassemble of a container item all work from a peer with no
+optimistic local mutation and no corrective send; "Take All" on a large stash
+completes in acceptable time.
+
+#### Prior audit, kept — it is the evidence for the model
+
+**State of the seams as audited 2026-07-26 (they disagreed, and both disagreements
+are symptoms of speculating locally):**
+
+- **World pickup is already first-wins** — the second peer's request finds
+  `se->ID_Parent != 0xffff` and returns — but it returns *silently*, and the
+  loser's engine already took the item locally (peers take first, notify second).
+  So the loser keeps a copy the host has no entity for, and its `INV_ITEM_OP ADD`
+  writes it into PeerDb where it survives a rejoin. Silent duplication.
+  Note the signal already reaches the loser: the winner's pickup broadcasts
+  `WORLD_ITEM_REMOVE` to all-except-winner. The loser *declines* it, because
+  `release_ground_item` blocks anything not free-standing and its copy is now in
+  its inventory — the same guard that correctly blocks the `release_weapon`
+  teardown REMOVE. **Under the routing model this whole knot is absent**: the
+  loser never took anything, so there is nothing to tell it apart from a stale
+  REMOVE.
+- **Container TAKE has no arbitration at all** — `handle_container_delta` is a
+  RELAY (re-broadcast to other peers, then local apply through the fuzzy
+  `find_matching_container_item`). `s_pending_release` is *not* a claim table: its
+  own comment says it guards "Take All" burst re-selection across the
+  async-destroy window.
+
+#### Engine evidence for the model (verified 2026-07-26)
+
+A vanilla MP client never takes anything locally — it only *asks*:
+
+- `game_cl_GameState::SendPickUpEvent` (game_cl_base.cpp:435) sends
+  `GE_OWNERSHIP_TAKE` and nothing else.
+- The actual `inventory().Take()` runs in `CActor::OnEvent` (Actor_Events.cpp:36-69),
+  driven by the server's `SendBroadcast` at the end of `Process_event_ownership`
+  (xrServer_process_event_ownership.cpp:94).
+- The tell that the round trip is deliberate rather than incidental:
+  `SendPickUpEvent` covers it with `Level().m_feel_deny.feel_touch_deny(O, 1000)`
+  (game_cl_base.cpp:437) — one second of "stop offering me this item" so the
+  player cannot spam-take something that has not moved yet. Vanilla explicitly
+  budgeted for the latency.
+
+**And our peer is already doing request→confirm — it just asks the wrong
+server.** `CLevel::Send` (Level_network.cpp:302) takes the `psNET_direct_connect`
+branch on a peer, calling `Server->OnMessage` inline, because the peer runs its
+own in-process `xrServer`. So the peer's take *is* server-authorised and
+broadcast-applied exactly like vanilla MP; the server that authorises it is its
+own. The gap is not a missing protocol — the engine has the protocol. The gap is
+**routing**.
+
+So the change is: while an xrRazom session is active on a peer, route possession
+events to the HOST's server instead of the local one, and apply locally when the
+host's answer arrives. Seams are few — `Game().SendPickUpEvent`,
+`move_item_from_to` (UIActorMenuDeadBodySearch.cpp:22), and
+`CScriptGameObject::TransferItem` (script_game_object_inventory_owner.cpp:615).
+
+**What it buys:** rules 1, 3 and 4 below stop being work. There is nothing to
+revoke because nothing happened locally; a refused take is simply an item that
+did not move. The stackables blocker (§7 risk 2 / the `ammo_aggregation`
+finding in Stage 3's as-built) also evaporates — aggregation fires from
+`actor_on_item_take`, which would only run after the host confirmed.
+
+**What it costs, honestly:**
+
+- RTT-visible latency on every take, put and loot. Vanilla budgets a full second
+  of feel-deny for it; the Tronex UI would show the item not moving for the round
+  trip, and a "Take All" burst becomes N round trips unless the intent is batched.
+- The peer's local server does far more than possession. This must be a *targeted*
+  reroute of the ownership/trade events, not a general one.
+- Every flow that assumes "my take already happened" needs an audit:
+  `xrr_on_actor_item_take` ordering vs `INV_ITEM_OP` ADD, quest fetch counters,
+  ammo aggregation timing, and the container UI refresh seams.
+- One thing that is genuinely harder than vanilla: a vanilla MP client has no
+  local alife, whereas our peer has a full local world whose box/corpse mirrors
+  are local entities — so "the host confirms" has to be replayed as a local event
+  against local ids. **Stages 2–4 are the prerequisite that makes that
+  translation trivial**, because they are what make those ids shared. Attempting
+  this before the shared id space would have been much harder.
+
+**Surviving rules from the original design.** Two of the five were about the
+speculation and die with it (3 "a loser must be told, actionably", 4 "revocation
+needs a defined failure mode"). Three are still load-bearing:
+
+1. A possession intent is a **request, not a statement** — now literally true
+   rather than aspirational.
+2. **The CSE parent IS the claim.** No side claim table.
+   `Process_event_ownership` already enforces `0xffff != ID_Parent`
+   (xrServer_process_event_ownership.cpp:64), and Stage 3's
+   `container_item_by_id` enforces the container equivalent.
+5. **Late and duplicate intents are clean no-ops**, never a fallback search.
+
+**Carry-forward constraints on Stages 3/4, re-evaluated under the new model:**
+
+- **Log the loser** — still wanted, meaning changed: it now measures refusal
+  frequency (a UX input) rather than revocation frequency (a correctness input).
+  Shipped in Stage 3.
+- **No per-channel arbitration** — still holds, and gets easier: there is no
+  claim to register anywhere.
+- **Do not make peer-side takes irreversible** — **this constraint is retired.**
+  It existed only because revocation needed the loser's copy to still be a
+  distinct removable entity. With no local take there is nothing to reverse, so
+  the `ammo_aggregation` merge-on-arrival found in Stage 3's audit
+  (game_setup.script:533 → item_weapon.script:317) stops being a blocker: it runs
+  from `actor_on_item_take`, which under this model only fires *after* the host
+  has confirmed. Recorded here so the Stage 3 as-built note is read with this
+  correction.
 
 ## 4. Save/load + rejoin reconciliation (§4.6, concrete)
 

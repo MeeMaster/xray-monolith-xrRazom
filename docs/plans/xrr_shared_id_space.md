@@ -700,7 +700,12 @@ Peer-local (fresh, pool-drawn per §3.3.4 — never referenced by host-canonical
   + engine spikes → Stage 1 avatar inventory + gear-flip + INV_ITEM_OP
   re-key [the one proto bump] → Stage 2 pickup/drop transfers + LINK_LOCAL
   deletion → Stage 3 container/corpse id-keying → Stage 4 trade id-keying →
-  Stage 5 glue removal + telemetry). Original scope line: avatar real
+  Stage 5 glue removal + telemetry → **Stage 6 peer actions become requests
+  (the vanilla routing model)**, added 2026-07-26: a peer stops acting locally
+  on items it does not own and forwards the intent instead, which is what
+  vanilla MP clients already do and what the shared id space finally makes
+  replayable. Replaced the earlier first-wins-arbitration design.
+  Original scope line: avatar real
   inventories + transfer flows (pickup/drop first, then container/trade),
   INV_ITEM_OP re-key (proto bump), refresh-on-transfer-out, `flCanSave`
   toggling, join gear-restore direction flip, save/load reconciliation.
