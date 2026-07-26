@@ -782,6 +782,7 @@ static bool is_join_flow_msg(u8 type_byte)
     case XrrMsgType::JOIN_TASK_BULK:
     case XrrMsgType::JOIN_PRE_COMPLETE:
         return true;
+
     default:
         return false;
     }
@@ -806,12 +807,27 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
     }
     if (!keep.empty())
     {
+        // Put them back IN FRONT of whatever arrived while we were dispatching,
+        // not behind it. m_queue was swapped empty above, the GNS poll thread
+        // keeps filling it throughout this function, and the join-flow handlers
+        // are the slowest in the codebase (LOAD_LEVEL, the JOIN_* bulks,
+        // JOIN_PRE_COMPLETE's set_game_loaded) — so a plain re-push demotes
+        // every non-join message behind a whole burst it actually preceded, and
+        // repeated calls during one load ratchet it further back each pass.
+        //
+        // Measured 2026-07-26: STATIC_LIVE_SET (sent by the host one message
+        // AFTER JOIN_PRE_COMPLETE and ~80 ms BEFORE the container sweep) was
+        // applied AFTER 14 container reconciles, so 27 of their adopts probed
+        // ids still held by ghost statics the reconcile was about to release.
+        // That reordering is also why the ghost count drifted 430 vs 584
+        // between identical joins — it depends on thread timing, not on state.
         std::lock_guard<std::mutex> lk(m_mutex);
-        while (!keep.empty())
+        while (!m_queue.empty())
         {
-            m_queue.push(std::move(keep.front()));
-            keep.pop();
+            keep.push(std::move(m_queue.front()));
+            m_queue.pop();
         }
+        std::swap(m_queue, keep);
     }
 }
 
