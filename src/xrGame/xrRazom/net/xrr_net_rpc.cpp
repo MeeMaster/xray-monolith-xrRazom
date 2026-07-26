@@ -21,6 +21,8 @@
 #include "../sync/xrr_encyclopedia_sync.h"
 #include "../sync/xrr_rename_sync.h"
 #include "xrr_net_manager.h"
+#include "ai_space.h"        // ai().get_alife() — join-flow readiness gate
+#include "alife_simulator.h"
 #include "Level.h"           // Level().CurrentEntity() — gift into the host actor
 #include "Actor.h"           // CActor cast for the same
 #include "UIGameCustom.h"
@@ -782,6 +784,25 @@ static bool is_join_flow_msg(u8 type_byte)
     case XrrMsgType::JOIN_TASK_BULK:
     case XrrMsgType::JOIN_PRE_COMPLETE:
         return true;
+
+    // The dead-statics reconcile IS join flow, and the plan has always required
+    // it to run before any join sweep adopts an id — otherwise those adopts probe
+    // ids still held by ghosts this message is about to free. Leaving it in the
+    // ordinary stream made that a property of thread timing rather than of the
+    // design: measured twice on a fresh-world rejoin, it landed AFTER 14 container
+    // reconciles and cost 27-31 adoptions their identity, and it is why the ghost
+    // count drifted 430 vs 584 between identical joins. Fixing the generic queue
+    // ordering (dispatch_pending_join's re-push) was necessary but did NOT move
+    // that number — so state the requirement instead of hoping for it.
+    //
+    // Gated on the world existing: dispatch_pending_join runs every tick from the
+    // start of the load, the handler walks alife, and dispatch_one CONSUMES what
+    // it dispatches — draining this before the peer's world is built would no-op
+    // the reconcile away entirely. Not yet ready → stays queued (and, since the
+    // re-push above puts held messages back in FRONT, keeps its place) and is
+    // retried on the next tick.
+    case XrrMsgType::STATIC_LIVE_SET:
+        return ai().get_alife() != nullptr;
 
     default:
         return false;
