@@ -334,18 +334,25 @@ static void host_mint_into_lease(u64 netid, HostLease& lease, u32 count,
         out_ids->reserve(out_ids->size() + n);
     XrrWriter w;
     w.w_u16(static_cast<u16>(n));
+    u16 batch_min = u16(-1), batch_max = 0;
     for (u32 i = 0; i < n; ++i)
     {
         const u16 id = srv->xrr_idgen_bounded(frontier, block_count);
         lease.ids.push_back(id);
         if (out_ids) out_ids->push_back(id);
         else         w.w_u16(id);
+        if (id < batch_min) batch_min = id;
+        if (id > batch_max) batch_max = id;
     }
 
     if (!out_ids)
         mgr->send_rpc_to(netid, XrrMsgType::ID_LEASE_GRANT, w.buf);
-    Msg("[xrRazom][idspace] lease: %s %u ids (blocks >= %u) to peer %llu (outstanding %u)",
-        out_ids ? "minted inline" : "granted", n, frontier, netid, (u32)lease.ids.size());
+    // Batch bounds: the discriminator for a peer-side "IN LEASE POOL" adopt
+    // fallback — whether the colliding id was in THIS grant (the host freed
+    // and re-leased it) or predates it.
+    Msg("[xrRazom][idspace] lease: %s %u ids [%u..%u] (blocks >= %u) to peer %llu (outstanding %u)",
+        out_ids ? "minted inline" : "granted", n, u32(batch_min), u32(batch_max),
+        frontier, netid, (u32)lease.ids.size());
 }
 
 void xrr::idspace::host_grant_lease(u64 netid, u32 frontier_block, u32 count)
@@ -526,14 +533,44 @@ u16 xrr::idspace::host_mint_possession_id(u32 frontier_hint)
     return srv->PerformIDgen(u16(-1));
 }
 
-void xrr::idspace::host_drop_lease_records()
+void xrr::idspace::host_reserve_lease_records_after_load()
 {
     if (s_host_leases.empty()) return;
-    // Generator was rebuilt from a save — the reservations behind these
-    // records no longer exist, so freeing them would corrupt the free-lists.
-    Msg("[xrRazom][idspace] lease: dropping %u peer lease record(s) after alife load",
-        (u32)s_host_leases.size());
-    s_host_leases.clear();
+    xrServer* srv = xrr_server();
+    if (!srv)
+    {
+        s_host_leases.clear();
+        return;
+    }
+
+    // Never FreeID here — the old reservations lived in the generator that
+    // just died (vfFreeID is unchecked; see the gear twin above this seam).
+    // Re-take each id in the rebuilt generator instead, so the lease the peer
+    // is still drawing from stays a real reservation. An id the loaded save's
+    // own entities occupy is lost to the peer: drop it from the record — its
+    // pool copy degrades to the §1.4 renumber-echo path on first draw,
+    // bounded and loud.
+    u32 kept = 0, lost = 0;
+    for (auto& kv : s_host_leases)
+    {
+        auto& ids = kv.second.ids;
+        for (size_t i = 0; i < ids.size(); )
+        {
+            if (srv->xrr_id_is_free(ids[i]))
+            {
+                srv->PerformIDgen(ids[i]);
+                ++kept;
+                ++i;
+            }
+            else
+            {
+                ids.erase(ids.begin() + i);
+                ++lost;
+            }
+        }
+    }
+    Msg("[xrRazom][idspace] lease: re-reserved %u leased id(s) after alife load "
+        "(%u lost to the loaded world)", kept, lost);
 }
 
 void xrr::idspace::peer_apply_lease_grant(const u16* ids, u32 count)
@@ -631,6 +668,11 @@ void xrr::idspace::peer_clear_lease_pool(const char* reason)
 void xrr::idspace::peer_note_world_built()
 {
     ++s_world_gen;
+}
+
+bool xrr::idspace::peer_pool_holds(u16 id)
+{
+    return std::find(s_peer_pool.begin(), s_peer_pool.end(), id) != s_peer_pool.end();
 }
 
 u32 xrr::idspace::peer_virgin_frontier_block()

@@ -546,12 +546,15 @@ void xrr_on_alife_load(const char* game_name, bool loaded_from_save)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
-    // Wave 1: the generator was just rebuilt from the save — lease
-    // reservations no longer exist. Drop records without freeing; reconnecting
-    // peers re-obtain leases through the normal CLIENT_READY flow.
+    // Wave 1 (reworked 2026-07-27): the generator was just rebuilt from the
+    // save — re-take the leased ids in it, exactly like the gear ids below.
+    // The old drop-only handling un-promised the peer's whole pool: the
+    // reloaded world's first mints (the NPC-bolt online wave) re-used the
+    // freed band, and every payload naming those ids hit the peer's stale
+    // pool reservation (IN LEASE POOL adopt fallbacks, proven this date).
     if (mgr->is_host() && mgr->is_session_active())
     {
-        xrr::idspace::host_drop_lease_records();
+        xrr::idspace::host_reserve_lease_records_after_load();
         xrr::idspace::host_reset_static_watermark();   // describes the world that just died
         // Wave 2 Stage 1: same reasoning, same hazard — gear reservations are
         // generator marks with no entity behind them, so a rebuilt generator

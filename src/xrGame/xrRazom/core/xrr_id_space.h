@@ -73,9 +73,17 @@ namespace idspace
     void host_free_lease(u64 netid);
     void host_free_all_leases();
 
-    // Host side: forget all lease records WITHOUT freeing (the generator was
-    // rebuilt from a save — reservations no longer exist). xrr_on_alife_load.
-    void host_drop_lease_records();
+    // Host side: the generator was rebuilt from a save — the reservations
+    // behind the lease records died with it. Re-take every leased id in the
+    // NEW generator (probe-guarded; ids a save-resident entity re-took are
+    // dropped from the record, logged). Same treatment, same seam, same
+    // reasoning as the gear ids (xrr_reserve_gear_ids_at_alife_load): the
+    // host PROMISED these ids to the peer, and a save load must not
+    // un-promise them silently — the old drop-only handling left the peer's
+    // pool squatting a band the reloaded world's first mints (the NPC-bolt
+    // online wave) immediately re-used, blocking every adopt in it
+    // (IN LEASE POOL fallbacks, proven 2026-07-27). xrr_on_alife_load.
+    void host_reserve_lease_records_after_load();
 
     // Host side: invalidate the cached bootstrap-static watermark (the cold-start
     // bound for possession mints). It describes ONE world, and a save load
@@ -127,6 +135,12 @@ namespace idspace
     // CLevel::net_start2, which every rebuilt world passes through and a
     // kept-alive world does not.
     void peer_note_world_built();
+
+    // Diagnostic: is `id` an undrawn entry of the current lease pool? Names
+    // the reservation class in the adopt-fallback line — the 2026-07-27
+    // bolt-band fallbacks (host ids re-leased after the host freed its
+    // previous visit's transient NPC bolts) hinge on exactly this bit.
+    bool peer_pool_holds(u16 id);
 
     // Peer's virgin frontier block for the CLIENT_READY report. This is the
     // ORIGINAL bootstrap frontier, captured once per world lineage — NOT the

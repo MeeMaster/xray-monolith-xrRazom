@@ -8,6 +8,7 @@
 #include "Level.h"
 #include "xrServer.h"                    // xrr_id_is_free probe (Wave 1 adopt)
 #include "xrr_entity_release.h"          // xrr_server_entity (occupant diagnosis)
+#include "../core/xrr_id_space.h"        // peer_pool_holds (occupant diagnosis)
 #include "../core/xrr_engine_bridge.h"  // xrr_is_peer_session
 #include "../../xrEngine/xr_object_list.h"
 
@@ -105,8 +106,16 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
                 occ->m_tSpawnID == ALife::_SPAWN_ID(-1) ? -1 : int(occ->m_tSpawnID),
                 u32(occ->ID_Parent));
         else
-            Msg("![xrRazom][idspace] host_id=%u taken locally (%s) — reserved, NO entity (lease pool, or mid-destroy) — falling back to mapped mirror",
-                host_id, what ? what : "?");
+            // Pool membership is the discriminator for a bare reservation:
+            // IN-POOL means the host handed us this id in the current lease
+            // (it freed the entity that used to hold it and re-leased the
+            // number, yet some channel still names it — the 2026-07-27
+            // bolt-band question); NOT-pool means mid-destroy or a foreign
+            // reservation.
+            Msg("![xrRazom][idspace] host_id=%u taken locally (%s) — reserved, NO entity (%s) — falling back to mapped mirror",
+                host_id, what ? what : "?",
+                xrr::idspace::peer_pool_holds(static_cast<u16>(host_id))
+                    ? "IN LEASE POOL" : "not pool — mid-destroy?");
         return u16(-1);
     }
 
