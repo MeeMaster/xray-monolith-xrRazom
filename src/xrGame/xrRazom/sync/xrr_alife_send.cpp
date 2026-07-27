@@ -586,8 +586,19 @@ void xrr_handle_static_live_set(XrrReader& rd)
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
+    // Once per world entry, ahead of the adopt-heavy sweeps riding behind this
+    // message: close the previous entry's adopt-fallback tally and re-arm the
+    // divergence alarm.
+    xrr_adopt_fallback_new_entry();
+
     // Collect first — the releases mutate the registry being walked.
+    // out_of_range: peer spawn ids the host's bitset cannot even express —
+    // i.e. the peer's all.spawn has MORE spawn points than the host's. They are
+    // released like any ghost (correct hygiene), but a non-zero count means the
+    // two installs' world files differ, which deserves its own number instead
+    // of disappearing into the ghost total.
     xr_vector<u16> ghosts;
+    u32 out_of_range = 0;
     for (const auto& kv : alife->objects().objects())
     {
         CSE_ALifeDynamicObject* o = kv.second;
@@ -595,6 +606,7 @@ void xrr_handle_static_live_set(XrrReader& rd)
         if (o->m_tSpawnID == ALife::_SPAWN_ID(-1)) continue;   // runtime mint
         if (o->cast_creature_abstract()) continue;             // creatures: own channels
         const u32 sid = static_cast<u32>(o->m_tSpawnID);
+        if (sid >= bit_count) ++out_of_range;
         const bool host_has = sid < bit_count
             && (bits[sid >> 3] & (1u << (sid & 7))) != 0;
         if (!host_has)
@@ -638,9 +650,64 @@ void xrr_handle_static_live_set(XrrReader& rd)
         ++released;
     }
     Msg("[xrRazom][idspace] STATIC_LIVE_SET: released %u ghost statics "
-        "(%u ONLINE / %u offline, %u candidates, host set %u bits)",
+        "(%u ONLINE / %u offline, %u candidates, %u beyond host bitset, host set %u bits)",
         released, online_released, released - online_released,
-        static_cast<u32>(ghosts.size()), bit_count);
+        static_cast<u32>(ghosts.size()), out_of_range, bit_count);
+
+    // ── [spawn]-children sweep ───────────────────────────────────────────────
+    // The reconcile above cannot see spawn_supplies children: they are minted
+    // at world creation with m_tSpawnID = -1, structurally invisible to a
+    // spawn-id bitset. On a peer they are never real content — independent RNG
+    // draws that the container channel overwrites box by box — but they squat
+    // exactly the ids a mature host has recycled (the mlr_strelok_item_01@18047
+    // class: deterministic, once per entry). Release them all: the ids come
+    // free for the adopts riding right behind this message, and box contents
+    // refill authoritatively on first open via CONTAINER_REQUEST.
+    //
+    // Also matches contents a previous session adopted into spawn-registry
+    // boxes (they persist in the peer autosave with the same shape). Bounded
+    // churn: released here, re-adopted at the same host ids on the box's next
+    // contents delivery.
+    //
+    // Excluded by construction: creature-parented inventories (actor, avatar,
+    // mirror NPCs), free-standing items, and runtime stashes (the stash box
+    // itself has spawn_id -1, so its children fail the parent test).
+    xr_vector<u16> children;
+    for (const auto& kv : alife->objects().objects())
+    {
+        CSE_ALifeDynamicObject* o = kv.second;
+        if (!o) continue;
+        if (o->m_tSpawnID != ALife::_SPAWN_ID(-1)) continue;   // registry static: handled above
+        if (o->ID_Parent == ALife::_OBJECT_ID(-1)) continue;   // free-standing
+        if (o->cast_creature_abstract()) continue;
+        CSE_ALifeDynamicObject* p = alife->objects().object(o->ID_Parent, true);
+        if (!p) continue;
+        if (p->m_tSpawnID == ALife::_SPAWN_ID(-1)) continue;   // runtime parent (stash, ...)
+        if (p->cast_creature_abstract()) continue;             // actor/avatar/NPC inventory
+        children.push_back(o->ID);
+    }
+
+    u32 swept = 0, swept_online = 0;
+    for (u16 id : children)
+    {
+        // Re-validate per release, same as the ghost drain above.
+        CSE_Abstract* c = alife->objects().object(id, true);
+        if (!c) continue;
+
+        const bool live = (g_pGameLevel && Level().Objects.net_Find(id) != nullptr);
+        if (swept < 32)
+            Msg("[xrRazom][idspace]   swept child: id=%u %s parent=%u%s",
+                u32(id), c->s_name.c_str(), u32(c->ID_Parent), live ? " (ONLINE)" : "");
+
+        xrr_diag_note_released_id(id, live);   // XRR_DIAG: arms the adopt-side tap
+        xrr_release_entity(id);
+        ++swept;
+        if (live) ++swept_online;
+    }
+    if (!children.empty())
+        Msg("[xrRazom][idspace] STATIC_LIVE_SET: swept %u [spawn]-children of live statics "
+            "(%u ONLINE, %u candidates)",
+            swept, swept_online, static_cast<u32>(children.size()));
 }
 
 // Peer side: destroy the same-ID local copy of a host-released static. The

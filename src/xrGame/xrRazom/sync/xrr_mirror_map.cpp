@@ -30,6 +30,39 @@ void xrr_diag_note_released_id(u16 id, bool was_online)
 
 void xrr_diag_clear_released_ids() { s_diag_released.clear(); }
 
+// ── Divergence alarm ─────────────────────────────────────────────────────────
+// Adopt fallbacks per world entry. After the [spawn]-children sweep the
+// steady state is zero-to-a-handful; a burst means the identical-build
+// precondition broke (mod / all.spawn mismatch, or an allocation-order
+// change) — which otherwise looks exactly like a healthy session, just with
+// every identity silently degraded to a mapped mirror.
+namespace
+{
+    u32  s_fallbacks_this_entry = 0;
+    bool s_divergence_warned    = false;
+    constexpr u32 FALLBACK_ALARM_AT = 32;
+}
+
+void xrr_adopt_fallback_new_entry()
+{
+    if (s_fallbacks_this_entry)
+        Msg("[xrRazom][idspace] adopt fallbacks last world entry: %u",
+            s_fallbacks_this_entry);
+    s_fallbacks_this_entry = 0;
+    s_divergence_warned    = false;
+}
+
+static void note_adopt_fallback()
+{
+    if (++s_fallbacks_this_entry < FALLBACK_ALARM_AT || s_divergence_warned)
+        return;
+    s_divergence_warned = true;
+    Msg("![xrRazom][idspace] WORLD-BUILD DIVERGENT: %u shared-identity refusals "
+        "this world entry — host and peer worlds do not line up (mod or "
+        "all.spawn mismatch, or an allocation-order change)",
+        s_fallbacks_this_entry);
+}
+
 u16 xrr_host_to_local_item_id(u32 host_id)
 {
     auto it = s_host_to_local.find(host_id);
@@ -50,6 +83,7 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
     if (!srv)                        return u16(-1);
     if (!srv->xrr_id_is_free(static_cast<u16>(host_id)))
     {
+        note_adopt_fallback();
         // §3.4 fallback, loud by design: measures how often shared identity
         // cannot be established (pickup leak, release gaps). Diagnose the
         // occupant: an alife entity (section + spawn id tell which class of

@@ -33,6 +33,12 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what);
 // the adoption.
 void xrr_diag_note_released_id(u16 id, bool was_online);
 void xrr_diag_clear_released_ids();
+
+// Divergence alarm: close the previous world entry's adopt-fallback tally and
+// re-arm. Called once per entry from the STATIC_LIVE_SET handler, ahead of the
+// adopt-heavy join sweeps; the alarm itself fires from inside
+// xrr_adopt_host_id when the per-entry count crosses its threshold.
+void xrr_adopt_fallback_new_entry();
 void xrr_mirror_map_erase_host(u32 host_id);
 void xrr_mirror_map_erase_local(u16 local_id);
 bool xrr_mirror_map_has_host  (u32 host_id);
