@@ -821,15 +821,6 @@ void xrr_request_container_open(u16 container_local_id, bool is_corpse);
 // unlock for its pending lock (if any). No-op outside an active session.
 void xrr_on_talk_dialog_closed(u16 npc_local_id);
 
-// CUIActorMenu trade commit (UIActorMenuTrade.cpp). Gate the capture loop on
-// xrr_trade_sync_active(); snapshot each traded item with
-// xrr_trade_capture_item BEFORE TransferItems mutates it; after the transfer,
-// xrr_trade_commit routes the captured set — host broadcasts TRADE_DELTA to
-// peers, peer sends TRADER_BUY/SELL to the host. All no-ops outside a session.
-bool xrr_trade_sync_active();
-void xrr_trade_capture_item(CInventoryItem* item);
-void xrr_trade_commit(bool buying, u16 partner_npc_local_id);
-
 // Called from move_item_from_to (UIActorMenuDeadBodySearch.cpp, Lua-exported
 // container transfers) BEFORE the engine trade events are sent: if either
 // side is a container, marks item_id so the OnItemDrop / OnItemTake bridge

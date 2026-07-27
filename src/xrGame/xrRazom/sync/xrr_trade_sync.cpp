@@ -1209,54 +1209,6 @@ void xrr_host_defer_stock_send(u16 npc_id, HSteamNetConnection requester)
     s_deferred_stock_requests[npc_id] = requester;
 }
 
-// Engine-bridge (UIActorMenuTrade.cpp): two-phase traded-item capture.
-// The UI loop snapshots each item BEFORE TransferItems mutates it, then
-// commit routes the set after the transfer. Capture is gated by
-// xrr_trade_sync_active() so solo trades do no extra work.
-
-static xr_vector<XrrItemSnapshot> s_trade_capture;
-
-bool xrr_trade_sync_active()
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    return mgr && mgr->is_session_active();
-}
-
-void xrr_trade_capture_item(CInventoryItem* item)
-{
-    if (!item || !xrr_trade_sync_active()) return;
-    s_trade_capture.push_back(XrrItemSnapshot::from_item(item));
-}
-
-void xrr_trade_commit(bool buying, u16 partner_npc_local_id)
-{
-    if (s_trade_capture.empty()) return;
-
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active())
-    {
-        s_trade_capture.clear();
-        return;
-    }
-
-    if (mgr->is_host())
-    {
-        const u32 npc_host_id = partner_npc_local_id;   // host: local id == host id
-        for (const auto& snap : s_trade_capture)
-            xrr_host_broadcast_trade_delta(npc_host_id, buying, snap);
-    }
-    else
-    {
-        const u32 npc_host_id = xrr_pending_npc_lock_host_id();
-        for (const auto& snap : s_trade_capture)
-        {
-            if (buying) xrr_send_trader_buy(npc_host_id, snap);
-            else        xrr_send_trader_sell(npc_host_id, snap);
-        }
-    }
-    s_trade_capture.clear();
-}
-
 // Engine-bridge (CUIGameSP::StartTrade): self-gating peer-side first-trade
 // stock request so the UI file carries no session logic. Returns true when a
 // request was just sent — the caller defers opening the trade UI (the stock
