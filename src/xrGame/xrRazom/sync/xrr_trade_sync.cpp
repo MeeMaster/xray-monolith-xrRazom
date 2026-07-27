@@ -220,13 +220,6 @@ void xrr_send_trader_stock(HSteamNetConnection peer, u32 npc_host_id, bool corre
         corrective ? " (corrective)" : "");
 }
 
-// "Same item" condition tolerances. Two deliberately DIFFERENT values — kept
-// as-is by decision (2026-07-02): unifying would change matching at the
-// boundary. MATCH = live-object match for delta/buy (find_tradable_item);
-// STOCK = cached peer-side stock bookkeeping (TRADER_DELTA remove).
-static constexpr float XRR_TRADE_COND_TOL_MATCH = 0.01f;
-static constexpr float XRR_TRADE_COND_TOL_STOCK = 0.02f;
-
 // Defensive slot teardown before destruction — shared by the single-item and
 // bulk destroy paths. A freed-but-still-slotted weapon is a UAF for the AI
 // best-weapon evaluator (ffGetTheBestWeapon -> ItemFromSlot ->
@@ -296,26 +289,6 @@ static bool cse_child_of(u16 item_id, u16 owner_id)
     const CALifeSimulator* alife = ai().get_alife();
     CSE_Abstract* se = alife ? alife->objects().object(item_id, true) : nullptr;
     return se && se->ID_Parent == owner_id;
-}
-
-// Find the first live item still parented to `owner_id` whose section +
-// condition match the snapshot. Stage 4 demotes it to the fallback behind an
-// item_id of 0xFFFF ("identity not shared for this item"); it is never chained
-// behind a named id (Stage 2's rule).
-static PIItem find_tradable_item(CInventoryOwner* owner, u16 owner_id,
-                                 const XrrItemSnapshot& snap)
-{
-    for (PIItem item : owner->inventory().m_all)
-    {
-        if (!item) continue;
-        CObject& io = item->object();
-        if (io.getDestroy()) continue;
-        if (!cse_child_of(static_cast<u16>(io.ID()), owner_id)) continue;
-        if (xr_strcmp(io.cNameSect().c_str(), snap.section.c_str()) != 0) continue;
-        if (_abs(item->GetCondition() - snap.condition) > XRR_TRADE_COND_TOL_MATCH) continue;
-        return item;
-    }
-    return nullptr;
 }
 
 // Stage 4 primary resolve: the item the sender NAMED, inside the trader it
@@ -787,33 +760,23 @@ void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
         return;
     }
 
-    if (snap.item_id != u16(-1))
-    {
-        // A named id we could not honour. Never fall through to the section
-        // matcher — send the peer the trader's real stock instead. It already
-        // took the item locally, so a silent no-op here is a dupe; the
-        // corrective send bypasses the peer's reconcile cooldown (flags bit1).
-        Msg("![xrRazom][possess] trade-buy: id %u (%s) unresolved in npc %u — corrective send",
-            snap.item_id, snap.section.c_str(), npc_id);
-        xrr_send_trader_stock(buyer, npc_host_id, /*corrective=*/true);
-        return;
-    }
-
-    // The sender told us identity is not shared for this item (0xFFFF).
-    // Pre-Stage-4 semantics, logged because Stage 5 deletes this at zero.
-    Msg("![xrRazom][possess] trade-buy FUZZY: [%s] npc=%u", snap.section.c_str(), npc_id);
-    PIItem found_item = find_tradable_item(owner, npc_id, snap);
-    if (!found_item)
-    {
-        Msg("![xrRazom] host_process_buy: item not found sec=%s npc=%u",
-            snap.section.c_str(), npc_host_id);
-        xrr_send_trader_stock(buyer, npc_host_id, /*corrective=*/true);
-        return;
-    }
-
-    const u16 found_id = static_cast<u16>(found_item->object().ID());
-    detach_and_destroy_item(owner, found_item);
-    broadcast_trade_delta_id(npc_host_id, true, snap, found_id, buyer);
+    // Adoption is the ONLY path. A buy we cannot resolve by id — a named id we
+    // do not have, or 0xFFFF meaning identity was never shared for it — is
+    // answered with the trader's real stock, never with a guess. Section
+    // matching used to destroy whichever similar item it found, and when it
+    // picked wrong the two machines diverged silently (it could also select the
+    // trader's EQUIPPED weapon, since it searched m_all while stock is
+    // advertised ruck-only).
+    //
+    // The peer already took the item locally, so a silent no-op would be a dupe:
+    // the corrective send is what makes the buy visibly not happen instead. That
+    // is Stage 6's failure semantics — "the item didn't move" — arriving early on
+    // the one path where identity is missing. It bypasses the peer's reconcile
+    // cooldown via TRADER_STOCK_RESP flags bit1.
+    Msg("![xrRazom][possess] trade-buy: id %u (%s) unresolved in npc %u — "
+        "no section fallback, corrective send",
+        snap.item_id, snap.section.c_str(), npc_id);
+    xrr_send_trader_stock(buyer, npc_host_id, /*corrective=*/true);
 }
 
 // ── Host: process peer sell ─────────────────────────────────────────────────
@@ -932,14 +895,8 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& s
                 // section+condition surgery survives only for 0xFFFF.
                 size_t hit = ps.items.size();
                 for (size_t j = 0; j < ps.items.size(); ++j)
-                {
-                    const bool by_id = snap.item_id != u16(-1) &&
-                                       ps.items[j].item_id == snap.item_id;
-                    const bool by_sec = snap.item_id == u16(-1) &&
-                        ps.items[j].section == snap.section &&
-                        _abs(ps.items[j].condition - snap.condition) < XRR_TRADE_COND_TOL_STOCK;
-                    if (by_id || by_sec) { hit = j; break; }
-                }
+                    if (snap.item_id != u16(-1) && ps.items[j].item_id == snap.item_id)
+                    { hit = j; break; }
                 if (hit < ps.items.size())
                     ps.items.erase(ps.items.begin() + hit);
             }
@@ -969,13 +926,13 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& s
         }
         u16 id = npc_item_by_id(local_id, wire, snap.section.c_str(),
                                 "trade-delta-remove", /*report_contention=*/false);
-        if (id == u16(-1) && snap.item_id == u16(-1))
-        {
-            // Identity not shared for this item — pre-Stage-4 semantics.
-            // Never chained behind a named id.
-            if (PIItem item = find_tradable_item(owner, local_id, snap))
-                id = static_cast<u16>(item->object().ID());
-        }
+        // No section fallback: an unresolved remove falls through to the log
+        // below and the next stock reconcile corrects it. Reaching it needed the
+        // HOST to send 0xFFFF, which broadcast_trade_delta_id's re-stamp makes
+        // effectively impossible — but the guarantee rested on "the host's
+        // mirror map is always empty", which handle_player_grenade_link does not
+        // enforce. Now the invariant does not have to hold: the failure is loud
+        // and self-correcting instead of destroying a section-matched stock item.
         if (id != u16(-1))
         {
             if (CObject* io = Level().Objects.net_Find(id))

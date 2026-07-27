@@ -1033,52 +1033,6 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
 //       section+condition match + release, pre-Stage-3 semantics).
 // PUT:  transfer the avatar-held item into the container (fallback: spawn).
 
-// Shared matcher — first live container item whose section matches the
-// snapshot and whose condition is within 2%. Stage 3 demotes it to the
-// fallback behind an id of 0xFFFF ("identity not shared for this item"); the
-// detach/unload intents still use it whenever the peer could not name an id.
-static u16 find_matching_container_item(CObject* cont_obj, u8 kind,
-                                        const XrrItemSnapshot& snap)
-{
-    const CALifeSimulator* alife_ro = ai().get_alife();
-    const u16 cont_id = static_cast<u16>(cont_obj->ID());
-    auto matches = [&](u16 id) -> bool {
-        CObject* obj = Level().Objects.net_Find(id);
-        CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
-        if (!itm) return false;
-        // Skip items already mid-teardown so a same-section burst ("Take All"
-        // on a stash of duplicates) selects distinct objects instead of
-        // re-selecting one whose async destroy is already queued — see the
-        // pending-release guard comment above (InventoryBox.cpp:70 CTD).
-        if (obj->getDestroy())                                 return false;
-        if (is_pending_release(id))                            return false;
-        if (alife_ro && !alife_ro->objects().object(id, true)) return false;  // CSE already freed
-        // …and skip one already transferred out of this container (see above).
-        if (!cse_child_of(id, cont_id))                        return false;
-        if (xr_strcmp(itm->object().cNameSect().c_str(), snap.section.c_str()) != 0)
-            return false;
-        float diff = itm->GetCondition() - snap.condition;
-        if (diff < 0) diff = -diff;
-        return diff < 0.02f;
-    };
-
-    if (kind == 0)
-    {
-        CInventoryBox* box = smart_cast<CInventoryBox*>(cont_obj);
-        if (!box) return u16(-1);
-        for (u16 id : box->m_items)
-            if (matches(id)) return id;
-    }
-    else
-    {
-        CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj);
-        if (!owner) return u16(-1);
-        for (PIItem item : owner->inventory().m_all)
-            if (item && matches(item->object().ID())) return item->object().ID();
-    }
-    return u16(-1);
-}
-
 // Stage 3 primary resolve: the item the peer NAMED, inside the container it
 // named. Answered by that id alone — never chained into the position/section
 // matcher (Stage 2's lesson: a named id the host cannot honour means "not my
@@ -1173,41 +1127,30 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
                 Msg("![xrRazom][possess] container-take: %s(%u) -> avatar %u FAILED — "
                     "legacy destroy, identity lost", snap.section.c_str(), id, taker_avatar_id);
             }
-            // Mark BEFORE releasing so the next delta in the same burst can't
-            // re-select this id across the async destroy window.
-            mark_pending_release(id);
             xrr_mirror_map_erase_local(id);
             container_release_item(id);
             return;
         }
 
-        if (on_host && snap.item_id != u16(-1))
-        {
-            // A named id we could not honour. Never fall through to the
-            // section matcher (Stage 2's rule: a named id the host cannot
-            // honour means "not my entity", not "find something similar") —
-            // send the peer the real contents instead, the same recovery
-            // detach and unload already use.
-            Msg("![xrRazom][possess] container-take: id %u (%s) unresolved in container %u — "
-                "corrective send", snap.item_id, snap.section.c_str(), local_cont_id);
-            if (sender_conn)
-                xrr_schedule_deferred_box_send(static_cast<HSteamNetConnection>(sender_conn),
-                                               local_cont_id, false, kind, false);
-            return;
-        }
-
-        // Either the sender told us identity is not shared for this item
-        // (0xFFFF) or we are a peer whose mirror of it never materialised.
-        // Pre-Stage-3 semantics, logged because Stage 5 deletes this at zero.
-        Msg("![xrRazom][possess] container-take FUZZY: [%s] id %u in container %u (on_host=%d)",
-            snap.section.c_str(), snap.item_id, local_cont_id, on_host ? 1 : 0);
-        const u16 found_id = find_matching_container_item(cont_obj, kind, snap);
-        if (found_id != u16(-1))
-        {
-            mark_pending_release(found_id);
-            xrr_mirror_map_erase_local(found_id);
-            container_release_item(found_id);
-        }
+        // Adoption is the ONLY path. A take we cannot resolve by id — whether
+        // the sender named one we don't have, or told us identity was never
+        // shared for it (0xFFFF) — is answered with the truth, never with a
+        // guess. Section matching here used to destroy whichever similar item
+        // it found; when it picked wrong, the two machines diverged silently.
+        //
+        // This is Stage 6's failure semantics arriving early: the take simply
+        // does not happen, and the corrective send re-syncs the peer's view so
+        // the item visibly snaps back. Stage 6 removes the flicker by removing
+        // the optimistic local take; until then a visible refusal beats a
+        // silent divergence. (Stage 6's own delete list expects this: it ties
+        // s_pending_release's async-destroy-reselection role to "the fuzzy
+        // destroy paths in Stage 5".)
+        Msg("![xrRazom][possess] container-take: id %u (%s) unresolved in container %u — "
+            "no section fallback, corrective send", snap.item_id, snap.section.c_str(),
+            local_cont_id);
+        if (on_host && sender_conn)
+            xrr_schedule_deferred_box_send(static_cast<HSteamNetConnection>(sender_conn),
+                                           local_cont_id, false, kind, false);
     }
     else if (action == 1) // PUT
     {
@@ -1370,10 +1313,9 @@ void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
     // Stage 3: the id resolves the weapon exactly (two identical scoped rifles
     // in one stash were the tolerance matcher's failure class); the section
     // matcher is the fallback for an item whose identity is not shared.
-    u16 wpn_id = container_item_by_id(cont_id, snap.item_id, snap.section.c_str(),
-                                      "container-detach");
-    if (wpn_id == u16(-1))
-        wpn_id = find_matching_container_item(cont_obj, kind, snap);
+    // Id only — an unresolved detach falls into the corrective send below.
+    const u16 wpn_id = container_item_by_id(cont_id, snap.item_id, snap.section.c_str(),
+                                            "container-detach");
     static const char* const typ_names[] = { "scope", "sil", "gl" };
 
     if (wpn_id == u16(-1) || typ > 2)
@@ -1476,11 +1418,9 @@ void xrr_host_container_unload(HSteamNetConnection sender, u8 kind, u16 cont_id,
         return;
     }
 
-    // Stage 3: id first (see the detach path), section+condition as fallback.
-    u16 wpn_id = container_item_by_id(cont_id, snap.item_id, snap.section.c_str(),
-                                      "container-unload");
-    if (wpn_id == u16(-1))
-        wpn_id = find_matching_container_item(cont_obj, kind, snap);
+    // Id only (see the detach path) — an unresolved unload corrects below.
+    const u16 wpn_id = container_item_by_id(cont_id, snap.item_id, snap.section.c_str(),
+                                            "container-unload");
     CObject* wpn_obj = (wpn_id != u16(-1)) ? Level().Objects.net_Find(wpn_id) : nullptr;
     CWeaponMagazined* wm = wpn_obj ? smart_cast<CWeaponMagazined*>(wpn_obj) : nullptr;
     if (!wm)
