@@ -561,17 +561,35 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
     packet.w_begin(M_SPAWN);
     packet.w_stringZ(snap.section.c_str());
 
-    CSE_Abstract* tmp = alife->spawn_item(snap.section.c_str(), pos, lvid, gvid, parent_id, false);
+    // Shared ID space (§3.1 online-parent path): the temp is built AT the
+    // requested id, exactly as the offline branch above does — Process_spawn
+    // then reserves that same id (the vanilla MP client flow; the caller probed
+    // it free, which is the guarantee the offline branch already relies on).
+    //
+    // It used to spawn the temp fresh and overwrite tmp->ID afterwards, and that
+    // cost one leased id per ADOPTED item: the fresh draw came off the peer's
+    // lease pool (spawn_item -> PerformIDgen(0xffff) -> xrr_lease_draw) while the
+    // packet carried the host's id, so FreeID handed the drawn id back to the
+    // engine generator and never to s_peer_pool, which only ever grows by a host
+    // grant. Invisible in every counter, because the item's identity came out
+    // perfect — the better adoption worked, the faster the pool drained. Measured
+    // 3583 such draws in one mirror-dense world entry, whose "fresh mint" census
+    // read as NPC inventory sections because each throwaway temp is created from
+    // the item's own section.
+    //
+    // It also fixes a name/id mismatch: set_name_replace bakes the id into the
+    // entity name inside spawn_item (alife_simulator_base.cpp:117-127), i.e.
+    // BEFORE the old overwrite, so every adopted online-parent spawn carried a
+    // name naming a different id than it had.
+    //
+    // registration=false, so this touches the generator and nothing else — which
+    // is why freeing it immediately below is enough. Same free-then-re-reserve
+    // dance as xrr_promote_leased_id, on one tick, nothing can interleave.
+    CSE_Abstract* tmp = alife->spawn_item(snap.section.c_str(), pos, lvid, gvid, parent_id,
+                                          false, xrr_requested_id);
     if (!tmp) return nullptr;
     bake(tmp);
-    // Shared ID space (§3.1 online-parent path): overwrite the packet id with
-    // the requested one — Process_spawn then reserves exactly it (the vanilla
-    // MP client flow; caller probed first). The TEMP id must be the one freed
-    // below regardless: the requested id was never allocated here, and
-    // FreeID'ing it would corrupt the free list.
     const u16 tmp_id = tmp->ID;
-    if (xrr_requested_id != u16(-1))
-        tmp->ID = xrr_requested_id;
     tmp->Spawn_Write(packet, FALSE);
     alife->server().FreeID(tmp_id, 0);
     F_entity_Destroy(tmp);

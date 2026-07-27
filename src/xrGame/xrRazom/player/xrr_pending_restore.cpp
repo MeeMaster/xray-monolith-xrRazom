@@ -236,23 +236,27 @@ void XrrPendingRestore::try_restore()
         // Spawn_Write below w_begin()s the packet itself — no manual header.
         NET_Packet packet;
 
+        // Shared ID space (§3.1 online-parent path): the bundle key is the
+        // host's id for this item — probe it FIRST and build the temp at that
+        // id, so both machines name the same entity and no id is drawn to be
+        // thrown away. A failed probe returns 0xffff, which is spawn_item's own
+        // "vanilla fresh" value, so the fallback needs no branch: the item still
+        // restores, at a fresh id, logged by xrr_adopt_host_id.
+        //
+        // The probe used to run AFTER the temp spawn, with tmp->ID overwritten
+        // afterwards — which cost one LEASED id per adopted item, since the
+        // fresh draw came off the peer's pool and FreeID returns ids to the
+        // engine generator, never to the pool. See the same correction in
+        // xrr_spawn_item_with_snapshot.
+        const u16 want = xrr_adopt_host_id(item.peer_item_id, item.section.c_str());
+
         CSE_Abstract* tmp = alife->spawn_item(
-            item.section.c_str(), pos, lvid, gvid, parent_id, false);
+            item.section.c_str(), pos, lvid, gvid, parent_id, false, want);
         if (!tmp) continue;
 
         bake_bundle_entry(tmp, item);
 
-        // Shared ID space (§3.1 online-parent path): the bundle key is the
-        // host's id for this item — request it so both machines name the same
-        // entity. The TEMP id is the one that must be freed: the requested id
-        // was never allocated here, and FreeID'ing it would corrupt the free
-        // list. A failed probe restores the item anyway at a fresh id (logged
-        // by xrr_adopt_host_id) — telemetry, not breakage.
         const u16 tmp_id = tmp->ID;
-        const u16 want   = xrr_adopt_host_id(item.peer_item_id, item.section.c_str());
-        if (want != u16(-1))
-            tmp->ID = want;
-
         tmp->Spawn_Write(packet, FALSE);
         alife->server().FreeID(tmp_id, 0);
         F_entity_Destroy(tmp);
