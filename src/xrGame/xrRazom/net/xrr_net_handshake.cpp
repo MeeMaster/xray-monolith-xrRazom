@@ -202,7 +202,18 @@
 //      host's target world exists (its gear ids are minted from that
 //      generator). An old reader would take kind=2 for the old `true` and boot
 //      twice, so the bump has to reject rather than misparse.
-static constexpr u8 XRR_PROTOCOL_VERSION = 62;
+//  63: LOAD_LEVEL carries the peer's ID lease inline — u16 count + count × u16,
+//      written right after the XrrLoadKind byte and before the optional gear
+//      bundle (count 0 when none, e.g. on a detach). CLIENT_READY no longer
+//      grants when that lease exists. The lease HAD to move: measured
+//      2026-07-27, an ID_LEASE_GRANT sent 28 ms before the peer's world went
+//      live still arrived 463 ms after it, and the peer minted 17 IDs with an
+//      empty pool in the gap — into the same block window the host mints its
+//      gear bundle and lease from, so 5 of them squatted IDs the host had just
+//      handed out. LOAD_LEVEL is the last message that lands before net_start2,
+//      where the peer reserves both batches. An old reader would take the lease
+//      count for the bundle's money field, so this must reject, not misparse.
+static constexpr u8 XRR_PROTOCOL_VERSION = 63;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.1" tag

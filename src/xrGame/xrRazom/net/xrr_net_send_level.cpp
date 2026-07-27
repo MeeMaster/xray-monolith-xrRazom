@@ -54,9 +54,38 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
     // Re-key PeerDb to freshly minted shared ids (host-side, synchronous — no
     // wire round-trip). Every bundle entry the peer is about to restore now
     // names the id its avatar copy will hold on the host.
+    //
+    // Minted BEFORE the lease although it is written after it: both draw the
+    // same bounded window, and a window too tight for both must short the lease
+    // (the peer then falls back to generator-fresh mints, i.e. merely today's
+    // behaviour) rather than drop gear entries, which loses the player's items.
     u32 inv_count = 0;
     if (pd && !pd->inventory.empty())
         inv_count = xrr_mint_peer_gear_ids(peer_netid, *pd);
+
+    // The peer's ID lease (proto 63). Written ahead of the bundle and always
+    // present — count 0 when there is none — so the bundle-presence test on the
+    // reading side stays "are there bytes left".
+    //
+    // It used to be sent from handle_client_ready. That is too late by a margin
+    // no ordering can close: measured 2026-07-27, a grant sent 28 ms BEFORE the
+    // peer's world went live still arrived 463 ms after it, and in that gap the
+    // peer minted 17 ids with an empty pool. With no pool its generator resumes
+    // at its bootstrap tail — exactly the block window the gear mint above draws
+    // from — so 5 of those 17 squatted ids the host had just handed out, and the
+    // adopt fell back. LOAD_LEVEL is the last message that lands before
+    // net_start2, which is where the peer reserves both batches.
+    //
+    // Not on the DETACH: that one is sent from the world the host is discarding,
+    // whose generator is the wrong one to mint against — the same reason the
+    // gear bundle is deferred to the alife-load seam.
+    xr_vector<u16> lease_ids;
+    if (kind != XRR_LOAD_SAVE_LOAD_DETACH)
+        xrr::idspace::host_mint_lease_inline(peer_netid, xrr_peer_frontier_block(peer_netid),
+                                             2048, lease_ids);
+    w.w_u16(static_cast<u16>(lease_ids.size()));
+    for (u16 id : lease_ids)
+        w.w_u16(id);
 
     if (inv_count)
     {
@@ -96,9 +125,9 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
 
     send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, w.buf);
     static const char* kKind[] = { "transition", "save-load", "save-load detach" };
-    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s faction=%s inv=%u kind=%s",
+    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s faction=%s inv=%u lease=%u kind=%s",
         peer_netid, level_name, faction ? faction : "", inv_count,
-        kind < 3 ? kKind[kind] : "?");
+        (u32)lease_ids.size(), kind < 3 ? kKind[kind] : "?");
     if (pd)
         Msg("[xrRazom] LOAD_LEVEL equip: armor=%s weapon=%s helmet=%s slot=%u qs=[%s][%s][%s][%s]",
             pd->armor_section.c_str(), pd->weapon_section.c_str(), pd->helmet_section.c_str(),

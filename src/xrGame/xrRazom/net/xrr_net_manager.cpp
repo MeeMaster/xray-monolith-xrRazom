@@ -262,7 +262,16 @@ void XrrNetManager::set_game_loaded(bool loaded)
     // lease pool's reservations are gone — drop the bookkeeping. A fresh lease
     // arrives with the next world-entry's CLIENT_READY.
     if (!loaded && was && !m_is_host)
+    {
+        // Close the mint segment HERE, not at the next game_loaded. The reset
+        // there dumps whatever ran since the last one under the "bootstrap
+        // segment" label, which from the second world entry onward is
+        // [previous entry's session + this entry's bootstrap] — one census
+        // covering two different things. That mislabel is what made this
+        // session's pre-grant mints read as bootstrap allocation.
+        xrr::idspace::reset_mint_stats("session segment");
         xrr::idspace::peer_clear_lease_pool("world unload");
+    }
     Msg("[xrRazom] set_game_loaded(%s)  was=%s  queue=%u  is_host=%d",
         loaded ? "true" : "false", was ? "true" : "false",
         (u32)m_rpc.queue_size(), (int)m_is_host);
@@ -281,6 +290,22 @@ void XrrNetManager::set_game_loaded(bool loaded)
         {
             xrr::idspace::reset_mint_stats("bootstrap segment (pre game_loaded)");
             xrr::idspace::peer_capture_frontier();   // Wave 1: original bootstrap frontier
+
+            // Second seam for the LOAD_LEVEL lease. net_start2 catches it only
+            // when the bundle beat the peer's world build — true on a fresh
+            // join, false on every save-load rejoin, where LOAD_LEVEL lands
+            // mid-load (the same split XrrPendingRestore already documents:
+            // net_start2 if it beat the actor, otherwise try_restore). With one
+            // seam the stash sat until the NEXT world-create and the entry ran
+            // pool-less throughout — measured 153 mints, 57 of them at/above
+            // the frontier. Here the world is unambiguously live and the
+            // generator is the right one, and the stash arrived 6-62 ms ago in
+            // every measured rejoin. Idempotent: whichever seam runs first
+            // consumes it, the other no-ops.
+            //
+            // AFTER peer_capture_frontier — the capture must not count the
+            // 2048 reservations this is about to make as peer-local allocation.
+            xrr::idspace::peer_apply_stashed_lease();
         }
 
         // The rebuilt world is live — a save load's second LOAD_LEVEL (the gear
@@ -1563,6 +1588,7 @@ void XrrNetManager::end_session()
     xrr::idspace::host_free_all_leases();       // host: return leased IDs (Wave 1)
     xrr_drop_all_gear_reservations();           // host: return un-materialized gear IDs (Wave 2 Stage 1)
     xrr::idspace::peer_clear_lease_pool("session end");   // peer: drop pool bookkeeping
+    xrr::idspace::peer_drop_stashed_lease();    // peer: un-applied LOAD_LEVEL lease (proto 63)
     xrr_physics_sync_reset();
     xrr_corpse_sync_reset();
     xrr_heli_sync_reset();

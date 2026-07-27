@@ -60,9 +60,14 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
             ? alife_c->objects().object(static_cast<u16>(host_id), true)
             : nullptr;
         if (occ)
-            Msg("![xrRazom][idspace] host_id=%u taken locally (%s) — occupant %s spawn_id=%d — falling back to mapped mirror",
+            // parent is the discriminator when spawn_id is -1: it says WHICH
+            // world-creation path minted the squatter (a level object's [spawn]
+            // custom data vs a creature's loadout), which is what decides where
+            // the suppressing guard belongs.
+            Msg("![xrRazom][idspace] host_id=%u taken locally (%s) — occupant %s spawn_id=%d parent=%u — falling back to mapped mirror",
                 host_id, what ? what : "?", occ->s_name.c_str(),
-                occ->m_tSpawnID == ALife::_SPAWN_ID(-1) ? -1 : int(occ->m_tSpawnID));
+                occ->m_tSpawnID == ALife::_SPAWN_ID(-1) ? -1 : int(occ->m_tSpawnID),
+                u32(occ->ID_Parent));
         else
             Msg("![xrRazom][idspace] host_id=%u taken locally (%s) — reserved, NO entity (lease pool?) — falling back to mapped mirror",
                 host_id, what ? what : "?");

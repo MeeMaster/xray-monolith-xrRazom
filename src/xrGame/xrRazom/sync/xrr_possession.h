@@ -67,6 +67,10 @@ void xrr_dump_possession_telemetry(const char* tag);
 // sessions. Read back by the gear mint, which runs before this join's lease.
 void xrr_note_peer_frontier(u64 netid, u32 frontier_block);
 
+// The frontier recorded for this peer (0 = none yet). Bounds both the gear mint
+// and the LOAD_LEVEL lease so they come out of one window.
+u32 xrr_peer_frontier_block(u64 netid);
+
 // Host, at LOAD_LEVEL send time: re-key `pd.inventory` onto freshly minted
 // shared ids and hold them as bare generator reservations until the peer's
 // avatar exists. Bounded above the peer's reported bootstrap frontier so the

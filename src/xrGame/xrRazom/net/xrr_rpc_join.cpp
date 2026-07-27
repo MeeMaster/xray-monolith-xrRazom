@@ -254,6 +254,22 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                             || (load_kind == XRR_LOAD_SAVE_LOAD_DETACH);
     const bool auth_replace  = is_save_load;
 
+    // ID lease (proto 63). Always present, count 0 when the host minted none —
+    // so the bundle-presence test further down stays "are there bytes left".
+    // Stashed, not applied: this generator belongs to the world we are about to
+    // tear down. xrr_inject_peer_gear reserves the batch into the NEW one at
+    // net_start2, before the peer's first update — which is the whole point,
+    // the old CLIENT_READY grant could not arrive in time (§Gate 2026-07-27).
+    {
+        const u16 lease_n = rd.good() ? rd.r_u16() : 0;
+        xr_vector<u16> lease_ids;
+        lease_ids.reserve(lease_n);
+        for (u16 i = 0; i < lease_n && rd.good(); ++i)
+            lease_ids.push_back(rd.r_u16());
+        if (!lease_ids.empty())
+            xrr::idspace::peer_stash_lease(lease_ids.data(), (u32)lease_ids.size());
+    }
+
     Msg("[xrRazom] LOAD_LEVEL | target=%.*s lvid=%u gvid=%u faction=%.*s",
         (int)level_name.len, level_name.ptr, lvid, gvid,
         (int)faction.len, faction.ptr);
@@ -425,7 +441,23 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             // has to be able to boot us from the menu.
             if (load_kind == XRR_LOAD_SAVE_LOAD_DETACH)
                 mgr->set_fresh_rejoin_in_flight(true);
-            Msg("[xrRazom] LOAD_LEVEL | %s — disconnect + fresh rejoin  game_loaded=%d",
+
+            // Load-screen hold, same as the cross-level transition branch below.
+            // A save load reaches THIS branch instead (fresh_rejoin is true for
+            // any save load, cross-level included, since Stage 5), and the hold
+            // was left behind when that routing changed — so the peer walked
+            // into the new world ahead of the host and watched it populate
+            // (user-observed 2026-07-27; measured here as ~0.9 s between the
+            // peer's world going live and JOIN_BULK_COMPLETE landing).
+            //
+            // Armed on BOTH LOAD_LEVELs of a save load, not just the DETACH:
+            // reset_level_state() above clears the flag on every pass, so
+            // arming only on the DETACH would have the bundle disarm it again.
+            // The bundle still lands before the actor's first update, so this
+            // is in time.
+            mgr->set_pending_world_sync(true);
+            Msg("[xrRazom] LOAD_LEVEL | %s — disconnect + fresh rejoin, "
+                "load-screen hold armed  game_loaded=%d",
                 same_level ? "same-level reload" : "save load (cross-level)",
                 (int)mgr->is_game_loaded());
         }
@@ -442,6 +474,18 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             // first level boot is in flight → R_ASSERT(0 == g_pGameLevel). Leave
             // the boot to the pending auto-rejoin; our set_pending_join above
             // already refreshed the target with this LOAD_LEVEL's data.
+            //
+            // Load-screen hold. Every path out of this branch ends with the peer
+            // entering the HOST's world, which is exactly what the hold is for,
+            // and they all release on the same JOIN_BULK_COMPLETE. It matters
+            // most for a save load's SECOND LOAD_LEVEL (the bundle): by then the
+            // peer has already cleared game_loaded, so `was_in_game` is false and
+            // it lands HERE rather than in the fresh_rejoin branch that armed the
+            // hold on the DETACH — and reset_level_state() above has just cleared
+            // that arm. Measured 2026-07-27: armed on the detach at 15:56:57.649,
+            // cleared by this pass at 15:57:03.346, world live 5 ms later with
+            // pending_world_sync=0, and the peer watched the host populate.
+            mgr->set_pending_world_sync(true);
             if (mgr->fresh_rejoin_in_flight())
                 Msg("[xrRazom] LOAD_LEVEL | gear bundle for a detached rejoin — "
                     "restore armed, no second boot");
@@ -811,7 +855,16 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     // materialises. No-op on a fresh join (already reserved).
     xrr_reserve_recorded_gear_ids(snetid);
 
-    xrr::idspace::host_grant_lease(snetid, frontier, 2048);
+    // Proto 63: the lease normally rode out on this peer's LOAD_LEVEL, early
+    // enough to exist before its world does. Re-granting here would
+    // host_free_lease the very ids it is already holding, so only grant when
+    // there is no lease for this entry — the peer got here without a
+    // LOAD_LEVEL, or the mint found no capacity.
+    if (xrr::idspace::host_has_lease(snetid))
+        Msg("[xrRazom][idspace] lease: peer %llu already holds its LOAD_LEVEL lease — "
+            "CLIENT_READY grant skipped", snetid);
+    else
+        xrr::idspace::host_grant_lease(snetid, frontier, 2048);
 
     // Only proceed to Lua (proxy spawn, tips) when this is the first
     // CLIENT_READY for the peer on this level — prevents double-spawn after

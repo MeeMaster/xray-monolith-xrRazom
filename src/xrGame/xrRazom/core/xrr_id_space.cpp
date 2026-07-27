@@ -149,6 +149,21 @@ namespace
     // sample so a busy join drain cannot flood the log.
     constexpr u32 MINT_LOG_EACH_FIRST = 32;
     constexpr u32 MINT_LOG_EVERY      = 100;
+
+    // Pre-grant mints in the current segment (2026-07-27). A peer that mints
+    // before its lease has arrived draws from its OWN generator, which starts
+    // at its bootstrap tail — precisely the block window the host reserves
+    // peer-gear and lease IDs from. s_peer_starved_mints cannot see these: it
+    // arms only post-grant, by design, so every one of these was invisible
+    // while being the sole source of that session's non-quest adopt fallbacks.
+    // Bootstrap is legitimately all pre-grant; what matters is how many land
+    // at or above the frontier, which is why the two are counted separately.
+    bool s_last_draw_pregrant       = false;
+    u32  s_pregrant_mints           = 0;
+    u32  s_pregrant_above_frontier  = 0;
+
+    // Defined below the Wave 1 block — needs the pool + frontier state.
+    void note_pregrant_mint(u16 id);
 }
 
 void xrr::idspace::dump_mint_stats(const char* tag)
@@ -178,6 +193,11 @@ void xrr::idspace::dump_mint_stats(const char* tag)
         Msg("[xrRazom][idspace][mint]   ... and %u more sections (%u mints)",
             (u32)(rows.size() - MAX_ROWS), rest);
     }
+
+    if (s_pregrant_mints)
+        Msg("[xrRazom][idspace][mint]   %u of them PRE-GRANT (no lease yet), "
+            "%u at/above the frontier block",
+            s_pregrant_mints, s_pregrant_above_frontier);
 }
 
 void xrr::idspace::reset_mint_stats(const char* reason)
@@ -185,6 +205,8 @@ void xrr::idspace::reset_mint_stats(const char* reason)
     dump_mint_stats(reason);   // close out the previous segment, if any
     s_mint_total = 0;
     s_mint_by_section.clear();
+    s_pregrant_mints = 0;
+    s_pregrant_above_frontier = 0;
 }
 
 void xrr_note_fresh_id_mint(u16 id, const char* section)
@@ -194,6 +216,7 @@ void xrr_note_fresh_id_mint(u16 id, const char* section)
 
     ++s_mint_total;
     s_mint_by_section[section ? section : "<null>"]++;
+    note_pregrant_mint(id);
 
     if (s_mint_total <= MINT_LOG_EACH_FIRST)
         Msg("[xrRazom][idspace][mint] #%u id=%u section=%s",
@@ -219,6 +242,10 @@ namespace
     // Peer: draw pool. Every ID here is already reserved in the local
     // generator (reserve-at-grant). Popped from the back.
     std::vector<u16> s_peer_pool;
+    // LOAD_LEVEL-carried lease, held until the world it belongs to is built.
+    // Deliberately NOT cleared by peer_clear_lease_pool: that runs at the unload
+    // of the world we are leaving, and this batch belongs to the next one.
+    xr_vector<u16> s_peer_lease_stash;
     u32 s_peer_pool_granted_total = 0;   // across the current world-entry
     u32 s_peer_starved_mints = 0;        // fresh mints that ran with a dry pool
     bool s_peer_refill_in_flight = false;
@@ -241,12 +268,36 @@ namespace
     {
         return g_pGameLevel ? Level().Server : nullptr;
     }
+
+    // Paired with xrr_lease_draw by construction: PerformIDgen calls the draw,
+    // and the engine mint site calls xrr_note_fresh_id_mint on the very next
+    // line with the ID it got back, so the flag describes exactly this mint.
+    void note_pregrant_mint(u16 id)
+    {
+        if (!s_last_draw_pregrant)
+            return;
+        s_last_draw_pregrant = false;
+        ++s_pregrant_mints;
+
+        // Only meaningful once the frontier is captured (at game_loaded). During
+        // bootstrap it is not, and the live watermark would just track the mints
+        // themselves — so the subset stays 0 rather than reporting a moving bar.
+        xrServer* srv = xrr_server();
+        if (s_frontier_valid && srv
+            && u32(id) >= s_frontier_block * srv->xrr_id_block_size())
+            ++s_pregrant_above_frontier;
+    }
 }
 
 // Mint `count` IDs above frontier_block into the peer's lease record and send
 // them. Shared by initial grant and refill. Capacity-clamped so the bounded
 // overload's R_ASSERT can never fire.
-static void host_mint_into_lease(u64 netid, HostLease& lease, u32 count)
+static u32 host_static_frontier_block();   // defined below, cold-start bound
+
+// out_ids != nullptr: fill it and send nothing — the caller embeds the batch in
+// a message that reaches the peer earlier than any RPC of ours could.
+static void host_mint_into_lease(u64 netid, HostLease& lease, u32 count,
+                                 xr_vector<u16>* out_ids = nullptr)
 {
     xrServer* srv = xrr_server();
     XrrNetManager* mgr = XrrNetManager::get();
@@ -272,18 +323,22 @@ static void host_mint_into_lease(u64 netid, HostLease& lease, u32 count)
     if (!n) return;
 
     lease.ids.reserve(lease.ids.size() + n);
+    if (out_ids)
+        out_ids->reserve(out_ids->size() + n);
     XrrWriter w;
     w.w_u16(static_cast<u16>(n));
     for (u32 i = 0; i < n; ++i)
     {
         const u16 id = srv->xrr_idgen_bounded(frontier, block_count);
         lease.ids.push_back(id);
-        w.w_u16(id);
+        if (out_ids) out_ids->push_back(id);
+        else         w.w_u16(id);
     }
 
-    mgr->send_rpc_to(netid, XrrMsgType::ID_LEASE_GRANT, w.buf);
-    Msg("[xrRazom][idspace] lease: granted %u ids (blocks >= %u) to peer %llu (outstanding %u)",
-        n, frontier, netid, (u32)lease.ids.size());
+    if (!out_ids)
+        mgr->send_rpc_to(netid, XrrMsgType::ID_LEASE_GRANT, w.buf);
+    Msg("[xrRazom][idspace] lease: %s %u ids (blocks >= %u) to peer %llu (outstanding %u)",
+        out_ids ? "minted inline" : "granted", n, frontier, netid, (u32)lease.ids.size());
 }
 
 void xrr::idspace::host_grant_lease(u64 netid, u32 frontier_block, u32 count)
@@ -297,6 +352,36 @@ void xrr::idspace::host_grant_lease(u64 netid, u32 frontier_block, u32 count)
     host_mint_into_lease(netid, lease, count);
     if (lease.ids.empty())
         s_host_leases.erase(netid);
+}
+
+u32 xrr::idspace::host_mint_lease_inline(u64 netid, u32 frontier_hint, u32 count,
+                                         xr_vector<u16>& out_ids)
+{
+    // Same window resolution as host_mint_possession_id: the peer's recorded
+    // frontier, never below any outstanding lease's, and the host's own static
+    // watermark on a cold start. Minting the lease and the gear bundle from one
+    // window in one breath is what makes them disjoint — both are ordinary
+    // bounded reservations on this generator.
+    u32 frontier = frontier_hint;
+    for (const auto& kv : s_host_leases)
+        frontier = std::max(frontier, kv.second.frontier_block);
+    if (frontier == 0)
+        frontier = host_static_frontier_block();
+
+    host_free_lease(netid);   // per-world-entry lifecycle, as host_grant_lease
+
+    HostLease& lease = s_host_leases[netid];
+    lease.frontier_block = frontier;
+    host_mint_into_lease(netid, lease, count, &out_ids);
+    if (lease.ids.empty())
+        s_host_leases.erase(netid);
+    return (u32)out_ids.size();
+}
+
+bool xrr::idspace::host_has_lease(u64 netid)
+{
+    auto it = s_host_leases.find(netid);
+    return it != s_host_leases.end() && !it->second.ids.empty();
 }
 
 void xrr::idspace::host_refill_lease(u64 netid, u32 count)
@@ -475,6 +560,35 @@ void xrr::idspace::peer_apply_lease_grant(const u16* ids, u32 count)
         accepted, count, (u32)s_peer_pool.size());
 }
 
+void xrr::idspace::peer_stash_lease(const u16* ids, u32 count)
+{
+    s_peer_lease_stash.assign(ids, ids + count);
+    Msg("[xrRazom][idspace] lease: %u ids stashed from LOAD_LEVEL — applied at world-create",
+        count);
+}
+
+void xrr::idspace::peer_drop_stashed_lease()
+{
+    // Session end. Without this a stash left by a LOAD_LEVEL the peer never
+    // acted on would be applied by the next world-create — and xrr_inject_peer_gear
+    // runs in SOLO too (it only skips the host), so a dead session's lease would
+    // reserve 2048 ids in a single-player world.
+    if (!s_peer_lease_stash.empty())
+        Msg("[xrRazom][idspace] lease: dropping %u stashed ids (session end)",
+            (u32)s_peer_lease_stash.size());
+    s_peer_lease_stash.clear();
+}
+
+void xrr::idspace::peer_apply_stashed_lease()
+{
+    if (s_peer_lease_stash.empty()) return;
+    // Move out first: peer_apply_lease_grant is the same code the RPC path uses
+    // and must not see a stash that is still "pending" if it ever re-enters.
+    xr_vector<u16> ids;
+    ids.swap(s_peer_lease_stash);
+    peer_apply_lease_grant(ids.data(), (u32)ids.size());
+}
+
 void xrr::idspace::peer_clear_lease_pool(const char* reason)
 {
     if (!s_peer_pool.empty() || s_peer_starved_mints)
@@ -542,9 +656,17 @@ u16 xrr_lease_draw()
             Msg("![xrRazom][idspace] lease pool DRY — falling back to local fresh mint (starved %u)",
                 s_peer_starved_mints);
         }
+        else
+        {
+            // No lease yet this world-entry. Not starvation, but not free
+            // either: note_pregrant_mint tallies it against the frontier so the
+            // census can say how much of the window the peer minted through.
+            s_last_draw_pregrant = true;
+        }
         return 0xffff;
     }
 
+    s_last_draw_pregrant = false;
     const u16 id = s_peer_pool.back();
     s_peer_pool.pop_back();
 

@@ -407,6 +407,12 @@ namespace
     }
 }
 
+u32 xrr_peer_frontier_block(u64 netid)
+{
+    auto it = s_possession.find(netid);
+    return it != s_possession.end() ? it->second.frontier_block : 0;
+}
+
 void xrr_note_peer_frontier(u64 netid, u32 frontier_block)
 {
     if (frontier_block) s_possession[netid].frontier_block = frontier_block;

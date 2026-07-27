@@ -1,4 +1,5 @@
 #pragma once
+#include "xrCore/_stl_extensions.h"   // xr_vector (host_mint_lease_inline out-param)
 
 // xrRazom — shared ID space (Wave 0 / 0.5: telemetry only).
 //
@@ -45,6 +46,25 @@ namespace idspace
     // lifecycle). Count is clamped to the free capacity in the window.
     void host_grant_lease(u64 netid, u32 frontier_block, u32 count);
 
+    // Host side: same mint, but RETURNED instead of sent — LOAD_LEVEL carries
+    // it inline (see send_load_level). Resolves the frontier the way
+    // host_mint_possession_id does, so the lease and the gear bundle minted in
+    // the same breath come out of one window and are disjoint by construction.
+    // Returns the number of IDs written to out_ids.
+    //
+    // Why not CLIENT_READY: the grant has to be in the peer's hands before its
+    // world goes live, and no send ordering can guarantee that. Measured
+    // 2026-07-27 — a grant sent 28 ms BEFORE the peer's world went live still
+    // arrived 463 ms after it, and the peer minted 17 pool-less IDs into the
+    // host's own window in the gap, 5 of which the host then wanted.
+    u32 host_mint_lease_inline(u64 netid, u32 frontier_hint, u32 count,
+                               xr_vector<u16>& out_ids);
+
+    // Host side: does this peer already hold a lease for this world entry?
+    // CLIENT_READY uses it to skip re-granting over a LOAD_LEVEL lease — a
+    // re-grant would host_free_lease the very IDs the peer is already holding.
+    bool host_has_lease(u64 netid);
+
     // Host side: mint another batch into an existing lease (same frontier).
     // Ignored when no lease record exists (peer will re-grant via rejoin).
     void host_refill_lease(u64 netid, u32 count);
@@ -82,6 +102,17 @@ namespace idspace
     // Peer side: apply an ID_LEASE_GRANT — reserve every granted ID in the
     // local generator (probe-guarded) and add it to the draw pool.
     void peer_apply_lease_grant(const u16* ids, u32 count);
+
+    // Peer side: hold a LOAD_LEVEL-carried lease until the world it belongs to
+    // exists. Reserving on receipt is wrong twice over — the generator still
+    // belongs to the world being torn down, and peer_clear_lease_pool wipes the
+    // pool at that unload. The stash survives both and is applied from
+    // xrr_inject_peer_gear (CLevel::net_start2), the same seam the gear bundle
+    // uses, which is before the peer's first update and therefore before
+    // anything can mint pool-less.
+    void peer_stash_lease(const u16* ids, u32 count);
+    void peer_apply_stashed_lease();
+    void peer_drop_stashed_lease();   // session end — see the .cpp for why solo cares
 
     // Peer side: drop the pool (world unload / session end). Reservations die
     // with the generator; this only clears the bookkeeping.

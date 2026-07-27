@@ -888,7 +888,7 @@ enum class XrrMsgType : u8
     // Host-leased ID pool: the peer's genuinely-local session mints draw from a
     // pool of IDs the host fresh-minted from its own generator (both-side-safe
     // by construction). All reliable.
-    ID_LEASE_GRANT        = 0xA0,  // host → peer: u16 count + count × u16 leased IDs (initial grant on CLIENT_READY, or refill)
+    ID_LEASE_GRANT        = 0xA0,  // host → peer: u16 count + count × u16 leased IDs (REFILLS only since proto 63 — the initial grant rides LOAD_LEVEL, which lands before the peer's world exists)
     ID_LEASE_REFILL       = 0xA1,  // peer → host: u16 wanted — pool ran low, mint another batch
     // Generic-statics release channel (closes the §3.3.5 hole: non-creature,
     // non-destroyable spawn-registry objects released host-side had no channel).

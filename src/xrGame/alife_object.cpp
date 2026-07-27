@@ -11,6 +11,22 @@
 #include "alife_simulator.h"
 #include "xrServer_Objects_ALife_Items.h"
 
+// xrRazom NOTE — do NOT peer-guard this (tried and reverted 2026-07-27).
+// Suppressing a level object's [spawn] content on the peer removes children from
+// the MIDDLE of the world-build allocation sequence, so every later registry
+// object lands on a lower id than the host's and the drift accumulates: measured
+// 1757 adopt fallbacks in one session, with host_id − occupant spawn_id = 1
+// (463×), 2 (83×), 3 (22×). The peer's id assignment during world creation must
+// stay byte-identical to the host's — "occupancy is exactly all.spawn, which
+// both machines build identically" is what every adoption rests on.
+//
+// This is also why the peer guard in CSE_ALifeHumanAbstract::spawn_supplies is
+// safe and this one is not: Anomaly's spawn registry holds essentially one
+// creature (NPCs are runtime mints), so suppressing creature loadouts at world
+// creation shifts nothing, while [spawn] level objects are everywhere.
+//
+// The cost of NOT guarding is one deterministic squatter (mlr_strelok_item_01 on
+// id 18047) refusing one container item per world entry. Accepted.
 void CSE_ALifeObject::spawn_supplies()
 {
 	spawn_supplies(*m_ini_string);

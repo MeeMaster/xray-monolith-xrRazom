@@ -172,6 +172,14 @@ void xrr_inject_peer_gear()
     // starved (measured: block 213 → 250 in one run).
     xrr::idspace::peer_capture_frontier("peer bootstrap (pre-gear)");
 
+    // Reserve the LOAD_LEVEL-carried lease into THIS generator, before the gear
+    // injection and before the first update. From here on every fresh mint
+    // draws the pool, so nothing can land in the host's window — which is
+    // exactly what the pool-less mints did while the lease still rode
+    // CLIENT_READY. Unconditional, like the capture above: a transition with no
+    // bundle still needs its pool.
+    xrr::idspace::peer_apply_stashed_lease();
+
     if (!mgr->has_pending_restore()) return;
     mgr->pending_restore().inject_at_world_create();
 }
