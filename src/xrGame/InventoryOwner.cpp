@@ -381,17 +381,18 @@ void CInventoryOwner::spawn_supplies()
 	VERIFY(game_object);
 	if (smart_cast<CBaseMonster*>(this)) return;
 
-	// xrRazom: a peer's mirror NPCs and player-avatar dummies are local clones of
-	// entities the host already owns — their inventory is host-driven and their
-	// AI is severed, so they never reach the anomaly-probe action that uses the
-	// bolt. Minting one here costs a fresh ID per clone spawn (measured 51 of 51
-	// stalker-class mirrors in one session) for an entity nothing ever reads, and
-	// gives the host's bolt a second identity on this machine. Host and solo take
-	// the vanilla path — xrr_is_peer_session() is false there.
-	const bool xrr_host_owned_clone = xrr_is_peer_session() &&
-		(xrr_is_mirror_npc(game_object->ID()) || xrr_is_player_dummy(game_object->ID()));
+	// xrRazom: a peer's mirror NPC is a local clone of a stalker the host already
+	// owns — its inventory is host-driven and its AI is severed, so it never
+	// reaches the anomaly-probe action that uses the bolt. Minting one here costs
+	// a fresh ID per mirror spawn (measured 28 of 28 stalker mirrors in one
+	// session) for an entity nothing ever reads, and gives the host's bolt a
+	// second identity on this machine. Peer avatars need no guard: CXrrPeerAvatar
+	// is a CActor, so it takes CActor::spawn_supplies (empty) and never gets here.
+	// Host and solo take the vanilla path — xrr_is_peer_session() is false there.
+	const bool xrr_mirror_clone =
+		xrr_is_peer_session() && xrr_is_mirror_npc(game_object->ID());
 
-	if (use_bolts() && !xrr_host_owned_clone)
+	if (use_bolts() && !xrr_mirror_clone)
 		Level().spawn_item("bolt", game_object->Position(), game_object->ai_location().level_vertex_id(),
 		                   game_object->ID());
 

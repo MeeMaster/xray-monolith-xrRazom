@@ -84,19 +84,22 @@ in either log is `xray_riabk.bkp:7089`, `host_id=35056`.
 ## The fix (applied, unbuilt)
 
 [InventoryOwner.cpp:378](../../src/xrGame/InventoryOwner.cpp:378) — skip the
-client-side bolt for a host-owned clone:
+client-side bolt for a peer's mirror clone:
 
 ```cpp
-const bool xrr_host_owned_clone = xrr_is_peer_session() &&
-    (xrr_is_mirror_npc(game_object->ID()) || xrr_is_player_dummy(game_object->ID()));
+const bool xrr_mirror_clone =
+    xrr_is_peer_session() && xrr_is_mirror_npc(game_object->ID());
 
-if (use_bolts() && !xrr_host_owned_clone)
+if (use_bolts() && !xrr_mirror_clone)
     Level().spawn_item("bolt", …);
 ```
 
-Both predicates are needed: `xrr_mirror_spawn.cpp:201-211` routes
-`planner_state == 254` to `on_player_dummy` and everything else to the mirror
-set, so an avatar dummy is **not** in `mirrors()`. Ordering is safe — the
+The gate below ran with an additional `|| xrr_is_player_dummy(...)` conjunct.
+It was **removed after the gate** as provably dead (see §Secondary finding): a
+peer avatar is a `CXrrPeerAvatar`, i.e. a `CActor`, so it takes the empty
+`CActor::spawn_supplies` and never reaches this line. The term could never
+evaluate true here, so behaviour is unchanged by construction — but the removal
+itself is **unbuilt**. Ordering is safe — the
 host↔client mapping is registered before `switch_online`, deliberately so the
 engine sees the clone as a mirror "from its very first net_Spawn"
 (xrr_mirror_spawn.cpp:213-217), and `switch_online` only queues the client
@@ -199,11 +202,10 @@ stalker-backed.** `CXrrPeerAvatar : CActorMP : CActor`
 body at `Actor.cpp:2738`. It never reaches the bolt line, on either machine.
 The 10 bolts are ordinary looting (user, 2026-07-27).
 
-**Consequence for the shipped guard: `xrr_is_player_dummy(...)` is dead code.**
-An avatar dummy is a `CXrrPeerAvatar`, so the predicate can never be reached
-with a true value at this call site. Harmless and correct, but speculative —
-drop the conjunct the next time this file is built for another reason, not as
-its own build+gate cycle.
+**Consequence: the guard's `xrr_is_player_dummy(...)` conjunct was dead code**
+— an avatar dummy is a `CXrrPeerAvatar`, so the predicate could never be true
+at this call site. **Removed 2026-07-27** (user), after the gate. The term was
+unreachable, so this cannot change behaviour; it still needs a compile.
 
 It also sharpens the evidence table above: session `xray_riabk.log` had 29
 stalker-class mirrors of which **one was `xrr_avatar`**, so 28 CAI_Stalker
