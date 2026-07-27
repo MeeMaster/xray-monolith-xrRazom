@@ -682,6 +682,44 @@ static void handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
         }
         best     = smart_cast<CSE_ALifeDynamicObject*>(se);
         identity = (best != nullptr);
+
+        // Colocation. id + class + section can all agree by ACCIDENT, because a
+        // peer wires its LOCAL id whenever the mirror map has no entry — and a
+        // successful N→N adoption records no entry, so neither does the peer's
+        // own bootstrap loadout, whose items sit on numbers the host handed to
+        // unrelated entities. The 2026-07-27 session logged that collision 8x
+        // (the peer's starting device_pda at local 1008 vs the host's
+        // ph_skeleton_object) and it was caught ONLY because the sections
+        // differed. A same-section collision reaches the transfer arm below and
+        // moves an unrelated host world item into the avatar — or, when it is
+        // not transferable, falls through to xrr_release_entity and DESTROYS it.
+        //
+        // A genuine shared-id pickup is always colocated: the peer is standing
+        // on the item and the host's entity is that same item. The restore flood
+        // never reaches here (its ids either miss the host entirely or are
+        // already parented, both returned above), so this only sees real ground
+        // pickups. The radius is deliberately loose — id, class and section
+        // already agree, so it has to reject gross mismatches, not adjudicate
+        // near-ties.
+        if (best)
+        {
+            constexpr float NAMED_ID_MATCH_DIST_SQ = 16.f * 16.f;
+            Fvector host_pos = best->o_Position;
+            if (best->m_bOnline)
+            {
+                if (CObject* eng = Level().Objects.net_Find(best->ID))
+                    host_pos = eng->Position();
+            }
+            const Fvector pickup_pos{x, y, z};
+            const float   d2 = pickup_pos.distance_to_sqr(host_pos);
+            if (d2 > NAMED_ID_MATCH_DIST_SQ)
+            {
+                Msg("![xrRazom][possess] pickup: shared id %u (%s) sits %.0f m from the "
+                    "peer's pickup point — id collision, ignored",
+                    shared_id, sec_buf, _sqrt(d2));
+                return;
+            }
+        }
     }
 
     // Position matching is now reachable ONLY through shared_id == 0, i.e. the

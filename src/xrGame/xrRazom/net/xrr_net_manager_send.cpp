@@ -25,6 +25,7 @@
 #include "alife_object_registry.h"
 #include "alife_time_manager.h"
 #include "xrServer_Objects_ALife.h"  // CSE_ALifeObject::flCanSave (ground-drop save exclusion)
+#include "xrServer_Objects_ALife_Items.h"  // CSE_ALifeItemPDA::m_original_owner (own system PDA)
 #include "inventory_item.h"
 #include "PhysicsShellHolder.h"
 #include "ai_object_location.h"
@@ -1428,10 +1429,29 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     // would silently vanish from the peer's own saves (inventory children are
     // can_save-filtered too). No-op for items that never went through the
     // ground channel.
+    //
+    // The actor's OWN engine-spawned PDA never reaches the world-item channel.
+    // CSE_ALifeTraderAbstract::spawn_supplies spawns a bare "device_pda" as the
+    // FIRST supply of every trader-abstract and stamps m_original_owner with the
+    // owner's id — so each machine builds its own during world creation and the
+    // thing is unshareable by construction. On a peer it lands on a bootstrap id
+    // interleaved with the statics (local 1008 in the 2026-07-27 session), and
+    // reporting that id made the host look up an unrelated entity: 8 logged
+    // "id collision, ignored" lines, saved only by the section check. There is
+    // no host-side world item to release, so the channel has nothing to do.
+    // PeerDb still gets the item — INV_ITEM_OP ADD below is unaffected.
+    // Keyed on m_original_owner, NOT the section: a device_pda LOOTED from a
+    // corpse carries that corpse's id, is a genuine shared world item, and must
+    // keep reporting normally.
+    bool own_system_pda = false;
     if (const CALifeSimulator* alife = ai().get_alife())
         if (CSE_Abstract* se = alife->objects().object(obj_id, true))
+        {
             if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
                 ao->m_flags.set(CSE_ALifeObject::flCanSave, TRUE);
+            if (CSE_ALifeItemPDA* pda = smart_cast<CSE_ALifeItemPDA*>(se))
+                own_system_pda = Actor() && pda->m_original_owner == Actor()->ID();
+        }
 
     // Trader transfer (live NPC → actor), container transfer (box / corpse →
     // actor), or "Send To" gift (peer spawned the item straight into inventory):
@@ -1490,8 +1510,10 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     xrr_mirror_map_erase_local(obj_id);
 
     // World-item channel: host moves its alife item into this peer's avatar
-    // (identity), or destroys it (fallback).
-    mgr->rpc_player_item_pickup(section, pos.x, pos.y, pos.z, wire_id);
+    // (identity), or destroys it (fallback). Skipped for our own system PDA —
+    // see the m_original_owner note above.
+    if (!own_system_pda)
+        mgr->rpc_player_item_pickup(section, pos.x, pos.y, pos.z, wire_id);
 
     // Delta-inventory channel: host adds the item to PeerDb with full per-item
     // state (condition, magazine, addons, upgrades, uses) plus slot/place.
