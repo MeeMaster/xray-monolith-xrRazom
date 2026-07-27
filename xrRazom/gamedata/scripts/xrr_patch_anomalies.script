@@ -3,12 +3,11 @@
 -- patrol paths, pulse strikes. Host-authoritative: state is sent at join time
 -- and after each emission. Dynamic anomalies key on position (deterministic).
 
-local dyn_pos_to_id = {}   -- "x,y,z" -> local alife id (peer-side)
+-- host alife id -> local alife id (peer-side). Equal whenever adoption held,
+-- which is the normal case since proto 64; a differing entry means the probe
+-- failed and xrr_mirror_map carries the same translation C++-side.
+local dyn_host_to_local = {}
 local dyn_ano_pending = {} -- deferred enable/disable: {id=, enabled=}
-
-local function pos_key(x, y, z)
-    return string.format("%.1f,%.1f,%.1f", x, y, z)
-end
 
 -- ============================================================
 -- HOST: collector — builds flat table for C++ writer
@@ -52,6 +51,12 @@ local function collect_anomaly_zone_states()
             if se then
                 local p = se.position
                 dyn_count = dyn_count + 1
+                -- Shared id (proto 64). Dynamic anomalies were the last channel
+                -- matching on position instead of identity, and the only one on
+                -- a peer that minted a PERSISTENT world entity from its own
+                -- generator (lease-pool draw) — which the host then freed and
+                -- re-used on the next world entry. See on_dyn_anomaly.
+                n = n + 1; result[n] = id
                 n = n + 1; result[n] = se:section_name()
                 n = n + 1; result[n] = p.x
                 n = n + 1; result[n] = p.y
@@ -185,113 +190,79 @@ local function apply_dyn_pending()
     return true  -- done
 end
 
--- dyn_pos_to_id dies with every level-change script reload but the spawned
--- zones persist in alife — rebuild the pos→id map from alife once per level
--- load so incoming batches reuse existing zones instead of stacking duplicates.
--- dyn_scan[pos_key] = { {id=, sec=}, ... } — candidates, possibly stacked dups.
-local dyn_scan = nil
-
-local function rescan_existing_dyn()
-    dyn_scan = {}
-    local sim = alife()
-    if not sim then return end
-    local gg = game_graph()
-    local actor_se = sim:actor()
-    if not actor_se then return end
-    local cur_lid = gg:vertex(actor_se.m_game_vertex_id):level_id()
-    local found = 0
-    for id = 1, 65534 do
-        local se = sim:object(id)
-        if se and string.find(se:section_name(), "zone_", 1, true) == 1
-            and gg:vertex(se.m_game_vertex_id):level_id() == cur_lid
-        then
-            local p = se.position
-            local pk = pos_key(p.x, p.y, p.z)
-            if not dyn_scan[pk] then dyn_scan[pk] = {} end
-            table.insert(dyn_scan[pk], { id = se.id, sec = se:section_name() })
-            found = found + 1
-        end
-    end
-    printf("[xrRazom][AnomalySync] PEER dyn rescan: %s zone objects on level", found)
-end
-
--- Reuse a zone already in our alife for this pos+section if one exists; release
--- surplus stacked duplicates from earlier visits. Returns the reused id or nil.
-local function claim_existing_dyn(pk, section)
-    if not dyn_scan then rescan_existing_dyn() end
-    local candidates = dyn_scan[pk]
-    if not candidates then return nil end
-
-    local keep = nil
-    for _, c in ipairs(candidates) do
-        if c.sec == section then
-            if not keep then
-                keep = c.id
-            else
-                xrr_release_entity(c.id)
-                printf("[xrRazom][AnomalySync] PEER dyn DEDUP released stale duplicate id=%s pos=%s",
-                    c.id, pk)
-            end
-        end
-    end
-    dyn_scan[pk] = nil  -- claimed (or no match) — don't re-release on a later batch
-    return keep
-end
-
 local function queue_dyn_state(id, enabled)
     dyn_ano_pending[#dyn_ano_pending + 1] = { id = id, enabled = enabled, tg = time_global() }
     arm_retry("xrr_dyn_ano_apply", apply_dyn_pending)
 end
 
-local function on_dyn_anomaly(section, x, y, z, lvid, gvid, enabled)
+-- Register a resolved zone in the vanilla per-level table + apply its state.
+-- The host↔local mapping is the caller's job (it knows which host id this is).
+local function adopt_dyn_state(local_id, enabled)
+    local current_level = level.name()
+    if not bind_anomaly_field.dyn_anomalies[current_level] then
+        bind_anomaly_field.dyn_anomalies[current_level] = {}
+    end
+    bind_anomaly_field.dyn_anomalies[current_level][local_id] = (enabled == 1)
+    queue_dyn_state(local_id, enabled)
+end
+
+-- Identity-keyed since proto 64. The host names the zone by its own id and the
+-- peer holds that same id (adopted at spawn), so matching is exact instead of a
+-- rounded position string — which also retires the rescan/claim/dedup pass that
+-- existed only because position was a lossy key.
+--
+-- Why identity matters here beyond tidiness: this was the ONE channel where a
+-- peer minted a PERSISTENT world entity from its own generator. That id came
+-- out of the lease pool, the host never learned it was consumed, and the next
+-- world entry freed the whole lease and re-used the number — so the host's
+-- fresh mints landed on ids the peer still had zones at (measured 5 adopt
+-- fallbacks + 179 refused lease ids in one session, 2026-07-27). Adopting the
+-- host id removes the local mint entirely.
+local function on_dyn_anomaly(host_id, section, x, y, z, lvid, gvid, enabled)
     if XrrIsHost() then return end
+    if not host_id or host_id == 0 then return end
 
-    local pk = pos_key(x, y, z)
-    local existing_id = dyn_pos_to_id[pk]
+    -- Known already? Only within a world entry: our zones are flCanSave=FALSE
+    -- (mirror teardown rule), so none survive into the next world and the join
+    -- bulk re-delivers the whole set. The alife_object probe catches a zone
+    -- this batch already created — chunked bulks can name the same zone twice
+    -- when a re-send overlaps.
+    local known = dyn_host_to_local[host_id]
+    if not known then
+        local se = alife_object(host_id)
+        if se and se:section_name() == section then
+            known = host_id                      -- identity: our copy IS this id
+            dyn_host_to_local[host_id] = host_id
+        end
+    end
 
-    if existing_id then
-        local obj = level.object_by_id(existing_id)
+    if known then
+        local obj = level.object_by_id(known)
         if obj then
             obj:enable_anomaly()
             if enabled == 0 then
                 obj:disable_anomaly()
             end
-            printf("[xrRazom][AnomalySync] PEER dyn UPDATE pos=%s enabled=%s (id=%s)",
-                pk, enabled, existing_id)
         else
-            -- Not online right now — apply when it is.
-            queue_dyn_state(existing_id, enabled)
-            printf("[xrRazom][AnomalySync] PEER dyn UPDATE pos=%s enabled=%s — queued (not online yet)",
-                pk, enabled)
+            queue_dyn_state(known, enabled)      -- offline — apply when it comes online
         end
-        return
-    end
-
-    -- A zone for this spot may already exist from a previous visit — reuse it
-    -- instead of stacking a duplicate.
-    local reused_id = claim_existing_dyn(pk, section)
-    if reused_id then
-        dyn_pos_to_id[pk] = reused_id
-
-        local current_level = level.name()
-        if not bind_anomaly_field.dyn_anomalies[current_level] then
-            bind_anomaly_field.dyn_anomalies[current_level] = {}
-        end
-        bind_anomaly_field.dyn_anomalies[current_level][reused_id] = (enabled == 1)
-
-        queue_dyn_state(reused_id, enabled)
-        printf("[xrRazom][AnomalySync] PEER dyn REUSE section=%s pos=%s id=%s enabled=%s",
-            section, pk, reused_id, enabled)
+        adopt_dyn_state(known, enabled)
         return
     end
 
     if not alife() then return end
-    local pos = vector():set(x, y, z)
-    local se_obj = alife():xrr_create_direct(section, pos, lvid, gvid)
-    if not se_obj then
-        printf("[xrRazom][AnomalySync] PEER dyn SPAWN FAILED section=%s pos=%s", section, pk)
+    if not XrrWorld then return end
+    -- Spawn AT the host's id, flCanSave=FALSE. C++ does both: Lua has no
+    -- requested-id spawn path (xrr_create_direct's 5th argument is the parent,
+    -- not the id) and no way to clear the save flag.
+    local local_id = XrrWorld():SpawnDynAnomaly(section, x, y, z, lvid, gvid, host_id)
+    if not local_id or local_id == 0 then
+        printf("[xrRazom][AnomalySync] PEER dyn SPAWN FAILED section=%s host_id=%s",
+            section, host_id)
         return
     end
+    local se_obj = alife_object(local_id)
+    if not se_obj then return end
     alife_record(se_obj, true)
 
     local data = utils_stpk.get_anom_zone_data(se_obj)
@@ -304,18 +275,12 @@ local function on_dyn_anomaly(section, x, y, z, lvid, gvid, enabled)
         utils_stpk.set_anom_zone_data(data, se_obj)
     end
 
-    dyn_pos_to_id[pk] = se_obj.id
+    dyn_host_to_local[host_id] = local_id
+    adopt_dyn_state(local_id, enabled)
 
-    local current_level = level.name()
-    if not bind_anomaly_field.dyn_anomalies[current_level] then
-        bind_anomaly_field.dyn_anomalies[current_level] = {}
-    end
-    bind_anomaly_field.dyn_anomalies[current_level][se_obj.id] = (enabled == 1)
-
-    printf("[xrRazom][AnomalySync] PEER dyn SPAWN section=%s pos=%s id=%s enabled=%s",
-        section, pk, se_obj.id, enabled)
-
-    queue_dyn_state(se_obj.id, enabled)
+    printf("[xrRazom][AnomalySync] PEER dyn SPAWN section=%s host_id=%s local_id=%s enabled=%s%s",
+        section, host_id, local_id, enabled,
+        (local_id == host_id) and "" or " (ADOPT FALLBACK — identity not shared)")
 end
 
 -- ============================================================
@@ -806,11 +771,10 @@ function apply()
     RegisterScriptCallback("actor_on_interaction", on_emission_end_sync)
 
     xrr_register_cleanup(function()
-        dyn_pos_to_id = {}
+        dyn_host_to_local = {}
         dyn_ano_pending = {}
         af_path_pending = {}
         zl_pending = {}
-        dyn_scan = nil
         host_dyn_applied = {}
         host_dyn_last_skipped = -1
         -- Re-arm the pulse throttle so the next session waits a fresh interval.

@@ -550,7 +550,7 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
     // [1]  = zone_layer_count
     // then per zone:  id (number), layer_num (number)
     // then: dyn_count
-    // then per dyn:   name (string), section (string),
+    // then per dyn:   host_id (number), section (string),
     //                 x, y, z (number), lvid (number), gvid (number), enabled (number)
     int idx = 1;
 
@@ -621,6 +621,9 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
             flush_dyn_chunk();
             begin_dyn_chunk();
         }
+
+        // Shared id (proto 64) — leads each dyn entry, mirroring the collector.
+        lua_rawgeti(L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(L, -1))); lua_pop(L, 1);
 
         lua_rawgeti(L, -1, idx++);
         const char* section = lua_tostring(L, -1);

@@ -351,6 +351,7 @@ static void handle_anomaly_zones_sync(lua_State* L, XrrReader& rd)
     const u16 dyn_count = rd.r_u16();
     for (u16 i = 0; i < dyn_count; ++i)
     {
+        u16   host_id = rd.r_u16();   // shared id (proto 64)
         XrrStrView section = rd.r_str();
         float x   = rd.r_f32();
         float y   = rd.r_f32();
@@ -360,6 +361,7 @@ static void handle_anomaly_zones_sync(lua_State* L, XrrReader& rd)
         u8    enabled = rd.r_u8();
         if (!rd.good()) break;
 
+        lua_pushnumber(L, host_id);
         lua_pushlstring(L, section.ptr, section.len);
         lua_pushnumber(L, x);
         lua_pushnumber(L, y);
@@ -367,7 +369,7 @@ static void handle_anomaly_zones_sync(lua_State* L, XrrReader& rd)
         lua_pushnumber(L, lvid);
         lua_pushnumber(L, gvid);
         lua_pushnumber(L, enabled);
-        xrr_lua_call_safe(L, "OnDynAnomaly", 7);
+        xrr_lua_call_safe(L, "OnDynAnomaly", 8);
     }
 }
 

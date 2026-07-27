@@ -213,7 +213,17 @@
 //      handed out. LOAD_LEVEL is the last message that lands before net_start2,
 //      where the peer reserves both batches. An old reader would take the lease
 //      count for the bundle's money field, so this must reject, not misparse.
-static constexpr u8 XRR_PROTOCOL_VERSION = 63;
+//  64: ANOMALY_ZONES_SYNC dyn entries gained a leading u16 host id (before the
+//      section string), in both writers — the broadcast and the chunked join
+//      bulk. Dynamic anomalies were the last channel matching on position
+//      rather than identity, and the only place a peer minted a PERSISTENT
+//      world entity from its own generator: that id came out of the lease pool,
+//      the host never learned it was consumed, and the next world entry freed
+//      the whole lease and re-used the number — so the host's fresh mints
+//      landed on ids the peer still had live zones at (5 adopt fallbacks + 179
+//      refused lease ids in one measured session). An old reader would take the
+//      id's low byte for the section string length, so this must reject.
+static constexpr u8 XRR_PROTOCOL_VERSION = 64;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.1" tag

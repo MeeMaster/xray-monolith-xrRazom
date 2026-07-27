@@ -835,6 +835,41 @@ static void lua_world_send_artifact_paths(XrrWorldFacade*)
 static void lua_world_send_pulse_anomaly(XrrWorldFacade*, pcstr level, float x, float y, float z)
 { M()->rpc_pulse_anomaly(level ? level : "", x, y, z); }
 
+// Peer: spawn a dynamic anomaly zone AT the host's id (proto 64). Lua has no
+// requested-id spawn path — alife():xrr_create_direct's 5th argument is the
+// PARENT — so the adopt has to happen here. Returns the local id, or 0 on
+// failure. A failed probe falls back to a fresh mint plus a mirror_map row,
+// exactly like every other adopting channel.
+static u32 lua_world_spawn_dyn_anomaly(XrrWorldFacade*, pcstr section,
+                                       float x, float y, float z,
+                                       u32 lvid, u32 gvid, u32 host_id)
+{
+    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+    if (!alife || !section || !*section) return 0;
+
+    const u16 adopt = xrr_adopt_host_id(host_id, section);
+    Fvector pos; pos.set(x, y, z);
+    CSE_Abstract* se = alife->spawn_item(section, pos, lvid,
+                                         static_cast<GameGraph::_GRAPH_ID>(gvid),
+                                         u16(-1), true, adopt);
+    if (!se) return 0;
+
+    // A peer-side dynamic anomaly is a MIRROR of a host zone, so it takes the
+    // mirror teardown rule every other mirror class already follows: never
+    // serialized (xrr_mirror_spawn.cpp:170, xrr_peer_proxy.cpp:534). The join
+    // bulk re-delivers the full set on every world entry
+    // (XrrJoinSync::anomaly_zones, behind the load-screen hold), so nothing is
+    // lost by not persisting it — and persisting it was the whole defect:
+    // a saved zone rode the peer's autosave into the next world and squatted
+    // an id the host had meanwhile freed and re-minted.
+    if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+        ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+
+    if (adopt == u16(-1))
+        xrr_mirror_map_record(host_id, se->ID);   // identity not shared — translate
+    return se->ID;
+}
+
 static void lua_world_send_time_changed(XrrWorldFacade*)
 { M()->rpc_time_changed(); }
 
@@ -1115,6 +1150,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendAnomalyZonesSync",     &lua_world_send_anomaly_zones)
             .def("SendArtifactPathsSync",    &lua_world_send_artifact_paths)
             .def("SendPulseAnomaly",         &lua_world_send_pulse_anomaly)
+            .def("SpawnDynAnomaly",          &lua_world_spawn_dyn_anomaly)
             .def("SendTimeChanged",          &lua_world_send_time_changed)
             .def("SendWeatherChanged",       &lua_world_send_weather_changed)
             .def("SendHudTimer",             &lua_world_send_hud_timer)

@@ -801,6 +801,9 @@ void XrrNetManager::rpc_anomaly_zones_sync()
 
     for (u16 i = 0; i < dyn_count; ++i)
     {
+        // Shared id (proto 64) — leads each dyn entry, mirroring the collector.
+        lua_rawgeti(m_L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(m_L, -1))); lua_pop(m_L, 1);
+
         lua_rawgeti(m_L, -1, idx++);
         const char* sec = lua_tostring(m_L, -1);
         w.w_str(sec ? sec : "");
