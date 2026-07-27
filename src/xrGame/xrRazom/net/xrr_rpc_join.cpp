@@ -487,8 +487,22 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             // pending_world_sync=0, and the peer watched the host populate.
             mgr->set_pending_world_sync(true);
             if (mgr->fresh_rejoin_in_flight())
+            {
+                // Roll back the header's host_directed_level_change arm — this
+                // path is the one LOAD_LEVEL that never leads to a boot or a
+                // ChangeLevel, so nothing ever consumes it. When the bundle
+                // lands AFTER the rejoin boot's net_start2 (the usual timing),
+                // the flag would survive into the live world and the peer's
+                // next scripted travel would transition LOCALLY instead of
+                // forwarding PEER_LEVEL_REQUEST — the split-transition
+                // regression (gate 2026-07-27: host faded on the accept notice
+                // alone, timed out with "no reload arrived", peer travelled to
+                // zaton by itself). Same rollback the OnLoadLevel-failure
+                // branch below has always done, for the same stated reason.
+                mgr->set_host_directed_level_change(false);
                 Msg("[xrRazom] LOAD_LEVEL | gear bundle for a detached rejoin — "
                     "restore armed, no second boot");
+            }
             else if (!mgr->is_auto_rejoin_pending())
                 try_start_game(L);
             else
