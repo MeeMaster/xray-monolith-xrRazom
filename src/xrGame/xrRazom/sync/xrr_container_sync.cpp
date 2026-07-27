@@ -1698,10 +1698,27 @@ void xrr_broadcast_container_contents(u16 id, u8 kind)
     if (!mgr || !mgr->is_host()) return;
     XrrPlayerManager* pm = mgr->get_player_manager();
     if (!pm || pm->peers().empty()) return;
-    Msg("[xrRazom] broadcast_container_contents: id=%u kind=%u peers=%u",
-        id, kind, static_cast<u32>(pm->peers().size()));
+
+    // is_ready gate: a peer that has not yet run sync_join_all is mid-handshake.
+    // Its STATIC_LIVE_SET has not landed, so the ghost statics it built locally
+    // still occupy the ids these contents name, and every one of them refuses to
+    // adopt. With two peers the host serialises the joins ~700 ms apart, and a
+    // broadcast firing in that gap reaches the peer whose join has not started —
+    // the 2026-07-27 multi-peer session took 32 refusals that way and tripped
+    // WORLD-BUILD DIVERGENT on a world that was in fact identical.
+    // Skipping costs nothing: XrrJoinSync::containers re-sends the authoritative
+    // snapshot to that peer later in its own bundle, ordered after
+    // static_live_set on the same reliable stream. Same contract the squad and
+    // AI broadcasts already follow.
+    u32 sent = 0, skipped = 0;
     for (const auto& p : pm->peers())
+    {
+        if (!pm->is_ready(p.netid)) { ++skipped; continue; }
         xrr_send_container_contents(p.conn, id, kind);
+        ++sent;
+    }
+    Msg("[xrRazom] broadcast_container_contents: id=%u kind=%u peers=%u skipped_joining=%u",
+        id, kind, sent, skipped);
 }
 
 // ── Host-side box-content push (item-enters-box) ────────────────────────────

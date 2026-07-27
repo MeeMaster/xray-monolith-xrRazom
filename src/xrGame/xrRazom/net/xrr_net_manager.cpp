@@ -1296,8 +1296,12 @@ void XrrNetManager::send_rpc_all_except(HSteamNetConnection exclude, XrrMsgType 
     if (m_players.peers().empty()) return;
     xr_vector<HSteamNetConnection> conns;
     conns.reserve(m_players.peers().size());
+    // is_ready as well as the exclude: a peer still inside its join handshake
+    // must not receive deltas ahead of its own bulk snapshot (see the gate in
+    // xrr_broadcast_container_contents). It gets the authoritative state from
+    // sync_join_all instead. Matches send_rpc_all / send_rpc_all_unreliable.
     for (const auto& p : m_players.peers())
-        if (p.conn != exclude) conns.push_back(p.conn);
+        if (p.conn != exclude && m_players.is_ready(p.netid)) conns.push_back(p.conn);
     if (conns.empty()) return;
     m_rpc.broadcast_reliable(conns, type, payload);
 }
