@@ -21,6 +21,9 @@
 	<string id="ui_xrr_version_mismatch">
 		<text>Your xrRazom version doesn't match the host's. Both players must run the same version.</text>
 	</string>
+	<string id="ui_xrr_world_mismatch">
+		<text>Your game world doesn't match the host's. The two installs were built from different spawn data, so the same object would have different IDs on each machine. Both players must run the same game build.</text>
+	</string>
 	<string id="ui_xrr_connection_lost">
 		<text>Connection to host was lost</text>
 	</string>

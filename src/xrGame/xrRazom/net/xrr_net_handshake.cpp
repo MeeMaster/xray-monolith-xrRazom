@@ -6,6 +6,7 @@
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_buf.h"
 #include "xrr_transport.h"  // forwards SteamNetworkingSockets() to active transport
+#include <cstring>   // memcpy — raw spawn-header decode (world fingerprint)
 
 // Protocol version. Bump on any wire-format change so a stale peer install
 // refuses the handshake cleanly instead of mis-parsing.
@@ -223,7 +224,17 @@
 //      landed on ids the peer still had live zones at (5 adopt fallbacks + 179
 //      refused lease ids in one measured session). An old reader would take the
 //      id's low byte for the section string length, so this must reject.
-static constexpr u8 XRR_PROTOCOL_VERSION = 64;
+//  65: HELLO carries a second u32 — the spawn-file (world) fingerprint, right
+//      after the config fingerprint. CRC32 over the all.spawn header's version,
+//      GUID, graph GUID, spawn-point count and level count, read straight from
+//      chunk 0 of the file (the peer sends HELLO from the main menu and has no
+//      loaded alife). Closes the last unverified input to the shared id space:
+//      pSettings was already fingerprinted, but all.spawn — which BOTH machines
+//      build their ~18.7k static world from, and whose per-object ids are never
+//      exchanged — was not. Rejects with its own reason token, since a divergent
+//      world needs a different remedy than a mod mismatch. An old reader stops
+//      before this field and would accept a peer it cannot verify.
+static constexpr u8 XRR_PROTOCOL_VERSION = 65;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.1" tag
@@ -285,6 +296,90 @@ static u32 xrr_local_config_fingerprint()
     return s_fp;
 }
 
+// ── Spawn-file (world) fingerprint ───────────────────────────────────────────
+// The config fingerprint above covers merged pSettings; all.spawn is NOT in it,
+// and all.spawn is what BOTH machines build their ~18.7k static world from. That
+// build is never exchanged — id N means the same object on both only because the
+// two files are identical — so a divergent all.spawn is a silent, total identity
+// failure: every adopt falls back, the session plays on, and nothing says why
+// (measured shape: 1757 fallbacks in one session while everything "worked").
+//
+// The engine already mints the exact token we need. The spawn header carries a
+// GUID generated when all.spawn was compiled, and the engine itself uses it for
+// this class of check — CALifeSpawnRegistry::load asserts a save's GUID against
+// it ("Saved game doesn't correspond to the spawn"). Hash it together with the
+// graph GUID and the counts.
+//
+// Read from the FILE, never from a loaded registry, so host and peer compute it
+// the same way: the peer is at the main menu when it sends HELLO and has no
+// alife at all. Only chunk 0 is read (a handful of bytes), then cached.
+//
+// Fails OPEN: an unreadable spawn file yields 0 and the host skips the check
+// with a loud log. This is a detector for a silent failure, not an entitlement
+// gate — a path quirk must not make the mod unplayable.
+static u32 xrr_local_spawn_fingerprint()
+{
+    static bool s_done = false;
+    static u32  s_fp   = 0;
+    if (s_done)
+        return s_fp;
+    s_done = true;
+
+    // "all" is the spawn name Anomaly always boots with — the menu issues
+    // `start server(all/single/alife/new)` — and it is what a save reload
+    // resolves to as well.
+    string_path file_name;
+    if (!FS.exist(file_name, "$game_spawn$", "all", ".spawn"))
+    {
+        Msg("![xrRazom] spawn fingerprint: all.spawn not found — world check DISABLED");
+        return 0;
+    }
+
+    IReader* file = FS.r_open(file_name);
+    if (!file)
+    {
+        Msg("![xrRazom] spawn fingerprint: cannot open %s — world check DISABLED", file_name);
+        return 0;
+    }
+
+    if (IReader* chunk = file->open_chunk(0))
+    {
+        // Read the header bytes DIRECTLY — deliberately not CALifeSpawnHeader
+        // ::load, whose first act is
+        //   R_ASSERT2(XRAI_CURRENT_VERSION == m_version, "'game.spawn' version mismatch!")
+        // and R_ASSERT is live in release. Borrowing that loader would CTD a
+        // peer whose all.spawn came from a different engine version — the exact
+        // case this check exists to handle gracefully. Read raw, let the version
+        // fall into the hash, and let the mismatch be an ordinary clean reject.
+        //
+        // Layout (alife_spawn_registry_header.cpp): u32 version, xrGUID guid,
+        // xrGUID graph_guid, u32 count, u32 level_count = 44 bytes.
+        constexpr u32 HEADER_BYTES = 4 + 16 + 16 + 4 + 4;
+        if (chunk->length() >= (int)HEADER_BYTES)
+        {
+            const u8* p = static_cast<const u8*>(chunk->pointer());
+            s_fp = crc32(p, HEADER_BYTES, 0);
+
+            u32 version = 0, count = 0, levels = 0;
+            std::memcpy(&version, p,      sizeof(version));
+            std::memcpy(&count,   p + 36, sizeof(count));
+            std::memcpy(&levels,  p + 40, sizeof(levels));
+            Msg("[xrRazom] spawn fingerprint: %08x (version %u, %u spawn points, %u levels)",
+                s_fp, version, count, levels);
+        }
+        else
+            Msg("![xrRazom] spawn fingerprint: header chunk is %d bytes, expected >= %u "
+                "— world check DISABLED", chunk->length(), HEADER_BYTES);
+        chunk->close();
+    }
+    else
+        Msg("![xrRazom] spawn fingerprint: %s has no header chunk — world check DISABLED",
+            file_name);
+
+    FS.r_close(file);
+    return s_fp;
+}
+
 void xrr_send_hello(HSteamNetConnection conn, u64 snetid, pcstr nickname)
 {
     XrrWriter w;
@@ -294,6 +389,7 @@ void xrr_send_hello(HSteamNetConnection conn, u64 snetid, pcstr nickname)
     w.w_u64(snetid);
     w.w_str(nickname);
     w.w_u32(xrr_local_config_fingerprint());
+    w.w_u32(xrr_local_spawn_fingerprint());
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::HELLO, w.buf);
 }
 
@@ -315,6 +411,7 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
     u64        peer_id   = rd.r_u64();
     XrrStrView nickname  = rd.r_str();
     u32        cfg_hash  = rd.r_u32();
+    u32        spawn_hash = rd.r_u32();
     (void)mod_ver; (void)caps;
 
     if (!rd.good())
@@ -338,6 +435,22 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         Msg("[xrRazom] HELLO rejected: config mismatch (peer=%08x host=%08x)",
             cfg_hash, xrr_local_config_fingerprint());
         SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_mods_mismatch", false);
+        return;
+    }
+    // Separate reason from the config mismatch on purpose: the remedy differs.
+    // A config mismatch means "your mods differ"; this means the two all.spawn
+    // files differ, which no addon toggle fixes — it needs the same game build /
+    // spawn recompile. Zero on either side = the check is disabled (unreadable
+    // spawn file); say so rather than silently letting it pass unmentioned.
+    const u32 host_spawn = xrr_local_spawn_fingerprint();
+    if (!spawn_hash || !host_spawn)
+        Msg("![xrRazom] HELLO: world check SKIPPED (peer=%08x host=%08x — one side could not read all.spawn)",
+            spawn_hash, host_spawn);
+    else if (spawn_hash != host_spawn)
+    {
+        Msg("[xrRazom] HELLO rejected: world (all.spawn) mismatch (peer=%08x host=%08x)",
+            spawn_hash, host_spawn);
+        SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_world_mismatch", false);
         return;
     }
 
