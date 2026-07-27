@@ -1441,20 +1441,20 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     if (xrr_is_trade_transfer(obj_id) || xrr_is_container_transfer(obj_id)
         || xrr_is_send_to_peer_transfer(obj_id))
     {
-        // Same stale-map cleanup the ground-pickup path does below: a container
-        // mirror whose adoption fell back carries a mirror_map entry describing
-        // it as the host's container item, and that entry now describes an item
-        // in our own inventory.
+        // The mirror_map entry is KEPT. It says "the host's item H is my local
+        // L", and for an item that arrived through one of these channels with a
+        // FAILED adoption that is simply true — and it is the only record that
+        // identity was never shared. Erasing it made
+        // XrrItemSnapshot::from_item report the local id as shared for every
+        // later intent on this item (drop, container put, trade sell, gift),
+        // which is the "mint without recording" lie in a different costume.
         //
-        // Its second reason is GONE: session teardown no longer releases what
-        // the map names (xrr_world_items_clear), so nothing here is protecting a
-        // carried item from being destroyed. What remains is a defect — for an
-        // adopt-FAILED item this erase also deletes the proof that identity was
-        // never shared, so XrrItemSnapshot::from_item reports the local id as
-        // shared from here on. Removing the erase is the fix; left in place for
-        // now because it is a behaviour change of its own.
-        xrr_mirror_map_erase_local(obj_id);
-
+        // It used to be erased for two reasons. The stale-entry one belongs to
+        // the ground-pickup path below, where the entry really did describe a
+        // ground mirror; these entries never did. The second — that
+        // xrr_mirror_map_release_all() would GE_DESTROY an item the player is
+        // carrying — is gone: session teardown no longer releases what the map
+        // names, and nothing else walks it destructively.
         const XrrItemSnapshot snap = XrrItemSnapshot::from_item(item);
         const u8 slot  = static_cast<u8>(std::min(item->CurrSlot(), u16(0xFE)));
         const u8 place = static_cast<u8>(item->CurrPlace());
