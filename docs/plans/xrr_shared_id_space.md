@@ -1,12 +1,24 @@
 # Shared ID space: peer adopts host alife IDs (kill the id-matching layer)
 
-Status: DESIGN DRAFT v2 — **Waves 0 + 0.5 shipped 2026-07-25.**
+Status (2026-07-27): **Waves 0, 0.5 and 1 SHIPPED; Wave 2 Stages 0–5 SHIPPED and
+CLOSED. Proto 65.** Branch `refactor/shared-id-space-refactor` (renamed from
+`refactor/shared-id-space-wave-0`) in the MAIN working copy — **never push, the
+design is private.** Remaining: Wave 2 **Stage 6** (the vanilla routing model),
+then Waves 3/4 (collapse the translation call sites, delete `mirror_map`).
+**Wave 4's entry criterion — sustained zero adopt fallbacks — is MET for two
+players**; the outstanding gate is a three-player session (see
+`xrr_multipeer_log_analysis_prompt.md`). Live status detail lives in
+`xrr_track_b_possession.md`; treat THAT as canonical for Wave 2 and this file as
+the design rationale.
+
 Both partition schemes were disproven by telemetry: the fixed boundary by the
 host high-water measurement (§3.3.1), the negotiated band by the free-block
-distribution (§3.3.2). Current allocation design: **host-leased ID pool**
-(§3.3.3), sized by the Wave 0.5 peer mint census. Wave 1 is unblocked on the
-measurement side; it needs the lease-flow detail design (grant/refill wire
-shape, released-statics release-broadcast audit) before code.
+distribution (§3.3.2). Shipped allocation design: **host-leased ID pool**
+(§3.3.3), sized by the Wave 0.5 peer mint census. As built it differs from the
+draft below in two ways worth knowing before reading further: the lease rides
+**`LOAD_LEVEL`**, not `CLIENT_READY` (the grant could not otherwise reach the
+peer before its world went live — measured 463 ms too late), and it is **re-taken
+in the host's rebuilt generator after an alife load** rather than dropped.
 Scope: two coupled tracks.
 - **Track A — shared ID space**: peer reserves host IDs for dynamic mirrors
   (the `xrr_mirror_map` domain).
@@ -695,8 +707,21 @@ Peer-local (fresh, pool-drawn per §3.3.4 — never referenced by host-canonical
   (§4.1) — logged when the resulting collisions hit the probe; this measures
   Track B's urgency with real numbers. Gate: full co-op session +
   transitions + rejoin; fallback hits only from the known pickup leak.
-- **Wave 2 — Track B possession refactor.** The big one. **Staged plan
-  DRAFTED 2026-07-25 — see `xrr_track_b_possession.md`** (Stage 0 primitives
+  ***Superseded 2026-07-27 — all three Wave 1 residuals above are CLOSED.***
+  The 8 deterministic adopt-fallbacks were never "peer statics squatting host
+  ids": they were `spawn_supplies` children (`m_tSpawnID = -1`, structurally
+  invisible to the spawn-id bitset) plus the peer's own pre-grant mints — killed
+  by the `[spawn]`-children sweep and by moving the lease onto `LOAD_LEVEL`. The
+  refill-grant drops after a host QuickLoad were the host *dropping* its lease
+  records when its own alife reloaded and re-minting into the freed band; the
+  lease is now re-taken in the rebuilt generator instead. The §4.1 pickup leak
+  closed with Track B Stages 2–4 (pickup/drop/container/trade are transfers, not
+  destroy+re-mint). **Adopt fallbacks now measure 0 per session.**
+- **Wave 2 — Track B possession refactor.** The big one. **Stages 0–5 SHIPPED
+  and gate-PASSED (2026-07-25 → 27); Stage 6 remains. See
+  `xrr_track_b_possession.md` — canonical for status.** It took FIVE proto bumps
+  (61→65), not "the one proto bump" the scope line below predicted. **Staged plan
+  DRAFTED 2026-07-25** (Stage 0 primitives
   + engine spikes → Stage 1 avatar inventory + gear-flip + INV_ITEM_OP
   re-key [the one proto bump] → Stage 2 pickup/drop transfers + LINK_LOCAL
   deletion → Stage 3 container/corpse id-keying → Stage 4 trade id-keying →
@@ -716,7 +741,10 @@ Peer-local (fresh, pool-drawn per §3.3.4 — never referenced by host-canonical
   identity wrappers first). Gate: same test matrix green.
 - **Wave 4 — delete the map** (and `WORLD_ITEM_LINK_LOCAL`, and the fallback
   mint path) once field sessions show zero fallback logs. Keep the probe
-  forever.
+  forever. *(2026-07-27: `WORLD_ITEM_LINK_LOCAL` already died in Stage 2, retired
+  in place as `XRR_RETIRED_0x60`. The zero-fallback criterion is **MET for two
+  players** — sustained 0 across the closing gates. Not yet demonstrated with a
+  third machine, which is the one thing standing between here and Wave 4.)*
 - **Wave 5 (optional, separate design):** NPC mirrors reserve host IDs too
   (sync-uid retained as identity key).
 
@@ -731,15 +759,35 @@ Peer-local (fresh, pool-drawn per §3.3.4 — never referenced by host-canonical
    and **pool starvation** if a session's local-mint volume outruns refill
    (census says 200–300 draws vs a 1,024 lease; log at 80% consumption
    anyway).
+   *Outcome 2026-07-27:* lease shipped at **2048** per peer, not 1024, because a
+   mid-drain refill queues behind the drain bulk on the same reliable FIFO — the
+   initial grant alone must cover a full drain. **Starvation has measured 0 on
+   every gate since**, and no refill has ever been requested. The one starvation
+   episode in this wave's history was not volume at all: the lease was being
+   granted too late to exist before the peer's world build (fixed by moving it
+   onto `LOAD_LEVEL`, proto 63). Multi-peer capacity is still unmeasured — two
+   simultaneous 2048-id leases from one generator is a three-player question.
 2. **Release/spawn ordering across message classes.** If any mirror mint
    travels unreliable or on a different stream than the release broadcast,
    the probe-fallback masks it — audit and fix the ordering in Wave 1, don't
    rely on the mask.
-3. **Statics identity is assumed, not enforced.** A host save whose original
-   population predates a spawn-content change breaks statics identity — an
-   existing exposure, but the shared space widens reliance on it. Consider a
-   cheap Wave-1 sanity probe (host samples N static id→section pairs at
-   join; peer verifies, warns on mismatch).
+3. ~~**Statics identity is assumed, not enforced.**~~ **RESOLVED 2026-07-27, and
+   more thoroughly than the sampling probe proposed here.** Three mechanisms now
+   cover it: (a) an **`all.spawn` fingerprint in HELLO** (proto 65) — CRC over the
+   spawn header's compile-time GUID, graph GUID, version and counts, read from the
+   file on both sides, rejecting a divergent world at connect with its own reason
+   token instead of sampling pairs after the fact; (b) **`STATIC_LIVE_SET`** plus
+   the `[spawn]`-children sweep, which reconciles the peer's statics against the
+   host's live set every entry — this is what handles the exposure named here, a
+   host save whose population has moved on from a fresh all.spawn build; and
+   (c) a **per-entry divergence alarm** (`WORLD-BUILD DIVERGENT` at ≥32 adopt
+   fallbacks), so a break that slips both is loud rather than silent.
+   **One residual, quantified and deliberately unfixed:** `randF()` is inclusive
+   of 1.0, so the engine's `[spawn]` handler skips an item 1-in-32768 per roll
+   (~96 rolls/build ≈ 0.29 % per world build), and a skip shifts every later id.
+   No `[spawn]` block in all.spawn uses `prob=`, so the roll is meant to always
+   pass. The one-line fix is unconditional and touches solo behaviour; user
+   declined 2026-07-27, mitigated by (c).
 4. **Track B blast radius.** Drop/pickup/container/trade/PeerDb/restore are
    the most battle-hardened (and most patched) flows in the mod; Wave 2
    rewrites their foundations. It needs its own detailed design pass with a

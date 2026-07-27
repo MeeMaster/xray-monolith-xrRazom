@@ -1,5 +1,26 @@
 # Handoff brief: shared-ID-space pivot session
 
+> ## ⛔ SUPERSEDED 2026-07-25 — HISTORICAL ONLY. DO NOT FOLLOW.
+>
+> Every operational instruction below is now wrong:
+>
+> - **The worktree it names does not exist.** `D:\Playground\prison\xray-monolith-pivot`
+>   and branch `refactor/shared-id-space` (last commit e47dbe9e5) are stale
+>   leftovers, safe to delete.
+> - **The work moved into the MAIN working copy**
+>   (`D:\Playground\prison\xray-monolith-xrRazom`), on branch
+>   **`refactor/shared-id-space-refactor`**. The main copy is NOT on `develop`.
+> - **Wave 0 is long shipped.** As of 2026-07-27: Waves 0/0.5/1 and Wave 2
+>   Stages 0–5 are all shipped and gate-passed, proto **65**.
+>
+> Current entry points: `xrr_shared_id_space.md` for design rationale,
+> **`xrr_track_b_possession.md` for live status** (canonical), and
+> `xrr_multipeer_log_analysis_prompt.md` for the next gate.
+>
+> The branch rules and repo conventions in §"Branch rules" / §"Non-negotiable
+> repo conventions" below are still accurate and still binding — in particular
+> **never push the branch** and **never run builds or commit unasked**.
+
 You are working in the **pivot worktree** (`D:\Playground\prison\xray-monolith-pivot`,
 branch `refactor/shared-id-space`). The main working copy at
 `D:\Playground\prison\xray-monolith-xrRazom` stays on `develop` for parallel

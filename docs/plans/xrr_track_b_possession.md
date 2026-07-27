@@ -948,6 +948,9 @@ Same shape as Stage 3 on the trade channel:
 Gate: buy/sell both directions incl. identical-section different-condition
 weapons (the tolerance matcher's failure class), restock while a peer has
 the trade window open, three-way session (two peers + host) delta exclusion.
+(*Corrected 2026-07-27: "restock while a peer has the trade window open" is
+UNREACHABLE — the NPC lock is symmetric and excludes every other player,
+host included. See the Stage 4 gate notes below.*)
 
 #### As built (2026-07-26) — awaiting gate
 
@@ -1299,16 +1302,32 @@ local 42704, `ammo_7.62x25_p_bad` host 49765 → local 51212, both in container
 no longer measuring zero — closing it is now a live Stage 5 item, not a
 theoretical one.
 
-**The trade-window refresh leg is UNREACHABLE in a two-player session** (user,
-2026-07-26): the NPC lock stops the host opening the same trader while a peer is
-trading with it, which is the same reason the restock-with-window-open case is
-unreachable. So both paths that could destroy a mirror stock item under an open
-trade window need a *third* player, and the refresh ships correct-but-unexercised
-until the three-player session. It is cheap and guards a pre-existing hazard, so
-it stays.
+**The trade-window refresh leg is UNREACHABLE, at ANY player count — corrected
+2026-07-27.** The original note here (user, 2026-07-26) said the NPC lock stops
+the *host* opening a trader a peer is using, and concluded that the paths which
+destroy a mirror stock item under an open trade window therefore "need a third
+player". The first half is right; the conclusion is **wrong**, and a third player
+does not unlock it either. The lock is symmetric and universal, verified at the
+call sites: the host checks `xrr_talk_host_is_locked` and returns before opening
+dialog, then takes the lock itself via `xrr_talk_host_lock`
+(`actor_communication.cpp:149-155`); peers go through the same exclusive
+`xrr_npc_lock_try`; and `xrr_npc_lock.h` states the contract outright —
+"Prevents two players from talking to the same NPC simultaneously. Covers both
+trade and quest dialog." **No two players, in any combination, can hold one
+trader's window open at the same time.**
 
-**Still untested:** three-player (remove/spawn exclusion, and the trade-window
-refresh above), as on every prior stage — to be covered in one dedicated session.
+So what the refresh guards is a **race**, not a reachable steady state: player A
+closes the window (lock released), B opens it, and A's still-in-flight
+`TRADER_DELTA` action 0 lands while B's window is up, leaving Tronex cells
+holding freed `PIItem` pointers. That cannot be staged deliberately — do not
+spend a gate session trying. It ships as defence-in-depth; if a crash-on-click
+near a trader ever appears, this is the first suspect.
+
+**Still untested:** three-player remove/spawn exclusion (the broadcast
+sender-exclusion logic has never run, since with two players "everyone else" and
+"the other player" are the same set), peer-to-peer transfers, and the relay
+paths — to be covered in one dedicated session. The trade-window refresh is NOT
+on that list any more, per the correction above.
 
 **Diagnostics cost, measured for the strip decision:** peer log 31 k lines, of
 which `peer-destroy` 6707, `ADOPTED-ENTITY RELEASED` 558, `census` 69,
@@ -1494,29 +1513,66 @@ delete is ~126 lines (6.9 %), ~216 (11.9 %) counting deferred-state and TTL
 machinery. Not a third. §2.1's figure counted the broadcast-scheduling machinery
 Stage 3 explicitly ruled out of scope. **The melt is Stage 6's channel collapse.**
 
-#### Remaining before Wave 3/4 can delete `mirror_map`
+#### Remaining before Wave 3/4 can delete `mirror_map` — ALL CLOSED 2026-07-27
 
-Both criteria are the two numbers, and the map now holds two named classes only:
+**STAGE 5 IS CLOSED.** Every item this section listed as open is done, and the
+number Wave 3/4 is judged on — adopt fallbacks per session — now measures **0**.
 
-1. **Pre-grant peer mints (8 of 9 fallbacks, all `bolt`).** The lease grant answers
-   `CLIENT_READY`, which the peer sends at actor `net_Spawn` — so everything minted
-   during its world build draws from its own generator at low ids and collides with
-   the host's campaign range. Bolts are the symptom, not the class. Proposed fix:
-   a **starter pool on `LOAD_LEVEL`**, the one message that reaches the peer before
-   `net_start2` (which is why the gear bundle rides it). Closes the whole pre-grant
-   class without needing to identify each minter. Wire change → proto bump +
-   netproto pass. NOT built.
-2. **`mlr_strelok_item_01` (1 per session)** — one quest item at 18047 where the host
-   wants `matches`. Deterministic, self-healing, one row. Recommend accepting.
+1. ~~**Pre-grant peer mints (8 of 9 fallbacks, all `bolt`).**~~ **DONE exactly as
+   proposed**: the starter pool moved onto `LOAD_LEVEL` (`280c143c2`, **proto 63**).
+   The lease is minted inline and stashed on receipt, then reserved at
+   `net_start2` before the peer's first update, so nothing mints pool-less any
+   more. Measured: the CLIENT_READY grant used to arrive 463 ms *after* the peer's
+   world went live; fallbacks 1757 → 2, starved 0 on every entry.
+2. ~~**`mlr_strelok_item_01` (1 per session) — recommend accepting.**~~ **Not
+   accepted — fixed** (`edc3e9e0f`). It was never a quest-item special case but
+   one instance of a whole class: `spawn_supplies` children carry
+   `m_tSpawnID = -1`, so `STATIC_LIVE_SET`'s spawn-id bitset was structurally
+   blind to them, and a mature host recycles those ids while the peer rebuilds
+   them from all.spawn every entry. The `[spawn]`-children sweep releases them at
+   the same seam; the class is gone.
+3. ~~Dead C++ trade-capture path~~ — **DELETED** (`62e2fd969`); no references to
+   `s_trade_capture` / `xrr_trade_capture_item` / `xrr_trade_commit` remain.
+4. ~~`xrr_on_actor_item_take` mirror-map erase~~ — **RESOLVED** (`ae69dfdb3`): the
+   row is now KEPT, with the reasoning at the seam. For an adopt-failed item that
+   row is the only record that identity was never shared, and erasing it made
+   `from_item` report the local id as shared for every later intent.
 
-Also NOT done, both audited and small: deleting the dead C++ trade-capture path
-(`s_trade_capture` / `xrr_trade_capture_item` / `xrr_trade_commit` — removes two
-engine-file edits; `CUIGameSP::StartTrade` returns at UIGameSP.cpp:184 because
-`ui_inventory.script:62-67` sets `flags.ret = true` unconditionally and `mmTrade`
-is set only at :191), and removing the `xrr_on_actor_item_take` mirror-map erase
-now that `release_all` is gone — its surviving effect is to delete the proof that
-an adopt-failed item's identity was never shared, so `from_item` reports the local
-id as shared afterwards.
+**Everything else the 2026-07-27 wave found and closed** (none of it predicted by
+this plan — all surfaced by gate runs): the peer lease dying with the host's
+generator on its own alife load (`be907da32` — re-take, never free, the same
+seam-rule gear already had); the non-alife engine NPC bolt, invisible to every
+id-keyed lookup because it has a server entity but no registry entry
+(`a0e72d8c7` — `xrr_server_entity`); a stale `host_directed_level_change` arm on
+the save-load bundle that made a peer's scripted travel transition ALONE
+(`ac1affd8a`); an unchecked `vfFreeID` into a rebuilt generator (`392911561` —
+pool world-generation stamp); dynamic anomalies, the last position-matched
+channel and the only remaining place a peer minted a *persistent* world entity
+from its own generator (`faf950e58`, **proto 64** — host id + `flCanSave=FALSE`);
+and the `all.spawn` fingerprint at HELLO (`c7abce989`, **proto 65**), closing the
+last unverified input to the id space.
+
+**Final numbers (heaviest gate + the anomaly gate):** adopt fallbacks **0**,
+starved mints **0**, contended intents **0**, `not materialised` **0**, `fuzzy`
+**0**, crashes **0**. Lease grants `2048/2048`; lease-grant drops down to ~2 per
+session (the peer's own carried-over world, harmless at 0 starved).
+
+**The invariant the wave establishes: no channel mints a persistent world entity
+from the peer's own generator.** Verified by audit, not assumption — only three
+`xrr_create_direct` bypass sites exist (shadow NPCs, non-persistent;
+level_changer/explicit-id, which adopts; dynamic anomalies, now fixed), and
+`alife():create` / `spawn_item` are gated on a peer.
+
+**One known, quantified, deliberately-unfixed residual:** `randF()` is inclusive
+of 1.0, so the `[spawn]` handler's `randF(1.f) < p` skips an item 1-in-32768 even
+though no `[spawn]` block in `all.spawn` uses `prob=` at all — ~0.29 % per world
+build, and a skip shifts every later id. Fix is one condition but is
+unconditional and touches solo behaviour; user declined for now. Mitigated by the
+per-entry divergence alarm (`WORLD-BUILD DIVERGENT` at ≥32 fallbacks), which this
+failure would trip in the hundreds.
+
+**Wave 3/4 entry criterion is therefore MET for two players.** The remaining gate
+is the three-player session — see `xrr_multipeer_log_analysis_prompt.md`.
 
 ### Stage 6 — peer actions become requests: the vanilla routing model
 
@@ -1913,7 +1969,8 @@ sends at actor `net_Spawn`). Proposed fix is a starter pool carried on
 Recommendation: **no dual-model session flag.** Both-models-behind-a-flag
 doubles every seam in the mod's most-patched flows — the complexity §8
 risk 4 warns about would be *caused* by the flag. Instead: the wave lives on
-this branch (`refactor/shared-id-space-wave-0`), each stage is a separate
+this branch (`refactor/shared-id-space-refactor`, renamed 2026-07-27 from
+`refactor/shared-id-space-wave-0`), each stage is a separate
 commit with its own in-game gate (above) before the next begins, and each
 stage deletes its dead machinery in the same commit that replaces it (no
 parallel paths lingering). Rollback unit = git revert of a stage commit.

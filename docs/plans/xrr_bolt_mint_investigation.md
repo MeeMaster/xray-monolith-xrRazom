@@ -1,8 +1,43 @@
 # Handoff — who mints the peer's bolts?
 
-Status: **ANSWERED. Fix applied and GATE-PASSED 2026-07-27 (see §Gate result). Uncommitted.**
-Branch: `refactor/shared-id-space-wave-0` (NEVER push — design private).
-Opened 2026-07-27 (end of the Stage 5 session); answered 2026-07-27.
+Status: **CLOSED 2026-07-27 — but this doc answers only the FIRST of three bolt
+defects. Read the epilogue below before acting on anything here.**
+Branch: `refactor/shared-id-space-refactor` (renamed from
+`…-wave-0`; NEVER push — design private).
+Opened 2026-07-27 (end of the Stage 5 session); answered and closed same day.
+
+> ### Epilogue — two further defects, found after this doc was written
+>
+> The mint site identified here (`CInventoryOwner::spawn_supplies`) was real and
+> the guard shipped (`c1e1ebbcd`, later **widened** — see below). But bolts kept
+> appearing in the logs afterwards, for two unrelated reasons this doc does not
+> cover. All three are now fixed:
+>
+> 1. **The guard was too narrow.** It keyed on `xrr_is_mirror_npc`, which covers
+>    live mirrors only — a corpse spawned through the corpse channel is a stalker
+>    clone too, and minted its own bolt. Widened to any peer session
+>    (`a0e72d8c7`): on a peer, EVERY stalker is a host-owned clone.
+> 2. **The engine NPC bolt is invisible to id-keyed lookups.**
+>    `Level().spawn_item("bolt")` creates a server entity with **no alife-registry
+>    entry**, and every resolver looked only at the registry. So the reconcile
+>    census could not see a bolt copy (→ doubled bolts on pre-session corpses) and
+>    takes could not resolve one (→ corrective send + phantom). Fixed with
+>    `xrr_server_entity` (registry, then `xrServer::ID_to_entity`) across every
+>    resolver, the census, release, and the occupant diagnostic (`a0e72d8c7`).
+> 3. **The remaining "bolt" fallbacks were never about bolts.** Host ids in a bolt
+>    band collided because the host *dropped* its peer lease records when its own
+>    alife reloaded, then re-minted into the freed band — the NPC-bolt online wave
+>    just happened to be the reloaded world's first minter. Fixed by re-taking the
+>    lease in the rebuilt generator (`be907da32`). See
+>    `xrr_track_b_possession.md`.
+>
+> **Method note worth keeping:** two confident, plausible bolt theories were
+> published (in this doc and in-session) before the right mechanism landed. Both
+> were argued from code reading; both fell to a log line that named the actual
+> occupant. The diagnostic that finally settled it — tagging a bare-reservation
+> occupant as `IN LEASE POOL` vs not — cost three lines and ended the guesswork.
+> The `(%s)` trap recorded in §"Why it produced …" is part of the same lesson:
+> that field names the *incoming* item, not the occupant.
 
 ---
 
