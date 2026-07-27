@@ -534,6 +534,10 @@ public:
         Fvector   pos;
     };
     void    flush_pending_save_load_notify();
+    // True while this peer's gear bundle is queued to be re-minted from the
+    // world currently being loaded. Its recorded ids describe the world we just
+    // LEFT and are about to be discarded, so nothing should re-reserve them.
+    bool    save_load_notify_pending(u64 netid) const;
 
     // PeerDb world seam — THE single (re)load point. Clears PeerDb, re-reads
     // the .xrr_peers sidecar (save loads only), re-binds live peer connections.

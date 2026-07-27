@@ -706,6 +706,20 @@ void xrr_reserve_gear_ids_at_alife_load()
         // seam, so `reserved` is empty and nothing here can double-reserve.
         if (!rec.reserved.empty()) continue;
 
+        // A save load is about to re-mint this peer's whole bundle from the
+        // world being loaded (flush_pending_save_load_notify, a few statements
+        // later at this same seam). The ids in the record describe the world we
+        // just LEFT, so re-reserving them is work we immediately undo — and,
+        // worse, every one the loaded save happens to own was counted as an id
+        // collision, which is how a perfectly healthy save load reported
+        // "taken_at_load=2330" next to "not_materialised=0".
+        if (mgr->save_load_notify_pending(rec_kv.first))
+        {
+            Msg("[xrRazom][possess] gear ids: peer %llu is re-minting its bundle for the loaded "
+                "save — %u recorded id(s) left alone", rec_kv.first, (u32)rec.inventory.size());
+            continue;
+        }
+
         u32 taken = 0;
         rec.reserved.reserve(rec.inventory.size());
         for (const auto& kv : rec.inventory)

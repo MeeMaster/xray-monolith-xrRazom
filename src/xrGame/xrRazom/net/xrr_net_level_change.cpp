@@ -656,6 +656,13 @@ void XrrNetManager::on_alife_load(pcstr game_name, bool loaded_from_save)
 // same entry on_host_save_load looked at, and the ids minted for its bundle come
 // from the generator of the world that is now actually loaded.
 
+bool XrrNetManager::save_load_notify_pending(u64 netid) const
+{
+    for (const PendingSaveLoadNotify& n : m_pending_save_load_notify)
+        if (n.netid == netid) return true;
+    return false;
+}
+
 void XrrNetManager::flush_pending_save_load_notify()
 {
     if (m_pending_save_load_notify.empty()) return;
