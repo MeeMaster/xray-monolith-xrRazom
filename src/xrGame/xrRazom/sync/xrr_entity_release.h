@@ -14,3 +14,13 @@
 // live object, which corrupts the object/id space and surfaces as a crash in
 // unrelated code (e.g. physics collision on the MT thread).
 void xrr_release_entity(u16 id);
+
+// Authoritative id → server-entity resolve: the alife registry first (the
+// common case), then xrServer's entity table for the engine's few live
+// non-alife items — the CInventoryOwner::spawn_supplies NPC bolt is the one
+// known population (server entity + client object, no registry entry). The
+// registry is a subset of the entity table, so for registered items the two
+// return the same object; ID_Parent on the result is the synchronously
+// rewritten authoritative parent either way.
+class CSE_Abstract;
+CSE_Abstract* xrr_server_entity(u16 id);

@@ -482,8 +482,9 @@ static void container_release_item(u16 item_id)
 // answer here — deferred-state seam #5.
 static bool cse_child_of(u16 item_id, u16 cont_id)
 {
-    const CALifeSimulator* alife = ai().get_alife();
-    CSE_Abstract* se = alife ? alife->objects().object(item_id, true) : nullptr;
+    // xrr_server_entity: same widening as container_item_by_id — the engine
+    // NPC bolt has no alife-registry entry but a real, parented server entity.
+    CSE_Abstract* se = xrr_server_entity(item_id);
     return se && se->ID_Parent == cont_id;
 }
 
@@ -677,7 +678,6 @@ struct CensusSkip { u16 id; const char* why; u16 parent; };
 void collect_peer_item_ids(CObject* cont_obj, bool is_corpse, u16 cont_id,
                            xr_vector<u16>& out, xr_vector<CensusSkip>& skipped)
 {
-    const CALifeSimulator* alife = ai().get_alife();
     auto qualify = [&](u16 id, CObject* obj) -> bool
     {
         CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
@@ -686,7 +686,13 @@ void collect_peer_item_ids(CObject* cont_obj, bool is_corpse, u16 cont_id,
             skipped.push_back({ id, obj ? "not-an-item" : "no-object", u16(-1) });
             return false;
         }
-        CSE_Abstract* se = alife ? alife->objects().object(id, true) : nullptr;
+        // xrr_server_entity, not the alife registry: a live NPC-bolt copy is a
+        // real CSE child of the corpse with no registry entry, and the
+        // registry-only census made it invisible — so every contents delivery
+        // re-spawned the host's bolt next to it (the pre-session-corpse double
+        // bolt, gate 2026-07-27). The census must speak the same lookup
+        // language as the resolvers it feeds pass 1 with.
+        CSE_Abstract* se = xrr_server_entity(id);
         if (!se)
         {
             skipped.push_back({ id, "no-cse", u16(-1) });
@@ -1043,8 +1049,12 @@ static u16 container_item_by_id(u16 cont_id, u16 item_id, const char* section,
 {
     if (item_id == u16(-1)) return u16(-1);
 
-    const CALifeSimulator* alife = ai().get_alife();
-    CSE_Abstract* se = alife ? alife->objects().object(item_id, true) : nullptr;
+    // xrr_server_entity, not the alife registry alone: the engine's NPC bolt
+    // (CInventoryOwner::spawn_supplies → Level().spawn_item) is a real, lootable
+    // corpse item with a server entity but no registry entry — the registry-only
+    // lookup answered "never had this id" and every peer bolt take earned a
+    // corrective send plus a phantom respawn (traced 2026-07-27, bandit 63788).
+    CSE_Abstract* se = xrr_server_entity(item_id);
     if (!se) return u16(-1);                       // never had this id
 
     // Section first, THEN parent. An unrelated entity wearing this id is an id

@@ -75,8 +75,9 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
         return false;
     }
 
-    const CALifeSimulator* alife = ai().get_alife();
-    CSE_Abstract* se_abs = alife ? alife->objects().object(item_id, true) : nullptr;
+    // xrr_server_entity: also resolves the engine's non-alife NPC bolt (server
+    // entity, no registry entry) so a corpse-bolt take is an ordinary transfer.
+    CSE_Abstract* se_abs = xrr_server_entity(item_id);
     CSE_ALifeObject* se = se_abs ? smart_cast<CSE_ALifeObject*>(se_abs) : nullptr;
     if (!se)
     {
@@ -398,8 +399,10 @@ namespace
     CInventoryItem* avatar_held_item(u16 avatar_id, u16 item_id)
     {
         if (!g_pGameLevel || avatar_id == u16(-1)) return nullptr;
-        const CALifeSimulator* alife = ai().get_alife();
-        CSE_Abstract* se = alife ? alife->objects().object(item_id, true) : nullptr;
+        // xrr_server_entity: a transferred NPC bolt is avatar-held with no
+        // registry entry — the registry-only lookup made its consumed-REMOVE
+        // no-op, leaving the avatar a phantom bolt.
+        CSE_Abstract* se = xrr_server_entity(item_id);
         if (!se || se->ID_Parent != avatar_id) return nullptr;
         CObject* obj = Level().Objects.net_Find(item_id);
         if (!obj || obj->getDestroy()) return nullptr;

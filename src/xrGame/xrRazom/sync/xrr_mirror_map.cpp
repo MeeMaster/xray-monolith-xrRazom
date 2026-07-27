@@ -7,6 +7,7 @@
 #include "xrServer_Objects_ALife.h"
 #include "Level.h"
 #include "xrServer.h"                    // xrr_id_is_free probe (Wave 1 adopt)
+#include "xrr_entity_release.h"          // xrr_server_entity (occupant diagnosis)
 #include "../core/xrr_engine_bridge.h"  // xrr_is_peer_session
 #include "../../xrEngine/xr_object_list.h"
 
@@ -89,10 +90,11 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
         // occupant: an alife entity (section + spawn id tell which class of
         // squatter), or a bare generator reservation with no entity (lease
         // pool / free-list oddity) — the two need different fixes.
-        const CALifeSimulator* alife_c = ai().get_alife();
-        CSE_Abstract* occ = alife_c
-            ? alife_c->objects().object(static_cast<u16>(host_id), true)
-            : nullptr;
+        // xrr_server_entity, not the alife registry: a non-alife occupant (the
+        // engine NPC bolt class) used to be misreported as "reserved, NO
+        // entity", which sent the 2026-07-27 bolt investigation in the wrong
+        // direction twice.
+        CSE_Abstract* occ = xrr_server_entity(static_cast<u16>(host_id));
         if (occ)
             // parent is the discriminator when spawn_id is -1: it says WHICH
             // world-creation path minted the squatter (a level object's [spawn]
@@ -103,7 +105,7 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
                 occ->m_tSpawnID == ALife::_SPAWN_ID(-1) ? -1 : int(occ->m_tSpawnID),
                 u32(occ->ID_Parent));
         else
-            Msg("![xrRazom][idspace] host_id=%u taken locally (%s) — reserved, NO entity (lease pool?) — falling back to mapped mirror",
+            Msg("![xrRazom][idspace] host_id=%u taken locally (%s) — reserved, NO entity (lease pool, or mid-destroy) — falling back to mapped mirror",
                 host_id, what ? what : "?");
         return u16(-1);
     }

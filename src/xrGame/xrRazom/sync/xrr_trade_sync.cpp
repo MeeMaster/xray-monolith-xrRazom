@@ -25,6 +25,7 @@
 #include "script_engine.h"
 #include "xrr_possession.h"          // xrr_transfer_item / promote / contention telemetry
 #include "xrr_mirror_map.h"          // adopt-by-id + fallback record (Wave 2 Stage 4)
+#include "xrr_entity_release.h"      // xrr_server_entity (non-alife bolt resolve)
 #include "xrServer_Objects_ALife.h"  // CSE_Abstract::ID_Parent
 #include <algorithm>
 #include <unordered_map>
@@ -286,8 +287,8 @@ static void detach_and_destroy_item(CInventoryOwner* owner, PIItem item)
 // already gone and this returns false.
 static bool cse_child_of(u16 item_id, u16 owner_id)
 {
-    const CALifeSimulator* alife = ai().get_alife();
-    CSE_Abstract* se = alife ? alife->objects().object(item_id, true) : nullptr;
+    // xrr_server_entity: same widening as the container twin — see there.
+    CSE_Abstract* se = xrr_server_entity(item_id);
     return se && se->ID_Parent == owner_id;
 }
 
@@ -304,8 +305,10 @@ static u16 npc_item_by_id(u16 npc_id, u16 item_id, const char* section,
 {
     if (item_id == u16(-1)) return u16(-1);
 
-    const CALifeSimulator* alife = ai().get_alife();
-    CSE_Abstract* se = alife ? alife->objects().object(item_id, true) : nullptr;
+    // Same lookup widening as container_item_by_id: the alife registry is a
+    // subset of the server entity table (the engine NPC bolt lives only in the
+    // latter). See the container twin for the trace.
+    CSE_Abstract* se = xrr_server_entity(item_id);
     if (!se) return u16(-1);                       // never had this id
 
     if (section && *section && xr_strcmp(se->s_name.c_str(), section) != 0)
