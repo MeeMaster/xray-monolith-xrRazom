@@ -44,10 +44,10 @@ excluded (`CInventoryOwner::spawn_supplies` returns early for `CBaseMonster`).
 | `xray_riabk.bkp` | 73 | 22 | **51** | **51** |
 | `xray_riabk.log` | 32 | 3 (crow) | 29 | 28 |
 
-`.bkp` is exact, 51/51. The `.log` off-by-one is a segment-boundary artefact:
-that session's mirror burst straddles `game_loaded` (`MirrorSpawn` lines start
-at 4058, `update_game_loaded` at ~4160), so one clone's bolt is counted in the
-bootstrap segment instead of the session segment.
+`.bkp` is 51/51. The `.log` row is **exact once `xrr_avatar` is excluded** — it
+is actor-backed and mints nothing (see §Secondary finding), so that session is
+28 CAI_Stalker mirrors ↔ 28 bolts. Applying the same exclusion to `.bkp` leaves
+it one over; unexplained, and immaterial at this ratio.
 
 ### Both standing hypotheses are dead
 
@@ -189,21 +189,27 @@ peer throw (10 this session, `handle_player_grenade_throw` →
 like vanilla. `wpn_fake_missile` never appears in the host log at all; the 6 on
 the peer are GL ammo from its own world load, unrelated to bolts.
 
-## Secondary finding — NOT fixed, needs a decision
+## Secondary finding — WITHDRAWN 2026-07-27, it does not exist
 
-On the **host**, `spawn_peer_proxy` creates the peer's avatar stalker, whose
-`net_Spawn` runs the same ungated `CInventoryOwner::spawn_supplies` and mints a
-bolt **into the peer's avatar inventory**. Since Stage 1 that inventory is the
-peer's *real* inventory, so this plausibly explains why `kulya` carries **10
-bolts** in `28.xrr_peers` while `limited_bolts = false` (one bolt is all you
-ever need) — one accreted per session join, persisted to the sidecar.
+I claimed the host mints a bolt into each peer's avatar (and that this explained
+`kulya`'s 10 bolts in the sidecar). **Wrong — the avatar is actor-backed, not
+stalker-backed.** `CXrrPeerAvatar : CActorMP : CActor`
+(`player/xrr_peer_avatar.h:25`, `actor_mp_client.h:8-10`) with no
+`spawn_supplies` override, so it takes `CActor::spawn_supplies()` — the empty
+body at `Actor.cpp:2738`. It never reaches the bolt line, on either machine.
+The 10 bolts are ordinary looting (user, 2026-07-27).
 
-Not fixed here because it changes **host** behaviour and touches gear sync,
-which is outside this handoff's scope. To fix, drop the `xrr_is_peer_session()`
-conjunct so the guard also covers the host's own player dummies — but that
-wants its own gate (peer inventory diff across two joins) and its own decision
-from the user. To confirm the theory first: parse `28.xrr_peers` for another
-peer's bolt count and correlate with that peer's join count.
+**Consequence for the shipped guard: `xrr_is_player_dummy(...)` is dead code.**
+An avatar dummy is a `CXrrPeerAvatar`, so the predicate can never be reached
+with a true value at this call site. Harmless and correct, but speculative —
+drop the conjunct the next time this file is built for another reason, not as
+its own build+gate cycle.
+
+It also sharpens the evidence table above: session `xray_riabk.log` had 29
+stalker-class mirrors of which **one was `xrr_avatar`**, so 28 CAI_Stalker
+mirrors ↔ 28 `bolt` mints — exact, not the census-boundary artefact I attributed
+it to. `xray_riabk.bkp` is then 50 expected vs 51 measured, i.e. off by one in
+the *other* direction; unexplained and not worth chasing at this ratio.
 
 ---
 
