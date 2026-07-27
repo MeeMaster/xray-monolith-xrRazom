@@ -1363,6 +1363,161 @@ Decide against the measured number; do not let it fall off the list.
   of the file is channel arbitration") — the melt should be visible and is
   worth recording.
 
+#### As built (2026-07-27) — the audit turned the stage inside out
+
+**The deletion list was wrong on four of six**, the same way Stage 3's was
+wrong on two of five and Stage 4's on two of three, and again by naming things
+that must SURVIVE. Measured, not reasoned:
+
+| candidate | telemetry | verdict |
+| --- | --- | --- |
+| pickup 4 m fuzzy fallback | `pickup FUZZY` 0 | **SURVIVES** — reachable via `wire_id = 0`, and the race is live: 171 adopt fallbacks in the measurement session |
+| drop legacy mint path | — | **ALREADY GONE** — Stage 2 deleted it; what remains is `xrr_promote_leased_id`'s last-resort renumber |
+| `spawn_weapon_entity` avatar branch | `FALLBACK weapon spawn for avatar` 0 across a light and a heavy session | **DELETED** (`83e0fedc0`) |
+| container fuzzy fallback | `container-take FUZZY` 0 | **SURVIVES** — same 0xFFFF class |
+| trade fuzzy + `find_tradable_item` + tolerances | 0 | **SURVIVES**. One sub-case IS provably unreachable (the peer-side delta apply needs the HOST to send 0xFFFF, and `broadcast_trade_delta_id` re-stamps a real id) — but that rests on "the host's mirror map is always empty", and `handle_player_grenade_link` records into it with **no host guard**. Unproven invariant, so not deleted |
+| world-item STALE MAP guards | 0 | **SURVIVES** — the plan's justification is factually wrong. Their comments say "host id recycled while its old remove was suppressed or lost"; host ids still recycle on genuine destruction, so the race is live |
+
+So the stage is overwhelmingly **fixes**, not deletions — and the fixes it
+produced were nowhere in the plan. Every one came from the same root: something
+crossing a boundary in the wrong order.
+
+**The MUST-FIX, resolved differently than either option on the table.** The
+plan offered (1) don't materialise, or (2) re-key + echo. A third option won,
+because instrumentation showed *why* the id was taken: at the alife-load seam
+**0 of 5278** recorded ids were taken, while **69** had been taken by
+CLIENT_READY. The host's own level start was minting into the free list in
+between. Reservation moved to `xrr_on_alife_load`, the instant
+`CALifeStorageManager::load` returns — the generator's allocated set is exactly
+the save's ids (`alife_storage_manager.cpp:157`) and nothing else has minted
+(`Level().OnAlifeSimulatorLoaded()` is the next statement). Option 1 stayed as
+the residual handler for the save-resident case: the item is not created, and
+the PeerDb entry is kept **at the id the peer keys by**, so a rejoin re-mints it.
+Option 2 was rejected on CLAUDE.md grounds — its only implementable forms are
+destroy-and-respawn in the player's hands, or a host-side alias table, i.e.
+`mirror_map` re-invented on the host.
+
+**Ordering defects found and fixed, in the order they were found:**
+
+1. `dispatch_pending_join` re-queued held messages BEHIND everything that
+   arrived during the drain (`b4a4bd460`). Also the real reason the ghost count
+   drifted 430 vs 584 between identical joins — it depended on thread timing.
+2. That fix did **not** move the static number (27 → 31), so `STATIC_LIVE_SET`
+   was made join-flow (`7f0d4f7c5`): the ordering the plan always required is now
+   structural instead of hoped-for. Static-class fallbacks **31 → 0**.
+3. Gear ids re-taken at the alife-load seam (`5a477e2a4`).
+4. Container reconcile pass 2 restricted to unnamed ids (`4f2949864`) — the same
+   rule Stage 4 fixed in trade, no longer measuring zero.
+5. Avatar weapon fallback deleted (`83e0fedc0`) — a hard prerequisite for 6.
+6. Materialise drops an unaddressable item instead of minting one (`643dc6c0a`).
+
+**A save load loads two DIFFERENT worlds, and that cost a CTD to learn**
+(`1a118acb6` records it). Deferring the bundle mint to the host's loaded world
+was implemented, blew up (1236 `Object with ID already exists`, adopt fallbacks
+171 → 1286, peer CTD), and was reverted: the host loads the target save while
+the peer reloads its own autosave, so ids free in one are occupied in the other.
+It only became correct once the peer ALSO took the fresh path (`7771e6a89`) —
+`fresh_rejoin = same_level || auth_replace` — which restores the one guarantee
+`host_mint_possession_id`'s frontier bound actually makes: that it describes an
+all.spawn world. **The two are one mechanism and the header says so.**
+
+That reintroduced a ~2.8 s window where the peer kept playing a discarded world,
+closed by splitting LOAD_LEVEL into detach + bundle (`f56da1823`, proto → 62,
+`XrrLoadKind` on the byte that was a bare auth-replace bool). netproto-reviewer:
+0 ERROR, 3 WARN, all addressed — including a real latent trap, `rd.good()` being
+`p <= end` and therefore true on an exhausted reader, so a bundle-less message
+ran the whole optional block and called `set_pending_restore` with an empty
+inventory AND `auth_replace = true`.
+
+**Two teardown deletions that turned out not to be cleanup** (`420ae25fa`,
+`b8bd1d9d3`). `xrr_mirror_map_release_all` and `destroy_session_mirrors` both ran
+at `end_session`, which every path reaches a frame or two before the peer is
+kicked to the menu — so the engine destroys those entities anyway, exactly as at
+every level teardown. The second was also **actively wrong**: it released
+asynchronously (GE_DESTROY) while clearing `m_mirrors` immediately, which is the
+precise pattern `reset_level_state` was restructured to avoid after the
+2026-07-13 CTD. `end_session` was the last place still doing it backwards.
+Consequence: the `xrr_on_actor_item_take` map erase has lost one of its two
+justifications, and the survivor is a defect (see §remaining).
+
+**The dominant id consumer was scaffolding, not items** (`9cae96f98`). The engine
+has no "spawn into an already-online parent" call, so both online-parent paths
+build a temp CSE, write its packet and destroy it. The temp was spawned WITHOUT a
+requested id and overwritten afterwards — so on a peer it drew from the lease pool
+(`PerformIDgen(0xffff)` → `xrr_lease_draw`) while the packet carried the host's id,
+and `FreeID` returned it to the engine generator, never to `s_peer_pool`.
+**One leased id lost per ADOPTED item**, invisible in every counter because the
+item's identity came out perfect: the better adoption worked, the faster the pool
+drained. `spawn_item` has taken `xrr_requested_id` since Wave 0 and the OFFLINE
+branch three lines above already passed it. Also fixed a name/id mismatch —
+`set_name_replace` bakes the id into the name *before* the old overwrite.
+
+This is the finding that killed the "third source" theory. The mint census read
+as NPC inventory sections (`monolith_patch` ×197, `device_pda` ×47, ammo, parts)
+because each throwaway temp is created from the item's own section. They were
+never loadouts: `CSE_ALifeHumanAbstract::spawn_supplies` already returns early on
+a peer (`alife_human_abstract.cpp:86-88`).
+
+#### Gate — full pass (2026-07-27)
+
+Heaviest session run: 8 world entries, 193 mirror spawns, stash take-all
+(1293 spawned), 211 container reconciles, 12 corpse loots, a 476-item restock,
+**1517 possession transfers**, avatar inventories to 1952 items, trade both
+directions, transitions and save loads at several points.
+
+| metric | before this stage | after |
+| --- | --- | --- |
+| Identity lost per transition | 553 | **0** |
+| Identity lost per save load | silent + permanent | **0** |
+| Starved peer mints | 897 / 853 | **0** |
+| Peer session mints | 3583 | **352** |
+| Lease-grant drops | 677 | **0** (no refill ever requested) |
+| Adopt fallbacks | 171 | **9** |
+| Static-class fallbacks | 27–31 | **0** |
+| `reconcile FUZZY` | 5 | **0** |
+| `container-take` / `trade-buy FUZZY` | 0 | **0** |
+| `taken_at_ready` / `not_materialised` | 553 | **0 / 0** |
+| Contended intents | 0 | **0** |
+| Peer spawn collisions / crashes | — | **0 / 0** |
+
+`taken_at_load` also went 2330 → 0 (`ca3a3d93e`): a save load re-mints the whole
+bundle moments later, so re-reserving the outgoing world's ids was work undone
+immediately AND counted every coincidence as a collision — an alarming number
+next to `not_materialised=0`, in the one counter Wave 3/4 is judged on.
+
+**§2.1 re-audit — the melt has NOT happened, and that is the honest result.**
+`xrr_container_sync.cpp` 1454 → 1822 (+25 %), `xrr_trade_sync.cpp` 1141 → 1432
+(+26 %), because every stage added the id-keyed path *alongside* the fuzzy one and
+kept the latter until its telemetry read zero — the discipline that just told us
+five of six candidates must survive. The identity-arbitration subset Stage 5 could
+delete is ~126 lines (6.9 %), ~216 (11.9 %) counting deferred-state and TTL
+machinery. Not a third. §2.1's figure counted the broadcast-scheduling machinery
+Stage 3 explicitly ruled out of scope. **The melt is Stage 6's channel collapse.**
+
+#### Remaining before Wave 3/4 can delete `mirror_map`
+
+Both criteria are the two numbers, and the map now holds two named classes only:
+
+1. **Pre-grant peer mints (8 of 9 fallbacks, all `bolt`).** The lease grant answers
+   `CLIENT_READY`, which the peer sends at actor `net_Spawn` — so everything minted
+   during its world build draws from its own generator at low ids and collides with
+   the host's campaign range. Bolts are the symptom, not the class. Proposed fix:
+   a **starter pool on `LOAD_LEVEL`**, the one message that reaches the peer before
+   `net_start2` (which is why the gear bundle rides it). Closes the whole pre-grant
+   class without needing to identify each minter. Wire change → proto bump +
+   netproto pass. NOT built.
+2. **`mlr_strelok_item_01` (1 per session)** — one quest item at 18047 where the host
+   wants `matches`. Deterministic, self-healing, one row. Recommend accepting.
+
+Also NOT done, both audited and small: deleting the dead C++ trade-capture path
+(`s_trade_capture` / `xrr_trade_capture_item` / `xrr_trade_commit` — removes two
+engine-file edits; `CUIGameSP::StartTrade` returns at UIGameSP.cpp:184 because
+`ui_inventory.script:62-67` sets `flags.ret = true` unconditionally and `mmTrade`
+is set only at :191), and removing the `xrr_on_actor_item_take` mirror-map erase
+now that `release_all` is gone — its surviving effect is to delete the proof that
+an adopt-failed item's identity was never shared, so `from_item` reports the local
+id as shared afterwards.
+
 ### Stage 6 — peer actions become requests: the vanilla routing model
 
 **Supersedes the original Stage 6 (first-wins arbitration + revocation), user
@@ -1661,6 +1816,30 @@ pre-Stage-1 machinery. Settlement ships only as part of Track B, where the
 real inventory would otherwise widen the window.
 
 ## 5. Wave 1 residuals — elimination mechanics (and what to re-measure)
+
+**MEASURED 2026-07-27 (Stage 5 gate, heaviest session: 8 world entries, 193
+mirror spawns, 1293-item stash take-all, 476-item restock, 1517 transfers).
+These are Wave 3/4's entry criteria, and they are met except where noted:**
+
+| Wave 1 counter | then | now |
+| --- | --- | --- |
+| Adopt fallbacks per session | 171 | **9** — 8 `bolt` (pre-grant mints), 1 `mlr_strelok_item_01` |
+| Starvation counter | 897 / 853 | **0** |
+| Lease-refill drops after QuickLoad | 677 | **0** — no refill was requested at all; ~650 of 2048 drawn in the busiest entry |
+| Peer session mints | 3583 | **352** |
+| Deterministic static-class fallbacks | 27–31 | **0** |
+| Acquired-item identity loss per transition | 553 | **0** |
+| …per save load | silent, permanent | **0** |
+
+The three big movers were not the ones this section anticipated: the ordering of
+`STATIC_LIVE_SET` against the join sweeps, moving the gear reservation to the
+alife-load seam, and — dominating everything — the temp-CSE id leak, which cost
+one leased id per ADOPTED item and so scaled with how *well* adoption worked.
+
+**Still non-zero, and the only structural item left:** peer mints that happen
+before the lease grant arrives (the grant answers `CLIENT_READY`, which the peer
+sends at actor `net_Spawn`). Proposed fix is a starter pool carried on
+`LOAD_LEVEL` — see Stage 5 §Remaining.
 
 - **§4.1 pickup leak — eliminated by construction.** The host never frees a
   possessed id (transfer, not destroy), so it can never re-mint it while the
