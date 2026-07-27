@@ -3,10 +3,16 @@
 Status (2026-07-27): **Waves 0, 0.5 and 1 SHIPPED; Wave 2 Stages 0–5 SHIPPED and
 CLOSED. Proto 65.** Branch `refactor/shared-id-space-refactor` (renamed from
 `refactor/shared-id-space-wave-0`) in the MAIN working copy — **never push, the
-design is private.** Remaining: Wave 2 **Stage 6** (the vanilla routing model),
-then Waves 3/4 (collapse the translation call sites, delete `mirror_map`).
-**Wave 4's entry criterion — sustained zero adopt fallbacks — is MET for two
-players**; the outstanding gate is a three-player session (see
+design is private.**
+
+**Ordering REVISED 2026-07-28 after the three-machine gate — see §7 "Ordering".**
+Short form: death-drop suppression → **Waves 3+4** (item-side collapse + map
+deletion, already earned) → **Wave 6** (the re-parent verb, NEW) → **Wave 5**
+(creature/avatar adoption, sync-uid deleted) → **Wave 2 Stage 6** (routing,
+last, because it depends on Wave 6). The earlier "Stage 6, then Waves 3/4"
+reading is superseded. **Wave 4's entry criterion — sustained zero adopt
+fallbacks — is MET for two players and is one fix away at three** (the
+death-drop double-publish; the three-player gate itself is DONE, see
 `xrr_multipeer_log_analysis_prompt.md`). Live status detail lives in
 `xrr_track_b_possession.md`; treat THAT as canonical for Wave 2 and this file as
 the design rationale.
@@ -730,6 +736,8 @@ Peer-local (fresh, pool-drawn per §3.3.4 — never referenced by host-canonical
   on items it does not own and forwards the intent instead, which is what
   vanilla MP clients already do and what the shared id space finally makes
   replayable. Replaced the earlier first-wins-arbitration design.
+  **Stage 6 is now ordered LAST and depends on Wave 6 (2026-07-28)** — see the
+  ordering block after Wave 6 below.
   Original scope line: avatar real
   inventories + transfer flows (pickup/drop first, then container/trade),
   INV_ITEM_OP re-key (proto bump), refresh-on-transfer-out, `flCanSave`
@@ -739,14 +747,108 @@ Peer-local (fresh, pool-drawn per §3.3.4 — never referenced by host-canonical
 - **Wave 3 — collapse translation call sites.** Per-domain
   `resolve`/`wire_id` calls become direct `net_Find` (helpers as thin
   identity wrappers first). Gate: same test matrix green.
+  *(2026-07-28: **READY** — nothing blocks this but the Wave 4 criterion below.
+  Ships together with Wave 4 as the item-side deletion.)*
 - **Wave 4 — delete the map** (and `WORLD_ITEM_LINK_LOCAL`, and the fallback
   mint path) once field sessions show zero fallback logs. Keep the probe
   forever. *(2026-07-27: `WORLD_ITEM_LINK_LOCAL` already died in Stage 2, retired
   in place as `XRR_RETIRED_0x60`. The zero-fallback criterion is **MET for two
   players** — sustained 0 across the closing gates. Not yet demonstrated with a
   third machine, which is the one thing standing between here and Wave 4.)*
-- **Wave 5 (optional, separate design):** NPC mirrors reserve host IDs too
-  (sync-uid retained as identity key).
+  *(2026-07-28: **three-machine gate run DONE** — 1 adopt fallback per peer,
+  single cause, root-caused. On NPC death the engine drops the active weapon, so
+  for ~40 ms it is free-standing on the host; the host broadcasts
+  `WORLD_ITEM_SPAWN` for it and then re-parents it into the corpse, sending the
+  corpse contents 280 ms later. The peer is therefore told to CREATE an item it
+  already holds at the host's own id (adopted from the NPC-inventory snapshot
+  channel) — `xrr_adopt_host_id` only asks "is the id free", never "is the
+  occupant this same item", so it counts a refusal and mints a phantom
+  duplicate. **Not an identity failure — a redundant delivery.** Suppress the
+  transient (`xrr_suppress_world_item` + `is_pending_death_drop`, both already
+  exist) and the criterion is met at three machines. **That fix is the only
+  thing standing between here and Waves 3+4.**)*
+- **Wave 5 — creature + avatar mirrors adopt host IDs.** ~~(optional, separate
+  design; sync-uid retained as identity key)~~ **Amended 2026-07-28 (user): no
+  longer optional, and the sync-uid DIES with it.** The uid was a hardening
+  mechanism for id *correlation* — a second identity key, needed because a
+  peer's local ids were arbitrary. Under adoption there is nothing to correlate,
+  and keeping it is two identity keys for one concept.
+  - **Dies:** `m_host_to_client` / `m_client_to_host` / `m_dead_host_to_client`,
+    `uid_of_client`.
+  - **Survives, because it was never about ids:** the mirror *set*
+    (`xrr_is_mirror_npc` — "is this a host-owned clone" is a different question
+    from "what is its id", and it is the most-used predicate in the whole
+    engine-injection layer), the per-mirror AI-delta state, torch/prop lifecycle.
+  - **Deliverable that must not lapse with the uid:** the uid's *second* job was
+    recycling detection — the host frees id N and later mints it for something
+    else. Shared ids make that hazard invisible rather than detectable. Replace
+    it the way the item side did — **invariant plus detector** (host is sole
+    minter, adoption verified at spawn, adopt-over-live logged) — NOT with
+    another correlation. Same lesson as the vanilla `safe_release_manager`
+    recycled-id defect found in the Stage 3 gate.
+  - **Risk:** adoption arrives on the highest-churn path in the mod (cone-driven
+    mirror spawn/despawn), where today it *cannot* fail because it does not
+    happen. Build the detector with it, not after it.
+  - **Payoff is legibility, not capacity.** The lease peaks at ~12 % draw and
+    mirrors are most of that, so this makes an idle pool idler. What it buys is
+    that one NPC stops reading as `parent=42675` on one peer and `parent=31613`
+    on another — which is what made the 2026-07-27 multi-peer triage expensive.
+- **Wave 6 — the re-parent verb.** NEW 2026-07-28; no design doc yet. A
+  peer-side primitive: *given a host item id the peer already holds and a
+  destination it can resolve, move the existing entity there* — instead of
+  destroying the local copy and letting another channel spawn a fresh one.
+  - **Origin:** the death-drop case above is one instance of a general defect —
+    the world-item channel's REMOVE arm already refuses to act on a parented
+    item (`WorldItemRemove BLOCKED … not a free-standing item`) while its SPAWN
+    arm has no matching "I already have this" check. The asymmetry is the bug.
+  - **The signature takes HOST ids and resolves internally.** That single
+    decision is what makes Wave 5's deletion of the resolver a body edit rather
+    than a call-site sweep. Callers must never pass local ids.
+  - **Prove it on the corpse path first** — that destination is already resolved
+    and `reconcile_container` already demonstrates the semantics (`kept=7`).
+    Then convert the remaining destinations **one channel at a time, each with
+    its own gate**: peer-relay takes, host pickups, container put/take, trade
+    seen by a third machine, and — the biggest and least obvious — the NPC
+    inventory snapshot, which today does a **clear + respawn of the entire
+    inventory** (`xrr_npc_inventory.cpp:129`) where `reconcile_container`
+    already shows the keep / move / spawn-only-what-is-new shape.
+  - **Not a mechanical sweep.** Some destinations may have a real reason to
+    release rather than move; each conversion can also delete a compensating
+    mechanism rather than just changing a call.
+  - **Measure of success is deletion, not addition:** `reanchor_task_item`
+    (`xrr_patch_quests.script:224`, which exists *only* because "every
+    host→peer→host transfer respawns the item under a new id"), the
+    mirror-weapon fallback spawn, the sender-exclusion suppression layer,
+    `s_pending_release`'s multiclick guard. Log signature: `[LSS] Spawning
+    object` for things that already existed approaches zero, and reconciles
+    shift from `spawned=N` toward `kept=N`.
+
+### Ordering (agreed 2026-07-28)
+
+1. **Death-drop suppression** — the live defect; restores zero fallbacks at
+   three machines. Few lines, existing seam.
+2. **Waves 3 + 4** — the item-side call-site collapse and map deletion. Already
+   scoped and already earned; do NOT let them queue behind new design work.
+3. **Wave 6** — the verb, gated on the corpse path.
+4. **Wave 5** — creature/avatar adoption, uid deleted, detector built with it.
+5. **Wave 2 Stage 6** — the vanilla routing model, last.
+
+**The one hard dependency.** Stage 6 makes the originator receive its own action
+through the same broadcast everyone else gets — it *stops excluding the sender*.
+If the receive path is still destroy+create, that turns every peer take into a
+churn event, where today acting locally moves the entity correctly. **Stage 6
+without Wave 6 is a regression**, which is why routing is last rather than
+merely late.
+
+**What is NOT ordered here, deliberately.** Waves 3/4 and Wave 5 delete two
+*different* maps — the item `mirror_map` and the creature registry — on
+independent schedules, and neither is a prerequisite for the verb, which needs
+destinations to be *resolvable*, not *identical*. Quest give-in splits the same
+way: its item half is Wave 6 payoff (`reanchor_task_item` dies), but its
+counter half (`actor_has_item` / `_amount` / `_count` wraps,
+`xrr_patch_quests.script:1082-1099`) is the **actor-singleton** class, not the
+identity class — it belongs with `docs/plans/xrr_nearest_player_actor_gates.md`
+and its §4.2 slice, and shared ids do nothing for it.
 
 ## 8. Risks / open questions
 

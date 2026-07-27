@@ -1574,7 +1574,45 @@ failure would trip in the hundreds.
 **Wave 3/4 entry criterion is therefore MET for two players.** The remaining gate
 is the three-player session — see `xrr_multipeer_log_analysis_prompt.md`.
 
+#### Three-machine gate — DONE 2026-07-28 (host + 2 peers, three sessions)
+
+Two defects found and fixed, both multi-peer-only, both re-gated
+(`a3961a880` join `is_ready` gate, `500103bbc` own system PDA + colocation
+guard; no proto bump). Session 3 added NPC kills/looting and a deliberate lease
+drain attempt: 10 deaths → 10 corpse reconciles per peer all
+`adopt_fail=0 fuzzy=0`, 79 box reconciles per peer, 1784 possession transfers,
+9 peer→peer gifts all `moved=1`, contention 0, gear census all 0, 0 crashes.
+
+**One fallback class survives, and it is NOT an identity failure.** On NPC death
+the engine drops the active weapon, so it is free-standing on the host for
+~40 ms; the host broadcasts `WORLD_ITEM_SPAWN` for it, then re-parents it into
+the corpse and sends the corpse contents 280 ms later. The peer already holds
+that weapon at the host's own id (adopted from the NPC-inventory snapshot
+channel), so the ground spawn tries to adopt an id the peer holds **for the same
+logical item** — `xrr_adopt_host_id` only asks "is the id free", never "is the
+occupant this same item" — and mints a phantom duplicate. Deterministic (both
+peers, same host id, same millisecond), 1 per corpse-with-active-weapon.
+Fix is host-side suppression of a transient it immediately undoes; that unblocks
+Waves 3+4.
+
+**The lease could not be dried out, for a structural reason:** peak draw 251 of
+2048 (12.3 %), 0 starved, no refill ever requested, and the pool is **cleared
+and re-granted at every world unload** — so every transition or save-load resets
+the drain. Draining needs ~2048 mints inside ONE world entry. The refill path
+and the lease sender-identity checks therefore remain unexercised.
+
 ### Stage 6 — peer actions become requests: the vanilla routing model
+
+> **ORDERING, 2026-07-28: Stage 6 is LAST, and it now has a hard prerequisite —
+> Wave 6, the peer-side re-parent verb** (see `xrr_shared_id_space.md` §7).
+> Stage 6's whole mechanism is that the originator stops acting locally and
+> receives the result through the same broadcast everyone else gets — *you just
+> stop excluding the sender*. If the receive path is still destroy+create, that
+> turns every peer take into an entity-churn event, where today acting locally
+> moves the entity correctly. **Stage 6 built before the verb is a regression,
+> not merely an early one.** With the verb in place, the receive path becomes
+> equivalent to what local action already does and Stage 6 reduces to pure
+> routing.
 
 **Supersedes the original Stage 6 (first-wins arbitration + revocation), user
 decision 2026-07-26.** That design tried to make a speculative local action

@@ -176,6 +176,16 @@ ratio is unaffected.
   functions reference `db.actor` / the actor param (e.g. `actor_inside_zone`,
   `xr_conditions.script:793`). That is a larger, separate slice and is **not**
   required for the P2 goal — P2 names are gated by *switch* conditions.
+  **This slice owns quest give-in counters (noted 2026-07-28).**
+  `xrr_patch_quests.script:1082-1099` already wraps `actor_has_item`,
+  `actor_has_item_amount` and `actor_has_item_count` for a team view, plus
+  `PASS_FUNCTORS` — three of the 298, patched by name, i.e. the same
+  whack-a-mole this plan replaces for switch conditions. It was considered for
+  the shared-id wave and correctly excluded: shared ids do nothing for an
+  actor-singleton read. (The *item-movement* half of quest give-in **is** id
+  work — `reanchor_task_item`, `xrr_patch_quests.script:224`, exists only
+  because transfers respawn items under new ids, and dies with Wave 6's
+  re-parent verb. Two halves, two subsystems.)
 - **P3 `{~N}` randomness** (21 names, 2 files) — separate fix.
 - **The per-tick info coalescer** — complementary, see §8.
 - **GAMMA overlays** — corpus numbers are base Anomaly only.
