@@ -162,6 +162,12 @@ void xrr_inject_peer_gear()
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
 
+    // New world, new generator. Must precede the stash apply below so a lease
+    // reserved into THIS generator is stamped with THIS generation — the stamp
+    // is what stops peer_clear_lease_pool freeing a stale pool into a world
+    // that was swapped underneath it (vfFreeID heap corruption, 2026-07-27).
+    xrr::idspace::peer_note_world_built();
+
     // Capture the virgin frontier HERE — unconditionally, bundle or not. This
     // is the one instant the peer's generator holds exactly its bootstrap
     // allocation: Connect has loaded all.spawn, SLS_Default hasn't run, and the

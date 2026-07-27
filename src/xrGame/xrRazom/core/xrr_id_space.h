@@ -115,8 +115,18 @@ namespace idspace
     void peer_drop_stashed_lease();   // session end — see the .cpp for why solo cares
 
     // Peer side: drop the pool (world unload / session end). Reservations die
-    // with the generator; this only clears the bookkeeping.
+    // with the generator; this only clears the bookkeeping. Undrawn ids are
+    // FreeID'd back ONLY when the pool was granted against the CURRENT world's
+    // generator (world-generation stamp) — freeing them into a rebuilt one is
+    // the unchecked-vfFreeID heap corruption (CTD 2026-07-27: a rogue local
+    // transition swapped the world under a live pool; session end then freed
+    // 1711 stale ids into the new generator).
     void peer_clear_lease_pool(const char* reason);
+
+    // Bump the world generation. Called from xrr_inject_peer_gear — i.e. every
+    // CLevel::net_start2, which every rebuilt world passes through and a
+    // kept-alive world does not.
+    void peer_note_world_built();
 
     // Peer's virgin frontier block for the CLIENT_READY report. This is the
     // ORIGINAL bootstrap frontier, captured once per world lineage — NOT the
@@ -148,4 +158,6 @@ u16 xrr_lease_draw();
 // RPC readers (wired in xrr_net_rpc.cpp's dispatch switch).
 struct XrrReader;
 void xrr_handle_id_lease_grant(XrrReader& rd);    // peer
-void xrr_handle_id_lease_refill(XrrReader& rd);   // host
+// sender_conn is the HSteamNetConnection (u32) the message arrived on — the
+// authenticated identity; the payload netid is only a claim.
+void xrr_handle_id_lease_refill(XrrReader& rd, u32 sender_conn);   // host

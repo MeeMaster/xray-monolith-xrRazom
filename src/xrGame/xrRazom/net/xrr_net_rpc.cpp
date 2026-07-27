@@ -723,7 +723,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_DESTROYABLE_HIT:   xrr_handle_peer_destroyable_hit(rd); break;
     case XrrMsgType::DESTROYABLE_DESTROY:    xrr_handle_destroyable_destroy(rd); break;
     case XrrMsgType::ID_LEASE_GRANT:         xrr_handle_id_lease_grant(rd); break;
-    case XrrMsgType::ID_LEASE_REFILL:        xrr_handle_id_lease_refill(rd); break;
+    case XrrMsgType::ID_LEASE_REFILL:        xrr_handle_id_lease_refill(rd, sender); break;
     case XrrMsgType::STATIC_RELEASED:        xrr_handle_static_released(rd); break;
     case XrrMsgType::STATIC_LIVE_SET:        xrr_handle_static_live_set(rd); break;
     case XrrMsgType::EXPLOSIVE_EXPLODE:      xrr_handle_explosive_explode(rd); break;

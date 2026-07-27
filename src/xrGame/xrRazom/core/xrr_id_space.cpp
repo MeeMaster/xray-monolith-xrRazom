@@ -12,6 +12,7 @@
 
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
+#include "../player/xrr_player_manager.h"   // netid_by_conn (refill sender check)
 #include "xrr_buf.h"
 
 #include <algorithm>
@@ -242,6 +243,12 @@ namespace
     // Peer: draw pool. Every ID here is already reserved in the local
     // generator (reserve-at-grant). Popped from the back.
     std::vector<u16> s_peer_pool;
+    // World-generation stamp: which world's generator the pool's reservations
+    // live in. Bumped at every net_start2 (peer_note_world_built); a mismatch
+    // at clear time means the world was swapped under the pool and the
+    // reservations died with the old generator — forget, never free.
+    u32 s_world_gen      = 0;
+    u32 s_pool_world_gen = 0;
     // LOAD_LEVEL-carried lease, held until the world it belongs to is built.
     // Deliberately NOT cleared by peer_clear_lease_pool: that runs at the unload
     // of the world we are leaving, and this batch belongs to the next one.
@@ -554,6 +561,7 @@ void xrr::idspace::peer_apply_lease_grant(const u16* ids, u32 count)
         s_peer_pool.push_back(id);
         ++accepted;
     }
+    s_pool_world_gen = s_world_gen;   // reservations live in THIS generator
     s_peer_pool_granted_total += accepted;
     s_peer_refill_in_flight = false;
     Msg("[xrRazom][idspace] lease grant: %u/%u ids accepted, pool=%u",
@@ -598,13 +606,31 @@ void xrr::idspace::peer_clear_lease_pool(const char* reason)
     // reservations so they don't linger as dead weight and spam
     // "already taken locally" drops on the next grant. On a world unload the
     // server is already gone and this loop naturally skips.
-    if (xrServer* srv = xrr_server())
-        for (u16 id : s_peer_pool)
-            srv->FreeID(id, 0);
+    //
+    // Generation guard: only free into the generator the grant reserved in.
+    // A world swapped under a live pool (rogue local transition, 2026-07-27)
+    // leaves the server PRESENT but REBUILT — freeing 1711 stale ids into it
+    // overran the block free-lists (vfFreeID is unchecked) and corrupted the
+    // heap. Mismatch → the reservations died with the old generator; forget.
+    if (s_pool_world_gen == s_world_gen)
+    {
+        if (xrServer* srv = xrr_server())
+            for (u16 id : s_peer_pool)
+                srv->FreeID(id, 0);
+    }
+    else if (!s_peer_pool.empty())
+        Msg("![xrRazom][idspace] lease pool: %u undrawn ids belong to a PREVIOUS world "
+            "(gen %u != %u) — forgotten, not freed",
+            (u32)s_peer_pool.size(), s_pool_world_gen, s_world_gen);
     s_peer_pool.clear();
     s_peer_pool_granted_total = 0;
     s_peer_starved_mints = 0;
     s_peer_refill_in_flight = false;
+}
+
+void xrr::idspace::peer_note_world_built()
+{
+    ++s_world_gen;
 }
 
 u32 xrr::idspace::peer_virgin_frontier_block()
@@ -697,10 +723,25 @@ void xrr_handle_id_lease_grant(XrrReader& rd)
         xrr::idspace::peer_apply_lease_grant(ids.data(), (u32)ids.size());
 }
 
-void xrr_handle_id_lease_refill(XrrReader& rd)
+void xrr_handle_id_lease_refill(XrrReader& rd, u32 sender_conn)
 {
-    const u64 netid  = rd.r_u64();
-    const u16 wanted = rd.r_u16();
+    const u64 claimed = rd.r_u64();
+    const u16 wanted  = rd.r_u16();
     if (!rd.good()) return;
-    xrr::idspace::host_refill_lease(netid, wanted);
+
+    // The payload netid is a claim; the connection is the identity. A stale or
+    // confused peer naming another peer's netid here would refill — and via the
+    // per-entry free-first lifecycle, could free — someone else's lease.
+    XrrNetManager* mgr = XrrNetManager::get();
+    XrrPlayerManager* pm = mgr ? mgr->get_player_manager() : nullptr;
+    const u64 sender_netid = pm ? pm->netid_by_conn(sender_conn) : 0;
+    if (!sender_netid)
+    {
+        Msg("![xrRazom][idspace] lease refill from an unregistered connection — ignored");
+        return;
+    }
+    if (sender_netid != claimed)
+        Msg("![xrRazom][idspace] lease refill claims netid %llu but the sender is %llu — using the sender",
+            claimed, sender_netid);
+    xrr::idspace::host_refill_lease(sender_netid, wanted);
 }
