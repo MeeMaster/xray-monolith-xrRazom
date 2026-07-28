@@ -865,13 +865,12 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
     for (const XrrItemSnapshot& s : host_items)
     {
         if (s.item_id == u16(-1)) continue;
-        const u16 mapped = xrr_host_to_local_item_id(s.item_id);
-        host_named_local.insert(mapped != u16(-1) ? mapped : s.item_id);
+        host_named_local.insert(s.item_id);
     }
 
-    // Pass 1 — pair by SHARED id (identity, or a fallback mirror the map
-    // translates). This is what makes a take-all burst of twenty identical
-    // ammo boxes trivially correct.
+    // Pass 1 — pair by SHARED id. Wave 4: the id the host names IS the local id,
+    // so the pairing is a direct lookup. This is what makes a take-all burst of
+    // twenty identical ammo boxes trivially correct.
     xr_set<u16>  matched_peer;
     xr_vector<XrrItemSnapshot*> unmatched_host;
     unmatched_host.reserve(host_items.size());
@@ -881,12 +880,10 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
         u16 want = u16(-1);
         if (s.item_id != u16(-1))
         {
-            const u16 mapped = xrr_host_to_local_item_id(s.item_id);
-            const u16 cand   = (mapped != u16(-1)) ? mapped : s.item_id;
-            auto sec_it = peer_sec.find(cand);
-            if (sec_it != peer_sec.end() && !matched_peer.count(cand)
+            auto sec_it = peer_sec.find(s.item_id);
+            if (sec_it != peer_sec.end() && !matched_peer.count(s.item_id)
                 && xr_strcmp(sec_it->second.c_str(), s.section.c_str()) == 0)
-                want = cand;
+                want = s.item_id;
         }
         if (want == u16(-1)) { unmatched_host.push_back(&s); continue; }
 
@@ -922,13 +919,11 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
                     static_cast<u32>(unmatched_host.size()) - XRR_DIAG_MAX_LINES);
                 break;
             }
-            const u16 mapped = xrr_host_to_local_item_id(s->item_id);
             const CALifeSimulator* al = ai().get_alife();
             CSE_Abstract* se = (al && s->item_id != u16(-1))
                 ? al->objects().object(s->item_id, true) : nullptr;
-            Msg("[xrRazom][diag]   unmatched host_id=%u sec=%s mapped_local=%u "
-                "local_cse=%s local_parent=%u",
-                s->item_id, s->section.c_str(), mapped,
+            Msg("[xrRazom][diag]   unmatched host_id=%u sec=%s local_cse=%s local_parent=%u",
+                s->item_id, s->section.c_str(),
                 se ? se->s_name.c_str() : "<none>", se ? se->ID_Parent : u16(-1));
         }
     }
@@ -943,8 +938,8 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
     // fallbacks on one restock, and this copy fired 5 times in the Stage 5
     // measurement session — every one of them mis-pairing a host item onto a
     // stale local ghost (a mirror NPC's fallback-spawned weapon that the host had
-    // replaced, an ammo box the host had destroyed and re-minted). Pass 2 also
-    // records no mirror_map translation, so each mis-pair left `from_item`
+    // replaced, an ammo box the host had destroyed and re-minted). And a mis-pair is
+    // permanent: nothing records that the two ids differ, so `from_item` keeps
     // reporting a local id as shared — the refused-intent dupe class.
     //
     // Named ids go to pass 3 instead: it spawns them and adopts the host id, and
@@ -988,9 +983,9 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
 
     // Pass 3 — surplus host items: spawn, adopting the host id so the mirror
     // shares identity from birth (the §6 "not routable" row becomes routable
-    // here, by design). A failed probe keeps the fresh mint and records the
-    // mirror_map translation, which is what makes from_item report 0xFFFF for
-    // this item later.
+    // here, by design). A failed probe keeps the fresh mint, identity-less: the
+    // item is there and lootable, but the host cannot name it, and a take of it
+    // is refused loudly rather than resolved by guesswork.
     for (XrrItemSnapshot* s : unmatched_host)
     {
         if (s->section.empty()) continue;                    // consumed by pass 2
@@ -1008,8 +1003,6 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
             Msg("[xrRazom][diag]   spawn #%u sec=%s host_id=%u adopt=%u -> got=%u into=%u",
                 spawned, s->section.c_str(), s->item_id, adopt,
                 static_cast<u32>(se->ID), local_id);
-        if (s->item_id != u16(-1) && se->ID != s->item_id)
-            xrr_mirror_map_record(s->item_id, static_cast<u16>(se->ID));
         xrr_defer_item_props(se->ID, std::move(*s), local_id);
     }
 
@@ -1044,7 +1037,6 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
         else if (released == XRR_DIAG_MAX_LINES)
             Msg("[xrRazom][diag]   (+more surplus releases, capped at %u)", XRR_DIAG_MAX_LINES);
 
-        xrr_mirror_map_erase_local(id);
         container_release_item(id);
         ++released;
     }
@@ -1151,17 +1143,10 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
 
     if (action == 0) // TAKE
     {
-        // Resolve the id the sender named, inside the container it named. The
-        // host reads it verbatim (the wire id IS its entity); a peer relaying
-        // someone else's take translates through the mirror map first, for the
-        // items whose adoption fell back.
-        u16 wire = snap.item_id;
-        if (!on_host && wire != u16(-1))
-        {
-            const u16 mapped = xrr_host_to_local_item_id(wire);
-            if (mapped != u16(-1)) wire = mapped;
-        }
-        const u16 id = container_item_by_id(local_cont_id, wire, snap.section.c_str(),
+        // Resolve the id the sender named, inside the container it named. Wave 4:
+        // both machines read it verbatim — the wire id IS the entity on either
+        // side, so a relay no longer needs a translation step of its own.
+        const u16 id = container_item_by_id(local_cont_id, snap.item_id, snap.section.c_str(),
                                             "container-take", /*report_contention=*/on_host);
         if (id != u16(-1))
         {
@@ -1176,7 +1161,6 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
                 Msg("![xrRazom][possess] container-take: %s(%u) -> avatar %u FAILED — "
                     "legacy destroy, identity lost", snap.section.c_str(), id, taker_avatar_id);
             }
-            xrr_mirror_map_erase_local(id);
             container_release_item(id);
             return;
         }
@@ -1244,16 +1228,14 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
 
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
         // Peer side (and the host's fallback): adopt the id the snapshot names so
-        // the mirror shares identity; a failed probe keeps the old fresh-mint plus
-        // a mirror_map record, which is what makes from_item report 0xFFFF for it.
+        // the mirror shares identity; a failed probe keeps the old fresh-mint,
+        // identity-less (xrr_adopt_host_id logs it).
         const u16 adopt = xrr_adopt_host_id(snap.item_id, snap.section.c_str());
         CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
                                                         local_cont_id, adopt);
         if (se)
         {
             xrr_defer_item_props(se->ID, snap, local_cont_id);
-            if (snap.item_id != u16(-1) && se->ID != snap.item_id)
-                xrr_mirror_map_record(snap.item_id, static_cast<u16>(se->ID));
             // This item entered the box via a tracked CONTAINER_DELTA PUT (already
             // broadcast to peers). Mark it so the GE_OWNERSHIP_TAKE that fires when
             // it materializes doesn't trigger a redundant full-contents push.

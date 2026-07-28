@@ -86,7 +86,6 @@ void xrr_erase_monster_ability_state(u16 client_id)
 #include "ai/monsters/zombie/zombie.h"
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "../Include/xrRender/animation_motion.h"
-#include "../sync/xrr_mirror_map.h"
 #include "../sync/xrr_sync_uid.h"   // xrr_uid_for_host_id (monster control-edge send)
 #include "../core/xrr_buf.h"
 #include <cstring>

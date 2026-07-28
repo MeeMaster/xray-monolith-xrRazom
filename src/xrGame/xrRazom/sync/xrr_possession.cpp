@@ -246,15 +246,13 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
     }
 
     // ── Duty 1: resolve through xrr_server_entity, not the alife registry ────
-    // mirror_map translation first (host and peer id pools overlap, so identity
-    // net_Find can hit an unrelated local object), then the server entity. The
+    // The id is the entity (Wave 4), but WHERE we look it up still matters: the
     // engine's non-alife NPC bolt is a real parented server entity with NO
     // registry entry (xrr_entity_release.cpp:49-55), so a registry-only resolve
     // — which is what try_link_existing_world_item does (xrr_world_items.cpp:758)
     // — never sees that class at all. It is ordinary lootable shared loot and
     // the verb must be able to move it.
-    const u16 mapped   = xrr_host_to_local_item_id(host_item_id);
-    const u16 local_id = (mapped != u16(-1)) ? mapped : static_cast<u16>(host_item_id);
+    const u16 local_id = static_cast<u16>(host_item_id);
 
     CSE_Abstract* se_abs = xrr_server_entity(local_id);
     CSE_ALifeObject* se  = se_abs ? smart_cast<CSE_ALifeObject*>(se_abs) : nullptr;
@@ -357,8 +355,8 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
         // at. Identity last is what keeps dest 0 from meaning "my own actor",
         // and what stops an overlapping id pool aliasing an unrelated local
         // object. The stash arm mirrors xrr_reconcile_container's own resolve
-        // (:747-750): a runtime stash anchor is peer-locally minted, so neither
-        // identity nor the item map can reach it.
+        // (:747-750): a runtime stash anchor is peer-locally minted, so identity
+        // cannot reach it.
         const u16 dest_host = static_cast<u16>(dest_host_id);
         dest_local = mgr->mirrors().client_id_including_dead(dest_host);   // NPC mirror / corpse
         if (dest_local == u16(-1))
@@ -366,9 +364,7 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
         if (dest_local == u16(-1))
             dest_local = XrrPdaSync::stash_local_id(dest_host_id);         // runtime stash anchor
         if (dest_local == u16(-1))
-            dest_local = xrr_host_to_local_item_id(dest_host_id);          // mapped container mirror
-        if (dest_local == u16(-1))
-            dest_local = dest_host;                                        // identity (static box)
+            dest_local = dest_host;                                        // identity (box / mirror)
 
         if (dest_local == my_id)
         {
@@ -510,14 +506,10 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
     if (to_world)
         xrr_queue_world_item_fixup(local_id, *world_pos);
 
-    // ── Duty 6: write the N→N mirror_map row ─────────────────────────────────
-    // The arm this verb will eventually replace does (:774), and writing nothing
-    // is a BEHAVIOUR change, not an omission: xrr_handle_world_item_remove's
-    // mapped path (:896) would miss, and xrr_handle_join_explosives_auth's skip
-    // test (:1035) would stop skipping. Generalised from that site's literal
-    // identity write — local_id IS host_item_id whenever identity holds, and
-    // when it does not, this preserves the translation instead of breaking it.
-    xrr_mirror_map_record(host_item_id, local_id);
+    // Duty 6 (the N→N mirror_map row) is GONE with Wave 4, and its two consumers
+    // went with it: xrr_handle_world_item_remove resolves the id directly now,
+    // and xrr_handle_join_explosives_auth's mirror-skip was deleted because an
+    // identity mirror matches the host's set on its own.
 
     Msg("[xrRazom][possess] move %s(host %u/local %u): parent %u -> %u%s%s",
         se_abs->s_name.c_str(), host_item_id, local_id, cur_parent, want_parent,
@@ -652,23 +644,12 @@ void xrr_spike_move(const char* args)
         return;
     }
 
-    // The verb speaks HOST ids. Translate back through the same map it uses, so
-    // the spike exercises the real resolve path rather than shortcutting it.
-    const u32 host_item = xrr_local_to_host_item_id(best_item);
-    const u32 arg_id    = host_item ? host_item : best_item;
-
-    // Unmapped item: we hand its LOCAL number over as a host id and rely on the
-    // verb's identity fallback. That is only sound while no OTHER item claims
-    // that number as its host id — otherwise the verb would resolve the map
-    // first and move a different entity, and the spike would report a success
-    // about the wrong item. Refuse rather than produce a misleading result.
-    if (!host_item && xrr_mirror_map_has_host(best_item))
-    {
-        Msg("![xrRazom][possess] spike_move: local item %u has no host mapping, but that number "
-            "IS another item's host id — the verb would resolve the map and move the wrong "
-            "entity. Refusing; name a host id explicitly.", best_item);
-        return;
-    }
+    // The verb speaks HOST ids, and since Wave 4 those are our ids: the item's
+    // own number IS what the host calls it. The one case this cannot cover is an
+    // item whose adoption fell back — it has no host id at all, and the spike
+    // will move it under a number the host does not know. That is visible in the
+    // log next to the adopt alarm for the same id.
+    const u32 arg_id = best_item;
 
     Msg("[xrRazom][possess] spike_move: mirror local=%u at %.1f m holds local item %u "
         "(host %u) -> ground (%.2f %.2f %.2f)",

@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_physics_sync.h"
+#include "xrr_mirror_map.h"       // xrr_resolve_host_id / xrr_wire_id_from_local
 #include "xrr_telekinesis_sync.h"
 #include "../core/xrr_perf_stats.h"
 #include "xrr_world_items.h"
@@ -171,7 +172,7 @@ static bool get_player_positions(XrrNetManager* mgr, xr_vector<Fvector>& out)
     return true;
 }
 
-// Thin shim — the actual resolve lives in xrr_mirror_map so destroyable_sync,
+// Thin shim — the actual resolve lives in xrr_mirror_map.cpp so destroyable_sync,
 // telekinesis_sync, and physics_sync share one canonical implementation.
 static CObject* resolve_object(u16 id) { return xrr_resolve_host_id(id); }
 
@@ -1093,8 +1094,7 @@ void xrr_handle_phys_impulse(XrrReader& rd, HSteamNetConnection sender)
     mgr->phys_broadcast().mark_interesting(obj->ID());
 
     // Host relays peer kicks to all other peers — keeps the wire_target as-is
-    // (it's the host-canonical id, which peers resolve back to their local id
-    // via resolve_object → xrr_host_to_local_item_id).
+    // (it's the host-canonical id, which names the same entity on every peer).
     if (mgr->is_host() && sender != k_HSteamNetConnection_Invalid)
     {
         XrrWriter w;

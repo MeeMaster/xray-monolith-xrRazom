@@ -221,7 +221,7 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
     // Its weapon is a real entity in its real inventory since Wave 2 Stage 1
     // (xrr_materialize_avatar_inventory), so a mint here would be a second copy
     // of a weapon the avatar already owns — at an id no peer will ever name, and
-    // with no mirror_map record, which is precisely what makes
+    // with no shared identity, which is precisely what makes
     // XrrItemSnapshot::from_item claim identity it does not have. The branch this
     // replaces existed to enrich such a copy from PeerDb so corpse loot looked
     // right; with a real inventory there is nothing to enrich.

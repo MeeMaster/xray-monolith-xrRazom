@@ -44,9 +44,10 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
 // NOTHING else: seven duties differ per machine, so this is a second function
 // rather than a de-gated shared one.
 //
-// host_item_id and dest_host_id are HOST ids; resolution is internal (mirror_map
-// translation → xrr_server_entity → section cross-check), so Wave 5's deletion
-// of the translation maps stays a body edit, not a call-site sweep.
+// host_item_id and dest_host_id are HOST ids — which, since Wave 4, are this
+// peer's ids too. Resolution is internal (xrr_server_entity → section
+// cross-check); it goes through the SERVER entity rather than the alife
+// registry because the engine's non-alife NPC bolt has no registry row.
 // dest_host_id == 0xffff → the world, and world_pos is then mandatory;
 // world_lvid / world_gvid place the item in the alife graph (0xffffffff / 0xffff
 // = keep whatever the engine's detach left there).
@@ -69,7 +70,7 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
 // without it the verb undoes itself one frame later), forces flCanSave = FALSE
 // (duty 3; the host's policy is the INVERSE), drops any tracked-weapon binding
 // on the moved entity (duty 4), queues the physics fixup on the world arm
-// (duty 5), and writes the N→N mirror_map row (duty 6).
+// (duty 5). Duty 6 (the N→N mirror_map row) died with the map in Wave 4.
 bool xrr_move_item(u32 host_item_id, u32 dest_host_id,
                    const Fvector* world_pos,
                    u32 world_lvid = u32(-1), u16 world_gvid = u16(-1));

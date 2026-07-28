@@ -644,19 +644,27 @@ static u16 lua_alife_server_to_local(XrrAlifeFacade*, u16 local_id)
 static u16 lua_alife_local_by_server(XrrAlifeFacade*, u16 server_id)
 { return M()->get_local_id_by_server_id(server_id); }
 
-// Peer-side: translate a HOST world-item id into this peer's local alife id via
-// the shared world-item mirror map (host runtime-spawned items get a fresh local
-// id on the peer).  Returns 0xFFFF when the host id isn't mapped.  Used by task
-// target resolution so a quest marker that names a host item id (e.g. the
+// Peer-side: resolve a HOST world-item id to this peer's local alife id. Wave 4
+// made that identity, so what is left is the PRESENCE half of the old answer:
+// 0xFFFF when this peer has no such object, which is what the Lua callers key
+// on (xrr_net_client.script, xrr_patch_radio.script both branch on it). Used by
+// task target resolution so a quest marker that names a host item id (e.g. the
 // "Recover the tracking device" device) anchors on the peer's local copy.
 static u16 lua_alife_local_item_by_host(XrrAlifeFacade*, u32 host_id)
-{ return xrr_host_to_local_item_id(host_id); }
+{
+    if (host_id > 0xFFFF || !g_pGameLevel) return u16(-1);
+    const u16 id = static_cast<u16>(host_id);
+    if (Level().Objects.net_Find(id)) return id;
+    const CALifeSimulator* alife = ai().get_alife();
+    if (alife && alife->objects().object(id, true)) return id;
+    return u16(-1);
+}
 
 // Peer-side: translate a local stash-anchor id (a deployed sleeping-bag / tent
 // bed the stash channel materialized) back to its host server id, so the peer
 // can forward a pack-up despawn to the host. Stash anchors live in the stash
-// channel's s_tracked map, not the world-item mirror map — GetServerIDByLocalID
-// (player proxies) and GetLocalItemIDByHostID (world items) both miss them.
+// channel's own s_tracked map — GetServerIDByLocalID (player proxies) and
+// GetLocalItemIDByHostID (world items) both miss them.
 // Returns 0 when the id isn't a tracked stash anchor.
 static u32 lua_alife_stash_host_id(XrrAlifeFacade*, u32 local_id)
 { return XrrPdaSync::stash_host_id(static_cast<u16>(local_id)); }
@@ -838,8 +846,8 @@ static void lua_world_send_pulse_anomaly(XrrWorldFacade*, pcstr level, float x, 
 // Peer: spawn a dynamic anomaly zone AT the host's id (proto 64). Lua has no
 // requested-id spawn path — alife():xrr_create_direct's 5th argument is the
 // PARENT — so the adopt has to happen here. Returns the local id, or 0 on
-// failure. A failed probe falls back to a fresh mint plus a mirror_map row,
-// exactly like every other adopting channel.
+// failure. A failed probe falls back to a fresh mint that carries no
+// identity, exactly like every other adopting channel.
 static u32 lua_world_spawn_dyn_anomaly(XrrWorldFacade*, pcstr section,
                                        float x, float y, float z,
                                        u32 lvid, u32 gvid, u32 host_id)
@@ -865,8 +873,6 @@ static u32 lua_world_spawn_dyn_anomaly(XrrWorldFacade*, pcstr section,
     if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
         ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
 
-    if (adopt == u16(-1))
-        xrr_mirror_map_record(host_id, se->ID);   // identity not shared — translate
     return se->ID;
 }
 

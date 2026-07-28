@@ -591,7 +591,7 @@ void MirrorRegistry::drain_pending_grenades()
             // Phase 1: spawn the grenade entity. Wave 1: adopt the host's
             // grenade id when free locally — PHYS_STATE_BULK / TELE_GRAB then
             // resolve by identity; on fallback (0xffff → fresh mint) Phase 2's
-            // mirror_map record carries the translation as before. Host-side
+            // fallback mint goes in the grenade link instead. Host-side
             // entries never reach Phase 1 (entity_id pre-filled by the handler).
             if (e.entity_id == 0)
             {
@@ -647,23 +647,21 @@ void MirrorRegistry::drain_pending_grenades()
 
                 if (e.host_grenade_id != 0 && mgr && !mgr->is_host())
                 {
-                    // Peer path: register host_id ↔ peer_local_id so host-
-                    // authoritative messages (PHYS_STATE_BULK, TELE_GRAB)
-                    // resolve to this entity; then seed push_kinematic_snapshot
-                    // with the just-activated throw state so the body Disable()s
+                    // Peer path: on a successful adopt this mirror IS at the
+                    // host's id and the resolvers need no help. Only a fallback
+                    // mint is a real translation, and only that goes in the link
+                    // table — the one place a non-identity id still lives.
+                    // Either way, seed push_kinematic_snapshot with the
+                    // just-activated throw state so the body Disable()s
                     // immediately and the first inbound PHYS_STATE_BULK becomes
                     // the second snapshot — interpolation begins one host tick
                     // later instead of letting local ODE drift independently.
-                    // Stage 4a: on a successful adopt this IS identity and the
-                    // resolvers need no help; only the fallback mint is a real
-                    // translation, so only that goes in the link table.
                     if (e.entity_id != u16(e.host_grenade_id))
                     {
                         xrr_grenade_link_record(e.host_grenade_id, e.entity_id);
                         Msg("[xrRazom][grenade] LINK (adopt failed) host=%u local=%u",
                             e.host_grenade_id, e.entity_id);
                     }
-                    xrr_mirror_map_record(e.host_grenade_id, e.entity_id);
 
                     CPhysicsShellHolder* psh =
                         smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();

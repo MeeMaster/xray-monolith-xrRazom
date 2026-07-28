@@ -369,7 +369,7 @@ public:
                             const xr_vector<u8>& payload);
     // Send grenade throw event to all peers (host → all peers).
     // grenade_id is the host-side flying CGrenade entity id so peers can
-    // record host_id ↔ peer_local_id in xrr_mirror_map after mirror spawn.
+    // record host_id ↔ peer_local_id in xrr_grenade_link after mirror spawn.
     void send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section,
                             Fvector origin, Fvector vel);
     // Send player grenade throw event. Sender is the local actor; receiver

@@ -32,16 +32,10 @@ static constexpr u8  HELI_EVT_EXPLODE = 2;
 // UpdateCL).  On a peer session every heli is a host-authoritative mirror.
 static xr_hash_map<u16, bool> s_helis;
 
-// Snapshot + pending-lifecycle maps are keyed by HOST (wire) id — that's what the
-// host puts in HELI_STATE / HELI_LIFECYCLE.  For a runtime/warfare heli the peer's
-// minted local id differs from the host id, so the two engine-facing getters
-// translate local→host via the shared mirror map (identity fallback for static
-// all.spawn helis where the ids already agree).
-static u16 host_id_for_local(u16 local_id)
-{
-    const u32 h = xrr_local_to_host_item_id(local_id);
-    return (h != 0) ? static_cast<u16>(h) : local_id;
-}
+// Snapshot + pending-lifecycle maps are keyed by HOST (wire) id — that's what
+// the host puts in HELI_STATE / HELI_LIFECYCLE. Wave 4: a mirror heli adopts the
+// host's id at mint, so a local id IS the key; the translating getter that stood
+// here is gone and the three call sites index with the id directly.
 
 // Peer-side snapshot buffer for kinematic interpolation: last two host poses per
 // heli, lerp/slerp at (now - INTERP_DELAY_MS).  Mirrors XrrPhysBroadcast's
@@ -143,10 +137,10 @@ void xrr_on_heli_destroy(u16 id)
         mgr->send_rpc_all(XrrMsgType::HELI_REMOVE, w.buf);
     }
 
-    const u16 host = host_id_for_local(id);
+    // All three are keyed by the same number now (Wave 4).
     s_helis.erase(id);
-    s_snaps.erase(host);
-    s_pending.erase(host);
+    s_snaps.erase(id);
+    s_pending.erase(id);
 }
 
 bool xrr_is_mirror_heli(u16 id)
@@ -161,7 +155,7 @@ bool xrr_heli_get_mirror_state(u16 id, Fmatrix& out_xform,
                                bool& out_has_enemy, Fvector& out_enemy_pos,
                                bool& out_flaming)
 {
-    auto it = s_snaps.find(host_id_for_local(id));
+    auto it = s_snaps.find(id);
     if (it == s_snaps.end()) return false;
     HeliSnap& s = it->second;
 
@@ -200,7 +194,7 @@ bool xrr_heli_get_mirror_state(u16 id, Fmatrix& out_xform,
 
 u8 xrr_heli_consume_lifecycle(u16 id)
 {
-    auto it = s_pending.find(host_id_for_local(id));
+    auto it = s_pending.find(id);
     if (it == s_pending.end()) return 0;
     const u8 evt = it->second;
     s_pending.erase(it);
@@ -419,10 +413,14 @@ void xrr_handle_heli_spawn(XrrReader& rd)
     const u16 gvid = rd.r_u16();
     if (!rd.good() || !g_pGameLevel) return;
 
-    // Already present? Static all.spawn heli is identity-resident; a previously
-    // minted mirror is in the map.  Either way, nothing to do.
-    if (xrr_mirror_map_has_host(host_id)) return;
+    // Already present? Static all.spawn helis and previously-minted mirrors both
+    // live at the host's id (Wave 4), so one lookup answers both — but it must
+    // reach the alife registry too: a mirror minted moments ago may still be
+    // waiting for its CObject, which net_Find alone would report as absent and
+    // mint a second time.
     if (Level().Objects.net_Find(host_id)) return;
+    if (const CALifeSimulator* al = ai().get_alife())
+        if (al->objects().object(host_id, true)) return;
 
     char section[128], visual[256], anim[128], snd[128];
     xrr_copy_strview(section, section_v);
@@ -438,10 +436,9 @@ void xrr_handle_heli_spawn(XrrReader& rd)
     if (!se) { Msg("![xrRazom][heli] mint failed: spawn_item(%s) returned null", section); return; }
 
     // Host-authoritative mirror — never serialize into the peer's local save
-    // (matches mirror/proxy/world-object/stash/ground-item flCanSave policy).
-    // The mirror map is session-local and cleared before the cross-level
-    // transition autosave, so a saved copy resurrects untracked as a ghost
-    // heli next to the host's re-mint. Cleared after spawn_item so the
+    // (matches mirror/proxy/world-object/stash/ground-item flCanSave policy):
+    // a saved copy resurrects as an untracked ghost heli next to the host's
+    // re-mint on the next entry. Cleared after spawn_item so the
     // create() path never sees FALSE; no live m_server_flags consumer exists
     // for helis (unlike grenades), so no cache repair is needed.
     if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
@@ -458,8 +455,6 @@ void xrr_handle_heli_spawn(XrrReader& rd)
         h->startup_animation = anim;
         h->engine_sound      = snd;
     }
-
-    xrr_mirror_map_record(host_id, se->ID);
 
     // Seed an initial snapshot (host-keyed) so the mirror renders at the right
     // pose on its first UpdateCL, before the HELI_STATE stream catches up.
@@ -481,24 +476,18 @@ void xrr_handle_heli_remove(XrrReader& rd)
     const u16 host_id = rd.r_u16();
     if (!rd.good() || !g_pGameLevel) return;
 
-    u16 local = xrr_host_to_local_item_id(host_id);
-    if (local == u16(-1)) local = host_id;  // identity (static all.spawn heli)
-
-    // online → GE_DESTROY, offline → release (guard so an identity id with no
-    // CSE doesn't fall through to the orphan force-destroy of an unrelated object).
+    // online → GE_DESTROY, offline → release (guard so an id with no CSE doesn't
+    // fall through to the orphan force-destroy of an unrelated object).
     if (const CALifeSimulator* alife = ai().get_alife())
     {
-        if (alife->objects().object(local, true))
-            xrr_release_entity(local);
+        if (alife->objects().object(host_id, true))
+            xrr_release_entity(host_id);
     }
 
-    // Drop host-keyed state here (the GE_DESTROY-driven net_Destroy fires later,
-    // after the map is erased, so xrr_on_heli_destroy can no longer translate
-    // local→host to find these entries).  s_helis[local] is cleaned by that
-    // net_Destroy.
+    // Drop host-keyed state here rather than waiting for the GE_DESTROY-driven
+    // net_Destroy. s_helis[id] is cleaned by that net_Destroy.
     s_snaps.erase(host_id);
     s_pending.erase(host_id);
-    xrr_mirror_map_erase_host(host_id);
 }
 
 // ── Join-bulk (host → joining peer) ──────────────────────────────────────────

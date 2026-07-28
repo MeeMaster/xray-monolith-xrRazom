@@ -14,7 +14,6 @@
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_container_sync.h"  // xrr_spawn_item_with_snapshot, xrr_defer_item_props
-#include "../sync/xrr_mirror_map.h"
 #include "../sync/xrr_grenade_link.h"
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_possession.h"      // avatar-held item destroy / mutate (Wave 2 Stage 1)
@@ -355,7 +354,7 @@ static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sende
     if (!mgr->is_host())
     {
         // Peer receiving relayed payload: grenade_id IS the host's canonical id.
-        // Drain registers the mirror_map(host_id → peer_local_id) entry after
+        // Drain registers the grenade link (host_id → peer_local_id) after
         // spawn so PHYS_STATE_BULK and TELE_GRAB land correctly.
         avatar->apply_grenade_throw(sec_buf, grenade_id, origin, velocity);
         return;
@@ -393,7 +392,7 @@ static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sende
     // Phase-2-only drain entry: entity_id pre-filled so drain skips spawn and
     // jumps straight to peer_activate_throw once the CObject comes online.
     // host_grenade_id == 0 because on host the canonical id IS the local id;
-    // no xrr_mirror_map entry needed.
+    // no grenade-link entry needed.
     PendingPeerGrenade e;
     e.section         = sec_buf;
     e.pos             = origin;
@@ -407,7 +406,7 @@ static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sende
     mgr->mirrors().enqueue_grenade(std::move(e));
 
     // Echo the host-assigned id back to the originating peer so it records
-    // host_id ↔ peer_local_id in xrr_mirror_map.
+    // host_id ↔ peer_local_id in xrr_grenade_link.
     {
         XrrWriter link;
         link.w_u32(host_grenade_id);
@@ -442,13 +441,13 @@ static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sende
 // ── PLAYER_GRENADE_LINK ──────────────────────────────────────────────────────
 // Host echoes this back to the originating peer right after spawning the
 // host-side grenade in handle_player_grenade_throw.  Originator records
-// host_id ↔ peer_local_id so subsequent PHYS_STATE_BULK / TELE_GRAB about
-// this grenade resolve to its existing flying entity instead of failing
-// the host-id lookup in xrr_resolve_host_id.
+// host_id ↔ peer_local_id (xrr_grenade_link) so subsequent PHYS_STATE_BULK /
+// TELE_GRAB about this grenade resolve to its existing flying entity instead
+// of failing the host-id lookup in xrr_resolve_host_id.
 //
 // **Seed kin_snapshot at LINK time.**  Until this point, the originator's
 // local grenade has been running its own ODE simulation (started by the
-// standard CMissile::Throw → activate_physic_shell path).  Once mirror_map
+// standard CMissile::Throw → activate_physic_shell path).  Once the link
 // is set, the next inbound PHYS_STATE_BULK will hit push_kinematic_snapshot
 // and the body will be Disable()'d — but kinematic interpolation needs *two*
 // snapshots before it produces frames.  Seeding here with the body's current
@@ -473,7 +472,7 @@ static void handle_player_grenade_link(XrrReader& rd)
     // Validate BEFORE recording: peer_local_id must still be our own in-flight
     // grenade (CMissile). It may have exploded (id freed / recycled) before the
     // LINK round-tripped — recording an unvalidated id would feed an arbitrary
-    // object into the mirror_map / kinematic pipeline.
+    // object into the link table / kinematic pipeline.
     CObject* obj = Level().Objects.net_Find(u16(peer_local_id));
     CMissile* missile = obj ? smart_cast<CMissile*>(obj) : nullptr;
     if (!missile)
@@ -483,12 +482,9 @@ static void handle_player_grenade_link(XrrReader& rd)
         return;
     }
 
-    // Stage 4a: the link lives in its own table now — this is the one
-    // translation the shared id space cannot make identity, and the resolvers
-    // read it there. The mirror_map record stays for one stage so the
-    // MAP-DIVERGENCE measurement runs against unchanged map content.
+    // The one translation the shared id space cannot make identity, in the one
+    // table that still holds any (Wave 4).
     xrr_grenade_link_record(host_grenade_id, u16(peer_local_id));
-    xrr_mirror_map_record(host_grenade_id, u16(peer_local_id));
     // The success path was invisible: only the failure above ever logged, so a
     // gate could see "link dropped" but never "link made". One line per own
     // throw — the volume this channel can reach is one grenade at a time.
@@ -612,7 +608,7 @@ static void handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
 
     // §1.4's "the peer re-learns the id via the transfer echo". The id could not
     // be preserved, so the dropper's local copy is now a phantom nothing can
-    // reach: it has no mirror_map entry, and WORLD_ITEM_LINK_LOCAL — which used
+    // reach: its id is not the host's, and WORLD_ITEM_LINK_LOCAL — which used
     // to teach the dropper the host's new id — is gone precisely because this
     // case is supposed to be extinct. Retire the phantom explicitly and leave the
     // standing WORLD_ITEM_SPAWN unsuppressed, so the dropper re-adopts the host's
@@ -629,10 +625,15 @@ static void handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
 // ── PLAYER_ITEM_PICKUP ───────────────────────────────────────────────────────
 // Wave 2 Stage 2: a pickup is a possession change. The u32 key is the SHARED id
 // — the peer sends its own object id, which after Wave 1 adoption IS the host's
-// id (identity mirrors record N→N, and an item this peer dropped earlier lives
-// on the host at exactly that id). 0 means the peer knows identity is not shared
-// for this item (adoption fell back to a remapped mirror) and asks for the old
-// destroy semantics.
+// id (an item this peer dropped earlier lives on the host at exactly that id).
+//
+// ⚠ Wave 4: the peer can no longer send 0. That key meant "I know identity is
+// not shared for this item", an answer only the mirror_map could give, and the
+// map is gone. A fallback-minted item is now picked up under a local id the host
+// cannot resolve, so the host does nothing and keeps its own ground copy — a
+// visible duplicate instead of a clean destroy. Reachable only when
+// xrr_adopt_host_id fails, which measures zero; the alarm names it when it does.
+// The 0 branch below is therefore DEAD from this side and stage 5 removes it.
 //
 // The two keys are answered by two disjoint mechanisms, never chained:
 //   shared_id != 0 → that id alone. It either names a free-standing item of the
@@ -694,7 +695,7 @@ static void handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
         identity = (best != nullptr);
 
         // Colocation. id + class + section can all agree by ACCIDENT, because a
-        // peer wires its LOCAL id whenever the mirror map has no entry — and a
+        // peer wires its LOCAL id always (Wave 4) — and a
         // successful N→N adoption records no entry, so neither does the peer's
         // own bootstrap loadout, whose items sit on numbers the host handed to
         // unrelated entities. The 2026-07-27 session logged that collision 8x
@@ -732,9 +733,9 @@ static void handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
         }
     }
 
-    // Position matching is now reachable ONLY through shared_id == 0, i.e. the
-    // peer telling us identity is not shared for this item (its mirror adopted a
-    // different id). Stage 5 deletes it once that class measures zero.
+    // Position matching is reachable ONLY through shared_id == 0, which no peer
+    // sends any more (Wave 4 — see the header comment). Left in place because a
+    // stale peer build could still send it; stage 5 deletes it with the channel.
     if (!best)
     {
         shared_str target_section(sec_buf);

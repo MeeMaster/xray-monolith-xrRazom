@@ -101,7 +101,7 @@ enum class XrrMsgType : u8
     // PLAYER_GRENADE_LINK — after the host spawns its own grenade in response to a
     // peer-thrown PLAYER_GRENADE_THROW, the host echoes the host-assigned alife ID
     // back to the originating peer so it can record host_id ↔ peer_local_id in
-    // xrr_mirror_map.  Without this, host-authoritative messages about the grenade
+    // xrr_grenade_link.  Without this, host-authoritative messages about the grenade
     // (PHYS_STATE_BULK, TELE_GRAB, ...) carry the host's id and fail to resolve on
     // the originator.  Other peers learn the host id from the relayed
     // PLAYER_GRENADE_THROW directly (no LINK needed).
@@ -241,7 +241,7 @@ enum class XrrMsgType : u8
     // WORLD_OBJECT_SPAWN / _REMOVE — non-item dynamic visuals (debris, lamps,
     // generic physic props, vehicles — anything CSE_PHSkeleton-derived that isn't a
     // CSE_ALifeItem or CSE_ALifeCreatureAbstract).  Parallel to the WORLD_ITEM
-    // channel; shares the host_id ↔ peer_local_id translation map in xrr_mirror_map
+    // channel; shares the id resolver in xrr_mirror_map
     // so physics sync / telekinesis / artifact sync all resolve non-item mirrors
     // transparently.  JOIN_OBJECTS_AUTH carries the chunked join-bulk reconciliation
     // for this channel (each packet: u16 count, count × {u16 id, str section};
@@ -302,7 +302,7 @@ enum class XrrMsgType : u8
     //   host-only (runtime / warfare-simulation) heli that isn't in the peer's
     //   all.spawn.  Carries the SE fields a bare alife->spawn_item won't set
     //   (startup_animation / engine_sound) so net_Spawn doesn't hit PlayCycle("").
-    //   Peer mints via spawn_item, records host_id → peer_local_id in xrr_mirror_map,
+    //   Peer mints via spawn_item, adopting the host id (Wave 4: no translation),
     //   and onlines it.  If the peer already has the heli (static all.spawn) it's a
     //   no-op.  Payload: u16 host_id, str section, str visual, str startup_animation,
     //   str engine_sound, f32 px,py,pz, f32 qx,qy,qz,qw, u32 lvid, u16 gvid.
@@ -310,7 +310,7 @@ enum class XrrMsgType : u8
 
     // HELI_REMOVE (reliable, host→peer): release the mirror helicopter.  Sent when
     //   the host's heli net_Destroys (warfare despawn).  Peer resolves host_id via
-    //   the mirror map and releases the local mirror.  Payload: u16 host_id.
+    //   its host-keyed state and releases the local mirror.  Payload: u16 host_id.
     HELI_REMOVE           = 0x73,
 
     // --- Cross-cutting deltas (mid-game; bulk counterparts live in the join section) ---

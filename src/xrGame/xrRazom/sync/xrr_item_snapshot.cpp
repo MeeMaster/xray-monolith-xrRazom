@@ -2,7 +2,6 @@
 #include "pch_script.h"
 #include "xrr_item_snapshot.h"
 #include "xrr_item_se_data.h"
-#include "xrr_mirror_map.h"          // xrr_local_to_host_item_id (identity test)
 #include "../core/xrr_buf.h"
 #include "Inventory_item.h"
 #include "WeaponAmmo.h"
@@ -89,21 +88,17 @@ XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm)
     s.section   = go.cNameSect().c_str();
     s.condition = itm->GetCondition();
 
-    // Shared id (Stage 3, §2). Our own object id IS the shared id wherever
-    // identity holds — trivially on the host, and on a peer for every adopted
-    // mirror (recorded N→N) and every item the peer holds under a host-minted
-    // id. A mirror map entry pointing at a DIFFERENT host id is the one case
-    // where it does not: adoption fell back there, so the id means nothing to
-    // the host and naming it would let one item's intent land on another's
-    // entity. The map is empty on the host, so this costs a lookup and nothing
-    // else there. Same rule the Stage 2 pickup seam applies inline.
-    {
-        const u16 own    = static_cast<u16>(go.ID());
-        const u32 mapped = xrr_local_to_host_item_id(own);
-        s.item_id = (mapped != 0 && mapped != static_cast<u32>(own))
-            ? u16(-1)
-            : own;
-    }
+    // Shared id (Stage 3, §2). Our own object id IS the shared id: trivially on
+    // the host, and on a peer for every adopted mirror and every item the peer
+    // holds under a host-minted id.
+    //
+    // Wave 4 deleted the one exception. A fallback mint has no host id, and with
+    // the map gone nothing remembers that — so this now names a local id the host
+    // cannot resolve, and the intent is refused loudly at the far end instead of
+    // being pre-emptively withheld as 0xFFFF here. Flying grenades are the only
+    // surviving translation and are never inventory items, so the grenade link
+    // cannot be met on this path.
+    s.item_id = static_cast<u16>(go.ID());
 
     if (CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&go))
         s.ammo_count = ammo->m_boxCurr;

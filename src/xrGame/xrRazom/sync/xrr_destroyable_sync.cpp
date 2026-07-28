@@ -157,7 +157,7 @@ void xrr_handle_destroyable_destroy(XrrReader& rd)
     if (!g_pGameLevel) return;
     xrr_destroyed_add(object_id);
 
-    // Resolve via shared mirror map — direct net_Find for identity-mapped,
+    // Shared resolver: identity net_Find, plus the grenade link —
     // map translation for host-runtime-spawned mirrors.
     CObject* obj = xrr_resolve_host_id(object_id);
     if (!obj) return;

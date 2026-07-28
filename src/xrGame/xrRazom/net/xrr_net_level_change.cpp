@@ -44,7 +44,7 @@ void XrrNetManager::clear_level_sync_state()
     xrr_npc_lock_clear();
     xrr_destroyed_clear();
     xrr_artifact_sync_clear();
-    xrr_world_items_reset_maps();   // clears shared mirror map (no entity release)
+    xrr_world_items_reset_maps();   // per-entry state + diag census (no entity release)
     xrr_world_objects_reset_maps(); // drops world-object accumulator + fixup queue
     xrr_physics_sync_reset();
     xrr_corpse_sync_reset();        // drops tracked corpses (host) — re-scanned after transition

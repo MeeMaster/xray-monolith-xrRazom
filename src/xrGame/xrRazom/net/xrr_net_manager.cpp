@@ -1582,7 +1582,7 @@ void XrrNetManager::end_session()
     clear_pending_restore();
     xrr_clear_synced_containers();
     xrr_clear_pending_npc_lock();
-    xrr_world_items_clear();   // drops the shared mirror map (engine destroys the entities)
+    xrr_world_items_clear();   // drops per-session state (engine destroys the entities)
     xrr_world_objects_clear(); // drops world-object accumulator + fixup queue
     xrr_artifact_sync_clear();
     xrr_npc_lock_clear();

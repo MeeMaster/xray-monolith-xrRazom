@@ -367,9 +367,9 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
 
     u32 kept = 0, spawned = 0, spawn_fail = 0, fuzzy = 0, adopt_fail = 0, slotted = 0;
 
-    // 2. Pass 1 — pair by SHARED id (identity, or a fallback mirror the map
-    //    translates). This is what makes a stock of twenty identical ammo boxes
-    //    trivially correct, and it is the whole point of the stage.
+    // 2. Pass 1 — pair by SHARED id. Wave 4: the id the host names IS the local
+    //    id, so this is a direct lookup. It is what makes a stock of twenty
+    //    identical ammo boxes trivially correct, and the whole point of the stage.
     xr_set<u16>                 matched;
     xr_vector<XrrItemSnapshot*> unmatched;
     unmatched.reserve(host_items.size());
@@ -379,12 +379,10 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
         u16 want = u16(-1);
         if (s.item_id != u16(-1))
         {
-            const u16 mapped = xrr_host_to_local_item_id(s.item_id);
-            const u16 cand   = (mapped != u16(-1)) ? mapped : s.item_id;
-            auto sec_it = peer_sec.find(cand);
-            if (sec_it != peer_sec.end() && !matched.count(cand)
+            auto sec_it = peer_sec.find(s.item_id);
+            if (sec_it != peer_sec.end() && !matched.count(s.item_id)
                 && xr_strcmp(sec_it->second.c_str(), s.section.c_str()) == 0)
-                want = cand;
+                want = s.item_id;
         }
         if (want == u16(-1)) { unmatched.push_back(&s); continue; }
 
@@ -433,9 +431,10 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
         ++kept; ++fuzzy;
         Msg("![xrRazom][possess] reconcile_trader FUZZY: [%s] unnamed host item matched local %u in npc %u",
             s->section.c_str(), want, local_id);
-        // No mirror_map record: the host told us identity is not shared for this
-        // item (0xFFFF), so there is no host id to translate to. from_item
-        // already reports 0xFFFF for it via the same path the host used.
+        // Nothing to record: the host told us identity is not shared for this
+        // item (0xFFFF), and since Wave 4 there is nowhere to write that down.
+        // from_item will name this item's local id on any later intent, and the
+        // host will refuse it — see the pass 3 note below.
         CObject* obj = Level().Objects.net_Find(want);
         if (CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr)
             s->apply_to(itm);
@@ -444,10 +443,10 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
 
     // 4. Pass 3 — surplus host items: spawn, ADOPTING the host id so the mirror
     //    shares identity from birth. This is the defect Stage 4 exists to close:
-    //    a fresh mint with no mirror_map record makes XrrItemSnapshot::from_item
-    //    read "no record" as "identity holds", so the peer would name a local id
-    //    as shared when it buys the item, and the host would refuse an intent
-    //    for an id it has never seen. A failed probe keeps the fresh mint and
+    //    a fresh mint at a local id makes XrrItemSnapshot::from_item name that
+    //    local id as shared when the peer buys the item, and the host refuses an
+    //    intent for an id it has never seen. Adoption is what avoids that; since
+    //    Wave 4 it is the ONLY thing that avoids it. A failed probe keeps the fresh mint and
     //    records the translation, which is what makes from_item correctly report
     //    0xFFFF for that item instead of lying.
     //
@@ -475,8 +474,6 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
                                                         local_id, adopt);
         if (se)
         {
-            if (s->item_id != u16(-1) && se->ID != s->item_id)
-                xrr_mirror_map_record(s->item_id, static_cast<u16>(se->ID));
             xrr_defer_item_props(se->ID, *s);
             ++spawned;
         }
@@ -505,10 +502,6 @@ static void reconcile_trader_inventory(CInventoryOwner* owner, CObject* cont_obj
         {
             CObject* obj = Level().Objects.net_Find(to_destroy[i]);
             if (obj) drop_slot_before_destroy(owner, obj);
-            // A stale translation must not outlive the entity (Stage 3's rule):
-            // left behind, a later WORLD_ITEM_SPAWN for that host id would
-            // refresh a dead mirror.
-            xrr_mirror_map_erase_local(to_destroy[i]);
         }
 
         // Build a set for O(1) lookup, then filter each container in one pass.
@@ -918,32 +911,21 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& s
     if (action == 0) // removed from NPC
     {
         // Stage 4: resolve the id the host named, inside the trader it named.
-        // A peer translates through the mirror map first, for the items whose
-        // adoption fell back. Contention is not reported here — only the host's
-        // parent is authoritative, and this is a mirror.
-        u16 wire = snap.item_id;
-        if (mgr && !mgr->is_host() && wire != u16(-1))
-        {
-            const u16 mapped = xrr_host_to_local_item_id(wire);
-            if (mapped != u16(-1)) wire = mapped;
-        }
-        u16 id = npc_item_by_id(local_id, wire, snap.section.c_str(),
+        // Wave 4: read verbatim on both sides — the wire id IS the entity.
+        // Contention is not reported here — only the host's parent is
+        // authoritative, and this is a mirror.
+        u16 id = npc_item_by_id(local_id, snap.item_id, snap.section.c_str(),
                                 "trade-delta-remove", /*report_contention=*/false);
         // No section fallback: an unresolved remove falls through to the log
-        // below and the next stock reconcile corrects it. Reaching it needed the
+        // below and the next stock reconcile corrects it. Reaching it needs the
         // HOST to send 0xFFFF, which broadcast_trade_delta_id's re-stamp makes
-        // effectively impossible — but the guarantee rested on "the host's
-        // mirror map is always empty", which handle_player_grenade_link does not
-        // enforce. Now the invariant does not have to hold: the failure is loud
-        // and self-correcting instead of destroying a section-matched stock item.
+        // effectively impossible — and the failure is loud and self-correcting
+        // rather than destroying a section-matched stock item.
         if (id != u16(-1))
         {
             if (CObject* io = Level().Objects.net_Find(id))
                 if (CInventoryItem* itm = smart_cast<CInventoryItem*>(io))
-                {
-                    xrr_mirror_map_erase_local(id);
                     detach_and_destroy_item(owner, itm);
-                }
         }
         else
         {
@@ -962,17 +944,12 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& s
 
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
         // Baked spawn (unified with the container/corpse path), adopting the
-        // host id — see the pass-3 comment in reconcile_trader_inventory for why
-        // minting without recording makes from_item lie.
+        // host id — see the pass-3 comment in reconcile_trader_inventory.
         const u16 adopt = xrr_adopt_host_id(snap.item_id, snap.section.c_str());
         CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
                                                         local_id, adopt);
         if (se)
-        {
-            if (snap.item_id != u16(-1) && se->ID != snap.item_id)
-                xrr_mirror_map_record(snap.item_id, static_cast<u16>(se->ID));
             xrr_defer_item_props(se->ID, snap);
-        }
     }
 
     owner->set_money(new_money, false);

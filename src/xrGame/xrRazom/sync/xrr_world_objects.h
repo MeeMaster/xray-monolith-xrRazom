@@ -8,7 +8,7 @@ class  CSE_Abstract;
 // CSE_PHSkeleton-derived that isn't a CSE_ALifeItem or CSE_ALifeCreatureAbstract
 // (debris from destroyable hulls, generic CSE_ALifeObjectPhysic props, lamps,
 // vehicles, ...). Parallel to xrr_world_items; shares the host_id↔local_id
-// translation map in xrr_mirror_map so physics sync / telekinesis / artifact
+// id resolver in xrr_mirror_map so physics sync / telekinesis / artifact
 // sync resolve non-item mirrors transparently.
 
 // True when the alife entity is a non-item, non-creature, CSE_PHSkeleton-

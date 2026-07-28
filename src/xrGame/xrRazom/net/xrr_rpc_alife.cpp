@@ -392,8 +392,16 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
             const float fy     = rd.r_f32();
             if (!rd.good()) break;   // truncated packet — don't replay zeroed entries
 
-            const u16 local_id = xrr_host_to_local_item_id(host_id);
-            if (local_id == u16(-1)) continue;
+            // Wave 4: identity, presence-checked — the `continue` is what keeps
+            // a path replay for an artefact this peer does not have from
+            // anchoring on whatever else wears that id. The g_pGameLevel test
+            // rides on the same `continue` rather than bailing out of the case:
+            // this bulk lands during the join, the reads above must still run to
+            // keep the stream aligned, and a no-level replay resolved nothing
+            // before either (the map was empty until spawns had happened).
+            if (host_id > 0xFFFF) continue;
+            const u16 local_id = static_cast<u16>(host_id);
+            if (!g_pGameLevel || !Level().Objects.net_Find(local_id)) continue;
 
             char path_buf[256];
             xrr_copy_strview(path_buf, path);

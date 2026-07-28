@@ -88,8 +88,3 @@ void xrr_world_items_reset_maps();
 // were the ex-mirror weapons/torches that stage 2 now leaves to the engine's
 // teardown). Same two-phase pattern as the mirror/dummy id maps.
 void xrr_world_items_drop_stale_peer_destroys();
-
-// Peer-side ID translation now lives in xrr_mirror_map.h (shared across the
-// item and non-item world-object channels). Existing callers including this
-// header keep getting the accessors via the transitive include below.
-#include "xrr_mirror_map.h"

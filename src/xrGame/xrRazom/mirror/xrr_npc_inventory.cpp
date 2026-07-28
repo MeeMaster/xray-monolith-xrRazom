@@ -85,10 +85,7 @@ static void apply_inventory_payload(CObject* obj, u16 client_id, u32 sync_uid,
     // alife->release on this online mirror NPC's items would orphan the live
     // CObjects and recycle their ids under them.
     for (u16 id : to_release)
-    {
-        xrr_mirror_map_erase_local(id);   // stale translation must not outlive the entity
         xrr_release_entity(id);
-    }
 
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife)
@@ -137,22 +134,20 @@ static void apply_inventory_payload(CObject* obj, u16 client_id, u32 sync_uid,
         // Wave 2 Stage 3: adopt the shared id the snapshot now carries. This
         // channel stays snapshot-driven (§6) — it just stops throwing identity
         // away. Without it, the items an NPC mirror carries are minted at fresh
-        // local ids with NO mirror_map record, and "no record" is precisely what
-        // XrrItemSnapshot::from_item reads as "identity holds" — so the peer
-        // would name a local id as shared when it loots this NPC's corpse, the
-        // host would fail to resolve it, and the take would be refused while the
-        // peer kept the item. That dupe is what the Stage 3 gate caught on
-        // corpse 63788. A failed probe records the translation instead, which
-        // makes from_item correctly report 0xFFFF for that item.
+        // local ids, which XrrItemSnapshot::from_item then reports as shared —
+        // so the peer names a local id when it loots this NPC's corpse, the host
+        // fails to resolve it, and the take is refused while the peer keeps the
+        // item. That dupe is what the Stage 3 gate caught on corpse 63788. Wave 4
+        // removed the fallback's consolation prize: a failed probe now mints
+        // identity-less, and that take is refused the same way — loudly, with the
+        // adopt alarm naming the item.
         const u16 adopt = xrr_adopt_host_id(snap.item_id, snap.section.c_str());
         CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
                                                         client_id, adopt);
         if (se)
         {
             ++spawned;
-            if (snap.item_id != u16(-1) && se->ID != snap.item_id)
-                xrr_mirror_map_record(snap.item_id, static_cast<u16>(se->ID));
-            else if (adopt != u16(-1))
+            if (adopt != u16(-1) && se->ID == snap.item_id)
                 ++adopted;
             xrr_defer_item_props(se->ID, std::move(snap));
         }

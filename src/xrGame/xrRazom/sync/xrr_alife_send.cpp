@@ -6,10 +6,10 @@
 #include "xrr_pda_sync.h"
 #include "xrr_container_sync.h"
 #include "xrr_world_items.h"
+#include "xrr_mirror_map.h"       // adopt probe + released-id diag
 #include "xrr_world_objects.h"
 #include "xrr_destroyable_sync.h"  // xrr_destroyed_prune (id-recycle guard); released-statics decls
 #include "xrr_entity_release.h"    // xrr_release_entity (STATIC_RELEASED peer apply)
-#include "xrr_mirror_map.h"        // xrr_local_to_host_item_id (flCanSave cache repair)
 #include "xrr_sync_uid.h"          // never-recycled NPC identity (lifecycle wire key)
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
@@ -250,7 +250,20 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     // vanilla items; the save writer reads the SE, never this cache. Fires on
     // the initial spawn and on every later offline→online cycle. No-op for
     // identity-linked all.spawn items (their SE flag stays TRUE).
-    if (!mgr->is_host() && xrr_local_to_host_item_id(obj->ID()) != 0)
+    //
+    // Wave 4: the map row that used to select "is a ground mirror" is gone. The
+    // cached bit itself is the replacement — it reads FALSE on exactly the
+    // mirrors that cleared it — narrowed to inventory items, because every OTHER
+    // mirror class (avatars, NPCs, world objects, helis, anomaly zones) also
+    // spawns flCanSave=FALSE, and the one live consumer, CGrenade::Useful, is an
+    // inventory-item question. Those classes were repaired pointlessly before.
+    //
+    // Deliberately NOT also gated on H_Parent()==nullptr: parentage is one of the
+    // documented deferred-state seams at net_Spawn, and it buys no selectivity
+    // here — the repair writes the CObject's cache, never the SE the save writer
+    // reads, so reaching a held item would be cosmetic either way.
+    if (!mgr->is_host() && smart_cast<CInventoryItem*>(obj)
+        && !obj->TestServerFlag(CSE_ALifeObject::flCanSave))
         obj->SetServerFlag(CSE_ALifeObject::flCanSave, TRUE);
 
     if (!mgr->is_host()) return;

@@ -1464,20 +1464,18 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     if (xrr_is_trade_transfer(obj_id) || xrr_is_container_transfer(obj_id)
         || xrr_is_send_to_peer_transfer(obj_id))
     {
-        // The mirror_map entry is KEPT. It says "the host's item H is my local
-        // L", and for an item that arrived through one of these channels with a
-        // FAILED adoption that is simply true — and it is the only record that
-        // identity was never shared. Erasing it made
-        // XrrItemSnapshot::from_item report the local id as shared for every
-        // later intent on this item (drop, container put, trade sell, gift),
-        // which is the "mint without recording" lie in a different costume.
+        // Wave 4 note. This block used to keep a mirror_map row saying "the
+        // host's item H is my local L" — the only record that identity was
+        // never shared for an item that arrived here with a FAILED adoption.
+        // With the map deleted there is no such record anywhere, so
+        // XrrItemSnapshot::from_item now reports the local id as shared for
+        // every later intent on such an item (drop, container put, trade sell,
+        // gift) and the host refuses it, loudly, as an id it has never seen.
         //
-        // It used to be erased for two reasons. The stale-entry one belongs to
-        // the ground-pickup path below, where the entry really did describe a
-        // ground mirror; these entries never did. The second — that
-        // xrr_mirror_map_release_all() would GE_DESTROY an item the player is
-        // carrying — is gone: session teardown no longer releases what the map
-        // names, and nothing else walks it destructively.
+        // That is the accepted cost of the deletion, not an oversight: adopt
+        // fallbacks measure zero, and when one does happen xrr_adopt_host_id
+        // names the item at the moment it is minted. A loud refusal beats a
+        // second identity key maintained forever for a case that never fires.
         const XrrItemSnapshot snap = XrrItemSnapshot::from_item(item);
         const u8 slot  = static_cast<u8>(std::min(item->CurrSlot(), u16(0xFE)));
         const u8 place = static_cast<u8>(item->CurrPlace());
@@ -1488,26 +1486,12 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     const Fvector& pos = item->object().Position();
 
     // Wave 2 Stage 2: the wire key is the SHARED id, and our own object id IS it
-    // — an adopted mirror records N→N, and an item this peer dropped earlier
-    // lives on the host at this very id. A mapping to a DIFFERENT id means
-    // adoption fell back for this mirror, so identity was never shared: send 0
-    // and let the host destroy its copy. Transferring it into the avatar there
-    // would key the entity by an id we will never send again (every later
-    // INV_ITEM_OP uses object().ID()), leaving a phantom in the avatar.
-    const u32 mapped  = xrr_local_to_host_item_id(obj_id);
-    u32       wire_id = static_cast<u32>(obj_id);
-    if (mapped != 0 && mapped != static_cast<u32>(obj_id))
-    {
-        Msg("![xrRazom][possess] pickup: local %u mirrors host %u (adoption fell back) — "
-            "identity not shared for this item", obj_id, mapped);
-        wire_id = 0;
-    }
-
-    // The mirror_map entry described a GROUND mirror; the item is in the actor's
-    // inventory now and its id is its identity. Leaving the entry behind is the
-    // §4.1 stale-map leak — nothing erased it before Stage 2, and a later
-    // WORLD_ITEM_SPAWN reusing that host id would refresh the wrong entity.
-    xrr_mirror_map_erase_local(obj_id);
+    // — an adopted mirror is at the host's id, and an item this peer dropped
+    // earlier lives on the host at this very id. Wave 4 removed the fallback
+    // branch that used to send 0 here: nothing records that a mint could not
+    // adopt, so an identity-less item now names itself and the host refuses the
+    // pickup it cannot resolve, which is the same outcome by the honest route.
+    const u32 wire_id = static_cast<u32>(obj_id);
 
     // World-item channel: host moves its alife item into this peer's avatar
     // (identity), or destroys it (fallback). Skipped for our own system PDA —

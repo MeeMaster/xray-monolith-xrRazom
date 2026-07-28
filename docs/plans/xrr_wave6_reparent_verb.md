@@ -1053,7 +1053,7 @@ The game stays playable co-op after every stage.
 | **1** | ~~**Death drop:**~~ **Host-detach-to-world.** Replace `try_link_existing_world_item`'s silent `return false` with the verb, after moving its resolve to `xrr_server_entity`. **Renamed 2026-07-28 — "death drop" was measured to be the wrong name for it, see §7.1.** RUNTIME `WORLD_ITEM_SPAWN` caller only; the join bulk deliberately keeps the refusal. | none | the `source_npc_id` → `release_weapon` arm (measured inert — §7.1) |
 | **2** | ✅ **SHIPPED + gate-PASSED 2026-07-28 (`0ebd30605`).** **T1/T2/T3 folded fix** (§6.1), in the stated hunk order. **T9 folded in; T8 was already done in stage 0.** Plus one hunk the gate forced — see §7.4. | none | `begin_level_teardown`'s weapon loop |
 | **3** | ✅ **SHIPPED + gate-PASSED 2026-07-28 (`c889bbf4c`).** **Mirror-weapon fallback stops duplicating.** Extend `avatar_already_holds_desired` to NPC mirrors and fix its host-id/local-id predicate bug; make the match id-keyed. **The measured dup window was post-apply, not activation — see §7.5; a third hunk (snapshot settle window) closed it.** | none | the duplicate-mint path for snapshot-fed mirrors |
-| **4** | **Waves 3 + 4** — item-side call-site collapse and `mirror_map` deletion. | none | the map |
+| **4** | ✅ **SHIPPED + gate-PASSED 2026-07-28**, in two commits with a gate each. **4a** (`dae2baabf`) = Wave 3: the object resolvers answer by identity, the map stays as a `MAP-DIVERGENCE` probe, and the grenade link moves to `xrr_grenade_link.{h,cpp}` — see §7.6. **4b** = Wave 4: the map is deleted, ~60 call sites collapse, the two membership answers become world-state tests — see §7.7. | none | **the map** |
 | **5** | **⚠ READ §7.3 FIRST (stage 1 carry-forward). The fact channel.** `ITEM_SPAWN` / `ITEM_MOVE` / `ITEM_REMOVE` / `ITEM_STATE`, the two creation seams (§3.2), and the corpse add hook. Retire the world/container/trade **fact** messages in place (the intent halves live until stage 7 — §2.3). **Also: peer-session-gate `release_item_manager.clear()`** (§5/D′) — the host's release now arrives as `ITEM_REMOVE`, so the peer's own auto-cleanup timer has nothing left to do. | **proto bump** | the universal `xrr_suppress_world_item` arm; the **world-item-channel role** of the three private suppression maps, incl. `xrr_suppress_if_container` — **not** the container map itself (§2.6); the box-push debounce family; **the peer half of `release_item_manager`** |
 | **6** | **`CONTAINER_SNAPSHOT` + `CONTAINER_OPEN`** and the unified reconcile (§2.5). `JOIN_WORLD_ITEMS` keeps its slot and gets the snapshot encoding + chunking, still additive (§2.4a). | same bump | **3** bulks → 1; 2 open messages → 1; `apply_inventory_payload`; **`write_item_fields` + `XrrWorldItemWire`** — they must die *here*, not in stage 5: `xrr_send_join_world_items` (`:609`) and `xrr_handle_join_world_items` (`:940`) are their **second** caller pair, so deleting them a stage early leaves the join bulk with no encoder and stage 5's own gate fails at join |
 | **7** | **`ITEM_INTENT` + routing** (§4). Reroute `TransferItem`, `TakeItem`, `SendPickUpEvent`; batch; repurpose `s_pending_release` as the in-flight guard. | same bump | the sender-exclusion layer; the optimistic mutations and their **contention** correctives — **the divergence corrective survives as a detector, and the two `CONTAINER_OPEN` responses were never correctives at all** (§4.4a); the disassembly refusal + `ui_xrr_disassemble_take_first` |
@@ -1386,6 +1386,99 @@ gate 4b needs a transition and save/load anyway. The cost is that a silent
 physics-prop regression would land mixed into 4b's ~60-call-site diff instead of
 4a's four-file one — **if one surfaces, suspect the resolver flip first.**
 Logs + report: `C:\Users\riabk\wave6-s0\s4a-run1\`.
+
+### 7.7 Stage 4b gate record (2026-07-28) — passed; the map is gone
+
+**The map is deleted.** Both maps, both item-id helpers, all five mutators, and
+~60 call sites. 30 files, −279 net lines. `xrr_mirror_map.{h,cpp}` keeps its name
+and holds what survives: the adopt probe, the `taken locally` alarm,
+ADOPT-OVER-RELEASED, and the two identity resolvers.
+
+**Deviation from the stage-4 prompt:** `xrr_resolve_host_id` /
+`xrr_wire_id_from_local` were KEPT rather than inlined into their callers.
+Deleting them would duplicate the same two-step (grenade link, then identity)
+across five sites — physics, telekinesis, three destroyable arms — and the shim
+comment at `xrr_physics_sync.cpp:175` already records why one implementation
+exists.
+
+**The two membership answers, and how they were settled:**
+
+1. `world_objects` pass 1 → the SE's `flCanSave`. The code comment's stated
+   reason was **wrong** and was replaced: it argued id-space ("its local_id is
+   NOT a host_id"), which Wave 1 made false. The load-bearing reason is the
+   **join-window race** — a runtime `WORLD_OBJECT_SPAWN` mirror the host's auth
+   snapshot predates is not in `host_by_id`, so dropping the skip releases it.
+2. `world_items` explosives auth → **deleted, not replaced.** An identity mirror
+   matches `host_set` on the very next line.
+
+Both `WORLD_ITEM_REMOVE` / `WORLD_OBJECT_REMOVE` handlers merged to the
+**stricter** half: the section fingerprint is now REQUIRED, where the old mapped
+path released without one. Protocol note 13 guarantees section-verified removes,
+and the map row was the only other evidence of identity.
+
+**Gate run 1 (22:36–22:47, host + 1 peer; jupiter → zaton → l10_red_forest):
+PASS.** The argued hazard, answered with numbers rather than reasoning:
+
+```
+world-objects: host=482 released=0 identity_links=479 spawned=3
+world-objects: host=180 released=0 identity_links=180 spawned=0
+world-objects: host=166 released=0 identity_links=166 spawned=0
+explosives:    host_set=194 released=0   (x3)
+```
+
+`released=0` alone would be weak — a test that skips everything also releases
+nothing. `identity_links` at 479/482, 180/180, 166/166 is what proves the
+`flCanSave` test **discriminates**: it classified the near-total host set as
+non-mirrors and let them match, while the 3 genuine mirrors went to pass 2.
+
+Everything else: all invariants 0 (adopt fallback, WORLD-BUILD DIVERGENT, lease
+DRY, contended, fuzzy, NOT materialised, destroy-sequence, `H_Parent()==NULL`),
+zero FATALs / stack traces / fingerprint mismatches across 3 world entries and 93
+inventory applies; grenade links 3 made / 0 dropped / 0 adopt-failed; stage 3
+post-apply mints 0. **Stage 1's verb fired twice more and both survived**
+(`wpn_bm16` 25600, `wpn_ak74u` 51003, both `parent → 65535`, EXEMPT honoured) —
+§7.3 debt 3 now has three live firings across two sessions. Two lease-grant
+collisions on one peer id (34501, provenance invisible, classified OTHER) — the
+4a run read 0 but had no transitions; watch, don't attribute.
+
+**⚠ UNTESTED, carried forward:** save/load and heli (no heli spawned; heli
+treatment stays compile-verified + logic-argued only). And *structurally*
+untested: adopt fallback measured 0, so the two consequences that fire only on a
+failed adopt never ran — **the `PLAYER_ITEM_PICKUP` `0` key is now unreachable**
+(a fallback-minted item picked up by a peer duplicates instead of destroying
+cleanly) and **`from_item` names local ids** for such items. Both are documented
+at their sites; both are gated on an alarm that reads 0.
+
+**Observed: 870 `WorldItemRemove BLOCKED` on the peer (14 in the 4a run), and
+what it turned out to be.** Worth recording because it is a *measured* instance
+of the channel overlap stages 5–6 collapse. 867 of the 870 land in one 440 ms
+window at 22:44:23, immediately after a **24-hour sleep** (`HOST sleep init
+hours=24`, 22:44:20). The sleep tripped vanilla's trader supply refresh; the host
+destroyed each trader's old stock, and every SE release fired
+`broadcast_world_item_remove`. All 867 name items the peer's **trader mirrors
+hold parented**, across exactly five parents — Ashot 35034 (519), Barmen 35027
+(160), Zaton mechanic 35016 (91), medic 35026 (63), tech 35024 (34) — so
+`release_ground_item` refused every one. 450 ms later the authoritative snapshot
+did the real work: `reconcile_trader: npc=35034 kept=1 destroyed=518 spawned=497
+fuzzy=0 adopt_fail=0`. Nothing lost, nothing duplicated. **Not a 4b regression** —
+the route is identical to 4a's (which logged 14 through the same path) and a peer
+edit cannot change what the host emits. It is 867 messages whose only effect was
+to be refused, from a channel that does not own trader stock. **Repro: sleep 24 h
+within mirror range of a trader hub.**
+
+**⚠ Build fragility, unresolved.** This diff sits near MSVC's LTCG stack limit.
+Deleting ~60 call boundaries gave the back-end more inlining freedom, and
+`xrEngine`'s link died three times in a row with `C1001` (`p2\main.c` line 234,
+naming an arbitrary third-party file) + `LNK1000 IMAGE::BuildImage`, on a deep
+`link!InvokeCompilerPass` recursion — while HEAD one commit earlier linked clean.
+It is **probabilistic, not deterministic**: the same source and the same
+`WholeProgramOptimization=true` later linked fine. Mitigations, in order of
+preference: retry the build; set `WholeProgramOptimization=false` for
+`xrRazom.vcxproj` (Release/Release-AVX — `ProfiledDX11`/`VerifiedDX11` already
+ship that way, and it costs only cross-module inlining for xrRazom's own TUs); or
+find the deep chain with `/VERBOSE:LTCG` on xrEngine and place one `noinline`.
+Guessed `noinline`s on `xrr_move_item` and `try_link_existing_world_item` did
+**not** help. Logs + report: `C:\Users\riabk\wave6-s0\s4b-run1\`.
 
 Stages 0–4 are wire-free. **Waves 3+4 unblock the moment Stage 1's gate passes** —
 they need only the first verb application, not the rollout, and Stage 4 can be

@@ -75,11 +75,12 @@ static u32 pop_world_item_exclude(u16 item_id)
     return result;
 }
 
-// ── Peer-side tracking map ──────────────────────────────────────────────────
-// host_id ↔ local_id translation lives in xrr_mirror_map.{h,cpp} and is
-// shared with the non-item world-object channel (debris, generic physic
-// props, lamps, ...). Items, debris, and generic objects coexist in the
-// same alife ID space so a single map is correct.
+// ── Peer-side identity (Wave 4) ─────────────────────────────────────────────
+// There is no host_id ↔ local_id map any more. A wire id names the same entity
+// on both machines because every mirror adopts the host's id at mint
+// (xrr_adopt_host_id); items, debris and generic objects share one alife id
+// space, so one rule covers all three channels. A mint that cannot adopt is
+// visible but identity-less, and the probe's alarm names it.
 
 // ── Deferred position fixup ────────────────────────────────────────────────
 // CGameObject is created asynchronously (queued spawn packet), so we can't
@@ -255,7 +256,7 @@ static constexpr u32 POSTLOAD_SETTLE_FRAMES = 120;  // ~2s past precache before 
 // mines are alife_create'd and absent from the peer's all.spawn, so they MUST sync
 // like any ground item. The host tags each planted mine id here at plant time;
 // is_ground_item_se then lets tagged ids through the spawn / join-bulk path so the
-// peer spawns the _blow + records a mirror_map entry — otherwise EXPLOSIVE_EXPLODE
+// peer spawns the _blow at the host's id — otherwise EXPLOSIVE_EXPLODE
 // can't resolve the id and the blast is invisible (regression from 351885b5).
 static xr_set<u16> s_planted_explosives;
 
@@ -466,11 +467,10 @@ void xrr_world_items_clear()
     // where reset_level_state deliberately releases nothing for the same reason.
     //
     // Releasing them by hand first was doing the engine's job early, on ids the
-    // player might still be holding — which is why xrr_on_actor_item_take had to
-    // erase a mirror_map entry the moment an item entered the peer's inventory,
-    // and that erase is what destroys the record that the item's identity was
-    // never shared.
-    xrr_mirror_map_clear();
+    // player might still be holding — which is why, back when a translation map
+    // existed, xrr_on_actor_item_take had to erase its entry the moment an item
+    // entered the peer's inventory.
+    xrr_diag_clear_released_ids();
     xrr_grenade_link_clear();
     s_suppress.clear();
     s_pending_fixups.clear();
@@ -499,7 +499,7 @@ void xrr_world_items_drop_stale_peer_destroys()
 
 void xrr_world_items_reset_maps()
 {
-    xrr_mirror_map_clear();
+    xrr_diag_clear_released_ids();
     xrr_grenade_link_clear();
     s_suppress.clear();
     s_pending_fixups.clear();
@@ -526,8 +526,8 @@ static bool is_ground_item_se(CSE_Abstract* se)
     // world-item channel from creating identical-ID duplicates on peers that already
     // loaded them from their own all.spawn. EXCEPTION: a runtime-planted mine is
     // alife_create'd (absent from the peer's all.spawn) and tagged in
-    // s_planted_explosives — it must sync like any ground item so the peer spawns the
-    // _blow + gets a mirror_map entry (else EXPLOSIVE_EXPLODE can't resolve it).
+    // s_planted_explosives — it must sync like any ground item so the peer spawns
+    // the _blow at the host's id (else EXPLOSIVE_EXPLODE can't resolve it).
     if (smart_cast<CSE_ALifeItemExplosive*>(se))
         return s_planted_explosives.count(se->ID) != 0;
     return true;
@@ -611,8 +611,8 @@ static void broadcast_world_item_remove(u16 item_id)
     // before releasing, so a remove can only ever destroy the item the host
     // meant (host/peer id pools recycle independently — a raw id alone can
     // alias an unrelated local entity). Empty only if the SE is already gone
-    // (defensive — every emit hook checks the SE first); the peer then skips
-    // the identity fallback and relies on the map + class guard alone.
+    // (defensive — every emit hook checks the SE first); since Wave 4 the peer
+    // treats a sectionless remove as no evidence at all and skips it.
     pcstr section = "";
     if (const CALifeSimulator* alife = ai().get_alife())
         if (CSE_Abstract* se = alife->objects().object(item_id, true))
@@ -888,8 +888,9 @@ static u16 spawn_ground_item(u32 host_item_id, const char* section,
     if (!alife) return u16(-1);
 
     Fvector pos{x, y, z};
-    // Wave 1: adopt the host's ID when free locally; 0xffff falls back to a
-    // fresh mint and the mirror_map record below carries the translation.
+    // Wave 1: adopt the host's ID when free locally. 0xffff falls back to a
+    // fresh mint that carries NO identity (Wave 4) — the item is present and
+    // lootable, the host simply cannot name it; xrr_adopt_host_id logs it.
     const u16 adopt = xrr_adopt_host_id(host_item_id, section);
     CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, adopt);
     if (!se) return u16(-1);
@@ -915,9 +916,8 @@ static u16 spawn_ground_item(u32 host_item_id, const char* section,
     // Host-authoritative ground mirror — never serialize into the peer's local
     // save (matches mirror/proxy/world-object/stash flCanSave policy). It is
     // re-synced via JOIN_WORLD_ITEMS / WORLD_ITEM_SPAWN every session; a saved
-    // copy resurrects untracked (the mirror map is session-local and cleared
-    // before the transition autosave) and duplicates the host's re-send when
-    // the players return to the level. The live CObject's cached m_server_flags
+    // copy resurrects as an untracked ghost and duplicates the host's re-send
+    // when the players return to the level. The live CObject's cached m_server_flags
     // copy is repaired back to TRUE in xrr_on_object_net_spawn so the one live
     // flCanSave consumer (CGrenade::Useful → pickup gating + grenade-danger
     // checks in Actor_Feel) keeps vanilla behaviour; the save writer reads the
@@ -925,8 +925,6 @@ static u16 spawn_ground_item(u32 host_item_id, const char* section,
     // peer picks the item up into its inventory.
     if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
         ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
-
-    xrr_mirror_map_record(host_item_id, se->ID);
 
     CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
     if (dyn && !dyn->m_bOnline)
@@ -1048,8 +1046,6 @@ static bool try_link_existing_world_item(u32 host_item_id, const char* section,
         ++s1_verb_ok;
     }
 
-    xrr_mirror_map_record(host_item_id, static_cast<u16>(host_item_id));
-
     if (CSE_ALifeInventoryItem* inv = smart_cast<CSE_ALifeInventoryItem*>(existing))
         inv->m_fCondition = condition;
 
@@ -1121,44 +1117,29 @@ void xrr_handle_world_item_spawn(XrrReader& rd)
     const u32 host_item_id = e.host_item_id;
     const char* sec_buf    = e.sec_buf;
 
-    // Recycled-id staleness guard: honour an existing mapping only while the
-    // mapped local SE still wears the wire section. A lingering mapping can
-    // point at an OLD mirror when this host id was recycled to a new item
-    // (the old item's remove was suppressed or lost) — refreshing that mirror
-    // would alias two different items onto one local entity. The orphan is
-    // left in place (cosmetic; never released — the local entity may well be a
-    // live item of ours that simply lost its claim on this host id).
-    u16 local_id = u16(-1);
-    if (xrr_mirror_map_has_host(host_item_id))
-    {
-        const u16 mapped = xrr_host_to_local_item_id(host_item_id);
-        const CALifeSimulator* alife = ai().get_alife();
-        CSE_Abstract* se = alife ? alife->objects().object(mapped, true) : nullptr;
-        if (se && xr_strcmp(se->s_name.c_str(), sec_buf) == 0)
-            local_id = mapped;                                       // already present → refresh
-        else
-        {
-            Msg("![xrRazom] WorldItemSpawn STALE MAP: host=%u local=%u sec=%s wire=%s — remap",
-                host_item_id, mapped, se ? se->s_name.c_str() : "<gone>", sec_buf);
-            xrr_mirror_map_erase_host(host_item_id);
-        }
-    }
-    if (local_id == u16(-1))
-    {
-        // Wave 6 stage 1: the RUNTIME spawn arm gets the verb (the placement is
-        // what enables the move). Everything the verb needs is true here and
-        // only here — the world is live, the local actor exists (duty 7 is
-        // enforceable), and both the item and its holder are already online.
-        const Fvector wire_pos{ e.x, e.y, e.z };
-        if (try_link_existing_world_item(host_item_id, sec_buf, e.condition,
-                                         e.ammo_elapsed, e.ammo_type, e.addon_state,
-                                         &wire_pos, e.lvid, e.gvid))
-            local_id = static_cast<u16>(host_item_id);               // identity-link or verb-moved
-        else
-            local_id = spawn_ground_item(host_item_id, sec_buf, e.x, e.y, e.z, e.lvid, e.gvid,
-                                         e.condition, e.ammo_elapsed, e.ammo_type, e.addon_state,
-                                         e.upgrades);
-    }
+    // Wave 4: the recycled-id staleness guard that stood here is gone, because
+    // try_link_existing_world_item below already IS it. Both asked the same two
+    // questions — is there a local entity for this host id, does it still wear
+    // the wire section — the old one through a map row, this one through the
+    // registry at the id itself, which is the same entity now that identity is
+    // structural. A section mismatch still falls through to a fresh spawn; the
+    // difference is that the link path also applies the host's state, so a
+    // refresh now actually refreshes.
+    //
+    // Wave 6 stage 1: the RUNTIME spawn arm gets the verb (the placement is
+    // what enables the move). Everything the verb needs is true here and
+    // only here — the world is live, the local actor exists (duty 7 is
+    // enforceable), and both the item and its holder are already online.
+    u16 local_id;
+    const Fvector wire_pos{ e.x, e.y, e.z };
+    if (try_link_existing_world_item(host_item_id, sec_buf, e.condition,
+                                     e.ammo_elapsed, e.ammo_type, e.addon_state,
+                                     &wire_pos, e.lvid, e.gvid))
+        local_id = static_cast<u16>(host_item_id);               // identity-link or verb-moved
+    else
+        local_id = spawn_ground_item(host_item_id, sec_buf, e.x, e.y, e.z, e.lvid, e.gvid,
+                                     e.condition, e.ammo_elapsed, e.ammo_type, e.addon_state,
+                                     e.upgrades);
 
     // Always drain the trailing per-item se_object blob (applies when valid).
     xrr_read_item_se_data(rd, local_id);
@@ -1176,45 +1157,26 @@ void xrr_handle_world_item_remove(XrrReader& rd)
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
-    // Mapped path. The mapping is consumed either way, but the release only
-    // proceeds when the mapped local SE still wears the wire section —
-    // otherwise the mapping is stale (host id recycled while its old remove
-    // was suppressed/lost) and the local entity is NOT the host's item.
-    u16 local_id = xrr_host_to_local_item_id(host_item_id);
-    if (local_id != u16(-1))
-    {
-        xrr_mirror_map_erase_host(host_item_id);
-        if (sec_buf[0])
-        {
-            CSE_Abstract* se = alife->objects().object(local_id, true);
-            if (se && xr_strcmp(se->s_name.c_str(), sec_buf) != 0)
-            {
-                Msg("![xrRazom] WorldItemRemove STALE MAP: host=%u local=%u sec=%s wire=%s — skip",
-                    host_item_id, local_id, se->s_name.c_str(), sec_buf);
-                return;
-            }
-        }
-        release_ground_item(local_id);
-        return;
-    }
-
-    // Unmapped: section-verified identity resolution. Legit case = the peer's
-    // own all.spawn copy of an item the host removed before a WORLD_ITEM_SPAWN
-    // identity-linked it (the copy may be offline here if the peer never came
-    // near it — releasing it offline is correct, the item is gone). An id-pool
-    // collision can no longer release an unrelated entity: that would need the
-    // same numeric id AND section AND the free-standing-item class that
-    // release_ground_item still enforces.
+    // Wave 4: the mapped and unmapped paths were the same path — both looked up
+    // one local entity and released it — and identity settles how to name it.
+    // The merge takes the STRICTER half deliberately: the section fingerprint is
+    // now REQUIRED, where the mapped path used to release without one.
+    //
+    // That is protocol note 13's guarantee ("peer releases only a section-matched
+    // local SE"), and the map row was the only other evidence of identity there
+    // was. With it gone the fingerprint is the whole proof, so a remove that
+    // carries no section — emitted defensively when the host's SE is already gone
+    // — now does nothing instead of releasing on a bare id. The join auth and the
+    // container reconcile clean up anything that leaves behind.
     if (!g_pGameLevel || !sec_buf[0]) return;
     CSE_Abstract* se = alife->objects().object(static_cast<u16>(host_item_id), true);
     if (!se) return;
     if (xr_strcmp(se->s_name.c_str(), sec_buf) != 0)
     {
-        Msg("[xrRazom] WorldItemRemove: unmapped host=%u wire=%s vs local %s — id collision, skip",
+        Msg("[xrRazom] WorldItemRemove: host=%u wire=%s vs local %s — id collision, skip",
             host_item_id, sec_buf, se->s_name.c_str());
         return;
     }
-    Msg("[xrRazom] WorldItemRemove: unmapped host=%u sec=%s — identity verified", host_item_id, sec_buf);
     release_ground_item(static_cast<u16>(host_item_id));
 }
 
@@ -1230,16 +1192,14 @@ void xrr_handle_join_world_items(XrrReader& rd)
         const char* sec_buf    = e.sec_buf;
 
         u16 local_id;
-        if (xrr_mirror_map_has_host(host_item_id))
-            local_id = xrr_host_to_local_item_id(host_item_id);
         // Wave 6 stage 1, DECIDED: no verb on the join bulk (no `move_to`).
         // It couldn't work — this path defers add_online past precache, so the
         // source CObject usually doesn't exist and Level().CurrentEntity() is
         // null, which the verb refuses on. And it would be wrong anyway: §2.4a
         // makes this bulk the ADDITIVE half of the world channel. Parentage
         // disagreements at join belong to the corpse/container reconcile.
-        else if (try_link_existing_world_item(host_item_id, sec_buf, e.condition,
-                                              e.ammo_elapsed, e.ammo_type, e.addon_state))
+        if (try_link_existing_world_item(host_item_id, sec_buf, e.condition,
+                                         e.ammo_elapsed, e.ammo_type, e.addon_state))
             local_id = static_cast<u16>(host_item_id);
         else
             // Defer add_online until the peer is past the load screen — a CObject
@@ -1280,10 +1240,9 @@ void xrr_send_join_explosives_auth(HSteamNetConnection conn, u64 netid)
         CSE_Abstract* se = kv.second;
         if (!se || se->ID_Parent != u16(-1)) continue;
         if (!smart_cast<CSE_ALifeItemExplosive*>(se)) continue;
-        // Runtime-planted mines are world-item-managed (spawned + reconciled via the
-        // world-item channel with a mirror_map remap), not level-static all.spawn
-        // props — leave them out of the auth set so the peer doesn't treat them as
-        // identity-mapped and release its (differently-ID'd) mirror.
+        // Runtime-planted mines are world-item-managed (spawned + reconciled via
+        // the world-item channel), not level-static all.spawn props — leave them
+        // out of the auth set and let their own channel own their lifecycle.
         if (s_planted_explosives.count(se->ID)) continue;
         ids_buf.w_u16(static_cast<u16>(se->ID));
         ++count;
@@ -1322,10 +1281,12 @@ void xrr_handle_join_explosives_auth(XrrReader& rd)
         if (!se || se->ID_Parent != u16(-1)) continue;
         if (!smart_cast<CSE_ALifeItemExplosive*>(se)) continue;
         const u16 id = static_cast<u16>(se->ID);
-        // World-item mirrors (dynamically-planted mines) are managed by the world-item
-        // channel, not this auth pass — a mirror_map entry means the local id is a
-        // remap of a host id, so it would never match host_set. Skip, don't release.
-        if (xrr_local_to_host_item_id(id) != 0) continue;
+        // Wave 4: the mirror-skip that stood here is gone, and deliberately not
+        // replaced. It existed because a mirror's local id was a REMAP of a host
+        // id and so could never match host_set — under identity it matches on the
+        // very next line, which is the same answer by the shorter route. A
+        // mirror the host still has is in host_set and survives; one it no longer
+        // has SHOULD be released, which is this pass's whole job.
         if (host_set.count(id)) continue;
         to_release.push_back(id);
     }
@@ -1337,4 +1298,3 @@ void xrr_handle_join_explosives_auth(XrrReader& rd)
         static_cast<u32>(host_set.size()), static_cast<u32>(to_release.size()));
 }
 
-// xrr_host_to_local_item_id / xrr_local_to_host_item_id live in xrr_mirror_map.cpp.
