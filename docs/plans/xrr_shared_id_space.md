@@ -5,15 +5,19 @@ CLOSED. Proto 65.** Branch `refactor/shared-id-space-refactor` (renamed from
 `refactor/shared-id-space-wave-0`) in the MAIN working copy — **never push, the
 design is private.**
 
-**Ordering REVISED 2026-07-28 after the three-machine gate — see §7 "Ordering".**
-Short form: death-drop suppression → **Waves 3+4** (item-side collapse + map
-deletion, already earned) → **Wave 6** (the re-parent verb, NEW) → **Wave 5**
-(creature/avatar adoption, sync-uid deleted) → **Wave 2 Stage 6** (routing,
-last, because it depends on Wave 6). The earlier "Stage 6, then Waves 3/4"
-reading is superseded. **Wave 4's entry criterion — sustained zero adopt
-fallbacks — is MET for two players and is one fix away at three** (the
-death-drop double-publish; the three-player gate itself is DONE, see
-`xrr_multipeer_log_analysis_prompt.md`). Live status detail lives in
+**Ordering REVISED TWICE on 2026-07-28 — see §7 "Ordering" for the current (v3)
+list; `xrr_wave6_reparent_verb.md` §7 is canonical for the stage-level plan.**
+Short form: **Wave 6 stage 1** (the verb — death-drop is its first gate case) →
+**Waves 3+4** (item-side collapse + `mirror_map` delete) → **the rest of Wave 6**
+(the channel collapse + routing, stages 5–7) → **Wave 5** (creature/avatar
+adoption, sync-uid deleted). **Wave 2 Stage 6 is no longer a separate step: it is
+folded into Wave 6 as routing**, because its hard dependency was always on the
+verb, not on Wave 5. Superseded: the original "Stage 6, then Waves 3/4" reading,
+the same-day "death-drop suppression first" revision, and the v2 list that put
+Wave 5 ahead of routing. **Wave 4's entry criterion — sustained zero
+adopt fallbacks — is MET for two players; at three there is exactly one class
+left, and it needs the verb**, not a suppression (the three-player gate itself
+is DONE, see `xrr_multipeer_log_analysis_prompt.md`). Live status detail lives in
 `xrr_track_b_possession.md`; treat THAT as canonical for Wave 2 and this file as
 the design rationale.
 
@@ -747,8 +751,9 @@ Peer-local (fresh, pool-drawn per §3.3.4 — never referenced by host-canonical
 - **Wave 3 — collapse translation call sites.** Per-domain
   `resolve`/`wire_id` calls become direct `net_Find` (helpers as thin
   identity wrappers first). Gate: same test matrix green.
-  *(2026-07-28: **READY** — nothing blocks this but the Wave 4 criterion below.
-  Ships together with Wave 4 as the item-side deletion.)*
+  *(2026-07-28: scoped and ready to write, but **BLOCKED behind Wave 6** — see
+  the Wave 4 criterion below. An earlier note here called it unblocked; that
+  rested on a root cause that turned out to be wrong.)*
 - **Wave 4 — delete the map** (and `WORLD_ITEM_LINK_LOCAL`, and the fallback
   mint path) once field sessions show zero fallback logs. Keep the probe
   forever. *(2026-07-27: `WORLD_ITEM_LINK_LOCAL` already died in Stage 2, retired
@@ -756,17 +761,30 @@ Peer-local (fresh, pool-drawn per §3.3.4 — never referenced by host-canonical
   players** — sustained 0 across the closing gates. Not yet demonstrated with a
   third machine, which is the one thing standing between here and Wave 4.)*
   *(2026-07-28: **three-machine gate run DONE** — 1 adopt fallback per peer,
-  single cause, root-caused. On NPC death the engine drops the active weapon, so
-  for ~40 ms it is free-standing on the host; the host broadcasts
-  `WORLD_ITEM_SPAWN` for it and then re-parents it into the corpse, sending the
-  corpse contents 280 ms later. The peer is therefore told to CREATE an item it
-  already holds at the host's own id (adopted from the NPC-inventory snapshot
-  channel) — `xrr_adopt_host_id` only asks "is the id free", never "is the
-  occupant this same item", so it counts a refusal and mints a phantom
-  duplicate. **Not an identity failure — a redundant delivery.** Suppress the
-  transient (`xrr_suppress_world_item` + `is_pending_death_drop`, both already
-  exist) and the criterion is met at three machines. **That fix is the only
-  thing standing between here and Waves 3+4.**)*
+  single cause. It is a **stale-mirror ORDERING defect**, and the fix is Wave 6's
+  verb, so Waves 3+4 sit behind Wave 6 rather than in front of it.
+  On NPC death the engine ejects the NPC's items; non-weapon items are re-parented
+  back into the corpse, and **the active weapon legitimately stays on the ground**
+  (vanilla behaviour — the comment at `xrr_world_items.cpp:456` says so, and the
+  one-frame broadcast defer exists to filter exactly the items that go back).
+  The host therefore correctly broadcasts `WORLD_ITEM_SPAWN` for the weapon. The
+  peer cannot adopt that id because **its own stale copy — the mirror NPC's
+  inventory item at the same host id — is still parented to the mirror**, and the
+  thing that releases it is the corpse reconcile, which runs **262 ms later**.
+  Destroy-after-adopt, i.e. the inverse of the spawn-before-destroy ordering every
+  reconcile depends on. The fallback-minted item is NOT a phantom: it is the ground
+  weapon wearing a fallback id.
+  **Proof:** next world entry the same weapon arrives in the `JOIN_WORLD_ITEMS`
+  bulk (bare `[LSS] Spawning object [wpn_sig55019741]`, no `census`, no
+  `spawn #N … into=`) and adopts its host id **cleanly**, because by then no stale
+  occupant exists. Ground path, not container path — the corpse never had it.
+  **A suppression fix would have deleted the weapon from both peers' worlds.** An
+  earlier version of this note claimed the opposite ("redundant delivery, suppress
+  the transient") and was wrong; it is recorded here because it was the THIRD
+  confidently-argued wrong theory in this refactor, and like the first two it fell
+  to a log line rather than to more code reading. The question that settled it was
+  "where does this item arrive on the peer NEXT entry", not "what does the code
+  do".)*
 - **Wave 5 — creature + avatar mirrors adopt host IDs.** ~~(optional, separate
   design; sync-uid retained as identity key)~~ **Amended 2026-07-28 (user): no
   longer optional, and the sync-uid DIES with it.** The uid was a hardening
@@ -793,14 +811,35 @@ Peer-local (fresh, pool-drawn per §3.3.4 — never referenced by host-canonical
     mirrors are most of that, so this makes an idle pool idler. What it buys is
     that one NPC stops reading as `parent=42675` on one peer and `parent=31613`
     on another — which is what made the 2026-07-27 multi-peer triage expensive.
-- **Wave 6 — the re-parent verb.** NEW 2026-07-28; no design doc yet. A
-  peer-side primitive: *given a host item id the peer already holds and a
-  destination it can resolve, move the existing entity there* — instead of
-  destroying the local copy and letting another channel spawn a fresh one.
-  - **Origin:** the death-drop case above is one instance of a general defect —
-    the world-item channel's REMOVE arm already refuses to act on a parented
-    item (`WorldItemRemove BLOCKED … not a free-standing item`) while its SPAWN
-    arm has no matching "I already have this" check. The asymmetry is the bug.
+- **Wave 6 — item ownership: the verb, the channel collapse, and routing.**
+  NEW 2026-07-28. **Design doc: `xrr_wave6_reparent_verb.md` — treat THAT as
+  canonical for this wave; the bullets below are the origin note.**
+  **Scope enlarged 2026-07-28 (user), after the scoping pass:** the wave is no
+  longer just the verb. It is (1) the verb, (2) the **channel collapse** — 16
+  live item-domain messages → 8, most of what they carry becoming ownership
+  transfers — and (3) **routing: Wave 2's Stage 6 is folded in.** Wave 2 is
+  closed; if the architecture is changing, it changes now. Three fixes ride
+  along (the avatar `can_save` teardown defect, the peer-destroy queue
+  fingerprint, the grenade `flCanSave`).
+  The verb itself is still the core primitive: *given a host item id the peer
+  already holds and a destination it can resolve, move the existing entity
+  there* — instead of destroying the local copy and letting another channel
+  spawn a fresh one.
+  - **Origin, and the FIRST GATE CASE:** the death-drop above. The host says
+    "this item is now free-standing at (x,y,z)"; the peer already holds that
+    exact item inside its mirror of the dead NPC. The correct action is to
+    **detach the existing entity to the world** — the verb in its
+    detach-to-world direction — instead of releasing the stale copy 262 ms late
+    and minting a replacement. The general form of the defect is an asymmetry
+    in the same channel: its REMOVE arm already refuses to act on a parented
+    item (`WorldItemRemove BLOCKED … not a free-standing item`), while its SPAWN
+    arm has no matching "I already have this, this is a move" check.
+  - **Why the narrow alternative was rejected.** Releasing the stale occupant
+    inside `spawn_ground_item` before adopting (destroy-then-adopt) would zero
+    the fallback counter and unblock Waves 3+4 without building the verb — but
+    it is one more guard bolted onto a hand-rolled substitute for an ownership
+    change, which is the smell the architecture note names, and the verb
+    subsumes it. Recorded so it is not re-proposed as a shortcut.
   - **The signature takes HOST ids and resolves internally.** That single
     decision is what makes Wave 5's deletion of the resolver a body edit rather
     than a call-site sweep. Callers must never pass local ids.
@@ -823,22 +862,42 @@ Peer-local (fresh, pool-drawn per §3.3.4 — never referenced by host-canonical
     object` for things that already existed approaches zero, and reconciles
     shift from `spawned=N` toward `kept=N`.
 
-### Ordering (agreed 2026-07-28)
+### Ordering — REVISED AGAIN 2026-07-28 (third and current)
 
-1. **Death-drop suppression** — the live defect; restores zero fallbacks at
-   three machines. Few lines, existing seam.
-2. **Waves 3 + 4** — the item-side call-site collapse and map deletion. Already
-   scoped and already earned; do NOT let them queue behind new design work.
-3. **Wave 6** — the verb, gated on the corpse path.
+*(Revision history, because this list has moved three times in one day. v1 put a
+standalone "death-drop suppression" step ahead of Waves 3+4 — that step does not
+exist, the death-drop fix IS the verb's first application. v2 is the five-step
+list below, now superseded in its tail. **v3 (current): Stage 6 is folded INTO
+Wave 6, so routing no longer waits on Wave 5.** Latest wins.)*
+
+**Canonical stage list now lives in `xrr_wave6_reparent_verb.md` §7** (stages
+0–9). This section keeps only the inter-wave ordering:
+
+1. **Wave 6 stage 1 — the verb**, with the death-drop (detach-to-world) as its
+   first gate case. Nothing else can start: while a fallback still exists, the
+   map it falls back to cannot be deleted.
+2. **Waves 3 + 4** — the item-side call-site collapse and map deletion, once the
+   verb has zeroed the last fallback class at three machines. Scoped, small, and
+   the wave's first real deletion — take them as soon as the criterion is
+   genuinely met. (They are Wave 6 stage 4 in the new list; taking them there or
+   here is the same commit.)
+3. **The rest of Wave 6** — the fact channel, the container snapshot, and
+   **routing** (stages 5–7), plus the folded-in fixes.
 4. **Wave 5** — creature/avatar adoption, uid deleted, detector built with it.
-5. **Wave 2 Stage 6** — the vanilla routing model, last.
+   **No longer blocks routing** — see below.
 
-**The one hard dependency.** Stage 6 makes the originator receive its own action
-through the same broadcast everyone else gets — it *stops excluding the sender*.
-If the receive path is still destroy+create, that turns every peer take into a
-churn event, where today acting locally moves the entity correctly. **Stage 6
-without Wave 6 is a regression**, which is why routing is last rather than
-merely late.
+Steps 2 and 3 can interleave: Waves 3+4 need only the *first* verb application
+(the one that kills the fallback), not the whole rollout.
+
+**The one hard dependency, and why it no longer implies "routing last".**
+Stage 6 makes the originator receive its own action through the same broadcast
+everyone else gets — it *stops excluding the sender*. If the receive path is
+still destroy+create, that turns every peer take into a churn event, where today
+acting locally moves the entity correctly. **Stage 6 without the verb is a
+regression.** But that dependency is on **the verb**, not on Wave 5 — nothing in
+routing needs creature/avatar adoption. So once the verb ships inside the same
+wave, routing can ship with it, and Wave 5 moves out from in front of it. That is
+the whole content of the v3 revision.
 
 **What is NOT ordered here, deliberately.** Waves 3/4 and Wave 5 delete two
 *different* maps — the item `mirror_map` and the creature registry — on

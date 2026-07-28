@@ -1583,17 +1583,36 @@ drain attempt: 10 deaths → 10 corpse reconciles per peer all
 `adopt_fail=0 fuzzy=0`, 79 box reconciles per peer, 1784 possession transfers,
 9 peer→peer gifts all `moved=1`, contention 0, gear census all 0, 0 crashes.
 
-**One fallback class survives, and it is NOT an identity failure.** On NPC death
-the engine drops the active weapon, so it is free-standing on the host for
-~40 ms; the host broadcasts `WORLD_ITEM_SPAWN` for it, then re-parents it into
-the corpse and sends the corpse contents 280 ms later. The peer already holds
-that weapon at the host's own id (adopted from the NPC-inventory snapshot
-channel), so the ground spawn tries to adopt an id the peer holds **for the same
-logical item** — `xrr_adopt_host_id` only asks "is the id free", never "is the
-occupant this same item" — and mints a phantom duplicate. Deterministic (both
-peers, same host id, same millisecond), 1 per corpse-with-active-weapon.
-Fix is host-side suppression of a transient it immediately undoes; that unblocks
-Waves 3+4.
+**One fallback class survives: a stale-mirror ORDERING defect.** On NPC death the
+engine ejects the NPC's items; non-weapon items are re-parented back into the
+corpse and **the active weapon legitimately stays on the ground** (vanilla — see
+the comment at `xrr_world_items.cpp:456`, and the one-frame broadcast defer that
+exists to filter the items which do go back). So the host is right to broadcast
+`WORLD_ITEM_SPAWN` for the weapon. The peer cannot adopt that host id because
+**its own stale copy — the mirror NPC's inventory item at the same id — is still
+parented to the mirror**, and the only thing that releases it is the corpse
+reconcile, which runs **262 ms later**. Destroy-after-adopt: the inverse of the
+spawn-before-destroy ordering every reconcile depends on. The fallback-minted
+entity is not a phantom — it is the ground weapon wearing a fallback id.
+Deterministic (both peers, same host id, same millisecond), 1 per
+corpse-with-active-weapon.
+
+**Proof, and a correction worth keeping.** An earlier version of this section
+called it a "redundant delivery" and prescribed host-side suppression of the
+spawn. That was wrong, and the fix would have **deleted the weapon from both
+peers' worlds**. What settled it was not more code reading but one log line:
+next world entry the same weapon arrives in the `JOIN_WORLD_ITEMS` bulk (bare
+`[LSS] Spawning object [wpn_sig55019741]`, no `census`, no `spawn #N … into=`)
+and adopts its host id **cleanly**, because by then no stale occupant exists.
+Ground path, not container path — the corpse never had it. Third
+confidently-argued wrong theory in this refactor; same lesson as the first two.
+
+**The fix is Wave 6's verb in its detach-to-world direction** — move the existing
+entity from the mirror NPC to the world — so Waves 3+4 sit *behind* Wave 6, not
+in front of it. The narrow alternative (release the stale occupant inside
+`spawn_ground_item`, then adopt) would zero the counter without the verb, and is
+deliberately rejected: one more guard on a hand-rolled substitute for an
+ownership change.
 
 **The lease could not be dried out, for a structural reason:** peak draw 251 of
 2048 (12.3 %), 0 starved, no refill ever requested, and the pool is **cleared
