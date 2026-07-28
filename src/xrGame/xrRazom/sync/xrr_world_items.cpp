@@ -181,6 +181,32 @@ void xrr_exempt_peer_destroy(u16 local_id)
     s_peer_destroy_exempt.push_back({ local_id, Device.dwFrame });
 }
 
+// ── Stage 1 reachability census ─────────────────────────────────────────────
+// try_link_existing_world_item returns false silently on two of its exits, so
+// the first gate run could only say "the verb never fired", not why. s1_parented
+// is the number that matters: how often the peer holds the host's id PARENTED
+// when WORLD_ITEM_SPAWN lands — the precondition stage 1 acts on.
+static u32 s1_calls        = 0;   // runtime-arm calls (join bulk counted separately)
+static u32 s1_no_entity    = 0;   // nothing at that host id -> plain spawn, identity adopts
+static u32 s1_sec_mismatch = 0;   // id collision -> refused, as before
+static u32 s1_free         = 0;   // present + free-standing -> the ordinary identity link
+static u32 s1_parented     = 0;   // present + parented -> STAGE 1's branch
+static u32 s1_verb_ok      = 0;
+static u32 s1_no_placement = 0;   // join bulk reached the parented arm
+static u32 s1_lines        = 0;
+static constexpr u32 XRR_S1_MAX_LINES = 30;
+
+static void reset_stage1_diag(const char* reason)
+{
+    if (s1_calls)
+        Msg("[xrRazom][diag] worlditem-link census (%s): calls=%u no_entity=%u sec_mismatch=%u "
+            "free_standing=%u PARENTED=%u (verb_ok=%u no_placement=%u)",
+            reason, s1_calls, s1_no_entity, s1_sec_mismatch, s1_free, s1_parented,
+            s1_verb_ok, s1_no_placement);
+    s1_calls = s1_no_entity = s1_sec_mismatch = s1_free = 0;
+    s1_parented = s1_verb_ok = s1_no_placement = s1_lines = 0;
+}
+
 // Consume-on-hit; expired entries are dropped in the same pass. The window is
 // this frame and the next: on a peer the GE_* events are processed inline
 // (psNET_direct_connect → Server->OnMessage), so the reject lands inside the
@@ -450,6 +476,7 @@ void xrr_world_items_clear()
     s_pending_peer_destroys.clear();
     s_peer_destroy_exempt.clear();
     reset_peer_destroy_diag("session end");
+    reset_stage1_diag("session end");
     s_deferred_online.clear();
     s_postload_frames = 0;
     s_planted_explosives.clear();
@@ -464,6 +491,7 @@ void xrr_world_items_reset_maps()
     s_pending_peer_destroys.clear();
     s_peer_destroy_exempt.clear();
     reset_peer_destroy_diag("level transition");
+    reset_stage1_diag("level transition");
     s_deferred_online.clear();
     s_postload_frames = 0;
     s_planted_explosives.clear();
@@ -837,7 +865,7 @@ extern CSE_Abstract* CALifeSimulator__spawn_item2(
 static u16 spawn_ground_item(u32 host_item_id, const char* section,
                               float x, float y, float z, u32 lvid, u16 gvid,
                               float condition, u16 ammo_elapsed, u8 ammo_type, u8 addon_state,
-                              u32 source_npc_id, const xr_vector<xr_string>& upgrades,
+                              const xr_vector<xr_string>& upgrades,
                               bool defer_online = false)
 {
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
@@ -897,16 +925,11 @@ static u16 spawn_ground_item(u32 host_item_id, const char* section,
         }
     }
 
-    if (source_npc_id != 0)
-    {
-        XrrNetManager* mgr = XrrNetManager::get();
-        if (mgr)
-        {
-            u16 client_id = mgr->mirrors().client_id_including_dead(source_npc_id);
-            if (client_id != u16(-1))
-                mgr->mirrors().release_weapon(client_id);
-        }
-    }
+    // Wave 6 stage 1 deleted the `source_npc_id` -> release_weapon arm that sat
+    // here. It was inert (move_to_dead erases m_weapons first; measured zero
+    // firings from this arm across three sessions) and it was a hazard:
+    // release_weapon GE_DESTROYs whatever the entry names with no parent check,
+    // so a LIVE mirror reaching it would kill an entity the host still owns.
 
     return static_cast<u16>(se->ID);
 }
@@ -950,27 +973,63 @@ static void release_ground_item(u16 local_id)
 // state.  Returns false if no matching local SE exists OR if the local SE's
 // section doesn't match the wire — caller should fall through to spawn the
 // item as a genuine host-originated dynamic item.
+//
+// Wave 6 stage 1: when the local copy is PARENTED, `move_to` (non-null) turns
+// this from a refusal into a re-parent. See the arm below. Callers that pass
+// nullptr keep the pre-stage-1 behaviour.
 static bool try_link_existing_world_item(u32 host_item_id, const char* section,
                                           float condition, u16 ammo_elapsed,
-                                          u8 ammo_type, u8 addon_state)
+                                          u8 ammo_type, u8 addon_state,
+                                          const Fvector* move_to = nullptr,
+                                          u32 move_lvid = u32(-1), u16 move_gvid = u16(-1))
 {
-    const CALifeSimulator* alife = ai().get_alife();
-    if (!alife) return false;
+    // Wave 6 stage 1 (§1 duty 1): resolve through xrr_server_entity, not the
+    // alife registry — the engine's non-alife NPC bolt is a real parented server
+    // entity with no registry entry, and the verb resolves that way internally.
+    ++s1_calls;
+    CSE_Abstract* existing = xrr_server_entity(static_cast<u16>(host_item_id));
+    if (!existing) { ++s1_no_entity; return false; }
 
-    CSE_Abstract* existing = alife->objects().object(static_cast<u16>(host_item_id), true);
-    if (!existing) return false;
-
-    // Defensive: peer's local copy must be an independent ground item.
-    if (existing->ID_Parent != u16(-1)) return false;
-
-    // ID-collision guard: peer-side dynamic spawn could have allocated the same
-    // ID for an unrelated section.  Refuse the link and fall through to spawn
-    // (which will assign a fresh local ID and register a non-identity mapping).
+    // ID-collision guard: a peer-side spawn could hold this id for an unrelated
+    // section. Hoisted above the parent test in stage 1 — xrr_move_item takes no
+    // section, so checking the wire section is this caller's job. Same refusal
+    // as before; a parented collision now logs instead of returning silently.
     if (xr_strcmp(existing->s_name.c_str(), section) != 0)
     {
-        Msg("![xrRazom] WorldItem link: section mismatch id=%u local=%s wire=%s",
-            host_item_id, existing->s_name.c_str(), section);
+        ++s1_sec_mismatch;
+        Msg("![xrRazom] WorldItem link: section mismatch id=%u local=%s wire=%s parent=%u",
+            host_item_id, existing->s_name.c_str(), section, u32(existing->ID_Parent));
         return false;
+    }
+
+    if (existing->ID_Parent == u16(-1)) ++s1_free; else ++s1_parented;
+    if (s1_lines < XRR_S1_MAX_LINES)
+    {
+        ++s1_lines;
+        Msg("[xrRazom][diag] worlditem-link: host=%u sec=%s parent=%u -> %s",
+            host_item_id, section, u32(existing->ID_Parent),
+            existing->ID_Parent == u16(-1) ? "free-standing (identity link)"
+                                           : "PARENTED (stage 1 arm)");
+    }
+
+    if (existing->ID_Parent != u16(-1))
+    {
+        // Wave 6 stage 1: the host says this item is on the ground and we hold
+        // it parented — move it, instead of refusing and letting the caller mint
+        // a second entity for an id we already own. All seven duties live inside
+        // the verb; don't repeat any here (a second physics fixup would fight
+        // its own). On refusal it changes nothing, so we degrade to pre-stage-1
+        // behaviour. Then fall through and apply the host's state as usual.
+        //
+        // ⚠ UNEXERCISED. Measured 2026-07-28: 420 calls, PARENTED=0 — this arm
+        // has never run. WORLD_ITEM_REMOVE clears the peer's copy before the
+        // SPAWN arrives, so the precondition cannot occur on this channel. Kept
+        // because stage 5's ITEM_MOVE is what finally calls it; stage 5's gate
+        // is its first real test. See §7.3 of xrr_wave6_reparent_verb.md.
+        if (!move_to) { ++s1_no_placement; return false; }  // join bulk — see the caller
+        if (!xrr_move_item(host_item_id, 0xFFFFu, move_to, move_lvid, move_gvid))
+            return false;                                  // the verb logged its own reason
+        ++s1_verb_ok;
     }
 
     xrr_mirror_map_record(host_item_id, static_cast<u16>(host_item_id));
@@ -1007,6 +1066,10 @@ struct XrrWorldItemWire
     u16   ammo_elapsed;
     u8    ammo_type;
     u8    addon_state;
+    // Still on the wire (stage 1 is wire-free), but no longer CONSUMED on the
+    // peer: its only reader was spawn_ground_item's release_weapon arm, deleted
+    // in Wave 6 stage 1. Read here to keep the record aligned. Whether the field
+    // survives at all is a stage 5 question (ITEM_SPAWN's payload).
     u32   source_npc;
     xr_vector<xr_string> upgrades;
 };
@@ -1066,13 +1129,19 @@ void xrr_handle_world_item_spawn(XrrReader& rd)
     }
     if (local_id == u16(-1))
     {
+        // Wave 6 stage 1: the RUNTIME spawn arm gets the verb (the placement is
+        // what enables the move). Everything the verb needs is true here and
+        // only here — the world is live, the local actor exists (duty 7 is
+        // enforceable), and both the item and its holder are already online.
+        const Fvector wire_pos{ e.x, e.y, e.z };
         if (try_link_existing_world_item(host_item_id, sec_buf, e.condition,
-                                         e.ammo_elapsed, e.ammo_type, e.addon_state))
-            local_id = static_cast<u16>(host_item_id);               // all.spawn identity-link
+                                         e.ammo_elapsed, e.ammo_type, e.addon_state,
+                                         &wire_pos, e.lvid, e.gvid))
+            local_id = static_cast<u16>(host_item_id);               // identity-link or verb-moved
         else
             local_id = spawn_ground_item(host_item_id, sec_buf, e.x, e.y, e.z, e.lvid, e.gvid,
                                          e.condition, e.ammo_elapsed, e.ammo_type, e.addon_state,
-                                         e.source_npc, e.upgrades);
+                                         e.upgrades);
     }
 
     // Always drain the trailing per-item se_object blob (applies when valid).
@@ -1147,6 +1216,12 @@ void xrr_handle_join_world_items(XrrReader& rd)
         u16 local_id;
         if (xrr_mirror_map_has_host(host_item_id))
             local_id = xrr_host_to_local_item_id(host_item_id);
+        // Wave 6 stage 1, DECIDED: no verb on the join bulk (no `move_to`).
+        // It couldn't work — this path defers add_online past precache, so the
+        // source CObject usually doesn't exist and Level().CurrentEntity() is
+        // null, which the verb refuses on. And it would be wrong anyway: §2.4a
+        // makes this bulk the ADDITIVE half of the world channel. Parentage
+        // disagreements at join belong to the corpse/container reconcile.
         else if (try_link_existing_world_item(host_item_id, sec_buf, e.condition,
                                               e.ammo_elapsed, e.ammo_type, e.addon_state))
             local_id = static_cast<u16>(host_item_id);
@@ -1155,7 +1230,7 @@ void xrr_handle_join_world_items(XrrReader& rd)
             // created during precache is never registered by the renderer.
             local_id = spawn_ground_item(host_item_id, sec_buf, e.x, e.y, e.z, e.lvid, e.gvid,
                                          e.condition, e.ammo_elapsed, e.ammo_type, e.addon_state,
-                                         e.source_npc, e.upgrades,
+                                         e.upgrades,
                                          /*defer_online=*/true);
 
         // Always drain the trailing blob so the bulk stream stays aligned.

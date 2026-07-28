@@ -979,10 +979,25 @@ list: **whatever consumes the avatar's neighbouring lease id logs nothing.**
    `xrr_world_items.cpp:705` (dying anyway in Stage 1).
 
 **Gate:** host + 2 peers, both armed; host transition, host save-load, peer
-disconnect. PASS = zero `WorldItemRemove BLOCKED` on either peer; zero
-`FATAL("pObj->H_Parent()==NULL")`; **zero `lease grant: id N already taken
-locally` naming an `xrr_avatar` id or one of its children** after the reload; no
-new "incorrect destroy sequence" lines.
+disconnect. PASS = zero `FATAL("pObj->H_Parent()==NULL")`; **zero `lease grant:
+id N already taken locally` naming an `xrr_avatar` id or one of its children**
+after the reload; no new "incorrect destroy sequence" lines.
+
+> **Two corrections to this gate, from the stage 1 run (§7.2.2).**
+>
+> 1. **"Zero `WorldItemRemove BLOCKED`" is struck** — it was measured at 4 and 14
+>    in two ordinary sessions and tracks how much container looting the players
+>    did, not correctness (every blocked item was destroyed correctly by the
+>    container channel in the same millisecond). Gating on it would fail a good
+>    build.
+> 2. **The avatar-subtree collision count is the RIGHT metric and it is live: 8
+>    lines / 4 unique ids** (avatar + PDA + **two** fallback weapons), measured
+>    2026-07-28. Unlike stage 1, stage 2 has a real number to drive to zero.
+>    Expect it to clear the avatar and PDA; the two fallback weapons are stage 3's
+>    duplication bug and may survive stage 2.
+>
+> Also: Q5 item 4's reference to `xrr_world_items.cpp:705` as a `release_weapon`
+> call site is **resolved** — stage 1 deleted that arm.
 
 > **Reframing for MEMORY:** this family is filed under "stale-mirror ORDERING".
 > For T1/T2/T3 that is wrong — the ordering is fine. **The defect is that xrRazom
@@ -1035,11 +1050,11 @@ The game stays playable co-op after every stage.
 | # | Stage | Wire | Deletes |
 | --- | --- | --- | --- |
 | **0** | ✅ **SHIPPED + gate-PASSED 2026-07-28.** **Instrumentation + `xrr_move_item`, called from nowhere.** Msg on `s_pending_peer_destroys` enqueue+drain; a capped per-item diag in the reconcile's surplus loop; one Msg in `apply_inventory_payload` (it logs **nothing at all** today); arm `xrr_diag_note_released_id` from `xrr_release_entity` itself — today only the ghost-static drain arms it, so `ADOPT-OVER-RELEASED` **cannot fire** for the container surplus loop or the NPC-inventory clear. Host console `xrr_spike_move`. | none | nothing — **stated, not disguised.** Three of the mechanisms this wave touches are silent today; building against that is how the last three wrong theories happened. |
-| **1** | **Death drop: detach-to-world.** Replace `try_link_existing_world_item`'s silent `return false` (`:762`) with the verb, after moving its resolve to `xrr_server_entity`. | none | the fallback mint + its map row; the `source_npc_id` → `release_weapon` arm (`:698-707`) |
+| **1** | ~~**Death drop:**~~ **Host-detach-to-world.** Replace `try_link_existing_world_item`'s silent `return false` with the verb, after moving its resolve to `xrr_server_entity`. **Renamed 2026-07-28 — "death drop" was measured to be the wrong name for it, see §7.1.** RUNTIME `WORLD_ITEM_SPAWN` caller only; the join bulk deliberately keeps the refusal. | none | the `source_npc_id` → `release_weapon` arm (measured inert — §7.1) |
 | **2** | **T1/T2/T3 folded fix** (§6.1), in the stated hunk order. **T8 and T9 fold in here.** | none | `begin_level_teardown`'s weapon loop |
 | **3** | **Mirror-weapon fallback stops duplicating.** Extend `avatar_already_holds_desired` to NPC mirrors and fix its host-id/local-id predicate bug; make the match id-keyed. | none | the duplicate-mint path for snapshot-fed mirrors |
 | **4** | **Waves 3 + 4** — item-side call-site collapse and `mirror_map` deletion. | none | the map |
-| **5** | **The fact channel.** `ITEM_SPAWN` / `ITEM_MOVE` / `ITEM_REMOVE` / `ITEM_STATE`, the two creation seams (§3.2), and the corpse add hook. Retire the world/container/trade **fact** messages in place (the intent halves live until stage 7 — §2.3). **Also: peer-session-gate `release_item_manager.clear()`** (§5/D′) — the host's release now arrives as `ITEM_REMOVE`, so the peer's own auto-cleanup timer has nothing left to do. | **proto bump** | the universal `xrr_suppress_world_item` arm; the **world-item-channel role** of the three private suppression maps, incl. `xrr_suppress_if_container` — **not** the container map itself (§2.6); the box-push debounce family; **the peer half of `release_item_manager`** |
+| **5** | **⚠ READ §7.3 FIRST (stage 1 carry-forward). The fact channel.** `ITEM_SPAWN` / `ITEM_MOVE` / `ITEM_REMOVE` / `ITEM_STATE`, the two creation seams (§3.2), and the corpse add hook. Retire the world/container/trade **fact** messages in place (the intent halves live until stage 7 — §2.3). **Also: peer-session-gate `release_item_manager.clear()`** (§5/D′) — the host's release now arrives as `ITEM_REMOVE`, so the peer's own auto-cleanup timer has nothing left to do. | **proto bump** | the universal `xrr_suppress_world_item` arm; the **world-item-channel role** of the three private suppression maps, incl. `xrr_suppress_if_container` — **not** the container map itself (§2.6); the box-push debounce family; **the peer half of `release_item_manager`** |
 | **6** | **`CONTAINER_SNAPSHOT` + `CONTAINER_OPEN`** and the unified reconcile (§2.5). `JOIN_WORLD_ITEMS` keeps its slot and gets the snapshot encoding + chunking, still additive (§2.4a). | same bump | **3** bulks → 1; 2 open messages → 1; `apply_inventory_payload`; **`write_item_fields` + `XrrWorldItemWire`** — they must die *here*, not in stage 5: `xrr_send_join_world_items` (`:609`) and `xrr_handle_join_world_items` (`:940`) are their **second** caller pair, so deleting them a stage early leaves the join bulk with no encoder and stage 5's own gate fails at join |
 | **7** | **`ITEM_INTENT` + routing** (§4). Reroute `TransferItem`, `TakeItem`, `SendPickUpEvent`; batch; repurpose `s_pending_release` as the in-flight guard. | same bump | the sender-exclusion layer; the optimistic mutations and their **contention** correctives — **the divergence corrective survives as a detector, and the two `CONTAINER_OPEN` responses were never correctives at all** (§4.4a); the disassembly refusal + `ui_xrr_disassemble_take_first` |
 | **8** | **Host-side quest consumption** (§5/D) — **requires stage 5's `ITEM_REMOVE`.** | none | `xrr_strip_quest_items_on_complete`, `OnPartyItemConsume`, `PARTY_ITEM_CONSUME` 0x96, `reanchor_task_item` |
@@ -1056,6 +1071,184 @@ T7 release-before-spawn ordering hazard is **not reachable** on this channel;
 mismatches. **One deviation:** the "1 adopt fallback per peer" the gate expected to
 persist read 0 in run 1 and 6 in run 2 — it moves with gameplay, so it is not a
 stable invariant and stage 1 must not gate on it.
+
+### 7.1 Stage 1 prep findings (2026-07-28) — read before gating it
+
+All measured from the three archived stage 0 peer logs (`C:\Users\riabk\wave6-s0`),
+before any stage 1 code existed. Two of them overturn things this plan and the
+stage 1 prompt asserted.
+
+**1. A death drop does NOT reach the branch stage 1 replaces.** The host drops
+the active weapon *before* pushing the corpse's contents
+(`death-drop hook: finalizing corpse id=N after active-item drop`), so the
+dropped weapon is absent from the corpse snapshot and its host id is **free** on
+the peer when `WORLD_ITEM_SPAWN` lands. It adopts cleanly today —
+`[LSS] Spawning object [wpn_groza35065][wpn_groza][35065]`, i.e. the host id
+itself. `try_link_existing_world_item` finds nothing at that id and returns false
+via the `!existing` arm, not the parented arm.
+
+The branch stage 1 replaces needs the peer to hold an entity **at the host's id
+AND parented** at SPAWN time. That is the *reverse* order: the peer adopts host
+ids into a corpse/container mirror first (`adopt=37926 -> got=37926 into=34504`),
+and the host *then* takes one of those out and drops it. **Repro: the host loots
+an item out of an NPC corpse and drops it, with the peer nearby.** Stage 1 is
+still correct and still the right change — it is just not the death-drop path.
+
+**2. The adopt-fallback counter cannot gate this stage — it is already 0.** The
+prompt's "1 / 0 / 6 across three runs" conflates two different log lines:
+`host_id=N taken locally` (`xrr_mirror_map.cpp:116`, the adopt fallback) reads
+**0 / 0 / 0** across all three stage 0 peer logs, and the gate script's own saved
+`report-run1.txt` records `CHANGED adopt fallback 1 -> 0` on both peers. The
+**6** is `lease grant: id N already taken locally` (`xrr_id_space.cpp:620`) — the
+avatar + PDA + fallback-weapon subtree of §6.1 Q4, unrelated. Judge stage 1 on
+the deliberate repro above, per item, never on a session count.
+
+**3. The `source_npc_id` → `release_weapon` arm was inert, and the deletion fixes
+nothing.** `move_to_dead` erases `m_weapons[client_id]` before the corpse push
+and says so at the line, so the lookup always missed. Measured: all 84–115
+`release_weapon` firings per session came from `remove_client` (EntityOffline,
+singletons) or `begin_level_teardown` (three bulk bursts); **zero** from this
+arm, and none fired anywhere in the death bursts. The deletion removes a
+**hazard**, not a bug: a *live* mirror dropping via the engine's single-item rule
+reaches the same arm, and `release_weapon` `GE_DESTROY`s whatever the entry names
+with no parent check (§1 duty 4).
+
+**4. Task 0 is instrumented, not answered.** The cheap experiment is in
+(`CInventory::UpdateDropItem` — the emitting `GE_OWNERSHIP_REJECT` line — plus
+`CStalkerActionDead::execute` and its `can_drop_active_weapon()` result, all
+mirror-gated). What the logs *prove* so far is only **timing**: the ~20
+`cause=external` detaches per peer per session coincide with the host's death
+burst to within ~40 ms, every ejected item is that mirror's single
+fallback-mint weapon, and the corpse censuses `listed=0` immediately after. That
+is consistent with `CStalkerActionDead` → `SetDropManual` →
+`CInventory::UpdateDropItem`, and consistent with the corpse's re-enabled brain —
+but coincidence in time is not identification, and it stays open until the
+`dropmanual detach` line and a `cause=external` enqueue land on the **same id**.
+
+### 7.2 Stage 1 gate run (2026-07-28) — Task 0 answered, Stage 1 dormant
+
+Host + 1 peer, both on the same build. **Clean**: `fingerprint_mismatch=0`,
+`WORLD-BUILD DIVERGENT=0`, `FATAL=0`, zero stack traces, adopt fallback 0,
+`RemoveBLOCKED=4` (top of the pre-existing 1–4 band, not an increase).
+
+**Task 0 — ANSWERED, and it is an identification, not a coincidence.** 20/20
+`dropmanual detach` lines matched a `cause=external` enqueue **on the same id**,
+0 unmatched, all from mirror corpses. `CStalkerActionDead::execute` ran **29×**
+on mirror corpses with `can_drop_active_weapon() == 1` **every time**. So:
+
+- `move_to_dead`'s stated reason ("a dead NPC has no brain so
+  `CStalkerActionDead` never runs") is **false**, as §8 item 1 suspected.
+- §8 item 1's own leading candidate — that the no-eject rested on
+  `fl_death_anim_on` never being set — is **also false**. The gate never blocks.
+- The host ran its own death drop **20×** in the same fight. **One decision,
+  made twice**, and the peer's copy was only invisible because
+  `s_pending_peer_destroys` swept it in ~12 ms.
+
+**Fix (this stage): the peer-side death planner is cut by ROLE, not identity.**
+`CAI_Stalker::shedule_Update`'s mirror cut now also takes
+`xrr_is_peer_session() && !g_Alive()`. Mirror-ness is the wrong key twice over —
+`move_to_dead` clears `m_client_ids` at the instant the corpse appears, and a
+mirror-only test would leave the peer's own alife-spawned corpses planning
+anyway. Host and solo are untouched (`xrr_is_peer_session()` is false), which
+matters: the host's `CStalkerActionDead` is the *legitimate* producer of the
+death drop, so ungating it globally would delete death-drop loot from
+single-player.
+
+> ⚠ **Expected consequence, do not misread it next run.** Those 20 sweeps were
+> **the whole of `s_pending_peer_destroys`'s real work** (20/20 releases). With
+> the planner cut, its release count should drop toward **0**. §7's gate item 5
+> says a drop to 0 means "investigate rather than celebrate" — here it is the
+> intended effect of this change, not an upstream regression. The queue itself
+> stays (it is the catch-all for any peer-side eject from a non-actor parent).
+> The corpse's weapon now stays parented and is cleaned by the reconcile's
+> surplus pass instead — which is the model `move_to_dead` already describes.
+
+**Stage 1 itself never executed**: `verb MOVED = 0`, `verb refused = 0`. The
+branch was not reached, and §7.1's repro was wrong too.
+
+**7.2.2 Re-run with the role gate (2026-07-28) — PASSED, user-verified in game.**
+
+| | before | after |
+| --- | --- | --- |
+| `CStalkerActionDead::execute` on peer corpses | 29 | **0** |
+| `dropmanual detach` | 20 | **0** |
+| `peer-destroy … -> RELEASE` | 20 | **0** |
+| `surplus release … why=not-in-host-set` | 1 | **9** |
+
+The 9 are exactly the fallback mints (lease-band ids, all `wpn_*`, all parented
+to corpses). **The cleanup handed off from `s_pending_peer_destroys` to the
+reconcile's surplus pass** — the model `move_to_dead` always described. User
+confirmed in game: no duplicates, corpse contents identical on host and peer.
+
+**Stage 1 is dormant, not untested:** `worlditem-link census` read **420 calls,
+PARENTED = 0**, `no_entity=403` (96 %), `free_standing=17`. The precondition does
+not occur on this channel at all.
+
+Two counters moved; both attributed, neither a regression:
+
+- **`WorldItemRemove BLOCKED` 4 → 14.** Every blocked item was destroyed
+  correctly by the container channel in the same millisecond (`cause=xrr-release`
+  → `entity gone`), and two `bolt_bullet`s were destroyed with **no** world REMOVE
+  at all. The container channel is authoritative here; the world channel's refusal
+  is redundant. ⚠ **This counter measures how much container looting happened, not
+  correctness — it is not a valid gate criterion** (same defect as §7.1's
+  adopt-fallback count). See the stage 2 note in §6.1 Q5.
+- **Lease collisions 6 → 8.** Fully attributed: avatar `34557` + PDA `34556` +
+  **two** avatar-held fallback weapons (`34518`, `34488`). The peer swapped
+  weapons and the avatar accumulated a second fallback mint. That is **stage 3's**
+  bug, and it widens §6.1 Q4's stale avatar subtree from 3 ids to 4.
+
+**7.2.1 The real blocker: `WORLD_ITEM_SPAWN`/`REMOVE` conflicts with this
+architecture.** They are *creation and destruction* facts being used to express a
+*parentage transition*. When the host takes an item off a corpse and drops it,
+the peer receives REMOVE(N) then SPAWN(N) as two unrelated events and
+**destroys + re-mints the entity** — the exact destroy+re-mint the shared-id
+invariant exists to eliminate. Measured on `wpn_ak74` id 34999:
+
+```
+17:37:40.474  WorldItemRemove: unmapped host=34999 - identity verified
+17:37:40.474  WorldItemRemove BLOCKED: local=34999 parent=34038
+17:37:40.499  peer-destroy DRAIN id=34999 ... -> kept (entity gone)
+17:37:44.609  [LSS] Spawning object [wpn_ak7434999][wpn_ak74][34999]
+```
+
+4.1 s apart. **The REMOVE destroys the very precondition the SPAWN's verb call
+needs**, so on this channel the verb can never have a caller. That is §2.3's
+`WORLD_ITEM_REMOVE` row arriving as a measurement: "four causes with no way to
+tell them apart" — here the cause was *"the item moved into an inventory"*, and
+the channel can only spell that REMOVE.
+
+**Consequence for the stage order.** Stage 1 is a **correct but dormant
+primitive**; its first real caller is `ITEM_MOVE` in **stage 5**, not
+`WORLD_ITEM_SPAWN`. Two independent things must land before the branch is
+reachable at all: stage 5's cause split (so a move stops being spelled REMOVE),
+and snapshot-fed mirror inventories (**stage 3**) so the peer holds the *host's*
+id rather than a lease-id fallback mint. The `worlditem-link census` added here
+measures `PARENTED` directly, so that reachability stops being a guess.
+
+### 7.3 CARRIED INTO STAGE 5 — do not lose these
+
+Three debts from stage 1. All three are invisible in the code and in the stage
+table; this is the only place they are written down.
+
+1. **The death drop still rides `WORLD_ITEM_SPAWN`, unchanged.** Stage 1 changed
+   nothing about it: the host still drops the weapon, still broadcasts SPAWN, and
+   the peer still runs `spawn_ground_item` + adopts the host id. The stage was
+   named "death drop: detach-to-world" and did not touch the death drop. **Stage
+   5 is where that path actually moves onto `ITEM_SPAWN`/`ITEM_MOVE`.**
+2. **`WORLD_ITEM_REMOVE`'s cause split is the load-bearing half, not a cleanup.**
+   §7.2.1 measured the failure directly: host takes an item off a corpse and
+   drops it → REMOVE(N) then SPAWN(N) 4.1 s apart → the peer destroys and
+   re-mints a shared identity. Splitting REMOVE by cause is what stops that, and
+   it is also what gives the verb its first caller. Do not let it become "phase
+   two" of stage 5.
+3. **`xrr_move_item`'s world arm is UNEXERCISED and must not be treated as
+   proven.** The call site in `try_link_existing_world_item` is live but dormant —
+   measured 420 calls / `PARENTED=0` over a full session, so it has never once
+   run in anger. Kept deliberately (user's call, 2026-07-28) because stage 5
+   needs exactly it. **Stage 5's gate is its first real test**; budget for it
+   failing there rather than assuming stage 1 validated it. The other two arms
+   (owner→owner, ground→owner) have never executed either.
 
 Stages 0–4 are wire-free. **Waves 3+4 unblock the moment Stage 1's gate passes** —
 they need only the first verb application, not the rollout, and Stage 4 can be
@@ -1108,6 +1301,14 @@ middle stage. `PLAYER_EQUIPPED`'s `u16 item_id` (§0.2) rides that bump.
    > `move_to_dead` → `xrr_is_mirror_npc` false → `brain().update()` chain above)
    > remains the leading candidate; the discriminator establishes an exclusion,
    > not an identification.
+   >
+   > **STAGE 1 PREP (2026-07-28) — and it cannot move it even by accident.** The
+   > fallback mint carries a **lease id**, so
+   > `try_link_existing_world_item`'s lookup *by the host's id* never resolves to
+   > it: the ejected weapon is structurally outside the branch stage 1 replaces.
+   > The same measurement showed the death-dropped weapon's host id is **free**
+   > on the peer at SPAWN time, so that path does not reach the parented arm at
+   > all — see §7.1 for what does.
    >
    > **Consequence for stage 1:** the item the mirror holds when
    > `WORLD_ITEM_SPAWN` arrives is a **fallback mint with no shared identity and

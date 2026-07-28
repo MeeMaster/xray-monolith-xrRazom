@@ -20,6 +20,7 @@
 #include "clsid_game.h"
 #include "characterphysicssupport.h"
 #include "weaponmagazined.h"
+#include "xrRazom/core/xrr_engine_bridge.h"   // Wave 6 task 0 probe predicates
 
 using namespace StalkerDecisionSpace;
 
@@ -108,6 +109,16 @@ void CStalkerActionDead::execute()
 	if (fire())
 		return;
 
+	// xrRazom (Wave 6 task 0): the cause half of the detach probe — proof of
+	// whether a peer corpse's planner reaches here at all. Should read ZERO once
+	// the role cut in CAI_Stalker::shedule_Update lands.
+	const bool xrr_probe = xrr_is_peer_session() && !object().g_Alive();
+	if (xrr_probe)
+		Msg("[xrRazom][diag] CStalkerActionDead::execute: peer corpse id=%u mirror_corpse=%d "
+		    "can_drop_active_weapon=%d",
+		    u32(object().ID()), xrr_is_mirror_corpse(static_cast<u16>(object().ID())) ? 1 : 0,
+		    object().character_physics_support()->can_drop_active_weapon() ? 1 : 0);
+
 	if (!object().character_physics_support()->can_drop_active_weapon())
 		return;
 
@@ -125,6 +136,11 @@ void CStalkerActionDead::execute()
 		if (I == object().inventory().GetActiveSlot())
 		{
 			item->SetDropManual(TRUE);
+			if (xrr_probe)
+				Msg("[xrRazom][diag] CStalkerActionDead: corpse %u marked DropManual on item=%u "
+				    "sec=%s (slot %u)",
+				    u32(object().ID()), u32(item->object().ID()),
+				    item->object().cNameSect().c_str(), u32(I));
 			continue;
 		}
 		object().inventory().Ruck(item);

@@ -1399,7 +1399,16 @@ void CAI_Stalker::shedule_Update(u32 DT)
 				inherited::inherited::shedule_Update(DT);
 			STOP_PROFILE
 
-			if (xrr_is_mirror_npc(ID()))
+			// xrRazom: mirror (identity) — the host runs its AI, we replay state.
+			// Peer + dead (ROLE) — no corpse on a peer runs its death planner,
+			// mirror or not: the host owns every corpse's loot, so a local
+			// CStalkerActionDead can only mint a world entity the host never
+			// sanctioned. Not keyable on mirror-ness — move_to_dead clears
+			// m_client_ids at the instant the corpse appears, and brain().update()
+			// (:1510) runs before Think()'s !g_Alive() return (:1537).
+			// Host/solo untouched: xrr_is_peer_session() is false there, and the
+			// host's own death drop is what peers are told about.
+			if (xrr_is_mirror_npc(ID()) || (xrr_is_peer_session() && !g_Alive()))
 			{
 				// NPC mirror only — player-dummy avatars are CActor-derived and
 				// never reach this path at all (different class hierarchy).
