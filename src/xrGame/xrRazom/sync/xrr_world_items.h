@@ -4,25 +4,29 @@
 struct XrrReader;
 
 // Host-side: called from xrServer::Process_event_reject after ID_Parent is set
-// to 0xffff. Broadcasts WORLD_ITEM_SPAWN when the entity is an item.
+// to 0xffff. Broadcasts ITEM_SPAWN (one frame deferred) when the entity ends up
+// a free-standing item.
 void xrr_on_world_item_reject(u16 item_id, u16 parent_id);
 
-// Host-side: called from xrServer::Process_event_ownership after ID_Parent is
-// set to the new parent. Broadcasts WORLD_ITEM_REMOVE when the entity was a
-// ground item.
-void xrr_on_world_item_taken(u16 item_id);
+// Host-side: called from xrServer::Process_event_ownership BEFORE ID_Parent is
+// set to the new parent (the item is momentarily free-standing there).
+// Broadcasts ITEM_MOVE(new_parent) — a pickup is a parent change, not a
+// removal (Wave 6 stage 5a, plan §7.2.1).
+void xrr_on_world_item_taken(u16 item_id, u16 new_parent);
 
 // Host-side: called from alife_switch_manager::remove_online before
-// Perform_destroy. Broadcasts WORLD_ITEM_REMOVE for independent items going
-// offline.
+// Perform_destroy. Broadcasts ITEM_REMOVE(OFFLINE) for independent items going
+// offline — the peer keeps both the entity and the id.
 void xrr_on_world_item_offline(u16 item_id);
 
 // Host-side: called from xrServer::Process_event_destroy before entity_Destroy.
-// Broadcasts WORLD_ITEM_REMOVE for independent ground items.
+// Broadcasts ITEM_REMOVE(DESTROY) for independent ground items — and for items
+// destroyed inside the host actor / a player avatar, the one holder class with
+// no owning reconcile channel (a pickup ITEM_MOVE parks live entities there).
 void xrr_on_world_item_destroy(u16 item_id);
 
 // Host-side: called from xrr_on_object_net_spawn when an independent item comes
-// online (covers alife():create, crate loot, etc.). Broadcasts WORLD_ITEM_SPAWN.
+// online (covers alife():create, crate loot, etc.). Broadcasts ITEM_SPAWN.
 void xrr_on_world_item_online(u16 item_id);
 
 // Host-side: tag a runtime-planted explosive (mine _blow) so it syncs through the
@@ -40,12 +44,13 @@ void xrr_send_join_world_items(u32 conn_as_u32, u64 netid);
 void xrr_send_join_explosives_auth(HSteamNetConnection conn, u64 netid);
 
 // Peer-side handlers (called from dispatch).
-void xrr_handle_world_item_spawn(XrrReader& rd);
-void xrr_handle_world_item_remove(XrrReader& rd);
+void xrr_handle_item_spawn(XrrReader& rd);
+void xrr_handle_item_move(XrrReader& rd);
+void xrr_handle_item_remove(XrrReader& rd);
 void xrr_handle_join_world_items(XrrReader& rd);
 void xrr_handle_join_explosives_auth(XrrReader& rd);
 
-// Suppress WORLD_ITEM_SPAWN / WORLD_ITEM_REMOVE for a short window when the
+// Suppress ITEM_SPAWN / ITEM_MOVE / ITEM_REMOVE for a short window when the
 // item was already broadcast via another path (e.g. reject hook already sent
 // SPAWN before net_Spawn fires, or PLAYER_ITEM_DROP/PICKUP from a specific
 // peer).

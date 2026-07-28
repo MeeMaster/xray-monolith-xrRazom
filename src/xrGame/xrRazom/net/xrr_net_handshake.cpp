@@ -234,7 +234,16 @@
 //      exchanged — was not. Rejects with its own reason token, since a divergent
 //      world needs a different remedy than a mod mismatch. An old reader stops
 //      before this field and would accept a peer it cannot verify.
-static constexpr u8 XRR_PROTOCOL_VERSION = 65;
+//  66: Wave 6 stage 5a — WORLD_ITEM_SPAWN (0x5E) / WORLD_ITEM_REMOVE (0x5F)
+//      retired in place, replaced by ITEM_SPAWN / ITEM_MOVE / ITEM_REMOVE
+//      (0xA4-0xA6): a pickup is now a parent-change fact (the peer re-parents
+//      its live entity through xrr_move_item instead of destroy + re-mint,
+//      plan §7.2.1), removal carries its cause (destroy / offline / retire —
+//      offline no longer frees the id), and the spawn payload moves to
+//      XrrItemSnapshot (the old world encoding dropped remaining_uses and GL
+//      state). An old install would drop the new opcodes and keep emitting the
+//      retired ones — silent one-way desync, so hard-reject.
+static constexpr u8 XRR_PROTOCOL_VERSION = 66;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.1" tag

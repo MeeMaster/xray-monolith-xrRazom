@@ -545,8 +545,11 @@ void xrr_on_campfire_toggle(u16 campfire_id, bool turned_on);
 
 // World item sync hooks — called from server event processing to detect ground
 // item state changes. Each hook is a no-op on peer or outside an active session.
+// taken: fired by Process_event_ownership BEFORE it writes the new parent, so
+// the destination rides as an argument (Wave 6 stage 5a — a pickup broadcasts
+// ITEM_MOVE(new_parent), not a removal).
 void xrr_on_world_item_reject (u16 item_id, u16 parent_id);
-void xrr_on_world_item_taken  (u16 item_id);
+void xrr_on_world_item_taken  (u16 item_id, u16 new_parent);
 void xrr_on_world_item_offline(u16 item_id);
 void xrr_on_world_item_destroy(u16 item_id);
 

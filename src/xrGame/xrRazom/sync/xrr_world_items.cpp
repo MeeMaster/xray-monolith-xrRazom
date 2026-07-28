@@ -4,9 +4,12 @@
 #include "xrr_mirror_map.h"
 #include "xrr_grenade_link.h"
 #include "xrr_item_se_data.h"
+#include "xrr_item_snapshot.h"  // ITEM_SPAWN payload (stage 5a)
+#include "xrr_container_sync.h" // xrr_defer_item_props (client-only snapshot fields)
 #include "xrr_entity_release.h"
 #include "xrr_possession.h"     // xrr_note_avatar_item_reject (§4.1 death settlement)
 #include "xrr_world_objects.h"  // chained dispatch for non-item dynamic visuals
+#include "../core/xrr_engine_bridge.h"  // xrr_is_player_dummy (destroy hook's avatar arm)
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../mirror/xrr_mirror_registry.h"
@@ -26,8 +29,8 @@
 #include <algorithm>   // std::remove_if (verb-exemption expiry)
 
 // ── Suppression map ─────────────────────────────────────────────────────────
-// Prevents duplicate WORLD_ITEM_SPAWN when reject + net_Spawn fire for the
-// same item, and prevents echo-back to the peer who sent PLAYER_ITEM_DROP/PICKUP.
+// Prevents duplicate ITEM_SPAWN when reject + net_Spawn fire for the same
+// item, and prevents echo-back to the peer who sent PLAYER_ITEM_DROP/PICKUP.
 
 struct WorldItemSuppress
 {
@@ -96,7 +99,7 @@ struct PendingFixup
 static xr_vector<PendingFixup> s_pending_fixups;
 
 static bool is_ground_item_se(CSE_Abstract* se);
-static void broadcast_world_item_spawn(CSE_Abstract* se, u32 source_npc_id);
+static void broadcast_item_spawn(CSE_Abstract* se);
 
 // ── Deferred reject broadcast (host) ──────────────────────────────────────
 // NPC death ejects ALL items (ID_Parent=0xffff), then re-parents non-weapon
@@ -107,14 +110,13 @@ static void broadcast_world_item_spawn(CSE_Abstract* se, u32 source_npc_id);
 struct PendingReject
 {
     u16 item_id;
-    u32 source_npc_id;
     u32 frame;
 };
 static xr_vector<PendingReject> s_pending_rejects;
 
 // ── Deferred peer reject cleanup ──────────────────────────────────────────
 // On the peer, NPC death also rejects items from the peer's local alife.
-// These are duplicates — the host will send WORLD_ITEM_SPAWN for anything
+// These are duplicates — the host will send ITEM_SPAWN for anything
 // that should be on the ground.  Queue them for release on the next frame.
 //
 // Wave 6 stage 0 (T8): the entry now carries the section + parent it had at
@@ -187,7 +189,7 @@ void xrr_exempt_peer_destroy(u16 local_id)
 // try_link_existing_world_item returns false silently on two of its exits, so
 // the first gate run could only say "the verb never fired", not why. s1_parented
 // is the number that matters: how often the peer holds the host's id PARENTED
-// when WORLD_ITEM_SPAWN lands — the precondition stage 1 acts on.
+// when ITEM_SPAWN lands — the precondition stage 1 acts on.
 static u32 s1_calls        = 0;   // runtime-arm calls (join bulk counted separately)
 static u32 s1_no_entity    = 0;   // nothing at that host id -> plain spawn, identity adopts
 static u32 s1_sec_mismatch = 0;   // id collision -> refused, as before
@@ -361,7 +363,7 @@ void xrr_world_items_update()
 
             CSE_Abstract* se = alife ? alife->objects().object(r->item_id, true) : nullptr;
             if (se && is_ground_item_se(se))
-                broadcast_world_item_spawn(se, r->source_npc_id);
+                broadcast_item_spawn(se);
         }
         s_pending_rejects.erase(w, s_pending_rejects.end());
     }
@@ -533,7 +535,20 @@ static bool is_ground_item_se(CSE_Abstract* se)
     return true;
 }
 
-static void write_item_fields(XrrWriter& w, CSE_Abstract* se, u32 source_npc_id)
+// Host-side: is this parent id the host actor or a player avatar? These are
+// the destinations whose held items have NO owning reconcile channel, so their
+// destroys must ride ITEM_REMOVE (see the destroy hook's avatar arm).
+static bool parent_is_player(u16 parent_id)
+{
+    if (xrr_is_player_dummy(parent_id)) return true;
+    CObject* me = g_pGameLevel ? Level().CurrentEntity() : nullptr;
+    return me && me->ID() == parent_id;
+}
+
+// JOIN_WORLD_ITEMS entry encoder ONLY since stage 5a (the runtime broadcast
+// moved to XrrItemSnapshot on ITEM_SPAWN). Dies in stage 6, when the join bulk
+// gets the snapshot encoding + chunking.
+static void write_item_fields(XrrWriter& w, CSE_Abstract* se)
 {
     CSE_ALifeItem* se_item = smart_cast<CSE_ALifeItem*>(se);
     CSE_ALifeDynamicObject* se_dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
@@ -563,7 +578,7 @@ static void write_item_fields(XrrWriter& w, CSE_Abstract* se, u32 source_npc_id)
     w.w_u16(ammo);
     w.w_u8(ammo_type);
     w.w_u8(addon);
-    w.w_u32(source_npc_id);
+    w.w_u32(0);   // was source_npc_id — dead since stage 1, kept for wire alignment
     if (CSE_ALifeInventoryItem* inv_se = smart_cast<CSE_ALifeInventoryItem*>(se))
     {
         u8 upg_count = inv_se->m_upgrades.size() < 255 ? static_cast<u8>(inv_se->m_upgrades.size()) : u8(255);
@@ -583,50 +598,119 @@ static void write_item_fields(XrrWriter& w, CSE_Abstract* se, u32 source_npc_id)
     xrr_write_item_se_data(w, static_cast<u16>(se->ID));
 }
 
-static void broadcast_world_item_spawn(CSE_Abstract* se, u32 source_npc_id)
+// ITEM_SPAWN payload capture. Prefer the live object (richer — remaining_uses,
+// canonical GL magazines); fall back to the SE when the CObject doesn't exist
+// yet: the online hook fires from the net_Spawn seam, before the object
+// registers in Level().Objects. The SE arm still beats the retired
+// write_item_fields wire — it carries upgrades, GL state and the se blob.
+static XrrItemSnapshot build_item_snapshot(CSE_Abstract* se)
+{
+    CObject* obj = g_pGameLevel ? Level().Objects.net_Find(se->ID) : nullptr;
+    CInventoryItem* itm = (obj && !obj->getDestroy()) ? smart_cast<CInventoryItem*>(obj) : nullptr;
+    if (itm)
+        return XrrItemSnapshot::from_item(itm);
+
+    XrrItemSnapshot s;
+    s.item_id = static_cast<u16>(se->ID);
+    s.section = se->s_name.c_str();
+    if (CSE_ALifeInventoryItem* ii = se->cast_inventory_item())
+    {
+        s.condition = ii->m_fCondition;
+        s.upgrades.reserve(ii->m_upgrades.size());
+        for (const shared_str& upg : ii->m_upgrades)
+            s.upgrades.emplace_back(upg.c_str());
+    }
+    if (CSE_ALifeItemWeapon* wpn = smart_cast<CSE_ALifeItemWeapon*>(se))
+    {
+        s.ammo_elapsed = wpn->a_elapsed;
+        s.ammo_type    = wpn->ammo_type;
+        s.addon_state  = static_cast<u8>(wpn->m_addon_flags.get());
+        s.gl_grenades  = wpn->a_elapsed_grenades.pack_to_byte();
+    }
+    else if (CSE_ALifeItemAmmo* am = smart_cast<CSE_ALifeItemAmmo*>(se))
+    {
+        s.ammo_count = am->a_elapsed;
+    }
+    s.se_data_blob = xrr_capture_item_se_blob(static_cast<u16>(se->ID));
+    return s;
+}
+
+static void broadcast_item_spawn(CSE_Abstract* se)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
 
     u32 exclude = pop_world_item_exclude(se->ID);
 
+    CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
+    const Fvector pos = dyn ? dyn->o_Position : Fvector{0, 0, 0};
+
     XrrWriter w;
-    write_item_fields(w, se, source_npc_id);
+    w.w_u16(static_cast<u16>(se->ID));
+    build_item_snapshot(se).write(w);
+    w.w_u16(u16(-1));   // parent: always the world until the stage-5b creation seams
+    w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
+    w.w_u32(dyn ? dyn->m_tNodeID : 0);
+    w.w_u16(dyn ? dyn->m_tGraphID : 0);
 
     if (exclude)
         mgr->send_rpc_all_except(static_cast<HSteamNetConnection>(exclude),
-                                 XrrMsgType::WORLD_ITEM_SPAWN, w.buf);
+                                 XrrMsgType::ITEM_SPAWN, w.buf);
     else
-        mgr->send_rpc_all(XrrMsgType::WORLD_ITEM_SPAWN, w.buf);
+        mgr->send_rpc_all(XrrMsgType::ITEM_SPAWN, w.buf);
 }
 
-static void broadcast_world_item_remove(u16 item_id)
+static void broadcast_item_move(u16 item_id, u16 new_parent)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
 
     u32 exclude = pop_world_item_exclude(item_id);
 
-    // Section fingerprint: the peer verifies its resolved local SE matches
-    // before releasing, so a remove can only ever destroy the item the host
-    // meant (host/peer id pools recycle independently — a raw id alone can
-    // alias an unrelated local entity). Empty only if the SE is already gone
-    // (defensive — every emit hook checks the SE first); since Wave 4 the peer
-    // treats a sectionless remove as no evidence at all and skips it.
-    pcstr section = "";
+    // Placement tail: the spot the item is leaving. Consumed only by the world
+    // arm (new_parent == 0xFFFF, unemitted until 5b); informational otherwise.
+    Fvector pos{0, 0, 0};
+    u32 lvid = 0;
+    u16 gvid = 0;
     if (const CALifeSimulator* alife = ai().get_alife())
-        if (CSE_Abstract* se = alife->objects().object(item_id, true))
-            section = se->s_name.c_str();
+        if (CSE_ALifeDynamicObject* dyn =
+                smart_cast<CSE_ALifeDynamicObject*>(alife->objects().object(item_id, true)))
+        {
+            pos  = dyn->o_Position;
+            lvid = dyn->m_tNodeID;
+            gvid = dyn->m_tGraphID;
+        }
 
     XrrWriter w;
-    w.w_u32(static_cast<u32>(item_id));
-    w.w_str(section);
+    w.w_u16(item_id);
+    w.w_u16(new_parent);
+    w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
+    w.w_u32(lvid);
+    w.w_u16(gvid);
 
     if (exclude)
         mgr->send_rpc_all_except(static_cast<HSteamNetConnection>(exclude),
-                                 XrrMsgType::WORLD_ITEM_REMOVE, w.buf);
+                                 XrrMsgType::ITEM_MOVE, w.buf);
     else
-        mgr->send_rpc_all(XrrMsgType::WORLD_ITEM_REMOVE, w.buf);
+        mgr->send_rpc_all(XrrMsgType::ITEM_MOVE, w.buf);
+}
+
+static void broadcast_item_remove(u16 item_id, u8 reason)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+
+    u32 exclude = pop_world_item_exclude(item_id);
+
+    XrrWriter w;
+    w.w_u16(item_id);
+    w.w_u8(reason);
+
+    if (exclude)
+        mgr->send_rpc_all_except(static_cast<HSteamNetConnection>(exclude),
+                                 XrrMsgType::ITEM_REMOVE, w.buf);
+    else
+        mgr->send_rpc_all(XrrMsgType::ITEM_REMOVE, w.buf);
 }
 
 // ── Host-side hooks ─────────────────────────────────────────────────────────
@@ -639,7 +723,7 @@ void xrr_on_world_item_reject(u16 item_id, u16 parent_id)
 
     // Peer side: queue NPC-rejected items for destruction.  The host is
     // authoritative for ground items; the peer's local NPC death drops are
-    // duplicates that would stack on top of the host's WORLD_ITEM_SPAWN.
+    // duplicates that would stack on top of the host's ITEM_SPAWN.
     // Only suppress non-actor rejects — the peer player's own drops must stay.
     if (!mgr->is_host())
     {
@@ -709,16 +793,7 @@ void xrr_on_world_item_reject(u16 item_id, u16 parent_id)
     if (!is_ground_item_se(se))
         return;
 
-    u32 source_npc_id = 0;
-    CSE_Abstract* se_parent = alife->objects().object(parent_id, true);
-    if (se_parent)
-    {
-        CSE_ALifeCreatureAbstract* creature = smart_cast<CSE_ALifeCreatureAbstract*>(se_parent);
-        if (creature && !creature->g_Alive())
-            source_npc_id = static_cast<u32>(parent_id);
-    }
-
-    s_pending_rejects.push_back({ item_id, source_npc_id, Device.dwFrame });
+    s_pending_rejects.push_back({ item_id, Device.dwFrame });
 }
 
 void xrr_on_world_item_online(u16 item_id)
@@ -735,10 +810,10 @@ void xrr_on_world_item_online(u16 item_id)
     CSE_Abstract* se = alife->objects().object(item_id, true);
     if (!is_ground_item_se(se)) return;
 
-    broadcast_world_item_spawn(se, 0);
+    broadcast_item_spawn(se);
 }
 
-void xrr_on_world_item_taken(u16 item_id)
+void xrr_on_world_item_taken(u16 item_id, u16 new_parent)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
@@ -750,10 +825,12 @@ void xrr_on_world_item_taken(u16 item_id)
     // be re-tracked (peer would then miss the drop's physics playback).
     mgr->phys_broadcast().on_object_destroyed(item_id);
 
-    // Never announced (spawn was suppressed) → never remove. A REMOVE for an
-    // id no peer mapped is poison: each peer's identity fallback resolves it
-    // against its own id space. Sender-scoped entries (sender_conn != 0) are
-    // untouched — pop_world_item_exclude still handles the picker exclusion.
+    // Never announced (spawn was suppressed) → never move. This is the
+    // universal arm armed by xrr_transfer_item's owner→owner branch: a
+    // verb-driven host transfer is told to the peers by its owning channel
+    // (CONTAINER_DELTA, PEER_GIVE_ITEM), not by this hook. Sender-scoped
+    // entries (sender_conn != 0) are untouched — pop_world_item_exclude still
+    // handles the picker exclusion.
     if (xrr_is_world_item_suppressed(item_id)) return;
 
     const CALifeSimulator* alife = ai().get_alife();
@@ -763,7 +840,11 @@ void xrr_on_world_item_taken(u16 item_id)
     if (!se || se->ID_Parent != u16(-1)) return;
     if (!smart_cast<CSE_ALifeItem*>(se)) return;
 
-    broadcast_world_item_remove(item_id);
+    // Wave 6 stage 5a: a pickup is a parent change, not a removal — the peer
+    // re-parents its live entity through the verb and the id survives. This is
+    // the §7.2.1 fix: the old REMOVE destroyed the very precondition the later
+    // SPAWN's verb call needed.
+    broadcast_item_move(item_id, new_parent);
 }
 
 void xrr_on_world_item_offline(u16 item_id)
@@ -794,7 +875,7 @@ void xrr_on_world_item_offline(u16 item_id)
     if (is_ground_item_se(se))
     {
         if (!xrr_is_world_item_suppressed(item_id))  // never announced → never remove
-            broadcast_world_item_remove(item_id);
+            broadcast_item_remove(item_id, XRR_ITEM_REMOVE_OFFLINE);
     }
     else
         xrr_on_world_object_offline(item_id);
@@ -825,7 +906,21 @@ void xrr_on_world_item_destroy(u16 item_id)
     if (is_ground_item_se(se))
     {
         if (!xrr_is_world_item_suppressed(item_id))  // never announced → never remove
-            broadcast_world_item_remove(item_id);
+            broadcast_item_remove(item_id, XRR_ITEM_REMOVE_DESTROY);
+    }
+    else if (se && se->ID_Parent != u16(-1) && smart_cast<CSE_ALifeItem*>(se)
+             && parent_is_player(se->ID_Parent))
+    {
+        // Stage 5a: an item destroyed INSIDE the host actor or a player avatar
+        // (consume, craft, disassemble, INV_ITEM_OP REMOVE). Since the pickup
+        // became ITEM_MOVE, peers hold live copies of such items parented to
+        // their avatar mirrors — and the avatar is the one holder class with
+        // no owning reconcile channel (NPC/corpse/box parents are reconciled
+        // by their own pushes and stay out of this hook). Without this arm the
+        // peer's copy lingers as a ghost and squats the id when the host
+        // recycles it.
+        if (!xrr_is_world_item_suppressed(item_id))
+            broadcast_item_remove(item_id, XRR_ITEM_REMOVE_DESTROY);
     }
     else
         xrr_on_world_object_destroy(item_id);
@@ -852,7 +947,7 @@ void xrr_send_join_world_items(u32 conn_as_u32, u64 netid)
         if (!obj || !obj->m_bOnline) continue;
         if (obj->ID_Parent != u16(-1)) continue;
         if (!smart_cast<CSE_ALifeItem*>(obj)) continue;
-        write_item_fields(items_buf, obj, 0);
+        write_item_fields(items_buf, obj);
         ++count;
     }
 
@@ -915,7 +1010,7 @@ static u16 spawn_ground_item(u32 host_item_id, const char* section,
 
     // Host-authoritative ground mirror — never serialize into the peer's local
     // save (matches mirror/proxy/world-object/stash flCanSave policy). It is
-    // re-synced via JOIN_WORLD_ITEMS / WORLD_ITEM_SPAWN every session; a saved
+    // re-synced via JOIN_WORLD_ITEMS / ITEM_SPAWN every session; a saved
     // copy resurrects as an untracked ghost and duplicates the host's re-send
     // when the players return to the level. The live CObject's cached m_server_flags
     // copy is repaired back to TRUE in xrr_on_object_net_spawn so the one live
@@ -1035,11 +1130,13 @@ static bool try_link_existing_world_item(u32 host_item_id, const char* section,
         // its own). On refusal it changes nothing, so we degrade to pre-stage-1
         // behaviour. Then fall through and apply the host's state as usual.
         //
-        // ⚠ UNEXERCISED. Measured 2026-07-28: 420 calls, PARENTED=0 — this arm
-        // has never run. WORLD_ITEM_REMOVE clears the peer's copy before the
-        // SPAWN arrives, so the precondition cannot occur on this channel. Kept
-        // because stage 5's ITEM_MOVE is what finally calls it; stage 5's gate
-        // is its first real test. See §7.3 of xrr_wave6_reparent_verb.md.
+        // ⚠ First reachable in stage 5a (never ran before it — 420 calls,
+        // PARENTED=0, measured 2026-07-28): the pickup used to arrive as
+        // WORLD_ITEM_REMOVE and clear the peer's copy before the SPAWN, so the
+        // precondition could not occur. ITEM_MOVE keeps the copy parented
+        // (typically inside a player avatar mirror), and a host drop then
+        // lands exactly here. Stage 5's gate is this arm's first real test —
+        // §7.3 of xrr_wave6_reparent_verb.md.
         if (!move_to) { ++s1_no_placement; return false; }  // join bulk — see the caller
         if (!xrr_move_item(host_item_id, 0xFFFFu, move_to, move_lvid, move_gvid))
             return false;                                  // the verb logged its own reason
@@ -1063,9 +1160,10 @@ static bool try_link_existing_world_item(u32 host_item_id, const char* section,
     return true;
 }
 
-// Shared wire layout of a world-item record — used verbatim by
-// WORLD_ITEM_SPAWN and each JOIN_WORLD_ITEMS entry. The trailing per-item
-// se_object blob is NOT part of this struct: callers drain it themselves via
+// Wire layout of a JOIN_WORLD_ITEMS entry — its ONLY reader since stage 5a
+// (the runtime broadcast is ITEM_SPAWN with an XrrItemSnapshot payload). Dies
+// in stage 6 with the join bulk's re-encoding. The trailing per-item se_object
+// blob is NOT part of this struct: callers drain it themselves via
 // xrr_read_item_se_data once the local id is resolved.
 struct XrrWorldItemWire
 {
@@ -1078,10 +1176,9 @@ struct XrrWorldItemWire
     u16   ammo_elapsed;
     u8    ammo_type;
     u8    addon_state;
-    // Still on the wire (stage 1 is wire-free), but no longer CONSUMED on the
-    // peer: its only reader was spawn_ground_item's release_weapon arm, deleted
-    // in Wave 6 stage 1. Read here to keep the record aligned. Whether the field
-    // survives at all is a stage 5 question (ITEM_SPAWN's payload).
+    // Dead field, kept for wire alignment until stage 6 re-encodes the join
+    // bulk: its only reader was spawn_ground_item's release_weapon arm,
+    // deleted in Wave 6 stage 1. The writer now writes a literal 0.
     u32   source_npc;
     xr_vector<xr_string> upgrades;
 };
@@ -1110,74 +1207,146 @@ static void read_world_item_wire(XrrReader& rd, XrrWorldItemWire& e)
     xrr_copy_strview(e.sec_buf, section);
 }
 
-void xrr_handle_world_item_spawn(XrrReader& rd)
+void xrr_handle_item_spawn(XrrReader& rd)
 {
-    XrrWorldItemWire e;
-    read_world_item_wire(rd, e);
-    const u32 host_item_id = e.host_item_id;
-    const char* sec_buf    = e.sec_buf;
+    const u16 host_item_id = rd.r_u16();
+    XrrItemSnapshot snap;
+    if (!snap.read(rd)) return;
+    const u16 parent = rd.r_u16();
+    const float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
+    const u32 lvid = rd.r_u32();
+    const u16 gvid = rd.r_u16();
+    if (!rd.good() || snap.section.empty()) return;
 
-    // Wave 4: the recycled-id staleness guard that stood here is gone, because
-    // try_link_existing_world_item below already IS it. Both asked the same two
-    // questions — is there a local entity for this host id, does it still wear
-    // the wire section — the old one through a map row, this one through the
-    // registry at the id itself, which is the same entity now that identity is
-    // structural. A section mismatch still falls through to a fresh spawn; the
-    // difference is that the link path also applies the host's state, so a
-    // refresh now actually refreshes.
-    //
-    // Wave 6 stage 1: the RUNTIME spawn arm gets the verb (the placement is
-    // what enables the move). Everything the verb needs is true here and
-    // only here — the world is live, the local actor exists (duty 7 is
-    // enforceable), and both the item and its holder are already online.
-    u16 local_id;
-    const Fvector wire_pos{ e.x, e.y, e.z };
-    if (try_link_existing_world_item(host_item_id, sec_buf, e.condition,
-                                     e.ammo_elapsed, e.ammo_type, e.addon_state,
-                                     &wire_pos, e.lvid, e.gvid))
-        local_id = static_cast<u16>(host_item_id);               // identity-link or verb-moved
-    else
-        local_id = spawn_ground_item(host_item_id, sec_buf, e.x, e.y, e.z, e.lvid, e.gvid,
-                                     e.condition, e.ammo_elapsed, e.ammo_type, e.addon_state,
-                                     e.upgrades);
-
-    // Always drain the trailing per-item se_object blob (applies when valid).
-    xrr_read_item_se_data(rd, local_id);
-}
-
-void xrr_handle_world_item_remove(XrrReader& rd)
-{
-    u32 host_item_id = rd.r_u32();
-    XrrStrView wire_sec = rd.r_str();
-    if (!rd.good()) return;
-
-    char sec_buf[128];
-    xrr_copy_strview(sec_buf, wire_sec);
-
-    const CALifeSimulator* alife = ai().get_alife();
-    if (!alife) return;
-
-    // Wave 4: the mapped and unmapped paths were the same path — both looked up
-    // one local entity and released it — and identity settles how to name it.
-    // The merge takes the STRICTER half deliberately: the section fingerprint is
-    // now REQUIRED, where the mapped path used to release without one.
-    //
-    // That is protocol note 13's guarantee ("peer releases only a section-matched
-    // local SE"), and the map row was the only other evidence of identity there
-    // was. With it gone the fingerprint is the whole proof, so a remove that
-    // carries no section — emitted defensively when the host's SE is already gone
-    // — now does nothing instead of releasing on a bare id. The join auth and the
-    // container reconcile clean up anything that leaves behind.
-    if (!g_pGameLevel || !sec_buf[0]) return;
-    CSE_Abstract* se = alife->objects().object(static_cast<u16>(host_item_id), true);
-    if (!se) return;
-    if (xr_strcmp(se->s_name.c_str(), sec_buf) != 0)
+    if (parent != u16(-1))
     {
-        Msg("[xrRazom] WorldItemRemove: host=%u wire=%s vs local %s — id collision, skip",
-            host_item_id, sec_buf, se->s_name.c_str());
+        // Container-parented spawns arrive with the stage-5b creation seams; a
+        // 5a host never sends one (proto 66 rejects a build mismatch).
+        Msg("![xrRazom] ItemSpawn: id=%u sec=%s names parent %u — container arm "
+            "unimplemented until stage 5b, dropped", host_item_id,
+            snap.section.c_str(), parent);
         return;
     }
-    release_ground_item(static_cast<u16>(host_item_id));
+
+    // Wave 4: identity is structural — try_link IS the recycled-id staleness
+    // guard (entity present at the id + section match). A mismatch falls
+    // through to a fresh spawn.
+    //
+    // Wave 6 stage 1: the runtime arm gets the verb — an id the peer holds
+    // PARENTED is moved to the ground instead of refused (the placement is
+    // what enables the move). Stage 5a is this arm's first reachable caller:
+    // the pickup no longer destroys the precondition (§7.2.1).
+    u16 local_id;
+    const Fvector wire_pos{ x, y, z };
+    if (try_link_existing_world_item(host_item_id, snap.section.c_str(), snap.condition,
+                                     snap.ammo_elapsed, snap.ammo_type, snap.addon_state,
+                                     &wire_pos, lvid, gvid))
+        local_id = host_item_id;                                 // identity-link or verb-moved
+    else
+        local_id = spawn_ground_item(host_item_id, snap.section.c_str(), x, y, z, lvid, gvid,
+                                     snap.condition, snap.ammo_elapsed, snap.ammo_type,
+                                     snap.addon_state, snap.upgrades);
+
+    if (local_id == u16(-1)) return;
+
+    // Client-only snapshot fields (remaining_uses, GL round) + the se_object
+    // blob — the fields the retired write_item_fields wire silently dropped.
+    // Deferred: the spawn arm's object is not online yet, and for the link arm
+    // the writes are no-ops once the baked values already match.
+    xrr_defer_item_props(local_id, snap);
+}
+
+void xrr_handle_item_move(XrrReader& rd)
+{
+    const u16 host_item_id = rd.r_u16();
+    const u16 new_parent   = rd.r_u16();
+    const float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
+    const u32 lvid = rd.r_u32();
+    const u16 gvid = rd.r_u16();
+    if (!rd.good() || !g_pGameLevel) return;
+
+    // Nothing at that id → nothing to move. Routine, not an anomaly: the host
+    // also announces moves of items this peer never held (e.g. an item from
+    // the host's own starting inventory entering a box) — the owning channel's
+    // adopt-spawn covers those.
+    if (!xrr_server_entity(host_item_id))
+        return;
+
+    // The verb is the ONLY parent-writing path (task constraint). It refuses
+    // and changes nothing on failure, logging its own reason.
+    const Fvector pos{ x, y, z };
+    if (new_parent == u16(-1))
+    {
+        xrr_move_item(host_item_id, 0xFFFFu, &pos, lvid, gvid);
+        return;
+    }
+    if (xrr_move_item(host_item_id, new_parent, nullptr))
+        return;
+
+    // Refused (offline mirror destination, CanTakeItem, dest resolves to our
+    // own actor, …). Degrade to the pre-split pickup semantics for a
+    // free-standing copy: release it so the peer doesn't keep a ghost ground
+    // item the host has already handed to an owner. A parented copy is left to
+    // its owning channel — exactly the old REMOVE's BLOCKED outcome.
+    CSE_Abstract* se = xrr_server_entity(host_item_id);
+    if (se && se->ID_Parent == u16(-1) && smart_cast<CSE_ALifeItem*>(se))
+    {
+        Msg("[xrRazom][possess] ItemMove %u -> %u refused by the verb — releasing the "
+            "free-standing local copy (pre-split pickup semantics)",
+            host_item_id, new_parent);
+        release_ground_item(host_item_id);
+    }
+}
+
+void xrr_handle_item_remove(XrrReader& rd)
+{
+    const u16 host_item_id = rd.r_u16();
+    const u8  reason       = rd.r_u8();
+    if (!rd.good() || !g_pGameLevel) return;
+
+    if (reason == XRR_ITEM_REMOVE_OFFLINE)
+    {
+        // The whole point of the cause split: offline is not destruction. The
+        // entity AND its id stay — a later re-online arrives as ITEM_SPAWN and
+        // identity-links right back onto this copy.
+        Msg("[xrRazom] ItemRemove: id=%u went offline on the host — kept (id not freed)",
+            host_item_id);
+        return;
+    }
+
+    CSE_Abstract* se = xrr_server_entity(host_item_id);
+    if (!se) return;
+
+    if (se->ID_Parent == u16(-1))
+    {
+        // release_ground_item re-checks class + free-standing (channel-ownership
+        // guard) and does the phys-sync cleanup.
+        release_ground_item(host_item_id);
+        return;
+    }
+
+    // DESTROY of an avatar-held copy: a pickup ITEM_MOVE parked this entity in
+    // a player avatar mirror, and the host just destroyed the real one
+    // (consume/craft/INV_ITEM_OP REMOVE). Never our own actor (duty 7 — the
+    // sender's own copy of a consumed item lives there and must survive), and
+    // never NPC/corpse/box parents (their reconciles own them).
+    if (reason == XRR_ITEM_REMOVE_DESTROY && smart_cast<CSE_ALifeItem*>(se))
+    {
+        XrrNetManager* mgr = XrrNetManager::get();
+        CObject* me = Level().CurrentEntity();
+        if (mgr && me && se->ID_Parent != me->ID()
+            && mgr->is_player_dummy_local(se->ID_Parent))
+        {
+            Msg("[xrRazom] ItemRemove: id=%u sec=%s destroyed inside avatar %u — releasing "
+                "the mirror copy", host_item_id, se->s_name.c_str(), se->ID_Parent);
+            mgr->phys_broadcast().on_object_destroyed(host_item_id);
+            xrr_release_entity(host_item_id);
+            return;
+        }
+    }
+
+    Msg("[xrRazom] ItemRemove: id=%u sec=%s parent=%u reason=%u — parented copy left to "
+        "its owning channel", host_item_id, se->s_name.c_str(), se->ID_Parent, reason);
 }
 
 void xrr_handle_join_world_items(XrrReader& rd)

@@ -1366,7 +1366,7 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     u16 gvid = go ? go->ai_location().game_vertex_id() : 0;
 
     // Once on the ground the item is host-authoritative: the host spawns its own
-    // copy below and re-sends it (JOIN_WORLD_ITEMS / WORLD_ITEM_SPAWN) after
+    // copy below and re-sends it (JOIN_WORLD_ITEMS / ITEM_SPAWN) after
     // every transition / rejoin. Exclude the local copy from the peer's saves —
     // otherwise the cross-level transition autosave resurrects it alongside the
     // host's re-send (ground-item dupe on return). The live CObject's cached
@@ -1384,8 +1384,8 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     // the §4.5 refresh applied before the move becomes visible (and the spawn
     // payload on the promotion arm), so a dropped modified weapon keeps
     // addons/upgrades/ammo through a host save-load. No host→dropper echo is
-    // needed any more: the id never changed, so a later WORLD_ITEM_REMOVE for it
-    // resolves against our own entity through the handler's identity path.
+    // needed any more: the id never changed, so a later ITEM_MOVE / ITEM_REMOVE
+    // for it resolves against our own entity through the handler's identity path.
     mgr->rpc_player_item_drop(XrrItemSnapshot::from_item(item), pos.x, pos.y, pos.z,
                               lvid, gvid, peer_item_id);
 

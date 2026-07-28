@@ -542,7 +542,7 @@ static void handle_player_died(XrrReader& rd, HSteamNetConnection sender,
 // needs (addons/upgrades/ammo/se_object blob) — it is the refresh payload for
 // the first arm and the spawn payload for the second.
 //
-// WORLD_ITEM_SPAWN to the OTHER peers is not sent from here: the transfer arm
+// ITEM_SPAWN to the OTHER peers is not sent from here: the transfer arm
 // gets it from the reject hook (xrServer_process_event_reject.cpp:79 →
 // xrr_on_world_item_reject → the one-frame-deferred broadcast) and the
 // promotion arm from the online hook (xrr_on_world_item_online). Both consume
@@ -610,14 +610,16 @@ static void handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
     // be preserved, so the dropper's local copy is now a phantom nothing can
     // reach: its id is not the host's, and WORLD_ITEM_LINK_LOCAL — which used
     // to teach the dropper the host's new id — is gone precisely because this
-    // case is supposed to be extinct. Retire the phantom explicitly and leave the
-    // standing WORLD_ITEM_SPAWN unsuppressed, so the dropper re-adopts the host's
-    // id as an ordinary ground mirror. The REMOVE goes out now, the SPAWN when
-    // the entity onlines, so they arrive in that order.
+    // case is supposed to be extinct. Retire the phantom explicitly and leave
+    // the standing ITEM_SPAWN unsuppressed, so the dropper re-adopts the host's
+    // id as an ordinary ground mirror. The RETIRE goes out now, the SPAWN when
+    // the entity onlines, so they arrive in that order. (Stage 5a: this is
+    // ITEM_REMOVE's one targeted cause — the dropper's copy really must die,
+    // unlike a pickup, which is now a MOVE.)
     XrrWriter rm;
-    rm.w_u32(static_cast<u32>(item_id));
-    rm.w_str(snap.section.c_str());
-    XrrRpcDispatcher::send_reliable(sender, XrrMsgType::WORLD_ITEM_REMOVE, rm.buf);
+    rm.w_u16(item_id);
+    rm.w_u8(XRR_ITEM_REMOVE_RETIRE);
+    XrrRpcDispatcher::send_reliable(sender, XrrMsgType::ITEM_REMOVE, rm.buf);
     Msg("![xrRazom][possess] drop: id %u could not be preserved (now %u) — dropper told to "
         "retire its local %s and re-adopt the host's id", item_id, se->ID, snap.section.c_str());
 }

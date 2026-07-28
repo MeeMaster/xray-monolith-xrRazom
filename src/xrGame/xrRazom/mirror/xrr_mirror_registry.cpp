@@ -205,7 +205,7 @@ void MirrorRegistry::move_to_dead(u32 host_id)
     // its items and reconcile_container (CONTAINER_CONTENTS, which the host defers
     // until the dropped weapon has physically left the NPC) is authoritative for
     // corpse loot: it keeps matched items, spawns host-only loot, and releases surplus
-    // — including the active weapon the host dropped to the world via WORLD_ITEM_SPAWN.
+    // — including the active weapon the host dropped to the world via ITEM_SPAWN.
     // The peer generates no loot of its own (death_manager NOP'd in xrr_patch_client),
     // and a dead NPC has no brain so CStalkerActionDead never runs to drop a duplicate
     // weapon locally. The old wipe (release_weapon + the full child loop in remove())
@@ -219,7 +219,7 @@ void MirrorRegistry::move_to_dead(u32 host_id)
     release_prop(client_id);
 
     // Forget the live weapon tracking WITHOUT destroying the weapon: it stays on the
-    // corpse for reconcile to own, and this makes the WORLD_ITEM_SPAWN-side
+    // corpse for reconcile to own, and this makes the ITEM_SPAWN-side
     // release_weapon a no-op so the weapon is released exactly once (by reconcile).
     m_weapons.erase(client_id);
 

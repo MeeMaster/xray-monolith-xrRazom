@@ -613,7 +613,7 @@ void MirrorRegistry::drain_pending_grenades()
                 if (auto* ao = smart_cast<CSE_ALifeObject*>(se))
                     ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
                 // PLAYER_GRENADE_THROW relay handles peer sync — suppress
-                // the automatic WORLD_ITEM_SPAWN that fires when the
+                // the automatic ITEM_SPAWN that fires when the
                 // grenade comes online, otherwise peers get a lootable duplicate.
                 xrr_suppress_world_item(se->ID);
                 return false;  // keep waiting for CObject

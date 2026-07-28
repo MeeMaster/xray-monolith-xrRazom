@@ -132,6 +132,29 @@ function apply()
         printf("[xrRazom][srm] deferred-release queue is now id+section fingerprinted")
     end
 
+    -- ── release_item_manager: peer-session-gate the aged-item release timer ──
+    -- (Wave 6 stage 5a, plan §5/D′.) The 5 s clear() timer releases anything
+    -- free-standing past the 4 h / 12 h MCM threshold off THIS machine's own
+    -- marking table and game clock — on a peer that silently deletes ground
+    -- items the host still owns, and nothing ever tells either side. The host's
+    -- own release now arrives as ITEM_REMOVE, so the peer's copy of the timer
+    -- has nothing left to do (same shape as the actor_on_stash_remove cancel:
+    -- peer suppresses, host acts). Keep the timer alive so vanilla behaviour
+    -- resumes if the session ends (clear() itself re-arms via ResetTimeEvent).
+    if release_item_manager and release_item_manager.clear
+        and not release_item_manager._xrr_peer_gated then
+        local orig_clear = release_item_manager.clear
+        release_item_manager.clear = function()
+            if XrrIsConnected() then
+                ResetTimeEvent(0, "release_item", 5)
+                return false
+            end
+            return orig_clear()
+        end
+        release_item_manager._xrr_peer_gated = true
+        printf("[xrRazom] release_item_manager.clear() is now peer-session-gated")
+    end
+
     -- Bar arena is host-authoritative; a second state machine running on the peer
     -- would emit divergent transitions. Park the DRIVER restrictors below (skip
     -- their scheme tick). Doors/utility zones and bar_arena_triger stay live —

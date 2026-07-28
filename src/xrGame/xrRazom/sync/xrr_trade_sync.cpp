@@ -936,6 +936,22 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& s
     }
     else // added to NPC
     {
+        // Stage 5a: a host-side sell fires the ownership seam, which broadcasts
+        // ITEM_MOVE, and the verb moves the peer's live copy into this trader
+        // before the delta lands. A second claimant would fresh-mint a
+        // duplicate (the adopt probe finds the id taken by our own moved
+        // entity). Presence + section + parent = same item: refresh, don't spawn.
+        if (snap.item_id != u16(-1))
+            if (CSE_Abstract* held = xrr_server_entity(snap.item_id))
+                if (held->ID_Parent == local_id
+                    && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
+                {
+                    xrr_defer_item_props(snap.item_id, snap);
+                    owner->set_money(new_money, false);
+                    xrr_schedule_container_refresh(local_id);
+                    return;
+                }
+
         CGameObject* go = smart_cast<CGameObject*>(cont_obj);
         if (!go) return;
         Fvector pos  = cont_obj->Position();

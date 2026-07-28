@@ -359,11 +359,14 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     case XrrMsgType::NPC_SHOTS:
         xrr_apply_npc_shots(rd);
         return true;
-    case XrrMsgType::WORLD_ITEM_SPAWN:
-        xrr_handle_world_item_spawn(rd);
+    case XrrMsgType::ITEM_SPAWN:
+        xrr_handle_item_spawn(rd);
         return true;
-    case XrrMsgType::WORLD_ITEM_REMOVE:
-        xrr_handle_world_item_remove(rd);
+    case XrrMsgType::ITEM_MOVE:
+        xrr_handle_item_move(rd);
+        return true;
+    case XrrMsgType::ITEM_REMOVE:
+        xrr_handle_item_remove(rd);
         return true;
     case XrrMsgType::JOIN_WORLD_ITEMS:
         xrr_handle_join_world_items(rd);

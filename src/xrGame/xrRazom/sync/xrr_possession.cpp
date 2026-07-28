@@ -178,13 +178,12 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
             // The item is momentarily free-standing between the two events, and
             // Process_event_ownership fires xrr_on_world_item_taken BEFORE it
             // writes the new parent (xrServer_process_event_ownership.cpp:86),
-            // so the pair would emit a WORLD_ITEM_REMOVE for an item that never
-            // entered the world-item channel. Nobody holds a ground mirror of an
-            // inventory/container item, so suppress it for every peer — the
-            // owning channel (CONTAINER_DELTA, PEER_GIVE_ITEM) is what tells
-            // them. Only this branch: a transfer OUT to the world genuinely
-            // wants its SPAWN broadcast, and a ground pickup genuinely wants the
-            // REMOVE to reach the peers that were not the picker.
+            // so the pair would emit an ITEM_MOVE for a transfer whose owning
+            // channel (CONTAINER_DELTA, PEER_GIVE_ITEM) already tells the
+            // peers — a second claimant. Suppress it for every peer. Only this
+            // branch: a transfer OUT to the world genuinely wants its SPAWN
+            // broadcast, and a ground pickup genuinely wants its ITEM_MOVE to
+            // reach the peers that were not the picker.
             xrr_suppress_world_item(item_id, 0);
 
             NET_Packet P;
@@ -507,7 +506,7 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
         xrr_queue_world_item_fixup(local_id, *world_pos);
 
     // Duty 6 (the N→N mirror_map row) is GONE with Wave 4, and its two consumers
-    // went with it: xrr_handle_world_item_remove resolves the id directly now,
+    // went with it: the world-item remove handler resolves the id directly now,
     // and xrr_handle_join_explosives_auth's mirror-skip was deleted because an
     // identity mirror matches the host's set on its own.
 

@@ -1187,6 +1187,21 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
     }
     else if (action == 1) // PUT
     {
+        // Stage 5a: the fact channel may have already re-homed this very entity
+        // into the container — a host-side put fires the ownership seam, which
+        // broadcasts ITEM_MOVE, and the verb moves the peer's live copy before
+        // this delta lands. A second claimant here would fresh-mint a duplicate
+        // (the adopt probe finds the id taken by our own moved entity).
+        // Presence + section + parent make it the same item: refresh, don't spawn.
+        if (snap.item_id != u16(-1))
+            if (CSE_Abstract* held = xrr_server_entity(snap.item_id))
+                if (held->ID_Parent == local_cont_id
+                    && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
+                {
+                    xrr_defer_item_props(snap.item_id, snap, local_cont_id);
+                    return;
+                }
+
         if (can_move && snap.item_id != u16(-1))
         {
             // Arm 1: the avatar holds the entity (join gear, a ground pickup, a

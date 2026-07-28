@@ -227,8 +227,15 @@ enum class XrrMsgType : u8
     CONTAINER_REQUEST     = 0x5B,  // peer → host: request full box contents on open
     CONTAINER_CONTENTS    = 0x5C,  // host → peer: full inventory box item list
     CONTAINER_DELTA       = 0x5D,  // any → host → all: item taken/put from box or corpse; action 2 = peer → host addon-detach, action 3 = peer → host weapon-unload (both not relayed)
-    WORLD_ITEM_SPAWN      = 0x5E,  // host → peers: ground item appeared (drop, spawn, online)
-    WORLD_ITEM_REMOVE     = 0x5F,  // host → peers: ground item disappeared (pickup, destroy, offline)
+    // Retired Wave 6 stage 5a (were WORLD_ITEM_SPAWN / WORLD_ITEM_REMOVE): the
+    // world-item channel used creation/destruction facts to express parentage
+    // transitions — REMOVE had four indistinguishable causes (pickup, destroy,
+    // offline, retire), so a host corpse-loot + drop reached peers as
+    // REMOVE(N) then SPAWN(N) and destroyed + re-minted a shared identity
+    // (measured, plan §7.2.1). Replaced by ITEM_SPAWN / ITEM_MOVE /
+    // ITEM_REMOVE (0xA4-0xA6). Slots kept in place; nothing is ever renumbered.
+    XRR_RETIRED_0x5E      = 0x5E,
+    XRR_RETIRED_0x5F      = 0x5F,
 
     // Retired Wave 2 Stage 2 (was WORLD_ITEM_LINK_LOCAL): the host used to echo
     // back the id it minted for a peer's drop so the dropper could map
@@ -908,6 +915,42 @@ enum class XrrMsgType : u8
     // id spaces are never compared. Reliable, ordered before the world
     // sweeps whose adopts need the freed ids.
     STATIC_LIVE_SET       = 0xA3,
+
+    // ── Shared ID space, Wave 6 stage 5a (xrr_wave6_reparent_verb.md §2.2) ──
+    // The world-item FACT channel: one host→all statement per possession fact,
+    // split by kind. Replaces WORLD_ITEM_SPAWN / WORLD_ITEM_REMOVE (retired in
+    // place at 0x5E/0x5F) — a pickup is a MOVE, not a removal, so the peer
+    // re-parents its live entity instead of destroying and re-minting the id.
+    // All reliable. JOIN_WORLD_ITEMS (0x12) keeps its own slot and its own
+    // encoding (write_item_fields) until stage 6.
+    //
+    // ITEM_SPAWN — an item appeared free-standing in the world (alife create /
+    //   came online / detached to the ground). Payload: u16 id,
+    //   XrrItemSnapshot, u16 parent (0xFFFF = world; container parents arrive
+    //   with the stage-5b creation seams), f32 x,y,z, u32 lvid, u16 gvid.
+    //   The peer keeps the link-or-spawn fork: an id it already holds PARENTED
+    //   is verb-moved (xrr_move_item), not re-minted.
+    ITEM_SPAWN            = 0xA4,
+    // ITEM_MOVE — an existing item changed parent. Emitted from the ownership
+    //   seam (host pickups, loots, puts, sells — the §7.2.1 fix). Payload:
+    //   u16 id, u16 new_parent (0xFFFF = world), f32 x,y,z, u32 lvid,
+    //   u16 gvid. Peer applies through xrr_move_item only — never a second
+    //   parent-writing path.
+    ITEM_MOVE             = 0xA5,
+    // ITEM_REMOVE — an item left the shared world, WITH the cause
+    //   (XrrItemRemoveReason). OFFLINE must never free the id on the peer —
+    //   that split is the message's whole reason to exist. RETIRE is targeted
+    //   (host → the dropper whose drop could not keep its id). Payload:
+    //   u16 id, u8 reason.
+    ITEM_REMOVE           = 0xA6,
+};
+
+// Reason byte for ITEM_REMOVE.
+enum XrrItemRemoveReason : u8
+{
+    XRR_ITEM_REMOVE_DESTROY = 0,  // entity genuinely destroyed → peer releases its copy
+    XRR_ITEM_REMOVE_OFFLINE = 1,  // switched offline by distance → peer keeps entity AND id
+    XRR_ITEM_REMOVE_RETIRE  = 2,  // dropper's local copy is a phantom (drop id not preserved)
 };
 
 // Sub-action byte for PLAYER_NAME_CHANGE.
