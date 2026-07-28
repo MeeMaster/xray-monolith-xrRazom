@@ -4,9 +4,11 @@
 #include "xrr_item_snapshot.h"
 #include "xrr_container_sync.h"          // xrr_spawn_item_with_snapshot, xrr_defer_item_props
 #include "xrr_entity_release.h"          // xrr_release_entity (online-safe GE_DESTROY)
-#include "xrr_world_items.h"             // xrr_suppress_world_item (owner→owner transfers)
+#include "xrr_pda_sync.h"                // verb: XrrPdaSync::stash_local_id (destination resolve)
+#include "xrr_world_items.h"             // xrr_suppress_world_item, verb exemption + fixup hooks
 #include "../core/xrr_engine_bridge.h"   // xrr_is_player_dummy, spike declarations
 #include "../core/xrr_id_space.h"        // lease owner/consume, possession mint
+#include "../mirror/xrr_mirror_registry.h"  // forget_weapon_item / is_torch_item (verb duty 4)
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"          // InvFieldMask, XrrInvRemoveReason
 #include "../player/xrr_peer_data.h"
@@ -18,6 +20,8 @@
 #include "GameObject.h"
 #include "entity_alive.h"                // g_Alive() gate on the settlement seam
 #include "Inventory_item.h"
+#include "InventoryOwner.h"              // verb: destination CanTakeItem pre-check
+#include "Inventory.h"                   // verb: CInventory::CanTakeItem
 #include "game_cl_base.h"                // Game().SendPickUpEvent
 #include "xrMessages.h"                  // GE_TRADE_SELL/BUY, GE_OWNERSHIP_REJECT, GE_CHANGE_POS
 #include "ai_space.h"
@@ -26,6 +30,8 @@
 #include "xrServer.h"
 #include "xrServer_Objects_ALife.h"
 #include "xrServer_Objects_ALife_Items.h"
+#include <cmath>                         // spike: sin/cos/sqrt
+#include <cstdlib>                       // spike: atoi
 
 // ── State refresh (§4.5) ─────────────────────────────────────────────────────
 // The entity already exists, so BOTH representations need the values: the CSE
@@ -203,6 +209,475 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
         se->s_name.c_str(), item_id, cur_parent_id, new_parent,
         refresh ? " (refreshed)" : "", to_avatar ? 0 : 1);
     return true;
+}
+
+// ── The peer-side move verb (Wave 6 §1) ──────────────────────────────────────
+//
+// Counterpart of xrr_transfer_item above, NOT a de-gated copy of it. The event
+// vocabulary is shared verbatim — the REJECT + CHANGE_POS pair on the world arm,
+// the SELL + BUY pair owner→owner, the CSE placement writes, and "parentage
+// comes from the SERVER entity, never H_Parent()" — because the peer runs its
+// own in-process xrServer (Level_network.cpp:303, psNET_direct_connect →
+// Server->OnMessage inline), so those events are processed there the same way.
+//
+// What is NOT shared is the surrounding policy: seven duties differ per machine
+// (see the header), and folding them into one function would mean seven
+// is_host() branches inside it. Two functions, one event vocabulary.
+//
+// Stage 0 builds this with NO call sites. Stage 1 gives it its first one.
+
+bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
+                   u32 world_lvid, u16 world_gvid)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host() || !mgr->is_session_active()) return false;
+    if (!g_pGameLevel || !Level().Server) return false;
+    if (host_item_id > 0xFFFFu)
+    {
+        Msg("![xrRazom][possess] move: host id %u out of range", host_item_id);
+        return false;
+    }
+
+    const bool to_world = (dest_host_id == 0xFFFFu);
+    if (to_world && !world_pos)
+    {
+        Msg("![xrRazom][possess] move %u: world destination needs a position", host_item_id);
+        return false;
+    }
+
+    // ── Duty 1: resolve through xrr_server_entity, not the alife registry ────
+    // mirror_map translation first (host and peer id pools overlap, so identity
+    // net_Find can hit an unrelated local object), then the server entity. The
+    // engine's non-alife NPC bolt is a real parented server entity with NO
+    // registry entry (xrr_entity_release.cpp:49-55), so a registry-only resolve
+    // — which is what try_link_existing_world_item does (xrr_world_items.cpp:758)
+    // — never sees that class at all. It is ordinary lootable shared loot and
+    // the verb must be able to move it.
+    const u16 mapped   = xrr_host_to_local_item_id(host_item_id);
+    const u16 local_id = (mapped != u16(-1)) ? mapped : static_cast<u16>(host_item_id);
+
+    CSE_Abstract* se_abs = xrr_server_entity(local_id);
+    CSE_ALifeObject* se  = se_abs ? smart_cast<CSE_ALifeObject*>(se_abs) : nullptr;
+    if (!se)
+    {
+        Msg("![xrRazom][possess] move: host %u -> local %u has no server entity",
+            host_item_id, local_id);
+        return false;
+    }
+    if (!smart_cast<CSE_ALifeItem*>(se_abs))
+    {
+        // Class guard, same one release_ground_item enforces: an unmapped id is
+        // a guess at this peer's id space, and a creature / world object / proxy
+        // wearing the same number must survive a stray verb call.
+        Msg("![xrRazom][possess] move: host %u -> local %u is %s, not an item — refused",
+            host_item_id, local_id, se_abs->s_name.c_str());
+        return false;
+    }
+
+    // Both ends must be ONLINE locally: Process_event_ownership gates the parent
+    // write behind is_object_valid_on_svclient for BOTH ids (:43/:51), which
+    // needs a live, non-destroyed CGameObject. Mirror NPCs are unpinned and go
+    // offline by distance (xrr_mirror_spawn.cpp:221-227), so a distant mirror is
+    // not a legal source or destination. Avatars are pinned; a corpse is legal.
+    CObject* obj = Level().Objects.net_Find(local_id);
+    CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
+    if (!itm || obj->getDestroy())
+    {
+        Msg("![xrRazom][possess] move: host %u -> local %u is not a live inventory item",
+            host_item_id, local_id);
+        return false;
+    }
+
+    // Section cross-check. The CSE and the client object are two views of ONE
+    // entity, so they can only disagree when `local_id` has resolved to two
+    // different things — which is exactly what an unmapped identity guess risks.
+    // NOTE for stage 1: this checks self-consistency, not agreement with a wire
+    // section, because the primitive takes no section. A caller that HAS the
+    // host's section (the try_link_existing_world_item seam does) should still
+    // verify it itself before calling.
+    if (xr_strcmp(se_abs->s_name.c_str(), itm->object().cNameSect().c_str()) != 0)
+    {
+        Msg("![xrRazom][possess] move: local %u CSE says %s but the object says %s — id diverged, "
+            "refused", local_id, se_abs->s_name.c_str(), itm->object().cNameSect().c_str());
+        return false;
+    }
+
+    // The mirror torch registry owns its device_torch outright (AI_TORCH drives
+    // ensure_torch / release_torch, and release_torch GE_DESTROYs it). It is
+    // peer-local furniture, never shared-world loot, so the verb declines rather
+    // than inventing a forget-path for it with no caller.
+    if (mgr->mirrors().is_torch_item(local_id))
+    {
+        Msg("![xrRazom][possess] move: local %u is a registry-owned mirror torch — refused",
+            local_id);
+        return false;
+    }
+
+    // Parentage comes from the SERVER entity, never the client object: the
+    // ownership/reject handlers rewrite ID_Parent synchronously while H_Parent()
+    // only catches up when the broadcast drains from the game-event queue, a
+    // frame later. Two moves in one drain would otherwise read a stale world.
+    const u16 cur_parent = se_abs->ID_Parent;
+
+    // ── Duty 7: never touch the local actor's own items ──────────────────────
+    // is_player_dummy(0) is TRUE on a peer — the host player's avatar registers
+    // at host id 0 — and 0 is ALSO this peer's own actor id. The two must never
+    // be aliased, so the destination is resolved through the registries below
+    // and NEVER identity-first.
+    CObject* me = Level().CurrentEntity();
+    if (!me)
+    {
+        // Duty 7 cannot be enforced without knowing our own id, and "no local
+        // actor" is not a state any legitimate caller moves items in. Refuse
+        // rather than run the checks vacuously.
+        Msg("![xrRazom][possess] move %u: no local actor — refused (duty 7 is unenforceable)",
+            host_item_id);
+        return false;
+    }
+    const u16 my_id = static_cast<u16>(me->ID());
+    if (cur_parent == my_id)
+    {
+        Msg("![xrRazom][possess] move: local %u is held by THIS peer's own actor — refused "
+            "(the peer owns its own inventory; INV_ITEM_OP reports it)", local_id);
+        return false;
+    }
+
+    // ── Destination resolve ──────────────────────────────────────────────────
+    u16 dest_local = u16(-1);
+    if (!to_world)
+    {
+        if (dest_host_id > 0xFFFFu)
+        {
+            Msg("![xrRazom][possess] move %u: destination id %u out of range",
+                host_item_id, dest_host_id);
+            return false;
+        }
+        // Registries first, identity LAST — the order xrr_resolve_aim_target
+        // uses, extended with the two container classes the verb can be pointed
+        // at. Identity last is what keeps dest 0 from meaning "my own actor",
+        // and what stops an overlapping id pool aliasing an unrelated local
+        // object. The stash arm mirrors xrr_reconcile_container's own resolve
+        // (:747-750): a runtime stash anchor is peer-locally minted, so neither
+        // identity nor the item map can reach it.
+        const u16 dest_host = static_cast<u16>(dest_host_id);
+        dest_local = mgr->mirrors().client_id_including_dead(dest_host);   // NPC mirror / corpse
+        if (dest_local == u16(-1))
+            dest_local = mgr->player_dummy_client_id_from_host(dest_host); // peer avatar
+        if (dest_local == u16(-1))
+            dest_local = XrrPdaSync::stash_local_id(dest_host_id);         // runtime stash anchor
+        if (dest_local == u16(-1))
+            dest_local = xrr_host_to_local_item_id(dest_host_id);          // mapped container mirror
+        if (dest_local == u16(-1))
+            dest_local = dest_host;                                        // identity (static box)
+
+        if (dest_local == my_id)
+        {
+            Msg("![xrRazom][possess] move %u: destination %u resolved to THIS peer's own actor "
+                "— refused (duty 7)", host_item_id, dest_host_id);
+            return false;
+        }
+    }
+
+    const u16 want_parent = to_world ? u16(-1) : dest_local;
+    if (cur_parent == want_parent)
+    {
+        Msg("![xrRazom][possess] move: local %u already parented to %u — no-op",
+            local_id, want_parent);
+        return false;
+    }
+
+    CObject* dst = nullptr;
+    if (!to_world)
+    {
+        dst = Level().Objects.net_Find(dest_local);
+        if (!dst || dst->getDestroy())
+        {
+            Msg("![xrRazom][possess] move %u: destination host %u -> local %u not live locally "
+                "(offline mirror?) — refused", host_item_id, dest_host_id, dest_local);
+            return false;
+        }
+
+        // A take into an OWNER can be refused, and the refusal is destructive on
+        // a peer: CanTakeItem gates GE_TRADE_BUY on both the actor-class avatar
+        // (Actor_Events.cpp:57) and the stalker mirror (ai_stalker_events.cpp:46),
+        // and the else-branch fires its own GE_OWNERSHIP_REJECT — which lands in
+        // s_pending_peer_destroys and destroys the item a frame later. That
+        // refusal arrives on the game-event QUEUE, i.e. after this call returns,
+        // so it cannot be verified after the fact. Run the same predicate here
+        // instead, before anything has changed: refusing up-front is the only way
+        // this function can keep its "changes NOTHING on failure" contract.
+        if (CInventoryOwner* dst_io = smart_cast<CInventoryOwner*>(dst))
+        {
+            if (!dst_io->inventory().CanTakeItem(itm))
+            {
+                Msg("![xrRazom][possess] move %u (%s): destination %u would refuse the take "
+                    "(CanTakeItem) — refused up-front, nothing changed",
+                    host_item_id, se_abs->s_name.c_str(), dest_local);
+                return false;
+            }
+        }
+    }
+
+    // ── Duty 2: exempt this move from s_pending_peer_destroys ────────────────
+    // THE most important mechanical constraint in the stage. A verb-issued
+    // detach produces exactly the signature xrr_on_world_item_reject's peer
+    // branch selects for — an item detached from a non-actor parent,
+    // free-standing next frame — and the drain then releases it precisely
+    // BECAUSE it is free-standing. Without this the verb undoes itself one frame
+    // later. Both arms detach first (GE_OWNERSHIP_REJECT on the world arm,
+    // GE_TRADE_SELL owner→owner) and both land in Process_event_reject, so one
+    // arming covers both. Armed before the send because on a peer the event is
+    // processed INLINE — the reject fires inside u_EventSend, not next frame.
+    if (cur_parent != u16(-1))
+        xrr_exempt_peer_destroy(local_id);
+
+    if (to_world)
+    {
+        NET_Packet P;
+        CGameObject::u_EventGen(P, GE_OWNERSHIP_REJECT, cur_parent);
+        P.w_u16(local_id);
+        CGameObject::u_EventSend(P);
+
+        NET_Packet PP;
+        CGameObject::u_EventGen(PP, GE_CHANGE_POS, local_id);
+        PP.w_vec3(*world_pos);
+        CGameObject::u_EventSend(PP);
+
+        // Place the SERVER entity too, same reasoning as the host twin: the
+        // engine's detach copies the PARENT's placement onto the item and
+        // GE_CHANGE_POS moves only the live physics shell, and nothing in this
+        // game type ever reconciles the two (CInventoryItem::net_Export returns
+        // immediately under IsGameTypeSingle).
+        if (CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se_abs))
+        {
+            dyn->o_Position = *world_pos;
+            if (world_lvid != u32(-1)) dyn->m_tNodeID  = world_lvid;
+            if (world_gvid != u16(-1)) dyn->m_tGraphID = world_gvid;
+        }
+    }
+    else if (cur_parent != u16(-1))
+    {
+        // owner/box → owner. GE_OWNERSHIP_TAKE only works on a free-standing
+        // item (Process_event_ownership:59 returns unless ID_Parent == 0xffff),
+        // which is why this is the SELL/BUY pair and not a take.
+        NET_Packet P;
+        CGameObject::u_EventGen(P, GE_TRADE_SELL, cur_parent);
+        P.w_u16(local_id);
+        CGameObject::u_EventSend(P);
+
+        CGameObject::u_EventGen(P, GE_TRADE_BUY, dest_local);
+        P.w_u16(local_id);
+        CGameObject::u_EventSend(P);
+    }
+    else
+    {
+        // ground → owner (vanilla pickup event).
+        Game().SendPickUpEvent(dest_local, local_id);
+    }
+
+    // Server-side verify. The events above ran synchronously in the peer's own
+    // xrServer, so ID_Parent already reflects everything the SERVER decided —
+    // the svclient validity gates, game->OnTouch, the free-standing precondition.
+    // (A CLIENT-side CanTakeItem refusal is a frame later and is pre-empted
+    // above, not caught here.)
+    if (se_abs->ID_Parent != want_parent)
+    {
+        Msg("![xrRazom][possess] move %s(local %u): asked for parent %u, server left it at %u — "
+            "the move did NOT land. The detach half already ran, so the item is free-standing "
+            "at its old holder (the destroy exemption kept it alive).",
+            se_abs->s_name.c_str(), local_id, want_parent, se_abs->ID_Parent);
+        return false;
+    }
+
+    // ── Duty 3: force flCanSave = FALSE ──────────────────────────────────────
+    // The current value is TRUE: xrr_spawn_item_with_snapshot never touches the
+    // flag. Every destination the verb can reach on a peer is host-authoritative
+    // — a mirror, an avatar, or the ground — and all of them are re-synced from
+    // the host on every world entry, so a serialized copy resurrects untracked
+    // and duplicates the host's re-send. Mandatory, not defensive.
+    //
+    // Note the host's policy is the INVERSE (to_avatar ? FALSE : TRUE,
+    // xrr_transfer_item above) — deliberately not copied.
+    se->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+
+    // ── Duty 4: re-point or erase m_weapons[client] ──────────────────────────
+    const u16 forgot = mgr->mirrors().forget_weapon_item(local_id);
+
+    // ── Duty 5: queue the physics fixup on the world arm ─────────────────────
+    // The item is ALREADY online, so it takes neither spawn_ground_item's
+    // runtime fixup (:694) nor the deferred-online one (:176-178) — its physics
+    // shell would keep the pose it had inside its old parent.
+    if (to_world)
+        xrr_queue_world_item_fixup(local_id, *world_pos);
+
+    // ── Duty 6: write the N→N mirror_map row ─────────────────────────────────
+    // The arm this verb will eventually replace does (:774), and writing nothing
+    // is a BEHAVIOUR change, not an omission: xrr_handle_world_item_remove's
+    // mapped path (:896) would miss, and xrr_handle_join_explosives_auth's skip
+    // test (:1035) would stop skipping. Generalised from that site's literal
+    // identity write — local_id IS host_item_id whenever identity holds, and
+    // when it does not, this preserves the translation instead of breaking it.
+    xrr_mirror_map_record(host_item_id, local_id);
+
+    Msg("[xrRazom][possess] move %s(host %u/local %u): parent %u -> %u%s%s",
+        se_abs->s_name.c_str(), host_item_id, local_id, cur_parent, want_parent,
+        to_world ? " (world)" : "",
+        forgot != u16(-1) ? " [dropped tracked-weapon binding]" : "");
+    return true;
+}
+
+// ── Spike: xrr_spike_move (Wave 6 stage 0, Part C) ───────────────────────────
+//
+// The ONLY thing that exercises xrr_move_item in stage 0 — it has no call sites
+// by design. Runs on a PEER and moves a mirror-held item to the ground, i.e. the
+// detach-to-world arm, which is stage 1's first application.
+//
+//   xrr_spike_move            pick automatically (see below)
+//   xrr_spike_move <host_id>  move exactly this host id
+//
+// Auto-pick walks the LIVE mirror registry for the nearest mirror within
+// SPIKE_RADIUS of the local actor and takes its first movable item, preferring
+// the active one. Ids are unreadable in-game, which is why the argument-less
+// form exists. A live mirror is deliberately the default target: its
+// m_weapons entry is populated, so the auto form exercises duty 4 as well —
+// on a corpse move_to_dead has already erased that entry. CORPSES are NOT
+// auto-picked (client_ids() holds live mirrors only); name one by host id.
+//
+// The gate item this spike answers is not "did it log success" but "is the item
+// STILL THERE on the next frame" — that is what proves duty 2's exemption. Run
+// it, then look at the ground.
+
+namespace
+{
+    constexpr float SPIKE_RADIUS = 15.f;
+
+    // Where a moved item lands: 1 m in front of the actor, at its feet. Taken
+    // from the XFORM's forward basis vector rather than re-deriving it from the
+    // heading — no trig, no sign convention to get wrong. Flattened so an actor
+    // looking up or down still drops at foot level.
+    Fvector spike_ground_pos(CObject* actor)
+    {
+        Fvector fwd = actor->XFORM().k;
+        fwd.y = 0.f;
+        if (fwd.magnitude() < EPS_S) fwd.set(0.f, 0.f, 1.f);
+        fwd.normalize();
+        Fvector pos = actor->Position();
+        pos.mad(fwd, 1.f);
+        return pos;
+    }
+
+    // The item to move off `mirror`: the active one if it has one, else the
+    // first inventory entry that is not the registry-owned torch.
+    u16 spike_pick_item(XrrNetManager* mgr, CObject* mirror)
+    {
+        CInventoryOwner* io = smart_cast<CInventoryOwner*>(mirror);
+        if (!io) return u16(-1);
+
+        if (CInventoryItem* active = io->inventory().ActiveItem())
+        {
+            const u16 id = static_cast<u16>(active->object().ID());
+            if (!mgr->mirrors().is_torch_item(id)) return id;
+        }
+        for (CInventoryItem* it : io->inventory().m_all)
+        {
+            if (!it) continue;
+            const u16 id = static_cast<u16>(it->object().ID());
+            if (mgr->mirrors().is_torch_item(id)) continue;
+            return id;
+        }
+        return u16(-1);
+    }
+}
+
+void xrr_spike_move(const char* args)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active())
+    {
+        Msg("![xrRazom][possess] spike_move: no active session");
+        return;
+    }
+    if (mgr->is_host())
+    {
+        Msg("![xrRazom][possess] spike_move: PEER-only — xrr_move_item is the peer-side verb "
+            "(the host has xrr_transfer_item)");
+        return;
+    }
+    if (!g_pGameLevel)
+    {
+        Msg("![xrRazom][possess] spike_move: no level");
+        return;
+    }
+    CObject* actor = Level().CurrentEntity();
+    if (!actor)
+    {
+        Msg("![xrRazom][possess] spike_move: no local actor");
+        return;
+    }
+
+    const Fvector ground = spike_ground_pos(actor);
+
+    // Explicit target: the argument is a HOST id, which is what the verb takes.
+    const int want_host = (args && *args) ? std::atoi(args) : 0;
+    if (want_host > 0 && want_host <= 0xFFFF)
+    {
+        Msg("[xrRazom][possess] spike_move: host id %d -> ground (%.2f %.2f %.2f)",
+            want_host, ground.x, ground.y, ground.z);
+        const bool ok = xrr_move_item(static_cast<u32>(want_host), 0xFFFFu, &ground);
+        Msg("[xrRazom][possess] spike_move: %s", ok ? "MOVED" : "refused (see the line above)");
+        return;
+    }
+
+    // Auto-pick: nearest mirror holding something movable.
+    u16   best_mirror = u16(-1);
+    u16   best_item   = u16(-1);
+    float best_d2     = SPIKE_RADIUS * SPIKE_RADIUS;
+    for (u16 cid : mgr->mirrors().client_ids())
+    {
+        CObject* m = Level().Objects.net_Find(cid);
+        if (!m || m->getDestroy()) continue;
+        const float d2 = m->Position().distance_to_sqr(actor->Position());
+        if (d2 > best_d2) continue;
+        const u16 item = spike_pick_item(mgr, m);
+        if (item == u16(-1)) continue;
+        best_d2     = d2;
+        best_mirror = cid;
+        best_item   = item;
+    }
+
+    if (best_item == u16(-1))
+    {
+        Msg("![xrRazom][possess] spike_move: no mirror within %.0f m is holding a movable item "
+            "(stand next to one, or pass a host id explicitly)", SPIKE_RADIUS);
+        return;
+    }
+
+    // The verb speaks HOST ids. Translate back through the same map it uses, so
+    // the spike exercises the real resolve path rather than shortcutting it.
+    const u32 host_item = xrr_local_to_host_item_id(best_item);
+    const u32 arg_id    = host_item ? host_item : best_item;
+
+    // Unmapped item: we hand its LOCAL number over as a host id and rely on the
+    // verb's identity fallback. That is only sound while no OTHER item claims
+    // that number as its host id — otherwise the verb would resolve the map
+    // first and move a different entity, and the spike would report a success
+    // about the wrong item. Refuse rather than produce a misleading result.
+    if (!host_item && xrr_mirror_map_has_host(best_item))
+    {
+        Msg("![xrRazom][possess] spike_move: local item %u has no host mapping, but that number "
+            "IS another item's host id — the verb would resolve the map and move the wrong "
+            "entity. Refusing; name a host id explicitly.", best_item);
+        return;
+    }
+
+    Msg("[xrRazom][possess] spike_move: mirror local=%u at %.1f m holds local item %u "
+        "(host %u) -> ground (%.2f %.2f %.2f)",
+        best_mirror, std::sqrt(best_d2), best_item, arg_id, ground.x, ground.y, ground.z);
+
+    const bool ok = xrr_move_item(arg_id, 0xFFFFu, &ground);
+    Msg("[xrRazom][possess] spike_move: %s — now look at the ground on the NEXT frame; an item "
+        "that vanishes a frame later means the peer-destroy exemption (duty 2) is wrong",
+        ok ? "MOVED" : "refused (see the line above)");
 }
 
 // ── Lease-id promotion (§1.4) ────────────────────────────────────────────────

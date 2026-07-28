@@ -7,6 +7,7 @@
 #include "../sync/xrr_item_snapshot.h"   // XrrItemSnapshot (baked fallback spawn)
 #include "../sync/xrr_container_sync.h"  // xrr_spawn_item_with_snapshot, xrr_defer_item_props
 #include "../sync/xrr_possession.h"      // xrr_avatar_gear_pending (Wave 2 Stage 1)
+#include "../core/xrr_id_space.h"        // peer_begin/end_draw_trace (Wave 6 stage 0, A5)
 #include "ai/stalker/ai_stalker.h"
 #include "Inventory.h"
 #include "inventory_item.h"
@@ -86,6 +87,25 @@ void MirrorRegistry::release_weapon(u16 client_id)
         Msg("[xrRazom][Client] release_weapon: client_id=%u item_id=%u", client_id, item_id);
     }
     m_weapons.erase(it);
+}
+
+// Wave 6 §1 duty 4 — see the header for why this is not release_weapon.
+u16 MirrorRegistry::forget_weapon_item(u16 item_id)
+{
+    for (auto it = m_weapons.begin(); it != m_weapons.end(); ++it)
+    {
+        // MirrorWeapon::item_id defaults to 0, not 0xffff — an entry still at 0
+        // has never been bound to an entity by reconcile_active_weapon, so it
+        // names nothing and must not be matched by a query for id 0.
+        if (it->second.item_id == 0 || it->second.item_id != item_id) continue;
+        const u16 cid = it->first;
+        Msg("[xrRazom][possess] forget_weapon_item: client_id=%u item_id=%u (%s) moved out by the "
+            "verb — tracking dropped, entity NOT destroyed",
+            cid, item_id, it->second.section.c_str());
+        m_weapons.erase(it);
+        return cid;
+    }
+    return u16(-1);
 }
 
 // Make the desired weapon (m_weapons[client_id]) the active item, using an item ALREADY
@@ -208,11 +228,22 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
     u32            lvid = owner->ai_location().level_vertex_id();
     u16            gvid = owner->ai_location().game_vertex_id();
 
+    // Wave 6 stage 0 (A5), third arm site. Added on evidence, not symmetry: the
+    // 2026-07-28 provenance pass resolved 13 of the 17 lease-grant collisions to
+    // named log lines and left exactly FOUR drawn by nobody visible — 42624,
+    // 42617, 31500 (each one below an xrr_avatar) and 31555. That fourth one is
+    // not avatar-adjacent at all; it sits one ABOVE id 31554, which this very
+    // function spawned as a fallback weapon. The pool pops descending, so 31555
+    // was the draw immediately BEFORE that weapon's. Arming here is what makes
+    // the fourth id attributable instead of leaving three of four explained.
+    xrr::idspace::peer_begin_draw_trace("mirror-weapon-fallback");
+
     // Baked spawn — same online-parent packet dance as before, plus the snapshot
     // fields written to the CSE, so the weapon materialises AND persists
     // fully-formed. The old naked spawn left the CSE at section defaults: a
     // weapon looted off a dead avatar reverted to naked on the host's save-load.
     CSE_Abstract* se = xrr_spawn_item_with_snapshot(a, snap, pos, lvid, gvid, client_id);
+    xrr::idspace::peer_end_draw_trace();
     if (!se)
     {
         Msg("![xrRazom][Client] mirror weapon fallback spawn(%s) failed for client=%u",

@@ -28,6 +28,7 @@
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_mirror_map.h"
+#include "../core/xrr_id_space.h"      // peer_begin/end_draw_trace (Wave 6 stage 0, A5)
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_relation_sync.h"  // xrr_apply_disguise_community
 #include "../net/xrr_net_manager.h"
@@ -136,10 +137,25 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                 }
             }
 
+            // Wave 6 stage 0 (A5): attribute every id this spawn draws. The
+            // avatar branch is the suspect — after a transition reload the ids
+            // that collided on the next lease grant were the two xrr_avatar
+            // mirrors, their two fallback weapons, AND the id immediately below
+            // each avatar, which appears nowhere else in the log. The pool pops
+            // from the back, so "one below" is simply "the very next draw".
+            // Armed for NPC mirrors too, at their own tag: a per-class
+            // comparison is what turns "avatar-adjacent" from a pattern into a
+            // fact, and every non-avatar-adjacent id in that same contiguous
+            // spawn run was absent from the collision list.
+            xrr::idspace::peer_begin_draw_trace(entry.planner_state == 254
+                                                    ? "avatar-mirror-spawn"
+                                                    : "npc-mirror-spawn");
+
             Fvector pos{ entry.x, entry.y, entry.z };
             CSE_Abstract* se = a->spawn_item(entry.section.c_str(), pos, entry.lvid, entry.gvid, u16(-1), true);
             if (!se)
             {
+                xrr::idspace::peer_end_draw_trace();
                 Msg("![xrRazom][Client] MirrorSpawn failed: host=%u sec=%s", entry.host_id, entry.section.c_str());
                 return true;
             }
@@ -237,6 +253,13 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                     dyn->can_switch_online(false);
                 }
             }
+
+            // A5 window closes here: switch_online is inside it deliberately.
+            // It only QUEUES the client object (deferred-state seam #1), so a
+            // draw made by the spawn packet's own processing lands outside —
+            // and "the window drew exactly one id" would then be the finding,
+            // pointing at the online drain rather than at this function.
+            xrr::idspace::peer_end_draw_trace();
 
             // Push setup entry for deferred CObject work
             PendingMirrorSetup setup;

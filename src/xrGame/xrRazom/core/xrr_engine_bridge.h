@@ -226,6 +226,14 @@ void xrr_stat_sched_bubble_hit();
 // xrr_net_rpc.cpp; off = a per-message branch check only.
 extern int g_xrr_rpc_stats;
 
+// Console command "xrr_spike_move" (Wave 6 stage 0). PEER-only development
+// spike: moves a mirror-held item to the ground through xrr_move_item — the
+// only thing that exercises that verb while it still has no call sites. With no
+// argument it auto-picks the nearest mirror's item; with one it takes a HOST id.
+// Implemented in sync/xrr_possession.cpp, registered in console_commands.cpp.
+// Logs under [xrRazom][possess]; a no-op with one line outside a peer session.
+void xrr_spike_move(const char* args);
+
 // Console cvars for the perf probe (docs/plans/perf/70). Defined in
 // xrr_perf_probe.cpp, registered in console_commands.cpp.
 //   xrr_perf_probe       0/1     — frame-stutter detection + [xrr-frame]/[xrr-stutter]

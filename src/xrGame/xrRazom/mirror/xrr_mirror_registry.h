@@ -182,6 +182,28 @@ public:
     void ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state = 0);
     void release_weapon(u16 client_id);
 
+    // Wave 6 §1 duty 4. The verb has moved `item_id` out of a mirror's
+    // inventory; if it was that mirror's TRACKED weapon, drop the tracking —
+    // WITHOUT destroying anything (which is the whole difference from
+    // release_weapon). Both consumers of m_weapons are hazards once the tracked
+    // entity is no longer the mirror's: release_weapon GE_DESTROYs whatever the
+    // entry names with NO parent check (proven live — "release_weapon:
+    // client_id=149 item_id=37732" destroyed a shared gear entity), and
+    // reconcile_active_weapon REBINDS the tracked id to any section-matching
+    // item it finds. The whole entry goes, not just item_id: leaving `section`
+    // set is precisely what lets the rebind pick a different copy, and the
+    // mirror genuinely has no desired weapon until the host says otherwise
+    // (a later WEAPON_CHANGE / PLAYER_EQUIPPED re-creates the entry).
+    // Returns the client id whose entry was dropped, or 0xffff if none matched.
+    //
+    // KNOWN GAP, deliberately not closed in stage 0: this matches on the BOUND
+    // id only. An entry reconcile_active_weapon has not bound yet still sits at
+    // item_id 0, so a move of the entity it will eventually pick is invisible
+    // here and the rebind can still find another section-matching copy. Stage 1
+    // owns that window (its caller knows the section); widening the match to
+    // section here would erase live bindings the verb never touched.
+    u16 forget_weapon_item(u16 item_id);
+
     // Re-assert the desired active weapon from items already in the NPC's inventory.
     // Called after an inventory snapshot repopulates the mirror (clear+respawn) so the
     // active weapon survives. No-op if no weapon is desired yet for this client.

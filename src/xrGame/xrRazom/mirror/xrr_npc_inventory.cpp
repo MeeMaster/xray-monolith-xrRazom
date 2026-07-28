@@ -43,12 +43,27 @@ void XrrNpcInventoryQueue::queue(u32 sync_uid, xr_vector<u8> payload)
 }
 
 // Parse N item snapshots out of the payload and apply to a mirror NPC.
-static void apply_inventory_payload(CObject* obj, u16 client_id, const xr_vector<u8>& payload)
+//
+// Wave 6 stage 0: this function logged NOTHING, on success or failure. The one
+// number that matters is `to_release`: the channel is join-only and mirrors
+// spawn empty (0093b546 suppresses default supplies + the random loadout), so
+// it is EXPECTED to be zero. Any non-zero value is the reachable case for the
+// release-before-spawn ordering hazard (§6.4 T7) — and it is also the only
+// evidence that would show a corpse mirror being the target of a SECOND payload
+// (§8), which is what would make the ordering matter. Measured here, absorbed by
+// the unified reconcile in stage 6.
+static void apply_inventory_payload(CObject* obj, u16 client_id, u32 sync_uid,
+                                    const xr_vector<u8>& payload)
 {
     if (payload.empty()) return;
 
     CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
-    if (!io) return;
+    if (!io)
+    {
+        Msg("![xrRazom][Client] inventory apply: uid=%u client=%u is not a CInventoryOwner — dropped",
+            sync_uid, client_id);
+        return;
+    }
 
     // --- Clear non-outfit/non-helmet items (same pattern as drain_pending_mirror_setups) ---
     xr_vector<u16> to_release;
@@ -76,7 +91,13 @@ static void apply_inventory_payload(CObject* obj, u16 client_id, const xr_vector
     }
 
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-    if (!alife) return;
+    if (!alife)
+    {
+        Msg("![xrRazom][Client] inventory apply: uid=%u client=%u — no alife, %u item(s) already "
+            "released with nothing spawned back", sync_uid, client_id,
+            static_cast<u32>(to_release.size()));
+        return;
+    }
 
     // --- Parse snapshots and spawn ---
     CGameObject* go = smart_cast<CGameObject*>(obj);
@@ -86,20 +107,28 @@ static void apply_inventory_payload(CObject* obj, u16 client_id, const xr_vector
 
     XrrReader rd(payload.data(), payload.size());
     const u16 count = rd.r_u16();
-    if (!rd.good()) return;
+    if (!rd.good())
+    {
+        Msg("![xrRazom][Client] inventory apply: uid=%u client=%u — malformed payload (%u bytes), "
+            "%u item(s) already released", sync_uid, client_id,
+            static_cast<u32>(payload.size()), static_cast<u32>(to_release.size()));
+        return;
+    }
+
+    u32 spawned = 0, adopted = 0, skipped = 0;
 
     for (u16 i = 0; i < count; ++i)
     {
         XrrItemSnapshot snap;
         if (!snap.read(rd)) break;
-        if (snap.section.empty()) continue;
+        if (snap.section.empty()) { ++skipped; continue; }
 
         // device_torch is owned exclusively by the mirror torch registry, driven by
         // the AI_TORCH bit on ALIFE_NPC_STATE_BULK (ensure_torch/release_torch). NPCs
         // have no default torch — it's a runtime sr_light creation — so it belongs on
         // the per-tick state channel, not the join-only snapshot. Skipping it here
         // avoids a second, unattached torch fighting the registry-owned one.
-        if (std::strcmp(snap.section.c_str(), "device_torch") == 0) continue;
+        if (std::strcmp(snap.section.c_str(), "device_torch") == 0) { ++skipped; continue; }
 
         // Baked spawn (unified with the container/corpse path): the snapshot's
         // condition/addons/upgrades ride the spawn packet onto the CSE instead
@@ -120,11 +149,21 @@ static void apply_inventory_payload(CObject* obj, u16 client_id, const xr_vector
                                                         client_id, adopt);
         if (se)
         {
+            ++spawned;
             if (snap.item_id != u16(-1) && se->ID != snap.item_id)
                 xrr_mirror_map_record(snap.item_id, static_cast<u16>(se->ID));
+            else if (adopt != u16(-1))
+                ++adopted;
             xrr_defer_item_props(se->ID, std::move(snap));
         }
     }
+
+    // to_release is the finding — see the header comment. Everything else is
+    // context for reading it: a non-zero release next to a low `spawned` is a
+    // mirror that lost items it never got back.
+    Msg("[xrRazom][Client] inventory apply: uid=%u client=%u listed=%u released=%u spawned=%u "
+        "adopted=%u skipped=%u", sync_uid, client_id, static_cast<u32>(count),
+        static_cast<u32>(to_release.size()), spawned, adopted, skipped);
 
     // The clear+respawn above destroys and re-creates the NPC's items, including its
     // active weapon. Re-assert the desired active weapon from the repopulated inventory so
@@ -166,7 +205,7 @@ void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
                 ++it;             // defer the rest to the next frame
                 continue;
             }
-            apply_inventory_payload(obj, cid, it->payload);
+            apply_inventory_payload(obj, cid, it->sync_uid, it->payload);
             ++applied;
             it = m_entries.erase(it);
             continue;

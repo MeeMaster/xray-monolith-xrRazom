@@ -853,6 +853,22 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
 
     u32 kept = 0, spawned = 0, released = 0, fuzzy = 0, adopt_fail = 0;
 
+    // XRR_DIAG (Wave 6 stage 0): the local ids the host's set NAMES, captured
+    // before the passes mutate host_items (pass 2 clears `section`, pass 3 moves
+    // the snapshot out). The surplus loop below reports `released=N` and nothing
+    // else, so which items were released has only ever been arithmetic — that is
+    // how the corpse-42675 analysis had to be done. With this set the loop can
+    // say WHY each release happened: an id the host never listed is a genuine
+    // surplus, an id it did list is a pairing failure (section mismatch, or the
+    // id claimed by an earlier snapshot) and a different defect entirely.
+    xr_set<u16> host_named_local;
+    for (const XrrItemSnapshot& s : host_items)
+    {
+        if (s.item_id == u16(-1)) continue;
+        const u16 mapped = xrr_host_to_local_item_id(s.item_id);
+        host_named_local.insert(mapped != u16(-1) ? mapped : s.item_id);
+    }
+
     // Pass 1 — pair by SHARED id (identity, or a fallback mirror the map
     // translates). This is what makes a take-all burst of twenty identical
     // ammo boxes trivially correct.
@@ -1005,6 +1021,29 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
     {
         if (matched_peer.count(id)) continue;
         if (pending_ids.count(id)) continue;
+
+        // XRR_DIAG (Wave 6 stage 0): name the item, not just the count. Capped
+        // the same way as the spawn-side diag above — a from-empty join sweep
+        // runs this loop 1293 times.
+        if (released < XRR_DIAG_MAX_LINES)
+        {
+            auto sec_it = peer_sec.find(id);
+            CSE_Abstract* se = xrr_server_entity(id);
+            Msg("[xrRazom][diag]   surplus release id=%u sec=%s parent=%u why=%s from=%u",
+                id,
+                sec_it != peer_sec.end() && !sec_it->second.empty()
+                    ? sec_it->second.c_str() : "<none>",
+                se ? se->ID_Parent : u16(-1),
+                // "named-not-paired" is the interesting one: the host's set DOES
+                // carry this local id, so pass 1 refused it on the section
+                // cross-check (or an earlier snapshot claimed it) and pass 3 then
+                // spawned a duplicate next to it.
+                host_named_local.count(id) ? "named-not-paired" : "not-in-host-set",
+                local_id);
+        }
+        else if (released == XRR_DIAG_MAX_LINES)
+            Msg("[xrRazom][diag]   (+more surplus releases, capped at %u)", XRR_DIAG_MAX_LINES);
+
         xrr_mirror_map_erase_local(id);
         container_release_item(id);
         ++released;

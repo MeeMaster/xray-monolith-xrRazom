@@ -22,6 +22,7 @@
 #include "level_graph.h"
 #include "xrServer_Objects_ALife_Items.h"
 #include "xrServer_Objects_ALife_Monsters.h"
+#include <algorithm>   // std::remove_if (verb-exemption expiry)
 
 // ── Suppression map ─────────────────────────────────────────────────────────
 // Prevents duplicate WORLD_ITEM_SPAWN when reject + net_Spawn fire for the
@@ -113,7 +114,101 @@ static xr_vector<PendingReject> s_pending_rejects;
 // On the peer, NPC death also rejects items from the peer's local alife.
 // These are duplicates — the host will send WORLD_ITEM_SPAWN for anything
 // that should be on the ground.  Queue them for release on the next frame.
-static xr_vector<PendingFixup> s_pending_peer_destroys;  // reuse struct (only local_id + frame used)
+//
+// Wave 6 stage 0 (T8): the entry now carries the section + parent it had at
+// ENQUEUE. Both ends of this queue were silent, so the logs could not tell
+// "never fires" from "fires invisibly" — and a raw id held across a frame is
+// the deferred-id-keyed-queue class (engine_deferred_id_keyed_queues), where
+// the id can be freed and handed to a different entity in between. A drain
+// whose section has changed is therefore a wrongful destroy on a recycled id.
+// Stage 0 only REPORTS the pair; stage 2 turns it into the fingerprint gate.
+struct PendingPeerDestroy
+{
+    u16       local_id;
+    u16       parent;      // the parent it was rejected from
+    u32       frame;       // Device.dwFrame at enqueue
+    bool      ours;        // the detach was OUR OWN GE_DESTROY cascade
+    xr_string section;     // section at enqueue — the fingerprint half
+};
+static xr_vector<PendingPeerDestroy> s_pending_peer_destroys;
+
+// Verb exemption (§1 duty 2). A verb-issued detach produces EXACTLY the
+// signature the queue above selects for — an item detached from a non-actor
+// parent, free-standing next frame — so without an id-scoped exemption the
+// verb undoes itself one frame later. Both the world arm's GE_OWNERSHIP_REJECT
+// and the owner→owner arm's GE_TRADE_SELL land in Process_event_reject, so one
+// arming covers both. Consumed on first hit: a genuine reject for the same id
+// a frame later must still be queued.
+struct PeerDestroyExempt { u16 local_id; u32 frame; };
+static xr_vector<PeerDestroyExempt> s_peer_destroy_exempt;
+
+// Diag volume caps, per world entry. A corpse-heavy session rejects a handful
+// of items per death, so these are generous — but a fingerprint MISMATCH is
+// the actual finding and gets its own budget, so an ordinary flood can never
+// bury it.
+static constexpr u32 XRR_PEERDESTROY_MAX_LINES = 64;
+static u32 s_pd_enq_logged      = 0;
+static u32 s_pd_drain_logged    = 0;
+static u32 s_pd_mismatch_logged = 0;
+static u32 s_pd_enq_total       = 0;
+static u32 s_pd_exempted        = 0;
+static u32 s_pd_released        = 0;
+static u32 s_pd_mismatch        = 0;
+// Cause split (Wave 6 stage 0). enq_ours = the detach was OUR OWN GE_DESTROY
+// cascade, i.e. this queue is chasing churn xrRazom created and can delete;
+// enq_ext = something else detached it (the corpse's re-enabled brain is the
+// leading candidate) and the queue is doing real work. The 2026-07-28 gate
+// could not tell these apart, and the two verdicts point at opposite fixes.
+static u32 s_pd_enq_ours        = 0;
+static u32 s_pd_enq_ext         = 0;
+static u32 s_pd_rel_ours        = 0;
+static u32 s_pd_rel_ext         = 0;
+
+static void reset_peer_destroy_diag(const char* reason)
+{
+    if (s_pd_enq_total || s_pd_exempted)
+        Msg("[xrRazom][diag] peer-destroy census (%s): enqueued=%u (ours=%u external=%u) "
+            "released=%u (ours=%u external=%u) fingerprint_mismatch=%u verb_exempt=%u",
+            reason, s_pd_enq_total, s_pd_enq_ours, s_pd_enq_ext,
+            s_pd_released, s_pd_rel_ours, s_pd_rel_ext, s_pd_mismatch, s_pd_exempted);
+    s_pd_enq_logged = s_pd_drain_logged = s_pd_mismatch_logged = 0;
+    s_pd_enq_total  = s_pd_exempted = s_pd_released = s_pd_mismatch = 0;
+    s_pd_enq_ours   = s_pd_enq_ext = s_pd_rel_ours = s_pd_rel_ext = 0;
+}
+
+void xrr_exempt_peer_destroy(u16 local_id)
+{
+    s_peer_destroy_exempt.push_back({ local_id, Device.dwFrame });
+}
+
+// Consume-on-hit; expired entries are dropped in the same pass. The window is
+// this frame and the next: on a peer the GE_* events are processed inline
+// (psNET_direct_connect → Server->OnMessage), so the reject lands inside the
+// verb's own call — the extra frame is slack, not a requirement.
+static bool peer_destroy_exempted(u16 local_id)
+{
+    bool hit = false;
+    const u32 now = Device.dwFrame;
+    for (auto it = s_peer_destroy_exempt.begin(); it != s_peer_destroy_exempt.end(); )
+    {
+        if (now > it->frame + 1) { it = s_peer_destroy_exempt.erase(it); continue; }
+        if (!hit && it->local_id == local_id)
+        {
+            hit = true;
+            it  = s_peer_destroy_exempt.erase(it);
+            continue;
+        }
+        ++it;
+    }
+    return hit;
+}
+
+void xrr_queue_world_item_fixup(u16 local_id, const Fvector& pos)
+{
+    // Same +0.15 lift spawn_ground_item applies (:694): the physics shell is
+    // placed at the resting spot, not sunk into it.
+    s_pending_fixups.push_back({ local_id, { pos.x, pos.y + 0.15f, pos.z }, Device.dwFrame });
+}
 
 // Join-bulk ground items postpone their add_online until the peer is past the
 // load screen. A CObject created while the level is still precaching
@@ -186,6 +281,18 @@ void xrr_world_items_update()
     // the Device.dwFrame plumbing in xrr_net_manager::update().
     xrr_world_objects_tick();
 
+    // Expire verb exemptions the reject hook never consumed. It prunes as it
+    // goes, but only when a reject actually arrives — and an arming whose
+    // Process_event_reject bailed early (no child link) never produces one, so
+    // without this the entry would outlive its frame and could swallow a
+    // genuine reject for the same id much later.
+    if (!s_peer_destroy_exempt.empty())
+    {
+        auto stale = std::remove_if(s_peer_destroy_exempt.begin(), s_peer_destroy_exempt.end(),
+            [now](const PeerDestroyExempt& e) { return now > e.frame + 1; });
+        s_peer_destroy_exempt.erase(stale, s_peer_destroy_exempt.end());
+    }
+
     // ── Peer: deferred position fixups for synced ground items ──
     if (!s_pending_fixups.empty())
     {
@@ -245,6 +352,55 @@ void xrr_world_items_update()
             if (alife)
             {
                 CSE_Abstract* se = ai().get_alife()->objects().object(r->local_id, true);
+
+                // Wave 6 stage 0 (T8) — DIAGNOSTIC ONLY. The resolve here is
+                // deliberately WIDER than the release decision below: the engine's
+                // non-alife NPC bolt is a real server entity with no registry
+                // entry, so the registry-only lookup reports it "gone" when it is
+                // not. The release still keys on `se` alone, so stage 0 changes no
+                // behaviour — it only stops the queue being invisible.
+                CSE_Abstract* se_any = se ? se : xrr_server_entity(r->local_id);
+                const char* now_sec = se_any ? se_any->s_name.c_str() : "";
+                const bool  free_standing = se && se->ID_Parent == u16(-1);
+                const bool  mismatch = se_any && !r->section.empty()
+                                       && xr_strcmp(now_sec, r->section.c_str()) != 0;
+
+                if (mismatch)
+                {
+                    ++s_pd_mismatch;
+                    if (s_pd_mismatch_logged < XRR_PEERDESTROY_MAX_LINES)
+                    {
+                        ++s_pd_mismatch_logged;
+                        Msg("![xrRazom][diag] peer-destroy FINGERPRINT MISMATCH id=%u enq_sec=%s "
+                            "now_sec=%s enq_parent=%u now_parent=%u — the id was recycled under the "
+                            "queue. Stage 0 only reports: the release below still runs as before.",
+                            r->local_id, r->section.c_str(), now_sec,
+                            r->parent, se_any->ID_Parent);
+                    }
+                }
+
+                if (s_pd_drain_logged < XRR_PEERDESTROY_MAX_LINES)
+                {
+                    ++s_pd_drain_logged;
+                    // Four outcomes, not three: `se == nullptr` with `se_any` live
+                    // is the non-alife bolt, which the release decision skips —
+                    // reading that as "re-parented" is exactly the mis-attribution
+                    // the registry-only census produced before 2026-07-27.
+                    const char* verdict = free_standing ? "RELEASE"
+                                        : se           ? "kept (re-parented)"
+                                        : se_any       ? "kept (not in the alife registry)"
+                                                       : "kept (entity gone)";
+                    Msg("[xrRazom][diag] peer-destroy DRAIN id=%u enq_sec=%s now_sec=%s "
+                        "enq_parent=%u now_parent=%u cause=%s -> %s",
+                        r->local_id,
+                        r->section.empty() ? "<no-cse>" : r->section.c_str(),
+                        se_any ? now_sec : "<gone>",
+                        r->parent,
+                        se_any ? se_any->ID_Parent : u16(-1),
+                        r->ours ? "xrr-release" : "external",
+                        verdict);
+                }
+
                 // Free-standing only (skip items still parented to an owner).
                 // xrr_release_entity sends GE_DESTROY when the item is online — a
                 // raw release would orphan the live CObject + recycle its id.
@@ -254,9 +410,14 @@ void xrr_world_items_update()
                 // handed to a different entity meanwhile. Bounded here by the
                 // one-frame lifetime; see engine_deferred_id_keyed_queues for the
                 // class and for the fingerprinting the safe_release_manager queue
-                // needed once ids started recycling aggressively.
-                if (se && se->ID_Parent == u16(-1))
+                // needed once ids started recycling aggressively. The mismatch
+                // report above is that fingerprint, measured but not yet enforced.
+                if (free_standing)
+                {
+                    ++s_pd_released;
+                    if (r->ours) ++s_pd_rel_ours; else ++s_pd_rel_ext;
                     xrr_release_entity(r->local_id);
+                }
             }
         }
         s_pending_peer_destroys.erase(w, s_pending_peer_destroys.end());
@@ -287,6 +448,8 @@ void xrr_world_items_clear()
     s_pending_fixups.clear();
     s_pending_rejects.clear();
     s_pending_peer_destroys.clear();
+    s_peer_destroy_exempt.clear();
+    reset_peer_destroy_diag("session end");
     s_deferred_online.clear();
     s_postload_frames = 0;
     s_planted_explosives.clear();
@@ -299,6 +462,8 @@ void xrr_world_items_reset_maps()
     s_pending_fixups.clear();
     s_pending_rejects.clear();
     s_pending_peer_destroys.clear();
+    s_peer_destroy_exempt.clear();
+    reset_peer_destroy_diag("level transition");
     s_deferred_online.clear();
     s_postload_frames = 0;
     s_planted_explosives.clear();
@@ -439,7 +604,44 @@ void xrr_on_world_item_reject(u16 item_id, u16 parent_id)
             CObject* actor = Level().CurrentEntity();
             if (!actor || actor->ID() != parent_id)
             {
-                s_pending_peer_destroys.push_back({ item_id, {0,0,0}, Device.dwFrame });
+                // §1 duty 2: a verb-issued detach lands here with exactly this
+                // signature. Without the exemption the verb undoes itself on the
+                // next frame's drain.
+                if (peer_destroy_exempted(item_id))
+                {
+                    ++s_pd_exempted;
+                    Msg("[xrRazom][possess] peer-destroy EXEMPT id=%u parent=%u — verb-issued move",
+                        item_id, parent_id);
+                    return;
+                }
+
+                // xrr_server_entity, not the registry: the non-alife NPC bolt has
+                // no registry entry, and an empty fingerprint would make the drain
+                // report say nothing for exactly the class this wave is about.
+                CSE_Abstract* se = xrr_server_entity(item_id);
+
+                PendingPeerDestroy e;
+                e.local_id = item_id;
+                e.parent   = parent_id;
+                e.frame    = Device.dwFrame;
+                // The cause discriminator. Process_event_reject knows the item
+                // and its old parent but NOT who detached it — so ask the only
+                // component that could have: if xrRazom issued a destroy for
+                // this id this frame or last, the reject is our own cascade.
+                e.ours     = xrr_release_in_flight(item_id);
+                if (se) e.section = se->s_name.c_str();
+
+                ++s_pd_enq_total;
+                if (e.ours) ++s_pd_enq_ours; else ++s_pd_enq_ext;
+                if (s_pd_enq_logged < XRR_PEERDESTROY_MAX_LINES)
+                {
+                    ++s_pd_enq_logged;
+                    Msg("[xrRazom][diag] peer-destroy ENQUEUE #%u id=%u sec=%s parent=%u cause=%s",
+                        s_pd_enq_total, item_id,
+                        e.section.empty() ? "<no-cse>" : e.section.c_str(), parent_id,
+                        e.ours ? "xrr-release" : "external");
+                }
+                s_pending_peer_destroys.push_back(std::move(e));
             }
         }
         return;

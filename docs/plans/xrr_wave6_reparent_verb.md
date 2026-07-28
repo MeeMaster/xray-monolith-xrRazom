@@ -933,6 +933,20 @@ contiguous spawn run is *not* in the collision list), and 42290 and 42532 (the
 avatar-held fallback weapons). Add that second draw to stage 0's silent-mechanism
 list: **whatever consumes the avatar's neighbouring lease id logs nothing.**
 
+> **ANSWERED by stage 0 (2026-07-28): it is a `device_pda`.** The avatar spawn
+> path draws **two** lease ids — the `xrr_avatar` CSE and its PDA child — and
+> nothing had ever logged the second. Measured 6/6 avatar windows drawing exactly
+> 2 ids with the second always `device_pda`, against every NPC-mirror window
+> drawing exactly 1 (`draw-trace(avatar-mirror-spawn) MINT-SITE #2: … section=device_pda`).
+> Both peers then reconcile to **6 collisions, 6 explained, zero unattributed**:
+> 2 avatars + 2 PDAs + 2 fallback weapons. So the stale-avatar subtree T1
+> resurrects is **three ids wide per avatar**, not one — which is what stage 2
+> has to free.
+>
+> Two sub-findings worth keeping: `spawn_weapon_entity` draws exactly 1 id per
+> window (107/107), so there is no hidden second draw there; and the earlier
+> `31555` outlier is closed by absence, not by explanation — it does not recur.
+
 **Q5 — the folded fix, in this order (hunk order is load-bearing):**
 
 1. **Fix `can_save` first.** `CSE_ALifeObject`'s ctor does `m_flags.one()`
@@ -1020,7 +1034,7 @@ The game stays playable co-op after every stage.
 
 | # | Stage | Wire | Deletes |
 | --- | --- | --- | --- |
-| **0** | **Instrumentation + `xrr_move_item`, called from nowhere.** Msg on `s_pending_peer_destroys` enqueue+drain; a capped per-item diag in the reconcile's surplus loop; one Msg in `apply_inventory_payload` (it logs **nothing at all** today); arm `xrr_diag_note_released_id` from `xrr_release_entity` itself — today only the ghost-static drain arms it, so `ADOPT-OVER-RELEASED` **cannot fire** for the container surplus loop or the NPC-inventory clear. Host console `xrr_spike_move`. | none | nothing — **stated, not disguised.** Three of the mechanisms this wave touches are silent today; building against that is how the last three wrong theories happened. |
+| **0** | ✅ **SHIPPED + gate-PASSED 2026-07-28.** **Instrumentation + `xrr_move_item`, called from nowhere.** Msg on `s_pending_peer_destroys` enqueue+drain; a capped per-item diag in the reconcile's surplus loop; one Msg in `apply_inventory_payload` (it logs **nothing at all** today); arm `xrr_diag_note_released_id` from `xrr_release_entity` itself — today only the ghost-static drain arms it, so `ADOPT-OVER-RELEASED` **cannot fire** for the container surplus loop or the NPC-inventory clear. Host console `xrr_spike_move`. | none | nothing — **stated, not disguised.** Three of the mechanisms this wave touches are silent today; building against that is how the last three wrong theories happened. |
 | **1** | **Death drop: detach-to-world.** Replace `try_link_existing_world_item`'s silent `return false` (`:762`) with the verb, after moving its resolve to `xrr_server_entity`. | none | the fallback mint + its map row; the `source_npc_id` → `release_weapon` arm (`:698-707`) |
 | **2** | **T1/T2/T3 folded fix** (§6.1), in the stated hunk order. **T8 and T9 fold in here.** | none | `begin_level_teardown`'s weapon loop |
 | **3** | **Mirror-weapon fallback stops duplicating.** Extend `avatar_already_holds_desired` to NPC mirrors and fix its host-id/local-id predicate bug; make the match id-keyed. | none | the duplicate-mint path for snapshot-fed mirrors |
@@ -1030,6 +1044,18 @@ The game stays playable co-op after every stage.
 | **7** | **`ITEM_INTENT` + routing** (§4). Reroute `TransferItem`, `TakeItem`, `SendPickUpEvent`; batch; repurpose `s_pending_release` as the in-flight guard. | same bump | the sender-exclusion layer; the optimistic mutations and their **contention** correctives — **the divergence corrective survives as a detector, and the two `CONTAINER_OPEN` responses were never correctives at all** (§4.4a); the disassembly refusal + `ui_xrr_disassemble_take_first` |
 | **8** | **Host-side quest consumption** (§5/D) — **requires stage 5's `ITEM_REMOVE`.** | none | `xrr_strip_quest_items_on_complete`, `OnPartyItemConsume`, `PARTY_ITEM_CONSUME` 0x96, `reanchor_task_item` |
 | **9** | **`IsInvOwner` wrap removed** (§5/E), plus the `xrr_ensure_corpse_loot` player-dummy guard. | none | the 11-line wrap |
+
+**Stage 0 gate result (2026-07-28), two sessions, host + 2 peers then host + 1 peer:**
+the spike moved a mirror-held `wpn_vintorez` to the ground and it survived
+(duty 2's exemption and duty 4's `forget_weapon_item` both fired, and the moved id
+never appears in a `RELEASE` drain); `s_pending_peer_destroys` answered §8 item 2;
+`apply_inventory_payload`'s `to_release` measured **0 across 340 applies**, so the
+T7 release-before-spawn ordering hazard is **not reachable** on this channel;
+`ADOPT-OVER-RELEASED` fired 4 (capped) with a census tail; zero
+`WORLD-BUILD DIVERGENT`, zero FATALs, zero stack traces, zero fingerprint
+mismatches. **One deviation:** the "1 adopt fallback per peer" the gate expected to
+persist read 0 in run 1 and 6 in run 2 — it moves with gameplay, so it is not a
+stable invariant and stage 1 must not gate on it.
 
 Stages 0–4 are wire-free. **Waves 3+4 unblock the moment Stage 1's gate passes** —
 they need only the first verb application, not the rollout, and Stage 4 can be
@@ -1065,8 +1091,45 @@ middle stage. `PLAYER_EQUIPPED`'s `u16 item_id` (§0.2) rides that bump.
    **Do not spend a gate on this.** Instrument only if the mirror death path is
    touched: `Msg` in `CStalkerActionDead::execute` and on the
    `can_drop_active_weapon()` result, gated on a mirror-corpse predicate.
-2. **Does `s_pending_peer_destroys` ever release anything?** Silent at both ends.
-   *Settled by stage 0.*
+
+   > **STAGE 0 MEASUREMENT (2026-07-28) — the visible behaviour stands, the
+   > "still holding it" clause does not.** Two three-machine-class runs measured
+   > **20 weapons per session detached from mirror NPCs** on the peer
+   > (`parent → 65535`), every one of them a **peer-side fallback-spawned**
+   > weapon (`spawn_weapon_entity`), destroyed by `s_pending_peer_destroys`
+   > ~12 ms later. So an eject **does** happen; it is invisible only because the
+   > queue erases it within a frame, which is exactly why the in-game
+   > observation and the code disagreed.
+   >
+   > **Proven:** the detach is **not** xrRazom's own `GE_DESTROY` cascade — the
+   > `cause=` discriminator recorded `ours=0` for all 20 releases across 3969
+   > enqueues (`xrr_release_in_flight`, `xrr_entity_release.cpp`).
+   > **Not proven:** what *does* detach it. The corpse's re-enabled brain (the
+   > `move_to_dead` → `xrr_is_mirror_npc` false → `brain().update()` chain above)
+   > remains the leading candidate; the discriminator establishes an exclusion,
+   > not an identification.
+   >
+   > **Consequence for stage 1:** the item the mirror holds when
+   > `WORLD_ITEM_SPAWN` arrives is a **fallback mint with no shared identity and
+   > no `mirror_map` row** — not the host's entity. Stage 1 must not move it. The
+   > paragraph above predicted the exposure correctly ("churn, not loss"); what
+   > it got wrong is the premise that the verb can rely on the mirror still
+   > holding *the* weapon. Stage 3 removes the fallback; until then the two
+   > coexist.
+2. ~~**Does `s_pending_peer_destroys` ever release anything?**~~
+   **ANSWERED by stage 0 (2026-07-28): yes, and it is load-bearing — do not
+   delete it.** Per peer per session: **~4000 enqueues, 20 releases**, split
+   `enqueued=75 (ours=47 external=28) released=20 (ours=0 external=20)` in the
+   first world entry, then `2911 (ours=16 external=2895) released=0` at the next
+   — the second bucket is the **level-teardown flood**, where everything detaches
+   and the world dies before the drain runs. The 20 releases are the queue's only
+   real work and **all 20 are `external`**; xrRazom-initiated enqueues (63) never
+   survive to the drain, they self-resolve.
+   **T8 measured clean:** **zero fingerprint mismatches across ~8000 enqueues**
+   over both runs, so the one-frame lifetime does bound the recycled-id class.
+   The `now_parent` check also earned its place — it caught an avatar's
+   `device_pda` and fallback weapon being detached and **re-attached**, and
+   correctly kept both instead of destroying them.
 3. **Can `Level().CurrentEntity()` be null while `g_pGameLevel` is non-null at
    reject time?** If so the `!actor` arm queues the peer's **own** drops.
 4. **Does the host debit the trader's money on a peer buy?** `xrr_host_process_buy`

@@ -1,10 +1,15 @@
 #pragma once
 
-// Track B possession primitives (Wave 2 Stage 0 — xrr_track_b_possession.md).
+// Possession primitives.
 //
-// Host-only. An item that exists in the shared world is one host-id entity
-// from mint to genuine destruction; possession changes are parent transfers
-// of that entity via the vanilla event pipeline, never destroy + re-mint.
+// An item that exists in the shared world is one host-id entity from mint to
+// genuine destruction; possession changes are parent transfers of that entity
+// via the vanilla event pipeline, never destroy + re-mint.
+//
+// Everything here is HOST-ONLY (Track B Wave 2 Stage 0 —
+// xrr_track_b_possession.md) with ONE exception: xrr_move_item, the peer-side
+// counterpart of xrr_transfer_item, added by Wave 6 stage 0
+// (xrr_wave6_reparent_verb.md §1).
 
 class CSE_Abstract;
 struct XrrItemSnapshot;
@@ -29,6 +34,45 @@ struct PeerInventoryItem;
 bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
                        const XrrItemSnapshot* refresh,
                        u32 world_lvid = u32(-1), u16 world_gvid = u16(-1));
+
+// ── The peer-side move verb (Wave 6 §1) ──────────────────────────────────────
+//
+// Peer-side counterpart of xrr_transfer_item. Session-gated, peer-only. Shares
+// its event vocabulary (REJECT + CHANGE_POS to the world, SELL + BUY
+// owner→owner, the CSE placement writes, "parentage from the SERVER entity,
+// never H_Parent()") because the peer runs its own in-process xrServer, and
+// NOTHING else: seven duties differ per machine, so this is a second function
+// rather than a de-gated shared one.
+//
+// host_item_id and dest_host_id are HOST ids; resolution is internal (mirror_map
+// translation → xrr_server_entity → section cross-check), so Wave 5's deletion
+// of the translation maps stays a body edit, not a call-site sweep.
+// dest_host_id == 0xffff → the world, and world_pos is then mandatory;
+// world_lvid / world_gvid place the item in the alife graph (0xffffffff / 0xffff
+// = keep whatever the engine's detach left there).
+//
+// Returns false and changes NOTHING on failure, so every failure stays a
+// measurable fallback rather than a silent divergence. Refusals it owns:
+//   • the source is not a live, class-checked item, or its CSE and CObject
+//     disagree on section (an unmapped id resolved to two different things)
+//   • either end is not ONLINE locally — Process_event_ownership gates the
+//     parent write behind is_object_valid_on_svclient for BOTH ids, and mirror
+//     NPCs are unpinned and go offline by distance
+//   • the destination would refuse the take (CanTakeItem, checked up-front —
+//     the engine's own refusal arrives a frame later and is destructive on a
+//     peer, so it cannot be handled after the fact)
+//   • the item belongs to THIS peer's actor, or the destination resolves to it
+//     (duty 7: is_player_dummy(0) is TRUE on a peer AND 0 is our own actor id)
+//   • the item is a registry-owned mirror torch
+//
+// On success it also: exempts the move from s_pending_peer_destroys (duty 2 —
+// without it the verb undoes itself one frame later), forces flCanSave = FALSE
+// (duty 3; the host's policy is the INVERSE), drops any tracked-weapon binding
+// on the moved entity (duty 4), queues the physics fixup on the world arm
+// (duty 5), and writes the N→N mirror_map row (duty 6).
+bool xrr_move_item(u32 host_item_id, u32 dest_host_id,
+                   const Fvector* world_pos,
+                   u32 world_lvid = u32(-1), u16 world_gvid = u16(-1));
 
 // Promotion (§1.4): a pool-drawn peer-local item enters the shared world.
 // `id` is reserved in the host generator via some peer's lease but names no

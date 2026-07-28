@@ -2,11 +2,13 @@
 #include "pch_script.h"
 #include "xrr_entity_release.h"
 #include "xrr_container_sync.h"   // xrr_force_destroy_object (no-CSE orphan fallback)
+#include "xrr_mirror_map.h"       // xrr_diag_note_released_id (XRR_DIAG tap)
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife.h"
 #include "Level.h"
+#include "../../xrEngine/xr_object_list.h"   // Level().Objects.net_Find (was_online probe)
 #include "xrServer.h"
 
 CSE_Abstract* xrr_server_entity(u16 id)
@@ -19,8 +21,64 @@ CSE_Abstract* xrr_server_entity(u16 id)
     return nullptr;
 }
 
+// ── Cause discriminator (Wave 6 stage 0) ─────────────────────────────────────
+// See the header. Two rolling frame buckets rather than a map with timestamps:
+// the answer is only ever needed for this frame and the last, and a bulk release
+// pass must not be able to grow the storage.
+namespace
+{
+    u32          s_rel_frame = 0;
+    xr_set<u16>  s_rel_now;    // ids xrRazom released on s_rel_frame
+    xr_set<u16>  s_rel_prev;   // ... on the frame before that
+
+    void rel_roll()
+    {
+        const u32 f = Device.dwFrame;
+        if (s_rel_frame == f) return;
+        if (s_rel_frame + 1 == f)
+        {
+            s_rel_prev.swap(s_rel_now);   // last frame becomes the previous one
+            s_rel_now.clear();
+        }
+        else
+        {
+            s_rel_prev.clear();           // a gap: nothing is in flight any more
+            s_rel_now.clear();
+        }
+        s_rel_frame = f;
+    }
+}
+
+bool xrr_release_in_flight(u16 id)
+{
+    rel_roll();
+    return s_rel_now.count(id) != 0 || s_rel_prev.count(id) != 0;
+}
+
 void xrr_release_entity(u16 id)
 {
+    // Recorded BEFORE anything is sent: on a peer Level().Send dispatches into
+    // the in-process xrServer inline, so Process_event_destroy -- and the
+    // GE_OWNERSHIP_REJECT it fires at the item's parent -- runs inside the calls
+    // below. Noting the id afterwards would mark it too late to be seen by the
+    // very reject it caused.
+    rel_roll();
+    s_rel_now.insert(id);
+
+    // XRR_DIAG (Wave 6 stage 0, A4): arm the adopt-side ADOPT-OVER-RELEASED tap
+    // HERE rather than at the two ghost-static drain sites that used to be its
+    // only arming points. Those cover statics and nothing else, so the detector
+    // was structurally blind to the three paths this wave is about — the
+    // container surplus loop, the NPC-inventory clear, and every delta release —
+    // which is why all 202 hits in the last peer log were statics.
+    //
+    // `was_online` is derived from the live client object, the same test the
+    // ghost drain used: an ONLINE release goes out as GE_DESTROY, which frees the
+    // id server-side NOW and destroys the CObject a frame later, so an adoption
+    // in between can land on an id whose destroy is still in flight. Purely
+    // observational — every branch below is unchanged.
+    xrr_diag_note_released_id(id, g_pGameLevel && Level().Objects.net_Find(id) != nullptr);
+
     if (ai().get_alife())
     {
         CSE_Abstract* se = ai().alife().objects().object(id, true);

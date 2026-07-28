@@ -23,6 +23,18 @@ static xr_map<u16, u32> s_local_to_host;
 namespace {
     struct DiagReleased { u32 when_ms; bool was_online; };
     xr_map<u16, DiagReleased> s_diag_released;
+
+    // Wave 6 stage 0 (A4): the tap is now armed from xrr_release_entity itself,
+    // so it finally covers the three paths this wave is about — the container
+    // surplus loop, the NPC-inventory clear, and every delta release — instead
+    // of only the ghost-static drain. That makes the EMIT side scale with a bulk
+    // operation, which is precisely the shape that froze a peer for ~3 minutes
+    // during the Stage 4 gate. So the report is hard-capped per world entry and
+    // the remainder is counted, never printed: a diagnostic whose cost scales
+    // with the operation it observes is a performance defect in that operation.
+    constexpr u32 ADOPT_OVER_RELEASED_MAX_LINES = 4;
+    u32 s_aor_logged = 0;
+    u32 s_aor_total  = 0;
 }
 
 void xrr_diag_note_released_id(u16 id, bool was_online)
@@ -128,9 +140,27 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
     {
         auto it = s_diag_released.find(static_cast<u16>(host_id));
         if (it != s_diag_released.end())
-            Msg("![xrRazom][diag] ADOPT-OVER-RELEASED id=%u (%s) — released %u ms ago, "
-                "was_online=%d", host_id, what ? what : "?",
-                Device.dwTimeGlobal - it->second.when_ms, it->second.was_online ? 1 : 0);
+        {
+            ++s_aor_total;
+            if (s_aor_logged < ADOPT_OVER_RELEASED_MAX_LINES)
+            {
+                ++s_aor_logged;
+                // `(%s)` is the INCOMING item's section — whatever this caller
+                // passed — never the occupant's. The occupant is gone by
+                // definition: that is what "released" means here.
+                Msg("![xrRazom][diag] ADOPT-OVER-RELEASED id=%u (%s) — released %u ms ago, "
+                    "was_online=%d (#%u this world entry)", host_id, what ? what : "?",
+                    Device.dwTimeGlobal - it->second.when_ms,
+                    it->second.was_online ? 1 : 0, s_aor_total);
+            }
+            else if (s_aor_logged == ADOPT_OVER_RELEASED_MAX_LINES)
+            {
+                ++s_aor_logged;   // print the cap notice exactly once
+                Msg("![xrRazom][diag] ADOPT-OVER-RELEASED: capped at %u lines this world entry — "
+                    "the rest are counted only (census on clear)",
+                    ADOPT_OVER_RELEASED_MAX_LINES);
+            }
+        }
     }
 
     return static_cast<u16>(host_id);
@@ -169,7 +199,16 @@ void xrr_mirror_map_clear()
 {
     s_host_to_local.clear();
     s_local_to_host.clear();
-    s_diag_released.clear();   // XRR_DIAG — per-world-entry, like the map itself
+    // XRR_DIAG — per-world-entry, like the map itself. The census is the only
+    // place the capped remainder is ever reported, so it prints unconditionally
+    // when non-zero.
+    if (s_aor_total)
+        Msg("[xrRazom][diag] ADOPT-OVER-RELEASED census: %u adoption(s) landed on an id this "
+            "peer had released, across %u tracked releases this world entry",
+            s_aor_total, static_cast<u32>(s_diag_released.size()));
+    s_diag_released.clear();
+    s_aor_logged = 0;
+    s_aor_total  = 0;
 }
 
 // ── ID translation ───────────────────────────────────────────────────────

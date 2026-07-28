@@ -2481,6 +2481,17 @@ public:
     }
 };
 
+// xrRazom (Wave 6 stage 0): thin registration only — the body lives in
+// xrRazom/sync/xrr_possession.cpp behind the xrr_spike_move bridge declaration,
+// so this engine file sees no xrRazom internals. bEmptyArgsHandled because the
+// argument-less form is the useful one (item ids are unreadable in-game).
+class CCC_XrrSpikeMove : public IConsole_Command
+{
+public:
+	CCC_XrrSpikeMove(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; };
+	virtual void Execute(LPCSTR args) { xrr_spike_move(args); }
+};
+
 void CCC_RegisterCommands()
 {
 	//Not needed for a singleplayer-only mod
@@ -2595,6 +2606,11 @@ void CCC_RegisterCommands()
 	// See g_xrr_perf_probe in xrr_perf_probe.cpp.
 	CMD4(CCC_Integer, "xrr_perf_probe", &g_xrr_perf_probe, 0, 1);
 	CMD4(CCC_Integer, "xrr_perf_stutter_ms", &g_xrr_perf_stutter_ms, 0, 1000);
+
+	// xrRazom: Wave 6 stage 0 spike — peer-side re-parent verb, to the ground.
+	// See xrr_spike_move in xrRazom/core/xrr_engine_bridge.h. Self-gating (one
+	// log line and no work outside a peer session), so this is inert in vanilla.
+	CMD1(CCC_XrrSpikeMove, "xrr_spike_move");
 
     // Moved lua_gcstep outside of DEBUG to allow for easier experimentation.
 	CMD4(CCC_Integer, "lua_gcstep", &psLUA_GCSTEP, 1, 1000);

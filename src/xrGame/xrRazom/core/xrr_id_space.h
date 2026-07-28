@@ -160,6 +160,23 @@ namespace idspace
     // as peer-local allocation, ratcheting the reported frontier upward every
     // session until the host's lease window collapsed into starvation.
     void peer_capture_frontier(const char* tag = "peer world-ready");
+
+    // ── Wave 6 stage 0 (A5): id-draw attribution window ─────────────────────
+    // While armed, every xrr_lease_draw() logs the id it handed out under `tag`.
+    //
+    // Why it exists: after a transition reload the peer logged six
+    // `lease grant: id N already taken locally` collisions — the two xrr_avatar
+    // mirrors, their two fallback weapons, and 42624/42617, the id IMMEDIATELY
+    // BELOW each avatar, which appear nowhere else in the log. Every
+    // non-avatar-adjacent id in the same contiguous spawn run is absent from
+    // that list, so the neighbour is not coincidence: something in the avatar
+    // spawn path draws a second lease id and logs nothing. The pool pops from
+    // the back, so "one below" is simply "the very next draw".
+    //
+    // Nesting is not supported and not needed — the arm sites are single
+    // statements on the main tick. Line-capped; the count is always reported.
+    void peer_begin_draw_trace(const char* tag);
+    void peer_end_draw_trace();
 }
 }
 

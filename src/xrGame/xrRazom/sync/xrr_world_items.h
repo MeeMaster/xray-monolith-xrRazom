@@ -52,6 +52,23 @@ void xrr_handle_join_explosives_auth(XrrReader& rd);
 void xrr_suppress_world_item(u16 item_id, u32 sender_conn_or_zero = 0);
 bool xrr_is_world_item_suppressed(u16 item_id, u32 conn = 0);
 
+// Peer-side, Wave 6 §1 duty 2: exempt ONE id from s_pending_peer_destroys for
+// this frame (and the next). xrr_on_world_item_reject's peer branch queues any
+// item detached from a non-actor parent and the drain releases it a frame later
+// precisely because it is now free-standing — which is exactly what a
+// verb-issued detach looks like. xrr_move_item arms this before it sends
+// GE_OWNERSHIP_REJECT / GE_TRADE_SELL, so its own move is not undone one frame
+// later. Consumed on the first matching reject, so a genuine reject for the
+// same id afterwards is still queued.
+void xrr_exempt_peer_destroy(u16 local_id);
+
+// Peer-side, Wave 6 §1 duty 5: queue the deferred physics placement for an item
+// that is ALREADY online. spawn_ground_item gets this for free on its runtime
+// path (:694) and the join bulk on its deferred-online one (:176-178); an item
+// the verb moves takes neither, so its physics shell would keep the pose it had
+// inside its old parent. Applies the same +0.15 lift as spawn_ground_item.
+void xrr_queue_world_item_fixup(u16 local_id, const Fvector& pos);
+
 // Peer-side: per-frame update — applies deferred position fixups for spawned items.
 void xrr_world_items_update();
 
