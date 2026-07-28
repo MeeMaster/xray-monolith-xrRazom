@@ -1051,7 +1051,7 @@ The game stays playable co-op after every stage.
 | --- | --- | --- | --- |
 | **0** | ✅ **SHIPPED + gate-PASSED 2026-07-28.** **Instrumentation + `xrr_move_item`, called from nowhere.** Msg on `s_pending_peer_destroys` enqueue+drain; a capped per-item diag in the reconcile's surplus loop; one Msg in `apply_inventory_payload` (it logs **nothing at all** today); arm `xrr_diag_note_released_id` from `xrr_release_entity` itself — today only the ghost-static drain arms it, so `ADOPT-OVER-RELEASED` **cannot fire** for the container surplus loop or the NPC-inventory clear. Host console `xrr_spike_move`. | none | nothing — **stated, not disguised.** Three of the mechanisms this wave touches are silent today; building against that is how the last three wrong theories happened. |
 | **1** | ~~**Death drop:**~~ **Host-detach-to-world.** Replace `try_link_existing_world_item`'s silent `return false` with the verb, after moving its resolve to `xrr_server_entity`. **Renamed 2026-07-28 — "death drop" was measured to be the wrong name for it, see §7.1.** RUNTIME `WORLD_ITEM_SPAWN` caller only; the join bulk deliberately keeps the refusal. | none | the `source_npc_id` → `release_weapon` arm (measured inert — §7.1) |
-| **2** | **T1/T2/T3 folded fix** (§6.1), in the stated hunk order. **T8 and T9 fold in here.** | none | `begin_level_teardown`'s weapon loop |
+| **2** | ✅ **SHIPPED + gate-PASSED 2026-07-28 (`0ebd30605`).** **T1/T2/T3 folded fix** (§6.1), in the stated hunk order. **T9 folded in; T8 was already done in stage 0.** Plus one hunk the gate forced — see §7.4. | none | `begin_level_teardown`'s weapon loop |
 | **3** | **Mirror-weapon fallback stops duplicating.** Extend `avatar_already_holds_desired` to NPC mirrors and fix its host-id/local-id predicate bug; make the match id-keyed. | none | the duplicate-mint path for snapshot-fed mirrors |
 | **4** | **Waves 3 + 4** — item-side call-site collapse and `mirror_map` deletion. | none | the map |
 | **5** | **⚠ READ §7.3 FIRST (stage 1 carry-forward). The fact channel.** `ITEM_SPAWN` / `ITEM_MOVE` / `ITEM_REMOVE` / `ITEM_STATE`, the two creation seams (§3.2), and the corpse add hook. Retire the world/container/trade **fact** messages in place (the intent halves live until stage 7 — §2.3). **Also: peer-session-gate `release_item_manager.clear()`** (§5/D′) — the host's release now arrives as `ITEM_REMOVE`, so the peer's own auto-cleanup timer has nothing left to do. | **proto bump** | the universal `xrr_suppress_world_item` arm; the **world-item-channel role** of the three private suppression maps, incl. `xrr_suppress_if_container` — **not** the container map itself (§2.6); the box-push debounce family; **the peer half of `release_item_manager`** |
@@ -1249,6 +1249,40 @@ table; this is the only place they are written down.
    needs exactly it. **Stage 5's gate is its first real test**; budget for it
    failing there rather than assuming stage 1 validated it. The other two arms
    (owner→owner, ground→owner) have never executed either.
+
+### 7.4 Stage 2 gate record (2026-07-28) — passed on run 2; run 1 forced a fifth hunk
+
+Shipped `0ebd30605`. The four planned hunks landed as specified (§6.1 Q5 order;
+`can_save` deferred at the class — both avatar spawn sites clear `flCanSave`
+only *after* `spawn_item`'s synchronous `register_object`, so the
+`create()` `m_bALifeControl` branch is untouched at both orderings, and stale
+avatars in pre-fix saves self-heal one save-cycle later because their saved
+`m_flags` already carries `flCanSave=FALSE`).
+
+**Run 1 (19:04): primary metric passed, one gate item failed.** Lease-grant
+collisions 0/0/0 (baseline 0/6/11 — the two fallback-weapon ids cleared too,
+not just avatar+PDA), `H_Parent()==NULL` 0, destroy-seq 0 — but
+`fingerprint_mismatch` read **25** on peer 1 and **4 recycled free-standing
+ids (live `xrr_squad_beacon`) were wrongfully released**: the first live
+firing of the hazard T8's fingerprint was built to watch. Mechanism (from the
+log + drain source, not conjecture): `xrr_world_items_reset_maps`' queue purge
+runs at LOAD_LEVEL receipt, BEFORE `net_Stop`'s bulk destroy; the bulk destroy
+refills `s_pending_peer_destroys` with ~2800 externals; entries survive into
+the new world; fresh mints recycle the hottest ids — which stage 2 itself made
+the ex-mirror weapons/torches (pre-stage-2 their enqueues landed *before* the
+purge point, which is why mismatch was always 0 until now). **Fix = phase-2
+purge** (`xrr_world_items_drop_stale_peer_destroys` from
+`on_level_objects_removed`), the same two-phase pattern as the mirror id maps.
+In-session fingerprint *enforcement* stays deferred, unchanged from stage 0.
+
+**Run 2 (19:21): full pass.** Purge fired 2×/peer (one per unload), mismatch
+0/0/0, released 0/0/0, collisions 0/0/0, all FATAL classes 0. Benign
+asymmetry for the record: peer 2's transition-1 census read `ours=1331` (vs 16
+on peer 1) — a static-reconcile release burst, all drains kept; the known
+non-deterministic reconcile volume, not a stage effect. Torch arm genuinely
+exercised both runs (`device_torch` entries parented at unload, no
+`R_ASSERT`). Logs: `C:\Users\riabk\wave6-s0\logs-stage2-run{1,2}-2026-07-28\`;
+gate script gained SECTION 7 (collision classifier) + the `S2` purge marker.
 
 Stages 0–4 are wire-free. **Waves 3+4 unblock the moment Stage 1's gate passes** —
 they need only the first verb application, not the rollout, and Stage 4 can be
