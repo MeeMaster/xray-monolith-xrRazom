@@ -1488,6 +1488,57 @@ taken immediately after Stage 1 if Stage 2 is not ready.
 always run the same build, the wave lands as one branch, no cherry-picking a
 middle stage. `PLAYER_EQUIPPED`'s `u16 item_id` (§0.2) rides that bump.
 
+### 7.8 Stage 5a gate record (2026-07-28, run 1) — CONDITIONAL PASS, committed on the user's call
+
+Host + 1 peer, both on the 23:46 build, proto 66 accepted 23:52:48. Logs:
+`C:\Users\riabk\wave6-s0\logs-stage5a-run1-2026-07-28\`.
+
+**Clean:** WORLD-BUILD DIVERGENT 0, fingerprint_mismatch 0, peer-destroy
+released 0 (57 + 2768 enqueued, all kept), H_Parent/destroy-seq 0, no stack
+traces. ADOPT-OVER-RELEASED census 115/1412 and 113/1367 per world entry — the
+known join-time ghost-reconcile pattern (`was_online=0`), not fact-channel
+traffic. `release_item_manager` peer gate armed on both world entries. The new
+avatar-destroy arm fired once (`energy_drink` 37686) and the peer correctly
+refused its non-avatar-parented copy (owning-channel rule held).
+
+**The verb went live: 10 moves, 0 refusals, 0 fallback releases.** First-ever
+ground→owner executions (8 — host/NPC pickups re-parenting peer ground copies
+into avatar/NPC mirrors) and first owner→owner executions (2 — the corpse-loot
+leg of the §7.2.1 repro: `wpn_m98b` ×2, corpse 2011 → host-avatar mirror, duty-2
+exemptions consumed, the trailing `CONTAINER_DELTA` relay degraded to the
+predicted benign "unresolved, no destroy" no-op). **The loot-out leg of §7.2.1
+is proven: one ITEM_MOVE, no destroy.**
+
+**Not closed:**
+
+1. **The drop half of the acceptance repro never ran** — `worlditem-link census:
+   PARENTED=0, verb_ok=0` on both world entries. The looted items were never
+   dropped near the peer, so the ITEM_SPAWN→parented→verb-world-move arm (§7.3
+   debt 3's world arm on this channel) is still unexercised. Also unexercised:
+   `ITEM_REMOVE(OFFLINE)` (no offline-by-distance event) and a ground-item
+   explosion destroy.
+2. **Regression found and fully traced: the gift (Send-To) channel.** Peer
+   dropped scar 14866 / m82 45003 → host picked them up (pickup ITEM_MOVE
+   correctly parked the peer's copies in host-avatar mirror 34558) → host
+   gifted them back ~6 s later → the gift-receive spawn's adopt found the ids
+   squatted **by the recipient's own avatar-mirror copies** → both gifts minted
+   identity-less (34548/34547), a ghost stayed in the mirror, and the re-gift
+   of 34548 back to the host could not resolve and minted 1647 — identity
+   degraded at every later hop. Pre-5a the pickup REMOVE destroyed the peer's
+   copy, so gift adopts always found the id free. **`PEER_GIVE_ITEM` is now the
+   one owner-exit blind to the fact channel.** Decision (user): the gift is a
+   reparent like everything else — un-suppress the gift transfers so they emit
+   ITEM_MOVE, give `xrr_move_item` an own-avatar destination arm (dest == this
+   peer's own avatar ⇒ own actor; flCanSave TRUE there — duty 3's premise is
+   false for the peer's own inventory; the OnItemTake seam then reports
+   INV_ITEM_OP ADD at the SHARED id), and reduce `PEER_GIVE_ITEM` to intent +
+   materialization fallback. **Blocked on the real divergence: peer-side avatar
+   mirrors hold only a slim inventory** (fallback weapon, torch, whatever MOVEs
+   park there), while the model — vanilla MP — replicates every player's full
+   inventory to every client. Next work item = avatar full-inventory
+   replication over the fact channel (ITEM_SPAWN parent arm + join bulk +
+   creation-site emits), then the gift edits on top.
+
 ---
 
 ## 8. What could not be established — and the experiment for each
