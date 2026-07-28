@@ -1052,7 +1052,7 @@ The game stays playable co-op after every stage.
 | **0** | ✅ **SHIPPED + gate-PASSED 2026-07-28.** **Instrumentation + `xrr_move_item`, called from nowhere.** Msg on `s_pending_peer_destroys` enqueue+drain; a capped per-item diag in the reconcile's surplus loop; one Msg in `apply_inventory_payload` (it logs **nothing at all** today); arm `xrr_diag_note_released_id` from `xrr_release_entity` itself — today only the ghost-static drain arms it, so `ADOPT-OVER-RELEASED` **cannot fire** for the container surplus loop or the NPC-inventory clear. Host console `xrr_spike_move`. | none | nothing — **stated, not disguised.** Three of the mechanisms this wave touches are silent today; building against that is how the last three wrong theories happened. |
 | **1** | ~~**Death drop:**~~ **Host-detach-to-world.** Replace `try_link_existing_world_item`'s silent `return false` with the verb, after moving its resolve to `xrr_server_entity`. **Renamed 2026-07-28 — "death drop" was measured to be the wrong name for it, see §7.1.** RUNTIME `WORLD_ITEM_SPAWN` caller only; the join bulk deliberately keeps the refusal. | none | the `source_npc_id` → `release_weapon` arm (measured inert — §7.1) |
 | **2** | ✅ **SHIPPED + gate-PASSED 2026-07-28 (`0ebd30605`).** **T1/T2/T3 folded fix** (§6.1), in the stated hunk order. **T9 folded in; T8 was already done in stage 0.** Plus one hunk the gate forced — see §7.4. | none | `begin_level_teardown`'s weapon loop |
-| **3** | **Mirror-weapon fallback stops duplicating.** Extend `avatar_already_holds_desired` to NPC mirrors and fix its host-id/local-id predicate bug; make the match id-keyed. | none | the duplicate-mint path for snapshot-fed mirrors |
+| **3** | ✅ **SHIPPED + gate-PASSED 2026-07-28 (`c889bbf4c`).** **Mirror-weapon fallback stops duplicating.** Extend `avatar_already_holds_desired` to NPC mirrors and fix its host-id/local-id predicate bug; make the match id-keyed. **The measured dup window was post-apply, not activation — see §7.5; a third hunk (snapshot settle window) closed it.** | none | the duplicate-mint path for snapshot-fed mirrors |
 | **4** | **Waves 3 + 4** — item-side call-site collapse and `mirror_map` deletion. | none | the map |
 | **5** | **⚠ READ §7.3 FIRST (stage 1 carry-forward). The fact channel.** `ITEM_SPAWN` / `ITEM_MOVE` / `ITEM_REMOVE` / `ITEM_STATE`, the two creation seams (§3.2), and the corpse add hook. Retire the world/container/trade **fact** messages in place (the intent halves live until stage 7 — §2.3). **Also: peer-session-gate `release_item_manager.clear()`** (§5/D′) — the host's release now arrives as `ITEM_REMOVE`, so the peer's own auto-cleanup timer has nothing left to do. | **proto bump** | the universal `xrr_suppress_world_item` arm; the **world-item-channel role** of the three private suppression maps, incl. `xrr_suppress_if_container` — **not** the container map itself (§2.6); the box-push debounce family; **the peer half of `release_item_manager`** |
 | **6** | **`CONTAINER_SNAPSHOT` + `CONTAINER_OPEN`** and the unified reconcile (§2.5). `JOIN_WORLD_ITEMS` keeps its slot and gets the snapshot encoding + chunking, still additive (§2.4a). | same bump | **3** bulks → 1; 2 open messages → 1; `apply_inventory_payload`; **`write_item_fields` + `XrrWorldItemWire`** — they must die *here*, not in stage 5: `xrr_send_join_world_items` (`:609`) and `xrr_handle_join_world_items` (`:940`) are their **second** caller pair, so deleting them a stage early leaves the join bulk with no encoder and stage 5's own gate fails at join |
@@ -1283,6 +1283,50 @@ non-deterministic reconcile volume, not a stage effect. Torch arm genuinely
 exercised both runs (`device_torch` entries parented at unload, no
 `R_ASSERT`). Logs: `C:\Users\riabk\wave6-s0\logs-stage2-run{1,2}-2026-07-28\`;
 gate script gained SECTION 7 (collision classifier) + the `S2` purge marker.
+
+### 7.5 Stage 3 gate record (2026-07-28) — passed run 1; the dup window was not where §6.1 put it
+
+Shipped `c889bbf4c`. Measuring the baseline (stage-2 archives, via the gate
+script's new SECTION 8 detector) before coding found the real mechanism: **the
+duplicate mint fired 0–2 ms after `inventory apply` for essentially every
+snapshot-fed NPC** (~40–65/peer per join wave) — apply's items exist as CSEs
+adopting host ids but are not yet online/in `m_all`, and the queue entry is
+already consumed, so `npc_inventory_pending` read false and the drain minted.
+The activation window the stage line implied is real but marginal; A2's
+"surplus release" counter (~10/session) was the corpse reconcile silently
+scrubbing these dupes at death, which is why corpses always looked clean.
+
+Three hunks: **(1)** `SETTLE_MS` (3000) post-apply window inside
+`XrrNpcInventoryQueue::has_pending` — the avatar side's `GEAR_INFLIGHT_MS`
+mechanism applied to NPC snapshots; below `ACTIVATE_TIMEOUT_MS` (6000), and
+apply's `rearm` refreshes the arm deadline so it cannot lapse inside the
+window. **(2)** `owner_already_holds_desired` (renamed from `avatar_…`) now
+defers the mint for every mirror class AND the deadline last-resort mint
+(held-but-stuck → the timeout diagnostic, not a duplicate). The old gate's
+predicate bug: it fed a **local** id to host-id-keyed `is_player_dummy`, so it
+never fired on a peer — audit of the other five call sites found them all
+genuinely host-domain. **(3)** `find_desired_item` — id-keyed entry
+resolution (bound `item_id` first; section only binds/re-binds, incl. after a
+snapshot re-apply replaces the bound entity), shared by
+`reconcile_active_weapon` and the guard so they cannot disagree.
+
+**Gate run 1 (19:57, host + 1 peer): PASS.** Post-apply mints **0**
+(baseline ~40–65), fallback spawns 86→**16** (all outside the window:
+runtime-NPC/settle-expiry materialisations), arm timeouts 0, surplus releases
+10→**3**, every invariant 0, no gameplay issues (NPCs armed). ⚠ The report's
+PEERC "FAIL" column was the **stale** stage-2-run-2 log (install not launched)
+re-measuring the baseline — the roster's LastWrite caught it.
+
+**Bonus, load-bearing for stage 5: stage 1's verb world-arm fired in anger for
+the first time and PASSED** — `move wpn_cz52(host 31156/local 31156): parent
+40291 -> 65535 (world)`, EXEMPT honoured, item survived, zero adopt fallback.
+§7.2.1's reachability prediction confirmed: snapshot items at host ids are
+what makes the branch reachable. §7.3 debt 3 downgraded from "never executed"
+to "executed once, cleanly"; its owner→owner and ground→owner arms remain
+unexercised. Named residual (pre-existing, not closed): equip-spam within the
+arm window can reset `e.spawned` while a mint is coming online → rare
+same-section double mint. Logs:
+`C:\Users\riabk\wave6-s0\logs-stage3-run1-2026-07-28\`.
 
 Stages 0–4 are wire-free. **Waves 3+4 unblock the moment Stage 1's gate passes** —
 they need only the first verb application, not the rollout, and Stage 4 can be
