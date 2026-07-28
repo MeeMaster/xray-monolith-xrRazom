@@ -605,6 +605,12 @@ void MirrorRegistry::drain_pending_grenades()
                 }
                 e.entity_id = se->ID;
                 e.deadline_ms = Device.dwTimeGlobal + 500u;
+                // T9: the only parentless mirror spawn that didn't clear
+                // flCanSave — same save-path exclusion as every other mirror
+                // (a grenade caught in an autosave would resurrect as a stale
+                // CSE burning its id). Narrow window, done for uniformity.
+                if (auto* ao = smart_cast<CSE_ALifeObject*>(se))
+                    ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
                 // PLAYER_GRENADE_THROW relay handles peer sync — suppress
                 // the automatic WORLD_ITEM_SPAWN that fires when the
                 // grenade comes online, otherwise peers get a lootable duplicate.

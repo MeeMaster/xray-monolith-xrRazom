@@ -221,6 +221,13 @@ public:
     void ensure_torch(u16 client_id, pcstr section, bool on);
     void release_torch(u16 client_id);
     bool is_torch_item(u16 id) const;
+    // Teardown-only half of release_torch: the CAttachableItem::enable(false)
+    // detach WITHOUT the GE_DESTROY. The torch's only teardown obligation is
+    // leaving its parent's m_attached_objects empty (release-build
+    // R_ASSERT(attached_objects().empty()) in CAttachmentOwner::net_Destroy);
+    // its destroy belongs to the engine's level teardown, not the gameplay
+    // event path. Does NOT erase m_torches — begin_level_teardown bulk-clears.
+    void detach_torch_attachment(u16 client_id);
 
     // ── Mirror prop (peer-side; xrr_mirror_prop.cpp) ─────────────────────────
     // Cosmetic prop attached to a mirror NPC during a state_mgr_animation

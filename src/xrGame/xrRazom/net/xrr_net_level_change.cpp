@@ -197,9 +197,11 @@ void XrrNetManager::reset_level_state()
     // resurrects none) and the engine's net_Stop/Unload destroys the live
     // CObjects for free.
     //
-    // Two-phase mirror teardown: release tracked weapons/torches/props NOW
-    // (needs the live level), but keep the mirror + player-dummy id maps until
-    // the objects are actually destroyed. Emptying them here un-gates
+    // Two-phase mirror teardown: drop weapon/torch/prop tracking NOW — torch
+    // detach + prop remove_child need the live level; the entities themselves
+    // are the engine teardown's to destroy (Wave 6 stage 2) — but keep the
+    // mirror + player-dummy id maps until the objects are actually destroyed.
+    // Emptying them here un-gates
     // xrr_is_mirror_npc()/xrr_is_player_dummy() while the mirror CObjects are
     // still alive — every UpdateCL until destruction (frames during the
     // transition autosave + the Objects.Update pump inside net_Stop's
@@ -239,9 +241,10 @@ void XrrNetManager::reset_level_state()
 // xrr_is_mirror_npc()/xrr_is_player_dummy() (see reset_level_state). Runs on
 // EVERY net_Stop (transition, save load, quit to menu): with no objects left
 // the registries must be empty regardless of which path tore the level down.
-// clear() is idempotent, and its weapon/torch/prop release loops no-op here —
-// begin_level_teardown already drained them, or the entities are gone and
-// release_weapon's alife guards skip them.
+// clear() is idempotent, and its torch-detach/prop loops no-op here —
+// begin_level_teardown already dropped the tracking, or the entities are gone
+// and net_Find returns null. (Weapons stopped being released at teardown in
+// Wave 6 stage 2 — the engine's own unload destroys them.)
 
 void XrrNetManager::on_level_objects_removed()
 {
@@ -249,6 +252,10 @@ void XrrNetManager::on_level_objects_removed()
     const size_t dummies = m_dummies.client_ids().size();
     m_mirrors.clear();
     clear_player_dummy_maps();
+    // Phase-2 purge of the peer-destroy queue: the bulk destroy that just ran
+    // refilled it with the dead world's ids AFTER reset_maps' phase-1 purge
+    // (see xrr_world_items.h — recycled-id wrongful releases otherwise).
+    xrr_world_items_drop_stale_peer_destroys();
     if (mirrors || dummies)
         Msg("[xrRazom] level objects removed — dropped %u mirror + %u dummy registrations",
             (u32)mirrors, (u32)dummies);

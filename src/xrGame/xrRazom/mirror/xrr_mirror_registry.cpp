@@ -241,32 +241,35 @@ void MirrorRegistry::move_to_dead(u32 host_id)
 
 void MirrorRegistry::begin_level_teardown()
 {
-    // Release all mirror weapon alife entities while the level is still up.
-    // A bare map clear discards IDs without releasing, leaving weapon items live
-    // and parented to their stalker when level teardown fires setDestroy — that
-    // causes "incorrect destroy sequence" errors and a crash during level unload.
-    // This runs at LOAD_LEVEL receipt / host change_level, before disconnect, so
-    // release_weapon's alife guards succeed.
-    {
-        xr_vector<u16> clients;
-        clients.reserve(m_weapons.size());
-        for (const auto& kv : m_weapons)
-            clients.push_back(kv.first);
-        for (u16 cid : clients)
-            release_weapon(cid);
-    }
+    // Wave 6 stage 2: tracked weapons and torches are NOT destroyed here any
+    // more — tracking is dropped and their teardown is left to the engine.
+    //
+    // The deleted release loop routed a TEARDOWN destroy through the GAMEPLAY
+    // event path (GE_DESTROY, network-hooked → a bogus WORLD_ITEM remove per
+    // weapon on every host transition/save-load). Its own comment's premise was
+    // wrong: a weapon live and parented to its stalker at unload is the ordinary
+    // vanilla state — xrServer::Perform_destroy rejects children and destroys
+    // parent-last for every NPC on the level — and on the quit-to-menu path this
+    // function runs only via phase 2, AFTER remove_objects, so it could not have
+    // been preventing the crash the comment described. What the loop actually
+    // did was accidentally work around CSE_ALifeCreatureActor::can_save()
+    // ignoring flCanSave for avatar-held items on the peer — fixed at the class
+    // (xrServer_Objects_ALife_Monsters.h), which is what makes dropping the
+    // loop safe: the transition autosave now excludes the whole avatar subtree,
+    // so the reload resurrects nothing whether or not it was released.
+    m_weapons.clear();
 
-    // Release all mirror torches — same alife-release reasoning as weapons above.
-    {
-        xr_vector<u16> clients;
-        clients.reserve(m_torches.size());
-        for (const auto& kv : m_torches)
-            clients.push_back(kv.first);
-        for (u16 cid : clients)
-            release_torch(cid);
-    }
+    // Torches keep exactly one teardown obligation: the CAttachableItem detach,
+    // or the parent stalker's CAttachmentOwner::net_Destroy hits a release-build
+    // R_ASSERT(attached_objects().empty()) on unload. Detach only — the destroy
+    // is the engine's, same as weapons above. (Phase-2-only paths no-op here:
+    // the CObjects are already gone and net_Find returns null, as before.)
+    for (const auto& kv : m_torches)
+        detach_torch_attachment(kv.first);
+    m_torches.clear();
 
-    // Release all mirror cosmetic props — same alife-release reasoning.
+    // Props are pure-visual script attachments — release_prop destroys no
+    // entity (remove_child only), so it stays.
     {
         xr_vector<u16> clients;
         clients.reserve(m_props.size());

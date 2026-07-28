@@ -79,6 +79,16 @@ void xrr_world_items_clear();
 // Entities go offline naturally during level unload — releasing mid-frame crashes.
 void xrr_world_items_reset_maps();
 
+// Peer-side, teardown phase 2 (on_level_objects_removed): drop every queued
+// peer-destroy entry. reset_maps' purge runs at LOAD_LEVEL receipt — BEFORE the
+// engine bulk-destroys the old world — so that destroy wave refills the queue
+// and its entries survive into the NEW world, where fresh mints recycle the
+// hottest ids and a free-standing recycled occupant gets wrongfully released
+// (four live xrr_squad_beacon, measured 2026-07-28 stage 2 gate — the entries
+// were the ex-mirror weapons/torches that stage 2 now leaves to the engine's
+// teardown). Same two-phase pattern as the mirror/dummy id maps.
+void xrr_world_items_drop_stale_peer_destroys();
+
 // Peer-side ID translation now lives in xrr_mirror_map.h (shared across the
 // item and non-item world-object channels). Existing callers including this
 // header keep getting the accessors via the transitive include below.

@@ -236,6 +236,21 @@ void MirrorRegistry::drain_pending_torch_switches()
     m_pending_torch_switches.erase(it, m_pending_torch_switches.end());
 }
 
+// Wave 6 stage 2: teardown-only detach — see the header. Split out of
+// release_torch rather than edited into it (six call sites; the other five
+// genuinely want the destroy).
+void MirrorRegistry::detach_torch_attachment(u16 client_id)
+{
+    auto it = m_torches.find(client_id);
+    if (it == m_torches.end()) return;
+
+    if (!g_pGameLevel) return;
+    if (CObject* item_obj = Level().Objects.net_Find(it->second.item_id))
+        if (auto* attachable = smart_cast<CAttachableItem*>(item_obj))
+            if (attachable->enabled())
+                attachable->enable(false);
+}
+
 void MirrorRegistry::release_torch(u16 client_id)
 {
     auto it = m_torches.find(client_id);

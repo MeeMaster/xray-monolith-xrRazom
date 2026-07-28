@@ -482,6 +482,19 @@ void xrr_world_items_clear()
     s_planted_explosives.clear();
 }
 
+void xrr_world_items_drop_stale_peer_destroys()
+{
+    // See the header. Entries here were enqueued while the old world's objects
+    // were being bulk-destroyed; every id they name belongs to a world that no
+    // longer exists. Counters are left alone — the census still reports what
+    // the unload enqueued.
+    const size_t n = s_pending_peer_destroys.size();
+    if (!n) return;
+    s_pending_peer_destroys.clear();
+    Msg("[xrRazom][diag] peer-destroy purge (level objects removed): dropped %u stale "
+        "entries from the dead world", (u32)n);
+}
+
 void xrr_world_items_reset_maps()
 {
     xrr_mirror_map_clear();
