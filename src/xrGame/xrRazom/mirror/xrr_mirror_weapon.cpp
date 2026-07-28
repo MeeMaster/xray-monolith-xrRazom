@@ -234,8 +234,15 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
     // still names it. That is strictly better than a duplicate that lies about
     // its identity, and it is what lets the materialise fallback drop an
     // unaddressable item instead of minting one.
+    // Stage 5b extends the same rule to PEER-side avatar mirrors: their
+    // inventory is replicated for real now (the join/materialization dump +
+    // live ITEM_MOVE facts), so a mint here would again be a second copy with
+    // no shared identity. If the dump hasn't landed yet the avatar shows empty
+    // hands for a moment — cosmetic, and strictly better than a duplicate.
     XrrNetManager* mgr = XrrNetManager::get();
-    if (mgr && mgr->is_host() && mgr->is_player_dummy(client_id))
+    const bool is_avatar = mgr && (mgr->is_host() ? mgr->is_player_dummy(client_id)
+                                                  : mgr->is_player_dummy_local(client_id));
+    if (is_avatar)
     {
         Msg("![xrRazom][possess] weapon arm for avatar %u (%s) found no inventory item — "
             "NOT minting one; the avatar's real inventory is the only source",

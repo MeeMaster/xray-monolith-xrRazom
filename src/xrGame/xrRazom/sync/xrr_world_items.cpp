@@ -20,6 +20,7 @@
 #include "entity_alive.h"
 #include "GameObject.h"
 #include "PhysicsShellHolder.h"
+#include "ai_object_location.h"   // spawn_item_into_parent: holder's lvid/gvid
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -100,6 +101,22 @@ static xr_vector<PendingFixup> s_pending_fixups;
 
 static bool is_ground_item_se(CSE_Abstract* se);
 static void broadcast_item_spawn(CSE_Abstract* se);
+static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16 parent_host);
+
+// ── Parented ITEM_SPAWN queue (stage 5b) ────────────────────────────────────
+// An avatar-inventory fact can outrun the avatar mirror it targets: the join
+// dump rides right behind JOIN_WORLD_ITEMS while the mirror spawns from the
+// alife-online stream seconds later (measured ~16 s in the 5a gate). Facts
+// whose parent doesn't resolve yet are parked and retried each tick.
+struct PendingParentedSpawn
+{
+    XrrItemSnapshot snap;
+    u16             item_id;
+    u16             parent_host;
+    u32             deadline;
+};
+static xr_vector<PendingParentedSpawn> s_pending_parented;
+static constexpr u32 PARENTED_SPAWN_TTL_MS = 60000;
 
 // ── Deferred reject broadcast (host) ──────────────────────────────────────
 // NPC death ejects ALL items (ID_Parent=0xffff), then re-parents non-weapon
@@ -352,6 +369,27 @@ void xrr_world_items_update()
         s_pending_fixups.erase(w, s_pending_fixups.end());
     }
 
+    // ── Peer: parented ITEM_SPAWN facts waiting on their avatar mirror ──
+    if (!s_pending_parented.empty())
+    {
+        auto w2 = s_pending_parented.begin();
+        for (auto r = s_pending_parented.begin(); r != s_pending_parented.end(); ++r)
+        {
+            if (spawn_item_into_parent(r->snap, r->item_id, r->parent_host))
+                continue;   // consumed
+            if (Device.dwTimeGlobal <= r->deadline)
+            {
+                if (w2 != r) *w2 = std::move(*r);
+                ++w2;
+                continue;
+            }
+            Msg("![xrRazom] ItemSpawn(parent): id=%u sec=%s parent=%u never resolved — "
+                "fact dropped (mirror never spawned?)",
+                r->item_id, r->snap.section.c_str(), r->parent_host);
+        }
+        s_pending_parented.erase(w2, s_pending_parented.end());
+    }
+
     // ── Host: deferred reject broadcast ──
     if (!s_pending_rejects.empty())
     {
@@ -479,6 +517,7 @@ void xrr_world_items_clear()
     s_pending_rejects.clear();
     s_pending_peer_destroys.clear();
     s_peer_destroy_exempt.clear();
+    s_pending_parented.clear();
     reset_peer_destroy_diag("session end");
     reset_stage1_diag("session end");
     s_deferred_online.clear();
@@ -508,6 +547,7 @@ void xrr_world_items_reset_maps()
     s_pending_rejects.clear();
     s_pending_peer_destroys.clear();
     s_peer_destroy_exempt.clear();
+    s_pending_parented.clear();
     reset_peer_destroy_diag("level transition");
     reset_stage1_diag("level transition");
     s_deferred_online.clear();
@@ -881,7 +921,7 @@ void xrr_on_world_item_offline(u16 item_id)
         xrr_on_world_object_offline(item_id);
 }
 
-void xrr_on_world_item_destroy(u16 item_id)
+void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host())
@@ -902,28 +942,41 @@ void xrr_on_world_item_destroy(u16 item_id)
         return;
     }
 
+    // Every arm keys on parent_at_destroy, NOT the entity's ID_Parent: the
+    // engine rejected the item from its holder just before this hook, so the
+    // SE always reads free-standing here — stage 5b's gate measured a
+    // disconnect cascade broadcasting one REMOVE per held item (211) through
+    // the free-standing arm because of exactly that.
     CSE_Abstract* se = alife->objects().object(item_id, true);
-    if (is_ground_item_se(se))
+    if (parent_at_destroy == u16(-1))
     {
-        if (!xrr_is_world_item_suppressed(item_id))  // never announced → never remove
+        if (is_ground_item_se(se)
+            && !xrr_is_world_item_suppressed(item_id))  // never announced → never remove
+            broadcast_item_remove(item_id, XRR_ITEM_REMOVE_DESTROY);
+        else if (!is_ground_item_se(se))
+            xrr_on_world_object_destroy(item_id);
+    }
+    else if (se && smart_cast<CSE_ALifeItem*>(se) && parent_is_player(parent_at_destroy))
+    {
+        // An item destroyed INSIDE the host actor or a player avatar (consume,
+        // craft, disassemble, INV_ITEM_OP REMOVE). Peers hold live copies of
+        // such items parented to their avatar mirrors — the one holder class
+        // with no owning reconcile channel (NPC/corpse/box parents are
+        // reconciled by their own pushes and deliberately emit nothing here).
+        //
+        // Avatar TEARDOWN is excluded: a disconnect / rejoin destroys the
+        // avatar with its whole inventory in one recursive cascade, while
+        // ENTITY_RELEASED already tears the mirror down on every peer WITH its
+        // children. The avatar's own release is in flight during that cascade
+        // (release_peer_proxy → xrr_release_entity → the child recursion runs
+        // inside the same Process_event_destroy call), so that is the
+        // discriminator; getDestroy covers the tail of the same cascade.
+        CObject* pobj = Level().Objects.net_Find(parent_at_destroy);
+        const bool parent_dying = xrr_release_in_flight(parent_at_destroy)
+                               || (pobj && pobj->getDestroy());
+        if (!parent_dying && !xrr_is_world_item_suppressed(item_id))
             broadcast_item_remove(item_id, XRR_ITEM_REMOVE_DESTROY);
     }
-    else if (se && se->ID_Parent != u16(-1) && smart_cast<CSE_ALifeItem*>(se)
-             && parent_is_player(se->ID_Parent))
-    {
-        // Stage 5a: an item destroyed INSIDE the host actor or a player avatar
-        // (consume, craft, disassemble, INV_ITEM_OP REMOVE). Since the pickup
-        // became ITEM_MOVE, peers hold live copies of such items parented to
-        // their avatar mirrors — and the avatar is the one holder class with
-        // no owning reconcile channel (NPC/corpse/box parents are reconciled
-        // by their own pushes and stay out of this hook). Without this arm the
-        // peer's copy lingers as a ghost and squats the id when the host
-        // recycles it.
-        if (!xrr_is_world_item_suppressed(item_id))
-            broadcast_item_remove(item_id, XRR_ITEM_REMOVE_DESTROY);
-    }
-    else
-        xrr_on_world_object_destroy(item_id);
 }
 
 // ── Join bulk ───────────────────────────────────────────────────────────────
@@ -958,6 +1011,105 @@ void xrr_send_join_world_items(u32 conn_as_u32, u64 netid)
     HSteamNetConnection conn = static_cast<HSteamNetConnection>(conn_as_u32);
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_WORLD_ITEMS, w.buf);
     Msg("[xrRazom] JoinWorldItems: %u items -> peer %llu", count, netid);
+}
+
+// ── Player-inventory replication (stage 5b) ────────────────────────────────
+// Vanilla MP's model: every client gets every other player's full inventory.
+// Each held item is one ITEM_SPAWN(parent = the player's id) fact — real
+// entities at shared ids in the avatar mirrors, which is what lets a gift or
+// a drop re-parent an entity every machine already owns.
+
+// One ITEM_SPAWN payload per held item of `player_id` (the host actor or an
+// avatar). The mirror torch registry owns its own peer-local device_torch, so
+// the real torch is skipped rather than seating a second one.
+static u32 build_player_item_facts(u16 player_id, xr_vector<xr_vector<u8>>& out)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return 0;
+
+    CSE_Abstract* pse = alife->objects().object(player_id, true);
+    if (!pse) return 0;
+
+    CSE_ALifeDynamicObject* pdyn = smart_cast<CSE_ALifeDynamicObject*>(pse);
+    const Fvector pos = pdyn ? pdyn->o_Position : Fvector{0, 0, 0};
+    const u32 lvid = pdyn ? pdyn->m_tNodeID  : 0;
+    const u16 gvid = pdyn ? pdyn->m_tGraphID : 0;
+
+    u32 n = 0;
+    for (u16 child_id : pse->children)
+    {
+        CSE_Abstract* cse = alife->objects().object(child_id, true);
+        if (!cse || !smart_cast<CSE_ALifeItem*>(cse)) continue;
+        if (xr_strcmp(cse->s_name.c_str(), "device_torch") == 0) continue;
+
+        XrrWriter w;
+        w.w_u16(child_id);
+        build_item_snapshot(cse).write(w);
+        w.w_u16(player_id);
+        w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
+        w.w_u32(lvid);
+        w.w_u16(gvid);
+        out.push_back(std::move(w.buf));
+        ++n;
+    }
+    return n;
+}
+
+// Join: every player's held items to the joining peer — the host actor plus
+// every avatar EXCEPT the joiner's own (the peer owns its own inventory; its
+// avatar is the HOST-side representation of exactly those items).
+void xrr_send_join_player_items(u32 conn_as_u32, u64 joiner_netid)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    if (!g_pGameLevel) return;
+
+    xr_vector<u16> players;
+    if (CObject* actor = Level().CurrentEntity())
+        players.push_back(static_cast<u16>(actor->ID()));
+    for (const auto& p : mgr->get_player_manager()->peers())
+    {
+        if (p.netid == joiner_netid) continue;
+        const u32 avatar_h = mgr->player_dummy_host_id(p.netid);
+        if (avatar_h) players.push_back(static_cast<u16>(avatar_h));
+    }
+
+    HSteamNetConnection conn = static_cast<HSteamNetConnection>(conn_as_u32);
+    u32 total = 0;
+    for (u16 pid : players)
+    {
+        xr_vector<xr_vector<u8>> facts;
+        build_player_item_facts(pid, facts);
+        for (auto& buf : facts)
+            XrrRpcDispatcher::send_reliable(conn, XrrMsgType::ITEM_SPAWN, buf);
+        total += static_cast<u32>(facts.size());
+    }
+    Msg("[xrRazom] JoinPlayerItems: %u items across %u players -> peer %llu",
+        total, static_cast<u32>(players.size()), joiner_netid);
+}
+
+// Mid-session: a freshly materialized avatar inventory to every OTHER ready
+// peer (the owner holds the real items; its own avatar has no local mirror).
+void xrr_broadcast_avatar_items(u16 avatar_id, u64 owner_netid)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
+
+    xr_vector<xr_vector<u8>> facts;
+    if (!build_player_item_facts(avatar_id, facts)) return;
+
+    u32 sent_to = 0;
+    for (const auto& p : mgr->get_player_manager()->peers())
+    {
+        if (p.netid == owner_netid) continue;
+        if (!mgr->get_player_manager()->is_ready(p.netid)) continue;
+        for (const auto& buf : facts)
+            XrrRpcDispatcher::send_reliable(p.conn, XrrMsgType::ITEM_SPAWN, buf);
+        ++sent_to;
+    }
+    if (sent_to)
+        Msg("[xrRazom] AvatarItems: %u facts for avatar %u -> %u peer(s)",
+            static_cast<u32>(facts.size()), avatar_id, sent_to);
 }
 
 // ── Peer-side handlers ──────────────────────────────────────────────────────
@@ -1207,6 +1359,79 @@ static void read_world_item_wire(XrrReader& rd, XrrWorldItemWire& e)
     xrr_copy_strview(e.sec_buf, section);
 }
 
+// Player parents only (the host emits parented facts only for the host actor
+// and avatars until the stage-5b creation seams widen the set). Deliberately
+// NO identity fallback: a stray parent id must never resolve to whatever
+// local entity wears that number.
+static u16 resolve_player_parent(u16 parent_host)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel) return u16(-1);
+    const u16 local = mgr->player_dummy_client_id_from_host(parent_host);
+    if (local == u16(-1)) return u16(-1);
+    CObject* o = Level().Objects.net_Find(local);
+    if (!o || o->getDestroy()) return u16(-1);
+    return local;
+}
+
+// Returns true when the fact is CONSUMED (spawned, refreshed, or refused for
+// a terminal reason); false = parent not ready, caller should park/keep it.
+static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16 parent_host)
+{
+    const u16 parent_local = resolve_player_parent(parent_host);
+    if (parent_local == u16(-1)) return false;
+
+    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+    if (!alife) return false;
+
+    // Duplicate guard: the entity may already exist — a MOVE beat the dump, or
+    // this is a resend. Same identity → refresh only; a section mismatch is an
+    // id collision and is dropped loudly (a fresh mint would duplicate).
+    if (CSE_Abstract* held = xrr_server_entity(item_id))
+    {
+        if (xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
+        {
+            xrr_defer_item_props(item_id, snap);
+            return true;
+        }
+        Msg("![xrRazom] ItemSpawn(parent): id=%u wire=%s vs local %s — id collision, dropped",
+            item_id, snap.section.c_str(), held->s_name.c_str());
+        return true;
+    }
+
+    CObject* po = Level().Objects.net_Find(parent_local);
+    CGameObject* pgo = po ? smart_cast<CGameObject*>(po) : nullptr;
+    if (!pgo) return false;
+
+    const Fvector pos  = po->Position();
+    const u32     lvid = pgo->ai_location().level_vertex_id();
+    const u16     gvid = pgo->ai_location().game_vertex_id();
+
+    const u16 adopt = xrr_adopt_host_id(item_id, snap.section.c_str());
+    CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
+                                                    parent_local, adopt);
+    if (!se)
+    {
+        Msg("![xrRazom] ItemSpawn(parent): spawn FAILED sec=%s parent=%u",
+            snap.section.c_str(), parent_local);
+        return true;
+    }
+
+    // Mirror-held state is host-authoritative — never into the peer's save.
+    if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+        ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+
+    xrr_defer_item_props(se->ID, snap, parent_local);
+
+    // The equip channel may be waiting on exactly this weapon: 5b forbids the
+    // fallback mint for avatar mirrors (their real inventory is the only
+    // source), so re-run the arm now that the real item exists.
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        if (mgr->is_player_dummy_local(parent_local))
+            mgr->mirrors().rearm(parent_local);
+    return true;
+}
+
 void xrr_handle_item_spawn(XrrReader& rd)
 {
     const u16 host_item_id = rd.r_u16();
@@ -1220,11 +1445,9 @@ void xrr_handle_item_spawn(XrrReader& rd)
 
     if (parent != u16(-1))
     {
-        // Container-parented spawns arrive with the stage-5b creation seams; a
-        // 5a host never sends one (proto 66 rejects a build mismatch).
-        Msg("![xrRazom] ItemSpawn: id=%u sec=%s names parent %u — container arm "
-            "unimplemented until stage 5b, dropped", host_item_id,
-            snap.section.c_str(), parent);
+        if (!spawn_item_into_parent(snap, host_item_id, parent))
+            s_pending_parented.push_back({ std::move(snap), host_item_id, parent,
+                                           Device.dwTimeGlobal + PARENTED_SPAWN_TTL_MS });
         return;
     }
 

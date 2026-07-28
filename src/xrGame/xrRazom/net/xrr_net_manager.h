@@ -239,6 +239,17 @@ public:
     // Bails if item_id isn't in the local actor's inventory.
     void send_peer_give_item(u64 target_netid, u16 item_id);
 
+    // Stage 5b: a gift is a reparent — after the host's transfer, state it on
+    // the fact channel. Per-recipient destination rewrite (the vanilla-MP
+    // ASPLAYER trick): the recipient gets XRR_ITEM_DEST_SELF (it cannot
+    // resolve its own avatar's host id), every other peer gets `dest_id` and
+    // resolves it through its registries. The giver peer is skipped (its copy
+    // was destroyed on send; the move would only no-op). recipient_netid = 0
+    // when the host itself is the recipient; giver_netid = 0 when the host is
+    // the giver. Host-only.
+    void send_gift_item_move(u16 item_id, u16 dest_id,
+                             u64 recipient_netid, u64 giver_netid);
+
     // Reflexive-broadcast guard. The info-portion receive handler sets this
     // around its local db.actor:give/disable_info_portion call so the engine
     // hook fired during the apply doesn't re-send back to the wire. Main-tick

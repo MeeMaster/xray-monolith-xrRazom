@@ -20,10 +20,16 @@ void xrr_on_world_item_taken(u16 item_id, u16 new_parent);
 void xrr_on_world_item_offline(u16 item_id);
 
 // Host-side: called from xrServer::Process_event_destroy before entity_Destroy.
-// Broadcasts ITEM_REMOVE(DESTROY) for independent ground items — and for items
+// parent_at_destroy is the PRE-destroy parent (the engine rejects an inventory
+// item from its holder before this hook, so the entity's own ID_Parent always
+// reads 0xffff here). Broadcasts ITEM_REMOVE(DESTROY) for genuinely
+// free-standing ground items (parent_at_destroy == 0xffff) — and for items
 // destroyed inside the host actor / a player avatar, the one holder class with
 // no owning reconcile channel (a pickup ITEM_MOVE parks live entities there).
-void xrr_on_world_item_destroy(u16 item_id);
+// Items destroyed inside NPCs/corpses/boxes emit NOTHING — their reconciles
+// own them. Avatar TEARDOWN cascades are excluded (the mirror dies on every
+// peer with its children via ENTITY_RELEASED).
+void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy);
 
 // Host-side: called from xrr_on_object_net_spawn when an independent item comes
 // online (covers alife():create, crate loot, etc.). Broadcasts ITEM_SPAWN.
@@ -36,6 +42,19 @@ void xrr_mark_planted_explosive(u16 id);
 
 // Host-side join bulk: sends all online ground items to a joining peer.
 void xrr_send_join_world_items(u32 conn_as_u32, u64 netid);
+
+// ── Player-inventory replication (stage 5b — the vanilla-MP model) ──────────
+// Every held item of every player reaches every peer as an
+// ITEM_SPAWN(parent = player) fact, so avatar mirrors carry real entities at
+// shared ids and gifts/drops re-parent instead of destroy+re-mint.
+
+// Join: the host actor's + every avatar's items to the joining peer (the
+// joiner's own avatar is skipped — the peer owns its own inventory).
+void xrr_send_join_player_items(u32 conn_as_u32, u64 joiner_netid);
+
+// Mid-session: a freshly materialized avatar inventory to every OTHER ready
+// peer. Called after xrr_materialize_avatar_inventory.
+void xrr_broadcast_avatar_items(u16 avatar_id, u64 owner_netid);
 
 // Host-side join bulk: sends every independent CSE_ALifeItemExplosive ID the
 // host has in alife.  Peer reconciles its own alife against this list and

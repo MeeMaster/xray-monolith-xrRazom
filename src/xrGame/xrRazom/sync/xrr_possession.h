@@ -51,6 +51,11 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
 // dest_host_id == 0xffff → the world, and world_pos is then mandatory;
 // world_lvid / world_gvid place the item in the alife graph (0xffffffff / 0xffff
 // = keep whatever the engine's detach left there).
+// dest_host_id == XRR_ITEM_DEST_SELF (0xFFFE) → THIS peer's own actor: the
+// host's per-recipient rewrite of a gift destination (stage 5b), the one
+// sanctioned duty-7 exception. That arm sets flCanSave TRUE (own inventory is
+// peer-authoritative) and lets OnItemTake report INV_ITEM_OP ADD at the
+// shared id.
 //
 // Returns false and changes NOTHING on failure, so every failure stays a
 // measurable fallback rather than a silent divergence. Refusals it owns:

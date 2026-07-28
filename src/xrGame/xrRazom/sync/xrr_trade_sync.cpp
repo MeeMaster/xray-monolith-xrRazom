@@ -663,9 +663,15 @@ bool xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui)
 
 // ── Host: broadcast trade delta ─────────────────────────────────────────────
 
+// taker_avatar (stage 5b): the avatar id the removed item moved INTO (a buy),
+// 0xFFFF when the delta is not a possession change with a known taker (sells,
+// restock corrections, the host's own trades — those peers converge via
+// ITEM_MOVE). Peers use it to re-parent their trader-mirror copy instead of
+// destroying it.
 static void broadcast_trade_delta_impl(u32 npc_host_id, bool removed,
                                        const XrrItemSnapshot& snap,
-                                       HSteamNetConnection exclude)
+                                       HSteamNetConnection exclude,
+                                       u16 taker_avatar = u16(-1))
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return;
@@ -679,6 +685,7 @@ static void broadcast_trade_delta_impl(u32 npc_host_id, bool removed,
     w.w_u8(removed ? 0 : 1);
     snap.write(w);
     w.w_u32(new_money);
+    w.w_u16(taker_avatar);
 
     if (exclude != k_HSteamNetConnection_Invalid)
         mgr->send_rpc_all_except(exclude, XrrMsgType::TRADER_DELTA, w.buf);
@@ -699,16 +706,17 @@ void xrr_host_broadcast_trade_delta(u32 npc_host_id, bool removed,
 // broadcasts are built rather than relayed verbatim.
 static void broadcast_trade_delta_id(u32 npc_host_id, bool removed,
                                      const XrrItemSnapshot& snap, u16 real_id,
-                                     HSteamNetConnection exclude)
+                                     HSteamNetConnection exclude,
+                                     u16 taker_avatar = u16(-1))
 {
     if (snap.item_id == real_id)
     {
-        broadcast_trade_delta_impl(npc_host_id, removed, snap, exclude);
+        broadcast_trade_delta_impl(npc_host_id, removed, snap, exclude, taker_avatar);
         return;
     }
     XrrItemSnapshot fixed = snap;
     fixed.item_id = real_id;
-    broadcast_trade_delta_impl(npc_host_id, removed, fixed, exclude);
+    broadcast_trade_delta_impl(npc_host_id, removed, fixed, exclude, taker_avatar);
 }
 
 // ── Host: process peer buy ──────────────────────────────────────────────────
@@ -742,7 +750,9 @@ void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
         // ground pickup are now literally the same call.
         if (can_move && xrr_transfer_item(id, buyer_avatar_id, nullptr, nullptr))
         {
-            broadcast_trade_delta_id(npc_host_id, true, snap, id, buyer);
+            // Stage 5b: name the buyer so the other peers re-parent their
+            // trader-mirror copy into the buyer's avatar mirror.
+            broadcast_trade_delta_id(npc_host_id, true, snap, id, buyer, buyer_avatar_id);
             return;
         }
         if (can_move)
@@ -861,7 +871,7 @@ void xrr_host_process_sell(u32 npc_host_id, const XrrItemSnapshot& snap,
 // ── Peer: apply trader delta ────────────────────────────────────────────────
 
 void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& snap,
-                            u32 new_money)
+                            u32 new_money, u16 taker_avatar)
 {
     if (!g_pGameLevel) return;
 
@@ -923,9 +933,16 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& s
         // rather than destroying a section-matched stock item.
         if (id != u16(-1))
         {
-            if (CObject* io = Level().Objects.net_Find(id))
-                if (CInventoryItem* itm = smart_cast<CInventoryItem*>(io))
-                    detach_and_destroy_item(owner, itm);
+            // Stage 5b: the delta names the buyer now — re-parent our copy
+            // into the buyer's avatar mirror instead of destroying it (avatar
+            // inventories are real). Refusal (mirror offline / not spawned)
+            // degrades to the destroy below.
+            const bool moved = (mgr && !mgr->is_host() && taker_avatar != u16(-1)
+                                && xrr_move_item(id, taker_avatar, nullptr));
+            if (!moved)
+                if (CObject* io = Level().Objects.net_Find(id))
+                    if (CInventoryItem* itm = smart_cast<CInventoryItem*>(io))
+                        detach_and_destroy_item(owner, itm);
         }
         else
         {
@@ -943,6 +960,7 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& s
         // entity). Presence + section + parent = same item: refresh, don't spawn.
         if (snap.item_id != u16(-1))
             if (CSE_Abstract* held = xrr_server_entity(snap.item_id))
+            {
                 if (held->ID_Parent == local_id
                     && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
                 {
@@ -951,6 +969,23 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& s
                     xrr_schedule_container_refresh(local_id);
                     return;
                 }
+
+                // Stage 5b: the copy may live in a player avatar mirror
+                // (avatar inventories are real now) — a host sell re-homes
+                // that same entity into the trader; spawning would mint an
+                // identity-less duplicate and leave a mirror ghost.
+                if (mgr && !mgr->is_host()
+                    && held->ID_Parent != u16(-1)
+                    && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0
+                    && mgr->is_player_dummy_local(held->ID_Parent)
+                    && xrr_move_item(snap.item_id, npc_host_id, nullptr))
+                {
+                    xrr_defer_item_props(snap.item_id, snap);
+                    owner->set_money(new_money, false);
+                    xrr_schedule_container_refresh(local_id);
+                    return;
+                }
+            }
 
         CGameObject* go = smart_cast<CGameObject*>(cont_obj);
         if (!go) return;

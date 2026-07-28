@@ -635,6 +635,16 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
             // extra entry per gift-away, `1 already taken` → `1 id fallback`).
             // Idempotent: harmless if a REMOVE does turn up as well.
             xrr_forget_avatar_item(sender_netid, snap.item_id);
+
+            // Stage 5b: state the reparent on the fact channel. The recipient
+            // gets dest-self AHEAD of the relayed PEER_GIVE_ITEM below (same
+            // reliable lane), so its existing copy is re-homed before the gift
+            // handler's presence check; third machines re-parent their copy
+            // out of the giver's avatar mirror instead of keeping a ghost.
+            // The giver is skipped — its copy is already destroyed.
+            mgr->send_gift_item_move(snap.item_id, dst,
+                                     host_is_recipient ? 0 : target_netid,
+                                     sender_netid);
         }
         else if (snap.item_id != u16(-1))
             Msg("![xrRazom][send-to] gift %s(%u) from %llu: no avatar-held entity to transfer "

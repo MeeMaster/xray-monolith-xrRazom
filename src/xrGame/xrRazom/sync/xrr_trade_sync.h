@@ -32,8 +32,11 @@ void xrr_send_trader_stock(HSteamNetConnection peer, u32 npc_host_id,
 bool xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui = true);
 
 // Peer-side: applies a single item add/remove delta to the local NPC's inventory.
+// taker_avatar (stage 5b): on a remove, the avatar the item moved into
+// (0xFFFF = unknown) — the peer re-parents its trader-mirror copy into that
+// avatar's mirror instead of destroying it.
 void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& snap,
-                            u32 new_money);
+                            u32 new_money, u16 taker_avatar = u16(-1));
 
 // ── Deferred trade UI open ──────────────────────────────────────────────────
 

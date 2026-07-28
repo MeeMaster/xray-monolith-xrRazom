@@ -953,6 +953,16 @@ enum XrrItemRemoveReason : u8
     XRR_ITEM_REMOVE_RETIRE  = 2,  // dropper's local copy is a phantom (drop id not preserved)
 };
 
+// ITEM_MOVE destination sentinel (stage 5b): "the destination is YOU". A gift
+// recipient cannot resolve its own avatar's host id — avatars are host-side
+// entities with no local mirror of oneself — so the host rewrites the
+// destination per-recipient, the way vanilla MP flags a spawn
+// M_SPAWN_OBJECT_ASPLAYER for exactly one client. The receiving verb maps it
+// to the local actor (the deliberate duty-7 carve-out) and sets flCanSave
+// TRUE: the peer's own inventory is peer-authoritative and must persist.
+// 0xFFFF stays "the world".
+static constexpr u16 XRR_ITEM_DEST_SELF = 0xFFFE;
+
 // Sub-action byte for PLAYER_NAME_CHANGE.
 enum XrrNameChangeSub : u8
 {

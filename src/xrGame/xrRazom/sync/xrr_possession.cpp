@@ -238,6 +238,10 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
     }
 
     const bool to_world = (dest_host_id == 0xFFFFu);
+    // "The destination is YOU" — a gift addressed to this peer (stage 5b). The
+    // host rewrote the destination per-recipient because we cannot resolve our
+    // own avatar's host id; this is the one sanctioned exception to duty 7.
+    const bool to_self  = (dest_host_id == XRR_ITEM_DEST_SELF);
     if (to_world && !world_pos)
     {
         Msg("![xrRazom][possess] move %u: world destination needs a position", host_item_id);
@@ -332,7 +336,7 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
         return false;
     }
     const u16 my_id = static_cast<u16>(me->ID());
-    if (cur_parent == my_id)
+    if (cur_parent == my_id && !to_self)
     {
         Msg("![xrRazom][possess] move: local %u is held by THIS peer's own actor — refused "
             "(the peer owns its own inventory; INV_ITEM_OP reports it)", local_id);
@@ -341,7 +345,11 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
 
     // ── Destination resolve ──────────────────────────────────────────────────
     u16 dest_local = u16(-1);
-    if (!to_world)
+    if (to_self)
+    {
+        dest_local = my_id;
+    }
+    else if (!to_world)
     {
         if (dest_host_id > 0xFFFFu)
         {
@@ -484,16 +492,21 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
         return false;
     }
 
-    // ── Duty 3: force flCanSave = FALSE ──────────────────────────────────────
+    // ── Duty 3: force flCanSave = FALSE — except into our own actor ──────────
     // The current value is TRUE: xrr_spawn_item_with_snapshot never touches the
     // flag. Every destination the verb can reach on a peer is host-authoritative
     // — a mirror, an avatar, or the ground — and all of them are re-synced from
     // the host on every world entry, so a serialized copy resurrects untracked
     // and duplicates the host's re-send. Mandatory, not defensive.
     //
+    // The self arm is the one destination that premise is FALSE for: our own
+    // inventory is peer-authoritative and must persist. The OnItemTake seam
+    // that fired inside the move above already repaired the flag to TRUE
+    // (xrr_on_actor_item_take), so writing FALSE here would corrupt it.
+    //
     // Note the host's policy is the INVERSE (to_avatar ? FALSE : TRUE,
     // xrr_transfer_item above) — deliberately not copied.
-    se->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+    se->m_flags.set(CSE_ALifeObject::flCanSave, to_self ? TRUE : FALSE);
 
     // ── Duty 4: re-point or erase m_weapons[client] ──────────────────────────
     const u16 forgot = mgr->mirrors().forget_weapon_item(local_id);
@@ -510,9 +523,10 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
     // and xrr_handle_join_explosives_auth's mirror-skip was deleted because an
     // identity mirror matches the host's set on its own.
 
-    Msg("[xrRazom][possess] move %s(host %u/local %u): parent %u -> %u%s%s",
+    Msg("[xrRazom][possess] move %s(host %u/local %u): parent %u -> %u%s%s%s",
         se_abs->s_name.c_str(), host_item_id, local_id, cur_parent, want_parent,
         to_world ? " (world)" : "",
+        to_self  ? " (self)"  : "",
         forgot != u16(-1) ? " [dropped tracked-weapon binding]" : "");
     return true;
 }
@@ -1380,6 +1394,10 @@ void xrr_tick_possession()
                     return true;
                 }
                 xrr_materialize_avatar_inventory(p.netid, p.avatar_id, *pd);
+                // Stage 5b: the other peers' mirrors of this avatar want the
+                // same inventory as real entities (the owner is excluded — it
+                // holds the real items and has no mirror of itself).
+                xrr_broadcast_avatar_items(p.avatar_id, p.netid);
                 return true;
             });
         s_pending_materialize.erase(done, s_pending_materialize.end());

@@ -194,6 +194,13 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     w.w_u32(host_id);
     XrrItemSnapshot::from_item(itm).write(w);
 
+    // Stage 5b: host→peer copies carry the taker's avatar id (here: the host
+    // player, host id 0) so peers re-parent their container-mirror copy
+    // instead of destroying it. The peer→host direction never carries it —
+    // the host derives the taker from the sender connection.
+    if (mgr->is_host())
+        w.w_u16(0);
+
     mgr->send_up_or_fanout(XrrMsgType::CONTAINER_DELTA, w.buf);
 }
 
@@ -1117,7 +1124,8 @@ static u16 container_item_by_id(u16 cont_id, u16 item_id, const char* section,
 
 void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
                                const XrrItemSnapshot& snap,
-                               u16 taker_avatar_id, u32 sender_conn)
+                               u16 taker_avatar_id, u32 sender_conn,
+                               u32 host_cont_id)
 {
     CObject* cont_obj = Level().Objects.net_Find(local_cont_id);
     if (!cont_obj)
@@ -1161,6 +1169,15 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
                 Msg("![xrRazom][possess] container-take: %s(%u) -> avatar %u FAILED — "
                     "legacy destroy, identity lost", snap.section.c_str(), id, taker_avatar_id);
             }
+            // Stage 5b: the relay names the taker now — re-parent our copy
+            // into the taker's avatar mirror instead of destroying it (avatar
+            // inventories are real, and destroy-then-readopt is the exact
+            // squat class the fact channel exists to remove). Refusal (mirror
+            // offline, not spawned yet) degrades to the release below.
+            if (!on_host && taker_avatar_id != u16(-1)
+                && xrr_move_item(id, taker_avatar_id, nullptr))
+                return;
+
             container_release_item(id);
             return;
         }
@@ -1195,12 +1212,30 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
         // Presence + section + parent make it the same item: refresh, don't spawn.
         if (snap.item_id != u16(-1))
             if (CSE_Abstract* held = xrr_server_entity(snap.item_id))
+            {
                 if (held->ID_Parent == local_cont_id
                     && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
                 {
                     xrr_defer_item_props(snap.item_id, snap, local_cont_id);
                     return;
                 }
+
+                // Stage 5b: our copy may live in a player avatar mirror (a
+                // pickup MOVE parked it there — avatar inventories are real
+                // now). The put re-homes that same entity; spawning instead
+                // would leave a mirror ghost squatting the id AND mint an
+                // identity-less duplicate. Peer-side only — the host's arms
+                // below already resolve by id.
+                if (net && !net->is_host() && host_cont_id != 0
+                    && held->ID_Parent != u16(-1)
+                    && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0
+                    && net->is_player_dummy_local(held->ID_Parent)
+                    && xrr_move_item(snap.item_id, host_cont_id, nullptr))
+                {
+                    xrr_defer_item_props(snap.item_id, snap, local_cont_id);
+                    return;
+                }
+            }
 
         if (can_move && snap.item_id != u16(-1))
         {

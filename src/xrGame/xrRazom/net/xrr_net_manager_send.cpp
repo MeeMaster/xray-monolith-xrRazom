@@ -2019,6 +2019,16 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
     // find the item still parented to our avatar. Sending first makes the host
     // re-parent it to the recipient, so the REMOVE behind us is the no-op §1.5
     // intends. Same ordering the Stage 2 drop established (DROP, then REMOVE).
+    //
+    // Stage 5b, host-as-giver EXCEPTION: the transfer + its ITEM_MOVE facts go
+    // FIRST, the gift message second. The send-first rationale above is about
+    // the GIVER's own INV_ITEM_OP REMOVE racing the gift — the host sends no
+    // INV_ITEM_OP to itself, so it doesn't apply here — while the recipient
+    // NEEDS the dest-self ITEM_MOVE ahead of PEER_GIVE_ITEM on the same
+    // reliable lane, so its existing copy is re-parented before the gift
+    // handler's presence check runs (else it adopt-squats and mints
+    // identity-less — the stage 5a gate regression).
+    bool moved = false;
     if (m_is_host)
     {
         // Self-targeting can't happen via the UI (host's own actor isn't in
@@ -2030,29 +2040,29 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
             Msg("![xrRazom][send-to] host send-to-self ignored");
             return;
         }
+
+        // Host as giver: this IS the shared entity, so hand it to the
+        // recipient's avatar instead of destroying it — same one entity, id
+        // intact, which is what lets the recipient keep it. Only when that
+        // cannot happen (recipient avatar not live) do we fall back to the
+        // destroy the peer path uses.
+        const u32 avatar_h = player_dummy_host_id(target_netid);
+        if (avatar_h != 0)
+            moved = xrr_transfer_item(item_id, static_cast<u16>(avatar_h),
+                                      nullptr, &snap);
+        if (moved)
+            send_gift_item_move(item_id, static_cast<u16>(avatar_h),
+                                target_netid, /*giver_netid=*/0);
+        else
+            Msg("![xrRazom][send-to] gift %s(%u) -> avatar of %llu could not be transferred "
+                "— destroying our copy, recipient spawns its own",
+                snap.section.c_str(), item_id, target_netid);
+
         send_rpc_to(target_netid, XrrMsgType::PEER_GIVE_ITEM, w.buf);
     }
     else
     {
         send_to_host_reliable(XrrMsgType::PEER_GIVE_ITEM, w.buf);
-    }
-
-    // ── Local teardown ──────────────────────────────────────────────────────
-    // Host as giver: this IS the shared entity, so hand it to the recipient's
-    // avatar instead of destroying it — same one entity, id intact, which is
-    // what lets the recipient adopt it. Only when that cannot happen (recipient
-    // avatar not live) do we fall back to the destroy the peer path uses.
-    bool moved = false;
-    if (m_is_host)
-    {
-        const u32 avatar_h = player_dummy_host_id(target_netid);
-        if (avatar_h != 0)
-            moved = xrr_transfer_item(item_id, static_cast<u16>(avatar_h),
-                                      nullptr, &snap);
-        if (!moved)
-            Msg("![xrRazom][send-to] gift %s(%u) -> avatar of %llu could not be transferred "
-                "— destroying our copy, recipient spawns its own",
-                snap.section.c_str(), item_id, target_netid);
     }
 
     // online → GE_DESTROY (engine destroys the CObject + frees the id), offline
@@ -2068,6 +2078,48 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
 
     Msg("[xrRazom][send-to] sent target=%llu sec=%s item=%u moved=%d",
         target_netid, snap.section.c_str(), item_id, moved ? 1 : 0);
+}
+
+// See the header comment. Two payloads, one fact: the recipient's copy of the
+// destination field is XRR_ITEM_DEST_SELF because its own avatar has no local
+// resolution; everyone else resolves the real destination id.
+void XrrNetManager::send_gift_item_move(u16 item_id, u16 dest_id,
+                                        u64 recipient_netid, u64 giver_netid)
+{
+    if (!m_is_host) return;
+
+    Fvector pos{0, 0, 0};
+    u32 lvid = 0;
+    u16 gvid = 0;
+    if (const CALifeSimulator* alife = ai().get_alife())
+        if (CSE_ALifeDynamicObject* dyn =
+                smart_cast<CSE_ALifeDynamicObject*>(alife->objects().object(item_id, true)))
+        {
+            pos  = dyn->o_Position;
+            lvid = dyn->m_tNodeID;
+            gvid = dyn->m_tGraphID;
+        }
+
+    auto build = [&](u16 dest)
+    {
+        XrrWriter w;
+        w.w_u16(item_id);
+        w.w_u16(dest);
+        w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
+        w.w_u32(lvid);
+        w.w_u16(gvid);
+        return w.buf;
+    };
+    const xr_vector<u8> self_buf  = build(XRR_ITEM_DEST_SELF);
+    const xr_vector<u8> other_buf = build(dest_id);
+
+    for (const auto& p : m_players.peers())
+    {
+        if (!m_players.is_ready(p.netid)) continue;
+        if (giver_netid != 0 && p.netid == giver_netid) continue;
+        m_rpc.send_reliable(p.conn, XrrMsgType::ITEM_MOVE,
+                            p.netid == recipient_netid ? self_buf : other_buf);
+    }
 }
 
 // ── Intra-level teleport sync (PEER_TELEPORT_REQUEST / TELEPORT_ALL) ─────────

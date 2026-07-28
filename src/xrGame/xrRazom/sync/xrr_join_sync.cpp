@@ -705,6 +705,10 @@ void traders(HSteamNetConnection conn, u64 netid)
 void world_items(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_world_items(static_cast<u32>(conn), netid);
+    // Stage 5b: player inventories ride the same channel — every held item of
+    // the host actor + the other avatars, as ITEM_SPAWN(parent) facts. The
+    // peer parks facts whose avatar mirror hasn't spawned yet and retries.
+    xrr_send_join_player_items(static_cast<u32>(conn), netid);
 }
 
 // ── Explosive props (barrel / fuelcan / gas balloon) ───────────────────────

@@ -88,10 +88,14 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
 // `sender_conn` (0 = none) receives the corrective contents send when a named
 // id cannot be honoured; the fuzzy matcher is reachable only through
 // snap.item_id == 0xFFFF.
+// host_cont_id: the container's HOST id (0 = unknown). Stage 5b uses it to
+// verb-move an avatar-mirror-held copy into the container instead of minting
+// a duplicate (the verb resolves destinations from host ids).
 void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
                                const XrrItemSnapshot& snap,
                                u16 taker_avatar_id = u16(-1),
-                               u32 sender_conn = 0);
+                               u32 sender_conn = 0,
+                               u32 host_cont_id = 0);
 
 // ── Container addon detach (CONTAINER_DELTA action 2) ───────────────────────
 // A peer cannot detach a weapon addon inside a box/corpse locally: the detach

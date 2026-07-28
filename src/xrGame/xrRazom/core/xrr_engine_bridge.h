@@ -548,10 +548,15 @@ void xrr_on_campfire_toggle(u16 campfire_id, bool turned_on);
 // taken: fired by Process_event_ownership BEFORE it writes the new parent, so
 // the destination rides as an argument (Wave 6 stage 5a — a pickup broadcasts
 // ITEM_MOVE(new_parent), not a removal).
+// destroy: parent_at_destroy is the PRE-destroy parent — Process_event_destroy
+// rejects an inventory item from its holder before the hook runs, so the
+// entity's own ID_Parent always reads 0xffff there (stage 5b gate finding: a
+// disconnect cascade broadcast one REMOVE per held item through the
+// free-standing arm because of exactly that).
 void xrr_on_world_item_reject (u16 item_id, u16 parent_id);
 void xrr_on_world_item_taken  (u16 item_id, u16 new_parent);
 void xrr_on_world_item_offline(u16 item_id);
-void xrr_on_world_item_destroy(u16 item_id);
+void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy);
 
 // Symmetric counterpart to xrr_on_object_net_spawn's online broadcast: the host's
 // a-life just switched an NPC / monster / crow OFFLINE (it left every player's

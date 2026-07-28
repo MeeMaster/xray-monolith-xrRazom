@@ -3,12 +3,14 @@
 #include "xrr_send_to_peer.h"
 #include "xrr_container_sync.h"
 #include "xrr_mirror_map.h"      // xrr_adopt_host_id (Wave 2 Stage 3)
+#include "xrr_entity_release.h"  // xrr_server_entity (stage 5b presence check)
 #include "Level.h"
 #include "GameObject.h"
 #include "Actor.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "ai_object_location.h"
+#include "xrServer_Objects_ALife_Items.h"  // CSE_Abstract full type (presence check)
 
 // ── In-flight transfer suppression ──────────────────────────────────────────
 // Mirrors xrr_is_trade_transfer in xrr_trade_sync.cpp.  The actor's
@@ -56,6 +58,23 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
     const u32      lvid = go->ai_location().level_vertex_id();
     const u16      gvid = go->ai_location().game_vertex_id();
     const u16      parent_id = static_cast<u16>(actor_obj->ID());
+
+    // Stage 5b: the gift's ITEM_MOVE (dest-self) rides ahead of this message
+    // on the same reliable lane and re-parents our existing copy into the
+    // actor — identity preserved end-to-end. When it has, this message is only
+    // the refresh + notification; a second claimant spawn would find the id
+    // taken by our own entity and mint an identity-less duplicate (the stage
+    // 5a gate regression).
+    if (snap.item_id != u16(-1))
+        if (CSE_Abstract* held = xrr_server_entity(snap.item_id))
+            if (held->ID_Parent == parent_id
+                && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
+            {
+                xrr_defer_item_props(snap.item_id, snap);
+                Msg("[xrRazom][send-to] gift %s(%u): already re-parented into our actor by "
+                    "ITEM_MOVE — refresh only", snap.section.c_str(), snap.item_id);
+                return true;
+            }
 
     // Bake the snapshot into the spawn packet (condition/ammo/addon_state/GL/
     // upgrades) so the item materialises fully-formed. A plain spawn would come
