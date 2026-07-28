@@ -1539,6 +1539,66 @@ is proven: one ITEM_MOVE, no destroy.**
    replication over the fact channel (ITEM_SPAWN parent arm + join bulk +
    creation-site emits), then the gift edits on top.
 
+### 7.9 Stage 5b gate record (2026-07-29, three runs) — PASSED; gifts are reparents, avatars carry real inventories
+
+Stage 5b (user-directed, not in the original stage table): §7.8's gift regression
+fixed at the model level, plus the §0 prerequisite delivered — every player's
+full inventory replicated to every peer (the vanilla-MP model), all on proto 66
+(trailing-field wire extensions only, tolerant of a mixed build in both
+directions). Logs: `C:\Users\riabk\wave6-s0\logs-stage5b-run{1,2,3}-2026-07-29\`.
+
+**As built:** gift = host-built ITEM_MOVE pair after the (still suppressed)
+transfer — recipient gets dest = `XRR_ITEM_DEST_SELF` 0xFFFE (the vanilla-MP
+per-recipient ASPLAYER trick; a peer cannot resolve its own avatar's host id),
+everyone else the avatar id, the giver skipped; `xrr_move_item` gained the
+to_self arm (own actor, the one sanctioned duty-7 exception, **flCanSave TRUE**
+— OnItemTake repairs the flag mid-move and duty 3's FALSE would corrupt it) and
+OnItemTake reports INV_ITEM_OP ADD at the shared id; `PEER_GIVE_ITEM` shrank to
+intent + materialization fallback (presence check → refresh only). Avatar
+inventories: `xrr_send_join_player_items` (join, one ITEM_SPAWN(parent) per
+held item, joiner's own avatar skipped, device_torch skipped) +
+`xrr_broadcast_avatar_items` (post-materialization); peer parent arm resolves
+player dummies ONLY (no identity fallback) with a 60 s retry queue (mirrors
+spawn ~16 s after the join dump); the equip channel's "never mint into
+avatars" rule extended peer-side. Container PUT / trader ADD arms verb-move an
+avatar-mirror-held copy instead of double-minting; CONTAINER_DELTA host→peer
+copies and TRADER_DELTA gained a trailing `u16 taker_avatar`, and the TAKE /
+trade-remove arms re-parent into the taker's mirror instead of destroying.
+
+**Run 1** (host + 2 peers): gift chain clean including peer↔peer — 6 `(self)`
+moves + 6 `refresh only` per peer, 0 identity-lost, 0 verb refusals; dumps
+294–627 items, `never resolved` 0. One pre-existing watch item: both peers hold
+a stale `sim_default_killer_2` at id 19456, which the host recycled for an ammo
+box — collision guards refused correctly on both (1 adopt fallback + 1 clean
+drop, the run's only non-zero). **Defect: disconnect teardown broadcast 627
+per-item REMOVEs** racing ENTITY_RELEASED's mirror teardown.
+
+**Run 2**: **the §7.2.1 drop half finally ran and PASSED ×3 per peer**
+(`PARENTED=3 (verb_ok=3)` both peers — corpse loot → avatar mirror → drop →
+verb world-move; §7.3 debt 3 closed). **OFFLINE leg PASSED** (23 × `kept (id
+not freed)` after both players teleported away; the per-player bubble covers
+items — nothing offlined while either player stayed near). Explosion leg
+dropped: ground items are not explosion-destructible (user). The teardown burst
+recurred at 211 (= the leaver's exact inventory) — **the run-1 suppression
+guarded the wrong arm**: `Process_event_destroy` runs `Process_event_reject`
+per cascade child BEFORE the hook (`:94` vs `:115`), so every child read
+free-standing and broadcast through the GROUND arm. Fix: the hook now takes
+`parent_at_destroy` (the engine's pre-reject `parent_id`, `:48`) and keys both
+arms on it; NPC/corpse/box-held destroys now emit nothing (their reconciles own
+them — this also removes the accidental REMOVEs the post-reject state emitted
+for ordinary inventory destroys, e.g. 5a-run-1's energy_drink, which we now
+know went through the free-standing arm).
+
+**Run 3** (disconnect re-test): two peer disconnects, **zero** avatar-release
+lines on any machine, all invariants 0. ⚠ Honesty note: the player-arm's
+positive path (single REMOVE on a host consume of a mid-session pickup) has
+never fired under the new keying — desk-verified only; watch for single
+`destroyed inside avatar` lines in ordinary play.
+
+**Known residual (stage 5c/6 territory):** item STATE drift on mirror copies
+(condition/ammo) until `ITEM_STATE`; the stale-corpse id-recycle class behind
+the 19456 collision.
+
 ---
 
 ## 8. What could not be established — and the experiment for each
