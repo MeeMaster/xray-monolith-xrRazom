@@ -174,6 +174,21 @@ static void apply_inventory_payload(CObject* obj, u16 client_id, u32 sync_uid,
         mgr->mirrors().rearm(client_id);
 }
 
+// Post-apply settle window (Wave 6 stage 3): how long an applied snapshot still
+// counts as "pending" while its spawned items come online. Same value and
+// rationale as the avatar side's GEAR_INFLIGHT_MS (xrr_possession.cpp), and
+// safely below the arm's ACTIVATE_TIMEOUT_MS (6000): rearm refreshes the arm
+// deadline at apply time, so the deadline cannot lapse inside this window.
+static constexpr u32 SETTLE_MS = 3000u;
+
+bool XrrNpcInventoryQueue::has_pending(u32 sync_uid) const
+{
+    for (const Entry& e : m_entries)
+        if (e.sync_uid == sync_uid) return true;
+    auto it = m_settling.find(sync_uid);
+    return it != m_settling.end() && Device.dwTimeGlobal < it->second;
+}
+
 void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
 {
     if (m_entries.empty()) return;
@@ -206,6 +221,10 @@ void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
                 continue;
             }
             apply_inventory_payload(obj, cid, it->sync_uid, it->payload);
+            // Wave 6 stage 3: the applied items come online frames from now.
+            // Keep has_pending() true through that window so the weapon arm
+            // waits for them instead of minting a duplicate (see the header).
+            m_settling[it->sync_uid] = Device.dwTimeGlobal + SETTLE_MS;
             ++applied;
             it = m_entries.erase(it);
             continue;

@@ -108,6 +108,32 @@ u16 MirrorRegistry::forget_weapon_item(u16 item_id)
     return u16(-1);
 }
 
+// Wave 6 stage 3: resolve a tracked entry against the owner's online items,
+// id-keyed. Once reconcile has bound item_id, only that exact object satisfies
+// the entry — a bare section match could claim a DIFFERENT copy of the same
+// section (the rebind hazard named at forget_weapon_item; an avatar with a real
+// inventory can hold two of one section). The section search remains as the
+// binding step for unbound entries (0 = never bound, u16(-1) = reset on a
+// section change) and as the re-bind when the bound entity itself left the
+// inventory (a snapshot re-apply releases old ids and spawns new ones — a
+// strict id match there would leave the mirror unarmed until the next
+// WEAPON_CHANGE).
+static CInventoryItem* find_desired_item(const MirrorWeapon& w, CInventoryOwner* io)
+{
+    const u16  bound      = w.item_id;
+    const bool have_bound = bound != 0 && bound != u16(-1);
+    CInventoryItem* by_section = nullptr;
+    for (CInventoryItem* item : io->inventory().m_all)
+    {
+        if (!item) continue;
+        if (have_bound && item->object().ID() == bound)
+            return item;
+        if (!by_section && w.section == item->object().cNameSect().c_str())
+            by_section = item;
+    }
+    return by_section;
+}
+
 // Make the desired weapon (m_weapons[client_id]) the active item, using an item ALREADY
 // in the NPC's inventory — placed there by the ALIFE_NPC_INVENTORY snapshot, or by a
 // fallback spawn. This is the vanilla model: weapons live in the inventory; "switching
@@ -134,17 +160,10 @@ bool MirrorRegistry::reconcile_active_weapon(u16 client_id)
     }
     if (wit->second.section.empty()) return true;
 
-    // Find the desired weapon already in the inventory, matched by section (the host's
-    // active weapon is unique by section). Snapshot- or fallback-spawned.
-    CInventoryItem* found = nullptr;
-    for (CInventoryItem* item : io->inventory().m_all)
-    {
-        if (item && wit->second.section == item->object().cNameSect().c_str())
-        {
-            found = item;
-            break;
-        }
-    }
+    // Find the desired weapon already in the inventory — id-keyed via
+    // find_desired_item (stage 3), section only as the binding/re-bind step.
+    // Snapshot- or fallback-spawned.
+    CInventoryItem* found = find_desired_item(wit->second, io);
     if (!found) return false;                        // not in inventory yet
 
     // Force it into the active slot and activate. strict_placement writes m_slots[slot]
@@ -260,19 +279,19 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
         snap.section.c_str(), se->ID, client_id);
 }
 
-// True when the desired weapon section is already in this owner's inventory —
-// i.e. the arm is an activation problem, never a materialisation one.
-bool MirrorRegistry::avatar_already_holds_desired(u16 client_id) const
+// True when the desired weapon is already in this owner's inventory — i.e. the
+// arm is an activation problem, never a materialisation one. Wave 6 stage 3:
+// applies to EVERY mirror class, no longer avatars only (renamed from
+// avatar_already_holds_desired), and the lookup is id-keyed via
+// find_desired_item.
+bool MirrorRegistry::owner_already_holds_desired(u16 client_id) const
 {
     auto wit = m_weapons.find(client_id);
     if (wit == m_weapons.end() || wit->second.section.empty()) return false;
     if (!g_pGameLevel) return false;
     CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(client_id));
     if (!io) return false;
-    for (CInventoryItem* it : io->inventory().m_all)
-        if (it && wit->second.section == it->object().cNameSect().c_str())
-            return true;
-    return false;
+    return find_desired_item(wit->second, io) != nullptr;
 }
 
 void MirrorRegistry::queue_arm(u16 client_id)
@@ -382,22 +401,29 @@ void MirrorRegistry::drain_pending_slot_activations()
             // keep waiting for the ALIFE_NPC_INVENTORY snapshot or fallback-spawn it.
             // Key on the sync-uid (persists across death) — matches the inventory queue.
             const u32  uid             = uid_of_client(e.client_id);
+
+            // Wave 6 stage 3: the owner already holding the desired weapon defers
+            // the mint for EVERY mirror class. reconcile is just waiting on the
+            // activation, which takes several ticks (Activate() doesn't make
+            // GetActiveSlot() match within the calling frame) — and for a
+            // snapshot-fed mirror that window opens exactly when
+            // npc_inventory_pending has already gone false, which is where the
+            // duplicate mint used to fire. Minting here hands the owner a second
+            // copy of a weapon it is holding: the destroy/re-mint substitute the
+            // possession model exists to delete.
+            //
+            // (The old gate was avatars-only AND keyed `is_player_dummy(e.client_id)`
+            // — a HOST-id predicate fed a local id, so it never fired on a peer
+            // and worked on the host only because avatar host/client ids coincide
+            // there. Class-unconditional now; the predicate is gone from this site.)
+            const bool held = owner_already_holds_desired(e.client_id);
+
             // Wave 2 Stage 1: a peer avatar's real inventory arrives the same
             // way an NPC's snapshot does — asynchronously — so it gates the
             // fallback for exactly the same reason.
-            bool snapshot_coming = (mgr && mgr->npc_inventory_pending(uid))
-                                || xrr_avatar_gear_pending(e.client_id);
-
-            // The avatar OWNS this weapon already — reconcile is just waiting on
-            // the activation, which takes several ticks (Activate() doesn't make
-            // GetActiveSlot() match within the calling frame). Minting here would
-            // hand the avatar a second copy of a weapon it is holding: the exact
-            // destroy/re-mint substitute the possession model exists to delete.
-            // Wait it out; a real arm failure still surfaces via the timeout
-            // diagnostic below.
-            if (!snapshot_coming && mgr && mgr->is_player_dummy(e.client_id)
-                && avatar_already_holds_desired(e.client_id))
-                snapshot_coming = true;
+            const bool snapshot_coming = (mgr && mgr->npc_inventory_pending(uid))
+                                      || xrr_avatar_gear_pending(e.client_id)
+                                      || held;
 
             if (!e.spawned && !snapshot_coming)
             {
@@ -409,7 +435,7 @@ void MirrorRegistry::drain_pending_slot_activations()
             }
             else if (Device.dwTimeGlobal > e.deadline_ms)
             {
-                if (!e.spawned)
+                if (!e.spawned && !held)
                 {
                     // Snapshot was expected but never delivered the weapon → last-resort spawn.
                     spawn_weapon_entity(e.client_id);
@@ -418,6 +444,10 @@ void MirrorRegistry::drain_pending_slot_activations()
                 }
                 else
                 {
+                    // Stage 3: a HELD weapon that never activated falls through to
+                    // the diagnostic instead of the last-resort mint — a stuck
+                    // activation is an arm failure to report, not a reason to
+                    // duplicate the item (in_inv=1 below names this leg).
                     // Diagnose which leg of the arm chain failed: item never
                     // reached m_all (spawn/ownership leg) vs present but never
                     // became the active item (activation leg).
