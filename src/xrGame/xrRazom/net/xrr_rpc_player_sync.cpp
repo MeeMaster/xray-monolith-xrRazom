@@ -15,6 +15,7 @@
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_container_sync.h"  // xrr_spawn_item_with_snapshot, xrr_defer_item_props
 #include "../sync/xrr_mirror_map.h"
+#include "../sync/xrr_grenade_link.h"
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_possession.h"      // avatar-held item destroy / mutate (Wave 2 Stage 1)
 #include "../sync/xrr_physics_sync.h"
@@ -482,7 +483,16 @@ static void handle_player_grenade_link(XrrReader& rd)
         return;
     }
 
+    // Stage 4a: the link lives in its own table now — this is the one
+    // translation the shared id space cannot make identity, and the resolvers
+    // read it there. The mirror_map record stays for one stage so the
+    // MAP-DIVERGENCE measurement runs against unchanged map content.
+    xrr_grenade_link_record(host_grenade_id, u16(peer_local_id));
     xrr_mirror_map_record(host_grenade_id, u16(peer_local_id));
+    // The success path was invisible: only the failure above ever logged, so a
+    // gate could see "link dropped" but never "link made". One line per own
+    // throw — the volume this channel can reach is one grenade at a time.
+    Msg("[xrRazom][grenade] LINK host=%u local=%u", host_grenade_id, peer_local_id);
 
     CGameObject* go = smart_cast<CGameObject*>(obj);
     if (!go) return;

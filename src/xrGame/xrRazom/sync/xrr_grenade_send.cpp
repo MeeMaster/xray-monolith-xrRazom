@@ -3,6 +3,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_mirror_map.h"
+#include "../sync/xrr_grenade_link.h"
 #include "../sync/xrr_sync_uid.h"   // xrr_uid_for_host_id — never-recycled thrower identity
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
@@ -104,6 +105,7 @@ void xrr_on_missile_destroy(u16 local_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
+    xrr_grenade_link_erase_local(local_id);
     xrr_mirror_map_erase_local(local_id);
     mgr->phys_broadcast().on_object_destroyed(local_id);
 }

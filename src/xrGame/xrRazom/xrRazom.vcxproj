@@ -363,6 +363,7 @@
     <!-- sync/ -->
     <ClCompile Include="sync\xrr_alife_send.cpp" />
     <ClCompile Include="sync\xrr_grenade_send.cpp" />
+    <ClCompile Include="sync\xrr_grenade_link.cpp" />
     <ClCompile Include="sync\xrr_join_sync.cpp" />
     <ClCompile Include="sync\xrr_online_bulk.cpp" />
     <ClCompile Include="sync\xrr_container_sync.cpp" />
@@ -407,6 +408,7 @@
     <ClInclude Include="sync\xrr_entity_release.h" />
     <ClInclude Include="sync\xrr_item_snapshot.h" />
     <ClInclude Include="sync\xrr_mirror_map.h" />
+    <ClInclude Include="sync\xrr_grenade_link.h" />
     <ClInclude Include="sync\xrr_world_items.h" />
     <ClInclude Include="sync\xrr_world_objects.h" />
     <ClInclude Include="sync\xrr_destroyable_sync.h" />

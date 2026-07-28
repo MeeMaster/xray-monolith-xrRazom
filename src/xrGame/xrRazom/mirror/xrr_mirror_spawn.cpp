@@ -28,6 +28,7 @@
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_mirror_map.h"
+#include "../sync/xrr_grenade_link.h"
 #include "../core/xrr_id_space.h"      // peer_begin/end_draw_trace (Wave 6 stage 0, A5)
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_relation_sync.h"  // xrr_apply_disguise_community
@@ -653,6 +654,15 @@ void MirrorRegistry::drain_pending_grenades()
                     // immediately and the first inbound PHYS_STATE_BULK becomes
                     // the second snapshot — interpolation begins one host tick
                     // later instead of letting local ODE drift independently.
+                    // Stage 4a: on a successful adopt this IS identity and the
+                    // resolvers need no help; only the fallback mint is a real
+                    // translation, so only that goes in the link table.
+                    if (e.entity_id != u16(e.host_grenade_id))
+                    {
+                        xrr_grenade_link_record(e.host_grenade_id, e.entity_id);
+                        Msg("[xrRazom][grenade] LINK (adopt failed) host=%u local=%u",
+                            e.host_grenade_id, e.entity_id);
+                    }
                     xrr_mirror_map_record(e.host_grenade_id, e.entity_id);
 
                     CPhysicsShellHolder* psh =

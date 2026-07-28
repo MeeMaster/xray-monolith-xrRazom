@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_mirror_map.h"
+#include "xrr_grenade_link.h"            // the one surviving by-design translation
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -77,14 +78,70 @@ static void note_adopt_fallback()
         s_fallbacks_this_entry);
 }
 
+// ── MAP-DIVERGENCE alarm (Wave 3 / stage 4a) ─────────────────────────────────
+// The claim Wave 4 deletes the map on is "every record it holds is identity
+// (N → N), so no caller ever needed the translation". These two probes measure
+// that claim at the only moment it matters — when a caller actually CONSULTS
+// the map — and fire only on a record whose two ids differ. Identity records
+// and absent ids are silent: they are the expected state, and there are
+// thousands of them.
+//
+// The grenade link is excluded because it is a translation BY DESIGN (see
+// xrr_grenade_link.h) and is already routed off the map; counting it would
+// bury the signal this alarm exists to find.
+namespace
+{
+    constexpr u32 DIVERGENCE_MAX_LINES = 8;
+    u32 s_div_logged = 0;
+    u32 s_div_total  = 0;
+
+    // false once the per-entry budget is spent (the cap notice prints once).
+    bool divergence_budget()
+    {
+        ++s_div_total;
+        if (s_div_logged < DIVERGENCE_MAX_LINES) { ++s_div_logged; return true; }
+        if (s_div_logged == DIVERGENCE_MAX_LINES)
+        {
+            ++s_div_logged;
+            Msg("![xrRazom][idspace] MAP-DIVERGENCE: capped at %u lines this world entry "
+                "— the rest are counted only (census on clear)", DIVERGENCE_MAX_LINES);
+        }
+        return false;
+    }
+
+    void probe_host(u32 host_id, const char* tag)
+    {
+        auto it = s_host_to_local.find(host_id);
+        if (it == s_host_to_local.end() || it->second == u16(host_id)) return;
+        if (xrr_grenade_link_to_local(host_id) != u16(-1))            return;
+        if (!divergence_budget()) return;
+        Msg("![xrRazom][idspace] MAP-DIVERGENCE (%s): host_id=%u — map says local=%u, "
+            "identity says %u (#%u this world entry)",
+            tag ? tag : "?", host_id, it->second, host_id, s_div_total);
+    }
+
+    void probe_local(u16 local_id, const char* tag)
+    {
+        auto it = s_local_to_host.find(local_id);
+        if (it == s_local_to_host.end() || it->second == u32(local_id)) return;
+        if (xrr_grenade_link_to_host(local_id) != u16(-1))             return;
+        if (!divergence_budget()) return;
+        Msg("![xrRazom][idspace] MAP-DIVERGENCE (%s): local_id=%u — map says host=%u, "
+            "identity says %u (#%u this world entry)",
+            tag ? tag : "?", local_id, it->second, local_id, s_div_total);
+    }
+}
+
 u16 xrr_host_to_local_item_id(u32 host_id)
 {
+    probe_host(host_id, "host_to_local");
     auto it = s_host_to_local.find(host_id);
     return (it != s_host_to_local.end()) ? it->second : u16(-1);
 }
 
 u32 xrr_local_to_host_item_id(u16 local_id)
 {
+    probe_local(local_id, "local_to_host");
     auto it = s_local_to_host.find(local_id);
     return (it != s_local_to_host.end()) ? it->second : 0;
 }
@@ -209,26 +266,41 @@ void xrr_mirror_map_clear()
     s_diag_released.clear();
     s_aor_logged = 0;
     s_aor_total  = 0;
+    // Stage 4a gate line. Prints only when non-zero: zero is the expected
+    // reading and the gate counts MAP-DIVERGENCE lines, not this one.
+    if (s_div_total)
+        Msg("![xrRazom][idspace] MAP-DIVERGENCE census: %u consult(s) hit a non-identity "
+            "record this world entry", s_div_total);
+    s_div_logged = 0;
+    s_div_total  = 0;
 }
 
 // ── ID translation ───────────────────────────────────────────────────────
 
+// Stage 4a: both helpers answer by IDENTITY. The mirror map is still written
+// and still read by the item-side helpers above, but these two — the object
+// resolvers feeding physics, destroyable, telekinesis and heli — no longer
+// consult it for the answer, only for the divergence alarm.
+//
+// Link-before-identity, not the reverse: an originator's in-flight grenade is
+// the peer's OWN entity at its OWN id, so the host's id for it can name an
+// unrelated local object. Every other class is identity by construction (Wave 1
+// adopts the host id at mint), which is exactly what the alarm measures.
+
 CObject* xrr_resolve_host_id(u16 host_id)
 {
     if (!g_pGameLevel) return nullptr;
-    // Map-first: host and peer id pools overlap, so a mapped mirror means the
-    // host's id refers to that runtime object — an identity net_Find first
-    // would hit an unrelated local object at the same id (feeds PHYS_STATE_BULK,
-    // DESTROYABLE_DESTROY, EXPLOSIVE_EXPLODE, telekinesis). Same order as
-    // artifact_sync's resolve_artifact_id.
-    const u16 local_id = xrr_host_to_local_item_id(host_id);
-    if (local_id != u16(-1))
-        return Level().Objects.net_Find(local_id);
+    const u16 linked = xrr_grenade_link_to_local(host_id);
+    if (linked != u16(-1))
+        return Level().Objects.net_Find(linked);
+    probe_host(host_id, "resolve");
     return Level().Objects.net_Find(host_id);
 }
 
 u16 xrr_wire_id_from_local(u16 local_id)
 {
-    const u32 host_id = xrr_local_to_host_item_id(local_id);
-    return (host_id != 0) ? static_cast<u16>(host_id) : local_id;
+    const u16 linked = xrr_grenade_link_to_host(local_id);
+    if (linked != u16(-1)) return linked;
+    probe_local(local_id, "wire_id");
+    return local_id;
 }

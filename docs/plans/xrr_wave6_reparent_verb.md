@@ -1328,6 +1328,65 @@ arm window can reset `e.spawned` while a mint is coming online → rare
 same-section double mint. Logs:
 `C:\Users\riabk\wave6-s0\logs-stage3-run1-2026-07-28\`.
 
+### 7.6 Stage 4a gate record (2026-07-28) — passed, on thin channel coverage
+
+Stage 4 is split in two commits, each gated (the sequencing
+`xrr_shared_id_space.md` §7 Wave 3 prescribes). **4a = Wave 3**: the two object
+resolvers (`xrr_resolve_host_id`, `xrr_wire_id_from_local`) answer by identity;
+the map stays, written and read as before, but gains a `MAP-DIVERGENCE` alarm
+that fires only when a caller **consults a record whose two ids differ**.
+
+**Three deviations from the stage-4 prompt, all forced by the code:**
+
+1. **The grenade-link table moved into 4a**, not 4b. A blind identity flip
+   breaks the LINK path outright, and worse — `net_Find(host_grenade_id)` on the
+   originator can name an unrelated local object and kinematic-freeze it. New
+   `xrr_grenade_link.{h,cpp}`; the `xrr_mirror_map_record` calls stay beside it
+   for one stage so the measurement runs against unchanged map content.
+2. **Only two of the four helpers flipped.** `xrr_host_to_local_item_id` /
+   `xrr_local_to_host_item_id` double as **membership oracles** at five sites
+   (`world_objects:621`, `world_items:1328`, `alife_send:253`, the two `has_host`
+   guards). There "identity-only" is not a flip but the world-state redesign that
+   is 4b's call-site work; flipping them blind would have silently inverted the
+   world_objects auth-walk membership answer — the mass-release hazard.
+3. **Added `[xrRazom][grenade] LINK`.** The success path was invisible (only the
+   failure logged), so "0 links dropped" was indistinguishable from "no grenade
+   was ever thrown" — a gate cannot be built on that.
+
+**Gate run 1 (20:40–20:44, host + 1 peer, jupiter): PASS.** `MAP-DIVERGENCE` 0
+both machines; `taken locally` 0; every standing invariant 0; no FATALs, stack
+traces or fingerprint mismatches; SECTION 8 post-apply mints 0. **3 grenade
+links, all genuinely non-identity** (39287→34526, 39690→34524, 40305→34523),
+0 dropped, and the user confirms the grenades flew correctly — the one
+translation Wave 4 keeps now runs off the map.
+
+**Why the 0 is the strong reading, not the trivial one:** adopt fallback was 0,
+and nearly every map-record site fires *only* on a failed adopt
+(`container_sync:1012`, `trade_sync:479`, `net_script:869`, `possession:520`,
+`npc_inventory:154`). The map therefore held nothing but identity records all
+session, apart from the 3 grenade links now routed elsewhere. That is the Wave 4
+entry criterion, measured for a third consecutive session.
+
+**⚠ What this run did NOT exercise — carry into gate 4b.** The channels the
+resolver flip actually touches were near-idle, and they fail *silently* (a prop
+that stops taking host corrections just looks slightly wrong; there is no log
+line either way):
+
+- **Destroyable destroy: 0.** The 49 "destroyable" log hits are `[LSS] Spawning
+  object [...][physic_destroyable_object]` — spawns. `xrr_resolve_host_id`'s
+  three destroyable arms never ran.
+- **Telekinesis 1 line, heli 0, physics props unlogged.**
+- **No `LINK (adopt failed)`** — no host NPC threw a grenade, so the
+  receiver-side branch (`xrr_mirror_spawn.cpp`) is compile-verified only.
+- **Single world entry, no transition, no save/load** — the grenade-link clear
+  in `xrr_world_items_reset_maps` never ran.
+
+Proceeding to 4b was the user's call (2026-07-28) after the concern was stated:
+gate 4b needs a transition and save/load anyway. The cost is that a silent
+physics-prop regression would land mixed into 4b's ~60-call-site diff instead of
+4a's four-file one — **if one surfaces, suspect the resolver flip first.**
+Logs + report: `C:\Users\riabk\wave6-s0\s4a-run1\`.
+
 Stages 0–4 are wire-free. **Waves 3+4 unblock the moment Stage 1's gate passes** —
 they need only the first verb application, not the rollout, and Stage 4 can be
 taken immediately after Stage 1 if Stage 2 is not ready.

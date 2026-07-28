@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_world_items.h"
 #include "xrr_mirror_map.h"
+#include "xrr_grenade_link.h"
 #include "xrr_item_se_data.h"
 #include "xrr_entity_release.h"
 #include "xrr_possession.h"     // xrr_note_avatar_item_reject (§4.1 death settlement)
@@ -470,6 +471,7 @@ void xrr_world_items_clear()
     // and that erase is what destroys the record that the item's identity was
     // never shared.
     xrr_mirror_map_clear();
+    xrr_grenade_link_clear();
     s_suppress.clear();
     s_pending_fixups.clear();
     s_pending_rejects.clear();
@@ -498,6 +500,7 @@ void xrr_world_items_drop_stale_peer_destroys()
 void xrr_world_items_reset_maps()
 {
     xrr_mirror_map_clear();
+    xrr_grenade_link_clear();
     s_suppress.clear();
     s_pending_fixups.clear();
     s_pending_rejects.clear();

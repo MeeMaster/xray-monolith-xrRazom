@@ -56,15 +56,19 @@ void xrr_mirror_map_clear     ();
 // peer that may resolve directly (identity-mapped) or via the mirror table
 // (host runtime-spawned, peer holds a different local id).
 
-// Peer-side resolve of a wire (host) id to the local CObject*.  Tries
-// direct net_Find first (identity case — covers all.spawn-resident props),
-// then falls back to mirror-map translation.  Returns nullptr if neither
-// path resolves.
+// Peer-side resolve of a wire (host) id to the local CObject*.
+//
+// **Stage 4a: these two no longer consult the map for the answer.** Every
+// mirror class adopts the host id at mint time (Wave 1), so the answer is the
+// id itself; the single exception is an originator's in-flight grenade, which
+// resolves through xrr_grenade_link.h. The map is still consulted — but only
+// to raise the MAP-DIVERGENCE alarm when it holds a record whose two ids
+// differ, which is the measurement Wave 4's deletion is gated on.
 class CObject;
 CObject* xrr_resolve_host_id(u16 host_id);
 
-// Peer-side wire-id for outbound messages.  Translates a peer-local id
-// into the host's id space if mapped; otherwise returns the input
-// unchanged (covers identity-mapped objects where the two ids agree).
-// Use this whenever peer sends a u16 object id host will dispatch on.
+// Peer-side wire-id for outbound messages: the object's own id, except for a
+// linked originator grenade, which must go out under the HOST's id because
+// that is the entity the host is simulating.  Use this whenever peer sends a
+// u16 object id host will dispatch on.
 u16 xrr_wire_id_from_local(u16 local_id);
