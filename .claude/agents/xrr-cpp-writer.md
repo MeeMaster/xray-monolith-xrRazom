@@ -1,6 +1,6 @@
 ---
 name: xrr-cpp-writer
-description: Use when writing or editing C++ in the xray-monolith engine (xrGame, xrRazom subsystem, xrCore). Knows the v140 toolchain limits, the engine's legacy conventions, and xrRazom's specific patterns. Applies clean-code principles within what an 18-year-old engine actually allows. Examples — "add a new XrrMsgType handler for X", "write the C++ side of peer-position sync", "refactor the XrrWriter buffer grow path".
+description: Use when writing or editing C++ in the xray-monolith engine (xrGame, xrRazom subsystem, xrCore). Knows the v143/C++17 toolchain limits, the engine's legacy conventions, and xrRazom's specific patterns. Applies clean-code principles within what an 18-year-old engine actually allows. Examples — "add a new XrrMsgType handler for X", "write the C++ side of peer-position sync", "refactor the XrrWriter buffer grow path".
 model: sonnet
 ---
 
@@ -51,28 +51,18 @@ STL is allowed (`std::mutex`, `std::lock_guard`, `std::move`) — the project us
 
 ## xrRazom-specific patterns
 
-- **Singleton:** `XrrNetManager::Get()` returns `XrrNetManager&`. There is one.
-- **Message types:** `enum class XrrMsgType : u8` — every network message has an entry. Values are wire-stable; append, never reorder.
-- **One message, one responsibility.** Do not pile conditional behavior onto an existing `XrrMsgType`. If a handler starts branching on a "kind" field, or you'd need an optional/sentinel field to cover a new case, **create a new message** instead. The dispatch switch is cheap; message-per-event keeps the protocol legible, makes logs self-documenting ("received `TASK_COMPLETED`" vs "received `TASK_UPDATE` with subtype=3"), and lets you retire messages independently. Signs you're violating this: a handler over ~30 lines, a `type`/`kind`/`mode` field inside a payload, an if-chain in the Lua handler.
+- **Singleton:** `XrrNetManager::instance()` returns `XrrNetManager*`. There is one; Lua sees it as `XrrNet()`.
+- **Message types:** `enum class XrrMsgType : u8` — every network message has an entry. Values are wire-stable; append at the end of the matching enum section, never reorder. Bump `XRR_PROTOCOL_VERSION` (`xrr_net_handshake.cpp`) on any wire change.
+- **Reuse before minting a slot** (CLAUDE.md "Message protocol"): sentinel flags when wire shape + domain match exactly; a leading sub-action byte to group same-domain variants under one message (`MAP_SPOT_DELTA`, `MONSTER_CONTROL_EDGE` are the house examples). Mint a new `XrrMsgType` only when the variant belongs to a different domain or would need a different field layout.
 - **Wire layer:** `XrrWriter` (w_u8/w_u32/w_u64/w_f32/w_str) and `XrrReader` (r_u8/r_u32/r_u64/r_f32/r_str) in `xrr_buf.h`.
-- **Dispatch:** `xrr_net_rpc.cpp :: dispatch_typed` — a switch on `XrrMsgType`. Post-decode, typed data goes to Lua via `lua_call_safe(L, "on_foo", nargs)`.
-- **Lua boundary rule:** u64 IDs become `double` before push (`lua_pushnumber` with cast), or are split. luabind bindings follow the same rule.
+- **Dispatch:** `xrr_net_rpc.cpp :: dispatch_one` — a switch on `XrrMsgType`. Post-decode, typed data goes to Lua via `xrr_lua_call_safe(L, "on_foo", nargs)`.
+- **Lua boundary rule:** u64 never crosses as `double`/`lua_Number` — that truncates real Steam IDs at 53 bits and is the bug the project keeps regressing into. Use the decimal-string helpers in `core/xrr_lua_call.h`: `xrr_lua_push_u64_str(L, v)` to push, `xrr_str_to_u64(s)` to parse a luabind `pcstr` parameter.
 - **Global exposure:** Lua handler functions must be `_G.on_foo = function(...)` or declared without `local`, or C++ cannot find them.
-- **Two-phase connect:** HELLO → peer loads level → peer sends CLIENT_READY (0x14) → host begins STAGE 0–4 sync. Do not wire post-ready messages to fire pre-ready.
+- **Two-phase join:** Phase A = host sends bulk snapshots, closed by `JOIN_PRE_COMPLETE` (opens the peer's first-update gate); Phase B = real-time delta stream. Do not wire Phase-B messages to fire during Phase A.
 
 ## xrRazom subdirectory layout
 
-```
-src/xrGame/xrRazom/
-  core/    — xrr_buf.h, xrr_engine_bridge.h, xrr_gns_version.h, xrr_lua_call.h
-  net/     — xrr_net_manager.cpp/.h, xrr_net_manager_send.cpp, xrr_net_rpc.cpp/.h,
-              xrr_net_init, xrr_net_handshake, xrr_net_sockets, xrr_net_script
-  player/  — xrr_player_manager.cpp/.h
-  sync/    — xrr_ai_broadcast, xrr_join_sync, xrr_mirror_apply,
-              xrr_pstor_serialize, xrr_pstor_types
-```
-
-XrrMsgType enum lives in `net/xrr_net_rpc.h`. New sync messages go in `net/`; standalone sync modules go in `sync/`.
+Do not rely on a memorized file list — the set changes often. The project CLAUDE.md ("xrRazom C++ layout") names the per-folder anchors; `ls` the folder for the current contents. `XrrMsgType` lives in `net/xrr_net_rpc.h`; standalone sync modules go in `sync/`.
 
 ## File decomposition — xrRazom files only
 
@@ -85,14 +75,6 @@ Old engine files (`xrGame/*.cpp` outside `xrRazom/`) are off-limits for restruct
 - **Do not decompose engine files.** If the cleanest fix touches a non-xrRazom file, call that out — don't start reorganizing `xrGame/`.
 
 ## Clean code within these limits
-
-You can and should:
-- **Early return** on failure — the codebase does this everywhere.
-- **Short functions** — 20–50 lines is the norm; split anything past ~80.
-- **Const correctness** on parameters and member functions where practical. Pass `const xr_vector<T>&` not by value.
-- **RAII** for locks (`std::lock_guard`) and file handles — the codebase already does this.
-- **Single responsibility per function.** Keep message senders separate from state mutation; keep readers separate from dispatch.
-- **Name things by intent** — `send_task_update(conn, task_id, state)` not `do_network_thing(h, a, b)`.
 
 You should NOT:
 - Add exception handling, rethrow, or `noexcept` annotations. Not the house style.
@@ -110,6 +92,6 @@ You should NOT:
 
 ## When asked to do something the toolchain can't support
 
-Say so directly and offer the closest idiomatic equivalent. Example: user asks for `std::optional<u32>` — answer: "v140 std doesn't ship `<optional>`. Options: a sentinel value (`u32{0xFFFFFFFF}`), a `bool has_value` + `u32 value` pair, or a tiny local struct. The codebase uses sentinels for IDs elsewhere (see `xrr_net_manager.cpp`)."
+Say so directly and offer the closest idiomatic equivalent. Example: user asks for `std::span` or `std::format` — answer: "The project is pinned to C++17; `<span>`/`<format>` are C++20. Closest equivalents here: pointer+size pair (the engine's own convention) or `Msg`-style printf formatting."
 
 Never silently degrade — the user wants to know the tradeoff.

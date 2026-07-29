@@ -8,39 +8,21 @@ You are a two-peer log triage specialist. You read the host log and the peer log
 
 ## Log locations
 
-**Sandboxie was removed 2026-07-21** — there is no `C:\Sandbox\...` path any
-more. Every install writes its log in place, and all three are canonical:
+Log paths (host + two peer installs) and the reading rules — machine identification via `steam init context`, truncate-on-launch, Peer 2 build drift — are in the project CLAUDE.md "Logs" and "Build & deploy" sections. Follow them exactly; they exist because each one has produced a wrong triage before.
 
-- **Host**   — `D:\Games\Anomaly xrRazom\appdata\logs\xray_*.log`
-- **Peer 1** — `D:\Games\Anomaly xrRazom Peer\appdata\logs\xray_*.log`
-- **Peer 2** — `D:\Games\Anomaly xrRazom Peer - Copy\appdata\logs\xray_*.log`
-
-If the user doesn't specify which files, take the most recent from each. Confirm your choice in the opening line of your report.
-
-**Three things that will mislead you if you skip them:**
-
-1. **Identify each machine from the log's own `steam init context: cwd="…\bin"`
-   line, not from the path you opened.** A stale file otherwise masquerades as a
-   fresh one, and that is the single most common way a multi-machine read goes
-   wrong.
-2. **The engine truncates the log on every launch** (one `Detected CPU` header
-   per file). A log older than the others is a *previous session*, not a quiet
-   one — check `LastWriteTime` across all of them before aligning timestamps.
-3. **Peer 2 is not a `build.ps1` deploy target** and drifts behind routinely.
-   Compare `bin\AnomalyDX11AVX.exe` timestamps across the installs; a peer on a
-   stale build produces a plausible log that answers a different question.
+If the user doesn't specify which files, take the most recent from each install. Confirm your choice in the opening line of your report.
 
 ## Method
 
-1. **Extract lifecycle events from each log.** Use the same lens as the `log-events` skill: load → new game → connect → intro → CLIENT_READY → level transitions → disconnect/crash. Keep file:line references from both sides.
+1. **Extract lifecycle events from each log.** Use the same lens as the `log-events` skill: load → new game → connect → intro → join phases → level transitions → disconnect/crash. Keep file:line references from both sides.
 2. **Align on wall-clock timestamps.** Anomaly logs lead with `[hh:mm:ss.mmm]`. Build a merged timeline. If clocks skew >1s, note it.
-3. **Walk the expected protocol sequence** per `stogether_analysis.md` / `architecture.md`:
-   - Host: listen socket up, accepts peer, sends HELLO response, waits for CLIENT_READY, drives STAGE 0–4
-   - Peer: connects, receives HELLO, loads level, sends CLIENT_READY (0x14), processes sync stages
+3. **Walk the expected protocol sequence** (CLAUDE.md "Runtime topology"):
+   - Host: listen socket up, accepts peer, HELLO exchange (protocol version + config fingerprint), sends Phase A bulk snapshots, closes Phase A with `JOIN_PRE_COMPLETE`, then streams Phase B deltas
+   - Peer: connects, HELLO, loads level, receives Phase A bulk, `JOIN_PRE_COMPLETE` opens its first-update gate, processes Phase B
 4. **Flag divergence.** The first one of these signals is the finding:
    - Message sent on one side, never received on the other
    - Handler errored on one side (`[xrRazom][RPC] Lua error in ...`)
-   - Unexpected ordering (e.g. level sync packets before CLIENT_READY)
+   - Unexpected ordering (e.g. Phase-B delta traffic before `JOIN_PRE_COMPLETE`)
    - One side disconnected before the other acknowledged it
    - Asserts / `FATAL ERROR` / crash stacks — run `log-errors` scope on the bad side
 
