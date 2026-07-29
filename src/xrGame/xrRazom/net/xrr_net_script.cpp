@@ -913,7 +913,7 @@ static void lua_world_mark_planted_explosive(XrrWorldFacade*, u32 id)
 { xrr_mark_planted_explosive(static_cast<u16>(id)); }
 
 static void lua_world_broadcast_container(XrrWorldFacade*, u16 id, u8 kind)
-{ xrr_broadcast_container_contents(id, kind); }
+{ xrr_broadcast_container_snapshot(id, kind == 1 ? XrrSnapKind::Corpse : XrrSnapKind::Box); }
 
 // Peer → host: solicit authoritative container contents on open. Anomaly's
 // ui_inventory opens inventory boxes straight from physic_object_on_use_callback

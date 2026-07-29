@@ -8,6 +8,7 @@
 #include "../player/xrr_player_sync.h"  // xrr_player_sync_send_full
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_entity_release.h"
+#include "../sync/xrr_container_sync.h"  // xrr_send_container_snapshot (join kind=Npc)
 #include "Level.h"
 #include "Actor.h"
 #include "ai/stalker/ai_stalker.h"
@@ -94,29 +95,14 @@ static void derive_monster_initial_flags(CBaseMonster* m, u8& flags)
     }
 }
 
-// Builds an ALIFE_NPC_INVENTORY payload: u16 count, then `count` XrrItemSnapshot
-// blobs. Returns true if any items were written.
-bool serialize_inventory_to_payload(CInventoryOwner* owner, xr_vector<u8>& out)
+// True when the owner holds at least one live item — the join inventory sweep
+// skips empty NPCs (the retired payload builder returned false at count==0).
+bool has_any_inventory_item(CInventoryOwner* owner)
 {
-    out.clear();
     if (!owner) return false;
-
-    XrrWriter w;
-    u16 count = 0;
-    const size_t count_pos = w.buf.size();
-    w.w_u16(0); // placeholder
-
     for (PIItem item : owner->inventory().m_all)
-    {
-        if (!item) continue;
-        XrrItemSnapshot::from_item(item).write(w);
-        ++count;
-    }
-
-    if (count == 0) return false;
-    memcpy(&w.buf[count_pos], &count, sizeof(u16));
-    out = std::move(w.buf);
-    return true;
+        if (item) return true;
+    return false;
 }
 
 } // namespace
@@ -402,31 +388,38 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
     Msg("[xrRazom][Server] EmitJoinSync: %u entities → peer %llu", bulk_count, peer_netid);
 
     // ── Phase 2: per-stalker inventory ───────────────────────────────────────
-    // Sent immediately; the peer queues each packet until its mirror is online
-    // (drain_pending_inventories runs every tick).
+    // CONTAINER_SNAPSHOT kind=Npc, FULL list (m_all): the mirror spawns empty
+    // and must receive the equipped weapon + outfit too. Sent immediately; the
+    // peer queues each set until its mirror is online (the npc-inventory queue
+    // drains every tick, keyed on the never-recycled sync-uid).
+    HSteamNetConnection join_conn = k_HSteamNetConnection_Invalid;
+    for (const auto& p : m_players.peers())
+        if (p.netid == peer_netid) { join_conn = p.conn; break; }
+
+    if (join_conn == k_HSteamNetConnection_Invalid)
+        Msg("![xrRazom] EmitJoinSync: no connected peer %llu — inventory sweep dropped",
+            peer_netid);
+
     u32 inv_count = 0;
-    for (u32 i = 0; i < n; ++i)
-    {
-        CObject* o = list.o_get_by_iterator(i);
-        if (!o) continue;
-        if (smart_cast<CActor*>(o)) continue;
+    if (join_conn != k_HSteamNetConnection_Invalid)
+        for (u32 i = 0; i < n; ++i)
+        {
+            CObject* o = list.o_get_by_iterator(i);
+            if (!o) continue;
+            if (smart_cast<CActor*>(o)) continue;
 
-        CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
-        if (!st) continue;
+            CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
+            if (!st) continue;
 
-        const u16 host_id = o->ID();
-        if (is_player_dummy(host_id)) continue;
-        if (std::strncmp(o->cNameSect().c_str(), "stalker_xrr_proxy", 17) == 0) continue;
+            const u16 host_id = o->ID();
+            if (is_player_dummy(host_id)) continue;
+            if (std::strncmp(o->cNameSect().c_str(), "stalker_xrr_proxy", 17) == 0) continue;
+            if (!has_any_inventory_item(static_cast<CInventoryOwner*>(st))) continue;
 
-        xr_vector<u8> payload;
-        if (!serialize_inventory_to_payload(static_cast<CInventoryOwner*>(st), payload))
-            continue;
-
-        // client_id is unknown to the host (peer assigns it on receive); send 0
-        // and let the peer resolve via mirror_client_id(host_id).
-        send_npc_inventory(peer_netid, host_id, /*client_id*/0, payload);
-        ++inv_count;
-    }
+            xrr_send_container_snapshot(join_conn, XrrSnapKind::Npc, host_id,
+                                        /*flags=*/0, /*npc_full_list=*/true);
+            ++inv_count;
+        }
     Msg("[xrRazom][Server] EmitJoinSync: inventory for %u stalkers → peer %llu", inv_count, peer_netid);
 }
 

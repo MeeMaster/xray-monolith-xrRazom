@@ -177,7 +177,7 @@ public:
     // CInventoryOwner: shared by stalker mirrors/proxies AND actor-class avatars.
     void refill_weapon(CInventoryOwner* st, bool force = false);
     // Vanilla-aligned weapon equip: makes `section` the active weapon in `slot` using an
-    // item ALREADY in the NPC's inventory (placed by the ALIFE_NPC_INVENTORY snapshot, or
+    // item ALREADY in the NPC's inventory (placed by the NPC-inventory snapshot, or
     // a fallback spawn for runtime NPCs that get no snapshot). Never destroys the previous
     // weapon — switching is a slot change, like a real NPC. slot 0 = holster.
     // item_id (stage 5c): the OWNER's id for the item to activate, 0xFFFF/0 =
@@ -324,7 +324,7 @@ private:
     // waits for the snapshot, or fallback-spawns). No spawning, no destroying.
     bool reconcile_active_weapon(u16 client_id);
     // Fallback only: spawn the desired weapon into the NPC's inventory (runtime NPCs that
-    // receive no ALIFE_NPC_INVENTORY snapshot). reconcile_active_weapon activates it once
+    // receive no NPC-inventory snapshot). reconcile_active_weapon activates it once
     // it comes online.
     void spawn_weapon_entity(u16 client_id);
     // True when the desired weapon is ALREADY in this owner's inventory, i.e. the

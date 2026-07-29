@@ -29,7 +29,7 @@
 // ── Mirror weapon spawn / activate / addon state (peer-side) ─────────────────
 
 // Pending-arm deadline. Each tick the drain re-tries reconcile_active_weapon, waiting for
-// the desired weapon to appear in the NPC's inventory — either from the ALIFE_NPC_INVENTORY
+// the desired weapon to appear in the NPC's inventory — either from the NPC-inventory
 // snapshot (join/corpse NPCs) or a fallback spawn (runtime NPCs). The wait covers the
 // snapshot landing + the weapon CObject coming online, which can span several ticks on a
 // dense join wave. Only past this deadline (with no snapshot coming) do we fallback-spawn.
@@ -135,7 +135,7 @@ static CInventoryItem* find_desired_item(const MirrorWeapon& w, CInventoryOwner*
 }
 
 // Make the desired weapon (m_weapons[client_id]) the active item, using an item ALREADY
-// in the NPC's inventory — placed there by the ALIFE_NPC_INVENTORY snapshot, or by a
+// in the NPC's inventory — placed there by the NPC-inventory snapshot, or by a
 // fallback spawn. This is the vanilla model: weapons live in the inventory; "switching
 // weapons" is just Activate(slot) / strapped_mode, never create/destroy. Returns true once
 // our weapon is the active item (or holstered); false if it isn't in the inventory yet.
@@ -190,7 +190,7 @@ bool MirrorRegistry::reconcile_active_weapon(u16 client_id)
 }
 
 // Fallback only: spawn the desired weapon into the NPC's inventory. Used for runtime NPCs
-// that never receive an ALIFE_NPC_INVENTORY snapshot (join/corpse NPCs get the weapon from
+// that never receive an NPC-inventory snapshot (join/corpse NPCs get the weapon from
 // the snapshot instead). Spawns as a child of the NPC; it lands in m_all when it comes
 // online, and reconcile_active_weapon then activates it. Does NOT activate or track here.
 void MirrorRegistry::spawn_weapon_entity(u16 client_id)
@@ -417,7 +417,7 @@ void MirrorRegistry::drain_pending_slot_activations()
                 return true;
 
             // Not armed yet — the desired weapon isn't in the inventory. Decide whether to
-            // keep waiting for the ALIFE_NPC_INVENTORY snapshot or fallback-spawn it.
+            // keep waiting for the NPC-inventory snapshot or fallback-spawn it.
             // Key on the sync-uid (persists across death) — matches the inventory queue.
             const u32  uid             = uid_of_client(e.client_id);
 

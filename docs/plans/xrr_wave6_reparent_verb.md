@@ -2155,6 +2155,187 @@ transient `weapon arm for avatar 46540 … found no inventory item` lines at
 join (host-avatar equip raced its inventory materialization; self-healed by
 19:26:56, no recurrence).
 
+### 7.16 Stage 6 commit 2 — CONTAINER_SNAPSHOT + CONTAINER_OPEN + the unified reconcile (built 2026-07-29, UNBUILT/UNTESTED — gate OPEN)
+
+**What was built.** §2.5's collapse, whole: the three reconciles
+(`xrr_reconcile_container`, `reconcile_trader_inventory`,
+`apply_inventory_payload`) are one kind-driven `xrr_reconcile_set(kind,
+local_id, items, money)` in `xrr_container_sync.cpp`; the three bulks
+(CONTAINER_CONTENTS 0x5C, TRADER_STOCK_RESP 0x4E, ALIFE_NPC_INVENTORY 0x40)
+are one chunked **CONTAINER_SNAPSHOT = 0xA8**; the two solicitations
+(CONTAINER_REQUEST 0x5B, TRADER_STOCK 0x4D) are one **CONTAINER_OPEN = 0xA9**
+whose host handler keeps the three prep arms (box loot / corpse loot /
+NPC_LOCK-gated trader prep + restock defer). All five old slots retired in
+place as `XRR_RETIRED_0x..`; next free slot **0xAA**; proto stays 67. Net
+−242 lines across 25 files.
+
+**Wire.** Snapshot chunk: `u8 kind (0=box 1=corpse 2=npc), u8 flags (0x01
+FINAL 0x02 SOLICITED 0x04 CORRECTIVE 0x08 TREASURE), u32 cont_id, [npc: u32
+sync_uid], u16 count, count × XrrItemSnapshot`; final-chunk tail `u32 money`
+(corpse+npc) + `str cfg` (npc). OPEN: `u8 kind, u32 cont_id`. kind=npc carries
+BOTH keys by decision (2026-07-29): the uid is the deferred queue's safety key
+(a host-id-keyed queue is the documented unsound deferred-id-keyed-queue
+pattern), the entity id resolves static CAI_Trader traders (never
+mirror-registered). uid removal deferred to a possible creature-identity wave.
+
+**The reconcile's kind table** (parameters per §2.5, no booleans survive):
+Box = census `m_items`, release == census; Corpse = census qualified `m_all`,
+release == census, tail money+death_dropped; Npc = census qualified `m_all` +
+IsInvalid skip, release **ruck-only**, tail money. Matched-outside-release-
+scope → kept untouched (`slotted`, generalized from trade). The Npc release
+mechanic is the trade detach machinery, exported as
+`xrr_npc_detach_destroy_items`. The old NPC-join clear+respawn (and its §6.4
+T7 release-before-spawn hazard), the `outfit_`/`helm_`/`device_torch`
+string exclusions, and the trade reconcile die entirely — the ruck-only
+release scope subsumes every named exclusion.
+
+**Send scope fork (send-side argument, NOT a wire field):** trade-stock sends
+stay ruck-only (a full list would let pass 3 duplicate the mirror's
+stream-owned equipped weapon); the join sweep sends `m_all` (mirror spawns
+empty, weapon/outfit must arrive; the weapon arm's `has_pending`/settle gate
+still keys the same uid). Stock-recipient registration (restock resync
+targeting) happens only for ruck-scope sends — join full-list sends never
+registered on the old channel either.
+
+**Peer Npc arrival** (`xrr_npc_snapshot_arrived`, trade_sync): resolve uid →
+mirror, else `client_id(host_id)`, else `net_Find(host_id)` as CInventoryOwner
+(static trader); unresolved → the generalized `XrrNpcInventoryQueue` (now
+holds parsed snapshots + money/cfg; absorbed `s_pending_stocks`; 2/frame
+throttle + SETTLE_MS + timeout kept). Cooldown + CORRECTIVE bypass, cfg apply,
+`s_synced_traders`, stock-pending/open-UI semantics preserved verbatim from
+the retired handler, including the queued-case lost-open.
+
+**Deliberate behavior deltas (audit these at the gate, they are not bugs):**
+1. Npc surplus is now census-qualified ∩ ruck — a mid-transfer item whose CSE
+   parent already moved is SPARED (old trade destroyed it). Safer direction.
+2. `rearm` fires after every Npc apply (was join-only); it is a guarded
+   re-assert (`no desired weapon → return`), expected no-op mid-trade.
+3. A join Npc apply stamps the stock cooldown — a trade open within 3 s of
+   that apply logs `duplicate response, reconcile skipped` (benign: same set).
+4. Join Npc snapshots now carry + apply the NPC's money (0x40 never did).
+5. Join snapshots whose mirror is ALREADY online apply immediately, bypassing
+   the 2/frame queue throttle — narrow window (burst ordering makes queueing
+   the norm); watch join-frame hitching on dense joins.
+6. Per-chunk receive logging dropped: one `recv_container_snapshot` line per
+   completed set + `send_container_snapshot: … chunks=N` on the host.
+7. Trader money/cfg ride the final chunk only (was: every chunk header).
+8. The `net_Find(host_id)` resolve fallback now also applies to join stalker
+   snapshots (was trader-only). Ordering-protected the same way: phase 2 rides
+   the same reliable stream after STATIC_LIVE_SET, so ghost statics are gone.
+
+**Gate design (host + 1 peer, one session):** join into a populated level
+(box sweep + chunked kind=npc stalker inventories + throttle + weapon arm
+no-dupe), open a stash (SOLICITED + TREASURE notify), loot a corpse (money +
+death_dropped), trade with a stalker trader (OPEN kind=npc behind NPC_LOCK,
+buy/sell facts unchanged, `slotted=` keep), force a restock (`reconcile_set:
+kind=2` shows kept/released pairing, not full churn), one refused take
+(corrective re-send). Tripwires: zero fuzzy on named ids, `adopt_fail=0`, no
+`RETIRED_4D/4E/5B/5C/40` in either log, no double-spawn on back-to-back
+snapshots, `to_release`-class regressions now visible as `released=` on
+kind=2 joins (expected 0). Watch item from 6a stays: `! move: host X -> local
+X is not a live inventory item` retries — the self-heal (corrective snapshot
++ set reconcile) survives structurally; decision = keep, don't fix ordering.
+
+#### 7.16.1 Gate run 1 (2026-07-29 22:05–22:12, host + peer 1; logs `C:\Users\riabk\wave6-s6\commit2-{host,peer1}.log`) — TWO REGRESSIONS FOUND, one shared root cause; fix built, gate stays OPEN
+
+Peer 2 correctly excluded (stale 20:36 build; host+peer1 both 22:03:56).
+
+**What passed, log-proven:** zero retired-slot arrivals / malformed / FUZZY /
+SPAWN FAILED / adopt_fail on either machine, all three kinds exercised hard
+(peer: 44 box / 11 corpse / 167 npc reconciles; box join sweep spawned 1432 +
+kept 1292 with released=0; trader sends chunked ×20). The **pending machinery
+is load-bearing and worked**: two corrective stock sets 49 ms apart (both
+CORRECTIVE → cooldown bypassed) and the second reconciled as `kept=526
+spawned=0 pending=525` — zero double-spawn. The **restock wholesale
+replacement** worked as designed: `kept=1 spawned=525 released=521` against
+re-minted ids is the correct shape, twice. Box/corpse OPEN solicits answered
+through the deferred sends.
+
+**Regression A — the synced-latch (delta 3's real cost).** The join full-list
+apply inserted `s_synced_traders`, so the peer's first trade open (22:07:58,
+Ashot) sent NO stock solicit → the peer never became a **restock recipient**.
+The host actor then traded (host-side buy_supplies re-minted the entire ruck,
+silently — restock-suppressed creations emit no facts by design), and the
+peer kept trading against the join-time ids: two refused buys at 22:11:05
+(`trade-buy: id N unresolved — corrective send`). Self-healed — the
+corrective registered the peer as a recipient and the 22:11:17 restock resync
+converged — but the user-visible refusal is a regression vs the old channel,
+where the first open always solicited.
+
+**Regression B — the lost settle window (delta 5's real cost).** After the
+22:11:45 level transition the ordering inverted: mirrors spawned during the
+loading screen (22:12:00.75), the kind=npc join sets arrived after
+(22:12:02.18) → mirror already online → **immediate apply path** → no queue,
+no SETTLE window → the weapon arm minted a fallback duplicate **6 ms after
+the apply** — 22 mirrors got both a snapshot weapon and a fallback weapon.
+The initial 22:06 join was clean only because the snapshots happened to
+arrive before the mirrors.
+
+**Fix (built 2026-07-29, needs rebuild + gate run 2): `XRR_SNAP_STOCK = 0x10`.**
+The emitter stamps it on ruck-scope npc sends. The receive branches on it:
+STOCK sets keep the old TRADER_STOCK_RESP semantics (immediate apply,
+cooldown + corrective bypass, synced-trader latch, stock-pending/open-UI);
+non-STOCK (join full-list) sets are queued UNCONDITIONALLY — the old
+ALIFE_NPC_INVENTORY semantics: uid-keyed, 2/frame throttle, SETTLE stamp, no
+latch, no cooldown. Queue entries carry the stock bit so drained stock sets
+keep their latch/stamp. Deltas 3 and 5 are eliminated (each was the flag's
+absence); deltas 1/2/4/6/7/8 stand.
+
+**Pre-existing classes seen, not commit-2:** 39 `move: … not a live inventory
+item` — ITEM_MOVEs for restock-suppressed creations the host actor then
+bought; items materialize on any later drop/spawn seam, and with the STOCK
+fix the peer's solicited stock also covers the trade window. 2× join-time
+`weapon arm … found no inventory item` (known 5d watch). One transition-time
+axr_main/actor_effects Lua callback error + `zat_b18_reset_memory`
+INFO-PORTION oscillation — vanilla/overlay noise. 68 mirror-weapon fallbacks
+vs 20 in the 6a session = mid-session mirror onlines (design path — only
+join/trade sends carry inventories), content difference, except the 22
+duplicates counted under Regression B.
+
+**Not log-verifiable, asked the user (2026-07-29):** "Stash found" — run 1
+could not answer it (the opened stash was not a treasure cache; the flag rode
+39 join sends + 1 solicited but the notification path was never reachable).
+Trade-window contents — "can't say I noticed anything", no defect observed,
+no positive confirmation either. Both stay on the run-2 checklist, plus
+corpse `death_dropped` persistence: open a KNOWN treasure cache (marked
+stash) on the peer and take from it; eyeball the trade list against the
+host's before buying.
+
+#### 7.16.2 Gate run 2 (2026-07-29 22:25–22:28, host + peer 1, both exes 22:24:57; logs `commit2r2-{host,peer1}.log`) — PASSED, both regressions fixed log-proven; STAGE-6 COMMIT 2 GATE CLOSED
+
+**Regression A verified fixed.** Peer trade open 22:26:49 → `request_trader_
+stock` SENT (the join apply no longer latches synced) → host answered
+`flags=0x12` (SOLICITED|STOCK, 525 items, 19 chunks) → UI opened → the
+22:27:34 restock resync reached the peer as `flags=0x14` (CORRECTIVE|STOCK)
+and reconciled `kept=1 spawned=517 released=522` — the session's ONLY
+released>0 kind=2 line, exactly the wholesale replacement, exactly where it
+belongs. **Zero refused buys, zero `unresolved`, zero `duplicate response`.**
+
+**Regression B verified fixed.** Temporal scan: **zero fallback-after-
+reconcile events for any living mirror, zero fallbacks in the post-transition
+rejoin window** (run 1 had 22 exactly there). Post-transition kind=2 sets ran
+through the queue (spawn→apply ≈ 2.3 s, drain-paced ~2/frame). The 5
+fallback∩reconcile id overlaps are id REUSE across the transition — a
+pre-transition mirror's design-path fallback, torn down, its local id
+re-minted for a different NPC whose snapshot then queued normally.
+
+**Sweep:** zero retired-slot / malformed / FUZZY (the raw `FUZZY` grep must
+be case-sensitive — `fuzzy=0` fields false-match otherwise) / SPAWN FAILED /
+adopt_fail on both machines. 43 box (all from-empty joins, released=0), 1
+corpse, 138 npc reconciles. 4 `not a live inventory item` (pre-existing
+restock-suppressed-creation class), host's 17 `!` lines = the known
+session-start actor_effects/axr_main callback traceback + LAN-host notice.
+
+**Residuals carried (non-blocking):** "Stash found" treasure notification
+still never exercised in either run (no marked-cache take happened; the C++
+side is an unchanged flag-carry + Lua call); corpse `death_dropped`
+persistence unverifiable from logs; trade-window visual sanity = "nothing
+noticed" only. All three fold into normal-play monitoring.
+
+**STAGE-6 COMMIT 2 GATE CLOSED 2026-07-29.** Next: stage-6 commit 3
+(JOIN_WORLD_ITEMS re-encode onto XrrItemSnapshot + chunking, §2.4a), then
+commit 4 (routing / optimistic-take removal, §4).
+
 ---
 
 ## 8. What could not be established — and the experiment for each

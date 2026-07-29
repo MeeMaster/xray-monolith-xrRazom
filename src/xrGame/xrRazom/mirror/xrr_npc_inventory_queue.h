@@ -1,13 +1,22 @@
 #pragma once
 #include "xrCore/_stl_extensions.h"
+#include "../sync/xrr_item_snapshot.h"
 #include <unordered_map>
 
 class MirrorRegistry;
 
+// Pending CONTAINER_SNAPSHOT kind=Npc sets whose target is not online yet
+// (join race: the snapshot rides the same reliable stream as the online bulk,
+// but the mirror object materialises ticks later). Keyed on the never-recycled
+// sync-uid — a host-id key would be the unsound deferred-id-keyed-queue
+// pattern: a release + re-mint inside the queue window would apply NPC A's
+// inventory to the unrelated NPC B that inherited its id. host_id rides along
+// for the static-trader resolve (never mirror-registered → no uid mapping).
 class XrrNpcInventoryQueue
 {
 public:
-    void queue(u32 sync_uid, xr_vector<u8> payload);
+    void queue(u32 sync_uid, u32 host_id, xr_vector<XrrItemSnapshot> items,
+               u32 money, xr_string cfg, bool stock);
     void drain(const MirrorRegistry& mirrors);
     void clear() { m_entries.clear(); m_settling.clear(); }
     bool empty() const { return m_entries.empty(); }
@@ -25,9 +34,13 @@ public:
 
 private:
     struct Entry {
-        u32           sync_uid{ 0 };
-        xr_vector<u8> payload;     // raw snapshot list payload
-        u32           deadline_ms{ 0 };
+        u32                        sync_uid{ 0 };
+        u32                        host_id{ 0 };
+        xr_vector<XrrItemSnapshot> items;
+        u32                        money{ 0 };
+        xr_string                  cfg;        // trade cfg path ("" = none sent)
+        bool                       stock{ false };  // trade-stock semantics on apply
+        u32                        deadline_ms{ 0 };
     };
     xr_vector<Entry> m_entries;
     // sync_uid → settle deadline (Device.dwTimeGlobal ms); entries expire by

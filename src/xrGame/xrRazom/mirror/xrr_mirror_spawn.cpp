@@ -339,7 +339,7 @@ void MirrorRegistry::drain_pending_mirror_setups()
             // Player dummies only: discard a weapon spawned by an early PLAYER_EQUIPPED so
             // the authoritative equip below re-applies cleanly (proxies get their weapon
             // from PLAYER_EQUIPPED, not from an inventory snapshot). NPC mirrors get their
-            // weapon from the ALIFE_NPC_INVENTORY snapshot and equip it via
+            // weapon from the NPC-inventory snapshot and equip it via
             // reconcile_active_weapon — never destroy it here. The old unconditional
             // release + "clear every non-outfit/helmet item" loop fought the snapshot and
             // left NPCs permanently weaponless when it ran after the inventory arrived.

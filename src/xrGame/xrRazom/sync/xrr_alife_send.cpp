@@ -350,7 +350,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     // (non-item dynamic visuals — debris, lamps, generic phys props) channels.
     // Each filters by SE type so only the right channel emits.
     // Host: world treasure stashes (inventory boxes) generate their loot lazily
-    // on open, which races a peer's first CONTAINER_REQUEST. Queue the box when it
+    // on open, which races a peer's first CONTAINER_OPEN. Queue the box when it
     // comes online so loot is pre-generated (drained next tick — never spawn
     // children inside net_Spawn) before anyone asks. Additive: the box still flows
     // through the world-item / world-object channels below unchanged.

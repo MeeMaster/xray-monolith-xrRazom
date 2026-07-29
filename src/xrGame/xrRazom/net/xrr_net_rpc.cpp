@@ -101,7 +101,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::ALIFE_NPC_STATE_BULK:  return "AI_STATE_B";
     case XrrMsgType::ALIFE_NPC_SCRIPT_ANIM: return "AI_ANIM";
     case XrrMsgType::ALIFE_NPC_WEAPON_CHANGE: return "AI_WEAP_CH";
-    case XrrMsgType::ALIFE_NPC_INVENTORY:   return "AI_NPC_INV";
+    case XrrMsgType::XRR_RETIRED_0x40:      return "RETIRED_40";
     case XrrMsgType::GRENADE_THROW:         return "GRENADE";
     case XrrMsgType::NPC_DIED:              return "NPC_DIED";
     case XrrMsgType::PEER_NPC_HIT:          return "PEER_NPC_H";
@@ -127,8 +127,10 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::JOIN_INTERACTABLES:    return "JOIN_INTER";
     case XrrMsgType::DOOR_STATE:            return "DOOR_STATE";
     case XrrMsgType::ANOMALY_ZONES_SYNC:    return "ANOM_ZONES";
-    case XrrMsgType::CONTAINER_REQUEST:     return "CONT_REQ";
-    case XrrMsgType::CONTAINER_CONTENTS:    return "CONT_CONT";
+    case XrrMsgType::XRR_RETIRED_0x5B:      return "RETIRED_5B";
+    case XrrMsgType::XRR_RETIRED_0x5C:      return "RETIRED_5C";
+    case XrrMsgType::CONTAINER_SNAPSHOT:    return "CONT_SNAP";
+    case XrrMsgType::CONTAINER_OPEN:        return "CONT_OPEN";
     case XrrMsgType::XRR_RETIRED_0x5D:      return "RETIRED_5D";
     case XrrMsgType::XRR_RETIRED_0x5E:      return "RETIRED_5E";
     case XrrMsgType::XRR_RETIRED_0x5F:      return "RETIRED_5F";
@@ -145,8 +147,8 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::NPC_LOCK:              return "NPC_LOCK";
     case XrrMsgType::NPC_LOCK_RESULT:       return "NPC_LOCK_R";
     case XrrMsgType::NPC_UNLOCK:            return "NPC_UNLCK";
-    case XrrMsgType::TRADER_STOCK:          return "TRAD_STOCK";
-    case XrrMsgType::TRADER_STOCK_RESP:     return "TRAD_ST_R";
+    case XrrMsgType::XRR_RETIRED_0x4D:      return "RETIRED_4D";
+    case XrrMsgType::XRR_RETIRED_0x4E:      return "RETIRED_4E";
     case XrrMsgType::XRR_RETIRED_0x4F:      return "RETIRED_4F";
     case XrrMsgType::XRR_RETIRED_0x50:      return "RETIRED_50";
     case XrrMsgType::TRADER_DELTA:          return "TRAD_DELTA";

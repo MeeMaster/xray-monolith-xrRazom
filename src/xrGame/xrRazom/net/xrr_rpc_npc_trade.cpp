@@ -18,14 +18,52 @@
 
 // ── Container sync handlers ──────────────────────────────────────────────────
 
-static void handle_container_request(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+// CONTAINER_OPEN — "I am opening this container, send me its contents". One
+// message, three prep arms (the reason OPEN survives the stage-6 collapse):
+// box loot generation, corpse loot generation, NPC_LOCK-gated trader stock.
+// Every arm answers through the same emitter, xrr_send_container_snapshot.
+static void handle_container_open(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
-    const u16 id   = rd.r_u16();
     const u8  kind = rd.r_u8();
+    const u32 id32 = rd.r_u32();
+    const u16 id   = static_cast<u16>(id32);
     auto* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return;
 
-    if (kind == 1)
+    if (kind == static_cast<u8>(XrrSnapKind::Npc))
+    {
+        // Former TRADER_STOCK arm. NPC_LOCK already arbitrates dialog access;
+        // a stock request without the lock is a stale/forged message.
+        if (!xrr_npc_lock_is_held_by(id32, sender))
+        {
+            Msg("![xrRazom] container_open: peer does not hold lock for npc=%u", id32);
+            return;
+        }
+
+        // Refresh the trader's stock the way vanilla does for the host actor
+        // (trade_manager.update → buy_supplies, self-gated on resupply_time).
+        // Vanilla's only trigger is host-actor proximity / dialog, so a trader
+        // far from the host actor never restocked and its ruck held only the
+        // natural loadout ammo — the peer's trade window came up near-empty.
+        lua_pushnumber(L, id32);
+        xrr_lua_call_safe(L, "xrr_prepare_trader_stock", 1);
+
+        // If buy_supplies just spawned items they materialize in CInventory a
+        // few frames from now — park the response on the restock-diff tick so
+        // the peer's first stock is complete (the restock resync brings every
+        // other stock recipient up to date on its own tick).
+        if (xrr_host_restock_pending(id))
+        {
+            xrr_host_defer_stock_send(id, sender);
+            Msg("[xrRazom] container_open: npc=%u restocking, response deferred", id32);
+            return;
+        }
+
+        xrr_send_container_snapshot(sender, XrrSnapKind::Npc, id, XRR_SNAP_SOLICITED);
+        return;
+    }
+
+    if (kind == static_cast<u8>(XrrSnapKind::Corpse))
     {
         lua_pushnumber(L, id);
         xrr_lua_call_safe(L, "xrr_ensure_corpse_loot", 1);
@@ -38,7 +76,7 @@ static void handle_container_request(lua_State* L, XrrReader& rd, HSteamNetConne
     // Box (kind==0): treasure is normally pre-generated when the box comes online
     // (eager box loot). Call xrr_ensure_box_loot anyway as an idempotent fallback
     // (no-op once generated). The treasure wire bit itself is derived inside
-    // xrr_send_container_contents; here caches-state only picks the send mode:
+    // xrr_send_container_snapshot; here caches-state only picks the send mode:
     // content treasures use a poll-send so a just-generated stash is never
     // serialized empty; empty boxes send immediately.
     auto call_box_predicate = [&](const char* fn_name) -> bool
@@ -68,42 +106,6 @@ static void handle_container_request(lua_State* L, XrrReader& rd, HSteamNetConne
     const bool is_treasure = call_box_predicate("xrr_is_treasure_box");
     xrr_schedule_deferred_box_send(sender, id, /*solicited=*/true,
                                    /*kind=*/0, /*poll=*/is_treasure);
-}
-
-// Peer receives container contents from host, in XRR_BULK_CHUNK_BYTES-bounded
-// chunks; wire_kind bit 0x08 marks the final chunk (see
-// xrr_send_container_contents). Both kind==0 (box) and kind==1 (corpse) are
-// handled entirely in C++.
-static void handle_container_contents(lua_State* L, XrrReader& rd)
-{
-    if (!g_pGameLevel) return;
-
-    const u16 id         = rd.r_u16();
-    const u8  raw_kind   = rd.r_u8();
-    const u8  kind       = raw_kind & 0x01;
-    const bool is_treasure = (raw_kind & 0x02) != 0;
-    const bool solicited   = (raw_kind & 0x04) != 0;
-    const bool last_chunk  = (raw_kind & 0x08) != 0;
-    const u16 item_count = rd.r_u16();
-
-    Msg("[xrRazom] handle_container_contents: id=%u kind=%u items=%u solicited=%d last=%d",
-        id, kind, item_count, solicited ? 1 : 0, last_chunk ? 1 : 0);
-
-    const s32 total = xrr_container_contents_chunk(id, /*is_corpse=*/kind == 1,
-                                                   last_chunk, item_count, rd);
-    if (total < 0) return;   // more chunks pending — reconcile runs on the final one
-
-    // Don't latch an empty box as synced — a content treasure that arrived empty
-    // (lost a materialization race) must stay re-requestable on the next open.
-    // Corpses (kind==1) keep the original behavior.
-    if (solicited && (kind == 1 || total > 0))
-        xrr_mark_container_synced(id);
-
-    if (is_treasure && total > 0)
-    {
-        lua_pushnumber(L, id);
-        xrr_lua_call_safe(L, "xrr_on_treasure_box_received", 1);
-    }
 }
 
 // Container intent ops (op consumed by the ITEM_INTENT dispatcher in
@@ -481,49 +483,6 @@ static void handle_npc_unlock(lua_State* /*L*/, XrrReader& rd, HSteamNetConnecti
 
 // ── Trader sync handlers ─────────────────────────────────────────────────────
 
-static void handle_trader_stock(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
-{
-    u32 npc_host_id = rd.r_u32();
-    auto* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
-
-    if (!xrr_npc_lock_is_held_by(npc_host_id, sender))
-    {
-        Msg("![xrRazom] handle_trader_stock: peer does not hold lock for npc=%u", npc_host_id);
-        return;
-    }
-
-    // Refresh the trader's stock the way vanilla does for the host actor
-    // (trade_manager.update → buy_supplies, self-gated on resupply_time).
-    // Vanilla's only trigger is host-actor proximity / dialog, so a trader far
-    // from the host actor never restocked and its ruck held only the natural
-    // loadout ammo — the peer's trade window came up near-empty.
-    lua_pushnumber(L, npc_host_id);
-    xrr_lua_call_safe(L, "xrr_prepare_trader_stock", 1);
-
-    // If buy_supplies just spawned items they materialize in CInventory a few
-    // frames from now — park the response on the restock-diff tick so the
-    // peer's first stock is complete (the restock resync brings every other
-    // stock recipient up to date on its own tick).
-    if (xrr_host_restock_pending(static_cast<u16>(npc_host_id)))
-    {
-        xrr_host_defer_stock_send(static_cast<u16>(npc_host_id), sender);
-        Msg("[xrRazom] handle_trader_stock: npc=%u restocking, response deferred", npc_host_id);
-        return;
-    }
-
-    xrr_send_trader_stock(sender, npc_host_id);
-}
-
-static void handle_trader_stock_resp(lua_State* /*L*/, XrrReader& rd)
-{
-    // Chunked: consume the pending-UI flag only once the FINAL chunk has been
-    // reconciled (xrr_receive_trader_stock returns true) — clearing it on the
-    // first chunk would lose the trade-window open.
-    if (xrr_receive_trader_stock(rd, xrr_trade_is_stock_pending()))
-        xrr_trade_set_stock_pending(false);
-}
-
 // Wave 2 Stage 4: the avatar of the peer whose trade intent this is. A trade is
 // a possession change now, so the host needs somewhere to move its entity to —
 // same resolve handle_container_delta does for a container take. u16(-1) when
@@ -658,17 +617,16 @@ bool xrr_dispatch_npc_trade_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
 {
     switch (type)
     {
-    case XrrMsgType::MUTANT_LOOT:        handle_mutant_loot(L, rd, sender); return true;
-    case XrrMsgType::CONTAINER_REQUEST:  handle_container_request(L, rd, sender); return true;
-    case XrrMsgType::CONTAINER_CONTENTS: handle_container_contents(L, rd); return true;
-    case XrrMsgType::NPC_LOCK:           handle_npc_lock(L, rd, sender); return true;
-    case XrrMsgType::NPC_LOCK_RESULT:    handle_npc_lock_result(L, rd); return true;
-    case XrrMsgType::NPC_UNLOCK:         handle_npc_unlock(L, rd, sender); return true;
-    case XrrMsgType::TRADER_STOCK:       handle_trader_stock(L, rd, sender); return true;
-    case XrrMsgType::TRADER_STOCK_RESP:  handle_trader_stock_resp(L, rd); return true;
+    case XrrMsgType::MUTANT_LOOT:         handle_mutant_loot(L, rd, sender); return true;
+    case XrrMsgType::CONTAINER_OPEN:      handle_container_open(L, rd, sender); return true;
+    case XrrMsgType::CONTAINER_SNAPSHOT:  xrr_receive_container_snapshot(L, rd); return true;
+    case XrrMsgType::NPC_LOCK:            handle_npc_lock(L, rd, sender); return true;
+    case XrrMsgType::NPC_LOCK_RESULT:     handle_npc_lock_result(L, rd); return true;
+    case XrrMsgType::NPC_UNLOCK:          handle_npc_unlock(L, rd, sender); return true;
     // TRADER_DELTA: retired (5d, proto 67) — trade facts ride ITEM_MOVE + the
     // stock bulk; a copy can only come from a pre-67 host, which the handshake
-    // rejects.
+    // rejects. TRADER_STOCK/_RESP + CONTAINER_REQUEST/_CONTENTS: retired
+    // (stage 6) into CONTAINER_OPEN / CONTAINER_SNAPSHOT above.
     default: return false;
     }
 }

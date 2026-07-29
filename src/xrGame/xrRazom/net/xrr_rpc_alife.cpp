@@ -246,27 +246,8 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         }
         return true;
     }
-    case XrrMsgType::ALIFE_NPC_INVENTORY:
-    {
-        u32 sync_uid  = rd.r_u32();
-        u16 client_id = rd.r_u16();          // host-side hint (0); peer resolves itself
-        (void)client_id;
-
-        auto* mgr = XrrNetManager::get();
-        if (!mgr) return true;
-
-        // Remaining bytes are the snapshot list (u16 count + N snapshots).
-        // Copy into a heap buffer so the queue can keep it past this stack frame.
-        if (!rd.good()) return true;
-        const size_t remaining = static_cast<size_t>(rd.end - rd.p);
-        xr_vector<u8> payload;
-        payload.assign(rd.p, rd.p + remaining);
-
-        // Queue unconditionally — mirror may not be online for several ticks after
-        // ALIFE_ONLINE_BULK arrives. drain runs each tick once net_Find resolves.
-        mgr->queue_npc_inventory(sync_uid, std::move(payload));
-        return true;
-    }
+    // ALIFE_NPC_INVENTORY (0x40): retired Wave 6 stage 6 — the join NPC
+    // inventory rides CONTAINER_SNAPSHOT kind=Npc (xrr_rpc_npc_trade.cpp).
     case XrrMsgType::GRENADE_THROW:
     {
         u32        thrower_uid     = rd.r_u32();   // never-recycled identity of the thrower

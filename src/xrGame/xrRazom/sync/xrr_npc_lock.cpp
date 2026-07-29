@@ -174,7 +174,7 @@ void xrr_on_talk_dialog_closed(u16 npc_local_id)
         // behind a buy_supplies restock). The peer just left the conversation
         // — a late response must not pop the trade window open mid-walk.
         // Clearing the pending flag makes it reconcile silently (open_ui=false
-        // in handle_trader_stock_resp) and mark the trader synced, so the next
+        // in xrr_npc_snapshot_arrived) and mark the trader synced, so the next
         // talk+trade opens instantly with correct stock.
         xrr_trade_set_stock_pending(false);
     }

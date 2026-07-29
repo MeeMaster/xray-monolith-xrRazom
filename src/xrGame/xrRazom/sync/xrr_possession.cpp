@@ -379,7 +379,7 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
         // uses, extended with the two container classes the verb can be pointed
         // at. Identity last is what keeps dest 0 from meaning "my own actor",
         // and what stops an overlapping id pool aliasing an unrelated local
-        // object. The stash arm mirrors xrr_reconcile_container's own resolve
+        // object. The stash arm mirrors xrr_reconcile_set's own resolve
         // (:747-750): a runtime stash anchor is peer-locally minted, so identity
         // cannot reach it.
         const u16 dest_host = static_cast<u16>(dest_host_id);

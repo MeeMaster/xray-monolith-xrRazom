@@ -6,6 +6,8 @@
 #include "xrr_mirror_map.h"     // adopt-by-id + fallback record (Wave 2 Stage 3)
 #include "xrr_possession.h"     // transfer / promote / contention telemetry
 #include "xrr_pda_sync.h"
+#include "xrr_trade_sync.h"     // Npc-kind snapshot hand-off + stock-recipient registry
+#include "xrr_sync_uid.h"       // xrr_uid_for_host_id — Npc snapshot addressing
 #include "xrr_world_items.h"    // ITEM_STATE emit + container-arrival fact (stage 5c)
 #include "../ai/xrr_ai_broadcast.h"   // XRR_BULK_CHUNK_BYTES
 #include "../net/xrr_net_manager.h"
@@ -264,7 +266,10 @@ void xrr_tick_deferred_box_send()
         }
         if (ready)
         {
-            xrr_send_container_contents(it->conn, it->box_id, it->kind, it->solicited);
+            xrr_send_container_snapshot(it->conn,
+                                        it->kind == 1 ? XrrSnapKind::Corpse : XrrSnapKind::Box,
+                                        it->box_id,
+                                        it->solicited ? XRR_SNAP_SOLICITED : u8(0));
             it = s_deferred_box_sends.erase(it);
         }
         else
@@ -565,56 +570,122 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
     return alife->server().Process_spawn(packet, clientID);
 }
 
-// ── CONTAINER_CONTENTS chunk reassembly (peer-side) ─────────────────────────
-// The host emits container contents in XRR_BULK_CHUNK_BYTES-bounded chunks
-// (see xrr_send_container_contents); reconciliation is destructive (releases
-// surplus peer items) so it must only run over the COMPLETE set — accumulate
-// here until the final chunk (wire_kind bit 0x08) arrives.
+// ── CONTAINER_SNAPSHOT reassembly + dispatch (peer-side) ────────────────────
+// The host emits snapshots in XRR_BULK_CHUNK_BYTES-bounded chunks (see
+// xrr_send_container_snapshot); reconciliation is destructive (releases
+// surplus in-scope peer items) so it must only run over the COMPLETE set —
+// accumulate here until the FINAL flag arrives.
 
 namespace {
-    xr_map<u16, xr_vector<XrrItemSnapshot>> s_pending_contents;
+    // (kind << 32 | cont_id) → accumulating snapshot set
+    xr_map<u64, xr_vector<XrrItemSnapshot>> s_snapshot_chunks;
 }
 
-s32 xrr_container_contents_chunk(u16 host_id, bool is_corpse, bool last_chunk,
-                                 u16 item_count, XrrReader& rd)
+void xrr_receive_container_snapshot(lua_State* L, XrrReader& rd)
 {
-    xr_vector<XrrItemSnapshot>& pending = s_pending_contents[host_id];
-    for (u16 i = 0; i < item_count; ++i)
+    if (!g_pGameLevel) return;
+
+    const u8  kind_b  = rd.r_u8();
+    const u8  flags   = rd.r_u8();
+    const u32 cont_id = rd.r_u32();
+    const u32 uid     = (kind_b == static_cast<u8>(XrrSnapKind::Npc)) ? rd.r_u32() : 0;
+    const u16 count   = rd.r_u16();
+    if (!rd.good() || kind_b > static_cast<u8>(XrrSnapKind::Npc))
+        return;
+
+    const u64 key = (static_cast<u64>(kind_b) << 32) | cont_id;
+    xr_vector<XrrItemSnapshot>& pending = s_snapshot_chunks[key];
+    for (u16 i = 0; i < count; ++i)
     {
         XrrItemSnapshot s;
         if (!s.read(rd)) break;
         if (s.section.empty()) continue;          // placeholder slot (null box item)
         pending.push_back(std::move(s));
     }
-
-    if (!last_chunk)
-        return -1;
-
-    u32 money = 0;
-    if (is_corpse && rd.good() && (rd.end - rd.p) >= 4)
-        money = rd.r_u32();
+    if (!(flags & XRR_SNAP_FINAL))
+        return;
 
     xr_vector<XrrItemSnapshot> items;
     items.swap(pending);
-    s_pending_contents.erase(host_id);
+    s_snapshot_chunks.erase(key);
 
-    xrr_reconcile_container(host_id, items, is_corpse, money);
-    return static_cast<s32>(items.size());
+    // Final-chunk owner tail.
+    u32 money = 0;
+    if (kind_b != static_cast<u8>(XrrSnapKind::Box) && rd.good() && (rd.end - rd.p) >= 4)
+        money = rd.r_u32();
+    XrrStrView cfg{};
+    if (kind_b == static_cast<u8>(XrrSnapKind::Npc) && rd.good())
+        cfg = rd.r_str();
+
+    const bool solicited = (flags & XRR_SNAP_SOLICITED) != 0;
+    const s32  total     = static_cast<s32>(items.size());
+    Msg("[xrRazom] recv_container_snapshot: kind=%u id=%u items=%d flags=0x%02X",
+        kind_b, cont_id, total, flags);
+
+    XrrNetManager* mgr = XrrNetManager::get();
+
+    switch (static_cast<XrrSnapKind>(kind_b))
+    {
+    case XrrSnapKind::Box:
+    {
+        u16 local_id = static_cast<u16>(cont_id);
+        if (mgr && !mgr->is_host())
+        {
+            const u16 cid = XrrPdaSync::stash_local_id(static_cast<u16>(cont_id));
+            if (cid != u16(-1)) local_id = cid;
+        }
+        xrr_reconcile_set(XrrSnapKind::Box, local_id, items, 0);
+
+        // Don't latch an empty box as synced — a content treasure that arrived
+        // empty (lost a materialization race) must stay re-requestable on the
+        // next open. Synced/treasure key on the WIRE id, as before.
+        if (solicited && total > 0)
+            xrr_mark_container_synced(static_cast<u16>(cont_id));
+        if ((flags & XRR_SNAP_TREASURE) && total > 0)
+        {
+            lua_pushnumber(L, cont_id);
+            xrr_lua_call_safe(L, "xrr_on_treasure_box_received", 1);
+        }
+        break;
+    }
+    case XrrSnapKind::Corpse:
+    {
+        u16 local_id = static_cast<u16>(cont_id);
+        if (mgr && !mgr->is_host())
+        {
+            const u16 cid = mgr->mirrors().client_id_including_dead(static_cast<u16>(cont_id));
+            if (cid != u16(-1)) local_id = cid;
+        }
+        xrr_reconcile_set(XrrSnapKind::Corpse, local_id, items, money);
+        if (solicited)
+            xrr_mark_container_synced(static_cast<u16>(cont_id));
+        break;
+    }
+    case XrrSnapKind::Npc:
+        // Stock sets: cooldown gate, uid→mirror / shared-id→static-trader
+        // resolve, trade-UI pending handling. Non-stock (join) sets: queued
+        // unconditionally. All on the trade side.
+        xrr_npc_snapshot_arrived(cont_id, uid, std::move(items), money,
+                                 cfg.ptr, cfg.len,
+                                 (flags & XRR_SNAP_CORRECTIVE) != 0,
+                                 (flags & XRR_SNAP_STOCK) != 0);
+        break;
+    }
 }
 
-// ── Container reconciliation (C++ fast-path) ────────────────────────────────
-// Called from xrr_container_contents_chunk with the reassembled snapshot set.
+// ── The unified set reconcile (C++ fast-path) ───────────────────────────────
+// Called from xrr_receive_container_snapshot (and the Npc pending-queue drain)
+// with the reassembled snapshot set.
 //
-// Wave 2 Stage 3: keyed by the SHARED id the snapshot now carries (§2), so a
+// Wave 2 Stage 3: keyed by the SHARED id the snapshot carries (§2), so a
 // stash of twenty identical ammo boxes pairs exactly instead of by
 // section-and-condition-within-2%. The section+condition pass survives only as
 // the fallback for a snapshot the host could not name (0xFFFF) — which no host
 // writer produces — and is logged when it fires.
 //   - matched pairs → snap.apply_to (covers condition/ammo/uses/addon/upgrades)
 //   - surplus host items → spawn adopting the host id + defer apply
-//   - surplus peer items → release
-// is_corpse: true iterates CInventoryOwner::inventory(), trailing u32 is money;
-//            false iterates CInventoryBox::m_items, no money tail.
+//   - surplus in-scope peer items → release
+// Kind fixes census / release scope / owner tail — see xrr_container_sync.h.
 
 namespace {
 
@@ -631,14 +702,19 @@ constexpr u32 XRR_DIAG_MAX_LINES = 24;
 
 struct CensusSkip { u16 id; const char* why; u16 parent; };
 
-// The container's live item ids, plus (diagnostics) everything the container
-// lists that did NOT qualify, with the reason. The three reasons are the whole
-// question: `no-object` and `not-an-item` are the pre-existing filter,
-// `no-cse` / `other-parent` are the Stage 3 one (deferred-state seam #5 — the
-// client-side list lags a frame behind a transfer, and Stage 3 transfers
-// instead of destroying).
-void collect_peer_item_ids(CObject* cont_obj, bool is_corpse, u16 cont_id,
-                           xr_vector<u16>& out, xr_vector<CensusSkip>& skipped)
+// The container's live in-census item ids, plus (diagnostics) everything the
+// container lists that did NOT qualify, with the reason. The three reasons are
+// the whole question: `no-object` and `not-an-item` are the pre-existing
+// filter, `no-cse` / `other-parent` are the Stage 3 one (deferred-state seam
+// #5 — the client-side list lags a frame behind a transfer, and Stage 3
+// transfers instead of destroying).
+// Npc kind: census is m_all (matching must see slotted items — a stock item
+// the host holds in its ruck can legitimately sit auto-placed in the mirror's
+// slot), ruck_out collects the subset the release scope owns. The IsInvalid
+// skip mirrors the old trade census exactly.
+void collect_peer_item_ids(CObject* cont_obj, XrrSnapKind kind, u16 cont_id,
+                           xr_vector<u16>& out, xr_vector<CensusSkip>& skipped,
+                           xr_set<u16>& ruck_out)
 {
     auto qualify = [&](u16 id, CObject* obj) -> bool
     {
@@ -668,25 +744,31 @@ void collect_peer_item_ids(CObject* cont_obj, bool is_corpse, u16 cont_id,
         return true;
     };
 
-    if (is_corpse)
-    {
-        CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj);
-        if (!owner) return;
-        for (PIItem item : owner->inventory().m_all)
-        {
-            if (!item) continue;
-            const u16 id = static_cast<u16>(item->object().ID());
-            if (qualify(id, &item->object())) out.push_back(id);
-        }
-    }
-    else
+    if (kind == XrrSnapKind::Box)
     {
         CInventoryBox* box = smart_cast<CInventoryBox*>(cont_obj);
         if (!box) return;
         for (u16 item_id : box->m_items)
             if (qualify(item_id, Level().Objects.net_Find(item_id)))
                 out.push_back(item_id);
+        return;
     }
+
+    CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj);
+    if (!owner) return;
+    for (PIItem item : owner->inventory().m_all)
+    {
+        if (!item) continue;
+        if (kind == XrrSnapKind::Npc && item->IsInvalid()) continue;
+        const u16 id = static_cast<u16>(item->object().ID());
+        if (qualify(id, &item->object())) out.push_back(id);
+    }
+    if (kind == XrrSnapKind::Npc)
+        for (PIItem item : owner->inventory().m_ruck)
+        {
+            if (!item || item->IsInvalid()) continue;
+            ruck_out.insert(static_cast<u16>(item->object().ID()));
+        }
 }
 
 pcstr section_of(u16 id)
@@ -698,44 +780,36 @@ pcstr section_of(u16 id)
 
 } // namespace
 
-void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items,
-                             bool is_corpse, u32 money)
+void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
+                       xr_vector<XrrItemSnapshot>& host_items, u32 money)
 {
-    // --- Translate host ID → local ID ---
-    XrrNetManager* mgr = XrrNetManager::get();
-    u16 local_id = host_id;
-    if (mgr && !mgr->is_host())
-    {
-        u16 cid = is_corpse
-            ? mgr->mirrors().client_id_including_dead(host_id)
-            : XrrPdaSync::stash_local_id(host_id);
-        if (cid != u16(-1)) local_id = cid;
-    }
+    const bool is_owner = kind != XrrSnapKind::Box;  // Corpse + Npc iterate CInventoryOwner
 
     CObject* cont_obj = Level().Objects.net_Find(local_id);
     if (!cont_obj)
     {
-        Msg("![xrRazom] reconcile_container: not found id=%u (host=%u) corpse=%d",
-            local_id, host_id, is_corpse ? 1 : 0);
+        Msg("![xrRazom] reconcile_set: not found id=%u kind=%u",
+            local_id, static_cast<u8>(kind));
         return;
     }
 
     // Sanity check container kind before iterating its contents.
-    if (is_corpse && !smart_cast<CInventoryOwner*>(cont_obj))
+    if (is_owner && !smart_cast<CInventoryOwner*>(cont_obj))
     {
-        Msg("![xrRazom] reconcile_container: not CInventoryOwner id=%u", local_id);
+        Msg("![xrRazom] reconcile_set: not CInventoryOwner id=%u", local_id);
         return;
     }
-    if (!is_corpse && !smart_cast<CInventoryBox*>(cont_obj))
+    if (!is_owner && !smart_cast<CInventoryBox*>(cont_obj))
     {
-        Msg("![xrRazom] reconcile_container: not CInventoryBox id=%u", local_id);
+        Msg("![xrRazom] reconcile_set: not CInventoryBox id=%u", local_id);
         return;
     }
 
     // --- Build the peer index, keyed by local item id ---
     xr_vector<u16>         peer_ids;
     xr_vector<CensusSkip>  skipped;      // XRR_DIAG
-    collect_peer_item_ids(cont_obj, is_corpse, local_id, peer_ids, skipped);
+    xr_set<u16>            ruck_ids;     // Npc only: the subset the release scope owns
+    collect_peer_item_ids(cont_obj, kind, local_id, peer_ids, skipped, ruck_ids);
 
     // XRR_DIAG: what the container LISTS vs what the server entity says it
     // holds vs what qualified. A divergence between `listed` and `cse_children`
@@ -743,7 +817,7 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
     // is going missing.
     {
         u32 listed = 0, cse_kids = 0;
-        if (is_corpse)
+        if (is_owner)
         {
             if (CInventoryOwner* o = smart_cast<CInventoryOwner*>(cont_obj))
                 listed = static_cast<u32>(o->inventory().m_all.size());
@@ -755,8 +829,8 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
         if (CSE_Abstract* cse = al ? al->objects().object(local_id, true) : nullptr)
             cse_kids = static_cast<u32>(cse->children.size());
 
-        Msg("[xrRazom][diag] census id=%u corpse=%d: listed=%u cse_children=%u qualified=%u "
-            "skipped=%u host_sent=%u", local_id, is_corpse ? 1 : 0, listed, cse_kids,
+        Msg("[xrRazom][diag] census id=%u kind=%u: listed=%u cse_children=%u qualified=%u "
+            "skipped=%u host_sent=%u", local_id, static_cast<u8>(kind), listed, cse_kids,
             static_cast<u32>(peer_ids.size()), static_cast<u32>(skipped.size()),
             static_cast<u32>(host_items.size()));
 
@@ -814,6 +888,7 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
     u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
 
     u32 kept = 0, spawned = 0, released = 0, fuzzy = 0, adopt_fail = 0;
+    u32 slotted = 0, spawn_fail = 0;
 
     // XRR_DIAG (Wave 6 stage 0): the local ids the host's set NAMES, captured
     // before the passes mutate host_items (pass 2 clears `section`, pass 3 moves
@@ -857,6 +932,17 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
             // apply lands the newest host values.
             for (PendingItemProps& p : s_pending_props)
                 if (p.item_id == want) { p.snap = s; break; }
+            continue;
+        }
+        if (kind == XrrSnapKind::Npc && !ruck_ids.count(want))
+        {
+            // Matched outside the release scope (the auto-place divergence —
+            // see collect_peer_item_ids). Keep it — one entity, right identity
+            // — but leave it alone: refreshing or moving it would fight the
+            // mirror-weapon stream, which owns the mirror's slots. Consequence
+            // is cosmetic: this stock item is not listed for sale in the
+            // peer's trade window.
+            ++slotted;
             continue;
         }
         CObject* obj = Level().Objects.net_Find(want);
@@ -915,6 +1001,11 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
         for (u16 id : peer_ids)
         {
             if (matched_peer.count(id)) continue;
+            // Npc: fuzzy candidates come from the release scope only — a
+            // slotted item is never trade stock (old trade reconcile searched
+            // ruck_ids for the same reason). Pending spawns stay eligible.
+            if (kind == XrrSnapKind::Npc && !ruck_ids.count(id) && !pending_ids.count(id))
+                continue;
             auto sec_it = peer_sec.find(id);
             if (sec_it == peer_sec.end()) continue;
             if (xr_strcmp(sec_it->second.c_str(), s->section.c_str()) != 0) continue;
@@ -956,7 +1047,12 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
         if (adopt == u16(-1) && s->item_id != u16(-1)) ++adopt_fail;
         CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, *s, pos, lvid, gvid,
                                                         local_id, adopt);
-        if (!se) continue;
+        if (!se)
+        {
+            ++spawn_fail;
+            Msg("![xrRazom] reconcile_set: SPAWN FAILED sec=%s", s->section.c_str());
+            continue;
+        }
         ++spawned;
         // XRR_DIAG: the last lines before the box-2011 CTD are these spawns, so
         // they identify which entity's arrival preceded the crash. Capped —
@@ -968,14 +1064,25 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
         xrr_defer_item_props(se->ID, std::move(*s), local_id);
     }
 
-    // Surplus peer items — release. Never release a pending id: its client
-    // spawn is still in flight (async-destroy-reselection CTD class). A
-    // genuinely-surplus pending item self-heals on the next reconcile once
-    // it has materialized as a live surplus.
+    // Surplus in-scope peer items — release. Never release a pending id: its
+    // client spawn is still in flight (async-destroy-reselection CTD class). A
+    // genuinely-surplus pending item self-heals on the next reconcile once it
+    // has materialized as a live surplus.
+    // Npc: only RUCK ids are releasable (slots belong to the mirror-weapon
+    // stream / torch registry / outfit — the release scope, §2.5), and the
+    // mechanic differs: a live NPC's AI evaluates its inventory, so surplus
+    // items must be synchronously detached before the async GE_DESTROY (the
+    // best-weapon-evaluator UAF class) — the bulk detach lives in trade_sync.
+    // Iterating peer_ids (the QUALIFIED census) rather than raw m_ruck also
+    // spares a mid-transfer item whose CSE parent already moved elsewhere —
+    // strictly safer than the old trade reconcile, and consistent with how
+    // Box/Corpse always built their surplus set.
+    xr_vector<u16> npc_to_destroy;
     for (u16 id : peer_ids)
     {
         if (matched_peer.count(id)) continue;
         if (pending_ids.count(id)) continue;
+        if (kind == XrrSnapKind::Npc && !ruck_ids.count(id)) continue;
 
         // XRR_DIAG (Wave 6 stage 0): name the item, not just the count. Capped
         // the same way as the spawn-side diag above — a from-empty join sweep
@@ -999,12 +1106,18 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
         else if (released == XRR_DIAG_MAX_LINES)
             Msg("[xrRazom][diag]   (+more surplus releases, capped at %u)", XRR_DIAG_MAX_LINES);
 
-        container_release_item(id);
+        if (kind == XrrSnapKind::Npc)
+            npc_to_destroy.push_back(id);
+        else
+            container_release_item(id);
         ++released;
     }
+    if (!npc_to_destroy.empty())
+        if (CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj))
+            xrr_npc_detach_destroy_items(owner, npc_to_destroy);
 
-    // --- Corpse-only tail: money + death_dropped flag ---
-    if (is_corpse)
+    // --- Owner tails ---
+    if (kind == XrrSnapKind::Corpse)
     {
         if (CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj))
         {
@@ -1018,13 +1131,19 @@ void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items
                 fn(local_id, go->cName().c_str(), "death_dropped", true);
         }
     }
+    else if (kind == XrrSnapKind::Npc)
+    {
+        if (CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj))
+            owner->set_money(money, false);
+    }
 
     xrr_schedule_container_refresh(local_id);
 
-    Msg("[xrRazom] reconcile_container: corpse=%d id=%u kept=%u spawned=%u released=%u pending=%u "
-        "fuzzy=%u adopt_fail=%u money=%u",
-        is_corpse ? 1 : 0, local_id, kept, spawned, released,
-        static_cast<u32>(pending_ids.size()), fuzzy, adopt_fail, is_corpse ? money : 0);
+    Msg("[xrRazom] reconcile_set: kind=%u id=%u kept=%u spawned=%u spawn_fail=%u released=%u "
+        "pending=%u fuzzy=%u adopt_fail=%u slotted=%u money=%u",
+        static_cast<u8>(kind), local_id, kept, spawned, spawn_fail, released,
+        static_cast<u32>(pending_ids.size()), fuzzy, adopt_fail, slotted,
+        kind == XrrSnapKind::Box ? 0 : money);
 }
 
 // ── Single-item container delta (C++ fast-path) ────────────────────────────
@@ -1477,7 +1596,7 @@ void xrr_tick_deferred_corpse_broadcast()
     {
         if (now >= it->deadline)
         {
-            xrr_broadcast_container_contents(it->npc_id, 1);
+            xrr_broadcast_container_snapshot(it->npc_id, XrrSnapKind::Corpse);
             it = s_deferred_corpse_broadcasts.erase(it);
         }
         else
@@ -1513,7 +1632,7 @@ bool xrr_is_container_synced(u16 box_id)
     s_synced_containers.erase(it);
     return false;
 }
-void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_pending_box_loot.clear(); s_pending_contents.clear(); }
+void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_pending_box_loot.clear(); s_snapshot_chunks.clear(); }
 
 // ── Outbound sends ──────────────────────────────────────────────────────────
 
@@ -1569,9 +1688,9 @@ void xrr_request_container_contents(u16 id, u8 kind)
     Msg("[xrRazom] request_container_contents: sending id=%u wire_id=%u kind=%u",
         id, wire_id, kind);
     XrrWriter w;
-    w.w_u16(wire_id);
     w.w_u8(kind);
-    mgr->send_to_host_reliable(XrrMsgType::CONTAINER_REQUEST, w.buf);
+    w.w_u32(wire_id);
+    mgr->send_to_host_reliable(XrrMsgType::CONTAINER_OPEN, w.buf);
 
     // Start the TTL at request time, not only on the reply: a single open can
     // reach this through both the engine StartCarBody hook and the Lua
@@ -1580,54 +1699,111 @@ void xrr_request_container_contents(u16 id, u8 kind)
     xrr_mark_container_synced(wire_id);
 }
 
-void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind, bool solicited)
+void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind,
+                                 u16 id, u8 flags, bool npc_full_list)
 {
     if (!g_pGameLevel) return;
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
 
     CObject* obj = Level().Objects.net_Find(id);
     if (!obj)
     {
-        Msg("![xrRazom] send_container_contents: object not found id=%u kind=%u", id, kind);
+        Msg("![xrRazom] send_container_snapshot: object not found id=%u kind=%u",
+            id, static_cast<u8>(kind));
         return;
     }
 
-    // Derived here (not caller-passed) so every send path — solicited response,
-    // join sweep, content push — carries the flag; the join sweep dropping it
-    // was why a peer's stash take never fired "Stash found" on the host.
-    bool is_treasure = false;
-    if (kind == 0)
+    // Per-kind cast + header extras, resolved before any chunk is written.
+    CInventoryBox*   box   = nullptr;
+    CInventoryOwner* owner = nullptr;
+    if (kind == XrrSnapKind::Box)
     {
+        box = smart_cast<CInventoryBox*>(obj);
+        if (!box)
+        {
+            Msg("![xrRazom] send_container_snapshot: not a box id=%u", id);
+            return;
+        }
+        // Treasure bit derived here (not caller-passed) so every send path —
+        // solicited response, join sweep, content push — carries it; the join
+        // sweep dropping it was why a peer's stash take never fired "Stash
+        // found" on the host.
         luabind::functor<bool> fn;
         if (ai().script_engine().functor("xrr_is_treasure_box", fn))
-            is_treasure = fn(id);
+            if (fn(id))
+                flags |= XRR_SNAP_TREASURE;
+    }
+    else
+    {
+        owner = smart_cast<CInventoryOwner*>(obj);
+        if (!owner)
+        {
+            Msg("![xrRazom] send_container_snapshot: not an inventory owner id=%u", id);
+            return;
+        }
     }
 
-    // Bit 1 of the kind byte carries the treasure flag so the peer can fire
-    // the "Stash found" notification on first take. Bit 3 (0x08) marks the
-    // FINAL chunk — contents are emitted in XRR_BULK_CHUNK_BYTES-bounded chunks
-    // (a 700-item stash in one buffer is the historical STASH_REMOVE CTD class);
-    // the corpse money tail rides only the final chunk. Reassembly:
-    // xrr_container_contents_chunk.
-    const u8 wire_kind = kind | (is_treasure ? 0x02 : 0x00) | (solicited ? 0x04 : 0x00);
+    u32       sync_uid = 0;
+    xr_string cfg;
+    if (kind == XrrSnapKind::Npc)
+    {
+        // Ruck scope IS the trade-stock channel — stamp it on the wire so the
+        // peer applies the stock receive semantics (see XRR_SNAP_STOCK).
+        if (!npc_full_list)
+            flags |= XRR_SNAP_STOCK;
+
+        // Both keys ride the header: the uid resolves mirrors (never-recycled,
+        // the deferred queue's safety key), the entity id resolves static
+        // all.spawn traders. Mints on first use — stable for this entity.
+        sync_uid = xrr_uid_for_host_id(id);
+
+        // The trader's live trade cfg path (items\trade\*.ltx, proto 50) —
+        // fetched for the trade-stock scope only; the join full-list sweep
+        // covers every stalker, whose mirrors keep their local fallback (same
+        // as the retired ALIFE_NPC_INVENTORY channel).
+        if (!npc_full_list)
+            if (lua_State* L = mgr->lua_state())
+            {
+                lua_getglobal(L, "xrr_get_trader_cfg");
+                if (lua_isfunction(L, -1))
+                {
+                    lua_pushnumber(L, id);
+                    if (xrr_lua_pcall(L, 1, 1, "xrr_get_trader_cfg"))
+                    {
+                        if (lua_isstring(L, -1))
+                            cfg = lua_tostring(L, -1);
+                        lua_pop(L, 1);
+                    }
+                }
+                else
+                    lua_pop(L, 1);
+            }
+    }
 
     XrrWriter w;
     u16 chunk_count = 0;
     u32 total = 0;
     u32 chunks = 0;
-    const size_t count_offset = 3;   // [id:u16][wire_kind:u8][count:u16]
+    size_t flags_pos = 0, count_pos = 0;
 
     auto begin_chunk = [&]() {
         w.buf.clear();
-        w.w_u16(id);
-        w.w_u8(wire_kind);
+        w.w_u8(static_cast<u8>(kind));
+        flags_pos = w.buf.size();
+        w.w_u8(static_cast<u8>(flags & ~XRR_SNAP_FINAL));
+        w.w_u32(id);
+        if (kind == XrrSnapKind::Npc)
+            w.w_u32(sync_uid);
+        count_pos = w.buf.size();
         w.w_u16(0);              // count placeholder
         chunk_count = 0;
     };
     auto flush_chunk = [&](bool last) {
         if (last)
-            w.buf[2] |= 0x08;    // final-chunk bit in the wire_kind byte
-        memcpy(w.buf.data() + count_offset, &chunk_count, 2);
-        XrrRpcDispatcher::send_reliable(peer_conn, XrrMsgType::CONTAINER_CONTENTS, w.buf);
+            w.buf[flags_pos] |= XRR_SNAP_FINAL;
+        memcpy(&w.buf[count_pos], &chunk_count, sizeof(u16));
+        mgr->send_rpc_to_conn(peer_conn, XrrMsgType::CONTAINER_SNAPSHOT, w.buf);
         ++chunks;
     };
     auto emit_snapshot = [&](const XrrItemSnapshot& snap) {
@@ -1643,14 +1819,8 @@ void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind,
 
     begin_chunk();
 
-    if (kind == 0)
+    if (kind == XrrSnapKind::Box)
     {
-        CInventoryBox* box = smart_cast<CInventoryBox*>(obj);
-        if (!box)
-        {
-            Msg("![xrRazom] send_container_contents: not a box id=%u", id);
-            return;
-        }
         for (u16 item_id : box->m_items)
         {
             CObject* itm_obj = Level().Objects.net_Find(item_id);
@@ -1661,28 +1831,47 @@ void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind,
         }
         flush_chunk(true);
     }
-    else
+    else if (kind == XrrSnapKind::Corpse)
     {
-        CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj);
-        if (!owner)
-        {
-            Msg("![xrRazom] send_container_contents: not an inventory owner id=%u", id);
-            return;
-        }
         for (PIItem item : owner->inventory().m_all)
         {
             if (!item || item->IsInvalid()) continue;
             emit_snapshot(XrrItemSnapshot::from_item(item));
         }
-        w.w_u32(static_cast<u32>(owner->get_money()));   // final chunk only
+        w.w_u32(static_cast<u32>(owner->get_money()));   // owner tail, final chunk only
         flush_chunk(true);
     }
+    else // Npc
+    {
+        // RUCK for trade stock — the trade UI lists exactly the trader's ruck;
+        // slotted (equipped/personal) items are not tradeable and the mirror's
+        // equipped weapon is owned by the mirror-weapon stream. m_all only for
+        // the join sweep, where the mirror spawns empty (see the header note).
+        const TIItemContainer& list = npc_full_list ? owner->inventory().m_all
+                                                    : owner->inventory().m_ruck;
+        for (PIItem item : list)
+        {
+            if (!item || item->IsInvalid()) continue;
+            emit_snapshot(XrrItemSnapshot::from_item(item));
+        }
+        w.w_u32(static_cast<u32>(owner->get_money()));   // owner tail, final chunk only
+        w.w_str(cfg.c_str());
+        flush_chunk(true);
 
-    Msg("[xrRazom] send_container_contents: id=%u kind=%u solicited=%d items=%u chunks=%u",
-        id, kind, solicited ? 1 : 0, total, chunks);
+        // Remember who holds a mirror of this trader's STOCK: a restock
+        // replaces it wholesale and has to reach exactly these peers
+        // (xrr_tick_restock_diffs). Trade-stock scope only — the join
+        // full-list sweep never registered recipients on the old channel
+        // either, and a restock only ever fires for traders being traded with.
+        if (!npc_full_list)
+            xrr_trade_note_stock_recipient(id, peer_conn);
+    }
+
+    Msg("[xrRazom] send_container_snapshot: id=%u kind=%u flags=0x%02X items=%u chunks=%u",
+        id, static_cast<u8>(kind), flags, total, chunks);
 }
 
-void xrr_broadcast_container_contents(u16 id, u8 kind)
+void xrr_broadcast_container_snapshot(u16 id, XrrSnapKind kind)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return;
@@ -1704,11 +1893,11 @@ void xrr_broadcast_container_contents(u16 id, u8 kind)
     for (const auto& p : pm->peers())
     {
         if (!pm->is_ready(p.netid)) { ++skipped; continue; }
-        xrr_send_container_contents(p.conn, id, kind);
+        xrr_send_container_snapshot(p.conn, kind, id);
         ++sent;
     }
-    Msg("[xrRazom] broadcast_container_contents: id=%u kind=%u peers=%u skipped_joining=%u",
-        id, kind, sent, skipped);
+    Msg("[xrRazom] broadcast_container_snapshot: id=%u kind=%u peers=%u skipped_joining=%u",
+        id, static_cast<u8>(kind), sent, skipped);
 }
 
 // ── Host-side container ARRIVAL hooks (stage 5c, §3.3) ──────────────────────
@@ -1736,7 +1925,7 @@ void xrr_on_box_item_added(u16 box_id, u16 item_id)
 // The hook corpses never had (§3.3). CAI_Stalker::OnEvent GE_OWNERSHIP_TAKE is
 // the box hook's exact twin; its absence is why xrr_on_weapon_magazine_unloaded
 // had to be hand-written as a seam. Corpses only: a LIVE stalker's inventory is
-// its own channel's business (ALIFE_NPC_INVENTORY), and per-item facts for
+// its own channel's business (CONTAINER_SNAPSHOT kind=Npc), and per-item facts for
 // every NPC pickup in the world would be noise no mirror can use.
 void xrr_on_npc_item_added(u16 npc_id, u16 item_id)
 {

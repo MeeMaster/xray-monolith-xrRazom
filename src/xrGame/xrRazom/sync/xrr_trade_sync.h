@@ -1,35 +1,58 @@
 #pragma once
 #include <steam/steam_api_common.h>
 #include <steam/isteamnetworkingsockets.h>
+#include "xrCore/_stl_extensions.h"
 
 struct XrrReader;
 struct XrrItemSnapshot;
+class  CInventoryOwner;
 
 // ── Outbound sends (peer → host) ────────────────────────────────────────────
 
+// Sends CONTAINER_OPEN kind=Npc (stage 6 — the former TRADER_STOCK request).
 void xrr_request_trader_stock(u16 local_npc_id);
 void xrr_send_trader_buy(u32 npc_host_id, const XrrItemSnapshot& snap);
 void xrr_send_trader_sell(u32 npc_host_id, const XrrItemSnapshot& snap);
 
-// ── Trader stock request/response ────────────────────────────────────────────
+// ── Npc-kind snapshot arrival (peer side, stage 6) ──────────────────────────
 
-// Host-side: serialize NPC's CInventory into a TRADER_STOCK_RESP message and
-// send to the requesting peer.
-//
-// `corrective` (Wave 2 Stage 4) sets flags bit1: this send is the recovery for
-// an id-addressed intent the host could not honour, so the peer must reconcile
-// it even inside the duplicate-response cooldown — the whole point is that the
-// peer's mirror is known to be wrong. Same role the container channel's
-// corrective contents send plays for TAKE/detach/unload.
-void xrr_send_trader_stock(HSteamNetConnection peer, u32 npc_host_id,
-                           bool corrective = false);
+// Final-chunk hand-off from xrr_receive_container_snapshot.
+// stock=true (trade-stock sets — the old TRADER_STOCK_RESP semantics):
+// cooldown gate (bypassed by `corrective` — the recovery for an id-addressed
+// intent the host could not honour, when the peer's mirror is KNOWN wrong),
+// local resolve (sync-uid → mirror, else the shared all.spawn id — static
+// CAI_Trader traders are never mirror-registered), queue on a miss, and the
+// trade-UI stock-pending handling.
+// stock=false (join full-list sets — the old ALIFE_NPC_INVENTORY semantics):
+// queued UNCONDITIONALLY on the uid-keyed pending queue, whose drain gives
+// the 2/frame throttle and the SETTLE window the mirror weapon arm waits on
+// — an immediate apply here is what minted duplicate weapons at the commit-2
+// gate. No cooldown, no synced-trader latch, no stock-pending consumption.
+void xrr_npc_snapshot_arrived(u32 host_id, u32 sync_uid,
+                              xr_vector<XrrItemSnapshot>&& items,
+                              u32 money, const char* cfg, size_t cfg_len,
+                              bool corrective, bool stock);
 
-// Peer-side: consumes one TRADER_STOCK_RESP chunk; on the final chunk (flags
-// bit0) reconciles the reassembled stock into the local NPC's CInventory and
-// returns true (false while more chunks are pending). open_trade_ui is
-// honoured only on the final chunk. flags bit1 (corrective) makes that
-// reconcile run even inside STOCK_RECONCILE_COOLDOWN_MS.
-bool xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui = true);
+// One Npc snapshot application onto a live local object (immediate stock
+// arrival or drained from the pending queue): trade profile, the unified
+// reconcile (kind=Npc), weapon re-assert. `stock` additionally stamps the
+// reconcile cooldown and the synced-trader latch — join full-list applies
+// must do neither (the latch would suppress the first-open stock solicit,
+// leaving the peer off the restock-recipient list while the host restocks).
+void xrr_apply_npc_snapshot(u16 local_id, u32 host_id,
+                            xr_vector<XrrItemSnapshot>& items,
+                            u32 money, const char* cfg, size_t cfg_len,
+                            bool stock);
+
+// Surplus-release mechanic for a LIVE NPC's inventory, used by the unified
+// reconcile's Npc release arm: synchronously detach (slot teardown + container
+// filters + parent clear) BEFORE queueing the async GE_DESTROY — a freed-but-
+// still-listed item is a UAF for the AI best-weapon evaluator.
+void xrr_npc_detach_destroy_items(CInventoryOwner* owner, const xr_vector<u16>& ids);
+
+// Remember peer as a recipient of this trader's stock (restock resync
+// targeting) — called by xrr_send_container_snapshot for ruck-scope Npc sends.
+void xrr_trade_note_stock_recipient(u16 npc_id, HSteamNetConnection peer);
 
 // ── Deferred trade UI open ──────────────────────────────────────────────────
 
@@ -82,11 +105,6 @@ void xrr_trade_set_stock_pending(bool v);
 bool xrr_trade_is_stock_pending();
 bool xrr_trade_is_synced(u32 host_id);
 
-// ── Deferred trader stock (mirror NPCs that spawn after stock message) ───────
-
-// Called every frame — applies pending stock once mirror NPCs appear.
-void xrr_tick_pending_trader_stock();
-
 // ── Host: restock resync (buy_supplies hook) ───────────────────────────────
 //
 // A restock REPLACES the trader's stock: buy_supplies → CPurchaseList::process
@@ -106,7 +124,7 @@ void xrr_tick_restock_diffs();
 // items that haven't materialized in CInventory yet).
 bool xrr_host_restock_pending(u16 npc_id);
 
-// Defer the TRADER_STOCK_RESP for this NPC until its restock resync processes,
+// Defer the stock snapshot for this NPC until its restock resync processes,
 // so a first-time requester gets the post-restock stock in one send instead of
 // a pre-restock snapshot it would have to reconcile twice.
 void xrr_host_defer_stock_send(u16 npc_id, HSteamNetConnection requester);

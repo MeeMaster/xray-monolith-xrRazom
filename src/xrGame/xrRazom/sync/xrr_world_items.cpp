@@ -1054,8 +1054,9 @@ static void drain_pending_creations()
         // A trader restock is a WHOLESALE REPLACEMENT (buy_supplies destroys the
         // ruck and respawns it), and a stream of creation facts over that reopens
         // ADOPT-OVER-RELEASED — the exact hazard that made the stage 4 gate
-        // replace the delta stream with a set reconcile (§2.4). TRADER_STOCK_RESP
-        // owns restocks; the seam stays out of them entirely.
+        // replace the delta stream with a set reconcile (§2.4). The stock
+        // snapshot (CONTAINER_SNAPSHOT kind=NPC) owns restocks; the seam stays
+        // out of them entirely.
         if (xrr_host_restock_pending(r->parent_id))
         {
             ++s_create_restock;

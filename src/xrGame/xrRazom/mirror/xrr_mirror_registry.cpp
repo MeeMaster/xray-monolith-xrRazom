@@ -202,7 +202,7 @@ void MirrorRegistry::move_to_dead(u32 host_id)
     const u16 client_id = it->second;
 
     // The mirror becomes a corpse — do NOT wipe its inventory here. The corpse keeps
-    // its items and reconcile_container (CONTAINER_CONTENTS, which the host defers
+    // its items and the set reconcile (CONTAINER_SNAPSHOT kind=Corpse, which the host defers
     // until the dropped weapon has physically left the NPC) is authoritative for
     // corpse loot: it keeps matched items, spawns host-only loot, and releases surplus
     // — including the active weapon the host dropped to the world via ITEM_SPAWN.

@@ -663,7 +663,7 @@ void containers(HSteamNetConnection conn, u64 netid)
         CInventoryBox* box = smart_cast<CInventoryBox*>(obj);
         if (!box || box->m_items.empty()) continue;
 
-        xrr_send_container_contents(conn, box->ID());
+        xrr_send_container_snapshot(conn, XrrSnapKind::Box, box->ID());
         ++count;
     }
     if (count > 0)
@@ -691,7 +691,9 @@ void traders(HSteamNetConnection conn, u64 netid)
             CInventoryOwner* owner = smart_cast<CInventoryOwner*>(trader);
             if (owner && !owner->inventory().m_all.empty())
             {
-                xrr_send_trader_stock(conn, trader->ID());
+                // Ruck scope: this is trader STOCK (registers the peer as a
+                // stock recipient for restock resyncs), not the join full-list.
+                xrr_send_container_snapshot(conn, XrrSnapKind::Npc, trader->ID());
                 ++count;
             }
         }

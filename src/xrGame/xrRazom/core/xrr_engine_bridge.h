@@ -840,7 +840,8 @@ bool xrr_is_peer_kinematic_prop(u16 id);
 bool xrr_npc_is_busy(u16 local_id);
 
 // Peer-side first-trade stock request (CUIGameSP::StartTrade). Returns true
-// when a TRADER_STOCK request was just sent — the caller must defer opening
+// when a stock request (CONTAINER_OPEN kind=Npc) was just sent — the caller
+// must defer opening
 // the trade UI (the stock response reopens it). False on host / solo /
 // already-synced NPC / a deferred open already in flight (deltas keep the
 // inventory current after the first sync).

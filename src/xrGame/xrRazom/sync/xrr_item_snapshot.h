@@ -6,8 +6,8 @@ struct XrrReader;
 class CInventoryItem;
 
 // Serializable snapshot of a single inventory item — wire format used by
-// CONTAINER_CONTENTS, CONTAINER_DELTA, TRADER_STOCK_RESP, TRADER_DELTA,
-// TRADER_BUY, TRADER_SELL, and ALIFE_NPC_INVENTORY.
+// CONTAINER_SNAPSHOT (all kinds) and the ITEM_INTENT ops that carry an item
+// (TAKE / PUT / DETACH_ADDON / UNLOAD / BUY / SELL / GIVE).
 //
 // Captures everything needed to re-create an item on the peer with the same
 // attached state the host sees: condition, magazine count + loaded ammo type,

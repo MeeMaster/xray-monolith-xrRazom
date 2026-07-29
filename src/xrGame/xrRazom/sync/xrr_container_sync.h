@@ -35,7 +35,7 @@ void xrr_tick_container_refresh();
 // Deferred item property queue — applies the snapshot (condition/ammo/uses/
 // addon_state/upgrades) to a newly spawned item once its game_object comes
 // online. The snapshot is moved into the queue. container_id (when the spawn
-// targets a box/corpse) lets xrr_reconcile_container count the in-flight spawn
+// targets a box/corpse) lets xrr_reconcile_set count the in-flight spawn
 // as already present, so back-to-back CONTENTS for the same container don't
 // double-spawn its items.
 // deadline_ms bounds how long an entry waits for its object to come online.
@@ -64,19 +64,52 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
                                            u16 parent_id,
                                            u16 xrr_requested_id = u16(-1));
 
-// CONTAINER_CONTENTS chunk reassembly — called from handle_container_contents
-// once per inbound chunk. Parses item_count snapshots into the per-container
-// pending buffer; on the final chunk (wire_kind bit 0x08) reads the corpse
-// money tail, runs xrr_reconcile_container over the accumulated set and
-// returns the total item count. Returns -1 while more chunks are pending.
-s32 xrr_container_contents_chunk(u16 host_id, bool is_corpse, bool last_chunk,
-                                 u16 item_count, XrrReader& rd);
+// ── The unified set statement (Wave 6 stage 6, plan §2.5) ───────────────────
+// One id-keyed reconcile for every container-like owner. The kind fixes the
+// census scope, the release scope and the owner tail — no boolean parameters:
+//
+//   kind    census                release scope     owner tail
+//   Box     CInventoryBox m_items == census          —
+//   Corpse  CInventoryOwner m_all == census          money + death_dropped
+//   Npc     CInventoryOwner m_all m_ruck ONLY        money
+//
+// The Npc release scope is what subsumes every exclusion the old trade and
+// NPC-inventory reconciles spelled out by name: the mirror's equipped weapon
+// (owned by the mirror-weapon stream), the registry-owned device_torch and the
+// outfit/helmet are all SLOTTED, so a ruck-only release scope never touches
+// them. A host item that pairs OUTSIDE the release scope is kept untouched
+// (the trade reconcile's `slotted` rule, generalized).
+enum class XrrSnapKind : u8
+{
+    Box    = 0,
+    Corpse = 1,
+    Npc    = 2,   // live CInventoryOwner (trader stock / join NPC inventory)
+};
 
-// Container reconciliation — called from xrr_container_contents_chunk on the
-// final chunk. is_corpse=true iterates CInventoryOwner::inventory() and syncs
-// money + death_dropped flag; is_corpse=false iterates CInventoryBox::m_items.
-void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items,
-                             bool is_corpse, u32 money);
+// CONTAINER_SNAPSHOT wire flag bits (the u8 flags byte, per chunk).
+constexpr u8 XRR_SNAP_FINAL      = 0x01;  // last chunk — reconcile runs now
+constexpr u8 XRR_SNAP_SOLICITED  = 0x02;  // answer to CONTAINER_OPEN (peer latches synced TTL)
+constexpr u8 XRR_SNAP_CORRECTIVE = 0x04;  // bypasses the peer's Npc reconcile cooldown
+constexpr u8 XRR_SNAP_TREASURE   = 0x08;  // Box only: fires "Stash found" on first take
+// Npc only — set by the emitter for ruck-scope (trade STOCK) sends. Selects
+// which retired channel's receive semantics apply: stock sets apply
+// immediately (cooldown + synced-trader latch + trade-UI pending, the old
+// TRADER_STOCK_RESP behavior); non-stock (join full-list) sets ALWAYS go
+// through the uid-keyed pending queue (2/frame throttle + the SETTLE window
+// the weapon arm waits on, the old ALIFE_NPC_INVENTORY behavior). The
+// commit-2 gate proved both halves are load-bearing: an immediate join apply
+// skipped the settle window and the weapon arm minted 22 duplicate weapons;
+// a join apply latching synced suppressed the first-open stock solicit and
+// the peer traded against a silently-restocked trader's stale ids.
+constexpr u8 XRR_SNAP_STOCK      = 0x10;
+
+// The unified reconcile — called with the reassembled COMPLETE snapshot set
+// (destructive: the surplus pass releases every in-scope id the host did not
+// list; it must never run on a partial set). local_id is already resolved to
+// a live local object of the matching kind. money is the owner tail for
+// Corpse/Npc (ignored for Box).
+void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
+                       xr_vector<XrrItemSnapshot>& host_items, u32 money);
 
 // Single-item container take/put intent — called from handle_container_delta.
 // action: 0=TAKE, 1=PUT.  kind: 0=inventory box, 1=corpse.
@@ -143,21 +176,32 @@ void xrr_force_destroy_object(u16 id);
 
 // ── Outbound sends ──────────────────────────────────────────────────────────
 
-// Peer → host: request full container contents (kind: 0 = box, 1 = corpse).
+// Peer → host: CONTAINER_OPEN for a box/corpse (kind: 0 = box, 1 = corpse).
+// The Npc-kind OPEN is sent by xrr_request_trader_stock (trade_sync).
 void xrr_request_container_contents(u16 id, u8 kind = 0);
 
-// Host → peer: serialize container and send to one peer.
-// The treasure wire bit (peer fires the host-authoritative "Stash found" on
-// first take) is derived here from treasure_manager.caches via the Lua
-// xrr_is_treasure_box predicate — every send path (solicited response, join
-// sweep, content push) carries it, not just the solicited one.
-// solicited: set when this is a response to a CONTAINER_REQUEST (peer marks
-// the container as synced and won't re-request on open).
-void xrr_send_container_contents(HSteamNetConnection peer_conn, u16 id, u8 kind = 0,
-                                 bool solicited = false);
+// Host → peer: serialize one container-like owner into chunked
+// CONTAINER_SNAPSHOT messages. `flags` takes XRR_SNAP_SOLICITED /
+// XRR_SNAP_CORRECTIVE; FINAL is stamped on the last chunk and the Box
+// TREASURE bit is derived here (via the Lua xrr_is_treasure_box predicate) so
+// every send path carries it, not just the solicited one.
+// npc_full_list (Npc only): list m_all instead of m_ruck — the join sweep's
+// scope, where the mirror spawns empty and must receive the equipped weapon +
+// outfit too. Trade-stock sends stay ruck-only: slotted items are not stock,
+// and listing the trader's equipped weapon would duplicate the one the
+// mirror-weapon stream already owns. The reconcile is identical either way —
+// the scope is a send-side choice, never a wire field.
+void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind,
+                                 u16 id, u8 flags = 0, bool npc_full_list = false);
 
-// Host → all peers: broadcast container contents.
-void xrr_broadcast_container_contents(u16 id, u8 kind = 0);
+// Host → all ready peers: broadcast one container's snapshot.
+void xrr_broadcast_container_snapshot(u16 id, XrrSnapKind kind);
+
+// Peer: one inbound CONTAINER_SNAPSHOT chunk — accumulate per (kind, id); on
+// the FINAL chunk read the owner tail, resolve the local object per kind and
+// run the unified reconcile (Npc kind hands off to xrr_npc_snapshot_arrived,
+// which may queue for a mirror that is not online yet).
+void xrr_receive_container_snapshot(lua_State* L, XrrReader& rd);
 
 // ── Deferred box send (host-side) ───────────────────────────────────────────
 // After try_spawn_treasure, items need one alife update tick to appear in

@@ -374,10 +374,6 @@ public:
     void rpc_npc_died(u32 host_id);
     void rpc_peer_npc_killed(u32 sync_uid);   // peer→host; host resolves uid to its current id
     void send_npc_weapon_change(u32 host_id, pcstr section, u8 slot);
-    // Send full inventory for a mirrored NPC. payload is a binary list of
-    // XrrItemSnapshot entries: w_u16(count) then count * snapshot blobs.
-    void send_npc_inventory(u64 peer_netid, u32 host_id, u16 client_id,
-                            const xr_vector<u8>& payload);
     // Send grenade throw event to all peers (host → all peers).
     // grenade_id is the host-side flying CGrenade entity id so peers can
     // record host_id ↔ peer_local_id in xrr_grenade_link after mirror spawn.
@@ -489,8 +485,9 @@ public:
             { return m_dummies.consume_proxy_weapon(proxy_id, out_slot, out_section); }
 
     // Join-time bulk: walks Level().Objects, sends ALIFE_ONLINE_BULK + per-stalker
-    // ALIFE_NPC_INVENTORY to a single peer. Replaces Lua emit_online_entities_to_peer
-    // and send_inventories_to_peer. Called from Lua OnClientReady.
+    // CONTAINER_SNAPSHOT kind=Npc (full list) to a single peer. Replaces Lua
+    // emit_online_entities_to_peer and send_inventories_to_peer. Called from
+    // Lua OnClientReady.
     void    emit_join_sync_to(u64 peer_netid);
 
     // Spawn / release the peer's host-side avatar (proxy stalker). Replaces the
@@ -971,9 +968,12 @@ private:
     XrrPlayerDummyRegistry   m_dummies;
     XrrNpcInventoryQueue     m_npc_inv_queue;
 public:
-    void queue_npc_inventory(u32 sync_uid, xr_vector<u8> payload)
+    void queue_npc_inventory(u32 sync_uid, u32 host_id,
+                             xr_vector<XrrItemSnapshot> items, u32 money, xr_string cfg,
+                             bool stock)
     {
-        m_npc_inv_queue.queue(sync_uid, std::move(payload));
+        m_npc_inv_queue.queue(sync_uid, host_id, std::move(items), money, std::move(cfg),
+                              stock);
     }
     // True while an inventory snapshot for this NPC (keyed by never-recycled sync-uid)
     // is still queued. The mirror weapon arm waits on this so a join NPC equips the

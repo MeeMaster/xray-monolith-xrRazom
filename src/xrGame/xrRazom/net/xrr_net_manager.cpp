@@ -865,7 +865,6 @@ void XrrNetManager::update(lua_State* L)
         xrr_world_items_update();
         xrr_npc_lock_tick();
         xrr_tick_trade_open();
-        xrr_tick_pending_trader_stock();
         xrr_tick_restock_diffs();
         xrr_probe_zone_end(XPZ_POLLS);
     }
@@ -1297,7 +1296,7 @@ void XrrNetManager::send_rpc_all_except(HSteamNetConnection exclude, XrrMsgType 
     conns.reserve(m_players.peers().size());
     // is_ready as well as the exclude: a peer still inside its join handshake
     // must not receive deltas ahead of its own bulk snapshot (see the gate in
-    // xrr_broadcast_container_contents). It gets the authoritative state from
+    // xrr_broadcast_container_snapshot). It gets the authoritative state from
     // sync_join_all instead. Matches send_rpc_all / send_rpc_all_unreliable.
     for (const auto& p : m_players.peers())
         if (p.conn != exclude && m_players.is_ready(p.netid)) conns.push_back(p.conn);

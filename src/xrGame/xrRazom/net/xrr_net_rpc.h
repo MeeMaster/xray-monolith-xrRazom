@@ -186,7 +186,11 @@ enum class XrrMsgType : u8
     ALIFE_NPC_STATE_BULK    = 0x3D,  // per-tick delta state for online stalkers/monsters
     ALIFE_NPC_SCRIPT_ANIM   = 0x3E,  // NPC play_cycle / add_animation event (sentinel flags 0xFF/0xFE/0xFD reuse it)
     ALIFE_NPC_WEAPON_CHANGE = 0x3F,  // NPC active weapon section changed
-    ALIFE_NPC_INVENTORY     = 0x40,  // full inventory sync for a mirrored NPC
+    // Retired Wave 6 stage 6 (was ALIFE_NPC_INVENTORY, the join-time full
+    // inventory for a mirrored NPC): folded into CONTAINER_SNAPSHOT (0xA8)
+    // kind=NPC — same snapshot list, now chunked, id-keyed set reconcile
+    // instead of clear+respawn. Slot kept in place; nothing is ever renumbered.
+    XRR_RETIRED_0x40        = 0x40,
     GRENADE_THROW           = 0x41,  // NPC grenade throw event
     NPC_DIED                = 0x42,  // NPC died — peer ragdolls mirror via Die()
     PEER_NPC_KILLED         = 0x43,  // peer → host: peer killed an NPC (host_id), host triggers death
@@ -219,8 +223,12 @@ enum class XrrMsgType : u8
     NPC_LOCK              = 0x4A,  // peer → host: request exclusive dialog with NPC
     NPC_LOCK_RESULT       = 0x4B,  // host → peer: grant/deny (+ NPC pstor snapshot on grant, proto 36)
     NPC_UNLOCK            = 0x4C,  // peer → host → all: release NPC dialog lock
-    TRADER_STOCK          = 0x4D,  // peer → host: request trader inventory
-    TRADER_STOCK_RESP     = 0x4E,  // host → peer: full NPC inventory snapshot + trade cfg path (proto 50)
+    // Retired Wave 6 stage 6 (were TRADER_STOCK / TRADER_STOCK_RESP): the
+    // request folded into CONTAINER_OPEN (0xA9) kind=NPC, the response into
+    // CONTAINER_SNAPSHOT (0xA8) kind=NPC — money + trade cfg ride the final
+    // chunk's owner tail. Slots kept in place; nothing is ever renumbered.
+    XRR_RETIRED_0x4D      = 0x4D,
+    XRR_RETIRED_0x4E      = 0x4E,
     // Retired Wave 6 stage 6 (were TRADER_BUY / TRADER_SELL): folded into
     // ITEM_INTENT ops BUY / SELL — same payloads. Slots kept in place.
     XRR_RETIRED_0x4F      = 0x4F,
@@ -228,8 +236,8 @@ enum class XrrMsgType : u8
     TRADER_DELTA          = 0x51,  // RETIRED (5d, proto 67) — slot kept for numbering. Trade
                                    // transfers ride ITEM_MOVE (ownership seam, sender-excluded);
                                    // trader money + the live-NPC inventory class stay on the
-                                   // stock bulk (TRADER_STOCK_RESP), which NPC_LOCK serializes
-                                   // access to.
+                                   // stock bulk (CONTAINER_SNAPSHOT kind=NPC since stage 6),
+                                   // which NPC_LOCK serializes access to.
     RELATION_SYNC         = 0x52,  // host → peer: community goodwill + rep/rank after cascade
 
     // --- Map / PDA / notifications ---
@@ -249,8 +257,11 @@ enum class XrrMsgType : u8
 
     // --- Containers / world items / world objects / interactables ---
     INTERACT              = 0x5A,  // door/campfire/button activate (paired with JOIN_INTERACTABLES)
-    CONTAINER_REQUEST     = 0x5B,  // peer → host: request full box contents on open
-    CONTAINER_CONTENTS    = 0x5C,  // host → peer: full inventory box item list
+    // Retired Wave 6 stage 6 (were CONTAINER_REQUEST / CONTAINER_CONTENTS):
+    // folded into CONTAINER_OPEN (0xA9) / CONTAINER_SNAPSHOT (0xA8) kinds
+    // box+corpse. Slots kept in place; nothing is ever renumbered.
+    XRR_RETIRED_0x5B      = 0x5B,
+    XRR_RETIRED_0x5C      = 0x5C,
     // Retired Wave 6 stage 6 (was CONTAINER_DELTA, by then peer → host intent
     // only): its four sub-actions folded into ITEM_INTENT ops TAKE / PUT /
     // DETACH_ADDON / UNLOAD (the leading action byte became the op byte, the
@@ -984,6 +995,35 @@ enum class XrrMsgType : u8
     //   SLOT / PLACE are never carried — the avatar's visible loadout belongs
     //   to the equip channel (same rule xrr_mutate_avatar_item follows).
     ITEM_STATE            = 0xA7,
+
+    // ── Container set statements, Wave 6 stage 6 ──
+    // CONTAINER_SNAPSHOT — host → peer, reliable, chunked at
+    //   XRR_BULK_CHUNK_BYTES: the authoritative full contents of ONE
+    //   container-like owner. A SET statement, not a fact stream (§2.4 of the
+    //   wave-6 plan): its value is the surplus-release pass — "and nothing
+    //   else is in here" — and its id-keyed spawn-before-destroy pairing is
+    //   what makes wholesale replacement (a trader restock) safe over recycled
+    //   ids. Absorbs CONTAINER_CONTENTS (0x5C), TRADER_STOCK_RESP (0x4E) and
+    //   ALIFE_NPC_INVENTORY (0x40). The destructive reconcile runs only on the
+    //   reassembled COMPLETE set (FINAL flag).
+    //   Per chunk: u8 kind (0=box 1=corpse 2=npc), u8 flags (0x01 FINAL,
+    //   0x02 SOLICITED, 0x04 CORRECTIVE, 0x08 TREASURE, 0x10 STOCK — npc
+    //   ruck-scope trade stock, selects the old TRADER_STOCK_RESP receive
+    //   semantics vs the old ALIFE_NPC_INVENTORY always-queue), u32 cont_id,
+    //   [kind=npc only: u32 sync_uid], u16 count, count × XrrItemSnapshot.
+    //   Final-chunk tail: u32 money (corpse+npc), str trade cfg path (npc).
+    //   kind=npc addressing carries BOTH keys: sync_uid resolves mirrors
+    //   (never-recycled — the deferred queue's safety key), cont_id resolves
+    //   static all.spawn traders (never mirror-registered).
+    CONTAINER_SNAPSHOT    = 0xA8,
+    // CONTAINER_OPEN — peer → host, reliable: "I am opening this container,
+    //   send me its authoritative contents". Kind survives the collapse
+    //   because host prep genuinely differs per arm: box loot generation
+    //   (poll-send for content treasures), corpse loot generation (deferred
+    //   send), NPC_LOCK-gated trader stock prep + restock defer. Absorbs
+    //   CONTAINER_REQUEST (0x5B) and TRADER_STOCK (0x4D).
+    //   Payload: u8 kind, u32 cont_id (host-side id).
+    CONTAINER_OPEN        = 0xA9,
 };
 
 // Reason byte for ITEM_REMOVE.
