@@ -880,6 +880,13 @@ static void handle_request_inventory()
 //   ADD:    XrrItemSnapshot + u8 slot + u8 place
 //   REMOVE: u8 reason (XrrInvRemoveReason)
 //   MUTATE: u16 field_mask + per-bit fields in InvFieldMask order
+
+// Line cap for the REMOVE no-op diagnostic below — the same shape as the
+// creation/state drop caps in xrr_world_items.cpp. Session-scoped: this is a
+// question about one investigation, not a running counter.
+static u32 s_inv_remove_noop_lines = 0;
+static constexpr u32 XRR_INV_REMOVE_MAX_LINES = 40;
+
 static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
 {
     const u8  op  = rd.r_u8();
@@ -925,13 +932,28 @@ static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
         it.slot           = slot;
         it.place          = place;
         mgr->peer_db().on_item_add(nick.c_str(), pid, it);
-        // Stage 2: a ground pickup already moved the entity into the avatar
-        // (PLAYER_ITEM_PICKUP rides just ahead of this on the same reliable
-        // stream). The ENTITY half is done — this is the record half, without
-        // which the item dies with the avatar at the next level transition and
-        // the equip channel fallback-spawns a duplicate of it.
         if (item_id != u16(-1) && avatar_id != u16(-1))
-            xrr_record_avatar_item(sender_netid, avatar_id, item_id, it);
+        {
+            // Two dispositions, and which one applies is decided by whether the
+            // ENTITY is already here.
+            //
+            // Held — a ground pickup moved it into the avatar already
+            // (PLAYER_ITEM_PICKUP rides just ahead of this on the same reliable
+            // stream), as did the container / trade / gift channels. This is
+            // then the record half alone, without which the item dies with the
+            // avatar at the next level transition and the equip channel
+            // fallback-spawns a duplicate of it.
+            //
+            // Not held — the peer made this item inside its own inventory and
+            // nothing on the host ever would. Promote it, or the avatar's real
+            // inventory silently falls behind the peer's. The promotion writes
+            // the record itself: its entity is still queued, so the held-guard
+            // xrr_record_avatar_item applies would drop the entry.
+            if (xrr_avatar_holds_item(avatar_id, item_id))
+                xrr_record_avatar_item(sender_netid, avatar_id, item_id, it);
+            else
+                xrr_promote_peer_item_into_avatar(sender_netid, avatar_id, item_id, snap, it);
+        }
         break;
     }
     case 1:  // REMOVE
@@ -942,7 +964,23 @@ static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
         // this becomes a no-op — which is what Stages 2-4 rely on.
         if (item_id != u16(-1))
         {
-            xrr_destroy_avatar_item(avatar_id, item_id, reason);
+            // The no-op leg is diagnosed, not silent. It is the expected outcome
+            // when a preceding intent already re-homed the entity (a drop
+            // transfer, a container put) — but it is ALSO what a stale id looks
+            // like, and the 2026-07-29 detach investigation could not tell the
+            // two apart because nothing on this path logs unless it acts. The
+            // pre-5c weapon-swap ghost (a released clone-source still sitting
+            // inside the avatar) is exactly this question.
+            if (!xrr_destroy_avatar_item(avatar_id, item_id, reason)
+                && avatar_id != u16(-1)
+                && s_inv_remove_noop_lines < XRR_INV_REMOVE_MAX_LINES)
+            {
+                ++s_inv_remove_noop_lines;
+                CSE_Abstract* se = xrr_server_entity(item_id);
+                Msg("[xrRazom][diag] InvRemove no-op: '%s' id=%u reason=%u — avatar %u does not "
+                    "hold it (entity %s, parent %d)", nick.c_str(), item_id, (u32)reason,
+                    avatar_id, se ? se->s_name.c_str() : "<none>", se ? int(se->ID_Parent) : -1);
+            }
             // Out of the peer's hands either way — destroyed above, or moved
             // elsewhere by the intent that preceded this (a drop transfer). The
             // record must not re-materialise it into the next avatar.

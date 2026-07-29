@@ -353,6 +353,19 @@ void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state);
 void xrr_on_weapon_addon_attached(u16 weapon_id, u8 new_addon_state,
                                    u16 consumed_item_id);
 
+// Called from CWeaponMagazined::Detach / CWeaponMagazinedWGrenade::Detach after
+// the scope/silencer/GL bit has been cleared and before the base class spawns
+// the detached addon back into the owner. The attach counterpart's mirror image,
+// and it was missing: without it a peer's own in-place detach never told the
+// host the bit dropped, so the host's ENTITY kept a stale addon_state (what a
+// host save serializes and what a corpse search shows). Invisible on the held
+// weapon because PLAYER_EQUIPPED carries addon_state itself — which is exactly
+// why it went unnoticed.
+// Only the bitfield: the addon that reappears in the owner's inventory is a
+// CREATION, and it rides its own channel (peer → INV_ITEM_OP ADD, host → the
+// stage 5c creation seam). No-op outside an active session / for non-actor items.
+void xrr_on_weapon_addon_detached(u16 weapon_id, u8 new_addon_state);
+
 // Called from inventory::upgrade::Manager::upgrade_install after a
 // successful add_upgrade — but only for fresh installs (loading == false).
 // Save loads + XrrItemSnapshot::apply_to call upgrade_install with

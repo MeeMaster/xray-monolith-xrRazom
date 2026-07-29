@@ -1529,6 +1529,7 @@ bool CWeaponMagazined::Detach(const char* item_section_name, bool b_spawn_item)
 			SetZoomTypeAndParams(0);
 		}
 
+		xrr_on_weapon_addon_detached(ID(), m_flagsAddOnState);	// xrRazom
 		return CInventoryItemObject::Detach(item_section_name, b_spawn_item);
 	}
 	else if (m_eSilencerStatus == ALife::eAddonAttachable &&
@@ -1543,6 +1544,7 @@ bool CWeaponMagazined::Detach(const char* item_section_name, bool b_spawn_item)
 
 		UpdateAddonsVisibility();
 		InitAddons();
+		xrr_on_weapon_addon_detached(ID(), m_flagsAddOnState);	// xrRazom
 		return CInventoryItemObject::Detach(item_section_name, b_spawn_item);
 	}
 	else if (m_eGrenadeLauncherStatus == ALife::eAddonAttachable &&
@@ -1557,6 +1559,7 @@ bool CWeaponMagazined::Detach(const char* item_section_name, bool b_spawn_item)
 
 		UpdateAddonsVisibility();
 		InitAddons();
+		xrr_on_weapon_addon_detached(ID(), m_flagsAddOnState);	// xrRazom
 		return CInventoryItemObject::Detach(item_section_name, b_spawn_item);
 	}
 	else

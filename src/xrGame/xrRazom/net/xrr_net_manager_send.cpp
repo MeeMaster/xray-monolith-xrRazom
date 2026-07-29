@@ -1349,12 +1349,22 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
         return;
     }
 
-    // Peer-to-peer gift (RMB "Send To" submenu): send_peer_give_item marked
-    // this item just before destroying it locally.  Skip the world-spawn
-    // channel — the item is materialising in the recipient's inventory, not
-    // dropping to the ground.  INV_ITEM_OP REMOVE still fires from the
-    // alife-release bridge so host's PeerDb drops the entry.
+    // Peer-to-peer gift (RMB "Send To" submenu): send_peer_give_item marks the
+    // item before it sends the intent. Skip the world-spawn channel — the item
+    // is going to the recipient, not to the ground.
     if (xrr_is_send_to_peer_transfer(obj_id))
+    {
+        mgr->rpc_inv_item_remove(peer_item_id, XRR_INV_RM_TRANSFERRED);
+        return;
+    }
+
+    // The verb is detaching this item from our own actor because the HOST said
+    // so (a gift we sent, now answered; any future host-stated move out of our
+    // inventory). It is a possession change, not a drop — answering with
+    // PLAYER_ITEM_DROP would ask the host to put on the ground the item it just
+    // handed to someone else. PeerDb still needs the REMOVE: the item has left
+    // this peer's inventory either way.
+    if (xrr_verb_is_moving_own_item(obj_id))
     {
         mgr->rpc_inv_item_remove(peer_item_id, XRR_INV_RM_TRANSFERRED);
         return;
@@ -1672,6 +1682,27 @@ void xrr_on_weapon_addon_attached(u16 weapon_id, u8 new_addon_state,
     mgr->rpc_inv_item_remove(static_cast<u32>(consumed_item_id), XRR_INV_RM_CONSUMED);
 }
 
+// ── Engine-bridge: weapon addon detached (CWeaponMagazined::Detach) ─────────
+// The attach seam's mirror image, and the only one of the pair that was never
+// wired. Just the bitfield: the addon the base class spawns back into the owner
+// is a creation, and both machines already have a channel for that (the peer's
+// OnItemTake → INV_ITEM_OP ADD, the host's stage 5c creation seam). This is why
+// the SECTION-SWAP detach and the IN-PLACE detach need different plumbing —
+// §3.4 of the wave 6 plan is the same split seen from the engine side.
+
+void xrr_on_weapon_addon_detached(u16 weapon_id, u8 new_addon_state)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+    if (!xrr_actor_owned_item(weapon_id)) return;
+    if (mgr->is_host())
+    {
+        xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
+        return;
+    }
+    mgr->rpc_inv_item_mutate_addon_state(static_cast<u32>(weapon_id), new_addon_state);
+}
+
 // ── Engine-bridge: item upgrade installed (mechanic) ────────────────────────
 
 void xrr_on_item_upgrade_installed(u16 item_id)
@@ -1857,8 +1888,22 @@ void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id)
         if (cur == actor_id)
         {
             // Server-side destruction (workshop ingredient, depleted toolkit,
-            // degrade-to-zero, absorbed addon) — the entity genuinely died.
+            // degrade-to-zero, absorbed addon, the pre-swap weapon a
+            // `menu_scope` detach clones away from) — the entity genuinely died.
             mgr->rpc_inv_item_remove(static_cast<u32>(item_id), XRR_INV_RM_DEPLETED);
+            // The send side of the 2026-07-29 ghost question. The host logs the
+            // REMOVE only when it destroys something, so "no line" there was
+            // ambiguous between "never sent" and "arrived and no-op'd"; this
+            // half disambiguates it. Capped — an ammo aggregation pass releases
+            // boxes in bursts.
+            static u32 s_release_lines = 0;
+            if (s_release_lines < 40)
+            {
+                ++s_release_lines;
+                CSE_Abstract* se = ai().alife().objects().object(item_id, true);
+                Msg("[xrRazom][diag] InvRemove sent: id=%u sec=%s parent=%u (hops=%d)",
+                    item_id, se ? se->s_name.c_str() : "<gone>", parent_id, hops);
+            }
             return;
         }
         CSE_Abstract* p = ai().alife().objects().object(cur, true);
@@ -2126,8 +2171,7 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
             moved = xrr_transfer_item(item_id, static_cast<u16>(avatar_h),
                                       nullptr, &snap);
         if (moved)
-            send_gift_item_move(item_id, static_cast<u16>(avatar_h),
-                                target_netid, /*giver_netid=*/0);
+            send_gift_item_move(item_id, static_cast<u16>(avatar_h), target_netid);
         else
             Msg("![xrRazom][send-to] gift %s(%u) -> avatar of %llu could not be transferred "
                 "— destroying our copy, recipient spawns its own",
@@ -2140,9 +2184,24 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
         send_to_host_reliable(XrrMsgType::PEER_GIVE_ITEM, w.buf);
     }
 
-    // online → GE_DESTROY (engine destroys the CObject + frees the id), offline
-    // → release. A raw release on an online item would orphan the live CObject.
-    if (!moved)
+    // HOST ONLY. This is the host's own fallback for a transfer it tried and
+    // could not complete (recipient avatar not live) — it owns the entity, so
+    // destroying it is a decision it is entitled to make.
+    //
+    // The peer arm used to land here too, unconditionally, and that was the
+    // defect: a peer destroyed its copy the moment it clicked "Send To",
+    // before the host had transferred anything or said a word. The host's
+    // handler DOES do the right thing — xrr_transfer_item on the shared entity,
+    // then send_gift_item_move — but it had to skip the giver ("its copy is
+    // already destroyed"), so the giver ended up with no entity for an item it
+    // now had to mirror, and every later fact about it was refused. Same class
+    // as the optimistic detach release stage 5c deleted.
+    //
+    // The peer now does NOTHING locally: it sends the intent and applies the
+    // ITEM_MOVE that comes back, exactly like a drop or a container put (both
+    // of which already keep their local entity alive — audited 2026-07-29,
+    // this was the only send seam that destroyed).
+    if (m_is_host && !moved)
     {
         if (const CALifeSimulator* alife_const = ai().get_alife())
         {
@@ -2159,7 +2218,7 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
 // destination field is XRR_ITEM_DEST_SELF because its own avatar has no local
 // resolution; everyone else resolves the real destination id.
 void XrrNetManager::send_gift_item_move(u16 item_id, u16 dest_id,
-                                        u64 recipient_netid, u64 giver_netid)
+                                        u64 recipient_netid)
 {
     if (!m_is_host) return;
 
@@ -2188,10 +2247,16 @@ void XrrNetManager::send_gift_item_move(u16 item_id, u16 dest_id,
     const xr_vector<u8> self_buf  = build(XRR_ITEM_DEST_SELF);
     const xr_vector<u8> other_buf = build(dest_id);
 
+    // The giver is NOT skipped. It used to be — it had already destroyed its own
+    // copy before this message existed, so the fact had nothing to act on. Now
+    // that the peer arm does nothing locally, the giver is the machine that most
+    // needs this: it still holds the item and this is the only thing that tells
+    // it the item is no longer its own. Applying it re-parents its entity into
+    // the recipient's local avatar mirror — a possession change stated by the
+    // authority, which is why xrr_move_item takes host_stated on that path.
     for (const auto& p : m_players.peers())
     {
         if (!m_players.is_ready(p.netid)) continue;
-        if (giver_netid != 0 && p.netid == giver_netid) continue;
         m_rpc.send_reliable(p.conn, XrrMsgType::ITEM_MOVE,
                             p.netid == recipient_netid ? self_buf : other_buf);
     }

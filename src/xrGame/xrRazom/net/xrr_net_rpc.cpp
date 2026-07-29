@@ -642,15 +642,32 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
             // reliable lane), so its existing copy is re-homed before the gift
             // handler's presence check; third machines re-parent their copy
             // out of the giver's avatar mirror instead of keeping a ghost.
-            // The giver is skipped — its copy is already destroyed.
+            // The GIVER gets it too now: it kept its copy (the peer arm no
+            // longer destroys on send), so this fact is the only thing that
+            // moves the item out of its own inventory — and the only one
+            // entitled to, since the host is the authority for possession.
             mgr->send_gift_item_move(snap.item_id, dst,
-                                     host_is_recipient ? 0 : target_netid,
-                                     sender_netid);
+                                     host_is_recipient ? 0 : target_netid);
         }
-        else if (snap.item_id != u16(-1))
-            Msg("![xrRazom][send-to] gift %s(%u) from %llu: no avatar-held entity to transfer "
-                "(giver avatar %u, dst %u) — recipient falls back to a local spawn",
+        else
+        {
+            // The host could not perform the possession change, so it did not
+            // happen. The giver keeps its item — it no longer destroys its copy
+            // on send, so refusing here is a consistent state and relaying the
+            // gift anyway would DUPLICATE the item (giver keeps one, recipient
+            // spawns another). The old "recipient falls back to a local spawn"
+            // was only safe because the giver had already destroyed its copy
+            // optimistically, which is the very thing this seam stopped doing.
+            //
+            // Rare by construction since the avatar's inventory became real
+            // (join materialise + the INV_ITEM_OP ADD promotion): this fires
+            // only when the avatar genuinely does not hold the named entity, or
+            // the destination is not live.
+            Msg("![xrRazom][send-to] gift %s(%u) from %llu REFUSED: no avatar-held entity to "
+                "transfer (giver avatar %u, dst %u) — the giver keeps it, nothing relayed",
                 snap.section.c_str(), snap.item_id, sender_netid, giver_avatar, dst);
+            return;
+        }
 
         // Host is the recipient when target == 0 (sender-side host-as-host
         // sentinel) OR when target equals the host's own snetid (peer-side

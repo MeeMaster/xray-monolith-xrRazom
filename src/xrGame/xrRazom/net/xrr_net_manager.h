@@ -243,12 +243,11 @@ public:
     // the fact channel. Per-recipient destination rewrite (the vanilla-MP
     // ASPLAYER trick): the recipient gets XRR_ITEM_DEST_SELF (it cannot
     // resolve its own avatar's host id), every other peer gets `dest_id` and
-    // resolves it through its registries. The giver peer is skipped (its copy
-    // was destroyed on send; the move would only no-op). recipient_netid = 0
-    // when the host itself is the recipient; giver_netid = 0 when the host is
-    // the giver. Host-only.
-    void send_gift_item_move(u16 item_id, u16 dest_id,
-                             u64 recipient_netid, u64 giver_netid);
+    // resolves it through its registries. EVERY peer is sent to, the giver
+    // included — it no longer destroys its copy on send, so this fact is what
+    // moves it out of the giver's own hands. recipient_netid = 0 when the host
+    // itself is the recipient. Host-only.
+    void send_gift_item_move(u16 item_id, u16 dest_id, u64 recipient_netid);
 
     // Reflexive-broadcast guard. The info-portion receive handler sets this
     // around its local db.actor:give/disable_info_portion call so the engine

@@ -227,6 +227,93 @@ re-sending the whole container**. That is the growth law in its purest form, and
 `ITEM_STATE` is the one message that breaks it. It reuses `InvFieldMask`
 verbatim (`xrr_net_rpc.h:985-1003`) — same 11 bits, same ascending-order rule.
 
+#### 2.2a `INV_ITEM_OP` **is** `ITEM_INTENT` — settle the name in stage 6
+
+Raised by the user after the 5c gate, and it holds up: three of `INV_ITEM_OP`'s
+four ops are the same verbs as the fact family, one direction earlier.
+
+| peer → host (`INV_ITEM_OP`) | host → all |
+| --- | --- |
+| `ADD` | `ITEM_SPAWN(parent)` |
+| `REMOVE` | `ITEM_REMOVE` |
+| `MUTATE` | `ITEM_STATE` |
+| *(none)* | `ITEM_MOVE` |
+
+The MUTATE row was already conceded above — §2.2 calls the two "the same
+operation in opposite directions", and 5c made them share ONE codec
+(`xrr_read_inv_fields` / `xrr_write_inv_fields`) so the field order could not
+drift. The 5c follow-up then tightened the ADD row the same way: ADD used to be
+pure bookkeeping (PeerDb only), and now it CAUSES an entity via
+`xrr_promote_peer_item_into_avatar`, whose creation seam emits the matching
+`ITEM_SPAWN`. That is intent → host acts → fact, exactly the shape §5/B gives
+detach / unload / disassemble.
+
+**They are still two channels, and the reasons are structural, not historical:**
+
+1. **Authority.** `ITEM_*` are the host's statements about entities it owns.
+   `INV_ITEM_OP` is a peer's report about its own inventory, which is
+   peer-authoritative — duty 7 makes `xrr_apply_item_state` refuse any fact
+   aimed at the local actor's items. Same verbs over two authority domains.
+2. **The missing row is the proof.** There is no `INV_ITEM_OP` MOVE, because a
+   move needs two endpoints and an entity that already exists — that is the
+   verb's job (§1). ADD/REMOVE speak about existence *within one owner*; MOVE
+   speaks about the boundary between owners.
+3. **The field sets differ.** `INV_ITEM_OP` carries `SLOT` / `PLACE`;
+   `ITEM_STATE` structurally cannot — `XrrItemSnapshot` has no such members and
+   `xrr_write_inv_fields` skips those two bits deliberately (the equip channel
+   owns the visible loadout). One mask, two field sets.
+
+**So the work for stage 6 is naming, not collapsing.** The enum should read
+`ITEM_INTENT` (the name §4/§7-stage-7 already uses) so the intent/fact split is
+legible from the vocabulary instead of being reconstructed from two handler
+files. Stage 6 is where it belongs — it already opens this area to delete
+`write_item_fields` / `XrrWorldItemWire`, and a rename is a wire-compat change
+that should ride a bump it is already paying for. **Do not treat the overlap as
+duplication and try to delete one side** — the peer would then either lose
+authority over its own pockets or gain it over the world.
+
+One thing that looks like redundancy and is not: a peer's mutate crosses the
+wire twice (`INV_ITEM_OP` up, `ITEM_STATE` out to the others). That is a star
+topology relaying one change, not two systems doing one job.
+
+#### 2.2b `0` is a RELATIVE id and must stop appearing on the wire — stage 6
+
+User's framing, and it generalises past the bug that prompted it: **`0` is not a
+shared id at all.** It means "this machine's actor" — the engine spawns the actor
+first on every machine and vanilla bakes it in (`AC_ID = 0`, `_g.script:51`).
+Every other id in the protocol is either shared (items), registry-resolved
+(mirrors, avatars, stashes) or universal (`0xFFFF` = world). `0` is the single
+exception, and putting it on the wire is ambiguous **by construction**: a host
+naming its own actor and a peer reading its own actor produce the same number.
+
+It has now bitten twice — the `ITEM_MOVE` shortcut of §7.14 (every gift-to-host
+swallowed on the giver), and the `device_pda` id collisions the pickup handler
+carries a comment about. Today's answer is discipline: *resolve through the
+registries, never identity-first*. Discipline is what failed.
+
+**Rejected: give the host actor a real reserved id.** The actor's id is 0 by
+engine construction and `AC_ID` is referenced across the base scripts, so
+changing it is fighting the engine. A reserved-but-empty id would also need
+lifetime care across world reloads (the hazard `xrr_forget_gear_reservations`
+exists for — a stale reservation freed into a rebuilt generator corrupts the
+heap), and it would need host-side 0↔alias translation on every send and
+receive: a one-row `mirror_map`, the concept Wave 4 deleted.
+
+**Adopt instead: a sentinel, the pattern already in the tree.**
+`XRR_PARENT_HOST_ACTOR` (0xFFFD), symmetric with `XRR_ITEM_DEST_SELF` (0xFFFE)
+and `XRR_AIM_TARGET_SELF`. The host substitutes it wherever it names its own
+actor as a parent or destination; peers resolve it through the dummy registry
+they already have (the host player registers there at host id 0). No
+reservation, no translation table, no engine change — and the ambiguity becomes
+**inexpressible** rather than merely avoided, which is the difference between
+defense by construction and defense by discipline.
+
+Belongs in stage 6 because it is a wire-semantics change (proto bump) plus an
+audit of every send site that can carry the host actor as a parent/dest —
+stage 6 pays for both anyway, and it pairs with the `ITEM_INTENT` rename above.
+Deliberately NOT done during the 5c gate: three unplayed fixes plus a bump is
+regression risk for a class that is currently closed.
+
 ### 2.3 What collapses
 
 | Today | Becomes | Note |
@@ -1055,7 +1142,7 @@ The game stays playable co-op after every stage.
 | **3** | ✅ **SHIPPED + gate-PASSED 2026-07-28 (`c889bbf4c`).** **Mirror-weapon fallback stops duplicating.** Extend `avatar_already_holds_desired` to NPC mirrors and fix its host-id/local-id predicate bug; make the match id-keyed. **The measured dup window was post-apply, not activation — see §7.5; a third hunk (snapshot settle window) closed it.** | none | the duplicate-mint path for snapshot-fed mirrors |
 | **4** | ✅ **SHIPPED + gate-PASSED 2026-07-28**, in two commits with a gate each. **4a** (`dae2baabf`) = Wave 3: the object resolvers answer by identity, the map stays as a `MAP-DIVERGENCE` probe, and the grenade link moves to `xrr_grenade_link.{h,cpp}` — see §7.6. **4b** = Wave 4: the map is deleted, ~60 call sites collapse, the two membership answers become world-state tests — see §7.7. | none | **the map** |
 | **5** | **⚠ READ §7.3 FIRST (stage 1 carry-forward). The fact channel.** `ITEM_SPAWN` / `ITEM_MOVE` / `ITEM_REMOVE` / `ITEM_STATE`, the two creation seams (§3.2), and the corpse add hook. Retire the world/container/trade **fact** messages in place (the intent halves live until stage 7 — §2.3). **Also: peer-session-gate `release_item_manager.clear()`** (§5/D′) — the host's release now arrives as `ITEM_REMOVE`, so the peer's own auto-cleanup timer has nothing left to do. | **proto bump** | the universal `xrr_suppress_world_item` arm; the **world-item-channel role** of the three private suppression maps, incl. `xrr_suppress_if_container` — **not** the container map itself (§2.6); the box-push debounce family; **the peer half of `release_item_manager`** |
-| **6** | **`CONTAINER_SNAPSHOT` + `CONTAINER_OPEN`** and the unified reconcile (§2.5). `JOIN_WORLD_ITEMS` keeps its slot and gets the snapshot encoding + chunking, still additive (§2.4a). | same bump | **3** bulks → 1; 2 open messages → 1; `apply_inventory_payload`; **`write_item_fields` + `XrrWorldItemWire`** — they must die *here*, not in stage 5: `xrr_send_join_world_items` (`:609`) and `xrr_handle_join_world_items` (`:940`) are their **second** caller pair, so deleting them a stage early leaves the join bulk with no encoder and stage 5's own gate fails at join |
+| **6** | **`CONTAINER_SNAPSHOT` + `CONTAINER_OPEN`** and the unified reconcile (§2.5). `JOIN_WORLD_ITEMS` keeps its slot and gets the snapshot encoding + chunking, still additive (§2.4a). **Also: rename `INV_ITEM_OP` → `ITEM_INTENT` (§2.2a) and add `XRR_PARENT_HOST_ACTOR` so a bare `0` — a RELATIVE id — stops appearing on the wire (§2.2b)** — its three ops ARE the fact family one direction earlier, and the name is the only thing hiding the intent/fact split. Naming only: §2.2a says why the two channels must both survive. | same bump | **3** bulks → 1; 2 open messages → 1; `apply_inventory_payload`; **`write_item_fields` + `XrrWorldItemWire`** — they must die *here*, not in stage 5: `xrr_send_join_world_items` (`:609`) and `xrr_handle_join_world_items` (`:940`) are their **second** caller pair, so deleting them a stage early leaves the join bulk with no encoder and stage 5's own gate fails at join |
 | **7** | **`ITEM_INTENT` + routing** (§4). Reroute `TransferItem`, `TakeItem`, `SendPickUpEvent`; batch; repurpose `s_pending_release` as the in-flight guard. | same bump | the sender-exclusion layer; the optimistic mutations and their **contention** correctives — **the divergence corrective survives as a detector, and the two `CONTAINER_OPEN` responses were never correctives at all** (§4.4a); the disassembly refusal + `ui_xrr_disassemble_take_first` |
 | **8** | **Host-side quest consumption** (§5/D) — **requires stage 5's `ITEM_REMOVE`.** | none | `xrr_strip_quest_items_on_complete`, `OnPartyItemConsume`, `PARTY_ITEM_CONSUME` 0x96, `reanchor_task_item` |
 | **9** | **`IsInvOwner` wrap removed** (§5/E), plus the `xrr_ensure_corpse_loot` player-dummy guard. | none | the 11-line wrap |
@@ -1720,6 +1807,205 @@ avatar dropped its `device_pda` exactly that way).
 immediately after a detach (what the deleted optimistic release guarded); a
 container-heavy stretch that makes `container acted` meaningful. **The 5c gate
 is therefore OPEN** — see `xrr_wave6_stage5c_handoff.md`.
+
+### 7.12 Stage 5c gate run (2026-07-29, 3 machines) — 5c holds; it uncovered the seam 5b left open
+
+Three installs on one build (all `AnomalyDX11AVX.exe` @ 12:37:08 — parity
+checked before reading a line). Host + PEER1 (`Anomaly xrRazom Peer`, *Kulya*) +
+PEER2 (`Peer - Copy`, *Gaben*). Must-be-zero sweep **clean**: no `never
+resolved`, no `WORLD-BUILD DIVERGENT`, no adopt fallback, no lease or id
+collision, no FATAL, no stack trace. Both peers disconnected cleanly.
+
+**What the run settled.**
+
+- **The container detach chain is correct end to end.** The host detached a
+  scope inside box 9375 and both peers logged the swap and the in-place half
+  identically: `ItemRemove: id=14866 … destroyed inside 9375` →
+  `ItemState id=14973 mask=0x009 … -> applied`. No reopen anywhere.
+- **T2, partially.** Kulya took the freshly-cloned `wpn_scar_new(14973)` 7 s
+  after that detach; every machine moved it by id, no duplicate. The
+  sub-second race is still untested.
+- **T3 has its number and it is NOT zero:** `container acted=22 noop=10`
+  (PEER1), `acted=16 noop=10` (PEER2). Plus nine
+  `container-take: id N unresolved in container 2011 — corrective send` per
+  peer, for the *same* ids, inside 10 s. **5d's merge condition fails**, and the
+  shape says why: the relay and the fact channel reach observers in *both*
+  orders over one busy stash. Before 5d, establish which of the two the host
+  actually sends first for a container take — this is an ordering question, not
+  necessarily a missing seam. See §7.13.
+- **No level transition happened**, so that quarter of T4 is still open.
+
+**What it uncovered — the peer-local creation seam (fixed, unbuilt).**
+
+Three firings of `weapon arm for avatar N (…) found no inventory item`, across
+**both** players, on **both** observers: Gaben's `wpn_akms_1p29 → wpn_akms`
+(12:44:26) and Kulya's `wpn_aek_ps01 → wpn_aek` (12:45:34/:46/:50). The host's
+own timeout diagnostic names the symptom exactly as the user reported it —
+`want=wpn_akms in_inv=0 act_slot=3 act=wpn_saiga12s`: the avatar keeps the
+weapon that was in that slot before.
+
+The chain: a `menu_scope` detach is a section swap, so `item_weapon.detach_scope`
+clones the weapon at a **new id** inside the peer's own inventory
+(`xrr_patch_client.script` deliberately keeps actor-parented detach local). That
+id reaches the host as `INV_ITEM_OP ADD`, which wrote **PeerDb and the record
+only — never the entity**; `xrr_record_avatar_item`'s `avatar_held_item` guard
+then dropped even the record. Stage 5b had removed the avatar fallback mint, so
+the equip channel had nothing to arm and correctly refused to invent a copy.
+
+**The contrast is the proof, and it is in this one log:** the *same* detach
+performed host-side inside a container replicated perfectly (14866 → 14973),
+because 5c's creation and alife-release seams cover host-side creation. Nothing
+covered peer-side creation into the peer's own inventory — and the class is
+wider than weapons (crafting, disassembly, unload spill, quest rewards).
+
+**Fix:** `xrr_promote_peer_item_into_avatar`, called from the ADD handler when
+the id names no entity here. This is not a new model — the join already spawns
+the peer's WHOLE inventory into the avatar (`xrr_materialize_avatar_inventory`);
+this applies the same invariant to what the peer acquires afterwards, through
+§1.4's existing promotion primitive. The 5c creation seam broadcasts the
+resulting `ITEM_SPAWN(parent = avatar)` to the other peers for free, with
+`avatar_owner_conn` already excluding the owner. Refuses rather than mint a
+fresh id (the peer keys every later `INV_ITEM_OP` by ITS id, so an entity at a
+different one is unreachable). Census: `avatar-promote census: made / already_owned
+/ id_taken / failed` — **`id_taken` must stay 0**.
+
+Two mechanical points, both found by re-reading the diff and worth keeping:
+`Process_spawn` only QUEUES the client object, so the record must be written
+directly (the held-guard reads false for a tick) — the materialise does the same
+for the same reason; and the promotion arms `s_gear_inflight` but must **not**
+gate on it, or the second of a back-to-back pair is refused, which is exactly
+the detach's addon + clone.
+
+**Still open on the ghost half.** The pre-swap weapon (35632) is still inside the
+avatar on the host and on PEER2 — no `avatar … drops` line, no `ItemRemove`. The
+logs cannot say whether the peer's `INV_ITEM_OP REMOVE` was never sent or
+arrived and no-op'd, because **neither side logs unless it acts**. Both halves
+are instrumented now (`InvRemove sent` on the peer, `InvRemove no-op` on the
+host); the next run answers it.
+
+**Diagnostic gap closed on the way:** `ItemState` refusals are now always
+printed. The 5c gate saw `refused=5` on PEER2 and could not learn which items
+they were — only 40 of 360 applies printed, and the cap ate the refusals with
+them.
+
+### 7.13 Carried into 5d
+
+- **`container acted = 0` is not met** (22 / 16 this session). Answer the
+  ordering question first: for a container take the host runs `xrr_transfer_item`
+  (SELL → `Process_event_reject`, BUY → `Process_event_ownership` →
+  `xrr_on_world_item_taken` → `ITEM_MOVE`) *and* re-broadcasts the
+  `CONTAINER_DELTA` relay. Which one leaves the host first decides whether
+  `acted` is a missing seam or a race, and the fix differs completely.
+- The nine `container-take … unresolved … corrective send` lines per peer are
+  the same phenomenon seen from the other end (relay lands after the fact) and
+  should fall out with it.
+- ~~**Follow-up:** the peer's own in-place detach has no addon-detached
+  bridge~~ — **folded in on the user's call.** `xrr_on_weapon_addon_detached`
+  now exists as the exact mirror of the attach seam (`WeaponMagazined.cpp:1476`):
+  peer arm sends `INV_ITEM_OP MUTATE(ADDON_STATE)`, host arm broadcasts
+  `ITEM_STATE(ADDON_STATE)`, both behind the same `xrr_actor_owned_item` filter.
+  Four call sites — the three arms of `CWeaponMagazined::Detach` (scope,
+  silencer, GL) and `CWeaponMagazinedWGrenade::Detach` — one line each, after
+  the bitfield clear and before the base class spawns the addon back.
+  Only the bitfield travels: the reappearing addon is a CREATION and rides its
+  own channel on both machines (`OnItemTake` → ADD → the new promotion on the
+  peer, the stage 5c creation seam on the host). **This is §3.4's two-path split
+  seen from the engine side** — the section swap needs a creation seam, the
+  in-place detach needs a state seam, and neither substitutes for the other.
+  Without it the host's ENTITY kept a stale `addon_state` (what a host save
+  serializes, what a corpse search shows); the held weapon looked right because
+  `PLAYER_EQUIPPED` carries `addon_state` itself, which is why it went
+  unnoticed. No echo risk: `XrrItemSnapshot::apply_to` re-applies addons through
+  `SetAddonsState`/`InitAddons`, never `Detach`, and duty 7 keeps `ITEM_STATE`
+  off the peer's own inventory anyway.
+
+### 7.14 The gift seam predicted locally — found by the user, fixed 2026-07-29
+
+The 5c follow-up run left one residual: on the GIVER only, a gifted weapon left
+the recipient's avatar mirror unarmable (`weapon arm for avatar 43448
+(wpn_aek_ps01) found no inventory item`, `ItemState … sec=<none> -> refused`).
+
+**The first diagnosis was wrong and is recorded because the correction is the
+useful part.** It looked like an `ITEM_MOVE` gap — the handler opens with
+`if (!cur) return;`, so a move cannot create a missing entity — and the proposed
+fix was to send the giver an `ITEM_SPAWN` instead. The user rejected it: that
+re-creates an entity that should never have stopped existing, and asks the host
+to repair damage the peer did on its own authority.
+
+**What was actually happening.** The host handler was already correct —
+`xrr_transfer_item` on the shared entity, then `send_gift_item_move` stating the
+fact. The peer-giver arm of `xrr_send_to_peer`, however, called
+`xrr_release_entity` on its own copy the moment the player clicked *Send To* —
+before the host had transferred anything or answered. `send_gift_item_move` then
+had to skip the giver, in its own words: *"The giver is skipped — its copy is
+already destroyed."* A local possession change with no approval, plus a fact
+channel bent around it.
+
+Same class as the optimistic detach release §7.11 deleted, and it survived
+because it was load-bearing: before the ADD promotion the host frequently had no
+entity to transfer (`no avatar-held entity to transfer … recipient falls back to
+a local spawn`), so the destroy made the fallback consistent. Making the avatar's
+inventory genuinely real is what unblocked the deletion.
+
+**The fix is subtractive.** The peer does nothing locally; the giver is no longer
+skipped by the fact; and `xrr_move_item` gains `host_stated`, which relaxes
+exactly one refusal — duty 7's source check, so an item may leave our own actor
+**when the host says so**. Peer-side prediction stays banned; that is what duty 7
+protects. Obeying the authority is not prediction.
+
+Two consequences that needed handling, both easy to miss:
+
+1. **The drop bridge.** Detaching from the local actor fires `CActor::OnItemDrop`
+   inside the synchronous `u_EventSend`, and the bridge would answer a gift-away
+   with `PLAYER_ITEM_DROP` — asking the host to put on the ground the item it
+   just handed to someone else. Impossible before (duty 7 refused every such
+   move), so nothing guarded it. `xrr_verb_is_moving_own_item` marks the
+   dispatch; the bridge treats it as the transfer it is.
+2. **Failure is now a refusal, not a fallback — behaviour change.** With the
+   giver keeping its copy, relaying a gift the host could not perform would
+   DUPLICATE the item. So a peer gift the host cannot transfer is refused
+   outright and logged (`gift … REFUSED … the giver keeps it, nothing
+   relayed`); the recipient gets nothing. Rare by construction now, and the
+   honest reading of "possession changes are the host's".
+
+**Gate run 1 (2026-07-29 17:50 build): p2p gifts PASS, gift-to-host exposed a
+second, older bug — id aliasing in the `ITEM_MOVE` handler.**
+
+Peer→peer worked exactly as designed on every machine (`gift wpn_saiga12s(44911):
+already re-parented into our actor by ITEM_MOVE — refresh only`). Peer→**host**
+left the giver still holding the item — visibly, and provably: ids 41374 and
+41461 were gifted to the host at 17:56:38 / 17:56:44 and **re-gifted by the same
+peer 25 s later**, which the host then refused.
+
+The giver received the fact and dropped it on the floor. `xrr_handle_item_move`
+opened with a raw `if (cur->ID_Parent == new_parent) return;` — a HOST id
+compared against a LOCAL one. A gift to the host arrives as `dest 0` (the host
+actor's id there); on the giver the item is parented to its own actor, **also
+0**. The fact read as "already true" and was swallowed.
+
+This is precisely the aliasing the verb's own destination resolver is built to
+prevent — *"is_player_dummy(0) is TRUE on a peer … and 0 is ALSO this peer's own
+actor id. The two must never be aliased"* — re-introduced by a shortcut that ran
+**before** resolution. Third machines were immune (their copy sits in the giver's
+avatar mirror, never id 0), which is what disguised it as a host-recipient
+problem rather than an aliasing one.
+
+**Fix:** delete the shortcut. The verb already has the same test after
+resolution (`cur_parent == want_parent`), where it is correct and authoritative;
+its log line is now capped instead of pre-empted. One rule holds again — nothing
+outside the verb compares a host id to a local one.
+
+Swept for the pattern: one other `ID_Parent ==` comparison exists
+(`xrr_send_to_peer.cpp:70`) and is sound — both sides are local ids.
+
+**Audit of the sibling seams — the gift was the only one.** Drop, container put
+and trade sell all leave the local entity alive: the engine's own vanilla move
+re-parents it and the bridge sends bookkeeping only
+(`xrr_is_trade_transfer` / `xrr_is_container_transfer` → `INV_ITEM_OP REMOVE`,
+no world-spawn). `xrr_release_entity` appears in no other outbound peer intent —
+every remaining call is an apply-side release (mirror teardown, container
+reconcile, host-stated removal), which is the authority acting, not a peer
+predicting.
 
 ---
 

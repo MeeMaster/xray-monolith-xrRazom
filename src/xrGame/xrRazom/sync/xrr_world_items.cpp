@@ -1596,7 +1596,8 @@ static bool try_link_existing_world_item(u32 host_item_id, const char* section,
         // lands exactly here. Stage 5's gate is this arm's first real test —
         // §7.3 of xrr_wave6_reparent_verb.md.
         if (!move_to) { ++s1_no_placement; return false; }  // join bulk — see the caller
-        if (!xrr_move_item(host_item_id, 0xFFFFu, move_to, move_lvid, move_gvid))
+        if (!xrr_move_item(host_item_id, 0xFFFFu, move_to, move_lvid, move_gvid,
+                           /*host_stated=*/true))
             return false;                                  // the verb logged its own reason
         ++s1_verb_ok;
     }
@@ -1847,12 +1848,25 @@ void xrr_handle_item_move(XrrReader& rd)
     if (!cur)
         return;
 
-    // Already true. Stage 5c's arrival hook makes this common and benign: an NPC
-    // death re-parents each of its items into the corpse on EVERY machine, so
-    // the host's honest fact arrives at a peer that has already done it. Skip it
-    // silently — the verb would refuse with a warning line per item per death.
-    if (cur->ID_Parent == new_parent)
-        return;
+    // NO "already true" shortcut here, and the reason is a measured bug.
+    //
+    // `new_parent` is a HOST id; `cur->ID_Parent` is a LOCAL one. Comparing them
+    // raw is identity-first resolution, which is exactly what the verb refuses
+    // to do — "is_player_dummy(0) is TRUE on a peer (the host player's avatar
+    // registers at host id 0) and 0 is ALSO this peer's own actor id. The two
+    // must never be aliased." A gift to the HOST arrives as dest 0, and on the
+    // giver the item is parented to its own actor, also 0: the fact read as
+    // "already true" and was dropped, so the giver kept the item it had just
+    // given away and could gift it a second time (measured 2026-07-29: ids
+    // 41374 and 41461 gifted to the host, then re-gifted 25 s later).
+    //
+    // Third machines were unaffected — their copy sits in the giver's avatar
+    // mirror, which is not id 0 — which is what made this look like a
+    // host-recipient bug rather than an aliasing one.
+    //
+    // The verb has the same test AFTER resolution (`cur_parent == want_parent`),
+    // where it is correct. That one is authoritative; this one only existed to
+    // spare its log line on the NPC-death burst, and that is now capped there.
 
     // The container the item is LEAVING: if a peer has that panel open, the item
     // has to disappear from it now, not on reopen.
@@ -1863,11 +1877,12 @@ void xrr_handle_item_move(XrrReader& rd)
     const Fvector pos{ x, y, z };
     if (new_parent == u16(-1))
     {
-        if (xrr_move_item(host_item_id, 0xFFFFu, &pos, lvid, gvid))
+        if (xrr_move_item(host_item_id, 0xFFFFu, &pos, lvid, gvid, /*host_stated=*/true))
             refresh_if_container(old_parent_local);
         return;
     }
-    if (xrr_move_item(host_item_id, new_parent, nullptr))
+    if (xrr_move_item(host_item_id, new_parent, nullptr,
+                      u32(-1), u16(-1), /*host_stated=*/true))
     {
         refresh_if_container(old_parent_local);
         if (CSE_Abstract* moved = xrr_server_entity(host_item_id))
@@ -1986,7 +2001,11 @@ void xrr_handle_item_state(XrrReader& rd)
     if (CSE_Abstract* changed = xrr_server_entity(host_item_id))
         refresh_if_container(changed->ID_Parent);
 
-    if (s_state_lines < XRR_STATE_MAX_LINES)
+    // A REFUSAL is always named. The cap exists for the applied stream (360 in
+    // one measured session, of which 40 printed), but the refusals are the half
+    // a gate reads — the 5c gate saw `refused=5` on one peer and had no way to
+    // learn which items they were.
+    if (!applied || s_state_lines < XRR_STATE_MAX_LINES)
     {
         ++s_state_lines;
         CSE_Abstract* se = xrr_server_entity(host_item_id);

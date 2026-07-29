@@ -79,9 +79,25 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
 // (duty 3; the host's policy is the INVERSE), drops any tracked-weapon binding
 // on the moved entity (duty 4), queues the physics fixup on the world arm
 // (duty 5). Duty 6 (the N→N mirror_map row) died with the map in Wave 4.
+// `host_stated` = this call is APPLYING a fact the host sent (ITEM_MOVE /
+// ITEM_SPAWN), not acting on a local decision. It relaxes exactly one refusal:
+// an item held by THIS peer's own actor may leave it. The peer still may not
+// move its own items on its own initiative — that is what duty 7 protects, and
+// predicting a possession change locally is the defect this flag exists to
+// avoid re-introducing (see the gift seam: the giver used to DESTROY its copy
+// before the host had said anything, and the fact channel then had to skip it).
+// Obeying the authority is not prediction; every other refusal still applies.
 bool xrr_move_item(u32 host_item_id, u32 dest_host_id,
                    const Fvector* world_pos,
-                   u32 world_lvid = u32(-1), u16 world_gvid = u16(-1));
+                   u32 world_lvid = u32(-1), u16 world_gvid = u16(-1),
+                   bool host_stated = false);
+
+// True while xrr_move_item is detaching `local_id` from THIS peer's own actor
+// (a host-stated move — the only kind allowed to). The drop bridge reads it to
+// tell that detach apart from a ground drop; without it the bridge answers a
+// gift-away with PLAYER_ITEM_DROP and asks the host to put the item on the
+// ground. Live only for the duration of one synchronous event dispatch.
+bool xrr_verb_is_moving_own_item(u16 local_id);
 
 // Promotion (§1.4): a pool-drawn peer-local item enters the shared world.
 // `id` is reserved in the host generator via some peer's lease but names no
@@ -98,6 +114,22 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id,
 CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
                                     const Fvector& pos, u32 lvid, u16 gvid,
                                     u16 parent_id = u16(-1));
+
+// Host, INV_ITEM_OP ADD: an id the peer named that has NO entity here is an item
+// the peer created inside its own inventory (a `menu_scope` detach clones the
+// weapon at a new id, crafting, disassembly, an unload spill, a quest reward).
+// Promote it into a real entity parented to the avatar, so the avatar's real
+// inventory — since Stage 5b the only source the equip channel arms from — stays
+// complete. The Stage 5c creation seam broadcasts the resulting ITEM_SPAWN to
+// every other peer; the owner is excluded there, not suppressed here.
+// Refuses (and counts) rather than mint a fresh id: the peer keys every later
+// INV_ITEM_OP by ITS id, so an entity at a different one is unreachable.
+// Callers check "the avatar already holds it" first — that is the common case.
+// Writes the possession record itself: the spawn only QUEUES the client object,
+// so xrr_record_avatar_item's held-guard would drop the entry for a tick.
+bool xrr_promote_peer_item_into_avatar(u64 netid, u16 avatar_id, u16 item_id,
+                                       const XrrItemSnapshot& snap,
+                                       const PeerInventoryItem& item);
 
 // ── Stage 6 carry-forward: contention telemetry (count, never act) ───────────
 // Every id-addressed possession intent that arrives for an entity which has

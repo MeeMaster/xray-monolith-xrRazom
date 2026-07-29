@@ -227,8 +227,18 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
 //
 // Stage 0 builds this with NO call sites. Stage 1 gives it its first one.
 
+// The item the verb is detaching from OUR OWN actor right now, for the length of
+// one synchronous event dispatch. Read by the drop bridge — see the note at the
+// send below. u16(-1) = nothing in flight.
+static u16 s_verb_moving_own = u16(-1);
+
+bool xrr_verb_is_moving_own_item(u16 local_id)
+{
+    return s_verb_moving_own != u16(-1) && s_verb_moving_own == local_id;
+}
+
 bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
-                   u32 world_lvid, u16 world_gvid)
+                   u32 world_lvid, u16 world_gvid, bool host_stated)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host() || !mgr->is_session_active()) return false;
@@ -338,7 +348,7 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
         return false;
     }
     const u16 my_id = static_cast<u16>(me->ID());
-    if (cur_parent == my_id && !to_self)
+    if (cur_parent == my_id && !to_self && !host_stated)
     {
         Msg("![xrRazom][possess] move: local %u is held by THIS peer's own actor — refused "
             "(the peer owns its own inventory; INV_ITEM_OP reports it)", local_id);
@@ -386,8 +396,22 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
     const u16 want_parent = to_world ? u16(-1) : dest_local;
     if (cur_parent == want_parent)
     {
-        Msg("![xrRazom][possess] move: local %u already parented to %u — no-op",
-            local_id, want_parent);
+        // THE authoritative "already true" test — after resolution, so a host id
+        // that aliases a local one (dest 0 = the host actor there, our own actor
+        // here) cannot fool it. xrr_handle_item_move used to pre-empt this with a
+        // raw comparison and swallowed every gift-to-host on the giver.
+        //
+        // Common and benign: an NPC death re-parents each of its items into the
+        // corpse on EVERY machine, so the host's honest fact arrives where the
+        // work is done. Capped rather than silent — a no-op that is NOT part of
+        // such a burst is worth seeing.
+        static u32 s_noop_lines = 0;
+        if (s_noop_lines < 20)
+        {
+            ++s_noop_lines;
+            Msg("[xrRazom][possess] move: local %u already parented to %u — no-op",
+                local_id, want_parent);
+        }
         return false;
     }
 
@@ -436,6 +460,18 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
     if (cur_parent != u16(-1))
         xrr_exempt_peer_destroy(local_id);
 
+    // ── Duty 2's sibling, for the one source duty 7 now lets through ─────────
+    // A host-stated move OUT of our own actor detaches the item from the local
+    // actor, and CActor::OnItemDrop fires inside the synchronous u_EventSend
+    // below. The drop bridge reads an actor detach it does not recognise as a
+    // ground drop and would answer with PLAYER_ITEM_DROP — asking the host to
+    // put on the ground the very item it just told us it had given to someone
+    // else. This case could not exist before: duty 7 refused every move out of
+    // our own actor, so nothing host-stated ever reached that bridge.
+    // Scoped to the dispatch, cleared unconditionally after it.
+    const bool own_source = (cur_parent == my_id);
+    if (own_source) s_verb_moving_own = local_id;
+
     if (to_world)
     {
         NET_Packet P;
@@ -479,6 +515,8 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
         // ground → owner (vanilla pickup event).
         Game().SendPickUpEvent(dest_local, local_id);
     }
+
+    if (own_source) s_verb_moving_own = u16(-1);
 
     // Server-side verify. The events above ran synchronously in the peer's own
     // xrServer, so ID_Parent already reflects everything the SERVER decided —
@@ -747,6 +785,13 @@ namespace
     u32 s_gear_probed_at_load{ 0 };
     u32 s_materialize_lost   { 0 };   // items that actually lost identity
 
+    // ── ADD-promotion census (the peer-local creation seam, below) ───────────
+    u32 s_promote_made     { 0 };
+    u32 s_promote_elsewhere{ 0 };   // id already names an entity another channel owns
+    u32 s_promote_bundle   { 0 };   // the join dump reserved it and hasn't spawned it yet
+    u32 s_promote_id_taken { 0 };   // id neither leased nor free — identity unrecoverable
+    u32 s_promote_failed   { 0 };   // avatar not live, or the spawn itself failed
+
     // Name whoever holds `id`, for the two collision reports. Mirrors the
     // adopt-fallback probe in xrr_mirror_map.cpp: an alife entity (section +
     // spawn id say which class of squatter) vs. a bare generator reservation.
@@ -797,6 +842,17 @@ void xrr_dump_possession_telemetry(const char* tag)
         s_gear_taken_at_ready, s_materialize_lost);
     s_gear_taken_at_ready = s_gear_taken_at_load = 0;
     s_gear_probed_at_load = s_materialize_lost = 0;
+
+    // The peer-local creation seam. `made` is the class that used to be lost
+    // entirely; `elsewhere` is the healthy majority (an ADD whose entity another
+    // channel already parked in the avatar); `id_taken` is the only identity
+    // loss and must stay at 0.
+    Msg("[xrRazom][possess] avatar-promote census (%s): made=%u already_owned=%u "
+        "join_bundle=%u id_taken=%u failed=%u",
+        tag, s_promote_made, s_promote_elsewhere, s_promote_bundle,
+        s_promote_id_taken, s_promote_failed);
+    s_promote_made = s_promote_elsewhere = s_promote_bundle = 0;
+    s_promote_id_taken = s_promote_failed = 0;
 }
 
 // ── Stage 1: avatar real inventory (§4.4) ────────────────────────────────────
@@ -1246,6 +1302,153 @@ void xrr_record_avatar_item(u64 netid, u16 avatar_id, u16 item_id,
     PeerInventoryItem copy = item;
     copy.peer_item_id = item_id;
     rec_it->second.inventory[static_cast<u32>(item_id)] = std::move(copy);
+}
+
+// ── The peer-local creation seam (INV_ITEM_OP ADD) ──────────────────────────
+//
+// Stage 5b made the avatar's real inventory the ONLY source the equip channel
+// arms from (xrr_mirror_weapon.cpp refuses to mint for an avatar). Stage 5c
+// gave the host's own creations a fact channel. Neither covers the third case:
+// the PEER creating an item inside its OWN inventory. A `menu_scope` detach is
+// exactly that — item_weapon.detach_scope clones the weapon at a NEW id and
+// releases the old one — and so are crafting, disassembly, an unload spill and
+// a quest reward. Those ids reach the host as INV_ITEM_OP ADD and used to land
+// in PeerDb alone, so the avatar never held the item and the peer's freshly
+// de-scoped weapon could not be shown on any other machine: the avatar kept
+// whatever it was holding before (measured 2026-07-29, three firings across two
+// players — `weapon arm for avatar N (wpn_aek) found no inventory item`).
+//
+// The join already spawns the peer's WHOLE inventory into the avatar
+// (xrr_materialize_avatar_inventory), so this is not a new model — it is the
+// same invariant applied to what the peer acquires afterwards. §1.4's promotion
+// primitive does the work; the only thing added here is the seam.
+//
+// ITEM_SPAWN to the other peers is NOT sent from here: the stage 5c creation
+// seam fires inside the spawn below and broadcasts it, and avatar_owner_conn
+// already excludes the peer that owns the avatar (which has the item locally).
+// Suppressing the id here would silence that fact instead of de-duplicating it.
+bool xrr_promote_peer_item_into_avatar(u64 netid, u16 avatar_id, u16 item_id,
+                                       const XrrItemSnapshot& snap,
+                                       const PeerInventoryItem& item)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !g_pGameLevel || !Level().Server) return false;
+    if (avatar_id == u16(-1) || item_id == u16(-1) || snap.section.empty()) return false;
+    if (!ai().get_alife()) return false;
+
+    // The id already names an entity, so this ADD is the record half of a
+    // channel that owns the entity half — a container take or trade whose
+    // transfer is one message ahead of us, a gift materialisation. Promoting
+    // would ask for a taken id and mint a second copy at a fresh one.
+    if (xrr_server_entity(item_id))
+    {
+        ++s_promote_elsewhere;
+        return false;
+    }
+
+    // The join / transition dump owns this id. xrr_mint_peer_gear_ids reserves
+    // the bundle at LOAD_LEVEL and xrr_materialize_avatar_inventory consumes it
+    // at CLIENT_READY, so in between the id is a bare generator reservation with
+    // no entity — indistinguishable, to the test below, from a squatted id.
+    // The peer's restore sweep fires an ADD for every item it puts back and the
+    // avatar object exists before the dump runs, so those ADDs land squarely in
+    // that gap: 13 of them, 39 ms and 27 ms ahead of the two materialises,
+    // measured 2026-07-29. Every one was created correctly a moment later
+    // (`0 not materialised` on both), so this is not identity loss and must not
+    // raise the alarm that means it.
+    //
+    // Keyed on the RESERVATION, not on xrr_avatar_gear_pending: that window is
+    // armed by a successful promotion too, so gating on it would refuse the
+    // SECOND of a back-to-back pair — a `menu_scope` detach creates the addon
+    // and the weapon clone one after the other, which is exactly the item this
+    // seam exists for. A reservation is per-id and says nothing about timing.
+    {
+        auto rec = s_possession.find(netid);
+        if (rec != s_possession.end())
+        {
+            const xr_vector<u16>& rsv = rec->second.reserved;
+            if (std::find(rsv.begin(), rsv.end(), item_id) != rsv.end())
+            {
+                ++s_promote_bundle;
+                return false;
+            }
+        }
+    }
+
+    // No gate on xrr_avatar_gear_pending here, deliberately. The join /
+    // transition dump is already covered by the two checks around this one —
+    // its entities exist the moment it returns (caught above) and its
+    // un-materialised reservations read as not-free (caught below) — while
+    // gating on the window would refuse the SECOND of a back-to-back pair,
+    // since a successful promotion arms that very window: a `menu_scope` detach
+    // creates the addon and the weapon clone one after the other, so the gate
+    // would drop exactly the item this seam exists for.
+    //
+    // Identity or nothing. xrr_promote_leased_id falls back to a fresh mint when
+    // the id is neither leased nor free, and a fresh mint is useless here: the
+    // peer keys every later INV_ITEM_OP by ITS id, so an entity at a different
+    // one is unreachable for the rest of the session. Refusing leaves the
+    // pre-5c state (PeerDb only), which is strictly better than an
+    // unaddressable entity inside the avatar.
+    if (!xrr::idspace::host_lease_owner_of(item_id)
+        && !Level().Server->xrr_id_is_free(item_id))
+    {
+        ++s_promote_id_taken;
+        Msg("![xrRazom][possess] avatar-promote: id %u (%s) is neither leased nor free — "
+            "not promoted; the peer keeps it, the avatar does not",
+            item_id, snap.section.c_str());
+        return false;
+    }
+
+    CObject*     avatar = Level().Objects.net_Find(avatar_id);
+    CGameObject* av_go  = avatar ? smart_cast<CGameObject*>(avatar) : nullptr;
+    if (!av_go || av_go->getDestroy())
+    {
+        ++s_promote_failed;
+        return false;
+    }
+
+    CSE_Abstract* se = xrr_promote_leased_id(item_id, snap, av_go->Position(),
+                                             av_go->ai_location().level_vertex_id(),
+                                             av_go->ai_location().game_vertex_id(),
+                                             avatar_id);
+    if (!se)
+    {
+        ++s_promote_failed;
+        return false;
+    }
+
+    // §4.6: avatar-held items are never serialized — the avatar itself is
+    // flCanSave=FALSE, so a saved child would dangle. Same rule the materialise
+    // applies to the join bundle.
+    if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+        ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+
+    xrr_defer_item_props(se->ID, snap);
+
+    // The possession record is written HERE, not through xrr_record_avatar_item:
+    // Process_spawn only QUEUES the client object, so net_Find — and therefore
+    // that function's avatar_held_item guard — reads false for at least one more
+    // tick and the entry would be silently dropped. The materialise does the
+    // same direct write for the same reason. Guarded on an existing record: no
+    // record means no live possession for this peer (pre-CLIENT_READY), and the
+    // entity we just made belongs to a bundle that does not exist yet.
+    if (auto rec_it = s_possession.find(netid); rec_it != s_possession.end())
+    {
+        PeerInventoryItem& slot = rec_it->second.inventory[static_cast<u32>(item_id)];
+        slot                = item;
+        slot.peer_item_id   = item_id;
+    }
+
+    // Same window the materialise arms: until the queued client object exists,
+    // the weapon-arm drain must not read the avatar as empty-handed and report
+    // a miss for an item that is on its way in.
+    s_gear_inflight[avatar_id] = Device.dwTimeGlobal + GEAR_INFLIGHT_MS;
+
+    ++s_promote_made;
+    Msg("[xrRazom][possess] avatar-promote: %s(%u) created by the peer in its own inventory "
+        "-> real entity inside avatar %u", snap.section.c_str(), item_id, avatar_id);
+    return true;
 }
 
 void xrr_forget_avatar_item(u64 netid, u16 item_id)
