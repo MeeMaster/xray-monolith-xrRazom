@@ -36,6 +36,8 @@
 #include "eatable_item.h"
 #include "WeaponAmmo.h"
 #include "WeaponMagazinedWGrenade.h"
+#include "InventoryBox.h"     // xrr_host_container_held_item (in-container addon facts)
+#include "entity_alive.h"     // xrr_host_container_held_item (corpse check)
 
 // ── Actor (player) per-shell fire flush (ACTOR_SHOTS) ─────────────────────────
 // Drains the local actor's accumulated shells (note_actor_shot, fed by the
@@ -1546,6 +1548,28 @@ static CInventoryItem* xrr_actor_owned_item(u16 item_id)
     return itm;
 }
 
+// Host-only widening of the gate above for the ADDON seams: the host can flip
+// a weapon's addon bitfield while the weapon is parented to a BOX or CORPSE
+// (its own container/loot UI — vanilla Detach fires wherever the weapon
+// lives). Peers mirror both holder classes, so the fact channel must speak for
+// them: the actor-owned gate alone dropped the in-place GL detach — the
+// spawned GL rode the creation seam but the weapon's ITEM_STATE(ADDON_STATE)
+// was never sent, so every peer kept the launcher attached (measured
+// 2026-07-29, box 9375 and corpse 42744; scope/sil survived only because their
+// detach is a section SWAP covered by destroy+creation). Live NPCs stay
+// excluded — that inventory class converges via its own channel.
+static bool xrr_host_container_held_item(u16 item_id)
+{
+    CObject* obj = Level().Objects.net_Find(item_id);
+    CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
+    if (!itm) return false;
+    CObject* parent = itm->object().H_Parent();
+    if (!parent) return false;
+    if (smart_cast<CInventoryBox*>(parent)) return true;
+    CEntityAlive* ea = smart_cast<CEntityAlive*>(parent);
+    return ea && !ea->g_Alive();
+}
+
 // ── Engine-bridge: inventory slot/place change ──────────────────────────────
 // Fires from CInventory::Slot/Belt/Ruck after m_ItemCurrPlace updates.
 // Carries the new slot + place atomically (one MUTATE with both bits set
@@ -1650,12 +1674,15 @@ void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
-    if (!xrr_actor_owned_item(weapon_id)) return;
     if (mgr->is_host())
     {
-        xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
+        // Actor-held OR box/corpse-held (in-container addon change) — see
+        // xrr_host_container_held_item.
+        if (xrr_actor_owned_item(weapon_id) || xrr_host_container_held_item(weapon_id))
+            xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
         return;
     }
+    if (!xrr_actor_owned_item(weapon_id)) return;
     mgr->rpc_inv_item_mutate_addon_state(static_cast<u32>(weapon_id), new_state);
 }
 
@@ -1670,15 +1697,18 @@ void xrr_on_weapon_addon_attached(u16 weapon_id, u8 new_addon_state,
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
-    if (!xrr_actor_owned_item(weapon_id)) return;
     if (mgr->is_host())
     {
         // Only the bitfield: the consumed addon's disappearance rides the
-        // destroy hook's actor/avatar arm (ITEM_REMOVE(DESTROY)), which is the
-        // fact channel's own answer for an item destroyed inside a player.
-        xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
+        // destroy hook (ITEM_REMOVE(DESTROY)) — its container arm covers the
+        // in-box/corpse case the same way the actor/avatar arm covers a player.
+        // Actor-held OR box/corpse-held: an in-place attach onto a weapon
+        // inside a container is the detach seam's mirror image.
+        if (xrr_actor_owned_item(weapon_id) || xrr_host_container_held_item(weapon_id))
+            xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
         return;
     }
+    if (!xrr_actor_owned_item(weapon_id)) return;
     mgr->rpc_inv_item_mutate_addon_state(static_cast<u32>(weapon_id), new_addon_state);
     // The addon was absorbed into the weapon's bitfield — the item is gone.
     mgr->rpc_inv_item_remove(static_cast<u32>(consumed_item_id), XRR_INV_RM_CONSUMED);
@@ -1696,12 +1726,16 @@ void xrr_on_weapon_addon_detached(u16 weapon_id, u8 new_addon_state)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
-    if (!xrr_actor_owned_item(weapon_id)) return;
     if (mgr->is_host())
     {
-        xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
+        // Actor-held OR box/corpse-held: the in-place GL detach inside a
+        // container is exactly the case the actor-only gate dropped (the
+        // 2026-07-29 gate defect) — see xrr_host_container_held_item.
+        if (xrr_actor_owned_item(weapon_id) || xrr_host_container_held_item(weapon_id))
+            xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
         return;
     }
+    if (!xrr_actor_owned_item(weapon_id)) return;
     mgr->rpc_inv_item_mutate_addon_state(static_cast<u32>(weapon_id), new_addon_state);
 }
 
