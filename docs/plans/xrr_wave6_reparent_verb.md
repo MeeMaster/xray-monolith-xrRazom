@@ -1896,9 +1896,14 @@ them.
   `xrr_on_world_item_taken` → `ITEM_MOVE`) *and* re-broadcasts the
   `CONTAINER_DELTA` relay. Which one leaves the host first decides whether
   `acted` is a missing seam or a race, and the fix differs completely.
+  **→ Answered in §7.15: neither.** The premise was wrong — the ITEM_MOVE in
+  the chain above never fired for peer intents (the transfer suppressed it
+  universally); the relay was the only teller, so `acted = 0` was unreachable
+  by construction.
 - The nine `container-take … unresolved … corrective send` lines per peer are
   the same phenomenon seen from the other end (relay lands after the fact) and
-  should fall out with it.
+  should fall out with it. **→ §7.15: they were host-initiated moves** —
+  fact-first is structural on that path, so the lines were healthy noops.
 - ~~**Follow-up:** the peer's own in-place detach has no addon-detached
   bridge~~ — **folded in on the user's call.** `xrr_on_weapon_addon_detached`
   now exists as the exact mirror of the attach seam (`WeaponMagazined.cpp:1476`):
@@ -2006,6 +2011,149 @@ no world-spawn). `xrr_release_entity` appears in no other outbound peer intent �
 every remaining call is an apply-side release (mirror teardown, container
 reconcile, host-stated removal), which is the authority acting, not a peer
 predicting.
+
+### 7.15 Stage 5d — the census question answered; relays retired (built 2026-07-29, gate OPEN)
+
+**§7.13's ordering question dissolved: there was no race, and `acted = 0` was
+structurally unreachable.** Three code facts, found by tracing rather than
+logs (the run A/B logs were lost — today's two later launches truncated all
+three installs, and `wave6-s0` has no 5c archive):
+
+1. **The taker never received its own relay** (`send_rpc_all_except(sender)`,
+   `xrr_rpc_npc_trade.cpp`). Its census arm read zero for its own takes
+   trivially; run B's `acted=1288` machine was the *observer*.
+2. **The fact channel structurally never covered peer-initiated container or
+   trade moves.** `xrr_transfer_item`'s owner→owner branch suppressed the
+   ownership seam *universally* and delegated the announcement to the relay —
+   in its own words, "told … by its owning channel (CONTAINER_DELTA,
+   PEER_GIVE_ITEM), not by this hook". Every peer move an observer saw was
+   therefore `acted` **by construction**, forever. `acted` never named "a seam
+   5c missed" — it named this delegation.
+3. **Host-initiated moves were the mirror image**: the vanilla `TransferItem`
+   path armed no world suppression, so the seam emitted ITEM_MOVE first and
+   the relay (sent after the events) always landed second → `noop` plus one
+   spurious `container-take: … unresolved … corrective send` line per peer per
+   host move. The "~9 same ids on both peers" were ~9 host loots, fact-covered
+   and healthy. Run B's `1288 external peer-destroys` on the taker were the
+   peer-destroy census's **enqueued** side (its own optimistic takes passing
+   the reject hook; drain found them actor-parented → `released=0`).
+
+So §7.10's premise — "while 5c lands, every fact is still double-covered by
+the live container/trade channels" — was never true for peer-initiated moves,
+and the §7.10 line-item "delete the universal `xrr_suppress_world_item` arm"
+was not part of the subtractive half: it is the **additive prerequisite** that
+makes the relays redundant at all.
+
+**Built (proto 66 → 67), user's call to fold retirement in with the flip:**
+
+- `xrr_transfer_item` gained `fact_exclude_conn`: 0 keeps the universal
+  suppression (the gift path only — `send_gift_item_move`'s per-recipient
+  dest-self rewrite is inexpressible by the generic seam); a sender conn makes
+  the arming sender-scoped, so the ownership seam states
+  `ITEM_MOVE(item → dest)` to all except the intent's sender — the
+  ground-pickup model, now uniform. Container TAKE/PUT + trade buy/sell pass
+  their sender.
+- **CONTAINER_DELTA is peer→host intent only** (like actions 2/3 always were):
+  the host re-broadcast and its trailing taker u16 are deleted, along with the
+  host fanout in `xrr_notify_container_move` (the host's own moves were
+  already fact-covered — that fanout was the double-teller). A refused take now
+  correctly tells *nobody* (the old relay broadcast even refusals — observers
+  acted on moves the host never made). `xrr_apply_container_delta` is
+  host-only; its PUT presence-check survives as host-side dedupe (a duplicate
+  PUT would otherwise reach arm 2 post-lease-consume and fresh-mint).
+- **TRADER_DELTA is retired outright** (slot kept). Its money field is
+  absorbed by the stock bulk, which was already the authority
+  (`TRADER_STOCK_RESP` carries money, solicited at every trade open +
+  corrective + restock resync), and **NPC_LOCK serializes trader access**, so
+  no other peer can be mid-trade while a trader mirror sits between stock
+  syncs — the inter-sync staleness the delta used to patch is unobservable.
+  Its parked-stock patch arm dies with it (same argument).
+- **`xrr_on_world_item_taken` resolves via `xrr_server_entity`** now, not the
+  registry: with the relay gone this seam is the only voice, and the
+  registry-only lookup silently skipped the non-alife corpse bolt (the
+  bandit-63788 class).
+- The delta-redundancy census is deleted — its measuring instrument (relay
+  applies on peers) no longer exists.
+
+**Deliberate narrowings, documented not hidden:** the trade-buy degrade
+(avatar missing → destroy inside a live NPC) and trade-sell arm 2 (promote
+into a live NPC) emit no fact — the live-NPC inventory class is stage 6's
+`CONTAINER_SNAPSHOT(kind=NPC)`; observers converge at their next solicited
+stock, behind NPC_LOCK. The container TAKE degrade is *not* a narrowing: the
+5c-widened destroy hook states ITEM_REMOVE for container-parented destroys
+(so §7.10's carried debt on that class is already closed in-tree).
+
+**The 5d gate is no longer a census number** (the census died with the
+relays). It is behavioural, three machines: both peers loot one shared stash
+(cross-wise + take-all), container put both directions, corpse loot incl.
+bolts, trader buy/sell by peer AND by host, a peer-detach → put → other-peer
+take chain — then the must-be-zero sweep (no `never resolved`, no adopt
+fallback, no id collision, no FATAL) plus convergence checks: no ghost copies
+in the other observer's container/trader view after reopen, no
+`CONTAINER_DELTA … reached a peer` line anywhere (that line = a stale build in
+the mix).
+
+**Gate run 1 (2026-07-29 ~19:25–19:35, 3 machines): container half AND trade
+half PASSED.** (First read-through wrongly called the trade half unexercised —
+the exact trap §"log-reading traps" records: the trade handlers log only on
+failure, so a fully successful trade session is invisible to a
+`trade-buy|trade-sell` grep. The user corrected it; the transfers were there.)
+User reports no in-game abnormalities. Log
+evidence: host applied **1338 transfers** with **0 unresolved, 0 corrective
+sends, 0 error-prefixed xrRazom lines**; the observer of the bulk take-all
+(PEER2) converged 1:1 — 1343 verb moves / 1340 peer-destroy exemptions — while
+the taker (PEER1, 59 moves) correctly received nothing for its own takes. The
+spurious per-host-move "unresolved — corrective send" line is **extinct** (0
+on all machines). Censuses: `released=0` everywhere (nothing wrongly
+destroyed; the taker's 1299 external *enqueues* all drained re-parented),
+`id_taken=0`, item-state `refused=0`, `fingerprint_mismatch=0`, 0 starved
+mints across a level transition; every creation DROP is the known live-NPC
+class. No `delta-redundancy census` line on any machine = all three on the
+new build. Gifts exercised in all six directions (`moved=1`/`(transferred)`),
+corpse loot incl. 2 bolt transfers (the `xrr_server_entity` widening did its
+job), transition clean.
+**Trade evidence (trader 19758, jup_a6 Ashot):** both peers AND the host
+bought and sold — PEER1 (avatar 648) sold ration_ukr + kit_hunt / bought
+wpn_mk14; PEER2 (avatar 1637) sold colt1911 + fn2000 / bought ak74u; the host
+sold 5× ammo_vog-25 + a letter / bought wpn_remington700; PEER1 later sold
+wpn_pkm_zulus. Every trade reached the observing peer as an ITEM_MOVE
+verb-move between the correct mirrors within ~6 ms (avatar mirror ↔ trader
+mirror 46757; host-player mirror 46540), including trades made while the
+observer had no trade window. **The money-absorbed-by-stock-bulk claim is
+proven with closed arithmetic:** the two stock sends bracket the trades at
+527 items / 1,339,393 → 533 / 1,357,955, and (+2 +6 −1 −1) = +6 exactly.
+TRADER_DELTA's absence cost nothing observable.
+**The remaining owed items closed on second reading (user prompted both):**
+- **The detach chain ran, richer than planned:** Kulya's in-inventory detach
+  (clone `wpn_aek(35474)` + `ps01(35475)` + `wpn_sil_tgp-a(35476)`, all
+  ADD-promoted) → put into box 9375 → the HOST took clone + silencer →
+  attach = section swap to `wpn_aek_ps01(46854)`, `ItemRemove: destroyed
+  inside` identical on both peers → swap-detached AGAIN inside the container
+  (46854 destroyed inside 9375) → container unload (`wpn_aek(46849) ammo=30
+  in cont=9375`). Every leg converged on all three machines.
+- **The "self-minted sell" was arm 1 by design, and always will be:** the
+  debug-created `wpn_pkm_zulus(35455)` was ADD-promoted into the avatar at
+  19:32:11 and sold at 19:32:17. The ADD promotion rides the same reliable
+  FIFO ahead of any intent, so arm 2 is structurally shadowed — reachable
+  only on promotion failure, which the census guards (`id_taken=0 failed=0`).
+  Closed as a defensive fallback, not a test target.
+- **Contention is untestable solo** → downgraded to a monitoring item for
+  real multi-player sessions. 5d left the corrective machinery untouched and
+  made the refusal path strictly safer (observers no longer act on refused
+  takes).
+
+**Bonus closures this run:** §7.12's open ghost question is answered — the
+`InvRemove no-op` diagnostic shows the peer's REMOVE is sent after every
+put/gift, arrives, and correctly no-ops (`avatar 648 does not hold it`), all
+session. And an id-recycling case passed live: 35476 (silencer, destroyed
+19:29) was re-minted as an ammo box by 19:32 and its later remove named the
+new section correctly.
+
+**STAGE 5d GATE CLOSED 2026-07-29.** Residual watch items: contention in real
+sessions (corrective send + snap-back is the expected shape), and two
+transient `weapon arm for avatar 46540 … found no inventory item` lines at
+join (host-avatar equip raced its inventory materialization; self-healed by
+19:26:56, no recurrence).
 
 ---
 

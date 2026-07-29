@@ -34,9 +34,17 @@ struct XrrWriter;
 // Owns the flCanSave discipline (§1.2/§4.6): destination avatar → FALSE, any
 // other destination → TRUE; logs a pre-state mismatch (missed toggle
 // elsewhere) and never returns with the flag off-policy.
+// `fact_exclude_conn` (5d) controls who the ownership seam tells about an
+// owner→owner transfer: 0 suppresses the seam for EVERY peer — the caller's
+// own channel states the fact (the gift path, whose per-recipient dest-self
+// rewrite the generic seam cannot express) — while a peer connection makes
+// the seam broadcast ITEM_MOVE to all except that peer (container / trade
+// intents: the intent's sender predicted locally and is told nothing, exactly
+// the ground-pickup model).
 bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
                        const XrrItemSnapshot* refresh,
-                       u32 world_lvid = u32(-1), u16 world_gvid = u16(-1));
+                       u32 world_lvid = u32(-1), u16 world_gvid = u16(-1),
+                       u32 fact_exclude_conn = 0);
 
 // ── The peer-side move verb (Wave 6 §1) ──────────────────────────────────────
 //

@@ -661,65 +661,15 @@ bool xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui)
     return true;
 }
 
-// ── Host: broadcast trade delta ─────────────────────────────────────────────
-
-// taker_avatar (stage 5b): the avatar id the removed item moved INTO (a buy),
-// 0xFFFF when the delta is not a possession change with a known taker (sells,
-// restock corrections, the host's own trades — those peers converge via
-// ITEM_MOVE). Peers use it to re-parent their trader-mirror copy instead of
-// destroying it.
-static void broadcast_trade_delta_impl(u32 npc_host_id, bool removed,
-                                       const XrrItemSnapshot& snap,
-                                       HSteamNetConnection exclude,
-                                       u16 taker_avatar = u16(-1))
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
-
-    CObject* obj = Level().Objects.net_Find(static_cast<u16>(npc_host_id));
-    CInventoryOwner* owner = obj ? smart_cast<CInventoryOwner*>(obj) : nullptr;
-    u32 new_money = owner ? owner->get_money() : 0;
-
-    XrrWriter w;
-    w.w_u32(npc_host_id);
-    w.w_u8(removed ? 0 : 1);
-    snap.write(w);
-    w.w_u32(new_money);
-    w.w_u16(taker_avatar);
-
-    if (exclude != k_HSteamNetConnection_Invalid)
-        mgr->send_rpc_all_except(exclude, XrrMsgType::TRADER_DELTA, w.buf);
-    else
-        mgr->send_rpc_all(XrrMsgType::TRADER_DELTA, w.buf);
-}
-
-void xrr_host_broadcast_trade_delta(u32 npc_host_id, bool removed,
-                                    const XrrItemSnapshot& snap)
-{
-    broadcast_trade_delta_impl(npc_host_id, removed, snap, k_HSteamNetConnection_Invalid);
-}
-
-// Re-stamp the id a delta announces. The host is the only machine whose id is
-// authoritative, so a third peer must adopt what the host actually used — not
-// what the sender proposed (which a promotion renumber can invalidate). This is
-// the container channel's residual #1, closed here for free because the trade
-// broadcasts are built rather than relayed verbatim.
-static void broadcast_trade_delta_id(u32 npc_host_id, bool removed,
-                                     const XrrItemSnapshot& snap, u16 real_id,
-                                     HSteamNetConnection exclude,
-                                     u16 taker_avatar = u16(-1))
-{
-    if (snap.item_id == real_id)
-    {
-        broadcast_trade_delta_impl(npc_host_id, removed, snap, exclude, taker_avatar);
-        return;
-    }
-    XrrItemSnapshot fixed = snap;
-    fixed.item_id = real_id;
-    broadcast_trade_delta_impl(npc_host_id, removed, fixed, exclude, taker_avatar);
-}
-
 // ── Host: process peer buy ──────────────────────────────────────────────────
+// TRADER_DELTA is retired (5d, proto 67). Trade facts ride the same channels
+// as every other possession change: the ownership seam states ITEM_MOVE for a
+// transfer (excluding the trading peer, who predicted locally); the stock bulk
+// (TRADER_STOCK_RESP — solicited at every trade open, corrective, restock
+// resync) remains the authority for the trader's money and for the live-NPC
+// inventory class the fact channel deliberately does not carry (stage 6's
+// CONTAINER_SNAPSHOT(kind=NPC)). NPC_LOCK serializes trader access, so no
+// other peer can be mid-trade while its trader mirror is between stock syncs.
 
 void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
                           HSteamNetConnection buyer, u16 buyer_avatar_id)
@@ -747,22 +697,21 @@ void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
     {
         // Possession change: the trader's own entity moves into the buyer's
         // avatar. §2.1's channel collapse — a trade buy, a container take and a
-        // ground pickup are now literally the same call.
-        if (can_move && xrr_transfer_item(id, buyer_avatar_id, nullptr, nullptr))
-        {
-            // Stage 5b: name the buyer so the other peers re-parent their
-            // trader-mirror copy into the buyer's avatar mirror.
-            broadcast_trade_delta_id(npc_host_id, true, snap, id, buyer, buyer_avatar_id);
+        // ground pickup are now literally the same call. The ownership seam
+        // states ITEM_MOVE(item → avatar) to everyone except the buyer.
+        if (can_move && xrr_transfer_item(id, buyer_avatar_id, nullptr, nullptr,
+                                          u32(-1), u16(-1), static_cast<u32>(buyer)))
             return;
-        }
         if (can_move)
             Msg("![xrRazom][possess] trade-buy: %s(%u) -> avatar %u FAILED — "
                 "legacy destroy, identity lost", snap.section.c_str(), id, buyer_avatar_id);
 
+        // Degrade: destroy inside a live NPC emits no fact (stage 6's class);
+        // other peers' trader mirrors converge at their next solicited stock —
+        // NPC_LOCK guarantees nobody else is mid-trade with this trader now.
         if (CObject* io = Level().Objects.net_Find(id))
             if (CInventoryItem* itm = smart_cast<CInventoryItem*>(io))
                 detach_and_destroy_item(owner, itm);
-        broadcast_trade_delta_id(npc_host_id, true, snap, id, buyer);
         return;
     }
 
@@ -821,13 +770,13 @@ void xrr_host_process_sell(u32 npc_host_id, const XrrItemSnapshot& snap,
         // container take or trade buy) → transfer it into the trader with the
         // mandatory §4.5 refresh. GE_TRADE_BUY runs the trader's own
         // CanTakeItem, exactly as the host's own vanilla transfer_item does.
+        // The ownership seam states ITEM_MOVE(item → trader) to everyone
+        // except the seller.
         if (can_move && xrr_avatar_holds_item(seller_avatar_id, snap.item_id, snap.section.c_str()))
         {
-            if (xrr_transfer_item(snap.item_id, npc_id, nullptr, &snap))
-            {
-                broadcast_trade_delta_id(npc_host_id, false, snap, snap.item_id, seller);
+            if (xrr_transfer_item(snap.item_id, npc_id, nullptr, &snap,
+                                  u32(-1), u16(-1), static_cast<u32>(seller)))
                 return;
-            }
             Msg("![xrRazom][possess] trade-sell: %s(%u) avatar %u -> npc %u FAILED — "
                 "falling back to a fresh spawn", snap.section.c_str(), snap.item_id,
                 seller_avatar_id, npc_id);
@@ -837,13 +786,13 @@ void xrr_host_process_sell(u32 npc_host_id, const XrrItemSnapshot& snap,
             // Arm 2: no entity behind the id — the peer minted this item itself
             // (bolt, craft, unload spill, or anything bought before Stage 4's
             // transfer existed). Promote the reservation into a real entity
-            // parented to the trader.
+            // parented to the trader. A creation into a live NPC emits no fact
+            // (stage 6's class); other peers converge at their next solicited
+            // stock, and NPC_LOCK keeps them out of this trader meanwhile.
             CSE_Abstract* pse = xrr_promote_leased_id(snap.item_id, snap, pos, lvid, gvid, npc_id);
             if (pse)
             {
                 xrr_defer_item_props(pse->ID, snap);
-                broadcast_trade_delta_id(npc_host_id, false, snap,
-                                         static_cast<u16>(pse->ID), seller);
                 return;
             }
             Msg("![xrRazom][possess] trade-sell: promote of id %u (%s) FAILED — "
@@ -864,160 +813,6 @@ void xrr_host_process_sell(u32 npc_host_id, const XrrItemSnapshot& snap,
         return;
     }
     xrr_defer_item_props(se->ID, snap);
-
-    broadcast_trade_delta_id(npc_host_id, false, snap, static_cast<u16>(se->ID), seller);
-}
-
-// ── Peer: apply trader delta ────────────────────────────────────────────────
-
-void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& snap,
-                            u32 new_money, u16 taker_avatar)
-{
-    if (!g_pGameLevel) return;
-
-    XrrNetManager* mgr = XrrNetManager::get();
-    u16 local_id = static_cast<u16>(npc_host_id);
-    if (mgr && !mgr->is_host())
-    {
-        u16 cid = mgr->mirrors().client_id(npc_host_id);
-        if (cid != u16(-1))
-            local_id = cid;
-    }
-
-    CObject* cont_obj = Level().Objects.net_Find(local_id);
-    if (!cont_obj)
-    {
-        // NPC not spawned yet — apply delta to pending stock if queued
-        for (size_t pi = 0; pi < s_pending_stocks.size(); ++pi)
-        {
-            if (s_pending_stocks[pi].host_id != npc_host_id) continue;
-            PendingTraderStock& ps = s_pending_stocks[pi];
-            ps.money = new_money;
-            if (action == 0)
-            {
-                // Stage 4: patch the queued stock by id. Both sides of this
-                // comparison are host-canonical (the queue holds what the host
-                // sent), so no mirror-map translation is involved. The
-                // section+condition surgery survives only for 0xFFFF.
-                size_t hit = ps.items.size();
-                for (size_t j = 0; j < ps.items.size(); ++j)
-                    if (snap.item_id != u16(-1) && ps.items[j].item_id == snap.item_id)
-                    { hit = j; break; }
-                if (hit < ps.items.size())
-                    ps.items.erase(ps.items.begin() + hit);
-            }
-            else
-            {
-                ps.items.push_back(snap);
-            }
-            return;
-        }
-        return;
-    }
-
-    CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj);
-    if (!owner) return;
-
-    if (action == 0) // removed from NPC
-    {
-        // Stage 4: resolve the id the host named, inside the trader it named.
-        // Wave 4: read verbatim on both sides — the wire id IS the entity.
-        // Contention is not reported here — only the host's parent is
-        // authoritative, and this is a mirror.
-        u16 id = npc_item_by_id(local_id, snap.item_id, snap.section.c_str(),
-                                "trade-delta-remove", /*report_contention=*/false);
-        // No section fallback: an unresolved remove falls through to the log
-        // below and the next stock reconcile corrects it. Reaching it needs the
-        // HOST to send 0xFFFF, which broadcast_trade_delta_id's re-stamp makes
-        // effectively impossible — and the failure is loud and self-correcting
-        // rather than destroying a section-matched stock item.
-        if (id != u16(-1))
-        {
-            // Stage 5b: the delta names the buyer now — re-parent our copy
-            // into the buyer's avatar mirror instead of destroying it (avatar
-            // inventories are real). Refusal (mirror offline / not spawned)
-            // degrades to the destroy below.
-            const bool moved = (mgr && !mgr->is_host() && taker_avatar != u16(-1)
-                                && xrr_move_item(id, taker_avatar, nullptr));
-            if (!moved)
-                if (CObject* io = Level().Objects.net_Find(id))
-                    if (CInventoryItem* itm = smart_cast<CInventoryItem*>(io))
-                        detach_and_destroy_item(owner, itm);
-            // Still in our copy of the trader = no fact removed it — `acted`.
-            if (mgr && !mgr->is_host()) xrr_note_delta_redundancy(true, true);
-        }
-        else
-        {
-            // Gone from our trader already: the fact channel took it out.
-            if (mgr && !mgr->is_host()) xrr_note_delta_redundancy(true, false);
-            Msg("![xrRazom][possess] trade-delta-remove: id %u (%s) unresolved in npc %u — "
-                "the next stock reconcile corrects it",
-                snap.item_id, snap.section.c_str(), local_id);
-        }
-    }
-    else // added to NPC
-    {
-        // Stage 5a: a host-side sell fires the ownership seam, which broadcasts
-        // ITEM_MOVE, and the verb moves the peer's live copy into this trader
-        // before the delta lands. A second claimant would fresh-mint a
-        // duplicate (the adopt probe finds the id taken by our own moved
-        // entity). Presence + section + parent = same item: refresh, don't spawn.
-        if (snap.item_id != u16(-1))
-            if (CSE_Abstract* held = xrr_server_entity(snap.item_id))
-            {
-                if (held->ID_Parent == local_id
-                    && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
-                {
-                    if (mgr && !mgr->is_host()) xrr_note_delta_redundancy(true, false);
-                    xrr_defer_item_props(snap.item_id, snap);
-                    owner->set_money(new_money, false);
-                    xrr_schedule_container_refresh(local_id);
-                    return;
-                }
-
-                // Stage 5b: the copy may live in a player avatar mirror
-                // (avatar inventories are real now) — a host sell re-homes
-                // that same entity into the trader; spawning would mint an
-                // identity-less duplicate and leave a mirror ghost.
-                if (mgr && !mgr->is_host()
-                    && held->ID_Parent != u16(-1)
-                    && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0
-                    && mgr->is_player_dummy_local(held->ID_Parent)
-                    && xrr_move_item(snap.item_id, npc_host_id, nullptr))
-                {
-                    xrr_note_delta_redundancy(true, true);
-                    xrr_defer_item_props(snap.item_id, snap);
-                    owner->set_money(new_money, false);
-                    xrr_schedule_container_refresh(local_id);
-                    return;
-                }
-            }
-
-        CGameObject* go = smart_cast<CGameObject*>(cont_obj);
-        if (!go) return;
-        Fvector pos  = cont_obj->Position();
-        u32     lvid = go->ai_location().level_vertex_id();
-        u16     gvid = go->ai_location().game_vertex_id();
-
-        CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-        // A peer reaching the fresh spawn means no fact announced this item into
-        // the trader — census `acted`.
-        if (mgr && !mgr->is_host()) xrr_note_delta_redundancy(true, true);
-        // Baked spawn (unified with the container/corpse path), adopting the
-        // host id — see the pass-3 comment in reconcile_trader_inventory.
-        const u16 adopt = xrr_adopt_host_id(snap.item_id, snap.section.c_str());
-        CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
-                                                        local_id, adopt);
-        if (se)
-            xrr_defer_item_props(se->ID, snap);
-    }
-
-    owner->set_money(new_money, false);
-    // Same reason as the reconcile: a delta destroys or spawns a mirror item
-    // that an open trade window may be holding a cell pointer to.
-    xrr_schedule_container_refresh(local_id);
-    Msg("[xrRazom] apply_trader_delta: npc=%u action=%u sec=%s",
-        local_id, action, snap.section.c_str());
 }
 
 // ── Tick pending trader stocks ──────────────────────────────────────────────
@@ -1141,11 +936,10 @@ void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id)
             npc_host_id = hid;
     }
 
-    if (mgr->is_host())
-    {
-        xrr_host_broadcast_trade_delta(npc_host_id, item_removed_from_npc, snap);
-    }
-    else
+    // 5d: the host's own trade needs no broadcast of its own — the vanilla
+    // TransferItem path arms no world suppression, so the ownership seam
+    // states it as ITEM_MOVE (buy: item → host actor; sell: item → trader).
+    if (!mgr->is_host())
     {
         if (item_removed_from_npc)
             xrr_send_trader_buy(npc_host_id, snap);

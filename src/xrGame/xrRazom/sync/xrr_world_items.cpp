@@ -546,7 +546,6 @@ void xrr_world_items_clear()
     reset_stage1_diag("session end");
     reset_creation_diag("session end");
     reset_state_diag("session end");
-    xrr_report_delta_redundancy_census("session end");
     s_deferred_online.clear();
     s_postload_frames = 0;
     s_planted_explosives.clear();
@@ -580,7 +579,6 @@ void xrr_world_items_reset_maps()
     reset_stage1_diag("level transition");
     reset_creation_diag("level transition");
     reset_state_diag("level transition");
-    xrr_report_delta_redundancy_census("level transition");
     s_deferred_online.clear();
     s_postload_frames = 0;
     s_planted_explosives.clear();
@@ -1178,18 +1176,21 @@ void xrr_on_world_item_taken(u16 item_id, u16 new_parent)
     // be re-tracked (peer would then miss the drop's physics playback).
     mgr->phys_broadcast().on_object_destroyed(item_id);
 
-    // Never announced (spawn was suppressed) → never move. This is the
-    // universal arm armed by xrr_transfer_item's owner→owner branch: a
-    // verb-driven host transfer is told to the peers by its owning channel
-    // (CONTAINER_DELTA, PEER_GIVE_ITEM), not by this hook. Sender-scoped
-    // entries (sender_conn != 0) are untouched — pop_world_item_exclude still
-    // handles the picker exclusion.
+    // Never announced (spawn was suppressed) → never move. The universal arm
+    // (conn=0) survives only for the gift path, whose per-recipient dest-self
+    // rewrite this generic hook cannot express — send_gift_item_move states
+    // that fact itself. Since 5d every other owner→owner transfer arms a
+    // SENDER-SCOPED entry instead, so this hook is the one voice for container
+    // and trade moves; pop_world_item_exclude below turns the scoped entry
+    // into the sender exclusion, exactly the ground-pickup model.
     if (xrr_is_world_item_suppressed(item_id)) return;
 
-    const CALifeSimulator* alife = ai().get_alife();
-    if (!alife) return;
-
-    CSE_Abstract* se = alife->objects().object(item_id, true);
+    // xrr_server_entity, not the registry (5d): the engine's non-alife NPC
+    // bolt is a real, lootable corpse item with a server entity but no
+    // registry row. While the relay existed it covered bolt takes; now this
+    // seam is the only voice, and the registry-only lookup would silently
+    // skip exactly that class (the traced bandit-63788 lesson).
+    CSE_Abstract* se = xrr_server_entity(item_id);
     if (!se || se->ID_Parent != u16(-1)) return;
     if (!smart_cast<CSE_ALifeItem*>(se)) return;
 

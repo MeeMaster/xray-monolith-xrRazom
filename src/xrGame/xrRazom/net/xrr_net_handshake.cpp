@@ -248,7 +248,19 @@
 //      length-guarded, plus new opcodes: ITEM_STATE 0xA7). 66 has never left
 //      the dev installs, which always run one build, so re-bumping would only
 //      cost a rejected handshake between two builds of the same wave.
-static constexpr u8 XRR_PROTOCOL_VERSION = 66;
+//  67: Wave 6 stage 5d — the container/trade fact relays are retired.
+//      CONTAINER_DELTA loses its host→peer direction (peer → host intent only
+//      now; the trailing taker u16 died with the relayed copies) and
+//      TRADER_DELTA stops being sent at all. The 5c investigation showed
+//      these relays were never redundant: xrr_transfer_item suppressed the
+//      ownership seam universally and delegated the fact role to them, so a
+//      peer-initiated container/trade move reached observers ONLY through
+//      the relay. 5d inverts that: the suppression is sender-scoped, the
+//      seam states ITEM_MOVE to all except the intent's sender, and the
+//      creation/destroy seams cover the spawn/degrade arms. A pre-67 host
+//      would leave a 67 peer deaf to every container move (and vice versa) —
+//      silent one-way desync, so hard-reject.
+static constexpr u8 XRR_PROTOCOL_VERSION = 67;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.1" tag

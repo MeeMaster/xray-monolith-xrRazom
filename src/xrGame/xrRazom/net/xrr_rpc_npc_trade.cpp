@@ -142,63 +142,29 @@ static void handle_container_delta(lua_State* L, XrrReader& rd, HSteamNetConnect
     XrrItemSnapshot snap;
     if (!snap.read(rd)) return;
 
-    // Wave 2 Stage 3: on the HOST a container move is a possession change, so
-    // it needs the avatar of the peer whose intent this is. Stage 5b: a PEER
-    // reads the taker from the wire instead — the host's relay/fanout appends
-    // it (below and in xrr_notify_container_move), so the copy in the
-    // container mirror is re-parented into the taker's avatar mirror rather
-    // than destroyed (avatar inventories are real now).
+    // 5d: actions 0/1 are peer → host INTENTS only. The host answers with
+    // facts (ITEM_MOVE / ITEM_SPAWN / ITEM_REMOVE), excluding the sender; the
+    // verbatim host→peer relay is retired (proto 67). A copy reaching a peer
+    // would mean a pre-67 host, which the handshake rejects.
     auto* mgr = XrrNetManager::get();
-    u16 taker_avatar_id = u16(-1);
-    u32 sender_conn     = 0;
-    if (mgr && mgr->is_host())
+    if (!mgr || !mgr->is_host())
     {
-        const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
-        const u32 hid   = netid ? mgr->player_dummy_host_id(netid) : 0;
-        if (hid) taker_avatar_id = static_cast<u16>(hid);
-        sender_conn = static_cast<u32>(sender);
-    }
-    else
-    {
-        u16 wire_taker = rd.r_u16();
-        taker_avatar_id = rd.good() ? wire_taker : u16(-1);
+        Msg("![xrRazom] CONTAINER_DELTA action %u reached a peer — retired direction, dropped",
+            action);
+        return;
     }
 
-    // Host: re-broadcast to all other peers. Host-built: the snapshot's shared
-    // id (Stage 3) is host-canonical, and the taker's avatar id rides along
-    // (stage 5b) so every other peer re-parents its mirror copy by identity
-    // exactly as the host does.
-    if (mgr && mgr->is_host())
-    {
-        XrrWriter w;
-        w.w_u8(action);
-        w.w_u8(kind);
-        w.w_u32(cont_id);
-        snap.write(w);
-        w.w_u16(taker_avatar_id);
-        mgr->send_rpc_all_except(sender, XrrMsgType::CONTAINER_DELTA, w.buf);
-    }
+    // A container move is a possession change, so it needs the avatar of the
+    // peer whose intent this is (u16(-1) = not materialised yet — the intent
+    // is still honoured, it degrades inside the apply).
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    const u32 hid   = netid ? mgr->player_dummy_host_id(netid) : 0;
+    const u16 taker_avatar_id = hid ? static_cast<u16>(hid) : u16(-1);
 
-    // Translate host-side container ID to local ID on peer
-    u32 local_cont = cont_id;
-    if (mgr && !mgr->is_host())
-    {
-        if (kind == 1)
-        {
-            u16 cid = mgr->mirrors().client_id_including_dead(cont_id);
-            if (cid != u16(-1)) local_cont = cid;
-        }
-        else if (kind == 0)
-        {
-            u16 sid = XrrPdaSync::stash_local_id(cont_id);
-            if (sid != u16(-1)) local_cont = sid;
-        }
-    }
+    xrr_apply_container_delta(action, kind, static_cast<u16>(cont_id), snap,
+                              taker_avatar_id, static_cast<u32>(sender));
 
-    xrr_apply_container_delta(action, kind, static_cast<u16>(local_cont), snap,
-                              taker_avatar_id, sender_conn, cont_id);
-
-    xrr_schedule_container_refresh(static_cast<u16>(local_cont));
+    xrr_schedule_container_refresh(static_cast<u16>(cont_id));
 }
 
 // ── NPC lock handlers ────────────────────────────────────────────────────────
@@ -537,8 +503,8 @@ static void handle_trader_stock(lua_State* L, XrrReader& rd, HSteamNetConnection
 
     // If buy_supplies just spawned items they materialize in CInventory a few
     // frames from now — park the response on the restock-diff tick so the
-    // peer's first stock is complete (the diff excludes this peer; everyone
-    // else still gets TRADER_DELTA).
+    // peer's first stock is complete (the restock resync brings every other
+    // stock recipient up to date on its own tick).
     if (xrr_host_restock_pending(static_cast<u16>(npc_host_id)))
     {
         xrr_host_defer_stock_send(static_cast<u16>(npc_host_id), sender);
@@ -594,22 +560,6 @@ static void handle_trader_sell(lua_State* /*L*/, XrrReader& rd, HSteamNetConnect
     // PeerDb tracking: see handle_trader_buy comment above.
     xrr_host_process_sell(npc_host_id, snap, sender,
                           sender_avatar_id(XrrNetManager::get(), sender));
-}
-
-static void handle_trader_delta(lua_State* /*L*/, XrrReader& rd)
-{
-    u32 npc_host_id = rd.r_u32();
-    u8  action      = rd.r_u8();
-    XrrItemSnapshot snap;
-    if (!snap.read(rd)) return;
-    u32 new_money   = rd.r_u32();
-    if (!rd.good()) return;
-    // Stage 5b: the avatar the removed item moved into (0xFFFF = none — sells,
-    // restock corrections; those converge via other channels).
-    u16 taker = rd.r_u16();
-    if (!rd.good()) taker = u16(-1);
-
-    xrr_apply_trader_delta(npc_host_id, action, snap, new_money, taker);
 }
 
 // ── MUTANT_LOOT — host-authoritative mutant-corpse loot ──────────────────────
@@ -725,7 +675,9 @@ bool xrr_dispatch_npc_trade_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::TRADER_STOCK_RESP:  handle_trader_stock_resp(L, rd); return true;
     case XrrMsgType::TRADER_BUY:         handle_trader_buy(L, rd, sender); return true;
     case XrrMsgType::TRADER_SELL:        handle_trader_sell(L, rd, sender); return true;
-    case XrrMsgType::TRADER_DELTA:       handle_trader_delta(L, rd); return true;
+    // TRADER_DELTA: retired (5d, proto 67) — trade facts ride ITEM_MOVE + the
+    // stock bulk; a copy can only come from a pre-67 host, which the handshake
+    // rejects.
     default: return false;
     }
 }

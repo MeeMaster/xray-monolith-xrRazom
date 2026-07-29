@@ -69,7 +69,8 @@ void xrr_apply_item_refresh(CSE_Abstract* se, CInventoryItem* itm,
 
 bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
                        const XrrItemSnapshot* refresh,
-                       u32 world_lvid, u16 world_gvid)
+                       u32 world_lvid, u16 world_gvid,
+                       u32 fact_exclude_conn)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return false;
@@ -179,14 +180,19 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
             //
             // The item is momentarily free-standing between the two events, and
             // Process_event_ownership fires xrr_on_world_item_taken BEFORE it
-            // writes the new parent (xrServer_process_event_ownership.cpp:86),
-            // so the pair would emit an ITEM_MOVE for a transfer whose owning
-            // channel (CONTAINER_DELTA, PEER_GIVE_ITEM) already tells the
-            // peers — a second claimant. Suppress it for every peer. Only this
-            // branch: a transfer OUT to the world genuinely wants its SPAWN
-            // broadcast, and a ground pickup genuinely wants its ITEM_MOVE to
-            // reach the peers that were not the picker.
-            xrr_suppress_world_item(item_id, 0);
+            // writes the new parent (xrServer_process_event_ownership.cpp:86).
+            // Who that seam tells is the caller's decision (5d):
+            //   fact_exclude_conn == 0  → suppressed for every peer; the
+            //     caller's own channel states the fact (the gift path's
+            //     per-recipient dest-self rewrite).
+            //   fact_exclude_conn != 0  → the seam broadcasts ITEM_MOVE to all
+            //     except that peer (container / trade intents — the sender
+            //     predicted locally; everyone else learns from the fact,
+            //     exactly the ground-pickup model).
+            // Only this branch: a transfer OUT to the world genuinely wants
+            // its SPAWN broadcast, and a ground pickup genuinely wants its
+            // ITEM_MOVE to reach the peers that were not the picker.
+            xrr_suppress_world_item(item_id, fact_exclude_conn);
 
             NET_Packet P;
             CGameObject::u_EventGen(P, GE_TRADE_SELL, cur_parent_id);

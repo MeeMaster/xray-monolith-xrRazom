@@ -204,7 +204,11 @@ enum class XrrMsgType : u8
     TRADER_STOCK_RESP     = 0x4E,  // host → peer: full NPC inventory snapshot + trade cfg path (proto 50)
     TRADER_BUY            = 0x4F,  // peer → host: peer bought item from NPC
     TRADER_SELL           = 0x50,  // peer → host: peer sold item to NPC
-    TRADER_DELTA          = 0x51,  // host → all: item added/removed from trader
+    TRADER_DELTA          = 0x51,  // RETIRED (5d, proto 67) — slot kept for numbering. Trade
+                                   // transfers ride ITEM_MOVE (ownership seam, sender-excluded);
+                                   // trader money + the live-NPC inventory class stay on the
+                                   // stock bulk (TRADER_STOCK_RESP), which NPC_LOCK serializes
+                                   // access to.
     RELATION_SYNC         = 0x52,  // host → peer: community goodwill + rep/rank after cascade
 
     // --- Map / PDA / notifications ---
@@ -226,7 +230,10 @@ enum class XrrMsgType : u8
     INTERACT              = 0x5A,  // door/campfire/button activate (paired with JOIN_INTERACTABLES)
     CONTAINER_REQUEST     = 0x5B,  // peer → host: request full box contents on open
     CONTAINER_CONTENTS    = 0x5C,  // host → peer: full inventory box item list
-    CONTAINER_DELTA       = 0x5D,  // any → host → all: item taken/put from box or corpse; action 2 = peer → host addon-detach, action 3 = peer → host weapon-unload (both not relayed)
+    CONTAINER_DELTA       = 0x5D,  // peer → host INTENT only (5d, proto 67 — the host→peer fact
+                                   // relay is retired; facts ride ITEM_SPAWN/MOVE/REMOVE/STATE):
+                                   // action 0/1 = take/put from box or corpse, action 2 =
+                                   // addon-detach, action 3 = weapon-unload
     // Retired Wave 6 stage 5a (were WORLD_ITEM_SPAWN / WORLD_ITEM_REMOVE): the
     // world-item channel used creation/destruction facts to express parentage
     // transitions — REMOVE had four indistinguishable causes (pickup, destroy,

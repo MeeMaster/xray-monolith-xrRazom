@@ -31,13 +31,6 @@ void xrr_send_trader_stock(HSteamNetConnection peer, u32 npc_host_id,
 // reconcile run even inside STOCK_RECONCILE_COOLDOWN_MS.
 bool xrr_receive_trader_stock(XrrReader& rd, bool open_trade_ui = true);
 
-// Peer-side: applies a single item add/remove delta to the local NPC's inventory.
-// taker_avatar (stage 5b): on a remove, the avatar the item moved into
-// (0xFFFF = unknown) — the peer re-parents its trader-mirror copy into that
-// avatar's mirror instead of destroying it.
-void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& snap,
-                            u32 new_money, u16 taker_avatar = u16(-1));
-
 // ── Deferred trade UI open ──────────────────────────────────────────────────
 
 // Schedule trade UI opening after items spawn into the NPC mirror.
@@ -62,18 +55,16 @@ void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
                           HSteamNetConnection buyer, u16 buyer_avatar_id = u16(-1));
 
 // Peer sold an item to the NPC — host transfers the avatar-held entity into the
-// NPC (or promotes a never-shared peer-local id into one at the NPC), and
-// broadcasts the delta carrying the id it actually used.
+// NPC (or promotes a never-shared peer-local id into one at the NPC). The
+// ownership seam states the transfer as ITEM_MOVE; TRADER_DELTA is retired
+// (5d, proto 67) — see the note above xrr_host_process_buy's implementation.
 void xrr_host_process_sell(u32 npc_host_id, const XrrItemSnapshot& snap,
                            HSteamNetConnection seller, u16 seller_avatar_id = u16(-1));
 
-// Host player traded locally — broadcast delta for a single item.
-void xrr_host_broadcast_trade_delta(u32 npc_host_id, bool removed,
-                                    const XrrItemSnapshot& snap);
-
 // ── Trade transfer notification (called from TransferItem) ──────────────────
 
-// Detects trade context (live NPC ↔ actor) and broadcasts delta.
+// Detects trade context (live NPC ↔ actor): marks the item as in-trade (so the
+// drop/pickup channels skip it) and, on a peer, sends the buy/sell intent up.
 void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id);
 
 // True for ~2 s after xrr_notify_trade_transfer marked item_id as in-trade.

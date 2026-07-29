@@ -140,6 +140,13 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     if (!mgr || !mgr->is_session_active())
         return;
 
+    // 5d: peer → host intent only. The host's own container moves are stated
+    // by the ownership seam (Process_event_ownership → xrr_on_world_item_taken
+    // → ITEM_MOVE — the vanilla TransferItem path arms no world suppression),
+    // so a host fanout here would be a second claimant on the same fact.
+    if (mgr->is_host())
+        return;
+
     // Arena gear boxes are per-actor local — never broadcast their moves.
     if (xrr_is_arena_gear_box(from_id) || xrr_is_arena_gear_box(to_id))
         return;
@@ -169,20 +176,17 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     // Resolve the host-side ID for the container.
     u32 host_id = container_id;
 
-    if (!mgr->is_host())
+    if (kind == 1)
     {
-        if (kind == 1)
-        {
-            const u32 hid = mgr->mirrors().host_id_including_dead(static_cast<u16>(container_id));
-            if (hid != 0)
-                host_id = hid;
-        }
-        else if (kind == 0)
-        {
-            const u32 hid = XrrPdaSync::stash_host_id(static_cast<u16>(container_id));
-            if (hid != 0)
-                host_id = hid;
-        }
+        const u32 hid = mgr->mirrors().host_id_including_dead(static_cast<u16>(container_id));
+        if (hid != 0)
+            host_id = hid;
+    }
+    else if (kind == 0)
+    {
+        const u32 hid = XrrPdaSync::stash_host_id(static_cast<u16>(container_id));
+        if (hid != 0)
+            host_id = hid;
     }
 
     CObject* item_obj = Level().Objects.net_Find(item_id);
@@ -195,13 +199,6 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     w.w_u8(kind);
     w.w_u32(host_id);
     XrrItemSnapshot::from_item(itm).write(w);
-
-    // Stage 5b: host→peer copies carry the taker's avatar id (here: the host
-    // player, host id 0) so peers re-parent their container-mirror copy
-    // instead of destroying it. The peer→host direction never carries it —
-    // the host derives the taker from the sender connection.
-    if (mgr->is_host())
-        w.w_u16(0);
 
     mgr->send_up_or_fanout(XrrMsgType::CONTAINER_DELTA, w.buf);
 }
@@ -1126,9 +1123,14 @@ static u16 container_item_by_id(u16 cont_id, u16 item_id, const char* section,
 
 void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
                                const XrrItemSnapshot& snap,
-                               u16 taker_avatar_id, u32 sender_conn,
-                               u32 host_cont_id)
+                               u16 taker_avatar_id, u32 sender_conn)
 {
+    // 5d: host-only. Peers learn about container moves from the fact channel
+    // (ITEM_MOVE / ITEM_SPAWN / ITEM_REMOVE); the host→peer relay is retired.
+    XrrNetManager* net = XrrNetManager::get();
+    if (!net || !net->is_host())
+        return;
+
     CObject* cont_obj = Level().Objects.net_Find(local_cont_id);
     if (!cont_obj)
     {
@@ -1136,15 +1138,10 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
         return;
     }
 
-    // Two separate questions, and conflating them hid a case: `on_host` decides
-    // whether this machine owns the entity (so an unresolved named id owes the
-    // sender a corrective send), `can_move` additionally requires the sender's
-    // avatar to exist. A peer that sent CLIENT_READY but whose avatar has not
-    // materialised yet lands on `on_host && !can_move`: the take is still
-    // id-resolved, it just degrades to the pre-Stage-3 destroy.
-    XrrNetManager* net = XrrNetManager::get();
-    const bool on_host  = net && net->is_host();
-    const bool can_move = on_host && taker_avatar_id != u16(-1);
+    // The sender's avatar may not have materialised yet (CLIENT_READY sent,
+    // avatar pending): the intent is still id-resolved and honoured, it just
+    // degrades to the pre-Stage-3 destroy / spawn.
+    const bool can_move = taker_avatar_id != u16(-1);
 
     CGameObject* go = smart_cast<CGameObject*>(cont_obj);
     Fvector pos  = cont_obj->Position();
@@ -1154,44 +1151,29 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
     if (action == 0) // TAKE
     {
         // Resolve the id the sender named, inside the container it named. Wave 4:
-        // both machines read it verbatim — the wire id IS the entity on either
-        // side, so a relay no longer needs a translation step of its own.
+        // both machines read it verbatim — the wire id IS the entity.
         const u16 id = container_item_by_id(local_cont_id, snap.item_id, snap.section.c_str(),
-                                            "container-take", /*report_contention=*/on_host);
+                                            "container-take", /*report_contention=*/true);
         if (id != u16(-1))
         {
             // Possession change — the §2.1 channel collapse made physical: a
-            // container take and a ground pickup are now the same call. Only on
-            // the host, and only for the peer that asked: a relay describes
-            // another machine's player, whose local mirror we simply drop.
+            // container take and a ground pickup are now the same call. The
+            // ownership seam states ITEM_MOVE(item → avatar) to everyone
+            // except the taker, who predicted locally (fact_exclude_conn).
             if (can_move)
             {
-                if (xrr_transfer_item(id, taker_avatar_id, nullptr, nullptr))
+                if (xrr_transfer_item(id, taker_avatar_id, nullptr, nullptr,
+                                      u32(-1), u16(-1), sender_conn))
                     return;
                 Msg("![xrRazom][possess] container-take: %s(%u) -> avatar %u FAILED — "
                     "legacy destroy, identity lost", snap.section.c_str(), id, taker_avatar_id);
             }
-            // Stage 5b: the relay names the taker now — re-parent our copy
-            // into the taker's avatar mirror instead of destroying it (avatar
-            // inventories are real, and destroy-then-readopt is the exact
-            // squat class the fact channel exists to remove). Refusal (mirror
-            // offline, not spawned yet) degrades to the release below.
-            if (!on_host && taker_avatar_id != u16(-1)
-                && xrr_move_item(id, taker_avatar_id, nullptr))
-            {
-                xrr_note_delta_redundancy(false, true);
-                return;
-            }
-
-            if (!on_host) xrr_note_delta_redundancy(false, true);
+            // Degrade: no avatar to move into. The destroy hook states
+            // ITEM_REMOVE for a container-parented destroy (5c widened it),
+            // so the peers' copies still go away.
             container_release_item(id);
             return;
         }
-
-        // Unresolved on a peer = the item is no longer in our copy of the
-        // container, i.e. the fact channel already moved it out. That is the
-        // census's `noop`, and 5d's go signal is this branch taking every take.
-        if (!on_host) xrr_note_delta_redundancy(false, false);
 
         // Adoption is the ONLY path. A take we cannot resolve by id — whether
         // the sender named one we don't have, or told us identity was never
@@ -1200,56 +1182,32 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
         // it found; when it picked wrong, the two machines diverged silently.
         //
         // This is Stage 6's failure semantics arriving early: the take simply
-        // does not happen, and the corrective send re-syncs the peer's view so
-        // the item visibly snaps back. Stage 6 removes the flicker by removing
-        // the optimistic local take; until then a visible refusal beats a
-        // silent divergence. (Stage 6's own delete list expects this: it ties
-        // s_pending_release's async-destroy-reselection role to "the fuzzy
-        // destroy paths in Stage 5".)
+        // does not happen, and the corrective send re-syncs the sender's view
+        // so the item visibly snaps back. Stage 6 removes the flicker by
+        // removing the optimistic local take; until then a visible refusal
+        // beats a silent divergence. Nobody else is told anything: the entity
+        // did not move (5d — the old relay used to broadcast even this).
         Msg("![xrRazom][possess] container-take: id %u (%s) unresolved in container %u — "
             "no section fallback, corrective send", snap.item_id, snap.section.c_str(),
             local_cont_id);
-        if (on_host && sender_conn)
+        if (sender_conn)
             xrr_schedule_deferred_box_send(static_cast<HSteamNetConnection>(sender_conn),
                                            local_cont_id, false, kind, false);
     }
     else if (action == 1) // PUT
     {
-        // Stage 5a: the fact channel may have already re-homed this very entity
-        // into the container — a host-side put fires the ownership seam, which
-        // broadcasts ITEM_MOVE, and the verb moves the peer's live copy before
-        // this delta lands. A second claimant here would fresh-mint a duplicate
-        // (the adopt probe finds the id taken by our own moved entity).
-        // Presence + section + parent make it the same item: refresh, don't spawn.
+        // Dedupe: a duplicate PUT intent for an id already in this container
+        // must not reach arm 2 — the promote would find the lease consumed and
+        // the id taken, and fresh-mint an identity-less copy. Presence +
+        // section + parent make it the same item: refresh, don't spawn.
         if (snap.item_id != u16(-1))
             if (CSE_Abstract* held = xrr_server_entity(snap.item_id))
-            {
                 if (held->ID_Parent == local_cont_id
                     && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
                 {
-                    // The fact channel already put it here — census `noop`.
-                    if (net && !net->is_host()) xrr_note_delta_redundancy(false, false);
                     xrr_defer_item_props(snap.item_id, snap, local_cont_id);
                     return;
                 }
-
-                // Stage 5b: our copy may live in a player avatar mirror (a
-                // pickup MOVE parked it there — avatar inventories are real
-                // now). The put re-homes that same entity; spawning instead
-                // would leave a mirror ghost squatting the id AND mint an
-                // identity-less duplicate. Peer-side only — the host's arms
-                // below already resolve by id.
-                if (net && !net->is_host() && host_cont_id != 0
-                    && held->ID_Parent != u16(-1)
-                    && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0
-                    && net->is_player_dummy_local(held->ID_Parent)
-                    && xrr_move_item(snap.item_id, host_cont_id, nullptr))
-                {
-                    xrr_note_delta_redundancy(false, true);
-                    xrr_defer_item_props(snap.item_id, snap, local_cont_id);
-                    return;
-                }
-            }
 
         if (can_move && snap.item_id != u16(-1))
         {
@@ -1257,15 +1215,14 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
             // previous container take) → transfer it into the container with the
             // mandatory §4.5 refresh. Mark the id BEFORE the move: the
             // GE_TRADE_BUY lands in CInventoryBox::OnEvent → xrr_on_box_item_added
-            // (InventoryBox.cpp:45), and this is a tracked delta that the peers
-            // already received — the full-contents push would be redundant.
-            // (The world-item channel's own transient is suppressed inside
-            // xrr_transfer_item, which owns that discipline for every
-            // owner→owner move.)
+            // (InventoryBox.cpp:45), and the ownership seam already states this
+            // move as ITEM_MOVE (5d) — the arrived hook / full-contents push
+            // would be a second claimant on the same fact.
             if (xrr_avatar_holds_item(taker_avatar_id, snap.item_id, snap.section.c_str()))
             {
                 s_suppressed_items[snap.item_id] = Device.dwTimeGlobal;
-                if (xrr_transfer_item(snap.item_id, local_cont_id, nullptr, &snap))
+                if (xrr_transfer_item(snap.item_id, local_cont_id, nullptr, &snap,
+                                      u32(-1), u16(-1), sender_conn))
                     return;
                 Msg("![xrRazom][possess] container-put: %s(%u) avatar %u -> container %u FAILED "
                     "— falling back to a fresh spawn", snap.section.c_str(), snap.item_id,
@@ -1291,21 +1248,19 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
         }
 
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-        // A peer reaching the fresh spawn means no fact ever announced this item
-        // into this container — census `acted`, and the loudest kind.
-        if (net && !net->is_host()) xrr_note_delta_redundancy(false, true);
-        // Peer side (and the host's fallback): adopt the id the snapshot names so
-        // the mirror shares identity; a failed probe keeps the old fresh-mint,
-        // identity-less (xrr_adopt_host_id logs it).
+        // Host fallback: adopt the id the snapshot names so the sender's copy
+        // shares identity; a failed probe keeps the old fresh-mint,
+        // identity-less (xrr_adopt_host_id logs it). The creation seam
+        // announces the spawn as ITEM_SPAWN(parent = container) — on the
+        // sender it lands on an entity already parented there and no-ops.
         const u16 adopt = xrr_adopt_host_id(snap.item_id, snap.section.c_str());
         CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
                                                         local_cont_id, adopt);
         if (se)
         {
             xrr_defer_item_props(se->ID, snap, local_cont_id);
-            // This item entered the box via a tracked CONTAINER_DELTA PUT (already
-            // broadcast to peers). Mark it so the GE_OWNERSHIP_TAKE that fires when
-            // it materializes doesn't trigger a redundant full-contents push.
+            // Mark it so the GE_OWNERSHIP_TAKE that fires when it materializes
+            // doesn't trigger a redundant full-contents push.
             s_suppressed_items[se->ID] = Device.dwTimeGlobal;
         }
     }
@@ -1875,26 +1830,3 @@ void xrr_on_weapon_magazine_unloaded(CGameObject* wpn)
     }
 }
 
-// ── Delta-redundancy census (stage 5c → 5d's merge condition) ───────────────
-// Every peer-side apply of a host→peer CONTAINER_DELTA / TRADER_DELTA counts
-// once: `acted` = this relay resolved an entity and moved / spawned / destroyed
-// it, `noop` = the fact channel had already done it (or there was nothing to
-// resolve). `acted = 0` across a gate session is the proof that the relays
-// carry no unique information any more, which is what turns 5d's retirement
-// from a bet into a deletion. Any `acted` line names a seam 5c missed.
-static u32 s_cdelta_acted = 0, s_cdelta_noop = 0;
-static u32 s_tdelta_acted = 0, s_tdelta_noop = 0;
-
-void xrr_note_delta_redundancy(bool trader, bool acted)
-{
-    if (trader) { if (acted) ++s_tdelta_acted; else ++s_tdelta_noop; }
-    else        { if (acted) ++s_cdelta_acted; else ++s_cdelta_noop; }
-}
-
-void xrr_report_delta_redundancy_census(const char* reason)
-{
-    Msg("[xrRazom][diag] delta-redundancy census (%s): container acted=%u noop=%u, "
-        "trader acted=%u noop=%u",
-        reason, s_cdelta_acted, s_cdelta_noop, s_tdelta_acted, s_tdelta_noop);
-    s_cdelta_acted = s_cdelta_noop = s_tdelta_acted = s_tdelta_noop = 0;
-}

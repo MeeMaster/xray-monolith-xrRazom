@@ -20,7 +20,9 @@ void xrr_suppress_if_container(u16 from_id, u16 to_id, u16 item_id);
 bool xrr_is_container_transfer(u16 item_id);
 
 // Called from move_item_from_to AFTER engine events are sent.
-// Sends CONTAINER_DELTA to peers if either side is a container.
+// Peer only (5d): sends the CONTAINER_DELTA take/put INTENT up to the host if
+// either side is a container. On the host it is a no-op — the ownership seam
+// states the host's own container moves as ITEM_MOVE.
 void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id);
 
 // Deferred UI refresh — schedule a RefreshContainerUI call for box_id
@@ -76,26 +78,25 @@ s32 xrr_container_contents_chunk(u16 host_id, bool is_corpse, bool last_chunk,
 void xrr_reconcile_container(u16 host_id, xr_vector<XrrItemSnapshot>& host_items,
                              bool is_corpse, u32 money);
 
-// Single-item container delta — called from handle_container_delta.
+// Single-item container take/put intent — called from handle_container_delta.
 // action: 0=TAKE, 1=PUT.  kind: 0=inventory box, 1=corpse.
 //
-// Wave 2 Stage 3: `taker_avatar_id` is the avatar of the peer whose intent this
-// is, and is set ONLY when the HOST applies (u16(-1) on a peer relaying another
-// player's move). With it, a TAKE transfers the entity into that avatar and a
-// PUT transfers it back out — the same one entity, never destroy + re-mint. A
-// peer relay keeps the old release/spawn semantics: the item belongs to another
-// machine's player and the local copy is a mirror.
-// `sender_conn` (0 = none) receives the corrective contents send when a named
-// id cannot be honoured; the fuzzy matcher is reachable only through
-// snap.item_id == 0xFFFF.
-// host_cont_id: the container's HOST id (0 = unknown). Stage 5b uses it to
-// verb-move an avatar-mirror-held copy into the container instead of minting
-// a duplicate (the verb resolves destinations from host ids).
+// HOST ONLY (5d): applies the sender's intent to the shared entity and lets
+// the fact channel tell everyone else — the ownership seam states ITEM_MOVE
+// (excluding the sender, who predicted locally), the creation seam states the
+// PUT fallback's ITEM_SPAWN, the destroy hook states the TAKE degrade's
+// ITEM_REMOVE. The old host→peer relay of this message is retired (proto 67).
+//
+// `taker_avatar_id` is the avatar of the peer whose intent this is: a TAKE
+// transfers the entity into it, a PUT transfers it back out — the same one
+// entity, never destroy + re-mint.
+// `sender_conn` (0 = none) is excluded from the stated facts and receives the
+// corrective contents send when a named id cannot be honoured; the fuzzy
+// matcher is reachable only through snap.item_id == 0xFFFF.
 void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
                                const XrrItemSnapshot& snap,
                                u16 taker_avatar_id = u16(-1),
-                               u32 sender_conn = 0,
-                               u32 host_cont_id = 0);
+                               u32 sender_conn = 0);
 
 // ── Container addon detach (CONTAINER_DELTA action 2) ───────────────────────
 // A peer cannot detach a weapon addon inside a box/corpse locally: the detach
@@ -185,10 +186,3 @@ void xrr_tick_deferred_corpse_broadcast();
 void xrr_mark_container_synced(u16 box_id);
 bool xrr_is_container_synced(u16 box_id);
 void xrr_clear_synced_containers();
-
-// ── Delta-redundancy census (stage 5c) ──────────────────────────────────────
-// Called from the peer-side apply arms of CONTAINER_DELTA / TRADER_DELTA:
-// `acted` = the relay did real work, `noop` = the fact channel had already done
-// it. The report is 5d's merge condition — see xrr_container_sync.cpp.
-void xrr_note_delta_redundancy(bool trader, bool acted);
-void xrr_report_delta_redundancy_census(const char* reason);
