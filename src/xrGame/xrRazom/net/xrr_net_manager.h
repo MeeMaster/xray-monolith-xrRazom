@@ -23,7 +23,7 @@
 #include <unordered_set>
 
 struct lua_State;
-struct XrrItemSnapshot;  // sync/xrr_item_snapshot.h — INV_ITEM_OP ADD payload
+struct XrrItemSnapshot;  // sync/xrr_item_snapshot.h — ITEM_INTENT ADD payload
 struct XrrReader;        // core/xrr_buf.h — handle_teleport_request payload reader
 struct XrrNewsPart;      // sync/xrr_news_i18n.h — GAME_NEWS locale-ref parts
 
@@ -190,17 +190,18 @@ public:
     // PLAYER_TAG; payload is pre-built by xrr_chat.cpp.
     void rpc_player_chat(const xr_vector<u8>& payload,
                          HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
-    // Possession intents (Wave 2 Stage 2) — both addressed by the shared id; see
-    // PLAYER_ITEM_DROP / PLAYER_ITEM_PICKUP in xrr_net_rpc.h.
+    // Possession intents (Wave 2 Stage 2) — both addressed by the shared id;
+    // ITEM_INTENT ops DROP / TAKE_GROUND in xrr_net_rpc.h. shared_id 0 is a
+    // retired key (the host's fuzzy arm is deleted) — always pass the real id.
     void rpc_player_item_drop(const XrrItemSnapshot& snap, float x, float y, float z,
                               u32 lvid, u16 gvid, u32 shared_id);
     void rpc_player_item_pickup(pcstr section, float x, float y, float z,
-                                u32 shared_id = 0);
+                                u32 shared_id);
     void request_entity_despawn(u16 se_id);
     void block_info_portion(pcstr name);
     bool is_blocked_info_portion(pcstr name) const;
 
-    // ── Delta-inventory senders (INV_ITEM_OP = 0x69, peer → host) ────────────
+    // ── Delta-inventory senders (ITEM_INTENT = 0x69, peer → host) ────────────
     // No-op on host and outside an active session.  XrrItemSnapshot is the
     // ADD payload — same wire blob used by container / trader / NPC inventory.
     void rpc_inv_item_add   (u32 peer_item_id, const XrrItemSnapshot& snap,
@@ -232,7 +233,7 @@ public:
     // Called from the Lua "Send To <Nickname>" RMB menu entry (see
     // xrr_patch_inventory.script) via XrrPlayers():SendGiveItem.  Captures
     // the XrrItemSnapshot, destroys the item locally (the alife-release
-    // bridge emits INV_ITEM_OP REMOVE so host's PeerDb stays consistent),
+    // bridge emits ITEM_INTENT REMOVE so host's PeerDb stays consistent),
     // then sends the gift.  Host caller routes directly to target_netid;
     // peer caller routes via the host, which either consumes (target is
     // 0 or matches own snetid) or relays unchanged to the target peer.
@@ -906,7 +907,7 @@ public:
     // xrr_player_sync.h. Owned here so reset is tied to session lifecycle (end_session).
     XrrPlayerSyncState m_player_sync;
 
-    // Peer-side rate cap for INV_ITEM_OP condition mutates, keyed by item id
+    // Peer-side rate cap for ITEM_INTENT condition mutates, keyed by item id
     // (see xrr_on_item_condition_set in xrr_net_manager_send.cpp). Member — not
     // function-static — so end_session clears it: a recycled id must not inherit
     // the old session's baseline (suppressed sends + unbounded growth).

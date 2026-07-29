@@ -7,7 +7,7 @@
 //   1. Source side captures XrrItemSnapshot, marks the item id as in-flight
 //      via xrr_mark_send_to_peer_transfer, then destroys it locally.
 //   2. The OnItemDrop bridge fires during destruction; the suppression check
-//      below skips the PLAYER_ITEM_DROP world-spawn channel.  INV_ITEM_OP
+//      below skips the PLAYER_ITEM_DROP world-spawn channel.  ITEM_INTENT
 //      REMOVE still fires from the alife-release bridge so host's PeerDb
 //      drops the entry naturally.
 //   3. Source sends PEER_GIVE_ITEM to host (or directly to target if source

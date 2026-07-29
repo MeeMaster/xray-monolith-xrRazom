@@ -343,7 +343,7 @@ void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state);
 // Called from CWeaponMagazined::Attach (and CWeaponMagazinedWGrenade::Attach)
 // after a successful addon installation. The engine bitfield (scope/silencer/
 // GL) has been set and the consumed addon item has been DestroyObject'd
-// from the actor's inventory. Emits two INV_ITEM_OP deltas in one call:
+// from the actor's inventory. Emits two ITEM_INTENT deltas in one call:
 //   - MUTATE(ADDON_STATE) on the weapon → host knows the bit flipped
 //   - REMOVE on the consumed item → host drops the now-absorbed addon
 // Without this, host's PeerDb keeps the addon as a separate item AND
@@ -362,7 +362,7 @@ void xrr_on_weapon_addon_attached(u16 weapon_id, u8 new_addon_state,
 // weapon because PLAYER_EQUIPPED carries addon_state itself — which is exactly
 // why it went unnoticed.
 // Only the bitfield: the addon that reappears in the owner's inventory is a
-// CREATION, and it rides its own channel (peer → INV_ITEM_OP ADD, host → the
+// CREATION, and it rides its own channel (peer → ITEM_INTENT ADD, host → the
 // stage 5c creation seam). No-op outside an active session / for non-actor items.
 void xrr_on_weapon_addon_detached(u16 weapon_id, u8 new_addon_state);
 
@@ -370,14 +370,14 @@ void xrr_on_weapon_addon_detached(u16 weapon_id, u8 new_addon_state);
 // successful add_upgrade — but only for fresh installs (loading == false).
 // Save loads + XrrItemSnapshot::apply_to call upgrade_install with
 // loading == true and must not echo back to host.
-// Bridge reads the item's current upgrade list and sends INV_ITEM_OP MUTATE
+// Bridge reads the item's current upgrade list and sends ITEM_INTENT MUTATE
 // with the full vector (idempotent diff applied host-side).
 void xrr_on_item_upgrade_installed(u16 item_id);
 
 // Called after CEatableItem::m_iRemainingUses changes — both the engine
 // path (CEatableItem::UseBy: player ate / drank / used a medkit) and the
 // Lua path (CScriptGameObject::SetRemainingUses: toolkit discharge,
-// workshop ingredient consumption). Sends INV_ITEM_OP MUTATE(REMAINING_USES)
+// workshop ingredient consumption). Sends ITEM_INTENT MUTATE(REMAINING_USES)
 // so host's PeerDb tracks consumption immediately instead of waiting on
 // the snapshot heartbeat (which masked workshop ghost-toolkit bugs).
 // No-op on host or outside an active session.
@@ -397,7 +397,7 @@ void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete);
 // Called from CALifeSimulatorBase::release for every alife object about
 // to be destroyed. Filters to items in the actor's inventory (walking
 // the alife parent chain so attached scopes etc. still resolve to the
-// actor through their weapon). Sends INV_ITEM_OP REMOVE so host's
+// actor through their weapon). Sends ITEM_INTENT REMOVE so host's
 // PeerDb drops the item immediately — alife_release bypasses
 // CActor::OnItemDrop, so without this workshop ingredient consumption,
 // depleted toolkits, degrade-to-zero, and attached scopes leave ghost
@@ -419,7 +419,7 @@ class CSE_Abstract;
 void xrr_on_alife_entity_release(CSE_Abstract* se);
 
 // Called from CWeaponMagazined::ReloadMagazine after the magazine fill
-// loop + empty-husk check. Emits two INV_ITEM_OP deltas:
+// loop + empty-husk check. Emits two ITEM_INTENT deltas:
 //   - MUTATE(AMMO_ELAPSED|AMMO_TYPE) on the weapon — magazine count + loaded
 //     ammo type after reload (a reload can switch the type)
 //   - MUTATE(COUNT)        on the ammo box — surviving count, if any
@@ -432,12 +432,12 @@ void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed, u8 ammo_type,
 // is consumed (m_magazine.pop_back + --iAmmoElapsed). The GL fire path bypasses
 // CWeaponMagazined::ReloadMagazine, so without this the host's PeerDb keeps the
 // stale loaded count and a spent GL "reloads" itself on rejoin. Peer→host only;
-// reads the live weapon's canonical GL and emits INV_ITEM_OP MUTATE(GL_GRENADES).
+// reads the live weapon's canonical GL and emits ITEM_INTENT MUTATE(GL_GRENADES).
 void xrr_on_gl_grenade_change(u16 weapon_id);
 
 // Called from the bottom of CInventory::Slot, CInventory::Belt, and
 // CInventory::Ruck after pIItem->m_ItemCurrPlace has been updated.
-// Sends INV_ITEM_OP MUTATE(SLOT | PLACE) so host's PeerDb tracks
+// Sends ITEM_INTENT MUTATE(SLOT | PLACE) so host's PeerDb tracks
 // equipment moves immediately — PDA into PDA slot, weapon swap between
 // slots 1 and 2, artifact onto belt, etc. Without this the post-restore
 // equipment layout falls back to wherever items happened to be at the

@@ -137,7 +137,7 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
     // [0]-guards throughout: an empty string on the wire means "sender couldn't
     // resolve the field", never "unequipped" — applying it marked the worn item
     // rucked and blanked the section, corrupting the sidecar (the torch-toggle
-    // outfit-wipe bug). Unequips are tracked by INV_ITEM_OP slot/place mutates.
+    // outfit-wipe bug). Unequips are tracked by ITEM_INTENT slot/place mutates.
     if (visual && visual[0])  pd->visual         = visual;
 
     if (armor && armor[0])
@@ -200,7 +200,7 @@ void XrrPeerDb::store_inventory(pcstr nickname, u32 money,
         nickname, (u32)items.size(), money);
 }
 
-// ── Delta API (used by INV_ITEM_OP handler from Commit 3 onward) ────────────
+// ── Delta API (used by ITEM_INTENT handler from Commit 3 onward) ────────────
 
 void XrrPeerDb::on_item_add(pcstr nickname, u32 peer_item_id,
                             const PeerInventoryItem& item)

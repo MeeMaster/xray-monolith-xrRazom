@@ -16,7 +16,7 @@
 // Mirrors xrr_is_trade_transfer in xrr_trade_sync.cpp.  The actor's
 // OnItemDrop bridge fires during local destruction of the gifted item; the
 // world-spawn channel (PLAYER_ITEM_DROP) must be skipped because the item
-// isn't dropping to the ground.  INV_ITEM_OP REMOVE still fires from the
+// isn't dropping to the ground.  ITEM_INTENT REMOVE still fires from the
 // alife-release bridge so host's PeerDb stays consistent.
 
 static xr_map<u16, u32> s_suppressed_items;  // item_id → timestamp
@@ -79,14 +79,14 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
     // Bake the snapshot into the spawn packet (condition/ammo/addon_state/GL/
     // upgrades) so the item materialises fully-formed. A plain spawn would come
     // online at the section default, and the actor's OnItemTake fires from_item →
-    // INV_ITEM_OP ADD *before* the deferred apply_to runs — recording the default
+    // ITEM_INTENT ADD *before* the deferred apply_to runs — recording the default
     // into the host's PeerDb. The live weapon still gets corrected by apply_to,
     // but the peer's next rejoin restores the (default) PeerDb entry, so a gifted
     // modified weapon reverts to its section default (attachments + upgrades lost).
     // Same race the container/corpse loot path already bakes around.
     //
     // Wave 2 Stage 3: adopt the shared id the snapshot carries. The host moves
-    // ONE entity from the giver's avatar into ours, and every later INV_ITEM_OP
+    // ONE entity from the giver's avatar into ours, and every later ITEM_INTENT
     // we send about this item keys on our local object id — so unless the two
     // agree, the host's copy is a phantom nothing can address. A failed probe
     // is loud (xrr_adopt_host_id logs the occupant) and degrades to exactly the
@@ -109,7 +109,7 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
     // Mark the freshly-spawned id so the actor's OnItemTake treats it as an
     // in-flight gift (xrr_on_actor_item_take) — skip the world-item PICKUP channel
     // (there is no ground item to destroy; an unmapped host_id=0 would trip the
-    // host's position/section search-and-destroy) and emit only the INV_ITEM_OP
+    // host's position/section search-and-destroy) and emit only the ITEM_INTENT
     // ADD, which now carries the baked-correct state.
     xrr_mark_send_to_peer_transfer(static_cast<u16>(se->ID));
 

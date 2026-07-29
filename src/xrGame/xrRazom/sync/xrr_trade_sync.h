@@ -71,7 +71,7 @@ void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id);
 // Used by xrr_on_actor_item_drop/take to skip the world-item spawn channel
 // (PLAYER_ITEM_DROP/PICKUP) — otherwise the actor's OnItemDrop fires during
 // the trader transfer and host spawns a ground ghost under the seller.
-// INV_ITEM_OP REMOVE/ADD still fires so PeerDb stays correct.
+// ITEM_INTENT REMOVE/ADD still fires so PeerDb stays correct.
 bool xrr_is_trade_transfer(u16 item_id);
 
 // ── Open-pending flag for StartTrade re-entry ───────────────────────────────

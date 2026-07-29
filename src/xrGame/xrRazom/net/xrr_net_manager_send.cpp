@@ -1119,6 +1119,7 @@ void XrrNetManager::rpc_player_item_drop(const XrrItemSnapshot& snap, float x, f
                                           float z, u32 lvid, u16 gvid, u32 shared_id)
 {
     XrrWriter w;
+    w.w_u8(XRR_INTENT_DROP);
     w.w_f32(x); w.w_f32(y); w.w_f32(z);
     w.w_u32(lvid);
     w.w_u16(gvid);
@@ -1129,17 +1130,18 @@ void XrrNetManager::rpc_player_item_drop(const XrrItemSnapshot& snap, float x, f
     // a bare section+condition wire made every peer-dropped item revert to its
     // section default on the host (naked weapon after save-load).
     snap.write(w);
-    send_up_or_fanout(XrrMsgType::PLAYER_ITEM_DROP, w.buf);
+    send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
 }
 
 void XrrNetManager::rpc_player_item_pickup(pcstr section, float x, float y, float z,
                                             u32 shared_id)
 {
     XrrWriter w;
+    w.w_u8(XRR_INTENT_TAKE_GROUND);
     w.w_str(section);
     w.w_f32(x); w.w_f32(y); w.w_f32(z);
     w.w_u32(shared_id);
-    send_up_or_fanout(XrrMsgType::PLAYER_ITEM_PICKUP, w.buf);
+    send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
 }
 
 void XrrNetManager::request_entity_despawn(u16 se_id)
@@ -1150,7 +1152,7 @@ void XrrNetManager::request_entity_despawn(u16 se_id)
         m_rpc.send_reliable(m_client.connection(), XrrMsgType::DESPAWN_REQUEST, w.buf);
 }
 
-// ── Delta-inventory senders (peer → host, INV_ITEM_OP = 0x69) ────────────────
+// ── Delta-inventory senders (peer → host, ITEM_INTENT ops ADD/REMOVE/MUTATE) ─
 // Each method is a no-op on host (host's own inventory is the authority) and
 // when no session is active.  Wire layout matches handle_inv_item_op in
 // xrr_rpc_player_sync.cpp.
@@ -1167,7 +1169,7 @@ static bool xrr_inv_send_ready(XrrNetManager* mgr)
 static bool xrr_begin_inv_mutate(XrrNetManager* mgr, XrrWriter& w, u32 peer_item_id, u16 mask)
 {
     if (!xrr_inv_send_ready(mgr)) return false;
-    w.w_u8(2);                  // op = MUTATE
+    w.w_u8(XRR_INTENT_MUTATE);
     w.w_u32(peer_item_id);
     w.w_u16(mask);
     return true;
@@ -1178,22 +1180,22 @@ void XrrNetManager::rpc_inv_item_add(u32 peer_item_id, const XrrItemSnapshot& sn
 {
     if (!xrr_inv_send_ready(this)) return;
     XrrWriter w;
-    w.w_u8(0);                  // op = ADD
+    w.w_u8(XRR_INTENT_ADD);
     w.w_u32(peer_item_id);
     snap.write(w);
     w.w_u8(slot);
     w.w_u8(place);
-    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+    send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
 }
 
 void XrrNetManager::rpc_inv_item_remove(u32 peer_item_id, u8 reason)
 {
     if (!xrr_inv_send_ready(this)) return;
     XrrWriter w;
-    w.w_u8(1);                  // op = REMOVE
+    w.w_u8(XRR_INTENT_REMOVE);
     w.w_u32(peer_item_id);
     w.w_u8(reason);             // XrrInvRemoveReason (Wave 2 Stage 1, §1.5)
-    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+    send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
 }
 
 void XrrNetManager::rpc_inv_item_mutate_condition(u32 peer_item_id, float condition)
@@ -1201,7 +1203,7 @@ void XrrNetManager::rpc_inv_item_mutate_condition(u32 peer_item_id, float condit
     XrrWriter w;
     if (!xrr_begin_inv_mutate(this, w, peer_item_id, INV_F_CONDITION)) return;
     w.w_f32(condition);
-    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+    send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
 }
 
 void XrrNetManager::rpc_inv_item_mutate_count(u32 peer_item_id, u16 count)
@@ -1209,7 +1211,7 @@ void XrrNetManager::rpc_inv_item_mutate_count(u32 peer_item_id, u16 count)
     XrrWriter w;
     if (!xrr_begin_inv_mutate(this, w, peer_item_id, INV_F_COUNT)) return;
     w.w_u16(count);
-    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+    send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
 }
 
 void XrrNetManager::rpc_inv_item_mutate_ammo(u32 peer_item_id, u16 ammo_elapsed, u8 ammo_type)
@@ -1219,7 +1221,7 @@ void XrrNetManager::rpc_inv_item_mutate_ammo(u32 peer_item_id, u16 ammo_elapsed,
     // Ascending mask-bit order: AMMO_ELAPSED (0x04) then AMMO_TYPE (0x100).
     w.w_u16(ammo_elapsed);
     w.w_u8(ammo_type);
-    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+    send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
 }
 
 void XrrNetManager::rpc_inv_item_mutate_gl(u32 peer_item_id, u8 gl_grenades)
@@ -1227,7 +1229,7 @@ void XrrNetManager::rpc_inv_item_mutate_gl(u32 peer_item_id, u8 gl_grenades)
     XrrWriter w;
     if (!xrr_begin_inv_mutate(this, w, peer_item_id, INV_F_GL_GRENADES)) return;
     w.w_u8(gl_grenades);        // underbarrel GL packed byte (type<<6 | count)
-    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+    send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
 }
 
 void XrrNetManager::rpc_inv_item_mutate_addon_state(u32 peer_item_id, u8 addon_state)
@@ -1235,7 +1237,7 @@ void XrrNetManager::rpc_inv_item_mutate_addon_state(u32 peer_item_id, u8 addon_s
     XrrWriter w;
     if (!xrr_begin_inv_mutate(this, w, peer_item_id, INV_F_ADDON_STATE)) return;
     w.w_u8(addon_state);
-    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+    send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
 }
 
 void XrrNetManager::rpc_inv_item_mutate_slot_place(u32 peer_item_id, u8 slot, u8 place)
@@ -1244,7 +1246,7 @@ void XrrNetManager::rpc_inv_item_mutate_slot_place(u32 peer_item_id, u8 slot, u8
     if (!xrr_begin_inv_mutate(this, w, peer_item_id, INV_F_SLOT | INV_F_PLACE)) return;
     w.w_u8(slot);
     w.w_u8(place);
-    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+    send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
 }
 
 void XrrNetManager::rpc_inv_item_mutate_remaining_uses(u32 peer_item_id, u8 remaining_uses)
@@ -1252,7 +1254,7 @@ void XrrNetManager::rpc_inv_item_mutate_remaining_uses(u32 peer_item_id, u8 rema
     XrrWriter w;
     if (!xrr_begin_inv_mutate(this, w, peer_item_id, INV_F_REMAINING_USES)) return;
     w.w_u8(remaining_uses);
-    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+    send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
 }
 
 void XrrNetManager::rpc_inv_item_mutate_upgrades(u32 peer_item_id,
@@ -1264,7 +1266,7 @@ void XrrNetManager::rpc_inv_item_mutate_upgrades(u32 peer_item_id,
     w.w_u8(n);
     for (u8 i = 0; i < n; ++i)
         w.w_str(upgrades[i].c_str());
-    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+    send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
 }
 
 void XrrNetManager::rpc_inv_item_mutate_se(u32 peer_item_id, const xr_vector<u8>& se_blob)
@@ -1273,7 +1275,7 @@ void XrrNetManager::rpc_inv_item_mutate_se(u32 peer_item_id, const xr_vector<u8>
     // se_object blob only — read LAST in handle_inv_item_op.
     if (!xrr_begin_inv_mutate(this, w, peer_item_id, INV_F_SE_DATA)) return;
     xrr_write_se_blob_field(w, se_blob);
-    send_to_host_reliable(XrrMsgType::INV_ITEM_OP, w.buf);
+    send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
 }
 
 // ── Engine-bridge: item drop/pickup ──────────────────────────────────────────
@@ -1291,7 +1293,7 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
 
     // xrRazom: PeerDb tracks ONLY the local player's inventory. CActor::OnItemDrop
     // fires for a peer avatar too (CXrrPeerAvatar is a CActor, no override), so an
-    // avatar drop would mis-attribute an INV_ITEM_OP REMOVE to the peer's PeerDb
+    // avatar drop would mis-attribute an ITEM_INTENT REMOVE to the peer's PeerDb
     // (unknown-pid drift-recovery storm). Skip only a KNOWN non-actor owner — at
     // drop time H_Parent may already be cleared, and a null owner must still fall
     // through so a legit local drop is never suppressed.
@@ -1306,7 +1308,7 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
 
     // Consumed eatable (medkit, food, drink) — the engine ejects the empty
     // husk via SetDropManual.  Skip the world-spawn message (no lootable
-    // ghost on host), but still emit INV_ITEM_OP REMOVE so host's PeerDb
+    // ghost on host), but still emit ITEM_INTENT REMOVE so host's PeerDb
     // drops the now-gone item without waiting for snapshot heartbeat.
     if (CEatableItem* eat = item->cast_eatable_item())
     {
@@ -1338,8 +1340,8 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     // corpse): the item moved to another owner, not onto the ground.
     // xrr_notify_trade_transfer / xrr_suppress_if_container marked it just
     // before TransferItem fired the GE_TRADE_SELL event that triggers this
-    // OnItemDrop, and the trade / CONTAINER_DELTA channel already carries it to
-    // the host. Skip the world-spawn channel, but still emit INV_ITEM_OP REMOVE
+    // OnItemDrop, and the trade / container intent (ITEM_INTENT) already carries it to
+    // the host. Skip the world-spawn channel, but still emit ITEM_INTENT REMOVE
     // so host's PeerDb drops the item — otherwise it lingers in PeerDb and is
     // duplicated on the peer's next rejoin (the item ends up both in the
     // container AND restored to the actor's inventory).
@@ -1449,7 +1451,7 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     // reporting that id made the host look up an unrelated entity: 8 logged
     // "id collision, ignored" lines, saved only by the section check. There is
     // no host-side world item to release, so the channel has nothing to do.
-    // PeerDb still gets the item — INV_ITEM_OP ADD below is unaffected.
+    // PeerDb still gets the item — ITEM_INTENT ADD below is unaffected.
     // Keyed on m_original_owner, NOT the section: a device_pda LOOTED from a
     // corpse carries that corpse's id, is a genuine shared world item, and must
     // keep reporting normally.
@@ -1466,8 +1468,8 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     // Trader transfer (live NPC → actor), container transfer (box / corpse →
     // actor), or "Send To" gift (peer spawned the item straight into inventory):
     // see comment in the drop bridge. Skip the world-item-release channel (no real
-    // ground item to destroy — the trade / CONTAINER_DELTA / PEER_GIVE_ITEM channel
-    // handled the source side), but emit INV_ITEM_OP ADD so host's PeerDb gains the
+    // ground item to destroy — the trade / container / gift ITEM_INTENT ops
+    // handled the source side), but emit ITEM_INTENT ADD so host's PeerDb gains the
     // entry — otherwise items looted from a box/corpse or gifted never reach PeerDb
     // and vanish on the peer's next rejoin. The gift item is baked on spawn
     // (xrr_spawn_item_with_snapshot), so from_item here reads its full real state.
@@ -1528,7 +1530,7 @@ void xrr_on_actor_item_take(CInventoryItem* item)
 // the lookup it already needs.
 //
 // Stage 5c: every mutation seam below is symmetric now. A PEER reports its own
-// item upward with INV_ITEM_OP MUTATE; the HOST, whose items every peer mirrors
+// item upward with ITEM_INTENT MUTATE; the HOST, whose items every peer mirrors
 // inside its host-avatar copy, states them downward with ITEM_STATE — same
 // mask, same fields, opposite direction (§2.2). Before this, a host-side
 // repair / consume / reload simply never reached the mirrors. Both directions
@@ -1686,7 +1688,7 @@ void xrr_on_weapon_addon_attached(u16 weapon_id, u8 new_addon_state,
 // The attach seam's mirror image, and the only one of the pair that was never
 // wired. Just the bitfield: the addon the base class spawns back into the owner
 // is a creation, and both machines already have a channel for that (the peer's
-// OnItemTake → INV_ITEM_OP ADD, the host's stage 5c creation seam). This is why
+// OnItemTake → ITEM_INTENT ADD, the host's stage 5c creation seam). This is why
 // the SECTION-SWAP detach and the IN-PLACE detach need different plumbing —
 // §3.4 of the wave 6 plan is the same split seen from the engine side.
 
@@ -2120,6 +2122,7 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
     const u64 sender_netid = m_is_host ? u64(0) : get_my_snetid();
 
     XrrWriter w;
+    w.w_u8(XRR_INTENT_GIVE);
     w.w_u64(sender_netid);
     w.w_u64(target_netid);
     w.w_str(get_nickname());   // recipient shows "<nick> sent you an item!"
@@ -2135,15 +2138,15 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
     // that destroys the very entity the gift is supposed to move: our
     // xrr_release_entity's GE_DESTROY is processed inline (CLevel::Send →
     // Server->OnMessage, Level_network.cpp:305) → xrr_on_alife_actor_item_release
-    // → INV_ITEM_OP REMOVE, which would reach the host AHEAD of this message and
+    // → ITEM_INTENT REMOVE, which would reach the host AHEAD of this message and
     // find the item still parented to our avatar. Sending first makes the host
     // re-parent it to the recipient, so the REMOVE behind us is the no-op §1.5
     // intends. Same ordering the Stage 2 drop established (DROP, then REMOVE).
     //
     // Stage 5b, host-as-giver EXCEPTION: the transfer + its ITEM_MOVE facts go
     // FIRST, the gift message second. The send-first rationale above is about
-    // the GIVER's own INV_ITEM_OP REMOVE racing the gift — the host sends no
-    // INV_ITEM_OP to itself, so it doesn't apply here — while the recipient
+    // the GIVER's own ITEM_INTENT REMOVE racing the gift — the host sends no
+    // ITEM_INTENT to itself, so it doesn't apply here — while the recipient
     // NEEDS the dest-self ITEM_MOVE ahead of PEER_GIVE_ITEM on the same
     // reliable lane, so its existing copy is re-parented before the gift
     // handler's presence check runs (else it adopt-squats and mints
@@ -2177,11 +2180,11 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
                 "— destroying our copy, recipient spawns its own",
                 snap.section.c_str(), item_id, target_netid);
 
-        send_rpc_to(target_netid, XrrMsgType::PEER_GIVE_ITEM, w.buf);
+        send_rpc_to(target_netid, XrrMsgType::ITEM_INTENT, w.buf);
     }
     else
     {
-        send_to_host_reliable(XrrMsgType::PEER_GIVE_ITEM, w.buf);
+        send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
     }
 
     // HOST ONLY. This is the host's own fallback for a transfer it tried and
@@ -2245,7 +2248,9 @@ void XrrNetManager::send_gift_item_move(u16 item_id, u16 dest_id,
         return w.buf;
     };
     const xr_vector<u8> self_buf  = build(XRR_ITEM_DEST_SELF);
-    const xr_vector<u8> other_buf = build(dest_id);
+    // §2.2b: a gift to the HOST has dest = the host actor (id 0, a RELATIVE
+    // id) — it travels as the sentinel so third machines never read a raw 0.
+    const xr_vector<u8> other_buf = build(dest_id == 0 ? XRR_PARENT_HOST_ACTOR : dest_id);
 
     // The giver is NOT skipped. It used to be — it had already destroyed its own
     // copy before this message existed, so the fact had nothing to act on. Now

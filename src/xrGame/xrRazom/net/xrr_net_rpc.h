@@ -120,26 +120,48 @@ enum class XrrMsgType : u8
     // PICKUP payload: str section, f32 x,y,z, u32 shared_id (0 = the peer knows
     //                 identity is not shared for this item → host destroys its
     //                 copy the pre-Stage-2 way; x,y,z then drive the 4 m search).
-    PLAYER_ITEM_DROP       = 0x32,  // player dropped an item on the ground
-    PLAYER_ITEM_PICKUP     = 0x33,  // player picked up an item
+    // Retired Wave 6 stage 6 (were PLAYER_ITEM_DROP / PLAYER_ITEM_PICKUP):
+    // folded into ITEM_INTENT (0x37) as ops DROP / TAKE_GROUND — same payloads,
+    // one envelope. Slots kept in place; nothing is ever renumbered.
+    XRR_RETIRED_0x32       = 0x32,
+    XRR_RETIRED_0x33       = 0x33,
     PLAYER_INVENTORY       = 0x34,  // peer → host: full inventory snapshot (recovery + on-demand)
     REQUEST_INVENTORY      = 0x35,  // host → peers: request immediate PLAYER_INVENTORY
     PLAYER_QUICKSLOTS      = 0x36,  // peer → host: consumable quickslot assignments (on change)
 
-    // INV_ITEM_OP — per-item delta keyed by peer_item_id.  Primary PeerDb-state
-    // channel for inventory changes (PLAYER_INVENTORY heartbeat demoted to
-    // recovery-only).  Runs alongside PLAYER_ITEM_DROP/PICKUP, which own the
-    // ENTITY half of the same event (host transfers the item between the world
-    // and the avatar) — this is the PeerDb-state half. Both ride the same
-    // reliable stream in that order, so an ADD never has to create an entity the
-    // pickup already moved, and a REMOVE that follows a drop finds the entity
-    // re-parented and leaves it alone (§1.5).
-    // Payload: u8 op (0=ADD, 1=REMOVE, 2=MUTATE), u32 item_id, then op-specific body.
-    // Wave 2 Stage 1: the key is the SHARED id (§2) — the peer's local
-    // CGameObject::ID(), which is now host-reserved by construction for every
-    // id class (§1.1), so the host can resolve it against the avatar's real
-    // inventory. REMOVE gained a trailing reason byte (XrrInvRemoveReason).
-    INV_ITEM_OP            = 0x37,
+    // ITEM_INTENT (was INV_ITEM_OP; renamed Wave 6 stage 6, §2.2a) — the single
+    // peer → host per-item message. One envelope, two op families:
+    //
+    //   Reports (0-2): statements about the peer's OWN inventory, which is
+    //   peer-authoritative — the PeerDb-state half. ADD/REMOVE own the record,
+    //   MUTATE is the InvFieldMask twin of ITEM_STATE (same codec, opposite
+    //   direction, minus SLOT/PLACE).
+    //   Verbs (3+): "do this for me" — actions whose entity half the HOST
+    //   performs (Wave 6 fold of the six former intent slots; each op keeps its
+    //   retired slot's payload verbatim after the op byte).
+    //
+    // Wire: u8 op, then op-specific body:
+    //   0 ADD           u32 item_id, XrrItemSnapshot, u8 slot, u8 place
+    //   1 REMOVE        u32 item_id, u8 reason (XrrInvRemoveReason)
+    //   2 MUTATE        u32 item_id, u16 field_mask + fields in InvFieldMask order
+    //   3 TAKE_GROUND   (was PLAYER_ITEM_PICKUP) str section, f32 x,y,z, u32 shared_id
+    //   4 DROP          (was PLAYER_ITEM_DROP) f32 x,y,z, u32 lvid, u16 gvid,
+    //                   u32 shared_id, XrrItemSnapshot
+    //   5 TAKE          (was CONTAINER_DELTA 0) u8 kind, u32 cont_id, XrrItemSnapshot
+    //   6 PUT           (was CONTAINER_DELTA 1) u8 kind, u32 cont_id, XrrItemSnapshot
+    //   7 DETACH_ADDON  (was CONTAINER_DELTA 2) u8 kind, u32 cont_id, u8 addon_type,
+    //                   XrrItemSnapshot
+    //   8 UNLOAD        (was CONTAINER_DELTA 3) u8 kind, u32 cont_id, XrrItemSnapshot
+    //   9 BUY           (was TRADER_BUY)  u32 npc_host_id, XrrItemSnapshot
+    //  10 SELL          (was TRADER_SELL) u32 npc_host_id, XrrItemSnapshot
+    //  11 GIVE          (was PEER_GIVE_ITEM) u64 sender_netid, u64 target_netid,
+    //                   str sender_nick, XrrItemSnapshot. Direction exception:
+    //                   the host RELAYS this op to the recipient peer unchanged
+    //                   (routed delivery, not an intent).
+    //
+    // Report keys are SHARED ids (Wave 2 Stage 1) resolved against the sender's
+    // avatar inventory; verb keys ride inside their legacy payloads.
+    ITEM_INTENT            = 0x37,
 
     PEER_ANIM              = 0x38,  // peer animation state (item-use / instruments)
 
@@ -149,17 +171,14 @@ enum class XrrMsgType : u8
     // AddControlVel on the target's actor capsule so walls still block —
     // displacement reaches everyone via the target's next PLAYER_STATE.
     // Routing: peer → host → peer (host consumes if target == my snetid, otherwise
-    // relays to target's connection — same pattern as PEER_GIVE_ITEM).
+    // relays to target's connection — same pattern as the GIVE intent relay).
     // Payload: u64 target_netid, f32 dx, f32 dz (unit horizontal vector).
     PEER_PUSH              = 0x39,
 
-    // PEER_GIVE_ITEM — peer-to-peer item gift (RMB "Send To" submenu).  Source side
-    // destroys the item locally then sends this message.  Host either consumes
-    // locally (target == 0 || target == own snetid) or forwards unchanged to the
-    // target peer's connection.  If the target peer disconnected mid-flight the
-    // send_rpc_to call no-ops and the item is lost (matches drop-to-world semantics).
-    // Payload: u64 sender_netid (0 = host), u64 target_netid, XrrItemSnapshot.
-    PEER_GIVE_ITEM         = 0x3A,
+    // Retired Wave 6 stage 6 (was PEER_GIVE_ITEM, the RMB "Send To" gift):
+    // folded into ITEM_INTENT op GIVE — same payload, including the host→
+    // recipient relay leg. Slot kept in place; nothing is ever renumbered.
+    XRR_RETIRED_0x3A       = 0x3A,
 
     // --- NPC / alife sync ---
     ALIFE_ENTITY_ONLINE     = 0x3B,  // entity went online on host level → create mirror on client
@@ -202,8 +221,10 @@ enum class XrrMsgType : u8
     NPC_UNLOCK            = 0x4C,  // peer → host → all: release NPC dialog lock
     TRADER_STOCK          = 0x4D,  // peer → host: request trader inventory
     TRADER_STOCK_RESP     = 0x4E,  // host → peer: full NPC inventory snapshot + trade cfg path (proto 50)
-    TRADER_BUY            = 0x4F,  // peer → host: peer bought item from NPC
-    TRADER_SELL           = 0x50,  // peer → host: peer sold item to NPC
+    // Retired Wave 6 stage 6 (were TRADER_BUY / TRADER_SELL): folded into
+    // ITEM_INTENT ops BUY / SELL — same payloads. Slots kept in place.
+    XRR_RETIRED_0x4F      = 0x4F,
+    XRR_RETIRED_0x50      = 0x50,
     TRADER_DELTA          = 0x51,  // RETIRED (5d, proto 67) — slot kept for numbering. Trade
                                    // transfers ride ITEM_MOVE (ownership seam, sender-excluded);
                                    // trader money + the live-NPC inventory class stay on the
@@ -230,10 +251,11 @@ enum class XrrMsgType : u8
     INTERACT              = 0x5A,  // door/campfire/button activate (paired with JOIN_INTERACTABLES)
     CONTAINER_REQUEST     = 0x5B,  // peer → host: request full box contents on open
     CONTAINER_CONTENTS    = 0x5C,  // host → peer: full inventory box item list
-    CONTAINER_DELTA       = 0x5D,  // peer → host INTENT only (5d, proto 67 — the host→peer fact
-                                   // relay is retired; facts ride ITEM_SPAWN/MOVE/REMOVE/STATE):
-                                   // action 0/1 = take/put from box or corpse, action 2 =
-                                   // addon-detach, action 3 = weapon-unload
+    // Retired Wave 6 stage 6 (was CONTAINER_DELTA, by then peer → host intent
+    // only): its four sub-actions folded into ITEM_INTENT ops TAKE / PUT /
+    // DETACH_ADDON / UNLOAD (the leading action byte became the op byte, the
+    // rest of each payload is verbatim). Slot kept in place.
+    XRR_RETIRED_0x5D      = 0x5D,
     // Retired Wave 6 stage 5a (were WORLD_ITEM_SPAWN / WORLD_ITEM_REMOVE): the
     // world-item channel used creation/destruction facts to express parentage
     // transitions — REMOVE had four indistinguishable causes (pickup, destroy,
@@ -953,7 +975,7 @@ enum class XrrMsgType : u8
 
     // ── Shared ID space, Wave 6 stage 5c ──
     // ITEM_STATE — the fields of an existing item changed on the host. The
-    //   host→all mirror image of INV_ITEM_OP MUTATE (peer→host): same
+    //   host→all mirror image of ITEM_INTENT MUTATE (peer→host): same
     //   InvFieldMask, same ascending-bit payload order, opposite direction.
     //   It is the ONLY per-item host→peer mutation message: before it, a
     //   host-side condition / ammo / uses / upgrade change on an item a peer
@@ -981,6 +1003,36 @@ enum XrrItemRemoveReason : u8
 // TRUE: the peer's own inventory is peer-authoritative and must persist.
 // 0xFFFF stays "the world".
 static constexpr u16 XRR_ITEM_DEST_SELF = 0xFFFE;
+
+// Parent/destination sentinel (stage 6, §2.2b): "the HOST's actor". `0` is a
+// RELATIVE id — it names "this machine's actor" on every machine (AC_ID = 0 by
+// engine spawn order) — so a bare 0 on the wire is ambiguous by construction:
+// a host naming its own actor and a peer reading its own actor produce the
+// same number. It bit twice (the §7.14 gift-to-host swallow, the device_pda
+// id collisions). The host substitutes this sentinel wherever it names its own
+// actor as a parent or destination; peers resolve it through the dummy
+// registry they already have (the host player registers there at host id 0).
+// A raw 0 arriving on the wire is now a bug, and readers say so.
+static constexpr u16 XRR_PARENT_HOST_ACTOR = 0xFFFD;
+
+// Op byte for ITEM_INTENT (0x37). Ops 0-2 are the peer's reports about its own
+// inventory (PeerDb half); 3+ are action verbs whose entity half the host
+// performs. Payloads per op are documented at the enum entry.
+enum XrrItemIntentOp : u8
+{
+    XRR_INTENT_ADD          = 0,
+    XRR_INTENT_REMOVE       = 1,
+    XRR_INTENT_MUTATE       = 2,
+    XRR_INTENT_TAKE_GROUND  = 3,   // was PLAYER_ITEM_PICKUP
+    XRR_INTENT_DROP         = 4,   // was PLAYER_ITEM_DROP
+    XRR_INTENT_TAKE         = 5,   // was CONTAINER_DELTA action 0
+    XRR_INTENT_PUT          = 6,   // was CONTAINER_DELTA action 1
+    XRR_INTENT_DETACH_ADDON = 7,   // was CONTAINER_DELTA action 2
+    XRR_INTENT_UNLOAD       = 8,   // was CONTAINER_DELTA action 3
+    XRR_INTENT_BUY          = 9,   // was TRADER_BUY
+    XRR_INTENT_SELL         = 10,  // was TRADER_SELL
+    XRR_INTENT_GIVE         = 11,  // was PEER_GIVE_ITEM (host relays to recipient)
+};
 
 // Sub-action byte for PLAYER_NAME_CHANGE.
 enum XrrNameChangeSub : u8
@@ -1038,7 +1090,7 @@ enum XrrMutantLootSub : u8
     XRR_MLOOT_LOOTED  = 0x03,  // host → all peers
 };
 
-// Reason byte on INV_ITEM_OP REMOVE (Wave 2 Stage 1, §1.5). Telemetry +
+// Reason byte on ITEM_INTENT REMOVE (Wave 2 Stage 1, §1.5). Telemetry +
 // settlement input: the host's decision to destroy the avatar-held entity is
 // taken from the entity's PARENT (still this peer's avatar → destroy), not
 // from this byte — a channel that already re-homed the entity (Stage 2-4
@@ -1051,7 +1103,7 @@ enum XrrInvRemoveReason : u8
     XRR_INV_RM_TRANSFERRED = 2,  // moved to another owner (drop / container / trade / gift)
 };
 
-// Field-mask bits for INV_ITEM_OP MUTATE payload.
+// Field-mask bits for ITEM_INTENT MUTATE payload.
 // Only fields whose bit is set are present in the wire after (op, peer_item_id, mask).
 // Mirrored verbatim in XrrPeerDb::on_item_mutate so the bit values are the wire.
 enum InvFieldMask : u16

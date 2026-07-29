@@ -1140,9 +1140,10 @@ void xrr_send_trader_buy(u32 npc_host_id, const XrrItemSnapshot& snap)
     if (!mgr) return;
 
     XrrWriter w;
+    w.w_u8(XRR_INTENT_BUY);
     w.w_u32(npc_host_id);
     snap.write(w);
-    mgr->send_to_host_reliable(XrrMsgType::TRADER_BUY, w.buf);
+    mgr->send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
 }
 
 void xrr_send_trader_sell(u32 npc_host_id, const XrrItemSnapshot& snap)
@@ -1151,9 +1152,10 @@ void xrr_send_trader_sell(u32 npc_host_id, const XrrItemSnapshot& snap)
     if (!mgr) return;
 
     XrrWriter w;
+    w.w_u8(XRR_INTENT_SELL);
     w.w_u32(npc_host_id);
     snap.write(w);
-    mgr->send_to_host_reliable(XrrMsgType::TRADER_SELL, w.buf);
+    mgr->send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
 }
 
 // ── Cleanup ─────────────────────────────────────────────────────────────────

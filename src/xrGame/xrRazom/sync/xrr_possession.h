@@ -65,7 +65,7 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
 // dest_host_id == XRR_ITEM_DEST_SELF (0xFFFE) → THIS peer's own actor: the
 // host's per-recipient rewrite of a gift destination (stage 5b), the one
 // sanctioned duty-7 exception. That arm sets flCanSave TRUE (own inventory is
-// peer-authoritative) and lets OnItemTake report INV_ITEM_OP ADD at the
+// peer-authoritative) and lets OnItemTake report ITEM_INTENT ADD at the
 // shared id.
 //
 // Returns false and changes NOTHING on failure, so every failure stays a
@@ -113,7 +113,7 @@ bool xrr_verb_is_moving_own_item(u16 local_id);
 // (synchronous on the host main tick; nothing can interleave), and consume it
 // from the lease record. An id in NO lease record is still adopted as long as
 // the generator says it is free (the peer already holds the item under that id
-// and keys every later INV_ITEM_OP by it, so identity is worth keeping); only a
+// and keys every later ITEM_INTENT by it, so identity is worth keeping); only a
 // TAKEN id forces a fresh mint. Both off-lease paths log loudly.
 // Spawns the item at `pos` under `parent_id` (0xffff = a free-standing world
 // item, the drop case; a container / avatar id for the Stage 3 channels);
@@ -123,7 +123,7 @@ CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
                                     const Fvector& pos, u32 lvid, u16 gvid,
                                     u16 parent_id = u16(-1));
 
-// Host, INV_ITEM_OP ADD: an id the peer named that has NO entity here is an item
+// Host, ITEM_INTENT ADD: an id the peer named that has NO entity here is an item
 // the peer created inside its own inventory (a `menu_scope` detach clones the
 // weapon at a new id, crafting, disassembly, an unload spill, a quest reward).
 // Promote it into a real entity parented to the avatar, so the avatar's real
@@ -131,7 +131,7 @@ CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
 // complete. The Stage 5c creation seam broadcasts the resulting ITEM_SPAWN to
 // every other peer; the owner is excluded there, not suppressed here.
 // Refuses (and counts) rather than mint a fresh id: the peer keys every later
-// INV_ITEM_OP by ITS id, so an entity at a different one is unreachable.
+// ITEM_INTENT by ITS id, so an entity at a different one is unreachable.
 // Callers check "the avatar already holds it" first — that is the common case.
 // Writes the possession record itself: the spawn only QUEUES the client object,
 // so xrr_record_avatar_item's held-guard would drop the entry for a tick.
@@ -238,14 +238,14 @@ void xrr_queue_avatar_materialize(u64 netid, u16 avatar_id);
 // uses for snapshot-fed NPC mirrors. Self-expiring.
 bool xrr_avatar_gear_pending(u16 avatar_id);
 
-// Host, INV_ITEM_OP REMOVE: destroy the avatar-held copy of `item_id` IF it is
+// Host, ITEM_INTENT REMOVE: destroy the avatar-held copy of `item_id` IF it is
 // still parented to `avatar_id`. A channel that already re-homed the entity
 // (Stage 2-4 transfers) leaves it parented elsewhere, so this is a no-op there
 // — the reason byte is telemetry, the parent is the decision. Returns true when
 // an entity was destroyed.
 bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason);
 
-// Host, INV_ITEM_OP ADD / REMOVE: keep the live possession record in step with
+// Host, ITEM_INTENT ADD / REMOVE: keep the live possession record in step with
 // what the avatar actually holds.
 //
 // The record — NOT PeerDb — is what re-materialises the avatar across a level
@@ -270,7 +270,7 @@ void xrr_forget_avatar_item(u64 netid, u16 item_id);
 // section for the same reason).
 bool xrr_avatar_holds_item(u16 avatar_id, u16 item_id, pcstr section = nullptr);
 
-// Host, INV_ITEM_OP MUTATE (§4.5 first half): apply the peer's field diff to the
+// Host, ITEM_INTENT MUTATE (§4.5 first half): apply the peer's field diff to the
 // avatar-held entity as well as PeerDb, so the host's copy — what a corpse
 // search shows and what a host save serializes — tracks the peer's real item.
 // No-op when the id names nothing parented to `avatar_id`.
@@ -279,7 +279,7 @@ void xrr_mutate_avatar_item(u16 avatar_id, u16 item_id, u16 field_mask,
 
 // ── InvFieldMask wire codec (Wave 6 stage 5c) ───────────────────────────────
 // ONE definition of the field order, shared by the two messages that carry an
-// InvFieldMask payload: INV_ITEM_OP MUTATE (peer → host) and ITEM_STATE
+// InvFieldMask payload: ITEM_INTENT MUTATE (peer → host) and ITEM_STATE
 // (host → all). §2.2 calls them the same operation in opposite directions, so
 // they must not have two hand-kept copies of the ascending-bit order.
 // SE_DATA is the variable-length blob and is always LAST; GL_GRENADES is read
@@ -298,7 +298,7 @@ void xrr_apply_item_refresh(CSE_Abstract* se, CInventoryItem* itm,
 
 // Peer, ITEM_STATE apply: merge the host's field diff onto whatever local
 // entity wears `item_id`. Item-class guard + duty 7 (never the local actor's
-// own items — the peer owns its own inventory and reports it via INV_ITEM_OP).
+// own items — the peer owns its own inventory and reports it via ITEM_INTENT).
 // Never re-parents: parentage is xrr_move_item's alone.
 // Returns false when the fact was refused (no entity, wrong class, our own
 // item, or an empty mask) — the caller's diagnostic split.

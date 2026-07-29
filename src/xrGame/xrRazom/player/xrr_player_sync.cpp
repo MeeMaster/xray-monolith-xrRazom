@@ -1116,7 +1116,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
 // Recovery / rekey channel only after the delta-arch landed: fires once
 // post-restore (XrrPendingRestore flips inv_force_send) and on host's
 // REQUEST_INVENTORY when MUTATE for an unknown pid is detected.  No
-// periodic heartbeat — INV_ITEM_OP carries every per-item change live.
+// periodic heartbeat — ITEM_INTENT carries every per-item change live.
 
 static void send_inventory_snapshot(XrrNetManager* mgr)
 {

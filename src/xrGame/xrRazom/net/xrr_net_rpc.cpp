@@ -42,6 +42,12 @@ bool xrr_dispatch_pda_msg         (lua_State* L, XrrMsgType type, XrrReader& rd,
                                    HSteamNetConnection sender);
 bool xrr_dispatch_npc_trade_msg   (lua_State* L, XrrMsgType type, XrrReader& rd,
                                    HSteamNetConnection sender);
+// ITEM_INTENT per-op handlers (op byte consumed by dispatch_typed below)
+void xrr_handle_inv_item_op       (u8 op, XrrReader& rd, HSteamNetConnection sender);
+void xrr_handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender);
+void xrr_handle_player_item_drop  (XrrReader& rd, HSteamNetConnection sender);
+void xrr_handle_container_intent  (lua_State* L, u8 op, XrrReader& rd, HSteamNetConnection sender);
+void xrr_handle_trader_intent     (u8 op, XrrReader& rd, HSteamNetConnection sender);
 void xrr_handle_npc_hit_peer      (lua_State* L, XrrReader& rd);
 void xrr_apply_monster_ability_effect(XrrReader& rd);
 void xrr_handle_monster_control_edge(XrrReader& rd);
@@ -105,8 +111,8 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::PLAYER_GRENADE_THROW:  return "PLAYER_GR";
     case XrrMsgType::PLAYER_DIED:           return "PLAYER_DIE";
     case XrrMsgType::PEER_ACTOR_HIT:        return "PEER_ACT_H";
-    case XrrMsgType::PLAYER_ITEM_DROP:      return "PL_ITEM_DR";
-    case XrrMsgType::PLAYER_ITEM_PICKUP:    return "PL_ITEM_PU";
+    case XrrMsgType::XRR_RETIRED_0x32:      return "RETIRED_32";
+    case XrrMsgType::XRR_RETIRED_0x33:      return "RETIRED_33";
     case XrrMsgType::MAP_SPOT_DELTA:        return "MAP_SPOT_D";
     case XrrMsgType::SQUAD_REGISTRY:        return "SQUAD_REG";
     case XrrMsgType::JOIN_SQUAD_REGISTRY:   return "JOIN_SQD_R";
@@ -123,7 +129,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::ANOMALY_ZONES_SYNC:    return "ANOM_ZONES";
     case XrrMsgType::CONTAINER_REQUEST:     return "CONT_REQ";
     case XrrMsgType::CONTAINER_CONTENTS:    return "CONT_CONT";
-    case XrrMsgType::CONTAINER_DELTA:       return "CONT_DELTA";
+    case XrrMsgType::XRR_RETIRED_0x5D:      return "RETIRED_5D";
     case XrrMsgType::XRR_RETIRED_0x5E:      return "RETIRED_5E";
     case XrrMsgType::XRR_RETIRED_0x5F:      return "RETIRED_5F";
     case XrrMsgType::XRR_RETIRED_0x60:      return "RETIRED_60";
@@ -131,7 +137,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::ITEM_MOVE:             return "ITEM_MOVE";
     case XrrMsgType::ITEM_REMOVE:           return "ITEM_REM";
     case XrrMsgType::ITEM_STATE:            return "ITEM_STATE";
-    case XrrMsgType::PEER_GIVE_ITEM:        return "PEER_GIVE";
+    case XrrMsgType::XRR_RETIRED_0x3A:      return "RETIRED_3A";
     case XrrMsgType::PEER_TELEPORT_REQUEST: return "TP_REQ";
     case XrrMsgType::TELEPORT_ALL:          return "TP_ALL";
     case XrrMsgType::JOIN_WORLD_ITEMS:      return "JOIN_W_ITM";
@@ -141,8 +147,8 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::NPC_UNLOCK:            return "NPC_UNLCK";
     case XrrMsgType::TRADER_STOCK:          return "TRAD_STOCK";
     case XrrMsgType::TRADER_STOCK_RESP:     return "TRAD_ST_R";
-    case XrrMsgType::TRADER_BUY:            return "TRAD_BUY";
-    case XrrMsgType::TRADER_SELL:           return "TRAD_SELL";
+    case XrrMsgType::XRR_RETIRED_0x4F:      return "RETIRED_4F";
+    case XrrMsgType::XRR_RETIRED_0x50:      return "RETIRED_50";
     case XrrMsgType::TRADER_DELTA:          return "TRAD_DELTA";
     case XrrMsgType::PEER_DESTROYABLE_HIT:  return "DESTR_HIT";
     case XrrMsgType::DESTROYABLE_DESTROY:   return "DESTR_DEST";
@@ -191,7 +197,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::WARFARE_TIP:                  return "WARFARE_TIP";
     case XrrMsgType::PEER_MINE_PLANT:              return "MINE_PLANT";
     case XrrMsgType::MINE_SYNC:                    return "MINE_SYNC";
-    case XrrMsgType::INV_ITEM_OP:                  return "INV_ITEM_OP";
+    case XrrMsgType::ITEM_INTENT:                  return "ITEM_INTENT";
     case XrrMsgType::JOIN_ACHIEVEMENTS:            return "JOIN_ACHV";
     case XrrMsgType::ACHIEVEMENT_EARNED:           return "ACHV_EARN";
     case XrrMsgType::JOIN_ROUTES:                  return "JOIN_ROUTE";
@@ -594,7 +600,7 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
         // inventory), so the host moves that ONE entity to its destination and
         // the id survives. Destination is the host actor when the host is the
         // recipient, otherwise the recipient peer's avatar. This must run
-        // BEFORE the giver's INV_ITEM_OP REMOVE arrives — which it does,
+        // BEFORE the giver's ITEM_INTENT REMOVE arrives — which it does,
         // because the giver now sends this message before tearing its copy
         // down (xrr_net_manager_send.cpp send_peer_give_item).
         const u32 giver_avatar = sender_netid ? mgr->player_dummy_host_id(sender_netid) : 0;
@@ -627,7 +633,7 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
             // The intent that re-homed the entity owns the record update — the
             // same split Stage 2 established for pickup (the PICKUP owns the
             // entity, the ADD owns the record). Leaning on the giver's
-            // INV_ITEM_OP REMOVE instead does not work here: a container PUT or
+            // ITEM_INTENT REMOVE instead does not work here: a container PUT or
             // a ground drop MOVES the peer's item, so OnItemDrop fires and the
             // REMOVE behind it forgets the entry — but a gift DESTROYS the
             // peer's copy, and that cleanup never arrives. The record then kept
@@ -660,7 +666,7 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
             // optimistically, which is the very thing this seam stopped doing.
             //
             // Rare by construction since the avatar's inventory became real
-            // (join materialise + the INV_ITEM_OP ADD promotion): this fires
+            // (join materialise + the ITEM_INTENT ADD promotion): this fires
             // only when the avatar genuinely does not hold the named entity, or
             // the destination is not live.
             Msg("![xrRazom][send-to] gift %s(%u) from %llu REFUSED: no avatar-held entity to "
@@ -699,11 +705,12 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
         // recipient peer can name the giver. The snapshot's shared id rides
         // with it, so the recipient adopts the very id we just transferred.
         XrrWriter w;
+        w.w_u8(XRR_INTENT_GIVE);
         w.w_u64(sender_netid);
         w.w_u64(target_netid);
         w.w_str(sender_nick.c_str());
         snap.write(w);
-        mgr->send_rpc_to(target_netid, XrrMsgType::PEER_GIVE_ITEM, w.buf);
+        mgr->send_rpc_to(target_netid, XrrMsgType::ITEM_INTENT, w.buf);
         Msg("[xrRazom][send-to] host relay from=%llu target=%llu sec=%s id=%u moved=%d",
             sender_netid, target_netid, snap.section.c_str(), snap.item_id, moved ? 1 : 0);
         return;
@@ -736,6 +743,32 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         {
             mgr->defer_client_ready(sender, raw);
             Msg("[xrRazom] HOST: CLIENT_READY deferred (post-transition settle)");
+            return;
+        }
+    }
+
+    // ITEM_INTENT: one envelope, op-routed (§2.2a). The op byte is consumed
+    // HERE — every xrr_handle_* below parses only its own body.
+    if (type == XrrMsgType::ITEM_INTENT)
+    {
+        const u8 op = rd.r_u8();
+        if (!rd.good()) return;
+        switch (op)
+        {
+        case XRR_INTENT_ADD:
+        case XRR_INTENT_REMOVE:
+        case XRR_INTENT_MUTATE:        xrr_handle_inv_item_op(op, rd, sender); return;
+        case XRR_INTENT_TAKE_GROUND:   xrr_handle_player_item_pickup(rd, sender); return;
+        case XRR_INTENT_DROP:          xrr_handle_player_item_drop(rd, sender); return;
+        case XRR_INTENT_TAKE:
+        case XRR_INTENT_PUT:
+        case XRR_INTENT_DETACH_ADDON:
+        case XRR_INTENT_UNLOAD:        xrr_handle_container_intent(L, op, rd, sender); return;
+        case XRR_INTENT_BUY:
+        case XRR_INTENT_SELL:          xrr_handle_trader_intent(op, rd, sender); return;
+        case XRR_INTENT_GIVE:          handle_peer_give_item(L, rd); return;
+        default:
+            Msg("![xrRazom][RPC] ITEM_INTENT unknown op %u", op);
             return;
         }
     }
@@ -782,7 +815,6 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::DISGUISE_RESTORE:            xrr_handle_disguise_restore(rd, L); break;
     case XrrMsgType::SLEEP_REQUEST:               handle_peer_sleep_request(L, rd); break;
     case XrrMsgType::SLEEP_BEGIN:                 handle_sleep_begin(L, rd); break;
-    case XrrMsgType::PEER_GIVE_ITEM:              handle_peer_give_item(L, rd); break;
     case XrrMsgType::PEER_TELEPORT_REQUEST:       handle_peer_teleport_request(rd); break;
     case XrrMsgType::TELEPORT_ALL:                handle_teleport_all(rd); break;
     case XrrMsgType::ACHIEVEMENT_EARNED:          XrrAchievementSync::handle_earned(rd, L, sender); break;
@@ -926,7 +958,7 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     // Perf-probe inbound tap (Piece 1b): tally this frame's inbound BEFORE dispatch
     // clears msgs[].data. The formatted top-2 types + total are handed to the probe
     // at the END of dispatch (below) together with the final deferred count, so a
-    // [xrr-stutter] line can name the flood (e.g. the join INV_ITEM_OP burst).
+    // [xrr-stutter] line can name the flood (e.g. the join ITEM_INTENT burst).
     char      probe_inb_desc[96] = {0};
     const u32 probe_inb_total    = (u32)msgs.size();
     if (g_xrr_perf_probe)

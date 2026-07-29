@@ -486,7 +486,7 @@ void CWeaponMagazined::RefillMagazineForMirror()
 	iAmmoElapsed = iMagazineSize;
 
 	// Create a valid cartridge from the weapon's loaded ammo type. m_ammoType is
-	// synced from the host (XrrItemSnapshot / INV_ITEM_OP), so mirror tracers match
+	// synced from the host (XrrItemSnapshot / ITEM_INTENT), so mirror tracers match
 	// the round the owner actually has chambered, not always the first ammo class.
 	CCartridge default_cart;
 	if (m_ammoTypes.size() > 0)

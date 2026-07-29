@@ -752,7 +752,7 @@ static void lua_alife_send_quest_reward(XrrAlifeFacade*, pcstr task_id, s32 mone
 
 // HOST: Σ of all CONNECTED peers' holdings of `section`, read straight from the
 // C++ peer_db. peer_db already mirrors every peer's FULL inventory (unfiltered
-// PLAYER_INVENTORY snapshot + INV_ITEM_OP take/drop deltas, quest items included),
+// PLAYER_INVENTORY snapshot + ITEM_INTENT take/drop deltas, quest items included),
 // so the host counts party fetch items directly instead of the peer pushing a
 // duplicate histogram over the (now-retired) QUEST_FETCH_UPDATE channel. Counts
 // one per item instance — matches Lua get_personal_item_count for every

@@ -731,7 +731,9 @@ static void broadcast_item_spawn_to(CSE_Abstract* se, u16 parent, u32 exclude_co
     XrrWriter w;
     w.w_u16(static_cast<u16>(se->ID));
     xrr_item_snapshot_of_se(se).write(w);
-    w.w_u16(parent);
+    // §2.2b: 0 is a RELATIVE id ("this machine's actor") and never goes on the
+    // wire — the host actor travels as the sentinel, readers reject a raw 0.
+    w.w_u16(parent == 0 ? XRR_PARENT_HOST_ACTOR : parent);
     w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
     w.w_u32(dyn ? dyn->m_tNodeID : 0);
     w.w_u16(dyn ? dyn->m_tGraphID : 0);
@@ -771,7 +773,8 @@ static void broadcast_item_move(u16 item_id, u16 new_parent)
 
     XrrWriter w;
     w.w_u16(item_id);
-    w.w_u16(new_parent);
+    // §2.2b: the host actor (id 0 — a RELATIVE id) travels as the sentinel.
+    w.w_u16(new_parent == 0 ? XRR_PARENT_HOST_ACTOR : new_parent);
     w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
     w.w_u32(lvid);
     w.w_u16(gvid);
@@ -1275,7 +1278,7 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
                  || parent_is_container(parent_at_destroy)))
     {
         // An item destroyed INSIDE a player (consume, craft, disassemble,
-        // INV_ITEM_OP REMOVE) or inside a box / corpse. Peers hold live copies
+        // ITEM_INTENT REMOVE) or inside a box / corpse. Peers hold live copies
         // of both classes.
         //
         // Stage 5c widened this from players to containers. 5b's reasoning —
@@ -1369,7 +1372,8 @@ static u32 build_player_item_facts(u16 player_id, xr_vector<xr_vector<u8>>& out)
         XrrWriter w;
         w.w_u16(child_id);
         xrr_item_snapshot_of_se(cse).write(w);
-        w.w_u16(player_id);
+        // §2.2b: player_id 0 = the host actor — a RELATIVE id, sentinel on the wire.
+        w.w_u16(player_id == 0 ? XRR_PARENT_HOST_ACTOR : player_id);
         w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
         w.w_u32(lvid);
         w.w_u16(gvid);
@@ -1790,11 +1794,21 @@ void xrr_handle_item_spawn(XrrReader& rd)
     const u16 host_item_id = rd.r_u16();
     XrrItemSnapshot snap;
     if (!snap.read(rd)) return;
-    const u16 parent = rd.r_u16();
+    u16 parent = rd.r_u16();
     const float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
     const u32 lvid = rd.r_u32();
     const u16 gvid = rd.r_u16();
     if (!rd.good() || snap.section.empty()) return;
+
+    // §2.2b: the host actor arrives as the sentinel; 0 is inexpressible now.
+    if (parent == XRR_PARENT_HOST_ACTOR)
+        parent = 0;                          // host id space: the host actor
+    else if (parent == 0)
+    {
+        Msg("![xrRazom] ItemSpawn %s(%u): raw 0 parent on the wire — retired encoding, dropped",
+            snap.section.c_str(), host_item_id);
+        return;
+    }
 
     if (parent != u16(-1))
     {
@@ -1835,11 +1849,22 @@ void xrr_handle_item_spawn(XrrReader& rd)
 void xrr_handle_item_move(XrrReader& rd)
 {
     const u16 host_item_id = rd.r_u16();
-    const u16 new_parent   = rd.r_u16();
+    u16 new_parent         = rd.r_u16();
     const float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
     const u32 lvid = rd.r_u32();
     const u16 gvid = rd.r_u16();
     if (!rd.good() || !g_pGameLevel) return;
+
+    // §2.2b: the host actor arrives as the sentinel; 0 is inexpressible now.
+    // (XRR_ITEM_DEST_SELF passes through untouched — the verb owns that one.)
+    if (new_parent == XRR_PARENT_HOST_ACTOR)
+        new_parent = 0;                      // host id space: the host actor
+    else if (new_parent == 0)
+    {
+        Msg("![xrRazom] ItemMove %u: raw 0 dest on the wire — retired encoding, dropped",
+            host_item_id);
+        return;
+    }
 
     // Nothing at that id → nothing to move. Routine, not an anomaly: the host
     // also announces moves of items this peer never held (e.g. an item from

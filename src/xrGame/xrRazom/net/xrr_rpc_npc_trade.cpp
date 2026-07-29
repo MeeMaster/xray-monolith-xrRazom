@@ -106,16 +106,17 @@ static void handle_container_contents(lua_State* L, XrrReader& rd)
     }
 }
 
-static void handle_container_delta(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+// Container intent ops (op consumed by the ITEM_INTENT dispatcher in
+// xrr_net_rpc.cpp): TAKE / PUT / DETACH_ADDON / UNLOAD — the former
+// CONTAINER_DELTA actions 0-3, payloads unchanged after the op byte.
+void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetConnection sender)
 {
-    const u8  action  = rd.r_u8();
     const u8  kind    = rd.r_u8();
     const u32 cont_id = rd.r_u32();
 
-    // Action 2 — DETACH_ADDON: peer → host request, never relayed. The host
-    // runs the vanilla detach; the result reaches every peer through the
-    // container content push, not through this message.
-    if (action == 2)
+    // DETACH_ADDON: peer → host request, never relayed. The host runs the
+    // vanilla detach; the result reaches every peer through the fact channel.
+    if (op == XRR_INTENT_DETACH_ADDON)
     {
         const u8 typ = rd.r_u8();
         XrrItemSnapshot snap;
@@ -126,10 +127,10 @@ static void handle_container_delta(lua_State* L, XrrReader& rd, HSteamNetConnect
         return;
     }
 
-    // Action 3 — UNLOAD_WEAPON: peer → host request, never relayed. The host
-    // runs the vanilla unload (ammo spawns into the container); the result
-    // reaches every peer through the container content push.
-    if (action == 3)
+    // UNLOAD: peer → host request, never relayed. The host runs the vanilla
+    // unload (ammo spawns into the container); the result reaches every peer
+    // through the fact channel.
+    if (op == XRR_INTENT_UNLOAD)
     {
         XrrItemSnapshot snap;
         if (!snap.read(rd)) return;
@@ -142,17 +143,16 @@ static void handle_container_delta(lua_State* L, XrrReader& rd, HSteamNetConnect
     XrrItemSnapshot snap;
     if (!snap.read(rd)) return;
 
-    // 5d: actions 0/1 are peer → host INTENTS only. The host answers with
-    // facts (ITEM_MOVE / ITEM_SPAWN / ITEM_REMOVE), excluding the sender; the
-    // verbatim host→peer relay is retired (proto 67). A copy reaching a peer
-    // would mean a pre-67 host, which the handshake rejects.
+    // 5d: TAKE/PUT are peer → host INTENTS only. The host answers with facts
+    // (ITEM_MOVE / ITEM_SPAWN / ITEM_REMOVE), excluding the sender.
     auto* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host())
     {
-        Msg("![xrRazom] CONTAINER_DELTA action %u reached a peer — retired direction, dropped",
-            action);
+        Msg("![xrRazom] container intent op %u reached a peer — retired direction, dropped",
+            op);
         return;
     }
+    const u8 action = (op == XRR_INTENT_TAKE) ? 0 : 1;  // xrr_apply_container_delta's legacy arg
 
     // A container move is a possession change, so it needs the avatar of the
     // peer whose intent this is (u16(-1) = not materialised yet — the intent
@@ -537,29 +537,23 @@ static u16 sender_avatar_id(XrrNetManager* mgr, HSteamNetConnection sender)
     return hid ? static_cast<u16>(hid) : u16(-1);
 }
 
-static void handle_trader_buy(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
+// Trader intent ops BUY / SELL (op consumed by the ITEM_INTENT dispatcher) —
+// the former TRADER_BUY / TRADER_SELL, payloads unchanged after the op byte.
+// PeerDb tracking: trader transactions fire CActor::OnItemTake on the peer, so
+// xrr_on_actor_item_take emits ITEM_INTENT ADD with full state. No direct
+// PeerDb call here — the section-keyed on_trader_buy/sell were retired with
+// the delta-arch rewire.
+void xrr_handle_trader_intent(u8 op, XrrReader& rd, HSteamNetConnection sender)
 {
     u32 npc_host_id = rd.r_u32();
     XrrItemSnapshot snap;
     if (!snap.read(rd)) return;
 
-    // PeerDb tracking: trader transactions fire CActor::OnItemTake on the peer,
-    // so xrr_on_actor_item_take emits INV_ITEM_OP ADD with full state.  No
-    // direct PeerDb call here — the section-keyed on_trader_buy/sell were
-    // retired with the delta-arch rewire.
-    xrr_host_process_buy(npc_host_id, snap, sender,
-                         sender_avatar_id(XrrNetManager::get(), sender));
-}
-
-static void handle_trader_sell(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
-{
-    u32 npc_host_id = rd.r_u32();
-    XrrItemSnapshot snap;
-    if (!snap.read(rd)) return;
-
-    // PeerDb tracking: see handle_trader_buy comment above.
-    xrr_host_process_sell(npc_host_id, snap, sender,
-                          sender_avatar_id(XrrNetManager::get(), sender));
+    const u16 avatar = sender_avatar_id(XrrNetManager::get(), sender);
+    if (op == XRR_INTENT_BUY)
+        xrr_host_process_buy(npc_host_id, snap, sender, avatar);
+    else
+        xrr_host_process_sell(npc_host_id, snap, sender, avatar);
 }
 
 // ── MUTANT_LOOT — host-authoritative mutant-corpse loot ──────────────────────
@@ -667,14 +661,11 @@ bool xrr_dispatch_npc_trade_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::MUTANT_LOOT:        handle_mutant_loot(L, rd, sender); return true;
     case XrrMsgType::CONTAINER_REQUEST:  handle_container_request(L, rd, sender); return true;
     case XrrMsgType::CONTAINER_CONTENTS: handle_container_contents(L, rd); return true;
-    case XrrMsgType::CONTAINER_DELTA:    handle_container_delta(L, rd, sender); return true;
     case XrrMsgType::NPC_LOCK:           handle_npc_lock(L, rd, sender); return true;
     case XrrMsgType::NPC_LOCK_RESULT:    handle_npc_lock_result(L, rd); return true;
     case XrrMsgType::NPC_UNLOCK:         handle_npc_unlock(L, rd, sender); return true;
     case XrrMsgType::TRADER_STOCK:       handle_trader_stock(L, rd, sender); return true;
     case XrrMsgType::TRADER_STOCK_RESP:  handle_trader_stock_resp(L, rd); return true;
-    case XrrMsgType::TRADER_BUY:         handle_trader_buy(L, rd, sender); return true;
-    case XrrMsgType::TRADER_SELL:        handle_trader_sell(L, rd, sender); return true;
     // TRADER_DELTA: retired (5d, proto 67) — trade facts ride ITEM_MOVE + the
     // stock bulk; a copy can only come from a pre-67 host, which the handshake
     // rejects.

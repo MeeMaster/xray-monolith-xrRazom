@@ -144,6 +144,20 @@ function OnEntityDespawnRequest(server_id)
     if not server_id or server_id == 0 or server_id == 65535 then return end
     local se = alife_object(server_id)
     if not se then return end
+    -- Class gate (wave 6 stage 6): the request names a bare id, and the legit
+    -- senders only ever name items a peer holds/consumes or props it deployed
+    -- (tent/sleepbag/workshop ingredients). A creature or a player avatar
+    -- arriving here is a bug or a stale id — releasing it would kill an NPC or
+    -- a player's representation, so refuse loudly instead.
+    local cls = se:clsid()
+    if IsStalker(nil, cls) or IsMonster(nil, cls) then
+        printf("![xrRazom] despawn request refused: id=%s (%s) is a creature", server_id, se:section_name())
+        return
+    end
+    if XrrPlayers and XrrPlayers():IsPlayerDummy(server_id) then
+        printf("![xrRazom] despawn request refused: id=%s is a player avatar", server_id)
+        return
+    end
     -- Sleeping-bag / tent pack-up: the prop is stash-owned, so remove the map spot
     -- via the Lua binding BEFORE the release — that fires the stash-removal seam
     -- (STASH_REMOVE); engine auto-cleanup of a released prop's spot never does.

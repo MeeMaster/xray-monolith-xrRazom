@@ -357,7 +357,7 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
     if (cur_parent == my_id && !to_self && !host_stated)
     {
         Msg("![xrRazom][possess] move: local %u is held by THIS peer's own actor — refused "
-            "(the peer owns its own inventory; INV_ITEM_OP reports it)", local_id);
+            "(the peer owns its own inventory; ITEM_INTENT reports it)", local_id);
         return false;
     }
 
@@ -739,7 +739,7 @@ CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
         // The peer named an id we never leased: a lease record dropped by a world
         // reload, or an id the peer minted from its own generator after a starved
         // draw. Identity is still worth keeping — the peer holds the item under
-        // this id and keys every later INV_ITEM_OP by it — so adopt the id
+        // this id and keys every later ITEM_INTENT by it — so adopt the id
         // whenever the generator says it is free. Only a taken id is a genuine
         // identity loss; both branches stay loud (telemetry for Stage 5).
         if (Level().Server->xrr_id_is_free(id))
@@ -926,7 +926,7 @@ namespace
     // ID_Parent synchronously (xrServer_process_event_reject.cpp:76) while the
     // CObject keeps its H_Parent() until the broadcast event is drained from the
     // game-event queue a frame later — and a peer's PLAYER_ITEM_DROP and the
-    // INV_ITEM_OP REMOVE behind it are handled in the SAME dispatch drain. Asking
+    // ITEM_INTENT REMOVE behind it are handled in the SAME dispatch drain. Asking
     // the client object made the REMOVE destroy the very entity the drop had just
     // transferred to the ground (the item vanished host-side, 2026-07-26).
     CInventoryItem* avatar_held_item(u16 avatar_id, u16 item_id)
@@ -1094,7 +1094,7 @@ u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& p
             // here used to be the answer, and it was the worst of both worlds:
             // the host re-keyed its own record to the new id and the peer was
             // never told (the mirror map is peer-side and empty here), so the
-            // pair desynchronised PERMANENTLY — every later INV_ITEM_OP from the
+            // pair desynchronised PERMANENTLY — every later ITEM_INTENT from the
             // peer resolved to nothing, so the avatar's copy never updated and
             // was never destroyed, the entry re-materialised and could collide
             // again on every subsequent load, and corpse-looting that avatar
@@ -1149,7 +1149,7 @@ u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& p
     // The RECORD follows the entities — an entry we could not create must not be
     // re-materialised (or re-collide) on the next load. PeerDb keeps it, at the
     // peer's own id: the peer still holds the item and still keys every
-    // INV_ITEM_OP by that id, so on_item_add / on_item_remove stay addressable
+    // ITEM_INTENT by that id, so on_item_add / on_item_remove stay addressable
     // and a rejoin's xrr_mint_peer_gear_ids re-mints it into a fresh bundle.
     // A fresh mint can never land on `want` (it was taken), so no key collides.
     rec.inventory = rekeyed;
@@ -1310,7 +1310,7 @@ void xrr_record_avatar_item(u64 netid, u16 avatar_id, u16 item_id,
     rec_it->second.inventory[static_cast<u32>(item_id)] = std::move(copy);
 }
 
-// ── The peer-local creation seam (INV_ITEM_OP ADD) ──────────────────────────
+// ── The peer-local creation seam (ITEM_INTENT ADD) ──────────────────────────
 //
 // Stage 5b made the avatar's real inventory the ONLY source the equip channel
 // arms from (xrr_mirror_weapon.cpp refuses to mint for an avatar). Stage 5c
@@ -1318,7 +1318,7 @@ void xrr_record_avatar_item(u64 netid, u16 avatar_id, u16 item_id,
 // the PEER creating an item inside its OWN inventory. A `menu_scope` detach is
 // exactly that — item_weapon.detach_scope clones the weapon at a NEW id and
 // releases the old one — and so are crafting, disassembly, an unload spill and
-// a quest reward. Those ids reach the host as INV_ITEM_OP ADD and used to land
+// a quest reward. Those ids reach the host as ITEM_INTENT ADD and used to land
 // in PeerDb alone, so the avatar never held the item and the peer's freshly
 // de-scoped weapon could not be shown on any other machine: the avatar kept
 // whatever it was holding before (measured 2026-07-29, three firings across two
@@ -1392,7 +1392,7 @@ bool xrr_promote_peer_item_into_avatar(u64 netid, u16 avatar_id, u16 item_id,
     //
     // Identity or nothing. xrr_promote_leased_id falls back to a fresh mint when
     // the id is neither leased nor free, and a fresh mint is useless here: the
-    // peer keys every later INV_ITEM_OP by ITS id, so an entity at a different
+    // peer keys every later ITEM_INTENT by ITS id, so an entity at a different
     // one is unreachable for the rest of the session. Refusing leaves the
     // pre-5c state (PeerDb only), which is strictly better than an
     // unaddressable entity inside the avatar.
@@ -1521,7 +1521,7 @@ void xrr_mutate_avatar_item(u16 avatar_id, u16 item_id, u16 field_mask,
 }
 
 // ── InvFieldMask wire codec + the ITEM_STATE apply (stage 5c) ───────────────
-// One field order, two directions. Any edit here changes BOTH INV_ITEM_OP
+// One field order, two directions. Any edit here changes BOTH ITEM_INTENT
 // MUTATE and ITEM_STATE, which is the point: they are the same operation.
 
 void xrr_merge_inv_fields(u16 field_mask, const PeerInventoryItem& diff,
@@ -1581,7 +1581,7 @@ void xrr_write_inv_fields(XrrWriter& w, u16 field_mask, const XrrItemSnapshot& s
     if (field_mask & INV_F_AMMO_ELAPSED)   w.w_u16(static_cast<u16>(src.ammo_elapsed));
     if (field_mask & INV_F_ADDON_STATE)    w.w_u8(src.addon_state);
     // SLOT / PLACE are never written by ITEM_STATE (the equip channel owns the
-    // loadout) — the reader still knows them, because INV_ITEM_OP sends them.
+    // loadout) — the reader still knows them, because ITEM_INTENT sends them.
     if (field_mask & INV_F_REMAINING_USES) w.w_u8(src.remaining_uses);
     if (field_mask & INV_F_UPGRADES)
     {
@@ -1608,7 +1608,7 @@ bool xrr_apply_item_state(u16 item_id, u16 field_mask, const PeerInventoryItem& 
     if (!se || !smart_cast<CSE_ALifeItem*>(se))
         return false;   // class guard — a creature/world object at this id survives
 
-    // Duty 7: the local actor's own items are peer-authoritative; INV_ITEM_OP
+    // Duty 7: the local actor's own items are peer-authoritative; ITEM_INTENT
     // reports them upward and a host fact about them would fight that report.
     if (CObject* me = Level().CurrentEntity())
         if (se->ID_Parent == me->ID())
@@ -1661,7 +1661,7 @@ void xrr_note_avatar_item_reject(u16 item_id, u16 parent_id)
     if (!xrr_is_player_dummy(parent_id)) return;
 
     // Only a DEAD avatar settles: a live peer moving its own gear is ordinary
-    // possession churn, reported over INV_ITEM_OP by the peer itself.
+    // possession churn, reported over ITEM_INTENT by the peer itself.
     CObject* av = g_pGameLevel ? Level().Objects.net_Find(parent_id) : nullptr;
     CEntityAlive* alive = av ? smart_cast<CEntityAlive*>(av) : nullptr;
     if (!alive || alive->g_Alive()) return;

@@ -101,37 +101,6 @@ bool xrr_is_container_transfer(u16 item_id)
     return false;
 }
 
-// ── Pending-release guard (host-side container delta) ────────────────────────
-// xrr_apply_container_delta matches a box/corpse item by section + condition and
-// queues an async GE_DESTROY. The server frees the CSE synchronously but the
-// client CObject + the box's m_items entry linger until the engine processes the
-// destroy a frame later. A rapid same-section burst ("Take All" on a stash of
-// duplicates) then re-selects the same physical object — CObject present, CSE
-// gone — and tears it down again via the orphan path, crashing when the stale
-// GE_OWNERSHIP_REJECT reaches the box (InventoryBox.cpp:70). We mark each
-// selected id here and skip it in the find loop for a window covering the async
-// destroy, so the burst selects distinct objects. We must NOT touch m_items
-// directly — the server's Process_event_destroy emits the box reject from the
-// CSE's ID_Parent and the box maintains m_items itself.
-static xr_map<u16, u32> s_pending_release;  // item_id → timestamp
-static constexpr u32 PENDING_RELEASE_TTL_MS = 5000;
-
-static bool is_pending_release(u16 item_id)
-{
-    auto it = s_pending_release.find(item_id);
-    if (it == s_pending_release.end()) return false;
-    if (Device.dwTimeGlobal - it->second < PENDING_RELEASE_TTL_MS)
-        return true;
-    s_pending_release.erase(it);
-    return false;
-}
-
-// Its one writer was the detach path's optimistic local release, deleted in
-// stage 5c — so the map has no writer left and the two guards below now always
-// read false. Kept rather than ripped out here because the map's OTHER
-// documented role (the async-destroy re-selection guard above) is on stage 6's
-// delete list, which is where the whole family should go at once.
-
 // ── Container delta broadcast ────────────────────────────────────────────────
 
 void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
@@ -195,12 +164,12 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     if (!itm) return;
 
     XrrWriter w;
-    w.w_u8(action);
+    w.w_u8(action == 0 ? XRR_INTENT_TAKE : XRR_INTENT_PUT);
     w.w_u8(kind);
     w.w_u32(host_id);
     XrrItemSnapshot::from_item(itm).write(w);
 
-    mgr->send_up_or_fanout(XrrMsgType::CONTAINER_DELTA, w.buf);
+    mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
 }
 
 // ── Deferred UI refresh ─────────────────────────────────────────────────────
@@ -228,19 +197,6 @@ void xrr_tick_container_refresh()
         {
             if (now - it->second >= 2000)
                 it = s_suppressed_items.erase(it);
-            else
-                ++it;
-        }
-    }
-
-    // Drain expired pending-release entries (container-delta re-selection guard)
-    if (!s_pending_release.empty())
-    {
-        const u32 now = Device.dwTimeGlobal;
-        for (auto it = s_pending_release.begin(); it != s_pending_release.end(); )
-        {
-            if (now - it->second >= PENDING_RELEASE_TTL_MS)
-                it = s_pending_release.erase(it);
             else
                 ++it;
         }
@@ -1288,7 +1244,7 @@ void xrr_send_container_detach_addon(u16 cont_local_id, u16 wpn_local_id, u8 typ
         return;
 
     // Multiclick guard: drop repeats on an object already on its way out.
-    if (wpn_obj->getDestroy() || is_pending_release(wpn_local_id))
+    if (wpn_obj->getDestroy())
         return;
 
     // Same local→host container-id mapping as xrr_notify_container_move.
@@ -1305,12 +1261,12 @@ void xrr_send_container_detach_addon(u16 cont_local_id, u16 wpn_local_id, u8 typ
     }
 
     XrrWriter w;
-    w.w_u8(2);            // action 2 = DETACH_ADDON
+    w.w_u8(XRR_INTENT_DETACH_ADDON);
     w.w_u8(kind);
     w.w_u32(host_id);
     w.w_u8(typ);
     XrrItemSnapshot::from_item(itm).write(w);
-    mgr->send_up_or_fanout(XrrMsgType::CONTAINER_DELTA, w.buf);
+    mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
 
     // NO optimistic local removal (stage 5c). It existed because the only
     // answer a detach ever got back was a whole-container re-send: destroy the
@@ -1418,7 +1374,7 @@ void xrr_send_container_unload(u16 cont_local_id, u16 wpn_local_id)
     CWeaponMagazined* wm  = wpn_obj ? smart_cast<CWeaponMagazined*>(wpn_obj) : nullptr;
     if (!itm || !wm)
         return;
-    if (wpn_obj->getDestroy() || is_pending_release(wpn_local_id))
+    if (wpn_obj->getDestroy())
         return;
     if (wm->GetAmmoElapsed() <= 0)
         return;   // already empty — nothing to forward
@@ -1437,11 +1393,11 @@ void xrr_send_container_unload(u16 cont_local_id, u16 wpn_local_id)
     }
 
     XrrWriter w;
-    w.w_u8(3);            // action 3 = UNLOAD_WEAPON
+    w.w_u8(XRR_INTENT_UNLOAD);
     w.w_u8(kind);
     w.w_u32(host_id);
     XrrItemSnapshot::from_item(itm).write(w);   // pre-unload snapshot for matching
-    mgr->send_up_or_fanout(XrrMsgType::CONTAINER_DELTA, w.buf);
+    mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
 
     // Optimistic local unload — magazine only, NO ammo spawn: the host runs the
     // authoritative unload and its content push delivers the ammo. If the host
@@ -1557,7 +1513,7 @@ bool xrr_is_container_synced(u16 box_id)
     s_synced_containers.erase(it);
     return false;
 }
-void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_pending_box_loot.clear(); s_pending_release.clear(); s_pending_contents.clear(); }
+void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_pending_box_loot.clear(); s_pending_contents.clear(); }
 
 // ── Outbound sends ──────────────────────────────────────────────────────────
 

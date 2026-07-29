@@ -90,7 +90,7 @@ struct PeerPlayerData
     float      radiation{ 0.f };
 
     // Inventory (ID-keyed map; key is peer-side CGameObject::ID()).
-    // Maintained by delta RPCs (INV_ITEM_OP) and rebuilt from PLAYER_INVENTORY
+    // Maintained by delta RPCs (ITEM_INTENT) and rebuilt from PLAYER_INVENTORY
     // snapshot on first-join, recovery, and post-level-transition rekey.
     std::unordered_map<u32, PeerInventoryItem> inventory;
     u32        money{ 0 };

@@ -91,7 +91,7 @@ struct XrrPlayerSyncState
     // Inventory snapshot send state (peer side).
     // Demoted to recovery / rekey only since the delta-arch landed: set true
     // by post-restore (XrrPendingRestore) and by the REQUEST_INVENTORY
-    // handler. No periodic heartbeat — INV_ITEM_OP carries live changes.
+    // handler. No periodic heartbeat — ITEM_INTENT carries live changes.
     bool inv_force_send{ true };  // initial join: fires the first snapshot
 
     // (Weapon state-machine baseline retired: reload/GL-toggle/bore moved off the
