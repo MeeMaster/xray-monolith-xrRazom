@@ -320,9 +320,15 @@ void MirrorRegistry::rearm(u16 client_id)
     queue_arm(client_id);
 }
 
-void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state)
+void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state,
+                                   u16 item_id)
 {
     if (!g_pGameLevel) return;
+
+    // Stage 5c: PLAYER_EQUIPPED names the instance now. `bound` is the id we
+    // must activate; every no-op / addon-only shortcut below has to agree with
+    // it, or a swap between two same-section weapons is silently ignored.
+    const bool id_known = (item_id != 0 && item_id != u16(-1));
 
     CObject* obj = Level().Objects.net_Find(client_id);
     if (!obj) return;
@@ -348,7 +354,8 @@ void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 add
         && it->second.slot == slot
         && it->second.section == section
         && it->second.addon_state == addon_state
-        && it->second.item_id != u16(-1))
+        && it->second.item_id != u16(-1)
+        && (!id_known || it->second.item_id == item_id))
         return;
 
     // Addon-only change on the same active weapon (e.g. scope attached): apply in place,
@@ -356,7 +363,8 @@ void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 add
     if (it != m_weapons.end()
         && it->second.slot == slot
         && it->second.section == section
-        && it->second.item_id != u16(-1))
+        && it->second.item_id != u16(-1)
+        && (!id_known || it->second.item_id == item_id))
     {
         it->second.addon_state = addon_state;
         if (CObject* item_obj = Level().Objects.net_Find(it->second.item_id))
@@ -377,7 +385,11 @@ void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 add
     w.section     = section;
     w.slot        = slot;
     w.addon_state = addon_state;
-    if (section_changed) w.item_id = u16(-1);
+    // A named instance binds directly — find_desired_item then matches that
+    // exact object and only falls back to the section if it is not in the
+    // inventory (yet). An unnamed one keeps the old reset-on-section-change.
+    if (id_known)             w.item_id = item_id;
+    else if (section_changed) w.item_id = u16(-1);
 
     // Arm from an item already in inventory (the snapshot's weapon). No spawn, and the
     // previously-active weapon is LEFT in inventory (vanilla slot switch — never destroyed).

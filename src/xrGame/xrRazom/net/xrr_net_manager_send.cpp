@@ -1516,6 +1516,13 @@ void xrr_on_actor_item_take(CInventoryItem* item)
 // bandwidth) or trip the unknown-pid drift-recovery path (REQUEST_INVENTORY
 // storm). Returns NULL'able CInventoryItem* so upgrade bridge can re-use
 // the lookup it already needs.
+//
+// Stage 5c: every mutation seam below is symmetric now. A PEER reports its own
+// item upward with INV_ITEM_OP MUTATE; the HOST, whose items every peer mirrors
+// inside its host-avatar copy, states them downward with ITEM_STATE — same
+// mask, same fields, opposite direction (§2.2). Before this, a host-side
+// repair / consume / reload simply never reached the mirrors. Both directions
+// share this actor-owned filter and the per-item rate caps.
 static CInventoryItem* xrr_actor_owned_item(u16 item_id)
 {
     CObject* obj = Level().Objects.net_Find(item_id);
@@ -1552,8 +1559,19 @@ void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed, u8 ammo_type,
                           u16 box_id, u16 box_count)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    if (!mgr || !mgr->is_session_active()) return;
     if (!xrr_actor_owned_item(weapon_id)) return;
+
+    if (mgr->is_host())
+    {
+        // GL weapons included: the emitter reads the live weapon's canonical
+        // magazines, so one call covers primary + underbarrel without repeating
+        // the PerformSwitchGL correction below.
+        xrr_broadcast_item_state(weapon_id, INV_F_AMMO_ELAPSED | INV_F_AMMO_TYPE | INV_F_GL_GRENADES);
+        if (box_id != 0 && box_count > 0)
+            xrr_broadcast_item_state(box_id, INV_F_COUNT);
+        return;
+    }
 
     // A reload commits a pending ammo-type switch (m_set_next_ammoType_on_reload),
     // so the loaded type can change here too — sync count + type together.
@@ -1595,8 +1613,14 @@ void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed, u8 ammo_type,
 void xrr_on_gl_grenade_change(u16 weapon_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    if (!mgr || !mgr->is_session_active()) return;
     if (!xrr_actor_owned_item(weapon_id)) return;
+
+    if (mgr->is_host())
+    {
+        xrr_broadcast_item_state(weapon_id, INV_F_GL_GRENADES);
+        return;
+    }
 
     CObject* o = Level().Objects.net_Find(weapon_id);
     CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(o);
@@ -1613,8 +1637,13 @@ void xrr_on_gl_grenade_change(u16 weapon_id)
 void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    if (!mgr || !mgr->is_session_active()) return;
     if (!xrr_actor_owned_item(weapon_id)) return;
+    if (mgr->is_host())
+    {
+        xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
+        return;
+    }
     mgr->rpc_inv_item_mutate_addon_state(static_cast<u32>(weapon_id), new_state);
 }
 
@@ -1628,8 +1657,16 @@ void xrr_on_weapon_addon_attached(u16 weapon_id, u8 new_addon_state,
                                    u16 consumed_item_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    if (!mgr || !mgr->is_session_active()) return;
     if (!xrr_actor_owned_item(weapon_id)) return;
+    if (mgr->is_host())
+    {
+        // Only the bitfield: the consumed addon's disappearance rides the
+        // destroy hook's actor/avatar arm (ITEM_REMOVE(DESTROY)), which is the
+        // fact channel's own answer for an item destroyed inside a player.
+        xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
+        return;
+    }
     mgr->rpc_inv_item_mutate_addon_state(static_cast<u32>(weapon_id), new_addon_state);
     // The addon was absorbed into the weapon's bitfield — the item is gone.
     mgr->rpc_inv_item_remove(static_cast<u32>(consumed_item_id), XRR_INV_RM_CONSUMED);
@@ -1640,10 +1677,16 @@ void xrr_on_weapon_addon_attached(u16 weapon_id, u8 new_addon_state,
 void xrr_on_item_upgrade_installed(u16 item_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    if (!mgr || !mgr->is_session_active()) return;
 
     CInventoryItem* itm = xrr_actor_owned_item(item_id);
     if (!itm) return;
+
+    if (mgr->is_host())
+    {
+        xrr_broadcast_item_state(item_id, INV_F_UPGRADES);
+        return;
+    }
 
     const CInventoryItem::Upgrades_type& upgs = itm->upgardes();
     xr_vector<xr_string> upgrades;
@@ -1662,8 +1705,13 @@ void xrr_on_item_upgrade_installed(u16 item_id)
 void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    if (!mgr || !mgr->is_session_active()) return;
     if (!xrr_actor_owned_item(item_id)) return;
+    if (mgr->is_host())
+    {
+        xrr_broadcast_item_state(item_id, INV_F_REMAINING_USES);
+        return;
+    }
     mgr->rpc_inv_item_mutate_remaining_uses(static_cast<u32>(item_id), new_uses);
 }
 
@@ -1692,9 +1740,9 @@ void xrr_tick_pending_parts_resync()
     if (s_pending_parts_resync.empty()) return;
 
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || mgr->is_host())
+    if (!mgr || !mgr->is_session_active())
     {
-        s_pending_parts_resync.clear();   // peer-only channel — drop if state changed
+        s_pending_parts_resync.clear();   // no session — drop
         return;
     }
 
@@ -1711,8 +1759,16 @@ void xrr_tick_pending_parts_resync()
         // Still in the actor's inventory? If it was dropped / traded / destroyed in
         // the defer window, skip — a MUTATE for a gone pid trips host drift-recovery.
         if (xrr_actor_owned_item(read->item_id))
-            mgr->rpc_inv_item_mutate_se(static_cast<u32>(read->item_id),
-                                        xrr_capture_item_se_blob(read->item_id));
+        {
+            // Host: the repaired parts table has to reach the mirrors too — the
+            // condition float alone leaves a peer's copy of a host-repaired item
+            // showing the old per-part damage.
+            if (mgr->is_host())
+                xrr_broadcast_item_state(read->item_id, INV_F_SE_DATA);
+            else
+                mgr->rpc_inv_item_mutate_se(static_cast<u32>(read->item_id),
+                                            xrr_capture_item_se_blob(read->item_id));
+        }
         // ready entries are processed (or dropped) — not carried forward
     }
     s_pending_parts_resync.erase(write, s_pending_parts_resync.end());
@@ -1731,7 +1787,7 @@ void xrr_tick_pending_parts_resync()
 void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    if (!mgr || !mgr->is_session_active()) return;
     if (!xrr_actor_owned_item(item_id)) return;
 
     auto& last_sent = mgr->m_item_condition_sent;   // session-scoped, cleared in end_session
@@ -1746,7 +1802,12 @@ void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)
     }
     last_sent[item_id] = new_condition;
 
-    mgr->rpc_inv_item_mutate_condition(static_cast<u32>(item_id), new_condition);
+    // Same rate cap on both sides — the host's battery drain is no more worth a
+    // message than the peer's.
+    if (mgr->is_host())
+        xrr_broadcast_item_state(item_id, INV_F_CONDITION);
+    else
+        mgr->rpc_inv_item_mutate_condition(static_cast<u32>(item_id), new_condition);
 
     // Workshop/field repair may also have rewritten the per-part table — resync it
     // a frame later, once item_parts.set_parts_con has run.
@@ -1763,7 +1824,21 @@ void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)
 void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
+    if (!mgr || !mgr->is_session_active()) return;
+
+    // Host arm (stage 5c): an alife release is the OTHER way an item dies, and
+    // it never reaches Process_event_destroy — so the destroy hook's container
+    // arm cannot see it. The §3.4 section swap is exactly this path:
+    // alife_clone_weapon ends in `alife_release(se_obj)` (_g_patches.script),
+    // which destroys the pre-swap weapon inside its container. Measured
+    // in-game (5c gate): every other machine kept the old scoped weapon as a
+    // ghost next to the new clone. Same holder set as the destroy hook —
+    // players and containers, never a live NPC.
+    if (mgr->is_host())
+    {
+        xrr_on_host_alife_item_release(item_id, parent_id);
+        return;
+    }
     // Read g_actor directly: Actor() asserts on Level().game which is NULL
     // during xrServer::Connect → CALifeStorageManager::load, where stale-entity
     // purges still drive this hook before the actor (or game object) exists.

@@ -243,6 +243,11 @@
 //      XrrItemSnapshot (the old world encoding dropped remaining_uses and GL
 //      state). An old install would drop the new opcodes and keep emitting the
 //      retired ones — silent one-way desync, so hard-reject.
+//      Stages 5b and 5c ride the SAME 66 — both are additive only (new tail
+//      fields on CONTAINER_DELTA / TRADER_DELTA / PLAYER_EQUIPPED, all read
+//      length-guarded, plus new opcodes: ITEM_STATE 0xA7). 66 has never left
+//      the dev installs, which always run one build, so re-bumping would only
+//      cost a rejected handshake between two builds of the same wave.
 static constexpr u8 XRR_PROTOCOL_VERSION = 66;
 
 // Mod release version (semver-ish display string). Independent of

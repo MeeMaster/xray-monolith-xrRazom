@@ -943,9 +943,13 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& s
                 if (CObject* io = Level().Objects.net_Find(id))
                     if (CInventoryItem* itm = smart_cast<CInventoryItem*>(io))
                         detach_and_destroy_item(owner, itm);
+            // Still in our copy of the trader = no fact removed it — `acted`.
+            if (mgr && !mgr->is_host()) xrr_note_delta_redundancy(true, true);
         }
         else
         {
+            // Gone from our trader already: the fact channel took it out.
+            if (mgr && !mgr->is_host()) xrr_note_delta_redundancy(true, false);
             Msg("![xrRazom][possess] trade-delta-remove: id %u (%s) unresolved in npc %u — "
                 "the next stock reconcile corrects it",
                 snap.item_id, snap.section.c_str(), local_id);
@@ -964,6 +968,7 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& s
                 if (held->ID_Parent == local_id
                     && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
                 {
+                    if (mgr && !mgr->is_host()) xrr_note_delta_redundancy(true, false);
                     xrr_defer_item_props(snap.item_id, snap);
                     owner->set_money(new_money, false);
                     xrr_schedule_container_refresh(local_id);
@@ -980,6 +985,7 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& s
                     && mgr->is_player_dummy_local(held->ID_Parent)
                     && xrr_move_item(snap.item_id, npc_host_id, nullptr))
                 {
+                    xrr_note_delta_redundancy(true, true);
                     xrr_defer_item_props(snap.item_id, snap);
                     owner->set_money(new_money, false);
                     xrr_schedule_container_refresh(local_id);
@@ -994,6 +1000,9 @@ void xrr_apply_trader_delta(u32 npc_host_id, u8 action, const XrrItemSnapshot& s
         u16     gvid = go->ai_location().game_vertex_id();
 
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+        // A peer reaching the fresh spawn means no fact announced this item into
+        // the trader — census `acted`.
+        if (mgr && !mgr->is_host()) xrr_note_delta_redundancy(true, true);
         // Baked spawn (unified with the container/corpse path), adopting the
         // host id — see the pass-3 comment in reconcile_trader_inventory.
         const u16 adopt = xrr_adopt_host_id(snap.item_id, snap.section.c_str());

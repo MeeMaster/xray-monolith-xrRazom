@@ -943,6 +943,18 @@ enum class XrrMsgType : u8
     //   (host → the dropper whose drop could not keep its id). Payload:
     //   u16 id, u8 reason.
     ITEM_REMOVE           = 0xA6,
+
+    // ── Shared ID space, Wave 6 stage 5c ──
+    // ITEM_STATE — the fields of an existing item changed on the host. The
+    //   host→all mirror image of INV_ITEM_OP MUTATE (peer→host): same
+    //   InvFieldMask, same ascending-bit payload order, opposite direction.
+    //   It is the ONLY per-item host→peer mutation message: before it, a
+    //   host-side condition / ammo / uses / upgrade change on an item a peer
+    //   mirrors reached that peer only when a whole container happened to be
+    //   re-sent. Payload: u16 id, u16 mask, values for the set bits.
+    //   SLOT / PLACE are never carried — the avatar's visible loadout belongs
+    //   to the equip channel (same rule xrr_mutate_avatar_item follows).
+    ITEM_STATE            = 0xA7,
 };
 
 // Reason byte for ITEM_REMOVE.

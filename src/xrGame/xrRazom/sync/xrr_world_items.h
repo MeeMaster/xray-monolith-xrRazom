@@ -1,7 +1,15 @@
 #pragma once
 #include <steam/steamnetworkingtypes.h>
+#include "xrr_item_snapshot.h"
 
 struct XrrReader;
+class CSE_Abstract;
+
+// ITEM_SPAWN / ITEM_STATE payload capture from a server entity. Prefers the
+// live object when one exists (richer — remaining_uses, canonical GL magazines)
+// and falls back to the CSE, which still carries upgrades, GL state and the
+// se_object blob.
+XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se);
 
 // Host-side: called from xrServer::Process_event_reject after ID_Parent is set
 // to 0xffff. Broadcasts ITEM_SPAWN (one frame deferred) when the entity ends up
@@ -35,6 +43,37 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy);
 // online (covers alife():create, crate loot, etc.). Broadcasts ITEM_SPAWN.
 void xrr_on_world_item_online(u16 item_id);
 
+// ── Stage 5c ────────────────────────────────────────────────────────────────
+
+// Host → all: an existing item's FIELDS changed (ITEM_STATE). The values are
+// read from the entity itself (live object first, CSE otherwise), so every
+// caller only has to name WHICH fields it touched — one writer, no per-site
+// transcription of the field list. exclude_conn != 0 skips that one peer (the
+// owner of the change, which already has it).
+void xrr_broadcast_item_state(u16 item_id, u16 field_mask, u32 exclude_conn = 0);
+
+// Host-side creation seam (§3.2): an item entity was just CREATED with a
+// parent. Both engine mint sites call it (xrServer::Process_spawn for online
+// parents, CALifeSimulatorBase::spawn_item for offline ones). Free-standing
+// creations (parent 0xFFFF) are ignored — they ride the online hook above.
+// The emit is deferred one frame: the two callers create the entity before the
+// caller bakes its fields, and the fact must carry the settled state.
+void xrr_on_item_created_in_parent(u16 item_id, u16 parent_id);
+
+// Host-side alife-release seam (stage 5c): an item was released through
+// alife():release / alife_release rather than GE_DESTROY, so the destroy hook
+// never sees it. Broadcasts ITEM_REMOVE(DESTROY) when it died inside a holder
+// every peer mirrors (player avatar, box, corpse). `parent_id` is the ORIGINAL
+// parent — the Lua binding fires this before the unparenting.
+void xrr_on_host_alife_item_release(u16 item_id, u16 parent_id);
+
+// Host-side container arrival (§3.3): a PRE-EXISTING item entity arrived in a
+// box / corpse through a path no verb or creation seam covered (script
+// stuffing, an unload spill re-parenting into the container). Broadcasts
+// ITEM_MOVE. Callers own the "is this ours to announce?" filtering
+// (xrr_on_box_item_added / xrr_on_npc_item_added).
+void xrr_on_container_item_arrived(u16 container_id, u16 item_id);
+
 // Host-side: tag a runtime-planted explosive (mine _blow) so it syncs through the
 // world-item channel despite the level-static explosive exclusion in is_ground_item_se.
 // Called from the mine-plant flow right after alife_create (before the mine onlines).
@@ -49,12 +88,11 @@ void xrr_send_join_world_items(u32 conn_as_u32, u64 netid);
 // shared ids and gifts/drops re-parent instead of destroy+re-mint.
 
 // Join: the host actor's + every avatar's items to the joining peer (the
-// joiner's own avatar is skipped — the peer owns its own inventory).
+// joiner's own avatar is skipped — the peer owns its own inventory). Covers
+// what existed BEFORE the peer joined; everything created after it rides the
+// stage-5c creation seam (which is why the post-materialization broadcast that
+// used to live here is gone — the seam fires per materialized item).
 void xrr_send_join_player_items(u32 conn_as_u32, u64 joiner_netid);
-
-// Mid-session: a freshly materialized avatar inventory to every OTHER ready
-// peer. Called after xrr_materialize_avatar_inventory.
-void xrr_broadcast_avatar_items(u16 avatar_id, u64 owner_netid);
 
 // Host-side join bulk: sends every independent CSE_ALifeItemExplosive ID the
 // host has in alife.  Peer reconciles its own alife against this list and
@@ -66,6 +104,7 @@ void xrr_send_join_explosives_auth(HSteamNetConnection conn, u64 netid);
 void xrr_handle_item_spawn(XrrReader& rd);
 void xrr_handle_item_move(XrrReader& rd);
 void xrr_handle_item_remove(XrrReader& rd);
+void xrr_handle_item_state(XrrReader& rd);
 void xrr_handle_join_world_items(XrrReader& rd);
 void xrr_handle_join_explosives_auth(XrrReader& rd);
 

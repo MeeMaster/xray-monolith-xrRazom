@@ -12,9 +12,12 @@
 // (xrr_wave6_reparent_verb.md §1).
 
 class CSE_Abstract;
+class CInventoryItem;
 struct XrrItemSnapshot;
 struct PeerPlayerData;
 struct PeerInventoryItem;
+struct XrrReader;
+struct XrrWriter;
 
 // Transfer a live online item between parents through the vanilla events the
 // script layer already uses (§1.2):
@@ -233,6 +236,33 @@ bool xrr_avatar_holds_item(u16 avatar_id, u16 item_id, pcstr section = nullptr);
 // No-op when the id names nothing parented to `avatar_id`.
 void xrr_mutate_avatar_item(u16 avatar_id, u16 item_id, u16 field_mask,
                             const PeerInventoryItem& diff);
+
+// ── InvFieldMask wire codec (Wave 6 stage 5c) ───────────────────────────────
+// ONE definition of the field order, shared by the two messages that carry an
+// InvFieldMask payload: INV_ITEM_OP MUTATE (peer → host) and ITEM_STATE
+// (host → all). §2.2 calls them the same operation in opposite directions, so
+// they must not have two hand-kept copies of the ascending-bit order.
+// SE_DATA is the variable-length blob and is always LAST; GL_GRENADES is read
+// after AMMO_TYPE despite its higher bit (no message combines GL + SE_DATA).
+bool xrr_read_inv_fields(XrrReader& rd, u16 field_mask, PeerInventoryItem& out);
+void xrr_write_inv_fields(XrrWriter& w, u16 field_mask, const XrrItemSnapshot& src);
+
+// Merge the named fields of `diff` onto `snap` (the item's current state).
+void xrr_merge_inv_fields(u16 field_mask, const PeerInventoryItem& diff,
+                          XrrItemSnapshot& snap);
+
+// §4.5 state refresh: write `snap` to BOTH representations — the CSE (what a
+// save serializes and what a later net_Spawn reads) and the live object.
+void xrr_apply_item_refresh(CSE_Abstract* se, CInventoryItem* itm,
+                            const XrrItemSnapshot& snap);
+
+// Peer, ITEM_STATE apply: merge the host's field diff onto whatever local
+// entity wears `item_id`. Item-class guard + duty 7 (never the local actor's
+// own items — the peer owns its own inventory and reports it via INV_ITEM_OP).
+// Never re-parents: parentage is xrr_move_item's alone.
+// Returns false when the fact was refused (no entity, wrong class, our own
+// item, or an empty mask) — the caller's diagnostic split.
+bool xrr_apply_item_state(u16 item_id, u16 field_mask, const PeerInventoryItem& diff);
 
 // Host, §4.1 death settlement: an item was just rejected from `parent_id`.
 // When the parent is a DEAD peer avatar the item may be corpse loot, which must

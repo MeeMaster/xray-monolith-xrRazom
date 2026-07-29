@@ -6,6 +6,7 @@
 #include "xrr_mirror_map.h"     // adopt-by-id + fallback record (Wave 2 Stage 3)
 #include "xrr_possession.h"     // transfer / promote / contention telemetry
 #include "xrr_pda_sync.h"
+#include "xrr_world_items.h"    // ITEM_STATE emit + container-arrival fact (stage 5c)
 #include "../ai/xrr_ai_broadcast.h"   // XRR_BULK_CHUNK_BYTES
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
@@ -125,10 +126,11 @@ static bool is_pending_release(u16 item_id)
     return false;
 }
 
-static void mark_pending_release(u16 item_id)
-{
-    s_pending_release[item_id] = Device.dwTimeGlobal;
-}
+// Its one writer was the detach path's optimistic local release, deleted in
+// stage 5c — so the map has no writer left and the two guards below now always
+// read false. Kept rather than ripped out here because the map's OTHER
+// documented role (the async-destroy re-selection guard above) is on stage 6's
+// delete list, which is where the whole family should go at once.
 
 // ── Container delta broadcast ────────────────────────────────────────────────
 
@@ -1176,11 +1178,20 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
             // offline, not spawned yet) degrades to the release below.
             if (!on_host && taker_avatar_id != u16(-1)
                 && xrr_move_item(id, taker_avatar_id, nullptr))
+            {
+                xrr_note_delta_redundancy(false, true);
                 return;
+            }
 
+            if (!on_host) xrr_note_delta_redundancy(false, true);
             container_release_item(id);
             return;
         }
+
+        // Unresolved on a peer = the item is no longer in our copy of the
+        // container, i.e. the fact channel already moved it out. That is the
+        // census's `noop`, and 5d's go signal is this branch taking every take.
+        if (!on_host) xrr_note_delta_redundancy(false, false);
 
         // Adoption is the ONLY path. A take we cannot resolve by id — whether
         // the sender named one we don't have, or told us identity was never
@@ -1216,6 +1227,8 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
                 if (held->ID_Parent == local_cont_id
                     && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
                 {
+                    // The fact channel already put it here — census `noop`.
+                    if (net && !net->is_host()) xrr_note_delta_redundancy(false, false);
                     xrr_defer_item_props(snap.item_id, snap, local_cont_id);
                     return;
                 }
@@ -1232,6 +1245,7 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
                     && net->is_player_dummy_local(held->ID_Parent)
                     && xrr_move_item(snap.item_id, host_cont_id, nullptr))
                 {
+                    xrr_note_delta_redundancy(false, true);
                     xrr_defer_item_props(snap.item_id, snap, local_cont_id);
                     return;
                 }
@@ -1277,6 +1291,9 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
         }
 
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+        // A peer reaching the fresh spawn means no fact ever announced this item
+        // into this container — census `acted`, and the loudest kind.
+        if (net && !net->is_host()) xrr_note_delta_redundancy(false, true);
         // Peer side (and the host's fallback): adopt the id the snapshot names so
         // the mirror shares identity; a failed probe keeps the old fresh-mint,
         // identity-less (xrr_adopt_host_id logs it).
@@ -1315,8 +1332,7 @@ void xrr_send_container_detach_addon(u16 cont_local_id, u16 wpn_local_id, u8 typ
     if (!itm)
         return;
 
-    // Multiclick guard: the first click already forwarded this detach and
-    // queued the local release below — drop repeats on the dying object.
+    // Multiclick guard: drop repeats on an object already on its way out.
     if (wpn_obj->getDestroy() || is_pending_release(wpn_local_id))
         return;
 
@@ -1341,37 +1357,20 @@ void xrr_send_container_detach_addon(u16 cont_local_id, u16 wpn_local_id, u8 typ
     XrrItemSnapshot::from_item(itm).write(w);
     mgr->send_up_or_fanout(XrrMsgType::CONTAINER_DELTA, w.buf);
 
-    // Optimistic local removal — the pre-detach weapon must not stay takeable
-    // while the host round-trips: a take of the ghost can't match host-side
-    // post-detach (the section swapped), so it would dupe. Same optimistic-
-    // mutation model the take path uses; if the host fails to match, its
-    // corrective contents send restores the weapon.
-    mark_pending_release(wpn_local_id);
-    container_release_item(wpn_local_id);
+    // NO optimistic local removal (stage 5c). It existed because the only
+    // answer a detach ever got back was a whole-container re-send: destroy the
+    // weapon now, and "if the host fails to match, its corrective contents send
+    // restores it". The host now answers per item — ITEM_STATE(ADDON_STATE) for
+    // an in-place detach (§3.4: the weapon is mutated and KEEPS its id) and
+    // ITEM_REMOVE(old) + ITEM_SPAWN(clone) for a section swap — so destroying
+    // the weapon here is destroying the very entity the answer is about.
+    // Measured in the 5c gate: two detaches in a row on one weapon, the second
+    // one in-place, left the detaching peer with no gun at all while the host
+    // and the other peer both had it (`peer-destroy … cause=xrr-release`).
+    // A take of the pre-answer weapon is no longer a dupe risk either: the
+    // take resolves BY ID, and the id either survives (in-place) or is
+    // explicitly removed (swap).
     xrr_schedule_container_refresh(cont_local_id);
-}
-
-// Boxes with a host-executed addon detach in flight. The detach releases the
-// old weapon, which fires xrr_on_box_item_removed — without this window that
-// stamps the box "actively looted" and defers the result push by the quiet
-// interval, which is exactly the delay that kept the peer's stale weapon
-// interactable. Removals inside the window skip the loot-activity stamp;
-// a genuinely concurrent take of another item in the same box during the
-// detach round-trip is far rarer than the detach itself.
-static xr_map<u16, u32> s_recent_detach_boxes;
-static constexpr u32 DETACH_WINDOW_MS = 1500;
-
-static bool in_detach_window(u16 box_id)
-{
-    auto it = s_recent_detach_boxes.find(box_id);
-    if (it == s_recent_detach_boxes.end())
-        return false;
-    if (Device.dwTimeGlobal - it->second >= DETACH_WINDOW_MS)
-    {
-        s_recent_detach_boxes.erase(it);
-        return false;
-    }
-    return true;
 }
 
 void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
@@ -1416,14 +1415,24 @@ void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
         return;
     }
 
-    // Boxes rebroadcast themselves: the detached addon and the section-swapped
-    // weapon clone enter the box through CInventoryBox::OnEvent, which marks it
-    // dirty (xrr_on_box_item_added) for the debounced content push — kept quick
-    // by the detach window above. Corpses have no such hook — schedule the
-    // deferred broadcast explicitly.
-    if (kind == 0)
-        s_recent_detach_boxes[cont_id] = Device.dwTimeGlobal;
-    else
+    // Stage 5c — the detach is told as facts, not as a box re-send (§3.4):
+    //   in-place detach (silencer / GL / ordinary scope): the weapon is mutated
+    //     and keeps its id → ITEM_STATE(ADDON_STATE) here, and the one new addon
+    //     entity rides the creation seam into the container;
+    //   section swap (menu_scope): a weapon CLONE at a new id + the addon, both
+    //     from the creation seam.
+    // KNOWN RESIDUAL, deliberately left to 5d (plan §7.10): the swap's destroy
+    // of the OLD weapon emits nothing — the destroy hook stays silent for
+    // container-parented items — so a third machine keeps the pre-swap weapon
+    // until it next opens the container. The requesting peer is unaffected (it
+    // released its copy optimistically before asking).
+    xrr_broadcast_item_state(wpn_id, INV_F_ADDON_STATE | INV_F_CONDITION);
+
+    // The deferred corpse broadcast is NOT part of the box-push debounce family
+    // stage 5c retires, and it is what still covers the swap-destroy on a
+    // corpse — left exactly as it was until 5d gives that destroy its own
+    // ITEM_REMOVE.
+    if (kind != 0)
         xrr_schedule_corpse_broadcast(cont_id);
 
     // The HOST's own open container UI: peers refresh through reconcile, but
@@ -1486,7 +1495,7 @@ void xrr_send_container_unload(u16 cont_local_id, u16 wpn_local_id)
     xrr_schedule_container_refresh(cont_local_id);
 }
 
-// Engine-bridge hook, defined with the box-push statics further down.
+// Engine-bridge hook, defined further down with the other container hooks.
 void xrr_on_weapon_magazine_unloaded(CGameObject* wpn);
 
 void xrr_host_container_unload(HSteamNetConnection sender, u8 kind, u16 cont_id,
@@ -1518,9 +1527,11 @@ void xrr_host_container_unload(HSteamNetConnection sender, u8 kind, u16 cont_id,
         snap.section.c_str(), wpn_id, wm->GetAmmoElapsed(), cont_id);
     wm->UnloadMagazine(true);   // ammo lands in the container
 
-    // Same broadcast seam as a host-UI unload: box → debounced dirty push,
-    // corpse → deferred broadcast (corpses have no add hook, and rounds can
-    // merge into an existing part-filled ammo box without any event).
+    // Same seam as a host-UI unload — stage 5c: ITEM_STATE for the emptied
+    // weapon and for every ammo item in the container (the spilled rounds
+    // either created a new box, which rides the creation seam, or MERGED into
+    // an existing one, which fires no engine event at all and is exactly what
+    // the whole-container push used to cover).
     xrr_on_weapon_magazine_unloaded(wm);
 
     // Refresh the host's own open container UI (same as the detach path).
@@ -1573,17 +1584,14 @@ void xrr_tick_deferred_corpse_broadcast()
 static constexpr u32 CONTAINER_SYNC_TTL_MS = 5000;
 static xr_map<u16, u32> s_synced_containers;   // wire id → solicited-reply time
 
-// Host-side: boxes that gained an item and owe peers a content broadcast.
-// soft_due debounces an online-attach burst (box onlines, N baked children
-// attach across frames) into one broadcast; hard_due caps the deferral so a
-// continuously-looted box never starves. See xrr_on_box_item_added /
-// xrr_on_box_item_removed / xrr_tick_box_content_push.
-struct BoxPushPending { u32 soft_due; u32 hard_due; };
-static xr_map<u16, BoxPushPending> s_box_push_dirty;
-static xr_map<u16, u32>            s_box_loot_activity;  // box → last item-removed time
-static constexpr u32 BOX_PUSH_DEBOUNCE_MS = 150;   // collapse an online-attach burst
-static constexpr u32 BOX_PUSH_QUIET_MS    = 600;   // let in-flight loot takes settle first
-static constexpr u32 BOX_PUSH_HARDCAP_MS  = 4000;  // never starve a pending push
+// Stage 5c deleted the whole box-push debounce family (s_box_push_dirty /
+// s_box_loot_activity / s_recent_detach_boxes and their tick). Every one of
+// those knobs existed for one reason: the only way to tell a peer that
+// something inside a container changed was to re-send the entire container, so
+// the send had to be debounced against attach bursts, deferred around in-flight
+// takes, and force-shortened around a detach round-trip. With ITEM_STATE and
+// the creation seams the host states the change itself, and there is nothing
+// left to schedule (§2.6, "dies with ITEM_STATE").
 
 void xrr_mark_container_synced(u16 box_id)    { s_synced_containers[box_id] = Device.dwTimeGlobal; }
 bool xrr_is_container_synced(u16 box_id)
@@ -1594,7 +1602,7 @@ bool xrr_is_container_synced(u16 box_id)
     s_synced_containers.erase(it);
     return false;
 }
-void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_pending_box_loot.clear(); s_pending_release.clear(); s_box_push_dirty.clear(); s_box_loot_activity.clear(); s_pending_contents.clear(); s_recent_detach_boxes.clear(); }
+void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_pending_box_loot.clear(); s_pending_release.clear(); s_pending_contents.clear(); }
 
 // ── Outbound sends ──────────────────────────────────────────────────────────
 
@@ -1792,49 +1800,55 @@ void xrr_broadcast_container_contents(u16 id, u8 kind)
         id, kind, sent, skipped);
 }
 
-// ── Host-side box-content push (item-enters-box) ────────────────────────────
-// Engine hook: an item was added to box_id on the host. Mark the box dirty so the
-// next tick broadcasts its full contents to peers. This makes runtime
-// item-into-box spawns (quest stashes, scripted drops) push to peers instead of
-// relying on the peer opening the box and racing the item's materialization into
-// box->m_items (the bug that left the Fanatic tutorial stash empty for peers).
+// ── Host-side container ARRIVAL hooks (stage 5c, §3.3) ──────────────────────
+// These used to report box DIRTINESS — "something changed in here, re-send the
+// whole thing" — while throwing away the item identity the engine handed them.
+// Now they report the arrival itself: the identity was always available.
 
 void xrr_on_box_item_added(u16 box_id, u16 item_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
 
-    // Items arriving as part of a tracked actor<->container move are already
-    // synced via CONTAINER_DELTA — don't double-broadcast those.
+    // SURVIVES, inverted (§2.6): this guard is not channel arbitration, it
+    // guards ONE engine event reachable by two code paths on this machine. The
+    // container PUT arm both performs the transfer/spawn AND receives this
+    // hook; without it every host-side box arrival is announced twice.
     if (xrr_is_container_transfer(item_id)) return;
 
-    // Arena gear boxes are per-actor local — never push their contents to peers.
+    // Arena gear boxes are per-actor local — never told to peers at all.
     if (xrr_is_arena_gear_box(box_id)) return;
 
-    // First mark sets the window; later marks within it keep the same deadlines
-    // (a multi-frame online-attach burst yields a single broadcast).
-    const u32 now = Device.dwTimeGlobal;
-    s_box_push_dirty.emplace(box_id, BoxPushPending{ now + BOX_PUSH_DEBOUNCE_MS,
-                                                     now + BOX_PUSH_HARDCAP_MS });
+    xrr_on_container_item_arrived(box_id, item_id);
 }
 
-void xrr_on_box_item_removed(u16 box_id)
+// The hook corpses never had (§3.3). CAI_Stalker::OnEvent GE_OWNERSHIP_TAKE is
+// the box hook's exact twin; its absence is why xrr_on_weapon_magazine_unloaded
+// had to be hand-written as a seam. Corpses only: a LIVE stalker's inventory is
+// its own channel's business (ALIFE_NPC_INVENTORY), and per-item facts for
+// every NPC pickup in the world would be noise no mirror can use.
+void xrr_on_npc_item_added(u16 npc_id, u16 item_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
-    // A host-executed addon detach removes the old weapon itself — that must
-    // not read as "peer is looting" and quiet-defer the result push.
-    if (in_detach_window(box_id)) return;
-    s_box_loot_activity[box_id] = Device.dwTimeGlobal;
+    if (!g_pGameLevel) return;
+
+    CObject* owner = Level().Objects.net_Find(npc_id);
+    if (!owner || classify_container(owner) != 1) return;   // corpses only
+
+    if (xrr_is_container_transfer(item_id)) return;         // same guard as the box
+
+    xrr_on_container_item_arrived(npc_id, item_id);
 }
 
 // Engine hook: the host unloaded a weapon via the UI (CScriptGameObject::
-// [Force]UnloadMagazine). If the weapon sits in a box/corpse, broadcast the
-// container so peers get the emptied weapon + the ammo. The box ammo-spawn add
-// hook above covers most box cases already (marking twice is harmless — same
-// debounced entry); corpses have NO add hook, and their rounds can merge into
-// an existing part-filled ammo box without any event — so this seam is the only
-// coverage for them.
+// [Force]UnloadMagazine), or the host executed a peer's unload request. When
+// the weapon sits in a box/corpse the rounds either become a NEW ammo box (the
+// creation seam announces it) or MERGE into an existing one — which fires no
+// engine event whatsoever, and was the reason this seam had to exist. So:
+// ITEM_STATE for the emptied weapon, and ITEM_STATE(COUNT) for every ammo item
+// in the container, which covers the merge without having to guess which box
+// absorbed the rounds. Containers hold a handful of items; this is a rare event.
 void xrr_on_weapon_magazine_unloaded(CGameObject* wpn)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -1845,49 +1859,42 @@ void xrr_on_weapon_magazine_unloaded(CGameObject* wpn)
     const u8 kind = classify_container(parent);
     if (kind == 0xFF) return;   // actor / live NPC / not a container
     const u16 cont_id = static_cast<u16>(parent->ID());
+    if (kind == 0 && xrr_is_arena_gear_box(cont_id)) return;
 
-    if (kind == 0)
+    xrr_broadcast_item_state(static_cast<u16>(wpn->ID()),
+                             INV_F_AMMO_ELAPSED | INV_F_AMMO_TYPE);
+
+    const CALifeSimulator* alife = ai().get_alife();
+    CSE_Abstract* cse = alife ? alife->objects().object(cont_id, true) : nullptr;
+    if (!cse) return;
+    for (u16 child_id : cse->children)
     {
-        if (xrr_is_arena_gear_box(cont_id)) return;
-        const u32 now = Device.dwTimeGlobal;
-        s_box_push_dirty.emplace(cont_id, BoxPushPending{ now + BOX_PUSH_DEBOUNCE_MS,
-                                                          now + BOX_PUSH_HARDCAP_MS });
+        CSE_Abstract* c = alife->objects().object(child_id, true);
+        if (c && smart_cast<CSE_ALifeItemAmmo*>(c))
+            xrr_broadcast_item_state(child_id, INV_F_COUNT);
     }
-    else
-        xrr_schedule_corpse_broadcast(cont_id);
 }
 
-void xrr_tick_box_content_push()
+// ── Delta-redundancy census (stage 5c → 5d's merge condition) ───────────────
+// Every peer-side apply of a host→peer CONTAINER_DELTA / TRADER_DELTA counts
+// once: `acted` = this relay resolved an entity and moved / spawned / destroyed
+// it, `noop` = the fact channel had already done it (or there was nothing to
+// resolve). `acted = 0` across a gate session is the proof that the relays
+// carry no unique information any more, which is what turns 5d's retirement
+// from a bet into a deletion. Any `acted` line names a seam 5c missed.
+static u32 s_cdelta_acted = 0, s_cdelta_noop = 0;
+static u32 s_tdelta_acted = 0, s_tdelta_noop = 0;
+
+void xrr_note_delta_redundancy(bool trader, bool acted)
 {
-    if (s_box_push_dirty.empty()) return;
+    if (trader) { if (acted) ++s_tdelta_acted; else ++s_tdelta_noop; }
+    else        { if (acted) ++s_cdelta_acted; else ++s_cdelta_noop; }
+}
 
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host())
-    {
-        s_box_push_dirty.clear();
-        return;
-    }
-
-    const u32 now = Device.dwTimeGlobal;
-    for (auto it = s_box_push_dirty.begin(); it != s_box_push_dirty.end(); )
-    {
-        const u16 box_id = it->first;
-        bool ready = now >= it->second.hard_due;   // cap: never starve a pending push
-        if (!ready && now >= it->second.soft_due)
-        {
-            // Defer past the debounce while the box is actively being looted; a
-            // settled box serializes contents that can't clobber an in-flight take.
-            auto la = s_box_loot_activity.find(box_id);
-            ready = (la == s_box_loot_activity.end())
-                 || (now - la->second >= BOX_PUSH_QUIET_MS);
-        }
-
-        if (ready)
-        {
-            xrr_broadcast_container_contents(box_id, /*kind=*/0);
-            it = s_box_push_dirty.erase(it);
-        }
-        else
-            ++it;
-    }
+void xrr_report_delta_redundancy_census(const char* reason)
+{
+    Msg("[xrRazom][diag] delta-redundancy census (%s): container acted=%u noop=%u, "
+        "trader acted=%u noop=%u",
+        reason, s_cdelta_acted, s_cdelta_noop, s_tdelta_acted, s_tdelta_noop);
+    s_cdelta_acted = s_cdelta_noop = s_tdelta_acted = s_tdelta_noop = 0;
 }

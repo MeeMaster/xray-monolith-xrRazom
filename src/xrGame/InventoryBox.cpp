@@ -40,7 +40,7 @@ void CInventoryBox::OnEvent(NET_Packet& P, u16 type)
 			itm->setVisible(FALSE);
 			itm->setEnabled(FALSE);
 
-			// xrRazom: host pushes box contents to peers when an item enters a box
+			// xrRazom: host states this item's arrival in this box to the peers
 			// (quest spawn, scripted drop, baked child on box online). No-op off-host.
 			xrr_on_box_item_added(ID(), id);
 
@@ -68,10 +68,6 @@ void CInventoryBox::OnEvent(NET_Packet& P, u16 type)
 			it = std::find(m_items.begin(), m_items.end(), id);
 			VERIFY(it!=m_items.end());
 			m_items.erase(it);
-
-			// xrRazom: record loot activity so a pending content-push to peers
-			// defers until the box is quiescent (don't full-reconcile mid-take).
-			xrr_on_box_item_removed(ID());
 
 			bool just_before_destroy = !P.r_eof() && P.r_u8();
 			bool dont_create_shell = (type == GE_TRADE_SELL) || just_before_destroy;

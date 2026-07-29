@@ -494,21 +494,27 @@ constexpr u8 XRR_WSE_SUB_MISSILE = 0xFF;
 void xrr_on_object_net_spawn(CGameObject* obj);
 
 // Called from CInventoryBox::OnEvent when an item is added to a box
-// (GE_OWNERSHIP_TAKE / GE_TRADE_BUY). On the host, marks the box for a debounced
-// broadcast of its full contents to peers, so runtime item-into-box spawns
-// (quest stashes, scripted drops, baked children attaching on box online) reach
-// peers without the peer having to open the box and win a materialization race.
-// No-op off-host / outside a session / for items already covered by a tracked
-// container move (CONTAINER_DELTA).
+// (GE_OWNERSHIP_TAKE / GE_TRADE_BUY). On the host, states the ARRIVAL of that
+// exact item to the peers (ITEM_MOVE) — up to stage 5c it discarded the id it
+// is handed and marked the whole box dirty for a debounced full-contents push.
+// No-op off-host / outside a session / for arena gear boxes / for items already
+// covered by a tracked container move (CONTAINER_DELTA — one engine event, two
+// code paths on this machine).
 void xrr_on_box_item_added(u16 box_id, u16 item_id);
 
-// Called from CInventoryBox::OnEvent when an item leaves a box
-// (GE_OWNERSHIP_REJECT / GE_TRADE_SELL). On the host, timestamps the box as
-// "recently looted" so a pending content-push (xrr_on_box_item_added) defers
-// until the box is quiescent — a full-contents broadcast taken mid-take could
-// re-spawn an item a peer is in the middle of pulling (CONTAINER_DELTA owns
-// takes). No-op off-host / outside a session.
-void xrr_on_box_item_removed(u16 box_id);
+// Called from CAI_Stalker::OnEvent (GE_OWNERSHIP_TAKE / GE_TRADE_BUY) after a
+// successful take — the add hook corpses never had (plan §3.3), and the twin of
+// the box hook above. Host-side, CORPSES only: a live stalker's inventory is
+// the NPC-inventory channel's business. No-op off-host / outside a session.
+void xrr_on_npc_item_added(u16 npc_id, u16 item_id);
+
+// Called from the two engine item-mint seams (plan §3.2) —
+// xrServer::Process_spawn for an online parent, CALifeSimulatorBase::spawn_item
+// for an offline one — with the parent the entity was created INTO. On the host
+// this states the creation to the peers as ITEM_SPAWN(parent); a free-standing
+// creation (parent 0xFFFF) is ignored here and rides the online hook instead.
+// No-op off-host / outside a session.
+void xrr_on_item_created_in_parent(u16 item_id, u16 parent_id);
 
 // Called from CScriptGameObject::UnloadMagazine / ForceUnloadMagazine after the
 // host unloads a weapon through the UI. When the weapon sits in a box/corpse,

@@ -130,6 +130,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::ITEM_SPAWN:            return "ITEM_SPAWN";
     case XrrMsgType::ITEM_MOVE:             return "ITEM_MOVE";
     case XrrMsgType::ITEM_REMOVE:           return "ITEM_REM";
+    case XrrMsgType::ITEM_STATE:            return "ITEM_STATE";
     case XrrMsgType::PEER_GIVE_ITEM:        return "PEER_GIVE";
     case XrrMsgType::PEER_TELEPORT_REQUEST: return "TP_REQ";
     case XrrMsgType::TELEPORT_ALL:          return "TP_ALL";

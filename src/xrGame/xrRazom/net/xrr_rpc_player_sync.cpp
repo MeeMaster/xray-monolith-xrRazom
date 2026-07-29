@@ -251,6 +251,12 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
         helmet.assign(helmet_sv.ptr, helmet_sv.len);
     }
 
+    // Trailing since stage 5c (§0.2): the sender's id for the equipped item.
+    // Absent → 0xFFFF → section binding, exactly as before.
+    u16 weapon_item_id = u16(-1);
+    if (rd.good() && rd.end - rd.p >= 2)
+        weapon_item_id = rd.r_u16();
+
     xr_string visual  (visual_sv.ptr,    visual_sv.len);
     xr_string armor   (armor_sv.ptr,     armor_sv.len);
     xr_string weapon  (weapon_sv.ptr,    weapon_sv.len);
@@ -281,7 +287,8 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
                                        active_slot, addon_state,
                                        fire_mode_index, gl_mode,
                                        detector.c_str(),
-                                       torch_sec.c_str(), torch_on);
+                                       torch_sec.c_str(), torch_on,
+                                       weapon_item_id);
             else
                 Msg("![xrRazom] PLAYER_EQUIPPED: id %u (peer %llu) resolved to non-avatar '%s' — dropped",
                     client_id, sender_netid, obj->cNameSect().c_str());
@@ -291,7 +298,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
             mgr->mirrors().defer_player_equipped(sender_netid,
                 visual.c_str(), weapon.c_str(), active_slot,
                 torch_sec.c_str(), torch_on, detector.c_str(),
-                addon_state, fire_mode_index, gl_mode);
+                addon_state, fire_mode_index, gl_mode, weapon_item_id);
         }
     }
     else if (!mgr->is_host())
@@ -299,7 +306,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
         mgr->mirrors().defer_player_equipped(sender_netid,
             visual.c_str(), weapon.c_str(), active_slot,
             torch_sec.c_str(), torch_on, detector.c_str(),
-            addon_state, fire_mode_index, gl_mode);
+            addon_state, fire_mode_index, gl_mode, weapon_item_id);
     }
 
     if (mgr->is_host())
@@ -949,35 +956,10 @@ static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
         const u16 mask = rd.r_u16();
         if (!rd.good()) return;
 
+        // Shared codec: ONE definition of the InvFieldMask field order, used by
+        // this message and by ITEM_STATE going the other way (§2.2).
         PeerInventoryItem diff{};
-        if (mask & INV_F_CONDITION)      diff.condition      = rd.r_f32();
-        if (mask & INV_F_COUNT)          diff.count          = rd.r_u16();
-        if (mask & INV_F_AMMO_ELAPSED)   diff.ammo_elapsed   = rd.r_u16();
-        if (mask & INV_F_ADDON_STATE)    diff.addon_state    = rd.r_u8();
-        if (mask & INV_F_SLOT)           diff.slot           = rd.r_u8();
-        if (mask & INV_F_PLACE)          diff.place          = rd.r_u8();
-        if (mask & INV_F_REMAINING_USES) diff.remaining_uses = rd.r_u8();
-        if (mask & INV_F_UPGRADES)
-        {
-            const u8 n = rd.r_u8();
-            diff.upgrades.reserve(n);
-            for (u8 i = 0; i < n && rd.good(); ++i)
-            {
-                XrrStrView sv = rd.r_str();
-                diff.upgrades.emplace_back(sv.ptr, sv.len);
-            }
-        }
-        if (mask & INV_F_AMMO_TYPE)      diff.ammo_type      = rd.r_u8();
-        // INV_F_GL_GRENADES is read here (after AMMO_TYPE, before the SE blob) even
-        // though its bit (0x400) is higher than SE_DATA (0x200): no message combines
-        // the two, and the variable-length blob must stay last.
-        if (mask & INV_F_GL_GRENADES)    diff.gl_grenades    = rd.r_u8();
-        // INV_F_SE_DATA is read LAST — flag-gated blob field.
-        if (mask & INV_F_SE_DATA)
-        {
-            if (!xrr_read_se_blob_field(rd, diff.se_data_blob)) return;
-        }
-        if (!rd.good()) return;
+        if (!xrr_read_inv_fields(rd, mask, diff)) return;
 
         // Drift recovery: MUTATE for an unknown id means peer and host disagree
         // on which items exist. Demand a fresh snapshot, but rate-limit so a
@@ -1019,7 +1001,15 @@ static void handle_inv_item_op(XrrReader& rd, HSteamNetConnection sender)
         // peer's item — refresh it here so the host's copy (corpse loot, host
         // save) tracks the real one instead of freezing at join state.
         if (item_id != u16(-1))
+        {
             xrr_mutate_avatar_item(avatar_id, item_id, mask, diff);
+
+            // …and stage 5c's other half: every OTHER machine mirrors this same
+            // entity inside its copy of the sender's avatar, and nothing used to
+            // tell them it changed. The sender is excluded — it owns the item and
+            // is where the diff came from.
+            xrr_broadcast_item_state(item_id, mask, static_cast<u32>(sender));
+        }
 
         // …and the possession record, which is what re-materialises the avatar
         // after a CROSS-LEVEL transition — the one path that reuses the record

@@ -17,6 +17,7 @@
 #include "../../characterphysicssupport.h"
 #include "CustomZone.h"
 #include "script_game_object.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_on_npc_item_added (corpse add hook)
 
 using namespace StalkerSpace;
 using namespace MonsterSpace;
@@ -51,6 +52,11 @@ void CAI_Stalker::OnEvent(NET_Packet& P, u16 type)
 					CObjectHandler::set_goal(eObjectActionIdle, _O);
 
 				on_after_take(_O);
+
+				// xrRazom: the add hook corpses never had — states the arrival
+				// of this exact item to peers. Host-side, corpses only; no-op
+				// otherwise (see xrr_on_npc_item_added).
+				xrr_on_npc_item_added(ID(), id);
 #ifndef SILENCE
 				Msg("TAKE - %s (%d)", *O->cName(),O->ID());
 #endif

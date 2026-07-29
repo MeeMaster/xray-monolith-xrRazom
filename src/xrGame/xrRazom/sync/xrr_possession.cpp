@@ -2,7 +2,9 @@
 #include "pch_script.h"
 #include "xrr_possession.h"
 #include "xrr_item_snapshot.h"
+#include "xrr_item_se_data.h"            // InvFieldMask codec: SE blob field
 #include "xrr_container_sync.h"          // xrr_spawn_item_with_snapshot, xrr_defer_item_props
+#include "../core/xrr_buf.h"             // InvFieldMask codec: XrrReader / XrrWriter
 #include "xrr_entity_release.h"          // xrr_release_entity (online-safe GE_DESTROY)
 #include "xrr_pda_sync.h"                // verb: XrrPdaSync::stash_local_id (destination resolve)
 #include "xrr_world_items.h"             // xrr_suppress_world_item, verb exemption + fixup hooks
@@ -39,8 +41,8 @@
 // object. Mirrors the bake lambda in xrr_spawn_item_with_snapshot on the CSE
 // side; XrrItemSnapshot::apply_to covers the live side.
 
-static void apply_refresh(CSE_Abstract* se, CInventoryItem* itm,
-                          const XrrItemSnapshot& snap)
+void xrr_apply_item_refresh(CSE_Abstract* se, CInventoryItem* itm,
+                            const XrrItemSnapshot& snap)
 {
     if (CSE_ALifeInventoryItem* ii = se->cast_inventory_item())
     {
@@ -108,7 +110,7 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
 
     // §4.5: refresh lands BEFORE the move becomes visible to anyone else.
     if (refresh)
-        apply_refresh(se_abs, itm, *refresh);
+        xrr_apply_item_refresh(se_abs, itm, *refresh);
 
     // flCanSave discipline (§1.2/§4.6). Expected pre-state mirrors the last
     // transfer's post-state — a mismatch means some path toggled (or should
@@ -1301,6 +1303,21 @@ void xrr_mutate_avatar_item(u16 avatar_id, u16 item_id, u16 field_mask,
     // helper's refresh: it writes BOTH representations (CSE — what a host save
     // serializes — and the live object).
     XrrItemSnapshot snap = XrrItemSnapshot::from_item(itm);
+    xrr_merge_inv_fields(field_mask, diff, snap);
+
+    // SLOT / PLACE are deliberately NOT applied: the avatar's visible loadout is
+    // owned by the equip channel (PLAYER_EQUIPPED → ensure_weapon →
+    // reconcile_active_weapon), which slots the active item itself.
+    xrr_apply_item_refresh(se, itm, snap);
+}
+
+// ── InvFieldMask wire codec + the ITEM_STATE apply (stage 5c) ───────────────
+// One field order, two directions. Any edit here changes BOTH INV_ITEM_OP
+// MUTATE and ITEM_STATE, which is the point: they are the same operation.
+
+void xrr_merge_inv_fields(u16 field_mask, const PeerInventoryItem& diff,
+                          XrrItemSnapshot& snap)
+{
     if (field_mask & INV_F_CONDITION)      snap.condition      = diff.condition;
     if (field_mask & INV_F_COUNT)          snap.ammo_count     = diff.count;
     if (field_mask & INV_F_AMMO_ELAPSED)   snap.ammo_elapsed   = diff.ammo_elapsed;
@@ -1316,11 +1333,89 @@ void xrr_mutate_avatar_item(u16 avatar_id, u16 item_id, u16 field_mask,
             snap.upgrades.emplace_back(upg);
     }
     if (field_mask & INV_F_SE_DATA)        snap.se_data_blob   = diff.se_data_blob;
+}
 
-    // SLOT / PLACE are deliberately NOT applied: the avatar's visible loadout is
-    // owned by the equip channel (PLAYER_EQUIPPED → ensure_weapon →
-    // reconcile_active_weapon), which slots the active item itself.
-    apply_refresh(se, itm, snap);
+bool xrr_read_inv_fields(XrrReader& rd, u16 field_mask, PeerInventoryItem& out)
+{
+    if (field_mask & INV_F_CONDITION)      out.condition      = rd.r_f32();
+    if (field_mask & INV_F_COUNT)          out.count          = rd.r_u16();
+    if (field_mask & INV_F_AMMO_ELAPSED)   out.ammo_elapsed   = rd.r_u16();
+    if (field_mask & INV_F_ADDON_STATE)    out.addon_state    = rd.r_u8();
+    if (field_mask & INV_F_SLOT)           out.slot           = rd.r_u8();
+    if (field_mask & INV_F_PLACE)          out.place          = rd.r_u8();
+    if (field_mask & INV_F_REMAINING_USES) out.remaining_uses = rd.r_u8();
+    if (field_mask & INV_F_UPGRADES)
+    {
+        const u8 n = rd.r_u8();
+        out.upgrades.reserve(n);
+        for (u8 i = 0; i < n && rd.good(); ++i)
+        {
+            XrrStrView sv = rd.r_str();
+            out.upgrades.emplace_back(sv.ptr, sv.len);
+        }
+    }
+    if (field_mask & INV_F_AMMO_TYPE)      out.ammo_type      = rd.r_u8();
+    // GL_GRENADES after AMMO_TYPE, before the variable-length blob, despite its
+    // higher bit (0x400 vs SE_DATA's 0x200) — no message combines the two.
+    if (field_mask & INV_F_GL_GRENADES)    out.gl_grenades    = rd.r_u8();
+    if (field_mask & INV_F_SE_DATA)
+    {
+        if (!xrr_read_se_blob_field(rd, out.se_data_blob)) return false;
+    }
+    return rd.good();
+}
+
+void xrr_write_inv_fields(XrrWriter& w, u16 field_mask, const XrrItemSnapshot& src)
+{
+    if (field_mask & INV_F_CONDITION)      w.w_f32(src.condition);
+    if (field_mask & INV_F_COUNT)          w.w_u16(static_cast<u16>(src.ammo_count));
+    if (field_mask & INV_F_AMMO_ELAPSED)   w.w_u16(static_cast<u16>(src.ammo_elapsed));
+    if (field_mask & INV_F_ADDON_STATE)    w.w_u8(src.addon_state);
+    // SLOT / PLACE are never written by ITEM_STATE (the equip channel owns the
+    // loadout) — the reader still knows them, because INV_ITEM_OP sends them.
+    if (field_mask & INV_F_REMAINING_USES) w.w_u8(src.remaining_uses);
+    if (field_mask & INV_F_UPGRADES)
+    {
+        const u8 n = src.upgrades.size() < 255 ? static_cast<u8>(src.upgrades.size()) : u8(255);
+        w.w_u8(n);
+        for (u8 i = 0; i < n; ++i)
+            w.w_str(src.upgrades[i].c_str());
+    }
+    if (field_mask & INV_F_AMMO_TYPE)      w.w_u8(src.ammo_type);
+    if (field_mask & INV_F_GL_GRENADES)    w.w_u8(src.gl_grenades);
+    if (field_mask & INV_F_SE_DATA)        xrr_write_se_blob_field(w, src.se_data_blob);
+}
+
+bool xrr_apply_item_state(u16 item_id, u16 field_mask, const PeerInventoryItem& diff)
+{
+    // SLOT / PLACE never cross this way — same rule as xrr_mutate_avatar_item.
+    field_mask &= ~u16(INV_F_SLOT | INV_F_PLACE);
+    if (!field_mask || !g_pGameLevel) return false;
+
+    // xrr_server_entity, not the registry: the engine's non-alife NPC bolt is a
+    // real parented server entity with no registry entry (the same class the
+    // verb resolves for).
+    CSE_Abstract* se = xrr_server_entity(item_id);
+    if (!se || !smart_cast<CSE_ALifeItem*>(se))
+        return false;   // class guard — a creature/world object at this id survives
+
+    // Duty 7: the local actor's own items are peer-authoritative; INV_ITEM_OP
+    // reports them upward and a host fact about them would fight that report.
+    if (CObject* me = Level().CurrentEntity())
+        if (se->ID_Parent == me->ID())
+            return false;
+
+    CObject* obj = Level().Objects.net_Find(item_id);
+    CInventoryItem* itm = (obj && !obj->getDestroy()) ? smart_cast<CInventoryItem*>(obj) : nullptr;
+
+    // Live object when there is one (richer: remaining_uses, canonical GL),
+    // otherwise the CSE — an item inside an offline container has no CObject and
+    // still has to end up with the right serialized state.
+    XrrItemSnapshot snap = itm ? XrrItemSnapshot::from_item(itm)
+                               : xrr_item_snapshot_of_se(se);
+    xrr_merge_inv_fields(field_mask, diff, snap);
+    xrr_apply_item_refresh(se, itm, snap);
+    return true;
 }
 
 // ── Deferred materialisation + §4.1 death settlement ────────────────────────
@@ -1393,11 +1488,11 @@ void xrr_tick_possession()
                     Msg("![xrRazom][possess] materialize: no PeerDb entry for peer %llu — skipped", p.netid);
                     return true;
                 }
+                // Stage 5b's follow-up broadcast is gone (5c): every gear entity
+                // is created through the two creation seams, so each one
+                // announces itself as ITEM_SPAWN(parent=avatar) with the owner
+                // excluded. A second bulk here would only re-tell it.
                 xrr_materialize_avatar_inventory(p.netid, p.avatar_id, *pd);
-                // Stage 5b: the other peers' mirrors of this avatar want the
-                // same inventory as real entities (the owner is excluded — it
-                // holds the real items and has no mirror of itself).
-                xrr_broadcast_avatar_items(p.avatar_id, p.netid);
                 return true;
             });
         s_pending_materialize.erase(done, s_pending_materialize.end());

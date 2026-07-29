@@ -186,8 +186,9 @@ void xrr_mark_container_synced(u16 box_id);
 bool xrr_is_container_synced(u16 box_id);
 void xrr_clear_synced_containers();
 
-// ── Host-side box-content push ──────────────────────────────────────────────
-// xrr_on_box_item_added (declared in xrr_engine_bridge.h) marks a box dirty when
-// an item enters it; this tick drains the debounced set and broadcasts each
-// dirty box's contents to peers. Called every frame from XrrNetManager::update.
-void xrr_tick_box_content_push();
+// ── Delta-redundancy census (stage 5c) ──────────────────────────────────────
+// Called from the peer-side apply arms of CONTAINER_DELTA / TRADER_DELTA:
+// `acted` = the relay did real work, `noop` = the fact channel had already done
+// it. The report is 5d's merge condition — see xrr_container_sync.cpp.
+void xrr_note_delta_redundancy(bool trader, bool acted);
+void xrr_report_delta_redundancy_census(const char* reason);

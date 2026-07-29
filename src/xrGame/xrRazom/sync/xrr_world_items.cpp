@@ -8,12 +8,16 @@
 #include "xrr_container_sync.h" // xrr_defer_item_props (client-only snapshot fields)
 #include "xrr_entity_release.h"
 #include "xrr_possession.h"     // xrr_note_avatar_item_reject (§4.1 death settlement)
+#include "xrr_pda_sync.h"       // resolve_fact_parent: runtime stash anchors
+#include "xrr_trade_sync.h"     // creation seam: xrr_host_restock_pending (§2.4)
 #include "xrr_world_objects.h"  // chained dispatch for non-item dynamic visuals
 #include "../core/xrr_engine_bridge.h"  // xrr_is_player_dummy (destroy hook's avatar arm)
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../mirror/xrr_mirror_registry.h"
+#include "../player/xrr_peer_data.h"    // ITEM_STATE apply: PeerInventoryItem diff
 #include "Level.h"
+#include "InventoryBox.h"       // creation seam: deliverable-parent classification
 #include "Inventory_item.h"
 #include "Weapon.h"
 #include "WeaponAmmo.h"
@@ -102,6 +106,9 @@ static xr_vector<PendingFixup> s_pending_fixups;
 static bool is_ground_item_se(CSE_Abstract* se);
 static void broadcast_item_spawn(CSE_Abstract* se);
 static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16 parent_host);
+static void drain_pending_creations();          // stage 5c creation seam (§3.2)
+static void reset_creation_diag(const char* reason);
+static void reset_state_diag(const char* reason);
 
 // ── Parented ITEM_SPAWN queue (stage 5b) ────────────────────────────────────
 // An avatar-inventory fact can outrun the avatar mirror it targets: the join
@@ -117,6 +124,19 @@ struct PendingParentedSpawn
 };
 static xr_vector<PendingParentedSpawn> s_pending_parented;
 static constexpr u32 PARENTED_SPAWN_TTL_MS = 60000;
+
+// ── Creation-seam queue (stage 5c, §3.2) ────────────────────────────────────
+// One frame of slack between "the entity exists" and "the fact goes out".
+// BOTH creation seams hand us an entity whose fields the caller has not baked
+// yet (xrr_spawn_item_with_snapshot bakes AFTER alife->spawn_item returns), and
+// a fact built inside the seam would ship section defaults — a mirror at the
+// right id with the wrong condition/ammo, which is worse than no fact at all.
+struct PendingCreation { u16 item_id; u16 parent_id; u32 frame; };
+static xr_vector<PendingCreation> s_pending_creations;
+// How long a queued fact waits for its parent's CObject before the parent is
+// called genuinely offline (~2 s at 60 fps). Covers the holder-spawns-its-own-
+// gear ordering; a parent that is really offline just expires here.
+static constexpr u32 XRR_CREATION_PARENT_WAIT_FRAMES = 120;
 
 // ── Deferred reject broadcast (host) ──────────────────────────────────────
 // NPC death ejects ALL items (ID_Parent=0xffff), then re-parents non-weapon
@@ -390,6 +410,9 @@ void xrr_world_items_update()
         s_pending_parented.erase(w2, s_pending_parented.end());
     }
 
+    // ── Host: creation-seam facts (one frame behind the seam) ──
+    drain_pending_creations();
+
     // ── Host: deferred reject broadcast ──
     if (!s_pending_rejects.empty())
     {
@@ -518,8 +541,12 @@ void xrr_world_items_clear()
     s_pending_peer_destroys.clear();
     s_peer_destroy_exempt.clear();
     s_pending_parented.clear();
+    s_pending_creations.clear();
     reset_peer_destroy_diag("session end");
     reset_stage1_diag("session end");
+    reset_creation_diag("session end");
+    reset_state_diag("session end");
+    xrr_report_delta_redundancy_census("session end");
     s_deferred_online.clear();
     s_postload_frames = 0;
     s_planted_explosives.clear();
@@ -548,8 +575,12 @@ void xrr_world_items_reset_maps()
     s_pending_peer_destroys.clear();
     s_peer_destroy_exempt.clear();
     s_pending_parented.clear();
+    s_pending_creations.clear();
     reset_peer_destroy_diag("level transition");
     reset_stage1_diag("level transition");
+    reset_creation_diag("level transition");
+    reset_state_diag("level transition");
+    xrr_report_delta_redundancy_census("level transition");
     s_deferred_online.clear();
     s_postload_frames = 0;
     s_planted_explosives.clear();
@@ -583,6 +614,19 @@ static bool parent_is_player(u16 parent_id)
     if (xrr_is_player_dummy(parent_id)) return true;
     CObject* me = g_pGameLevel ? Level().CurrentEntity() : nullptr;
     return me && me->ID() == parent_id;
+}
+
+// Box or corpse — the two container classes whose contents every peer mirrors
+// as real entities and which the creation seam already announces into. A LIVE
+// NPC is deliberately not one of them (stage 6 owns NPC inventories), so the
+// destroy channel and the creation channel cover exactly the same set.
+static bool parent_is_container(u16 parent_id)
+{
+    if (!g_pGameLevel) return false;
+    CObject* o = Level().Objects.net_Find(parent_id);
+    if (!o) return false;
+    CEntityAlive* ea = smart_cast<CEntityAlive*>(o);
+    return smart_cast<CInventoryBox*>(o) != nullptr || (ea && !ea->g_Alive());
 }
 
 // JOIN_WORLD_ITEMS entry encoder ONLY since stage 5a (the runtime broadcast
@@ -643,7 +687,7 @@ static void write_item_fields(XrrWriter& w, CSE_Abstract* se)
 // yet: the online hook fires from the net_Spawn seam, before the object
 // registers in Level().Objects. The SE arm still beats the retired
 // write_item_fields wire — it carries upgrades, GL state and the se blob.
-static XrrItemSnapshot build_item_snapshot(CSE_Abstract* se)
+XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se)
 {
     CObject* obj = g_pGameLevel ? Level().Objects.net_Find(se->ID) : nullptr;
     CInventoryItem* itm = (obj && !obj->getDestroy()) ? smart_cast<CInventoryItem*>(obj) : nullptr;
@@ -675,29 +719,35 @@ static XrrItemSnapshot build_item_snapshot(CSE_Abstract* se)
     return s;
 }
 
-static void broadcast_item_spawn(CSE_Abstract* se)
+// parent 0xFFFF = free-standing in the world. `exclude_conn` skips one peer —
+// the world arm pops a sender-scoped suppression entry, the parented arm
+// (stage 5c) uses it to keep an avatar's own gear away from its owner.
+static void broadcast_item_spawn_to(CSE_Abstract* se, u16 parent, u32 exclude_conn)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
-
-    u32 exclude = pop_world_item_exclude(se->ID);
 
     CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
     const Fvector pos = dyn ? dyn->o_Position : Fvector{0, 0, 0};
 
     XrrWriter w;
     w.w_u16(static_cast<u16>(se->ID));
-    build_item_snapshot(se).write(w);
-    w.w_u16(u16(-1));   // parent: always the world until the stage-5b creation seams
+    xrr_item_snapshot_of_se(se).write(w);
+    w.w_u16(parent);
     w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
     w.w_u32(dyn ? dyn->m_tNodeID : 0);
     w.w_u16(dyn ? dyn->m_tGraphID : 0);
 
-    if (exclude)
-        mgr->send_rpc_all_except(static_cast<HSteamNetConnection>(exclude),
+    if (exclude_conn)
+        mgr->send_rpc_all_except(static_cast<HSteamNetConnection>(exclude_conn),
                                  XrrMsgType::ITEM_SPAWN, w.buf);
     else
         mgr->send_rpc_all(XrrMsgType::ITEM_SPAWN, w.buf);
+}
+
+static void broadcast_item_spawn(CSE_Abstract* se)
+{
+    broadcast_item_spawn_to(se, u16(-1), pop_world_item_exclude(se->ID));
 }
 
 static void broadcast_item_move(u16 item_id, u16 new_parent)
@@ -733,6 +783,45 @@ static void broadcast_item_move(u16 item_id, u16 new_parent)
                                  XrrMsgType::ITEM_MOVE, w.buf);
     else
         mgr->send_rpc_all(XrrMsgType::ITEM_MOVE, w.buf);
+}
+
+// ── ITEM_STATE (stage 5c) ───────────────────────────────────────────────────
+// The host→all half of the InvFieldMask pair. Every emit site names only the
+// fields it touched; the values come from the entity, so the message can never
+// disagree with what the host actually holds.
+
+void xrr_broadcast_item_state(u16 item_id, u16 field_mask, u32 exclude_conn)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+    if (!g_pGameLevel) return;
+
+    // SLOT / PLACE belong to the equip channel — strip them here so no emit
+    // site has to remember (the reader strips them too).
+    field_mask &= ~u16(INV_F_SLOT | INV_F_PLACE);
+    if (!field_mask) return;
+
+    // A state fact for an entity whose CREATION fact has not gone out yet would
+    // arrive at a peer that has no such entity and be refused — measured in the
+    // 5c gate as two refused mask=0x002 lines per unload (the spilled ammo box
+    // is born and stated in the same frame, and the creation emit is deferred
+    // one frame by design). The spawn carries these fields anyway.
+    for (const auto& c : s_pending_creations)
+        if (c.item_id == item_id) return;
+
+    CSE_Abstract* se = xrr_server_entity(item_id);
+    if (!se || !smart_cast<CSE_ALifeItem*>(se)) return;
+
+    XrrWriter w;
+    w.w_u16(item_id);
+    w.w_u16(field_mask);
+    xrr_write_inv_fields(w, field_mask, xrr_item_snapshot_of_se(se));
+
+    if (exclude_conn)
+        mgr->send_rpc_all_except(static_cast<HSteamNetConnection>(exclude_conn),
+                                 XrrMsgType::ITEM_STATE, w.buf);
+    else
+        mgr->send_rpc_all(XrrMsgType::ITEM_STATE, w.buf);
 }
 
 static void broadcast_item_remove(u16 item_id, u8 reason)
@@ -853,6 +942,230 @@ void xrr_on_world_item_online(u16 item_id)
     broadcast_item_spawn(se);
 }
 
+// ── Creation seams + container arrival (stage 5c, §3.2/§3.3) ────────────────
+
+// The owner of an avatar parent, as a connection. A fact about a peer's OWN
+// avatar must never reach that peer: it has no self-mirror, so the fact would
+// park in the parented-spawn retry queue for its full TTL and then expire
+// loudly. Returns 0 when `parent_id` is not an avatar (host actor included).
+static u32 avatar_owner_conn(u16 parent_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_player_dummy(parent_id)) return 0;
+
+    const u64 netid = mgr->player_dummy_netid(parent_id);
+    if (!netid) return 0;
+    for (const auto& p : mgr->get_player_manager()->peers())
+        if (p.netid == netid) return static_cast<u32>(p.conn);
+    return 0;
+}
+
+// Creation census, per world entry. `offline_parent` is the honest count of the
+// facts stage 5c does NOT emit: an item created into a container that is
+// offline on the host is equally offline on every peer, so the fact could only
+// park in the retry queue and expire. Stage 6/7 (CONTAINER_SNAPSHOT + routing)
+// owns that class; until then this number says how big it is.
+static u32 s_create_emitted       = 0;
+static u32 s_create_restock       = 0;
+static u32 s_create_offline_parent= 0;
+static u32 s_create_npc_parent    = 0;
+static u32 s_create_gone          = 0;
+// Every drop path names the fact it dropped. The 5c gate could measure that
+// container spills produced no fact but not WHICH check ate them — a census
+// that counts without naming cannot answer the only question a gate asks.
+static u32 s_create_drop_lines    = 0;
+static constexpr u32 XRR_CREATE_MAX_DROP_LINES = 40;
+
+// ITEM_STATE apply census (peer). `refused` is the honest half: an id that
+// names nothing here, a non-item wearing it, or our own actor's copy (duty 7).
+static u32 s_state_applied = 0;
+static u32 s_state_refused = 0;
+static u32 s_state_parked  = 0;   // merged into a not-yet-materialised spawn
+static u32 s_state_lines   = 0;
+static constexpr u32 XRR_STATE_MAX_LINES = 40;
+
+static void reset_state_diag(const char* reason)
+{
+    if (s_state_applied || s_state_refused)
+        Msg("[xrRazom][diag] item-state census (%s): applied=%u (parked=%u) refused=%u",
+            reason, s_state_applied, s_state_parked, s_state_refused);
+    s_state_applied = s_state_refused = s_state_parked = s_state_lines = 0;
+}
+
+static void reset_creation_diag(const char* reason)
+{
+    if (s_create_emitted || s_create_restock || s_create_offline_parent
+        || s_create_npc_parent || s_create_gone)
+        Msg("[xrRazom][diag] item-creation census (%s): emitted=%u restock_excluded=%u "
+            "offline_parent=%u live_npc_parent=%u gone_before_emit=%u",
+            reason, s_create_emitted, s_create_restock, s_create_offline_parent,
+            s_create_npc_parent, s_create_gone);
+    s_create_emitted = s_create_restock = s_create_offline_parent = 0;
+    s_create_npc_parent = s_create_gone = s_create_drop_lines = 0;
+}
+
+void xrr_on_item_created_in_parent(u16 item_id, u16 parent_id)
+{
+    if (parent_id == u16(-1)) return;     // free-standing — the online hook owns it
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+    if (!g_pGameLevel) return;
+
+    s_pending_creations.push_back({ item_id, parent_id, Device.dwFrame });
+}
+
+static void log_creation_drop(const PendingCreation& c, CSE_Abstract* se, const char* why)
+{
+    if (s_create_drop_lines >= XRR_CREATE_MAX_DROP_LINES) return;
+    ++s_create_drop_lines;
+    Msg("[xrRazom][diag] item-creation DROP id=%u sec=%s parent=%u (now %d) — %s",
+        c.item_id, se ? se->s_name.c_str() : "<no-cse>", c.parent_id,
+        se ? int(se->ID_Parent) : -1, why);
+}
+
+// Drained one frame after the seam fired — see PendingCreation.
+static void drain_pending_creations()
+{
+    if (s_pending_creations.empty()) return;
+
+    const u32 now = Device.dwFrame;
+
+    auto w = s_pending_creations.begin();
+    for (auto r = s_pending_creations.begin(); r != s_pending_creations.end(); ++r)
+    {
+        if (now <= r->frame) { if (w != r) *w = std::move(*r); ++w; continue; }
+
+        // xrr_server_entity, NOT the alife registry (§1 duty 1). An item created
+        // client-side into a container — an unload spill, a detached addon — is a
+        // real parented server entity that need not have a registry row, which is
+        // exactly the class the registry lookup here was silently dropping.
+        CSE_Abstract* se = xrr_server_entity(r->item_id);
+        if (!se || !smart_cast<CSE_ALifeItem*>(se) || se->ID_Parent != r->parent_id)
+        {
+            ++s_create_gone;   // destroyed, or already re-homed by its own channel
+            log_creation_drop(*r, se, !se ? "no server entity"
+                                    : !smart_cast<CSE_ALifeItem*>(se) ? "not an item"
+                                    : "re-parented before the emit");
+            continue;
+        }
+
+        // A trader restock is a WHOLESALE REPLACEMENT (buy_supplies destroys the
+        // ruck and respawns it), and a stream of creation facts over that reopens
+        // ADOPT-OVER-RELEASED — the exact hazard that made the stage 4 gate
+        // replace the delta stream with a set reconcile (§2.4). TRADER_STOCK_RESP
+        // owns restocks; the seam stays out of them entirely.
+        if (xrr_host_restock_pending(r->parent_id))
+        {
+            ++s_create_restock;
+            log_creation_drop(*r, se, "trader restock in progress");
+            continue;
+        }
+
+        // An offline parent is offline on every peer too — see the census note.
+        // But "not online YET" is not "offline": a holder's own spawn_supplies
+        // creates its gear from inside the holder's spawn, one or more frames
+        // before the holder's CObject exists (measured in the 5c E-run: the
+        // joining peer's avatar dropped its device_pda exactly this way). Give
+        // the parent a bounded window to materialise before writing the fact off.
+        CObject* pobj = Level().Objects.net_Find(r->parent_id);
+        if (!pobj)
+        {
+            if (now - r->frame <= XRR_CREATION_PARENT_WAIT_FRAMES)
+            {
+                if (w != r) *w = std::move(*r);
+                ++w;
+                continue;
+            }
+            ++s_create_offline_parent;
+            log_creation_drop(*r, se, "parent never came online");
+            continue;
+        }
+
+        // Parent classes a peer can actually resolve: a player (host actor or
+        // avatar — always mirrored), a box (level-static, same id both sides), a
+        // corpse (mirrored, and the class this stage's arrival hook is about).
+        // A LIVE NPC is deliberately excluded: its inventory belongs to the
+        // NPC-inventory channel, its mirror exists only inside the host's
+        // broadcast set, and a fact for one that a peer does not mirror can only
+        // park in the retry queue until it expires. Stage 6 folds NPC
+        // inventories into CONTAINER_SNAPSHOT and takes this class with it.
+        CEntityAlive* pea = smart_cast<CEntityAlive*>(pobj);
+        const bool deliverable = parent_is_player(r->parent_id)
+                              || smart_cast<CInventoryBox*>(pobj) != nullptr
+                              || (pea && !pea->g_Alive());
+        if (!deliverable)
+        {
+            ++s_create_npc_parent;
+            log_creation_drop(*r, se, "parent is a live NPC (stage 6's class)");
+            continue;
+        }
+
+        // Already announced by another channel this frame (a container PUT arm
+        // that spawned the entity itself, a gift materialization).
+        if (xrr_is_world_item_suppressed(r->item_id))
+        {
+            ++s_create_gone;
+            log_creation_drop(*r, se, "another channel already claimed it");
+            continue;
+        }
+
+        ++s_create_emitted;
+        broadcast_item_spawn_to(se, r->parent_id, avatar_owner_conn(r->parent_id));
+    }
+    s_pending_creations.erase(w, s_pending_creations.end());
+}
+
+void xrr_on_host_alife_item_release(u16 item_id, u16 parent_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+    if (!g_pGameLevel || parent_id == u16(-1)) return;
+
+    CSE_Abstract* se = xrr_server_entity(item_id);
+    if (!se || !smart_cast<CSE_ALifeItem*>(se)) return;
+
+    if (!parent_is_player(parent_id) && !parent_is_container(parent_id)) return;
+
+    // Same cascade guard the destroy hook uses: a holder being torn down takes
+    // its children with it on every machine, and one REMOVE per child would
+    // race that teardown (5b measured 211 of them on a disconnect).
+    CObject* pobj = Level().Objects.net_Find(parent_id);
+    const bool parent_dying = xrr_release_in_flight(parent_id)
+                           || (pobj && pobj->getDestroy());
+    if (parent_dying || xrr_is_world_item_suppressed(item_id)) return;
+
+    // A queued creation fact for this id would announce an entity that is about
+    // to stop existing — drop both rather than emit a spawn/remove pair.
+    for (auto it = s_pending_creations.begin(); it != s_pending_creations.end(); ++it)
+        if (it->item_id == item_id) { s_pending_creations.erase(it); return; }
+
+    broadcast_item_remove(item_id, XRR_ITEM_REMOVE_DESTROY);
+}
+
+void xrr_on_container_item_arrived(u16 container_id, u16 item_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+    if (!g_pGameLevel) return;
+
+    // Creation seams announce creations, ownership seams announce moves (§3.1).
+    // An entity created into this container is already queued as a SPAWN — a
+    // MOVE on top would be a second claim on the same fact.
+    for (const auto& c : s_pending_creations)
+        if (c.item_id == item_id) return;
+
+    // Another channel is mid-announcement for this id (an owner→owner transfer
+    // suppressed the world hooks, a drop echo). Its owner tells the peers.
+    if (xrr_is_world_item_suppressed(item_id)) return;
+
+    // xrr_server_entity, not the registry — same reason as the creation drain.
+    CSE_Abstract* se = xrr_server_entity(item_id);
+    if (!se || !smart_cast<CSE_ALifeItem*>(se)) return;
+
+    broadcast_item_move(item_id, container_id);
+}
+
 void xrr_on_world_item_taken(u16 item_id, u16 new_parent)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -956,13 +1269,23 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
         else if (!is_ground_item_se(se))
             xrr_on_world_object_destroy(item_id);
     }
-    else if (se && smart_cast<CSE_ALifeItem*>(se) && parent_is_player(parent_at_destroy))
+    else if (se && smart_cast<CSE_ALifeItem*>(se)
+             && (parent_is_player(parent_at_destroy)
+                 || parent_is_container(parent_at_destroy)))
     {
-        // An item destroyed INSIDE the host actor or a player avatar (consume,
-        // craft, disassemble, INV_ITEM_OP REMOVE). Peers hold live copies of
-        // such items parented to their avatar mirrors — the one holder class
-        // with no owning reconcile channel (NPC/corpse/box parents are
-        // reconciled by their own pushes and deliberately emit nothing here).
+        // An item destroyed INSIDE a player (consume, craft, disassemble,
+        // INV_ITEM_OP REMOVE) or inside a box / corpse. Peers hold live copies
+        // of both classes.
+        //
+        // Stage 5c widened this from players to containers. 5b's reasoning —
+        // "NPC/corpse/box parents are reconciled by their own pushes" — was
+        // true while a whole-container push existed; 5c retired the box one, so
+        // for a box nothing else can say the item is gone. The class that made
+        // this visible is §3.4's section swap: detaching a menu_scope CLONES
+        // the weapon at a new id and destroys the old one, and without this the
+        // pre-swap weapon stayed on every other machine as a ghost (measured
+        // in-game, 5c gate). Live NPCs stay out — their inventory is stage 6's,
+        // exactly as the creation seam's deliverable set has it.
         //
         // Avatar TEARDOWN is excluded: a disconnect / rejoin destroys the
         // avatar with its whole inventory in one recursive cascade, while
@@ -1044,7 +1367,7 @@ static u32 build_player_item_facts(u16 player_id, xr_vector<xr_vector<u8>>& out)
 
         XrrWriter w;
         w.w_u16(child_id);
-        build_item_snapshot(cse).write(w);
+        xrr_item_snapshot_of_se(cse).write(w);
         w.w_u16(player_id);
         w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
         w.w_u32(lvid);
@@ -1088,29 +1411,12 @@ void xrr_send_join_player_items(u32 conn_as_u32, u64 joiner_netid)
         total, static_cast<u32>(players.size()), joiner_netid);
 }
 
-// Mid-session: a freshly materialized avatar inventory to every OTHER ready
-// peer (the owner holds the real items; its own avatar has no local mirror).
-void xrr_broadcast_avatar_items(u16 avatar_id, u64 owner_netid)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
-
-    xr_vector<xr_vector<u8>> facts;
-    if (!build_player_item_facts(avatar_id, facts)) return;
-
-    u32 sent_to = 0;
-    for (const auto& p : mgr->get_player_manager()->peers())
-    {
-        if (p.netid == owner_netid) continue;
-        if (!mgr->get_player_manager()->is_ready(p.netid)) continue;
-        for (const auto& buf : facts)
-            XrrRpcDispatcher::send_reliable(p.conn, XrrMsgType::ITEM_SPAWN, buf);
-        ++sent_to;
-    }
-    if (sent_to)
-        Msg("[xrRazom] AvatarItems: %u facts for avatar %u -> %u peer(s)",
-            static_cast<u32>(facts.size()), avatar_id, sent_to);
-}
+// Stage 5c deleted the post-materialization broadcast that used to live here.
+// Materialization creates every gear entity through xrr_spawn_item_with_snapshot,
+// i.e. through both creation seams — so each item now announces itself once,
+// with the owner excluded, and a second bulk would only re-tell what the seam
+// already said. The JOIN dump above stays: it covers items that existed BEFORE
+// the peer joined, which no seam in this session ever fired for.
 
 // ── Peer-side handlers ──────────────────────────────────────────────────────
 
@@ -1359,26 +1665,68 @@ static void read_world_item_wire(XrrReader& rd, XrrWorldItemWire& e)
     xrr_copy_strview(e.sec_buf, section);
 }
 
-// Player parents only (the host emits parented facts only for the host actor
-// and avatars until the stage-5b creation seams widen the set). Deliberately
-// NO identity fallback: a stray parent id must never resolve to whatever
-// local entity wears that number.
-static u16 resolve_player_parent(u16 parent_host)
+// Registries first, identity LAST — the same order xrr_move_item's destination
+// resolve uses, and for the same reasons: identity-first would make parent 0
+// mean "my own actor", and an overlapping id pool would alias an unrelated
+// local object. Stage 5c widened this from avatars-only to every parent class
+// the creation seams can name (box, corpse, NPC mirror, runtime stash anchor).
+// The identity arm is guarded by "a live local object actually wears that id",
+// which is what a level-static box legitimately satisfies on both machines.
+static u16 resolve_fact_parent(u16 parent_host)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return u16(-1);
-    const u16 local = mgr->player_dummy_client_id_from_host(parent_host);
-    if (local == u16(-1)) return u16(-1);
+
+    u16 local = mgr->player_dummy_client_id_from_host(parent_host);   // peer avatar
+    if (local == u16(-1))
+        local = mgr->mirrors().client_id_including_dead(parent_host); // NPC mirror / corpse
+    if (local == u16(-1))
+        local = XrrPdaSync::stash_local_id(parent_host);              // runtime stash anchor
+    const bool from_registry = (local != u16(-1));
+    if (!from_registry)
+        local = parent_host;                                          // identity (box / static)
+
     CObject* o = Level().Objects.net_Find(local);
     if (!o || o->getDestroy()) return u16(-1);
+
+    // The identity arm is a GUESS at this peer's id space (host and peer runtime
+    // pools recycle independently — the stale-corpse recycle measured in the 5b
+    // gate is this class). A registry hit names the entity; a guess only counts
+    // if what wears the id can actually hold an item. Silent: the caller parks
+    // the fact and the expiry line names it once, instead of once per tick.
+    if (!from_registry
+        && !smart_cast<CInventoryBox*>(o) && !smart_cast<CEntityAlive*>(o))
+        return u16(-1);
+
+    // Duty 7: our own actor is never a fact destination — the peer owns its own
+    // inventory. (A gift addressed to us arrives as ITEM_MOVE(DEST_SELF), whose
+    // verb owns that one carve-out.)
+    CObject* me = Level().CurrentEntity();
+    if (me && me->ID() == local) return u16(-1);
+
     return local;
+}
+
+// Peer: a fact changed what is inside a container. NOTHING else re-reads an
+// OPEN container UI — the delta/detach paths have always scheduled this refresh
+// and the fact paths did not, which is the whole "reopen heals" class the 5c
+// gate hit: the entity really was created/mutated locally, the panel just kept
+// drawing the list it built when the player opened it.
+static void refresh_if_container(u16 local_id)
+{
+    if (local_id == u16(-1) || !g_pGameLevel) return;
+    CObject* o = Level().Objects.net_Find(local_id);
+    if (!o) return;
+    CEntityAlive* ea = smart_cast<CEntityAlive*>(o);
+    if (smart_cast<CInventoryBox*>(o) || (ea && !ea->g_Alive()))
+        xrr_schedule_container_refresh(local_id);
 }
 
 // Returns true when the fact is CONSUMED (spawned, refreshed, or refused for
 // a terminal reason); false = parent not ready, caller should park/keep it.
 static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16 parent_host)
 {
-    const u16 parent_local = resolve_player_parent(parent_host);
+    const u16 parent_local = resolve_fact_parent(parent_host);
     if (parent_local == u16(-1)) return false;
 
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
@@ -1392,6 +1740,7 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
         if (xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
         {
             xrr_defer_item_props(item_id, snap);
+            refresh_if_container(parent_local);
             return true;
         }
         Msg("![xrRazom] ItemSpawn(parent): id=%u wire=%s vs local %s — id collision, dropped",
@@ -1429,6 +1778,8 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
     if (XrrNetManager* mgr = XrrNetManager::get())
         if (mgr->is_player_dummy_local(parent_local))
             mgr->mirrors().rearm(parent_local);
+
+    refresh_if_container(parent_local);
     return true;
 }
 
@@ -1492,19 +1843,37 @@ void xrr_handle_item_move(XrrReader& rd)
     // also announces moves of items this peer never held (e.g. an item from
     // the host's own starting inventory entering a box) — the owning channel's
     // adopt-spawn covers those.
-    if (!xrr_server_entity(host_item_id))
+    CSE_Abstract* cur = xrr_server_entity(host_item_id);
+    if (!cur)
         return;
+
+    // Already true. Stage 5c's arrival hook makes this common and benign: an NPC
+    // death re-parents each of its items into the corpse on EVERY machine, so
+    // the host's honest fact arrives at a peer that has already done it. Skip it
+    // silently — the verb would refuse with a warning line per item per death.
+    if (cur->ID_Parent == new_parent)
+        return;
+
+    // The container the item is LEAVING: if a peer has that panel open, the item
+    // has to disappear from it now, not on reopen.
+    const u16 old_parent_local = cur->ID_Parent;
 
     // The verb is the ONLY parent-writing path (task constraint). It refuses
     // and changes nothing on failure, logging its own reason.
     const Fvector pos{ x, y, z };
     if (new_parent == u16(-1))
     {
-        xrr_move_item(host_item_id, 0xFFFFu, &pos, lvid, gvid);
+        if (xrr_move_item(host_item_id, 0xFFFFu, &pos, lvid, gvid))
+            refresh_if_container(old_parent_local);
         return;
     }
     if (xrr_move_item(host_item_id, new_parent, nullptr))
+    {
+        refresh_if_container(old_parent_local);
+        if (CSE_Abstract* moved = xrr_server_entity(host_item_id))
+            refresh_if_container(moved->ID_Parent);   // the LOCAL parent the verb resolved
         return;
+    }
 
     // Refused (offline mirror destination, CanTakeItem, dest resolves to our
     // own actor, …). Degrade to the pre-split pickup semantics for a
@@ -1548,28 +1917,86 @@ void xrr_handle_item_remove(XrrReader& rd)
         return;
     }
 
-    // DESTROY of an avatar-held copy: a pickup ITEM_MOVE parked this entity in
-    // a player avatar mirror, and the host just destroyed the real one
-    // (consume/craft/INV_ITEM_OP REMOVE). Never our own actor (duty 7 — the
-    // sender's own copy of a consumed item lives there and must survive), and
-    // never NPC/corpse/box parents (their reconciles own them).
+    // DESTROY of a held copy — the host destroyed the real entity and this
+    // machine still holds its mirror. Two holder classes qualify, the same two
+    // the destroy hook emits for: a player avatar mirror (a pickup MOVE parked
+    // it there) and a box / corpse. Never our own actor (duty 7 — the sender's
+    // own copy of a consumed item lives there and must survive), and never a
+    // live NPC (stage 6 owns that inventory).
     if (reason == XRR_ITEM_REMOVE_DESTROY && smart_cast<CSE_ALifeItem*>(se))
     {
         XrrNetManager* mgr = XrrNetManager::get();
         CObject* me = Level().CurrentEntity();
-        if (mgr && me && se->ID_Parent != me->ID()
-            && mgr->is_player_dummy_local(se->ID_Parent))
+        const u16 holder = se->ID_Parent;
+        const bool ours_to_release = mgr && me && holder != me->ID()
+                                  && (mgr->is_player_dummy_local(holder)
+                                      || parent_is_container(holder));
+        if (ours_to_release)
         {
-            Msg("[xrRazom] ItemRemove: id=%u sec=%s destroyed inside avatar %u — releasing "
-                "the mirror copy", host_item_id, se->s_name.c_str(), se->ID_Parent);
+            Msg("[xrRazom] ItemRemove: id=%u sec=%s destroyed inside %u — releasing "
+                "the mirror copy", host_item_id, se->s_name.c_str(), holder);
             mgr->phys_broadcast().on_object_destroyed(host_item_id);
             xrr_release_entity(host_item_id);
+            refresh_if_container(holder);   // an open panel must lose it now
             return;
         }
     }
 
     Msg("[xrRazom] ItemRemove: id=%u sec=%s parent=%u reason=%u — parented copy left to "
         "its owning channel", host_item_id, se->s_name.c_str(), se->ID_Parent, reason);
+}
+
+void xrr_handle_item_state(XrrReader& rd)
+{
+    const u16 host_item_id = rd.r_u16();
+    const u16 field_mask   = rd.r_u16();
+    if (!rd.good()) return;
+
+    PeerInventoryItem diff{};
+    if (!xrr_read_inv_fields(rd, field_mask, diff)) return;
+
+    // Never re-parents — parentage is the verb's alone (task constraint). The
+    // apply owns its own class guard and duty-7 refusal.
+    bool applied = xrr_apply_item_state(host_item_id, field_mask, diff);
+    bool parked  = false;
+
+    // Not here YET is not the same as not ours. A parented ITEM_SPAWN waits in
+    // the retry queue until its holder's mirror exists (measured ~16 s after a
+    // join), and every state fact for that item in the meantime would be
+    // refused against an entity that does not exist — 62 and 49 refusals in one
+    // frame after the 5c gate's level transition, all of them for items whose
+    // spawn was still parked. Merge the fields into the parked fact instead, so
+    // the entity materialises with the newest state the host has stated.
+    if (!applied)
+    {
+        for (auto& p : s_pending_parented)
+        {
+            if (p.item_id != host_item_id) continue;
+            xrr_merge_inv_fields(field_mask, diff, p.snap);
+            applied = parked = true;
+            ++s_state_parked;
+            break;
+        }
+    }
+
+    if (applied) ++s_state_applied; else ++s_state_refused;
+
+    // An ammo count or an addon bitfield that changed inside an OPEN box/corpse
+    // is only visible once the panel re-reads it.
+    if (CSE_Abstract* changed = xrr_server_entity(host_item_id))
+        refresh_if_container(changed->ID_Parent);
+
+    if (s_state_lines < XRR_STATE_MAX_LINES)
+    {
+        ++s_state_lines;
+        CSE_Abstract* se = xrr_server_entity(host_item_id);
+        Msg("[xrRazom][diag] ItemState id=%u mask=0x%03X sec=%s parent=%u -> %s",
+            host_item_id, field_mask,
+            se ? se->s_name.c_str() : "<none>",
+            se ? se->ID_Parent : u16(-1),
+            parked ? "merged into a parked spawn"
+                   : applied ? "applied" : "refused");
+    }
 }
 
 void xrr_handle_join_world_items(XrrReader& rd)

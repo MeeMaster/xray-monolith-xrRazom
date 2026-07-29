@@ -1599,6 +1599,128 @@ never fired under the new keying — desk-verified only; watch for single
 (condition/ammo) until `ITEM_STATE`; the stale-corpse id-recycle class behind
 the 19456 collision.
 
+### 7.10 Stage 5 completion split — 5c additive, 5d subtractive (decided 2026-07-29)
+
+What remains of the original stage-5 row splits into exactly two commits with
+two gates, and the split line is the FAILURE MODE, not the feature list:
+
+**5c — everything additive, one cross-test gate.** `ITEM_STATE` (+ the
+`PLAYER_EQUIPPED` `u16 item_id` from §0.2 — same bump, and the avatar
+inventories 5b shipped are what make the section ambiguity real), the two
+creation seams (§3.2), the corpse add hook + the box hook's discarded identity
+(§3.3), the §3.4 detach detector's in-place arm, and the box-push debounce
+family's death (§2.6 files it under "dies with ITEM_STATE"). These are
+mutually independent, touch disjoint emit sites, and while they land every
+fact is still double-covered by the live container/trade channels — so their
+failure mode is DOUBLE-TELLING, which the 5b prechecks already catch and log.
+One session script cross-tests all of them with distinct log signatures.
+
+**5d — everything subtractive, gated on 5c's own logs.** Retire the
+`CONTAINER_DELTA` host→peer fact role and `TRADER_DELTA` in place; delete the
+universal `xrr_suppress_world_item` arm and the world-item-channel role of the
+transfer-suppression maps (§2.6). Killing the relays flips the failure mode to
+MISSING coverage — any 5c emitter gap becomes silent divergence the moment the
+old channels stop backstopping it — which is why it cannot share a commit with
+5c: a gate failure would be unattributable between "new emitter broken" and
+"old channel removed too early".
+
+**The merge condition for 5d is measured, not asserted:** 5c adds a
+delta-redundancy census (each host→peer CONTAINER_DELTA / TRADER_DELTA apply
+counts as `acted` vs `noop-behind-fact`). When a 5c gate session reads
+`acted = 0`, the relays provably carry no unique information and 5d is a
+deletion, not a bet. Any `acted > 0` line names the seam 5c missed.
+
+Carried debts for 5d specifically: the §3.4 section-swap arm needs
+`ITEM_REMOVE` for a CONTAINER-parented destroy (the 5b destroy hook
+deliberately emits nothing for those — the content push covers it only until
+the push dies); and `write_item_fields` / `XrrWorldItemWire` still die in
+stage 6, not 5d.
+
+### 7.11 Stage 5c build record (2026-07-29, four runs) — additive half built, gate NOT closed
+
+Built on proto **66** (no bump — new opcode `ITEM_STATE` 0xA7 plus
+length-guarded trailing fields only). Four in-game runs, each one answering the
+previous run's open question. Logs archived per run.
+
+**As built.** `ITEM_STATE` (host→all field diff, `InvFieldMask` reused verbatim;
+the read/write/merge codec is now ONE definition shared with `INV_ITEM_OP`
+MUTATE, so the two directions cannot drift); emit sites = the INV_ITEM_OP
+handler (all-except-sender), the container detach/unload host handlers, and the
+**host arms of every actor mutation seam** (condition, uses, reload, GL, addon,
+upgrades, deferred parts blob) — those seams were peer-only reporters and are
+symmetric now. Both creation seams (§3.2) emit `ITEM_SPAWN(parent)` one frame
+deferred (both callers bake fields AFTER the mint returns). Corpse add hook
+added, box hook uses the identity it was discarding. `PLAYER_EQUIPPED` carries
+`u16 item_id` end to end. Box-push debounce family deleted. Delta-redundancy
+census added.
+
+**What the runs established, in order:**
+
+1. **Run 1 (3 machines).** Container spills reached nobody; corpses only
+   *looked* healthy because the deferred corpse broadcast still exists. The
+   census could count drops but not NAME them — the real failure was
+   diagnostic, and every drop path now logs `item-creation DROP id=… — <why>`.
+2. **Run 2 (E2, peer-generated treasure box) — the creation seam is PROVEN.**
+   Host `Pre-spawning box loot id=3779` → the peer's reconcile of the solicited
+   bulk 20 ms later read `cse_children=2 … kept=2 spawned=0`: the per-item facts
+   had already built both entities at the host's ids and the destructive
+   reconcile paired them. Run 1's apparent failure was never delivery.
+3. **The real cause of run 1's symptoms: the peer's OPEN container UI.**
+   `xrr_schedule_container_refresh` was called by the delta/detach paths and by
+   nothing on the fact paths, so a fact-created entity existed locally while the
+   panel kept drawing the list it built on open — the entire "reopen heals"
+   class. Fixed on the spawn / move / state / remove applies.
+4. **Run 3 (trader + container).** `restock_excluded=866` — the seam stays out
+   of a wholesale restock, ✅ §2.4. That required moving
+   `xrr_host_restock_schedule` to BEFORE `buy_supplies` (it ran after, so the
+   gate could never have covered the spawns it exists for). `item-state census
+   applied=21 (parked=1) refused=0` on both peers — the refusal class (5/6 live,
+   62/49 post-transition) is gone: a state fact whose spawn is still parked now
+   MERGES into the parked snapshot. **`container acted=0 noop=1`** — the right
+   direction for 5d, on a sample too thin to mean anything.
+5. **Run 4 (detach retest).** The §3.4 swap ghost is CLOSED and log-verified
+   (`ItemRemove: id=14866 … destroyed inside 14904 — releasing the mirror
+   copy`). Getting there corrected a wrong assumption: the swap destroys the old
+   weapon through `alife_release` (`_g_patches.script`'s `alife_clone_weapon`),
+   which **never reaches `Process_event_destroy`** — so the destroy hook could
+   not have seen it at any width. The seam is the host arm of
+   `xrr_on_alife_actor_item_release`, which the Lua binding fires with the
+   ORIGINAL parent intact.
+
+**Two corrections to earlier claims in this document's own voice, recorded so
+they are not repeated:** the level-transition player-item dump is NOT missing
+(`sync_join_all` re-runs; `JoinPlayerItems` lands 1.5 s before the burst that
+looked like a gap), and the corpse channel was never a "false pass" of
+delivery — only of UI refresh.
+
+**Deliberate narrowing, measured not assumed:** items created into a **live
+NPC** get no fact (`live_npc_parent=176` in run 3 — mostly bolts). Their mirrors
+exist only inside the host's broadcast set, so a fact for one a peer does not
+mirror can only park and expire, and the gate requires `never resolved = 0`.
+Stage 6 folds NPC inventories into `CONTAINER_SNAPSHOT` and takes this class.
+The destroy/remove arms use the SAME holder set (player, box, corpse) so the two
+channels cover exactly the same ground. A parent that is merely not-online-YET
+now waits 120 frames before being written off (a holder's own `spawn_supplies`
+creates its gear from inside the holder's spawn — measured: the joining peer's
+avatar dropped its `device_pda` exactly that way).
+
+**Untested at commit time** — the last edits landed after run 4:
+- the peer's optimistic detach release is DELETED (it destroyed the very entity
+  the host's per-item answer is about; run 4 measured a peer left with no gun
+  after an in-place detach, `cause=xrr-release`). Its dupe-guard role is
+  obsolete — takes resolve by id, and the id either survives (in-place) or is
+  explicitly removed (swap);
+- `s_pending_release` consequently has **no writer left**; its two multiclick
+  guards always read false. Left standing on purpose — its other role is on
+  stage 6's delete list and the family should go together;
+- the `ItemState` diagnostic now prints `merged into a parked spawn` instead of
+  a contradictory `applied` with `sec=<none>`.
+
+**Not yet exercised at all:** three detaches in a row on one weapon; a take
+immediately after a detach (what the deleted optimistic release guarded); a
+container-heavy stretch that makes `container acted` meaningful. **The 5c gate
+is therefore OPEN** — see `xrr_wave6_stage5c_handoff.md`.
+
 ---
 
 ## 8. What could not be established — and the experiment for each

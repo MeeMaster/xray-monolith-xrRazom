@@ -113,6 +113,7 @@ struct DeferredPlayerEquipped {
     u8        addon_state{ 0 };
     u8        fire_mode{ 0 };
     u8        gl_mode{ 0 };
+    u16       weapon_item_id{ u16(-1) };   // stage 5c — 0xFFFF = unknown
 };
 
 struct PendingPeerGrenade {
@@ -179,7 +180,13 @@ public:
     // item ALREADY in the NPC's inventory (placed by the ALIFE_NPC_INVENTORY snapshot, or
     // a fallback spawn for runtime NPCs that get no snapshot). Never destroys the previous
     // weapon — switching is a slot change, like a real NPC. slot 0 = holster.
-    void ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state = 0);
+    // item_id (stage 5c): the OWNER's id for the item to activate, 0xFFFF/0 =
+    // unknown → section binding as before. PLAYER_EQUIPPED carries it now; the
+    // NPC channels (WEAPON_CHANGE, the join drain) do not and keep the old
+    // behaviour. It matters because a 5b avatar mirror holds a real inventory,
+    // where two items of one section is ordinary.
+    void ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state = 0,
+                       u16 item_id = u16(-1));
     void release_weapon(u16 client_id);
 
     // Wave 6 §1 duty 4. The verb has moved `item_id` out of a mirror's
@@ -294,7 +301,8 @@ public:
     // ready yet. Keyed by sender netid; consumed in drain_pending_mirror_setups.
     void defer_player_equipped(u64 sender_netid, pcstr visual, pcstr weapon_sec,
                                u8 active_slot, pcstr torch_sec, u8 torch_on,
-                               pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode);
+                               pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode,
+                               u16 weapon_item_id = u16(-1));
     const DeferredPlayerEquipped* take_deferred_equipped(u64 netid);
     // Drop a stale deferral once a newer PLAYER_EQUIPPED live-applies — without
     // this, the setup drain running later in the same tick replays the OLDER
