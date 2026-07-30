@@ -366,16 +366,17 @@ bool xrr_route_ground_pickup(u16 who_id, u16 what_id)
 // ── Deferred UI refresh ─────────────────────────────────────────────────────
 // Spawned/released items go through the server pipeline asynchronously.
 // We wait for the engine to fully process alife_release/create events before
-// refreshing the UI. Time-based (ms) so it's framerate-independent.
-static constexpr u32 CONTAINER_REFRESH_DELAY_MS = 400;
+// refreshing the UI. Time-based (ms) so it's framerate-independent; the
+// 400 ms default lives on the declaration (callers with deferred content —
+// the disassembly part timer — pass their own).
 
 static u16 s_pending_refresh    = u16(-1);
 static u32 s_pending_deadline   = 0;
 
-void xrr_schedule_container_refresh(u16 box_id)
+void xrr_schedule_container_refresh(u16 box_id, u32 delay_ms)
 {
     s_pending_refresh  = box_id;
-    s_pending_deadline = Device.dwTimeGlobal + CONTAINER_REFRESH_DELAY_MS;
+    s_pending_deadline = Device.dwTimeGlobal + delay_ms;
 }
 
 void xrr_tick_container_refresh()
@@ -1817,6 +1818,103 @@ void xrr_host_container_unload(HSteamNetConnection sender, u8 kind, u16 cont_id,
 
     // Refresh the host's own open container UI (same as the detach path).
     xrr_schedule_container_refresh(cont_id);
+}
+
+// ── Container-item disassembly (4c, §5/B) — see the header ──────────────────
+
+void xrr_send_container_disassemble(u16 cont_local_id, u16 item_local_id,
+                                    pcstr tool_section)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host())
+        return;
+
+    CObject* cont_obj = Level().Objects.net_Find(cont_local_id);
+    const u8 kind = cont_obj ? classify_container(cont_obj) : u8(0xFF);
+    if (kind == 0xFF)
+    {
+        Msg("[xrRazom] container_disassemble: id=%u is not a container", cont_local_id);
+        return;
+    }
+
+    CObject* item_obj = Level().Objects.net_Find(item_local_id);
+    CInventoryItem* itm = item_obj ? smart_cast<CInventoryItem*>(item_obj) : nullptr;
+    if (!itm || item_obj->getDestroy())
+        return;
+    if (xrr_intent_inflight(item_local_id))
+        return;   // answer pending (a take, or a previous disassemble) — swallow
+
+    XrrWriter w;
+    w.w_u8(XRR_INTENT_DISASSEMBLE);
+    w.w_u8(kind);
+    w.w_u32(container_host_id(kind, cont_local_id));
+    w.w_u16(item_local_id);
+    w.w_str(itm->object().cNameSect().c_str());
+    w.w_str(tool_section ? tool_section : "");
+    mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
+
+    xrr_intent_mark_inflight(item_local_id);
+    Msg("[xrRazom][route] DISASSEMBLE intent: %s(%u) in cont=%u tool=%s",
+        itm->object().cNameSect().c_str(), item_local_id, cont_local_id,
+        tool_section ? tool_section : "<none>");
+}
+
+void xrr_host_container_disassemble(lua_State* L, HSteamNetConnection sender,
+                                    u8 kind, u16 cont_id, u16 item_id,
+                                    pcstr section, pcstr tool_section,
+                                    u16 avatar_id)
+{
+    CObject* cont_obj = Level().Objects.net_Find(cont_id);
+    if (!cont_obj)
+    {
+        Msg("[xrRazom] container_disassemble: container not found id=%u", cont_id);
+        return;
+    }
+
+    // The peer mutated only its OWN tool (deliberately optimistic — §5/B), so
+    // a resolve failure follows the §4.4a split: contention → nothing (the
+    // mover's fact converges the peer; it lost one tool-use), divergence →
+    // corrective + loud.
+    XrrItemResolve cause = XrrItemResolve::Resolved;
+    const u16 obj_id = container_item_by_id(cont_id, item_id, section,
+                                            "container-disassemble",
+                                            /*report_contention=*/true, &cause);
+    if (obj_id == u16(-1))
+    {
+        if (cause == XrrItemResolve::Contended)
+        {
+            Msg("[xrRazom] container_disassemble: [%s] id=%u already moved — contention, "
+                "no corrective (the sender spent a tool use)", section, item_id);
+            return;
+        }
+        Msg("![xrRazom] container_disassemble: no match for [%s] id=%u in cont=%u — "
+            "divergence, corrective send", section, item_id, cont_id);
+        xrr_schedule_deferred_box_send(sender, cont_id, false, kind, false);
+        return;
+    }
+
+    // The Lua executor bypasses func_disassembly (its Alt-warning gate would
+    // silently veto a remote request on the HOST's own MCM), resolves the tool
+    // in the avatar and suppresses the host-side news / fx / statistic.
+    lua_pushnumber(L, obj_id);
+    lua_pushstring(L, tool_section ? tool_section : "");
+    lua_pushnumber(L, avatar_id);
+    if (!xrr_lua_call_safe(L, "xrr_host_on_container_disassemble", 3))
+    {
+        Msg("![xrRazom] container_disassemble: xrr_host_on_container_disassemble "
+            "missing/failed — corrective send");
+        xrr_schedule_deferred_box_send(sender, cont_id, false, kind, false);
+        return;
+    }
+
+    // Parts spawn into the container on vanilla's part timer — which the Lua
+    // executor's is_animations_on wrap forces to delay 0 for remote runs (the
+    // 3 s existed to sync with the acting machine's animation, which plays on
+    // the PEER) — and ride the creation facts; the item's release states
+    // ITEM_REMOVE. 1000 ms covers the zero-delay time event + materialisation
+    // with margin (run 2 taught that a refresh firing before the parts exist
+    // makes the host reopen the panel).
+    xrr_schedule_container_refresh(cont_id, 1000);
 }
 
 // ── Deferred corpse broadcast (host-side) ───────────────────────────────────

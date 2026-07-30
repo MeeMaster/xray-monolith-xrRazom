@@ -29,7 +29,10 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id);
 
 // Deferred UI refresh — schedule a RefreshContainerUI call for box_id
 // after a few frames (gives the engine time to process spawn/destroy events).
-void xrr_schedule_container_refresh(u16 box_id);
+// delay_ms overrides the 400 ms default when the content change itself is
+// deferred — the disassembly parts spawn on vanilla's 0–3 s timer, so their
+// refresh must land after it (single pending slot: the latest schedule wins).
+void xrr_schedule_container_refresh(u16 box_id, u32 delay_ms = 400);
 
 // Called every frame from XrrNetManager::update.
 void xrr_tick_container_refresh();
@@ -217,6 +220,31 @@ void xrr_send_container_unload(u16 cont_local_id, u16 wpn_local_id);
 // the §4.4a split: contention → nothing, divergence → corrective + loud.
 void xrr_host_container_unload(HSteamNetConnection sender, u8 kind, u16 cont_id,
                                const XrrItemSnapshot& snap);
+
+// ── Container-item disassembly (ITEM_INTENT op DISASSEMBLE — 4c, §5/B) ──────
+// A peer cannot disassemble a container item locally: its evaluate_parts patch
+// skips container items (host manages loot), so get_parts_con is nil there
+// (the vanilla pairs(nil) CTD), and the parts spawns need the alife the client
+// gate blocks. The peer's local half is only what it owns: tool validation +
+// the Alt-warning gate + tool wear + statistic + animation.
+
+// Peer → host: forward the intent. tool_section rides so the host can resolve
+// the tool inside the sender's avatar (its degrade of that copy is collateral
+// — the peer's own wear report re-syncs it). Marks the item in-flight; its
+// ITEM_REMOVE (the disassembly destroys it) clears the guard.
+void xrr_send_container_disassemble(u16 cont_local_id, u16 item_local_id,
+                                    pcstr tool_section);
+
+// Host: resolve the item by id (§4.4a split on failure) and run the vanilla
+// per-class disassembly via Lua (_G.xrr_host_on_container_disassemble — which
+// bypasses func_disassembly's Alt-gate and suppresses the host-side news / fx
+// / statistic for the remote run). Parts parent to the CONTAINER (vanilla
+// gives them to the item's parent) and ride the creation facts; the item's
+// release rides the destroy hook's ITEM_REMOVE.
+void xrr_host_container_disassemble(lua_State* L, HSteamNetConnection sender,
+                                    u8 kind, u16 cont_id, u16 item_id,
+                                    pcstr section, pcstr tool_section,
+                                    u16 avatar_id);
 
 // Force-destroy a game_object via GE_DESTROY when its alife entity is gone.
 void xrr_force_destroy_object(u16 id);

@@ -553,6 +553,18 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
     }
     else if (cur_parent != u16(-1))
     {
+        // Echo-applied takes restore the container-transfer mark the old
+        // local-take path got from CScriptGameObject::TransferItem (which the
+        // verb bypasses — it sends the GE pair itself). The mark's original
+        // job is exactly the 4c-found money bug: item_money's consumption
+        // fires OnItemDrop microseconds after the take, and unmarked, the
+        // drop bridge read it as a ground drop and asked the host to put the
+        // just-consumed money item on the ground under the avatar.
+        // xrr_suppress_if_container classifies the sides itself, so this is a
+        // no-op for non-container sources.
+        if (to_self)
+            xrr_suppress_if_container(cur_parent, my_id, local_id);
+
         // owner/box → owner. GE_OWNERSHIP_TAKE only works on a free-standing
         // item (Process_event_ownership:59 returns unless ID_Parent == 0xffff),
         // which is why this is the SELL/BUY pair and not a take.

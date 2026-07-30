@@ -176,6 +176,17 @@ enum class XrrMsgType : u8
     //                   str sender_nick, XrrItemSnapshot. Direction exception:
     //                   the host RELAYS this op to the recipient peer unchanged
     //                   (routed delivery, not an intent).
+    //  12 DISASSEMBLE   (stage-6 commit 4c, §5/B) u8 kind, u32 cont_id,
+    //                   u16 item_id, str section, str tool_section. The host
+    //                   runs the vanilla per-class disassembly against ITS
+    //                   entity with the tool resolved from the sender's
+    //                   avatar; vanilla gives parts to the item's PARENT, so
+    //                   they land in the container and ride the creation
+    //                   facts — no new answer channel. Tool wear, statistic
+    //                   and animation are the PEER's local half (its own
+    //                   inventory authority; the wear is deliberately
+    //                   optimistic — a divergence-class refusal costs one
+    //                   tool-use, logged loud).
     //
     // Report keys are SHARED ids (Wave 2 Stage 1) resolved against the sender's
     // avatar inventory; verb keys ride inside their legacy payloads.
@@ -1090,6 +1101,7 @@ enum XrrItemIntentOp : u8
     XRR_INTENT_BUY          = 9,   // was TRADER_BUY
     XRR_INTENT_SELL         = 10,  // was TRADER_SELL
     XRR_INTENT_GIVE         = 11,  // was PEER_GIVE_ITEM (host relays to recipient)
+    XRR_INTENT_DISASSEMBLE  = 12,  // stage-6 commit 4c (§5/B): container-item disassembly
 };
 
 // Sub-action byte for PLAYER_NAME_CHANGE.

@@ -142,6 +142,29 @@ void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetCo
         return;
     }
 
+    // DISASSEMBLE (4c): peer → host request, never relayed. The host runs the
+    // vanilla per-class disassembly; parts land in the container (vanilla
+    // gives them to the item's parent) and ride the creation facts.
+    if (op == XRR_INTENT_DISASSEMBLE)
+    {
+        const u16  item_id = rd.r_u16();
+        XrrStrView sec_sv  = rd.r_str();
+        XrrStrView tool_sv = rd.r_str();
+        if (!rd.good()) return;
+        char sec[128], tool[128];
+        xrr_copy_strview(sec, sec_sv);
+        xrr_copy_strview(tool, tool_sv);
+
+        auto* mgr = XrrNetManager::get();
+        if (!mgr || !mgr->is_host()) return;
+        const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+        const u32 hid   = netid ? mgr->player_dummy_host_id(netid) : 0;
+        xrr_host_container_disassemble(L, sender, kind, static_cast<u16>(cont_id),
+                                       item_id, sec, tool,
+                                       hid ? static_cast<u16>(hid) : u16(-1));
+        return;
+    }
+
     // TAKE/PUT are peer → host INTENTS only. The host answers with facts —
     // for a routed TAKE (4b) that includes the SENDER, whose dest-self
     // ITEM_MOVE is its only confirmation; a PUT stays report-style and its

@@ -12,9 +12,6 @@
 	<string id="ui_xrr_connection_failed">
 		<text>Не вдалося підключитися</text>
 	</string>
-	<string id="ui_xrr_disassemble_take_first">
-		<text>Спершу перекладіть предмет до свого інвентаря, щоб розібрати його.</text>
-	</string>
 	<string id="ui_xrr_mods_mismatch">
 		<text>Ваші моди не збігаються з модами хоста. Обидва гравці повинні використовувати однаковий модпак.</text>
 	</string>

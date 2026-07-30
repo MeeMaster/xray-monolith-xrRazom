@@ -18,6 +18,11 @@ local _old_item_parts_evaluate = item_parts.evaluate_parts
 local _old_item_parts_func_disassembly = item_parts.func_disassembly
 local _old_utils_item_detach_addon = utils_item.detach_addon
 
+-- 4c: mirror of item_parts' file-local d_flag (the Alt-hold disassembly
+-- safety). Vanilla tracks DIK_LMENU the same way; its flag is unreachable
+-- from here, so the container-disassembly arm keeps its own.
+local xrr_dis_key_flag = false
+
 -- Mutant-corpse loot (docs/plans/xrr_mutant_loot_sync.md): originals + the
 -- host-mediated UI session state shared between the apply() wraps and
 -- on_mutant_loot_state below.
@@ -306,18 +311,57 @@ function apply()
         return _old_action_unload(self, obj, bag)
     end
 
-    -- Host-authoritative: container items lack part-conditions (vanilla CTDs on
-    -- pairs(nil)); require taking the item into inventory first to avoid desync.
+    -- Host-authoritative disassembly of container items (4c, plan section
+    -- 5/B). The peer cannot run it locally: its evaluate_parts patch above
+    -- skips container items (host manages loot), so get_parts_con is nil
+    -- (the vanilla pairs(nil) CTD) and the parts spawns need alife the client
+    -- gate blocks. Forward the intent instead; vanilla gives parts to the
+    -- item's PARENT, so they land in the container and arrive via the
+    -- creation facts. The peer's local half is exactly what it owns: tool
+    -- validation, the Alt-warning gate (vanilla's d_flag is file-local, so we
+    -- track the same key ourselves — see xrr_dis_key_flag below), tool wear
+    -- (deliberately optimistic: a divergence-class refusal costs one
+    -- tool-use, the host logs it loud), statistic and animation.
     item_parts.func_disassembly = function(obj, obj_d)
         local parent = obj and obj:parent()
         if parent and parent:id() ~= AC_ID then
-            news_manager.send_tip(db.actor,
-                game.translate_string("ui_xrr_disassemble_take_first"),
-                nil, "swiss_knife", 5000)
+            obj_d = obj_d or item_parts.get_suitable_dtool(obj)
+            if not item_parts.is_suitable_dtool(obj, obj_d) then
+                -- vanilla's own missing-tool messaging (func_disassembly's)
+                if IsWeapon(obj) then
+                    actor_menu.set_item_news('fail', 'weapon', "st_dis_text_3", " ")
+                else
+                    news_manager.send_tip(db.actor,
+                        game.translate_string("st_news_dis_items"), nil, "swiss_knife", 6000)
+                end
+                return
+            end
+            local chk = ui_options.get("control/general/disassembly_warning")
+            if chk and (not xrr_dis_key_flag) then
+                actor_menu.set_item_news("success", "detail", "st_awr_ctrl")
+                return
+            end
+            -- Local half: wear the tool (own-inventory authority; the engine
+            -- condition seam reports it), stat, animation. The entity half is
+            -- the host's.
+            local diss_tools = GetItemList("disassemble")
+            utils_item.degrade(obj_d, diss_tools[obj_d:section()])
+            game_statistics.increment_statistic("items_disassembled")
+            actor_effects.play_item_fx("disassemble_metal_fast")
+            XrrWorld():SendContainerDisassemble(parent:id(), obj:id(), obj_d:section())
             return
         end
         return _old_item_parts_func_disassembly(obj, obj_d)
     end
+
+    -- The Alt-flag tracking for the arm above (same key + semantics as
+    -- item_parts' own on_key_press/on_key_release pair).
+    RegisterScriptCallback("on_key_press", function(key)
+        if key == DIK_keys["DIK_LMENU"] then xrr_dis_key_flag = true end
+    end)
+    RegisterScriptCallback("on_key_release", function(key)
+        if key == DIK_keys["DIK_LMENU"] then xrr_dis_key_flag = false end
+    end)
 
     -- Death / loot: host spawns corpse contents.
     death_manager.create_release_item    = NOP

@@ -936,10 +936,17 @@ static void lua_world_send_container_detach(XrrWorldFacade*, u16 cont_id, u16 wp
 { xrr_send_container_detach_addon(cont_id, wpn_id, typ); }
 
 // Peer → host: unload a weapon inside a box/corpse (xrr_patch_client wrap of
-// ui_inventory Action_Unload). Clears the local magazine without spawning ammo;
-// the host's authoritative unload pushes the ammo back.
+// ui_inventory Action_Unload). Nothing happens locally (4b); the host's
+// authoritative unload states the result as facts.
 static void lua_world_send_container_unload(XrrWorldFacade*, u16 cont_id, u16 wpn_id)
 { xrr_send_container_unload(cont_id, wpn_id); }
+
+// Peer → host: disassemble an item inside a box/corpse (4c — xrr_patch_client
+// wrap of item_parts.func_disassembly). The peer's local half is tool wear +
+// statistic + animation only; parts arrive in the container via facts.
+static void lua_world_send_container_disassemble(XrrWorldFacade*, u16 cont_id,
+                                                 u16 item_id, pcstr tool_section)
+{ xrr_send_container_disassemble(cont_id, item_id, tool_section); }
 
 static void lua_world_send_peer_stash_cleaned(XrrWorldFacade*, u32 host_id)
 { XrrPdaSync::send_peer_stash_remove(host_id, "treasure"); }
@@ -1174,6 +1181,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("RequestContainerContents", &lua_world_request_container)
             .def("SendContainerDetach",      &lua_world_send_container_detach)
             .def("SendContainerUnload",      &lua_world_send_container_unload)
+            .def("SendContainerDisassemble", &lua_world_send_container_disassemble)
             .def("IsItemIntentPending",      &lua_world_item_intent_pending)
             .def("SendPeerMinePlant",        &lua_world_send_peer_mine_plant)
             .def("SendMineSync",             &lua_world_send_mine_sync)
