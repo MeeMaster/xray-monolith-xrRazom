@@ -1143,7 +1143,7 @@ The game stays playable co-op after every stage.
 | **4** | ✅ **SHIPPED + gate-PASSED 2026-07-28**, in two commits with a gate each. **4a** (`dae2baabf`) = Wave 3: the object resolvers answer by identity, the map stays as a `MAP-DIVERGENCE` probe, and the grenade link moves to `xrr_grenade_link.{h,cpp}` — see §7.6. **4b** = Wave 4: the map is deleted, ~60 call sites collapse, the two membership answers become world-state tests — see §7.7. | none | **the map** |
 | **5** | **⚠ READ §7.3 FIRST (stage 1 carry-forward). The fact channel.** `ITEM_SPAWN` / `ITEM_MOVE` / `ITEM_REMOVE` / `ITEM_STATE`, the two creation seams (§3.2), and the corpse add hook. Retire the world/container/trade **fact** messages in place (the intent halves live until stage 7 — §2.3). **Also: peer-session-gate `release_item_manager.clear()`** (§5/D′) — the host's release now arrives as `ITEM_REMOVE`, so the peer's own auto-cleanup timer has nothing left to do. | **proto bump** | the universal `xrr_suppress_world_item` arm; the **world-item-channel role** of the three private suppression maps, incl. `xrr_suppress_if_container` — **not** the container map itself (§2.6); the box-push debounce family; **the peer half of `release_item_manager`** |
 | **6** | **`CONTAINER_SNAPSHOT` + `CONTAINER_OPEN`** and the unified reconcile (§2.5). `JOIN_WORLD_ITEMS` keeps its slot and gets the snapshot encoding + chunking, still additive (§2.4a). **Also: rename `INV_ITEM_OP` → `ITEM_INTENT` (§2.2a) and add `XRR_PARENT_HOST_ACTOR` so a bare `0` — a RELATIVE id — stops appearing on the wire (§2.2b)** — its three ops ARE the fact family one direction earlier, and the name is the only thing hiding the intent/fact split. Naming only: §2.2a says why the two channels must both survive. | same bump | **3** bulks → 1; 2 open messages → 1; `apply_inventory_payload`; **`write_item_fields` + `XrrWorldItemWire`** — they must die *here*, not in stage 5: `xrr_send_join_world_items` (`:609`) and `xrr_handle_join_world_items` (`:940`) are their **second** caller pair, so deleting them a stage early leaves the join bulk with no encoder and stage 5's own gate fails at join |
-| **7** | **`ITEM_INTENT` + routing** (§4). Reroute `TransferItem`, `TakeItem`, `SendPickUpEvent`; batch; repurpose `s_pending_release` as the in-flight guard. | same bump | the sender-exclusion layer; the optimistic mutations and their **contention** correctives — **the divergence corrective survives as a detector, and the two `CONTAINER_OPEN` responses were never correctives at all** (§4.4a); the disassembly refusal + `ui_xrr_disassemble_take_first` |
+| **7** | **`ITEM_INTENT` + routing** (§4) — **runs as stage-6 commits 4a/4b/4c, resliced 2026-07-30, see §7.18** (an op's sender-exclusion dies with its prediction, never earlier). Reroute `TransferItem`, `TakeItem`, `SendPickUpEvent`; batch; the in-flight guard is built fresh (commit 0 deleted `s_pending_release`). | same bump | the sender-exclusion layer; the optimistic mutations and their **contention** correctives — **the divergence corrective survives as a detector, and the two `CONTAINER_OPEN` responses were never correctives at all** (§4.4a); the disassembly refusal + `ui_xrr_disassemble_take_first` |
 | **8** | **Host-side quest consumption** (§5/D) — **requires stage 5's `ITEM_REMOVE`.** | none | `xrr_strip_quest_items_on_complete`, `OnPartyItemConsume`, `PARTY_ITEM_CONSUME` 0x96, `reanchor_task_item` |
 | **9** | **`IsInvOwner` wrap removed** (§5/E), plus the `xrr_ensure_corpse_loot` player-dummy guard. | none | the 11-line wrap |
 
@@ -2489,6 +2489,133 @@ only entries that ever linked instead of spawning. But there is no before/after
 count in one world, and this session ran with debug mode on (smart terrains not
 spawning squads), so 130 against the earlier ~140 figure is not a clean
 comparison.
+
+### 7.18 Stage 6 commit 4 — routing (§4), resliced into 4a/4b/4c (decided 2026-07-30); 4a BUILT, UNBUILT/UNTESTED — gate OPEN
+
+**The reslice, and the race that forced it.** The original stage-7 row bundles
+"remove the optimism" with "stop excluding the sender". Those cannot ship
+separately in the order "exclusion first": while a peer still predicts locally,
+its own echo is **stale by one RTT**, and the verb's already-true test is
+against the *current* state, not the state the echo was an answer to. Concrete
+failure: take a container item (local predict + intent), drop it before the
+echo lands — the echo `ITEM_MOVE(item → your avatar, dest-self)` finds the
+item free-standing, `cur_parent(-1) != my_id`, and the verb *re-takes the item
+the player just dropped*; the DROP's own answer never corrects it because the
+drop's SPAWN excludes the dropper. Convergence also breaks anywhere an echo has
+non-idempotent side effects (`actor_on_item_take` → ammo aggregation releases
+the merged-away box). **Rule: an op's sender-exclusion dies in the same commit
+as its local prediction, never earlier.** So:
+
+- **4a — the echo path, prediction untouched.** `broadcast_item_move` does the
+  per-recipient dest-self rewrite itself (`avatar_owner_conn`, the same
+  resolver the creation seam uses); `xrr_transfer_item`'s
+  `fact_exclude_conn == 0` now means "the seam speaks to everyone" instead of
+  "universal silence"; `send_gift_item_move` DELETED — the gift's fact rides
+  the ownership seam, which fires *during* the transfer and therefore still
+  precedes the PEER_GIVE_ITEM relay on the same reliable lane (the 5b ordering
+  the recipient's presence check depends on). Container/trade/pickup intents
+  still arm sender-scoped entries, and their sender IS the destination
+  avatar's owner, so the self payload goes out only for host-initiated moves
+  into an avatar — i.e. today, gifts exactly. Wire unchanged, payloads
+  byte-identical to the old gift emission. Net −44 lines.
+- **4b — the routing flip (per op: prediction + exclusion die together).**
+  Reroute `TransferItem` / `TakeItem` (parented arm) / `SendPickUpEvent`
+  behind a new bridge predicate ("peer session + source is host-owned", the
+  §4.2 parentless-case-aware one, with peer-local exceptions: arena gear
+  boxes, mirror torches, own system PDA); delete unload's
+  `UnloadMagazine(false)` optimism; `OnItemTake` stops sending TAKE_GROUND
+  (the intent moves to the pickup seam), retiring the marker maps'
+  pickup-suppression role; **flip every degrade path from honour-by-destroy to
+  refuse** (`container_release_item` on unresolved TAKE, `detach_and_destroy`
+  on buy, the pickup handler's `xrr_release_entity` fallback — under routing
+  the peer took nothing, so destroying the entity would lose the item for
+  everyone); demote the refused-intent correctives per §4.4a by surfacing the
+  resolve cause (contention → count only, no-entity divergence → corrective +
+  loud); shrink + frame-coalesce TAKE intents per container (§4.3); build the
+  in-flight guard fresh (C++ id→deadline set, duplicate intents dropped at the
+  send seam; Cond_Move veto for UX). A verb-applying re-entrancy guard keeps
+  the echo's own `SendPickUpEvent` out of the reroute.
+- **4c — mutation-intent completion.** `XRR_INTENT_DISASSEMBLE`; host runs it
+  against its entity with the tool resolved from the requester's avatar
+  (§5/B); parts return as facts (needs the spawn-into-self arm generalized
+  from `xrr_send_to_peer`'s fallback); the refusal +
+  `ui_xrr_disassemble_take_first` die here, not in 4b — the refusal is a
+  working stopgap and the parts-delivery seam is genuinely new machinery.
+
+**Deliberately untouched by all three:** restock resync keeps CORRECTIVE (set
+statement, §2.4 ADOPT-OVER-RELEASED ordering); the two CONTAINER_OPEN
+responses; PUT/SELL/DROP/ADD/REMOVE/MUTATE stay report-style (own-inventory
+authority, §4.3) **and keep their sender exclusions** — for a report op the
+exclusion is what keeps prediction coherent, so it is structural there, same
+family as the drop-SPAWN dedup and the parented-spawn avatar-owner skip
+(`broadcast_item_spawn_to`), both of which also survive; the planted-mine
+save-load hole (§7.17) is the next fix *after* commit 4.
+
+**4a as built (2026-07-30).** Files: `xrr_world_items.cpp` (rewrite +
+forward-decl of `avatar_owner_conn`; taken-seam comment), `xrr_possession.cpp/.h`
+(conditional arming + contract comment), `xrr_net_manager.h` /
+`xrr_net_manager_send.cpp` (decl + def + host-giver call site deleted),
+`xrr_net_rpc.cpp` (GIVE-handler call site deleted). Behaviour delta is gift
+emission ONLY: same payloads, same recipients (ready-gated, giver included),
+same relative order; 2-player container/trade/pickup traffic is byte-identical
+because the excluded sender is the avatar's owner, so the split loop reduces to
+the old all-except send.
+
+**4a gate (host + 1 peer):** gift host→peer, peer→host, and (if a third machine
+is ever warranted, not by default) peer→peer — recipient gets the item, giver
+loses it on the fact, `[send-to]` lines show `moved=1` with **no**
+`send_gift_item_move`-era double emission; container take/put, trade buy/sell,
+ground pickup/drop regression — log-identical shapes to the commit-2/3 gates
+(no new ItemMove refusals, no `raw 0`, no `already parented` lines outside the
+NPC-death-burst class); tripwire: zero `ItemMove … refused by the verb —
+releasing` on either machine (would mean an echo escaped the exclusion).
+
+#### 7.18.1 4a gate run 1 (2026-07-30 15:22–15:2x, host + peer 1 "Kulya", both exes 15:21:54; logs `C:\Users\riabk\wave6-s6\commit4a-{host,peer1}.log`) — PASSED, 4A GATE CLOSED
+
+**Gift evidence, both directions, exact.** Peer→host ×2 (`wpn_scar_new_acog`
+45001, `wpn_m82` 54455): peer `sent … moved=0` (its arm does nothing locally —
+`moved` is host-side only), host `received target=host … (transferred)`, and
+the GIVER's copy left its actor on the host's fact — peer
+`move …: parent 0 -> 35069` (host-player mirror) 9–14 ms after its own `sent`
+line. Host→peer ×2 (`wpn_rg-6` 27425, `guitar_a` 33546): host `moved=1`;
+recipient applied the dest-self fact FIRST — `move …: parent 35069 -> 0
+(self)` — and the relay's presence check then logged `already re-parented into
+our actor by ITEM_MOVE — refresh only`, which is the 5b ordering surviving the
+move into the seam, log-proven. Exactly ONE ITEM_MOVE application per gifted
+item; `(self)` count = 2 = the two inbound gifts.
+
+**Tripwires zero on both machines:** `refused by the verb — releasing` (the
+escaped-echo detector) 0/0; `raw 0`, `retired direction`, `unknown op`,
+case-sensitive `FUZZY`, nonzero `adopt_fail`/`spawn_fail`, stack traces,
+FATALs — all zero. Peer `already parented — no-op` count is 0: no echo reached
+any sender (the exclusions 4a deliberately keeps are intact).
+
+**Regression shapes match the commit-2/3 gates.** Host: 22 possession
+transfers — ground pickup (`65535 -> 648` wpn_bm16), corpse loot
+(roubles/money/bandit_patch `63788 -> 648`), puts INTO the corpse
+(`648 -> 63788` wpn_aek, wpn_rg-6). Peer: 20 box + 65 npc + 1 corpse
+`reconcile_set`s, join stash `spawned=1292 … adopt_fail=0` clean. The four
+`not a live inventory item` retries are one burst inside an NPC-death
+re-parent (stalker 35392; its weapon verb-dropped to world in the same frame)
+settled by the corpse snapshot 251 ms later — the standing 6a watch class, and
+its dest is a corpse, i.e. the byte-identical single-payload branch.
+
+**One NEW log class, investigated, NOT 4a — record it:** 19×
+`There is no spawn callback on object with id 648 from object with id X` on
+the host at 15:22:52, a burst during the host's OWN world load, 15 s before
+the peer connected. Emitter is `CClientSpawnManager::remove`
+(client_spawn_manager.cpp:82/:96) called by the hit/sound-memory managers of
+save-serialized mutants (psysucker 47155, burer 35613, …) whose memory still
+references **last session's avatar id 648** — the avatar is never serialized
+(flCanSave=FALSE), so the loaded save's NPC memory dangles. Engine-handled
+(log + return). Pre-existing class made visible only because this session
+loaded a save in which NPCs had accumulated memory of the avatar; absent from
+every archived gate log for exactly that reason. Same family as "avatar ids
+leak into serialized NPC state" — worth its own ticket if it ever does more
+than log. Known-benign set otherwise unchanged (join-window
+`PLAYER_STATE: no mirror` present in all archived peer logs,
+StopScriptAnim/die-sounds/journal lines, ADOPT-OVER-RELEASED detector with
+census tail).
 
 ---
 
