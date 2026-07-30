@@ -248,6 +248,46 @@ bool xrr_verb_is_moving_own_item(u16 local_id)
     return s_verb_moving_own != u16(-1) && s_verb_moving_own == local_id;
 }
 
+// See the header. Set for the whole event-dispatch stretch of xrr_move_item so
+// a verb-applied fact reaches the LOCAL engine — the routing seams stand down.
+static bool s_verb_applying = false;
+
+bool xrr_verb_applying()
+{
+    return s_verb_applying;
+}
+
+// ── In-flight intent guard (4b, §4.4) — see the header ──────────────────────
+static constexpr u32 XRR_INTENT_INFLIGHT_TTL_MS = 5000;
+static xr_map<u16, u32> s_intent_inflight;   // item id → send tick
+
+void xrr_intent_mark_inflight(u16 item_id)
+{
+    s_intent_inflight[item_id] = Device.dwTimeGlobal;
+}
+
+bool xrr_intent_inflight(u16 item_id)
+{
+    auto it = s_intent_inflight.find(item_id);
+    if (it == s_intent_inflight.end()) return false;
+    if (Device.dwTimeGlobal - it->second >= XRR_INTENT_INFLIGHT_TTL_MS)
+    {
+        s_intent_inflight.erase(it);
+        return false;
+    }
+    return true;
+}
+
+void xrr_intent_clear_inflight(u16 item_id)
+{
+    s_intent_inflight.erase(item_id);
+}
+
+void xrr_intent_clear_all_inflight()
+{
+    s_intent_inflight.clear();
+}
+
 bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
                    u32 world_lvid, u16 world_gvid, bool host_stated)
 {
@@ -483,6 +523,10 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
     const bool own_source = (cur_parent == my_id);
     if (own_source) s_verb_moving_own = local_id;
 
+    // 4b: the routing seams stand down while the verb dispatches — its
+    // ground→owner arm calls SendPickUpEvent, which is itself a routed seam.
+    s_verb_applying = true;
+
     if (to_world)
     {
         NET_Packet P;
@@ -527,6 +571,7 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
         Game().SendPickUpEvent(dest_local, local_id);
     }
 
+    s_verb_applying = false;
     if (own_source) s_verb_moving_own = u16(-1);
 
     // Server-side verify. The events above ran synchronously in the peer's own

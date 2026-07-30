@@ -13,6 +13,7 @@
 #include "Actor.h"
 #include "InventoryOwner.h"
 #include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_possession.h"       // xrr_intent_inflight (4b Cond_Move veto)
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_mirror_map.h"  // host→local world-item id translation
@@ -843,6 +844,12 @@ static void lua_world_send_artifact_paths(XrrWorldFacade*)
 static void lua_world_send_pulse_anomaly(XrrWorldFacade*, pcstr level, float x, float y, float z)
 { M()->rpc_pulse_anomaly(level ? level : "", x, y, z); }
 
+// 4b in-flight guard, UI half: the Cond_Move veto asks before letting the
+// player click an item whose routed intent has no answer yet (§4.4 — there is
+// no container analogue of the ground feel-deny; this is it).
+static bool lua_world_item_intent_pending(XrrWorldFacade*, u32 local_id)
+{ return xrr_intent_inflight(static_cast<u16>(local_id)); }
+
 // Peer: spawn a dynamic anomaly zone AT the host's id (proto 64). Lua has no
 // requested-id spawn path — alife():xrr_create_direct's 5th argument is the
 // PARENT — so the adopt has to happen here. Returns the local id, or 0 on
@@ -1167,6 +1174,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("RequestContainerContents", &lua_world_request_container)
             .def("SendContainerDetach",      &lua_world_send_container_detach)
             .def("SendContainerUnload",      &lua_world_send_container_unload)
+            .def("IsItemIntentPending",      &lua_world_item_intent_pending)
             .def("SendPeerMinePlant",        &lua_world_send_peer_mine_plant)
             .def("SendMineSync",             &lua_world_send_mine_sync)
             .def("SendMineSyncTo",           &lua_world_send_mine_sync_to)

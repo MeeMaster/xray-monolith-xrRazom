@@ -19,6 +19,7 @@
 #include "../player/xrr_peer_data.h"    // ITEM_STATE apply: PeerInventoryItem diff
 #include "Level.h"
 #include "InventoryBox.h"       // creation seam: deliverable-parent classification
+#include "InventoryOwner.h"     // refresh_if_container: live-owner arm (4b BUY echo)
 #include "Inventory_item.h"
 #include "Weapon.h"
 #include "WeaponAmmo.h"
@@ -583,6 +584,7 @@ void xrr_world_items_reset_maps()
     s_deferred_online.clear();
     s_postload_frames = 0;
     s_planted_explosives.clear();
+    xrr_intent_clear_all_inflight();   // 4b: pending answers died with the level
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -1693,8 +1695,14 @@ static void refresh_if_container(u16 local_id)
     if (local_id == u16(-1) || !g_pGameLevel) return;
     CObject* o = Level().Objects.net_Find(local_id);
     if (!o) return;
+    // Box, corpse — and since 4b a LIVE inventory owner too: a routed trade
+    // buy's dest-self echo moves the item out of the trader mirror, and the
+    // open trade window only re-reads it through this schedule (the Lua
+    // on_container_ui_refresh handles both trade and loot panes, and no-ops
+    // when no window is open).
     CEntityAlive* ea = smart_cast<CEntityAlive*>(o);
-    if (smart_cast<CInventoryBox*>(o) || (ea && !ea->g_Alive()))
+    if (smart_cast<CInventoryBox*>(o)
+        || (ea && (!ea->g_Alive() || smart_cast<CInventoryOwner*>(o))))
         xrr_schedule_container_refresh(local_id);
 }
 
@@ -1821,6 +1829,10 @@ void xrr_handle_item_move(XrrReader& rd)
     const u16 gvid = rd.r_u16();
     if (!rd.good() || !g_pGameLevel) return;
 
+    // 4b: any move fact about an id is the answer (or the pre-emption) of a
+    // pending intent on it — the in-flight guard releases the item for clicks.
+    xrr_intent_clear_inflight(host_item_id);
+
     // §2.2b: the host actor arrives as the sentinel; 0 is inexpressible now.
     // (XRR_ITEM_DEST_SELF passes through untouched — the verb owns that one.)
     if (new_parent == XRR_PARENT_HOST_ACTOR)
@@ -1902,6 +1914,8 @@ void xrr_handle_item_remove(XrrReader& rd)
     const u16 host_item_id = rd.r_u16();
     const u8  reason       = rd.r_u8();
     if (!rd.good() || !g_pGameLevel) return;
+
+    xrr_intent_clear_inflight(host_item_id);   // 4b: see xrr_handle_item_move
 
     if (reason == XRR_ITEM_REMOVE_OFFLINE)
     {

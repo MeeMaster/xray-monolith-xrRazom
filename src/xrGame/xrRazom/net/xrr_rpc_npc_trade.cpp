@@ -142,11 +142,10 @@ void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetCo
         return;
     }
 
-    XrrItemSnapshot snap;
-    if (!snap.read(rd)) return;
-
-    // 5d: TAKE/PUT are peer → host INTENTS only. The host answers with facts
-    // (ITEM_MOVE / ITEM_SPAWN / ITEM_REMOVE), excluding the sender.
+    // TAKE/PUT are peer → host INTENTS only. The host answers with facts —
+    // for a routed TAKE (4b) that includes the SENDER, whose dest-self
+    // ITEM_MOVE is its only confirmation; a PUT stays report-style and its
+    // sender stays excluded.
     auto* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host())
     {
@@ -154,17 +153,40 @@ void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetCo
             op);
         return;
     }
-    const u8 action = (op == XRR_INTENT_TAKE) ? 0 : 1;  // xrr_apply_container_delta's legacy arg
 
     // A container move is a possession change, so it needs the avatar of the
-    // peer whose intent this is (u16(-1) = not materialised yet — the intent
-    // is still honoured, it degrades inside the apply).
+    // peer whose intent this is (u16(-1) = not materialised yet — a PUT still
+    // degrades inside the apply; a TAKE refuses).
     const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
     const u32 hid   = netid ? mgr->player_dummy_host_id(netid) : 0;
     const u16 taker_avatar_id = hid ? static_cast<u16>(hid) : u16(-1);
 
-    xrr_apply_container_delta(action, kind, static_cast<u16>(cont_id), snap,
-                              taker_avatar_id, static_cast<u32>(sender));
+    if (op == XRR_INTENT_TAKE)
+    {
+        // 4b wire: frame-coalesced batch, id + section per item (§4.3) — the
+        // full snapshot is gone, the reader only ever used these two fields.
+        const u16 count = rd.r_u16();
+        xr_vector<std::pair<u16, xr_string>> items;
+        items.reserve(count);
+        for (u16 i = 0; i < count && rd.good(); ++i)
+        {
+            const u16   iid = rd.r_u16();
+            XrrStrView  sv  = rd.r_str();
+            char sec[128];
+            xrr_copy_strview(sec, sv);
+            items.emplace_back(iid, sec);
+        }
+        if (!rd.good() || items.empty()) return;
+        xrr_apply_container_take(kind, static_cast<u16>(cont_id), items,
+                                 taker_avatar_id, static_cast<u32>(sender));
+        return;   // refresh scheduled inside the apply
+    }
+
+    XrrItemSnapshot snap;
+    if (!snap.read(rd)) return;
+
+    xrr_apply_container_put(kind, static_cast<u16>(cont_id), snap,
+                            taker_avatar_id, static_cast<u32>(sender));
 
     xrr_schedule_container_refresh(static_cast<u16>(cont_id));
 }

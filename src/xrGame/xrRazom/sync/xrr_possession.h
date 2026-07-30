@@ -108,6 +108,29 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id,
 // ground. Live only for the duration of one synchronous event dispatch.
 bool xrr_verb_is_moving_own_item(u16 local_id);
 
+// True while xrr_move_item is dispatching its engine events (any arm). The
+// routing seams (stage-6 commit 4b: TransferItem / TakeItem / SendPickUpEvent)
+// read it to let a verb-applied fact reach the LOCAL engine instead of being
+// re-routed to the host — the verb's ground→owner arm literally calls
+// SendPickUpEvent, and without this flag the echo of a routed pickup would
+// route itself again, forever. Live only for one synchronous event dispatch.
+bool xrr_verb_applying();
+
+// ── In-flight intent guard (stage-6 commit 4b, §4.4) ─────────────────────────
+// Peer-side. A routed intent (container TAKE / ground TAKE / trade BUY) marks
+// its item id here at send; any ITEM_MOVE / ITEM_REMOVE fact naming the id
+// clears it, and a 5 s TTL covers a refused intent (a refusal is silent by
+// design — contention gets no corrective). Readers: the routing seams drop a
+// duplicate intent for an id already in flight, and the Cond_Move UI veto
+// (Lua, via XrrWorld) greys the cell so the player cannot re-click an item
+// whose answer has not landed. This is NOT s_pending_release resurrected —
+// commit 0 deleted that map writer-less; this one has exactly one writer role
+// and dies if routing ever does.
+void xrr_intent_mark_inflight(u16 item_id);
+bool xrr_intent_inflight(u16 item_id);
+void xrr_intent_clear_inflight(u16 item_id);
+void xrr_intent_clear_all_inflight();
+
 // Promotion (§1.4): a pool-drawn peer-local item enters the shared world.
 // `id` is reserved in the host generator via some peer's lease but names no
 // entity — FreeID + immediately re-reserve it through the requested-id spawn

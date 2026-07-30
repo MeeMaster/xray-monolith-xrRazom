@@ -165,13 +165,202 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     CInventoryItem* itm = smart_cast<CInventoryItem*>(item_obj);
     if (!itm) return;
 
+    // 4b: the TAKE direction routes BEFORE the local engine events run
+    // (xrr_route_transfer_item consumed it), so only PUT ever reaches this
+    // post-event notify.
+    if (action == 0)
+        return;
+
     XrrWriter w;
-    w.w_u8(action == 0 ? XRR_INTENT_TAKE : XRR_INTENT_PUT);
+    w.w_u8(XRR_INTENT_PUT);
     w.w_u8(kind);
     w.w_u32(host_id);
     XrrItemSnapshot::from_item(itm).write(w);
 
     mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
+}
+
+// ── Routing (stage-6 commit 4b, §4) ─────────────────────────────────────────
+// On a peer, an action targeting a host-owned item is an INTENT: nothing
+// happens locally; the host performs the vanilla op and the answer arrives on
+// the fact channel — ITEM_MOVE with the dest-self rewrite for the originator
+// (4a). One C++ seam in CScriptGameObject::TransferItem covers the Tronex
+// On_Item_Exchange funnel and every base-script call site (§4.1); TakeItem's
+// parented arm re-enters through the same predicate, and the ground-pickup
+// twin lives below.
+
+// The same local→host container-id mapping xrr_notify_container_move and the
+// detach/unload senders derive inline.
+static u32 container_host_id(u8 kind, u16 cont_local_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    u32 host_id = cont_local_id;
+    if (kind == 1)
+    {
+        const u32 hid = mgr->mirrors().host_id_including_dead(cont_local_id);
+        if (hid != 0) host_id = hid;
+    }
+    else
+    {
+        const u32 hid = XrrPdaSync::stash_host_id(cont_local_id);
+        if (hid != 0) host_id = hid;
+    }
+    return host_id;
+}
+
+// Frame-coalesced TAKE intents, one batch per container (§4.3): a Tronex
+// Take-All loops Action_Move over every item in one frame, and the measured
+// 1293-item stash must be ONE message, not 1293 full snapshots. The payload
+// shrinks to what the reader uses — id + section.
+struct PendingTakeBatch
+{
+    u8  kind;
+    u32 cont_host_id;
+    xr_vector<std::pair<u16, xr_string>> items;
+};
+static xr_vector<PendingTakeBatch> s_pending_take_batches;
+
+static void queue_container_take(u8 kind, u32 cont_host_id, u16 item_id, pcstr section)
+{
+    for (auto& b : s_pending_take_batches)
+        if (b.kind == kind && b.cont_host_id == cont_host_id)
+        {
+            b.items.emplace_back(item_id, section);
+            return;
+        }
+    PendingTakeBatch b;
+    b.kind         = kind;
+    b.cont_host_id = cont_host_id;
+    b.items.emplace_back(item_id, section);
+    s_pending_take_batches.push_back(std::move(b));
+}
+
+void xrr_tick_intent_takes()
+{
+    if (s_pending_take_batches.empty()) return;
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host())
+    {
+        s_pending_take_batches.clear();
+        return;
+    }
+    for (const auto& b : s_pending_take_batches)
+    {
+        XrrWriter w;
+        w.w_u8(XRR_INTENT_TAKE);
+        w.w_u8(b.kind);
+        w.w_u32(b.cont_host_id);
+        w.w_u16(static_cast<u16>(b.items.size()));
+        for (const auto& e : b.items)
+        {
+            w.w_u16(e.first);
+            w.w_str(e.second.c_str());
+        }
+        mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
+        Msg("[xrRazom][route] TAKE intent: cont=%u kind=%u items=%u",
+            b.cont_host_id, b.kind, static_cast<u32>(b.items.size()));
+    }
+    s_pending_take_batches.clear();
+}
+
+bool xrr_route_transfer_item(u16 from_id, u16 to_id, u16 item_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return false;
+    if (xrr_verb_applying()) return false;   // a verb-applied fact IS the answer
+    if (!g_pGameLevel) return false;
+
+    // Only "into MY OWN actor" routes. PUT / SELL / DROP are the peer's own
+    // property leaving it — report-style, own-inventory authority (§4.3) —
+    // and NPC↔NPC transfers are script logic both machines run for themselves.
+    CObject* me = Level().CurrentEntity();
+    if (!me || to_id != me->ID() || from_id == to_id) return false;
+
+    // Arena gear boxes are per-actor local furniture — never routed.
+    if (xrr_is_arena_gear_box(from_id)) return false;
+
+    CObject* from_obj = Level().Objects.net_Find(from_id);
+    CObject* item_obj = Level().Objects.net_Find(item_id);
+    CInventoryItem* itm = item_obj ? smart_cast<CInventoryItem*>(item_obj) : nullptr;
+    if (!from_obj || !itm) return false;
+
+    const u8 kind = classify_container(from_obj);
+    CEntityAlive*    ea = smart_cast<CEntityAlive*>(from_obj);
+    CInventoryOwner* io = smart_cast<CInventoryOwner*>(from_obj);
+    const bool live_npc = (kind == 0xFF) && ea && io && ea->g_Alive();
+    if (kind == 0xFF && !live_npc) return false;   // not a host-owned source
+
+    // Multiclick on an item already on its way out: consume, send nothing.
+    if (item_obj->getDestroy()) return true;
+
+    // In-flight guard (§4.4): this id's answer has not landed — a second
+    // intent would only contend with ourselves. Consume the click.
+    if (xrr_intent_inflight(item_id))
+    {
+        static u32 s_dup_lines = 0;
+        if (s_dup_lines < 20)
+        {
+            ++s_dup_lines;
+            Msg("[xrRazom][route] intent for %s(%u) already in flight — click dropped",
+                itm->object().cNameSect().c_str(), item_id);
+        }
+        return true;
+    }
+
+    if (live_npc)
+    {
+        // Live-NPC source: a trade buy and a companion loot are the same op —
+        // the host resolves the id in the NPC's inventory and transfers it
+        // into our avatar. Money stays Lua-side; NPC_LOCK keeps a trade
+        // single-machine, so cross-peer contention here is structural zero.
+        u32 npc_host = from_id;
+        const u32 hid = mgr->mirrors().host_id(from_id);
+        if (hid != 0) npc_host = hid;
+        xrr_send_trader_buy(npc_host, XrrItemSnapshot::from_item(itm));
+    }
+    else
+    {
+        queue_container_take(kind, container_host_id(kind, from_id), item_id,
+                             itm->object().cNameSect().c_str());
+    }
+    xrr_intent_mark_inflight(item_id);
+    return true;
+}
+
+bool xrr_route_ground_pickup(u16 who_id, u16 what_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return false;
+    if (xrr_verb_applying()) return false;   // the verb's ground→owner arm
+    if (!g_pGameLevel) return false;
+
+    // Only the player's OWN pickups route — a mirror receiving a host-stated
+    // ground→owner move goes through the verb, which is already exempt above.
+    CObject* me = Level().CurrentEntity();
+    if (!me || who_id != me->ID()) return false;
+
+    // Free-standing, class-checked, host-shared. The known peer-local classes
+    // stay local: the actor's own engine-spawned system PDA (stamped by
+    // m_original_owner; the host never had it, so routing would make it
+    // unpickable) and a registry-owned mirror torch.
+    CSE_Abstract* se = xrr_server_entity(what_id);
+    if (!se || se->ID_Parent != u16(-1)) return false;
+    if (!smart_cast<CSE_ALifeItem*>(se)) return false;
+    if (mgr->mirrors().is_torch_item(what_id)) return false;
+    if (CSE_ALifeItemPDA* pda = smart_cast<CSE_ALifeItemPDA*>(se))
+        if (pda->m_original_owner == me->ID()) return false;
+
+    if (xrr_intent_inflight(what_id)) return true;   // answer pending — swallow
+
+    CObject* item_obj = Level().Objects.net_Find(what_id);
+    if (!item_obj || item_obj->getDestroy()) return true;
+
+    const Fvector& pos = item_obj->Position();
+    mgr->rpc_player_item_pickup(se->s_name.c_str(), pos.x, pos.y, pos.z,
+                                static_cast<u32>(what_id));
+    xrr_intent_mark_inflight(what_id);
+    Msg("[xrRazom][route] TAKE_GROUND intent: %s(%u)", se->s_name.c_str(), what_id);
+    return true;
 }
 
 // ── Deferred UI refresh ─────────────────────────────────────────────────────
@@ -1174,9 +1363,13 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
 // entity", not "find something similar"). Returns u16(-1) and reports the
 // contention when the entity exists but has already moved.
 static u16 container_item_by_id(u16 cont_id, u16 item_id, const char* section,
-                                const char* channel, bool report_contention = true)
+                                const char* channel, bool report_contention = true,
+                                XrrItemResolve* out_cause = nullptr)
 {
-    if (item_id == u16(-1)) return u16(-1);
+    auto fail = [&](XrrItemResolve c) { if (out_cause) *out_cause = c; return u16(-1); };
+    if (out_cause) *out_cause = XrrItemResolve::Resolved;
+
+    if (item_id == u16(-1)) return fail(XrrItemResolve::NoEntity);
 
     // xrr_server_entity, not the alife registry alone: the engine's NPC bolt
     // (CInventoryOwner::spawn_supplies → Level().spawn_item) is a real, lootable
@@ -1184,7 +1377,7 @@ static u16 container_item_by_id(u16 cont_id, u16 item_id, const char* section,
     // lookup answered "never had this id" and every peer bolt take earned a
     // corrective send plus a phantom respawn (traced 2026-07-27, bandit 63788).
     CSE_Abstract* se = xrr_server_entity(item_id);
-    if (!se) return u16(-1);                       // never had this id
+    if (!se) return fail(XrrItemResolve::NoEntity);   // never had this id
 
     // Section first, THEN parent. An unrelated entity wearing this id is an id
     // collision, not contention — counting it as contention would poison the
@@ -1193,7 +1386,7 @@ static u16 container_item_by_id(u16 cont_id, u16 item_id, const char* section,
     {
         Msg("![xrRazom][possess] %s: id %u is %s here, sender says %s — id collision, ignored",
             channel, item_id, se->s_name.c_str(), section);
-        return u16(-1);
+        return fail(XrrItemResolve::Collision);
     }
 
     if (se->ID_Parent != cont_id)
@@ -1205,17 +1398,90 @@ static u16 container_item_by_id(u16 cont_id, u16 item_id, const char* section,
         if (report_contention)
             xrr_note_possession_contended(channel, item_id, se->s_name.c_str(),
                                           cont_id, se->ID_Parent);
-        return u16(-1);
+        return fail(XrrItemResolve::Contended);
     }
 
     CObject* obj = Level().Objects.net_Find(item_id);
-    if (!obj || obj->getDestroy()) return u16(-1);
+    if (!obj || obj->getDestroy()) return fail(XrrItemResolve::Dead);
     return item_id;
 }
 
-void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
-                               const XrrItemSnapshot& snap,
-                               u16 taker_avatar_id, u32 sender_conn)
+void xrr_apply_container_take(u8 kind, u16 local_cont_id,
+                              const xr_vector<std::pair<u16, xr_string>>& items,
+                              u16 taker_avatar_id, u32 sender_conn)
+{
+    XrrNetManager* net = XrrNetManager::get();
+    if (!net || !net->is_host())
+        return;
+
+    CObject* cont_obj = Level().Objects.net_Find(local_cont_id);
+    if (!cont_obj)
+    {
+        Msg("[xrRazom] container_take: container not found id=%u", local_cont_id);
+        return;
+    }
+
+    const bool can_move = taker_avatar_id != u16(-1);
+    u32 moved = 0, contended = 0, refused = 0, divergent = 0;
+
+    for (const auto& entry : items)
+    {
+        // Resolve the id the sender named, inside the container it named.
+        // Wave 4: the wire id IS the entity.
+        XrrItemResolve cause = XrrItemResolve::Resolved;
+        const u16 id = container_item_by_id(local_cont_id, entry.first,
+                                            entry.second.c_str(), "container-take",
+                                            /*report_contention=*/true, &cause);
+        if (id != u16(-1))
+        {
+            // Possession change. The ownership seam states ITEM_MOVE to
+            // EVERYONE — dest-self for the taker (4a), which under routing is
+            // its only confirmation: the sender predicted NOTHING, so a
+            // failure here must REFUSE, never destroy. (The old degrade,
+            // container_release_item, existed to match an optimistic local
+            // take that no longer happens — destroying now would lose the
+            // item for every machine.)
+            if (can_move && xrr_transfer_item(id, taker_avatar_id, nullptr, nullptr))
+            {
+                ++moved;
+                continue;
+            }
+            ++refused;
+            Msg("![xrRazom][possess] container-take: %s(%u) -> avatar %u REFUSED (%s) "
+                "— nothing moved anywhere", entry.second.c_str(), id, taker_avatar_id,
+                can_move ? "transfer failed" : "avatar not materialised");
+            continue;
+        }
+        if (cause == XrrItemResolve::Contended)
+        {
+            ++contended;   // counted by container_item_by_id; no corrective (§4.4a)
+            continue;
+        }
+        ++divergent;       // NoEntity / Collision / Dead — the sender's view is wrong
+    }
+
+    // §4.4a, demoted-not-deleted: divergence is the detector. Under a
+    // reliable, ordered fact stream a peer should never name an id that
+    // resolves to nothing — re-sync its view once per batch, loudly.
+    // Contention gets NO corrective: the winning move's fact already reached
+    // the loser, and its view never changed.
+    if (divergent && sender_conn)
+    {
+        Msg("![xrRazom][possess] container-take: %u divergent id(s) in cont %u — "
+            "corrective snapshot", divergent, local_cont_id);
+        xrr_schedule_deferred_box_send(static_cast<HSteamNetConnection>(sender_conn),
+                                       local_cont_id, false, kind, false);
+    }
+    if (items.size() > 1 || contended || refused || divergent)
+        Msg("[xrRazom][possess] container-take batch: cont=%u moved=%u contended=%u "
+            "refused=%u divergent=%u", local_cont_id, moved, contended, refused,
+            divergent);
+    xrr_schedule_container_refresh(local_cont_id);
+}
+
+void xrr_apply_container_put(u8 kind, u16 local_cont_id,
+                             const XrrItemSnapshot& snap,
+                             u16 taker_avatar_id, u32 sender_conn)
 {
     // 5d: host-only. Peers learn about container moves from the fact channel
     // (ITEM_MOVE / ITEM_SPAWN / ITEM_REMOVE); the host→peer relay is retired.
@@ -1226,7 +1492,7 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
     CObject* cont_obj = Level().Objects.net_Find(local_cont_id);
     if (!cont_obj)
     {
-        Msg("[xrRazom] apply_container_delta: container not found id=%u", local_cont_id);
+        Msg("[xrRazom] apply_container_put: container not found id=%u", local_cont_id);
         return;
     }
 
@@ -1240,53 +1506,6 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
     u32     lvid = go ? go->ai_location().level_vertex_id() : 0;
     u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
 
-    if (action == 0) // TAKE
-    {
-        // Resolve the id the sender named, inside the container it named. Wave 4:
-        // both machines read it verbatim — the wire id IS the entity.
-        const u16 id = container_item_by_id(local_cont_id, snap.item_id, snap.section.c_str(),
-                                            "container-take", /*report_contention=*/true);
-        if (id != u16(-1))
-        {
-            // Possession change — the §2.1 channel collapse made physical: a
-            // container take and a ground pickup are now the same call. The
-            // ownership seam states ITEM_MOVE(item → avatar) to everyone
-            // except the taker, who predicted locally (fact_exclude_conn).
-            if (can_move)
-            {
-                if (xrr_transfer_item(id, taker_avatar_id, nullptr, nullptr,
-                                      u32(-1), u16(-1), sender_conn))
-                    return;
-                Msg("![xrRazom][possess] container-take: %s(%u) -> avatar %u FAILED — "
-                    "legacy destroy, identity lost", snap.section.c_str(), id, taker_avatar_id);
-            }
-            // Degrade: no avatar to move into. The destroy hook states
-            // ITEM_REMOVE for a container-parented destroy (5c widened it),
-            // so the peers' copies still go away.
-            container_release_item(id);
-            return;
-        }
-
-        // Adoption is the ONLY path. A take we cannot resolve by id — whether
-        // the sender named one we don't have, or told us identity was never
-        // shared for it (0xFFFF) — is answered with the truth, never with a
-        // guess. Section matching here used to destroy whichever similar item
-        // it found; when it picked wrong, the two machines diverged silently.
-        //
-        // This is Stage 6's failure semantics arriving early: the take simply
-        // does not happen, and the corrective send re-syncs the sender's view
-        // so the item visibly snaps back. Stage 6 removes the flicker by
-        // removing the optimistic local take; until then a visible refusal
-        // beats a silent divergence. Nobody else is told anything: the entity
-        // did not move (5d — the old relay used to broadcast even this).
-        Msg("![xrRazom][possess] container-take: id %u (%s) unresolved in container %u — "
-            "no section fallback, corrective send", snap.item_id, snap.section.c_str(),
-            local_cont_id);
-        if (sender_conn)
-            xrr_schedule_deferred_box_send(static_cast<HSteamNetConnection>(sender_conn),
-                                           local_cont_id, false, kind, false);
-    }
-    else if (action == 1) // PUT
     {
         // Dedupe: a duplicate PUT intent for an id already in this container
         // must not reach arm 2 — the promote would find the lease consumed and
@@ -1431,24 +1650,31 @@ void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
         return;
     }
 
-    // The peer released its weapon copy optimistically on click — every early
-    // exit below must send it the real contents back, or the weapon stays
-    // missing on its side. Deferred (not immediate) so a duplicate request
-    // arriving right behind a successful one serializes the settled post-
-    // detach box, not the mid-swap state.
+    // The peer mutates nothing locally (5c removed the optimistic release), so
+    // a resolve failure follows the §4.4a split: contention — the weapon
+    // moved under another intent — gets NOTHING (the mover's fact converges
+    // the peer); a genuinely unresolvable id is divergence and earns the
+    // corrective snapshot, deferred so a duplicate request arriving right
+    // behind a successful one serializes the settled post-detach box.
     //
     // Stage 3: the id resolves the weapon exactly (two identical scoped rifles
-    // in one stash were the tolerance matcher's failure class); the section
-    // matcher is the fallback for an item whose identity is not shared.
-    // Id only — an unresolved detach falls into the corrective send below.
+    // in one stash were the tolerance matcher's failure class).
+    XrrItemResolve cause = XrrItemResolve::Resolved;
     const u16 wpn_id = container_item_by_id(cont_id, snap.item_id, snap.section.c_str(),
-                                            "container-detach");
+                                            "container-detach",
+                                            /*report_contention=*/true, &cause);
     static const char* const typ_names[] = { "scope", "sil", "gl" };
 
     if (wpn_id == u16(-1) || typ > 2)
     {
-        Msg("[xrRazom] container_detach: no match for [%s] typ=%u in id=%u — corrective send",
-            snap.section.c_str(), typ, cont_id);
+        if (cause == XrrItemResolve::Contended && typ <= 2)
+        {
+            Msg("[xrRazom] container_detach: [%s] id=%u already moved — contention, "
+                "no corrective", snap.section.c_str(), snap.item_id);
+            return;
+        }
+        Msg("![xrRazom] container_detach: no match for [%s] typ=%u in id=%u — divergence, "
+            "corrective send", snap.section.c_str(), typ, cont_id);
         xrr_schedule_deferred_box_send(sender, cont_id, false, kind, false);
         return;
     }
@@ -1535,11 +1761,11 @@ void xrr_send_container_unload(u16 cont_local_id, u16 wpn_local_id)
     XrrItemSnapshot::from_item(itm).write(w);   // pre-unload snapshot for matching
     mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
 
-    // Optimistic local unload — magazine only, NO ammo spawn: the host runs the
-    // authoritative unload and its content push delivers the ammo. If the host
-    // fails to match, its corrective contents send restores the magazine.
-    wm->UnloadMagazine(false);
-    xrr_schedule_container_refresh(cont_local_id);
+    // NO optimistic local unload (4b — the last predicted container mutation).
+    // The host runs the authoritative unload; the emptied magazine arrives as
+    // ITEM_STATE (whose apply refreshes the open panel) and the spilled ammo
+    // as creation facts. The old local clear existed for the whole-container
+    // re-send era and was exactly the state a refused intent had to snap back.
 }
 
 // Engine-bridge hook, defined further down with the other container hooks.
@@ -1555,17 +1781,25 @@ void xrr_host_container_unload(HSteamNetConnection sender, u8 kind, u16 cont_id,
         return;
     }
 
-    // Id only (see the detach path) — an unresolved unload corrects below.
+    // Id only (see the detach path). The peer mutates nothing locally (4b), so
+    // an unresolved unload follows the §4.4a split: contention → nothing,
+    // divergence → corrective + loud.
+    XrrItemResolve cause = XrrItemResolve::Resolved;
     const u16 wpn_id = container_item_by_id(cont_id, snap.item_id, snap.section.c_str(),
-                                            "container-unload");
+                                            "container-unload",
+                                            /*report_contention=*/true, &cause);
     CObject* wpn_obj = (wpn_id != u16(-1)) ? Level().Objects.net_Find(wpn_id) : nullptr;
     CWeaponMagazined* wm = wpn_obj ? smart_cast<CWeaponMagazined*>(wpn_obj) : nullptr;
     if (!wm)
     {
-        // The peer cleared its magazine optimistically — send it the real
-        // contents back so the weapon state re-converges.
-        Msg("[xrRazom] container_unload: no match for [%s] in id=%u — corrective send",
-            snap.section.c_str(), cont_id);
+        if (wpn_id == u16(-1) && cause == XrrItemResolve::Contended)
+        {
+            Msg("[xrRazom] container_unload: [%s] id=%u already moved — contention, "
+                "no corrective", snap.section.c_str(), snap.item_id);
+            return;
+        }
+        Msg("![xrRazom] container_unload: no match for [%s] in id=%u — divergence, "
+            "corrective send", snap.section.c_str(), cont_id);
         xrr_schedule_deferred_box_send(sender, cont_id, false, kind, false);
         return;
     }

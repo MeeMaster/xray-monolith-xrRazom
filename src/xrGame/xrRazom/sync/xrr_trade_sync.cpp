@@ -176,21 +176,25 @@ static bool cse_child_of(u16 item_id, u16 owner_id)
 // collision, not contention, and counting it as contention would poison the
 // number Stage 6 is meant to be built against.
 static u16 npc_item_by_id(u16 npc_id, u16 item_id, const char* section,
-                          const char* channel, bool report_contention)
+                          const char* channel, bool report_contention,
+                          XrrItemResolve* out_cause = nullptr)
 {
-    if (item_id == u16(-1)) return u16(-1);
+    auto fail = [&](XrrItemResolve c) { if (out_cause) *out_cause = c; return u16(-1); };
+    if (out_cause) *out_cause = XrrItemResolve::Resolved;
+
+    if (item_id == u16(-1)) return fail(XrrItemResolve::NoEntity);
 
     // Same lookup widening as container_item_by_id: the alife registry is a
     // subset of the server entity table (the engine NPC bolt lives only in the
     // latter). See the container twin for the trace.
     CSE_Abstract* se = xrr_server_entity(item_id);
-    if (!se) return u16(-1);                       // never had this id
+    if (!se) return fail(XrrItemResolve::NoEntity);   // never had this id
 
     if (section && *section && xr_strcmp(se->s_name.c_str(), section) != 0)
     {
         Msg("![xrRazom][possess] %s: id %u is %s here, sender says %s — id collision, ignored",
             channel, item_id, se->s_name.c_str(), section);
-        return u16(-1);
+        return fail(XrrItemResolve::Collision);
     }
 
     if (se->ID_Parent != npc_id)
@@ -198,11 +202,11 @@ static u16 npc_item_by_id(u16 npc_id, u16 item_id, const char* section,
         if (report_contention)
             xrr_note_possession_contended(channel, item_id, se->s_name.c_str(),
                                           npc_id, se->ID_Parent);
-        return u16(-1);
+        return fail(XrrItemResolve::Contended);
     }
 
     CObject* obj = Level().Objects.net_Find(item_id);
-    if (!obj || obj->getDestroy()) return u16(-1);
+    if (!obj || obj->getDestroy()) return fail(XrrItemResolve::Dead);
     return item_id;
 }
 
@@ -435,45 +439,44 @@ void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
     // still gets its buy honoured, it just degrades to the pre-Stage-4 destroy.
     const bool can_move = buyer_avatar_id != u16(-1);
 
+    XrrItemResolve cause = XrrItemResolve::Resolved;
     const u16 id = npc_item_by_id(npc_id, snap.item_id, snap.section.c_str(),
-                                  "trade-buy", /*report_contention=*/true);
+                                  "trade-buy", /*report_contention=*/true, &cause);
     if (id != u16(-1))
     {
         // Possession change: the trader's own entity moves into the buyer's
-        // avatar. §2.1's channel collapse — a trade buy, a container take and a
-        // ground pickup are now literally the same call. The ownership seam
-        // states ITEM_MOVE(item → avatar) to everyone except the buyer.
-        if (can_move && xrr_transfer_item(id, buyer_avatar_id, nullptr, nullptr,
-                                          u32(-1), u16(-1), static_cast<u32>(buyer)))
+        // avatar. §2.1's channel collapse — a trade buy, a container take and
+        // a ground pickup are now literally the same call. The ownership seam
+        // states ITEM_MOVE to everyone; the buyer's copy is the dest-self
+        // rewrite (4a), its only confirmation — under routing the buyer
+        // predicted NOTHING, so a failure here REFUSES. (The old degrade,
+        // detach_and_destroy_item, matched an optimistic local take that no
+        // longer happens; destroying now would lose the item for everyone.)
+        if (can_move && xrr_transfer_item(id, buyer_avatar_id, nullptr, nullptr))
             return;
-        if (can_move)
-            Msg("![xrRazom][possess] trade-buy: %s(%u) -> avatar %u FAILED — "
-                "legacy destroy, identity lost", snap.section.c_str(), id, buyer_avatar_id);
-
-        // Degrade: destroy inside a live NPC emits no fact (stage 6's class);
-        // other peers' trader mirrors converge at their next solicited stock —
-        // NPC_LOCK guarantees nobody else is mid-trade with this trader now.
-        if (CObject* io = Level().Objects.net_Find(id))
-            if (CInventoryItem* itm = smart_cast<CInventoryItem*>(io))
-                detach_and_destroy_item(owner, itm);
+        Msg("![xrRazom][possess] trade-buy: %s(%u) -> avatar %u REFUSED (%s) — "
+            "nothing moved anywhere", snap.section.c_str(), id, buyer_avatar_id,
+            can_move ? "transfer failed" : "avatar not materialised");
         return;
     }
 
-    // Adoption is the ONLY path. A buy we cannot resolve by id — a named id we
-    // do not have, or 0xFFFF meaning identity was never shared for it — is
-    // answered with the trader's real stock, never with a guess. Section
-    // matching used to destroy whichever similar item it found, and when it
-    // picked wrong the two machines diverged silently (it could also select the
-    // trader's EQUIPPED weapon, since it searched m_all while stock is
-    // advertised ruck-only).
-    //
-    // The peer already took the item locally, so a silent no-op would be a dupe:
-    // the corrective send is what makes the buy visibly not happen instead. That
-    // is Stage 6's failure semantics — "the item didn't move" — arriving early on
-    // the one path where identity is missing. It bypasses the peer's reconcile
-    // cooldown via the snapshot's CORRECTIVE flag.
+    // §4.4a split. Contention cannot normally happen here — NPC_LOCK keeps a
+    // trade single-machine — so a contended id is the host's own trade or a
+    // restock racing the intent: the mover's facts / restock resync converge
+    // the buyer, no corrective.
+    if (cause == XrrItemResolve::Contended)
+    {
+        Msg("[xrRazom][possess] trade-buy: id %u (%s) already moved out of npc %u — "
+            "contention, no corrective", snap.item_id, snap.section.c_str(), npc_id);
+        return;
+    }
+
+    // Divergence — the buyer named an id that resolves to nothing (or the
+    // wrong section). Under a reliable ordered stock snapshot this should be
+    // impossible; answer with the trader's real stock, never with a guess, and
+    // say so loudly. Bypasses the peer's reconcile cooldown via CORRECTIVE.
     Msg("![xrRazom][possess] trade-buy: id %u (%s) unresolved in npc %u — "
-        "no section fallback, corrective send",
+        "divergence, corrective send",
         snap.item_id, snap.section.c_str(), npc_id);
     xrr_send_container_snapshot(buyer, XrrSnapKind::Npc, npc_id, XRR_SNAP_CORRECTIVE);
 }

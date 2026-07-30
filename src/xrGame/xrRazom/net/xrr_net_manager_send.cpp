@@ -1443,78 +1443,26 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     // would silently vanish from the peer's own saves (inventory children are
     // can_save-filtered too). No-op for items that never went through the
     // ground channel.
-    //
-    // The actor's OWN engine-spawned PDA never reaches the world-item channel.
-    // CSE_ALifeTraderAbstract::spawn_supplies spawns a bare "device_pda" as the
-    // FIRST supply of every trader-abstract and stamps m_original_owner with the
-    // owner's id — so each machine builds its own during world creation and the
-    // thing is unshareable by construction. On a peer it lands on a bootstrap id
-    // interleaved with the statics (local 1008 in the 2026-07-27 session), and
-    // reporting that id made the host look up an unrelated entity: 8 logged
-    // "id collision, ignored" lines, saved only by the section check. There is
-    // no host-side world item to release, so the channel has nothing to do.
-    // PeerDb still gets the item — ITEM_INTENT ADD below is unaffected.
-    // Keyed on m_original_owner, NOT the section: a device_pda LOOTED from a
-    // corpse carries that corpse's id, is a genuine shared world item, and must
-    // keep reporting normally.
-    bool own_system_pda = false;
     if (const CALifeSimulator* alife = ai().get_alife())
         if (CSE_Abstract* se = alife->objects().object(obj_id, true))
-        {
             if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
                 ao->m_flags.set(CSE_ALifeObject::flCanSave, TRUE);
-            if (CSE_ALifeItemPDA* pda = smart_cast<CSE_ALifeItemPDA*>(se))
-                own_system_pda = Actor() && pda->m_original_owner == Actor()->ID();
-        }
 
-    // Trader transfer (live NPC → actor), container transfer (box / corpse →
-    // actor), or "Send To" gift (peer spawned the item straight into inventory):
-    // see comment in the drop bridge. Skip the world-item-release channel (no real
-    // ground item to destroy — the trade / container / gift ITEM_INTENT ops
-    // handled the source side), but emit ITEM_INTENT ADD so host's PeerDb gains the
-    // entry — otherwise items looted from a box/corpse or gifted never reach PeerDb
-    // and vanish on the peer's next rejoin. The gift item is baked on spawn
-    // (xrr_spawn_item_with_snapshot), so from_item here reads its full real state.
-    if (xrr_is_trade_transfer(obj_id) || xrr_is_container_transfer(obj_id)
-        || xrr_is_send_to_peer_transfer(obj_id))
-    {
-        // Wave 4 note. This block used to keep a mirror_map row saying "the
-        // host's item H is my local L" — the only record that identity was
-        // never shared for an item that arrived here with a FAILED adoption.
-        // With the map deleted there is no such record anywhere, so
-        // XrrItemSnapshot::from_item now reports the local id as shared for
-        // every later intent on such an item (drop, container put, trade sell,
-        // gift) and the host refuses it, loudly, as an id it has never seen.
-        //
-        // That is the accepted cost of the deletion, not an oversight: adopt
-        // fallbacks measure zero, and when one does happen xrr_adopt_host_id
-        // names the item at the moment it is minted. A loud refusal beats a
-        // second identity key maintained forever for a case that never fires.
-        const XrrItemSnapshot snap = XrrItemSnapshot::from_item(item);
-        const u8 slot  = static_cast<u8>(std::min(item->CurrSlot(), u16(0xFE)));
-        const u8 place = static_cast<u8>(item->CurrPlace());
-        mgr->rpc_inv_item_add(peer_item_id, snap, slot, place);
-        return;
-    }
-
-    const Fvector& pos = item->object().Position();
-
-    // Wave 2 Stage 2: the wire key is the SHARED id, and our own object id IS it
-    // — an adopted mirror is at the host's id, and an item this peer dropped
-    // earlier lives on the host at this very id. Wave 4 removed the fallback
-    // branch that used to send 0 here: nothing records that a mint could not
-    // adopt, so an identity-less item now names itself and the host refuses the
-    // pickup it cannot resolve, which is the same outcome by the honest route.
-    const u32 wire_id = static_cast<u32>(obj_id);
-
-    // World-item channel: host moves its alife item into this peer's avatar
-    // (identity), or destroys it (fallback). Skipped for our own system PDA —
-    // see the m_original_owner note above.
-    if (!own_system_pda)
-        mgr->rpc_player_item_pickup(section, pos.x, pos.y, pos.z, wire_id);
-
-    // Delta-inventory channel: host adds the item to PeerDb with full per-item
-    // state (condition, magazine, addons, upgrades, uses) plus slot/place.
+    // 4b: this seam no longer sends TAKE_GROUND. A routed pickup's intent
+    // leaves game_cl_GameState::SendPickUpEvent BEFORE any local take (this
+    // hook then fires when the dest-self ITEM_MOVE applies), a local pickup of
+    // a peer-local item has nothing to tell the host, and the source side of a
+    // trade / container / gift acquisition was handled by its own intent. The
+    // old marker fork (trade/container/send-to transfers skipping the pickup
+    // send) died with the send; the markers themselves survive for the drop
+    // bridge and the container arrived-hooks.
+    //
+    // What remains is the delta-inventory channel: ITEM_INTENT ADD gives the
+    // host's PeerDb the entry with full per-item state — without it anything
+    // acquired mid-session vanishes on the peer's next rejoin. (Wave 4 note:
+    // an adoption-failed item names its local id here and the host refuses it
+    // loudly — the accepted cost of deleting the mirror map; fallbacks
+    // measure zero.)
     const XrrItemSnapshot snap = XrrItemSnapshot::from_item(item);
     const u8 slot  = static_cast<u8>(std::min(item->CurrSlot(), u16(0xFE)));
     const u8 place = static_cast<u8>(item->CurrPlace());

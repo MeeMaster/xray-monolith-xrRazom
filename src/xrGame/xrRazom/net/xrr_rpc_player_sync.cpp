@@ -631,16 +631,19 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
         "retire its local %s and re-adopt the host's id", item_id, se->ID, snap.section.c_str());
 }
 
-// ── PLAYER_ITEM_PICKUP ───────────────────────────────────────────────────────
+// ── ITEM_INTENT op TAKE_GROUND ───────────────────────────────────────────────
 // Wave 2 Stage 2: a pickup is a possession change. The u32 key is the SHARED id
 // — the peer sends its own object id, which after Wave 1 adoption IS the host's
 // id (an item this peer dropped earlier lives on the host at exactly that id).
 //
-// The named id is answered by that id alone. It either names a free-standing
-// item of the named section (→ transfer into the avatar, id survives) or there
-// is nothing for the host to do — a named id the host doesn't have means "not
-// my entity", not "go find something that looks like it"; the peer names ~640
-// such ids per world entry as its restore refills the actor.
+// 4b: the intent is ROUTED — it leaves the peer's SendPickUpEvent seam before
+// any local take (OnItemTake sends nothing any more), the peer's world does
+// not change, and the dest-self ITEM_MOVE this handler's transfer states is
+// the picker's take. Every refusal below therefore refuses for EVERYONE —
+// nothing is destroyed to "match" a local take, because there isn't one.
+//
+// The named id is answered by that id alone: a named id the host doesn't have
+// means "not my entity", never "go find something that looks like it".
 //
 // The shared_id == 0 fuzzy arm (section + 4 m position search-and-destroy) was
 // deleted in wave 6 stage 6: no peer has sent 0 since Wave 4 removed the
@@ -675,15 +678,31 @@ void xrr_handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
         return;
     }
 
-    // A named id is answered by that id alone. `CActor::OnItemTake` fires for
-    // every item the peer's restore puts back into its inventory, so ~640 of
-    // these arrive per world entry naming ids the host either hasn't
-    // materialised yet or never had at all (the peer's own bolts sit at its
-    // local 3xx ids) — they miss the host or are already parented, and return
-    // here.
+    // A named id is answered by that id alone. 4b: this intent now leaves the
+    // peer's SendPickUpEvent seam BEFORE any local take (OnItemTake no longer
+    // sends it at all), so the restore flood that used to name ~640 ids per
+    // world entry is gone — everything arriving here is a real ground pickup,
+    // and the failure classes are worth naming.
     CSE_Abstract* se = alife->objects().object(static_cast<u16>(shared_id), true);
-    if (!se)              return;   // host never had this id — nothing to move
-    if (se->ID_Parent != u16(-1)) return;   // already owned (restore sweep, or someone beat us)
+    if (!se)
+    {
+        // Divergence-adjacent: the peer routed a pickup for an id the host
+        // never had (a peer-local item that slipped the routing predicate's
+        // exception list). Nothing moves anywhere; the item stays unpickable
+        // on that peer — which is why this line must stay loud.
+        Msg("![xrRazom][possess] pickup: id %u (%s) names nothing here — refused",
+            shared_id, sec_buf);
+        return;
+    }
+    if (se->ID_Parent != u16(-1))
+    {
+        // Someone's earlier intent won the item (or the host player took it).
+        // The winner's ITEM_MOVE already reached the loser — contention gets
+        // no corrective, only the §4.4a counter.
+        xrr_note_possession_contended("ground-pickup", static_cast<u16>(shared_id),
+                                      se->s_name.c_str(), u16(-1), se->ID_Parent);
+        return;
+    }
 
     // Same guards the world-item identity link uses
     // (try_link_existing_world_item): item class + section match.
@@ -704,14 +723,14 @@ void xrr_handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
     // unrelated entities. The 2026-07-27 session logged that collision 8x
     // (the peer's starting device_pda at local 1008 vs the host's
     // ph_skeleton_object) and it was caught ONLY because the sections
-    // differed. A same-section collision reaches the transfer arm below and
-    // moves an unrelated host world item into the avatar — or, when it is
-    // not transferable, falls through to xrr_release_entity and DESTROYS it.
+    // differed. A same-section collision reaching the transfer arm below
+    // would move an unrelated host world item into the sender's avatar (4b:
+    // the destroy fallback is gone, but the wrong-item transfer hazard is
+    // exactly why this guard must outlive it).
     //
     // A genuine shared-id pickup is always colocated: the peer is standing
-    // on the item and the host's entity is that same item. The restore flood
-    // never reaches here (its ids either miss the host entirely or are
-    // already parented, both returned above), so this only sees real ground
+    // on the item and the host's entity is that same item. 4b: the intent
+    // leaves the pickup seam pre-take, so this only ever sees real ground
     // pickups. The radius is deliberately loose — id, class and section
     // already agree, so it has to reject gross mismatches, not adjudicate
     // near-ties.
@@ -734,25 +753,25 @@ void xrr_handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
         }
     }
 
-    // The ownership event (transfer arm) and GE_DESTROY (fallback) both reach
-    // the same broadcast machinery, and both must skip the picking peer — it
-    // already has the item in its hands.
-    xrr_suppress_world_item(static_cast<u16>(best->ID), static_cast<u32>(sender));
-
-    // The transfer runs through GE_OWNERSHIP_TAKE, and
-    // Process_event_ownership validates BOTH ends against live client
-    // objects (is_object_valid_on_svclient, xrServer_process_event_ownership
-    // .cpp:43/51) — an offline item has none, so it can only be destroyed.
+    // 4b: no sender exclusion — the picker predicted NOTHING (the intent left
+    // SendPickUpEvent before any local take), so the ITEM_MOVE the ownership
+    // seam states, dest-self rewritten (4a), IS its take.
+    //
+    // The transfer runs through GE_OWNERSHIP_TAKE, and Process_event_ownership
+    // validates BOTH ends against live client objects
+    // (is_object_valid_on_svclient, xrServer_process_event_ownership.cpp:43/51)
+    // — an offline item has none, so the take cannot run. That is now a
+    // REFUSAL: the old degrade destroyed the entity to match a local take that
+    // no longer happens, which under routing would delete the item for every
+    // machine. The picker's feel-deny expires and it can simply try again.
     if (avatar_h != 0 && best->m_bOnline
         && xrr_transfer_item(static_cast<u16>(best->ID), static_cast<u16>(avatar_h),
                              nullptr, nullptr))
         return;
 
     Msg("![xrRazom][possess] pickup: %s(%u) not transferable (avatar=%u online=%d) — "
-        "legacy destroy, identity lost", best->s_name.c_str(), best->ID,
+        "REFUSED, nothing moved anywhere", best->s_name.c_str(), best->ID,
         avatar_h, best->m_bOnline ? 1 : 0);
-
-    xrr_release_entity(best->ID);   // online → GE_DESTROY, offline → release
 }
 
 // ── PLAYER_INVENTORY ─────────────────────────────────────────────────────────

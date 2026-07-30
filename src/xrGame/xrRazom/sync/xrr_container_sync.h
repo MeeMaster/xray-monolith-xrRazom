@@ -20,9 +20,11 @@ void xrr_suppress_if_container(u16 from_id, u16 to_id, u16 item_id);
 bool xrr_is_container_transfer(u16 item_id);
 
 // Called from move_item_from_to AFTER engine events are sent.
-// Peer only (5d): sends the CONTAINER_DELTA take/put INTENT up to the host if
-// either side is a container. On the host it is a no-op — the ownership seam
-// states the host's own container moves as ITEM_MOVE.
+// Peer only (5d): sends the PUT intent up to the host when the destination is
+// a container. The TAKE direction never reaches this seam any more — 4b routes
+// it in xrr_route_transfer_item BEFORE the local engine events run. On the
+// host it is a no-op — the ownership seam states the host's own container
+// moves as ITEM_MOVE.
 void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id);
 
 // Deferred UI refresh — schedule a RefreshContainerUI call for box_id
@@ -113,25 +115,71 @@ constexpr u8 XRR_SNAP_STOCK      = 0x10;
 void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
                        xr_vector<XrrItemSnapshot>& host_items, u32 money);
 
-// Single-item container take/put intent — called from handle_container_delta.
-// action: 0=TAKE, 1=PUT.  kind: 0=inventory box, 1=corpse.
+// ── Routing (stage-6 commit 4b, §4) ─────────────────────────────────────────
+// Why an id-resolve failed — the §4.4a split. Contention (the id exists but
+// has moved: another intent won) gets NO corrective, only the telemetry
+// counter; the winner's fact already reached the loser. Everything else means
+// the sender's view diverged from the host's, which a reliable ordered fact
+// stream should make impossible — that is the detector class: corrective +
+// loud log.
+enum class XrrItemResolve : u8
+{
+    Resolved,
+    NoEntity,    // the id names nothing here (divergence)
+    Collision,   // the id is a different section here (divergence)
+    Contended,   // right item, wrong place — someone else's intent moved it
+    Dead,        // resolves but the client object is dying (divergence-ish)
+};
+
+// The peer-side routing predicate + send, called from the engine seams
+// (CScriptGameObject::TransferItem / TakeItem). Returns true when the action
+// was CONSUMED — an intent was sent (or deliberately swallowed: duplicate
+// click on an in-flight id, dying item) and the engine must NOT run its local
+// events; the answer arrives on the fact channel (ITEM_MOVE dest-self).
+// Returns false when the action is local: host machine, no session, the verb
+// applying a fact, PUT/SELL/DROP directions (own-inventory authority), arena
+// gear boxes, NPC↔NPC script transfers.
+bool xrr_route_transfer_item(u16 from_id, u16 to_id, u16 item_id);
+
+// The ground twin, called from game_cl_GameState::SendPickUpEvent. True =
+// consumed (TAKE_GROUND intent sent, or swallowed: in-flight duplicate, dying
+// object) — the local GE_OWNERSHIP_TAKE must not fire; the vanilla
+// feel_touch_deny at the call site covers the RTT, exactly the vanilla-MP
+// model. False = local pickup (host, no session, the verb's ground→owner arm,
+// a non-actor taker, or a peer-local item class: the actor's own system PDA,
+// a registry-owned mirror torch).
+bool xrr_route_ground_pickup(u16 who_id, u16 what_id);
+
+// Flush of the frame-coalesced TAKE intents (§4.3: a take-all of the measured
+// 1293-item stash is ONE message per container, id + section per item — not
+// 1293 full snapshots). Called every frame from XrrNetManager::update.
+void xrr_tick_intent_takes();
+
+// HOST: apply a batched TAKE intent. Every resolved id is transferred into the
+// taker's avatar — the ownership seam states ITEM_MOVE to EVERYONE, dest-self
+// for the taker (its only confirmation: under routing the sender predicted
+// NOTHING). A resolve failure REFUSES (the old degrade destroyed the entity to
+// match a local take that no longer happens); contention is counted, and
+// divergent ids earn one corrective snapshot per batch.
+void xrr_apply_container_take(u8 kind, u16 local_cont_id,
+                              const xr_vector<std::pair<u16, xr_string>>& items,
+                              u16 taker_avatar_id, u32 sender_conn);
+
+// Single-item container PUT intent — called from the ITEM_INTENT reader.
+// kind: 0=inventory box, 1=corpse.
 //
 // HOST ONLY (5d): applies the sender's intent to the shared entity and lets
 // the fact channel tell everyone else — the ownership seam states ITEM_MOVE
-// (excluding the sender, who predicted locally), the creation seam states the
-// PUT fallback's ITEM_SPAWN, the destroy hook states the TAKE degrade's
-// ITEM_REMOVE. The old host→peer relay of this message is retired (proto 67).
+// (excluding the sender, who moved its own item locally first: PUT stays
+// report-style under routing, §4.3), the creation seam states the fallback's
+// ITEM_SPAWN.
 //
-// `taker_avatar_id` is the avatar of the peer whose intent this is: a TAKE
-// transfers the entity into it, a PUT transfers it back out — the same one
-// entity, never destroy + re-mint.
-// `sender_conn` (0 = none) is excluded from the stated facts and receives the
-// corrective contents send when a named id cannot be honoured; the fuzzy
-// matcher is reachable only through snap.item_id == 0xFFFF.
-void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
-                               const XrrItemSnapshot& snap,
-                               u16 taker_avatar_id = u16(-1),
-                               u32 sender_conn = 0);
+// `taker_avatar_id` is the avatar of the peer whose intent this is: the PUT
+// transfers the item out of it — the same one entity, never destroy + re-mint.
+void xrr_apply_container_put(u8 kind, u16 local_cont_id,
+                             const XrrItemSnapshot& snap,
+                             u16 taker_avatar_id = u16(-1),
+                             u32 sender_conn = 0);
 
 // ── Container addon detach (CONTAINER_DELTA action 2) ───────────────────────
 // A peer cannot detach a weapon addon inside a box/corpse locally: the detach
@@ -143,13 +191,12 @@ void xrr_apply_container_delta(u8 action, u8 kind, u16 local_cont_id,
 // does; the weapon travels as a snapshot (container items have no id map).
 void xrr_send_container_detach_addon(u16 cont_local_id, u16 wpn_local_id, u8 typ);
 
-// Host: find the matching weapon (same section+condition matcher as TAKE) and
-// run the untouched vanilla detach via Lua (_G.xrr_host_on_container_detach →
-// utils_item.detach_addon). The resulting spawns land in the container, so the
-// box dirty-push rebroadcasts boxes automatically (fast-tracked past the
-// loot-quiet deferral); corpses get an explicit deferred broadcast. On any
-// failure the requesting peer gets a corrective contents send — it released
-// its weapon copy optimistically and must be restored.
+// Host: resolve the weapon by id and run the untouched vanilla detach via Lua
+// (_G.xrr_host_on_container_detach → utils_item.detach_addon). The result is
+// told as facts (ITEM_STATE for an in-place detach, creation seam for the
+// addon / swap clone). The peer mutates nothing locally (5c), so a resolve
+// failure follows the §4.4a split: contention → nothing (the mover's fact
+// converges the peer), divergence → corrective snapshot + loud log.
 void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
                                      u8 kind, u16 cont_id,
                                      u8 typ, const XrrItemSnapshot& snap);
@@ -159,17 +206,15 @@ void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
 // (CWeapon::SpawnAmmo is a local-server spawn) — the host never hears about it,
 // so the weapon stays loaded host-side: ammo dupe.
 
-// Peer → host: forward the unload intent (weapon travels as a snapshot), then
-// optimistically clear the local magazine WITHOUT spawning ammo — the host's
-// authoritative unload puts the ammo in the container and the content push
-// delivers it back.
+// Peer → host: forward the unload intent (weapon travels as a snapshot). The
+// peer mutates NOTHING locally (4b removed the optimistic magazine clear) —
+// the host's authoritative unload puts the ammo in the container and the
+// result arrives as ITEM_STATE for the weapon + the ammo's creation facts.
 void xrr_send_container_unload(u16 cont_local_id, u16 wpn_local_id);
 
-// Host: find the matching weapon (same matcher as TAKE/detach) and unload it
-// with ammo spawn. Boxes rebroadcast via the ammo-add dirty push; corpses may
-// merge the rounds into an existing part-filled ammo box (no add event), so
-// they get an explicit deferred broadcast. On no-match the requesting peer
-// gets a corrective contents send (it cleared its magazine optimistically).
+// Host: resolve the weapon by id and unload it with ammo spawn; the result is
+// told as facts (xrr_on_weapon_magazine_unloaded). A resolve failure follows
+// the §4.4a split: contention → nothing, divergence → corrective + loud.
 void xrr_host_container_unload(HSteamNetConnection sender, u8 kind, u16 cont_id,
                                const XrrItemSnapshot& snap);
 

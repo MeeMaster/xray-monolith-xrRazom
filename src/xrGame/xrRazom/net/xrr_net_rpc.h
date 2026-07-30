@@ -154,14 +154,23 @@ enum class XrrMsgType : u8
     //   1 REMOVE        u32 item_id, u8 reason (XrrInvRemoveReason)
     //   2 MUTATE        u32 item_id, u16 field_mask + fields in InvFieldMask order
     //   3 TAKE_GROUND   (was PLAYER_ITEM_PICKUP) str section, f32 x,y,z, u32 shared_id
+    //                   ROUTED since stage-6 commit 4b: sent from the
+    //                   SendPickUpEvent seam BEFORE any local take; the
+    //                   dest-self ITEM_MOVE is the picker's take.
     //   4 DROP          (was PLAYER_ITEM_DROP) f32 x,y,z, u32 lvid, u16 gvid,
     //                   u32 shared_id, XrrItemSnapshot
-    //   5 TAKE          (was CONTAINER_DELTA 0) u8 kind, u32 cont_id, XrrItemSnapshot
+    //   5 TAKE          u8 kind, u32 cont_id, u16 count, count × { u16 item_id,
+    //                   str section }. ROUTED + frame-coalesced since stage-6
+    //                   commit 4b (§4.3): one batch per container per frame,
+    //                   shrunk to the two fields the reader ever used — the
+    //                   retired CONTAINER_DELTA-0 full-snapshot form is gone.
     //   6 PUT           (was CONTAINER_DELTA 1) u8 kind, u32 cont_id, XrrItemSnapshot
     //   7 DETACH_ADDON  (was CONTAINER_DELTA 2) u8 kind, u32 cont_id, u8 addon_type,
     //                   XrrItemSnapshot
     //   8 UNLOAD        (was CONTAINER_DELTA 3) u8 kind, u32 cont_id, XrrItemSnapshot
-    //   9 BUY           (was TRADER_BUY)  u32 npc_host_id, XrrItemSnapshot
+    //   9 BUY           (was TRADER_BUY)  u32 npc_host_id, XrrItemSnapshot.
+    //                   ROUTED since 4b (covers companion loot too — same op);
+    //                   the dest-self ITEM_MOVE is the buyer's confirmation.
     //  10 SELL          (was TRADER_SELL) u32 npc_host_id, XrrItemSnapshot
     //  11 GIVE          (was PEER_GIVE_ITEM) u64 sender_netid, u64 target_netid,
     //                   str sender_nick, XrrItemSnapshot. Direction exception:

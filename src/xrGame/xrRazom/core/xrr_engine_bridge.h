@@ -863,9 +863,27 @@ void xrr_on_talk_dialog_closed(u16 npc_local_id);
 // callbacks suppress PLAYER_ITEM_DROP / PLAYER_ITEM_PICKUP broadcasts.
 void xrr_suppress_if_container(u16 from_id, u16 to_id, u16 item_id);
 
-// Companion, called AFTER the engine events: sends CONTAINER_DELTA to peers
-// when either side is a container. No-op outside an active session.
+// Companion, called AFTER the engine events: sends the container PUT intent
+// when the destination is a container. No-op outside an active session.
 void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id);
+
+// ── Routing (Wave 6 stage 6 commit 4b, §4) ──────────────────────────────────
+// Peer-side: an action targeting a host-owned item is an INTENT — nothing
+// happens locally, the host performs the vanilla op, and the answer arrives on
+// the fact channel (ITEM_MOVE with the dest-self rewrite for the originator).
+//
+// Called from CScriptGameObject::TransferItem / TakeItem BEFORE the engine
+// trade events. True = consumed (intent sent, or deliberately swallowed:
+// duplicate click on an in-flight id, dying object) — the caller must return
+// without running its local events. False = act locally (host machine, no
+// session, a verb-applied fact, PUT/SELL directions, NPC↔NPC transfers,
+// peer-local containers).
+bool xrr_route_transfer_item(u16 from_id, u16 to_id, u16 item_id);
+
+// The ground twin, called from game_cl_GameState::SendPickUpEvent after the
+// vanilla feel_touch_deny (which is the RTT cover, exactly vanilla MP's
+// model). Same contract as above.
+bool xrr_route_ground_pickup(u16 who_id, u16 what_id);
 
 // Called from CScriptGameObject::TransferItem before the engine trade events:
 // marks item_id as in-trade (~2 s window) so pickup/drop broadcasts are
