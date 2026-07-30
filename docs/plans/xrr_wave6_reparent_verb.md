@@ -2336,7 +2336,7 @@ noticed" only. All three fold into normal-play monitoring.
 (JOIN_WORLD_ITEMS re-encode onto XrrItemSnapshot + chunking, §2.4a), then
 commit 4 (routing / optimistic-take removal, §4).
 
-### 7.17 Stage 6 commit 3 — JOIN_WORLD_ITEMS onto XrrItemSnapshot + chunking (written 2026-07-30, UNBUILT/UNTESTED — gate OPEN)
+### 7.17 Stage 6 commit 3 — JOIN_WORLD_ITEMS onto XrrItemSnapshot + chunking (SHIPPED `922141d2b` 2026-07-30 — gate run 1 PASSED, GATE CLOSED, §7.17.1)
 
 **What was built.** §2.4a's two payoffs, taken separately as decided — the fold
 was NOT done. `JOIN_WORLD_ITEMS` keeps **slot 0x12** (same name, same
@@ -2438,6 +2438,57 @@ to N with `failed=0`; **zero `pending item props DROPPED`** lines; zero
 `SPAWN FAILED` / section-mismatch / adopt-fail. Then in-game: pick each item up
 and read uses, GL round, magazine, upgrades. Also confirm barrels behave
 normally on the peer (they left the bulk).
+
+#### 7.17.1 Gate run 1 (2026-07-30 14:18–14:23, host + peer 1 "Kulya", both exes 13:22:19) — PASSED, GATE CLOSED
+
+**Chunking is exact.** Host `130 items in 9 chunk(s)`; peer chunks
+9+17+18+18+18+17+19+13+1 = **130, `failed=0`**. After a host quicksave-load:
+`127 in 8` → 17+17+17+18+18+17+19+4 = **127**. And the delta is fully
+accounted: the peer picked up exactly 3 items at 14:20:38.460 (44129
+`wpn_aek_ps01`, 55323 `bottle_metal`, 14866 `wpn_scar_new_acog`), each landing
+on the host 12 ms later as `[possess] transfer … parent 65535 -> 648` at the
+SAME id with 0 contended intents. **130 − 3 = 127** — nothing lost across the
+save-load, and the items correctly left the bulk by ceasing to be
+free-standing.
+
+**The data-loss fix is log-proven.** GL weapon 14866: host OUT `uses=0 gl=0x01
+ammo=20/0` → peer IN `gl=0x01 ammo=20/0 -> identity`. Neither the grenade nor
+the split magazine could cross the retired wire at all. Eatable uses matched
+OUT/IN throughout (`toolkit_r7`=4, `flask`=3, `vodka`=3, `antirad_kalium`=3,
+`drug_sleepingpills`=5, `breadold`=1, …). Identity adoption 100 %: census
+`calls=130 no_entity=130 sec_mismatch=0 free_standing=0 PARENTED=0`,
+`adopt_fail=0` on both machines. 126 of 130 entries delivered an se_object
+blob.
+
+**New guard clean:** zero `pending item props DROPPED` in a session that
+included a host save-load. Sweep: zero `SPAWN FAILED` / `spawn_fail` /
+section-mismatch / `BLOCKED` / `fuzzy` / case-sensitive `FUZZY` /
+`![xrRazom]` on either machine. The `!` lines are the known benign set —
+`StopScriptAnim`→`actor_on_first_update` (twice, once per world entry,
+identical signature), missing `xrr_avatar\die1-3` sounds, `treasure_manager
+[journal]` warning. Two false alarms worth recording so the next reader does
+not re-chase them: grepping `adopt_fail` matches the FIELD NAME `adopt_fail=0`
+inside every `reconcile_set` census line (169 hits, all zeros — match
+`adopt_fail=[1-9]`), and the 14:22:47 traceback is the same benign
+session-start one, re-fired by the second world entry.
+
+**NOT provable from logs — the post-online `apply_to`.** Success AND expiry are
+both silent (expiry was silent before this commit too), so the 120 s deadline
+rests on circumstantial evidence: the join items' CObjects materialised ~235 ms
+after the bulk (`[LSS] Spawning object [wpn_scar_new_acog14866]` at
+14:19:06.337), three orders of magnitude inside the window, plus zero drops.
+The three items actually picked up were two weapons and a bottle, so **no
+partially-used eatable was handled in-game** — the `uses` field on a live
+object is still only inferred. One `Msg` in the drain (on apply and on expiry)
+would make it provable if this ever matters again.
+
+**Barrel filter: mechanism confirmed, size unmeasured.** `free_standing=0 /
+no_entity=130` says the identity-link population is now EMPTY, which is
+consistent with barrels having been exactly that population — they were the
+only entries that ever linked instead of spawning. But there is no before/after
+count in one world, and this session ran with debug mode on (smart terrains not
+spawning squads), so 130 against the earlier ~140 figure is not a clean
+comparison.
 
 ---
 
