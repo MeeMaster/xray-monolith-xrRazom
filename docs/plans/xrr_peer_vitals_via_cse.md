@@ -299,3 +299,23 @@ Two machines, host + peer 1, no third observer needed.
 6. Solo (no session): start a game, take damage, save, load.
    → unchanged. `xrr_override_actor_level` early-returns on `!has_pending_join()`,
    so the seed cannot touch the single-player path.
+
+## Status + lessons (moved out of the memory index 2026-07-31)
+
+**COMMITTED `a2e5bcf33`, user-tested** — rejoin at damaged HP ✅, death does not
+resurrect ✅. Health left the condition blob for the actor's CSE seed on
+`LOAD_LEVEL` (`pd->health` had zero read consumers); radiation and wounds stay in
+the blob (there is no CSE→spawn path for `fRadiation`).
+
+**OPEN, user-deferred:** a save + load after a peer death returns the peer at 1 %,
+not dead. That is the cost of the sidecar-write floor that stops the
+`load_last_save` death loop; closing it needs a persisted `died` flag separate
+from health — §4.7.
+
+**Lessons.** Never hand world-create a dead actor: it hangs the load screen, and
+`m_level_death_time` also makes `AlreadyDie()` true so `Die()` never runs — spawn
+alive and kill at world-live instead. And `PLAYER_DIED` is an EDGE off
+`last_alive` (which inits false), so killing before the peer has reported itself
+alive once sends nothing and freezes the stream.
+
+⚠ `LOAD_LEVEL` gained an `f32` at unchanged proto — redeploy both installs together.

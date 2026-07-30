@@ -1,0 +1,456 @@
+# Wave 5 — creature + avatar mirrors adopt host IDs, the sync-uid dies
+
+Status: **PLAN ONLY, nothing written.** Branch `refactor/shared-id-space-refactor`.
+Parent design: `xrr_shared_id_space.md` §7 "Wave 5" (the origin bullet) — treat
+**this** file as canonical for the wave; §8 below records where the parent doc is
+wrong. Wave 6 is closed; `xrr_wave6_reparent_verb.md` §7 is the format this
+staging copies (one commit per stage, each with its own in-game gate, each
+deleting what it replaces).
+
+Proto **67**, next free `XrrMsgType` slot **0xAA** (read from
+`xrr_net_rpc.h` / `xrr_net_handshake.cpp:16` at planning time — re-read, never
+cite from here). **No proto bump on this branch** — wire changes ride at
+unchanged proto and both installs must be redeployed together.
+
+---
+
+## 0. What the recon established, and what it could not
+
+A 7-dimension read of the live code plus the archived peer log
+(`D:\Games\Anomaly xrRazom Peer\appdata\logs\xray_riabk.log`, one LAN session).
+Numbers marked **measured** come from that log or from a direct read; numbers
+marked *counted* come from the recon's greps and were not re-walked line by line.
+
+**The mint site is one line.** `MirrorRegistry::drain_pending_mirror_spawns`
+calls `a->spawn_item(entry.section, pos, entry.lvid, entry.gvid, u16(-1), true)`
+(`xrr_mirror_spawn.cpp:156`) — the `u16(-1)` is "any free id". The grenade path
+in the *same function* (`:604`) already passes `xrr_adopt_host_id(...)` as the
+7th argument. Both the NPC branch and the avatar branch (`planner_state == 254`)
+go through that one call, so **creature adoption and avatar adoption are the same
+edit**, not two efforts.
+
+**The translation surface is peer-only.** Nothing on the host reads
+`MirrorRegistry`'s id maps — the host branch of `xrr_on_entity_die` /
+`xrr_on_crow_die` never touches them (`xrr_alife_send.cpp:843`). *Counted*: ~71
+C++ call sites across 23 files, plus a 4-method Lua facade (`XrrMirrors()`) with
+7 script call sites and one dead binding (`Remove`, zero callers).
+
+**The wire cost is 20 messages.** *Counted*: 20 of ~140 `XrrMsgType` entries
+carry a creature sync-uid — the two independent counts agree on 20 and disagree
+on the split (5 dual-keyed + 15 uid-only vs 6 + 14). Messages that already carry
+only a host id (`NPC_LOCK`, `MUTANT_LOOT`, `AI_AIM_TARGET`, the task/squad
+anchors) need nothing.
+
+**Pool pressure today is almost entirely mirrors.** **Measured**, one session:
+259 mirror spawns over 87 distinct host ids; 113 peer-side fresh mints across 42
+sections, of which the top entries are `sim_default_zombied_*`, `psy_dog_normal`,
+`m_crow`, `device_torch` (mirror torches), `wpn_fake_missile` (grenades) and the
+named NPCs — **~13 `xrr_squad_beacon` are the only genuinely peer-local mints**.
+So after Wave 5 the 2048-id lease is drawn on by roughly a dozen ids a session.
+
+**What could NOT be settled by reading — and it is the crux.** See §1.
+
+---
+
+## 1. The occupancy question — ANSWERED 2026-07-31 by the stage 0 gate
+
+> **Result: 160 of 160 creature ids were free on the peer. The collision this
+> section reasons about does not occur.** The three-class table below is still
+> the right frame, but class A is EMPTY in Anomaly — the peer builds no creature
+> roster at all, so there is nothing to release and stage 1 was deleted. Full
+> record and the reason both pre-gate theories were wrong: §5.0.1. The reasoning
+> below is kept because it is what the gate was designed to test, not because it
+> is still load-bearing.
+
+When the peer drains a mirror spawn for host creature id `H`, is `H` free in the
+peer's own generator?
+
+Established:
+
+- `xrr_adopt_host_id` probes `xrServer::xrr_id_is_free`, a pure allocation-bitmap
+  check (`xrServer.h`). A registered CSE keeps its bit set whether it is online or
+  not.
+- `xrr_peer_blocks_online` (`xrr_mirror_registry.cpp:580`) stops the peer's own
+  native creatures and squads from going online, but **never releases them** —
+  they stay registered, holding their ids, for the whole world entry.
+- `STATIC_LIVE_SET`, the mechanism that frees peer-side ids so *item* adoption can
+  succeed, **explicitly skips creatures at every filter**:
+  `if (o->cast_creature_abstract()) continue;   // creatures: own channels`
+  (`xrr_alife_send.cpp:613`, and again at `:675`/`:679` in the `[spawn]`-children
+  sweep). Those "own channels" **do not exist** — that comment names the gap, it
+  does not describe a mechanism.
+
+So *if* the peer's world holds its own copy of a host all.spawn creature, it holds
+it at a squatted id and the adopt fails. Whether it does is the open question, and
+the recon split on it:
+
+- The recon's D1 argued the peer's copies are there and at *divergent* ids,
+  because `CALifeSpawnRegistry` seeds a per-instance RNG from `CPU::QPC()`
+  (`alife_spawn_registry.cpp:24`) and group/squad spawn nodes gate on
+  `randF(1.f) < weight()` (`alife_spawn_registry_spawn.cpp:140`). The verifier
+  confirmed the mechanism exists and found no host/peer seed synchronisation.
+- **That argument proves too much.** Ids come off one monotonic counter in
+  traversal order, so a divergent group decision shifts *every later id* —
+  statics and items included. The entire shipped shared-id space rests on statics
+  matching, and it has **measured 0 adopt fallbacks** across the closing gates
+  (one session sampled here: a single fallback, and its occupant was
+  `xrr_squad_beacon`, a peer-local mint, not a spawn-registry object). If the
+  traversal actually diverged, item adoption would have collapsed waves ago. The
+  honest reading is that in practice the traversal is deterministic — the residual
+  is the already-documented `randF()`-inclusive-of-1.0 slip (§8 item 3 of the
+  parent doc, ~0.29 % per world build), not a per-session lottery.
+- Which flips the conclusion rather than removing it: if the traversal is
+  deterministic, the peer's copy of all.spawn NPC `X` sits at **exactly** the id
+  the host mirrors `X` with. The collision is not random, it is systematic —
+  and so is its fix.
+
+This yields **three creature classes**, which the wave must treat separately:
+
+| Class | Example (measured, from the peer log) | Peer-side occupant of `H` | Adoption |
+| --- | --- | --- | --- |
+| **A — all.spawn registry** | `guid_jup_stalker_garik` (host 19721), `jup_a6_freedom_trader_ashot` (19758) — a contiguous low band | the peer's own never-released copy of the same NPC, at (probably) the same id | blocked until the peer's copy is released |
+| **B — runtime-minted** | `sim_default_zombied_*` (38706, 51101), `m_crow` (30225), `psy_dog_normal` — scattered high | nothing: the peer's Lua `alife():create` is gated (`alife_simulator_script.cpp:631-656`) | expected clean, like items |
+| **C — avatars** | `xrr_avatar` | host-minted proxy ids: clean. **Except the host's own actor** — see §3 | clean but for one structural exception |
+
+**Stage 0 exists to replace "probably" with a number**, and it needs no wire
+change and no behaviour change to do it.
+
+---
+
+## 2. The sync-uid: what it does, and the one job that does not disappear
+
+The uid is a monotonic `u32`, host-side minted, never reused in a session
+(`xrr_sync_uid.h`, implemented at the top of `xrr_mirror_registry.cpp`). Its jobs:
+
+| Job | Under adoption |
+| --- | --- |
+| primary peer-side identity key (`uid → client_id`) | **dies** — `client_id == host_id` needs no map |
+| `PendingWeaponChange` deferral, `m_actor_goodwill` cache, `XrrNpcInventoryQueue` keying | **re-key onto the host id** — mechanical |
+| `m_pending_dead` / `m_pending_released` ordering guards | **re-key, with care** — see below |
+| **protection against HOST-side id recycling** | **does NOT die.** This is the wave's design problem. |
+
+The recycling job is real, not aspirational. `vfFreeID` returns host ids to a
+free pool mid-session, and three separate code comments record the bug it caused:
+`xrr_mirror_registry.cpp:106-108` ("orphaned the live child CObjects + recycled
+their ids… 'entity not found' reject spam"), `:146-150` ("a recycled host_id may
+already have been re-pointed to a newer mirror — online beat a delayed release"),
+and `xrr_rpc_alife.cpp:69-70` ("the delayed-despawn-destroys-the-wrong-NPC bug").
+Making `client_id == host_id` does nothing about any of them.
+
+Two refinements the recon added:
+
+1. **The hazard is not uniform across the channel set.** Every reliable
+   creature-lifecycle message rides one ordered GNS stream, where release-then-
+   respawn cannot be observed out of order. **`ALIFE_NPC_STATE_BULK` and
+   `CORPSE_POSE` are sent unreliable** (`xrr_ai_broadcast.cpp:1150`) and resolve
+   purely through `client_id_by_uid` (`xrr_mirror_apply.cpp:902`) — those two are
+   where a stale packet can drive the wrong NPC. That is the load-bearing half.
+2. **Items already live with the same exposure and nobody noticed.**
+   `PHYS_STATE_BULK` is unreliable, per-tick, and resolves by bare
+   `net_Find(object_id)` with only a coarse class re-check
+   (`xrr_physics_sync.cpp:1017-1058`). And a *creature* field on the state bulk
+   itself already has an id-keyed fallback with no uid protection:
+   `xrr_resolve_aim_target` falls back to `net_Find(host_id)`
+   (`xrr_mirror_apply.cpp:783-811`), a hazard `xrr_tag_render.cpp:96-100`
+   explicitly refuses to copy. So the project has already, twice, accepted this
+   exact risk class for a per-tick channel. Wave 5 should make that decision
+   *deliberately* rather than inherit it by accident.
+
+Deliberately **not** the answer: minting a second never-recycled key. That is the
+mistake the parent doc already names — "invariant plus detector, NOT another
+correlation."
+
+The `m_pending_dead` / `m_pending_released` guards deserve a specific note,
+because the obvious transplant does not work. The item side protects deferred
+id-keyed queues with a **section fingerprint** — but that works only because the
+item's CSE already exists and can be compared against. For a queued mirror spawn
+the CSE does *not* exist yet; the entry being drained **is** the not-yet-created
+entity, so there is nothing to fingerprint. Their replacement has to come from
+ordering (both notes and the spawn arrive reliable, in order) plus a
+generation/epoch discriminator, not from a fingerprint. Verified: those two sets
+have exactly one consumer (`drain_pending_mirror_spawns`), so the blast radius is
+small.
+
+---
+
+## 3. Two structural cases that adoption cannot simply absorb
+
+**A — the host's own actor is broadcast at `host_id = 0`.** Verified in code and
+in the log. The join bulk emits the host's actor as an avatar entry with
+`m_online_bulk.add_entity(a->ID(), proxy_section_for_faction(...), …,
+PLANNER_PLAYER_DUMMY, …)` (`xrr_peer_proxy.cpp:369`), and `a->ID()` for the host's
+`CActor` is `0` — the engine hard-assigns id 0 to the actor at world creation
+(`alife_simulator_base.cpp:215`). On the peer, **id 0 is the peer's own actor**.
+Measured in the log: `PlayerDummySpawn: owner_netid=… host=0 → client=35065
+sec=xrr_avatar`, three times across the session.
+
+This is not a probability, it is a certainty on every machine in every session,
+and no sweep can free it. The fix is to stop putting a relative id on the wire —
+the same move `XRR_PARENT_HOST_ACTOR` already made for item parentage in Wave 6:
+the host mints a **stand-in avatar id for its own actor** at session start (an
+ordinary generator mint, held for the session) and broadcasts *that* as the
+avatar's identity, so every player is represented by a host-minted proxy id and
+the avatar class becomes uniform. Peers keep addressing the host's actor by
+whatever they address it by today; only the mirror's identity token changes.
+
+**B — the peer's native creature roster is world-state divergence, not just an
+id problem.** The peer holds a full set of creature CSEs the host may have killed,
+moved or released long ago. They never go online, so they are invisible — but they
+are wrong, they squat ids, and they are the only object class with no
+reconciliation channel at all. Building that channel (§5 stage 1) is worth doing
+on its own terms; adoption is what makes it urgent.
+
+---
+
+## 4. The surface, by the numbers
+
+*Counted by the recon; re-verify before implementing each stage.*
+
+- **~71 C++ translation call sites / 23 files.** ~24 keyed on the uid
+  (`client_id_by_uid` / `uid_of_client` — the 9 in `xrr_rpc_monster_ability.cpp`
+  are the largest cluster); ~19 on the plain `client_id`/`host_id` pair; 8 on the
+  dead-table pair (`*_including_dead`), all in the corpse/container domain.
+- **Most plain sites do not vanish — they collapse into presence checks.** Nearly
+  every one branches on the `u16(-1)` / `0` sentinel immediately, so the call is
+  doing double duty as translation *and* as "is this a registered live mirror".
+  The correct replacement is `is_mirror(id) ? id : sentinel`, not deletion.
+- **The dead-table group is the cleanest deletion**: those sites already fall back
+  to "id unchanged" on a miss (`xrr_container_sync.cpp:152`, `:860`), so identity
+  makes the lookup a no-op by construction.
+- **`move_to_dead` survives with a different shape**: its translation duty dies,
+  its state-transition duty ("stop being a live mirror, start being a known
+  corpse") does not. It becomes `is_mirror.erase(id); known_corpse.insert(id);`.
+- **Four id tables die, not one.** The parent doc names only `MirrorRegistry`'s.
+  `register_player_dummy` (`xrr_net_manager.cpp:1207-1229`) writes the same pair
+  into **three** places — `XrrPlayerDummyRegistry` (its own `m_host_to_client`),
+  `MirrorRegistry` (at `uid = 0`), and `XrrPlayerManager::register_id` — and that
+  third one backs a **fourth** consumer the doc misses entirely:
+  `pstor_read_value` rewrites `target_id` / `item_2_id` / `squad_id` through it
+  (`xrr_pstor_serialize.cpp:104-134`).
+- **Survives untouched**: `is_mirror` / `xrr_is_mirror_npc` / `is_player_dummy_local`
+  (~18 C++ + 5 script sites) — "is this a host-owned clone" is a different
+  question from "what is its id"; `player_dummy_host_ids()` enumeration (13+
+  sites); netid keying everywhere (`PLAYER_STATE`, `PLAYER_DIED` — a netid is a
+  transport identity); the per-mirror AI-delta state; torch/prop/detector
+  lifecycle.
+- **On the host, the avatar is already identity**: `register_player_dummy(peer_netid,
+  proxy_id, proxy_id)` (`xrr_peer_proxy.cpp:515`) passes one id as both arguments.
+  The avatar translation problem is peer-side only.
+
+**A payoff the parent doc missed, and it is better than the one it cites.** An
+avatar-held item today carries a host-canonical id (Waves 2/6) while its
+`ID_Parent` is the avatar's **peer-local** id — a split identity that exists right
+now, on every peer, for every item on every mirrored avatar, with a dedicated
+fallback lookup built for it (`player_dummy_client_id_from_host`, used at
+`xrr_possession.cpp:435` and `xrr_world_items.cpp:1694`). Adoption makes
+`item.ID_Parent` the same number on every machine including the host.
+
+---
+
+## 5. Stages
+
+Each stage is one commit with its own in-game gate. The game stays playable co-op
+after every stage. Stage 2 onward degrade to *exactly today's behaviour* on
+adoption failure, so no stage can regress below the current baseline.
+
+| # | Stage | Wire | Deletes |
+| --- | --- | --- | --- |
+| **0** | ✅ **BUILT + gate-PASSED 2026-07-31 (uncommitted). Result: every creature id was already FREE — §1's collision does not exist. Record in §5.0.1.** Probe `xrr_id_is_free(entry.host_id)` before the mint in `drain_pending_mirror_spawns` and bucket the occupant; per-world-entry census; never adopts. | none | nothing — **stated, not disguised.** §1 was a "probably"; three wrong theories in this refactor died to a log line, not to more reading, and this one did too. |
+| **1** | ~~**The creature roster reconcile.**~~ **DELETED 2026-07-31 by the stage 0 gate** — it was conditional on class A being non-zero and class A measured **0 of 160**. There is no creature roster in the peer's way, because Anomaly has essentially no spawn-registry creatures (1 both sides) and the peer's Lua create gate blocks the runtime mints that would otherwise make them. Not built. | — | — |
+| **2** | **NPC + monster mirrors adopt.** The one-line swap: `spawn_item(…, u16(-1), true)` → `spawn_item(…, xrr_adopt_host_id(entry.host_id, entry.section), true)`. Keep the uid, keep both maps, keep every call site. Fallback = today's path exactly. Telemetry: adopt rate per class A/B/C, and the existing `WORLD-BUILD DIVERGENT` alarm re-armed for creatures. | none | nothing yet — this stage buys the *measurement* that licenses stages 4-6 |
+| **3** | **Avatars adopt**, plus the **host-actor stand-in id** (§3A): the host mints a session-scoped id for its own actor and broadcasts that instead of `0`. Same mint swap on the `planner_state == 254` branch. | host-actor identity field | the `host_id = 0` relative id on the wire |
+| **4** | **The recycling answer, built before the uid dies** (parent doc: "build the detector with it, not after it"). Invariant: host is sole minter; adoption verified at spawn; adopt-over-live logged and *refused*, not silently degraded. Detector: "a spawn arrived for an id I still mirror" → forced teardown-then-respawn, the creature analogue of Wave 6's spawn-before-destroy ordering. **Plus an explicit decision on the two unreliable channels** (`ALIFE_NPC_STATE_BULK`, `CORPSE_POSE`) — a per-id generation byte, or documented acceptance matching the `PHYS_STATE_BULK` / `xrr_resolve_aim_target` precedent. Decide it; do not inherit it. | possibly 1 byte per bulk entry | nothing yet |
+| **5** | **Delete the maps** — `m_host_to_client` / `m_client_to_host` / `m_dead_host_to_client`, `XrrPlayerDummyRegistry::m_host_to_client`, `XrrPlayerManager`'s id table, and the `pstor_read_value` rewrite. The ~19 plain sites become presence checks, the 8 dead-table sites are deleted outright, `move_to_dead` becomes a set transition. Gated on stage 2/3 telemetry showing sustained zero creature adopt fallbacks at **three** machines. | none | **four id tables** and ~47 call sites |
+| **6** | **Delete the uid** — 20 messages, four-point symmetry each (enum, writer, reader, Lua handler), `uid_of_client` / `client_id_by_uid` / `remove_by_uid` / the whole `xrr_sync_uid.{h}` allocator, and the `u32 uid` field on every payload that carries it. | wire change at unchanged proto | `xrr_sync_uid`, ~24 call sites, 20 payload fields |
+
+### 5.0 Stage 0 as built (2026-07-31) — and one deviation from the sketch
+
+Four files, ~170 lines, all additive. `xrr::idspace::peer_probe_mirror_occupancy`
++ `reset_mirror_occupancy` in `core/xrr_id_space.{h,cpp}`; one call in
+`mirror/xrr_mirror_spawn.cpp` immediately before the mint, after the
+release/dead guards so it measures the spawns that actually happen; two
+lifecycle hooks in `net/xrr_net_manager.cpp` riding the seams the mint census
+already uses (world unload in `set_game_loaded`, `end_session`).
+
+**Deviation: the a-priori A/B/C split was dropped for an occupant taxonomy.**
+The plan asked the probe to classify the *incoming* mirror as class A/B/C, but
+the peer cannot know that — the host sends no spawn id, so "is this an all.spawn
+NPC" is not answerable at the probe. What the peer *can* see is what is standing
+in the way, which is the more useful answer anyway:
+
+| Bucket | Meaning | What it implies |
+| --- | --- | --- |
+| `FREE` | adoption would have succeeded | class B — the item playbook applies |
+| `SAME-CREATURE` | the peer's own copy of this very NPC | class A confirmed; stage 1 clears it |
+| `OTHER-CREATURE` | a different creature holds the id | the rosters diverge — much larger than numbering |
+| `NON-CREATURE` | an item/static squats it | id-space overlap, not a roster problem |
+| `NO-ENTITY` | bare reservation | lease pool (reported) or a destroy in flight |
+| `HOST-ACTOR` | host id 0 | §3A, structural — counted apart so it cannot inflate `OTHER-CREATURE` |
+
+Counted separately for NPC/monster and avatar spawns, plus a count of occupants
+carrying `m_tSpawnID != -1` — the ones a roster reconcile could free, which is
+what splits "the peer's world is in the way" from "the peer's runtime allocation
+is in the way".
+
+Only TAKEN probes print a line, capped at 16 per segment with a one-shot cap
+notice; the census always reports, so an all-`FREE` run is still visible rather
+than looking like code that never ran. That is the Wave 6 stage 0 lesson — a
+diagnostic whose cost scales with the bulk operation it observes is a
+performance defect in that operation, and the join drain runs hundreds of mirror
+spawns.
+
+**Gate.** Two machines, one session: join → walk into and back out of a mirror's
+range (exercises the offline/online cycle, §7 item 5) → one cross-level
+transition → clean exit. Read the peer's census. **Pass = the census printed and
+its buckets are internally consistent** — the stage cannot fail on the *numbers*,
+because the numbers are the deliverable. Zero new FATALs, zero CTDs, and the
+existing `[idspace]` telemetry (lease grant, starvation, adopt fallbacks)
+unchanged from the pre-stage baseline, since this stage changes no behaviour.
+
+**What each outcome decides:** `FREE` dominant → stage 1 is deleted and stage 2
+is nearly the one-line swap. `SAME-CREATURE` dominant → stage 1 is mandatory and
+its shape is known (release the peer's copy, then adopt). `OTHER-CREATURE`
+non-trivial → stop and re-open §1: the rosters, not the ids, are the problem.
+
+Stage 1 does not exist (deleted by the stage 0 gate). Stages 5 and 6 must not be
+merged: the maps become no-ops the moment adoption works, but the uid cannot die
+until stage 4 answers recycling.
+
+### 5.0.1 Stage 0 gate record (2026-07-31, 2 machines, 1 session, 2 levels)
+
+Host + Peer 1, both on the 01:10 build (exe timestamps compared; Peer 2 is two
+days stale and was not in the run). Peer joined on Jupiter, teleported away and
+back, then the host transitioned to Cordon and the peer followed. Peer log
+`D:\Games\Anomaly xrRazom Peer\appdata\logs\xray_riabk.log`.
+
+| Segment | Probes | NPC/monster | Avatar |
+| --- | --- | --- | --- |
+| Jupiter (`session segment`) | 95 | **free = 94**, all other buckets 0 | `host-actor = 1`, rest 0 |
+| Cordon (`session end`) | 67 | **free = 66**, all other buckets 0 | `host-actor = 1`, rest 0 |
+
+**160 of 160 creature ids were free. `same-creature`, `other-creature`,
+`non-creature` and `no-entity` are all ZERO across both entries.** Adoption
+would have succeeded on every single NPC and monster mirror.
+
+**§1 is answered, and neither of its two candidate explanations was right.** The
+recon's D1 said the peer holds its own copies at RNG-divergent ids; my counter
+said it holds them at identical ids because the traversal is deterministic in
+practice. Both assumed the copies exist. They do not: Anomaly's spawn-registry
+creature count is **1 on both sides** (already on record in the memory topic
+file, from the Wave 2 Stage 0.5 census — "Anomaly NPCs are runtime mints") and
+the peer's Lua create gate blocks the runtime mints, so the peer never builds a
+creature roster to collide with. `STATIC_LIVE_SET`'s creature exclusion is
+harmless for the id question — it skips a population that is empty.
+
+**§3A confirmed, twice, exactly as predicted**: one `HOST-ACTOR` bucket hit per
+world entry, `host=0 (xrr_avatar, avatar)`, and nothing else in the avatar row.
+That is the only structural non-adoptable case in the whole measurement.
+
+**Instrumentation validated**: probe count equals `MirrorSpawn` count exactly in
+both segments (95/95, 67/67) — the probe fires once per mint with no gaps.
+
+**Baseline unchanged** (this stage changes no behaviour, and the telemetry
+agrees): 0 starved mints, 0 adopt fallbacks, 0 `WORLD-BUILD DIVERGENT`, 0 FATALs
+and 0 stack traces on both machines. One host-side Lua warning at the transition
+(`player_hud::StopScriptAnim() invalid script_anim_part 255`, from
+`actor_effects.script` `stop_hud_motion`) is **pre-existing** — it appears in the
+2026-07-29 build's log too.
+
+**Two things this run did NOT cover — do not treat them as passed:**
+
+1. **The mirror offline/online round-trip (§7 item 5).** Zero mirror teardowns
+   occurred in the entire session — no release/offline lines at all, and zero
+   re-spawned host ids. The teleport produced 4 *new* mirrors, not a
+   release-and-respawn of existing ones (a repeat online edge for a live mirror
+   returns before the probe by design, so it correctly measures nothing). This
+   moves to the **stage 2 gate** with an explicit step: kill an NPC the peer has
+   mirrored, or drive a mirror out of the host's simulation bubble and back.
+2. **A real peer avatar (class C).** `avatar free = 0` — the only avatar entry
+   was the host's own actor. A second peer's avatar is host-minted at runtime, so
+   structurally it is class B, but that is an inference and needs a third machine
+   to measure.
+
+---
+
+## 6. What does not change
+
+- **The mirror *set*.** `xrr_is_mirror_npc` is the most-used predicate in the
+  engine-injection layer and answers a different question from "what is its id".
+  Same for `xrr_is_player_dummy` / `is_player_dummy_local`, and for
+  `xrr_peer_blocks_online`, which keys on membership, not on numbering.
+- **Host-side `MirrorRegistry`.** Nothing on the host reads it.
+- **netid keying.** Transport identity, untouched by the alife id space.
+- **The lease.** It shrinks to near-zero draw (**measured**: ~13 genuinely-local
+  mints a session) but must stay — the starvation fallback is what keeps a dry
+  pool from becoming an `R_ASSERT`. Re-sizing 2048 downward is a post-Wave-5
+  question the existing mint census answers for free; do not pre-empt it.
+- **Vanilla SP.** Every path is peer-session-gated, as today.
+- **`xrr_adopt_host_id` itself.** Creatures call the shipped helper; the probe
+  stays forever (parent doc Wave 4).
+
+---
+
+## 7. Risks and open questions, with the experiment for each
+
+1. ~~**Class A occupancy.**~~ **CLOSED 2026-07-31**: 0 of 160. §5.0.1.
+2. ~~**Do host and peer produce the same creature roster at all?**~~ **CLOSED as
+   an id question** — `other-creature` measured 0, so nothing diverged into the
+   ids adoption wants. It remains open as a *world-state* question (does the peer
+   carry creature CSEs it should not?), which is not this wave's problem and
+   which the probe cannot see: it only looks at ids a mirror actually wants.
+3. **The unreliable channels.** A stale `ALIFE_NPC_STATE_BULK` on a recycled id
+   drives the wrong NPC. *Experiment: none available pre-Wave-5 — this is a design
+   decision (stage 4), and the precedent to weigh is that items already accept it.*
+4. **Crows.** `CAI_Crow` is `CEntity`, not `CEntityAlive`, has its own corpse
+   branch in the setup drain, and its CSE creation path was not traced. Stage 0
+   did not bucket them apart, but they are inside the 160 free ids, so their
+   *adoption* is not in question — only their teardown, with item 5.
+5. **The dormant offline/online cycle — NOT covered by the stage 0 gate**
+   (§5.0.1): zero teardowns happened, so this is entirely untested. A mirror the
+   peer walks away from is engine-offlined (CObject gone, CSE kept) and re-onlined
+   later; `alife_switch_manager.cpp:98` frees and immediately re-reserves the same
+   id. Under adoption that must round-trip the *host's* id. *Experiment: the
+   stage 2 gate must force a teardown — kill a mirrored NPC, or drive one out of
+   the host's bubble and back — not merely move the peer.*
+6. **Mirror children.** Torch (`device_torch` — **measured**: 5 a session),
+   detector, fallback weapon and props still draw fresh ids and have no host id on
+   any channel (parent doc §6 lists them as unroutable). They stay lease draws
+   after Wave 5. Not a blocker; worth stating so the pool is not assumed empty.
+7. **`XrrMirrors():Remove`** has zero script callers in any of the three override
+   layers. Deletable now, independently of this wave.
+
+---
+
+## 8. Corrections to the parent doc (`xrr_shared_id_space.md` §7 Wave 5)
+
+1. **"Dies: `m_host_to_client` / `m_client_to_host` / `m_dead_host_to_client`,
+   `uid_of_client`."** Incomplete — three more tables carry the same pair
+   (`XrrPlayerDummyRegistry`'s own map, `XrrPlayerManager`'s id table) and a fourth
+   consumer depends on the last of them (`pstor_read_value`). A sweep that greps
+   only for `MirrorRegistry`'s members will miss them.
+2. **"Replace it the way the item side did — invariant plus detector."** Correct in
+   spirit, but the item side's actual deferred-queue mechanism is a **section
+   fingerprint**, and it does not transplant: a queued mirror spawn has no
+   materialised CSE to fingerprint against. Stage 4 has to build ordering +
+   generation, not copy the fingerprint.
+3. **"Payoff is legibility… one NPC stops reading as `parent=42675` on one peer and
+   `parent=31613` on another."** The direction is right and code-confirmed, but the
+   numbers are rhetorical, not measured: `42675` comes from a host-side *item*
+   reparent diagnostic in `xrr_wave6_reparent_verb.md:761`, and `31613` appears
+   nowhere else in the repo. The real, verifiable payoff is stronger — the
+   avatar-held-item parent split in §4.
+4. **"Risk: adoption arrives on the highest-churn path… where today it *cannot*
+   fail because it does not happen."** True, and understated in one direction and
+   overstated in another. Understated: the host's own actor at `host_id = 0` is a
+   guaranteed failure, not a risk (§3A). Overstated: **measured** volume on that
+   path is 259 spawns / 87 distinct ids a session, not the churn of the item
+   channel.
+5. **The doc does not mention `STATIC_LIVE_SET`'s creature exclusion.** ~~It is the
+   single largest unbuilt prerequisite the wave may have~~ — **corrected
+   2026-07-31 by measurement (§5.0.1): it is a non-issue.** The exclusion skips a
+   population that is effectively empty on the peer (spawn-registry creatures = 1
+   both sides; runtime creature mints are blocked by the Lua create gate), so
+   `// creatures: own channels` names a channel that does not exist *and does not
+   need to*. This entry is kept as a correction to itself: it was the largest
+   thing this plan got wrong before the gate, and it was wrong in the direction of
+   over-estimating the work.

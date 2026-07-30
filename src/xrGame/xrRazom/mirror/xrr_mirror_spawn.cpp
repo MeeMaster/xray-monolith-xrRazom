@@ -29,7 +29,7 @@
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_mirror_map.h"
 #include "../sync/xrr_grenade_link.h"
-#include "../core/xrr_id_space.h"      // peer_begin/end_draw_trace (Wave 6 stage 0, A5)
+#include "../core/xrr_id_space.h"      // draw trace (W6 s0) + occupancy probe (W5 s0)
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_relation_sync.h"  // xrr_apply_disguise_community
 #include "../net/xrr_net_manager.h"
@@ -137,6 +137,15 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                     entry.alive = 0;
                 }
             }
+
+            // Wave 5 stage 0: would this mirror have been able to adopt
+            // entry.host_id? Probe only — nothing here adopts and the mint below
+            // is unchanged. Placed after the release/dead guards so it measures
+            // the spawns that actually happen, and it covers the avatar branch
+            // too (the flag splits the census).
+            // See docs/plans/xrr_wave5_creature_adoption.md §1.
+            xrr::idspace::peer_probe_mirror_occupancy(
+                entry.host_id, entry.section.c_str(), entry.planner_state == 254);
 
             // Wave 6 stage 0 (A5): tag id draws by spawn class (avatar vs NPC
             // mirror) so lease-grant collisions can be attributed to their source.

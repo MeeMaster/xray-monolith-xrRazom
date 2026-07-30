@@ -270,6 +270,10 @@ void XrrNetManager::set_game_loaded(bool loaded)
         // covering two different things. That mislabel is what made this
         // session's pre-grant mints read as bootstrap allocation.
         xrr::idspace::reset_mint_stats("session segment");
+        // Wave 5 stage 0: same seam, same reason — the occupancy question is
+        // per world entry (the peer's generator is rebuilt with the world), so
+        // a census spanning two entries would answer neither.
+        xrr::idspace::reset_mirror_occupancy("session segment");
         xrr::idspace::peer_clear_lease_pool("world unload");
     }
     Msg("[xrRazom] set_game_loaded(%s)  was=%s  queue=%u  is_host=%d",
@@ -1514,6 +1518,11 @@ void XrrNetManager::end_session()
     // Peer mint census: flush the final segment while the session state is
     // still readable. Dump before the is_session_active flags flip.
     xrr::idspace::dump_mint_stats("session end");
+    // Wave 5 stage 0: the last world entry never reaches the unload seam, so
+    // without this its probes would be counted and never reported. Clears as it
+    // reports, so whichever of the two seams fires second finds nothing left and
+    // the segment cannot be printed twice.
+    xrr::idspace::reset_mirror_occupancy("session end");
     // How often did an id-addressed possession intent lose a race? Always
     // logged, zero included.
     xrr_dump_possession_telemetry("session end");

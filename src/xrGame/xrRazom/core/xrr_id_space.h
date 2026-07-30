@@ -169,6 +169,30 @@ namespace idspace
     // statements on the main tick. Line-capped; the count is always reported.
     void peer_begin_draw_trace(const char* tag);
     void peer_end_draw_trace();
+
+    // ── Wave 5 stage 0: creature-mirror occupancy probe ─────────────────────
+    // Measurement only. Never adopts, never touches the generator, changes no
+    // behaviour — it answers the one question
+    // docs/plans/xrr_wave5_creature_adoption.md §1 could not settle by reading:
+    // at the instant the peer is about to mint a mirror for host creature H, is
+    // H free in the peer's own generator, and if not, what holds it?
+    //
+    // The occupant TAXONOMY is the finding, not the free/taken bit. A
+    // same-section creature is the peer's own copy of that very NPC — the
+    // systematic collision a roster reconcile (stage 1) would clear. A
+    // different-section creature means the two worlds' rosters diverge, which
+    // is a far larger problem than numbering. A bare reservation is the lease
+    // pool or a destroy in flight. Host id 0 is counted apart because it is the
+    // peer's own actor by construction (§3A) and would otherwise inflate the
+    // divergence bucket with a case already known to be structural.
+    //
+    // Call immediately before the mirror mint, for the avatar branch too.
+    void peer_probe_mirror_occupancy(u32 host_id, const char* section, bool is_avatar);
+
+    // Report the census and clear it. The only public census entry point on
+    // purpose: dump-without-clear at one seam and dump-with-clear at another
+    // can report one segment twice if the seams fire in the unexpected order.
+    void reset_mirror_occupancy(const char* tag);
 }
 }
 
